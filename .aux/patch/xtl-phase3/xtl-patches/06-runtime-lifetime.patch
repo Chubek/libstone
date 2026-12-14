@@ -1,0 +1,101 @@
+diff --git a/cornerstone/Xtl/src/interop/tcl_compat.c b/cornerstone/Xtl/src/interop/tcl_compat.c
+--- a/cornerstone/Xtl/src/interop/tcl_compat.c
++++ b/cornerstone/Xtl/src/interop/tcl_compat.c
+@@ -146,10 +146,7 @@
+     size_t size = numBytes < 0 ? strlen(script) : (size_t)numBytes;
+     if (size > INT_MAX) return Xtl_SetError(interp, "script exceeds Xtl's maximum size");
+     struct EvalScope scope = EnterEval(interp, flags);
+-    Tcl_Obj *previous = interp->result;
+-    Xtl_IncrRefCount(previous);
+-    int code = Xtl_EvalText(interp, script, size, 1);
+-    Xtl_DecrRefCount(previous);
++    int code = Xtl_EvalEx(interp, script, (int)size, flags);
+     return LeaveEval(interp, scope, code, flags);
+ }
+ 
+diff --git a/cornerstone/Xtl/src/runtime/interp.c b/cornerstone/Xtl/src/runtime/interp.c
+--- a/cornerstone/Xtl/src/runtime/interp.c
++++ b/cornerstone/Xtl/src/runtime/interp.c
+@@ -2,6 +2,7 @@
+ #include "../frontend/syntax.h"
+ #include <stdlib.h>
+ #include <string.h>
++#include <limits.h>
+ 
+ Xtl_Interp *Xtl_CreateInterp(void){
+     Xtl_Interp *ip=(Xtl_Interp*)dt_calloc(1,sizeof(*ip));
+@@ -60,7 +61,17 @@
+     (void)flags;
+     if (!ip) return XTL_ERROR;
+     if (!script) { script = ""; len = 0; }
+-    return Xtl_EvalText(ip, script, len < 0 ? strlen(script) : (size_t)len, 1);
++    size_t size = len < 0 ? strlen(script) : (size_t)len;
++    if (size > INT_MAX) return Xtl_SetError(ip, "script exceeds Xtl's maximum size");
++    /* EvalBegin resets the result. Commands may also replace objects backing
++     * the input buffer. Snapshot before either can invalidate borrowed bytes. */
++    char *copy = dt_malloc(size + 1);
++    if (!copy) return Xtl_SetError(ip, "out of memory");
++    memcpy(copy, script, size);
++    copy[size] = '\0';
++    int status = Xtl_EvalText(ip, copy, size, 1);
++    dt_free(copy);
++    return status;
+ }
+ int Xtl_EvalObjEx(Xtl_Interp *ip, Xtl_Obj *obj, int flags) {
+     if (!obj) return XTL_OK;
+diff --git a/cornerstone/Xtl/src/runtime/value.c b/cornerstone/Xtl/src/runtime/value.c
+--- a/cornerstone/Xtl/src/runtime/value.c
++++ b/cornerstone/Xtl/src/runtime/value.c
+@@ -113,7 +113,11 @@
+ }
+ 
+ Xtl_Obj *Xtl_NewObjWithBytes(const char *b, int len) {
+-    if (len < 0) len = b ? (int)strlen(b) : 0;
++    if (len < 0) {
++        size_t length = b ? strlen(b) : 0;
++        if (length > INT_MAX) return NULL;
++        len = (int)length;
++    }
+     Xtl_Obj *o = (Xtl_Obj *)dt_calloc(1, sizeof(*o));
+     if (!o) return NULL;
+     o->refCount = 1;
+@@ -132,14 +136,15 @@
+     char stack[256];
+     int n = vsnprintf(stack, sizeof(stack), fmt, ap);
+     va_end(ap);
+-    if (n >= 0 && (size_t)n < sizeof(stack)) return Xtl_NewObjWithBytes(stack, n);
+-    size_t cap = (n >= 0) ? (size_t)n + 1 : 512;
++    if (n < 0) return NULL;
++    if ((size_t)n < sizeof(stack)) return Xtl_NewObjWithBytes(stack, n);
++    size_t cap = (size_t)n + 1;
+     char *heap = (char *)dt_malloc(cap);
+     if (!heap) return NULL;
+     va_start(ap, fmt);
+     n = vsnprintf(heap, cap, fmt, ap);
+     va_end(ap);
+-    if (n < 0) { dt_free(heap); return NULL; }
++    if (n < 0 || (size_t)n >= cap) { dt_free(heap); return NULL; }
+     Xtl_Obj *o = Xtl_NewObjWithBytes(heap, n);
+     dt_free(heap);
+     return o;
+diff --git a/cornerstone/Xtl/tests/phase3/test_source_lifetime.c b/cornerstone/Xtl/tests/phase3/test_source_lifetime.c
+new file mode 100644
+--- /dev/null
++++ b/cornerstone/Xtl/tests/phase3/test_source_lifetime.c
+@@ -0,0 +1,16 @@
++#include "tcl.h"
++#include <stdio.h>
++#include <string.h>
++#define CHECK(x) do { if (!(x)) { fprintf(stderr,"line %d: %s\n",__LINE__,#x); return 1; } } while(0)
++int main(void) {
++    Xtl_Interp *ip=Xtl_CreateInterp(); CHECK(ip);
++    CHECK(Xtl_Eval(ip,"set s {set x 41; incr x}")==XTL_OK);
++    const char *borrowed=Xtl_GetStringResult(ip);
++    CHECK(Xtl_Eval(ip,borrowed)==XTL_OK);
++    CHECK(!strcmp(Xtl_GetStringResult(ip),"42"));
++    CHECK(Xtl_Eval(ip,"set script {set script {}; set y 23}; set script")==XTL_OK);
++    Xtl_Obj *v=Xtl_GetVar(ip,"script",0); CHECK(v);
++    CHECK(Tcl_Eval(ip,Xtl_GetString(v))==TCL_OK);
++    CHECK(!strcmp(Tcl_GetStringResult(ip),"23"));
++    Xtl_DeleteInterp(ip);return 0;
++}

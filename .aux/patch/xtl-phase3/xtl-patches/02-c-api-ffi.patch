@@ -1,0 +1,137 @@
+diff --git a/cornerstone/Xtl/src/interop/ffi.c b/cornerstone/Xtl/src/interop/ffi.c
+--- a/cornerstone/Xtl/src/interop/ffi.c
++++ b/cornerstone/Xtl/src/interop/ffi.c
+@@ -1,6 +1,8 @@
+ #include "internal.h"
+ #include <dyncall.h>
+ #include <stdint.h>
++#include <errno.h>
++#include <limits.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -77,11 +79,14 @@
+ }
+ 
+ static int parsePointer(const char *s, void **out) {
+-    if (!s || strncmp(s, "0x", 2) != 0) return 0;
++    if (!s || strncmp(s, "0x", 2) != 0 || !s[2]) return 0;
++    for (const char *p = s + 2; *p; ++p)
++        if (!strchr("0123456789abcdefABCDEF", *p)) return 0;
+     char *end = NULL;
+-    uintptr_t v = (uintptr_t)strtoull(s + 2, &end, 16);
+-    if (!end || *end != '\0') return 0;
+-    *out = (void *)v;
++    errno = 0;
++    unsigned long long v = strtoull(s + 2, &end, 16);
++    if (errno == ERANGE || !end || *end != '\0' || v > UINTPTR_MAX) return 0;
++    *out = (void *)(uintptr_t)v;
+     return 1;
+ }
+ 
+@@ -100,17 +105,18 @@
+ }
+ 
+ static int pushArg(Xtl_Interp *ip, DCCallVM *vm, char type, Xtl_Obj *obj) {
+-    long i = 0;
++    int i = 0;
++    Tcl_WideInt wide = 0;
+     double d = 0.0;
+     void *p = NULL;
+     switch (type) {
+     case 'i':
+-        if (Xtl_GetIntFromObj(ip, obj, &i) != XTL_OK) return XTL_ERROR;
+-        dcArgInt(vm, (int)i);
++        if (Tcl_GetIntFromObj(ip, obj, &i) != XTL_OK) return XTL_ERROR;
++        dcArgInt(vm, i);
+         return XTL_OK;
+     case 'l':
+-        if (Xtl_GetIntFromObj(ip, obj, &i) != XTL_OK) return XTL_ERROR;
+-        dcArgLongLong(vm, (DClonglong)i);
++        if (Tcl_GetWideIntFromObj(ip, obj, &wide) != XTL_OK) return XTL_ERROR;
++        dcArgLongLong(vm, (DClonglong)wide);
+         return XTL_OK;
+     case 'd':
+         if (Xtl_GetDoubleFromObj(ip, obj, &d) != XTL_OK) return XTL_ERROR;
+@@ -134,11 +140,16 @@
+     const char *sig = objv[1]->bytes;
+     const char *colon = strchr(sig, ':');
+     char ret = sig[0];
++    if (!ret || !strchr("vildsp", ret) || (colon && colon != sig + 1))
++        return Xtl_SetError(ip, "invalid FFI signature");
+     const char *args = colon ? colon + 1 : sig + 1;
+-    int argc = (int)strlen(args);
++    size_t nargs = strlen(args);
++    /* The dyncall VM below has a fixed 4096-byte argument buffer. */
++    if (nargs > 128) return Xtl_SetError(ip, "too many FFI arguments");
++    int argc = (int)nargs;
+     if (objc != argc + 3) return Xtl_SetError(ip, "wrong # args for FFI signature \"%s\"", sig);
+     void *fn = NULL;
+-    if (!parsePointer(objv[2]->bytes, &fn)) return Xtl_SetError(ip, "expected pointer token, got \"%s\"", objv[2]->bytes);
++    if (!parsePointer(objv[2]->bytes, &fn) || !fn) return Xtl_SetError(ip, "expected non-null pointer token");
+ 
+     DCCallVM *vm = dcNewCallVM(4096);
+     if (!vm) return Xtl_SetError(ip, "could not create dyncall VM");
+@@ -161,7 +172,9 @@
+         { Xtl_Obj *o = Xtl_NewIntObj((long)dcCallInt(vm, fn)); Xtl_SetObjResult(ip, o); Xtl_DecrRefCount(o); }
+         break;
+     case 'l':
+-        { Xtl_Obj *o = Xtl_NewIntObj((long)dcCallLongLong(vm, fn)); Xtl_SetObjResult(ip, o); Xtl_DecrRefCount(o); }
++        { Tcl_Obj *o = Tcl_NewWideIntObj((Tcl_WideInt)dcCallLongLong(vm, fn));
++          if (!o) { dcFree(vm); return Xtl_SetError(ip, "out of memory"); }
++          Tcl_SetObjResult(ip, o); }
+         break;
+     case 'd':
+         { Xtl_Obj *o = Xtl_NewDoubleObj(dcCallDouble(vm, fn)); Xtl_SetObjResult(ip, o); Xtl_DecrRefCount(o); }
+diff --git a/cornerstone/Xtl/src/interop/tcl_compat.c b/cornerstone/Xtl/src/interop/tcl_compat.c
+--- a/cornerstone/Xtl/src/interop/tcl_compat.c
++++ b/cornerstone/Xtl/src/interop/tcl_compat.c
+@@ -167,6 +167,8 @@
+     if (!interp) return TCL_ERROR;
+     if (objc < 0 || objc > INT_MAX || (objc > 0 && !objv))
+         return Xtl_SetError(interp, "invalid command argument count");
++    for (Tcl_Size i = 0; i < objc; ++i)
++        if (!objv[i]) return Xtl_SetError(interp, "NULL command argument");
+     struct EvalScope scope = EnterEval(interp, flags);
+     Tcl_Obj *previous = interp->result;
+     Xtl_IncrRefCount(previous);
+@@ -699,7 +701,9 @@
+ }
+ 
+ int Tcl_SetCommandInfo(Tcl_Interp *interp, const char *cmdName, const Tcl_CmdInfo *infoPtr) {
+-    return Tcl_SetCommandInfoFromToken(Tcl_FindCommand(interp, cmdName, NULL, 0), infoPtr);
++    int changed = Tcl_SetCommandInfoFromToken(Tcl_FindCommand(interp, cmdName, NULL, 0), infoPtr);
++    if (changed) ++interp->guardEpoch;
++    return changed;
+ }
+ 
+ /* ---------- expressions ---------- */
+diff --git a/cornerstone/Xtl/tests/phase3/test_api_guards.c b/cornerstone/Xtl/tests/phase3/test_api_guards.c
+new file mode 100644
+--- /dev/null
++++ b/cornerstone/Xtl/tests/phase3/test_api_guards.c
+@@ -0,0 +1,16 @@
++#include "tcl.h"
++#include <stdio.h>
++#define CHECK(x) do { if (!(x)) { fprintf(stderr, "line %d: %s\n", __LINE__, #x); return 1; } } while (0)
++int main(void) {
++    Tcl_Interp *ip = Tcl_CreateInterp();
++    CHECK(ip);
++    Tcl_Obj *args[1] = {NULL};
++    CHECK(Tcl_EvalObjv(ip, 1, args, 0) == TCL_ERROR);
++    Tcl_CmdInfo info;
++    CHECK(Tcl_GetCommandInfo(ip, "expr", &info));
++    unsigned long epoch = Xtl_GuardEpoch(ip);
++    CHECK(Tcl_SetCommandInfo(ip, "expr", &info));
++    CHECK(Xtl_GuardEpoch(ip) != epoch);
++    Tcl_DeleteInterp(ip);
++    return 0;
++}
+diff --git a/cornerstone/Xtl/tests/phase3/test_ffi_validation.tcl b/cornerstone/Xtl/tests/phase3/test_ffi_validation.tcl
+new file mode 100644
+--- /dev/null
++++ b/cornerstone/Xtl/tests/phase3/test_ffi_validation.tcl
+@@ -0,0 +1,3 @@
++foreach {sig pointer} {{} 0x0 i 0x i 0x0 i 0x-1 i 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFF i: 0x0 iX: 0x1} {
++    if {![catch {ffi_call $sig $pointer}]} {error "accepted invalid FFI call: $sig $pointer"}
++}

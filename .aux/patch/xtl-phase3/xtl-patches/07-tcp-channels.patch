@@ -1,0 +1,232 @@
+diff --git a/cornerstone/Xtl/include/xtl_tcl_channels.h b/cornerstone/Xtl/include/xtl_tcl_channels.h
+--- a/cornerstone/Xtl/include/xtl_tcl_channels.h
++++ b/cornerstone/Xtl/include/xtl_tcl_channels.h
+@@ -64,6 +64,7 @@
+ Tcl_Channel Tcl_OpenFileChannel(Tcl_Interp *, const char *, const char *, int);
+ Tcl_Channel Tcl_OpenCommandChannel(Tcl_Interp *, Tcl_Size, const char **, int);
+ Tcl_Channel Tcl_MakeFileChannel(void *, int);
++Tcl_Channel Tcl_OpenTcpClient(Tcl_Interp *, int, const char *, const char *, int, int);
+ int Tcl_CreatePipe(Tcl_Interp *, Tcl_Channel *, Tcl_Channel *, int);
+ Tcl_Channel Tcl_GetStdChannel(int);
+ void Tcl_SetStdChannel(Tcl_Channel, int);
+diff --git a/cornerstone/Xtl/src/interop/tcl_channels.c b/cornerstone/Xtl/src/interop/tcl_channels.c
+--- a/cornerstone/Xtl/src/interop/tcl_channels.c
++++ b/cornerstone/Xtl/src/interop/tcl_channels.c
+@@ -16,6 +16,8 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sys/wait.h>
++#include <sys/socket.h>
++#include <netdb.h>
+ #include <unistd.h>
+ 
+ extern char **environ;
+@@ -170,6 +172,23 @@
+     .getHandleProc = file_handle, .close2Proc = file_close,
+     .blockModeProc = file_block_mode, .wideSeekProc = file_seek, .truncateProc = file_truncate
+ };
++
++static int socket_close(void *data, Tcl_Interp *ip, int flags) {
++    (void)ip;
++    int fd = (int)(intptr_t)data;
++    if (!flags) return close(fd) == 0 ? 0 : errno;
++    if (flags != TCL_CLOSE_READ && flags != TCL_CLOSE_WRITE) return EINVAL;
++    return shutdown(fd, flags == TCL_CLOSE_READ ? SHUT_RD : SHUT_WR) == 0 ? 0 : errno;
++}
++static const Tcl_ChannelType sockettype = {
++    .typeName = "tcp", .version = TCL_CHANNEL_VERSION_5,
++    .inputProc = file_read, .outputProc = file_write,
++    .getHandleProc = file_handle, .close2Proc = socket_close,
++    .blockModeProc = file_block_mode
++};
++static int fd_driver(const Tcl_ChannelType *type) {
++    return type == &filetype || type == &sockettype;
++}
+ 
+ typedef struct {
+     Tcl_Channel channel;
+@@ -471,7 +490,7 @@
+     }
+     if (mask == c->watch_mask) return;
+     c->watch_mask = mask;
+-    if (c->type == &filetype) {
++    if (fd_driver(c->type)) {
+         int fd = (int)(intptr_t)c->data;
+         if (mask) Xtl_SetFileWatch(fd, c, mask, file_ready, c);
+         else Xtl_ClearFileWatch(fd, c);
+@@ -570,7 +589,7 @@
+     }
+     if (c->watch_mask) {
+         c->watch_mask = 0;
+-        if (c->type == &filetype) Xtl_ClearFileWatch((int)(intptr_t)c->data, c);
++        if (fd_driver(c->type)) Xtl_ClearFileWatch((int)(intptr_t)c->data, c);
+         else if (c->type->watchProc) c->type->watchProc(c->data, 0);
+     }
+ }
+@@ -650,7 +669,7 @@
+     ch->encoding = Tcl_GetEncoding(NULL, NULL);
+     ch->buffer_size = 4096;
+     ch->in_translation = TR_AUTO;
+-    if (type == &filetype) {
++    if (fd_driver(type)) {
+         int fd = (int)(intptr_t)data;
+         int flags = fcntl(fd, F_GETFL);
+         ch->nonblocking = flags >= 0 && (flags & O_NONBLOCK);
+@@ -670,6 +689,54 @@
+     char name[48];
+     snprintf(name, sizeof(name), "file%d", (int)(intptr_t)handle);
+     return Tcl_CreateChannel(&filetype, name, handle, mode);
++}
++
++/* Blocking TCP client, including IPv6 and optional local bind. A connecting
++ * asynchronous socket needs its own SO_ERROR state machine and is not exposed. */
++Tcl_Channel Tcl_OpenTcpClient(Tcl_Interp *ip, int port, const char *host,
++                             const char *myaddr, int myport, int async) {
++    if (async || !host || port < 0 || port > 65535 || myport < 0 || myport > 65535) {
++        errno = async ? ENOTSUP : EINVAL; error_result(ip, "socket"); return NULL;
++    }
++    char service[8], local[8];
++    snprintf(service, sizeof service, "%d", port);
++    snprintf(local, sizeof local, "%d", myport);
++    struct addrinfo hints = {0}, *remote = NULL;
++    hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM;
++    int lookup = getaddrinfo(host, service, &hints, &remote);
++    if (lookup) {
++        if (ip) Tcl_SetObjResult(ip, Tcl_NewStringObj(gai_strerror(lookup), -1));
++        return NULL;
++    }
++    int fd = -1, saved = ECONNREFUSED;
++    for (struct addrinfo *a = remote; a; a = a->ai_next) {
++        fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
++        if (fd < 0) { saved = errno; continue; }
++        if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) goto next;
++        if (myaddr || myport) {
++            struct addrinfo lh = {0}, *addresses = NULL;
++            lh.ai_family = a->ai_family; lh.ai_socktype = SOCK_STREAM; lh.ai_flags = AI_PASSIVE;
++            if (getaddrinfo(myaddr, local, &lh, &addresses)) { errno = EADDRNOTAVAIL; goto next; }
++            int bound = 0;
++            for (struct addrinfo *b = addresses; b; b = b->ai_next) {
++                if (bind(fd, b->ai_addr, b->ai_addrlen) == 0) { bound = 1; break; }
++            }
++            saved = errno; freeaddrinfo(addresses);
++            if (!bound) { errno = saved; goto next; }
++        }
++        if (connect(fd, a->ai_addr, a->ai_addrlen) == 0) break;
++next:
++        saved = errno; close(fd); fd = -1;
++    }
++    freeaddrinfo(remote);
++    if (fd < 0) { errno = saved; error_result(ip, "couldn't open socket"); return NULL; }
++    char name[48]; snprintf(name, sizeof name, "sock%d", fd);
++    Tcl_Channel ch = Tcl_CreateChannel(&sockettype, name, (void *)(intptr_t)fd, TCL_READABLE | TCL_WRITABLE);
++    if (!ch) { close(fd); errno = ENOMEM; error_result(ip, "socket"); return NULL; }
++    if (Tcl_SetChannelOption(ip, ch, "-translation", "auto crlf") != TCL_OK) {
++        Tcl_Close(NULL, ch); return NULL;
++    }
++    return ch;
+ }
+ int Tcl_CreatePipe(Tcl_Interp *ip, Tcl_Channel *input, Tcl_Channel *output, int flags) {
+     (void)flags;
+@@ -2414,7 +2481,7 @@
+             wait = copy->input;
+             mask = TCL_READABLE;
+         }
+-        if (wait && (wait->type == &filetype || wait->type->watchProc)) {
++        if (wait && (fd_driver(wait->type) || wait->type->watchProc)) {
+             copy->waiting_channel = wait;
+             Tcl_CreateChannelHandler(wait, mask, copy_ready, copy);
+         } else {
+diff --git a/cornerstone/Xtl/src/runtime/commands/channels.c b/cornerstone/Xtl/src/runtime/commands/channels.c
+--- a/cornerstone/Xtl/src/runtime/commands/channels.c
++++ b/cornerstone/Xtl/src/runtime/commands/channels.c
+@@ -31,6 +31,35 @@
+     if (Tcl_GetChannelMode(ch) & direction) return XTL_OK;
+     return Xtl_SetError(ip, "channel \"%s\" wasn't opened for %s", Tcl_GetChannelName(ch),
+                         direction == TCL_WRITABLE ? "writing" : "reading");
++}
++
++static int socket_cmd(void *data, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv)
++{
++    (void)data;
++    const char *local = NULL; int localport = 0, port = 0, i = 1;
++    while (i < objc - 2 && Xtl_GetString(objv[i])[0] == '-') {
++        const char *flag = Xtl_GetString(objv[i++]);
++        if (!strcmp(flag, "--")) break;
++        if (!strcmp(flag, "-async") || !strcmp(flag, "-server"))
++            return Xtl_SetError(ip, "socket option %s is not implemented", flag);
++        if (i >= objc - 2) return Xtl_WrongArgs(ip, "socket ?-myaddr addr? ?-myport port? host port");
++        if (!strcmp(flag, "-myaddr")) {
++            int n; local = Xtl_GetStringFromObj(objv[i++], &n);
++            if (memchr(local, 0, (size_t)n)) return Xtl_SetError(ip, "address contains NUL");
++        } else if (!strcmp(flag, "-myport")) {
++            if (Tcl_GetIntFromObj(ip, objv[i++], &localport) != TCL_OK) return XTL_ERROR;
++        } else return Xtl_SetError(ip, "unknown socket option %s", flag);
++    }
++    if (objc - i != 2) return Xtl_WrongArgs(ip, "socket ?-myaddr addr? ?-myport port? host port");
++    int n; const char *host = Xtl_GetStringFromObj(objv[i], &n);
++    if (memchr(host, 0, (size_t)n)) return Xtl_SetError(ip, "host contains NUL");
++    if (Tcl_GetIntFromObj(ip, objv[i+1], &port) != TCL_OK) return XTL_ERROR;
++    Tcl_Channel ch = Tcl_OpenTcpClient(ip, port, host, local, localport, 0);
++    if (!ch) return XTL_ERROR;
++    Tcl_RegisterChannel(ip, ch);
++    if (!Tcl_IsChannelRegistered(ip, ch)) { Tcl_Close(NULL, ch); return Xtl_SetError(ip, "could not register channel"); }
++    Tcl_SetObjResult(ip, Tcl_NewStringObj(Tcl_GetChannelName(ch), -1));
++    return XTL_OK;
+ }
+ 
+ static int open_cmd(void *data, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv)
+@@ -333,6 +362,7 @@
+         {"fileevent", OP_EVENT}
+     };
+     if (Xtl_CreateObjCommand(ip, "open", open_cmd, NULL, NULL) != XTL_OK ||
++        Xtl_CreateObjCommand(ip, "socket", socket_cmd, NULL, NULL) != XTL_OK ||
+         Xtl_CreateObjCommand(ip, "pid", pid_cmd, NULL, NULL) != XTL_OK ||
+         Xtl_CreateObjCommand(ip, "chan", chan_cmd, NULL, NULL) != XTL_OK) return XTL_ERROR;
+     for (size_t i = 0; i < sizeof(commands)/sizeof(commands[0]); ++i) {
+diff --git a/cornerstone/Xtl/tests/phase3/CMakeLists.txt b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
+--- a/cornerstone/Xtl/tests/phase3/CMakeLists.txt
++++ b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
+@@ -18,3 +18,8 @@
+     add_test(NAME phase3_aot COMMAND ${Python3_EXECUTABLE}
+         ${CMAKE_CURRENT_SOURCE_DIR}/aot_test.py $<TARGET_FILE:xtl-aot> ${CMAKE_C_COMPILER})
+ endif()
++
++if(Python3_Interpreter_FOUND AND UNIX AND NOT CMAKE_CROSSCOMPILING)
++    add_test(NAME phase3_tcp_client COMMAND ${Python3_EXECUTABLE}
++        ${CMAKE_CURRENT_SOURCE_DIR}/socket_test.py $<TARGET_FILE:xtlsh>)
++endif()
+diff --git a/cornerstone/Xtl/tests/phase3/socket_test.py b/cornerstone/Xtl/tests/phase3/socket_test.py
+new file mode 100644
+--- /dev/null
++++ b/cornerstone/Xtl/tests/phase3/socket_test.py
+@@ -0,0 +1,30 @@
++import socket, subprocess, sys, threading, tempfile, pathlib
++with socket.socket() as listener:
++    listener.bind(('127.0.0.1',0));listener.listen(1);listener.settimeout(8)
++    port=listener.getsockname()[1]; result=[]
++    def server():
++        try:
++            with listener.accept()[0] as c:
++                c.settimeout(5); data=b''
++                while True:
++                    b=c.recv(4096)
++                    if not b: break
++                    data+=b
++                result.append(data);c.sendall(b'reply\r\n')
++        except Exception as e: result.append(e)
++    t=threading.Thread(target=server);t.start()
++    try:
++        with tempfile.TemporaryDirectory() as d:
++            script=pathlib.Path(d)/'client.tcl'
++            script.write_text(f'''set s [socket -myaddr 127.0.0.1 127.0.0.1 {port}]
++puts $s hello
++flush $s
++chan close $s write
++set line [gets $s]
++close $s
++if {{$line ne "reply"}} {{error "bad reply: $line"}}
++''')
++            p=subprocess.run([sys.argv[1],str(script)],text=True,capture_output=True,timeout=10)
++            assert p.returncode==0,p.stderr
++    finally:t.join(10)
++    assert result==[b'hello\r\n'],result

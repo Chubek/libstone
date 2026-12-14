@@ -1,0 +1,86 @@
+diff --git a/cornerstone/Xtl/src/api/il_api.c b/cornerstone/Xtl/src/api/il_api.c
+--- a/cornerstone/Xtl/src/api/il_api.c
++++ b/cornerstone/Xtl/src/api/il_api.c
+@@ -106,6 +106,8 @@
+         return Xtl_SetError(ip, "missing procedure command word");
+     ProcDef *pd = Xtl_FindProc(ip, procName);
+     if (!pd) return Xtl_SetError(ip, "no such proc \"%s\"", procName);
++    if (!unit->source || strcmp(unit->source, pd->body) != 0)
++        return Xtl_SetError(ip, "compiled unit does not match procedure body");
+     CommandEntry *entry = NULL;
+     Xtl_CommandLookup(ip, procName, &entry);
+     pd->ns = entry->ns;
+diff --git a/cornerstone/Xtl/src/compiler/compile_expr.c b/cornerstone/Xtl/src/compiler/compile_expr.c
+--- a/cornerstone/Xtl/src/compiler/compile_expr.c
++++ b/cornerstone/Xtl/src/compiler/compile_expr.c
+@@ -753,8 +753,32 @@
+     return op == EX_ADD || op == EX_SUB || op == EX_MUL;
+ }
+ 
++/* A root literal must already have Tcl's canonical decimal spelling.  A
++ * variable or a noncanonical numeric token needs the normal expr conversion. */
++static int canonical_unsigned_literal(const ExprNode *node) {
++    if (!node || node->op != EX_LITERAL || !node->text.length) return 0;
++    const char *p = node->text.text;
++    if (p[0] == '0' && node->text.length != 1) return 0;
++    for (size_t i = 0; i < node->text.length; ++i)
++        if (p[i] < '0' || p[i] > '9') return 0;
++    return 1;
++}
++
++static int lowerable_unary(const ExprNode *node) {
++    return (node->op == EX_NEGATE || node->op == EX_POSITIVE) &&
++           canonical_unsigned_literal(node->left);
++}
++
+ static int lower_arithmetic_node(Xtl_ILUnit *unit, const ExprNode *node, int line, int depth) {
+     if (depth >= EXPR_DEPTH_LIMIT) return -1;
++    if (lowerable_unary(node)) {
++        int value = lower_arithmetic_node(unit, node->left, line, depth + 1);
++        if (value < 0) return -1;
++        if (node->op == EX_POSITIVE) return value;
++        int zero = Xtl_ILAllocTemp(unit), dst = Xtl_ILAllocTemp(unit);
++        if (zero < 0 || dst < 0 || !Xtl_ILEmitConst(unit, zero, "0", line)) return -1;
++        return Xtl_ILEmitArith(unit, XTL_IL_SUB, dst, zero, value, line) ? dst : -1;
++    }
+     if (lowerable_binary(node->op)) {
+         int lhs = lower_arithmetic_node(unit, node->left, line, depth + 1);
+         if (lhs < 0) return -1;
+@@ -785,7 +809,8 @@
+     ExprNode *node = parse_expression(&parser, 0, 0);
+     int result = -1;
+     skip_space(&parser);
+-    if (node && lowerable_binary(node->op) && parser.status == XTL_OK &&
++    if (node && (lowerable_binary(node->op) || lowerable_unary(node) ||
++                 canonical_unsigned_literal(node)) && parser.status == XTL_OK &&
+         parser.cursor == parser.end)
+         result = lower_arithmetic_node(unit, node, line, 0);
+     free_expression(&parser);
+diff --git a/cornerstone/Xtl/tests/phase3/test_lowering.c b/cornerstone/Xtl/tests/phase3/test_lowering.c
+new file mode 100644
+--- /dev/null
++++ b/cornerstone/Xtl/tests/phase3/test_lowering.c
+@@ -0,0 +1,23 @@
++#include "xtl.h"
++#include <stdio.h>
++#include <string.h>
++#define CHECK(x) do { if (!(x)) { fprintf(stderr,"line %d: %s\n",__LINE__,#x); return 1; } } while(0)
++int main(void) {
++    Xtl_Interp *ip = Xtl_CreateInterp(); CHECK(ip);
++    const char *scripts[] = {"expr {42}", "expr {-42}", "expr {+0}", "expr {-2 * 21}", "expr {010 + 1}", "expr {-0.0}"};
++    const char *answers[] = {"42", "-42", "0", "-42", "9", "-0.0"};
++    for (unsigned i=0; i<sizeof(scripts)/sizeof(*scripts); ++i) {
++        char dump[2048];
++        Xtl_ILUnit *unit = Xtl_CompileScript(ip,scripts[i],NULL,0); CHECK(unit);
++        Xtl_DumpUnit(unit,dump,sizeof dump);
++        if (i<4) CHECK(!strstr(dump,"call \"expr\""));
++        CHECK(Xtl_ExecUnit(ip,unit)==XTL_OK);
++        CHECK(!strcmp(Xtl_GetStringResult(ip),answers[i]));
++        Xtl_FreeUnit(unit);
++    }
++    CHECK(Xtl_Eval(ip,"proc a {} {expr {1+2}}; proc b {} {expr {3+4}}") == XTL_OK);
++    Xtl_ILUnit *u = Xtl_CompileProc(ip,"a",NULL,0); CHECK(u);
++    Xtl_Obj *arg = Xtl_NewStringObj("b",-1); CHECK(arg);
++    CHECK(Xtl_ExecProcUnit(ip,u,"b",1,&arg)==XTL_ERROR);
++    Xtl_DecrRefCount(arg); Xtl_FreeUnit(u); Xtl_DeleteInterp(ip); return 0;
++}

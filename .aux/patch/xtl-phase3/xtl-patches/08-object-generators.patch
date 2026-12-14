@@ -1,0 +1,188 @@
+diff --git a/cornerstone/Xtl/library/generator.tcl b/cornerstone/Xtl/library/generator.tcl
+new file mode 100644
+--- /dev/null
++++ b/cornerstone/Xtl/library/generator.tcl
+@@ -0,0 +1,38 @@
++# Explicit continuation protocol: step receives state + arguments and returns
++# {state NEW_STATE done BOOLEAN value VALUE}. This is not Tcl's stackful yield.
++namespace eval ::xtl::generator { variable serial 0 }
++proc ::xtl::generator::create {step initial} {
++    variable serial
++    set name ::xtl::generator::g[incr serial]
++    namespace eval $name [list set step $step]
++    namespace eval $name [list set state $initial]
++    namespace eval $name {set done 0; set busy 0}
++    proc $name {method args} [format {%s $method {*}$args} [list ::xtl::generator::dispatch $name]]
++    return $name
++}
++proc ::xtl::generator::dispatch {name method args} {
++    if {[namespace eval $name {set busy}]} {error "generator already running"}
++    switch -- $method {
++        done {if {[llength $args]} {error "wrong # args"}; return [namespace eval $name {set done}]}
++        destroy {if {[llength $args]} {error "wrong # args"}; rename $name {}; namespace delete $name; return}
++        next {
++            if {[namespace eval $name {set done}]} {error "generator exhausted"}
++            set step [namespace eval $name {set step}]
++            set state [namespace eval $name {set state}]
++            namespace eval $name {set busy 1}
++            set code [catch {
++                set reply [{*}$step $state {*}$args]
++                set newstate [dict get $reply state]
++                set done [expr {!![dict get $reply done]}]
++                set value [dict get $reply value]
++            } message options]
++            namespace eval $name {set busy 0}
++            if {$code} {return -options $options $message}
++            namespace eval $name [list set state $newstate]
++            namespace eval $name [list set done $done]
++            return $value
++        }
++        default {error "unknown generator method: $method"}
++    }
++}
++package provide xtl::generator 0.1
+diff --git a/cornerstone/Xtl/library/oo-subset.tcl b/cornerstone/Xtl/library/oo-subset.tcl
+new file mode 100644
+--- /dev/null
++++ b/cornerstone/Xtl/library/oo-subset.tcl
+@@ -0,0 +1,94 @@
++# An opt-in, script-level class model. Not a replacement for full TclOO.
++namespace eval ::xtl::oo { variable serial 0 }
++namespace eval ::xtl::oo::classes {}
++namespace eval ::xtl::oo::objects {}
++proc ::xtl::oo::qualify {name caller} {
++    if {[string match ::* $name]} {return $name}
++    if {$caller eq "::"} {return ::$name}
++    return ${caller}::$name
++}
++proc ::xtl::oo::class {operation name definition} {
++    if {$operation ne "create"} {error "expected class create name definition"}
++    set name [qualify $name [uplevel 1 {namespace current}]]
++    if {[namespace which -command $name] ne ""} {error "command already exists: $name"}
++    variable serial
++    set state ::xtl::oo::classes::c[incr serial]
++    namespace eval $state {variable methods {}; variable fields {}; variable constructor {}; variable destructor {}; variable instances 0}
++    proc ${state}::variable {args} {
++        # Fully qualify variable here: this class DSL itself has a variable command.
++        ::variable fields
++        foreach name $args {
++            if {![regexp {^[A-Za-z_][A-Za-z_0-9]*$} $name] || [string match __xtl_* $name]} {error "invalid object field: $name"}
++            if {$name ni $fields} {lappend fields $name}
++        }
++    }
++    proc ${state}::constructor {arglist body} {::variable constructor; set constructor [list $arglist $body]}
++    proc ${state}::destructor {body} {::variable destructor; set destructor [list {} $body]}
++    # method must use the builtin, not the class DSL's shadowing variable.
++    proc ${state}::method {name arglist body} {::variable methods; dict set methods $name [list $arglist $body]}
++    if {[catch {namespace eval $state $definition} message options]} {
++        namespace delete $state
++        return -options $options $message
++    }
++    proc $name {method args} [format {%s $method {*}$args} [list ::xtl::oo::classdispatch $state $name]]
++    return $name
++}
++proc ::xtl::oo::runmethod {state spec args} {
++    set class [namespace eval $state {set __xtl_class}]
++    set fields [namespace eval $class {set fields}]
++    set body ""
++    foreach field $fields {append body [list ::variable $field] "\n"}
++    append body [lindex $spec 1]
++    return [apply [list [lindex $spec 0] $body $state] {*}$args]
++}
++proc ::xtl::oo::classdispatch {state public method args} {
++    variable serial
++    if {$method eq "destroy"} {
++        if {[llength $args]} {error "wrong # args: destroy"}
++        if {[namespace eval $state {set instances}] != 0} {error "class still has instances"}
++        rename $public {}; namespace delete $state; return
++    }
++    if {$method eq "new"} {
++        set name ::xtl::oo::objects::instance[incr serial]
++    } elseif {$method eq "create" && [llength $args]} {
++        set name [qualify [lindex $args 0] [uplevel 2 {namespace current}]]
++        set args [lrange $args 1 end]
++    } else {error "expected new, create, or destroy"}
++    if {[namespace which -command $name] ne ""} {error "command already exists: $name"}
++    set obj ::xtl::oo::objects::o[incr serial]
++    namespace eval $obj [list set __xtl_class $state]
++    namespace eval $obj [list set __xtl_name $name]
++    namespace eval $obj {set __xtl_destroying 0}
++    proc ${obj}::my {method args} [format {%s $method {*}$args} [list ::xtl::oo::invoke $obj]]
++    proc ${obj}::self {} [list return $name]
++    proc $name {method args} [format {%s $method {*}$args} [list ::xtl::oo::invoke $obj]]
++    namespace eval $state {incr instances}
++    set ctor [namespace eval $state {set constructor}]
++    if {[catch {
++        if {$ctor eq ""} {
++            if {[llength $args]} {error "constructor takes no arguments"}
++        } else {runmethod $obj $ctor {*}$args}
++    } message options]} {
++        rename $name {}; namespace delete $obj; namespace eval $state {incr instances -1}
++        return -options $options $message
++    }
++    return $name
++}
++proc ::xtl::oo::invoke {state method args} {
++    set class [namespace eval $state {set __xtl_class}]
++    set public [namespace eval $state {set __xtl_name}]
++    if {$method eq "destroy"} {
++        if {[llength $args]} {error "wrong # args: destroy"}
++        if {[namespace eval $state {set __xtl_destroying}]} {error "recursive destruction"}
++        namespace eval $state {set __xtl_destroying 1}
++        set dtor [namespace eval $class {set destructor}]
++        set code [catch {if {$dtor ne ""} {runmethod $state $dtor}} message options]
++        rename $public {}; namespace delete $state; namespace eval $class {incr instances -1}
++        if {$code} {return -options $options $message}
++        return
++    }
++    set methods [namespace eval $class {set methods}]
++    if {![dict exists $methods $method]} {error "unknown method: $method"}
++    return [runmethod $state [dict get $methods $method] {*}$args]
++}
++package provide xtl::oo 0.1
+diff --git a/cornerstone/Xtl/tests/phase3/CMakeLists.txt b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
+--- a/cornerstone/Xtl/tests/phase3/CMakeLists.txt
++++ b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
+@@ -23,3 +23,8 @@
+     add_test(NAME phase3_tcp_client COMMAND ${Python3_EXECUTABLE}
+         ${CMAKE_CURRENT_SOURCE_DIR}/socket_test.py $<TARGET_FILE:xtlsh>)
+ endif()
++
++add_test(NAME phase3_oo_and_generator COMMAND $<TARGET_FILE:xtlsh>
++    ${CMAKE_CURRENT_SOURCE_DIR}/oo_test.tcl
++    ${CMAKE_CURRENT_SOURCE_DIR}/../../library/oo-subset.tcl
++    ${CMAKE_CURRENT_SOURCE_DIR}/../../library/generator.tcl)
+diff --git a/cornerstone/Xtl/tests/phase3/oo_test.tcl b/cornerstone/Xtl/tests/phase3/oo_test.tcl
+new file mode 100644
+--- /dev/null
++++ b/cornerstone/Xtl/tests/phase3/oo_test.tcl
+@@ -0,0 +1,29 @@
++source [lindex $argv 0]
++source [lindex $argv 1]
++proc check {condition} {if {![uplevel 1 [list expr $condition]]} {error "failed: $condition"}}
++set destroyed 0
++::xtl::oo::class create Counter {
++    variable n
++    constructor {start} {set n $start}
++    method incr {delta} {::incr n $delta}
++    method get {} {return $n}
++    method twice {} {return [my incr 2]}
++    destructor {::incr ::destroyed}
++}
++set a [Counter new 10]
++set b [Counter create second 3]
++check {[$a twice] == 12 && [$a get] == 12 && [$b get] == 3}
++check {[$b incr 4] == 7}
++check {[catch {Counter destroy}] == 1}
++$a destroy
++$b destroy
++check {$destroyed == 2}
++Counter destroy
++check {[namespace which -command ::Counter] eq ""}
++proc step {state} {return [dict create state [expr {$state+1}] done [expr {$state>=2}] value $state]}
++set g [::xtl::generator::create step 0]
++check {[$g next] == 0 && ![$g done]}
++check {[$g next] == 1 && ![$g done]}
++check {[$g next] == 2 && [$g done]}
++check {[catch {$g next}] == 1}
++$g destroy

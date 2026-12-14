@@ -1,0 +1,170 @@
+diff --git a/cornerstone/Xtl/CMakeLists.txt b/cornerstone/Xtl/CMakeLists.txt
+--- a/cornerstone/Xtl/CMakeLists.txt
++++ b/cornerstone/Xtl/CMakeLists.txt
+@@ -204,6 +204,9 @@
+ target_include_directories(ildump PRIVATE src)
+ 
+ add_executable(tcl2c tools/tcl2c.c)
++add_executable(xtl-aot tools/xtl-aot.c)
++target_include_directories(xtl-aot PRIVATE src src/il)
++target_link_libraries(xtl-aot PRIVATE xtl)
+ 
+ if(BUILD_TESTING)
+     add_subdirectory(tests)
+@@ -226,7 +229,7 @@
+ endif()
+ configure_file(cmake/Xtl.pc.in xtl.pc @ONLY)
+ 
+-install(TARGETS xtl xtlsh ildump tcl2c EXPORT XtlTargets
++install(TARGETS xtl xtlsh ildump tcl2c xtl-aot EXPORT XtlTargets
+     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+ )
+diff --git a/cornerstone/Xtl/tests/phase3/CMakeLists.txt b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
+--- a/cornerstone/Xtl/tests/phase3/CMakeLists.txt
++++ b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
+@@ -12,3 +12,9 @@
+     get_filename_component(name "${source}" NAME_WE)
+     add_test(NAME phase3_${name} COMMAND $<TARGET_FILE:xtlsh> "${source}")
+ endforeach()
++
++find_package(Python3 QUIET COMPONENTS Interpreter)
++if(Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING AND UNIX)
++    add_test(NAME phase3_aot COMMAND ${Python3_EXECUTABLE}
++        ${CMAKE_CURRENT_SOURCE_DIR}/aot_test.py $<TARGET_FILE:xtl-aot> ${CMAKE_C_COMPILER})
++endif()
+diff --git a/cornerstone/Xtl/tests/phase3/aot_test.py b/cornerstone/Xtl/tests/phase3/aot_test.py
+new file mode 100644
+--- /dev/null
++++ b/cornerstone/Xtl/tests/phase3/aot_test.py
+@@ -0,0 +1,20 @@
++import pathlib, subprocess, sys, tempfile
++
++def run(args, **kw):
++    return subprocess.run(args, text=True, capture_output=True, timeout=30, **kw)
++
++with tempfile.TemporaryDirectory() as d:
++    p=pathlib.Path(d); source=p/'program.c'; exe=p/'program'
++    r=run([sys.argv[1],'-e','$x * 2 + $y','-o',str(source)])
++    assert r.returncode==0,r.stderr
++    r=run([sys.argv[2],'-std=c17','-Wall','-Wextra','-Werror',str(source),'-o',str(exe)])
++    assert r.returncode==0,r.stderr
++    for a,b in [(20,2),(-2,5),(0,0),(100000,1000)]:
++        r=run([str(exe),str(a),str(b)])
++        assert r.returncode==0 and r.stdout.strip()==str(a*2+b),r
++    assert run([str(exe),'010','1']).returncode==3
++    assert run([str(exe),'999999999999999999999999999999','0']).returncode==3
++    assert run([str(exe),'1']).returncode==2
++    before=source.read_bytes()
++    assert run([sys.argv[1],'-e','[exec bad]','-o',str(source)]).returncode!=0
++    assert source.read_bytes()==before
+diff --git a/cornerstone/Xtl/tools/aot_integer.h b/cornerstone/Xtl/tools/aot_integer.h
+new file mode 100644
+--- /dev/null
++++ b/cornerstone/Xtl/tools/aot_integer.h
+@@ -0,0 +1,68 @@
++#ifndef XTL_AOT_INTEGER_H
++#define XTL_AOT_INTEGER_H
++#include "il.h"
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <errno.h>
++#include <limits.h>
++/* Canonical integer grammar avoids Tcl radix and float ambiguities. */
++static int aot_decimal(const char *s) {
++    if (!s || !*s) return 0;
++    if (*s == '-') ++s;
++    if (!*s || (*s=='0' && s[1])) return 0;
++    while (*s) { if (*s<'0' || *s>'9') return 0; ++s; }
++    return 1;
++}
++static int aot_emit(FILE *out, const Xtl_ILUnit *u, FILE *diagnostic) {
++    const char **names = calloc(u->count, sizeof *names);
++    if (!names) return 0;
++    size_t count = 0;
++    int valid = u->resultTemp >= 0;
++    for (size_t i=0; valid && i<u->count; ++i) {
++        const Xtl_ILInsn *in=&u->insns[i];
++        switch (in->op) {
++        case XTL_IL_CONST: valid=aot_decimal(in->text); break;
++        case XTL_IL_LOADVAR: {
++            size_t k=0; while(k<count && strcmp(names[k],in->text)) ++k;
++            if(k==count) names[count++]=in->text;
++            break;
++        }
++        case XTL_IL_ADD: case XTL_IL_SUB: case XTL_IL_MUL: case XTL_IL_DONE: break;
++        default: valid=0;
++        }
++    }
++    if (!valid) { free(names); return 0; }
++    if (diagnostic) {
++        fputs("argument order:",diagnostic);
++        for(size_t i=0;i<count;++i) fprintf(diagnostic," %s",names[i]);
++        fputc('\n',diagnostic);
++    }
++    fputs("/* Xtl AOT: checked native signed-long arithmetic; no Tcl evaluator. */\n"
++          "#include <stdio.h>\n#include <stdlib.h>\n#include <limits.h>\n#include <errno.h>\n"
++          "static int parse(const char*s,long*v){const char*p=s;if(*p=='-')++p;"
++          "if(!*p||(*p=='0'&&p[1]))return 0;for(;*p;++p)if(*p<'0'||*p>'9')return 0;"
++          "char*e;errno=0;*v=strtol(s,&e,10);return !errno&&!*e;}\n"
++          "static int op(char k,long a,long b,long*r){switch(k){"
++          "case '+':if((b>0&&a>LONG_MAX-b)||(b<0&&a<LONG_MIN-b))return 0;*r=a+b;return 1;"
++          "case '-':if((b<0&&a>LONG_MAX+b)||(b>0&&a<LONG_MIN+b))return 0;*r=a-b;return 1;"
++          "case '*':if(a>0){if(b>LONG_MAX/a||b<LONG_MIN/a)return 0;}"
++          "else if(a<0){if((b>0&&a<LONG_MIN/b)||(b<0&&b<LONG_MAX/a))return 0;}*r=a*b;return 1;"
++          "default:return 0;}}\n",out);
++    fprintf(out,"int main(int argc,char**argv){long t[%d]={0};(void)argv;(void)op;(void)parse;\n",u->numTmps);
++    fprintf(out,"if(argc!=%zu){fputs(\"wrong number of arguments\\n\",stderr);return 2;}\n",count+1);
++    for (size_t i=0;i<u->count;++i) {
++        const Xtl_ILInsn *in=&u->insns[i];
++        if(in->op==XTL_IL_CONST) fprintf(out,"if(!parse(\"%s\",&t[%d]))goto range;\n",in->text,in->dst);
++        else if(in->op==XTL_IL_LOADVAR) {
++            size_t k=0; while(strcmp(names[k],in->text))++k;
++            fprintf(out,"if(!parse(argv[%zu],&t[%d]))goto range;\n",k+1,in->dst);
++        } else if(in->op!=XTL_IL_DONE) {
++            char op=in->op==XTL_IL_ADD?'+':in->op==XTL_IL_SUB?'-':'*';
++            fprintf(out,"if(!op('%c',t[%d],t[%d],&t[%d]))goto range;\n",op,in->src1,in->src2,in->dst);
++        }
++    }
++    fprintf(out,"printf(\"%%ld\\n\",t[%d]);return 0;\nrange:fputs(\"outside native integer subset\\n\",stderr);return 3;}\n",u->resultTemp);
++    free(names); return !ferror(out);
++}
++#endif
+diff --git a/cornerstone/Xtl/tools/xtl-aot.c b/cornerstone/Xtl/tools/xtl-aot.c
+new file mode 100644
+--- /dev/null
++++ b/cornerstone/Xtl/tools/xtl-aot.c
+@@ -0,0 +1,32 @@
++/* Generate standalone C for a validated, deliberately bounded expr subset. */
++#include "il/il.h"
++#include "compiler/expr.h"
++#include "aot_integer.h"
++int main(int argc,char **argv) {
++    if(argc!=5 || strcmp(argv[1],"-e") || strcmp(argv[3],"-o")) {
++        fprintf(stderr,"usage: %s -e 'integer expression' -o file.c\n",argv[0]); return 2;
++    }
++    Xtl_ILUnit u; Xtl_ILUnitInit(&u);
++    u.resultTemp=Xtl_LowerArithmetic(&u,argv[2],strlen(argv[2]),1);
++    char error[256]; int rc=1;
++    if(u.resultTemp<0 || !Xtl_ILEmitDone(&u) || Xtl_ILVerify(&u,error,sizeof error)) {
++        fputs("unsupported or invalid expression\n",stderr); goto done;
++    }
++    /* Generate in memory-backed temporary storage first; do not truncate the
++     * requested destination for an unsupported expression. */
++    FILE *tmp=tmpfile();
++    if(!tmp) { perror("tmpfile"); goto done; }
++    if(!aot_emit(tmp,&u,stderr) || fflush(tmp) || fseek(tmp,0,SEEK_SET)) {
++        fputs("unsupported native subset or output error\n",stderr); fclose(tmp); goto done;
++    }
++    FILE *out=fopen(argv[4],"wb");
++    if(!out) { perror(argv[4]); fclose(tmp); goto done; }
++    char buf[4096]; size_t n; int ok=1;
++    while((n=fread(buf,1,sizeof buf,tmp))!=0) if(fwrite(buf,1,n,out)!=n){ok=0;break;}
++    if(ferror(tmp))ok=0;
++    if(fclose(out))ok=0;
++    fclose(tmp); rc=ok?0:1;
++    if(!ok) fputs("output write failed\n",stderr);
++done:
++    Xtl_ILUnitFree(&u); return rc;
++}

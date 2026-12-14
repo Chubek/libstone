@@ -1,0 +1,160 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Millstone patch <patch@example.invalid>
+Date: Mon, 14 Dec 2026 21:14:32 +0000
+Subject: [PATCH 3/3] rfid
+
+---
+ millstone/MANIFEST.yaml                 | 13 ++++-
+ millstone/examples/modules/ident-rfid.c |  4 ++
+ millstone/kernels/mulib-rfid.h          | 68 +++++++++++++++++++++++++
+ millstone/manual/mulib-rfid.md          | 13 +++++
+ millstone/tests/test-ident-rfid.c       |  8 +++
+ 5 files changed, 104 insertions(+), 2 deletions(-)
+ create mode 100644 millstone/examples/modules/ident-rfid.c
+ create mode 100644 millstone/kernels/mulib-rfid.h
+ create mode 100644 millstone/manual/mulib-rfid.md
+ create mode 100644 millstone/tests/test-ident-rfid.c
+
+diff --git a/millstone/MANIFEST.yaml b/millstone/MANIFEST.yaml
+index c036bbd..9531592 100644
+--- a/millstone/MANIFEST.yaml
++++ b/millstone/MANIFEST.yaml
+@@ -7,10 +7,19 @@ inspiration:
+ - ctl (user-supplied)
+ - klib (user-supplied)
+ license: MIT
+-module_count: 2334
+-implemented_module_count: 1590
++module_count: 2335
++implemented_module_count: 1591
+ bounded_module_count: 744
+ modules:
++- name: rfid
++  header: kernels/mulib-rfid.h
++  manual: manual/mulib-rfid.md
++  macro: MULIB_IMPL_RFID
++  purpose: RFID NFC frame checks UID inventory EPC SGTIN-96 and NDEF data codecs.
++  dependencies: []
++  status: implemented
++  example: examples/modules/ident-rfid.c
++  test: tests/test-ident-rfid.c
+ - name: qrcode
+   header: kernels/mulib-qrcode.h
+   manual: manual/mulib-qrcode.md
+diff --git a/millstone/examples/modules/ident-rfid.c b/millstone/examples/modules/ident-rfid.c
+new file mode 100644
+index 0000000..d26b5c2
+--- /dev/null
++++ b/millstone/examples/modules/ident-rfid.c
+@@ -0,0 +1,4 @@
++#define MULIB_IMPL_RFID
++#include "mulib-rfid.h"
++#include <stdio.h>
++int main(void){uint8_t frame[13];size_t n;if(!mulib_rfid_v_inventory(NULL,0,frame,sizeof frame,&n))return 1;for(size_t i=0;i<n;i++)printf("%02X%s",(unsigned)frame[i],i+1==n?"\n":" ");return 0;}
+diff --git a/millstone/kernels/mulib-rfid.h b/millstone/kernels/mulib-rfid.h
+new file mode 100644
+index 0000000..ffad391
+--- /dev/null
++++ b/millstone/kernels/mulib-rfid.h
+@@ -0,0 +1,68 @@
++/* ISO C11 RFID/NFC data-link helpers. Define MULIB_IMPL_RFID in one TU. */
++#ifndef MULIB_RFID_H
++#define MULIB_RFID_H
++#include <stddef.h>
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef enum { MULIB_RFID_CRC_A, MULIB_RFID_CRC_B, MULIB_RFID_CRC_15693 } mulib_rfid_crc_kind;
++/* CRC wire order is low byte first. Returns 1 or 0 for invalid arguments. */
++int mulib_rfid_crc(mulib_rfid_crc_kind kind,const uint8_t *bytes,size_t n,uint16_t *out);
++int mulib_rfid_crc_check(mulib_rfid_crc_kind kind,const uint8_t *frame,size_t n);
++/* ISO 14443-A UID: complete cascade blocks (4 data bytes + BCC),
++ * with one SAK byte per level (already CRC-verified by transport). */
++int mulib_rfid_uid_a(const uint8_t *blocks,const uint8_t *sak,size_t levels,uint8_t uid[10],size_t *len);
++/* ISO 15693 inventory, no AFI, one slot; mask bits in wire order, LSB first. */
++int mulib_rfid_v_inventory(const uint8_t *mask,unsigned bits,uint8_t *frame,size_t cap,size_t *len);
++/* Inventory response includes CRC, UID returned in conventional MSB-first order. */
++int mulib_rfid_v_inventory_response(const uint8_t *frame,size_t n,uint8_t uid[8],uint8_t *dsfid);
++/* LF EM4100: normalized 64-bit frame, one byte per bit, MSB first. */
++int mulib_rfid_em4100_decode(const uint8_t bits[64],uint8_t id[5]);
++/* EPC SGTIN-96: numeric fields, partition specifies decimal digit widths.
++ * This is a data-format codec, not a tag programmer. */
++typedef struct { uint8_t filter,partition; uint32_t item_reference; uint64_t company_prefix,serial; } mulib_rfid_sgtin96;
++int mulib_rfid_sgtin96_encode(const mulib_rfid_sgtin96 *epc,uint8_t bytes[12]);
++int mulib_rfid_sgtin96_decode(const uint8_t bytes[12],mulib_rfid_sgtin96 *epc);
++/* Nonchunked NFC Data Exchange Format (NDEF). Views borrow input storage. */
++typedef struct { uint8_t tnf,first,last; const uint8_t *type,*id,*payload; size_t type_len,id_len,payload_len; } mulib_rfid_ndef_record;
++int mulib_rfid_ndef_next(const uint8_t *message,size_t n,size_t *offset,mulib_rfid_ndef_record *record);
++int mulib_rfid_ndef_write(const mulib_rfid_ndef_record *record,uint8_t *out,size_t cap,size_t *len);
++/* Locate first NDEF TLV in Type 2/5 data area (not including capability container). */
++int mulib_rfid_ndef_tlv(const uint8_t *bytes,size_t n,const uint8_t **message,size_t *len);
++/* NDEF well-known Text record view; encoding is 0=UTF-8, 1=UTF-16. */
++int mulib_rfid_ndef_text(const mulib_rfid_ndef_record *r,const uint8_t **lang,size_t *lang_len,const uint8_t **text,size_t *text_len,int *utf16);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_RFID) && !defined(MULIB_RFID_IMPLEMENTED)
++#define MULIB_RFID_IMPLEMENTED
++#include <string.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++int mulib_rfid_crc(mulib_rfid_crc_kind kind,const uint8_t *p,size_t n,uint16_t *out){if(kind<MULIB_RFID_CRC_A||kind>MULIB_RFID_CRC_15693||(!p&&n)||!out)return 0;uint16_t c=kind==MULIB_RFID_CRC_A?0x6363:0xffff;for(size_t i=0;i<n;i++){c^=p[i];for(int j=0;j<8;j++)c=(uint16_t)((c>>1)^((c&1)?0x8408:0));}*out=kind==MULIB_RFID_CRC_A?c:(uint16_t)~c;return 1;}
++int mulib_rfid_crc_check(mulib_rfid_crc_kind k,const uint8_t *p,size_t n){uint16_t c;if(!p||n<2||!mulib_rfid_crc(k,p,n-2,&c))return 0;return p[n-2]==(uint8_t)c&&p[n-1]==(uint8_t)(c>>8);}
++int mulib_rfid_uid_a(const uint8_t *b,const uint8_t *sak,size_t levels,uint8_t uid[10],size_t *len){uint8_t t[10];size_t p=0;if(!b||!sak||!uid||!len||levels<1||levels>3)return 0;for(size_t i=0;i<levels;i++){const uint8_t *q=b+5*i;int more=i+1<levels;if((q[0]^q[1]^q[2]^q[3])!=q[4]||!!(sak[i]&4)!=more)return 0;if(more){if(q[0]!=0x88)return 0;memcpy(t+p,q+1,3);p+=3;}else{if(q[0]==0x88)return 0;memcpy(t+p,q,4);p+=4;}}memcpy(uid,t,p);*len=p;return 1;}
++int mulib_rfid_v_inventory(const uint8_t *mask,unsigned bits,uint8_t *out,size_t cap,size_t *len){uint8_t t[13]={0x26,0x01,0};uint16_t c;if(bits>64||(!mask&&bits)||!out||!len)return 0;size_t n=(bits+7)/8,p=3+n;if(cap<p+2)return 0;t[2]=(uint8_t)bits;if(n)memcpy(t+3,mask,n);if(bits%8)t[p-1]&=(uint8_t)((1u<<(bits%8))-1);mulib_rfid_crc(MULIB_RFID_CRC_15693,t,p,&c);t[p++]=(uint8_t)c;t[p++]=(uint8_t)(c>>8);memcpy(out,t,p);*len=p;return 1;}
++int mulib_rfid_v_inventory_response(const uint8_t *f,size_t n,uint8_t uid[8],uint8_t *dsfid){if(!f||!uid||!dsfid||n!=12||(f[0]&1)||!mulib_rfid_crc_check(MULIB_RFID_CRC_15693,f,n))return 0;uint8_t t[8];for(int i=0;i<8;i++)t[i]=f[9-i];*dsfid=f[1];memcpy(uid,t,8);return 1;}
++int mulib_rfid_em4100_decode(const uint8_t b[64],uint8_t id[5]){uint8_t t[5]={0},col[4]={0};if(!b||!id)return 0;for(int i=0;i<64;i++)if(b[i]>1)return 0;for(int i=0;i<9;i++)if(!b[i])return 0;for(int r=0;r<10;r++){unsigned d=0,p=0;for(int j=0;j<4;j++){unsigned v=b[9+5*r+j];p^=v;col[j]^=(uint8_t)v;d=(d<<1)|v;}if(p!=b[13+5*r])return 0;t[r/2]|=(uint8_t)(d<<(r%2?0:4));}for(int j=0;j<4;j++)if(col[j]!=b[59+j])return 0;if(b[63])return 0;memcpy(id,t,5);return 1;}
++static const unsigned mr_cpbits[7]={40,37,34,30,27,24,20};
++static const unsigned mr_itbits[7]={4,7,10,14,17,20,24};
++static const uint64_t mr_cplimit[7]={UINT64_C(1000000000000),UINT64_C(100000000000),UINT64_C(10000000000),UINT64_C(1000000000),UINT64_C(100000000),UINT64_C(10000000),UINT64_C(1000000)};
++static const uint32_t mr_itlimit[7]={10,100,1000,10000,100000,1000000,10000000};
++static int mr_valid(const mulib_rfid_sgtin96 *e){return e&&e->partition<7&&e->filter<8&&e->company_prefix<mr_cplimit[e->partition]&&e->item_reference<mr_itlimit[e->partition]&&e->serial<(UINT64_C(1)<<38);}
++static void mr_put(uint8_t *b,unsigned *p,uint64_t v,unsigned n){while(n){--n;b[*p/8]|=(uint8_t)(((v>>n)&1)<<(7-*p%8));(*p)++;}}
++static uint64_t mr_get(const uint8_t *b,unsigned *p,unsigned n){uint64_t v=0;while(n--){v=(v<<1)|((b[*p/8]>>(7-*p%8))&1);(*p)++;}return v;}
++int mulib_rfid_sgtin96_encode(const mulib_rfid_sgtin96 *e,uint8_t b[12]){uint8_t t[12]={0};unsigned p=0;if(!b||!mr_valid(e))return 0;mr_put(t,&p,0x30,8);mr_put(t,&p,e->filter,3);mr_put(t,&p,e->partition,3);mr_put(t,&p,e->company_prefix,mr_cpbits[e->partition]);mr_put(t,&p,e->item_reference,mr_itbits[e->partition]);mr_put(t,&p,e->serial,38);memcpy(b,t,12);return 1;}
++int mulib_rfid_sgtin96_decode(const uint8_t b[12],mulib_rfid_sgtin96 *e){mulib_rfid_sgtin96 t;unsigned p=0;if(!b||!e||mr_get(b,&p,8)!=0x30)return 0;t.filter=(uint8_t)mr_get(b,&p,3);t.partition=(uint8_t)mr_get(b,&p,3);if(t.partition>6)return 0;t.company_prefix=mr_get(b,&p,mr_cpbits[t.partition]);t.item_reference=(uint32_t)mr_get(b,&p,mr_itbits[t.partition]);t.serial=mr_get(b,&p,38);if(!mr_valid(&t))return 0;*e=t;return 1;}
++static int mr_ndef_valid(const mulib_rfid_ndef_record *r){if(!r||r->tnf>5||r->first>1||r->last>1||r->type_len>255||r->id_len>255||r->payload_len>UINT32_MAX||(!r->type&&r->type_len)||(!r->id&&r->id_len)||(!r->payload&&r->payload_len))return 0;if(r->tnf==0)return !r->type_len&&!r->id_len&&!r->payload_len;if(r->tnf==5)return !r->type_len;return r->type_len!=0;}
++int mulib_rfid_ndef_next(const uint8_t *m,size_t n,size_t *offset,mulib_rfid_ndef_record *r){mulib_rfid_ndef_record t;size_t p,tl,il=0,pl;unsigned h;if(!m||!offset||!r||*offset>n)return 0;p=*offset;if(n-p<2)return 0;h=m[p++];tl=m[p++];if((h&0x20)||!!(h&0x80)!=(*offset==0))return 0;if(h&0x10){if(n-p<1)return 0;pl=m[p++];}else{if(n-p<4)return 0;pl=((uint32_t)m[p]<<24)|((uint32_t)m[p+1]<<16)|((uint32_t)m[p+2]<<8)|m[p+3];p+=4;}if(h&8){if(n-p<1)return 0;il=m[p++];}if(tl>n-p)return 0;t.type=m+p;p+=tl;if(il>n-p)return 0;t.id=m+p;p+=il;if(pl>n-p)return 0;t.payload=m+p;p+=pl;t.tnf=(uint8_t)(h&7);t.first=(uint8_t)!!(h&128);t.last=(uint8_t)!!(h&64);t.type_len=tl;t.id_len=il;t.payload_len=pl;if(!mr_ndef_valid(&t)||t.last!=(p==n))return 0;*r=t;*offset=p;return 1;}
++int mulib_rfid_ndef_write(const mulib_rfid_ndef_record *r,uint8_t *o,size_t cap,size_t *len){if(!o||!len||!mr_ndef_valid(r))return 0;size_t p=0,head=2+(r->payload_len<=255?1:4)+(r->id_len?1:0);if(head>cap||r->type_len>cap-head||r->id_len>cap-head-r->type_len||r->payload_len>cap-head-r->type_len-r->id_len)return 0;o[p++]=(uint8_t)((r->first?128:0)|(r->last?64:0)|(r->payload_len<=255?16:0)|(r->id_len?8:0)|r->tnf);o[p++]=(uint8_t)r->type_len;if(r->payload_len<=255)o[p++]=(uint8_t)r->payload_len;else for(int i=3;i>=0;i--)o[p++]=(uint8_t)(r->payload_len>>(8*i));if(r->id_len)o[p++]=(uint8_t)r->id_len;if(r->type_len)memcpy(o+p,r->type,r->type_len);p+=r->type_len;if(r->id_len)memcpy(o+p,r->id,r->id_len);p+=r->id_len;if(r->payload_len)memcpy(o+p,r->payload,r->payload_len);p+=r->payload_len;*len=p;return 1;}
++int mulib_rfid_ndef_tlv(const uint8_t *b,size_t n,const uint8_t **msg,size_t *len){if(!b||!msg||!len)return 0;size_t p=0;while(p<n){unsigned t=b[p++];if(t==0)continue;if(t==0xfe||p==n)return 0;size_t l=b[p++];if(l==255){if(n-p<2)return 0;l=(size_t)b[p]*256+b[p+1];p+=2;if(l<255)return 0;}if(l>n-p)return 0;if(t==3){*msg=b+p;*len=l;return 1;}p+=l;}return 0;}
++int mulib_rfid_ndef_text(const mulib_rfid_ndef_record *r,const uint8_t **lang,size_t *ll,const uint8_t **text,size_t *tl,int *utf16){if(!r||!lang||!ll||!text||!tl||!utf16||r->tnf!=1||r->type_len!=1||!r->type||r->type[0]!='T'||!r->payload||!r->payload_len)return 0;unsigned status=r->payload[0],n=status&63;if((status&64)||!n||n>r->payload_len-1)return 0;*lang=r->payload+1;*ll=n;*text=r->payload+1+n;*tl=r->payload_len-1-n;*utf16=!!(status&128);return 1;}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/manual/mulib-rfid.md b/millstone/manual/mulib-rfid.md
+new file mode 100644
+index 0000000..01bade0
+--- /dev/null
++++ b/millstone/manual/mulib-rfid.md
+@@ -0,0 +1,13 @@
++# mulib-rfid
++
++ISO C11, header-only; define `MULIB_IMPL_RFID` in one translation unit. Standard C headers only, no heap allocation or hardware-specific dependencies. The caller supplies complete byte frames or normalized bits, and any reader transport. Functions return 1 for valid/successful operations, 0 otherwise. Outputs unchanged on failure; buffers must not overlap. Fixed-size array arguments must point to the documented number of bytes.
++
++- ISO 14443 CRC-A (initial 0x6363), CRC-B and ISO 15693 CRC (initial 0xffff, final complement); reflected polynomial 0x8408; little-endian wire CRC. UID assembly checks each BCC and SAK cascade bit, removes cascade tags, handles 4/7/10-byte UIDs. It does not run anticollision or verify SAK CRC itself.
++- ISO 15693 high-data-rate, one-slot inventory request with optional UID mask (no AFI), and CRC-checked success response (DSFID + conventional most-significant-byte-first UID). No RF timing or collision resolution.
++- EM4100 64-bit normalized-frame decoder checks nine header bits, ten row parity bits, four column parity bits and stop bit. No waveform decoding.
++- EPC SGTIN-96 packing/unpacking, header 0x30, partitions 0–6, decimal field bounds and 38-bit serial. Numeric company/item fields must be zero-padded to the partition's prescribed decimal widths when rendered as text. No UHF radio control or tag programming.
++- NFC NDEF nonchunked record reader/writer, short/long payload lengths, ID field, TNF and message boundary checks; Type 2/5 TLV discovery and well-known Text record view. Views borrow input memory. Parsing starts with offset=0; advance until offset==message length. Text helper returns encoding indicator and raw text bytes, not a Unicode transcoder. Chunked records and reserved TNFs are rejected. Not a complete NFC Forum tag stack.
++
++RFID tags and readers need a physical RF front end (USB, UART, SPI or other supported hardware). This kernel neither controls a device nor authenticates tags; UID/CRC checks are not proof of authenticity. No external reader middleware is required by the codec.
++
++`cc -std=c11 -Ikernels tests/test-ident-rfid.c -o /tmp/rfid && /tmp/rfid`
+diff --git a/millstone/tests/test-ident-rfid.c b/millstone/tests/test-ident-rfid.c
+new file mode 100644
+index 0000000..5fa5a58
+--- /dev/null
++++ b/millstone/tests/test-ident-rfid.c
+@@ -0,0 +1,8 @@
++#define MULIB_IMPL_RFID
++#include "mulib-rfid.h"
++#ifdef NDEBUG
++#undef NDEBUG
++#endif
++#include <assert.h>
++#include <stdio.h>
++int main(void){uint16_t crc;const uint8_t check[]="123456789";assert(mulib_rfid_crc(MULIB_RFID_CRC_A,check,9,&crc)&&crc==0xbf05);assert(mulib_rfid_crc(MULIB_RFID_CRC_B,check,9,&crc)&&crc==0x906e);uint8_t f[512],uid[10],sak[]={4,0};size_t n,z;const uint8_t blocks[]={0x88,1,2,3,0x88,4,5,6,7,0};assert(mulib_rfid_uid_a(blocks,sak,2,uid,&n)&&n==7&&!memcmp(uid,"\1\2\3\4\5\6\7",7));assert(mulib_rfid_v_inventory(NULL,0,f,sizeof f,&n)&&n==5&&mulib_rfid_crc_check(MULIB_RFID_CRC_15693,f,n));const uint8_t inv[]={0,0x12,1,2,3,4,5,6,7,0xe0};memcpy(f,inv,10);mulib_rfid_crc(MULIB_RFID_CRC_15693,f,10,&crc);f[10]=(uint8_t)crc;f[11]=(uint8_t)(crc>>8);uint8_t dsfid;assert(mulib_rfid_v_inventory_response(f,12,uid,&dsfid)&&dsfid==0x12&&uid[0]==0xe0&&uid[7]==1);f[3]^=1;assert(!mulib_rfid_v_inventory_response(f,12,uid,&dsfid));for(int i=0;i<7;i++){mulib_rfid_sgtin96 e={3,(uint8_t)i,1,123456,UINT64_C(123456789)},d;assert(mulib_rfid_sgtin96_encode(&e,f)&&mulib_rfid_sgtin96_decode(f,&d));assert(d.filter==e.filter&&d.partition==e.partition&&d.item_reference==e.item_reference&&d.company_prefix==e.company_prefix&&d.serial==e.serial);}const uint8_t payload[]={2,'e','n','h','i'};mulib_rfid_ndef_record r={1,1,1,(const uint8_t*)"T",NULL,payload,1,0,sizeof payload},d;assert(mulib_rfid_ndef_write(&r,f,sizeof f,&n));assert(n==9&&!memcmp(f,"\xd1\x01\x05T\x02" "enhi",9));z=0;assert(mulib_rfid_ndef_next(f,n,&z,&d)&&z==n);const uint8_t *lang,*text;size_t ll,tl;int utf16;assert(mulib_rfid_ndef_text(&d,&lang,&ll,&text,&tl,&utf16)&&ll==2&&tl==2&&!utf16&&!memcmp(text,"hi",2));for(size_t i=0;i<n;i++){z=0;assert(!mulib_rfid_ndef_next(f,i,&z,&d));}uint8_t b[64]={0};for(int i=0;i<9;i++)b[i]=1;assert(mulib_rfid_em4100_decode(b,uid));b[9]=1;assert(!mulib_rfid_em4100_decode(b,uid));uint8_t tlv[]={0,3,3,0xd0,0,0,0xfe};const uint8_t *msg;assert(mulib_rfid_ndef_tlv(tlv,sizeof tlv,&msg,&z)&&z==3&&msg==tlv+3);uint8_t large[256]={0};r.payload=large;r.payload_len=sizeof large;assert(mulib_rfid_ndef_write(&r,f,sizeof f,&n)&&!(f[0]&16));z=0;assert(mulib_rfid_ndef_next(f,n,&z,&d)&&d.payload_len==256);puts("rfid OK");return 0;}

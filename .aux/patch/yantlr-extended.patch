@@ -1,0 +1,1267 @@
+diff --git a/millstone/library/yantlr/mulib-yantlr-stdlib.h b/millstone/library/yantlr/mulib-yantlr-stdlib.h
+--- a/millstone/library/yantlr/mulib-yantlr-stdlib.h
++++ b/millstone/library/yantlr/mulib-yantlr-stdlib.h
+@@ -108,3 +108,7 @@
+   X(SERVICES_PARSER_GENERATE, "Services[Parser]::Generate", 1) \
+-  X(SERVICES_RUNTIME_GENERATE, "Services[Runtime]::Generate", 1)
++  X(SERVICES_RUNTIME_GENERATE, "Services[Runtime]::Generate", 1) \
++  X(FLOW_VALIDATE, "Services[Flow]::Validate", 1) \
++  X(FLOW_ANALYZE, "Services[Flow]::Analyze", 1) \
++  X(FLOW_RUN, "Services[Flow]::Run", 1) \
++  X(FLOW_C11, "Services[Flow]::C11", 1)
+ typedef enum mulib_yantlr_stdlib_op_ {
+@@ -252,2 +256,3 @@
+ #include "mulib-yantlr-compiler.h"
++#include "mulib-yantlr-flow.h"
+ static void mulib_yantlr_stdlib_grammar_destroy_(void *p) { mulib_peg_destroy((mulib_peg_t *)p); }
+@@ -265,4 +270,6 @@
+   (void)argc;
+   *out = NULL;
++  if (op >= MULIB_Y1S_FLOW_VALIDATE_)
++    return y1f_dispatch(r, e->library->bindings[op].name, a[0], o, out);
+   if (op >= MULIB_Y1S_GEN_LANGUAGE_PROFILE_)
+     return y1c_dispatch_(r, e->library->bindings[op].name, a[0], o, out);
+diff --git a/millstone/library/yantlr/mulib-yantlr-mune.h b/millstone/library/yantlr/mulib-yantlr-mune.h
+--- a/millstone/library/yantlr/mulib-yantlr-mune.h
++++ b/millstone/library/yantlr/mulib-yantlr-mune.h
+@@ -29,4 +29,5 @@
+     ly1_lua_ null, array;
+-    size_t count;
++    size_t count, base_count;
++    void *native_context;
+     mulib_yantlr_binding_t *bindings;
+     ly1_entry_ *entries;
+@@ -122,4 +123,6 @@
+     return result;
+ }
+ 
++#include "mulib-yantlr-ly1-native.h"
++
+ static int ly1_invoke_(mulib_yantlr_run_t *r, ly1_val_ *const *a, size_t n,
+@@ -133,5 +136,7 @@
+     size_t i;
++    int activated=0;
+     *out=NULL;
+     if (!c.roots || n>256) goto done;
+     for (i=0;i<n;++i) if (!ly1_push_(&c,a[i],args+i,0)) goto done;
++    if (!(activated=ly1_native_activate_(e->owner,&c))) goto done;
+     if (mulib_mune_call(s,e->fn,args,n,&result,&err)) {
+@@ -143,4 +148,5 @@
+ done:
++    if (activated) ly1_native_deactivate_(e->owner);
+     mulib_mune_result_destroy(result);
+     mulib_mune_result_destroy(c.roots);
+     return *out!=NULL || mulib_yantlr_fail(r,MULIB_YANTLR_PROVIDER,"ly1: expected convertible arguments and one data result");
+@@ -149,3 +155,4 @@
+ void mulib_ly1_destroy(mulib_ly1_t *l) {
+     if (!l) return;
++    ly1_native_detach_(l);
+     mulib_mune_result_destroy(l->roots);
+@@ -169,2 +176,2 @@
+-    l->state=s; l->count=count;
++    l->state=s; l->count=count; l->base_count=count;
+     l->roots=mulib_mune_result_create(s);
+@@ -191,4 +198,5 @@
+     }
++    if (!ly1_native_init_(l)) goto fail;
+     return l;
+ fail:
+     mulib_ly1_destroy(l);
+diff --git a/millstone/CMakeLists.txt b/millstone/CMakeLists.txt
+--- a/millstone/CMakeLists.txt
++++ b/millstone/CMakeLists.txt
+@@ -158,3 +158,8 @@
+ if(MULIB_BUILD_TESTS)
+   enable_testing()
++  if(MULIB_BUILD_TOOLS AND UNIX AND NOT CMAKE_CROSSCOMPILING)
++    add_test(NAME mulib_yantlr_extended_smoke COMMAND sh
++      "${CMAKE_CURRENT_SOURCE_DIR}/tests/yantlr-extended-smoke.sh"
++      "$<TARGET_FILE:mulib_ly1>" "${CMAKE_CURRENT_SOURCE_DIR}")
++  endif()
+   if(MULIB_BUILD_HTTP3_INTEROP_TESTS)
+diff --git a/millstone/library/yantlr/EXTENDED.md b/millstone/library/yantlr/EXTENDED.md
+new file mode 100644
+index 0000000..44bc23c
+--- /dev/null
++++ b/millstone/library/yantlr/EXTENDED.md
+@@ -0,0 +1,176 @@
++# Extended YANTLR providers and tool driver
++
++Patch base: Libstone master `058a346ec12af562446f1bf8ef66c9a1928ac240`.
++The original scalar compiler and Y1 syntax are unchanged. The control-flow
++machine is a separate, version-1, bounded u32 execution model; it does not claim
++to implement general typed SSA, a full Lua compiler, or YBASIC.
++
++## Build and verify
++
++From `millstone/`:
++
++```sh
++cc -std=c11 -Ikernels library/yantlr/ly1.c library/yantlr/mune-runtime.c \
++   -lm -pthread -ldl -o /tmp/ly1
++/tmp/ly1 --help
++/tmp/ly1 inspect library/yantlr/flow.y1
++/tmp/ly1 services
++/tmp/ly1 check - library/yantlr/flow.y1
++/tmp/ly1 list - library/yantlr/flow.y1
++/tmp/ly1 extract - library/yantlr/flow.y1 flow.json
++/tmp/ly1 build - library/yantlr/flow.y1 /tmp/flow-generated
++cc -std=c11 -Ilibrary/yantlr -c /tmp/flow-generated/factorial.c -o /tmp/factorial.o
++sh tests/yantlr-flow-native.sh
++sh tests/yantlr-extended-smoke.sh /tmp/ly1 "$PWD"
++python3 tests/yantlr-tools-test.py
++```
++
++The legacy command `ly1 services.lua module.y1 [artifact]` remains supported.
++Use `-` for an empty user registry. `inspect` parses without evaluating;
++`check`, `list`, `extract` and `build` evaluate all declarations and can execute
++trusted providers. `build` publishes artifacts into a new POSIX directory only;
++it uses exclusive file creation and directory-relative no-follow traversal.
++Failure after publication begins triggers best-effort cleanup. This is not a
++crash-atomic transaction and must not be used in a directory controlled by an
++adversary. There is no implicit compilation or tool execution.
++
++## New `Services[Flow]` providers
++
++Every provider accepts a record with `code`, `registers`, optional `memory`,
++optional `arguments`, and optional `name`. All counts are bounded by 4096.
++Instruction rows consist of an opcode followed by operands. The instruction
++index, register index, memory index and argument index are zero-based.
++Registers and memory contain unsigned 32-bit words and start at zero. Arguments
++are read by `arg`; the argument vector is exact length. All operations wrap at
++32 bits. Shift counts are masked to 0..31. Conditional branches test nonzero.
++There is a separate 256-entry return stack; calls share registers and memory.
++
++| Row | Meaning |
++| --- | --- |
++| `["const", dst, immediate]` | Set a constant |
++| `["arg", dst, index]` | Read input argument |
++| `["mov", dst, src]` | Copy register |
++| `["add", dst, lhs, rhs]` | Add; also `sub`, `mul`, `div`, `mod` |
++| `["and", dst, lhs, rhs]` | Bitwise AND; also `or`, `xor`, `shl`, `shr` |
++| `["eq", dst, lhs, rhs]` | Equality; `lt` is unsigned comparison |
++| `["load", dst, index_register]` | Read bounded word memory |
++| `["store", index_register, value_register]` | Write bounded word memory |
++| `["jmp", target]` | Jump |
++| `["br", condition, true_target, false_target]` | Conditional branch |
++| `["call", target]` | Call instruction address, saving continuation |
++| `["ret"]` | Return from subroutine |
++| `["return", value_register]` | Exit program; requires empty return stack |
++
++`Validate` rejects malformed instructions, out-of-range operands and possible
++fallthrough off the end of the image. `Analyze` returns conservative reachability
++(instructions, reachable count, unreachable row indices). It is not a proof of
++termination, dominance, definite assignment or stack safety. `Run` additionally
++accepts `input` and optional `fuel` (1..1,000,000) and returns `status`, `value`,
++`steps`, `pc`. A dynamic trap is a result, not a failed Y1 run. Malformed specs and
++allocation failures do fail the Y1 run. `C11` produces specialized C switch cases
++and checked operations, with the public ABI:
++
++```c
++#include "y1-flow.h"
++y1f_result y1_factorial_flow(const uint32_t *args, size_t argc, size_t fuel);
++```
++
++The generated source depends on `y1-flow.h` for the common result ABI and limits;
++it does not call the bytecode interpreter. The engine is independently usable
++from C11. The result value is meaningful only on `Y1F_OK`.
++
++## Lua service-to-provider calls
++
++The existing `ly1.define` API is unchanged. While a registered service executes,
++three additional functions are dynamically installed on its `ly1` table:
++
++```lua
++ly1.define("Services[Demo]::Run", 1, function(source)
++  local parsed = ly1.parse("start <- [0-9]+;", source)
++  if not parsed.matched then error("invalid input") end
++  local image = ly1.call("Services[Compiler]::Compile", {
++    name = "demo", expr = {"add", tonumber(source), 2}
++  })
++  ly1.call("Services[IO]::Emit", "demo.c", image.c11)
++  return ly1.describe()
++end)
++```
++
++* `call(name, ...)` invokes an exact-arity **base C provider** or a base constant
++  (arity zero) in the current Y1 run. This preserves core fuel, sticky errors,
++  values and artifact staging. It cannot directly call another registered Lua
++  service; compose Lua helpers normally instead. Base callbacks must not
++  re-enter the bridge. Native providers are trusted.
++* `parse(grammar, input [, "peg"|"ebnf"])` compiles and runs a grammar in one
++  operation, hiding the opaque grammar handle from the Lua data boundary.
++* `describe()` returns an array of `{name, arity, base}` entries from the active
++  registry. It is suitable for service introspection, not a capability grant.
++
++These helpers are callback-scoped, not usable during top-level service-file
++loading. They do not make arbitrary C headers callable, and do not transport
++opaque or function values. Captured helpers cannot access a destroyed snapshot.
++The existing conversion budget and depth limits apply across nested calls.
++
++## Optional Libstone tool adapters
++
++`ly1-tools.py` is an explicit host-side preparation tool. It invokes existing
++Libstone CLI binaries (or the executable LLSynth Perl script) with argv vectors,
++never a shell. There is no automatic tool discovery. The manifest is trusted;
++inputs, executables, generated specs and scripts can themselves perform side
++effects. A timeout and result-size cap are not a security sandbox.
++
++Example manifest, relative paths resolved against the manifest directory:
++
++```json
++[
++  {"kind":"archml","key":"rv64","tool":"/path/to/archml",
++   "input":"/path/to/libstone/sandstone/archml/stdspec/riscv64.am"},
++  {"kind":"llsynth","key":"tiny","tool":"/path/to/llsynth.pl",
++   "input":"tiny.llsynth","target":"c99","mode":"interpret"}
++]
++```
++
++```sh
++python3 library/yantlr/ly1-tools.py tools.json generated-services.lua
++/tmp/ly1 services generated-services.lua
++/tmp/ly1 check generated-services.lua use-tools.y1
++```
++
++`use-tools.y1` can retrieve the prepared results:
++
++```text
++intermediary "ToolIntegration";
++set Arch Libstone[ArchML]::Load!"rv64";
++set Frontend Libstone[LLSynth]::Synthesize!"tiny";
++set JSON Services[IO]::Emit "architecture.json" (Services[JSON]::Stringify!Arch);
++set C Services[IO]::Emit "tiny.c" Frontend;
++```
++
++| Manifest `kind` | Registered Y1 service | Result |
++| --- | --- | --- |
++| `archml` | `Libstone[ArchML]::Load` | ArchML JSON output |
++| `llsynth` | `Libstone[LLSynth]::Synthesize` | Generated C99 or Python source |
++| `assembler` | `Libstone[Assembler]::Assemble` | JSON (`obj`) or hex bytes |
++| `dynamo` | `Libstone[Dynamo]::Execute` | Actual Dynamo execution report |
++| `dynamo-semantic` | `Libstone[Dynamo]::Semantic` | Semantic-model report |
++| `sandstone-compiler` | `Libstone[Sandstone]::CompileSpec` | Validated SymAS bank as hex bytes |
++
++Assembler tasks require `target` or `profile` (ArchML path) and accept `syntax`,
++`format` (`bin`, `elf`, `coff`, `macho`, `obj`). Dynamo tasks accept `strict:true`.
++The optional tool launcher preserves large JSON integers as decimal strings,
++rejects result scripts larger than 512 KiB, and never overwrites an existing
++service file. Machine-code bytes are represented as hex because the existing
++Y1 string values require UTF-8. These are staged result providers, not live
++in-process adapters or general architecture-driven code generation. The host
++must build and supply the actual executables and their dependencies.
++
++## Remaining work / scope boundaries
++
++This patch implements the bounded flow VM and C emitter, provider invocation,
++inspection, safe output publication, and staged CLI integrations. It does not
++complete the entire universal-language-synthesizer roadmap: generalized typed
++SSA/CFG, richer semantic analysis, automatic AST actions and recovery,
++architecture-driven native selection, in-process kernel/ArchML/Dynamo bridges,
++heap objects/GC, multi-function ABI, and complete Lua/YBASIC conformance remain.
++The existing descriptive specimens retain their honest `specificationOnly`
++status. No fake backend or unconditional success provider is added.
+diff --git a/millstone/library/yantlr/extended-services.lua b/millstone/library/yantlr/extended-services.lua
+new file mode 100644
+index 0000000..49522f3
+--- /dev/null
++++ b/millstone/library/yantlr/extended-services.lua
+@@ -0,0 +1,11 @@
++-- Native helpers are dynamically scoped to the current YANTLR service call.
++ly1.define("Services[Demo]::Run", 1, function(source)
++  local parsed = ly1.parse("start <- [0-9]+;", source)
++  if not parsed.matched then error("invalid number") end
++  local image = ly1.call("Services[Compiler]::Compile", {
++    name = "demo", expr = {"add", tonumber(source), 2}
++  })
++  ly1.call("Services[IO]::Emit", "lua-generated.c", image.c11)
++  local providers = ly1.describe()
++  return {matched = parsed.matched, providers = #providers, folded = image.folded}
++end)
+diff --git a/millstone/library/yantlr/extended-services.y1 b/millstone/library/yantlr/extended-services.y1
+new file mode 100644
+index 0000000..bd11332
+--- /dev/null
++++ b/millstone/library/yantlr/extended-services.y1
+@@ -0,0 +1,5 @@
++intermediary "ExtendedLua";
++set Result Services[Demo]::Run!"40";
++set Checked Services[Diag]::Assert Result.matched "parse failed";
++set CheckedFold Services[Diag]::Assert (Result.folded `eq` 1) "constant fold failed";
++set Report Services[IO]::Emit "lua.json" (Services[JSON]::Stringify!Result);
+diff --git a/millstone/library/yantlr/flow.y1 b/millstone/library/yantlr/flow.y1
+new file mode 100644
+index 0000000..ee60924
+--- /dev/null
++++ b/millstone/library/yantlr/flow.y1
+@@ -0,0 +1,19 @@
++intermediary "FlowFactorial";
++set Machine {
++  "name":"factorial", "arguments":1, "registers":6, "memory":1,
++  "input":[5], "fuel":1000,
++  "code":[
++    ["arg",0,0],["const",1,1],["const",2,1],
++    ["lt",3,2,0],["br",3,5,8],["call",13],
++    ["sub",0,0,2],["jmp",3],["const",4,0],
++    ["store",4,1],["load",5,4],["return",5],
++    ["return",0],["mul",1,1,0],["ret"]
++  ]
++};
++set Valid Services[Flow]::Validate!Machine;
++set Analysis Services[Flow]::Analyze!Machine;
++set Result Services[Flow]::Run!Machine;
++set Checked Services[Diag]::Assert (Result.value `eq` 120) "factorial result";
++set Code Services[Flow]::C11!Machine;
++set Output Services[IO]::Emit "factorial.c" Code;
++set Report Services[IO]::Emit "flow.json" (Services[JSON]::Stringify!Result);
+diff --git a/millstone/library/yantlr/ly1-tools.py b/millstone/library/yantlr/ly1-tools.py
+new file mode 100644
+index 0000000..1cea5c9
+--- /dev/null
++++ b/millstone/library/yantlr/ly1-tools.py
+@@ -0,0 +1,195 @@
++#!/usr/bin/env python3
++"""Explicit host-side Libstone tool adapters. No shell, no implicit tool search.
++Produces a trusted Lua service file containing a bounded snapshot of results.
++This is a staging interface, not in-process bindings or a tool sandbox.
++"""
++import argparse
++import json
++import os
++from pathlib import Path
++import subprocess
++import tempfile
++import sys
++
++LIMIT = 512 * 1024
++SERVICES = {
++    "archml": "Libstone[ArchML]::Load",
++    "assembler": "Libstone[Assembler]::Assemble",
++    "llsynth": "Libstone[LLSynth]::Synthesize",
++    "dynamo": "Libstone[Dynamo]::Execute",
++    "dynamo-semantic": "Libstone[Dynamo]::Semantic",
++    "sandstone-compiler": "Libstone[Sandstone]::CompileSpec",
++}
++
++
++def require_str(task, key):
++    value = task.get(key)
++    if not isinstance(value, str) or not value or "\0" in value:
++        raise ValueError(f"expected nonempty string: {key}")
++    return value
++
++
++def path_of(task, key, base):
++    return str((base / require_str(task, key)).resolve(strict=True))
++
++
++def read_bounded(path):
++    with open(path, "rb") as stream:
++        result = stream.read(LIMIT + 1)
++    if len(result) > LIMIT:
++        raise ValueError(f"result exceeds {LIMIT} bytes: {path.name}")
++    return result
++
++
++def run_tool(task, base, tmp, timeout):
++    kind = require_str(task, "kind")
++    if kind not in SERVICES:
++        raise ValueError(f"unknown tool kind: {kind}")
++    tool = path_of(task, "tool", base)
++    src = path_of(task, "input", base)
++    output = tmp / "result"
++    stdout = tmp / "stdout"
++    stderr = tmp / "stderr"
++    if kind == "archml":
++        argv = [tool, "--target", "json", "-o", str(output), src]
++        fmt = "json"
++    elif kind == "assembler":
++        fmt = task.get("format", "bin")
++        if not isinstance(fmt, str) or fmt not in {"bin", "elf", "coff", "macho", "obj"}:
++            raise ValueError("unsupported assembler format")
++        argv = [tool, "-f", fmt, "-o", str(output)]
++        if "profile" in task:
++            argv += ["--archml", path_of(task, "profile", base)]
++        elif "target" in task:
++            target = require_str(task, "target")
++            if target.startswith("-"):
++                raise ValueError("invalid target")
++            argv += ["--target", target]
++        else:
++            raise ValueError("assembler requires target or profile")
++        if "syntax" in task:
++            syntax = require_str(task, "syntax")
++            if syntax.startswith("-"):
++                raise ValueError("invalid syntax")
++            argv += ["--syntax", syntax]
++        argv += [src]
++        fmt = "json" if fmt == "obj" else "hex"
++    elif kind == "llsynth":
++        target = task.get("target", "c99")
++        mode = task.get("mode", "interpret")
++        if not isinstance(target, str) or not isinstance(mode, str) or target not in {"c99", "python3"} or mode not in {"interpret", "compile", "both"}:
++            raise ValueError("unsupported LLSynth target or mode")
++        argv = [tool, "--mode=" + mode, "-T", target, "-o", str(output), src]
++        fmt = "text"
++    elif kind in {"dynamo", "dynamo-semantic"}:
++        argv = [tool, "semantic" if kind == "dynamo-semantic" else "execute"]
++        if kind == "dynamo" and task.get("strict", False) is True:
++            argv += ["--strict"]
++        argv += [src]
++        output = stdout
++        fmt = "json"
++    else:
++        argv = [tool, "--compression", "none", "--validate", "-o", str(output), src]
++        fmt = "hex"
++    with stdout.open("wb") as out, stderr.open("wb") as err:
++        completed = subprocess.run(argv, cwd=base, stdout=out, stderr=err,
++                                   timeout=timeout, check=False)
++    if completed.returncode:
++        with stderr.open("rb") as err:
++            detail = err.read(8192).decode("utf-8", "replace")
++        raise ValueError(f"{kind} failed ({completed.returncode}): {detail}")
++    data = read_bounded(output)
++    if fmt == "json":
++        value = json.loads(data)
++    elif fmt == "hex":
++        value = {"encoding": "hex", "bytes": data.hex(), "length": len(data)}
++    else:
++        value = data.decode("utf-8", "strict")
++    return value
++
++
++def portable(value):
++    """Keep integers beyond Y1 binary64's safe range as decimal strings."""
++    if isinstance(value, int) and not isinstance(value, bool) and abs(value) > (1 << 53) - 1:
++        return str(value)
++    if isinstance(value, list):
++        return [portable(v) for v in value]
++    if isinstance(value, dict):
++        if any("\0" in k for k in value):
++            raise ValueError("JSON object key contains NUL")
++        return {k: portable(v) for k, v in value.items()}
++    return value
++
++
++def quote(text):
++    # Inputs to this function are ASCII JSON or provider names/keys. JSON
++    # quoting gives Lua-compatible escapes for ASCII, quotes and backslashes.
++    if not text.isascii():
++        raise ValueError("service keys must be ASCII")
++    return json.dumps(text, ensure_ascii=True)
++
++
++def make_lua(results):
++    lines = ["-- Generated by ly1-tools.py; do not edit."]
++    for kind, entries in sorted(results.items()):
++        lines += ["do", "local data = {}"]
++        for key, value in sorted(entries.items()):
++            serialized = json.dumps(portable(value), ensure_ascii=True, separators=(",", ":"), allow_nan=False)
++            lines.append(f"data[{quote(key)}] = {quote(serialized)}")
++        lines += [f"ly1.define({quote(SERVICES[kind])}, 1, function(key)",
++                  "  local text = data[key]", "  if text == nil then error('unknown tool result') end",
++                  "  return ly1.call('Services[JSON]::Parse', text)", "end)", "end"]
++    source = "\n".join(lines) + "\n"
++    if len(source.encode("utf-8")) > LIMIT:
++        raise ValueError("generated service script exceeds size limit")
++    return source
++
++
++def main(argv=None):
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("manifest", type=Path)
++    parser.add_argument("output", type=Path)
++    parser.add_argument("--timeout", type=int, default=120)
++    opts = parser.parse_args(argv)
++    try:
++        if not 1 <= opts.timeout <= 3600:
++            raise ValueError("timeout must be 1..3600 seconds")
++        manifest = opts.manifest.resolve(strict=True)
++        tasks = json.loads(read_bounded(manifest))
++        if not isinstance(tasks, list) or not 1 <= len(tasks) <= 64:
++            raise ValueError("manifest must be an array of 1..64 tasks")
++        results = {}
++        for task in tasks:
++            if not isinstance(task, dict):
++                raise ValueError("task must be an object")
++            kind = require_str(task, "kind")
++            key = require_str(task, "key")
++            if not key.isascii() or not all(32 <= ord(ch) < 127 for ch in key):
++                raise ValueError("key must contain printable ASCII only")
++            entries = results.setdefault(kind, {})
++            if key in entries:
++                raise ValueError("duplicate tool result key")
++            with tempfile.TemporaryDirectory(prefix="ly1-tool-") as temp:
++                entries[key] = run_tool(task, manifest.parent, Path(temp), opts.timeout)
++        source = make_lua(results)
++        # Publish only a complete file and never replace an existing path.
++        tmp_path = None
++        try:
++            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n",
++                    dir=opts.output.absolute().parent, prefix=".ly1-", delete=False) as stream:
++                tmp_path = Path(stream.name)
++                stream.write(source)
++                stream.flush()
++                os.fsync(stream.fileno())
++            os.link(tmp_path, opts.output)
++        finally:
++            if tmp_path is not None:
++                tmp_path.unlink()
++        return 0
++    except (OSError, ValueError, subprocess.SubprocessError) as exc:
++        print(f"ly1-tools: {exc}", file=sys.stderr)
++        return 1
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/millstone/library/yantlr/ly1.c b/millstone/library/yantlr/ly1.c
+index 68dc7e6..2b453d2 100644
+--- a/millstone/library/yantlr/ly1.c
++++ b/millstone/library/yantlr/ly1.c
+@@ -1,3 +1,6 @@
++#if defined(__unix__) && !defined(_POSIX_C_SOURCE)
++#define _POSIX_C_SOURCE 200809L
++#endif
+ #define MULIB_IMPL_ARENA
+ #define MULIB_IMPL_JSON
+ #define MULIB_IMPL_PARSEC
+@@ -7,64 +10,155 @@
+ #define MULIB_IMPL_YANTLR
+ #define MULIB_IMPL_YANTLR_STDLIB
+ #include "mulib-yantlr-stdlib.h"
+-
+ #define MULIB_IMPL_YANTLR_MUNE
+ #include "mulib-yantlr-mune.h"
++#include <errno.h>
++#include <stdio.h>
++#include <string.h>
++#if defined(__unix__)
++#include <sys/stat.h>
++#include <fcntl.h>
++#include <unistd.h>
++#include <dirent.h>
++#endif
+ 
+-static int evaluate(mulib_mune_state_t *state, const char *path, const char *selected) {
+-  mulib_ly1_t *bridge;
+-  mulib_yantlr_stdlib_t *library = mulib_yantlr_stdlib_create(NULL);
+-  mulib_yantlr_module_t *module;
+-  mulib_yantlr_run_t *run;
+-  mulib_yantlr_error_t error;
+-  const mulib_yantlr_binding_t *bindings;
+-  size_t count, i;
+-  int success, found = 0;
+-  if (!library) { fputs("cannot allocate standard library\n", stderr); return 1; }
+-  module = mulib_yantlr_load(path, NULL, &error);
+-  if (!module) {
+-    fprintf(stderr, "%zu:%zu: %s\n", error.line, error.column, error.message);
+-    mulib_yantlr_stdlib_destroy(library); return 1;
++typedef enum { SHOW, EXTRACT, CHECK, LIST, INSPECT, SERVICES, BUILD } command;
++static void usage(FILE *f) {
++  fputs("usage: ly1 services.lua module.y1 [artifact]\n"
++        "       ly1 inspect module.y1\n"
++        "       ly1 services [services.lua|-]\n"
++        "       ly1 check services.lua|- module.y1\n"
++        "       ly1 list services.lua|- module.y1\n"
++        "       ly1 extract services.lua|- module.y1 artifact\n"
++        "       ly1 build services.lua|- module.y1 NEW_OUTPUT_DIR\n"
++        "'-' selects the standard registry without a service file.\n"
++        "check evaluates trusted services; inspect only parses.\n",f);
++}
++static void diagnostic(const mulib_yantlr_error_t *e) {
++  fprintf(stderr,"%zu:%zu: %s\n",e->line,e->column,e->message);
++}
++static int inspect(const char *path) {
++  mulib_yantlr_error_t e;
++  mulib_yantlr_module_t *m=mulib_yantlr_load(path,NULL,&e);
++  if(!m){diagnostic(&e);return 1;}
++  printf("intermediary\t%s\n",mulib_yantlr_name(m));
++  for(size_t i=0;i<mulib_yantlr_declaration_count(m);++i){
++    mulib_yantlr_span_t span;const char *name=mulib_yantlr_declaration(m,i,&span);
++    printf("declaration\t%s\t%zu\t%zu\n",name,span.offset,span.length);
++  }
++  for(size_t i=0;i<mulib_yantlr_dependency_count(m);++i){
++    const mulib_yantlr_dependency_t *d=mulib_yantlr_dependency(m,i);
++    printf("dependency\t%s\t%zu\t%zu\n",d->name,d->span.offset,d->span.length);
+   }
+-  bindings = mulib_yantlr_stdlib_bindings(library, &count);
+-  bridge = mulib_ly1_create(state, bindings, count);
+-  if (!bridge) {
+-    fprintf(stderr,"invalid or duplicate ly1 service\n");
+-    mulib_yantlr_module_destroy(module);
+-    mulib_yantlr_stdlib_destroy(library);
+-    return 1;
++  mulib_yantlr_module_destroy(m);return ferror(stdout)?1:0;
++}
++#if defined(__unix__)
++/* The output directory must be new. Walk every path with directory fds and
++ * O_NOFOLLOW; never overwrite. Evaluation happens before publication. */
++static int publish_one(int root,const mulib_yantlr_artifact_t *a) {
++  char path[4096],*part=path,*slash;int parent=dup(root),fd=-1,ok=0;
++  if(parent<0||strlen(a->path)>=sizeof path)goto done;
++  strcpy(path,a->path);
++  while((slash=strchr(part,'/'))!=NULL){
++    int child;*slash=0;
++    if(mkdirat(parent,part,0700)&&errno!=EEXIST)goto done;
++    child=openat(parent,part,O_RDONLY|O_DIRECTORY|O_NOFOLLOW);
++    if(child<0)goto done;
++    close(parent);parent=child;part=slash+1;
+   }
+-  bindings = mulib_ly1_bindings(bridge, &count);
+-  run = mulib_yantlr_evaluate(module, bindings, count, NULL, &error);
+-  if (!run) fprintf(stderr, "%zu:%zu: %s\n", error.line, error.column, error.message);
+-  for (i = 0; i < mulib_yantlr_artifact_count(run); ++i) {
+-    const mulib_yantlr_artifact_t *a = mulib_yantlr_artifact(run, i);
+-    if (selected && strcmp(selected,a->path)) continue;
+-    found = 1;
+-    if (!selected) printf("%s (%zu bytes)\n", a->path, a->length);
+-    if (fwrite(a->data, 1, a->length, stdout) != a->length) break;
+-    if (!selected) putchar('\n');
++  fd=openat(parent,part,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
++  if(fd<0)goto done;
++  for(size_t pos=0;pos<a->length;){
++    size_t chunk=a->length-pos;if(chunk>1048576u)chunk=1048576u;
++    ssize_t n=write(fd,(const unsigned char *)a->data+pos,chunk);
++    if(n<0&&errno==EINTR)continue;
++    if(n<=0)goto done;
++    pos+=(size_t)n;
+   }
+-  count = mulib_yantlr_artifact_count(run);
+-  if (run && selected && !found) fprintf(stderr,"artifact not found: %s\n",selected);
+-  success = (!selected || found) && run != NULL && i == count && !ferror(stdout);
+-  mulib_yantlr_run_destroy(run); mulib_ly1_destroy(bridge); mulib_yantlr_module_destroy(module);
+-  mulib_yantlr_stdlib_destroy(library);
+-  return success ? 0 : 1;
++  ok=close(fd)==0;fd=-1;
++done:
++  if(fd>=0)close(fd);
++  if(parent>=0)close(parent);
++  return ok;
+ }
+-
+-int main(int argc, char **argv) {
+-  mulib_mune_error_t error = {0};
+-  mulib_mune_result_t *result = NULL;
+-  mulib_mune_state_t *state;
+-  int rc = 1;
+-  if (argc != 3 && argc != 4) { fprintf(stderr,"usage: ly1 services.lua module.y1 [artifact]\n"); return 1; }
+-  state = mulib_mune_state_create(NULL);
+-  if (!state) return 1;
+-  if (mulib_mune_run_file(state,argv[1],&result,&error))
+-    fprintf(stderr,"%s\n",error.message ? error.message : "cannot load Lua services");
+-  else rc = evaluate(state,argv[2],argc==4?argv[3]:NULL);
+-  mulib_mune_result_destroy(result);
+-  mulib_mune_state_destroy(state);
++/* Best-effort cleanup after failed publication. Do not follow symlinks. */
++static int clear_dir(int fd) {
++  int copy=dup(fd),ok=1;DIR *dir;struct dirent *ent;
++  if(copy<0)return 0;
++  dir=fdopendir(copy);if(!dir){close(copy);return 0;}
++  for(;;){
++    errno=0;ent=readdir(dir);if(!ent){if(errno)ok=0;break;}
++    if(!strcmp(ent->d_name,".")||!strcmp(ent->d_name,".."))continue;
++    int child=openat(fd,ent->d_name,O_RDONLY|O_DIRECTORY|O_NOFOLLOW);
++    if(child>=0){if(!clear_dir(child))ok=0;close(child);if(unlinkat(fd,ent->d_name,AT_REMOVEDIR))ok=0;}
++    else if(unlinkat(fd,ent->d_name,0))ok=0;
++  }
++  if(closedir(dir))ok=0;
++  return ok;
++}
++static int publish(const char *path,mulib_yantlr_run_t *run) {
++  int root,ok=1;
++  if(mkdir(path,0700)){perror(path);return 1;}
++  root=open(path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW);
++  if(root<0){perror(path);rmdir(path);return 1;}
++  for(size_t i=0;i<mulib_yantlr_artifact_count(run);++i){
++    const mulib_yantlr_artifact_t *a=mulib_yantlr_artifact(run,i);
++    if(!publish_one(root,a)){fprintf(stderr,"publication failed: %s\n",a->path);ok=0;break;}
++  }
++  if(!ok&&!clear_dir(root))fputs("warning: output cleanup incomplete\n",stderr);
++  close(root);
++  if(!ok&&rmdir(path))fputs("warning: could not remove output directory\n",stderr);
++  return ok?0:1;
++}
++#else
++static int publish(const char *path,mulib_yantlr_run_t *run) {
++  (void)path;(void)run;fputs("build publication requires POSIX directory APIs\n",stderr);return 1;
++}
++#endif
++static int execute(command cmd,const char *script,const char *path,const char *extra) {
++  mulib_mune_state_t *state=NULL;mulib_mune_result_t *result=NULL;mulib_mune_error_t me={0};
++  mulib_ly1_t *bridge=NULL;mulib_yantlr_stdlib_t *lib=NULL;mulib_yantlr_module_t *m=NULL;
++  mulib_yantlr_run_t *run=NULL;mulib_yantlr_error_t e;
++  const mulib_yantlr_binding_t *b;size_t n;int rc=1,found=0;
++  state=mulib_mune_state_create(NULL);if(!state)goto done;
++  if(script&&strcmp(script,"-")&&mulib_mune_run_file(state,script,&result,&me)){
++    fprintf(stderr,"%s\n",me.message?me.message:"cannot load Lua services");goto done;
++  }
++  lib=mulib_yantlr_stdlib_create(NULL);if(!lib)goto done;
++  b=mulib_yantlr_stdlib_bindings(lib,&n);
++  bridge=mulib_ly1_create(state,b,n);if(!bridge){fputs("invalid or duplicate ly1 service\n",stderr);goto done;}
++  b=mulib_ly1_bindings(bridge,&n);
++  if(cmd==SERVICES){for(size_t i=0;i<n;++i)printf("%s\t%zu\t%s\n",b[i].name,b[i].arity,b[i].constant?"constant":"function");rc=ferror(stdout)?1:0;goto done;}
++  m=mulib_yantlr_load(path,NULL,&e);if(!m){diagnostic(&e);goto done;}
++  run=mulib_yantlr_evaluate(m,b,n,NULL,&e);if(!run){diagnostic(&e);goto done;}
++  if(cmd==CHECK){rc=0;goto done;}
++  if(cmd==BUILD){rc=publish(extra,run);goto done;}
++  for(size_t i=0;i<mulib_yantlr_artifact_count(run);++i){
++    const mulib_yantlr_artifact_t *a=mulib_yantlr_artifact(run,i);
++    if(cmd==EXTRACT&&strcmp(extra,a->path))continue;
++    found=1;
++    if(cmd==LIST){printf("%s\t%zu\n",a->path,a->length);continue;}
++    if(cmd==SHOW)printf("%s (%zu bytes)\n",a->path,a->length);
++    if(a->length&&fwrite(a->data,1,a->length,stdout)!=a->length)goto done;
++    if(cmd==SHOW)putchar('\n');
++  }
++  if(cmd==EXTRACT&&!found){fprintf(stderr,"artifact not found: %s\n",extra);goto done;}
++  rc=fflush(stdout)||ferror(stdout)?1:0;
++done:
++  mulib_yantlr_run_destroy(run);mulib_yantlr_module_destroy(m);
++  mulib_ly1_destroy(bridge);mulib_yantlr_stdlib_destroy(lib);
++  mulib_mune_result_destroy(result);if(state)mulib_mune_state_destroy(state);
+   return rc;
+ }
++int main(int argc,char **argv) {
++  if(argc==2&&(!strcmp(argv[1],"--help")||!strcmp(argv[1],"-h"))){usage(stdout);return 0;}
++  if(argc>1){
++    const char *cmd=argv[1];
++    if(!strcmp(cmd,"inspect")){if(argc==3)return inspect(argv[2]);goto bad;}
++    if(!strcmp(cmd,"services")){if(argc==2||argc==3)return execute(SERVICES,argc==3?argv[2]:"-",NULL,NULL);goto bad;}
++    if(!strcmp(cmd,"check")||!strcmp(cmd,"list")){if(argc==4)return execute(!strcmp(cmd,"check")?CHECK:LIST,argv[2],argv[3],NULL);goto bad;}
++    if(!strcmp(cmd,"extract")||!strcmp(cmd,"build")){if(argc==5)return execute(!strcmp(cmd,"build")?BUILD:EXTRACT,argv[2],argv[3],argv[4]);goto bad;}
++    if(argc==3||argc==4)return execute(argc==4?EXTRACT:SHOW,argv[1],argv[2],argc==4?argv[3]:NULL);
++  }
++bad:usage(stderr);return 2;
++}
+diff --git a/millstone/library/yantlr/mulib-yantlr-flow.h b/millstone/library/yantlr/mulib-yantlr-flow.h
+new file mode 100644
+index 0000000..d5d0433
+--- /dev/null
++++ b/millstone/library/yantlr/mulib-yantlr-flow.h
+@@ -0,0 +1,80 @@
++/* Internal adapter, included by mulib-yantlr-stdlib.h after compiler helpers. */
++#ifndef MULIB_YANTLR_FLOW_H
++#define MULIB_YANTLR_FLOW_H
++#include "y1-flow.h"
++/* Use the public YANTLR value API; no access to the evaluator internals. */
++typedef const mulib_yantlr_value_t y1f_val;
++static int y1f_u32(y1f_val *v,uint32_t *out) {
++ double x=mulib_yantlr_numeric(v);
++ if(mulib_yantlr_typeof(v)!=MULIB_YANTLR_NUMBER||x<0||x>UINT32_MAX||floor(x)!=x)return 0;
++ *out=(uint32_t)x;return 1;
++}
++static int y1f_field(y1f_val *v,const char *name,uint32_t def,uint32_t *out) {
++ y1f_val *x=mulib_yantlr_member(v,name);if(!x){*out=def;return 1;}return y1f_u32(x,out);
++}
++static int y1f_fail(mulib_yantlr_run_t *r,const char *msg,size_t row) {
++ char b[192];snprintf(b,sizeof b,"flow: %s (row %zu)",msg,row);
++ return mulib_yantlr_fail(r,MULIB_YANTLR_TYPE,b);
++}
++static int y1f_load(mulib_yantlr_run_t *r,y1f_val *spec,y1f_program *p,y1f_ins **owned) {
++ uint32_t regs,mem,args;size_t i,j,n,bad=0;y1f_ins *code;
++ y1f_val *rows=mulib_yantlr_member(spec,"code");n=mulib_yantlr_size(rows);
++ if(mulib_yantlr_typeof(spec)!=MULIB_YANTLR_RECORD||mulib_yantlr_typeof(rows)!=MULIB_YANTLR_ARRAY||
++    !n||n>Y1F_MAX_ROWS||!y1f_field(spec,"registers",0,&regs)||!y1f_field(spec,"memory",0,&mem)||
++    !y1f_field(spec,"arguments",0,&args))return y1f_fail(r,"expected bounded code and register/memory/argument counts",0);
++ code=calloc(n,sizeof *code);if(!code)return mulib_yantlr_fail(r,MULIB_YANTLR_MEMORY,"flow: allocation failed");
++ for(i=0;i<n;++i){
++  y1f_val *row=mulib_yantlr_at(rows,i);size_t len;const char *name=mulib_yantlr_text(mulib_yantlr_at(row,0),&len);
++  uint32_t x[3]={0,0,0};
++  if(mulib_yantlr_typeof(row)!=MULIB_YANTLR_ARRAY||!name||memchr(name,0,len))goto invalid;
++  for(j=0;j<Y1F_COUNT&&strcmp(name,y1f_names[j]);++j){}
++  if(j==Y1F_COUNT||mulib_yantlr_size(row)!=y1f_arity[j]+1u)goto invalid;
++  for(size_t k=0;k<y1f_arity[j];++k)if(!y1f_u32(mulib_yantlr_at(row,k+1),&x[k]))goto invalid;
++  code[i]=(y1f_ins){(uint32_t)j,x[0],x[1],x[2]};
++ }
++ *p=(y1f_program){code,n,regs,mem,args};
++ if(!y1f_validate(p,&bad)){free(code);return y1f_fail(r,"invalid operand or control-flow target",bad);}
++ *owned=code;return 1;
++invalid:free(code);return y1f_fail(r,"invalid instruction",i);
++}
++typedef struct {mulib_yantlr_run_t *run;mulib_strbuf_t buf;size_t max;} y1f_sink;
++static int y1f_sink_write(void *u,const char *s,size_t n) {
++ y1f_sink *w=u;return mulib_yantlr_stdlib_append_(w->run,&w->buf,s,n,w->max);
++}
++static int y1f_dispatch(mulib_yantlr_run_t *r,const char *service,y1f_val *spec,
++    const mulib_yantlr_stdlib_options_t *o,y1f_val **out) {
++ y1f_program p;y1f_ins *code=NULL;int ok=0;*out=NULL;
++ if(!y1f_load(r,spec,&p,&code))return 0;
++ if(p.count>o->max_items||p.regs>o->max_items||p.mem>o->max_items||p.args>o->max_items){
++  mulib_yantlr_fail(r,MULIB_YANTLR_LIMIT,"flow: provider item limit");goto done;
++ }
++ if(!strcmp(service,"Services[Flow]::Validate"))*out=mulib_yantlr_bool(r,1);
++ else if(!strcmp(service,"Services[Flow]::Analyze")){
++  unsigned char seen[Y1F_MAX_ROWS];size_t n=y1f_reach(&p,seen),j=0; y1f_val *items[Y1F_MAX_ROWS];
++  const char *keys[]={"instructions","reachable","unreachable"};y1f_val *v[3];
++  for(size_t i=0;i<p.count;++i)if(!seen[i]){items[j]=mulib_yantlr_number(r,(double)i);if(!items[j++])goto done;}
++  v[0]=mulib_yantlr_number(r,(double)p.count);v[1]=mulib_yantlr_number(r,(double)n);v[2]=mulib_yantlr_array(r,items,j);
++  if(v[0]&&v[1]&&v[2])*out=mulib_yantlr_record(r,keys,v,3);
++ }else if(!strcmp(service,"Services[Flow]::C11")){
++  y1f_val *v=mulib_yantlr_member(spec,"name");size_t n;const char *name=v?mulib_yantlr_text(v,&n):"module";
++  y1f_sink w={r,{0},o->max_bytes};mulib_strbuf_init(&w.buf);
++  if((v&&(!name||memchr(name,0,n)))||!y1f_identifier(name))mulib_yantlr_fail(r,MULIB_YANTLR_TYPE,"flow: invalid C symbol suffix");
++  else if(y1f_emit_c(&p,name,y1f_sink_write,&w))*out=mulib_yantlr_string(r,w.buf.data,w.buf.length);
++  mulib_strbuf_free(&w.buf);
++ }else if(!strcmp(service,"Services[Flow]::Run")){
++  y1f_val *input=mulib_yantlr_member(spec,"input");uint32_t argv[Y1F_MAX_SLOTS],fuel;size_t i;
++  if((input&&mulib_yantlr_typeof(input)!=MULIB_YANTLR_ARRAY)||mulib_yantlr_size(input)!=p.args||
++     !y1f_field(spec,"fuel",Y1F_MAX_FUEL,&fuel)||!fuel||fuel>Y1F_MAX_FUEL){y1f_fail(r,"invalid input or fuel",0);goto done;}
++  for(i=0;i<p.args;++i)if(!y1f_u32(mulib_yantlr_at(input,i),argv+i)){y1f_fail(r,"invalid u32 input",i);goto done;}
++  y1f_result z=y1f_run(&p,argv,p.args,fuel);
++  if(z.status==Y1F_OOM){mulib_yantlr_fail(r,MULIB_YANTLR_MEMORY,"flow: allocation failed");goto done;}
++  const char *status[]={"ok","bad-program","bad-args","fuel","bounds","division-by-zero","stack","memory"};
++  const char *keys[]={"status","value","steps","pc"};y1f_val *v[4];
++  v[0]=mulib_yantlr_string(r,status[z.status],strlen(status[z.status]));v[1]=z.status==Y1F_OK?mulib_yantlr_number(r,z.value):mulib_yantlr_null(r);
++  v[2]=mulib_yantlr_number(r,(double)z.steps);v[3]=mulib_yantlr_number(r,(double)z.pc);
++  if(v[0]&&v[1]&&v[2]&&v[3])*out=mulib_yantlr_record(r,keys,v,4);
++ }
++ ok=*out!=NULL;
++done:free(code);return ok;
++}
++#endif
+diff --git a/millstone/library/yantlr/mulib-yantlr-ly1-native.h b/millstone/library/yantlr/mulib-yantlr-ly1-native.h
+new file mode 100644
+index 0000000..35bb161
+--- /dev/null
++++ b/millstone/library/yantlr/mulib-yantlr-ly1-native.h
+@@ -0,0 +1,93 @@
++/* Internal Mune bridge helpers. Only used inside mulib-yantlr-mune.h. */
++typedef struct {
++    mulib_ly1_t *owner;
++    ly1_call_ *active;
++    ly1_lua_ call, describe, parse;
++} ly1_native_;
++
++static const mulib_yantlr_binding_t *ly1_find_base_(ly1_native_ *ctx,const char *name) {
++    for(size_t i=0;i<ctx->owner->base_count;++i)
++        if(!strcmp(ctx->owner->bindings[i].name,name))return ctx->owner->bindings+i;
++    return NULL;
++}
++static ly1_val_ *ly1_apply_base_(ly1_native_ *ctx,const char *name,ly1_val_ *const *a,size_t n) {
++    ly1_call_ *c=ctx->active;
++    const mulib_yantlr_binding_t *b=ly1_find_base_(ctx,name);
++    ly1_val_ *v;
++    if(!b||b->arity!=n||(!b->function&&!b->constant)){
++        mulib_yantlr_fail(c->run,MULIB_YANTLR_SERVICE,"ly1.call: missing base service or incorrect arity");return NULL;
++    }
++    if(b->constant)return mulib_yantlr_from_json(c->run,b->constant);
++    v=mulib_yantlr_function(c->run,b->arity,b->function,b->user);
++    for(size_t i=0;v&&i<n;++i)v=mulib_yantlr_apply(c->run,v,a[i]);
++    return v;
++}
++static mulib_mune_status_t ly1_native_out_(ly1_native_ *ctx,ly1_val_ *v,mulib_mune_result_t *out) {
++    ly1_lua_ result;
++    if(!v||!ly1_push_(ctx->active,v,&result,0)||!mulib_mune_result_push(out,result)){
++        mulib_yantlr_fail(ctx->active->run,MULIB_YANTLR_PROVIDER,"ly1: result is not transferable");return MULIB_MUNE_RUNTIME;
++    }
++    return MULIB_MUNE_OK;
++}
++static mulib_mune_status_t ly1_native_call_(mulib_mune_state_t *s,const ly1_lua_ *a,size_t n,mulib_mune_result_t *out,void *user) {
++    ly1_native_ *ctx=user;size_t len;const char *name;ly1_val_ *args[256];(void)s;
++    if(!ctx->owner||!ctx->active||!n||n>257)return MULIB_MUNE_RUNTIME;
++    name=mulib_mune_value_string(a[0],&len);
++    if(!name||memchr(name,0,len))return MULIB_MUNE_INVALID;
++    for(size_t i=1;i<n;++i)if(!(args[i-1]=ly1_read_(ctx->active,a[i],0)))return MULIB_MUNE_INVALID;
++    return ly1_native_out_(ctx,ly1_apply_base_(ctx,name,args,n-1),out);
++}
++/* Parse without leaking an opaque PEG object across the Lua boundary. */
++static mulib_mune_status_t ly1_native_parse_(mulib_mune_state_t *s,const ly1_lua_ *a,size_t n,mulib_mune_result_t *out,void *user) {
++    ly1_native_ *ctx=user;ly1_val_ *v[2];size_t len;const char *dialect="peg";(void)s;
++    if(!ctx->owner||!ctx->active||n<2||n>3)return MULIB_MUNE_RUNTIME;
++    if(n==3){dialect=mulib_mune_value_string(a[2],&len);if(!dialect||memchr(dialect,0,len))return MULIB_MUNE_INVALID;}
++    if(strcmp(dialect,"peg")&&strcmp(dialect,"ebnf"))return MULIB_MUNE_INVALID;
++    v[0]=ly1_read_(ctx->active,a[0],0);v[1]=ly1_read_(ctx->active,a[1],0);
++    if(!v[0]||!v[1])return MULIB_MUNE_INVALID;
++    v[0]=ly1_apply_base_(ctx,!strcmp(dialect,"peg")?"Services[Parse]::PEG":"Services[Parse]::EBNF",v,1);
++    if(!v[0])return MULIB_MUNE_RUNTIME;
++    return ly1_native_out_(ctx,ly1_apply_base_(ctx,"Services[Parse]::Run",v,2),out);
++}
++static mulib_mune_status_t ly1_native_describe_(mulib_mune_state_t *s,const ly1_lua_ *a,size_t n,mulib_mune_result_t *out,void *user) {
++    ly1_native_ *ctx=user;ly1_call_ *c;ly1_lua_ list,item,name;(void)a;
++    if(!ctx->owner||!(c=ctx->active)||n)return MULIB_MUNE_RUNTIME;
++    if(mulib_mune_make_table(s,&list)||!mulib_mune_result_push(c->roots,list)||mulib_mune_set_metatable(s,list,c->lib->array))return MULIB_MUNE_MEMORY;
++    for(size_t i=0;i<ctx->owner->count;++i){
++        const mulib_yantlr_binding_t *b=ctx->owner->bindings+i;
++        if(!c->remaining)return MULIB_MUNE_LIMIT;
++        --c->remaining;
++        if(mulib_mune_make_table(s,&item)||!mulib_mune_result_push(c->roots,item)||
++           mulib_mune_make_string(s,b->name,strlen(b->name),&name)||!mulib_mune_result_push(c->roots,name)||
++           mulib_mune_set_field(s,item,"name",name)||mulib_mune_set_field(s,item,"arity",mulib_mune_integer((int64_t)b->arity))||
++           mulib_mune_set_field(s,item,"base",mulib_mune_boolean(i<ctx->owner->base_count))||
++           mulib_mune_raw_set(s,list,mulib_mune_integer((int64_t)i+1),item))return MULIB_MUNE_MEMORY;
++    }
++    return mulib_mune_result_push(out,list)?MULIB_MUNE_OK:MULIB_MUNE_MEMORY;
++}
++static int ly1_native_init_(mulib_ly1_t *l) {
++    ly1_lua_ owner;void *p=NULL;ly1_native_ *ctx;
++    if(mulib_mune_make_userdata(l->state,sizeof *ctx,&owner,&p)||!mulib_mune_result_push(l->roots,owner))return 0;
++    ctx=p;ctx->owner=l;l->native_context=ctx;
++#define LY1_NATIVE(field,fn) \
++    if(mulib_mune_make_function(l->state,fn,ctx,&ctx->field)||!mulib_mune_result_push(l->roots,ctx->field)|| \
++       mulib_mune_function_owner(l->state,ctx->field,owner))return 0
++    LY1_NATIVE(call,ly1_native_call_);
++    LY1_NATIVE(parse,ly1_native_parse_);
++    LY1_NATIVE(describe,ly1_native_describe_);
++#undef LY1_NATIVE
++    return 1;
++}
++static int ly1_native_activate_(mulib_ly1_t *l,ly1_call_ *c) {
++    ly1_native_ *ctx=l->native_context;ly1_lua_ lib;
++    if(!ctx||ctx->active||mulib_mune_get_global(l->state,"ly1",&lib)||lib.type!=MULIB_MUNE_TABLE)return 0;
++    if(mulib_mune_set_field(l->state,lib,"call",ctx->call)||mulib_mune_set_field(l->state,lib,"parse",ctx->parse)||
++       mulib_mune_set_field(l->state,lib,"describe",ctx->describe))return 0;
++    ctx->active=c;return 1;
++}
++static void ly1_native_deactivate_(mulib_ly1_t *l) {
++    ly1_native_ *ctx=l->native_context;if(ctx)ctx->active=NULL;
++}
++static void ly1_native_detach_(mulib_ly1_t *l) {
++    ly1_native_ *ctx=l->native_context;if(ctx){ctx->active=NULL;ctx->owner=NULL;l->native_context=NULL;}
++}
+diff --git a/millstone/library/yantlr/y1-flow.h b/millstone/library/yantlr/y1-flow.h
+new file mode 100644
+index 0000000..462d404
+--- /dev/null
++++ b/millstone/library/yantlr/y1-flow.h
+@@ -0,0 +1,176 @@
++/* Bounded, portable u32 control-flow machine. No dependencies outside C11.
++ * Registers and memory are zero-initialized. All offsets are zero-based.
++ * A jump targets an instruction, not a byte. A call uses a separate return stack;
++ * registers and memory are shared. This is not an SSA or general language ABI. */
++#ifndef Y1_FLOW_H
++#define Y1_FLOW_H
++#include <stdint.h>
++#include <stddef.h>
++#include <stdlib.h>
++#include <stdio.h>
++#include <stdarg.h>
++#include <string.h>
++#define Y1F_MAX_ROWS 4096u
++#define Y1F_MAX_SLOTS 4096u
++#define Y1F_MAX_FUEL 1000000u
++#define Y1F_MAX_CALLS 256u
++#define Y1F_OPS(X) \
++ X(CONST,"const",2) X(ARG,"arg",2) X(MOV,"mov",2) \
++ X(ADD,"add",3) X(SUB,"sub",3) X(MUL,"mul",3) X(DIV,"div",3) X(MOD,"mod",3) \
++ X(AND,"and",3) X(OR,"or",3) X(XOR,"xor",3) X(SHL,"shl",3) X(SHR,"shr",3) \
++ X(EQ,"eq",3) X(LT,"lt",3) X(LOAD,"load",2) X(STORE,"store",2) \
++ X(JMP,"jmp",1) X(BR,"br",3) X(CALL,"call",1) X(RET,"ret",0) X(RETURN,"return",1)
++#define Y1F_ENUM(o,s,n) Y1F_##o,
++typedef enum { Y1F_OPS(Y1F_ENUM) Y1F_COUNT } y1f_op;
++#undef Y1F_ENUM
++#define Y1F_NAME(o,s,n) s,
++static const char *const y1f_names[] = { Y1F_OPS(Y1F_NAME) };
++#undef Y1F_NAME
++#define Y1F_ARITY(o,s,n) n,
++static const unsigned y1f_arity[] = { Y1F_OPS(Y1F_ARITY) };
++#undef Y1F_ARITY
++typedef struct { uint32_t op,a,b,c; } y1f_ins;
++typedef struct { const y1f_ins *code; size_t count, regs, mem, args; } y1f_program;
++typedef enum { Y1F_OK, Y1F_BAD_PROGRAM, Y1F_BAD_ARGS, Y1F_FUEL,
++ Y1F_BOUNDS, Y1F_DIVZERO, Y1F_STACK, Y1F_OOM } y1f_status;
++typedef struct { y1f_status status; uint32_t value; size_t steps, pc; } y1f_result;
++static inline int y1f_validate(const y1f_program *p, size_t *bad) {
++ size_t i;
++ if (bad) *bad=0;
++ if (!p || !p->code || !p->count || p->count>Y1F_MAX_ROWS || !p->regs ||
++     p->regs>Y1F_MAX_SLOTS || p->mem>Y1F_MAX_SLOTS || p->args>Y1F_MAX_SLOTS) return 0;
++ for (i=0;i<p->count;i++) {
++  y1f_ins x=p->code[i]; int ok=0;
++  if (bad) *bad=i;
++  if (x.op>=Y1F_COUNT) return 0;
++  switch(x.op) {
++   case Y1F_CONST: ok=x.a<p->regs; break;
++   case Y1F_ARG: ok=x.a<p->regs && x.b<p->args; break;
++   case Y1F_MOV: case Y1F_LOAD: case Y1F_STORE: ok=x.a<p->regs && x.b<p->regs; break;
++   case Y1F_ADD: case Y1F_SUB: case Y1F_MUL: case Y1F_DIV: case Y1F_MOD:
++   case Y1F_AND: case Y1F_OR: case Y1F_XOR: case Y1F_SHL: case Y1F_SHR:
++   case Y1F_EQ: case Y1F_LT: ok=x.a<p->regs && x.b<p->regs && x.c<p->regs; break;
++   case Y1F_JMP: case Y1F_CALL: ok=x.a<p->count; break;
++   case Y1F_BR: ok=x.a<p->regs && x.b<p->count && x.c<p->count; break;
++   case Y1F_RET: ok=1; break;
++   case Y1F_RETURN: ok=x.a<p->regs; break;
++   default: return 0;
++  }
++  if (!ok) return 0;
++  if (i+1==p->count && x.op!=Y1F_RETURN && x.op!=Y1F_RET && x.op!=Y1F_JMP && x.op!=Y1F_BR) return 0;
++ }
++ return 1;
++}
++/* Conservative reachability: calls can reach both target and continuation. */
++static inline size_t y1f_reach(const y1f_program *p, unsigned char *seen) {
++ size_t todo[Y1F_MAX_ROWS],n=0,total=0;
++ if (!seen || !y1f_validate(p,NULL)) return 0;
++ memset(seen,0,p->count); seen[0]=1; todo[n++]=0;
++ while(n) {
++  size_t pc=todo[--n], next[2], k=0; y1f_ins x=p->code[pc]; ++total;
++  switch(x.op) {
++   case Y1F_RETURN: case Y1F_RET: break;
++   case Y1F_JMP: next[k++]=x.a; break;
++   case Y1F_BR: next[k++]=x.b; next[k++]=x.c; break;
++   case Y1F_CALL: next[k++]=x.a; next[k++]=pc+1; break;
++   default: next[k++]=pc+1; break;
++  }
++  while(k) { size_t t=next[--k]; if (!seen[t]) {seen[t]=1;todo[n++]=t;} }
++ }
++ return total;
++}
++static inline y1f_result y1f_run(const y1f_program *p,const uint32_t *args,size_t argc,size_t fuel) {
++ y1f_result z={Y1F_BAD_PROGRAM,0,0,0}; uint32_t *r,*m; size_t stack[Y1F_MAX_CALLS],sp=0,pc=0;
++ if (!y1f_validate(p,&z.pc)) return z;
++ z.pc=0;
++ if (argc!=p->args || (argc && !args)) {z.status=Y1F_BAD_ARGS;return z;}
++ if (!fuel || fuel>Y1F_MAX_FUEL) {z.status=Y1F_FUEL;return z;}
++ r=calloc(p->regs,sizeof *r);m=calloc(p->mem?p->mem:1,sizeof *m);
++ if (!r || !m) {z.status=Y1F_OOM;goto done;}
++ while (z.steps<fuel) {
++  y1f_ins x=p->code[pc]; z.pc=pc; ++z.steps; ++pc;
++  switch(x.op) {
++   case Y1F_CONST:r[x.a]=x.b;break;
++   case Y1F_ARG:r[x.a]=args[x.b];break;
++   case Y1F_MOV:r[x.a]=r[x.b];break;
++   case Y1F_ADD:r[x.a]=r[x.b]+r[x.c];break;
++   case Y1F_SUB:r[x.a]=r[x.b]-r[x.c];break;
++   case Y1F_MUL:r[x.a]=(uint32_t)((uint64_t)r[x.b]*r[x.c]);break;
++   case Y1F_DIV:case Y1F_MOD:if(!r[x.c]){z.status=Y1F_DIVZERO;goto done;}r[x.a]=x.op==Y1F_DIV?r[x.b]/r[x.c]:r[x.b]%r[x.c];break;
++   case Y1F_AND:r[x.a]=r[x.b]&r[x.c];break;
++   case Y1F_OR:r[x.a]=r[x.b]|r[x.c];break;
++   case Y1F_XOR:r[x.a]=r[x.b]^r[x.c];break;
++   case Y1F_SHL:r[x.a]=(uint32_t)((uint64_t)r[x.b]<<(r[x.c]&31u));break;
++   case Y1F_SHR:r[x.a]=r[x.b]>>(r[x.c]&31u);break;
++   case Y1F_EQ:r[x.a]=r[x.b]==r[x.c];break;
++   case Y1F_LT:r[x.a]=r[x.b]<r[x.c];break;
++   case Y1F_LOAD:if(r[x.b]>=p->mem){z.status=Y1F_BOUNDS;goto done;}r[x.a]=m[r[x.b]];break;
++   case Y1F_STORE:if(r[x.a]>=p->mem){z.status=Y1F_BOUNDS;goto done;}m[r[x.a]]=r[x.b];break;
++   case Y1F_JMP:pc=x.a;break;
++   case Y1F_BR:pc=r[x.a]?x.b:x.c;break;
++   case Y1F_CALL:if(sp==Y1F_MAX_CALLS){z.status=Y1F_STACK;goto done;}stack[sp++]=pc;pc=x.a;break;
++   case Y1F_RET:if(!sp){z.status=Y1F_STACK;goto done;}pc=stack[--sp];break;
++   case Y1F_RETURN:if(sp){z.status=Y1F_STACK;goto done;}z.value=r[x.a];z.status=Y1F_OK;goto done;
++   default:z.status=Y1F_BAD_PROGRAM;goto done;
++  }
++ }
++ z.status=Y1F_FUEL;
++done:free(r);free(m);return z;
++}
++/* Emit a separately compilable C translation unit, with the same checked ABI.
++ * The generated file depends on this versioned public machine header. */
++typedef int (*y1f_write)(void *,const char *,size_t);
++static inline int y1f_printf(y1f_write w,void *u,const char *fmt,...) {
++ char b[512];va_list ap;int n;va_start(ap,fmt);n=vsnprintf(b,sizeof b,fmt,ap);va_end(ap);
++ return n>=0 && (size_t)n<sizeof b && w(u,b,(size_t)n);
++}
++static inline int y1f_identifier(const char *s) {
++ size_t n;if(!s || !(n=strlen(s)) || n>64 || (*s>='0'&&*s<='9'))return 0;
++ return strspn(s,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")==n;
++}
++static inline int y1f_emit_c(const y1f_program *p,const char *name,y1f_write w,void *u) {
++ size_t i;if(!w||!y1f_identifier(name)||!y1f_validate(p,NULL))return 0;
++ if(!y1f_printf(w,u,"#include \"y1-flow.h\"\n"
++  "y1f_result y1_%s_flow(const uint32_t *args,size_t argc,size_t fuel){\n"
++  "y1f_result z={Y1F_BAD_ARGS,0,0,0};uint32_t *r,*m;size_t stack[Y1F_MAX_CALLS],sp=0,pc=0;\n"
++  "(void)stack;(void)sp;if(argc!=%zu || (argc&&!args))return z;\n"
++  "if(!fuel||fuel>Y1F_MAX_FUEL){z.status=Y1F_FUEL;return z;}\n"
++  "r=calloc(%zu,sizeof *r);m=calloc(%zu,sizeof *m);\n"
++  "if(!r||!m){z.status=Y1F_OOM;goto done;}\n"
++  "while(z.steps<fuel){z.pc=pc;++z.steps;switch(pc++){\n",name,p->args,p->regs,p->mem?p->mem:1))return 0;
++ for(i=0;i<p->count;i++) {
++  y1f_ins x=p->code[i];unsigned a=(unsigned)x.a,b=(unsigned)x.b,c=(unsigned)x.c;
++  if(!y1f_printf(w,u,"case %zu:\n",i))return 0;
++#define Y1F_EMIT(...) do{if(!y1f_printf(w,u,__VA_ARGS__))return 0;}while(0)
++  switch(x.op){
++   case Y1F_CONST:Y1F_EMIT("r[%u]=UINT32_C(%u);",a,b);break;
++   case Y1F_ARG:Y1F_EMIT("r[%u]=args[%u];",a,b);break;
++   case Y1F_MOV:Y1F_EMIT("r[%u]=r[%u];",a,b);break;
++   case Y1F_ADD:Y1F_EMIT("r[%u]=r[%u]+r[%u];",a,b,c);break;
++   case Y1F_SUB:Y1F_EMIT("r[%u]=r[%u]-r[%u];",a,b,c);break;
++   case Y1F_MUL:Y1F_EMIT("r[%u]=(uint32_t)((uint64_t)r[%u]*r[%u]);",a,b,c);break;
++   case Y1F_DIV:case Y1F_MOD:Y1F_EMIT("if(!r[%u]){z.status=Y1F_DIVZERO;goto done;}r[%u]=r[%u]%sr[%u];",c,a,b,x.op==Y1F_DIV?"/":"%",c);break;
++   case Y1F_AND:Y1F_EMIT("r[%u]=r[%u]&r[%u];",a,b,c);break;
++   case Y1F_OR:Y1F_EMIT("r[%u]=r[%u]|r[%u];",a,b,c);break;
++   case Y1F_XOR:Y1F_EMIT("r[%u]=r[%u]^r[%u];",a,b,c);break;
++   case Y1F_SHL:Y1F_EMIT("r[%u]=(uint32_t)((uint64_t)r[%u]<<(r[%u]&31u));",a,b,c);break;
++   case Y1F_SHR:Y1F_EMIT("r[%u]=r[%u]>>(r[%u]&31u);",a,b,c);break;
++   case Y1F_EQ:Y1F_EMIT("r[%u]=r[%u]==r[%u];",a,b,c);break;
++   case Y1F_LT:Y1F_EMIT("r[%u]=r[%u]<r[%u];",a,b,c);break;
++   case Y1F_LOAD:if(!p->mem){Y1F_EMIT("z.status=Y1F_BOUNDS;goto done;");break;}
++    Y1F_EMIT("if(r[%u]>=%zuu){z.status=Y1F_BOUNDS;goto done;}r[%u]=m[r[%u]];",b,p->mem,a,b);break;
++   case Y1F_STORE:if(!p->mem){Y1F_EMIT("z.status=Y1F_BOUNDS;goto done;");break;}
++    Y1F_EMIT("if(r[%u]>=%zuu){z.status=Y1F_BOUNDS;goto done;}m[r[%u]]=r[%u];",a,p->mem,a,b);break;
++   case Y1F_JMP:Y1F_EMIT("pc=%uu;",a);break;
++   case Y1F_BR:Y1F_EMIT("pc=r[%u]?%uu:%uu;",a,b,c);break;
++   case Y1F_CALL:Y1F_EMIT("if(sp==Y1F_MAX_CALLS){z.status=Y1F_STACK;goto done;}stack[sp++]=pc;pc=%uu;",a);break;
++   case Y1F_RET:Y1F_EMIT("if(!sp){z.status=Y1F_STACK;goto done;}pc=stack[--sp];");break;
++   case Y1F_RETURN:Y1F_EMIT("if(sp){z.status=Y1F_STACK;goto done;}z.value=r[%u];z.status=Y1F_OK;goto done;",a);break;
++   default:return 0;
++  }
++  Y1F_EMIT("\nbreak;\n");
++#undef Y1F_EMIT
++ }
++ return y1f_printf(w,u,"default:z.status=Y1F_BAD_PROGRAM;goto done;}}\nz.status=Y1F_FUEL;\ndone:free(r);free(m);return z;}\n");
++}
++#endif
+diff --git a/millstone/tests/test_yantlr_flow.c b/millstone/tests/test_yantlr_flow.c
+new file mode 100644
+index 0000000..a4225e9
+--- /dev/null
++++ b/millstone/tests/test_yantlr_flow.c
+@@ -0,0 +1,24 @@
++#include "../library/yantlr/y1-flow.h"
++#include <assert.h>
++static int output(void *u,const char *s,size_t n){return fwrite(s,1,n,u)==n;}
++int main(int argc,char **argv){
++ /* Factorial loop, a subroutine, bounded memory, unreachable instruction. */
++ const y1f_ins code[]={
++ {Y1F_ARG,0,0,0},{Y1F_CONST,1,1,0},{Y1F_CONST,2,1,0},
++ {Y1F_LT,3,2,0},{Y1F_BR,3,5,8},{Y1F_CALL,13,0,0},
++ {Y1F_SUB,0,0,2},{Y1F_JMP,3,0,0},{Y1F_CONST,4,0,0},
++ {Y1F_STORE,4,1,0},{Y1F_LOAD,5,4,0},{Y1F_RETURN,5,0,0},
++ {Y1F_RETURN,0,0,0},{Y1F_MUL,1,1,0},{Y1F_RET,0,0,0}};
++ const y1f_program p={code,15,6,1,1}; unsigned char seen[15];uint32_t x=5;
++ y1f_result z=y1f_run(&p,&x,1,1000);assert(z.status==Y1F_OK&&z.value==120);
++ assert(y1f_reach(&p,seen)==14&&!seen[12]);
++ assert(y1f_run(&p,&x,1,1).status==Y1F_FUEL);
++ assert(y1f_run(&p,NULL,0,100).status==Y1F_BAD_ARGS);
++ x=0;assert(y1f_run(&p,&x,1,100).value==1);
++ { const y1f_ins bad[]={{Y1F_JMP,1,0,0}};const y1f_program q={bad,1,1,0,0};assert(!y1f_validate(&q,NULL)); }
++ { const y1f_ins div[]={{Y1F_DIV,0,0,0},{Y1F_RETURN,0,0,0}};const y1f_program q={div,2,1,0,0};assert(y1f_run(&q,NULL,0,9).status==Y1F_DIVZERO); }
++ { const y1f_ins mem[]={{Y1F_LOAD,0,0,0},{Y1F_RETURN,0,0,0}};const y1f_program q={mem,2,1,0,0};assert(y1f_run(&q,NULL,0,9).status==Y1F_BOUNDS); }
++ { const y1f_ins call[]={{Y1F_CALL,0,0,0},{Y1F_RETURN,0,0,0}};const y1f_program q={call,2,1,0,0};assert(y1f_run(&q,NULL,0,1000).status==Y1F_STACK); }
++ if(argc==2){FILE *f=fopen(argv[1],"wb");assert(f);assert(y1f_emit_c(&p,"factorial",output,f));assert(!fclose(f));}
++ return 0;
++}
+diff --git a/millstone/tests/yantlr-extended-smoke.sh b/millstone/tests/yantlr-extended-smoke.sh
+new file mode 100644
+index 0000000..7655a62
+--- /dev/null
++++ b/millstone/tests/yantlr-extended-smoke.sh
+@@ -0,0 +1,34 @@
++#!/bin/sh
++# Usage: sh tests/yantlr-extended-smoke.sh /absolute/path/to/ly1 /absolute/path/to/millstone
++set -eu
++ly1=$1
++root=$2
++lib=$root/library/yantlr
++work=$(mktemp -d)
++trap 'rm -rf "$work"' EXIT HUP INT TERM
++"$ly1" inspect "$lib/flow.y1" | grep 'Services\[Flow\]::Run'
++"$ly1" services | grep 'Services\[Flow\]::Analyze'
++"$ly1" check - "$lib/flow.y1"
++"$ly1" extract - "$lib/flow.y1" flow.json | grep '"value":120'
++"$ly1" build - "$lib/flow.y1" "$work/out"
++test -s "$work/out/factorial.c"
++if "$ly1" build - "$lib/flow.y1" "$work/out"; then exit 1; fi
++"$ly1" build "$lib/extended-services.lua" "$lib/extended-services.y1" "$work/lua"
++test -s "$work/lua/lua-generated.c"
++grep '"folded":1' "$work/lua/lua.json"
++# Check that a core failure hides staged output and never creates the directory.
++cat > "$work/fail.y1" <<'Y1'
++intermediary "Failure";
++set A Services[IO]::Emit "partial.txt" "data";
++set B Services[Diag]::Fail!"intentional failure";
++Y1
++if "$ly1" build - "$work/fail.y1" "$work/failout"; then exit 1; fi
++test ! -e "$work/failout"
++# Prefix collision triggers publication failure and cleanup.
++cat > "$work/collision.y1" <<'Y1'
++intermediary "Collision";
++set A Services[IO]::Emit "a" "data";
++set B Services[IO]::Emit "a/b" "data";
++Y1
++if "$ly1" build - "$work/collision.y1" "$work/collision"; then exit 1; fi
++test ! -e "$work/collision"
+diff --git a/millstone/tests/yantlr-flow-native.sh b/millstone/tests/yantlr-flow-native.sh
+new file mode 100644
+index 0000000..a14ec22
+--- /dev/null
++++ b/millstone/tests/yantlr-flow-native.sh
+@@ -0,0 +1,34 @@
++#!/bin/sh
++# Reproducible differential test of the standalone VM and emitted C11 backend.
++set -eu
++root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
++lib=$root/library/yantlr
++work=$(mktemp -d)
++trap 'rm -rf "$work"' EXIT HUP INT TERM
++cc=${CC:-cc}
++"$cc" -std=c11 -Wall -Wextra -Wpedantic -Werror "$root/tests/test_yantlr_flow.c" -o "$work/test"
++"$work/test" "$work/factorial.c"
++cat > "$work/harness.c" <<'C'
++#include "y1-flow.h"
++#include <assert.h>
++y1f_result y1_factorial_flow(const uint32_t *,size_t,size_t);
++int main(void){
++ const y1f_ins code[]={
++ {Y1F_ARG,0,0,0},{Y1F_CONST,1,1,0},{Y1F_CONST,2,1,0},
++ {Y1F_LT,3,2,0},{Y1F_BR,3,5,8},{Y1F_CALL,13,0,0},
++ {Y1F_SUB,0,0,2},{Y1F_JMP,3,0,0},{Y1F_CONST,4,0,0},
++ {Y1F_STORE,4,1,0},{Y1F_LOAD,5,4,0},{Y1F_RETURN,5,0,0},
++ {Y1F_RETURN,0,0,0},{Y1F_MUL,1,1,0},{Y1F_RET,0,0,0}};
++ const y1f_program p={code,15,6,1,1};
++ for(uint32_t x=0;x<50;++x){
++  for(size_t fuel=1;fuel<500;fuel+=7){
++   y1f_result a=y1f_run(&p,&x,1,fuel),b=y1_factorial_flow(&x,1,fuel);
++   assert(a.status==b.status&&a.value==b.value&&a.steps==b.steps&&a.pc==b.pc);
++  }
++ }
++ {uint32_t x=6;y1f_result z=y1_factorial_flow(&x,1,1000);assert(z.status==Y1F_OK&&z.value==720);}
++ return 0;
++}
++C
++"$cc" -std=c11 -Wall -Wextra -Wpedantic -Werror -I"$lib" "$work/factorial.c" "$work/harness.c" -o "$work/harness"
++"$work/harness"
+diff --git a/millstone/tests/yantlr-tools-test.py b/millstone/tests/yantlr-tools-test.py
+new file mode 100644
+index 0000000..c32f72c
+--- /dev/null
++++ b/millstone/tests/yantlr-tools-test.py
+@@ -0,0 +1,48 @@
++#!/usr/bin/env python3
++"""Tests orchestration with mock command-line tools, not Libstone backends."""
++import importlib.util
++import json
++from pathlib import Path
++import tempfile
++import unittest
++import sys
++from contextlib import redirect_stderr
++from io import StringIO
++
++sys.dont_write_bytecode = True
++path = Path(__file__).resolve().parents[1] / "library/yantlr/ly1-tools.py"
++spec = importlib.util.spec_from_file_location("ly1_tools", path)
++module = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(module)
++
++class ToolTests(unittest.TestCase):
++    def test_all_adapters(self):
++        with tempfile.TemporaryDirectory() as d:
++            root = Path(d)
++            tool = root / "fake"
++            tool.write_text("#!/usr/bin/env python3\nimport sys, pathlib, json\na=sys.argv[1:]\nif a[0] in ('execute','semantic'): print(json.dumps({'wide': 2**64-1}));sys.exit(0)\np=pathlib.Path(a[a.index('-o')+1])\nif '--target' in a and 'json' in a: p.write_text('{\"name\":\"test\"}')\nelif any(x.startswith('--mode=') for x in a): p.write_text('int x;')\nelse: p.write_bytes(b'\\x00\\xff')\n")
++            tool.chmod(0o700)
++            (root / "input").write_text("mock input")
++            tasks = [dict(kind=k, key="sample", tool="fake", input="input") for k in module.SERVICES]
++            for task in tasks:
++                if task["kind"] == "assembler": task["target"] = "amd64"
++            manifest = root / "manifest.json"
++            manifest.write_text(json.dumps(tasks))
++            out = root / "services.lua"
++            self.assertEqual(module.main([str(manifest), str(out)]), 0)
++            result = out.read_text()
++            for service in module.SERVICES.values(): self.assertIn(service, result)
++            self.assertIn("00ff", result)
++            self.assertIn("18446744073709551615", result)
++            with redirect_stderr(StringIO()): self.assertEqual(module.main([str(manifest), str(out)]), 1)
++
++    def test_failure_does_not_publish(self):
++        with tempfile.TemporaryDirectory() as d:
++            root = Path(d)
++            manifest = root / "manifest.json"
++            manifest.write_text('[{"kind":"archml","key":"x","tool":"nonexistent","input":"none"}]')
++            out = root / "services.lua"
++            with redirect_stderr(StringIO()): self.assertEqual(module.main([str(manifest),str(out)]),1)
++            self.assertFalse(out.exists())
++
++if __name__ == "__main__": unittest.main()

@@ -1,0 +1,162 @@
+diff --git a/cornerstone/Xtl/benchmarks/compare.py b/cornerstone/Xtl/benchmarks/compare.py
+new file mode 100644
+--- /dev/null
++++ b/cornerstone/Xtl/benchmarks/compare.py
+@@ -0,0 +1,24 @@
++#!/usr/bin/env python3
++import argparse,json,pathlib,subprocess,tempfile,statistics,re
++ap=argparse.ArgumentParser();ap.add_argument('--xtl',required=True);ap.add_argument('--reference',required=True)
++ap.add_argument('--samples',type=int,default=7);ap.add_argument('--iterations',type=int,default=500)
++a=ap.parse_args()
++if a.samples<3 or a.iterations<1:ap.error('need at least 3 samples and positive iteration count')
++workloads={'arithmetic':'expr {12345*67890+7}', 'list':'llength [lreverse {a b c d e f g h}]',
++           'dictionary':'dict get {a 1 b 2 c 3} c','loop':'set n 0;for {set i 0} {$i<100} {incr i} {incr n $i}'}
++result={}
++with tempfile.TemporaryDirectory() as d:
++    f=pathlib.Path(d)/'bench.tcl'
++    for name,body in workloads.items():
++        f.write_text(f'puts [time {{{body}}} {a.iterations}]\n')
++        times={}
++        for kind,exe in [('xtl',a.xtl),('reference',a.reference)]:
++            runs=[]
++            for i in range(a.samples+1):
++                p=subprocess.run([exe,str(f)],capture_output=True,text=True,timeout=60,check=True)
++                m=re.fullmatch(r'([0-9.eE+\-]+) microseconds per iteration\s*',p.stdout)
++                if not m:raise SystemExit(f'invalid timing output: {p.stdout!r}')
++                if i:runs.append(float(m[1]))
++            times[kind]={'samples_us':runs,'median_us':statistics.median(runs)}
++        result[name]=times
++print(json.dumps({'protocol':'xtl.benchmark/v1','iterations':a.iterations,'workloads':result},indent=2))
+diff --git a/cornerstone/Xtl/docs/phase3-patches.md b/cornerstone/Xtl/docs/phase3-patches.md
+new file mode 100644
+--- /dev/null
++++ b/cornerstone/Xtl/docs/phase3-patches.md
+@@ -0,0 +1,37 @@
++# Phase 3 incremental implementation series
++
++These patches are deliberately scoped; they do not establish Tcl 9.1 conformance.
++
++1. `concat`, `time`, regression test registration.
++2. C API argument validation and command metadata guard invalidation, checked FFI numeric/pointer handling. Full binary stubs ABI remains open.
++3. Guarded canonical integer and unary-literal lowering; proc body identity check. Whole-script guarded control-flow lowering remains open.
++4. CFG dominance verifier and conservative decimal constant folding. Branch optimization and typed SSA remain open.
++5. `xtl-aot` emits standalone checked C for decimal integer expressions, with positional variables. Native overflow/noncanonical values are explicitly rejected, not silently coerced. General Tcl AOT, JIT expansion and additional architectures remain open.
++6. Snapshot evaluation source and harden object formatting/length conversion. Object graph tracing remains open.
++7. Blocking POSIX TCP clients and channel readiness/half-close. Async connect, server sockets and Windows parity remain open.
++8. Opt-in `xtl::oo` class subset and explicit-state generators. Inheritance, filters, mixins, TclOO C API and true stackful Tcl coroutines remain open.
++9. Optional checked Millstone graph package. This is a handwritten adapter, not general YKB-generated binding coverage.
++10. Strict versioned differential runner, optional upstream suite runner, microbenchmarks. No upstream conformance score is asserted without running the tests.
++
++## Build and regression
++
++```
++cmake -S cornerstone/Xtl -B build/xtl -DBUILD_TESTING=ON \
++  -DXTL_PHASE3_REFERENCE_TCLSH=/absolute/path/to/tcl9.1/tclsh
++cmake --build build/xtl -j
++ctest --test-dir build/xtl --output-on-failure
++```
++
++Run the differential runner explicitly with `--upstream-all /path/to/tcl/tests/all.tcl`
++for upstream results. This executes trusted scripts with process permissions.
++The report distinguishes blocked reference setup from failed and passing tests.
++
++```
++python3 cornerstone/Xtl/benchmarks/compare.py --xtl build/xtl/xtlsh --reference /path/to/tclsh
++build/xtl/xtl-aot -e '$x*2+$y' -o /tmp/affine.c
++cc -std=c17 /tmp/affine.c -o /tmp/affine
++/tmp/affine 20 2
++```
++
++Source `library/oo-subset.tcl` and `library/generator.tcl` explicitly for the
++optional scripting extensions. Their interfaces are not represented as full TclOO.
+diff --git a/cornerstone/Xtl/tests/phase3/CMakeLists.txt b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
+--- a/cornerstone/Xtl/tests/phase3/CMakeLists.txt
++++ b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
+@@ -33,3 +33,11 @@
+     add_test(NAME phase3_millstone_graph COMMAND $<TARGET_FILE:xtlsh>
+         ${CMAKE_CURRENT_SOURCE_DIR}/graph_test.tcl)
+ endif()
++
++set(XTL_PHASE3_REFERENCE_TCLSH "" CACHE FILEPATH "Explicit Tcl 9.1 executable for strict differential tests")
++if(Python3_Interpreter_FOUND AND XTL_PHASE3_REFERENCE_TCLSH AND NOT CMAKE_CROSSCOMPILING AND UNIX)
++    add_test(NAME phase3_strict_differential COMMAND ${Python3_EXECUTABLE}
++        ${CMAKE_CURRENT_SOURCE_DIR}/conformance.py
++        --xtl $<TARGET_FILE:xtlsh> --reference ${XTL_PHASE3_REFERENCE_TCLSH}
++        --report ${CMAKE_CURRENT_BINARY_DIR}/conformance.json)
++endif()
+diff --git a/cornerstone/Xtl/tests/phase3/conformance.py b/cornerstone/Xtl/tests/phase3/conformance.py
+new file mode 100644
+--- /dev/null
++++ b/cornerstone/Xtl/tests/phase3/conformance.py
+@@ -0,0 +1,71 @@
++#!/usr/bin/env python3
++# Differential runner: no skipped reference run can be reported as success.
++import argparse, json, pathlib, random, re, subprocess, tempfile, time
++
++def run(exe, script, directory, timeout):
++    path=directory/'case.tcl'; path.write_text(script, encoding='utf-8')
++    try:
++        p=subprocess.run([exe,str(path)],capture_output=True,timeout=timeout)
++        return {'returncode':p.returncode,'stdout':p.stdout.decode('utf-8','replace'),
++                'stderr':p.stderr.decode('utf-8','replace')}
++    except (OSError,subprocess.TimeoutExpired) as e:
++        return {'returncode':None,'stdout':'','stderr':str(e)}
++
++def wrap(body):
++    # The body lives in a separate file; no interpolation into Tcl source.
++    return '''set code [catch {source [file join [file dirname [info script]] body.tcl]} result options]
++puts [list $code [binary encode hex [encoding convertto utf-8 $result]] [dict get $options -code] [dict get $options -level]]
++if {$code == 1 && [dict exists $options -errorcode]} {puts [dict get $options -errorcode]}
++'''
++
++def main():
++    ap=argparse.ArgumentParser(description=__doc__)
++    ap.add_argument('--xtl',required=True);ap.add_argument('--reference',required=True)
++    ap.add_argument('--reference-version',default='9.1');ap.add_argument('--cases',type=int,default=200)
++    ap.add_argument('--seed',type=int,default=19491);ap.add_argument('--timeout',type=float,default=8)
++    ap.add_argument('--report',type=pathlib.Path,required=True)
++    ap.add_argument('--upstream-all',type=pathlib.Path,help='optional trusted Tcl upstream tests/all.tcl; run both binaries')
++    ap.add_argument('--upstream-timeout',type=int,default=900)
++    a=ap.parse_args()
++    if a.cases<0 or a.timeout<=0:ap.error('invalid case count or timeout')
++    report={'protocol':'xtl.phase3.conformance/v1','seed':a.seed,'cases':[],'upstream':None}
++    with tempfile.TemporaryDirectory() as d:
++        p=pathlib.Path(d)
++        v=run(a.reference,'puts [info tclversion]',p,a.timeout);report['reference']=v
++        if v['returncode']!=0 or v['stdout'].strip()!=a.reference_version:
++            report['status']='blocked-reference-version'; a.report.parent.mkdir(parents=True,exist_ok=True); a.report.write_text(json.dumps(report,indent=2)); return 2
++        cases=['expr {010 + 1}','expr {2**100 + 1}','expr {-0.0}',
++               'set i 0; while {$i<10} {incr i}; set i','concat {a b} {c d}',
++               'set x 0; time {incr x} 3; set x','catch {error marker} msg; set msg',
++               'expr {1 ? 42 : (1 / 0)}','dict get {a 1} missing','expr {1/0}',
++               'namespace eval foo {proc p {x} {expr {$x+1}}}; foo::p 4',
++               'proc f {n} {if {$n<2} {return 1};expr {$n*[f [expr {$n-1}]]}};f 7']
++        rng=random.Random(a.seed)
++        for _ in range(a.cases):
++            x,y,z=[rng.randrange(-100000,100001) for _ in range(3)]
++            op=rng.choice(['+','-','*']);cases.append(f'expr {{({x}) {op} ({y}) + ({z})}}')
++        for i,body in enumerate(cases):
++            (p/'body.tcl').write_text(body,encoding='utf-8')
++            l=run(a.xtl,wrap(body),p,a.timeout);r=run(a.reference,wrap(body),p,a.timeout)
++            equal=l['returncode']==r['returncode']==0 and l['stdout']==r['stdout'] and l['stderr']==r['stderr']
++            report['cases'].append({'id':i,'body':body,'pass':equal,'xtl':l,'reference':r})
++    if a.upstream_all:
++        path=a.upstream_all.resolve(); results={}
++        for name,exe in [('xtl',a.xtl),('reference',a.reference)]:
++            try:
++                p=subprocess.run([exe,str(path),'-singleproc','1'],cwd=path.parent,text=True,capture_output=True,timeout=a.upstream_timeout)
++                match=re.findall(r'Total\s+(\d+)\s+Passed\s+(\d+)\s+Skipped\s+(\d+)\s+Failed\s+(\d+)',p.stdout)
++                totals=list(map(int,match[-1])) if match else None
++                results[name]={'returncode':p.returncode,'totals':totals,'stdout':p.stdout,'stderr':p.stderr}
++            except (OSError,subprocess.TimeoutExpired) as e:results[name]={'returncode':None,'totals':None,'stderr':str(e)}
++        report['upstream']=results
++    ok=all(c['pass'] for c in report['cases'])
++    if report['upstream']:
++        u=report['upstream'];ok=ok and all(x['returncode']==0 and x['totals'] and x['totals'][0]>0 and x['totals'][3]==0 for x in u.values())
++        # Refuse a pass when Xtl silently executes fewer tests than reference.
++        ok=ok and u['xtl']['totals'][:3]==u['reference']['totals'][:3]
++    report['status']='pass' if ok else 'fail';report['passed']=sum(c['pass'] for c in report['cases']);report['total']=len(report['cases'])
++    a.report.parent.mkdir(parents=True,exist_ok=True);a.report.write_text(json.dumps(report,indent=2)+'\n')
++    print(f"{report['passed']}/{report['total']} differential cases; status={report['status']}")
++    return 0 if ok else 1
++if __name__=='__main__':raise SystemExit(main())
