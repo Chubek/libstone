@@ -1,6 +1,6 @@
 # Extended ASDL — Lua standard library
 
-**68 implemented modules** for libstone Extended ASDL, targeting Lua 5.4. The source tree is `cornerstone/ASDL/stdlib`. All standard-library implementation code is Lua; the Python in `tests/` is only a portable test launcher. No external Lua packages are required.
+**70 implemented modules** for libstone Extended ASDL, targeting Lua 5.4. The source tree is `cornerstone/ASDL/stdlib`. All standard-library implementation code is Lua; the Python in `tests/` is only a portable test launcher. No external Lua packages are required.
 
 This is a source distribution, not a patch to the existing C11-generating `asdl.pl`. The native reflection API, logistics dispatcher, import parser, and production library loader must be supplied by Extended ASDL. A standalone test host is included so the library can be exercised now. See `API.md` for precise data representations, preconditions, and every module's interface.
 
@@ -44,16 +44,16 @@ A `.lua` file in a path root can also be loaded by its filename, and derive acce
 |---|---:|---|
 | Core | 10 | Tree traversal, diagnostics, serialization, scope/capture, control, rewriting, expression IR, CFG, pass management, source provenance |
 | Collections | 7 | Vector, set, multimap, ordered map, worklist, bitset, priority queue |
-| Graphs | 7 | Directed graphs, reachability, topological order, SCCs, dominators/frontiers, natural loops, Dijkstra |
+| Graphs | 8 | [Program graphs](API.md#program-graphs), Directed graphs, reachability, topological order, SCCs, dominators/frontiers, natural loops, Dijkstra |
 | Types | 5 | Hindley–Milner, first-order unification, subtyping, constraints, lattices |
 | Semantics | 7 | Bindings, environment, inheritance, pattern coverage, closures, effects, control flow |
-| Analysis | 8 | Dataflow, liveness/interference, reaching definitions, def-use, escape, call graph, abstract interpretation, use counts |
+| Analysis | 9 | Program slicing, alias and escape queries, Dataflow, liveness/interference, reaching definitions, def-use, escape, call graph, abstract interpretation, use counts |
 | Transform | 8 | ANF, CPS, closure conversion, lambda lifting, SSA/phi lowering, constant folding, inlining, dead-code elimination |
 | Match | 3 | Structural matching, first-order unification, pattern matrix and decision DAG |
 | Format | 4 | Pretty printer, DOT, Mermaid, HTML |
 | Testing | 4 | Assertions, fixtures, deterministic property tests/shrinking, snapshots |
 | [Frontend](API.md#frontend) | 5 | Source processing, inference, analysis, first-order lowering and orchestration |
-| **Total** | **68** | |
+| **Total** | **70** | |
 
 `examples/` also contains the earlier MiniRuby schema and its two user libraries (not counted as standard-library modules).
 

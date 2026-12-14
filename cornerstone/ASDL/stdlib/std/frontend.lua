@@ -57,6 +57,18 @@ function LIB.New(options)
     stage("closures","anf",CC.ClosureConvert)
     stage("firstOrder","closures",B.Defunctionalize)
     stage("lower","firstOrder",B.Lower,B.Verify)
+    if o.graphs or o.graphAnalysis then
+        local graphs = asdl.lib.require("std.graphs")
+        stage("graphs","lower",function(program)
+            return graphs.Generate(program,o.graphs~=true and o.graphs or nil)
+        end)
+        if o.graphAnalysis then
+            local analysis = asdl.lib.require("std.analysis.program")
+            stage("graphAnalysis","graphs",function(bundle)
+                return analysis.Analyze(bundle,o.graphAnalysis~=true and o.graphAnalysis or nil)
+            end)
+        end
+    end
     return P.New(passes)
 end
 

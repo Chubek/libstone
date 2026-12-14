@@ -319,3 +319,88 @@ Stats include iterations (zero on cache hits). A pass verify(value, context)
 and a run-wide verify(name, value, context) must return truthy on success,
 including cache hits. Pass diagnostics=asdl.lib.require("std.diagnostics")
 to Run to abort on new errors before publishing staged cache entries.
+
+## Program graphs
+
+Generate all six graphs from a lowered frontend program or a single std.cfg.
+The optional frontend stages preserve the original first return value.
+
+```lua
+local F = asdl.lib.require("std.frontend")
+local A = asdl.lib.require("std.analysis.program")
+local program, stages = F.Compile("let inc x = x + 1 in inc(41)", {graphAnalysis=true})
+local bundle, report = stages.graphs, stages.graphAnalysis
+local entry = bundle.functions.entry
+local returns = {}
+for _,id in ipairs(entry.pdg.nodes) do
+    if entry.pdg.sites[id].instruction.op == "return" then
+        returns[#returns+1] = id
+    end
+end
+local relevant = A.Slice(entry.pdg,returns)
+local warnings = report.functions.entry.uninitialized
+```
+
+For DOT output run `asdl-run --stdlib stdlib examples/Frontend.asdl examples/graphs.lua`.
+A star marks the backward return slice. Supply source and function name as
+optional driver arguments. The DOT renderer collapses parallel edges.
+
+### std.graphs
+
+Generate(program, options) returns functions indexed by entry, case1, case2,
+etc., plus order, inputs, callgraph and pointsTo. Additional named functions
+use program.functions={{name="helper",cfg=cfg}}. Each CFG has optional params
+in argument order. Lower SSA phis before use. Graphs support std.graph.directed
+operations. The edges array preserves individual from, to, kind and label fields.
+
+| Constructor | Vertices and edge meaning |
+|---|---|
+| CFG(c) | Blocks in c.order. Each flow edge carries the one-based successor position. |
+| DFG(c) | Parameter and instruction sites, including terminators. Every reaching definition connects to its operand use. Labels carry var and operand. |
+| VDSG(c, dfg?) | Variable names. Each input variable points to each result of the same instruction. Labels identify the site. definitions[name] and uses[name] contain site and operand records, including isolated variables. |
+| PDG(c, dfg?) | DFG plus control edges from a predicate to instructions that postdominate a particular successor but do not strictly postdominate the predicate. Labels identify the successor arm. Postdominance is relative to reachable exits. Generate also adds possible local memory dependencies. |
+| CallGraph(program, options) | Caller to direct callee or resolved closure case. Labels are caller site IDs. targets[caller][site] is a set. unresolved lists dispatch sites without a known case. |
+| PointsTo(program, options) | Register, return, field and heap locations point to abstract objects. Use registers[functionName][variable] to get a location and sets[location] to get its targets. |
+
+Site numbers are local to a function. Use dfg.ids[block][index] and
+dfg.sites[id] to translate. Parameters have nil block. Instructions use
+one-based indexes followed by the terminator. VDSG and PDG share the site table.
+The DFG missing list identifies operands with no reaching definition at all.
+
+The points-to solver accumulates inclusions until stable across functions.
+It distinguishes allocation sites and closure fields, merging execution paths,
+loop iterations and call contexts. alloc creates an object, copy and select
+propagate targets, store uses pointer then value, and load uses a pointer.
+pack and tuple create field locations. dispatch uses a closure then an argument.
+call names a callee in its callee field and uses positional arguments.
+A single result flows from return to the first call definition. Seeds such as
+`{seeds={entry={p={"heapA"},q={"heapA","heapB"}}}` share external object labels.
+Pass these options as graphs in frontend configuration. The model includes all
+blocks. External calls and arbitrary primitives have no inferred memory summaries.
+Unknown dispatch and incomplete seeds can omit targets. Memory edges link local
+stores to potentially aliasing loads regardless of order. Cross-function memory
+dependencies are outside the local PDG.
+
+### std.analysis.program
+
+Run(program, options) returns report and bundle. Analyze(bundle, options) reuses
+a bundle. Function(c, part) returns dominators, postdominators, natural loops,
+liveIn, liveOut, interference, dataCycles, variableCycles, reachable, unreachable,
+nonexiting, uninitialized and unusedResults. A forward may-analysis tracks missing
+definitions across joins. An unused result can still have side effects.
+
+The program report includes reachable functions from entries (default entry),
+uncalled functions, external names, recursive SCCs, unresolved dispatch sites
+and escaping objects. Escaping(pt, roots) follows captured fields and stored
+pointers from return locations or supplied location IDs plus external objects.
+Alias(pt, f, x, h, y) compares x in f with y in h and returns may, unknown or
+disjoint-model plus the intersection. Model disjointness alone cannot justify
+an optimization when inputs or effects are incomplete.
+
+Slice(graph, seeds, direction, kinds) returns a set and traversal order, including
+the seed vertices. Direction defaults to backward. Supply forward for impact
+analysis and a set such as {control=true,data=true} to filter edges.
+Chop(graph, sources, sinks) intersects forward and backward slices.
+Dependencies(part, name) follows variable dependencies backward.
+For batched queries pass graphAnalysis={queries={{name="entry",graph="pdg",
+seeds={1},direction="forward"}}} and read report.slices[1].
