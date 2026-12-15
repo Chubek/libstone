@@ -1,0 +1,258 @@
+local function new(limit)
+  local vm = {
+    stack = {}, limit = limit, null = {}, mark = {},
+    execution = {}, dictionaries = {}, graphics = {}, commands = {},
+    packing = false
+  }
+
+  -- Composite objects are views: access attributes belong to the view, while
+  -- storage is shared. Offsets and lengths are zero-based PostScript values.
+  local composite_tag = {}
+  vm.currentglobal = false
+  vm.max_composite_length = 65535
+  vm.max_name_length = 127
+  function vm.composite_kind(o)
+    if type(o) == "table" and o.tag == composite_tag then return o.kind end
+  end
+  function vm.composite_new(kind, n)
+    local data = {}
+    local initial = vm.null
+    if kind == "string" then initial = 0 end
+    for i = 1, n do data[i] = initial end
+    return {tag = composite_tag, kind = kind, data = data, offset = 0,
+            length = n, readable = true, writable = kind ~= "packedarray",
+            executable = false, global = vm.currentglobal}
+  end
+  function vm.composite_view(o, start, n)
+    return {tag = composite_tag, kind = o.kind, data = o.data,
+            offset = o.offset + start, length = n, readable = o.readable,
+            writable = o.writable, executable = o.executable == true,
+            global = o.global}
+  end
+  function vm.composite_storable(o, value)
+    return not o.global or not vm.composite_kind(value) or value.global
+  end
+  function vm.composite_bytes(o)
+    local bytes = {}
+    for i = 1, o.length do bytes[i] = string.char(o.data[o.offset + i]) end
+    return table.concat(bytes)
+  end
+
+  -- Names use one representation for the scanner, token, and operators. A
+  -- plain Lua string is retained as a literal name for compatibility with the
+  -- original scalar driver. Interning keeps equal names bit-identical while
+  -- leaving the executable attribute on the object, not on the text.
+  local name_tag, name_table = {}, {}
+  vm.name_tag = name_tag
+  function vm.name_is(o)
+    return type(o) == "table" and o.tag == name_tag
+  end
+  function vm.name_new(text, executable)
+    local key = (executable and "x" or "l") .. text
+    local name = name_table[key]
+    if not name then
+      name = {tag = name_tag, text = text, executable = executable == true}
+      name_table[key] = name
+    end
+    return name
+  end
+  function vm.name_text(o)
+    if vm.name_is(o) then return o.text end
+    if type(o) == "string" then return o end
+  end
+  function vm.name_executable(o)
+    if vm.name_is(o) then return o.executable end
+    return false
+  end
+
+  -- Operator objects are the registered command tables. cvlit needs a literal
+  -- view without changing the systemdict entry, so the view carries the base
+  -- operator and is unwrapped only when the object is made executable again.
+  local operator_tag = {}
+  function vm.operator_is(o)
+    return type(o) == "table" and o.name ~= nil and vm.commands[o.name] == o
+  end
+  function vm.operator_is_literal(o)
+    return type(o) == "table" and o.tag == operator_tag
+  end
+  function vm.operator_literal(o)
+    return vm.operator_is_literal(o) and o or
+      {tag = operator_tag, op = o, name = o.name, apply = o.apply,
+       executable = false}
+  end
+  function vm.operator_base(o)
+    if vm.operator_is_literal(o) then return o.op end
+    return o
+  end
+
+  function vm.type_name(o)
+    if o == vm.null then return "nulltype" end
+    if o == vm.mark then return "marktype" end
+    if type(o) == "string" or vm.name_is(o) then return "nametype" end
+    if type(o) == "boolean" then return "booleantype" end
+    if type(o) == "number" then
+      return math.type(o) == "integer" and "integertype" or "realtype"
+    end
+    if vm.operator_is(o) or vm.operator_is_literal(o) then return "operatortype" end
+    local kind = vm.composite_kind(o)
+    if kind == "array" then return "arraytype" end
+    if kind == "packedarray" then return "packedarraytype" end
+    if kind == "dict" then return "dicttype" end
+    if kind == "string" then return "stringtype" end
+    if kind == "file" then return "filetype" end
+    if kind == "gstate" then return "gstatetype" end
+    return "savetype"
+  end
+
+  -- Dictionary entries live in shared composite storage, not in the view.
+  function vm.dictionary_new(capacity)
+    local d = vm.composite_new("dict", 0)
+    d.capacity = capacity
+    return d
+  end
+
+  function vm.dictionary_key(key)
+    if key == vm.null then return nil, "typecheck" end
+    if vm.name_is(key) then return key.text end
+    if vm.composite_kind(key) == "string" then
+      if not key.readable then return nil, "invalidaccess" end
+      return vm.composite_bytes(key)
+    end
+    return key
+  end
+
+  local function key_equal(a, b)
+    local ak, bk = vm.composite_kind(a), vm.composite_kind(b)
+    if ak and bk then
+      return ak == bk and a.data == b.data and a.offset == b.offset and a.length == b.length
+    end
+    return a == b
+  end
+
+  function vm.dictionary_index(d, key)
+    for i = 1, #d.data do
+      if key_equal(d.data[i].key, key) then return i end
+    end
+  end
+
+  function vm.dictionary_put(d, key, value)
+    if not d.writable then return nil, "invalidaccess" end
+    if not vm.composite_storable(d, key) or not vm.composite_storable(d, value) then
+      return nil, "invalidaccess"
+    end
+    local index = vm.dictionary_index(d, key)
+    if not index then
+      index = #d.data + 1
+      if index > vm.max_composite_length then return nil, "limitcheck" end
+      if index > d.capacity then d.capacity = index end
+    end
+    d.data[index] = {key = key, value = value}
+    d.length = #d.data
+    return true
+  end
+
+  function vm.dictionary_find(key)
+    for i = #vm.dictionaries, 1, -1 do
+      local d = vm.dictionaries[i]
+      if not d.readable then return nil, nil, "invalidaccess" end
+      local index = vm.dictionary_index(d, key)
+      if index then return d, index end
+    end
+  end
+
+  vm.dict_limit = 256
+  vm.systemdict = vm.dictionary_new(0)
+  vm.systemdict.global = true
+  vm.systemdict.writable = false
+  vm.userdict = vm.dictionary_new(0)
+  vm.dictionaries = {vm.systemdict, vm.userdict}
+
+  function vm.register(name, op)
+    assert(type(op) == "table" and op.name == name and type(op.apply) == "function",
+           "invalid command module")
+    assert(vm.commands[name] == nil, "duplicate command")
+    vm.commands[name] = op
+    vm.systemdict.writable = true
+    local ok = vm.dictionary_put(vm.systemdict, name, op)
+    vm.systemdict.writable = false
+    assert(ok)
+  end
+
+  function vm.execute(token)
+    local value
+    if string.sub(token, 1, 1) == "/" and string.sub(token, 2, 2) ~= "/" then
+      if #vm.stack >= limit then return nil, "stackoverflow" end
+      vm.stack[#vm.stack + 1] = string.sub(token, 2)
+      return true
+    end
+    if token == "false" then value = false
+    elseif token == "true" then value = true
+    elseif token == "null" then value = vm.null
+    elseif token == "mark" then value = vm.mark
+    else value = tonumber(token) end
+    if value ~= nil then
+      if #vm.stack >= limit then return nil, "stackoverflow" end
+      vm.stack[#vm.stack + 1] = value
+      return true
+    end
+    local d, index, err = vm.dictionary_find(token)
+    if err then return nil, err end
+    if not d then return nil, "undefined" end
+    value = d.data[index].value
+    if type(value) == "table" and vm.commands[value.name] == value then
+      return value.apply(vm)
+    end
+    if #vm.stack >= limit then return nil, "stackoverflow" end
+    vm.stack[#vm.stack + 1] = value
+    return true
+  end
+
+  local function render_value(x, depth)
+    if x == vm.null then return "null" end
+    if x == vm.mark then return "mark" end
+    if vm.name_is(x) then
+      return (x.executable and "" or "/") .. x.text
+    end
+    if type(x) == "string" then return "/" .. x end
+    if type(x) == "number" or type(x) == "boolean" then return tostring(x) end
+    if vm.operator_is_literal(x) then return x.name end
+    if vm.operator_is(x) then return x.name end
+    local kind = vm.composite_kind(x)
+    if kind == "string" then
+      local bytes = vm.composite_bytes(x)
+      bytes = string.gsub(bytes, "\\", "\\\\")
+      bytes = string.gsub(bytes, "%(", "\\(")
+      bytes = string.gsub(bytes, "%)", "\\)")
+      return "(" .. bytes .. ")"
+    end
+    if kind == "array" or kind == "packedarray" then
+      if depth and depth > 8 then return "--nostringval--" end
+      local items = {}
+      for i = 1, x.length do
+        items[i] = render_value(x.data[x.offset + i], (depth or 0) + 1)
+      end
+      local open, close = "[", "]"
+      if x.executable then open, close = "{", "}" end
+      return open .. table.concat(items, " ") .. close
+    end
+    if kind == "dict" then
+      if depth and depth > 8 then return "--nostringval--" end
+      local items = {}
+      for i = 1, #x.data do
+        items[i] = render_value(x.data[i].key, (depth or 0) + 1) .. " " ..
+          render_value(x.data[i].value, (depth or 0) + 1)
+      end
+      return "<< " .. table.concat(items, " ") .. " >>"
+    end
+    if kind == "file" then return "--file--" end
+    return "--nostringval--"
+  end
+
+  function vm.render()
+    local items = {}
+    for i = 1, #vm.stack do items[i] = render_value(vm.stack[i], 0) end
+    return table.concat(items, " ")
+  end
+  return vm
+end
+return new

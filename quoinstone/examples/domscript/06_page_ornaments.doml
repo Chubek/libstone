@@ -1,0 +1,6 @@
+import domtex.layout
+
+let rule = layout.rule("240pt", "0.4pt")
+let divider = layout.divider()
+Print(rule)
+Print(divider)
