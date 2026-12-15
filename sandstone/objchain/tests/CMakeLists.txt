@@ -53,4 +53,7 @@ if(OBJCHAIN_WITH_XTL)
     add_test(NAME objchain_xtl_spec
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/check.py"
                 xtl "$<TARGET_FILE:objchain>" "${CMAKE_C_COMPILER}")
+    add_test(NAME objchain_dwarf_annotations
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/check.py"
+                annotations "$<TARGET_FILE:objchain>" "${CMAKE_C_COMPILER}" "${_oc_has_dwarf}")
 endif()

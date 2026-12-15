@@ -5,6 +5,8 @@ local function apply(vm)
   local s, n = vm.stack, #vm.stack
   if n < 2 then return nil, "stackunderflow" end
   local a, b = s[n - 1], s[n]
+  if vm.scalar_value then a, b = vm.scalar_value(a), vm.scalar_value(b) end
+  if vm.operator_base then a, b = vm.operator_base(a), vm.operator_base(b) end
   local ak, bk = vm.composite_kind(a), vm.composite_kind(b)
   local result
   if vm.name_is and (vm.name_is(a) or vm.name_is(b)) then

@@ -4,7 +4,7 @@
 local function apply(vm)
   local s, n = vm.stack, #vm.stack
   if n < 4 then return nil, "stackunderflow" end
-  local first, step, last, p = s[n-3], s[n-2], s[n-1], s[n]
+  local first, step, last, p = vm.scalar_value(s[n-3]), vm.scalar_value(s[n-2]), vm.scalar_value(s[n-1]), s[n]
   if type(first) ~= "number" or type(step) ~= "number" or type(last) ~= "number" or not vm.is_procedure(p) then return nil, "typecheck" end
   if not p.readable then return nil, "invalidaccess" end
   if math.type(first) ~= "integer" or math.type(step) ~= "integer" or math.type(last) ~= "integer" then

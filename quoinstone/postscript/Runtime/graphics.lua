@@ -1,6 +1,10 @@
 -- Graphics state and an in-memory recording device. The device is deliberately
 -- independent of the host filesystem or a renderer.
 local function install(vm)
+  local function scalar(value)
+    if vm.scalar_value then return vm.scalar_value(value) end
+    return value
+  end
   local function copy_value(value)
     if type(value) ~= "table" then return value end
     -- Composite PostScript objects have shared storage and their own identity.
@@ -80,12 +84,15 @@ local function install(vm)
     local s, state = vm.stack, graphics.current
     local n = #s
     if n < 5 then return nil, "stackunderflow" end
+    local operands = {}
     for i = n - 4, n do
-      if type(s[i]) ~= "number" then return nil, "typecheck" end
-      if s[i] - s[i] ~= 0 then return nil, "rangecheck" end
+      local value = scalar(s[i])
+      if type(value) ~= "number" then return nil, "typecheck" end
+      if value - value ~= 0 then return nil, "rangecheck" end
+      operands[i - n + 5] = value
     end
-    local x, y, r = s[n - 4] * 1.0, s[n - 3] * 1.0, s[n - 2] * 1.0
-    local a, b = s[n - 1] * 1.0, s[n] * 1.0
+    local x, y, r = operands[1] * 1.0, operands[2] * 1.0, operands[3] * 1.0
+    local a, b = operands[4] * 1.0, operands[5] * 1.0
     local delta = b - a
     if delta - delta ~= 0 then return nil, "rangecheck" end
     if name == "arc" and delta < 0 then
@@ -145,9 +152,12 @@ local function install(vm)
     local s, state = vm.stack, graphics.current
     local n = #s
     if n < 5 then return nil, "stackunderflow" end
+    local operands = {}
     for i = n - 4, n do
-      if type(s[i]) ~= "number" then return nil, "typecheck" end
-      if s[i] - s[i] ~= 0 then return nil, "rangecheck" end
+      local value = scalar(s[i])
+      if type(value) ~= "number" then return nil, "typecheck" end
+      if value - value ~= 0 then return nil, "rangecheck" end
+      operands[i - n + 5] = value
     end
     if not state.point then return nil, "nocurrentpoint" end
     local m = state.ctm
@@ -155,7 +165,7 @@ local function install(vm)
     if det == 0 or det - det ~= 0 then return nil, "undefinedresult" end
     local dx, dy = state.point[1] - m[5], state.point[2] - m[6]
     local x0, y0 = (dx * m[4] - dy * m[3]) / det, (dy * m[1] - dx * m[2]) / det
-    local x1, y1, x2, y2, r = s[n-4], s[n-3], s[n-2], s[n-1], s[n]
+    local x1, y1, x2, y2, r = operands[1], operands[2], operands[3], operands[4], operands[5]
     local ux, uy, vx, vy = x0-x1, y0-y1, x2-x1, y2-y1
     local lu, lv = math.sqrt(ux*ux + uy*uy), math.sqrt(vx*vx + vy*vy)
     if lu == 0 or lv == 0 or lu-lu ~= 0 or lv-lv ~= 0 then return nil, "undefinedresult" end
@@ -214,14 +224,17 @@ local function install(vm)
     local count = 2
     if name == "curveto" or name == "rcurveto" then count = 6 end
     if n < count then return nil, "stackunderflow" end
+    local operands = {}
     for i = n - count + 1, n do
-      if type(s[i]) ~= "number" then return nil, "typecheck" end
+      local value = scalar(s[i])
+      if type(value) ~= "number" then return nil, "typecheck" end
+      operands[i - n + count] = value
     end
     local relative = name == "rmoveto" or name == "rlineto" or name == "rcurveto"
     if name ~= "moveto" and not state.point then return nil, "nocurrentpoint" end
     local m, points = state.ctm, {}
     for i = 1, count, 2 do
-      local x, y = s[n - count + i] * 1.0, s[n - count + i + 1] * 1.0
+      local x, y = operands[i] * 1.0, operands[i + 1] * 1.0
       local tx = x * m[1] + y * m[3]
       local ty = x * m[2] + y * m[4]
       if relative then tx, ty = tx + state.point[1], ty + state.point[2]
@@ -329,6 +342,7 @@ local function install(vm)
     local items = array_values(value)
     if not items or #items ~= count then return nil end
     for i = 1, count do
+      items[i] = scalar(items[i])
       if not finite(items[i]) then return nil end
     end
     return items
@@ -436,6 +450,7 @@ local function install(vm)
       if not items or #items ~= dimensions + 1 then return nil, "typecheck" end
       local dims = {}
       for i = 1, dimensions do
+        items[i] = scalar(items[i])
         if math.type(items[i]) ~= "integer" or items[i] <= 1 then
           return nil, "rangecheck"
         end
@@ -504,7 +519,7 @@ local function install(vm)
       if base.family == "Pattern" or base.family == "Indexed" then
         return nil, "rangecheck"
       end
-      local hival = items[3]
+      local hival = scalar(items[3])
       if math.type(hival) ~= "integer" then return nil, "typecheck" end
       if hival < 0 or hival > 4095 then return nil, "rangecheck" end
       local lookup = items[4]
@@ -620,6 +635,7 @@ local function install(vm)
     if not ok then return nil, err end
     if count and #results ~= count then return nil, "typecheck" end
     for i = 1, #results do
+      results[i] = scalar(results[i])
       if not finite(results[i]) then return nil, "typecheck" end
     end
     return results
@@ -798,6 +814,7 @@ local function install(vm)
     BeginPage = true, EndPage = true, Install = true
   }
   local function validate_page_value(key, value)
+    value = scalar(value)
     if key == "PageSize" or key == "HWResolution" or key == "PageOffset" or
        key == "Margins" or key == "ImagingBBox" then
       if value == vm.null then return true end
@@ -983,7 +1000,7 @@ local function install(vm)
       if #scratch == 0 then
         ok, err = nil, "typecheck"
       else
-        result = scratch[#scratch]
+        result = scalar(scratch[#scratch])
         if type(result) ~= "boolean" then ok, err = nil, "typecheck" end
       end
     end
@@ -1033,10 +1050,12 @@ local function install(vm)
   local PS_POINT_LIMIT = 32768
 
   local function ps_number(value)
+    value = scalar(value)
     return type(value) == "number" and value - value == 0
   end
 
   local function ps_integer(value)
+    value = scalar(value)
     if type(value) ~= "number" then return nil end
     if math.type(value) == "integer" then return value end
     if value - value ~= 0 then return nil end
@@ -1078,7 +1097,7 @@ local function install(vm)
     if object.length ~= 6 then return nil, "rangecheck" end
     local result = {}
     for i = 1, 6 do
-      local value = object.data[object.offset + i]
+      local value = scalar(object.data[object.offset + i])
       if not ps_number(value) then return nil, "typecheck" end
       result[i] = value * 1.0
     end
@@ -1093,7 +1112,7 @@ local function install(vm)
       if not object.readable then return nil, "invalidaccess" end
       local values = {}
       for i = 1, object.length do
-        local value = object.data[object.offset + i]
+        local value = scalar(object.data[object.offset + i])
         if not ps_number(value) then return nil, "typecheck" end
         values[i] = value
       end
@@ -1433,7 +1452,7 @@ local function install(vm)
           for i = n - 4, n - 1 do
             if not ps_number(s[i]) then return nil, nil, nil, "typecheck" end
           end
-          matrix, values, used = candidate, {s[n - 4], s[n - 3], s[n - 2], s[n - 1]}, 5
+          matrix, values, used = candidate, {scalar(s[n - 4]), scalar(s[n - 3]), scalar(s[n - 2]), scalar(s[n - 1])}, 5
         elseif below_kind == "array" or below_kind == "packedarray" or below_kind == "string" then
           local err
           values, err = ps_number_sequence(below)
@@ -1448,7 +1467,7 @@ local function install(vm)
         for i = n - 3, n do
           if not ps_number(s[i]) then return nil, nil, nil, "typecheck" end
         end
-        values, used = {s[n - 3], s[n - 2], s[n - 1], s[n]}, 4
+        values, used = {scalar(s[n - 3]), scalar(s[n - 2]), scalar(s[n - 1]), scalar(s[n])}, 4
       elseif kind == "array" or kind == "packedarray" or kind == "string" then
         local err
         values, err = ps_number_sequence(top)
@@ -1911,7 +1930,7 @@ local function install(vm)
     if dash and dash.array then
       local clean = {}
       for i = 1, #dash.array do
-        local value = dash.array[i]
+        local value = scalar(dash.array[i])
         if not ps_number(value) or value < 0 then
           return nil, "rangecheck"
         end
@@ -2055,7 +2074,7 @@ local function install(vm)
       if index + count > object.length then return nil, "typecheck" end
       local args = {}
       for k = 1, count do
-        local value = items[index + k]
+        local value = scalar(items[index + k])
         if not ps_number(value) then return nil, "typecheck" end
         args[k] = value
       end
@@ -2318,6 +2337,7 @@ local function install(vm)
       if components and components > 0 and #c0 ~= components then return nil, "rangecheck" end
       local exponent, exponent_error = ps_entry(dictionary, "N")
       if exponent == nil then return nil, exponent_error end
+      exponent = scalar(exponent)
       if type(exponent) ~= "number" then return nil, "typecheck" end
       if exponent ~= exponent or exponent < 0 then return nil, "rangecheck" end
       if domain ~= nil then
@@ -2363,7 +2383,7 @@ local function install(vm)
     if kind ~= "array" and kind ~= "packedarray" then return nil, "typecheck" end
     if extend.length ~= 2 then return nil, "rangecheck" end
     for i = 1, 2 do
-      local value = extend.data[extend.offset + i]
+      local value = scalar(extend.data[extend.offset + i])
       if value ~= true and value ~= false then return nil, "typecheck" end
     end
     return true
@@ -2391,7 +2411,7 @@ local function install(vm)
       if values[1] > values[3] or values[2] > values[4] then return nil, "rangecheck" end
       box = values
     end
-    local antialias = ps_dict_get(dictionary, "AntiAlias")
+    local antialias = scalar(ps_dict_get(dictionary, "AntiAlias"))
     if antialias ~= nil and antialias ~= true and antialias ~= false then
       return nil, "typecheck"
     end

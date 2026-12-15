@@ -4,7 +4,7 @@
 local function apply(vm)
   local s, top = vm.stack, #vm.stack
   if top < 1 then return nil, "stackunderflow" end
-  local n = s[top]
+  local n = vm.scalar_value(s[top])
   if math.type(n) ~= "integer" then return nil, "typecheck" end
   if n < 0 then return nil, "rangecheck" end
   if n > top - 1 then return nil, "stackunderflow" end

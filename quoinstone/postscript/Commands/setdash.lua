@@ -5,6 +5,7 @@ local function apply(vm)
   local s, n = vm.stack, #vm.stack
   if n < 2 then return nil, "stackunderflow" end
   local a, offset = s[n - 1], s[n]
+  if vm.scalar_value then offset = vm.scalar_value(offset) end
   local kind = vm.composite_kind(a)
   if (kind ~= "array" and kind ~= "packedarray") or type(offset) ~= "number" then
     return nil, "typecheck"
@@ -15,6 +16,7 @@ local function apply(vm)
   local positive = false
   for i = 1, a.length do
     local x = a.data[a.offset + i]
+    if vm.scalar_value then x = vm.scalar_value(x) end
     if type(x) ~= "number" then return nil, "typecheck" end
     if x < 0 or x - x ~= 0 then return nil, "rangecheck" end
     if x > 0 then positive = true end

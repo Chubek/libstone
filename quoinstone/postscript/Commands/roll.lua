@@ -5,7 +5,7 @@ local function apply(vm)
   local s = vm.stack
   local depth = #s
   if depth < 2 then return nil, "stackunderflow" end
-  local n, j = s[depth - 1], s[depth]
+  local n, j = vm.scalar_value(s[depth - 1]), vm.scalar_value(s[depth])
   if math.type(n) ~= "integer" or math.type(j) ~= "integer" then return nil, "typecheck" end
   if n < 0 then return nil, "rangecheck" end
   if n > depth - 2 then return nil, "stackunderflow" end

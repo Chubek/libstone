@@ -48,5 +48,21 @@ int main(void) {
         oc_free(&copy);
         CHECK(!unlink(path));
     }
+    {
+        OcDwarfBuilder dwarf={0};
+        OcObject full={0};
+        CHECK(!oc_section(&full,".text",SHT_PROGBITS,SHF_ALLOC|SHF_EXECINSTR,1,&id,&e));
+        CHECK(!oc_dwarf_loc(&dwarf,&full,id,0,"unit.s",1,0,&e));
+        CHECK(!oc_contents(&full,id,"\xc3",1,&e));
+        CHECK(!oc_section(&full,".bss",SHT_NOBITS,SHF_ALLOC|SHF_WRITE,1,&id,&e));
+        CHECK(!oc_contents(&full,id,NULL,OC_MAX-1,&e));
+        size_t names=full.name_total;
+        CHECK(oc_dwarf_emit(&dwarf,&full,&e)<0 && strstr(e.text,"content budget"));
+        CHECK(full.ns==2 && !full.ny && !full.nr && full.contents_total==OC_MAX &&
+              full.name_total==names && full.sec[0].b.p[0]==0xc3);
+        CHECK(!oc_check(&full,&e));
+        oc_dwarf_free(&dwarf);
+        oc_free(&full);
+    }
     free(b.p); oc_free(&o); return 0;
 }

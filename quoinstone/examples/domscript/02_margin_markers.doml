@@ -1,6 +1,0 @@
-import domtex.layout
-
-let marker = layout.margin_note("revise")
-let stamp = layout.proof_mark("keep the margin open")
-Print(marker)
-Print(stamp)

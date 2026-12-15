@@ -11,6 +11,7 @@ local function apply(vm)
   if explicit then count = 3 end
   if n < count then return nil, "stackunderflow" end
   local x, y = s[n - count + 1], s[n - count + 2]
+  if vm.scalar_value then x, y = vm.scalar_value(x), vm.scalar_value(y) end
   if type(x) ~= "number" or type(y) ~= "number" then return nil, "typecheck" end
   if explicit then
     local dst = s[n]

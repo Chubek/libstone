@@ -14,6 +14,11 @@ def check(source, out="", error=""):
 
 check("false { 1 } { 2 } ifelse", "2")
 check("true { false } if", "false")
+check("true cvx { 11 } if false cvx { 12 } if", "11")
+check("false cvx { 1 } { 2 } ifelse", "2")
+check("2 cvx { 7 } repeat", "7 7")
+check("1 cvx 1 cvx 3 cvx {} for", "1 2 3")
+check("-1 cvx {} repeat", error="rangecheck at byte 10\n")
 check("/p { 2 3 add } def p", "5")
 check("{ { 7 } exec } exec", "7")
 check("0 1 4 { dup 2 eq { exit } if } for 8", "0 1 2 8")

@@ -14,6 +14,8 @@ local function apply(vm)
     for k, v in pairs(value) do view[k] = v end
     view.executable = false
     s[n] = view
+  elseif vm.scalar_executable(value) then
+    s[n] = vm.scalar_with_executable(value, false)
   end
   return true
 end

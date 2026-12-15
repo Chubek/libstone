@@ -11,7 +11,7 @@ local function apply(vm)
   local kind = vm.composite_kind(obj)
   if kind == "dict" then
     if not obj.readable then return nil, "invalidaccess" end
-    local normalized, err = vm.dictionary_key(key)
+    local normalized, err = vm.dictionary_key(vm.scalar_value(key))
     if err then return nil, err end
     local index = vm.dictionary_index(obj, normalized)
     if not index then return nil, "undefined" end
@@ -21,6 +21,7 @@ local function apply(vm)
   if kind ~= "array" and kind ~= "packedarray" and kind ~= "string" then
     return nil, "typecheck"
   end
+  key = vm.scalar_value(key)
   if math.type(key) ~= "integer" then return nil, "typecheck" end
   if not obj.readable then return nil, "invalidaccess" end
   if key < 0 or key >= obj.length then return nil, "rangecheck" end

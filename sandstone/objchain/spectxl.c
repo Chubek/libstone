@@ -9,6 +9,7 @@ typedef struct {
 } Pending;
 typedef struct {
     OcObject object;
+    OcDwarfBuilder dwarf;
     OcIndex sections,symbols;
     Pending *pending; size_t n,cap;
     uint32_t active;
@@ -56,6 +57,13 @@ static int command(void *ctx,Xtl_Interp *i,int n,Xtl_Obj *const *v) {
     } else if(!strcmp(a[1],"zero") && n==3) {
         if(s->active==OC_UNDEF || oc_u64(a[2],&x) || x>OC_MAX ||
            oc_contents(o,s->active,NULL,(size_t)x,&s->err)) return callback_error(s,i,"invalid zero-fill");
+    } else if(!strcmp(a[1],"loc") && n==5) {
+        if(s->active==OC_UNDEF) return callback_error(s,i,"declare a code section first");
+        if(oc_u64(a[3],&x) || x>UINT32_MAX || oc_u64(a[4],&y) || y>UINT32_MAX)
+            return callback_error(s,i,"invalid DWARF source line or column");
+        if(oc_dwarf_loc(&s->dwarf,o,s->active,o->sec[s->active].size,a[2],
+                        (uint32_t)x,(uint32_t)y,&s->err))
+            return callback_error(s,i,"invalid DWARF location");
     } else if(!strcmp(a[1],"symbol") && n==6) {
         if(!*a[2] || oc_find(&s->symbols,a[2],&id) ||
            oc_u64(a[3],&x) || oc_u64(a[4],&y) || oc_u64(a[5],&z) ||
@@ -115,12 +123,13 @@ int oc_spec_read(const char *path,OcObject *o,OcError *e) {
         if(oc_reloc(&s.object,(OcReloc){p.section,id,p.type,p.offset,p.addend},e)) goto end;
     }
     if(!s.object.ns) { oc_error(e,"%s: no section declarations",path); goto end; }
-    if(oc_check(&s.object,e)) goto end;
+    if(oc_dwarf_emit(&s.dwarf,&s.object,e) || oc_check(&s.object,e)) goto end;
     *o=s.object; s.object=(OcObject){0}; rc=0;
 end:
     if(i) Xtl_DeleteInterp(i);
     for(size_t k=0;k<s.n;++k) free(s.pending[k].symbol);
     free(s.pending); free(s.sections.p); free(s.symbols.p); free(input.p);
+    oc_dwarf_free(&s.dwarf);
     oc_free(&s.object); return rc;
 }
 #else

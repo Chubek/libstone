@@ -11,6 +11,7 @@ local function apply(vm)
   if explicit then count = 2 end
   if n < count then return nil, "stackunderflow" end
   local angle = s[n - count + 1]
+  if vm.scalar_value then angle = vm.scalar_value(angle) end
   if type(angle) ~= "number" then return nil, "typecheck" end
   if explicit then
     local dst = s[n]

@@ -5,6 +5,7 @@ local function apply(vm)
   local s, n = vm.stack, #vm.stack
   if n < 2 then return nil, "stackunderflow" end
   local a, shift = s[n - 1], s[n]
+  if vm.scalar_value then a, shift = vm.scalar_value(a), vm.scalar_value(shift) end
   if math.type(a) ~= "integer" or math.type(shift) ~= "integer" then
     return nil, "typecheck"
   end

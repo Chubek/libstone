@@ -13,6 +13,15 @@ for _, value in ipairs({false, 0, "name", vm.null, vm.mark}) do
   assert(call("xcheck", value) == false)
   assert(call("cvlit", value) == value)
 end
+for _, value in ipairs({false, true, 0, 42, 1.5, vm.null, vm.mark}) do
+  local executable_scalar = vm.scalar_with_executable(value, true)
+  assert(vm.scalar_value(executable_scalar) == value)
+  assert(call("xcheck", executable_scalar) == true)
+  local literal_scalar = call("cvlit", executable_scalar)
+  assert(vm.scalar_value(literal_scalar) == value)
+  assert(call("xcheck", literal_scalar) == false)
+  assert(call("xcheck", executable_scalar) == true)
+end
 local literal = vm.name_new("alpha", false)
 local executable = vm.name_new("alpha", true)
 assert(call("xcheck", literal) == false)

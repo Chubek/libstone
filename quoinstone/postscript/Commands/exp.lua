@@ -5,6 +5,7 @@ local function apply(vm)
   local s, n = vm.stack, #vm.stack
   if n < 2 then return nil, "stackunderflow" end
   local base, exponent = s[n - 1], s[n]
+  if vm.scalar_value then base, exponent = vm.scalar_value(base), vm.scalar_value(exponent) end
   if type(base) ~= "number" or type(exponent) ~= "number" then return nil, "typecheck" end
   if (base < 0 and exponent ~= math.floor(exponent)) or (base == 0 and exponent < 0) then
     return nil, "undefinedresult"

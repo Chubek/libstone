@@ -1,6 +1,0 @@
-import domtex.layout
-
-let chapter = layout.running_head_left("Psalm Desk")
-let footer = layout.running_head_right("DOMTeX")
-Print(chapter)
-Print(footer)

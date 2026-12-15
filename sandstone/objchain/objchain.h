@@ -24,6 +24,19 @@ typedef struct {
 typedef struct { const char *name; uint32_t value; } OcEntry;
 typedef struct { OcEntry *p; size_t n,cap; } OcIndex;
 
+typedef struct {
+    uint32_t section,file,line,column;
+    uint64_t offset;
+    size_t order;
+} OcDwarfLocation;
+typedef struct {
+    OcDwarfLocation *locations;
+    size_t location_count,location_capacity;
+    char **files;
+    size_t file_count,file_capacity,file_bytes;
+    OcIndex file_index;
+} OcDwarfBuilder;
+
 typedef enum { OC_PLAN_RELOCATABLE = 1, OC_PLAN_STATIC } OcPlanMode;
 typedef struct { char *name; int library; } OcPlanInput;
 typedef struct {
@@ -70,6 +83,12 @@ int oc_contents(OcObject *,uint32_t,const void *,size_t,OcError *);
 int oc_symbol(OcObject *,OcSymbol,uint32_t *,OcError *);
 int oc_reloc(OcObject *,OcReloc,OcError *);
 int oc_check(const OcObject *,OcError *);
+/* Accumulate locations while building code. Emit once into the object before
+ * serialization; emission failure leaves its original sections intact. */
+int oc_dwarf_loc(OcDwarfBuilder *,const OcObject *,uint32_t,uint64_t,
+                 const char *,uint32_t,uint32_t,OcError *);
+int oc_dwarf_emit(OcDwarfBuilder *,OcObject *,OcError *);
+void oc_dwarf_free(OcDwarfBuilder *);
 int oc_width(uint32_t);
 int oc_fix(unsigned char *,size_t,uint32_t,uint64_t,int64_t,uint64_t,OcError *);
 int oc_elf_read(const char *,OcObject *,OcError *);

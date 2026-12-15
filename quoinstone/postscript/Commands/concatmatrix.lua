@@ -15,6 +15,7 @@ local function apply(vm)
   local x, y = {}, {}
   for i = 1, 6 do
     local av, bv = a.data[a.offset + i], b.data[b.offset + i]
+    if vm.scalar_value then av, bv = vm.scalar_value(av), vm.scalar_value(bv) end
     if type(av) ~= "number" or type(bv) ~= "number" then return nil, "typecheck" end
     x[i], y[i] = av * 1.0, bv * 1.0
   end

@@ -4,7 +4,7 @@
 local function apply(vm)
   local s, n = vm.stack, #vm.stack
   if n < 2 then return nil, "stackunderflow" end
-  local key, err = vm.dictionary_key(s[n - 1])
+  local key, err = vm.dictionary_key(vm.scalar_value(s[n - 1]))
   if err then return nil, err end
   local d, index
   d, index, err = vm.dictionary_find(key)

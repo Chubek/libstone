@@ -1,2 +1,0 @@
-# The repository otherwise ignores *.d as generated dependency files.
-!/tests/test_d_api.d

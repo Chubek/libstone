@@ -8,6 +8,27 @@ local function new(limit)
   -- Composite objects are views: access attributes belong to the view, while
   -- storage is shared. Offsets and lengths are zero-based PostScript values.
   local composite_tag = {}
+  -- Literal scalars remain native values (including the VM's sentinels).
+  -- Executable views are immutable by convention and carry a private tag.
+  local scalar_tag = {}
+  function vm.scalar_value(o)
+    if type(o) == "table" and o.tag == scalar_tag then return o.value end
+    return o
+  end
+  function vm.scalar_executable(o)
+    return type(o) == "table" and o.tag == scalar_tag
+  end
+  function vm.scalar_with_executable(o, executable)
+    if vm.scalar_executable(o) then
+      if executable then return o end
+      return o.value
+    end
+    if executable and (type(o) == "number" or type(o) == "boolean" or
+                       o == vm.null or o == vm.mark) then
+      return {tag = scalar_tag, value = o}
+    end
+    return o
+  end
   vm.currentglobal = false
   vm.max_composite_length = 65535
   vm.max_name_length = 127
@@ -86,6 +107,7 @@ local function new(limit)
   end
 
   function vm.type_name(o)
+    o = vm.scalar_value(o)
     if o == vm.null then return "nulltype" end
     if o == vm.mark then return "marktype" end
     if type(o) == "string" or vm.name_is(o) then return "nametype" end
@@ -112,6 +134,7 @@ local function new(limit)
   end
 
   function vm.dictionary_key(key)
+    key = vm.scalar_value(key)
     if key == vm.null then return nil, "typecheck" end
     if vm.name_is(key) then return key.text end
     if vm.composite_kind(key) == "string" then
@@ -122,6 +145,15 @@ local function new(limit)
   end
 
   local function key_equal(a, b)
+    if a == b then return true end
+    local at, bt = type(a), type(b)
+    -- System dictionary registration compares many distinct native names.
+    -- Avoid helper calls and composite checks in that quadratic hot path.
+    if at ~= "table" and bt ~= "table" then return false end
+    if at == "table" and a.tag == scalar_tag then a = a.value end
+    if bt == "table" and b.tag == scalar_tag then b = b.value end
+    if a == b then return true end
+    if type(a) ~= "table" or type(b) ~= "table" then return false end
     local ak, bk = vm.composite_kind(a), vm.composite_kind(b)
     if ak and bk then
       return ak == bk and a.data == b.data and a.offset == b.offset and a.length == b.length
@@ -208,6 +240,7 @@ local function new(limit)
   end
 
   local function render_value(x, depth)
+    x = vm.scalar_value(x)
     if x == vm.null then return "null" end
     if x == vm.mark then return "mark" end
     if vm.name_is(x) then

@@ -4,7 +4,7 @@
 local function apply(vm)
   local s, n = vm.stack, #vm.stack
   if n < 1 then return nil, "stackunderflow" end
-  local size = s[n]
+  local size = vm.scalar_value(s[n])
   if math.type(size) ~= "integer" then return nil, "typecheck" end
   if size < 0 then return nil, "rangecheck" end
   if size > vm.max_composite_length then return nil, "limitcheck" end

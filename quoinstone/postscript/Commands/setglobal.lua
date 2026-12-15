@@ -4,8 +4,10 @@
 local function apply(vm)
   local s, top = vm.stack, #vm.stack
   if top < 1 then return nil, "stackunderflow" end
-  if type(s[top]) ~= "boolean" then return nil, "typecheck" end
-  vm.currentglobal = s[top]
+  local value = s[top]
+  if vm.scalar_value then value = vm.scalar_value(value) end
+  if type(value) ~= "boolean" then return nil, "typecheck" end
+  vm.currentglobal = value
   s[top] = nil
   return true
 end

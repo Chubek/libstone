@@ -12,6 +12,8 @@ local function apply(vm)
     executable = true
   elseif vm.composite_kind(value) then
     executable = value.executable == true
+  else
+    executable = vm.scalar_executable(value)
   end
   s[n] = executable
   return true

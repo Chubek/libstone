@@ -5,6 +5,7 @@ local function apply(vm)
   local s, n = vm.stack, #vm.stack
   if n < 2 then return nil, "stackunderflow" end
   local y, x = s[n - 1], s[n]
+  if vm.scalar_value then y, x = vm.scalar_value(y), vm.scalar_value(x) end
   if type(y) ~= "number" or type(x) ~= "number" then return nil, "typecheck" end
   if y == 0 and x == 0 then return nil, "undefinedresult" end
   local angle = math.deg(math.atan(y, x))

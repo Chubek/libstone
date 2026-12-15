@@ -11,6 +11,7 @@ local function apply(vm)
   if explicit then count = 3 end
   if n < count then return nil, "stackunderflow" end
   local x, y = s[n - count + 1], s[n - count + 2]
+  if vm.scalar_value then x, y = vm.scalar_value(x), vm.scalar_value(y) end
   if type(x) ~= "number" or type(y) ~= "number" then return nil, "typecheck" end
   local m = vm.graphics.current.ctm
   if explicit then
@@ -20,6 +21,7 @@ local function apply(vm)
     m = {}
     for i = 1, 6 do
       local v = src.data[src.offset + i]
+      if vm.scalar_value then v = vm.scalar_value(v) end
       if type(v) ~= "number" then return nil, "typecheck" end
       m[i] = v * 1.0
     end

@@ -1,9 +1,0 @@
-import domtex.article
-import domtex.latex
-
-Print(article.document_class_with("11pt"))
-Print(article.title("A Small DOMTeX Article"))
-Print(article.author("Domscript"))
-Print(article.abstract("This abstract was assembled by a Domscript library."))
-Print(latex.section("Introduction"))
-Print(latex.bold("Hello from DomTeX."))

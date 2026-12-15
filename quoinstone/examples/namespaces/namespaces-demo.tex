@@ -1,9 +1,0 @@
-% DOMTeX namespaces demo: qualified vs global \import.
-% Compile with the domtex CLI from this directory, e.g.
-%   domtex --output-format text namespaces-demo.tex
-\import[qualified=bnf]{dombnf}
-\import[namespace=global]{domtoolbox}
-
-Grammar \bnf:rule{sentence} where \bnf:alt{word} or \bnf:alt[either]{phrase}.
-
-\forin{s}{sections} and \note{remember} plus \note[careful]{defaults work}.

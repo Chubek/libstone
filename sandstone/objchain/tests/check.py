@@ -4,7 +4,7 @@ import subprocess
 import sys
 import tempfile
 
-case, bin_, cc = sys.argv[1:]
+case, bin_, cc, *features = sys.argv[1:]
 examples = pathlib.Path(__file__).resolve().parents[1] / "examples"
 
 def run(*args, expected=0):
@@ -331,5 +331,82 @@ with tempfile.TemporaryDirectory() as folder:
         assert b"GOTPCREL" in call("dump", "target.o").stdout
         put("target.txl", "obj::target elf32-riscv32\n")
         call("spec", "target.txl", "target.o", expected=1)
+    elif case == "annotations":
+        put("start.txl", """\
+obj::section .text progbits {alloc exec} 16
+obj::symbol _start global function
+obj::bytes 90
+obj::symbol marked global function
+obj::loc ignored.s 100
+obj::loc {src/entry source.s} 70 7
+obj::bytes bf2a000000
+obj::symbol leave global function
+obj::loc src/exit.s 4
+obj::bytes b83c0000000f05
+obj::section .text.extra progbits {alloc exec} 4
+obj::symbol extra global function
+obj::loc {src/entry source.s} 21 3
+obj::bytes c3
+obj::section .note.GNU-stack progbits {} 1
+""")
+        put("other.txl", """\
+obj::section .text progbits {alloc exec} 4
+obj::symbol other global function
+obj::loc src/other.s 33
+obj::bytes c3
+obj::section .note.GNU-stack progbits {} 1
+""")
+        call("spec", "start.txl", "start.o")
+        call("spec", "other.txl", "other.o")
+        lines = run("readelf", "--debug-dump=decodedline", "start.o").stdout
+        assert b"entry source.s" in lines and b"exit.s" in lines and b"ignored.s" not in lines
+        original = call("to-sexp", "start.o").stdout
+        pathlib.Path("start.sexp").write_bytes(original)
+        call("from-sexp", "start.sexp", "copied.o")
+        assert call("to-sexp", "copied.o").stdout == original
+        call("link-rel", "combined.o", "copied.o", "other.o")
+        run("ld", "-o", "annotated", "combined.o")
+        run("./annotated", expected=42)
+        symbols = run("nm", "annotated").stdout.decode().splitlines()
+        addresses = {fields[2]: fields[0] for fields in map(str.split, symbols) if len(fields) == 3}
+        assert run("addr2line", "-e", "annotated", addresses["_start"]).stdout.startswith(b"??:")
+        for symbol, source, line, column in (
+            ("marked", "src/entry source.s", 70, 7),
+            ("leave", "src/exit.s", 4, 0),
+            ("extra", "src/entry source.s", 21, 3),
+            ("other", "src/other.s", 33, 0),
+        ):
+            address = addresses[symbol]
+            assert run("addr2line", "-e", "annotated", address).stdout.strip() == f"{source}:{line}".encode()
+            if features == ["ON"]:
+                assert call("source", "annotated", "0x" + address).stdout.strip() == (
+                    f"{source}:{line}:{column}".encode())
+
+        for target, code, abi in (
+            ("elf64-aarch64", "c0035fd6", "R_AARCH64_ABS"),
+            ("elf64-riscv64", "67800000", "R_RISCV_"),
+        ):
+            put("target.txl", f"obj::target {target}\n"
+                "obj::section .text progbits {alloc exec} 4\n"
+                f"obj::loc cross.s 9\nobj::bytes {code}\n")
+            call("spec", "target.txl", "target.o")
+            relocs = run("readelf", "-rW", "target.o").stdout
+            assert (abi + "32").encode() in relocs and (abi + "64").encode() in relocs
+            assert b"cross.s" in run("readelf", "--debug-dump=decodedline", "target.o").stdout
+
+        pathlib.Path("keep.o").write_bytes(b"untouched")
+        code = "obj::section .text progbits {alloc exec} 1\n"
+        for script, diagnostic in (
+            ("obj::loc bad.s 1\n", b"declare a code section first"),
+            ("obj::section .data progbits {alloc write} 1\nobj::loc bad.s 1\n",
+             b"requires an allocated executable PROGBITS section"),
+            (code + "obj::loc bad.s 0\n", b"invalid DWARF source path, line, or column"),
+            (code + "obj::bytes 90\nobj::loc bad.s 5\n", b"does not cover any code bytes"),
+            (code + "obj::loc bad.s 5\nobj::bytes 90\nobj::section .debug_info progbits {} 1\n",
+             b"conflict with an existing .debug_info section"),
+        ):
+            put("bad.txl", script)
+            assert diagnostic in call("spec", "bad.txl", "keep.o", expected=1).stderr
+            assert pathlib.Path("keep.o").read_bytes() == b"untouched"
     else:
         raise AssertionError(case)

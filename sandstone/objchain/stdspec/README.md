@@ -76,6 +76,8 @@ interpreter and evaluates a trusted script:
   is a positive power of two in bytes. W+X is rejected by this frontend.
 - `obj::bytes hex` appends initialized bytes. `obj::zero count` appends zeros
   or expands the selected NOBITS section without file contents.
+- `obj::loc path line ?column?` records a source location at the current
+  offset in an allocated, executable PROGBITS section. See the example below.
 - `obj::symbol name ?local|global|weak? ?notype|object|function? ?size?`
   declares a symbol at the current section offset.
 - `obj::import name ?global|weak?` declares an undefined symbol.
@@ -94,6 +96,31 @@ interpreter and evaluates a trusted script:
 
 Numeric operands use decimal; Tcl `expr` can evaluate hexadecimal constants
 and arithmetic. Xtl specifications are executable code.
+
+### DWARF source annotations
+
+```tcl
+obj::section .text progbits {alloc exec} 16
+obj::symbol answer global function
+obj::loc {src/answer routine.s} 12 5
+obj::bytes b82a000000
+obj::loc {src/answer routine.s} 13
+obj::bytes c3
+```
+
+An annotation covers bytes up to the next annotation or the end of the
+section. Line numbers start at 1; column 0 (the default) means unspecified.
+When several annotations share an offset, the last one wins. Put the
+annotation before its bytes: a location at the final section offset is
+an error. Source paths are stored as given.
+
+The builder emits relocatable DWARF 4 line tables and compilation units in
+`.debug_line`, `.debug_info`, and `.debug_abbrev` for all supported native
+object targets. Those section names are reserved when annotations are
+present. Emission does not require elfutils. Annotations survive
+`to-sexp`/`from-sexp` and `link-rel`. Link the resulting object with a host
+linker and use `addr2line` or `objchain source IMAGE ADDRESS` to read the
+linked file and line. The native `link-static` emitter omits debug sections.
 
 ## Xtl link plans
 

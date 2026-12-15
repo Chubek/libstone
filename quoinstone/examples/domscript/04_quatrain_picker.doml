@@ -1,7 +1,0 @@
-fn pick(index) {
-  let choices = ["wine", "dawn", "dust", "time"]
-  Unwrap(choices[index % 4])
-}
-
-let choice = pick(2)
-Print(choice)

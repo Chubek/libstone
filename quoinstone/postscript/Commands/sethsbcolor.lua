@@ -7,6 +7,7 @@ local function apply(vm)
   local v = {}
   for i = 1, 3 do
     local x = s[n - 3 + i]
+    if vm.scalar_value then x = vm.scalar_value(x) end
     if type(x) ~= "number" then return nil, "typecheck" end
     if x ~= x then return nil, "rangecheck" end
     if x < 0 then x = 0 elseif x > 1 then x = 1 end

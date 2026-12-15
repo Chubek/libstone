@@ -1,7 +1,0 @@
-fn pair(left, right) { left + " / " + right }
-fn caption(title) { "caption: " + title }
-
-let line = pair("Persian", "English")
-let note = caption("Sang-e Sabur")
-Print(line)
-Print(note)

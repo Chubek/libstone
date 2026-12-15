@@ -5,7 +5,7 @@ local function apply(vm)
   local s = vm.stack
   local n = #s
   local i = n
-  while i > 0 and s[i] ~= vm.mark do i = i - 1 end
+  while i > 0 and vm.scalar_value(s[i]) ~= vm.mark do i = i - 1 end
   if i == 0 then return nil, "unmatchedmark" end
   if vm.limit and n >= vm.limit then return nil, "stackoverflow" end
   s[n + 1] = n - i

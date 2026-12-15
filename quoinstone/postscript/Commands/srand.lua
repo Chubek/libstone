@@ -4,8 +4,10 @@
 local function apply(vm)
   local s, n = vm.stack, #vm.stack
   if n < 1 then return nil, "stackunderflow" end
-  if type(s[n]) ~= "number" or math.type(s[n]) ~= "integer" then return nil, "typecheck" end
-  vm.ps_random_state = s[n] % 2147483648
+  local value = s[n]
+  if vm.scalar_value then value = vm.scalar_value(value) end
+  if type(value) ~= "number" or math.type(value) ~= "integer" then return nil, "typecheck" end
+  vm.ps_random_state = value % 2147483648
   s[n] = nil
   return true
 end

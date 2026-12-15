@@ -12,6 +12,7 @@ local function apply(vm)
   local x, y = {}, vm.graphics.current.ctm
   for i = 1, 6 do
     local v = m.data[m.offset + i]
+    if vm.scalar_value then v = vm.scalar_value(v) end
     if type(v) ~= "number" then return nil, "typecheck" end
     x[i] = v * 1.0
   end

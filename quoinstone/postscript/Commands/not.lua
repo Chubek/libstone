@@ -6,6 +6,7 @@ local function apply(vm)
   local s, n = vm.stack, #vm.stack
   if n < 1 then return nil, "stackunderflow" end
   local a = s[n]
+  if vm.scalar_value then a = vm.scalar_value(a) end
   local result
   if type(a) == "boolean" then result = not a
   elseif math.type(a) == "integer" then result = ~a

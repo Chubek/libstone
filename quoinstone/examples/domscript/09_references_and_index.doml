@@ -1,7 +1,0 @@
-import domtex.crossref
-import domtex.index
-
-Print(crossref.section_label("Methods", "sec:methods"))
-Print("See " + crossref.ref("sec:methods") + ".")
-Print(index.marked_text("DOMTeX", "DOMTeX"))
-Print(index.print())

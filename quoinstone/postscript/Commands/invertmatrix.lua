@@ -14,6 +14,7 @@ local function apply(vm)
   local v = {}
   for i = 1, 6 do
     local x = src.data[src.offset + i]
+    if vm.scalar_value then x = vm.scalar_value(x) end
     if type(x) ~= "number" then return nil, "typecheck" end
     v[i] = x + 0.0
   end

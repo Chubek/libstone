@@ -4,9 +4,11 @@
 local function apply(vm)
   local s, n = vm.stack, #vm.stack
   if n < 1 then return nil, "stackunderflow" end
-  if type(s[n]) ~= "number" then return nil, "typecheck" end
-  if s[n] <= 0 then return nil, "rangecheck" end
-  s[n] = math.log(s[n], 10)
+  local x = s[n]
+  if vm.scalar_value then x = vm.scalar_value(x) end
+  if type(x) ~= "number" then return nil, "typecheck" end
+  if x <= 0 then return nil, "rangecheck" end
+  s[n] = math.log(x, 10)
   return true
 end
 return {name = "log", apply = apply}

@@ -7,7 +7,7 @@ local function apply(vm)
   local d = s[n - 1]
   if vm.composite_kind(d) ~= "dict" then return nil, "typecheck" end
   if not d.writable then return nil, "invalidaccess" end
-  local key, err = vm.dictionary_key(s[n])
+  local key, err = vm.dictionary_key(vm.scalar_value(s[n]))
   if err then return nil, err end
   local index = vm.dictionary_index(d, key)
   if index then table.remove(d.data, index) end

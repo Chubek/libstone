@@ -4,7 +4,7 @@
 local function apply(vm)
   local s, top = vm.stack, #vm.stack
   local mark = top
-  while mark > 0 and s[mark] ~= vm.mark do mark = mark - 1 end
+  while mark > 0 and vm.scalar_value(s[mark]) ~= vm.mark do mark = mark - 1 end
   if mark == 0 then return nil, "unmatchedmark" end
   local n = top - mark
   if n > vm.max_composite_length then return nil, "limitcheck" end

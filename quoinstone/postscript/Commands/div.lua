@@ -5,6 +5,7 @@ local function apply(vm)
   local s, n = vm.stack, #vm.stack
   if n < 2 then return nil, "stackunderflow" end
   local a, b = s[n - 1], s[n]
+  if vm.scalar_value then a, b = vm.scalar_value(a), vm.scalar_value(b) end
   if type(a) ~= "number" or type(b) ~= "number" then return nil, "typecheck" end
   if b == 0 then return nil, "undefinedresult" end
   local r = a / b

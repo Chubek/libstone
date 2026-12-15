@@ -1,8 +1,0 @@
-import domtex.book
-
-Print(book.document_class())
-Print(book.frontmatter())
-Print(book.dedication("For careful readers."))
-Print(book.table_of_contents())
-Print(book.mainmatter())
-Print(book.chapter("A Typeset Beginning"))

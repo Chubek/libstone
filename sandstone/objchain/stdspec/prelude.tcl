@@ -11,6 +11,7 @@ namespace eval obj {
     }
     proc bytes {hex} { __objchain bytes $hex }
     proc zero {count} { __objchain zero $count }
+    proc loc {path line {column 0}} { __objchain loc $path $line $column }
     proc symbol {name {binding global} {kind notype} {size 0}} {
         set bind [dict get {local 0 global 1 weak 2} $binding]
         set type [dict get {notype 0 object 1 function 2} $kind]

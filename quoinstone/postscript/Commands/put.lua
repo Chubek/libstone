@@ -10,7 +10,7 @@ local function apply(vm)
   local kind = vm.composite_kind(obj)
   if kind == "dict" then
     if not obj.writable then return nil, "invalidaccess" end
-    local normalized, err = vm.dictionary_key(key)
+    local normalized, err = vm.dictionary_key(vm.scalar_value(key))
     if err then return nil, err end
     local ok
     ok, err = vm.dictionary_put(obj, normalized, value)
@@ -20,6 +20,8 @@ local function apply(vm)
       return nil, "typecheck"
     end
     if not obj.writable then return nil, "invalidaccess" end
+    key = vm.scalar_value(key)
+    if kind == "string" then value = vm.scalar_value(value) end
     if math.type(key) ~= "integer" or
        (kind == "string" and math.type(value) ~= "integer") then return nil, "typecheck" end
     if key < 0 or key >= obj.length then return nil, "rangecheck" end

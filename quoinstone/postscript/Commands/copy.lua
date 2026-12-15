@@ -10,8 +10,9 @@ local function apply(vm)
   local s, top = vm.stack, #vm.stack
   if top < 1 then return nil, "stackunderflow" end
   local dst = s[top]
-  if math.type(dst) == "integer" then
-    local n = dst
+  local scalar = vm.scalar_value(dst)
+  if math.type(scalar) == "integer" then
+    local n = scalar
     if n < 0 then return nil, "rangecheck" end
     if n > top - 1 then return nil, "stackunderflow" end
     if vm.limit and n > vm.limit - (top - 1) then return nil, "stackoverflow" end

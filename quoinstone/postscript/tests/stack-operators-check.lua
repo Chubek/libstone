@@ -1,5 +1,6 @@
 local marker, shared = {}, {}
 local vm = {stack = {}, mark = marker, limit = 20}
+vm.scalar_value = function(value) return value end
 local ok, err
 if op.name == "dup" then
   vm.stack = {false, shared}

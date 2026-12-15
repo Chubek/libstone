@@ -4,7 +4,7 @@
 local function apply(vm)
   local s = vm.stack
   local i = #s
-  while i > 0 and s[i] ~= vm.mark do i = i - 1 end
+  while i > 0 and vm.scalar_value(s[i]) ~= vm.mark do i = i - 1 end
   if i == 0 then return nil, "unmatchedmark" end
   for j = #s, i, -1 do s[j] = nil end
   return true

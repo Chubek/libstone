@@ -1,6 +1,0 @@
-import domtex.reading
-
-let today = reading.day(1)
-let week = reading.week(0)
-Print(today)
-Print(week)

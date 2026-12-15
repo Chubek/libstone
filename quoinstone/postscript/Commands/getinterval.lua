@@ -7,6 +7,7 @@ local function apply(vm)
   local s, top = vm.stack, #vm.stack
   if top < 3 then return nil, "stackunderflow" end
   local a, start, count = s[top - 2], s[top - 1], s[top]
+  start, count = vm.scalar_value(start), vm.scalar_value(count)
   local kind = vm.composite_kind(a)
   if (kind ~= "array" and kind ~= "packedarray" and kind ~= "string")
       or math.type(start) ~= "integer" or math.type(count) ~= "integer" then

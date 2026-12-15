@@ -5,6 +5,7 @@ local function apply(vm)
   local s, n = vm.stack, #vm.stack
   if n < 2 then return nil, "stackunderflow" end
   local value, dest = s[n - 1], s[n]
+  if vm.scalar_value then value, dest = vm.scalar_value(value), vm.scalar_value(dest) end
   if vm.composite_kind(dest) ~= "string" then return nil, "typecheck" end
   if not dest.writable then return nil, "invalidaccess" end
   local text

@@ -5,6 +5,7 @@ local function apply(vm)
   local s, n = vm.stack, #vm.stack
   if n < 1 then return nil, "stackunderflow" end
   local x = s[n]
+  if vm.scalar_value then x = vm.scalar_value(x) end
   if type(x) ~= "number" then return nil, "typecheck" end
   vm.graphics.current.linewidth = x
   s[n] = nil

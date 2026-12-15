@@ -7,12 +7,14 @@ local function apply(vm)
   local n = #s
   if n == 0 then return nil, "stackunderflow" end
   local x = s[n]
+  if vm.scalar_value then x = vm.scalar_value(x) end
   if type(x) ~= "number" then return nil, "typecheck" end
   if math.type(x) == "float" then
     local lower = math.floor(x)
     if x - lower >= 0.5 then lower = lower + 1.0 end
-    s[n] = lower + 0.0
+    x = lower + 0.0
   end
+  s[n] = x
   return true
 end
 return {name = "round", apply = apply}

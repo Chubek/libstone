@@ -4,8 +4,10 @@
 local function apply(vm)
   local s, n = vm.stack, #vm.stack
   if n < 1 then return nil, "stackunderflow" end
-  if type(s[n]) ~= "number" then return nil, "typecheck" end
-  s[n] = math.sin(math.rad(s[n] % 360))
+  local x = s[n]
+  if vm.scalar_value then x = vm.scalar_value(x) end
+  if type(x) ~= "number" then return nil, "typecheck" end
+  s[n] = math.sin(math.rad(x % 360))
   return true
 end
 return {name = "sin", apply = apply}

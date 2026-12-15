@@ -7,8 +7,10 @@ local function apply(vm)
   local n = #s
   if n == 0 then return nil, "stackunderflow" end
   local x = s[n]
+  if vm.scalar_value then x = vm.scalar_value(x) end
   if type(x) ~= "number" then return nil, "typecheck" end
-  if math.type(x) == "float" then s[n] = math.ceil(x) + 0.0 end
+  if math.type(x) == "float" then x = math.ceil(x) + 0.0 end
+  s[n] = x
   return true
 end
 return {name = "ceiling", apply = apply}

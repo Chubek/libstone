@@ -162,6 +162,9 @@ local function install(vm, scan)
     return nil, "invalidstop"
   end
   local function dispatch(o, force)
+    -- Executable scalar objects still execute by pushing themselves. Keep the
+    -- attribute-bearing object, rather than its underlying Lua value.
+    if vm.scalar_value(o) ~= o then return push(o) end
     if vm.operator_is_literal(o) then return push(o) end
     if vm.name_is(o) then
       if not o.executable then return push(o) end

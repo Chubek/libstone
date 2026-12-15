@@ -6,7 +6,9 @@
 local function apply(vm)
   local s, n = vm.stack, #vm.stack
   if n < 1 then return nil, "stackunderflow" end
-  local value, err = vm.numeric_operand(s[n])
+  local operand = s[n]
+  if vm.scalar_value then operand = vm.scalar_value(operand) end
+  local value, err = vm.numeric_operand(operand)
   if err then return nil, err end
   if value ~= value or value == math.huge or value == -math.huge then
     return nil, "undefinedresult"

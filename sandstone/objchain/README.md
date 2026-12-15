@@ -41,7 +41,7 @@ DWARF source lookup is enabled when pkg-config finds elfutils (`libdw`
 | `dump INPUT.o` | Read and list ELF sections, symbols and RELA records. |
 | `source IMAGE ADDRESS` | Print `file:line:column` for a linked ELF image with embedded DWARF. Use a decimal or `0x`-prefixed ELF virtual address before any runtime load bias. |
 | `to-sexp INPUT.o` / `from-sexp INPUT.sexp OUTPUT.o` | Convert the supported object model through checked, versioned S-expressions. |
-| `spec INPUT.txl OUTPUT.o` | Run trusted Xtl declarations and emit a native relocatable object. |
+| `spec INPUT.txl OUTPUT.o` | Run trusted Xtl declarations and emit a native relocatable object with optional [DWARF source annotations](stdspec/README.md#dwarf-source-annotations). |
 | `link-rel OUTPUT.o INPUT.o...` | Resolve global and weak symbols and emit an ELF relocatable object with rewritten indices; leave final relocation to a subsequent link. |
 | `link-static ENTRY OUTPUT INPUT.o...` | Lay out load segments, resolve references, and emit a freestanding ELF executable with a non-executable stack. |
 | `link-spec PLAN.txl OUTPUT` | Evaluate a trusted Xtl plan for either native link mode. |
