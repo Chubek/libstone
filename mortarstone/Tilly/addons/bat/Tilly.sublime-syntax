@@ -1,0 +1,61 @@
+%YAML 1.2
+---
+name: Tilly
+file_extensions: [tly]
+scope: source.tilly
+contexts:
+  main:
+    - match: '(?:--|#[ \t]).*$'
+      scope: comment.line.tilly
+    - match: '(\w+)(:)(Literal|Regex|Until|Exec|SystemCall|System|Eval|LoadLib)\s*(\([^()]*\))?\s*(\{)'
+      captures:
+        1: entity.name.namespace.tilly
+        2: punctuation.accessor.tilly
+        3: entity.name.function.tilly
+        4: meta.arguments.tilly
+        5: punctuation.section.block.begin.tilly
+      push:
+        - meta_scope: string.unquoted.tilly
+        - match: '\}'
+          scope: punctuation.section.block.end.tilly
+          pop: true
+    - match: '([A-Za-z_]\w*)(:)([A-Za-z_]\w*)'
+      captures:
+        1: entity.name.namespace.tilly
+        2: punctuation.accessor.tilly
+        3: entity.name.function.tilly
+    - match: '[A-Za-z_]\w*(?=:)'
+      scope: variable.parameter.tilly
+    - match: '\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+'
+      scope: support.module.tilly
+    - match: '%\{|\bas\b'
+      scope: keyword.control.tilly
+    - match: '\$\w+'
+      scope: variable.other.tilly
+    - match: '`'
+      push:
+        - meta_scope: string.interpolated.tilly
+        - include: escapes
+        - match: '`'
+          pop: true
+    - match: "'"
+      push:
+        - meta_scope: string.quoted.single.tilly
+        - include: escapes
+        - match: "'"
+          pop: true
+    - match: '"'
+      push:
+        - meta_scope: string.quoted.double.tilly
+        - include: escapes
+        - match: '"'
+          pop: true
+    - match: '\b(true|false)\b'
+      scope: constant.language.tilly
+    - match: '-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b'
+      scope: constant.numeric.tilly
+    - match: '[\[\](){},;:]'
+      scope: punctuation.separator.tilly
+  escapes:
+    - match: '\\.'
+      scope: constant.character.escape.tilly

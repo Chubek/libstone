@@ -1,0 +1,53 @@
+%YAML 1.2
+---
+name: YANTLR
+file_extensions: [y1]
+scope: source.yantlr
+contexts:
+  main:
+    - match: '//.*$'
+      scope: comment.line.double-slash.yantlr
+    - match: '/\*'
+      push:
+        - meta_scope: comment.block.yantlr
+        - match: '\*/'
+          pop: true
+    - match: '\b(set)\s+([A-Za-z_]\w*)'
+      captures:
+        1: keyword.declaration.yantlr
+        2: variable.other.yantlr
+    - match: '\b(intermediary|set)\b'
+      scope: keyword.declaration.yantlr
+    - match: '\bnull\b'
+      scope: constant.language.yantlr
+    - match: '[A-Za-z_]\w*(?=\[|::)'
+      scope: entity.name.namespace.yantlr
+    - match: '(::)([A-Za-z_]\w*)'
+      captures:
+        1: punctuation.accessor.yantlr
+        2: entity.name.function.yantlr
+    - match: '\.[A-Za-z_]\w*'
+      scope: variable.other.member.yantlr
+    - match: '`[^`\n]+`'
+      scope: keyword.operator.yantlr
+    - match: '(\\)([A-Za-z_]\w*(?:\s+[A-Za-z_]\w*)*)'
+      captures:
+        1: keyword.operator.yantlr
+        2: variable.parameter.yantlr
+    - match: '->|!|::|\\'
+      scope: keyword.operator.yantlr
+    - match: '"'
+      push:
+        - meta_scope: string.quoted.double.yantlr
+        - include: escapes
+        - match: '"'
+          pop: true
+    - match: '\b(true|false)\b'
+      scope: constant.language.yantlr
+    - match: '-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b'
+      scope: constant.numeric.yantlr
+    - match: '[\[\](){},;:]'
+      scope: punctuation.separator.yantlr
+  escapes:
+    - match: '\\.'
+      scope: constant.character.escape.yantlr
