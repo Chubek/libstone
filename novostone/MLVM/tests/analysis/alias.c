@@ -1,5 +1,5 @@
 #include <assert.h>
-#include "mlvm/analysis/alias.h"
+#include "MLVM/analyzer/alias.h"
 
 int main(void)
 {

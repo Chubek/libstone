@@ -1,7 +1,8 @@
 # MLVM
 
 MLVM is an in-progress C11, header-only translation of
-`.aux/sources-of-truth/langsys`. Include headers from `include/mlvm` and
+`.aux/sources-of-truth/langsys`. Headers live in top-level subsystem directories;
+include them as, for example, `MLVM/interp/interp.h` and
 consult each header for its types, ownership rules, and supported operations.
 The polyhedral header additionally requires ISL headers and library.
 

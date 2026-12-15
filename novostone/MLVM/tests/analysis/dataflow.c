@@ -1,6 +1,6 @@
 #include <assert.h>
 #include <stdint.h>
-#include "mlvm/analysis/dataflow.h"
+#include "MLVM/analyzer/dataflow.h"
 
 static uint64_t identity(size_t node, uint64_t value, void *ctx)
 {

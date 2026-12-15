@@ -3,7 +3,7 @@
 Build and run:
 
 ```
-cc -std=c11 -Wall -Wextra -Werror -I novostone/MLVM/include \
+cc -std=c11 -Wall -Wextra -Werror -I novostone \
   novostone/MLVM/tests/polyhedral/test_polyhedral.c \
   $(pkg-config --cflags --libs isl) -o /tmp/opencode/mlvm-polyhedral-test
 /tmp/opencode/mlvm-polyhedral-test

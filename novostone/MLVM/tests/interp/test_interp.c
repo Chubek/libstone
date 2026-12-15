@@ -1,6 +1,6 @@
 #include <assert.h>
 #include <string.h>
-#include "mlvm/interp/interp.h"
+#include "MLVM/interp/interp.h"
 
 int main(void)
 {

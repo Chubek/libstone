@@ -11,7 +11,7 @@ import sys
 
 root = pathlib.Path(__file__).resolve().parents[3]
 source = root / ".aux/sources-of-truth/langsys"
-out = root / "novostone/MLVM/include/mlvm/catalog.h"
+out = root / "novostone/MLVM/catalog.h"
 
 def c(s):
     return json.dumps(s, ensure_ascii=True)

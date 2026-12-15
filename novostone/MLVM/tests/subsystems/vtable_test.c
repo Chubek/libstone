@@ -1,6 +1,6 @@
 #include <assert.h>
 #include <string.h>
-#include "mlvm/subsystems/vtable.h"
+#include "MLVM/generator/vtable.h"
 
 int main(void)
 {

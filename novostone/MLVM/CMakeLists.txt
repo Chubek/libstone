@@ -8,11 +8,15 @@ add_library(mlvm INTERFACE)
 add_library(MLVM::mlvm ALIAS mlvm)
 target_compile_features(mlvm INTERFACE c_std_11)
 target_include_directories(mlvm INTERFACE
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/..>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 
 install(TARGETS mlvm EXPORT MLVMTargets)
-install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES kernel.h catalog.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM)
+install(DIRECTORY analyzer extcc generator interop interp
+  optimization polyhedral runtime transformer
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM
+  FILES_MATCHING PATTERN "*.h")
 install(EXPORT MLVMTargets NAMESPACE MLVM::
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/MLVM)
 

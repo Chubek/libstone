@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <isl/ast.h>
-#include "mlvm/polyhedral/polyhedral.h"
+#include "MLVM/polyhedral/polyhedral.h"
 
 static isl_stat count_band(isl_schedule_node *node, unsigned depth, void *user)
 {

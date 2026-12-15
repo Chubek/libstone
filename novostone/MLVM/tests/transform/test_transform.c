@@ -1,9 +1,9 @@
 #include <assert.h>
 #include <string.h>
-#include "mlvm/transform/langsys.h"
-#include "mlvm/transform/policies.h"
-#include "mlvm/transform/invariants.h"
-#include "mlvm/transform/dominators.h"
+#include "MLVM/optimization/langsys.h"
+#include "MLVM/transformer/policies.h"
+#include "MLVM/transformer/invariants.h"
+#include "MLVM/transformer/dominators.h"
 
 int main(void)
 {

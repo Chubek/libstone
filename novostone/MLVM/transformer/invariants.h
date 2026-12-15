@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
-#include "mlvm/transform/policies.h"
+#include "policies.h"
 
 typedef struct {
     const char *op;

@@ -1,6 +1,6 @@
 #include <assert.h>
 #include <string.h>
-#include "mlvm/interop/kernels.h"
+#include "MLVM/interop/kernels.h"
 
 int main(void)
 {

@@ -1,6 +1,6 @@
 #include <assert.h>
 #include <string.h>
-#include "mlvm/extcc/extcc.h"
+#include "MLVM/extcc/extcc.h"
 
 int main(void)
 {
