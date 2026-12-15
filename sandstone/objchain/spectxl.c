@@ -30,8 +30,15 @@ static int command(void *ctx,Xtl_Interp *i,int n,Xtl_Obj *const *v) {
         if(!a[k] || len<0 || memchr(a[k],0,(size_t)len))
             return callback_error(s,i,"invalid text argument");
     }
-    if(!strcmp(a[1],"target") && n==3) {
-        if(strcmp(a[2],"elf64-x86-64")) return callback_error(s,i,"only elf64-x86-64 is supported");
+    if(!strcmp(a[1],"target") && (n==3 || n==4)) {
+        uint16_t machine=oc_target_machine(a[2]);
+        x=0;
+        if(!machine || (n==4 && (oc_u64(a[3],&x) || x>UINT32_MAX)))
+            return callback_error(s,i,"unsupported target or invalid ELF flags");
+        if(o->ns && (machine!=(o->machine?o->machine:EM_X86_64) || x!=o->elf_flags))
+            return callback_error(s,i,"select the target before declaring sections");
+        o->machine=machine;
+        o->elf_flags=(uint32_t)x;
     } else if(!strcmp(a[1],"section") && n==6) {
         if(oc_u64(a[3],&x) || oc_u64(a[4],&y) || oc_u64(a[5],&z) ||
            (x!=SHT_PROGBITS && x!=SHT_NOBITS) || (y & ~(uint64_t)(SHF_WRITE|SHF_ALLOC|SHF_EXECINSTR)) ||
@@ -64,15 +71,21 @@ static int command(void *ctx,Xtl_Interp *i,int n,Xtl_Obj *const *v) {
            oc_index(&s->symbols,o->sym[id].name,id,&s->err)) return callback_error(s,i,"import failed");
     } else if(!strcmp(a[1],"reloc") && n==6) {
         int64_t addend;
-        if(s->active==OC_UNDEF || oc_u64(a[2],&x) || oc_u64(a[3],&y) ||
-           y>UINT32_MAX || oc_width((uint32_t)y)<0 || !*a[4] || oc_i64(a[5],&addend))
+        uint32_t type;
+        if(oc_target_reloc_code(o->machine,a[3],&type)) {
+            if(oc_u64(a[3],&y) || y>UINT32_MAX)
+                return callback_error(s,i,"invalid or unsupported relocation");
+            type=(uint32_t)y;
+        }
+        if(!oc_target_reloc_declarable(o->machine,type) ||
+           s->active==OC_UNDEF || oc_u64(a[2],&x) || !*a[4] || oc_i64(a[5],&addend))
             return callback_error(s,i,"invalid or unsupported relocation");
         void *p=oc_reserve(s->pending,&s->cap,s->n+1,sizeof *s->pending,&s->err);
         if(!p) return callback_error(s,i,"relocation allocation failed");
         s->pending=p;
         char *name=oc_string(a[4],&s->err);
         if(!name) return callback_error(s,i,"relocation name allocation failed");
-        s->pending[s->n++]=(Pending){s->active,(uint32_t)y,x,addend,name};
+        s->pending[s->n++]=(Pending){s->active,type,x,addend,name};
     } else return callback_error(s,i,"unknown ObjChain command or wrong argument count");
     Xtl_ResetResult(i); return XTL_OK;
 }
@@ -118,48 +131,32 @@ int oc_spec_read(const char *path,OcObject *o,OcError *e) {
 #endif
 
 #ifdef OBJCHAIN_WITH_XTL
-typedef struct {
-    const char *path;
-    char *entry;
-    char **inputs;
-    size_t n,cap;
-    int mode;
-    OcError err;
-} LinkPlan;
 static int plan_command(void *ctx,Xtl_Interp *i,int n,Xtl_Obj *const *v) {
-    LinkPlan *p=ctx;
+    OcLinkPlan *p=ctx;
+    OcError err={0};
     const char *error="expected a link command and one argument";
     if(n==3) {
         int len;
         const char *cmd=Xtl_GetString(v[1]), *arg=Xtl_GetStringFromObj(v[2],&len);
-        error="invalid argument or repeated link option";
+        error="empty or invalid link argument";
         if(arg && len>0 && !memchr(arg,0,(size_t)len)) {
-            if(!strcmp(cmd,"mode") && !p->mode) {
-                if(!strcmp(arg,"relocatable")) p->mode=1;
-                else if(!strcmp(arg,"static")) p->mode=2;
-                else goto fail;
-            } else if(!strcmp(cmd,"entry") && !p->entry) {
-                p->entry=oc_string(arg,&p->err);
-                if(!p->entry) { error=p->err.text; goto fail; }
-            } else if(!strcmp(cmd,"input")) {
-                void *v2=oc_reserve(p->inputs,&p->cap,p->n+1,sizeof *p->inputs,&p->err);
-                if(!v2) { error=p->err.text; goto fail; }
-                p->inputs=v2;
-                char *path=oc_plan_path(p->path,arg,&p->err);
-                if(!path) { error=p->err.text; goto fail; }
-                p->inputs[p->n++]=path;
-            } else goto fail;
-            Xtl_ResetResult(i); return XTL_OK;
+            int rc;
+            if(!strcmp(cmd,"mode")) rc=oc_plan_mode(p,arg,&err);
+            else if(!strcmp(cmd,"entry")) rc=oc_plan_entry(p,arg,&err);
+            else if(!strcmp(cmd,"input")) rc=oc_plan_input(p,arg,0,&err);
+            else if(!strcmp(cmd,"library")) rc=oc_plan_input(p,arg,1,&err);
+            else if(!strcmp(cmd,"search-dir")) rc=oc_plan_search(p,arg,&err);
+            else rc=oc_error(&err,"unknown link command");
+            if(!rc) { Xtl_ResetResult(i); return XTL_OK; }
+            error=err.text;
         }
     }
-fail: {
-        Xtl_Obj *msg=Xtl_NewStringObj(error,-1);
-        if(msg) { Xtl_SetObjResult(i,msg); Xtl_DecrRefCount(msg); }
-        return XTL_ERROR;
-    }
+    Xtl_Obj *msg=Xtl_NewStringObj(error,-1);
+    if(msg) { Xtl_SetObjResult(i,msg); Xtl_DecrRefCount(msg); }
+    return XTL_ERROR;
 }
 int oc_link_spec(const char *script,const char *output,OcError *e) {
-    LinkPlan p={.path=script};
+    OcLinkPlan p={.path=script};
     OcBytes input={0}; int rc=-1; Xtl_Interp *i=NULL;
     if(oc_read(script,&input,e)) goto end;
     if(input.n && memchr(input.p,0,input.n)) { oc_error(e,"%s: embedded NUL",script); goto end; }
@@ -172,15 +169,11 @@ int oc_link_spec(const char *script,const char *output,OcError *e) {
     if(input.n && Xtl_EvalEx(i,(const char *)input.p,(int)input.n,0)!=XTL_OK) {
         oc_error(e,"%s:%d: %s",script,Xtl_GetErrorLine(i),Xtl_GetStringResult(i)); goto end;
     }
-    if(!p.mode || !p.n || (p.mode==1 && p.entry)) {
-        oc_error(e,"link plan requires mode and inputs; entry is static-only"); goto end;
-    }
-    if(p.mode==1) rc=oc_partial(output,(const char *const *)p.inputs,p.n,e);
-    else rc=oc_static(output,p.entry?p.entry:"_start",(const char *const *)p.inputs,p.n,e);
-end:
+    rc=oc_plan_link(&p,output,e);
+ end:
     if(i) Xtl_DeleteInterp(i);
-    for(size_t k=0;k<p.n;++k) free(p.inputs[k]);
-    free(p.inputs); free(p.entry); free(input.p); return rc;
+    oc_plan_free(&p);
+    free(input.p); return rc;
 }
 #else
 int oc_link_spec(const char *script,const char *output,OcError *e) {

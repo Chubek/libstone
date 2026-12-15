@@ -1,6 +1,6 @@
-# ObjChain stdspec v1. This file is embedded verbatim by CMake.
+# Embedded by CMake. Target-specific relocations are resolved by ObjChain.
 namespace eval obj {
-    proc target {triple} { __objchain target $triple }
+    proc target {triple {flags 0}} { __objchain target $triple $flags }
     proc section {name kind flags alignment} {
         set type [dict get {progbits 1 nobits 8} $kind]
         set bits 0
@@ -20,8 +20,7 @@ namespace eval obj {
         __objchain extern $name [dict get {global 1 weak 2} $binding]
     }
     proc reloc {offset kind symbol {addend 0}} {
-        set relocations {NONE 0 ABS64 1 PC32 2 PLT32 4 ABS32 10 ABS32S 11 PC64 24}
-        __objchain reloc $offset [dict get $relocations $kind] $symbol $addend
+        __objchain reloc $offset $kind $symbol $addend
     }
 }
 
@@ -29,4 +28,6 @@ namespace eval link {
     proc mode {kind} { __objchain_link mode $kind }
     proc input {path} { __objchain_link input $path }
     proc entry {symbol} { __objchain_link entry $symbol }
+    proc library {name} { __objchain_link library $name }
+    proc search-dir {path} { __objchain_link search-dir $path }
 }

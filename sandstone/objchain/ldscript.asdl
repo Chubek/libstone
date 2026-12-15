@@ -1,0 +1,6 @@
+-- Data model shared by the linker-script front ends (OcLinkPlan in C).
+module ObjChainLinkScript {
+    plan = (mode kind, string? entry, string* search_dirs, input* inputs)
+    mode = Static | Relocatable
+    input = File(string path) | Library(string name)
+}

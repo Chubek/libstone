@@ -1,0 +1,12 @@
+@PACKAGE_INIT@
+include(CMakeFindDependencyMacro)
+find_dependency(ZLIB)
+if(@_oc_has_dwarf@)
+    find_dependency(PkgConfig)
+    pkg_check_modules(OBJCHAIN_ELFUTILS REQUIRED IMPORTED_TARGET libdw>=0.171 libelf)
+endif()
+if(@OBJCHAIN_WITH_XTL@)
+    find_dependency(Xtl CONFIG)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/ObjChainTargets.cmake")
+check_required_components(ObjChain)

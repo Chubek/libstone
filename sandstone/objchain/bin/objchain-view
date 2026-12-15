@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "${OBJCHAIN_OBJDUMP_BIN:-objchain-objdump}" "$@"

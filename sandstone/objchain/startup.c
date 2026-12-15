@@ -1,22 +1,65 @@
 #include "objchain.h"
+#include "objchain_api.h"
+#include <ctype.h>
+#include <errno.h>
+#include <inttypes.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int usage(FILE *f) {
-    fputs("usage: objchain dump|to-sexp INPUT.o\n"
+    fputs("usage: objchain identify INPUT\n"
+          "       objchain dump|to-sexp INPUT.o\n"
+          "       objchain source IMAGE ADDRESS\n"
           "       objchain from-sexp INPUT.sexp OUTPUT.o\n"
           "       objchain spec INPUT.txl OUTPUT.o\n"
           "       objchain link-spec PLAN.txl OUTPUT\n"
+          "       objchain link-script SCRIPT.ld OUTPUT\n"
           "       objchain link-rel OUTPUT.o INPUT.o...\n"
           "       objchain link-static ENTRY OUTPUT INPUT.o...\n"
-          "       objchain host-link TOOL TOOL-ARGS...\n",f);
+          "       objchain host-link TOOL [TOOL-ARGS...]\n",f);
     return 2;
 }
+
+static int source(const char *path, const char *text, OcError *error) {
+    int base = 10;
+    if (text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
+        if (!isxdigit((unsigned char)text[2]))
+            return oc_error(error, "invalid ELF virtual address: %s", text);
+        base = 16;
+    } else if (text[0] < '0' || text[0] > '9') {
+        return oc_error(error, "invalid ELF virtual address: %s", text);
+    }
+    char *end;
+    errno = 0;
+    uintmax_t value = strtoumax(text, &end, base);
+    if (errno || *end || value > UINT64_MAX)
+        return oc_error(error, "invalid ELF virtual address: %s", text);
+    ObjChainSourceLocation location;
+    ObjChainError diagnostic;
+    if (objchain_lookup_source(path, (uint64_t)value, &location, &diagnostic))
+        return oc_error(error, "%s", diagnostic.message);
+    if (printf("%s:%u:%u\n", location.file, location.line, location.column) < 0 || fflush(stdout))
+        return oc_error(error, "could not write output");
+    return 0;
+}
+
 int main(int argc,char **argv) {
     if(argc==2 && !strcmp(argv[1],"--help")) { usage(stdout); return 0; }
-    if(argc<3) return usage(stderr);
+    if(argc<2) return usage(stderr);
     OcObject o={0}; OcError e={0};
     const char *cmd=argv[1]; int rc=0;
-    if((!strcmp(cmd,"dump") || !strcmp(cmd,"to-sexp")) && argc==3) {
+    if(!strcmp(cmd,"identify") && argc==3) {
+        OcBytes data={0};
+        rc=oc_read(argv[2],&data,&e);
+        if(!rc) {
+            const char *target=oc_identify(data.p,data.n);
+            if(!target) rc=oc_error(&e,"%s: unrecognized or unsupported object target",argv[2]);
+            else if(puts(target)==EOF || fflush(stdout)) rc=oc_error(&e,"could not write output");
+        }
+        free(data.p);
+    } else if(!strcmp(cmd,"source") && argc==4) {
+        rc=source(argv[2],argv[3],&e);
+    } else if((!strcmp(cmd,"dump") || !strcmp(cmd,"to-sexp")) && argc==3) {
         rc=oc_elf_read(argv[2],&o,&e);
         if(!rc) {
             rc=!strcmp(cmd,"dump")?oc_dump(stdout,&o):oc_sexp_write(stdout,&o);
@@ -27,13 +70,25 @@ int main(int argc,char **argv) {
         if(!rc) rc=oc_elf_write(argv[3],&o,&e);
     } else if(!strcmp(cmd,"link-spec") && argc==4) {
         rc=oc_link_spec(argv[2],argv[3],&e);
+    } else if(!strcmp(cmd,"link-script") && argc==4) {
+        rc=oc_link_script(argv[2],argv[3],&e);
     } else if(!strcmp(cmd,"link-rel") && argc>=4) {
         rc=oc_partial(argv[2],(const char *const *)(argv+3),(size_t)(argc-3),&e);
     } else if(!strcmp(cmd,"link-static") && argc>=5) {
         rc=oc_static(argv[3],argv[2],(const char *const *)(argv+4),(size_t)(argc-4),&e);
-    } else if(!strcmp(cmd,"host-link") && argc>=4) {
+    } else if(!strcmp(cmd,"host-link") && argc>=3) {
         rc=oc_host_link(argv[2],argv+2,&e);
-    } else return usage(stderr);
+    } else {
+        if(!strcmp(cmd,"identify") || !strcmp(cmd,"dump") || !strcmp(cmd,"to-sexp") ||
+           !strcmp(cmd,"source") ||
+           !strcmp(cmd,"from-sexp") || !strcmp(cmd,"spec") ||
+           !strcmp(cmd,"link-spec") || !strcmp(cmd,"link-script") || !strcmp(cmd,"link-rel") ||
+           !strcmp(cmd,"link-static") || !strcmp(cmd,"host-link"))
+            fprintf(stderr,"objchain: wrong number of arguments for '%s'\n",cmd);
+        else
+            fprintf(stderr,"objchain: unknown command '%s'\n",cmd);
+        return usage(stderr);
+    }
     oc_free(&o);
     if(rc) fprintf(stderr,"objchain: %s\n",e.text[0]?e.text:"operation failed");
     return rc?1:0;

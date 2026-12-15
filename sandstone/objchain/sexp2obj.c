@@ -30,7 +30,13 @@ int oc_sexp_read(const char *path,OcObject *o,OcError *e) {
     r.p=(char *)input.p;
     const char *s;
     if(!punct(&r,'(') || !(s=atom(&r,e)) || strcmp(s,"objchain") ||
-       !(s=atom(&r,e)) || strcmp(s,"1")) goto syntax;
+       !(s=atom(&r,e))) goto syntax;
+    if(!strcmp(s,"2")) {
+        uint64_t flags;
+        if(!(s=atom(&r,e)) || !(tmp.machine=oc_target_machine(s)) ||
+           u(&r,&flags,e) || flags>UINT32_MAX) goto syntax;
+        tmp.elf_flags=(uint32_t)flags;
+    } else if(strcmp(s,"1")) goto syntax;
     while(punct(&r,'(')) {
         uint64_t a,b,c,d,f; uint32_t id;
         name.n=0; data.n=0;

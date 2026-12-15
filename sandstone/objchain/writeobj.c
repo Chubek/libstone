@@ -7,9 +7,14 @@ static int str(OcBytes *b,const char *s,uint32_t *off,OcError *e) {
     *off=(uint32_t)b->n; return oc_add(b,s,strlen(s)+1,e);
 }
 static int payload(OcBytes *out,Elf64_Shdr *s,const OcBytes *data,OcError *e) {
+    /* NOBITS occupies no file space, even when its conceptual offset is
+       highly aligned.  Do not grow the file just to represent that offset. */
+    if(s->sh_type==SHT_NOBITS) {
+        s->sh_offset=(out->n+s->sh_addralign-1)&~(s->sh_addralign-1);
+        return 0;
+    }
     if(oc_pad(out,s->sh_addralign,e)) return -1;
     s->sh_offset=out->n;
-    if(s->sh_type==SHT_NOBITS) return 0;
     s->sh_size=data->n; return oc_add(out,data->p,data->n,e);
 }
 int oc_elf_write(const char *path,const OcObject *o,OcError *e) {
@@ -28,12 +33,10 @@ int oc_elf_write(const char *path,const OcObject *o,OcError *e) {
        oc_add(&strtab,NULL,1,e) || oc_add(&symtab,&zero,sizeof zero,e)) goto done;
     for(size_t i=0;i<o->ns;++i) {
         const OcSection *s=o->sec+i; Elf64_Shdr *h=hdr+i+1;
-        switch(s->type) {
-        case SHT_PROGBITS: case SHT_NOBITS: case SHT_NOTE: case SHT_X86_64_UNWIND:
-        case SHT_INIT_ARRAY: case SHT_FINI_ARRAY: case SHT_PREINIT_ARRAY: break;
-        default: oc_error(e,"object writer does not support section type %u",s->type); goto done;
+        if(!oc_target_section(o->machine,s->type)) {
+            oc_error(e,"object writer does not support section type %u",s->type); goto done;
         }
-        if(s->flags&(SHF_GROUP|SHF_LINK_ORDER|SHF_INFO_LINK)) {
+        if(s->flags&(SHF_GROUP|SHF_LINK_ORDER|SHF_INFO_LINK|SHF_COMPRESSED)) {
             oc_error(e,"unsupported section flags in %s",s->name); goto done;
         }
         h->sh_type=s->type; h->sh_flags=s->flags; h->sh_addralign=s->align;
@@ -55,7 +58,8 @@ int oc_elf_write(const char *path,const OcObject *o,OcError *e) {
     }
     for(size_t i=0;i<o->nr;++i) {
         OcReloc r=o->rel[i];
-        Elf64_Rela x={.r_offset=r.offset,.r_info=ELF64_R_INFO(ids[r.symbol],r.type),.r_addend=r.addend};
+        uint32_t symbol=r.symbol==OC_UNDEF?0:ids[r.symbol];
+        Elf64_Rela x={.r_offset=r.offset,.r_info=ELF64_R_INFO(symbol,r.type),.r_addend=r.addend};
         if(oc_add(groups+r.section,&x,sizeof x,e)) goto done;
     }
     size_t rel_start=n;
@@ -79,7 +83,8 @@ int oc_elf_write(const char *path,const OcObject *o,OcError *e) {
        payload(&out,hdr+namesidx,&shstr,e) || oc_pad(&out,8,e)) goto done;
     memcpy(eh.e_ident,ELFMAG,SELFMAG); eh.e_ident[EI_CLASS]=ELFCLASS64;
     eh.e_ident[EI_DATA]=ELFDATA2LSB; eh.e_ident[EI_VERSION]=EV_CURRENT;
-    eh.e_type=ET_REL; eh.e_machine=EM_X86_64; eh.e_version=EV_CURRENT;
+    eh.e_type=ET_REL; eh.e_machine=o->machine?o->machine:EM_X86_64; eh.e_version=EV_CURRENT;
+    eh.e_flags=o->elf_flags;
     eh.e_ehsize=sizeof eh; eh.e_shentsize=sizeof *hdr; eh.e_shoff=out.n;
     eh.e_shnum=(uint16_t)n; eh.e_shstrndx=(uint16_t)namesidx;
     if(oc_add(&out,hdr,n*sizeof *hdr,e)) goto done;

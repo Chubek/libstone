@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "${OBJCHAIN_BIN:-objchain}" from-sexp "$@"
