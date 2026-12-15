@@ -116,10 +116,10 @@ return {
     -- include_mode = "freestanding",
     specification = "@archon/stdspec/riscv/rv64im.arch",
     assembler = { "@package/sandstone-as" },
-    linker = { "@package/qobjld" },
+    linker = { "@package/objchain", "host-link", "riscv64-unknown-elf-ld" },
     archiver = { "ar" },
     assemble_flags = { "--bank", "@bank/rv64im.symas", "-f", "elf" },
-    link_flags = { "--format=elf" },
+    link_flags = { "-m", "elf64lriscv" },
 }
 ```
 

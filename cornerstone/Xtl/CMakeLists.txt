@@ -19,33 +19,26 @@ option(XTL_USE_MEMTKX "Use MemTKX for memory management and GC" ON)
 option(XTL_USE_TTYPACK "Use TTyPack for the interactive POSIX shell and local IPC" ${UNIX})
 option(XTL_USE_ISOCLINE "Use isocline for interactive editing when TTyPack is disabled" ON)
 option(XTL_USE_JIT "Compile hot IL traces with Sandstone on Linux x86-64" ON)
+option(XTL_USE_FFI "Enable native shared-library loading and dyncall" OFF)
 
 add_compile_options(-Wall -Wextra -Wpedantic -Wno-unused-parameter)
 add_compile_definitions(_GNU_SOURCE _DEFAULT_SOURCE _POSIX_C_SOURCE=200809L)
 
 set(XTL_THIRD_PARTY "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party")
-set(_xtl_qbfd "${CMAKE_CURRENT_SOURCE_DIR}/../../yellowstone/qbfd")
-set(_xtl_ffi_default OFF)
-if(EXISTS "${_xtl_qbfd}/qBFD.hpp")
-    set(_xtl_ffi_default ON)
-endif()
-option(XTL_USE_FFI "Enable qBFD-backed foreign loading and dyncall" ${_xtl_ffi_default})
-if(XTL_USE_FFI AND NOT EXISTS "${_xtl_qbfd}/qBFD.hpp")
-    message(FATAL_ERROR "XTL_USE_FFI requires the retired qBFD headers; set XTL_USE_FFI=OFF")
-endif()
 if(XTL_USE_FFI)
-set(XTL_DYNCALL_DIR "${XTL_THIRD_PARTY}/termlib/third_party/dyncall/dyncall")
-add_library(xtl_dyncall OBJECT
-    ${XTL_DYNCALL_DIR}/dyncall_call.S
-    ${XTL_DYNCALL_DIR}/dyncall_vector.c
-    ${XTL_DYNCALL_DIR}/dyncall_struct.c
-    ${XTL_DYNCALL_DIR}/dyncall_api.c
-    ${XTL_DYNCALL_DIR}/dyncall_callvm.c
-    ${XTL_DYNCALL_DIR}/dyncall_callvm_base.c
-    ${XTL_DYNCALL_DIR}/dyncall_callf.c
-)
-set_target_properties(xtl_dyncall PROPERTIES POSITION_INDEPENDENT_CODE ON)
-set_source_files_properties(${XTL_DYNCALL_DIR}/dyncall_call.S PROPERTIES LANGUAGE ASM)
+    set(XTL_TERM_DEPS "${XTL_THIRD_PARTY}/termlib/third_party")
+    set(XTL_DYNCALL_DIR "${XTL_TERM_DEPS}/dyncall/dyncall")
+    add_library(xtl_dyncall OBJECT
+        ${XTL_DYNCALL_DIR}/dyncall_call.S
+        ${XTL_DYNCALL_DIR}/dyncall_vector.c
+        ${XTL_DYNCALL_DIR}/dyncall_struct.c
+        ${XTL_DYNCALL_DIR}/dyncall_api.c
+        ${XTL_DYNCALL_DIR}/dyncall_callvm.c
+        ${XTL_DYNCALL_DIR}/dyncall_callvm_base.c
+        ${XTL_DYNCALL_DIR}/dyncall_callf.c
+    )
+    set_target_properties(xtl_dyncall PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    set_source_files_properties(${XTL_DYNCALL_DIR}/dyncall_call.S PROPERTIES LANGUAGE ASM)
 endif()
 
 add_library(xtl STATIC
@@ -125,10 +118,9 @@ endif()
 if(XTL_USE_FFI)
     target_sources(xtl PRIVATE
         $<TARGET_OBJECTS:xtl_dyncall>
-        src/interop/ffi.c src/interop/dynalo_loader.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/../../tourchstone/dynload/dynload.cpp)
+        src/interop/ffi.c src/interop/dynalo_loader.cpp)
     target_include_directories(xtl SYSTEM PRIVATE "${XTL_DYNCALL_DIR}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/../../tourchstone" "${_xtl_qbfd}")
+        "${XTL_TERM_DEPS}/dynalo/include")
     set_source_files_properties(src/runtime/builtins.c PROPERTIES
         COMPILE_DEFINITIONS Xtl_RegisterBuiltins=Xtl_RegisterBuiltins_Base)
 endif()

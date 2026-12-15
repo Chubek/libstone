@@ -56,11 +56,10 @@ synthesize ABI facts or proof claims during migration.
   object format. An ArchDB is not a SymAS bank. The existing Sandstone dialect
   path remains in the legacy emitter. Native ELF assembly is independently
   consumable without converting or introducing a new SymAS bank.
-- Yellowstone qBFD can inspect the emitted ELF and its relocations, but
-  does not write these relocatable objects. The Yellowstone native linker
-  does not apply the RV64 instruction-field relocations needed by this path.
-  The configured assembler and LLD bridges produce static ELF artifacts.
-  QDWARF and QWASM inspection do not implement native debug writing.
+- Sandstone ObjChain inspects AMD64, AArch64, and RV64 ELF relocatables and
+  links freestanding AMD64 executables. RV64 uses the configured assembler
+  and LLD bridges for static ELF artifacts and `readelf` for executable
+  inspection.
 - Flintstone provides checked parse/lower/interpret APIs, Blackstone exposes
   host-context Lua optimization kernels, and Novostone Datalog evaluates
   finite typed facts. None defines the runtime MachineIR ABI. No native
@@ -78,7 +77,7 @@ synthesize ABI facts or proof claims during migration.
 3. Extend provider coverage with declarative ABI classification,
    split encodings, layout, and lowering records. ABI metadata alone does not
    enable native lowering for another ISA or ABI.
-4. Add direct Yellowstone object/link bridges only when the necessary
-   relocation records, PC-relative pairs and range checks are supported.
+4. Consider a direct RV64 object/link bridge when its provider supports the
+   necessary relocation records, PC-relative pairs and range checks.
 5. Extend semantic evidence and trusted transformation publication before
    enabling native rewrite or Oracle proposals.

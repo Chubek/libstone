@@ -1,7 +1,6 @@
 -- Register-VM control plane with illustrative lifting metadata.
 {!dynamo_ir#register_vm:(regvm)}
-{!dynamo_binds#sandstone:(decoder,SymAS)}
-{!dynamo_binds#yellowstone:(qbfd)}
+{!dynamo_binds#sandstone:(decoder,SymAS,objchain)}
 {!dynamo_binds#limestone:(bin2bin)}
 
 local typing = require("typing")

@@ -31,10 +31,10 @@
     },
     "link": {
       "status": "PROVIDER_REQUIRED",
-      "artifacts": ["Linker.sh", "LTO.lua (YLD LTO only)"],
-      "implementation": "GNU ld, Gold, Mold, LLVM LLD and Yellowstone wrappers; provider-specific LTO and layout scripts",
+      "artifacts": ["Linker.sh"],
+      "implementation": "GNU ld, Gold, Mold, LLVM LLD and native AMD64 ObjChain; provider-specific LTO and layout scripts",
       "evidence": ["test_irgen_linker_script", "test_irgen_toolchain_integration", "qld-lto-script"],
-      "unsupported": ["Native LLVM/GCC bitcode LTO in Yellowstone", "Reconstructing compiler IR from assembled objects"]
+      "unsupported": ["ObjChain archives, layout scripts, dynamic linking and LTO", "Yellowstone Lua layouts and optimization hooks", "Reconstructing compiler IR from assembled objects"]
     },
     "proof": {
       "status": "PARTIAL",

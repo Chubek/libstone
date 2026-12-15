@@ -44,8 +44,8 @@ root as an include directory.
 [`OptionalTarget.am8`](OptionalTarget.am8) intentionally fails to resolve the
 named `tourchstone:dyninvoke` integration. The error points to the declaration
 and identifies the `Tourchstone::dyninvoke` target, its enabling option and the
-active qBFD dependency. This is not a probe of the host build; callers
-managing their own native build can still use the explicit source header path.
+dependency on retired qBFD. Callers providing their own native build can use
+the explicit source header path.
 
 From the checkout root, run the generator and native regression tests with
 `python3 cornerstone/Amalgam8/tests/W7.py` (optional `--cc` and `--cxx`).

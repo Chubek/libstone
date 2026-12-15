@@ -18,7 +18,7 @@ from archon.irgen import linker_script
 ROOT = Path(__file__).resolve().parents[1]
 TMP_ROOT = Path("/tmp/opencode")
 LINUX_X86_64 = sys.platform == "linux" and platform.machine() == "x86_64"
-PROGRAMS = {"gnu": "ld.bfd", "gold": "ld.gold", "mold": "mold", "lld": "ld.lld", "yld": "qobjld"}
+PROGRAMS = {"gnu": "ld.bfd", "gold": "ld.gold", "mold": "mold", "lld": "ld.lld"}
 
 _STUB = r"""#!/bin/sh
 printf '%s\000' "$@" > "$ARCHON_TEST_ARGV"
@@ -110,7 +110,8 @@ class IRGenLinkerScript(unittest.TestCase):
             for lto in (False, True):
                 files = linker_script.emit({"options": {"linker": provider, "lto": lto}})
                 self.assertIn("Linker.sh", files)
-                self.assertEqual("LTO.lua" in files, provider == "yld" and lto)
+                self.assertNotIn("LTO.lua", files)
+        self.assertIn("Linker.sh", linker_script.emit({"options": {"linker": "objchain"}}))
 
         for options, message in (
             ({"linker": "wasm"}, "one of"),
@@ -121,14 +122,53 @@ class IRGenLinkerScript(unittest.TestCase):
             ({"linker_script": None}, "nonempty path"),
             ({"linker_script": ""}, "nonempty path"),
             ({"linker_script": "nul\0.ld"}, "without NULs"),
-            ({"linker_script": "layout.lua"}, "requires|require"),
-            ({"linker": "yld", "linker_script": "layout.LUA"}, "lowercase"),
+            ({"linker_script": "layout.lua"}, "Lua layouts are no longer supported"),
+            ({"linker": "yld"}, "'yld' was removed"),
             ({"linker_program": "-bad"}, "must not start"),
             ({"linker": "gnu", "lto": True, "linker_program": "ld"}, "lto_driver"),
             ({"linker": "lld", "lto_driver": "clang"}, "requires LTO"),
+            ({"linker": "objchain", "lto": True}, "does not support"),
+            ({"linker": "objchain", "linker_script": "layout.ld"}, "does not support"),
         ):
             with self.subTest(options=options), self.assertRaisesRegex(ArchonError, message):
                 linker_script.emit({"options": options})
+
+    def test_objchain_arguments_and_script_override(self):
+        tool = self.root / "objchain stub"
+        tool.write_text('#!/bin/sh\nprintf "%s\\000" "$@" > "$ARCHON_TEST_ARGV"\n'
+                        'printf "stub image\\n" > "$3"\n')
+        tool.chmod(0o755)
+        (self.root / "input.o").touch()
+        self.emit(linker="objchain", linker_program=str(tool))
+        result = self.link("-o", "out", "--entry", "custom", "input.o")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = self.argv()
+        self.assertEqual(args[:2], ["link-static", "custom"])
+        self.assertEqual(args[3:], ["input.o"])
+        result = self.link("-o", "out", "input.o")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.argv()[1], "_start")
+        result = self.link("-o", "out", "--script", "layout.ld", "input.o")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("does not support layout scripts", result.stderr)
+
+    @unittest.skipUnless(LINUX_X86_64, "requires a Linux x86-64 host")
+    def test_objchain_native_link(self):
+        self.require_tools("cc", "readelf")
+        tool = os.environ.get("ARCHON_OBJCHAIN") or shutil.which("objchain")
+        if not tool:
+            self.skipTest("set ARCHON_OBJCHAIN to a built objchain executable")
+        (self.root / "start.s").write_text(_ENTRY)
+        self.run_tool("cc", "-c", "start.s", "-o", "start.o")
+        self.emit(linker="objchain", linker_program=tool)
+        output = self.root / "program"
+        result = self.link("-o", output, "start.o")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(subprocess.run([output], timeout=10, check=False).returncode, 43)
+        previous = output.read_bytes()
+        result = self.link("-o", output, "--entry", "missing", "start.o")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(output.read_bytes(), previous)
 
     def test_provider_defaults_use_exact_executables(self):
         bindir = self.root / "mock bin"
@@ -158,33 +198,29 @@ class IRGenLinkerScript(unittest.TestCase):
         self.assertIn("not found", result.stderr)
         self.assertFalse(self.log.exists())
 
-    def test_quoted_paths_override_entry_and_separate_yld_policy(self):
+    def test_quoted_paths_override_layout_and_entry(self):
         tool = self.stub("custom linker '$(touch UNEXPECTED)'")
-        default = "default '$(touch UNEXPECTED)' *.lua"
-        layout = "--layout with spaces.lua"
+        default = "default '$(touch UNEXPECTED)' *.ld"
+        layout = "--layout with spaces.ld"
         inputs = ("-first object.o", "@response $(touch UNEXPECTED).a", "last'\nobject.o")
         for file in (default, layout):
             (self.root / file).write_text("touch UNEXPECTED\n", encoding="utf-8")
         for file in inputs:
             (self.root / file).touch()
-        self.emit(linker="yld", lto=True, linker_program=f"./{tool.name}", linker_script=default)
-        policy = self.generated / "LTO.lua"
-        self.assertIn("return { gc_sections = true, keep = {} }", policy.read_text())
+        self.emit(linker="gnu", linker_program=f"./{tool.name}", linker_script=default)
 
         # The configured layout is relative to the caller, not the generated directory.
         result = self.link("-o", "test.out", "--", *inputs)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.argv()[:4], ["--lto-script", str(policy), "-T", default])
+        self.assertEqual(self.argv()[:2], ["-T", default])
 
         result = self.link(
             "-o", "-output image", "--script", layout, "--entry", "start's symbol", "--", *inputs
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         args = self.argv()
-        self.assertEqual(
-            args[:6], ["--lto-script", str(policy), "-T", "./" + layout, "--entry=start's symbol", "-o"]
-        )
-        self.assertEqual(args[7:], ["./" + inputs[0], "./" + inputs[1], inputs[2]])
+        self.assertEqual(args[:4], ["-T", "./" + layout, "--entry=start's symbol", "-o"])
+        self.assertEqual(args[5:], ["./" + inputs[0], "./" + inputs[1], inputs[2]])
         self.assertEqual((self.root / "-output image").read_text(), "stub image\n")
         self.assertFalse((self.root / "UNEXPECTED").exists())
         self.assertFalse(list(self.root.glob(".archon-link.*")))
@@ -197,8 +233,8 @@ class IRGenLinkerScript(unittest.TestCase):
             (("-o", "output"), "no input files"),
             (("-o", "output", "-o", "other"), "duplicate -o"),
             (("-o", "output", "--script"), "needs a layout path"),
-            (("-o", "output", "--script", "layout.lua", "input.o"), ".lua require"),
-            (("-o", "output", "--script", "layout.LuA", "input.o"), "lowercase"),
+            (("-o", "output", "--script", "layout.lua", "input.o"), "Lua layout scripts"),
+            (("-o", "output", "--script", "layout.LuA", "input.o"), "Lua layout scripts"),
             (("-o", "output", "--bad"), "unknown option"),
             (("-o", "output", "missing.o"), "cannot read input"),
         ):
@@ -210,19 +246,18 @@ class IRGenLinkerScript(unittest.TestCase):
 
     def test_output_cannot_alias_sources_or_tools(self):
         tool = self.stub("test-linker")
-        layout = self.root / "layout.lua"
-        layout.write_bytes(b"-- layout\n")
+        layout = self.root / "layout.ld"
+        layout.write_bytes(b"/* layout */\n")
         source = self.root / "input.o"
         source.write_bytes(b"input fixture")
-        wrapper = self.emit(linker="yld", lto=True, linker_program=str(tool), linker_script="layout.lua")
-        policy = self.generated / "LTO.lua"
+        wrapper = self.emit(linker="gnu", linker_program=str(tool), linker_script="layout.ld")
         hardlink = self.root / "same input"
         hardlink.hardlink_to(source)
         symlink = self.root / "same layout"
         symlink.symlink_to(layout)
         for path, role in (
             (source, "input"), (hardlink, "input"), (layout, "layout script"),
-            (symlink, "layout script"), (wrapper, "wrapper"), (policy, "LTO policy"),
+            (symlink, "layout script"), (wrapper, "wrapper"),
             (tool, "selected tool"),
         ):
             with self.subTest(path=path):
@@ -231,7 +266,7 @@ class IRGenLinkerScript(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn("output aliases " + role, result.stderr)
                 self.assertEqual(path.read_bytes(), before)
-        override = self.root / "other.lua"
+        override = self.root / "other.ld"
         override.touch()
         result = self.link("-o", layout, "--script", override, "input.o")
         self.assertEqual(result.returncode, 2, result.stderr)

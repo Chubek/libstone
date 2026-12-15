@@ -12,5 +12,7 @@ Cornerstone contains standalone tools and toolchain generators.
 | [Cephyr](Cephyr/) | `cmake -S cornerstone/Cephyr -B build-cephyr` | Unix-style C compiler using Archon IRGen and a bundled RV64IM Linux C runtime. |
 | [Dynamo](Dynamo/) | [`Dynamo/README.md`](Dynamo/README.md) | Specification and example corpus for synthesising multi-level IRs, with semantic-facet profiles, contracts and Pebble bindings. A scaffold: no driver is built yet. |
 
-The older Aurocks Perl implementation can still be found at
-[`yellowstone/scripts/aurocks.pl`](../yellowstone/scripts/aurocks.pl).
+The Perl implementation of Aurocks is available at
+[`Aurocks/scripts/aurocks.pl`](Aurocks/scripts/aurocks.pl).
+See [Sandstone ObjChain](../sandstone/objchain/) for ELF object inspection and
+linking.

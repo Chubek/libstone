@@ -40,7 +40,7 @@ scheduler or a register allocator that already exists in the Pebble.
 | `novostone` | `analysis`, `rewrite`, `proof` | Datalog/CCDB relational analysis, query-based rewrites, speculative IR, cost models, PCC, ActionSemantics | `interop/adapters/novostone-pcc.lua` · `dynamo.certificate.v1` |
 | `moonstone` | `control_plane`, `synthesis`, measurement | ExoML contract extraction, Supersonic synthesis, Prolific profiling, Mahak benchmarking | `interop/adapters/mahak-cost.lua` · `dynamo.cost.v1` |
 | `sandstone` | `analysis`, `synthesis` | SymAS/DSymspec/ArchML encodings, assembler, decoder, instruction-selection data | `interop/adapters/sandstone-encoding.lua` · `dynamo.encoding.v1` |
-| `yellowstone` | `analysis` | qBFD object inspection, linker, DWARF, WASM tooling for binary lifting | `interop/adapters/yellowstone-object.lua` · `dynamo.object.v1` |
+| `sandstone/objchain` | `analysis` | ELF section, symbol, relocation and load-segment inspection used by the native x86-64 lifter | `host/src/native_x86_64.cpp`; `interop/adapters/objchain-object.lua` (illustrative) · `dynamo.object.v1` |
 | `tourchstone` | `control_plane` | XBind generated bindings for the C11 ABI header, dynamic loading, foreign calls | `interop/adapters/xbind-abi.lua` · `dynamo.abi.v1` |
 | `cornerstone/Archon` | `control_plane`, `proof` | Architecture descriptions, ASIR, capability matrices, equivalence and conformance properties | `interop/adapters/archon-asir.lua` · `dynamo.isa.v1` |
 | `cornerstone/ASDL` | `control_plane` | Generated C11 ASTs, visitors and runtimes for tree-shaped IRs | `interop/adapters/asdl-ast.lua` · `dynamo.ast.v1` |
@@ -77,10 +77,11 @@ ancestors, so no environment variable or absolute machine path is required. The
 `add`-zero program is rewritten by Blackstone's `add_zero` kernel to `copy`,
 reporting `status: applied`, `changed: true`.
 
-**Binary lifting.** A decoder from `sandstone` and object inspection from
-`yellowstone` produce a register-transfer control plane; Wetstone symbolic
-execution and Limestone `bin2bin` supply facts and translations. See
-[../examples/04-register-vm-lifting/](../examples/04-register-vm-lifting/).
+**Binary lifting.** Objchain inspects ELF for Dynamo's restricted
+[native x86-64 lifter](11-binary-lifting.md#linux-x86-64-sysv-object-round-trip-c).
+The [register-VM example](../examples/04-register-vm-lifting/) illustrates
+combining object and encoding facts with symbolic execution and binary
+translation.
 
 **Synthesis with a cost profile.** SMTLIB2 bounds the search; `weighstone`
 checks arithmetic side conditions; a Mahak measurement session supplies the

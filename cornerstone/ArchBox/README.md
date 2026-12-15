@@ -10,9 +10,9 @@ cmake --build build-archbox
 build-archbox/archbox --version
 ```
 
-The build requires a C++20 compiler, Flex, pkg-config, and libsystemd
+The build requires a C++20 compiler, Flex, pkg-config, zlib, and libsystemd
 development headers. The CLI tests also use Python 3. It uses the repository's
-libconfuse, Tourchstone loader and Millstone kernels. The optional
+libconfuse, Sandstone ObjChain, and Millstone kernels. The optional
 [eBPF backend](bpf/README.md) additionally
 uses libbpf and a BPF-capable Clang or a prebuilt policy object.
 To build from the Libstone root, enable `LIBSTONE_BUILD_ARCHBOX`.
@@ -86,9 +86,10 @@ Other setters are `set_backend`, `set_network`, `set_proxy`, `set_whitelist`,
 `set_blacklist`, and `set_dbus`. Each script gets a fresh bounded Lua state;
 changes to settings are carried forward to the next script.
 
-Native plugins are shared libraries exporting `archbox_plugin_configure_v1`
-from [`archbox/plugin.h`](include/archbox/plugin.h). They are loaded by
-Tourchstone and run with the launcher's privileges. Project profiles and
+Native plugins are ELF shared libraries that export `archbox_plugin_configure_v1`
+from [`archbox/plugin.h`](include/archbox/plugin.h) themselves. ArchBox checks
+the export with ObjChain and loads the library with `dlopen`. Plugins run with
+the launcher's privileges. Project profiles and
 add-ons are trusted inputs; review them before launching from an unfamiliar
 project. Embedders can reject configurations that request any add-ons with
 `ARCHBOX_DISABLE_ADDONS`.

@@ -20,12 +20,6 @@ General effectful and interprocedural transformations, wider ABI and native
 code coverage, external proposal transport, native profitability measurements,
 and release packaging remain open.
 
-**Standalone build caveat:** a fresh configure succeeded during a documentation
-audit, but `cmake --build ... --target dynamo` failed in
-`native_x86_64.cpp`: `yellowstone/common/qdsl.hpp` could not find `DSLtk.hpp`.
-The checkout contains the header, but the standalone target did not provide its
-include path. The historical passing suite counts below do not verify this build.
-
 The sections headed historical below record results and limitations at their
 named revisions, not a fresh run or a current feature inventory. In particular,
 later work added bounded typed callbacks, strict analysis/synthesis/lowering
@@ -348,7 +342,7 @@ changes what a green suite means.
 | C11 and C++20 compiler | everything | `cc --version`, `c++ --version` | configure or build fails. |
 | `headstone/CCAMR` and `blackstone` source trees | configure (`add_subdirectory`) and link | the sibling directories exist next to the checkout | **observed**: configure exits 1 with `add_subdirectory given source "../../../blackstone" which is not an existing directory`. |
 | `wetstone`, `firestone`, `headstone/SMTLIB2/include`, `third_party/lua` | the include paths of `ldynamo` | the same directories exist | compilation of the adapters fails on a missing include. Source-inspected (`host/CMakeLists.txt` target include directories). |
-| `yellowstone/qbfd` and `yellowstone/common` | ELF ingestion in the native backend | include both directories in a sparse checkout | the native backend and linked `ldynamo` consumers need the qBFD headers. The link-and-run test additionally needs a native Linux x86-64 GNU-compatible toolchain. |
+| `sandstone/objchain` and zlib development files | ELF ingestion in the native backend | include Objchain in a sparse checkout and check `pkg-config --modversion zlib` | Dynamo needs the Objchain library. The link-and-run test additionally needs a native Linux x86-64 GNU-compatible toolchain. |
 | `third_party/valijson` | `dynamo-validate` | directory exists | the validator cannot compile, and manifest and contract validation cannot run. |
 | Python 3.11+ for the driver | `dynamo check` (the `tomllib` import) | `python3 -c 'import tomllib'` | `dynamo check` reports `python3 tomllib is unavailable; cannot parse Dynamo.toml` and fails. Source-inspected; the other verbs do not import `tomllib`. |
 | `dynamo-validate` executable | `dynamo check` manifest and contract validation | build the standalone host, or set `DYNAMO_CONTRACT_VALIDATOR` | manifest validation fails closed if the executable is unavailable; no Python `jsonschema` package is needed. |

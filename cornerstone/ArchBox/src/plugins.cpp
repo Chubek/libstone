@@ -1,9 +1,12 @@
 #include "archbox/plugin.h"
 #include "runtime.hpp"
 
-#include <dynload/dynload.hpp>
+#include <objchain/objchain_api.h>
 
 #include <array>
+#include <dlfcn.h>
+#include <link.h>
+#include <memory>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -91,20 +94,32 @@ static int32_t set_option(void *opaque, uint32_t option, const char *value) noex
 
 void configure_plugin(Settings &settings, const fs::path &path, const fs::path &project)
 {
-    auto library = tdyn::Library::open(path.string(),
-        TDYN_OPEN_NOW | TDYN_OPEN_LOCAL | TDYN_OPEN_REQUIRE_INSPECT);
+    ObjChainError error{};
+    if (objchain_require_exported_function(path.c_str(), ARCHBOX_PLUGIN_ENTRY_POINT, &error) != 0)
+        throw std::runtime_error(error.message);
 
-    // A native lookup can also resolve data and exports from dependencies.
-    // Require a function defined and exported by the selected library itself.
-    tdyn_symbol_info_t symbol{};
-    tdyn::check(tdyn_library_find_symbol_info(library.get(), ARCHBOX_PLUGIN_ENTRY_POINT,
-        TDYN_SYMBOL_TABLE_DYNAMIC, &symbol));
-    if (!symbol.exported || symbol.undefined || symbol.kind != TDYN_SYMBOL_FUNCTION)
-        throw std::runtime_error(ARCHBOX_PLUGIN_ENTRY_POINT " is not an exported function");
-    const auto configure = library.symbol<archbox_plugin_configure_v1_fn>(
-        ARCHBOX_PLUGIN_ENTRY_POINT);
-    if (!configure)
+    const auto close_library = [](void *handle) { dlclose(handle); };
+    const std::unique_ptr<void, decltype(close_library)> library(
+        dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL), close_library);
+    if (!library)
+        throw std::runtime_error(dlerror());
+
+    dlerror();
+    void *symbol = dlsym(library.get(), ARCHBOX_PLUGIN_ENTRY_POINT);
+    if (const char *message = dlerror())
+        throw std::runtime_error(message);
+    if (!symbol)
         throw std::runtime_error(ARCHBOX_PLUGIN_ENTRY_POINT " resolved to null");
+
+    // dlsym searches dependencies as well as the selected library.
+    link_map *selected = nullptr;
+    if (dlinfo(library.get(), RTLD_DI_LINKMAP, &selected) != 0)
+        throw std::runtime_error(dlerror());
+    Dl_info info{};
+    void *owner = nullptr;
+    if (!dladdr1(symbol, &info, &owner, RTLD_DL_LINKMAP) || owner != selected)
+        throw std::runtime_error(ARCHBOX_PLUGIN_ENTRY_POINT " resolved outside the selected library");
+    const auto configure = reinterpret_cast<archbox_plugin_configure_v1_fn>(symbol);
 
     PluginContext context{settings, project};
     const archbox_plugin_api_v1 api{ARCHBOX_PLUGIN_ABI_VERSION, sizeof(archbox_plugin_api_v1),

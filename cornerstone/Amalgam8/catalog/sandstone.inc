@@ -28,5 +28,6 @@
 {"include/sandstone.h", "Sandstone::sandstone", false},
 {"include/sandstone.hpp", "Sandstone::sandstone", false},
 {"isa/simple_isa.hpp", "Sandstone::sandstone", false},
+{"objchain/objchain_api.h", "Sandstone::ObjChain", false},
 {"sandslab/SandSLAB.hpp", "Sandstone::sandslab", false},
 {"sandslab/examples/Forth.hpp", "Sandstone::sandslab", false},

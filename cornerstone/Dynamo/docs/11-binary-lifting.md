@@ -133,11 +133,12 @@ external calls, and general SysV signatures are outside this backend.
 
 Assemble the returned AT&T text with a GNU-compatible assembler and link the
 object with the system compiler driver (`cc -no-pie` for an executable this
-profile can reopen). Yellowstone qBFD supplies ELF parsing; the independent
-instruction reader accepts only the versioned profile's exact x86 instruction
-forms. It locates non-overlapping sized function symbols and resolves direct
-edges; local branches must land at decoded instruction boundaries. Supported
-object relocations are direct `R_X86_64_PC32` and `R_X86_64_PLT32` calls with
+profile can reopen). Objchain's `inspect_elf.h` reads the object or executable
+from memory; the independent instruction reader accepts only the profile's
+exact x86 instruction forms. It locates non-overlapping sized function symbols
+and resolves direct edges; local branches must land at decoded instruction
+boundaries. Supported object relocations are direct `R_X86_64_PC32` and
+`R_X86_64_PLT32` calls with
 RELA addend −4 to a defined function in the selected module. Linked functions
 must map to executable, non-writable load segments. The reader accepts
 little-endian ELF64 x86-64 `ET_REL` and `ET_EXEC`, up to 16 MiB, and rejects

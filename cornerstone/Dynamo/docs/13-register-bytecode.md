@@ -88,10 +88,9 @@ dynamo verify --register-bytecode return42.drvm --lift
 ```
 
 This slice implements raw toy bytecode ingestion only. It does not interpret
-native instructions, memory, calls, symbols, relocations or objects. Yellowstone's
-existing qBFD reader cannot compile in this checkout because its required
-`yellowstone/common/qdsl.hpp` is absent. Object-section ingestion remains
-deferred rather than replacing that reader. Sandstone's available DSymspec
+native instructions, memory, calls, symbols, relocations or objects. The
+[native ELF backend](11-binary-lifting.md#linux-x86-64-sysv-object-round-trip-c)
+is separate from DRVM. Sandstone's available DSymspec
 surface is an encoder/catalogue, not a decoder for this new wire contract;
 the referenced public SymAS and ArchML decoder directories are also absent.
 Firestone remains the shared execution and verification substrate.

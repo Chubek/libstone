@@ -1155,7 +1155,7 @@ bool is_raw_linker_command(const std::vector<std::string> &argv) {
                 stem.substr(stem.size() - suffix.size()) == suffix &&
                 stem[stem.size() - suffix.size() - 1] == '-');
     };
-    return stem == "qobjld" || is_or_has_suffix("ld") || is_or_has_suffix("ld.bfd") ||
+    return stem == "objchain" || is_or_has_suffix("ld") || is_or_has_suffix("ld.bfd") ||
            is_or_has_suffix("ld.gold") || is_or_has_suffix("ld.lld") ||
            is_or_has_suffix("lld") || is_or_has_suffix("mold");
 }

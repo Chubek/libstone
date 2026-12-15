@@ -43,6 +43,23 @@ def config(archbox, project, env):
     assert "unknown_key" in result.stderr
 
 
+def plugins(archbox, project, env, valid, dependency_only, data_symbol):
+    expect(run([archbox, "init", "--local"], project, env), 0)
+    local = project / ".archbox"
+    for path in (valid, dependency_only, data_symbol):
+        plugin = Path(path)
+        shutil.copyfile(plugin, local / "plugins" / plugin.name)
+        (local / "ArchBox.conf").write_text(f'plugins = {{ "{plugin.name}" }}\n')
+        result = run([archbox, "/bin/true"], project, env)
+        expect(result, 125)
+        assert f"native plugin '{plugin.name}'" in result.stderr, result.stderr
+        if path == valid:
+            assert "test plugin entry reached" in result.stderr, result.stderr
+        else:
+            assert "archbox_plugin_configure_v1" in result.stderr, result.stderr
+            assert "test plugin entry reached" not in result.stderr, result.stderr
+
+
 def launch(archbox, project, env):
     unshare = shutil.which("unshare")
     if unshare is None or run([unshare, "-Urmpf", "--mount-proc", "true"], project, env).returncode:
@@ -104,5 +121,5 @@ if __name__ == "__main__":
         project.mkdir()
         home.mkdir()
         environment = dict(os.environ, ARCHBOX_HOME=str(home))
-        test = {"config": config, "launch": launch}[sys.argv[2]]
-        sys.exit(test(sys.argv[1], project, environment))
+        test = {"config": config, "launch": launch, "plugins": plugins}[sys.argv[2]]
+        sys.exit(test(sys.argv[1], project, environment, *sys.argv[3:]))

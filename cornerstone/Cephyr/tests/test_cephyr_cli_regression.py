@@ -627,7 +627,7 @@ int target_characters_ok;
                 result = self.invoke(
                     "-static", "-nostdlib", source, "-o", destination, ok=False
                 )
-                self.assertRegex(result.stderr, rb"undefined (?:symbol|reference)")
+                self.assertRegex(result.stderr, rb"undefined (?:symbol|reference)|unresolved static reference")
                 self.assertIn(b"cephyr_cli_missing_symbol", result.stderr)
                 if previous is None:
                     self.assertFalse(destination.exists())
@@ -734,7 +734,9 @@ int target_characters_ok;
             for stage in ("--emit-mir", "-S", "-c", "link"):
                 with self.subTest(triple=triple, stage=stage):
                     output = self.work / (triple + stage)
-                    env = {"PATH": "/nonexistent", "XDG_CACHE_HOME": str(self.work / (output.name + "-cache"))}
+                    env = {"XDG_CACHE_HOME": str(self.work / (output.name + "-cache"))}
+                    if stage != "link":
+                        env["PATH"] = "/nonexistent"
                     self.invoke("--target", triple, *(() if stage == "link" else (stage,)), source,
                                 "-o", output, env=env)
                     data = output.read_bytes()
@@ -749,6 +751,33 @@ int target_characters_ok;
                             result = subprocess.run([*([runner] if runner else []), output],
                                                     check=True, capture_output=True, timeout=10)
                             self.assertEqual(result.stdout, b"packaged\n")
+
+    def test_40_objchain_freestanding_amd64_without_external_linker(self) -> None:
+        entry = self.work / "entry point.s"
+        entry.write_text(
+            ".text\n.globl _start\n_start:\n"
+            "  call answer\n  mov %eax, %edi\n  mov $60, %eax\n  syscall\n"
+            '.section .note.GNU-stack,"",@progbits\n',
+            encoding="ascii",
+        )
+        helper = self.work / "helper.c"
+        helper.write_text("int answer(void) { return 42; }\n", encoding="ascii")
+        output = self.work / "linked program"
+        env = {"PATH": "/nonexistent"}
+        common = ("--target=x86_64-linux-gnu", "--stdlib=none", "-nostdlib", "-o", output, entry)
+        self.invoke(*common, helper, env=env)
+        self.assert_static_executable(output, 62)
+        if os.uname().machine in {"x86_64", "amd64"}:
+            result = subprocess.run([output], capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 42, result.stderr)
+
+        original = output.read_bytes()
+        failure = self.invoke(*common, ok=False, env=env)
+        self.assertIn(b"answer", failure.stderr)
+        self.assertEqual(output.read_bytes(), original)
+        failure = self.invoke(*common, helper, "-Wl,-e,_start", ok=False, env=env)
+        self.assertIn(b"requires 'x86_64-linux-gnu-ld' or 'ld.lld' on PATH", failure.stderr)
+        self.assertEqual(output.read_bytes(), original)
 
     def test_41_backend_checks_imported_spec_without_generator(self) -> None:
         root = self.work / "archon"

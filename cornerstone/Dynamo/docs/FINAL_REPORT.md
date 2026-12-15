@@ -175,7 +175,7 @@ Only genuine, inherent scope boundaries remain:
   non-reflexive candidate when an injected proof-grade verifier discharges it,
   with an independently-checkable certificate; Unknown/timeout never adopted.
 - **[DOCUMENTED by W3] A09 native/binary decoding.** NO native/machine-code/object
-  decoding is claimed; Archon/Sandstone/yellowstone/limestone/flintstone are
+  decoding is claimed; Archon/Sandstone/Objchain/limestone/flintstone are
   documented bindings only. `docs/16-binary-lifting-and-lowering-scope.md` states
   precisely what IS supported (declaration-level semantic lifting/lowering) and
   what is NOT (instruction 54). W3 also added **bidirectional `lift()`** and
@@ -359,7 +359,7 @@ Reproduced by a compiled test in this tree, with the counts above:
 ### 10.4 What is DOCUMENTED only
 
 - **No native, machine-code or object decoding.** `docs/16` states the scope;
-  Archon, Sandstone, yellowstone, limestone and flintstone are bindings, not
+  Archon, Sandstone, Objchain, limestone and flintstone are bindings, not
   compiled integrations. The DRVM v1 / DSVM v1 readers are toy wire formats.
 - **Facet Lua files and data-plane contracts** are declarative companions,
   schema-validated but not executed as Lua; `pipeline.json` is executed by C++

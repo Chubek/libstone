@@ -122,15 +122,16 @@ and must not be attributed to A09/A02. The verification operates on two
 
 ### 2.2 Documented Pebble bindings ONLY — trust levels, no algorithm reimplemented
 The following libstone Pebbles are **documented bindings** (trust levels from
-`interop/PEBBLE_BINDINGS.yaml`, mirrored here for A12's registry). Dynamo does
-**not** call, link, compile, or execute them, and does **not** reimplement any
-of their algorithms (FIX_BRIEF rule 5):
+`interop/PEBBLE_BINDINGS.yaml`, mirrored here for A12's registry). The A09/A02
+path does not call these facilities or reimplement their algorithms
+(FIX_BRIEF rule 5). For the separate native backend, see
+[Linux x86-64 ELF lifting](11-binary-lifting.md#linux-x86-64-sysv-object-round-trip-c).
 
 | Pebble | Facet / contract / trust | Documented capability (NOT provided by Dynamo) |
 | --- | --- | --- |
 | `cornerstone/Archon` | control_plane / `dynamo.isa.v1` / `checked` | ADL / ASIR / capability matrices; an ISA-level source that could produce a `SemanticModel` upstream. |
 | `sandstone` | analysis / `dynamo.encoding.v1` / `checked` | SymAS/DSymspec/ArchML encodings, assemblers and **decoders** for instruction semantics. |
-| `yellowstone` | analysis / `dynamo.object.v1` / `checked` | qBFD object inspection, linker, DWARF/WASM tooling for binary lifting. |
+| `sandstone/objchain` | analysis / `dynamo.object.v1` / `checked` | ELF section, symbol, relocation and load-segment inspection for native lifting. |
 | `limestone` | rewrite / `dynamo.mir.v1` / `checked` | Machine IR, binary translation, lowering infrastructure (Bin2Bin). |
 | `flintstone` | control_plane / `dynamo.dialect.v1` / `verified` | precedent for parametric dialects & "verified lowering"; Dynamo implements its OWN sound canonicalization proof, not a binding. |
 | `headstone/CCAMR` | control_plane / `dynamo.ast.v1` / `checked` | Lua → immutable S-expression AST (the fixed projection that `a02::ingest` consumes); Dynamo does NOT parse Lua. |

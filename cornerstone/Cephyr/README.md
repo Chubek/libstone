@@ -74,7 +74,8 @@ cephyr --freestanding -static -x assembler start.S -x none boot.c -o image.elf
 Building the compiler requires CMake 3.20+, a C/C++20 toolchain, Python 3.10+
 (Archon and build-time generators), and Perl (MIR and QML generation).
 The AST reader/writer uses libyaml (development headers and `pkg-config`),
-Valijson, and nlohmann/json. Use `scripts/get-deps.sh valijson nlohmann-json`
+Valijson, and nlohmann/json. Packaged ObjChain requires zlib development files.
+Use `scripts/get-deps.sh valijson nlohmann-json`
 to fetch the JSON dependencies if they are missing.
 Packaging bundled Linux libc additionally needs `ar` and a GNU target compiler
 for each of `x86_64-linux-gnu`, `aarch64-linux-gnu`, and `riscv64-linux-gnu`.
@@ -84,9 +85,6 @@ Set `CEPHYR_PACKAGE_CC_AMD64`, `CEPHYR_PACKAGE_CC_AArch64`, or
 Cephyr's uncompressed SymAS banks are generated with the in-tree Lua and
 Sandstone assembler-record compiler. No LLVM is required. The default target
 is `x86_64-linux-gnu`.
-The bundled qobjld expression frontend still needs the legacy Aurocks Perl
-generator; if the repository's `scripts/aurocks.pl` is unavailable, set
-`YELLOWSTONE_LDSCRIPT_AUROCKS` to a compatible copy.
 
 ```sh
 cmake -S cornerstone/Cephyr -B build-cephyr
@@ -223,8 +221,9 @@ A concrete CLI triple overrides a TOML triple. It also bypasses a configured
 script unless it repeats the TOML triple (or repeats the built-in default when
 TOML omits `target`). A non-empty `paths.triple_script` bypasses auto detection;
 if no concrete triple is supplied, the script supplies it. For auto builds
-Cephyr checks that the effective tools for the requested stage are executable
-before compiling. `-E`, `-fsyntax-only`, `--emit-interface=sexp`, and ordinary
+Cephyr checks that the packaged or configured tools for the requested stage are
+executable before compiling. ObjChain's delegated linker is selected at link
+time. `-E`, `-fsyntax-only`, `--emit-interface=sexp`, and ordinary
 `--emit-mir` need no external tools. Tool discovery does not validate an
 overridden tool's target flags, linker sysroot, or library availability.
 
@@ -250,21 +249,32 @@ select headers, but do not redirect executable package loading. Missing files
 or mismatched specifications are errors. Custom targets may supply an exact
 SDK backend; new built-in representations or ABIs require rebuilding Cephyr.
 
-No C/C++ compiler driver, archiver, `llvm-mc` or LLD executable is needed on
-`PATH` for the bundled static targets, even on the first compile. The package
-needs the packaged Archon specification files and a writable temporary directory for
-stages which use named intermediates. `--cache`/`--no-cache` and the old cache
-path are accepted for compatibility. They do not affect backend selection.
+Compile-only stages use the packaged SandAS assembler. An ordinary static
+AMD64 Linux link of `.o` files with no libraries, PIC, sysroot or custom linker
+flags uses the packaged ObjChain's native `link-static`, with entry `_start`.
+For example, `cephyr --target=x86_64-linux-gnu -nostdlib start.s helper.c -o app`
+needs no external linker. The startup source must define `_start`.
+
+The package needs the packaged Archon specification files and a writable
+temporary directory for stages which use named intermediates.
+`--cache`/`--no-cache` and the old cache path are accepted for compatibility.
+They do not affect backend selection.
 Old `[tools].host_cc`, `runtime_cc`, `archiver`, `[flags].compile` and `runtime`
 settings should be removed.
 
-Native qobjld supports bundled static Linux links and AMD64 shared modules.
-For AArch64 or RV64 shared objects, explicitly select a capable raw linker
-(e.g. `[tools]` followed by `linker = "aarch64-linux-gnu-ld"`). For RV64 external objects,
-use `-march=rv64im -mabi=lp64 -mno-relax`; inputs requiring linker relaxation
-need an explicit compatible linker. `--stdlib=system` requests an explicitly
-configured system compiler-driver linker and matching sysroot/libraries.
-Neither a failed assembly nor a failed native link triggers a fallback.
+Links using the packaged `libc.a`, shared modules, cross-target links, and
+links with custom flags use ObjChain's `host-link` delegation. It runs the
+target's prefixed GNU `ld` on `PATH`, or the native `ld` on AMD64 Linux if
+the prefixed linker is absent. If the GNU linker is unavailable, Cephyr
+selects `ld.lld` when present. For example, AArch64 needs
+`aarch64-linux-gnu-ld` or `ld.lld`; bare-metal RV64 needs
+`riscv64-unknown-elf-ld` or `ld.lld`. An explicit `[tools].linker` replaces
+the packaged path. Linker scripts must use a format understood by the
+external linker; Yellowstone Lua layouts are unavailable. For RV64
+external objects, use `-march=rv64im -mabi=lp64 -mno-relax`.
+`--stdlib=system` requires an explicitly configured target compiler-driver
+linker and matching sysroot/libraries. Cephyr selects the linker before the
+invocation; failed links are never retried with another tool.
 
 `cephyr --emit-mir input.c` writes `input.mir` in the working directory. Use
 `-o -` to print the Archon MachineIR v1 text instead. The

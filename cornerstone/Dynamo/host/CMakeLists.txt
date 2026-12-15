@@ -6,7 +6,6 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_CURRENT_BINARY_DIR)
 endif()
 
 include(../../../cmake/LibstoneBuild.cmake)
-include(../../../yellowstone/cmake/QobjDSL.cmake)
 option(DYNAMO_BUILD_TESTS "Build Dynamo tests" "${LIBSTONE_BUILD_TESTS}")
 option(DYNAMO_BUILD_TOOLS "Build Dynamo command-line tools" "${LIBSTONE_BUILD_TOOLS}")
 find_package(PkgConfig REQUIRED)
@@ -30,6 +29,14 @@ if(NOT TARGET blackstone)
     add_subdirectory(../../../blackstone blackstone EXCLUDE_FROM_ALL)
   endfunction()
   add_dynamo_blackstone()
+endif()
+
+if(NOT TARGET Sandstone::ObjChain)
+  function(add_dynamo_objchain)
+    set(OBJCHAIN_BUILD_TESTS OFF)
+    add_subdirectory(../../../sandstone/objchain objchain EXCLUDE_FROM_ALL)
+  endfunction()
+  add_dynamo_objchain()
 endif()
 
 add_library(ldynamo STATIC
@@ -74,9 +81,8 @@ target_include_directories(ldynamo PRIVATE
   ../../../headstone/SMTLIB2/include
   ../../../blackstone
   ../../../third_party/lua
-  ../../../yellowstone/qbfd
 )
-target_link_libraries(ldynamo PRIVATE Headstone::CCAMR PkgConfig::JsonCpp blackstone qobjfile::qdsl)
+target_link_libraries(ldynamo PRIVATE Headstone::CCAMR PkgConfig::JsonCpp blackstone Sandstone::ObjChain)
 
 if(DYNAMO_BUILD_TOOLS OR DYNAMO_BUILD_TESTS)
   add_executable(dynamo-host src/main.cpp)
@@ -299,8 +305,7 @@ if(DYNAMO_BUILD_TESTS)
             "${dynamo_driver}" "${register_example}"
   )
   add_executable(dynamo-native-x86-64-test tests/native_x86_64_test.cpp)
-  target_include_directories(dynamo-native-x86-64-test PRIVATE ../../../yellowstone/qbfd)
-  target_link_libraries(dynamo-native-x86-64-test PRIVATE ldynamo qobjfile::qdsl)
+  target_link_libraries(dynamo-native-x86-64-test PRIVATE ldynamo Sandstone::ObjChain)
   add_test(NAME dynamo.native-x86-64
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_x86_64_test.py"
             "$<TARGET_FILE:dynamo-native-x86-64-test>"

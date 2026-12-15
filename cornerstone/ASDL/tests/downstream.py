@@ -28,7 +28,6 @@ recipes = [
      "ActionSemanticsAST.c", "ActionSemanticsVisitor.h", False),
     ("novostone/Datalog/Datalog.asdl", "DatalogAST.h", "DatalogAST.c", None, False),
     ("sandstone/archml/ArchML.asdl", "ArchMLAST.h", None, None, False),
-    ("yellowstone/ld/ldscript.asdl", "ldscript_ast.h", None, None, True),
 ]
 
 

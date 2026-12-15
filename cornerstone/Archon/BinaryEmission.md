@@ -125,32 +125,20 @@ fixture, verify the resolved entry and call/address instructions, and run the
 image when Unicorn with RV64 support is available. The broader end-to-end suite
 also supports QEMU. GNU `as` was not used in this verification.
 
-## Sandstone and Yellowstone compatibility
+## Sandstone and ObjChain compatibility
 
 - [Sandstone's C assembler SDK](../../sandstone/assembler/assembler.h)
   provides `sandstone_asm_new`, `sandstone_asm_assemble_string`, section/symbol/
   relocation getters, and `sandstone_asm_write`. The write formats are flat
   `bin` and `obj` (Sandstone JSON), not ELF. Its flat output rejects unresolved
-  instruction-field fixups, and its JSON is not a linker input accepted by
-   Yellowstone. ArchML `.insn` also does not accept symbolic relocations.
-   See the [Sandstone assembler documentation](../../sandstone/docs/assembler.md).
-- [Yellowstone qBFD / ArchBFD](../../yellowstone/qbfd/ArchBFD.md) provides
-   object, symbol, section and relocation inspection, not a relocatable ELF
-   writer or relocation application API. Its in-place strip support is not
-   an object writer. To cross-check Archon's output with the existing reader,
-   build `archbfd-inspect` with `-DARCHBFD_BUILD_EXAMPLES=ON` and set
-   `ARCHON_QBFD_INSPECT` to that executable when running
-   `python3 -m unittest discover -s tests -p test_native_link.py`.
-- [Yellowstone's C linker SDK](../../yellowstone/ld/ld.h) provides
-   `qld_link_elf` and `qld_link_elf_bytes`. A null linker uses the native ELF
-   backend. The [native relocation applier](../../yellowstone/ld/relocate.cpp)
-   implements simple RISC-V data relocations but does not implement the call
-   and paired instruction-field relocations above. Native link probes with
-   Archon output and its startup object failed on `R_RISCV_CALL_PLT` (type 19)
-   and `R_RISCV_PCREL_HI20` (type 23). Recognizing relocation metadata in
-   qBFD does not apply it.
-   An explicit external ELF linker is an optional Yellowstone build feature,
-   not a native implementation or an Archon dependency.
-
-There is no native Sandstone-to-Yellowstone route for this output here, and
-no new object format or partial relocation writer is supplied.
+  instruction-field fixups, and its JSON is not an ELF linker input.
+  ArchML `.insn` also does not accept symbolic relocations.
+  See the [Sandstone assembler documentation](../../sandstone/docs/assembler.md).
+- [ObjChain](../../sandstone/objchain/README.md) inspects AMD64, AArch64, and
+  RV64 ELF64 relocatables with `objchain dump`. Native `--linker objchain` in
+  the generated driver links supported AMD64 inputs only. The optional
+  [ObjChain viewer](../../sandstone/objchain/OBJDUMP.md) documents its own
+  disassembly input restrictions.
+- The RV64 bridge above uses LLD for call and paired instruction-field
+  relocations. Its tests cross-check the relocatable with `objchain dump`
+  and both the relocatable and executable with `readelf` when available.

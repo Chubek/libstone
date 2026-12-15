@@ -27,19 +27,14 @@ if(ARCHBOX_LIBBPF_FOUND AND (ARCHBOX_PREBUILT_BPF OR archbox_clang_targets MATCH
 endif()
 option(ARCHBOX_ENABLE_EBPF "Build the ArchBox cgroup eBPF backend" "${archbox_ebpf_default}")
 
-if(NOT TARGET Tourchstone::dynload)
-  function(archbox_add_loader)
-    set(BUILD_SHARED_LIBS OFF)
-    set(TOURCHSTONE_BUILD_DYNLOAD ON)
-    set(TOURCHSTONE_BUILD_DYNINVOKE OFF)
-    set(TOURCHSTONE_BUILD_XBIND OFF)
-    set(DYNLOAD_BUILD_TOOLS OFF)
-    set(DYNLOAD_BUILD_TESTS OFF)
-    set(QBFD_BUILD_TESTS OFF)
-    add_subdirectory("${LIBSTONE_SOURCE_DIR}/tourchstone"
-      "${CMAKE_CURRENT_BINARY_DIR}/tourchstone" EXCLUDE_FROM_ALL)
+if(NOT TARGET Sandstone::ObjChain)
+  function(archbox_add_objchain)
+    set(OBJCHAIN_WITH_XTL OFF)
+    set(OBJCHAIN_BUILD_TESTS OFF)
+    add_subdirectory("${LIBSTONE_SOURCE_DIR}/sandstone/objchain"
+      "${CMAKE_CURRENT_BINARY_DIR}/objchain" EXCLUDE_FROM_ALL)
   endfunction()
-  archbox_add_loader()
+  archbox_add_objchain()
 endif()
 
 set(archbox_confuse "${LIBSTONE_SOURCE_DIR}/third_party/libconfuse/src")
@@ -64,7 +59,7 @@ target_include_directories(archbox_library
          "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
   PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(archbox_library SYSTEM PRIVATE "${LIBSTONE_SOURCE_DIR}/millstone/kernels")
-target_link_libraries(archbox_library PRIVATE archbox_confuse Tourchstone::dynload
+target_link_libraries(archbox_library PRIVATE archbox_confuse Sandstone::ObjChain
   PkgConfig::ARCHBOX_SYSTEMD Threads::Threads ${CMAKE_DL_LIBS} m)
 if(ARCHBOX_ENABLE_EBPF)
   if(NOT ARCHBOX_LIBBPF_FOUND)
@@ -147,6 +142,17 @@ if(LIBSTONE_BUILD_TOOLS)
                 "$<TARGET_FILE:archbox>" "${archbox_test}")
       set_tests_properties("archbox.${archbox_test}" PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 20)
     endforeach()
+    add_library(archbox_test_plugin SHARED tests/plugin.c)
+    target_include_directories(archbox_test_plugin PRIVATE include)
+    add_library(archbox_test_dependency_only MODULE tests/plugin_without_entry.c)
+    target_link_libraries(archbox_test_dependency_only PRIVATE archbox_test_plugin)
+    add_library(archbox_test_data_symbol MODULE tests/plugin_without_entry.c)
+    target_compile_definitions(archbox_test_data_symbol PRIVATE ARCHBOX_TEST_DATA_SYMBOL)
+    add_test(NAME archbox.plugins
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.py"
+              "$<TARGET_FILE:archbox>" plugins "$<TARGET_FILE:archbox_test_plugin>"
+              "$<TARGET_FILE:archbox_test_dependency_only>" "$<TARGET_FILE:archbox_test_data_symbol>")
+    set_tests_properties(archbox.plugins PROPERTIES TIMEOUT 20)
   endif()
 endif()
 

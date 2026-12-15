@@ -226,8 +226,8 @@ inline. A historical absence is not necessarily a current limitation.
 
 - **No general native lifting or object decoding.** A restricted register-VM to
   x86-64 ELF path was added later; see [binary lifting](docs/11-binary-lifting.md).
-  Archon, Sandstone, yellowstone,
-  limestone and flintstone are documented Pebble bindings
+  Archon, Sandstone, Objchain, limestone and flintstone are documented Pebble
+  bindings for this round
   ([docs/16-binary-lifting-and-lowering-scope.md](docs/16-binary-lifting-and-lowering-scope.md)).
   The DRVM v1 / DSVM v1 readers are toy wire formats, not native decoders.
 - **Facet Lua files and data-plane contracts in the Forge examples are
@@ -312,7 +312,7 @@ machine-readable registry. In prose:
   `wetstone/verification`, `third_party/satie`.
 - **Synthesis facet**: `headstone/SMTLIB2`, `moonstone/supersonic`,
   `novostone/ActionSemantics`, `third_party/openaipp`.
-- **Binary and object tooling**: `sandstone`, `yellowstone`, `limestone/bin2bin`.
+- **Binary and object tooling**: `sandstone`, `sandstone/objchain`, `limestone/bin2bin`.
 - **Binding and validation**: `tourchstone/xbind`, `third_party/valijson`,
   `third_party/S7`, `third_party/sfsexp`, `third_party/tomlc99`.
 - **Measurement** (opt-in): `moonstone/mahak`, `moonstone/prolific`.
@@ -326,7 +326,9 @@ measurements**; nothing in Dynamo enables it by default. See
 
 ## Getting started
 
-From `cornerstone/Dynamo/`, configure an out-of-tree build with tests and tools:
+The host build uses Objchain on Linux for native ELF inspection and requires
+the zlib and JsonCpp development files. From `cornerstone/Dynamo/`, configure
+an out-of-tree build with tests and tools:
 
 ```sh
 build_dir=/tmp/opencode/dynamo-build

@@ -38,7 +38,7 @@ need. The addresses and symbols are illustrative.
 | Verification and execution | `firestone/libvm` |
 | Decoded acyclic SSA lifting | Firestone graph and dataflow utilities, `firestone/libir/SimpleSSAGraph`, existing Dynamo VM and SSA evaluators |
 | Native encoding and decoding (illustrative) | `sandstone/decoder`, `sandstone/dsymspec` |
-| Object inspection (illustrative) | `yellowstone/qbfd`, `yellowstone/qdwarf`, `yellowstone/ld` |
+| Object inspection (illustrative here) | `sandstone/objchain` |
 | Binary translation | `limestone/bin2bin`, `limestone/metacode/machine-ir` |
 | Symbolic and pointer analysis | `wetstone/symbolic-exec`, `wetstone/pointer-analysis` |
 | ISA descriptions | `cornerstone/Archon`, `sandstone/archml` |

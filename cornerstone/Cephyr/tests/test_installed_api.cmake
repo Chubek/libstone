@@ -35,7 +35,7 @@ run("${CMAKE_COMMAND}" -S "${SOURCE_DIR}/tests/installed_consumer" -B "${consume
   "-DCephyr_DIR=${prefix}/${INSTALL_LIBDIR}/cmake/Cephyr"
   "-DCEPHYR_TEST_SDK_EXAMPLE=${prefix}/${INSTALL_DATADIR}/cephyr/examples/sdk_desugar.c")
 run("${CMAKE_COMMAND}" --build "${consumer}" ${config_args})
-run("${CMAKE_COMMAND}" -E env --unset=CEPHYR_CONFIG "PATH=${TEST_DIR}/empty-path"
+run("${CMAKE_COMMAND}" -E env --unset=CEPHYR_CONFIG
   "${TEST_CTEST}" --test-dir "${consumer}" --output-on-failure)
 run("${prefix}/${INSTALL_BINDIR}/cephyr" --version)
 if(NOT EXISTS "${prefix}/${INSTALL_DATADIR}/cephyr/contracts/C11Syntax.schema.json")
@@ -46,7 +46,9 @@ run("${TEST_PYTHON}" -B "${SOURCE_DIR}/tests/test_c11_ast.py"
 run("${TEST_PYTHON}" -B "${SOURCE_DIR}/tests/test_c11_interface.py"
   "${prefix}/${INSTALL_BINDIR}/cephyr")
 run("${TEST_PYTHON}" "${SOURCE_DIR}/tests/test_cephyr_cli_regression.py"
-  "${prefix}/${INSTALL_BINDIR}/cephyr" CephyrCLIRegressionTests.test_40_packaged_tools_cold_cache)
+  "${prefix}/${INSTALL_BINDIR}/cephyr"
+  CephyrCLIRegressionTests.test_40_packaged_tools_cold_cache
+  CephyrCLIRegressionTests.test_40_objchain_freestanding_amd64_without_external_linker)
 set(qml_assets "${prefix}/${INSTALL_DATADIR}/cephyr/qml")
 foreach(asset IN ITEMS builtin.qmb compile_rules.py qml_frontend.py)
   if(NOT EXISTS "${qml_assets}/${asset}")

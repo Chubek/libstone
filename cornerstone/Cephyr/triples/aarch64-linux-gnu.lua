@@ -7,7 +7,7 @@ return {
     specification = "@archon/stdspec/aarch64/root.arch",
     assembler = { "@package/sandstone-as" },
     assemble_flags = { "--bank", "@bank/aarch64.symas", "-f", "elf" },
-    linker = { "@package/qobjld" },
+    linker = { "@package/objchain", "host-link", "aarch64-linux-gnu-ld" },
     link_flags = { "-m", "aarch64linux" },
     archiver = { "ar" },
 }

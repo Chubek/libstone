@@ -130,7 +130,8 @@ if(XTL_USE_FFI)
   add_library(test_ffi_loader_fixture SHARED ffi_loader_fixture.c)
   add_executable(test_ffi_loader test_ffi_loader.cpp)
   target_link_libraries(test_ffi_loader PRIVATE xtl)
-  add_test(NAME ffi_loader COMMAND test_ffi_loader $<TARGET_FILE:test_ffi_loader_fixture>)
+  add_test(NAME ffi_loader COMMAND test_ffi_loader $<TARGET_FILE_NAME:test_ffi_loader_fixture>
+      WORKING_DIRECTORY $<TARGET_FILE_DIR:test_ffi_loader_fixture>)
 
   add_library(compatsample SHARED compat_sample.c)
   target_include_directories(compatsample PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)

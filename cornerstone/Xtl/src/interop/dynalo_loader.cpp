@@ -1,49 +1,57 @@
-#include <dynload/dynload.h>
+#include <dynalo/dynalo.hpp>
 
 #include <cstdio>
+#include <exception>
+#include <filesystem>
 
 namespace {
-void copyError(char *err, unsigned long errsz, tdyn_status_t status) {
-    const char *message = tdyn_last_error();
-    if (!message || !*message) message = tdyn_status_string(status);
-    if (err && errsz) std::snprintf(err, errsz, "%s", message ? message : "dynamic loader error");
+void copyError(char *err, unsigned long errsz, const char *message) {
+    if (err && errsz) std::snprintf(err, errsz, "%s", message);
 }
 }
 
 extern "C" {
 
 void *Xtl_DynaloOpen(const char *path, char *err, unsigned long errsz) {
-    tdyn_library_t *lib = nullptr;
-    // Dynalo used lazy binding on POSIX; Windows does not support that flag.
-#ifdef _WIN32
-    const unsigned flags = TDYN_OPEN_NOW | TDYN_OPEN_LOCAL;
-#else
-    const unsigned flags = TDYN_OPEN_LAZY | TDYN_OPEN_LOCAL;
-#endif
-    tdyn_status_t status = tdyn_library_open(path ? path : "", flags, &lib);
-    if (status != TDYN_OK) {
-        copyError(err, errsz, status);
+    if (!path || !*path) {
+        copyError(err, errsz, "library path is required");
         return nullptr;
     }
-    return lib;
+    try {
+        std::error_code ec;
+        // Prefer an existing local file, even when the path is just its basename.
+        if (std::filesystem::is_regular_file(path, ec)) {
+            const auto absolute = std::filesystem::absolute(path, ec);
+            if (!ec) return dynalo::open(absolute.string());
+        }
+        return dynalo::open(path);
+    } catch (const std::exception &e) {
+        copyError(err, errsz, e.what());
+        return nullptr;
+    }
 }
 
 void *Xtl_DynaloSymbol(void *handle, const char *name, char *err, unsigned long errsz) {
     if (!handle || !name) {
-        if (err && errsz) std::snprintf(err, errsz, "%s", "invalid library handle or symbol name");
+        copyError(err, errsz, "invalid library handle or symbol name");
         return nullptr;
     }
-    void *symbol = nullptr;
-    tdyn_status_t status = tdyn_library_symbol(static_cast<tdyn_library_t *>(handle), name, &symbol);
-    if (status != TDYN_OK) {
-        copyError(err, errsz, status);
+    try {
+        auto symbol = dynalo::get_function<void()>(static_cast<dynalo::native::handle>(handle), name);
+        return reinterpret_cast<void *>(symbol);
+    } catch (const std::exception &e) {
+        copyError(err, errsz, e.what());
         return nullptr;
     }
-    return symbol;
 }
 
 void Xtl_DynaloClose(void *handle) {
-    tdyn_library_close(static_cast<tdyn_library_t *>(handle));
+    if (!handle) return;
+    try {
+        dynalo::close(static_cast<dynalo::native::handle>(handle));
+    } catch (const std::exception &) {
+        // The FFI close operation has no error return.
+    }
 }
 
 }

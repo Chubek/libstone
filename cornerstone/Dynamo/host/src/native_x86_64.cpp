@@ -1,10 +1,11 @@
 #include <dynamo/ldynamo.hpp>
 #include <dynamo/native_x86_64.hpp>
 
-#include <qELF.hpp>
+#include <objchain/inspect_elf.h>
 
 #include <algorithm>
 #include <bit>
+#include <cstring>
 #include <locale>
 #include <map>
 #include <sstream>
@@ -14,12 +15,25 @@ namespace dynamo::native_x86_64 {
 namespace {
 
 using Ops = std::vector<RegisterVmOperation>;
-using Symbols = std::map<std::string, const qbfd::Symbol *>;
+
+struct Symbol {
+    std::string_view name;
+    Elf64_Sym entry;
+    std::size_t table;
+    std::size_t index;
+};
+using Symbols = std::map<std::string_view, Symbol>;
+
+struct Relocation {
+    ObjChainElf64Relocation entry;
+    std::size_t symbol_table;
+};
 
 constexpr std::size_t max_elf_bytes = 16 * 1024 * 1024;
 constexpr std::size_t max_function_bytes = 256 * 1024;
 constexpr std::size_t max_instructions = 4096;
 constexpr std::size_t max_functions = 32;
+constexpr std::size_t max_symbol_length = 120;
 
 enum class Kind { constant, add, sub, eq, jump, branch, ret, call, unsupported };
 constexpr std::pair<std::string_view, Kind> bindings[] = {
@@ -40,7 +54,7 @@ bool safe_symbol(std::string_view name) {
     const auto letter = [](char c) {
         return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
     };
-    return !name.empty() && name.size() <= 120 && letter(name.front()) &&
+    return !name.empty() && name.size() <= max_symbol_length && letter(name.front()) &&
            std::ranges::all_of(name, [&](char c) { return letter(c) || (c >= '0' && c <= '9'); });
 }
 
@@ -132,21 +146,11 @@ void emit_body(std::ostream &out, const RegisterVmProfile &profile, const Ops &o
 class BodyDecoder {
 public:
     BodyDecoder(std::span<const std::uint8_t> bytes, const RegisterVmProfile &profile,
-                const qbfd::ObjectFile &elf, const qbfd::Symbol &symbol,
+                bool relocatable, const Symbol &symbol,
                 const Symbols &symbols, std::string_view entry, std::string_view ir,
-                std::vector<qbfd::Relocation> relocs, std::uint64_t section_offset)
-        : bytes_(bytes), profile_(profile), elf_(elf), symbol_(symbol), symbols_(symbols),
-          entry_(entry), ir_(ir), section_offset_(section_offset) {
-        for (const auto &r : relocs) {
-            if (r.offset >= section_offset_ && r.offset - section_offset_ < bytes_.size()) {
-                if (!relocs_.emplace(r.offset - section_offset_, r).second)
-                    fail("ambiguous relocation");
-            } else if (r.offset < section_offset_ &&
-                       section_offset_ - r.offset < (r.bitSize ? r.bitSize / 8u : 8u)) {
-                fail("relocation overlaps function boundary");
-            }
-        }
-    }
+                std::map<std::size_t, Relocation> relocations)
+        : bytes_(bytes), profile_(profile), relocatable_(relocatable), symbol_(symbol),
+          symbols_(symbols), entry_(entry), ir_(ir), relocs_(std::move(relocations)) {}
 
     Ops decode() {
         require({0x55, 0x48, 0x89, 0xe5, 0x48});
@@ -182,7 +186,8 @@ public:
 
 private:
     [[noreturn]] void fail(std::string message, std::optional<std::size_t> offset = {}) const {
-        throw std::invalid_argument(symbol_.name + "+0x" + hexadecimal(offset.value_or(start_)) + ": " + message);
+        throw std::invalid_argument(std::string(symbol_.name) + "+0x" +
+                                    hexadecimal(offset.value_or(start_)) + ": " + message);
     }
 
     static std::string hexadecimal(std::size_t n) {
@@ -247,34 +252,36 @@ private:
     std::string call_target() {
         const auto relocation = relocs_.find(pc_);
         const auto disp = number_signed(4);
-        const qbfd::Symbol *target = nullptr;
-        if (elf_.fileType() == qbfd::FileType::Relocatable && relocation != relocs_.end()) {
-            const auto &r = relocation->second;
-            if (disp != 0 || !r.hasAddend || r.addend != -4 || !r.symbol || r.dynamicSymbol ||
-                (r.nativeType != 2 && r.nativeType != 4))
+        const Symbol *target = nullptr;
+        if (relocatable_ && relocation != relocs_.end()) {
+            const auto &[r, table] = relocation->second;
+            if (disp != 0 || !r.has_addend || r.addend != -4 || !r.symbol ||
+                (r.type != R_X86_64_PC32 && r.type != R_X86_64_PLT32))
                 fail("unsupported call relocation");
             for (const auto &[name, s] : symbols_)
-                if (s->index == *r.symbol) target = s;
+                if (s.table == table && s.index == r.symbol) target = &s;
             relocs_.erase(relocation);
         } else {
             // Same-section calls in ET_REL (including direct recursion) can
             // already be resolved by the assembler.
             const auto delta = static_cast<std::int64_t>(pc_) + disp;
             for (const auto &[name, s] : symbols_) {
-                if (elf_.fileType() == qbfd::FileType::Relocatable && s->section != symbol_.section)
+                if (relocatable_ && s.entry.st_shndx != symbol_.entry.st_shndx)
                     continue;
                 const auto distance = delta < 0 ? static_cast<std::uint64_t>(-delta) :
                                                   static_cast<std::uint64_t>(delta);
-                if ((delta < 0 && symbol_.value >= distance && s->value == symbol_.value - distance) ||
-                    (delta >= 0 && s->value >= symbol_.value && s->value - symbol_.value == distance)) {
+                const auto base = symbol_.entry.st_value;
+                const auto address = s.entry.st_value;
+                if ((delta < 0 && base >= distance && address == base - distance) ||
+                    (delta >= 0 && address >= base && address - base == distance)) {
                     if (target) fail("ambiguous call address");
-                    target = s;
+                    target = &s;
                 }
             }
         }
         if (!target) fail("call does not target a selected function entry");
         if (target->name == entry_) return std::string(ir_);
-        return target->name.substr(prefix(entry_).size());
+        return std::string(target->name.substr(prefix(entry_).size()));
     }
 
     std::string op_name(Kind k) const {
@@ -325,12 +332,11 @@ private:
 
     std::span<const std::uint8_t> bytes_;
     const RegisterVmProfile &profile_;
-    const qbfd::ObjectFile &elf_;
-    const qbfd::Symbol &symbol_;
+    bool relocatable_;
+    const Symbol &symbol_;
     const Symbols &symbols_;
     std::string_view entry_, ir_;
-    std::uint64_t section_offset_;
-    std::map<std::size_t, qbfd::Relocation> relocs_;
+    std::map<std::size_t, Relocation> relocs_;
     std::vector<std::size_t> overflows_;
     std::size_t pc_ = 0, start_ = 0;
 };
@@ -351,26 +357,55 @@ std::string compare(const RegisterVmProfile &profile, const Ops &a, const Ops &b
     return {};
 }
 
-bool executable_mapping(const qbfd::ObjectFile &elf, const qbfd::Symbol &symbol,
+bool executable_mapping(const ObjChainElf64 &elf, const Elf64_Sym &symbol,
                         std::uint64_t file_offset) {
     bool matched = false;
-    for (const auto &segment : elf.segments()) {
-        if (segment.nativeType != 1 || !segment.memSize) continue; // PT_LOAD
+    for (std::size_t i = 0; i < elf.header.e_phnum; ++i) {
+        Elf64_Phdr segment;
+        if (objchain_elf64_segment(&elf, i, &segment)) return false;
+        if (segment.p_type != PT_LOAD || !segment.p_memsz) continue;
         // Check every load mapping that intersects the function range, even
         // when that mapping covers only a prefix or suffix.
-        if (segment.vaddr > symbol.value && segment.vaddr - symbol.value >= symbol.size) continue;
-        if (segment.vaddr <= symbol.value && symbol.value - segment.vaddr >= segment.memSize) continue;
-        if (matched || segment.vaddr > symbol.value ||
-            (segment.flags & (qbfd::seg::Write | qbfd::seg::Exec)) != qbfd::seg::Exec)
+        if (segment.p_vaddr > symbol.st_value && segment.p_vaddr - symbol.st_value >= symbol.st_size)
+            continue;
+        if (segment.p_vaddr <= symbol.st_value && symbol.st_value - segment.p_vaddr >= segment.p_memsz)
+            continue;
+        if (matched || segment.p_vaddr > symbol.st_value || (segment.p_flags & (PF_W | PF_X)) != PF_X)
             return false;
-        const auto delta = symbol.value - segment.vaddr;
-        if (delta > segment.fileSize || symbol.size > segment.fileSize - delta ||
-            symbol.size > segment.memSize - delta || file_offset < segment.fileOffset ||
-            file_offset - segment.fileOffset != delta)
+        const auto delta = symbol.st_value - segment.p_vaddr;
+        if (delta > segment.p_filesz || symbol.st_size > segment.p_filesz - delta ||
+            symbol.st_size > segment.p_memsz - delta || file_offset < segment.p_offset ||
+            file_offset - segment.p_offset != delta)
             return false;
         matched = true;
     }
     return matched;
+}
+
+std::map<std::size_t, Relocation> function_relocations(const ObjChainElf64 &elf,
+                                                       const Elf64_Sym &symbol) {
+    std::map<std::size_t, Relocation> result;
+    for (std::size_t i = 1; i < elf.header.e_shnum; ++i) {
+        Elf64_Shdr table;
+        if (objchain_elf64_section(&elf, i, &table)) throw std::invalid_argument("invalid ELF section");
+        if (table.sh_type != SHT_REL && table.sh_type != SHT_RELA) continue;
+        if (elf.header.e_type == ET_REL && table.sh_info != symbol.st_shndx)
+            continue;
+        for (std::size_t j = 0; j < table.sh_size / table.sh_entsize; ++j) {
+            ObjChainElf64Relocation r;
+            if (objchain_elf64_relocation(&elf, i, j, &r))
+                throw std::invalid_argument("invalid ELF relocation");
+            if (r.offset < symbol.st_value) {
+                const auto width = r.width > 0 ? static_cast<unsigned>(r.width) : 8u;
+                if (symbol.st_value - r.offset < width)
+                    throw std::invalid_argument("relocation overlaps function boundary");
+            } else if (const auto offset = r.offset - symbol.st_value; offset < symbol.st_size) {
+                if (!result.emplace(offset, Relocation{r, table.sh_link}).second)
+                    throw std::invalid_argument("ambiguous relocation");
+            }
+        }
+    }
+    return result;
 }
 
 } // namespace
@@ -419,54 +454,71 @@ Lift lift_elf(const Model &model, std::span<const std::uint8_t> bytes, std::stri
     if (!profile || profile->register_count == 0 || profile->register_count > 1024 ||
         !safe_symbol(entry_symbol) || bytes.size() > max_elf_bytes)
         return {{}, "unsupported VM profile, entry symbol or ELF size"};
-    const auto object = qbfd::elf::ELFFile::open(bytes, {});
-    if (!object) return {{}, object.error().message};
-    const auto &elf = **object;
-    const bool relocatable = elf.fileType() == qbfd::FileType::Relocatable;
-    if (!elf.is64Bit() || elf.arch() != qbfd::Arch::X86_64 || elf.endian() != qbfd::Endian::Little ||
-        (!relocatable && elf.fileType() != qbfd::FileType::Executable))
+    ObjChainElf64 elf;
+    ObjChainError object_error;
+    if (objchain_elf64_open(&elf, bytes.data(), bytes.size(), &object_error))
+        return {{}, object_error.message};
+    const bool relocatable = elf.header.e_type == ET_REL;
+    if (elf.header.e_machine != EM_X86_64 || (!relocatable && elf.header.e_type != ET_EXEC))
         return {{}, "expected ELF64 little-endian x86-64 ET_REL or ET_EXEC"};
 
     Symbols symbols;
     const auto local_prefix = prefix(entry_symbol);
-    for (const auto &s : elf.symbols()) {
-        if (s.name != entry_symbol && !std::string_view(s.name).starts_with(local_prefix)) continue;
-        if (s.kind != qbfd::SymbolKind::Function || !s.section || !s.size ||
-            s.size > max_function_bytes || *s.section >= elf.sections().size() ||
-            (relocatable && s.binding != qbfd::SymbolBinding::Local && !(s.flags & qbfd::sym::Hidden)) ||
-            !symbols.emplace(s.name, &s).second)
-            return {{}, "invalid or ambiguous native function symbol: " + s.name};
+    for (std::size_t i = 1; i < elf.header.e_shnum; ++i) {
+        Elf64_Shdr table;
+        if (objchain_elf64_section(&elf, i, &table)) return {{}, "invalid ELF section"};
+        if (table.sh_type != SHT_SYMTAB) continue;
+        for (std::size_t j = 0; j < table.sh_size / sizeof(Elf64_Sym); ++j) {
+            Elf64_Sym s;
+            const char *raw_name;
+            if (objchain_elf64_symbol(&elf, i, j, &s, &raw_name)) return {{}, "invalid ELF symbol"};
+            const auto max_length = local_prefix.size() + max_symbol_length;
+            const std::string_view name(raw_name, ::strnlen(raw_name, max_length + 1));
+            if (name != entry_symbol && !name.starts_with(local_prefix)) continue;
+            if (name.size() > max_length) return {{}, "native function symbol name is too long"};
+            if (ELF64_ST_TYPE(s.st_info) != STT_FUNC ||
+                !s.st_shndx || s.st_shndx >= elf.header.e_shnum ||
+                !s.st_size || s.st_size > max_function_bytes ||
+                (relocatable && ELF64_ST_BIND(s.st_info) != STB_LOCAL &&
+                 ELF64_ST_VISIBILITY(s.st_other) != STV_HIDDEN) ||
+                !symbols.emplace(name, Symbol{name, s, i, j}).second)
+                return {{}, "invalid or ambiguous native function symbol: " + std::string(name)};
+            if (symbols.size() > max_functions)
+                return {{}, "too many native functions"};
+        }
     }
-    if (!symbols.contains(std::string(entry_symbol)) || symbols.size() > max_functions)
-        return {{}, "missing entry symbol or too many native functions"};
+    if (!symbols.contains(entry_symbol)) return {{}, "missing entry symbol"};
 
     RegisterVmProgram result;
     result.ir = model.name();
     try {
-        for (const auto &[name, s] : symbols) {
-            const auto &section = elf.sections().at(*s->section);
-            const auto contents = elf.sectionContents(section);
-            const auto base = relocatable ? 0 : section.vma;
-            if (!contents || (section.flags & (qbfd::sec::Exec | qbfd::sec::Alloc | qbfd::sec::Writable)) !=
-                                  (qbfd::sec::Exec | qbfd::sec::Alloc) ||
-                s->value < base || s->value - base > contents->size() ||
-                s->size > contents->size() - (s->value - base))
-                return {{}, "invalid function section or range: " + name};
+        for (const auto &[name, symbol] : symbols) {
+            const auto &s = symbol.entry;
+            Elf64_Shdr section;
+            if (objchain_elf64_section(&elf, s.st_shndx, &section))
+                return {{}, "invalid ELF section"};
+            const auto base = relocatable ? 0 : section.sh_addr;
+            if (section.sh_type != SHT_PROGBITS ||
+                (section.sh_flags & (SHF_EXECINSTR | SHF_ALLOC | SHF_WRITE | SHF_COMPRESSED)) !=
+                    (SHF_EXECINSTR | SHF_ALLOC) ||
+                s.st_value < base || s.st_value - base > section.sh_size ||
+                s.st_size > section.sh_size - (s.st_value - base))
+                return {{}, "invalid function section or range: " + std::string(name)};
             for (const auto &[other_name, other] : symbols) {
-                if (s != other && s->section == other->section && other->value >= s->value &&
-                    other->value - s->value < s->size)
-                    return {{}, "overlapping function symbols: " + name + " and " + other_name};
+                if (name != other_name && s.st_shndx == other.entry.st_shndx &&
+                    other.entry.st_value >= s.st_value && other.entry.st_value - s.st_value < s.st_size)
+                    return {{}, "overlapping function symbols: " + std::string(name) +
+                                " and " + std::string(other_name)};
             }
-            const auto offset = s->value - base;
-            if (!relocatable && !executable_mapping(elf, *s, section.fileOffset + offset))
-                return {{}, "function lacks a unique executable load mapping: " + name};
-            const auto relocations = elf.relocations(section);
-            if (!relocations) return {{}, relocations.error().message};
-            auto instructions = BodyDecoder(contents->subspan(offset, s->size), *profile, elf,
-                                            *s, symbols, entry_symbol, result.ir, *relocations, offset).decode();
+            const auto file_offset = section.sh_offset + (s.st_value - base);
+            if (!relocatable && !executable_mapping(elf, s, file_offset))
+                return {{}, "function lacks a unique executable load mapping: " + std::string(name)};
+            auto instructions = BodyDecoder(bytes.subspan(file_offset, s.st_size), *profile, relocatable,
+                                             symbol, symbols, entry_symbol, result.ir,
+                                             function_relocations(elf, s)).decode();
             if (name == entry_symbol) result.instructions = std::move(instructions);
             else {
-                auto fn = name.substr(local_prefix.size());
+                std::string fn(name.substr(local_prefix.size()));
                 if (!safe_symbol(fn) || fn == result.ir) return {{}, "invalid lifted function name: " + fn};
                 result.functions.push_back({std::move(fn), std::move(instructions)});
             }

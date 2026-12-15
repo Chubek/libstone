@@ -22,7 +22,7 @@ explicit completeness condition; an exhausted budget returns `unknown`.
 | Control flow | **Control-flow analysis**: CFG construction, dominator and post-dominator trees, natural loops, strongly connected components | `firestone/libir`, `wetstone/path-analysis` |
 | Programs | Static analysis (faults and potentially erroneous behaviour); semantic analysis against a predefined semantics profile; optimization analysis for opportunity discovery | `wetstone`, `novostone/QueryBasedIR` |
 | Proof support | **Proof-oriented analysis**: establishing facts and generating proof obligations, with SMT-LIB2 scripts provided or generated | `headstone/SMTLIB2`, `novostone/PCC` |
-| Binary | Binary analysis: fact extraction, binary lifting, binary-to-binary translation, dynamic analysis, directed white/black/gray-box fuzzing | `yellowstone`, `sandstone/decoder`, `limestone/bin2bin` |
+| Binary | Binary analysis: fact extraction, binary lifting, binary-to-binary translation, dynamic analysis, directed white/black/gray-box fuzzing | `sandstone/objchain`, `sandstone/decoder`, `limestone/bin2bin` |
 | Registers | Register analysis: allocation, interference, liveness and register pressure through a register-transfer profile | `firestone/libregalloc`, `limestone/regtl` |
 | Selection | Instruction selection analysis: applicable instruction patterns, their constraints and associated costs | `firestone/libisel`, `sandstone/archml` |
 | Memory | Pointer and alias analysis: memory properties for optimization and memory-safety verification | `wetstone/alias-analysis`, `wetstone/pointer-analysis` |

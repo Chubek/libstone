@@ -2,7 +2,7 @@
 """Regression test for `cmake --install` packaging of Cephyr's native tools.
 
 The install rules used to install the package-private tools with
-`install(TARGETS cephyr_sandas cephyr_qobjld ...)`.  When CMake cannot rewrite
+`install(TARGETS cephyr_sandas ...)`. When CMake cannot rewrite
 the install RPATH in place it emits a relink rule whose output lives in
 `CMakeFiles/CMakeRelink.dir` and is produced only by the `install` build target
 (`make install` / `ninja install`).  `cmake --install` never runs that relink,
@@ -29,7 +29,7 @@ PREFIX = None
 CMAKE = "cmake"
 CONFIG = ""
 
-TOOLS = ("sandstone-as", "qobjld")
+TOOLS = ("sandstone-as", "objchain")
 BANKS = ("amd64", "aarch64", "rv64im")
 NATIVE_ARCHES = ("AMD64", "AArch64", "RISCV64IM")
 NATIVE_FILES = ("provider.archdb", "sources.sha256", "crt0.o", "libc.a")
@@ -91,8 +91,7 @@ class InstallPackagingTests(unittest.TestCase):
                 self.assertGreater(path.stat().st_size, 0, f"packaged tool is empty: {path}")
 
     def test_packaged_tools_match_the_build_tree(self):
-        # A relinked copy would differ from the built executable; these tools
-        # link only static libraries, so the packaged file is the built file.
+        # Cephyr packages the built executable directly for both tools.
         tools = self.prefix / "share" / "cephyr" / "native-packages" / "tools"
         built = self.build_dir / "native-packages" / "tools"
         for name in TOOLS:

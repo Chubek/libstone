@@ -92,9 +92,9 @@ This slice implements raw toy bytecode ingestion for the scalar and control
 opcodes only. It does not encode the fixed cells, internal functions or
 `call_depth` of the [cell/call extension](09-stack-vm-programs.md#fixed-cells-and-internal-calls),
 and it does not offer SSA lifting. It does not interpret native instructions,
-objects, relocations or symbols. Yellowstone's qBFD reader remains unavailable
-in this checkout (see [DRVM v1](13-register-bytecode.md)); object-section
-ingestion is deferred rather than replaced. Firestone remains the shared
+objects, relocations or symbols. The
+[native ELF backend](11-binary-lifting.md#linux-x86-64-sysv-object-round-trip-c)
+is separate from DSVM. Firestone remains the shared
 execution and verification substrate.
 
 ## Input bounds and refusal codes

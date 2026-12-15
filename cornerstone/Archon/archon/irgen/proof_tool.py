@@ -238,11 +238,6 @@ def _boundaries(context, databases):
             "late", "sandstone-asmopt", "AsmOPT.lua (Sandstone --asm-opt)",
             "Sandstone checks conditional alias byte equivalence against the loaded bank, not Proof.py",
         ))
-    if options.get("linker") == "yld" and options.get("lto") is True:
-        boundaries.append((
-            "late", "yld-section-gc", "LTO.lua (qobjld --lto-script)",
-            "YLD section garbage collection depends on link-time reachability, not value SMT",
-        ))
     for stage, label, evidence, reason in boundaries:
         yield {
             "id": rewrite.stable_rule_id(stage, target, label),

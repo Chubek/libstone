@@ -47,7 +47,7 @@ after building `qamrpp_xbind`. Known checkout failures:
   `OperationInterrupted`. See the root README for compatible vendor overrides.
 - `xbind.codegen` fails even with Amalgam8 disabled: its expected repository
   inventory omits `flintstone/Flintstone.xbind` and
-  `.decomissioned/yellowstone/Yellowstone.xbind`.
+  `.aux/decomissioned/yellowstone/Yellowstone.xbind`.
 - `cmake --build build/am8-repo --target moonstone_test_integration` requires
   `scripts/aurocks.pl` to generate ExoML's parser; that file is absent from
   the checkout. Amalgam8's Moonstone example uses the real header-only Core
@@ -69,9 +69,8 @@ after building `qamrpp_xbind`. Known checkout failures:
   compiler/target with `__ARM_NEON` and an AArch64 runtime. Linux-specific
   process/scheduling paths use `__linux__`; their non-Linux paths were not
   cross-tested.
-- Optional Tourchstone native loader/invoker verification needs active
-  Yellowstone qBFD and `TOURCHSTONE_BUILD_DYNLOAD=ON` or
-  `TOURCHSTONE_BUILD_DYNINVOKE=ON` (the latter also uses Sandstone ISA data).
+- Tourchstone's native loader and invoker still require the retired qBFD
+  component, so the named integrations remain unavailable.
   DomBind packages require their selected language SDK and generated C API
   headers. They are cataloged, not included in the generated adapter test.
 - Moonstone ExoML extraction needs `MOONSTONE_EXOML_EXTRACT=ON`, libclang, and

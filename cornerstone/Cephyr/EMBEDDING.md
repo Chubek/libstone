@@ -76,7 +76,7 @@ auto result = cephyr::emit_mir({"-"}, "int answer(void) { return 42; }\n");
   `CEPHYR_CONFIG` retain their normal driver meanings.
 - Cephyr does not change the process working directory, environment, or
   standard streams. The native backend loads a prebuilt module. Object and link
-  stages invoke the packaged SandAS and qobjld, or configured replacements,
+  stages invoke the packaged SandAS and ObjChain, or configured replacements,
   directly. Bundled links use prebuilt CRT/libc without a target compiler.
   Treat settings, roots, SDK hooks, and tools as trusted build inputs;
   embedding is not a sandbox. Select trusted [CCAMR extensions](extension/README.md)
@@ -119,7 +119,8 @@ earlier units. `cephyr_context_reset` clears the collection and registered
 symbols without changing the driver arguments. Concurrent links use snapshots;
 results and loaded modules do not borrow the context.
 
-On AMD64 Linux with qobjld or direct LLD, `cephyr_context_register_host_symbol` can bind
+On AMD64 Linux with `ld.lld` on `PATH` or configured directly in `[tools].linker`,
+`cephyr_context_register_host_symbol` can bind
 an external C function or data declaration in those links. For example, register
 `"counter"` as `CEPHYR_HOST_DATA` with `&counter`, and declare it as
 `extern int counter;` in the source. This refers to the actual host storage; a
@@ -175,12 +176,11 @@ int main(void)
 ```
 
 - Native capture returns a length-delimited byte span (up to 128 MiB),
-  including embedded NUL bytes. With the default SandAS/qobjld path,
-  embedding assembles through memory files and can capture the shared link
-  into an anonymous memory file. This is not a diskless toolchain:
-  external QML bundles, configured tool or
-  pass-through cases, and atomic filesystem publication can still use
-  named files. Memory files also require access to `/proc/self/fd`.
+  including embedded NUL bytes. Packaged SandAS assembles through memory
+  files; eligible packaged `ld.lld` links also capture into an anonymous
+  memory file. Other link modes, external QML bundles, configured tool or
+  pass-through cases, and atomic filesystem publication can use named
+  files. Memory files require access to `/proc/self/fd`.
 - Loading uses the Linux dynamic loader with eager relocation and local
   visibility (`RTLD_NOW | RTLD_LOCAL`). It normally loads from an anonymous
   memory file; without memfd/proc support it uses a private temporary

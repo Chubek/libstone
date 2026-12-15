@@ -41,7 +41,7 @@ struct Validation {
                                       std::string_view entry_symbol);
 
 // Recover VM instructions from exact function bytes in ELF64 LE x86-64
-// ET_REL or ET_EXEC. Uses qBFD for sections, symbols and relocations.
+// ET_REL or ET_EXEC. Uses Objchain for sections, symbols and relocations.
 [[nodiscard]] Lift lift_elf(const Model &, std::span<const std::uint8_t>,
                            std::string_view entry_symbol);
 

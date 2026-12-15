@@ -61,7 +61,8 @@ static_link = true
 #
 # Linking with stdlib = "system" requires an explicit compiler-driver linker,
 # such as "x86_64-linux-gnu-gcc", rather than raw ld.
-# The bundled assembler and linker are SandAS and qobjld. Backend modules,
+# The bundled tools are SandAS and ObjChain. Hosted, shared, and cross-target
+# links require a target-compatible GNU ld or ld.lld on PATH. Backend modules,
 # CRT and libc archives are generated once at Cephyr package build time.
 
 [flags]

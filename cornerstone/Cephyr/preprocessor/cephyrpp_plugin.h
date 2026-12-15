@@ -3,8 +3,8 @@
  * ==================================
  *
  * This header defines the interface for writing CephyrPP plugins.
- * Plugins are shared libraries (.so / .dylib / .dll) loaded at
- * runtime via Tourchstone dynload. Each plugin exports a single symbol:
+ * Native plugins are ELF64 shared libraries for the running Linux host.
+ * The loader checks for this exported function before opening the library:
  *
  *     const cephyrpp_plugin_desc_t *cephyrpp_plugin_get_desc(void);
  *

@@ -67,23 +67,37 @@ it rewrites an exact `addi x0, x0, 0` line into `nop` only if the loaded bank
 encodes both as the same four bytes without relocations. Other cases leave the
 source unchanged. The rule preserves instruction bytes and label offsets.
 
-Choose the linker with `--linker gnu|gold|mold|lld|yld`. The default is GNU
-`ld.bfd`; `yld` runs Yellowstone's `qobjld`. Use `--linker-program` for an
-explicit executable (for example, a newly built `qobjld`). `--linker-script`
+Choose the linker with `--linker gnu|gold|mold|lld|objchain`. The default is GNU
+`ld.bfd`. Use `--linker-program` to select an explicit executable. `--linker-script`
 sets the default layout file; `Linker.sh --script PATH` overrides it for one
-run. A GNU-style script (`-T`) is interpreted by the selected linker. A
-Yellowstone layout Lua file (`.lua`) requires `yld` and is not executed by
-the shell. A bare tool name is looked up on `PATH`; relative input, output,
+run. A GNU-style script (`-T`) is interpreted by the selected linker.
+A bare tool name is looked up on `PATH`; relative input, output,
 configured tool, and layout paths are relative to the caller's working
 directory. These drivers assume trusted tools and trusted build scripts.
 They stage the requested output before replacing the destination; they do not
 turn external tools into a sandbox. Linking standalone ELF inputs also uses
 `readelf` to identify GCC LTO objects.
 
+`objchain` uses Sandstone ObjChain's `link-static` for freestanding Linux
+AMD64 ELF relocatable objects, with `_start` as the default entry (override
+with `--entry`). It does not support layout scripts, archives, dynamic
+linking, or LTO. GNU ld and LLD remain available for GNU-style layouts.
+The former `yld` provider, Yellowstone Lua layouts and Lua link-time
+optimization hooks are no longer supported.
+
+```sh
+./tools/archonc stdspec/amd64/root.arch -o amd64.archdb
+./tools/archon-irgen anf amd64.archdb --assembler gas --linker objchain \
+    --linker-program /path/to/objchain -o generated-objchain
+generated-objchain/Assembler.sh -o startup.o startup.s
+generated-objchain/Linker.sh -o app -- startup.o helpers.o
+/path/to/objchain dump helpers.o
+```
+
 The format produced by the assembler must be accepted by the linker. GAS,
 LLVM, and NASM can produce ELF objects for supported targets. Sandstone's
-flat binary and custom JSON are not ELF and are not directly linkable by
-Yellowstone. The ArchDB-derived assembler also emits a flat binary, not a
+flat binary and custom JSON are not ELF linker inputs.
+The ArchDB-derived assembler also emits a flat binary, not a
 relocatable object. These wrappers do not replace the stricter [native RV64
 ELF bridge](BinaryEmission.md#producing-an-elf-with-external-tools).
 
@@ -99,31 +113,10 @@ linker, and `--no-lto` explicitly selects the non-optimizing path.
 - GNU ld, Gold, and Mold LTO use GCC's linker plugin through the GCC driver
   (`--lto-driver` overrides `gcc`). Supply at least one standalone GCC
   `-flto` object; the selected GCC and linker must support that plugin.
-- Only Yellowstone plus `--lto` emits `LTO.lua`. The wrapper passes its
-  adjacent file to `qobjld --lto-script`, separately from any layout script.
-  This policy requests section reachability optimization in a supported
-  native static ELF link. It is not an LLVM/GCC bitcode implementation.
 
 An assembler does not produce compiler IR. To use an LLVM or GCC LTO route,
 compile the relevant inputs with the corresponding compiler and pass them
 to the linker driver rather than trying to reconstruct IR from assembly.
-
-For example, with a built `qobjld` and native ELF objects:
-
-```sh
-./tools/archonc stdspec/amd64/root.arch -o amd64.archdb
-./tools/archon-irgen anf amd64.archdb --linker yld --linker-program /path/to/qobjld \
-    --lto --linker-script layout.lua -o generated-yld
-generated-yld/Linker.sh -o app -- startup.o helpers.o
-```
-
-The default `LTO.lua` lets `qobjld` remove unreachable input sections.
-The entry section and everything it references through relocations are
-retained. Use linker `KEEP` selectors or list extra named roots in the Lua
-policy's `keep` array for references the linker cannot infer. This is most
-useful when each function or object has its own section. See
-[Yellowstone's hook contract](../../yellowstone/ld/README.md#native-elf-whole-link-optimization-hook)
-for supported relocations, layout features, and limits.
 
 ## Checking rewrite obligations
 
@@ -246,5 +239,5 @@ Run `python3 -m unittest discover -s tests -p 'test_irgen_toolchain_integration.
 from `cornerstone/Archon`. To exercise the locally built downstream tools,
 set `ARCHON_TEST_SANDSTONE_AS` to `sandstone-as`,
 `ARCHON_TEST_SANDSTONE_BANK` to a compiled `riscv64.dsymspec` bank, and
-`ARCHON_YLD` to `qobjld`. The RV64 execution test uses Unicorn with RISC-V
+`ARCHON_OBJCHAIN` to the built `objchain` executable. The RV64 execution test uses Unicorn with RISC-V
 support.

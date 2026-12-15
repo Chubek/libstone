@@ -1,12 +1,12 @@
--- Illustrative Dynamo adapter: yellowstone -> analysis.
+-- Illustrative Dynamo adapter: sandstone/objchain -> analysis.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
-{!dynamo_adapter#analysis:(yellowstone)}
+{!dynamo_adapter#analysis:(sandstone_objchain)}
 {!dynamo_trust#checked:()}
 -- Purpose: read object sections, symbols and relocations as contracts.
 
 local adapter
 adapter = {
-    pebble   = "yellowstone",
+    pebble   = "sandstone/objchain",
     facet    = "analysis",
     contract = "dynamo.object.v1",
     trust    = "checked",

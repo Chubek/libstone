@@ -9,14 +9,6 @@ function(cephyr_native_tools)
   target_compile_features(cephyr_sand_reader PUBLIC cxx_std_20)
   target_compile_definitions(cephyr_sand_reader PRIVATE SANDSTONE_PLAIN_BANKS_ONLY=1)
   target_include_directories(cephyr_sand_reader PUBLIC "${sand}/include" PRIVATE "${sand}/decoder")
-  if(NOT TARGET qobjld::qobjld)
-    set(YELLOWSTONE_BUILD_TESTS OFF)
-    set(YELLOWSTONE_BUILD_TOOLS OFF)
-    if(NOT TARGET qbfd::qbfd)
-      add_subdirectory("${cephyr_repo}/yellowstone/qbfd" qbfd EXCLUDE_FROM_ALL)
-    endif()
-    add_subdirectory("${cephyr_repo}/yellowstone/ld" qld EXCLUDE_FROM_ALL)
-  endif()
   set(spec "${sand}/compiler/stdspec")
   add_executable(cephyr_bank_compiler cmake/package_bank.cpp "${sand}/compiler/src/spec_document.cpp")
   target_compile_definitions(cephyr_bank_compiler PRIVATE SANDSTONE_RECORDS_ONLY=1)
@@ -42,10 +34,12 @@ function(cephyr_native_tools)
   add_executable(cephyr_sandas "${sand}/assembler/driver.c" ${sandstone_assembler_sources})
   target_link_libraries(cephyr_sandas PRIVATE cephyr_sand_reader libstone_kaguya)
   set_target_properties(cephyr_sandas PROPERTIES OUTPUT_NAME sandstone-as RUNTIME_OUTPUT_DIRECTORY "${tools}")
-  add_executable(cephyr_qobjld "${cephyr_repo}/yellowstone/ld/main.cpp")
-  target_link_libraries(cephyr_qobjld PRIVATE qobjld::qobjld)
-  set_target_properties(cephyr_qobjld PROPERTIES OUTPUT_NAME qobjld RUNTIME_OUTPUT_DIRECTORY "${tools}")
-  add_dependencies(cephyr_compiler cephyr_sandas cephyr_qobjld)
+  add_custom_command(OUTPUT "${tools}/objchain"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${tools}"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:objchain>" "${tools}/objchain"
+    DEPENDS objchain VERBATIM)
+  add_custom_target(cephyr_objchain DEPENDS "${tools}/objchain")
+  add_dependencies(cephyr_compiler cephyr_sandas cephyr_objchain)
   # Install the built executables as plain programs rather than via
   # install(TARGETS). CMake only rewrites the install RPATH in place when it
   # knows the executable format; otherwise it emits a relink rule whose output
@@ -53,10 +47,9 @@ function(cephyr_native_tools)
   # build target (make/ninja install). `cmake --install` does not run that
   # relink, so install(TARGETS) fails with
   #   file INSTALL cannot find ".../CMakeFiles/CMakeRelink.dir/sandstone-as".
-  # These tools link only static libraries, so they carry no build RPATH and
-  # need no install-time RPATH rewriting; copying the built file keeps the
-  # destination and executable permissions and works for every generator.
-  install(PROGRAMS "$<TARGET_FILE:cephyr_sandas>" "$<TARGET_FILE:cephyr_qobjld>"
+  # SandAS needs no install-time RPATH rewriting. Use ObjChain's normal target
+  # install rules when installing ObjChain itself.
+  install(PROGRAMS "$<TARGET_FILE:cephyr_sandas>" "${tools}/objchain"
     DESTINATION "${cephyr_data_dir}/native-packages/tools")
 endfunction()
 cephyr_native_tools()

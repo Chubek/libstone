@@ -299,16 +299,26 @@ class NativeLinkIntegrationTests(unittest.TestCase):
 
         self.assertEqual(unicorn_exit_status(self.program, unicorn, riscv_const), 0)
 
-    def test_optional_archbfd_inspection(self):
-        inspect = os.environ.get("ARCHON_QBFD_INSPECT")
+    def test_readelf_inspection(self):
+        inspect = shutil.which("readelf")
         if not inspect:
-            self.skipTest("set ARCHON_QBFD_INSPECT to Yellowstone's archbfd-inspect executable")
-        obj = run(inspect, self.main)
-        exe = run(inspect, self.program)
+            self.skipTest("RISC-V ELF inspection requires readelf")
+        obj = run(inspect, "-hWs", self.main)
+        exe = run(inspect, "-hWs", self.program)
         for report in (obj, exe):
-            self.assertRegex(report, rb"(?i): elf riscv64\b")
-            self.assertIn(b"symbol archon_main", report)
-            self.assertIn(b"symbol datum", report)
-        self.assertNotIn(b"symbol archon_adjust", obj)
-        self.assertIn(b"symbol archon_adjust", exe)
-        self.assertIn(b"symbol _start", exe)
+            self.assertRegex(report, rb"Machine:\s+RISC-V\b")
+            self.assertRegex(report, rb"(?m)\barchon_main$")
+            self.assertRegex(report, rb"(?m)\bdatum$")
+        self.assertRegex(obj, rb"(?m)\bUND\s+archon_adjust$")
+        self.assertRegex(exe, rb"(?m)\b\d+\s+archon_adjust$")
+        self.assertRegex(exe, rb"(?m)\b_start$")
+
+    def test_objchain_relocatable_inspection(self):
+        inspect = os.environ.get("ARCHON_OBJCHAIN") or shutil.which("objchain")
+        if not inspect:
+            self.skipTest("set ARCHON_OBJCHAIN to a built objchain executable")
+        report = run(inspect, "dump", self.main)
+        self.assertIn(b"ELF64 RISC-V relocatable", report)
+        self.assertRegex(report, rb"symbol \d+ archon_main .*section=\d+")
+        self.assertRegex(report, rb"symbol \d+ archon_adjust .*section=UND")
+        self.assertIn(b"CALL_PLT", report)

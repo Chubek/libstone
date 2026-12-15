@@ -15,7 +15,7 @@ from .runtime import Target
 
 
 _IRGEN_ASSEMBLERS = ("gas", "nasm", "fasm", "llvm", "sandstone", "archon")
-_IRGEN_LINKERS = ("gnu", "gold", "mold", "lld", "yld")
+_IRGEN_LINKERS = ("gnu", "gold", "mold", "lld", "objchain")
 _IRGEN_TOOL_OPTIONS = (
     "assembler", "assembler_program", "assembler_format", "llvm_triple", "llvm_mattr",
     "sandstone_bank", "sandstone_archml", "sandstone_syntax",
@@ -484,7 +484,7 @@ def _parser():
     )
     irgen.add_argument(
         "--linker", choices=_IRGEN_LINKERS,
-        help="provider for generated Linker.sh (default: gnu; yld uses qobjld)",
+        help="provider for generated Linker.sh (default: gnu)",
     )
     irgen.add_argument(
         "--linker-program", metavar="PROGRAM",
@@ -492,7 +492,7 @@ def _parser():
     )
     irgen.add_argument(
         "--linker-script", metavar="PATH",
-        help="layout script for Linker.sh (.lua is specific to Yellowstone)",
+        help="layout script for an ld-compatible provider (Lua is unsupported)",
     )
     irgen.add_argument(
         "--lto-driver", metavar="PROGRAM",

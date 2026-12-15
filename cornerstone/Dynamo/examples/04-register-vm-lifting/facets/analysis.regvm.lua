@@ -1,7 +1,7 @@
 -- Illustrative binary-analysis facet over a lifted register VM.
 {!dynamo_facet#analysis:(regvm)}
 {!dynamo_binds#wetstone:(symbolic_exec,pointer_analysis)}
-{!dynamo_binds#yellowstone:(qbfd,qdwarf)}
+{!dynamo_binds#sandstone:(objchain)}
 {!dynamo_contract#facts:(lifted_facts_schema_json)}
 
 local profile = {

@@ -2,8 +2,8 @@
  * cephyrpp_plugin.cpp — CephyrPP Plugin Manager
  * ========================================
  *
- * Uses Tourchstone dynload to load shared-library plugins at
- * runtime.  Exposes a C-compatible API for the rest of CephyrPP.
+ * Inspects native plugin exports with ObjChain and loads them with dlopen.
+ * Exposes a C-compatible API for the rest of CephyrPP.
  *
  * ── Architecture ────────────────────────────────────────────────────
  *
@@ -17,7 +17,7 @@
  *
  *   The plugin manager:
  *     1. Scans the plugin directory for .so files
- *     2. Loads each with Tourchstone dynload
+ *     2. Checks and loads each native ELF shared object
  *     3. Calls cephyrpp_plugin_get_desc() to get the descriptor
  *     4. Registers directive/pragma/include handlers
  *     5. Calls the plugin's init() hook
@@ -36,22 +36,28 @@
 #include <algorithm>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <new>
 #include <string>
 #include <vector>
 #include <dirent.h>
+#include <dlfcn.h>
 #include <sys/stat.h>
 
 #include <ccamr/ccamr.hpp>
-#include <dynload.hpp>
+#include <objchain/objchain_api.h>
 #include <xbind.h>
 #include "cephyrpp_plugin.h"
 #include "cephyrpp_priv.h"
 
 /* ── loaded plugin entry ───────────────────────────────────────────── */
 
+struct close_plugin {
+    void operator()(void *handle) const noexcept { dlclose(handle); }
+};
+
 struct loaded_plugin {
-    tourchstone::dynload::Library handle;
+    std::unique_ptr<void, close_plugin> handle;
     cephyrpp_plugin_desc_t desc;
 };
 
@@ -71,10 +77,27 @@ static thread_local plugin_registry *plugins = &default_registry;
 static int load_one_plugin(const char *path)
 {
     try {
-        auto handle = tourchstone::dynload::Library::open(path);
+        const char entry[] = "cephyrpp_plugin_get_desc";
+        ObjChainError error;
+        if (objchain_require_exported_function(path, entry, &error) != 0) {
+            fprintf(stderr, "cephyrpp: plugin: %s: %s\n", path, error.message);
+            return -1;
+        }
+        std::unique_ptr<void, close_plugin> handle(dlopen(path, RTLD_NOW | RTLD_LOCAL));
+        if (!handle) {
+            fprintf(stderr, "cephyrpp: plugin: %s: %s\n", path, dlerror());
+            return -1;
+        }
         using get_desc_fn = const cephyrpp_plugin_desc_t *(CEPHYRPP_PLUGIN_CALL *)(void);
-        auto get_desc = handle.symbol<get_desc_fn>("cephyrpp_plugin_get_desc");
-        const auto *desc = get_desc ? get_desc() : nullptr;
+        dlerror();
+        auto get_desc = reinterpret_cast<get_desc_fn>(dlsym(handle.get(), entry));
+        if (!get_desc) {
+            const char *message = dlerror();
+            fprintf(stderr, "cephyrpp: plugin: %s: %s\n", path,
+                    message ? message : "entry has no callable address");
+            return -1;
+        }
+        const auto *desc = get_desc();
         if (!desc || (desc->init && desc->init() != 0)) {
             fprintf(stderr, "cephyrpp: plugin initialization failed: %s\n", path);
             return -1;

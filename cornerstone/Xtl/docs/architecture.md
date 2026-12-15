@@ -1,5 +1,5 @@
 # Architecture
-`src/frontend` parses Tcl commands into the syntax types in `include/xtl.h`. `src/runtime` implements substitutions, scope, values, and commands. `src/interop` exposes the Tcl 9 embedding API in `include/tcl.h` and hosts the FFI, whose dynamic loader uses Tourchstone's `dynload`. `src/compiler` parses expressions and lowers scripts to IL; `src/il` owns the representation, validation, optimization, and printing. `src/vm` executes verified units.
+`src/frontend` parses Tcl commands into the syntax types in `include/xtl.h`. `src/runtime` implements substitutions, scope, values, and commands. `src/interop` exposes the Tcl 9 embedding API in `include/tcl.h` and hosts the optional FFI (`XTL_USE_FFI=ON`), which uses the native loader via Dynalo and makes calls via dyncall. `src/compiler` parses expressions and lowers scripts to IL; `src/il` owns the representation, validation, optimization, and printing. `src/vm` executes verified units.
 
 `src/ir/channel.c` represents the steps of a channel copy as an IR program.
 `src/ir/transform.c` lowers a verified program to a resumable state machine;

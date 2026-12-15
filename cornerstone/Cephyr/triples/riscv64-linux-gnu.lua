@@ -9,7 +9,7 @@ return {
 
     assembler = { "@package/sandstone-as" },
     assemble_flags = { "--bank", "@bank/rv64im.symas", "-f", "elf" },
-    linker = { "@package/qobjld" },
-    link_flags = { "--format=elf" },
+    linker = { "@package/objchain", "host-link", "riscv64-linux-gnu-ld" },
+    link_flags = { "-m", "elf64lriscv" },
     archiver = { "ar" },
 }

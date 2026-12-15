@@ -109,6 +109,24 @@ class IRToolchainIntegration(unittest.TestCase):
             result.append(output)
         return result
 
+    def test_gas_and_objchain_link_two_objects(self):
+        self.host_elf("as")
+        self.host_elf("readelf")
+        objchain = os.environ.get("ARCHON_OBJCHAIN") or shutil.which("objchain")
+        if not objchain:
+            self.skipTest("set ARCHON_OBJCHAIN to a built objchain executable")
+        out = self.generate("--assembler", "gas", "--linker", "objchain", "--linker-program", objchain)
+        startup, helper = self.assembly_objects(out)
+        report = self.run_command(objchain, "dump", startup)
+        self.assertIn(b"ELF64 AMD64 relocatable", report)
+        self.assertRegex(report, rb"symbol \d+ exit_code .*section=UND")
+        self.assertIn(b"PLT32", report)
+
+        executable = self.work / "run-objchain"
+        self.run_command(out / "Linker.sh", "-o", executable, startup, helper)
+        self.run_command(executable, status=42)
+        self.assertFalse((out / "LTO.lua").exists())
+
     def test_gas_and_gnu_ld_with_explicit_layout(self):
         self.host_elf("as")
         self.host_elf("ld.bfd")
@@ -263,45 +281,12 @@ _start:
             self.skipTest("linked executable; Unicorn lacks RISC-V support")
         self.assertEqual(unicorn_exit_status(exe, unicorn, riscv_const), 120)
 
-    def test_generated_yld_hook_drops_dead_function_across_objects(self):
-        self.host_elf("as")
-        self.host_elf("readelf")
-        yld = os.environ.get("ARCHON_YLD") or shutil.which("qobjld")
-        nm = shutil.which("nm")
-        if not yld or not nm:
-            self.skipTest("set ARCHON_YLD to qobjld built with --lto-script; nm is also needed")
-        if b"--lto-script" not in self.run_command(yld, "--help"):
-            self.skipTest("qobjld does not advertise --lto-script")
-        out = self.generate("--assembler", "gas", "--linker", "yld", "--lto", "--linker-program", yld)
-        self.assertTrue((out / "LTO.lua").is_file())
-        objects = self.assembly_objects(out)
-        exe = self.work / "run-yld"
-        self.run_command(out / "Linker.sh", "-o", exe, *objects)
-        symbols = self.run_command(nm, exe)
-        self.assertIn(b" exit_code\n", symbols)
-        self.assertNotIn(b" unused\n", symbols)
-        self.run_command(exe, status=42)
-
-        # Layout Lua is a separate extension channel passed to -T.
-        layout = self.create_text("user layout.lua", """\
-qld.entry('_start')
-qld.memory('TEXT', '0x501000', '4K', 'rx')
-qld.section('.text', {patterns={'.text', '.text.*'}, region='TEXT'})
-""")
-        self.run_command(out / "Linker.sh", "-o", exe, "--script", layout, *objects)
-        self.assertEqual(ELF_HEADER.unpack_from(exe.read_bytes())[4], 0x501000)
-        self.assertNotIn(b" unused\n", self.run_command(nm, exe))
-        self.run_command(exe, status=42)
-
-        unoptimized = self.generate(
-            "--linker", "yld", "--linker-program", yld, "--linker-script", layout,
-            directory=self.work / "yld without lto",
+    def test_cli_rejects_removed_linker(self):
+        self.run_command(
+            ROOT / "tools/archon-irgen", "gated", self.host_db, "--linker", "yld",
+            "-o", self.generated, status=2,
         )
-        self.assertFalse((unoptimized / "LTO.lua").exists())
-        self.run_command(unoptimized / "Linker.sh", "-o", exe, *objects)
-        self.assertEqual(ELF_HEADER.unpack_from(exe.read_bytes())[4], 0x501000)
-        self.assertIn(b" unused\n", self.run_command(nm, exe))
-        self.run_command(exe, status=42)
+        self.assertFalse(self.generated.exists())
 
     def test_generated_sandstone_hook_runs_after_macro_expansion(self):
         assembler = os.environ.get("ARCHON_TEST_SANDSTONE_AS")

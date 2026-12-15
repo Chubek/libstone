@@ -84,35 +84,30 @@ class GeneratedProofTool(unittest.TestCase):
         self.assertIn("0 disproved", result.stdout)
 
     def test_optional_external_transforms_are_unknown_boundaries_only_when_selected(self):
-        for options in ({}, {"linker": "yld", "lto": False}, {"linker": "lld", "lto": True}):
+        for options in ({}, {"linker": "objchain"}, {"linker": "lld", "lto": True}):
             with self.subTest(options=options):
                 self.emit(self.rv64, **options)
                 listing = self.run_cli("--list-rewrites")
                 self.assertEqual(listing.returncode, 0, listing.stderr)
                 self.assertNotIn("sandstone-asmopt", listing.stdout)
-                self.assertNotIn("yld-section-gc", listing.stdout)
 
         outputs = generate_ir("anf", [self.rv32, self.rv64], options={
             "target": "RISCV64", "assembler": "sandstone",
             "sandstone_bank": "bank.archbank", "sandstone_syntax": "default",
-            "linker": "yld", "lto": True,
+            "linker": "objchain",
         })
         self.assertIn("AsmOPT.lua", outputs)
-        self.assertIn("LTO.lua", outputs)
+        self.assertNotIn("LTO.lua", outputs)
         for name in ("Proof.py", "Proofs.smt"):
             (self.out / name).write_text(outputs[name], encoding="utf-8")
         listing = self.run_cli("--list-rewrites")
         self.assertEqual(listing.returncode, 0, listing.stderr)
         asmopt = "late:RISCV64:sandstone-asmopt"
-        section_gc = "late:RISCV64:yld-section-gc"
         self.assertIn(f"{asmopt}\tunknown\tboundary\tAsmOPT.lua", listing.stdout)
         self.assertIn("Sandstone checks conditional alias byte equivalence", listing.stdout)
-        self.assertIn(f"{section_gc}\tunknown\tboundary\tLTO.lua", listing.stdout)
-        self.assertIn("reachability, not value SMT", listing.stdout)
         result = self.run_cli("--verify", "all")
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn(f"{asmopt}: unknown", result.stdout)
-        self.assertIn(f"{section_gc}: unknown", result.stdout)
 
     def test_renamed_corpus_is_resolved_explicitly_and_bound_to_tool(self):
         default = self.out / "Proofs.smt"

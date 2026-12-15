@@ -166,12 +166,12 @@ bindings:
     usage: "SymAS/DSymspec/ArchML encodings, assemblers and decoders for instruction semantics"
     example: examples/04-register-vm-lifting
 
-  - pebble: yellowstone
+  - pebble: sandstone/objchain
     facet: analysis
-    adapter: interop/adapters/yellowstone-object.lua
+    adapter: interop/adapters/objchain-object.lua
     contract: dynamo.object.v1
     trust: checked
-    usage: "qBFD object inspection, linker, DWARF and WASM tooling for binary lifting"
+    usage: "Objchain ELF section, symbol, relocation and load-segment inspection for native lifting"
     example: examples/04-register-vm-lifting
 
   - pebble: tourchstone/xbind
@@ -610,7 +610,7 @@ bindings:
     usage: "SymAS/DSymspec/ArchML encodings and decoders as a binary-analysis precedent; documented only (A09 claims NO native/binary decoding)."
     example: examples/09-wave-dialect
 
-  - pebble: yellowstone
+  - pebble: sandstone/objchain
     facet: analysis
     adapter: host/include/dynamo/lowering.hpp
     contract: dynamo.object.v1
@@ -620,7 +620,7 @@ bindings:
     model: dynamo.semantic-model/v1
     documented_only: true
     trust_detail: "checked — A09 report (DOCUMENTED ONLY)"
-    usage: "qBFD/DWARF/WASM object tooling as a binary-lifting precedent; documented only, no reimplementation."
+    usage: "Objchain ELF inspection as a binary-lifting precedent; documented only, no reimplementation."
     example: examples/09-wave-dialect
 
   - pebble: limestone

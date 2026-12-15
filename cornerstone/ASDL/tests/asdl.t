@@ -115,10 +115,10 @@ subtest 'errors and output preservation' => sub {
     is(read_file($header), "keep existing header\n", 'another failing output preserves header');
 };
 
-subtest 'repository consumer schemas (when present)' => sub {
+subtest 'active and archived repository schemas (when present)' => sub {
     my $root = abs_path("$Bin/../../..");
     for my $case (
-        ['yellowstone/ld/ldscript.asdl', 'qldexpr_', 'expr'],
+        ['.aux/decomissioned/yellowstone2/ld/ldscript.asdl', 'qldexpr_', 'expr'],
         ['limestone/traceml/TraceSource.asdl', 'traceml_ast_', 'document'],
     ) {
         my ($path, $prefix, $first_type) = @$case;

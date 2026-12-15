@@ -150,7 +150,7 @@ std::string object_assembly(std::string_view name, bool internal, bool readonly,
         // Read-only objects requiring link/load-time fixups belong in RELRO,
         // not .rodata: PIE/shared links must not create text relocations.
         out += image.relocations.empty() ? "\t.section .rodata\n"
-                                         : "\t.section .data.rel.ro\n";
+                                         : "\t.section .data.rel.ro,\"aw\",%progbits\n";
     } else if (zero) {
         out += "\t.section .bss\n";
     } else {

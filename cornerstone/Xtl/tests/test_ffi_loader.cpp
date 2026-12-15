@@ -14,6 +14,9 @@ void Xtl_DynaloClose(void *);
 int main(int argc, char **argv) {
     CHECK(argc == 2);
     char err[512] = {};
+    CHECK(!Xtl_DynaloOpen("", err, sizeof(err)));
+    CHECK(err[0]);
+    err[0] = '\0';
     CHECK(!Xtl_DynaloOpen("/xtl-no-such-loader-test/library", err, sizeof(err)));
     CHECK(err[0]);
     char tiny[2] = {'x', 'x'};

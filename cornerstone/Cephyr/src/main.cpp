@@ -1362,6 +1362,57 @@ bool link(const Config &config, const Target &target, const Options &opts,
     if (!can_publish(output, opts, diag))
         return false;
     Command cmd = config.linker.empty() ? target.linker : config.linker;
+    const bool packaged = config.linker.empty() && cmd.size() >= 3 &&
+        cmd.front() == (config.package_root / "tools/objchain").string() && cmd[1] == "host-link";
+    const bool host_bindings = invocation.symbols && !invocation.symbols->empty();
+    const bool plain_objects = std::all_of(opts.inputs.begin(), opts.inputs.end(), [](const Input &input) {
+        return source_input(input.language) ||
+            (input.language != Language::link_option && fs::path(input.argument).extension() == ".o");
+    });
+    const bool native = packaged && target.triple == "x86_64-linux-gnu" &&
+        target.architecture == "AMD64" && target.abi == "SysVAMD64" && target.is_linux &&
+        cmd.size() == 3 && target.link_flags == Command{"-m", "elf_x86_64"} &&
+        config.static_link && !opts.shared && !opts.pic.value_or(false) && !host_bindings &&
+        config.link_flags.empty() && config.sysroot.empty() && plain_objects &&
+        (config.stdlib == "none" || (config.stdlib == "cephyr" && opts.no_libraries));
+    if (native) {
+        if (config.stdlib == "cephyr" && !opts.no_start) {
+            auto runtime = packaged_runtime(opts, config, target, diag);
+            if (!runtime)
+                return false;
+            inputs.insert(inputs.begin(), runtime->startup.string());
+        }
+        const ToolArtifact temporary(false, "link-result", workspace);
+        cmd = {cmd.front(), "link-static", "_start", temporary.path.string()};
+        extend(cmd, inputs);
+        return execute(cmd, opts, diag, descriptors) &&
+            publish_native(output, temporary.path, opts, invocation, diag);
+    }
+
+    if (packaged) {
+        // ObjChain delegates these ELF modes to an ld-compatible executable.
+        // Select it before invoking the link; never retry a failed link.
+        if (host_bindings) {
+            cmd[2] = "ld.lld";
+            if (!executable_available(cmd[2])) {
+                diag.error("cephyr.host_symbol", "host registration requires ld.lld on PATH");
+                return false;
+            }
+        } else if (!executable_available(cmd[2])) {
+#if defined(__x86_64__) && !defined(__ILP32__)
+            if (cmd[2] == "x86_64-linux-gnu-ld" && executable_available("ld"))
+                cmd[2] = "ld";
+            else
+#endif
+            if (executable_available("ld.lld"))
+                cmd[2] = "ld.lld";
+            else {
+                diag.error("cephyr.linker", "target " + target.triple + " requires '" +
+                           cmd[2] + "' or 'ld.lld' on PATH; set [tools].linker to override");
+                return false;
+            }
+        }
+    }
     if (config.linker.empty())
         extend(cmd, target.link_flags);
     extend(cmd, config.link_flags);
@@ -1371,10 +1422,9 @@ bool link(const Config &config, const Target &target, const Options &opts,
     else if (config.static_link)
         cmd.push_back("-static");
     const bool driver = compiler_driver_link(config);
-    const auto linker_name = cmd.empty() ? std::string{} : fs::path(cmd.front()).filename().string();
+    const auto linker_name = fs::path(cmd[packaged ? 2 : 0]).filename().string();
     const bool lld = !driver && linker_name == "ld.lld";
-    const bool qld = !driver && linker_name == "qobjld";
-    if (!opts.shared && !qld)
+    if (!opts.shared)
         cmd.push_back(driver ? "-Wl,--fatal-warnings" : "--fatal-warnings");
 
     Runtime runtime;
@@ -1394,7 +1444,6 @@ bool link(const Config &config, const Target &target, const Options &opts,
         cmd.push_back(runtime.startup.string());
     extend(cmd, inputs);
     std::optional<ToolArtifact> bridge_source, bridge_object;
-    const bool host_bindings = invocation.symbols && !invocation.symbols->empty();
     if (host_bindings) {
 #if defined(__x86_64__) && !defined(__ILP32__)
         const bool host_target = target.is_linux && target.architecture == "AMD64" &&
@@ -1402,8 +1451,8 @@ bool link(const Config &config, const Target &target, const Options &opts,
 #else
         const bool host_target = false;
 #endif
-        if (!host_target || (!lld && !qld) || opts.pic == false) {
-            diag.error("cephyr.host_symbol", "host registration requires AMD64 Linux host and target, PIC, and a direct qobjld or ld.lld linker");
+        if (!host_target || !lld || opts.pic == false) {
+            diag.error("cephyr.host_symbol", "host registration requires AMD64 Linux host and target, PIC, and ld.lld");
             return false;
         }
         std::ostringstream bridge;
@@ -1413,11 +1462,11 @@ bool link(const Config &config, const Target &target, const Options &opts,
         // hidden absolute symbol if GOT-to-PC-relative relaxation is disabled.
         // A function trampoline tail-jumps with all ABI arguments intact
         // (including %al for variadics). Neither kind is exported by the DSO.
-        if (lld) cmd.emplace_back("--no-relax");
+        cmd.emplace_back("--no-relax");
         for (const auto &[name, symbol] : *invocation.symbols) {
-            const auto wrapped = lld ? "__wrap_" + name : name;
+            const auto wrapped = "__wrap_" + name;
             const auto address = reinterpret_cast<std::uintptr_t>(symbol.address);
-            if (lld) cmd.emplace_back("--wrap=" + name);
+            cmd.emplace_back("--wrap=" + name);
             bridge << ".globl " << wrapped << "\n.hidden " << wrapped << '\n';
             if (symbol.kind == CEPHYR_HOST_FUNCTION) {
                 bridge << ".type " << wrapped << ",@function\n" << wrapped
@@ -1447,13 +1496,12 @@ bool link(const Config &config, const Target &target, const Options &opts,
     const bool passthrough = std::any_of(opts.inputs.begin(), opts.inputs.end(), [](const Input &input) {
         return input.language == Language::link_option;
     });
-    const bool anonymous = (lld || qld) && config.linker.empty() && config.link_flags.empty() &&
+    const bool anonymous = lld && config.linker.empty() && config.link_flags.empty() &&
         config.triple_script.empty() &&
         output == "-" && !passthrough;
     const ToolArtifact temporary(anonymous, "link-result", workspace);
-    if (qld) temporary.inherit(descriptors);
-    extend(cmd, {"-o", temporary.memory && lld ? "-" : temporary.path.string()});
-    if (!execute(cmd, opts, diag, descriptors, temporary.memory && lld ? temporary.memory->fd() : -1) ||
+    extend(cmd, {"-o", temporary.memory ? "-" : temporary.path.string()});
+    if (!execute(cmd, opts, diag, descriptors, temporary.memory ? temporary.memory->fd() : -1) ||
         !publish_native(output, temporary.path, opts, invocation, diag,
                         temporary.memory ? &*temporary.memory : nullptr))
         return false;
@@ -1673,8 +1721,8 @@ bool compile(Options &opts, Invocation &invocation, SdkPipeline &request_sdk, Di
         if (arg.starts_with("@bank/") && fs::path(arg.substr(6)).filename() == arg.substr(6))
             arg = (config.package_root / "banks" / arg.substr(6)).string();
     }
-    if (target->linker.front() == "@package/qobjld")
-        target->linker.front() = (config.package_root / "tools/qobjld").string();
+    if (target->linker.front() == "@package/objchain")
+        target->linker.front() = (config.package_root / "tools/objchain").string();
     const auto *provider = native_lowering_provider(target->architecture, target->abi);
     if (provider) {
         std::error_code error;

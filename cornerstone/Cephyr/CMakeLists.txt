@@ -409,6 +409,9 @@ install(FILES mir/README.md DESTINATION "${cephyr_data_dir}/mir")
 install(FILES examples/sdk_desugar.c DESTINATION "${cephyr_data_dir}/examples")
 
 if(CEPHYR_BUILD_TESTS)
+  add_test(NAME cephyr.preprocessor-plugin COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_preprocessor_plugin.py"
+    "$<TARGET_FILE:cephyrpp>" "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}/preprocessor")
   add_test(NAME cephyr.sandslab COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sandslab.py" "$<TARGET_FILE:cephyr>")
   find_program(CEPHYR_NODE NAMES node nodejs)
