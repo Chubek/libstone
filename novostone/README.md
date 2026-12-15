@@ -249,9 +249,9 @@ for example `Ready() :- .`. Comments start with `//` or `#` and end at newline.
 
 String escapes are `\"`, `\\`, `\n`, `\r`, `\t`, `\0` and `\xHH` (exactly two
 hexadecimal digits). Quoted relation names and `?"quoted variable"` preserve
-arbitrary C++ API names during round trips. Column labels and comments are syntax
-only; normalization preserves schemas, rule order and facts, not formatting.
-Duplicate facts retain set semantics. No include, import, shell, foreign call,
+arbitrary C++ API names during round trips. Normalization preserves column labels,
+schemas, rule order and facts. It discards comments and formatting.
+Duplicate facts retain set semantics. No include, implicit file access, shell, foreign call,
 arithmetic functor or aggregate directive is executed or supported.
 
 `ParseError` reports the source name, byte offset and one-based line/byte column.
@@ -273,6 +273,62 @@ signature, including ordering, so existing CCDB checkpoints remain compatible.
 `Transaction::insert(Facts)` validates a whole source fact set before staging it.
 An invalid batch leaves both facts and write dependencies unchanged. Publication,
 cache invalidation, deletion and tracked rebasing use the ordinary CCDB paths.
+
+### Defining facts with CSV, JSON and YAML
+
+Use `.data RELATION FORMAT PAYLOAD.` alongside ordinary facts. A backtick
+pair encloses literal, possibly multiline data. A double-quoted Datalog string
+works too, including escapes. Payloads are always data, never filenames.
+
+```text
+.decl Edge(src: integer, dst: integer).
+.data Edge csv `1,2
+2,3`.
+.data Edge csv_header "dst,src\n4,3\n".
+.data Edge json `[{"dst":5,"src":4}, [5,6]]`.
+.data Edge yaml `- src: 6
+  dst: 7
+- [7, 8]`.
+```
+
+These statements add the seven edges from 1 through 8. The declaration may
+follow the data. Use the same formats with external files through the CLI.
+For example, from the Novostone directory the second command extends the
+example graph and derives `(1, 6)`.
+
+```sh
+novostone datalog examples/data.dl Reach
+novostone datalog examples/data.dl Reach --data Edge csv_header examples/edge.csv
+novostone datalog graph.dl Reach --data Edge json edges.json --data Node yaml nodes.yaml
+```
+
+- `csv` reads positional rows without a header. Quote fields containing
+  commas, quotes or line breaks with double quotes and double embedded quotes.
+  Whitespace and blank lines are data.
+- `csv_header` reads a header row first. Each declared label must appear once.
+- `json` reads an array of arrays or objects. Use JSON integers for integer
+  columns and strings for symbols. Null, Boolean and floating values fail.
+- `yaml` reads a single sequence of sequences or mappings. CSV and YAML
+  interpret scalar text according to the column type. Integers must be signed
+  64-bit decimal values. Quote YAML null-like symbols. Nulls, aliases,
+  anchors, custom tags and nested fields are unsupported.
+
+Use one field per column, including for unary relations (e.g. `[[1],[2]]`).
+Object and mapping keys match column labels exactly in any order. Name every
+column for these rows. Missing, duplicate or extra fields fail. Only declared
+base relations accept data. Repeated inputs union their facts. Formatting a
+module preserves labels and emits ordinary facts, independent of input format.
+
+In C++, call `datalog::load_data(module, "Edge", "json", "[[1,2]]")` with
+in-memory bytes. The function validates the entire batch before merging it
+and returns the row count before deduplication. Invalid data throws
+`std::invalid_argument`. Inline errors surface as `ParseError` on the directive.
+The optional fifth argument is `ParseLimits`. Each external input defaults
+to 1 MiB and 10,000 rows. Inline payloads share the source budgets, with
+each directive costing at least one statement and each row counting once.
+
+The CMake build embeds the Millstone CSV kernel and the in-tree yaml-cpp
+and nlohmann JSON snapshots. Their headers stay private to the build.
 
 ### SMTLIB2 integer guards
 

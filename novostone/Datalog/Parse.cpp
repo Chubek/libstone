@@ -85,6 +85,7 @@ Module parse(std::string_view text, std::string source, ParseLimits limits) {
   Module result;
   std::size_t offset = 0;
   try {
+    std::size_t remaining = limits.statements - statements.length;
     // Declarations can follow uses. Elaboration never infers a type or EDB/IDB
     // role from facts or rules, and publication happens only after validation.
     for (std::size_t i = 0; i < statements.length; ++i) {
@@ -93,16 +94,16 @@ Module parse(std::string_view text, std::string source, ParseLimits limits) {
       const auto& declaration = s.v.Decl;
       if (declaration.columns.length > 256) throw std::invalid_argument("relation exceeds 256 columns");
       std::vector<Type> columns;
-      std::set<std::string> names;
+      std::vector<std::string> names;
       for (std::size_t j = 0; j < declaration.columns.length; ++j) {
         const auto& column = *declaration.columns.items[j];
         auto name = unquote(column.name), type = spelling(column.type);
-        if (!name.empty() && !names.insert(name).second) throw std::invalid_argument("duplicate column name: " + name);
+        names.push_back(std::move(name));
         if (type == "integer") columns.push_back(Type::Integer);
         else if (type == "symbol") columns.push_back(Type::Symbol);
         else throw std::invalid_argument("unknown column type: " + type);
       }
-      result.program.declare(unquote(declaration.name), std::move(columns), declaration.derived);
+      result.program.declare(unquote(declaration.name), std::move(columns), declaration.derived, std::move(names));
     }
     auto atom = [&](novo_dl_atom_t a) {
       offset = a->offset;
@@ -127,7 +128,15 @@ Module parse(std::string_view text, std::string source, ParseLimits limits) {
     };
     for (std::size_t i = 0; i < statements.length; ++i) {
       const auto& s = *statements.items[i];
-      if (s.kind == novo_dl_Fact_kind) {
+      if (s.kind == novo_dl_Data_kind) {
+        offset = s.offset;
+        const auto& d = s.v.Data;
+        auto raw = spelling(d.payload);
+        auto data = raw.front() == '`' ? raw.substr(1, raw.size() - 2) : unquote(d.payload);
+        auto rows = load_data(result, unquote(d.name), spelling(d.format), data,
+                              {limits.bytes, remaining + 1});
+        if (rows) remaining -= rows - 1;
+      } else if (s.kind == novo_dl_Fact_kind) {
         auto a = atom(s.v.Fact.value); offset = s.offset;
         Tuple row;
         for (const auto& t : a.terms) {
@@ -174,6 +183,7 @@ std::string dump(const Module& module) {
     out << ".decl " << quote(name) << '(';
     for (std::size_t i = 0; i < schema.columns.size(); ++i) {
       if (i) out << ", ";
+      if (!schema.names.empty() && !schema.names[i].empty()) out << quote(schema.names[i]) << ": ";
       out << (schema.columns[i] == Type::Integer ? "integer" : "symbol");
     }
     out << ')' << (schema.derived ? " derived" : "") << ".\n";

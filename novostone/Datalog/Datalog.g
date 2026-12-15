@@ -28,9 +28,12 @@ statements:
 statement:
       /\.decl\b/ name '(' columns ')' derived '.'
         { $$ = novo_dl_Decl(dl_arena, dl_string($2), dl_columns($4), $6 != NULL, $OFFSET); }
+    | /\.data\b/ name identifier payload '.'
+        { $$ = novo_dl_Data(dl_arena, dl_string($2), dl_string($3), dl_string($4), $OFFSET); }
     | atom ':-' body '.' { $$ = novo_dl_Rule(dl_arena, $1, dl_atoms($3), $OFFSET); }
     | atom '.' { $$ = novo_dl_Fact(dl_arena, $1, $OFFSET); }
     ;
+payload: quoted { $$ = $1; } | /`[^`]*`/ { $$ = dl_text($1); };
 derived: 'derived' { $$ = (void *)1; } | %empty { $$ = NULL; };
 columns: column_list { $$ = $1; } | %empty { $$ = NULL; };
 column_list:

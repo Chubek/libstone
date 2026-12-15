@@ -85,10 +85,17 @@ Term Term::var(std::string name) {
 }
 Term Term::constant(Value value) { return {Kind::Constant, std::move(value)}; }
 Term Term::any() { return {Kind::Wildcard, std::int64_t{0}}; }
-void Program::declare(std::string name, std::vector<Type> columns, bool derived) {
+void Program::declare(std::string name, std::vector<Type> columns, bool derived,
+                      std::vector<std::string> names) {
+  if (!names.empty() && names.size() != columns.size())
+    throw std::invalid_argument("column label count mismatch");
+  std::set<std::string> seen;
+  for (const auto& label : names)
+    if (!label.empty() && !seen.insert(label).second)
+      throw std::invalid_argument("duplicate column name: " + label);
   for (auto column : columns) if (column != Type::Integer && column != Type::Symbol)
     throw std::invalid_argument("invalid relation column type");
-  if (name.empty() || !schemas_.emplace(name, Schema{std::move(columns), derived}).second)
+  if (name.empty() || !schemas_.emplace(name, Schema{std::move(columns), derived, std::move(names)}).second)
     throw std::invalid_argument("duplicate or empty relation: " + name);
 }
 void Program::add(Rule rule) { rules_.push_back(std::move(rule)); }

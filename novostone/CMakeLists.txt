@@ -56,6 +56,21 @@ add_custom_command(
   DEPENDS Datalog/Datalog.g Datalog/Syntax.h cmake/GenerateParser.cmake "${novostone_aurocks_dep}" VERBATIM)
 target_sources(novostone_Datalog PRIVATE Datalog/Parse.cpp
   "${novostone_generated}/DatalogAST.h" "${novostone_generated}/DatalogAST.c" "${novostone_generated}/DatalogParser.c")
+# Use the in-tree parser snapshots. Keep their headers and build options
+# private and embed YAML objects so installed consumers need no extra targets.
+set(dl_yaml "${LIBSTONE_THIRD_PARTY_DIR}/libchomsky3/third_party/qamrpp/third_party/Klyspec/third_party/yaml-cpp")
+set(dl_json "${LIBSTONE_THIRD_PARTY_DIR}/libglr/third_party/libshell/third_party/taskflow/3rd-party")
+file(GLOB dl_yaml_sources CONFIGURE_DEPENDS "${dl_yaml}/src/*.cpp")
+add_library(novostone_data_yaml OBJECT ${dl_yaml_sources})
+set_target_properties(novostone_data_yaml PROPERTIES POSITION_INDEPENDENT_CODE ON
+  CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+target_compile_features(novostone_data_yaml PRIVATE cxx_std_17)
+target_compile_definitions(novostone_data_yaml PRIVATE YAML_CPP_STATIC_DEFINE)
+target_include_directories(novostone_data_yaml PRIVATE "${dl_yaml}/include" "${dl_yaml}/src")
+target_sources(novostone_Datalog PRIVATE Datalog/Data.cpp $<TARGET_OBJECTS:novostone_data_yaml>)
+target_compile_definitions(novostone_Datalog PRIVATE YAML_CPP_STATIC_DEFINE)
+target_include_directories(novostone_Datalog SYSTEM PRIVATE
+  "${dl_yaml}/include" "${dl_json}" "${CMAKE_CURRENT_SOURCE_DIR}/../millstone/kernels")
 target_compile_features(novostone_Datalog PRIVATE c_std_11)
 target_include_directories(novostone_Datalog PRIVATE Datalog)
 target_include_directories(novostone_Datalog SYSTEM PRIVATE "${novostone_generated}"
@@ -166,6 +181,10 @@ if(NOVOSTONE_BUILD_TOOLS)
 endif()
 if(NOVOSTONE_BUILD_TESTS)
   enable_testing()
+  add_executable(novostone-data-tests tests/datalog_data.cpp)
+  target_link_libraries(novostone-data-tests PRIVATE Novostone::Datalog)
+  libstone_warnings(novostone-data-tests)
+  add_test(NAME novostone-datalog-data COMMAND novostone-data-tests)
   add_executable(novostone-smt-tests tests/datalog_smt.cpp)
   target_link_libraries(novostone-smt-tests PRIVATE Novostone::Datalog)
   libstone_warnings(novostone-smt-tests)
@@ -231,6 +250,9 @@ if(NOVOSTONE_BUILD_TESTS)
         "-DARGUMENTS=${ARGN}" "-DEXPECT=${pattern}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli-success.cmake")
     endfunction()
+    novostone_cli_test(novostone-cli-data "\\(1, 5\\)" datalog ${CMAKE_CURRENT_SOURCE_DIR}/examples/data.dl Reach)
+    novostone_cli_test(novostone-cli-data-file "\\(1, 6\\)" datalog ${CMAKE_CURRENT_SOURCE_DIR}/examples/data.dl Reach
+      --data Edge csv_header ${CMAKE_CURRENT_SOURCE_DIR}/examples/edge.csv)
     novostone_cli_test(novostone-cli-datalog "\\(4\\)" datalog ${CMAKE_CURRENT_SOURCE_DIR}/examples/reachability.dl Sink)
     add_test(NAME novostone-demo COMMAND novostone demo)
     novostone_cli_test(novostone-cli-optimize "instr 4 const 0" optimize ${CMAKE_CURRENT_SOURCE_DIR}/examples/wrapping.nir)

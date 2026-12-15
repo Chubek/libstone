@@ -5,6 +5,7 @@
 %%
 document = (statement* statements)
 statement = Decl(string name, column* columns, bool derived)
+          | Data(string name, string format, string payload)
           | Fact(atom value)
           | Rule(atom head, atom* body)
           attributes (usize offset)

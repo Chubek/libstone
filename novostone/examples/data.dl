@@ -1,0 +1,9 @@
+.decl Edge(src: integer, dst: integer).
+.decl Reach(integer, integer) derived.
+.data Edge csv `1,2
+2,3`.
+.data Edge json `[{"dst": 4, "src": 3}]`.
+.data Edge yaml `- src: 4
+  dst: 5`.
+Reach(X, Y) :- Edge(X, Y).
+Reach(X, Z) :- Reach(X, Y), Edge(Y, Z).

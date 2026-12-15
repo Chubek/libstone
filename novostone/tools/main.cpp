@@ -142,10 +142,20 @@ int main(int argc, char** argv) {
     if (const auto status = tools::pcc_package_command(argc, argv))
       return *status;
 #endif
-    if ((argc == 4 && std::string(argv[1]) == "datalog") ||
+    if ((argc >= 4 && std::string(argv[1]) == "datalog") ||
         (argc == 3 && std::string(argv[1]) == "format-datalog")) {
       auto module = datalog::parse(read_text(argv[2], datalog::ParseLimits{}.bytes), argv[2]);
       if (argc == 3) { std::cout << datalog::dump(module); return 0; }
+      for (int i = 4; i < argc; i += 4) {
+        if (i + 3 >= argc || std::string_view(argv[i]) != "--data")
+          throw std::invalid_argument("expected --data RELATION FORMAT FILE");
+        try {
+          datalog::load_data(module, argv[i+1], argv[i+2],
+                             read_text(argv[i+3], datalog::ParseLimits{}.bytes));
+        } catch (const std::invalid_argument& error) {
+          throw std::invalid_argument(std::string(argv[i+3]) + ": " + error.what());
+        }
+      }
       ccdb::Database database(module.program);
       auto transaction = database.begin(); transaction.insert(module.facts);
       auto snapshot = transaction.commit("load Datalog source");
@@ -234,7 +244,7 @@ int main(int argc, char** argv) {
                    "pcc FILE --frontend smtlib2 [--transforms LIST] "
                    "[--max-rewrites N] [--require-proof] | "
                    "run FILE [I32...] | validate BEFORE AFTER [SEED] | "
-                   "datalog FILE RELATION | format-datalog FILE]\n";
+                   "datalog FILE RELATION [--data RELATION FORMAT FILE]... | format-datalog FILE]\n";
 #if defined(NOVOSTONE_PCC_SIGNED_PACKAGES)
       std::cerr << "       novostone pcc-pack FILE --sign-key PEM "
                    "[--transforms LIST] [--max-rewrites N]\n"

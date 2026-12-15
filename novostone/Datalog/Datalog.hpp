@@ -40,7 +40,11 @@ struct Rule {
   std::vector<Atom> body;
   std::vector<SmtGuard> guards = {};
 };
-struct Schema { std::vector<Type> columns; bool derived = false; };
+struct Schema {
+  std::vector<Type> columns;
+  bool derived = false;
+  std::vector<std::string> names = {}; // Optional input labels, in column order.
+};
 struct Limits { std::size_t facts = 1000000; std::size_t work = 10000000; };
 class BudgetExceeded : public std::runtime_error { public: using std::runtime_error::runtime_error; };
 enum class Evaluation { SemiNaive, Naive };
@@ -61,7 +65,8 @@ struct Result {
 // Finite, function-free, typed Datalog with safe stratified negation.
 class Program {
 public:
-  void declare(std::string name, std::vector<Type> columns, bool derived = false);
+  void declare(std::string name, std::vector<Type> columns, bool derived = false,
+               std::vector<std::string> names = {});
   void add(Rule rule);
   void validate() const;
   void validate_rule(const Rule& rule) const;
@@ -88,6 +93,10 @@ public:
   std::string source;
   std::size_t offset, line, column; // One-based line/column; zero-based byte offset.
 };
+// Decode csv, csv_header, json or yaml into a declared base relation.
+// Returns input row count before deduplication. No changes on invalid data.
+std::size_t load_data(Module& module, const std::string& relation, std::string_view format,
+                      std::string_view data, ParseLimits limits = {});
 // Aurocks syntax -> ASDL tree -> validated typed rules/facts. No file I/O or
 // executable directives. Concurrent calls are safe; parsing itself is serialized.
 Module parse(std::string_view text, std::string source = "<datalog>", ParseLimits limits = {});
