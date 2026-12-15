@@ -1,0 +1,12 @@
+37c73866715cd485058a63bf122b59579dc1e0235dba51f71257df7047907564  ./0001-Introduce-the-object-model-and-checked-binary-I-O.patch
+a9e34cb1e5ecf87b7369e2bfe89101bd48f32fdf7d08c90d56236ae3475c25c9  ./0002-Implement-checked-section-symbol-and-relocation-reco.patch
+320028520b1153fe9444b94d0545eec20a0bb41f98bb66bac17f28e6cea32926  ./0003-Implement-checked-AMD64-relocation-arithmetic.patch
+f54c38a8e9f3bba96c6d0db8d9bbf2bc6003a8d70f79f2104f52d091cf7d4e68  ./0004-Read-bounded-AMD64-ELF-relocatable-objects.patch
+8090f110f80bec9bf5acae47f6d50121bfa05fcaabff0cc4c78214bdb301e02d  ./0005-Serialize-ELF-sections-symbol-tables-and-RELA-groups.patch
+62ba75c7eb09a7d448130415be4b52d6803ca0dc034f886615cd966f612391b4  ./0006-Expose-structured-dumps-and-canonical-S-expression-e.patch
+6b8e17105304c3d26fbdacc457a61ed0a1d07db679e5c3b392b491f9a5e2d3bf  ./0007-Import-versioned-S-expressions-through-a-checked-par.patch
+bd3e6fab9c0ed33dfc745c8e6d9bb3748651237ddd2682e43df139165266f898  ./0008-Resolve-cross-object-symbols-in-a-native-partial-lin.patch
+081f3b5a5773a1e975260242562903d12b8d969b0e11dd75cf72de2574b5b1fa  ./0009-Embed-Xtl-and-expose-the-checked-object-builder-comm.patch
+6491d54eae18003f1303712343f6d6bfd420ecfc9c38300a72a15fe9bf11577e  ./0010-Ship-the-Xtl-stdspec-and-native-ELF-object-examples.patch
+f8cad7d615d46e8c7212133a99b63a7e7e6324b7d7ec35398d9d0e005a115d0c  ./0011-Lay-out-and-relocate-native-freestanding-ELF-executa.patch
+5ccc472c0b0b16bd3a25a8c1802a92ee4f906d4c1c2435a50736af246cfc4b69  ./0012-Integrate-the-CLI-executable-link-plans-Xtl-build-an.patch

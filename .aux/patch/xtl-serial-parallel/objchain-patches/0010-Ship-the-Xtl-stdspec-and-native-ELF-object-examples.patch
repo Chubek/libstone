@@ -1,0 +1,102 @@
+From c7c2df93ecee9ccf89df4f14a75eb629ca2f2b53 Mon Sep 17 00:00:00 2001
+From: ObjChain Contributions <objchain@localhost>
+Date: Tue, 15 Dec 2026 01:01:17 +0200
+Subject: [PATCH 10/12] Ship the Xtl stdspec and native ELF object examples
+
+---
+ sandstone/objchain/examples/answer.txl    |  5 +++++
+ sandstone/objchain/examples/reference.txl |  7 ++++++
+ sandstone/objchain/stdspec/README.md      | 21 ++++++++++++++++++
+ sandstone/objchain/stdspec/objchain.tcl   | 26 +++++++++++++++++++++++
+ 4 files changed, 59 insertions(+)
+ create mode 100644 sandstone/objchain/examples/answer.txl
+ create mode 100644 sandstone/objchain/examples/reference.txl
+ create mode 100644 sandstone/objchain/stdspec/README.md
+ create mode 100644 sandstone/objchain/stdspec/objchain.tcl
+
+diff --git a/sandstone/objchain/examples/answer.txl b/sandstone/objchain/examples/answer.txl
+new file mode 100644
+index 000000000..54da93988
+--- /dev/null
++++ b/sandstone/objchain/examples/answer.txl
+@@ -0,0 +1,5 @@
++obj::section .text progbits {alloc exec} 16
++obj::symbol answer global function 6
++# mov eax,42; ret
++obj::bytes b82a000000c3
++obj::section .note.GNU-stack progbits {} 1
+diff --git a/sandstone/objchain/examples/reference.txl b/sandstone/objchain/examples/reference.txl
+new file mode 100644
+index 000000000..b3d310665
+--- /dev/null
++++ b/sandstone/objchain/examples/reference.txl
+@@ -0,0 +1,7 @@
++obj::target elf64-x86-64
++obj::section .data progbits {alloc write} 8
++obj::symbol payload_ptr global object 8
++obj::zero 8
++obj::reloc 0 ABS64 payload
++obj::import payload
++obj::section .note.GNU-stack progbits {} 1
+diff --git a/sandstone/objchain/stdspec/README.md b/sandstone/objchain/stdspec/README.md
+new file mode 100644
+index 000000000..c77b65847
+--- /dev/null
++++ b/sandstone/objchain/stdspec/README.md
+@@ -0,0 +1,21 @@
++# ObjChain stdspec v1
++The native host runs the bundled prelude in Xtl and evaluates a trusted script
++in a fresh interpreter. A script describes one relocatable object. It does not
++choose final virtual addresses or invoke a linker.
++
++- `obj::target elf64-x86-64` optionally asserts the only supported target.
++- `obj::section name progbits|nobits {flags...} alignment` creates and selects a
++  uniquely named section. Flags are `alloc`, `write`, and `exec`; alignment
++  is a positive power of two in bytes. W+X is rejected by this frontend.
++- `obj::bytes hex` appends initialized bytes. `obj::zero count` appends zero
++  bytes or expands the selected NOBITS section without file contents.
++- `obj::symbol name ?local|global|weak? ?notype|object|function? ?size?`
++  declares a symbol at the current section offset.
++- `obj::import name ?global|weak?` declares an undefined symbol.
++- `obj::reloc offset kind symbol ?addend?` refers to a section-relative byte
++  offset and a declared symbol, including forward references. Kinds are
++  `ABS64`, `ABS32`, `ABS32S`, `PC32`, `PC64`, `PLT32`, and `NONE`.
++
++Numeric operands to the native builder are decimal; use Tcl `expr` for
++arithmetic or hexadecimal constants. Script errors or invalid object records
++abort emission. Programs are trusted Tcl, **not sandboxed configurations**.
+diff --git a/sandstone/objchain/stdspec/objchain.tcl b/sandstone/objchain/stdspec/objchain.tcl
+new file mode 100644
+index 000000000..712f1c2c5
+--- /dev/null
++++ b/sandstone/objchain/stdspec/objchain.tcl
+@@ -0,0 +1,26 @@
++# ObjChain stdspec v1. This file is embedded verbatim by CMake.
++namespace eval obj {
++    proc target {triple} { __objchain target $triple }
++    proc section {name kind flags alignment} {
++        set type [dict get {progbits 1 nobits 8} $kind]
++        set bits 0
++        foreach flag $flags {
++            set bits [expr {$bits | [dict get {write 1 alloc 2 exec 4} $flag]}]
++        }
++        __objchain section $name $type $bits $alignment
++    }
++    proc bytes {hex} { __objchain bytes $hex }
++    proc zero {count} { __objchain zero $count }
++    proc symbol {name {binding global} {kind notype} {size 0}} {
++        set bind [dict get {local 0 global 1 weak 2} $binding]
++        set type [dict get {notype 0 object 1 function 2} $kind]
++        __objchain symbol $name $bind $type $size
++    }
++    proc import {name {binding global}} {
++        __objchain extern $name [dict get {global 1 weak 2} $binding]
++    }
++    proc reloc {offset kind symbol {addend 0}} {
++        set relocations {NONE 0 ABS64 1 PC32 2 PLT32 4 ABS32 10 ABS32S 11 PC64 24}
++        __objchain reloc $offset [dict get $relocations $kind] $symbol $addend
++    }
++}
+-- 
+2.56.1
+

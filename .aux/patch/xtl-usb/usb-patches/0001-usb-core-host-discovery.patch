@@ -1,0 +1,553 @@
+From a945671d92330517db181c7d87416d91f6dd88cb Mon Sep 17 00:00:00 2001
+From: OpenAI <assistant@example.com>
+Date: Mon, 14 Dec 2026 22:10:45 +0000
+Subject: [PATCH] 0001-usb-core-host-discovery
+
+---
+ millstone/MANIFEST.yaml                    |  31 ++++-
+ millstone/examples/modules/usb-discovery.c |   5 +
+ millstone/examples/modules/usb-host.c      |   5 +
+ millstone/examples/modules/usb.c           |   4 +
+ millstone/kernels/mulib-usb-discovery.h    |  62 +++++++++
+ millstone/kernels/mulib-usb-host.h         | 145 +++++++++++++++++++++
+ millstone/kernels/mulib-usb.h              |  74 +++++++++++
+ millstone/manual/mulib-usb-discovery.md    |  14 ++
+ millstone/manual/mulib-usb-host.md         |  43 ++++++
+ millstone/manual/mulib-usb.md              |  30 +++++
+ millstone/tests/test_usb.c                 |   6 +
+ millstone/tests/test_usb_discovery.c       |  11 ++
+ millstone/tests/test_usb_host.c            |   5 +
+ 13 files changed, 433 insertions(+), 2 deletions(-)
+ create mode 100644 millstone/examples/modules/usb-discovery.c
+ create mode 100644 millstone/examples/modules/usb-host.c
+ create mode 100644 millstone/examples/modules/usb.c
+ create mode 100644 millstone/kernels/mulib-usb-discovery.h
+ create mode 100644 millstone/kernels/mulib-usb-host.h
+ create mode 100644 millstone/kernels/mulib-usb.h
+ create mode 100644 millstone/manual/mulib-usb-discovery.md
+ create mode 100644 millstone/manual/mulib-usb-host.md
+ create mode 100644 millstone/manual/mulib-usb.md
+ create mode 100644 millstone/tests/test_usb.c
+ create mode 100644 millstone/tests/test_usb_discovery.c
+ create mode 100644 millstone/tests/test_usb_host.c
+
+diff --git a/millstone/MANIFEST.yaml b/millstone/MANIFEST.yaml
+index 64d78dc..bd1aa9c 100644
+--- a/millstone/MANIFEST.yaml
++++ b/millstone/MANIFEST.yaml
+@@ -7,10 +7,37 @@ inspiration:
+ - ctl (user-supplied)
+ - klib (user-supplied)
+ license: MIT
+-module_count: 2335
+-implemented_module_count: 1591
++module_count: 2338
++implemented_module_count: 1594
+ bounded_module_count: 744
+ modules:
++- name: usb
++  header: kernels/mulib-usb.h
++  manual: manual/mulib-usb.md
++  macro: MULIB_IMPL_USB
++  purpose: Portable USB setup packets descriptor validation and synchronous transport ABI.
++  dependencies: []
++  status: implemented
++  example: examples/modules/usb.c
++  test: tests/test_usb.c
++- name: usb-host
++  header: kernels/mulib-usb-host.h
++  manual: manual/mulib-usb-host.md
++  macro: MULIB_IMPL_USB_HOST
++  purpose: Native Linux usbfs and Win32 WinUSB host transfers.
++  dependencies: [usb]
++  status: implemented
++  example: examples/modules/usb-host.c
++  test: tests/test_usb_host.c
++- name: usb-discovery
++  header: kernels/mulib-usb-discovery.h
++  manual: manual/mulib-usb-discovery.md
++  macro: MULIB_IMPL_USB_DISCOVERY
++  purpose: Linux usbfs and Windows SetupAPI device path enumeration.
++  dependencies: [usb]
++  status: implemented
++  example: examples/modules/usb-discovery.c
++  test: tests/test_usb_discovery.c
+ - name: rfid
+   header: kernels/mulib-rfid.h
+   manual: manual/mulib-rfid.md
+diff --git a/millstone/examples/modules/usb-discovery.c b/millstone/examples/modules/usb-discovery.c
+new file mode 100644
+index 0000000..d8dec00
+--- /dev/null
++++ b/millstone/examples/modules/usb-discovery.c
+@@ -0,0 +1,5 @@
++#define MULIB_IMPL_USB_DISCOVERY
++#include "mulib-usb-discovery.h"
++#include <stdio.h>
++static int visit(void *ctx,const char *path){(void)ctx;puts(path);return 1;}
++int main(int argc,char **argv){mulib_usb_guid g,*p=NULL;if(argc==2){if(mulib_usb_guid_parse(argv[1],&g))return 2;p=&g;}else if(argc!=1)return 2;size_t n;int rc=mulib_usb_discover(p,visit,NULL,&n);fprintf(stderr,"status=%d count=%zu\n",rc,n);return rc!=0;}
+diff --git a/millstone/examples/modules/usb-host.c b/millstone/examples/modules/usb-host.c
+new file mode 100644
+index 0000000..43e99c8
+--- /dev/null
++++ b/millstone/examples/modules/usb-host.c
+@@ -0,0 +1,5 @@
++#define MULIB_IMPL_USB
++#define MULIB_IMPL_USB_HOST
++#include "mulib-usb-host.h"
++#include <stdio.h>
++int main(int argc,char **argv){if(argc!=2){fprintf(stderr,"usage: %s DEVICE_PATH\n",argv[0]);return 2;}mulib_usb_host *h=NULL;int rc=mulib_usb_host_open(&h,argv[1],-1);if(rc){fprintf(stderr,"open status %d\n",rc);return 1;}mulib_usb_transport t=mulib_usb_host_transport(h);uint8_t b[18];size_t n;mulib_usb_device d;rc=mulib_usb_get_descriptor(&t,1,0,0,b,sizeof b,1000,&n);if(!rc)rc=mulib_usb_device_parse(&d,b,n);if(!rc)printf("VID=%04x PID=%04x\n",(unsigned)d.vid,(unsigned)d.pid);else fprintf(stderr,"descriptor status %d\n",rc);mulib_usb_host_close(h);return rc!=0;}
+diff --git a/millstone/examples/modules/usb.c b/millstone/examples/modules/usb.c
+new file mode 100644
+index 0000000..ebf9007
+--- /dev/null
++++ b/millstone/examples/modules/usb.c
+@@ -0,0 +1,4 @@
++#define MULIB_IMPL_USB
++#include "mulib-usb.h"
++#include <stdio.h>
++int main(void){mulib_usb_setup s={0x80,6,0x0100,0,18};uint8_t b[8];mulib_usb_setup_pack(b,&s);for(unsigned i=0;i<8;i++)printf("%02x ",(unsigned)b[i]);puts("");return 0;}
+diff --git a/millstone/kernels/mulib-usb-discovery.h b/millstone/kernels/mulib-usb-discovery.h
+new file mode 100644
+index 0000000..8867801
+--- /dev/null
++++ b/millstone/kernels/mulib-usb-discovery.h
+@@ -0,0 +1,62 @@
++/* Native USB device-path enumeration (Linux usbfs / Windows SetupAPI). MIT. */
++#ifndef MULIB_USB_DISCOVERY_H
++#define MULIB_USB_DISCOVERY_H
++#include "mulib-usb.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef struct {uint32_t a;uint16_t b,c;uint8_t d[8];} mulib_usb_guid;
++/* Callback receives a borrowed UTF-8 path, returns nonzero to continue or zero
++ * to stop successfully. Linux ignores guid; Windows requires a device-interface
++ * class GUID registered by the target driver (not a USB class code). */
++typedef int (*mulib_usb_discovery_fn)(void *ctx,const char *path);
++int mulib_usb_discover(const mulib_usb_guid *guid,mulib_usb_discovery_fn visit,void *ctx,size_t *count);
++int mulib_usb_guid_parse(const char *text,mulib_usb_guid *out);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_USB_DISCOVERY) && !defined(MULIB_USB_DISCOVERY_IMPLEMENTED)
++#define MULIB_USB_DISCOVERY_IMPLEMENTED
++#include <string.h>
++#include <stdlib.h>
++#if defined(__linux__)
++#include <dirent.h>
++#include <errno.h>
++#include <stdio.h>
++#elif defined(_WIN32)
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#include <windows.h>
++#include <setupapi.h>
++#endif
++#ifdef __cplusplus
++extern "C" {
++#endif
++static int mulib_usbd_hex_(char c){if(c>='0'&&c<='9')return c-'0';if(c>='a'&&c<='f')return c-'a'+10;if(c>='A'&&c<='F')return c-'A'+10;return -1;}
++int mulib_usb_guid_parse(const char *text,mulib_usb_guid *out){if(!text||!out)return MULIB_USB_INVALID;size_t n=strlen(text);if(n==38&&text[0]=='{'&&text[37]=='}'){text++;n-=2;}if(n!=36)return MULIB_USB_INVALID;uint8_t bytes[16];unsigned k=0;int high=-1;for(size_t i=0;i<n;i++){if(i==8||i==13||i==18||i==23){if(text[i]!='-')return MULIB_USB_INVALID;continue;}int v=mulib_usbd_hex_(text[i]);if(v<0)return MULIB_USB_INVALID;if(high<0)high=v;else{bytes[k++]=(uint8_t)((high<<4)|v);high=-1;}}mulib_usb_guid g;g.a=((uint32_t)bytes[0]<<24)|((uint32_t)bytes[1]<<16)|((uint32_t)bytes[2]<<8)|bytes[3];g.b=(uint16_t)((bytes[4]<<8)|bytes[5]);g.c=(uint16_t)((bytes[6]<<8)|bytes[7]);memcpy(g.d,bytes+8,8);*out=g;return 0;}
++#if defined(__linux__)
++static int mulib_usbd_node_(const char *s){return strlen(s)==3&&s[0]>='0'&&s[0]<='9'&&s[1]>='0'&&s[1]<='9'&&s[2]>='0'&&s[2]<='9';}
++#endif
++int mulib_usb_discover(const mulib_usb_guid *guid,mulib_usb_discovery_fn visit,void *ctx,size_t *count){if(count)*count=0;if(!visit||!count)return MULIB_USB_INVALID;
++#if defined(__linux__)
++ (void)guid;DIR *root=opendir("/dev/bus/usb");if(!root)return errno==ENOENT?0:(errno==EACCES?MULIB_USB_ACCESS:MULIB_USB_IO);int rc=0,stop=0;while(!stop){errno=0;struct dirent *bus=readdir(root);if(!bus){if(errno)rc=MULIB_USB_IO;break;}if(!mulib_usbd_node_(bus->d_name))continue;char path[32];snprintf(path,sizeof path,"/dev/bus/usb/%.3s",bus->d_name);DIR *dir=opendir(path);if(!dir){if(errno==ENOENT)continue;rc=errno==EACCES?MULIB_USB_ACCESS:MULIB_USB_IO;break;}while(!stop){errno=0;struct dirent *node=readdir(dir);if(!node){if(errno)rc=MULIB_USB_IO;break;}if(!mulib_usbd_node_(node->d_name))continue;char full[40];snprintf(full,sizeof full,"%s/%.3s",path,node->d_name);++*count;if(!visit(ctx,full))stop=1;}closedir(dir);if(rc)break;}closedir(root);return rc;
++#elif defined(_WIN32)
++ if(!guid)return MULIB_USB_INVALID;GUID g;g.Data1=guid->a;g.Data2=guid->b;g.Data3=guid->c;memcpy(g.Data4,guid->d,8);HMODULE lib=LoadLibraryExW(L"setupapi.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);if(!lib)return MULIB_USB_UNSUPPORTED;
++ HDEVINFO (WINAPI *get)(const GUID *,PCWSTR,HWND,DWORD)=NULL;
++ BOOL (WINAPI *enumerate)(HDEVINFO,PSP_DEVINFO_DATA,const GUID *,DWORD,PSP_DEVICE_INTERFACE_DATA)=NULL;
++ BOOL (WINAPI *detail)(HDEVINFO,PSP_DEVICE_INTERFACE_DATA,PSP_DEVICE_INTERFACE_DETAIL_DATA_W,DWORD,PDWORD,PSP_DEVINFO_DATA)=NULL;
++ BOOL (WINAPI *destroy)(HDEVINFO)=NULL;
++#define MULIB_USBD_LOAD(f,n) do{FARPROC p=GetProcAddress(lib,n);if(!p||sizeof p!=sizeof f){FreeLibrary(lib);return MULIB_USB_UNSUPPORTED;}memcpy(&f,&p,sizeof p);}while(0)
++ MULIB_USBD_LOAD(get,"SetupDiGetClassDevsW");MULIB_USBD_LOAD(enumerate,"SetupDiEnumDeviceInterfaces");MULIB_USBD_LOAD(detail,"SetupDiGetDeviceInterfaceDetailW");MULIB_USBD_LOAD(destroy,"SetupDiDestroyDeviceInfoList");
++#undef MULIB_USBD_LOAD
++ HDEVINFO set=get(&g,NULL,NULL,DIGCF_PRESENT|DIGCF_DEVICEINTERFACE);if(set==INVALID_HANDLE_VALUE){FreeLibrary(lib);return MULIB_USB_IO;}int rc=0;for(DWORD i=0;;i++){SP_DEVICE_INTERFACE_DATA d;memset(&d,0,sizeof d);d.cbSize=sizeof d;if(!enumerate(set,NULL,&g,i,&d)){if(GetLastError()!=ERROR_NO_MORE_ITEMS)rc=MULIB_USB_IO;break;}DWORD bytes=0;BOOL ok=detail(set,&d,NULL,0,&bytes,NULL);if(ok||GetLastError()!=ERROR_INSUFFICIENT_BUFFER||bytes<sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W)){rc=MULIB_USB_IO;break;}PSP_DEVICE_INTERFACE_DETAIL_DATA_W buf=(PSP_DEVICE_INTERFACE_DETAIL_DATA_W)calloc(1,bytes);if(!buf){rc=MULIB_USB_NOSPACE;break;}buf->cbSize=sizeof *buf;if(!detail(set,&d,buf,bytes,NULL,NULL)){free(buf);rc=MULIB_USB_IO;break;}int n=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,buf->DevicePath,-1,NULL,0,NULL,NULL);if(n<=0){free(buf);rc=MULIB_USB_IO;break;}char *p=(char*)malloc((size_t)n);if(!p){free(buf);rc=MULIB_USB_NOSPACE;break;}int converted=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,buf->DevicePath,-1,p,n,NULL,NULL);free(buf);if(!converted){free(p);rc=MULIB_USB_IO;break;}++*count;int more=visit(ctx,p);free(p);if(!more)break;if(i==MAXDWORD){rc=MULIB_USB_NOSPACE;break;}}destroy(set);FreeLibrary(lib);return rc;
++#else
++ (void)guid;(void)ctx;return MULIB_USB_UNSUPPORTED;
++#endif
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-usb-host.h b/millstone/kernels/mulib-usb-host.h
+new file mode 100644
+index 0000000..3a37b9c
+--- /dev/null
++++ b/millstone/kernels/mulib-usb-host.h
+@@ -0,0 +1,145 @@
++/* Native synchronous USB host transport: Linux usbfs and Win32 WinUSB. MIT. */
++#ifndef MULIB_USB_HOST_H
++#define MULIB_USB_HOST_H
++#include "mulib-usb.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef struct mulib_usb_host mulib_usb_host;
++/* UTF-8 native device path; associated_index=-1 selects first interface on Windows.
++ * Linux requires -1; claim interface explicitly. On failure *out is NULL. */
++int mulib_usb_host_open(mulib_usb_host **out,const char *path,int associated_index);
++void mulib_usb_host_close(mulib_usb_host *h);
++int mulib_usb_host_claim(mulib_usb_host *h,uint8_t interface_number);
++int mulib_usb_host_release(mulib_usb_host *h,uint8_t interface_number);
++int mulib_usb_host_alt(mulib_usb_host *h,uint8_t interface_number,uint8_t alt);
++mulib_usb_transport mulib_usb_host_transport(mulib_usb_host *h);
++/* Native errno/GetLastError of last failing OS call; diagnostic only. */
++unsigned long mulib_usb_host_error(const mulib_usb_host *h);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_USB_HOST) && !defined(MULIB_USB_HOST_IMPLEMENTED)
++#define MULIB_USB_HOST_IMPLEMENTED
++#include <stdlib.h>
++#include <string.h>
++#include <limits.h>
++#if defined(__linux__)
++#include <errno.h>
++#include <fcntl.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <linux/usbdevice_fs.h>
++#elif defined(_WIN32)
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#include <windows.h>
++#include <winusb.h>
++#endif
++#ifdef __cplusplus
++extern "C" {
++#endif
++struct mulib_usb_host {
++ unsigned long error;
++ int claimed;
++#if defined(__linux__)
++ int fd;
++#elif defined(_WIN32)
++ HANDLE file; HMODULE dll; WINUSB_INTERFACE_HANDLE base,iface; uint8_t number;
++ BOOL (WINAPI *init)(HANDLE,PWINUSB_INTERFACE_HANDLE);
++ BOOL (WINAPI *free_iface)(WINUSB_INTERFACE_HANDLE);
++ BOOL (WINAPI *associated)(WINUSB_INTERFACE_HANDLE,UCHAR,PWINUSB_INTERFACE_HANDLE);
++ BOOL (WINAPI *query)(WINUSB_INTERFACE_HANDLE,UCHAR,PUSB_INTERFACE_DESCRIPTOR);
++ BOOL (WINAPI *alt)(WINUSB_INTERFACE_HANDLE,UCHAR);
++ BOOL (WINAPI *control)(WINUSB_INTERFACE_HANDLE,WINUSB_SETUP_PACKET,PUCHAR,ULONG,PULONG,LPOVERLAPPED);
++ BOOL (WINAPI *read)(WINUSB_INTERFACE_HANDLE,UCHAR,PUCHAR,ULONG,PULONG,LPOVERLAPPED);
++ BOOL (WINAPI *write)(WINUSB_INTERFACE_HANDLE,UCHAR,PUCHAR,ULONG,PULONG,LPOVERLAPPED);
++ BOOL (WINAPI *reset)(WINUSB_INTERFACE_HANDLE,UCHAR);
++ BOOL (WINAPI *result)(WINUSB_INTERFACE_HANDLE,LPOVERLAPPED,LPDWORD,BOOL);
++#endif
++};
++#if defined(__linux__)
++static int mulib_usbh_errno_(mulib_usb_host *h){int e=errno;h->error=(unsigned long)e;switch(e){case ETIMEDOUT:return MULIB_USB_TIMEOUT;case EPIPE:return MULIB_USB_STALL;case EBUSY:return MULIB_USB_BUSY;case EACCES:case EPERM:return MULIB_USB_ACCESS;case ENODEV:case ENOENT:case ESHUTDOWN:return MULIB_USB_GONE;case ENOTTY:case EOPNOTSUPP:return MULIB_USB_UNSUPPORTED;default:return MULIB_USB_IO;}}
++static int mulib_usbh_ctl_(void *ctx,const mulib_usb_setup *s,void *buf,unsigned ms,size_t *actual){mulib_usb_host *h=(mulib_usb_host*)ctx;struct usbdevfs_ctrltransfer q;memset(&q,0,sizeof q);q.bRequestType=s->type;q.bRequest=s->request;q.wValue=s->value;q.wIndex=s->index;q.wLength=s->length;q.timeout=ms;q.data=buf;int r=ioctl(h->fd,USBDEVFS_CONTROL,&q);if(r<0)return mulib_usbh_errno_(h);*actual=(size_t)r;return 0;}
++static int mulib_usbh_xfer_(void *ctx,uint8_t ep,void *buf,size_t n,unsigned ms,size_t *actual){mulib_usb_host *h=(mulib_usb_host*)ctx;if(n>INT_MAX)return MULIB_USB_INVALID;if(h->claimed<0)return MULIB_USB_ACCESS;struct usbdevfs_bulktransfer q;memset(&q,0,sizeof q);q.ep=ep;q.len=(unsigned)n;q.timeout=ms;q.data=buf;int r=ioctl(h->fd,USBDEVFS_BULK,&q);if(r<0)return mulib_usbh_errno_(h);*actual=(size_t)r;return 0;}
++static int mulib_usbh_clear_(void *ctx,uint8_t ep){mulib_usb_host *h=(mulib_usb_host*)ctx;unsigned e=ep;return ioctl(h->fd,USBDEVFS_CLEAR_HALT,&e)<0?mulib_usbh_errno_(h):0;}
++#elif defined(_WIN32)
++static int mulib_usbh_winerr_(mulib_usb_host *h,DWORD e){h->error=e;switch(e){case ERROR_SEM_TIMEOUT:case ERROR_TIMEOUT:return MULIB_USB_TIMEOUT;case ERROR_ACCESS_DENIED:return MULIB_USB_ACCESS;case ERROR_SHARING_VIOLATION:case ERROR_BUSY:return MULIB_USB_BUSY;case ERROR_DEVICE_NOT_CONNECTED:case ERROR_FILE_NOT_FOUND:return MULIB_USB_GONE;case ERROR_NOT_SUPPORTED:return MULIB_USB_UNSUPPORTED;default:return MULIB_USB_IO;}}
++/* Wait for completion even after cancellation, so stack OVERLAPPED and buffer remain valid. */
++static int mulib_usbh_finish_(mulib_usb_host *h,OVERLAPPED *ov,BOOL ok,DWORD initial,unsigned ms,size_t *actual){DWORD got=0;int rc=0;if(ok){if(!h->result(h->iface,ov,&got,FALSE))rc=mulib_usbh_winerr_(h,GetLastError());else *actual=(size_t)got;}else if(initial!=ERROR_IO_PENDING)rc=mulib_usbh_winerr_(h,initial);else{DWORD wait=WaitForSingleObject(ov->hEvent,ms?ms:INFINITE);if(wait!=WAIT_OBJECT_0){DWORD err=wait==WAIT_TIMEOUT?ERROR_SEM_TIMEOUT:GetLastError();CancelIoEx(h->file,ov);h->result(h->iface,ov,&got,TRUE);rc=mulib_usbh_winerr_(h,err);}else if(!h->result(h->iface,ov,&got,FALSE))rc=mulib_usbh_winerr_(h,GetLastError());else *actual=(size_t)got;}CloseHandle(ov->hEvent);return rc;}
++static int mulib_usbh_ctl_(void *ctx,const mulib_usb_setup *s,void *buf,unsigned ms,size_t *actual){mulib_usb_host *h=(mulib_usb_host*)ctx;OVERLAPPED ov;memset(&ov,0,sizeof ov);ov.hEvent=CreateEventW(NULL,TRUE,FALSE,NULL);if(!ov.hEvent)return mulib_usbh_winerr_(h,GetLastError());WINUSB_SETUP_PACKET q;q.RequestType=s->type;q.Request=s->request;q.Value=s->value;q.Index=s->index;q.Length=s->length;ULONG got=0;BOOL ok=h->control(h->iface,q,(PUCHAR)buf,s->length,&got,&ov);DWORD e=ok?0:GetLastError();return mulib_usbh_finish_(h,&ov,ok,e,ms,actual);}
++static int mulib_usbh_xfer_(void *ctx,uint8_t ep,void *buf,size_t n,unsigned ms,size_t *actual){mulib_usb_host *h=(mulib_usb_host*)ctx;if(n>ULONG_MAX)return MULIB_USB_INVALID;if(h->claimed<0)return MULIB_USB_ACCESS;OVERLAPPED ov;memset(&ov,0,sizeof ov);ov.hEvent=CreateEventW(NULL,TRUE,FALSE,NULL);if(!ov.hEvent)return mulib_usbh_winerr_(h,GetLastError());ULONG got=0;BOOL ok=(ep&128)?h->read(h->iface,ep,(PUCHAR)buf,(ULONG)n,&got,&ov):h->write(h->iface,ep,(PUCHAR)buf,(ULONG)n,&got,&ov);DWORD e=ok?0:GetLastError();return mulib_usbh_finish_(h,&ov,ok,e,ms,actual);}
++static int mulib_usbh_clear_(void *ctx,uint8_t ep){mulib_usb_host *h=(mulib_usb_host*)ctx;return h->reset(h->iface,ep)?0:mulib_usbh_winerr_(h,GetLastError());}
++#endif
++int mulib_usb_host_open(mulib_usb_host **out,const char *path,int idx){if(!out)return MULIB_USB_INVALID;*out=NULL;if(!path||!*path||idx< -1||idx>255)return MULIB_USB_INVALID;
++#if defined(__linux__) || defined(_WIN32)
++ mulib_usb_host *h=(mulib_usb_host*)calloc(1,sizeof *h);if(!h)return MULIB_USB_NOSPACE;h->claimed=-1;
++#if defined(__linux__)
++ if(idx!=-1){free(h);return MULIB_USB_INVALID;}int flags=O_RDWR;
++#ifdef O_CLOEXEC
++ flags|=O_CLOEXEC;
++#endif
++ h->fd=open(path,flags);if(h->fd<0){int rc=mulib_usbh_errno_(h);free(h);return rc;}if(fcntl(h->fd,F_SETFD,FD_CLOEXEC)<0){int rc=mulib_usbh_errno_(h);close(h->fd);free(h);return rc;}
++#else
++ h->file=INVALID_HANDLE_VALUE;int rc=MULIB_USB_IO;wchar_t *w=NULL;USB_INTERFACE_DESCRIPTOR desc;int count=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path,-1,NULL,0);if(count<=0){rc=MULIB_USB_INVALID;goto failed;}w=(wchar_t*)calloc((size_t)count,sizeof *w);if(!w){rc=MULIB_USB_NOSPACE;goto failed;}if(!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path,-1,w,count)){rc=MULIB_USB_INVALID;goto failed;}h->file=CreateFileW(w,GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,NULL,OPEN_EXISTING,FILE_FLAG_OVERLAPPED,NULL);free(w);w=NULL;if(h->file==INVALID_HANDLE_VALUE){rc=mulib_usbh_winerr_(h,GetLastError());goto failed;}
++ h->dll=LoadLibraryExW(L"winusb.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);if(!h->dll){rc=MULIB_USB_UNSUPPORTED;goto failed;}
++#define MULIB_USBH_LOAD(field,name) do{FARPROC p=GetProcAddress(h->dll,name);if(!p||sizeof p!=sizeof h->field){rc=MULIB_USB_UNSUPPORTED;goto failed;}memcpy(&h->field,&p,sizeof p);}while(0)
++ MULIB_USBH_LOAD(init,"WinUsb_Initialize");MULIB_USBH_LOAD(free_iface,"WinUsb_Free");MULIB_USBH_LOAD(associated,"WinUsb_GetAssociatedInterface");MULIB_USBH_LOAD(query,"WinUsb_QueryInterfaceSettings");MULIB_USBH_LOAD(alt,"WinUsb_SetCurrentAlternateSetting");MULIB_USBH_LOAD(control,"WinUsb_ControlTransfer");MULIB_USBH_LOAD(read,"WinUsb_ReadPipe");MULIB_USBH_LOAD(write,"WinUsb_WritePipe");MULIB_USBH_LOAD(reset,"WinUsb_ResetPipe");MULIB_USBH_LOAD(result,"WinUsb_GetOverlappedResult");
++#undef MULIB_USBH_LOAD
++ if(!h->init(h->file,&h->base)){rc=mulib_usbh_winerr_(h,GetLastError());goto failed;}h->iface=h->base;if(idx>=0&&!h->associated(h->base,(UCHAR)idx,&h->iface)){h->iface=h->base;rc=mulib_usbh_winerr_(h,GetLastError());goto failed;}if(!h->query(h->iface,0,&desc)){rc=mulib_usbh_winerr_(h,GetLastError());goto failed;}h->number=desc.bInterfaceNumber;
++#endif
++ *out=h;return 0;
++#if defined(_WIN32)
++ failed:free(w);mulib_usb_host_close(h);return rc;
++#endif
++#else
++ (void)idx;return MULIB_USB_UNSUPPORTED;
++#endif
++}
++void mulib_usb_host_close(mulib_usb_host *h){if(!h)return;
++#if defined(__linux__)
++ close(h->fd);
++#elif defined(_WIN32)
++ if(h->iface&&h->iface!=h->base)h->free_iface(h->iface);
++ if(h->base)h->free_iface(h->base);
++ if(h->file!=INVALID_HANDLE_VALUE)CloseHandle(h->file);
++ if(h->dll)FreeLibrary(h->dll);
++#endif
++ free(h);}
++int mulib_usb_host_claim(mulib_usb_host *h,uint8_t num){if(!h)return MULIB_USB_INVALID;if(h->claimed==num)return 0;if(h->claimed>=0)return MULIB_USB_BUSY;
++#if defined(__linux__)
++ unsigned i=num;if(ioctl(h->fd,USBDEVFS_CLAIMINTERFACE,&i)<0)return mulib_usbh_errno_(h);
++#elif defined(_WIN32)
++ if(h->number!=num)return MULIB_USB_INVALID;
++#else
++ return MULIB_USB_UNSUPPORTED;
++#endif
++ h->claimed=num;return 0;}
++int mulib_usb_host_release(mulib_usb_host *h,uint8_t num){if(!h||h->claimed!=num)return MULIB_USB_INVALID;
++#if defined(__linux__)
++ unsigned i=num;if(ioctl(h->fd,USBDEVFS_RELEASEINTERFACE,&i)<0)return mulib_usbh_errno_(h);
++#endif
++ h->claimed=-1;return 0;}
++int mulib_usb_host_alt(mulib_usb_host *h,uint8_t num,uint8_t alt){if(!h||h->claimed!=num)return MULIB_USB_INVALID;
++#if defined(__linux__)
++ struct usbdevfs_setinterface q;q.interface=num;q.altsetting=alt;return ioctl(h->fd,USBDEVFS_SETINTERFACE,&q)<0?mulib_usbh_errno_(h):0;
++#elif defined(_WIN32)
++ return h->alt(h->iface,alt)?0:mulib_usbh_winerr_(h,GetLastError());
++#else
++ (void)alt;return MULIB_USB_UNSUPPORTED;
++#endif
++}
++mulib_usb_transport mulib_usb_host_transport(mulib_usb_host *h){mulib_usb_transport t;memset(&t,0,sizeof t);
++#if defined(__linux__) || defined(_WIN32)
++ if(h){t.ctx=h;t.control=mulib_usbh_ctl_;t.transfer=mulib_usbh_xfer_;t.clear_halt=mulib_usbh_clear_;}
++#else
++ (void)h;
++#endif
++ return t;}
++unsigned long mulib_usb_host_error(const mulib_usb_host *h){return h?h->error:0;}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-usb.h b/millstone/kernels/mulib-usb.h
+new file mode 100644
+index 0000000..0f79936
+--- /dev/null
++++ b/millstone/kernels/mulib-usb.h
+@@ -0,0 +1,74 @@
++/* Portable USB host protocol primitives. Define MULIB_IMPL_USB once. MIT. */
++#ifndef MULIB_USB_H
++#define MULIB_USB_H
++#include <stddef.h>
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef enum { MULIB_USB_OK=0, MULIB_USB_INVALID=-1, MULIB_USB_IO=-2,
++ MULIB_USB_TIMEOUT=-3, MULIB_USB_STALL=-4, MULIB_USB_UNSUPPORTED=-5,
++ MULIB_USB_BUSY=-6, MULIB_USB_ACCESS=-7, MULIB_USB_GONE=-8,
++ MULIB_USB_PROTOCOL=-9, MULIB_USB_NOSPACE=-10, MULIB_USB_COMMAND_FAILED=-11 } mulib_usb_status;
++typedef struct { uint8_t type, request; uint16_t value,index,length; } mulib_usb_setup;
++typedef struct { const uint8_t *data; size_t length; uint8_t type; } mulib_usb_descriptor;
++typedef struct { const uint8_t *data; size_t length, offset; } mulib_usb_iterator;
++typedef struct { uint16_t usb,vid,pid,release; uint8_t cls,subclass,protocol,packet0,manufacturer,product,serial,configurations; } mulib_usb_device;
++typedef struct { uint8_t number,alternate,endpoints,cls,subclass,protocol,string_index; } mulib_usb_interface;
++typedef struct { uint8_t address,attributes,interval; uint16_t max_packet; } mulib_usb_endpoint;
++uint16_t mulib_usb_le16(const uint8_t *p);
++uint32_t mulib_usb_le32(const uint8_t *p);
++void mulib_usb_put16(uint8_t *p,uint16_t v);
++void mulib_usb_put32(uint8_t *p,uint32_t v);
++void mulib_usb_setup_pack(uint8_t out[8],const mulib_usb_setup *s);
++int mulib_usb_setup_unpack(mulib_usb_setup *s,const uint8_t *p,size_t n);
++/* Returns 1 descriptor, 0 end, negative malformed. Views borrow input. */
++int mulib_usb_next(mulib_usb_iterator *it,mulib_usb_descriptor *d);
++int mulib_usb_config(mulib_usb_iterator *it,const uint8_t *p,size_t n);
++int mulib_usb_device_parse(mulib_usb_device *d,const uint8_t *p,size_t n);
++int mulib_usb_interface_parse(mulib_usb_interface *i,const mulib_usb_descriptor *d);
++int mulib_usb_endpoint_parse(mulib_usb_endpoint *e,const mulib_usb_descriptor *d);
++/* UTF-16LE USB string descriptor to UTF-8. Output includes NUL, length excludes it. */
++int mulib_usb_string(const uint8_t *p,size_t n,char *out,size_t cap,size_t *written);
++/* All callbacks return status and set actual count on success. Caller serializes access. */
++typedef struct {
++ void *ctx;
++ int (*control)(void *,const mulib_usb_setup *,void *,unsigned,size_t *);
++ int (*transfer)(void *,uint8_t,void *,size_t,unsigned,size_t *);
++ int (*clear_halt)(void *,uint8_t);
++} mulib_usb_transport;
++int mulib_usb_control(const mulib_usb_transport *t,const mulib_usb_setup *s,void *buf,size_t cap,unsigned timeout,size_t *actual);
++int mulib_usb_transfer(const mulib_usb_transport *t,uint8_t ep,void *buf,size_t n,unsigned timeout,size_t *actual);
++int mulib_usb_clear_halt(const mulib_usb_transport *t,uint8_t ep);
++int mulib_usb_get_descriptor(const mulib_usb_transport *t,uint8_t type,uint8_t idx,uint16_t lang,void *buf,size_t n,unsigned timeout,size_t *actual);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_USB) && !defined(MULIB_USB_IMPLEMENTED)
++#define MULIB_USB_IMPLEMENTED
++#include <string.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++uint16_t mulib_usb_le16(const uint8_t *p){return (uint16_t)(p[0]|((uint16_t)p[1]<<8));}
++uint32_t mulib_usb_le32(const uint8_t *p){return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
++void mulib_usb_put16(uint8_t *p,uint16_t v){p[0]=(uint8_t)v;p[1]=(uint8_t)(v>>8);}
++void mulib_usb_put32(uint8_t *p,uint32_t v){for(unsigned i=0;i<4;i++)p[i]=(uint8_t)(v>>(8*i));}
++void mulib_usb_setup_pack(uint8_t out[8],const mulib_usb_setup *s){out[0]=s->type;out[1]=s->request;mulib_usb_put16(out+2,s->value);mulib_usb_put16(out+4,s->index);mulib_usb_put16(out+6,s->length);}
++int mulib_usb_setup_unpack(mulib_usb_setup *s,const uint8_t *p,size_t n){if(!s||!p||n!=8)return MULIB_USB_INVALID;s->type=p[0];s->request=p[1];s->value=mulib_usb_le16(p+2);s->index=mulib_usb_le16(p+4);s->length=mulib_usb_le16(p+6);return 0;}
++int mulib_usb_next(mulib_usb_iterator *it,mulib_usb_descriptor *d){if(!it||!d||it->offset>it->length||(!it->data&&it->length))return MULIB_USB_INVALID;if(it->offset==it->length)return 0;size_t left=it->length-it->offset;const uint8_t *p=it->data+it->offset;if(left<2||p[0]<2||p[0]>left)return MULIB_USB_PROTOCOL;d->data=p;d->length=p[0];d->type=p[1];it->offset+=p[0];return 1;}
++int mulib_usb_config(mulib_usb_iterator *it,const uint8_t *p,size_t n){if(!it||!p||n<9||p[0]!=9||p[1]!=2)return MULIB_USB_INVALID;size_t total=mulib_usb_le16(p+2);if(total<9||total>n)return MULIB_USB_PROTOCOL;mulib_usb_iterator check={p,total,0};mulib_usb_descriptor d;int rc;while((rc=mulib_usb_next(&check,&d))>0){}if(rc<0)return rc;it->data=p;it->length=total;it->offset=0;return 0;}
++int mulib_usb_device_parse(mulib_usb_device *d,const uint8_t *p,size_t n){if(!d||!p||n<18||p[0]!=18||p[1]!=1)return MULIB_USB_INVALID;d->usb=mulib_usb_le16(p+2);d->cls=p[4];d->subclass=p[5];d->protocol=p[6];d->packet0=p[7];d->vid=mulib_usb_le16(p+8);d->pid=mulib_usb_le16(p+10);d->release=mulib_usb_le16(p+12);d->manufacturer=p[14];d->product=p[15];d->serial=p[16];d->configurations=p[17];return 0;}
++int mulib_usb_interface_parse(mulib_usb_interface *i,const mulib_usb_descriptor *d){if(!i||!d||!d->data||d->type!=4||d->length<9)return MULIB_USB_INVALID;const uint8_t *p=d->data;i->number=p[2];i->alternate=p[3];i->endpoints=p[4];i->cls=p[5];i->subclass=p[6];i->protocol=p[7];i->string_index=p[8];return 0;}
++static int mulib_usb_ep_valid_(uint8_t e){return (e&15)!=0 && (e&0x70)==0;}
++int mulib_usb_endpoint_parse(mulib_usb_endpoint *e,const mulib_usb_descriptor *d){if(!e||!d||!d->data||d->type!=5||d->length<7||!mulib_usb_ep_valid_(d->data[2]))return MULIB_USB_INVALID;const uint8_t *p=d->data;e->address=p[2];e->attributes=p[3];e->max_packet=mulib_usb_le16(p+4);e->interval=p[6];return 0;}
++int mulib_usb_string(const uint8_t *p,size_t n,char *out,size_t cap,size_t *written){if(!p||n<2||p[1]!=3||p[0]<2||p[0]>n||(p[0]&1)||!out||!written)return MULIB_USB_INVALID;char tmp[384];size_t k=0;for(size_t i=2;i<p[0];i+=2){uint32_t cp=mulib_usb_le16(p+i);if(cp>=0xd800&&cp<=0xdbff){if(i+3>=p[0])return MULIB_USB_PROTOCOL;uint32_t low=mulib_usb_le16(p+i+2);if(low<0xdc00||low>0xdfff)return MULIB_USB_PROTOCOL;cp=0x10000+((cp-0xd800)<<10)+(low-0xdc00);i+=2;}else if(cp>=0xdc00&&cp<=0xdfff)return MULIB_USB_PROTOCOL;if(cp<128)tmp[k++]=(char)cp;else if(cp<2048){tmp[k++]=(char)(0xc0|(cp>>6));tmp[k++]=(char)(0x80|(cp&63));}else if(cp<65536){tmp[k++]=(char)(0xe0|(cp>>12));tmp[k++]=(char)(0x80|((cp>>6)&63));tmp[k++]=(char)(0x80|(cp&63));}else{tmp[k++]=(char)(0xf0|(cp>>18));tmp[k++]=(char)(0x80|((cp>>12)&63));tmp[k++]=(char)(0x80|((cp>>6)&63));tmp[k++]=(char)(0x80|(cp&63));}}if(cap<=k)return MULIB_USB_NOSPACE;memcpy(out,tmp,k);out[k]=0;*written=k;return 0;}
++int mulib_usb_control(const mulib_usb_transport *t,const mulib_usb_setup *s,void *buf,size_t cap,unsigned timeout,size_t *actual){if(actual)*actual=0;if(!t||!s||!actual||s->length>cap||(s->length&&!buf))return MULIB_USB_INVALID;if(!t->control)return MULIB_USB_UNSUPPORTED;size_t got=0;int rc=t->control(t->ctx,s,buf,timeout,&got);if(rc)return rc;if(got>s->length)return MULIB_USB_PROTOCOL;*actual=got;return 0;}
++int mulib_usb_transfer(const mulib_usb_transport *t,uint8_t ep,void *buf,size_t n,unsigned timeout,size_t *actual){if(actual)*actual=0;if(!t||!actual||!mulib_usb_ep_valid_(ep)||(n&&!buf))return MULIB_USB_INVALID;if(!t->transfer)return MULIB_USB_UNSUPPORTED;size_t got=0;int rc=t->transfer(t->ctx,ep,buf,n,timeout,&got);if(rc)return rc;if(got>n)return MULIB_USB_PROTOCOL;*actual=got;return 0;}
++int mulib_usb_clear_halt(const mulib_usb_transport *t,uint8_t ep){if(!t||!mulib_usb_ep_valid_(ep))return MULIB_USB_INVALID;return t->clear_halt?t->clear_halt(t->ctx,ep):MULIB_USB_UNSUPPORTED;}
++int mulib_usb_get_descriptor(const mulib_usb_transport *t,uint8_t type,uint8_t idx,uint16_t lang,void *buf,size_t n,unsigned timeout,size_t *actual){if(n>65535)return MULIB_USB_INVALID;mulib_usb_setup s={0x80,6,(uint16_t)(((uint16_t)type<<8)|idx),lang,(uint16_t)n};return mulib_usb_control(t,&s,buf,n,timeout,actual);}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/manual/mulib-usb-discovery.md b/millstone/manual/mulib-usb-discovery.md
+new file mode 100644
+index 0000000..237ce75
+--- /dev/null
++++ b/millstone/manual/mulib-usb-discovery.md
+@@ -0,0 +1,14 @@
++# USB discovery (`mulib-usb-discovery.h`)
++
++Define `MULIB_IMPL_USB_DISCOVERY` once. `mulib_usb_discover` enumerates Linux
++usbfs paths `/dev/bus/usb/BBB/DDD`, or present Windows device interface paths
++for a caller-provided interface class GUID. The latter must match the installed
++WinUSB driver/device interface registration; a generic USB interface GUID does
++not imply WinUSB access. `mulib_usb_guid_parse` accepts canonical GUID syntax
++with optional braces, platform independently. Windows uses the system SetupAPI
++DLL dynamically, not an external dependency. Paths are UTF-8; the callback may
++copy but must not retain the pointer. Returning zero stops successfully; the
++count includes the final visited item. Enumeration order is unspecified and
++hot unplug can invalidate paths. Linux absence of usbfs yields an empty list;
++unsupported OSes return `MULIB_USB_UNSUPPORTED`. No device identity metadata is
++inferred from a path; open a device and fetch its descriptor to get VID/PID.
+diff --git a/millstone/manual/mulib-usb-host.md b/millstone/manual/mulib-usb-host.md
+new file mode 100644
+index 0000000..95a6fd7
+--- /dev/null
++++ b/millstone/manual/mulib-usb-host.md
+@@ -0,0 +1,43 @@
++# USB native host (`mulib-usb-host.h`)
++
++Define `MULIB_IMPL_USB` and `MULIB_IMPL_USB_HOST` once (or link the corresponding
++implementation TUs). Linux uses the kernel usbfs ioctls and Win32 uses the
++Microsoft OS WinUSB DLL, loaded from System32 at runtime. No libusb or vendor
++library is required. Windows requires a modern Windows SDK with WinUSB headers
++and Windows 8+ (or a compatible updated system) at runtime. It is not a driver.
++
++1. Enumerate paths using `mulib-usb-discovery.h`, or obtain a path from the OS.
++2. Call `mulib_usb_host_open(&h, path, -1)`. Linux path: `/dev/bus/usb/001/005`.
++   Windows: a UTF-8 device interface path from SetupAPI. Use associated-interface
++   index 0..255 to select a WinUSB associated interface; this is **not** the USB
++   bInterfaceNumber. Linux only accepts -1.
++3. Obtain a borrowed `mulib_usb_transport` with `mulib_usb_host_transport(h)`.
++   Query descriptors and determine the desired interface/endpoint addresses.
++4. Claim that USB interface number with `mulib_usb_host_claim`. Linux performs
++   the kernel claim. Windows checks the selected interface number and records
++   ownership of the session; WinUSB owns OS-level access.
++5. Transfer through `mulib_usb_control` and `mulib_usb_transfer`; select alternate
++   settings with `mulib_usb_host_alt`, reset halted endpoints with clear_halt.
++6. Release and close. A transport is invalid after the host closes.
++
++Linux supports synchronous control and bulk/interrupt endpoint I/O. It does not
++unbind drivers or reset/reconfigure devices automatically. Access depends on
++permissions and interface availability. Do not detach a storage or input driver
++in use. The Windows device interface must already be bound to WinUSB; normal
++HID, storage, and CDC devices often use their class drivers instead. Windows uses
++one overlapped I/O operation at a time; a timeout requests cancellation and
++waits for completion before returning. Driver cancellation may take longer than
++the requested timeout. Windows error codes are not always sufficient to
++identify endpoint STALL; generic failures are reported as I/O errors.
++
++No native raw host backend for macOS/BSD, asynchronous queue, hotplug monitor,
++USB isochronous transfer, host-controller driver, USB gadget stack, or automatic
++configuration selection is supplied. The portable transport supports custom
++backends. For OS-managed serial-class devices use `mulib-usb-serial.h`.
++
++The Linux implementation and failure paths were compiled/tested without real
++USB hardware. Windows implementation is source-only here, not compiled or
++hardware-tested. The last OS error is available on an open handle, not after a
++failed open. No concurrent access, close during transfers, or signal-handler use.
++
++Reference: https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/using-winusb-api-to-communicate-with-a-usb-device
+diff --git a/millstone/manual/mulib-usb.md b/millstone/manual/mulib-usb.md
+new file mode 100644
+index 0000000..f216fbc
+--- /dev/null
++++ b/millstone/manual/mulib-usb.md
+@@ -0,0 +1,30 @@
++# USB core (`mulib-usb.h`)
++
++Portable C11 USB setup packet, descriptor and transport primitives. Define
++`MULIB_IMPL_USB` in one translation unit. All statuses are zero on success or
++negative `mulib_usb_status` values, except the iterator (1 item, 0 end, negative
++error). No packed-struct casts, OS dependencies, or third-party code.
++
++- `mulib_usb_setup_pack/unpack`: 8-byte USB request header in wire byte order.
++- `mulib_usb_device_parse`: 18-byte standard device descriptor.
++- `mulib_usb_config`, `mulib_usb_next`: validate configuration bounds and iterate
++  length-delimited descriptors, including class-specific records. This is
++  structural validation, not a complete USB specification conformance validator.
++- `mulib_usb_interface_parse`, `mulib_usb_endpoint_parse`: standard descriptors.
++- `mulib_usb_string`: strict UTF-16LE surrogate handling, UTF-8 output. Use the
++  returned length (USB strings can contain NUL); index zero is a LANGID table,
++  not text. Caller supplies storage and retains input while views are in use.
++- `mulib_usb_control`, `mulib_usb_transfer`, `mulib_usb_clear_halt`: validated
++  synchronous transport dispatch. No implicit retries. Short transfers are
++  reported through `actual`. On failure the transfer buffer may be modified;
++  the reported byte count is zero. Control length is restricted to 16 bits.
++- `mulib_usb_get_descriptor`: standard device-recipient GET_DESCRIPTOR.
++  For interface-specific descriptors construct the setup request explicitly.
++
++Transport callbacks borrow the buffer for the duration of a call; no callback
++may retain it. Timeout is in milliseconds (zero means no deadline for native
++host transports). The caller must serialize use of each context, including
++close. A custom backend can implement the three callbacks on other operating
++systems or embedded hosts; no OS-specific handle appears in the protocol API.
++
++Compile: `cc -std=c11 -Ikernels tests/test_usb.c -o /tmp/test-usb`.
+diff --git a/millstone/tests/test_usb.c b/millstone/tests/test_usb.c
+new file mode 100644
+index 0000000..833aa90
+--- /dev/null
++++ b/millstone/tests/test_usb.c
+@@ -0,0 +1,6 @@
++#define MULIB_IMPL_USB
++#include "mulib-usb.h"
++#include <assert.h>
++#include <string.h>
++static int mock(void *ctx,const mulib_usb_setup *s,void *buf,unsigned ms,size_t *actual){(void)ctx;assert(s->type==128&&s->request==6&&s->value==0x100&&ms==42);memset(buf,0,s->length);*actual=s->length;return 0;}
++int main(void){uint8_t raw[8];mulib_usb_setup s={0x80,6,0x100,0x409,18},d;mulib_usb_setup_pack(raw,&s);const uint8_t expected[]={0x80,6,0,1,9,4,18,0};assert(!memcmp(raw,expected,8));assert(!mulib_usb_setup_unpack(&d,raw,8)&&d.index==0x409);const uint8_t config[]={9,2,25,0,1,1,0,128,50,9,4,0,0,1,3,1,1,0,7,5,0x81,3,8,0,10};mulib_usb_iterator it;mulib_usb_descriptor view;mulib_usb_interface i;mulib_usb_endpoint ep;assert(!mulib_usb_config(&it,config,sizeof config));assert(mulib_usb_next(&it,&view)==1);assert(mulib_usb_next(&it,&view)==1&&!mulib_usb_interface_parse(&i,&view)&&i.cls==3);assert(mulib_usb_next(&it,&view)==1&&!mulib_usb_endpoint_parse(&ep,&view)&&ep.address==0x81&&ep.max_packet==8);assert(!mulib_usb_next(&it,&view));assert(mulib_usb_config(&it,config,sizeof config-1)<0);uint8_t bad[]={0,5};it.data=bad;it.length=2;it.offset=0;assert(mulib_usb_next(&it,&view)<0);const uint8_t str[]={8,3,65,0,0x3d,0xd8,0,0xde};char text[8];size_t n;assert(!mulib_usb_string(str,sizeof str,text,sizeof text,&n)&&n==5&&!memcmp(text,"A\xf0\x9f\x98\x80",6));assert(mulib_usb_string(str,sizeof str,text,5,&n)==MULIB_USB_NOSPACE);mulib_usb_transport t={NULL,mock,NULL,NULL};uint8_t b[18];assert(!mulib_usb_get_descriptor(&t,1,0,0,b,18,42,&n)&&n==18);assert(mulib_usb_transfer(&t,0x80,b,18,1,&n)==MULIB_USB_INVALID);return 0;}
+diff --git a/millstone/tests/test_usb_discovery.c b/millstone/tests/test_usb_discovery.c
+new file mode 100644
+index 0000000..36b4e1a
+--- /dev/null
++++ b/millstone/tests/test_usb_discovery.c
+@@ -0,0 +1,11 @@
++#define MULIB_IMPL_USB_DISCOVERY
++#include "mulib-usb-discovery.h"
++#include <assert.h>
++static int visit(void *ctx,const char *path){int *calls=(int*)ctx;assert(path&&*path);++*calls;return 0;}
++int main(void){mulib_usb_guid g;assert(!mulib_usb_guid_parse("{12345678-9abc-def0-1234-56789abcdef0}",&g));assert(g.a==0x12345678&&g.b==0x9abc&&g.c==0xdef0&&g.d[7]==0xf0);assert(mulib_usb_guid_parse("12345678-9abc-def0-1234-56789abcdefg",&g)<0);size_t n;int calls=0;assert(mulib_usb_discover(NULL,NULL,&calls,&n)==MULIB_USB_INVALID);
++#if defined(__linux__)
++int rc=mulib_usb_discover(NULL,visit,&calls,&n);assert(rc<=0&&n==(size_t)calls&&calls<=1);
++#else
++(void)visit;
++#endif
++return 0;}
+diff --git a/millstone/tests/test_usb_host.c b/millstone/tests/test_usb_host.c
+new file mode 100644
+index 0000000..4293fdb
+--- /dev/null
++++ b/millstone/tests/test_usb_host.c
+@@ -0,0 +1,5 @@
++#define MULIB_IMPL_USB
++#define MULIB_IMPL_USB_HOST
++#include "mulib-usb-host.h"
++#include <assert.h>
++int main(void){mulib_usb_host *h=NULL;assert(mulib_usb_host_open(&h,NULL,-1)==MULIB_USB_INVALID&&!h);assert(mulib_usb_host_open(&h,"/mulib-usb-device-does-not-exist-928321",-1)<0&&!h);mulib_usb_transport t=mulib_usb_host_transport(NULL);assert(!t.ctx&&!t.control);mulib_usb_host_close(NULL);return 0;}

@@ -1,0 +1,88 @@
+From c9097b6838ec4b2f1c0d776b1a71531060c4f70f Mon Sep 17 00:00:00 2001
+From: ObjChain Contributions <objchain@localhost>
+Date: Tue, 15 Dec 2026 00:58:30 +0200
+Subject: [PATCH 02/12] Implement checked section, symbol, and relocation
+ records
+
+---
+ sandstone/objchain/builder.c  | 43 +++++++++++++++++++++++++++++++++++
+ sandstone/objchain/sections.c | 21 +++++++++++++++++
+ 2 files changed, 64 insertions(+)
+
+diff --git a/sandstone/objchain/builder.c b/sandstone/objchain/builder.c
+index e69de29bb..dabbde6ab 100644
+--- a/sandstone/objchain/builder.c
++++ b/sandstone/objchain/builder.c
+@@ -0,0 +1,43 @@
++#include "objchain.h"
++#include <stdlib.h>
++void oc_free(OcObject *o) {
++    for(size_t i=0;i<o->ns;++i) { free(o->sec[i].name); free(o->sec[i].b.p); }
++    for(size_t i=0;i<o->ny;++i) free(o->sym[i].name);
++    free(o->sec); free(o->sym); free(o->rel); *o=(OcObject){0};
++}
++int oc_symbol(OcObject *o,OcSymbol s,uint32_t *id,OcError *e) {
++    if(!s.name || (s.section>=o->ns && s.section!=OC_ABS && s.section!=OC_UNDEF))
++        return oc_error(e,"invalid symbol");
++    void *v=oc_reserve(o->sym,&o->cy,o->ny+1,sizeof *o->sym,e);
++    if(!v) return -1;
++    o->sym=v; s.name=oc_string(s.name,e); if(!s.name) return -1;
++    *id=(uint32_t)o->ny; o->sym[o->ny++]=s; return 0;
++}
++int oc_reloc(OcObject *o,OcReloc r,OcError *e) {
++    if(r.section>=o->ns || r.symbol>=o->ny) return oc_error(e,"invalid relocation index");
++    void *v=oc_reserve(o->rel,&o->cr,o->nr+1,sizeof *o->rel,e);
++    if(!v) return -1;
++    o->rel=v; o->rel[o->nr++]=r; return 0;
++}
++int oc_check(const OcObject *o,OcError *e) {
++    for(size_t i=0;i<o->ns;++i) {
++        const OcSection *s=o->sec+i;
++        if(!s->name || !*s->name || !oc_alignment(s->align) || s->size>OC_MAX ||
++           s->b.n!=(s->type==SHT_NOBITS?0:s->size))
++            return oc_error(e,"invalid section %zu",i);
++    }
++    for(size_t i=0;i<o->ny;++i) {
++        const OcSymbol *s=o->sym+i;
++        if(!s->name || s->vis>3 || (s->section>=o->ns && s->section!=OC_ABS && s->section!=OC_UNDEF) ||
++           (s->section<o->ns && !oc_range(o->sec[s->section].size,s->value,s->size)))
++            return oc_error(e,"invalid symbol %zu",i);
++    }
++    for(size_t i=0;i<o->nr;++i) {
++        const OcReloc *r=o->rel+i; int w=oc_width(r->type);
++        if(r->section>=o->ns || r->symbol>=o->ny ||
++           !oc_range(o->sec[r->section].size,r->offset,w<0?0u:(unsigned)w) ||
++           (w && o->sec[r->section].type==SHT_NOBITS))
++            return oc_error(e,"invalid relocation %zu",i);
++    }
++    return 0;
++}
+diff --git a/sandstone/objchain/sections.c b/sandstone/objchain/sections.c
+index e69de29bb..4b202d107 100644
+--- a/sandstone/objchain/sections.c
++++ b/sandstone/objchain/sections.c
+@@ -0,0 +1,21 @@
++#include "objchain.h"
++int oc_section(OcObject *o,const char *name,uint32_t type,uint64_t flags,
++               uint64_t align,uint32_t *id,OcError *e) {
++    if(!name || !*name || !oc_alignment(align)) return oc_error(e,"invalid section name or alignment");
++    void *v=oc_reserve(o->sec,&o->cs,o->ns+1,sizeof *o->sec,e);
++    if(!v) return -1;
++    o->sec=v;
++    char *copy=oc_string(name,e); if(!copy) return -1;
++    *id=(uint32_t)o->ns;
++    o->sec[o->ns++]=(OcSection){.name=copy,.type=type,.flags=flags,.align=align};
++    return 0;
++}
++int oc_contents(OcObject *o,uint32_t id,const void *p,size_t n,OcError *e) {
++    if(id>=o->ns) return oc_error(e,"unknown section");
++    OcSection *s=&o->sec[id];
++    if(n>OC_MAX-s->size) return oc_error(e,"section size limit exceeded");
++    if(s->type==SHT_NOBITS) {
++        if(p && n) return oc_error(e,"bytes cannot be stored in NOBITS");
++    } else if(oc_add(&s->b,p,n,e)) return -1;
++    s->size+=n; return 0;
++}
+-- 
+2.56.1
+

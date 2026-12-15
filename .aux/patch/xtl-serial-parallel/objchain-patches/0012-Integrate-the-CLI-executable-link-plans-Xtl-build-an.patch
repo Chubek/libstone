@@ -1,0 +1,792 @@
+From 23ead7bfc2662485fb80760962dd25b39ebca80c Mon Sep 17 00:00:00 2001
+From: ObjChain Contributions <objchain@localhost>
+Date: Tue, 15 Dec 2026 01:04:38 +0200
+Subject: [PATCH 12/12] Integrate the CLI, executable link plans, Xtl build,
+ and regressions
+
+---
+ cornerstone/Xtl/CMakeLists.txt              |  31 ++++--
+ cornerstone/Xtl/tests/CMakeLists.txt        |  60 +++++------
+ sandstone/CMakeLists.txt                    |   4 +
+ sandstone/objchain/CMakeLists.txt           |  63 ++++++++++++
+ sandstone/objchain/CMakePresets.json        |  12 +++
+ sandstone/objchain/README.md                |  73 +++++++++++++
+ sandstone/objchain/builder.c                |   4 +
+ sandstone/objchain/examples/static-link.txl |   5 +
+ sandstone/objchain/objchain.h               |   3 +
+ sandstone/objchain/pathsolve.c              |  17 +++
+ sandstone/objchain/sections.c               |   8 +-
+ sandstone/objchain/spectxl.c                |  72 +++++++++++++
+ sandstone/objchain/startup.c                |  40 ++++++++
+ sandstone/objchain/stdspec/README.md        |   9 ++
+ sandstone/objchain/stdspec/objchain.tcl     |   6 ++
+ sandstone/objchain/tests/CMakeLists.txt     |  14 +++
+ sandstone/objchain/tests/check.py           | 108 ++++++++++++++++++++
+ sandstone/objchain/tests/unit.c             |  23 +++++
+ 18 files changed, 512 insertions(+), 40 deletions(-)
+ create mode 100644 sandstone/objchain/README.md
+ create mode 100644 sandstone/objchain/examples/static-link.txl
+ create mode 100644 sandstone/objchain/tests/CMakeLists.txt
+ create mode 100644 sandstone/objchain/tests/check.py
+ create mode 100644 sandstone/objchain/tests/unit.c
+
+diff --git a/cornerstone/Xtl/CMakeLists.txt b/cornerstone/Xtl/CMakeLists.txt
+index a75a0f506..35183e99e 100644
+--- a/cornerstone/Xtl/CMakeLists.txt
++++ b/cornerstone/Xtl/CMakeLists.txt
+@@ -24,6 +24,16 @@ add_compile_options(-Wall -Wextra -Wpedantic -Wno-unused-parameter)
+ add_compile_definitions(_GNU_SOURCE _DEFAULT_SOURCE _POSIX_C_SOURCE=200809L)
+ 
+ set(XTL_THIRD_PARTY "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party")
++set(_xtl_qbfd "${CMAKE_CURRENT_SOURCE_DIR}/../../yellowstone/qbfd")
++set(_xtl_ffi_default OFF)
++if(EXISTS "${_xtl_qbfd}/qBFD.hpp")
++    set(_xtl_ffi_default ON)
++endif()
++option(XTL_USE_FFI "Enable qBFD-backed foreign loading and dyncall" ${_xtl_ffi_default})
++if(XTL_USE_FFI AND NOT EXISTS "${_xtl_qbfd}/qBFD.hpp")
++    message(FATAL_ERROR "XTL_USE_FFI requires the retired qBFD headers; set XTL_USE_FFI=OFF")
++endif()
++if(XTL_USE_FFI)
+ set(XTL_DYNCALL_DIR "${XTL_THIRD_PARTY}/termlib/third_party/dyncall/dyncall")
+ add_library(xtl_dyncall OBJECT
+     ${XTL_DYNCALL_DIR}/dyncall_call.S
+@@ -36,9 +46,9 @@ add_library(xtl_dyncall OBJECT
+ )
+ set_target_properties(xtl_dyncall PROPERTIES POSITION_INDEPENDENT_CODE ON)
+ set_source_files_properties(${XTL_DYNCALL_DIR}/dyncall_call.S PROPERTIES LANGUAGE ASM)
++endif()
+ 
+ add_library(xtl STATIC
+-    $<TARGET_OBJECTS:xtl_dyncall>
+     src/api/xtl.c
+     src/api/il_api.c
+     src/frontend/liblr_bridge.cpp
+@@ -82,9 +92,6 @@ add_library(xtl STATIC
+     src/il/typeinfer.c
+     src/vm/execute.c
+     src/vm/trace_jit.cpp
+-    src/interop/ffi.c
+-    src/interop/dynalo_loader.cpp
+-    ${CMAKE_CURRENT_SOURCE_DIR}/../../tourchstone/dynload/dynload.cpp
+     src/interop/tcl_compat.c
+     src/interop/tcl_async.c
+     src/interop/tcl_format.c
+@@ -115,17 +122,23 @@ else()
+         src/platform/unix/socket.c
+     )
+ endif()
+-set_source_files_properties(src/runtime/builtins.c PROPERTIES COMPILE_DEFINITIONS Xtl_RegisterBuiltins=Xtl_RegisterBuiltins_Base)
++if(XTL_USE_FFI)
++    target_sources(xtl PRIVATE
++        $<TARGET_OBJECTS:xtl_dyncall>
++        src/interop/ffi.c src/interop/dynalo_loader.cpp
++        ${CMAKE_CURRENT_SOURCE_DIR}/../../tourchstone/dynload/dynload.cpp)
++    target_include_directories(xtl SYSTEM PRIVATE "${XTL_DYNCALL_DIR}"
++        "${CMAKE_CURRENT_SOURCE_DIR}/../../tourchstone" "${_xtl_qbfd}")
++    set_source_files_properties(src/runtime/builtins.c PROPERTIES
++        COMPILE_DEFINITIONS Xtl_RegisterBuiltins=Xtl_RegisterBuiltins_Base)
++endif()
+ target_include_directories(xtl PUBLIC
+     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+ )
+ target_include_directories(xtl PRIVATE src src/frontend src/il src/runtime src/vm)
+ target_include_directories(xtl SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../firestone")
+-target_include_directories(xtl SYSTEM PRIVATE "${XTL_DYNCALL_DIR}"
+-    "${CMAKE_CURRENT_SOURCE_DIR}/../../tourchstone"
+-    "${CMAKE_CURRENT_SOURCE_DIR}/../../yellowstone/qbfd"
+-    "${XTL_THIRD_PARTY}/metatk/DSLtk")
++target_include_directories(xtl SYSTEM PRIVATE "${XTL_THIRD_PARTY}/metatk/DSLtk")
+ target_link_libraries(xtl PRIVATE ${CMAKE_DL_LIBS} PkgConfig::XTL_TOMMATH PkgConfig::XTL_PCRE2 ZLIB::ZLIB)
+ set(XTL_PC_PRIVATE_LIBS "")
+ if(UNIX)
+diff --git a/cornerstone/Xtl/tests/CMakeLists.txt b/cornerstone/Xtl/tests/CMakeLists.txt
+index 728493972..dca253382 100644
+--- a/cornerstone/Xtl/tests/CMakeLists.txt
++++ b/cornerstone/Xtl/tests/CMakeLists.txt
+@@ -115,35 +115,37 @@ if(XTL_USE_MEMTKX)
+   add_test(NAME xtlmt COMMAND test_xtlmt)
+ endif()
+ 
+-add_library(testffi SHARED ffi_sample.c)
+-set_target_properties(testffi PROPERTIES
+-    PREFIX ""
+-    OUTPUT_NAME "testffi"
+-)
+-
+-add_executable(test_ffi test_ffi.c)
+-target_link_libraries(test_ffi PRIVATE xtl)
+-add_dependencies(test_ffi testffi)
+-add_test(NAME ffi COMMAND test_ffi $<TARGET_FILE:testffi>)
+-
+-add_library(test_ffi_loader_fixture SHARED ffi_loader_fixture.c)
+-add_executable(test_ffi_loader test_ffi_loader.cpp)
+-target_link_libraries(test_ffi_loader PRIVATE xtl)
+-add_test(NAME ffi_loader COMMAND test_ffi_loader $<TARGET_FILE:test_ffi_loader_fixture>)
+-
+-add_library(compatsample SHARED compat_sample.c)
+-target_include_directories(compatsample PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+-set_target_properties(compatsample PROPERTIES
+-    PREFIX ""
+-    OUTPUT_NAME "compat_sample"
+-)
+-
+-add_executable(test_compat test_compat.c)
+-target_link_libraries(test_compat PRIVATE xtl ${CMAKE_DL_LIBS})
+-# Extension .so resolves Tcl_* against this executable.
+-set_target_properties(test_compat PROPERTIES ENABLE_EXPORTS ON)
+-add_dependencies(test_compat compatsample)
+-add_test(NAME compat COMMAND test_compat $<TARGET_FILE:compatsample>)
++if(XTL_USE_FFI)
++  add_library(testffi SHARED ffi_sample.c)
++  set_target_properties(testffi PROPERTIES
++      PREFIX ""
++      OUTPUT_NAME "testffi"
++  )
++
++  add_executable(test_ffi test_ffi.c)
++  target_link_libraries(test_ffi PRIVATE xtl)
++  add_dependencies(test_ffi testffi)
++  add_test(NAME ffi COMMAND test_ffi $<TARGET_FILE:testffi>)
++
++  add_library(test_ffi_loader_fixture SHARED ffi_loader_fixture.c)
++  add_executable(test_ffi_loader test_ffi_loader.cpp)
++  target_link_libraries(test_ffi_loader PRIVATE xtl)
++  add_test(NAME ffi_loader COMMAND test_ffi_loader $<TARGET_FILE:test_ffi_loader_fixture>)
++
++  add_library(compatsample SHARED compat_sample.c)
++  target_include_directories(compatsample PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
++  set_target_properties(compatsample PROPERTIES
++      PREFIX ""
++      OUTPUT_NAME "compat_sample"
++  )
++
++  add_executable(test_compat test_compat.c)
++  target_link_libraries(test_compat PRIVATE xtl ${CMAKE_DL_LIBS})
++  # Extension .so resolves Tcl_* against this executable.
++  set_target_properties(test_compat PROPERTIES ENABLE_EXPORTS ON)
++  add_dependencies(test_compat compatsample)
++  add_test(NAME compat COMMAND test_compat $<TARGET_FILE:compatsample>)
++endif()
+ 
+ add_executable(test_tcl_values test_tcl_values.c)
+ target_link_libraries(test_tcl_values PRIVATE xtl)
+diff --git a/sandstone/CMakeLists.txt b/sandstone/CMakeLists.txt
+index 04b5d3309..8e308fed9 100644
+--- a/sandstone/CMakeLists.txt
++++ b/sandstone/CMakeLists.txt
+@@ -29,6 +29,7 @@ option(SANDSTONE_BUILD_COMPILER "Build the spec compiler" ON)
+ option(SANDSTONE_BUILD_DSYMSPEC "Generate standalone DSymspec assembler includes" OFF)
+ option(SANDSTONE_BUILD_ASSEMBLER "Build the assembler framework and CLI" ON)
+ option(SANDSTONE_ASSEMBLER_DSYMAS "Embed the DSymspec backend in SandAS" ON)
++option(SANDSTONE_BUILD_OBJCHAIN "Build the native ELF object toolchain" OFF)
+ option(SANDSTONE_BUILD_TESTS "Build and register tests" "${LIBSTONE_BUILD_TESTS}")
+ option(SANDSTONE_BUILD_DOCS "Build documentation (needs Doxygen)" OFF)
+ option(SANDSTONE_BUILD_SANDSLAB "Build the machine-near C++ code generator and Forth example" ON)
+@@ -37,6 +38,9 @@ option(SANDSTONE_BUILD_ARCHML "Build the ArchML architecture compiler" ON)
+ if(SANDSTONE_BUILD_TESTS)
+   enable_testing()
+ endif()
++if(SANDSTONE_BUILD_OBJCHAIN)
++  add_subdirectory(objchain)
++endif()
+ if(SANDSTONE_BUILD_SANDSLAB)
+   add_subdirectory(sandslab)
+ endif()
+diff --git a/sandstone/objchain/CMakeLists.txt b/sandstone/objchain/CMakeLists.txt
+index e69de29bb..ed3c4ffaf 100644
+--- a/sandstone/objchain/CMakeLists.txt
++++ b/sandstone/objchain/CMakeLists.txt
+@@ -0,0 +1,63 @@
++cmake_minimum_required(VERSION 3.20)
++if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
++    project(ObjChain VERSION 0.1.0 LANGUAGES C CXX)
++    set(_oc_standalone ON)
++endif()
++if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
++    message(FATAL_ERROR "ObjChain currently targets Linux ELF")
++endif()
++include(GNUInstallDirs)
++option(OBJCHAIN_WITH_XTL "Enable executable Xtl object specifications" "${_oc_standalone}")
++option(OBJCHAIN_BUILD_TESTS "Build and register ObjChain tests" "${_oc_standalone}")
++set(OBJCHAIN_XTL_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../../cornerstone/Xtl" CACHE PATH
++    "Xtl source directory; clear it to use an installed Xtl package")
++
++add_library(objchain_lib STATIC
++    buffstream.c strings.c sections.c builder.c names.c relocation.c backpatch.c
++    readobj.c writeobj.c dumpobj.c obj2sexp.c sexp2obj.c relpos.c memorymap.c
++    runtime.c spectxl.c pathsolve.c)
++add_library(Sandstone::ObjChain ALIAS objchain_lib)
++set_target_properties(objchain_lib PROPERTIES OUTPUT_NAME objchain C_STANDARD 11
++    C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
++target_include_directories(objchain_lib PUBLIC
++    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
++    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/objchain>)
++target_compile_options(objchain_lib PRIVATE -Wall -Wextra -Wpedantic)
++if(OBJCHAIN_WITH_XTL)
++    function(objchain_add_xtl)
++        set(BUILD_TESTING OFF)
++        set(XTL_USE_FFI OFF)
++        set(XTL_USE_JIT OFF)
++        set(XTL_USE_TTYPACK OFF)
++        set(XTL_USE_ISOCLINE OFF)
++        set(XTL_USE_MEMTKX OFF)
++        add_subdirectory("${OBJCHAIN_XTL_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/xtl" EXCLUDE_FROM_ALL)
++    endfunction()
++    if(NOT TARGET Xtl::xtl)
++        if(OBJCHAIN_XTL_SOURCE)
++            objchain_add_xtl()
++        else()
++            find_package(Xtl CONFIG REQUIRED)
++        endif()
++    endif()
++    set(_spec "${CMAKE_CURRENT_SOURCE_DIR}/stdspec/objchain.tcl")
++    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_spec}")
++    file(READ "${_spec}" _spec_hex HEX)
++    string(REGEX REPLACE "(..)" "0x\\1," _spec_hex "${_spec_hex}")
++    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/objchain_stdspec.h"
++        "static const unsigned char oc_stdspec[] = { ${_spec_hex} 0 };\n")
++    target_include_directories(objchain_lib PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
++    target_compile_definitions(objchain_lib PRIVATE OBJCHAIN_WITH_XTL OBJCHAIN_EMBED_STDSPEC)
++    target_link_libraries(objchain_lib PRIVATE Xtl::xtl)
++endif()
++
++add_executable(objchain startup.c)
++target_link_libraries(objchain PRIVATE objchain_lib)
++install(TARGETS objchain RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
++if(OBJCHAIN_WITH_XTL)
++    install(FILES stdspec/objchain.tcl DESTINATION ${CMAKE_INSTALL_DATADIR}/objchain)
++endif()
++if(OBJCHAIN_BUILD_TESTS)
++    enable_testing()
++    add_subdirectory(tests)
++endif()
+diff --git a/sandstone/objchain/CMakePresets.json b/sandstone/objchain/CMakePresets.json
+index e69de29bb..b2c94995b 100644
+--- a/sandstone/objchain/CMakePresets.json
++++ b/sandstone/objchain/CMakePresets.json
+@@ -0,0 +1,12 @@
++{
++  "version": 3,
++  "configurePresets": [
++    {"name":"core","generator":"Unix Makefiles","binaryDir":"${sourceDir}/build/core",
++     "cacheVariables":{"OBJCHAIN_WITH_XTL":"OFF","OBJCHAIN_BUILD_TESTS":"ON"}},
++    {"name":"xtl","inherits":"core","binaryDir":"${sourceDir}/build/xtl",
++     "cacheVariables":{"OBJCHAIN_WITH_XTL":"ON"}}
++  ],
++  "buildPresets":[{"name":"core","configurePreset":"core"},{"name":"xtl","configurePreset":"xtl"}],
++  "testPresets":[{"name":"core","configurePreset":"core","output":{"outputOnFailure":true}},
++                 {"name":"xtl","configurePreset":"xtl","output":{"outputOnFailure":true}}]
++}
+diff --git a/sandstone/objchain/README.md b/sandstone/objchain/README.md
+new file mode 100644
+index 000000000..ae8b571d0
+--- /dev/null
++++ b/sandstone/objchain/README.md
+@@ -0,0 +1,73 @@
++# Sandstone ObjChain
++
++ObjChain is a Linux AMD64 ELF toolchain for relocatable objects and
++freestanding static executables. The object model, native link steps and ELF
++serialization are C; executable object declarations and link plans use
++[the Xtl stdspec](stdspec/README.md). Headers from the old Yellowstone toolchain
++are not needed to build ObjChain.
++
++## Build and verify
++
++From the repository root, with CMake 3.20+, a GCC- or Clang-compatible C/C++
++toolchain, and Python 3 for the tests:
++
++```sh
++cmake -S sandstone/objchain -B build/objchain -DOBJCHAIN_WITH_XTL=ON
++cmake --build build/objchain
++ctest --test-dir build/objchain --output-on-failure
++```
++
++The Xtl build uses pkg-config and development libraries for LibTomMath,
++PCRE2 (8-bit), zlib and utf8proc >=2.12. ObjChain embeds Xtl without its
++optional JIT, FFI, and interactive shell dependencies. Xtl's former FFI
++loader used Yellowstone's qBFD; Xtl's CMake now explicitly gates that
++dependency. With the headers absent, FFI is disabled by default rather than
++breaking the Xtl interpreter build.
++
++Use `-DOBJCHAIN_WITH_XTL=OFF` for the native core only. To build as part
++of Sandstone, enable `SANDSTONE_BUILD_OBJCHAIN`; enable the ObjChain
++Xtl/test switches separately as needed. Standalone `core` and `xtl`
++CMake presets are also provided.
++
++## Commands
++
++| Command | Behavior |
++|---|---|
++| `dump INPUT.o` | Read and list ELF sections, symbols and RELA records. |
++| `to-sexp INPUT.o` / `from-sexp INPUT.sexp OUTPUT.o` | Convert the supported object model through checked, versioned S-expressions. |
++| `spec INPUT.txl OUTPUT.o` | Run trusted Xtl declarations and emit a native relocatable object. |
++| `link-rel OUTPUT.o INPUT.o...` | Resolve global and weak symbols and emit an ELF relocatable object with rewritten indices; leave final relocation to a subsequent link. |
++| `link-static ENTRY OUTPUT INPUT.o...` | Lay out load segments, resolve references, and emit a freestanding ELF executable with a non-executable stack. |
++| `link-spec PLAN.txl OUTPUT` | Evaluate a trusted Xtl plan for either native link mode. |
++| `host-link TOOL TOOL-ARGS...` | Explicitly delegate to a named host linker or compiler driver; no shell or implicit fallback. |
++
++```sh
++build/objchain/objchain spec sandstone/objchain/examples/reference.txl refs.o
++readelf -SWsr refs.o
++```
++
++### Scope
++
++Native inputs are little-endian AMD64 ELF64 ET_REL files. Native partial
++linking preserves separate input contributions and works with normal local,
++strong and weak symbols; it does not accept common symbols or COMDAT
++groups. The static emitter uses fixed-base, page-aligned load segments, does
++not need libc, and omits output section headers. The executable must
++supply an entry point and any startup logic it needs. It has no dynamic
++loader, TLS, constructor dispatch, relaxation, archive extraction, or
++linker-script emulation. Use `host-link` explicitly when you need those
++features.
++
++This is not a lossless editor for every ELF. The reader rejects unsupported
++section relationships, ELF classes, machines and encodings. It preserves
++unknown RELA kinds in the object model; the native final linker rejects
++those kinds rather than guessing their meaning. Debug sections may survive
++an object round trip, but DWARF decoding, position-dependent library
++resolution, the reserved CCAMR adapter and GNU-style script grammar are not
++implemented. Existing empty scaffolds for those follow-on features are
++intentionally left untouched.
++
++The C API requires objects to start zero-initialized. Successful readers
++transfer ownership to the caller, which must call `oc_free`. The output
++writer builds in memory and renames a temporary adjacent file only on
++success. Xtl scripts are executable code, not sandboxed input.
+diff --git a/sandstone/objchain/builder.c b/sandstone/objchain/builder.c
+index dabbde6ab..8d38ac35b 100644
+--- a/sandstone/objchain/builder.c
++++ b/sandstone/objchain/builder.c
+@@ -1,5 +1,6 @@
+ #include "objchain.h"
+ #include <stdlib.h>
++#include <string.h>
+ void oc_free(OcObject *o) {
+     for(size_t i=0;i<o->ns;++i) { free(o->sec[i].name); free(o->sec[i].b.p); }
+     for(size_t i=0;i<o->ny;++i) free(o->sym[i].name);
+@@ -8,9 +9,12 @@ void oc_free(OcObject *o) {
+ int oc_symbol(OcObject *o,OcSymbol s,uint32_t *id,OcError *e) {
+     if(!s.name || (s.section>=o->ns && s.section!=OC_ABS && s.section!=OC_UNDEF))
+         return oc_error(e,"invalid symbol");
++    size_t name_size=strlen(s.name)+1;
++    if(name_size>OC_MAX-o->name_total) return oc_error(e,"object name budget exceeded");
+     void *v=oc_reserve(o->sym,&o->cy,o->ny+1,sizeof *o->sym,e);
+     if(!v) return -1;
+     o->sym=v; s.name=oc_string(s.name,e); if(!s.name) return -1;
++    o->name_total+=name_size;
+     *id=(uint32_t)o->ny; o->sym[o->ny++]=s; return 0;
+ }
+ int oc_reloc(OcObject *o,OcReloc r,OcError *e) {
+diff --git a/sandstone/objchain/examples/static-link.txl b/sandstone/objchain/examples/static-link.txl
+new file mode 100644
+index 000000000..6e7b53295
+--- /dev/null
++++ b/sandstone/objchain/examples/static-link.txl
+@@ -0,0 +1,5 @@
++# The input paths are relative to the plan file.
++link::mode static
++link::entry _start
++link::input start.o
++link::input answer.o
+diff --git a/sandstone/objchain/objchain.h b/sandstone/objchain/objchain.h
+index 14ad0dd39..01e3b460b 100644
+--- a/sandstone/objchain/objchain.h
++++ b/sandstone/objchain/objchain.h
+@@ -16,6 +16,7 @@ typedef struct {
+     OcSection *sec; size_t ns,cs;
+     OcSymbol *sym; size_t ny,cy;
+     OcReloc *rel; size_t nr,cr;
++    size_t contents_total, name_total;
+ } OcObject;
+ typedef struct { const char *name; uint32_t value; } OcEntry;
+ typedef struct { OcEntry *p; size_t n,cap; } OcIndex;
+@@ -48,6 +49,8 @@ int oc_dump(FILE *,const OcObject *);
+ int oc_sexp_write(FILE *,const OcObject *);
+ int oc_sexp_read(const char *,OcObject *,OcError *);
+ int oc_spec_read(const char *,OcObject *,OcError *);
++int oc_link_spec(const char *,const char *,OcError *);
++char *oc_plan_path(const char *,const char *,OcError *);
+ int oc_combine(OcObject *,const char *const *,size_t,OcError *);
+ int oc_static(const char *,const char *,const char *const *,size_t,OcError *);
+ int oc_write_mode(const char *,const void *,size_t,unsigned,OcError *);
+diff --git a/sandstone/objchain/pathsolve.c b/sandstone/objchain/pathsolve.c
+index e69de29bb..1a021ff0b 100644
+--- a/sandstone/objchain/pathsolve.c
++++ b/sandstone/objchain/pathsolve.c
+@@ -0,0 +1,17 @@
++#include "objchain.h"
++#include <stdlib.h>
++#include <string.h>
++
++/* Resolve plan inputs relative to the script's containing directory. Do not
++ * canonicalize symlinks or claim this is a filesystem sandbox. */
++char *oc_plan_path(const char *plan,const char *input,OcError *e) {
++    if(!*input) { oc_error(e,"empty input path"); return NULL; }
++    if(*input=='/') return oc_string(input,e);
++    const char *slash=strrchr(plan,'/');
++    size_t dir=slash?(size_t)(slash-plan+1):0, n=strlen(input);
++    if(dir+n>4096) { oc_error(e,"plan input path too long"); return NULL; }
++    char *result=malloc(dir+n+1);
++    if(!result) { oc_error(e,"out of memory"); return NULL; }
++    memcpy(result,plan,dir); memcpy(result+dir,input,n+1);
++    return result;
++}
+diff --git a/sandstone/objchain/sections.c b/sandstone/objchain/sections.c
+index 4b202d107..7b9f3a3e4 100644
+--- a/sandstone/objchain/sections.c
++++ b/sandstone/objchain/sections.c
+@@ -1,11 +1,15 @@
+ #include "objchain.h"
++#include <string.h>
+ int oc_section(OcObject *o,const char *name,uint32_t type,uint64_t flags,
+                uint64_t align,uint32_t *id,OcError *e) {
+     if(!name || !*name || !oc_alignment(align)) return oc_error(e,"invalid section name or alignment");
++    size_t name_size=strlen(name)+1;
++    if(name_size>OC_MAX-o->name_total) return oc_error(e,"object name budget exceeded");
+     void *v=oc_reserve(o->sec,&o->cs,o->ns+1,sizeof *o->sec,e);
+     if(!v) return -1;
+     o->sec=v;
+     char *copy=oc_string(name,e); if(!copy) return -1;
++    o->name_total+=name_size;
+     *id=(uint32_t)o->ns;
+     o->sec[o->ns++]=(OcSection){.name=copy,.type=type,.flags=flags,.align=align};
+     return 0;
+@@ -13,9 +17,9 @@ int oc_section(OcObject *o,const char *name,uint32_t type,uint64_t flags,
+ int oc_contents(OcObject *o,uint32_t id,const void *p,size_t n,OcError *e) {
+     if(id>=o->ns) return oc_error(e,"unknown section");
+     OcSection *s=&o->sec[id];
+-    if(n>OC_MAX-s->size) return oc_error(e,"section size limit exceeded");
++    if(n>OC_MAX-o->contents_total) return oc_error(e,"object content budget exceeded");
+     if(s->type==SHT_NOBITS) {
+         if(p && n) return oc_error(e,"bytes cannot be stored in NOBITS");
+     } else if(oc_add(&s->b,p,n,e)) return -1;
+-    s->size+=n; return 0;
++    o->contents_total+=n; s->size+=n; return 0;
+ }
+diff --git a/sandstone/objchain/spectxl.c b/sandstone/objchain/spectxl.c
+index 55ff484fd..ae6df41a0 100644
+--- a/sandstone/objchain/spectxl.c
++++ b/sandstone/objchain/spectxl.c
+@@ -116,3 +116,75 @@ int oc_spec_read(const char *path,OcObject *o,OcError *e) {
+     return oc_error(e,"Xtl support is not built; configure with OBJCHAIN_WITH_XTL=ON");
+ }
+ #endif
++
++#ifdef OBJCHAIN_WITH_XTL
++typedef struct {
++    const char *path;
++    char *entry;
++    char **inputs;
++    size_t n,cap;
++    int mode;
++    OcError err;
++} LinkPlan;
++static int plan_command(void *ctx,Xtl_Interp *i,int n,Xtl_Obj *const *v) {
++    LinkPlan *p=ctx;
++    const char *error="expected a link command and one argument";
++    if(n==3) {
++        int len;
++        const char *cmd=Xtl_GetString(v[1]), *arg=Xtl_GetStringFromObj(v[2],&len);
++        error="invalid argument or repeated link option";
++        if(arg && len>0 && !memchr(arg,0,(size_t)len)) {
++            if(!strcmp(cmd,"mode") && !p->mode) {
++                if(!strcmp(arg,"relocatable")) p->mode=1;
++                else if(!strcmp(arg,"static")) p->mode=2;
++                else goto fail;
++            } else if(!strcmp(cmd,"entry") && !p->entry) {
++                p->entry=oc_string(arg,&p->err);
++                if(!p->entry) { error=p->err.text; goto fail; }
++            } else if(!strcmp(cmd,"input")) {
++                void *v2=oc_reserve(p->inputs,&p->cap,p->n+1,sizeof *p->inputs,&p->err);
++                if(!v2) { error=p->err.text; goto fail; }
++                p->inputs=v2;
++                char *path=oc_plan_path(p->path,arg,&p->err);
++                if(!path) { error=p->err.text; goto fail; }
++                p->inputs[p->n++]=path;
++            } else goto fail;
++            Xtl_ResetResult(i); return XTL_OK;
++        }
++    }
++fail: {
++        Xtl_Obj *msg=Xtl_NewStringObj(error,-1);
++        if(msg) { Xtl_SetObjResult(i,msg); Xtl_DecrRefCount(msg); }
++        return XTL_ERROR;
++    }
++}
++int oc_link_spec(const char *script,const char *output,OcError *e) {
++    LinkPlan p={.path=script};
++    OcBytes input={0}; int rc=-1; Xtl_Interp *i=NULL;
++    if(oc_read(script,&input,e)) goto end;
++    if(input.n && memchr(input.p,0,input.n)) { oc_error(e,"%s: embedded NUL",script); goto end; }
++    i=Xtl_CreateInterp();
++    if(!i) { oc_error(e,"cannot create Xtl interpreter"); goto end; }
++    if(Xtl_CreateObjCommand(i,"__objchain_link",plan_command,&p,NULL)!=XTL_OK ||
++       Xtl_Eval(i,(const char *)oc_stdspec)!=XTL_OK) {
++        oc_error(e,"ObjChain link stdspec: %s",Xtl_GetStringResult(i)); goto end;
++    }
++    if(input.n && Xtl_EvalEx(i,(const char *)input.p,(int)input.n,0)!=XTL_OK) {
++        oc_error(e,"%s:%d: %s",script,Xtl_GetErrorLine(i),Xtl_GetStringResult(i)); goto end;
++    }
++    if(!p.mode || !p.n || (p.mode==1 && p.entry)) {
++        oc_error(e,"link plan requires mode and inputs; entry is static-only"); goto end;
++    }
++    if(p.mode==1) rc=oc_partial(output,(const char *const *)p.inputs,p.n,e);
++    else rc=oc_static(output,p.entry?p.entry:"_start",(const char *const *)p.inputs,p.n,e);
++end:
++    if(i) Xtl_DeleteInterp(i);
++    for(size_t k=0;k<p.n;++k) free(p.inputs[k]);
++    free(p.inputs); free(p.entry); free(input.p); return rc;
++}
++#else
++int oc_link_spec(const char *script,const char *output,OcError *e) {
++    (void)script; (void)output;
++    return oc_error(e,"Xtl support is not built; configure with OBJCHAIN_WITH_XTL=ON");
++}
++#endif
+diff --git a/sandstone/objchain/startup.c b/sandstone/objchain/startup.c
+index e69de29bb..d18e2e231 100644
+--- a/sandstone/objchain/startup.c
++++ b/sandstone/objchain/startup.c
+@@ -0,0 +1,40 @@
++#include "objchain.h"
++#include <string.h>
++
++static int usage(FILE *f) {
++    fputs("usage: objchain dump|to-sexp INPUT.o\n"
++          "       objchain from-sexp INPUT.sexp OUTPUT.o\n"
++          "       objchain spec INPUT.txl OUTPUT.o\n"
++          "       objchain link-spec PLAN.txl OUTPUT\n"
++          "       objchain link-rel OUTPUT.o INPUT.o...\n"
++          "       objchain link-static ENTRY OUTPUT INPUT.o...\n"
++          "       objchain host-link TOOL TOOL-ARGS...\n",f);
++    return 2;
++}
++int main(int argc,char **argv) {
++    if(argc==2 && !strcmp(argv[1],"--help")) { usage(stdout); return 0; }
++    if(argc<3) return usage(stderr);
++    OcObject o={0}; OcError e={0};
++    const char *cmd=argv[1]; int rc=0;
++    if((!strcmp(cmd,"dump") || !strcmp(cmd,"to-sexp")) && argc==3) {
++        rc=oc_elf_read(argv[2],&o,&e);
++        if(!rc) {
++            rc=!strcmp(cmd,"dump")?oc_dump(stdout,&o):oc_sexp_write(stdout,&o);
++            if(rc || fflush(stdout)) rc=oc_error(&e,"could not write output");
++        }
++    } else if((!strcmp(cmd,"from-sexp") || !strcmp(cmd,"spec")) && argc==4) {
++        rc=!strcmp(cmd,"spec")?oc_spec_read(argv[2],&o,&e):oc_sexp_read(argv[2],&o,&e);
++        if(!rc) rc=oc_elf_write(argv[3],&o,&e);
++    } else if(!strcmp(cmd,"link-spec") && argc==4) {
++        rc=oc_link_spec(argv[2],argv[3],&e);
++    } else if(!strcmp(cmd,"link-rel") && argc>=4) {
++        rc=oc_partial(argv[2],(const char *const *)(argv+3),(size_t)(argc-3),&e);
++    } else if(!strcmp(cmd,"link-static") && argc>=5) {
++        rc=oc_static(argv[3],argv[2],(const char *const *)(argv+4),(size_t)(argc-4),&e);
++    } else if(!strcmp(cmd,"host-link") && argc>=4) {
++        rc=oc_host_link(argv[2],argv+2,&e);
++    } else return usage(stderr);
++    oc_free(&o);
++    if(rc) fprintf(stderr,"objchain: %s\n",e.text[0]?e.text:"operation failed");
++    return rc?1:0;
++}
+diff --git a/sandstone/objchain/stdspec/README.md b/sandstone/objchain/stdspec/README.md
+index c77b65847..2f404afd7 100644
+--- a/sandstone/objchain/stdspec/README.md
++++ b/sandstone/objchain/stdspec/README.md
+@@ -19,3 +19,12 @@ choose final virtual addresses or invoke a linker.
+ Numeric operands to the native builder are decimal; use Tcl `expr` for
+ arithmetic or hexadecimal constants. Script errors or invalid object records
+ abort emission. Programs are trusted Tcl, **not sandboxed configurations**.
++
++## Link plans
++
++Use a separate script with `objchain link-spec PLAN.txl OUTPUT`. Declare
++`link::mode static` or `link::mode relocatable`, then one or more
++`link::input path` commands. Relative paths start at the plan directory and
++input order is preserved. Static mode accepts one optional `link::entry name`
++(default `_start`). The output path is supplied by the CLI, not the script.
++A plan is fully evaluated before any linker output is written.
+diff --git a/sandstone/objchain/stdspec/objchain.tcl b/sandstone/objchain/stdspec/objchain.tcl
+index 712f1c2c5..eee938519 100644
+--- a/sandstone/objchain/stdspec/objchain.tcl
++++ b/sandstone/objchain/stdspec/objchain.tcl
+@@ -24,3 +24,9 @@ namespace eval obj {
+         __objchain reloc $offset [dict get $relocations $kind] $symbol $addend
+     }
+ }
++
++namespace eval link {
++    proc mode {kind} { __objchain_link mode $kind }
++    proc input {path} { __objchain_link input $path }
++    proc entry {symbol} { __objchain_link entry $symbol }
++}
+diff --git a/sandstone/objchain/tests/CMakeLists.txt b/sandstone/objchain/tests/CMakeLists.txt
+new file mode 100644
+index 000000000..3430738ba
+--- /dev/null
++++ b/sandstone/objchain/tests/CMakeLists.txt
+@@ -0,0 +1,14 @@
++find_package(Python3 REQUIRED COMPONENTS Interpreter)
++add_executable(objchain_unit unit.c)
++target_link_libraries(objchain_unit PRIVATE Sandstone::ObjChain)
++add_test(NAME objchain_unit COMMAND objchain_unit)
++foreach(_case IN ITEMS roundtrip partial static malformed host)
++    add_test(NAME objchain_${_case}
++        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/check.py"
++                "${_case}" "$<TARGET_FILE:objchain>" "${CMAKE_C_COMPILER}")
++endforeach()
++if(OBJCHAIN_WITH_XTL)
++    add_test(NAME objchain_xtl_spec
++        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/check.py"
++                xtl "$<TARGET_FILE:objchain>" "${CMAKE_C_COMPILER}")
++endif()
+diff --git a/sandstone/objchain/tests/check.py b/sandstone/objchain/tests/check.py
+new file mode 100644
+index 000000000..db8721a16
+--- /dev/null
++++ b/sandstone/objchain/tests/check.py
+@@ -0,0 +1,108 @@
++import pathlib
++import struct
++import subprocess
++import sys
++import tempfile
++
++case, bin_, cc = sys.argv[1:]
++examples = pathlib.Path(__file__).resolve().parents[1] / "examples"
++
++def run(*args, expected=0):
++    p = subprocess.run([str(x) for x in args], capture_output=True, timeout=20)
++    if p.returncode != expected:
++        raise AssertionError((args, p.returncode, p.stdout, p.stderr))
++    return p
++
++def put(path, data):
++    pathlib.Path(path).write_text(data, encoding="utf-8")
++
++def call(*args, expected=0):
++    return run(bin_, *args, expected=expected)
++
++def asm(name, text):
++    put(name + ".s", text + '\n.section .note.GNU-stack,"",@progbits\n')
++    run(cc, "-c", name + ".s", "-o", name + ".o")
++
++def pair():
++    asm("start", ".globl _start\n.text\n_start: call answer\nmov %eax,%edi\nmov $60,%eax\nsyscall\n")
++    asm("answer", ".globl answer\n.text\nanswer: mov $42,%eax\nret\n")
++
++with tempfile.TemporaryDirectory() as folder:
++    import os
++    os.chdir(folder)
++    if case == "roundtrip":
++        put("ref.c", "extern long payload; long *ptr = &payload; long zero[8];")
++        run(cc, "-g", "-c", "ref.c", "-o", "ref.o")
++        before = call("to-sexp", "ref.o").stdout
++        pathlib.Path("ref.sexp").write_bytes(before)
++        call("from-sexp", "ref.sexp", "again.o")
++        assert call("to-sexp", "again.o").stdout == before
++        run("readelf", "-SWsr", "again.o")
++        put("main.c", "long payload; extern long *ptr; int main(void) { return ptr != &payload; }")
++        run(cc, "main.c", "again.o", "-o", "rt")
++        run("./rt")
++    elif case == "partial":
++        pair()
++        call("link-rel", "joined.o", "start.o", "answer.o")
++        assert b"answer" in call("dump", "joined.o").stdout
++        run("ld", "-o", "joined", "joined.o")
++        run("./joined", expected=42)
++        call("link-rel", "duplicate.o", "answer.o", "answer.o", expected=1)
++        assert not pathlib.Path("duplicate.o").exists()
++        asm("weak", ".weak answer\n.text\nanswer: mov $13,%eax\nret")
++        call("link-rel", "weak-strong.o", "start.o", "weak.o", "answer.o")
++        run("ld", "-o", "weak-strong", "weak-strong.o")
++        run("./weak-strong", expected=42)
++    elif case == "static":
++        pair()
++        call("link-static", "_start", "native", "start.o", "answer.o")
++        assert b"GNU_STACK" in run("readelf", "-lW", "native").stdout
++        run("./native", expected=42)
++        call("link-static", "_start", "unresolved", "start.o", expected=1)
++        assert not pathlib.Path("unresolved").exists()
++        asm("rw", ".text\n.globl _start\n_start: mov data(%rip),%edi\n"
++            "mov %edi,bss(%rip)\nmov bss(%rip),%edi\nmov $60,%eax\nsyscall\n"
++            ".data\ndata: .long 43\n.bss\n.balign 16\nbss: .zero 4")
++        call("link-static", "_start", "rw", "rw.o")
++        run("./rw", expected=43)
++    elif case == "malformed":
++        pair()
++        data = pathlib.Path("start.o").read_bytes()
++        for cut in (0, 4, 63, len(data)-1):
++            pathlib.Path("bad.o").write_bytes(data[:cut])
++            call("dump", "bad.o", expected=1)
++        bad = bytearray(data)
++        struct.pack_into("<Q", bad, 40, 2**64-1)
++        pathlib.Path("bad.o").write_bytes(bad)
++        call("to-sexp", "bad.o", expected=1)
++        put("bad.sexp", "(objchain 1 (section 1 0 1 2 0 2e78 00))")
++        pathlib.Path("keep.o").write_bytes(b"keep")
++        call("from-sexp", "bad.sexp", "keep.o", expected=1)
++        assert pathlib.Path("keep.o").read_bytes() == b"keep"
++    elif case == "host":
++        pair()
++        call("host-link", "ld", "-o", "host", "start.o", "answer.o")
++        run("./host", expected=42)
++        call("host-link", "/nonexistent/objchain-ld", "-v", expected=1)
++    elif case == "xtl":
++        call("spec", examples / "reference.txl", "refs.o")
++        assert b"R_X86_64_64" in run("readelf", "-rW", "refs.o").stdout
++        call("spec", examples / "answer.txl", "answer.o")
++        put("test.c", "long payload; extern long *payload_ptr; extern int answer(void);"
++            "int main(void){return payload_ptr != &payload || answer() != 42;}")
++        run(cc, "test.c", "refs.o", "answer.o", "-o", "xtl")
++        run("./xtl")
++        pair()
++        pathlib.Path("plans").mkdir()
++        put("plans/app.txl", "link::mode static\nlink::input ../start.o\n"
++            "link::input ../answer.o\nlink::entry _start\n")
++        call("link-spec", "plans/app.txl", "plan-app")
++        run("./plan-app", expected=42)
++        put("bad.txl", "obj::section .data progbits {alloc write} 8\n"
++            "obj::zero 8\nobj::reloc 0 ABS64 missing\n")
++        assert b"undeclared symbol" in call("spec", "bad.txl", "bad.o", expected=1).stderr
++        assert not pathlib.Path("bad.o").exists()
++        put("bad.txl", "obj::section .data progbits {badflag} 8\n")
++        call("spec", "bad.txl", "bad.o", expected=1)
++    else:
++        raise AssertionError(case)
+diff --git a/sandstone/objchain/tests/unit.c b/sandstone/objchain/tests/unit.c
+new file mode 100644
+index 000000000..755253a3b
+--- /dev/null
++++ b/sandstone/objchain/tests/unit.c
+@@ -0,0 +1,23 @@
++#include "objchain.h"
++#include <limits.h>
++#include <stdlib.h>
++#include <string.h>
++#define CHECK(p) do { if(!(p)) { fprintf(stderr,"failed: %s (%s)\n",#p,e.text); return 1; } } while(0)
++int main(void) {
++    OcError e={0}; unsigned char p[8]={0}; OcBytes b={0}; OcObject o={0}; uint32_t id;
++    CHECK(!oc_fix(p,4,R_X86_64_PLT32,0x401040,-4,0x401001,&e) && p[0]==0x3b && !p[1]);
++    CHECK(!oc_fix(p,8,R_X86_64_64,0x200,8,0,&e) && p[0]==8 && p[1]==2);
++    CHECK(oc_fix(p,4,R_X86_64_PC32,UINT64_MAX,0,0,&e)<0);
++    CHECK(oc_fix(p,4,R_X86_64_32S,UINT32_MAX,0,0,&e)<0);
++    CHECK(oc_fix(p,3,R_X86_64_32,0,0,0,&e)<0);
++    CHECK(oc_fix(p,8,255,1,0,0,&e)<0);
++    CHECK(oc_range(2,2,0) && !oc_range(2,3,UINT64_MAX));
++    CHECK(!oc_hex("00ff",&b,&e) && b.n==2 && b.p[1]==255);
++    CHECK(oc_hex("zz",&b,&e)<0 && b.n==2);
++    CHECK(!oc_section(&o,".bss",SHT_NOBITS,SHF_ALLOC|SHF_WRITE,8,&id,&e));
++    CHECK(!oc_contents(&o,id,NULL,16,&e) && !o.sec[id].b.n && o.sec[id].size==16);
++    CHECK(oc_contents(&o,id,p,1,&e)<0);
++    CHECK(!oc_check(&o,&e));
++    CHECK(oc_section(&o,".bad",SHT_PROGBITS,0,3,&id,&e)<0);
++    free(b.p); oc_free(&o); return 0;
++}
+-- 
+2.56.1
+

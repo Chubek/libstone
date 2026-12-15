@@ -1,0 +1,170 @@
+From 12b9816338e530e8b87b4a3983ce332e835a9cf9 Mon Sep 17 00:00:00 2001
+From: ObjChain Contributions <objchain@localhost>
+Date: Tue, 15 Dec 2026 01:00:31 +0200
+Subject: [PATCH 08/12] Resolve cross-object symbols in a native partial linker
+
+---
+ sandstone/objchain/names.c    | 30 ++++++++++++++++
+ sandstone/objchain/objchain.h |  5 +++
+ sandstone/objchain/relpos.c   | 68 +++++++++++++++++++++++++++++++++++
+ sandstone/objchain/runtime.c  | 20 +++++++++++
+ 4 files changed, 123 insertions(+)
+
+diff --git a/sandstone/objchain/names.c b/sandstone/objchain/names.c
+index e69de29bb..9daacadf6 100644
+--- a/sandstone/objchain/names.c
++++ b/sandstone/objchain/names.c
+@@ -0,0 +1,30 @@
++#include "objchain.h"
++#include <stdlib.h>
++#include <string.h>
++static size_t slot(const OcIndex *m,const char *s) {
++    uint64_t h=UINT64_C(14695981039346656037);
++    for(const unsigned char *p=(const unsigned char *)s;*p;++p)
++        h=(h^*p)*UINT64_C(1099511628211);
++    size_t i=(size_t)h&(m->cap-1);
++    while(m->p[i].name && strcmp(m->p[i].name,s)) i=(i+1)&(m->cap-1);
++    return i;
++}
++int oc_find(const OcIndex *m,const char *s,uint32_t *id) {
++    if(!m->cap) return 0;
++    OcEntry b=m->p[slot(m,s)]; if(!b.name) return 0;
++    *id=b.value; return 1;
++}
++int oc_index(OcIndex *m,const char *s,uint32_t id,OcError *e) {
++    if(m->n>=m->cap/2) {
++        size_t c=m->cap?2*m->cap:32;
++        if(c>OC_MAX/sizeof(OcEntry)) return oc_error(e,"name index limit");
++        OcIndex next={calloc(c,sizeof(OcEntry)),m->n,c};
++        if(!next.p) return oc_error(e,"out of memory");
++        for(size_t i=0;i<m->cap;++i)
++            if(m->p[i].name) next.p[slot(&next,m->p[i].name)]=m->p[i];
++        free(m->p); *m=next;
++    }
++    size_t i=slot(m,s);
++    if(!m->p[i].name) ++m->n;
++    m->p[i]=(OcEntry){s,id}; return 0;
++}
+diff --git a/sandstone/objchain/objchain.h b/sandstone/objchain/objchain.h
+index a5957eeea..c8232c8d3 100644
+--- a/sandstone/objchain/objchain.h
++++ b/sandstone/objchain/objchain.h
+@@ -17,6 +17,10 @@ typedef struct {
+     OcSymbol *sym; size_t ny,cy;
+     OcReloc *rel; size_t nr,cr;
+ } OcObject;
++typedef struct { const char *name; uint32_t value; } OcEntry;
++typedef struct { OcEntry *p; size_t n,cap; } OcIndex;
++int oc_find(const OcIndex *,const char *,uint32_t *);
++int oc_index(OcIndex *,const char *,uint32_t,OcError *);
+ int oc_error(OcError *,const char *,...);
+ void *oc_reserve(void *,size_t *,size_t,size_t,OcError *);
+ int oc_add(OcBytes *,const void *,size_t,OcError *);
+@@ -44,5 +48,6 @@ int oc_dump(FILE *,const OcObject *);
+ int oc_sexp_write(FILE *,const OcObject *);
+ int oc_sexp_read(const char *,OcObject *,OcError *);
+ int oc_spec_read(const char *,OcObject *,OcError *);
++int oc_partial(const char *,const char *const *,size_t,OcError *);
+ int oc_host_link(const char *,char *const *,OcError *);
+ #endif
+diff --git a/sandstone/objchain/relpos.c b/sandstone/objchain/relpos.c
+index e69de29bb..a4a6ae1ec 100644
+--- a/sandstone/objchain/relpos.c
++++ b/sandstone/objchain/relpos.c
+@@ -0,0 +1,68 @@
++#include "objchain.h"
++#include <stdlib.h>
++
++/* Keep input contributions distinct; final section layout is the host
++ * linker's job. Only symbol indices, not section offsets, are rewritten. */
++static int transfer(OcObject *out,OcIndex *names,const OcObject *in,OcError *e) {
++    uint32_t *map=calloc(in->ny+1,sizeof *map);
++    if(!map) return oc_error(e,"out of memory");
++    int rc=-1;
++    uint32_t bias=(uint32_t)out->ns;
++    for(size_t j=0;j<in->ns;++j) {
++        const OcSection *s=in->sec+j; uint32_t id;
++        if(oc_section(out,s->name,s->type,s->flags,s->align,&id,e) ||
++           oc_contents(out,id,s->b.p,(size_t)s->size,e)) goto done;
++        out->sec[id].entsize=s->entsize;
++    }
++    for(size_t j=0;j<in->ny;++j) {
++        OcSymbol s=in->sym[j];
++        if(s.section<in->ns) s.section+=bias;
++        unsigned bind=ELF64_ST_BIND(s.info);
++        if(bind==STB_LOCAL) {
++            if(oc_symbol(out,s,&map[j],e)) goto done;
++            continue;
++        }
++        if((bind!=STB_GLOBAL && bind!=STB_WEAK) || !*s.name) {
++            oc_error(e,"unsupported binding on symbol '%s'",s.name); goto done;
++        }
++        if(!oc_find(names,s.name,&map[j])) {
++            if(oc_symbol(out,s,&map[j],e) ||
++               oc_index(names,out->sym[map[j]].name,map[j],e)) goto done;
++            continue;
++        }
++        OcSymbol *prev=out->sym+map[j];
++        unsigned oldbind=ELF64_ST_BIND(prev->info);
++        int defined=s.section!=OC_UNDEF, olddef=prev->section!=OC_UNDEF;
++        if(defined && olddef && bind==STB_GLOBAL && oldbind==STB_GLOBAL) {
++            oc_error(e,"duplicate strong definition: %s",s.name); goto done;
++        }
++        if(s.vis && prev->vis && s.vis!=prev->vis) {
++            oc_error(e,"conflicting visibility: %s",s.name); goto done;
++        }
++        unsigned char vis=s.vis?s.vis:prev->vis;
++        if((defined && (!olddef || (bind==STB_GLOBAL && oldbind==STB_WEAK))) ||
++           (!defined && !olddef && bind==STB_GLOBAL && oldbind==STB_WEAK)) {
++            s.name=prev->name; *prev=s;
++        }
++        prev->vis=vis;
++    }
++    for(size_t j=0;j<in->nr;++j) {
++        OcReloc r=in->rel[j]; r.section+=bias; r.symbol=map[r.symbol];
++        if(oc_reloc(out,r,e)) goto done;
++    }
++    rc=0;
++done: free(map); return rc;
++}
++int oc_partial(const char *output,const char *const *inputs,size_t n,OcError *e) {
++    OcObject out={0}; OcIndex names={0}; int rc=-1;
++    if(!n) return oc_error(e,"partial link needs at least one object");
++    for(size_t i=0;i<n;++i) {
++        OcObject in={0};
++        int fail=oc_elf_read(inputs[i],&in,e);
++        if(!fail) fail=transfer(&out,&names,&in,e);
++        oc_free(&in);
++        if(fail) goto done;
++    }
++    rc=oc_elf_write(output,&out,e);
++done: oc_free(&out); free(names.p); return rc;
++}
+diff --git a/sandstone/objchain/runtime.c b/sandstone/objchain/runtime.c
+index e69de29bb..634297993 100644
+--- a/sandstone/objchain/runtime.c
++++ b/sandstone/objchain/runtime.c
+@@ -0,0 +1,20 @@
++#define _POSIX_C_SOURCE 200809L
++#include "objchain.h"
++#include <errno.h>
++#include <spawn.h>
++#include <string.h>
++#include <sys/wait.h>
++
++extern char **environ;
++int oc_host_link(const char *tool,char *const *args,OcError *e) {
++    pid_t pid; int status;
++    int err=posix_spawnp(&pid,tool,NULL,NULL,args,environ);
++    if(err) return oc_error(e,"%s: %s",tool,strerror(err));
++    while(waitpid(pid,&status,0)<0) {
++        if(errno!=EINTR) return oc_error(e,"waitpid: %s",strerror(errno));
++    }
++    if(WIFEXITED(status) && WEXITSTATUS(status)==0) return 0;
++    if(WIFEXITED(status)) return oc_error(e,"%s exited %d",tool,WEXITSTATUS(status));
++    if(WIFSIGNALED(status)) return oc_error(e,"%s terminated by signal %d",tool,WTERMSIG(status));
++    return oc_error(e,"%s did not exit normally",tool);
++}
+-- 
+2.56.1
+

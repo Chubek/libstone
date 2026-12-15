@@ -1,0 +1,79 @@
+From 5f21c6fc6f37e2a3a1de98c95a81b0d706267a51 Mon Sep 17 00:00:00 2001
+From: ObjChain Contributions <objchain@localhost>
+Date: Tue, 15 Dec 2026 00:59:57 +0200
+Subject: [PATCH 06/12] Expose structured dumps and canonical S-expression
+ export
+
+---
+ sandstone/objchain/dumpobj.c  | 25 +++++++++++++++++++++++++
+ sandstone/objchain/obj2sexp.c | 30 ++++++++++++++++++++++++++++++
+ 2 files changed, 55 insertions(+)
+
+diff --git a/sandstone/objchain/dumpobj.c b/sandstone/objchain/dumpobj.c
+index e69de29bb..01a59f426 100644
+--- a/sandstone/objchain/dumpobj.c
++++ b/sandstone/objchain/dumpobj.c
+@@ -0,0 +1,25 @@
++#include "objchain.h"
++#include <inttypes.h>
++int oc_dump(FILE *out,const OcObject *o) {
++    fprintf(out,"ELF64 AMD64 relocatable: %zu sections, %zu symbols, %zu relocations\n",o->ns,o->ny,o->nr);
++    for(size_t i=0;i<o->ns;++i) {
++        const OcSection *s=o->sec+i;
++        fprintf(out,"section %zu %s type=%u flags=%#" PRIx64 " size=%" PRIu64 " align=%" PRIu64 "\n",
++                i,s->name,s->type,s->flags,s->size,s->align);
++    }
++    for(size_t i=0;i<o->ny;++i) {
++        const OcSymbol *s=o->sym+i;
++        fprintf(out,"symbol %zu %s bind=%u type=%u section=",i,s->name,
++                (unsigned)ELF64_ST_BIND(s->info),(unsigned)ELF64_ST_TYPE(s->info));
++        if(s->section==OC_UNDEF) fputs("UND",out);
++        else if(s->section==OC_ABS) fputs("ABS",out);
++        else fprintf(out,"%u",s->section);
++        fprintf(out," value=%#" PRIx64 " size=%" PRIu64 "\n",s->value,s->size);
++    }
++    for(size_t i=0;i<o->nr;++i) {
++        const OcReloc *r=o->rel+i;
++        fprintf(out,"reloc %u:%#" PRIx64 " type=%u(%s) symbol=%u addend=%" PRId64 "\n",
++                r->section,r->offset,r->type,oc_reloc_name(r->type),r->symbol,r->addend);
++    }
++    return ferror(out)?-1:0;
++}
+diff --git a/sandstone/objchain/obj2sexp.c b/sandstone/objchain/obj2sexp.c
+index e69de29bb..96e20f538 100644
+--- a/sandstone/objchain/obj2sexp.c
++++ b/sandstone/objchain/obj2sexp.c
+@@ -0,0 +1,30 @@
++#include "objchain.h"
++#include <inttypes.h>
++#include <string.h>
++static void hex(FILE *out,const void *data,size_t n) {
++    const unsigned char *p=data;
++    if(!n) fputc('-',out);
++    for(size_t i=0;i<n;++i) fprintf(out,"%02x",(unsigned)p[i]);
++}
++int oc_sexp_write(FILE *out,const OcObject *o) {
++    fputs("(objchain 1\n",out);
++    for(size_t i=0;i<o->ns;++i) {
++        const OcSection *s=o->sec+i;
++        fprintf(out," (section %u %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " ",
++                s->type,s->flags,s->align,s->size,s->entsize);
++        hex(out,s->name,strlen(s->name)); fputc(' ',out);
++        hex(out,s->b.p,s->b.n); fputs(")\n",out);
++    }
++    for(size_t i=0;i<o->ny;++i) {
++        const OcSymbol *s=o->sym+i;
++        fprintf(out," (symbol %u %" PRIu64 " %" PRIu64 " %u %u ",
++                s->section,s->value,s->size,(unsigned)s->info,(unsigned)s->vis);
++        hex(out,s->name,strlen(s->name)); fputs(")\n",out);
++    }
++    for(size_t i=0;i<o->nr;++i) {
++        const OcReloc *r=o->rel+i;
++        fprintf(out," (reloc %u %u %u %" PRIu64 " %" PRId64 ")\n",
++                r->section,r->symbol,r->type,r->offset,r->addend);
++    }
++    fputs(")\n",out); return ferror(out)?-1:0;
++}
+-- 
+2.56.1
+

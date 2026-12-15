@@ -1,0 +1,54 @@
+From cf15fc03ed87ed4f128c9bbe85443474f2e55484 Mon Sep 17 00:00:00 2001
+From: ObjChain Contributions <objchain@localhost>
+Date: Tue, 15 Dec 2026 00:58:31 +0200
+Subject: [PATCH 03/12] Implement checked AMD64 relocation arithmetic
+
+---
+ sandstone/objchain/backpatch.c  | 17 +++++++++++++++++
+ sandstone/objchain/relocation.c | 14 ++++++++++++++
+ 2 files changed, 31 insertions(+)
+
+diff --git a/sandstone/objchain/backpatch.c b/sandstone/objchain/backpatch.c
+index e69de29bb..b6655ea83 100644
+--- a/sandstone/objchain/backpatch.c
++++ b/sandstone/objchain/backpatch.c
+@@ -0,0 +1,17 @@
++#include "objchain.h"
++int oc_fix(unsigned char *dst,size_t n,uint32_t type,uint64_t s,int64_t a,uint64_t p,OcError *e) {
++    int w=oc_width(type);
++    if(w<0) return oc_error(e,"unsupported x86-64 relocation %u",type);
++    if((size_t)w>n) return oc_error(e,"truncated relocation field");
++    __extension__ typedef __int128 W;
++    W value=(W)s+a;
++    if(type==R_X86_64_PC32 || type==R_X86_64_PLT32 || type==R_X86_64_PC64) value-=p;
++    if((type==R_X86_64_32 && (value<0 || value>UINT32_MAX)) ||
++       ((type==R_X86_64_32S || type==R_X86_64_PC32 || type==R_X86_64_PLT32) &&
++        (value<INT32_MIN || value>INT32_MAX)) ||
++       (type==R_X86_64_PC64 && (value<INT64_MIN || value>INT64_MAX)))
++        return oc_error(e,"relocation %u overflows its field",type);
++    uint64_t bits=(uint64_t)value;
++    for(int i=0;i<w;++i,bits>>=8) dst[i]=(unsigned char)bits;
++    return 0;
++}
+diff --git a/sandstone/objchain/relocation.c b/sandstone/objchain/relocation.c
+index e69de29bb..89274bf63 100644
+--- a/sandstone/objchain/relocation.c
++++ b/sandstone/objchain/relocation.c
+@@ -0,0 +1,14 @@
++#include "objchain.h"
++static const struct { uint32_t id; int width; const char *name; } kinds[] = {
++    {R_X86_64_NONE,0,"NONE"},{R_X86_64_64,8,"64"},{R_X86_64_PC64,8,"PC64"},
++    {R_X86_64_PC32,4,"PC32"},{R_X86_64_PLT32,4,"PLT32"},
++    {R_X86_64_32,4,"32"},{R_X86_64_32S,4,"32S"}
++};
++int oc_width(uint32_t t) {
++    for(size_t i=0;i<sizeof kinds/sizeof *kinds;++i) if(kinds[i].id==t) return kinds[i].width;
++    return -1;
++}
++const char *oc_reloc_name(uint32_t t) {
++    for(size_t i=0;i<sizeof kinds/sizeof *kinds;++i) if(kinds[i].id==t) return kinds[i].name;
++    return "UNKNOWN";
++}
+-- 
+2.56.1
+

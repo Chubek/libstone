@@ -1,0 +1,151 @@
+From ee3cf512219961c2139a1465e881b0074dedbd5c Mon Sep 17 00:00:00 2001
+From: ObjChain Contributions <objchain@localhost>
+Date: Tue, 15 Dec 2026 00:58:29 +0200
+Subject: [PATCH 01/12] Introduce the object model and checked binary I/O
+
+---
+ sandstone/objchain/buffstream.c | 67 +++++++++++++++++++++++++++++++++
+ sandstone/objchain/objchain.h   | 45 ++++++++++++++++++++++
+ sandstone/objchain/strings.c    |  8 ++++
+ 3 files changed, 120 insertions(+)
+
+diff --git a/sandstone/objchain/buffstream.c b/sandstone/objchain/buffstream.c
+index e69de29bb..6616d3908 100644
+--- a/sandstone/objchain/buffstream.c
++++ b/sandstone/objchain/buffstream.c
+@@ -0,0 +1,67 @@
++#define _POSIX_C_SOURCE 200809L
++#include "objchain.h"
++#include <errno.h>
++#include <stdarg.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++int oc_error(OcError *e,const char *fmt,...) {
++    if(e) { va_list v; va_start(v,fmt); vsnprintf(e->text,sizeof e->text,fmt,v); va_end(v); }
++    return -1;
++}
++void *oc_reserve(void *p,size_t *cap,size_t n,size_t width,OcError *e) {
++    if(!width || n>OC_MAX/width) { oc_error(e,"allocation limit exceeded"); return NULL; }
++    if(n<=*cap) return p;
++    size_t c=*cap?*cap:8;
++    while(c<n) c*=2;
++    if(c>OC_MAX/width) c=n;
++    void *q=realloc(p,c*width);
++    if(!q) { oc_error(e,"out of memory"); return NULL; }
++    *cap=c; return q;
++}
++int oc_add(OcBytes *b,const void *p,size_t n,OcError *e) {
++    if(!n) return 0;
++    if(n>OC_MAX-b->n) return oc_error(e,"stream limit exceeded");
++    void *q=oc_reserve(b->p,&b->cap,b->n+n,1,e);
++    if(!q) return -1;
++    b->p=q;
++    if(p) memcpy(b->p+b->n,p,n); else memset(b->p+b->n,0,n);
++    b->n+=n; return 0;
++}
++int oc_range(uint64_t n,uint64_t p,uint64_t z) { return p<=n && z<=n-p; }
++int oc_alignment(uint64_t a) { return a && a<=OC_MAX && !(a&(a-1)); }
++int oc_pad(OcBytes *b,uint64_t a,OcError *e) {
++    if(!oc_alignment(a)) return oc_error(e,"invalid alignment");
++    return oc_add(b,NULL,(size_t)((0-b->n)&(a-1)),e);
++}
++int oc_read(const char *path,OcBytes *b,OcError *e) {
++    FILE *f=fopen(path,"rb"); unsigned char tmp[16384]; size_t n;
++    if(!f) return oc_error(e,"%s: %s",path,strerror(errno));
++    while((n=fread(tmp,1,sizeof tmp,f))) {
++        if(oc_add(b,tmp,n,e)) { fclose(f); return -1; }
++    }
++    int bad=ferror(f); fclose(f);
++    return bad?oc_error(e,"%s: read failed",path):0;
++}
++int oc_write(const char *path,const void *p,size_t n,OcError *e) {
++    size_t z=strlen(path);
++    if(z>4096) return oc_error(e,"output path too long");
++    char *tmp=malloc(z+32);
++    if(!tmp) return oc_error(e,"out of memory");
++    snprintf(tmp,z+32,"%s.objchain.XXXXXX",path);
++    int fd=mkstemp(tmp);
++    if(fd<0) { int r=oc_error(e,"%s: %s",path,strerror(errno)); free(tmp); return r; }
++    const unsigned char *s=p; int err=0;
++    while(n) {
++        ssize_t k=write(fd,s,n);
++        if(k<0 && errno==EINTR) continue;
++        if(k<=0) { err=k<0?errno:EIO; break; }
++        s+=k; n-=(size_t)k;
++    }
++    if(close(fd) && !err) err=errno;
++    if(!err && rename(tmp,path)) err=errno;
++    if(err) unlink(tmp);
++    free(tmp);
++    return err?oc_error(e,"%s: %s",path,strerror(err)):0;
++}
+diff --git a/sandstone/objchain/objchain.h b/sandstone/objchain/objchain.h
+index e69de29bb..1ee379ba3 100644
+--- a/sandstone/objchain/objchain.h
++++ b/sandstone/objchain/objchain.h
+@@ -0,0 +1,45 @@
++#ifndef OBJCHAIN_H
++#define OBJCHAIN_H
++#include <elf.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <stdio.h>
++#define OC_MAX (64u * 1024u * 1024u)
++#define OC_UNDEF UINT32_MAX
++#define OC_ABS (UINT32_MAX - 1u)
++typedef struct { char text[256]; } OcError;
++typedef struct { unsigned char *p; size_t n, cap; } OcBytes;
++typedef struct { char *name; uint32_t type; uint64_t flags, align, size; OcBytes b; } OcSection;
++typedef struct { char *name; uint32_t section; uint64_t value,size; unsigned char info,vis; } OcSymbol;
++typedef struct { uint32_t section,symbol,type; uint64_t offset; int64_t addend; } OcReloc;
++typedef struct {
++    OcSection *sec; size_t ns,cs;
++    OcSymbol *sym; size_t ny,cy;
++    OcReloc *rel; size_t nr,cr;
++} OcObject;
++int oc_error(OcError *,const char *,...);
++void *oc_reserve(void *,size_t *,size_t,size_t,OcError *);
++int oc_add(OcBytes *,const void *,size_t,OcError *);
++int oc_pad(OcBytes *,uint64_t,OcError *);
++int oc_read(const char *,OcBytes *,OcError *);
++int oc_write(const char *,const void *,size_t,OcError *);
++int oc_range(uint64_t,uint64_t,uint64_t);
++int oc_alignment(uint64_t);
++char *oc_string(const char *,OcError *);
++void oc_free(OcObject *);
++int oc_section(OcObject *,const char *,uint32_t,uint64_t,uint64_t,uint32_t *,OcError *);
++int oc_contents(OcObject *,uint32_t,const void *,size_t,OcError *);
++int oc_symbol(OcObject *,OcSymbol,uint32_t *,OcError *);
++int oc_reloc(OcObject *,OcReloc,OcError *);
++int oc_check(const OcObject *,OcError *);
++int oc_width(uint32_t);
++int oc_fix(unsigned char *,size_t,uint32_t,uint64_t,int64_t,uint64_t,OcError *);
++const char *oc_reloc_name(uint32_t);
++int oc_elf_read(const char *,OcObject *,OcError *);
++int oc_elf_write(const char *,const OcObject *,OcError *);
++int oc_dump(FILE *,const OcObject *);
++int oc_sexp_write(FILE *,const OcObject *);
++int oc_sexp_read(const char *,OcObject *,OcError *);
++int oc_spec_read(const char *,OcObject *,OcError *);
++int oc_host_link(const char *,char *const *,OcError *);
++#endif
+diff --git a/sandstone/objchain/strings.c b/sandstone/objchain/strings.c
+index e69de29bb..c2841b685 100644
+--- a/sandstone/objchain/strings.c
++++ b/sandstone/objchain/strings.c
+@@ -0,0 +1,8 @@
++#include "objchain.h"
++#include <stdlib.h>
++#include <string.h>
++char *oc_string(const char *s,OcError *e) {
++    size_t n=strlen(s)+1; char *p=malloc(n);
++    if(!p) { oc_error(e,"out of memory"); return NULL; }
++    return memcpy(p,s,n);
++}
+
+base-commit: 0ca0ef6f189d798dc7ef8f4b7dad1abcf4789942
+-- 
+2.56.1
+

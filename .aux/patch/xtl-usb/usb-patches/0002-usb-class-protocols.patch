@@ -1,0 +1,359 @@
+From 02a9bf86d5a3b9ae01684d428ad5c4823df54cdb Mon Sep 17 00:00:00 2001
+From: OpenAI <assistant@example.com>
+Date: Mon, 14 Dec 2026 22:10:45 +0000
+Subject: [PATCH] 0002-usb-class-protocols
+
+---
+ millstone/MANIFEST.yaml              | 31 ++++++++++++++++++--
+ millstone/examples/modules/usb-cdc.c |  5 ++++
+ millstone/examples/modules/usb-hid.c |  5 ++++
+ millstone/examples/modules/usb-msd.c |  5 ++++
+ millstone/kernels/mulib-usb-cdc.h    | 38 ++++++++++++++++++++++++
+ millstone/kernels/mulib-usb-hid.h    | 43 ++++++++++++++++++++++++++++
+ millstone/kernels/mulib-usb-msd.h    | 43 ++++++++++++++++++++++++++++
+ millstone/manual/mulib-usb-cdc.md    | 11 +++++++
+ millstone/manual/mulib-usb-hid.md    | 16 +++++++++++
+ millstone/manual/mulib-usb-msd.md    | 23 +++++++++++++++
+ millstone/tests/test_usb_cdc.c       |  7 +++++
+ millstone/tests/test_usb_hid.c       |  5 ++++
+ millstone/tests/test_usb_msd.c       |  9 ++++++
+ 13 files changed, 239 insertions(+), 2 deletions(-)
+ create mode 100644 millstone/examples/modules/usb-cdc.c
+ create mode 100644 millstone/examples/modules/usb-hid.c
+ create mode 100644 millstone/examples/modules/usb-msd.c
+ create mode 100644 millstone/kernels/mulib-usb-cdc.h
+ create mode 100644 millstone/kernels/mulib-usb-hid.h
+ create mode 100644 millstone/kernels/mulib-usb-msd.h
+ create mode 100644 millstone/manual/mulib-usb-cdc.md
+ create mode 100644 millstone/manual/mulib-usb-hid.md
+ create mode 100644 millstone/manual/mulib-usb-msd.md
+ create mode 100644 millstone/tests/test_usb_cdc.c
+ create mode 100644 millstone/tests/test_usb_hid.c
+ create mode 100644 millstone/tests/test_usb_msd.c
+
+diff --git a/millstone/MANIFEST.yaml b/millstone/MANIFEST.yaml
+index bd1aa9c..9c7f1a9 100644
+--- a/millstone/MANIFEST.yaml
++++ b/millstone/MANIFEST.yaml
+@@ -7,10 +7,37 @@ inspiration:
+ - ctl (user-supplied)
+ - klib (user-supplied)
+ license: MIT
+-module_count: 2338
+-implemented_module_count: 1594
++module_count: 2341
++implemented_module_count: 1597
+ bounded_module_count: 744
+ modules:
++- name: usb-hid
++  header: kernels/mulib-usb-hid.h
++  manual: manual/mulib-usb-hid.md
++  macro: MULIB_IMPL_USB_HID
++  purpose: HID report layouts bitfield access and class control requests.
++  dependencies: [usb]
++  status: implemented
++  example: examples/modules/usb-hid.c
++  test: tests/test_usb_hid.c
++- name: usb-cdc
++  header: kernels/mulib-usb-cdc.h
++  manual: manual/mulib-usb-cdc.md
++  macro: MULIB_IMPL_USB_CDC
++  purpose: CDC ACM line coding control requests and serial state notifications.
++  dependencies: [usb]
++  status: implemented
++  example: examples/modules/usb-cdc.c
++  test: tests/test_usb_cdc.c
++- name: usb-msd
++  header: kernels/mulib-usb-msd.h
++  manual: manual/mulib-usb-msd.md
++  macro: MULIB_IMPL_USB_MSD
++  purpose: Mass storage BOT packet codecs transaction recovery and SCSI read helpers.
++  dependencies: [usb]
++  status: implemented
++  example: examples/modules/usb-msd.c
++  test: tests/test_usb_msd.c
+ - name: usb
+   header: kernels/mulib-usb.h
+   manual: manual/mulib-usb.md
+diff --git a/millstone/examples/modules/usb-cdc.c b/millstone/examples/modules/usb-cdc.c
+new file mode 100644
+index 0000000..ea9ee3c
+--- /dev/null
++++ b/millstone/examples/modules/usb-cdc.c
+@@ -0,0 +1,5 @@
++#define MULIB_IMPL_USB
++#define MULIB_IMPL_USB_CDC
++#include "mulib-usb-cdc.h"
++#include <stdio.h>
++int main(void){mulib_cdc_line l={115200,0,0,8};uint8_t p[7];if(mulib_cdc_line_pack(p,&l))return 1;for(unsigned i=0;i<7;i++)printf("%02x ",(unsigned)p[i]);puts("");return 0;}
+diff --git a/millstone/examples/modules/usb-hid.c b/millstone/examples/modules/usb-hid.c
+new file mode 100644
+index 0000000..024cd42
+--- /dev/null
++++ b/millstone/examples/modules/usb-hid.c
+@@ -0,0 +1,5 @@
++#define MULIB_IMPL_USB
++#define MULIB_IMPL_USB_HID
++#include "mulib-usb-hid.h"
++#include <stdio.h>
++int main(void){const uint8_t d[]={0x05,1,0x09,2,0xa1,1,0x75,8,0x95,3,0x81,2,0xc0};mulib_hid_layout l;if(mulib_hid_parse(&l,d,sizeof d))return 1;printf("input report bytes: %zu\n",mulib_hid_report_size(&l,MULIB_HID_INPUT,0));return 0;}
+diff --git a/millstone/examples/modules/usb-msd.c b/millstone/examples/modules/usb-msd.c
+new file mode 100644
+index 0000000..671d28a
+--- /dev/null
++++ b/millstone/examples/modules/usb-msd.c
+@@ -0,0 +1,5 @@
++#define MULIB_IMPL_USB
++#define MULIB_IMPL_USB_MSD
++#include "mulib-usb-msd.h"
++#include <stdio.h>
++int main(void){uint8_t c[6]={0x12,0,0,0,36,0},b[31];if(mulib_msd_cbw(b,1,36,1,0,c,sizeof c))return 1;for(unsigned i=0;i<31;i++)printf("%02x ",(unsigned)b[i]);puts("");return 0;}
+diff --git a/millstone/kernels/mulib-usb-cdc.h b/millstone/kernels/mulib-usb-cdc.h
+new file mode 100644
+index 0000000..9f037f7
+--- /dev/null
++++ b/millstone/kernels/mulib-usb-cdc.h
+@@ -0,0 +1,38 @@
++/* USB CDC ACM control requests and notification codec. MIT. */
++#ifndef MULIB_USB_CDC_H
++#define MULIB_USB_CDC_H
++#include "mulib-usb.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef struct {uint32_t baud;uint8_t stop,parity,bits;} mulib_cdc_line;
++int mulib_cdc_line_pack(uint8_t out[7],const mulib_cdc_line *l);
++int mulib_cdc_line_unpack(mulib_cdc_line *l,const uint8_t *p,size_t n);
++int mulib_cdc_set_line(const mulib_usb_transport *t,uint8_t iface,const mulib_cdc_line *l,unsigned ms);
++int mulib_cdc_get_line(const mulib_usb_transport *t,uint8_t iface,mulib_cdc_line *l,unsigned ms);
++int mulib_cdc_set_control(const mulib_usb_transport *t,uint8_t iface,int dtr,int rts,unsigned ms);
++int mulib_cdc_send_break(const mulib_usb_transport *t,uint8_t iface,uint16_t duration,unsigned ms);
++/* SERIAL_STATE notification; output state bits and communication interface. */
++int mulib_cdc_serial_state(const uint8_t *p,size_t n,uint16_t *iface,uint16_t *state);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_USB_CDC) && !defined(MULIB_USB_CDC_IMPLEMENTED)
++#define MULIB_USB_CDC_IMPLEMENTED
++#ifdef __cplusplus
++extern "C" {
++#endif
++static int mulib_cdc_valid_(const mulib_cdc_line *l){return l&&l->baud&&l->stop<=2&&l->parity<=4&&(l->bits==5||l->bits==6||l->bits==7||l->bits==8||l->bits==16);}
++int mulib_cdc_line_pack(uint8_t out[7],const mulib_cdc_line *l){if(!out||!mulib_cdc_valid_(l))return MULIB_USB_INVALID;mulib_usb_put32(out,l->baud);out[4]=l->stop;out[5]=l->parity;out[6]=l->bits;return 0;}
++int mulib_cdc_line_unpack(mulib_cdc_line *l,const uint8_t *p,size_t n){if(!l||!p||n!=7)return MULIB_USB_INVALID;mulib_cdc_line a={mulib_usb_le32(p),p[4],p[5],p[6]};if(!mulib_cdc_valid_(&a))return MULIB_USB_PROTOCOL;*l=a;return 0;}
++static int mulib_cdc_req_(const mulib_usb_transport *t,uint8_t iface,uint8_t type,uint8_t req,uint16_t value,void *p,uint16_t n,unsigned ms){mulib_usb_setup s={type,req,value,iface,n};size_t got;int rc=mulib_usb_control(t,&s,p,n,ms,&got);return rc?rc:got==n?0:MULIB_USB_PROTOCOL;}
++int mulib_cdc_set_line(const mulib_usb_transport *t,uint8_t iface,const mulib_cdc_line *l,unsigned ms){uint8_t b[7];int rc=mulib_cdc_line_pack(b,l);return rc?rc:mulib_cdc_req_(t,iface,0x21,0x20,0,b,7,ms);}
++int mulib_cdc_get_line(const mulib_usb_transport *t,uint8_t iface,mulib_cdc_line *l,unsigned ms){if(!l)return MULIB_USB_INVALID;uint8_t b[7];int rc=mulib_cdc_req_(t,iface,0xa1,0x21,0,b,7,ms);return rc?rc:mulib_cdc_line_unpack(l,b,7);}
++int mulib_cdc_set_control(const mulib_usb_transport *t,uint8_t iface,int dtr,int rts,unsigned ms){return mulib_cdc_req_(t,iface,0x21,0x22,(uint16_t)((!!dtr)|((!!rts)<<1)),NULL,0,ms);}
++int mulib_cdc_send_break(const mulib_usb_transport *t,uint8_t iface,uint16_t duration,unsigned ms){return mulib_cdc_req_(t,iface,0x21,0x23,duration,NULL,0,ms);}
++int mulib_cdc_serial_state(const uint8_t *p,size_t n,uint16_t *iface,uint16_t *state){if(!p||!iface||!state||n!=10||p[0]!=0xa1||p[1]!=0x20||mulib_usb_le16(p+2)!=0||mulib_usb_le16(p+6)!=2)return MULIB_USB_PROTOCOL;*iface=mulib_usb_le16(p+4);*state=mulib_usb_le16(p+8);return 0;}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-usb-hid.h b/millstone/kernels/mulib-usb-hid.h
+new file mode 100644
+index 0000000..c9814fe
+--- /dev/null
++++ b/millstone/kernels/mulib-usb-hid.h
+@@ -0,0 +1,43 @@
++/* HID report layout and class requests. MIT. */
++#ifndef MULIB_USB_HID_H
++#define MULIB_USB_HID_H
++#include "mulib-usb.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++enum { MULIB_HID_INPUT=1,MULIB_HID_OUTPUT=2,MULIB_HID_FEATURE=3 };
++typedef struct { uint32_t bits[3][256]; uint8_t numbered; } mulib_hid_layout;
++/* Parse short items and skip long items. Validate global stack and collections.
++ * Layout counts payload bits, excluding the report ID prefix. */
++int mulib_hid_parse(mulib_hid_layout *out,const uint8_t *p,size_t n);
++size_t mulib_hid_report_size(const mulib_hid_layout *l,unsigned kind,uint8_t id);
++int mulib_hid_read_bits(const uint8_t *p,size_t n,size_t offset,unsigned width,uint32_t *out);
++int mulib_hid_write_bits(uint8_t *p,size_t n,size_t offset,unsigned width,uint32_t value);
++int mulib_hid_get_report(const mulib_usb_transport *t,uint8_t iface,uint8_t kind,uint8_t id,void *buf,size_t n,unsigned ms,size_t *actual);
++int mulib_hid_set_report(const mulib_usb_transport *t,uint8_t iface,uint8_t kind,uint8_t id,void *buf,size_t n,unsigned ms);
++int mulib_hid_set_idle(const mulib_usb_transport *t,uint8_t iface,uint8_t id,uint8_t duration,unsigned ms);
++int mulib_hid_set_protocol(const mulib_usb_transport *t,uint8_t iface,uint8_t protocol,unsigned ms);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_USB_HID) && !defined(MULIB_USB_HID_IMPLEMENTED)
++#define MULIB_USB_HID_IMPLEMENTED
++#include <string.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++int mulib_hid_parse(mulib_hid_layout *out,const uint8_t *p,size_t n){if(!out||(!p&&n))return MULIB_USB_INVALID;mulib_hid_layout l;memset(&l,0,sizeof l);struct hid_global {uint32_t size,count;uint8_t id;} g={0,0,0},stack[32];unsigned depth=0,collections=0;int unnumbered=0;for(size_t i=0;i<n;){uint8_t b=p[i++];if(b==0xfe){if(n-i<2)return MULIB_USB_PROTOCOL;size_t len=p[i];i+=2;if(len>n-i)return MULIB_USB_PROTOCOL;i+=len;continue;}unsigned len=b&3;if(len==3)len=4;if(len>n-i)return MULIB_USB_PROTOCOL;uint32_t v=0;for(unsigned j=0;j<len;j++)v|=(uint32_t)p[i+j]<<(8*j);i+=len;unsigned type=(b>>2)&3,tag=b>>4;if(type==1){switch(tag){case 7:g.size=v;break;case 8:if(len!=1||v==0||v>255||unnumbered)return MULIB_USB_PROTOCOL;g.id=(uint8_t)v;l.numbered=1;break;case 9:g.count=v;break;case 10:if(depth==32||len)return MULIB_USB_PROTOCOL;stack[depth++]=g;break;case 11:if(!depth||len)return MULIB_USB_PROTOCOL;g=stack[--depth];break;default:break;}}else if(type==0){if(tag==10){if(collections==UINT32_MAX||!len)return MULIB_USB_PROTOCOL;collections++;}else if(tag==12){if(!collections||len)return MULIB_USB_PROTOCOL;collections--;}else if(tag==8||tag==9||tag==11){if(!collections||!len||!g.size||!g.count||(!g.id&&l.numbered))return MULIB_USB_PROTOCOL;if(!g.id)unnumbered=1;unsigned kind=tag==8?0:tag==9?1:2;uint64_t bits=(uint64_t)g.size*g.count;if(bits>UINT32_MAX-l.bits[kind][g.id])return MULIB_USB_NOSPACE;l.bits[kind][g.id]+=(uint32_t)bits;}}}if(depth||collections)return MULIB_USB_PROTOCOL;*out=l;return 0;}
++size_t mulib_hid_report_size(const mulib_hid_layout *l,unsigned kind,uint8_t id){if(!l||kind<1||kind>3||!!id!=!!l->numbered)return 0;uint32_t bits=l->bits[kind-1][id];return bits?(size_t)(bits/8+(bits%8!=0))+!!id:0;}
++static int mulib_hid_bounds_(size_t n,size_t off,unsigned width){return width>0&&width<=32&&off<=SIZE_MAX-(width-1)&&((off+width-1)/8)<n;}
++int mulib_hid_read_bits(const uint8_t *p,size_t n,size_t off,unsigned width,uint32_t *out){if(!p||!out||!mulib_hid_bounds_(n,off,width))return MULIB_USB_INVALID;uint32_t v=0;for(unsigned i=0;i<width;i++)v|=(uint32_t)((p[(off+i)/8]>>((off+i)%8))&1)<<i;*out=v;return 0;}
++int mulib_hid_write_bits(uint8_t *p,size_t n,size_t off,unsigned width,uint32_t v){if(!p||!mulib_hid_bounds_(n,off,width)||(width<32&&(v>>width)))return MULIB_USB_INVALID;for(unsigned i=0;i<width;i++){uint8_t mask=(uint8_t)(1u<<((off+i)%8));uint8_t *b=p+(off+i)/8;*b=(uint8_t)((*b&~mask)|((v>>i&1)?mask:0));}return 0;}
++static int mulib_hid_req_(const mulib_usb_transport *t,uint8_t iface,uint8_t type,uint8_t req,uint16_t value,void *buf,size_t n,unsigned ms,size_t *actual){if(n>65535)return MULIB_USB_INVALID;mulib_usb_setup s={type,req,value,iface,(uint16_t)n};return mulib_usb_control(t,&s,buf,n,ms,actual);}
++int mulib_hid_get_report(const mulib_usb_transport *t,uint8_t iface,uint8_t kind,uint8_t id,void *buf,size_t n,unsigned ms,size_t *actual){if(kind<1||kind>3)return MULIB_USB_INVALID;return mulib_hid_req_(t,iface,0xa1,1,(uint16_t)((kind<<8)|id),buf,n,ms,actual);}
++int mulib_hid_set_report(const mulib_usb_transport *t,uint8_t iface,uint8_t kind,uint8_t id,void *buf,size_t n,unsigned ms){if(kind<1||kind>3)return MULIB_USB_INVALID;size_t got;int rc=mulib_hid_req_(t,iface,0x21,9,(uint16_t)((kind<<8)|id),buf,n,ms,&got);return rc?rc:got==n?0:MULIB_USB_PROTOCOL;}
++int mulib_hid_set_idle(const mulib_usb_transport *t,uint8_t iface,uint8_t id,uint8_t duration,unsigned ms){size_t got;return mulib_hid_req_(t,iface,0x21,10,(uint16_t)((duration<<8)|id),NULL,0,ms,&got);}
++int mulib_hid_set_protocol(const mulib_usb_transport *t,uint8_t iface,uint8_t protocol,unsigned ms){if(protocol>1)return MULIB_USB_INVALID;size_t got;return mulib_hid_req_(t,iface,0x21,11,protocol,NULL,0,ms,&got);}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-usb-msd.h b/millstone/kernels/mulib-usb-msd.h
+new file mode 100644
+index 0000000..dbe634a
+--- /dev/null
++++ b/millstone/kernels/mulib-usb-msd.h
+@@ -0,0 +1,43 @@
++/* USB Mass Storage Bulk-Only Transport and SCSI read helpers. MIT. */
++#ifndef MULIB_USB_MSD_H
++#define MULIB_USB_MSD_H
++#include "mulib-usb.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef struct {mulib_usb_transport transport;uint32_t next_tag;uint8_t iface,in_ep,out_ep,lun;uint8_t recovery_required;} mulib_msd;
++int mulib_msd_init(mulib_msd *m,const mulib_usb_transport *t,uint8_t iface,uint8_t in_ep,uint8_t out_ep,uint8_t lun);
++int mulib_msd_cbw(uint8_t out[31],uint32_t tag,uint32_t length,int data_in,uint8_t lun,const uint8_t *cdb,size_t cdb_len);
++int mulib_msd_csw(const uint8_t *p,size_t n,uint32_t tag,uint32_t requested,uint32_t *residue,uint8_t *status);
++/* Synchronous BOT transaction. On transport/protocol failure recovery is required. */
++int mulib_msd_command(mulib_msd *m,const uint8_t *cdb,size_t cdb_len,int data_in,void *data,size_t length,unsigned ms,size_t *actual);
++int mulib_msd_recover(mulib_msd *m,unsigned ms);
++int mulib_msd_max_lun(mulib_msd *m,uint8_t *lun,unsigned ms);
++int mulib_msd_inquiry(mulib_msd *m,void *data,size_t n,unsigned ms,size_t *actual);
++int mulib_msd_capacity10(mulib_msd *m,uint32_t *last_lba,uint32_t *block_size,unsigned ms);
++int mulib_msd_read10(mulib_msd *m,uint32_t lba,uint16_t blocks,uint32_t block_size,void *data,size_t capacity,unsigned ms,size_t *actual);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_USB_MSD) && !defined(MULIB_USB_MSD_IMPLEMENTED)
++#define MULIB_USB_MSD_IMPLEMENTED
++#include <string.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++int mulib_msd_init(mulib_msd *m,const mulib_usb_transport *t,uint8_t iface,uint8_t in_ep,uint8_t out_ep,uint8_t lun){if(!m||!t||!t->transfer||!t->control||!(in_ep&128)||(out_ep&128)||!(in_ep&15)||!(out_ep&15)||(in_ep&0x70)||(out_ep&0x70)||lun>15)return MULIB_USB_INVALID;memset(m,0,sizeof *m);m->transport=*t;m->iface=iface;m->in_ep=in_ep;m->out_ep=out_ep;m->lun=lun;m->next_tag=1;return 0;}
++int mulib_msd_cbw(uint8_t out[31],uint32_t tag,uint32_t length,int in,uint8_t lun,const uint8_t *cdb,size_t n){if(!out||!cdb||n<1||n>16||lun>15)return MULIB_USB_INVALID;memset(out,0,31);mulib_usb_put32(out,0x43425355);mulib_usb_put32(out+4,tag);mulib_usb_put32(out+8,length);out[12]=in?0x80:0;out[13]=lun;out[14]=(uint8_t)n;memcpy(out+15,cdb,n);return 0;}
++int mulib_msd_csw(const uint8_t *p,size_t n,uint32_t tag,uint32_t requested,uint32_t *residue,uint8_t *status){if(!p||!residue||!status||n!=13||mulib_usb_le32(p)!=0x53425355||mulib_usb_le32(p+4)!=tag||mulib_usb_le32(p+8)>requested||p[12]>2)return MULIB_USB_PROTOCOL;*residue=mulib_usb_le32(p+8);*status=p[12];return 0;}
++static int mulib_msd_bad_(mulib_msd *m,int rc){m->recovery_required=1;return rc?rc:MULIB_USB_PROTOCOL;}
++int mulib_msd_command(mulib_msd *m,const uint8_t *cdb,size_t cn,int in,void *data,size_t n,unsigned ms,size_t *actual){if(actual)*actual=0;if(!m||!actual||!cdb||!cn||cn>16||n>UINT32_MAX||(n&&!data))return MULIB_USB_INVALID;if(m->recovery_required)return MULIB_USB_PROTOCOL;uint8_t cbw[31],csw[13];uint32_t tag=m->next_tag++;size_t got=0,datagot=0;int rc=mulib_msd_cbw(cbw,tag,(uint32_t)n,in,m->lun,cdb,cn);if(rc)return rc;rc=mulib_usb_transfer(&m->transport,m->out_ep,cbw,31,ms,&got);if(rc||got!=31)return mulib_msd_bad_(m,rc);if(n){uint8_t ep=in?m->in_ep:m->out_ep;rc=mulib_usb_transfer(&m->transport,ep,data,n,ms,&datagot);if(rc==MULIB_USB_STALL){rc=mulib_usb_clear_halt(&m->transport,ep);if(rc)return mulib_msd_bad_(m,rc);}else if(rc)return mulib_msd_bad_(m,rc);}rc=mulib_usb_transfer(&m->transport,m->in_ep,csw,13,ms,&got);if(rc==MULIB_USB_STALL){rc=mulib_usb_clear_halt(&m->transport,m->in_ep);if(rc)return mulib_msd_bad_(m,rc);rc=mulib_usb_transfer(&m->transport,m->in_ep,csw,13,ms,&got);}if(rc)return mulib_msd_bad_(m,rc);uint32_t residue;uint8_t status;rc=mulib_msd_csw(csw,got,tag,(uint32_t)n,&residue,&status);if(rc||status==2)return mulib_msd_bad_(m,rc);if(status==1)return MULIB_USB_COMMAND_FAILED;if(datagot<n-residue)return mulib_msd_bad_(m,MULIB_USB_PROTOCOL);*actual=n-residue;return 0;}
++int mulib_msd_recover(mulib_msd *m,unsigned ms){if(!m)return MULIB_USB_INVALID;m->recovery_required=1;mulib_usb_setup s={0x21,0xff,0,m->iface,0};size_t got;int rc=mulib_usb_control(&m->transport,&s,NULL,0,ms,&got);if(rc)return rc;rc=mulib_usb_clear_halt(&m->transport,m->in_ep);if(rc)return rc;rc=mulib_usb_clear_halt(&m->transport,m->out_ep);if(!rc)m->recovery_required=0;return rc;}
++int mulib_msd_max_lun(mulib_msd *m,uint8_t *lun,unsigned ms){if(!m||!lun)return MULIB_USB_INVALID;mulib_usb_setup s={0xa1,0xfe,0,m->iface,1};uint8_t b;size_t got;int rc=mulib_usb_control(&m->transport,&s,&b,1,ms,&got);if(rc==MULIB_USB_STALL){*lun=0;return 0;}if(rc)return rc;if(got!=1||b>15)return MULIB_USB_PROTOCOL;*lun=b;return 0;}
++int mulib_msd_inquiry(mulib_msd *m,void *data,size_t n,unsigned ms,size_t *actual){if(n>255)return MULIB_USB_INVALID;uint8_t c[6]={0x12,0,0,0,(uint8_t)n,0};return mulib_msd_command(m,c,6,1,data,n,ms,actual);}
++static uint32_t mulib_msd_be32_(const uint8_t *p){return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3];}
++int mulib_msd_capacity10(mulib_msd *m,uint32_t *last,uint32_t *size,unsigned ms){if(!last||!size)return MULIB_USB_INVALID;uint8_t c[10]={0x25,0,0,0,0,0,0,0,0,0},b[8];size_t got;int rc=mulib_msd_command(m,c,10,1,b,8,ms,&got);if(rc)return rc;if(got!=8||!mulib_msd_be32_(b+4))return MULIB_USB_PROTOCOL;*last=mulib_msd_be32_(b);*size=mulib_msd_be32_(b+4);return 0;}
++int mulib_msd_read10(mulib_msd *m,uint32_t lba,uint16_t blocks,uint32_t bs,void *data,size_t cap,unsigned ms,size_t *actual){if(!bs||!blocks||(uint64_t)blocks*bs>cap||(uint64_t)blocks*bs>UINT32_MAX||(uint64_t)lba+blocks-1>UINT32_MAX)return MULIB_USB_INVALID;uint8_t c[10]={0x28,0,(uint8_t)(lba>>24),(uint8_t)(lba>>16),(uint8_t)(lba>>8),(uint8_t)lba,0,(uint8_t)(blocks>>8),(uint8_t)blocks,0};return mulib_msd_command(m,c,10,1,data,(size_t)blocks*bs,ms,actual);}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/manual/mulib-usb-cdc.md b/millstone/manual/mulib-usb-cdc.md
+new file mode 100644
+index 0000000..6b75f77
+--- /dev/null
++++ b/millstone/manual/mulib-usb-cdc.md
+@@ -0,0 +1,11 @@
++# USB CDC ACM (`mulib-usb-cdc.h`)
++
++Define `MULIB_IMPL_USB` and `MULIB_IMPL_USB_CDC` once. Supports the seven-byte
++line-coding structure, SET/GET_LINE_CODING, SET_CONTROL_LINE_STATE (DTR/RTS),
++SEND_BREAK, and SERIAL_STATE notification parsing. Stop values: 0=1 bit,
++1=1.5 bits, 2=2 bits. Parity: 0 none, 1 odd, 2 even, 3 mark, 4 space. Supply
++communication-interface number, not data-interface number. Bulk data endpoints
++are used through `mulib_usb_transfer`. Class-specific interface association and
++endpoint discovery remain caller responsibilities. Does not implement CDC ECM,
++NCM, MBIM or proprietary USB-to-UART chip control protocols. For devices whose
++kernel serial driver is active use `mulib-usb-serial.h` instead.
+diff --git a/millstone/manual/mulib-usb-hid.md b/millstone/manual/mulib-usb-hid.md
+new file mode 100644
+index 0000000..0361e22
+--- /dev/null
++++ b/millstone/manual/mulib-usb-hid.md
+@@ -0,0 +1,16 @@
++# USB HID (`mulib-usb-hid.h`)
++
++Define `MULIB_IMPL_USB` and `MULIB_IMPL_USB_HID` once. Parses HID short items,
++skips length-checked long items, tracks report size/count/ID, global PUSH/POP
++and collection balance, and accumulates input, output and feature report bits
++per ID. `mulib_hid_report_size` gives wire size including the report ID prefix
++when present. `mulib_hid_read_bits`/`write_bits` extract/insert unsigned fields
++of 1..32 bits with HID LSB-first indexing; callers choose whether the buffer
++includes an ID prefix and interpret signed values themselves. No complete usage
++page/usage tree, logical range mapping, OS HID driver, or descriptor generator.
++
++GET_REPORT, SET_REPORT, SET_IDLE and SET_PROTOCOL use standard class control
++requests through the transport. Interrupt reports use `mulib_usb_transfer`.
++The caller selects the interface and supplies correctly sized wire reports.
++For devices bound to hidraw or Windows HID drivers, a separate native adapter
++would be required; raw WinUSB cannot open arbitrary OS-owned HID interfaces.
+diff --git a/millstone/manual/mulib-usb-msd.md b/millstone/manual/mulib-usb-msd.md
+new file mode 100644
+index 0000000..63cbe86
+--- /dev/null
++++ b/millstone/manual/mulib-usb-msd.md
+@@ -0,0 +1,23 @@
++# USB mass storage (`mulib-usb-msd.h`)
++
++Define `MULIB_IMPL_USB` and `MULIB_IMPL_USB_MSD` once. Implements Bulk-Only
++Transport (BOT), not UASP. The application supplies a claimed storage interface,
++Bulk IN/OUT endpoint addresses, and LUN. `mulib_msd_command` serializes a 31-byte
++CBW, executes the optional data stage, checks the 13-byte CSW signature, tag,
++residue and status. A failed SCSI command has a distinct status. A transport or
++phase error marks the session recovery-required; `mulib_msd_recover` performs
++class reset followed by clearing both endpoint halts. A stalled status read is
++retried once after clearing halt. Data-stage stalls with unreported partial
++counts may conservatively require recovery; Windows may report stalls as generic
++I/O errors. Timeouts apply per stage, not to the total transaction.
++
++`mulib_msd_max_lun`, `mulib_msd_inquiry`, `mulib_msd_capacity10`, and
++`mulib_msd_read10` provide common read-only operations. READ CAPACITY(10) last
++LBA 0xffffffff means use READ CAPACITY(16), which is not supplied as a helper.
++Generic CDB transactions can be destructive; do not use them against mounted
++or OS-managed disks. There is no partition/filesystem layer, write helper,
++automatic SCSI REQUEST SENSE or device authentication. Use only a device you
++own and have explicitly reserved for raw access. Mock BOT tests exercise real
++packet encoding and recovery transitions, not a physical storage device.
++
++Reference: https://www.usb.org/document-library/mass-storage-bulk-only-10
+diff --git a/millstone/tests/test_usb_cdc.c b/millstone/tests/test_usb_cdc.c
+new file mode 100644
+index 0000000..c6dcf6b
+--- /dev/null
++++ b/millstone/tests/test_usb_cdc.c
+@@ -0,0 +1,7 @@
++#define MULIB_IMPL_USB
++#define MULIB_IMPL_USB_CDC
++#include "mulib-usb-cdc.h"
++#include <assert.h>
++#include <string.h>
++static int ctl(void *ctx,const mulib_usb_setup *s,void *buf,unsigned ms,size_t *actual){(void)ctx;assert(s->index==2&&ms==7);uint8_t exp[]={0,0xc2,1,0,0,0,8};if(s->request==0x20){assert(s->type==0x21&&s->length==7&&!memcmp(buf,exp,7));}else if(s->request==0x21){assert(s->type==0xa1&&s->length==7);memcpy(buf,exp,7);}else{assert(s->request==0x22&&s->value==3&&s->length==0);}*actual=s->length;return 0;}
++int main(void){mulib_usb_transport t={NULL,ctl,NULL,NULL};mulib_cdc_line l={115200,0,0,8},r;assert(!mulib_cdc_set_line(&t,2,&l,7));assert(!mulib_cdc_get_line(&t,2,&r,7)&&r.baud==115200&&r.bits==8);assert(!mulib_cdc_set_control(&t,2,1,1,7));uint8_t p[]={0xa1,0x20,0,0,2,0,2,0,3,0};uint16_t i,state;assert(!mulib_cdc_serial_state(p,10,&i,&state)&&i==2&&state==3);assert(mulib_cdc_serial_state(p,9,&i,&state)<0);return 0;}
+diff --git a/millstone/tests/test_usb_hid.c b/millstone/tests/test_usb_hid.c
+new file mode 100644
+index 0000000..c0f3bd1
+--- /dev/null
++++ b/millstone/tests/test_usb_hid.c
+@@ -0,0 +1,5 @@
++#define MULIB_IMPL_USB
++#define MULIB_IMPL_USB_HID
++#include "mulib-usb-hid.h"
++#include <assert.h>
++int main(void){const uint8_t d[]={0x05,1,0x09,2,0xa1,1,0x85,7,0x75,8,0x95,3,0x81,2,0xa4,0x75,1,0x95,5,0x91,2,0xb4,0xb1,2,0xc0};mulib_hid_layout l;assert(!mulib_hid_parse(&l,d,sizeof d));assert(mulib_hid_report_size(&l,1,7)==4);assert(mulib_hid_report_size(&l,2,7)==2);assert(mulib_hid_report_size(&l,3,7)==4);assert(!mulib_hid_report_size(&l,1,0));assert(mulib_hid_parse(&l,d,sizeof d-1)<0);uint8_t b[5]={0};uint32_t val;for(unsigned i=1;i<=32;i++){uint32_t x=UINT32_MAX>>(32-i);assert(!mulib_hid_write_bits(b,5,3,i,x));assert(!mulib_hid_read_bits(b,5,3,i,&val)&&val==x);}assert(mulib_hid_write_bits(b,5,39,2,1)<0);return 0;}
+diff --git a/millstone/tests/test_usb_msd.c b/millstone/tests/test_usb_msd.c
+new file mode 100644
+index 0000000..0e541b7
+--- /dev/null
++++ b/millstone/tests/test_usb_msd.c
+@@ -0,0 +1,9 @@
++#define MULIB_IMPL_USB
++#define MULIB_IMPL_USB_MSD
++#include "mulib-usb-msd.h"
++#include <assert.h>
++typedef struct {int phase,fail,clears;uint32_t tag,len;} fixture;
++static int control(void *c,const mulib_usb_setup *s,void *b,unsigned ms,size_t *got){fixture *f=(fixture*)c;(void)ms;if(s->request==0xff){f->phase=0;f->fail=0;*got=0;return 0;}assert(s->request==0xfe&&s->length==1);*(uint8_t*)b=2;*got=1;return 0;}
++static int clear(void *c,uint8_t e){fixture *f=(fixture*)c;assert(e==0x81||e==2);f->clears++;return 0;}
++static int transfer(void *c,uint8_t ep,void *b,size_t n,unsigned ms,size_t *got){fixture *f=(fixture*)c;uint8_t *p=(uint8_t*)b;(void)ms;if(f->phase==0){assert(ep==2&&n==31&&mulib_usb_le32(p)==0x43425355&&p[15]==0x25);f->tag=mulib_usb_le32(p+4);f->len=mulib_usb_le32(p+8);f->phase++;}else if(f->phase==1){assert(ep==0x81&&n==8);const uint8_t cap[]={0,0,0,99,0,0,2,0};memcpy(p,cap,8);f->phase++;}else{assert(ep==0x81&&n==13);mulib_usb_put32(p,0x53425355);mulib_usb_put32(p+4,f->tag+(uint32_t)f->fail);mulib_usb_put32(p+8,0);p[12]=0;f->phase=0;}*got=n;return 0;}
++int main(void){fixture f={0,0,0,0,0};mulib_usb_transport t={&f,control,transfer,clear};mulib_msd m;assert(!mulib_msd_init(&m,&t,0,0x81,2,0));uint8_t lun;assert(!mulib_msd_max_lun(&m,&lun,1)&&lun==2);uint32_t last,bs;assert(!mulib_msd_capacity10(&m,&last,&bs,1)&&last==99&&bs==512);f.fail=1;assert(mulib_msd_capacity10(&m,&last,&bs,1)==MULIB_USB_PROTOCOL&&m.recovery_required);assert(mulib_msd_capacity10(&m,&last,&bs,1)==MULIB_USB_PROTOCOL);assert(!mulib_msd_recover(&m,1)&&f.clears==2&&!m.recovery_required);assert(!mulib_msd_capacity10(&m,&last,&bs,1));return 0;}
