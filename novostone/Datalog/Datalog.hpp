@@ -28,7 +28,18 @@ struct Atom {
   std::vector<Term> terms;
   bool negated = false;
 };
-struct Rule { Atom head; std::vector<Atom> body; };
+// Arguments are integer terms. For exists, the first two are inclusive
+// bounds for w. Remaining arguments map to x0, x1, ... in the formula.
+struct SmtGuard {
+  std::string formula;
+  std::vector<Term> arguments;
+  bool exists = false;
+};
+struct Rule {
+  Atom head;
+  std::vector<Atom> body;
+  std::vector<SmtGuard> guards = {};
+};
 struct Schema { std::vector<Type> columns; bool derived = false; };
 struct Limits { std::size_t facts = 1000000; std::size_t work = 10000000; };
 class BudgetExceeded : public std::runtime_error { public: using std::runtime_error::runtime_error; };
@@ -38,6 +49,7 @@ struct Statistics {
   std::size_t rule_evaluations = 0;
   std::size_t tuple_visits = 0;
   std::size_t index_builds = 0;
+  std::size_t smt_checks = 0;
 };
 struct Result {
   Relation rows;

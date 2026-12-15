@@ -47,10 +47,11 @@ atom_list:
     | literal { $$ = dl_push(NULL, $1); }
     ;
 literal:
-      '!' atom { novo_dl_atom_t a = $2; $$ = a ? novo_dl_make_atom(dl_arena, a->name, a->terms, true, $OFFSET) : NULL; }
+      '!' atom { novo_dl_atom_t a = $2; $$ = a ? novo_dl_make_atom(dl_arena, a->name, a->terms, true, false, $OFFSET) : NULL; }
+    | '@' atom { novo_dl_atom_t a = $2; $$ = a ? novo_dl_make_atom(dl_arena, a->name, a->terms, false, true, $OFFSET) : NULL; }
     | atom { $$ = $1; }
     ;
-atom: name '(' terms ')' { $$ = novo_dl_make_atom(dl_arena, dl_string($1), dl_terms($3), false, $OFFSET); };
+atom: name '(' terms ')' { $$ = novo_dl_make_atom(dl_arena, dl_string($1), dl_terms($3), false, false, $OFFSET); };
 terms: term_list { $$ = $1; } | %empty { $$ = NULL; };
 term_list:
       term_list ',' term { $$ = dl_push($1, $3); }

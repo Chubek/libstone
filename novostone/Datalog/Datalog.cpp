@@ -1,5 +1,6 @@
 #include "novostone/Datalog/Datalog.hpp"
 
+#include <smtlib2/ints.hpp>
 #include <algorithm>
 #include <functional>
 #include <iomanip>
@@ -11,6 +12,61 @@ namespace novostone::datalog {
 namespace {
 Type type(const Value& v) { return std::holds_alternative<std::int64_t>(v) ? Type::Integer : Type::Symbol; }
 using Bindings = std::map<std::string, Value>;
+// Parse a single term, never a command stream. Positional names keep Datalog
+// symbol spellings and values out of the SMT parser.
+smtlib2::LiaProblem compile_guard(const SmtGuard& guard) {
+  const std::size_t first = guard.exists ? 2 : 0;
+  if (guard.arguments.size() < first || guard.arguments.size() > 255)
+    throw std::invalid_argument("invalid SMT guard arity");
+  smtlib2::ints::Problem problem;
+  for (std::size_t i = first; i < guard.arguments.size(); ++i)
+    problem.names.push_back("x" + std::to_string(i - first));
+  if (guard.exists) problem.names.push_back("w");
+  try {
+    auto roots = smtlib2::parse(guard.formula, {4096, 256, 32});
+    std::size_t work = 32768;
+    if (roots.size() != 1 || !smtlib2::ints::formula(roots.front(), problem, work) || !problem.complete)
+      throw std::invalid_argument("expected one supported linear integer conjunction");
+  } catch (const smtlib2::Error& e) {
+    throw std::invalid_argument(std::string("invalid SMT guard: ") + e.what());
+  }
+  problem.box.bounds.resize(problem.names.size());
+  return std::move(problem.box);
+}
+
+bool satisfies(const SmtGuard& guard, smtlib2::LiaProblem& box, const Bindings& bindings,
+               Result& result, Limits limits) {
+  auto value = [&](std::size_t i) {
+    const auto& t = guard.arguments[i];
+    return std::get<std::int64_t>(t.kind == Term::Kind::Constant ? t.value
+        : bindings.at(std::get<std::string>(t.value)));
+  };
+  // Reserve a conservative structural cost for enumeration and model checking.
+  // Compute the inclusive width only after checking the unsigned distance.
+  const auto cost = 4 * (box.bounds.size() + 1) * (box.constraints.size() + 1);
+  std::uint64_t distance = 0;
+  if (guard.exists) {
+    const auto lo = value(0), hi = value(1);
+    if (hi < lo) return false;
+    distance = static_cast<std::uint64_t>(hi) - static_cast<std::uint64_t>(lo);
+    box.bounds.back() = {lo, hi};
+  }
+  if (distance >= (limits.work - result.work) / cost)
+    throw BudgetExceeded("Datalog SMT guard work budget exceeded");
+  const auto budget = cost * (static_cast<std::size_t>(distance) + 1);
+  result.work += budget;
+  const std::size_t first = guard.exists ? 2 : 0;
+  for (std::size_t i = first; i < guard.arguments.size(); ++i) {
+    auto n = value(i);
+    box.bounds[i - first] = {n, n};
+  }
+  ++result.statistics.smt_checks;
+  const auto status = smtlib2::solve_lia(box, budget).status;
+  if (status == smtlib2::CheckResult::unknown)
+    throw BudgetExceeded("Datalog SMT guard undecided");
+  return status == smtlib2::CheckResult::sat;
+}
+
 bool match(const Atom& atom, const Tuple& row, Bindings& bindings) {
   for (std::size_t i = 0; i < row.size(); ++i) {
     const auto& t = atom.terms[i];
@@ -89,6 +145,17 @@ void Program::validate_rule(const Rule& rule) const {
   };
   safe(rule.head);
   for (const auto& atom : rule.body) if (atom.negated) safe(atom);
+  for (const auto& guard : rule.guards) {
+    for (const auto& t : guard.arguments) {
+      if (t.kind == Term::Kind::Constant && type(t.value) == Type::Integer) continue;
+      if (t.kind == Term::Kind::Variable) {
+        const auto* name = std::get_if<std::string>(&t.value);
+        if (name && bound.count(*name) && variables.at(*name) == Type::Integer) continue;
+      }
+      throw std::invalid_argument("SMT arguments require integers or positively bound integer variables");
+    }
+    (void)compile_guard(guard);
+  }
 }
 void Program::validate() const {
   for (const auto& rule : rules_) validate_rule(rule);
@@ -98,7 +165,9 @@ std::string Program::signature() const {
   validate();
   std::ostringstream out;
   out.imbue(std::locale::classic());
-  out << "datalog 1 " << schemas_.size() << '\n';
+  const bool guarded = std::any_of(rules_.begin(), rules_.end(),
+      [](const Rule& rule) { return !rule.guards.empty(); });
+  out << (guarded ? "datalog 2 " : "datalog 1 ") << schemas_.size() << '\n';
   for (const auto& [name, schema] : schemas_) {
     out << std::quoted(name) << ' ' << schema.derived << ' ' << schema.columns.size();
     for (auto column : schema.columns) out << ' ' << static_cast<int>(column);
@@ -118,6 +187,10 @@ std::string Program::signature() const {
   for (const auto& rule : rules_) {
     atom(rule.head); out << rule.body.size() << '\n';
     for (const auto& a : rule.body) atom(a);
+    if (guarded) {
+      out << rule.guards.size() << '\n';
+      for (const auto& guard : rule.guards) atom({guard.formula, guard.arguments, guard.exists});
+    }
   }
   return out.str();
 }
@@ -196,13 +269,15 @@ Result Program::evaluate(const Facts& facts, const std::string& goal, Limits lim
     const Rule* rule;
     std::vector<const Atom*> body;
     std::vector<std::size_t> recursive;
+    std::vector<smtlib2::LiaProblem> guards;
   };
   for (std::size_t level = 0; level <= max_level; ++level) {
     std::vector<Plan> plans;
     for (const auto& rule : rules_) {
       if (!needed.count(rule.head.relation) || levels.at(rule.head.relation) != level) continue;
-      if (rule.body.size() > 256) throw BudgetExceeded("Datalog join depth exceeded");
-      Plan plan{&rule, {}, {}};
+      if (rule.body.size() + rule.guards.size() > 256) throw BudgetExceeded("Datalog join depth exceeded");
+      Plan plan{&rule, {}, {}, {}};
+      for (const auto& guard : rule.guards) plan.guards.push_back(compile_guard(guard));
       for (const auto& atom : rule.body) if (!atom.negated) {
         if (schemas_.at(atom.relation).derived && levels.at(atom.relation) == level) plan.recursive.push_back(plan.body.size());
         plan.body.push_back(&atom);
@@ -218,11 +293,15 @@ Result Program::evaluate(const Facts& facts, const std::string& goal, Limits lim
       Facts pending;
       std::size_t pending_count = 0;
       delta_indices.clear();
-      auto run = [&](const Plan& plan, std::size_t pivot) {
+      auto run = [&](Plan& plan, std::size_t pivot) {
         ++result.statistics.rule_evaluations;
         std::function<void(std::size_t, const Bindings&)> join = [&](std::size_t index, const Bindings& bindings) {
           tick();
           if (index == plan.body.size()) {
+            for (std::size_t i = 0; i < plan.guards.size(); ++i) {
+              tick();
+              if (!satisfies(plan.rule->guards[i], plan.guards[i], bindings, result, limits)) return;
+            }
             Tuple row;
             for (const auto& t : plan.rule->head.terms)
               row.push_back(t.kind == Term::Kind::Constant ? t.value : bindings.at(std::get<std::string>(t.value)));
@@ -253,7 +332,7 @@ Result Program::evaluate(const Facts& facts, const std::string& goal, Limits lim
         };
         join(0, {});
       };
-      for (const auto& plan : plans) {
+      for (auto& plan : plans) {
         if (evaluation == Evaluation::Naive || (first && plan.recursive.empty())) run(plan, plan.body.size());
         else if (!first) for (auto pivot : plan.recursive) {
           auto it = delta.find(plan.body[pivot]->relation);

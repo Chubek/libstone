@@ -274,6 +274,46 @@ signature, including ordering, so existing CCDB checkpoints remain compatible.
 An invalid batch leaves both facts and write dependencies unchanged. Publication,
 cache invalidation, deletion and tracked rebasing use the ordinary CCDB paths.
 
+### SMTLIB2 integer guards
+
+Use `@smt` to filter a binding and `@exists` to search an inclusive integer
+interval for a local witness. For example, this derives only `Pairable(6)`.
+
+```text
+.decl Job(integer).
+.decl Pairable(integer) derived.
+Job(6). Job(7). Job(20).
+Pairable(N) :- Job(N), @smt("(< x0 16)", N), @exists("(= (* 2 w) x0)", 1, 8, N).
+```
+
+The first argument is one quoted SMT-LIB formula. For `@exists`, the next
+two arguments bound `w` (lower then upper). A reversed interval is empty.
+The remaining arguments name `x0`, `x1`, etc. in order. Each argument
+after the formula must be an integer literal or an integer variable bound
+by a positive body atom. Guard position in the body is immaterial. Both
+evaluators check guards after joins and negation, before inserting the head.
+A witness never binds a Datalog variable or introduces new values.
+
+In C++, append `SmtGuard` records to `Rule::guards` before adding the rule.
+For example, the second guard above is
+`SmtGuard{"(= (* 2 w) x0)", {Term::constant(1), Term::constant(8), Term::var("N")}, true}`.
+Guarded programs use signature version 2. Unguarded programs keep version 1.
+
+The private header-only dependency on `headstone/SMTLIB2` accepts its
+conjunction fragment of linear integer arithmetic, including comparisons,
+`distinct`, affine sums, differences and multiplication by numeral coefficients.
+Arithmetic is exact beyond the signed 64-bit input range. Commands, general
+disjunction and nonlinear products are rejected during validation.
+Each formula is limited to 4096 bytes, 256 tokens and 32 nesting levels.
+Translation has a 32768-unit constraint expansion budget.
+
+Keep witness intervals small. Each candidate reserves work for the whole
+interval, even on an early match. The charge per possible witness is
+`4 * (dimensions + 1) * (constraints + 1)` where dimensions count positional
+inputs plus the optional witness. A plain guard has one possible assignment.
+Exhaustion or an undecided solver result raises `BudgetExceeded`.
+`Statistics::smt_checks` counts solver calls.
+
 ### Evaluation
 
 Declare integer/symbol columns and mark derived relations explicitly. Rules use

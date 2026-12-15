@@ -139,7 +139,23 @@ Module parse(std::string_view text, std::string source, ParseLimits limits) {
       } else if (s.kind == novo_dl_Rule_kind) {
         Rule rule{atom(s.v.Rule.head), {}};
         if (s.v.Rule.body.length > 256) throw std::invalid_argument("rule exceeds 256 body atoms");
-        for (std::size_t j = 0; j < s.v.Rule.body.length; ++j) rule.body.push_back(atom(s.v.Rule.body.items[j]));
+        for (std::size_t j = 0; j < s.v.Rule.body.length; ++j) {
+          auto literal = s.v.Rule.body.items[j];
+          auto a = atom(literal);
+          if (!literal->guard) {
+            rule.body.push_back(std::move(a));
+            continue;
+          }
+          offset = literal->offset;
+          if (a.relation != "smt" && a.relation != "exists")
+            throw std::invalid_argument("expected @smt or @exists");
+          if (a.terms.empty() || a.terms.front().kind != Term::Kind::Constant ||
+              !std::holds_alternative<std::string>(a.terms.front().value))
+            throw std::invalid_argument("SMT guard requires a quoted formula");
+          auto formula = std::get<std::string>(a.terms.front().value);
+          a.terms.erase(a.terms.begin());
+          rule.guards.push_back({std::move(formula), std::move(a.terms), a.relation == "exists"});
+        }
         offset = s.offset;
         result.program.validate_rule(rule);
         result.program.add(std::move(rule));
@@ -181,6 +197,18 @@ std::string dump(const Module& module) {
   for (const auto& rule : module.program.rules()) {
     atom(rule.head); out << " :- ";
     for (std::size_t i = 0; i < rule.body.size(); ++i) { if (i) out << ", "; atom(rule.body[i]); }
+    bool comma = !rule.body.empty();
+    for (const auto& guard : rule.guards) {
+      if (comma) out << ", ";
+      comma = true;
+      out << (guard.exists ? "@exists(" : "@smt(") << quote(guard.formula);
+      for (const auto& t : guard.arguments) {
+        out << ", ";
+        if (t.kind == Term::Kind::Variable) out << '?' << quote(std::get<std::string>(t.value));
+        else value(t.value);
+      }
+      out << ')';
+    }
     out << ".\n";
   }
   for (const auto& [name, rows] : module.facts) {
