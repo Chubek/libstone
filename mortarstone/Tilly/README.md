@@ -427,7 +427,7 @@ examples and a procedure that uppercases the basename of its input.
 
 ## Runtime imports from C headers
 
-The [Cephyr runtime SDK](../../cornerstone/Cephyr/RUNTIME.md) provides
+The [Cephyr runtime SDK](../../mortarstone/Cephyr/RUNTIME.md) provides
 built-in containers under `kernels.millstone.*`. The default shared build needs no
 kernel path, compiler or trust flag for these imports. The optional runtime
 profile build requires a compatible C compiler and TILLY_ALLOW_NATIVE_KERNELS=1. Tilly represents handles as integer

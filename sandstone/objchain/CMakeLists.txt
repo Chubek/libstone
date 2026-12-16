@@ -13,7 +13,7 @@ option(OBJCHAIN_WITH_CCAMR "Build the CCAMR link-plan tool" OFF)
 option(OBJCHAIN_BUILD_TESTS "Build and register ObjChain tests" "${_oc_standalone}")
 set(OBJCHAIN_DWARF "AUTO" CACHE STRING "Enable DWARF source lookup: AUTO, ON, or OFF")
 set_property(CACHE OBJCHAIN_DWARF PROPERTY STRINGS AUTO ON OFF)
-set(OBJCHAIN_XTL_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../../cornerstone/Xtl" CACHE PATH
+set(OBJCHAIN_XTL_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../../headstone/Xtl" CACHE PATH
     "Xtl source directory; clear it to use an installed Xtl package")
 
 add_library(objchain_lib STATIC

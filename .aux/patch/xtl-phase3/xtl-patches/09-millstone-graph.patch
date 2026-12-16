@@ -1,6 +1,6 @@
-diff --git a/cornerstone/Xtl/CMakeLists.txt b/cornerstone/Xtl/CMakeLists.txt
---- a/cornerstone/Xtl/CMakeLists.txt
-+++ b/cornerstone/Xtl/CMakeLists.txt
+diff --git a/headstone/Xtl/CMakeLists.txt b/headstone/Xtl/CMakeLists.txt
+--- a/headstone/Xtl/CMakeLists.txt
++++ b/headstone/Xtl/CMakeLists.txt
 @@ -96,6 +96,11 @@
      src/interop/tcl_zlib.c
  )
@@ -13,10 +13,10 @@ diff --git a/cornerstone/Xtl/CMakeLists.txt b/cornerstone/Xtl/CMakeLists.txt
  set_target_properties(xtl PROPERTIES POSITION_INDEPENDENT_CODE ON)
  if(WIN32)
      target_sources(xtl PRIVATE
-diff --git a/cornerstone/Xtl/library/millstone-graph.kbind.json b/cornerstone/Xtl/library/millstone-graph.kbind.json
+diff --git a/headstone/Xtl/library/millstone-graph.kbind.json b/headstone/Xtl/library/millstone-graph.kbind.json
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/library/millstone-graph.kbind.json
++++ b/headstone/Xtl/library/millstone-graph.kbind.json
 @@ -0,0 +1,13 @@
 +{
 +  "schema": "xtl.kernel-contract/v1",
@@ -31,10 +31,10 @@ new file mode 100644
 +  },
 +  "note": "Hand-authored contract for this compiled adapter. Not a generated YKB binding or general KIR format."
 +}
-diff --git a/cornerstone/Xtl/src/interop/millstone_graph.c b/cornerstone/Xtl/src/interop/millstone_graph.c
+diff --git a/headstone/Xtl/src/interop/millstone_graph.c b/headstone/Xtl/src/interop/millstone_graph.c
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/src/interop/millstone_graph.c
++++ b/headstone/Xtl/src/interop/millstone_graph.c
 @@ -0,0 +1,71 @@
 +#include "internal.h"
 +#include <stdint.h>
@@ -107,9 +107,9 @@ new file mode 100644
 +    if(Xtl_CreateObjCommand(ip,"::millstone::graph",graph_command,NULL,NULL)!=XTL_OK) return XTL_ERROR;
 +    return Tcl_PkgProvide(ip,"millstone::graph","0.1");
 +}
-diff --git a/cornerstone/Xtl/src/runtime/interp.c b/cornerstone/Xtl/src/runtime/interp.c
---- a/cornerstone/Xtl/src/runtime/interp.c
-+++ b/cornerstone/Xtl/src/runtime/interp.c
+diff --git a/headstone/Xtl/src/runtime/interp.c b/headstone/Xtl/src/runtime/interp.c
+--- a/headstone/Xtl/src/runtime/interp.c
++++ b/headstone/Xtl/src/runtime/interp.c
 @@ -3,6 +3,10 @@
  #include <stdlib.h>
  #include <string.h>
@@ -131,9 +131,9 @@ diff --git a/cornerstone/Xtl/src/runtime/interp.c b/cornerstone/Xtl/src/runtime/
      return ip;
  }
  static void DeleteInterpStorage(void *data) {
-diff --git a/cornerstone/Xtl/tests/phase3/CMakeLists.txt b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
---- a/cornerstone/Xtl/tests/phase3/CMakeLists.txt
-+++ b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
+diff --git a/headstone/Xtl/tests/phase3/CMakeLists.txt b/headstone/Xtl/tests/phase3/CMakeLists.txt
+--- a/headstone/Xtl/tests/phase3/CMakeLists.txt
++++ b/headstone/Xtl/tests/phase3/CMakeLists.txt
 @@ -28,3 +28,8 @@
      ${CMAKE_CURRENT_SOURCE_DIR}/oo_test.tcl
      ${CMAKE_CURRENT_SOURCE_DIR}/../../library/oo-subset.tcl
@@ -143,10 +143,10 @@ diff --git a/cornerstone/Xtl/tests/phase3/CMakeLists.txt b/cornerstone/Xtl/tests
 +    add_test(NAME phase3_millstone_graph COMMAND $<TARGET_FILE:xtlsh>
 +        ${CMAKE_CURRENT_SOURCE_DIR}/graph_test.tcl)
 +endif()
-diff --git a/cornerstone/Xtl/tests/phase3/graph_test.tcl b/cornerstone/Xtl/tests/phase3/graph_test.tcl
+diff --git a/headstone/Xtl/tests/phase3/graph_test.tcl b/headstone/Xtl/tests/phase3/graph_test.tcl
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/tests/phase3/graph_test.tcl
++++ b/headstone/Xtl/tests/phase3/graph_test.tcl
 @@ -0,0 +1,8 @@
 +package require millstone::graph 0.1
 +proc check {condition} {if {![uplevel 1 [list expr $condition]]} {error "failed: $condition"}}

@@ -1,12 +1,12 @@
 ---
 name: xtl-implementation
-description: Implement, fix, or audit Xtl script-level built-in commands and Tcl 9 C APIs from the .n and .3 manual pages in cornerstone/Xtl/man. Use for native registration, source compatibility, and differential tests against a local Tcl checkout.
+description: Implement, fix, or audit Xtl script-level built-in commands and Tcl 9 C APIs from the .n and .3 manual pages in headstone/Xtl/man. Use for native registration, source compatibility, and differential tests against a local Tcl checkout.
 ---
 
 # Implement Xtl from Tcl manual pages
 
 Work from the libstone root and read applicable `AGENTS.md` files. Paths below
-are relative to `cornerstone/Xtl/` unless shown from the root. Keep the change
+are relative to `headstone/Xtl/` unless shown from the root. Keep the change
 to the requested commands, subcommands, or functions and their prerequisites.
 For an audit, inspect and report coverage without changing the runtime.
 
@@ -15,14 +15,14 @@ For an audit, inspect and report coverage without changing the runtime.
 1. Use `man/*.n` for script commands and `man/*.3` for C APIs. Look up the
    exact spelling, namespace, and section. When the filename is abbreviated
    or the requested name has no matching file, search the page text:
-   `rg -n -F -g '*.3' -- 'Tcl_ListObjIndex' cornerstone/Xtl/man`.
+   `rg -n -F -g '*.3' -- 'Tcl_ListObjIndex' headstone/Xtl/man`.
    Confirm the name in `NAME` and `SYNOPSIS`; a `SEE ALSO` mention alone is
    insufficient. For example, `lindex.n` documents the script command and
    `ListObj.3` documents `Tcl_ListObjIndex` and related functions.
 2. Resolve a symlink or `.so` alias to the defining page if present;
    `.so man.macros` just loads formatting macros. Read the source, or render
    from the manual directory so that its includes resolve:
-   `(cd cornerstone/Xtl/man && groff -Tutf8 -man ListObj.3)`.
+   `(cd headstone/Xtl/man && groff -Tutf8 -man ListObj.3)`.
    A shared page can document several distinct functions or command spellings.
    Record which names are in scope and whether they are aliases, variants, or
    separate entry points. Don't infer a runtime alias from a shared page.
@@ -91,7 +91,7 @@ From the libstone root, use a fresh out-of-tree build directory:
 
 ```sh
 build=$(mktemp -d "${TMPDIR:-/tmp}/xtl-check.XXXXXX")
-cmake -S cornerstone/Xtl -B "$build" -DBUILD_TESTING=ON
+cmake -S headstone/Xtl -B "$build" -DBUILD_TESTING=ON
 cmake --build "$build"
 printf '%s\n' 'puts [info patchlevel]' | "$HOME/tcl/unix/tclsh"
 TCLSH="$HOME/tcl/unix/tclsh" ctest --test-dir "$build" --output-on-failure

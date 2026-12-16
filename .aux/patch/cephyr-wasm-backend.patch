@@ -4,32 +4,32 @@ Date: Wed, 9 Dec 2026 04:36:57 +0200
 Subject: [PATCH] Add freestanding WebAssembly output to Cephyr with wasmutils
 
 ---
- cornerstone/Cephyr/CMakeLists.txt             |  15 +
- cornerstone/Cephyr/README.md                  |  41 ++
- cornerstone/Cephyr/cmake/NativePackages.cmake |  47 +-
- cornerstone/Cephyr/include/cephyr/Cephyr.h    |   5 +-
+ mortarstone/Cephyr/CMakeLists.txt             |  15 +
+ mortarstone/Cephyr/README.md                  |  41 ++
+ mortarstone/Cephyr/cmake/NativePackages.cmake |  47 +-
+ mortarstone/Cephyr/include/cephyr/Cephyr.h    |   5 +-
  .../Cephyr/include/cephyr/preprocess.hpp      |   2 +
- cornerstone/Cephyr/src/lower.cpp              |  52 ++-
- cornerstone/Cephyr/src/lower_expr.cpp         |   6 +-
- cornerstone/Cephyr/src/main.cpp               | 100 +++-
- cornerstone/Cephyr/src/semantics.cpp          |  37 +-
- cornerstone/Cephyr/src/wasm_backend.cpp       | 391 ++++++++++++++++
- cornerstone/Cephyr/src/wasm_backend.hpp       |  27 ++
- cornerstone/Cephyr/tests/wasm_backend.py      | 182 ++++++++
+ mortarstone/Cephyr/src/lower.cpp              |  52 ++-
+ mortarstone/Cephyr/src/lower_expr.cpp         |   6 +-
+ mortarstone/Cephyr/src/main.cpp               | 100 +++-
+ mortarstone/Cephyr/src/semantics.cpp          |  37 +-
+ mortarstone/Cephyr/src/wasm_backend.cpp       | 391 ++++++++++++++++
+ mortarstone/Cephyr/src/wasm_backend.hpp       |  27 ++
+ mortarstone/Cephyr/tests/wasm_backend.py      | 182 ++++++++
  limestone/.gitignore                          |   1 +
  limestone/wasmutils/README.md                 |   2 +-
  limestone/wasmutils/WASM-Core-Opcodes.inc     | 440 ++++++++++++++++++
  .../wasmutils/tools/generate_core2_opcodes.py |   2 +-
  16 files changed, 1312 insertions(+), 38 deletions(-)
- create mode 100644 cornerstone/Cephyr/src/wasm_backend.cpp
- create mode 100644 cornerstone/Cephyr/src/wasm_backend.hpp
- create mode 100644 cornerstone/Cephyr/tests/wasm_backend.py
+ create mode 100644 mortarstone/Cephyr/src/wasm_backend.cpp
+ create mode 100644 mortarstone/Cephyr/src/wasm_backend.hpp
+ create mode 100644 mortarstone/Cephyr/tests/wasm_backend.py
  create mode 100644 limestone/wasmutils/WASM-Core-Opcodes.inc
 
-diff --git a/cornerstone/Cephyr/CMakeLists.txt b/cornerstone/Cephyr/CMakeLists.txt
+diff --git a/mortarstone/Cephyr/CMakeLists.txt b/mortarstone/Cephyr/CMakeLists.txt
 index a7efec10..33f119a4 100644
---- a/cornerstone/Cephyr/CMakeLists.txt
-+++ b/cornerstone/Cephyr/CMakeLists.txt
+--- a/mortarstone/Cephyr/CMakeLists.txt
++++ b/mortarstone/Cephyr/CMakeLists.txt
 @@ -213,6 +213,13 @@ set_target_properties(cephyr_literal_parser PROPERTIES POSITION_INDEPENDENT_CODE
  target_compile_definitions(cephyr_literal_parser PRIVATE CEPHYR_LITERAL_PARSER=1)
  target_link_libraries(cephyr_compiler PRIVATE cephyr_literal_parser)
@@ -59,10 +59,10 @@ index a7efec10..33f119a4 100644
    add_executable(cephyr-diagnostics-test tests/diagnostics.cpp)
    target_link_libraries(cephyr-diagnostics-test PRIVATE cephyr_diagnostics)
    add_test(NAME cephyr.diagnostics COMMAND cephyr-diagnostics-test)
-diff --git a/cornerstone/Cephyr/README.md b/cornerstone/Cephyr/README.md
+diff --git a/mortarstone/Cephyr/README.md b/mortarstone/Cephyr/README.md
 index 743d0d4d..fb0f034b 100644
---- a/cornerstone/Cephyr/README.md
-+++ b/cornerstone/Cephyr/README.md
+--- a/mortarstone/Cephyr/README.md
++++ b/mortarstone/Cephyr/README.md
 @@ -458,3 +458,44 @@ they emit instructions (`CQO`/`IDIV`) that it does not support.
  - Each compilation obeys the native backend's MachineIR and frame limits.
    GNU driver extensions and later C standards are not emulated; run
@@ -108,10 +108,10 @@ index 743d0d4d..fb0f034b 100644
 +existing native machine-code backends. Run the focused regression with
 +`ctest --test-dir BUILD -R '^cephyr[.]wasm$' --output-on-failure`; it checks
 +execution as well when CMake finds Node.
-diff --git a/cornerstone/Cephyr/cmake/NativePackages.cmake b/cornerstone/Cephyr/cmake/NativePackages.cmake
+diff --git a/mortarstone/Cephyr/cmake/NativePackages.cmake b/mortarstone/Cephyr/cmake/NativePackages.cmake
 index 5ca2ac78..4c39c5c8 100644
---- a/cornerstone/Cephyr/cmake/NativePackages.cmake
-+++ b/cornerstone/Cephyr/cmake/NativePackages.cmake
+--- a/mortarstone/Cephyr/cmake/NativePackages.cmake
++++ b/mortarstone/Cephyr/cmake/NativePackages.cmake
 @@ -1,6 +1,9 @@
  # Build trusted host backend modules and target-side CRT/libc exactly once.
  set(CEPHYR_PREBUILT_RUNTIME_ROOT "" CACHE PATH "Trusted prebuilt target crt0.o and libc.a packages")
@@ -174,10 +174,10 @@ index 5ca2ac78..4c39c5c8 100644
  endfunction()
  cephyr_package(AMD64 SysVAMD64 amd64/root.arch x86_64-linux-gnu ScalarGAS.c AMD64GAS.c)
  cephyr_package(AArch64 AAPCS64 aarch64/root.arch aarch64-linux-gnu ScalarGAS.c AArch64GAS.c)
-diff --git a/cornerstone/Cephyr/include/cephyr/Cephyr.h b/cornerstone/Cephyr/include/cephyr/Cephyr.h
+diff --git a/mortarstone/Cephyr/include/cephyr/Cephyr.h b/mortarstone/Cephyr/include/cephyr/Cephyr.h
 index 0e3281c3..e7b99007 100644
---- a/cornerstone/Cephyr/include/cephyr/Cephyr.h
-+++ b/cornerstone/Cephyr/include/cephyr/Cephyr.h
+--- a/mortarstone/Cephyr/include/cephyr/Cephyr.h
++++ b/mortarstone/Cephyr/include/cephyr/Cephyr.h
 @@ -47,8 +47,9 @@ unsigned cephyr_python_version(void);
   * independent of requests and later compilations. A failure can have output.
   *
@@ -190,10 +190,10 @@ index 0e3281c3..e7b99007 100644
   * same-thread recursion is rejected.
   * Opt into QML through the same argv options and TOML profiles as the CLI.
   * Select CCAMR extensions through argv or Cephyr.toml, as with the CLI.
-diff --git a/cornerstone/Cephyr/include/cephyr/preprocess.hpp b/cornerstone/Cephyr/include/cephyr/preprocess.hpp
+diff --git a/mortarstone/Cephyr/include/cephyr/preprocess.hpp b/mortarstone/Cephyr/include/cephyr/preprocess.hpp
 index d78ba5ba..f2e08e66 100644
---- a/cornerstone/Cephyr/include/cephyr/preprocess.hpp
-+++ b/cornerstone/Cephyr/include/cephyr/preprocess.hpp
+--- a/mortarstone/Cephyr/include/cephyr/preprocess.hpp
++++ b/mortarstone/Cephyr/include/cephyr/preprocess.hpp
 @@ -55,6 +55,8 @@ struct Preprocessed {
      std::string file;
      // Target property for semantic analysis, independent of user CPP macros.
@@ -203,10 +203,10 @@ index d78ba5ba..f2e08e66 100644
      // Set by the driver only for reviewed hardware floating-point ABI routes.
      bool native_scalar_fp = false;
      bool native_vla = false; // native provider supports dynamic stack frames
-diff --git a/cornerstone/Cephyr/src/lower.cpp b/cornerstone/Cephyr/src/lower.cpp
+diff --git a/mortarstone/Cephyr/src/lower.cpp b/mortarstone/Cephyr/src/lower.cpp
 index d813a073..6f92ab21 100644
---- a/cornerstone/Cephyr/src/lower.cpp
-+++ b/cornerstone/Cephyr/src/lower.cpp
+--- a/mortarstone/Cephyr/src/lower.cpp
++++ b/mortarstone/Cephyr/src/lower.cpp
 @@ -2,6 +2,7 @@
  
  #include "declarations.hpp"
@@ -314,10 +314,10 @@ index d813a073..6f92ab21 100644
 +}
 +
  } // namespace cephyr
-diff --git a/cornerstone/Cephyr/src/lower_expr.cpp b/cornerstone/Cephyr/src/lower_expr.cpp
+diff --git a/mortarstone/Cephyr/src/lower_expr.cpp b/mortarstone/Cephyr/src/lower_expr.cpp
 index 4b01a969..52c9fa2f 100644
---- a/cornerstone/Cephyr/src/lower_expr.cpp
-+++ b/cornerstone/Cephyr/src/lower_expr.cpp
+--- a/mortarstone/Cephyr/src/lower_expr.cpp
++++ b/mortarstone/Cephyr/src/lower_expr.cpp
 @@ -800,7 +800,8 @@ CType expression_type(Node *node, const TypeContext &context) {
      return *signature.element;
    }
@@ -338,10 +338,10 @@ index 4b01a969..52c9fa2f 100644
    }
    const auto result = layout_constant(node, context);
    if (!result)
-diff --git a/cornerstone/Cephyr/src/main.cpp b/cornerstone/Cephyr/src/main.cpp
+diff --git a/mortarstone/Cephyr/src/main.cpp b/mortarstone/Cephyr/src/main.cpp
 index f7d32003..04dd2610 100644
---- a/cornerstone/Cephyr/src/main.cpp
-+++ b/cornerstone/Cephyr/src/main.cpp
+--- a/mortarstone/Cephyr/src/main.cpp
++++ b/mortarstone/Cephyr/src/main.cpp
 @@ -1,6 +1,7 @@
  #include "sandslab_opt.hpp"
  #include "blackstone_opt.hpp"
@@ -484,10 +484,10 @@ index f7d32003..04dd2610 100644
      detail::MoonstoneAnalysis *analysis = nullptr;
  #ifdef CEPHYR_WITH_MOONSTONE_ANALYSIS
      std::optional<detail::MoonstoneAnalysis> analysis_storage;
-diff --git a/cornerstone/Cephyr/src/semantics.cpp b/cornerstone/Cephyr/src/semantics.cpp
+diff --git a/mortarstone/Cephyr/src/semantics.cpp b/mortarstone/Cephyr/src/semantics.cpp
 index 351990fc..7b07b50a 100644
---- a/cornerstone/Cephyr/src/semantics.cpp
-+++ b/cornerstone/Cephyr/src/semantics.cpp
+--- a/mortarstone/Cephyr/src/semantics.cpp
++++ b/mortarstone/Cephyr/src/semantics.cpp
 @@ -215,11 +215,11 @@ bool fits_literal(std::uint64_t value, const IntegerCandidate &candidate) {
  }
  
@@ -581,11 +581,11 @@ index 351990fc..7b07b50a 100644
      }
      return std::nullopt;
  }
-diff --git a/cornerstone/Cephyr/src/wasm_backend.cpp b/cornerstone/Cephyr/src/wasm_backend.cpp
+diff --git a/mortarstone/Cephyr/src/wasm_backend.cpp b/mortarstone/Cephyr/src/wasm_backend.cpp
 new file mode 100644
 index 00000000..bc23be8c
 --- /dev/null
-+++ b/cornerstone/Cephyr/src/wasm_backend.cpp
++++ b/mortarstone/Cephyr/src/wasm_backend.cpp
 @@ -0,0 +1,391 @@
 +#include "wasm_backend.hpp"
 +#include "limestone/wasmutils/WASM-Validate.hpp"
@@ -978,11 +978,11 @@ index 00000000..bc23be8c
 +}
 +
 +} // namespace cephyr::detail
-diff --git a/cornerstone/Cephyr/src/wasm_backend.hpp b/cornerstone/Cephyr/src/wasm_backend.hpp
+diff --git a/mortarstone/Cephyr/src/wasm_backend.hpp b/mortarstone/Cephyr/src/wasm_backend.hpp
 new file mode 100644
 index 00000000..7b71f712
 --- /dev/null
-+++ b/cornerstone/Cephyr/src/wasm_backend.hpp
++++ b/mortarstone/Cephyr/src/wasm_backend.hpp
 @@ -0,0 +1,27 @@
 +#pragma once
 +
@@ -1011,11 +1011,11 @@ index 00000000..7b71f712
 +};
 +
 +} // namespace cephyr::detail
-diff --git a/cornerstone/Cephyr/tests/wasm_backend.py b/cornerstone/Cephyr/tests/wasm_backend.py
+diff --git a/mortarstone/Cephyr/tests/wasm_backend.py b/mortarstone/Cephyr/tests/wasm_backend.py
 new file mode 100644
 index 00000000..00d27022
 --- /dev/null
-+++ b/cornerstone/Cephyr/tests/wasm_backend.py
++++ b/mortarstone/Cephyr/tests/wasm_backend.py
 @@ -0,0 +1,182 @@
 +"""End-to-end tests for Cephyr's freestanding WebAssembly target."""
 +import argparse

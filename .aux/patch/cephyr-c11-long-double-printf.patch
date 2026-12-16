@@ -1,7 +1,7 @@
-diff --git a/cornerstone/Cephyr/C11.md b/cornerstone/Cephyr/C11.md
+diff --git a/mortarstone/Cephyr/C11.md b/mortarstone/Cephyr/C11.md
 index 9c55a14fe..d784a4781 100644
---- a/cornerstone/Cephyr/C11.md
-+++ b/cornerstone/Cephyr/C11.md
+--- a/mortarstone/Cephyr/C11.md
++++ b/mortarstone/Cephyr/C11.md
 @@ -194,7 +194,7 @@ Further limitations are listed in the [README](README.md#current-limits).
  | --- | --- |
  | §5.1.1.2–3, §6.4, §6.10 | Trigraphs, line splicing, macro expansion, inclusion, line remapping and basic pragmas are implemented. Expanded C tokens are checked for malformed and out-of-range literal escapes, empty character constants, and concatenation of UTF-8 with wide string literals. Preprocessing conditions use `intmax_t`/`uintmax_t` conversions, short-circuit evaluation, and target `char` and `wchar_t` signedness. `#line` decodes filename escapes consistently with source maps. `STDC` pragma state is incomplete. |
@@ -11,10 +11,10 @@ index 9c55a14fe..d784a4781 100644
  
  Old-style function definitions (§6.9.1) remain unsupported. See the
  [runtime inventory](stdlib/README.md#remaining-c11-conformance-blockers)
-diff --git a/cornerstone/Cephyr/stdlib/README.md b/cornerstone/Cephyr/stdlib/README.md
+diff --git a/mortarstone/Cephyr/stdlib/README.md b/mortarstone/Cephyr/stdlib/README.md
 index 5f764909d..4459e3ffe 100644
---- a/cornerstone/Cephyr/stdlib/README.md
-+++ b/cornerstone/Cephyr/stdlib/README.md
+--- a/mortarstone/Cephyr/stdlib/README.md
++++ b/mortarstone/Cephyr/stdlib/README.md
 @@ -97,11 +97,12 @@ freestanding objects only; none of its runtime libraries are linked.
    `%ls`, the precision bounds the bytes converted, and `snprintf` still
    counts the complete result even if its output buffer is too small.
@@ -55,10 +55,10 @@ index 5f764909d..4459e3ffe 100644
  
  ## Variadic ABI boundary
  
-diff --git a/cornerstone/Cephyr/stdlib/src/printf_float.h b/cornerstone/Cephyr/stdlib/src/printf_float.h
+diff --git a/mortarstone/Cephyr/stdlib/src/printf_float.h b/mortarstone/Cephyr/stdlib/src/printf_float.h
 index eb8fb6756..923a544ab 100644
---- a/cornerstone/Cephyr/stdlib/src/printf_float.h
-+++ b/cornerstone/Cephyr/stdlib/src/printf_float.h
+--- a/mortarstone/Cephyr/stdlib/src/printf_float.h
++++ b/mortarstone/Cephyr/stdlib/src/printf_float.h
 @@ -11,14 +11,16 @@ _Static_assert(__FLT_RADIX__ == 2 && __DBL_MANT_DIG__ == 53 &&
  
  /* The digits represent an unsigned significand, with `point` digits before
@@ -283,10 +283,10 @@ index eb8fb6756..923a544ab 100644
  }
  
  #endif
-diff --git a/cornerstone/Cephyr/stdlib/src/printf_sink.h b/cornerstone/Cephyr/stdlib/src/printf_sink.h
+diff --git a/mortarstone/Cephyr/stdlib/src/printf_sink.h b/mortarstone/Cephyr/stdlib/src/printf_sink.h
 index 7fd120dd0..2eda6aa04 100644
---- a/cornerstone/Cephyr/stdlib/src/printf_sink.h
-+++ b/cornerstone/Cephyr/stdlib/src/printf_sink.h
+--- a/mortarstone/Cephyr/stdlib/src/printf_sink.h
++++ b/mortarstone/Cephyr/stdlib/src/printf_sink.h
 @@ -16,4 +16,8 @@ int __cephyr_printf_float(const struct fp_sink *sink, double value, char convers
                            int alternate, int plus, int blank, int left, int zero,
                            int width, int precision);
@@ -296,10 +296,10 @@ index 7fd120dd0..2eda6aa04 100644
 +                             int left, int zero, int width, int precision);
 +
  #endif
-diff --git a/cornerstone/Cephyr/stdlib/src/stdio.c b/cornerstone/Cephyr/stdlib/src/stdio.c
+diff --git a/mortarstone/Cephyr/stdlib/src/stdio.c b/mortarstone/Cephyr/stdlib/src/stdio.c
 index 04b42e7d8..f7349d62a 100644
---- a/cornerstone/Cephyr/stdlib/src/stdio.c
-+++ b/cornerstone/Cephyr/stdlib/src/stdio.c
+--- a/mortarstone/Cephyr/stdlib/src/stdio.c
++++ b/mortarstone/Cephyr/stdlib/src/stdio.c
 @@ -320,42 +320,57 @@ static int emit_float_digits(const struct fp_sink *sink,
      return sink->repeat(sink->context, '0', count);
  }
@@ -422,10 +422,10 @@ index 04b42e7d8..f7349d62a 100644
          } else if (conversion == 'p' && length == LENGTH_DEFAULT) {
              uintptr_t pointer = (uintptr_t)va_arg(args, void *);
              emit_integer(sink, pointer, 0, 16, 0, 2, 0, 0, left, zero, width,
-diff --git a/cornerstone/Cephyr/stdlib/src/wideprintf.c b/cornerstone/Cephyr/stdlib/src/wideprintf.c
+diff --git a/mortarstone/Cephyr/stdlib/src/wideprintf.c b/mortarstone/Cephyr/stdlib/src/wideprintf.c
 index f953f2f66..4bef19072 100644
---- a/cornerstone/Cephyr/stdlib/src/wideprintf.c
-+++ b/cornerstone/Cephyr/stdlib/src/wideprintf.c
+--- a/mortarstone/Cephyr/stdlib/src/wideprintf.c
++++ b/mortarstone/Cephyr/stdlib/src/wideprintf.c
 @@ -328,8 +328,13 @@ width:;
          break;
      case L'a': case L'A': case L'e': case L'E':
@@ -442,10 +442,10 @@ index f953f2f66..4bef19072 100644
          if (length == DEFAULT || length == L) {
              struct fp_sink fp = {sink, fp_wide_reserve, fp_wide_write, fp_wide_repeat};
              return __cephyr_printf_float(&fp, va_arg(*args, double), (char)*format,
-diff --git a/cornerstone/Cephyr/stdlib/tests/printf-float-cephyr.c b/cornerstone/Cephyr/stdlib/tests/printf-float-cephyr.c
+diff --git a/mortarstone/Cephyr/stdlib/tests/printf-float-cephyr.c b/mortarstone/Cephyr/stdlib/tests/printf-float-cephyr.c
 index 5cc6bb594..0e677b6f8 100644
---- a/cornerstone/Cephyr/stdlib/tests/printf-float-cephyr.c
-+++ b/cornerstone/Cephyr/stdlib/tests/printf-float-cephyr.c
+--- a/mortarstone/Cephyr/stdlib/tests/printf-float-cephyr.c
++++ b/mortarstone/Cephyr/stdlib/tests/printf-float-cephyr.c
 @@ -134,8 +134,8 @@ int main(void)
      if (!check_vsnprintf("0x1.8p+0|1.25", "%a|%.2f", 1.5, 1.25))
          return 7;
@@ -457,11 +457,11 @@ index 5cc6bb594..0e677b6f8 100644
          return 7;
  #endif
  
-diff --git a/cornerstone/Cephyr/stdlib/tests/printf-long-double.c b/cornerstone/Cephyr/stdlib/tests/printf-long-double.c
+diff --git a/mortarstone/Cephyr/stdlib/tests/printf-long-double.c b/mortarstone/Cephyr/stdlib/tests/printf-long-double.c
 new file mode 100644
 index 000000000..b49900369
 --- /dev/null
-+++ b/cornerstone/Cephyr/stdlib/tests/printf-long-double.c
++++ b/mortarstone/Cephyr/stdlib/tests/printf-long-double.c
 @@ -0,0 +1,46 @@
 +/* C11 7.21.6.1 and 7.29.2.1: long double formatted output.
 +   Run against the bundled runtime using an ABI-compatible external compiler. */
@@ -509,10 +509,10 @@ index 000000000..b49900369
 +    }
 +    return 0;
 +}
-diff --git a/cornerstone/Cephyr/stdlib/tests/run.sh b/cornerstone/Cephyr/stdlib/tests/run.sh
+diff --git a/mortarstone/Cephyr/stdlib/tests/run.sh b/mortarstone/Cephyr/stdlib/tests/run.sh
 index da952949e..ed0454efe 100644
---- a/cornerstone/Cephyr/stdlib/tests/run.sh
-+++ b/cornerstone/Cephyr/stdlib/tests/run.sh
+--- a/mortarstone/Cephyr/stdlib/tests/run.sh
++++ b/mortarstone/Cephyr/stdlib/tests/run.sh
 @@ -23,7 +23,7 @@ for arch in x86_64 aarch64 riscv64; do
      CEPHYR_LIBC_TARGET="$target" CEPHYR_LIBC_TARGET_FLAGS="$*" \
          "$root/build.sh" "$output"
@@ -530,10 +530,10 @@ index da952949e..ed0454efe 100644
      run "$output/test-fenv-cephyr"
      if [ "$arch" != riscv64 ]; then
          run "$output/test-fenv-cephyr" xr
-diff --git a/cornerstone/Cephyr/stdlib/tests/wide-printf-cephyr.c b/cornerstone/Cephyr/stdlib/tests/wide-printf-cephyr.c
+diff --git a/mortarstone/Cephyr/stdlib/tests/wide-printf-cephyr.c b/mortarstone/Cephyr/stdlib/tests/wide-printf-cephyr.c
 index f8a614f05..1a1b6ad2e 100644
---- a/cornerstone/Cephyr/stdlib/tests/wide-printf-cephyr.c
-+++ b/cornerstone/Cephyr/stdlib/tests/wide-printf-cephyr.c
+--- a/mortarstone/Cephyr/stdlib/tests/wide-printf-cephyr.c
++++ b/mortarstone/Cephyr/stdlib/tests/wide-printf-cephyr.c
 @@ -113,7 +113,7 @@ int main(void)
                     42, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, promoted, 9) == 24);
      CHECK(wcscmp(buffer, L"42 1 2 3 4 5 6 7 8 1.5 9") == 0);

@@ -46,7 +46,7 @@ scheduler or a register allocator that already exists in the Pebble.
 | `cornerstone/ASDL` | `control_plane` | Generated C11 ASTs, visitors and runtimes for tree-shaped IRs | `interop/adapters/asdl-ast.lua` · `dynamo.ast.v1` |
 | `cornerstone/LLSynth` | `synthesis` | Language-tool and interpreter synthesis | `interop/adapters/llsynth-tool.lua` · `dynamo.tool.v1` |
 | `cornerstone/Aurocks` | `control_plane` | Scannerless parsers and grammar frontends for facet DSLs | `interop/adapters/aurocks-parser.lua` · `dynamo.grammar.v1` |
-| `cornerstone/Cephyr` | `control_plane`, measurement | A C11 compiler built on Archon MIR; a worked consumer of generated IR | `interop/adapters/cephyr-mir.lua` · `dynamo.mir.v1` |
+| `mortarstone/Cephyr` | `control_plane`, measurement | A C11 compiler built on Archon MIR; a worked consumer of generated IR | `interop/adapters/cephyr-mir.lua` · `dynamo.mir.v1` |
 | `cornerstone/Amalgam8` | `control_plane` | Staged DSL emission of header-only C11 APIs | `interop/adapters/amalgam8-emit.lua` · `dynamo.abi.v1` |
 | `quoinstone/MetaVect` | `control_plane` | A verified intermediate representation with two backends | `interop/adapters/metavect-ir.lua` · `dynamo.ir.v1` |
 | `cornerstone/ArchVirt` | `analysis` | Machine profiles and virtual hardware for binary and ISA-level analysis | `interop/adapters/archvirt-machine.lua` · `dynamo.isa.v1` |

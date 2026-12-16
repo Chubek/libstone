@@ -53,7 +53,7 @@ atomic and thread-local declarations, GNU attributes, and inline
 assembly. The native lowerer has additional restrictions independent of the
 syntax accepted here, including ASCII-only file-scope object and function
 names.
-See `cornerstone/Cephyr/tests/parser.cpp` for AST and diagnostic regressions.
+See `mortarstone/Cephyr/tests/parser.cpp` for AST and diagnostic regressions.
 
 ## References
 

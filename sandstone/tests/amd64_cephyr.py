@@ -18,7 +18,7 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--cc", default="cc")
     args = parser.parse_args()
-    project = Path(__file__).resolve().parents[2] / "cornerstone/Cephyr"
+    project = Path(__file__).resolve().parents[2] / "mortarstone/Cephyr"
     fixtures = project / "tests/fixtures"
     cli = fixtures / "cli_regression"
     with tempfile.TemporaryDirectory(prefix="cephyr-amd64-att-") as directory:

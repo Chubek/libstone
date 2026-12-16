@@ -5,8 +5,8 @@ Subject: [PATCH 12/12] Integrate the CLI, executable link plans, Xtl build,
  and regressions
 
 ---
- cornerstone/Xtl/CMakeLists.txt              |  31 ++++--
- cornerstone/Xtl/tests/CMakeLists.txt        |  60 +++++------
+ headstone/Xtl/CMakeLists.txt              |  31 ++++--
+ headstone/Xtl/tests/CMakeLists.txt        |  60 +++++------
  sandstone/CMakeLists.txt                    |   4 +
  sandstone/objchain/CMakeLists.txt           |  63 ++++++++++++
  sandstone/objchain/CMakePresets.json        |  12 +++
@@ -30,10 +30,10 @@ Subject: [PATCH 12/12] Integrate the CLI, executable link plans, Xtl build,
  create mode 100644 sandstone/objchain/tests/check.py
  create mode 100644 sandstone/objchain/tests/unit.c
 
-diff --git a/cornerstone/Xtl/CMakeLists.txt b/cornerstone/Xtl/CMakeLists.txt
+diff --git a/headstone/Xtl/CMakeLists.txt b/headstone/Xtl/CMakeLists.txt
 index a75a0f506..35183e99e 100644
---- a/cornerstone/Xtl/CMakeLists.txt
-+++ b/cornerstone/Xtl/CMakeLists.txt
+--- a/headstone/Xtl/CMakeLists.txt
++++ b/headstone/Xtl/CMakeLists.txt
 @@ -24,6 +24,16 @@ add_compile_options(-Wall -Wextra -Wpedantic -Wno-unused-parameter)
  add_compile_definitions(_GNU_SOURCE _DEFAULT_SOURCE _POSIX_C_SOURCE=200809L)
  
@@ -101,10 +101,10 @@ index a75a0f506..35183e99e 100644
  target_link_libraries(xtl PRIVATE ${CMAKE_DL_LIBS} PkgConfig::XTL_TOMMATH PkgConfig::XTL_PCRE2 ZLIB::ZLIB)
  set(XTL_PC_PRIVATE_LIBS "")
  if(UNIX)
-diff --git a/cornerstone/Xtl/tests/CMakeLists.txt b/cornerstone/Xtl/tests/CMakeLists.txt
+diff --git a/headstone/Xtl/tests/CMakeLists.txt b/headstone/Xtl/tests/CMakeLists.txt
 index 728493972..dca253382 100644
---- a/cornerstone/Xtl/tests/CMakeLists.txt
-+++ b/cornerstone/Xtl/tests/CMakeLists.txt
+--- a/headstone/Xtl/tests/CMakeLists.txt
++++ b/headstone/Xtl/tests/CMakeLists.txt
 @@ -115,35 +115,37 @@ if(XTL_USE_MEMTKX)
    add_test(NAME xtlmt COMMAND test_xtlmt)
  endif()
@@ -210,7 +210,7 @@ index e69de29bb..ed3c4ffaf 100644
 +include(GNUInstallDirs)
 +option(OBJCHAIN_WITH_XTL "Enable executable Xtl object specifications" "${_oc_standalone}")
 +option(OBJCHAIN_BUILD_TESTS "Build and register ObjChain tests" "${_oc_standalone}")
-+set(OBJCHAIN_XTL_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../../cornerstone/Xtl" CACHE PATH
++set(OBJCHAIN_XTL_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../../headstone/Xtl" CACHE PATH
 +    "Xtl source directory; clear it to use an installed Xtl package")
 +
 +add_library(objchain_lib STATIC

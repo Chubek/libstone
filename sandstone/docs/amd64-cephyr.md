@@ -18,7 +18,7 @@ assembler library or compiler subprocess is used by SandAS.
 | Same file: scalar floating point | `add/sub/mul/div` with `ss`/`sd`, `comiss/sd`, `ucomiss/sd`, `cvtsi2ssq/sdq`, `cvttss2siq`, `cvttsd2siq`, `cvtss2sd`, `cvtsd2ss`, `btcq`, `btsq` |
 | Same file: x87 long double | `fldt/s/l`, `fstpt/s/l`, `fildq`, `fistpq`, `faddl`, `faddp`, `fmulp`, AT&T `fsubp/rp`, `fdivrp`, `fucomi`, `fucomip`, `fcomip`, `fstp`, `fxch`, `fnstcw`, `fldcw` |
 | `ScalarGAS.c`: shared function/global emission, wide stack slots | `.text/.data/.bss`, `.globl`, `.p2align`, `.type`, `.size`, `.quad`, `.zero`, `.note.GNU-stack`; `movw`, `movzwq`, `fldt`, `fstpt` |
-| `cornerstone/Cephyr/src/lower_globals.cpp`, `main.cpp`, `sandslab_opt.cpp`: object images, call adapters and constant shortening | `.local/.globl`, `.balign`, `.byte`, `.quad symbol±constant`, `.data.rel.ro`, `.set alias,symbol`; host trampoline `.hidden`, `movabs`, `jmp *%r11`; shortened constants as `.byte` |
+| `mortarstone/Cephyr/src/lower_globals.cpp`, `main.cpp`, `sandslab_opt.cpp`: object images, call adapters and constant shortening | `.local/.globl`, `.balign`, `.byte`, `.quad symbol±constant`, `.data.rel.ro`, `.set alias,symbol`; host trampoline `.hidden`, `movabs`, `jmp *%r11`; shortened constants as `.byte` |
 
 The supported memory grammar is `[disp](%base[,%index[,scale]])`, including
 index-only and `%rip` forms. Scales are 1, 2, 4 or 8; displacements are

@@ -9,4 +9,4 @@ bd3e6fab9c0ed33dfc745c8e6d9bb3748651237ddd2682e43df139165266f898  ./0008-Resolve
 081f3b5a5773a1e975260242562903d12b8d969b0e11dd75cf72de2574b5b1fa  ./0009-Embed-Xtl-and-expose-the-checked-object-builder-comm.patch
 6491d54eae18003f1303712343f6d6bfd420ecfc9c38300a72a15fe9bf11577e  ./0010-Ship-the-Xtl-stdspec-and-native-ELF-object-examples.patch
 f8cad7d615d46e8c7212133a99b63a7e7e6324b7d7ec35398d9d0e005a115d0c  ./0011-Lay-out-and-relocate-native-freestanding-ELF-executa.patch
-5ccc472c0b0b16bd3a25a8c1802a92ee4f906d4c1c2435a50736af246cfc4b69  ./0012-Integrate-the-CLI-executable-link-plans-Xtl-build-an.patch
+ace5890cc41b106f35fad4ba619695e6ae82246c3cb91f1516dfdf352e0d5892  ./0012-Integrate-the-CLI-executable-link-plans-Xtl-build-an.patch

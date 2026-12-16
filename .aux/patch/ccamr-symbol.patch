@@ -1,8 +1,8 @@
-diff --git a/cornerstone/Cephyr/extensions/ccamr/Symbol.c b/cornerstone/Cephyr/extensions/ccamr/Symbol.c
+diff --git a/mortarstone/Cephyr/extensions/ccamr/Symbol.c b/mortarstone/Cephyr/extensions/ccamr/Symbol.c
 new file mode 100644
 index 0000000..57fc04e
 --- /dev/null
-+++ b/cornerstone/Cephyr/extensions/ccamr/Symbol.c
++++ b/mortarstone/Cephyr/extensions/ccamr/Symbol.c
 @@ -0,0 +1,16 @@
 +/* A C11 descriptor, ready to be linked by a host that supports this protocol.
 + * No custom C preprocessor pragma or dynamic loading is required. */
@@ -20,11 +20,11 @@ index 0000000..57fc04e
 +const ccamr_symbol_extension_v1 *ccamr_get_symbol_extension_v1(void) {
 +    return &symbol;
 +}
-diff --git a/cornerstone/Cephyr/extensions/ccamr/test_symbol.c b/cornerstone/Cephyr/extensions/ccamr/test_symbol.c
+diff --git a/mortarstone/Cephyr/extensions/ccamr/test_symbol.c b/mortarstone/Cephyr/extensions/ccamr/test_symbol.c
 new file mode 100644
 index 0000000..ab4372a
 --- /dev/null
-+++ b/cornerstone/Cephyr/extensions/ccamr/test_symbol.c
++++ b/mortarstone/Cephyr/extensions/ccamr/test_symbol.c
 @@ -0,0 +1,31 @@
 +#include <ccamr/pragma_symbol.h>
 +#include <assert.h>
@@ -243,8 +243,8 @@ index 0000000..5602509
 +cmake --build build-symbol --target ccamr_symbol_test ccamr_cli
 +ctest --test-dir build-symbol -R '^symbol_test$' --output-on-failure
 +cc -std=c11 -pedantic -Wall -Wextra -Werror -Iheadstone/CCAMR/include \
-+  cornerstone/Cephyr/extensions/ccamr/Symbol.c \
-+  cornerstone/Cephyr/extensions/ccamr/test_symbol.c -o build-symbol/symbol-c-test
++  mortarstone/Cephyr/extensions/ccamr/Symbol.c \
++  mortarstone/Cephyr/extensions/ccamr/test_symbol.c -o build-symbol/symbol-c-test
 +./build-symbol/symbol-c-test
 +```
 diff --git a/headstone/CCAMR/examples/symbol.ccamr b/headstone/CCAMR/examples/symbol.ccamr
@@ -755,7 +755,7 @@ index 0000000..51d26e5
 +    ccamr_symbol_status (*semantic)(ccamr_symbol_view, size_t);
 +} ccamr_symbol_extension_v1;
 +
-+/* Optional standalone adapter in cornerstone/Cephyr/extensions/ccamr.
++/* Optional standalone adapter in mortarstone/Cephyr/extensions/ccamr.
 + * CCAMR's header-only build does not link or load it. */
 +const ccamr_symbol_extension_v1 *ccamr_get_symbol_extension_v1(void);
 +

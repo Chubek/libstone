@@ -5,7 +5,7 @@ plugin=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 root="$tmp/lib stone"
-mkdir -p "$root"/cornerstone/Cephyr "$root"/firestone/libsynth "$root"/millstone/kernels \
+mkdir -p "$root"/mortarstone/Cephyr "$root"/firestone/libsynth "$root"/millstone/kernels \
     "$root"/mortarstone/tilly "$root"/headstone/CCAMR "$root"/firestone/libsynth/"old space" \
     "$root"/firestone/libsynth/new "$tmp/incoming" "$tmp/home"
 export XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" HOME="$tmp/home"
@@ -18,7 +18,7 @@ printf '## Tilly\n' >"$root/mortarstone/tilly/README.md"
 printf 'needle [literal]\n' >"$root/firestone/libsynth/a b.cpp"
 printf 'hello\n' >"$root/headstone/CCAMR/README.md"
 printf 'probe:\n\t@printf "build probe\\n"\n' >"$root/mortarstone/tilly/Makefile"
-printf 'placeholder' >"$root/cornerstone/Cephyr/README.md"
+printf 'placeholder' >"$root/mortarstone/Cephyr/README.md"
 printf 'placeholder' >"$root/millstone/kernels/demo.h"
 touch -d '2022-01-02T03:04:00' "$root/firestone/libsynth/new"
 dd if=/dev/zero of="$root/firestone/libsynth/old space/fixture" bs=1024 count=32 2>/dev/null
@@ -43,7 +43,7 @@ cd "$root/firestone"
 test "$(fish_stone 'stone root')" = "$root"
 test "$(fish_stone 'stone cd LiBsYnTh; pwd -P')" = "$root/firestone/libsynth"
 test "$(fish_stone 'stone cd; pwd -P')" = "$root"
-fish_stone 'stone components' | grep -Fx cornerstone/Cephyr
+fish_stone 'stone components' | grep -Fx mortarstone/Cephyr
 fish_stone 'stone files libsynth' | grep -F 'a b.cpp'
 fish_stone 'stone grep "[literal]" libsynth' | grep -F 'needle [literal]'
 test "$(fish_stone 'stone readme Tilly')" = '## Tilly'

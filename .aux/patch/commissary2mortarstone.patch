@@ -298,7 +298,7 @@ index 8b2f73c00..0c135ffd5 100755
 @@ -6,7 +6,7 @@ tmp=$(mktemp -d)
  trap 'rm -rf "$tmp"' EXIT HUP INT TERM
  root="$tmp/lib stone"
- mkdir -p "$root"/cornerstone/Cephyr "$root"/firestone/libsynth "$root"/millstone/kernels \
+ mkdir -p "$root"/mortarstone/Cephyr "$root"/firestone/libsynth "$root"/millstone/kernels \
 -    "$root"/commissary/tilly "$root"/headstone/CCAMR "$root"/firestone/libsynth/"old space" \
 +    "$root"/mortarstone/tilly "$root"/headstone/CCAMR "$root"/firestone/libsynth/"old space" \
      "$root"/firestone/libsynth/new "$tmp/incoming" "$tmp/home"
@@ -314,7 +314,7 @@ index 8b2f73c00..0c135ffd5 100755
  printf 'hello\n' >"$root/headstone/CCAMR/README.md"
 -printf 'probe:\n\t@printf "build probe\\n"\n' >"$root/commissary/tilly/Makefile"
 +printf 'probe:\n\t@printf "build probe\\n"\n' >"$root/mortarstone/tilly/Makefile"
- printf 'placeholder' >"$root/cornerstone/Cephyr/README.md"
+ printf 'placeholder' >"$root/mortarstone/Cephyr/README.md"
  printf 'placeholder' >"$root/millstone/kernels/demo.h"
  touch -d '2022-01-02T03:04:00' "$root/firestone/libsynth/new"
 diff --git a/CMakeLists.txt b/CMakeLists.txt

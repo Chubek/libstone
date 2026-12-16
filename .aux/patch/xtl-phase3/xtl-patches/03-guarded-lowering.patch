@@ -1,6 +1,6 @@
-diff --git a/cornerstone/Xtl/src/api/il_api.c b/cornerstone/Xtl/src/api/il_api.c
---- a/cornerstone/Xtl/src/api/il_api.c
-+++ b/cornerstone/Xtl/src/api/il_api.c
+diff --git a/headstone/Xtl/src/api/il_api.c b/headstone/Xtl/src/api/il_api.c
+--- a/headstone/Xtl/src/api/il_api.c
++++ b/headstone/Xtl/src/api/il_api.c
 @@ -106,6 +106,8 @@
          return Xtl_SetError(ip, "missing procedure command word");
      ProcDef *pd = Xtl_FindProc(ip, procName);
@@ -10,9 +10,9 @@ diff --git a/cornerstone/Xtl/src/api/il_api.c b/cornerstone/Xtl/src/api/il_api.c
      CommandEntry *entry = NULL;
      Xtl_CommandLookup(ip, procName, &entry);
      pd->ns = entry->ns;
-diff --git a/cornerstone/Xtl/src/compiler/compile_expr.c b/cornerstone/Xtl/src/compiler/compile_expr.c
---- a/cornerstone/Xtl/src/compiler/compile_expr.c
-+++ b/cornerstone/Xtl/src/compiler/compile_expr.c
+diff --git a/headstone/Xtl/src/compiler/compile_expr.c b/headstone/Xtl/src/compiler/compile_expr.c
+--- a/headstone/Xtl/src/compiler/compile_expr.c
++++ b/headstone/Xtl/src/compiler/compile_expr.c
 @@ -753,8 +753,32 @@
      return op == EX_ADD || op == EX_SUB || op == EX_MUL;
  }
@@ -56,10 +56,10 @@ diff --git a/cornerstone/Xtl/src/compiler/compile_expr.c b/cornerstone/Xtl/src/c
          parser.cursor == parser.end)
          result = lower_arithmetic_node(unit, node, line, 0);
      free_expression(&parser);
-diff --git a/cornerstone/Xtl/tests/phase3/test_lowering.c b/cornerstone/Xtl/tests/phase3/test_lowering.c
+diff --git a/headstone/Xtl/tests/phase3/test_lowering.c b/headstone/Xtl/tests/phase3/test_lowering.c
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/tests/phase3/test_lowering.c
++++ b/headstone/Xtl/tests/phase3/test_lowering.c
 @@ -0,0 +1,23 @@
 +#include "xtl.h"
 +#include <stdio.h>

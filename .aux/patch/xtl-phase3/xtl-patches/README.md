@@ -9,13 +9,13 @@ git switch -c xtl-phase3
 for p in /absolute/path/to/xtl-patches/*.patch; do
     git apply --check "$p" && git apply "$p" || exit 1
 done
-cmake -S cornerstone/Xtl -B build/xtl -DBUILD_TESTING=ON \
+cmake -S headstone/Xtl -B build/xtl -DBUILD_TESTING=ON \
   -DXTL_PHASE3_REFERENCE_TCLSH=/absolute/path/to/tcl9.1/tclsh
 cmake --build build/xtl -j
 ctest --test-dir build/xtl --output-on-failure
 ```
 
-The full series adds `cornerstone/Xtl/docs/phase3-patches.md` with limitations, commands and scope. No remote changes were made.
+The full series adds `headstone/Xtl/docs/phase3-patches.md` with limitations, commands and scope. No remote changes were made.
 
 ## Validation performed
 - All ten patches applied sequentially to a sparse fixture reconstructed from exact GitHub source contexts at the base revision. This is not a full checkout.

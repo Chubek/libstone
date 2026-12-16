@@ -1,7 +1,7 @@
-diff --git a/cornerstone/Xtl/benchmarks/compare.py b/cornerstone/Xtl/benchmarks/compare.py
+diff --git a/headstone/Xtl/benchmarks/compare.py b/headstone/Xtl/benchmarks/compare.py
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/benchmarks/compare.py
++++ b/headstone/Xtl/benchmarks/compare.py
 @@ -0,0 +1,24 @@
 +#!/usr/bin/env python3
 +import argparse,json,pathlib,subprocess,tempfile,statistics,re
@@ -27,10 +27,10 @@ new file mode 100644
 +            times[kind]={'samples_us':runs,'median_us':statistics.median(runs)}
 +        result[name]=times
 +print(json.dumps({'protocol':'xtl.benchmark/v1','iterations':a.iterations,'workloads':result},indent=2))
-diff --git a/cornerstone/Xtl/docs/phase3-patches.md b/cornerstone/Xtl/docs/phase3-patches.md
+diff --git a/headstone/Xtl/docs/phase3-patches.md b/headstone/Xtl/docs/phase3-patches.md
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/docs/phase3-patches.md
++++ b/headstone/Xtl/docs/phase3-patches.md
 @@ -0,0 +1,37 @@
 +# Phase 3 incremental implementation series
 +
@@ -50,7 +50,7 @@ new file mode 100644
 +## Build and regression
 +
 +```
-+cmake -S cornerstone/Xtl -B build/xtl -DBUILD_TESTING=ON \
++cmake -S headstone/Xtl -B build/xtl -DBUILD_TESTING=ON \
 +  -DXTL_PHASE3_REFERENCE_TCLSH=/absolute/path/to/tcl9.1/tclsh
 +cmake --build build/xtl -j
 +ctest --test-dir build/xtl --output-on-failure
@@ -61,7 +61,7 @@ new file mode 100644
 +The report distinguishes blocked reference setup from failed and passing tests.
 +
 +```
-+python3 cornerstone/Xtl/benchmarks/compare.py --xtl build/xtl/xtlsh --reference /path/to/tclsh
++python3 headstone/Xtl/benchmarks/compare.py --xtl build/xtl/xtlsh --reference /path/to/tclsh
 +build/xtl/xtl-aot -e '$x*2+$y' -o /tmp/affine.c
 +cc -std=c17 /tmp/affine.c -o /tmp/affine
 +/tmp/affine 20 2
@@ -69,9 +69,9 @@ new file mode 100644
 +
 +Source `library/oo-subset.tcl` and `library/generator.tcl` explicitly for the
 +optional scripting extensions. Their interfaces are not represented as full TclOO.
-diff --git a/cornerstone/Xtl/tests/phase3/CMakeLists.txt b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
---- a/cornerstone/Xtl/tests/phase3/CMakeLists.txt
-+++ b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
+diff --git a/headstone/Xtl/tests/phase3/CMakeLists.txt b/headstone/Xtl/tests/phase3/CMakeLists.txt
+--- a/headstone/Xtl/tests/phase3/CMakeLists.txt
++++ b/headstone/Xtl/tests/phase3/CMakeLists.txt
 @@ -33,3 +33,11 @@
      add_test(NAME phase3_millstone_graph COMMAND $<TARGET_FILE:xtlsh>
          ${CMAKE_CURRENT_SOURCE_DIR}/graph_test.tcl)
@@ -84,10 +84,10 @@ diff --git a/cornerstone/Xtl/tests/phase3/CMakeLists.txt b/cornerstone/Xtl/tests
 +        --xtl $<TARGET_FILE:xtlsh> --reference ${XTL_PHASE3_REFERENCE_TCLSH}
 +        --report ${CMAKE_CURRENT_BINARY_DIR}/conformance.json)
 +endif()
-diff --git a/cornerstone/Xtl/tests/phase3/conformance.py b/cornerstone/Xtl/tests/phase3/conformance.py
+diff --git a/headstone/Xtl/tests/phase3/conformance.py b/headstone/Xtl/tests/phase3/conformance.py
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/tests/phase3/conformance.py
++++ b/headstone/Xtl/tests/phase3/conformance.py
 @@ -0,0 +1,71 @@
 +#!/usr/bin/env python3
 +# Differential runner: no skipped reference run can be reported as success.

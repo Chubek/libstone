@@ -53,7 +53,7 @@ if(LIBSTONE_BUILD_METAVECT)
 endif()
 
 # Optional Cornerstone projects have their own external dependencies.
-foreach(component IN ITEMS Amalgam8 ArchBox Archon Cephyr MetaVect LLSynth ArchVirt Dynamo)
+foreach(component IN ITEMS Amalgam8 ArchBox Archon MetaVect LLSynth ArchVirt Dynamo)
   string(TOUPPER "${component}" key)
   option(LIBSTONE_BUILD_${key} "Build ${component}" OFF)
   if(LIBSTONE_BUILD_${key})
@@ -64,6 +64,10 @@ foreach(component IN ITEMS Amalgam8 ArchBox Archon Cephyr MetaVect LLSynth ArchV
     endif()
   endif()
 endforeach()
+
+if(LIBSTONE_BUILD_CEPHYR)
+  add_subdirectory(mortarstone/Cephyr)
+endif()
 
 option(LIBSTONE_BUILD_TILLY "Build the Tilly frontend and runner" OFF)
 if(LIBSTONE_BUILD_TILLY)

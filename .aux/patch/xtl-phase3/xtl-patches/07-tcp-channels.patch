@@ -1,6 +1,6 @@
-diff --git a/cornerstone/Xtl/include/xtl_tcl_channels.h b/cornerstone/Xtl/include/xtl_tcl_channels.h
---- a/cornerstone/Xtl/include/xtl_tcl_channels.h
-+++ b/cornerstone/Xtl/include/xtl_tcl_channels.h
+diff --git a/headstone/Xtl/include/xtl_tcl_channels.h b/headstone/Xtl/include/xtl_tcl_channels.h
+--- a/headstone/Xtl/include/xtl_tcl_channels.h
++++ b/headstone/Xtl/include/xtl_tcl_channels.h
 @@ -64,6 +64,7 @@
  Tcl_Channel Tcl_OpenFileChannel(Tcl_Interp *, const char *, const char *, int);
  Tcl_Channel Tcl_OpenCommandChannel(Tcl_Interp *, Tcl_Size, const char **, int);
@@ -9,9 +9,9 @@ diff --git a/cornerstone/Xtl/include/xtl_tcl_channels.h b/cornerstone/Xtl/includ
  int Tcl_CreatePipe(Tcl_Interp *, Tcl_Channel *, Tcl_Channel *, int);
  Tcl_Channel Tcl_GetStdChannel(int);
  void Tcl_SetStdChannel(Tcl_Channel, int);
-diff --git a/cornerstone/Xtl/src/interop/tcl_channels.c b/cornerstone/Xtl/src/interop/tcl_channels.c
---- a/cornerstone/Xtl/src/interop/tcl_channels.c
-+++ b/cornerstone/Xtl/src/interop/tcl_channels.c
+diff --git a/headstone/Xtl/src/interop/tcl_channels.c b/headstone/Xtl/src/interop/tcl_channels.c
+--- a/headstone/Xtl/src/interop/tcl_channels.c
++++ b/headstone/Xtl/src/interop/tcl_channels.c
 @@ -16,6 +16,8 @@
  #include <stdlib.h>
  #include <string.h>
@@ -136,9 +136,9 @@ diff --git a/cornerstone/Xtl/src/interop/tcl_channels.c b/cornerstone/Xtl/src/in
              copy->waiting_channel = wait;
              Tcl_CreateChannelHandler(wait, mask, copy_ready, copy);
          } else {
-diff --git a/cornerstone/Xtl/src/runtime/commands/channels.c b/cornerstone/Xtl/src/runtime/commands/channels.c
---- a/cornerstone/Xtl/src/runtime/commands/channels.c
-+++ b/cornerstone/Xtl/src/runtime/commands/channels.c
+diff --git a/headstone/Xtl/src/runtime/commands/channels.c b/headstone/Xtl/src/runtime/commands/channels.c
+--- a/headstone/Xtl/src/runtime/commands/channels.c
++++ b/headstone/Xtl/src/runtime/commands/channels.c
 @@ -31,6 +31,35 @@
      if (Tcl_GetChannelMode(ch) & direction) return XTL_OK;
      return Xtl_SetError(ip, "channel \"%s\" wasn't opened for %s", Tcl_GetChannelName(ch),
@@ -183,9 +183,9 @@ diff --git a/cornerstone/Xtl/src/runtime/commands/channels.c b/cornerstone/Xtl/s
          Xtl_CreateObjCommand(ip, "pid", pid_cmd, NULL, NULL) != XTL_OK ||
          Xtl_CreateObjCommand(ip, "chan", chan_cmd, NULL, NULL) != XTL_OK) return XTL_ERROR;
      for (size_t i = 0; i < sizeof(commands)/sizeof(commands[0]); ++i) {
-diff --git a/cornerstone/Xtl/tests/phase3/CMakeLists.txt b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
---- a/cornerstone/Xtl/tests/phase3/CMakeLists.txt
-+++ b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
+diff --git a/headstone/Xtl/tests/phase3/CMakeLists.txt b/headstone/Xtl/tests/phase3/CMakeLists.txt
+--- a/headstone/Xtl/tests/phase3/CMakeLists.txt
++++ b/headstone/Xtl/tests/phase3/CMakeLists.txt
 @@ -18,3 +18,8 @@
      add_test(NAME phase3_aot COMMAND ${Python3_EXECUTABLE}
          ${CMAKE_CURRENT_SOURCE_DIR}/aot_test.py $<TARGET_FILE:xtl-aot> ${CMAKE_C_COMPILER})
@@ -195,10 +195,10 @@ diff --git a/cornerstone/Xtl/tests/phase3/CMakeLists.txt b/cornerstone/Xtl/tests
 +    add_test(NAME phase3_tcp_client COMMAND ${Python3_EXECUTABLE}
 +        ${CMAKE_CURRENT_SOURCE_DIR}/socket_test.py $<TARGET_FILE:xtlsh>)
 +endif()
-diff --git a/cornerstone/Xtl/tests/phase3/socket_test.py b/cornerstone/Xtl/tests/phase3/socket_test.py
+diff --git a/headstone/Xtl/tests/phase3/socket_test.py b/headstone/Xtl/tests/phase3/socket_test.py
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/tests/phase3/socket_test.py
++++ b/headstone/Xtl/tests/phase3/socket_test.py
 @@ -0,0 +1,30 @@
 +import socket, subprocess, sys, threading, tempfile, pathlib
 +with socket.socket() as listener:

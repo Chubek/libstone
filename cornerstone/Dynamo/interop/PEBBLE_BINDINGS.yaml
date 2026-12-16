@@ -214,7 +214,7 @@ bindings:
     usage: "Scannerless parsers and grammar frontends for facet DSLs"
     example: examples/05-tree-dialect-interop
 
-  - pebble: cornerstone/Cephyr
+  - pebble: mortarstone/Cephyr
     facet: control_plane
     adapter: interop/adapters/cephyr-mir.lua
     contract: dynamo.mir.v1
@@ -540,7 +540,7 @@ bindings:
     usage: "Staged header-only C11 emission prior art for generated C11 ABI headers; A03 documents only."
     example: examples/09-wave-dialect
 
-  - pebble: cornerstone/Cephyr
+  - pebble: mortarstone/Cephyr
     facet: ir_generation
     adapter: host/include/dynamo/ir_gen.hpp
     contract: dynamo.ir/v1

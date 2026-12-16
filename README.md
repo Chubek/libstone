@@ -81,7 +81,7 @@ I'll allow the following diagram to explain the curent state of libstone:
   +------------------+   +------------------+   +------------------+
 ```
 
-At this moment, the crown jewel of libstone is `cornerstone/Cephyr`, a *fully ISO/IEC
+At this moment, the crown jewel of libstone is `mortarstone/Cephyr`, a *fully ISO/IEC
 9899 C11* conformant implementation of C and its standard library. 
 
 The top-level subsystems are the directories at the root ending in *stone. Their

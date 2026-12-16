@@ -111,7 +111,7 @@ addi t0,t0,%pcrel_lo(2b)
                 assert acc == value & (2**64-1)
 
         if args.cephyr:
-            sys.path.insert(0,str(root.parent/'cornerstone/Cephyr/tests'))
+            sys.path.insert(0,str(root.parent/'mortarstone/Cephyr/tests'))
             from test_cephyr_c11_rv64_long_double import NATIVE, NATIVE_RV, EXTERNAL, EXTERNAL_RV
             src = d/'quad.c'
             src.write_text(NATIVE + NATIVE_RV)
@@ -132,7 +132,7 @@ addi t0,t0,%pcrel_lo(2b)
                     harness = d/'external.c'
                     harness.write_text(EXTERNAL.replace('int main(void)', 'int common_tests(void)') + EXTERNAL_RV)
                     run(args.cross_prefix+'gcc', *abi, '-O2','-std=c11','-fno-pic','-fno-pie',
-                        '-ffreestanding','-fno-stack-protector','-I',root.parent/'cornerstone/Cephyr/stdlib/include',
+                        '-ffreestanding','-fno-stack-protector','-I',root.parent/'mortarstone/Cephyr/stdlib/include',
                         '-c',harness,'-o',external)
                     for assembled in (reference, obj):
                         exe = d/'check'

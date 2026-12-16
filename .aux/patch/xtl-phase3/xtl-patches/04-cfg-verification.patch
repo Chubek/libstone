@@ -1,7 +1,7 @@
-diff --git a/cornerstone/Xtl/src/il/cfg_verify.h b/cornerstone/Xtl/src/il/cfg_verify.h
+diff --git a/headstone/Xtl/src/il/cfg_verify.h b/headstone/Xtl/src/il/cfg_verify.h
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/src/il/cfg_verify.h
++++ b/headstone/Xtl/src/il/cfg_verify.h
 @@ -0,0 +1,104 @@
 +#ifndef XTL_CFG_VERIFY_H
 +#define XTL_CFG_VERIFY_H
@@ -107,9 +107,9 @@ new file mode 100644
 +}
 +#undef CFG_NONE
 +#endif
-diff --git a/cornerstone/Xtl/src/il/typecheck.c b/cornerstone/Xtl/src/il/typecheck.c
---- a/cornerstone/Xtl/src/il/typecheck.c
-+++ b/cornerstone/Xtl/src/il/typecheck.c
+diff --git a/headstone/Xtl/src/il/typecheck.c b/headstone/Xtl/src/il/typecheck.c
+--- a/headstone/Xtl/src/il/typecheck.c
++++ b/headstone/Xtl/src/il/typecheck.c
 @@ -3,6 +3,7 @@
  #include <stdio.h>
  
@@ -132,9 +132,9 @@ diff --git a/cornerstone/Xtl/src/il/typecheck.c b/cornerstone/Xtl/src/il/typeche
 +    }
 +    return 0;
  }
-diff --git a/cornerstone/Xtl/src/il/typeinfer.c b/cornerstone/Xtl/src/il/typeinfer.c
---- a/cornerstone/Xtl/src/il/typeinfer.c
-+++ b/cornerstone/Xtl/src/il/typeinfer.c
+diff --git a/headstone/Xtl/src/il/typeinfer.c b/headstone/Xtl/src/il/typeinfer.c
+--- a/headstone/Xtl/src/il/typeinfer.c
++++ b/headstone/Xtl/src/il/typeinfer.c
 @@ -8,6 +8,12 @@
      char *end;
      long number;
@@ -148,10 +148,10 @@ diff --git a/cornerstone/Xtl/src/il/typeinfer.c b/cornerstone/Xtl/src/il/typeinf
      errno = 0;
      number = strtol(insn->text, &end, 10);
      if (end == insn->text || *end != '\0' || errno == ERANGE) return 0;
-diff --git a/cornerstone/Xtl/tests/phase3/test_cfg.c b/cornerstone/Xtl/tests/phase3/test_cfg.c
+diff --git a/headstone/Xtl/tests/phase3/test_cfg.c b/headstone/Xtl/tests/phase3/test_cfg.c
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/tests/phase3/test_cfg.c
++++ b/headstone/Xtl/tests/phase3/test_cfg.c
 @@ -0,0 +1,21 @@
 +#include "il/il.h"
 +#include <stdio.h>

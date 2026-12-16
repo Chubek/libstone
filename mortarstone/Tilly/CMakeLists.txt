@@ -36,7 +36,7 @@ set(TILLY_PRELUDES "Proc,Env,Type,Expr,SExpr,booleans,string,integer" CACHE STRI
 target_compile_definitions(tilly PRIVATE TILLY_PRELUDES="${TILLY_PRELUDES}")
 target_compile_features(tilly PRIVATE cxx_std_20 c_std_11)
 if(NOT TARGET Cephyr::Runtime)
-  add_subdirectory("${stone}/cornerstone/Cephyr/runtime" cephyr-runtime)
+  add_subdirectory("${stone}/mortarstone/Cephyr/runtime" cephyr-runtime)
 endif()
 target_link_libraries(tilly PRIVATE Cephyr::Runtime ${CMAKE_DL_LIBS} "${TILLY_YAML_LIBRARY}" Threads::Threads)
 target_include_directories(tilly PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/sdk" "${CMAKE_CURRENT_BINARY_DIR}" "${stone}/headstone/CCAMR/include" "${stone}/firestone/liblr" "${stone}/third_party/cpp-httplib" "${stone}/third_party/valijson/include" "${stone}/third_party/libshell/third_party/taskflow/3rd-party" "${TILLY_YAML_INCLUDE_DIR}" "${stone}/third_party/tomlc99" "${stone}/millstone/kernels")

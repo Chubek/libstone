@@ -1,7 +1,7 @@
-diff --git a/cornerstone/Xtl/library/generator.tcl b/cornerstone/Xtl/library/generator.tcl
+diff --git a/headstone/Xtl/library/generator.tcl b/headstone/Xtl/library/generator.tcl
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/library/generator.tcl
++++ b/headstone/Xtl/library/generator.tcl
 @@ -0,0 +1,38 @@
 +# Explicit continuation protocol: step receives state + arguments and returns
 +# {state NEW_STATE done BOOLEAN value VALUE}. This is not Tcl's stackful yield.
@@ -41,10 +41,10 @@ new file mode 100644
 +    }
 +}
 +package provide xtl::generator 0.1
-diff --git a/cornerstone/Xtl/library/oo-subset.tcl b/cornerstone/Xtl/library/oo-subset.tcl
+diff --git a/headstone/Xtl/library/oo-subset.tcl b/headstone/Xtl/library/oo-subset.tcl
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/library/oo-subset.tcl
++++ b/headstone/Xtl/library/oo-subset.tcl
 @@ -0,0 +1,94 @@
 +# An opt-in, script-level class model. Not a replacement for full TclOO.
 +namespace eval ::xtl::oo { variable serial 0 }
@@ -140,9 +140,9 @@ new file mode 100644
 +    return [runmethod $state [dict get $methods $method] {*}$args]
 +}
 +package provide xtl::oo 0.1
-diff --git a/cornerstone/Xtl/tests/phase3/CMakeLists.txt b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
---- a/cornerstone/Xtl/tests/phase3/CMakeLists.txt
-+++ b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
+diff --git a/headstone/Xtl/tests/phase3/CMakeLists.txt b/headstone/Xtl/tests/phase3/CMakeLists.txt
+--- a/headstone/Xtl/tests/phase3/CMakeLists.txt
++++ b/headstone/Xtl/tests/phase3/CMakeLists.txt
 @@ -23,3 +23,8 @@
      add_test(NAME phase3_tcp_client COMMAND ${Python3_EXECUTABLE}
          ${CMAKE_CURRENT_SOURCE_DIR}/socket_test.py $<TARGET_FILE:xtlsh>)
@@ -152,10 +152,10 @@ diff --git a/cornerstone/Xtl/tests/phase3/CMakeLists.txt b/cornerstone/Xtl/tests
 +    ${CMAKE_CURRENT_SOURCE_DIR}/oo_test.tcl
 +    ${CMAKE_CURRENT_SOURCE_DIR}/../../library/oo-subset.tcl
 +    ${CMAKE_CURRENT_SOURCE_DIR}/../../library/generator.tcl)
-diff --git a/cornerstone/Xtl/tests/phase3/oo_test.tcl b/cornerstone/Xtl/tests/phase3/oo_test.tcl
+diff --git a/headstone/Xtl/tests/phase3/oo_test.tcl b/headstone/Xtl/tests/phase3/oo_test.tcl
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/tests/phase3/oo_test.tcl
++++ b/headstone/Xtl/tests/phase3/oo_test.tcl
 @@ -0,0 +1,29 @@
 +source [lindex $argv 0]
 +source [lindex $argv 1]

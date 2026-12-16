@@ -1,6 +1,6 @@
-diff --git a/cornerstone/Xtl/src/interop/tcl_compat.c b/cornerstone/Xtl/src/interop/tcl_compat.c
---- a/cornerstone/Xtl/src/interop/tcl_compat.c
-+++ b/cornerstone/Xtl/src/interop/tcl_compat.c
+diff --git a/headstone/Xtl/src/interop/tcl_compat.c b/headstone/Xtl/src/interop/tcl_compat.c
+--- a/headstone/Xtl/src/interop/tcl_compat.c
++++ b/headstone/Xtl/src/interop/tcl_compat.c
 @@ -146,10 +146,7 @@
      size_t size = numBytes < 0 ? strlen(script) : (size_t)numBytes;
      if (size > INT_MAX) return Xtl_SetError(interp, "script exceeds Xtl's maximum size");
@@ -13,9 +13,9 @@ diff --git a/cornerstone/Xtl/src/interop/tcl_compat.c b/cornerstone/Xtl/src/inte
      return LeaveEval(interp, scope, code, flags);
  }
  
-diff --git a/cornerstone/Xtl/src/runtime/interp.c b/cornerstone/Xtl/src/runtime/interp.c
---- a/cornerstone/Xtl/src/runtime/interp.c
-+++ b/cornerstone/Xtl/src/runtime/interp.c
+diff --git a/headstone/Xtl/src/runtime/interp.c b/headstone/Xtl/src/runtime/interp.c
+--- a/headstone/Xtl/src/runtime/interp.c
++++ b/headstone/Xtl/src/runtime/interp.c
 @@ -2,6 +2,7 @@
  #include "../frontend/syntax.h"
  #include <stdlib.h>
@@ -43,9 +43,9 @@ diff --git a/cornerstone/Xtl/src/runtime/interp.c b/cornerstone/Xtl/src/runtime/
  }
  int Xtl_EvalObjEx(Xtl_Interp *ip, Xtl_Obj *obj, int flags) {
      if (!obj) return XTL_OK;
-diff --git a/cornerstone/Xtl/src/runtime/value.c b/cornerstone/Xtl/src/runtime/value.c
---- a/cornerstone/Xtl/src/runtime/value.c
-+++ b/cornerstone/Xtl/src/runtime/value.c
+diff --git a/headstone/Xtl/src/runtime/value.c b/headstone/Xtl/src/runtime/value.c
+--- a/headstone/Xtl/src/runtime/value.c
++++ b/headstone/Xtl/src/runtime/value.c
 @@ -113,7 +113,11 @@
  }
  
@@ -78,10 +78,10 @@ diff --git a/cornerstone/Xtl/src/runtime/value.c b/cornerstone/Xtl/src/runtime/v
      Xtl_Obj *o = Xtl_NewObjWithBytes(heap, n);
      dt_free(heap);
      return o;
-diff --git a/cornerstone/Xtl/tests/phase3/test_source_lifetime.c b/cornerstone/Xtl/tests/phase3/test_source_lifetime.c
+diff --git a/headstone/Xtl/tests/phase3/test_source_lifetime.c b/headstone/Xtl/tests/phase3/test_source_lifetime.c
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/tests/phase3/test_source_lifetime.c
++++ b/headstone/Xtl/tests/phase3/test_source_lifetime.c
 @@ -0,0 +1,16 @@
 +#include "tcl.h"
 +#include <stdio.h>

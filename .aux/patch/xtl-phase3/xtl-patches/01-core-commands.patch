@@ -1,6 +1,6 @@
-diff --git a/cornerstone/Xtl/src/runtime/builtins.c b/cornerstone/Xtl/src/runtime/builtins.c
---- a/cornerstone/Xtl/src/runtime/builtins.c
-+++ b/cornerstone/Xtl/src/runtime/builtins.c
+diff --git a/headstone/Xtl/src/runtime/builtins.c b/headstone/Xtl/src/runtime/builtins.c
+--- a/headstone/Xtl/src/runtime/builtins.c
++++ b/headstone/Xtl/src/runtime/builtins.c
 @@ -4,6 +4,37 @@
  #include <string.h>
  #include <errno.h>
@@ -48,9 +48,9 @@ diff --git a/cornerstone/Xtl/src/runtime/builtins.c b/cornerstone/Xtl/src/runtim
      Xtl_CreateObjCommand(ip,"subst",Xtl_SubstCmd,NULL,NULL);
      Xtl_CreateObjCommand(ip,"source",cmd_source,NULL,NULL);
      Xtl_CreateObjCommand(ip,"incr",cmd_incr,NULL,NULL);
-diff --git a/cornerstone/Xtl/tests/CMakeLists.txt b/cornerstone/Xtl/tests/CMakeLists.txt
---- a/cornerstone/Xtl/tests/CMakeLists.txt
-+++ b/cornerstone/Xtl/tests/CMakeLists.txt
+diff --git a/headstone/Xtl/tests/CMakeLists.txt b/headstone/Xtl/tests/CMakeLists.txt
+--- a/headstone/Xtl/tests/CMakeLists.txt
++++ b/headstone/Xtl/tests/CMakeLists.txt
 @@ -1,6 +1,8 @@
  add_executable(test_basic test_basic.c)
  target_link_libraries(test_basic PRIVATE xtl)
@@ -60,10 +60,10 @@ diff --git a/cornerstone/Xtl/tests/CMakeLists.txt b/cornerstone/Xtl/tests/CMakeL
  
  add_test(NAME list_string_dict COMMAND xtlsh
      ${CMAKE_CURRENT_SOURCE_DIR}/commands/list_string_dict.tcl)
-diff --git a/cornerstone/Xtl/tests/phase3/CMakeLists.txt b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
+diff --git a/headstone/Xtl/tests/phase3/CMakeLists.txt b/headstone/Xtl/tests/phase3/CMakeLists.txt
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
++++ b/headstone/Xtl/tests/phase3/CMakeLists.txt
 @@ -0,0 +1,14 @@
 +# Each patch contributes independently executable tests to this directory.
 +file(GLOB phase3_c CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/test_*.c")
@@ -79,10 +79,10 @@ new file mode 100644
 +    get_filename_component(name "${source}" NAME_WE)
 +    add_test(NAME phase3_${name} COMMAND $<TARGET_FILE:xtlsh> "${source}")
 +endforeach()
-diff --git a/cornerstone/Xtl/tests/phase3/test_core.tcl b/cornerstone/Xtl/tests/phase3/test_core.tcl
+diff --git a/headstone/Xtl/tests/phase3/test_core.tcl b/headstone/Xtl/tests/phase3/test_core.tcl
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/tests/phase3/test_core.tcl
++++ b/headstone/Xtl/tests/phase3/test_core.tcl
 @@ -0,0 +1,14 @@
 +proc check {condition} {
 +    if {![uplevel 1 [list expr $condition]]} {error "failed: $condition"}

@@ -16,7 +16,7 @@
 // Prior art bound (documented, NOT reimplemented) — see A03-interface.md:
 //   * cornerstone/LLSynth     : language-tool generation from a specification
 //   * cornerstone/Amalgam8    : staged DSL emission of header-only C11 APIs
-//   * cornerstone/Cephyr      : C11 code emission over machine IR
+//   * mortarstone/Cephyr      : C11 code emission over machine IR
 //   * tourchstone/xbind       : FFI surface for generated C11 ABI headers
 // This module is only Dynamo's composition glue over the frozen semantic
 // model; it does not copy those Pebbles' algorithms.

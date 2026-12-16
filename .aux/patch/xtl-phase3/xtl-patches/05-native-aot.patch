@@ -1,6 +1,6 @@
-diff --git a/cornerstone/Xtl/CMakeLists.txt b/cornerstone/Xtl/CMakeLists.txt
---- a/cornerstone/Xtl/CMakeLists.txt
-+++ b/cornerstone/Xtl/CMakeLists.txt
+diff --git a/headstone/Xtl/CMakeLists.txt b/headstone/Xtl/CMakeLists.txt
+--- a/headstone/Xtl/CMakeLists.txt
++++ b/headstone/Xtl/CMakeLists.txt
 @@ -204,6 +204,9 @@
  target_include_directories(ildump PRIVATE src)
  
@@ -20,9 +20,9 @@ diff --git a/cornerstone/Xtl/CMakeLists.txt b/cornerstone/Xtl/CMakeLists.txt
      ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
      RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
  )
-diff --git a/cornerstone/Xtl/tests/phase3/CMakeLists.txt b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
---- a/cornerstone/Xtl/tests/phase3/CMakeLists.txt
-+++ b/cornerstone/Xtl/tests/phase3/CMakeLists.txt
+diff --git a/headstone/Xtl/tests/phase3/CMakeLists.txt b/headstone/Xtl/tests/phase3/CMakeLists.txt
+--- a/headstone/Xtl/tests/phase3/CMakeLists.txt
++++ b/headstone/Xtl/tests/phase3/CMakeLists.txt
 @@ -12,3 +12,9 @@
      get_filename_component(name "${source}" NAME_WE)
      add_test(NAME phase3_${name} COMMAND $<TARGET_FILE:xtlsh> "${source}")
@@ -33,10 +33,10 @@ diff --git a/cornerstone/Xtl/tests/phase3/CMakeLists.txt b/cornerstone/Xtl/tests
 +    add_test(NAME phase3_aot COMMAND ${Python3_EXECUTABLE}
 +        ${CMAKE_CURRENT_SOURCE_DIR}/aot_test.py $<TARGET_FILE:xtl-aot> ${CMAKE_C_COMPILER})
 +endif()
-diff --git a/cornerstone/Xtl/tests/phase3/aot_test.py b/cornerstone/Xtl/tests/phase3/aot_test.py
+diff --git a/headstone/Xtl/tests/phase3/aot_test.py b/headstone/Xtl/tests/phase3/aot_test.py
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/tests/phase3/aot_test.py
++++ b/headstone/Xtl/tests/phase3/aot_test.py
 @@ -0,0 +1,20 @@
 +import pathlib, subprocess, sys, tempfile
 +
@@ -58,10 +58,10 @@ new file mode 100644
 +    before=source.read_bytes()
 +    assert run([sys.argv[1],'-e','[exec bad]','-o',str(source)]).returncode!=0
 +    assert source.read_bytes()==before
-diff --git a/cornerstone/Xtl/tools/aot_integer.h b/cornerstone/Xtl/tools/aot_integer.h
+diff --git a/headstone/Xtl/tools/aot_integer.h b/headstone/Xtl/tools/aot_integer.h
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/tools/aot_integer.h
++++ b/headstone/Xtl/tools/aot_integer.h
 @@ -0,0 +1,68 @@
 +#ifndef XTL_AOT_INTEGER_H
 +#define XTL_AOT_INTEGER_H
@@ -131,10 +131,10 @@ new file mode 100644
 +    free(names); return !ferror(out);
 +}
 +#endif
-diff --git a/cornerstone/Xtl/tools/xtl-aot.c b/cornerstone/Xtl/tools/xtl-aot.c
+diff --git a/headstone/Xtl/tools/xtl-aot.c b/headstone/Xtl/tools/xtl-aot.c
 new file mode 100644
 --- /dev/null
-+++ b/cornerstone/Xtl/tools/xtl-aot.c
++++ b/headstone/Xtl/tools/xtl-aot.c
 @@ -0,0 +1,32 @@
 +/* Generate standalone C for a validated, deliberately bounded expr subset. */
 +#include "il/il.h"

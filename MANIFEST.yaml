@@ -102,7 +102,7 @@ subsystems:
 - id: cornerstone
   path: cornerstone/
   summary: 'Standalone language and toolchain generators: architecture descriptions, AST generators, language-tool
-    synthesis, scannerless parser generation, a C11 compiler driver, staged DSL emission, a graphics DSL,
+    synthesis, scannerless parser generation, staged DSL emission, a graphics DSL,
     virtual machines, and Dynamo''s IR synthesis toolkit.'
   tags:
     scope: root
@@ -112,18 +112,16 @@ subsystems:
     domain: [architecture-specification, compiler-framework, parsing, code-generation]
   entrypoint: cornerstone/README.md
   completion:
-    assessment: Subprojects ship their own documentation, tests and examples. Cephyr and Dynamo document
-      their implementation limits.
+    assessment: Subprojects ship their own documentation, tests and examples. Dynamo documents
+      its implementation limits.
     evidence:
     - cornerstone/README.md
     - cornerstone/Archon/README.md
-    - cornerstone/Cephyr/README.md
   features:
   - Architecture descriptions compiled to an ASIR database (Archon)
   - ASDL-driven C11 AST, visitor and runtime generation
   - LLSynth language-tool generation in Python, C and C++
   - Aurocks scannerless parser generation with GLR and LR analysis
-  - Cephyr C compiler driver over Archon machine IR
   - Amalgam8 staged DSL emission of header-only C11 APIs
   - MetaVect verified MVIR with SVG and EPS backends
   - ArchVirt machine profiles and headless virtual hardware
@@ -467,7 +465,7 @@ subsystems:
   - firestone
   consumed_by:
   - flintstone
-  - cornerstone/Cephyr
+  - mortarstone/Cephyr
   - cornerstone/Dynamo
   docs:
   - blackstone/README.md
@@ -714,7 +712,7 @@ subsystems:
   consumed_by:
   - flintstone
   - cornerstone/Dynamo
-  - cornerstone/Cephyr
+  - mortarstone/Cephyr
   docs:
   - moonstone/README.md
   - moonstone/docs/STATUS.md
@@ -777,7 +775,7 @@ subsystems:
   - library/virtio-guest
 - id: mortarstone
   path: mortarstone/
-  summary: Tilly language tooling, the Marble project manager, and a SpellGen synthesis example.
+  summary: Cephyr C compiler, Tilly language tooling, the Marble project manager, and a SpellGen synthesis example.
   tags:
     scope: root
     status: functional
@@ -790,6 +788,7 @@ subsystems:
     evidence:
     - mortarstone/Tilly/CMakeLists.txt
     - mortarstone/Tilly/tests/
+    - mortarstone/Cephyr/README.md
   usages:
   - name: Build Tilly
     description: Build the Tilly command-line tool from the repository root.
@@ -799,6 +798,7 @@ subsystems:
   - mortarstone/Tilly/Marble.md
   components:
   - tilly
+  - Cephyr
 - id: sandstone
   path: sandstone/
   summary: 'A retargetable assembler framework and architecture-tooling suite: SandAS with DSymspec profiles
@@ -841,7 +841,7 @@ subsystems:
   consumed_by:
   - flintstone
   - yellowstone
-  - cornerstone/Cephyr
+  - mortarstone/Cephyr
   - cornerstone/Dynamo
   docs:
   - sandstone/README.md
@@ -1028,9 +1028,9 @@ subsystems:
   docs:
   - cornerstone/Archon/README.md
   - cornerstone/Archon/Language.md
-- id: cornerstone/Cephyr
-  path: cornerstone/Cephyr/
-  parent: cornerstone
+- id: mortarstone/Cephyr
+  path: mortarstone/Cephyr/
+  parent: mortarstone
   summary: Unix-style C compiler driver over Archon machine IR, with a sea-of-nodes MIR, FactIR and an
     RV64IM Linux C runtime.
   tags:
@@ -1058,19 +1058,19 @@ subsystems:
     example: cephyr -O2 --target=x86_64-linux-gnu program.c -o program
   - name: Read the capability boundary
     description: Consult the documented optimisation levels.
-    example: sed -n '1,40p' cornerstone/Cephyr/docs/OPTIMIZATION.md
+    example: sed -n '1,40p' mortarstone/Cephyr/docs/OPTIMIZATION.md
   - name: Optimise and lower HIR
     description: Run analyses, rewrites and scheduling, then emit verified Archon MachineIR.
-    example: cephyr-hir --catalog=cornerstone/Cephyr/hir --opt=2 input.hir
+    example: cephyr-hir --catalog=mortarstone/Cephyr/hir --opt=2 input.hir
   - name: Tune HIR speed and storage
     description: Measure optimizer wall time, estimated cycles and MachineIR bytes with Mahak.
-    example: python3 cornerstone/Cephyr/hir/bench/tune.py --rounds 3 --repetitions 3
+    example: python3 mortarstone/Cephyr/hir/bench/tune.py --rounds 3 --repetitions 3
   docs:
-  - cornerstone/Cephyr/README.md
-  - cornerstone/Cephyr/docs/MIRModel.md
-  - cornerstone/Cephyr/docs/HIR.md
-  - cornerstone/Cephyr/docs/ENVIRONMENT.md
-  - cornerstone/Cephyr/hir/README.md
+  - mortarstone/Cephyr/README.md
+  - mortarstone/Cephyr/docs/MIRModel.md
+  - mortarstone/Cephyr/docs/HIR.md
+  - mortarstone/Cephyr/docs/ENVIRONMENT.md
+  - mortarstone/Cephyr/hir/README.md
 - id: headstone/CCAMR
   path: headstone/CCAMR/
   parent: headstone

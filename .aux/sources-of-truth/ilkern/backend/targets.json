@@ -1,0 +1,211 @@
+{
+  "version": 1,
+  "targets": [
+    {
+      "name": "aarch64",
+      "arch": "aarch64",
+      "triples": [
+        "aarch64-linux-gnu",
+        "aarch64-none-elf",
+        "aarch64-apple-darwin",
+        "aarch64-pc-windows-msvc"
+      ]
+    },
+    {
+      "name": "amd64",
+      "arch": "amd64",
+      "triples": [
+        "x86_64-linux-gnu",
+        "x86_64-apple-darwin",
+        "x86_64-pc-windows-msvc",
+        "x86_64-unknown-freebsd"
+      ]
+    },
+    {
+      "name": "amdgpu",
+      "arch": "amdgpu",
+      "triples": [
+        "amdgcn-amd-amdhsa",
+        "amdgcn-unknown-amdhsa"
+      ]
+    },
+    {
+      "name": "arm32",
+      "arch": "arm32",
+      "triples": [
+        "armv7-linux-gnueabihf",
+        "arm-none-eabi",
+        "armv7-w64-mingw32",
+        "armv7a-none-eabi"
+      ]
+    },
+    {
+      "name": "avr",
+      "arch": "avr",
+      "triples": [
+        "avr-unknown-unknown",
+        "avr-none-elf"
+      ]
+    },
+    {
+      "name": "bpf",
+      "arch": "bpf",
+      "triples": [
+        "bpfel",
+        "bpfeb",
+        "bpfel-unknown-none",
+        "bpf"
+      ]
+    },
+    {
+      "name": "directx",
+      "arch": "directx",
+      "triples": [
+        "dxil-unknown-shadermodel6.0",
+        "dxil-unknown-shadermodel6.8"
+      ]
+    },
+    {
+      "name": "hexagon",
+      "arch": "hexagon",
+      "triples": [
+        "hexagon-unknown-linux",
+        "hexagon-unknown-elf",
+        "hexagon-unknown-linux-musl"
+      ]
+    },
+    {
+      "name": "loongarch32",
+      "arch": "loongarch32",
+      "triples": [
+        "loongarch32-linux-gnu",
+        "loongarch32-unknown-linux-gnu"
+      ]
+    },
+    {
+      "name": "loongarch64",
+      "arch": "loongarch64",
+      "triples": [
+        "loongarch64-linux-gnu",
+        "loongarch64-unknown-linux-gnu"
+      ]
+    },
+    {
+      "name": "m68k",
+      "arch": "m68k",
+      "triples": [
+        "m68k-linux-gnu",
+        "m68k-unknown-elf",
+        "m68k-none-elf"
+      ]
+    },
+    {
+      "name": "mips64",
+      "arch": "mips64",
+      "triples": [
+        "mips64-linux-gnuabi64",
+        "mips64el-linux-gnuabin32",
+        "mips64-none-elf"
+      ]
+    },
+    {
+      "name": "nvptx",
+      "arch": "nvptx",
+      "triples": [
+        "nvptx64-nvidia-cuda",
+        "nvptx-nvidia-cuda"
+      ]
+    },
+    {
+      "name": "ppc32",
+      "arch": "ppc32",
+      "triples": [
+        "powerpc-linux-gnu",
+        "powerpc-none-eabi",
+        "powerpc-unknown-linux-musl"
+      ]
+    },
+    {
+      "name": "ppc64",
+      "arch": "ppc64",
+      "triples": [
+        "powerpc64le-linux-gnu",
+        "powerpc64-linux-gnu",
+        "powerpc64le-unknown-linux-musl"
+      ]
+    },
+    {
+      "name": "riscv32",
+      "arch": "riscv32",
+      "triples": [
+        "riscv32-linux-gnu",
+        "riscv32-unknown-elf",
+        "riscv32-unknown-linux-musl"
+      ]
+    },
+    {
+      "name": "riscv64",
+      "arch": "riscv64",
+      "triples": [
+        "riscv64-linux-gnu",
+        "riscv64-unknown-elf",
+        "riscv64-unknown-linux-musl"
+      ]
+    },
+    {
+      "name": "s390x",
+      "arch": "s390x",
+      "triples": [
+        "s390x-linux-gnu",
+        "s390x-ibm-linux",
+        "s390x-unknown-linux-gnu",
+        "s390x-linux-musl"
+      ]
+    },
+    {
+      "name": "sparc64",
+      "arch": "sparc64",
+      "triples": [
+        "sparc64-linux-gnu",
+        "sparc64-sun-solaris",
+        "sparc-unknown-linux-gnu"
+      ]
+    },
+    {
+      "name": "spirv",
+      "arch": "spirv",
+      "triples": [
+        "spirv32-unknown-vulkan",
+        "spirv64-unknown-vulkan",
+        "spirv32-unknown-opencl"
+      ]
+    },
+    {
+      "name": "tricore",
+      "arch": "tricore",
+      "triples": [
+        "tricore-elf",
+        "tricore-none-elf"
+      ]
+    },
+    {
+      "name": "wasm",
+      "arch": "wasm",
+      "triples": [
+        "wasm32-unknown-unknown",
+        "wasm32-wasi",
+        "wasm64-unknown-unknown"
+      ]
+    },
+    {
+      "name": "x86",
+      "arch": "x86",
+      "triples": [
+        "i386-linux-gnu",
+        "i686-pc-windows-msvc",
+        "i386-apple-darwin",
+        "i686-w64-mingw32"
+      ]
+    }
+  ]
+}

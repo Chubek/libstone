@@ -6,7 +6,7 @@ Apply from a clean checkout at this commit (or review/rebase if master moved):
     git am /absolute/path/to/objchain-patches/*.patch
 
 The buildable CLI and integration land in patch 12. The source branch uses
-`cornerstone/Xtl`; the pinned repository has no `cornerstone/Txl`.
+`headstone/Xtl`; the pinned repository has no `cornerstone/Txl`.
 
 | # | Change |
 |--:|:--|

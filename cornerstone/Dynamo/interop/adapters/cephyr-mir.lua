@@ -1,4 +1,4 @@
--- Illustrative Dynamo adapter: cornerstone/Cephyr -> control_plane.
+-- Illustrative Dynamo adapter: mortarstone/Cephyr -> control_plane.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
 {!dynamo_adapter#control_plane:(cornerstone_Cephyr)}
 {!dynamo_trust#checked:()}
@@ -6,7 +6,7 @@
 
 local adapter
 adapter = {
-    pebble   = "cornerstone/Cephyr",
+    pebble   = "mortarstone/Cephyr",
     facet    = "control_plane",
     contract = "dynamo.mir.v1",
     trust    = "checked",
