@@ -36,6 +36,29 @@ int main(void)
         assert(!mlvm_vtable_topo_order(cycle, 2, order, degree));
     }
     {
+        const char *leaf_bases[] = {"Left", "Right"};
+        const char *left_bases[] = {"Base", "External"};
+        const char *right_bases[] = {"Base"};
+        const char *base_bases[] = {"Leaf"};
+        const mlvm_vtable_class classes[] = {
+            {"Leaf", leaf_bases, 2, 0, 0},
+            {"Left", left_bases, 2, 0, 0},
+            {"Right", right_bases, 1, 0, 0},
+            {"Base", base_bases, 1, 0, 0}
+        };
+        const char *ancestors[4];
+        size_t count;
+        assert(mlvm_vtable_ancestors(classes, 4, "Leaf", ancestors, 4, &count));
+        assert(count == 4 && !strcmp(ancestors[0], "Left") &&
+               !strcmp(ancestors[1], "Right") && !strcmp(ancestors[2], "Base") &&
+               !strcmp(ancestors[3], "External"));
+        assert(!mlvm_vtable_ancestors(classes, 4, "Leaf", ancestors, 3, &count));
+        assert(count == 0);
+        assert(mlvm_vtable_is_subtype(classes, 4, "Leaf", "External", ancestors, 4) == 1);
+        assert(mlvm_vtable_is_subtype(classes, 4, "External", "External", NULL, 0) == 1);
+        assert(mlvm_vtable_is_subtype(classes, 4, "External", "Leaf", NULL, 0) == 0);
+    }
+    {
         char buffer[64], small[2];
         mlvm_vtable_thunk records[] = {
             {buffer, sizeof buffer, NULL, 0}, {small, sizeof small, NULL, 0}

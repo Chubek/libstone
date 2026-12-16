@@ -1,4 +1,19 @@
-#include "MLVM/catalog.h"
+#include "MLVM/analyzer/modules.h"
+#include "MLVM/concurrency/modules.h"
+#include "MLVM/extcc/modules.h"
+#include "MLVM/ffi/modules.h"
+#include "MLVM/generator/modules.h"
+#include "MLVM/interop/modules.h"
+#include "MLVM/interp/modules.h"
+#include "MLVM/intrinsics/modules.h"
+#include "MLVM/ir/modules.h"
+#include "MLVM/memory/modules.h"
+#include "MLVM/optimization/modules.h"
+#include "MLVM/polyhedral/modules.h"
+#include "MLVM/runtime/modules.h"
+#include "MLVM/support/modules.h"
+#include "MLVM/transformer/modules.h"
+#include "MLVM/validator/modules.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -19,7 +34,7 @@ int main(void) {
     const mlvm_catalog_entry *e;
     mlvm_kernel k;
     mlvm_k_value *metadata, *p, *o, *r;
-    const mlvm_k_value *contract, *result;
+    const mlvm_k_value *contract, *result, *capabilities, *advertised_metadata;
     int calls = 0;
     size_t i;
     for (i = 0; i < MLVM_CATALOG_COUNT; ++i) {
@@ -30,8 +45,17 @@ int main(void) {
         assert(get(get(contract, "operation_contracts"),
                    mlvm_catalog[i].operations[0]));
         mlvm_k_free(metadata);
+        r = mlvm_catalog_advertisement(&mlvm_catalog[i]);
+        assert(r);
+        str(get(r, "name"), mlvm_catalog[i].name);
+        str(get(r, "version"), "1.0.0");
+        capabilities = get(r, "capabilities");
+        assert(get(capabilities, "operations")->as.array.len == mlvm_catalog[i].operation_count);
+        assert(get(get(capabilities, "operation_contracts"), mlvm_catalog[i].operations[0]));
+        assert(get(get(r, "resources"), "memory_mb")->as.integer == 64);
+        mlvm_k_free(r);
     }
-    e = mlvm_catalog_find("langsys.concurrency.atomic_normalization");
+    e = mlvm_concurrency_atomic_normalization_entry();
     assert(mlvm_catalog_kernel(e, NULL, NULL, &k, &metadata));
     assert(get(get(metadata, "bridge"), "patchable_to_arch")->as.boolean);
     p = mlvm_k_new(MLVM_K_OBJECT); o = mlvm_k_new(MLVM_K_OBJECT);
@@ -42,7 +66,7 @@ int main(void) {
     assert(get(get(r, "metadata"), "contract"));
     mlvm_k_free(r); mlvm_k_free(metadata);
 
-    e = mlvm_catalog_find("langsys.validator.type_soundness");
+    e = mlvm_validator_type_soundness_entry();
     assert(mlvm_catalog_kernel(e, NULL, NULL, &k, &metadata));
     assert(mlvm_k_put(o, "operation", mlvm_k_string("normalize")));
     r = mlvm_kernel_run(&k, p, o); assert(r);
@@ -51,7 +75,15 @@ int main(void) {
     assert(!mlvm_k_get(result, "normalized"));
     mlvm_k_free(r); mlvm_k_free(metadata);
 
-    e = mlvm_catalog_find("langsys.polyhedral.schedule");
+    e = mlvm_polyhedral_schedule_entry();
+    r = mlvm_catalog_advertisement(e);
+    assert(r);
+    capabilities = get(r, "capabilities");
+    advertised_metadata = get(r, "metadata");
+    assert(get(capabilities, "operations")->as.array.len == e->operation_count);
+    assert(get(advertised_metadata, "operations")->as.array.len == 5);
+    str(get(advertised_metadata, "complexity"), "ISL-dependent");
+    mlvm_k_free(r);
     assert(!mlvm_catalog_kernel(e, NULL, NULL, &k, &metadata));
     assert(mlvm_catalog_kernel(e, custom, &calls, &k, &metadata));
     contract = get(metadata, "contract");

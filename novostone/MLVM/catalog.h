@@ -1022,4 +1022,23 @@ static inline int mlvm_catalog_kernel(const mlvm_catalog_entry *entry,
     out->metadata = m; out->executor = selected; out->context = context;
     *metadata = m; return 1;
 }
+
+/* Obtain an advertisement without requiring an execution backend. */
+static inline mlvm_k_value *mlvm_catalog_advertisement(const mlvm_catalog_entry *entry)
+{
+    mlvm_k_value *metadata = mlvm_catalog_metadata(entry);
+    mlvm_k_value *advertisement;
+    mlvm_kernel kernel;
+    if (!metadata) return NULL;
+    kernel = (mlvm_kernel){
+        entry->name, entry->category, entry->stage, entry->description,
+        entry->operations, entry->operation_count,
+        entry->input_types, entry->input_count,
+        entry->output_types, entry->output_count,
+        metadata, NULL, NULL
+    };
+    advertisement = mlvm_kernel_advertisement(&kernel);
+    mlvm_k_free(metadata);
+    return advertisement;
+}
 #endif

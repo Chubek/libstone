@@ -13,8 +13,8 @@ target_include_directories(mlvm INTERFACE
 
 install(TARGETS mlvm EXPORT MLVMTargets)
 install(FILES kernel.h catalog.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM)
-install(DIRECTORY analyzer extcc generator interop interp
-  optimization polyhedral runtime transformer
+install(DIRECTORY analyzer concurrency extcc ffi generator interop interp
+  intrinsics ir memory optimization polyhedral runtime support transformer validator
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM
   FILES_MATCHING PATTERN "*.h")
 install(EXPORT MLVMTargets NAMESPACE MLVM::

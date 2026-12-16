@@ -2,8 +2,13 @@
 
 MLVM is an in-progress C11, header-only translation of
 `.aux/sources-of-truth/langsys`. Headers live in top-level subsystem directories;
-include them as, for example, `MLVM/interp/interp.h` and
-consult each header for its types, ownership rules, and supported operations.
+include them as, for example, `MLVM/interp/interp.h`. Each subsystem's generated
+`modules.h` provides a named catalog entry for every kernel declared in that
+source subsystem. For example, `mlvm_interp_stack_vm_entry()` returns the entry
+for `langsys.interp.stack_vm`. Pass an entry to `mlvm_catalog_advertisement()`
+for an owned advertisement, or to `mlvm_catalog_kernel()` to bind it to an
+executor. Regenerate these headers with `python3 novostone/MLVM/tools/catalog_gen.py`.
+Consult each header for its types, ownership rules, and supported operations.
 The polyhedral header additionally requires ISL headers and library.
 
 The translation is **not complete**. Many source modules advertise operations

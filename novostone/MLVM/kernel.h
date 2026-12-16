@@ -199,6 +199,83 @@ static inline mlvm_k_value *mlvm_k_unique(const char *const *items, size_t count
     }
     return a;
 }
+
+/* Returns an owned copy, or an empty object when no contract is declared. */
+static inline mlvm_k_value *mlvm_kernel_contract(const mlvm_kernel *kernel)
+{
+    const mlvm_k_value *contract;
+    if (!kernel) return NULL;
+    contract = mlvm_k_get(kernel->metadata, "contract");
+    return contract ? mlvm_k_clone(contract) : mlvm_k_new(MLVM_K_OBJECT);
+}
+
+/* Returns an owned advertisement. Kernel metadata overrides the standard
+ * metadata fields; capabilities always use the declared operation and types. */
+static inline mlvm_k_value *mlvm_kernel_advertisement(const mlvm_kernel *kernel)
+{
+    mlvm_k_value *result, *capabilities, *resources, *metadata, *operations;
+    const mlvm_k_value *contract, *algorithm, *complexity, *operation_contracts;
+    const char *stem;
+    size_t i;
+    if (!kernel || !kernel->name || !kernel->category || !kernel->stage) return NULL;
+    result = mlvm_k_new(MLVM_K_OBJECT);
+    capabilities = mlvm_k_new(MLVM_K_OBJECT);
+    resources = mlvm_k_new(MLVM_K_OBJECT);
+    metadata = mlvm_k_new(MLVM_K_OBJECT);
+    operations = mlvm_k_unique(kernel->operations, kernel->operation_count);
+    contract = mlvm_k_get(kernel->metadata, "contract");
+    algorithm = mlvm_k_get(contract, "algorithm");
+    complexity = mlvm_k_get(contract, "complexity");
+    operation_contracts = mlvm_k_get(contract, "operation_contracts");
+    stem = strrchr(kernel->name, '.');
+    stem = stem ? stem + 1 : kernel->name;
+    if (!result || !capabilities || !resources || !metadata || !operations ||
+        !mlvm_k_put(result, "name", mlvm_k_string(kernel->name)) ||
+        !mlvm_k_put(result, "version", mlvm_k_string("1.0.0")) ||
+        !mlvm_k_put(result, "endpoints", mlvm_k_new(MLVM_K_OBJECT)) ||
+        !mlvm_k_put(capabilities, "operations", mlvm_k_clone(operations)) ||
+        !mlvm_k_put(capabilities, "input_types",
+                   mlvm_k_unique(kernel->input_types, kernel->input_count)) ||
+        !mlvm_k_put(capabilities, "output_types",
+                   mlvm_k_unique(kernel->output_types, kernel->output_count)) ||
+        !mlvm_k_put(capabilities, "operation_contracts",
+                   operation_contracts ? mlvm_k_clone(operation_contracts) :
+                   mlvm_k_new(MLVM_K_OBJECT)) ||
+        !mlvm_k_put(resources, "memory_mb", mlvm_k_integer(64)) ||
+        !mlvm_k_put(resources, "compute_intensity", mlvm_k_string("medium")) ||
+        !mlvm_k_put(metadata, "layer", mlvm_k_string("langsys")) ||
+        !mlvm_k_put(metadata, "category", mlvm_k_string(kernel->category)) ||
+        !mlvm_k_put(metadata, "stage", mlvm_k_string(kernel->stage)) ||
+        !mlvm_k_put(metadata, "operations", mlvm_k_clone(operations)) ||
+        !mlvm_k_put(metadata, "algorithm", algorithm ? mlvm_k_clone(algorithm) :
+                   mlvm_k_string(stem)) ||
+        !mlvm_k_put(metadata, "complexity", complexity ? mlvm_k_clone(complexity) :
+                   mlvm_k_string("O(n)")))
+        goto fail;
+    if (kernel->metadata && kernel->metadata->kind == MLVM_K_OBJECT) {
+        for (i = 0; i < kernel->metadata->as.object.len; ++i) {
+            if (!mlvm_k_put(metadata, kernel->metadata->as.object.keys[i],
+                            mlvm_k_clone(kernel->metadata->as.object.values[i])))
+                goto fail;
+        }
+    }
+    if (!mlvm_k_object_set(result, "capabilities", capabilities)) goto fail;
+    capabilities = NULL;
+    if (!mlvm_k_object_set(result, "resources", resources)) goto fail;
+    resources = NULL;
+    if (!mlvm_k_object_set(result, "metadata", metadata)) goto fail;
+    mlvm_k_free(operations);
+    return result;
+
+fail:
+    mlvm_k_free(capabilities);
+    mlvm_k_free(resources);
+    mlvm_k_free(metadata);
+    mlvm_k_free(operations);
+    mlvm_k_free(result);
+    return NULL;
+}
+
 static inline const char *mlvm_k_type(const mlvm_k_value *v) {
     switch (v->kind) {
     case MLVM_K_NULL: return "NoneType";

@@ -101,6 +101,55 @@ typedef struct {
     int is_interface;
 } mlvm_vtable_class;
 
+/* Store borrowed names in breadth-first order, in declared base order within
+ * each class. Unknown base names are included but have no parents. A cycle
+ * does not repeat names or include the starting class in its own ancestors.
+ * Returns zero if capacity is insufficient; *ancestor_count is zero then. */
+static inline int
+mlvm_vtable_ancestors(const mlvm_vtable_class *classes, size_t count,
+                      const char *name, const char **ancestors, size_t capacity,
+                      size_t *ancestor_count)
+{
+    const char *current = name;
+    size_t head = 0, tail = 0;
+    *ancestor_count = 0;
+    for (;;) {
+        size_t node = 0;
+        while (node < count && strcmp(classes[node].name, current)) ++node;
+        if (node != count) {
+            for (size_t edge = 0; edge < classes[node].base_count; ++edge) {
+                const char *base = classes[node].bases[edge];
+                size_t seen = 0;
+                if (!strcmp(base, name)) continue;
+                while (seen < tail && strcmp(ancestors[seen], base)) ++seen;
+                if (seen != tail) continue;
+                if (tail == capacity) return 0;
+                ancestors[tail++] = base;
+            }
+        }
+        if (head == tail) break;
+        current = ancestors[head++];
+    }
+    *ancestor_count = tail;
+    return 1;
+}
+
+/* Returns 1 for a match, 0 for no match, or -1 for insufficient scratch. */
+static inline int
+mlvm_vtable_is_subtype(const mlvm_vtable_class *classes, size_t count,
+                       const char *derived, const char *base,
+                       const char **scratch, size_t capacity)
+{
+    size_t ancestors;
+    if (!strcmp(derived, base)) return 1;
+    if (!mlvm_vtable_ancestors(classes, count, derived, scratch, capacity,
+                               &ancestors))
+        return -1;
+    for (size_t i = 0; i < ancestors; ++i)
+        if (!strcmp(scratch[i], base)) return 1;
+    return 0;
+}
+
 static inline int
 mlvm_vtable_topo_order(const mlvm_vtable_class *classes, size_t count,
                        size_t *order, size_t *degree)
