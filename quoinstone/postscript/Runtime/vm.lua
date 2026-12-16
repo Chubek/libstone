@@ -123,6 +123,7 @@ local function new(limit)
     if kind == "string" then return "stringtype" end
     if kind == "file" then return "filetype" end
     if kind == "gstate" then return "gstatetype" end
+    if vm.font_resources and vm.font_resources.is_font_id(o) then return "fonttype" end
     return "savetype"
   end
 
@@ -161,7 +162,9 @@ local function new(limit)
     return a == b
   end
 
+  local system_data, system_names = nil, {}
   function vm.dictionary_index(d, key)
+    if d.data == system_data and type(key) == "string" then return system_names[key] end
     for i = 1, #d.data do
       if key_equal(d.data[i].key, key) then return i end
     end
@@ -179,6 +182,7 @@ local function new(limit)
       if index > d.capacity then d.capacity = index end
     end
     d.data[index] = {key = key, value = value}
+    if d.data == system_data and type(key) == "string" then system_names[key] = index end
     d.length = #d.data
     return true
   end
@@ -194,6 +198,7 @@ local function new(limit)
 
   vm.dict_limit = 256
   vm.systemdict = vm.dictionary_new(0)
+  system_data = vm.systemdict.data
   vm.systemdict.global = true
   vm.systemdict.writable = false
   vm.userdict = vm.dictionary_new(0)
@@ -203,11 +208,14 @@ local function new(limit)
     assert(type(op) == "table" and op.name == name and type(op.apply) == "function",
            "invalid command module")
     assert(vm.commands[name] == nil, "duplicate command")
+    -- Registration occurs only during bootstrap, before guest definitions.
+    -- The command map already proves the name is absent from systemdict.
     vm.commands[name] = op
-    vm.systemdict.writable = true
-    local ok = vm.dictionary_put(vm.systemdict, name, op)
-    vm.systemdict.writable = false
-    assert(ok)
+    local dict = vm.systemdict
+    local index = #dict.data + 1
+    dict.data[index] = {key = name, value = op}
+    system_names[name] = index
+    dict.length, dict.capacity = index, index
   end
 
   function vm.execute(token)
@@ -239,7 +247,7 @@ local function new(limit)
     return true
   end
 
-  local function render_value(x, depth)
+  local function render_value(x, depth, ancestors)
     x = vm.scalar_value(x)
     if x == vm.null then return "null" end
     if x == vm.mark then return "mark" end
@@ -259,22 +267,26 @@ local function new(limit)
       return "(" .. bytes .. ")"
     end
     if kind == "array" or kind == "packedarray" then
-      if depth and depth > 8 then return "--nostringval--" end
+      if depth > 8 or ancestors[x.data] then return "--nostringval--" end
+      ancestors[x.data] = true
       local items = {}
       for i = 1, x.length do
-        items[i] = render_value(x.data[x.offset + i], (depth or 0) + 1)
+        items[i] = render_value(x.data[x.offset + i], depth + 1, ancestors)
       end
+      ancestors[x.data] = nil
       local open, close = "[", "]"
       if x.executable then open, close = "{", "}" end
       return open .. table.concat(items, " ") .. close
     end
     if kind == "dict" then
-      if depth and depth > 8 then return "--nostringval--" end
+      if depth > 8 or ancestors[x.data] then return "--nostringval--" end
+      ancestors[x.data] = true
       local items = {}
       for i = 1, #x.data do
-        items[i] = render_value(x.data[i].key, (depth or 0) + 1) .. " " ..
-          render_value(x.data[i].value, (depth or 0) + 1)
+        items[i] = render_value(x.data[i].key, depth + 1, ancestors) .. " " ..
+          render_value(x.data[i].value, depth + 1, ancestors)
       end
+      ancestors[x.data] = nil
       return "<< " .. table.concat(items, " ") .. " >>"
     end
     if kind == "file" then return "--file--" end
@@ -282,8 +294,8 @@ local function new(limit)
   end
 
   function vm.render()
-    local items = {}
-    for i = 1, #vm.stack do items[i] = render_value(vm.stack[i], 0) end
+    local items, ancestors = {}, {}
+    for i = 1, #vm.stack do items[i] = render_value(vm.stack[i], 0, ancestors) end
     return table.concat(items, " ")
   end
   return vm

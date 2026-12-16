@@ -1,4 +1,5 @@
 #include <postscript/interpreter.hpp>
+#undef NDEBUG
 #include <cassert>
 
 int main() {
@@ -14,4 +15,10 @@ int main() {
     assert(loopoverflow.error == "stackoverflow" && loopoverflow.stack == "0 1 2 3");
     auto caught = evaluate("{ 9 pop pop } stopped");
     assert(caught.error.empty() && caught.stack == "true");
+    auto token = evaluate("false (7) token", 3);
+    assert(token.error == "stackoverflow" && token.stack == "false (7)" && token.offset == 10);
+    auto budget = evaluate("0 {} loop");
+    assert(budget.error == "limitcheck" && budget.offset == 5);
+    auto fresh = evaluate("7");
+    assert(fresh.error.empty() && fresh.stack == "7");
 }

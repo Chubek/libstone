@@ -1,0 +1,8 @@
+@PACKAGE_INIT@
+
+if(@POSTSCRIPT_BUILD_REPL@)
+  include(CMakeFindDependencyMacro)
+  find_dependency(Threads)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/QuoinstonePostscriptTargets.cmake")
+check_required_components(QuoinstonePostscript)

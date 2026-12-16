@@ -2,13 +2,6 @@
 {!PSCommand#apply:"stop"}
 {!PSStack:" ->"}
 local function apply(vm)
-  local ok, err = vm.unwind("stopped")
-  if not ok then
-    vm.quit_requested = true
-    return true
-  end
-  if #vm.stack >= vm.limit then return nil, "stackoverflow" end
-  vm.stack[#vm.stack+1] = true
-  return true
+  return vm.stop()
 end
 return {name = "stop", apply = apply}

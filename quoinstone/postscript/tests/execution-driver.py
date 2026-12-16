@@ -6,7 +6,7 @@ cli = sys.argv[1]
 
 
 def check(source, out="", error=""):
-    result = subprocess.run([cli], input=source, text=True, capture_output=True)
+    result = subprocess.run([cli], input=source, text=True, capture_output=True, timeout=60)
     expected = (1 if error else 0, "" if error else out + "\n", error)
     actual = (result.returncode, result.stdout, result.stderr)
     assert actual == expected, (source, actual, expected)
@@ -40,6 +40,57 @@ check("2 { } if", error="typecheck at byte 6\n")
 check("-1 {} repeat", error="rangecheck at byte 6\n")
 check("{ 1", error="syntaxerror at byte 0\n")
 check("42(unterminated", error="syntaxerror at byte 2\n")
-check("token", error="undefined at byte 0\n")
-check("filter", error="undefined at byte 0\n")
+check("token", error="stackunderflow at byte 0\n")
+check("(false  7) token", "( 7) false true")
+check("( % comment) token", "false")
+check("filter", error="stackunderflow at byte 0\n")
+check("<~87cURD]i,\"Ebo7~>", "(Hello World)")
+check("<~!~>", error="syntaxerror at byte 0\n")
+check("<< /a 1 /a 2 /b false >> dup /a get exch /b get", "1 false")
+check("<< /a >>", error="rangecheck at byte 6\n")
+check("/true {7} def true /false load", "7 false")
+check("/s (9) cvx def { //s } exec", "9")
+check("/a /a cvx def a", error="limitcheck at byte 14\n")
+
+# Reading through one alias advances the cursor seen by the others.
+check("(312032>) /ASCIIHexDecode filter dup token pop pop token", "2 true")
+check("(48656c6c6f>) /ASCIIHexDecode filter dup 7 string readstring 3 2 roll closefile",
+      "(Hello) false")
+check("/b 16 string def b /ASCIIHexEncode filter dup (Hi) writestring closefile "
+      "b 0 5 getinterval", "(4869>)")
+check("/b 16 string def b /ASCII85Encode filter dup (Hi) writestring closefile "
+      "b 0 5 getinterval /ASCII85Decode filter 2 string readstring", "(Hi) true")
+check("<0241424380> /RunLengthDecode filter 4 string readstring", "(ABC) false")
+check("(AQ>) /ASCIIHexDecode filter token", error="ioerror at byte 29\n")
+
+check("1 1 moveto 10 1 lineto strokepath currentpoint", "1.0 1.5")
+check("0 0 10 10 rectclip clippath currentpoint", "0.0 0.0")
+check("1 2 moveto [] rectfill [0 0 4 5] matrix rectstroke currentpoint", "1.0 2.0")
+check("1 2 moveto {0 0 10 10 setbbox 0 0 moveto 10 10 lineto} ustroke currentpoint", "1.0 2.0")
+check("5 setlinewidth nulldevice showpage currentlinewidth clippath currentpoint", "5 0.0 0.0")
+check("<< /BeginPage {/count exch def} /EndPage {pop pop true} >> setpagedevice "
+      "{showpage count} exec", "1")
+check("<< /EndPage {pop pop stop} >> setpagedevice {showpage 9} stopped 10", "true 10")
+check("<< /Install {2 2 scale} >> setpagedevice matrix defaultmatrix", "[2.0 0.0 0.0 2.0 0 0]")
+check("<< /NumCopies 2 >> setpagedevice currentpagedevice /NumCopies get", "2")
+check("[/Indexed /DeviceRGB 1 <FF000000FF00>] setcolorspace 1 setcolor currentrgbcolor",
+      "0.0 1.0 0.0")
+check("[/DeviceN [/Ink] /DeviceRGB {0 0}] setcolorspace currentrgbcolor", "1.0 0 0")
+check("<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 100 0] "
+      "/Function << /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [1 1 1] /N 1 >> >> shfill")
+check("<< /HalftoneType 1 /Frequency 60 /Angle 45 /SpotFunction {pop} >> sethalftone")
+check("<< /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 5 5] /XStep 5 /YStep 5 "
+      "/PaintProc {pop /painted true def 0 0 4 4 rectfill} >> matrix makepattern setpattern "
+      "{0 0 10 10 rectfill painted} exec", "true")
+
+font = ("/Box << /FontType 3 /FontMatrix [1 0 0 1 0 0] /FontBBox [0 0 4 4] "
+        "/Encoding [] /BuildChar {pop pop 5 0 setcharwidth 0 0 4 4 rectfill} >> "
+        "definefont pop /Box findfont 2 scalefont setfont ")
+check(font + "(aa) stringwidth", "20.0 0.0")
+check(font + "10 20 moveto (ab) show currentpoint", "30.0 20.0")
+check(font + "10 20 moveto (ab) [1 2 3 4] xyshow currentpoint", "14.0 26.0")
+check(font + "10 20 moveto {pop pop 1 0 rmoveto} (ab) kshow currentpoint", "31.0 20.0")
+check(font + "{pop pop} (ab) cshow", "97 98")
+check(font + "10 20 moveto (ab) false charpath currentpoint", "30.0 20.0")
+check(font + "currentfont wcheck", "false")
 print("execution driver passed")

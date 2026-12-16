@@ -21,6 +21,7 @@ local function install(vm)
   function device.output(erase)
     device.pages[#device.pages + 1] = copy_value(device.marks)
     if erase then device.marks = {} end
+    return true
   end
   local function clone(state)
     local result = {}
@@ -60,10 +61,9 @@ local function install(vm)
     if global and not globally_storable(state) then return nil, "invalidaccess" end
     return clone(state)
   end
-  -- The clip is a conjunction of device-space filled paths. An empty list
-  -- means the recording device's unbounded initial clip; an empty path in
-  -- the list means the intersection is empty. Keep each rule separately:
-  -- subsequent intersections must not reinterpret earlier winding rules.
+  -- The clip is a conjunction of device-space filled paths over the initial
+  -- device clip. Keep each rule separately so later intersections do not
+  -- reinterpret earlier winding rules.
   function graphics.intersect_clip(rule)
     local state = graphics.current
     if #state.clip >= graphics.limit then return nil, "limitcheck" end
@@ -72,11 +72,13 @@ local function install(vm)
   end
   -- The recording device retains operations rather than rasterizing. Its
   -- consumer must apply the recorded clip and fill rule or stroke parameters.
+  local record_mark
   function graphics.paint(name)
     local state = graphics.current
     local snapshot = clone(state)
     snapshot.device = nil
-    state.device.record({operation = name, state = snapshot})
+    local ok, err = record_mark(state.device, {operation = name, state = snapshot})
+    if not ok then return nil, err end
     state.path, state.point, state.subpath = {}, nil, nil
     return true
   end
@@ -285,7 +287,7 @@ local function install(vm)
   -- Color spaces. A normalized space is a plain table; composite values it
   -- refers to (procedures, lookup strings, parameter dictionaries) keep their
   -- identity so gsave and grestore do not detach them.
-  local function finite(x) return type(x) == "number" and x == x end
+  local function finite(x) return type(x) == "number" and x - x == 0 end
   local function clamp(x, lo, hi)
     if x < lo then return lo elseif x > hi then return hi end
     return x
@@ -305,7 +307,8 @@ local function install(vm)
   end
   local identity_procedure = make_procedure({})
   local function array_values(o)
-    if vm.composite_kind(o) ~= "array" then return nil end
+    local kind = vm.composite_kind(o)
+    if kind ~= "array" and kind ~= "packedarray" then return nil end
     if not o.readable then return nil end
     local out = {}
     for i = 1, o.length do out[i] = o.data[o.offset + i] end
@@ -320,18 +323,11 @@ local function install(vm)
     if index then return d.data[index].value end
   end
   local function is_name(o)
-    if type(o) == "string" then return true end
-    return vm.composite_kind(o) == "string"
+    return type(o) == "string" or (vm.name_is and vm.name_is(o))
   end
   local function name_text(o)
     if type(o) == "string" then return o end
-    if vm.composite_kind(o) == "string" and o.readable then
-      local bytes = {}
-      for i = 1, o.length do
-        bytes[i] = string.char(o.data[o.offset + i])
-      end
-      return table.concat(bytes)
-    end
+    if vm.name_is and vm.name_is(o) then return o.text end
   end
   local function is_procedure(o)
     if vm.is_procedure then return vm.is_procedure(o) end
@@ -486,17 +482,22 @@ local function install(vm)
     end
     return true
   end
-  local function parse_space(spec)
+  local function parse_space(spec, depth)
+    depth = depth or 0
+    if depth >= 8 then return nil, "limitcheck" end
     local items
-    if type(spec) == "string" then
+    if is_name(spec) then
       items = {spec}
     else
+      local kind = vm.composite_kind(spec)
+      if (kind == "array" or kind == "packedarray") and not spec.readable then
+        return nil, "invalidaccess"
+      end
       items = array_values(spec)
       if not items then return nil, "typecheck" end
-      if not spec.readable then return nil, "invalidaccess" end
     end
-    local family = items[1]
-    if type(family) ~= "string" then return nil, "typecheck" end
+    local family = name_text(items[1])
+    if not family then return nil, "typecheck" end
     local simple = device_space(family)
     if simple then
       if #items ~= 1 then return nil, "rangecheck" end
@@ -506,7 +507,7 @@ local function install(vm)
       local space = {family = family, components = 0, initial = {}}
       if #items == 1 then return space end
       if #items ~= 2 then return nil, "rangecheck" end
-      local base, err = parse_space(items[2])
+      local base, err = parse_space(items[2], depth + 1)
       if not base then return nil, err end
       if base.family == "Pattern" then return nil, "rangecheck" end
       space.base = base
@@ -514,7 +515,7 @@ local function install(vm)
       return space
     elseif family == "Indexed" then
       if #items ~= 4 then return nil, "rangecheck" end
-      local base, err = parse_space(items[2])
+      local base, err = parse_space(items[2], depth + 1)
       if not base then return nil, err end
       if base.family == "Pattern" or base.family == "Indexed" then
         return nil, "rangecheck"
@@ -535,7 +536,7 @@ local function install(vm)
     elseif family == "Separation" then
       if #items ~= 4 then return nil, "rangecheck" end
       if not is_name(items[2]) then return nil, "typecheck" end
-      local alternative, err = parse_space(items[3])
+      local alternative, err = parse_space(items[3], depth + 1)
       if not alternative then return nil, err end
       if alternative.family == "Pattern" or alternative.family == "Indexed" or
          alternative.family == "Separation" or alternative.family == "DeviceN" then
@@ -554,18 +555,20 @@ local function install(vm)
         local text = name_text(names[i])
         if text == "All" or text == "None" then return nil, "rangecheck" end
       end
-      local alternative, err = parse_space(items[3])
+      local alternative, err = parse_space(items[3], depth + 1)
       if not alternative then return nil, err end
       if alternative.family == "Pattern" or alternative.family == "Indexed" or
          alternative.family == "Separation" or alternative.family == "DeviceN" then
         return nil, "rangecheck"
       end
       if not is_procedure(items[4]) then return nil, "typecheck" end
-      local ranges = {}
-      for i = 1, #names do ranges[i] = {0.0, 1.0} end
+      local ranges, initial = {}, {}
+      for i = 1, #names do
+        ranges[i], initial[i] = {0.0, 1.0}, 1.0
+      end
       return {family = family, components = #names, names = names,
               alternative = alternative, tint = items[4],
-              ranges = ranges, initial = {}}
+               ranges = ranges, initial = initial}
     elseif family == "CIEBasedA" or family == "CIEBasedABC" or
            family == "CIEBasedDEF" or family == "CIEBasedDEFG" then
       if #items ~= 2 then return nil, "rangecheck" end
@@ -591,7 +594,7 @@ local function install(vm)
     end
     return nil, "rangecheck"
   end
-  function graphics.parse_space(spec) return parse_space(spec) end
+  graphics.parse_space = parse_space
   function graphics.device_space(family) return device_space(family) end
   function graphics.space_initial(space) return space_initial(space) end
   function graphics.install_space(space)
@@ -619,9 +622,44 @@ local function install(vm)
     return {family = family, components = count, ranges = ranges,
             initial = state.color}
   end
+  local patterns = {}
+  function graphics.set_color(choose_pattern)
+    local s, n = vm.stack, #vm.stack
+    local space = graphics.current_space()
+    if choose_pattern and space.family ~= "Pattern" then
+      space = {family = "Pattern", base = space, components = 0, initial = {}}
+    end
+    local pattern, component_space, top = nil, space, n
+    if space.family == "Pattern" then
+      if n == 0 then return nil, "stackunderflow" end
+      local operand = s[n]
+      if is_dictionary(operand) then pattern = patterns[operand.data] end
+      if not pattern then return nil, "typecheck" end
+      top = n - 1
+      if pattern.uncolored then
+        if not space.base then return nil, "rangecheck" end
+        component_space = space.base
+      end
+    end
+    if top < component_space.components then return nil, "stackunderflow" end
+    local color = {}
+    for i = 1, component_space.components do
+      local value = scalar(s[top - component_space.components + i])
+      if not finite(value) then return nil, "typecheck" end
+      local lo, hi = component_range(component_space, i)
+      color[i] = clamp(value, lo, hi)
+    end
+    local state = graphics.current
+    state.colorspace, state.color_space = space.family, space
+    state.color, state.pattern = color, pattern
+    state.pattern_underlying = pattern and pattern.uncolored and component_space or nil
+    for i = n, top - component_space.components + 1, -1 do s[i] = nil end
+    return true
+  end
   function graphics.sample(proc, arguments, count)
     if not is_procedure(proc) then return nil, "typecheck" end
     if not vm.call then return nil, "undefined" end
+    if #arguments > vm.limit then return nil, "stackoverflow" end
     local saved = vm.stack
     local scratch = {}
     for i = 1, #arguments do scratch[i] = arguments[i] end
@@ -804,7 +842,6 @@ local function install(vm)
   end
   local null_device = {default_matrix = {1, 0, 0, 1, 0, 0}}
   function null_device.record() end
-  function null_device.output() end
   local supported_page_keys = {
     PageSize = true, HWResolution = true, ProcessColorModel = true,
     NumCopies = true, Collate = true, Duplex = true, Orientation = true,
@@ -894,6 +931,7 @@ local function install(vm)
   local call_page_procedure
   function graphics.page_device_dictionary()
     local dictionary = vm.dictionary_new(0)
+    dictionary.global = false
     local state = graphics.current
     if state.device == graphics.device and state.page_device then
       dictionary.writable = true
@@ -933,14 +971,24 @@ local function install(vm)
       end
     end
     if state.device == graphics.device and state.page_device then
-      local ok, result = call_page_procedure("EndPage",
-                                             {graphics.page_count, 2})
-      if not ok then return nil, result end
+      local ok, transmit = call_page_procedure("EndPage", {graphics.page_count, 2})
+      if not ok then return nil, transmit end
+      if transmit == true then
+        local delivered, err = graphics.device.output(true)
+        if delivered == false or err then return nil, err or "ioerror" end
+      end
     end
-    graphics.device.marks = {}
-    graphics.reset()
+    state = graphics.current
     state.device = graphics.device
     state.page_device = merged
+    state.default_matrix = nil
+    graphics.reset(true)
+    local installed, install_error = call_page_procedure("Install", {})
+    if not installed then return nil, install_error end
+    state = graphics.current
+    state.default_matrix = copy_value(state.ctm)
+    graphics.device.marks = {}
+    graphics.reset()
     graphics.page_count = 0
     local ok, err = call_page_procedure("BeginPage", {0})
     if not ok then return nil, err end
@@ -949,19 +997,11 @@ local function install(vm)
   function graphics.use_null_device()
     if graphics.in_page_procedure then return nil, "undefined" end
     local state = graphics.current
-    if state.device == graphics.device and state.page_device then
-      local ok, result = call_page_procedure("EndPage",
-                                             {graphics.page_count, 2})
-      if not ok then return nil, result end
-    end
-    graphics.device.marks = {}
-    graphics.reset()
     state.device = null_device
     state.page_device = nil
-    state.ctm = {1.0, 0.0, 0.0, 1.0, 0.0, 0.0}
-    state.clip = {{rule = "fill",
-                   path = {{op = "moveto", points = {0.0, 0.0}}}}}
-    graphics.page_count = 0
+    state.default_matrix = nil
+    state.clip = {{rule = "nonzero",
+                    path = {{op = "moveto", points = {0.0, 0.0}}}}}
     return true
   end
   function graphics.is_null_device()
@@ -974,7 +1014,19 @@ local function install(vm)
     local ok, transmit = call_page_procedure("EndPage",
                                              {graphics.page_count, 0})
     if not ok then return nil, transmit end
-    if transmit ~= false then state.device.output(true) end
+    if transmit ~= false then
+      local copies = scalar(state.page_device.NumCopies)
+      if copies == vm.null then
+        local dict, index = vm.dictionary_find("#copies")
+        copies = dict and scalar(dict.data[index].value)
+        if math.type(copies) ~= "integer" or copies < 1 then copies = 1 end
+      end
+      if copies > graphics.limit then return nil, "limitcheck" end
+      for i = 1, copies do
+        local delivered, err = state.device.output(i == copies)
+        if delivered == false or err then return nil, err or "ioerror" end
+      end
+    end
     if kind == "showpage" then
       graphics.reset()
       graphics.page_count = graphics.page_count + 1
@@ -989,6 +1041,7 @@ local function install(vm)
     if procedure == nil or procedure == vm.null then return true, nil end
     if not is_procedure(procedure) then return nil, "typecheck" end
     if graphics.in_page_procedure then return nil, "undefined" end
+    if #arguments > vm.limit then return nil, "stackoverflow" end
     graphics.in_page_procedure = true
     local saved = vm.stack
     local scratch = {}
@@ -997,7 +1050,7 @@ local function install(vm)
     local ok, err = vm.call(procedure)
     local result
     if ok and name == "EndPage" then
-      if #scratch == 0 then
+      if #scratch ~= 1 then
         ok, err = nil, "typecheck"
       else
         result = scalar(scratch[#scratch])
@@ -1010,9 +1063,9 @@ local function install(vm)
     return true, result
   end
 
-  function graphics.reset()
+  function graphics.reset(device_parameters)
     local state = graphics.current
-    state.ctm = {1.0, 0.0, 0.0, 1.0, 0.0, 0.0}
+    state.ctm = copy_value(state.default_matrix or state.device.default_matrix)
     state.path, state.point, state.subpath = {}, nil, nil
     state.clip, state.clip_stack = {}, {}
     state.colorspace = "DeviceGray"
@@ -1022,10 +1075,13 @@ local function install(vm)
     state.pattern_underlying = nil
     state.linewidth, state.linecap, state.linejoin = 1.0, 0, 0
     state.miterlimit = 10.0
-    state.smoothness = 0.0
-    state.black_generation = identity_procedure
-    state.undercolor_removal = identity_procedure
-    state.halftone = nil
+    state.dash, state.dash_offset = nil, nil
+    if device_parameters then
+      state.smoothness = 0.0
+      state.black_generation = identity_procedure
+      state.undercolor_removal = identity_procedure
+      state.halftone = nil
+    end
     return true
   end
 
@@ -1056,10 +1112,10 @@ local function install(vm)
 
   local function ps_integer(value)
     value = scalar(value)
-    if type(value) ~= "number" then return nil end
     if math.type(value) == "integer" then return value end
-    if value - value ~= 0 then return nil end
-    return value // 1
+  end
+  local function ps_sample_bits(bits)
+    return bits == 1 or bits == 2 or bits == 4 or bits == 8 or bits == 12 or bits == 16
   end
 
   local function ps_point(matrix, x, y)
@@ -1169,6 +1225,7 @@ local function install(vm)
     end
     return values
   end
+  graphics.number_sequence = ps_number_sequence
 
   local function ps_flatten_curve(out, x0, y0, x1, y1, x2, y2, x3, y3, depth)
     local dx, dy = x3 - x0, y3 - y0
@@ -1184,7 +1241,7 @@ local function install(vm)
     end
     if flat or depth >= PS_CURVE_DEPTH then
       out[#out + 1] = x3
-      out[#out + 2] = y3
+      out[#out + 1] = y3
       return
     end
     local x01, y01 = (x0 + x1) / 2, (y0 + y1) / 2
@@ -1217,7 +1274,7 @@ local function install(vm)
         local p = segment.points
         if not current then current = {points = {}, closed = false} end
         current.points[#current.points + 1] = p[1]
-        current.points[#current.points + 2] = p[2]
+        current.points[#current.points + 1] = p[2]
       elseif op == "curveto" then
         local p = segment.points
         if not current then
@@ -1244,7 +1301,7 @@ local function install(vm)
       local n = #out
       if n == 0 or out[n - 1] ~= x or out[n] ~= y then
         out[#out + 1] = x
-        out[#out + 2] = y
+        out[#out + 1] = y
       end
     end
     return out
@@ -1254,7 +1311,7 @@ local function install(vm)
     local out = {}
     for i = #points - 1, 1, -2 do
       out[#out + 1] = points[i]
-      out[#out + 2] = points[i + 1]
+      out[#out + 1] = points[i + 1]
     end
     return out
   end
@@ -1270,16 +1327,26 @@ local function install(vm)
     return sum / 2
   end
 
-  -- Decompose filled subpaths into non-overlapping trapezoids: per distinct
-  -- y interval, pair the edge crossings by winding or crossing parity. A
-  -- trapezoid is convex, so pairwise convex clipping intersects regions.
+  local function ps_edge_x(edge, y)
+    return edge.x0 + (y - edge.y0) * (edge.x1 - edge.x0) / (edge.y1 - edge.y0)
+  end
+
+  -- Decompose filled subpaths into trapezoids. Split at edge crossings as
+  -- well as at vertices so the winding order is constant within each slab.
   local function ps_trapezoids(subpaths, rule)
-    local edges, ys = {}, {}
+    local edges, ys, seen = {}, {}, {}
+    local function split_at(y)
+      if not seen[y] then
+        seen[y] = true
+        ys[#ys + 1] = y
+      end
+    end
     local function add_edge(x0, y0, x1, y1)
       if y0 == y1 then return end
-      edges[#edges + 1] = {x0 = x0, y0 = y0, x1 = x1, y1 = y1}
-      ys[#ys + 1] = y0
-      ys[#ys + 1] = y1
+      edges[#edges + 1] = {x0 = x0, y0 = y0, x1 = x1, y1 = y1,
+                          low = math.min(y0, y1), high = math.max(y0, y1)}
+      split_at(y0)
+      split_at(y1)
     end
     for i = 1, #subpaths do
       local points = ps_deduplicate(subpaths[i].points)
@@ -1293,6 +1360,23 @@ local function install(vm)
       end
     end
     if #edges == 0 then return {} end
+    if #edges > graphics.limit then return nil, "limitcheck" end
+    for i = 1, #edges do
+      local a = edges[i]
+      for j = i + 1, #edges do
+        local b = edges[j]
+        local low, high = math.max(a.low, b.low), math.min(a.high, b.high)
+        if low < high then
+          local start = ps_edge_x(a, low) - ps_edge_x(b, low)
+          local finish = ps_edge_x(a, high) - ps_edge_x(b, high)
+          if (start < 0 and finish > 0) or (start > 0 and finish < 0) then
+            local y = low + (high - low) * (start / (start - finish))
+            if y > low and y < high then split_at(y) end
+          end
+          if #ys > graphics.limit then return nil, "limitcheck" end
+        end
+      end
+    end
     table.sort(ys)
     local result = {}
     for s = 1, #ys - 1 do
@@ -1302,12 +1386,9 @@ local function install(vm)
         local crossings = {}
         for e = 1, #edges do
           local edge = edges[e]
-          local low = math.min(edge.y0, edge.y1)
-          local high = math.max(edge.y0, edge.y1)
-          if low <= y0 and high >= y1 then
-            local t = (middle - edge.y0) / (edge.y1 - edge.y0)
+          if edge.low <= y0 and edge.high >= y1 then
             crossings[#crossings + 1] = {
-              x = edge.x0 + t * (edge.x1 - edge.x0),
+              x = ps_edge_x(edge, middle),
               direction = edge.y1 > edge.y0 and 1 or -1,
               edge = edge
             }
@@ -1321,17 +1402,15 @@ local function install(vm)
           if rule == "evenodd" then inside = c % 2 == 1 else inside = winding ~= 0 end
           if inside then
             local left, right = crossings[c], crossings[c + 1]
-            local function x_at(edge, y)
-              return edge.x0 + (y - edge.y0) * (edge.x1 - edge.x0) / (edge.y1 - edge.y0)
-            end
-            local left0, left1 = x_at(left.edge, y0), x_at(left.edge, y1)
-            local right0, right1 = x_at(right.edge, y0), x_at(right.edge, y1)
+            local left0, left1 = ps_edge_x(left.edge, y0), ps_edge_x(left.edge, y1)
+            local right0, right1 = ps_edge_x(right.edge, y0), ps_edge_x(right.edge, y1)
             local quad = {left0, y0, right0, y0, right1, y1, left1, y1}
             if ps_area(quad) < 0 then
               quad = {left0, y0, left1, y1, right1, y1, right0, y0}
             end
             if math.abs(ps_area(quad)) > PS_AREA_EPSILON then
               result[#result + 1] = quad
+              if #result > graphics.limit then return nil, "limitcheck" end
             end
           end
         end
@@ -1361,12 +1440,12 @@ local function install(vm)
         local sm, su = side(mx, my), side(ux, uy)
         if sm >= 0 then
           result[#result + 1] = mx
-          result[#result + 2] = my
+          result[#result + 1] = my
         end
         if (sm >= 0) ~= (su >= 0) then
           local t = sm / (sm - su)
           result[#result + 1] = mx + t * (ux - mx)
-          result[#result + 2] = my + t * (uy - my)
+          result[#result + 1] = my + t * (uy - my)
         end
       end
     end
@@ -1388,21 +1467,24 @@ local function install(vm)
   end
 
   -- Materialize the clipping intersection as convex device-space polygons.
-  -- The empty list means the unbounded initial clip, which has no finite
-  -- boundary; the recording device establishes no page rectangle.
   local function ps_clip_region()
     local state = graphics.current
-    if #state.clip == 0 then return nil end
     local region
+    local size = state.page_device and number_array(state.page_device.PageSize, 2)
+    if size then
+      region = {{0, 0, size[1], 0, size[1], size[2], 0, size[2]}}
+    end
     for i = 1, #state.clip do
       local entry = state.clip[i]
-      local quads = ps_trapezoids(ps_subpaths(entry.path), entry.rule)
+      local quads, err = ps_trapezoids(ps_subpaths(entry.path), entry.rule)
+      if not quads then return nil, err end
       if #quads == 0 then return {} end
       if not region then
         region = quads
       else
         region = ps_intersect_regions(region, quads)
-        if not region or #region == 0 then return {} end
+        if not region then return nil, "limitcheck" end
+        if #region == 0 then return {} end
       end
     end
     return region or {}
@@ -1410,7 +1492,13 @@ local function install(vm)
 
   function graphics.clippath()
     local state = graphics.current
-    local region = ps_clip_region() or {}
+    local region, err = ps_clip_region()
+    if not region then return nil, err end
+    if state.device == null_device and #state.clip == 1 then
+      state.path = copy_value(state.clip[1].path)
+      state.point, state.subpath = {0, 0}, {0, 0}
+      return true
+    end
     local path = {}
     for i = 1, #region do
       local polygon = region[i]
@@ -1422,9 +1510,9 @@ local function install(vm)
     end
     state.path = path
     if #path > 0 then
-      local first = path[1].points
-      state.point = {first[1], first[2]}
-      state.subpath = {first[1], first[2]}
+      local points = region[#region]
+      state.point = {points[1], points[2]}
+      state.subpath = {points[1], points[2]}
     else
       state.point, state.subpath = nil, nil
     end
@@ -1477,7 +1565,7 @@ local function install(vm)
         return nil, nil, nil, "typecheck"
       end
     end
-    if #values == 0 or #values % 4 ~= 0 then return nil, nil, nil, "typecheck" end
+    if #values % 4 ~= 0 then return nil, nil, nil, "typecheck" end
     if #values / 4 > graphics.limit then return nil, nil, nil, "limitcheck" end
     local rectangles = {}
     for i = 1, #values, 4 do
@@ -1492,10 +1580,10 @@ local function install(vm)
     local path = {}
     for i = 1, #rectangles do
       local r = rectangles[i]
-      local corners = {
-        {r[1], r[2]}, {r[1] + r[3], r[2]},
-        {r[1] + r[3], r[2] + r[4]}, {r[1], r[2] + r[4]}
-      }
+      local x, y = r[1] * 1.0, r[2] * 1.0
+      local right, top = x + r[3], y + r[4]
+      local corners = {{x, y}, {right, y}, {right, top}, {x, top}}
+      if (r[3] < 0) ~= (r[4] < 0) then corners[2], corners[4] = corners[4], corners[2] end
       local points = {}
       for k = 1, 4 do
         local x, y = ps_point(matrix, corners[k][1] * 1.0, corners[k][2] * 1.0)
@@ -1522,8 +1610,7 @@ local function install(vm)
     if matrix then
       snapshot.ctm = {matrix[1], matrix[2], matrix[3], matrix[4], matrix[5], matrix[6]}
     end
-    state.device.record({operation = operation, state = snapshot})
-    return true
+    return record_mark(state.device, {operation = operation, state = snapshot})
   end
 
   function graphics.rect_paint(operation)
@@ -1537,7 +1624,8 @@ local function install(vm)
       ctm = ps_concatenate(matrix, state.ctm)
       if not ctm then return nil, "rangecheck" end
     end
-    graphics.paint_path(operation, path, ctm)
+    local ok, paint_error = graphics.paint_path(operation, path, ctm)
+    if not ok then return nil, paint_error end
     local s, n = vm.stack, #vm.stack
     for i = 1, used do s[n - i + 1] = nil end
     return true
@@ -1576,7 +1664,7 @@ local function install(vm)
     for i = 1, steps do
       local angle = from + sweep * i / steps
       out[#out + 1] = cx + radius * math.cos(angle)
-      out[#out + 2] = cy + radius * math.sin(angle)
+      out[#out + 1] = cy + radius * math.sin(angle)
     end
   end
 
@@ -1594,7 +1682,7 @@ local function install(vm)
       local n = #out
       if n > 0 and out[n - 1] == x and out[n] == y then return end
       out[#out + 1] = x
-      out[#out + 2] = y
+      out[#out + 1] = y
     end
     if math.abs(cross) < 1e-12 then
       push(bx, by)
@@ -1607,25 +1695,33 @@ local function install(vm)
         local sweep = to - from
         while sweep > math.pi do sweep = sweep - 2 * math.pi end
         while sweep < -math.pi do sweep = sweep + 2 * math.pi end
+        push(ax, ay)
         ps_arc_points(out, px, py, math.abs(distance), from, from + sweep,
                       sweep >= 0 and 1 or -1)
+        return
       elseif join == 0 then
         local mx, my = ps_line_intersection(ax, ay, adx, ady, bx, by, bdx, bdy)
         if mx then
           local limit = math.abs(distance) * miterlimit
           local dx, dy = mx - px, my - py
-          if dx * dx + dy * dy <= limit * limit then push(mx, my) end
+          if dx * dx + dy * dy <= limit * limit then
+            push(mx, my)
+            return
+          end
         end
       end
-      push(bx, by)
     else
       local mx, my = ps_line_intersection(ax, ay, adx, ady, bx, by, bdx, bdy)
       if mx then
         local dx, dy = mx - px, my - py
-        if dx * dx + dy * dy <= 16 * distance * distance then push(mx, my) end
+        if dx * dx + dy * dy <= 16 * distance * distance then
+          push(mx, my)
+          return
+        end
       end
-      push(bx, by)
     end
+    push(ax, ay)
+    push(bx, by)
   end
 
   local function ps_offset_open(points, distance, join, miterlimit)
@@ -1644,7 +1740,7 @@ local function install(vm)
       local n = #out
       if n > 0 and out[n - 1] == x and out[n] == y then return end
       out[#out + 1] = x
-      out[#out + 2] = y
+      out[#out + 1] = y
     end
     push(points[1] + normals[1][1], points[2] + normals[1][2])
     for i = 2, count - 1 do
@@ -1674,13 +1770,6 @@ local function install(vm)
       normals[i] = {-dy * distance, dx * distance}
     end
     local out = {}
-    local function push(x, y)
-      local n = #out
-      if n > 0 and out[n - 1] == x and out[n] == y then return end
-      out[#out + 1] = x
-      out[#out + 2] = y
-    end
-    push(points[1] + normals[count][1], points[2] + normals[count][2])
     for i = 1, count do
       local previous = i == 1 and count or i - 1
       local px, py = points[2 * i - 1], points[2 * i]
@@ -1689,7 +1778,6 @@ local function install(vm)
       ps_join(out, px, py, ax, ay, bx, by,
               dirs[previous][1], dirs[previous][2], dirs[i][1], dirs[i][2],
               distance, join, miterlimit)
-      push(bx, by)
     end
     return out
   end
@@ -1710,14 +1798,14 @@ local function install(vm)
       if start then
         ex, ey = -ex, -ey
         out[#out + 1] = rightx + ex
-        out[#out + 2] = righty + ey
+        out[#out + 1] = righty + ey
         out[#out + 1] = leftx + ex
-        out[#out + 2] = lefty + ey
+        out[#out + 1] = lefty + ey
       else
         out[#out + 1] = leftx + ex
-        out[#out + 2] = lefty + ey
+        out[#out + 1] = lefty + ey
         out[#out + 1] = rightx + ex
-        out[#out + 2] = righty + ey
+        out[#out + 1] = righty + ey
       end
     end
   end
@@ -1798,7 +1886,7 @@ local function install(vm)
           remaining = remaining - length
           if current then
             current[#current + 1] = nx
-            current[#current + 2] = ny
+            current[#current + 1] = ny
           end
           x, y = nx, ny
           length = 0
@@ -1807,12 +1895,15 @@ local function install(vm)
           local mx, my = x + dx * fraction, y + dy * fraction
           if current then
             current[#current + 1] = mx
-            current[#current + 2] = my
+            current[#current + 1] = my
             result[#result + 1] = current
+            if #result > PS_POINT_LIMIT then return nil, "limitcheck" end
             current = nil
           end
           x, y = mx, my
-          length = length - remaining
+          local rest = length - remaining
+          if rest == length then return nil, "limitcheck" end
+          length = rest
           remaining = 0
           index = index % #sequence + 1
           remaining = sequence[index]
@@ -1834,6 +1925,10 @@ local function install(vm)
     for i = 1, #subpaths do
       local subpath = subpaths[i]
       local points = ps_deduplicate(subpath.points)
+      local last = #points
+      if subpath.closed and last > 2 and points[last - 1] == points[1] and points[last] == points[2] then
+        points[last - 1], points[last] = nil, nil
+      end
       local count = #points / 2
       if count == 1 then
         if subpath.closed then
@@ -1857,9 +1952,11 @@ local function install(vm)
             outline_points = {}
             for k = 1, #points do outline_points[k] = points[k] end
             outline_points[#outline_points + 1] = points[1]
-            outline_points[#outline_points + 2] = points[2]
+            outline_points[#outline_points + 1] = points[2]
           end
-          pieces = ps_dash_pieces(outline_points, dash.array, dash.phase or 0)
+          local err
+          pieces, err = ps_dash_pieces(outline_points, dash.array, dash.phase or 0)
+          if not pieces then return nil, err end
         elseif subpath.closed then
           local left = ps_offset_closed(points, halfwidth, join, miterlimit)
           local right = ps_offset_closed(points, -halfwidth, join, miterlimit)
@@ -1923,9 +2020,9 @@ local function install(vm)
     if join ~= 0 and join ~= 1 and join ~= 2 then join = 0 end
     local miterlimit = state.miterlimit
     if type(miterlimit) ~= "number" or miterlimit < 1 then miterlimit = 10 end
-    local dash = state.dash
-    if not dash and state.dasharray then
-      dash = {array = state.dasharray, phase = state.dashphase or 0}
+    local dash
+    if state.dash then
+      dash = {array = array_values(state.dash), phase = state.dash_offset or 0}
     end
     if dash and dash.array then
       local clean = {}
@@ -1951,7 +2048,8 @@ local function install(vm)
       end
       user_subpaths[#user_subpaths + 1] = target
     end
-    local polygons = ps_stroke_polygons(user_subpaths, width, cap, join, miterlimit, dash)
+    local polygons, err = ps_stroke_polygons(user_subpaths, width, cap, join, miterlimit, dash)
+    if not polygons then return nil, err end
     local path, total = {}, 0
     for i = 1, #polygons do
       local polygon = polygons[i]
@@ -1997,15 +2095,8 @@ local function install(vm)
   }
 
   local function ps_operator_name(value)
-    if type(value) == "string" then return value end
-    if type(value) == "table" and value.kind == nil and value.apply == nil and
-       value.data == nil and type(value.text) == "string" then
-      return value.text
-    end
-    if type(value) == "table" and value.kind == nil and type(value.name) == "string" and
-       vm.commands[value.name] == value then
-      return value.name
-    end
+    if vm.operator_is(value) then return value.name end
+    return name_text(value)
   end
 
   local function ps_user_path_encoded(data, codes)
@@ -2022,6 +2113,7 @@ local function install(vm)
     if not codes.readable then return nil, "invalidaccess" end
     local ops, position = {}, 1
     local function emit(code)
+      if #ops >= PS_POINT_LIMIT then return nil, "limitcheck" end
       local name = PS_USER_PATH_CODES[code]
       if not name then return nil, "typecheck" end
       local count = PS_USER_PATH_OPERATORS[name]
@@ -2053,6 +2145,7 @@ local function install(vm)
         index = index + 1
       end
     end
+    if position <= #numbers then return nil, "typecheck" end
     return ops
   end
 
@@ -2066,21 +2159,19 @@ local function install(vm)
       return ps_user_path_encoded(items[1], items[2])
     end
     if object.length < 5 then return nil, "typecheck" end
-    local ops, index = {}, 1
-    while index <= object.length do
-      local name = ps_operator_name(items[index])
-      local count = name and PS_USER_PATH_OPERATORS[name]
-      if count == nil then return nil, "typecheck" end
-      if index + count > object.length then return nil, "typecheck" end
-      local args = {}
-      for k = 1, count do
-        local value = scalar(items[index + k])
-        if not ps_number(value) then return nil, "typecheck" end
-        args[k] = value
+    local ops, args = {}, {}
+    for i = 1, object.length do
+      local value = scalar(items[i])
+      if ps_number(value) then
+        args[#args + 1] = value
+      else
+        local name = ps_operator_name(value)
+        if not name or PS_USER_PATH_OPERATORS[name] ~= #args then return nil, "typecheck" end
+        ops[#ops + 1] = {name = name, args = args}
+        args = {}
       end
-      ops[#ops + 1] = {name = name, args = args}
-      index = index + count + 1
     end
+    if #args ~= 0 then return nil, "typecheck" end
     return ops
   end
 
@@ -2097,8 +2188,7 @@ local function install(vm)
     for i = index + 1, #ops do
       local name = ops[i].name
       if name == "ucache" or name == "setbbox" then return nil, "typecheck" end
-      if name ~= "moveto" and name ~= "rmoveto" and name ~= "arc" and
-         name ~= "arcn" and name ~= "arct" and not first_point then
+      if not first_point and name ~= "moveto" and name ~= "arc" and name ~= "arcn" then
         return nil, "typecheck"
       end
       if name == "moveto" or name == "arc" or name == "arcn" or name == "arct" then
@@ -2196,7 +2286,8 @@ local function install(vm)
       ctm = ps_concatenate(matrix, state.ctm)
       if not ctm then return nil, "rangecheck" end
     end
-    graphics.paint_path(operation, path, ctm)
+    local ok, paint_error = graphics.paint_path(operation, path, ctm)
+    if not ok then return nil, paint_error end
     for i = 1, used do s[n - i + 1] = nil end
     return true
   end
@@ -2271,128 +2362,125 @@ local function install(vm)
     return values
   end
 
-  local function ps_color_components(value)
-    if type(value) == "string" then
-      if value == "DeviceGray" then return 1 end
-      if value == "DeviceRGB" then return 3 end
-      if value == "DeviceCMYK" then return 4 end
-      return nil
-    end
-    local kind = vm.composite_kind(value)
-    if kind == "array" or kind == "packedarray" then
-      local first = value.data[value.offset + 1]
-      if type(first) == "string" then
-        if first == "DeviceGray" then return 1 end
-        if first == "DeviceRGB" then return 3 end
-        if first == "DeviceCMYK" then return 4 end
-        return -1
-      end
-    end
-    return nil
-  end
-
-  local function ps_check_function(dictionary, components)
+  local function ps_check_function(dictionary, inputs, components, depth)
+    if depth >= 16 then return nil, "limitcheck" end
     if vm.composite_kind(dictionary) ~= "dict" then return nil, "typecheck" end
+    if not dictionary.readable then return nil, "invalidaccess" end
     local ftype = ps_integer(ps_dict_get(dictionary, "FunctionType"))
     if not ftype then return nil, "typecheck" end
-    if ftype < 0 or ftype > 4 then return nil, "rangecheck" end
-    local domain = ps_dict_get(dictionary, "Domain")
-    if domain ~= nil then
-      local values = ps_number_sequence(domain)
-      if not values then return nil, "typecheck" end
-      if #values % 2 ~= 0 then return nil, "rangecheck" end
-      for i = 1, #values, 2 do
-        if values[i] > values[i + 1] then return nil, "rangecheck" end
+    if ftype ~= 0 and ftype ~= 2 and ftype ~= 3 then return nil, "rangecheck" end
+    local domain, err = ps_entry_numbers(dictionary, "Domain")
+    if not domain then return nil, err end
+    if #domain ~= 2 * inputs then return nil, "rangecheck" end
+    for i = 1, #domain, 2 do
+      if domain[i] > domain[i + 1] then return nil, "rangecheck" end
+    end
+    local range = ps_dict_get(dictionary, "Range")
+    if range ~= nil then
+      range, err = ps_number_sequence(range)
+      if not range then return nil, err end
+      if #range ~= 2 * components then return nil, "rangecheck" end
+      for i = 1, #range, 2 do
+        if range[i] > range[i + 1] then return nil, "rangecheck" end
       end
     end
     if ftype == 0 then
+      if not range then return nil, "undefined" end
+      local data, data_error = ps_entry(dictionary, "DataSource")
+      if data == nil then return nil, data_error end
+      local kind = vm.composite_kind(data)
+      if kind ~= "string" and kind ~= "file" then return nil, "typecheck" end
+      if not data.readable then return nil, "invalidaccess" end
       local size, size_error = ps_entry_numbers(dictionary, "Size")
       if not size then return nil, size_error end
-      for i = 1, #size do
-        local value = ps_integer(size[i])
-        if not value or value < 1 then return nil, "rangecheck" end
-      end
+      if #size ~= inputs then return nil, "rangecheck" end
       local bits, bits_error = ps_entry(dictionary, "BitsPerSample")
       if bits == nil then return nil, bits_error end
       local bit_count = ps_integer(bits)
       if not bit_count then return nil, "typecheck" end
-      if bit_count < 1 or bit_count > 32 then return nil, "rangecheck" end
-      local range = ps_dict_get(dictionary, "Range")
-      if range ~= nil then
-        local values = ps_number_sequence(range)
-        if not values then return nil, "typecheck" end
-        if #values % 2 ~= 0 then return nil, "rangecheck" end
+      if not ps_sample_bits(bit_count) and bit_count ~= 24 and bit_count ~= 32 then
+        return nil, "rangecheck"
       end
-    elseif ftype == 1 then
-      if domain == nil then return nil, "undefined" end
-      local range, range_error = ps_entry_numbers(dictionary, "Range")
-      if not range then return nil, range_error end
-      if #range % 2 ~= 0 then return nil, "rangecheck" end
+      local samples = components * bit_count * 1.0
+      for i = 1, #size do
+        local value = ps_integer(size[i])
+        if not value or value < 1 then return nil, "rangecheck" end
+        samples = samples * value
+      end
+      if kind == "string" and samples > data.length * 8 then return nil, "rangecheck" end
     elseif ftype == 2 then
-      local c0, c0_error = ps_entry_numbers(dictionary, "C0")
-      if not c0 then return nil, c0_error end
-      local c1, c1_error = ps_entry_numbers(dictionary, "C1")
-      if not c1 then return nil, c1_error end
-      if #c0 == 0 or #c0 ~= #c1 then return nil, "rangecheck" end
-      if components and components > 0 and #c0 ~= components then return nil, "rangecheck" end
+      if inputs ~= 1 then return nil, "rangecheck" end
+      for _, key in ipairs({"C0", "C1"}) do
+        local value = ps_dict_get(dictionary, key)
+        if value == nil then
+          if components ~= 1 then return nil, "rangecheck" end
+        else
+          local values, why = ps_number_sequence(value)
+          if not values then return nil, why end
+          if #values ~= components then return nil, "rangecheck" end
+        end
+      end
       local exponent, exponent_error = ps_entry(dictionary, "N")
       if exponent == nil then return nil, exponent_error end
       exponent = scalar(exponent)
       if type(exponent) ~= "number" then return nil, "typecheck" end
-      if exponent ~= exponent or exponent < 0 then return nil, "rangecheck" end
-      if domain ~= nil then
-        local values = ps_number_sequence(domain)
-        if not values then return nil, "typecheck" end
-        if #values ~= 2 then return nil, "rangecheck" end
-      end
-    elseif ftype == 3 then
+      if not finite(exponent) or (domain[1] < 0 and exponent % 1 ~= 0) or
+         (exponent < 0 and domain[1] <= 0 and domain[2] >= 0) then return nil, "rangecheck" end
+    else
+      if inputs ~= 1 then return nil, "rangecheck" end
       local functions, functions_error = ps_entry(dictionary, "Functions")
       if functions == nil then return nil, functions_error end
-      local kind = vm.composite_kind(functions)
-      if kind ~= "array" and kind ~= "packedarray" then return nil, "typecheck" end
-      if functions.length < 1 then return nil, "rangecheck" end
-      for i = 1, functions.length do
-        local ok, err = ps_check_function(functions.data[functions.offset + i], components)
-        if not ok then return nil, err end
+      local values = array_values(functions)
+      if not values then return nil, "typecheck" end
+      if #values == 0 then return nil, "rangecheck" end
+      for i = 1, #values do
+        local ok, why = ps_check_function(values[i], 1, components, depth + 1)
+        if not ok then return nil, why end
       end
-      local bounds = ps_entry_numbers(dictionary, "Bounds")
-      if not bounds then return nil, "rangecheck" end
-      if #bounds ~= functions.length - 1 then return nil, "rangecheck" end
-      for i = 2, #bounds do
-        if bounds[i] < bounds[i - 1] then return nil, "rangecheck" end
+      local bounds, bounds_error = ps_entry_numbers(dictionary, "Bounds")
+      if not bounds then return nil, bounds_error end
+      if #bounds ~= #values - 1 then return nil, "rangecheck" end
+      local previous = domain[1]
+      for i = 1, #bounds do
+        if bounds[i] <= previous or bounds[i] >= domain[2] then return nil, "rangecheck" end
+        previous = bounds[i]
       end
       local encode, encode_error = ps_entry_numbers(dictionary, "Encode")
       if not encode then return nil, encode_error end
-      if #encode ~= 2 * functions.length then return nil, "rangecheck" end
-    else
-      local range, range_error = ps_entry_numbers(dictionary, "Range")
-      if not range then return nil, range_error end
-      if #range % 2 ~= 0 then return nil, "rangecheck" end
-      local procedure = ps_dict_get(dictionary, "Function")
-      if procedure == nil then return nil, "undefined" end
-      local kind = vm.composite_kind(procedure)
-      if kind ~= "array" and kind ~= "packedarray" then return nil, "typecheck" end
+      if #encode ~= 2 * #values then return nil, "rangecheck" end
+    end
+    return true
+  end
+
+  local function ps_shading_function(value, inputs, components)
+    if is_dictionary(value) then return ps_check_function(value, inputs, components, 0) end
+    local functions = array_values(value)
+    if not functions then return nil, "typecheck" end
+    if #functions ~= components then return nil, "rangecheck" end
+    for i = 1, #functions do
+      local ok, err = ps_check_function(functions[i], inputs, 1, 0)
+      if not ok then return nil, err end
     end
     return true
   end
 
   local function ps_check_extend(dictionary)
     local extend = ps_dict_get(dictionary, "Extend")
-    if extend == nil then return true end
+    if extend == nil then return {false, false} end
     local kind = vm.composite_kind(extend)
     if kind ~= "array" and kind ~= "packedarray" then return nil, "typecheck" end
+    if not extend.readable then return nil, "invalidaccess" end
     if extend.length ~= 2 then return nil, "rangecheck" end
+    local values = {}
     for i = 1, 2 do
       local value = scalar(extend.data[extend.offset + i])
       if value ~= true and value ~= false then return nil, "typecheck" end
+      values[i] = value
     end
-    return true
+    return values
   end
 
-  function graphics.shfill()
-    local s, n = vm.stack, #vm.stack
-    if n < 1 then return nil, "stackunderflow" end
-    local dictionary = s[n]
+  local function validate_shading(dictionary)
     if vm.composite_kind(dictionary) ~= "dict" then return nil, "typecheck" end
     if not dictionary.readable then return nil, "invalidaccess" end
     local shading_type = ps_integer(ps_dict_get(dictionary, "ShadingType"))
@@ -2400,8 +2488,10 @@ local function install(vm)
     if shading_type < 1 or shading_type > 7 then return nil, "rangecheck" end
     local colorspace, colorspace_error = ps_entry(dictionary, "ColorSpace")
     if colorspace == nil then return nil, colorspace_error end
-    local components = ps_color_components(colorspace)
-    if components == nil then return nil, "rangecheck" end
+    local space, err = parse_space(colorspace)
+    if not space then return nil, err end
+    if space.family == "Pattern" then return nil, "rangecheck" end
+    local components = space.components
     local box
     local bbox = ps_dict_get(dictionary, "BBox")
     if bbox ~= nil then
@@ -2419,10 +2509,18 @@ local function install(vm)
       type = shading_type, colorspace = colorspace,
       color_components = components, bbox = box, anti_alias = antialias
     }
+    local background = ps_dict_get(dictionary, "Background")
+    if background ~= nil then
+      local values, why = ps_number_sequence(background)
+      if not values then return nil, why end
+      if #values ~= components then return nil, "rangecheck" end
+      shading.background = values
+    end
     local func = ps_dict_get(dictionary, "Function")
-    if shading_type <= 3 then
-      if func == nil then return nil, "undefined" end
-      local ok, err = ps_check_function(func, components)
+    if shading_type <= 3 and func == nil then return nil, "undefined" end
+    if func ~= nil then
+      if space.family == "Indexed" then return nil, "rangecheck" end
+      local ok, err = ps_shading_function(func, shading_type == 1 and 2 or 1, components)
       if not ok then return nil, err end
       shading["function"] = func
     end
@@ -2449,29 +2547,56 @@ local function install(vm)
         return nil, "rangecheck"
       end
       shading.coords = coords
-      local ok, err = ps_check_extend(dictionary)
-      if not ok then return nil, err end
-    else
-      local coordinate_bits, bit_error = ps_entry(dictionary, "BitsPerCoordinate")
-      if coordinate_bits == nil then return nil, bit_error end
-      local coordinate_count = ps_integer(coordinate_bits)
-      if not coordinate_count then return nil, "typecheck" end
-      if coordinate_count < 1 or coordinate_count > 32 then return nil, "rangecheck" end
-      local component_bits, component_error = ps_entry(dictionary, "BitsPerComponent")
-      if component_bits == nil then return nil, component_error end
-      local component_count = ps_integer(component_bits)
-      if not component_count then return nil, "typecheck" end
-      if component_count < 1 or component_count > 32 then return nil, "rangecheck" end
-      local decode, decode_error = ps_entry_numbers(dictionary, "Decode")
-      if not decode then return nil, decode_error end
-      if #decode % 2 ~= 0 or #decode < (shading_type == 5 and 4 or 6) then
-        return nil, "rangecheck"
+      local extend, extend_error = ps_check_extend(dictionary)
+      if not extend then return nil, extend_error end
+      shading.extend = extend
+      local domain = ps_dict_get(dictionary, "Domain")
+      if domain ~= nil then
+        local values, domain_error = ps_number_sequence(domain)
+        if not values then return nil, domain_error end
+        if #values ~= 2 or values[1] > values[2] then return nil, "rangecheck" end
+        shading.domain = values
       end
-      if shading_type ~= 5 then
-        local flags = ps_integer(ps_dict_get(dictionary, "BitsPerFlag"))
-        if not flags then return nil, "undefined" end
-        if flags < 2 or flags > 8 then return nil, "rangecheck" end
-        shading.bits_per_flag = flags
+    else
+      local source, source_error = ps_entry(dictionary, "DataSource")
+      if source == nil then return nil, source_error end
+      local kind = vm.composite_kind(source)
+      local channels = func ~= nil and 1 or components
+      if kind == "array" or kind == "packedarray" then
+        local values, why = ps_number_sequence(source)
+        if not values then return nil, why end
+        shading.data_source = values
+      elseif kind == "file" or kind == "string" then
+        if not source.readable then return nil, "invalidaccess" end
+        local coordinate_bits, bit_error = ps_entry(dictionary, "BitsPerCoordinate")
+        if coordinate_bits == nil then return nil, bit_error end
+        local coordinate_count = ps_integer(coordinate_bits)
+        if not coordinate_count then return nil, "typecheck" end
+        if not ps_sample_bits(coordinate_count) and coordinate_count ~= 24 and coordinate_count ~= 32 then
+          return nil, "rangecheck"
+        end
+        local component_bits, component_error = ps_entry(dictionary, "BitsPerComponent")
+        if component_bits == nil then return nil, component_error end
+        local component_count = ps_integer(component_bits)
+        if not component_count then return nil, "typecheck" end
+        if not ps_sample_bits(component_count) then return nil, "rangecheck" end
+        local decode, decode_error = ps_entry_numbers(dictionary, "Decode")
+        if not decode then return nil, decode_error end
+        if #decode ~= 4 + 2 * channels then return nil, "rangecheck" end
+        if shading_type ~= 5 then
+          local value, flag_error = ps_entry(dictionary, "BitsPerFlag")
+          if value == nil then return nil, flag_error end
+          local flags = ps_integer(value)
+          if not flags then return nil, "typecheck" end
+          if flags ~= 2 and flags ~= 4 and flags ~= 8 then return nil, "rangecheck" end
+          shading.bits_per_flag = flags
+        end
+        shading.data_source = source
+        shading.bits_per_coordinate = coordinate_count
+        shading.bits_per_component = component_count
+        shading.decode = decode
+      else
+        return nil, "typecheck"
       end
       if shading_type == 5 then
         local vertices, vertices_error = ps_entry(dictionary, "VerticesPerRow")
@@ -2481,19 +2606,164 @@ local function install(vm)
         if rows < 2 then return nil, "rangecheck" end
         shading.vertices_per_row = rows
       end
-      local source, source_error = ps_entry(dictionary, "DataSource")
-      if source == nil then return nil, source_error end
-      shading.data_source = source
-      shading.bits_per_coordinate = coordinate_count
-      shading.bits_per_component = component_count
-      shading.decode = decode
     end
+    return shading
+  end
+
+  function graphics.shfill()
+    local s, n = vm.stack, #vm.stack
+    if n < 1 then return nil, "stackunderflow" end
+    local shading, err = validate_shading(s[n])
+    if not shading then return nil, err end
     local state = graphics.current
     if not ps_inverse(state.ctm) then return nil, "undefinedresult" end
     local snapshot = clone(state)
     snapshot.device = nil
     state.device.record({operation = "shfill", state = snapshot, shading = shading})
     s[n] = nil
+    return true
+  end
+
+  local pattern_states, active_patterns = {}, {}
+  function graphics.make_pattern(template, transform)
+    if not is_dictionary(template) then return nil, "typecheck" end
+    if not template.readable then return nil, "invalidaccess" end
+    local matrix, err = ps_matrix_operand(transform)
+    if not matrix then return nil, err end
+    matrix = ps_concatenate(matrix, graphics.current.ctm)
+    if not matrix then return nil, "rangecheck" end
+    local kind, why = ps_entry(template, "PatternType")
+    if kind == nil then return nil, why end
+    kind = scalar(kind)
+    if math.type(kind) ~= "integer" then return nil, "typecheck" end
+    local pattern = {matrix = matrix}
+    if kind == 1 then
+      local paint, tiling, proc, box, xstep, ystep
+      paint, err = ps_entry(template, "PaintType")
+      if paint == nil then return nil, err end
+      tiling, err = ps_entry(template, "TilingType")
+      if tiling == nil then return nil, err end
+      proc, err = ps_entry(template, "PaintProc")
+      if proc == nil then return nil, err end
+      box, err = ps_entry_numbers(template, "BBox")
+      if box == nil then return nil, err end
+      xstep, err = ps_entry(template, "XStep")
+      if xstep == nil then return nil, err end
+      ystep, err = ps_entry(template, "YStep")
+      if ystep == nil then return nil, err end
+      paint, tiling, xstep, ystep = scalar(paint), scalar(tiling), scalar(xstep), scalar(ystep)
+      if math.type(paint) ~= "integer" or math.type(tiling) ~= "integer" or
+         not is_procedure(proc) or not finite(xstep) or not finite(ystep) then
+        return nil, "typecheck"
+      end
+      if paint < 1 or paint > 2 or tiling < 1 or tiling > 3 or xstep == 0 or ystep == 0 or
+         #box ~= 4 or box[1] > box[3] or box[2] > box[4] then return nil, "rangecheck" end
+      if not proc.readable then return nil, "invalidaccess" end
+      pattern.uncolored, pattern.tiling = paint == 2, tiling
+      pattern.paint, pattern.bbox, pattern.step = proc, box, {xstep, ystep}
+    elseif kind == 2 then
+      local shading, shading_error = ps_entry(template, "Shading")
+      if shading == nil then return nil, shading_error end
+      pattern.shading, err = validate_shading(shading)
+      if not pattern.shading then return nil, err end
+    else
+      return nil, "rangecheck"
+    end
+    local instance = vm.dictionary_new(#template.data)
+    instance.global = false
+    for i = 1, #template.data do
+      local item = template.data[i]
+      local ok
+      ok, err = vm.dictionary_put(instance, item.key, item.value)
+      if not ok then return nil, err end
+    end
+    if pattern.paint then
+      local state = clone(graphics.current)
+      state.device, state.page_device = nil, nil
+      state.pattern, state.pattern_underlying = nil, nil
+      state.path, state.point, state.subpath = {}, nil, nil
+      state.ctm = matrix
+      local box = pattern.bbox
+      local path, build_error = ps_rect_path({{box[1], box[2], box[3] - box[1], box[4] - box[2]}}, matrix)
+      if not path then return nil, build_error end
+      state.clip = {{rule = "nonzero", path = path}}
+      pattern_states[instance] = state
+      pattern.instance = instance
+    end
+    instance.writable = false
+    patterns[instance.data] = pattern
+    return instance
+  end
+
+  record_mark = function(target, mark)
+    local pattern = mark.state.pattern
+    -- A graphics snapshot copies plain tables. The instance is the shared VM
+    -- dictionary; use it to identify recursive use of the same pattern.
+    if pattern and pattern.paint and target ~= null_device then
+      local instance = pattern.instance
+      if active_patterns[instance] then return nil, "limitcheck" end
+      if vm.limit < 1 then return nil, "stackoverflow" end
+      local cell = clone(pattern_states[instance])
+      local marks = {}
+      cell.device = {default_matrix = cell.ctm,
+        record = function(item) marks[#marks + 1] = item end}
+      if pattern.uncolored then
+        cell.color_space = mark.state.pattern_underlying
+        cell.colorspace, cell.color = cell.color_space.family, mark.state.color
+      else
+        cell.colorspace, cell.color_space, cell.color = "DeviceGray", device_space("DeviceGray"), {0}
+      end
+      local state, stack, saved = graphics.current, vm.stack, graphics.saved
+      active_patterns[instance] = true
+      graphics.current, vm.stack, graphics.saved = cell, {instance}, {}
+      local ok, err = vm.call(pattern.paint)
+      graphics.current, vm.stack, graphics.saved = state, stack, saved
+      active_patterns[instance] = nil
+      if not ok then return nil, err end
+      mark.pattern_cell = marks
+    end
+    target.record(mark)
+    return true
+  end
+
+  function graphics.set_halftone(dictionary)
+    if not is_dictionary(dictionary) then return nil, "typecheck" end
+    if not dictionary.readable then return nil, "invalidaccess" end
+    local kind, err = ps_entry(dictionary, "HalftoneType")
+    if kind == nil then return nil, err end
+    kind = scalar(kind)
+    if math.type(kind) ~= "integer" then return nil, "typecheck" end
+    if kind ~= 1 and kind ~= 3 then return nil, "rangecheck" end
+    if kind == 1 then
+      local frequency, angle, spot
+      frequency, err = ps_entry(dictionary, "Frequency")
+      if frequency == nil then return nil, err end
+      angle, err = ps_entry(dictionary, "Angle")
+      if angle == nil then return nil, err end
+      spot, err = ps_entry(dictionary, "SpotFunction")
+      if spot == nil then return nil, err end
+      frequency, angle = scalar(frequency), scalar(angle)
+      if not finite(frequency) or not finite(angle) or not is_procedure(spot) then
+        return nil, "typecheck"
+      end
+      if frequency <= 0 then return nil, "rangecheck" end
+      if not spot.readable then return nil, "invalidaccess" end
+    else
+      local width, height, thresholds
+      width, err = ps_entry(dictionary, "Width")
+      if width == nil then return nil, err end
+      height, err = ps_entry(dictionary, "Height")
+      if height == nil then return nil, err end
+      thresholds, err = ps_entry(dictionary, "Thresholds")
+      if thresholds == nil then return nil, err end
+      width, height = scalar(width), scalar(height)
+      if math.type(width) ~= "integer" or math.type(height) ~= "integer" or
+         vm.composite_kind(thresholds) ~= "string" then return nil, "typecheck" end
+      if not thresholds.readable then return nil, "invalidaccess" end
+      if width <= 0 or height <= 0 or width > thresholds.length // height or
+         width * height ~= thresholds.length then return nil, "rangecheck" end
+    end
+    graphics.current.halftone = dictionary
     return true
   end
 

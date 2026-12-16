@@ -1,0 +1,38 @@
+# Stateful PostScript sessions
+
+`<postscript/session.hpp>` exposes `quoinstone::postscript::Session`. Each
+`session.evaluate(source)` submits a complete PostScript input and returns
+the current operand stack (bottom first), an error name, and a zero-based byte
+offset within that submission on error.
+
+```cpp
+#include <postscript/session.hpp>
+
+quoinstone::postscript::Session session;
+session.evaluate("/square { dup mul } def 9");
+auto result = session.evaluate("square"); // stack == "81"
+```
+
+The operand stack, dictionary stack and definitions, graphics state and
+current path are retained. The next submission starts with no unfinished
+execution frames. A PostScript error stops the submission; effects up to
+that point remain, subject to the error behavior of the failing operator.
+Unmatched delimiters produce errors rather than causing the next submission
+to continue parsing the same object. Top-level `stop` and `quit` terminate
+the current submission. `reset()` recreates the VM with the same options.
+Input larger than 1 MiB is rejected before execution without changing the VM.
+If CCAMR's emergency instruction ceiling interrupts the VM, `evaluate`
+returns `limitcheck` and the next submission starts with fresh state.
+Other unexpected CCAMR execution failures throw and discard the VM as well.
+
+An optional `OperatorRegistry` is read at construction; later changes do
+not affect the session, and resetting the session uses the same operators.
+An optional `OutputSink` is borrowed for the lifetime of the session. It
+receives recorded pages, in order, before `evaluate` returns, including pages
+completed before a later PostScript error. Sink exceptions propagate to the
+caller; any remaining pages from that call are discarded. The PostScript
+effects already made by that submission, including the production of those
+pages, remain. Later calls never replay source or retry earlier pages.
+
+Sessions are independent. Calls on one session must be serialized, and its
+sink cannot call back into that session.

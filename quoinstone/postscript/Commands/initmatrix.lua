@@ -3,7 +3,7 @@
 {!PSStack:"->"}
 local function apply(vm)
   local state = vm.graphics.current
-  local src = state.device.default_matrix
+  local src = state.default_matrix or state.device.default_matrix
   state.ctm = {src[1], src[2], src[3], src[4], src[5], src[6]}
   return true
 end

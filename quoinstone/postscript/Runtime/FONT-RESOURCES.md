@@ -1,9 +1,16 @@
-# Standalone font/resource building blocks
+# Type 3 fonts and resource storage
 
 `font_resources.lua` returns `new(vm)`, which creates a per-VM service. The
-driver bundles it and installs it as `vm.font_resources`. The service itself
-does not validate resource instances or font dictionaries. `findfont` and
-`undefinefont` use the mappings; defining fonts is not yet implemented.
+driver bundles it and installs it as `vm.font_resources`. `definefont` validates
+guest-defined Type 3 fonts and stores them for `findfont` and `undefinefont`.
+`makefont` and `scalefont` create transformed font dictionaries. `setfont`
+selects one in the graphics state.
+
+Text operators call a Type 3 font's `BuildGlyph` or `BuildChar` procedure.
+`setcharwidth` and `setcachedevice` supply glyph advances; glyph painting uses
+the recording device and `stringwidth` suppresses glyph marks. Glyphs run
+without a cache. No font files, preloaded fonts, or composite/CID fonts are
+available.
 
 `put(category, key, value, global)`, `get(category, key, global)`, and
 `remove(category, key, global)` operate on explicitly selected local or global
@@ -25,8 +32,8 @@ global VM and invalidrestore checks. These methods alone are not PostScript
 `font_matrix(font_matrix, transform)` multiplies two six-element readable VM
 array views in the order used by `makefont` (PLRM third edition, `makefont` and
 `concatmatrix` entries). It returns six fresh Lua numeric values, or nil and an
-error. It does not allocate or register a font, insert FID or OrigFont, handle
-composite-font descendants, or change either input.
+error. The font transformation service uses those values to construct a derived
+dictionary without mutating the original.
 
 Test from the repository root using the skill's compiled `check` executable:
 

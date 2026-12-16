@@ -1,0 +1,91 @@
+# PostScript Device Driver SDK
+
+Use `<postscript/device.hpp>` and link `Quoinstone::Postscript`. A
+`DeviceDriver` represents a host-selected printer, finishing device, or virtual
+device. `DeviceJobSink` adapts one driver job to `OutputSink`. The SDK does not
+discover devices, load drivers, or provide transports. The host chooses the
+driver and backend; a concrete driver can open them in `begin_job()`.
+
+## Job options and page delivery
+
+Before opening a job, the sink checks the requested page format, duplex mode,
+media ID, copy count, and ordered list of finishing operations and profiles
+against the driver's advertised `DeviceCapabilities`. A copy count starts at
+one, with `max_copies` inclusive. A missing media request leaves stock
+selection to the driver. To require an explicit stock or reject an unsupported
+combination (for example, heavier stock with a particular fold), override
+`validate_job_options()` and throw `std::invalid_argument`. Capability
+reporting and option validation should be side-effect-free. Drivers can further
+check device availability when opening and page-dependent constraints when a
+page arrives or at `finish()`.
+
+Driver-defined finishing profiles are exact, advertised names paired with a
+typed operation such as `saddle_stitch`, `perfect_bind`, or `trim`. A driver can
+expose profiles for a binding method, fold pattern, or cut preset; an empty
+profile matches an explicitly advertised default. The driver validates ordering
+and combinations and defines what each profile means. The sink delivers one
+logical page at a time: copy expansion, collation, duplex placement, scaling,
+imposition, and machine commands are the driver's or host workflow's
+responsibility. A selected media ID does not change `RecordedPage` dimensions
+or the interpreter's page setup.
+
+The host selects one advertised delivery form per job:
+
+| `DevicePageFormat` | Driver callback | Input |
+| --- | --- | --- |
+| `recorded` | `write_recorded_page` | The deferred `RecordedPage`, including page dimensions and marks. Drivers should reject any marks they cannot handle. |
+| `rgba_raster` | `write_raster_page` | A page from the host-supplied `Rasterizer`. The sink checks dimensions and exact RGBA8 buffer length before the callback. |
+| `logical_page` | `write_logical_page` | Only the logical page number, for finishers that need document structure and get their sheets separately. It does not report sheet arrival or physical sheet order. |
+
+Page numbers are one-based, in sink delivery order. Copies and duplex do not
+change the callback count. Callbacks are synchronous, and page data and job
+options are borrowed for the duration of a call; copy them to retain them.
+Keep the driver and rasterizer alive until the sink is destroyed. Serialize
+calls to the sink and do not call it from its callbacks. The driver manages
+whether multiple jobs can use the same physical device.
+
+## Lifecycle and failure
+
+1. Construct the sink, then explicitly call `begin_job()`. This validates the
+   options and opens a job. If a driver throws before returning a live
+   `DeviceJob`, its `begin_job()` must clean up any partially opened resources.
+2. Provide the active sink to a producer, or call `write_page()` with retained
+   recordings. If the producer reports a document error, call `cancel()` rather
+   than `finish()`. To validate an entire document before opening the device,
+   record all pages first and submit them only when evaluation succeeds.
+3. Call `finish()` after successful delivery to complete the job. Call
+   `cancel()` to abandon it. An active sink cancels on destruction.
+
+The sink is single-use. A begin, rasterization, delivery, or finish failure
+sets its state to `failed` and propagates the original exception. If a live
+job was returned, the sink calls its `cancel()` before releasing it.
+`DeviceJob::cancel()` must tolerate a failed page or a partially completed
+finish and must not throw. It should release resources and make a best-effort
+request to abandon unfinished work. Already-printed pages or performed
+finishing operations may be irreversible; the sink does not retry an uncertain
+submission. A successful `finish()` means the driver accepted completion under
+its own transport contract; it need not mean that hardware has finished.
+
+Here is how to submit existing recordings using an already configured driver:
+
+```cpp
+using namespace quoinstone::postscript;
+
+void submit(DeviceDriver& driver, const std::vector<RecordedPage>& pages,
+            DeviceJobOptions options, Rasterizer* rasterizer = nullptr) {
+    DeviceJobSink job(driver, options, rasterizer);
+    job.begin_job();
+    for (const auto& page : pages) {
+        job.write_page(page);
+    }
+    job.finish();
+}
+```
+
+[`examples/mock-bookbinder.cpp`](../examples/mock-bookbinder.cpp) implements
+an in-memory saddle stitcher. A custom `bindingprofile` operator labels
+eight recorded pages, which a `Session` submits to the driver. The
+driver validates those labels and the host's stock and finishing options,
+requires complete four-page signatures, and reports a two-booklet,
+two-sheet plan. Page labels are application data; only the host selects
+the driver and authorizes job options.

@@ -8,7 +8,8 @@ local function apply(vm)
   if vm.composite_kind(m) ~= "array" then return nil, "typecheck" end
   if not m.writable then return nil, "invalidaccess" end
   if m.length ~= 6 then return nil, "rangecheck" end
-  local values = vm.graphics.current.device.default_matrix
+  local state = vm.graphics.current
+  local values = state.default_matrix or state.device.default_matrix
   for i = 1, 6 do m.data[m.offset + i] = values[i] end
   return true
 end

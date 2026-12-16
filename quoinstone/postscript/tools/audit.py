@@ -1,4 +1,4 @@
-"""Audit guide stamps against this scaffold using the repository skill's slug mapping."""
+"""Audit guide stamps using the repository skill's slug mapping."""
 import csv
 from pathlib import Path
 import subprocess
