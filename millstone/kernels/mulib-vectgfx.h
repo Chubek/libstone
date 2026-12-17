@@ -15,6 +15,15 @@ extern "C"
 {
 #endif
   typedef struct mulib_vectgfx mulib_vectgfx_t;
+  /** Copy one path command. M/L/Q/C/Z use p[2] as the end point.
+   * Quadratic and cubic controls begin at p[0]. Zero means end or error. */
+  typedef struct mulib_vectgfx_command
+  {
+    char kind;
+    mulib_linalg_vec2_t p[3];
+  } mulib_vectgfx_command_t;
+  int mulib_vectgfx_command_at (const mulib_vectgfx_t *path, size_t index,
+                                mulib_vectgfx_command_t *out);
   typedef struct mulib_vectgfx_error
   {
     size_t offset;
@@ -86,11 +95,6 @@ extern "C"
 extern "C"
 {
 #endif
-  typedef struct mulib_vectgfx_command_
-  {
-    char kind;
-    mulib_linalg_vec2_t p[3];
-  } mulib_vectgfx_command_;
   typedef struct mulib_vectgfx_edge_
   {
     mulib_linalg_vec2_t a, b;
@@ -101,6 +105,16 @@ extern "C"
     mulib_linalg_vec2_t current, start;
     int open;
   };
+  typedef mulib_vectgfx_command_t mulib_vectgfx_command_;
+  int
+  mulib_vectgfx_command_at (const mulib_vectgfx_t *path, size_t index,
+                            mulib_vectgfx_command_t *out)
+  {
+    if (!path || !out || index >= path->commands.length)
+      return 0;
+    memcpy (out, path->commands.data + index * sizeof (*out), sizeof (*out));
+    return 1;
+  }
   mulib_vectgfx_t *
   mulib_vectgfx_create (void)
   {

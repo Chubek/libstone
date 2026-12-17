@@ -130,6 +130,12 @@ check-api-kernels:
 	CC="$(CC)" CXX="$(CXX)" sh tests/run-api-kernels.sh
 check-mcp:
 	CC="$(CC)" CXX="$(CXX)" sh tests/run-mcp.sh
+.PHONY: check-canvas
+build/test-canvas: LDLIBS += -ldl
+check-canvas: build/test-canvas build/mulib-canvas
+	./build/test-canvas
+	./build/mulib-canvas > build/canvas.ppm
+
 check-graphics:
 	CC="$(CC)" CXX="$(CXX)" sh tests/run-graphics.sh
 VULKAN_CPPFLAGS ?= $(shell pkg-config --cflags vulkan 2>/dev/null)

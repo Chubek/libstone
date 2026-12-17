@@ -7,10 +7,154 @@ inspiration:
 - ctl (user-supplied)
 - klib (user-supplied)
 license: MIT
-module_count: 2342
+module_count: 2358
 implemented_module_count: 1598
-bounded_module_count: 744
+bounded_module_count: 760
 modules:
+- name: affine
+  header: kernels/mulib-affine.h
+  manual: manual/canvas.md
+  implementation: static-inline
+  purpose: Double precision affine composition, inversion and point transforms.
+  dependencies: []
+  status: bounded
+  example: examples/mulib-canvas.c
+  test: tests/test-canvas.c
+- name: bezier
+  header: kernels/mulib-bezier.h
+  manual: manual/canvas.md
+  implementation: static-inline
+  purpose: Adaptive cubic subdivision with bounded output.
+  dependencies: [affine]
+  status: bounded
+  example: examples/mulib-canvas.c
+  test: tests/test-canvas.c
+- name: region
+  header: kernels/mulib-region.h
+  manual: manual/canvas.md
+  implementation: static-inline
+  purpose: Half-open integer boxes and disjoint rectangle subtraction.
+  dependencies: []
+  status: bounded
+  example: examples/mulib-canvas.c
+  test: tests/test-canvas.c
+- name: clip
+  header: kernels/mulib-clip.h
+  manual: manual/canvas.md
+  implementation: static-inline
+  purpose: Parametric line clipping against rectangular boundaries.
+  dependencies: [region, bezier]
+  status: bounded
+  example: examples/mulib-canvas.c
+  test: tests/test-canvas.c
+- name: composite
+  header: kernels/mulib-composite.h
+  manual: manual/canvas.md
+  implementation: static-inline
+  purpose: Premultiplied ARGB8 Porter-Duff operations and coverage.
+  dependencies: []
+  status: bounded
+  example: examples/mulib-canvas.c
+  test: tests/test-canvas.c
+- name: pixmap
+  header: kernels/mulib-pixmap.h
+  manual: manual/canvas.md
+  implementation: static-inline
+  purpose: Checked strided native ARGB, XRGB and RGB565 pixel access.
+  dependencies: [composite, region]
+  status: bounded
+  example: examples/mulib-canvas.c
+  test: tests/test-canvas.c
+- name: pattern
+  header: kernels/mulib-pattern.h
+  manual: manual/canvas.md
+  implementation: static-inline
+  purpose: Solid, two-stop linear and radial gradients and repeating images.
+  dependencies: [pixmap, affine]
+  status: bounded
+  example: examples/mulib-canvas.c
+  test: tests/test-canvas.c
+- name: surface
+  header: kernels/mulib-surface.h
+  manual: manual/canvas.md
+  implementation: static-inline
+  purpose: Borrowed pixel targets and mapped DRM dumb buffer adapters.
+  dependencies: [pattern, drm]
+  status: bounded
+  example: examples/mulib-canvas.c
+  test: tests/test-canvas.c
+- name: canvas-path
+  header: kernels/mulib-canvas-path.h
+  manual: manual/canvas.md
+  implementation: static-inline
+  purpose: Bounded multi-contour paths with device-space cubic flattening.
+  dependencies: [bezier]
+  status: bounded
+  example: examples/mulib-canvas.c
+  test: tests/test-canvas.c
+- name: tess
+  header: kernels/mulib-tess.h
+  manual: manual/canvas.md
+  implementation: static-inline
+  purpose: Ear clipping for simple polygons in either orientation.
+  dependencies: [bezier]
+  status: bounded
+  example: examples/mulib-canvas.c
+  test: tests/test-canvas.c
+- name: scanline
+  header: kernels/mulib-scanline.h
+  manual: manual/canvas.md
+  implementation: static-inline
+  purpose: Sorted crossings, nonzero and parity fills with 4x4 coverage.
+  dependencies: [canvas-path, region]
+  status: bounded
+  example: examples/mulib-canvas.c
+  test: tests/test-canvas.c
+- name: stroker
+  header: kernels/mulib-stroker.h
+  manual: manual/canvas.md
+  implementation: static-inline
+  purpose: Stroke outlines with selectable caps, joins and paired dashes.
+  dependencies: [canvas-path]
+  status: bounded
+  example: examples/mulib-canvas.c
+  test: tests/test-canvas.c
+- name: raster
+  header: kernels/mulib-raster.h
+  manual: manual/canvas.md
+  implementation: static-inline
+  purpose: Clipped software path rendering into strided surfaces.
+  dependencies: [scanline, surface]
+  status: bounded
+  example: examples/mulib-canvas.c
+  test: tests/test-canvas.c
+- name: canvas
+  header: kernels/mulib-canvas.h
+  manual: manual/canvas.md
+  implementation: static-inline
+  purpose: Stateful vector drawing with affine paths and device clipping.
+  dependencies: [clip, stroker, raster]
+  status: bounded
+  example: examples/mulib-canvas.c
+  test: tests/test-canvas.c
+- name: canvas-glyph
+  header: kernels/mulib-canvas-glyph.h
+  manual: manual/canvas.md
+  implementation: static-inline
+  purpose: Cached alpha glyph masks from fontdraw and canvas compositing.
+  dependencies: [canvas, fontdraw]
+  status: bounded
+  example: examples/mulib-canvas.c
+  test: tests/test-canvas.c
+- name: canvas-vectgfx
+  header: kernels/mulib-canvas-vectgfx.h
+  manual: manual/canvas.md
+  implementation: static-inline
+  purpose: Append existing vectgfx geometry through the current canvas transform.
+  dependencies: [canvas, vectgfx]
+  status: bounded
+  example: examples/mulib-canvas.c
+  test: tests/test-canvas.c
 - name: usb-serial
   header: kernels/mulib-usb-serial.h
   manual: manual/mulib-usb-serial.md
