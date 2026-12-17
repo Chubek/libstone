@@ -183,7 +183,7 @@ their own mapping.
 The public interface has no Cephyr AST structures, private C++ types, or
 mutable compiler IR handles. Use `mir_schema_version` before interpreting MIR;
 its text and invariants are described in
-[Archon’s MachineIR documentation](../Archon/MachineIR.md).
+[Archon’s MachineIR documentation](../../archstone/Archon/MachineIR.md).
 MIR is lowered, not a textual representation of all C syntax or types.
 
 The built-in native backend parses and verifies the MIR it consumes. Cephyr

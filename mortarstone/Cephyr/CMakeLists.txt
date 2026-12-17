@@ -31,7 +31,7 @@ endif()
 
 get_filename_component(cephyr_repo "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(cephyr_vendor "${cephyr_repo}/third_party")
-set(cephyr_archon "${cephyr_repo}/cornerstone/Archon")
+set(cephyr_archon "${cephyr_repo}/archstone/Archon")
 # QML uses only Weighstone's dependency-free machine-word mask helper.
 set(cephyr_weighstone "${cephyr_repo}/weighstone")
 if(NOT TARGET Sandstone::sandslab)

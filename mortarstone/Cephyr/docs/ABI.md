@@ -22,7 +22,7 @@ pass).
 
 | Concern | Implementation |
 | --- | --- |
-| Integer argument/result registers, stack alignment, caller/callee-saved sets | `cornerstone/Archon/stdspec/{amd64,aarch64}/root.arch` (`abi_facts_v2`) |
+| Integer argument/result registers, stack alignment, caller/callee-saved sets | `archstone/Archon/stdspec/{amd64,aarch64}/root.arch` (`abi_facts_v2`) |
 | Which targets enable scalar FP and aggregate lowering | `src/main.cpp` (`native_scalar_fp`, `native_rv64_lp64`, `native_rv64_record_abi`) |
 | Aggregate classification and rejection diagnostics | `src/lower.cpp` (`record_abi`, `record_abi_error`, `abi_parameter_types`) |
 | Variadic `va_list` machinery | `src/lower_expr.cpp`, `src/lower_stmt.cpp`, `src/lower.cpp` |

@@ -782,7 +782,7 @@ int target_characters_ok;
     def test_41_backend_checks_imported_spec_without_generator(self) -> None:
         root = self.work / "archon"
         spec = root / "stdspec" / "amd64"
-        shutil.copytree(Path(__file__).resolve().parents[2] / "Archon/stdspec/amd64", spec)
+        shutil.copytree(Path(__file__).resolve().parents[3] / "archstone/Archon/stdspec/amd64", spec)
         config = self.work / "target.toml"
         config.write_text(f'[paths]\narchon_root = {toml_string(root)}\n')
         args = ("--config", config, "--target=x86_64-linux-gnu", "-S", "-o", "-", "-")

@@ -14,7 +14,7 @@ python3 mortarstone/Cephyr/mir/compile_catalog.py \
 A pass has `version: 1`, an `id` matching its filename stem, a `summary`,
 `min_opt` (1–3), and nonempty `rules`. A rule has `opcode`, `match`, and
 `replace`. Opcodes are the wire spellings in [Archon's MachineIR v1
-contract](../../Archon/MachineIR.md); for example:
+contract](../../../archstone/Archon/MachineIR.md); for example:
 
 ```json
 {"opcode": "sub", "match": "RhsZero", "replace": "Lhs"}

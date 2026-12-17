@@ -273,7 +273,7 @@ def include_flags():
     return [
         "-I", str(CEPHYR),
         "-I", str(CEPHYR / "include"),
-        "-I", str(REPO / "cornerstone" / "Archon" / "archon" / "irgen" / "native"),
+        "-I", str(REPO / "archstone" / "Archon" / "archon" / "irgen" / "native"),
         "-I", str(REPO),
         "-I", str(REPO / "third_party" / "satie" / "include"),
         "-I", str(REPO / "third_party" / "satie" / "third_party" / "memtkx" / "include"),

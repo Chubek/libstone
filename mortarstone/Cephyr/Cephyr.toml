@@ -42,7 +42,7 @@ static_link = true
 # [paths]
 # triple_dir = "triples"
 # triple_script = "triples/x86_64-linux-gnu.lua" # explicit script bypasses host detection
-# archon_root = "../Archon"
+# archon_root = "../../archstone/Archon"
 # stdlib_root = "stdlib"
 # cache_path = ".cephyr-cache"
 # sysroot = "/opt/target/sysroot"

@@ -270,7 +270,7 @@ CMake Error at cmake/NativePackages.cmake:42 (message):
 | pkg-config + `yaml-0.1` | required dependency | `CMakeLists.txt:81-82` |
 | `third_party/valijson` | required headers | `CMakeLists.txt:83-85` |
 | `nlohmann/json.hpp` | required headers | `CMakeLists.txt:86-90` |
-| sibling `sandstone/sandslab`, `blackstone`, `moonstone/syren`, `weighstone`, `cornerstone/Archon` | added as subdirectories | `CMakeLists.txt:17-66` |
+| sibling `sandstone/sandslab`, `blackstone`, `moonstone/syren`, `weighstone`, `archstone/Archon` | added as subdirectories | `CMakeLists.txt:17-66` |
 | `CEPHYR_PREBUILT_RUNTIME_ROOT`, or cross `gcc` for `aarch64-linux-gnu` and `riscv64-linux-gnu` | target CRT/libc packaging | `cmake/NativePackages.cmake:33-49`, `:55-59` |
 
 Options:

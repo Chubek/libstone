@@ -27,7 +27,7 @@ ROOT = CEPHYR.parents[1]
 ACSEM = ROOT / "scripts/acsem/acsem.pl"
 SCHEMA = CEPHYR / "MIR.acsem"
 GENERATE = CEPHYR / "cmake/generate_mir_model.py"
-NATIVE = ROOT / "cornerstone/Archon/archon/irgen/native"
+NATIVE = ROOT / "archstone/Archon/archon/irgen/native"
 
 
 WIRE_HARNESS = r"""
