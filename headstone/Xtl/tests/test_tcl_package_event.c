@@ -22,6 +22,14 @@ static void check_eval(Tcl_Interp *interp, const char *script, const char *expec
     }
 }
 
+static int provide_invalid(void *data, Tcl_Interp *interp, int objc,
+                           Tcl_Obj *const objv[]) {
+    (void)data;
+    (void)objc;
+    (void)objv;
+    return Tcl_PkgProvide(interp, "invalidLoaded", "2..1");
+}
+
 static void check_packages(void) {
     Tcl_Interp *interp = Tcl_CreateInterp();
     Tcl_Interp *other = Tcl_CreateInterp();
@@ -38,7 +46,23 @@ static void check_packages(void) {
     CHECK(strstr(Tcl_GetStringResult(interp), "need exactly 1.1"));
     CHECK(Tcl_PkgPresent(other, "demo", NULL, 0) == NULL);
     CHECK(Tcl_PkgProvide(interp, "demo", "2.0") == TCL_ERROR);
-    CHECK(Tcl_PkgProvide(interp, "invalid", "2..1") == TCL_ERROR);
+    /* Tcl's C provide accepts an unchecked first version; the script command
+     * validates it, and subsequent C provides validate the stored value. */
+    CHECK(Tcl_PkgProvideEx(interp, "invalid", "2..1", &contents) == TCL_OK);
+    data = NULL;
+    CHECK(strcmp(Tcl_PkgPresentEx(interp, "invalid", NULL, 0, &data), "2..1") == 0);
+    CHECK(data == &contents);
+    CHECK(Tcl_PkgProvide(interp, "invalid", "1") == TCL_ERROR);
+    CHECK(strstr(Tcl_GetStringResult(interp), "2..1"));
+    data = &contents;
+    CHECK(Tcl_PkgPresentEx(interp, "invalid", "1", 0, &data) == NULL);
+    CHECK(data == &contents);
+    check_eval(interp, "catch {package provide scriptInvalid 2..1}", "1");
+    Tcl_CreateObjCommand(interp, "provideInvalid", provide_invalid, NULL, NULL);
+    check_eval(interp, "package ifneeded invalidLoaded 1 {provideInvalid}", "");
+    CHECK(Tcl_PkgRequire(interp, "invalidLoaded", NULL, 0) == NULL);
+    CHECK(strstr(Tcl_GetStringResult(interp), "expected version number but got \"2..1\""));
+    CHECK(Tcl_PkgPresent(interp, "invalidLoaded", NULL, 0) == NULL);
 
     Tcl_Obj *requirements[] = {Tcl_NewStringObj("2", -1), Tcl_NewStringObj("1.2.0-1.2", -1)};
     Tcl_IncrRefCount(requirements[0]);

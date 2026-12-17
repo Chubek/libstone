@@ -217,12 +217,11 @@ void Xtl_TclPackageFree(Xtl_Interp *interp) {
 
 int Tcl_PkgProvideEx(Tcl_Interp *interp, const char *name, const char *version,
                      const void *clientData) {
-    Version supplied;
-    if (get_version(interp, version, &supplied) != TCL_OK) return TCL_ERROR;
     struct Package *package = find_package(packages(interp), name, 1);
     if (package->version) {
-        Version current;
-        read_version(package->version, strlen(package->version), &current);
+        Version current, supplied;
+        if (get_version(interp, package->version, &current) != TCL_OK ||
+            get_version(interp, version, &supplied) != TCL_OK) return TCL_ERROR;
         if (compare_versions(current, 0, supplied, 0) != 0) {
             Tcl_SetErrorCode(interp, "TCL", "PACKAGE", "VERSIONCONFLICT", NULL);
             return Xtl_SetError(interp,
@@ -279,9 +278,10 @@ static int eval_ifneeded(Tcl_Interp *interp, struct Xtl_TclPackages *state,
                 name, version, name);
         } else {
             Version intended, provided;
-            read_version(version, strlen(version), &intended);
-            read_version(package->version, strlen(package->version), &provided);
-            if (compare_versions(intended, 0, provided, 0) != 0) {
+            if (get_version(interp, package->version, &provided) != TCL_OK ||
+                get_version(interp, version, &intended) != TCL_OK) {
+                code = TCL_ERROR;
+            } else if (compare_versions(intended, 0, provided, 0) != 0) {
                 Tcl_SetErrorCode(interp, "TCL", "PACKAGE", "WRONGPROVIDE", NULL);
                 code = Xtl_SetError(interp,
                     "attempt to provide package %s %s failed: package %s %s provided instead",
@@ -385,8 +385,8 @@ static const char *lookup_package(Tcl_Interp *interp, const char *name, Tcl_Size
         Tcl_DStringResult(interp, &message);
         goto done;
     }
-    Version version;
-    read_version(package->version, strlen(package->version), &version);
+    Version version = {0};
+    if (count && get_version(interp, package->version, &version) != TCL_OK) goto done;
     if (!matches(version, count, requirements)) {
         Tcl_SetErrorCode(interp, "TCL", "PACKAGE", "VERSIONCONFLICT", NULL);
         Tcl_DString message;
@@ -626,7 +626,12 @@ static int package_command(void *data, Xtl_Interp *interp, int objc, Tcl_Obj *co
     case REQUIRE:
         return package_lookup_command(interp, objc, objv, option == REQUIRE);
     case PROVIDE:
-        if (objc == 4) return Tcl_PkgProvide(interp, name, Tcl_GetString(objv[3]));
+        if (objc == 4) {
+            Version version;
+            const char *text = Tcl_GetString(objv[3]);
+            if (get_version(interp, text, &version) != TCL_OK) return TCL_ERROR;
+            return Tcl_PkgProvide(interp, name, text);
+        }
         if (objc == 3) {
             struct Package *package = find_package(state, name, 0);
             Xtl_SetResultStr(interp, package && package->version ? package->version : "");

@@ -14,6 +14,7 @@ typedef struct {
     size_t compiled;
     size_t entered;
     size_t sideExits;
+    size_t identities;
 } Xtl_TraceStats;
 
 /* The IL unit owns its optional cache. Mutating a unit invalidates its code. */

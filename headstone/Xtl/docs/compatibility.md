@@ -45,8 +45,12 @@ can require the event loop to drain pending output. Channel stacking and
 half-close outside supported duplex endpoints remain incomplete. The Unix
 `file` ensemble supports copy, delete, rename, normalize,
 and Unix attributes, with some dangling-link and forced-permission edge cases
-remaining. Package-index discovery and the full command and C API
-inventories in `man/` remain open. The differential tests compare selected
+remaining. On POSIX, the default package-unknown handler scans `auto_path`
+entries and their immediate children for `pkgIndex.tcl`, including paths
+added by an index. Tcl module paths, full default `auto_path` initialization,
+`TCLLIBPATH` normalization, and some duplicate-index and error-reporting
+details remain incomplete. Package discovery on other platforms and the full
+command and C API inventories in `man/` remain open. The differential tests compare selected
 results and completion classes; exact error messages and stack metadata can
 differ.
 

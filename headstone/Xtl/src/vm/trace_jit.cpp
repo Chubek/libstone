@@ -6,6 +6,9 @@
 #include "../runtime/internal.h"
 #include <SandSLAB.hpp>
 #include "xtl_trace_isa.hpp"
+#ifdef XTL_TRACE_DYNAMO
+#include <dynamo/normalize.hpp>
+#endif
 
 #include <array>
 #include <atomic>
@@ -36,6 +39,8 @@ struct Input {
 struct TempSlot {
     size_t index;
     bool liveIn;
+    bool known = false;
+    long value = 0;
 };
 
 struct Output {
@@ -61,6 +66,7 @@ struct Trace {
     std::vector<Input> inputs;
     std::vector<Output> outputs;
     std::vector<Exit> exits;
+    size_t identities = 0;
 
 #if defined(__clang__)
     // Machine code has no compiler-emitted function type metadata.
@@ -124,6 +130,32 @@ const char *arithmetic(Xtl_ILOp op) {
 bool candidate(Xtl_ILOp op) {
     if (op == XTL_IL_JUMP || op == XTL_IL_JUMP_IF_FALSE) return true;
     return op == XTL_IL_CONST || arithmetic(op);
+}
+
+/* Dynamo reasons modulo 2^64. Only these identities also preserve Tcl's
+ * unbounded integer result and cannot overflow a signed long. */
+bool identity(Xtl_ILOp op, long value) {
+#ifdef XTL_TRACE_DYNAMO
+    using namespace dynamo::sem;
+    namespace nz = dynamo::sem::normalize;
+    Op semOp;
+    nz::Rule rule;
+    if (op == XTL_IL_ADD && value == 0) {
+        semOp = Op::Add; rule = nz::Rule::AddZero;
+    } else if (op == XTL_IL_SUB && value == 0) {
+        semOp = Op::Sub; rule = nz::Rule::SubZero;
+    } else if (op == XTL_IL_MUL && value == 1) {
+        semOp = Op::Mul; rule = nz::Rule::MulOne;
+    } else return false;
+    auto rewritten = nz::apply_rule(rule, e_bin(semOp, e_var("x", 64),
+                                                e_const(value, 64)));
+    return rewritten && rewritten->op == Op::Var &&
+           rewritten->width == 64 && rewritten->name == "x";
+#else
+    (void)op;
+    (void)value;
+    return false;
+#endif
 }
 
 std::string slotMemory(size_t slot, size_t member = offsetof(Slot, value)) {
@@ -192,24 +224,32 @@ std::shared_ptr<const Trace> compileTrace(const Xtl_ILUnit &unit, size_t start,
             if (pc <= from) break;
             continue;
         }
-        long constant;
+        long constant = 0;
         if (insn.op == XTL_IL_CONST) {
             if (!insn.text || !decodeInteger(insn.text, std::strlen(insn.text), constant))
                 break;
             code.emit("mov_imm", {{"rd", "rax"}, {"imm", constant}});
         } else if (const char *op = arithmetic(insn.op)) {
             const size_t exit = addExit(pc, true);
+            auto rhs = slots.find(insn.src2);
+            const bool simplified = rhs != slots.end() && rhs->second.known &&
+                                    identity(insn.op, rhs->second.value);
             load(insn.src1, "rax", exit);
-            load(insn.src2, "rcx", exit);
-            code.emit(op, {{"rd", "rax"}, {"rs1", "rcx"}});
-            branch(code, "jo", exit);
+            if (simplified) {
+                trace->identities++;
+            } else {
+                load(insn.src2, "rcx", exit);
+                code.emit(op, {{"rd", "rax"}, {"rs1", "rcx"}});
+                branch(code, "jo", exit);
+            }
             emittedOperation = true;
         } else {
             break;
         }
 
         const size_t dst = nextSlot++;
-        slots.insert_or_assign(insn.dst, TempSlot{dst, false});
+        slots.insert_or_assign(insn.dst, TempSlot{dst, false,
+                                                 insn.op == XTL_IL_CONST, constant});
         code.emit("mov_store", {{"rs1", "rax"}, {"mem", slotMemory(dst)}});
         bool literal = insn.op == XTL_IL_CONST;
         trace->outputs.push_back({pc, insn.dst, dst, literal, line});
@@ -237,6 +277,7 @@ struct Xtl_TraceCache {
     std::atomic<size_t> compiled{0};
     std::atomic<size_t> entered{0};
     std::atomic<size_t> sideExits{0};
+    std::atomic<size_t> identities{0};
 };
 
 Xtl_TraceCache *Xtl_TraceCacheCreate(void) {
@@ -266,7 +307,8 @@ Xtl_TraceStats Xtl_TraceCacheStats(const Xtl_TraceCache *cache) {
     if (!cache) return {};
     return {cache->compiled.load(std::memory_order_relaxed),
             cache->entered.load(std::memory_order_relaxed),
-            cache->sideExits.load(std::memory_order_relaxed)};
+            cache->sideExits.load(std::memory_order_relaxed),
+            cache->identities.load(std::memory_order_relaxed)};
 }
 
 void Xtl_TraceObserveBranch(const Xtl_ILUnit *unit, size_t pc, size_t successor) {
@@ -291,7 +333,10 @@ size_t Xtl_TraceDispatch(const Xtl_ILUnit *unit, size_t pc,
         if (site.hits < XTL_TRACE_HOT_THRESHOLD &&
             ++site.hits == XTL_TRACE_HOT_THRESHOLD) {
             site.trace = compileTrace(*unit, pc, profile);
-            if (site.trace) cache->compiled.fetch_add(1, std::memory_order_relaxed);
+            if (site.trace) {
+                cache->compiled.fetch_add(1, std::memory_order_relaxed);
+                cache->identities.fetch_add(site.trace->identities, std::memory_order_relaxed);
+            }
         }
         trace = site.trace;
     } catch (...) {

@@ -34,6 +34,13 @@ target_link_libraries(test_parse_api PRIVATE xtl)
 add_test(NAME parse_api COMMAND test_parse_api)
 
 if(UNIX)
+  add_test(NAME package_discovery COMMAND xtlsh
+      ${CMAKE_CURRENT_SOURCE_DIR}/commands/package_discovery.tcl
+      ${CMAKE_CURRENT_SOURCE_DIR}/package-fixtures)
+  add_test(NAME package_discovery_env COMMAND xtlsh
+      ${CMAKE_CURRENT_SOURCE_DIR}/commands/package_discovery_env.tcl)
+  set_tests_properties(package_discovery_env PROPERTIES ENVIRONMENT
+      "TCLLIBPATH=${CMAKE_CURRENT_SOURCE_DIR}/package-fixtures/extra")
   add_executable(test_unicode_api test_unicode_api.c)
   target_link_libraries(test_unicode_api PRIVATE xtl)
   add_test(NAME unicode_api COMMAND test_unicode_api)
@@ -81,6 +88,9 @@ add_test(NAME il COMMAND test_il)
 
 add_executable(test_trace_jit test_trace_jit.c)
 target_link_libraries(test_trace_jit PRIVATE xtl)
+if(XTL_NATIVE_JIT AND XTL_USE_DYNAMO)
+    target_compile_definitions(test_trace_jit PRIVATE XTL_TEST_DYNAMO=1)
+endif()
 target_include_directories(test_trace_jit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME trace_jit COMMAND test_trace_jit)
 

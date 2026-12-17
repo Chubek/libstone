@@ -4,6 +4,10 @@
 #include <string.h>
 #include <limits.h>
 
+#ifndef _WIN32
+void Xtl_PackageDiscoveryInit(Xtl_Interp *ip);
+#endif
+
 #ifdef XTL_HAS_MILLSTONE_GRAPH
 int Xtl_MillstoneGraphInit(Xtl_Interp *);
 #endif
@@ -21,6 +25,9 @@ Xtl_Interp *Xtl_CreateInterp(void){
     }
     Xtl_RegisterBuiltins(ip);
     Xtl_TclPackageInit(ip);
+#ifndef _WIN32
+    Xtl_PackageDiscoveryInit(ip);
+#endif
 #ifdef XTL_HAS_MILLSTONE_GRAPH
     if (Xtl_MillstoneGraphInit(ip) != XTL_OK) { Xtl_DeleteInterp(ip); return NULL; }
 #endif

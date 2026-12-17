@@ -174,6 +174,40 @@ static void check_branch(void) {
     Xtl_TraceCacheDestroy(unit.traceCache);
 }
 
+static void check_identity(void) {
+    Xtl_ILUnit unit;
+    Xtl_Obj *tmps[6] = {NULL};
+    int last = -1;
+    Xtl_ILUnitInit(&unit);
+    for (int i = 0; i < 6; i++) CHECK(Xtl_ILAllocTemp(&unit) == i);
+    CHECK(Xtl_ILEmitConst(&unit, 0, "0", 1));
+    CHECK(Xtl_ILEmitConst(&unit, 1, "0", 1));
+    CHECK(Xtl_ILEmitArith(&unit, XTL_IL_ADD, 2, 0, 1, 2));
+    CHECK(Xtl_ILEmitArith(&unit, XTL_IL_SUB, 3, 2, 1, 3));
+    CHECK(Xtl_ILEmitConst(&unit, 5, "1", 4));
+    CHECK(Xtl_ILEmitArith(&unit, XTL_IL_MUL, 4, 3, 5, 5));
+    CHECK(Xtl_ILEmitDone(&unit));
+    CHECK(Xtl_ILVerify(&unit, NULL, 0) == 0);
+    tmps[0] = Xtl_NewIntObj(LONG_MAX);
+    for (int i = 0; i < XTL_TRACE_HOT_THRESHOLD; i++)
+        Xtl_TraceDispatch(&unit, 1, tmps, &last, NULL);
+    CHECK(last == 4);
+    long result;
+    CHECK(Xtl_GetIntFromObj(NULL, tmps[4], &result) == XTL_OK && result == LONG_MAX);
+#ifdef XTL_TEST_DYNAMO
+    CHECK(Xtl_TraceCacheStats(unit.traceCache).identities == 3);
+#else
+    CHECK(Xtl_TraceCacheStats(unit.traceCache).identities == 0);
+#endif
+    Xtl_DecrRefCount(tmps[0]);
+    tmps[0] = Xtl_NewStringObj("not a number", -1);
+    last = -1;
+    CHECK(Xtl_TraceDispatch(&unit, 1, tmps, &last, NULL) == 2);
+    CHECK(last == 1);
+    for (int i = 0; i < 6; i++) Xtl_DecrRefCount(tmps[i]);
+    Xtl_ILUnitFree(&unit);
+}
+
 static void check_backedge(void) {
     Xtl_ILUnit unit;
     Xtl_Obj *tmps[3] = {NULL};
@@ -265,6 +299,7 @@ int main(void) {
     check_dispatch(native);
     check_vm_overflow(native);
     if (native) {
+        check_identity();
         check_branch();
         check_backedge();
     }

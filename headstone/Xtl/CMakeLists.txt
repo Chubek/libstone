@@ -19,6 +19,7 @@ option(XTL_USE_MEMTKX "Use MemTKX for memory management and GC" ON)
 option(XTL_USE_TTYPACK "Use TTyPack for the interactive POSIX shell and local IPC" ${UNIX})
 option(XTL_USE_ISOCLINE "Use isocline for interactive editing when TTyPack is disabled" ON)
 option(XTL_USE_JIT "Compile hot IL traces with Sandstone on Linux x86-64" ON)
+option(XTL_USE_DYNAMO "Use Dynamo identity rewrites in native IL traces" ON)
 option(XTL_USE_FFI "Enable native shared-library loading and dyncall" OFF)
 
 add_compile_options(-Wall -Wextra -Wpedantic -Wno-unused-parameter)
@@ -113,6 +114,7 @@ else()
         src/platform/unix/init.c
         src/platform/unix/file.c
         src/platform/unix/socket.c
+        src/interop/package_discovery.c
     )
 endif()
 if(XTL_USE_FFI)
@@ -163,6 +165,11 @@ if(XTL_USE_JIT AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
     target_include_directories(xtl SYSTEM PRIVATE
         "${XTL_SANDSTONE_DIR}/sandslab" "${XTL_SANDSTONE_DIR}/isa"
         "${XTL_THIRD_PARTY}/metatk/DSLtk")
+    if(XTL_USE_DYNAMO)
+        target_compile_definitions(xtl PRIVATE XTL_TRACE_DYNAMO=1)
+        target_include_directories(xtl SYSTEM PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../cornerstone/Dynamo/host/include")
+    endif()
 endif()
 set(XTL_PC_UTF8PROC_REQUIREMENT "")
 if(UNIX)

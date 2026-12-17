@@ -66,6 +66,16 @@ VM at the appropriate instruction. Variable accesses and Tcl calls remain VM
 operations. Unit ownership also controls the lifetime of the executable
 mappings. `-DXTL_USE_JIT=OFF` uses the portable VM throughout.
 
+On this native tier, `XTL_USE_DYNAMO=ON` (default) consults Dynamo's
+normalizer for `x + 0`, `x - 0`, and `x * 1` when the right operand is a
+constant produced within the trace. These particular identities also hold
+for Tcl's arbitrary-precision integers and cannot overflow a native `long`.
+The left operand still has its ordinary integer guard and side exit; result
+materialization and VM fallback are unchanged. Other Dynamo bit-vector
+rewrites are not applied to Tcl arithmetic. Set `-DXTL_USE_DYNAMO=OFF` to
+build the same trace tier without these rewrites. No general speedup is
+guaranteed; the pass only removes native instructions for matching traces.
+
 ## Guard epochs and command profiling (`src/runtime/jit_support.c`)
 
 - `Xtl_GuardEpoch`: bumped on every command (re)definition, deletion,

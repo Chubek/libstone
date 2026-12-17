@@ -1,0 +1,5 @@
+; A small generated adapter, not an Xtl runtime or a script compiler.
+(library XtlEval
+  (include "xtl.h")
+  (fn int xtl_eval_fixture (("Xtl_Interp *" interp) ("const char *" script))
+    "return Xtl_Eval(interp, script);"))
