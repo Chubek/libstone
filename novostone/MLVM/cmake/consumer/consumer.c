@@ -1,0 +1,58 @@
+#include <MLVM/bekern/bekern.h>
+#include <MLVM/ilkern/ilkern.h>
+#include <MLVM/optimization/pgo_pipeline.h>
+
+#include <stdio.h>
+
+static int pgo_rejects_missing_function(void)
+{
+    mlvm_k_value *result = mlvm_pgo_compile_amd64(NULL, NULL);
+    const mlvm_k_value *stage = mlvm_k_get(result, "stage");
+    const mlvm_k_value *diagnostics = mlvm_k_get(result, "diagnostics");
+    const mlvm_k_value *code = NULL;
+    if (diagnostics && diagnostics->kind == MLVM_K_ARRAY && diagnostics->as.array.len == 1)
+        code = mlvm_k_get(diagnostics->as.array.items[0], "code");
+    const int rejected = stage && stage->kind == MLVM_K_STRING &&
+                         !strcmp(stage->as.string, "place") &&
+                         code && code->kind == MLVM_K_STRING &&
+                         !strcmp(code->as.string, "invalid-cfg");
+    mlvm_k_free(result);
+    return rejected;
+}
+
+int main(void)
+{
+    const char *name = "bekern.codegen.frame_lowering";
+    mlvm_k_value *payload = mlvm_k_new(MLVM_K_OBJECT);
+    mlvm_k_value *options = mlvm_k_new(MLVM_K_OBJECT);
+    mlvm_k_value *slots = mlvm_k_new(MLVM_K_ARRAY);
+    mlvm_k_value *result = NULL;
+    int passed = 0;
+    if (!mlvm_k_push(slots, mlvm_k_string("local")) ||
+        !mlvm_k_object_set(payload, "slots", slots))
+        goto done;
+    slots = NULL;
+    if (!mlvm_k_put(payload, "slot_size", mlvm_k_integer(8)) ||
+        !mlvm_k_put(payload, "stack_alignment", mlvm_k_integer(16)) ||
+        !mlvm_k_put(options, "operation", mlvm_k_string("compute_frame_size")))
+        goto done;
+
+    if (!mlvm_catalog_find(name) || !mlvm_catalog_find("ilkern.compose.pipeline"))
+        goto done;
+    result = mlvm_ilkern_run("ilkern.invalid", NULL, NULL);
+    if (result)
+        goto done;
+    result = mlvm_bekern_run(name, payload, options);
+    const mlvm_k_value *value = mlvm_k_get(mlvm_k_get(result, "result"), "value");
+    const mlvm_k_value *size = mlvm_k_get(value, "size");
+    passed = size && size->kind == MLVM_K_INTEGER && size->as.integer == 16 &&
+             pgo_rejects_missing_function();
+done:
+    mlvm_k_free(result);
+    mlvm_k_free(slots);
+    mlvm_k_free(options);
+    mlvm_k_free(payload);
+    if (!passed)
+        fputs("installed MLVM failed the kernel, frame lowering, or PGO check\n", stderr);
+    return !passed;
+}

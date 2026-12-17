@@ -13,12 +13,12 @@ int main(void)
     mlvm_transform_inline_size_policy p = mlvm_transform_inline_size_default();
     assert(k);
     r = mlvm_transform_run(k, NULL, &input);
-    assert(r.kind == MLVM_TRANSFORM_UNCHANGED && r.data == &input);
+    assert(r.kind == MLVM_TRANSFORM_UNIMPLEMENTED && r.data == &input);
     r = mlvm_transform_run(k, "propagate_literals", &input);
-    assert(r.kind == MLVM_TRANSFORM_UNCHANGED);
+    assert(r.kind == MLVM_TRANSFORM_UNIMPLEMENTED);
     assert(mlvm_transform_run(k, "invented", &input).kind == MLVM_TRANSFORM_UNSUPPORTED);
     k = mlvm_transform_find_kernel("optimization.copy_propagation");
-    assert(mlvm_transform_run(k, "collapse_moves", &input).kind == MLVM_TRANSFORM_PASSTHROUGH);
+    assert(mlvm_transform_run(k, "collapse_moves", &input).kind == MLVM_TRANSFORM_UNIMPLEMENTED);
     assert(!mlvm_transform_find_kernel("unknown"));
     assert(mlvm_transform_licm_safe("add", NULL, 0));
     assert(!mlvm_transform_licm_safe("div", "#2", 0));

@@ -108,9 +108,68 @@ int main()
           equals(field(symbols->as.array.items[0], "name"), "renamed"), "pipeline lost stage output");
 
     auto operation = options("resolve_virtual");
-    const auto forwarded = own(mlvm_ilkern_run("ilkern.runtime", nullptr, operation.get()));
+    auto class_payload = own(mlvm_k_new(MLVM_K_OBJECT));
+    auto classes = own(mlvm_k_new(MLVM_K_OBJECT));
+    auto class_record = own(mlvm_k_new(MLVM_K_OBJECT));
+    auto methods = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(methods.get(), "draw", mlvm_k_string("Sprite.draw"));
+    set(class_record.get(), "methods", methods.release());
+    set(classes.get(), "Sprite", class_record.release());
+    set(class_payload.get(), "classes", classes.release());
+    set(class_payload.get(), "receiver", mlvm_k_string("Sprite"));
+    set(class_payload.get(), "method", mlvm_k_string("draw"));
+    const auto forwarded = own(mlvm_ilkern_run("ilkern.runtime", class_payload.get(), operation.get()));
     check(equals(field(result_value(forwarded), "routed_kernel"),
                  "domainlet.langsys.runtime.dyn_dispatch"), "aggregate resolved the wrong LANGSYS kernel");
+    check(equals(field(result_value(forwarded), "value"), "Sprite.draw"), "forward did not resolve the method");
+
+    auto failing_stages = own(mlvm_k_new(MLVM_K_ARRAY));
+    check(mlvm_k_push(failing_stages.get(), mlvm_k_string("ilkern.core.il_module")), "append module stage");
+    check(mlvm_k_push(failing_stages.get(), mlvm_k_string("langsys.optimization.constant_folding")),
+          "append unavailable stage");
+    check(mlvm_k_push(failing_stages.get(), mlvm_k_string("unused.stage")), "append skipped stage");
+    auto failing_pipeline = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(failing_pipeline.get(), "stages", failing_stages.release());
+    const auto failed = own(mlvm_ilkern_run("ilkern.compose.pipeline", failing_pipeline.get(), nullptr));
+    expect_error(failed, "unimplemented-operation");
+    const auto *failed_value = field(field(failed.get(), "result"), "value");
+    check(!field(failed_value, "composed")->as.boolean, "failed pipeline reported success");
+    check(field(field(failed_value, "data"), "module")->kind == MLVM_K_OBJECT, "pipeline lost last good output");
+    const auto *trace = field(failed_value, "stages");
+    check(trace->as.array.len == 2, "pipeline should stop at the failing stage");
+    check(equals(field(trace->as.array.items[0], "status"), "ok") &&
+          equals(field(trace->as.array.items[1], "status"), "error"), "pipeline trace was not truthful");
+    check(equals(field(trace->as.array.items[1], "operation"), "fold_constants"), "failed operation was lost");
+
+    auto lowering_rule = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(lowering_rule.get(), "lower_to", mlvm_k_string("arith.add"));
+    auto operations = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(operations.get(), "example.add", lowering_rule.release());
+    auto dialect = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(dialect.get(), "operations", operations.release());
+    auto dialect_payload = own(mlvm_k_new(MLVM_K_OBJECT));
+    auto dialect_operation = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(dialect_operation.get(), "op", mlvm_k_string("example.add"));
+    set(dialect_operation.get(), "result", mlvm_k_string("%1"));
+    set(dialect_payload.get(), "data", dialect.release());
+    set(dialect_payload.get(), "operation", dialect_operation.release());
+    operation = options("lower_operation");
+    const auto lowered = own(mlvm_ilkern_run("ilkern.core.il_dialect", dialect_payload.get(), operation.get()));
+    const auto *lowered_record = field(result_value(lowered), "operation");
+    check(equals(field(lowered_record, "op"), "arith.add") &&
+          equals(field(lowered_record, "result"), "%1"), "lowering did not preserve the operation payload");
+    auto missing_rule = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(missing_rule.get(), "op", mlvm_k_string("example.missing"));
+    set(dialect_payload.get(), "operation", missing_rule.release());
+    expect_error(own(mlvm_ilkern_run("ilkern.core.il_dialect", dialect_payload.get(), operation.get())),
+                 "unimplemented-operation");
+
+    operation = options("version_dialect");
+    const auto versioned = own(mlvm_ilkern_run("ilkern.dialects.dialect_evolution",
+                                              dialect_payload.get(), operation.get()));
+    const auto *handshake = field(result_value(versioned), "langsys");
+    check(equals(field(handshake, "status"), "error"),
+          "unavailable LANGSYS version handshake was reported as successful");
 
     auto lua = own(mlvm_k_new(MLVM_K_OBJECT));
     set(lua.get(), "code", mlvm_k_string(
@@ -141,6 +200,23 @@ int main()
     expect_error(own(mlvm_ilkern_run(entry->name, nullptr, operation.get())), "unsupported-operation");
     expect_error(own(mlvm_ilkern_run("ilkern.frontend.ast_schema_import", nullptr, nullptr)),
                  "unimplemented-operation");
+
+    constexpr char codegen_name[] = "ilkern.lowering.codegen_bridge";
+    operation = options("emit_object");
+    expect_error(own(mlvm_ilkern_run(codegen_name, nullptr, operation.get())), "invalid-input");
+    auto assembly = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(assembly.get(), "target", mlvm_k_string("amd64"));
+    set(assembly.get(), "assembly", mlvm_k_string(".text\n    ret\n"));
+    auto object = own(mlvm_ilkern_run(codegen_name, assembly.get(), operation.get()));
+#ifdef MLVM_HAVE_SANDSTONE
+    const auto *artifact = field(result_value(object), "object");
+    const auto *hex = field(artifact, "hex");
+    check(hex->kind == MLVM_K_STRING &&
+              std::string_view(hex->as.string).starts_with("7f454c46020101"),
+          "ILKERN object emission did not produce ELF64 bytes");
+#else
+    expect_error(object, "unimplemented-operation");
+#endif
 
     constexpr char bekern_name[] = "bekern.isel.instruction_selection";
     const auto *bekern_entry = mlvm_catalog_find(bekern_name);

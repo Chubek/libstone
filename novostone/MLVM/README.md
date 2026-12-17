@@ -1,5 +1,10 @@
 # MLVM
 
+Start with [BUILD.md](BUILD.md) and the [tutorial](TUTORIAL.md). See
+[ARCHITECTURE.md](ARCHITECTURE.md) for the public entry points,
+[COMPLETION.md](COMPLETION.md) for verified features and open work, and
+[coverage.json](coverage.json) for operation-by-operation coverage.
+
 MLVM includes an in-progress C11, header-only translation of
 `.aux/sources-of-truth/langsys`. Headers live in top-level subsystem directories;
 include them as, for example, `MLVM/interp/interp.h`. Each subsystem's generated
@@ -40,13 +45,11 @@ targets; it does not dynamically discover SLEIGH processor definitions.
 
 ## LANGSYS coverage
 
-The translation is **not complete**. Many source modules advertise operations
-but execute a generic fallback rather than the algorithms their names describe.
-Several translated interfaces expose typed projections of those fallback results,
-not the complete Python object, serialization, or metadata behavior. Substantive
-analysis, transform, polyhedral, and vtable implementations also cover only a
-subset of their source modules. Do not treat the presence of a kernel name as
-evidence that its advertised algorithm is implemented.
+The translation is **not complete**. Many advertised operations return
+`unimplemented-operation`. Structural operations and documented partial
+implementations cover a subset of the Python object, serialization, or
+metadata behavior. Do not treat the presence of a kernel name as evidence
+that its advertised algorithm is implemented.
 
 ## ILKERN in C++
 
@@ -60,8 +63,8 @@ resolve to the same entry.
 
 ILKERN and LANGSYS entries share `mlvm_catalog_find()` and
 `mlvm_catalog_advertisement()`. The six ILKERN aggregate catalog entries retain
-their source route metadata. Routes to LANGSYS's default and extra executors
-retain their existing structural behavior. With libisl, the polyhedral routes
+their source route metadata. Routes to LANGSYS preserve the target operation's
+coverage and diagnostics. With libisl, the polyhedral routes
 reuse MLVM's native ISL implementation. Other advertised operations without a
 native executor report `unimplemented-operation`. These include ILKERN's
 dynamic architecture bridge, several target-specific lowering operations,

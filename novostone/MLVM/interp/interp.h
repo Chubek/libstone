@@ -1,8 +1,9 @@
 #ifndef MLVM_INTERP_INTERP_H
 #define MLVM_INTERP_INTERP_H
 
-/* The source kernels are declarations with generic fallback executors, not
- * interpreter implementations. All strings and values here are borrowed. */
+/* Legacy borrowed views of source declarations and fallback payloads.
+ * Use mlvm_catalog_kernel() and mlvm_kernel_run() with the owned value API
+ * to execute the supported interpreter operations. */
 #include <stddef.h>
 #include <string.h>
 

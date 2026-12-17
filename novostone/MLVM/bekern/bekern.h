@@ -10,7 +10,13 @@ extern "C" {
 /* Run a BEKERN kernel, with or without the "domainlet." prefix.
    Payload and options are borrowed objects; NULL is accepted for either.
    The caller owns the returned envelope and frees it with mlvm_k_free().
-   Returns NULL for an unknown kernel, non-object arguments, or allocation failure. */
+   Returns NULL for an unknown kernel, non-object arguments, or allocation failure.
+
+   With Sandstone support, bekern.codegen.binary_encoding/build_binary also
+   accepts assembly, target (amd64, aarch64, riscv64), and the optional format
+   (bin by default, or elf for a relocatable object). The owned result.value
+   contains bytes and hex. Pass trusted assembly: Sandstone preprocessing
+   supports local file directives and Lua blocks. */
 mlvm_k_value *mlvm_bekern_run(const char *name, const mlvm_k_value *payload,
                               const mlvm_k_value *options);
 

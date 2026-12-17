@@ -1,8 +1,8 @@
 #ifndef MLVM_TRANSFORM_LANGSYS_H
 #define MLVM_TRANSFORM_LANGSYS_H
 
-/* Executable subset of langsys' declarative transform kernels.
- * Data is borrowed and never mutated.  This API does not perform optimization. */
+/* Declarations for langsys transform kernels. The borrowed-data interface
+ * distinguishes advertised operations from unknown operations. */
 #include <stddef.h>
 #include <string.h>
 
@@ -32,15 +32,14 @@ static const mlvm_transform_kernel mlvm_transform_kernels[] = {
 typedef enum {
     MLVM_TRANSFORM_UNSUPPORTED = 0,
     MLVM_TRANSFORM_PASSTHROUGH,
-    MLVM_TRANSFORM_UNCHANGED
+    MLVM_TRANSFORM_UNCHANGED,
+    MLVM_TRANSFORM_UNIMPLEMENTED
 } mlvm_transform_result_kind;
 
 typedef struct {
     mlvm_transform_result_kind kind;
     const char *operation;
     const void *data;
-    /* UNCHANGED corresponds to changed=false and an empty diagnostics list;
-       PASSTHROUGH corresponds to executed=true and operation. */
 } mlvm_transform_result;
 
 static inline const mlvm_transform_kernel *
@@ -69,8 +68,7 @@ mlvm_transform_run(const mlvm_transform_kernel *kernel, const char *operation,
     if (!operation) return r;
     for (i = 0; i < 5 && kernel->operations[i]; ++i)
         if (strcmp(operation, kernel->operations[i]) == 0) {
-            r.kind = strstr(operation, "fold") || strstr(operation, "propagat")
-                ? MLVM_TRANSFORM_UNCHANGED : MLVM_TRANSFORM_PASSTHROUGH;
+            r.kind = MLVM_TRANSFORM_UNIMPLEMENTED;
             return r;
         }
     return r;

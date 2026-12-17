@@ -74,6 +74,52 @@ static void test_bekern_metadata(void) {
     assert(!strcmp(mlvm_catalog_complexity(e), "O(V²)"));
 }
 
+static void test_lattice(void) {
+    mlvm_k_value *metadata, *response;
+    mlvm_k_value *p = mlvm_k_new(MLVM_K_OBJECT), *o = mlvm_k_new(MLVM_K_OBJECT);
+    mlvm_k_value *left = mlvm_k_new(MLVM_K_ARRAY), *right = mlvm_k_new(MLVM_K_ARRAY);
+    const mlvm_k_value *value, *result;
+    mlvm_kernel k;
+    assert(p && o && left && right);
+    assert(mlvm_k_push(left, mlvm_k_string("x")));
+    assert(mlvm_k_push(left, mlvm_k_string("y")));
+    assert(mlvm_k_push(left, mlvm_k_string("x")));
+    assert(mlvm_k_push(right, mlvm_k_string("z")));
+    assert(mlvm_k_push(right, mlvm_k_string("x")));
+    assert(mlvm_k_put(p, "left", left) && mlvm_k_put(p, "right", right));
+    assert(mlvm_catalog_kernel(mlvm_support_lattice_ops_entry(), NULL, NULL, &k, &metadata));
+
+    response = mlvm_kernel_run(&k, p, o);
+    result = get(response, "result");
+    str(get(result, "status"), "ok");
+    value = get(result, "value");
+    assert(value->kind == MLVM_K_ARRAY && value->as.array.len == 1);
+    str(value->as.array.items[0], "x");
+    mlvm_k_free(response);
+
+    assert(mlvm_k_put(o, "operation", mlvm_k_string("compute_join")));
+    response = mlvm_kernel_run(&k, p, o);
+    value = get(get(response, "result"), "value");
+    assert(value->kind == MLVM_K_ARRAY && value->as.array.len == 3);
+    str(value->as.array.items[0], "x");
+    str(value->as.array.items[1], "y");
+    str(value->as.array.items[2], "z");
+    mlvm_k_free(response);
+
+    assert(mlvm_k_put(o, "operation", mlvm_k_string("check_partial_order")));
+    response = mlvm_kernel_run(&k, p, o);
+    value = get(get(response, "result"), "value");
+    assert(value->kind == MLVM_K_BOOL && !value->as.boolean);
+    mlvm_k_free(response);
+    assert(mlvm_k_push(left, mlvm_k_integer(7)));
+    response = mlvm_kernel_run(&k, p, o);
+    result = get(response, "result");
+    str(get(result, "status"), "error");
+    str(get(get(result, "diagnostics")->as.array.items[0], "code"), "invalid-input");
+    mlvm_k_free(response);
+    mlvm_k_free(p); mlvm_k_free(o); mlvm_k_free(metadata);
+}
+
 int main(void) {
     const mlvm_catalog_entry *e;
     mlvm_kernel k;
@@ -105,14 +151,17 @@ int main(void) {
         mlvm_k_free(r);
     }
     test_bekern_metadata();
+    test_lattice();
     e = mlvm_concurrency_atomic_normalization_entry();
     assert(mlvm_catalog_kernel(e, NULL, NULL, &k, &metadata));
     assert(get(get(metadata, "bridge"), "patchable_to_arch")->as.boolean);
     p = mlvm_k_new(MLVM_K_OBJECT); o = mlvm_k_new(MLVM_K_OBJECT);
     assert(p && o && mlvm_k_put(p, "data", mlvm_k_integer(7)));
     r = mlvm_kernel_run(&k, p, o); assert(r);
-    str(get(get(r, "result"), "operation"), "normalize_atomic_ops");
-    assert(get(get(r, "result"), "value"));
+    result = get(r, "result");
+    str(get(result, "operation"), "normalize_atomic_ops");
+    str(get(result, "status"), "error");
+    str(get(get(result, "diagnostics")->as.array.items[0], "code"), "unimplemented-operation");
     assert(get(get(r, "metadata"), "contract"));
     mlvm_k_free(r); mlvm_k_free(metadata);
 

@@ -150,35 +150,18 @@ Value field(std::string_view key, Value value)
     return result;
 }
 
-Value dependency_result(std::string_view operation, Value value)
+Value unavailable_dependency(std::string_view operation)
 {
-    auto result = field("status", string("ok"));
+    auto result = field("status", string("error"));
     put(result.get(), "operation", string(operation));
-    put(result.get(), "value", std::move(value));
-    put(result.get(), "diagnostics", array());
+    put(result.get(), "value", clone(nullptr));
+    auto diagnostics = array();
+    auto diagnostic = field("code", string("unavailable-dependency"));
+    put(diagnostic.get(), "severity", string("error"));
+    put(diagnostic.get(), "message", string("No dependency executor is connected to this analysis."));
+    push(diagnostics.get(), std::move(diagnostic));
+    put(result.get(), "diagnostics", std::move(diagnostics));
     return result;
-}
-
-Value dependency_relay(std::string_view operation, Json value)
-{
-    auto report = field("data", clone(value));
-    put(report.get(), "operation", string(operation));
-    put(report.get(), "executed", boolean(true));
-    return dependency_result(operation, std::move(report));
-}
-
-Value dependency_validation(Json value)
-{
-    auto report = field("valid", boolean(value && (value->kind == MLVM_K_OBJECT || value->kind == MLVM_K_ARRAY)));
-    put(report.get(), "type", string(value ? mlvm_k_type(value) : "NoneType"));
-    return dependency_result("validate_input", std::move(report));
-}
-
-Value validate_mapping()
-{
-    auto report = field("valid", boolean(true));
-    put(report.get(), "type", string("dict"));
-    return dependency_result("validate_input", std::move(report));
 }
 
 Value normalized_block(Json block)
@@ -370,7 +353,7 @@ Value split_critical_edges(Json input)
     auto result = field("module", std::move(output));
     put(result.get(), "critical_edges", std::move(edges));
     put(result.get(), "split_count", integer(count));
-    put(result.get(), "langsys", validate_mapping());
+    put(result.get(), "langsys", unavailable_dependency("validate_input"));
     return result;
 }
 
@@ -440,7 +423,7 @@ Value dominance(std::string_view operation, Json input, Json payload)
     if (operation == "compute_frontiers")
         return field("frontiers", std::move(report));
     auto result = field("dominators", std::move(report));
-    put(result.get(), "langsys", dependency_relay(operation, input));
+    put(result.get(), "langsys", unavailable_dependency(operation));
     return result;
 }
 
@@ -544,7 +527,7 @@ Value simplify_loops(Json input)
     auto result = field("module", std::move(output));
     put(result.get(), "preheaders", std::move(notes));
     put(result.get(), "simplified", boolean(true));
-    put(result.get(), "langsys", validate_mapping());
+    put(result.get(), "langsys", unavailable_dependency("validate_input"));
     return result;
 }
 
@@ -607,7 +590,7 @@ Value loop_nest(std::string_view operation, Json input)
         total += report->as.object.values[i]->as.array.len;
     auto result = field("loops", std::move(report));
     put(result.get(), "total", integer(total));
-    put(result.get(), "langsys", dependency_relay(operation, input));
+    put(result.get(), "langsys", unavailable_dependency(operation));
     return result;
 }
 
@@ -721,7 +704,7 @@ Value sea_of_nodes(std::string_view operation, Json input)
     for (const auto &[value, id] : definitions)
         put(values.get(), value, string(id));
     put(graph.get(), "values", std::move(values));
-    put(graph.get(), "langsys_def_use", dependency_relay("build_def_use", module(input).get()));
+    put(graph.get(), "langsys_def_use", unavailable_dependency("build_def_use"));
     return field("sea_of_nodes", std::move(graph));
 }
 
@@ -836,9 +819,7 @@ Value taint_flow(std::string_view operation, Json input, Json payload)
         std::ranges::sort(sanitizers);
         put(result.get(), "tainted_count", integer(taint.size()));
         put(result.get(), "sanitizers", strings(sanitizers));
-        auto summary = field("keys", strings({"tainted"}));
-        put(summary.get(), "count", integer(1));
-        put(result.get(), "langsys", dependency_result("summarize", std::move(summary)));
+        put(result.get(), "langsys", unavailable_dependency("summarize"));
     }
     return result;
 }
@@ -848,7 +829,7 @@ bool allocation(std::string_view opcode)
     return one_of(opcode, {"alloca", "malloc", "calloc", "realloc", "new", "alloc"});
 }
 
-Value escape_tracking(std::string_view operation, const std::vector<Instruction> &operations, Json input)
+Value escape_tracking(std::string_view operation, const std::vector<Instruction> &operations)
 {
     struct UseCount {
         std::string op;
@@ -870,9 +851,8 @@ Value escape_tracking(std::string_view operation, const std::vector<Instruction>
                 ++use->second.escaping;
         }
     auto table = object();
-    Names escaping, allocations;
+    Names escaping;
     for (const auto &[name, use] : uses) {
-        allocations.insert(name);
         if (use.escaping)
             escaping.insert(name);
         if (operation == "decide_stack_allocation") {
@@ -887,13 +867,12 @@ Value escape_tracking(std::string_view operation, const std::vector<Instruction>
     }
     if (operation == "decide_stack_allocation") {
         auto result = field("decisions", std::move(table));
-        auto argument = field("allocations", strings(allocations));
-        put(result.get(), "langsys", dependency_relay("classify_allocation", argument.get()));
+        put(result.get(), "langsys", unavailable_dependency("classify_allocation"));
         return result;
     }
     auto result = field("escape_table", std::move(table));
     put(result.get(), "escaping", strings(escaping));
-    put(result.get(), "langsys", dependency_relay("track_capture", input));
+    put(result.get(), "langsys", unavailable_dependency("track_capture"));
     return result;
 }
 
@@ -903,7 +882,7 @@ Value escape_nullability(std::string_view operation, Json input)
         return {};
     auto operations = instructions(input);
     if (operation == "track_escape" || operation == "decide_stack_allocation")
-        return escape_tracking(operation, operations, input);
+        return escape_tracking(operation, operations);
     std::map<std::string, Names> nullable;
     Names checks;
     for (const auto &instruction : operations) {
@@ -943,7 +922,7 @@ Value escape_nullability(std::string_view operation, Json input)
     auto result = field("nullable_values", reasons_json(nullable));
     put(result.get(), "checked_values", strings(checks));
     put(result.get(), "unchecked", strings(unchecked));
-    put(result.get(), "langsys", validate_mapping());
+    put(result.get(), "langsys", unavailable_dependency("validate_input"));
     return result;
 }
 
@@ -970,31 +949,98 @@ bool literal(const std::string &value)
 
 void verify_ssa(Json input, mlvm_k_value *diagnostics)
 {
-    Names definitions;
-    auto operations = instructions(input);
+    struct Definition {
+        std::optional<std::string> block;
+        size_t ordinal = 0;
+    };
     for (auto function : items(get(input, "functions"))) {
-        Names local;
-        for (auto block : items(get(function, "blocks")))
-            for (auto instruction : items(get(block, "instructions"))) {
-                auto result = result_name(instruction);
-                if (result.empty())
-                    continue;
-                if (!local.insert(result).second)
-                    diagnostic(diagnostics, "multiple-definitions",
-                               function_name(function) + ": " + result + " defined more than once");
-                definitions.insert(result);
-            }
+        const auto name = function_name(function);
+        const auto graph = make_graph(function);
+        const auto parents = dominators(graph);
+        const auto records = items(get(function, "blocks"));
+        std::map<std::string, Definition> definitions;
+        const auto define = [&](const std::string &value, Definition location) {
+            if (!value.empty() && !definitions.try_emplace(value, std::move(location)).second)
+                diagnostic(diagnostics, "multiple-definitions", name + ": " + value + " defined more than once");
+        };
         for (auto parameter : items(get(function, "params"))) {
-            auto name = parameter->kind == MLVM_K_OBJECT ? get(parameter, "name") : parameter;
-            if (truth(name))
-                definitions.insert(repr(name));
+            const auto param_name = parameter->kind == MLVM_K_OBJECT ? get(parameter, "name") : parameter;
+            if (truth(param_name))
+                define(repr(param_name), {});
+        }
+        for (auto block : records) {
+            const auto label = block_name(block);
+            size_t ordinal = 0;
+            for (auto instruction : items(get(block, "instructions")))
+                define(result_name(instruction), {label, ordinal++});
+        }
+
+        const auto use = [&](const std::string &value, const std::string *block, size_t ordinal) {
+            const auto definition = definitions.find(value);
+            if (definition == definitions.end()) {
+                if (!literal(value))
+                    diagnostic(diagnostics, "use-without-def", name + ": operand " + value + " has no definition");
+                return;
+            }
+            if (!block || !definition->second.block)
+                return;
+            const auto &source = *definition->second.block;
+            // Same-block instruction order applies even in dead code. Cross-block
+            // dominance is defined only for uses reachable from the entry.
+            const bool available = source == *block ? definition->second.ordinal < ordinal
+                : (*block != graph.entry && !parents.contains(*block)) || dominates(parents, source, *block);
+            if (!available)
+                diagnostic(diagnostics, "def-does-not-dominate-use",
+                           name + "/" + *block + ": definition of " + value + " does not dominate its use");
+        };
+
+        for (auto block : records) {
+            const auto label = block_name(block);
+            const auto &cfg_block = graph.blocks.at(label);
+            const auto check_operands = [&](Json instruction, size_t ordinal) {
+                const auto op = opcode(instruction);
+                const auto branch = one_of(op, {"br", "branch", "jump", "cond_br", "jnz", "switch"});
+                const auto condition = either(instruction, "condition", "cond");
+                for (const auto &operand : operands(instruction))
+                    if (!(branch && cfg_block.successors.contains(operand)))
+                        use(operand, &label, ordinal);
+                if (condition && branch)
+                    use(repr(condition), &label, ordinal);
+                if (auto value = either(instruction, "value", "src"); value && one_of(op, {"ret", "return"}))
+                    use(repr(value), &label, ordinal);
+            };
+            const auto body = items(get(block, "instructions"));
+            for (size_t ordinal = 0; ordinal < body.size(); ++ordinal) {
+                const auto instruction = body[ordinal];
+                if (opcode(instruction) != "phi") {
+                    check_operands(instruction, ordinal);
+                    continue;
+                }
+                const auto incoming = items(get(instruction, "incoming"));
+                // Legacy positional phi operands do not identify their edge.
+                if (incoming.empty())
+                    for (const auto &operand : operands(instruction))
+                        use(operand, nullptr, 0);
+                for (auto edge : incoming) {
+                    const auto predecessor = name_of(either(edge, "block", "from"));
+                    const auto value = either(edge, "value", "arg");
+                    if (!value) {
+                        diagnostic(diagnostics, "phi-missing-value",
+                                   name + "/" + label + ": phi incoming from " + predecessor + " has no value");
+                        continue;
+                    }
+                    // Incoming values are used at the end of their predecessor,
+                    // not at the phi's position in the destination.
+                    use(repr(value), cfg_block.predecessors.contains(predecessor) ? &predecessor : nullptr,
+                        std::numeric_limits<size_t>::max());
+                }
+            }
+            if (auto condition = get(block, "condition"))
+                use(repr(condition), &label, body.size());
+            if (auto terminator = get(block, "terminator"))
+                check_operands(terminator, body.size());
         }
     }
-    for (const auto &instruction : operations)
-        for (const auto &operand : instruction.operands)
-            if (!definitions.contains(operand) && !literal(operand))
-                diagnostic(diagnostics, "use-without-def",
-                           instruction.function + ": operand " + operand + " has no definition");
 }
 
 void verify_phis(Json input, mlvm_k_value *diagnostics)
@@ -1008,8 +1054,12 @@ void verify_phis(Json input, mlvm_k_value *diagnostics)
                 if (opcode(instruction) != "phi")
                     continue;
                 Names incoming;
-                for (auto item : items(get(instruction, "incoming")))
-                    incoming.insert(name_of(either(item, "block", "from")));
+                for (auto item : items(get(instruction, "incoming"))) {
+                    const auto predecessor = name_of(either(item, "block", "from"));
+                    if (!incoming.insert(predecessor).second)
+                        diagnostic(diagnostics, "phi-duplicate-predecessor",
+                                   function_name(function) + "/" + label + ": duplicate phi incoming from " + predecessor);
+                }
                 if (incoming != expected)
                     diagnostic(diagnostics, "phi-predecessor-mismatch",
                                function_name(function) + "/" + label + ": phi incoming " +
@@ -1054,17 +1104,17 @@ Value verify(std::string_view operation, Json input)
         put(report.get(), "dead_blocks", integer(dead_count));
         put(report.get(), "reachability", std::move(reachability));
         if (operation == "check_reachability") {
-            put(report.get(), "langsys", dependency_relay("compute_reachable", input));
+            put(report.get(), "langsys", unavailable_dependency("compute_reachable"));
             return report;
         }
     }
     put(report.get(), "valid", boolean(diagnostics->as.array.len == 0));
     put(report.get(), "diagnostics", std::move(diagnostics));
     if (operation == "check_ssa_properties")
-        put(report.get(), "langsys", dependency_relay(operation, input));
+        put(report.get(), "langsys", unavailable_dependency(operation));
     if (operation == "verify_module") {
-        put(report.get(), "fekern", validate_mapping());
-        put(report.get(), "langsys_soundness", dependency_validation(input));
+        put(report.get(), "fekern", unavailable_dependency("validate_input"));
+        put(report.get(), "langsys_soundness", unavailable_dependency("validate_input"));
     }
     return report;
 }
@@ -1622,7 +1672,7 @@ Value alias_points_to(std::string_view operation, Json input, Json payload)
     put(report.get(), "edges_added", integer(solution.edges_added));
     auto result = field("points_to", reasons_json(solution.locations));
     put(result.get(), "report", std::move(report));
-    put(result.get(), "langsys", dependency_relay("andersen_analysis", input));
+    put(result.get(), "langsys", unavailable_dependency("andersen_analysis"));
     return result;
 }
 

@@ -109,6 +109,13 @@ void test_target_operations()
     auto bfd = result("bekern.arch.bfd_targets", "list_bfd_targets");
     check(!items(get(bfd.get(), "targets")).empty(), "BFD targets must be discoverable");
 
+    auto bmi = run("bekern.arch.amd64_bitmanip", "lower_bmi", payload.get());
+    const auto *bmi_result = get(bmi.get(), "result");
+    const auto bmi_diagnostics = items(get(bmi_result, "diagnostics"));
+    check(text(get(bmi_result, "status")) == "error" && bmi_diagnostics.size() == 1 &&
+              text(get(bmi_diagnostics.front(), "code")) == "unimplemented-operation",
+          "BMI lowering must not report successful pass-through");
+
     auto frame = object();
     auto slots = array();
     for (const auto *name : {"a", "b", "c"})
@@ -118,6 +125,102 @@ void test_target_operations()
     put(frame.get(), "stack_alignment", integer(16));
     auto lowered = result("bekern.codegen.frame_lowering", "compute_frame_size", frame.get());
     check(has_integer(get(lowered.get(), "size"), 32), "frame size did not honor stack alignment");
+}
+
+void test_rv64i_text()
+{
+    constexpr auto kernel = "bekern.arch.riscv64_encoding";
+    constexpr auto operation = "encode_rv64i";
+    // Cross-checked with LLVM MC, --triple=riscv64 -show-encoding.
+    constexpr struct {
+        const char *assembly;
+        const char *hex;
+    } cases[] = {
+        {"add x31, a0, fp", "b30f8500"},
+        {"addi a0, a1, -2048", "13850580"},
+        {"srai x5, x6, 63", "9352f343"},
+        {"sraiw a0, a1, 31", "1bd5f541"},
+        {"ld a0, -8(sp)", "033581ff"},
+        {"sd a0, -8(sp)", "233ca1fe"},
+        {"beq a0, a1, -4", "e30eb5fe"},
+        {"jal ra, -4", "eff0dfff"},
+        {"lui a0, 0xfffff", "37f5ffff"},
+        {"jalr x0, 0(ra)", "67800000"},
+    };
+    auto payload = object();
+    for (const auto &test : cases) {
+        put(payload.get(), "instruction", string(test.assembly));
+        const auto output = result(kernel, operation, payload.get());
+        check(text(get(output.get(), "hex")) == test.hex, test.assembly);
+        const auto *evidence = get(output.get(), "evidence");
+        check(text(get(evidence, "path")).starts_with(".aux/sources-of-truth/infobank/RISCV-Opdoes/"),
+              "RV64I encoding lost its source evidence");
+        check(items(get(output.get(), "relocations")).empty(), "numeric RV64I operands need no relocations");
+    }
+    put(payload.get(), "instruction", string("addi a0, a1, -2048"));
+    const auto encoded = result(kernel, operation, payload.get());
+    const auto *evidence = get(encoded.get(), "evidence");
+    check(text(get(evidence, "path")).ends_with("/rv_i") &&
+          has_integer(get(evidence, "line"), 21) &&
+          has_integer(get(evidence, "base"), 0x13) &&
+          has_integer(get(evidence, "mask"), 0x707f), "ADDI fixed-field evidence");
+    for (const auto *invalid : {"add x32, a0, x1", "addi a0, a1, 2048", "slliw a0, a1, 32",
+                                "beq a0, a1, 4096", "beq a0, a1, 3", "jal ra, label",
+                                "sd a0, -8(sp", "lui a0, 0x100000", "mul a0, a1, a2"}) {
+        put(payload.get(), "instruction", string(invalid));
+        const auto output = run(kernel, operation, payload.get());
+        check(text(get(get(output.get(), "result"), "status")) == "error", invalid);
+    }
+}
+
+void test_native_artifacts()
+{
+    constexpr auto kernel = "bekern.codegen.binary_encoding";
+    constexpr auto operation = "build_binary";
+    auto payload = object();
+    put(payload.get(), "target", string("amd64"));
+    put(payload.get(), "assembly", string("ret\n"));
+    put(payload.get(), "format", string("coff"));
+    const auto invalid = run(kernel, operation, payload.get());
+    check(text(get(get(invalid.get(), "result"), "status")) == "error", "accepted an unsupported format");
+    put(payload.get(), "format", string("bin"));
+#ifdef MLVM_HAVE_SANDSTONE
+    constexpr struct {
+        const char *target;
+        const char *assembly;
+        const char *hex;
+        int machine;
+    } cases[] = {
+        {"amd64", ".text\n.globl answer\nanswer:\n mov rax, 42\n ret\n", "48c7c02a000000c3", 62},
+        {"aarch64", ".text\n.globl answer\nanswer:\n nop\n ret\n", "1f2003d5c0035fd6", 183},
+        {"riscv64", ".text\n.globl answer\nanswer:\n addi a0, a0, 1\n ret\n", "1305150067800000", 243},
+    };
+    for (const auto &test : cases) {
+        put(payload.get(), "target", string(test.target));
+        put(payload.get(), "assembly", string(test.assembly));
+        put(payload.get(), "format", string("bin"));
+        const auto flat = result(kernel, operation, payload.get());
+        check(text(get(flat.get(), "provider")) == "sandstone" &&
+              text(get(flat.get(), "hex")) == test.hex, test.target);
+        put(payload.get(), "format", string("elf"));
+        const auto elf = result(kernel, operation, payload.get());
+        const auto bytes = items(get(elf.get(), "bytes"));
+        check(text(get(elf.get(), "hex")).starts_with("7f454c46020101") && bytes.size() >= 64 &&
+              has_integer(bytes[16], 1) && has_integer(bytes[18], test.machine) &&
+              has_integer(bytes[19], 0), "invalid ELF64 target or object type");
+    }
+    put(payload.get(), "target", string("amd64"));
+    put(payload.get(), "format", string("bin"));
+    put(payload.get(), "assembly", string("call external_symbol\n"));
+    const auto unresolved = run(kernel, operation, payload.get());
+    check(text(get(get(unresolved.get(), "result"), "status")) == "error",
+          "flat image accepted an unresolved symbol");
+#else
+    const auto missing = run(kernel, operation, payload.get());
+    const auto diagnostics = items(get(get(missing.get(), "result"), "diagnostics"));
+    check(diagnostics.size() == 1 && text(get(diagnostics.front(), "message")).find("unavailable") !=
+          std::string_view::npos, "missing Sandstone must produce a diagnostic");
+#endif
 }
 
 void test_control_flow()
@@ -170,10 +273,15 @@ void test_advertised_dispatch()
         for (size_t i = 0; i < entry.operation_count; ++i) {
             const auto operation = entry.operations[i];
             const auto envelope = run(entry.name, operation);
-            const auto diagnostics = items(get(get(envelope.get(), "result"), "diagnostics"));
+            const auto *response = get(envelope.get(), "result");
+            const auto status = text(get(response, "status"));
+            const auto diagnostics = items(get(response, "diagnostics"));
+            const auto description = std::string(entry.name) + "." + operation;
+            check(status == "ok" || (status == "error" && !diagnostics.empty()),
+                  description + " must return a result or a diagnostic");
             for (const auto *diagnostic : diagnostics)
-                check(text(get(diagnostic, "code")) != "unimplemented-operation",
-                      std::string(entry.name) + "." + operation + " did not dispatch to a native implementation");
+                check(text(get(diagnostic, "code")) != "unsupported-operation",
+                      description + " is advertised but not recognized");
         }
     }
 }
@@ -219,6 +327,8 @@ int main()
 {
     test_machine_ir();
     test_target_operations();
+    test_rv64i_text();
+    test_native_artifacts();
     test_control_flow();
     test_dispatch_errors();
     test_advertised_dispatch();

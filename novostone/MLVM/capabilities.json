@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "scope": "MLVM integration beyond the advertised operations listed in coverage.json",
+  "production_complete": false,
+  "catalog": "coverage.json",
+  "capabilities": {
+    "kernel_dispatch": {
+      "status": "partial",
+      "evidence": ["mlvm_kernel_catalog_test", "mlvm_ilkern"],
+      "open": ["Unified dynamic registration, typed compiler contexts and arenas", "Dependency-aware parallel pass manager, analysis caching and invalidation", "Source-reference parity for all LANGSYS operations"]
+    },
+    "ir": {
+      "status": "partial",
+      "evidence": ["mlvm_ir", "mlvm_ccamr_cli", "mlvm_libdsl_ccamr"],
+      "open": ["Generic user-defined regions, schemas, traits and interfaces", "Composable and parameterized Base dialects", "Generic textual MLVM IR and general ILKERN/CCAMR interchange", "IR-to-native lowering"]
+    },
+    "targets": {
+      "status": "partial",
+      "evidence": ["mlvm_bekern", "mlvm_rv64i_reproducibility", "mlvm_amd64_elf_run"],
+      "verified_execution": ["AMD64 System V Linux C caller and Sandstone-emitted relocatable ELF"],
+      "assembly_only": ["AArch64 ELF64", "RV64 ELF64"],
+      "open": ["Complete AMD64, IA-32, ARM, AArch64, RISC-V, PowerPC, MIPS and accelerator ISAs", "Cross-target ABI, relocation, object-format and execution conformance", "Provenanced latency, throughput and scheduling databases", "Unified verified instruction selection, allocation, scheduling, legalization and emission pipeline"]
+    },
+    "optimization": {
+      "status": "partial",
+      "evidence": ["mlvm_superoptimizer", "mlvm_ilkern", "mlvm_pgo", "mlvm_pgo_train", "mlvm_pgo_native", "mlvm_pgo_pipeline", "mlvm_pgo_amd64_run"],
+      "open": ["Full SCCP, GVN, DCE, ADCE, PRE, LICM, induction analysis, loop transformations, inlining and vectorization coverage", "General SSA construction and destruction, postdominance, interprocedural aliasing and memory dependence", "ActionSemantics, Datalog, CCDB, CostCC, DatabaseBasedIR, QueryBasedIR, SpeculativeIR and PCC execution integration", "Typed SMT proofs, equality saturation, floating-point, poison, undefined behavior and memory proofs", "Native PGO instrumentation, profile provenance and body identity, general native emission beyond the scalar CFG subset"]
+    },
+    "concurrency_runtime": {
+      "status": "partial",
+      "evidence": ["mlvm_plaid_test", "mlvm_runtime_test", "mlvm_interp_test_interp"],
+      "open": ["General typed channel values, cancellation and rendezvous select", "Full CCS syntax, recursion, relabeling and bisimulation", "Selective receive, supervision and monitoring", "Unified concurrency dialect, deterministic scheduler, deadlock handling and memory model", "General register/SSA interpreters, debugging and execution tracing", "Production heap management, closures, coroutines and checked FFI across MLVM runtimes"]
+    },
+    "domain_dialects": {
+      "status": "partial",
+      "evidence": ["mlvm_graphics", "mlvm_graphics_reference"],
+      "open": ["Generic Tensor, Matrix, Affine, SIMD, GPU, Parallel and Async dialect lowering", "Full geometry/path/stroke/gradient/image/typography/compositing coverage", "Display lists and hardware GPU execution", "Font, windowing and DRM adapters"]
+    },
+    "project_tools": {
+      "status": "partial",
+      "evidence": ["mlvm_ccamr_cli", "mlvm_xtl_project", "mlvm_install_consumer"],
+      "open": ["Full MLVMfile workspace and toolchain model", "Dependency solving, Git/archive/registry fetch, integrity and lockfiles", "Incremental/cached parallel builds and cross-compilation", "JIT/AOT configurations, package publishing, pass tracing and machine-readable CLI diagnostics"]
+    },
+    "release_evidence": {
+      "status": "partial",
+      "evidence": ["mlvm_catalog_reproducibility", "mlvm_libdsl_ccamr", "mlvm_libdsl_vmweave", "mlvm_amd64_elf_run", "mlvm_install_consumer"],
+      "open": ["Production IR dialect registry backed by LibDSL", "General Limestone machine pipeline and VMWeave lowering from CCAMR IR", "Continuous malformed-input fuzzing, performance baselines and cross-target differential CI"]
+    }
+  }
+}

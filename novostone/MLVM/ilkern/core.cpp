@@ -1,4 +1,5 @@
 #include "detail.hpp"
+#include "ilkern.h"
 
 #include <algorithm>
 #include <charconv>
@@ -239,8 +240,20 @@ Value il_dialect(std::string_view op, const mlvm_k_value *raw, const mlvm_k_valu
         const auto *operation = get(payload, "operation");
         if (!present(operation) && is(get(payload, "op"), MLVM_K_OBJECT))
             operation = get(payload, "op");
+        if (!is(operation, MLVM_K_OBJECT))
+            throw std::invalid_argument("operation to lower must be an object");
+        const auto *opcode = get(operation, "op");
+        const auto name = text(either(opcode, get(operation, "name")));
+        if (name.empty())
+            throw std::invalid_argument("operation to lower requires a name");
+        const auto *rule = get(operations, name);
+        const auto target = text(get(rule, "lower_to"));
+        if (target.empty())
+            return {};
+        auto lowered = clone(operation);
+        put(lowered.get(), opcode ? "op" : "name", string(target));
         auto result = wrap("dialect", clone(get(dialect.get(), "name")));
-        put(result.get(), "operation", clone(operation));
+        put(result.get(), "operation", std::move(lowered));
         put(result.get(), "lowered", boolean(true));
         return result;
     } else if (op == "describe_dialect") {
@@ -498,13 +511,12 @@ Value nested_result(std::string_view operation, Value value)
     return result;
 }
 
-// These LANGSYS dependencies use the declarative executor in the reference.
-Value langsys_result(std::string_view operation, Value input)
+Value langsys_result(const char *kernel, std::string_view operation, Value input)
 {
-    auto value = wrap("data", std::move(input));
-    put(value.get(), "operation", string(operation));
-    put(value.get(), "executed", boolean(true));
-    return nested_result(operation, std::move(value));
+    auto payload = wrap("data", std::move(input));
+    auto options = wrap("operation", string(operation));
+    auto envelope = owned(mlvm_ilkern_run(kernel, payload.get(), options.get()));
+    return clone(get(envelope.get(), "result"));
 }
 
 std::string literal_type(const mlvm_k_value *value)
@@ -714,7 +726,8 @@ Value to_cps(const mlvm_k_value *raw)
             }
         }
     }
-    auto langsys = langsys_result("build_continuation", wrap("continuations", clone(continuations.get())));
+    auto langsys = langsys_result("langsys.interp.cps_eval", "build_continuation",
+                                  wrap("continuations", clone(continuations.get())));
     auto cps = wrap("profile", string("cps"));
     put(cps.get(), "continuations", std::move(continuations));
     put(cps.get(), "calls", std::move(calls));
@@ -863,11 +876,13 @@ Value advanced_ssa(std::string_view op, const mlvm_k_value *raw, const mlvm_k_va
     std::string_view form;
     if (op == "build_pruned_ssa") {
         form = "pruned";
-        put(result.get(), "langsys_ssa", langsys_result("build_ssa", clone(ssa.get())));
+        put(result.get(), "langsys_ssa", langsys_result("langsys.ir.ssa_builder", "build_ssa",
+                                                        clone(ssa.get())));
         put(ssa.get(), "phis", pruned_phis(ssa.get()));
     } else if (op == "build_memory_ssa") {
         form = "memory";
-        put(result.get(), "langsys_mem2reg", langsys_result("promote_memory", clone(ssa.get())));
+        put(result.get(), "langsys_mem2reg", langsys_result("langsys.ir.mem2reg", "promote_memory",
+                                                            clone(ssa.get())));
         put(ssa.get(), "memory_ssa", memory_accesses(ssa.get()));
     } else if (op == "build_gated_ssa") {
         form = "gated";

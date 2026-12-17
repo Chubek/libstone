@@ -21,6 +21,7 @@ struct Invocation {
     const mlvm_k_value *metadata;
     unsigned depth;
     std::string error;
+    Value pipeline_diagnostics;
     bool unavailable = false;
 };
 
@@ -78,7 +79,31 @@ Value forward(const Invocation &call, std::string_view operation,
     return value;
 }
 
-Value pipeline(std::string_view operation, const mlvm_k_value *source, unsigned depth)
+Value emit_object(const mlvm_k_value *source)
+{
+    const auto *assembly = get(source, "assembly");
+    if (!assembly || assembly->kind != MLVM_K_STRING || text(assembly).empty())
+        throw std::invalid_argument("emit_object requires nonempty assembly and a target");
+#ifndef MLVM_HAVE_SANDSTONE
+    throw Unavailable("emit_object requires the Sandstone assembler SDK");
+#else
+    auto input = clone(source);
+    put(input.get(), "format", string("elf"));
+    auto options = object();
+    put(options.get(), "operation", string("build_binary"));
+    constexpr auto backend = "bekern.codegen.binary_encoding";
+    auto envelope = owned(mlvm_bekern_run(backend, input.get(), options.get()));
+    const auto *result = get(envelope.get(), "result");
+    check_result(result, backend);
+
+    auto value = object();
+    put(value.get(), "object", clone(get(result, "value")));
+    put(value.get(), "emitted", boolean(true));
+    return value;
+#endif
+}
+
+Value pipeline(std::string_view operation, const mlvm_k_value *source, Invocation &call)
 {
     const auto stages = items(get(source, "stages"));
     auto trace = array();
@@ -108,40 +133,60 @@ Value pipeline(std::string_view operation, const mlvm_k_value *source, unsigned 
     auto current = clone(data(source));
     for (const auto *stage : stages) {
         const auto name = text(stage->kind == MLVM_K_OBJECT ? get(stage, "module") : stage);
-        const auto *entry = find(name);
-        if (!entry)
-            throw std::invalid_argument("unknown pipeline stage: " + std::string(name));
-        const auto *overrides = get(stage, "options");
-        auto options = overrides && overrides->kind == MLVM_K_OBJECT ? clone(overrides) : object();
-        const auto *requested = get(stage, "operation");
-        if (requested && requested->kind != MLVM_K_STRING && requested->kind != MLVM_K_NULL)
-            throw std::invalid_argument("pipeline stage operation must be a string or null");
-        if (requested)
-            put(options.get(), "operation", clone(requested));
-        const auto *stage_data = get(stage, "data");
-        auto stage_input = stage_data ? clone(stage_data) : std::move(current);
-        Value payload;
-        if (std::string_view(entry->name).starts_with("bekern.") && stage_input->kind == MLVM_K_OBJECT) {
-            payload = std::move(stage_input);
-        } else {
-            payload = object();
-            put(payload.get(), "data", std::move(stage_input));
-        }
-        auto envelope = run(*entry, payload.get(), options.get(), depth + 1);
-        const auto *result = get(envelope.get(), "result");
-        check_result(result, name);
-        current = clone(get(result, "value"));
-
         auto step = object();
         put(step.get(), "module", string(name));
-        put(step.get(), "operation", clone(get(result, "operation")));
-        put(step.get(), "status", string("ok"));
+        try {
+            const auto *entry = find(name);
+            if (!entry)
+                throw std::invalid_argument("unknown pipeline stage: " + std::string(name));
+            const auto *overrides = get(stage, "options");
+            auto options = overrides && overrides->kind == MLVM_K_OBJECT ? clone(overrides) : object();
+            if (const auto *requested = get(stage, "operation"))
+                put(options.get(), "operation", clone(requested));
+            const auto *requested = get(options.get(), "operation");
+            if (requested && requested->kind != MLVM_K_STRING && requested->kind != MLVM_K_NULL)
+                throw std::invalid_argument("pipeline stage operation must be a string or null");
+
+            const auto *stage_input = get(stage, "data");
+            if (!stage_input)
+                stage_input = current.get();
+            Value payload;
+            if (std::string_view(entry->name).starts_with("bekern.") && stage_input->kind == MLVM_K_OBJECT) {
+                payload = clone(stage_input);
+            } else {
+                payload = object();
+                put(payload.get(), "data", clone(stage_input));
+            }
+            auto envelope = run(*entry, payload.get(), options.get(), call.depth + 1);
+            const auto *result = get(envelope.get(), "result");
+            put(step.get(), "operation", clone(get(result, "operation")));
+            put(step.get(), "status", clone(get(result, "status")));
+            if (text(get(result, "status")) == "ok") {
+                current = clone(get(result, "value"));
+            } else {
+                call.pipeline_diagnostics = clone(get(result, "diagnostics"));
+                put(step.get(), "value", clone(get(result, "value")));
+            }
+        } catch (const std::invalid_argument &error) {
+            auto diagnostic = object();
+            put(diagnostic.get(), "severity", string("error"));
+            put(diagnostic.get(), "code", string("invalid-input"));
+            put(diagnostic.get(), "message", string(error.what()));
+            call.pipeline_diagnostics = array();
+            push(call.pipeline_diagnostics.get(), std::move(diagnostic));
+            put(step.get(), "operation", clone(get(stage, "operation")));
+            put(step.get(), "status", string("error"));
+        }
+        if (call.pipeline_diagnostics)
+            put(step.get(), "diagnostics", clone(call.pipeline_diagnostics.get()));
         push(trace.get(), std::move(step));
+        if (call.pipeline_diagnostics)
+            break;
     }
     auto value = object();
     put(value.get(), "data", std::move(current));
     put(value.get(), "stages", std::move(trace));
-    put(value.get(), "composed", boolean(true));
+    put(value.get(), "composed", boolean(!call.pipeline_diagnostics));
     return value;
 }
 
@@ -159,7 +204,9 @@ mlvm_k_value *execute(const char *operation, const mlvm_k_value *payload,
                     return value.release();
 #endif
             if (name == "ilkern.compose.pipeline")
-                return pipeline(operation, data(payload), call.depth).release();
+                return pipeline(operation, data(payload), call).release();
+            if (name == "ilkern.lowering.codegen_bridge" && std::string_view(operation) == "emit_object")
+                return emit_object(data(payload)).release();
             if (name == "ilkern.backend.isel_suite" && std::string_view(operation) == "select_universal") {
                 const auto *source = data(payload);
                 auto input = source && source->kind == MLVM_K_OBJECT ? clone(source) : object();
@@ -211,12 +258,17 @@ Value run(const mlvm_catalog_entry &entry, const mlvm_k_value *payload,
                                 executor == "isl";
     mlvm_kernel kernel{};
     mlvm_k_value *metadata = nullptr;
-    Invocation call{entry, nullptr, depth, {}};
+    Invocation call{entry, nullptr, depth, {}, {}};
     if (!mlvm_catalog_kernel(&entry, needs_executor ? execute : nullptr, &call, &kernel, &metadata))
         throw std::bad_alloc();
     Value owned_metadata(metadata);
     call.metadata = metadata;
     auto envelope = owned(mlvm_kernel_run(&kernel, payload, options));
+    if (call.pipeline_diagnostics) {
+        auto *result = get(envelope.get(), "result");
+        put(result, "status", string("error"));
+        put(result, "diagnostics", std::move(call.pipeline_diagnostics));
+    }
     if (call.unavailable) {
         auto *diagnostics = get(get(envelope.get(), "result"), "diagnostics");
         put(diagnostics->as.array.items[0], "code", string("unimplemented-operation"));

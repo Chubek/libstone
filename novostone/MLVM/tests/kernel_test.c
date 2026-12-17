@@ -62,8 +62,14 @@ int main(void) {
     assert(get(res, "value")->kind == MLVM_K_OBJECT);
     mlvm_k_free(r);
 
-    k.executor = invalid;
     assert(mlvm_k_put(o, "operation", mlvm_k_string("fold")));
+    r = mlvm_kernel_run(&k, p, o); assert(r);
+    res = get(r, "result");
+    is_string(get(res, "status"), "error");
+    is_string(get(get(res, "diagnostics")->as.array.items[0], "code"), "unimplemented-operation");
+    mlvm_k_free(r);
+
+    k.executor = invalid;
     r = mlvm_kernel_run(&k, p, o); assert(r);
     res = get(r, "result");
     is_string(get(res, "status"), "error");

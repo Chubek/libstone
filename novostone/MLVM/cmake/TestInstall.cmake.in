@@ -1,0 +1,35 @@
+string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef suffix)
+set(work_dir "@CMAKE_CURRENT_BINARY_DIR@/install-consumer-${suffix}")
+set(config_args)
+set(ctest_config_args)
+if(NOT config STREQUAL "")
+  set(config_args --config "${config}")
+  set(ctest_config_args -C "${config}")
+endif()
+
+execute_process(
+  COMMAND "@CMAKE_COMMAND@" --install "@CMAKE_CURRENT_BINARY_DIR@"
+    --prefix "${work_dir}/prefix" ${config_args}
+  COMMAND_ERROR_IS_FATAL ANY)
+execute_process(
+  COMMAND "@CMAKE_COMMAND@" -S "@CMAKE_CURRENT_SOURCE_DIR@/cmake/consumer"
+    -B "${work_dir}/build"
+    -G "@CMAKE_GENERATOR@" -A "@CMAKE_GENERATOR_PLATFORM@" -T "@CMAKE_GENERATOR_TOOLSET@"
+    "-DMLVM_DIR=${work_dir}/prefix/@CMAKE_INSTALL_LIBDIR@/cmake/MLVM"
+    "-DCMAKE_PREFIX_PATH=@CMAKE_PREFIX_PATH@"
+    "-DSandstone_DIR=@Sandstone_DIR@"
+    "-DCMAKE_BUILD_TYPE=@CMAKE_BUILD_TYPE@"
+    "-DCMAKE_C_COMPILER=@CMAKE_C_COMPILER@"
+    "-DCMAKE_CXX_COMPILER=@CMAKE_CXX_COMPILER@"
+    "-DCMAKE_C_FLAGS=@CMAKE_C_FLAGS@"
+    "-DCMAKE_CXX_FLAGS=@CMAKE_CXX_FLAGS@"
+    "-DCMAKE_EXE_LINKER_FLAGS=@CMAKE_EXE_LINKER_FLAGS@"
+  COMMAND_ERROR_IS_FATAL ANY)
+execute_process(
+  COMMAND "@CMAKE_COMMAND@" --build "${work_dir}/build" ${config_args}
+  COMMAND_ERROR_IS_FATAL ANY)
+execute_process(
+  COMMAND "@CMAKE_CTEST_COMMAND@" --test-dir "${work_dir}/build"
+    ${ctest_config_args} --output-on-failure
+  COMMAND_ERROR_IS_FATAL ANY)
+file(REMOVE_RECURSE "${work_dir}")

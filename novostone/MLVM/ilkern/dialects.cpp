@@ -1,4 +1,5 @@
 #include "detail.hpp"
+#include "ilkern.h"
 
 #include <algorithm>
 #include <charconv>
@@ -1120,15 +1121,11 @@ Value langsys_version(std::string_view operation, Value input)
 {
     auto payload = object();
     put(payload.get(), "data", std::move(input));
-    auto result = object();
-    auto value = Value(mlvm_k_default(std::string(operation).c_str(), payload.get()));
-    if (!value)
-        throw std::bad_alloc();
-    put(result.get(), "value", std::move(value));
-    put(result.get(), "operation", string(operation));
-    put(result.get(), "status", string("ok"));
-    put(result.get(), "diagnostics", array());
-    return result;
+    auto options = object();
+    put(options.get(), "operation", string(operation));
+    const auto envelope = owned(mlvm_ilkern_run("langsys.interop.version_handshake",
+                                              payload.get(), options.get()));
+    return clone(get(envelope.get(), "result"));
 }
 
 Value dialect_evolution(std::string_view op, Request request)

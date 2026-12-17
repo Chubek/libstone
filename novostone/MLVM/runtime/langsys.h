@@ -68,7 +68,7 @@ static const mlvm_rt_kernel mlvm_rt_kernels[] = {
 typedef enum {
     MLVM_RT_EXECUTED, MLVM_RT_VALIDATION, MLVM_RT_NORMALIZED,
     MLVM_RT_SUMMARY, MLVM_RT_UNCHANGED, MLVM_RT_UNSUPPORTED,
-    MLVM_RT_INVALID_ARGUMENT, MLVM_RT_BUFFER_TOO_SMALL
+    MLVM_RT_INVALID_ARGUMENT, MLVM_RT_BUFFER_TOO_SMALL, MLVM_RT_UNIMPLEMENTED
 } mlvm_rt_result_kind;
 
 typedef struct {
@@ -130,20 +130,18 @@ static inline mlvm_rt_result mlvm_rt_run(const mlvm_rt_kernel *kernel,
     if (!r.type_name || (data->kind == MLVM_RT_DICT && data->length && !data->keys)) {
         r.kind = MLVM_RT_INVALID_ARGUMENT; return r;
     }
-    if (strstr(r.operation, "validate")) {
+    if (!strcmp(r.operation, "validate_input")) {
         r.kind = MLVM_RT_VALIDATION;
         r.valid = data->kind == MLVM_RT_DICT || data->kind == MLVM_RT_LIST || data->kind == MLVM_RT_TUPLE;
-    } else if (strstr(r.operation, "summar") || !strncmp(r.operation, "describe", 8)) {
+    } else if (!strcmp(r.operation, "summarize")) {
         r.kind = MLVM_RT_SUMMARY;
         r.count = data->kind <= MLVM_RT_STR ? data->length : 1;
-    } else if (strstr(r.operation, "normalize")) {
+    } else if (!strcmp(r.operation, "normalize")) {
         r.kind = MLVM_RT_NORMALIZED;
         r.has_normalized_flag = !kernel->extra;
         if (data->kind == MLVM_RT_DICT) r.count = data->length;
-    } else if (strstr(r.operation, "fold") || strstr(r.operation, "propagat")) {
-        r.kind = MLVM_RT_UNCHANGED;
     } else {
-        r.kind = MLVM_RT_EXECUTED;
+        r.kind = MLVM_RT_UNIMPLEMENTED;
     }
     if ((r.kind == MLVM_RT_SUMMARY || r.kind == MLVM_RT_NORMALIZED) && data->kind == MLVM_RT_DICT) {
         if (key_capacity < data->length || (data->length && !key_buffer)) {

@@ -295,6 +295,7 @@ static inline int mlvm_k_cmp_strings(const void *a, const void *b) {
     const mlvm_k_value *const *y = (const mlvm_k_value *const *)b;
     return strcmp((*x)->as.string, (*y)->as.string);
 }
+/* Explicit legacy reference projection. This does not execute compiler passes. */
 static inline mlvm_k_value *mlvm_k_default(const char *op, const mlvm_k_value *payload) {
     const mlvm_k_value *data = mlvm_k_get(payload, "data");
     mlvm_k_value *r = mlvm_k_new(MLVM_K_OBJECT), *a = NULL, *b = NULL;
@@ -369,10 +370,29 @@ static inline mlvm_k_value *mlvm_k_default(const char *op, const mlvm_k_value *p
     } else {
         if (!mlvm_k_put(r, "data", mlvm_k_clone(data)) ||
             !mlvm_k_put(r, "operation", mlvm_k_string(op)) ||
-            !mlvm_k_put(r, "executed", mlvm_k_bool(1))) goto fail;
+            !mlvm_k_put(r, "executed", mlvm_k_bool(0))) goto fail;
     }
     return r;
 fail: mlvm_k_free(a); mlvm_k_free(b); mlvm_k_free(r); return NULL;
+}
+
+/* Exact names of generic structural operations. A similarly named compiler
+   operation must supply its own executor. The CFG projection is linear. */
+static inline int mlvm_k_has_structural_operation(const char *op) {
+    return !strcmp(op, "validate") || !strcmp(op, "validate_input") ||
+           !strcmp(op, "normalize") || !strcmp(op, "summarize") ||
+           !strcmp(op, "build_cfg") || !strcmp(op, "split_blocks");
+}
+
+/* An executor may set *error to this constant to report missing semantics. */
+#define MLVM_K_UNIMPLEMENTED "no implementation for advertised operation"
+
+static inline mlvm_k_value *mlvm_k_structural(const char *op, const mlvm_k_value *payload,
+                                             const char **error) {
+    if (mlvm_k_has_structural_operation(op))
+        return mlvm_k_default(op, payload);
+    *error = MLVM_K_UNIMPLEMENTED;
+    return NULL;
 }
 
 /* _extra.execute differs from the default only in its normalize result. */
@@ -380,8 +400,8 @@ static inline mlvm_k_value *mlvm_k_extra(const char *op, const mlvm_k_value *pay
                                          const mlvm_k_value *options, void *context,
                                          const char **error) {
     mlvm_k_value *r;
-    (void)options; (void)context; (void)error;
-    r = mlvm_k_default(op, payload);
+    (void)options; (void)context;
+    r = mlvm_k_structural(op, payload, error);
     if (r && !strcmp(op, "normalize")) {
         size_t i;
         for (i = 0; i < r->as.object.len; ++i)
@@ -445,17 +465,20 @@ static inline mlvm_k_value *mlvm_kernel_run(const mlvm_kernel *k,
         free(msg);
         if (!mlvm_k_push(diags, d)) goto fail;
         value = mlvm_k_clone(p);
-    } else if (k->executor) {
-        value = k->executor(op, p, o, k->context, &error);
+    } else {
+        value = k->executor ? k->executor(op, p, o, k->context, &error)
+                            : mlvm_k_structural(op, p, &error);
         if (!value && error) {
             mlvm_k_value *d = mlvm_k_new(MLVM_K_OBJECT);
+            const char *code = strcmp(error, MLVM_K_UNIMPLEMENTED) ?
+                "invalid-input" : "unimplemented-operation";
             if (!d || !mlvm_k_put(d, "severity", mlvm_k_string("error")) ||
-                !mlvm_k_put(d, "code", mlvm_k_string("invalid-input")) ||
+                !mlvm_k_put(d, "code", mlvm_k_string(code)) ||
                 !mlvm_k_put(d, "message", mlvm_k_string(error))) { mlvm_k_free(d); goto fail; }
             if (!mlvm_k_push(diags, d)) goto fail;
             value = mlvm_k_new(MLVM_K_OBJECT);
         }
-    } else value = mlvm_k_default(op, p);
+    }
     if (!value) goto fail;
     if (!*description) {
         free(description); description = (char *)malloc(strlen(name) + 16);

@@ -882,11 +882,6 @@ Value lowering(std::string_view kernel, std::string_view op, const mlvm_k_value 
         return closure_lowering(op, value);
     if (kernel == "exception_builder")
         return exception_builder(op, value);
-    if (kernel == "codegen_bridge" && op == "emit_object") {
-        auto result = wrapped("object", mapping(value));
-        put(result.get(), "emitted", boolean(true));
-        return result;
-    }
     return {};
 }
 

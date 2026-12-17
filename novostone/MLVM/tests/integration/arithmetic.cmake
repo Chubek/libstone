@@ -1,0 +1,60 @@
+set(examples "${CMAKE_CURRENT_LIST_DIR}/../../examples")
+file(MAKE_DIRECTORY "${WORK}")
+
+function(run_checked)
+    execute_process(COMMAND ${ARGV}
+        RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    if(NOT status STREQUAL "0")
+        message(FATAL_ERROR "${ARGV} failed (${status}):\n${output}${error}")
+    endif()
+    string(STRIP "${output}" output)
+    set(output "${output}" PARENT_SCOPE)
+endfunction()
+
+if(DEFINED VMWEAVE)
+    run_checked("${VMWEAVE}" --generate -o "${WORK}" "${examples}/arithmetic_vm.lua")
+    run_checked("${VMWEAVE}" --generate -o "${WORK}/reloaded" "${WORK}/ArithmeticVM.stk00")
+    foreach(extension IN ITEMS stk00 c h compile dispatch insncode opcode tape token)
+        run_checked("${CMAKE_COMMAND}" -E compare_files
+            "${WORK}/ArithmeticVM.${extension}" "${WORK}/reloaded/ArithmeticVM.${extension}")
+    endforeach()
+    run_checked("${CC}" -std=c99 -Wall -Wextra -Werror -I "${WORK}/reloaded"
+        "${WORK}/reloaded/ArithmeticVM.c" "${examples}/arithmetic_vm.c" -o "${WORK}/arithmetic_vm")
+    set(mode "--tape")
+else()
+    set(mode "--lua")
+endif()
+
+function(check_expression expression expected)
+    run_checked("${FRONTEND}" "${mode}" "${expression}")
+    if(DEFINED VMWEAVE)
+        run_checked("${WORK}/arithmetic_vm" "${output}")
+    else()
+        file(WRITE "${WORK}/expression.lua" "${output}\n")
+        run_checked("${CLI}" compile "${WORK}/expression.lua" -o "${WORK}/expression.mlvm")
+        run_checked("${CLI}" verify "${WORK}/expression.mlvm")
+        run_checked("${CLI}" run "${WORK}/expression.mlvm")
+    endif()
+    if(NOT output STREQUAL "${expected}")
+        message(FATAL_ERROR "${expression}: expected ${expected}, got '${output}'")
+    endif()
+endfunction()
+
+check_expression("(+ (twice (- 25 6)) (* -2 -2))" 42)
+check_expression("(- 7 (twice 9))" -11)
+check_expression("-9223372036854775808" -9223372036854775808)
+
+execute_process(COMMAND "${FRONTEND}" "${mode}" "(+ 1)"
+    RESULT_VARIABLE status OUTPUT_VARIABLE rejected ERROR_VARIABLE diagnostic)
+if(NOT status STREQUAL "1" OR NOT rejected STREQUAL "" OR NOT diagnostic MATCHES "binary arithmetic form")
+    message(FATAL_ERROR "Malformed expression did not fail before emission: ${rejected}${diagnostic}")
+endif()
+
+if(DEFINED VMWEAVE)
+    run_checked("${FRONTEND}" --tape "(+ 9223372036854775807 1)")
+    execute_process(COMMAND "${WORK}/arithmetic_vm" "${output}"
+        RESULT_VARIABLE status OUTPUT_VARIABLE rejected ERROR_VARIABLE diagnostic)
+    if(NOT status STREQUAL "1" OR NOT rejected STREQUAL "" OR NOT diagnostic MATCHES "did not halt")
+        message(FATAL_ERROR "VMWeave checked overflow was not reported: ${rejected}${diagnostic}")
+    endif()
+endif()

@@ -165,13 +165,14 @@ Value normalized(Json source)
     return result;
 }
 
-Value delegated(std::string_view operation, Json input)
+Value unavailable_dependency(std::string_view operation)
 {
-    auto payload = record(field("data", clone(input)));
-    return record(field("status", string("ok")), field("operation", string(operation)),
-                  field("value", owned(mlvm_k_default(std::string(operation).c_str(),
-                                                      payload.get()))),
-                  field("diagnostics", array()));
+    auto diagnostics = array();
+    push(diagnostics.get(), record(field("code", string("unavailable-dependency")),
+                                  field("severity", string("error")),
+                                  field("message", string("No dependency executor is connected to this pass."))));
+    return record(field("status", string("error")), field("operation", string(operation)),
+                  field("value", clone(nullptr)), field("diagnostics", std::move(diagnostics)));
 }
 
 template<class Table>
@@ -366,14 +367,14 @@ Value constant_pass(std::string_view op, Json input)
     }
     if (op == "solve_sccp")
         return record(field("states", std::move(states)), field("feasible_edges", std::move(report)),
-                      field("langsys", delegated("propagate_constants", input)));
+                      field("langsys", unavailable_dependency("propagate_constants")));
     if (op == "propagate_constants")
         return record(field("module", std::move(mod)), field("replaced", integer(count)),
                       field("constants", std::move(report)));
     if (op == "prune_feasible_edges")
         return record(field("module", std::move(mod)), field("pruned_edges", std::move(edges)));
     return record(field("module", std::move(mod)), field("folded", integer(count)),
-                  field("langsys", delegated(op, module(input).get())));
+                  field("langsys", unavailable_dependency(op)));
 }
 
 using BlockMap = std::map<std::string, Json>;
@@ -437,7 +438,7 @@ Value prune_unreachable(Value mod)
                   field("pruned", integer(count)));
 }
 
-Value classify_effects(Json input, Json mod)
+Value classify_effects(Json mod)
 {
     std::map<std::string_view, std::map<std::string, long long>> counts;
     for (auto function : items(get(mod, "functions")))
@@ -459,8 +460,8 @@ Value classify_effects(Json input, Json mod)
     }
     return record(field("classification", std::move(classification)),
                   field("pure_opcodes", std::move(pure_opcodes)),
-                  field("langsys", delegated("classify_effects", input)),
-                  field("fekern", delegated("track_effects", input)));
+                  field("langsys", unavailable_dependency("classify_effects")),
+                  field("fekern", unavailable_dependency("track_effects")));
 }
 
 NameSet dead_slots(Json function)
@@ -490,22 +491,27 @@ NameSet dead_slots(Json function)
 NameSet used_values(Json function)
 {
     NameSet result;
-    for (const auto &param : names(items(get(function, "params"))))
-        result.insert(param);
     const auto add = [&](Json value) {
         if (value && value->kind == MLVM_K_STRING)
             result.insert(scalar(value));
     };
+    for (auto param : items(get(function, "params")))
+        add(param->kind == MLVM_K_OBJECT ? get(param, "name") : param);
     for (auto block : blocks(function)) {
         add(get(block, "condition"));
-        add(either(get(block, "terminator"), "condition", "cond"));
-        add(get(get(block, "terminator"), "value"));
+        const auto terminator = get(block, "terminator");
+        add(either(terminator, "condition", "cond"));
+        add(either(terminator, "value", "src"));
+        for (auto arg : operands(terminator))
+            add(arg);
     }
     each_instruction(function, [&](Json instruction) {
-        for (const auto &arg : names(operands(instruction)))
-            result.insert(arg);
-        for (auto key : {"callee", "condition", "ptr", "address"})
+        for (auto arg : operands(instruction))
+            add(arg);
+        for (auto key : {"callee", "condition", "cond", "ptr", "address"})
             add(get(instruction, key));
+        if (opcode(instruction) == "ret" || opcode(instruction) == "return")
+            add(either(instruction, "value", "src"));
         for (auto incoming : items(get(instruction, "incoming")))
             add(either(incoming, "value", "arg"));
     });
@@ -555,7 +561,7 @@ Value dead_code_pass(std::string_view op, Json input)
     if (op == "prune_unreachable")
         return prune_unreachable(std::move(mod));
     if (op == "classify_effects")
-        return classify_effects(input, mod.get());
+        return classify_effects(mod.get());
     const bool eliminate = op == "eliminate_dead_code";
     const bool stores = op == "remove_dead_stores";
     auto report = object();
@@ -574,8 +580,7 @@ Value dead_code_pass(std::string_view op, Json input)
                 const auto code = opcode(instruction);
                 const auto dest = result_name(instruction);
                 const auto args = operands(instruction);
-                if ((eliminate && !dest.empty() && !used.contains(dest) &&
-                     !has_side_effects(code) && !terminators.contains(code)) ||
+                if ((eliminate && !dest.empty() && !used.contains(dest) && pure.contains(code)) ||
                     (stores && code == "store" && !args.empty() && slots.contains(scalar(args[0])))) {
                     ++count;
                     continue;
@@ -617,7 +622,7 @@ Value dead_code_pass(std::string_view op, Json input)
         }
     }
     auto result = record(field("module", std::move(mod)),
-                         field("langsys", delegated(op, module(input).get())));
+                         field("langsys", unavailable_dependency(op)));
     if (stores) {
         put(result.get(), "removed_stores", integer(count));
         put(result.get(), "dead_slots", std::move(report));
@@ -717,13 +722,13 @@ Value value_numbering(std::string_view op, Json input)
     }
     if (op == "find_common_subexpressions")
         return record(field("common_subexpressions", std::move(report)), field("total", integer(total)),
-                      field("langsys", delegated(op, module(input).get())));
+                      field("langsys", unavailable_dependency(op)));
     if (op == "assign_value_numbers")
         return record(field("value_numbers", std::move(report)),
-                      field("langsys", delegated("assign_values", input)));
+                      field("langsys", unavailable_dependency("assign_values")));
     if (op == "fold_equivalences")
         return record(field("module", std::move(mod)), field("redundant", integer(total)),
-                      field("langsys", delegated("merge_equivalences", module(input).get())));
+                      field("langsys", unavailable_dependency("merge_equivalences")));
     return record(field("module", std::move(mod)), field("value_table", std::move(report)),
                   field("reused", integer(total)));
 }
@@ -967,33 +972,29 @@ Value thread_jumps(Value mod)
         put(updated, "blocks", std::move(kept));
         refresh_predecessors(updated);
     }
-    auto summary = record(field("threaded", clone(threaded.get())));
     return record(field("module", std::move(mod)), field("threaded", std::move(threaded)),
-                  field("total", integer(total)), field("langsys", delegated("validate_input", summary.get())));
+                  field("total", integer(total)), field("langsys", unavailable_dependency("validate_input")));
 }
 
 Value outline_cold(Value mod, Json payload)
 {
     const auto threshold = number(get(payload, "cold_threshold"), 0.1);
     auto cold = array();
-    auto labels = array();
     for (auto function : items(get(mod.get(), "functions"))) {
         for (auto block : blocks(function)) {
             const auto frequency = number(get(block, "frequency"), 1.0);
             if (!(frequency < threshold))
                 continue;
             const auto label = name(block, "entry");
-            push(labels.get(), string(label));
             push(cold.get(), record(field("function", string(name(function, "anonymous"))),
                                     field("block", string(label)),
                                     field("frequency", owned(mlvm_k_number(frequency)))));
             put(const_cast<mlvm_k_value *>(block), "outlined", boolean(true));
         }
     }
-    auto summary = record(field("cold_blocks", std::move(labels)));
     return record(field("module", std::move(mod)), field("cold_candidates", std::move(cold)),
                   field("threshold", owned(mlvm_k_number(threshold))),
-                  field("langsys", delegated("find_cold_region", summary.get())));
+                  field("langsys", unavailable_dependency("find_cold_region")));
 }
 
 Value remap_operand(Json operand, const NameMap &variables)
@@ -1549,10 +1550,9 @@ Value loop_pass(std::string_view op, Value mod)
     if (op == "ensure_preheader")
         return record(field("module", std::move(mod)), field("preheaders", std::move(report)));
     if (op == "unswitch_loop") {
-        auto summary = record(field("candidates", clone(report.get())));
         auto count = integer(report->as.array.len);
         return record(field("unswitch_candidates", std::move(report)), field("total", std::move(count)),
-                      field("langsys", delegated("find_invariant_condition", summary.get())));
+                      field("langsys", unavailable_dependency("find_invariant_condition")));
     }
     auto stats = record(field("hoisted_count", integer(total)), field("loops_processed", integer(processed)),
                         field("preheaders_created", integer(created)), field("records", std::move(report)));
@@ -1807,7 +1807,7 @@ Value rewrite_pass(std::string_view op, Json payload, Json options)
 {
     auto mod = normalized(data(payload));
     auto reports = object();
-    NameSet reported_functions, selected;
+    NameSet selected;
     if (op == "saturate")
         for (auto rule : items(get(payload, "rules")))
             selected.insert(scalar(rule));
@@ -1824,7 +1824,6 @@ Value rewrite_pass(std::string_view op, Json payload, Json options)
             NameSet roots(graph.root_order.begin(), graph.root_order.end());
             put(reports.get(), function_name, record(field("classes", integer(graph.class_count())),
                 field("nodes", integer(graph.lookup.size())), field("roots", strings(roots))));
-            reported_functions.insert(function_name);
         } else if (op == "saturate")
             put(reports.get(), function_name, saturate(graph, selected, iterations));
         else {
@@ -1834,11 +1833,9 @@ Value rewrite_pass(std::string_view op, Json payload, Json options)
                 put(reports.get(), function_name, std::move(result));
         }
     }
-    if (op == "build_egraph") {
-        auto summary = record(field("functions", strings(reported_functions)));
+    if (op == "build_egraph")
         return record(field("egraphs", std::move(reports)),
-                      field("fekern", delegated("validate_input", summary.get())));
-    }
+                      field("fekern", unavailable_dependency("validate_input")));
     return record(field(op == "saturate" ? "saturation" : "extractions", std::move(reports)));
 }
 

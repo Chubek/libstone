@@ -30,7 +30,7 @@ int main(void) {
     r = mlvm_rt_run(extra, &payload, "normalize", sorted, 2);
     assert(r.kind == MLVM_RT_NORMALIZED && !r.has_normalized_flag);
     r = mlvm_rt_run(escape, &payload, "propagate_escape", sorted, 2);
-    assert(r.kind == MLVM_RT_UNCHANGED);
+    assert(r.kind == MLVM_RT_UNIMPLEMENTED);
     r = mlvm_rt_run(escape, &payload, "summarize", sorted, 2);
     assert(r.kind == MLVM_RT_SUMMARY && r.count == 2);
     r = mlvm_rt_run(extra, &payload, "missing", sorted, 2);

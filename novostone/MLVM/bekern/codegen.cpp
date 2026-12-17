@@ -6,6 +6,14 @@
 #include <limits>
 #include <set>
 
+#ifdef MLVM_HAVE_SANDSTONE
+#include <assembler.h>
+
+#include <filesystem>
+#include <fstream>
+#include <random>
+#endif
+
 namespace mlvm::bekern::detail {
 namespace {
 
@@ -51,7 +59,7 @@ size_t count(const mlvm_k_value *value)
 
 // Several result keys are formed with Python's str(), including keys for
 // non-string arguments and spill slots. Nested strings use repr() instead.
-std::string quoted(std::string_view value)
+std::string python_quoted(std::string_view value)
 {
     const char quote = value.find('\'') != value.npos && value.find('"') == value.npos
         ? '"' : '\'';
@@ -82,7 +90,7 @@ std::string display(const mlvm_k_value *value, bool nested = false)
     case MLVM_K_NULL: return "None";
     case MLVM_K_BOOL: return value->as.boolean ? "True" : "False";
     case MLVM_K_INTEGER: return std::to_string(value->as.integer);
-    case MLVM_K_STRING: return nested ? quoted(text(value)) : std::string(text(value));
+    case MLVM_K_STRING: return nested ? python_quoted(text(value)) : std::string(text(value));
     case MLVM_K_NUMBER: {
         const double number = value->as.number;
         const double magnitude = std::abs(number);
@@ -111,7 +119,7 @@ std::string display(const mlvm_k_value *value, bool nested = false)
         for (size_t i = 0; i < value->as.object.len; ++i) {
             if (i)
                 result += ", ";
-            result += quoted(value->as.object.keys[i]) + ": ";
+            result += python_quoted(value->as.object.keys[i]) + ": ";
             result += display(value->as.object.values[i], true);
         }
         return result + '}';
@@ -251,14 +259,128 @@ Value print_assembly(const mlvm_k_value *payload)
     return result;
 }
 
+#ifdef MLVM_HAVE_SANDSTONE
+// Sandstone's native object writer takes a file path; keep that file private
+// and return its contents using the same owned value contract as flat output.
+class ObjectFile {
+public:
+    ObjectFile()
+    {
+        std::random_device random;
+        const auto temporary = std::filesystem::temp_directory_path();
+        for (int attempt = 0; attempt < 8; ++attempt) {
+            directory = temporary / ("mlvm-bekern-" + std::to_string(random()) +
+                                     "-" + std::to_string(random()));
+            if (std::filesystem::create_directory(directory))
+                break;
+            directory.clear();
+        }
+        if (directory.empty())
+            throw std::runtime_error("cannot create a temporary object directory");
+        try {
+            std::filesystem::permissions(directory, std::filesystem::perms::owner_all);
+            path = directory / "artifact.o";
+        } catch (...) {
+            cleanup();
+            throw;
+        }
+    }
+
+    ~ObjectFile() { cleanup(); }
+    ObjectFile(const ObjectFile &) = delete;
+    ObjectFile &operator=(const ObjectFile &) = delete;
+
+    std::filesystem::path path;
+
+private:
+    std::filesystem::path directory;
+
+    void cleanup() const
+    {
+        std::error_code ignored;
+        if (!path.empty())
+            std::filesystem::remove(path, ignored);
+        std::filesystem::remove(directory, ignored);
+    }
+};
+#endif
+
+Value assemble_binary(const mlvm_k_value *payload, const mlvm_k_value *assembly)
+{
+    if (!has_kind(assembly, MLVM_K_STRING))
+        throw std::invalid_argument("assembly must be a string");
+    if (get(payload, "values") || get(payload, "words"))
+        throw std::invalid_argument("assembly cannot be combined with values or words");
+    const auto target = text(get(payload, "target"));
+    if (target != "amd64" && target != "aarch64" && target != "riscv64")
+        throw std::invalid_argument("assembly target must be amd64, aarch64, or riscv64");
+    const auto *requested_format = get(payload, "format");
+    const auto format = requested_format ? text(requested_format) : "bin";
+    if (format != "bin" && format != "elf")
+        throw std::invalid_argument("assembly format must be bin or elf");
+#ifndef MLVM_HAVE_SANDSTONE
+    throw std::runtime_error("Sandstone assembler support is unavailable in this MLVM build");
+#else
+    sandstone_asm_t *context = nullptr;
+    char error[512] = {};
+    if (sandstone_asm_new_target(&context, target.data(), error, sizeof(error)) != 0)
+        throw std::runtime_error(std::string("Sandstone: ") + error);
+    const std::unique_ptr<sandstone_asm_t, decltype(&sandstone_asm_free)> owner(context, sandstone_asm_free);
+    const auto check = [context](int status) {
+        if (status != 0)
+            throw std::runtime_error(std::string("Sandstone: ") + sandstone_asm_error(context));
+    };
+
+    auto bytes = array();
+    std::string hex;
+    const auto append = [&](unsigned char byte) {
+        push(bytes.get(), integer(byte));
+        hex += hex_digits[byte >> 4];
+        hex += hex_digits[byte & 15];
+    };
+    const auto *source = text(assembly).data();
+    if (format == "bin") {
+        check(sandstone_asm_assemble_string(context, source, "<mlvm-assembly>"));
+        const std::uint8_t *image = nullptr;
+        size_t size = 0;
+        check(sandstone_asm_flat_image(context, &image, &size));
+        for (size_t i = 0; i < size; ++i)
+            append(image[i]);
+    } else {
+        const ObjectFile output;
+        check(sandstone_asm_assemble_elf(context, source, "<mlvm-assembly>", output.path.string().c_str()));
+        std::ifstream file(output.path, std::ios::binary);
+        char buffer[4096];
+        while (file.read(buffer, sizeof(buffer)) || file.gcount()) {
+            for (std::streamsize i = 0; i < file.gcount(); ++i)
+                append(static_cast<unsigned char>(buffer[i]));
+        }
+        if (!file.eof() || file.bad())
+            throw std::runtime_error("cannot read the Sandstone ELF object");
+    }
+    auto result = object();
+    put(result.get(), "size", integer(count(bytes.get())));
+    put(result.get(), "bytes", std::move(bytes));
+    put(result.get(), "hex", string(hex));
+    put(result.get(), "target", string(target));
+    put(result.get(), "format", string(format));
+    put(result.get(), "provider", string("sandstone"));
+    return result;
+#endif
+}
+
 Value binary_encoding(std::string_view operation, const mlvm_k_value *payload)
 {
     if (operation != "encode_instruction" && operation != "build_binary" &&
         operation != "encode_relocation")
         return {};
+    if (operation == "build_binary") {
+        if (const auto *assembly = get(payload, "assembly"))
+            return assemble_binary(payload, assembly);
+    }
     if (operation.starts_with("encode_") && get(payload, "instruction"))
         throw std::invalid_argument("binary_encoding: unsupported textual instruction " +
-                                    quoted(display(get(payload, "instruction"))) +
+                                    python_quoted(display(get(payload, "instruction"))) +
                                     "; use the kernel's structured encoding operation");
     auto result = object();
     if (operation == "encode_relocation") {

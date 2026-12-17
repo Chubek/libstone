@@ -4,6 +4,10 @@
 #include <stddef.h>
 #include <string.h>
 #include "kernel.h"
+#include "concurrency/execute.h"
+#include "interp/execute.h"
+#include "runtime/execute.h"
+#include "support/execute.h"
 
 typedef struct {
     const char *name, *category, *stage, *description;
@@ -14808,6 +14812,18 @@ static inline mlvm_k_value *mlvm_catalog_metadata(const mlvm_catalog_entry *entr
 fail: mlvm_k_free(m); return NULL;
 }
 
+static inline mlvm_k_value *mlvm_catalog_execute_langsys(const char *operation,
+        const mlvm_k_value *payload, const mlvm_k_value *options,
+        void *context, const char **error) {
+    const char *name = ((const mlvm_catalog_entry *)context)->name;
+    mlvm_k_executor execute = mlvm_interp_executor_for(name, operation);
+    if (!execute) execute = mlvm_runtime_executor_for(name, operation);
+    if (!execute) execute = mlvm_concurrency_executor_for(name, operation);
+    if (!execute) execute = mlvm_support_executor_for(name, operation);
+    if (execute) return execute(operation, payload, options, NULL, error);
+    return mlvm_k_structural(operation, payload, error);
+}
+
 /* out borrows entry and *metadata; the caller frees *metadata after all runs.
    Custom/ISL/native implementations require an explicit executor; never use the
    generic fallback as a substitute for one. Unknown execution paths fail. */
@@ -14822,6 +14838,10 @@ static inline int mlvm_catalog_kernel(const mlvm_catalog_entry *entry,
         if (!strcmp(entry->executor_source, "extra")) selected = mlvm_k_extra;
         else if (!strncmp(entry->name, "ilkern.", 7) ||
                  strcmp(entry->executor_source, "default")) return 0;
+        else {
+            selected = mlvm_catalog_execute_langsys;
+            context = (void *)entry;
+        }
     }
     m = mlvm_catalog_metadata(entry);
     if (!m) return 0;

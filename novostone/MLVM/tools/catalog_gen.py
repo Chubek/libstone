@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Generate the standalone catalog from kernel declarations.
+"""Generate the standalone catalog and native coverage manifest.
 
 LANGSYS and ILKERN reference declarations are read statically. BEKERN metadata
 comes from the native backend's declarative catalog.
 """
 import ast
+import argparse
+from collections import Counter
+from fnmatch import fnmatchcase
 import json
 import pathlib
 import sys
@@ -12,6 +15,18 @@ import sys
 root = pathlib.Path(__file__).resolve().parents[3]
 source = root / ".aux/sources-of-truth/langsys"
 out = root / "novostone/MLVM/catalog.h"
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--check", action="store_true", help="check for stale generated files")
+check = parser.parse_args().check
+stale = []
+
+
+def emit(path, content):
+    if check:
+        if not path.is_file() or path.read_text(encoding="utf-8") != content:
+            stale.append(str(path.relative_to(root)))
+    else:
+        path.write_text(content, encoding="utf-8")
 
 def c(s):
     return json.dumps(s, ensure_ascii=True)
@@ -39,6 +54,7 @@ def literal(node, doc, names=None):
 records = []
 modules = {}
 errors = []
+seen = set()
 ilkern_source = source.with_name("ilkern")
 memory_tree = ast.parse((ilkern_source / "memory/_model.py").read_text(encoding="utf-8"))
 memory_spec = next(stmt.value for stmt in memory_tree.body
@@ -117,6 +133,10 @@ for path in paths:
                 data[key] = list(dict.fromkeys(x.strip() for x in data[key] if x.strip()))
             layer = "ilkern" if is_ilkern else "langsys"
             data["description"] = data["description"].strip() or f"{data['name']} {layer} kernel"
+            data["declaration"] = path.relative_to(root).as_posix()
+            if data["name"] in seen:
+                raise ValueError(f"duplicate kernel {data['name']}")
+            seen.add(data["name"])
             if is_ilkern:
                 data["complexity_override"] = data.get("metadata", {}).get("contract", {}).get("complexity", "O(n)")
             group = "ilkern" if is_ilkern else path.parent.name
@@ -132,7 +152,6 @@ if errors:
 
 bekern_source = out.parent / "bekern/catalog.json"
 bekern_catalog = json.loads(bekern_source.read_text(encoding="utf-8"))
-seen = {entry["name"] for entry in records}
 for module, record in sorted(bekern_catalog["kernels"].items()):
     name = record["name"]
     if name in seen:
@@ -143,11 +162,86 @@ for module, record in sorted(bekern_catalog["kernels"].items()):
         record["metadata"]["architecture"] = bekern_catalog["architectures"][architecture]
     record["complexity_override"] = record["metadata"]["contract"]["complexity"]
     record["executor_source"] = "native"
+    record["declaration"] = bekern_source.relative_to(root).as_posix()
     modules.setdefault("bekern", []).append((module, len(records)))
     records.append(record)
 
 if "bekern" not in modules:
     sys.exit(f"{bekern_source}: no BEKERN declarations found")
+
+
+def coverage_manifest():
+    statuses = {
+        "implemented": "Native operation with source evidence; coverage does not imply full reference parity.",
+        "limited": "Native operation with an explicit restriction or approximation.",
+        "structural": "Generic record processing, with no domain-specific semantics.",
+        "metadata": "Catalog description or selection; does not execute target semantics.",
+        "optional": "Evidenced operation requires the stated build or runtime dependency.",
+        "unavailable": "Advertised operation has no native implementation.",
+        "unverified": "No operation-specific coverage determination is recorded.",
+    }
+    catalog = {entry["name"]: entry for entry in records}
+    evidence_path = out.parent / "tools/coverage_evidence.json"
+    evidence = {}
+    for rule in json.loads(evidence_path.read_text(encoding="utf-8")):
+        if rule["status"] not in statuses:
+            raise ValueError(f"{evidence_path}: unknown status {rule['status']}")
+        if rule["status"] == "optional" and not rule.get("requires"):
+            raise ValueError(f"{evidence_path}: optional evidence requires a dependency")
+        if not (root / rule["evidence"]).is_file():
+            raise ValueError(f"{evidence_path}: missing evidence {rule['evidence']}")
+        selectors = rule["kernels"] if "kernels" in rule else [rule["kernel"]]
+        for selector in selectors:
+            kernels = [name for name in catalog if fnmatchcase(name, selector)]
+            if not kernels:
+                raise ValueError(f"{evidence_path}: no kernel matches {selector}")
+            for kernel in kernels:
+                declared = catalog[kernel]["operations"]
+                for operation in declared if rule["operations"] == "*" else rule["operations"]:
+                    key = kernel, operation
+                    if operation not in declared or key in evidence:
+                        raise ValueError(f"{evidence_path}: undeclared or duplicate operation {kernel}/{operation}")
+                    evidence[key] = {field: rule[field] for field in ("status", "evidence", "note", "requires")
+                                     if field in rule}
+
+    def coverage(kernel, operation, parents=()):
+        key = kernel, operation
+        entry = catalog[kernel]
+        source = entry["executor_source"]
+        if key in parents or operation not in entry["operations"]:
+            raise ValueError(f"invalid or cyclic coverage route: {key}")
+        if source == "forward":
+            route = entry["metadata"]["routes"][operation]
+            target = route["kernel"].removeprefix("domainlet.")
+            if target not in catalog:
+                return {"status": "unavailable", "route": route,
+                        "note": "The target is not in the native catalog."}
+            result = coverage(target, route["operation"], (*parents, key))
+            return {**result, "route": route}
+        if key in evidence:
+            return evidence[key]
+        if source == "extra" or (source == "default" and operation == "summarize"):
+            return {"status": "structural", "evidence": "novostone/MLVM/kernel.h"}
+        if source == "default" and operation in ("build_cfg", "split_blocks"):
+            return {"status": "limited", "evidence": "novostone/MLVM/kernel.h",
+                    "note": "Linear instruction-to-node projection; no branch or label analysis."}
+        if source == "default":
+            return {"status": "unavailable", "evidence": "novostone/MLVM/kernel.h",
+                    "note": "No registered executor for this declarative operation."}
+        return {"status": "unverified"}
+
+    rows = []
+    for name, entry in sorted(catalog.items()):
+        for operation in entry["operations"]:
+            rows.append({"kernel": name, "operation": operation,
+                         "backend": name.split(".", 1)[0], "domain": entry["category"],
+                         "declaration": entry["declaration"], **coverage(name, operation)})
+    counts = dict(sorted(Counter(row["status"] for row in rows).items()))
+    metadata = {"schema_version": 1, "scope": "Advertised MLVM catalog operations.",
+                "status_definitions": statuses, "counts": counts}
+    return (json.dumps(metadata, indent=2).removesuffix("\n}") + ',\n  "operations": [\n' +
+            ",\n".join("    " + json.dumps(row) for row in rows) + "\n  ]\n}\n")
+
 
 header = r'''/* Generated by tools/catalog_gen.py; declarative metadata, not execution. */
 #ifndef MLVM_CATALOG_H
@@ -155,6 +249,10 @@ header = r'''/* Generated by tools/catalog_gen.py; declarative metadata, not exe
 #include <stddef.h>
 #include <string.h>
 #include "kernel.h"
+#include "concurrency/execute.h"
+#include "interp/execute.h"
+#include "runtime/execute.h"
+#include "support/execute.h"
 
 typedef struct {
     const char *name, *category, *stage, *description;
@@ -368,6 +466,18 @@ parts.append(r'''    return m;
 fail: mlvm_k_free(m); return NULL;
 }
 
+static inline mlvm_k_value *mlvm_catalog_execute_langsys(const char *operation,
+        const mlvm_k_value *payload, const mlvm_k_value *options,
+        void *context, const char **error) {
+    const char *name = ((const mlvm_catalog_entry *)context)->name;
+    mlvm_k_executor execute = mlvm_interp_executor_for(name, operation);
+    if (!execute) execute = mlvm_runtime_executor_for(name, operation);
+    if (!execute) execute = mlvm_concurrency_executor_for(name, operation);
+    if (!execute) execute = mlvm_support_executor_for(name, operation);
+    if (execute) return execute(operation, payload, options, NULL, error);
+    return mlvm_k_structural(operation, payload, error);
+}
+
 /* out borrows entry and *metadata; the caller frees *metadata after all runs.
    Custom/ISL/native implementations require an explicit executor; never use the
    generic fallback as a substitute for one. Unknown execution paths fail. */
@@ -382,6 +492,10 @@ static inline int mlvm_catalog_kernel(const mlvm_catalog_entry *entry,
         if (!strcmp(entry->executor_source, "extra")) selected = mlvm_k_extra;
         else if (!strncmp(entry->name, "ilkern.", 7) ||
                  strcmp(entry->executor_source, "default")) return 0;
+        else {
+            selected = mlvm_catalog_execute_langsys;
+            context = (void *)entry;
+        }
     }
     m = mlvm_catalog_metadata(entry);
     if (!m) return 0;
@@ -413,7 +527,7 @@ static inline mlvm_k_value *mlvm_catalog_advertisement(const mlvm_catalog_entry 
 }
 #endif
 ''')
-out.write_text("".join(parts), encoding="utf-8")
+emit(out, "".join(parts))
 
 for category, entries in modules.items():
     guard = f"MLVM_{category.upper()}_MODULES_H"
@@ -429,7 +543,12 @@ for category, entries in modules.items():
         )
     parts.append("\n#endif\n")
     destination = out.parent / category / "modules.h"
-    destination.parent.mkdir(exist_ok=True)
-    destination.write_text("".join(parts), encoding="utf-8")
+    if not check:
+        destination.parent.mkdir(exist_ok=True)
+    emit(destination, "".join(parts))
 
-print(f"generated {len(records)} advertisements", file=sys.stderr)
+emit(out.parent / "coverage.json", coverage_manifest())
+if stale:
+    sys.exit("stale generated files: " + ", ".join(stale))
+print(f"{'checked' if check else 'generated'} {len(records)} advertisements and operation coverage",
+      file=sys.stderr)

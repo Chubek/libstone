@@ -1,7 +1,11 @@
 @PACKAGE_INIT@
 
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+if(@mlvm_enable_sandstone@ AND NOT TARGET Sandstone::assembler)
+  find_dependency(Sandstone CONFIG)
+endif()
 if(@mlvm_enable_isl@)
-  include(CMakeFindDependencyMacro)
   find_dependency(PkgConfig)
   pkg_check_modules(MLVM_ISL QUIET IMPORTED_TARGET isl)
   if(NOT MLVM_ISL_FOUND)

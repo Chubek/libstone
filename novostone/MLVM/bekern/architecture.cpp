@@ -756,10 +756,28 @@ Value encoded_bytes(const Bytes &bytes)
     return result;
 }
 
+enum class RvForm { none, upper, jump, branch, memory, store, registers, immediate, shift64, shift32 };
+enum class RvSource { base, rv64 };
+
+struct RvEncoding {
+    Text mnemonic;
+    RvForm form;
+    std::uint32_t base;
+    std::uint32_t mask;
+    RvSource source;
+    Int source_line;
+    Int limestone_line;
+};
+
+constexpr RvEncoding rv64i_encodings[] = {
+#include "rv64i_facts.inc"
+};
+
 struct EncodedInstruction {
     Bytes bytes;
     std::string symbol;
     Int relocation_offset = 0;
+    const RvEncoding *rv64i = nullptr;
 };
 
 Value relocations(const EncodedInstruction &encoded, Int base_offset = 0)
@@ -782,6 +800,18 @@ Value instruction_result(const EncodedInstruction &encoded, Text instruction)
     put(result.get(), "relocations", relocations(encoded));
     put(result.get(), "size", integer(static_cast<Int>(encoded.bytes.size())));
     put(result.get(), "instruction", string(instruction));
+    if (const auto *encoding = encoded.rv64i) {
+        auto evidence = object();
+        const auto source = encoding->source == RvSource::base ? "rv_i" : "rv64_i";
+        put(evidence.get(), "path",
+            string(std::string(".aux/sources-of-truth/infobank/RISCV-Opdoes/extensions/") + source));
+        put(evidence.get(), "line", integer(encoding->source_line));
+        put(evidence.get(), "base", integer(encoding->base));
+        put(evidence.get(), "mask", integer(encoding->mask));
+        put(evidence.get(), "verified_path", string("limestone/metacode/infobank/isa/riscv64.isa"));
+        put(evidence.get(), "verified_line", integer(encoding->limestone_line));
+        put(result.get(), "evidence", std::move(evidence));
+    }
     return result;
 }
 
@@ -811,18 +841,123 @@ std::vector<Text> operands(Text instruction)
     return result;
 }
 
+std::uint32_t rv_register(Text operand)
+{
+    const auto name = lower(operand);
+    Int number = 0;
+    if (name.starts_with('x') && parse_int(Text(name).substr(1), number) &&
+        number >= 0 && number <= 31 && name == "x" + std::to_string(number))
+        return static_cast<std::uint32_t>(number);
+    // RISC-V integer ABI aliases, in register encoding order.
+    constexpr Text aliases[] = {
+        "zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2", "s0", "s1",
+        "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "s2", "s3",
+        "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "t3", "t4", "t5", "t6",
+    };
+    if (name == "fp")
+        return 8;
+    const auto match = std::find(std::begin(aliases), std::end(aliases), name);
+    if (match == std::end(aliases))
+        throw std::invalid_argument("invalid RV64I register: " + name);
+    return static_cast<std::uint32_t>(match - std::begin(aliases));
+}
+
+std::uint32_t rv_immediate(Text operand, unsigned bits, bool signed_, unsigned alignment = 1)
+{
+    Int value = 0;
+    const auto limit = Int{1} << (bits - signed_);
+    if (!parse_int(operand, value, 0) || value < (signed_ ? -limit : 0) || value >= limit ||
+        value % alignment != 0)
+        throw std::invalid_argument("out-of-range, unaligned, or nonnumeric RV64I immediate: " +
+                                    std::string(operand));
+    return static_cast<std::uint32_t>(value) & ((std::uint32_t{1} << bits) - 1);
+}
+
+std::uint32_t rv_operand_bits(RvForm form, const std::vector<Text> &args)
+{
+    const auto require = [&](size_t count) {
+        if (args.size() != count)
+            throw std::invalid_argument("wrong number of RV64I operands");
+    };
+    switch (form) {
+    case RvForm::none:
+        require(0);
+        return 0;
+    case RvForm::upper:
+        require(2);
+        return (rv_register(args[0]) << 7) | (rv_immediate(args[1], 20, false) << 12);
+    case RvForm::jump: {
+        require(2);
+        const auto imm = rv_immediate(args[1], 21, true, 2);
+        return (rv_register(args[0]) << 7) | (imm & 0x0ff000) |
+               ((imm & 0x000800) << 9) | ((imm & 0x0007fe) << 20) |
+               ((imm & 0x100000) << 11);
+    }
+    case RvForm::branch: {
+        require(3);
+        const auto imm = rv_immediate(args[2], 13, true, 2);
+        return (rv_register(args[0]) << 15) | (rv_register(args[1]) << 20) |
+               ((imm & 0x800) >> 4) | ((imm & 0x01e) << 7) |
+               ((imm & 0x7e0) << 20) | ((imm & 0x1000) << 19);
+    }
+    case RvForm::memory:
+    case RvForm::store: {
+        require(2);
+        const auto open = args[1].find('(');
+        if (open == Text::npos || !args[1].ends_with(')'))
+            throw std::invalid_argument("RV64I memory operand must use offset(register)");
+        const auto offset = trim(args[1].substr(0, open));
+        const auto base = rv_register(trim(args[1].substr(open + 1, args[1].size() - open - 2)));
+        const auto imm = offset.empty() ? 0 : rv_immediate(offset, 12, true);
+        const auto reg = rv_register(args[0]);
+        if (form == RvForm::store)
+            return (base << 15) | (reg << 20) | ((imm & 0x01f) << 7) | ((imm & 0xfe0) << 20);
+        return (base << 15) | (reg << 7) | (imm << 20);
+    }
+    case RvForm::registers:
+        require(3);
+        return (rv_register(args[0]) << 7) | (rv_register(args[1]) << 15) |
+               (rv_register(args[2]) << 20);
+    case RvForm::immediate:
+    case RvForm::shift64:
+    case RvForm::shift32: {
+        require(3);
+        const bool signed_ = form == RvForm::immediate;
+        const unsigned width = signed_ ? 12 : (form == RvForm::shift64 ? 6 : 5);
+        return (rv_register(args[0]) << 7) | (rv_register(args[1]) << 15) |
+               (rv_immediate(args[2], width, signed_) << 20);
+    }
+    }
+    throw std::logic_error("invalid RV64I encoding form");
+}
+
 EncodedInstruction fixed_instruction(Text arch, Text operation, Text instruction)
 {
+    instruction = trim(instruction);
+    const auto mnemonic = first_token(instruction);
+    auto key = lower(mnemonic);
+    const auto args = operands(instruction);
+    if (arch == "riscv64" && operation == "encode_rv64i") {
+        for (const auto &encoding : rv64i_encodings) {
+            if (encoding.mnemonic != key)
+                continue;
+            const auto fields = rv_operand_bits(encoding.form, args);
+            if (fields & encoding.mask)
+                throw std::logic_error("RV64I operand fields overlap fixed bits");
+            EncodedInstruction result;
+            append_bytes(result.bytes, encoding.base | fields, 4);
+            result.rv64i = &encoding;
+            return result;
+        }
+    }
     if (arch == "ppc32") arch = "ppc64";
     if (arch == "mips32") arch = "mips64";
     if (arch == "loongarch32") arch = "loongarch64";
     if (arch == "riscv32") arch = "riscv64";
     auto target = std::find_if(std::begin(fixed_targets), std::end(fixed_targets),
                                [arch](const auto &item) { return item.arch == arch; });
-    const auto mnemonic = first_token(instruction);
-    std::string key = lower(mnemonic);
     bool first = true;
-    for (auto operand : operands(trim(instruction))) {
+    for (auto operand : args) {
         key += first ? ' ' : ',';
         key += lower(operand);
         first = false;
@@ -1200,24 +1335,6 @@ Value extension_operation(Text name, Text operation, Json payload, Json options)
         auto result = object();
         put(result.get(), "count", integer(static_cast<Int>(records->as.array.len)));
         put(result.get(), key, std::move(records));
-        return result;
-    }
-    if (one_of(operation, {
-            "lower_vzeroupper", "lower_bmi", "lower_bmi2", "lower_adx", "fuse_multiply_add",
-            "lower_x87", "lower_sse_fp", "lower_fp16", "lower_bfloat16", "lower_popcnt",
-            "lower_vfp", "lower_xmega", "lower_rmw", "lower_btf", "lower_vsx_loads", "lower_zc",
-            "lower_zba", "lower_address_generation", "lower_zbb", "lower_zbc", "lower_zbs",
-            "lower_clz_ctz", "lower_v2", "lower_saturation", "lower_circular_addressing",
-            "lower_texture_ops"})) {
-        // Extension requests outside the native-width families retain their
-        // instruction stream and width for a later target-specific lowering.
-        auto instructions = array();
-        for (auto item : require_sequence(field(payload, "simd_ops", get(payload, "instructions")), "simd_ops"))
-            push(instructions.get(), clone(item));
-        auto result = object();
-        put(result.get(), "instructions", std::move(instructions));
-        put(result.get(), "vector_width", clone(get(payload, "vector_width")));
-        put(result.get(), "extension", string(operation.starts_with("lower_") ? operation.substr(6) : operation));
         return result;
     }
     if (operation == "emit_btf_sections") {
