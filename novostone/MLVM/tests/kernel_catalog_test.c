@@ -1,4 +1,5 @@
 #include "MLVM/analyzer/modules.h"
+#include "MLVM/bekern/modules.h"
 #include "MLVM/concurrency/modules.h"
 #include "MLVM/extcc/modules.h"
 #include "MLVM/ffi/modules.h"
@@ -30,6 +31,49 @@ static mlvm_k_value *custom(const char *op, const mlvm_k_value *p,
     ++*(int *)ctx;
     return mlvm_k_string(op);
 }
+
+static void test_bekern_metadata(void) {
+    const mlvm_catalog_entry *e = mlvm_bekern_arch_amd64_abi_entry();
+    mlvm_k_value *advertisement = mlvm_catalog_advertisement(e);
+    const mlvm_k_value *metadata = get(advertisement, "metadata");
+    const mlvm_k_value *architecture = get(metadata, "architecture");
+    const mlvm_k_value *registers = get(get(architecture, "registers"), "gpr");
+    const mlvm_k_value *contract = get(metadata, "contract");
+    const mlvm_k_value *invariants = get(contract, "invariants");
+    const mlvm_k_value *operation = get(get(contract, "operation_contracts"), "classify_arg");
+    mlvm_k_value *owned_metadata;
+
+    str(get(metadata, "layer"), "bekern");
+    str(get(metadata, "category"), "arch");
+    str(get(metadata, "stage"), "backend");
+    str(get(architecture, "isa"), "AMD64 / x86-64");
+    str(get(architecture, "object_format"), "ELF64");
+    assert(registers->kind == MLVM_K_ARRAY && registers->as.array.len == 16);
+    str(registers->as.array.items[0], "rax");
+    str(get(get(architecture, "abi"), "name"), "SysV AMD64");
+    str(get(contract, "family"), "amd64");
+    str(get(contract, "algorithm"), "amd64 abi");
+    assert(get(contract, "deterministic")->kind == MLVM_K_BOOL);
+    assert(get(contract, "deterministic")->as.boolean);
+    assert(invariants->kind == MLVM_K_ARRAY && invariants->as.array.len == 2);
+    str(invariants->as.array.items[0], "machine IR remains well-formed");
+    str(invariants->as.array.items[1], "register and calling-convention constraints are preserved");
+    str(get(operation, "name"), "classify_arg");
+    str(get(operation, "failure"), "diagnostics");
+    assert(get(operation, "pure")->kind == MLVM_K_BOOL);
+    assert(get(operation, "pure")->as.boolean);
+    mlvm_k_free(advertisement);
+
+    e = mlvm_bekern_arch_bfd_targets_entry();
+    owned_metadata = mlvm_catalog_metadata(e);
+    str(get(owned_metadata, "tool"), "bfd");
+    str(get(owned_metadata, "backend"), "object-format");
+    mlvm_k_free(owned_metadata);
+
+    e = mlvm_bekern_regalloc_linear_scan_entry();
+    assert(!strcmp(mlvm_catalog_complexity(e), "O(V²)"));
+}
+
 int main(void) {
     const mlvm_catalog_entry *e;
     mlvm_kernel k;
@@ -53,8 +97,14 @@ int main(void) {
         assert(get(capabilities, "operations")->as.array.len == mlvm_catalog[i].operation_count);
         assert(get(get(capabilities, "operation_contracts"), mlvm_catalog[i].operations[0]));
         assert(get(get(r, "resources"), "memory_mb")->as.integer == 64);
+        if (!strncmp(mlvm_catalog[i].name, "bekern.", 7)) {
+            str(get(get(r, "metadata"), "layer"), "bekern");
+            assert(!mlvm_catalog_kernel(&mlvm_catalog[i], NULL, NULL, &k, &metadata));
+            assert(!metadata);
+        }
         mlvm_k_free(r);
     }
+    test_bekern_metadata();
     e = mlvm_concurrency_atomic_normalization_entry();
     assert(mlvm_catalog_kernel(e, NULL, NULL, &k, &metadata));
     assert(get(get(metadata, "bridge"), "patchable_to_arch")->as.boolean);
@@ -93,6 +143,13 @@ int main(void) {
     assert(mlvm_k_put(o, "operation", mlvm_k_string("compute_schedule")));
     r = mlvm_kernel_run(&k, p, o); assert(r && calls == 1);
     str(get(get(r, "result"), "value"), "compute_schedule");
+    mlvm_k_free(r); mlvm_k_free(metadata);
+
+    e = mlvm_bekern_arch_amd64_abi_entry();
+    assert(mlvm_catalog_kernel(e, custom, &calls, &k, &metadata));
+    assert(mlvm_k_put(o, "operation", mlvm_k_string("lower_to_sysv")));
+    r = mlvm_kernel_run(&k, p, o); assert(r && calls == 2);
+    str(get(get(r, "result"), "value"), "lower_to_sysv");
     mlvm_k_free(r); mlvm_k_free(metadata);
     mlvm_k_free(p); mlvm_k_free(o);
     puts("kernel catalog tests passed");

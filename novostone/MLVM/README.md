@@ -11,6 +11,38 @@ executor. Regenerate these headers with `python3 novostone/MLVM/tools/catalog_ge
 Consult each header for its types, ownership rules, and supported operations.
 The polyhedral header additionally requires ISL headers and library.
 
+## BEKERN compiler backend
+
+`bekern/` contains the Python backend for target descriptions, instruction
+selection, scheduling, register allocation, layout, peepholes, and code
+generation. From the repository root, run a kernel by its advertised name:
+
+```sh
+PYTHONPATH=novostone/MLVM python3 -c '
+from bekern import run
+result = run("bekern.regalloc.live_interval",
+             {"instructions": [{"opcode": "const", "defs": ["v0"]}]},
+             operation="compute_intervals")
+print(result["result"])
+'
+```
+
+`bekern.find_kernel(name)` returns a kernel and its advertisement, or `None`
+for an unknown name. Both Python functions accept `bekern.*` and
+`domainlet.bekern.*` names. For a CMake installation, put
+`<prefix>/share/MLVM/python` on `PYTHONPATH` (using the configured data directory
+if it differs from `share`). The Python package requires Python 3.10+.
+Universal instruction selection uses `z3-solver`; SLEIGH integration uses
+`domsleigh` and can use a library configured via `SLEIGH_LIB`.
+
+C and C++ callers can include `MLVM/bekern/modules.h` or look up the same
+canonical `bekern.*` names with `mlvm_catalog_find()`. The C catalog includes
+the operation contracts and available architecture metadata. Execution is
+provided by Python; to use a BEKERN entry with `mlvm_catalog_kernel()` from C,
+pass an explicit executor.
+
+## LANGSYS coverage
+
 The translation is **not complete**. Many source modules advertise operations
 but execute a generic fallback rather than the algorithms their names describe.
 Several translated interfaces expose typed projections of those fallback results,

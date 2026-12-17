@@ -49,10 +49,13 @@ install(TARGETS mlvm mlvm_ilkern EXPORT MLVMTargets
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(FILES kernel.h catalog.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM)
 install(FILES ilkern/ilkern.h ilkern/modules.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/ilkern)
+install(FILES bekern/modules.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/bekern)
 install(DIRECTORY analyzer concurrency extcc ffi generator interop interp
   intrinsics ir memory optimization polyhedral runtime support transformer validator
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM
   FILES_MATCHING PATTERN "*.h")
+install(DIRECTORY bekern DESTINATION ${CMAKE_INSTALL_DATADIR}/MLVM/python
+  FILES_MATCHING PATTERN "*.py" PATTERN "tests" EXCLUDE PATTERN "__pycache__" EXCLUDE)
 install(EXPORT MLVMTargets NAMESPACE MLVM::
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/MLVM)
 configure_package_config_file(cmake/MLVMConfig.cmake.in
@@ -96,4 +99,11 @@ if((CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND BUILD_TESTING) OR NOV
     target_compile_definitions(mlvm_test_ilkern PRIVATE MLVM_HAVE_ISL)
   endif()
   add_test(NAME mlvm_ilkern COMMAND mlvm_test_ilkern)
+
+  find_package(Python3 3.10 QUIET COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME mlvm_bekern_python
+      COMMAND "${Python3_EXECUTABLE}" -B -m unittest discover -s bekern/tests -t .
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  endif()
 endif()

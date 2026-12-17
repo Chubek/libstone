@@ -141,5 +141,25 @@ int main()
     expect_error(own(mlvm_ilkern_run(entry->name, nullptr, operation.get())), "unsupported-operation");
     expect_error(own(mlvm_ilkern_run("ilkern.frontend.ast_schema_import", nullptr, nullptr)),
                  "unimplemented-operation");
+
+    constexpr char bekern_name[] = "bekern.isel.instruction_selection";
+    const auto *bekern_entry = mlvm_catalog_find(bekern_name);
+    check(mlvm_catalog_advertises(bekern_entry, "select_instructions"),
+          "BEKERN instruction selection is missing from the MLVM catalog");
+    operation = options("select_instructions");
+    const auto bekern = own(mlvm_ilkern_run(bekern_name, nullptr, operation.get()));
+    check(equals(field(bekern.get(), "kernel"), bekern_name), "wrong BEKERN kernel name");
+    expect_error(bekern, "unimplemented-operation");
+
+    auto backend_stages = own(mlvm_k_new(MLVM_K_ARRAY));
+    auto backend_stage = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(backend_stage.get(), "module", mlvm_k_string("domainlet.bekern.isel.instruction_selection"));
+    set(backend_stage.get(), "operation", mlvm_k_string("select_instructions"));
+    check(mlvm_k_push(backend_stages.get(), backend_stage.release()), "append BEKERN stage");
+    auto backend_pipeline = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(backend_pipeline.get(), "stages", backend_stages.release());
+    expect_error(own(mlvm_ilkern_run("ilkern.compose.pipeline", backend_pipeline.get(), nullptr)),
+                 "unimplemented-operation");
+
     check(!mlvm_ilkern_run("missing.kernel", nullptr, nullptr), "unknown name should return NULL");
 }

@@ -215,7 +215,7 @@ static inline mlvm_k_value *mlvm_kernel_advertisement(const mlvm_kernel *kernel)
 {
     mlvm_k_value *result, *capabilities, *resources, *metadata, *operations;
     const mlvm_k_value *contract, *algorithm, *complexity, *operation_contracts;
-    const char *stem;
+    const char *stem, *layer = "langsys";
     size_t i;
     if (!kernel || !kernel->name || !kernel->category || !kernel->stage) return NULL;
     result = mlvm_k_new(MLVM_K_OBJECT);
@@ -229,6 +229,8 @@ static inline mlvm_k_value *mlvm_kernel_advertisement(const mlvm_kernel *kernel)
     operation_contracts = mlvm_k_get(contract, "operation_contracts");
     stem = strrchr(kernel->name, '.');
     stem = stem ? stem + 1 : kernel->name;
+    if (!strncmp(kernel->name, "ilkern.", 7)) layer = "ilkern";
+    if (!strncmp(kernel->name, "bekern.", 7)) layer = "bekern";
     if (!result || !capabilities || !resources || !metadata || !operations ||
         !mlvm_k_put(result, "name", mlvm_k_string(kernel->name)) ||
         !mlvm_k_put(result, "version", mlvm_k_string("1.0.0")) ||
@@ -243,8 +245,7 @@ static inline mlvm_k_value *mlvm_kernel_advertisement(const mlvm_kernel *kernel)
                    mlvm_k_new(MLVM_K_OBJECT)) ||
         !mlvm_k_put(resources, "memory_mb", mlvm_k_integer(64)) ||
         !mlvm_k_put(resources, "compute_intensity", mlvm_k_string("medium")) ||
-        !mlvm_k_put(metadata, "layer", mlvm_k_string(
-                    !strncmp(kernel->name, "ilkern.", 7) ? "ilkern" : "langsys")) ||
+        !mlvm_k_put(metadata, "layer", mlvm_k_string(layer)) ||
         !mlvm_k_put(metadata, "category", mlvm_k_string(kernel->category)) ||
         !mlvm_k_put(metadata, "stage", mlvm_k_string(kernel->stage)) ||
         !mlvm_k_put(metadata, "operations", mlvm_k_clone(operations)) ||

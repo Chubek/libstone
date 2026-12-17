@@ -144,6 +144,9 @@ mlvm_k_value *execute(const char *operation, const mlvm_k_value *payload,
     try {
         try {
             const std::string_view name = call.entry.name;
+            const std::string_view executor_source = call.entry.executor_source;
+            if (executor_source == "python")
+                throw Unavailable(std::string(name) + "." + operation + " requires a Python executor");
 #ifdef MLVM_HAVE_ISL
             if (name.starts_with("langsys.polyhedral."))
                 if (auto value = polyhedral(name, operation, payload, options))
@@ -151,7 +154,7 @@ mlvm_k_value *execute(const char *operation, const mlvm_k_value *payload,
 #endif
             if (name == "ilkern.compose.pipeline")
                 return pipeline(operation, data(payload), call.depth).release();
-            if (std::string_view(call.entry.executor_source) == "forward")
+            if (executor_source == "forward")
                 return forward(call, operation, payload, options).release();
             constexpr std::array<Executor, 8> executors{
                 core, analysis, optimization, lowering, compute, dialects, frontend, metaprogramming
@@ -182,11 +185,12 @@ Value run(const mlvm_catalog_entry &entry, const mlvm_k_value *payload,
         throw std::invalid_argument("pipeline nesting limit exceeded");
     const std::string_view name = entry.name;
     const std::string_view executor = entry.executor_source;
-    const bool native = name.starts_with("ilkern.") || executor == "custom" || executor == "isl";
+    const bool needs_executor = name.starts_with("ilkern.") || executor == "custom" ||
+                                executor == "isl" || executor == "python";
     mlvm_kernel kernel{};
     mlvm_k_value *metadata = nullptr;
     Invocation call{entry, nullptr, depth, {}};
-    if (!mlvm_catalog_kernel(&entry, native ? execute : nullptr, &call, &kernel, &metadata))
+    if (!mlvm_catalog_kernel(&entry, needs_executor ? execute : nullptr, &call, &kernel, &metadata))
         throw std::bad_alloc();
     Value owned_metadata(metadata);
     call.metadata = metadata;
