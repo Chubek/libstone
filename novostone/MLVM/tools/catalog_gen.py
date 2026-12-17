@@ -16,15 +16,45 @@ out = root / "novostone/MLVM/catalog.h"
 def c(s):
     return json.dumps(s, ensure_ascii=True)
 
-def literal(node, doc):
-    if isinstance(node, ast.Name) and node.id == "__doc__":
-        return doc or ""
+def literal(node, doc, names=None):
+    names = names or {}
+    if isinstance(node, ast.Name):
+        if node.id == "__doc__":
+            return doc or ""
+        if node.id in names:
+            return names[node.id]
+    if isinstance(node, ast.Dict):
+        return {literal(k, doc, names): literal(v, doc, names)
+                for k, v in zip(node.keys, node.values)}
+    if isinstance(node, ast.DictComp) and len(node.generators) == 1:
+        generator = node.generators[0]
+        if isinstance(generator.target, ast.Name) and not generator.ifs and not generator.is_async:
+            result = {}
+            for item in ast.literal_eval(generator.iter):
+                scope = {**names, generator.target.id: item}
+                result[literal(node.key, doc, scope)] = literal(node.value, doc, scope)
+            return result
     return ast.literal_eval(node)
 
 records = []
 modules = {}
 errors = []
-for path in sorted(source.glob("*/*.py")):
+ilkern_source = source.with_name("ilkern")
+memory_tree = ast.parse((ilkern_source / "memory/_model.py").read_text(encoding="utf-8"))
+memory_spec = next(stmt.value for stmt in memory_tree.body
+                   if isinstance(stmt, ast.AnnAssign) and
+                   isinstance(stmt.target, ast.Name) and stmt.target.id == "KERNEL_SPECS")
+memory_specs = {
+    ast.literal_eval(stem): {ast.literal_eval(k): ast.literal_eval(v)
+                            for k, v in zip(spec.keys, spec.values)
+                            if ast.literal_eval(k) != "handlers"}
+    for stem, spec in zip(memory_spec.keys, memory_spec.values)
+}
+paths = (sorted(source.glob("*/*.py")) +
+         sorted(ilkern_source.glob("*.py")) +
+         sorted(ilkern_source.glob("*/*.py")))
+for path in paths:
+    is_ilkern = ilkern_source in path.parents
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     for stmt in tree.body:
         if not isinstance(stmt, ast.Assign) or not any(
@@ -43,14 +73,33 @@ for path in sorted(source.glob("*/*.py")):
                             operations=("validate_input", "normalize", "summarize"),
                             input_types=("ir", "ast", "cfg"), output_types=("normalized", "diagnostics"),
                             executor_source="extra")
-            elif kind in ("make_kernel", "make_isl_kernel", "_PollyBridgeKernel"):
+            elif kind == "make_memory_kernel" and is_ilkern:
+                stem = literal(call.args[0], doc)
+                spec = memory_specs[stem]
+                data = dict(name=f"ilkern.memory.{stem}", category="memory", stage="runtime-ffi",
+                            description=spec["description"], operations=spec["operations"],
+                            input_types=("il_module", "heap_model", "allocation_requests"),
+                            output_types=("memory_plan", "gc_plan", "ffi_probe"),
+                            metadata={"dependencies": ["domlibs.dommemtk", "ctypes"],
+                                      "dommemtk_component": spec["header"], "ffi": "ctypes"},
+                            executor_source="custom")
+            elif kind in ("make_kernel", "make_isl_kernel", "_PollyBridgeKernel", "forward_kernel"):
                 data_executor = "custom" if any(kw.arg == "executor" for kw in call.keywords) else "default"
                 data = {kw.arg: literal(kw.value, doc) for kw in call.keywords
-                        if kw.arg not in ("executor", "handler") and
+                        if kw.arg not in ("executor", "handler", "routes") and
                         not (kind == "_PollyBridgeKernel" and kw.arg == "metadata")}
                 if call.args:
                     data["name"] = literal(call.args[0], doc)
                 data["executor_source"] = data_executor
+                if kind == "forward_kernel":
+                    routes = literal(next(kw.value for kw in call.keywords if kw.arg == "routes"), doc)
+                    data["metadata"] = {
+                        "forward": True,
+                        "dependencies": sorted({target for target, _ in routes.values()}),
+                        "routes": {op: {"kernel": target, "operation": target_op}
+                                   for op, (target, target_op) in sorted(routes.items())},
+                    }
+                    data["executor_source"] = "forward"
                 if kind == "make_isl_kernel":
                     data["category"] = "polyhedral"
                     data.setdefault("stage", "analysis")
@@ -66,11 +115,17 @@ for path in sorted(source.glob("*/*.py")):
                 raise ValueError("unsupported factory " + kind)
             for key in ("operations", "input_types", "output_types"):
                 data[key] = list(dict.fromkeys(x.strip() for x in data[key] if x.strip()))
-            data["description"] = data["description"].strip() or data["name"] + " langsys kernel"
-            modules.setdefault(path.parent.name, []).append((path.stem, len(records)))
+            layer = "ilkern" if is_ilkern else "langsys"
+            data["description"] = data["description"].strip() or f"{data['name']} {layer} kernel"
+            if is_ilkern:
+                data["complexity_override"] = data.get("metadata", {}).get("contract", {}).get("complexity", "O(n)")
+            group = "ilkern" if is_ilkern else path.parent.name
+            module = (f"{path.parent.name}_{path.stem}"
+                      if is_ilkern and path.parent != ilkern_source else path.stem)
+            modules.setdefault(group, []).append((module, len(records)))
             records.append(data)
         except (ValueError, TypeError, KeyError, IndexError) as exc:
-            errors.append(f"{path.relative_to(source)}: {exc}")
+            errors.append(f"{path.relative_to(source.parent)}: {exc}")
 
 if errors:
     sys.exit("\n".join(errors))
@@ -89,7 +144,7 @@ typedef struct {
     const char *const *output_types; size_t output_count;
     /* Extra source metadata as JSON, excluding the generated contract. */
     const char *metadata_json, *complexity_override, *contract_backend;
-    /* Python execution path: default, extra, custom, or isl. Not a C executor. */
+    /* Python execution path: default, extra, custom, isl, or forward. */
     const char *executor_source;
 } mlvm_catalog_entry;
 
@@ -190,9 +245,14 @@ static inline mlvm_k_value *mlvm_catalog_base_metadata(const mlvm_catalog_entry 
     mlvm_contract_algorithm(e->name, algorithm, n);
     if (!mlvm_k_put(contract, "algorithm", mlvm_k_string(algorithm)) ||
         !mlvm_k_put(contract, "complexity", mlvm_k_string(mlvm_catalog_complexity(e))) ||
-        !mlvm_k_put(contract, "deterministic", mlvm_k_bool(1)) ||
-        !mlvm_k_push(inv, mlvm_k_string(MLVM_CONTRACT_INVARIANT_1)) ||
-        !mlvm_k_push(inv, mlvm_k_string(MLVM_CONTRACT_INVARIANT_2))) goto fail;
+        !mlvm_k_put(contract, "deterministic", mlvm_k_bool(1))) goto fail;
+    if (!strncmp(e->name, "ilkern.", 7)) {
+        if (!mlvm_k_push(inv, mlvm_k_string("the ILKERN JSON module shape remains language-neutral")) ||
+            !mlvm_k_push(inv, mlvm_k_string("every transformation preserves source locations when present")) ||
+            !mlvm_k_push(inv, mlvm_k_string("composable kernels can be reordered without changing declared contracts")))
+            goto fail;
+    } else if (!mlvm_k_push(inv, mlvm_k_string(MLVM_CONTRACT_INVARIANT_1)) ||
+               !mlvm_k_push(inv, mlvm_k_string(MLVM_CONTRACT_INVARIANT_2))) goto fail;
     if (e->contract_backend &&
         !mlvm_k_put(contract, "backend", mlvm_k_string(e->contract_backend))) goto fail;
     for (i = 0; i < e->operation_count; ++i) {
@@ -282,7 +342,8 @@ static inline int mlvm_catalog_kernel(const mlvm_catalog_entry *entry,
     *metadata = NULL;
     if (!selected) {
         if (!strcmp(entry->executor_source, "extra")) selected = mlvm_k_extra;
-        else if (strcmp(entry->executor_source, "default")) return 0;
+        else if (!strncmp(entry->name, "ilkern.", 7) ||
+                 strcmp(entry->executor_source, "default")) return 0;
     }
     m = mlvm_catalog_metadata(entry);
     if (!m) return 0;
@@ -300,9 +361,8 @@ static inline mlvm_k_value *mlvm_catalog_advertisement(const mlvm_catalog_entry 
 {
     mlvm_k_value *metadata = mlvm_catalog_metadata(entry);
     mlvm_k_value *advertisement;
-    mlvm_kernel kernel;
     if (!metadata) return NULL;
-    kernel = (mlvm_kernel){
+    mlvm_kernel kernel = {
         entry->name, entry->category, entry->stage, entry->description,
         entry->operations, entry->operation_count,
         entry->input_types, entry->input_count,

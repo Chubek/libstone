@@ -1,0 +1,145 @@
+#include "MLVM/ilkern/ilkern.h"
+
+#include <cstdlib>
+#include <iostream>
+#include <memory>
+#include <string_view>
+
+namespace {
+
+using Tree = std::unique_ptr<mlvm_k_value, decltype(&mlvm_k_free)>;
+
+void check(bool condition, const char *description)
+{
+    if (!condition) {
+        std::cerr << description << '\n';
+        std::exit(EXIT_FAILURE);
+    }
+}
+
+Tree own(mlvm_k_value *value)
+{
+    check(value != nullptr, "expected an owned tree");
+    return Tree(value, mlvm_k_free);
+}
+
+const mlvm_k_value *field(const mlvm_k_value *tree, const char *key)
+{
+    const auto *value = mlvm_k_get(tree, key);
+    check(value != nullptr, key);
+    return value;
+}
+
+bool equals(const mlvm_k_value *value, std::string_view expected)
+{
+    return value->kind == MLVM_K_STRING && value->as.string == expected;
+}
+
+void set(mlvm_k_value *tree, const char *key, mlvm_k_value *value)
+{
+    check(mlvm_k_put(tree, key, value), key);
+}
+
+Tree options(const char *operation)
+{
+    auto value = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(value.get(), "operation", mlvm_k_string(operation));
+    return value;
+}
+
+const mlvm_k_value *result_value(const Tree &envelope)
+{
+    const auto *result = field(envelope.get(), "result");
+    check(equals(field(result, "status"), "ok"), "expected successful kernel run");
+    return field(result, "value");
+}
+
+void expect_error(const Tree &envelope, std::string_view code)
+{
+    const auto *result = field(envelope.get(), "result");
+    check(equals(field(result, "status"), "error"), "expected failed kernel run");
+    const auto *diagnostics = field(result, "diagnostics");
+    check(diagnostics->kind == MLVM_K_ARRAY && diagnostics->as.array.len == 1,
+          "expected one error diagnostic");
+    check(equals(field(diagnostics->as.array.items[0], "code"), code), "unexpected diagnostic code");
+}
+
+} // namespace
+
+int main()
+{
+    const auto *entry = mlvm_ilkern_core_il_module_entry();
+    check(entry == mlvm_catalog_find("ilkern.core.il_module"), "ILKERN entry is missing from MLVM catalog");
+    const auto advertisement = own(mlvm_catalog_advertisement(entry));
+    check(equals(field(field(advertisement.get(), "metadata"), "layer"), "ilkern"),
+          "wrong layer in advertisement");
+
+    auto payload = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(payload.get(), "name", mlvm_k_string("demo"));
+    const auto module = own(mlvm_ilkern_run(entry->name, payload.get(), nullptr));
+    const auto *record = field(result_value(module), "module");
+    check(equals(field(record, "name"), "demo"), "module name was lost");
+    check(field(record, "functions")->kind == MLVM_K_ARRAY, "module defaults were lost");
+    check(!mlvm_k_get(payload.get(), "functions"), "module construction mutated caller input");
+
+    auto input = own(mlvm_k_new(MLVM_K_OBJECT));
+    auto rules = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(rules.get(), "old", mlvm_k_string("renamed"));
+    set(input.get(), "rules", rules.release());
+    auto term = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(term.get(), "kind", mlvm_k_string("Identifier"));
+    set(term.get(), "name", mlvm_k_string("old"));
+    set(input.get(), "term", term.release());
+
+    auto stages = own(mlvm_k_new(MLVM_K_ARRAY));
+    check(mlvm_k_push(stages.get(), mlvm_k_string("domainlet.ilkern.frontend.rewrite_import")),
+          "append rewrite stage");
+    check(mlvm_k_push(stages.get(), mlvm_k_string("ilkern.frontend.semantic_import")),
+          "append semantic stage");
+    auto pipeline = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(pipeline.get(), "stages", stages.release());
+    set(pipeline.get(), "data", input.release());
+    set(payload.get(), "data", pipeline.release());
+    const auto composed = own(mlvm_ilkern_run("ilkern.compose.pipeline", payload.get(), nullptr));
+    const auto *value = result_value(composed);
+    check(field(value, "stages")->as.array.len == 2, "pipeline did not run both stages");
+    const auto *symbols = field(field(value, "data"), "symbol_table");
+    check(symbols->as.array.len == 1 &&
+          equals(field(symbols->as.array.items[0], "name"), "renamed"), "pipeline lost stage output");
+
+    auto operation = options("resolve_virtual");
+    const auto forwarded = own(mlvm_ilkern_run("ilkern.runtime", nullptr, operation.get()));
+    check(equals(field(result_value(forwarded), "routed_kernel"),
+                 "domainlet.langsys.runtime.dyn_dispatch"), "aggregate resolved the wrong LANGSYS kernel");
+
+    auto lua = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(lua.get(), "code", mlvm_k_string(
+        "ldomil.define('limit', 8)\nldomil.emit_string('a,b', true)\nldomil.emit_bytes({1, 2,})"));
+    const auto metaprogram = own(mlvm_ilkern_run("ilkern.metaprog.lua_bridge", lua.get(), nullptr));
+    const auto *lua_result = result_value(metaprogram);
+    check(field(field(lua_result, "symbols"), "limit")->as.integer == 8, "Lua symbol was lost");
+    const auto *emitted = field(lua_result, "emitted");
+    check(emitted->as.array.len == 2 && equals(emitted->as.array.items[0], ".asciiz \"a,b\"") &&
+          equals(emitted->as.array.items[1], ".byte 1, 2"), "Lua emitted incorrect assembly");
+
+    auto scop = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(scop.get(), "domain", mlvm_k_string("{ S[i] : 0 <= i < 10 }"));
+    set(scop.get(), "accesses", mlvm_k_string("{ S[i] -> A[i] }"));
+    auto polyhedral = own(mlvm_ilkern_run("ilkern.polyhedral", scop.get(), nullptr));
+#ifdef MLVM_HAVE_ISL
+    const auto *is_scop = field(field(result_value(polyhedral), "value"), "is_scop");
+    check(is_scop->kind == MLVM_K_BOOL && is_scop->as.boolean, "valid ISL domain rejected");
+    operation = options("emit_loop_nest");
+    polyhedral = own(mlvm_ilkern_run("ilkern.polyhedral", scop.get(), operation.get()));
+    check(field(field(result_value(polyhedral), "value"), "ast")->kind == MLVM_K_STRING,
+          "polyhedral pipeline did not emit an AST");
+#else
+    expect_error(polyhedral, "unimplemented-operation");
+#endif
+
+    operation = options("not_an_operation");
+    expect_error(own(mlvm_ilkern_run(entry->name, nullptr, operation.get())), "unsupported-operation");
+    expect_error(own(mlvm_ilkern_run("ilkern.frontend.ast_schema_import", nullptr, nullptr)),
+                 "unimplemented-operation");
+    check(!mlvm_ilkern_run("missing.kernel", nullptr, nullptr), "unknown name should return NULL");
+}

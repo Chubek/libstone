@@ -193,7 +193,8 @@ mlvm_polyhedral_has_cycles(isl_union_map *deps, isl_bool *exact)
     if (!cycles) return isl_bool_error;
     empty = isl_union_map_is_empty(cycles);
     isl_union_map_free(cycles);
-    return empty == isl_bool_error ? isl_bool_error : !empty;
+    if (empty == isl_bool_error) return isl_bool_error;
+    return empty == isl_bool_true ? isl_bool_false : isl_bool_true;
 }
 
 /* Used for explicit tiling, transformations, and scattering. */

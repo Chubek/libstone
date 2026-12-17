@@ -1,0 +1,219 @@
+#include "ilkern.h"
+#include "detail.hpp"
+
+#include <array>
+
+namespace mlvm::ilkern::detail {
+#ifdef MLVM_HAVE_ISL
+Value polyhedral(std::string_view, std::string_view, const mlvm_k_value *, const mlvm_k_value *);
+#endif
+
+namespace {
+
+class Unavailable : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+struct Invocation {
+    const mlvm_catalog_entry &entry;
+    const mlvm_k_value *metadata;
+    unsigned depth;
+    std::string error;
+    bool unavailable = false;
+};
+
+constexpr unsigned max_depth = 64;
+
+const mlvm_catalog_entry *find(std::string_view name)
+{
+    if (name.starts_with("domainlet."))
+        name.remove_prefix(sizeof("domainlet.") - 1);
+    return mlvm_catalog_find(std::string(name).c_str());
+}
+
+Value run(const mlvm_catalog_entry &, const mlvm_k_value *, const mlvm_k_value *, unsigned);
+
+std::string failure_message(const mlvm_k_value *result)
+{
+    const auto diagnostics = items(get(result, "diagnostics"));
+    if (!diagnostics.empty())
+        return std::string(text(get(diagnostics.front(), "message"), "kernel failed"));
+    return "kernel failed";
+}
+
+void check_result(const mlvm_k_value *result, std::string_view name)
+{
+    if (text(get(result, "status")) == "ok")
+        return;
+    const auto message = std::string(name) + ": " + failure_message(result);
+    const auto diagnostics = items(get(result, "diagnostics"));
+    if (!diagnostics.empty() && text(get(diagnostics.front(), "code")) == "unimplemented-operation")
+        throw Unavailable(message);
+    throw std::invalid_argument(message);
+}
+
+Value forward(const Invocation &call, std::string_view operation,
+              const mlvm_k_value *payload, const mlvm_k_value *options)
+{
+    const auto *route = get(get(call.metadata, "routes"), operation);
+    const auto name = text(get(route, "kernel"));
+    const auto target_operation = text(get(route, "operation"));
+    const auto *target = find(name);
+    if (!target)
+        throw Unavailable("routed kernel is unavailable: " + std::string(name));
+    auto forwarded = clone(options);
+    put(forwarded.get(), "operation", string(target_operation));
+    auto envelope = run(*target, payload, forwarded.get(), call.depth + 1);
+    const auto *result = get(envelope.get(), "result");
+    check_result(result, name);
+
+    auto value = object();
+    put(value.get(), "routed_kernel", string(name));
+    put(value.get(), "routed_operation", string(target_operation));
+    put(value.get(), "status", clone(get(result, "status")));
+    put(value.get(), "value", clone(get(result, "value")));
+    put(value.get(), "diagnostics", clone(get(result, "diagnostics")));
+    return value;
+}
+
+Value pipeline(std::string_view operation, const mlvm_k_value *source, unsigned depth)
+{
+    const auto stages = items(get(source, "stages"));
+    auto trace = array();
+    if (operation == "list_stages" || operation == "describe_pipeline") {
+        for (const auto *stage : stages) {
+            if (operation == "list_stages") {
+                push(trace.get(), clone(stage->kind == MLVM_K_OBJECT ? get(stage, "module") : stage));
+            } else if (stage->kind == MLVM_K_OBJECT) {
+                push(trace.get(), clone(stage));
+            } else {
+                auto descriptor = object();
+                put(descriptor.get(), "module", clone(stage));
+                push(trace.get(), std::move(descriptor));
+            }
+        }
+        auto value = object();
+        put(value.get(), "stages", std::move(trace));
+        if (operation == "describe_pipeline") {
+            put(value.get(), "backend_advertisement", clone(nullptr));
+            put(value.get(), "cfg_class", clone(nullptr));
+            put(value.get(), "fekern_visitor_available", boolean(false));
+        }
+        return value;
+    }
+
+    auto current = clone(data(source));
+    for (const auto *stage : stages) {
+        const auto name = text(stage->kind == MLVM_K_OBJECT ? get(stage, "module") : stage);
+        const auto *entry = find(name);
+        if (!entry)
+            throw std::invalid_argument("unknown pipeline stage: " + std::string(name));
+        const auto *overrides = get(stage, "options");
+        auto options = overrides && overrides->kind == MLVM_K_OBJECT ? clone(overrides) : object();
+        const auto *requested = get(stage, "operation");
+        if (requested && requested->kind != MLVM_K_STRING && requested->kind != MLVM_K_NULL)
+            throw std::invalid_argument("pipeline stage operation must be a string or null");
+        if (requested)
+            put(options.get(), "operation", clone(requested));
+        auto payload = object();
+        const auto *stage_data = get(stage, "data");
+        put(payload.get(), "data", stage_data ? clone(stage_data) : std::move(current));
+        auto envelope = run(*entry, payload.get(), options.get(), depth + 1);
+        const auto *result = get(envelope.get(), "result");
+        check_result(result, name);
+        current = clone(get(result, "value"));
+
+        auto step = object();
+        put(step.get(), "module", string(name));
+        put(step.get(), "operation", clone(get(result, "operation")));
+        put(step.get(), "status", string("ok"));
+        push(trace.get(), std::move(step));
+    }
+    auto value = object();
+    put(value.get(), "data", std::move(current));
+    put(value.get(), "stages", std::move(trace));
+    put(value.get(), "composed", boolean(true));
+    return value;
+}
+
+mlvm_k_value *execute(const char *operation, const mlvm_k_value *payload,
+                      const mlvm_k_value *options, void *context, const char **error) noexcept
+{
+    auto &call = *static_cast<Invocation *>(context);
+    try {
+        try {
+            const std::string_view name = call.entry.name;
+#ifdef MLVM_HAVE_ISL
+            if (name.starts_with("langsys.polyhedral."))
+                if (auto value = polyhedral(name, operation, payload, options))
+                    return value.release();
+#endif
+            if (name == "ilkern.compose.pipeline")
+                return pipeline(operation, data(payload), call.depth).release();
+            if (std::string_view(call.entry.executor_source) == "forward")
+                return forward(call, operation, payload, options).release();
+            constexpr std::array<Executor, 8> executors{
+                core, analysis, optimization, lowering, compute, dialects, frontend, metaprogramming
+            };
+            for (auto executor : executors)
+                if (auto value = executor(name, operation, payload, options))
+                    return value.release();
+            throw Unavailable(std::string(name) + "." + operation + " has no native implementation");
+        } catch (const Unavailable &exception) {
+            call.unavailable = true;
+            call.error = exception.what();
+        } catch (const std::logic_error &exception) {
+            call.error = exception.what();
+        } catch (const std::runtime_error &exception) {
+            call.error = exception.what();
+        }
+        *error = call.error.c_str();
+    } catch (...) {
+        return nullptr;
+    }
+    return nullptr;
+}
+
+Value run(const mlvm_catalog_entry &entry, const mlvm_k_value *payload,
+          const mlvm_k_value *options, unsigned depth)
+{
+    if (depth >= max_depth)
+        throw std::invalid_argument("pipeline nesting limit exceeded");
+    const std::string_view name = entry.name;
+    const std::string_view executor = entry.executor_source;
+    const bool native = name.starts_with("ilkern.") || executor == "custom" || executor == "isl";
+    mlvm_kernel kernel{};
+    mlvm_k_value *metadata = nullptr;
+    Invocation call{entry, nullptr, depth, {}};
+    if (!mlvm_catalog_kernel(&entry, native ? execute : nullptr, &call, &kernel, &metadata))
+        throw std::bad_alloc();
+    Value owned_metadata(metadata);
+    call.metadata = metadata;
+    auto envelope = owned(mlvm_kernel_run(&kernel, payload, options));
+    if (call.unavailable) {
+        auto *diagnostics = get(get(envelope.get(), "result"), "diagnostics");
+        put(diagnostics->as.array.items[0], "code", string("unimplemented-operation"));
+    }
+    return envelope;
+}
+
+} // namespace
+} // namespace mlvm::ilkern::detail
+
+extern "C" mlvm_k_value *mlvm_ilkern_run(const char *name, const mlvm_k_value *payload,
+                                         const mlvm_k_value *options)
+{
+    using namespace mlvm::ilkern::detail;
+    if (!name || (payload && payload->kind != MLVM_K_OBJECT) ||
+        (options && options->kind != MLVM_K_OBJECT))
+        return nullptr;
+    try {
+        const auto *entry = find(name);
+        if (!entry)
+            return nullptr;
+        return run(*entry, payload, options, 0).release();
+    } catch (...) {
+        return nullptr;
+    }
+}

@@ -243,7 +243,8 @@ static inline mlvm_k_value *mlvm_kernel_advertisement(const mlvm_kernel *kernel)
                    mlvm_k_new(MLVM_K_OBJECT)) ||
         !mlvm_k_put(resources, "memory_mb", mlvm_k_integer(64)) ||
         !mlvm_k_put(resources, "compute_intensity", mlvm_k_string("medium")) ||
-        !mlvm_k_put(metadata, "layer", mlvm_k_string("langsys")) ||
+        !mlvm_k_put(metadata, "layer", mlvm_k_string(
+                    !strncmp(kernel->name, "ilkern.", 7) ? "ilkern" : "langsys")) ||
         !mlvm_k_put(metadata, "category", mlvm_k_string(kernel->category)) ||
         !mlvm_k_put(metadata, "stage", mlvm_k_string(kernel->stage)) ||
         !mlvm_k_put(metadata, "operations", mlvm_k_clone(operations)) ||
@@ -307,7 +308,8 @@ static inline mlvm_k_value *mlvm_k_default(const char *op, const mlvm_k_value *p
             a = mlvm_k_new(MLVM_K_ARRAY); if (!a) goto fail;
             for (i = 0; i < data->as.object.len; ++i)
                 if (!mlvm_k_push(a, mlvm_k_string(data->as.object.keys[i]))) goto fail;
-            qsort(a->as.array.items, a->as.array.len, sizeof(*a->as.array.items), mlvm_k_cmp_strings);
+            if (a->as.array.len > 1)
+                qsort(a->as.array.items, a->as.array.len, sizeof(*a->as.array.items), mlvm_k_cmp_strings);
             if (!mlvm_k_object_set(r, "keys", a)) goto fail;
             a = NULL;
             n = data->as.object.len;
@@ -323,7 +325,8 @@ static inline mlvm_k_value *mlvm_k_default(const char *op, const mlvm_k_value *p
             if (!a || !b) goto fail;
             for (i = 0; i < data->as.object.len; ++i)
                 if (!mlvm_k_push(a, mlvm_k_string(data->as.object.keys[i]))) goto fail;
-            qsort(a->as.array.items, a->as.array.len, sizeof(*a->as.array.items), mlvm_k_cmp_strings);
+            if (a->as.array.len > 1)
+                qsort(a->as.array.items, a->as.array.len, sizeof(*a->as.array.items), mlvm_k_cmp_strings);
             for (i = 0; i < a->as.array.len; ++i) {
                 const char *key = a->as.array.items[i]->as.string;
                 if (!mlvm_k_put(b, key, mlvm_k_clone(mlvm_k_get(data, key)))) goto fail;

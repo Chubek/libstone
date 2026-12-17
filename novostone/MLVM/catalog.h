@@ -12,7 +12,7 @@ typedef struct {
     const char *const *output_types; size_t output_count;
     /* Extra source metadata as JSON, excluding the generated contract. */
     const char *metadata_json, *complexity_override, *contract_backend;
-    /* Python execution path: default, extra, custom, or isl. Not a C executor. */
+    /* Python execution path: default, extra, custom, isl, or forward. */
     const char *executor_source;
 } mlvm_catalog_entry;
 
@@ -507,6 +507,294 @@ static const char *const mlvm_cat_147_output_types[] = {"reachability_report", N
 static const char *const mlvm_cat_148_operations[] = {"validate_input", "normalize", "summarize", NULL};
 static const char *const mlvm_cat_148_input_types[] = {"ir", "ast", "cfg", NULL};
 static const char *const mlvm_cat_148_output_types[] = {"normalized", "diagnostics", NULL};
+static const char *const mlvm_cat_149_operations[] = {"normalize_atomics", "place_barriers", "build_happens_before", "detect_races", "build_task_graph", NULL};
+static const char *const mlvm_cat_149_input_types[] = {"il_module", "cfg", "memory_model", NULL};
+static const char *const mlvm_cat_149_output_types[] = {"concurrency_report", "annotated_module", "task_graph", NULL};
+static const char *const mlvm_cat_150_operations[] = {"lower_abi", "marshal_call", "lookup_symbol", "adapt_variadic", "bridge_callback", NULL};
+static const char *const mlvm_cat_150_input_types[] = {"il_module", "abi_request", "foreign_symbol", NULL};
+static const char *const mlvm_cat_150_output_types[] = {"abi_plan", "marshalled_call", "symbol_binding", "callback_bridge", NULL};
+static const char *const mlvm_cat_151_operations[] = {"encode_bytecode", "decode_bytecode", "verify_bytecode", "build_dispatch_table", "step_frame", NULL};
+static const char *const mlvm_cat_151_input_types[] = {"il_module", "bytecode", "frame", NULL};
+static const char *const mlvm_cat_151_output_types[] = {"bytecode", "disassembly", "verification_report", "interp_state", NULL};
+static const char *const mlvm_cat_152_operations[] = {"recognize_intrinsics", "lift_vectors", "pack_lanes", "materialize_masks", "lower_reductions", "canonicalize_shuffle", NULL};
+static const char *const mlvm_cat_152_input_types[] = {"il_module", "vector_ir", "target_features", NULL};
+static const char *const mlvm_cat_152_output_types[] = {"intrinsic_plan", "vector_ir", "lowered_module", NULL};
+static const char *const mlvm_cat_153_operations[] = {"detect_scop", "build_dependences", "compute_schedule", "tile_schedule", "emit_loop_nest", NULL};
+static const char *const mlvm_cat_153_input_types[] = {"il_module", "loop_nest", "affine_region", NULL};
+static const char *const mlvm_cat_153_output_types[] = {"scop", "dependence_graph", "schedule", "loop_nest", NULL};
+static const char *const mlvm_cat_154_operations[] = {"resolve_virtual", "trace_heap", "walk_roots", "emit_typeinfo", "find_handler", NULL};
+static const char *const mlvm_cat_154_input_types[] = {"il_module", "runtime_state", "object_model", NULL};
+static const char *const mlvm_cat_154_output_types[] = {"runtime_plan", "gc_report", "typeinfo", "unwind_result", NULL};
+static const char *const mlvm_cat_155_operations[] = {"solve_points_to", "query_alias", "mod_ref", "build_constraint_graph", NULL};
+static const char *const mlvm_cat_155_input_types[] = {"il_module", "cfg", NULL};
+static const char *const mlvm_cat_155_output_types[] = {"points_to_table", "alias_answer", "constraint_graph", NULL};
+static const char *const mlvm_cat_156_operations[] = {"solve_liveness", "solve_reaching_defs", "solve_constant_propagation", "describe_dataflow", NULL};
+static const char *const mlvm_cat_156_input_types[] = {"il_module", "cfg", NULL};
+static const char *const mlvm_cat_156_output_types[] = {"liveness_table", "reaching_defs_table", "constant_states", NULL};
+static const char *const mlvm_cat_157_operations[] = {"track_escape", "decide_stack_allocation", "track_nullability", "report_nullable_paths", NULL};
+static const char *const mlvm_cat_157_input_types[] = {"il_module", "ir_function", NULL};
+static const char *const mlvm_cat_157_output_types[] = {"escape_table", "nullability_report", "allocation_decisions", NULL};
+static const char *const mlvm_cat_158_operations[] = {"mark_sources", "propagate_taint", "find_sinks", "summarize_taint", NULL};
+static const char *const mlvm_cat_158_input_types[] = {"il_module", "taint_sources", NULL};
+static const char *const mlvm_cat_158_output_types[] = {"taint_table", "sink_report", "taint_summary", NULL};
+static const char *const mlvm_cat_159_operations[] = {"list_targets", "describe_target", "route_arch_operation", "plan_target_pipeline", NULL};
+static const char *const mlvm_cat_159_input_types[] = {"target_descriptor", "machine_ir", "arch_operation", NULL};
+static const char *const mlvm_cat_159_output_types[] = {"target_descriptor", "backend_result", "target_pipeline", NULL};
+static const char *const mlvm_cat_160_operations[] = {"select_burs", "cover_dag", "select_universal", "peephole", "fuse_superinstructions", "select_pipeline", NULL};
+static const char *const mlvm_cat_160_input_types[] = {"ir_tree", "ir_dag", "machine_ir", "rewrite_rules", NULL};
+static const char *const mlvm_cat_160_output_types[] = {"machine_ir", "tile_cover", "universal_selection", NULL};
+static const char *const mlvm_cat_161_operations[] = {"place_blocks", "duplicate_tails", "split_hot_cold", "fold_branches", "eliminate_unreachable", "eliminate_machine_cse", NULL};
+static const char *const mlvm_cat_161_input_types[] = {"il_module", "machine_ir", "block_frequencies", NULL};
+static const char *const mlvm_cat_161_output_types[] = {"machine_ir", "block_layout", "hot_cold_partition", NULL};
+static const char *const mlvm_cat_162_operations[] = {"profile_il", "annotate_hot_paths", "estimate_costs", NULL};
+static const char *const mlvm_cat_162_input_types[] = {"il_module", "machine_ir", "profile_weights", NULL};
+static const char *const mlvm_cat_162_output_types[] = {"profile_summary", "annotated_module", "cost_estimate", NULL};
+static const char *const mlvm_cat_163_operations[] = {"schedule_list", "prioritize_ready", "schedule_modulo", "detect_hazards", "insert_stalls", "emit_schedule", NULL};
+static const char *const mlvm_cat_163_input_types[] = {"il_module", "machine_ir", "latency_model", NULL};
+static const char *const mlvm_cat_163_output_types[] = {"schedule", "hazard_report", "machine_ir", NULL};
+static const char *const mlvm_cat_164_operations[] = {"compose", "run_pipeline", "describe_pipeline", "list_stages", NULL};
+static const char *const mlvm_cat_164_input_types[] = {"il_module", "stage_list", NULL};
+static const char *const mlvm_cat_164_output_types[] = {"il_module", "pipeline_trace", NULL};
+static const char *const mlvm_cat_165_operations[] = {"select_binformat_backend", "plan_compute_artifact", "lower_compute_artifact", NULL};
+static const char *const mlvm_cat_165_input_types[] = {"compute_ir", "il_module", "object_plan", NULL};
+static const char *const mlvm_cat_165_output_types[] = {"artifact_plan", "backend_result", "binformat_plan", NULL};
+static const char *const mlvm_cat_166_operations[] = {"list_compute_backends", "probe_compute_backend", "dispatch_compute_backend", NULL};
+static const char *const mlvm_cat_166_input_types[] = {"il_module", "compute_ir", "backend_request", NULL};
+static const char *const mlvm_cat_166_output_types[] = {"backend_descriptor", "backend_result", NULL};
+static const char *const mlvm_cat_167_operations[] = {"normalize_compute_ir", "annotate_address_spaces", "lower_simt", "build_resource_model", "bridge_compute_backend", NULL};
+static const char *const mlvm_cat_167_input_types[] = {"il_module", "compute_ir", "kernel_metadata", NULL};
+static const char *const mlvm_cat_167_output_types[] = {"compute_ir", "simt_ir", "resource_model", "backend_lowering", NULL};
+static const char *const mlvm_cat_168_operations[] = {"normalize_launch_geometry", "estimate_occupancy", "lower_launch_geometry", NULL};
+static const char *const mlvm_cat_168_input_types[] = {"compute_ir", "launch_config", NULL};
+static const char *const mlvm_cat_168_output_types[] = {"launch_geometry", "occupancy_model", "backend_result", NULL};
+static const char *const mlvm_cat_169_operations[] = {"normalize_memory_model", "plan_barriers", "lower_memory_ops", NULL};
+static const char *const mlvm_cat_169_input_types[] = {"compute_ir", "memory_ops", "il_module", NULL};
+static const char *const mlvm_cat_169_output_types[] = {"memory_model", "barrier_plan", "backend_result", NULL};
+static const char *const mlvm_cat_170_operations[] = {"normalize_resource_bindings", "validate_resource_bindings", "lower_resource_bindings", NULL};
+static const char *const mlvm_cat_170_input_types[] = {"compute_ir", "resource_table", "il_module", NULL};
+static const char *const mlvm_cat_170_output_types[] = {"resource_bindings", "backend_result", NULL};
+static const char *const mlvm_cat_171_operations[] = {"make_block", "append_instruction", "set_terminator", "link_successors", "list_phis", NULL};
+static const char *const mlvm_cat_171_input_types[] = {"block_spec", "instruction", "successors", NULL};
+static const char *const mlvm_cat_171_output_types[] = {"il_block", "phi_list", NULL};
+static const char *const mlvm_cat_172_operations[] = {"define_dialect", "register_operation", "lower_operation", "describe_dialect", NULL};
+static const char *const mlvm_cat_172_input_types[] = {"dialect_spec", "operation", NULL};
+static const char *const mlvm_cat_172_output_types[] = {"il_dialect", "dialect_descriptor", NULL};
+static const char *const mlvm_cat_173_operations[] = {"make_function", "set_entry", "add_block", "add_local", "describe_signature", NULL};
+static const char *const mlvm_cat_173_input_types[] = {"function_spec", "block", "local", NULL};
+static const char *const mlvm_cat_173_output_types[] = {"il_function", "signature", NULL};
+static const char *const mlvm_cat_174_operations[] = {"make_instruction", "set_opcode", "bind_operands", "set_flags", "clone_instruction", NULL};
+static const char *const mlvm_cat_174_input_types[] = {"instruction_spec", "operands", NULL};
+static const char *const mlvm_cat_174_output_types[] = {"il_instruction", NULL};
+static const char *const mlvm_cat_175_operations[] = {"make_module", "add_function", "add_global", "add_external", "merge_modules", NULL};
+static const char *const mlvm_cat_175_input_types[] = {"module_spec", "function", "global", "declaration", NULL};
+static const char *const mlvm_cat_175_output_types[] = {"il_module", NULL};
+static const char *const mlvm_cat_176_operations[] = {"make_region", "add_block", "nest_region", "list_regions", NULL};
+static const char *const mlvm_cat_176_input_types[] = {"region_spec", "block", "child_region", NULL};
+static const char *const mlvm_cat_176_output_types[] = {"il_region", "region_descriptor", NULL};
+static const char *const mlvm_cat_177_operations[] = {"make_type", "parse_type", "join_types", "is_subtype", NULL};
+static const char *const mlvm_cat_177_input_types[] = {"type_spec", "type_text", "type_pair", NULL};
+static const char *const mlvm_cat_177_output_types[] = {"il_type", "type_relation", NULL};
+static const char *const mlvm_cat_178_operations[] = {"create_unit", "add_note", "list_notes", "summarize", NULL};
+static const char *const mlvm_cat_178_input_types[] = {"unit_spec", "note", NULL};
+static const char *const mlvm_cat_178_output_types[] = {"il_unit", "notes", NULL};
+static const char *const mlvm_cat_179_operations[] = {"make_value", "bind_type", "remap_value", "describe_value", NULL};
+static const char *const mlvm_cat_179_input_types[] = {"value_spec", "type", NULL};
+static const char *const mlvm_cat_179_output_types[] = {"il_value", "value_descriptor", NULL};
+static const char *const mlvm_cat_180_operations[] = {"compose_dialects", "merge_operations", "resolve_conflicts", "export_dialect_bundle", NULL};
+static const char *const mlvm_cat_180_input_types[] = {"dialect_spec", "il_module", NULL};
+static const char *const mlvm_cat_180_output_types[] = {"composed_dialect", "conflict_report", "dialect_bundle", NULL};
+static const char *const mlvm_cat_181_operations[] = {"declare_conversion", "convert_module", "convert_types", "check_legality", NULL};
+static const char *const mlvm_cat_181_input_types[] = {"il_module", "dialect_spec", "conversion_spec", NULL};
+static const char *const mlvm_cat_181_output_types[] = {"il_module", "conversion_report", "legality_report", NULL};
+static const char *const mlvm_cat_182_operations[] = {"version_dialect", "upgrade_module", "deprecate_operations", "migrate_dialect", NULL};
+static const char *const mlvm_cat_182_input_types[] = {"dialect_spec", "il_module", "migration_spec", NULL};
+static const char *const mlvm_cat_182_output_types[] = {"il_module", "dialect_spec", "migration_report", NULL};
+static const char *const mlvm_cat_183_operations[] = {"define_pattern", "match_pattern", "apply_rewrite", "saturate_rewrites", NULL};
+static const char *const mlvm_cat_183_input_types[] = {"il_module", "dialect_spec", "rewrite_rules", NULL};
+static const char *const mlvm_cat_183_output_types[] = {"il_module", "pattern_matches", "saturation_report", NULL};
+static const char *const mlvm_cat_184_operations[] = {"verify_dialect", "check_operation_invariants", "check_operand_arities", "lint_dialect", NULL};
+static const char *const mlvm_cat_184_input_types[] = {"dialect_spec", "il_module", NULL};
+static const char *const mlvm_cat_184_output_types[] = {"dialect_verification", "diagnostics", NULL};
+static const char *const mlvm_cat_185_operations[] = {"to_anf", "from_anf", "verify_anf", NULL};
+static const char *const mlvm_cat_185_input_types[] = {"il_module", "expression_tree", NULL};
+static const char *const mlvm_cat_185_output_types[] = {"anf_module", "il_module", "diagnostics", NULL};
+static const char *const mlvm_cat_186_operations[] = {"to_cps", "defunctionalize", "inline_continuations", NULL};
+static const char *const mlvm_cat_186_input_types[] = {"il_module", "anf_module", NULL};
+static const char *const mlvm_cat_186_output_types[] = {"cps_module", "dispatch_table", NULL};
+static const char *const mlvm_cat_187_operations[] = {"describe_ast_schema", "build_ast_node", "validate_ast_for_il", NULL};
+static const char *const mlvm_cat_187_input_types[] = {"ast_schema", "ast", NULL};
+static const char *const mlvm_cat_187_output_types[] = {"schema_descriptor", "ast", "il_module", "diagnostics", NULL};
+static const char *const mlvm_cat_188_operations[] = {"emit_source", "emit_directives", "describe_emit", NULL};
+static const char *const mlvm_cat_188_input_types[] = {"il_module", NULL};
+static const char *const mlvm_cat_188_output_types[] = {"source_text", "diagnostics", NULL};
+static const char *const mlvm_cat_189_operations[] = {"import_source", "scan_directives", "describe_directives", NULL};
+static const char *const mlvm_cat_189_input_types[] = {"source_text", "include_paths", NULL};
+static const char *const mlvm_cat_189_output_types[] = {"expanded_source", "directive_stream", "symbol_table", NULL};
+static const char *const mlvm_cat_190_operations[] = {"tokenize_source", "summarize_tokens", "describe_lexer", NULL};
+static const char *const mlvm_cat_190_input_types[] = {"source_text", "lexical_grammar", NULL};
+static const char *const mlvm_cat_190_output_types[] = {"token_stream", "diagnostics", "lexical_summary", NULL};
+static const char *const mlvm_cat_191_operations[] = {"normalize_terms", "project_rewrite_rules", "describe_rewrite_frontend", NULL};
+static const char *const mlvm_cat_191_input_types[] = {"ast", "term_dag", "rewrite_rules", NULL};
+static const char *const mlvm_cat_191_output_types[] = {"normalized_ast", "rewrite_rules", "rewrite_contract", NULL};
+static const char *const mlvm_cat_192_operations[] = {"collect_bindings", "project_semantic_diagnostics", "describe_semantic_frontend", NULL};
+static const char *const mlvm_cat_192_input_types[] = {"ast", "semantic_diagnostics", NULL};
+static const char *const mlvm_cat_192_output_types[] = {"symbol_table", "diagnostics", "semantic_contract", NULL};
+static const char *const mlvm_cat_193_operations[] = {"validate_syntax", "summarize_frontend_validation", "describe_validation_frontend", NULL};
+static const char *const mlvm_cat_193_input_types[] = {"ast", "frontend_diagnostics", NULL};
+static const char *const mlvm_cat_193_output_types[] = {"diagnostics", "validation_summary", "validation_contract", NULL};
+static const char *const mlvm_cat_194_operations[] = {"compute_dominators", "compute_frontiers", "split_critical_edges", "check_dominance", NULL};
+static const char *const mlvm_cat_194_input_types[] = {"il_module", "cfg", NULL};
+static const char *const mlvm_cat_194_output_types[] = {"dominator_tree", "frontiers", "il_module", NULL};
+static const char *const mlvm_cat_195_operations[] = {"discover_loops", "build_loop_forest", "compute_loop_depth", "simplify_loop_form", NULL};
+static const char *const mlvm_cat_195_input_types[] = {"il_module", "cfg", NULL};
+static const char *const mlvm_cat_195_output_types[] = {"loop_forest", "loop_depth_table", "il_module", NULL};
+static const char *const mlvm_cat_196_operations[] = {"build_sea", "export_dag", "schedule_nodes", NULL};
+static const char *const mlvm_cat_196_input_types[] = {"il_module", "ssa_module", NULL};
+static const char *const mlvm_cat_196_output_types[] = {"sea_of_nodes", "ir_dag", "node_schedule", NULL};
+static const char *const mlvm_cat_197_operations[] = {"import_ast", "map_kind", "attach_source", "emit_hir", NULL};
+static const char *const mlvm_cat_197_input_types[] = {"fekern_ast", "source_text", NULL};
+static const char *const mlvm_cat_197_output_types[] = {"hir", "mapping", "il_module", NULL};
+static const char *const mlvm_cat_198_operations[] = {"lower_frame", "assign_stack_slots", "compute_frame_size", "describe_frame", NULL};
+static const char *const mlvm_cat_198_input_types[] = {"lir_function", "machine_ir", NULL};
+static const char *const mlvm_cat_198_output_types[] = {"machine_ir", "frame_layout", NULL};
+static const char *const mlvm_cat_199_operations[] = {"assign_args", "lower_call", "lower_return", "describe_abi", NULL};
+static const char *const mlvm_cat_199_input_types[] = {"mir_call", "abi_descriptor", NULL};
+static const char *const mlvm_cat_199_output_types[] = {"lowered_call", "abi_descriptor", NULL};
+static const char *const mlvm_cat_200_operations[] = {"build_cfg", "split_blocks", "compute_terminators", "add_edge", NULL};
+static const char *const mlvm_cat_200_input_types[] = {"il_module", "block_sequence", NULL};
+static const char *const mlvm_cat_200_output_types[] = {"cfg", "terminators", NULL};
+static const char *const mlvm_cat_201_operations[] = {"lower_closure", "emit_trampoline", "bind_environment", "describe_closure_layout", NULL};
+static const char *const mlvm_cat_201_input_types[] = {"hir_lambda", "closure_ir", NULL};
+static const char *const mlvm_cat_201_output_types[] = {"lir_closure", "trampoline_ir", NULL};
+static const char *const mlvm_cat_202_operations[] = {"emit_assembly", "encode_binary", "emit_object", "describe_encoding", NULL};
+static const char *const mlvm_cat_202_input_types[] = {"machine_ir", "assembly", NULL};
+static const char *const mlvm_cat_202_output_types[] = {"assembly", "binary", "object", NULL};
+static const char *const mlvm_cat_203_operations[] = {"emit_landing_pads", "lower_throw", "build_exception_table", "describe_unwind", NULL};
+static const char *const mlvm_cat_203_input_types[] = {"hir_function", "exception_ir", NULL};
+static const char *const mlvm_cat_203_output_types[] = {"exception_table", "lir_function", NULL};
+static const char *const mlvm_cat_204_operations[] = {"lower_ast", "build_hir_function", "hoist_expr", "canonicalize_names", NULL};
+static const char *const mlvm_cat_204_input_types[] = {"ast", "function_spec", NULL};
+static const char *const mlvm_cat_204_output_types[] = {"hil_function", NULL};
+static const char *const mlvm_cat_205_operations[] = {"match_patterns", "select_instructions", "legalize", "describe_target", NULL};
+static const char *const mlvm_cat_205_input_types[] = {"lir_dag", "target_description", NULL};
+static const char *const mlvm_cat_205_output_types[] = {"machine_ir", "patterns", NULL};
+static const char *const mlvm_cat_206_operations[] = {"lower_mir", "emit_lir", "linearize_blocks", "name_registers", NULL};
+static const char *const mlvm_cat_206_input_types[] = {"mir_function", "mir_module", NULL};
+static const char *const mlvm_cat_206_output_types[] = {"lir_function", "lir_module", NULL};
+static const char *const mlvm_cat_207_operations[] = {"lower_alloca", "insert_loads", "insert_stores", "scalar_replacement", NULL};
+static const char *const mlvm_cat_207_input_types[] = {"mir_module", "allocation_ir", NULL};
+static const char *const mlvm_cat_207_output_types[] = {"mir_module", "memory_plan", NULL};
+static const char *const mlvm_cat_208_operations[] = {"lower_hir", "materialize_temporaries", "lower_control", "build_mir_module", NULL};
+static const char *const mlvm_cat_208_input_types[] = {"hil_function", "hir_module", NULL};
+static const char *const mlvm_cat_208_output_types[] = {"mir_function", "mir_module", NULL};
+static const char *const mlvm_cat_209_operations[] = {"insert_phi_nodes", "prune_phis", "canonicalize_phis", "lower_phi_to_copies", NULL};
+static const char *const mlvm_cat_209_input_types[] = {"ssa_module", "join_blocks", NULL};
+static const char *const mlvm_cat_209_output_types[] = {"ssa_module", "phi_report", NULL};
+static const char *const mlvm_cat_210_operations[] = {"compute_live_intervals", "linear_scan", "graph_color", "describe_registers", NULL};
+static const char *const mlvm_cat_210_input_types[] = {"lir_function", "live_ranges", NULL};
+static const char *const mlvm_cat_210_output_types[] = {"allocation", "regclass", NULL};
+static const char *const mlvm_cat_211_operations[] = {"infer_types", "bind_symbols", "lower_calls", "emit_constraints", NULL};
+static const char *const mlvm_cat_211_input_types[] = {"ast", "expression", "symbol_table", NULL};
+static const char *const mlvm_cat_211_output_types[] = {"type_set", "il_module", "constraints", NULL};
+static const char *const mlvm_cat_212_operations[] = {"build_ssa", "insert_phi", "rename_values", "destructure_ssa", NULL};
+static const char *const mlvm_cat_212_input_types[] = {"il_module", "cfg", NULL};
+static const char *const mlvm_cat_212_output_types[] = {"ssa_module", "ssa_cfg", NULL};
+static const char *const mlvm_cat_213_operations[] = {"probe_ffi", "plan_allocations", "simulate_allocations", NULL};
+static const char *const mlvm_cat_213_input_types[] = {"il_module", "heap_model", "allocation_requests", NULL};
+static const char *const mlvm_cat_213_output_types[] = {"memory_plan", "gc_plan", "ffi_probe", NULL};
+static const char *const mlvm_cat_214_operations[] = {"plan_bump_chunks", "allocate_bump", "reset_bump", NULL};
+static const char *const mlvm_cat_214_input_types[] = {"il_module", "heap_model", "allocation_requests", NULL};
+static const char *const mlvm_cat_214_output_types[] = {"memory_plan", "gc_plan", "ffi_probe", NULL};
+static const char *const mlvm_cat_215_operations[] = {"build_card_table", "dirty_cards", "scan_cards", NULL};
+static const char *const mlvm_cat_215_input_types[] = {"il_module", "heap_model", "allocation_requests", NULL};
+static const char *const mlvm_cat_215_output_types[] = {"memory_plan", "gc_plan", "ffi_probe", NULL};
+static const char *const mlvm_cat_216_operations[] = {"build_free_lists", "allocate_first_fit", "coalesce_free_ranges", NULL};
+static const char *const mlvm_cat_216_input_types[] = {"il_module", "heap_model", "allocation_requests", NULL};
+static const char *const mlvm_cat_216_output_types[] = {"memory_plan", "gc_plan", "ffi_probe", NULL};
+static const char *const mlvm_cat_217_operations[] = {"build_work_packets", "schedule_gc_tasks", "summarize_pipeline", NULL};
+static const char *const mlvm_cat_217_input_types[] = {"il_module", "heap_model", "allocation_requests", NULL};
+static const char *const mlvm_cat_217_output_types[] = {"memory_plan", "gc_plan", "ffi_probe", NULL};
+static const char *const mlvm_cat_218_operations[] = {"classify_generations", "plan_minor_collection", "promote_survivors", NULL};
+static const char *const mlvm_cat_218_input_types[] = {"il_module", "heap_model", "allocation_requests", NULL};
+static const char *const mlvm_cat_218_output_types[] = {"memory_plan", "gc_plan", "ffi_probe", NULL};
+static const char *const mlvm_cat_219_operations[] = {"layout_blocks", "classify_lines", "plan_recycle", NULL};
+static const char *const mlvm_cat_219_input_types[] = {"il_module", "heap_model", "allocation_requests", NULL};
+static const char *const mlvm_cat_219_output_types[] = {"memory_plan", "gc_plan", "ffi_probe", NULL};
+static const char *const mlvm_cat_220_operations[] = {"classify_large_objects", "plan_los_allocations", "sweep_large_objects", NULL};
+static const char *const mlvm_cat_220_input_types[] = {"il_module", "heap_model", "allocation_requests", NULL};
+static const char *const mlvm_cat_220_output_types[] = {"memory_plan", "gc_plan", "ffi_probe", NULL};
+static const char *const mlvm_cat_221_operations[] = {"build_mark_graph", "trace_reachable", "plan_sweep", NULL};
+static const char *const mlvm_cat_221_input_types[] = {"il_module", "heap_model", "allocation_requests", NULL};
+static const char *const mlvm_cat_221_output_types[] = {"memory_plan", "gc_plan", "ffi_probe", NULL};
+static const char *const mlvm_cat_222_operations[] = {"snapshot_roots", "enqueue_pre_write", "drain_satb_buffer", NULL};
+static const char *const mlvm_cat_222_input_types[] = {"il_module", "heap_model", "allocation_requests", NULL};
+static const char *const mlvm_cat_222_output_types[] = {"memory_plan", "gc_plan", "ffi_probe", NULL};
+static const char *const mlvm_cat_223_operations[] = {"plan_copying_collection", "evacuate_live_objects", "flip_spaces", NULL};
+static const char *const mlvm_cat_223_input_types[] = {"il_module", "heap_model", "allocation_requests", NULL};
+static const char *const mlvm_cat_223_output_types[] = {"memory_plan", "gc_plan", "ffi_probe", NULL};
+static const char *const mlvm_cat_224_operations[] = {"lower_write_barriers", "record_mutations", "summarize_barrier_cost", NULL};
+static const char *const mlvm_cat_224_input_types[] = {"il_module", "heap_model", "allocation_requests", NULL};
+static const char *const mlvm_cat_224_output_types[] = {"memory_plan", "gc_plan", "ffi_probe", NULL};
+static const char *const mlvm_cat_225_operations[] = {"build_source_map", "resolve_location", "describe_source_map", NULL};
+static const char *const mlvm_cat_225_input_types[] = {"il_module", "source_location", NULL};
+static const char *const mlvm_cat_225_output_types[] = {"source_map", "source_location_list", NULL};
+static const char *const mlvm_cat_226_operations[] = {"eval_block", "describe_bridge", NULL};
+static const char *const mlvm_cat_226_input_types[] = {"lua_source", "symbol_table", NULL};
+static const char *const mlvm_cat_226_output_types[] = {"emitted_text", "symbol_table", "diagnostics", NULL};
+static const char *const mlvm_cat_227_operations[] = {"fold_constants", "propagate_constants", "prune_feasible_edges", "solve_sccp", NULL};
+static const char *const mlvm_cat_227_input_types[] = {"il_module", "ssa_cfg", NULL};
+static const char *const mlvm_cat_227_output_types[] = {"il_module", "constant_states", "feasible_edges", NULL};
+static const char *const mlvm_cat_228_operations[] = {"classify_effects", "eliminate_dead_code", "remove_dead_stores", "prune_unreachable", "propagate_copies", NULL};
+static const char *const mlvm_cat_228_input_types[] = {"il_module", "cfg", "alias_info", NULL};
+static const char *const mlvm_cat_228_output_types[] = {"il_module", "effect_classification", "dead_code_report", NULL};
+static const char *const mlvm_cat_229_operations[] = {"assign_value_numbers", "fold_equivalences", "find_common_subexpressions", "reuse_values", NULL};
+static const char *const mlvm_cat_229_input_types[] = {"il_module", "cfg", NULL};
+static const char *const mlvm_cat_229_output_types[] = {"vn_table", "il_module", "cse_report", NULL};
+static const char *const mlvm_cat_230_operations[] = {"apply_compute_backend_profile", "select_backend_kernel", "describe_compute_backend", NULL};
+static const char *const mlvm_cat_230_input_types[] = {"il_module", "compute_ir", "kernel_metadata", NULL};
+static const char *const mlvm_cat_230_output_types[] = {"compute_profile", "backend_descriptor", NULL};
+static const char *const mlvm_cat_231_operations[] = {"apply_hil_profile", "project_hil", "describe_hil", NULL};
+static const char *const mlvm_cat_231_input_types[] = {"il_module", "hir_module", NULL};
+static const char *const mlvm_cat_231_output_types[] = {"hil_module", NULL};
+static const char *const mlvm_cat_232_operations[] = {"apply_lir_profile", "project_lir", "describe_lir", NULL};
+static const char *const mlvm_cat_232_input_types[] = {"mir_module", "lir_module", NULL};
+static const char *const mlvm_cat_232_output_types[] = {"lir_module", NULL};
+static const char *const mlvm_cat_233_operations[] = {"apply_llvm_profile", "emit_typed_syntax", "describe_llvm", NULL};
+static const char *const mlvm_cat_233_input_types[] = {"il_module", "type_table", NULL};
+static const char *const mlvm_cat_233_output_types[] = {"llvm_module", "llvm_syntax", NULL};
+static const char *const mlvm_cat_234_operations[] = {"apply_mir_profile", "project_mir", "describe_mir", NULL};
+static const char *const mlvm_cat_234_input_types[] = {"hir_module", "mir_module", NULL};
+static const char *const mlvm_cat_234_output_types[] = {"mir_module", NULL};
+static const char *const mlvm_cat_235_operations[] = {"apply_mlir_profile", "add_dialect", "lower_region", "describe_mlir", NULL};
+static const char *const mlvm_cat_235_input_types[] = {"il_module", "dialect", NULL};
+static const char *const mlvm_cat_235_output_types[] = {"mlir_module", NULL};
+static const char *const mlvm_cat_236_operations[] = {"apply_oop_profile", "lower_method_dispatch", "lower_vtable", "describe_oop", NULL};
+static const char *const mlvm_cat_236_input_types[] = {"il_module", "class_table", NULL};
+static const char *const mlvm_cat_236_output_types[] = {"oop_module", NULL};
+static const char *const mlvm_cat_237_operations[] = {"apply_qbe_profile", "emit_qbe_ir", "describe_qbe", NULL};
+static const char *const mlvm_cat_237_input_types[] = {"lir_module", "machine_ir", NULL};
+static const char *const mlvm_cat_237_output_types[] = {"qbe_module", "qbe_ir", NULL};
+static const char *const mlvm_cat_238_operations[] = {"build_vtable", "add_method", "emit_virtual_thunk", "describe_vtable", NULL};
+static const char *const mlvm_cat_238_input_types[] = {"class_table", "method", NULL};
+static const char *const mlvm_cat_238_output_types[] = {"vtable_layout", "virtual_thunk", NULL};
+static const char *const mlvm_cat_239_operations[] = {"build_egraph", "saturate", "extract_best", NULL};
+static const char *const mlvm_cat_239_input_types[] = {"il_module", "expression_tree", "rewrite_rules", NULL};
+static const char *const mlvm_cat_239_output_types[] = {"egraph_stats", "saturation_report", "extraction", NULL};
+static const char *const mlvm_cat_240_operations[] = {"build_pruned_ssa", "build_memory_ssa", "build_gated_ssa", "build_cssa", NULL};
+static const char *const mlvm_cat_240_input_types[] = {"il_module", "cfg", NULL};
+static const char *const mlvm_cat_240_output_types[] = {"ssa_module", "memory_ssa", "gated_ssa", "cssa", NULL};
+static const char *const mlvm_cat_241_operations[] = {"inline_calls", "thread_jumps", "outline_cold_region", "describe_call_graph", NULL};
+static const char *const mlvm_cat_241_input_types[] = {"il_module", "call_graph", "profile_data", NULL};
+static const char *const mlvm_cat_241_output_types[] = {"il_module", "inline_report", "call_graph", NULL};
+static const char *const mlvm_cat_242_operations[] = {"find_invariants", "hoist_invariants", "ensure_preheader", "unswitch_loop", NULL};
+static const char *const mlvm_cat_242_input_types[] = {"il_module", "loop_info", NULL};
+static const char *const mlvm_cat_242_output_types[] = {"il_module", "licm_report", "unswitch_candidates", NULL};
+static const char *const mlvm_cat_243_operations[] = {"infer_types", "annotate_types", "check_typed_ir", NULL};
+static const char *const mlvm_cat_243_input_types[] = {"il_module", "type_constraints", NULL};
+static const char *const mlvm_cat_243_output_types[] = {"typed_ir", "type_table", "diagnostics", NULL};
+static const char *const mlvm_cat_244_operations[] = {"verify_module", "check_ssa_properties", "check_phi_consistency", "check_reachability", NULL};
+static const char *const mlvm_cat_244_input_types[] = {"il_module", "ir_function", NULL};
+static const char *const mlvm_cat_244_output_types[] = {"verification_report", "diagnostics", NULL};
 
 static const mlvm_catalog_entry mlvm_catalog[] = {
     {"langsys.analyzer.escape_analysis", "analyzer", "middle", "Escape analysis: determine which allocations never escape their creating function, enabling stack allocation or scalar replacement.", mlvm_cat_0_operations, 4, mlvm_cat_0_input_types, 2, mlvm_cat_0_output_types, 1, "{}", NULL, NULL, "default"},
@@ -658,6 +946,102 @@ static const mlvm_catalog_entry mlvm_catalog[] = {
     {"langsys.validator.ownership", "validator", "middle", "Ownership and borrow-checking: track move semantics, borrow lifetimes, and detect use-after-move or mutable aliasing violations.", mlvm_cat_146_operations, 4, mlvm_cat_146_input_types, 2, mlvm_cat_146_output_types, 1, "{}", NULL, NULL, "default"},
     {"langsys.validator.reachability", "validator", "middle", "Static reachability analysis: flag unreachable code after return/break/continue/panic, detect dead basic blocks in CFG.", mlvm_cat_147_operations, 3, mlvm_cat_147_input_types, 1, mlvm_cat_147_output_types, 1, "{}", NULL, NULL, "default"},
     {"langsys.validator.type_soundness", "validator", "analysis", "LANGSYS validator kernel: type soundness.", mlvm_cat_148_operations, 3, mlvm_cat_148_input_types, 3, mlvm_cat_148_output_types, 2, "{}", NULL, NULL, "extra"},
+    {"ilkern.concurrency", "concurrency", "middle", "Aggregate atomic normalization, barrier placement, happens-before, and race checks.", mlvm_cat_149_operations, 5, mlvm_cat_149_input_types, 3, mlvm_cat_149_output_types, 3, "{\"forward\":true,\"dependencies\":[\"domainlet.langsys.concurrency.atomic_normalization\",\"domainlet.langsys.concurrency.barrier_placement\",\"domainlet.langsys.concurrency.happens_before\",\"domainlet.langsys.concurrency.race_detection\",\"domainlet.langsys.concurrency.task_graph\"],\"routes\":{\"build_happens_before\":{\"kernel\":\"domainlet.langsys.concurrency.happens_before\",\"operation\":\"build_happens_before\"},\"build_task_graph\":{\"kernel\":\"domainlet.langsys.concurrency.task_graph\",\"operation\":\"build_task_graph\"},\"detect_races\":{\"kernel\":\"domainlet.langsys.concurrency.race_detection\",\"operation\":\"detect_data_races\"},\"normalize_atomics\":{\"kernel\":\"domainlet.langsys.concurrency.atomic_normalization\",\"operation\":\"normalize_atomic_ops\"},\"place_barriers\":{\"kernel\":\"domainlet.langsys.concurrency.barrier_placement\",\"operation\":\"place_barriers\"}}}", "O(n)", NULL, "forward"},
+    {"ilkern.ffi", "ffi", "lowering", "Aggregate ABI lowering, call marshalling, native symbols, variadics, and callbacks.", mlvm_cat_150_operations, 5, mlvm_cat_150_input_types, 3, mlvm_cat_150_output_types, 4, "{\"forward\":true,\"dependencies\":[\"domainlet.langsys.ffi.abi_lowering\",\"domainlet.langsys.ffi.call_marshalling\",\"domainlet.langsys.ffi.callback_bridge\",\"domainlet.langsys.ffi.native_symbol\",\"domainlet.langsys.ffi.variadic_adapter\"],\"routes\":{\"adapt_variadic\":{\"kernel\":\"domainlet.langsys.ffi.variadic_adapter\",\"operation\":\"promote_arguments\"},\"bridge_callback\":{\"kernel\":\"domainlet.langsys.ffi.callback_bridge\",\"operation\":\"emit_trampoline\"},\"lookup_symbol\":{\"kernel\":\"domainlet.langsys.ffi.native_symbol\",\"operation\":\"lookup_symbol\"},\"lower_abi\":{\"kernel\":\"domainlet.langsys.ffi.abi_lowering\",\"operation\":\"classify_arguments\"},\"marshal_call\":{\"kernel\":\"domainlet.langsys.ffi.call_marshalling\",\"operation\":\"pack_arguments\"}}}", "O(n)", NULL, "forward"},
+    {"ilkern.interp", "interp", "lowering", "Aggregate bytecode encode/decode, verification, dispatch, and frame stepping.", mlvm_cat_151_operations, 5, mlvm_cat_151_input_types, 3, mlvm_cat_151_output_types, 4, "{\"forward\":true,\"dependencies\":[\"domainlet.langsys.interp.bytecode_decoder\",\"domainlet.langsys.interp.bytecode_encoder\",\"domainlet.langsys.interp.bytecode_verifier\",\"domainlet.langsys.interp.dispatch\"],\"routes\":{\"build_dispatch_table\":{\"kernel\":\"domainlet.langsys.interp.dispatch\",\"operation\":\"build_dispatch_table\"},\"decode_bytecode\":{\"kernel\":\"domainlet.langsys.interp.bytecode_decoder\",\"operation\":\"decode_stream\"},\"encode_bytecode\":{\"kernel\":\"domainlet.langsys.interp.bytecode_encoder\",\"operation\":\"assemble_unit\"},\"step_frame\":{\"kernel\":\"domainlet.langsys.interp.dispatch\",\"operation\":\"step_frame\"},\"verify_bytecode\":{\"kernel\":\"domainlet.langsys.interp.bytecode_verifier\",\"operation\":\"check_operand_bounds\"}}}", "O(n)", NULL, "forward"},
+    {"ilkern.intrinsics", "intrinsics", "middle", "Aggregate intrinsic recognition, vector lift, lanes, masks, reductions, and shuffles.", mlvm_cat_152_operations, 6, mlvm_cat_152_input_types, 3, mlvm_cat_152_output_types, 3, "{\"forward\":true,\"dependencies\":[\"domainlet.langsys.intrinsics.intrinsic_recognition\",\"domainlet.langsys.intrinsics.lane_packing\",\"domainlet.langsys.intrinsics.mask_materialization\",\"domainlet.langsys.intrinsics.reduction_lowering\",\"domainlet.langsys.intrinsics.shuffle_canonicalization\",\"domainlet.langsys.intrinsics.vector_lift\"],\"routes\":{\"canonicalize_shuffle\":{\"kernel\":\"domainlet.langsys.intrinsics.shuffle_canonicalization\",\"operation\":\"canonicalize_shuffle\"},\"lift_vectors\":{\"kernel\":\"domainlet.langsys.intrinsics.vector_lift\",\"operation\":\"lift_vector_ops\"},\"lower_reductions\":{\"kernel\":\"domainlet.langsys.intrinsics.reduction_lowering\",\"operation\":\"lower_horizontal_ops\"},\"materialize_masks\":{\"kernel\":\"domainlet.langsys.intrinsics.mask_materialization\",\"operation\":\"materialize_masks\"},\"pack_lanes\":{\"kernel\":\"domainlet.langsys.intrinsics.lane_packing\",\"operation\":\"pack_lanes\"},\"recognize_intrinsics\":{\"kernel\":\"domainlet.langsys.intrinsics.intrinsic_recognition\",\"operation\":\"recognize_intrinsic_idioms\"}}}", "O(n)", NULL, "forward"},
+    {"ilkern.polyhedral", "polyhedral", "middle", "Aggregate affine loop analysis, dependence, scheduling, and loop emission.", mlvm_cat_153_operations, 5, mlvm_cat_153_input_types, 3, mlvm_cat_153_output_types, 4, "{\"forward\":true,\"dependencies\":[\"domainlet.langsys.polyhedral.ast_generation\",\"domainlet.langsys.polyhedral.dependence\",\"domainlet.langsys.polyhedral.schedule\",\"domainlet.langsys.polyhedral.scop_detection\",\"domainlet.langsys.polyhedral.tile_schedule\"],\"routes\":{\"build_dependences\":{\"kernel\":\"domainlet.langsys.polyhedral.dependence\",\"operation\":\"build_memory_dependences\"},\"compute_schedule\":{\"kernel\":\"domainlet.langsys.polyhedral.schedule\",\"operation\":\"compute_schedule\"},\"detect_scop\":{\"kernel\":\"domainlet.langsys.polyhedral.scop_detection\",\"operation\":\"detect_scop\"},\"emit_loop_nest\":{\"kernel\":\"domainlet.langsys.polyhedral.ast_generation\",\"operation\":\"emit_loop_nest\"},\"tile_schedule\":{\"kernel\":\"domainlet.langsys.polyhedral.tile_schedule\",\"operation\":\"tile_schedule\"}}}", "O(n)", NULL, "forward"},
+    {"ilkern.runtime", "runtime", "runtime", "Aggregate dynamic dispatch, GC root/heap tracing, RTTI, and stack unwinding.", mlvm_cat_154_operations, 5, mlvm_cat_154_input_types, 3, mlvm_cat_154_output_types, 4, "{\"forward\":true,\"dependencies\":[\"domainlet.langsys.runtime.dyn_dispatch\",\"domainlet.langsys.runtime.gc_support\",\"domainlet.langsys.runtime.rtti\",\"domainlet.langsys.runtime.stack_unwind\"],\"routes\":{\"emit_typeinfo\":{\"kernel\":\"domainlet.langsys.runtime.rtti\",\"operation\":\"emit_typeinfo\"},\"find_handler\":{\"kernel\":\"domainlet.langsys.runtime.stack_unwind\",\"operation\":\"find_handler\"},\"resolve_virtual\":{\"kernel\":\"domainlet.langsys.runtime.dyn_dispatch\",\"operation\":\"resolve_virtual\"},\"trace_heap\":{\"kernel\":\"domainlet.langsys.runtime.gc_support\",\"operation\":\"trace_heap\"},\"walk_roots\":{\"kernel\":\"domainlet.langsys.runtime.gc_support\",\"operation\":\"walk_roots\"}}}", "O(n)", NULL, "forward"},
+    {"ilkern.analysis.alias_points_to", "analysis", "middle", "Solve Andersen points-to and alias queries over ILKERN modules via langsys.", mlvm_cat_155_operations, 4, mlvm_cat_155_input_types, 2, mlvm_cat_155_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.analyzer.alias\",\"domainlet.langsys.analyzer.points_to\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.analysis.dataflow_facts", "analysis", "middle", "Solve liveness, reaching definitions, and constant states with the langsys dataflow framework.", mlvm_cat_156_operations, 4, mlvm_cat_156_input_types, 2, mlvm_cat_156_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.analyzer.dataflow\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.analysis.escape_nullability", "analysis", "middle", "Track value escape, stack-allocation decisions, and nullable flows over ILKERN modules.", mlvm_cat_157_operations, 4, mlvm_cat_157_input_types, 2, mlvm_cat_157_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.analyzer.escape_analysis\",\"domainlet.langsys.analyzer.nullability\",\"domainlet.langsys.memory.escape_tracking\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.analysis.taint_flow", "analysis", "middle", "Propagate taint from sources through ILKERN def-use chains to sinks.", mlvm_cat_158_operations, 4, mlvm_cat_158_input_types, 2, mlvm_cat_158_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.analyzer.taint\",\"domainlet.langsys.analyzer.dataflow\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.backend.arch_bridge", "backend", "target", "Discover and route ILKERN target work through bekern.arch kernels.", mlvm_cat_159_operations, 4, mlvm_cat_159_input_types, 3, mlvm_cat_159_output_types, 3, "{\"dependencies\":[\"domainlet.bekern.arch\"],\"contract\":{\"algorithm\":\"dynamic architecture bridge\",\"complexity\":\"O(k)\",\"deterministic\":true,\"operation_contracts\":{\"list_targets\":{\"name\":\"list_targets\",\"pure\":true,\"failure\":\"diagnostics\"},\"describe_target\":{\"name\":\"describe_target\",\"pure\":true,\"failure\":\"diagnostics\"},\"route_arch_operation\":{\"name\":\"route_arch_operation\",\"pure\":true,\"failure\":\"diagnostics\"},\"plan_target_pipeline\":{\"name\":\"plan_target_pipeline\",\"pure\":true,\"failure\":\"diagnostics\"}},\"invariants\":[\"bekern.arch advertisements are treated as the target capability source of truth\",\"unknown SLEIGH-style aliases do not abort concrete kernel discovery\",\"routed backend calls return the original bekern diagnostic envelope\"]}}", "O(k)", NULL, "custom"},
+    {"ilkern.backend.isel_suite", "backend", "selection", "Expose BURS, DAG covering, Universal ISel, peepholes, and superinstructions as ILKERN operations.", mlvm_cat_160_operations, 6, mlvm_cat_160_input_types, 4, mlvm_cat_160_output_types, 3, "{\"dependencies\":[\"domainlet.bekern.isel.tree_pattern_sel\",\"domainlet.bekern.isel.optimal_tiling\",\"domainlet.bekern.isel.universal\",\"domainlet.bekern.peephole.peephole_optimizer\",\"domainlet.bekern.isel.instruction_combine\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.backend.layout_peephole", "backend", "layout", "Expose block placement, tail duplication, hot/cold splitting, and machine peepholes as ILKERN operations.", mlvm_cat_161_operations, 6, mlvm_cat_161_input_types, 3, mlvm_cat_161_output_types, 3, "{\"dependencies\":[\"domainlet.bekern.layout.block_placement\",\"domainlet.bekern.layout.tail_duplication\",\"domainlet.bekern.layout.function_splitting\",\"domainlet.bekern.peephole.branch_folding\",\"domainlet.bekern.peephole.machine_cse\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.backend.perf_profile", "backend", "analysis", "Summarize IL instruction mix, hot paths, and simple performance costs.", mlvm_cat_162_operations, 3, mlvm_cat_162_input_types, 3, mlvm_cat_162_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.interp.instruction_trace\",\"domainlet.bekern.schedule.resource_model\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.backend.schedule_suite", "backend", "scheduling", "Expose list scheduling, modulo scheduling, and hazard handling as ILKERN operations.", mlvm_cat_163_operations, 6, mlvm_cat_163_input_types, 3, mlvm_cat_163_output_types, 3, "{\"dependencies\":[\"domainlet.bekern.schedule.list_scheduling\",\"domainlet.bekern.schedule.modulo_scheduling\",\"domainlet.bekern.schedule.hazard_recognition\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.compose.pipeline", "compose", "coordination", "Thread a JSON module through an ordered list of ILKERN-compatible domainlet kernels.", mlvm_cat_164_operations, 4, mlvm_cat_164_input_types, 2, mlvm_cat_164_output_types, 2, "{\"dependencies\":[\"domainlet.fekern.ast.visitor\",\"domainlet.langsys.analyzer.cfg\",\"domainlet.bekern.codegen.calling_convention\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.compute.artifact_bridge", "compute", "backend-bridge", "Bridge lowered compute kernels into target artifact and object-format planning backends.", mlvm_cat_165_operations, 3, mlvm_cat_165_input_types, 3, mlvm_cat_165_output_types, 3, "{\"dependencies\":[\"domainlet.bekern.arch.spirv_binformat\",\"domainlet.bekern.arch.directx_binformat\",\"domainlet.bekern.arch.amdgpu_binformat\",\"domainlet.bekern.arch.nvptx_binformat\"],\"targets\":[\"spirv\",\"directx\",\"amdgpu\",\"nvptx\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.compute.backend_relay", "compute", "backend-bridge", "Relay ILKERN compute payloads to SPIR-V, DirectX, AMDGPU, or NVPTX BEKERN backends.", mlvm_cat_166_operations, 3, mlvm_cat_166_input_types, 3, mlvm_cat_166_output_types, 2, "{\"targets\":[\"spirv\",\"directx\",\"amdgpu\",\"nvptx\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.compute.compute_ir", "compute", "middle", "Normalize ILKERN modules for compute/SIMT targets and bridge them to BEKERN compute backends.", mlvm_cat_167_operations, 5, mlvm_cat_167_input_types, 3, mlvm_cat_167_output_types, 4, "{\"dependencies\":[\"domainlet.bekern.arch.spirv_compute\",\"domainlet.bekern.arch.directx_compute\",\"domainlet.bekern.arch.amdgpu_compute\",\"domainlet.bekern.arch.nvptx_compute\"],\"targets\":[\"spirv\",\"directx\",\"amdgpu\",\"nvptx\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.compute.launch_geometry", "compute", "backend-bridge", "Normalize compute dispatch geometry and lower it to backend launch constructs.", mlvm_cat_168_operations, 3, mlvm_cat_168_input_types, 2, mlvm_cat_168_output_types, 3, "{\"targets\":[\"spirv\",\"directx\",\"amdgpu\",\"nvptx\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.compute.memory_model", "compute", "backend-bridge", "Normalize compute memory spaces and lower memory/barrier operations to target backends.", mlvm_cat_169_operations, 3, mlvm_cat_169_input_types, 3, mlvm_cat_169_output_types, 3, "{\"targets\":[\"spirv\",\"directx\",\"amdgpu\",\"nvptx\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.compute.resource_bindings", "compute", "backend-bridge", "Normalize and lower compute resources through descriptor/register-space backends.", mlvm_cat_170_operations, 3, mlvm_cat_170_input_types, 3, mlvm_cat_170_output_types, 2, "{\"targets\":[\"spirv\",\"directx\",\"amdgpu\",\"nvptx\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.core.il_block", "core", "representation", "Create and connect basic blocks, leaving phi placement to higher kernels.", mlvm_cat_171_operations, 5, mlvm_cat_171_input_types, 3, mlvm_cat_171_output_types, 2, "{\"dependencies\":[\"domainlet.fekern.ast.source_map\",\"domainlet.langsys.ir.cfg_builder\",\"domainlet.bekern.layout.block_placement\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.core.il_dialect", "core", "representation", "Maintain a dialect registry for MLIR-like multi-dialect IL permutations.", mlvm_cat_172_operations, 4, mlvm_cat_172_input_types, 2, mlvm_cat_172_output_types, 2, "{\"dependencies\":[\"domainlet.fekern.gate.adapter_registry\",\"domainlet.langsys.extcc.xweave\",\"domainlet.bekern.isel.legalization\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.core.il_function", "core", "representation", "Create function containers that later projections can use for HIL, MIR, LIR, or OOP layouts.", mlvm_cat_173_operations, 5, mlvm_cat_173_input_types, 3, mlvm_cat_173_output_types, 2, "{\"dependencies\":[\"domainlet.fekern.ast.schema\",\"domainlet.langsys.generator.trampoline_gen\",\"domainlet.bekern.codegen.calling_convention\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.core.il_instruction", "core", "representation", "Build an instruction-like micro-program that profiles can later specialize.", mlvm_cat_174_operations, 5, mlvm_cat_174_input_types, 2, mlvm_cat_174_output_types, 1, "{\"dependencies\":[\"domainlet.fekern.ast.schema\",\"domainlet.langsys.ir.cfg_builder\",\"domainlet.bekern.isel.instruction_selection\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.core.il_module", "core", "representation", "Assemble and merge language-neutral IL modules.", mlvm_cat_175_operations, 5, mlvm_cat_175_input_types, 4, mlvm_cat_175_output_types, 1, "{\"dependencies\":[\"domainlet.fekern.semantic.module_resolution\",\"domainlet.langsys.generator.constant_pool\",\"domainlet.bekern.codegen.object_writer\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.core.il_region", "core", "representation", "Create and nest regions for MLIR-like and OOP control-flow compositions.", mlvm_cat_176_operations, 4, mlvm_cat_176_input_types, 3, mlvm_cat_176_output_types, 2, "{\"dependencies\":[\"domainlet.fekern.ast.normalization\",\"domainlet.langsys.transformer.outlining\",\"domainlet.bekern.layout.block_placement\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.core.il_type", "core", "representation", "Create and compare type descriptors without committing to a typed IR dialect.", mlvm_cat_177_operations, 4, mlvm_cat_177_input_types, 3, mlvm_cat_177_output_types, 2, "{\"dependencies\":[\"domainlet.fekern.semantic.type_check\",\"domainlet.langsys.analyzer.type_inference\",\"domainlet.bekern.layout.block_placement\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.core.il_unit", "core", "representation", "Create and annotate a language-neutral IL compilation unit.", mlvm_cat_178_operations, 4, mlvm_cat_178_input_types, 2, mlvm_cat_178_output_types, 2, "{\"dependencies\":[\"domainlet.fekern.ast.schema\",\"domainlet.langsys.ir.cfg_builder\",\"domainlet.bekern.codegen.emission\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.core.il_value", "core", "representation", "Construct and retag operands used by HIL/MIR/LIR and SSA-style ILs.", mlvm_cat_179_operations, 4, mlvm_cat_179_input_types, 2, mlvm_cat_179_output_types, 2, "{\"dependencies\":[\"domainlet.fekern.ast.schema\",\"domainlet.langsys.analyzer.type_inference\",\"domainlet.bekern.layout.block_placement\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.dialects.dialect_composition", "dialects", "development", "Compose several dialects into one IL: merge operations, resolve naming conflicts, export bundles.", mlvm_cat_180_operations, 4, mlvm_cat_180_input_types, 2, mlvm_cat_180_output_types, 3, "{\"dependencies\":[\"domainlet.ilkern.core.il_dialect\",\"domainlet.fekern.gate.adapter_registry\",\"domainlet.fekern.semantic.module_resolution\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.dialects.dialect_conversion", "dialects", "development", "Convert modules between dialects with operation mappings, type conversion, and legality checks.", mlvm_cat_181_operations, 4, mlvm_cat_181_input_types, 3, mlvm_cat_181_output_types, 3, "{\"dependencies\":[\"domainlet.ilkern.core.il_dialect\",\"domainlet.bekern.isel.legalization\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.dialects.dialect_evolution", "dialects", "development", "Version dialects, upgrade modules across versions, and migrate deprecated operations.", mlvm_cat_182_operations, 4, mlvm_cat_182_input_types, 3, mlvm_cat_182_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.interop.version_handshake\",\"domainlet.ilkern.core.il_dialect\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.dialects.dialect_pattern_rewriter", "dialects", "development", "Develop and apply declarative source/target rewrite patterns over dialect operations.", mlvm_cat_183_operations, 4, mlvm_cat_183_input_types, 3, mlvm_cat_183_output_types, 3, "{\"dependencies\":[\"domainlet.fekern.rewrite.system\",\"domainlet.ilkern.core.il_dialect\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.dialects.dialect_verifier", "dialects", "development", "Verify dialect specifications and module operations against registered dialect contracts.", mlvm_cat_184_operations, 4, mlvm_cat_184_input_types, 2, mlvm_cat_184_output_types, 2, "{\"dependencies\":[\"domainlet.ilkern.core.il_dialect\",\"domainlet.fekern.validation.syntactic\",\"domainlet.fekern.validation.cfg_validation\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.forms.anf_ir", "form", "middle", "Convert ILKERN modules to and from A-normal form bindings.", mlvm_cat_185_operations, 3, mlvm_cat_185_input_types, 2, mlvm_cat_185_output_types, 3, "{\"dependencies\":[\"domainlet.fekern.rewrite.term_rewrite\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.forms.cps_ir", "form", "middle", "Represent ILKERN control flow as explicit continuations.", mlvm_cat_186_operations, 3, mlvm_cat_186_input_types, 2, mlvm_cat_186_output_types, 2, "{\"dependencies\":[\"domainlet.langsys.interp.cps_eval\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.frontend.ast_schema_import", "frontend", "ast", "Bridge fekern AST schema contracts into ILKERN module seeds.", mlvm_cat_187_operations, 3, mlvm_cat_187_input_types, 2, mlvm_cat_187_output_types, 4, "{\"dependencies\":[\"domainlet.fekern.ast.schema\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.frontend.directive_emit", "frontend", "preprocessing", "Emit canonical DomIL textual sources from neutral modules.", mlvm_cat_188_operations, 3, mlvm_cat_188_input_types, 1, mlvm_cat_188_output_types, 2, "{\"dependencies\":[\"domil.textual.parser\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.frontend.directive_import", "frontend", "preprocessing", "Expand preprocessor/Lua directives from DomIL textual sources.", mlvm_cat_189_operations, 3, mlvm_cat_189_input_types, 2, mlvm_cat_189_output_types, 3, "{\"dependencies\":[\"domil.textual.directives\",\"ilkern.metaprog.lua_bridge\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.frontend.lexical_import", "frontend", "lexing", "Project fekern lexer output into ILKERN token-stream metadata.", mlvm_cat_190_operations, 3, mlvm_cat_190_input_types, 2, mlvm_cat_190_output_types, 3, "{\"dependencies\":[\"domainlet.fekern.parsing.lexer\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.frontend.rewrite_import", "frontend", "normalization", "Project fekern term/e-graph rewrite facilities into ILKERN normalization inputs.", mlvm_cat_191_operations, 3, mlvm_cat_191_input_types, 3, mlvm_cat_191_output_types, 3, "{\"dependencies\":[\"domainlet.fekern.rewrite.term_rewrite\",\"domainlet.fekern.rewrite.system\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.frontend.semantic_import", "frontend", "semantic", "Normalize fekern semantic results into ILKERN symbol and diagnostic metadata.", mlvm_cat_192_operations, 3, mlvm_cat_192_input_types, 2, mlvm_cat_192_output_types, 3, "{\"dependencies\":[\"domainlet.fekern.semantic.name_resolution\",\"domainlet.fekern.semantic.type_check\",\"domainlet.fekern.semantic.effect_analysis\",\"domainlet.fekern.semantic.constant_evaluation\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.frontend.validation_import", "frontend", "validation", "Lift fekern syntactic and validation reports into ILKERN diagnostics.", mlvm_cat_193_operations, 3, mlvm_cat_193_input_types, 2, mlvm_cat_193_output_types, 3, "{\"dependencies\":[\"domainlet.fekern.validation.syntactic\",\"domainlet.fekern.validation.type_mismatch\",\"domainlet.fekern.validation.pattern_exhaustiveness\",\"domainlet.fekern.gate.selection\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.graphs.dominance", "graph", "analysis", "Compute dominator trees, frontiers, and split critical edges for ILKERN CFGs.", mlvm_cat_194_operations, 4, mlvm_cat_194_input_types, 2, mlvm_cat_194_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.analyzer.cfg\",\"domainlet.langsys.ir.dominator_tree\",\"domainlet.langsys.ir.critical_edges\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.graphs.loop_nest", "graph", "analysis", "Discover natural loops, nesting forests, depths, and loop-simplify form for ILKERN CFGs.", mlvm_cat_195_operations, 4, mlvm_cat_195_input_types, 2, mlvm_cat_195_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.analyzer.cfg\",\"domainlet.langsys.ir.loop_nest\",\"domainlet.langsys.ir.loop_simplify\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.graphs.sea_of_nodes", "graph", "middle", "Construct a Sea-of-Nodes graph with value, control, and memory edges.", mlvm_cat_196_operations, 3, mlvm_cat_196_input_types, 2, mlvm_cat_196_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.ir.def_use_graph\",\"domainlet.fekern.ast.visitor\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.lowering.ast_importer", "lowering", "frontend", "Import mapping-based fekern ASTs into an ILKERN-compatible neutral HIR.", mlvm_cat_197_operations, 4, mlvm_cat_197_input_types, 2, mlvm_cat_197_output_types, 3, "{\"dependencies\":[\"domainlet.fekern.ast.visitor\",\"domainlet.fekern.ast.schema\",\"domainlet.langsys.ir.cfg_builder\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.lowering.backend_bridge", "lowering", "backend", "Lower ILKERN LIR frames through bekern frame-lowering kernels.", mlvm_cat_198_operations, 4, mlvm_cat_198_input_types, 2, mlvm_cat_198_output_types, 2, "{\"dependencies\":[\"domainlet.bekern.codegen.frame_lowering\",\"domainlet.bekern.codegen.calling_convention\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.lowering.call_abi_builder", "lowering", "backend", "Lower ILKERN calls through bekern calling-convention kernels.", mlvm_cat_199_operations, 4, mlvm_cat_199_input_types, 2, mlvm_cat_199_output_types, 2, "{\"dependencies\":[\"domainlet.bekern.codegen.calling_convention\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.lowering.cfg_builder", "lowering", "middle", "Build a langsys CFG from ILKERN function blocks.", mlvm_cat_200_operations, 4, mlvm_cat_200_input_types, 2, mlvm_cat_200_output_types, 2, "{\"dependencies\":[\"domainlet.langsys.analyzer.cfg\",\"domainlet.fekern.validation.cfg_validation\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.lowering.closure_lowering", "lowering", "middle", "Lower closures into explicit environment bundles and trampolines.", mlvm_cat_201_operations, 4, mlvm_cat_201_input_types, 2, mlvm_cat_201_output_types, 2, "{\"dependencies\":[\"domainlet.langsys.generator.trampoline_gen\",\"domainlet.fekern.semantic.capture_analysis\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.lowering.codegen_bridge", "lowering", "backend", "Emit assembly and binary from ILKERN machine IR via bekern codegen kernels.", mlvm_cat_202_operations, 4, mlvm_cat_202_input_types, 2, mlvm_cat_202_output_types, 3, "{\"dependencies\":[\"domainlet.bekern.codegen.assembler_emission\",\"domainlet.bekern.codegen.binary_encoding\",\"domainlet.bekern.codegen.object_writer\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.lowering.exception_builder", "lowering", "backend", "Build exception tables and landing pads for ILKERN call graphs.", mlvm_cat_203_operations, 4, mlvm_cat_203_input_types, 2, mlvm_cat_203_output_types, 2, "{\"dependencies\":[\"domainlet.langsys.generator.exception_table\",\"domainlet.langsys.generator.stack_maps\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.lowering.hir_builder", "lowering", "hil", "Project imported ASTs into high-level function-shaped ILKERN.", mlvm_cat_204_operations, 4, mlvm_cat_204_input_types, 2, mlvm_cat_204_output_types, 1, "{\"dependencies\":[\"domainlet.fekern.ast.normalization\",\"domainlet.langsys.ir.cfg_builder\",\"domainlet.bekern.layout.block_placement\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.lowering.isel_bridge", "lowering", "backend", "Select and legalize ILKERN DAGs through bekern instruction-selection kernels.", mlvm_cat_205_operations, 4, mlvm_cat_205_input_types, 2, mlvm_cat_205_output_types, 2, "{\"dependencies\":[\"domainlet.bekern.isel.instruction_selection\",\"domainlet.bekern.isel.legalization\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.lowering.lir_builder", "lowering", "lir", "Lower MIR-shaped ILKERN into register-named, linearized LIR.", mlvm_cat_206_operations, 4, mlvm_cat_206_input_types, 2, mlvm_cat_206_output_types, 2, "{\"dependencies\":[\"domainlet.langsys.ir.phi_elimination\",\"domainlet.bekern.regalloc.live_interval\",\"domainlet.bekern.codegen.frame_lowering\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.lowering.memory_model", "lowering", "memory", "Lower memory operations into explicit slots or scalar values.", mlvm_cat_207_operations, 4, mlvm_cat_207_input_types, 2, mlvm_cat_207_output_types, 2, "{\"dependencies\":[\"domainlet.langsys.memory.allocator\",\"domainlet.langsys.memory.stack_promotion\",\"domainlet.bekern.regalloc.spill_placement\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.lowering.mir_builder", "lowering", "mir", "Lower HIL-shaped ILKERN into explicit temporary and control-flow MIR.", mlvm_cat_208_operations, 4, mlvm_cat_208_input_types, 2, mlvm_cat_208_output_types, 2, "{\"dependencies\":[\"domainlet.langsys.ir.cfg_builder\",\"domainlet.langsys.ir.mem2reg\",\"domainlet.bekern.isel.legalization\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.lowering.phi_builder", "lowering", "ssa", "Manage phi nodes independently so SSA permutations remain composable.", mlvm_cat_209_operations, 4, mlvm_cat_209_input_types, 2, mlvm_cat_209_output_types, 2, "{\"dependencies\":[\"domainlet.langsys.ir.ssa_builder\",\"domainlet.langsys.ir.phi_elimination\",\"domainlet.fekern.ast.source_map\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.lowering.regalloc_bridge", "lowering", "backend", "Allocate registers for ILKERN LIR via bekern register allocators.", mlvm_cat_210_operations, 4, mlvm_cat_210_input_types, 2, mlvm_cat_210_output_types, 2, "{\"dependencies\":[\"domainlet.bekern.regalloc.linear_scan\",\"domainlet.bekern.regalloc.graph_coloring\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.lowering.semantic_bridge", "lowering", "middle", "Expose langsys semantic analysis results to ILKERN combinators.", mlvm_cat_211_operations, 4, mlvm_cat_211_input_types, 3, mlvm_cat_211_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.analyzer.type_inference\",\"domainlet.fekern.semantic.symbol_binding\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.lowering.ssa_builder", "lowering", "ssa", "Project ILKERN CFGs into langsys-backed SSA form.", mlvm_cat_212_operations, 4, mlvm_cat_212_input_types, 2, mlvm_cat_212_output_types, 2, "{\"dependencies\":[\"domainlet.langsys.analyzer.cfg\",\"domainlet.langsys.ir.ssa_builder\",\"domainlet.fekern.semantic.scope_analysis\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.memory.allocator_ffi", "memory", "runtime-ffi", "Bridge IL allocation requests to DomMEMTk allocator concepts through Python ctypes.", mlvm_cat_213_operations, 3, mlvm_cat_213_input_types, 3, mlvm_cat_213_output_types, 3, "{\"dependencies\":[\"domlibs.dommemtk\",\"ctypes\"],\"dommemtk_component\":\"allocator\",\"ffi\":\"ctypes\"}", "O(n)", NULL, "custom"},
+    {"ilkern.memory.bump_allocator", "memory", "runtime-ffi", "Plan DomMEMTk-style bump-pointer allocation chunks.", mlvm_cat_214_operations, 3, mlvm_cat_214_input_types, 3, mlvm_cat_214_output_types, 3, "{\"dependencies\":[\"domlibs.dommemtk\",\"ctypes\"],\"dommemtk_component\":\"allocator\",\"ffi\":\"ctypes\"}", "O(n)", NULL, "custom"},
+    {"ilkern.memory.card_table", "memory", "runtime-ffi", "Track dirty heap regions with a DomMEMTk-style card table.", mlvm_cat_215_operations, 3, mlvm_cat_215_input_types, 3, mlvm_cat_215_output_types, 3, "{\"dependencies\":[\"domlibs.dommemtk\",\"ctypes\"],\"dommemtk_component\":\"card_table\",\"ffi\":\"ctypes\"}", "O(n)", NULL, "custom"},
+    {"ilkern.memory.freelist_allocator", "memory", "runtime-ffi", "Model free-list bins, coalescing, and first-fit allocation.", mlvm_cat_216_operations, 3, mlvm_cat_216_input_types, 3, mlvm_cat_216_output_types, 3, "{\"dependencies\":[\"domlibs.dommemtk\",\"ctypes\"],\"dommemtk_component\":\"freelist\",\"ffi\":\"ctypes\"}", "O(n)", NULL, "custom"},
+    {"ilkern.memory.gc_scheduler", "memory", "runtime-ffi", "Schedule GC work packets and task pipelines.", mlvm_cat_217_operations, 3, mlvm_cat_217_input_types, 3, mlvm_cat_217_output_types, 3, "{\"dependencies\":[\"domlibs.dommemtk\",\"ctypes\"],\"dommemtk_component\":\"scheduler\",\"ffi\":\"ctypes\"}", "O(n)", NULL, "custom"},
+    {"ilkern.memory.generational_plan", "memory", "runtime-ffi", "Classify young/old generations and plan minor collections.", mlvm_cat_218_operations, 3, mlvm_cat_218_input_types, 3, mlvm_cat_218_output_types, 3, "{\"dependencies\":[\"domlibs.dommemtk\",\"ctypes\"],\"dommemtk_component\":\"generational\",\"ffi\":\"ctypes\"}", "O(n)", NULL, "custom"},
+    {"ilkern.memory.immix_space", "memory", "runtime-ffi", "Map allocations into Immix blocks and recyclable lines.", mlvm_cat_219_operations, 3, mlvm_cat_219_input_types, 3, mlvm_cat_219_output_types, 3, "{\"dependencies\":[\"domlibs.dommemtk\",\"ctypes\"],\"dommemtk_component\":\"immix\",\"ffi\":\"ctypes\"}", "O(n)", NULL, "custom"},
+    {"ilkern.memory.large_object_space", "memory", "runtime-ffi", "Plan DomMEMTk large-object-space allocation and sweeping.", mlvm_cat_220_operations, 3, mlvm_cat_220_input_types, 3, mlvm_cat_220_output_types, 3, "{\"dependencies\":[\"domlibs.dommemtk\",\"ctypes\"],\"dommemtk_component\":\"los\",\"ffi\":\"ctypes\"}", "O(n)", NULL, "custom"},
+    {"ilkern.memory.mark_sweep_plan", "memory", "runtime-ffi", "Build mark graphs and sweep plans for tracing collectors.", mlvm_cat_221_operations, 3, mlvm_cat_221_input_types, 3, mlvm_cat_221_output_types, 3, "{\"dependencies\":[\"domlibs.dommemtk\",\"ctypes\"],\"dommemtk_component\":\"marksweep\",\"ffi\":\"ctypes\"}", "O(n)", NULL, "custom"},
+    {"ilkern.memory.satb_barrier", "memory", "runtime-ffi", "Model snapshot-at-the-beginning root and pre-write buffers.", mlvm_cat_222_operations, 3, mlvm_cat_222_input_types, 3, mlvm_cat_222_output_types, 3, "{\"dependencies\":[\"domlibs.dommemtk\",\"ctypes\"],\"dommemtk_component\":\"satb\",\"ffi\":\"ctypes\"}", "O(n)", NULL, "custom"},
+    {"ilkern.memory.semispace_plan", "memory", "runtime-ffi", "Plan semispace copying, forwarding, and space flipping.", mlvm_cat_223_operations, 3, mlvm_cat_223_input_types, 3, mlvm_cat_223_output_types, 3, "{\"dependencies\":[\"domlibs.dommemtk\",\"ctypes\"],\"dommemtk_component\":\"semispace\",\"ffi\":\"ctypes\"}", "O(n)", NULL, "custom"},
+    {"ilkern.memory.write_barrier", "memory", "runtime-ffi", "Lower heap mutations into DomMEMTk write-barrier records.", mlvm_cat_224_operations, 3, mlvm_cat_224_input_types, 3, mlvm_cat_224_output_types, 3, "{\"dependencies\":[\"domlibs.dommemtk\",\"ctypes\"],\"dommemtk_component\":\"barrier\",\"ffi\":\"ctypes\"}", "O(n)", NULL, "custom"},
+    {"ilkern.meta.source_map", "meta", "metadata", "Build and query source-location back-pointers for neutral modules.", mlvm_cat_225_operations, 3, mlvm_cat_225_input_types, 2, mlvm_cat_225_output_types, 2, "{\"dependencies\":[]}", "O(n)", NULL, "custom"},
+    {"ilkern.metaprog.lua_bridge", "metaprog", "metaprogramming", "Evaluate textual .lua metaprogramming blocks against the ldomil library.", mlvm_cat_226_operations, 2, mlvm_cat_226_input_types, 2, mlvm_cat_226_output_types, 3, "{\"dependencies\":[\"domil.textual.directives\",\"third_party/lua\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.opt.constant_sccp", "opt", "middle", "Fold constants, propagate literals, and run sparse conditional propagation over ILKERN modules.", mlvm_cat_227_operations, 4, mlvm_cat_227_input_types, 2, mlvm_cat_227_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.optimization.constant_folding\",\"domainlet.langsys.optimization.sparse_conditional_constant_propagation\",\"domainlet.langsys.optimization.range_analysis\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.opt.dead_code", "opt", "middle", "Classify effects, eliminate dead code and stores, prune unreachable blocks, and collapse copies.", mlvm_cat_228_operations, 5, mlvm_cat_228_input_types, 3, mlvm_cat_228_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.optimization.dead_code_elimination\",\"domainlet.langsys.optimization.dead_store_elimination\",\"domainlet.langsys.optimization.copy_propagation\",\"domainlet.langsys.analyzer.side_effect\",\"domainlet.langsys.transformer.licm\",\"domainlet.fekern.semantic.effect_analysis\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.opt.value_numbering", "opt", "middle", "Number values, fold equivalences, and reuse common subexpressions across ILKERN functions.", mlvm_cat_229_operations, 4, mlvm_cat_229_input_types, 2, mlvm_cat_229_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.ir.value_numbering\",\"domainlet.langsys.optimization.global_value_numbering\",\"domainlet.langsys.optimization.common_subexpression_elimination\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.profiles.compute_backend_profile", "profile", "specialization", "Specialize ILKERN modules for SPIR-V, DirectX, AMDGPU, and NVPTX compute backends.", mlvm_cat_230_operations, 3, mlvm_cat_230_input_types, 3, mlvm_cat_230_output_types, 2, "{\"dependencies\":[\"domainlet.bekern.arch.spirv_compute\",\"domainlet.bekern.arch.directx_compute\",\"domainlet.bekern.arch.amdgpu_compute\",\"domainlet.bekern.arch.nvptx_compute\"],\"targets\":[\"spirv\",\"directx\",\"amdgpu\",\"nvptx\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.profiles.hil_profile", "profile", "hil", "Apply a HIL profile while keeping high-level constructs intact.", mlvm_cat_231_operations, 3, mlvm_cat_231_input_types, 2, mlvm_cat_231_output_types, 1, "{\"dependencies\":[\"domainlet.fekern.ast.visitor\",\"domainlet.langsys.analyzer.type_inference\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.profiles.lir_profile", "profile", "lir", "Apply a low-level profile with machine-oriented register-like names.", mlvm_cat_232_operations, 3, mlvm_cat_232_input_types, 2, mlvm_cat_232_output_types, 1, "{\"dependencies\":[\"domainlet.langsys.ir.phi_elimination\",\"domainlet.bekern.regalloc.live_interval\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.profiles.llvm_profile", "profile", "specialization", "Project ILKERN modules into an LLVM-like typed-function profile.", mlvm_cat_233_operations, 3, mlvm_cat_233_input_types, 2, mlvm_cat_233_output_types, 2, "{\"dependencies\":[\"domainlet.fekern.semantic.type_check\",\"domainlet.langsys.analyzer.type_inference\",\"domainlet.bekern.layout.block_placement\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.profiles.mir_profile", "profile", "mir", "Apply a MIR profile with explicit temporaries and CFG blocks.", mlvm_cat_234_operations, 3, mlvm_cat_234_input_types, 2, mlvm_cat_234_output_types, 1, "{\"dependencies\":[\"domainlet.langsys.ir.cfg_builder\",\"domainlet.langsys.ir.ssa_builder\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.profiles.mlir_profile", "profile", "specialization", "Project ILKERN modules into an MLIR-like multi-region/dialect profile.", mlvm_cat_235_operations, 4, mlvm_cat_235_input_types, 2, mlvm_cat_235_output_types, 1, "{\"dependencies\":[\"domainlet.fekern.gate.adapter_registry\",\"domainlet.langsys.extcc.xweave\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.profiles.oop_profile", "profile", "specialization", "Specialize ILKERN modules with OOP class, vtable, and virtual-dispatch annotations.", mlvm_cat_236_operations, 4, mlvm_cat_236_input_types, 2, mlvm_cat_236_output_types, 1, "{\"dependencies\":[\"domainlet.langsys.generator.vtable\",\"domainlet.langsys.generator.trampoline_gen\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.profiles.qbe_profile", "profile", "backend", "Project ILKERN modules into a QBE-like small, simple backend profile.", mlvm_cat_237_operations, 3, mlvm_cat_237_input_types, 2, mlvm_cat_237_output_types, 2, "{\"dependencies\":[\"domainlet.bekern.isel.instruction_selection\",\"domainlet.bekern.codegen.assembler_emission\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.profiles.vtable_profile", "profile", "specialization", "Construct vtable layouts for OOP ILKERN profiles.", mlvm_cat_238_operations, 4, mlvm_cat_238_input_types, 2, mlvm_cat_238_output_types, 2, "{\"dependencies\":[\"domainlet.langsys.generator.vtable\",\"domainlet.langsys.generator.trampoline_gen\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.rewrite.egraph_saturation", "rewrite", "middle", "Run equality saturation over ILKERN expressions with fekern e-graphs and extract cheapest forms.", mlvm_cat_239_operations, 3, mlvm_cat_239_input_types, 3, mlvm_cat_239_output_types, 3, "{\"dependencies\":[\"domainlet.fekern.rewrite.egraph\",\"domainlet.fekern.rewrite.rewrite_scheduler\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.ssa.advanced_ssa", "ssa", "middle", "Build advanced SSA variants over ILKERN JSON modules.", mlvm_cat_240_operations, 4, mlvm_cat_240_input_types, 2, mlvm_cat_240_output_types, 4, "{\"dependencies\":[\"domainlet.langsys.ir.ssa_builder\",\"domainlet.langsys.ir.mem2reg\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.transform.call_thread", "transform", "middle", "Inline calls, thread jumps, outline cold regions, and describe call graphs via langsys.", mlvm_cat_241_operations, 4, mlvm_cat_241_input_types, 3, mlvm_cat_241_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.transformer.inline\",\"domainlet.langsys.transformer.jump_threading\",\"domainlet.langsys.transformer.outlining\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.transform.loop_hoist", "transform", "middle", "Hoist loop invariants, create preheaders, and detect unswitching candidates via langsys LICM.", mlvm_cat_242_operations, 4, mlvm_cat_242_input_types, 2, mlvm_cat_242_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.transformer.licm\",\"domainlet.langsys.transformer.loop_unswitch\",\"domainlet.langsys.optimization.loop_peeling\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.typed.typed_ir", "typed", "middle", "Infer and attach lightweight type metadata to ILKERN modules.", mlvm_cat_243_operations, 3, mlvm_cat_243_input_types, 2, mlvm_cat_243_output_types, 3, "{\"dependencies\":[\"domainlet.langsys.analyzer.type_inference\",\"domainlet.fekern.semantic.type_check\"]}", "O(n)", NULL, "custom"},
+    {"ilkern.verify.ir_verifier", "verify", "middle", "Verify ILKERN modules: SSA properties, phi consistency, and block reachability.", mlvm_cat_244_operations, 4, mlvm_cat_244_input_types, 2, mlvm_cat_244_output_types, 2, "{\"dependencies\":[\"domainlet.langsys.validator.ir_invariants\",\"domainlet.langsys.validator.reachability\",\"domainlet.langsys.validator.type_soundness\",\"domainlet.fekern.validation.cfg_validation\"]}", "O(n)", NULL, "custom"},
 };
 #define MLVM_CATALOG_COUNT (sizeof(mlvm_catalog)/sizeof(mlvm_catalog[0]))
 static inline const mlvm_catalog_entry *mlvm_catalog_find(const char *name) {
@@ -695,9 +1079,14 @@ static inline mlvm_k_value *mlvm_catalog_base_metadata(const mlvm_catalog_entry 
     mlvm_contract_algorithm(e->name, algorithm, n);
     if (!mlvm_k_put(contract, "algorithm", mlvm_k_string(algorithm)) ||
         !mlvm_k_put(contract, "complexity", mlvm_k_string(mlvm_catalog_complexity(e))) ||
-        !mlvm_k_put(contract, "deterministic", mlvm_k_bool(1)) ||
-        !mlvm_k_push(inv, mlvm_k_string(MLVM_CONTRACT_INVARIANT_1)) ||
-        !mlvm_k_push(inv, mlvm_k_string(MLVM_CONTRACT_INVARIANT_2))) goto fail;
+        !mlvm_k_put(contract, "deterministic", mlvm_k_bool(1))) goto fail;
+    if (!strncmp(e->name, "ilkern.", 7)) {
+        if (!mlvm_k_push(inv, mlvm_k_string("the ILKERN JSON module shape remains language-neutral")) ||
+            !mlvm_k_push(inv, mlvm_k_string("every transformation preserves source locations when present")) ||
+            !mlvm_k_push(inv, mlvm_k_string("composable kernels can be reordered without changing declared contracts")))
+            goto fail;
+    } else if (!mlvm_k_push(inv, mlvm_k_string(MLVM_CONTRACT_INVARIANT_1)) ||
+               !mlvm_k_push(inv, mlvm_k_string(MLVM_CONTRACT_INVARIANT_2))) goto fail;
     if (e->contract_backend &&
         !mlvm_k_put(contract, "backend", mlvm_k_string(e->contract_backend))) goto fail;
     for (i = 0; i < e->operation_count; ++i) {
@@ -994,6 +1383,863 @@ static inline mlvm_k_value *mlvm_catalog_metadata(const mlvm_catalog_entry *entr
     if (entry == &mlvm_catalog[132]) {
         if (!mlvm_k_put(m, "backend", mlvm_k_string("islpy"))) goto fail;
     }
+    if (entry == &mlvm_catalog[149]) {
+        if (!mlvm_k_put(m, "forward", mlvm_k_bool(1))) goto fail;
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.concurrency.atomic_normalization"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.concurrency.barrier_placement"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.concurrency.happens_before"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.concurrency.race_detection"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.concurrency.task_graph"))) goto fail;
+        if (!mlvm_k_put(m, "routes", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node2 = (mlvm_k_value *)mlvm_k_get(m, "routes");
+        if (!mlvm_k_put(node2, "build_happens_before", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node3 = (mlvm_k_value *)mlvm_k_get(node2, "build_happens_before");
+        if (!mlvm_k_put(node3, "kernel", mlvm_k_string("domainlet.langsys.concurrency.happens_before"))) goto fail;
+        if (!mlvm_k_put(node3, "operation", mlvm_k_string("build_happens_before"))) goto fail;
+        if (!mlvm_k_put(node2, "build_task_graph", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node4 = (mlvm_k_value *)mlvm_k_get(node2, "build_task_graph");
+        if (!mlvm_k_put(node4, "kernel", mlvm_k_string("domainlet.langsys.concurrency.task_graph"))) goto fail;
+        if (!mlvm_k_put(node4, "operation", mlvm_k_string("build_task_graph"))) goto fail;
+        if (!mlvm_k_put(node2, "detect_races", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node5 = (mlvm_k_value *)mlvm_k_get(node2, "detect_races");
+        if (!mlvm_k_put(node5, "kernel", mlvm_k_string("domainlet.langsys.concurrency.race_detection"))) goto fail;
+        if (!mlvm_k_put(node5, "operation", mlvm_k_string("detect_data_races"))) goto fail;
+        if (!mlvm_k_put(node2, "normalize_atomics", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node6 = (mlvm_k_value *)mlvm_k_get(node2, "normalize_atomics");
+        if (!mlvm_k_put(node6, "kernel", mlvm_k_string("domainlet.langsys.concurrency.atomic_normalization"))) goto fail;
+        if (!mlvm_k_put(node6, "operation", mlvm_k_string("normalize_atomic_ops"))) goto fail;
+        if (!mlvm_k_put(node2, "place_barriers", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node7 = (mlvm_k_value *)mlvm_k_get(node2, "place_barriers");
+        if (!mlvm_k_put(node7, "kernel", mlvm_k_string("domainlet.langsys.concurrency.barrier_placement"))) goto fail;
+        if (!mlvm_k_put(node7, "operation", mlvm_k_string("place_barriers"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[150]) {
+        if (!mlvm_k_put(m, "forward", mlvm_k_bool(1))) goto fail;
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ffi.abi_lowering"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ffi.call_marshalling"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ffi.callback_bridge"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ffi.native_symbol"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ffi.variadic_adapter"))) goto fail;
+        if (!mlvm_k_put(m, "routes", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node2 = (mlvm_k_value *)mlvm_k_get(m, "routes");
+        if (!mlvm_k_put(node2, "adapt_variadic", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node3 = (mlvm_k_value *)mlvm_k_get(node2, "adapt_variadic");
+        if (!mlvm_k_put(node3, "kernel", mlvm_k_string("domainlet.langsys.ffi.variadic_adapter"))) goto fail;
+        if (!mlvm_k_put(node3, "operation", mlvm_k_string("promote_arguments"))) goto fail;
+        if (!mlvm_k_put(node2, "bridge_callback", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node4 = (mlvm_k_value *)mlvm_k_get(node2, "bridge_callback");
+        if (!mlvm_k_put(node4, "kernel", mlvm_k_string("domainlet.langsys.ffi.callback_bridge"))) goto fail;
+        if (!mlvm_k_put(node4, "operation", mlvm_k_string("emit_trampoline"))) goto fail;
+        if (!mlvm_k_put(node2, "lookup_symbol", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node5 = (mlvm_k_value *)mlvm_k_get(node2, "lookup_symbol");
+        if (!mlvm_k_put(node5, "kernel", mlvm_k_string("domainlet.langsys.ffi.native_symbol"))) goto fail;
+        if (!mlvm_k_put(node5, "operation", mlvm_k_string("lookup_symbol"))) goto fail;
+        if (!mlvm_k_put(node2, "lower_abi", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node6 = (mlvm_k_value *)mlvm_k_get(node2, "lower_abi");
+        if (!mlvm_k_put(node6, "kernel", mlvm_k_string("domainlet.langsys.ffi.abi_lowering"))) goto fail;
+        if (!mlvm_k_put(node6, "operation", mlvm_k_string("classify_arguments"))) goto fail;
+        if (!mlvm_k_put(node2, "marshal_call", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node7 = (mlvm_k_value *)mlvm_k_get(node2, "marshal_call");
+        if (!mlvm_k_put(node7, "kernel", mlvm_k_string("domainlet.langsys.ffi.call_marshalling"))) goto fail;
+        if (!mlvm_k_put(node7, "operation", mlvm_k_string("pack_arguments"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[151]) {
+        if (!mlvm_k_put(m, "forward", mlvm_k_bool(1))) goto fail;
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.interp.bytecode_decoder"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.interp.bytecode_encoder"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.interp.bytecode_verifier"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.interp.dispatch"))) goto fail;
+        if (!mlvm_k_put(m, "routes", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node2 = (mlvm_k_value *)mlvm_k_get(m, "routes");
+        if (!mlvm_k_put(node2, "build_dispatch_table", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node3 = (mlvm_k_value *)mlvm_k_get(node2, "build_dispatch_table");
+        if (!mlvm_k_put(node3, "kernel", mlvm_k_string("domainlet.langsys.interp.dispatch"))) goto fail;
+        if (!mlvm_k_put(node3, "operation", mlvm_k_string("build_dispatch_table"))) goto fail;
+        if (!mlvm_k_put(node2, "decode_bytecode", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node4 = (mlvm_k_value *)mlvm_k_get(node2, "decode_bytecode");
+        if (!mlvm_k_put(node4, "kernel", mlvm_k_string("domainlet.langsys.interp.bytecode_decoder"))) goto fail;
+        if (!mlvm_k_put(node4, "operation", mlvm_k_string("decode_stream"))) goto fail;
+        if (!mlvm_k_put(node2, "encode_bytecode", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node5 = (mlvm_k_value *)mlvm_k_get(node2, "encode_bytecode");
+        if (!mlvm_k_put(node5, "kernel", mlvm_k_string("domainlet.langsys.interp.bytecode_encoder"))) goto fail;
+        if (!mlvm_k_put(node5, "operation", mlvm_k_string("assemble_unit"))) goto fail;
+        if (!mlvm_k_put(node2, "step_frame", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node6 = (mlvm_k_value *)mlvm_k_get(node2, "step_frame");
+        if (!mlvm_k_put(node6, "kernel", mlvm_k_string("domainlet.langsys.interp.dispatch"))) goto fail;
+        if (!mlvm_k_put(node6, "operation", mlvm_k_string("step_frame"))) goto fail;
+        if (!mlvm_k_put(node2, "verify_bytecode", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node7 = (mlvm_k_value *)mlvm_k_get(node2, "verify_bytecode");
+        if (!mlvm_k_put(node7, "kernel", mlvm_k_string("domainlet.langsys.interp.bytecode_verifier"))) goto fail;
+        if (!mlvm_k_put(node7, "operation", mlvm_k_string("check_operand_bounds"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[152]) {
+        if (!mlvm_k_put(m, "forward", mlvm_k_bool(1))) goto fail;
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.intrinsics.intrinsic_recognition"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.intrinsics.lane_packing"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.intrinsics.mask_materialization"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.intrinsics.reduction_lowering"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.intrinsics.shuffle_canonicalization"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.intrinsics.vector_lift"))) goto fail;
+        if (!mlvm_k_put(m, "routes", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node2 = (mlvm_k_value *)mlvm_k_get(m, "routes");
+        if (!mlvm_k_put(node2, "canonicalize_shuffle", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node3 = (mlvm_k_value *)mlvm_k_get(node2, "canonicalize_shuffle");
+        if (!mlvm_k_put(node3, "kernel", mlvm_k_string("domainlet.langsys.intrinsics.shuffle_canonicalization"))) goto fail;
+        if (!mlvm_k_put(node3, "operation", mlvm_k_string("canonicalize_shuffle"))) goto fail;
+        if (!mlvm_k_put(node2, "lift_vectors", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node4 = (mlvm_k_value *)mlvm_k_get(node2, "lift_vectors");
+        if (!mlvm_k_put(node4, "kernel", mlvm_k_string("domainlet.langsys.intrinsics.vector_lift"))) goto fail;
+        if (!mlvm_k_put(node4, "operation", mlvm_k_string("lift_vector_ops"))) goto fail;
+        if (!mlvm_k_put(node2, "lower_reductions", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node5 = (mlvm_k_value *)mlvm_k_get(node2, "lower_reductions");
+        if (!mlvm_k_put(node5, "kernel", mlvm_k_string("domainlet.langsys.intrinsics.reduction_lowering"))) goto fail;
+        if (!mlvm_k_put(node5, "operation", mlvm_k_string("lower_horizontal_ops"))) goto fail;
+        if (!mlvm_k_put(node2, "materialize_masks", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node6 = (mlvm_k_value *)mlvm_k_get(node2, "materialize_masks");
+        if (!mlvm_k_put(node6, "kernel", mlvm_k_string("domainlet.langsys.intrinsics.mask_materialization"))) goto fail;
+        if (!mlvm_k_put(node6, "operation", mlvm_k_string("materialize_masks"))) goto fail;
+        if (!mlvm_k_put(node2, "pack_lanes", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node7 = (mlvm_k_value *)mlvm_k_get(node2, "pack_lanes");
+        if (!mlvm_k_put(node7, "kernel", mlvm_k_string("domainlet.langsys.intrinsics.lane_packing"))) goto fail;
+        if (!mlvm_k_put(node7, "operation", mlvm_k_string("pack_lanes"))) goto fail;
+        if (!mlvm_k_put(node2, "recognize_intrinsics", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node8 = (mlvm_k_value *)mlvm_k_get(node2, "recognize_intrinsics");
+        if (!mlvm_k_put(node8, "kernel", mlvm_k_string("domainlet.langsys.intrinsics.intrinsic_recognition"))) goto fail;
+        if (!mlvm_k_put(node8, "operation", mlvm_k_string("recognize_intrinsic_idioms"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[153]) {
+        if (!mlvm_k_put(m, "forward", mlvm_k_bool(1))) goto fail;
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.polyhedral.ast_generation"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.polyhedral.dependence"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.polyhedral.schedule"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.polyhedral.scop_detection"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.polyhedral.tile_schedule"))) goto fail;
+        if (!mlvm_k_put(m, "routes", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node2 = (mlvm_k_value *)mlvm_k_get(m, "routes");
+        if (!mlvm_k_put(node2, "build_dependences", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node3 = (mlvm_k_value *)mlvm_k_get(node2, "build_dependences");
+        if (!mlvm_k_put(node3, "kernel", mlvm_k_string("domainlet.langsys.polyhedral.dependence"))) goto fail;
+        if (!mlvm_k_put(node3, "operation", mlvm_k_string("build_memory_dependences"))) goto fail;
+        if (!mlvm_k_put(node2, "compute_schedule", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node4 = (mlvm_k_value *)mlvm_k_get(node2, "compute_schedule");
+        if (!mlvm_k_put(node4, "kernel", mlvm_k_string("domainlet.langsys.polyhedral.schedule"))) goto fail;
+        if (!mlvm_k_put(node4, "operation", mlvm_k_string("compute_schedule"))) goto fail;
+        if (!mlvm_k_put(node2, "detect_scop", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node5 = (mlvm_k_value *)mlvm_k_get(node2, "detect_scop");
+        if (!mlvm_k_put(node5, "kernel", mlvm_k_string("domainlet.langsys.polyhedral.scop_detection"))) goto fail;
+        if (!mlvm_k_put(node5, "operation", mlvm_k_string("detect_scop"))) goto fail;
+        if (!mlvm_k_put(node2, "emit_loop_nest", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node6 = (mlvm_k_value *)mlvm_k_get(node2, "emit_loop_nest");
+        if (!mlvm_k_put(node6, "kernel", mlvm_k_string("domainlet.langsys.polyhedral.ast_generation"))) goto fail;
+        if (!mlvm_k_put(node6, "operation", mlvm_k_string("emit_loop_nest"))) goto fail;
+        if (!mlvm_k_put(node2, "tile_schedule", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node7 = (mlvm_k_value *)mlvm_k_get(node2, "tile_schedule");
+        if (!mlvm_k_put(node7, "kernel", mlvm_k_string("domainlet.langsys.polyhedral.tile_schedule"))) goto fail;
+        if (!mlvm_k_put(node7, "operation", mlvm_k_string("tile_schedule"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[154]) {
+        if (!mlvm_k_put(m, "forward", mlvm_k_bool(1))) goto fail;
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.runtime.dyn_dispatch"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.runtime.gc_support"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.runtime.rtti"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.runtime.stack_unwind"))) goto fail;
+        if (!mlvm_k_put(m, "routes", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node2 = (mlvm_k_value *)mlvm_k_get(m, "routes");
+        if (!mlvm_k_put(node2, "emit_typeinfo", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node3 = (mlvm_k_value *)mlvm_k_get(node2, "emit_typeinfo");
+        if (!mlvm_k_put(node3, "kernel", mlvm_k_string("domainlet.langsys.runtime.rtti"))) goto fail;
+        if (!mlvm_k_put(node3, "operation", mlvm_k_string("emit_typeinfo"))) goto fail;
+        if (!mlvm_k_put(node2, "find_handler", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node4 = (mlvm_k_value *)mlvm_k_get(node2, "find_handler");
+        if (!mlvm_k_put(node4, "kernel", mlvm_k_string("domainlet.langsys.runtime.stack_unwind"))) goto fail;
+        if (!mlvm_k_put(node4, "operation", mlvm_k_string("find_handler"))) goto fail;
+        if (!mlvm_k_put(node2, "resolve_virtual", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node5 = (mlvm_k_value *)mlvm_k_get(node2, "resolve_virtual");
+        if (!mlvm_k_put(node5, "kernel", mlvm_k_string("domainlet.langsys.runtime.dyn_dispatch"))) goto fail;
+        if (!mlvm_k_put(node5, "operation", mlvm_k_string("resolve_virtual"))) goto fail;
+        if (!mlvm_k_put(node2, "trace_heap", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node6 = (mlvm_k_value *)mlvm_k_get(node2, "trace_heap");
+        if (!mlvm_k_put(node6, "kernel", mlvm_k_string("domainlet.langsys.runtime.gc_support"))) goto fail;
+        if (!mlvm_k_put(node6, "operation", mlvm_k_string("trace_heap"))) goto fail;
+        if (!mlvm_k_put(node2, "walk_roots", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node7 = (mlvm_k_value *)mlvm_k_get(node2, "walk_roots");
+        if (!mlvm_k_put(node7, "kernel", mlvm_k_string("domainlet.langsys.runtime.gc_support"))) goto fail;
+        if (!mlvm_k_put(node7, "operation", mlvm_k_string("walk_roots"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[155]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.alias"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.points_to"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[156]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.dataflow"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[157]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.escape_analysis"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.nullability"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.memory.escape_tracking"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[158]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.taint"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.dataflow"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[159]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.arch"))) goto fail;
+        if (!mlvm_k_put(m, "contract", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node2 = (mlvm_k_value *)mlvm_k_get(m, "contract");
+        if (!mlvm_k_put(node2, "algorithm", mlvm_k_string("dynamic architecture bridge"))) goto fail;
+        if (!mlvm_k_put(node2, "complexity", mlvm_k_string("O(k)"))) goto fail;
+        if (!mlvm_k_put(node2, "deterministic", mlvm_k_bool(1))) goto fail;
+        if (!mlvm_k_put(node2, "operation_contracts", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node3 = (mlvm_k_value *)mlvm_k_get(node2, "operation_contracts");
+        if (!mlvm_k_put(node3, "list_targets", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node4 = (mlvm_k_value *)mlvm_k_get(node3, "list_targets");
+        if (!mlvm_k_put(node4, "name", mlvm_k_string("list_targets"))) goto fail;
+        if (!mlvm_k_put(node4, "pure", mlvm_k_bool(1))) goto fail;
+        if (!mlvm_k_put(node4, "failure", mlvm_k_string("diagnostics"))) goto fail;
+        if (!mlvm_k_put(node3, "describe_target", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node5 = (mlvm_k_value *)mlvm_k_get(node3, "describe_target");
+        if (!mlvm_k_put(node5, "name", mlvm_k_string("describe_target"))) goto fail;
+        if (!mlvm_k_put(node5, "pure", mlvm_k_bool(1))) goto fail;
+        if (!mlvm_k_put(node5, "failure", mlvm_k_string("diagnostics"))) goto fail;
+        if (!mlvm_k_put(node3, "route_arch_operation", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node6 = (mlvm_k_value *)mlvm_k_get(node3, "route_arch_operation");
+        if (!mlvm_k_put(node6, "name", mlvm_k_string("route_arch_operation"))) goto fail;
+        if (!mlvm_k_put(node6, "pure", mlvm_k_bool(1))) goto fail;
+        if (!mlvm_k_put(node6, "failure", mlvm_k_string("diagnostics"))) goto fail;
+        if (!mlvm_k_put(node3, "plan_target_pipeline", mlvm_k_new(MLVM_K_OBJECT))) goto fail;
+        mlvm_k_value *node7 = (mlvm_k_value *)mlvm_k_get(node3, "plan_target_pipeline");
+        if (!mlvm_k_put(node7, "name", mlvm_k_string("plan_target_pipeline"))) goto fail;
+        if (!mlvm_k_put(node7, "pure", mlvm_k_bool(1))) goto fail;
+        if (!mlvm_k_put(node7, "failure", mlvm_k_string("diagnostics"))) goto fail;
+        if (!mlvm_k_put(node2, "invariants", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node8 = (mlvm_k_value *)mlvm_k_get(node2, "invariants");
+        if (!mlvm_k_push(node8, mlvm_k_string("bekern.arch advertisements are treated as the target capability source of truth"))) goto fail;
+        if (!mlvm_k_push(node8, mlvm_k_string("unknown SLEIGH-style aliases do not abort concrete kernel discovery"))) goto fail;
+        if (!mlvm_k_push(node8, mlvm_k_string("routed backend calls return the original bekern diagnostic envelope"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[160]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.isel.tree_pattern_sel"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.isel.optimal_tiling"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.isel.universal"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.peephole.peephole_optimizer"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.isel.instruction_combine"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[161]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.layout.block_placement"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.layout.tail_duplication"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.layout.function_splitting"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.peephole.branch_folding"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.peephole.machine_cse"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[162]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.interp.instruction_trace"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.schedule.resource_model"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[163]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.schedule.list_scheduling"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.schedule.modulo_scheduling"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.schedule.hazard_recognition"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[164]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.ast.visitor"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.cfg"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.codegen.calling_convention"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[165]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.arch.spirv_binformat"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.arch.directx_binformat"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.arch.amdgpu_binformat"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.arch.nvptx_binformat"))) goto fail;
+        if (!mlvm_k_put(m, "targets", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node2 = (mlvm_k_value *)mlvm_k_get(m, "targets");
+        if (!mlvm_k_push(node2, mlvm_k_string("spirv"))) goto fail;
+        if (!mlvm_k_push(node2, mlvm_k_string("directx"))) goto fail;
+        if (!mlvm_k_push(node2, mlvm_k_string("amdgpu"))) goto fail;
+        if (!mlvm_k_push(node2, mlvm_k_string("nvptx"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[166]) {
+        if (!mlvm_k_put(m, "targets", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "targets");
+        if (!mlvm_k_push(node1, mlvm_k_string("spirv"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("directx"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("amdgpu"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("nvptx"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[167]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.arch.spirv_compute"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.arch.directx_compute"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.arch.amdgpu_compute"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.arch.nvptx_compute"))) goto fail;
+        if (!mlvm_k_put(m, "targets", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node2 = (mlvm_k_value *)mlvm_k_get(m, "targets");
+        if (!mlvm_k_push(node2, mlvm_k_string("spirv"))) goto fail;
+        if (!mlvm_k_push(node2, mlvm_k_string("directx"))) goto fail;
+        if (!mlvm_k_push(node2, mlvm_k_string("amdgpu"))) goto fail;
+        if (!mlvm_k_push(node2, mlvm_k_string("nvptx"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[168]) {
+        if (!mlvm_k_put(m, "targets", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "targets");
+        if (!mlvm_k_push(node1, mlvm_k_string("spirv"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("directx"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("amdgpu"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("nvptx"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[169]) {
+        if (!mlvm_k_put(m, "targets", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "targets");
+        if (!mlvm_k_push(node1, mlvm_k_string("spirv"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("directx"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("amdgpu"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("nvptx"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[170]) {
+        if (!mlvm_k_put(m, "targets", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "targets");
+        if (!mlvm_k_push(node1, mlvm_k_string("spirv"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("directx"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("amdgpu"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("nvptx"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[171]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.ast.source_map"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.cfg_builder"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.layout.block_placement"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[172]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.gate.adapter_registry"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.extcc.xweave"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.isel.legalization"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[173]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.ast.schema"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.generator.trampoline_gen"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.codegen.calling_convention"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[174]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.ast.schema"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.cfg_builder"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.isel.instruction_selection"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[175]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.semantic.module_resolution"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.generator.constant_pool"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.codegen.object_writer"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[176]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.ast.normalization"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.transformer.outlining"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.layout.block_placement"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[177]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.semantic.type_check"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.type_inference"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.layout.block_placement"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[178]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.ast.schema"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.cfg_builder"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.codegen.emission"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[179]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.ast.schema"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.type_inference"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.layout.block_placement"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[180]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.ilkern.core.il_dialect"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.gate.adapter_registry"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.semantic.module_resolution"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[181]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.ilkern.core.il_dialect"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.isel.legalization"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[182]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.interop.version_handshake"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.ilkern.core.il_dialect"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[183]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.rewrite.system"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.ilkern.core.il_dialect"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[184]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.ilkern.core.il_dialect"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.validation.syntactic"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.validation.cfg_validation"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[185]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.rewrite.term_rewrite"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[186]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.interp.cps_eval"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[187]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.ast.schema"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[188]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domil.textual.parser"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[189]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domil.textual.directives"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("ilkern.metaprog.lua_bridge"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[190]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.parsing.lexer"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[191]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.rewrite.term_rewrite"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.rewrite.system"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[192]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.semantic.name_resolution"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.semantic.type_check"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.semantic.effect_analysis"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.semantic.constant_evaluation"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[193]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.validation.syntactic"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.validation.type_mismatch"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.validation.pattern_exhaustiveness"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.gate.selection"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[194]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.cfg"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.dominator_tree"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.critical_edges"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[195]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.cfg"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.loop_nest"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.loop_simplify"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[196]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.def_use_graph"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.ast.visitor"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[197]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.ast.visitor"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.ast.schema"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.cfg_builder"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[198]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.codegen.frame_lowering"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.codegen.calling_convention"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[199]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.codegen.calling_convention"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[200]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.cfg"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.validation.cfg_validation"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[201]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.generator.trampoline_gen"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.semantic.capture_analysis"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[202]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.codegen.assembler_emission"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.codegen.binary_encoding"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.codegen.object_writer"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[203]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.generator.exception_table"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.generator.stack_maps"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[204]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.ast.normalization"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.cfg_builder"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.layout.block_placement"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[205]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.isel.instruction_selection"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.isel.legalization"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[206]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.phi_elimination"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.regalloc.live_interval"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.codegen.frame_lowering"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[207]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.memory.allocator"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.memory.stack_promotion"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.regalloc.spill_placement"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[208]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.cfg_builder"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.mem2reg"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.isel.legalization"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[209]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.ssa_builder"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.phi_elimination"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.ast.source_map"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[210]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.regalloc.linear_scan"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.regalloc.graph_coloring"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[211]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.type_inference"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.semantic.symbol_binding"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[212]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.cfg"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.ssa_builder"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.semantic.scope_analysis"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[213]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domlibs.dommemtk"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("ctypes"))) goto fail;
+        if (!mlvm_k_put(m, "dommemtk_component", mlvm_k_string("allocator"))) goto fail;
+        if (!mlvm_k_put(m, "ffi", mlvm_k_string("ctypes"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[214]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domlibs.dommemtk"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("ctypes"))) goto fail;
+        if (!mlvm_k_put(m, "dommemtk_component", mlvm_k_string("allocator"))) goto fail;
+        if (!mlvm_k_put(m, "ffi", mlvm_k_string("ctypes"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[215]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domlibs.dommemtk"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("ctypes"))) goto fail;
+        if (!mlvm_k_put(m, "dommemtk_component", mlvm_k_string("card_table"))) goto fail;
+        if (!mlvm_k_put(m, "ffi", mlvm_k_string("ctypes"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[216]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domlibs.dommemtk"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("ctypes"))) goto fail;
+        if (!mlvm_k_put(m, "dommemtk_component", mlvm_k_string("freelist"))) goto fail;
+        if (!mlvm_k_put(m, "ffi", mlvm_k_string("ctypes"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[217]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domlibs.dommemtk"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("ctypes"))) goto fail;
+        if (!mlvm_k_put(m, "dommemtk_component", mlvm_k_string("scheduler"))) goto fail;
+        if (!mlvm_k_put(m, "ffi", mlvm_k_string("ctypes"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[218]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domlibs.dommemtk"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("ctypes"))) goto fail;
+        if (!mlvm_k_put(m, "dommemtk_component", mlvm_k_string("generational"))) goto fail;
+        if (!mlvm_k_put(m, "ffi", mlvm_k_string("ctypes"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[219]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domlibs.dommemtk"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("ctypes"))) goto fail;
+        if (!mlvm_k_put(m, "dommemtk_component", mlvm_k_string("immix"))) goto fail;
+        if (!mlvm_k_put(m, "ffi", mlvm_k_string("ctypes"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[220]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domlibs.dommemtk"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("ctypes"))) goto fail;
+        if (!mlvm_k_put(m, "dommemtk_component", mlvm_k_string("los"))) goto fail;
+        if (!mlvm_k_put(m, "ffi", mlvm_k_string("ctypes"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[221]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domlibs.dommemtk"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("ctypes"))) goto fail;
+        if (!mlvm_k_put(m, "dommemtk_component", mlvm_k_string("marksweep"))) goto fail;
+        if (!mlvm_k_put(m, "ffi", mlvm_k_string("ctypes"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[222]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domlibs.dommemtk"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("ctypes"))) goto fail;
+        if (!mlvm_k_put(m, "dommemtk_component", mlvm_k_string("satb"))) goto fail;
+        if (!mlvm_k_put(m, "ffi", mlvm_k_string("ctypes"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[223]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domlibs.dommemtk"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("ctypes"))) goto fail;
+        if (!mlvm_k_put(m, "dommemtk_component", mlvm_k_string("semispace"))) goto fail;
+        if (!mlvm_k_put(m, "ffi", mlvm_k_string("ctypes"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[224]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domlibs.dommemtk"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("ctypes"))) goto fail;
+        if (!mlvm_k_put(m, "dommemtk_component", mlvm_k_string("barrier"))) goto fail;
+        if (!mlvm_k_put(m, "ffi", mlvm_k_string("ctypes"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[225]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+    }
+    if (entry == &mlvm_catalog[226]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domil.textual.directives"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("third_party/lua"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[227]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.optimization.constant_folding"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.optimization.sparse_conditional_constant_propagation"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.optimization.range_analysis"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[228]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.optimization.dead_code_elimination"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.optimization.dead_store_elimination"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.optimization.copy_propagation"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.side_effect"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.transformer.licm"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.semantic.effect_analysis"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[229]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.value_numbering"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.optimization.global_value_numbering"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.optimization.common_subexpression_elimination"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[230]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.arch.spirv_compute"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.arch.directx_compute"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.arch.amdgpu_compute"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.arch.nvptx_compute"))) goto fail;
+        if (!mlvm_k_put(m, "targets", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node2 = (mlvm_k_value *)mlvm_k_get(m, "targets");
+        if (!mlvm_k_push(node2, mlvm_k_string("spirv"))) goto fail;
+        if (!mlvm_k_push(node2, mlvm_k_string("directx"))) goto fail;
+        if (!mlvm_k_push(node2, mlvm_k_string("amdgpu"))) goto fail;
+        if (!mlvm_k_push(node2, mlvm_k_string("nvptx"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[231]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.ast.visitor"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.type_inference"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[232]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.phi_elimination"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.regalloc.live_interval"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[233]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.semantic.type_check"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.type_inference"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.layout.block_placement"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[234]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.cfg_builder"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.ssa_builder"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[235]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.gate.adapter_registry"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.extcc.xweave"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[236]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.generator.vtable"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.generator.trampoline_gen"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[237]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.isel.instruction_selection"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.bekern.codegen.assembler_emission"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[238]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.generator.vtable"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.generator.trampoline_gen"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[239]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.rewrite.egraph"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.rewrite.rewrite_scheduler"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[240]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.ssa_builder"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.ir.mem2reg"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[241]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.transformer.inline"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.transformer.jump_threading"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.transformer.outlining"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[242]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.transformer.licm"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.transformer.loop_unswitch"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.optimization.loop_peeling"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[243]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.analyzer.type_inference"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.semantic.type_check"))) goto fail;
+    }
+    if (entry == &mlvm_catalog[244]) {
+        if (!mlvm_k_put(m, "dependencies", mlvm_k_new(MLVM_K_ARRAY))) goto fail;
+        mlvm_k_value *node1 = (mlvm_k_value *)mlvm_k_get(m, "dependencies");
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.validator.ir_invariants"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.validator.reachability"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.langsys.validator.type_soundness"))) goto fail;
+        if (!mlvm_k_push(node1, mlvm_k_string("domainlet.fekern.validation.cfg_validation"))) goto fail;
+    }
     return m;
 fail: mlvm_k_free(m); return NULL;
 }
@@ -1010,7 +2256,8 @@ static inline int mlvm_catalog_kernel(const mlvm_catalog_entry *entry,
     *metadata = NULL;
     if (!selected) {
         if (!strcmp(entry->executor_source, "extra")) selected = mlvm_k_extra;
-        else if (strcmp(entry->executor_source, "default")) return 0;
+        else if (!strncmp(entry->name, "ilkern.", 7) ||
+                 strcmp(entry->executor_source, "default")) return 0;
     }
     m = mlvm_catalog_metadata(entry);
     if (!m) return 0;
@@ -1028,9 +2275,8 @@ static inline mlvm_k_value *mlvm_catalog_advertisement(const mlvm_catalog_entry 
 {
     mlvm_k_value *metadata = mlvm_catalog_metadata(entry);
     mlvm_k_value *advertisement;
-    mlvm_kernel kernel;
     if (!metadata) return NULL;
-    kernel = (mlvm_kernel){
+    mlvm_kernel kernel = {
         entry->name, entry->category, entry->stage, entry->description,
         entry->operations, entry->operation_count,
         entry->input_types, entry->input_count,

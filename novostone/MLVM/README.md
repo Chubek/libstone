@@ -1,6 +1,6 @@
 # MLVM
 
-MLVM is an in-progress C11, header-only translation of
+MLVM includes an in-progress C11, header-only translation of
 `.aux/sources-of-truth/langsys`. Headers live in top-level subsystem directories;
 include them as, for example, `MLVM/interp/interp.h`. Each subsystem's generated
 `modules.h` provides a named catalog entry for every kernel declared in that
@@ -18,6 +18,51 @@ not the complete Python object, serialization, or metadata behavior. Substantive
 analysis, transform, polyhedral, and vtable implementations also cover only a
 subset of their source modules. Do not treat the presence of a kernel name as
 evidence that its advertised algorithm is implemented.
+
+## ILKERN in C++
+
+The `MLVM::ilkern` CMake target builds native C++20 implementations from
+`.aux/sources-of-truth/ilkern`. Include `MLVM/ilkern/ilkern.h` and call
+`mlvm_ilkern_run(name, payload, options)` from C or C++. The result uses the
+same owned `mlvm_k_value` tree and result envelope as `mlvm_kernel_run`.
+`options` may contain `"operation"`; pass `NULL` to run the first advertised
+operation. Both `ilkern.core.il_module` and `domainlet.ilkern.core.il_module`
+resolve to the same entry.
+
+ILKERN and LANGSYS entries share `mlvm_catalog_find()` and
+`mlvm_catalog_advertisement()`. The six ILKERN aggregate catalog entries retain
+their source route metadata. Routes to LANGSYS's default and extra executors
+retain their existing structural behavior. With libisl, the polyhedral routes
+reuse MLVM's native ISL implementation. Other advertised operations without a
+native executor report `unimplemented-operation`. These include the dynamic
+BEKERN architecture bridge, universal instruction selection, several
+target-specific lowering operations, FEKERN lexing and AST validation,
+and full-source directive import and emission.
+
+The Lua bridge supports literal `ldomil` calls through its restricted built-in
+evaluator. It does not execute general Lua programs.
+
+The `ilkern.compose.pipeline` kernel accepts a stage list and threads each
+stage's `result.value` into the next stage's payload. For example:
+
+```json
+{
+  "data": {
+    "data": {"term": {"kind": "Identifier", "name": "old"}, "rules": {"old": "new"}},
+    "stages": [
+      "ilkern.frontend.rewrite_import",
+      {"module": "ilkern.frontend.semantic_import", "operation": "collect_bindings"}
+    ]
+  }
+}
+```
+
+The pipeline stops on a failed stage and reports which stage failed. The
+standalone build needs a C++20 compiler for `MLVM::ilkern`; existing C headers
+remain usable directly from C11.
+For an installed build, use `find_package(MLVM REQUIRED)` and link
+`MLVM::ilkern`. A C application that links the static library through CMake
+should enable both `C` and `CXX` so CMake selects the C++ linker.
 
 To build and run the available standalone tests:
 

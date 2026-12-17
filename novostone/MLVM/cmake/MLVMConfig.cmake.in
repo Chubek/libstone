@@ -1,0 +1,14 @@
+@PACKAGE_INIT@
+
+if(@mlvm_enable_isl@)
+  include(CMakeFindDependencyMacro)
+  find_dependency(PkgConfig)
+  pkg_check_modules(MLVM_ISL QUIET IMPORTED_TARGET isl)
+  if(NOT MLVM_ISL_FOUND)
+    set(MLVM_FOUND FALSE)
+    set(MLVM_NOT_FOUND_MESSAGE "This MLVM installation requires libisl.")
+    return()
+  endif()
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/MLVMTargets.cmake")
