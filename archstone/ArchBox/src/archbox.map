@@ -1,0 +1,7 @@
+ARCHBOX_1.0 {
+    global:
+        archbox_abi_version;
+        archbox_init_local;
+        archbox_run;
+    local: *;
+};

@@ -1,0 +1,7 @@
+#pragma once
+
+namespace archbox {
+
+inline constexpr char default_config[] = R"archbox_config(@ARCHBOX_DEFAULT_CONFIG@)archbox_config";
+
+} // namespace archbox
