@@ -38,7 +38,7 @@ static size_t test_bekern_catalog(void) {
             const mlvm_catalog_entry *entry = &mlvm_catalog[j];
             if (strncmp(entry->name, families[i].prefix, strlen(families[i].prefix)))
                 continue;
-            assert(!strcmp(entry->executor_source, "python"));
+            assert(!strcmp(entry->executor_source, "native"));
             ++kernels;
             operations += entry->operation_count;
         }

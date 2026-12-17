@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """Generate the standalone catalog from kernel declarations.
 
-LANGSYS and ILKERN reference declarations are read statically. BEKERN's bundled
-Python declarations are imported so their computed metadata is preserved without
-calling any of the advertised operations.
+LANGSYS and ILKERN reference declarations are read statically. BEKERN metadata
+comes from the native backend's declarative catalog.
 """
 import ast
-import importlib
 import json
 import pathlib
 import sys
@@ -132,26 +130,21 @@ for path in paths:
 if errors:
     sys.exit("\n".join(errors))
 
-sys.path.insert(0, str(out.parent))
-bekern_source = out.parent / "bekern"
+bekern_source = out.parent / "bekern/catalog.json"
+bekern_catalog = json.loads(bekern_source.read_text(encoding="utf-8"))
 seen = {entry["name"] for entry in records}
-for path in sorted(bekern_source.glob("*/*.py")):
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    if not any(isinstance(stmt, ast.Assign) and
-               any(isinstance(target, ast.Name) and target.id == "KERNEL" for target in stmt.targets)
-               for stmt in tree.body):
-        continue
-    module = importlib.import_module(f"bekern.{path.parent.name}.{path.stem}")
-    kernel = module.KERNEL
-    if kernel.name in seen:
-        sys.exit(f"{path}: duplicate kernel {kernel.name}")
-    seen.add(kernel.name)
-    modules.setdefault("bekern", []).append((f"{path.parent.name}_{path.stem}", len(records)))
-    records.append(dict(name=kernel.name, category=kernel.category, stage=kernel.stage,
-                        description=kernel.description, operations=kernel.operations,
-                        input_types=kernel.input_types, output_types=kernel.output_types,
-                        metadata=kernel.metadata, complexity_override=kernel.complexity,
-                        executor_source="python"))
+for module, record in sorted(bekern_catalog["kernels"].items()):
+    name = record["name"]
+    if name in seen:
+        sys.exit(f"{bekern_source}: duplicate kernel {name}")
+    seen.add(name)
+    if "architecture" in record:
+        architecture = record.pop("architecture")
+        record["metadata"]["architecture"] = bekern_catalog["architectures"][architecture]
+    record["complexity_override"] = record["metadata"]["contract"]["complexity"]
+    record["executor_source"] = "native"
+    modules.setdefault("bekern", []).append((module, len(records)))
+    records.append(record)
 
 if "bekern" not in modules:
     sys.exit(f"{bekern_source}: no BEKERN declarations found")
@@ -170,7 +163,7 @@ typedef struct {
     const char *const *output_types; size_t output_count;
     /* Source metadata as JSON; may include an explicit contract. */
     const char *metadata_json, *complexity_override, *contract_backend;
-    /* Execution path: default, extra, custom, isl, forward, or python. */
+    /* Execution path: default, extra, custom, isl, forward, or native. */
     const char *executor_source;
 } mlvm_catalog_entry;
 
@@ -337,7 +330,7 @@ def emit_metadata(value, parent, key, counter, on_failure="goto fail"):
 architectures = {}
 for record in records:
     architecture = record.get("metadata", {}).get("architecture")
-    if record["executor_source"] != "python" or architecture is None:
+    if record["executor_source"] != "native" or architecture is None:
         continue
     key = json.dumps(architecture, sort_keys=True)
     if key not in architectures:
@@ -355,7 +348,7 @@ static inline mlvm_k_value *mlvm_catalog_metadata(const mlvm_catalog_entry *entr
     for (i = 0; i < MLVM_CATALOG_COUNT; ++i)
         if (entry == &mlvm_catalog[i]) break;
     if (i == MLVM_CATALOG_COUNT) return NULL;
-    m = !strcmp(entry->executor_source, "python") ? mlvm_k_new(MLVM_K_OBJECT) :
+    m = !strcmp(entry->executor_source, "native") ? mlvm_k_new(MLVM_K_OBJECT) :
          mlvm_catalog_base_metadata(entry);
     if (!m) return NULL;
 ''')
@@ -365,7 +358,7 @@ for i, r in enumerate(records):
         parts.append(f"    if (entry == &mlvm_catalog[{i}]) {{\n")
         counter = [0]
         for key, value in metadata.items():
-            if key == "architecture" and r["executor_source"] == "python" and value is not None:
+            if key == "architecture" and r["executor_source"] == "native" and value is not None:
                 helper = architectures[json.dumps(value, sort_keys=True)]
                 parts.append(f"        if (!{helper}(m)) goto fail;\n")
             else:
@@ -376,7 +369,7 @@ fail: mlvm_k_free(m); return NULL;
 }
 
 /* out borrows entry and *metadata; the caller frees *metadata after all runs.
-   Custom/ISL/Python implementations require an explicit executor; never use the
+   Custom/ISL/native implementations require an explicit executor; never use the
    generic fallback as a substitute for one. Unknown execution paths fail. */
 static inline int mlvm_catalog_kernel(const mlvm_catalog_entry *entry,
         mlvm_k_executor executor, void *context, mlvm_kernel *out,

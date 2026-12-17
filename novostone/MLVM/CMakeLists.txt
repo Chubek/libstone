@@ -22,6 +22,22 @@ target_include_directories(mlvm INTERFACE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/..>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 
+add_library(mlvm_bekern STATIC
+  bekern/bekern.cpp
+  bekern/architecture.cpp
+  bekern/binary_formats.cpp
+  bekern/codegen.cpp
+  bekern/isel.cpp
+  bekern/layout.cpp
+  bekern/peephole.cpp
+  bekern/regalloc.cpp
+  bekern/schedule.cpp)
+add_library(MLVM::bekern ALIAS mlvm_bekern)
+set_target_properties(mlvm_bekern PROPERTIES EXPORT_NAME bekern
+  CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
+target_compile_features(mlvm_bekern PRIVATE cxx_std_20)
+target_link_libraries(mlvm_bekern PUBLIC MLVM::mlvm)
+
 add_library(mlvm_ilkern STATIC
   ilkern/ilkern.cpp
   ilkern/core.cpp
@@ -36,7 +52,7 @@ add_library(MLVM::ilkern ALIAS mlvm_ilkern)
 set_target_properties(mlvm_ilkern PROPERTIES EXPORT_NAME ilkern
   CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
 target_compile_features(mlvm_ilkern PRIVATE cxx_std_20)
-target_link_libraries(mlvm_ilkern PUBLIC MLVM::mlvm)
+target_link_libraries(mlvm_ilkern PUBLIC MLVM::mlvm PRIVATE MLVM::bekern)
 set(mlvm_enable_isl OFF)
 if(MLVM_WITH_ISL AND MLVM_ISL_FOUND)
   set(mlvm_enable_isl ON)
@@ -45,17 +61,15 @@ if(MLVM_WITH_ISL AND MLVM_ISL_FOUND)
   target_compile_definitions(mlvm_ilkern PRIVATE MLVM_HAVE_ISL)
 endif()
 
-install(TARGETS mlvm mlvm_ilkern EXPORT MLVMTargets
+install(TARGETS mlvm mlvm_bekern mlvm_ilkern EXPORT MLVMTargets
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(FILES kernel.h catalog.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM)
 install(FILES ilkern/ilkern.h ilkern/modules.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/ilkern)
-install(FILES bekern/modules.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/bekern)
+install(FILES bekern/bekern.h bekern/modules.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/bekern)
 install(DIRECTORY analyzer concurrency extcc ffi generator interop interp
   intrinsics ir memory optimization polyhedral runtime support transformer validator
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM
   FILES_MATCHING PATTERN "*.h")
-install(DIRECTORY bekern DESTINATION ${CMAKE_INSTALL_DATADIR}/MLVM/python
-  FILES_MATCHING PATTERN "*.py" PATTERN "tests" EXCLUDE PATTERN "__pycache__" EXCLUDE)
 install(EXPORT MLVMTargets NAMESPACE MLVM::
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/MLVM)
 configure_package_config_file(cmake/MLVMConfig.cmake.in
@@ -100,10 +114,8 @@ if((CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND BUILD_TESTING) OR NOV
   endif()
   add_test(NAME mlvm_ilkern COMMAND mlvm_test_ilkern)
 
-  find_package(Python3 3.10 QUIET COMPONENTS Interpreter)
-  if(Python3_Interpreter_FOUND)
-    add_test(NAME mlvm_bekern_python
-      COMMAND "${Python3_EXECUTABLE}" -B -m unittest discover -s bekern/tests -t .
-      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-  endif()
+  add_executable(mlvm_test_bekern tests/bekern_test.cpp)
+  target_compile_features(mlvm_test_bekern PRIVATE cxx_std_20)
+  target_link_libraries(mlvm_test_bekern PRIVATE MLVM::bekern)
+  add_test(NAME mlvm_bekern COMMAND mlvm_test_bekern)
 endif()

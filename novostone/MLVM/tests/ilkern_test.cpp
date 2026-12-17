@@ -149,7 +149,8 @@ int main()
     operation = options("select_instructions");
     const auto bekern = own(mlvm_ilkern_run(bekern_name, nullptr, operation.get()));
     check(equals(field(bekern.get(), "kernel"), bekern_name), "wrong BEKERN kernel name");
-    expect_error(bekern, "unimplemented-operation");
+    check(field(result_value(bekern), "instructions")->kind == MLVM_K_ARRAY,
+          "ILKERN did not return BEKERN's instruction list");
 
     auto backend_stages = own(mlvm_k_new(MLVM_K_ARRAY));
     auto backend_stage = own(mlvm_k_new(MLVM_K_OBJECT));
@@ -158,8 +159,35 @@ int main()
     check(mlvm_k_push(backend_stages.get(), backend_stage.release()), "append BEKERN stage");
     auto backend_pipeline = own(mlvm_k_new(MLVM_K_OBJECT));
     set(backend_pipeline.get(), "stages", backend_stages.release());
-    expect_error(own(mlvm_ilkern_run("ilkern.compose.pipeline", backend_pipeline.get(), nullptr)),
-                 "unimplemented-operation");
+    auto backend_input = own(mlvm_k_new(MLVM_K_OBJECT));
+    auto backend_instructions = own(mlvm_k_new(MLVM_K_ARRAY));
+    check(mlvm_k_push(backend_instructions.get(), mlvm_k_string("add v0 v1")), "append input instruction");
+    set(backend_input.get(), "instructions", backend_instructions.release());
+    set(backend_pipeline.get(), "data", backend_input.release());
+    const auto backend_composed = own(mlvm_ilkern_run("ilkern.compose.pipeline", backend_pipeline.get(), nullptr));
+    const auto *backend_output = field(field(result_value(backend_composed), "data"), "instructions");
+    check(backend_output->kind == MLVM_K_ARRAY && backend_output->as.array.len == 1 &&
+          equals(backend_output->as.array.items[0], "add v0 v1"),
+          "pipeline did not pass its data to the native BEKERN stage");
+
+    operation = options("select_universal");
+    auto selection_input = own(mlvm_k_new(MLVM_K_OBJECT));
+    auto selection_ops = own(mlvm_k_new(MLVM_K_ARRAY));
+    auto selection_op = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(selection_op.get(), "id", mlvm_k_string("add"));
+    set(selection_op.get(), "opcode", mlvm_k_string("add"));
+    check(mlvm_k_push(selection_ops.get(), selection_op.release()), "append source operation");
+    set(selection_input.get(), "operations", selection_ops.release());
+    auto selection_matches = own(mlvm_k_new(MLVM_K_ARRAY));
+    auto selection_match = own(mlvm_k_new(MLVM_K_OBJECT));
+    auto covers = own(mlvm_k_new(MLVM_K_ARRAY));
+    check(mlvm_k_push(covers.get(), mlvm_k_string("add")), "append covered operation");
+    set(selection_match.get(), "covers", covers.release());
+    check(mlvm_k_push(selection_matches.get(), selection_match.release()), "append selection match");
+    set(selection_input.get(), "matches", selection_matches.release());
+    const auto universal = own(mlvm_ilkern_run("ilkern.backend.isel_suite", selection_input.get(), operation.get()));
+    check(equals(field(field(result_value(universal), "machine_ir"), "status"), "sat"),
+          "ILKERN's universal selector did not run the native solver");
 
     check(!mlvm_ilkern_run("missing.kernel", nullptr, nullptr), "unknown name should return NULL");
 }

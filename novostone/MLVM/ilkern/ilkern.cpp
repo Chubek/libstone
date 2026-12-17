@@ -1,5 +1,6 @@
 #include "ilkern.h"
 #include "detail.hpp"
+#include "../bekern/bekern.h"
 
 #include <array>
 
@@ -96,7 +97,8 @@ Value pipeline(std::string_view operation, const mlvm_k_value *source, unsigned 
         auto value = object();
         put(value.get(), "stages", std::move(trace));
         if (operation == "describe_pipeline") {
-            put(value.get(), "backend_advertisement", clone(nullptr));
+            put(value.get(), "backend_advertisement",
+                owned(mlvm_catalog_advertisement(mlvm_bekern_codegen_calling_convention_entry())));
             put(value.get(), "cfg_class", clone(nullptr));
             put(value.get(), "fekern_visitor_available", boolean(false));
         }
@@ -116,9 +118,15 @@ Value pipeline(std::string_view operation, const mlvm_k_value *source, unsigned 
             throw std::invalid_argument("pipeline stage operation must be a string or null");
         if (requested)
             put(options.get(), "operation", clone(requested));
-        auto payload = object();
         const auto *stage_data = get(stage, "data");
-        put(payload.get(), "data", stage_data ? clone(stage_data) : std::move(current));
+        auto stage_input = stage_data ? clone(stage_data) : std::move(current);
+        Value payload;
+        if (std::string_view(entry->name).starts_with("bekern.") && stage_input->kind == MLVM_K_OBJECT) {
+            payload = std::move(stage_input);
+        } else {
+            payload = object();
+            put(payload.get(), "data", std::move(stage_input));
+        }
         auto envelope = run(*entry, payload.get(), options.get(), depth + 1);
         const auto *result = get(envelope.get(), "result");
         check_result(result, name);
@@ -145,8 +153,6 @@ mlvm_k_value *execute(const char *operation, const mlvm_k_value *payload,
         try {
             const std::string_view name = call.entry.name;
             const std::string_view executor_source = call.entry.executor_source;
-            if (executor_source == "python")
-                throw Unavailable(std::string(name) + "." + operation + " requires a Python executor");
 #ifdef MLVM_HAVE_ISL
             if (name.starts_with("langsys.polyhedral."))
                 if (auto value = polyhedral(name, operation, payload, options))
@@ -154,6 +160,20 @@ mlvm_k_value *execute(const char *operation, const mlvm_k_value *payload,
 #endif
             if (name == "ilkern.compose.pipeline")
                 return pipeline(operation, data(payload), call.depth).release();
+            if (name == "ilkern.backend.isel_suite" && std::string_view(operation) == "select_universal") {
+                const auto *source = data(payload);
+                auto input = source && source->kind == MLVM_K_OBJECT ? clone(source) : object();
+                auto selection_options = clone(options);
+                put(input.get(), "universal", boolean(true));
+                put(selection_options.get(), "operation", string("cover_dag"));
+                constexpr auto backend = "bekern.isel.instruction_selection";
+                auto selection = owned(mlvm_bekern_run(backend, input.get(), selection_options.get()));
+                const auto *result = get(selection.get(), "result");
+                check_result(result, backend);
+                auto value = object();
+                put(value.get(), "machine_ir", clone(get(result, "value")));
+                return value.release();
+            }
             if (executor_source == "forward")
                 return forward(call, operation, payload, options).release();
             constexpr std::array<Executor, 8> executors{
@@ -184,9 +204,11 @@ Value run(const mlvm_catalog_entry &entry, const mlvm_k_value *payload,
     if (depth >= max_depth)
         throw std::invalid_argument("pipeline nesting limit exceeded");
     const std::string_view name = entry.name;
+    if (name.starts_with("bekern."))
+        return owned(mlvm_bekern_run(entry.name, payload, options));
     const std::string_view executor = entry.executor_source;
     const bool needs_executor = name.starts_with("ilkern.") || executor == "custom" ||
-                                executor == "isl" || executor == "python";
+                                executor == "isl";
     mlvm_kernel kernel{};
     mlvm_k_value *metadata = nullptr;
     Invocation call{entry, nullptr, depth, {}};

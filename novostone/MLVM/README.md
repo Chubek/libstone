@@ -13,33 +13,30 @@ The polyhedral header additionally requires ISL headers and library.
 
 ## BEKERN compiler backend
 
-`bekern/` contains the Python backend for target descriptions, instruction
-selection, scheduling, register allocation, layout, peepholes, and code
-generation. From the repository root, run a kernel by its advertised name:
+`MLVM::bekern` builds the C++20 backend. Include `MLVM/bekern/bekern.h`
+and call `mlvm_bekern_run(name, payload, options)` from C or C++. The result
+uses the owned `mlvm_k_value` envelope; release it with `mlvm_k_free()`.
+Use an `"operation"` option to select an operation, or pass `NULL` to run the
+first advertised operation. Both `bekern.*` and `domainlet.bekern.*` names are
+accepted.
 
-```sh
-PYTHONPATH=novostone/MLVM python3 -c '
-from bekern import run
-result = run("bekern.regalloc.live_interval",
-             {"instructions": [{"opcode": "const", "defs": ["v0"]}]},
-             operation="compute_intervals")
-print(result["result"])
-'
+```c
+mlvm_k_value *result = mlvm_bekern_run("bekern.arch.bfd_targets", NULL, NULL);
+/* Inspect the result. */
+mlvm_k_free(result);
 ```
 
-`bekern.find_kernel(name)` returns a kernel and its advertisement, or `None`
-for an unknown name. Both Python functions accept `bekern.*` and
-`domainlet.bekern.*` names. For a CMake installation, put
-`<prefix>/share/MLVM/python` on `PYTHONPATH` (using the configured data directory
-if it differs from `share`). The Python package requires Python 3.10+.
-Universal instruction selection uses `z3-solver`; SLEIGH integration uses
-`domsleigh` and can use a library configured via `SLEIGH_LIB`.
+The shared catalog exposes BEKERN operation contracts and architecture
+metadata through `mlvm_catalog_find()` and `MLVM/bekern/modules.h`. Its
+BEKERN input is `bekern/catalog.json`. Neither building nor running the backend
+requires Python. ILKERN pipelines can invoke BEKERN stages by name.
+BEKERN stages receive the current object as their payload, so keys such as
+`instructions` and `target_rules` are available directly. ILKERN's
+`select_universal` operation also uses the native BEKERN solver.
 
-C and C++ callers can include `MLVM/bekern/modules.h` or look up the same
-canonical `bekern.*` names with `mlvm_catalog_find()`. The C catalog includes
-the operation contracts and available architecture metadata. Execution is
-provided by Python; to use a BEKERN entry with `mlvm_catalog_kernel()` from C,
-pass an explicit executor.
+SPIR-V IDs and Wasm local indices are numeric. CO-RE records are not marked
+resolved without resolution information. The catalog describes built-in
+targets; it does not dynamically discover SLEIGH processor definitions.
 
 ## LANGSYS coverage
 
@@ -66,9 +63,9 @@ ILKERN and LANGSYS entries share `mlvm_catalog_find()` and
 their source route metadata. Routes to LANGSYS's default and extra executors
 retain their existing structural behavior. With libisl, the polyhedral routes
 reuse MLVM's native ISL implementation. Other advertised operations without a
-native executor report `unimplemented-operation`. These include the dynamic
-BEKERN architecture bridge, universal instruction selection, several
-target-specific lowering operations, FEKERN lexing and AST validation,
+native executor report `unimplemented-operation`. These include ILKERN's
+dynamic architecture bridge, several target-specific lowering operations,
+FEKERN lexing and AST validation,
 and full-source directive import and emission.
 
 The Lua bridge supports literal `ldomil` calls through its restricted built-in
@@ -90,11 +87,11 @@ stage's `result.value` into the next stage's payload. For example:
 ```
 
 The pipeline stops on a failed stage and reports which stage failed. The
-standalone build needs a C++20 compiler for `MLVM::ilkern`; existing C headers
-remain usable directly from C11.
-For an installed build, use `find_package(MLVM REQUIRED)` and link
-`MLVM::ilkern`. A C application that links the static library through CMake
-should enable both `C` and `CXX` so CMake selects the C++ linker.
+standalone build needs a C++20 compiler for the BEKERN and ILKERN libraries;
+existing C headers remain usable directly from C11. For an installed build,
+use `find_package(MLVM REQUIRED)` and link `MLVM::bekern` or `MLVM::ilkern`.
+A C application that links either static library through CMake should enable
+both `C` and `CXX` so CMake selects the C++ linker.
 
 To build and run the available standalone tests:
 
