@@ -20,6 +20,7 @@ public:
         if (invocation.kind != SyntaxKind::identifier) {
             return std::nullopt;
         }
+        validate_syntax(invocation);
         return replacement_;
     }
 

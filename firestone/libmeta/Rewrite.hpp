@@ -40,6 +40,8 @@ public:
                             std::size_t application_limit = 10000,
                             rewrite::RewriteOrder order = rewrite::RewriteOrder::BottomUp) const {
         validate_syntax(syntax);
+        if (order != rewrite::RewriteOrder::BottomUp && order != rewrite::RewriteOrder::TopDown)
+            throw std::invalid_argument("invalid syntax rewrite order");
         SyntaxRewriteResult result;
         result.syntax = std::move(syntax);
 

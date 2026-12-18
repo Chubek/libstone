@@ -27,7 +27,10 @@ public:
         if (invocation.kind != SyntaxKind::form) {
             return std::nullopt;
         }
-        return transform_(invocation.children);
+        validate_syntax(invocation);
+        auto result = transform_(invocation.children);
+        if (result) validate_syntax(*result);
+        return result;
     }
 
 private:

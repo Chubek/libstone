@@ -93,7 +93,11 @@ private:
                 children.push_back(substitute(child, bindings));
             }
         }
-        return Syntax::form(node.text, std::move(children), node.scope);
+        // Preserve the form's origin when the template itself was built from
+        // an invocation subtree. Its children may still be substituted.
+        Syntax result = node;
+        result.children = std::move(children);
+        return result;
     }
 };
 

@@ -20,7 +20,10 @@ public:
 
     [[nodiscard]] std::optional<Syntax> operator()(const Syntax& invocation,
                                                    ExpansionContext& context) const {
-        return procedure_(invocation, context);
+        validate_syntax(invocation);
+        auto result = procedure_(invocation, context);
+        if (result) validate_syntax(*result);
+        return result;
     }
 
 private:
