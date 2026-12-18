@@ -17,7 +17,7 @@ if(FIRESTONE_ENABLE_OPENMP)
   find_package(OpenMP REQUIRED COMPONENTS CXX)
 endif()
 
-set(firestone_components ir rewrite trs eqsat cps memory object sema type vm bignum compute concurrency gfx intrin isel isched regalloc lr)
+set(firestone_components ir rewrite trs eqsat cps memory object sema type vm bignum compute concurrency gfx intrin isel isched regalloc lr front)
 add_library(firestone INTERFACE)
 foreach(component IN LISTS firestone_components)
   add_library(firestone_${component} INTERFACE)
@@ -85,7 +85,7 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/FirestoneConfig.cmake
 
 if(FIRESTONE_BUILD_TESTS)
   add_subdirectory(tests/libdsl)
-  foreach(suite IN ITEMS ir representations rewrite trs eqsat memory types objects semantics cps algorithms extensions vm vm_compiler vm_binary vm_tiering bignum compute concurrency gfx intrin hardening isel isched regalloc
+  foreach(suite IN ITEMS front ir representations rewrite trs eqsat memory types objects semantics cps algorithms extensions vm vm_compiler vm_binary vm_tiering bignum compute concurrency gfx intrin hardening isel isched regalloc
       lr_automata lr_bottom_up lr_top_down lr_utf8 lr_generators lr_runtimes
       lr_diagnostics lr_diagnostic_recovery)
     add_executable(firestone_${suite}_test tests/${suite}.cpp)

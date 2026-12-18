@@ -171,3 +171,9 @@ The [register allocation guide](docs/Regalloc.md) describes the 20 selected meth
 physical-register constraints, SSA integration, spill/transfer plans and verification.
 The [lexing and parsing guide](docs/LR.md) describes the `Firestone::lr` component,
 including how to connect a byte lexer to a token parser.
+
+## Front-end passes
+
+[LibFront](libfront/README.md) provides a C++17 AST, rewriting, name binding,
+type inference, and program analyses. Include `libfront/Front.hpp` and link
+the header-only target `Firestone::front`.

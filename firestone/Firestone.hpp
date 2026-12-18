@@ -1,5 +1,6 @@
 #pragma once
 
+#include "libfront/Front.hpp"
 #include "libbignum/BigInt.hpp"
 #include "libbignum/BigFloat.hpp"
 #include "libbignum/Complex128.hpp"
