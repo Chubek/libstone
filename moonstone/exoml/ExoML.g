@@ -1,8 +1,9 @@
 %{
 #include "exoml_ast.h"
 #include "ParserBridge.h"
-/* Aurocks has process-global parser state. Parser.cpp serializes this TU. */
+/* The semantic actions share the current arena and input. Parser.cpp serializes this TU. */
 static exoml_arena *arena;
+static const char *input_start;
 static exoml_string_t captured(char *text) {
   exoml_string_t result = exoml_string_copy(arena, text, strlen(text));
   aurocks_free(text);
@@ -24,12 +25,11 @@ statements: %empty { $$ = NULL; }
       $$ = node;
     };
 statement: /[A-Za-z_][A-Za-z0-9_]*/ /~(setconst|setvar|get|hatch)!/ /[A-Za-z_][A-Za-z0-9_]*(:[A-Za-z_][A-Za-z0-9_]*)*/ '(' arguments ')' ending {
-  glr_skip(&save);
   $$ = exoml_Statement(arena, captured($1), captured($2), captured($3),
        $5 ? exoml_argument_some($5) : exoml_argument_none(), exoml_statement_none(),
-       (size_t)(save.s - save.begin), (size_t)((const char *)$7 - save.begin));
+       $OFFSET, (size_t)((const char *)$7 - input_start));
 };
-ending: ';' { glr_skip(&save); $$ = (void *)(save.s + 1); };
+ending: ';' { $$ = (void *)(input_start + $OFFSET + 1); };
 arguments: items { $$ = $1; } | %empty { $$ = NULL; };
 items: literal { $$ = $1; }
   | items ',' literal {
@@ -50,21 +50,10 @@ int exoml_parse_commands(const char *text, size_t max_commands, size_t max_argum
   exoml_statement_t node;
   size_t count = 0;
   int status = 0;
-  GLRParser parser;
-  void *root = NULL;
   exoml_arena_init(&storage);
   arena = &storage;
-  /* Drive the generated production directly: its generic public entry point
-     replaces the furthest failure with the start of a trailing bad command. */
-  parser.begin = text; parser.s = text; parser.end = text + strlen(text); parser.error = NULL;
-  glr_error_pos = NULL;
-  glr_depth = 0;
-  module = glr_exoml_program(&parser, &root) ? root : NULL;
-  glr_skip(&parser);
-  if (parser.s != parser.end) {
-    if (!glr_error_pos || parser.s > glr_error_pos) glr_error_pos = parser.s;
-    module = NULL;
-  }
+  input_start = text;
+  module = parse_exoml_program(text);
   if (!module || storage.error) {
     const char *at = parse_exoml_program_error();
     *error_offset = at ? (size_t)(at - text) : 0;
@@ -91,5 +80,6 @@ int exoml_parse_commands(const char *text, size_t max_commands, size_t max_argum
   }
   exoml_arena_destroy(&storage);
   arena = NULL;
+  input_start = NULL;
   return status;
 }

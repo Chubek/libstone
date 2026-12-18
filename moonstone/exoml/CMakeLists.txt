@@ -1,25 +1,47 @@
-find_package(Perl REQUIRED)
+get_filename_component(exoml_root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+function(exoml_generators)
+  set(ASDL_BUILD_TESTS OFF)
+  set(ASDL_BUILD_MQCTL OFF)
+  set(ASDL_BUILD_TOOLS ON)
+  set(LIBSTONE_BUILD_TESTS OFF)
+  set(LIBSTONE_BUILD_TOOLS ON)
+  foreach(tool IN ITEMS asdlc aurocks)
+    if(TARGET ${tool})
+      continue()
+    endif()
+    if(EXOML_HOST_${tool})
+      add_executable(${tool} IMPORTED)
+      set_target_properties(${tool} PROPERTIES IMPORTED_LOCATION "${EXOML_HOST_${tool}}")
+    elseif(tool STREQUAL "asdlc")
+      add_subdirectory("${exoml_root}/cornerstone/ASDL" generators/asdl EXCLUDE_FROM_ALL)
+    else()
+      add_subdirectory("${exoml_root}/cornerstone/Aurocks" generators/aurocks EXCLUDE_FROM_ALL)
+    endif()
+  endforeach()
+endfunction()
+exoml_generators()
 find_package(Threads REQUIRED)
 set(exoml_generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${exoml_generated}")
-set(exoml_scripts "${CMAKE_CURRENT_SOURCE_DIR}/../../scripts")
+
 add_custom_command(
   OUTPUT "${exoml_generated}/exoml_parser.c" "${exoml_generated}/exoml_ast.h" "${exoml_generated}/exoml_visitor.h"
-  COMMAND "${CMAKE_COMMAND}" "-DPERL=${PERL_EXECUTABLE}" "-DSCRIPTS=${exoml_scripts}"
+  COMMAND "${CMAKE_COMMAND}" "-DASDLC=$<TARGET_FILE:asdlc>" "-DAUROCKS=$<TARGET_FILE:aurocks>"
     "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}" "-DOUTPUT=${exoml_generated}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateParser.cmake"
   DEPENDS ExoML.g ExoML.asdl cmake/GenerateParser.cmake
-    "${exoml_scripts}/aurocks.pl" "${exoml_scripts}/asdl.pl"
+    asdlc aurocks
   VERBATIM)
 add_library(moonstone_exoml_runtime STATIC src/Interpreter.cpp src/Parser.cpp src/StaticFFI.cpp src/CDecl.cpp
+  src/Extensions.cpp "${exoml_root}/sandstone/objchain/shared.c"
   src/Contract.cpp src/JsonReader.cpp
   stdlib/StaticFFI.cpp "${exoml_generated}/exoml_parser.c")
 add_library(Moonstone::ExoML ALIAS moonstone_exoml)
 target_compile_features(moonstone_exoml_runtime PUBLIC cxx_std_20)
-target_link_libraries(moonstone_exoml_runtime PUBLIC moonstone_core Threads::Threads)
+target_link_libraries(moonstone_exoml_runtime PUBLIC moonstone_core Threads::Threads PRIVATE ${CMAKE_DL_LIBS})
 target_include_directories(moonstone_exoml_runtime PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
-  PRIVATE "${exoml_generated}" src)
+  PRIVATE "${exoml_generated}" src "${exoml_root}/sandstone" "${exoml_root}/firestone")
 set_target_properties(moonstone_exoml_runtime PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
 target_link_libraries(moonstone_exoml INTERFACE moonstone_exoml_runtime)
 if(MOONSTONE_BUILD_TOOLS)
@@ -114,6 +136,11 @@ if(MOONSTONE_EXOML_EXTRACT)
     DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/MoonstoneExoMLExtract COMPONENT ExoML)
 endif()
 if(MOONSTONE_BUILD_TESTS)
+  add_library(exoml_shared_fixture SHARED tests/fixture.c)
+  add_executable(exoml_extensions tests/extensions.cpp)
+  target_link_libraries(exoml_extensions PRIVATE Moonstone::ExoML)
+  add_dependencies(exoml_extensions exoml_shared_fixture)
+  add_test(NAME moonstone.exoml_extensions COMMAND exoml_extensions $<TARGET_FILE:exoml_shared_fixture>)
   add_library(exoml_test_fixture STATIC tests/fixture.c)
   set_target_properties(exoml_test_fixture PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
   add_executable(exoml_test_generator tests/generate.cpp)
@@ -230,7 +257,7 @@ if(MOONSTONE_BUILD_TESTS)
   endif()
   add_test(NAME moonstone.exoml_contract COMMAND exoml_test_contract)
   set(header_sources)
-  foreach(header IN ITEMS ExoML Value AutoBind StaticFFI CDecl Extract Contract)
+  foreach(header IN ITEMS ExoML Value AutoBind Extensions StaticFFI CDecl Extract Contract)
     set(source "${CMAKE_CURRENT_BINARY_DIR}/header-${header}.cpp")
     file(GENERATE OUTPUT "${source}" CONTENT "#include <exoml/${header}.hpp>\n")
     list(APPEND header_sources "${source}")

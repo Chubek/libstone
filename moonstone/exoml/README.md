@@ -28,8 +28,9 @@ cmake --build build-moonstone --parallel
 ctest --test-dir build-moonstone --output-on-failure
 ```
 
-Requires C++20, C11, CMake 3.20 and Perl (core modules only). Repository
-`scripts/aurocks.pl` and `scripts/asdl.pl` generate the parser/AST offline. Python
+Requires C++20, C11 and CMake 3.20. The build uses native `cornerstone/ASDL`
+and `cornerstone/Aurocks` generators. To reuse host tools, configure with
+`-DEXOML_HOST_asdlc=/path/to/asdlc -DEXOML_HOST_aurocks=/path/to/aurocks`. Python
 enables the additional compiler-rejection/ABI JSON test. Disable
 `MOONSTONE_BUILD_PROLIFIC` when its unrelated dependencies are unavailable.
 Link **`Moonstone::ExoML`** (`Moonstone::Exoml` also works in the build tree).
@@ -296,3 +297,41 @@ has a separate command budget. `execute` collects errors by default;
 `-` reads stdin. `--repl` accepts one complete module per line, with `:symbols`
 and `:quit`. Declarative services never read headers, write files, run compilers
 or load native code. See the [stdlib reference](stdlib/README.md).
+
+## Host extensions
+
+Include `<exoml/Extensions.hpp>` and link `Moonstone::ExoML`. The host selects
+trusted libraries and functions. Loading runs native constructors immediately.
+Use an absolute path and the exact C ABI signature. A wrong signature can cause
+undefined behavior. ObjChain opens the library with local, immediate resolution.
+Each registered service retains a reference to the library.
+
+```cpp
+using namespace moonstone::exoml;
+Interpreter vm;
+SharedLibrary library("/opt/lib/libfixture.so");
+library.bind<int, int, int>(vm, "Fixture:Add", "exoml_add");
+vm.enable_hatch(true);
+vm.allow_service("Fixture:Add");
+auto errors = vm.execute(Parser("Sum ~hatch! Fixture:Add(20,22);").parse());
+```
+
+To add another language, register a liblr PEG with a tokenizer that returns
+terminal names. For example, given the lexer in [tests/extensions.cpp](tests/extensions.cpp),
+
+```cpp
+bind_peg(vm, "C:Accept", "decl = ('int' | 'char') '*'* 'id' ';';", lex);
+auto diagnostics = vm.execute(Parser(R"(Valid ~get! C:Accept("char *p;");)").parse());
+```
+
+The example recognizes a small declaration subset. For C11 discovery use the
+optional Clang extractor. The PEG uses ordered alternatives and requires a
+complete match. Without an action, mismatches return false. Supply a fifth
+argument of type `PegAction` to transform a successful parse into a Value.
+It receives the original input and a tree with half-open token ranges.
+Mismatches then produce diagnostics. Pass true as the sixth argument to
+require hatch authorization for a privileged action or lexer.
+
+The host controls tokenization costs. After lexing, the adapter limits input to
+65,536 tokens, liblr work to 1,000,000 units and tree depth to 512.
+The standalone CLI does not grant scripts arbitrary library or grammar access.

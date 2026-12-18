@@ -1,9 +1,9 @@
-execute_process(COMMAND "${PERL}" "${SCRIPTS}/asdl.pl" --no-builtins --header "${OUTPUT}/exoml_ast.h"
+execute_process(COMMAND "${ASDLC}" --no-builtins --header "${OUTPUT}/exoml_ast.h"
   --visitor "${OUTPUT}/exoml_visitor.h" "${SOURCE}/ExoML.asdl" RESULT_VARIABLE result)
 if(NOT result EQUAL 0)
   message(FATAL_ERROR "ExoML ASDL generation failed: ${result}")
 endif()
-execute_process(COMMAND "${PERL}" "${SCRIPTS}/aurocks.pl" --no-strpool "${SOURCE}/ExoML.g"
+execute_process(COMMAND "${AUROCKS}" --no-strpool "${SOURCE}/ExoML.g"
   OUTPUT_FILE "${OUTPUT}/exoml_parser.c" RESULT_VARIABLE result)
 if(NOT result EQUAL 0)
   message(FATAL_ERROR "ExoML Aurocks generation failed: ${result}")

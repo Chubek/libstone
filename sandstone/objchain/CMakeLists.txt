@@ -19,10 +19,10 @@ set(OBJCHAIN_XTL_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../../headstone/Xtl" CACHE 
 add_library(objchain_lib STATIC
     buffstream.c strings.c sections.c builder.c names.c relocation.c backpatch.c
     readobj.c inspect_elf.c writeobj.c dumpobj.c obj2sexp.c sexp2obj.c relpos.c memorymap.c
-    runtime.c spectxl.c pathsolve.c posdep.c ldscript.c api.c dwarfemit.c dwarfsym.c stdspec.cpp)
+    shared.c runtime.c spectxl.c pathsolve.c posdep.c ldscript.c api.c dwarfemit.c dwarfsym.c stdspec.cpp)
 add_library(Sandstone::ObjChain ALIAS objchain_lib)
 find_package(ZLIB REQUIRED)
-target_link_libraries(objchain_lib PUBLIC ZLIB::ZLIB)
+target_link_libraries(objchain_lib PUBLIC ZLIB::ZLIB ${CMAKE_DL_LIBS})
 set_target_properties(objchain_lib PROPERTIES OUTPUT_NAME objchain EXPORT_NAME ObjChain C_STANDARD 11
     C_STANDARD_REQUIRED ON C_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
 target_include_directories(objchain_lib PUBLIC
@@ -121,7 +121,7 @@ add_custom_target(objchain_wrappers ALL
     DEPENDS objchain
     VERBATIM)
 install(TARGETS objchain_lib EXPORT ObjChainTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
-install(FILES objchain_api.h inspect_elf.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/objchain)
+install(FILES shared.h objchain_api.h inspect_elf.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/objchain)
 install(DIRECTORY stdspec/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/objchain/stdspec
     FILES_MATCHING PATTERN "*.hpp")
 set(_oc_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/ObjChain")
