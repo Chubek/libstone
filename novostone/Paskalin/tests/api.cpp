@@ -29,6 +29,16 @@ static void reject(string s, string expected) {
     }
     throw runtime_error("accepted invalid graph: " + s);
 }
+static void rejectAtVerify(string s, string expected) {
+    auto p = Program::parse(s);
+    try {
+        p.verify();
+    } catch (const exception &e) {
+        check(string(e.what()).find(expected) != string::npos, e.what());
+        return;
+    }
+    throw runtime_error("verified invalid graph: " + s);
+}
 int main() {
     try {
         auto p =
@@ -102,6 +112,44 @@ int main() {
         reject("input s:state<Heap>;output a:state<Heap>;output b:state<Heap>;s->{a,b};",
                "fan-out");
         reject("output a:badtype;1->a;", "unknown type");
+        const string left = "graph Left{input a:any;input b:any;output out:any;a->out;}";
+        const string filter =
+            " graph Main{f:filter[graph=Predicate];[]->f;output y:vector<i64>;f->y;}";
+        rejectAtVerify("graph Predicate{input x:i64;output y:i64;x->y;}" + filter,
+                       "filter target must return bool");
+        auto dynamicFilter =
+            compile("graph Predicate{input x:i64;output y:any;true->y;}"
+                    " graph Main{f:filter[graph=Predicate];[1,2]->f;output y:vector<i64>;f->y;}");
+        check(dynamicFilter.run("", {}).at("y").show() == "[1,2]", "dynamic filter predicate");
+        const string scan = " graph Main{s:scan[graph=Left,mode=exclusive];[]->s;"
+                            "output y:vector<i64>;s->y;}";
+        rejectAtVerify(left + scan, "exclusive scan needs initial");
+        rejectAtVerify(left + " graph Main{s:scan[graph=Left,mode=reverse];[]->s;"
+                              "output y:vector<i64>;s->y;}",
+                       "unknown scan mode");
+        rejectAtVerify(left + " graph Main{f:fold[graph=Left,initial=1/0];"
+                              "[]->f;output y:i64;f->y;}",
+                       "zero denominator");
+        auto emptyFold =
+            compile(left + " graph Main{f:fold[graph=Left,initial=\"seed\",identity=\"fallback\"];"
+                           "[]->f;output y:string;f->y;}");
+        check(emptyFold.run("", {}).at("y").str() == "seed", "quoted initial seed");
+        auto recordScan = compile("record Count{n:i64;}" + left +
+                                  "graph Main{s:scan[graph=Left,mode=exclusive,identity={n:7}];"
+                                  "[1,2]->s;output y:vector<Count>;s->y;}");
+        check(recordScan.run("", {}).at("y").show() == "[{n:7},{n:7}]", "record scan seed");
+        check(compile(recordScan.dump()).run("", {}).at("y").show() == "[{n:7},{n:7}]",
+              "record scan seed in source dump");
+        const string grad =
+            " graph Main{g:grad[graph=Loss,wrt=x];1.0->g;output y:f64;g->y;}";
+        rejectAtVerify("graph Loss{input x:f64;output a:f64;output b:f64;x->{a,b};}" + grad,
+                       "grad target must have one output");
+        rejectAtVerify("graph Loss{input x:f64;output y:i64;1->y;}" + grad,
+                       "grad requires scalar floating output");
+        rejectAtVerify("graph Loss{input x:vector<i64>;output y:f64;1.0->y;}" + grad,
+                       "grad input must be floating");
+        auto genericGrad = compile("graph Loss<T:Numeric>{input x:T;output y:T;x->y;}" + grad);
+        check(genericGrad.run("", {}).at("y").real() == 1.0, "generic gradient");
         cout << checks << " API checks passed\n";
     } catch (const exception &e) {
         cerr << "test failed: " << e.what() << "\n";

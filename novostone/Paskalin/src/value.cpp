@@ -350,7 +350,7 @@ Results primitive(const Node &n, const Args &a) {
     if (op == "trap")
         fail(n.attr("message", "trap"));
     auto &x = a.at(0);
-    if (oneof(op, "einsum contract gemm gemv conv pool scatter"))
+    if (oneof(op, "einsum contract matmul gemm gemv conv pool scatter"))
         return out(tensorOp(n, a));
     if (op == "identity" || op == "freeze" || op == "thaw")
         return out(x);
@@ -417,17 +417,6 @@ Results primitive(const Node &n, const Args &a) {
     }
     if (op == "transpose")
         return out(transpose(x.list()));
-    if (op == "matmul") {
-        auto b = transpose(a[1].list());
-        Args r;
-        for (auto &row : x.list()) {
-            Args items;
-            for (auto &col : b)
-                items.push_back(dot(row.list(), col.list()));
-            r.emplace_back(items);
-        }
-        return out(r);
-    }
     if (op == "flatten" || op == "reshape" || op == "norm" || op == "sum") {
         Args flat;
         flatten(x, flat);

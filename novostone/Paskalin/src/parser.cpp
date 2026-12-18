@@ -170,9 +170,12 @@ struct Parser : Lexer {
             while (!eat("]")) {
                 string k = id();
                 need("=");
+                bool literal = oneof(k, "value initial identity");
                 string v;
                 if (t == "[")
                     v = "[" + group("[", "]") + "]";
+                else if (t == "{" && literal)
+                    v = "{" + group("{", "}") + "}";
                 else if (t == "@") {
                     get();
                     v = "@" + id();
@@ -180,7 +183,7 @@ struct Parser : Lexer {
                     v = type();
                 else
                     v = get();
-                if (v[0] == '"' && k != "value" && k != "identity")
+                if (v[0] == '"' && !literal)
                     v = Value::parse(v).str();
                 a[k] = v;
                 if (!eat(",") && t != "]")

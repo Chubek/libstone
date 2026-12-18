@@ -34,7 +34,7 @@ graph Main {
 | Exact values | integer, nat and rational use GMP. nat rejects negative values. Rational literals require a nonzero denominator. |
 | Floating point | f32 rounds at typed conversion. f64 uses double. Internal math and tangents use double. |
 | Other scalars | bool, string, bytes and char. The last two use string storage. |
-| Collections | vector&lt;i64&gt;, array&lt;f32,4&gt;, matrix&lt;f64,2,3&gt;, tensor&lt;f32,[B,I]&gt;. A repeated symbolic extent must agree in the same activation. |
+| Collections | vector&lt;i64&gt;, array&lt;f32,4&gt;, matrix&lt;f64,2,3&gt;, tensor&lt;f32,[B,I]&gt;. Element types can themselves be collections or records. A repeated symbolic extent must agree in the same activation, including in nested collections. |
 | Structured values | record names, variant names, graph(T) -> T, ptr, state&lt;Heap&gt;, state&lt;Stdout&gt;. |
 | Generic graphs | See Add in series.pask. Scalar parameters support Numeric and Integer constraints. Repeated scalar parameters unify by runtime value kind. |
 
@@ -87,9 +87,11 @@ Use `pack<Pair>` with named or ordered fields. Select fields on an edge with `pa
 | iterate | init. Set graph=Step and count=N. |
 | while | init. Set test=Continue and body=Step. The test must produce one boolean. |
 | fix | init. Repeatedly call graph=Step until consecutive rendered values agree. |
-| map filter | value. Set graph to a unary transformation or predicate. |
+| map filter | value. Set graph to a unary transformation or to a predicate returning `bool`. |
 | zipwith | lhs, rhs. Set graph to a binary transformation on two equal-length lists. |
-| reduce fold scan | value. Set graph to a binary function. Supply identity or initial for empty folds. Scan includes each update by default. mode=exclusive requires a seed. |
+| reduce fold scan | value. Set graph to a binary function. Supply `initial` or `identity` for empty folds. `mode=inclusive` (the default) includes each update; `mode=exclusive` emits the accumulator before each update and requires a seed. |
+
+Use the literal syntax for seeds, for example `initial=""` for a string or `initial={count:0,total:0}` for a record.
 
 The reference backend executes combinators in order. It parallelizes independent root-level nodes. Use `fix` with total, deterministic steps whose rendered values distinguish successive states.
 
@@ -104,13 +106,15 @@ The reference backend executes combinators in order. It parallelizes independent
 | scatter | value, indices, items. Later assignments win. |
 | reshape, transpose | Set shape=[2,3] for reshape. Transpose accepts a rectangular matrix. |
 | dot, outer, matmul, gemv | Vector inner/outer product, matrix product and matrix-vector product. |
-| gemm | A, B, C. Computes alpha times AB plus beta times C. Both factors default to one. |
-| einsum, contract | Two tensors and an explicit expression such as expr="ij,kj->ik". Single-letter indices, no ellipsis. |
+| gemm | A, B, C. Computes alpha times AB plus beta times C. Both factors default to one. C can be a scalar or a matrix with the shape of AB. |
+| einsum, contract | Two numeric operands and an expression such as `expr="ij,kj->ik"`. Use single-letter indices and an empty index group for a scalar. Whitespace is ignored. |
 | broadcast_add | Adds a bias vector to each matrix row. |
 | conv | Image and kernel. Valid two-dimensional cross-correlation with stride=1 by default. |
 | pool | Matrix. Square window=2 and stride=1 by default. Set mode=max or mode=avg. |
 | softmax | A nonempty vector with maximum subtraction for stability. |
 | grad | Ports from graph=Loss. Set wrt to the floating input name. The target must yield a scalar floating result. |
+
+Contractions require rectangular operands and matching extents for repeated indices. Reducing a zero-length axis yields zero. When an empty axis hides a later extent, the same index must occur elsewhere with a known extent.
 
 Differentiation uses a forward tangent for one coordinate per invocation. Supported smooth paths include arithmetic, exp, log, sin, cos, tanh, sigmoid, sqrt, dot and matrix products. Restrict differentiated graphs to pure, differentiable operations. Comparisons, bit reinterpretation, rounding, integer conversions and external operators do not provide general derivatives. At a ReLU zero the implementation selects zero.
 

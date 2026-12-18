@@ -1,7 +1,9 @@
+!/Makefile
 /pask
 /libpaskalin.a
 /tests/api
 /tests/embed
+/tests/numeric
 *.o
 *.pbc
 /a.out

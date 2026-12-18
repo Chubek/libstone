@@ -1,15 +1,20 @@
 #include "internal.hpp"
+#include <span>
+#include <string_view>
 namespace pask {
 namespace {
 using Shape = vector<size_t>;
 Shape shape(const Value &v) {
-    if (!v.array())
+    if (!v.array()) {
+        require(numeric(kind(v)), "expected numeric tensor elements");
         return {};
-    Shape r{v.list().size()};
-    if (!v.list().empty()) {
-        auto inner = shape(v.list().front());
-        for (auto &row : v.list())
-            require(shape(row) == inner, "ragged tensor");
+    }
+    const auto &items = v.list();
+    Shape r{items.size()};
+    if (!items.empty()) {
+        auto inner = shape(items.front());
+        for (size_t i = 1; i < items.size(); ++i)
+            require(shape(items[i]) == inner, "ragged tensor");
         r.insert(r.end(), inner.begin(), inner.end());
     }
     return r;
@@ -25,29 +30,39 @@ template <class F> Value generate(const Shape &s, size_t i, Shape &idx, F &f) {
     }
     return r;
 }
-Value einsum(const Args &a, string expr) {
+Value einsum(span<const Value> a, string expr) {
+    erase_if(expr, [](char c) { return string_view(" \t\n\r\f\v").find(c) != string_view::npos; });
     auto arrow = expr.find("->");
     require(arrow != string::npos, "einsum needs explicit output");
-    string output = expr.substr(arrow + 2);
-    expr.resize(arrow);
-    Ports labels;
+    string_view output = string_view(expr).substr(arrow + 2);
+    string_view inputs = string_view(expr).substr(0, arrow);
+    vector<string_view> labels;
     map<char, size_t> extent;
-    for (auto &v : a) {
-        auto comma = expr.find(',');
-        auto l = expr.substr(0, comma);
+    for (size_t i = 0; i < a.size(); ++i) {
+        auto comma = inputs.find(',');
+        require((comma != string_view::npos) == (i + 1 < a.size()), "einsum operand count");
+        auto l = inputs.substr(0, comma);
         labels.push_back(l);
-        expr = comma == string::npos ? "" : expr.substr(comma + 1);
-        auto dims = shape(v);
-        require(l.size() == dims.size(), "einsum rank");
+        if (comma != string_view::npos)
+            inputs.remove_prefix(comma + 1);
+        auto dims = shape(a[i]);
+        // Nested arrays encode no extents beyond the first zero-length axis.
+        bool endsWithZero = !dims.empty() && dims.back() == 0;
+        require(l.size() >= dims.size() && (endsWithZero || l.size() == dims.size()),
+                "einsum rank");
         for (size_t j = 0; j < l.size(); j++) {
             char c = l[j];
-            require(isalpha((unsigned char)c), "invalid einsum label");
-            auto [it, fresh] = extent.emplace(c, dims[j]);
-            require(fresh || it->second == dims[j], "einsum extent mismatch");
+            require((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'), "invalid einsum label");
+            if (j < dims.size()) {
+                auto [it, fresh] = extent.emplace(c, dims[j]);
+                require(fresh || it->second == dims[j], "einsum extent mismatch");
+            }
         }
     }
-    require(expr.empty(), "extra operand labels");
-    string order = output;
+    for (auto operand : labels)
+        for (char c : operand)
+            require(extent.count(c), string("cannot infer einsum extent for ") + c);
+    string order;
     set<char> used;
     Shape dims;
     for (char c : output) {
@@ -60,12 +75,12 @@ Value einsum(const Args &a, string expr) {
     map<char, size_t> index;
     function<Value(size_t)> reduce = [&](size_t k) -> Value {
         if (k == order.size()) {
-            Value r = 1L;
+            Value r;
             for (size_t i = 0; i < a.size(); i++) {
                 auto *v = &a[i];
                 for (char c : labels[i])
                     v = &v->list().at(index[c]);
-                r = binary("mul", r, *v);
+                r = i == 0 ? *v : binary("mul", r, *v);
             }
             return r;
         }
@@ -81,7 +96,7 @@ Value einsum(const Args &a, string expr) {
     auto item = [&](const Shape &is) {
         for (size_t j = 0; j < is.size(); j++)
             index[output[j]] = is[j];
-        return reduce(output.size());
+        return reduce(0);
     };
     return generate(dims, 0, idx, item);
 }
@@ -90,13 +105,16 @@ Value tensorOp(const Node &n, const Args &a) {
     auto op = n.op;
     if (op == "einsum" || op == "contract")
         return einsum(a, n.attr("expr", "ij,jk->ik"));
+    if (op == "matmul")
+        return einsum(a, "ik,kj->ij");
     if (op == "gemv")
         return einsum(a, "ij,j->i");
-    if (op == "gemm")
-        return binary(
-            "add",
-            binary("mul", Value::parse(n.attr("alpha", "1")), einsum({a[0], a[1]}, "ik,kj->ij")),
-            binary("mul", Value::parse(n.attr("beta", "1")), a[2]));
+    if (op == "gemm") {
+        auto product = einsum(span(a).first(2), "ik,kj->ij");
+        require(!a[2].array() || shape(a[2]) == shape(product), "gemm accumulator shape mismatch");
+        return binary("add", binary("mul", Value::parse(n.attr("alpha", "1")), product),
+                      binary("mul", Value::parse(n.attr("beta", "1")), a[2]));
+    }
     if (op == "scatter") {
         auto r = a[0].list();
         auto &idx = a[1].list();

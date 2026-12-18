@@ -28,21 +28,28 @@ struct Writer {
 struct Reader {
     const string &data;
     size_t pos = 4;
+    [[noreturn]] void reject(const string &message) const {
+        fail("PBC byte " + to_string(pos) + ": " + message);
+    }
+    void check(bool valid, const string &message) const {
+        if (!valid)
+            reject(message);
+    }
     size_t number() {
+        check(data.size() - pos >= 4, "truncated 32-bit field");
         size_t n = 0;
-        for (int i = 0; i < 4; i++) {
-            require(pos < data.size(), "truncated PBC");
+        for (int i = 0; i < 4; i++)
             n |= size_t((unsigned char)data[pos++]) << (8 * i);
-        }
         return n;
     }
     size_t count() {
         size_t n = number();
-        require(n <= data.size() - pos, "bad PBC count");
+        check(n <= (data.size() - pos) / 4, "table count exceeds remaining data");
         return n;
     }
     string str() {
-        auto n = count();
+        auto n = number();
+        check(n <= data.size() - pos, "string length exceeds remaining data");
         auto r = data.substr(pos, n);
         pos += n;
         return r;
@@ -57,7 +64,8 @@ struct Reader {
         Attr a;
         for (auto n = count(); n; n--) {
             auto k = str();
-            require(!a.count(k), "duplicate attribute");
+            if (a.count(k))
+                reject("duplicate attribute " + k);
             a[k] = str();
         }
         return a;
@@ -66,9 +74,27 @@ struct Reader {
 string producer(string w) {
     return w.substr(0, w.find('\x1f'));
 }
-string flat(string k) {
-    replace(k.begin(), k.end(), '.', '$');
-    return k;
+map<string, string> dumpNames(const Graph &g) {
+    set<string> used{"graph", "node", "edge"};
+    map<string, string> names;
+    for (auto &[k, type] : g.types) {
+        names[k] = k;
+        used.insert(k);
+    }
+    // Keep existing flat names before assigning names to scoped nodes.
+    for (auto &[k, n] : g.nodes)
+        if (k.find('.') == string::npos && used.insert(k).second)
+            names[k] = k;
+    for (auto &[k, n] : g.nodes) {
+        if (names.count(k))
+            continue;
+        string name = k;
+        replace(name.begin(), name.end(), '.', '$');
+        while (!used.insert(name).second)
+            name += '$';
+        names[k] = move(name);
+    }
+    return names;
 }
 string attrs(const Attr &a) {
     Ports p;
@@ -127,8 +153,13 @@ string Program::encode() const {
     return w.data;
 }
 Program Program::load(const string &s) {
-    if (!s.starts_with("PBC1"))
+    if (!s.starts_with("PBC1")) {
+        if (s == "PBC")
+            fail("PBC byte 3: missing version");
+        if (s.starts_with("PBC") && s[3] >= '0' && s[3] <= '9')
+            fail("PBC byte 3: unsupported version " + quote(s.substr(3, 1)));
         return parse(s);
+    }
     Reader r{s};
     Program p;
     p.entry = r.str();
@@ -140,6 +171,8 @@ Program Program::load(const string &s) {
         rule.predicates = r.attrs();
         for (auto j = r.count(); j; j--) {
             string k = r.str();
+            if (rule.pattern.count(k))
+                r.reject("duplicate pattern node " + k + " in rule " + rule.name);
             rule.pattern[k] = {k, r.str(), r.str(), r.attrs(), 0};
             auto args = r.ports();
             if (!args.empty())
@@ -148,16 +181,20 @@ Program Program::load(const string &s) {
         p.rules.push_back(move(rule));
     }
     for (auto &v : r.ports())
-        p.variants.insert(v);
+        if (!p.variants.insert(v).second)
+            r.reject("duplicate variant " + v);
     for (auto i = r.count(); i; i--) {
         auto k = r.str();
+        if (p.records.count(k))
+            r.reject("duplicate type " + k);
         p.records[k] = r.ports();
         p.fields[k] = r.attrs();
-        require(p.records[k].size() == p.fields[k].size(), "bad field count");
+        r.check(p.records[k].size() == p.fields[k].size(), "bad field count for " + k);
     }
     for (auto i = r.count(); i; i--) {
         auto k = r.str();
-        require(!p.graphs.count(k), "duplicate graph");
+        if (p.graphs.count(k))
+            r.reject("duplicate graph " + k);
         auto &g = p.graphs[k];
         g.name = k;
         g.inputs = r.ports();
@@ -166,12 +203,18 @@ Program Program::load(const string &s) {
         g.attrs = r.attrs();
         for (auto j = r.count(); j; j--) {
             auto key = r.str();
-            g.nodes[key] = {key, r.str(), r.str(), r.attrs(), int(r.number())};
+            if (g.nodes.count(key))
+                r.reject("duplicate node " + key + " in graph " + k);
+            Node node{key, r.str(), r.str(), r.attrs(), 0};
+            auto line = r.number();
+            r.check(line <= size_t(numeric_limits<int>::max()), "invalid node line number");
+            node.line = int(line);
+            g.nodes[key] = move(node);
         }
         for (auto j = r.count(); j; j--)
             g.edges.push_back({r.str(), r.str(), r.attrs()});
     }
-    require(r.pos == s.size(), "trailing PBC data");
+    r.check(r.pos == s.size(), "trailing data");
     return p;
 }
 string Program::dump() const {
@@ -195,6 +238,7 @@ string Program::dump() const {
         o << "}\n";
     }
     auto emit = [&](const Graph &g) {
+        auto names = dumpNames(g);
         o << "graph " << g.name << " {\n";
         if (!g.attrs.empty())
             o << "  graph " << attrs(g.attrs) << ";\n";
@@ -207,15 +251,15 @@ string Program::dump() const {
             a["op"] = n.op;
             if (!n.type.empty())
                 a["type"] = n.type;
-            o << "  " << flat(k) << " " << attrs(a) << ";\n";
+            o << "  " << names.at(k) << " " << attrs(a) << ";\n";
         }
         for (auto &[k, wires] : g.sources) {
             Ports ps = g.nodes.count(k) ? inputs(g.nodes.at(k)) : Ports{};
             for (size_t j = 0; j < wires.size(); j++) {
                 auto &w = wires[j];
                 string s = producer(w), path = w.substr(s.size() + 1);
-                o << "  " << flat(s) << (path.empty() ? "" : "." + path) << " -> " << flat(k)
-                  << (ps.empty() ? "" : "." + ps[j]) << ";\n";
+                o << "  " << names.at(s) << (path.empty() ? "" : "." + path) << " -> "
+                  << names.at(k) << (ps.empty() ? "" : "." + ps[j]) << ";\n";
             }
         }
         o << "}\n";

@@ -190,26 +190,63 @@ void Program::verify() {
                 }
                 if (oneof(op, "unpack match tag"))
                     require(records.count(n.type), "unknown record or variant " + n.type);
-                auto check = [&](string t, size_t arity) {
+                auto check = [&](string t, size_t arity) -> const Graph & {
                     require(graphs.count(t), "unknown graph " + t);
                     auto &h = graphs.at(t);
                     require(h.inputs.size() == arity && h.outputs.size() == 1,
                             "bad signature for " + t);
+                    return h;
                 };
-                if (oneof(op, "map filter iterate fix"))
+                if (oneof(op, "map iterate fix"))
                     check(target(n), 1);
+                if (op == "filter") {
+                    auto &h = check(target(n), 1);
+                    auto &result = h.types.at(h.outputs.front());
+                    auto param = h.attrs.find("param_" + result);
+                    require(result == "bool" || result == "any" ||
+                                (param != h.attrs.end() && param->second == "any"),
+                            "filter target must return bool at " + k);
+                }
                 if (oneof(op, "reduce fold scan zipwith"))
                     check(target(n), 2);
+                if (oneof(op, "reduce fold scan")) {
+                    bool seeded = n.attrs.count("initial") || n.attrs.count("identity");
+                    if (op == "scan") {
+                        auto mode = n.attr("mode", "inclusive");
+                        require(oneof(mode, "inclusive exclusive"), "unknown scan mode at " + k);
+                        require(mode != "exclusive" || seeded,
+                                "exclusive scan needs initial at " + k);
+                    }
+                    if (seeded)
+                        Value::parse(n.attr("initial", n.attr("identity")));
+                }
                 if (op == "while") {
                     check(n.attr("body"), 1);
-                    check(n.attr("test"), 1);
-                    auto &h = graphs.at(n.attr("test"));
+                    auto &h = check(n.attr("test"), 1);
                     require(h.types.at(h.outputs[0]) == "bool", "while test must return bool");
                 }
                 if (op == "iterate")
                     Value::parse(n.attr("count")).index();
-                if (op == "grad")
-                    require(has(ports[k], n.attr("wrt")), "grad requires wrt input");
+                if (op == "grad") {
+                    auto &h = graphs.at(target(n));
+                    require(h.outputs.size() == 1, "grad target must have one output at " + k);
+                    auto wrt = n.attr("wrt");
+                    require(has(ports[k], wrt), "grad requires wrt input at " + k);
+                    auto floatOrDynamic = [&](const string &type) {
+                        auto param = h.attrs.find("param_" + type);
+                        return floating(type) || type == "any" ||
+                               (param != h.attrs.end() && oneof(param->second, "any Numeric"));
+                    };
+                    require(floatOrDynamic(h.types.at(h.outputs.front())),
+                            "grad requires scalar floating output at " + k);
+                    auto input = h.types.at(wrt);
+                    while (sequence(input)) {
+                        input = element(input);
+                        if (input.empty())
+                            input = "any";
+                    }
+                    require(floatOrDynamic(input), "grad input must be floating at " + k);
+                }
             }
             for (auto &[k, p] : ports)
                 g.sources[k].resize(p.size());

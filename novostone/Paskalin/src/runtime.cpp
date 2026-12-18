@@ -1,4 +1,6 @@
 #include "internal.hpp"
+#include <charconv>
+#include <string_view>
 #include <thread>
 namespace pask {
 namespace {
@@ -15,35 +17,6 @@ Value follow(const Results &env, const string &w) {
     }
     return *v;
 }
-void shapeCheck(const Value &v, string t, map<string, long> &dims) {
-    if (!sequence(t))
-        return;
-    auto k = t.find(',');
-    if (k == string::npos || k > t.rfind('>'))
-        return;
-    auto shape = t.substr(k + 1, t.size() - k - 2);
-    if (shape.starts_with("["))
-        shape = shape.substr(1, shape.size() - 2);
-    function<void(const Value &, string)> walk = [&](const Value &x, string s) {
-        auto i = s.find(',');
-        auto name = s.substr(0, i);
-        long size = x.list().size();
-        require(!name.empty(), "empty dimension");
-        if (isdigit((unsigned char)name[0]))
-            require(stol(name) == size, "wrong extent for " + t);
-        else {
-            auto [it, fresh] = dims.emplace(name, size);
-            require(fresh || it->second == size, "inconsistent dimension " + name);
-        }
-        if (i != string::npos)
-            for (auto &item : x.list())
-                walk(item, s.substr(i + 1));
-        else
-            for (auto &item : x.list())
-                require(!item.array(), "wrong rank for " + t);
-    };
-    walk(v, shape);
-}
 struct Machine {
     const Program &p;
     Options opt;
@@ -52,20 +25,66 @@ struct Machine {
     map<long, Args> heap;
     long ptr = 0;
     Machine(const Program &program, Options o) : p(program), opt(move(o)) {}
-    Value validate(Value v, string t, map<string, long> &dims) {
+    using Dimensions = map<string, size_t>;
+    Value validate(Value v, const string &t, Dimensions &dims) {
         require(!v.absent(), "absent value for " + t);
         if (p.records.count(t)) {
-            auto obj = v.fields();
+            require(holds_alternative<Results>(v.data), "expected record value for " + t);
+            auto &obj = get<Results>(v.data);
             require(obj.size() == (p.variants.count(t) ? 1 : p.records.at(t).size()),
                     "wrong field count for " + t);
             for (auto &[k, x] : obj) {
                 require(p.fields.at(t).count(k), "invalid field " + k);
-                x = validate(x, p.fields.at(t).at(k), dims);
+                x = validate(move(x), p.fields.at(t).at(k), dims);
             }
-            return obj;
+            return v;
         }
-        shapeCheck(v, t, dims);
-        return convert(v, t);
+        if (sequence(t)) {
+            const auto itemType = element(t);
+            auto open = t.find('<');
+            auto shapeStart = open == string::npos ? t.size() : open + 1 + itemType.size();
+            bool shaped = shapeStart < t.size() && t[shapeStart] == ',';
+            auto shape = shaped ? t.substr(shapeStart + 1, t.size() - shapeStart - 2) : "";
+            if (shape.starts_with("[")) {
+                require(shape.ends_with("]"), "invalid shape for " + t);
+                shape = shape.substr(1, shape.size() - 2);
+            }
+            return validateSequence(move(v), t, itemType, shape, shaped, dims);
+        }
+        return convert(move(v), t);
+    }
+    Value validateSequence(Value v, const string &t, const string &itemType, string_view shape,
+                           bool shaped, Dimensions &dims) {
+        require(v.array(), "expected collection for " + t);
+        auto &items = get<Args>(v.data);
+        auto comma = shape.find(',');
+        if (shaped) {
+            auto extent = shape.substr(0, comma);
+            require(!extent.empty(), "empty dimension in " + t);
+            if (isdigit(static_cast<unsigned char>(extent.front()))) {
+                size_t size = 0;
+                auto end = extent.data() + extent.size();
+                auto [ptr, error] = from_chars(extent.data(), end, size);
+                require(error == errc{} && ptr == end, "invalid dimension in " + t);
+                require(size == items.size(), "wrong extent for " + t);
+            } else {
+                auto [it, fresh] = dims.emplace(string(extent), items.size());
+                require(fresh || it->second == items.size(),
+                        "inconsistent dimension " + string(extent));
+            }
+        }
+        for (auto &item : items) {
+            if (comma != string_view::npos) {
+                item = validateSequence(move(item), t, itemType, shape.substr(comma + 1), shaped,
+                                        dims);
+            } else if (item.array() && !sequence(itemType)) {
+                require(!shaped, "wrong rank for " + t);
+                item = validateSequence(move(item), t, itemType, {}, false, dims);
+            } else {
+                item = validate(move(item), itemType, dims);
+            }
+        }
+        return v;
     }
     Results invoke(string name, const Args &a, size_t depth) {
         require(p.graphs.count(name), "unknown callable " + name);
@@ -285,7 +304,7 @@ struct Machine {
     Results frame(const Graph &g, Results env, size_t depth, string output) {
         require(depth <= opt.depth, "call depth exceeded");
         tick();
-        map<string, long> dims;
+        Dimensions dims;
         Attr generic;
         auto checkParam = [&](string t, const Value &v) {
             if (g.attrs.count("param_" + t)) {
