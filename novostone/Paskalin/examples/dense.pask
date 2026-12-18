@@ -1,0 +1,14 @@
+graph Dense<B: Nat, I: Nat, O: Nat> {
+    input X : tensor<f32, [B, I]>;
+    input W : tensor<f32, [I, O]>;
+    input b : tensor<f32, [O]>;
+    product : matmul;
+    biased : broadcast_add;
+    act : relu;
+
+    { X, W } -> product;
+    { product, b } -> biased;
+    biased -> act;
+    output Y : tensor<f32, [B, O]>;
+    act -> Y;
+}

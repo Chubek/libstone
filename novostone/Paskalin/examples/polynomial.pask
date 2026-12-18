@@ -1,0 +1,19 @@
+graph Polynomial {
+    input x : f64;
+    subgraph Quadratic {
+        square : mul;
+        scale : mul;
+        { x, x } -> square;
+        { 3.0, square } -> scale;
+    }
+    subgraph Linear {
+        scale : mul;
+        { 2.0, x } -> scale;
+    }
+    sum : add;
+    final : add;
+    { Quadratic.scale, Linear.scale } -> sum;
+    { sum, 1.0 } -> final;
+    output result : f64;
+    final -> result;
+}

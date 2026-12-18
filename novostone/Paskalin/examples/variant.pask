@@ -1,0 +1,16 @@
+variant Number {
+    Int(i64);
+    Real(f64);
+}
+graph Main {
+    input x : f64;
+    variantValue : tag<Number> [tag=Real];
+    cases : match<Number>;
+    convert : cast<f64>;
+    join : merge;
+    x -> variantValue -> cases;
+    cases.Int -> convert;
+    { convert, cases.Real } -> join;
+    output result : f64;
+    join -> result;
+}

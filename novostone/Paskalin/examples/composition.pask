@@ -1,0 +1,26 @@
+graph Add {
+    input a : integer;
+    input b : integer;
+    sum : add;
+    { a, b } -> sum;
+    output r : integer;
+    sum -> r;
+}
+graph Square {
+    input x : integer;
+    square : mul;
+    { x, x } -> square;
+    output r : integer;
+    square -> r;
+}
+graph Main {
+    input x : integer;
+    increment : bind;
+    both : compose;
+    run : apply;
+    { @Add, 1 } -> increment;
+    { increment, @Square } -> both;
+    { both, x } -> run;
+    output y : integer;
+    run -> y;
+}

@@ -1,0 +1,16 @@
+graph Main {
+    input image : matrix<f64,3,3>;
+    kernel : const [value=[[1,0],[0,-1]]];
+    convolution : conv;
+    maxima : pool [window=2];
+    gram : einsum [expr="ij,kj->ik"];
+    { image, kernel } -> convolution;
+    image -> maxima;
+    { image, image } -> gram;
+    output edges : matrix<f64,2,2>;
+    output peaks : matrix<f64,2,2>;
+    output correlations : matrix<f64,3,3>;
+    convolution -> edges;
+    maxima -> peaks;
+    gram -> correlations;
+}

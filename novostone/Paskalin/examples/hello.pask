@@ -1,0 +1,7 @@
+graph Hello {
+    input io : state<Stdout>;
+    print : write;
+    { io, "Hello, Paskalin!\n" } -> print;
+    output done : state<Stdout>;
+    print.state -> done;
+}

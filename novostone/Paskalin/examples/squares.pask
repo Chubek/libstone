@@ -1,0 +1,16 @@
+graph DifferenceOfSquares {
+    input x : i64;
+    input y : i64;
+
+    sum [op=add];
+    diff [op=sub];
+    prod [op=mul];
+
+    { x, y } -> sum;
+    x -> diff.lhs;
+    y -> diff.rhs;
+    { sum, diff } -> prod;
+
+    output result : i64;
+    prod -> result;
+}

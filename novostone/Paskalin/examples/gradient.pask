@@ -1,0 +1,14 @@
+graph Loss {
+    input weights : vector<f64>;
+    square : dot;
+    { weights, weights } -> square;
+    output loss : f64;
+    square -> loss;
+}
+graph Main {
+    input weights : vector<f64>;
+    gradient [op=grad, graph=Loss, wrt=weights];
+    weights -> gradient;
+    output result : vector<f64>;
+    gradient -> result;
+}

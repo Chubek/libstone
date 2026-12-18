@@ -1,0 +1,22 @@
+graph Factorial {
+    input n : integer;
+    base : le;
+    branch : switch;
+    unit : mul;
+    dec : sub;
+    recurse : call [target=Factorial];
+    prod : mul;
+    finish : merge;
+
+    { n, 1 } -> base;
+    { base, n } -> branch;
+    { branch.true, 0 } -> unit;
+    one : add;
+    { unit, 1 } -> one;
+    { branch.false, 1 } -> dec;
+    dec -> recurse;
+    { branch.false, recurse } -> prod;
+    { one, prod } -> finish;
+    output value : integer;
+    finish -> value;
+}

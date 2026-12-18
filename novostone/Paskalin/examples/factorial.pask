@@ -1,0 +1,33 @@
+record FactState {
+    n : u64;
+    acc : integer;
+}
+graph Continue {
+    input state : FactState;
+    test : gt;
+    { state.n, 1 } -> test;
+    output result : bool;
+    test -> result;
+}
+graph Step {
+    input state : FactState;
+    dec : sub;
+    prod : mul;
+    next : pack<FactState>;
+    { state.n, 1 } -> dec;
+    { state.acc, state.n } -> prod;
+    dec -> next.n;
+    prod -> next.acc;
+    output result : FactState;
+    next -> result;
+}
+graph Factorial {
+    input n : u64;
+    initial : pack<FactState>;
+    n -> initial.n;
+    1 -> initial.acc;
+    loop [op=while, test=Continue, body=Step];
+    initial -> loop.init;
+    output result : integer;
+    loop.acc -> result;
+}

@@ -1,0 +1,7 @@
+/pask
+/libpaskalin.a
+/tests/api
+/tests/embed
+*.o
+*.pbc
+/a.out

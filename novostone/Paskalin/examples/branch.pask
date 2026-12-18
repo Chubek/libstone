@@ -1,0 +1,13 @@
+graph Main {
+    input x : i64;
+    test : eq;
+    route : switch;
+    divide : div;
+    join : merge;
+    { x, 0 } -> test;
+    { test, x } -> route;
+    { 100, route.false } -> divide;
+    { route.true, divide } -> join;
+    output result : i64;
+    join -> result;
+}

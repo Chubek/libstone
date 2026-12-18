@@ -1,0 +1,16 @@
+graph Memory {
+    input memory : state<Heap>;
+    a : alloc<i64>;
+    s : store<i64>;
+    l : load<i64>;
+    f : free;
+    { memory, 1 } -> a;
+    { a.state, a.ptr, 42 } -> s;
+    { s.state, a.ptr } -> l;
+    { l.state, a.ptr } -> f;
+
+    output result : i64;
+    output final : state<Heap>;
+    l.value -> result;
+    f.state -> final;
+}

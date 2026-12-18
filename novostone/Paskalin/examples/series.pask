@@ -1,0 +1,27 @@
+graph Square {
+    input x : integer;
+    mul : mul;
+    { x, x } -> mul;
+    output y : integer;
+    mul -> y;
+}
+graph Add<T: Numeric> {
+    input a : T;
+    input b : T;
+    plus : add;
+    { a, b } -> plus;
+    output result : T;
+    plus -> result;
+}
+graph Main {
+    input xs : vector<integer>;
+    squares [op=map, graph=Square];
+    total [op=reduce, graph=Add, identity=0];
+    sums [op=scan, graph=Add, initial=0, mode=exclusive];
+
+    xs -> squares -> { total, sums };
+    output result : integer;
+    output prefixes : vector<integer>;
+    total -> result;
+    sums -> prefixes;
+}

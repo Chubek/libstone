@@ -1,0 +1,17 @@
+rewrite AddZero {
+    match {
+        x : any;
+        zero : const [value=0];
+        sum : add;
+        { x, zero } -> sum;
+    }
+    where { integral(x); }
+    replace { sum => x; }
+}
+graph Main {
+    input x : i64;
+    sum : add;
+    { x, 0 } -> sum;
+    output y : i64;
+    sum -> y;
+}
