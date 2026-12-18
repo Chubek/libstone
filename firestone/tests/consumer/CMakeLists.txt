@@ -4,7 +4,7 @@ enable_testing()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-find_package(Firestone 0.1 CONFIG REQUIRED COMPONENTS ir rewrite trs eqsat cps memory object sema type vm bignum compute concurrency gfx intrin isel isched regalloc lr dsl synth)
+find_package(Firestone 0.1 CONFIG REQUIRED COMPONENTS ir rewrite trs eqsat cps memory object sema type vm bignum compute concurrency gfx intrin isel isched regalloc lr dsl synth meta)
 add_executable(consumer main.cpp)
 target_link_libraries(consumer PRIVATE Firestone::firestone)
 add_executable(vm_consumer vm.cpp)
@@ -26,6 +26,17 @@ add_executable(synth_consumer synth.cpp)
 target_link_libraries(synth_consumer PRIVATE Firestone::synth)
 set_target_properties(synth_consumer PROPERTIES
   CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+
+foreach(header IN ITEMS ASTExtension Common Directives EDef ExpansionManager
+    FunctionalMacro HideSet HyiegenicMacro LexicalMacro Lift MetaClass MetaObject
+    Nested ObjectMacro PPX ParametricMacros PatternMacros ProceduralMacro Protocol
+    Quote Rewrite Splice StageBased Templates Unquote VariadicMacros XDef)
+  set(source "${CMAKE_CURRENT_BINARY_DIR}/meta_headers/${header}.cpp")
+  file(GENERATE OUTPUT "${source}" CONTENT "#include <libmeta/${header}.hpp>\n")
+  list(APPEND meta_header_sources "${source}")
+endforeach()
+add_library(meta_header_check OBJECT ${meta_header_sources})
+target_link_libraries(meta_header_check PRIVATE Firestone::meta)
 
 foreach(consumer_target IN ITEMS consumer vm_consumer foundation_consumer trs_consumer codegen_consumer regalloc_consumer lr_consumer dsl_consumer synth_consumer)
   add_test(NAME ${consumer_target} COMMAND ${consumer_target})
