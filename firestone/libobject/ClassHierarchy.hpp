@@ -52,6 +52,11 @@ public:
         for (auto base : get(id).parents) classes_[base].definition.frozen = true;
         return id;
     }
+    std::optional<ClassId> find_class(const std::string& name) const {
+        auto found = names_.find(name);
+        if (found == names_.end()) return std::nullopt;
+        return found->second;
+    }
     ClassId lookup(const std::string& name) const { return names_.at(name); }
     const ClassDefinition& get(ClassId id) const { return classes_.at(id).definition; }
     const std::vector<ClassId>& linearization(ClassId id) const { return classes_.at(id).mro; }

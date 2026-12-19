@@ -23,6 +23,13 @@ struct Term {
     friend bool operator==(const Term& a, const Term& b) { return a.op == b.op && a.children == b.children; }
     friend bool operator!=(const Term& a, const Term& b) { return !(a == b); }
     friend bool operator<(const Term& a, const Term& b) { return a.op != b.op ? a.op < b.op : a.children < b.children; }
+    // Empty path denotes the root. Each index selects one child.
+    const Term& subterm(const std::vector<std::size_t>& path) const & {
+        const auto* cursor = this;
+        for (auto index : path) cursor = &cursor->children.at(index);
+        return *cursor;
+    }
+    const Term& subterm(const std::vector<std::size_t>&) const && = delete;
     std::size_t size() const { std::size_t n = 1; for (const auto& c : children) n += c.size(); return n; }
     std::size_t depth() const {
         std::size_t deepest = 0;

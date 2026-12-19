@@ -25,6 +25,13 @@ public:
     }
     const Node& node(NodeId id) const { return nodes_.at(id); }
     std::size_t size() const { return nodes_.size(); }
+    // Count operand occurrences, including repeated uses in one instruction.
+    std::vector<std::size_t> use_counts() const {
+        std::vector<std::size_t> counts(size());
+        for (const auto& operation : nodes_)
+            for (auto input : operation.inputs) ++counts[input];
+        return counts;
+    }
     NodeId import(const rewrite::Term& term) {
         rewrite::validate_term(term);
         auto build = [&](const auto& self, const rewrite::Term& node) -> NodeId {

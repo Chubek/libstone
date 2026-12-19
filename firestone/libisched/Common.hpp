@@ -44,6 +44,17 @@ public:
     const Operation& node(NodeId id) const { return operations_.at(id); }
     std::size_t size() const { return operations_.size(); }
     const std::vector<Dependency>& dependencies() const { return dependencies_; }
+    // Dependency-only lower bounds for one iteration, ignoring resource limits.
+    std::vector<Cycle> earliest_starts() const {
+        std::vector<std::vector<const Dependency*>> outgoing(size());
+        for (const auto& d : dependencies_)
+            if (!d.distance) outgoing[d.from].push_back(&d);
+        std::vector<Cycle> start(size());
+        for (auto id : topological_order())
+            for (auto d : outgoing[id])
+                start[d->to] = std::max(start[d->to], checked_add(start[id], d->delay));
+        return start;
+    }
     std::vector<NodeId> topological_order() const {
         ir::DirectedGraph<int> dag;
         for (std::size_t i = 0; i < size(); ++i) dag.add_node(0);

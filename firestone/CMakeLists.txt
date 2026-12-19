@@ -86,7 +86,7 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/FirestoneConfig.cmake
 
 if(FIRESTONE_BUILD_TESTS)
   add_subdirectory(tests/libdsl)
-  foreach(suite IN ITEMS front front_analysis_regression front_binder front_contract_regression front_control_flow front_graph_regression front_serialization_regression front_transform_regression front_traversal_regression
+  foreach(suite IN ITEMS checked_operations front front_analysis_regression front_binder front_contract_regression front_control_flow front_graph_regression front_serialization_regression front_transform_regression front_traversal_regression
       ir representations rewrite trs eqsat memory types objects semantics cps algorithms extensions vm vm_compiler vm_binary vm_tiering bignum compute concurrency gfx intrin hardening isel isched regalloc meta
       meta_component_regressions meta_directive_ppx_regression meta_expansion_regression meta_quotation_protocol_regression
       lr_automata lr_bottom_up lr_top_down lr_utf8 lr_generators lr_runtimes

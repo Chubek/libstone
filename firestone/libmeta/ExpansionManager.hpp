@@ -27,6 +27,15 @@ public:
         definitions_[stage].insert_or_assign(std::move(name), std::move(definition));
     }
 
+    // Remove one stage without disturbing an active expansion's snapshot.
+    std::size_t clear_stage(Stage stage = 0) {
+        auto it = definitions_.find(stage);
+        if (it == definitions_.end()) return 0;
+        const auto count = it->second.size();
+        definitions_.erase(it);
+        return count;
+    }
+
     bool undefine(const std::string& name, Stage stage = 0) {
         const auto definitions = definitions_.find(stage);
         if (definitions == definitions_.end()) return false;

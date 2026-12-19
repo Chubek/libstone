@@ -13,7 +13,12 @@ inline constexpr auto invalid_id = ir::invalid_id;
 struct LiveRange {
     Position begin = 0, end = 0; // Half-open; uses occur before definitions at a boundary.
 };
-inline bool overlaps(LiveRange a, LiveRange b) { return a.begin < b.end && b.begin < a.end; }
+inline std::optional<LiveRange> intersection(LiveRange a, LiveRange b) {
+    LiveRange common{std::max(a.begin, b.begin), std::min(a.end, b.end)};
+    if (common.begin >= common.end) return std::nullopt;
+    return common;
+}
+inline bool overlaps(LiveRange a, LiveRange b) { return intersection(a, b).has_value(); }
 inline bool overlaps(const std::vector<LiveRange>& a, const std::vector<LiveRange>& b) {
     std::size_t i = 0, j = 0;
     while (i < a.size() && j < b.size()) {

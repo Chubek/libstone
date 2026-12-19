@@ -1,4 +1,5 @@
 #pragma once
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
@@ -31,6 +32,14 @@ public:
     std::optional<T> receive() {
         std::unique_lock<std::mutex> lock(mutex_);
         readable_.wait(lock, [&] { return closed_ || !queue_.empty(); });
+        return pop(lock);
+    }
+    // Like try_receive, nullopt means no value (timeout or closed and drained).
+    template<class Rep, class Period>
+    std::optional<T> receive_for(std::chrono::duration<Rep, Period> timeout) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (!readable_.wait_for(lock, timeout, [&] { return closed_ || !queue_.empty(); }))
+            return std::nullopt;
         return pop(lock);
     }
     std::optional<T> try_receive() { std::unique_lock<std::mutex> lock(mutex_); return pop(lock); }

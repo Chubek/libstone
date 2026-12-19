@@ -18,6 +18,12 @@ inline constexpr Id none = std::numeric_limits<Id>::max();
 struct Span {
     std::string file;
     Id begin = 0, end = 0;
+    // Half-open byte offsets. Empty spans never overlap.
+    bool contains(Id offset) const { return begin <= offset && offset < end; }
+    bool overlaps(const Span &other) const {
+        return file == other.file && begin < end && other.begin < other.end &&
+               begin < other.end && other.begin < end;
+    }
     auto key() const { return std::tie(file, begin, end); }
     bool operator==(const Span &s) const { return key() == s.key(); }
     bool operator<(const Span &s) const { return key() < s.key(); }

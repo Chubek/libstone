@@ -41,6 +41,13 @@ public:
     LRMode mode() const { return mode_; }
     std::size_t stateCount() const { return actions_.size(); }
     const std::vector<LRConflict>& conflicts() const { return conflicts_; }
+    // Sorted unique lookaheads, including EOF on acceptance and conflicts once.
+    std::vector<Symbol> expectedTerminals(LRState state) const {
+        std::vector<Symbol> result;
+        for (const auto& cell : actionRow(state))
+            if (!cell.second.empty()) result.push_back(cell.first);
+        return result;
+    }
     const ActionRow& actionRow(LRState state) const { return actions_.at(state); }
     const GotoRow& gotoRow(LRState state) const { return gotos_.at(state); }
 

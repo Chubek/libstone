@@ -25,6 +25,10 @@ struct DeviceInfo {
 struct NDRange {
     std::array<std::size_t, 3> global{{1, 1, 1}};
     std::array<std::size_t, 3> local{{1, 1, 1}};
+    std::array<std::size_t, 3> work_groups(const DeviceInfo& device) const {
+        validate(device);
+        return {{global[0] / local[0], global[1] / local[1], global[2] / local[2]}};
+    }
     void validate(const DeviceInfo& device) const {
         std::size_t group = 1, total = 1;
         for (std::size_t i = 0; i < 3; ++i) {

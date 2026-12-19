@@ -236,4 +236,10 @@ inline BigInt gcd(BigInt a, BigInt b) {
     return a;
 }
 
+// Nonnegative least common multiple, including lcm(0, 0) = 0.
+inline BigInt lcm(const BigInt& a, const BigInt& b) {
+    if (a.is_zero() || b.is_zero()) return {};
+    return (a / gcd(a, b)).abs() * b.abs();
+}
+
 } // namespace firestone::bignum

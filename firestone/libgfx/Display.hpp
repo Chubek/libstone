@@ -25,6 +25,12 @@ struct Frame {
     Extent extent;
     std::size_t stride = 0;
     PixelFormat format = PixelFormat::RGBA8;
+    // Row includes padding and borrows the frame's backing storage.
+    const std::byte* row(std::size_t y) const {
+        validate();
+        if (y >= extent.height) throw std::out_of_range("display frame row");
+        return data + y * stride;
+    }
     // Native adapters may read padding in every row, including the last.
     std::size_t required_bytes() const {
         extent.validate();

@@ -30,21 +30,15 @@ public:
         rules_.push_back(std::move(rule));
     }
     const std::vector<StringRule>& rules() const { return rules_; }
+    bool is_normal_form(const std::string& input) const {
+        return !next(input).first;
+    }
     StringRewriteResult run(std::string input, std::size_t iteration_limit = 100,
                             std::size_t application_limit = 10000) const {
         StringRewriteResult result;
         result.value = std::move(input);
         for (std::size_t pass = 0; pass < iteration_limit; ++pass) {
-            const StringRule* selected = nullptr;
-            std::size_t position = std::string::npos;
-            for (const auto& rule : rules_) {
-                if (rule.lhs == rule.rhs) continue;
-                const auto found = result.value.find(rule.lhs);
-                if (found != std::string::npos && (position == std::string::npos || found < position)) {
-                    position = found;
-                    selected = &rule;
-                }
-            }
+            auto [selected, position] = next(result.value);
             if (!selected) return result; // normal form: no rule applies
             if (result.applications == application_limit) {
                 result.stop = RewriteStop::ApplicationLimit;
@@ -61,6 +55,19 @@ public:
         return result;
     }
 private:
+    std::pair<const StringRule*, std::size_t> next(const std::string& input) const {
+        const StringRule* selected = nullptr;
+        std::size_t position = std::string::npos;
+        for (const auto& rule : rules_) {
+            if (rule.lhs == rule.rhs) continue;
+            const auto found = input.find(rule.lhs);
+            if (found != std::string::npos && (position == std::string::npos || found < position)) {
+                position = found;
+                selected = &rule;
+            }
+        }
+        return {selected, position};
+    }
     std::vector<StringRule> rules_;
 };
 

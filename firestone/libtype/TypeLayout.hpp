@@ -7,6 +7,12 @@ namespace firestone::type {
 struct Layout {
     std::size_t size = 0, alignment = 1;
     std::vector<std::size_t> offsets;
+    // Checked byte size for a contiguous array of this layout.
+    std::size_t array_size(std::size_t count) const {
+        if (size && count > std::numeric_limits<std::size_t>::max() / size)
+            throw std::overflow_error("array layout overflows");
+        return size * count;
+    }
 };
 struct LayoutPolicy {
     std::size_t pointer_size = 8, pointer_alignment = 8, maximum_scalar_alignment = 8;
@@ -30,9 +36,7 @@ inline Layout layout_validated(const Type& type, const LayoutPolicy& policy) {
     if (type.kind == Kind::Variable) throw std::invalid_argument("unresolved type has no storage layout");
     if (type.kind == Kind::Array) {
         auto element = layout_validated(type.parts[0], policy);
-        if (element.size && type.count > std::numeric_limits<std::size_t>::max() / element.size)
-            throw std::overflow_error("array layout overflows");
-        return {element.size * type.count, element.alignment, {}};
+        return {element.array_size(type.count), element.alignment, {}};
     }
     Layout result;
     for (const auto& field : type.parts) {

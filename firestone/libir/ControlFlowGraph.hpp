@@ -23,6 +23,12 @@ public:
     std::vector<BlockId> successors(BlockId id) const { return graph_.successors(id); }
     std::vector<BlockId> predecessors(BlockId id) const { return graph_.predecessors(id); }
     std::vector<BlockId> reverse_postorder() const { return graph_.reverse_postorder(entry(), false, EdgeKind::Control); }
+    // Structural exits include unreachable and as-yet unterminated blocks.
+    std::vector<BlockId> exit_blocks() const {
+        std::vector<BlockId> exits;
+        for (auto id : blocks()) if (successors(id).empty()) exits.push_back(id);
+        return exits;
+    }
     std::set<BlockId> unreachable_blocks() const {
         auto reachable = graph_.reachable(entry());
         std::set<BlockId> out;
@@ -59,7 +65,7 @@ public:
         // have only self-postdominance (exit-conditioned postdominance).
         auto copy = graph_;
         auto exit = copy.add_node({"$exit", {}});
-        for (auto id : blocks()) if (successors(id).empty()) copy.add_edge(id, exit, EdgeKind::Control);
+        for (auto id : exit_blocks()) copy.add_edge(id, exit, EdgeKind::Control);
         auto out = compute_dominators(copy, exit, true);
         out.erase(exit);
         for (auto& item : out) item.second.erase(exit);

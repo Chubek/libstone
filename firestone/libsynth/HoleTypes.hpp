@@ -110,6 +110,43 @@ public:
     return holes_.size ();
   }
 
+  // Structural productivity only. No user callbacks are invoked.
+  // Each operand occurrence discharges one pending requirement, even
+  // when a production names the same hole more than once.
+  std::vector<bool>
+  productive_holes () const
+  {
+    std::vector<bool> productive (holes_.size ());
+    std::vector<std::vector<std::size_t>> users (holes_.size ());
+    std::vector<std::size_t> pending;
+    std::vector<HoleId> owners, ready;
+    auto mark = [&] (HoleId id) {
+      if (!productive[id])
+        {
+          productive[id] = true;
+          ready.push_back (id);
+        }
+    };
+    for (HoleId id = 0; id < holes_.size (); ++id)
+      for (const auto &rule : holes_[id].productions)
+        {
+          if (rule.operands.empty ())
+            {
+              mark (id);
+              continue;
+            }
+          for (auto operand : rule.operands)
+            users[operand].push_back (pending.size ());
+          pending.push_back (rule.operands.size ());
+          owners.push_back (id);
+        }
+    for (std::size_t i = 0; i < ready.size (); ++i)
+      for (auto rule : users[ready[i]])
+        if (--pending[rule] == 0)
+          mark (owners[rule]);
+    return productive;
+  }
+
   bool
   matches_type (const Candidate &candidate, HoleId id) const
   {

@@ -14,6 +14,12 @@ template<std::size_t N> class Mask {
 public:
     bool& operator[](std::size_t lane) { return lanes_.at(lane); }
     bool operator[](std::size_t lane) const { return lanes_.at(lane); }
+    bool none() const noexcept { return !any(); }
+    friend Mask operator^(const Mask& a, const Mask& b) {
+        Mask result;
+        for (std::size_t i = 0; i < N; ++i) result[i] = a[i] != b[i];
+        return result;
+    }
     bool all() const noexcept { for (bool lane : lanes_) if (!lane) return false; return true; }
     bool any() const noexcept { for (bool lane : lanes_) if (lane) return true; return false; }
     std::size_t count() const noexcept { std::size_t n = 0; for (bool lane : lanes_) n += lane; return n; }

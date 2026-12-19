@@ -24,6 +24,11 @@ public:
     const CallFrame& top() const { if (frames_.empty()) throw VMError("vm.call.underflow", "empty call stack"); return frames_.back(); }
     CallFrame& at(Index index) { return frames_.at(index); }
     const CallFrame& at(Index index) const { return frames_.at(index); }
+    // Retain the oldest depth frames, preserving the stack on invalid input.
+    void unwind_to(Index depth) {
+        if (depth > size()) throw VMError("vm.call.underflow", "invalid unwind depth");
+        while (size() > depth) frames_.pop_back();
+    }
     Index size() const { return frames_.size(); }
 private:
     std::vector<CallFrame> frames_;

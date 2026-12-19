@@ -107,6 +107,22 @@ public:
     std::size_t allocated_nodes() const { return allocated_nodes_; }
     std::size_t version() const { return version_; }
     bool contains(EClassId id) const { return id < classes_.size(); }
+    // Resolve a complete term without interning missing subexpressions.
+    std::optional<EClassId> lookup_term(const rewrite::Term& term) {
+        rewrite::validate_term(term);
+        rebuild();
+        auto visit = [&](const auto& self, const rewrite::Term& current) -> std::optional<EClassId> {
+            ENode node{current.op, {}};
+            node.children.reserve(current.children.size());
+            for (const auto& child : current.children) {
+                auto id = self(self, child);
+                if (!id) return std::nullopt;
+                node.children.push_back(*id);
+            }
+            return lookup(std::move(node));
+        };
+        return visit(visit, term);
+    }
     std::optional<EClassId> lookup(ENode node) {
         rebuild(); canonicalize(node);
         auto found = memo_.find(node);

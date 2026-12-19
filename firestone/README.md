@@ -11,6 +11,8 @@ The separately consumable [LibDSL](docs/LibDSL.md) header provides C++20
 language-definition and live tooling faculties. It does not change the C++17
 requirement of Firestone's existing components.
 
+See [Checked operations and compiler queries](docs/CheckedOperations.md) for API examples and boundary conditions.
+
 ## Build and test
 
 Requires CMake 3.20+ and a C++17 compiler.

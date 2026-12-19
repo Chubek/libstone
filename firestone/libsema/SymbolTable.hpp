@@ -27,14 +27,22 @@ public:
         const auto& entries = scopes_.at(scope).symbols;
         auto found = entries.find(name); return found == entries.end() ? nullptr : &found->second;
     }
+    std::optional<ScopeId> declaring_scope(ScopeId scope, const std::string& name) const {
+        return resolve(scope, name).first;
+    }
     const Symbol* lookup(ScopeId scope, const std::string& name) const {
+        return resolve(scope, name).second;
+    }
+private:
+    std::pair<std::optional<ScopeId>, const Symbol*> resolve(ScopeId scope, const std::string& name) const {
         while (true) {
-            if (auto symbol = lookup_local(scope, name)) return symbol;
+            if (auto symbol = lookup_local(scope, name)) return {scope, symbol};
             auto parent = scopes_.at(scope).parent;
-            if (!parent) return nullptr;
+            if (!parent) return {std::nullopt, nullptr};
             scope = *parent;
         }
     }
+public:
     std::vector<Symbol> visible(ScopeId scope) const {
         std::map<std::string, Symbol> result;
         while (true) {

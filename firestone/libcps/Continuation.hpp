@@ -15,6 +15,16 @@ inline Signature signature(const CPSGraph& graph, ir::NodeId continuation) {
     return result;
 }
 
+// Can a transfer be redirected without changing its argument types?
+inline bool same_signature(const CPSGraph& graph, ir::NodeId a, ir::NodeId b) {
+    const auto& left = graph.continuation(a).parameters;
+    const auto& right = graph.continuation(b).parameters;
+    if (left.size() != right.size()) return false;
+    for (std::size_t i = 0; i < left.size(); ++i)
+        if (graph.type(left[i]) != graph.type(right[i])) return false;
+    return true;
+}
+
 inline ir::Diagnostics check_local_operand(const CPSGraph& graph, ir::NodeId source, const ir::Operand& operand) {
     const auto& continuation = graph.continuation(source);
     std::set<ir::ValueId> available(continuation.parameters.begin(), continuation.parameters.end());

@@ -38,6 +38,15 @@ int main() {
                           : std::nullopt;
     }, build);
 
+    auto split = [](int) -> std::optional<std::vector<int>> { return std::nullopt; };
+    Grammar<int, int, TypeOf, TypeEqual> cycle(TypeOf{}, TypeEqual{}, 3);
+    cycle.add_hole(0); cycle.add_hole(0); cycle.add_hole(0);
+    cycle.add_production(a, {b, b}, split, build);
+    cycle.add_production(b, {a}, split, build);
+    if (cycle.productive_holes() != std::vector<bool>({false, false, false})) return 1;
+    cycle.add_production(b, {}, split, build);
+    if (cycle.productive_holes() != std::vector<bool>({true, true, false})) return 1;
+
     const auto root = derives(grammar, c, 3, 2);
     const auto leaf = derives(grammar, a, 1, 1);
     const auto wrong = derives(grammar, a, 2, 1);
