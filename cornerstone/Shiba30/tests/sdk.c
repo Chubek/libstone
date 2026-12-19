@@ -1,4 +1,5 @@
 #include "shiba30.h"
+#include "shiba30_pp.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -89,7 +90,74 @@ static int reject(void *user, const void *data, size_t size) {
     (void)size;
     return 0;
 }
+
+static int count_bytes(void *user, const void *data, size_t size) {
+    CHECK(data || !size);
+    *(size_t *)user += size;
+    return 1;
+}
+
+static sh_resource_status resolve(sh_context *c, const sh_resource_request *request,
+                                  sh_resource *resource, void *user) {
+    (void)c;
+    ++*(int *)user;
+    CHECK(!strcmp(request->includer, "virtual.c"));
+    CHECK(request->line > 0);
+    if (request->kind == SH_RESOURCE_INCLUDE && !strcmp(request->name, "values.h")) {
+        CHECK(request->quoted);
+        static const char header[] = "#pragma once\n#define N 42\nint value = N;\n";
+        if (!request->probe)
+            *resource = (sh_resource){"virtual/values.h", header, sizeof header - 1};
+        return SH_RESOURCE_FOUND;
+    }
+    if (request->kind == SH_RESOURCE_EMBED && !strcmp(request->name, "data")) {
+        CHECK(request->quoted);
+        static const unsigned char bytes[] = {0, 255};
+        *resource = (sh_resource){NULL, request->probe ? NULL : bytes, sizeof bytes};
+        return SH_RESOURCE_FOUND;
+    }
+    return SH_RESOURCE_MISSING;
+}
+
+static void preprocess_in_process(void) {
+    sh_context *c = sh_new();
+    int calls = 0;
+    sh_preprocess_options options = {.no_filesystem = 1, .resolve = resolve, .user = &calls};
+    const char input[] = "#if __has_include(\"values.h\") && __has_embed(\"data\")\n"
+                         "#include \"values.h\"\n#include \"values.h\"\n"
+                         "#embed \"data\"\n#endif\n";
+    CHECK(c && sh_set_pipeline(c, "FS:Shiba:Parse();"));
+    CHECK(sh_preprocess(c, input, sizeof input - 1, "virtual.c", &options));
+    const char *text = sh_source(c, NULL);
+    CHECK(strstr(text, "int value = 42") && strstr(text, "0,255"));
+    CHECK(!strstr(strstr(text, "int value") + 1, "int value"));
+    CHECK(sh_root(c, SH_AST) == SH_NONE && calls == 5 && sh_pragma_count(c) == 1);
+    size_t size, line;
+    const char *file;
+    CHECK(sh_location(c, 0, &file, &line) && !strcmp(file, "virtual/values.h"));
+    CHECK(!memcmp(text, sh_output(c, &size), strlen(text)) && size == strlen(text));
+    const char missing[] = "#include <stddef.h>";
+    CHECK(!sh_preprocess(c, missing, sizeof missing - 1, "virtual.c", &options));
+    sh_output(c, &size);
+    CHECK(!size && !sh_count(c, SH_AST));
+    CHECK(sh_set_pipeline(c, NULL));
+    CHECK(sh_define_object(c, "VALUE", "41") && sh_define_function(c, "NEXT", "x", "((x) + 1)"));
+    const char retry[] = "int v = NEXT(VALUE);";
+    CHECK(sh_compile(c, retry, sizeof retry - 1, "retry.c", NULL));
+    CHECK(strstr(sh_source(c, NULL), "41"));
+    size_t diagnostic_bytes = 0, stdout_bytes = 0;
+    CHECK(sh_set_streams(c, count_bytes, &stdout_bytes, count_bytes, &diagnostic_bytes));
+    CHECK(sh_set_pipeline(c, "val out <- G:GetStdout(); out(\"marker\");"
+                             "val s <- FS:Shiba; s:Preprocess(); s:Serialize(); s:Deliver();"));
+    sh_options raw = {.target = "source", .format = "raw", .sink = "stdout"};
+    const char warning[] = "#warning hello\nok\n";
+    CHECK(sh_compile(c, warning, sizeof warning - 1, "warn.c", &raw));
+    CHECK(stdout_bytes == sizeof "markerok\n" - 1 && diagnostic_bytes > 0);
+    sh_free(c);
+}
+
 int main(void) {
+    preprocess_in_process();
     sh_context *c = sh_new();
     CHECK(c);
     CHECK(sh_define(c, "VALUE=7"));

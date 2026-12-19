@@ -22,6 +22,23 @@ inline string spell(const Tokens &t, bool preserve = false) {
     }
     return s;
 }
+inline string stringify(const Tokens &t) {
+    string s = "\"";
+    bool space = false;
+    for (const auto &x : t) {
+        space = space || x.space;
+        if (x.s.empty()) continue;
+        if (s.size() > 1 && space) s += ' ';
+        space = false;
+        if (x.kind == literal || x.kind == character) {
+            auto escaped = quote(x.s);
+            s.append(escaped, 1, escaped.size() - 2);
+        } else
+            s += x.s;
+        require(s.size() <= limit, "expanded text too large");
+    }
+    return s + '"';
+}
 inline Token synthetic(string s, Kind k, size_t line) {
     return {std::move(s), k, 0, 0, line, false, {}};
 }
@@ -121,7 +138,8 @@ struct Macros {
     }
     bool defined(const string &x) const {
         return defs.contains(x) || one(x, {"__FILE__", "__LINE__", "__has_embed", "__has_include",
-                                           "__has_include_next", "__has_c_attribute"});
+                                           "__has_include_next", "__has_c_attribute",
+                                           "__has_feature", "__building_module"});
     }
     void define(const Tokens &t) {
         require(!t.empty() && t[0].kind == ident, "macro name required");
@@ -138,8 +156,8 @@ struct Macros {
                         ++i;
                         break;
                     }
-                    require(t[i].kind == ident && std::find(m.params.begin(), m.params.end(),
-                                                            t[i].s) == m.params.end(),
+                    require(t[i].kind == ident && !one(t[i].s, {"__VA_ARGS__", "__VA_OPT__"}) &&
+                                std::find(m.params.begin(), m.params.end(), t[i].s) == m.params.end(),
                             "invalid macro parameter");
                     m.params.push_back(t[i++].s);
                     if (i == t.size() || !t[i].is(",")) break;
@@ -151,15 +169,25 @@ struct Macros {
         m.body = slice(t, i);
         if (!m.body.empty())
             require(!paste(m.body.front()) && !paste(m.body.back()), "misplaced ##");
+        size_t vaEnd = 0;
         for (size_t j = 0; j < m.body.size(); ++j) {
             auto &x = m.body[j];
             if (x.is("__VA_OPT__") || x.is("__VA_ARGS__"))
                 require(m.variadic, "non-variadic macro");
-            if (hash(x) && m.fn)
-                require(j + 1 < m.body.size() && (m.body[j + 1].is("__VA_ARGS__") ||
-                                                  std::find(m.params.begin(), m.params.end(),
-                                                            m.body[j + 1].s) != m.params.end()),
+            if (x.is("__VA_OPT__")) {
+                require(j >= vaEnd, "nested __VA_OPT__");
+                vaEnd = closing(m.body, j + 1);
+                require(vaEnd == j + 2 ||
+                            (!paste(m.body[j + 2]) && !paste(m.body[vaEnd - 1])),
+                        "misplaced ## in __VA_OPT__");
+            }
+            if (hash(x) && m.fn) {
+                require(j + 1 < m.body.size(), "invalid stringification");
+                const auto &operand = m.body[j + 1].s;
+                require(one(operand, {"__VA_ARGS__", "__VA_OPT__"}) ||
+                            std::find(m.params.begin(), m.params.end(), operand) != m.params.end(),
                         "invalid stringification");
+            }
         }
         auto it = defs.find(t.front().s);
         if (it != defs.end()) {
@@ -182,66 +210,74 @@ struct Macros {
             if (!expanded.contains(name)) expanded[name] = expand(raw.at(name), depth + 1);
             return expanded.at(name);
         };
-        Tokens body;
-        for (size_t i = 0; i < m.body.size(); ++i) {
-            const auto &x = m.body[i];
-            if (x.is("__VA_OPT__")) {
-                size_t end = closing(m.body, i + 1);
-                if (!prescan("__VA_ARGS__").empty() && end > i + 2)
-                    body.insert(body.end(), m.body.begin() + i + 2, m.body.begin() + end);
-                else
-                    body.push_back(synthetic("", other, call.line));
-                i = end;
-            } else
-                body.push_back(x);
-        }
-        Tokens out;
-        bool join = false;
-        for (size_t i = 0; i < body.size(); ++i) {
-            auto x = body[i];
-            x.line = call.line;
-            if (paste(x)) {
-                require(!join, "consecutive ##");
-                join = true;
-                continue;
-            }
-            Tokens part;
-            if (m.fn && hash(x)) {
-                require(++i < body.size() && raw.contains(body[i].s), "bad # operand");
-                part.push_back(
-                    synthetic(quote(spell(raw.at(body[i].s), true)), literal, call.line));
-            } else if (raw.contains(x.s)) {
-                part = (join || (i + 1 < body.size() && paste(body[i + 1]))) ? raw.at(x.s)
-                                                                             : prescan(x.s);
-            } else
-                part.push_back(x);
-            if (part.empty()) part.push_back(synthetic("", other, call.line));
-            part.front().space = x.space;
-            if (join) {
-                require(!out.empty(), "missing left paste operand");
-                string word = out.back().s + part.front().s;
-                if (!word.empty()) {
-                    auto p = tokenize(word);
-                    require(p.size() == 1 && p[0].s == word, "invalid token paste: " + word);
-                    p[0].line = call.line;
-                    p[0].space = out.back().space;
-                    out.back() = std::move(p[0]);
+        auto replace = [&](auto &self, size_t first, size_t last) -> Tokens {
+            Tokens out;
+            bool join = false;
+            for (size_t i = first; i < last; ++i) {
+                const auto &x = m.body[i];
+                if (paste(x)) {
+                    require(!join, "consecutive ##");
+                    join = true;
+                    continue;
                 }
-                join = false;
-            } else
-                out.push_back(std::move(part.front()));
-            require(part.size() + out.size() < 1000000, "macro too large");
-            out.insert(out.end(), part.begin() + 1, part.end());
-        }
-        std::erase_if(out, [](auto &x) { return x.s.empty(); });
-        return out;
+                bool stringized = m.fn && hash(x);
+                if (stringized) require(++i < last, "bad # operand");
+                const auto &operand = m.body[i];
+                Tokens part;
+                if (operand.is("__VA_OPT__")) {
+                    size_t end = closing(m.body, i + 1);
+                    // Finish substituting the contents before applying an outer # or ##.
+                    if (!prescan("__VA_ARGS__").empty()) part = self(self, i + 2, end);
+                    i = end;
+                } else if (raw.contains(operand.s)) {
+                    part = (stringized || join || (i + 1 < last && paste(m.body[i + 1])))
+                               ? raw.at(operand.s)
+                               : prescan(operand.s);
+                } else {
+                    require(!stringized, "bad # operand");
+                    part.push_back(operand);
+                    part.back().line = call.line;
+                }
+                if (stringized) part = {synthetic(stringify(part), literal, call.line)};
+                if (part.empty()) part.push_back(synthetic("", other, call.line));
+                part.front().space = x.space;
+                if (join) {
+                    require(!out.empty(), "missing left paste operand");
+                    auto &left = out.back();
+                    auto &right = part.front();
+                    if (left.s.empty()) {
+                        right.space = left.space;
+                        left = std::move(right);
+                    } else if (!right.s.empty()) {
+                        string word = left.s + right.s;
+                        auto p = tokenize(word);
+                        require(p.size() == 1 && p[0].s == word, "invalid token paste: " + word);
+                        p[0].line = call.line;
+                        p[0].space = left.space;
+                        for (const auto &h : left.hidden)
+                            if (std::find(right.hidden.begin(), right.hidden.end(), h) !=
+                                right.hidden.end())
+                                p[0].hidden.push_back(h);
+                        left = std::move(p[0]);
+                    }
+                    join = false;
+                } else
+                    out.push_back(std::move(part.front()));
+                require(part.size() + out.size() < 1000000, "macro too large");
+                out.insert(out.end(), part.begin() + 1, part.end());
+            }
+            return out;
+        };
+        return replace(replace, 0, m.body.size());
     }
-    Tokens expand(const Tokens &in, unsigned depth = 0) {
+    Tokens expand(const Tokens &in, unsigned depth = 0,
+                  const std::function<void(Token &&)> &consume = {}) {
         require(depth < 128, "macro argument nesting limit exceeded");
         std::deque<Token> q(in.begin(), in.end());
         Tokens out;
+        size_t emitted = 0;
         while (!q.empty()) {
-            require(++steps <= 8000000 && q.size() + out.size() < 2000000,
+            require(++steps <= 8000000 && q.size() + emitted < 2000000,
                     "macro expansion budget exceeded");
             auto x = std::move(q.front());
             q.pop_front();
@@ -253,7 +289,11 @@ struct Macros {
             if (it == defs.end() ||
                 std::find(x.hidden.begin(), x.hidden.end(), x.s) != x.hidden.end() ||
                 (it->second.fn && (q.empty() || !q.front().is("(")))) {
-                out.push_back(std::move(x));
+                ++emitted;
+                if (consume)
+                    consume(std::move(x));
+                else
+                    out.push_back(std::move(x));
                 continue;
             }
             auto &m = it->second;
@@ -287,12 +327,25 @@ struct Macros {
             }
             Tokens repl = substitute(m, x, std::move(args), depth);
             if (!repl.empty()) repl[0].space = x.space;
+            bool space = repl.empty() && x.space;
+            size_t kept = 0;
+            for (size_t j = 0; j < repl.size(); ++j) {
+                space = space || repl[j].space;
+                if (repl[j].s.empty()) continue;
+                repl[j].space = space;
+                space = false;
+                if (kept != j) repl[kept] = std::move(repl[j]);
+                ++kept;
+            }
+            repl.resize(kept);
+            if (space && !q.empty()) q.front().space = true;
             require(x.hidden.size() < 256, "macro nesting limit exceeded");
             for (auto i = repl.rbegin(); i != repl.rend(); ++i) {
                 for (auto &h : x.hidden)
                     if (std::find(i->hidden.begin(), i->hidden.end(), h) == i->hidden.end())
                         i->hidden.push_back(h);
-                i->hidden.push_back(x.s);
+                if (std::find(i->hidden.begin(), i->hidden.end(), x.s) == i->hidden.end())
+                    i->hidden.push_back(x.s);
                 q.push_front(std::move(*i));
             }
         }

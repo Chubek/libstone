@@ -1,15 +1,17 @@
 # The host owns the input buffer and enforces the stage contracts.
 val S <- FS:Shiba;
+val target <- S:Target();
 if S:Preprocessing() {
     S:Preprocess();
 } else {
     S:UseInput();
 }
-if S:Target() != "source" {
+# The source target stops at prepared input; IR targets also need adaptation.
+if target != "source" {
     S:Parse();
     S:Analyze();
     S:Transform();
-    if S:Target() == "graph" or S:Target() == "linear" {
+    if target == "graph" or target == "linear" {
         S:Adapt();
     }
 }

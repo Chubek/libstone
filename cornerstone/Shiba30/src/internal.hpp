@@ -53,6 +53,9 @@ struct Edge {
     string relation;
 };
 struct Atx;
+namespace pp {
+struct Macros;
+}
 struct Handler {
     sh_handler fn = nullptr;
     void *user = nullptr;
@@ -65,6 +68,10 @@ struct sh_context {
     vector<string> includes, defines;
     std::map<std::pair<sh_hook, string>, Handler> hooks;
     std::map<sh_phase, vector<std::pair<sh_pass, void *>>> passes;
+    std::deque<string> luaStages;
+    pp::Macros *activeMacros = nullptr;
+    sh_write stdoutWriter = nullptr, stderrWriter = nullptr;
+    void *stdoutUser = nullptr, *stderrUser = nullptr;
     std::map<string, std::pair<size_t, size_t>> contracts;
     vector<std::shared_ptr<Atx>> atx;
     Tree trees[2];
@@ -98,6 +105,16 @@ struct sh_context {
             }
         }
         return 0;
+    }
+    void resetTranslation() noexcept;
+    void setInput(const void *data, size_t size, const char *filename);
+    template <class F> int withTranslation(F run) {
+        if (running) return sh_fail(this, "compilation locked during compilation or callbacks");
+        running = true;
+        int result = protect(run);
+        if (!result) resetTranslation();
+        running = false;
+        return result;
     }
     string invoke(sh_hook, const string &, const string &, string_view, size_t = 0);
     string script(const string &, const string &, const string &, size_t, string_view = {});

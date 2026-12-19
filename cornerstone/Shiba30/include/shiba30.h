@@ -65,11 +65,53 @@ int sh_register(sh_context *, sh_hook, const char *name, sh_handler, void *);
 int sh_add_pass(sh_context *, sh_phase, sh_pass, void *);
 int sh_set_pipeline(sh_context *, const char *mull_source);
 int sh_set_language(sh_context *, const char *name);
+/* Route built-in stdout delivery, MuLL stdout, and preprocessor warnings.
+ * A NULL writer restores that stream's default. Writers are borrowed. */
+int sh_set_streams(sh_context *, sh_write out, void *out_user, sh_write err, void *err_user);
 /* ATX grammar terminals use literal spellings, @id, @number or @string.
  * The label is the resulting node kind. Match the entire construct. */
 int sh_atx(sh_context *, sh_slot, const char *label, const char *ebnf);
 int sh_contract(sh_context *, const char *kind, size_t min_children, size_t max_children);
 int sh_compile(sh_context *, const void *, size_t, const char *filename, const sh_options *);
+
+typedef enum {
+    SH_RESOURCE_INCLUDE, SH_RESOURCE_INCLUDE_NEXT, SH_RESOURCE_EMBED
+} sh_resource_kind;
+typedef enum {
+    SH_RESOURCE_ERROR = -1, SH_RESOURCE_MISSING = 0, SH_RESOURCE_FOUND = 1
+} sh_resource_status;
+typedef struct {
+    sh_resource_kind kind;
+    const char *name;     /* expanded resource name without delimiters */
+    const char *includer; /* physical input name, unaffected by #line */
+    size_t line;         /* logical line of the request */
+    int quoted, probe;   /* quoted name; availability query from __has_* */
+} sh_resource_request;
+typedef struct {
+    const char *filename; /* stable header name for locations, #pragma once and #import */
+    const void *data;
+    size_t size;          /* byte count; also required for #embed probes */
+} sh_resource;
+/* The request is borrowed for the callback. Returned pointers must remain valid
+ * until the next resolver call on this context or the end of sh_preprocess.
+ * A probe need not return either pointer. Only a loaded header needs a filename.
+ * A zero-byte resource may have NULL data.
+ * MISSING falls back to the filesystem unless no_filesystem is set for resource lookup.
+ * ERROR fails the run; call sh_fail to supply a diagnostic. */
+typedef sh_resource_status (*sh_resolve)(sh_context *, const sh_resource_request *,
+                                         sh_resource *, void *);
+typedef struct {
+    int allow_import, no_system_includes, no_scripts, no_filesystem;
+    sh_resolve resolve;
+    void *user;
+} sh_preprocess_options;
+/* Run the preprocessor directly, using registered definitions, include paths and
+ * preprocessing hooks. On success the result is available through sh_source and
+ * sh_output, with locations and pragmas; no compilation pipeline runs.
+ * NULL options use filesystem lookup and leave #import disabled. */
+int sh_preprocess(sh_context *, const void *, size_t, const char *filename,
+                  const sh_preprocess_options *);
+
 const void *sh_output(const sh_context *, size_t *);
 const char *sh_source(const sh_context *, size_t *);
 /* Maps a prepared-source byte offset back to its logical file and line. */

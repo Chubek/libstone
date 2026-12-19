@@ -14,9 +14,10 @@ DFA, recursive descent cursor and LALR tables for syntax extensions.
 
 From the repository root on Linux, use CMake 3.20+, a C and C++20 toolchain,
 pkg-config, libtommath 1.2+, PCRE2 (8-bit), zlib and utf8proc 2.12+ development
-files. Tests use Python 3. The build uses the repository copies of Firestone,
-Millstone, CCAMR, Xtl and nlohmann/json. A system installation of nlohmann/json
-also works when the vendored header is omitted from a sparse checkout.
+files. CLI tests use Python 3. The build uses the repository copies of Firestone,
+Millstone, CCAMR, Xtl, Tourchstone Dynload and nlohmann/json. A system
+installation of nlohmann/json also works when the vendored header is omitted
+from a sparse checkout.
 
 ```sh
 cmake -S cornerstone/Shiba30 -B build/shiba
@@ -28,6 +29,10 @@ build/shiba/shiba --target ast --format json cornerstone/Shiba30/tests/c23.c
 build/shiba/shiba --target c-cst --no-preprocess -o tree.c cornerstone/Shiba30/tests/c23.c
 build/shiba/shiba --target graph --sink mmap -o graph.bson --format bson cornerstone/Shiba30/tests/c23.c
 ```
+
+The repository root can build this component with `-DLIBSTONE_BUILD_SHIBA30=ON`.
+Use `-DSHIBA30_BUILD_CLI=OFF` to build the libraries without the executable,
+and `-DSHIBA30_BUILD_TESTS=OFF` to skip this component's tests.
 
 The remaining examples assume the Shiba30 directory and `shiba` on PATH.
 Input defaults to stdin. A single dash also selects stdin. CLI defaults are
@@ -84,9 +89,27 @@ the hook input, such as a custom block's body or a formatter's JSON document.
 
 Use `--lua` or `--tcl` followed by the hook type, name and script path.
 For example, `--lua directive emit emit.lua` handles `#emit`. The CLI
-accepts `directive`, `block`, `pragma` and `format` hooks. The separate
-`shiba30_lua` and `shiba30_tcl` adapter libraries are linked into the SDK,
+accepts `directive`, `block`, `pragma`, `format` and `sink` hooks. The separate
+`shiba30_lua` and `shiba30_tcl` build targets are linked into the SDK,
 which exports `sh_lua`, `sh_tcl` and `sh_script_hook`.
+
+Lua preprocessing hooks get a local `lshiba30pp` table. For example:
+
+```sh
+printf '#sh_default SIZE 40\n#pragma sh_feature BUILD\nSIZE + BUILD\n' |
+  shiba -E --lua directive sh_default directives/default.lua \
+           --lua pragma sh_feature pragmas/feature.lua
+```
+
+In addition to `argument`, `data`, `file`, `line` and `source`, the table offers
+`define_object(name, replacement)`, `define_function(name, parameters, replacement)`,
+`defined(name)`, `undef(name)`, `expand(text)` and `write(bytes)`. The parameter
+list is a comma-separated string without parentheses; use `""` for zero
+parameters or include `...` for a variadic macro. Definitions enter the current
+translation's macro environment. Bytes written by a Lua directive or pragma
+are preprocessed in that environment. An `_Pragma` can run the same hook during
+macro expansion. API clients can include `shiba30_pp.h` for
+`sh_define_object` and `sh_define_function`.
 
 ## Trees and outputs
 
@@ -111,6 +134,14 @@ Default preprocessing normalizes whitespace and removes comments.
 `--sink` accepts `stdout`, `memory`, `file` or `mmap`. Memory is useful to
 SDK clients through `sh_output`. The CLI discards memory output on exit.
 File sinks write a sibling temporary file and rename it on success.
+
+Read-only `lshiba30` Lua bindings expose instructions and edges to custom IR
+formatters. Register one with `--lua format NAME FILE` and select it with
+`--format NAME`. A Lua sink registered with `--lua sink NAME FILE` receives
+the serialized payload as `lshiba30.data`. It emits bytes through
+`lshiba30.write`: the SDK returns them through `sh_output`, the CLI forwards
+them to stdout, and `-o` selects atomic file delivery. See the [IR format
+examples](formats/README.md) and [sink examples](sinks/README.md).
 
 ## MuLL and ATX syntax contracts
 
@@ -142,7 +173,19 @@ must generate a conflict-free LALR table and an instance may consume up to
 512 tokens. The extension adds syntax. A transform or adapter defines its
 meaning.
 
-## C embedding
+## Embedding Shiba30
+
+Install with `cmake --install build/shiba --prefix /path/to/prefix`. In a
+CMake consumer, set `CMAKE_PREFIX_PATH` to that prefix and link the appropriate
+target:
+
+```cmake
+find_package(Shiba30 CONFIG REQUIRED)
+target_link_libraries(my_frontend PRIVATE Shiba30::shiba30)
+target_link_libraries(my_cli_host PRIVATE Shiba30::shiba30_app)
+```
+
+### Processor and compiler SDK
 
 See [examples/inspect.c](examples/inspect.c) for a compiling custom directive,
 node contract, visitor and memory sink. [tests/sdk.c](tests/sdk.c) implements a
@@ -175,7 +218,51 @@ LD_LIBRARY_PATH=/path/to/build/shiba ./inspect
 6. Read `sh_error` on failure. Buffer and node views are borrowed until the
    corresponding data changes, another compilation starts or `sh_free` runs.
    Use the explicit `sh_output` length for BSON. `sh_location` maps prepared
-   offsets to logical files and lines. Callback writers expire on return.
+    offsets to logical files and lines. Callback writers expire on return.
+
+For preprocessing alone, call `sh_preprocess` with an input buffer and optional
+`sh_preprocess_options`. It uses the context's registered definitions, include
+paths and preprocessing hooks, and returns prepared bytes, source locations and
+pragmas without invoking the MuLL program. A host resolver can supply include and
+embed data from memory. It receives both load requests and `__has_*` probes;
+set `no_filesystem` to prevent unresolved requests from falling back to disk.
+`tests/sdk.c` demonstrates an in-memory header and binary resource.
+
+### Application driver
+
+Include `shiba30_app.h` and call `sh_app_run(argc, argv, &io)` with the same
+arguments as the `shiba` executable, including the program name. Fill `sh_app_io`
+with your stdin reader and stdout and stderr writers. The reader can return short
+chunks; return zero bytes at EOF. The writers receive byte counts, including
+for BSON output. A run returns `0` for success and `1` for failure. `-o` and
+file or mmap sinks retain their ordinary filesystem behavior. See
+[`tests/application.c`](tests/application.c) for a driver hosted entirely in
+memory.
+
+### Lua stages
+
+Use `--lua-stage analyze|transform|adapt FILE` to run a CCAMR Lua stage, or
+register its source with `sh_lua_stage` from `shiba30_lua.h`. The option is
+repeatable. Stages run in registration order within their phase and receive the
+`lshiba30` bindings for inspecting the AST, rewriting nodes during transforms,
+or constructing IR during adaptation. See [the stage catalog](stages/README.md)
+for the supplied passes and what each one does.
+
+### Native Lua plugins
+
+Both `lshiba30` and `lshiba30pp` can load a trusted shared library through
+Tourchstone Dynload. A module exports `shiba30_lua_plugin_v1`, declared in
+[`shiba30_plugin.h`](include/shiba30_plugin.h). Call it from a Lua hook or
+stage using a path, operation name and byte string:
+
+```lua
+local plugin = lshiba30.load_library("./my_plugin.so")
+local response = lshiba30.call(plugin, "operation", "input")
+```
+
+Use the same calls on `lshiba30pp` from a preprocessing hook. Handles belong to
+one interpreter invocation. A plugin returns its result through the provided
+writer and signals failure by returning zero.
 
 ## Scope and limits
 

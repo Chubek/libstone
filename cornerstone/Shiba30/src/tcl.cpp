@@ -1,64 +1,163 @@
 #include "shiba30.h"
-#include <xtl.h>
+#include <tcl.h>
 #include <cstdio>
-#include <cstring>
+#include <exception>
+#include <limits>
 #include <memory>
+#include <string>
+#include <string_view>
 
 namespace {
+constexpr auto writer_error = "Tcl writer failed";
+
 struct Bridge {
     const sh_script_data *data;
     sh_write write;
     void *user;
+    Tcl_ObjCmdProc *channel_puts = nullptr;
+    ClientData channel_data = nullptr;
+    bool failed = false;
+
+    bool emit(const char *bytes, size_t size) noexcept {
+        if (!failed) {
+            try {
+                if (write(user, bytes, size)) return true;
+            } catch (...) {
+            }
+            failed = true;
+        }
+        return false;
+    }
 };
-int output(void *ctx, Xtl_Interp *, int argc, Xtl_Obj *const *argv) {
-    auto &b = *static_cast<Bridge *>(ctx);
-    if (argc != 2 && !(argc == 3 && !std::strcmp(Xtl_GetString(argv[1]), "-nonewline")))
-        return XTL_ERROR;
-    int len = 0;
-    auto s = Xtl_GetStringFromObj(argv[argc - 1], &len);
-    return s && len >= 0 && b.write(b.user, s, len) && (argc == 3 || b.write(b.user, "\n", 1))
-               ? XTL_OK
-               : XTL_ERROR;
+
+bool set_result(Xtl_Interp *i, const char *text) {
+    auto value = Xtl_NewStringObj(text, -1);
+    if (!value) return false;
+    Xtl_SetObjResult(i, value);
+    Xtl_DecrRefCount(value);
+    return true;
 }
-int lookup(void *ctx, Xtl_Interp *i, int argc, Xtl_Obj *const *argv) {
+
+int fail(Xtl_Interp *i, const char *message) {
+    set_result(i, message);
+    return XTL_ERROR;
+}
+
+std::string_view bytes(Xtl_Obj *value) {
+    int size;
+    const char *text = Xtl_GetStringFromObj(value, &size);
+    return {text, static_cast<size_t>(size)};
+}
+
+int output(void *ctx, Xtl_Interp *i, int argc, Xtl_Obj *const *argv) {
     auto &b = *static_cast<Bridge *>(ctx);
-    long id;
-    sh_node node;
-    if (argc != 2 || Xtl_GetIntFromObj(i, argv[1], &id) != XTL_OK || id < 0 || id >= SH_NONE ||
-        !sh_get(b.data->context, SH_AST, id, &node))
+    const bool nonewline = argc > 2 && bytes(argv[1]) == "-nonewline";
+    const int first = 1 + nonewline;
+    if (argc - first < 1 || argc - first > 2) {
+        Tcl_WrongNumArgs(i, 1, argv, "?-nonewline? ?channelId? string");
         return XTL_ERROR;
-    bool text = std::strcmp(Xtl_GetString(argv[0]), "shiba_text") == 0;
-    Xtl_SetObjResult(i, Xtl_NewStringObj(text ? node.text : node.kind, -1));
+    }
+    if (argc - first == 2) {
+        const auto channel = bytes(argv[first]);
+        if (channel.find('\0') != std::string_view::npos)
+            return fail(i, "invalid Tcl output channel name");
+        if (channel != "stdout")
+            return b.channel_puts(b.channel_data, i, argc, argv);
+    }
+    const auto text = bytes(argv[argc - 1]);
+    if (!b.emit(text.data(), text.size()) || (!nonewline && !b.emit("\n", 1)))
+        return fail(i, writer_error);
+    Xtl_ResetResult(i);
     return XTL_OK;
+}
+
+template <bool text> int lookup(void *ctx, Xtl_Interp *i, int argc, Xtl_Obj *const *argv) {
+    auto &b = *static_cast<Bridge *>(ctx);
+    Tcl_WideInt id;
+    sh_node node;
+    if (argc != 2) {
+        Tcl_WrongNumArgs(i, 1, argv, "id");
+        return XTL_ERROR;
+    }
+    if (Tcl_GetWideIntFromObj(i, argv[1], &id) != TCL_OK) return XTL_ERROR;
+    if (id < 0 || id >= SH_NONE ||
+        !sh_get(b.data->context, SH_AST, static_cast<sh_id>(id), &node))
+        return fail(i, "Shiba AST node ID out of range");
+    return set_result(i, text ? node.text : node.kind) ? XTL_OK : fail(i, "out of memory");
+}
+
+bool set_global(Xtl_Interp *i, const char *name, const char *text, int size = -1) {
+    auto value = Xtl_NewStringObj(text ? text : "", size);
+    if (!value) return false;
+    const int code = Xtl_SetVar(i, name, value, XTL_GLOBAL_ONLY | XTL_LEAVE_ERR_MSG);
+    Xtl_DecrRefCount(value);
+    return code == XTL_OK;
+}
+
+void report(char *error, size_t n, const char *message) {
+    if (error && n) std::snprintf(error, n, "%s", *message ? message : "Tcl execution failed");
 }
 } // namespace
 int sh_tcl(const char *script, const sh_script_data *d, sh_write write, void *user, char *error,
            size_t n) {
-    if (!script || !d || !write) return 0;
+    if (error && n) *error = '\0';
+    if (!script || !d || !write || (!d->data && d->size)) {
+        report(error, n, "invalid Tcl adapter arguments");
+        return 0;
+    }
+    if (d->size > std::numeric_limits<int>::max()) {
+        report(error, n, "Tcl script data exceeds Xtl's maximum string size");
+        return 0;
+    }
     try {
         Bridge b{d, write, user};
         std::unique_ptr<Xtl_Interp, decltype(&Xtl_DeleteInterp)> interp(Xtl_CreateInterp(),
-                                                                        Xtl_DeleteInterp);
+                                                                      Xtl_DeleteInterp);
         auto i = interp.get();
-        if (!i) return 0;
-        Xtl_DeleteCommand(i, "puts");
-        Xtl_CreateObjCommand(i, "puts", output, &b, nullptr);
-        Xtl_CreateObjCommand(i, "shiba_kind", lookup, &b, nullptr);
-        Xtl_CreateObjCommand(i, "shiba_text", lookup, &b, nullptr);
-        Xtl_SetVar(i, "shiba_count", Xtl_NewIntObj(sh_count(d->context, SH_AST)), XTL_GLOBAL_ONLY);
-        Xtl_SetVar(i, "shiba_line", Xtl_NewIntObj(d->line), XTL_GLOBAL_ONLY);
-        Xtl_SetVar(i, "shiba_data",
-                   Xtl_NewStringObj(d->data ? d->data : "", d->data ? int(d->size) : 0),
-                   XTL_GLOBAL_ONLY);
-        Xtl_SetVar(i, "shiba_source", Xtl_NewStringObj(d->source ? d->source : "", -1),
-                   XTL_GLOBAL_ONLY);
-        Xtl_SetVar(i, "shiba_file", Xtl_NewStringObj(d->file ? d->file : "", -1), XTL_GLOBAL_ONLY);
-        Xtl_SetVar(i, "shiba_argument", Xtl_NewStringObj(d->argument ? d->argument : "", -1),
-                   XTL_GLOBAL_ONLY);
-        if (Xtl_Eval(i, script) == XTL_OK) return 1;
-        if (error && n) std::snprintf(error, n, "%s", Xtl_GetStringResult(i));
+        if (!i) {
+            report(error, n, "could not create Tcl interpreter");
+            return 0;
+        }
+        // Keep Xtl's native command for explicit channels other than stdout.
+        Tcl_CmdInfo puts;
+        if (!Tcl_GetCommandInfo(i, "puts", &puts) || !puts.isNativeObjectProc ||
+            Xtl_CreateObjCommand(i, "puts", output, &b, nullptr) != XTL_OK) {
+            report(error, n, "could not install Tcl output command");
+            return 0;
+        }
+        b.channel_puts = puts.objProc;
+        b.channel_data = puts.objClientData;
+        if (Xtl_CreateObjCommand(i, "shiba_kind", lookup<false>, &b, nullptr) != XTL_OK ||
+            Xtl_CreateObjCommand(i, "shiba_text", lookup<true>, &b, nullptr) != XTL_OK ||
+            !set_global(i, "shiba_count", std::to_string(sh_count(d->context, SH_AST)).c_str()) ||
+            !set_global(i, "shiba_line", std::to_string(d->line).c_str()) ||
+            !set_global(i, "shiba_data", d->data, static_cast<int>(d->size)) ||
+            !set_global(i, "shiba_source", d->source) || !set_global(i, "shiba_file", d->file) ||
+            !set_global(i, "shiba_argument", d->argument)) {
+            const char *message = Xtl_GetStringResult(i);
+            report(error, n, *message ? message : "could not initialize Tcl script bindings");
+            return 0;
+        }
+        const int code = Tcl_Eval(i, script);
+        if (b.failed) {
+            report(error, n, writer_error);
+        } else if (code == TCL_OK) {
+            return 1;
+        } else if (error && n) {
+            const char *message = Xtl_GetStringResult(i);
+            const auto line = Xtl_GetErrorLine(i);
+            const char *file = d->file && *d->file ? d->file : "Tcl script";
+            if (line > 0) {
+                std::snprintf(error, n, "%s:%d: %s", file, line,
+                              *message ? message : "Tcl execution failed");
+            } else {
+                report(error, n, message);
+            }
+        }
+    } catch (const std::exception &e) {
+        report(error, n, e.what());
     } catch (...) {
-        if (error && n) std::snprintf(error, n, "Tcl execution failed");
+        report(error, n, "Tcl execution failed");
     }
     return 0;
 }

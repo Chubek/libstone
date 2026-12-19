@@ -1,13 +1,27 @@
 #include "internal.hpp"
 #include <cstring>
+#include <type_traits>
 
 namespace {
-bool valid(sh_tree t) {
-    return t == SH_AST || t == SH_CST;
+// C callers can pass values outside a C++ enum's range.
+template <class E> bool inRange(const E &value, E first, E last) {
+    std::underlying_type_t<E> raw;
+    std::memcpy(&raw, &value, sizeof raw);
+    return raw >= first && raw <= last;
 }
+bool valid(const sh_tree &t) {
+    return inRange(t, SH_AST, SH_CST);
+}
+struct CallbackScope {
+    sh_context &context;
+    bool wasRunning;
+    explicit CallbackScope(const sh_context &c)
+        : context(const_cast<sh_context &>(c)), wasRunning(std::exchange(context.running, true)) {}
+    ~CallbackScope() { context.running = wasRunning; }
+};
 template <class F> int configure(sh_context *c, F f) {
     return c && c->protect([&] {
-        require(!c->running, "configuration locked during compilation");
+        require(!c->running, "configuration locked during compilation or callbacks");
         c->error.clear();
         f();
     });
@@ -16,6 +30,7 @@ struct Buffer {
     string data;
     bool ok = true;
     static int write(void *opaque, const void *p, size_t n) noexcept {
+        if (!opaque) return 0;
         auto &b = *static_cast<Buffer *>(opaque);
         if (!b.ok || (!p && n) || n > limit - b.data.size()) return b.ok = false;
         try {
@@ -26,8 +41,20 @@ struct Buffer {
         }
     }
 };
-Node copyNode(const sh_context &c, sh_tree t, const sh_node *p) {
-    require(p && valid(t) && p->kind && *p->kind && p->begin <= p->end &&
+struct EventCallback {
+    sh_event fn;
+    void *user;
+    static int invoke(void *opaque, const char *name, const char *value, size_t depth) noexcept {
+        auto &callback = *static_cast<EventCallback *>(opaque);
+        try {
+            return callback.fn(callback.user, name, value, depth);
+        } catch (...) {
+            return 0;
+        }
+    }
+};
+Node copyNode(const sh_context &c, const sh_tree &t, const sh_node *p) {
+    require(valid(t) && p && p->kind && *p->kind && p->begin <= p->end &&
                 p->end <= c.source.size() && p->count <= c.trees[t].nodes.size() &&
                 (!p->count || p->children),
             "invalid node");
@@ -51,11 +78,13 @@ template <class F> void traverse(const Tree &tree, F fn, bool post = false) {
         auto &f = stack.back();
         const auto &n = tree.nodes.at(f.id);
         if (!f.index) {
+            // A visitor can add nodes and link them with sh_replace.
+            if (f.id >= seen.size()) seen.resize(tree.nodes.size());
             require(!seen[f.id], "cyclic tree or shared child");
             seen[f.id] = true;
             if (!post) fn(f.id, n, stack.size() - 1);
         }
-        if (f.index == n.children.size()) {
+        if (f.index >= n.children.size()) {
             if (post) fn(f.id, n, stack.size() - 1);
             stack.pop_back();
         } else {
@@ -82,7 +111,7 @@ const char *sh_error(const sh_context *c) {
     return c ? c->error.c_str() : "null context";
 }
 int sh_fail(sh_context *c, const char *msg) {
-    if (c) c->protect([&] { c->error = msg ? msg : "callback failed"; });
+    if (c) c->protect([&] { c->error = msg && *msg ? msg : "callback failed"; });
     return 0;
 }
 int sh_include(sh_context *c, const char *p) {
@@ -99,14 +128,14 @@ int sh_define(sh_context *c, const char *d) {
 }
 int sh_register(sh_context *c, sh_hook hook, const char *name, sh_handler fn, void *user) {
     return configure(c, [&] {
-        require(hook >= SH_DIRECTIVE && hook <= SH_LANGUAGE && name && *name && fn, "invalid hook");
+        require(inRange(hook, SH_DIRECTIVE, SH_LANGUAGE) && name && *name && fn, "invalid hook");
         c->hooks[{hook, name}] = {fn, user, {}, {}};
     });
 }
 int sh_script_hook(sh_context *c, sh_hook hook, const char *name, const char *engine,
                    const char *script) {
     return configure(c, [&] {
-        require(hook >= SH_DIRECTIVE && hook <= SH_SINK && name && *name && engine && script &&
+        require(inRange(hook, SH_DIRECTIVE, SH_SINK) && name && *name && engine && script &&
                     (string_view(engine) == "lua" || string_view(engine) == "tcl"),
                 "invalid script hook");
         c->hooks[{hook, name}] = {nullptr, nullptr, engine, script};
@@ -114,7 +143,7 @@ int sh_script_hook(sh_context *c, sh_hook hook, const char *name, const char *en
 }
 int sh_add_pass(sh_context *c, sh_phase phase, sh_pass pass, void *user) {
     return configure(c, [&] {
-        require(phase >= SH_ANALYZE && phase <= SH_ADAPT && pass, "invalid pass");
+        require(inRange(phase, SH_ANALYZE, SH_ADAPT) && pass, "invalid pass");
         c->passes[phase].emplace_back(pass, user);
     });
 }
@@ -127,8 +156,19 @@ int sh_set_language(sh_context *c, const char *s) {
         c->language = s;
     });
 }
+int sh_set_streams(sh_context *c, sh_write out, void *out_user, sh_write err, void *err_user) {
+    return configure(c, [&] {
+        c->stdoutWriter = out;
+        c->stdoutUser = out_user;
+        c->stderrWriter = err;
+        c->stderrUser = err_user;
+    });
+}
 int sh_atx(sh_context *c, sh_slot slot, const char *label, const char *ebnf) {
-    return configure(c, [&] { register_atx(*c, slot, label, ebnf); });
+    return configure(c, [&] {
+        require(inRange(slot, SH_DECLARATION, SH_PRIMARY), "invalid ATX contract");
+        register_atx(*c, slot, label, ebnf);
+    });
 }
 int sh_contract(sh_context *c, const char *kind, size_t min, size_t max) {
     return configure(c, [&] {
@@ -138,46 +178,24 @@ int sh_contract(sh_context *c, const char *kind, size_t min, size_t max) {
 }
 int sh_compile(sh_context *c, const void *data, size_t size, const char *file,
                const sh_options *options) {
-    if (!c || c->running) return 0;
-    c->running = true;
-    int result = c->protect([&] {
+    return c && c->withTranslation([&] {
         sh_options opt = options ? *options : sh_options{};
-        bool validInput = (data || !size) && size <= limit;
-        string inputBytes;
-        if (validInput && size) inputBytes.assign(static_cast<const char *>(data), size);
-        c->error.clear();
-        c->output.clear();
-        c->payload.clear();
-        c->source.clear();
-        c->trees[0] = Tree{};
-        c->trees[1] = Tree{};
-        c->ir.clear();
-        c->edges.clear();
-        c->pragmas.clear();
-        c->origins.clear();
-        c->filenames.clear();
-        c->logicalFile.clear();
-        require(validInput, "invalid input or exceeds 64 MiB");
-        c->stage = sh_context::input;
-        c->original = std::move(inputBytes);
-        c->file = file ? file : "<input>";
-        c->target = opt.target ? opt.target : "ast";
-        c->format = opt.format ? opt.format : "json";
-        c->sink = opt.sink ? opt.sink : "memory";
-        c->path = opt.path ? opt.path : "";
+        // Option strings may also point into the previous result.
+        string target(opt.target ? opt.target : "ast");
+        string format(opt.format ? opt.format : "json");
+        string sink(opt.sink ? opt.sink : "memory");
+        string path(opt.path ? opt.path : "");
+        c->setInput(data, size, file);
+        c->target = std::move(target);
+        c->format = std::move(format);
+        c->sink = std::move(sink);
+        c->path = std::move(path);
         c->no_pp = opt.no_preprocess;
         c->imports = opt.allow_import;
         c->no_system = opt.no_system_includes;
         c->no_scripts = opt.no_scripts;
-        require(c->original.find('\0') == string::npos, "NUL in source");
         c->run();
     });
-    c->running = false;
-    if (!result) {
-        c->stage = sh_context::idle;
-        c->output.clear();
-    }
-    return result;
 }
 const void *sh_output(const sh_context *c, size_t *len) {
     if (len) *len = c ? c->output.size() : 0;
@@ -188,7 +206,7 @@ const char *sh_source(const sh_context *c, size_t *len) {
     return c ? c->source.c_str() : nullptr;
 }
 int sh_location(const sh_context *c, size_t offset, const char **file, size_t *line) {
-    if (!c || !file || !line || offset > c->source.size()) return 0;
+    if (!c || c->stage == sh_context::idle || !file || !line || offset > c->source.size()) return 0;
     auto it = std::upper_bound(c->origins.begin(), c->origins.end(), offset,
                                [](size_t off, const auto &loc) { return off < loc.offset; });
     if (it == c->origins.begin()) {
@@ -217,12 +235,13 @@ sh_id sh_root(const sh_context *c, sh_tree t) {
     return c && valid(t) ? c->trees[t].root : SH_NONE;
 }
 int sh_get(const sh_context *c, sh_tree t, sh_id id, sh_node *p) {
-    if (!p || id >= sh_count(c, t)) return 0;
+    if (!c || !valid(t) || !p || id >= c->trees[t].nodes.size()) return 0;
     *p = c->trees[t].nodes[id].view();
     return 1;
 }
 int sh_walk(const sh_context *c, sh_tree t, sh_visit fn, void *user) {
     if (!c || !valid(t) || !fn) return 0;
+    CallbackScope active(*c);
     try {
         traverse(c->trees[t], [&](sh_id id, const Node &n, size_t depth) {
             auto v = n.view();
@@ -235,9 +254,11 @@ int sh_walk(const sh_context *c, sh_tree t, sh_visit fn, void *user) {
 }
 int sh_events(const sh_context *c, sh_event fn, void *user) {
     if (!c || !fn || sh_root(c, SH_AST) == SH_NONE) return 0;
+    CallbackScope active(*c);
     try {
         auto xml = xml_tree(*c);
-        return stream_xml(xml.data(), xml.size(), fn, user) == 1;
+        EventCallback callback{fn, user};
+        return stream_xml(xml.data(), xml.size(), EventCallback::invoke, &callback) == 1;
     } catch (...) {
         return 0;
     }
@@ -253,7 +274,7 @@ sh_id sh_add(sh_context *c, sh_tree t, const sh_node *n) {
 }
 int sh_set_root(sh_context *c, sh_tree t, sh_id id) {
     return c && c->protect([&] {
-        require(id < sh_count(c, t), "invalid root");
+        require(valid(t) && id < c->trees[t].nodes.size(), "invalid root");
         c->trees[t].root = id;
     });
 }

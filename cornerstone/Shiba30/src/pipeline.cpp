@@ -1,25 +1,58 @@
 #include "internal.hpp"
 #include "config.hpp"
+#include <cmath>
 #define LIBDSL_FIRESTONE 1
 #include "libdsl/LibDSL.hpp"
+
+namespace {
+const char *stageName(sh_context::Stage stage) {
+    switch (stage) {
+        case sh_context::idle: return "idle";
+        case sh_context::input: return "input";
+        case sh_context::prepared: return "prepared";
+        case sh_context::parsed: return "parsed";
+        case sh_context::transformed: return "transformed";
+        case sh_context::adapted: return "adapted";
+        case sh_context::rendered: return "serialized";
+        case sh_context::done: return "delivery requested";
+    }
+    return "unknown";
+}
+} // namespace
 
 void sh_context::run() {
     using V = mull::Value;
     mull::Runtime vm(vector<std::filesystem::path>{});
+    if (stdoutWriter)
+        vm.stdoutSink = [&](string_view text) {
+            check(stdoutWriter(stdoutUser, text.data(), text.size()), "stdout write failed");
+        };
     V::Object api;
-    auto bind = [&](const string &name, auto fn) {
-        api[name] = V(V::Native([fn](const V::List &args) {
-            mull::arity(args, 0);
-            return fn();
+    auto bindArgs = [&](const string &name, size_t arity, auto fn) {
+        api[name] = V(V::Native([name, arity, fn](const V::List &args) {
+            try {
+                mull::arity(args, arity);
+                return fn(args);
+            } catch (const std::exception &e) {
+                throw mull::Error("FS:Shiba:" + name + ": " + e.what());
+            }
         }));
     };
+    auto bind = [&](const string &name, auto fn) {
+        bindArgs(name, 0, [fn](const V::List &) { return fn(); });
+    };
+    auto needStage = [&](bool allowed, const char *prerequisite) {
+        if (!allowed)
+            throw mull::Error(string(prerequisite) + " (current stage: " + stageName(stage) + ")");
+    };
+    const auto &ast = trees[SH_AST];
     bind("Preprocessing", [&] { return V(!no_pp); });
     bind("Target", [&] { return V(target); });
     bind("Source", [&] { return V(stage == input ? original : source); });
-    bind("Count", [&] { return V(double(trees[0].nodes.size())); });
+    bind("Count", [&] { return V(double(ast.nodes.size())); });
     bind("Root", [&] {
-        require(trees[0].root != SH_NONE, "no AST");
-        return V(double(trees[0].root));
+        needStage(ast.root != SH_NONE, "no AST; call Parse first");
+        return V(double(ast.root));
     });
     bind("Pragmas", [&] {
         V::List result;
@@ -29,13 +62,14 @@ void sh_context::run() {
         return V(std::move(result));
     });
     auto index = [&](const V &arg) {
+        needStage(ast.root != SH_NONE, "no AST; call Parse first");
         double i = arg.number();
-        require(i >= 0 && i < trees[0].nodes.size() && std::floor(i) == i, "invalid AST node");
+        require(i >= 0 && i < ast.nodes.size() && std::floor(i) == i,
+                "invalid AST node ID; expected an integer in [0, Count())");
         return sh_id(i);
     };
-    api["Node"] = V(V::Native([&](const V::List &args) {
-        mull::arity(args, 1);
-        auto &n = trees[0].nodes[index(args[0])];
+    bindArgs("Node", 1, [&](const V::List &args) {
+        const auto &n = ast.nodes[index(args[0])];
         V::List children;
         for (auto id : n.children)
             children.emplace_back(double(id));
@@ -44,68 +78,79 @@ void sh_context::run() {
                            {"begin", double(n.begin)},
                            {"end", double(n.end)},
                            {"children", std::move(children)}});
-    }));
-    api["Rewrite"] = V(V::Native([&](const V::List &args) {
-        mull::arity(args, 3);
-        require(stage == parsed, "rewrite after parsing and before Transform");
-        check(sh_rewrite(this, index(args[0]), args[1].string().c_str(), args[2].string().c_str()),
-              "rewrite failed");
+    });
+    bindArgs("Rewrite", 3, [&](const V::List &args) {
+        needStage(stage == parsed, "call after Parse and before Transform");
+        auto id = index(args[0]);
+        const auto &kind = args[1].string();
+        const auto &text = args[2].string();
+        require(kind.find('\0') == string::npos && text.find('\0') == string::npos,
+                "node kind and text cannot contain NUL bytes");
+        check(sh_rewrite(this, id, kind.c_str(), text.c_str()), "rewrite failed");
         return V{};
-    }));
+    });
     bind("Preprocess", [&] {
-        require(stage == input && !no_pp, "invalid preprocessing stage");
+        needStage(stage == input, "call before input preparation");
+        require(!no_pp, "preprocessing is disabled; call UseInput");
         preprocess();
         stage = prepared;
         return V{};
     });
     bind("UseInput", [&] {
-        require(stage == input && no_pp, "raw input not selected");
+        needStage(stage == input, "call before input preparation");
+        require(no_pp, "preprocessing is enabled; call Preprocess");
         source = original;
         stage = prepared;
         return V{};
     });
     bind("Parse", [&] {
-        require(stage == prepared, "parse requires prepared input");
+        needStage(stage == prepared, "call after Preprocess or UseInput");
         parse();
         stage = parsed;
         return V{};
     });
     bind("Analyze", [&] {
-        require(stage == parsed || stage == transformed, "analysis requires syntax");
+        needStage(stage == parsed || stage == transformed,
+                  "call after Parse or Transform, before Adapt or Serialize");
+        // MuLL may have changed node kinds after Parse validated the tree.
+        validate();
         passesFor(SH_ANALYZE);
         return V{};
     });
     bind("Transform", [&] {
-        require(stage == parsed, "transform requires parsed input");
+        needStage(stage == parsed, "call after Parse and before Adapt or Serialize");
         validate();
         passesFor(SH_TRANSFORM);
         stage = transformed;
         return V{};
     });
     bind("Adapt", [&] {
-        require(stage == transformed, "IR requires transformed input");
+        needStage(stage == transformed, "call after Transform and before Serialize");
         adapt();
         stage = adapted;
         return V{};
     });
     bind("Serialize", [&] {
-        bool irTarget = target == "graph" || target == "linear";
-        require(stage == (target == "source" ? prepared
-                          : irTarget         ? adapted
-                                             : transformed),
-                "target prerequisites unsatisfied");
+        if (target == "source")
+            needStage(stage == prepared,
+                      "source target requires Preprocess or UseInput, without Parse");
+        else if (target == "graph" || target == "linear")
+            needStage(stage == adapted, "graph and linear targets require Adapt");
+        else
+            needStage(stage == transformed, "syntax targets require Transform, without Adapt");
         render();
         stage = rendered;
         return V{};
     });
-    // Commit external side effects only after the entire MuLL program succeeds.
+    // Call the selected sink only after the entire MuLL program succeeds.
     bind("Deliver", [&] {
-        require(stage == rendered, "no serialized result");
+        needStage(stage == rendered, "call once after Serialize");
         stage = done;
         return V{};
     });
     vm.extendFirestone({{"Shiba", std::move(api)}});
-    vm.run(pipeline.empty() ? shiba_pipeline : pipeline, "pipeline.mull");
-    check(stage == done, "pipeline did not deliver a result");
+    vm.run(pipeline.empty() ? string_view(shiba_pipeline) : string_view(pipeline), "pipeline.mull");
+    check(stage == done, string("pipeline.mull: program finished at stage '") + stageName(stage) +
+                             "' without calling FS:Shiba:Deliver()");
     deliver();
 }

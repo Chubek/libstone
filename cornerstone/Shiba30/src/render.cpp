@@ -1,4 +1,6 @@
 #include "internal.hpp"
+#include "mulib-xml.h"
+#include "mulib-utf8.h"
 #include <nlohmann/json.hpp>
 #include <cstdio>
 #include <cstring>
@@ -7,8 +9,11 @@
 #include <unistd.h>
 #include <sys/mman.h>
 
+extern "C" int stream_xtas(const char *, size_t, sh_event, void *);
+
 using Json = nlohmann::json;
 static string escapeXML(string_view s) {
+    require(mulib_xml_valid_text(s.data(), s.size()), "text cannot be represented in XML 1.0");
     string out;
     for (char c : s) {
         switch (c) {
@@ -31,7 +36,8 @@ static string escapeXML(string_view s) {
     return out;
 }
 string xml_tree(const sh_context &c) {
-    auto &tree = c.trees[0];
+    auto &tree = c.trees[SH_AST];
+    require(tree.root != SH_NONE, "missing tree");
     string out = "<tree><root>" + std::to_string(tree.root) + "</root>";
     size_t i = 0;
     for (auto &n : tree.nodes) {
@@ -45,6 +51,20 @@ string xml_tree(const sh_context &c) {
     return out + "</tree>";
 }
 namespace {
+struct EventCallback {
+    sh_event emit;
+    void *user;
+
+    static int send(void *ctx, const char *name, const char *value, size_t depth) noexcept {
+        auto &callback = *static_cast<EventCallback *>(ctx);
+        try {
+            return callback.emit(callback.user, name, value, depth);
+        } catch (...) {
+            return 0;
+        }
+    }
+};
+
 string quotedCode(string_view text, string_view lang) {
     string out = "\"";
     for (unsigned char c : text) {
@@ -115,27 +135,78 @@ void sexpr(const Json &v, string &out) {
     }
     out += ')';
 }
+string yaml(const Json &doc) {
+    const string json = doc.dump(2);
+    string out = "---\n";
+    size_t start = 0;
+    for (size_t i = 0; (i = json.find_first_of("\177\302\342\357", i)) != string::npos;) {
+        uint32_t cp;
+        size_t used;
+        if (!mulib_utf8_decode(reinterpret_cast<const unsigned char *>(json.data() + i),
+                               json.size() - i, &cp, &used))
+            throw std::runtime_error("YAML strings must be UTF-8");
+        // JSON allows these literal characters; YAML rejects them or can fold them as newlines.
+        if ((cp >= 0x7f && cp <= 0x9f) || cp == 0x2028 || cp == 0x2029 || cp == 0xfffe ||
+            cp == 0xffff) {
+            out.append(json, start, i - start);
+            char escape[7];
+            std::snprintf(escape, sizeof escape, "\\u%04x", unsigned(cp));
+            out += escape;
+            start = i + used;
+        }
+        i += used;
+    }
+    out.append(json, start, string::npos);
+    out += "\n...\n";
+    return out;
+}
 int event(void *user, const char *name, const char *value, size_t depth) {
-    try {
-        static_cast<Json *>(user)->push_back(
-            {{"event", name}, {"value", value ? value : ""}, {"depth", depth}});
-        return 1;
-    } catch (...) {
-        return 0;
+    static_cast<Json *>(user)->push_back(
+        {{"event", name}, {"value", value ? value : ""}, {"depth", depth}});
+    return 1;
+}
+void validateBsonText(const Json &v) {
+    if (v.is_string()) {
+        auto &s = v.get_ref<const string &>();
+        require(mulib_utf8_validate(reinterpret_cast<const unsigned char *>(s.data()), s.size()),
+                "BSON strings must be UTF-8");
+    } else if (v.is_structured()) {
+        // All document keys are fixed ASCII literals.
+        for (auto &item : v)
+            validateBsonText(item);
     }
 }
 void fileSink(const string &path, const string &data, bool mapped) {
     require(!path.empty(), "file sink needs an output path");
-    string temp = path + ".XXXXXX";
-    int fd = mkstemp(temp.data());
-    require(fd >= 0, "cannot create output beside " + path);
+    auto slash = path.find_last_of('/');
+    auto name = slash == string::npos ? 0 : slash + 1;
+    // Keep the temporary name short and distinct even when the destination does not exist.
+    const char *pattern = string_view(path).substr(name).starts_with(".shiba30-")
+                              ? ".shiba-XXXXXX"
+                              : ".shiba30-XXXXXX";
+    string temp = path.substr(0, name) + pattern;
+    int fd;
+    do {
+        temp.replace(temp.size() - 6, 6, "XXXXXX");
+        fd = mkostemp(temp.data(), O_CLOEXEC);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) throw std::runtime_error("cannot create output beside " + path);
     try {
         if (mapped && !data.empty()) {
-            require(!ftruncate(fd, data.size()), "cannot size output");
+            require(std::in_range<off_t>(data.size()), "mapped output is too large");
+            int status;
+            // Reserve blocks before writing through the mapping: a sparse file can fault
+            // with SIGBUS if allocating a page later runs out of space.
+            do {
+                status = posix_fallocate(fd, 0, static_cast<off_t>(data.size()));
+            } while (status == EINTR);
+            require(status == 0, "cannot allocate mapped output");
             void *p = mmap(nullptr, data.size(), PROT_WRITE, MAP_SHARED, fd, 0);
-            require(p != MAP_FAILED, "cannot map output");
+            if (p == MAP_FAILED) throw std::runtime_error("cannot map output");
             std::memcpy(p, data.data(), data.size());
-            int status = msync(p, data.size(), MS_SYNC);
+            do {
+                status = msync(p, data.size(), MS_SYNC);
+            } while (status < 0 && errno == EINTR);
             int unmap = munmap(p, data.size());
             require(!status && !unmap, "cannot flush mapped output");
         } else {
@@ -146,9 +217,16 @@ void fileSink(const string &path, const string &data, bool mapped) {
                 i += n;
             }
         }
-        int status = close(fd);
+        int status;
+        do {
+            status = fsync(fd);
+        } while (status < 0 && errno == EINTR);
+        require(status == 0, "cannot flush output");
+        status = close(fd);
         fd = -1;
-        require(!status && !rename(temp.c_str(), path.c_str()), "cannot commit output");
+        require(status == 0, "cannot close output");
+        if (rename(temp.c_str(), path.c_str()) != 0)
+            throw std::runtime_error("cannot commit output");
     } catch (...) {
         if (fd >= 0) close(fd);
         unlink(temp.c_str());
@@ -156,6 +234,13 @@ void fileSink(const string &path, const string &data, bool mapped) {
     }
 }
 } // namespace
+
+int stream_xml(const char *xml, size_t size, sh_event emit, void *user) {
+    if (!emit) return -1;
+    EventCallback callback{emit, user};
+    return stream_xtas(xml, size, EventCallback::send, &callback);
+}
+
 void sh_context::render() {
     Json doc = {{"target", target}, {"file", file}, {"pragmas", Json::array()}};
     for (auto &p : pragmas)
@@ -191,7 +276,8 @@ void sh_context::render() {
         }
     } else if (target == "xtas") {
         auto &events = doc["events"] = Json::array();
-        require(sh_events(this, event, &events), "XTas stream failed");
+        auto xml = xml_tree(*this);
+        require(stream_xml(xml.data(), xml.size(), event, &events) == 1, "XTas stream failed");
     } else
         throw std::runtime_error("unknown target: " + target);
     if (target == "source" || target == "xml" || target == "lua" || target == "tcl" ||
@@ -205,11 +291,12 @@ void sh_context::render() {
     if (format == "json")
         payload = doc.dump() + "\n";
     else if (format == "yaml")
-        payload = "---\n" + doc.dump(2) + "\n...\n";
+        payload = yaml(doc);
     else if (format == "sexpr") {
         sexpr(doc, payload);
         payload += '\n';
     } else if (format == "bson") {
+        validateBsonText(doc);
         auto bytes = Json::to_bson(doc);
         payload.assign(reinterpret_cast<const char *>(bytes.data()), bytes.size());
     } else
@@ -218,12 +305,28 @@ void sh_context::render() {
 void sh_context::deliver() {
     if (sink == "memory")
         output = std::move(payload);
-    else if (sink == "stdout")
-        require(fwrite(payload.data(), 1, payload.size(), stdout) == payload.size() &&
-                    !fflush(stdout),
-                "stdout write failed");
-    else if (sink == "file" || sink == "mmap")
+    else if (sink == "stdout") {
+        if (stdoutWriter) {
+            check(stdoutWriter(stdoutUser, payload.data(), payload.size()), "stdout write failed");
+            return;
+        }
+        FILE *out = stdout;
+        flockfile(out);
+        bool ok = fwrite(payload.data(), 1, payload.size(), out) == payload.size() && !fflush(out);
+        funlockfile(out);
+        require(ok, "stdout write failed");
+    } else if (sink == "file" || sink == "mmap")
         fileSink(path, payload, sink == "mmap");
-    else
-        invoke(SH_SINK, sink, path, payload);
+    else {
+        auto it = hooks.find({SH_SINK, sink});
+        if (it != hooks.end() && !it->second.fn) {
+            auto bytes = invoke(SH_SINK, sink, path, payload);
+            if (path.empty())
+                output = std::move(bytes);
+            else
+                fileSink(path, bytes, false);
+        } else {
+            invoke(SH_SINK, sink, path, payload);
+        }
+    }
 }

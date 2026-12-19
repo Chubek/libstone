@@ -1,6 +1,8 @@
 #pragma once
 #include "tokens.hpp"
 #include <charconv>
+#include <climits>
+#include <type_traits>
 
 // Preprocessing expressions use intmax_t / uintmax_t. Keep the bit pattern
 // unsigned during arithmetic and keep the type even in a skipped operand.
@@ -12,7 +14,8 @@ struct Integer {
 };
 inline Integer constant(string s) {
     if (s.find('\'') != string::npos && s.back() == '\'') {
-        size_t i = s.find('\'') + 1;
+        size_t prefix = s.find('\'');
+        size_t i = prefix + 1, count = 0;
         uint64_t value = 0;
         require(i + 1 < s.size(), "empty character constant");
         while (i + 1 < s.size()) {
@@ -34,16 +37,25 @@ inline Integer constant(string s) {
                 }
             }
             value = (value << 8) | c;
+            ++count;
         }
-        return {value};
+        if (prefix == 0 && count == 1 && value <= UCHAR_MAX)
+            value = uint64_t(static_cast<char>(value));
+        return {value, prefix != 0 && (s[0] != 'L' || std::is_unsigned_v<wchar_t>)};
     }
     for (char &c : s)
         c = char(tolower((unsigned char)c));
-    std::erase(s, '\'');
     int base = s.starts_with("0x") ? 16 : s.starts_with("0b") ? 2 : s.starts_with("0") ? 8 : 10;
+    size_t start = base == 16 || base == 2 ? 2 : 0;
+    auto digits = string_view("0123456789abcdef").substr(0, base);
+    for (size_t i = s.find('\''); i != string::npos; i = s.find('\'', i + 1))
+        require(i > start && i + 1 < s.size() &&
+                    digits.find(s[i - 1]) != string::npos &&
+                    digits.find(s[i + 1]) != string::npos,
+                "invalid digit separator in #if");
+    std::erase(s, '\'');
     uint64_t v;
-    auto r = std::from_chars(s.data() + ((base == 16 || base == 2) ? 2 : 0), s.data() + s.size(), v,
-                             base);
+    auto r = std::from_chars(s.data() + start, s.data() + s.size(), v, base);
     string_view tail(r.ptr);
     require(r.ec == std::errc{} &&
                 one(tail, {"", "u", "l", "ul", "lu", "ll", "ull", "llu", "wb", "uwb", "wbu"}),
@@ -67,15 +79,19 @@ class Condition {
             require(eat(")"), "unbalanced #if expression");
         } else if (one(a.s, {"+", "-", "!", "~"})) {
             v = expr(14, live, depth + 1);
-            if (a.is("-")) v.bits = -v.bits;
-            if (a.is("!")) v = {!v};
-            if (a.is("~")) v.bits = ~v.bits;
+            if (a.is("!"))
+                v = {live && !v};
+            else if (live && a.is("-"))
+                v.bits = -v.bits;
+            else if (live && a.is("~"))
+                v.bits = ~v.bits;
         } else if (a.kind == ident)
             v = {a.is("true")};
         else {
             require(a.kind == number || a.kind == character, "expected integer in #if");
             v = constant(a.s);
         }
+        if (!live) v.bits = 0;
         while (i < t.size() && precedence(t[i].s) >= min) {
             auto op = t[i++].s;
             int p = precedence(op);
@@ -90,6 +106,14 @@ class Condition {
             auto rhs = expr(p + 1, live && !(op == "&&" && !v) && !(op == "||" && v), depth + 1);
             auto x = v.bits, y = rhs.bits;
             bool u = v.uns || rhs.uns;
+            if (!live) {
+                // Skipped operands still determine the type of an enclosing ?:.
+                if (op == ",")
+                    v.uns = rhs.uns;
+                else if (p != 11)
+                    v.uns = u && ((p >= 6 && p <= 8) || p >= 12); // Bitwise and arithmetic
+                continue;
+            }
             bool less = u ? x < y : int64_t(x) < int64_t(y);
             if (op == "&&")
                 v = {x && y};
@@ -119,17 +143,16 @@ class Condition {
                 v = {x - y, u};
             else if (op == "*")
                 v = {x * y, u};
-            else if (op == "<<")
-                v.bits = x << (y & 63);
-            else if (op == ">>")
-                v.bits = v.uns ? x >> (y & 63) : uint64_t(int64_t(x) >> (y & 63));
-            else if (op == ",")
-                v = rhs;
-            else {
-                require(!live || y != 0, "division by zero in #if");
-                if (!live || (!u && x == (1ULL << 63) && y == UINT64_MAX))
-                    v = {0, u};
-                else if (op == "/")
+            else if (op == "<<" || op == ">>") {
+                require(y < 64, "invalid shift count in #if");
+                if (op == "<<")
+                    v.bits = x << y;
+                else
+                    v.bits = v.uns ? x >> y : uint64_t(int64_t(x) >> y);
+            } else {
+                require(y != 0, "division by zero in #if");
+                require(u || x != (1ULL << 63) || y != UINT64_MAX, "division overflow in #if");
+                if (op == "/")
                     v = {u ? x / y : uint64_t(int64_t(x) / int64_t(y)), u};
                 else
                     v = {u ? x % y : uint64_t(int64_t(x) % int64_t(y)), u};

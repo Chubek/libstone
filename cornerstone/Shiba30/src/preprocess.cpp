@@ -35,11 +35,19 @@ static vector<LogicalLine> lines(string_view input) {
     }
     return result;
 }
-struct Resource {
+struct File {
     fs::path path;
+    bool provided = false;
+    auto operator<=>(const File &) const = default;
+};
+struct Resource {
+    File file;
+    const char *data = nullptr;
+    size_t size = 0;
     uint64_t count = limit;
     Tokens prefix, suffix, empty;
-    bool supported = true;
+    bool found() const { return file.provided || !file.path.empty(); }
+    uintmax_t byteSize() const { return file.provided ? size : fs::file_size(file.path); }
 };
 struct Branch {
     bool parent, active, taken, otherwise = false;
@@ -47,8 +55,9 @@ struct Branch {
 
 class Preprocessor : public Macros {
     sh_context &c;
-    std::set<fs::path> once, included;
-    fs::path physical;
+    sh_preprocess_options options;
+    std::set<File> once, included;
+    File physical;
     size_t current = 1, total = 0;
     void mark(size_t line) {
         auto filename = &*c.filenames.insert(file).first;
@@ -74,6 +83,7 @@ class Preprocessor : public Macros {
         }
         require(!name.empty(), "empty resource name");
         Resource r;
+        bool supported = true;
         auto params = expand(slice(args, i));
         std::set<string> seen;
         for (size_t j = 0; j < params.size();) {
@@ -105,12 +115,41 @@ class Preprocessor : public Macros {
                 r.empty = data;
             else {
                 require(probe, "unsupported embed parameter: " + key);
-                r.supported = false;
+                supported = false;
             }
+        }
+        if (!supported) return r;
+        if (options.resolve) {
+            const auto includer = physical.path.string();
+            sh_resource_kind kind = embed ? SH_RESOURCE_EMBED
+                                          : (next ? SH_RESOURCE_INCLUDE_NEXT : SH_RESOURCE_INCLUDE);
+            sh_resource_request request{kind, name.c_str(), includer.c_str(), current, local, probe};
+            sh_resource result{};
+            auto status = options.resolve(&c, &request, &result, options.user);
+            c.check(status == SH_RESOURCE_FOUND || status == SH_RESOURCE_MISSING,
+                    "resource resolver failed: " + name);
+            if (status == SH_RESOURCE_FOUND) {
+                r.file.provided = true;
+                r.size = result.size;
+                if (!probe) {
+                    require(!result.size || result.data, "missing resource data: " + name);
+                    r.data = static_cast<const char *>(result.data);
+                    if (!embed) {
+                        require(result.filename && *result.filename,
+                                "missing resolved header filename: " + name);
+                        r.file.path = result.filename;
+                    }
+                }
+                return r;
+            }
+        }
+        if (options.no_filesystem) {
+            require(probe, "resource not found: " + name);
+            return r;
         }
         vector<fs::path> paths;
         if (!next && (local || fs::path(name).is_absolute()))
-            paths.push_back(physical.parent_path());
+            paths.push_back(physical.path.parent_path());
         for (auto &p : c.includes)
             paths.emplace_back(p);
         if (!c.no_system && !embed) {
@@ -121,17 +160,17 @@ class Preprocessor : public Macros {
         }
         for (auto &dir : paths) {
             if (next) {
-                if (fs::weakly_canonical(dir) == fs::weakly_canonical(physical.parent_path()))
+                if (fs::weakly_canonical(dir) == fs::weakly_canonical(physical.path.parent_path()))
                     next = false;
                 continue;
             }
             std::error_code ec;
             if (fs::is_regular_file(dir / name, ec)) {
-                r.path = fs::canonical(dir / name);
+                r.file.path = fs::canonical(dir / name);
                 break;
             }
         }
-        require(probe || !r.path.empty(), "resource not found: " + name);
+        require(probe || r.found(), "resource not found: " + name);
         return r;
     }
     bool condition(const Tokens &raw) {
@@ -152,7 +191,8 @@ class Preprocessor : public Macros {
         for (size_t i = 0; i < t.size(); ++i) {
             auto &x = t[i];
             if (!one(x.s,
-                     {"__has_include", "__has_include_next", "__has_embed", "__has_c_attribute"})) {
+                     {"__has_include", "__has_include_next", "__has_embed", "__has_c_attribute",
+                      "__has_feature", "__building_module"})) {
                 final.push_back(x);
                 continue;
             }
@@ -167,10 +207,14 @@ class Preprocessor : public Macros {
                 if (key == "nodiscard") value = 202003;
                 if (one(key, {"noreturn", "_Noreturn"})) value = 202202;
                 if (one(key, {"reproducible", "unsequenced"})) value = 202207;
+            } else if (one(x.s, {"__has_feature", "__building_module"})) {
+                // Clang's C headers use these probes for compiler extensions and modules.
+                // Shiba30 has no Clang extension or module state to advertise.
+                require(arg.size() == 1 && arg[0].kind == ident, "expected feature or module name");
             } else {
                 auto r = locate(arg, x.is("__has_embed"), true, x.is("__has_include_next"));
-                if (r.supported && !r.path.empty())
-                    value = x.is("__has_embed") && (!r.count || !fs::file_size(r.path)) ? 2 : 1;
+                if (r.found())
+                    value = x.is("__has_embed") && (!r.count || !r.byteSize()) ? 2 : 1;
             }
             final.push_back(synthetic(std::to_string(value), number, current));
             i = end;
@@ -179,15 +223,18 @@ class Preprocessor : public Macros {
     }
     void embed(const Resource &r) {
         mark(current);
-        std::ifstream in(r.path, std::ios::binary);
-        require(bool(in), "cannot open embedded resource");
-        size_t size = std::min<uint64_t>(r.count, fs::file_size(r.path));
+        std::ifstream in;
+        if (!r.file.provided) {
+            in.open(r.file.path, std::ios::binary);
+            require(bool(in), "cannot open embedded resource");
+        }
+        auto size = std::min<uintmax_t>(r.count, r.byteSize());
         if (!size)
             append(spell(r.empty));
         else {
             append(spell(r.prefix));
-            for (size_t i = 0; i < size; ++i) {
-                int b = in.get();
+            for (uintmax_t i = 0; i < size; ++i) {
+                int b = r.file.provided ? static_cast<unsigned char>(r.data[i]) : in.get();
                 require(b >= 0, "cannot read embedded resource");
                 append(i ? "," : " ");
                 append(std::to_string(b));
@@ -197,16 +244,22 @@ class Preprocessor : public Macros {
         }
         append("\n");
     }
-    void pragma(const Tokens &t, size_t line) {
+    void pragma(const Tokens &t, size_t line, unsigned depth) {
         if (t.empty()) return;
         mark(line);
         auto name = t[0].s, arg = spell(slice(t, 1), true);
         c.pragmas.push_back({name, arg, line});
         if (name == "once")
-            once.insert(fs::weakly_canonical(physical));
-        else if (c.hooks.contains({SH_PRAGMA, name})) {
-            append(c.invoke(SH_PRAGMA, name, arg, arg, line));
-            append("\n");
+            once.insert(physical.provided ? physical : File{fs::weakly_canonical(physical.path)});
+        else if (auto hook = c.hooks.find({SH_PRAGMA, name}); hook != c.hooks.end()) {
+            auto generated = c.invoke(SH_PRAGMA, name, arg, arg, line);
+            if (hook->second.language == "lua") {
+                auto inputFile = physical;
+                process(generated, inputFile, line, depth + 1, file);
+            } else {
+                append(generated);
+                append("\n");
+            }
         } else if (name == "shiba" && t.size() > 1 && t[1].is("error"))
             throw std::runtime_error(arg);
         else {
@@ -215,46 +268,49 @@ class Preprocessor : public Macros {
             append("\n");
         }
     }
-    void flush(Tokens &pending) {
+    void flush(Tokens &pending, unsigned depth) {
         if (pending.empty()) return;
-        auto t = expand(pending);
-        pending.clear();
+        Tokens pragmaTokens;
         size_t previous = 0;
-        for (size_t i = 0; i < t.size(); ++i) {
-            auto &x = t[i];
+        expand(pending, 0, [&](Token &&x) {
             if (x.kind == other && x.s.find_first_of("\\\"'") != string::npos)
                 throw std::runtime_error("invalid token or unterminated literal");
-            if (x.is("_Pragma")) {
-                require(i + 3 < t.size() && t[i + 1].is("(") && t[i + 2].kind == literal &&
-                            t[i + 3].is(")"),
+            if (!pragmaTokens.empty() || x.is("_Pragma")) {
+                pragmaTokens.push_back(std::move(x));
+                if (pragmaTokens.size() < 4) return;
+                require(pragmaTokens[1].is("(") && pragmaTokens[2].kind == literal &&
+                            pragmaTokens[3].is(")"),
                         "bad _Pragma");
-                auto &s = t[i + 2].s;
+                auto &s = pragmaTokens[2].s;
                 string inner;
                 for (size_t j = s.find('"') + 1; j + 1 < s.size(); ++j) {
                     if (s[j] == '\\' && (s[j + 1] == '\\' || s[j + 1] == '"')) ++j;
                     inner += s[j];
                 }
                 if (previous) append("\n");
-                pragma(tokenize(inner), x.line);
+                pragma(tokenize(inner), pragmaTokens.front().line, depth);
+                pragmaTokens.clear();
                 previous = 0;
-                i += 3;
             } else {
                 if (previous) append(previous != x.line ? "\n" : " ");
                 if (previous != x.line) mark(x.line);
                 append(x.s);
                 previous = x.line;
             }
-        }
+        });
+        require(pragmaTokens.empty(), "bad _Pragma");
+        pending.clear();
         if (previous) append("\n");
     }
-    void process(string_view text, const fs::path &path, size_t first, unsigned depth) {
+    void process(string_view text, const File &inputFile, size_t first, unsigned depth,
+                 string logicalName = {}) {
         require(depth <= 100 && text.size() <= limit - total, "include/extension budget exceeded");
         total += text.size();
         auto savedFile = file;
         auto savedPath = physical;
         auto savedLine = current;
-        physical = path;
-        file = path.string();
+        physical = inputFile;
+        file = logicalName.empty() ? inputFile.path.string() : std::move(logicalName);
         c.logicalFile = file;
         int64_t delta = first - 1;
         vector<Branch> branches;
@@ -275,7 +331,7 @@ class Preprocessor : public Macros {
                 }
                 continue;
             }
-            flush(pending);
+            flush(pending, depth);
             if (t.size() == 1) continue;
             string cmd = t[1].s;
             auto args = slice(t, 2);
@@ -338,7 +394,7 @@ class Preprocessor : public Macros {
                     }
                     auto generated = c.invoke(SH_BLOCK, name, opts, body, current);
                     c.trees[0] = Tree{};
-                    process(generated, path, current, depth + 1);
+                    process(generated, inputFile, current, depth + 1, file);
                 }
             } else if (!live)
                 continue;
@@ -348,27 +404,37 @@ class Preprocessor : public Macros {
                 require(args.size() == 1 && args[0].kind == ident, "bad #undef");
                 defs.erase(args[0].s);
             } else if (cmd == "pragma")
-                pragma(args, current);
+                pragma(args, current, depth);
             else if (cmd == "error")
                 throw std::runtime_error("#error " + spell(args, true));
-            else if (cmd == "warning")
-                std::fprintf(stderr, "%s:%zu: warning: %s\n", file.c_str(), current,
-                             spell(args, true).c_str());
-            else if (cmd == "include" || cmd == "import" || cmd == "include_next") {
+            else if (cmd == "warning") {
+                string message =
+                    file + ":" + std::to_string(current) + ": warning: " + spell(args, true) + "\n";
+                if (c.stderrWriter)
+                    c.check(c.stderrWriter(c.stderrUser, message.data(), message.size()),
+                            "stderr write failed");
+                else
+                    std::fwrite(message.data(), 1, message.size(), stderr);
+            } else if (cmd == "include" || cmd == "import" || cmd == "include_next") {
                 require(cmd != "import" || c.imports, "#import disabled");
                 auto r = locate(args, false, false, cmd == "include_next");
-                if (once.contains(r.path)) continue;
+                if (once.contains(r.file)) continue;
                 if (cmd == "import") {
-                    once.insert(r.path);
-                    if (included.contains(r.path)) continue;
+                    once.insert(r.file);
+                    if (included.contains(r.file)) continue;
                 }
-                included.insert(r.path);
-                auto n = fs::file_size(r.path);
+                included.insert(r.file);
+                auto n = r.byteSize();
                 require(n <= limit - total, "header too large");
-                std::ifstream in(r.path, std::ios::binary);
-                string header(n, '\0');
-                require(bool(in.read(header.data(), n)), "cannot read header");
-                process(header, r.path, 1, depth + 1);
+                string header;
+                if (r.file.provided) {
+                    if (n) header.assign(r.data, n);
+                } else {
+                    std::ifstream in(r.file.path, std::ios::binary);
+                    header.resize(n);
+                    require(bool(in.read(header.data(), n)), "cannot read header");
+                }
+                process(header, r.file, 1, depth + 1);
             } else if (cmd == "embed")
                 embed(locate(args, true));
             else if (cmd == "line") {
@@ -387,12 +453,12 @@ class Preprocessor : public Macros {
             } else {
                 auto arg = spell(args, true);
                 auto generated = c.invoke(SH_DIRECTIVE, cmd, arg, arg, current);
-                process(generated, path, current, depth + 1);
+                process(generated, inputFile, current, depth + 1, file);
             }
         }
         require(!comment, "unterminated comment");
         require(branches.empty(), "missing #endif");
-        flush(pending);
+        flush(pending, depth);
         file = savedFile;
         c.logicalFile = file;
         physical = savedPath;
@@ -400,8 +466,13 @@ class Preprocessor : public Macros {
     }
 
   public:
-    explicit Preprocessor(sh_context &ctx) : c(ctx) {}
+    explicit Preprocessor(sh_context &ctx, sh_preprocess_options opt = {}) : c(ctx), options(opt) {}
     void run() {
+        struct ActiveMacros {
+            sh_context &ctx;
+            ~ActiveMacros() { ctx.activeMacros = nullptr; }
+        } active{c};
+        c.activeMacros = this;
         for (auto d : c.defines) {
             size_t pos = d.find('=');
             if (pos == string::npos)
@@ -411,7 +482,7 @@ class Preprocessor : public Macros {
             define(tokenize(d));
         }
         try {
-            process(c.original, c.file, 1, 0);
+            process(c.original, File{c.file, bool(options.no_filesystem)}, 1, 0);
         } catch (const std::exception &e) {
             throw std::runtime_error(file + ":" + std::to_string(current) + ": " + e.what());
         }
@@ -420,4 +491,53 @@ class Preprocessor : public Macros {
 } // namespace pp
 void sh_context::preprocess() {
     pp::Preprocessor(*this).run();
+}
+
+void sh_context::resetTranslation() noexcept {
+    stage = idle;
+    file.clear();
+    original.clear();
+    source.clear();
+    output.clear();
+    payload.clear();
+    target.clear();
+    format.clear();
+    sink.clear();
+    path.clear();
+    for (auto &tree : trees) {
+        tree.nodes.clear();
+        tree.root = SH_NONE;
+    }
+    ir.clear();
+    edges.clear();
+    pragmas.clear();
+    origins.clear();
+    filenames.clear();
+    logicalFile.clear();
+}
+void sh_context::setInput(const void *data, size_t size, const char *filename) {
+    require((data || !size) && size <= limit, "invalid input or exceeds 64 MiB");
+    // Both arguments may refer to a previous result.
+    string inputBytes(size ? static_cast<const char *>(data) : "", size);
+    string inputFile = filename ? filename : "<input>";
+    resetTranslation();
+    error.clear();
+    stage = input;
+    original = std::move(inputBytes);
+    file = std::move(inputFile);
+    require(original.find('\0') == string::npos, "NUL in source");
+}
+int sh_preprocess(sh_context *c, const void *data, size_t size, const char *filename,
+                  const sh_preprocess_options *options) {
+    return c && c->withTranslation([&] {
+        auto opt = options ? *options : sh_preprocess_options{};
+        c->setInput(data, size, filename);
+        c->no_pp = false;
+        c->imports = opt.allow_import;
+        c->no_system = opt.no_system_includes;
+        c->no_scripts = opt.no_scripts;
+        pp::Preprocessor(*c, opt).run();
+        c->output = c->source;
+        c->stage = sh_context::done;
+    });
 }

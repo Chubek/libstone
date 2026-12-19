@@ -120,6 +120,8 @@ struct Guard {
     ~Guard() { --depth; }
 };
 class Parser {
+    enum class SpecContext { Declaration, Type, CompoundLiteral };
+
     sh_context &c;
     Tree &ast;
     Tokens raw, ts;
@@ -177,7 +179,8 @@ class Parser {
         return false;
     }
     bool typeStart(size_t n = 0) const {
-        return specifier(word(n)) || qualifier(word(n)) || typeName(word(n));
+        return specifier(word(n)) || qualifier(word(n)) || typeName(word(n)) ||
+               one(word(n), {"alignas", "_Alignas"});
     }
     bool declarationStart() const {
         return typeStart() || storage(word()) || modifier(word()) ||
@@ -237,7 +240,10 @@ class Parser {
                     if (eat(",")) continue;
                     if (peek().kind != ident) error("expected attribute name");
                     take();
-                    if (eat("::")) name();
+                    if (eat("::")) {
+                        if (peek().kind != ident) error("expected attribute name");
+                        take();
+                    }
                     if (is("(")) balanced();
                     if (!is("]")) need(",");
                 }
@@ -265,7 +271,12 @@ class Parser {
         auto ch = attributes();
         string tag;
         if (id()) tag = take();
-        if (kind == "enum" && eat(":")) ch.push_back(specs());
+        // In a member declaration the colon can also introduce an unnamed bit-field.
+        bool fixed = kind == "enum" && is(":") && typeStart(1);
+        if (fixed) {
+            take();
+            ch.push_back(specs(SpecContext::Type));
+        }
         if (eat("{")) {
             if (kind == "enum") {
                 do {
@@ -283,13 +294,17 @@ class Parser {
             need("}");
         } else if (tag.empty())
             error("anonymous type needs a definition");
+        else if (fixed && !is(";"))
+            error("a fixed enum underlying type requires a definition or a standalone declaration");
         return node(start, kind, std::move(ch), tag);
     }
-    sh_id specs(bool *isTypedef = nullptr) {
+    sh_id specs(SpecContext context = SpecContext::Declaration, bool *isTypedef = nullptr) {
         Guard guard(depth);
         size_t start = pos();
         Ids ch;
         bool type = false, infer = false;
+        if (context == SpecContext::CompoundLiteral)
+            while (storage(word())) ch.push_back(leaf("specifier"));
         for (;;) {
             auto key = word();
             auto p = pos();
@@ -307,8 +322,9 @@ class Parser {
                 (key == "_Atomic" && word(1) == "(")) {
                 take();
                 need("(");
-                bool asType = key != "_BitInt" && typeStart();
-                sh_id arg = asType ? typeExpr() : expr(2);
+                bool typeofSpecifier = one(key, {"typeof", "typeof_unqual", "__typeof__"});
+                bool asType = key == "_Atomic" || (key != "_BitInt" && typeStart());
+                sh_id arg = asType ? typeExpr() : expr(typeofSpecifier ? 1 : 3);
                 need(")");
                 ch.push_back(node(p, "specifier", {arg}, key));
                 if (!one(key, {"alignas", "_Alignas"})) type = true;
@@ -316,25 +332,25 @@ class Parser {
             }
             if (specifier(key))
                 type = true;
-            else if (storage(key) || qualifier(key) || modifier(key)) {
+            else if (context == SpecContext::Declaration && (storage(key) || modifier(key))) {
                 if (key == "typedef" && isTypedef) *isTypedef = true;
                 if (key == "auto") infer = true;
-            } else if (!type && typeName(key))
+            } else if (!qualifier(key) && key != "__extension__") {
+                if (type || !typeName(key)) break;
                 type = true;
-            else
-                break;
+            }
             ch.push_back(leaf("specifier"));
         }
         if (!type && !infer) error("expected type specifier");
         return node(start, "specifiers", std::move(ch));
     }
-    sh_id typeExpr() {
+    sh_id typeExpr(SpecContext context = SpecContext::Type) {
         size_t start = pos();
-        Ids ch{specs()};
-        if (is("*") || is("(") || is("[")) ch.push_back(declarator(nullptr, nullptr, true));
+        Ids ch{specs(context)};
+        if (is("*") || is("(") || is("[")) ch.push_back(declarator(nullptr, true));
         return node(start, "type", std::move(ch));
     }
-    sh_id declarator(string *out, vector<string> *names, bool optional = false) {
+    sh_id declarator(string *out, bool optional = false) {
         Guard guard(depth);
         size_t start = pos();
         Ids ch;
@@ -353,7 +369,7 @@ class Parser {
         } else if (is("(") &&
                    (!optional || (!typeStart(1) && word(1) != ")" && word(1) != "..."))) {
             take();
-            ch.push_back(declarator(out, names, optional));
+            ch.push_back(declarator(out, optional));
             need(")");
         } else if (!optional)
             error("expected declarator");
@@ -384,11 +400,8 @@ class Parser {
                         auto sub = attributes();
                         sub.push_back(specs());
                         string arg;
-                        if (!is(",") && !is(")")) sub.push_back(declarator(&arg, nullptr, true));
-                        if (!arg.empty()) {
-                            scopes.back()[arg] = false;
-                            if (names) names->push_back(arg);
-                        }
+                        if (!is(",") && !is(")")) sub.push_back(declarator(&arg, true));
+                        if (!arg.empty()) scopes.back()[arg] = false;
                         params.push_back(node(b, "parameter", std::move(sub), arg));
                     } while (eat(","));
                 }
@@ -402,6 +415,20 @@ class Parser {
         attrs(ch);
         if (start == pos()) error("expected declarator");
         return node(start, "declarator", std::move(ch), out ? *out : "");
+    }
+    sh_id firstDerived(sh_id declarator) const {
+        // Follow the declarator out from its name: a suffix binds before a prefix pointer.
+        sh_id pointer = SH_NONE;
+        for (auto child : ast.nodes[declarator].children) {
+            const auto &kind = ast.nodes[child].kind;
+            if (kind == "declarator") {
+                if (auto inner = firstDerived(child); inner != SH_NONE) return inner;
+            } else if (kind == "array" || kind == "parameters")
+                return child;
+            else if (kind == "pointer")
+                pointer = child;
+        }
+        return pointer;
     }
     sh_id init() {
         Guard guard(depth);
@@ -452,14 +479,13 @@ class Parser {
             return node(start, "static-assert", std::move(ch));
         }
         bool alias = false;
-        ch.push_back(specs(&alias));
+        ch.push_back(specs(member ? SpecContext::Type : SpecContext::Declaration, &alias));
         bool first = true;
         if (!is(";")) do {
                 size_t p = pos();
                 string key;
-                vector<string> params;
                 Ids sub;
-                if (!member || !is(":")) sub.push_back(declarator(&key, &params));
+                if (!member || !is(":")) sub.push_back(declarator(&key));
                 if (!member && one(word(), {"__asm", "__asm__"})) {
                     auto p = pos();
                     take();
@@ -475,14 +501,10 @@ class Parser {
                 }
                 if (!member) scopes.back()[key] = alias;
                 if (global && first && !alias && is("{")) {
-                    auto &dec = ast.nodes[sub[0]];
-                    bool function = false;
-                    for (auto child : dec.children) {
-                        auto &k = ast.nodes[child].kind;
-                        if (k == "parameters" || k == "declarator") function = true;
-                    }
-                    if (!function) error("function definition requires a parameter list");
-                    ch.push_back(sub[0]);
+                    auto params = firstDerived(sub[0]);
+                    if (params == SH_NONE || ast.nodes[params].kind != "parameters")
+                        error("function definition requires a function declarator");
+                    ch.insert(ch.end(), sub.begin(), sub.end());
                     ch.push_back(compound(params));
                     return node(start, "function", std::move(ch), key);
                 }
@@ -494,6 +516,14 @@ class Parser {
         need(";");
         return node(start, alias ? "typedef" : "declaration", std::move(ch));
     }
+    sh_id parenthesizedType() {
+        bool hasStorage = storage(word());
+        auto type = typeExpr(hasStorage ? SpecContext::CompoundLiteral : SpecContext::Type);
+        need(")");
+        if (hasStorage && !is("{"))
+            error("storage class in a type operand requires a compound literal");
+        return type;
+    }
     sh_id prefix() {
         auto start = pos();
         if (auto ext = extension(SH_PRIMARY); ext != SH_NONE) return postfix(start, ext);
@@ -501,10 +531,10 @@ class Parser {
                          "__extension__"})) {
             auto op = take();
             sh_id operand;
-            if (one(op, {"sizeof", "alignof", "_Alignof"}) && is("(") && typeStart(1)) {
+            if (one(op, {"sizeof", "alignof", "_Alignof"}) && is("(") &&
+                (typeStart(1) || storage(word(1)))) {
                 take();
-                operand = typeExpr();
-                need(")");
+                operand = parenthesizedType();
                 if (is("{")) {
                     auto value = init();
                     operand =
@@ -517,8 +547,7 @@ class Parser {
         sh_id result;
         if (eat("(")) {
             if (typeStart() || storage(word())) {
-                auto type = typeExpr();
-                need(")");
+                auto type = parenthesizedType();
                 if (!is("{")) return node(start, "cast", {type, expr(14)});
                 result = node(start, "compound-literal", {type, init()});
             } else {
@@ -605,12 +634,15 @@ class Parser {
         }
         return left;
     }
-    sh_id compound(const vector<string> &params = {}) {
+    sh_id compound(sh_id params = SH_NONE) {
         auto start = pos();
         need("{");
         scopes.emplace_back();
-        for (auto &s : params)
-            scopes.back()[s] = false;
+        if (params != SH_NONE)
+            for (auto param : ast.nodes[params].children) {
+                const auto &n = ast.nodes[param];
+                if (n.kind == "parameter" && !n.text.empty()) scopes.back()[n.text] = false;
+            }
         Ids ch;
         while (!eat("}")) {
             if (cursor.atEnd()) error("missing '}'");
@@ -728,9 +760,11 @@ class Parser {
             }
         };
         for (auto child : n.children) {
-            fill(ast.nodes[child].begin);
+            const auto &span = ast.nodes[child];
+            require(span.begin >= off && span.end <= n.end, "invalid syntax child span");
+            fill(span.begin);
             children.push_back(concrete(child, index));
-            off = ast.nodes[child].end;
+            off = span.end;
         }
         fill(n.end);
         return tree.add({n.kind, "", n.begin, n.end, std::move(children)});

@@ -67,6 +67,12 @@ z
 """, "-DFLAG=2") == "ok\ny"
     assert pp('#line 203 "mapped.c"\n__FILE__ __LINE__') == '"mapped.c" 203'
     assert pp("#define ID(x) x\n#define ID(x) x\nID(ok)") == "ok"
+    assert pp("#define SELF() SELF\n#define CAT(a,b) a##b\n"
+              "#define APPLY(a) CAT(a,)()\nAPPLY(SELF())") == "SELF ( )"
+    assert pp("#define Z bar\n#define T(a, ...) a##__VA_OPT__(__VA_ARGS__)\nT(Y, Z)") == "Ybar"
+    assert pp("#if (1 ? -1 : (1u / 0)) > 0 && (1 || (1 << -1))\nok\n#endif") == "ok"
+    assert pp("#if defined(__has_feature) && !__has_feature(modules) && "
+              "!__building_module(_Builtin_stddef)\nok\n#endif") == "ok"
     run("#define A 1\n#define A 2", "-E", fail=True)
     run("#define X 3\nconst char *s = \\\";", "-E", fail=True)
     assert pp("#if 0\n#import \"x\"\n#begin(Lua)\nerror('bad')\n#end(Lua)\n#endif") == ""
@@ -98,7 +104,7 @@ int b[] = {
     assert pp("#if __has_include(<stdio.h>)\nno\n#endif", "-nostdinc") == ""
     doc = document('#pragma pack(push,1)\n_Pragma("alpha beta")\nint x;')
     assert [p["name"] for p in doc["pragmas"]] == ["pack", "alpha"]
-    for s in ("#if 1 / 0\n#endif", "#endif", "#if 0", "#error stop",
+    for s in ("#if 1 / 0\n#endif", "#if 1 << -1\n#endif", "#endif", "#if 0", "#error stop",
               "#define M(x) x\nM(1,2)", "#pragma shiba error bad", "/*", "#begin(Lua)\n#end(Tcl)",
               "#define P(x) x##+\nP(.)", "#embed \"missing\"", "#define A(x,x) x"):
         run(s, "-E", fail=True)
@@ -114,11 +120,19 @@ def parsing(tmp):
     assert {"function", "generic", "enum", "compound-literal", "attribute", "typedef",
             "struct", "initializer", "for", "switch", "label", "conditional"} <= kinds
     for s in ("int x=;", "int f(){if(1) }", "int f(void) {", "void x[;", "struct {int a;}",
-              "int x=0x1.0;", "static_assert(,);", "int n=09;", "int x=1foo;", "#unknown"):
+              "int x=0x1.0;", "static_assert(,);", "int n=09;", "int x=1foo;", "#unknown",
+              "_Atomic(1) x;", "int x = (static int) 3;", "enum E : unsigned e;",
+              "int (*handler)(void) {}"):
         run(s, fail=True)
     document("typedef int T; T (*fn[3])(T, ...); int f(int n, int a[static n]) {return a[0];}")
+    document("typedef int T; int (*f(int x))(int T) { T y = 0; return 0; }")
+    document("typeof(1, 2) x; [[if::switch]] int attr; "
+             "enum E : unsigned { A }; struct S { enum E : 1; int x; };")
     document("int main(void)<% int a<:1:> = {}; return a<:0:>; %>")
     document("int α = 0x1.fp-2; unsigned _BitInt(9) x=0b1'0000uwb;")
+    document(r"int \u{3B1}; int \u03B2;")
+    assert pp(r"#define \u{3B1} 42" "\n" r"\u{3B1}") == "42"
+    run(r"int \u{};", fail=True)
     document("#include <stddef.h>\n#include <stdio.h>\n#include <stdint.h>\nint main(void){puts(\"ok\");}")
     src = " /* preserved */\nint value = 42; // tail\n"
     cst = document(src, "--no-preprocess", "--target", "cst")
@@ -204,6 +218,126 @@ def output(tmp):
                        input=out, check=True)
 
 
+def lua_pipeline(tmp):
+    source = "int x = 7;"
+    stage = tmp / "stage.lua"
+    stage.write_text("""
+        local root = lshiba30.root()
+        local node = lshiba30.node(root)
+        assert(node.kind == "translation-unit" and #node.children > 0)
+        lshiba30.rewrite(root, "lua-unit", node.text)
+    """)
+    args = ("--lua-stage", "transform", stage)
+    tree = document(source, *args)
+    assert tree["nodes"][tree["root"]]["kind"] == "lua-unit"
+    run(source, *args, "--no-scripts", fail=True)
+    run(source, "--lua-stage", "analyze", stage, fail=True)
+    lower = tmp / "lower.lua"
+    lower.write_text("""
+        lshiba30.clear_ir()
+        local lhs = lshiba30.emit("load", "x", lshiba30.root())
+        local rhs = lshiba30.emit("constant", "7", nil)
+        lshiba30.connect(lhs, rhs, "initializer")
+    """)
+    formatter = tmp / "formatter.lua"
+    formatter.write_text("""
+        assert(lshiba30.argument == "graph")
+        assert(lshiba30.instruction_count() == 2 and lshiba30.edge_count() == 1)
+        local edge = lshiba30.edge(0)
+        lshiba30.write(lshiba30.instruction(edge.from).op .. ":" .. edge.relation)
+    """)
+    graph = ("--target", "graph", "--lua-stage", "adapt", lower,
+             "--lua", "format", "summary", formatter, "--format", "summary")
+    assert run(source, *graph) == b"load:initializer"
+
+    program = tmp / "sink.lua"
+    program.write_text('lshiba30.write("frame:")\nlshiba30.write(lshiba30.data)')
+    sink = ("--lua", "sink", "frame", program, "--sink", "frame")
+    binary = run(source, "--format", "bson")
+    assert run(source, "--format", "bson", *sink) == b"frame:" + binary
+    path = tmp / "framed-output"
+    assert run(source, "--format", "bson", *sink, "-o", path) == b""
+    assert path.read_bytes() == b"frame:" + binary
+    program.write_text('lshiba30.write("discard")\nerror("sink failed")')
+    assert b"sink failed" in run(source, *sink, "-o", path, fail=True)
+    assert path.read_bytes() == b"frame:" + binary
+
+    stages = BASE / "stages"
+    graph_doc = document("_Bool f(int x) { for (;;) if (((x))) return x; }",
+                         "--target", "graph", "--lua-stage", "analyze", stages / "verify.lua",
+                         "--lua-stage", "transform", stages / "canonicalize.lua",
+                         "--lua-stage", "transform", stages / "elaborate.lua",
+                         "--lua-stage", "adapt", stages / "lower.lua")
+    ops = {(item["op"], item["text"]) for item in graph_doc["instructions"]}
+    assert ("literal.number", "1") in ops
+    assert any(edge["relation"] == "test" for edge in graph_doc["edges"])
+
+    dot = BASE / "formats/dot.lua"
+    listing = BASE / "formats/listing.lua"
+    assert b" -> " in run(source, "--target", "graph", "--lua", "format", "dot", dot,
+                           "--format", "dot")
+    assert run(source, "--target", "linear", "--lua", "format", "listing", listing,
+               "--format", "listing").startswith(b"id\torigin\top\ttext\n")
+    for name, expected in (("frame", str(len(binary)).encode() + b"\n" + binary),
+                           ("hex", binary.hex().encode() + b"\n")):
+        assert run(source, "--format", "bson", "--lua", "sink", name, BASE / f"sinks/{name}.lua",
+                   "--sink", name) == expected
+
+
+def lua_preprocessing(tmp):
+    directive = BASE / "directives/default.lua"
+    pragma = BASE / "pragmas/feature.lua"
+    config = ("--lua", "directive", "sh_default", directive, "--lua", "pragma", "sh_feature", pragma)
+    assert pp("#sh_default A 5\n#pragma sh_feature B\n#if B\nA\n#endif", *config) == "5"
+    assert pp("#define A 7\n#sh_default A 5\nA", *config) == "7"
+    assert pp("#if 0\n#sh_default A 5\n#endif\nA", *config) == "A"
+    run("#sh_default A 5", "-E", *config, "--no-scripts", fail=True)
+
+    custom = tmp / "pragma.lua"
+    custom.write_text("""
+        lshiba30pp.define_function("TWICE", "x", "x + x")
+        lshiba30pp.define_function("FIRST", "x, ...", "x")
+        assert(lshiba30pp.defined("FIRST"))
+        assert(lshiba30pp.expand("FIRST(3, 5)") == "3")
+        lshiba30pp.write("int n = TWICE(3);")
+    """)
+    assert pp('#pragma custom', "--lua", "pragma", "custom", custom) == "int n = 3 + 3 ;"
+    assert pp('_Pragma("custom")', "--lua", "pragma", "custom", custom) == "int n = 3 + 3 ;"
+    assert pp('_Pragma("sh_feature ENABLED") ENABLED', *config) == "1"
+
+    fixture = tmp / "plugin.c"
+    fixture.write_text("""
+        #include "shiba30_plugin.h"
+        #include <string.h>
+        int shiba30_lua_plugin_v1(const char *op, const void *data, size_t size,
+                                 sh_write write, void *writer) {
+            return !strcmp(op, "copy") && write(writer, data, size);
+        }
+    """)
+    library = tmp / "plugin.so"
+    subprocess.run([sys.argv[2], "-shared", "-fPIC", "-I", BASE / "include",
+                    fixture, "-o", library], check=True)
+    path = json.dumps(str(library))
+    custom.write_text(f"""
+        local plugin = lshiba30pp.load_library({path})
+        local replacement = lshiba30pp.call(plugin, "copy", "42")
+        lshiba30pp.define_object("ANSWER", replacement)
+    """)
+    assert pp("#plugin\nANSWER", "--lua", "directive", "plugin", custom) == "42"
+    custom.write_text(f"""
+        local plugin = lshiba30.load_library({path})
+        lshiba30.write(lshiba30.call(plugin, "copy", "x\\0y"))
+    """)
+    assert run("int x;", "--lua", "format", "plugin", custom, "--format", "plugin") == b"x\0y"
+    custom.write_text(f"""
+        local plugin = lshiba30.load_library({path})
+        local root = lshiba30.root()
+        lshiba30.rewrite(root, lshiba30.call(plugin, "copy", "plugin-unit"), "")
+    """)
+    tree = document("int x;", "--lua-stage", "transform", custom)
+    assert tree["nodes"][tree["root"]]["kind"] == "plugin-unit"
+
+
 with tempfile.TemporaryDirectory() as directory:
-    for test in (preprocessing, parsing, scripts, output):
+    for test in (preprocessing, parsing, scripts, output, lua_pipeline, lua_preprocessing):
         test(Path(directory))
