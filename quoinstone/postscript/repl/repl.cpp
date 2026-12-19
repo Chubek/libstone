@@ -19,6 +19,9 @@ namespace {
 enum class Action { help, tab, switch_tab, rename, close, clear, reset, preview, quit };
 enum class Payload { none, title, toggle };
 
+constexpr std::string_view stdout_label = "stdout: ";
+constexpr std::string_view truncated = " [truncated]";
+
 struct Command {
     std::string_view name, usage, description;
     Action action;
@@ -162,7 +165,7 @@ void Workspace::report(Tone tone, std::string text) {
     auto& transcript = active().transcript;
     if (text.size() > input_limit) {
         text.resize(input_limit);
-        text += " [truncated]";
+        text += truncated;
     }
     if (transcript.size() == 200) transcript.pop_front();
     transcript.push_back({tone, std::move(text)});
@@ -175,26 +178,32 @@ bool Workspace::tab_name_available(std::string_view title, const Tab* except) co
     });
 }
 
-void Workspace::submit() {
+std::optional<Result> Workspace::submit() {
     auto& tab = active();
     auto source = std::exchange(tab.draft, {});
     tab.cursor = tab.scroll = 0;
-    if (trim(source).empty()) return;
+    if (trim(source).empty()) return std::nullopt;
     tab.remember(source);
     report(Tone::input, source);
     if (is_directive(source)) {
         directive(trim(source));
-        return;
+        return std::nullopt;
     }
 
     try {
-        const auto result = tab.session.evaluate(source);
+        auto result = tab.session.evaluate(source);
+        if (!result.stdout_bytes.empty()) {
+            report(Tone::guest_output, std::string(stdout_label) +
+                display_text(result.stdout_bytes, input_limit - stdout_label.size() - truncated.size()));
+        }
         if (!result.error.empty())
             report(Tone::error, result.error + " at byte " + std::to_string(result.offset));
         else
             report(Tone::normal, result.stack.empty() ? "stack: (empty)" : "stack: " + result.stack);
+        return result;
     } catch (const std::exception& error) {
         report(Tone::error, error.what());
+        return std::nullopt;
     }
 }
 
@@ -313,16 +322,26 @@ Completions Workspace::complete(const Tab& tab) const {
     return result;
 }
 
-std::string display_text(std::string_view text) {
+std::string display_text(std::string_view text, std::size_t limit) {
     std::string result;
-    for (const auto c : ttytk::utf8::decode(text)) {
-        if (c == '\t') result += "    ";
-        else if ((c < 32 && c != '\n') || (c >= 127 && c <= 159)) {
+    for (std::size_t at = 0; at < text.size();) {
+        const auto scalar = ttytk::detail::decode_utf8_scalar(text, at);
+        const auto c = scalar.valid ? scalar.value : static_cast<unsigned char>(text[at]);
+        const auto size = scalar.valid ? scalar.length : 1;
+        auto display = text.substr(at, size);
+        std::array<char, 4> escaped;
+        if (c == '\t') display = "    ";
+        else if (!scalar.valid || (c < 32 && c != '\n') || (c >= 127 && c <= 159)) {
             constexpr std::string_view hex = "0123456789abcdef";
-            result += "\\x";
-            result += hex[c / 16];
-            result += hex[c % 16];
-        } else result += ttytk::utf8::encode(c);
+            escaped = {'\\', 'x', hex[c / 16], hex[c % 16]};
+            display = std::string_view(escaped.data(), escaped.size());
+        }
+        if (display.size() > limit - result.size()) {
+            result += truncated;
+            break;
+        }
+        result += display;
+        at += size;
     }
     return result;
 }
@@ -367,14 +386,18 @@ ReplTabStatus ReplWorkspace::close_tab() {
 }
 
 void ReplWorkspace::submit(std::string_view source) {
+    submit_with_result(source);
+}
+
+std::optional<Result> ReplWorkspace::submit_with_result(std::string_view source) {
     auto& workspace = impl_->workspace;
-    if (workspace.quit) return;
+    if (workspace.quit) return std::nullopt;
     if (source.size() > repl::input_limit) {
         workspace.report(repl::Tone::error, "Input exceeds 64 KiB.");
-        return;
+        return std::nullopt;
     }
     workspace.active().draft = source;
-    workspace.submit();
+    return workspace.submit();
 }
 
 bool ReplWorkspace::quit_requested() const noexcept {
@@ -402,7 +425,8 @@ int run_repl_batch(std::istream& input, std::ostream& output, const ReplOptions&
     workspace.on_message = [&](const repl::Message& message) {
         if (message.tone == repl::Tone::input) return;
         if (message.tone == repl::Tone::error) output << "error: ";
-        output << repl::display_text(message.text) << '\n';
+        output << repl::display_text(message.text);
+        if (message.tone != repl::Tone::guest_output || !message.text.ends_with('\n')) output << '\n';
     };
 
     std::array<char, repl::input_limit + 2> buffer{};

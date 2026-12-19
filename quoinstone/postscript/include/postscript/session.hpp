@@ -16,11 +16,18 @@ struct ResourceSource {
     std::string source;
 };
 
+/// One host-supplied Type 1 face, exposed under name in the Font resource category.
+struct Type1FontSource {
+    std::string name;
+    std::string bytes; // Binary contents of a PFA or PFB, not a path.
+};
+
 struct SessionOptions {
     std::size_t stack_limit = 1024;
     const OperatorRegistry* operators = nullptr; // Read during construction.
     OutputSink* output = nullptr; // Must outlive the session.
     std::vector<ResourceSource> resources{}; // Owned by the session; empty by default.
+    std::vector<Type1FontSource> type1_fonts{}; // Owned by the session; requires FreeType support.
 };
 
 /// A persistent PostScript VM. Each evaluate call submits a complete input.

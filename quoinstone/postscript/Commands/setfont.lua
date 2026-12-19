@@ -6,7 +6,7 @@ local function apply(vm)
   if n == 0 then return nil, "stackunderflow" end
   if vm.composite_kind(s[n]) ~= "dict" then return nil, "typecheck" end
   if not vm.font_resources.is_font(s[n]) then return nil, "invalidfont" end
-  vm.graphics.current.font = s[n]
+  vm.graphics.current.font, vm.graphics.current.root_font = s[n], nil
   s[n] = nil
   return true
 end

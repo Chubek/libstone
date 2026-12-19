@@ -40,6 +40,11 @@ Other unexpected CCAMR execution failures throw and discard the VM as well.
 
 An optional `OperatorRegistry` is read at construction; later changes do
 not affect the session, and resetting the session uses the same operators.
+An optional `SessionOptions::resources` catalog supplies named resource and
+Type 3 font descriptions. See the [catalog format](../Runtime/FONT-RESOURCES.md#host-supplied-catalog).
+An optional `SessionOptions::type1_fonts` catalog supplies
+[Type 1 font bytes](../Runtime/FONT-RESOURCES.md#host-supplied-type-1-bytes)
+to builds with FreeType enabled.
 An optional `OutputSink` is borrowed for the lifetime of the session. It
 receives recorded pages, in order, before `evaluate` returns, including pages
 completed before a later PostScript error. Sink exceptions propagate to the

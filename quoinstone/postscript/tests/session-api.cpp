@@ -78,6 +78,18 @@ void session_limits() {
     check(session, "add", "3");
 }
 
+void flate_target_failure() {
+    Session session;
+    check(session, "/target 2 string def /encoded target /FlateEncode filter def "
+                   "encoded (a) writestring /prefix target 2 string copy def", "");
+    for (const auto* operation : {"encoded closefile", "encoded flushfile",
+                                  "encoded (more) writestring", "encoded closefile"}) {
+        assert(session.evaluate(operation).error == "ioerror");
+        check(session, "clear target prefix eq", "true");
+        check(session, "clear", "");
+    }
+}
+
 void output_once() {
     Pages sink;
     Session session({1024, nullptr, &sink});
@@ -148,6 +160,7 @@ return {name = "exhaust", apply = apply}
 int main() {
     retained_state();
     session_limits();
+    flate_target_failure();
     output_once();
     extensions_outlive_registry();
 }

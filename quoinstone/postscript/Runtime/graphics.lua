@@ -171,9 +171,8 @@ local function install(vm)
     end
     -- Bound work and reject before changing either stack or path.
     if delta > 368640 or delta < -368640 then return nil, "limitcheck" end
-    local count = math.ceil(math.abs(delta) / 90)
-    if count < 1 then count = 1 end
-    local start, step = math.fmod(a, 360), delta / count
+    local start = math.fmod(a, 360)
+    local finish = start + delta
     local m, segments = state.ctm, {}
     local function point(px, py)
       local dx = px * m[1] + py * m[3] + m[5]
@@ -194,10 +193,19 @@ local function install(vm)
     local c, sn = direction(start)
     local first = point(x + r * c, y + r * sn)
     if not first or not points_in_box(state.path_box, first) then return nil, "rangecheck" end
-    local quarter = step * (math.pi / 720)
-    local k = (4 / 3) * math.sin(quarter) / math.cos(quarter)
-    for i = 1, count do
-      local ec, es = direction(start + step * i)
+    local angle = start
+    repeat
+      -- Split at the quadrant boundaries so a cardinal extremum is itself
+      -- an endpoint rather than being overshot by the surrounding controls.
+      local nextangle
+      if delta >= 0 then
+        nextangle = math.min(finish, (math.floor(angle / 90) + 1) * 90)
+      else
+        nextangle = math.max(finish, (math.ceil(angle / 90) - 1) * 90)
+      end
+      local quarter = (nextangle - angle) * (math.pi / 720)
+      local k = (4 / 3) * math.sin(quarter) / math.cos(quarter)
+      local ec, es = direction(nextangle)
       local p1 = point(x + r * (c - k * sn), y + r * (sn + k * c))
       local p2 = point(x + r * (ec + k * es), y + r * (es - k * ec))
       local p3 = point(x + r * ec, y + r * es)
@@ -206,7 +214,8 @@ local function install(vm)
       if not points_in_box(state.path_box, points) then return nil, "rangecheck" end
       segments[#segments + 1] = {op = "curveto", points = points}
       c, sn = ec, es
-    end
+      angle = nextangle
+    until angle == finish
     local path = state.path
     if state.point then
       if #path > 0 and path[#path].op == "closepath" then

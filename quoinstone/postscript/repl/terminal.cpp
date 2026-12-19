@@ -348,6 +348,7 @@ public:
 Rgb tone_color(Tone tone) {
     switch (tone) {
     case Tone::input: return blue;
+    case Tone::guest_output:
     case Tone::normal: return ink;
     case Tone::notice: return mint;
     case Tone::error: return red;
@@ -395,7 +396,8 @@ void output_pane(Frame& frame, Box box, Tab& tab) {
     std::vector<Row> rows;
     const auto needed = body + tab.scroll;
     for (auto it = tab.transcript.rbegin(); it != tab.transcript.rend() && rows.size() < needed; ++it) {
-        const auto text = (it->tone == Tone::input ? "› " : "") + display_text(it->text);
+        auto text = (it->tone == Tone::input ? "› " : "") + display_text(it->text);
+        if (it->tone == Tone::guest_output && text.ends_with('\n')) text.pop_back();
         const auto lines = wrap(text, width);
         for (auto line = lines.rbegin(); line != lines.rend() && rows.size() < needed; ++line)
             rows.push_back({it->tone, std::string(*line)});

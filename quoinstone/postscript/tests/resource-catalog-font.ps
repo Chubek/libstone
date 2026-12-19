@@ -1,0 +1,18 @@
+%!PS
+% Single catalog resource value. The fixture draws a triangle for A.
+<<
+  /FontName /CatalogBox
+  /FontType 3
+  /FontMatrix [1 0 0 1 0 0]
+  /FontBBox [0 0 1 1]
+  /Encoding //StandardEncoding
+  /BuildGlyph {
+    2 0 setcharwidth
+    exch pop /A eq {
+      0 0 moveto
+      1 0 lineto
+      0 1 lineto
+      closepath fill
+    } if
+  }
+>>

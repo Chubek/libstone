@@ -95,6 +95,9 @@ local function install(vm)
   end
 
   local function has_newer_objects(target)
+    for i = target.file_count + 1, #files do
+      if files[i].data.busy then return true end
+    end
     for i = 1, #vm.stack - 1 do
       if is_new(vm.stack[i], target) then return true end
     end
@@ -137,8 +140,8 @@ local function install(vm)
 
     for i = #files, target.file_count + 1, -1 do
       local file = files[i]
-      streams.close(file)
-      file.data.closed = true
+      if not file.data.callback_target then streams.close(file) end
+      streams.discard(file)
       files[i] = nil
     end
     for _, saved in ipairs(target.storage) do

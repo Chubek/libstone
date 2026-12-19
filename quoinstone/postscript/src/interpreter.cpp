@@ -42,6 +42,8 @@ std::string bootstrap(const OperatorRegistry* operators) {
     code += graphics;
     code += "\nend)()\nlocal new_font_resources = (function()\n";
     code += font_resources;
+    code += "\nend)()\nlocal install_composite_fonts = (function()\n";
+    code += composite_fonts;
     code += "\nend)()\nlocal install_streams = (function()\n";
     code += streams;
     code += "\nend)()\nlocal install_save_restore = (function()\n";
@@ -51,8 +53,12 @@ std::string bootstrap(const OperatorRegistry* operators) {
     code += "\nend)()\nlocal make_session = (function()\n";
     code += session_driver;
     code += "\nend)()\nlocal vm = new(ps_limit)\n";
-    code += "vm.font_resources = new_font_resources(vm, ps_resource_catalog)\ninstall_graphics(vm)\n";
-    code += "install_execution(vm, scan)\nnumeric_service.install(vm, scan)\ninstall_streams(vm)\n";
+    code += "vm.font_resources = new_font_resources(vm, ps_resource_catalog, ps_type1_font)\n";
+    code += "install_composite_fonts(vm)\n";
+    code += "install_graphics(vm)\n";
+    code += "install_execution(vm, scan)\n";
+    code += "numeric_service.install(vm, scan)\n";
+    code += "install_streams(vm, ps_flate_open, ps_flate_process)\n";
     code += "install_save_restore(vm)\n";
     code += "vm.output_metadata = vm.dictionary_new(0)\n";
     const auto& builtins = bundled_operators();
@@ -76,7 +82,11 @@ return make_session(vm, encode_page, ps_emit_page, ps_emit_stdout)
 namespace detail {
 
 ccamr::Program make_session_program(const OperatorRegistry* operators) {
-    return ccamr::compile(bootstrap(operators));
+    // The parser counts locals across all closures in the trusted bundle,
+    // including the independently validated operator modules.
+    ccamr::Limits limits;
+    limits.locals = 8192;
+    return ccamr::compile(bootstrap(operators), limits);
 }
 
 const ccamr::Program& builtin_session_program() {

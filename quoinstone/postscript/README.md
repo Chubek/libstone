@@ -1,7 +1,7 @@
 # Quoinstone PostScript
 
 Quoinstone interprets PostScript using operators written in CCAMR Lua. The
-default POSIX build uses CMake 3.20+ and a C++20 compiler.
+default POSIX build uses CMake 3.20+, a C++20 compiler, and zlib.
 
 ```sh
 cmake -S quoinstone/postscript -B build/ps
@@ -32,9 +32,15 @@ dictionary delimiters, literal, hexadecimal, and ASCII85 strings, binary
 tokens, and binary object sequences. Operators
 cover arithmetic and conversions, composite objects, dictionary lookup, control
 flow, paths and painting, color, page devices, and text. Font and text operators
-support guest-defined Type 3 fonts. Filter files use strings and other filter
-files as sources or targets, with ASCIIHex, ASCII85, and RunLength encoding and
-decoding, plus `NullEncode`. They do not open host files.
+support guest-defined and host-supplied Type 3 fonts, optional
+[Standard 14 Type 1 compatibility](Runtime/FONT-RESOURCES.md#optional-standard-14-compatibility)
+using installed URW fonts, and optional
+[host-supplied Type 1 bytes](Runtime/FONT-RESOURCES.md#host-supplied-type-1-bytes).
+Filter files use strings
+and other filter files as sources or targets, with ASCIIHex, ASCII85, and
+RunLength encoding and decoding, plus `NullEncode`, `SubFileDecode`,
+`LZWDecode`, and [Flate encoding and decoding](Runtime/FLATE.md). They do
+not open host files.
 
 The [recording device](Runtime/RECORDING.md) supplies page and vector marks to
 registered output sinks. Rasterization is provided by an embedding
@@ -42,9 +48,10 @@ application. Shadings and halftones are recorded for deferred rendering.
 Clip and stroke outlines use polygon approximations.
 Guide coverage is not a PostScript LanguageLevel conformance claim.
 [VM save/restore](Runtime/SAVE-RESTORE.md) covers local VM and graphics state
-within a session. Named resources support in-memory registration and lookup.
-External resource discovery, physical page devices, built-in fonts, and
-additional font and filter types remain incomplete.
+within a session. [Named resources](Runtime/FONT-RESOURCES.md) support in-memory
+registration and discovery and loading from an opt-in host catalog.
+Physical page devices, built-in fonts, and additional font and filter types
+remain incomplete.
 
 CMake embeds the trusted `Commands/*.lua` and `Runtime/*.lua` files. The host
 checks directive attachment before registration and passes guest text as data.

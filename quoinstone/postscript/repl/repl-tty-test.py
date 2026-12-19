@@ -11,7 +11,7 @@ import termios
 import time
 
 
-def exercise(command, actions, expected_status):
+def exercise(command, actions, expected_status, forbidden=()):
     master, slave = pty.openpty()
     before = termios.tcgetattr(slave)
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
@@ -49,6 +49,7 @@ def exercise(command, actions, expected_status):
         assert b"\x1b[?1049h" in transcript and b"\x1b[?1049l" in transcript
         assert b"\x1b[?2004h" in transcript and b"\x1b[?2004l" in transcript
         assert b"\x1b[?25l" in transcript and b"\x1b[?25h" in transcript
+        assert all(sequence not in transcript for sequence in forbidden)
     finally:
         if process.poll() is None:
             process.kill()
@@ -64,8 +65,9 @@ exercise([sys.argv[1]], [
     (b"\x1bOQ", b"stack: 81"),
     (b"\x1b[200~\n10 20 add\n\x1b[201~", b"10"),
     (b"\r", b"stack: 81 30"),
+    (b"(proof\\033]999\\007\\000\\377) print\r", b"stdout: proof\\x1b]999\\x07\\x00\\xff"),
     (b"\x11", b"\x1b[?1049l"),
-], 0)
+], 0, forbidden=(b"\x1b]999", b"\x07", b"\x00", b"\xff"))
 
 exercise([sys.argv[2], "--interactive"], [
     (b"showpage\r", b"38;2;23;181;84;48;2;23;181;84m" + "▀".encode()),

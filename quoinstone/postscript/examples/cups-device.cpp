@@ -3,7 +3,9 @@
 #include <cairo-pdf.h>
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -31,8 +33,16 @@ using File = std::unique_ptr<std::FILE, CloseFile>;
 
 Connection connect(cups_dest_t& destination) noexcept {
     char resource[1024];
-    return {cupsConnectDest(&destination, 0, connect_timeout_ms, nullptr,
-                            resource, sizeof(resource), nullptr, nullptr), httpClose};
+    // A URI-only destination must go directly to that device. Without this
+    // flag CUPS can reuse a temporary local queue with the same destination name.
+    const auto flags = cupsGetOption("printer-uri-supported", destination.num_options, destination.options)
+        ? CUPS_DEST_FLAGS_NONE : CUPS_DEST_FLAGS_DEVICE;
+    Connection connection(cupsConnectDest(&destination, flags, connect_timeout_ms, nullptr,
+                                          resource, sizeof(resource), nullptr, nullptr), httpClose);
+    if (connection) {
+        httpSetTimeout(connection.get(), 15.0, nullptr, nullptr);
+    }
+    return connection;
 }
 
 DestinationInfo destination_info(const Connection& connection, cups_dest_t& destination) {
@@ -99,11 +109,21 @@ std::uint32_t on_white(unsigned color, unsigned alpha) {
     return (color * alpha + 255 * (255 - alpha) + 127) / 255;
 }
 
+bool supports_operation(ipp_attribute_t* operations, ipp_op_t operation) {
+    for (int i = 0; operations && i < ippGetCount(operations); ++i) {
+        if (ippGetInteger(operations, i) == operation) {
+            return true;
+        }
+    }
+    return false;
+}
+
 class CupsJob final : public DeviceJob {
 public:
-    CupsJob(cups_dest_t& destination, Rasterizer& rasterizer, const std::string& title,
-            const DeviceJobOptions& options, const cups_size_t& media)
-        : destination_(destination), rasterizer_(rasterizer), title_(title), options_(options),
+    CupsJob(cups_dest_t& destination, Rasterizer& rasterizer, std::string title,
+            DeviceJobOptions options, const cups_size_t& media)
+        : destination_(destination), rasterizer_(rasterizer), title_(std::move(title)),
+          options_(std::move(options)),
           width_(points(media.width)), height_(points(media.length)),
           file_(std::tmpfile()), pdf_(nullptr, cairo_surface_destroy) {
         if (!file_) {
@@ -119,6 +139,7 @@ public:
         // IPP media dimensions are in hundredths of a millimeter; PostScript
         // PageSize values for the same nominal stock may be rounded to points.
         if (!std::isfinite(page.width_points) || !std::isfinite(page.height_points) ||
+            page.width_points <= 0 || page.height_points <= 0 ||
             std::abs(page.width_points - width_) > 0.5 ||
             std::abs(page.height_points - height_) > 0.5) {
             throw std::invalid_argument("PostScript PageSize does not match the selected print stock");
@@ -139,10 +160,11 @@ public:
         const auto stride = static_cast<std::size_t>(cairo_image_surface_get_stride(image.get()));
         const auto* rgba = raster.rgba.data();
         for (std::size_t y = 0; y < raster.height; ++y) {
-            auto* row = reinterpret_cast<std::uint32_t*>(data + y * stride);
-            for (std::size_t x = 0; x < raster.width; ++x, rgba += 4) {
-                row[x] = on_white(rgba[0], rgba[3]) << 16 |
-                         on_white(rgba[1], rgba[3]) << 8 | on_white(rgba[2], rgba[3]);
+            auto* pixel = data + y * stride;
+            for (std::size_t x = 0; x < raster.width; ++x, rgba += 4, pixel += 4) {
+                const auto rgb = on_white(rgba[0], rgba[3]) << 16 |
+                                 on_white(rgba[1], rgba[3]) << 8 | on_white(rgba[2], rgba[3]);
+                std::memcpy(pixel, &rgb, sizeof(rgb));
             }
         }
         cairo_surface_mark_dirty(image.get());
@@ -170,13 +192,10 @@ public:
         const auto connection = connect(destination_);
         const auto info = destination_info(connection, destination_);
         CupsOptions job_options;
+        job_options.add("ipp-attribute-fidelity", "true");
         job_options.add("sides", ipp_sides(options_.duplex));
-        if (options_.media) {
-            job_options.add("media", options_.media->id.c_str());
-        }
-        if (options_.copies > 1) {
-            job_options.add("copies", std::to_string(options_.copies).c_str());
-        }
+        job_options.add("media", options_.media->id.c_str());
+        job_options.add("copies", std::to_string(options_.copies).c_str());
         if (cupsCreateDestJob(connection.get(), &destination_, info.get(), &job_id_, title_.c_str(),
                               job_options.count, job_options.values) != IPP_STATUS_OK || job_id_ <= 0) {
             cups_error("creating print job");
@@ -238,7 +257,10 @@ CupsDeviceDriver::CupsDeviceDriver(cups_dest_t& destination, Rasterizer& rasteri
     const auto connection = connect(destination);
     const auto info = destination_info(connection, destination);
     auto& capabilities = impl_->capabilities;
-    if (cupsCheckDestSupported(connection.get(), &destination, info.get(), "document-format", pdf_format)) {
+    auto* operations = cupsFindDestSupported(connection.get(), &destination, info.get(), "operations");
+    if (supports_operation(operations, IPP_OP_CREATE_JOB) &&
+        supports_operation(operations, IPP_OP_SEND_DOCUMENT) &&
+        cupsCheckDestSupported(connection.get(), &destination, info.get(), "document-format", pdf_format)) {
         capabilities.page_formats.push_back(DevicePageFormat::recorded);
     }
     capabilities.duplex_modes.clear();
@@ -256,11 +278,13 @@ CupsDeviceDriver::CupsDeviceDriver(cups_dest_t& destination, Rasterizer& rasteri
             }
         }
     }
-    const auto media_count = cupsGetDestMediaCount(connection.get(), &destination, info.get(), 0);
-    for (int i = 0; i < media_count; ++i) {
+    auto* media = cupsFindDestSupported(connection.get(), &destination, info.get(), "media");
+    for (int i = 0; media && i < ippGetCount(media); ++i) {
+        const auto* name = ippGetString(media, i, nullptr);
         cups_size_t size{};
-        if (cupsGetDestMediaByIndex(connection.get(), &destination, info.get(), i, 0, &size)) {
-            capabilities.media.push_back({size.media});
+        if (name && cupsGetDestMediaByName(connection.get(), &destination, info.get(), name, 0, &size) &&
+            size.width > 0 && size.length > 0) {
+            capabilities.media.push_back({name});
         }
     }
 }
@@ -276,18 +300,21 @@ std::unique_ptr<DeviceJob> CupsDeviceDriver::begin_job(const DeviceJobOptions& o
     auto& destination = impl_->destination;
     const auto connection = connect(destination);
     const auto info = destination_info(connection, destination);
-    cups_size_t media{};
-    const auto found_media = options.media
-        ? cupsGetDestMediaByName(connection.get(), &destination, info.get(), options.media->id.c_str(), 0, &media)
-        : cupsGetDestMediaDefault(connection.get(), &destination, info.get(), 0, &media);
-    if (!found_media || media.width <= 0 || media.length <= 0) {
-        throw std::invalid_argument("print destination has no usable size for the selected stock");
-    }
     auto resolved = options;
     if (!resolved.media) {
-        resolved.media = DeviceMedia{media.media};
+        auto* default_media = cupsFindDestDefault(connection.get(), &destination, info.get(), "media");
+        const auto* name = default_media ? ippGetString(default_media, 0, nullptr) : nullptr;
+        if (!name) {
+            throw std::invalid_argument("print destination requires an explicit media ID");
+        }
+        resolved.media = DeviceMedia{name};
     }
-    return std::make_unique<CupsJob>(destination, impl_->rasterizer, impl_->title, resolved, media);
+    cups_size_t media{};
+    if (!cupsGetDestMediaByName(connection.get(), &destination, info.get(), resolved.media->id.c_str(),
+                               0, &media) || media.width <= 0 || media.length <= 0) {
+        throw std::invalid_argument("print destination has no usable size for the selected stock");
+    }
+    return std::make_unique<CupsJob>(destination, impl_->rasterizer, impl_->title, std::move(resolved), media);
 }
 
 } // namespace quoinstone::postscript::examples

@@ -40,6 +40,29 @@ check("{ 1 stop 2 } stopped 3", "1 true 3")
 check("{ 1 } stopped", "1 false")
 check("4 stop 5", "4")
 check("{ pop } stopped", "true")
+check("false countexecstack {countexecstack {countexecstack} exec} exec countexecstack",
+      "false 0 1 2 0")
+check("[9 8] dup execstack", "[9 8] []")
+check("{ {4 array execstack} exec false } exec", "[{false} {}] false")
+check("(3 array execstack 7) cvx exec", "[( 7)] 7")
+check("(" + b"1 array execstack 0 get type 7".hex() + ">) /ASCIIHexDecode filter cvx exec",
+      "filetype 7")
+check("true setpacking {1 array execstack 0 get type} exec", "packedarraytype")
+check("{1 array execstack 0 get rcheck} executeonly exec", "false")
+check("1 {2 array execstack} repeat {2 array execstack} stopped",
+      "[/--loop-- {}] [/--stopped-- {}] false")
+check("/a [/prefix 99 98 /suffix] def "
+      "{a 1 2 getinterval execstack pop a 1 get dup length 1 sub 8 put 7} exec "
+      "a 0 get a 2 get a 3 get", "8 /prefix 98 /suffix")
+check("execstack", error="stackunderflow at byte 0\n")
+check("false execstack", error="typecheck at byte 6\n")
+check("0 array {execstack} stopped", "[] true")
+check("1 array readonly {execstack} stopped", "[null] true")
+check("mark true setglobal 3 array false setglobal "
+      "{{execstack} exec} stopped", "mark [null null null] true")
+check("false countdictstack 0 dict begin 0 dict begin countdictstack cleardictstack "
+      "cleardictstack countdictstack currentdict userdict eq", "false 2 4 2 true")
+check("0 dict begin cleardictstack end", error="dictstackunderflow at byte 28\n")
 check("exit", error="invalidexit at byte 0\n")
 check("2 { } if", error="typecheck at byte 6\n")
 check("-1 {} repeat", error="rangecheck at byte 6\n")

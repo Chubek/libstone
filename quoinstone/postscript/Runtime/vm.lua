@@ -175,6 +175,77 @@ local function new(limit)
     return "savetype"
   end
 
+  function vm.cvs_text(value)
+    if vm.scalar_value then value = vm.scalar_value(value) end
+    if vm.composite_kind(value) == "string" then
+      if not value.readable then return nil, "invalidaccess" end
+      return vm.composite_bytes(value)
+    end
+    local name = vm.name_text(value)
+    if name then return name end
+    if vm.operator_is(value) or vm.operator_is_literal(value) then return value.name end
+    if type(value) == "number" or type(value) == "boolean" then return tostring(value) end
+    return "--nostringval--"
+  end
+
+  local function syntax_text(value)
+    local parts, ancestors, bytes = {}, {}, 0
+    local function append(text)
+      bytes = bytes + #text
+      -- Leave room for the newline within the session's 1 MiB output budget.
+      if bytes >= 1048576 then return false end
+      parts[#parts + 1] = text
+      return true
+    end
+    local function format(item, depth)
+      item = vm.scalar_value(item)
+      if item == vm.null then return append("null") end
+      if type(item) == "number" or type(item) == "boolean" then return append(tostring(item)) end
+      local name = vm.name_text(item)
+      if name then return append((vm.name_executable(item) and "" or "/") .. name) end
+      if vm.operator_is(item) or vm.operator_is_literal(item) then
+        return append("--" .. item.name .. "--")
+      end
+      local kind = vm.composite_kind(item)
+      if kind == "string" and item.readable then
+        local text = vm.composite_bytes(item)
+        text = string.gsub(text, "[\\()]", "\\%0")
+        text = string.gsub(text, "[^ -~]", function(byte)
+          return string.format("\\%03o", string.byte(byte))
+        end)
+        return append("(" .. text .. ")")
+      end
+      if (kind == "array" or kind == "packedarray") and item.readable and
+         depth < 8 and not ancestors[item] then
+        ancestors[item] = true
+        if not append(item.executable and "{" or "[") then return false end
+        for i = 1, item.length do
+          if i > 1 and not append(" ") then return false end
+          if not format(item.data[item.offset + i], depth + 1) then return false end
+        end
+        ancestors[item] = nil
+        return append(item.executable and "}" or "]")
+      end
+      return append("-" .. string.sub(vm.type_name(item), 1, -5) .. "-")
+    end
+    if not format(value, 0) then return nil, "limitcheck" end
+    return table.concat(parts)
+  end
+
+  -- Writes one complete line at a time; the operand stack is never used as
+  -- scratch space. Earlier lines survive an error in a later line.
+  function vm.write_object_lines(first, syntax)
+    local formatter = syntax and syntax_text or vm.cvs_text
+    for i = #vm.stack, first, -1 do
+      local text, err = formatter(vm.stack[i])
+      if not text then return nil, err end
+      local ok
+      ok, err = vm.streams.write(vm.stdout(), text .. "\n")
+      if not ok then return nil, err end
+    end
+    return true
+  end
+
   -- Dictionary entries live in shared composite storage, not in the view.
   function vm.dictionary_new(capacity)
     local d = vm.composite_new("dict", 0)
@@ -255,6 +326,7 @@ local function new(limit)
   vm.systemdict.writable = false
   vm.userdict = vm.dictionary_new(0)
   vm.dictionaries = {vm.systemdict, vm.userdict}
+  vm.dict_base = #vm.dictionaries
 
   function vm.register(name, op)
     assert(type(op) == "table" and op.name == name and type(op.apply) == "function",
@@ -263,6 +335,13 @@ local function new(limit)
     -- Registration occurs only during bootstrap, before guest definitions.
     -- The command map already proves the name is absent from systemdict.
     vm.commands[name] = op
+    local scoped = vm.command_dictionaries and vm.command_dictionaries[name]
+    if scoped then
+      scoped.writable = true
+      assert(vm.dictionary_put(scoped, name, op))
+      scoped.writable = false
+      return
+    end
     local dict = vm.systemdict
     local index = #dict.data + 1
     dict.data[index] = {key = name, value = op}

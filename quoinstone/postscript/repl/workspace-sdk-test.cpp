@@ -8,6 +8,7 @@ namespace {
 namespace ps = quoinstone::postscript;
 using Status = ps::ReplTabStatus;
 using Tone = ps::ReplMessageTone;
+using namespace std::string_literals;
 
 void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
@@ -97,11 +98,47 @@ void rendering() {
     check(workspace.quit_requested() && renderer.calls == 2, "submissions stop after quit");
 }
 
+void guest_stdout() {
+    ps::ReplWorkspace workspace;
+    const auto result = workspace.submit_with_result("7 (café\\000\\033\\377\\n) print showpage missing");
+    check(result && result->stdout_bytes == "café\0\x1b\xff\n"s &&
+          result->error == "undefined" && result->stack == "7" && workspace.failed(),
+          "the public result preserves binary stdout emitted before an evaluation error");
+    const auto messages = workspace.transcript();
+    check(messages.size() == 4 && messages[1].text == "Recorded page 1" &&
+          messages[2].tone == Tone::guest_output && messages[2].text == "stdout: café\\x00\\x1b\\xff\n" &&
+          messages[3].tone == Tone::error, "stdout display follows page notices and precedes the final result");
+
+    check(!workspace.submit_with_result("{!tab:\"second\"}"), "directives do not return evaluation results");
+    const auto second = workspace.submit_with_result("count");
+    check(second && second->stdout_bytes.empty() && second->stack == "0" &&
+          workspace.transcript().size() == 3, "a different tab has independent state and stdout transcript");
+    check(workspace.select_tab("main") == Status::ok, "reselect the original tab");
+    const auto restored = workspace.transcript();
+    check(restored.size() == messages.size() + 1 && restored[2].text == messages[2].text,
+          "switching tabs restores the stdout transcript, including the tab-opening input");
+    const auto next = workspace.submit_with_result("1 add");
+    check(next && next->stdout_bytes.empty() && next->stack == "8",
+          "a new evaluation does not repeat stdout");
+
+    const auto large = workspace.submit_with_result("<" + std::string(1024, 'f') + "> 40 { dup print } repeat pop");
+    const auto bounded = workspace.transcript();
+    check(large && large->error.empty() && large->stdout_bytes == std::string(40 * 512, '\xff') &&
+          bounded[bounded.size() - 2].text.ends_with(" [truncated]") &&
+          bounded[bounded.size() - 2].text.size() <= 64 * 1024,
+          "the transcript clips expanded display text without clipping the result");
+    workspace.submit("{!clear}");
+    check(workspace.transcript().empty(), "clearing the transcript also clears displayed stdout");
+    check(!workspace.submit_with_result(" ") && !workspace.submit_with_result("{!quit}") &&
+          !workspace.submit_with_result("(ignored) print"), "non-evaluation submissions return no result");
+}
+
 } // namespace
 
 int main() try {
     lifecycle();
     rendering();
+    guest_stdout();
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

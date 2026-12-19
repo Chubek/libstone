@@ -149,6 +149,15 @@ void batch() {
           transcript.str() == "Recorded page 1\nerror: Preview: fixture render failed\n"
                               "Recorded page 2\nstack: (empty)\n",
           "batch reports every page and retains earlier renderer failures");
+
+    std::istringstream guest("(café\\tline\\n) print 4\n"
+                             "(before) print <001b5d393939079bc29bff> print missing\n");
+    std::ostringstream displayed;
+    check(ps::run_repl_batch(guest, displayed) == 1 &&
+          displayed.str() == "stdout: café    line\nstack: 4\n"
+                             "stdout: before\\x00\\x1b]999\\x07\\x9b\\x9b\\xff\n"
+                             "error: undefined at byte 46\n",
+          "batch displays readable text and escapes control bytes before reporting the error");
 }
 
 void preview_observer() {

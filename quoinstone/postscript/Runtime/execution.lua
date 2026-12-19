@@ -487,20 +487,40 @@ local function install(vm, scan)
   function vm.schedule(o)
     vm.execution[#vm.execution + 1] = {kind = "object", value = o}
   end
-  local execution_base, callback_depth, steps = 0, 0, 0
+  -- The public stack contains PostScript objects, never the frame tables or
+  -- the Lua callbacks for control operators. The latter have literal markers.
+  local continuation = {
+    loop = name("--loop--", false),
+    stopped = name("--stopped--", false),
+  }
+  function vm.execution_object(index)
+    local f = vm.execution[index]
+    if f.kind == "procedure" or f.kind == "string" then
+      local consumed = f.index - 1
+      return vm.composite_view(f.value, consumed, f.value.length - consumed)
+    elseif f.kind == "file" or f.kind == "object" then
+      return f.value
+    end
+    return assert(continuation[f.kind], "unrecognized execution frame")
+  end
+  local execution_base, exit_base, callback_depth, steps = 0, 0, 0, 0
   function vm.reset_execution()
     vm.execution = {}
     vm.quit_requested = false
-    execution_base, callback_depth, steps = 0, 0, 0
+    execution_base, exit_base, callback_depth, steps = 0, 0, 0, 0
   end
   local function take_step()
     steps = steps + 1
     return steps <= 4096
   end
   function vm.unwind(kind)
-    for i = #vm.execution, execution_base + 1, -1 do
+    local base = kind == "loop" and exit_base or execution_base
+    for i = #vm.execution, base + 1, -1 do
       local f = vm.execution[i]
       if f.kind == kind then
+        -- A stream callback must return through the suspended I/O before
+        -- removing a caller's loop, so the stream can release its busy state.
+        if i <= execution_base then return nil, "exit" end
         for j = #vm.execution, i, -1 do vm.execution[j] = nil end
         return true
       end
@@ -557,6 +577,8 @@ local function install(vm, scan)
     if not take_step() then return nil, "limitcheck" end
     local initial, initial_error = dispatch(o, force)
     if not initial then
+      if initial_error == "quit" and vm.quit_requested then return true end
+      if initial_error == "exit" then return vm.unwind("loop") end
       if initial_error == "stop" and callback_depth == 0 then return vm.stop() end
       return nil, initial_error
     end
@@ -609,6 +631,11 @@ local function install(vm, scan)
           end
         else vm.schedule(f.proc) end
       end
+      if not ok and err == "quit" and vm.quit_requested then return true end
+      if not ok and err == "exit" then
+        ok, err = vm.unwind("loop")
+        if err == "exit" then return nil, err end
+      end
       if not ok then
         local caught = vm.unwind("stopped")
         if not caught then
@@ -625,15 +652,17 @@ local function install(vm, scan)
   -- Execute a procedure object directly. The normal run entry point treats an
   -- initial object as a value; implementation services use call to invoke a
   -- user procedure without evaluating guest text.
-  function vm.call(o)
+  function vm.call(o, stream)
     if not vm.is_procedure(o) then return nil, "typecheck" end
-    local previous_base = execution_base
+    local previous_base, previous_exit_base = execution_base, exit_base
     execution_base = #vm.execution
+    if not stream then exit_base = execution_base end
     callback_depth = callback_depth + 1
     local ok, err = vm.run(o, true)
     for i = #vm.execution, execution_base + 1, -1 do vm.execution[i] = nil end
-    execution_base = previous_base
+    execution_base, exit_base = previous_base, previous_exit_base
     callback_depth = callback_depth - 1
+    if stream and vm.quit_requested then return nil, "quit" end
     return ok, err
   end
 end

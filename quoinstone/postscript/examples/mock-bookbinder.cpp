@@ -1,6 +1,5 @@
 #include <postscript/device.hpp>
 #include <postscript/operator.hpp>
-#include <postscript/session.hpp>
 
 #include <iostream>
 #include <stdexcept>
@@ -120,15 +119,12 @@ local function apply(vm)
 end
 return {name = "bindingprofile", apply = apply}
 )lua");
-    Session session({1024, &operators, &job});
-    job.begin_job();
-    const auto result = session.evaluate("/booklet bindingprofile 8 { 0 0 10 10 rectfill showpage } repeat");
+    const auto result = submit_device_document(
+        job, "/booklet bindingprofile 8 { 0 0 10 10 rectfill showpage } repeat", {1024, &operators});
     if (!result.error.empty()) {
-        job.cancel();
         std::cerr << result.error << " at byte " << result.offset << '\n';
         return 1;
     }
-    job.finish();
 
     const auto& plan = binder.plan().value();
     std::cout << plan.booklets << " booklets, " << plan.sheets_per_booklet << " sheets each\n";

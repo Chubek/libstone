@@ -1,9 +1,12 @@
--- Per-VM resource mappings and Type 3 font dictionaries.
-local function new(vm, catalog_field)
+-- Per-VM resource mappings and font dictionaries.
+local function new(vm, catalog_field, type1_font)
   local local_entries, global_entries, checkpoints = {}, {}, {}
-  local catalog = {}
+  local catalog, builtin_fonts = {}, {}
   local service = {}
 
+  if type1_font then
+    for name in string.gmatch(type1_font(), "%S+") do builtin_fonts[name] = true end
+  end
   if catalog_field then
     local index = 1
     while true do
@@ -18,6 +21,9 @@ local function new(vm, catalog_field)
   local function external(category, key)
     local entries = catalog[category]
     return entries and entries[key]
+  end
+  local function available(category, key)
+    return external(category, key) or (category == "Font" and builtin_fonts[key])
   end
 
   local function scope(global)
@@ -127,7 +133,7 @@ local function new(vm, catalog_field)
     return out
   end
 
-  local font_id_tag = {}
+  local font_id_tag, type1_program_tag = {}, {}
   local function entry(dict, key)
     local index = vm.dictionary_index(dict, key)
     if index then return dict.data[index].value end
@@ -137,6 +143,12 @@ local function new(vm, catalog_field)
     value.global = global
     for i = 1, #items do value.data[i] = items[i] end
     return value
+  end
+  local function encoding_items(vector, code, names)
+    for label in string.gmatch(names, "%S+") do
+      vector.data[code + 1] = vm.name_new(label, false)
+      code = code + 1
+    end
   end
   local function numeric_array(value, length)
     local kind = vm.composite_kind(value)
@@ -156,6 +168,27 @@ local function new(vm, catalog_field)
   function service.is_font_id(value)
     return type(value) == "table" and value.tag == font_id_tag
   end
+
+  local function type1_face(font, encoding)
+    local charstrings, private = entry(font, "CharStrings"), entry(font, "Private")
+    if vm.composite_kind(charstrings) ~= "dict" or
+       vm.composite_kind(private) ~= "dict" then return nil, "invalidfont" end
+    local program = charstrings.data[type1_program_tag]
+    local paint = vm.scalar_value(entry(font, "PaintType"))
+    if not program or program.private ~= private.data or
+       paint ~= 0 or math.type(paint) ~= "integer" or
+       entry(font, "Metrics") ~= nil or entry(font, "Metrics2") ~= nil or
+       entry(font, "CDevProc") ~= nil then return nil, "invalidfont" end
+    local mode = entry(font, "WMode")
+    if mode ~= nil and vm.scalar_value(mode) ~= 0 then return nil, "invalidfont" end
+    -- §5.3 recommends 256 names for standalone fonts. Short vectors can
+    -- leave codes unmapped; longer vectors can be used by composite fonts.
+    for i = 1, encoding.length do
+      if not vm.name_text(encoding.data[encoding.offset + i]) then return nil, "typecheck" end
+    end
+    return program.face
+  end
+
   function service.define(key, font, original, loaded)
     if vm.composite_kind(font) ~= "dict" then return nil, "typecheck" end
     if not font.readable or (vm.currentglobal and not font.global) then
@@ -163,8 +196,7 @@ local function new(vm, catalog_field)
     end
     if not service.is_font(font) then
       if not font.writable then return nil, "invalidaccess" end
-      if vm.scalar_value(entry(font, "FontType")) ~= 3 or
-         entry(font, "CIDFontType") ~= nil or entry(font, "FID") ~= nil or
+      if entry(font, "CIDFontType") ~= nil or
          not numeric_array(entry(font, "FontMatrix"), 6) or
          not numeric_array(entry(font, "FontBBox"), 4) then return nil, "invalidfont" end
       local encoding = entry(font, "Encoding")
@@ -172,10 +204,22 @@ local function new(vm, catalog_field)
       if (kind ~= "array" and kind ~= "packedarray") or not encoding.readable then
         return nil, "invalidfont"
       end
-      local build = entry(font, "BuildGlyph")
-      if build == nil then build = entry(font, "BuildChar") end
-      if not vm.is_procedure(build) then return nil, "invalidfont" end
-      local ok, err = vm.dictionary_put(font, "FID", {tag = font_id_tag})
+      local font_type = vm.scalar_value(entry(font, "FontType"))
+      local face, err
+      if font_type == 1 and math.type(font_type) == "integer" then
+        face, err = type1_face(font, encoding)
+        if not face then return nil, err end
+      elseif font_type == 3 then
+        local build = entry(font, "BuildGlyph")
+        if build == nil then build = entry(font, "BuildChar") end
+        if entry(font, "FID") ~= nil or not vm.is_procedure(build) then return nil, "invalidfont" end
+      else
+        return nil, "invalidfont"
+      end
+      -- For a Type 1 copy, ignore any FID left by copy/forall (§5.9.1).
+      -- The native face comes solely from the shared font program.
+      local ok
+      ok, err = vm.dictionary_put(font, "FID", {tag = font_id_tag, face = face})
       if not ok then return nil, err end
       font.data.is_font, font.writable = true, false
     end
@@ -249,6 +293,11 @@ local function new(vm, catalog_field)
       ok, err = service.define(key, value, original, loaded)
       if not ok then return nil, err end
       return value
+    end
+    if category == "CMap" then
+      local compiled
+      compiled, err = vm.composite_fonts.validate(value)
+      if not compiled then return nil, err end
     end
     if implicit[category] then return nil, "invalidaccess" end
     if category == "Category" then
@@ -324,15 +373,58 @@ local function new(vm, catalog_field)
     end
     vm.currentglobal, vm.dictionaries, vm.packing, vm.object_format =
       global, dictionaries, packing, format
-    return value, err
+    if err then return nil, err end
+    return value
+  end
+
+  local function load_type1(key)
+    local bbox = type1_font(key, "bbox")
+    if not bbox then return nil, "invalidfont" end
+    local box = {}
+    for value in string.gmatch(bbox, "%S+") do box[#box + 1] = tonumber(value) end
+    box = array(box, true)
+    box.writable = false
+    local matrix = array({0.001, 0, 0, 0.001, 0, 0}, true)
+    matrix.writable = false
+    local names = type1_font(key, "encoding")
+    if not names then return nil, "invalidfont" end
+    local encoding = entry(vm.systemdict, "StandardEncoding")
+    if names ~= "standard" then
+      encoding = vm.composite_new("array", 256)
+      encoding.global, encoding.writable = true, false
+      encoding_items(encoding, 0, names)
+    end
+    -- Keep native font programs opaque. The two dictionaries retain their
+    -- identity across shallow copies, including the PLRM /FID-excluding copy.
+    local charstrings = vm.dictionary_new(0)
+    local private = vm.dictionary_new(0)
+    charstrings.global, private.global = true, true
+    charstrings.readable, charstrings.writable = false, false
+    private.readable, private.writable = false, false
+    charstrings.data[type1_program_tag] = {face = key, private = private.data}
+    local font = vm.dictionary_new(9)
+    font.global = true
+    for name, value in pairs({
+      FontType = 1, PaintType = 0, FontName = vm.name_new(key, false),
+      Encoding = encoding, FontMatrix = matrix, FontBBox = box,
+      CharStrings = charstrings, Private = private,
+      FID = {tag = font_id_tag, face = key}
+    }) do
+      local ok, err = vm.dictionary_put(font, name, value)
+      if not ok then return nil, err end
+    end
+    font.data.is_font, font.writable = true, false
+    put("Font", key, font, true, key, true)
+    return font
   end
 
   local function find(category, key, dict)
     local resource = visible(category, key, vm.currentglobal)
     if resource then return resource.value end
     local index = external(category, key)
-    if not index then return nil, "undefinedresource" end
-    return load_external(dict, category, key, index)
+    if index then return load_external(dict, category, key, index) end
+    if category == "Font" and builtin_fonts[key] then return load_type1(key) end
+    return nil, "undefinedresource"
   end
 
   local function private_operator(name, apply)
@@ -406,6 +498,7 @@ local function new(vm, catalog_field)
     if not global then collect(local_entries[category] or {}) end
     collect(global_entries[category] or {})
     collect(catalog[category] or {}, 2)
+    if category == "Font" then collect(builtin_fonts, 2) end
     if implicit[category] and template == "*" then
       collect(implicit[category], 0)
     end
@@ -419,7 +512,7 @@ local function new(vm, catalog_field)
         frame.index = frame.index + 1
         local resource = visible(category, key, global)
         if implicit[category] and implicit[category][key] then return {key} end
-        if resource or external(category, key) then
+        if resource or available(category, key) then
           if type(key) ~= "string" then return {resource.key} end
           if #key > scratch.length then
             frame.proc = scratch_error
@@ -481,7 +574,7 @@ local function new(vm, catalog_field)
         local resource = visible(category, key, vm.currentglobal)
         local status = resource and resource.status
         if not status and built_in then status = 0 end
-        if not status and external(category, key) then status = 2 end
+        if not status and available(category, key) then status = 2 end
         if status then
           if n + 2 > vm.limit then return nil, "stackoverflow" end
           s[n], s[n + 1], s[n + 2] = status, built_in and 0 or -1, true
@@ -529,14 +622,45 @@ local function new(vm, catalog_field)
     return value, err
   end
 
+  function service.defined_font(key)
+    local resource = visible("Font", key, vm.currentglobal)
+    return resource and resource.value
+  end
+
+  function service.enable_composite()
+    builtin_category("CMap", "dicttype")
+    builtin_category("FMapType", "integertype")
+    implicit.FontType[0], implicit.FMapType = true, {[9] = true}
+  end
+
+  function service.find_composite_resource(category, operand)
+    if not vm.name_text(operand) and vm.composite_kind(operand) ~= "string" then
+      return nil, "typecheck"
+    end
+    local key, err = vm.dictionary_key(operand)
+    if err then return nil, err end
+    if category == "Font" and (visible("CIDFont", key, vm.currentglobal) or
+                              external("CIDFont", key)) then return nil, "invalidfont" end
+    local dict = get("Category", category, true)
+    if not dict then return nil, "undefinedresource" end
+    return find(category, key, dict)
+  end
+
+  function service.define_composite(original, font, compiled)
+    local key, err = resource_key(original)
+    if err then return nil, err end
+    local ok
+    ok, err = vm.dictionary_put(font, "FID", {tag = font_id_tag})
+    if not ok then return nil, err end
+    font.data.composite_cmap = compiled
+    font.data.is_font, font.writable = true, false
+    ok, err = service.define(key, font, original)
+    if not ok then return nil, err end
+    return font
+  end
+
   -- PLRM §3.9.2 and Appendix E.6–E.7: both standard vectors are permanently
   -- visible in systemdict as well as being initial Encoding resources.
-  local function encoding_items(vector, code, names)
-    for label in string.gmatch(names, "%S+") do
-      vector.data[code + 1] = vm.name_new(label, false)
-      code = code + 1
-    end
-  end
   local function encoding(name)
     local missing = vm.name_new(".notdef", false)
     local vector = vm.composite_new("array", 256)
@@ -593,11 +717,13 @@ local function new(vm, catalog_field)
   encoding("StandardEncoding")
   encoding("ISOLatin1Encoding")
 
-  function service.operate(method)
+  function service.operate(method, category)
     local s, n = vm.stack, #vm.stack
+    -- Font-specific wrappers can supply a category without pushing it.
+    if category then n = n + 1 end
     local count = methods[method]
     if n <= count then return nil, "stackunderflow" end
-    local category = vm.name_text(s[n])
+    category = category or vm.name_text(s[n])
     if not category then return nil, "typecheck" end
     local dict = get("Category", category, true)
     if not dict then return nil, "undefined" end
@@ -662,6 +788,7 @@ local function new(vm, catalog_field)
     ok, err = vm.dictionary_put(derived, "ScaleMatrix", array(numeric_array(transform, 6), font.global))
     if not ok then return nil, err end
     derived.data.is_font, derived.writable = true, false
+    derived.data.composite_cmap = font.data.composite_cmap
     return derived
   end
   function service.scale(font, factor)
@@ -683,37 +810,119 @@ local function new(vm, catalog_field)
       if value - value ~= 0 then return nil, "rangecheck" end
       values[i] = value * 1.0
     end
-    metrics.width = {values[1], values[2]}
+    if count == 10 and metrics.vertical then
+      local state = vm.graphics.current
+      local m, glyph_ctm = state.ctm, metrics.ctm
+      local vx, vy = values[9], values[10]
+      local x = m[5] - vx*glyph_ctm[1] - vy*glyph_ctm[3]
+      local y = m[6] - vx*glyph_ctm[2] - vy*glyph_ctm[4]
+      if x - x ~= 0 or y - y ~= 0 then return nil, "rangecheck" end
+      state.ctm = {m[1], m[2], m[3], m[4], x, y}
+      metrics.width = {values[7], values[8]}
+    else
+      metrics.width = {values[1], values[2]}
+    end
     for i = n, n - count + 1, -1 do s[i] = nil end
     return true
   end
 
-  local function glyph(font, code, measure, capture, origin)
-    local graphics = vm.graphics
-    local matrix = numeric_array(entry(font, "FontMatrix"), 6)
-    if not matrix then return nil, "invalidfont" end
-    local build, operand = entry(font, "BuildGlyph"), code
-    if build then
-      local encoding = entry(font, "Encoding")
-      operand = encoding.data[encoding.offset + code + 1]
-      if code >= encoding.length or not vm.name_text(operand) then
-        operand = vm.name_new(".notdef", false)
-      end
-    else
-      build = entry(font, "BuildChar")
+  local function encoded_glyph(font, code)
+    local encoding = entry(font, "Encoding")
+    if code < encoding.length then
+      local name = encoding.data[encoding.offset + code + 1]
+      if vm.name_text(name) then return name end
     end
-    if vm.limit < 2 then return nil, "stackoverflow" end
-    local saved_state, saved_gstack, saved_stack = graphics.current, graphics.saved, vm.stack
-    local saved_metrics = metrics
-    local state = graphics.snapshot(false)
-    local ctm = saved_state.ctm
-    state.ctm = {
+    return vm.name_new(".notdef", false)
+  end
+
+  local path_ops = {m = "moveto", l = "lineto", c = "curveto", z = "closepath"}
+  local function type1_glyph(face, name, measure, capture, matrix, ctm)
+    local data = type1_font(face, "glyph", name, not measure)
+    if not data then return nil, "invalidfont" end
+    local width, body = string.match(data, "^([^\n]+)(.*)$")
+    width = tonumber(width)
+    local path
+    if not measure then
+      path = {}
+      for line in string.gmatch(body, "[^\n]+") do
+        local op = path_ops[string.sub(line, 1, 1)]
+        if op == "closepath" then
+          path[#path + 1] = {op = op}
+        else
+          local points = {}
+          for x, y in string.gmatch(line, " (%-?%d+) (%-?%d+)") do
+            x, y = tonumber(x), tonumber(y)
+            local px = x*ctm[1]+y*ctm[3]+ctm[5]
+            local py = x*ctm[2]+y*ctm[4]+ctm[6]
+            if px - px ~= 0 or py - py ~= 0 then return nil, "rangecheck" end
+            points[#points + 1], points[#points + 2] = px, py
+          end
+          path[#path + 1] = {op = op, points = points}
+        end
+      end
+      if capture == nil and #path > 0 then
+        local ok, err = vm.graphics.paint_path("fill", path, ctm)
+        if not ok then return nil, err end
+      end
+    end
+    return width * matrix[1], width * matrix[2], capture ~= nil and path or nil
+  end
+
+  local function build_char_code(font, name)
+    local encoding = entry(font, "Encoding")
+    if not encoding.readable then return nil, "invalidaccess" end
+    local missing
+    for code = 0, encoding.length - 1 do
+      local candidate = vm.name_text(encoding.data[encoding.offset + code + 1])
+      if candidate == name then return code end
+      if candidate == ".notdef" and missing == nil then missing = code end
+    end
+    return missing, "invalidfont"
+  end
+
+  -- A numeric selector comes from a string; a name object comes from glyphshow.
+  local function glyph(font, selector, measure, capture, origin, root)
+    local graphics = vm.graphics
+    local base_matrix = entry(font, "FontMatrix")
+    local matrix, err
+    if root then
+      matrix, err = service.font_matrix(base_matrix, entry(root, "FontMatrix"))
+    else
+      matrix = numeric_array(base_matrix, 6)
+    end
+    if not matrix then return nil, err or "invalidfont" end
+    local ctm = graphics.current.ctm
+    local glyph_ctm = {
       matrix[1]*ctm[1]+matrix[2]*ctm[3], matrix[1]*ctm[2]+matrix[2]*ctm[4],
       matrix[3]*ctm[1]+matrix[4]*ctm[3], matrix[3]*ctm[2]+matrix[4]*ctm[4],
       matrix[5]*ctm[1]+matrix[6]*ctm[3]+origin[1],
       matrix[5]*ctm[2]+matrix[6]*ctm[4]+origin[2]
     }
-    state.path, state.point, state.subpath = {}, nil, nil
+    local id = entry(font, "FID")
+    local face = service.is_font_id(id) and id.face
+    local name = vm.name_text(selector)
+    if face then
+      return type1_glyph(face, name or vm.name_text(encoded_glyph(font, selector)),
+                         measure, capture, matrix, glyph_ctm)
+    end
+    local build, operand = entry(font, "BuildGlyph"), selector
+    if build then
+      operand = name and vm.name_new(name, false) or encoded_glyph(font, selector)
+    else
+      build = entry(font, "BuildChar")
+      if name then
+        local err
+        operand, err = build_char_code(font, name)
+        if operand == nil then return nil, err end
+      end
+    end
+    if vm.limit < 2 then return nil, "stackoverflow" end
+    local saved_state, saved_gstack, saved_stack = graphics.current, graphics.saved, vm.stack
+    local saved_metrics = metrics
+    local state = graphics.snapshot(false)
+    state.ctm = glyph_ctm
+    if root then state.font, state.root_font = font, root end
+    graphics.clear_path(state)
     local marks = {}
     if measure or capture ~= nil then
       state.device = {default_matrix = state.device.default_matrix,
@@ -722,14 +931,18 @@ local function new(vm, catalog_field)
         end}
     end
     graphics.current, graphics.saved, vm.stack = state, {}, {font, operand}
-    metrics = {}
+    local mode_font = root or saved_state.root_font or font
+    metrics = {ctm = glyph_ctm, vertical = vm.scalar_value(entry(mode_font, "WMode")) == 1,
+               depth = saved_metrics and saved_metrics.depth + 1 or 1}
     local ok, err = vm.call(build)
     local width = metrics.width
     metrics = saved_metrics
     graphics.current, graphics.saved, vm.stack = saved_state, saved_gstack, saved_stack
     if not ok then return nil, err end
     if not width then return nil, "invalidfont" end
+    local outline
     if capture ~= nil then
+      outline = {}
       for i = 1, #marks do
         local mark = marks[i]
         if capture and mark.operation == "stroke" then
@@ -740,13 +953,34 @@ local function new(vm, catalog_field)
         end
         if mark.operation == "fill" or mark.operation == "eofill" or mark.operation == "stroke" then
           for j = 1, #mark.state.path do
-            saved_state.path[#saved_state.path + 1] = mark.state.path[j]
+            outline[#outline + 1] = mark.state.path[j]
           end
         end
       end
     end
     return width[1]*matrix[1]+width[2]*matrix[3],
-           width[1]*matrix[2]+width[2]*matrix[4]
+           width[1]*matrix[2]+width[2]*matrix[4], outline
+  end
+
+  local function advance(state, dx, dy, outline)
+    local m, p = state.ctm, state.point
+    local point = {p[1]+dx*m[1]+dy*m[3], p[2]+dx*m[2]+dy*m[4]}
+    return vm.graphics.append_text_path(outline, point)
+  end
+
+  function service.show_glyph(name)
+    if not vm.name_text(name) then return nil, "typecheck" end
+    local state = vm.graphics.current
+    if not service.is_font(state.font) or state.font.data.composite_cmap then
+      return nil, "invalidfont"
+    end
+    if not state.point then return nil, "nocurrentpoint" end
+    -- Type 3 glyphs may themselves paint named glyphs. Bound nested callbacks
+    -- before the interpreter reaches its host call-stack limit.
+    if metrics and metrics.depth >= 32 then return nil, "limitcheck" end
+    local dx, dy = glyph(state.font, name, false, nil, state.point)
+    if dx == nil then return nil, dy end
+    return advance(state, dx, dy)
   end
 
   function service.text(text, options)
@@ -760,28 +994,52 @@ local function new(vm, catalog_field)
     local measure = options.measure or options.each
     if not measure and not state.point then return nil, "nocurrentpoint" end
     local x, y = 0.0, 0.0
-    for i = 1, text.length do
+    local root = font.data.composite_cmap and font or nil
+    local callback_fonts = root and options.each and {}
+    local i, character = 1, 0
+    while i <= text.length do
       local code = text.data[text.offset + i]
-      local dx, dy = glyph(font, code, measure, options.capture, state.point or {0, 0})
+      local selected, selector, callback, next_byte = font, code, code, i + 1
+      if root then
+        next_byte, selected, selector, code, callback = vm.composite_fonts.decode(root, text, i)
+      end
+      character = character + 1
+      local dx, dy, outline = glyph(selected, selector, measure, options.capture,
+                                    state.point or {0, 0}, root)
       if dx == nil then return nil, dy end
       if options.displacements then
-        dx, dy = options.displacements[2 * i - 1], options.displacements[2 * i]
+        local d = options.displacements
+        if options.axis == "x" then dx, dy = d[character], 0
+        elseif options.axis == "y" then dx, dy = 0, d[character]
+        else dx, dy = d[2 * character - 1], d[2 * character] end
+        if dx == nil or dy == nil then return nil, "rangecheck" end
       else
         dx, dy = dx + (options.ax or 0), dy + (options.ay or 0)
         if code == options.code then dx, dy = dx + options.cx, dy + options.cy end
       end
       if options.each then
-        local ok, err = options.each(code, dx, dy)
-        if not ok then return nil, err end
+        local previous_root = state.root_font
+        if callback_fonts then
+          -- cshow exposes the descendant in the composite font's user space,
+          -- so a callback can show encoded glyphs using the reported widths.
+          local callback_font = callback_fonts[selected.data]
+          if not callback_font then
+            local why
+            callback_font, why = service.transform(selected, entry(root, "FontMatrix"))
+            if not callback_font then return nil, why end
+            callback_fonts[selected.data] = callback_font
+          end
+          state.font, state.root_font = callback_font, root
+        end
+        local ok, err = options.each(callback, dx, dy)
         state = graphics.current
+        if root then state.font, state.root_font = font, previous_root end
+        if not ok then return nil, err end
       elseif measure then
         x, y = x + dx, y + dy
       else
-        local m, p = state.ctm, state.point
-        local points = {p[1]+dx*m[1]+dy*m[3], p[2]+dx*m[2]+dy*m[4]}
-        if points[1] - points[1] ~= 0 or points[2] - points[2] ~= 0 then return nil, "rangecheck" end
-        state.point, state.subpath = points, points
-        state.path[#state.path + 1] = {op = "moveto", points = points}
+        local ok, err = advance(state, dx, dy, outline)
+        if not ok then return nil, err end
         if options.between and i < text.length then
           local ok, err = options.between(code, text.data[text.offset + i + 1])
           if not ok then return nil, err end
@@ -789,8 +1047,40 @@ local function new(vm, catalog_field)
           if not state.point then return nil, "nocurrentpoint" end
         end
       end
+      i = next_byte
     end
     return true, x, y
+  end
+  function service.displaced_text(axis)
+    local s, n = vm.stack, #vm.stack
+    if n < 2 then return nil, "stackunderflow" end
+    local text, sequence = s[n - 1], s[n]
+    if vm.composite_kind(text) ~= "string" then return nil, "typecheck" end
+    if not text.readable then return nil, "invalidaccess" end
+    local count = text.length
+    local font = vm.graphics.current.font
+    if service.is_font(font) and font.data.composite_cmap then
+      count = 0
+      local position = 1
+      while position <= text.length do
+        position = vm.composite_fonts.decode(font, text, position)
+        count = count + 1
+      end
+    end
+    if axis == "xy" then count = count * 2 end
+    -- Ignore surplus array elements, even if they are not numbers.
+    local kind = vm.composite_kind(sequence)
+    if (kind == "array" or kind == "packedarray") and sequence.length > count then
+      sequence = vm.composite_view(sequence, 0, count)
+    end
+    local displacements, err = vm.graphics.number_sequence(sequence)
+    if not displacements then return nil, err end
+    if #displacements < count then return nil, "rangecheck" end
+    local ok
+    ok, err = service.text(text, {displacements = displacements, axis = axis})
+    if not ok then return nil, err end
+    s[n - 1], s[n] = nil, nil
+    return true
   end
   function service.callback_text(mode)
     local s, n = vm.stack, #vm.stack
@@ -802,13 +1092,15 @@ local function new(vm, catalog_field)
     if not proc.readable or not text.readable then return nil, "invalidaccess" end
     local font = vm.graphics.current.font
     if not service.is_font(font) then return nil, "invalidfont" end
+    if mode == "between" and font.data.composite_cmap then return nil, "invalidfont" end
     if mode == "between" and not vm.graphics.current.point then return nil, "nocurrentpoint" end
+    local root = vm.graphics.current.root_font
     local function invoke(...)
       local count = select("#", ...)
       if #s + count > vm.limit then return nil, "stackoverflow" end
       for i = 1, count do s[#s + 1] = select(i, ...) end
       local ok, err = vm.call(proc)
-      vm.graphics.current.font = font
+      vm.graphics.current.font, vm.graphics.current.root_font = font, root
       return ok, err
     end
     s[n - 1], s[n] = nil, nil
@@ -831,7 +1123,9 @@ local function new(vm, catalog_field)
       options.ax, options.ay = args[1], args[2]
     else
       if math.type(args[3]) ~= "integer" then return nil, "typecheck" end
-      if args[3] < 0 or args[3] > 255 then return nil, "rangecheck" end
+      local font = vm.graphics.current.font
+      if not (service.is_font(font) and font.data.composite_cmap) and
+         (args[3] < 0 or args[3] > 255) then return nil, "rangecheck" end
       options.cx, options.cy, options.code = args[1], args[2], args[3]
       options.ax, options.ay = args[4], args[5]
     end

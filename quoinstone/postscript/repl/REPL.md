@@ -39,9 +39,12 @@ EOF
 ```
 
 Batch mode uses the same multiline rules and directives. Each submission
-reports its pages and any preview errors before its final stack result or
-interpreter error. Batch mode returns 1 after any evaluation, directive, or
-preview error, or 2 on stream failure.
+reports its pages and any preview errors, then guest stdout, then its final
+stack result or interpreter error. Both runners display
+stdout as text, expanding tabs and escaping terminal controls and invalid
+UTF-8 bytes. Long stdout entries are truncated in the transcript. Batch mode
+returns 1 after any evaluation, directive, or preview error, or 2 on stream
+failure.
 
 ## REPL directives
 
@@ -85,7 +88,8 @@ using namespace quoinstone::postscript;
 
 ReplWorkspace workspace;
 if (workspace.open_tab("proof") == ReplTabStatus::ok) {
-    workspace.submit("2 3 add showpage");
+    const auto result = workspace.submit_with_result("(proof\\n) print 2 3 add showpage");
+    // On evaluation, result->stdout_bytes contains the raw guest output.
     const auto messages = workspace.transcript();
     const auto page_count = workspace.preview().page_count;
     // Display the messages and page count in the host UI.
@@ -94,9 +98,12 @@ if (workspace.open_tab("proof") == ReplTabStatus::ok) {
 
 Submit complete inputs, including any of the directives above. Read
 `tab_names()` and `active_tab()` after a submission that may change the tabs.
-`transcript()` returns a copy from the active tab. The raster and error text
-in `preview()` borrow storage; consume them before submitting again, closing
-the tab, or destroying the workspace.
+`submit_with_result()` returns the evaluation result if the session evaluated
+the submission. Its `stdout_bytes` preserves the guest output byte for byte,
+including any output before a PostScript error. `transcript()` returns a copy
+from the active tab. The raster and error text in `preview()` borrow storage;
+consume them before submitting again, closing the tab, or destroying the
+workspace.
 
 ## Supplying a rasterizer
 

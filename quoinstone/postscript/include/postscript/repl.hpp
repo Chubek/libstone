@@ -80,7 +80,7 @@ struct ReplOptions {
 
 enum class ReplTabStatus { ok, invalid_name, duplicate_name, not_found, tab_limit, last_tab };
 
-enum class ReplMessageTone { input, normal, notice, error };
+enum class ReplMessageTone { input, normal, notice, error, guest_output };
 
 struct ReplMessage {
     ReplMessageTone tone;
@@ -125,11 +125,17 @@ public:
     /// as {!reset}. Results and errors appear in the transcript. Further
     /// submissions are ignored once {!quit} has been requested.
     void submit(std::string_view source);
+
+    /// Submit as above and return the session's result, including unmodified
+    /// stdout bytes even on a PostScript error. Returns nullopt if no session
+    /// result was produced (for example, for a directive or rejected input).
+    std::optional<Result> submit_with_result(std::string_view source);
     bool quit_requested() const noexcept;
     /// Whether any submission has reported an error, including a preview error.
     bool failed() const noexcept;
 
-    /// Snapshot of the active tab's most recent messages (up to 200).
+    /// Snapshot of the active tab's most recent messages (up to 200). Guest
+    /// stdout appears as escaped display text and may be truncated.
     std::vector<ReplMessage> transcript() const;
     /// The raster (null if unavailable) and error text borrow storage. Use
     /// them before submitting again, closing that tab, or destroying the workspace.

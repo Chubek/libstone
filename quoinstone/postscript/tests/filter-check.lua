@@ -150,4 +150,68 @@ for attempt = 1, 2 do
   ok, err = vm.streams.flush(subfile)
   assert(not ok and err == "ioerror")
 end
+
+local lzw_data = str("\0\128\11\96\80\34\12\14\2\0")
+local lzw_source = vm.composite_view(lzw_data, 1, 8)
+local lzw = success({false, lzw_source, "LZWDecode"})
+assert(lzw.readable and not lzw.writable and lzw.data.object == lzw_source)
+assert(vm.streams.read(lzw, 5) == "-----")
+assert(vm.streams.read(lzw, 5) == "A---")
+assert(lzw.data.closed and vm.streams.read(lzw, 1) == "")
+
+local lzw_params = vm.dictionary_new(4)
+assert(vm.dictionary_put(lzw_params, "LowBitFirst", true))
+local low_data = str("\0\91\8\20\24\100\96\64")
+lzw = success({false, low_data, lzw_params, "LZWDecode"})
+assert(vm.dictionary_put(lzw_params, "LowBitFirst", false))
+assert(vm.streams.input(lzw) == "-----A---")
+failure({false, vm.composite_restrict(lzw_source, "noaccess"), "LZWDecode"}, "invalidaccess")
+failure({lzw_params, "LZWDecode"}, "stackunderflow")
+assert(vm.dictionary_put(lzw_params, "UnitLength", 2))
+failure({false, lzw_source, lzw_params, "LZWDecode"}, "rangecheck")
+assert(vm.dictionary_put(lzw_params, "UnitLength", 8))
+assert(vm.dictionary_put(lzw_params, "Predictor", 15))
+assert(vm.dictionary_put(lzw_params, "Columns", 1.0))
+failure({false, lzw_source, lzw_params, "LZWDecode"}, "typecheck")
+
+vm.max_composite_length = 4
+lzw = success({false, lzw_source, "LZWDecode"})
+for attempt = 1, 2 do
+  local ok, err = vm.streams.read(lzw, 8)
+  assert(not ok and err == "limitcheck")
+end
+vm.max_composite_length = 65535
+lzw = success({false, str("\128\64\128"), "LZWDecode"})
+for attempt = 1, 2 do
+  local ok, err = vm.streams.read(lzw, 1)
+  assert(not ok and err == "ioerror")
+end
+
+-- Cross the late 12-bit transition without scanning a long PostScript
+-- fixture within the driver's per-submission budget.
+local encoded, pending, bits = {}, 0, 0
+local function pack(code, width)
+  pending, bits = (pending << width) | code, bits + width
+  while bits >= 8 do
+    bits = bits - 8
+    encoded[#encoded + 1] = string.char(pending >> bits)
+    pending = pending & ((1 << bits) - 1)
+  end
+end
+pack(256, 9)
+for i = 0, 1791 do
+  local width = 9
+  if i >= 1791 then width = 12
+  elseif i >= 767 then width = 11
+  elseif i >= 255 then width = 10 end
+  pack(65, width)
+end
+pack(256, 12)
+pack(66, 9)
+pack(257, 9)
+if bits > 0 then pack(0, 8 - bits) end
+local late = vm.dictionary_new(1)
+assert(vm.dictionary_put(late, "EarlyChange", 0))
+lzw = success({false, str(table.concat(encoded)), late, "LZWDecode"})
+assert(vm.streams.read(lzw, 1794) == string.rep("A", 1792) .. "B")
 return true

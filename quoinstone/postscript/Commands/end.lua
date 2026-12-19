@@ -3,7 +3,7 @@
 {!PSStack:" ->"}
 local function apply(vm)
   local ds = vm.dictionaries
-  if #ds <= 2 then return nil, "dictstackunderflow" end
+  if #ds <= vm.dict_base then return nil, "dictstackunderflow" end
   ds[#ds] = nil
   return true
 end

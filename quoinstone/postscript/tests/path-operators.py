@@ -209,11 +209,12 @@ fails_with("0 0 10 10 setbbox 2 2 scale 6 2 moveto", "rangecheck")
 fails_with("0 0 10 10 setbbox 1 1 moveto 10 0 rlineto", "rangecheck")
 fails_with("0 0 10 10 setbbox 1 1 moveto 10 0 2 2 3 3 rcurveto", "rangecheck")
 fails_with("0 0 10 10 setbbox 1 1 moveto 2 2 11 2 3 3 curveto", "rangecheck")
-fails_with("-10 0 10 10 setbbox 0 0 10 45 135 arc", "rangecheck")
-fails_with("-10 0 10 10 setbbox 0 0 10 135 45 arcn", "rangecheck")
+fails_with("-10 0 10 10 setbbox 45 rotate 0 0 10 0 90 arc", "rangecheck")
+fails_with("-10 0 10 10 setbbox 45 rotate 0 0 10 90 0 arcn", "rangecheck")
 fails_with("0 0 5 5 setbbox 0 0 moveto 10 0 10 10 1 arct", "rangecheck")
 fails_with("0 0 5 5 setbbox 0 0 moveto 10 0 10 10 1 arcto", "rangecheck")
 assert list(map(float, run("0 0 10 10 setbbox 0 0 10 0 90 arc currentpoint"))) == [0, 10]
+assert run("-10 0 10 10 setbbox 0 0 10 45 135 arc") == []
 assert list(map(float, run("""
 0 0 10 10 setbbox 1 1 moveto 2 2 3 3 4 4 curveto closepath
 flattenpath clip pathbbox fill 20 30 moveto pathbbox
@@ -222,7 +223,7 @@ assert list(map(float, run("""
 0 0 10 10 setbbox 1 1 moveto 2 1 lineto 10 setlinewidth
 strokepath 20 30 moveto currentpoint
 """))) == [20, 30]
-for clear in ("newpath", "rectclip", "clippath", "initgraphics"):
+for clear in ("newpath", "rectclip", "clippath", "showpage"):
     operands = "0 0 2 2 " if clear == "rectclip" else ""
     assert list(map(float, run(
         f"0 0 10 10 setbbox {operands}{clear} 20 30 moveto currentpoint"))) == [20, 30]
@@ -239,4 +240,27 @@ fails_with("[[0 0 10 10 0 0 11 11] <000103>] ueofill", "rangecheck")
 fails_with("{0 0 10 10 setbbox 0 0 moveto 20 20 lineto} ustroke", "rangecheck")
 fails_with("{0 0 10 10 setbbox 0 0 moveto 20 20 lineto} ustrokepath", "rangecheck")
 fails_with("{0 0 10 10 setbbox 0 0 20 20 setbbox} ufill", "typecheck")
+
+font = (
+    "/Box << /FontType 3 /FontMatrix [1 0 0 1 0 0] /FontBBox [0 0 12 4] "
+    "/Encoding [/A] /BuildChar {pop pop 3 0 setcharwidth "
+    "newpath 0 0 moveto 12 0 lineto 0 4 lineto closepath fill} >> definefont setfont "
+)
+# A paint-only glyph can extend past the box; an appended outline cannot.
+assert list(map(float, run(font + "0 0 10 10 setbbox 0 0 moveto (A) show currentpoint"))) == [3, 0]
+assert list(map(float, run(
+    font + "0 0 12 10 setbbox 0 0 moveto (A) false charpath currentpoint"))) == [3, 0]
+fails_with(font + "0 0 10 10 setbbox 0 0 moveto (A) false charpath", "rangecheck")
+assert list(map(float, run(font + """
+0 0 10 10 setbbox 0 0 moveto {(A) false charpath} stopped clear
+0 {pop pop} {pop pop 1 add} {} {} pathforall currentpoint
+"""))) == [0, 0, 0]
+fails_with(font + "0 0 1 10 setbbox 0 0 moveto (A) show", "rangecheck")
+assert list(map(float, run(
+    font + "0 0 1 10 setbbox 0 0 moveto (A) stringwidth currentpoint"))) == [3, 0, 0, 0]
+stroke_font = font.replace("0 0 moveto 12 0 lineto 0 4 lineto closepath fill",
+                           "1 1 moveto 9 1 lineto 4 setlinewidth stroke")
+assert list(map(float, run(
+    stroke_font + "0 0 10 10 setbbox 0 0 moveto (A) false charpath currentpoint"))) == [3, 0]
+fails_with(stroke_font + "0 0 10 10 setbbox 0 0 moveto (A) true charpath", "rangecheck")
 print("path operators driver passed")

@@ -46,6 +46,15 @@ whether multiple jobs can use the same physical device.
 
 ## Lifecycle and failure
 
+For a complete PostScript document, `submit_device_document(job, source)`
+uses a fresh `Session` with the ready `DeviceJobSink` as its output. It
+finishes the job on success and cancels it on a PostScript error, returning
+the original `Result`, including the error offset. Host exceptions propagate
+after cleanup. An optional `SessionOptions` can set the stack limit and
+operator registry; leave its output unset.
+
+When driving a persistent session or supplying recordings directly:
+
 1. Construct the sink, then explicitly call `begin_job()`. This validates the
    options and opens a job. If a driver throws before returning a live
    `DeviceJob`, its `begin_job()` must clean up any partially opened resources.
@@ -98,3 +107,58 @@ driver validates those labels and the host's stock and finishing options,
 requires complete four-page signatures, and reports a two-booklet,
 two-sheet plan. Page labels are application data; only the host selects
 the driver and authorizes job options.
+
+## Physical printing through CUPS
+
+[`examples/cups-device.cpp`](../examples/cups-device.cpp) is a concrete
+`DeviceDriver` for a host-selected CUPS/IPP destination that accepts PDF.
+Compile the example source into the embedding application and link CUPS 2.x,
+Cairo (with PDF support), and `Quoinstone::Postscript`. The host supplies an
+already selected `cups_dest_t` and a `Rasterizer` for the marks it supports.
+
+```cpp
+#include "cups-device.hpp"
+
+using namespace quoinstone::postscript;
+
+Result print(cups_dest_t& destination, Rasterizer& rasterizer, std::string_view source) {
+    examples::CupsDeviceDriver driver(destination, rasterizer, "PostScript document");
+    DeviceJobOptions options;
+    options.media = DeviceMedia{"na_letter_8.5x11in"}; // Use an ID from driver.capabilities().
+    DeviceJobSink job(driver, options);
+    return submit_device_document(job, source);
+}
+```
+
+The adapter checks PDF submission, supported stock, duplex mode, and
+copy count against the destination's reported capabilities. It accepts
+`recorded` pages so it can check each `PageSize` against the selected
+stock before rasterizing. It composites the raster onto white and lays
+it out at the stock's physical dimensions in a temporary PDF. The printer
+or queue manages printable margins, copies, and duplex placement. The
+adapter does not advertise finishing profiles.
+
+The adapter does not create an IPP job until interpretation and local PDF
+staging succeed. If submission fails after CUPS returns a job ID, it makes
+a best-effort `Cancel-Job` request on a fresh connection, then releases the
+local spool. A successful return means CUPS accepted the PDF; query the
+destination separately for physical completion.
+
+The [software IPP smoke test](../tests/cups-device.cpp) uses a fixture
+rasterizer and submits two Letter pages to a disposable destination. From
+`quoinstone/postscript`, with CUPS and Cairo development files installed:
+
+```sh
+cmake -S . -B build -DPOSTSCRIPT_BUILD_REPL=OFF
+cmake --build build --target quoinstone_postscript
+c++ -std=c++17 -Iinclude $(pkg-config --cflags cairo cups) \
+  examples/cups-device.cpp tests/cups-device.cpp build/libquoinstone_postscript.a \
+  $(pkg-config --libs cairo cups) -o build/cups-device-test
+mkdir -p build/ipp-spool
+ippeveprinter -n localhost -r off -p 19863 -f application/pdf -k \
+  -d build/ipp-spool 'PostScript fixture'
+```
+
+Run `build/cups-device-test ipp://localhost:19863/ipp/print` from another
+terminal while the software printer is running. On a fresh spool, it should
+leave one two-page PDF.

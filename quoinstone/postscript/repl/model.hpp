@@ -53,7 +53,7 @@ public:
     ReplTabStatus rename_tab(std::string_view title);
     ReplTabStatus close_tab();
     void move_tab(bool right);
-    void submit();
+    std::optional<Result> submit();
     void report(Tone tone, std::string text);
     Completions complete(const Tab& tab) const;
 
@@ -72,6 +72,6 @@ private:
 };
 
 /// Escape controls and invalid UTF-8 before sending user/guest text to a terminal.
-std::string display_text(std::string_view text);
+std::string display_text(std::string_view text, std::size_t limit = std::string_view::npos);
 
 } // namespace quoinstone::postscript::repl

@@ -1,7 +1,9 @@
 #include <postscript/session.hpp>
 #include <postscript/output.hpp>
 #include <ccamr/ccamr.hpp>
+#include "flate.hpp"
 #include "session_internal.hpp"
+#include "type1_fonts.hpp"
 #include <charconv>
 #include <cstdint>
 #include <limits>
@@ -142,6 +144,8 @@ private:
 
 struct Runtime {
     SubmissionOutput* pending = nullptr;
+    // The budget must outlive the codecs owned by the CCAMR heap.
+    detail::FlateBudget flate_budget;
     ccamr::State state;
     ccamr::ExecResult closure;
 
@@ -149,8 +153,10 @@ struct Runtime {
     Runtime& operator=(const Runtime&) = delete;
 
     Runtime(const ccamr::Program& program, std::size_t stack_limit, bool has_page_sink,
-            const std::vector<ResourceSource>& resources) {
+            const std::vector<ResourceSource>& resources, const detail::Type1Fonts& type1_fonts) {
         state.set_limits(session_limits());
+        detail::install_flate(state, flate_budget);
+        type1_fonts.install(state);
         if (!state.set_global("ps_limit", stack_limit))
             throw std::runtime_error("unable to initialize PostScript session");
         const auto context = static_cast<ccamr::LightUserdata>(
@@ -211,7 +217,7 @@ struct Runtime {
 struct Session::Impl {
     explicit Impl(SessionOptions options)
         : stack_limit(options.stack_limit), output(options.output),
-          resources(std::move(options.resources)) {
+          resources(std::move(options.resources)), type1_fonts(std::move(options.type1_fonts)) {
         validate_resources(resources);
         if (!valid_stack_limit()) return;
         if (options.operators) extensions.emplace(detail::make_session_program(options.operators));
@@ -225,13 +231,15 @@ struct Session::Impl {
     void reset() {
         if (valid_stack_limit()) {
             const auto& program = extensions ? *extensions : detail::builtin_session_program();
-            runtime = std::make_unique<Runtime>(program, stack_limit, output != nullptr, resources);
+            runtime = std::make_unique<Runtime>(
+                program, stack_limit, output != nullptr, resources, type1_fonts);
         }
     }
 
     std::size_t stack_limit;
     OutputSink* output;
     std::vector<ResourceSource> resources;
+    detail::Type1Fonts type1_fonts;
     bool active = false;
     std::optional<ccamr::Program> extensions;
     std::unique_ptr<Runtime> runtime;
