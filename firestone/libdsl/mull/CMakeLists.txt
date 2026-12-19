@@ -6,6 +6,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(FIRESTONE_BUILD_TESTS "${BUILD_TESTING}")
 endif()
 
+add_subdirectory(capi)
 find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
 set(mull_bin "${CMAKE_CURRENT_BINARY_DIR}/bin")
 set(mull_libexec "${CMAKE_INSTALL_LIBEXECDIR}/mull")

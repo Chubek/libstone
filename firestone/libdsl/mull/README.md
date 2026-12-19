@@ -19,6 +19,14 @@ core requires only the public header and C++20.
 Keep `stdlib/` and `native/` alongside `LibDSL.hpp` under `mull/` if you
 embed the native base packages.
 
+## C interoperability
+
+The [C99 API](capi/README.md) lets a C host run MuLL, exchange values,
+call script closures and expose C callbacks through records such as
+`C:Scale(12)`. Build the `mull_c` shared library and include `mull.h`.
+The [native linker interface](cli/README.md#packages-versus-native-libraries)
+also supports direct calls to linked numeric C functions from x86-64 programs.
+
 ## Embed
 
 ```cpp

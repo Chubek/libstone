@@ -9,7 +9,7 @@ From the repository root:
 ```sh
 firestone/libdsl/mull/bin/MuLL -p -e 'return 6*7;'
 cmake -S firestone/libdsl/mull -B build/mull
-cmake --build build/mull --target mull-cli --parallel 4
+cmake --build build/mull --parallel 2
 ctest --test-dir build/mull --output-on-failure
 cmake --install build/mull --prefix "$HOME/.local"
 ```
@@ -84,6 +84,9 @@ ar rcs libcustom.a custom.o
 MuLL --backend=x86-64 -L . -lcustom \
   --extern=Square=custom_square:1 -p -e 'return Square(7);'
 ```
+
+For callbacks with strings, lists, records or functions, use the
+[C embedding API](../capi/README.md) in a C host.
 
 For shared libraries use `--rpath DIR` or the platform loader configuration.
 Foreign functions return `double` and take exactly 0–8 `double` parameters.

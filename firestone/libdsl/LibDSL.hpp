@@ -29152,6 +29152,21 @@ public:
                      e.line, e.column);
       }
   }
+  // A host call starts a fresh execution budget. Calls made from a
+  // callback share the active budget, just like ordinary language calls.
+  Value
+  invoke (Value function, const Value::List &arguments)
+  {
+    if (running_ || evalDepth_) return function.call (arguments);
+    steps_ = 0;
+    running_ = true;
+    struct Guard
+    {
+      bool &flag;
+      ~Guard () { flag = false; }
+    } guard{ running_ };
+    return function.call (arguments);
+  }
   Value
   run (std::string_view source, const std::string &name = "<input>")
   {
