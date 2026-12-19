@@ -1,0 +1,3 @@
+#pragma once
+inline constexpr char shiba_pipeline[] = R"SHIBA(@PIPELINE@)SHIBA";
+inline constexpr char shiba_includes[] = R"SHIBA(@CMAKE_C_IMPLICIT_INCLUDE_DIRECTORIES@)SHIBA";

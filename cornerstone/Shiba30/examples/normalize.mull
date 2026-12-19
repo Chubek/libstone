@@ -1,0 +1,17 @@
+# A MuLL transform for AST, linear and graph targets.
+val S <- FS:Shiba;
+if S:Preprocessing() { S:Preprocess(); } else { S:UseInput(); }
+S:Parse();
+S:Analyze();
+var i <- 0;
+while i < S:Count() {
+    val n <- S:Node(i);
+    if n:kind == "constant" and n:text == "true" {
+        S:Rewrite(i, "number", "1");
+    }
+    i <- i + 1;
+}
+S:Transform();
+if S:Target() == "graph" or S:Target() == "linear" { S:Adapt(); }
+S:Serialize();
+S:Deliver();

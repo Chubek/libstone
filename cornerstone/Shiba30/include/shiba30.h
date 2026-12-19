@@ -1,0 +1,116 @@
+#ifndef SHIBA30_H
+#define SHIBA30_H
+#include <stddef.h>
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define SH_ABI_VERSION 1
+#define SH_NONE UINT32_MAX
+typedef uint32_t sh_id;
+typedef struct sh_context sh_context;
+typedef enum { SH_AST, SH_CST } sh_tree;
+typedef enum { SH_DIRECTIVE, SH_BLOCK, SH_PRAGMA, SH_FORMAT, SH_SINK, SH_LANGUAGE } sh_hook;
+typedef enum { SH_DECLARATION, SH_STATEMENT, SH_PRIMARY } sh_slot;
+typedef enum { SH_ANALYZE, SH_TRANSFORM, SH_ADAPT } sh_phase;
+typedef struct {
+    const char *kind, *text;
+    size_t begin, end; /* half-open byte offsets in sh_source */
+    const sh_id *children;
+    size_t count;
+} sh_node;
+typedef struct {
+    const char *op, *text;
+    sh_id origin; /* AST node or SH_NONE */
+} sh_instruction;
+typedef struct {
+    sh_id from, to;
+    const char *relation;
+} sh_edge;
+typedef struct {
+    const char *name, *argument;
+    size_t line;
+} sh_pragma;
+
+/* Return one on success. A zero return fails the current stage.
+ * All inputs are borrowed. Writers are valid only during the callback. */
+typedef int (*sh_write)(void *, const void *, size_t);
+typedef struct {
+    const char *name, *argument;
+    const void *data;
+    size_t size, line;
+    sh_write write;
+    void *writer;
+} sh_request;
+typedef int (*sh_handler)(sh_context *, const sh_request *, void *);
+typedef int (*sh_pass)(sh_context *, void *);
+typedef int (*sh_visit)(void *, sh_id, const sh_node *, size_t depth);
+typedef int (*sh_event)(void *, const char *event, const char *value, size_t depth);
+typedef struct {
+    const char *target; /* ast, cst, graph, linear, source, xml, lua, tcl, xtas, c-ast, c-cst */
+    const char *format; /* json, yaml, sexpr, bson, raw (code/source), or registered name */
+    const char *sink;   /* memory, stdout, file, mmap, or registered name */
+    const char *path;
+    int no_preprocess, allow_import, no_system_includes, no_scripts;
+} sh_options;
+
+sh_context *sh_new(void);
+void sh_free(sh_context *);
+const char *sh_error(const sh_context *);
+int sh_fail(sh_context *, const char *);
+int sh_include(sh_context *, const char *directory);
+int sh_define(sh_context *, const char *name_and_value);
+int sh_register(sh_context *, sh_hook, const char *name, sh_handler, void *);
+int sh_add_pass(sh_context *, sh_phase, sh_pass, void *);
+int sh_set_pipeline(sh_context *, const char *mull_source);
+int sh_set_language(sh_context *, const char *name);
+/* ATX grammar terminals use literal spellings, @id, @number or @string.
+ * The label is the resulting node kind. Match the entire construct. */
+int sh_atx(sh_context *, sh_slot, const char *label, const char *ebnf);
+int sh_contract(sh_context *, const char *kind, size_t min_children, size_t max_children);
+int sh_compile(sh_context *, const void *, size_t, const char *filename, const sh_options *);
+const void *sh_output(const sh_context *, size_t *);
+const char *sh_source(const sh_context *, size_t *);
+/* Maps a prepared-source byte offset back to its logical file and line. */
+int sh_location(const sh_context *, size_t offset, const char **file, size_t *line);
+size_t sh_pragma_count(const sh_context *);
+int sh_pragma_at(const sh_context *, size_t, sh_pragma *);
+size_t sh_count(const sh_context *, sh_tree);
+sh_id sh_root(const sh_context *, sh_tree);
+int sh_get(const sh_context *, sh_tree, sh_id, sh_node *);
+int sh_walk(const sh_context *, sh_tree, sh_visit, void *);
+int sh_events(const sh_context *, sh_event, void *);
+
+/* Parser and transform API. Create children before parents. */
+sh_id sh_add(sh_context *, sh_tree, const sh_node *);
+int sh_set_root(sh_context *, sh_tree, sh_id);
+int sh_rewrite(sh_context *, sh_id, const char *kind, const char *text);
+int sh_replace(sh_context *, sh_id, const sh_node *);
+int sh_clear_ir(sh_context *);
+sh_id sh_emit(sh_context *, const sh_instruction *);
+int sh_connect(sh_context *, const sh_edge *);
+size_t sh_instruction_count(const sh_context *);
+size_t sh_edge_count(const sh_context *);
+int sh_instruction_at(const sh_context *, sh_id, sh_instruction *);
+int sh_edge_at(const sh_context *, size_t, sh_edge *);
+int sh_reachable(const sh_context *, sh_id, sh_id);
+
+/* Script adapters use a fresh interpreter per invocation. */
+typedef struct {
+    const char *file, *source, *argument;
+    size_t line;
+    const sh_context *context;
+    const char *data;
+    size_t size;
+} sh_script_data;
+typedef int (*sh_script_fn)(const char *, const sh_script_data *, sh_write, void *, char *error,
+                            size_t capacity);
+int sh_lua(const char *, const sh_script_data *, sh_write, void *, char *, size_t);
+int sh_tcl(const char *, const sh_script_data *, sh_write, void *, char *, size_t);
+int sh_script_hook(sh_context *, sh_hook, const char *name, const char *language,
+                   const char *script);
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -1,0 +1,209 @@
+"""Black-box translation tests. No external preprocessor is used by Shiba30."""
+import json
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+
+EXE = Path(sys.argv[1]).resolve()
+BASE = Path(__file__).resolve().parents[1]
+
+
+def run(src, *args, fail=False):
+    p = subprocess.run([EXE, *args], input=src.encode(), capture_output=True, timeout=15)
+    assert p.returncode == int(fail), (args, src[:200], p.returncode, p.stderr, p.stdout[:300])
+    return p.stderr if fail else p.stdout
+
+
+def pp(src, *args):
+    return run(src, "-E", *args).decode().strip()
+
+
+def document(src, *args):
+    return json.loads(run(src, *args))
+
+
+def preprocessing(tmp):
+    # Test the installed executable even when no other programs are in PATH.
+    path = os.environ.get("PATH", "")
+    os.environ["PATH"] = ""
+    try:
+        assert pp("#define ID(x) x\nID(7)") == "7"
+    finally:
+        os.environ["PATH"] = path
+    assert pp(r"""
+#define A(X) X+X
+#define B A
+#define CAT(a,b) a##b
+#define LOG(x,...) x __VA_OPT__(, __VA_ARGS__)
+#define S(x) #x
+#define X Y
+#define Y X
+B(1) CAT(12,3) CAT(,a) CAT(a,) LOG(2) LOG(2, 4,5) S( a   + "b" ) X
+""") == r'1 + 1 123 a a 2 2 , 4 , 5 "a + \"b\"" X'
+    assert pp("#define F(x) x\nF(F(1))\nF(\n  42\n)") == "1\n42"
+    assert pp("#define X 3\\\n4\nX/**/X // skip") == "34 34"
+    assert pp("%:define CAT(a,b) a %:%: b\nCAT(he,llo)") == "hello"
+    assert pp("""
+#if defined(FLAG) && FLAG == 2 && !defined NONE && __has_c_attribute(nodiscard)
+#if (0b11 << 1) == 6 && (1 ? 'A' == 65 : 1/0) && (0 && 1/0 || true)
+ok
+#endif
+#else
+#error bad
+#endif
+#undef FLAG
+#ifdef FLAG
+x
+#elifndef FLAG
+y
+#elifdef OTHER
+z
+#endif
+""", "-DFLAG=2") == "ok\ny"
+    assert pp('#line 203 "mapped.c"\n__FILE__ __LINE__') == '"mapped.c" 203'
+    assert pp("#define ID(x) x\n#define ID(x) x\nID(ok)") == "ok"
+    run("#define A 1\n#define A 2", "-E", fail=True)
+    run("#define X 3\nconst char *s = \\\";", "-E", fail=True)
+    assert pp("#if 0\n#import \"x\"\n#begin(Lua)\nerror('bad')\n#end(Lua)\n#endif") == ""
+    assert b"disabled" in run('#import "absent"', "-E", fail=True)
+    (tmp / "local.h").write_text("#pragma once\n#define N 42\nint a;")
+    (tmp / "imp.h").write_text("int imported;")
+    (tmp / "payload").write_bytes(b"\x00\x7f\xff")
+    (tmp / "empty").write_bytes(b"")
+    src = tmp / "main.c"
+    src.write_text("""
+#define HEADER "local.h"
+#if __has_include(HEADER) && __has_embed("payload") == __STDC_EMBED_FOUND__
+#include HEADER
+#include "local.h"
+int bytes[] = {
+#embed "payload" limit(2) prefix(N,) suffix(, 99)
+};
+#if __has_embed("empty") == __STDC_EMBED_EMPTY__
+int b[] = {
+#embed "empty" if_empty(7)
+};
+#endif
+#endif
+""")
+    text = pp("", src)
+    assert text.count("int a") == 1 and "42 , 0,127 , 99" in text and "\n7\n" in text, text
+    document("", src)
+    assert pp("#import <imp.h>\n#import <imp.h>", "--allow-import", "-I", tmp) == "int imported ;"
+    assert pp("#if __has_include(<stdio.h>)\nno\n#endif", "-nostdinc") == ""
+    doc = document('#pragma pack(push,1)\n_Pragma("alpha beta")\nint x;')
+    assert [p["name"] for p in doc["pragmas"]] == ["pack", "alpha"]
+    for s in ("#if 1 / 0\n#endif", "#endif", "#if 0", "#error stop",
+              "#define M(x) x\nM(1,2)", "#pragma shiba error bad", "/*", "#begin(Lua)\n#end(Tcl)",
+              "#define P(x) x##+\nP(.)", "#embed \"missing\"", "#define A(x,x) x"):
+        run(s, "-E", fail=True)
+
+
+def parsing(tmp):
+    assert b"virtual.c:61:" in run('#line 61 "virtual.c"\nint x=;', fail=True)
+    document(r"int quote = '\'';")
+    run("int empty = '';", fail=True)
+    raw = (BASE / "tests/c23.c").read_text()
+    d = document(raw)
+    kinds = {n["kind"] for n in d["nodes"]}
+    assert {"function", "generic", "enum", "compound-literal", "attribute", "typedef",
+            "struct", "initializer", "for", "switch", "label", "conditional"} <= kinds
+    for s in ("int x=;", "int f(){if(1) }", "int f(void) {", "void x[;", "struct {int a;}",
+              "int x=0x1.0;", "static_assert(,);", "int n=09;", "int x=1foo;", "#unknown"):
+        run(s, fail=True)
+    document("typedef int T; T (*fn[3])(T, ...); int f(int n, int a[static n]) {return a[0];}")
+    document("int main(void)<% int a<:1:> = {}; return a<:0:>; %>")
+    document("int α = 0x1.fp-2; unsigned _BitInt(9) x=0b1'0000uwb;")
+    document("#include <stddef.h>\n#include <stdio.h>\n#include <stdint.h>\nint main(void){puts(\"ok\");}")
+    src = " /* preserved */\nint value = 42; // tail\n"
+    cst = document(src, "--no-preprocess", "--target", "cst")
+    assert "".join(n["text"] for n in cst["nodes"] if not n["children"]) == src
+    assert run(src, "-E", "--no-preprocess") == src.encode()
+    assert pp("#define A 42\nA", "--no-preprocess") == "#define A 42\nA"
+    run("#define A 42\nint x=A;", "--no-preprocess", fail=True)
+    defer = BASE / "examples/defer.c"
+    run("", defer, fail=True)
+    ext = document("", "--atx", "statement", "defer", BASE / "examples/defer.ebnf", defer)
+    assert any(n["kind"] == "defer" for n in ext["nodes"])
+    grammar = tmp / "custom.ebnf"
+    grammar.write_text("S = 'constval' '@number';")
+    d = document("int v=constval 3;", "--atx", "primary", "custom", grammar)
+    assert any(n["kind"] == "custom" for n in d["nodes"])
+
+
+def scripts(tmp):
+    sample = BASE / "examples/blocks.c"
+    t = pp("", sample)
+    assert '"specifier"' in t and "next_nodes" in t and "#begin" not in t
+    document("", sample)
+    assert b"disabled" in run("", "--no-scripts", sample, fail=True)
+    tree = document("bool test = true;", "--pipeline", BASE / "examples/normalize.mull")
+    assert any(n["kind"] == "number" and n["text"] == "1" for n in tree["nodes"])
+    assert pp("#begin(Lua, Sink=STDOU)\n// generate a definition\nprint('#define Y 42')\n#end(Lua)\nY") == "42"
+    run("#begin(Lua)\nerror('stop')\n#end(Lua)", fail=True)
+    run("#begin(Tcl)\nunknown\n#end(Tcl)", fail=True)
+    s = tmp / "hook.tcl"
+    s.write_text('puts "int $shiba_argument;"')
+    assert pp("#declare foo", "--tcl", "directive", "declare", s) == "int foo ;"
+    s.write_text("print(shiba.kind(shiba.count-1))")
+    assert run("int x;", "--format", "kind", "--lua", "format", "kind", s) == b"translation-unit\n"
+    # Run generated Lua via CCAMR by using its result from an embedded block.
+    code = run("int x;", "--target", "lua").decode()
+    generated = "#begin(Lua)\nlocal t=(function()\n" + code + "\nend)()\nprint(t.nodes[0].text)\n#end(Lua)"
+    assert pp(generated) == "int"
+    code = run('const char *s = "$[test]";', "--target", "tcl").decode()
+    if shutil.which("tclsh"):
+        script = "proc loadtree {} {\n" + code + "\n}\nputs [dict get [loadtree] root]"
+        result = subprocess.run(["tclsh"], input=script, text=True, capture_output=True, check=True)
+        assert result.stdout.strip().isdigit() and not result.stderr, result
+    assert "dict create root" in code
+    bad = tmp / "bad.mull"
+    bad.write_text("FS:Shiba:Parse();")
+    run("int x;", "--pipeline", bad, fail=True)
+    assert document("int x;", "--pipeline", BASE / "src/pipeline.mull")["target"] == "ast"
+
+
+def output(tmp):
+    src = 'const char *s = "<&>";'
+    for name in ("json", "sexpr", "yaml", "bson"):
+        b = run(src, "--format", name)
+        for sink in ("file", "mmap"):
+            path = tmp / "out"
+            assert not run(src, "--format", name, "--sink", sink, "-o", path)
+            assert path.read_bytes() == b
+        if name == "bson":
+            assert struct.unpack_from("<i", b)[0] == len(b) and b[-1] == 0
+        if name == "yaml":
+            assert json.loads(b.split(b"\n", 1)[1].rsplit(b"...", 1)[0]) == document(src)
+        if name == "sexpr":
+            assert b.startswith(b"((") and b"translation-unit" in b
+    assert run(src, "--sink", "memory") == b""
+    path.write_text("original")
+    run("int a=;", "-o", path, fail=True)
+    assert path.read_text() == "original"
+    run("", "-E", "--sink", "mmap", "-o", path)
+    assert path.stat().st_size == 0
+    run(src, "--sink", "missing", fail=True)
+    run(src, "--format", "missing", fail=True)
+    tree = ET.fromstring(run(src, "--target", "xml"))
+    assert tree.tag == "tree" and tree.findall("node")
+    events = document(src, "--target", "xtas")["events"]
+    assert events[0]["event"] == "enter" and events[-1]["event"] == "leave"
+    assert any(e["value"] == '"<&>"' for e in events)
+    graph = document(src, "--target", "graph")
+    assert len(graph["edges"]) + 1 == len(graph["instructions"])
+    assert graph["instructions"] == document(src, "--target", "linear")["instructions"]
+    for target in ("c-ast", "c-cst"):
+        out = run(src, "--target", target)
+        subprocess.run([sys.argv[2], "-std=c99", "-I", BASE / "include", "-x", "c", "-fsyntax-only", "-"],
+                       input=out, check=True)
+
+
+with tempfile.TemporaryDirectory() as directory:
+    for test in (preprocessing, parsing, scripts, output):
+        test(Path(directory))

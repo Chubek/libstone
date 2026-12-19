@@ -1,0 +1,17 @@
+# The host owns the input buffer and enforces the stage contracts.
+val S <- FS:Shiba;
+if S:Preprocessing() {
+    S:Preprocess();
+} else {
+    S:UseInput();
+}
+if S:Target() != "source" {
+    S:Parse();
+    S:Analyze();
+    S:Transform();
+    if S:Target() == "graph" or S:Target() == "linear" {
+        S:Adapt();
+    }
+}
+S:Serialize();
+S:Deliver();

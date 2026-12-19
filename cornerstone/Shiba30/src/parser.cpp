@@ -1,0 +1,772 @@
+#include "tokens.hpp"
+#include <liblr/LALR.hpp>
+#include <liblr/RecursiveDescent.hpp>
+#include <numeric>
+
+namespace lr = firestone::lr;
+struct Atx {
+    sh_slot slot;
+    string name;
+    lr::LRParser parser;
+};
+void register_atx(sh_context &c, sh_slot slot, const char *label, const char *ebnf) {
+    require(label && *label && ebnf && slot >= SH_DECLARATION && slot <= SH_PRIMARY,
+            "invalid ATX contract");
+    auto grammar = lr::readEBNF(ebnf);
+    c.atx.push_back(std::make_shared<Atx>(Atx{slot, label, lr::LRParser(grammar)}));
+}
+namespace {
+bool specifier(string_view s) {
+    return one(s, {"void",          "char",       "short",       "int",
+                   "long",          "float",      "double",      "signed",
+                   "unsigned",      "_Bool",      "bool",        "_Complex",
+                   "_Decimal32",    "_Decimal64", "_Decimal128", "_BitInt",
+                   "struct",        "union",      "enum",        "typeof",
+                   "typeof_unqual", "__typeof__", "__int128",    "__builtin_va_list",
+                   "_Float16",      "_Float32",   "_Float64",    "_Float128",
+                   "_Float32x",     "_Float64x",  "_Float128x"});
+}
+bool qualifier(string_view s) {
+    return one(s, {"const", "restrict", "volatile", "_Atomic", "__restrict", "__restrict__",
+                   "__const", "__volatile__"});
+}
+bool storage(string_view s) {
+    return one(s, {"auto", "constexpr", "extern", "register", "static", "thread_local",
+                   "_Thread_local", "typedef"});
+}
+bool modifier(string_view s) {
+    return one(s, {"inline", "_Noreturn", "_Alignas", "alignas", "__inline", "__inline__",
+                   "__extension__"});
+}
+bool keyword(string_view s) {
+    return specifier(s) || qualifier(s) || storage(s) || modifier(s) ||
+           one(s, {"if",       "else",          "switch",        "case",     "default", "break",
+                   "continue", "return",        "goto",          "do",       "while",   "for",
+                   "sizeof",   "alignof",       "_Alignof",      "_Generic", "true",    "false",
+                   "nullptr",  "static_assert", "_Static_assert"});
+}
+string category(Kind k) {
+    static const char *names[] = {"punctuator", "identifier", "number",
+                                  "string",     "character",  "other"};
+    return names[k];
+}
+bool validLiteral(const Token &t) {
+    auto &s = t.s;
+    auto first = s.find_first_of("\"'");
+    if (t.kind == character && first + 2 == s.size()) return false;
+    for (size_t i = first + 1; i + 1 < s.size(); ++i) {
+        if (s[i] != '\\') continue;
+        char escape = s[++i];
+        if (string_view("abfnrtv\\'\"?01234567").find(escape) != string_view::npos) continue;
+        if (escape != 'x' && escape != 'u' && escape != 'U') return false;
+        size_t count = escape == 'u' ? 4 : escape == 'U' ? 8 : 1;
+        while (count--) {
+            if (++i + 1 >= s.size() || !isxdigit((unsigned char)s[i])) return false;
+        }
+    }
+    return true;
+}
+bool validNumber(string_view s) {
+    size_t i = 0;
+    auto read = [&](unsigned base) {
+        size_t start = i;
+        auto digit = [&] {
+            if (i >= s.size()) return false;
+            unsigned char c = s[i];
+            return base == 16 ? isxdigit(c) != 0 : c >= '0' && c < '0' + base;
+        };
+        while (digit()) {
+            ++i;
+            if (i < s.size() && s[i] == '\'') {
+                ++i;
+                if (!digit()) return false;
+            }
+        }
+        return i > start;
+    };
+    bool hex = s.starts_with("0x") || s.starts_with("0X");
+    bool bin = s.starts_with("0b") || s.starts_with("0B");
+    if (hex || bin) i = 2;
+    unsigned base = hex ? 16 : bin ? 2 : 10;
+    bool digits = read(base);
+    bool point = !bin && i < s.size() && s[i] == '.';
+    if (point) {
+        ++i;
+        digits = read(base) || digits;
+    }
+    if (!digits) return false;
+    bool exponent = !bin && i < s.size() && tolower((unsigned char)s[i]) == (hex ? 'p' : 'e');
+    if (exponent) {
+        if (++i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+        if (!read(10)) return false;
+    }
+    auto suffix = s.substr(i);
+    if (point || exponent) {
+        if (hex && !exponent) return false;
+        return one(suffix, {"", "f", "F", "l", "L"}) ||
+               (!hex && one(suffix, {"df", "dd", "dl", "DF", "DD", "DL"}));
+    }
+    if (!hex && !bin && s[0] == '0' && s.substr(0, i).find_first_of("89") != string_view::npos)
+        return false;
+    if (suffix.starts_with("u") || suffix.starts_with("U"))
+        suffix.remove_prefix(1);
+    else if (suffix.ends_with("u") || suffix.ends_with("U"))
+        suffix.remove_suffix(1);
+    return one(suffix, {"", "l", "L", "ll", "LL", "wb", "WB"});
+}
+struct Guard {
+    int &depth;
+    explicit Guard(int &d) : depth(d) { require(++depth < 256, "syntax nesting limit exceeded"); }
+    ~Guard() { --depth; }
+};
+class Parser {
+    sh_context &c;
+    Tree &ast;
+    Tokens raw, ts;
+    vector<lr::Symbol> symbols;
+    lr::RecursiveDescent cursor;
+    vector<std::map<string, bool>> scopes{{}};
+    int depth = 0;
+
+    size_t pos() const { return cursor.position(); }
+    const Token &peek(size_t offset = 0) const {
+        static const Token eof{"", other, 0, 0, 1, false, {}};
+        auto id = cursor.peek(offset);
+        return id ? ts[*id] : eof;
+    }
+    const string &word(size_t n = 0) const { return peek(n).s; }
+    bool is(string_view s) const { return word() == s; }
+    bool eat(string_view s) {
+        if (!is(s)) return false;
+        cursor.take();
+        return true;
+    }
+    [[noreturn]] void error(string message) const {
+        size_t line = cursor.atEnd() ? (ts.empty() ? 1 : ts.back().line) : peek().line;
+        const char *where = c.file.c_str();
+        if (!c.origins.empty())
+            sh_location(&c, cursor.atEnd() ? c.source.size() : peek().begin, &where, &line);
+        throw std::runtime_error(string(where) + ":" + std::to_string(line) + ": " + message +
+                                 (cursor.atEnd() ? " at end of input" : " near '" + word() + "'"));
+    }
+    void need(string_view s) {
+        if (!eat(s)) error("expected '" + string(s) + "'");
+    }
+    string take() {
+        if (cursor.atEnd()) error("unexpected end");
+        return ts[*cursor.take()].s;
+    }
+    bool id() const { return peek().kind == ident && !keyword(word()); }
+    string name() {
+        if (!id()) error("expected identifier");
+        return take();
+    }
+    sh_id node(size_t start, string kind, Ids children = {}, string text = {}) {
+        require(pos() > start, "empty syntax node");
+        return ast.add({std::move(kind), std::move(text), ts[start].begin, ts[pos() - 1].end,
+                        std::move(children)});
+    }
+    sh_id leaf(string kind) {
+        size_t start = pos();
+        string text = take();
+        return node(start, std::move(kind), {}, text);
+    }
+    bool typeName(const string &x) const {
+        for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
+            if (it->contains(x)) return it->at(x);
+        return false;
+    }
+    bool typeStart(size_t n = 0) const {
+        return specifier(word(n)) || qualifier(word(n)) || typeName(word(n));
+    }
+    bool declarationStart() const {
+        return typeStart() || storage(word()) || modifier(word()) ||
+               one(word(), {"static_assert", "_Static_assert"});
+    }
+    sh_id extension(sh_slot slot) {
+        size_t n = 0;
+        string label;
+        for (auto &x : c.atx) {
+            if (x->slot != slot) continue;
+            const auto &g = x->parser.table().grammar();
+            vector<lr::Symbol> input;
+            while (input.size() < 512 && input.size() < cursor.remaining()) {
+                auto &t = peek(input.size());
+                auto s = g.findTerminal(t.s);
+                if (!s) s = g.findTerminal("@" + category(t.kind));
+                if (!s && t.kind == ident) s = g.findTerminal("@id");
+                if (!s) break;
+                input.push_back(*s);
+                if (input.size() > n && x->parser.accepts(input)) {
+                    n = input.size();
+                    label = x->name;
+                }
+            }
+        }
+        if (!n) return SH_NONE;
+        auto start = pos();
+        Ids ch;
+        for (size_t j = 0; j < n; ++j)
+            ch.push_back(leaf(category(peek().kind)));
+        return node(start, label, std::move(ch));
+    }
+    void balanced() {
+        Guard guard(depth);
+        string close = is("(") ? ")" : is("[") ? "]" : "}";
+        take();
+        while (!eat(close)) {
+            if (one(word(), {"(", "[", "{"}))
+                balanced();
+            else if (one(word(), {")", "]", "}"}))
+                error("unbalanced delimiter");
+            else
+                take();
+        }
+    }
+    bool attr() const {
+        return (is("[") && word(1) == "[") ||
+               one(word(), {"__attribute__", "__attribute", "__declspec"});
+    }
+    Ids attributes() {
+        Ids ch;
+        while (attr()) {
+            size_t start = pos();
+            if (eat("[")) {
+                need("[");
+                while (!is("]")) {
+                    if (eat(",")) continue;
+                    if (peek().kind != ident) error("expected attribute name");
+                    take();
+                    if (eat("::")) name();
+                    if (is("(")) balanced();
+                    if (!is("]")) need(",");
+                }
+                need("]");
+                need("]");
+            } else {
+                take();
+                if (!is("(")) error("expected attribute arguments");
+                balanced();
+            }
+            ch.push_back(
+                node(start, "attribute", {},
+                     c.source.substr(ts[start].begin, ts[pos() - 1].end - ts[start].begin)));
+        }
+        return ch;
+    }
+    void attrs(Ids &ch) {
+        auto vec = attributes();
+        ch.insert(ch.end(), vec.begin(), vec.end());
+    }
+    sh_id aggregate() {
+        Guard guard(depth);
+        auto start = pos();
+        auto kind = take();
+        auto ch = attributes();
+        string tag;
+        if (id()) tag = take();
+        if (kind == "enum" && eat(":")) ch.push_back(specs());
+        if (eat("{")) {
+            if (kind == "enum") {
+                do {
+                    size_t p = pos();
+                    string key = name();
+                    auto values = attributes();
+                    if (eat("=")) values.push_back(expr(3));
+                    scopes.back()[key] = false;
+                    ch.push_back(node(p, "enumerator", std::move(values), key));
+                } while (eat(",") && !is("}"));
+            } else {
+                while (!is("}"))
+                    ch.push_back(declaration(false, true));
+            }
+            need("}");
+        } else if (tag.empty())
+            error("anonymous type needs a definition");
+        return node(start, kind, std::move(ch), tag);
+    }
+    sh_id specs(bool *isTypedef = nullptr) {
+        Guard guard(depth);
+        size_t start = pos();
+        Ids ch;
+        bool type = false, infer = false;
+        for (;;) {
+            auto key = word();
+            auto p = pos();
+            if (attr()) {
+                attrs(ch);
+                continue;
+            }
+            if (one(key, {"struct", "union", "enum"})) {
+                ch.push_back(aggregate());
+                type = true;
+                continue;
+            }
+            if (one(key,
+                    {"_BitInt", "typeof", "typeof_unqual", "__typeof__", "alignas", "_Alignas"}) ||
+                (key == "_Atomic" && word(1) == "(")) {
+                take();
+                need("(");
+                bool asType = key != "_BitInt" && typeStart();
+                sh_id arg = asType ? typeExpr() : expr(2);
+                need(")");
+                ch.push_back(node(p, "specifier", {arg}, key));
+                if (!one(key, {"alignas", "_Alignas"})) type = true;
+                continue;
+            }
+            if (specifier(key))
+                type = true;
+            else if (storage(key) || qualifier(key) || modifier(key)) {
+                if (key == "typedef" && isTypedef) *isTypedef = true;
+                if (key == "auto") infer = true;
+            } else if (!type && typeName(key))
+                type = true;
+            else
+                break;
+            ch.push_back(leaf("specifier"));
+        }
+        if (!type && !infer) error("expected type specifier");
+        return node(start, "specifiers", std::move(ch));
+    }
+    sh_id typeExpr() {
+        size_t start = pos();
+        Ids ch{specs()};
+        if (is("*") || is("(") || is("[")) ch.push_back(declarator(nullptr, nullptr, true));
+        return node(start, "type", std::move(ch));
+    }
+    sh_id declarator(string *out, vector<string> *names, bool optional = false) {
+        Guard guard(depth);
+        size_t start = pos();
+        Ids ch;
+        while (is("*")) {
+            auto p = pos();
+            take();
+            auto q = attributes();
+            while (qualifier(word()))
+                q.push_back(leaf("qualifier"));
+            ch.push_back(node(p, "pointer", std::move(q)));
+        }
+        if (out && id()) {
+            *out = word();
+            ch.push_back(leaf("name"));
+            attrs(ch);
+        } else if (is("(") &&
+                   (!optional || (!typeStart(1) && word(1) != ")" && word(1) != "..."))) {
+            take();
+            ch.push_back(declarator(out, names, optional));
+            need(")");
+        } else if (!optional)
+            error("expected declarator");
+        for (;;) {
+            auto p = pos();
+            if (is("[") && word(1) != "[") {
+                take();
+                Ids dim;
+                while (qualifier(word()) || is("static"))
+                    dim.push_back(leaf("qualifier"));
+                if (is("*") && word(1) == "]")
+                    dim.push_back(leaf("vla"));
+                else if (!is("]"))
+                    dim.push_back(expr(2));
+                need("]");
+                attrs(dim);
+                ch.push_back(node(p, "array", std::move(dim)));
+            } else if (eat("(")) {
+                Ids params;
+                scopes.emplace_back();
+                if (!is(")")) {
+                    do {
+                        auto b = pos();
+                        if (is("...")) {
+                            params.push_back(leaf("variadic"));
+                            break;
+                        }
+                        auto sub = attributes();
+                        sub.push_back(specs());
+                        string arg;
+                        if (!is(",") && !is(")")) sub.push_back(declarator(&arg, nullptr, true));
+                        if (!arg.empty()) {
+                            scopes.back()[arg] = false;
+                            if (names) names->push_back(arg);
+                        }
+                        params.push_back(node(b, "parameter", std::move(sub), arg));
+                    } while (eat(","));
+                }
+                need(")");
+                scopes.pop_back();
+                attrs(params);
+                ch.push_back(node(p, "parameters", std::move(params)));
+            } else
+                break;
+        }
+        attrs(ch);
+        if (start == pos()) error("expected declarator");
+        return node(start, "declarator", std::move(ch), out ? *out : "");
+    }
+    sh_id init() {
+        Guard guard(depth);
+        auto start = pos();
+        if (!eat("{")) return expr(2);
+        Ids ch;
+        while (!is("}")) {
+            auto p = pos();
+            Ids val;
+            while (is(".") || is("[")) {
+                auto d = pos();
+                if (eat(".")) {
+                    auto key = name();
+                    val.push_back(node(d, "field", {}, key));
+                } else {
+                    take();
+                    auto index = expr(3);
+                    need("]");
+                    val.push_back(node(d, "index", {index}));
+                }
+            }
+            if (!val.empty()) need("=");
+            val.push_back(init());
+            ch.push_back(node(p, "item", std::move(val)));
+            if (!eat(",")) break;
+        }
+        need("}");
+        return node(start, "initializer", std::move(ch));
+    }
+    sh_id declaration(bool global = false, bool member = false) {
+        Guard guard(depth);
+        auto start = pos();
+        if (auto ext = extension(SH_DECLARATION); ext != SH_NONE) return ext;
+        auto ch = attributes();
+        if ((!ch.empty() || global) && eat(";"))
+            return node(start, "empty-declaration", std::move(ch));
+        if (eat("static_assert") || eat("_Static_assert")) {
+            need("(");
+            ch.push_back(expr(3));
+            if (eat(",")) {
+                if (peek().kind != literal) error("expected static assertion message");
+                do {
+                    ch.push_back(leaf("string"));
+                } while (peek().kind == literal);
+            }
+            need(")");
+            need(";");
+            return node(start, "static-assert", std::move(ch));
+        }
+        bool alias = false;
+        ch.push_back(specs(&alias));
+        bool first = true;
+        if (!is(";")) do {
+                size_t p = pos();
+                string key;
+                vector<string> params;
+                Ids sub;
+                if (!member || !is(":")) sub.push_back(declarator(&key, &params));
+                if (!member && one(word(), {"__asm", "__asm__"})) {
+                    auto p = pos();
+                    take();
+                    need("(");
+                    if (peek().kind != literal) error("expected assembler symbol");
+                    while (peek().kind == literal)
+                        take();
+                    need(")");
+                    sub.push_back(
+                        node(p, "asm-name", {},
+                             c.source.substr(ts[p].begin, ts[pos() - 1].end - ts[p].begin)));
+                    attrs(sub);
+                }
+                if (!member) scopes.back()[key] = alias;
+                if (global && first && !alias && is("{")) {
+                    auto &dec = ast.nodes[sub[0]];
+                    bool function = false;
+                    for (auto child : dec.children) {
+                        auto &k = ast.nodes[child].kind;
+                        if (k == "parameters" || k == "declarator") function = true;
+                    }
+                    if (!function) error("function definition requires a parameter list");
+                    ch.push_back(sub[0]);
+                    ch.push_back(compound(params));
+                    return node(start, "function", std::move(ch), key);
+                }
+                if (member && eat(":")) sub.push_back(expr(3));
+                if (!member && !alias && eat("=")) sub.push_back(init());
+                ch.push_back(node(p, member ? "member" : "binding", std::move(sub), key));
+                first = false;
+            } while (eat(","));
+        need(";");
+        return node(start, alias ? "typedef" : "declaration", std::move(ch));
+    }
+    sh_id prefix() {
+        auto start = pos();
+        if (auto ext = extension(SH_PRIMARY); ext != SH_NONE) return postfix(start, ext);
+        if (one(word(), {"++", "--", "&", "*", "+", "-", "~", "!", "sizeof", "alignof", "_Alignof",
+                         "__extension__"})) {
+            auto op = take();
+            sh_id operand;
+            if (one(op, {"sizeof", "alignof", "_Alignof"}) && is("(") && typeStart(1)) {
+                take();
+                operand = typeExpr();
+                need(")");
+                if (is("{")) {
+                    auto value = init();
+                    operand =
+                        postfix(start + 1, node(start + 1, "compound-literal", {operand, value}));
+                }
+            } else
+                operand = expr(14);
+            return node(start, "unary", {operand}, op);
+        }
+        sh_id result;
+        if (eat("(")) {
+            if (typeStart() || storage(word())) {
+                auto type = typeExpr();
+                need(")");
+                if (!is("{")) return node(start, "cast", {type, expr(14)});
+                result = node(start, "compound-literal", {type, init()});
+            } else {
+                auto inner = expr();
+                need(")");
+                result = node(start, "group", {inner});
+            }
+        } else if (eat("_Generic")) {
+            need("(");
+            Ids ch{expr(2)};
+            need(",");
+            do {
+                auto p = pos();
+                Ids pair;
+                if (is("default"))
+                    pair.push_back(leaf("default"));
+                else
+                    pair.push_back(typeExpr());
+                need(":");
+                pair.push_back(expr(2));
+                ch.push_back(node(p, "association", std::move(pair)));
+            } while (eat(","));
+            need(")");
+            result = node(start, "generic", std::move(ch));
+        } else if (peek().kind == literal) {
+            Ids strings;
+            do {
+                strings.push_back(leaf("string"));
+            } while (peek().kind == literal);
+            result = node(start, "string-literal", std::move(strings));
+        } else if (peek().kind == number) {
+            if (!validNumber(word())) error("invalid number");
+            result = leaf("number");
+        } else if (peek().kind == character) {
+            result = leaf("character");
+        } else if (one(word(), {"true", "false", "nullptr"}))
+            result = leaf("constant");
+        else if (id())
+            result = leaf("identifier");
+        else
+            error("expected expression");
+        return postfix(start, result);
+    }
+    sh_id postfix(size_t start, sh_id left) {
+        while (true) {
+            if (eat("(")) {
+                Ids args{left};
+                if (!is(")")) do {
+                        args.push_back(expr(2));
+                    } while (eat(","));
+                need(")");
+                left = node(start, "call", std::move(args));
+            } else if (eat("[")) {
+                auto index = expr();
+                need("]");
+                left = node(start, "subscript", {left, index});
+            } else if (is(".") || is("->")) {
+                auto op = take();
+                if (!id()) error("expected member name");
+                left = node(start, "access", {left, leaf("name")}, op);
+            } else if (is("++") || is("--")) {
+                auto op = take();
+                left = node(start, "postfix", {left}, op);
+            } else
+                break;
+        }
+        return left;
+    }
+    sh_id expr(int min = 1) {
+        Guard guard(depth);
+        size_t start = pos();
+        auto left = prefix();
+        while (precedence(word()) >= min) {
+            auto op = take();
+            int p = precedence(op);
+            if (op == "?") {
+                auto yes = expr();
+                need(":");
+                left = node(start, "conditional", {left, yes, expr(3)});
+            } else {
+                auto right = expr(p == 2 ? p : p + 1);
+                left = node(start, p == 2 ? "assignment" : "binary", {left, right}, op);
+            }
+        }
+        return left;
+    }
+    sh_id compound(const vector<string> &params = {}) {
+        auto start = pos();
+        need("{");
+        scopes.emplace_back();
+        for (auto &s : params)
+            scopes.back()[s] = false;
+        Ids ch;
+        while (!eat("}")) {
+            if (cursor.atEnd()) error("missing '}'");
+            auto checkpoint = pos();
+            size_t mark = ast.nodes.size();
+            if (attr()) attributes();
+            bool decl = declarationStart() && word(1) != ":";
+            cursor.restore(checkpoint);
+            ast.nodes.resize(mark);
+            if (decl)
+                ch.push_back(declaration());
+            else if (auto ext = extension(SH_DECLARATION); ext != SH_NONE)
+                ch.push_back(ext);
+            else
+                ch.push_back(statement(true));
+        }
+        scopes.pop_back();
+        return node(start, "compound", std::move(ch));
+    }
+    sh_id paren() {
+        need("(");
+        auto value = expr();
+        need(")");
+        return value;
+    }
+    sh_id statement(bool blockItem = false) {
+        Guard guard(depth);
+        auto start = pos();
+        if (auto ext = extension(SH_STATEMENT); ext != SH_NONE) return ext;
+        if (attr()) {
+            auto ch = attributes();
+            ch.push_back(statement(blockItem));
+            return node(start, "attributed", std::move(ch));
+        }
+        if (is("{")) return compound();
+        string key = word();
+        Ids ch;
+        if ((id() && word(1) == ":") || is("case") || is("default")) {
+            take();
+            if (key == "case") ch.push_back(expr(3));
+            need(":");
+            if (!blockItem) ch.push_back(statement());
+            return node(start, "label", std::move(ch), key);
+        }
+        if (eat("if") || eat("switch") || eat("while")) {
+            ch.push_back(paren());
+            ch.push_back(statement());
+            if (key == "if" && eat("else")) ch.push_back(statement());
+        } else if (eat("do")) {
+            ch.push_back(statement());
+            need("while");
+            ch.push_back(paren());
+            need(";");
+        } else if (eat("for")) {
+            need("(");
+            scopes.emplace_back();
+            if (declarationStart() || attr())
+                ch.push_back(declaration());
+            else {
+                size_t p = pos();
+                Ids v;
+                if (!is(";")) v.push_back(expr());
+                need(";");
+                ch.push_back(node(p, "for-init", std::move(v)));
+            }
+            size_t p = pos();
+            Ids v;
+            if (!is(";")) v.push_back(expr());
+            need(";");
+            ch.push_back(node(p, "for-test", std::move(v)));
+            if (!is(")")) ch.push_back(expr());
+            need(")");
+            ch.push_back(statement());
+            scopes.pop_back();
+        } else if (eat("return")) {
+            if (!is(";")) ch.push_back(expr());
+            need(";");
+        } else if (eat("break") || eat("continue"))
+            need(";");
+        else if (eat("goto")) {
+            if (!id()) error("expected label");
+            ch.push_back(leaf("name"));
+            need(";");
+        } else {
+            key = "expression-statement";
+            if (!is(";")) ch.push_back(expr());
+            need(";");
+        }
+        return node(start, key, std::move(ch));
+    }
+    // Merge syntax spans with the original token stream. Every byte belongs
+    // to precisely one concrete leaf, including skipped pragmas and comments.
+    sh_id concrete(sh_id id, size_t &index) {
+        Guard guard(depth);
+        auto &tree = c.trees[SH_CST];
+        auto &n = ast.nodes[id];
+        Ids children;
+        size_t off = n.begin;
+        auto fill = [&](size_t end) {
+            while (off < end) {
+                size_t next = end;
+                string kind = "trivia";
+                if (index < raw.size() && raw[index].begin < end) {
+                    if (raw[index].begin > off)
+                        next = raw[index].begin;
+                    else {
+                        kind = category(raw[index].kind);
+                        next = raw[index++].end;
+                    }
+                }
+                require(off < next && next <= end, "overlapping concrete spans");
+                children.push_back(
+                    tree.add({kind, c.source.substr(off, next - off), off, next, {}}));
+                off = next;
+            }
+        };
+        for (auto child : n.children) {
+            fill(ast.nodes[child].begin);
+            children.push_back(concrete(child, index));
+            off = ast.nodes[child].end;
+        }
+        fill(n.end);
+        return tree.add({n.kind, "", n.begin, n.end, std::move(children)});
+    }
+
+  public:
+    explicit Parser(sh_context &ctx)
+        : c(ctx), ast(ctx.trees[SH_AST]), raw(tokenize(ctx.source)), cursor(symbols) {
+        static const std::map<string, string> digraphs = {
+            {"<:", "["}, {":>", "]"}, {"<%", "{"}, {"%>", "}"}};
+        for (size_t i = 0; i < raw.size(); ++i) {
+            auto x = raw[i];
+            if (one(x.s, {"#", "%:"}) && (!i || raw[i - 1].line != x.line) && i + 1 < raw.size() &&
+                raw[i + 1].is("pragma") && raw[i + 1].line == x.line) {
+                while (i + 1 < raw.size() && raw[i + 1].line == x.line)
+                    ++i;
+                continue;
+            }
+            if ((x.kind == literal || x.kind == character) && !validLiteral(x))
+                throw std::runtime_error(c.file + ":" + std::to_string(x.line) +
+                                         ": invalid quoted literal");
+            if (digraphs.contains(x.s)) x.s = digraphs.at(x.s);
+            symbols.push_back(ts.size());
+            ts.push_back(std::move(x));
+        }
+    }
+    void parse() {
+        Ids units;
+        while (!cursor.atEnd())
+            units.push_back(declaration(true));
+        ast.root = ast.add({"translation-unit", "", 0, c.source.size(), std::move(units)});
+        size_t index = 0;
+        c.trees[SH_CST].root = concrete(ast.root, index);
+    }
+};
+} // namespace
+void parse_c(sh_context &c) {
+    Parser(c).parse();
+}

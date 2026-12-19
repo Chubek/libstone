@@ -1,0 +1,423 @@
+#include "condition.hpp"
+#include "config.hpp"
+#include <sstream>
+#include "macros.hpp"
+#include <filesystem>
+#include <fstream>
+#include <cstdio>
+
+namespace pp {
+namespace fs = std::filesystem;
+struct LogicalLine {
+    string text;
+    size_t line;
+};
+static vector<LogicalLine> lines(string_view input) {
+    if (input.starts_with("\xef\xbb\xbf")) input.remove_prefix(3);
+    vector<LogicalLine> result;
+    size_t n = 1;
+    while (!input.empty()) {
+        LogicalLine line{{}, n};
+        for (;;) {
+            auto pos = input.find_first_of("\r\n");
+            line.text += input.substr(0, pos);
+            if (pos == string_view::npos) {
+                input = {};
+                break;
+            }
+            input.remove_prefix(pos + (input.substr(pos).starts_with("\r\n") ? 2 : 1));
+            ++n;
+            if (!line.text.ends_with('\\')) break;
+            line.text.pop_back();
+        }
+        result.push_back(std::move(line));
+        require(result.size() <= 2000000, "line budget exceeded");
+    }
+    return result;
+}
+struct Resource {
+    fs::path path;
+    uint64_t count = limit;
+    Tokens prefix, suffix, empty;
+    bool supported = true;
+};
+struct Branch {
+    bool parent, active, taken, otherwise = false;
+};
+
+class Preprocessor : public Macros {
+    sh_context &c;
+    std::set<fs::path> once, included;
+    fs::path physical;
+    size_t current = 1, total = 0;
+    void mark(size_t line) {
+        auto filename = &*c.filenames.insert(file).first;
+        c.origins.push_back({c.source.size(), line, filename});
+    }
+    void append(string_view s) {
+        require(s.size() <= limit - c.source.size(), "preprocessed output too large");
+        c.source += s;
+    }
+    Resource locate(Tokens args, bool embed, bool probe = false, bool next = false) {
+        if (args.empty() || (!args[0].is("<") && args[0].kind != literal)) args = expand(args);
+        require(!args.empty(), "missing resource name");
+        bool local = args[0].kind == literal;
+        size_t i = 1;
+        string name;
+        if (local)
+            name = args[0].s.substr(1, args[0].s.size() - 2);
+        else {
+            require(args[0].is("<"), "expected header name");
+            while (i < args.size() && !args[i].is(">"))
+                name += args[i++].s;
+            require(i++ < args.size(), "missing '>'");
+        }
+        require(!name.empty(), "empty resource name");
+        Resource r;
+        auto params = expand(slice(args, i));
+        std::set<string> seen;
+        for (size_t j = 0; j < params.size();) {
+            require(embed, "tokens after header name");
+            string key = params[j++].s;
+            if (j + 1 < params.size() && params[j].is("::")) {
+                key += "::" + params[j + 1].s;
+                j += 2;
+            }
+            if (key.size() > 4 && key.starts_with("__") && key.ends_with("__"))
+                key = key.substr(2, key.size() - 4);
+            require(seen.insert(key).second, "duplicate embed parameter");
+            Tokens data;
+            if (j < params.size() && params[j].is("(")) {
+                size_t end = closing(params, j);
+                data = slice(params, j + 1, end);
+                j = end + 1;
+            } else
+                require(!one(key, {"limit", "prefix", "suffix", "if_empty"}),
+                        "missing embed arguments");
+            if (key == "limit") {
+                r.count = Condition(data).eval();
+                require(r.count <= INT64_MAX, "negative embed limit");
+            } else if (key == "prefix")
+                r.prefix = data;
+            else if (key == "suffix")
+                r.suffix = data;
+            else if (key == "if_empty")
+                r.empty = data;
+            else {
+                require(probe, "unsupported embed parameter: " + key);
+                r.supported = false;
+            }
+        }
+        vector<fs::path> paths;
+        if (!next && (local || fs::path(name).is_absolute()))
+            paths.push_back(physical.parent_path());
+        for (auto &p : c.includes)
+            paths.emplace_back(p);
+        if (!c.no_system && !embed) {
+            std::istringstream system(shiba_includes);
+            string dir;
+            while (std::getline(system, dir, ';'))
+                if (!dir.empty()) paths.emplace_back(dir);
+        }
+        for (auto &dir : paths) {
+            if (next) {
+                if (fs::weakly_canonical(dir) == fs::weakly_canonical(physical.parent_path()))
+                    next = false;
+                continue;
+            }
+            std::error_code ec;
+            if (fs::is_regular_file(dir / name, ec)) {
+                r.path = fs::canonical(dir / name);
+                break;
+            }
+        }
+        require(probe || !r.path.empty(), "resource not found: " + name);
+        return r;
+    }
+    bool condition(const Tokens &raw) {
+        Tokens temp;
+        for (size_t i = 0; i < raw.size(); ++i) {
+            if (!raw[i].is("defined")) {
+                temp.push_back(raw[i]);
+                continue;
+            }
+            bool paren = ++i < raw.size() && raw[i].is("(");
+            if (paren) ++i;
+            require(i < raw.size() && raw[i].kind == ident, "defined needs a name");
+            temp.push_back(synthetic(defined(raw[i].s) ? "1" : "0", number, current));
+            if (paren) require(++i < raw.size() && raw[i].is(")"), "defined needs ')'");
+        }
+        auto t = expand(temp);
+        Tokens final;
+        for (size_t i = 0; i < t.size(); ++i) {
+            auto &x = t[i];
+            if (!one(x.s,
+                     {"__has_include", "__has_include_next", "__has_embed", "__has_c_attribute"})) {
+                final.push_back(x);
+                continue;
+            }
+            size_t end = closing(t, i + 1);
+            Tokens arg = slice(t, i + 2, end);
+            unsigned value = 0;
+            if (x.is("__has_c_attribute")) {
+                string key = spell(arg, true);
+                if (key.size() > 4 && key.starts_with("__") && key.ends_with("__"))
+                    key = key.substr(2, key.size() - 4);
+                if (one(key, {"deprecated", "fallthrough", "maybe_unused"})) value = 201904;
+                if (key == "nodiscard") value = 202003;
+                if (one(key, {"noreturn", "_Noreturn"})) value = 202202;
+                if (one(key, {"reproducible", "unsequenced"})) value = 202207;
+            } else {
+                auto r = locate(arg, x.is("__has_embed"), true, x.is("__has_include_next"));
+                if (r.supported && !r.path.empty())
+                    value = x.is("__has_embed") && (!r.count || !fs::file_size(r.path)) ? 2 : 1;
+            }
+            final.push_back(synthetic(std::to_string(value), number, current));
+            i = end;
+        }
+        return Condition(final).eval() != 0;
+    }
+    void embed(const Resource &r) {
+        mark(current);
+        std::ifstream in(r.path, std::ios::binary);
+        require(bool(in), "cannot open embedded resource");
+        size_t size = std::min<uint64_t>(r.count, fs::file_size(r.path));
+        if (!size)
+            append(spell(r.empty));
+        else {
+            append(spell(r.prefix));
+            for (size_t i = 0; i < size; ++i) {
+                int b = in.get();
+                require(b >= 0, "cannot read embedded resource");
+                append(i ? "," : " ");
+                append(std::to_string(b));
+            }
+            append(" ");
+            append(spell(r.suffix));
+        }
+        append("\n");
+    }
+    void pragma(const Tokens &t, size_t line) {
+        if (t.empty()) return;
+        mark(line);
+        auto name = t[0].s, arg = spell(slice(t, 1), true);
+        c.pragmas.push_back({name, arg, line});
+        if (name == "once")
+            once.insert(fs::weakly_canonical(physical));
+        else if (c.hooks.contains({SH_PRAGMA, name})) {
+            append(c.invoke(SH_PRAGMA, name, arg, arg, line));
+            append("\n");
+        } else if (name == "shiba" && t.size() > 1 && t[1].is("error"))
+            throw std::runtime_error(arg);
+        else {
+            append("#pragma ");
+            append(spell(t, true));
+            append("\n");
+        }
+    }
+    void flush(Tokens &pending) {
+        if (pending.empty()) return;
+        auto t = expand(pending);
+        pending.clear();
+        size_t previous = 0;
+        for (size_t i = 0; i < t.size(); ++i) {
+            auto &x = t[i];
+            if (x.kind == other && x.s.find_first_of("\\\"'") != string::npos)
+                throw std::runtime_error("invalid token or unterminated literal");
+            if (x.is("_Pragma")) {
+                require(i + 3 < t.size() && t[i + 1].is("(") && t[i + 2].kind == literal &&
+                            t[i + 3].is(")"),
+                        "bad _Pragma");
+                auto &s = t[i + 2].s;
+                string inner;
+                for (size_t j = s.find('"') + 1; j + 1 < s.size(); ++j) {
+                    if (s[j] == '\\' && (s[j + 1] == '\\' || s[j + 1] == '"')) ++j;
+                    inner += s[j];
+                }
+                if (previous) append("\n");
+                pragma(tokenize(inner), x.line);
+                previous = 0;
+                i += 3;
+            } else {
+                if (previous) append(previous != x.line ? "\n" : " ");
+                if (previous != x.line) mark(x.line);
+                append(x.s);
+                previous = x.line;
+            }
+        }
+        if (previous) append("\n");
+    }
+    void process(string_view text, const fs::path &path, size_t first, unsigned depth) {
+        require(depth <= 100 && text.size() <= limit - total, "include/extension budget exceeded");
+        total += text.size();
+        auto savedFile = file;
+        auto savedPath = physical;
+        auto savedLine = current;
+        physical = path;
+        file = path.string();
+        c.logicalFile = file;
+        int64_t delta = first - 1;
+        vector<Branch> branches;
+        require(text.find(char(0)) == string_view::npos, "NUL in source");
+        Tokens pending;
+        bool comment = false;
+        auto input = lines(text);
+        for (size_t i = 0; i < input.size(); ++i) {
+            current = input[i].line + delta;
+            auto t = scan(input[i].text, comment, current);
+            if (t.empty()) continue;
+            bool live = branches.empty() || branches.back().active;
+            if (!hash(t.front())) {
+                if (live) {
+                    if (!pending.empty()) t[0].space = true;
+                    pending.insert(pending.end(), t.begin(), t.end());
+                    require(pending.size() <= 2000000, "token budget exceeded");
+                }
+                continue;
+            }
+            flush(pending);
+            if (t.size() == 1) continue;
+            string cmd = t[1].s;
+            auto args = slice(t, 2);
+            auto test = [&] {
+                if (cmd == "if" || cmd == "elif") return condition(args);
+                require(args.size() == 1 && args[0].kind == ident, "expected macro name");
+                return defined(args[0].s) != cmd.ends_with("ndef");
+            };
+            if (one(cmd, {"if", "ifdef", "ifndef"})) {
+                bool ok = live && test();
+                branches.push_back({live, ok, ok});
+            } else if (one(cmd, {"elif", "elifdef", "elifndef", "else", "endif"})) {
+                require(!branches.empty(), "unmatched #" + cmd);
+                auto &b = branches.back();
+                if (cmd == "else" || cmd == "endif") require(args.empty(), "tokens after #" + cmd);
+                if (cmd == "endif") {
+                    branches.pop_back();
+                    continue;
+                }
+                require(!b.otherwise, "branch after #else");
+                b.otherwise = cmd == "else";
+                b.active = b.parent && !b.taken && (b.otherwise || test());
+                b.taken |= b.active;
+            } else if (cmd == "begin") {
+                require(args.size() >= 3 && args[0].is("(") && args[1].kind == ident &&
+                            args.back().is(")"),
+                        "expected #begin(language, options)");
+                auto name = args[1].s;
+                string opts = spell(slice(args, 2, args.size() - 1), true), body;
+                if (opts.starts_with(",")) opts.erase(0, 1);
+                for (++i; i < input.size(); ++i) {
+                    auto &s = input[i].text;
+                    auto p = s.find_first_not_of(" \t");
+                    if (p != string::npos && s[p] == '#') {
+                        auto end = tokenize(s);
+                        if (end.size() > 1 && end[1].is("end")) {
+                            require(end.size() == 5 && end[2].is("(") && end[3].is(name) &&
+                                        end[4].is(")"),
+                                    "mismatched #end(" + name + ")");
+                            break;
+                        }
+                    }
+                    if (name == "Lua" && p != string::npos && s.compare(p, 2, "//") == 0)
+                        body += "\n";
+                    else
+                        body += s + "\n";
+                }
+                require(i < input.size(), "unterminated #begin(" + name + ")");
+                if (live) {
+                    // A complete translation-unit prefix is available for AST queries.
+                    sh_context snapshot;
+                    snapshot.source = c.source;
+                    snapshot.file = file;
+                    snapshot.atx = c.atx;
+                    try {
+                        parse_c(snapshot);
+                        c.trees[0] = std::move(snapshot.trees[0]);
+                    } catch (const std::runtime_error &) {
+                        c.trees[0] = Tree{};
+                    }
+                    auto generated = c.invoke(SH_BLOCK, name, opts, body, current);
+                    c.trees[0] = Tree{};
+                    process(generated, path, current, depth + 1);
+                }
+            } else if (!live)
+                continue;
+            else if (cmd == "define")
+                define(args);
+            else if (cmd == "undef") {
+                require(args.size() == 1 && args[0].kind == ident, "bad #undef");
+                defs.erase(args[0].s);
+            } else if (cmd == "pragma")
+                pragma(args, current);
+            else if (cmd == "error")
+                throw std::runtime_error("#error " + spell(args, true));
+            else if (cmd == "warning")
+                std::fprintf(stderr, "%s:%zu: warning: %s\n", file.c_str(), current,
+                             spell(args, true).c_str());
+            else if (cmd == "include" || cmd == "import" || cmd == "include_next") {
+                require(cmd != "import" || c.imports, "#import disabled");
+                auto r = locate(args, false, false, cmd == "include_next");
+                if (once.contains(r.path)) continue;
+                if (cmd == "import") {
+                    once.insert(r.path);
+                    if (included.contains(r.path)) continue;
+                }
+                included.insert(r.path);
+                auto n = fs::file_size(r.path);
+                require(n <= limit - total, "header too large");
+                std::ifstream in(r.path, std::ios::binary);
+                string header(n, '\0');
+                require(bool(in.read(header.data(), n)), "cannot read header");
+                process(header, r.path, 1, depth + 1);
+            } else if (cmd == "embed")
+                embed(locate(args, true));
+            else if (cmd == "line") {
+                auto a = expand(args);
+                require(!a.empty() && a.size() <= 2 && a[0].kind == number &&
+                            a[0].s.find_first_not_of("0123456789") == string::npos,
+                        "bad #line");
+                auto n = std::stoll(a[0].s);
+                require(n > 0 && n <= INT32_MAX, "#line out of range");
+                if (a.size() == 2) {
+                    require(a[1].kind == literal, "bad #line filename");
+                    file = a[1].s.substr(1, a[1].s.size() - 2);
+                    c.logicalFile = file;
+                }
+                if (i + 1 < input.size()) delta = n - int64_t(input[i + 1].line);
+            } else {
+                auto arg = spell(args, true);
+                auto generated = c.invoke(SH_DIRECTIVE, cmd, arg, arg, current);
+                process(generated, path, current, depth + 1);
+            }
+        }
+        require(!comment, "unterminated comment");
+        require(branches.empty(), "missing #endif");
+        flush(pending);
+        file = savedFile;
+        c.logicalFile = file;
+        physical = savedPath;
+        current = savedLine;
+    }
+
+  public:
+    explicit Preprocessor(sh_context &ctx) : c(ctx) {}
+    void run() {
+        for (auto d : c.defines) {
+            size_t pos = d.find('=');
+            if (pos == string::npos)
+                d += " 1";
+            else
+                d[pos] = ' ';
+            define(tokenize(d));
+        }
+        try {
+            process(c.original, c.file, 1, 0);
+        } catch (const std::exception &e) {
+            throw std::runtime_error(file + ":" + std::to_string(current) + ": " + e.what());
+        }
+    }
+};
+} // namespace pp
+void sh_context::preprocess() {
+    pp::Preprocessor(*this).run();
+}

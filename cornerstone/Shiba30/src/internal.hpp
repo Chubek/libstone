@@ -1,0 +1,116 @@
+#pragma once
+#include "shiba30.h"
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+using std::string;
+using std::string_view;
+using std::vector;
+using Ids = vector<sh_id>;
+inline void require(bool test, const string &message) {
+    if (!test) throw std::runtime_error(message);
+}
+constexpr size_t limit = 64u << 20;
+struct Node {
+    string kind, text;
+    size_t begin, end;
+    Ids children;
+    sh_node view() const {
+        return {kind.c_str(), text.c_str(), begin, end, children.data(), children.size()};
+    }
+};
+struct Tree {
+    std::deque<Node> nodes;
+    sh_id root = SH_NONE;
+    sh_id add(Node n) {
+        require(nodes.size() < 2000000, "tree exceeds node limit");
+        nodes.push_back(std::move(n));
+        return sh_id(nodes.size() - 1);
+    }
+};
+struct Pragma {
+    string name, arg;
+    size_t line;
+};
+struct Insn {
+    string op, text;
+    sh_id origin;
+};
+struct Edge {
+    sh_id from, to;
+    string relation;
+};
+struct Atx;
+struct Handler {
+    sh_handler fn = nullptr;
+    void *user = nullptr;
+    string language, script;
+};
+struct sh_context {
+    string error, file, original, source, output, payload;
+    string pipeline, language = "c23", target, format, sink, path;
+    bool no_pp = false, imports = false, no_system = false, no_scripts = false, running = false;
+    vector<string> includes, defines;
+    std::map<std::pair<sh_hook, string>, Handler> hooks;
+    std::map<sh_phase, vector<std::pair<sh_pass, void *>>> passes;
+    std::map<string, std::pair<size_t, size_t>> contracts;
+    vector<std::shared_ptr<Atx>> atx;
+    Tree trees[2];
+    std::deque<Insn> ir;
+    std::deque<Edge> edges;
+    std::deque<Pragma> pragmas;
+    struct Origin {
+        size_t offset, line;
+        const string *name;
+    };
+    std::set<string> filenames;
+    vector<Origin> origins;
+    string logicalFile;
+    enum Stage { idle, input, prepared, parsed, transformed, adapted, rendered, done } stage = idle;
+    void check(bool result, const string &msg) const {
+        require(result && error.empty(), error.empty() ? msg : error);
+    }
+    template <class F> int protect(F f) noexcept {
+        try {
+            f();
+            return 1;
+        } catch (const std::exception &e) {
+            try {
+                error = e.what();
+            } catch (...) {
+            }
+        } catch (...) {
+            try {
+                error = "unknown exception";
+            } catch (...) {
+            }
+        }
+        return 0;
+    }
+    string invoke(sh_hook, const string &, const string &, string_view, size_t = 0);
+    string script(const string &, const string &, const string &, size_t, string_view = {});
+    void validate();
+    void passesFor(sh_phase);
+    void adapt();
+    void parse();
+    void preprocess();
+    void render();
+    void deliver();
+    void run();
+};
+void parse_c(sh_context &);
+void register_atx(sh_context &, sh_slot, const char *, const char *);
+string xml_tree(const sh_context &);
+extern "C" int stream_xml(const char *, size_t, sh_event, void *);
