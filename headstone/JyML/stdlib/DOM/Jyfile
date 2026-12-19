@@ -1,0 +1,10 @@
+{
+  "name": "DOM",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/DOM.mjs",
+      "kind": "module"
+    }
+  }
+}

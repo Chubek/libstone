@@ -1,0 +1,10 @@
+{
+  "name": "TTY",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/TTY.mjs",
+      "kind": "module"
+    }
+  }
+}

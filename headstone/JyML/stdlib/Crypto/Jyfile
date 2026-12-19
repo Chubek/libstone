@@ -1,0 +1,10 @@
+{
+  "name": "Crypto",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Crypto.mjs",
+      "kind": "module"
+    }
+  }
+}

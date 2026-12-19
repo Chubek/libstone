@@ -1,0 +1,10 @@
+{
+  "name": "Fetch",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Fetch.mjs",
+      "kind": "module"
+    }
+  }
+}

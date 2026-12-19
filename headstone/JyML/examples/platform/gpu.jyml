@@ -1,0 +1,7 @@
+import "std:WebGPU" as GPU;;
+import "std:Diagnostics";;
+module G = GPU.Api;;
+let shader = "@group(0) @binding(0) var<storage, read_write> data: array<f32>; @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3<u32>) { if (id.x < arrayLength(&data)) { data[id.x] = data[id.x] * 2.0; } }";;
+let report message = Diagnostics.error message;;
+let run device = Promise.observe (fun values -> let () = G.release device in Diagnostics.info "GPU compute completed") (fun error -> let () = G.release device in report error) (G.compute_f32 device shader "main" [|1.0; 2.0; 3.0; 4.0|] 4);;
+let () = if G.available () then Promise.observe run report (G.open_device ()) else report "WebGPU unavailable";;

@@ -1,0 +1,2 @@
+external quote : string -> string = "../../runtime/stdlib.mjs" "shell_quote";;
+external join : string array -> string = "../../runtime/stdlib.mjs" "shell_join";;

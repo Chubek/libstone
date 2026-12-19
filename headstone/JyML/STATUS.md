@@ -240,3 +240,35 @@ Programs importing foreign JavaScript can use ES module output.
 | Debug audit | UBSan reported no errors on 500 seeded malformed sources. Regression tests cover curried-pattern tail calls and trap ordering, phantom signature parameters, malformed imports, DOM replacement, Promise handling, and attribute validation. `higher-order-tail.jyml` now returns `100000n` with and without `-O2`. |
 | Final language assertions in `make check-release` | [`opaque-alias.jyml`](tests/release/opaque-alias.jyml) compiles and returns `42n`. [`opaque-escape.jyml`](tests/release/opaque-escape.jyml) is rejected at the attempt to use the implementation type. The higher-order tail assertion passes. |
 | Module signature regressions | Node verified parameterized seals, higher-order representations, nested signatures, and projected recursive variants in default and `-O2` builds. The REPL checked opacity and recovered after a rejected phrase from `/tmp/opencode`. |
+
+## Platform extension — Standard libraries, WebAssembly, WebGPU and Jyfile
+
+- Filled all 26 existing stdlib package directories with typed source and
+  Jyfile manifests. Added installed, canonical `std:Name` source resolution,
+  embedding for shipped host modules, and documentation in docs/platform.md.
+- Added real native WebAssembly validation, import-free instantiation,
+  single-scalar numeric call wrappers, memory snapshots/growth and explicit
+  lifetime. Added native WebGPU device acquisition, f32 storage-buffer compute,
+  basic canvas drawing, error propagation, and resource disposal.
+- Added `jybuild` for JSON Jyfile module, HTML and test targets, local source
+  linking, parallel builds, safe output paths, check/run/test/list/clean,
+  installation and source/runtime distribution.
+- Added `check-platform`, `check-webgpu`, platform runtime and install
+  assertions, and the executable examples/platform project.
+
+| Command/run | Observed result |
+|---|---|
+| Before changes: `make clean && make -j2 check` | Compiler built; Gates 1–3 passed; Gate 4 blocked by missing Firefox. |
+| Amalgam8 SDK unittest discovery | All 44 tests passed. |
+| After changes: `JYML_BROWSERS=chromium make -j2 check-8` | Gates 1–3 passed; Gate 4 failed to start Chromium (launcher exists, executable is missing). |
+| `make check-platform` | Passed: all 26 packages checked, optimized/unoptimized execution, native WASM add returned 42, memory/error checks, standard-library values/errors, standalone output, Jyfile validation, simulated GPU compute/render lifecycle. |
+| `python3 tests/check_cli.py` | Passed. |
+| `python3 tests/check_install.py` | Passed after disabling bytecode generation in the project driver: relocated installed stdlib imports and project driver, uninstall. |
+| `python3 tests/check_regressions.py` | Browser portion blocked by missing Firefox. |
+| `python3 tests/check_webgpu.py` | JyML WebGPU fixture compiled; real browser launch blocked by missing Firefox. Native GPU execution not verified in this environment. |
+
+This increment is a host-runtime integration rather than a WASM/WGSL
+compiler backend. See the platform reference for exclusions (including
+WASI, imported WASM capabilities, full TOML/YAML, generic channels, advanced
+render resources, and remote package resolution). Tests do not claim GPU
+hardware conformance or a fully passing cumulative release gate.

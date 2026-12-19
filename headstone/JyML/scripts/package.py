@@ -14,14 +14,14 @@ from jymlc import ROOT, VERSION
 
 REPO = ROOT.parents[1]
 AM8 = REPO / 'cornerstone/Amalgam8'
-LAUNCHER = '../lib/jyml/scripts/jymlc.py'
+LAUNCHERS = {name: f'../lib/jyml/scripts/{name}.py' for name in ('jymlc', 'jybuild')}
 MANIFEST = Path('lib/jyml/install-files')
 
 
 def files_below(directory):
     for path in sorted(directory.rglob('*')):
         relative = path.relative_to(directory)
-        if path.is_file() and all(not part.startswith('.') and part != '__pycache__'
+        if path.is_file() and all(not part.startswith('.') and part not in ('__pycache__', 'build')
                                   for part in relative.parts):
             yield path
 
@@ -34,7 +34,7 @@ def source_files():
         yield from files_below(AM8 / folder)
     for name in ('Makefile', 'README.md', 'STATUS.md', 'AGENTS.md'):
         yield ROOT / name
-    for folder in ('src', 'scripts', 'runtime', 'examples', 'tests', 'docs', 'addons'):
+    for folder in ('src', 'scripts', 'runtime', 'examples', 'tests', 'docs', 'addons', 'stdlib'):
         yield from files_below(ROOT / folder)
 
 
@@ -42,10 +42,13 @@ def runtime_files():
     base = Path('lib/jyml')
     yield ROOT / 'build/parser', base / 'build/parser', 0o755
     yield ROOT / 'scripts/jymlc.py', base / 'scripts/jymlc.py', 0o755
+    yield ROOT / 'scripts/jybuild.py', base / 'scripts/jybuild.py', 0o755
     yield ROOT / 'scripts/repl.mjs', base / 'scripts/repl.mjs', 0o644
     yield REPO / 'LICENSE', base / 'LICENSE', 0o644
     for path in files_below(ROOT / 'runtime'):
         yield path, base / 'runtime' / path.relative_to(ROOT / 'runtime'), 0o644
+    for path in files_below(ROOT / 'stdlib'):
+        yield path, base / 'stdlib' / path.relative_to(ROOT / 'stdlib'), 0o644
     for folder in ('SDK/am8sdk', 'targets'):
         for path in files_below(AM8 / folder):
             yield path, base / 'am8' / path.relative_to(AM8), 0o644
@@ -74,8 +77,8 @@ def check_directories(prefix, relative):
             raise ValueError(f'{directory} is not a regular install directory')
 
 
-def check_launcher(path):
-    if os.path.lexists(path) and (not path.is_symlink() or os.readlink(path) != LAUNCHER):
+def check_launcher(path, target):
+    if os.path.lexists(path) and (not path.is_symlink() or os.readlink(path) != target):
         raise ValueError(f'{path} already exists and is not the JyML launcher')
 
 
@@ -89,9 +92,9 @@ def write_manifest(prefix, paths):
 
 
 def install(prefix):
-    launcher = prefix / 'bin/jymlc'
     check_directories(prefix, Path('bin'))
-    check_launcher(launcher)
+    for name, target in LAUNCHERS.items():
+        check_launcher(prefix / 'bin' / name, target)
     old_files = set(existing_manifest(prefix))
     payload = list(runtime_files())
     paths = {relative for _, relative, _ in payload}
@@ -120,9 +123,11 @@ def install(prefix):
     if old_files - paths:
         remove_files(prefix, old_files - paths)
         write_manifest(prefix, paths)
-    launcher.parent.mkdir(parents=True, exist_ok=True)
-    if not launcher.is_symlink():
-        launcher.symlink_to(LAUNCHER)
+    (prefix / 'bin').mkdir(parents=True, exist_ok=True)
+    for name, target in LAUNCHERS.items():
+        launcher = prefix / 'bin' / name
+        if not launcher.is_symlink():
+            launcher.symlink_to(target)
 
 
 def remove_files(prefix, paths):
@@ -139,11 +144,12 @@ def remove_files(prefix, paths):
 
 
 def uninstall(prefix):
-    launcher = prefix / 'bin/jymlc'
     check_directories(prefix, Path('bin'))
-    check_launcher(launcher)
+    for name, target in LAUNCHERS.items():
+        check_launcher(prefix / 'bin' / name, target)
     paths = existing_manifest(prefix)
-    launcher.unlink(missing_ok=True)
+    for name in LAUNCHERS:
+        (prefix / 'bin' / name).unlink(missing_ok=True)
     remove_files(prefix, paths)
     (prefix / MANIFEST).unlink(missing_ok=True)
     install_dir = prefix / MANIFEST.parent

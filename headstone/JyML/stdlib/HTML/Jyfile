@@ -1,0 +1,10 @@
+{
+  "name": "HTML",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/HTML.mjs",
+      "kind": "module"
+    }
+  }
+}

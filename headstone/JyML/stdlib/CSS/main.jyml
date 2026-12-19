@@ -1,0 +1,2 @@
+let select context selector = Selector.select context selector;;
+let select_all context selector = Selector.selectAll context selector;;

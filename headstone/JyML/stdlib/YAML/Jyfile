@@ -1,0 +1,10 @@
+{
+  "name": "YAML",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/YAML.mjs",
+      "kind": "module"
+    }
+  }
+}

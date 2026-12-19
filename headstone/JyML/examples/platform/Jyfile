@@ -1,0 +1,7 @@
+{
+  "name": "platform-demo",
+  "targets": {
+    "wasm": {"entry": "main.jyml", "output": "build/wasm.mjs", "kind": "module", "optimize": true},
+    "gpu": {"entry": "gpu.jyml", "output": "build/gpu.html", "kind": "html"}
+  }
+}

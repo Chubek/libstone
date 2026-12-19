@@ -1,0 +1,10 @@
+{
+  "name": "Hashtable",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Hashtable.mjs",
+      "kind": "module"
+    }
+  }
+}

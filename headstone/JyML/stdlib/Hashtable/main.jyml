@@ -1,0 +1,17 @@
+module Api : sig
+  type t;;
+  val create : unit -> t;;
+  val set : t -> string -> string -> unit;;
+  val get : t -> string -> string option;;
+  val remove : t -> string -> bool;;
+  val size : t -> int;;
+  val release : t -> unit;;
+end = struct
+  type t = int;;
+external create : unit -> t = "../../runtime/stdlib.mjs" "table_create";;
+external set : t -> string -> string -> unit = "../../runtime/stdlib.mjs" "table_set";;
+external get : t -> string -> string option = "../../runtime/stdlib.mjs" "table_get";;
+external remove : t -> string -> bool = "../../runtime/stdlib.mjs" "table_remove";;
+external size : t -> int = "../../runtime/stdlib.mjs" "table_size";;
+external release : t -> unit = "../../runtime/stdlib.mjs" "table_release";;
+end;;

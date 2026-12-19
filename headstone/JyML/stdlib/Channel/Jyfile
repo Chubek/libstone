@@ -1,0 +1,10 @@
+{
+  "name": "Channel",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Channel.mjs",
+      "kind": "module"
+    }
+  }
+}

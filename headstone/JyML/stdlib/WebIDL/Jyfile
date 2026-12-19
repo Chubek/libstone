@@ -1,0 +1,10 @@
+{
+  "name": "WebIDL",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/WebIDL.mjs",
+      "kind": "module"
+    }
+  }
+}

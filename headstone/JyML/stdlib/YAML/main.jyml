@@ -1,0 +1,1 @@
+external parse_flat : string -> (string, string) result = "../../runtime/stdlib.mjs" "yaml_flat";;

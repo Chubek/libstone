@@ -1,0 +1,10 @@
+{
+  "name": "URL",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/URL.mjs",
+      "kind": "module"
+    }
+  }
+}

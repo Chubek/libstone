@@ -1,0 +1,10 @@
+{
+  "name": "XPath",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/XPath.mjs",
+      "kind": "module"
+    }
+  }
+}

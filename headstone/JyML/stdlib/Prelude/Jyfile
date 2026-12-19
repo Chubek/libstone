@@ -1,0 +1,10 @@
+{
+  "name": "Prelude",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Prelude.mjs",
+      "kind": "module"
+    }
+  }
+}

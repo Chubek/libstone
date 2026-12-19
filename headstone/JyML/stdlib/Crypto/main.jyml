@@ -1,0 +1,2 @@
+external sha256 : bytes -> bytes Promise = "../../runtime/stdlib.mjs" "crypto_sha256";;
+external random : int -> bytes = "../../runtime/stdlib.mjs" "crypto_random";;

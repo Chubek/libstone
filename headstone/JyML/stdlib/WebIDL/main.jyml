@@ -1,0 +1,3 @@
+external u32 : int -> int = "../../runtime/stdlib.mjs" "webidl_u32";;
+external i32 : int -> int = "../../runtime/stdlib.mjs" "webidl_i32";;
+external finite : float -> float = "../../runtime/stdlib.mjs" "webidl_finite";;

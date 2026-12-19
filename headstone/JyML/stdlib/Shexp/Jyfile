@@ -1,0 +1,10 @@
+{
+  "name": "Shexp",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Shexp.mjs",
+      "kind": "module"
+    }
+  }
+}

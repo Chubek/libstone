@@ -1,0 +1,1 @@
+external sleep : int -> unit Promise = "../../runtime/stdlib.mjs" "delay";;

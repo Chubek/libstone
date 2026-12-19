@@ -1,0 +1,10 @@
+{
+  "name": "WebAssembly",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/WebAssembly.mjs",
+      "kind": "module"
+    }
+  }
+}

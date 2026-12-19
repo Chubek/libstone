@@ -1,0 +1,4 @@
+external info : string -> unit = "../../runtime/stdlib.mjs" "log_info";;
+external error : string -> unit = "../../runtime/stdlib.mjs" "log_error";;
+external monotonic_ms : unit -> float = "../../runtime/stdlib.mjs" "monotonic_ms";;
+external epoch_ms : unit -> int = "../../runtime/stdlib.mjs" "epoch_ms";;

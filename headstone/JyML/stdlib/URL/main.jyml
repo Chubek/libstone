@@ -1,0 +1,4 @@
+external resolve : string -> string -> (string, string) result = "../../runtime/stdlib.mjs" "url_resolve";;
+external origin : string -> (string, string) result = "../../runtime/stdlib.mjs" "url_origin";;
+external encode : string -> string = "../../runtime/stdlib.mjs" "url_encode";;
+external decode : string -> (string, string) result = "../../runtime/stdlib.mjs" "url_decode";;

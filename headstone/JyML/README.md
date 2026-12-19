@@ -72,3 +72,21 @@ the cumulative gates, including the multi-module example in Firefox and
 Chromium. `make check-release` rebuilds from the source distribution and
 verifies both browsers, repeat builds, syntax packs, and installation.
 See [STATUS.md](STATUS.md) for verification details.
+
+
+## Platform libraries and project builds
+
+Use `import "std:Basis"` (or any of the 26 shipped packages) for the
+standard library. WebAssembly and WebGPU use native host runtimes with
+checked JyML interfaces. `jybuild` builds projects described by a JSON
+`Jyfile`, and is included in installation and distribution.
+
+```sh
+make check-platform
+build/jybuild -f examples/platform/Jyfile -j2 build
+build/jybuild -f examples/platform/Jyfile run wasm
+make check-webgpu JYML_BROWSERS=chromium
+```
+
+See [Platform libraries and builds](docs/platform.md) for all APIs, the
+manifest format, examples, capabilities, and limitations.

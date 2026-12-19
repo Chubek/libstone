@@ -1,0 +1,10 @@
+{
+  "name": "Unicode",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Unicode.mjs",
+      "kind": "module"
+    }
+  }
+}

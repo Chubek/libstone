@@ -1,0 +1,15 @@
+module Api : sig
+  type t;;
+  val create : unit -> t;;
+  val send : t -> string -> unit;;
+  val receive : t -> string option Promise;;
+  val close : t -> unit;;
+  val release : t -> unit;;
+end = struct
+  type t = int;;
+external create : unit -> t = "../../runtime/stdlib.mjs" "channel_create";;
+external send : t -> string -> unit = "../../runtime/stdlib.mjs" "channel_send";;
+external receive : t -> string option Promise = "../../runtime/stdlib.mjs" "channel_receive";;
+external close : t -> unit = "../../runtime/stdlib.mjs" "channel_close";;
+external release : t -> unit = "../../runtime/stdlib.mjs" "channel_release";;
+end;;

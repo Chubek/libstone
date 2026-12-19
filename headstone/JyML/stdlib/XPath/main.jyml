@@ -1,0 +1,1 @@
+let evaluate context query = XPath.evaluate context query;;

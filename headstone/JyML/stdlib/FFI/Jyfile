@@ -1,0 +1,10 @@
+{
+  "name": "FFI",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/FFI.mjs",
+      "kind": "module"
+    }
+  }
+}

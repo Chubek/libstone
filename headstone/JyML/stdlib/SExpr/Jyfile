@@ -1,0 +1,10 @@
+{
+  "name": "SExpr",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/SExpr.mjs",
+      "kind": "module"
+    }
+  }
+}

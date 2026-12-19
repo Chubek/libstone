@@ -49,6 +49,16 @@ with tempfile.TemporaryDirectory(prefix='jyml-install-') as temporary:
                capture_output=True)
     assert repl.stdout.endswith(b'- : int = 42\n'), repl
 
+    assert shutil.which('jybuild', path=env['PATH']) == str(compiler.parent / 'jybuild')
+    platform = work / 'platform.jyml'
+    platform.write_text('import "std:Basis";; let answer = Basis.Int.format 42;;', encoding='utf-8')
+    run('jymlc', platform, '-o', work / 'platform.mjs', cwd=work, env=env)
+    run('node', '--input-type=module', '-e',
+        'import {answer} from "./platform.mjs"; if (answer !== "42") process.exit(1);', cwd=work)
+    (work / 'Jyfile').write_text('{"name":"installed","targets":{"main":{"entry":"platform.jyml","output":"build/main.mjs"}}}')
+    run('jybuild', 'build', cwd=work, env=env)
+    assert (work / 'build/main.mjs').is_file()
+
     moved.rename(prefix)
     run('node', '--input-type=module', '-e',
         'import {answer} from "./answer.mjs"; if (answer !== 42n) process.exit(1);', cwd=work)
@@ -65,6 +75,7 @@ with tempfile.TemporaryDirectory(prefix='jyml-install-') as temporary:
     run(*package, 'uninstall', *flags, cwd=work)
     run(*package, 'uninstall', *flags, cwd=work)
     assert not (prefix / 'bin/jymlc').is_symlink()
+    assert not (prefix / 'bin/jybuild').is_symlink()
     assert not (prefix / 'lib/jyml').exists()
     assert unrelated.read_text(encoding='utf-8') == 'leave me here'
 

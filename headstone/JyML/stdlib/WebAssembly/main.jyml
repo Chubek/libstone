@@ -1,0 +1,27 @@
+module Api : sig
+  type instance;;
+  val validate : bytes -> bool;;
+  val instantiate : bytes -> instance;;
+  val release : instance -> unit;;
+  val exports : instance -> string array;;
+  val call_i32 : instance -> string -> int array -> int;;
+  val call_i64 : instance -> string -> int array -> int;;
+  val call_f64 : instance -> string -> float array -> float;;
+  val memory_size : instance -> string -> int;;
+  val memory_grow : instance -> string -> int -> int;;
+  val read : instance -> string -> int -> int -> bytes;;
+  val write : instance -> string -> int -> bytes -> unit;;
+end = struct
+  type instance = int;;
+external validate : bytes -> bool = "../../runtime/wasm.mjs" "wasm_validate";;
+external instantiate : bytes -> instance = "../../runtime/wasm.mjs" "wasm_instantiate";;
+external release : instance -> unit = "../../runtime/wasm.mjs" "wasm_release";;
+external exports : instance -> string array = "../../runtime/wasm.mjs" "wasm_exports";;
+external call_i32 : instance -> string -> int array -> int = "../../runtime/wasm.mjs" "wasm_call_i32";;
+external call_i64 : instance -> string -> int array -> int = "../../runtime/wasm.mjs" "wasm_call_i64";;
+external call_f64 : instance -> string -> float array -> float = "../../runtime/wasm.mjs" "wasm_call_f64";;
+external memory_size : instance -> string -> int = "../../runtime/wasm.mjs" "wasm_memory_size";;
+external memory_grow : instance -> string -> int -> int = "../../runtime/wasm.mjs" "wasm_memory_grow";;
+external read : instance -> string -> int -> int -> bytes = "../../runtime/wasm.mjs" "wasm_read";;
+external write : instance -> string -> int -> bytes -> unit = "../../runtime/wasm.mjs" "wasm_write";;
+end;;

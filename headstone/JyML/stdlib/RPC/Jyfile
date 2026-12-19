@@ -1,0 +1,10 @@
+{
+  "name": "RPC",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/RPC.mjs",
+      "kind": "module"
+    }
+  }
+}

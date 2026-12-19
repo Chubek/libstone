@@ -1,0 +1,10 @@
+{
+  "name": "WebGPU",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/WebGPU.mjs",
+      "kind": "module"
+    }
+  }
+}

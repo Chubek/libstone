@@ -1,0 +1,17 @@
+module Api : sig
+  type device;;
+  val available : unit -> bool;;
+  val open_device : unit -> device Promise;;
+  val release : device -> unit;;
+  val compute_f32 : device -> string -> string -> float array -> int -> float array Promise;;
+  val render : device -> string -> string -> string -> string -> int -> float array -> unit Promise;;
+  val unconfigure : string -> unit;;
+end = struct
+  type device = int;;
+external available : unit -> bool = "../../runtime/webgpu.mjs" "gpu_available";;
+external open_device : unit -> device Promise = "../../runtime/webgpu.mjs" "gpu_open";;
+external release : device -> unit = "../../runtime/webgpu.mjs" "gpu_release";;
+external compute_f32 : device -> string -> string -> float array -> int -> float array Promise = "../../runtime/webgpu.mjs" "gpu_compute_f32";;
+external render : device -> string -> string -> string -> string -> int -> float array -> unit Promise = "../../runtime/webgpu.mjs" "gpu_render";;
+external unconfigure : string -> unit = "../../runtime/webgpu.mjs" "gpu_unconfigure";;
+end;;

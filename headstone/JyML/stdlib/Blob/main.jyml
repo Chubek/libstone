@@ -1,0 +1,15 @@
+module Api : sig
+  type t;;
+  val create : string -> bytes -> t;;
+  val size : t -> int;;
+  val mime : t -> string;;
+  val bytes : t -> bytes Promise;;
+  val release : t -> unit;;
+end = struct
+  type t = int;;
+external create : string -> bytes -> t = "../../runtime/stdlib.mjs" "blob_create";;
+external size : t -> int = "../../runtime/stdlib.mjs" "blob_size";;
+external mime : t -> string = "../../runtime/stdlib.mjs" "blob_type";;
+external bytes : t -> bytes Promise = "../../runtime/stdlib.mjs" "blob_bytes";;
+external release : t -> unit = "../../runtime/stdlib.mjs" "blob_release";;
+end;;

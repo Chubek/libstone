@@ -1,0 +1,10 @@
+{
+  "name": "TOML",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/TOML.mjs",
+      "kind": "module"
+    }
+  }
+}

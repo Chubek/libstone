@@ -1,0 +1,10 @@
+{
+  "name": "Diagnostics",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Diagnostics.mjs",
+      "kind": "module"
+    }
+  }
+}

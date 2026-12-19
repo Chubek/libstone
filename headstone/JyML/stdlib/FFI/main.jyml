@@ -1,0 +1,4 @@
+let to_float n = float_of_int n;;
+let to_int n = int_of_float n;;
+let adapt2 f (x, y) = f x y;;
+let curry2 f x y = f (x, y);;

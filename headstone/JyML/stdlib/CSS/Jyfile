@@ -1,0 +1,10 @@
+{
+  "name": "CSS",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/CSS.mjs",
+      "kind": "module"
+    }
+  }
+}

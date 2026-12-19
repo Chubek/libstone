@@ -1,0 +1,1 @@
+external parse : string -> (string, string) result = "../../runtime/stdlib.mjs" "sexpr_parse";;

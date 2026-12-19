@@ -5,6 +5,7 @@
 #include <array>
 #include <charconv>
 #include <deque>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -481,7 +482,9 @@ const char* jy_buffer_text(int buffer) { return buffers[buffer - 1].c_str(); }
 int jy_module_public(int node) { return !jy_meta(node, 20); }
 
 const char* jy_path_stem(const char* path) {
-    return jy_join("", std::filesystem::path(path).stem().string().c_str());
+    std::string_view spelling(path);
+    if (spelling.starts_with("std:")) spelling.remove_prefix(4);
+    return jy_join("", std::filesystem::path(spelling).stem().string().c_str());
 }
 
 int jy_set_external(int id, const char* specifier, const char* symbol) {
@@ -608,6 +611,16 @@ int read_source(bool only_tokens = false, bool repl = false) {
 
 int jy_import_source(int site, const char* name) {
     auto path = source_at(jy_node_start(site)).physical.parent_path() / name;
+    std::string_view spelling(name);
+    if (spelling.starts_with("std:")) {
+        auto package = spelling.substr(4);
+        const char* root = std::getenv("JYML_STDLIB");
+        if (!root || package.empty() || !std::all_of(package.begin(), package.end(), [](char c) {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                   (c >= '0' && c <= '9') || c == '_';
+        })) return jy_error(jy_node_start(site), "invalid standard library import");
+        path = std::filesystem::path(root) / package / "main.jyml";
+    }
     std::error_code error;
     path = std::filesystem::canonical(path, error);
     if (error || path.extension() != ".jyml") {

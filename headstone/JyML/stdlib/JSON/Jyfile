@@ -1,0 +1,10 @@
+{
+  "name": "JSON",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/JSON.mjs",
+      "kind": "module"
+    }
+  }
+}

@@ -1,0 +1,5 @@
+external encode : string -> bytes = "../../runtime/stdlib.mjs" "utf8_encode";;
+external decode : bytes -> (string, string) result = "../../runtime/stdlib.mjs" "utf8_decode";;
+external nfc : string -> string = "../../runtime/stdlib.mjs" "unicode_normalize";;
+external upper : string -> string = "../../runtime/stdlib.mjs" "unicode_upper";;
+external lower : string -> string = "../../runtime/stdlib.mjs" "unicode_lower";;

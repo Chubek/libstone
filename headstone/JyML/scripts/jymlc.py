@@ -33,7 +33,8 @@ def frontend(source, path, mode, optimize=False, extra=()):
     command = [ROOT / 'build/parser', mode, path, *extra]
     if optimize:
         command.append('-O2')
-    parsed = subprocess.run(command, input=source, capture_output=True)
+    parsed = subprocess.run(command, input=source, capture_output=True,
+                            env=dict(os.environ, JYML_STDLIB=str(ROOT / "stdlib")))
     if parsed.returncode:
         if parsed.returncode == 1 and parsed.stderr:
             raise SourceError(parsed.stderr.decode().strip())
@@ -114,22 +115,34 @@ def inference_report(typed):
                    if 'type' in name and not name.get('private'))
 
 
+def bundled_runtime(specifier):
+    """Only compiler-shipped, dependency-free ES modules may be embedded."""
+    if specifier == 'jyml:core':
+        return ROOT / 'runtime/core.mjs'
+    if Path(specifier).is_absolute():
+        path = Path(specifier).resolve()
+        for name in ('stdlib.mjs', 'wasm.mjs', 'webgpu.mjs'):
+            if path == (ROOT / 'runtime' / name).resolve():
+                return path
+    return None
+
+
 def prepare_unit(unit, aliases, output, previous=None):
     if aliases:
         unit['exports'] = [[name, aliases[name]] if name in aliases else name
                            for name in unit['exports']]
     base = output.parent.resolve() if output else Path.cwd()
     dependencies = set()
-    core_path = ROOT / 'runtime/core.mjs'
-    core_url = None
+    embedded = {}
     for imported in unit.get('imports', []):
         specifier = imported[1]
-        if specifier == 'jyml:core':
-            if core_url is None:
-                encoded = b64encode(core_path.read_bytes()).decode('ascii')
-                core_url = f'data:text/javascript;base64,{encoded}'
-                dependencies.add(core_path)
-            imported[1] = core_url
+        path = bundled_runtime(specifier)
+        if path is not None:
+            if path not in embedded:
+                encoded = b64encode(path.read_bytes()).decode('ascii')
+                embedded[path] = f'data:text/javascript;base64,{encoded}'
+                dependencies.add(path)
+            imported[1] = embedded[path]
         elif Path(specifier).is_absolute():
             path = Path(specifier)
             dependencies.add(path)
@@ -356,7 +369,7 @@ def main():
             data = compiled['unit']
             dependencies = set(compiled['sources'])
             if not args.emit_anf:
-                if args.html and any(item[1] != 'jyml:core' for item in data.get('imports', [])):
+                if args.html and any(bundled_runtime(item[1]) is None for item in data.get('imports', [])):
                     raise ValueError("--html cannot embed external JavaScript modules; emit an ES module instead")
                 dependencies.update(prepare_unit(data, compiled['aliases'], args.o))
                 am8sdk, target = javascript_target()

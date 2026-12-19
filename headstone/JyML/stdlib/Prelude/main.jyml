@@ -1,0 +1,11 @@
+let option_map f x = match x with Some a -> Some (f a) | None -> None;;
+let option_bind f x = match x with Some a -> f a | None -> None;;
+let option_default fallback x = match x with Some a -> a | None -> fallback;;
+let result_map f x = match x with Ok a -> Ok (f a) | Error e -> Error e;;
+let result_bind f x = match x with Ok a -> f a | Error e -> Error e;;
+let result_map_error f x = match x with Ok a -> Ok a | Error e -> Error (f e);;
+let list_filter f xs = List.reverse (List.fold_left (fun acc x -> if f x then x :: acc else acc) [] xs);;
+let list_find f xs = List.fold_left (fun acc x -> match acc with Some _ -> acc | None -> if f x then Some x else None) None xs;;
+let list_exists f xs = List.fold_left (fun acc x -> acc || f x) false xs;;
+let list_all f xs = List.fold_left (fun acc x -> acc && f x) true xs;;
+let list_sum xs = List.fold_left (fun acc x -> acc + x) 0 xs;;

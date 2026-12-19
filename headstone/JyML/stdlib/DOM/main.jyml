@@ -1,0 +1,4 @@
+let create description = DOM.create description;;
+let instantiate description = DOM.instantiate description;;
+let remove handle = DOM.remove handle;;
+let dispose handle = DOM.dispose handle;;

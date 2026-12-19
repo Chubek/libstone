@@ -1,0 +1,10 @@
+{
+  "name": "Hash",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Hash.mjs",
+      "kind": "module"
+    }
+  }
+}

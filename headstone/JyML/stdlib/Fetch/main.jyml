@@ -1,0 +1,3 @@
+external get : string -> string Promise = "../../runtime/stdlib.mjs" "fetch_get";;
+external get_bytes : string -> bytes Promise = "../../runtime/stdlib.mjs" "fetch_bytes";;
+external post_json : string -> string -> string Promise = "../../runtime/stdlib.mjs" "fetch_post_json";;

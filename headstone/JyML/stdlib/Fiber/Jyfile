@@ -1,0 +1,10 @@
+{
+  "name": "Fiber",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Fiber.mjs",
+      "kind": "module"
+    }
+  }
+}

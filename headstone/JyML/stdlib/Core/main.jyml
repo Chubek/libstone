@@ -1,0 +1,13 @@
+let identity x = x;;
+let constant x _ = x;;
+let compose f g x = f (g x);;
+let flip f x y = f y x;;
+let pipe x f = f x;;
+let pair x y = (x, y);;
+let first (x, _) = x;;
+let second (_, y) = y;;
+let ignore _ = ();;
+let abs n = if n < 0 then 0 - n else n;;
+let min a b = if a < b then a else b;;
+let max a b = if a > b then a else b;;
+let clamp low high n = max low (min high n);;

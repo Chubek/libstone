@@ -1,0 +1,10 @@
+{
+  "name": "Blob",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Blob.mjs",
+      "kind": "module"
+    }
+  }
+}

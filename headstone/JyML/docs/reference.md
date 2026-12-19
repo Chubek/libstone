@@ -81,3 +81,5 @@ let size = leaves (id (Branch (Leaf "a", Leaf "b")));;
 See `examples/` for the counter, greeting form, searchable list, and
 multi-module application. For editor integration and release checks, see
 [Release and installation](release.md).
+
+For the extended importable library, native WASM/WebGPU interfaces and Jyfile project driver, see [Platform libraries](platform.md).

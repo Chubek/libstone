@@ -1,0 +1,2 @@
+external fnv1a64 : bytes -> int = "../../runtime/stdlib.mjs" "hash_fnv1a64";;
+external hex : bytes -> string = "../../runtime/stdlib.mjs" "hex";;

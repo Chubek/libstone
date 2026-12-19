@@ -1,0 +1,27 @@
+module Api : sig
+  type t;;
+  val parse : string -> (t, string) result;;
+  val stringify : t -> string;;
+  val string : string -> t;;
+  val boolean : bool -> t;;
+  val integer : int -> t;;
+  val get : t -> string -> t option;;
+  val as_string : t -> string option;;
+  val as_bool : t -> bool option;;
+  val as_int : t -> int option;;
+  val array : t array -> t;;
+  val object : (string * t) array -> t;;
+end = struct
+  type t = string;;
+  let stringify (value : t) = value;;
+external parse : string -> (t, string) result = "../../runtime/stdlib.mjs" "json_parse";;
+external string : string -> t = "../../runtime/stdlib.mjs" "json_string";;
+external boolean : bool -> t = "../../runtime/stdlib.mjs" "json_bool";;
+external integer : int -> t = "../../runtime/stdlib.mjs" "json_int";;
+external get : t -> string -> t option = "../../runtime/stdlib.mjs" "json_get";;
+external as_string : t -> string option = "../../runtime/stdlib.mjs" "json_as_string";;
+external as_bool : t -> bool option = "../../runtime/stdlib.mjs" "json_as_bool";;
+external as_int : t -> int option = "../../runtime/stdlib.mjs" "json_as_int";;
+external array : t array -> t = "../../runtime/stdlib.mjs" "json_array";;
+external object : (string * t) array -> t = "../../runtime/stdlib.mjs" "json_object";;
+end;;
