@@ -150,6 +150,35 @@ def parsing(tmp):
     assert any(n["kind"] == "custom" for n in d["nodes"])
 
 
+def contracts(tmp):
+    folder = BASE / "examples/contracts"
+    rules = []
+    for slot, name in (("declaration", "port"), ("statement", "send"), ("primary", "receive")):
+        rules.extend(["--atx-keyword", slot, name, name, folder / (name + ".ebnf")])
+    hooks = []
+    for name in ("require", "scale", "port"):
+        hooks.extend(["--lua", "directive", "sh_" + name, BASE / "directives" / (name + ".lua")])
+    check = ["--lua-stage", "analyze", folder / "check.lua"]
+    for filename in ("messages.c", "generated.c"):
+        doc = document("", *rules, *hooks, *check, "--child", "send", "1", "identifier",
+                       folder / filename)
+        assert {"port", "send", "receive"} <= {n["kind"] for n in doc["nodes"]}
+    assert b"unknown port" in run('void f(){send bad, "x";}', *rules, *check, fail=True)
+    assert b"duplicate port" in run("port a:1; port a:2;", *rules, *check, fail=True)
+    assert b"expected ATX send" in run("void f(){send(1);}", *rules, fail=True)
+    assert b"expected kind number" in run("", *rules, "--child", "send", "1", "number",
+                                          folder / "messages.c", fail=True)
+    assert b"invalid child index" in run("", "--child", "send", "-1", "number", fail=True)
+    assert b"missing required macro" in run("#sh_require MISSING\n", *hooks, fail=True)
+    assert b"positive decimal" in run("#sh_scale bad -3\n", *hooks, fail=True)
+    assert b"positive decimal" in run("#sh_port x 0\n", *hooks, fail=True)
+    assert "1024" in pp("#define K 1024\n#sh_scale KiB K\n#undef K\nKiB(2)", *hooks)
+    pipeline = tmp / "contracts.mull"
+    pipeline.write_text("val registered <- FS:Shiba:Extensions();\n" +
+                        (BASE / "src/pipeline.mull").read_text())
+    document("", *rules, "--pipeline", pipeline, folder / "messages.c")
+
+
 def scripts(tmp):
     sample = BASE / "examples/blocks.c"
     t = pp("", sample)
@@ -339,5 +368,5 @@ def lua_preprocessing(tmp):
 
 
 with tempfile.TemporaryDirectory() as directory:
-    for test in (preprocessing, parsing, scripts, output, lua_pipeline, lua_preprocessing):
+    for test in (preprocessing, parsing, contracts, scripts, output, lua_pipeline, lua_preprocessing):
         test(Path(directory))

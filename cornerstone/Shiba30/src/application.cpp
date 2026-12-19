@@ -2,6 +2,7 @@
 #include "shiba30_app.h"
 #include "shiba30_lua.h"
 #include <fstream>
+#include <charconv>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -96,6 +97,7 @@ void run(int argc, const char *const *argv, sh_app_io &io) {
                 "-o PATH\n"
                 "  --pipeline FILE.mull  --atx declaration|statement|primary KIND "
                 "FILE.ebnf\n"
+                "  --atx-keyword SLOT KIND KEYWORD FILE.ebnf  --child KIND INDEX CHILD_KIND\n"
                 "  --lua|--tcl directive|block|pragma|format|sink NAME FILE\n"
                 "  --lua-stage analyze|transform|adapt FILE\n";
             writeOutput(io, help.data(), help.size());
@@ -124,15 +126,28 @@ void run(int argc, const char *const *argv, sh_app_io &io) {
             check(sh_define(c, (arg == "-D" ? next() : arg.substr(2)).c_str()));
         else if (arg == "--pipeline")
             check(sh_set_pipeline(c, readInput(next(), io).c_str()));
-        else if (arg == "--atx") {
-            auto slot = next(), kind = next(), grammar = readInput(next(), io);
+        else if (arg == "--atx" || arg == "--atx-keyword") {
+            auto slot = next(), kind = next();
+            string keyword;
+            if (arg == "--atx-keyword") keyword = next();
+            auto grammar = readInput(next(), io);
             if (slot != "declaration" && slot != "statement" && slot != "primary")
                 throw std::runtime_error("bad slot");
-            check(sh_atx(c,
-                         slot == "declaration" ? SH_DECLARATION
-                         : slot == "statement" ? SH_STATEMENT
-                                               : SH_PRIMARY,
-                         kind.c_str(), grammar.c_str()));
+            sh_atx_spec spec{};
+            spec.slot = slot == "declaration" ? SH_DECLARATION
+                      : slot == "statement" ? SH_STATEMENT : SH_PRIMARY;
+            spec.label = kind.c_str();
+            spec.ebnf = grammar.c_str();
+            if (arg == "--atx-keyword") spec.keyword = keyword.c_str();
+            check(sh_atx_register(c, &spec));
+        } else if (arg == "--child") {
+            auto parent = next(), raw = next(), kind = next();
+            size_t index = 0;
+            auto end = raw.data() + raw.size();
+            auto result = std::from_chars(raw.data(), end, index);
+            if (result.ec != std::errc{} || result.ptr != end)
+                throw std::runtime_error("invalid child index: " + raw);
+            check(sh_contract_child(c, parent.c_str(), index, kind.c_str(), nullptr));
         } else if (arg == "--lua-stage") {
             auto phase = next();
             if (phase != "analyze" && phase != "transform" && phase != "adapt")

@@ -167,11 +167,64 @@ Defer = 'defer' '@id' '(' ')' ';';
 ```
 
 Literal terminals take priority over `@id`, `@number`, `@character` and
-`@string`. The longest accepted prefix wins, with registration order breaking
-ties. The resulting node contains one leaf per consumed token. The grammar
+`@string`. The longest accepted prefix wins, with priority and then registration
+order breaking ties. The resulting node contains one leaf per consumed token. The grammar
 must generate a conflict-free LALR table and an instance may consume up to
 512 tokens. The extension adds syntax. A transform or adapter defines its
 meaning.
+
+### Strict extensions and the SDK
+
+Use [the message dialect](examples/contracts/README.md) to try all three
+insertion points, semantic checks in Lua and preprocessing directives together.
+
+```c
+sh_atx_spec rule = {
+    .slot = SH_STATEMENT, .label = "send", .keyword = "send",
+    .ebnf = "Send = 'send' '@id' ',' '@string' ';';",
+    .priority = 10, .max_tokens = 5
+};
+int ok = sh_atx_register(ctx, &rule) &&
+         sh_contract(ctx, "send", 5, 5) &&
+         sh_contract_child(ctx, "send", 1, "identifier", NULL) &&
+         sh_contract_child(ctx, "send", 2, "punctuator", ",");
+```
+
+* An optional keyword reserves a literal first token at one insertion point.
+  Only rules sharing that keyword in the slot compete there. If none matches,
+  parsing reports their labels at the source location. Unreserved rules
+  continue to allow ordinary C fallback. A grammar that accepts empty input
+  is rejected at registration, even through the original sh_atx API.
+* Longest match wins. Higher signed priority breaks length ties, then earlier
+  registration wins. Zero max_tokens means 512. The cap limits recognition
+  for that rule. A shorter valid prefix can still match.
+* sh_atx_count and sh_atx_at enumerate registrations from zero. sh_atx_remove
+  shifts later indices down. Removal leaves the current trees and independent
+  node contracts intact. Lua exposes lshiba30.atx_count() and lshiba30.atx(i).
+  MuLL exposes FS:Shiba:Extensions(). Both use the fields slot, label, ebnf,
+  keyword (empty if absent), priority and max_tokens.
+* sh_contract_child checks the immediate AST child at a zero-based index
+  after parsing and at pipeline validation boundaries. Either field can be
+  NULL. Passing two NULLs removes the check. Contracts are keyed by node kind
+  and also apply to nodes built by adapters or transforms. Use sh_validate
+  after manual edits. Failed explicit validation retains the tree for repair.
+* sh_parse_c takes prepared C bytes and builds both trees without running the
+  configured pipeline or hooks. A failed parse clears translation results
+  and keeps registrations. See [the C SDK tests](tests/contracts.c) for
+  examples including borrowed descriptor lifetimes and revalidation.
+
+### Directive SDK
+
+Native preprocessing callbacks can use sh_pp_defined, sh_pp_undef and
+sh_pp_expand from shiba30_pp.h. They operate on the active translation.
+Pass the request line to sh_pp_expand for logical line expansion and supply
+the callback's writer to return the expanded text. The consume example in
+[tests/contracts.c](tests/contracts.c) expands and removes a definition.
+
+The Lua examples include [require](directives/require.lua) for checking a
+configuration macro, [scale](directives/scale.lua) for defining a function-like
+macro with a captured factor and [port](directives/port.lua) for generating a
+declaration understood by an ATX grammar.
 
 ## Embedding Shiba30
 

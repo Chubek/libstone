@@ -121,6 +121,34 @@ int sh_define_function(sh_context *ctx, const char *name, const char *parameters
     return addDefinition(ctx, name, &list, replacement);
 }
 
+int sh_pp_defined(sh_context *ctx, const char *name, int *present) {
+    return ctx && ctx->protect([&] {
+        require(ctx->activeMacros, "no active preprocessor");
+        require(name && present, "macro name and output required");
+        *present = ctx->activeMacros->defined(macroName(name));
+    });
+}
+
+int sh_pp_undef(sh_context *ctx, const char *name) {
+    return ctx && ctx->protect([&] {
+        require(ctx->activeMacros, "no active preprocessor");
+        require(name, "macro name required");
+        ctx->activeMacros->defs.erase(macroName(name));
+    });
+}
+
+int sh_pp_expand(sh_context *ctx, const char *source, size_t line, sh_write write, void *user) {
+    return ctx && ctx->protect([&] {
+        require(ctx->activeMacros, "no active preprocessor");
+        require(source && line && write, "source, logical line and writer required");
+        checkReplacement(source);
+        auto tokens = tokenize(source);
+        for (auto &token : tokens) token.line = line;
+        auto result = pp::spell(ctx->activeMacros->expand(tokens));
+        ctx->check(write(user, result.data(), result.size()), "macro expansion writer failed");
+    });
+}
+
 bool shiba_lua::bind_preprocessor(State &state, const sh_context *ctx, NativeFn writer) {
     if (!ctx || !ctx->activeMacros) return false;
     constexpr auto table = "__shiba30_pp_bindings.";

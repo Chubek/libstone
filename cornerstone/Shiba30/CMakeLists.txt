@@ -170,6 +170,7 @@ install(FILES include/shiba30.h include/shiba30_app.h include/shiba30_lua.h
   include/shiba30_pp.h include/shiba30_plugin.h
   DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(FILES "${shiba30_pipeline}" DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30")
+install(DIRECTORY examples/contracts DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30/examples")
 install(DIRECTORY stages formats sinks directives pragmas DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30"
   FILES_MATCHING PATTERN "*.lua" PATTERN "README.md")
 
@@ -186,6 +187,10 @@ install(FILES
 
 if(SHIBA30_BUILD_TESTS)
   enable_testing()
+  add_executable(shiba_contract_test tests/contracts.c)
+  target_compile_features(shiba_contract_test PRIVATE c_std_11)
+  target_link_libraries(shiba_contract_test PRIVATE shiba30)
+  add_test(NAME shiba.contracts COMMAND shiba_contract_test)
   add_executable(shiba_test tests/sdk.c)
   target_compile_features(shiba_test PRIVATE c_std_11)
   target_link_libraries(shiba_test PRIVATE shiba30)

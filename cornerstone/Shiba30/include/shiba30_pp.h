@@ -15,6 +15,15 @@ int sh_define_object(sh_context *, const char *name, const char *replacement);
 int sh_define_function(sh_context *, const char *name, const char *parameters,
                        const char *replacement);
 
+/* Active preprocessing only. Return 1 on success. A missing macro is a
+ * successful query with *present == 0. Undefining a missing definition is
+ * harmless. Built-in operators retain their normal preprocessor semantics.
+ * Expand one line at a positive logical line number. The writer receives a
+ * borrowed spelling (without a newline) once, including for empty output. */
+int sh_pp_defined(sh_context *, const char *name, int *present);
+int sh_pp_undef(sh_context *, const char *name);
+int sh_pp_expand(sh_context *, const char *source, size_t line, sh_write, void *user);
+
 #ifdef __cplusplus
 }
 #endif

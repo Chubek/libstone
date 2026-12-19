@@ -71,6 +71,30 @@ int sh_set_streams(sh_context *, sh_write out, void *out_user, sh_write err, voi
 /* ATX grammar terminals use literal spellings, @id, @number or @string.
  * The label is the resulting node kind. Match the entire construct. */
 int sh_atx(sh_context *, sh_slot, const char *label, const char *ebnf);
+/* Extended ATX registration. Zero-initialize before setting fields. All strings
+ * are copied. keyword, when non-NULL, reserves that first token in this slot
+ * for rules sharing the keyword. Longest match, then higher priority, then
+ * registration order. max_tokens=0 selects 512, the hard limit. */
+typedef struct {
+    sh_slot slot;
+    const char *label, *ebnf, *keyword;
+    int priority;
+    size_t max_tokens;
+} sh_atx_spec;
+int sh_atx_register(sh_context *, const sh_atx_spec *);
+size_t sh_atx_count(const sh_context *);
+/* Strings borrowed until removal or context destruction. Returns effective limits. */
+int sh_atx_at(const sh_context *, size_t index, sh_atx_spec *);
+int sh_atx_remove(sh_context *, size_t index);
+/* Require the indexed AST child to exist and match kind and/or exact text.
+ * NULL skips a field. Two NULLs remove this constraint. Independent of arity. */
+int sh_contract_child(sh_context *, const char *parent, size_t index,
+                      const char *kind, const char *text);
+/* Recheck current trees, including edits made outside the pipeline. */
+int sh_validate(sh_context *);
+/* Parse prepared C directly with ATX and contracts, without preprocessing,
+ * scripts, passes, IR or delivery. Replaces prior results like sh_compile. */
+int sh_parse_c(sh_context *, const void *, size_t, const char *filename);
 int sh_contract(sh_context *, const char *kind, size_t min_children, size_t max_children);
 int sh_compile(sh_context *, const void *, size_t, const char *filename, const sh_options *);
 

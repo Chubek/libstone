@@ -54,6 +54,17 @@ void sh_context::run() {
         needStage(ast.root != SH_NONE, "no AST; call Parse first");
         return V(double(ast.root));
     });
+    bind("Extensions", [&] {
+        V::List result;
+        sh_atx_spec spec{};
+        for (size_t i = 0; sh_atx_at(this, i, &spec); ++i) {
+            result.emplace_back(V::Object{
+                {"slot", string(atx_slot_name(spec.slot))}, {"label", string(spec.label)},
+                {"ebnf", string(spec.ebnf)}, {"keyword", string(spec.keyword ? spec.keyword : "")},
+                {"priority", double(spec.priority)}, {"max_tokens", double(spec.max_tokens)}});
+        }
+        return V(std::move(result));
+    });
     bind("Pragmas", [&] {
         V::List result;
         for (auto &p : pragmas)

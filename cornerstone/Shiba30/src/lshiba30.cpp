@@ -51,6 +51,27 @@ Value count(State &state, Args args, Span where) {
     return Value(std::int64_t(sh_count(context(state), SH_AST)));
 }
 
+Value atxCount(State &state, Args args, Span where) {
+    arity(args, 0, where, "atx_count()");
+    return Value(std::int64_t(sh_atx_count(context(state))));
+}
+
+Value atx(State &state, Args args, Span where) {
+    arity(args, 1, where, "atx(index)");
+    sh_atx_spec spec{};
+    if (!sh_atx_at(context(state), idOf(args[0]), &spec)) return {};
+    auto &heap = *state.gc_heap();
+    GcRoot fields(heap, heap.make_table());
+    auto &result = *table_of(fields.value());
+    result.raw_set(Value("slot"), Value(atx_slot_name(spec.slot)), where);
+    result.raw_set(Value("label"), Value(spec.label), where);
+    result.raw_set(Value("ebnf"), Value(spec.ebnf), where);
+    result.raw_set(Value("keyword"), Value(spec.keyword ? spec.keyword : ""), where);
+    result.raw_set(Value("priority"), Value(std::int64_t(spec.priority)), where);
+    result.raw_set(Value("max_tokens"), Value(std::int64_t(spec.max_tokens)), where);
+    return fields.value();
+}
+
 Value node(State &state, Args args, Span where) {
     arity(args, 1, where, "node(id)");
     sh_node node;
@@ -211,6 +232,8 @@ void shiba_lua::bind_readonly(State &state, const sh_context *ctx) {
     bindNative(state, "root", &root);
     bindNative(state, "count", &count);
     bindNative(state, "node", &node);
+    bindNative(state, "atx_count", &atxCount);
+    bindNative(state, "atx", &atx);
     bindNative(state, "instruction_count", &instructionCount);
     bindNative(state, "instruction", &instruction);
     bindNative(state, "edge_count", &edgeCount);

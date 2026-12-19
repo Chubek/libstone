@@ -165,9 +165,53 @@ int sh_set_streams(sh_context *c, sh_write out, void *out_user, sh_write err, vo
     });
 }
 int sh_atx(sh_context *c, sh_slot slot, const char *label, const char *ebnf) {
+    if (!inRange(slot, SH_DECLARATION, SH_PRIMARY)) return sh_fail(c, "invalid ATX contract");
+    sh_atx_spec spec{slot, label, ebnf, nullptr, 0, 0};
+    return sh_atx_register(c, &spec);
+}
+int sh_atx_register(sh_context *c, const sh_atx_spec *spec) {
     return configure(c, [&] {
-        require(inRange(slot, SH_DECLARATION, SH_PRIMARY), "invalid ATX contract");
-        register_atx(*c, slot, label, ebnf);
+        require(spec && inRange(spec->slot, SH_DECLARATION, SH_PRIMARY), "invalid ATX contract");
+        register_atx(*c, *spec);
+    });
+}
+size_t sh_atx_count(const sh_context *c) { return c ? c->atx.size() : 0; }
+int sh_atx_remove(sh_context *c, size_t index) {
+    return configure(c, [&] {
+        require(index < c->atx.size(), "invalid ATX index");
+        c->atx.erase(c->atx.begin() + index);
+    });
+}
+int sh_contract_child(sh_context *c, const char *parent, size_t index,
+                      const char *kind, const char *text) {
+    return configure(c, [&] {
+        require(parent && *parent && (!kind || *kind) && index != SIZE_MAX,
+                "invalid child contract");
+        if (!kind && !text) {
+            auto it = c->childContracts.find(parent);
+            if (it != c->childContracts.end()) {
+                it->second.erase(index);
+                if (it->second.empty()) c->childContracts.erase(it);
+            }
+        } else {
+            ChildContract rule{kind ? kind : "", text ? text : "", text != nullptr};
+            c->childContracts[parent].insert_or_assign(index, std::move(rule));
+        }
+    });
+}
+int sh_validate(sh_context *c) {
+    return configure(c, [&] {
+        c->validate();
+    });
+}
+int sh_parse_c(sh_context *c, const void *data, size_t size, const char *file) {
+    return c && c->withTranslation([&] {
+        c->setInput(data, size, file);
+        c->source = c->original;
+        c->stage = sh_context::prepared;
+        parse_c(*c);
+        c->validate();
+        c->stage = sh_context::parsed;
     });
 }
 int sh_contract(sh_context *c, const char *kind, size_t min, size_t max) {
@@ -392,10 +436,29 @@ void sh_context::validate() {
     auto &a = trees[SH_AST];
     traverse(a, [&](sh_id, const Node &n, size_t) {
         require(n.begin <= n.end && n.end <= source.size(), "bad span: " + n.kind);
+        auto fail = [&](const string &reason) {
+            const char *where = file.c_str();
+            size_t line = 1;
+            sh_location(this, n.begin, &where, &line);
+            throw std::runtime_error(string(where) + ":" + std::to_string(line) +
+                                     ": contract failed: " + n.kind + ": " + reason);
+        };
         if (auto it = contracts.find(n.kind); it != contracts.end()) {
             auto [min, max] = it->second;
-            require(n.children.size() >= min && n.children.size() <= max,
-                    "contract failed: " + n.kind);
+            if (n.children.size() < min || n.children.size() > max)
+                fail("expected " + std::to_string(min) + ".." + std::to_string(max) +
+                     " children, got " + std::to_string(n.children.size()));
+        }
+        if (auto it = childContracts.find(n.kind); it != childContracts.end()) {
+            for (const auto &[index, rule] : it->second) {
+                auto child = [&] { return "child " + std::to_string(index); };
+                if (index >= n.children.size()) fail("missing " + child());
+                const auto &actual = a.nodes.at(n.children[index]);
+                if (!rule.kind.empty() && actual.kind != rule.kind)
+                    fail(child() + " expected kind " + rule.kind + ", got " + actual.kind);
+                if (rule.checkText && actual.text != rule.text)
+                    fail(child() + " expected '" + rule.text + "', got '" + actual.text + "'");
+            }
         }
     });
     if (trees[SH_CST].root != SH_NONE) traverse(trees[SH_CST], [](auto, auto &, auto) {});

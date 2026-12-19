@@ -6,14 +6,39 @@
 namespace lr = firestone::lr;
 struct Atx {
     sh_slot slot;
-    string name;
+    string name, ebnf, keyword;
+    int priority;
+    size_t maxTokens;
     lr::LRParser parser;
 };
-void register_atx(sh_context &c, sh_slot slot, const char *label, const char *ebnf) {
-    require(label && *label && ebnf && slot >= SH_DECLARATION && slot <= SH_PRIMARY,
+void register_atx(sh_context &c, const sh_atx_spec &spec) {
+    require(spec.label && *spec.label && spec.ebnf && *spec.ebnf &&
+                (!spec.keyword || *spec.keyword) && spec.max_tokens <= 512,
             "invalid ATX contract");
-    auto grammar = lr::readEBNF(ebnf);
-    c.atx.push_back(std::make_shared<Atx>(Atx{slot, label, lr::LRParser(grammar)}));
+    try {
+        auto grammar = lr::readEBNF(spec.ebnf);
+        lr::LRParser parser(grammar);
+        if (spec.keyword) {
+            auto tokens = tokenize(spec.keyword);
+            auto terminal = grammar.findTerminal(spec.keyword);
+            require(tokens.size() == 1 && tokens[0].s == spec.keyword &&
+                        terminal && !parser.table().actions(0, *terminal).empty(),
+                    "reserved keyword must be a literal first terminal");
+        }
+        require(!parser.accepts({}), "nullable ATX grammar cannot consume a construct");
+        c.atx.push_back(std::make_shared<Atx>(Atx{
+            spec.slot, spec.label, spec.ebnf, spec.keyword ? spec.keyword : "",
+            spec.priority, spec.max_tokens ? spec.max_tokens : 512, std::move(parser)}));
+    } catch (const std::exception &e) {
+        throw std::runtime_error(string("ATX ") + spec.label + ": " + e.what());
+    }
+}
+int sh_atx_at(const sh_context *c, size_t index, sh_atx_spec *out) {
+    if (!c || !out || index >= c->atx.size()) return 0;
+    const auto &x = *c->atx[index];
+    *out = {x.slot, x.name.c_str(), x.ebnf.c_str(),
+            x.keyword.empty() ? nullptr : x.keyword.c_str(), x.priority, x.maxTokens};
+    return 1;
 }
 namespace {
 bool specifier(string_view s) {
@@ -188,30 +213,48 @@ class Parser {
     }
     sh_id extension(sh_slot slot) {
         size_t n = 0;
-        string label;
-        for (auto &x : c.atx) {
+        if (cursor.atEnd() || c.atx.empty()) return SH_NONE;
+        const Atx *winner = nullptr;
+        bool reserved = std::any_of(c.atx.begin(), c.atx.end(), [&](const auto &x) {
+            return x->slot == slot && x->keyword == word();
+        });
+        string expected;
+        for (const auto &x : c.atx) {
             if (x->slot != slot) continue;
+            if (reserved ? x->keyword != word() : !x->keyword.empty()) continue;
+            if (reserved) {
+                if (!expected.empty()) expected += " or ";
+                expected += x->name;
+            }
             const auto &g = x->parser.table().grammar();
             vector<lr::Symbol> input;
-            while (input.size() < 512 && input.size() < cursor.remaining()) {
+            while (input.size() < x->maxTokens && input.size() < cursor.remaining()) {
                 auto &t = peek(input.size());
                 auto s = g.findTerminal(t.s);
                 if (!s) s = g.findTerminal("@" + category(t.kind));
                 if (!s && t.kind == ident) s = g.findTerminal("@id");
-                if (!s) break;
+                if (!s || (input.empty() && x->parser.table().actions(0, *s).empty())) break;
                 input.push_back(*s);
-                if (input.size() > n && x->parser.accepts(input)) {
+            }
+            // Try the longest viable span first. Do not reparse shorter spans
+            // once this rule has won, or test a tie that cannot beat the winner.
+            while (!input.empty() && (input.size() > n ||
+                   (input.size() == n && winner && x->priority > winner->priority))) {
+                if (x->parser.accepts(input)) {
                     n = input.size();
-                    label = x->name;
+                    winner = x.get();
+                    break;
                 }
+                input.pop_back();
             }
         }
-        if (!n) return SH_NONE;
+        if (!winner && reserved) error("expected ATX " + expected);
+        if (!winner) return SH_NONE;
         auto start = pos();
         Ids ch;
         for (size_t j = 0; j < n; ++j)
             ch.push_back(leaf(category(peek().kind)));
-        return node(start, label, std::move(ch));
+        return node(start, winner->name, std::move(ch));
     }
     void balanced() {
         Guard guard(depth);

@@ -52,7 +52,14 @@ struct Edge {
     sh_id from, to;
     string relation;
 };
+inline const char *atx_slot_name(sh_slot slot) {
+    return slot == SH_DECLARATION ? "declaration" : slot == SH_STATEMENT ? "statement" : "primary";
+}
 struct Atx;
+struct ChildContract {
+    string kind, text;
+    bool checkText;
+};
 namespace pp {
 struct Macros;
 }
@@ -73,6 +80,7 @@ struct sh_context {
     sh_write stdoutWriter = nullptr, stderrWriter = nullptr;
     void *stdoutUser = nullptr, *stderrUser = nullptr;
     std::map<string, std::pair<size_t, size_t>> contracts;
+    std::map<string, std::map<size_t, ChildContract>> childContracts;
     vector<std::shared_ptr<Atx>> atx;
     Tree trees[2];
     std::deque<Insn> ir;
@@ -128,6 +136,6 @@ struct sh_context {
     void run();
 };
 void parse_c(sh_context &);
-void register_atx(sh_context &, sh_slot, const char *, const char *);
+void register_atx(sh_context &, const sh_atx_spec &);
 string xml_tree(const sh_context &);
 extern "C" int stream_xml(const char *, size_t, sh_event, void *);
