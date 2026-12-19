@@ -7,9 +7,9 @@ inspiration:
 - ctl (user-supplied)
 - klib (user-supplied)
 license: MIT
-module_count: 2358
-implemented_module_count: 1598
-bounded_module_count: 760
+module_count: 2368
+implemented_module_count: 1599
+bounded_module_count: 769
 modules:
 - name: affine
   header: kernels/mulib-affine.h
@@ -18495,7 +18495,81 @@ modules:
   purpose: "Umbrella for type inference, analysis, and type-directed synthesis."
   dependencies: [typeinfer-bidirectional, typeinfer-core, typeinfer-flow, typeinfer-hm, typeinfer-inhabit, typeinfer-subtype, typeinfer-unify]
   status: implemented
+- name: initramfs
+  header: kernels/mulib-initramfs.h
+  manual: manual/boot-tools.md
+  implementation: static-inline
+  purpose: "Preflight and build deterministic Linux newc images with executable init."
+  dependencies: [cpio]
+  status: bounded
+  test: tests/test-boot-tools.c
+- name: e820-fit
+  header: kernels/mulib-e820-fit.h
+  manual: manual/boot-tools.md
+  implementation: static-inline
+  purpose: "Find an aligned BIOS RAM window while excluding reserved overlaps."
+  dependencies: [bios]
+  status: bounded
+  test: tests/test-boot-tools.c
+- name: efistub
+  header: kernels/mulib-efistub.h
+  manual: manual/boot-tools.md
+  implementation: static-inline
+  purpose: "Launch an EFI application with checked UTF-16 kernel options."
+  dependencies: [uefiutils]
+  status: bounded
+  test: tests/test-boot-tools.c
+- name: bootvm
+  header: kernels/mulib-bootvm.h
+  manual: manual/boot-tools.md
+  implementation: static-inline
+  purpose: "Build shell-free x86 boot test arguments for QEMU and ArchVirt."
+  dependencies: []
+  status: bounded
+  test: tests/test-boot-tools.c
+- name: pkgplan
+  header: kernels/mulib-pkgplan.h
+  manual: manual/boot-tools.md
+  implementation: static-inline
+  purpose: "Resolve a selected package closure with version bounds, conflicts and install order."
+  dependencies: [semver]
+  status: bounded
+  test: tests/test-boot-tools.c
+- name: restart
+  header: kernels/mulib-restart.h
+  manual: manual/boot-tools.md
+  implementation: static-inline
+  purpose: "Bounded service restart decisions with monotonic backoff and burst limits."
+  dependencies: []
+  status: bounded
+  test: tests/test-boot-tools.c
+- name: util-linux
+  header: kernels/mulib-util-linux.h
+  manual: manual/boot-tools.md
+  implementation: static-inline
+  purpose: "Read mount tables and probe filesystem images via runtime libmount and libblkid."
+  dependencies: []
+  status: bounded
+  test: tests/boot-tools-linux.c
+- name: uvloop
+  header: kernels/mulib-uvloop.h
+  manual: manual/boot-tools.md
+  implementation: static-inline
+  purpose: "Adapt libuv polls, signals and timers to a shared callback with asynchronous cleanup."
+  dependencies: []
+  status: bounded
+  test: tests/boot-tools-linux.c
+- name: pidwatch
+  header: kernels/mulib-pidwatch.h
+  manual: manual/boot-tools.md
+  implementation: static-inline
+  purpose: "Monitor, signal and reap Linux child processes using pidfds."
+  dependencies: []
+  status: bounded
+  test: tests/boot-tools-linux.c
 project_files:
+- file: examples/mkinitramfs.c
+  purpose: Build a reproducible initramfs from a static executable.
 - file: tests/harness-kernels/implementation.c
   purpose: Shared C11 implementation and dependency closure for the harness-kernel fixtures.
 - file: tests/harness-kernels/fuzz_unidiff.c

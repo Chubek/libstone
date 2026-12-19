@@ -268,3 +268,15 @@ $(PRETTY_DIR)/prettyprint-demo $(PRETTY_DIR)/test_prettydoc: $(HEADERS) | $(PRET
 check-prettyprint: prettyprint $(PRETTY_DIR)/test_prettydoc
 	"$(PRETTY_DIR)/test_prettydoc"
 	"$(PRETTY_DIR)/prettyprint-demo" > "$(PRETTY_DIR)/demo.out"
+
+.PHONY: check-boot-tools check-boot-linux
+check-boot-tools: build/test-boot-tools
+	./build/test-boot-tools
+
+UV_LIBS ?= -luv
+check-boot-linux: check-boot-tools build/boot-tools-linux
+	./build/boot-tools-linux
+build/boot-tools-linux: tests/boot-tools-linux.c $(HEADERS) | build
+	$(CC) $(CPPFLAGS) $(UV_CFLAGS) $(CFLAGS) $< $(LDFLAGS) $(UV_LIBS) -pthread -ldl -o $@
+build/mkinitramfs: examples/mkinitramfs.c $(HEADERS) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDLIBS) -o $@
