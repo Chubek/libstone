@@ -6,6 +6,14 @@ The standard library contains five native base packages and thirty portable
 MuLL packages. Package names and member names are case-sensitive.
 The command-line worker registers the native packages automatically;
 embedding applications call mull::stdlib::install.
+.SH FIRESTONE
+Use FS:Module:Operation directly. For example, FS:Memory:Align(13,8)
+returns 16. FS:Front constructs and checks syntax trees, FS:Rewrite applies
+term rules and FS:VM runs verified integer expressions.
+.nf
+val F <- FS:Front;
+return FS:VM:Run(F:Add(F:Int(40), F:Int(2)));
+.fi
 .SH DISCOVERY AND IMPORTS
 For each configured root, the loader searches root/name/Package.mull in order.
 Names contain ASCII letters, digits, underscores, and hyphens.
@@ -16,7 +24,7 @@ An existing package's parse/evaluation failure does not fall through
 to a later root.
 Success, including a cache hit, clears the diagnostic.
 .PP
-Packages run in isolated environments containing G. Returned closures can retain
+Packages run in isolated environments containing G and FS. Returned closures can retain
 private state. Native Package.mull facades return G:Native("name"); registration
 alone does not replace the discoverable package file.
 .nf

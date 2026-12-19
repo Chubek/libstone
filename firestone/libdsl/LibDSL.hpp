@@ -28647,6 +28647,10 @@ validate (const Node &node, std::vector<BindingScope> &scopes,
 }
 } // namespace detail
 
+#if defined(LIBDSL_FIRESTONE) && LIBDSL_FIRESTONE
+namespace fs { inline Value bindings (); }
+#endif
+
 /// Values containing script functions are tied to their Runtime's lifetime.
 /// One runtime is single-threaded. Use independent runtimes on separate
 /// threads.
@@ -29051,7 +29055,30 @@ public:
                                                          : v.list ().size ()));
           }));
     bind (globals_, "G", std::move (g));
+#if defined(LIBDSL_FIRESTONE) && LIBDSL_FIRESTONE
+    bind (globals_, "FS", fs::bindings ());
+#endif
   }
+#if defined(LIBDSL_FIRESTONE) && LIBDSL_FIRESTONE
+  // Extend the immutable namespace before running code. Merge atomically so
+  // a duplicate operation never leaves a partially installed library.
+  void extendFirestone (const std::map<std::string, Value::Object> &libraries)
+  {
+    if (running_ || !packages_.empty () || !loading_.empty ())
+      throw Error ("install Firestone extensions before execution and imports");
+    auto cell = globals_->lookup ("FS");
+    auto root = cell->value.object ();
+    for (const auto &[name, additions] : libraries)
+      {
+        auto members = root.contains (name) ? root.at (name).object () : Value::Object{};
+        for (const auto &[key, value] : additions)
+          if (!members.emplace (key, value).second)
+            throw Error ("duplicate Firestone operation: FS:" + name + ":" + key);
+        root[name] = std::move (members);
+      }
+    cell->value = std::move (root);
+  }
+#endif
   Runtime (const Runtime &) = delete;
   Runtime &operator= (const Runtime &) = delete;
   Runtime (Runtime &&) = delete;
@@ -29195,6 +29222,9 @@ public:
               continue;
             auto scope = frame (nullptr);
             bind (scope, "G", get ("G"));
+#if defined(LIBDSL_FIRESTONE) && LIBDSL_FIRESTONE
+            bind (scope, "FS", get ("FS"));
+#endif
             auto v = execute (readSource (path), scope, path.string ());
             if (v.data.index () != 5)
               throw Error ("package must return a record");
@@ -29933,6 +29963,11 @@ public:
     return result;
   }
 
+  synth::MetaPrimitive primitive (const std::string &name) const
+  {
+    return entries_.at (name);
+  }
+
   synth::MetaEvaluator evaluator () const
   {
     synth::MetaEvaluator result;
@@ -30240,4 +30275,125 @@ struct FirestonePrimitives
   };
 };
 } // namespace dsl
+namespace mull::fs
+{
+// A MuLL list can share sublists. Bound the expanded tree, not just its depth.
+struct Input
+{
+  std::size_t remaining = 1024 * 1024;
+
+  dsl::SExpr read (const Value &value)
+  {
+    if (!remaining) throw Error ("Firestone argument limit exceeded");
+    --remaining;
+    if (auto number = std::get_if<double> (&value.data))
+      {
+        if (std::trunc (*number) != *number || std::abs (*number) > 9007199254740991.0)
+          throw Error ("expected safe integer (pass large BigInts as decimal strings)");
+        return dsl::SExpr::atom (std::to_string (static_cast<std::int64_t> (*number)));
+      }
+    if (auto text = std::get_if<std::string> (&value.data))
+      {
+        if (text->size () > remaining) throw Error ("Firestone argument limit exceeded");
+        remaining -= text->size ();
+        return dsl::SExpr::atom (*text, true);
+      }
+    if (auto flag = std::get_if<bool> (&value.data))
+      return dsl::native::Codec<bool>::write (*flag);
+    if (value.data.index () != 4)
+      throw Error ("unsupported Firestone argument: " + value.type ());
+    std::vector<dsl::SExpr> items;
+    for (const auto &child : value.list ()) items.push_back (read (child));
+    return dsl::SExpr::list (std::move (items));
+  }
+};
+
+inline Value output (const dsl::SExpr &x)
+{
+  if (!x.is_atom)
+    {
+      Value::List items;
+      for (const auto &child : x.items) items.push_back (output (child));
+      return items;
+    }
+  if (!x.quoted)
+    {
+      if (x.text == "true" || x.text == "false") return x.text == "true";
+      std::int64_t n{};
+      auto end = x.text.data () + x.text.size ();
+      auto parsed = std::from_chars (x.text.data (), end, n);
+      if (parsed.ec == std::errc{} && parsed.ptr == end
+          && n >= -9007199254740991LL && n <= 9007199254740991LL)
+        return static_cast<double> (n);
+    }
+  return x.text;
+}
+
+inline Value function (std::string name, Value::Native callback)
+{
+  return Value (Value::Native ([name = std::move (name), callback = std::move (callback)]
+    (const Value::List &args) -> Value {
+      try { return callback (args); }
+      catch (const std::exception &e) { throw Error ("FS:" + name + ": " + e.what ()); }
+    }));
+}
+
+// Invoke registered callbacks directly. A MuLL string is always data.
+inline Value bindings ()
+{
+  auto library = dsl::native::firestone_library ();
+  std::map<std::string, Value::Object> modules;
+  auto expose = [&] (std::string group, std::string method, std::string id) {
+    auto callback = library.primitive (id);
+    modules[group][method] = function (group + ":" + method,
+      [id, callback] (const Value::List &args) {
+        Input input;
+        std::vector<dsl::synth::MetaValue> values;
+        for (std::size_t i = 0; i < args.size (); ++i)
+          {
+            auto syntax = input.read (args[i]);
+            if (id.starts_with ("bignum.") || (id == "vm.integer" && (i == 1 || i == 2)))
+              syntax.quoted = false; // BigInt validates decimal strings.
+            values.emplace_back (syntax);
+          }
+        auto result = callback (values);
+        return output (result.as_syntax ());
+      });
+  };
+  expose ("BigNum", "GCD", "bignum.gcd");
+  expose ("BigNum", "LCM", "bignum.lcm");
+  expose ("Compute", "Groups", "compute.groups");
+  expose ("Concurrency", "TryBatch", "concurrency.try-batch");
+  expose ("CPS", "SameSignature", "cps.same-signature");
+  expose ("EqSat", "Cheapest", "eqsat.cheapest");
+  expose ("Front", "Errors", "front.errors");
+  expose ("Gfx", "FrameBytes", "gfx.frame-bytes");
+  expose ("Intrin", "Supported", "intrin.supported");
+  expose ("IR", "Topological", "ir.topological");
+  expose ("ISched", "Earliest", "isched.earliest");
+  expose ("ISel", "Uses", "isel.uses");
+  expose ("LR", "Accepts", "lr.accepts");
+  expose ("Memory", "Align", "memory.align");
+  expose ("Meta", "Expand", "meta.expand");
+  expose ("Object", "MRO", "object.mro");
+  expose ("RegAlloc", "Intersection", "regalloc.intersection");
+  expose ("Rewrite", "Subterm", "rewrite.subterm");
+  expose ("Sema", "Scope", "sema.scope");
+  expose ("Synth", "Productive", "synth.productive");
+  expose ("TRS", "Replace", "trs.replace");
+  expose ("Type", "ArrayBytes", "type.array-bytes");
+  expose ("VM", "Integer", "vm.integer");
+  modules["DSL"]["Parse"] = function ("DSL:Parse", [] (const Value::List &args) {
+    arity (args, 1);
+    return output (dsl::parse_bounded_sexpr (args[0].string ()));
+  });
+  modules["DSL"]["Dump"] = function ("DSL:Dump", [] (const Value::List &args) {
+    arity (args, 1);
+    return Value (Input{}.read (args[0]).dump ());
+  });
+  Value::Object root;
+  for (auto &[name, members] : modules) root.emplace (name, std::move (members));
+  return root;
+}
+} // namespace mull::fs
 #endif // LIBDSL_FIRESTONE

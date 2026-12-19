@@ -28,8 +28,8 @@ def positive(text):
 
 def foreign(text):
     match = re.fullmatch(r"([A-Za-z_][A-Za-z_0-9]*)=([A-Za-z_][A-Za-z_0-9]*):([0-8])", text)
-    if not match or match[1] in ("G", "Args"):
-        raise argparse.ArgumentTypeError("expected NAME=SYMBOL:ARITY (0..8); G and Args are reserved")
+    if not match or match[1] in ("G", "FS", "Args"):
+        raise argparse.ArgumentTypeError("expected NAME=SYMBOL:ARITY (0..8); G, FS and Args are reserved")
     return match[1], match[2], match[3]
 
 

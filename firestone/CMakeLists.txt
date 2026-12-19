@@ -81,6 +81,9 @@ target_compile_definitions(firestone_native_dsl INTERFACE LIBDSL_FIRESTONE=1)
 install(TARGETS firestone firestone_dsl firestone_native_dsl ${firestone_targets} EXPORT FirestoneTargets)
 install(FILES Firestone.hpp FireIR.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/firestone)
 install(FILES libdsl/LibDSL.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/firestone/libdsl)
+install(DIRECTORY libdsl/mull/native libdsl/mull/stdlib
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/firestone/libdsl/mull
+  FILES_MATCHING PATTERN "*.hpp")
 install(DIRECTORY ${firestone_directories} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/firestone FILES_MATCHING PATTERN "*.hpp")
 install(EXPORT FirestoneTargets NAMESPACE Firestone:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Firestone)
 configure_package_config_file(cmake/FirestoneConfig.cmake.in

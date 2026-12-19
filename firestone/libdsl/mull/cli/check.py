@@ -71,3 +71,37 @@ if len(sys.argv) > 2 and sys.argv[2] == "--native":
         diagnostic = run("-S", "-e", "return 1 + 2;", expected=1,
                          env={**os.environ, "LIBDSL_ISA_DIR": root})
         assert "unknown operation: add" in diagnostic
+
+# FS is a dedicated global shared with isolated package scopes. Test the same
+# authoring source through both the interpreter and compiled Mu3AC entry point.
+bindings = Path(__file__).with_name("firestone.mull")
+example = libdsl / "mull/examples/Firestone.mull"
+backends = ["interpreter"]
+if "--native" in sys.argv:
+    backends.append("x86-64")
+for backend in backends:
+    engine = "--backend=" + backend
+    assert run(engine, "-p", bindings) == "[" + ", ".join(["true"] * 30) + "]\n"
+    assert run(engine, "-p", example) == "[Int, 42]\n"
+    with tempfile.TemporaryDirectory() as directory:
+        package = Path(directory) / "layout"
+        package.mkdir()
+        (package / "Package.mull").write_text("return {bytes: FS:Memory:Align(13, 8)};")
+        assert run(engine, "-I", directory, "-p", "-e",
+                   'return G:LoadLib("layout"):bytes;') == "16\n"
+    assert "FS:Memory:Align:" in run(engine, "-e", "return FS:Memory:Align(1,3);", expected=1)
+
+for source, diagnostic in [
+    ('return G:Native("firestone");', "unregistered native library"),
+    ("return G:Memory:Align(1,2);", "unknown member"),
+    ("FS <- {};", "immutable binding"),
+    ("return FS:Memory:Align(1.5,2);", "safe integer"),
+    ("return FS:Memory:Align(9007199254740992,2);", "safe integer"),
+    ("return FS:VM:Run([]);", "FS:VM:Run:"),
+    ('return FS:VM:Run(FS:Front:Add(FS:Front:Int("9223372036854775807"),FS:Front:Int(1)));',
+     "checked integer operation failed"),
+    ('return FS:Rewrite:Apply("x", "?a", "?b");', "unbound rule variable"),
+]:
+    assert diagnostic in run("-e", source, expected=1)
+assert run("--no-stdlib", "-p", "-e", "return FS:BigNum:GCD(12,9);") == "3\n"
+assert "reserved" in run("--extern", "FS=cos:1", "-e", "return 1;", expected=2)

@@ -60,7 +60,9 @@ still run. See [`../mu3ac/README.md`](../mu3ac/README.md) for the native ABI.
 
 `-I DIR` prepends a MuLL package root. Explicit roots precede nonempty `MULL_PATH`
 entries and the installed stdlib root. `--no-default-paths` omits environment and
-installation roots; `--no-stdlib` omits native base-package registration, not G.
+installation roots. `--no-stdlib` skips native base packages and the external
+Firestone authoring helpers. The core `G` and [`FS` bindings](../native/firestone/README.md)
+remain available.
 `--load NAME` preloads a package at execution time. Native artifacts snapshot
 these roots/preloads into their configuration; package files are not embedded
 and must remain accessible at those paths. Compiled imported packages currently

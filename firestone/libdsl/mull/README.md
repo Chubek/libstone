@@ -11,7 +11,7 @@ core requires only the public header and C++20.
 | --- | --- |
 | `../rwbank/` | S-expression graph rewrites and native instruction-selection patterns |
 | `stdlib/` | Discoverable MuLL packages and aggregate installer facades |
-| `native/` | C++ implementations of the five base packages |
+| `native/` | C++ implementations of the five base packages and Firestone authoring helpers |
 | `bin/MuLL` | Bash launcher |
 | `cli/` | Command driver, C++ worker, `mull(1)` and `mull(5)` |
 | `mu3ac/` | Three-address lowering, x86-64 native backend and runtime |
@@ -155,6 +155,13 @@ Expressions combine primaries with the precedence table above. Trailing commas
 are not accepted. Parenthesize a bare record expression at statement start to
 distinguish it from a block. Assignment/ref targets receive semantic checks.
 
+## Firestone record `FS`
+
+Use `FS:Module:Operation(...)` directly in the CLI or a runtime built with
+`Firestone::native_dsl`. For example, `return FS:Memory:Align(13, 8);`
+returns 16. The [Firestone reference](native/firestone/README.md) lists all
+bindings and shows how to build, verify, rewrite and execute expressions.
+
 ## Host record `G`
 
 `LoadLib(name)`, `Native(name)`, `GetStdout()`, `DieWith(value)`, `Assert(value)`,
@@ -168,7 +175,7 @@ significant digits and record keys display in sorted order.
 
 Discovery searches `<root>/<name>/Package.mull` in root order. Names contain only
 ASCII letters, digits, underscores, and hyphens. A package runs in an isolated
-environment containing `G` and must return a record. It can define private
+environment containing `G` and, when enabled, `FS`. It must return a record. It can define private
 bindings and return closures. Successful results are cached per runtime/name;
 failed imports can be retried, and recursive imports are detected. Once a file
 is found, its failure is reported rather than falling through to another root.

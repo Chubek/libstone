@@ -1,0 +1,38 @@
+# Exercise the complete FS namespace without a package loader.
+val F <- FS:Front;
+val R <- FS:Rewrite;
+val tree <- F:Sub(F:Int(50), F:Mul(F:Int(2), F:Int(4)));
+val term <- R:Term("add", ["x", 0]);
+val large <- FS:BigNum:LCM("18446744073709551616", 3);
+return [
+  FS:BigNum:GCD(42, 56) == 14,
+  large == "55340232221128654848",
+  FS:Compute:Groups([12,4,1], [3,2,1]) == [4,2,1],
+  FS:Concurrency:TryBatch(1, ["first", "second"]) == [["first"], ["second"]],
+  FS:CPS:SameSignature([32,8], [32,8]),
+  FS:DSL:Parse(FS:DSL:Dump([1, true, "true", "x"])) == [1, true, "true", "x"],
+  FS:EqSat:Cheapest(term, "x") == "x",
+  F:Errors(tree) == [],
+  F:Infer(F:Equal(tree, F:Int(42))) == "Bool",
+  F:Infer(F:Node("add", "", [F:Int(1), F:Int(2)])) == "Int",
+  F:Serialize(tree) != "",
+  FS:Gfx:FrameBytes(3, 2, 16) == 32,
+  FS:Intrin:Supported("scalar"),
+  FS:IR:Topological(3, [[2,1], [1,0]]) == [2,1,0],
+  FS:ISched:Earliest(3, [[0,1,2], [1,2,4]]) == [0,2,6],
+  FS:ISel:Uses([[], [0,0], [0,1]]) == [3,1,0],
+  FS:LR:Accepts("S = 'x' ;", ["x"]),
+  FS:Memory:Align(FS:Type:ArrayBytes(16, 3), 4) == 8,
+  FS:Meta:Expand([["x","10"]], ["x","y"]) == ["10","y"],
+  FS:Object:MRO([["A"], ["B","A"]], "B") == ["B","A"],
+  FS:RegAlloc:Intersection(0, 3, 2, 4) == [2,3],
+  R:Subterm(term, [0]) == "x",
+  R:Apply(term, ["add", "?a", 0], "?a") == "x",
+  R:Apply(term, ["mul", "?a", 1], "?a") == nil,
+  FS:Sema:Scope([["a"], ["a","b"]], "a") == [1],
+  FS:Synth:Productive([[[]], [[0,0]], [[2]]]) == [true,true,false],
+  FS:TRS:Replace("aaaa", "aa", "a", 2) == "aa",
+  FS:VM:Integer("+", large, 1, 0) == "55340232221128654849",
+  FS:VM:Disassemble(tree) != "",
+  FS:VM:Run(tree) == 42
+];

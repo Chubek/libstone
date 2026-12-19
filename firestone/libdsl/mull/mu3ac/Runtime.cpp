@@ -84,6 +84,9 @@ int nativeMain(const Config &config, Entry entry, int argc, char **argv) {
     if (config.version != 2) throw Error("unsupported Mu3AC native ABI");
     Context context(config); auto env = context.frame(nullptr);
     context.bind(env,"G",context.runtime.get("G"));
+#if defined(LIBDSL_FIRESTONE) && LIBDSL_FIRESTONE
+    context.bind(env,"FS",context.runtime.get("FS"));
+#endif
     Value::List args; for (int i = 1; i < argc; ++i) args.emplace_back(argv[i]);
     context.bind(env,"Args",Value(std::move(args)));
     for (std::size_t i = 0; i < config.foreignCount; ++i) {

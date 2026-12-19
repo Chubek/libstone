@@ -104,8 +104,8 @@ directory/example/Package.mull. The current directory is not implicitly added.
 Omit MULL_PATH and the installed standard-library root; keep explicit -I roots.
 .TP
 .B --no-stdlib
-Do not register native standard-library records. This does not remove
-discovery roots or the core G services.
+Skip native standard-library records and external Firestone authoring helpers.
+Discovery roots and core G and FS services remain available.
 .TP
 .BI --load " package"
 Preload a package at execution time, repeatable. Compile-only stages never
@@ -132,7 +132,7 @@ C++ functions must use extern "C". Arbitrary C structs, variadic functions,
 pointer signatures, C++ objects, and exceptions across this foreign ABI are
 not supported. A false signature can cause undefined behavior: this is a
 trusted FFI contract, not automatic header introspection or a sandbox.
-Names G and Args are reserved.
+Names G, FS and Args are reserved.
 .TP
 .BI --rpath " directory"
 Add a runtime shared-library search path to a linked executable.

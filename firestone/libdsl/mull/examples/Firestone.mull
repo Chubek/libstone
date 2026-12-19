@@ -1,0 +1,4 @@
+# Construct, verify and run (20 + 1) * 2 on the Firestone stack VM.
+val F <- FS:Front;
+val expr <- F:Mul(F:Add(F:Int(20), F:Int(1)), F:Int(2));
+return [F:Infer(expr), FS:VM:Run(expr)];

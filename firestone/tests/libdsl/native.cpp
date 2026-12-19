@@ -1,4 +1,5 @@
 #include "LibDSL.hpp"
+#include "mull/native/firestone/Native.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -28,6 +29,17 @@ void rejects (F f)
 
 int main ()
 {
+  mull::Runtime vm;
+  assert (vm.run ("return FS:Memory:Align(13, 8);").number () == 16);
+  rejects<mull::Error> ([&] {
+    vm.extendFirestone ({{ "Extra", {{ "X", 1 }} }, { "Memory", {{ "Align", 2 }} }});
+  });
+  assert (!vm.get ("FS").object ().contains ("Extra"));
+  mull::stdlib::installFirestone (vm);
+  assert (vm.run ("return FS:VM:Run(FS:Front:Int(42));").number () == 42);
+  mull::Runtime independent;
+  assert (!independent.get ("FS").member ("VM").object ().contains ("Run"));
+
   auto library = Machine::native_library ();
   auto language = Machine::synthesize (std::string_view{ R"(
     (language Machine
