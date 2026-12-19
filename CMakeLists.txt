@@ -44,6 +44,7 @@ endif()
 
 option(LIBSTONE_BUILD_CEPHYR "Build the Cephyr C11 compiler driver" OFF)
 option(LIBSTONE_BUILD_METAVECT "Build the MetaVect library and compiler" OFF)
+option(LIBSTONE_BUILD_SHIBA30 "Build the Shiba30 syntax processor and application host" OFF)
 if(LIBSTONE_BUILD_CEPHYR)
   option(CEPHYR_BUILD_TESTS "Build and register Cephyr tests" "${LIBSTONE_BUILD_TESTS}")
 endif()
@@ -64,6 +65,10 @@ foreach(component IN ITEMS Amalgam8 ArchBox Archon MetaVect LLSynth ArchVirt Dyn
     endif()
   endif()
 endforeach()
+
+if(LIBSTONE_BUILD_SHIBA30)
+  add_subdirectory(cornerstone/Shiba30)
+endif()
 
 if(LIBSTONE_BUILD_CEPHYR)
   add_subdirectory(mortarstone/Cephyr)
