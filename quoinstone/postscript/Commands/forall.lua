@@ -9,11 +9,13 @@ local function apply(vm)
   local o, p = s[n-1], s[n]
   local k = vm.composite_kind(o)
   if (k ~= "array" and k ~= "packedarray" and k ~= "string" and k ~= "dict") or not vm.is_procedure(p) then return nil, "typecheck" end
-  if not o.readable or not p.readable then return nil, "invalidaccess" end
+  if not o.readable or not vm.composite_can_execute(p) then return nil, "invalidaccess" end
   s[n], s[n-1] = nil, nil
   vm.execution[#vm.execution+1] = {kind = "loop", proc = p, object = o, index = 1, dict = k == "dict",
     next = function(f)
-      if f.index > f.object.length then return nil end
+      local length = f.object.length
+      if f.dict then length = #f.object.data end
+      if f.index > length then return nil end
       local v = f.object.data[f.object.offset + f.index]
       f.index = f.index + 1
       if f.dict then return {v.key, v.value} end

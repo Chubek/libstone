@@ -5,9 +5,18 @@ local function new(limit)
     packing = false
   }
 
-  -- Composite objects are views: access attributes belong to the view, while
-  -- storage is shared. Offsets and lengths are zero-based PostScript values.
+  -- Composite objects are views over shared storage. Dictionary access is
+  -- stored with the value; the other access attributes belong to the view.
   local composite_tag = {}
+  local dictionary_access = {
+    __index = function(d, key)
+      if key == "readable" or key == "writable" then return d.data[key] end
+    end,
+    __newindex = function(d, key, value)
+      if key == "readable" or key == "writable" then d.data[key] = value
+      else rawset(d, key, value) end
+    end
+  }
   -- Literal scalars remain native values (including the VM's sentinels).
   -- Executable views are immutable by convention and carry a private tag.
   local scalar_tag = {}
@@ -40,15 +49,54 @@ local function new(limit)
     local initial = vm.null
     if kind == "string" then initial = 0 end
     for i = 1, n do data[i] = initial end
-    return {tag = composite_tag, kind = kind, data = data, offset = 0,
-            length = n, readable = true, writable = kind ~= "packedarray",
-            executable = false, global = vm.currentglobal}
+    local o = {tag = composite_tag, kind = kind, data = data, offset = 0,
+               length = n, executable = false, global = vm.currentglobal}
+    if kind == "dict" then
+      data.readable, data.writable = true, true
+      return setmetatable(o, dictionary_access)
+    end
+    o.readable, o.writable = true, kind ~= "packedarray"
+    return o
+  end
+  function vm.composite_copy(o)
+    local view = {}
+    for k, v in pairs(o) do view[k] = v end
+    if o.kind == "dict" then setmetatable(view, dictionary_access) end
+    return view
   end
   function vm.composite_view(o, start, n)
-    return {tag = composite_tag, kind = o.kind, data = o.data,
-            offset = o.offset + start, length = n, readable = o.readable,
-            writable = o.writable, executable = o.executable == true,
-            global = o.global}
+    local view = vm.composite_copy(o)
+    view.offset, view.length = o.offset + start, n
+    return view
+  end
+  function vm.composite_can_execute(o)
+    local kind = vm.composite_kind(o)
+    if kind == "array" or kind == "packedarray" or kind == "file" or kind == "string" then
+      return o.readable or o.execute_only == true
+    end
+    return true
+  end
+  function vm.composite_restrict(o, access)
+    local kind = vm.composite_kind(o)
+    if kind ~= "array" and kind ~= "packedarray" and kind ~= "file" and
+       kind ~= "string" and (kind ~= "dict" or access == "executeonly") then
+      return nil, "typecheck"
+    end
+    if access == "readonly" and not o.readable then return nil, "invalidaccess" end
+    if access == "executeonly" and not vm.composite_can_execute(o) then
+      return nil, "invalidaccess"
+    end
+    if kind == "dict" then
+      if access == "noaccess" and o.readable and not o.writable then
+        return nil, "invalidaccess"
+      end
+      o.readable, o.writable = access == "readonly", false
+      return o
+    end
+    local view = vm.composite_copy(o)
+    view.readable, view.writable = access == "readonly", false
+    view.execute_only = access == "executeonly"
+    return view
   end
   function vm.composite_storable(o, value)
     return not o.global or not vm.composite_kind(value) or value.global
@@ -131,6 +179,7 @@ local function new(limit)
   function vm.dictionary_new(capacity)
     local d = vm.composite_new("dict", 0)
     d.capacity = capacity
+    d.data.capacity = capacity
     return d
   end
 
@@ -179,18 +228,21 @@ local function new(limit)
     if not index then
       index = #d.data + 1
       if index > vm.max_composite_length then return nil, "limitcheck" end
-      if index > d.capacity then d.capacity = index end
+      if index > d.data.capacity then d.data.capacity = index end
     end
+    d.capacity = d.data.capacity
     d.data[index] = {key = key, value = value}
     if d.data == system_data and type(key) == "string" then system_names[key] = index end
     d.length = #d.data
     return true
   end
 
-  function vm.dictionary_find(key)
+  function vm.dictionary_find(key, require_readable)
     for i = #vm.dictionaries, 1, -1 do
       local d = vm.dictionaries[i]
-      if not d.readable then return nil, nil, "invalidaccess" end
+      -- Name resolution (including load) can still use a dictionary already
+      -- on the dictionary stack. where and store explicitly inspect it.
+      if require_readable and not d.readable then return nil, nil, "invalidaccess" end
       local index = vm.dictionary_index(d, key)
       if index then return d, index end
     end
@@ -216,6 +268,7 @@ local function new(limit)
     dict.data[index] = {key = name, value = op}
     system_names[name] = index
     dict.length, dict.capacity = index, index
+    dict.data.capacity = index
   end
 
   function vm.execute(token)
@@ -259,6 +312,8 @@ local function new(limit)
     if vm.operator_is_literal(x) then return x.name end
     if vm.operator_is(x) then return x.name end
     local kind = vm.composite_kind(x)
+    if kind == "file" then return "--file--" end
+    if kind and not x.readable then return "--nostringval--" end
     if kind == "string" then
       local bytes = vm.composite_bytes(x)
       bytes = string.gsub(bytes, "\\", "\\\\")
@@ -267,13 +322,13 @@ local function new(limit)
       return "(" .. bytes .. ")"
     end
     if kind == "array" or kind == "packedarray" then
-      if depth > 8 or ancestors[x.data] then return "--nostringval--" end
-      ancestors[x.data] = true
+      if depth > 8 or ancestors[x] then return "--nostringval--" end
+      ancestors[x] = true
       local items = {}
       for i = 1, x.length do
         items[i] = render_value(x.data[x.offset + i], depth + 1, ancestors)
       end
-      ancestors[x.data] = nil
+      ancestors[x] = nil
       local open, close = "[", "]"
       if x.executable then open, close = "{", "}" end
       return open .. table.concat(items, " ") .. close
@@ -289,7 +344,6 @@ local function new(limit)
       ancestors[x.data] = nil
       return "<< " .. table.concat(items, " ") .. " >>"
     end
-    if kind == "file" then return "--file--" end
     return "--nostringval--"
   end
 

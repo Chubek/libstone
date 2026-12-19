@@ -16,7 +16,8 @@ local function apply(vm)
     return nil, "typecheck"
   end
   if not obj.readable then return nil, "invalidaccess" end
-  s[top] = obj.length
+  -- Dictionary views share entries, but their cached length is not shared.
+  if kind == "dict" then s[top] = #obj.data else s[top] = obj.length end
   return true
 end
 return {name = "length", apply = apply}

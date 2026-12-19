@@ -1,6 +1,7 @@
 #pragma once
 
 #include <postscript/output.hpp>
+#include <postscript/session.hpp>
 
 #include <cstddef>
 #include <memory>
@@ -99,5 +100,12 @@ private:
     DeviceJobState state_ = DeviceJobState::ready;
     std::size_t pages_written_ = 0;
 };
+
+// Evaluates one complete document in a fresh session and finishes the ready
+// sink on success. A PostScript error is returned and cancels the job. A host
+// exception cancels an active job and propagates. The output must be unset in
+// session_options, as this function supplies the sink.
+Result submit_device_document(DeviceJobSink& sink, std::string_view source,
+                              SessionOptions session_options = {});
 
 } // namespace quoinstone::postscript

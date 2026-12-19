@@ -6,7 +6,9 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <set>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace quoinstone::postscript {
@@ -19,31 +21,84 @@ constexpr ccamr::Limits session_limits() {
 }
 
 constexpr std::size_t page_queue_limit = ccamr::default_heap_budget;
-constexpr const char* page_queue_key = "postscript.session.page_queue";
+constexpr std::size_t stdout_limit = 1024 * 1024;
+constexpr const char* submission_output_key = "postscript.session.submission_output";
+constexpr const char* resource_catalog_key = "postscript.session.resource_catalog";
 constexpr std::string_view interrupted = "!0:limitcheck:";
 
-struct PageQueue {
+struct SubmissionOutput {
     std::vector<std::string> pages;
-    std::size_t bytes = 0;
+    std::size_t page_bytes = 0;
+    std::string stdout_bytes;
 };
+
+SubmissionOutput& submission_output(ccamr::State& state) {
+    const auto* entry = state.find_value(submission_output_key);
+    const auto* handle = entry ? entry->as_light_userdata() : nullptr;
+    if (!handle) throw std::runtime_error("invalid PostScript output callback");
+    auto* const pending = reinterpret_cast<SubmissionOutput**>(static_cast<std::uintptr_t>(*handle));
+    if (!*pending) throw std::runtime_error("PostScript output emitted outside a submission");
+    return **pending;
+}
 
 ccamr::Value enqueue_page(ccamr::State& state, std::span<const ccamr::Value> args,
                           ccamr::Span) {
-    const auto* entry = state.find_value(page_queue_key);
-    const auto* handle = entry ? entry->as_light_userdata() : nullptr;
     const auto* page = args.size() == 1 ? args.front().as_string() : nullptr;
-    if (!handle || !page)
-        throw std::runtime_error("invalid PostScript page callback");
-
-    auto* const pending = reinterpret_cast<PageQueue**>(static_cast<std::uintptr_t>(*handle));
-    if (!*pending) throw std::runtime_error("PostScript page emitted outside a submission");
-    auto& queue = **pending;
-    const std::size_t remaining = page_queue_limit - queue.bytes;
+    if (!page) throw std::runtime_error("invalid PostScript page callback");
+    auto& output = submission_output(state);
+    const std::size_t remaining = page_queue_limit - output.page_bytes;
     if (remaining < sizeof(std::string) || page->size() > remaining - sizeof(std::string))
         return ccamr::Value(false);
-    queue.pages.push_back(*page);
-    queue.bytes += sizeof(std::string) + page->size();
+    output.pages.push_back(*page);
+    output.page_bytes += sizeof(std::string) + page->size();
     return ccamr::Value(true);
+}
+
+ccamr::Value capture_stdout(ccamr::State& state, std::span<const ccamr::Value> args,
+                            ccamr::Span) {
+    const auto* bytes = args.size() == 1 ? args.front().as_string() : nullptr;
+    if (!bytes) throw std::runtime_error("invalid PostScript stdout callback");
+    auto& captured = submission_output(state).stdout_bytes;
+    if (bytes->size() > stdout_limit - captured.size()) return ccamr::Value(false);
+    captured.append(*bytes);
+    return ccamr::Value(true);
+}
+
+void validate_resources(const std::vector<ResourceSource>& resources) {
+    constexpr std::size_t max_resources = 256;
+    constexpr std::size_t max_name_bytes = 127; // PostScript VM name limit.
+    constexpr std::size_t max_resource_bytes = 64 * 1024;
+    if (resources.size() > max_resources)
+        throw std::invalid_argument("too many PostScript resources");
+    std::set<std::pair<std::string_view, std::string_view>> keys;
+    for (const auto& resource : resources) {
+        if (resource.category.empty() || resource.category.size() > max_name_bytes ||
+            resource.category == "Category" || resource.category == "FontType" ||
+            resource.name.empty() || resource.name.size() > max_name_bytes ||
+            resource.source.empty() || resource.source.size() > max_resource_bytes)
+            throw std::invalid_argument("invalid PostScript resource catalog entry");
+        if (!keys.emplace(resource.category, resource.name).second)
+            throw std::invalid_argument("duplicate PostScript resource catalog entry");
+    }
+}
+
+ccamr::Value catalog_field(ccamr::State& state, std::span<const ccamr::Value> args, ccamr::Span) {
+    const auto* entry = state.find_value(resource_catalog_key);
+    const auto* handle = entry ? entry->as_light_userdata() : nullptr;
+    const auto* index = args.size() == 2 ? args[0].as_integer() : nullptr;
+    const auto* field = args.size() == 2 ? args[1].as_integer() : nullptr;
+    if (!handle || !index || !field || *index < 1)
+        throw std::runtime_error("invalid PostScript resource catalog callback");
+    const auto& resources = *reinterpret_cast<const std::vector<ResourceSource>*>(
+        static_cast<std::uintptr_t>(*handle));
+    if (static_cast<std::uint64_t>(*index) > resources.size()) return {};
+    const auto& resource = resources[static_cast<std::size_t>(*index) - 1];
+    switch (*field) {
+    case 1: return ccamr::Value(resource.category);
+    case 2: return ccamr::Value(resource.name);
+    case 3: return ccamr::Value(resource.source);
+    default: throw std::runtime_error("invalid PostScript resource catalog field");
+    }
 }
 
 Result parse_result(std::string_view text) {
@@ -74,33 +129,42 @@ private:
     bool& active_;
 };
 
-class PageQueueBinding {
+class OutputBinding {
 public:
-    PageQueueBinding(PageQueue*& slot, PageQueue* queue) : slot_(slot) { slot_ = queue; }
-    ~PageQueueBinding() { slot_ = nullptr; }
+    OutputBinding(SubmissionOutput*& slot, SubmissionOutput& output) : slot_(slot) {
+        slot_ = &output;
+    }
+    ~OutputBinding() { slot_ = nullptr; }
 
 private:
-    PageQueue*& slot_;
+    SubmissionOutput*& slot_;
 };
 
 struct Runtime {
-    PageQueue* pending = nullptr;
+    SubmissionOutput* pending = nullptr;
     ccamr::State state;
     ccamr::ExecResult closure;
 
     Runtime(const Runtime&) = delete;
     Runtime& operator=(const Runtime&) = delete;
 
-    Runtime(const ccamr::Program& program, std::size_t stack_limit, bool has_output) {
+    Runtime(const ccamr::Program& program, std::size_t stack_limit, bool has_page_sink,
+            const std::vector<ResourceSource>& resources) {
         state.set_limits(session_limits());
         if (!state.set_global("ps_limit", stack_limit))
             throw std::runtime_error("unable to initialize PostScript session");
-        if (has_output) {
-            const auto context = static_cast<ccamr::LightUserdata>(
-                reinterpret_cast<std::uintptr_t>(&pending));
-            if (!state.register_value(page_queue_key, ccamr::Value(context)) ||
-                !state.register_function("ps_emit_page", &enqueue_page))
-                throw std::runtime_error("unable to initialize PostScript output");
+        const auto context = static_cast<ccamr::LightUserdata>(
+            reinterpret_cast<std::uintptr_t>(&pending));
+        if (!state.register_value(submission_output_key, ccamr::Value(context)) ||
+            !state.register_function("ps_emit_stdout", &capture_stdout) ||
+            (has_page_sink && !state.register_function("ps_emit_page", &enqueue_page)))
+            throw std::runtime_error("unable to initialize PostScript output");
+        if (!resources.empty()) {
+            const auto catalog = static_cast<ccamr::LightUserdata>(
+                reinterpret_cast<std::uintptr_t>(&resources));
+            if (!state.register_value(resource_catalog_key, ccamr::Value(catalog)) ||
+                !state.register_function("ps_resource_catalog", &catalog_field))
+                throw std::runtime_error("unable to initialize PostScript resource catalog");
         }
 
         // The session keeps the compiled program alive across all its resets.
@@ -111,8 +175,8 @@ struct Runtime {
         closure = ccamr::ExecResult(std::move(machine), std::move(entry));
     }
 
-    ccamr::Value submit(std::string_view source, PageQueue* pages) {
-        PageQueueBinding binding(pending, pages);
+    ccamr::Value submit(std::string_view source, SubmissionOutput& output) {
+        OutputBinding binding(pending, output);
 
         // A retained Machine's main instruction counter is cumulative. A fresh
         // coroutine gives each submission its own ceiling on the same heap.
@@ -146,7 +210,9 @@ struct Runtime {
 
 struct Session::Impl {
     explicit Impl(SessionOptions options)
-        : stack_limit(options.stack_limit), output(options.output) {
+        : stack_limit(options.stack_limit), output(options.output),
+          resources(std::move(options.resources)) {
+        validate_resources(resources);
         if (!valid_stack_limit()) return;
         if (options.operators) extensions.emplace(detail::make_session_program(options.operators));
         reset();
@@ -159,18 +225,19 @@ struct Session::Impl {
     void reset() {
         if (valid_stack_limit()) {
             const auto& program = extensions ? *extensions : detail::builtin_session_program();
-            runtime = std::make_unique<Runtime>(program, stack_limit, output != nullptr);
+            runtime = std::make_unique<Runtime>(program, stack_limit, output != nullptr, resources);
         }
     }
 
     std::size_t stack_limit;
     OutputSink* output;
+    std::vector<ResourceSource> resources;
     bool active = false;
     std::optional<ccamr::Program> extensions;
     std::unique_ptr<Runtime> runtime;
 };
 
-Session::Session(SessionOptions options) : impl_(std::make_unique<Impl>(options)) {}
+Session::Session(SessionOptions options) : impl_(std::make_unique<Impl>(std::move(options))) {}
 Session::~Session() = default;
 
 Result Session::evaluate(std::string_view source) {
@@ -179,10 +246,10 @@ Result Session::evaluate(std::string_view source) {
         return {"", "limitcheck", 0};
     if (!impl_->runtime) impl_->reset();
 
-    PageQueue pages;
+    SubmissionOutput output;
     Result result;
     try {
-        const auto value = impl_->runtime->submit(source, impl_->output ? &pages : nullptr);
+        const auto value = impl_->runtime->submit(source, output);
         const auto* text = value.as_string();
         if (!text) throw std::runtime_error("invalid PostScript session response");
         if (*text == interrupted) {
@@ -200,8 +267,9 @@ Result Session::evaluate(std::string_view source) {
         throw;
     }
 
-    for (const auto& page : pages.pages)
+    for (const auto& page : output.pages)
         impl_->output->write_page(decode_recorded_page(page));
+    result.stdout_bytes = std::move(output.stdout_bytes);
     return result;
 }
 

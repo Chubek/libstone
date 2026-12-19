@@ -6,7 +6,7 @@ local function apply(vm)
   if n < 1 then return nil, "stackunderflow" end
   local p = s[n]
   if not vm.is_procedure(p) then return nil, "typecheck" end
-  if not p.readable then return nil, "invalidaccess" end
+  if not vm.composite_can_execute(p) then return nil, "invalidaccess" end
   s[n] = nil
   vm.execution[#vm.execution+1] = {kind = "loop", proc = p}
   return true

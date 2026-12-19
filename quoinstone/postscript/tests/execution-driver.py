@@ -6,8 +6,10 @@ cli = sys.argv[1]
 
 
 def check(source, out="", error=""):
-    result = subprocess.run([cli], input=source, text=True, capture_output=True, timeout=60)
-    expected = (1 if error else 0, "" if error else out + "\n", error)
+    if isinstance(source, str):
+        source = source.encode()
+    result = subprocess.run([cli], input=source, capture_output=True, timeout=60)
+    expected = (1 if error else 0, b"" if error else (out + "\n").encode(), error.encode())
     actual = (result.returncode, result.stdout, result.stderr)
     assert actual == expected, (source, actual, expected)
 
@@ -24,6 +26,9 @@ check("{ { 7 } exec } exec", "7")
 check("0 1 4 { dup 2 eq { exit } if } for 8", "0 1 2 8")
 check("3 -1 1 {} for", "3 2 1")
 check("16#ff 2#101 1.5e1", "255 5 15.0")
+check(b"12" + bytes([136, 255, 141, 0, 142, 1]) + b"x", "12 -1 false (x)")
+check(b"{" + bytes([136, 7]) + b"} exec", "7")
+check(b"1 " + bytes([142, 2, 0]), error="syntaxerror at byte 2\n")
 check("{ 8#17 } exec", "15")
 check("/0x10 17 def 0x10", "17")
 check("1e9999", error="limitcheck at byte 0\n")
@@ -47,6 +52,8 @@ check("filter", error="stackunderflow at byte 0\n")
 check("<~87cURD]i,\"Ebo7~>", "(Hello World)")
 check("<~!~>", error="syntaxerror at byte 0\n")
 check("<< /a 1 /a 2 /b false >> dup /a get exch /b get", "1 false")
+check("/a [null 7] def a 0 a 1 1 getinterval put a", "[[7] 7]")
+check("/a 1 array def a 0 a put a", "[--nostringval--]")
 check("<< /a >>", error="rangecheck at byte 6\n")
 check("/true {7} def true /false load", "7 false")
 check("/s (9) cvx def { //s } exec", "9")
@@ -54,6 +61,8 @@ check("/a /a cvx def a", error="limitcheck at byte 14\n")
 
 # Reading through one alias advances the cursor seen by the others.
 check("(312032>) /ASCIIHexDecode filter dup token pop pop token", "2 true")
+check("(20202578>) /ASCIIHexDecode filter dup token exch 4 string readstring",
+      "false () false")
 check("(48656c6c6f>) /ASCIIHexDecode filter dup 7 string readstring 3 2 roll closefile",
       "(Hello) false")
 check("/b 16 string def b /ASCIIHexEncode filter dup (Hi) writestring closefile "
@@ -64,6 +73,9 @@ check("<0241424380> /RunLengthDecode filter 4 string readstring", "(ABC) false")
 check("(AQ>) /ASCIIHexDecode filter token", error="ioerror at byte 29\n")
 
 check("1 1 moveto 10 1 lineto strokepath currentpoint", "1.0 1.5")
+check("/move {pop pop old restore} def /noop {} def 0 0 moveto 1 1 lineto "
+      "/old save def /move load {pop pop} /noop load /noop load pathforall",
+      error="invalidrestore at byte 124\n")
 check("0 0 10 10 rectclip clippath currentpoint", "0.0 0.0")
 check("1 2 moveto [] rectfill [0 0 4 5] matrix rectstroke currentpoint", "1.0 2.0")
 check("1 2 moveto {0 0 10 10 setbbox 0 0 moveto 10 10 lineto} ustroke currentpoint", "1.0 2.0")
@@ -79,6 +91,8 @@ check("[/DeviceN [/Ink] /DeviceRGB {0 0}] setcolorspace currentrgbcolor", "1.0 0
 check("<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 100 0] "
       "/Function << /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [1 1 1] /N 1 >> >> shfill")
 check("<< /HalftoneType 1 /Frequency 60 /Angle 45 /SpotFunction {pop} >> sethalftone")
+check("currentsmoothness .25 setsmoothness gsave 2 setsmoothness "
+      "currentsmoothness grestore currentsmoothness", "0.0 1 0.25")
 check("<< /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 5 5] /XStep 5 /YStep 5 "
       "/PaintProc {pop /painted true def 0 0 4 4 rectfill} >> matrix makepattern setpattern "
       "{0 0 10 10 rectfill painted} exec", "true")

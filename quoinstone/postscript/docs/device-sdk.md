@@ -56,6 +56,15 @@ whether multiple jobs can use the same physical device.
 3. Call `finish()` after successful delivery to complete the job. Call
    `cancel()` to abandon it. An active sink cancels on destruction.
 
+`PageCollector` from `<postscript/output.hpp>` is an `OutputSink` for that
+record-first workflow. Construct it with a maximum page count and pass it to
+the session. It copies each page; on reaching the limit it throws
+`std::length_error` and retains the pages already collected. Inspect
+`pages()`, discard them with `clear()`, or transfer them with `take_pages()`
+before submitting a successful document. The limit bounds page count, not the
+memory used by their contents. As with other sink failures, a session does
+not roll back execution or retry pages after the exception.
+
 The sink is single-use. A begin, rasterization, delivery, or finish failure
 sets its state to `failed` and propagates the original exception. If a live
 job was returned, the sink calls its `cancel()` before releasing it.

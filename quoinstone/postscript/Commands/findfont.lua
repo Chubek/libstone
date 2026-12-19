@@ -11,15 +11,9 @@ local function apply(vm)
   local err
   key, err = vm.dictionary_key(key)
   if err then return nil, err end
-  local value, found
-  if not vm.currentglobal then
-    value, err, found = vm.font_resources.get("Font", key, false)
-  end
-  if not found then
-    value, err, found = vm.font_resources.get("Font", key, true)
-  end
+  local value
+  value, err = vm.font_resources.find_font(key)
   if err then return nil, err end
-  if not found then return nil, "invalidfont" end
   s[n] = value
   return true
 end

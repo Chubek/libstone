@@ -19,11 +19,13 @@ class FixtureRasterizer final : public ps::Rasterizer {
 public:
     ps::RasterPage rasterize(const ps::RecordedPage&) override {
         ++calls;
+        if (calls == fail_on_call) throw std::runtime_error("fixture render failed");
         if (malformed) return {2, 1, {1, 2}};
         return {2, 2, {234, 17, 91, 255, 234, 17, 91, 255, 23, 181, 84, 255, 23, 181, 84, 255}};
     }
 
     int calls = 0;
+    int fail_on_call = 0;
     bool malformed = false;
 };
 
@@ -136,6 +138,49 @@ void batch() {
     std::ostringstream recovered;
     check(ps::run_repl_batch(long_line, recovered) == 1 &&
           recovered.str() == "error: Input exceeds 64 KiB.\nstack: 7\n", "batch oversized line recovery");
+
+    FixtureRasterizer renderer;
+    renderer.fail_on_call = 1;
+    ps::ReplOptions options;
+    options.rasterizer = &renderer;
+    std::istringstream pages("showpage showpage\n");
+    std::ostringstream transcript;
+    check(ps::run_repl_batch(pages, transcript, options) == 1 &&
+          transcript.str() == "Recorded page 1\nerror: Preview: fixture render failed\n"
+                              "Recorded page 2\nstack: (empty)\n",
+          "batch reports every page and retains earlier renderer failures");
+}
+
+void preview_observer() {
+    FixtureRasterizer renderer;
+    renderer.fail_on_call = 2;
+    CountingSink forwarded;
+    std::vector<std::string> events;
+    ps::ReplPreview preview(&renderer, &forwarded, [&](const ps::ReplPreview& updated) {
+        check(updated.page_count() == static_cast<std::size_t>(forwarded.calls),
+              "forwarding should precede the preview observer");
+        check(updated.raster().has_value() == updated.error().empty(),
+              "the observer should see current pixels or the current error");
+        events.push_back(updated.error());
+    });
+    ps::SessionOptions options;
+    options.output = &preview;
+    ps::Session session(options);
+    check(session.evaluate("showpage showpage showpage").error.empty() &&
+          events == std::vector<std::string>{"", "fixture render failed", ""} &&
+          preview.page_count() == 3 && preview.raster() && preview.error().empty(),
+          "preview observer sees a failure between successful pages");
+    preview.clear();
+    check(events.size() == 3 && !preview.raster() && preview.page_count() == 0,
+          "clearing is not a recorded page");
+
+    std::size_t recorded = 0;
+    ps::ReplPreview recording_only(nullptr, nullptr, [&](const ps::ReplPreview& updated) {
+        check(!updated.raster() && updated.error().empty(), "recording needs no rasterizer");
+        recorded = updated.page_count();
+    });
+    recording_only.write_page({});
+    check(recorded == 1, "recording-only pages notify observers");
 }
 
 } // namespace
@@ -150,6 +195,7 @@ int main(int argc, char**) try {
     syntax();
     workspace();
     batch();
+    preview_observer();
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

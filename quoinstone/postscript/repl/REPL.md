@@ -38,9 +38,10 @@ showpage
 EOF
 ```
 
-Batch mode uses the same multiline rules and directives. Its transcript
-contains stack results, errors, and page notices; it returns 1 after any
-submission error, or 2 on stream failure.
+Batch mode uses the same multiline rules and directives. Each submission
+reports its pages and any preview errors before its final stack result or
+interpreter error. Batch mode returns 1 after any evaluation, directive, or
+preview error, or 2 on stream failure.
 
 ## REPL directives
 
@@ -72,6 +73,31 @@ any PostScript submission is evaluated as Lua.
 | `{!preview:(off)}` / `{!preview:(on)}` | Hide / show the tab's page proof |
 | `{!quit}` | Exit |
 
+## Embedding the workspace
+
+Link `Quoinstone::PostscriptRepl` and include `<postscript/repl.hpp>` to use
+`ReplWorkspace` from a UI of your own. The workspace starts in `main`; opening
+a tab selects it and creates a fresh session. The typed tab methods return
+`ReplTabStatus` and do not write to the transcript.
+
+```cpp
+using namespace quoinstone::postscript;
+
+ReplWorkspace workspace;
+if (workspace.open_tab("proof") == ReplTabStatus::ok) {
+    workspace.submit("2 3 add showpage");
+    const auto messages = workspace.transcript();
+    const auto page_count = workspace.preview().page_count;
+    // Display the messages and page count in the host UI.
+}
+```
+
+Submit complete inputs, including any of the directives above. Read
+`tab_names()` and `active_tab()` after a submission that may change the tabs.
+`transcript()` returns a copy from the active tab. The raster and error text
+in `preview()` borrow storage; consume them before submitting again, closing
+the tab, or destroying the workspace.
+
 ## Supplying a rasterizer
 
 With the CMake package `QuoinstonePostscript`, link `Quoinstone::PostscriptRepl`
@@ -93,12 +119,16 @@ The runner calls the rasterizer synchronously whenever a session emits a
 `RecordedPage`. The proof pane displays that tab's latest returned image as
 colored half blocks and composites transparency over a paper background. A
 missing rasterizer leaves the pane in recording-only mode. Invalid rasters and
-rasterizer exceptions are reported in the transcript. A caller's
-`SessionOptions::output` still receives each page record. Keep the rasterizer,
-operator registry, and output sink alive for the duration of the runner.
+rasterizer exceptions derived from `std::exception` are reported in the
+transcript for each affected page, even if a later page renders successfully.
+A caller's `SessionOptions::output` still receives each page record. Keep the
+rasterizer, operator registry, and output sink alive for the duration of the runner.
 Registered operator module names are included in highlighting and completion.
 
 To preview pages in your own UI, use `ReplPreview` as `SessionOptions::output`
-and read `raster()`, `page_count()`, or `error()` after each evaluation. This
-adapter is available with `Quoinstone::Postscript` alone and does not depend on
-TTyPack. Call `clear()` when resetting your UI's page preview.
+and read `raster()`, `page_count()`, or `error()` after each evaluation. For
+multi-page submissions, pass a `ReplPreview::PageObserver` as the third
+constructor argument to receive each update synchronously, including failures.
+The observer receives the updated preview and must not reenter it or the
+session. This adapter is available with `Quoinstone::Postscript` alone and
+does not depend on TTyPack. Call `clear()` when resetting your UI's page preview.

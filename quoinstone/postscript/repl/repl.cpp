@@ -52,10 +52,22 @@ bool valid_title(std::string_view title) {
     });
 }
 
+std::string tab_error(ReplTabStatus status, const Command& command, const std::string& title) {
+    switch (status) {
+    case ReplTabStatus::ok: return {};
+    case ReplTabStatus::invalid_name: return "Usage: " + std::string(command.usage);
+    case ReplTabStatus::duplicate_name: return "Tab already exists: " + title;
+    case ReplTabStatus::not_found: return "No tab named " + title;
+    case ReplTabStatus::tab_limit: return "The workspace already has 32 tabs.";
+    case ReplTabStatus::last_tab: return "Use {!quit} to leave the last tab.";
+    }
+    return {};
+}
+
 } // namespace
 
-Tab::Tab(std::string name, const ReplOptions& options)
-    : title(std::move(name)), preview(options.rasterizer, options.session.output),
+Tab::Tab(std::string name, const ReplOptions& options, ReplPreview::PageObserver on_page)
+    : title(std::move(name)), preview(options.rasterizer, options.session.output, std::move(on_page)),
       session(with_sink(options.session, &preview)) {}
 
 void Tab::remember(std::string source) {
@@ -97,7 +109,47 @@ Workspace::Workspace(const ReplOptions& options) : options_(options) {
         for (const auto& entry : catalog.entries()) operators.insert(entry.name);
     }
     operators.insert(options.completion_words.begin(), options.completion_words.end());
-    tabs.push_back(std::make_unique<Tab>("main", options));
+    add_tab("main");
+}
+
+void Workspace::add_tab(std::string title) {
+    tabs.push_back(std::make_unique<Tab>(std::move(title), options_, [this](const ReplPreview& preview) {
+        report(Tone::notice, "Recorded page " + std::to_string(preview.page_count()));
+        if (!preview.error().empty()) report(Tone::error, "Preview: " + preview.error());
+    }));
+    selected = tabs.size() - 1;
+}
+
+ReplTabStatus Workspace::open_tab(std::string_view title) {
+    if (!valid_title(title)) return ReplTabStatus::invalid_name;
+    if (tabs.size() == 32) return ReplTabStatus::tab_limit;
+    if (!tab_name_available(title)) return ReplTabStatus::duplicate_name;
+    add_tab(std::string(title));
+    return ReplTabStatus::ok;
+}
+
+ReplTabStatus Workspace::select_tab(std::string_view title) {
+    if (!valid_title(title)) return ReplTabStatus::invalid_name;
+    const auto found = std::find_if(tabs.begin(), tabs.end(),
+        [&](const auto& candidate) { return candidate->title == title; });
+    if (found == tabs.end()) return ReplTabStatus::not_found;
+    selected = static_cast<std::size_t>(found - tabs.begin());
+    return ReplTabStatus::ok;
+}
+
+ReplTabStatus Workspace::rename_tab(std::string_view title) {
+    if (!valid_title(title)) return ReplTabStatus::invalid_name;
+    auto& tab = active();
+    if (!tab_name_available(title, &tab)) return ReplTabStatus::duplicate_name;
+    tab.title = title;
+    return ReplTabStatus::ok;
+}
+
+ReplTabStatus Workspace::close_tab() {
+    if (tabs.size() == 1) return ReplTabStatus::last_tab;
+    tabs.erase(tabs.begin() + static_cast<std::ptrdiff_t>(selected));
+    selected = std::min(selected, tabs.size() - 1);
+    return ReplTabStatus::ok;
 }
 
 void Workspace::move_tab(bool right) {
@@ -135,7 +187,6 @@ void Workspace::submit() {
         return;
     }
 
-    const auto pages_before = tab.preview.page_count();
     try {
         const auto result = tab.session.evaluate(source);
         if (!result.error.empty())
@@ -144,10 +195,6 @@ void Workspace::submit() {
             report(Tone::normal, result.stack.empty() ? "stack: (empty)" : "stack: " + result.stack);
     } catch (const std::exception& error) {
         report(Tone::error, error.what());
-    }
-    if (tab.preview.page_count() != pages_before) {
-        report(Tone::notice, "Recorded page " + std::to_string(tab.preview.page_count()));
-        if (!tab.preview.error().empty()) report(Tone::error, "Preview: " + tab.preview.error());
     }
 }
 
@@ -187,7 +234,7 @@ void Workspace::directive(std::string_view source) {
         break;
     }
     case Payload::title:
-        valid = parsed->params.empty() && parsed->value && valid_title(*parsed->value);
+        valid = parsed->params.empty() && parsed->value;
         if (valid) title = *parsed->value;
         break;
     case Payload::toggle:
@@ -201,57 +248,38 @@ void Workspace::directive(std::string_view source) {
         return;
     }
 
-    auto& tab = active();
+    const auto report_tab_action = [&](ReplTabStatus status, std::string notice) {
+        if (status == ReplTabStatus::ok) report(Tone::notice, std::move(notice));
+        else report(Tone::error, tab_error(status, *command, title));
+    };
     switch (command->action) {
     case Action::help:
         for (const auto& entry : commands)
             report(Tone::notice, std::string(entry.usage) + "  " + std::string(entry.description));
         break;
     case Action::tab:
-        if (tabs.size() == 32) report(Tone::error, "The workspace already has 32 tabs.");
-        else if (!tab_name_available(title)) report(Tone::error, "Tab already exists: " + title);
-        else {
-            tabs.push_back(std::make_unique<Tab>(title, options_));
-            selected = tabs.size() - 1;
-            report(Tone::notice, "Opened tab " + title);
-        }
+        report_tab_action(open_tab(title), "Opened tab " + title);
         break;
-    case Action::switch_tab: {
-        const auto found = std::find_if(tabs.begin(), tabs.end(),
-            [&](const auto& candidate) { return candidate->title == title; });
-        if (found == tabs.end()) report(Tone::error, "No tab named " + title);
-        else {
-            selected = static_cast<std::size_t>(found - tabs.begin());
-            report(Tone::notice, "Selected tab " + title);
-        }
+    case Action::switch_tab:
+        report_tab_action(select_tab(title), "Selected tab " + title);
         break;
-    }
     case Action::rename:
-        if (!tab_name_available(title, &tab)) report(Tone::error, "Tab already exists: " + title);
-        else {
-            tab.title = title;
-            report(Tone::notice, "Renamed tab to " + title);
-        }
+        report_tab_action(rename_tab(title), "Renamed tab to " + title);
         break;
     case Action::close:
-        if (tabs.size() == 1) report(Tone::error, "Use {!quit} to leave the last tab.");
-        else {
-            title = tab.title;
-            tabs.erase(tabs.begin() + static_cast<std::ptrdiff_t>(selected));
-            selected = std::min(selected, tabs.size() - 1);
-            report(Tone::notice, "Closed tab " + title);
-        }
+        title = active().title;
+        report_tab_action(close_tab(), "Closed tab " + title);
         break;
     case Action::clear:
-        tab.transcript.clear();
+        active().transcript.clear();
         break;
     case Action::reset:
-        tab.session.reset();
-        tab.preview.clear();
+        active().session.reset();
+        active().preview.clear();
         report(Tone::notice, "Session reset.");
         break;
     case Action::preview:
-        tab.preview_visible = visible;
+        active().preview_visible = visible;
         report(Tone::notice, visible ? "Preview shown." : "Preview hidden.");
         break;
     case Action::quit:
@@ -302,6 +330,72 @@ std::string display_text(std::string_view text) {
 } // namespace quoinstone::postscript::repl
 
 namespace quoinstone::postscript {
+
+struct ReplWorkspace::Impl {
+    explicit Impl(const ReplOptions& options) : workspace(options) {}
+    repl::Workspace workspace;
+};
+
+ReplWorkspace::ReplWorkspace(const ReplOptions& options) : impl_(std::make_unique<Impl>(options)) {}
+ReplWorkspace::~ReplWorkspace() = default;
+
+std::vector<std::string> ReplWorkspace::tab_names() const {
+    std::vector<std::string> names;
+    names.reserve(impl_->workspace.tabs.size());
+    for (const auto& tab : impl_->workspace.tabs) names.push_back(tab->title);
+    return names;
+}
+
+std::string ReplWorkspace::active_tab() const {
+    return impl_->workspace.active().title;
+}
+
+ReplTabStatus ReplWorkspace::open_tab(std::string_view name) {
+    return impl_->workspace.open_tab(name);
+}
+
+ReplTabStatus ReplWorkspace::select_tab(std::string_view name) {
+    return impl_->workspace.select_tab(name);
+}
+
+ReplTabStatus ReplWorkspace::rename_tab(std::string_view name) {
+    return impl_->workspace.rename_tab(name);
+}
+
+ReplTabStatus ReplWorkspace::close_tab() {
+    return impl_->workspace.close_tab();
+}
+
+void ReplWorkspace::submit(std::string_view source) {
+    auto& workspace = impl_->workspace;
+    if (workspace.quit) return;
+    if (source.size() > repl::input_limit) {
+        workspace.report(repl::Tone::error, "Input exceeds 64 KiB.");
+        return;
+    }
+    workspace.active().draft = source;
+    workspace.submit();
+}
+
+bool ReplWorkspace::quit_requested() const noexcept {
+    return impl_->workspace.quit;
+}
+
+bool ReplWorkspace::failed() const noexcept {
+    return impl_->workspace.failed;
+}
+
+std::vector<ReplMessage> ReplWorkspace::transcript() const {
+    const auto& messages = impl_->workspace.active().transcript;
+    return {messages.begin(), messages.end()};
+}
+
+ReplPreviewView ReplWorkspace::preview() const noexcept {
+    const auto& tab = impl_->workspace.active();
+    const auto& preview = tab.preview;
+    const auto& raster = preview.raster();
+    return {preview.page_count(), raster ? &*raster : nullptr, preview.error(), tab.preview_visible};
+}
 
 int run_repl_batch(std::istream& input, std::ostream& output, const ReplOptions& options) {
     repl::Workspace workspace(options);

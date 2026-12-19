@@ -22,25 +22,29 @@ auto result = quoinstone::postscript::evaluate("42 dup", 128);
 ```
 
 The one-shot `evaluate` function starts a fresh VM. `Result` reports stack
-text, an error name (empty on success), and a zero-based source offset. If
+text, guest output bytes in `stdout_bytes`, an error name (empty on success),
+and a zero-based source offset. If
 CCAMR itself exhausts a resource budget, the result reports `limitcheck`
 without a stack snapshot.
 
 The reader supports literal and immediate names, procedures, array and
-dictionary delimiters, and literal, hexadecimal, and ASCII85 strings. Operators
+dictionary delimiters, literal, hexadecimal, and ASCII85 strings, binary
+tokens, and binary object sequences. Operators
 cover arithmetic and conversions, composite objects, dictionary lookup, control
 flow, paths and painting, color, page devices, and text. Font and text operators
 support guest-defined Type 3 fonts. Filter files use strings and other filter
-files as sources or targets, with ASCIIHex and ASCII85 encoding and decoding
-and RunLength decoding. They do not open host files.
+files as sources or targets, with ASCIIHex, ASCII85, and RunLength encoding and
+decoding, plus `NullEncode`. They do not open host files.
 
 The [recording device](Runtime/RECORDING.md) supplies page and vector marks to
 registered output sinks. Rasterization is provided by an embedding
 application. Shadings and halftones are recorded for deferred rendering.
 Clip and stroke outlines use polygon approximations.
-Guide coverage is not a PostScript LanguageLevel conformance claim. Binary
-object sequences, VM save/restore, general named resources, physical page
-devices, built-in fonts, and other font and filter types are incomplete.
+Guide coverage is not a PostScript LanguageLevel conformance claim.
+[VM save/restore](Runtime/SAVE-RESTORE.md) covers local VM and graphics state
+within a session. Named resources support in-memory registration and lookup.
+External resource discovery, physical page devices, built-in fonts, and
+additional font and filter types remain incomplete.
 
 CMake embeds the trusted `Commands/*.lua` and `Runtime/*.lua` files. The host
 checks directive attachment before registration and passes guest text as data.

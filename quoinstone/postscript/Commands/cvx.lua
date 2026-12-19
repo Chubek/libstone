@@ -12,8 +12,7 @@ local function apply(vm)
   elseif vm.operator_is_literal(value) then
     s[n] = vm.operator_base(value)
   elseif vm.composite_kind(value) and not value.executable then
-    local view = {}
-    for k, v in pairs(value) do view[k] = v end
+    local view = vm.composite_copy(value)
     view.executable = true
     s[n] = view
   else

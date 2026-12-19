@@ -1,6 +1,7 @@
 -- Graphics state and an in-memory recording device. The device is deliberately
 -- independent of the host filesystem or a renderer.
 local function install(vm)
+  local default_flatness = 0.25
   local function scalar(value)
     if vm.scalar_value then return vm.scalar_value(value) end
     return value
@@ -34,9 +35,72 @@ local function install(vm)
     device = device, ctm = {1, 0, 0, 1, 0, 0},
     path = {}, clip = {}, clip_stack = {},
     color = {0}, colorspace = "DeviceGray",
-    linewidth = 1, linecap = 0, linejoin = 0, miterlimit = 10
+    linewidth = 1, linecap = 0, linejoin = 0, miterlimit = 10,
+    flatness = default_flatness
   }
   local graphics = {current = initial, saved = {}, limit = 1024, device = device}
+  function graphics.clear_path(state)
+    state.path, state.point, state.subpath, state.path_box = {}, nil, nil, nil
+  end
+
+  local function points_in_box(box, points)
+    if not box or not points then return true end
+    for i = 1, #points, 2 do
+      local x, y = points[i], points[i + 1]
+      if not (x >= box[1] and x <= box[3] and y >= box[2] and y <= box[4]) then
+        return false
+      end
+    end
+    return true
+  end
+
+  -- The box constrains new coordinates in device space, even after a CTM
+  -- change. A second declaration can enlarge it but cannot shrink it.
+  function graphics.setbbox()
+    local s, state = vm.stack, graphics.current
+    local n = #s
+    if n < 4 then return nil, "stackunderflow" end
+    local llx, lly, urx, ury = scalar(s[n - 3]), scalar(s[n - 2]),
+                              scalar(s[n - 1]), scalar(s[n])
+    if type(llx) ~= "number" or type(lly) ~= "number" or
+       type(urx) ~= "number" or type(ury) ~= "number" then return nil, "typecheck" end
+    if llx > urx or lly > ury then return nil, "rangecheck" end
+    local m, box = state.ctm, state.path_box
+    for _, x in ipairs({llx * 1.0, urx * 1.0}) do
+      for _, y in ipairs({lly * 1.0, ury * 1.0}) do
+        local dx = x * m[1] + y * m[3] + m[5]
+        local dy = x * m[2] + y * m[4] + m[6]
+        if dx - dx ~= 0 or dy - dy ~= 0 then return nil, "rangecheck" end
+        if box then
+          box = {math.min(box[1], dx), math.min(box[2], dy),
+                 math.max(box[3], dx), math.max(box[4], dy)}
+        else
+          box = {dx, dy, dx, dy}
+        end
+      end
+    end
+    state.path_box = box
+    for i = n - 3, n do s[i] = nil end
+    return true
+  end
+
+  -- Text showing appends an advance moveto. For charpath, validate the
+  -- captured glyph geometry as well before appending either to the path.
+  function graphics.append_text_path(segments, point)
+    local state = graphics.current
+    if point[1] - point[1] ~= 0 or point[2] - point[2] ~= 0 or
+       not points_in_box(state.path_box, point) then return nil, "rangecheck" end
+    if segments then
+      for i = 1, #segments do
+        if not points_in_box(state.path_box, segments[i].points) then return nil, "rangecheck" end
+      end
+      for i = 1, #segments do state.path[#state.path + 1] = segments[i] end
+    end
+    state.path[#state.path + 1] = {op = "moveto", points = point}
+    state.point, state.subpath = point, point
+    return true
+  end
+
   -- State containers are copied, but PostScript composite values retain their
   -- identity. A global gstate may not contain local composite references.
   local function globally_storable(value)
@@ -67,7 +131,8 @@ local function install(vm)
   function graphics.intersect_clip(rule)
     local state = graphics.current
     if #state.clip >= graphics.limit then return nil, "limitcheck" end
-    state.clip[#state.clip + 1] = {rule = rule, path = copy_value(state.path)}
+    state.clip[#state.clip + 1] = {rule = rule, path = copy_value(state.path),
+                                  flatness = state.flatness}
     return true
   end
   -- The recording device retains operations rather than rasterizing. Its
@@ -79,7 +144,7 @@ local function install(vm)
     snapshot.device = nil
     local ok, err = record_mark(state.device, {operation = name, state = snapshot})
     if not ok then return nil, err end
-    state.path, state.point, state.subpath = {}, nil, nil
+    graphics.clear_path(state)
     return true
   end
   function graphics.arc(name)
@@ -108,8 +173,7 @@ local function install(vm)
     if delta > 368640 or delta < -368640 then return nil, "limitcheck" end
     local count = math.ceil(math.abs(delta) / 90)
     if count < 1 then count = 1 end
-    local start = math.fmod(a, 360) * (math.pi / 180)
-    local step = (delta / count) * (math.pi / 180)
+    local start, step = math.fmod(a, 360), delta / count
     local m, segments = state.ctm, {}
     local function point(px, py)
       local dx = px * m[1] + py * m[3] + m[5]
@@ -117,19 +181,30 @@ local function install(vm)
       if dx - dx ~= 0 or dy - dy ~= 0 then return nil end
       return {dx, dy}
     end
-    local c, sn = math.cos(start), math.sin(start)
+    local function direction(angle)
+      angle = angle % 360
+      -- Keep cardinal extrema exact for boxes tangent to an arc.
+      if angle == 0 then return 1, 0 end
+      if angle == 90 then return 0, 1 end
+      if angle == 180 then return -1, 0 end
+      if angle == 270 then return 0, -1 end
+      angle = angle * (math.pi / 180)
+      return math.cos(angle), math.sin(angle)
+    end
+    local c, sn = direction(start)
     local first = point(x + r * c, y + r * sn)
-    if not first then return nil, "rangecheck" end
-    local k = (4 / 3) * math.sin(step / 4) / math.cos(step / 4)
+    if not first or not points_in_box(state.path_box, first) then return nil, "rangecheck" end
+    local quarter = step * (math.pi / 720)
+    local k = (4 / 3) * math.sin(quarter) / math.cos(quarter)
     for i = 1, count do
-      local endangle = start + step * i
-      local ec, es = math.cos(endangle), math.sin(endangle)
+      local ec, es = direction(start + step * i)
       local p1 = point(x + r * (c - k * sn), y + r * (sn + k * c))
       local p2 = point(x + r * (ec + k * es), y + r * (es - k * ec))
       local p3 = point(x + r * ec, y + r * es)
       if not p1 or not p2 or not p3 then return nil, "rangecheck" end
-      segments[#segments + 1] = {op = "curveto",
-        points = {p1[1], p1[2], p2[1], p2[2], p3[1], p3[2]}}
+      local points = {p1[1], p1[2], p2[1], p2[2], p3[1], p3[2]}
+      if not points_in_box(state.path_box, points) then return nil, "rangecheck" end
+      segments[#segments + 1] = {op = "curveto", points = points}
       c, sn = ec, es
     end
     local path = state.path
@@ -210,7 +285,7 @@ local function install(vm)
     local s, state = vm.stack, graphics.current
     local n = #s
     if name == "newpath" then
-      state.path, state.point, state.subpath = {}, nil, nil
+      graphics.clear_path(state)
       return true
     end
     if name == "closepath" then
@@ -244,6 +319,7 @@ local function install(vm)
       if tx - tx ~= 0 or ty - ty ~= 0 then return nil, "rangecheck" end
       points[#points + 1], points[#points + 2] = tx, ty
     end
+    if not points_in_box(state.path_box, points) then return nil, "rangecheck" end
     local operation = name
     if relative then operation = string.sub(name, 2) end
     local p = state.path
@@ -842,6 +918,17 @@ local function install(vm)
   end
   local null_device = {default_matrix = {1, 0, 0, 1, 0, 0}}
   function null_device.record() end
+  function graphics.initclip()
+    local state = graphics.current
+    if state.device == null_device then
+      state.clip = {{rule = "nonzero",
+                     path = {{op = "moveto", points = {0.0, 0.0}}}}}
+    else
+      -- The recording device's PageSize rectangle is implicit.
+      state.clip = {}
+    end
+    return true
+  end
   local supported_page_keys = {
     PageSize = true, HWResolution = true, ProcessColorModel = true,
     NumCopies = true, Collate = true, Duplex = true, Orientation = true,
@@ -1000,9 +1087,7 @@ local function install(vm)
     state.device = null_device
     state.page_device = nil
     state.default_matrix = nil
-    state.clip = {{rule = "nonzero",
-                    path = {{op = "moveto", points = {0.0, 0.0}}}}}
-    return true
+    return graphics.initclip()
   end
   function graphics.is_null_device()
     return graphics.current.device ~= graphics.device
@@ -1066,8 +1151,9 @@ local function install(vm)
   function graphics.reset(device_parameters)
     local state = graphics.current
     state.ctm = copy_value(state.default_matrix or state.device.default_matrix)
-    state.path, state.point, state.subpath = {}, nil, nil
-    state.clip, state.clip_stack = {}, {}
+    graphics.clear_path(state)
+    graphics.initclip()
+    state.clip_stack = {}
     state.colorspace = "DeviceGray"
     state.color_space = device_space("DeviceGray")
     state.color = {0.0}
@@ -1077,6 +1163,7 @@ local function install(vm)
     state.miterlimit = 10.0
     state.dash, state.dash_offset = nil, nil
     if device_parameters then
+      state.flatness = default_flatness
       state.smoothness = 0.0
       state.black_generation = identity_procedure
       state.undercolor_removal = identity_procedure
@@ -1100,7 +1187,6 @@ local function install(vm)
   -- remains a conjunction of filled paths with explicit rules, so the
   -- Level 1 entry points above keep their contracts.
   -- ---------------------------------------------------------------------
-  local PS_FLATNESS = 0.25
   local PS_CURVE_DEPTH = 12
   local PS_AREA_EPSILON = 1e-9
   local PS_POINT_LIMIT = 32768
@@ -1124,11 +1210,60 @@ local function install(vm)
   end
 
   local function ps_inverse(matrix)
-    local det = matrix[1] * matrix[4] - matrix[2] * matrix[3]
+    local a, b, c, d = matrix[1] * 1.0, matrix[2] * 1.0, matrix[3] * 1.0, matrix[4] * 1.0
+    local det = a * d - b * c
     if det == 0 or det - det ~= 0 then return nil end
-    return matrix[4] / det, -matrix[2] / det, -matrix[3] / det, matrix[1] / det,
-           (matrix[3] * matrix[6] - matrix[4] * matrix[5]) / det,
-           (matrix[2] * matrix[5] - matrix[1] * matrix[6]) / det
+    return d / det, -b / det, -c / det, a / det,
+           (c * matrix[6] - d * matrix[5]) / det,
+           (b * matrix[5] - a * matrix[6]) / det
+  end
+
+  function graphics.pathforall()
+    local s, n = vm.stack, #vm.stack
+    if n < 4 then return nil, "stackunderflow" end
+    for i = n - 3, n do
+      if not is_procedure(s[i]) then return nil, "typecheck" end
+    end
+    for i = n - 3, n do
+      if not vm.composite_can_execute(s[i]) then return nil, "invalidaccess" end
+    end
+    local procedures = {moveto = s[n - 3], lineto = s[n - 2],
+                        curveto = s[n - 1], closepath = s[n]}
+    local state, elements = graphics.current, {}
+    local path = state.path
+    if #path > 0 then
+      local inverse = {ps_inverse(state.ctm)}
+      if not inverse[1] then return nil, "undefinedresult" end
+      for i = 1, #path do
+        local segment = path[i]
+        -- Path construction retains consecutive moves in the recording.
+        -- Only the last one is an effective subpath start.
+        if segment.op ~= "moveto" or i == #path or path[i + 1].op ~= "moveto" then
+          local points = {}
+          if segment.points then
+            for j = 1, #segment.points, 2 do
+              local x, y = ps_point(inverse, segment.points[j], segment.points[j + 1])
+              if not finite(x) or not finite(y) then return nil, "rangecheck" end
+              points[j], points[j + 1] = x, y
+            end
+          end
+          elements[#elements + 1] = {op = segment.op, points = points}
+        end
+      end
+    end
+    for i = n - 3, n do s[i] = nil end
+    if #elements > 0 then
+      -- Use the normal loop frame so exit and stop unwind the enumeration.
+      vm.execution[#vm.execution + 1] = {kind = "loop", index = 1, procedures = procedures,
+        next = function(frame)
+          local element = elements[frame.index]
+          if not element then return nil end
+          frame.index = frame.index + 1
+          frame.proc = frame.procedures[element.op]
+          return element.points
+        end}
+    end
+    return true
   end
 
   local function ps_concatenate(first, second)
@@ -1227,35 +1362,74 @@ local function install(vm)
   end
   graphics.number_sequence = ps_number_sequence
 
-  local function ps_flatten_curve(out, x0, y0, x1, y1, x2, y2, x3, y3, depth)
-    local dx, dy = x3 - x0, y3 - y0
-    local length = math.sqrt(dx * dx + dy * dy)
-    local flat
-    if length > 0 then
-      local d1 = math.abs((x1 - x0) * dy - (y1 - y0) * dx) / length
-      local d2 = math.abs((x2 - x0) * dy - (y2 - y0) * dx) / length
-      flat = d1 + d2 <= PS_FLATNESS
-    else
-      flat = (x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) <= PS_FLATNESS * PS_FLATNESS and
-             (x2 - x0) * (x2 - x0) + (y2 - y0) * (y2 - y0) <= PS_FLATNESS * PS_FLATNESS
+  local function ps_flatten_curve(out, flatness, x0, y0, x1, y1, x2, y2, x3, y3, depth)
+    -- Represent the chord as a cubic with equally spaced control points.
+    -- The control points of the difference curve bound the approximation
+    -- error, including for collinear curves that overshoot the chord.
+    local dx, dy = (x3 - x0) / 3, (y3 - y0) / 3
+    local dx1, dy1 = x1 - x0 - dx, y1 - y0 - dy
+    local dx2, dy2 = x2 - x3 + dx, y2 - y3 + dy
+    local tolerance2 = flatness * flatness
+    if dx1 * dx1 + dy1 * dy1 <= tolerance2 and dx2 * dx2 + dy2 * dy2 <= tolerance2 then
+      if #out >= PS_POINT_LIMIT then return nil end
+      out[#out + 1] = {op = "lineto", points = {x3, y3}}
+      return true
     end
-    if flat or depth >= PS_CURVE_DEPTH then
-      out[#out + 1] = x3
-      out[#out + 1] = y3
-      return
+    if depth >= PS_CURVE_DEPTH then return nil end
+    local x01, y01 = x0 / 2 + x1 / 2, y0 / 2 + y1 / 2
+    local x12, y12 = x1 / 2 + x2 / 2, y1 / 2 + y2 / 2
+    local x23, y23 = x2 / 2 + x3 / 2, y2 / 2 + y3 / 2
+    local x012, y012 = x01 / 2 + x12 / 2, y01 / 2 + y12 / 2
+    local x123, y123 = x12 / 2 + x23 / 2, y12 / 2 + y23 / 2
+    local xm, ym = x012 / 2 + x123 / 2, y012 / 2 + y123 / 2
+    return ps_flatten_curve(out, flatness, x0, y0, x01, y01, x012, y012, xm, ym, depth + 1)
+       and ps_flatten_curve(out, flatness, xm, ym, x123, y123, x23, y23, x3, y3, depth + 1)
+  end
+
+  local function ps_flatten_path(path, flatness)
+    local out
+    local x, y, start_x, start_y
+    for i = 1, #path do
+      local segment = path[i]
+      local op, p = segment.op, segment.points
+      if op == "curveto" then
+        if not out then
+          if #path > PS_POINT_LIMIT then return nil, "limitcheck" end
+          out = {}
+          for j = 1, i - 1 do out[j] = path[j] end
+        end
+        if not ps_flatten_curve(out, flatness, x, y, p[1], p[2], p[3], p[4], p[5], p[6], 0) then
+          return nil, "limitcheck"
+        end
+        x, y = p[5], p[6]
+      else
+        if out then
+          if #out >= PS_POINT_LIMIT then return nil, "limitcheck" end
+          out[#out + 1] = segment
+        end
+        if op == "closepath" then
+          x, y = start_x, start_y
+        else
+          x, y = p[1], p[2]
+          if op == "moveto" then start_x, start_y = x, y end
+        end
+      end
     end
-    local x01, y01 = (x0 + x1) / 2, (y0 + y1) / 2
-    local x12, y12 = (x1 + x2) / 2, (y1 + y2) / 2
-    local x23, y23 = (x2 + x3) / 2, (y2 + y3) / 2
-    local x012, y012 = (x01 + x12) / 2, (y01 + y12) / 2
-    local x123, y123 = (x12 + x23) / 2, (y12 + y23) / 2
-    local xm, ym = (x012 + x123) / 2, (y012 + y123) / 2
-    ps_flatten_curve(out, x0, y0, x01, y01, x012, y012, xm, ym, depth + 1)
-    ps_flatten_curve(out, xm, ym, x123, y123, x23, y23, x3, y3, depth + 1)
+    return out or path
+  end
+
+  function graphics.flattenpath()
+    local state = graphics.current
+    local path, err = ps_flatten_path(state.path, state.flatness)
+    if not path then return nil, err end
+    state.path = path
+    return true
   end
 
   -- Flatten a stored device-space path into subpaths of straight segments.
-  local function ps_subpaths(path)
+  local function ps_subpaths(path, flatness)
+    local flat, err = ps_flatten_path(path, flatness)
+    if not flat then return nil, err end
     local result, current = {}, nil
     local function finish()
       if current then
@@ -1263,8 +1437,8 @@ local function install(vm)
         current = nil
       end
     end
-    for i = 1, #path do
-      local segment = path[i]
+    for i = 1, #flat do
+      local segment = flat[i]
       local op = segment.op
       if op == "moveto" then
         finish()
@@ -1275,14 +1449,6 @@ local function install(vm)
         if not current then current = {points = {}, closed = false} end
         current.points[#current.points + 1] = p[1]
         current.points[#current.points + 1] = p[2]
-      elseif op == "curveto" then
-        local p = segment.points
-        if not current then
-          current = {points = {p[1], p[2]}, closed = false}
-        end
-        local n = #current.points
-        ps_flatten_curve(current.points, current.points[n - 1], current.points[n],
-                         p[1], p[2], p[3], p[4], p[5], p[6], 0)
       elseif op == "closepath" then
         if current then
           current.closed = true
@@ -1476,7 +1642,9 @@ local function install(vm)
     end
     for i = 1, #state.clip do
       local entry = state.clip[i]
-      local quads, err = ps_trapezoids(ps_subpaths(entry.path), entry.rule)
+      local subpaths, why = ps_subpaths(entry.path, entry.flatness or default_flatness)
+      if not subpaths then return nil, why end
+      local quads, err = ps_trapezoids(subpaths, entry.rule)
       if not quads then return nil, err end
       if #quads == 0 then return {} end
       if not region then
@@ -1497,6 +1665,7 @@ local function install(vm)
     if state.device == null_device and #state.clip == 1 then
       state.path = copy_value(state.clip[1].path)
       state.point, state.subpath = {0, 0}, {0, 0}
+      state.path_box = nil
       return true
     end
     local path = {}
@@ -1508,7 +1677,7 @@ local function install(vm)
       end
       path[#path + 1] = {op = "closepath"}
     end
-    state.path = path
+    state.path, state.path_box = path, nil
     if #path > 0 then
       local points = region[#region]
       state.point = {points[1], points[2]}
@@ -1607,6 +1776,7 @@ local function install(vm)
     local snapshot = clone(state)
     snapshot.device = nil
     snapshot.path = copy_value(path)
+    snapshot.path_box = nil
     if matrix then
       snapshot.ctm = {matrix[1], matrix[2], matrix[3], matrix[4], matrix[5], matrix[6]}
     end
@@ -1641,11 +1811,11 @@ local function install(vm)
     local saved_path, saved_point, saved_subpath = state.path, state.point, state.subpath
     state.path = path
     local ok = graphics.intersect_clip("nonzero")
-    state.path, state.point, state.subpath = {}, nil, nil
     if not ok then
       state.path, state.point, state.subpath = saved_path, saved_point, saved_subpath
       return nil, "limitcheck"
     end
+    graphics.clear_path(state)
     local s, n = vm.stack, #vm.stack
     for i = 1, used do s[n - i + 1] = nil end
     return true
@@ -2006,7 +2176,7 @@ local function install(vm)
   function graphics.strokepath()
     local state = graphics.current
     if #state.path == 0 then
-      state.point, state.subpath = nil, nil
+      graphics.clear_path(state)
       return true
     end
     local a, b, c, d, e, f = ps_inverse(state.ctm)
@@ -2035,7 +2205,8 @@ local function install(vm)
       end
       dash = {array = clean, phase = dash.phase or 0}
     end
-    local device_subpaths = ps_subpaths(state.path)
+    local device_subpaths, why = ps_subpaths(state.path, state.flatness)
+    if not device_subpaths then return nil, why end
     local user_subpaths = {}
     for i = 1, #device_subpaths do
       local source = device_subpaths[i]
@@ -2070,7 +2241,7 @@ local function install(vm)
         path[#path + 1] = {op = "closepath"}
       end
     end
-    state.path = path
+    state.path, state.path_box = path, nil
     local point = ps_path_point(path)
     if point then
       state.point = point
@@ -2182,8 +2353,6 @@ local function install(vm)
     if ops[1] and ops[1].name == "ucache" then index = 2 end
     local box_op = ops[index]
     if not box_op or box_op.name ~= "setbbox" then return nil, "typecheck" end
-    local box = box_op.args
-    if box[1] > box[3] or box[2] > box[4] then return nil, "rangecheck" end
     local first_point = false
     for i = index + 1, #ops do
       local name = ops[i].name
@@ -2195,7 +2364,7 @@ local function install(vm)
         first_point = true
       end
     end
-    return true, box
+    return true
   end
 
   -- Execute the validated operations against a scratch graphics state and
@@ -2203,19 +2372,21 @@ local function install(vm)
   local function ps_user_path_build(ops)
     local state = graphics.current
     local scratch = clone(state)
-    scratch.path, scratch.point, scratch.subpath = {}, nil, nil
+    graphics.clear_path(scratch)
     local saved_stack = vm.stack
     graphics.current = scratch
     local outcome, failure
     local raised = pcall(function()
       for i = 1, #ops do
         local name = ops[i].name
-        if name ~= "ucache" and name ~= "setbbox" then
+        if name ~= "ucache" then
           local arguments = {}
           for k = 1, #ops[i].args do arguments[k] = ops[i].args[k] end
           vm.stack = arguments
           local applied, err
-          if name == "arc" or name == "arcn" then
+          if name == "setbbox" then
+            applied, err = graphics.setbbox()
+          elseif name == "arc" or name == "arcn" then
             applied, err = graphics.arc(name)
           elseif name == "arct" then
             applied, err = graphics.tangent("arct")
@@ -2237,26 +2408,6 @@ local function install(vm)
     return scratch.path
   end
 
-  -- Every coordinate of the reduced path must lie inside the declared box.
-  local function ps_user_path_bounds(path, box, ctm)
-    local a, b, c, d, e, f = ps_inverse(ctm)
-    if not a then return nil, "undefinedresult" end
-    local inverse = {a, b, c, d, e, f}
-    for i = 1, #path do
-      local segment = path[i]
-      if segment.points then
-        local points = segment.points
-        for k = 1, #points, 2 do
-          local x, y = ps_point(inverse, points[k], points[k + 1])
-          if x < box[1] or x > box[3] or y < box[2] or y > box[4] then
-            return nil, "rangecheck"
-          end
-        end
-      end
-    end
-    return true
-  end
-
   -- Shared operand/validation path for ufill, ueofill and ustroke.
   function graphics.user_paint(operation)
     local s, n = vm.stack, #vm.stack
@@ -2274,13 +2425,11 @@ local function install(vm)
     end
     local ops, err = ps_user_path_decode(operand)
     if not ops then return nil, err end
-    local valid, box = ps_user_path_check(ops)
-    if not valid then return nil, box end
+    local valid, check_error = ps_user_path_check(ops)
+    if not valid then return nil, check_error end
     local path, build_error = ps_user_path_build(ops)
     if not path then return nil, build_error end
     local state = graphics.current
-    local inside, bounds_error = ps_user_path_bounds(path, box, state.ctm)
-    if not inside then return nil, bounds_error end
     local ctm
     if matrix then
       ctm = ps_concatenate(matrix, state.ctm)
@@ -2308,15 +2457,14 @@ local function install(vm)
     end
     local ops, err = ps_user_path_decode(operand)
     if not ops then return nil, err end
-    local valid, box = ps_user_path_check(ops)
-    if not valid then return nil, box end
+    local valid, check_error = ps_user_path_check(ops)
+    if not valid then return nil, check_error end
     local path, build_error = ps_user_path_build(ops)
     if not path then return nil, build_error end
     local state = graphics.current
-    local inside, bounds_error = ps_user_path_bounds(path, box, state.ctm)
-    if not inside then return nil, bounds_error end
     local saved_path, saved_point, saved_subpath = state.path, state.point, state.subpath
     local saved_ctm = state.ctm
+    local saved_box = state.path_box
     state.path = path
     local point = ps_path_point(path)
     state.point = point
@@ -2333,6 +2481,7 @@ local function install(vm)
     state.ctm = saved_ctm
     if not result then
       state.path, state.point, state.subpath = saved_path, saved_point, saved_subpath
+      state.path_box = saved_box
       return nil, stroke_error
     end
     for i = 1, used do s[n - i + 1] = nil end
@@ -2681,7 +2830,7 @@ local function install(vm)
       local state = clone(graphics.current)
       state.device, state.page_device = nil, nil
       state.pattern, state.pattern_underlying = nil, nil
-      state.path, state.point, state.subpath = {}, nil, nil
+      graphics.clear_path(state)
       state.ctm = matrix
       local box = pattern.bbox
       local path, build_error = ps_rect_path({{box[1], box[2], box[3] - box[1], box[4] - box[2]}}, matrix)

@@ -8,7 +8,14 @@ local function apply(vm)
   local text = s[n - 1]
   if vm.composite_kind(text) ~= "string" then return nil, "typecheck" end
   if not text.readable then return nil, "invalidaccess" end
-  local displacements, err = vm.graphics.number_sequence(s[n])
+  -- Only the pairs corresponding to characters are consumed.  In particular,
+  -- unrelated trailing array elements need not be numbers (PLRM 3, xyshow).
+  local sequence = s[n]
+  local kind = vm.composite_kind(sequence)
+  if (kind == "array" or kind == "packedarray") and sequence.length > 2 * text.length then
+    sequence = vm.composite_view(sequence, 0, 2 * text.length)
+  end
+  local displacements, err = vm.graphics.number_sequence(sequence)
   if not displacements then return nil, err end
   if #displacements < 2 * text.length then return nil, "rangecheck" end
   local ok

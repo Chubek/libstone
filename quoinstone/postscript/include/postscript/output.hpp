@@ -104,6 +104,26 @@ public:
     virtual void write_page(const RecordedPage&) = 0;
 };
 
+// Collects copies of pages for later inspection or delivery. The page limit
+// bounds the count, not the memory occupied by the page contents.
+class PageCollector final : public OutputSink {
+public:
+    explicit PageCollector(std::size_t max_pages) : max_pages_(max_pages) {}
+
+    // Throws std::length_error when the limit is reached, without changing
+    // the collected pages.
+    void write_page(const RecordedPage& page) override;
+    const std::vector<RecordedPage>& pages() const noexcept { return pages_; }
+    // Transfers all pages to the caller, leaving this collector empty.
+    std::vector<RecordedPage> take_pages() noexcept;
+    void clear() noexcept { pages_.clear(); }
+    std::size_t max_pages() const noexcept { return max_pages_; }
+
+private:
+    std::size_t max_pages_;
+    std::vector<RecordedPage> pages_;
+};
+
 // Decodes the bounded Runtime/output.lua page record. Throws
 // std::invalid_argument if the record is malformed or exceeds format limits.
 RecordedPage decode_recorded_page(std::string_view bytes);

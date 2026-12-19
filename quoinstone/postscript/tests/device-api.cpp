@@ -283,6 +283,44 @@ void check_raster(const RecordedPage& page) {
     assert(driver.log.pages.size() == 1 && driver.log.cancels == 2);
 }
 
+void check_interpreted_document() {
+    MockDriver driver;
+    DeviceJobSink rejected(driver);
+    expect_throws<std::invalid_argument>([&] {
+        submit_device_document(rejected, "showpage", {1024, nullptr, &rejected});
+    });
+    assert(rejected.state() == DeviceJobState::ready && driver.log.opens == 0);
+
+    DeviceJobSink complete(driver);
+    auto result = submit_device_document(
+        complete, "<< /PageSize [100 200] >> setpagedevice 0 0 10 10 rectfill showpage showpage");
+    assert(result.error.empty());
+    assert(complete.state() == DeviceJobState::finished);
+    assert((driver.log.pages == std::vector<std::size_t>{1, 2}));
+    assert(driver.log.width_points == 100 && driver.log.finishes == 1 && driver.log.cancels == 0);
+
+    DeviceJobSink bad_document(driver);
+    result = submit_device_document(bad_document, "showpage unknown_operator showpage");
+    assert(result.error == "undefined" && result.offset == 9);
+    assert(bad_document.state() == DeviceJobState::cancelled);
+    assert((driver.log.pages == std::vector<std::size_t>{1, 2, 1}));
+    assert(driver.log.finishes == 1 && driver.log.cancels == 1);
+
+    driver.failure = Failure::page;
+    DeviceJobSink bad_delivery(driver);
+    expect_throws<std::runtime_error>([&] { submit_device_document(bad_delivery, "showpage"); },
+                                      "page failed");
+    assert(bad_delivery.state() == DeviceJobState::failed);
+    assert(driver.log.finishes == 1 && driver.log.cancels == 2);
+
+    auto options = DeviceJobOptions{};
+    options.media = DeviceMedia{"unsupported"};
+    DeviceJobSink bad_options(driver, options);
+    expect_throws<std::invalid_argument>([&] { submit_device_document(bad_options, "showpage"); });
+    assert(bad_options.state() == DeviceJobState::failed);
+    assert(driver.log.opens == 3 && driver.log.cancels == 2);
+}
+
 } // namespace
 
 int main() {
@@ -291,4 +329,5 @@ int main() {
     check_delivery(page);
     check_failures(page);
     check_raster(page);
+    check_interpreted_document();
 }

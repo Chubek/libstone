@@ -7,7 +7,7 @@ local function apply(vm)
   local d = s[n]
   if vm.composite_kind(d) ~= "dict" then return nil, "typecheck" end
   if not d.readable then return nil, "invalidaccess" end
-  s[n] = d.capacity
+  s[n] = d.data.capacity
   return true
 end
 return {name = "maxlength", apply = apply}

@@ -55,4 +55,28 @@ assert(not value and err == "typecheck")
 b.data[b.offset + 1] = 1e308
 value, err = r.font_matrix(b, b)
 assert(not value and err == "undefinedresult")
+
+vm.stack = {false, "named", false, "Generic"}
+assert(r.operate("DefineResource"))
+assert(#vm.stack == 2 and vm.stack[1] == false and vm.stack[2] == false)
+vm.stack = {vm.mark, "named", "Generic"}
+vm.limit = 3
+local ok
+ok, err = r.operate("ResourceStatus")
+assert(not ok and err == "stackoverflow" and #vm.stack == 3)
+assert(vm.stack[1] == vm.mark and vm.stack[2] == "named" and vm.stack[3] == "Generic")
+assert(#vm.dictionaries == 2)
+vm.stack[2] = "missing"
+assert(r.operate("ResourceStatus"))
+assert(#vm.stack == 2 and vm.stack[1] == vm.mark and vm.stack[2] == false)
+vm.stack = {vm.mark, "named", "Generic"}
+assert(r.operate("FindResource"))
+assert(#vm.stack == 2 and vm.stack[1] == vm.mark and vm.stack[2] == false)
+vm.stack = {vm.mark, "named", "Generic"}
+assert(r.operate("UndefineResource"))
+assert(#vm.stack == 1 and vm.stack[1] == vm.mark)
+vm.stack = {vm.mark, "named", "Generic"}
+ok, err = r.operate("FindResource")
+assert(not ok and err == "undefinedresource" and #vm.stack == 3)
+assert(vm.stack[1] == vm.mark and vm.stack[2] == "named" and vm.stack[3] == "Generic")
 return true

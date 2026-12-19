@@ -44,13 +44,16 @@ std::string bootstrap(const OperatorRegistry* operators) {
     code += font_resources;
     code += "\nend)()\nlocal install_streams = (function()\n";
     code += streams;
+    code += "\nend)()\nlocal install_save_restore = (function()\n";
+    code += save_restore;
     code += "\nend)()\nlocal encode_page = (function()\n";
     code += output;
     code += "\nend)()\nlocal make_session = (function()\n";
     code += session_driver;
     code += "\nend)()\nlocal vm = new(ps_limit)\n";
-    code += "vm.font_resources = new_font_resources(vm)\ninstall_graphics(vm)\n";
+    code += "vm.font_resources = new_font_resources(vm, ps_resource_catalog)\ninstall_graphics(vm)\n";
     code += "install_execution(vm, scan)\nnumeric_service.install(vm, scan)\ninstall_streams(vm)\n";
+    code += "install_save_restore(vm)\n";
     code += "vm.output_metadata = vm.dictionary_new(0)\n";
     const auto& builtins = bundled_operators();
     code += builtins.registration;
@@ -64,7 +67,7 @@ assert(vm.dictionary_put(vm.systemdict, "null", vm.null))
 assert(vm.dictionary_put(vm.systemdict, "systemdict", vm.systemdict))
 vm.systemdict.writable = false
 assert(vm.dictionary_put(vm.userdict, "userdict", vm.userdict))
-return make_session(vm, encode_page, ps_emit_page)
+return make_session(vm, encode_page, ps_emit_page, ps_emit_stdout)
 )PS";
     return code;
 }

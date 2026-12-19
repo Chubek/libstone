@@ -2,8 +2,9 @@
 
 `<postscript/session.hpp>` exposes `quoinstone::postscript::Session`. Each
 `session.evaluate(source)` submits a complete PostScript input and returns
-the current operand stack (bottom first), an error name, and a zero-based byte
-offset within that submission on error.
+the current operand stack (bottom first), an error name, a zero-based byte
+offset within that submission on error, and raw guest stdout in
+`Result::stdout_bytes`.
 
 ```cpp
 #include <postscript/session.hpp>
@@ -11,7 +12,19 @@ offset within that submission on error.
 quoinstone::postscript::Session session;
 session.evaluate("/square { dup mul } def 9");
 auto result = session.evaluate("square"); // stack == "81"
+auto printed = session.evaluate("(hello\\000world) print"); // 11 stdout bytes
 ```
+
+Stdout is separate from the stack and from recorded pages. `print`,
+`printobject`, and writes to `(%stdout) (w) file` append bytes in execution
+order. Output up to a later error is still returned, and each submission
+captures its own bytes. The capture accepts up to 1 MiB per submission; a
+write that would exceed the limit fails with `limitcheck` without adding
+partial bytes. `flush` introduces no delay: bytes are captured as they are
+written and made available to the caller when `evaluate` returns.
+`file` supports only the writable `%stdout` device and cannot open host files.
+The `quoin-ps` stack driver writes guest stdout before its stack display, with
+no added stack line when guest bytes were emitted and the stack is empty.
 
 The operand stack, dictionary stack and definitions, graphics state and
 current path are retained. The next submission starts with no unfinished

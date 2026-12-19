@@ -85,7 +85,7 @@ local function install(vm, scan)
     local bytes = {}
     for i = 1, obj.length do bytes[i] = string.char(obj.data[obj.offset + i]) end
     local source = table.concat(bytes)
-    local token, pos, err = scan(source, 1)
+    local token, pos, err = (vm.scan or scan)(source, 1)
     if err then return nil, err end
     if not token then return nil, "syntaxerror" end
     if token.kind == "word" then

@@ -178,4 +178,26 @@ void DeviceJobSink::cancel_job(DeviceJobState state) noexcept {
     job_.reset();
 }
 
+Result submit_device_document(DeviceJobSink& sink, std::string_view source,
+                              SessionOptions session_options) {
+    if (session_options.output) {
+        throw std::invalid_argument("device submission supplies its own output sink");
+    }
+    session_options.output = &sink;
+    Session session(session_options);
+    sink.begin_job();
+    try {
+        auto result = session.evaluate(source);
+        if (result.error.empty()) {
+            sink.finish();
+        } else {
+            sink.cancel();
+        }
+        return result;
+    } catch (...) {
+        sink.cancel();
+        throw;
+    }
+}
+
 } // namespace quoinstone::postscript

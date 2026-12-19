@@ -21,6 +21,7 @@ local function apply(vm)
   local object, nextpos, err = vm.read_token(source, pos)
   if err then return nil, err end
   if object == nil then
+    if kind == "file" then input.data.pos = nextpos end
     s[n] = false
     return true
   end

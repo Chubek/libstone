@@ -6,7 +6,9 @@ local function apply(vm)
   if n < 3 then return nil, "stackunderflow" end
   local b, a, c = vm.scalar_value(s[n-2]), s[n-1], s[n]
   if type(b) ~= "boolean" or not vm.is_procedure(a) or not vm.is_procedure(c) then return nil, "typecheck" end
-  if not a.readable or not c.readable then return nil, "invalidaccess" end
+  if not vm.composite_can_execute(a) or not vm.composite_can_execute(c) then
+    return nil, "invalidaccess"
+  end
   s[n], s[n-1], s[n-2] = nil, nil, nil
   if b then vm.schedule(a) else vm.schedule(c) end
   return true

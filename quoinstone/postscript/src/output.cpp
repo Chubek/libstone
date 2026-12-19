@@ -237,4 +237,16 @@ void validate_raster_page(const RasterPage& page) {
         throw std::invalid_argument("invalid RGBA8 raster page dimensions or byte count");
 }
 
+void PageCollector::write_page(const RecordedPage& page) {
+    if (pages_.size() >= max_pages_)
+        throw std::length_error("recorded page limit reached");
+    pages_.push_back(page);
+}
+
+std::vector<RecordedPage> PageCollector::take_pages() noexcept {
+    std::vector<RecordedPage> pages;
+    pages.swap(pages_);
+    return pages;
+}
+
 } // namespace quoinstone::postscript

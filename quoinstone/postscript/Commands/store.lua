@@ -7,7 +7,7 @@ local function apply(vm)
   local key, err = vm.dictionary_key(vm.scalar_value(s[n - 1]))
   if err then return nil, err end
   local d, index
-  d, index, err = vm.dictionary_find(key)
+  d, index, err = vm.dictionary_find(key, true)
   if err then return nil, err end
   if not d then d = vm.dictionaries[#vm.dictionaries] end
   local ok

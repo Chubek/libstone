@@ -5,6 +5,7 @@ local function apply(vm)
   local s, n = vm.stack, #vm.stack
   if n == 0 then return nil, "stackunderflow" end
   local o = s[n]
+  if not vm.composite_can_execute(o) then return nil, "invalidaccess" end
   s[n] = nil
   vm.schedule(o)
   return true

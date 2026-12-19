@@ -12,15 +12,11 @@
 
 namespace quoinstone::postscript::repl {
 
-enum class Tone { input, normal, notice, error };
-
-struct Message {
-    Tone tone;
-    std::string text;
-};
+using Tone = ReplMessageTone;
+using Message = ReplMessage;
 
 struct Tab {
-    Tab(std::string title, const ReplOptions& options);
+    Tab(std::string title, const ReplOptions& options, ReplPreview::PageObserver on_page);
     void remember(std::string source);
     void recall(bool older);
 
@@ -48,7 +44,14 @@ struct Completions {
 class Workspace {
 public:
     explicit Workspace(const ReplOptions& options);
+    Workspace(const Workspace&) = delete;
+    Workspace& operator=(const Workspace&) = delete;
     Tab& active() { return *tabs[selected]; }
+    const Tab& active() const { return *tabs[selected]; }
+    ReplTabStatus open_tab(std::string_view title);
+    ReplTabStatus select_tab(std::string_view title);
+    ReplTabStatus rename_tab(std::string_view title);
+    ReplTabStatus close_tab();
     void move_tab(bool right);
     void submit();
     void report(Tone tone, std::string text);
@@ -62,6 +65,7 @@ public:
     std::set<std::string, std::less<>> operators;
 
 private:
+    void add_tab(std::string title);
     void directive(std::string_view source);
     bool tab_name_available(std::string_view title, const Tab* except = nullptr) const;
     ReplOptions options_;

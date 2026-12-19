@@ -5,6 +5,11 @@ local function apply(vm)
   local s, n = vm.stack, #vm.stack
   if n == 0 then return nil, "stackunderflow" end
   local o = s[n]
+  if not vm.composite_can_execute(o) then
+    if n >= vm.limit then return nil, "stackoverflow" end
+    s[n + 1] = true
+    return true
+  end
   s[n] = nil
   vm.execution[#vm.execution+1] = {kind = "stopped"}
   vm.schedule(o)

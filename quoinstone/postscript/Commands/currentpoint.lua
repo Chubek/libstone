@@ -8,7 +8,9 @@ local function apply(vm)
   local m = state.ctm
   local det = (m[1] * 1.0) * m[4] - (m[2] * 1.0) * m[3]
   if det == 0 or det - det ~= 0 then return nil, "undefinedresult" end
-  local x, y = state.point[1] - m[5], state.point[2] - m[6]
+  -- Promote before subtracting: Lua integers wrap, while graphics
+  -- coordinates and matrix arithmetic are real-valued.
+  local x, y = state.point[1] * 1.0 - m[5], state.point[2] * 1.0 - m[6]
   local a, b = (x * m[4] - y * m[3]) / det, (y * m[1] - x * m[2]) / det
   if a - a ~= 0 or b - b ~= 0 then return nil, "undefinedresult" end
   s[n + 1], s[n + 2] = a, b
