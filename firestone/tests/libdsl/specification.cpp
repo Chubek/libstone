@@ -94,6 +94,22 @@ int main ()
   assert (state.invoke (counter, "advance", {}).text == "1");
   rejects ([&] { state.invoke (counter, "missing", {}); });
 
+  dsl::native::Library extensions;
+  int calls = 0;
+  extensions.bind<int, int> ("difference", [&] (int a, int b) {
+    ++calls;
+    return a - b;
+  });
+  auto snapshot = extensions.evaluator ();
+  extensions.bind ("answer", [] { return 42; });
+  assert (extensions.names () == std::vector<std::string> ({ "answer", "difference" }));
+  assert (extensions.evaluator ().evaluate ("(answer)").as_syntax ().text == "42");
+  rejects ([&] { snapshot.evaluate ("(answer)"); });
+  rejects ([&] { snapshot.evaluate ("(difference 9 true)"); });
+  assert (calls == 0);
+  assert (snapshot.evaluate ("(difference 9 2)").as_syntax ().text == "7");
+  assert (calls == 1);
+
   MetaEvaluator eval;
   eval.primitive ("echo", [] (std::span<const MetaValue> args)
     {

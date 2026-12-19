@@ -71,7 +71,14 @@ foreach(component IN LISTS firestone_components)
   list(APPEND firestone_header_patterns lib${component}/*.hpp)
 endforeach()
 
-install(TARGETS firestone firestone_dsl ${firestone_targets} EXPORT FirestoneTargets)
+# Keep the copied single header usable without any Firestone components.
+add_library(firestone_native_dsl INTERFACE)
+add_library(Firestone::native_dsl ALIAS firestone_native_dsl)
+set_target_properties(firestone_native_dsl PROPERTIES EXPORT_NAME native_dsl)
+target_link_libraries(firestone_native_dsl INTERFACE firestone_dsl firestone firestone_synth)
+target_compile_definitions(firestone_native_dsl INTERFACE LIBDSL_FIRESTONE=1)
+
+install(TARGETS firestone firestone_dsl firestone_native_dsl ${firestone_targets} EXPORT FirestoneTargets)
 install(FILES Firestone.hpp FireIR.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/firestone)
 install(FILES libdsl/LibDSL.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/firestone/libdsl)
 install(DIRECTORY ${firestone_directories} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/firestone FILES_MATCHING PATTERN "*.hpp")

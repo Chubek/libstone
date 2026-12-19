@@ -5,6 +5,9 @@
 The latter is deliberately separate from the C++17 Firestone component
 aggregate. No TTyPack header, generator, or library is needed by LibDSL.
 
+For typed primitives, the optional `Firestone::native_dsl` target and a complete
+example, see [Building native Firestone DSLs](NativeDSL.md).
+
 To run the LibDSL tests from the source tree:
 
 ```sh

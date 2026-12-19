@@ -19,6 +19,11 @@ function(firestone_dsl_test name)
   set_tests_properties(firestone.dsl.${name} PROPERTIES TIMEOUT 30)
 endfunction()
 
+firestone_dsl_test(native native.cpp)
+target_link_libraries(firestone_dsl_native_test PRIVATE Firestone::native_dsl)
+target_include_directories(firestone_dsl_native_test BEFORE PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../libdsl)
+
 firestone_dsl_test(odr standalone.cpp standalone_peer.cpp)
 firestone_dsl_test(portable standalone.cpp standalone_peer.cpp)
 target_compile_definitions(firestone_dsl_portable_test PRIVATE LIBDSL_LIVE_POSIX=0)

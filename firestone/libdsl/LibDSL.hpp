@@ -29832,3 +29832,412 @@ selectInstructions (const Catalog &db, EGraph &graph, EClassId root,
   return plan;
 }
 } // namespace dsl::isa
+
+// Typed native extensions for the lexical evaluator. The registry works even
+// when this file is copied out of Firestone. Hosts choose which names to expose.
+namespace dsl::native
+{
+template <class T> struct Codec;
+
+template <> struct Codec<SExpr>
+{
+  static SExpr read (const SExpr &x) { return x; }
+  static SExpr write (SExpr x) { return x; }
+};
+
+template <> struct Codec<std::string>
+{
+  static std::string read (const SExpr &x)
+  {
+    if (!x.is_atom) throw std::invalid_argument ("expected atom");
+    return x.text;
+  }
+  static SExpr write (std::string value) { return SExpr::atom (std::move (value), true); }
+};
+
+template <> struct Codec<bool>
+{
+  static bool read (const SExpr &x)
+  {
+    if (!x.is_atom || x.quoted || (x.text != "true" && x.text != "false"))
+      throw std::invalid_argument ("expected boolean");
+    return x.text == "true";
+  }
+  static SExpr write (bool value) { return SExpr::atom (value ? "true" : "false"); }
+};
+
+template <std::integral T> struct Codec<T>
+{
+  static T read (const SExpr &x)
+  {
+    T value{};
+    auto end = x.text.data () + x.text.size ();
+    auto result = std::from_chars (x.text.data (), end, value);
+    if (!x.is_atom || x.quoted || result.ec != std::errc{} || result.ptr != end)
+      throw std::invalid_argument ("expected in-range decimal integer");
+    return value;
+  }
+  static SExpr write (T value) { return SExpr::atom (std::to_string (value)); }
+};
+
+template <class T> struct Codec<std::vector<T>>
+{
+  static std::vector<T> read (const SExpr &x)
+  {
+    if (x.is_atom) throw std::invalid_argument ("expected list");
+    std::vector<T> result;
+    result.reserve (x.items.size ());
+    for (const auto &item : x.items) result.push_back (Codec<T>::read (item));
+    return result;
+  }
+  static SExpr write (const std::vector<T> &values)
+  {
+    std::vector<SExpr> result;
+    result.reserve (values.size ());
+    for (const auto &value : values) result.push_back (Codec<T>::write (value));
+    return SExpr::list (std::move (result));
+  }
+};
+
+class Library
+{
+  std::map<std::string, synth::MetaPrimitive> entries_;
+
+public:
+  // Decode left to right, then invoke once. No callback runs on bad input.
+  template <class... Args, class F>
+  Library &bind (std::string name, F function)
+  {
+    using Result = std::remove_cvref_t<std::invoke_result_t<const F &, Args...>>;
+    synth::MetaPrimitive wrapper = [name, function = std::move (function)]
+      (std::span<const synth::MetaValue> args)
+      {
+        if (args.size () != sizeof... (Args))
+          throw std::invalid_argument (name + " expects " + std::to_string (sizeof... (Args)) + " arguments");
+        auto decoded = [&]<std::size_t... I> (std::index_sequence<I...>) {
+          return std::tuple<Args...>{ Codec<Args>::read (args[I].as_syntax ())... };
+        } (std::index_sequence_for<Args...>{});
+        return synth::MetaValue (Codec<Result>::write (std::apply (function, std::move (decoded))));
+      };
+    // Share reserved-name and identifier checks with the evaluator.
+    synth::MetaEvaluator{}.primitive (name, wrapper);
+    if (!entries_.emplace (std::move (name), std::move (wrapper)).second)
+      throw std::invalid_argument ("duplicate native primitive");
+    return *this;
+  }
+
+  std::vector<std::string> names () const
+  {
+    std::vector<std::string> result;
+    for (const auto &entry : entries_) result.push_back (entry.first);
+    return result;
+  }
+
+  synth::MetaEvaluator evaluator () const
+  {
+    synth::MetaEvaluator result;
+    for (const auto &entry : entries_) result.primitive (entry.first, entry.second);
+    return result;
+  }
+
+  // An explicit empty allowlist exposes no native functions.
+  synth::MetaEvaluator evaluator (std::initializer_list<std::string_view> names) const
+  {
+    synth::MetaEvaluator result;
+    for (auto name : names)
+      result.primitive (name, entries_.at (std::string (name)));
+    return result;
+  }
+};
+} // namespace dsl::native
+
+#if defined(LIBDSL_FIRESTONE) && LIBDSL_FIRESTONE
+#include "../libbignum/BigInt.hpp"
+#include "../libcompute/Compute.hpp"
+#include "../libconcurrency/Channel.hpp"
+#include "../libcps/Continuation.hpp"
+#include "../libeqsat/EGraph.hpp"
+#include "../libfront/ASTBuilder.hpp"
+#include "../libfront/Verifier.hpp"
+#include "../libgfx/Display.hpp"
+#include "../libintrin/Vector.hpp"
+#include "../libir/Graph.hpp"
+#include "../libisched/Common.hpp"
+#include "../libisel/Common.hpp"
+#include "../liblr/LALR.hpp"
+#include "../libmemory/Alloc.hpp"
+#include "../libmeta/ExpansionManager.hpp"
+#include "../libmeta/ObjectMacro.hpp"
+#include "../libobject/ClassHierarchy.hpp"
+#include "../libregalloc/Common.hpp"
+#include "../librewrite/Term.hpp"
+#include "../libsema/SymbolTable.hpp"
+#include "../libsynth/HoleTypes.hpp"
+#include "../libtrs/StringRewriting.hpp"
+#include "../libtype/TypeLayout.hpp"
+#include "../libvm/Opcode.hpp"
+
+namespace dsl::native
+{
+template <> struct Codec<firestone::bignum::BigInt>
+{
+  static firestone::bignum::BigInt read (const SExpr &x)
+  {
+    if (!x.is_atom || x.quoted || x.text.size () > 4096)
+      throw std::invalid_argument ("expected decimal bigint of at most 4096 characters");
+    return firestone::bignum::BigInt (x.text);
+  }
+  static SExpr write (const firestone::bignum::BigInt &n) { return SExpr::atom (n.to_string ()); }
+};
+
+template <> struct Codec<firestone::rewrite::Term>
+{
+  using Term = firestone::rewrite::Term;
+  static Term read (const SExpr &x)
+  {
+    if (x.is_atom) return Term (x.text);
+    if (x.items.empty ()) throw std::invalid_argument ("empty term");
+    Term term (Codec<std::string>::read (x.items.front ()));
+    for (std::size_t i = 1; i < x.items.size (); ++i)
+      term.children.push_back (read (x.items[i]));
+    return term;
+  }
+  static SExpr write (const Term &term)
+  {
+    auto head = SExpr::atom (term.op);
+    if (term.children.empty ()) return head;
+    std::vector<SExpr> items{ head };
+    for (const auto &child : term.children) items.push_back (write (child));
+    return SExpr::list (std::move (items));
+  }
+};
+
+namespace detail
+{
+using Sizes = std::vector<std::size_t>;
+using Rows = std::vector<Sizes>;
+using Words = std::vector<std::string>;
+
+inline void check_count (std::size_t count)
+{
+  if (count > 4096) throw std::length_error ("native graph exceeds 4096 nodes");
+}
+
+inline firestone::front::Node ast (const SExpr &expr)
+{
+  if (expr.is_atom || expr.items.size () < 2)
+    throw std::invalid_argument ("expected (kind text child...)");
+  auto node = firestone::front::ASTBuilder::make (
+    Codec<std::string>::read (expr.items[0]), Codec<std::string>::read (expr.items[1]));
+  for (std::size_t i = 2; i < expr.items.size (); ++i)
+    node.children.push_back (ast (expr.items[i]));
+  return node;
+}
+
+inline std::vector<bool> productive (const std::vector<Rows> &rules)
+{
+  using namespace libstone::firestone::synth::grammar;
+  if (rules.empty ()) return {};
+  check_count (rules.size ());
+  // Structural queries never run the production callbacks.
+  auto type = [] (int) { return 0; };
+  Grammar<int, int, decltype (type), std::equal_to<int>> grammar (type, {}, rules.size ());
+  for (std::size_t i = 0; i < rules.size (); ++i) grammar.add_hole (0);
+  for (std::size_t i = 0; i < rules.size (); ++i)
+    for (const auto &operands : rules[i])
+      grammar.add_production (i, operands,
+        [] (int) -> std::optional<std::vector<int>> { return std::nullopt; },
+        [] (std::span<const int>) { return 0; });
+  return grammar.productive_holes ();
+}
+} // namespace detail
+
+inline Library firestone_library ()
+{
+  using namespace firestone;
+  using detail::Sizes;
+  using detail::Rows;
+  using detail::Words;
+  using Big = bignum::BigInt;
+  using Term = rewrite::Term;
+  using Size = std::size_t;
+  Library lib;
+  lib.bind<Big, Big> ("bignum.gcd", bignum::gcd);
+  lib.bind<Big, Big> ("bignum.lcm", bignum::lcm);
+  lib.bind<Size, Size> ("memory.align", memory::align_up);
+  lib.bind<Size, Size, Size> ("gfx.frame-bytes", [] (Size w, Size h, Size stride) {
+    return gfx::Frame{ nullptr, 0, { w, h }, stride }.required_bytes ();
+  });
+  lib.bind<Sizes, Sizes> ("compute.groups", [] (const Sizes &global, const Sizes &local) {
+    if (global.size () != 3 || local.size () != 3)
+      throw std::invalid_argument ("expected two triples");
+    compute::NDRange range;
+    std::copy (global.begin (), global.end (), range.global.begin ());
+    std::copy (local.begin (), local.end (), range.local.begin ());
+    auto groups = range.work_groups ({});
+    return Sizes (groups.begin (), groups.end ());
+  });
+  lib.bind<Size, std::vector<SExpr>> ("concurrency.try-batch", [] (Size capacity, std::vector<SExpr> items) {
+    concurrency::Channel<SExpr> channel (capacity);
+    std::vector<SExpr> accepted, rejected;
+    for (auto &item : items)
+      if (!channel.try_send (item)) rejected.push_back (std::move (item));
+    channel.close ();
+    while (auto item = channel.try_receive ()) accepted.push_back (std::move (*item));
+    return SExpr::list ({ SExpr::list (std::move (accepted)), SExpr::list (std::move (rejected)) });
+  });
+  lib.bind<std::string> ("intrin.supported", [] (const std::string &name) {
+    using I = intrin::InstructionSet;
+    static const std::map<std::string, I> sets{
+      { "scalar", I::Scalar }, { "sse4", I::SSE4 }, { "avx2", I::AVX2 },
+      { "avx512", I::AVX512 }, { "neon", I::NEON } };
+    return intrin::supported (sets.at (name));
+  });
+  lib.bind<std::string, Big, Big, unsigned> ("vm.integer", [] (const std::string &op, Big a, Big b, unsigned bits) {
+    using O = vm::Opcode;
+    static const std::map<std::string, O> ops{
+      { "+", O::Add }, { "-", O::Sub }, { "*", O::Mul }, { "/", O::Div }, { "%", O::Mod } };
+    return vm::require_integer (vm::scalar (ops.at (op), { vm::Value (a), vm::Value (b) }, bits));
+  });
+
+  lib.bind<std::string, Words> ("lr.accepts", [] (const std::string &source, const Words &tokens) {
+    auto grammar = lr::readEBNF (source);
+    std::vector<lr::Symbol> input;
+    for (const auto &token : tokens)
+      {
+        auto id = grammar.findTerminal (token);
+        if (!id || *id == grammar.eof ()) return false;
+        input.push_back (*id);
+      }
+    return lr::LRParser (grammar).accepts (input);
+  });
+  lib.bind<SExpr> ("front.errors", [] (const SExpr &tree) {
+    Words messages;
+    auto report = front::verify (detail::ast (tree));
+    for (const auto &error : report.errors) messages.push_back (error.message);
+    return messages;
+  });
+  lib.bind<std::vector<Words>, Words> ("meta.expand", [] (const std::vector<Words> &defs, const Words &tokens) {
+    meta::ExpansionManager manager;
+    for (const auto &pair : defs)
+      {
+        if (pair.size () != 2) throw std::invalid_argument ("expected macro name and replacement");
+        manager.define (pair[0], meta::ObjectMacro (meta::Syntax::atom (pair[1])));
+      }
+    Words output;
+    for (const auto &word : tokens)
+      output.push_back (manager.expand (meta::Syntax::identifier (word)).text);
+    return output;
+  });
+  lib.bind<unsigned, Size> ("type.array-bytes", [] (unsigned bits, Size count) {
+    return type::layout (type::Type::atomic (ir::Type::integer (bits))).array_size (count);
+  });
+  lib.bind<std::vector<Words>, std::string> ("sema.scope", [] (const std::vector<Words> &scopes, const std::string &name) {
+    sema::SymbolTable symbols;
+    auto scope = symbols.root ();
+    for (Size i = 0; i < scopes.size (); ++i)
+      {
+        if (i) scope = symbols.child (scope);
+        for (const auto &word : scopes[i]) symbols.declare (scope, { word, ir::Type::integer () });
+      }
+    auto found = symbols.declaring_scope (scope, name);
+    return found ? Sizes{ *found } : Sizes{};
+  });
+  lib.bind<std::vector<Words>, std::string> ("object.mro", [] (const std::vector<Words> &defs, const std::string &name) {
+    object::ClassHierarchy classes;
+    for (const auto &row : defs)
+      {
+        if (row.empty ()) throw std::invalid_argument ("missing class name");
+        std::vector<object::ClassId> parents;
+        for (Size i = 1; i < row.size (); ++i) parents.push_back (classes.lookup (row[i]));
+        classes.create (row.front (), std::move (parents));
+      }
+    Words order;
+    for (auto id : classes.linearization (classes.lookup (name))) order.push_back (classes.get (id).name);
+    return order;
+  });
+
+  lib.bind<Size, Rows> ("ir.topological", [] (Size count, const Rows &edges) {
+    detail::check_count (count);
+    ir::DirectedGraph<int> graph;
+    for (Size i = 0; i < count; ++i) graph.add_node ();
+    for (const auto &edge : edges)
+      {
+        if (edge.size () != 2) throw std::invalid_argument ("expected (from to)");
+        graph.add_edge (edge[0], edge[1]);
+      }
+    return graph.topological_order ();
+  });
+  lib.bind<std::vector<unsigned>, std::vector<unsigned>> ("cps.same-signature", [] (const auto &left, const auto &right) {
+    cps::CPSGraph graph;
+    auto add = [&] (const char *name, const auto &widths) {
+      std::vector<ir::Type> parameters;
+      for (auto width : widths) parameters.push_back (ir::Type::integer (width));
+      return graph.continuation (name, parameters);
+    };
+    auto a = add ("left", left);
+    auto b = add ("right", right);
+    return cps::same_signature (graph, a, b);
+  });
+  lib.bind<Rows> ("isel.uses", [] (const Rows &inputs) {
+    isel::Graph graph;
+    for (const auto &row : inputs) graph.add ("op", row);
+    return graph.use_counts ();
+  });
+  lib.bind<Size, Rows> ("isched.earliest", [] (Size count, const Rows &edges) {
+    detail::check_count (count);
+    isched::Graph graph;
+    isched::Operation op;
+    op.opcode = "op";
+    for (Size i = 0; i < count; ++i) graph.add (op);
+    for (const auto &edge : edges)
+      {
+        if (edge.size () != 3) throw std::invalid_argument ("expected (from to delay)");
+        graph.depend (edge[0], edge[1], edge[2]);
+      }
+    return graph.earliest_starts ();
+  });
+  lib.bind<Size, Size, Size, Size> ("regalloc.intersection", [] (Size a, Size b, Size c, Size d) {
+    auto common = regalloc::intersection ({ a, b }, { c, d });
+    return common ? Sizes{ common->begin, common->end } : Sizes{};
+  });
+  lib.bind<Term, Sizes> ("rewrite.subterm", [] (const Term &term, const Sizes &path) {
+    return term.subterm (path);
+  });
+  lib.bind<Term, Term> ("eqsat.cheapest", [] (const Term &a, const Term &b) {
+    eqsat::EGraph graph;
+    auto root = graph.add (a);
+    graph.merge (root, graph.add (b));
+    return graph.extract (root).term;
+  });
+  lib.bind<std::string, std::string, std::string, Size> ("trs.replace", [] (
+      const std::string &text, const std::string &lhs, const std::string &rhs, Size steps) {
+    if (steps > 4096 || text.size () > 1048576 ||
+        (rhs.size () > lhs.size () && steps > (1048576 - text.size ()) / (rhs.size () - lhs.size ())))
+      throw std::length_error ("string rewrite budget exceeded");
+    trs::StringRewriter rules;
+    rules.add_rule ({ "replace", lhs, rhs });
+    return rules.run (text, steps, steps).value;
+  });
+  lib.bind<std::vector<Rows>> ("synth.productive", detail::productive);
+  return lib;
+}
+} // namespace dsl::native
+
+namespace dsl
+{
+struct FirestonePrimitives
+{
+  template <class Derived> struct Mixin
+  {
+    static native::Library native_library ()
+    {
+      auto library = native::firestone_library ();
+      if constexpr (requires { Derived::extend_native (library); })
+        Derived::extend_native (library);
+      return library;
+    }
+  };
+};
+} // namespace dsl
+#endif // LIBDSL_FIRESTONE
