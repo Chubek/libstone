@@ -8,6 +8,16 @@ struct Constraint {
 };
 using Substitution = std::map<std::string, Type>;
 namespace detail {
+inline bool valid_type_variables(const Type &t, Id depth = 0) {
+    if (depth > 256)
+        throw std::length_error("type expansion limit");
+    if (t.variable() && !t.args.empty())
+        return false;
+    for (const auto &arg : t.args)
+        if (!valid_type_variables(arg, depth + 1))
+            return false;
+    return true;
+}
 inline Type apply_type(const Type &t, const Substitution &s, Id depth, Id &budget) {
     if (depth > 256 || !budget)
         throw std::length_error("type expansion limit");
@@ -47,6 +57,10 @@ struct Solution {
 inline Solution solve(const std::vector<Constraint> &equations) {
     Solution result;
     for (auto &e : equations) {
+        if (!detail::valid_type_variables(e.left) || !detail::valid_type_variables(e.right)) {
+            result.errors.push_back({e.span, "type variable cannot have arguments"});
+            continue;
+        }
         // Roll back partial matches when a later argument conflicts.
         std::vector<std::string> added;
         auto unify = [&](auto &self, const Type &lhs, const Type &rhs) -> bool {

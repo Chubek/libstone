@@ -17,14 +17,17 @@ inline Inference generate(const Program &p) {
     for (Id i = p.nodes.size(); i > 0; --i) {
         auto &n = p[i - 1];
         auto &c = n.children;
-        if (n.kind == "return")
+        if (n.kind == "return") {
             exits[i - 1] = true;
-        if (n.kind == "block" || n.kind == "seq")
+        } else if (n.kind == "if") {
+            exits[i - 1] = exits[c[0]] || (c.size() == 3 && exits[c[1]] && exits[c[2]]);
+        } else if (n.kind != "fn") {
+            // Operands and initializers are evaluated too; a nested block may
+            // return before the enclosing expression produces a value.
             for (Id child : c)
                 if (exits[child])
                     exits[i - 1] = true;
-        if (n.kind == "if" && c.size() == 3)
-            exits[i - 1] = exits[c[1]] && exits[c[2]];
+        }
     }
     for (Id id = 0; id < p.nodes.size(); ++id) {
         auto &n = p[id];
@@ -49,36 +52,44 @@ inline Inference generate(const Program &p) {
             is({"Bool"});
         else if (k == "add" || k == "sub" || k == "mul") {
             is({"Int"});
-            eq(arg(0), t[id]);
-            eq(arg(1), t[id]);
+            if (!exits[c[0]])
+                eq(arg(0), t[id]);
+            if (!exits[c[1]])
+                eq(arg(1), t[id]);
         } else if (k == "eq") {
             is({"Bool"});
-            eq(arg(0), arg(1));
+            if (!exits[c[0]] && !exits[c[1]])
+                eq(arg(0), arg(1));
         } else if (k == "not") {
             is({"Bool"});
-            eq(arg(0), t[id]);
-        } else if (k == "let" || k == "move")
-            is(arg(0));
-        else if (k == "borrow")
+            if (!exits[c[0]])
+                eq(arg(0), t[id]);
+        } else if (k == "let" || k == "move") {
+            if (!exits[c[0]])
+                is(arg(0));
+        } else if (k == "borrow")
             is({"Ref", {arg(0)}});
         else if (k == "box")
             is({"Box", {arg(0)}});
-        else if (k == "load")
-            eq(arg(0), {"Box", {t[id]}});
-        else if (k == "if") {
-            eq(arg(0), {"Bool"});
-            if (c.size() == 3) {
+        else if (k == "load") {
+            if (!exits[c[0]])
+                eq(arg(0), {"Box", {t[id]}});
+        } else if (k == "if") {
+            if (!exits[c[0]])
+                eq(arg(0), {"Bool"});
+            if (c.size() == 3 && !exits[c[0]]) {
                 if (!exits[c[1]])
                     is(arg(1));
                 if (!exits[c[2]])
                     is(arg(2));
-            } else
+            } else if (c.size() == 2)
                 is({"Unit"});
         } else if (k == "name" || k == "assign" || k == "call") {
             if (n.target == none)
                 continue;
             if (k == "assign") {
-                eq(t[n.target], arg(0));
+                if (!exits[c[0]])
+                    eq(t[n.target], arg(0));
                 is({"Unit"});
             } else
                 is(t[n.target]);
@@ -88,10 +99,11 @@ inline Inference generate(const Program &p) {
                     out.errors.push_back({n.span, "wrong arity: " + n.text});
                 else
                     for (Id i = 0; i < c.size(); ++i)
-                        eq(arg(i), t[params[i]]);
+                        if (!exits[c[i]])
+                            eq(arg(i), t[params[i]]);
             }
         } else if (k == "return") {
-            if (n.owner != none)
+            if (n.owner != none && !exits[c[0]])
                 eq(t[n.owner], arg(0));
             is({"Unit"});
         } else if (k == "fn") {

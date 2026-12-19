@@ -24,9 +24,8 @@ inline Node deserialize(const std::string &input, Limits limits = {}) {
         return s;
     };
     detail::Budget b{limits};
-    auto read = [&](auto &self, Id depth) -> Node {
+    auto read = [&](Node &n, Id depth) -> Id {
         b.visit(depth);
-        Node n;
         n.kind = field();
         n.text = field();
         n.span = {field(), number(), number()};
@@ -40,11 +39,30 @@ inline Node deserialize(const std::string &input, Limits limits = {}) {
         Id count = number();
         if (count > b.limits.nodes)
             throw std::length_error("AST limit exceeded");
-        for (Id i = 0; i < count; ++i)
-            n.children.push_back(self(self, depth + 1));
-        return n;
+        return count;
     };
-    auto result = read(read, 0);
+    struct Frame {
+        Node *node;
+        Id remaining;
+    };
+    Node result;
+    std::vector<Frame> stack;
+    Id count = read(result, 0);
+    if (count)
+        stack.push_back({&result, count});
+    while (!stack.empty()) {
+        auto &frame = stack.back();
+        if (!frame.remaining) {
+            stack.pop_back();
+            continue;
+        }
+        --frame.remaining;
+        frame.node->children.emplace_back();
+        Node *child = &frame.node->children.back();
+        count = read(*child, stack.size());
+        if (count)
+            stack.push_back({child, count});
+    }
     if (p != end)
         throw bad();
     return result;

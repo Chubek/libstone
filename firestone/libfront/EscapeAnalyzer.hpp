@@ -1,9 +1,15 @@
 #pragma once
+#include "CaptureAnalyze.hpp"
 #include "HeapGraphBuilder.hpp"
 
 namespace firestone::front {
 inline std::set<Id> escaping(const Program &p) {
     auto g = heap_graph(p);
+    // A closure retains its captures even when they are not its result.
+    // Functions are escape roots below, so include those retained values in
+    // the same value-to-source graph as ordinary aliases.
+    for (const auto &entry : captures(p))
+        g[entry.first].insert(entry.second.begin(), entry.second.end());
     std::vector<Id> queue;
     std::set<Id> result;
     for (Id i = 0; i < p.nodes.size(); ++i) {

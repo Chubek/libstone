@@ -8,7 +8,9 @@ inline Graph callgraph(const Program &p) {
         auto &n = p[id];
         if (n.kind == "fn")
             result.try_emplace(id);
-        if (n.kind == "call" && n.target != none && p[n.target].kind == "fn")
+        // The sentinel owner denotes module-level code; other owners must be functions.
+        if (n.kind == "call" && n.target != none && p[n.target].kind == "fn" &&
+            (n.owner == none || p[n.owner].kind == "fn"))
             result[n.owner].insert(n.target);
     }
     return result;

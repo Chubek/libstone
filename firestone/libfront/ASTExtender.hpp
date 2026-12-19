@@ -17,13 +17,21 @@ public:
             Node result{n.kind, n.text, {}, n.span, n.tags};
             for (auto &c : n.children)
                 result.children.push_back(self(self, c, depth + 1));
-            auto it = rules.find(n.kind);
-            if (it == rules.end())
-                return result;
-            if (!fuel)
-                throw std::length_error("extension limit exceeded");
-            --fuel;
-            return self(self, it->second(std::move(result)), depth + 1);
+            while (true) {
+                auto it = rules.find(result.kind);
+                if (it == rules.end())
+                    return result;
+                if (!fuel)
+                    throw std::length_error("extension limit exceeded");
+                --fuel;
+                Node rewritten = it->second(std::move(result));
+                // A replacement occupies the same position in the tree.
+                // Count its visit but do not increase its structural depth.
+                b.visit(depth);
+                result = Node{rewritten.kind, rewritten.text, {}, rewritten.span, rewritten.tags};
+                for (auto &c : rewritten.children)
+                    result.children.push_back(self(self, c, depth + 1));
+            }
         };
         return walk(walk, root, 0);
     }

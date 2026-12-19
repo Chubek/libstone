@@ -40,10 +40,13 @@ A parser supplies the tree. Each Node owns its kind, text, ordered children,
 half-open byte span and string tags. Use `adapt` with a node description
 callback and a child range callback. Use `visit` for pruning preorder walks,
 `listen` for balanced enter/leave events, or `transform` for bottom-up rewrites.
+The description callback must return a node with no children; the child range
+callback supplies all children so that traversal limits apply to them.
 `tag` merges annotations. `serialize` and `deserialize` round-trip all fields
 using LF1, a byte-length-prefixed format. The default tree limits are depth 256
 (root at zero) and 100000 visits. Invalid encodings throw invalid_argument.
 Resource limits throw length_error. Apply a byte limit separately at input.
+Adaptation, destruction, copying, and equality comparison of nodes do not recurse.
 
 For custom syntax, extend a copy of `core_contract()` and call `verify_ast`.
 Contracts check child counts, required text and optional local predicates.
@@ -106,8 +109,8 @@ From the repository root with the Firestone build dependencies present, run
 
 ```sh
 cmake -S firestone -B build/front -DFIRESTONE_BUILD_TESTS=ON
-cmake --build build/front --target firestone_front_test
-ctest --test-dir build/front -R '^firestone.front$' --output-on-failure
+cmake --build build/front --target firestone_front_test firestone_front_analysis_regression_test firestone_front_binder_test firestone_front_contract_regression_test firestone_front_control_flow_test firestone_front_graph_regression_test firestone_front_serialization_regression_test firestone_front_transform_regression_test firestone_front_traversal_regression_test
+ctest --test-dir build/front -R '^firestone\.front($|_)' --output-on-failure
 ```
 
 For a standalone check, use

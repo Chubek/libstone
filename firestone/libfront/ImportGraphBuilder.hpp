@@ -9,6 +9,8 @@ inline Imports imports(const std::vector<Node> &modules) {
         if (m.kind != "module" || m.text.empty() || !graph.emplace(m.text, std::set<std::string>{}).second)
             throw std::invalid_argument("expected unique modules");
         visit(m, [&](const Node &n) {
+            if (n.kind == "import" && n.text.empty())
+                throw std::invalid_argument("empty import name");
             if (n.kind == "import")
                 graph[m.text].insert(n.text);
             return true;

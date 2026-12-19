@@ -37,6 +37,16 @@ inline Program bind(const Node &root, Limits limits = {}) {
         if (!env.declare(p[id].text, id))
             fail(id, "duplicate declaration: ");
     };
+    // Sequences do not introduce a scope, so their declarations participate
+    // in the same hoisting pass as the surrounding block or module.
+    auto hoist = [&](auto &self, Id id) -> void {
+        for (Id c : p[id].children) {
+            if (p[c].kind == "fn")
+                declare(c);
+            else if (p[c].kind == "seq")
+                self(self, c);
+        }
+    };
     auto walk = [&](auto &self, Id id) -> void {
         auto &n = p.nodes[id];
         auto &k = n.kind;
@@ -51,8 +61,9 @@ inline Program bind(const Node &root, Limits limits = {}) {
         if (k == "seq" && n.parent != none && p[n.parent].kind != "seq" && p[n.parent].kind != "block" &&
             p[n.parent].kind != "module")
             fail(id, "misplaced sequence");
-        if (k == "borrow" && (n.children.size() != 1 || p[n.children.front()].kind != "name"))
-            fail(id, "borrow requires a name");
+        if ((k == "borrow" || k == "move") &&
+            (n.children.size() != 1 || p[n.children.front()].kind != "name"))
+            fail(id, k + " requires a name");
         if (k == "return" && n.owner == none)
             fail(id, "return outside function");
         if (k == "param" && (n.parent == none || p[n.parent].kind != "fn"))
@@ -64,10 +75,8 @@ inline Program bind(const Node &root, Limits limits = {}) {
             else if ((p[n.target].kind == "fn") != (k == "call"))
                 fail(id, "wrong declaration kind: ");
         }
-        // Hoist sibling functions for recursion. Initializers see the outer binding.
-        for (Id c : n.children)
-            if (p[c].kind == "fn")
-                declare(c);
+        if (k == "block" || k == "module" || (k == "seq" && n.parent == none))
+            hoist(hoist, id);
         for (Id c : n.children)
             self(self, c);
         if (k == "let" || k == "param")

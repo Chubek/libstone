@@ -23,10 +23,10 @@ inline Graph heap_graph(const Program &p) {
             g[i].insert(c.back());
         if (k == "return" && n.owner != none)
             g[n.owner].insert(i);
-        if (k == "call" && n.target != none) {
+        if (k == "call" && n.target != none && p[n.target].kind == "fn") {
             g[i].insert(n.target);
             auto &formals = p[n.target].children;
-            for (Id j = 0; j < c.size() && j + 1 < formals.size(); ++j)
+            for (Id j = 0; j < c.size() && j < formals.size() && p[formals[j]].kind == "param"; ++j)
                 g[formals[j]].insert(c[j]);
         }
     }

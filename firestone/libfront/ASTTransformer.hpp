@@ -4,13 +4,30 @@
 namespace firestone::front {
 inline Node transform(const Node &root, const Rewrite &rewrite, Limits limits = {}) {
     detail::Budget b{limits};
-    auto walk = [&](auto &self, const Node &n, Id depth) -> Node {
-        b.visit(depth);
-        Node result{n.kind, n.text, {}, n.span, n.tags};
-        for (auto &c : n.children)
-            result.children.push_back(self(self, c, depth + 1));
-        return rewrite(std::move(result));
+    struct Frame {
+        const Node *input;
+        Id next;
+        Node output;
     };
-    return walk(walk, root, 0);
+    auto make_frame = [](const Node &n) -> Frame {
+        return {&n, 0, {n.kind, n.text, {}, n.span, n.tags}};
+    };
+    b.visit(0);
+    std::vector<Frame> stack;
+    stack.push_back(make_frame(root));
+    while (true) {
+        auto &frame = stack.back();
+        if (frame.next < frame.input->children.size()) {
+            const Node &child = frame.input->children[frame.next++];
+            b.visit(stack.size());
+            stack.push_back(make_frame(child));
+            continue;
+        }
+        Node result = rewrite(std::move(frame.output));
+        stack.pop_back();
+        if (stack.empty())
+            return result;
+        stack.back().output.children.push_back(std::move(result));
+    }
 }
 } // namespace firestone::front

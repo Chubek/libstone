@@ -34,7 +34,7 @@ inline Contract core_contract() {
         return r.ec == std::errc{} && r.ptr == end ? "" : "invalid integer";
     };
     c["fn"] = {1, none, true, [](const Node &n) {
-                   if (n.children.back().kind != "block")
+                   if (n.children.empty() || n.children.back().kind != "block")
                        return "function needs a block body";
                    for (Id i = 1; i < n.children.size(); ++i)
                        if (n.children[i - 1].kind != "param")
