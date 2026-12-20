@@ -21,6 +21,11 @@ struct Pages : OutputSink {
         pages.push_back(page);
         if (session) {
             try {
+                session->collect_garbage();
+                assert(false);
+            } catch (const std::logic_error&) {
+            }
+            try {
                 session->reset();
                 assert(false);
             } catch (const std::logic_error&) {
@@ -88,6 +93,16 @@ void flate_target_failure() {
         check(session, "clear target prefix eq", "true");
         check(session, "clear", "");
     }
+}
+
+void idle_collection() {
+    Session session;
+    check(session, "/a [false] def /point {currentpoint} def 1 2 moveto "
+                   "/checkpoint save def a 0 42 put", "");
+    check(session, "128 {1 array dup dup 0 exch put} repeat clear", "");
+    assert(session.collect_garbage() > 0);
+    check(session, "a 0 get point", "42 1.0 2.0");
+    check(session, "clear checkpoint restore a 0 get", "false");
 }
 
 void output_once() {
@@ -160,6 +175,7 @@ return {name = "exhaust", apply = apply}
 int main() {
     retained_state();
     session_limits();
+    idle_collection();
     flate_target_failure();
     output_once();
     extensions_outlive_registry();

@@ -286,4 +286,15 @@ void Session::reset() {
     impl_->reset();
 }
 
+std::size_t Session::collect_garbage() {
+    ActiveSubmission active(impl_->active);
+    if (!impl_->runtime) return 0;
+    auto* machine = ccamr::vm_current_machine(impl_->runtime->state);
+    if (!machine) throw std::runtime_error("PostScript session lost its retained machine");
+    auto& heap = machine->heap();
+    const auto before = heap.stats().objects_freed;
+    heap.collect();
+    return heap.stats().objects_freed - before;
+}
+
 } // namespace quoinstone::postscript

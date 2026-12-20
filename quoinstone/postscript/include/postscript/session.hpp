@@ -42,6 +42,8 @@ public:
     Session& operator=(const Session&) = delete;
 
     Result evaluate(std::string_view source);
+    /// Collect unreachable runtime objects while idle; return the number reclaimed.
+    std::size_t collect_garbage();
     void reset();
 
 private:

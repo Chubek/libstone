@@ -33,6 +33,12 @@ that point remain, subject to the error behavior of the failing operator.
 Unmatched delimiters produce errors rather than causing the next submission
 to continue parsing the same object. Top-level `stop` and `quit` terminate
 the current submission. `reset()` recreates the VM with the same options.
+
+`collect_garbage()` runs a full collection on an idle session and returns the
+number of CCAMR heap objects reclaimed. Reachable PostScript objects, saved VM
+state, and device state survive collection. The session already collects
+automatically; the explicit call lets embedders schedule a collection between
+submissions. It cannot be called from an output callback.
 Input larger than 1 MiB is rejected before execution without changing the VM.
 If CCAMR's emergency instruction ceiling interrupts the VM, `evaluate`
 returns `limitcheck` and the next submission starts with fresh state.
