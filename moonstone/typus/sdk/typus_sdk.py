@@ -27,7 +27,11 @@ class Typus:
 
     def __init__(self, command=None, *, timeout=30, cwd=None):
         if command is None:
-            command = (sys.executable, str(Path(__file__).resolve().parents[1] / "typus"))
+            here = Path(__file__).resolve().parent
+            script = here / "typus"
+            if not script.is_file():
+                script = here.parent / "typus"
+            command = (sys.executable, str(script))
         if isinstance(command, (str, bytes, os.PathLike)):
             raise TypeError("command must be an argument sequence, not a string")
         self.command = tuple(os.fspath(arg) for arg in command)
@@ -135,3 +139,33 @@ class Typus:
             args.extend(("--solver", solver[0]))
             args.extend("--solver-arg=" + os.fspath(arg) for arg in solver[1:])
         return self._json(*args)
+
+
+# Keep the historical subprocess client importable on its own. Load the new
+# persistent SDK only when a caller requests it, including with PYTHONPATH=sdk.
+__all__ = ["Typus", "TypusError", "Session", "Spec", "Term", "Language",
+           "Judgment", "EmbeddingError", "API_VERSION"]
+
+
+def __getattr__(name):
+    exports = {"Session", "Spec", "Term", "Language", "Judgment",
+               "EmbeddingError", "API_VERSION"}
+    if name not in exports:
+        raise AttributeError(name)
+    import importlib
+    here = Path(__file__).resolve().parent
+    if not (here / "typus_embed.py").is_file():
+        here = here.parent
+    entry = str(here)
+    # The sibling modules are imported eagerly by typus_embed; no persistent
+    # sys.path entry or CLI subprocess is needed for subsequent kernel calls.
+    sys.path.insert(0, entry)
+    try:
+        module = importlib.import_module("typus_embed")
+        if Path(module.__file__).resolve() != (here / "typus_embed.py").resolve():
+            raise ImportError("a different Typus embedding SDK is already imported")
+    finally:
+        sys.path.remove(entry)
+    value = getattr(module, "TypusError" if name == "EmbeddingError" else name)
+    globals()[name] = value
+    return value

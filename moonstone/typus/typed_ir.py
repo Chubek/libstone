@@ -135,6 +135,12 @@ def build(book, expression, expected=None, backend=None, fuel=100000):
 def _build(book, expression, expected, backend, fuel, replay_smt=False):
     k = _typus.Kernel(fuel=fuel)
     k.load(book)
+    return build_kernel(k, str(Path(book).resolve()), expression, expected,
+                        backend, replay_smt=replay_smt)
+
+
+def build_kernel(k, source, expression, expected=None, backend=None, *, replay_smt=False):
+    """Build a checked closed-expression artifact in an already loaded kernel."""
     term = k.parse(expression)
     nodes = {}
     trace = _NodeTrace(nodes)
@@ -177,7 +183,7 @@ def _build(book, expression, expected, backend, fuel, replay_smt=False):
         typ = normalized_type
     evidence["replay"] = {"expression": expression, "expected": expected}
     return {"schema": "typus.typed-ir", "version": 1,
-             "module": k.module, "source": str(Path(book).resolve()),
+             "module": k.module, "source": str(source),
              "expression": term, "type": typ, "evidence": evidence,
              "nodes": [{"id": _node_id(path), "type": nodes[path]} for path in sorted(nodes)]}
 
@@ -188,6 +194,12 @@ def replay(book, artifact, fuel=100000):
     A solver-free SMT replay requires a supported certificate, which is checked
     against the actual instantiated predicate. Raises on rejection.
     """
+    return replay_with(artifact, lambda expression, expected, is_smt:
+                       _build(book, expression, expected, None, fuel, replay_smt=is_smt))
+
+
+def replay_with(artifact, rebuild):
+    """Validate an artifact with a trusted function that rechecks its inputs."""
     try:
         evidence = artifact["evidence"]
         inputs = evidence["replay"]
@@ -199,7 +211,7 @@ def replay(book, artifact, fuel=100000):
             raise ValueError("unknown TypedIR evidence kind")
         if kind == "smt" and "certificate" not in evidence:
             raise ValueError("solver-trusted result has no replayable certificate")
-        rebuilt = _build(book, expression, expected, None, fuel, replay_smt=kind == "smt")
+        rebuilt = rebuild(expression, expected, kind == "smt")
         rebuilt_evidence = rebuilt["evidence"]
         if kind == "smt":
             if ("certificate" not in rebuilt_evidence

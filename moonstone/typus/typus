@@ -397,6 +397,29 @@ class Kernel:
         except (OSError, UnicodeError) as e:
             raise Error(f'cannot read book {path}: {e}') from e
 
+        self._load_text(text, path, record=True)
+
+    def load_source(self, text, *, filename='<inline>', base_dir=None):
+        """Check inline declarations without creating a temporary book.
+
+        A virtual filename determines diagnostics and the relative import root.
+        Unlike file imports, inline fragments are never silently deduplicated.
+        """
+        need(isinstance(text, str), 'inline book must be text')
+        try:
+            path = pathlib.Path(filename)
+            if not path.is_absolute():
+                path = pathlib.Path(base_dir or '.') / path
+            path = path.resolve()
+        except (OSError, RuntimeError, ValueError, TypeError) as e:
+            raise Error(f'cannot resolve inline book {filename}: {e}') from e
+        self._load_text(text, path, record=False)
+
+    def _load_text(self, text, path, *, record):
+        loading = getattr(self, '_loading', [])
+        if path in loading:
+            cycle = loading[loading.index(path):] + [path]
+            raise Error('import cycle: ' + ' -> '.join(map(str, cycle)))
         # A failed outer load must not leave declarations or completed imports
         # that would interfere with a retry on the same kernel.
         original = copy.deepcopy(vars(self)) if not loading else None
@@ -405,7 +428,8 @@ class Kernel:
         loading.append(path)
         try:
             Parser(text, str(path)).book(self)
-            self.loaded.add(path)
+            if record:
+                self.loaded.add(path)
         except BaseException:
             if original is not None:
                 vars(self).clear()

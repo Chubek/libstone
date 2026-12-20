@@ -33,3 +33,21 @@ persistent session, AST construction, sandbox, or streaming. Book imports
 can access local paths, so only process trusted books. A successful derivation
 is not an independently certified proof. See `../LANGUAGE.md` for the
 checker’s semantic and trust limitations.
+
+## In-process SDK (new)
+
+The persistent SDK is also available through this module:
+
+```python
+from typus_sdk import Session, Spec, Term, Language, EmbeddingError
+
+session = Session.from_source("module Demo\ndef answer : Int = 42")
+assert session.infer("answer") == "Int"
+assert session.verify("answer", "Int")
+```
+
+These classes do not fork or call the CLI. `EmbeddingError` is the kernel-query
+exception, distinct from the original subprocess `TypusError`.
+See [EMBEDDING.md](../EMBEDDING.md) for all operations, native C/C++ API, and
+integrating ASTs. Run the runnable examples with
+`PYTHONPATH=. python3 sdk/examples/frontends.py` from the Typus directory.

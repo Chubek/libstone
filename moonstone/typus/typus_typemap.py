@@ -13,6 +13,8 @@ ABI_TARGETS = ('c', 'lua', 'python', 'ruby')
 _HERE = Path(__file__).resolve().parent
 XBIND_TYPEDEFS = _HERE.parent / 'share/typus/xbind'
 if not XBIND_TYPEDEFS.is_dir():
+    XBIND_TYPEDEFS = _HERE.parent / 'xbind'
+if not XBIND_TYPEDEFS.is_dir():
     XBIND_TYPEDEFS = _HERE.parent.parent / 'tourchstone/xbind/typedefs'
 _FLOAT_FORMATS = {32: ('float', 23, 8), 64: ('double', 52, 11)}
 _BUILTIN_ABI = {

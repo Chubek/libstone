@@ -156,6 +156,8 @@ class HeadstoneBackend:
         here = Path(__file__).resolve().parent
         binding = here.parent / "share/typus/smtlib2.py"
         if not binding.is_file():
+            binding = here.parent / "smtlib2.py"
+        if not binding.is_file():
             binding = here.parent.parent / "headstone/SMTLIB2/bindings/python/smtlib2.py"
         spec = importlib.util.spec_from_file_location("_typus_headstone_smtlib2", binding)
         module = importlib.util.module_from_spec(spec)

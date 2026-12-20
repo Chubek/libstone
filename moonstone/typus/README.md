@@ -64,3 +64,13 @@ The Python client is in [sdk/](sdk/README.md), and Lua declaration builders
 are in [lua/](lua/README.md). Run `make test-integration` for the integration
 tests. The optional [XBind bridge](bindings/README.md) exposes the CLI to
 generated language bindings.
+
+## Persistent embedding SDK (API v1)
+
+For integration into a language implementation, use [EMBEDDING.md](EMBEDDING.md).
+The new `typus_embed.Session` uses the real kernel in process, accepts inline
+books or files, supports incremental checked declarations, and exposes both
+the dependent core and user-defined object-language judgments. The Python
+SDK provides term/spec builders and a host-AST `Language` adapter. The optional
+`embed/` C11 shared library embeds CPython rather than launching subprocesses,
+and includes a C++17 RAII wrapper. The legacy CLI/SDK remain supported.
