@@ -1,1 +1,2 @@
-Typespec { impllanguage = CXX; pardigm = :Funcrional }
+module Veblen
+# Original typespec sketch: Typespec { impllanguage = CXX; pardigm = :Funcrional }

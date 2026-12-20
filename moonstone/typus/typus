@@ -1,0 +1,1655 @@
+#!/usr/bin/env python3
+"""Typus: declaration language, dependent checker and relational interpreter."""
+import argparse
+import collections
+import copy
+import itertools
+import json
+import operator
+import pathlib
+import re
+import sys
+
+class Error(Exception):
+    pass
+
+class SourceError(Error):
+    def __init__(self, path, line, column, message):
+        self.path = path
+        super().__init__(f'{path}:{line}:{column}: {message}')
+
+def need(ok, message):
+    if not ok:
+        raise Error(message)
+
+# Atoms are strings. An application is a flattened nonempty tuple (head, *args).
+BIND = ('pi', 'lambda', 'sigma')
+PAIR_FORMS = ('pair', 'fst', 'snd')
+OPS = {'or':2, 'and':3, '==':4, '!=':4, '>':4, '<':4, '>=':4, '<=':4,
+       '+':5, '-':5, '*':6, '/':6, '%':6}
+def binder(t):
+    return isinstance(t, tuple) and t[0] in BIND
+
+def call(f, *xs):
+    if not xs: return f
+    if isinstance(f, tuple) and not binder(f):
+        return f + xs
+    return (f, *xs)
+
+def split(t):
+    if isinstance(t, str) or binder(t): return t, ()
+    return t[0], t[1:]
+
+def fold(params, t, tag='pi'):
+    for x, a in reversed(params):
+        t = (tag, x, a, t)
+    return t
+
+def free(t):
+    if isinstance(t, str): return {t}
+    if binder(t): return free(t[2]) | (free(t[3])-{t[1]})
+    return set().union(*(free(v) for v in t))
+
+fresh = itertools.count()
+def unique():
+    return '$'+str(next(fresh))
+
+def sub(t, d):
+    """Simultaneous capture-avoiding substitution."""
+    if not d: return t
+    if isinstance(t, str): return d.get(t, t)
+    if binder(t):
+        k, x, a, b = t
+        e = {y:v for y, v in d.items() if y != x}
+        if any(x in free(v) for v in e.values()):
+            e[x] = x = unique()
+        return (k, x, sub(a, d), sub(b, e))
+    return call(*(sub(v, d) for v in t))
+
+def alpha(t, ctx=()):
+    if isinstance(t, str):
+        return ctx.index(t) if t in ctx else t
+    if binder(t): return (t[0], alpha(t[2], ctx), alpha(t[3], (t[1],)+ctx))
+    return tuple(alpha(v, ctx) for v in t)
+
+def show(t):
+    if isinstance(t, str): return t
+    if binder(t):
+        k, x, a, b = t
+        if k == 'pi' and x == '_': return '('+show(a)+' -> '+show(b)+')'
+        return f"({k} ({x} : {show(a)}) {' => ' if k == 'lambda' else '. '}{show(b)})"
+    if t[0] in OPS and len(t) == 3:
+        return f'({show(t[1])} {t[0]} {show(t[2])})'
+    if t[0] == '!': return show(t[1])+' ! {'+', '.join(map(show, t[2:]))+'}'
+    return show(t[0])+'('+', '.join(map(show, t[1:]))+')'
+
+NUMBER = re.compile(r'\d+(?:\.\d+)?')
+TOKEN = re.compile(
+    r'\s+|//[^\n]*|\#[^\n]*|"(?:[^"\\]|\\[\s\S])*"|`[^`]*`|[A-Za-z_]\w*|'
+    + NUMBER.pattern + r'|->|=>|<:|\|-|==|!=|>=|<=|[(){},:.=+*/;!%<>-]')
+NAME = re.compile(r'[A-Za-z_]\w*$')
+class Parser:
+    def __init__(self, src, path='<input>'):
+        self.kernel = None
+        self.path = path
+        self.ts = []
+        line = column = 1
+        i = 0
+        while i < len(src):
+            m = TOKEN.match(src, i)
+            if not m:
+                message = {'"': 'unterminated string literal',
+                           '`': 'unterminated notation template'}.get(src[i])
+                raise SourceError(path, line, column, message or f'unexpected character {src[i]!r}')
+            s = m[0]
+            if s.startswith('"'):
+                try:
+                    json.loads(s)
+                except json.JSONDecodeError as e:
+                    raise SourceError(path, line, column + e.pos, f'invalid string literal: {e.msg}') from e
+            if not s.isspace() and not s.startswith(('#', '//')):
+                self.ts.append((s, line, column))
+            if '\n' in s:
+                line += s.count('\n')
+                column = len(s) - s.rindex('\n')
+            else:
+                column += len(s)
+            i = m.end()
+        self.ts.append(('<end>', line, column))
+        self.i = 0
+
+    def peek(self, n=0):
+        return self.ts[min(len(self.ts)-1, self.i+n)][0]
+
+    def error(self, message, index=None):
+        _, line, column = self.ts[self.i if index is None else index]
+        return SourceError(self.path, line, column, message)
+
+    def take(self, w=None):
+        s = self.peek()
+        if s == '<end>' or (w is not None and s != w):
+            raise self.error(f"expected {w or 'token'}, found {s}")
+        self.i += 1
+        return s
+
+    def eat(self, w):
+        if self.peek() == w:
+            self.i += 1
+            return True
+        return False
+
+    def is_name(self, offset=0):
+        x = self.peek(offset)
+        return NAME.fullmatch(x) is not None and x not in (*BIND, 'forall', '_')
+
+    def name(self):
+        if not self.is_name():
+            raise self.error(f'expected identifier, got {self.peek()}')
+        return self.take()
+
+    def group(self, end, *, bound=()):
+        xs = []
+        if not self.eat(end):
+            while True:
+                xs.append(self.expr(bound=bound))
+                if self.eat(end): break
+                self.take(',')
+        return xs
+
+    def params(self, *, bound=()):
+        ps = []
+        if self.eat('('):
+            while not self.eat(')'):
+                sign = self.take() if self.peek() in ['+', '-', '='] else ''
+                ns = [self.name()]
+                while self.peek() != ':':
+                    self.eat(',')
+                    ns.append(self.name())
+                self.take(':')
+                a = self.expr(bound=bound)
+                ps.extend((sign+x, a) for x in ns)
+                bound += tuple(ns)
+                if self.peek() != ')': self.take(',')
+        return ps
+
+    def starts_params(self):
+        if self.peek() != '(':
+            return False
+        offset = 1
+        while self.is_name(offset):
+            offset += 1
+            if self.peek(offset) == ':':
+                return True
+            if self.peek(offset) == ',':
+                offset += 1
+        return False
+
+    def expr(self, p=0, *, bound=()):
+        s = self.peek()
+        if s in (*BIND, 'forall', 'requires'):
+            self.take()
+            if s == 'requires':
+                ps = [('$dict'+str(next(fresh)), self.expr(bound=bound))]
+            elif self.peek() == '(':
+                ps = self.params(bound=bound)
+            else:
+                ns = [self.name()]
+                while self.peek() != ':': ns.append(self.name())
+                self.take(':')
+                a = self.expr(bound=bound)
+                ps = [(x, a) for x in ns]
+            self.take('=>' if s == 'lambda' else '.')
+            body = self.expr(bound=bound + tuple(x for x, _ in ps))
+            return fold(ps, body, 'pi' if s in ('forall', 'requires') else s)
+        if self.starts_params():
+            ps = self.params(bound=bound)
+            self.take('->')
+            t = fold(ps, self.expr(1, bound=bound + tuple(x for x, _ in ps)))
+        elif self.eat('('):
+            t = self.expr(bound=bound)
+            self.take(')')
+        elif self.eat('-'):
+            if not NUMBER.fullmatch(self.peek()):
+                raise self.error(f'expected number, found {self.peek()}')
+            t = '-'+self.take()
+        elif NUMBER.fullmatch(s) or s.startswith('"'):
+            t = self.take()
+        else:
+            t = self.name()
+        while self.eat('('):
+            xs = self.group(')', bound=bound)
+            t = self.kernel.apply(t, xs, bound) if self.kernel else call(t, *xs)
+        while self.peek() in OPS and OPS[self.peek()] >= p:
+            op = self.take()
+            t = (op, t, self.expr(OPS[op]+1, bound=bound))
+        if p <= 1 and self.eat('->'):
+            t = ('pi', '_', t, self.expr(1, bound=bound))
+        if p == 0 and self.eat('!'):
+            self.take('{')
+            t = ('!', t, *self.group('}', bound=bound))
+        return t
+
+    def finish(self):
+        if self.peek() != '<end>':
+            raise self.error(f'unexpected {self.peek()}')
+
+    def term(self):
+        t = self.expr()
+        self.finish()
+        return t
+
+    def block(self):
+        self.take('{')
+        while not self.eat('}'):
+            yield self.name()
+            self.eat(';')
+
+    def book(self, k):
+        self.kernel = k
+        while self.peek() != '<end>':
+            index = self.i
+            importing = self.peek() == 'import'
+            if importing and not self.peek(1).startswith('"'):
+                raise self.error(f'expected string literal, found {self.peek(1)}', index + 1)
+            try:
+                k.decl(self)
+                self.eat(';')
+            except Error as e:
+                if isinstance(e, SourceError) and e.path == self.path:
+                    raise
+                message = f'import failed: {e}' if importing else str(e)
+                raise self.error(message, index) from e
+
+def literal(x):
+    if not isinstance(x, str): return None
+    if x.startswith('"'): return 'String'
+    if NUMBER.fullmatch(x.removeprefix('-')):
+        return 'Float64' if '.' in x else 'Int'
+    return None
+
+def level(t):
+    if t == 'Prop': return -1
+    if t == 'Type': return 0
+    if isinstance(t, str) and re.fullmatch('Type[1-9][0-9]*', t): return int(t[4:])
+    return None
+
+def universe(n):
+    return 'Prop' if n < 0 else ('Type' if n == 0 else 'Type'+str(n))
+
+def telescope(t):
+    ps = []
+    while binder(t) and t[0] == 'pi':
+        ps.append((t[1], t[2]))
+        t = t[3]
+    return ps, t
+
+def match(pattern, value, pattern_info, env, normalize):
+    variables, fixed_arity = pattern_info
+    if isinstance(pattern, str):
+        if pattern in variables:
+            return env.setdefault(pattern, value) == value
+        return pattern == value
+    head, args = split(pattern)
+    actual_head, values = split(value)
+    if head != actual_head or len(args) != len(values):
+        return False
+    fixed = fixed_arity[head]
+    # Parameters are type constraints, so only constructor fields bind variables.
+    for param, actual in zip(args[:fixed], values[:fixed]):
+        expected = sub(param, env)
+        if expected != actual and alpha(normalize(expected)) != alpha(actual):
+            return False
+    return all(match(p, v, pattern_info, env, normalize)
+               for p, v in zip(args[fixed:], values[fixed:]))
+
+DEFAULT_FUEL = 100_000
+
+def trace_child(trace, index, binder_name=None):
+    return trace.child(index, binder_name) if trace is not None else None
+
+class Kernel:
+    def __init__(self, fuel=DEFAULT_FUEL):
+        self.types = {}
+        self.defs = {}
+        self.kinds = {}
+        self.meta = {}
+        self.ctors = {}
+        self.rules = {}
+        self.projections = {}
+        self.refines = {}
+        self.edges = collections.defaultdict(set)
+        self.classes = {}
+        self.methods = {}
+        self.instances = {}
+        self.contexts = {}
+        self.theories = {}
+        self.logic = []
+        self.loaded = set()
+        self.module = 'Main'
+        self.fuel = fuel
+        self.pts = None
+        self.resources = set()
+        self.effects = set()
+        self.recs = {}
+        self.variance = {}
+        for n in 'Int Float64 Bool String Unit Char Never Name Region Effect'.split():
+            self.types[n] = 'Type'
+        self.types.update({'True':'Bool', 'False':'Bool', 'unit':'Unit'})
+        self.ctors['Bool'] = ['True', 'False']
+        self.types['Map'] = fold([('_', 'Type'), ('_', 'Type')], 'Type')
+
+    def numeral(self, t, a):
+        if (not self.pts and isinstance(t, str) and t.isdecimal() and a == 'Nat'
+                and self.ctors.get('Nat') == ['Zero', 'Succ']):
+            value = 0
+            for digit in t:
+                value = value * 10 + int(digit)
+                need(value <= 200, 'Peano literal too large (maximum 200)')
+            out = 'Zero'
+            for _ in range(value): out = ('Succ', out)
+            return out
+        return t
+
+    def apply(self, t, xs, bound=()):
+        f, prefix = split(t)
+        if self.pts or f in bound or f not in self.types:
+            return call(t, *xs)
+        a = self.types[f]
+        args = []
+        pending = iter((*prefix, *xs))
+        for i, x in enumerate(pending):
+            while True:
+                if isinstance(a, tuple) and a[0] == '!':
+                    a = a[1]
+                elif binder(a) and a[0] == 'pi' and a[1].startswith('$dict'):
+                    a = a[3]
+                else:
+                    break
+            if not binder(a) or a[0] != 'pi':
+                args.append(x)
+                args.extend(pending)
+                break
+            if i >= len(prefix):
+                x = self.numeral(x, a[2])
+            args.append(x)
+            a = sub(a[3], {a[1]:x})
+        return call(f, *args)
+
+    def parse(self, text, path='<input>'):
+        p = Parser(text, path)
+        if self.pts is None:
+            p.kernel = self
+        return p.term()
+
+    def load(self, path):
+        try:
+            path = pathlib.Path(path).resolve()
+        except (OSError, RuntimeError, ValueError) as e:
+            raise Error(f'cannot resolve book {path}: {e}') from e
+        if path in self.loaded:
+            return
+        loading = getattr(self, '_loading', [])
+        if path in loading:
+            cycle = loading[loading.index(path):] + [path]
+            raise Error('import cycle: ' + ' -> '.join(map(str, cycle)))
+        try:
+            text = path.read_text(encoding='utf8')
+        except (OSError, UnicodeError) as e:
+            raise Error(f'cannot read book {path}: {e}') from e
+
+        # A failed outer load must not leave declarations or completed imports
+        # that would interfere with a retry on the same kernel.
+        original = copy.deepcopy(vars(self)) if not loading else None
+        self._loading = loading
+        previous_module = self.module
+        loading.append(path)
+        try:
+            Parser(text, str(path)).book(self)
+            self.loaded.add(path)
+        except BaseException:
+            if original is not None:
+                vars(self).clear()
+                vars(self).update(original)
+            raise
+        finally:
+            loading.pop()
+            if loading:
+                self.module = previous_module
+
+    def norm(self, t):
+        self.fuel -= 1
+        need(self.fuel >= 0, 'normalization budget exhausted')
+        if isinstance(t, str):
+            if not self.pts and t in self.defs: return self.norm(self.defs[t])
+            return t
+        if binder(t):
+            k, x, a, b = t
+            # Keep a bound head distinct from definitions and built-in projections.
+            if not self.pts and (x in self.types or x in self.defs or x in PAIR_FORMS):
+                y = unique()
+                b = sub(b, {x:y})
+                x = y
+            return (k, x, self.norm(a), self.norm(b))
+        f, *args = t
+        h = self.norm(f)
+        xs = [self.norm(x) for x in args]
+        while xs and binder(h) and h[0] == 'lambda':
+            h = self.norm(sub(h[3], {h[1]:xs.pop(0)}))
+        v = call(h, *xs)
+        if self.pts:
+            return v
+        f, xs = split(v)
+        if f in self.rules:
+            for pats, vs, b in self.rules[f]:
+                env = {}
+                if len(xs) >= len(pats) and all(match(p, x, vs, env, self.norm) for p, x in zip(pats, xs)):
+                    return self.norm(call(sub(b, env), *xs[len(pats):]))
+        if f in self.projections:
+            ctor, n, i = self.projections[f]
+            if len(xs) > n:
+                c, fields = split(xs[n])
+                if c == ctor and len(fields) > n+i:
+                    return self.norm(call(fields[n+i], *xs[n+1:]))
+        if f in self.methods:
+            parent, method, n = self.methods[f]
+            if len(xs) > n:
+                methods = self.instance(call(parent, *xs[:n]))
+                if methods is not None and split(methods[method])[0] != 'intrinsic':
+                    return self.norm(call(methods[method], *xs[n:]))
+        if (f in ('fst', 'snd') and xs and isinstance(xs[0], tuple)
+                and len(xs[0]) == 3 and xs[0][0] == 'pair'):
+            return self.norm(call(xs[0][1 if f == 'fst' else 2], *xs[1:]))
+        if f in self.recs:
+            params, m, cs = self.recs[f]
+            n = len(params)
+            pos = n+1+len(cs)+m
+            if len(xs) > pos:
+                c, fields = split(xs[pos])
+                if c in cs:
+                    branch = xs[n+1+list(cs).index(c)]
+                    data = []
+                    d = dict(zip(params, xs))
+                    for arg, (v, rec) in zip(fields[n:], cs[c]):
+                        data.append(arg)
+                        if rec is not None:
+                            data.append(call(f, *xs[:pos-m], *[sub(i, d) for i in rec], arg))
+                        d[v] = arg
+                    return self.norm(call(branch, *data, *xs[pos+1:]))
+        if f in OPS and len(xs) == 2:
+            return self.primitive_operation(f, *xs) or v
+        return v
+
+    def primitive_operation(self, op, left, right):
+        booleans = ('True', 'False')
+        a = literal(left) or ('Bool' if left in booleans else None)
+        b = literal(right) or ('Bool' if right in booleans else None)
+        if a is None or b is None:
+            return None
+        if op in ('and', 'or'):
+            if a != 'Bool' or b != 'Bool': return None
+        elif op not in ('==', '!=') and {a, b} - {'Int', 'Float64'}:
+            return None
+        parse = {'Int':int, 'Float64':float, 'String':json.loads, 'Bool':lambda x: x == 'True'}
+        x, y = parse[a](left), parse[b](right)
+        fn = {'+':operator.add, '-':operator.sub, '*':operator.mul,
+              '/':operator.floordiv if a == 'Int' else operator.truediv,
+              '%':operator.mod, '==':operator.eq, '!=':operator.ne, '<':operator.lt, '>':operator.gt,
+              '<=':operator.le, '>=':operator.ge, 'and':operator.and_, 'or':operator.or_}[op]
+        need(op not in ('/', '%') or y != 0, 'division by zero')
+        result = fn(x, y)
+        if type(result) is float:
+            need(abs(result) < float('inf'), 'non-finite Float64 result')
+            value = str(result)
+            if 'e' in value:
+                # Keep the normal form in the same decimal grammar as source literals.
+                from decimal import Decimal
+                value = format(Decimal(value), 'f')
+                if '.' not in value: value += '.0'
+            return value
+        return str(result)
+
+    def eq(self, a, b):
+        return alpha(self.norm(a)) == alpha(self.norm(b))
+
+    def instance(self, key):
+        if key in self.instances:
+            return self.instances[key]
+        key = alpha(key)
+        for candidate, methods in self.instances.items():
+            if key == alpha(candidate):
+                return methods
+        return None
+
+    def sort(self, t, g, trace=None):
+        s = self.norm(self.infer(t, g, trace))
+        need((s in self.pts['sorts']) if self.pts else level(s) is not None,
+             f'expected a type, got {show(t)} : {show(s)}')
+        return s
+
+    def compatible(self, a, b, seen=frozenset()):
+        a, b = self.norm(a), self.norm(b)
+        if alpha(a) == alpha(b): return True
+        if self.pts or a in seen: return False
+        if level(a) is not None and level(b) is not None: return level(a) <= level(b)
+        f, xs = split(a)
+        h, ys = split(b)
+        if f in self.refines:
+            ps, base, _ = self.refines[f]
+            if self.compatible(sub(base, dict(zip([x for x, _ in ps], xs))), b, seen | {a}):
+                return True
+        if f == h and f in self.variance and len(xs) == len(ys) == len(self.variance[f]):
+            return all(self.compatible(x, y) if s == '+' else self.compatible(y, x) if s == '-' else self.eq(x, y)
+                       for s, x, y in zip(self.variance[f], xs, ys))
+        return any(self.compatible(c, b, seen | {a}) for c in self.edges.get(a, ()))
+
+    def check(self, t, a, g, inferred=None, trace=None):
+        a = self.norm(a)
+        self._check(t, a, g, inferred, trace)
+        if trace is not None:
+            trace.record(a)
+
+    def _check(self, t, a, g, inferred, trace):
+        abstraction = binder(t) and t[0] == 'lambda'
+        if not self.pts:
+            pair = isinstance(t, tuple) and len(t) == 3 and t[0] == 'pair' and 'pair' not in g
+            f, xs = split(a)
+            if f in self.refines:
+                if inferred is None and not (abstraction or pair):
+                    inferred = self.infer(t, g, trace)
+                if inferred is not None and self.compatible(inferred, a):
+                    return
+                ps, base, pred = self.refines[f]
+                d = dict(zip([x for x, _ in ps], xs))
+                self.check(t, sub(base, d), g, inferred, trace)
+                need(self.norm(sub(pred, {**d, 'self':t})) == 'True', f'cannot establish {show(a)} for {show(t)}')
+                return
+            if pair and f == '*' and len(xs) == 2:
+                self.check(t[1], xs[0], g, trace=trace_child(trace, 1))
+                self.check(t[2], xs[1], g, trace=trace_child(trace, 2))
+                return
+            if pair and binder(a) and a[0] == 'sigma':
+                self.check(t[1], a[2], g, trace=trace_child(trace, 1))
+                self.check(t[2], sub(a[3], {a[1]:t[1]}), g, trace=trace_child(trace, 2))
+                return
+        if abstraction and binder(a) and a[0] == 'pi':
+            self.sort(t[2], g, trace_child(trace, 2))
+            need(self.eq(a[2], t[2]), 'lambda domain mismatch')
+            y = unique()
+            if not self.pts: self.linear(t)
+            self.check(sub(t[3], {t[1]:y}), sub(a[3], {a[1]:y}), {**g, y:a[2]},
+                       trace=trace_child(trace, 3, y))
+            return
+        b = self.infer(t, g, trace) if inferred is None else inferred
+        need(self.compatible(b, a), f'{show(t)} has type {show(b)}, expected {show(a)}')
+
+    def linear(self, t):
+        _, x, a, b = t
+        a = self.norm(a)
+        def count(u):
+            if isinstance(u, str): return int(x == u)
+            if binder(u): return count(u[2])+(0 if u[1] == x else count(u[3]))
+            return sum(map(count, u))
+        if split(a)[0] == 'Owned' or a in self.resources:
+            need(count(b) == 1, f'linear parameter {x} must occur once')
+
+    def infer(self, t, g=None, trace=None):
+        if g is None: g = {}
+        a = self._infer(t, g, trace)
+        if trace is not None:
+            trace.record(a)
+        return a
+
+    def _infer(self, t, g, trace):
+        if isinstance(t, str):
+            if t in g: return g[t]
+            if self.pts:
+                if t in self.pts['axioms']: return self.pts['axioms'][t]
+                raise Error(f'no sort for {t}')
+            if level(t) is not None: return universe(level(t)+1)
+            if literal(t): return literal(t)
+            need(t in self.types, f'unknown name {t}')
+            return self.types[t]
+        if binder(t):
+            k, x, a, b = t
+            s = self.sort(a, g, trace_child(trace, 2))
+            y = unique()
+            body = sub(b, {x:y})
+            local = {**g, y:a}
+            body_trace = trace_child(trace, 3, y)
+            if k == 'lambda':
+                if not self.pts: self.linear(t)
+                result = ('pi', y, a, self.infer(body, local, body_trace))
+                self.sort(result, g)
+                return result
+            r = self.sort(body, local, body_trace)
+            if self.pts:
+                need(k == 'pi', 'only products in PTS mode')
+                key = s+','+r
+                need(key in self.pts['products'], f'forbidden product {key}')
+                return self.pts['products'][key]
+            if k == 'pi' and r == 'Prop': return 'Prop'
+            return universe(max(0, level(s), level(r)))
+        f, *xs = t
+        result = None
+        first_arg = 1
+        if not self.pts:
+            if f == '!':
+                s = self.sort(xs[0], g, trace_child(trace, 1))
+                for i, e in enumerate(xs[1:], 2):
+                    self.check(e, 'Effect', g, trace=trace_child(trace, i))
+                return s
+            if f in ('fst', 'snd') and f not in g and xs:
+                target, *xs = xs
+                first_arg = 2
+                product = self.norm(self.infer(target, g, trace_child(trace, 1)))
+                if isinstance(product, tuple) and len(product) == 3 and product[0] == '*':
+                    result = product[1 if f == 'fst' else 2]
+                else:
+                    need(binder(product) and product[0] == 'sigma', 'expected sigma')
+                    result = product[2] if f == 'fst' else sub(product[3], {product[1]:('fst', target)})
+            if f in OPS and len(xs) == 2:
+                a = self.norm(self.infer(xs[0], g, trace_child(trace, 1)))
+                if f == '*' and level(a) is not None:
+                    r = self.sort(xs[1], g, trace_child(trace, 2))
+                    return universe(max(0, level(a), level(r)))
+                self.check(xs[1], a, g, trace=trace_child(trace, 2))
+                if f in ('==', '!='): return 'Bool'
+                need(a in (('Bool',) if f in ('and', 'or') else ('Int', 'Float64')), f'invalid operand for {f}')
+                return a if OPS[f] > 4 else 'Bool'
+        a = self.infer(f, g, trace_child(trace, 0)) if result is None else result
+        for i, arg in enumerate(xs, first_arg):
+            a = self.norm(a)
+            while not self.pts:
+                if isinstance(a, tuple) and a[0] == '!':
+                    effects = g.get('@effects')
+                    need(effects is not None, 'unhandled effect')
+                    available = {alpha(self.norm(e)) for e in effects}
+                    need(all(alpha(e) in available for e in a[2:]), 'unhandled effect')
+                    a = a[1]
+                elif binder(a) and a[0] == 'pi' and a[1].startswith('$dict'):
+                    need(self.instance(a[2]) is not None, f'missing instance {show(a[2])}')
+                    a = a[3]
+                else:
+                    break
+            need(binder(a) and a[0] == 'pi', f'{show(f)} cannot take {show(arg)} at {show(a)}')
+            self.check(arg, a[2], g, trace=trace_child(trace, i))
+            a = sub(a[3], {a[1]:arg})
+        return a
+
+    def add(self, n, a, k, b=None):
+        need(n not in self.kinds and level(n) is None and n not in PAIR_FORMS,
+             f'duplicate or reserved name {n}')
+        if n in self.types:
+            need(k == 'primitive' and self.eq(self.types[n], a), f'built-in name {n}')
+        self.sort(a, {})
+        if b is not None:
+            if isinstance(a, tuple) and a[0] == '!':
+                self.check(b, a[1], {'@effects':set(a[2:])})
+            else: self.check(b, a, {})
+        self.types[n] = a
+        self.kinds[n] = k
+        if b is not None: self.defs[n] = b
+
+    def env(self, ps):
+        g = {}
+        for x, a in ps:
+            need(x not in g and x not in self.types and level(x) is None and NAME.fullmatch(x),
+                 f'duplicate, shadowed or reserved parameter {x}')
+            self.sort(a, g)
+            g[x] = a
+        return g
+
+    def decl(self, p):
+        k = p.take()
+        if k == 'import':
+            self.load(pathlib.Path(p.path).parent/json.loads(p.take()))
+            return
+        if k == 'subtype':
+            a = p.expr()
+            p.take('<:')
+            b = p.expr()
+            self.sort(a, {})
+            self.sort(b, {})
+            a, b = self.norm(a), self.norm(b)
+            need(not self.compatible(b, a), 'cycle or redundant reflexive subtype')
+            self.edges[a].add(b)
+            return
+        if k == 'instance':
+            t = self.norm(p.expr())
+            self.sort(t, {})
+            f, xs = split(t)
+            need(self.kinds.get(f) == 'class' and self.instance(t) is None, 'bad or duplicate instance')
+            ps, fields = self.classes[f]
+            d = dict(zip([x for x, _ in ps], xs))
+            todo = dict(fields)
+            methods = {}
+            for x in p.block():
+                need(x in todo, f'unknown method {x}')
+                a = sub(todo.pop(x), d)
+                p.take('=')
+                b = p.expr()
+                if split(b)[0] == 'intrinsic':
+                    need(len(b) == 2 and literal(b[1]) == 'String', 'bad intrinsic')
+                else: self.check(b, a, {})
+                methods[x] = b
+            need(not todo, f'missing methods {list(todo)}')
+            self.instances[t] = methods
+            return
+        if k == 'rule':
+            self.parse_rule(p)
+            return
+        n = p.name()
+        if k == 'module':
+            self.module = n
+            return
+        if k == 'universe':
+            need(n in ('Type', 'Prop', 'Kind'), 'use Type1, Type2, ...')
+            if n == 'Kind': self.add(n, 'Type2', k, 'Type1')
+            return
+        if k == 'theory':
+            self.theory(p, n)
+            return
+        if k == 'context':
+            need(n not in self.contexts, f'duplicate context {n}')
+            ps = []
+            if p.eat('extends'):
+                parent = p.name()
+                need(parent in self.contexts, f'unknown parent context {parent}')
+                ps = list(self.contexts[parent])
+            p.take('{')
+            while not p.eat('}'):
+                keyword = p.take()
+                name = p.name()
+                p.take(':')
+                a = p.expr()
+                self.sort(a, self.env(ps))
+                if keyword == 'assume':
+                    ps.append((name, a))
+                    self.env(ps)
+                else:
+                    need(keyword in ('axiom', 'theorem', 'signature'), 'invalid context entry')
+                    b = None
+                    if keyword == 'theorem':
+                        need(self.sort(a, self.env(ps)) == 'Prop', 'expected a proposition')
+                        p.take('=')
+                        b = fold(ps, p.expr(), 'lambda')
+                    self.add(n+'_'+name, fold(ps, a), keyword, b)
+                p.eat(';')
+            self.contexts[n] = ps
+            return
+        if k == 'notation':
+            p.take('(')
+            variables = p.group(')')
+            p.take('=')
+            template = p.take()
+            need(n == 'HasType' and len(variables) == 3 and template == '`'+variables[0]+' |- '+variables[1]+' : '+variables[2]+'`' and n in self.types, 'only HasType turnstile notation supported')
+            self.meta.setdefault(n, {})['notation'] = template
+            return
+        ps = p.params()
+        if k in ('primitive', 'qualifier'):
+            self.variance[n] = [x[0] if x[0] in '+-=' else '=' for x, _ in ps]
+            ps = [(x.lstrip('+-='), a) for x, a in ps]
+        g = self.env(ps)
+        if k in ('alias', 'kind', 'newtype', 'refine'):
+            p.take('=')
+            b = p.expr()
+            if k in ('alias', 'kind'):
+                a = self.infer(b, g)
+                need(level(telescope(self.norm(a))[1]) is not None, 'alias must denote a type or type family')
+                self.add(n, fold(ps, a), k, fold(ps, b, 'lambda'))
+            else:
+                s = self.sort(b, g)
+                self.add(n, fold(ps, s), k)
+                dest = call(n, *g)
+                if k == 'refine':
+                    p.take('where')
+                    pred = p.expr()
+                    self.check(pred, 'Bool', {**g, 'self':b})
+                    self.refines[n] = (ps, b, pred)
+                    if not ps: self.edges[n].add(b)
+                else:
+                    self.add('Mk'+n, fold(ps+[('_', b)], dest), 'constructor')
+                    self.add('un'+n, fold(ps+[('_', dest)], b), 'projection')
+                    self.projections['un'+n] = ('Mk'+n, len(ps), 0)
+            return
+        if k in ('primitive', 'signature', 'opaque', 'qualifier', 'axiom', 'theorem', 'def', 'judgment', 'compute'):
+            need(p.peek() == ':' or k == 'qualifier', f'expected type annotation for {n}')
+            a = p.expr() if p.eat(':') else 'Type'
+            b = None
+            if k in ('theorem', 'def'):
+                p.take('=')
+                b = fold(ps, self.numeral(p.expr(), a), 'lambda')
+            if k == 'judgment': need(a == 'Prop', 'judgments must return Prop')
+            if k == 'theorem': need(self.sort(a, g) == 'Prop', 'theorem must prove a proposition')
+            if k == 'def' and isinstance(a, tuple) and a[0] == '!':
+                a = ('!', fold(ps, a[1]), *a[2:])
+                ps = []
+            self.add(n, fold(ps, a), k, b)
+            if k == 'compute': self.compute(p, n)
+            if k == 'primitive' and p.peek() == '{':
+                self.attributes(p, n)
+            return
+        if k == 'resource':
+            self.add(n, 'Type', k)
+            self.attributes(p, n)
+            if self.meta[n].get('ownership') == 'linear': self.resources.add(n)
+            return
+        if k == 'effect':
+            self.add(n, fold(ps, 'Effect'), k)
+            self.effects.add(n)
+            for x in p.block():
+                p.take(':')
+                a = p.expr()
+                self.add(n+'_'+x, fold(ps, ('!', a, call(n, *g))), 'operation')
+            return
+        if k in ('record', 'class'):
+            fields = []
+            base = None
+            if p.eat('extends'):
+                parent = p.name()
+                need(self.kinds.get(parent) == k, f'expected parent {k}, got {parent}')
+                par, fs = self.classes[parent]
+                need(len(par) == len(ps), 'parent arity')
+                base = call(parent, *g)
+                self.sort(base, g)
+                inherited = dict(zip([z for z, _ in par], g))
+                fields = [(x, sub(a, inherited)) for x, a in fs]
+            for x in p.block():
+                need(x != 'self', 'reserved field name self')
+                p.take(':')
+                fields.append((x, p.expr()))
+            self.env(ps+fields)
+            self.add(n, fold(ps, 'Type'), k)
+            self.classes[n] = (ps, fields)
+            dest = call(n, *g)
+            if base and not ps and k == 'record': self.edges[n].add(base)
+            if k == 'class':
+                for x, a in fields:
+                    label = n+'_'+x
+                    self.add(label, fold(ps+[('$dict'+unique(), dest)], a), 'method')
+                    self.methods[label] = (n, x, len(ps))
+            if k == 'record':
+                ctor = 'Mk'+n
+                local = g.copy()
+                for x, v in fields:
+                    need(level(self.sort(v, local)) <= 0, 'record field universe too large')
+                    local[x] = v
+                self.add(ctor, fold(ps+fields, dest), 'constructor')
+                self.ctors[n] = [ctor]
+                receiver = unique() if 'self' in g else 'self'
+                d = {}
+                for i, (x, a) in enumerate(fields):
+                    name = n+'_'+x
+                    self.add(name, fold(ps+[(receiver, dest)], sub(a, d)), 'projection')
+                    self.projections[name] = (ctor, len(ps), i)
+                    d[x] = call(name, *g, receiver)
+            return
+        if k in ('variant', 'inductive'):
+            a = p.expr() if p.eat(':') else 'Type'
+            self.sort(a, g)
+            indices, result_sort = telescope(self.norm(a))
+            need(level(result_sort) is not None and all(level(x) is None for x, _ in indices),
+                 'inductive must end in a sort and cannot bind a reserved sort name')
+            self.add(n, fold(ps, a), k)
+            dest = call(n, *g)
+            arity = len(ps) + len(indices)
+            cs = {}
+            for c in p.block():
+                need(c not in g, f'constructor {c} shadows a family parameter')
+                if k == 'variant':
+                    args = p.group(')') if p.eat('(') else []
+                    ty = fold([('_', v) for v in args], dest)
+                else:
+                    p.take(':')
+                    ty = p.expr()
+                args, res = telescope(ty)
+                local = g.copy()
+                fields = []
+                for var, v in args:
+                    sv = self.sort(v, local)
+                    vn = self.norm(v)
+                    head, values = split(vn)
+                    recursive_indices = None
+                    if head == n:
+                        need(len(values) == arity and values[:len(ps)] == tuple(g),
+                             'nonuniform recursive occurrence')
+                        recursive_indices = values[len(ps):]
+                        need(all(n not in free(z) for z in recursive_indices), 'non-positive or nested recursion')
+                    else:
+                        need(n not in free(vn), 'non-positive or nested recursion')
+                    need(result_sort == 'Prop' or level(sv) <= level(result_sort), 'constructor universe too large')
+                    if var != '_':
+                        need(var not in local and var not in self.types and level(var) is None,
+                             f'duplicate, shadowed or reserved constructor variable {var}')
+                        local[var] = v
+                    fields.append((var, v, recursive_indices))
+                self.sort(res, local)
+                f, xs = split(self.norm(res))
+                need(f == n and len(xs) == arity and xs[:len(ps)] == tuple(g),
+                     f'{c} must construct {n} with uniform parameters and all indices')
+                out = xs[len(ps):]
+                need(all(n not in free(z) for z in out), 'recursive occurrence in constructor result index')
+                self.add(c, fold(ps, ty), 'constructor')
+                cs[c] = (fields, out)
+            self.ctors[n] = list(cs)
+            self.recursor(n, ps, dest, cs, indices, result_sort)
+            return
+        raise Error(f'unknown declaration {k}')
+
+    def attributes(self, p, n):
+        attrs = {}
+        for x in p.block():
+            p.take('=')
+            v = p.take()
+            if x in ('bits', 'align', 'fraction', 'exponent'):
+                need(v.isdigit() and int(v) > 0, 'expected positive size')
+            attrs[x] = v
+        self.meta[n] = attrs
+
+    def recursor(self, n, ps, dest, cs, indices, sort):
+        """Generate motives over the indices and the value being eliminated."""
+        params = [x for x, _ in ps]
+        def fresh_telescope(xs):
+            d = {}
+            ys = []
+            for x, a in xs:
+                y = unique()
+                ys.append((y, sub(a, d)))
+                if x != '_': d[x] = y
+            return ys
+        idx = fresh_telescope(indices)
+        ix = [x for x, _ in idx]
+        target = call(dest, *ix)
+        for induction in [True, False]:
+            name = n+('_ind' if induction else '_rec')
+            r = unique()
+            codomain = 'Prop' if sort == 'Prop' else 'Type'
+            motive = fold(idx+[('_', target)], codomain) if induction else codomain
+            arguments = ps+[(r, motive)]
+            flags = {}
+            for c, (fields, result_indices) in cs.items():
+                branch = []
+                d = {}
+                actual = []
+                flags[c] = []
+                for x, a, recursive_indices in fields:
+                    v = unique()
+                    a = sub(a, d)
+                    rec = None if recursive_indices is None else [sub(i, d) for i in recursive_indices]
+                    flags[c].append((v, rec))
+                    branch.append((v, a))
+                    actual.append(v)
+                    if rec is not None:
+                        branch.append(('_', call(r, *rec, v) if induction else r))
+                    if x != '_': d[x] = v
+                value = call(c, *params, *actual)
+                out = [sub(i, d) for i in result_indices]
+                arguments.append(('_', fold(branch, call(r, *out, value) if induction else r)))
+            y = unique()
+            self.add(name, fold(arguments+idx+[(y, target)], call(r, *ix, y) if induction else r), 'eliminator')
+            self.recs[name] = (params, len(idx), flags)
+    def compute(self, p, n):
+        def open_telescope(ty):
+            params = []
+            while binder(ty) and ty[0] == 'pi':
+                _, x, domain, body = ty
+                y = unique()
+                params.append((y, domain))
+                ty = sub(body, {x:y})
+            return params, ty
+
+        def constructor_type(ctor, domain):
+            family, params = split(domain)
+            recursor = self.recs.get(family+'_rec')
+            need(recursor is None or recursor[1] == 0,
+                 'use the indexed eliminator for dependent pattern matching')
+            ty = self.types[ctor]
+            for arg in params:
+                need(binder(ty) and ty[0] == 'pi', 'constructor pattern type mismatch')
+                ty = sub(ty[3], {ty[1]:arg})
+            return params, ty
+
+        ps, result = open_telescope(self.norm(self.types[n]))
+        rows = []
+        matrix = []
+        structural = set(range(len(ps)))
+        fixed_arity = {}
+        p.take('{')
+        while not p.eat('}'):
+            p.take(n)
+            p.take('(')
+            pats = p.group(')')
+            need(len(ps) == len(pats) > 0, 'pattern arity')
+            g = {}
+            d = {}
+            proper_fields = []
+            row = []
+
+            def bind(pat, a, subterms):
+                f, args = split(pat)
+                need(isinstance(f, str), 'invalid pattern')
+                if f not in self.types:
+                    need(level(f) is None and not args and NAME.fullmatch(f) and f not in g, 'invalid or nonlinear pattern')
+                    g[f] = a
+                    return None
+                a = self.norm(a)
+                need(f in self.ctors.get(split(a)[0], ()), 'expected constructor')
+                fixed, ty = constructor_type(f, a)
+                need(args[:len(fixed)] == fixed, 'expected explicit fixed type parameter')
+                fixed_arity[f] = len(fixed)
+                fields = []
+                for arg in args[len(fixed):]:
+                    need(binder(ty) and ty[0] == 'pi', 'excess constructor arguments')
+                    subterms.add(arg)
+                    fields.append(bind(arg, ty[2], subterms))
+                    ty = sub(ty[3], {ty[1]:arg})
+                need(self.eq(ty, a), 'constructor pattern type mismatch')
+                return f, fields
+
+            for (x, a), pat in zip(ps, pats):
+                subterms = set()
+                row.append(bind(pat, sub(a, d), subterms))
+                proper_fields.append(subterms)
+                d[x] = pat
+            p.take('=>')
+            b = p.expr()
+
+            def decreasing(t):
+                f, xs = split(t)
+                if f == n:
+                    need(len(xs) >= len(ps), 'recursive calls must be fully applied to decrease')
+                    structural.intersection_update({i for i in structural if xs[i] in proper_fields[i]})
+                    need(structural, 'recursion must decrease on the same argument in every recursive call')
+                if binder(t):
+                    need(n not in free(t), 'recursion below binder')
+                elif isinstance(t, tuple):
+                    for arg in xs if f == n else t:
+                        decreasing(arg)
+
+            decreasing(b)
+            self.check(b, sub(result, d), g)
+            rows.append((pats, (set(g), fixed_arity), b))
+            matrix.append(row)
+            p.eat(';')
+        need(rows, 'empty computation')
+        # A constructor choice also determines the scrutinee in later field and
+        # argument types. Wildcard-only columns leave their scrutinee abstract.
+        def cover(matrix, columns):
+            need(matrix, 'incomplete equations')
+            if not columns:
+                need(len(matrix) == 1, 'overlapping equations')
+                return
+            if all(row[0] is None for row in matrix):
+                cover([row[1:] for row in matrix], columns[1:])
+                return
+            x, a = columns[0]
+            a = self.norm(a)
+            head = split(a)[0]
+            cs = self.ctors.get(head)
+            need(cs, 'cannot split '+show(a))
+            for ctor in cs:
+                fixed, ty = constructor_type(ctor, a)
+                fields, out = open_telescope(ty)
+                need(self.eq(out, a), 'constructor pattern type mismatch')
+                chosen = {x:call(ctor, *fixed, *(y for y, _ in fields))}
+                tail = [(y, sub(domain, chosen)) for y, domain in columns[1:]]
+                branch = []
+                for row in matrix:
+                    pat, rest = row[0], row[1:]
+                    if pat is None:
+                        branch.append([None]*len(fields)+rest)
+                    else:
+                        tag, children = pat
+                        if tag == ctor:
+                            branch.append(children+rest)
+                cover(branch, fields+tail)
+        cover(matrix, ps)
+        self.rules[n] = rows
+    def theory(self, p, n):
+        need(n not in self.theories, f'duplicate theory {n}')
+        spec = {'sorts':[], 'axioms':{}, 'products':{}, 'conversion':['beta']}
+        if p.eat('extends'):
+            parent = p.name()
+            need(parent in self.theories, f'unknown parent theory {parent}')
+            spec = json.loads(json.dumps(self.theories[parent]))
+        for tag in p.block():
+            if tag == 'sort': spec['sorts'].append(p.name())
+            elif tag == 'axiom':
+                x = p.name()
+                p.take(':')
+                y = p.name()
+                need({x, y} <= set(spec['sorts']), 'unknown sort')
+                spec['axioms'][x] = y
+            elif tag == 'product':
+                p.take('(')
+                a = p.name()
+                p.take(',')
+                b = p.name()
+                p.take(')')
+                p.take('=>')
+                c = p.name()
+                need({a, b, c} <= set(spec['sorts']), 'unknown sort')
+                spec['products'][a+','+b] = c
+            elif tag == 'conversion':
+                conv = list(p.block())
+                need('beta' in conv and set(conv) <= {'beta', 'delta'}, 'expected beta and optional delta')
+                spec['conversion'] = conv
+            else: raise Error(f'unknown theory entry {tag}')
+        self.theories[n] = spec
+
+    def parse_rule(self, p):
+        name = p.name()
+        while p.eat('-'): name += '_'+p.name()
+        p.take('{')
+        ps = []
+        goals = []
+        g = {}
+        def statement():
+            t = p.expr()
+            if p.eat('|-'):
+                e = p.expr()
+                p.take(':')
+                t = ('HasType', t, e, p.expr())
+            need(self.kinds.get(split(t)[0]) == 'judgment', 'expected judgment')
+            self.check(t, 'Prop', g)
+            return t
+        while not p.eat('conclude'):
+            section = p.take()
+            need(section in ('given', 'premise', 'require'), f'invalid rule section {section}')
+            while p.peek() not in ('given', 'premise', 'require', 'conclude'):
+                if section == 'given':
+                    ns = [p.name()]
+                    while p.eat(','): ns.append(p.name())
+                    p.take(':')
+                    a = p.expr()
+                    ps.extend((x, a) for x in ns)
+                    g = self.env(ps)
+                elif section == 'premise':
+                    goals.append(statement())
+                else:
+                    a = p.expr()
+                    p.take('=')
+                    b = p.expr()
+                    self.check(b, self.infer(a, g), g)
+                    goals.append(('=', a, b))
+                p.eat(';')
+        conclusion = statement()
+        p.eat(';')
+        p.take('}')
+
+        def first_order(t):
+            if binder(t):
+                need(not free(t) & g.keys(), 'rule variables under binders are not supported')
+            elif isinstance(t, tuple):
+                head, args = split(t)
+                need(isinstance(head, str) and head not in g, 'first-order rule applications require a fixed head')
+                for arg in args: first_order(arg)
+
+        for t in [*goals, conclusion]:
+            first_order(t)
+        # Equality side conditions are explicit propositions in certificates.
+        labels = {i: name+'_guard'+str(i) for i, t in enumerate(goals) if split(t)[0] == '='}
+        for label in [name, *labels.values()]:
+            need(label not in self.types and level(label) is None, f'duplicate or reserved name {label}')
+            need(label not in g, f'rule or guard name shadows given variable {label}')
+        guards = []
+        for i, t in enumerate(goals):
+            if i in labels:
+                label = labels[i]
+                self.add(label, fold(ps, 'Prop'), 'guard')
+                guards.append(call(label, *g))
+            else: guards.append(t)
+        self.add(name, fold(ps+[('_', v) for v in guards], conclusion), 'rule')
+        self.logic.append((name, list(g), goals, conclusion))
+
+    def solve(self, goal, depth=64):
+        """Resolve depth-first, counting judgment rules toward depth."""
+        steps = 0
+        used = free(goal)
+        normal = {}
+        computations = (set(OPS) | self.rules.keys() | self.projections.keys() |
+                        self.methods.keys() | self.recs.keys() | {'lookup', 'fst', 'snd'})
+
+        def variable(t): return isinstance(t, str) and t.startswith('?')
+
+        def ground(t): return not any(variable(x) for x in free(t))
+
+        def fresh_variable():
+            while True:
+                x = '?'+unique()
+                if x not in used:
+                    used.add(x)
+                    return x
+
+        def walk(t, d):
+            while variable(t) and t in d: t = d[t]
+            if isinstance(t, str):
+                if t not in self.defs: return t
+            elif not binder(t):
+                t = call(*(walk(x, d) for x in t))
+            if not ground(t): return t
+            if t not in normal:
+                head, args = split(t)
+                result = t
+                if head == 'lookup' and len(args) == 2:
+                    ctx, x = args
+                    while split(ctx)[0] == 'extend' and len(ctx) == 4:
+                        if ctx[2] == x:
+                            result = ('Some', ctx[3])
+                            break
+                        ctx = ctx[1]
+                    else:
+                        if ctx == 'Empty': result = 'None'
+                if result == t: result = self.norm(t)
+                normal[t] = t if result == t else walk(result, {})
+            return normal[t]
+
+        def blocked(t):
+            head, args = split(t)
+            return args and (head in computations or binder(head)) and not ground(t)
+
+        def unify(a, b, d):
+            pending = [(a, b)]
+            delayed = []
+            while pending:
+                a, b = pending.pop()
+                a, b = walk(a, d), walk(b, d)
+                if a == b: continue
+                if variable(b): a, b = b, a
+                if variable(a):
+                    if a in free(b): return False
+                    d[a] = b
+                    pending.extend(reversed(delayed))
+                    delayed.clear()
+                elif blocked(a) or blocked(b):
+                    # A different argument of this goal may ground a computation.
+                    delayed.append((a, b))
+                elif binder(a) or binder(b):
+                    if alpha(a) != alpha(b): return False
+                else:
+                    head, xs = split(a)
+                    other, ys = split(b)
+                    if head != other or len(xs) != len(ys): return False
+                    pending.extend(reversed(list(zip(xs, ys))))
+            return not delayed
+
+        def prove(t, d, left):
+            nonlocal steps
+            if left < 1: return
+            steps += 1
+            need(steps <= 50000, 'search budget exhausted')
+            t = walk(t, d)
+            head, args = split(t)
+            if head == '=':
+                e = d.copy()
+                if unify(*args, e): yield e, ('equality', t, [], ())
+                return
+            for name, vs, gs, c in self.logic:
+                if split(c)[0] != head: continue
+                ds = {v:fresh_variable() for v in vs}
+                e = d.copy()
+                if not unify(t, sub(c, ds), e): continue
+                def rest(i, state, children):
+                    if i == len(gs):
+                        yield state, (name, t, children, tuple(ds.values()))
+                        return
+                    premise = gs[i]
+                    cost = int(split(premise)[0] != '=')
+                    for branch, tree in prove(sub(premise, ds), state, left-cost):
+                        yield from rest(i+1, branch, children+[tree])
+                yield from rest(0, e, [])
+
+        def render(node, d):
+            name, t, children, variables = node
+            t = walk(t, d)
+            if not ground(t) or any(not ground(walk(v, d)) for v in variables): return None
+            premises = []
+            for child in children:
+                proof = render(child, d)
+                if proof is None: return None
+                premises.append(proof)
+            return {'rule':name, 'goal':show(t), 'premises':premises}
+
+        for d, tree in prove(goal, {}, depth):
+            proof = render(tree, d)
+            if proof is not None: yield walk(goal, d), proof
+
+    def query(self, t, ctx='Empty', depth=64):
+        if self.kinds.get(split(t)[0]) == 'judgment':
+            self.check(t, 'Prop', {})
+            goal = t
+        else:
+            need(self.kinds.get('HasType') == 'judgment', 'no HasType judgment')
+            ps, _ = telescope(self.types['HasType'])
+            need(len(ps) == 3, 'expected ternary HasType')
+            self.check(ctx, ps[0][1], {})
+            self.check(t, sub(ps[1][1], {ps[0][0]:ctx}), {})
+            goal = ('HasType', ctx, t, '?answer')
+        solution = next(self.solve(goal, depth), None)
+        need(solution is not None, f'no derivation within depth {depth} for {show(goal)}')
+        return solution
+
+    def export(self):
+        return dict(module=self.module, declarations=[
+            dict(name=n, kind=k, type=self.types[n], body=self.defs.get(n), attributes=self.meta.get(n, {}))
+            for n, k in self.kinds.items()], theories=self.theories, contexts=self.contexts,
+            rules=self.logic, equations={n:[(p, b) for p, _, b in rows] for n, rows in self.rules.items()},
+            subtypes=[(a, b) for a, bs in self.edges.items() for b in sorted(bs, key=show)],
+            refinements=self.refines, variance=self.variance, instances={show(t):v for t, v in self.instances.items()})
+
+    def document(self, fmt):
+        if fmt == 'latex':
+            yield r'\documentclass{article}'
+            yield r'\begin{document}'
+            yield r'\begin{verbatim}'
+        else: yield '# '+self.module+'\n'
+        for n, k in self.kinds.items():
+            line = f'{k} {n} : {show(self.types[n])}'
+            if n in self.defs: line += ' = '+show(self.defs[n])
+            yield line if fmt == 'latex' else '- `'+line+'`'
+        if fmt == 'latex':
+            yield r'\end{verbatim}'
+            yield r'\end{document}'
+
+    def asdl(self):
+        yield 'module '+self.module+' {'
+        for n, cs in self.ctors.items():
+            if n not in self.kinds or not cs: continue
+            need(self.types[n] == 'Type', f'ASDL needs a monomorphic datatype, got {n}')
+            parts = []
+            for c in cs:
+                ps, _ = telescope(self.types[c])
+                args = []
+                for i, (x, a) in enumerate(ps):
+                    need(isinstance(a, str), 'ASDL needs atomic fields')
+                    args.append({'Int':'int', 'String':'string', 'Name':'identifier'}.get(a, a.lower())+' '+(x if x != '_' else 'arg'+str(i)))
+                parts.append(c+('('+', '.join(args)+')' if args else ''))
+            yield '  '+n.lower()+' = '+' | '.join(parts)
+        yield '}'
+
+    def generate(self, backend):
+        """Specialize deterministic, mode-correct typing rules to native functions."""
+        cpp = backend == 'c++'
+        need(self.logic, 'no inference rules')
+        rules = [row for row in self.logic if split(row[3])[0] == 'HasType']
+        need(rules, 'native backend requires ternary HasType rules')
+        reducible = (self.defs.keys() | self.rules.keys() | self.projections.keys()
+                     | self.methods.keys() | self.recs.keys() | OPS.keys() | {'fst', 'snd'})
+
+        def tag_literal(tag):
+            # Preserve the UTF-8 bytes of each Typus atom, including literal spelling.
+            chars = []
+            for byte in tag.encode('utf8'):
+                if byte in (34, 92):
+                    chars.append('\\'+chr(byte))
+                elif 32 <= byte < 127:
+                    chars.append(chr(byte))
+                else:
+                    chars.append(f'\\{byte:03o}' if cpp else f'\\{byte:03d}')
+            return '"'+''.join(chars)+'"'
+
+        if cpp:
+            yield """#pragma once
+#include <string>
+#include <vector>
+#include <stdexcept>
+namespace typus {
+struct Term {
+    std::string tag;
+    std::vector<Term> args;
+    Term(const char* t) : tag(t) {}
+    Term(std::string t, std::vector<Term> a = {}) : tag(t), args(a) {}
+    bool operator==(const Term& b) const { return tag==b.tag && args==b.args; }
+};
+struct Failure: std::runtime_error { Failure():std::runtime_error("no derivation"){} };
+inline Term lookup(const Term& g, const Term& x) {
+    auto p = &g;
+    while (p->tag=="extend" && p->args.size()==3) {
+        if(p->args[1]==x) return Term("Some",{p->args[2]});
+        p = &p->args[0];
+    }
+    if (p->tag=="Empty" && p->args.empty()) return Term("None");
+    return Term("lookup",{g,x});
+}
+inline Term infer([[maybe_unused]] const Term& g, [[maybe_unused]] const Term& e, int depth=128) {
+    if(depth<=0) throw Failure();"""
+        else:
+            yield """type term = T of string * term list
+exception Failure_rule
+let lookup g x =
+  let rec find = function
+    | T ("extend",[prior;y;t]) -> if x=y then T ("Some",[t]) else find prior
+    | T ("Empty",[]) -> T ("None",[])
+    | _ -> T ("lookup",[g;x])
+  in find g"""
+            rec = 'rec ' if any(split(t)[0] == 'HasType' for _, _, goals, _ in rules for t in goals) else ''
+            yield f'let {rec}infer_at depth (_g : term) (_e : term) =\n  if depth <= 0 then raise Failure_rule else'
+        for name, variables, goals, c in rules:
+            need(isinstance(c, tuple) and len(c) == 4, f'{name}: native backend requires ternary HasType')
+            vs = set(variables)
+            code = []
+            names = {}
+            local = itertools.count()
+            def compare(a, b):
+                code.append(f'if (!({a}=={b})) throw Failure();' if cpp else f'if {a} <> {b} then raise Failure_rule else')
+
+            def parts(t):
+                tag, args = split(t)
+                need(isinstance(tag, str) and tag not in vs, f'{name}: native backend requires first-order terms')
+                need(tag not in reducible, f'{name}: unsupported native term {show(t)}')
+                return tag, args
+
+            def bind(pat, v):
+                if pat in vs:
+                    if pat in names: compare(v, names[pat])
+                    else: names[pat] = v
+                    return
+                tag, args = parts(pat)
+                need(tag != 'lookup' or len(args) != 2, f'{name}: lookup cannot be used in a native pattern')
+                lit = tag_literal(tag)
+                if cpp:
+                    code.append(f'if ({v}.tag!={lit} || {v}.args.size()!={len(args)}) throw Failure();')
+                    for i, arg in enumerate(args): bind(arg, f'{v}.args[{i}]')
+                else:
+                    ns = ['_m'+str(next(local)) for _ in args]
+                    pat = '('+','.join(ns)+')'
+                    code.append(f'let {pat} = (match {v} with T ({lit},[{";".join(ns)}]) -> {pat} | _ -> raise Failure_rule) in')
+                    for arg, w in zip(args, ns): bind(arg, w)
+
+            def emit(t):
+                if t in vs:
+                    need(t in names, f'{name} needs {t} before it is bound')
+                    return names[t]
+                tag, args = parts(t)
+                elems = [emit(x) for x in args]
+                if tag == 'lookup' and len(elems) == 2:
+                    return 'lookup('+','.join(elems)+')' if cpp else '(lookup '+' '.join(elems)+')'
+                s = tag_literal(tag)
+                return 'Term('+s+',{'+','.join(elems)+'})' if cpp else '(T ('+s+',['+';'.join(elems)+']))'
+
+            def is_bound(t):
+                return (free(t) & vs) <= names.keys()
+
+            bind(c[1], 'g' if cpp else '_g')
+            bind(c[2], 'e' if cpp else '_e')
+            for i, t in enumerate(goals):
+                v = ('tmp' if cpp else '_tmp')+str(i)
+                if t[0] == '=':
+                    source, pattern = t[1:]
+                    if not is_bound(source):
+                        source, pattern = pattern, source
+                    rhs = emit(source)
+                else:
+                    need(split(t)[0] == 'HasType' and len(t) == 4, f'{name}: unsupported native premise')
+                    a, b = emit(t[1]), emit(t[2])
+                    rhs = f'infer({a},{b},depth-1)' if cpp else f'infer_at (depth-1) {a} {b}'
+                    pattern = t[-1]
+                if is_bound(pattern):
+                    compare(rhs, emit(pattern))
+                    continue
+                code.append(f'auto {v} = {rhs};' if cpp else f'let {v} = {rhs} in')
+                bind(pattern, v)
+            result = emit(c[-1])
+            unbound = sorted(vs - names.keys())
+            need(not unbound, f'{name}: native rule leaves {", ".join(unbound)} unbound')
+            yield '    try { // '+name if cpp else '  try (* '+name+' *)'
+            for line in code: yield '      '+line
+            yield '      return '+result+';\n    } catch (const Failure&) {}' if cpp else '      '+result+'\n  with Failure_rule ->'
+        yield '    throw Failure();\n}\n}' if cpp else '    raise Failure_rule\nlet infer = infer_at 128'
+
+def positive_int(text):
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError('expected a positive integer') from None
+    if value < 1:
+        raise argparse.ArgumentTypeError('expected a positive integer')
+    return value
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('--version', action='version', version='Typus 0.1.0')
+    cli.add_argument('--fuel', type=positive_int, default=DEFAULT_FUEL,
+                     help='normalization steps for loading and running the command (default: %(default)s)')
+    commands = cli.add_subparsers(dest='command', required=True)
+    descriptions = {
+        'check': 'check a book and its imports',
+        'normalize': 'evaluate a well-typed expression',
+        'infer': 'infer a core type or solve a typing judgment',
+        'derive': 'find a derivation and print its proof tree as JSON',
+        'verify': 'check an expression against an expected type',
+        'emit': 'export a checked book',
+        'generate': 'generate a native checker',
+        'document': 'render a checked book as Markdown or LaTeX',
+        'subtype': 'check a subtype relation',
+        'audit': 'list assumptions and external declarations',
+        'typed-ir': 'export a checked expression and its type as TypedIR JSON',
+        'replay-ir': 'recheck a TypedIR artifact against a book',
+        'typemap': 'export a name-indexed synthesis type map',
+    }
+    for cmd, description in descriptions.items():
+        c = commands.add_parser(cmd, help=description, description=description)
+        c.add_argument('file', type=pathlib.Path)
+        if cmd in ('normalize', 'infer', 'derive', 'verify', 'subtype'):
+            c.add_argument('expression')
+        if cmd in ('normalize', 'infer', 'verify', 'subtype'):
+            c.add_argument('--theory', help='check the expression in the named Pure Type System')
+        if cmd in ('verify', 'subtype'): c.add_argument('expected')
+        if cmd in ('derive', 'infer'):
+            c.add_argument('--context', default='Empty', help='context for an implicit HasType query')
+            c.add_argument('--depth', type=positive_int, default=64,
+                           help='maximum derivation depth (default: %(default)s)')
+        if cmd == 'infer':
+            mode = c.add_mutually_exclusive_group()
+            mode.add_argument('--proof', action='store_true', help='solve a judgment and print its proof tree')
+            mode.add_argument('--core', action='store_true', help='infer the core type without searching rules')
+        if cmd == 'derive':
+            c.add_argument('--proof', action='store_true', help=argparse.SUPPRESS)
+        if cmd == 'generate': c.add_argument('--backend', choices=['c++', 'ocaml'], required=True)
+        if cmd == 'emit': c.add_argument('--format', choices=['json', 'asdl'], default='json')
+        if cmd == 'document': c.add_argument('--format', choices=['markdown', 'latex'], default='markdown')
+        if cmd == 'typemap':
+            from typus_typemap import ABI_TARGETS
+            c.add_argument('--target', choices=ABI_TARGETS)
+            c.add_argument('--xbind-typedefs', type=pathlib.Path)
+        if cmd == 'replay-ir':
+            c.add_argument('artifact', help='TypedIR JSON file, or - for stdin')
+        if cmd == 'typed-ir':
+            c.add_argument('expression')
+            c.add_argument('--expected')
+            solver = c.add_mutually_exclusive_group()
+            solver.add_argument('--solver', help='SMT-LIB executable')
+            solver.add_argument('--headstone', help='Headstone SMTLIB2 shared library')
+            c.add_argument('--solver-arg', action='append', default=[],
+                           help='argument to the SMT solver; use --solver-arg=VALUE')
+    args = cli.parse_args()
+    cmd = args.command
+    if cmd in ('typed-ir', 'replay-ir'):
+        import typed_ir
+        import typus_smt
+        try:
+            if cmd == 'replay-ir':
+                if args.artifact == '-':
+                    artifact = json.load(sys.stdin)
+                else:
+                    with open(args.artifact, encoding='utf-8') as stream:
+                        artifact = json.load(stream)
+                typed_ir.replay(args.file, artifact, args.fuel)
+                print('OK')
+            else:
+                need(args.solver or not args.solver_arg, '--solver-arg requires --solver')
+                backend = (typus_smt.CommandBackend([args.solver, *args.solver_arg]) if args.solver else
+                           typus_smt.HeadstoneBackend(args.headstone) if args.headstone else None)
+                result = typed_ir.build(args.file, args.expression, args.expected, backend, args.fuel)
+                print(json.dumps(result, indent=2))
+        except typed_ir._typus.Error as exc:
+            raise Error(str(exc)) from exc
+        return
+    k = Kernel(fuel=args.fuel)
+    k.load(args.file)
+    if cmd == 'check':
+        print(f'OK {k.module} ({len(k.kinds)} declarations, {len(k.logic)} rules, {len(k.theories)} theories)')
+    elif cmd == 'emit':
+        print(json.dumps(k.export(), indent=2) if args.format == 'json' else '\n'.join(k.asdl()))
+    elif cmd == 'typemap':
+        from typus_typemap import make_typemap
+        print(json.dumps(make_typemap(k.export(), args.target, xbind_typedefs=args.xbind_typedefs), indent=2))
+    elif cmd == 'generate': print('\n'.join(k.generate(args.backend)))
+    elif cmd == 'document': print('\n'.join(k.document(args.format)))
+    elif cmd == 'audit':
+        for n, tag in k.kinds.items():
+            if tag in ('axiom', 'primitive', 'signature', 'opaque', 'rule', 'guard', 'operation'):
+                print(tag, n, ':', show(k.types[n]))
+        for t, ms in k.instances.items():
+            for n, b in ms.items():
+                if split(b)[0] == 'intrinsic': print('intrinsic', show(t), n, show(b))
+    else:
+        theory_name = getattr(args, 'theory', None)
+        if theory_name is not None:
+            need(not getattr(args, 'proof', False), '--proof cannot be used with --theory')
+            theory = k.theories.get(theory_name)
+            need(theory is not None, f'unknown theory {theory_name}')
+            k = Kernel(fuel=k.fuel)
+            k.pts = theory
+        t = k.parse(args.expression)
+        search = cmd == 'derive'
+        if cmd == 'infer' and not args.core and k.pts is None:
+            explicit = k.kinds.get(split(t)[0]) == 'judgment'
+            has_typing_rules = any(split(c)[0] == 'HasType' for _, _, _, c in k.logic)
+            search = args.proof or (explicit and bool(k.logic)) or has_typing_rules
+        if cmd == 'verify':
+            a = k.parse(args.expected, '<expected>')
+            k.sort(a, {})
+            k.check(t, a, {})
+            print('OK')
+        elif cmd == 'subtype':
+            a = k.parse(args.expected, '<expected>')
+            k.sort(a, {})
+            k.sort(t, {})
+            need(k.compatible(t, a), 'no subtype relation')
+            print('yes')
+        elif search:
+            answer, proof = k.query(t, k.parse(args.context, '<context>'), args.depth)
+            if cmd == 'derive' or args.proof:
+                print(json.dumps(proof, indent=2))
+            else:
+                head, arguments = split(answer)
+                print(show(arguments[-1] if arguments else head))
+        else:
+            a = k.infer(t)
+            v = k.norm(t if cmd == 'normalize' else a)
+            if cmd == 'normalize' and a == 'Nat' and k.ctors.get('Nat') == ['Zero', 'Succ']:
+                n = 0
+                tail = v
+                while isinstance(tail, tuple) and len(tail) == 2 and tail[0] == 'Succ':
+                    n += 1
+                    tail = tail[1]
+                print(n if tail == 'Zero' else show(v))
+            else: print(show(v))
+
+if __name__ == '__main__':
+    try: main()
+    except RecursionError:
+        sys.exit('typus: Python recursion limit reached; try a smaller term or derivation depth')
+    except (Error, KeyError, OSError, ValueError, ZeroDivisionError) as e:
+        sys.exit('typus: '+str(e))

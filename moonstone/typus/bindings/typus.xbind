@@ -1,0 +1,27 @@
+local xbind = require("lxbind")
+
+return xbind.library {
+  name = "typus",
+  version = "0.1.0",
+  features = { "c-signatures", "explicit-ownership" },
+  headers = { "typus_bridge.h" },
+  targets = {
+    xbind.target("Lua", { module = "typus" }),
+    xbind.target("Python", { module = "typus" }),
+    xbind.target("Ruby", { extension = "typus" }),
+  },
+  -- The target defaults already describe borrowed const char *.
+  functions = {
+    xbind.func("typus_run", {
+      returns = "int",
+      params = {
+        xbind.param("script", "const char *"),
+        xbind.param("command", "const char *"),
+        xbind.param("book", "const char *"),
+        xbind.param("arg1", "const char *"),
+        xbind.param("arg2", "const char *"),
+      },
+    }),
+    xbind.func("typus_output", { returns = "const char *", params = {} }),
+  },
+}
