@@ -1,0 +1,167 @@
+\section{Turn a Failure Into a Reviewable Observation}
+
+A diagnostic is a fact about a source location and a violated obligation.
+It is not a stack trace from the implementation and not a generic message
+with no input attached. SysML diagnostics carry a span with byte offsets
+and one-based line and column numbers, plus an arena-owned message. The
+frontend diagnostic printer can display the same structure for lexical,
+syntactic, and standalone checker failures, which makes tests comparable
+across phases. The interpreter instead formats a separate error string.
+The CLI invokes \texttt{typecheck\_program} after parsing for both
+\texttt{--check} and ordinary execution.
+
+The first rule is that a failed phase stops the pipeline. A parser may
+return a partial tree so that the caller can inspect what was recognized,
+but a nonempty diagnostic list means the tree is not a program. Likewise,
+a caller of the checker must prevent evaluation after a type error. The
+CLI performs this gate before the interpreter. A backend that continues
+after a checker error may appear to work on the error path while producing
+a different program from the one the source describes.
+
+\section{Distinguish Recovery From Acceptance}
+
+The parser synchronizes at declaration boundaries after a malformed
+declaration. It can then report a second independent error instead of
+cascading through the rest of the file. Recovery is a service to the
+reader; it is not permission to compile. The checker can keep checking
+later declarations after a failed one if its environment remains sound,
+but it must not publish a successful result for the program as a whole.
+The standalone checker currently stops at its first error; recovery across
+type errors is a proposed extension.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Failure & Useful span & Do not report as \\
+\hline
+Unknown character & The byte that began the token & A type mismatch \\
+Missing \texttt{)} & The opening construct and the found token & End of file only \\
+Unbound name & The identifier occurrence & A runtime null pointer \\
+Arity mismatch & The call and the constructor/function & A generic syntax error \\
+Unification failure & The two conflicting expressions & A backend crash \\
+\hline
+\end{tabular}
+\end{center}
+
+A diagnostic that names only ``line 4'' forces the reader to reconstruct
+which of several expressions on that line failed. The span should cover
+the smallest expression that carries the obligation, with the message
+naming the expected and actual facts. When a failure is inherently
+relational, such as an argument type against a parameter type, a secondary
+note is more useful than a longer single sentence.
+
+\section{Keep Runtime Failure in the Same Vocabulary}
+
+The evaluator reports unbound variables, division by zero, checked integer
+overflow, wrong arity, non-function calls, and non-exhaustive matches. Some
+of these are rejected by the checker before execution; value-dependent
+cases and defensive checks remain in the evaluator. Most evaluator errors
+use an expression's line
+and column in a formatted string rather than a \texttt{Diagnostic} node.
+Allocation failure and entry-point failures may use \texttt{line 0:0}.
+This is a limit of the current implementation, not a source location to
+imitate. Raw pointer misuse can still fault in host C despite successful
+type checking; the pointer type does not track allocation size or liveness.
+
+\Cref{fig:visual-458} traces one source location through the phases. The
+same span can be attached to different obligations, but the message must
+say which obligation failed. The figure describes the integrated
+pipeline used by the CLI. A phase that has no span should say so rather
+than inventing line zero.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (source) at (0,0) {source span};
+  \node[tome box] (lex) at (0,-1.6) {lexer};
+  \node[tome box] (parse) at (3.2,-1.6) {parser};
+  \node[tome box] (check) at (6.4,-1.6) {checker};
+  \node[tome box dark] (eval) at (9.6,-1.6) {runtime};
+  \node[tome box accent] (diag) at (4.8,1.6) {diagnostic};
+  \draw[tome arrow] (source) -- (lex);
+  \draw[tome arrow] (lex) -- (parse);
+  \draw[tome arrow] (parse) -- (check);
+  \draw[tome arrow] (check) -- (eval);
+  \draw[tome dashed] (lex) -- (diag);
+  \draw[tome dashed] (parse) -- (diag);
+  \draw[tome dashed] (check) -- (diag);
+  \draw[tome dashed] (eval) -- (diag);
+\end{tikzpicture}
+\caption{Each phase can fail, but every failure should identify the source obligation rather than only an implementation state.}
+\label{fig:visual-458}
+\end{figure}
+
+\section{Write Tests for the Message, Not Just the Exit Code}
+
+A test that only checks a nonzero exit status cannot distinguish a useful
+rejection from a crash in the wrong phase. A tutorial test should assert
+that the phase failed, that the span points into the intended line, and
+that the message contains the important noun or operation. For a
+successful program, the test should assert the observable output and the
+exit status.
+
+Use fixtures that isolate one failure at a time. A malformed string should
+not also contain an unbound identifier. A missing branch should not also
+have a wrong argument count. Once the small cases pass, a mixed program
+can test that the first causal error is reported and that recovery does
+not hide it.
+
+\begin{verbatim}
+// Integrated check driver used by the CLI.
+check(source):
+  tokens := lex(source)
+  tree := parse(tokens)
+  if diagnostics: return failed(frontend)
+  typed := infer(tree)
+  if diagnostics: return failed(checker)
+  return ok(typed)
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Follow an Arity Error End to End}
+
+Take \texttt{type Option = None | Some(int); fn main() = Some(1, 2);}.
+The lexer recognizes the type declaration and the call. The parser records
+a call to the variable \texttt{Some} with two arguments. The checker looks
+up \texttt{Some}, finds a constructor of arity one, and reports an arity
+mismatch at the call span. A caller that stops on failure never enters
+the runtime. The CLI's \texttt{--check} and ordinary execution both reject
+the program before the interpreter can run it.
+
+Now use \texttt{fn f(x: int) = x; fn main() = f(true);}. The parser is
+satisfied. The checker unifies the parameter type \texttt{int} with the
+argument type \texttt{bool} and reports the mismatch at the argument span.
+The standalone tests in \texttt{tests/typecheck.c} exercise both failures;
+run them with \texttt{sh tests/typecheck.sh} or \texttt{make test}. The shared
+runner invokes the library test separately from the CLI cases, which
+demonstrate that the same failure is surfaced through \texttt{--check} and
+ordinary execution.
+If the checker stored only a boolean result and no source node, the
+diagnostic could not point at the offending argument.
+
+The diagnostic list is a linked structure owned by the arena, so it can
+be reset with the rest of the frontend state. A production compiler might
+need error codes, notes, and machine-readable output; those are additions
+to the same contract, not reasons to discard spans or phase boundaries.
+
+\section{Keep the Language Definition Out of the Error Text}
+
+An implementation message should describe the rule that failed, not reveal
+an internal variable number. ``Expected function type at callee, found
+int'' is useful. ``Unification variable 17 is rigid'' is an implementation
+detail unless the language exposes type variables to the programmer. The
+chapter that introduces a richer type-error presentation can define how
+to name variables consistently; it should not change the fact that a
+failed check blocks execution.
+
+The current type renderer uses checker-local variable IDs such as
+\texttt{'t17}. Stable, reader-facing variable names and secondary spans
+remain diagnostic presentation improvements.
+
+Finally, distinguish warnings from errors explicitly. Following
+\texttt{DESIGN.md}, the standalone checker reports a provably non-exhaustive
+match through its optional warning list while returning success. Unknown
+constructors, incorrect pattern arity, and incompatible branch types are
+errors. A caller must display warnings separately from errors; the current CLI
+does so before execution and before a successful \texttt{--check} exit.

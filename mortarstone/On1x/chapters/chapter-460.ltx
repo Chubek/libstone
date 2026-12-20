@@ -1,0 +1,193 @@
+\section{Turn Free Variables Into Captured State}
+
+\noindent\textbf{Implementation status.} This chapter describes the linked
+closures in \texttt{sysml/src/interp.c}. Capture-set computation and the
+explicit code-label representation below are proposed compiler work.
+The current CLI parses, runs the checker, and evaluates the checked AST;
+\texttt{--check} stops after a successful check.
+
+A closure is a function body together with the environment in which it
+was created. The body may mention a parameter, a local binding from an
+enclosing block, or a top-level function. Closure conversion makes the
+difference explicit: it decides which values must travel with the code
+and how the body will find them when the original lexical frame is gone.
+
+The interpreter uses a linked environment. A closure stores a pointer to
+the environment that was current at its creation. When the closure is
+called, the evaluator binds its parameters in front of that environment
+and evaluates the body. This is a direct implementation of lexical scope:
+lookup searches the parameter bindings and then the captured chain,
+which ends in the globals. Dynamic scope would search the caller's frame instead, which is a
+different language.
+
+\section{Identify the Variables That Must Be Captured}
+
+For each function body, the free variables are those mentioned by the
+body but not bound by its parameters or by a local declaration inside it.
+A local \texttt{let} can shadow an outer name, so a textual occurrence is
+not enough; the resolver must know its binding. The parser's tree keeps
+names; the planned checker will resolve types. Closure conversion needs a binding
+identity, or at least a scope-aware traversal, to avoid capturing the
+wrong \texttt{x} when two \texttt{x} bindings are in scope.
+
+For the tutorial's interpreter, the environment chain already records the
+correct binding for each lookup. The cost is that the whole chain remains
+reachable, not just the variables actually used. A production compiler
+would compute a smaller capture set and store those values in a closure
+record. The representation changes; the source rule does not.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Situation & Correct binding & Common mistake \\
+\hline
+\texttt{let x=1; fn()=>x} & Outer \texttt{x} & Treat \texttt{x} as a global \\
+\texttt{fn(x)=>fn()=>x} & Parameter \texttt{x} & Capture the caller's \texttt{x} \\
+Two nested \texttt{let x} & Nearest enclosing \texttt{x} & Name-only lookup \\
+Top-level recursive \texttt{f} & Global binding of \texttt{f} & Capture an uninitialized frame \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Make Recursion Work Without a Special Case}
+
+A top-level function may call itself. If each closure captured the
+environment that existed before the function was installed, its own name
+would be absent. The interpreter first installs every function with a null
+capture, then points all top-level closures at the completed global chain.
+This is a small example of a general problem: recursive and mutually
+recursive definitions need an environment whose contents are visible before
+the definitions are complete.
+
+For nested recursive functions, a language needs a recursive binding form
+or a fixpoint operator. The tutorial's surface syntax does not provide
+one, so a nested function cannot refer to its own name unless that name
+was already bound outside. Do not hide this restriction: a chapter that
+adds nested recursion must add the binding form and the corresponding
+closure representation.
+
+\Cref{fig:visual-460} separates code, captured environment, and the call
+frame. The call frame is temporary; the captured environment may outlive
+it. A pointer from the closure to a stack frame would be invalid after the
+enclosing function returns. The interpreter avoids that by keeping
+environments heap-allocated. Captures never point into C call frames.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box dark] (code) at (0,1.8) {code: \texttt{fn() => x}};
+  \node[tome box] (capture) at (0,0) {captured environment};
+  \node[tome box] (frame) at (3.6,-1.5) {call frame: parameters};
+  \node[tome box accent] (result) at (7.2,0) {result};
+  \draw[tome arrow] (code) -- (capture);
+  \draw[tome arrow] (capture) -- (frame);
+  \draw[tome arrow] (frame) -- (result);
+\end{tikzpicture}
+\caption{A closure retains its defining environment; the call frame is layered in front of it.}
+\label{fig:visual-460}
+\end{figure}
+
+\section{Keep the Capture Alive for the Right Lifetime}
+
+The AST arena owns the function body. A runtime closure that points to
+the body must not outlive the arena reset. In the command-line tool, the
+arena lives until execution finishes, which is sufficient for a
+single-run interpreter. A library embedding SysML must state a stronger
+lifetime contract or copy the body into runtime-owned storage.
+
+Captured variables in this implementation are heap-allocated environment
+nodes. They are not reclaimed when a closure becomes unreachable. That is
+a deliberate simplification, not a claim of garbage collection. A later
+memory-management chapter can add reference counting or tracing; it must
+also handle cycles, because an environment can contain a closure that
+captures the same environment.
+
+\section{Compile a Capture Set}
+
+The following pseudocode is a proposed closure-converted representation,
+not code emitted by the current interpreter:
+
+\begin{verbatim}
+closure = record {
+    code: label,
+    captures: [Value]
+}
+fn make_adder(n):
+    return closure(code=add_n, captures=[n])
+fn add_n(env, x):
+    return env.captures[0] + x
+\end{verbatim}
+
+The generated \texttt{add\_n} takes an explicit environment parameter.
+The source function's parameter list no longer describes the entire
+calling convention. This is why closure conversion is a real lowering
+step rather than a source-to-source renaming. The compiler must update
+every call site to pass the closure's capture record.
+
+% Annotated walkthrough
+\section{Trace a Closure Through Two Calls}
+
+The following complete program is exercised by \texttt{sysml/tests/eval.c};
+its output consists of lines 7 and 12:
+
+\begin{verbatim}
+fn maker(step) = fn(x) => x + step;
+fn main() = {
+  let add2 = maker(2);
+  print_int(add2(5));
+  print_int(add2(10));
+  0
+};
+\end{verbatim}
+
+Calling \texttt{maker(2)} creates an environment binding \texttt{step} to
+2, then evaluates the anonymous function in that environment. The result
+is a closure. The call to \texttt{add2(5)} creates a frame binding
+\texttt{x} to 5; lookup finds \texttt{x} in the frame and \texttt{step} in
+the captured environment. The result is 7. Calling \texttt{add2(10)} uses
+the same captured \texttt{step} but a fresh \texttt{x}, producing 12; a correct
+implementation does not share the call frame.
+
+If \texttt{maker} is called twice with different steps, the two returned
+closures must not share a mutable \texttt{step} cell unless the source
+language says they do. The tutorial's immutable \texttt{let}-like
+parameters make this distinction easy. An extension with mutable captured
+variables must define whether closures observe later updates to the cell,
+and a compiler must preserve that choice.
+
+\section{Test the Representation, Not Just the Output}
+
+The closure tests in \texttt{sysml/tests/eval.c} create two closures with
+different steps and call them in reverse creation order after their maker
+has returned. A separate shadowing test checks that a later local binding
+does not replace the captured one. These observable checks distinguish
+lexical capture from lookup in the caller's environment; inspecting the
+heap-allocated \texttt{Env} nodes in \texttt{interp.c} establishes the
+storage lifetime. Output alone cannot prove that lifetime safe.
+
+A future closure dump should expose: code
+identity, capture names, and a stable closure identifier. Do not print a
+raw host pointer as if it were meaningful across runs. This dump is proposed; the current \texttt{--dump-ast} prints syntax only.
+A runtime dump would be a debugging view, not a serialization format.
+
+The evaluator regression suite can be run separately from the current
+\texttt{make test} runner. From \texttt{sysml/}, after \texttt{make test}
+has created the test output directory:
+
+\begin{verbatim}
+cc -std=c11 -Wall -Wextra -Iinclude tests/eval.c \
+  src/arena.c src/lexer.c src/ast.c src/parser.c src/interp.c \
+  -o ../build/sysml/tests/eval
+../build/sysml/tests/eval
+\end{verbatim}
+
+The same suite checks constructor creation, arity, and match bindings.
+The evaluator evaluates a match subject once, scans arms in order by
+constructor spelling, and extends the lexical environment with the
+selected fields. It reports an unmatched constructor at runtime. There
+is no exhaustiveness analysis on the CLI path. Constructors with fields
+must appear directly in call syntax; they are not first-class functions.
+Constructor lookup precedes environment lookup, so a local binding with
+the same spelling does not shadow a constructor. Scoped constructor
+identities and module-qualified names remain design work.

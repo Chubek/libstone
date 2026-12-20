@@ -1,0 +1,146 @@
+\section{Tests Are Observations With a Contract}
+
+A test fixes an input, a mode of execution, and an expected observation.
+For SysML, the observation may be printed bytes, an exit status, a
+diagnostic span, or a comparison between two backends. A test that runs a
+program and checks only that it did not crash is weak: it cannot tell a
+correct result from a wrong one.
+
+The current \texttt{make test} builds a frontend assertion binary, then
+\texttt{sysml/tests/run.sh} runs it to check tokens, spans, AST shape,
+ownership, and malformed input. The runner checks interpreter output and
+status for factorial, Option matching, pointer operations, and the capstone
+and frontend examples. It also checks deterministic AST dumps,
+type-checking \texttt{--check}, unbound-name rejection, invalid main
+results, division by zero and an unbound extern call, source NUL rejection,
+file and CLI errors, and explicit backend rejection. The evaluator matrix covers
+closures, strings, and overflow in \texttt{tests/eval.c}; the literal-folding
+tests in \texttt{sysml/tests/opt.c} are built and run by the same
+\texttt{make test} target. VM/C differential
+tests are a proposed layer: neither backend is executable in this reference.
+These layers have different oracles; do not compare a token dump with a
+runtime result.
+
+\section{Prefer Differential Tests for Shared Semantics}
+
+A differential test runs the same source through two implementations and
+compares the observable results. It is powerful when both implementations
+claim the same subset and when the test controls the environment. It is
+misleading when one backend intentionally rejects a feature or when the
+test depends on allocation addresses.
+
+For a deterministic program, compare stdout bytes and exit status.
+The current runner uses shell command substitution, which strips trailing
+newlines, so its example checks compare output text rather than exact
+bytes. It explicitly captures and compares expected exit statuses and
+checks diagnostic substrings. Exact output-byte comparisons remain a
+harness extension. For a
+program that reads input, supply the same bytes. For a failing program,
+compare the failure category and source line, not the host's exact error
+string. A backend that fails earlier with a clear unsupported-feature
+diagnostic is not a semantic disagreement if the feature is outside its
+subset.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Test layer & Oracle & What it cannot prove \\
+\hline
+Lexer & Token kinds and spans & Parsing or typing \\
+Parser & AST shape and diagnostics & Runtime behavior \\
+Checker & Accepted/rejected and type facts & Backend coverage \\
+Interpreter & Output, status, failure phase & VM or C correctness \\
+Differential & Agreement on a subset & Correctness outside the subset \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Make Failures Reproducible}
+
+A failing test should print the source path, the mode, the input, and the
+first differing byte or status. If the failure is nondeterministic, record
+the seed or the schedule. A test that only says ``exit 1'' wastes the
+reader's time.
+
+Use temporary directories under \texttt{build/sysml} for generated files.
+Do not write test artifacts into the repository root. A test run should be
+repeatable from a clean checkout with the documented compiler and no
+network access. If a test needs a host-specific feature, mark it and skip
+it explicitly rather than failing silently.
+
+\Cref{fig:visual-474} shows a proposed differential harness. The source is shared;
+the two backends are separate; the comparison is over declared
+observations. The harness must know each backend's supported subset before
+it interprets a disagreement.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (src) at (0,1.5) {fixture};
+  \node[tome box dark] (interp) at (-2,-.3) {interpreter};
+  \node[tome box dark] (vm) at (2,-.3) {VM / C};
+  \node[tome box accent] (cmp) at (0,-2) {compare};
+  \draw[tome arrow] (src) -- (interp);
+  \draw[tome arrow] (src) -- (vm);
+  \draw[tome arrow] (interp) -- (cmp);
+  \draw[tome arrow] (vm) -- (cmp);
+\end{tikzpicture}
+\caption{A differential harness compares declared observations on a documented common subset.}
+\label{fig:visual-474}
+\end{figure}
+
+\section{Test the Boundary Cases}
+
+Arithmetic tests should include zero, negative values, \texttt{INT64\_MAX},
+and \texttt{INT64\_MIN}. Closure tests should include two closures with
+different captures and one called after its maker returns. ADT tests
+should include every constructor and a missing arm. Memory tests should
+include a store/load round-trip, an aliased pointer, and a use after free
+that is expected to fail or is explicitly outside the test contract.
+
+Do not test undefined behavior by expecting a particular crash. Test the
+language-level diagnostic where the implementation provides one, and mark
+host-dependent behavior as such. A test that passes only under one
+allocator is not a language test.
+
+Proposed harness pseudocode, not the current shell runner:
+
+\begin{verbatim}
+run_case(name, source, expected_out, expected_status):
+    write source to build/sysml/tests/name.sysml
+    run interpreter; capture out, status
+    assert out == expected_out and status == expected_status
+    if backend supports fixture:
+        run backend; compare with the same observations
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Trace One Differential Failure}
+
+This walkthrough is hypothetical until a VM and differential harness
+exist. Suppose the interpreter prints 120 for \texttt{fact(5)} and the VM prints
+119. The first question is whether both used the same source and the same
+input. The second is whether the VM supports recursion and the same integer
+width. If the VM is outside its subset, the harness should have skipped
+it; if it claims support, the difference is a real bug.
+
+Inspect the VM trace at the recursive return. A common error is restoring
+the caller's frame before reading the result, so the multiplication uses
+the callee's stale local. The test's expected value is the interpreter's
+result, but the bug is found by the comparison, not by the expected output
+alone. That is why differential testing is worth the extra harness.
+
+\section{Keep the Test Suite Honest}
+
+A test suite can rot in two directions: it can keep passing while the
+language changes, or it can fail for environmental reasons unrelated to
+the change. Review the oracle when the language contract changes. Review
+the fixtures when a backend adds or removes a feature. Record the tested
+subset in one place and make the harness consult it.
+
+The capstone should run the suite from a clean build. If a test is
+skipped, print why. A reader should be able to distinguish a passing
+feature, a deliberately unsupported feature, and a failure. That
+distinction is the same one the compiler must preserve between a checked
+program, an unsupported backend, and a bug.

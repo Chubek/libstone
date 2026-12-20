@@ -1,0 +1,146 @@
+\section{Give the Toolchain a Small, Predictable Interface}
+
+The command-line tool is the first place a reader meets SysML. Its default
+mode does one obvious thing: parse, type-check, and execute a source file.
+The checker runs between those phases; the same library is tested directly.
+Options select views or backends without changing the source language. A confusing option that silently changes semantics is worse than
+a missing feature.
+
+The current interface is:
+
+\begin{verbatim}
+sysml file.sysml              # parse, check, interpret
+sysml --dump-ast file.sysml   # structural view
+sysml --check file.sysml      # parse and type-check only
+sysml --emit-c file.sysml     # unavailable; diagnostic, status 2
+sysml --vm file.sysml         # unavailable; diagnostic, status 2
+sysml --help
+\end{verbatim}
+
+The exact flags can change, but the categories should not. `--dump-ast`
+does not execute. `--check` does not execute or resolve names and types.
+Both backend options currently fail before reading the file and write
+nothing to stdout. A future `--emit-c` would write C to stdout without
+running it. Select one mode and one file; conflicting modes and extra
+files are argument errors. Use \texttt{--} to end option parsing.
+
+\section{Separate Frontend, Checker, and Backend Status}
+
+A command-line driver should not collapse all failures into one status.
+The process exit code can be nonzero for all errors, but the diagnostic
+should say which phase failed. Once the checker is integrated, if it rejects a
+program, the driver must not run the interpreter to see what happens. If
+the emitter
+does not support a construct, it must say so before writing a partial C
+file.
+
+For a successful execution, the process status should be the value of
+\texttt{main} if the language defines that mapping. The tutorial uses
+\texttt{main : unit -> int}; a returned integer becomes the process
+status (use 0 through 255 for shell-visible statuses). If \texttt{main}
+returns unit, use status zero. Document the mapping; do not let it depend
+on whether the interpreter or the C backend
+ran.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Mode & Success means & Failure means \\
+\hline
+default & program ran; output/status match & frontend, checker, or runtime failure \\
+\texttt{--dump-ast} & tree printed & parse failure \\
+\texttt{--check} & parsed and checked; no output & frontend or checker failure \\
+\texttt{--emit-c} & unavailable & diagnostic; status 2 \\
+\texttt{--vm} & unavailable & diagnostic; status 2 \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Read Files Without Surprising the User}
+
+The driver reads a source file as bytes, not as text lines, and checks
+read failures before parsing. The lexer handles CRLF and line/column
+tracking. A missing file, a directory, or an
+unreadable path should produce a clear host error, not a parser diagnostic
+about an empty program. A source file with embedded NUL is rejected before
+parsing, following the frontend's NUL-terminated source contract rather
+than truncating the file.
+
+Write generated files only under the documented build directory. The
+toolchain should not create files next to the source unless the user asked
+for that output path. A `--emit-c` mode that writes to stdout is easier to
+test and does not surprise the source tree.
+
+\Cref{fig:visual-476} shows the intended driver with a checker stage.
+The current driver dispatches directly from the frontend to the interpreter;
+unavailable backends are rejected at argument dispatch. It does not
+reimplement any phase.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (args) at (0,1.5) {arguments};
+  \node[tome box dark] (read) at (2.8,0) {read source};
+  \node[tome box] (front) at (5.6,1.2) {frontend};
+  \node[tome box] (check) at (5.6,-.2) {checker};
+  \node[tome box accent] (run) at (8.4,0) {selected backend};
+  \draw[tome arrow] (args) -- (read);
+  \draw[tome arrow] (read) -- (front);
+  \draw[tome arrow] (front) -- (check);
+  \draw[tome arrow] (check) -- (run);
+\end{tikzpicture}
+\caption{The driver parses, checks, and then dispatches to the selected backend.}
+\label{fig:visual-476}
+\end{figure}
+
+\section{Make the Build Reproducible}
+
+The Makefile compiles all C sources with a documented C11 standard and
+places objects and the executable under \texttt{../build/sysml}. A clean
+build should not require a network connection or a generated parser. The
+test target builds the frontend, checker, evaluator, and optimizer tests
+with the configured compiler and flags, then runs them and the CLI tests.
+Backend tests currently
+verify explicit rejection; there is no backend differential execution.
+
+A build that silently succeeds because an old object file is reused is not
+reproducible. Use dependency generation or a clean build in CI. The
+tutorial can use a simple Makefile, but it should not hide a missing
+source file behind a stale object.
+
+\begin{verbatim}
+BUILD := ../build/sysml
+SRC   := $(wildcard src/*.c)
+OBJ   := $(patsubst src/%.c,$(BUILD)/%.o,$(SRC))
+BIN   := $(BUILD)/sysml
+
+$(BIN): $(OBJ)
+	$(CC) -o $@ $(OBJ)
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Trace a Failed CLI Invocation}
+
+Run the tool on \texttt{fn main() -> int = missing;}. The driver reads
+the file, the parser succeeds, and the checker reports an unbound name
+with the path, line, and column. The status is 1 and stdout is empty. The
+interpreter is not entered.
+
+Now run with \texttt{--dump-ast}. The same program prints a tree and exits
+zero because the dump mode does not check names. \texttt{--check}, by
+contrast, reports the unbound name and exits nonzero. These observations
+are exercised by \texttt{tests/run.sh}. Only the dump mode omits checking;
+\texttt{--check} does not execute.
+
+\section{Keep the Interface Small Enough to Test}
+
+Every flag needs a test. A flag that is accepted but ignored is a bug. A
+flag that changes the backend but not the diagnostics should say so. If a
+feature is not implemented, the option can be absent rather than present
+and broken.
+
+The command-line tool is also a teaching interface. Its help text should
+state the supported subset and the output location. A reader should be
+able to build, run one example, and see the same observations described in
+the chapters. That coherence is more valuable than a large list of options.

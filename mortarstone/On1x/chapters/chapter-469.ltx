@@ -1,0 +1,155 @@
+\section{Define What a Module Owns}
+
+A module is a boundary for names, types, and initialization. It is not
+merely a directory. A module declares which names it exports and which
+names are private. It may have an initialization effect that runs once
+before its exported functions are used. Two modules may declare the same
+private name; their exported names must not collide without an explicit
+alias or qualification.
+
+The tutorial's parser does not yet accept an \texttt{import} declaration.
+It also rejects qualified expressions such as \texttt{Option.some(3)};
+\texttt{.} is reserved. This chapter specifies a proposed module boundary
+alongside the single-file reference behavior. Its interface syntax and
+client walkthrough are extension sketches, not accepted SysML programs.
+There is no module loader, interface checker, or separate-compilation test
+in the reference executable. A loader design can be implemented for
+a future syntax, but the current executable path should remain clear.
+
+\section{Stable Names and Separate Compilation}
+
+Separate compilation requires a stable name for every exported entity.
+A source name such as \texttt{Option} is not stable across modules unless
+it is qualified by a module identity. A compiler can use a module path, a
+hash of the interface, or a generated opaque identifier. The key is that
+recompiling one module does not silently change the meaning of an already
+compiled client.
+
+An interface file describes exported types, function signatures, and
+constants. It should not expose private representation details unless the
+language has a deliberate transparent-structure feature. A client that
+depends on a private field layout will break when the module changes it;
+that break should be a compile-time error, not a runtime surprise.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Boundary & Stable across recompilation & Must be checked \\
+\hline
+Exported function name & Qualified module + name & Arity and type \\
+Exported type name & Qualified identity & Constructor visibility \\
+Private local name & No & May change freely \\
+Foreign symbol & Host linker name & ABI and availability \\
+Initialization effect & Once per module image & Order and failure \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Order Initialization Without Hiding It}
+
+A module may need to allocate a table or register a foreign callback before
+its functions are called. The loader must order initialization according
+to dependencies, detect cycles, and define what happens if initialization
+fails. Running initialization twice can duplicate side effects; never
+running it can leave a function with a null table.
+
+For a single input file, \texttt{interp\_program} installs constructor
+descriptors and primitives, publishes all top-level function closures,
+and gives those closures the completed global environment before calling
+\texttt{main}. It does not execute top-level initializer expressions;
+there is no syntax for them. A multi-module extension needs an explicit
+initialization graph. Standard C static initializers cannot express
+arbitrary function-call effects. Use explicit initialization functions
+and an ordered dispatcher rather than relying on nonstandard startup
+hooks or linker order. If the source language promises an order, the loader
+must construct it; if it does not, the runtime must still define what a
+module sees during initialization.
+
+\Cref{fig:visual-469} shows an interface between a module image and its
+clients. The interface is a checked contract; the implementation can
+change behind it. A module that exports a pointer to mutable private state
+has made that state part of its interface, whether or not the source
+spells it that way.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (client) at (0,1.4) {client module};
+  \node[tome box dark] (iface) at (3.4,0) {checked interface};
+  \node[tome box] (impl) at (6.8,-1.4) {implementation};
+  \node[tome box accent] (init) at (6.8,1.4) {initialization};
+  \draw[tome arrow] (client) -- (iface);
+  \draw[tome arrow] (iface) -- (impl);
+  \draw[tome arrow] (init) -- (impl);
+\end{tikzpicture}
+\caption{Clients depend on the interface and initialization contract, not on private representation.}
+\label{fig:visual-469}
+\end{figure}
+
+\section{Keep the CLI and the Library Boundary Distinct}
+
+A command-line program has one entry point and a process lifetime. A
+library exposes functions to a host and may be loaded multiple times. The
+same module image can support both, but the loader must not assume that
+the process starts at \texttt{main} or that global state is fresh. A
+library call should return an error code rather than terminating the host
+process.
+
+The reference implementation currently builds a single executable. Its
+module design is a specification for a later loader. State that limitation
+plainly. The tutorial's value is the contract: stable names, interface
+checking, initialization order, and failure behavior. A reader can then
+add the syntax and loader without undoing earlier decisions.
+
+The following is proposed interface notation, not parser input:
+
+\begin{verbatim}
+interface Option {
+    type t
+    val none : t
+    val some : int -> t
+    val get : t -> int
+}
+
+implementation Option {
+    type t = None | Some(int)
+    ...
+}
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Check a Client Against an Interface}
+
+Suppose module \texttt{Option} exports \texttt{t}, \texttt{none},
+\texttt{some}, and \texttt{get}. A client may use \texttt{Option.some(3)}
+but not the private constructor representation. The checker compares the
+client's expected type for \texttt{some} with the interface's type. If the
+implementation changes its private \texttt{Some(int)} representation to
+\texttt{Some(int, string)}, it can keep the interface unchanged by adapting
+\texttt{some} and \texttt{get} internally. Clients need no source change
+while the abstract type and exported signatures remain compatible. A
+change to the public \texttt{some : int -> t} signature, or to an exposed
+constructor layout, instead requires checking affected clients again.
+Separate compilation must also preserve a stable ABI for abstract values
+or arrange relinking; source abstraction alone does not guarantee binary
+compatibility.
+
+Now remove \texttt{get} from the interface while leaving it in the
+implementation. A client that calls \texttt{Option.get} must fail at
+interface checking, not at link time. This is the value of a checked
+interface: it makes a compatibility break visible before deployment.
+
+\section{Plan the Loader as a Separate Change}
+
+A loader needs a search path, a module identity scheme, a dependency
+graph, and a cache. Those are substantial features. They should not be
+smuggled into the parser as a stringly typed import directive. The parser
+adds syntax; the checker resolves interfaces; the loader maps identities
+to images and orders initialization; the runtime owns state.
+
+For the capstone, a single-module SysML program is enough to demonstrate
+the language. A multi-module extension is a design exercise: write the
+interface, the client, the expected error for a missing export, and the
+expected order for two initializers. Do not claim that the reference
+executable supports it until the loader and tests exist.

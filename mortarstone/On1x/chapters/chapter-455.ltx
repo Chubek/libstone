@@ -1,0 +1,175 @@
+\section{Ask What a Type Must Explain}
+
+The standalone checker in \texttt{sysml/src/types.c} and
+\texttt{sysml/src/typecheck.c} implements the inference described here.
+Its entry point is \texttt{typecheck\_program} in
+\texttt{sysml/include/typecheck.h}. The CLI calls it after parsing:
+\texttt{--check} stops after a successful check, and default execution
+checks before entering the interpreter. The chapter describes that
+integrated pipeline.
+
+A type checker is not a second parser. It consumes the syntax that the
+parser has already accepted and asks which combinations of values can
+flow to which operations. SysML starts with integers, booleans, unit,
+strings, pointers, functions, and tuples. User declarations add named
+constructors. A type variable stands for a type not yet known. The checker
+unifies these constraints and reports a source span when no substitution
+can satisfy them.
+
+Hindley--Milner inference is useful here because it infers parameter and
+result types without requiring annotations at every binding. The tutorial
+still accepts annotations: they are constraints, not ornaments. A
+declaration such as \texttt{fn id(x) = x} receives a polymorphic scheme
+that can be instantiated independently at each use. A recursive function
+is bound monomorphically inside its own body before its completed type is
+generalized, which prevents a recursive use from inventing unrelated
+instances.
+
+\section{Represent Types and Schemes}
+
+A type is a small tagged tree. Variables carry an identifier and a level;
+functions retain parameter types and a result; tuples retain their element
+sequence; named types retain the declared name. A scheme pairs a type with
+the variables generalized at its binding site. Instantiation replaces
+those variables with fresh ones. Generalization quantifies variables that
+do not occur free in the surrounding environment. In the C representation,
+quantified variables use a distinguished level rather than a separate
+scheme allocation; the source language has no parameterized type declarations.
+
+The important implementation choice is that unification mutates variable
+links, not source syntax. An inferred type pointer on an expression can
+share a variable with a parameter type or with another expression. Printing
+such a type requires following the substitution and choosing stable names.
+Copying a type tree at every unification would make sharing invisible and
+could turn a single constraint into two unrelated ones.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Judgment & Constraint introduced & Failure to report \\
+\hline
+Application & Callee is \(A \to B\); argument unifies with \(A\) & Arity or non-function callee \\
+Arithmetic & Both operands and result are \texttt{int} & Boolean or pointer operand \\
+Conditional & Condition is \texttt{bool}; branches unify & Branch result mismatch \\
+Pattern & Subject and constructor result unify & Wrong constructor arity \\
+Let & Generalize variables absent from environment & Escaping local type \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Infer Recursion Before Generalizing}
+
+Consider:
+
+\begin{verbatim}
+fn fact(n) = if n <= 1 then 1 else n * fact(n - 1);
+\end{verbatim}
+
+The checker creates a fresh variable for \texttt{n}. The comparison
+constrains it to \texttt{int}; the multiplication constrains the recursive
+call result and the literal to \texttt{int}; the conditional then constrains
+the whole body to \texttt{int}. The initially fresh monomorphic binding
+therefore becomes \(\texttt{int} \to \texttt{int}\) inside its own body.
+Once the body has
+been checked, the binder may generalize variables that remain free in the
+body but not in the surrounding environment. In this example no variable
+remains, so the top-level type is monomorphic.
+
+Mutual recursion needs the same discipline across a declaration group.
+Binding every group member to a fresh monomorphic type before checking any
+body keeps the names visible without prematurely generalizing a function
+whose eventual type is still unknown. The tutorial can implement a
+declaration group explicitly even when the surface syntax presents
+definitions one at a time. The standalone checker discovers dependencies
+when resolving top-level function names and uses a Tarjan traversal to
+generalize each completed recursive component. Unrelated functions remain
+independently polymorphic, including functions called before their textual
+definition.
+
+\Cref{fig:visual-455} separates the constraint graph from the inferred
+scheme. The graph is a working structure; the scheme is the reusable result.
+A diagnostic should identify the source expression whose constraint failed,
+not merely the final variable that happened to be unresolved.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (syntax) at (0,1.6) {Syntax};
+  \node[tome box] (constraints) at (0,0) {Constraints};
+  \node[tome box dark] (unify) at (3.2,-1.5) {Unification};
+  \node[tome box accent] (scheme) at (6.4,0) {Scheme};
+  \node[tome box] (backend) at (6.4,1.6) {Backend facts};
+  \draw[tome arrow] (syntax) -- (constraints);
+  \draw[tome arrow] (constraints) -- (unify);
+  \draw[tome arrow] (unify) -- (scheme);
+  \draw[tome arrow] (scheme) -- (backend);
+  \draw[tome dashed] (unify) -- node[below,font=\small]{failure span} (3.2,-3.1);
+\end{tikzpicture}
+\caption{Inference builds constraints, solves them, and presents a scheme; a backend consumes the facts rather than the source spelling.}
+\label{fig:visual-455}
+\end{figure}
+
+\section{Diagnose the First Unsatisfiable Constraint}
+
+An occurs check is necessary when a variable would be unified with a type
+containing that same variable. It prevents an infinite type such as
+\(\alpha = \alpha \to \texttt{int}\). Arity errors, unbound names, and
+duplicate constructors are separate checks with separate messages. Do not
+collapse them into a generic ``type error'': the reader needs to know
+whether the problem is binding, shape, or consistency.
+
+\begin{verbatim}
+// Pseudocode for the unifier in src/types.c.
+unify(a, b):
+  a := prune(a); b := prune(b)
+  if a is a variable: bind with occurs-check
+  if b is a variable: bind with occurs-check
+  if both are int/bool/unit/string/ptr: succeed only if equal
+  if both are functions: unify parameters pairwise and results
+  if both are tuples: compare lengths, then elements
+  if both are named: succeed only if declared names agree
+  otherwise: report mismatch(a, b)
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Trace One Polymorphic Use}
+
+For \texttt{let id = fn(x) => x; let a = id(1); let b = id(true); id},
+the first binding creates \(\alpha \to \alpha\). The surrounding
+environment does not constrain \(\alpha\), so the scheme generalizes it.
+The first use instantiates a fresh \(\beta \to \beta\), unifies \(\beta\)
+with \texttt{int}, and succeeds. The second use instantiates a different
+\(\gamma \to \gamma\), so the boolean call is independent. If the
+implementation reused the first monomorphic variable, the second call
+would falsely fail.
+
+The checker's observable result is a set of source-level judgments plus,
+for each expression, a type pointer whose links can be followed with
+\texttt{type\_prune}. A tutorial test should check
+both a successful polymorphic use and a deliberately ill-typed one. It
+should also check that an annotation such as \texttt{x: int} constrains an
+otherwise inferred variable rather than creating a second unrelated type.
+Run \texttt{sh tests/typecheck.sh} from \texttt{sysml/} for the focused
+checker suite in \texttt{tests/typecheck.c}. It compiles the frontend and
+checker together and checks both acceptance and source-located rejection.
+\texttt{make test} also builds and runs \texttt{tests/typecheck.c} through
+the shared test runner.
+
+\section{Connect the Check to the Rest of the Pipeline}
+
+The evaluator does not need the inferred type to compute a value, but a C
+emitter does need to know whether a value is an integer, a pointer, a tuple,
+or a closure. The inferred type constrains a backend's choice of runtime
+representation; it does not by itself prescribe tags or generated structs.
+This is why the checker stores its
+result on the AST and why a backend must reject a construct it cannot
+represent even if the checker accepted it. Type soundness is a claim about
+the language definition; backend coverage is a separate engineering claim.
+
+The reference implementation keeps type variables arena-owned and reports
+diagnostics through the same mechanism as the parser. A library caller must
+stop after a failed check and must keep the type arena alive while using
+the annotations. The CLI performs that gate. Running an ill-typed program
+to see what happens is a debugging experiment, not a semantics for the
+language.

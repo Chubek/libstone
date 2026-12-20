@@ -1,0 +1,150 @@
+\section{A Foreign Declaration Is a Promise About Another Program}
+
+\texttt{extern fn putchar(c: int) -> int;} tells SysML that a host symbol
+exists with a compatible signature. It does not tell the language that the
+symbol is safe to call, that it returns promptly, or that it follows the
+same error convention as a SysML function. The declaration is an interface
+contract, and the implementation of that contract lives outside the
+compiler.
+
+The reference evaluator in \texttt{sysml/src/interp.c} installs only eight
+builtins: \texttt{print\_int}, \texttt{print\_string}, \texttt{putchar},
+\texttt{read\_byte}, \texttt{alloc}, \texttt{load}, \texttt{store}, and
+\texttt{free}. It ignores general \texttt{extern} declarations: declaring
+a new host symbol does not bind it, and calling it fails as an unbound
+variable. There is no general FFI table, linker integration, or callback
+support. The signature above describes the existing builtin; it does not
+cause host symbol resolution. Integer/pointer host shims and the richer
+conversions below are extension designs.
+A general FFI would need a type mapping for records, unions, strings,
+callbacks, variadic calls, and ownership. Do not pretend that the small
+boundary validates a C prototype. A future checker can validate the SysML side;
+only a linker and a human review can validate the host side.
+
+\section{Keep Conversion Explicit}
+
+A SysML string is a length-bearing byte sequence. A C function expecting
+\texttt{const char *} expects a NUL-terminated pointer. Passing the
+SysML bytes directly is valid only if the interface also guarantees a
+terminating NUL and a lifetime that covers the call. A pointer passed to C
+must remain valid while C uses it; a moving collector would need a pin or
+a copy.
+
+An integer conversion is narrower but still needs a width rule. If SysML
+integers are 64-bit and the host function takes \texttt{int}, the wrapper
+must check the range or document truncation. A cast that silently narrows
+is a language change, not an implementation convenience. The same applies
+to the result: a host \texttt{EOF} is an integer, but the SysML type may
+prefer an optional or a result.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+SysML value & Host parameter & Conversion obligation \\
+\hline
+\texttt{int64} & \texttt{int32} & Range check or documented truncation \\
+\texttt{bool} & \texttt{int} & Choose 0/1; check host convention \\
+\texttt{string} & \texttt{const char *} & NUL termination and call-scoped lifetime \\
+\texttt{ptr} & \texttt{void *} & Alignment, provenance, ownership \\
+function & callback pointer & ABI, lifetime, reentrancy \\
+unit & \texttt{void} & No result conversion \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Separate Host Failure From Language Failure}
+
+A host function may set \texttt{errno}, return a negative value, or
+terminate the process. SysML's type system has no exception channel for
+these cases by default. The wrapper must choose a convention and document
+it. If the language later adds a result type, the foreign declaration must
+say which host failures become which language values.
+
+Do not catch a host segmentation fault and turn it into a SysML error.
+That requires process isolation and is not a normal FFI feature. The
+tutorial's foreign boundary assumes a conforming host function. A
+production interface should state its isolation and recovery policy.
+
+\Cref{fig:visual-470} shows the conversion path and the two failure
+domains. The dotted line is not a language exception; it is the host's
+own failure behavior, which may escape the runtime entirely.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (src) at (0,1.4) {SysML call};
+  \node[tome box dark] (wrap) at (3.2,0) {conversion};
+  \node[tome box] (host) at (6.4,0) {host function};
+  \node[tome box accent] (ret) at (6.4,-1.7) {SysML result};
+  \draw[tome arrow] (src) -- (wrap);
+  \draw[tome arrow] (wrap) -- (host);
+  \draw[tome arrow] (host) -- (ret);
+  \draw[tome dashed] (host) -- node[right,font=\small]{host failure} (6.4,1.4);
+\end{tikzpicture}
+\caption{The wrapper converts values and checks the SysML side; host failure remains a separate contract.}
+\label{fig:visual-470}
+\end{figure}
+
+\section{Test the Boundary With a Known Host Function}
+
+A useful foreign test calls a function whose behavior is simple and
+observable, such as \texttt{putchar}. It checks the returned value and the
+output byte. It also checks a zero and a negative argument if the host
+defines them. A test that only checks that the program links has not
+tested the conversion.
+
+Callbacks and arbitrary pointer-taking host functions are proposed
+extensions, not executable reference features. For a callback, test that the callback runs during the call and that it
+does not retain a pointer after return. For a pointer argument, test that
+the callee sees the expected bytes and that the language does not free the
+storage during the call. Do not test a callback that outlives the call
+unless the runtime has a documented keep-alive mechanism.
+
+This runnable builtin example is not currently a fixture in
+\texttt{sysml/tests/run.sh}; a boundary test should also assert that the
+returned values are 65 and 10 on successful writes. The current builtin
+casts its argument to host \texttt{int}, calls \texttt{fputc}, then casts
+the result to \texttt{unsigned char}. That last cast loses \texttt{EOF},
+so the negative-result check below cannot detect a host write failure.
+A future FFI wrapper must preserve or explicitly map that failure.
+
+\begin{verbatim}
+extern fn putchar(c: int) -> int;
+
+fn main() -> int = {
+    let a = putchar(65);   // 'A'
+    let b = putchar(10);   // newline
+    if a < 0 || b < 0 then 1 else 0
+};
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Trace a Conversion That Loses Information}
+
+Suppose a host function takes a 32-bit signed integer, while SysML's
+integer is 64-bit. Calling it with \texttt{4294967296} cannot preserve the
+value. A wrapper that casts to \texttt{int32\_t} produces zero on many
+platforms, which is a silent language change. A wrapper that checks the
+range returns a language-level error before calling the host.
+
+Now suppose the host function expects a NUL-terminated string and the
+SysML string contains an embedded NUL. Copying the bytes and appending a
+NUL preserves the prefix but the host sees a shorter string. The interface
+must state whether embedded NUL is rejected, encoded, or passed with an
+explicit length. The compiler cannot infer the answer from the C type.
+
+\section{Document the Boundary in the Type}
+
+A foreign declaration should eventually carry more than a SysML signature:
+calling convention, ownership, blocking behavior, and error convention.
+Those are not noise. They determine whether a call is safe in a thread, a
+signal handler, or a destructor. The tutorial keeps the surface small and
+records the missing facts in prose. A reader who extends the FFI should
+add them to the declaration grammar and the checker together.
+
+The foreign boundary is also a security boundary. A host function can
+access memory outside the language's model. SysML's type system cannot
+make arbitrary C safe. Capability-secured interfaces, sandboxing, and
+process isolation are separate designs. Naming that limit is part of the
+language's honesty.

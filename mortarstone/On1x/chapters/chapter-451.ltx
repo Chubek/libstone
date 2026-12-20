@@ -1,0 +1,132 @@
+\section{Read a Complete Program Before Its Machinery}
+
+The file \texttt{sysml/examples/frontend-tour.sysml} is our first complete
+program. It declares a type, describes a foreign function, computes a
+recursive result, and sends that result through an explicitly allocated
+cell. The unused type and external declaration are intentional: a source
+file can describe more than the entry point happens to execute.
+
+\begin{verbatim}
+type Option = None | Some(int);
+extern fn putchar(c: int) -> int;
+fn fact(n: int) -> int =
+  if n <= 1 then 1 else n * fact(n - 1);
+fn main() -> int = {
+  let x = fact(5);
+  print_int(x);
+  let p = alloc(8);
+  store(p, x);
+  print_int(load(p));
+  free(p);
+  0
+};
+\end{verbatim}
+
+Read \texttt{fact} as an expression definition. The branch condition
+compares \texttt{n} with one. The true branch returns one; the false
+branch multiplies \texttt{n} by the recursive call. There is no explicit
+return statement. In \texttt{main}, \texttt{x} and \texttt{p} are immutable
+bindings. Writing through \texttt{p} changes allocated storage, not the
+binding that names its address.
+
+\section{Ask Each Stage a Different Question}
+
+The lexer observes the spelling \texttt{fact}, parentheses, the integer
+five, and the surrounding punctuation. The parser observes a call with
+one argument. The checker must determine that this callee accepts an
+integer and returns an integer. Execution supplies the particular value
+120. A generated C program is another program implementing that
+computation; it is neither the integer 120 nor an AST dump.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Representation & Observation at \texttt{fact(5)} & Known information \\
+\hline
+Source & Identifier and argument spelling & Original bytes \\
+Parse AST & Call, variable, integer child & Syntactic structure \\
+Typed AST & Integer argument and result & Checked constraints \\
+Runtime value & Tagged integer 120 & Particular execution \\
+Emitted C & Lowered call and result storage & Backend implementation \\
+\hline
+\end{tabular}
+\end{center}
+
+A typed AST here means syntax accompanied by checker facts, potentially
+through the \texttt{Expr.type} pointer. It does not mean that the parser
+has inferred types from parameter names. The annotation syntax stored in
+\texttt{TypeSyntax} is a separate representation from unification types.
+A missing annotation is null and asks the checker to infer it.
+
+\section{Follow the Cell Through Its Lifetime}
+
+\Cref{fig:visual-451} follows the successful execution of the systems
+portion. The requested allocation must be large enough for the tutorial's
+eight-byte load and store operation. Once \texttt{free(p)} has run, the
+address must no longer be used. The source does not ask an implicit
+collector to discover that moment.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box dark] (x) at (0,1.5) {\texttt{x}: 120};
+  \node[tome box] (p) at (0,-.3) {\texttt{p}: address};
+  \node[tome box accent] (cell) at (4,0.6) {Eight-byte cell};
+  \node[tome box] (out) at (8,1.5) {Print 120};
+  \node[tome box] (dead) at (8,-.3) {Release cell};
+  \draw[tome arrow] (x) -- node[above]{store} (cell);
+  \draw[tome arrow] (p) -- (cell);
+  \draw[tome arrow] (cell) -- node[above]{load} (out);
+  \draw[tome arrow] (cell) -- node[below]{free} (dead);
+\end{tikzpicture}
+\caption{Values and addresses have different roles even when both fit in a host machine word.}
+\label{fig:visual-451}
+\end{figure}
+
+Ignoring the formatting chosen by the printing primitive, the observable
+integer payloads are 120 and 120, in that order, and \texttt{main} returns
+zero. Successful execution also releases the explicit allocation. A
+backend comparison should test these observations rather than demand
+identical temporary variable names in emitted C.
+
+% Annotated walkthrough
+\section{Inspect What the Frontend Actually Produces}
+
+The following excerpt from \texttt{sysml/src/ast.c} prints a call node.
+The callee is itself an expression; this matters when calling an anonymous
+function or the result of another call.
+
+\begin{verbatim}
+case EX_CALL:
+    fputs("(call ",out);
+    ast_dump_expr(out,e->as.call.callee);
+    for(size_t i=0;i<e->as.call.count;++i) {
+        fputc(' ',out);
+        ast_dump_expr(out,e->as.call.args[i]);
+    }
+    fputc(')',out);break;
+\end{verbatim}
+
+Running the frontend test driver on the tour file prints
+\texttt{(call fact 5)} inside the initializer of \texttt{x}. Its printed
+\texttt{let} includes an underscore annotation, meaning that no source
+annotation was supplied. This is a structural display, not round-trippable
+SysML: the dump's word \texttt{in} explains a child relationship that the
+surface language writes using a semicolon.
+
+\section{Use the Tour as a Growing Cross-Stage Test}
+
+At the frontend milestone, the tour tests recognition and AST construction
+only. It does not establish that recursion, allocation, or foreign calls
+already execute. Later stages add their own checks: the checker verifies
+recursive typing; the evaluator computes the two payloads; the VM and C
+backend reproduce the supported behavior.
+
+For emitted C, inspect where the backend evaluates arguments, stores the
+returned pointer, performs the eight-byte operations, and releases the
+allocation. A correct translation can use helper functions and tagged
+values, so there is no universal one-line C replacement for each source
+line. The exact emitted listing must come from the backend implementation.
+Keeping this distinction explicit prevents a plausible C sketch from
+being presented as verified compiler output.

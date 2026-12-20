@@ -1,0 +1,130 @@
+\section{Give Declarations a Predictable Outer Shape}
+
+The parser in \texttt{sysml/src/parser.c} dispatches a declaration by its
+first keyword. A type declaration reads a name, an equals sign, and a
+bar-separated list of variants. An external function reads a signature;
+a function definition additionally reads an equals sign and a body.
+A final declaration semicolon is accepted but optional. External
+parameters may be named, as in the tour, or consist only of types.
+Ordinary function parameters are names with optional type annotations.
+
+The annotation parser accepts named types, tuple types, and function
+arrows. It keeps these syntactic annotations separate from inferred types.
+For example, \texttt{(int, bool) -> int} describes two function arguments,
+whereas \texttt{((int, bool)) -> int} describes one tuple argument.
+Arrows associate to the right. Parentheses without a comma group a type;
+empty parentheses form a zero-element tuple syntax, which the checker
+can interpret as unit.
+
+\section{Let Binding Power Determine Expression Shape}
+
+Calls bind more tightly than unary operators. Unary minus and negation
+bind more tightly than multiplication; arithmetic binds more tightly than
+comparisons, equality, and Boolean operators. All binary operators are
+left associative. The parser does not impose a special syntactic rule for
+chained comparisons: the checker decides whether the resulting types work.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Binding power & Operators & Example grouping \\
+\hline
+Highest & Call parentheses & \texttt{f(x)(y)} \\
+7 & Unary minus, \texttt{!} & \texttt{-(f(x))} \\
+6 & \texttt{* / \%} & \texttt{a + (b * c)} \\
+5 & \texttt{+ -} & \texttt{(a - b) - c} \\
+4 & \texttt{< <= > >=} & Comparison after arithmetic \\
+3 & \texttt{== !=} & Equality after comparison \\
+2, 1 & \texttt{\&\&}, \texttt{||} & And before or \\
+\hline
+\end{tabular}
+\end{center}
+
+For \texttt{1+2*3-4}, the initial left expression is 1. The plus operator
+asks for a right expression with minimum binding power 6. That expression
+consumes \texttt{2*3}, since multiplication has power 6, but stops before
+the minus at power 5. The outer loop then consumes minus, giving
+\texttt{(- (+ 1 (* 2 3)) 4)} in the structural dump.
+\Cref{fig:visual-453} shows that precedence is an AST property rather than
+an execution-time repair.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box dark] (minus) at (4,3) {Subtract};
+  \node[tome box] (plus) at (2.5,1.5) {Add};
+  \node[tome box] (four) at (6,1.5) {4};
+  \node[tome box] (one) at (0,0) {1};
+  \node[tome box accent] (mul) at (3,0) {Multiply};
+  \node[tome box] (two) at (1.8,-1.5) {2};
+  \node[tome box] (three) at (4.2,-1.5) {3};
+  \draw[tome arrow] (minus) -- (plus);
+  \draw[tome arrow] (minus) -- (four);
+  \draw[tome arrow] (plus) -- (one);
+  \draw[tome arrow] (plus) -- (mul);
+  \draw[tome arrow] (mul) -- (two);
+  \draw[tome arrow] (mul) -- (three);
+\end{tikzpicture}
+\caption{Multiplication is nested inside addition before the final subtraction is attached.}
+\label{fig:visual-453}
+\end{figure}
+
+% Annotated walkthrough
+\section{Inspect the Precedence-Climbing Step}
+
+These lines from \texttt{expression} in \texttt{sysml/src/parser.c}
+implement the binary step, after the call case has been considered:
+
+\begin{verbatim}
+int prec=precedence(p->current.kind);
+if(!prec || prec<min) break;
+Token op=p->current; advance(p);
+Expr *right=expression(p,prec+1);
+Expr *bin=expr_new(p->arena,EX_BINARY,left->span);
+bin->as.binary.op=op.kind;
+bin->as.binary.left=left;
+bin->as.binary.right=right;
+bin->span=span_to(p,left->span); left=bin;
+\end{verbatim}
+
+The right operand uses \texttt{prec+1}, which prevents another operator of
+the same power from entering that operand. The outer loop attaches it
+instead, making the chain left associative. Changing that one argument to
+\texttt{prec} would change associativity. The frontend test asserts the
+specific plus, multiply, and subtract nodes in the worked expression,
+rather than merely checking that parsing succeeds.
+
+\section{Represent the Rest of the Language Without Guessing Types}
+
+The prefix parser recognizes literals, names, grouping, tuples, unit,
+blocks, conditionals, anonymous functions, matches, loops, and lets.
+A parenthesized singleton is grouping; a comma creates a tuple.
+Constructors are ordinary name and call nodes until semantic analysis
+resolves them. Match arms store a constructor name and an ordered list
+of field binders; nested patterns and wildcard patterns are outside the
+specified grammar.
+
+A block sequence is represented by \texttt{EX\_BLOCK}; a local binding is
+\texttt{EX\_LET} with initializer and continuation children. A trailing
+semicolon supplies unit as the continuation. No parser action executes
+an expression, resolves a constructor, or decides match exhaustiveness.
+The parser also accepts expression bodies for \texttt{while}; later typing
+must enforce the language's intended condition and result rules.
+
+\section{Return Diagnostics Before Any Executable Result}
+
+An unexpected token produces a diagnostic containing the offending span
+and expected token description. Recovery can return a partial AST with
+unit placeholders. A caller must reject any nonempty diagnostic list
+before checking or evaluating that tree. At top level, recovery skips
+unrecognized input until another declaration keyword or EOF; a missing
+inner delimiter can still produce several follow-on messages.
+
+Recursive nesting, including the continuations of block sequences, is
+limited to 256 parser levels. This is an explicit implementation limit,
+not a language theorem about recursion at runtime. Long flat binary
+chains are built by a loop. Tests exercise malformed signatures,
+missing delimiters, bad matches, and excessive nesting to ensure that
+errors terminate with a diagnostic rather than an uncontrolled parser
+recursion or a stuck token cursor.

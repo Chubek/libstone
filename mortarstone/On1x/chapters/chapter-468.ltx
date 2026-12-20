@@ -1,0 +1,178 @@
+\section{Compile Control Flow With Explicit Labels}
+
+The reference executable has no C emitter. This chapter continues the
+proposed design from the previous chapter; its layouts, listings, and
+walkthroughs describe translations to implement and test, not existing
+compiler output.
+
+An \texttt{if} expression produces a value; a C \texttt{if} statement
+does not. The emitter therefore introduces a temporary for the result and
+assigns each branch into it. A \texttt{match} needs a tag switch and a
+temporary; a \texttt{while} returns unit but must preserve the order of
+condition evaluation and body effects. If lowering the condition emits
+statements, those statements must run on every iteration, for example
+inside \texttt{for (;;) \{ ... if (!condition) break; ... \}}; hoisting
+them before the loop changes its meaning. Labels and temporaries are the
+emitter's implementation vocabulary, not source constructs.
+
+A function body is a sequence of statements ending in a return. Local
+\texttt{let} bindings become C locals with fresh names; a block that ends
+in a value assigns that value to the function's result temporary. A
+trailing semicolon discards the value and returns unit. The emitter should
+use a fresh naming scheme so a source name cannot collide with a generated
+temporary.
+
+\section{Represent Functions and Closures}
+
+A top-level function with no captures can be an ordinary C function. A
+closure needs a code pointer and an environment. One portable design uses
+a generated struct:
+
+\begin{verbatim}
+typedef struct Closure Closure;
+struct Closure {
+    Value (*code)(Closure *, Value *, size_t);
+    Env *env;
+    size_t arity;
+};
+\end{verbatim}
+
+Every closure call passes the closure pointer, an argument array, and the
+arity. The generated code checks the arity and evaluates the body. A
+top-level function can use the same ABI with an empty environment, which
+avoids a second calling convention. The cost is an extra indirection,
+but the representation is uniform and testable.
+
+A captured variable is stored in an environment record. The compiler can
+choose to capture the whole environment chain first, then optimize to a
+smaller capture set after differential tests. Do not begin with a flattened
+capture vector unless the resolver already knows every binding identity.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Source construct & Generated shape & Common error \\
+\hline
+\texttt{if} & result temporary + C branches & Returning from one branch only \\
+\texttt{match} & tag switch + per-arm temporaries & Reading an inactive field \\
+\texttt{while} & C loop, unit result & Returning the body's value \\
+local \texttt{let} & fresh C local & Name collision or reuse \\
+anonymous \texttt{fn} & closure constructor & Capturing caller's stack \\
+top-level \texttt{fn} & C function or empty closure & Wrong arity convention \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Preserve Tail Position Only When It Is Safe}
+
+A call in tail position can reuse the current frame. That is an
+optimization, not a required translation. If the language promises proper
+tail calls, the emitter must implement them and test deep recursion. If it
+does not, a naive recursive translation may exhaust the C stack. The
+tutorial does not promise unbounded tail recursion. The current
+interpreter uses recursive C calls without a runtime depth guard; the
+parser's nesting limit does not bound execution depth. Stack exhaustion
+is therefore an implementation limitation, not a cleanly diagnosed
+SysML failure. A future backend should document a limit or implement a
+guard or trampoline.
+
+The emitter must also preserve the distinction between a function that
+returns unit and one that returns an integer. A missing result temporary
+can turn a unit function into a void function, which is fine only if every
+call site agrees. A uniform value-returning ABI is simpler for a first
+implementation.
+
+\Cref{fig:visual-468} shows the branch and join structure of an emitted
+\texttt{if}. The join temporary is written on both paths; the labels are
+not source-level constructs, but they make the control-flow contract
+visible.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (cond) at (0,1.2) {condition};
+  \node[tome box dark] (t) at (-2,0) {then};
+  \node[tome box dark] (e) at (2,0) {else};
+  \node[tome box accent] (join) at (0,-1.6) {result temp};
+  \draw[tome arrow] (cond) -- (t);
+  \draw[tome arrow] (cond) -- (e);
+  \draw[tome arrow] (t) -- (join);
+  \draw[tome arrow] (e) -- (join);
+\end{tikzpicture}
+\caption{Both branches assign the same result temporary before the join.}
+\label{fig:visual-468}
+\end{figure}
+
+\section{Emit Match Without Leaking Layouts}
+
+Evaluate the match subject exactly once into a temporary. In the proposed
+per-type tagged-union layout, switch on its type-local tag, then read the
+selected variant's union member; no pointer cast is needed. A design with
+separate variant structs instead needs an allocation and common-header
+access scheme that obeys C's object and aliasing rules. Checking a tag
+alone does not make an arbitrary cast safe. Bindings become locals
+initialized from the active variant's fields. Type-local tags are unique
+only within their source type: retain that type identity in a uniform
+value representation, or prove the subject's type before erasing it.
+The interpreter instead searches arms in source order by constructor
+name; an emitter must preserve first-arm selection if names repeat. If
+the match is non-exhaustive at runtime, emit a default arm that calls the
+runtime's match-failure helper with a source span.
+
+Do not infer a field's C type from its offset alone. A union of
+per-variant structs is valid when construction initializes the selected
+member and the matching arm reads that same member. Accessing a different
+member can reinterpret the object representation and cannot implement
+SysML field access in general. Per-variant accessors make the intended
+layout explicit. The following proposed C fragment assumes a typed
+\texttt{subject}, an integer \texttt{result}, and declared runtime helpers;
+it is not output from the reference executable.
+
+\begin{verbatim}
+switch (subject.tag) {
+case TAG_SOME: {
+    int64_t x = subject.as.some.field0;
+    result = sysml_add_checked(x, INT64_C(1));
+    break;
+}
+case TAG_NONE:
+    result = 0;
+    break;
+default:
+    sysml_match_fail("line 4: non-exhaustive match");
+}
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Trace a Function With Two Branches}
+
+Source: \texttt{fn abs(x: int) -> int = if x < 0 then -x else x;}. The
+emitter creates a result temporary, writes the comparison, and assigns
+either the negated value or \texttt{x}. The generated C returns the
+temporary. The source's unary minus is checked for \texttt{INT64\_MIN};
+the generated helper must use the same rule.
+
+Now call \texttt{abs(-5)} and \texttt{abs(5)}. Both paths reach the join
+with one integer. A test should also call with \texttt{INT64\_MIN}, where
+negation overflows. If the interpreter reports an error, the C helper must
+report the same error rather than wrapping silently. The control-flow
+shape is only half of the translation; the arithmetic contract is the
+other half.
+
+\section{Compile Calls With an Explicit Arity Check}
+
+A generated call evaluates the callee and arguments into temporaries,
+checks the closure's arity, and invokes its code pointer. It must
+evaluate all arguments before reporting a bad callee or arity to match
+the ordinary-call path in \texttt{src/interp.c}. Constructor application
+is special: its arity is checked before its fields are evaluated. If the
+callee is a known top-level function, the emitter can use a direct C call, but it
+must still preserve the source evaluation order for the arguments. A
+direct call is an optimization; an incorrect argument order is a bug.
+
+A generated wrapper for a foreign function has a separate conversion
+step. Do not reuse the closure call ABI for a C function unless the
+signatures genuinely match. The chapter on the C ABI explains why a cast
+cannot turn a closure struct into a callable function pointer. Keeping
+the two call paths separate makes that boundary reviewable.

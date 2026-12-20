@@ -1,0 +1,134 @@
+\section{Distinguish Self-Hosting From Bootstrapping}
+
+Bootstrapping is the process of building a compiler with a compiler. Self-
+hosting means the language can compile its own implementation. SysML's
+reference implementation is written in C, so it is not self-hosted. A
+reader can still plan a self-hosting path by separating the parts that
+must exist before SysML can compile SysML.
+
+The following steps are a proposed roadmap; no SysML-written compiler or
+bootstrap build target exists in this repository. The first bootstrap
+step is a minimal compiler that accepts a subset and
+emits C. The second is a SysML-written frontend that can parse the same
+subset. The third is a SysML-written backend that emits C or bytecode. At
+each step, the previous implementation remains the oracle. Do not delete
+the C implementation until the new one passes the same differential tests.
+
+\section{Choose the Bootstrap Subset}
+
+A self-hosting language needs enough features to express its own lexer,
+parser, and type checker. That may include strings, arrays, records,
+pattern matching, file I/O, and a way to allocate and grow data
+structures. SysML's tutorial subset lacks arrays and modules; a
+self-hosting plan must add them or write the compiler in a smaller style.
+
+The subset should be closed under the operations the compiler needs. If
+the compiler uses a hash table, the language needs a hash table or a way
+to build one. If it uses exceptions for parse errors, it needs an error
+mechanism. A bootstrap plan that assumes features not in the language is
+not a plan.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Compiler component & Minimum language need & SysML-written version \\
+\hline
+Lexer & bytes, integers, loops, records & Not implemented \\
+Parser & variants, recursion, lists & Not implemented \\
+Checker & maps, variants, diagnostics & Not implemented \\
+Emitter & strings, output, buffers & Not implemented \\
+Driver & files, arguments, errors & Not implemented \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Use the Existing Implementation as an Oracle}
+
+A bootstrap compiler is correct relative to a specification and to a
+reference implementation. Run both on the same source files and compare
+ASTs, diagnostics, and observable output. A difference is a bug in one of
+them or a specification gap. Do not resolve a difference by declaring the
+new compiler authoritative without evidence.
+
+The reference implementation should be able to dump stable structures for
+comparison. Host pointers and allocation order must not appear in the
+dump. A parser AST comparison can ignore inferred type variable names if
+the checker assigns them differently, but it must compare binding
+structure and constructor identity.
+
+\Cref{fig:visual-477} shows the bootstrap loop. The C implementation
+would produce the first SysML compiler; that compiler would then compile the
+same source. The feedback edge is a test harness, not a claim that the
+system is already self-hosted.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (cimpl) at (0,1.5) {C implementation};
+  \node[tome box dark] (sysmlc) at (3.2,0) {SysML compiler};
+  \node[tome box] (source) at (6.4,1.5) {SysML source};
+  \node[tome box accent] (oracle) at (6.4,-1.7) {differential oracle};
+  \draw[tome arrow] (cimpl) -- (sysmlc);
+  \draw[tome arrow] (sysmlc) -- (source);
+  \draw[tome arrow] (source) -- (oracle);
+  \draw[tome arrow] (oracle) -- (cimpl);
+\end{tikzpicture}
+\caption{Bootstrapping uses the existing implementation as a test oracle until the new compiler is trusted.}
+\label{fig:visual-477}
+\end{figure}
+
+\section{Keep the Build Stage Explicit}
+
+A bootstrap build has stages: build the C compiler, use it to build the
+SysML compiler, then use the SysML compiler to rebuild itself. Each stage
+has an input, an output, and a set of tests. Do not overwrite the previous
+stage's binary until the new stage passes. A reproducible build records the
+source revision, compiler flags, and stage outputs.
+
+The first self-compiled binary may differ in layout or diagnostics from the
+C-built one. Compare observable behavior, not byte-identical binaries,
+unless the language specifies a deterministic output format. A bootstrap
+that requires byte-identical output is making a stronger claim than most
+languages need.
+
+This is a schematic future build, not a set of commands that can run in
+the current checkout: \texttt{sysml/compiler.sysml} does not exist. The
+final \texttt{cmp} would apply only to a deterministic C-output format.
+
+\begin{verbatim}
+stage0: cc -std=c11 src/*.c -o build/sysml-c
+stage1: build/sysml-c sysml/compiler.sysml > build/compiler.c
+        cc -std=c11 build/compiler.c -o build/sysml-1
+stage2: build/sysml-1 sysml/compiler.sysml > build/compiler2.c
+        cmp build/compiler.c build/compiler2.c
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Trace a Bootstrap Failure}
+
+Suppose stage1 emits C that compiles but fails a test that stage0 passes.
+The failure is in the SysML-written compiler, the C emitter it uses, or the
+test's assumptions. Run the failing source through both compilers and
+compare the generated C at the function level. If the new compiler emits a
+different call order, the bug is in its expression lowering. If it omits a
+helper declaration, the bug is in its preamble generation.
+
+Do not fix the test to make stage1 pass unless the test encoded an
+implementation detail that the specification does not require. The
+specification is the oracle for meaning; stage0 is the oracle for
+unintended differences. Both are needed.
+
+\section{Plan for the Features You Do Not Have}
+
+A self-hosting SysML compiler needs file reading, string building, and
+collections. Those are not in the tutorial's minimal runtime. The honest
+plan is to add them as library features with tests, then use them in the
+compiler. A language that cannot express its own implementation can still
+be a useful teaching language; it is not self-hosted, and saying so is not
+a weakness.
+
+The capstone can leave self-hosting as a documented path rather than a
+false claim. The executable reference is the C implementation. The
+bootstrap chapter shows how a future implementation would be tested
+against it.

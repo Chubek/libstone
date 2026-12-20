@@ -1,0 +1,140 @@
+\section{Choose a Systems Problem With Observable Invariants}
+
+A case study is useful when it has a small interface, a clear failure
+mode, and an invariant that can be tested. A ring buffer for bytes is a
+good example: it has a fixed capacity, a read index, a write index, and a
+rule for distinguishing empty from full. It performs no allocation after
+construction and its operations are bounded. It is small enough to fit in
+a chapter but rich enough to expose pointer and boundary mistakes.
+
+SysML's tutorial subset does not have arrays or mutable records. The case
+study would also need indexed cell access: the current primitives only
+load and store at the base of a pointer, with no pointer arithmetic.
+This chapter is therefore an extension design, not a runnable ring-buffer
+library or an existing test suite. The programmer would maintain the
+invariant and the proposed tests would check it. A later extension with
+slices could make more of the invariant checkable.
+
+\section{State the Representation and Its Invariants}
+
+A ring buffer with \(N\) physical slots stores bytes in \(N\) cells.
+A write index advances modulo \(N\); a read index does the same. Empty
+means read equals write; full means advancing write would equal read.
+Every operation must preserve \(0 \le r,w < N\). A read from empty and a
+write to full are errors, not silent overwrites, unless the chosen policy
+says otherwise. This empty/full convention reserves one slot, so usable
+capacity is \(N-1\), and a useful buffer requires \(N\ge2\).
+
+The tutorial's pointer primitives operate on eight-byte cells, not bytes.
+A byte-oriented buffer therefore needs a layout convention: for example,
+store each byte in the low eight bits of a cell, wasting seven bytes. That
+is inefficient but keeps the example within the primitive operation. A
+production language would use a byte pointer and a sized buffer.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+State & Condition & Allowed operation \\
+\hline
+empty & \(r = w\) & write, not read \\
+partial & \(r \ne w\), not full & read or write \\
+full & \((w+1)\bmod N = r\) & read, not write \\
+invalid index & \(r,w\notin[0,N)\) & error before access \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Test the Boundary, Not the Happy Path Only}
+
+A ring buffer test should fill to capacity, read one, write one, wrap
+around several times, and check the order of values. It should attempt a
+read from empty and a write to full and check the chosen error behavior.
+It should test usable capacity one (two physical slots), reject fewer
+than two slots, and test a slot count that is not a power of two.
+
+A test that only writes and reads once does not exercise the modular
+arithmetic. A test that never wraps does not exercise the index update.
+A test that uses a power-of-two mask without documenting it does not
+generalize to other capacities. These are common systems bugs, and they
+are exactly what a language tutorial should expose.
+
+\Cref{fig:visual-478} shows the ring layout and the empty/full conditions.
+The diagram is not a proof; it is a map of the invariant that the tests
+must exercise.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram, node distance=7mm]
+  \node[tome box] (c0) at (0,0) {0};
+  \node[tome box] (c1) at (1.2,0) {1};
+  \node[tome box] (c2) at (2.4,0) {2};
+  \node[tome box] (c3) at (3.6,0) {3};
+  \node[tome box accent] (r) at (-1.2,-1.2) {read \(r\)};
+  \node[tome box accent] (w) at (4.8,-1.2) {write \(w\)};
+  \draw[tome arrow] (r) -- (c1);
+  \draw[tome arrow] (w) -- (c3);
+  \draw[tome dashed] (c3) -- (c0);
+\end{tikzpicture}
+\caption{A fixed ring: indices wrap, and the empty/full distinction must be maintained explicitly.}
+\label{fig:visual-478}
+\end{figure}
+
+\section{Write the Operations in SysML}
+
+The following extension sketch uses integers as indices and assumes a new
+primitive \texttt{cell(p, i)} that computes the address of cell \(i\).
+That primitive is not installed in the interpreter and cannot be written
+using the current pointer operations. Assume \(n\ge2\), valid indices,
+and an allocation of at least \(8n\) bytes. The sketch is intentionally
+partial: it shows the invariant discipline, not a complete library.
+
+\begin{verbatim}
+fn push(p: ptr, r: ptr, w: ptr, n: int, v: int) -> int = {
+  let wi = load(w);
+  let ri = load(r);
+  let next = (wi + 1) % n;
+  if next == ri then 1
+  else {
+    store(cell(p, wi), v);
+    store(w, next);
+    0
+  }
+};
+\end{verbatim}
+
+An expression such as \texttt{p + wi} would parse, but the interpreter's
+arithmetic requires integers and would reject the pointer operand.
+Adding cell addressing is a language change with alignment, bounds, and
+lifetime obligations. The current \texttt{load}/\texttt{store} primitives
+do not enforce those obligations. Do not present this sketch as compiled
+code or as evidence of memory safety.
+
+% Annotated walkthrough
+\section{Trace a Wrap and a Full Condition}
+
+Start empty with \(N=4\), \(r=0,w=0\). Push values 10, 20, 30: after each
+push \(w\) advances to 1, 2, 3. The buffer now has three values and one
+free cell. Push 40: next is 0, which equals \(r=0\), so the operation
+reports full without writing. Pop returns 10 and advances \(r\) to 1. Push
+40 now writes at \(w=3\) and advances \(w\) to 0. Pop returns 20, then 30,
+then 40.
+
+At every step, check the invariant. If a test uses \(N=4\) and pushes
+without checking full, it may overwrite 10 and return 20 first. The bug is
+not in the modular arithmetic alone; it is in the missing full check.
+
+\section{Connect the Case Study to the Language Design}
+
+The case study exposes what the tutorial's type system does not express:
+a pointer's bounds, a cell's initialized state, and the relationship
+between two indices. A language that wants to check those facts needs
+sized pointers, mutable records, or a specification language. The case
+study could be written in an extended unsafe subset, with tests carrying
+the invariant. That is a valid systems engineering approach, as long as
+the unsafe boundary is visible.
+
+After that extension is implemented and tested, a future capstone could
+use the ring buffer and cite the boundary tests. The current capstone uses
+an eight-byte pointer round-trip instead; it does not claim a complete
+ring buffer or a type-system proof of its invariant.

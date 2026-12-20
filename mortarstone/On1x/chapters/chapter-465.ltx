@@ -1,0 +1,170 @@
+\section{Choose a Runtime Representation Before a Backend}
+
+A source type says what operations are permitted. A runtime value says
+what the machine currently holds. The two are related but not identical.
+SysML's source type \texttt{int} can be represented by a 64-bit word, a
+tagged integer, or a boxed object. A function type can be a code pointer
+with an environment, a closure object, or a dispatch table. The tutorial
+uses a tagged value in \texttt{src/interp.c}. The C representations in
+this chapter are proposals for a later emitter; the reference executable
+does not emit C.
+
+For the interpreter, a value has a tag and a union. The tag is necessary
+because the evaluator is dynamically checked; it does not assume that the
+checker has run. Integers, booleans, unit, strings, pointers, closures,
+tuples, constructor values, and built-in primitives each have a case. A
+constructor stores a descriptor and a field vector, not only a numeric tag. A closure stores
+code identity and an environment pointer.
+
+\section{Separate Source Type From Machine Representation}
+
+A C union that represents several possible value kinds needs a way to
+select the active member. A runtime tag is one option; checked static
+types are another. A heterogeneous tuple can instead use a C struct with
+a different type for each field, and a closure can use a struct containing
+code and environment pointers. The proposed emitter favors readable
+helper types and functions whose behavior would be visible in its output.
+A production compiler might use unboxed integers and a uniform closure ABI.
+
+The important rule is that representation choices must not alter source
+observations. If the source says integer addition is checked, the runtime
+must report overflow. If the source says a tuple is immutable, a backend
+must not expose a mutable alias that the source cannot express. The
+tutorial specifies an eight-byte integer cell for \texttt{load} and
+\texttt{store}, not an eight-byte pointer representation. The interpreter
+copies \texttt{sizeof(int64\_t)} bytes with \texttt{memcpy}; a backend
+must preserve that cell width without assuming a host pointer width.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Source value & Interpreter representation & C-emitter option \\
+\hline
+\texttt{int} & tagged 64-bit integer & \texttt{int64\_t} or tagged helper \\
+\texttt{bool} & tagged boolean & \texttt{\_Bool} or helper \\
+\texttt{string} & length + bytes & pointer + length struct \\
+\texttt{ptr} & host address & \texttt{void *} / byte pointer \\
+function & code + environment & closure struct + function pointer \\
+constructor & descriptor + fields & tagged struct + union \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Make Ownership Explicit at the Boundary}
+
+The interpreter's values are heap-allocated and never freed individually.
+The arena owns syntax, while runtime strings and environments use the C
+allocator. A C emitter that allocates runtime values must decide who frees
+them. For a short tutorial program, leaking until process exit is a
+deliberate simplification. For a library, it is not acceptable. State the
+choice in the runtime contract rather than leaving it to a comment.
+
+Pointers are different: \texttt{free} is observable and can make a later
+load invalid. The runtime must not add a hidden copy that changes the
+address returned by \texttt{alloc}. It may add metadata, but the source
+pointer value must still name the storage the program expects.
+
+\Cref{fig:visual-465} shows the layers of a value. The source type is a
+static classification; the runtime tag realizes a case; the payload holds
+the data. A backend may erase the tag when the type is statically known,
+but only if every operation on that value is compiled with the same
+erasure decision.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (type) at (0,1.6) {source type};
+  \node[tome box dark] (tag) at (0,0) {runtime tag};
+  \node[tome box] (payload) at (3.6,-1.5) {payload};
+  \node[tome box accent] (ops) at (7.2,0) {operations};
+  \draw[tome arrow] (type) -- (tag);
+  \draw[tome arrow] (tag) -- (payload);
+  \draw[tome arrow] (payload) -- (ops);
+\end{tikzpicture}
+\caption{A source type classifies a value; the runtime tag and payload realize it; operations must agree on both.}
+\label{fig:visual-465}
+\end{figure}
+
+\section{Represent Failure and Absence}
+
+The interpreter uses a distinct unit value, not a null pointer. A null
+pointer is a valid representation of an address only if the language
+defines it as one; the tutorial's \texttt{free} sets a runtime pointer to
+null, but a use after free is still outside the contract. A missing
+constructor is not a null value; it is a \texttt{None} constructor with
+its own identity.
+
+This distinction matters for pattern matching. A runtime that represents
+all nullary constructors as zero in a uniform value representation
+cannot distinguish \texttt{None} from another nullary constructor without
+additional type information. The interpreter's value kind and constructor
+descriptor keep those cases distinct at the cost of an indirection. A compact backend
+may assign a type-local tag, but it must keep the type identity in the
+match or in a checked type-erasure scheme.
+
+The following layout sketch follows \texttt{src/interp.c}; the
+\texttt{Closure} and \texttt{Ctor} declarations are supplied there.
+
+\begin{verbatim}
+typedef enum { V_INT, V_BOOL, V_UNIT, V_STRING, V_PTR, V_CLOSURE,
+               V_PRIMITIVE, V_TUPLE, V_CONSTRUCTOR } VKind;
+
+typedef struct Value Value;
+struct Value {
+    VKind kind;
+    union {
+        int64_t integer;
+        bool boolean;
+        struct { char *data; size_t length; } string;
+        void *pointer;
+        Closure closure;
+        const char *prim;
+        struct { Value **items; size_t count; } tuple;
+        struct { const Ctor *ctor; Value **args; size_t count; } con;
+    } as;
+};
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Trace a Value Through an Operation}
+
+Take \texttt{Some(3)}. The evaluator recognizes the constructor name in
+call position, checks that \texttt{Some} has arity one, evaluates 3 to an
+integer value,
+and creates a constructor value with the descriptor for \texttt{Some} and
+one field. Matching against \texttt{Some(x)} compares the arm name with
+the descriptor's constructor name, checks the field count, and binds
+\texttt{x} to the field. It does not compare numeric tags or descriptor
+pointers. Constructors with fields are not first-class functions in this
+evaluator. There is no constructor-printing primitive; a program must
+match the value and print its fields explicitly.
+
+Now take a tuple \texttt{(1, true)}. The evaluator creates a tuple value
+with two fields of different runtime tags. A C emitter can use a tuple
+struct or a uniform value representation. A specialized array of
+\texttt{int64\_t} could also work if the compiler retains the tuple
+type and consistently interprets the second slot as a boolean. Without
+tags or that static information, it loses the field's source type. This
+is a representation decision, not a source-level rule.
+
+\section{Keep the Contract Stable Across Backends}
+
+The runtime contract should state the width of integers, the meaning of
+overflow, the representation of strings (bytes versus Unicode), the
+validity of pointers, and the failure mode of an unsupported operation.
+An eventual emitter may use a different layout, but it must agree with
+the interpreter on those observations. Equality is also observable:
+\texttt{src/interp.c} compares integers and booleans by value, treats unit
+values as equal, and compares all other values by \texttt{Value *}
+identity. Strings and tuples therefore do not have structural equality;
+even pointer equality compares wrappers rather than host addresses.
+Unboxing those values requires preserving identity or explicitly revising
+the language contract. A differential test that compares printed output
+and exit status is a first check; a test of pointer identity or allocation
+lifetime may need a more specific contract.
+
+The tutorial does not claim that every source feature is supported by
+every backend. It claims that a backend either implements the stated
+semantics or rejects the feature. That is a weaker claim than full
+compiler correctness, and a much more useful one than silent divergence.

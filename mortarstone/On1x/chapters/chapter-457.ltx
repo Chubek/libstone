@@ -1,0 +1,166 @@
+\section{Give Alternatives a Name}
+
+An algebraic data type declares a set of alternatives, each with zero or
+more fields. SysML writes:
+
+\begin{verbatim}
+type Option = None | Some(int);
+type Shape = Point | Circle(int) | Rect(int, int);
+\end{verbatim}
+
+The type name is nominal: two declarations with identical fields are still
+different types. A constructor is a value former. \texttt{None} is a value
+of type \texttt{Option}; \texttt{Some} is a function-like former expecting
+one integer. The parser stores constructors as ordinary variable and call
+nodes, so the standalone checker resolves the name and checks arity.
+Constructors with fields require direct constructor calls; they are not
+first-class functions that can be passed as bare values. The runtime
+carries a constructor descriptor, not merely its tag number, because a
+numeric tag is an implementation detail that changes when declarations
+are reordered.
+
+This representation makes a useful distinction visible. \texttt{Some(3)}
+is not the integer 3, and \texttt{Rect(3,4)} is not the tuple
+\texttt{(3,4)} even if both happen to occupy similar storage. A backend may
+erase the distinction only when it can prove that no operation observes
+it.
+
+\section{Match Constructor Shape, Not Spelling Alone}
+
+A match arm names a constructor and binds its fields:
+
+\begin{verbatim}
+match shape with
+| Point      => 0
+| Circle(r)  => r * r * 3
+| Rect(w,h)  => w * h
+end
+\end{verbatim}
+
+The checker requires every arm's constructor to belong to the subject's
+type. It also requires the number of bindings to equal the constructor's
+arity. The arm body must have a consistent result type. The reference
+parser does not support nested patterns, literal patterns, or guards; a
+nested pattern chapter must extend both the AST and the match compiler
+rather than smuggling nested structure through a string name.
+
+At runtime, match compares the descriptor's constructor name with each arm's
+name and binds fields to the pattern names. Globally unique constructor
+names make this equivalent to selecting by identity in checked programs;
+the parser and interpreter alone do not reject duplicate declarations.
+If no arm matches, the evaluator reports a
+non-exhaustive match. The checker may also report a missing constructor
+when it can enumerate the type's alternatives. The standalone checker
+places missing alternatives in a separate warning list, following the
+design contract; it rejects unknown constructors and incompatible arm types.
+The CLI currently invokes neither check. A coverage warning is a diagnostic, not
+a proof that every match in the language is exhaustive after future
+extensions.
+
+\section{Keep Constructor Identity Out of the Tag Number}
+
+\Cref{fig:visual-457} separates three representations of an alternative:
+the source name, the declared constructor, and the runtime value. A tag
+number is useful for a compact VM or a generated C structure, but it must
+be assigned from a stable declaration table. If two type declarations both
+have a first constructor, a global integer tag would confuse
+\texttt{None} with \texttt{Point}. Use a type identity plus a variant
+index, or intern the constructor itself.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (source) at (0,0) {\texttt{Some(3)}};
+  \node[tome box dark] (ctor) at (3.1,0) {constructor: Some};
+  \node[tome box] (type) at (3.1,-1.7) {type: Option};
+  \node[tome box accent] (value) at (6.4,0) {tag + field};
+  \draw[tome arrow] (source) -- (ctor);
+  \draw[tome arrow] (ctor) -- (type);
+  \draw[tome arrow] (ctor) -- (value);
+  \draw[tome dashed] (type) -- node[left,font=\small]{arity} (value);
+\end{tikzpicture}
+\caption{Source spelling, constructor identity, type identity, and runtime representation are distinct facts.}
+\label{fig:visual-457}
+\end{figure}
+
+\section{Check Patterns Before Generating Selectors}
+
+A constructor field may have a function type, a pointer type, or another
+named type. Pattern binding introduces a variable with the field's type;
+it does not infer the type from the arm body in isolation. Two arms for the
+same constructor must bind compatible fields, and the standalone checker
+rejects a repeated binding name within one pattern. The parser accepts such
+names syntactically; rejection is a semantic check. These rules keep
+the match compiler's job finite.
+
+For a C backend, a constructor can become a tagged struct with a union of
+field layouts. The tag must be compared against the constructor table, and
+field access must be generated only in the matching arm. A naive union
+cast that reads a field before checking the tag is undefined when the
+active alternative has a different layout. The tutorial's interpreter
+avoids that class of error by keeping a tagged value and a pointer to the
+constructor descriptor.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Source form & Static obligation & Runtime obligation \\
+\hline
+\texttt{None} & Constructor has arity zero & Produce a nullary value \\
+\texttt{Some(x)} & One argument; field type & Allocate/initialize field \\
+\texttt{match ... end} & Arm types agree; warn on missing cases & Choose by constructor name \\
+\texttt{| C(a,b) => e} & Arity two; bind fields & Copy/retain fields safely \\
+\hline
+\end{tabular}
+\end{center}
+
+% Annotated walkthrough
+\section{Build a Small Match Table}
+
+The interpreter's constructor table is installed before functions run:
+for each declaration, each variant is entered with its name, owning type,
+arity, and an index. A nullary use becomes a constructor value. A call
+whose callee is a constructor name checks the arity, allocates the field
+vector, and evaluates its arguments left to right. A match then compares the
+subject's constructor descriptor with each arm's name.
+
+\begin{verbatim}
+// Pseudocode for the constructor and match paths in src/interp.c.
+if (callee is a variable naming constructor k) {
+    if (arg_count != k->arity)
+        error("constructor arity");
+    result = constructor_value(k, evaluated_args);
+}
+...
+for each arm:
+    if (arm.constructor == subject.constructor) {
+        bind fields to arm names;
+        return evaluate(arm.body);
+    }
+error("non-exhaustive match");
+\end{verbatim}
+
+Trace \texttt{match Some(7) with | None => 0 | Some(x) => x + 1 end}.
+\texttt{Some(7)} produces a constructor value with one field. The first
+arm's constructor differs; the second matches and binds \texttt{x} to 7.
+The result is 8. Then change the subject to \texttt{None}: the first arm
+matches and binds nothing. The checker should reject a program that uses
+\texttt{x} in the \texttt{None} arm because that binding does not exist.
+
+\section{Make Exhaustiveness a Separate Claim}
+
+A checker can report that a match omits a declared constructor. It can
+also report an arm for an unknown constructor. Neither check proves that
+the arm bodies terminate or that the match is the right design. Keep
+those judgments separate. For a tutorial, one useful test is a type with
+three constructors and a match with two: checking should succeed with a
+warning naming the missing alternative. The focused checker suite contains
+this case. Executing the omitted alternative still fails in the interpreter;
+a coverage warning neither inserts an arm nor blocks execution.
+
+When the language later adds nested patterns, the checker's coverage
+calculation changes substantially. A flat table of constructor names is no
+longer enough. The chapter that adds nested patterns should also add a
+usefulness algorithm and tests, rather than claiming that the old checker
+still covers the new syntax.

@@ -1,0 +1,165 @@
+\section{Use the Typed AST as the First Core Representation}
+
+After parsing and a successful call to the checker, SysML has a tree whose
+nodes retain source spans, syntactic shapes, and inferred type pointers.
+This is the tutorial's first core representation. The CLI checks the tree
+before evaluation, so the interpreter receives the checked view rather
+than the bare parse tree. Calling the
+checked view a ``core IR'' does not mean that it
+is minimal, machine-independent, or suitable for every optimization. It
+is a checked program representation with enough information for the
+interpreter and for a proposed C emitter. No bytecode lowering or C emitter
+is implemented in this reference; both remain backend designs.
+
+A separate graphical IR is useful when a pass needs use-def chains,
+dominance, or explicit control-flow edges. The tutorial does not pretend
+that the AST already provides those facts. Chapter 459 explains the
+interface a lowering must define; later chapters can add a bytecode form
+with basic blocks and a VM with explicit operands. The progression is
+deliberate: first make the source semantics executable, then change the
+representation for a specific engineering purpose.
+
+\section{Separate Syntax, Checked Facts, and Lowered Form}
+
+The parser's \texttt{TypeSyntax} is notation. The checker's \texttt{Type}
+is a unification result. A backend's representation may be a C struct, a
+bytecode operand, or a register class. Keeping these three kinds of data
+apart prevents a common mistake: treating a printed annotation as though
+it were a verified type, or treating a source identifier as though it were
+a resolved address.
+
+The expression node has a type pointer that starts null and is filled by
+the standalone checker. Only a successful check makes those annotations
+usable; failed checks leave a partially annotated tree. Child pointers
+preserve source structure. A lowering pass may
+consume the tree without mutating it; if it annotates nodes, it should
+state whether the annotations are arena-owned and whether two passes may
+share them. The checker's arena owns its types and must outlive consumers
+of those annotations. For the interpreter, the tree itself is the executable
+program, so freeing the arena invalidates every closure that retains a
+function body.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Representation & Preserves & Omits or leaves implicit \\
+\hline
+Source text & Spelling, comments, layout & Binding and type facts \\
+Parse AST & Expression structure and spans & Inferred types, resolved constructors \\
+Checked AST (library) & Inferred type links and declarations & Control-flow edges, machine operands \\
+Bytecode (design) & Explicit instructions and operands & Source layout, most type syntax \\
+C output (design) & Host implementation & Source-level diagnostics and spans \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Name the Lowering Contract Before Writing It}
+
+A lowering from checked AST to bytecode must state how it represents
+locals, closures, constructors, and effects. It must preserve evaluation
+order and must not silently change integer overflow behavior. If the
+source \texttt{+} is defined to report overflow, a backend that emits native
+wrapping addition has changed the language. If the source \texttt{+} wraps, a
+backend that traps has also changed it. The contract belongs in the
+language definition, not in a comment in the emitter.
+
+For each AST node, write the expected stack or register effect. For
+example, an integer literal pushes one value; a binary operation evaluates
+its left then right operands and replaces them with one result; a call
+evaluates the callee and arguments in order. A closure constructor captures
+the current environment. A match evaluates its subject once, not once per
+arm. These small decisions determine whether the lowered program can be
+compared with the evaluator.
+
+\Cref{fig:visual-459} shows the intended checked AST as a hub rather than a
+final artifact. The evaluator can interpret it directly because it ignores
+type annotations; a future bytecode compiler would lower it, and a future
+C emitter would translate it. The shared contract is the source semantics,
+not a shared data structure for every backend.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (source) at (0,0) {Source};
+  \node[tome box] (parse) at (2.6,0) {Parse AST};
+  \node[tome box dark] (checked) at (5.6,0) {Checked AST};
+  \node[tome box accent] (interp) at (8.8,1.6) {Interpreter};
+  \node[tome box accent] (bc) at (8.8,0) {Bytecode};
+  \node[tome box accent] (c) at (8.8,-1.6) {C emitter};
+  \draw[tome arrow] (source) -- (parse);
+  \draw[tome arrow] (parse) -- (checked);
+  \draw[tome arrow] (checked) -- (interp);
+  \draw[tome arrow] (checked) -- (bc);
+  \draw[tome arrow] (checked) -- (c);
+\end{tikzpicture}
+\caption{The proposed backend interfaces share a checked source representation; bytecode and C emission remain designs.}
+\label{fig:visual-459}
+\end{figure}
+
+\section{Keep Source Spans Through Every Copy}
+
+A backend error is much less useful if it can only say ``unsupported
+construct''. Keep the originating span on lowered instructions and on
+generated regions that correspond to a source expression. A bytecode
+instruction can carry an index into a span table; a C emitter can write
+comments with source locations before a function. This metadata is not
+needed for execution, but it is needed for debugging and for tests that
+must identify the first failing source node.
+
+Do not invent a new source location for a synthesized helper. A runtime
+helper may have no source span, but the call site that required it should.
+A generated C type name can be fresh; a generated diagnostic must still
+point to the source that caused the generation.
+
+\begin{verbatim}
+// Proposed lowering pseudocode; no lowering routine exists yet.
+lower(expr, ctx) -> instruction list
+  case INT(n): emit PUSH_INT n
+  case VAR(x): emit LOAD_LOCAL ctx.slot(x)
+  case BINARY(op,l,r):
+      lower(l); lower(r); emit BINOP op
+  case IF(c,t,e):
+      lower(c); emit JUMP_IF_FALSE else_label
+      lower(t); emit JUMP end_label
+      else_label: lower(e)
+      end_label: emit NOP
+  case MATCH(s, arms):
+      lower(s) once; emit MATCH constructor_table
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Trace a Checked Expression Into Two Views}
+
+Take \texttt{fn add(x: int, y: int) = x + y;}. The parse AST stores a
+\texttt{DECL\_FN} declaration with two parameter annotations and a binary
+body node with \texttt{TOK\_PLUS}. The standalone checker attaches
+\texttt{int} to that body and its operands; it does not replace the
+declaration with an \texttt{EX\_FN} expression. The interpreter
+reads the binary node and performs checked integer addition. The bytecode design
+would emit a load of each parameter slot followed by an add instruction.
+The C emitter would emit a function with two \texttt{int64\_t} parameters
+and checked addition to agree with the interpreter's overflow behavior.
+
+None of these views is the ``real'' program in a way that makes the
+others irrelevant. The source expression defines the obligation; the
+checked AST records the static facts; the backend chooses a representation.
+A test can compare observable results, but it cannot compare internal
+temporary names across backends and expect a meaningful agreement.
+
+\section{Decide When a New IR Is Justified}
+
+A new IR is justified when a pass needs facts that the current
+representation does not expose, or when the cost of recovering those
+facts dominates the pass. Control-flow graphs make dominance and liveness
+natural. SSA makes definitions and uses explicit. A closure-converted IR
+makes capture slots explicit. A bytecode form makes dispatch and operand
+stack behavior explicit. Adding all of these at once would obscure which
+change solved which problem.
+
+For SysML, the AST is enough for a correctness-first interpreter, and a
+successful standalone check supplies additional static facts.
+The next representation should be introduced with a contract, a printer,
+a validator, and a differential test against the interpreter. That is more
+work than writing a second evaluator, but it is the work that makes the
+new representation trustworthy.

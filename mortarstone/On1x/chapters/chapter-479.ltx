@@ -1,0 +1,150 @@
+\section{Put the Pieces in One Build}
+
+The capstone is not a new language feature. It is a review of the
+artifacts the tutorial has built: the lexer, parser, checker or its
+specified interface, interpreter, runtime, and any backend that is ready.
+A clean build should compile the C sources, run the tests, and execute a
+small example. The exact set of passing tests is more important than the
+number of features claimed.
+
+Start from a clean checkout and follow the README. Run the frontend test,
+then the interpreter tests, then the CLI on an example. Inspect the AST
+dump for the example and the runtime output. If a backend is not present,
+the CLI should say so rather than silently falling back to a different
+semantics.
+
+\section{Run One Program End to End}
+
+Use a program that exercises constructors, matching, a closure, and an
+explicit allocation. Recursion is tested separately by
+\texttt{examples/factorial.sysml}. The following is the runnable
+\texttt{examples/capstone.sysml} fixture:
+
+\begin{verbatim}
+type Option = None | Some(int);
+
+fn add(x: int, y: int) -> int = x + y;
+fn make_adder(n: int) = fn(x: int) => add(n, x);
+
+fn main() -> int = {
+  let f = make_adder(40);
+  let v = f(2);
+  print_int(v);
+  let p = alloc(8);
+  store(p, v);
+  print_int(load(p));
+  free(p);
+  match Some(v) with
+  | None => 1
+  | Some(x) => if x == 42 then 0 else 2
+  end
+};
+\end{verbatim}
+
+From \texttt{sysml/}, run \texttt{make \&\& make test}, then
+\texttt{../build/sysml/sysml examples/capstone.sysml}.
+The expected output is two lines, both 42, and the process status is 0;
+\texttt{tests/run.sh} checks both observations.
+If the parser rejects the file, fix the parser or the example before
+changing the expected output. If the interpreter returns a different
+value, inspect the closure environment and the constructor match. The
+point of the capstone is to follow an observation back to a phase.
+
+\section{Record What Is Implemented and What Is Designed}
+
+A tutorial project should publish a status table. A reader needs to know
+whether a chapter describes executable code, a tested design, or a
+proposed extension. The table can be short:
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Area & Status & Evidence \\
+\hline
+Lexer/parser & Implemented & \texttt{tests/frontend.c} \\
+Type checker & Integrated CLI/library & \texttt{tests/typecheck.c} \\
+Tree evaluator & Runnable subset & \texttt{examples/capstone.sysml} \\
+CLI & Implemented & \texttt{tests/run.sh} via \texttt{make test} \\
+VM & Unavailable & \texttt{--vm} rejection test \\
+C emitter & Unavailable & \texttt{--emit-c} rejection test \\
+Modules & Not implemented & Qualified-name rejection in frontend tests \\
+FFI & Builtins only & \texttt{extern-boundary} test \\
+Self-hosting & Roadmap only & C sources; no SysML compiler \\
+\hline
+\end{tabular}
+\end{center}
+
+Do not mark a row ``implemented'' because a chapter contains pseudocode.
+Do not mark it ``tested'' because one example ran. The evidence column
+should name a command or a test file that a reader can run.
+
+\texttt{--check} parses and checks without executing; the checker library
+is also tested directly by \texttt{make test}. There are no VM/C differential tests, module
+loader, or bootstrap targets. The ring buffer in the preceding case study
+requires a new primitive and is not counted as an executable example.
+
+\Cref{fig:visual-479} shows the capstone as a loop: change a phase, run the
+oracle, inspect the observation, and update the claim. A feature is not
+finished until the loop closes.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box dark] (change) at (0,0) {change};
+  \node[tome box] (build) at (3,0) {clean build};
+  \node[tome box] (test) at (6,0) {tests};
+  \node[tome box accent] (claim) at (9,0) {claim};
+  \draw[tome arrow] (change) -- (build);
+  \draw[tome arrow] (build) -- (test);
+  \draw[tome arrow] (test) -- (claim);
+  \draw[tome arrow] (claim) -- ++(0,-1.6) -| (change);
+\end{tikzpicture}
+\caption{A capstone claim is supported by a clean build, a test, and an observable result.}
+\label{fig:visual-479}
+\end{figure}
+
+\section{Review the Language, Not Just the Code}
+
+Ask whether the source language still matches \texttt{sysml/DESIGN.md}. A
+feature added during implementation may have changed the grammar or the
+runtime contract without a chapter update. Ask whether the diagnostics
+name the failed phase and source span. Ask whether every backend either
+implements a feature or rejects it explicitly.
+
+Ask what a reader can extend without breaking the tutorial. A good
+extension has a clear seam: a new type, a new bytecode instruction, a new
+foreign conversion, or a new module interface. A bad extension reaches
+into every file and changes the meaning of an existing construct. The
+seam is part of the design.
+
+% Annotated walkthrough
+\section{Debug the Capstone Failure}
+
+If the first print is 42 and the second is not, the failure is in the
+pointer round-trip, not the closure. If both prints are 42 but the status
+is 2, the failure is in the match result. If the program fails before
+printing, inspect the frontend or runtime diagnostic and the binding of
+\texttt{f}; there is no inferred-type dump in this executable.
+Use the smallest failing expression, not the whole file.
+
+Keep a log of the commands and their observations. A claim such as
+``the evaluator supports closures'' should point to a test that creates
+two closures and calls them in different orders. A claim such as ``the C
+emitter handles arithmetic'' should point to generated C that compiles and
+runs, not to a chapter listing.
+
+\section{Leave a Reproducible Starting Point}
+
+The final repository should contain the source, build instructions, tests,
+and a small set of examples. Generated files belong under \texttt{build/}.
+The README should state the supported subset and the known limitations.
+A reader should be able to reproduce the capstone observations without
+guessing which optional backend is installed.
+
+The tutorial's conclusion is not that SysML is a production language. It
+is that a language is a chain of explicit contracts: syntax, binding,
+typing, evaluation, representation, and failure. Each contract can be
+implemented, tested, and revised. The reader who can follow one small
+language through that chain can evaluate a larger one without being
+impressed by unexplained machinery.

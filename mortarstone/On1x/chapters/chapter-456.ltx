@@ -1,0 +1,156 @@
+\section{Give Systems Operations a Precise Type}
+
+SysML's primitive operations are ordinary identifiers, given the following
+types by the standalone checker. The interpreter binds their runtime values
+at the start of a program; user functions and local bindings can shadow
+them. Their types are the interface between the language and the host:
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Name & Type & Observable obligation \\
+\hline
+\texttt{print\_int} & \(\texttt{int} \to \texttt{unit}\) & Write a decimal form and newline \\
+\texttt{print\_string} & \(\texttt{string} \to \texttt{unit}\) & Write bytes, then newline \\
+\texttt{putchar} & \(\texttt{int} \to \texttt{int}\) & Write one byte; return byte-converted result \\
+\texttt{read\_byte} & \(() \to \texttt{int}\) & Read one byte or EOF \\
+\texttt{alloc} & \(\texttt{int} \to \texttt{ptr}\) & Return storage of requested size \\
+\texttt{load} & \(\texttt{ptr} \to \texttt{int}\) & Read one eight-byte cell \\
+\texttt{store} & \((\texttt{ptr},\texttt{int}) \to \texttt{unit}\) & Write one eight-byte cell \\
+\texttt{free} & \(\texttt{ptr} \to \texttt{unit}\) & Release an allocation exactly once \\
+\hline
+\end{tabular}
+\end{center}
+
+The empty parameter list means a zero-argument call, \texttt{read\_byte()},
+not a call with one unit argument. The interpreter converts
+\texttt{fputc}'s result to \texttt{unsigned char}, so \texttt{putchar}
+does not preserve the host's negative EOF result on output failure.
+
+The types do not specify ownership, alignment, or bounds. A production
+language would need a richer pointer type and a memory model that says
+when a load is defined. This tutorial deliberately exposes the gap: the
+programmer is responsible for allocating enough bytes and for not using a
+pointer after release. A chapter that adds regions or a borrow checker is
+describing an extension, not repairing a hidden guarantee of the reference
+runtime.
+
+\section{Evaluate Arguments Once and in Order}
+
+The evaluator computes every call argument before applying the callee.
+For \texttt{print\_int(load(p))}, it evaluates \texttt{p}, then performs
+the load, then calls the primitive. For ordinary calls the callee is
+evaluated first; for a two-argument primitive it
+evaluates left to right. This order is part of the tutorial semantics even
+though C itself leaves some argument evaluation order unspecified. The C
+emitter must introduce temporaries if it needs the same order; emitting
+the source AST directly as a C expression would not establish it.
+
+Primitive dispatch happens at a narrow boundary. The interpreter represents
+builtins as tagged values, so a function call does not need a special AST
+node for every operation. The evaluator still checks arity and value tags
+at runtime; the CLI currently evaluates the parse AST without invoking
+the standalone checker. A successfully checked program should satisfy the
+arity and tag checks, but
+the error path must remain correct for malformed input and for future
+backends.
+
+\section{Make Allocation and Release Visible}
+
+The allocator returns a pointer to zero-filled storage. The tutorial's
+\texttt{load} and \texttt{store} copy \texttt{sizeof(int64\_t)} host bytes
+into or out of the first cell (eight bytes on the tutorial host).
+They do not know the original allocation size, so even this access requires
+an allocation large enough for the cell. \texttt{free}
+passes the address to the host allocator and clears the pointer value held
+by that particular runtime value. It cannot clear other copies of the same
+address stored in an independently created value. Ordinary variable aliases
+share the same \texttt{Value *}, so they observe the cleared pointer too;
+a subsequent load still has no null-pointer guard.
+
+\Cref{fig:visual-456} shows the four operations as a state transition.
+The important distinction is between the pointer value and the storage it
+names. Rebinding the pointer name does not free the cell. Freeing the cell
+does not establish safe invalidation of every possible address copy. An
+ownership extension would make that distinction enforceable; it is not
+implemented by this runtime.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (alloc) at (0,0) {\texttt{alloc(8)}};
+  \node[tome box dark] (cell) at (3.2,0) {zeroed cell};
+  \node[tome box] (store) at (6.4,1.2) {\texttt{store(p,42)}};
+  \node[tome box] (load) at (6.4,-1.2) {\texttt{load(p)}};
+  \node[tome box accent] (free) at (9.6,0) {\texttt{free(p)}};
+  \draw[tome arrow] (alloc) -- (cell);
+  \draw[tome arrow] (cell) -- (store);
+  \draw[tome arrow] (cell) -- (load);
+  \draw[tome arrow] (store) -- (free);
+  \draw[tome arrow] (load) -- (free);
+\end{tikzpicture}
+\caption{The pointer value names a cell; store and load change the cell, while free releases it.}
+\label{fig:visual-456}
+\end{figure}
+
+\section{Keep Host Failure Separate From Language Failure}
+
+\texttt{alloc} can fail in a real program. The reference implementation's
+allocation helper terminates the process on failure, which is adequate for
+a tutorial but not a language-level exception. A design with a
+\texttt{result} type would require the checker and every caller to account
+for failure. \texttt{read\_byte} returns the host's end-of-file value as an
+integer, so callers must know the host convention. These are boundary
+decisions, not accidental implementation details.
+
+A C emitter must respect the same boundary. It can call the host
+\texttt{malloc}, but it must decide what a null result means and whether
+the emitted program checks it. It can emit \texttt{memcpy} for an
+unaligned cell, or require alignment and document that requirement. The
+source language's type system does not settle either question.
+
+% Annotated walkthrough
+\section{Inspect the Primitive Table in C}
+
+The interpreter binds primitives as tagged values before user functions
+are installed. The dispatch function begins with a sequence of name and
+arity checks:
+
+\begin{verbatim}
+if (!strcmp(name,"alloc")) {
+    if (n != 1 || args[0]->kind != V_INT || args[0]->as.i <= 0)
+        fail(c, sp, "alloc expects a positive byte count");
+    Value *v = value(c, V_PTR);
+    v->as.ptr = xcalloc(c, 1, (size_t)args[0]->as.i);
+    return v;
+}
+if (!strcmp(name,"load")) {
+    if (n != 1 || args[0]->kind != V_PTR)
+        fail(c, sp, "load expects a pointer");
+    int64_t z;
+    memcpy(&z, args[0]->as.ptr, sizeof z);
+    return vint(c, z);
+}
+\end{verbatim}
+
+The \texttt{memcpy} is deliberate. A C cast from a \texttt{void *} to an
+integer pointer would impose an alignment requirement that the source
+language does not state. The tutorial's allocation is suitably aligned in
+practice, but the emitted code should not rely on an unstated assumption.
+
+Run a program that stores 42 and loads it twice. Then run one that frees
+the pointer and attempts a second use only as an isolated negative experiment.
+The second is outside the contract: the implementation has no bounds or
+liveness diagnostic for this access, and it may fault in host C.
+
+\section{Explain the Gap Between Types and Contracts}
+
+The primitive table is small because the tutorial's systems boundary is
+small. It demonstrates the separation between a typed name and a
+representation: \texttt{ptr} does not say what is stored there, and
+\texttt{int} does not say whether arithmetic overflow traps. A real
+systems language must decide those questions in its specification. Keep
+those decisions in the chapters that introduce the corresponding feature,
+rather than letting a C implementation detail become the language
+definition by accident.

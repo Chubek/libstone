@@ -1,0 +1,148 @@
+\section{Optimize Only What the Semantics Permit}
+
+An optimization is a program transformation justified by a semantic
+relation and a cost model. Removing a dead \texttt{let} is legal only if
+its initializer has no observable effect. Folding \texttt{1 + 2} is legal
+only if the source's integer semantics agree with the folded result,
+including overflow. Inlining a function is legal only if parameter
+evaluation order and binding semantics are preserved.
+
+The implemented optional pass in \texttt{sysml/src/opt.c}, declared in
+\texttt{sysml/include/opt.h}, recursively folds literal integer arithmetic,
+unary minus, and boolean negation on a diagnostic-free AST. It preserves
+source spans and type attachments and leaves operations that would trap
+in place. It uses the same checked-arithmetic compiler builtins as the
+evaluator. It is compiled by \texttt{make}, but the CLI does not invoke it.
+Dead-let elimination, purity analysis, branch simplification, and the
+larger checked-AST pipeline below remain proposed extensions. Each proposed
+pass needs a precondition and tests. A pass that cannot prove purity must leave the
+node alone. This is slower than an aggressive optimizer and much easier to
+trust.
+
+\section{Make Purity a Checked Property}
+
+For dead-code removal, an initializer must read no mutable state, perform
+no observable effects, and terminate without a diagnostic. Merely reading
+no mutable state is insufficient: \texttt{1 / 0} must not be discarded. Integer
+literals, booleans, unit, and variables whose bindings are immutable are
+pure. A call is pure only if the callee is known pure and every argument is
+pure. \texttt{print\_int}, \texttt{store}, \texttt{free}, and
+\texttt{alloc} are effectful for this analysis. A pointer load is
+effectful because another write may change the cell.
+
+The checker can compute a conservative purity flag or the optimizer can
+recompute it on the AST. Do not infer purity from the absence of a
+semicolon or from a function name. A user function named \texttt{print} can
+still be pure; a function named \texttt{id} can call an effectful helper.
+The analysis must follow the definition.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Transformation & Precondition & What can go wrong \\
+\hline
+Constant fold & Pure operands and matching overflow rule & Folding a trapping expression \\
+Dead-let removal & Initializer total, effect-free, unused & Dropping an effect \\
+Branch simplification & Condition pure and constant & Removing an effectful branch \\
+Copy propagation & No intervening write to the source & Stale value \\
+Inlining & Arity/order and capture semantics preserved & Duplicated effects \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Preserve Evaluation Order Through Rewrites}
+
+Consider \texttt{let x = print\_int(1); 0}. The binding is unused, but the
+initializer prints. Removing the let changes the output. A dead-let pass
+must either keep the initializer as a statement or refuse the rewrite. If
+the language has no statement form after lowering, the pass must preserve
+the effect in another way.
+
+Consider \texttt{let x = 1; let y = x + x; y}. Copy propagation can
+replace both uses with 1. That is safe because the binding is immutable
+and the expression is pure. If \texttt{x} were a mutable cell, the second
+use might observe a different value. The tutorial's locals are immutable,
+which makes this particular rewrite simple; a future mutable-local feature
+must revisit it.
+
+\Cref{fig:visual-473} shows the proposed pass pipeline. Each pass has an input
+contract and an output contract. A pass that changes the representation
+must not be treated as a simple AST rewrite.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (in) at (0,1.3) {checked AST};
+  \node[tome box dark] (fold) at (2.7,0) {fold};
+  \node[tome box dark] (dead) at (5.4,0) {dead let};
+  \node[tome box] (out) at (8.1,1.3) {checked AST};
+  \draw[tome arrow] (in) -- (fold);
+  \draw[tome arrow] (fold) -- (dead);
+  \draw[tome arrow] (dead) -- (out);
+\end{tikzpicture}
+\caption{A pass pipeline is a sequence of contracts, not a list of transformations applied without preconditions.}
+\label{fig:visual-473}
+\end{figure}
+
+\section{Test the Counterexample, Not Just the Win}
+
+A constant-folding test should include a case that folds and a case that
+must not fold because an operand is effectful. A dead-let test should
+include an unused pure binding and an unused effectful call. A branch test
+should include a constant condition and a condition that the optimizer
+cannot prove constant.
+
+A useful test suite also compares the optimized program's output with the
+unoptimized program's output. If the optimizer changes the result, the
+test has found a bug; if it changes only the AST dump, the test has found
+an implementation detail. Keep the oracle at the semantic level.
+
+Proposed multi-pass pseudocode; the implemented pass only folds literals.
+Its standalone tests in \texttt{sysml/tests/opt.c} compare interpreter
+stdout, status, and diagnostics before and after folding, including
+side effects, short circuiting, and overflow refusals. The \texttt{make test}
+target builds and runs them; the CLI itself does not apply the pass.
+
+\begin{verbatim}
+optimize(expr):
+  expr = fold_constants(expr)
+  expr = remove_dead_lets(expr)
+  return expr
+
+fold_constants(BINARY(op, INT(a), INT(b))):
+  if op is arithmetic and operands do not trap
+     and result is representable:
+      return INT(evaluate(op, a, b))
+  return BINARY(op, fold_constants(a), fold_constants(b))
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Trace a Fold and a Refusal}
+
+Source: \texttt{let x = 2 + 3; let y = print\_int(x); y}. Constant
+folding turns \texttt{2 + 3} into 5. Dead-let elimination cannot remove
+\texttt{x} before the print uses it. The \texttt{y} binding is used as the result, and its initializer prints;
+a dead-let pass must preserve the call. Even if the body were 0 instead of
+\texttt{y}, the printing initializer would prevent deletion.
+
+In the proposed dead-let extension, now consider
+\texttt{let z = 1 + 2; 7}. Folding yields \texttt{let z = 3; 7};
+dead-let elimination removes the binding because 3 is pure and unused.
+The result is 7. If \texttt{z} were initialized by \texttt{alloc(8)}, the
+binding could not be removed because allocation is observable in this
+tutorial's runtime contract (it may fail, and it returns a pointer).
+
+\section{Know When Not to Optimize}
+
+An optimizer that cannot prove a precondition should do nothing. That is
+not a failure. It is the correct behavior under uncertainty. A later
+analysis may prove more, but the optimizer must be able to explain why a
+transformation is legal before applying it.
+
+For a systems language, optimization interacts with memory, overflow,
+traps, and foreign calls. Each of those is an effect or a semantic
+boundary. Start with pure arithmetic and immutable locals. Add a pass only
+with a proof obligation and a counterexample test. The result will be a
+small optimizer that a reader can audit, which is more valuable in a
+tutorial than an unverified collection of rewrites.

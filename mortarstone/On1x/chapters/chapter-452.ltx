@@ -1,0 +1,124 @@
+\section{Turn Bytes Into Tokens With Locations}
+
+The lexer in \texttt{sysml/src/lexer.c} takes a null-terminated source
+buffer and returns one token at a time. Its state records a byte offset,
+a line, and a column. A token span is a half-open byte interval together
+with the one-based line and column of its first byte. Lines recognize LF,
+CR, and CRLF, counting CRLF once. Columns count bytes; a tab advances one
+column. These coordinates are sufficient to locate an error without
+pretending to compute terminal display widths.
+
+Identifiers use ASCII letters and underscore initially, then also digits.
+Keyword recognition happens after the full identifier is consumed. Thus
+\texttt{if} is a keyword but \texttt{iffy} is an identifier. Primitive names
+such as \texttt{alloc} remain identifiers: their signatures and runtime
+behavior belong to later phases. A dot is a token reserved for future
+qualification, so accepting the token does not enable module syntax.
+
+\section{Resolve the Edges Around Integers and Operators}
+
+Minus is always a separate token. Combining a sign with an integer in the
+lexer would make the meaning of \texttt{n-1} depend on whitespace or lexer
+context. Both \texttt{n-1} and \texttt{n - 1} instead yield the same three
+tokens. The parser chooses binary subtraction or unary negation.
+
+Integer tokens carry an unsigned magnitude limited to $2^{63}$. This one
+extra magnitude permits the spelling of the smallest signed 64-bit value.
+A positive occurrence of that magnitude is rejected by the parser; a
+minus immediately followed by it becomes \texttt{INT64\_MIN}. The literal
+\texttt{0x2a} has magnitude 42. The lexer checks multiplication and addition
+before accumulating each digit, so source overflow never relies on
+undefined signed arithmetic in C.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Source & Token observation & Result \\
+\hline
+\texttt{n-1} & Identifier, minus, integer & Binary operator left to parser \\
+\texttt{-0x2a} & Minus, magnitude 42 & Unary negative hexadecimal \\
+\texttt{0x} & Missing hexadecimal digit & Lexical diagnostic \\
+\texttt{12abc} & Invalid suffix & Lexical diagnostic \\
+\texttt{a<=b} & One comparison token & Longest operator recognized \\
+\texttt{a\&b} & Lone ampersand & Lexical diagnostic \\
+\hline
+\end{tabular}
+\end{center}
+
+Equality, inequality, comparisons, arrows, and Boolean operators use
+one-character lookahead. For example, \texttt{=} can begin equality or a
+function arrow, or remain the declaration and binding delimiter.
+\texttt{|} separates variants and match arms, while \texttt{||} is Boolean
+or. The lexer consumes only the characters belonging to the chosen token.
+
+\section{Decode Strings Without Losing Their Length}
+
+Strings support escaped backslash and quote, newline, carriage return,
+tab, a zero byte, and a two-digit hexadecimal byte escape. Raw newlines
+and unknown escapes are errors. The decoded representation carries both
+a pointer and a byte length because a zero byte is legal string data.
+Passing such a string to a C routine that relies only on a terminating
+zero would silently truncate it; later runtime and emitter interfaces
+must preserve the explicit length.
+
+\Cref{fig:visual-452} separates the raw slice, which remains a borrowed
+view of source, from decoded bytes copied into the arena. Token text is
+not a C string. AST identifiers are copied before the source can be
+released. Block comments are nonnested, and an unterminated comment
+reports the location of its opening delimiter.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (raw) at (0,0) {Source slice};
+  \node[tome box dark] (lex) at (3.4,0) {Decode escape};
+  \node[tome box accent] (bytes) at (7,1) {Bytes in arena};
+  \node[tome box] (span) at (7,-1) {Original span};
+  \draw[tome arrow] (raw) -- (lex);
+  \draw[tome arrow] (lex) -- (bytes);
+  \draw[tome arrow] (raw) to[bend right=18] (span);
+\end{tikzpicture}
+\caption{Decoded values retain a source location without borrowing their storage from the source buffer.}
+\label{fig:visual-452}
+\end{figure}
+
+% Annotated walkthrough
+\section{Trace the Position Update}
+
+The following lines are from \texttt{take} in
+\texttt{sysml/src/lexer.c}; they run after a nonzero byte is observed.
+
+\begin{verbatim}
+++l->pos;
+if (c == '\r') {
+    if (peek(l) == '\n') ++l->pos;
+    ++l->line; l->column = 1;
+}
+else if (c == '\n') {
+    ++l->line; l->column = 1;
+}
+else ++l->column;
+\end{verbatim}
+
+For a CRLF pair, the offset advances twice but the line advances once.
+For a decoded newline escape, source scanning consumes a backslash and
+the letter \texttt{n}; the source line does not advance merely because
+the resulting string contains a newline byte. This distinction is easy
+to lose when string decoding and coordinate tracking share a loop.
+
+\section{Make Lookahead and Errors Predictable}
+
+A lexer state can be copied to obtain lookahead. The parser normally
+holds the current token while its lexer is positioned after that token.
+Copies share the arena and diagnostic sink, so speculative scanning can
+allocate decoded strings or report lexical errors; it is not a
+transactional rollback API. Ordinary parsing consumes error tokens after
+the lexer reports them and continues toward a declaration boundary.
+
+Every erroneous non-EOF token consumes input, including an unexpected
+character. An unterminated comment or string eventually reaches EOF.
+These progress rules prevent a diagnostic loop from repeatedly inspecting
+the same byte. The frontend tests check CRLF coordinates, escaped zero
+bytes, comment termination, magnitude limits, and invalid suffixes in
+addition to the successful tour program.

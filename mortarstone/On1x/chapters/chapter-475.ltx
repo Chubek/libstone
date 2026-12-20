@@ -1,0 +1,141 @@
+\section{Make the Implementation Explain Itself}
+
+A debugging facility is not a substitute for a specification, but it makes
+the specification observable. SysML's first tool is the AST dump. It shows
+the parser's structure without pretending that the tree is an execution
+trace. A second tool is the diagnostic printer, which attaches a source
+span to a frontend or checker failure; the driver labels detected runtime
+failures separately.
+A third, proposed tool is a step or trace mode in the interpreter or VM.
+Only the AST dump and existing frontend/runtime diagnostics are available
+in the current CLI. Type dumps, bytecode dumps, and execution traces below
+are extension designs, not implemented flags.
+
+The dump should be deterministic. Do not print host pointers, allocation
+addresses, or hash-table iteration order. Use stable names for constructors
+and type variables, and print spans when they distinguish two similar
+nodes. A test can then compare a dump across runs without depending on the
+host.
+
+\section{Separate Structural Views From Runtime Traces}
+
+An AST dump answers ``what did the parser build?'' A bytecode dump answers
+``what did the lowering emit?'' A runtime trace answers ``which instruction
+or expression executed with which values?'' These are different views.
+Printing all three in one unstructured stream makes a failure harder to
+locate.
+
+For the tree interpreter, a trace can print the expression kind, source
+line, and result tag. For the VM, print the program counter, opcode, stack
+depth, and source span. For generated C, emit comments or a span table.
+The trace should be optional; normal execution must not pay for formatting.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+View & Answers & Cost \\
+\hline
+AST dump & Syntax and annotations & Time, no execution \\
+Type dump & Inferred schemes & Requires checker \\
+Bytecode dump & Lowered instructions & Requires lowering \\
+Runtime trace & Executed path and values & Slows execution \\
+Diagnostic & First failed obligation & Stops the phase \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Report the First Causal Failure}
+
+When several phases could fail, report the first one that prevents a
+valid program. Do not run the evaluator after a type error. Do not emit C
+after an unsupported lowering. A cascade of secondary errors is usually
+noise; the reader needs the first cause.
+
+Within a phase, report a source span that identifies the offending
+expression. If a failure is relational, such as an argument against a
+parameter, attach the span to the argument and name the parameter in the
+message. If a failure has no source location, such as an invalid VM
+opcode, say that it is an implementation failure rather than inventing a
+line.
+
+\Cref{fig:visual-475} shows the diagnostic path from a source span to a
+phase-specific message. The runtime is not a fallback for a checker that
+should have rejected the program.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (span) at (0,1.5) {source span};
+  \node[tome box dark] (phase) at (3.2,0) {failed phase};
+  \node[tome box] (msg) at (6.4,1.5) {diagnostic};
+  \node[tome box accent] (stop) at (6.4,-1.5) {stop pipeline};
+  \draw[tome arrow] (span) -- (phase);
+  \draw[tome arrow] (phase) -- (msg);
+  \draw[tome arrow] (phase) -- (stop);
+\end{tikzpicture}
+\caption{A diagnostic binds a source location to the first failed phase and stops the pipeline.}
+\label{fig:visual-475}
+\end{figure}
+
+\section{Keep Debug Output Out of the Language}
+
+A trace is an implementation view. The language does not promise that a
+particular trace line appears for a particular expression unless the
+language defines an observable event. Do not let tests depend on trace
+formatting that the specification does not fix. If a tool exposes a
+machine-readable trace, document it as an interface with a version.
+
+Do not print secrets or unrelated source text from a debug dump. A compiler
+that embeds whole source files in diagnostics can leak data. Print the
+span and a short line excerpt only when the tool's user asked for it.
+
+The following trace instrumentation is pseudocode for that extension;
+its helper functions are not part of the current evaluator.
+
+\begin{verbatim}
+if (trace) {
+    fprintf(stderr, "exec %s at %u:%u\n",
+            expr_kind_name(e->kind), e->span.line, e->span.column);
+}
+Value *v = eval(c, env, e);
+if (trace) {
+    fprintf(stderr, "  -> %s\n", value_kind_name(v->kind));
+}
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Debug a Closure Capture Error}
+
+Consider a hypothetical capture bug with the proposed trace enabled.
+A program returns 1 from a closure that should return 3. The AST dump
+shows the correct body and the correct parameter. The trace shows the
+closure being created with an environment, then called with a different
+argument. The capture name is present, but its value is 1, not 2.
+
+Inspect the environment at creation. If the closure captured the caller's
+frame after the maker returned, the value may have been reused. If the
+closure captured the global environment, the local \texttt{step} is
+missing and lookup found a different binding. The trace should print
+environment frames by stable labels, not by addresses, so the reader can
+see which frame supplied the value.
+
+The fix belongs in closure construction, not in the debug printer. A
+printer that hides the wrong capture makes the bug harder to find. A
+printer that exposes stable frame identities makes the ownership mistake
+visible.
+
+\section{Use the Compiler's Own Errors as Tests}
+
+Every diagnostic you intend users to see should have a test that triggers
+it and checks the span and message category. This is especially important
+for unsupported backends: a feature that is rejected should say so
+clearly. A crash or a wrong answer is not a diagnostic.
+
+The current \texttt{tests/run.sh} checks a stable \texttt{--dump-ast}
+fixture and both successful and malformed \texttt{--check} inputs. The
+latter mode parses and type-checks, so an unbound name fails there as it
+does during default execution. The runner also tests both
+unavailable-backend diagnostics. When tracing is implemented, add a trace fixture marked as a
+tooling test, not a language semantics test. These observations keep the
+capstone's claims tied to runnable evidence.

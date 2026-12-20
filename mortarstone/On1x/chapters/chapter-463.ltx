@@ -1,0 +1,151 @@
+\section{Lower One Source Construct at a Time}
+
+\noindent\textbf{Design work, not an implemented backend.} The repository
+currently executes parsed ASTs using \texttt{sysml/src/interp.c}; it has
+no bytecode compiler, verifier, VM, or VM trace mode. The CLI rejects
+\texttt{--vm} with ``VM backend is specified but not built in this
+reference'' and exit status 2. All instruction tables, algorithms,
+figures, and traces in this chapter describe a proposed extension.
+The current CLI type-checks before evaluation; this chapter adds a
+proposed backend below that checked AST. \texttt{make test} runs frontend,
+checker, interpreter, and optimizer tests, not interpreter/VM differential
+execution.
+
+Lowering is a translation between representations with an explicit
+contract. For SysML, the source of truth is the checked AST and its
+operational semantics. The target is a bytecode program with a value
+stack, frames, and a constructor table. The lowering must say what each
+source form becomes and which runtime state it may observe.
+
+Start with literals and variables. An integer literal pushes an immediate.
+A variable reads a local slot or a captured environment entry. A
+top-level function reference produces a closure value. These rules look
+small, but they decide how names become indices and how a closure obtains
+its environment. A later pass should not have to guess what a slot means.
+
+\section{Compile Declarations Into a Module Image}
+
+A program is more than a sequence of expressions. It declares types,
+external functions, and functions. The compiler first builds symbol tables
+for those declarations, then assigns frame slots, then emits code. A
+constructor table is part of the module image: it maps constructor
+identity to type, arity, and a runtime representation. Two modules that
+declare the same constructor name must not collide merely because their
+source spellings match.
+
+The module image also records entry points. The command-line driver needs
+to find \texttt{main}; a library embedding might need another exported
+function. Emitting a `main` symbol blindly would confuse the language's
+entry point with the host C entry point. Keep the distinction explicit in
+the image and in the generated C.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Source declaration & Image entry & Lowered obligation \\
+\hline
+\texttt{type T = C(int)} & constructor descriptor & Stable identity and arity \\
+\texttt{extern fn f(...)} & foreign symbol & Host ABI and failure policy \\
+\texttt{fn f(...)} & code label + frame size & Parameters, captures, result \\
+Program & entry point & Module initialization and \texttt{main} \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Respect Evaluation Order and Effects}
+
+A lowering that evaluates the right operand before the left changes a
+program with effects. A lowering that duplicates an expression changes the
+number of times an effect occurs. A lowering that discards a value still
+has to preserve effects that produced it. These are not optimizations; they
+are correctness conditions for the translation.
+
+For a call, evaluate the callee, then the arguments left to right, then
+invoke. For a match, evaluate the subject once, then select an arm. For a
+\texttt{let}, evaluate the initializer before extending the environment.
+For a block, evaluate each expression in order and keep the last value.
+Write these rules beside the lowering code so that a later optimization
+can be checked against them.
+
+\Cref{fig:visual-463} shows a declaration being lowered into separate
+tables and code. The code does not contain source names; the debug table
+does. A verifier can therefore check slot and constructor references
+without depending on source spelling.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (decls) at (0,1.7) {Declarations};
+  \node[tome box] (sym) at (-3,0) {symbol table};
+  \node[tome box] (ctors) at (0,0) {constructor table};
+  \node[tome box] (code) at (3,0) {code array};
+  \node[tome box dark] (image) at (0,-1.8) {module image};
+  \draw[tome arrow] (decls) -- (sym);
+  \draw[tome arrow] (decls) -- (ctors);
+  \draw[tome arrow] (decls) -- (code);
+  \draw[tome arrow] (sym) -- (image);
+  \draw[tome arrow] (ctors) -- (image);
+  \draw[tome arrow] (code) -- (image);
+\end{tikzpicture}
+\caption{Lowering separates names, constructor identities, and executable code into explicit tables.}
+\label{fig:visual-463}
+\end{figure}
+
+\section{Handle Closures and Frames}
+
+A function's bytecode needs a frame layout: parameters, locals, and any
+temporary slots. A closure needs a capture vector. A call site must pass
+the closure and the arguments in the layout the callee expects. If the
+compiler uses a linked environment instead of a flat frame, the layout is
+a chain of environment records; if it uses slots, the compiler must
+resolve each free variable to a capture index.
+
+The tutorial's interpreter avoids this pass by evaluating AST nodes with
+an environment chain. A bytecode lowering cannot avoid the decision. It
+can choose the simplest valid design: every closure captures the entire
+current environment, and every lookup walks that chain at runtime. That
+is slower than computing capture sets, but it is a correct starting point
+and makes the environment representation explicit.
+
+\begin{verbatim}
+lower_function(f):
+  frame = new_frame(f.params)
+  for each local declaration:
+      frame.allocate(slot)
+  body = lower(f.body, frame)
+  emit(RETURN)  // lower left the body result on the stack
+  return Code(label=f.name, frame=frame)
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Trace a Let and a Call}
+
+Lower \texttt{let x = 2; f(x)} in a context where \texttt{f} is a
+one-argument function. Evaluate 2 and store it in a local slot. Load the
+closure for \texttt{f}, then load the slot as the argument. Call with one
+argument. The stack after the call contains the result. If the call is in
+tail position, a later optimization may replace call-plus-return with a
+tail call; that is a separate transformation with its own condition.
+
+Now make the initializer effectful: \texttt{let x = print\_int(1); 2}.
+The lowering must still perform the print, even though the binding's value
+is not used by the result. Dead-code elimination must not remove an
+effectful initializer. A purity analysis may prove the print pure only if
+the language defines printing as unobservable, which it does not.
+
+\section{Validate the Image Before Running It}
+
+A bytecode verifier checks instruction boundaries, stack depths at merge
+points, local slot ranges, constructor references, and call arities. It
+does not prove that the source program was well typed; that was the
+checker's job. It proves that the lowered image is internally coherent.
+Both checks matter because a compiler bug can produce a well-formed but
+wrong image, and a verifier can catch only the structural part.
+
+The first differential test should use a program with no closures, no
+ADTs, and no effects: arithmetic and conditionals. Add closures, then
+constructors, then memory. Each addition should have a test that the
+interpreter and VM agree on the common subset. A construct that the VM
+rejects must produce a clear unsupported-feature diagnostic, not a wrong
+answer.

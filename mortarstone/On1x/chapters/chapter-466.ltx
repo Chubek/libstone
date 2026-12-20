@@ -1,0 +1,152 @@
+\section{The ABI Is a Contract Between Generated Code and the Host}
+
+A calling convention says where arguments go, who cleans up, how results
+are returned, and which registers or stack slots survive a call. On
+x86-64 System V, integer arguments use registers in a specified order,
+floating-point arguments use another set, and the stack must be aligned.
+The C compiler handles these details for ordinary C functions. A language
+emitter must either produce ordinary C calls or reproduce the ABI exactly.
+
+This chapter proposes the first route: emit C functions and let the host
+C compiler implement the platform ABI. There is no C emitter or general
+foreign-symbol resolver in the reference executable; the wrappers and ABI
+tests below are extension designs. This is not a claim that SysML's
+source-level calling convention is the C ABI. It is a compilation
+strategy. A SysML closure with a captured environment is not an ordinary
+C function pointer; the emitter must generate a wrapper or a struct that
+the host call can accept.
+
+\section{Separate Source Calls From Host Calls}
+
+A source call invokes a SysML closure or a built-in primitive. In the
+proposed foreign interface, a host call would invoke a foreign function
+declared with \texttt{extern fn}. They can share syntax, but the
+obligations differ. A source closure has a language-level arity and an
+environment. A host function has a C prototype, a symbol, and a platform
+calling convention. An \texttt{extern} declaration is a promise about the
+host symbol; the language checker cannot verify the C implementation.
+
+The parser accepts \texttt{extern fn} declarations, but
+\texttt{interp\_program} does not install them as callable bindings.
+Only its fixed primitive table connects to host operations; declaring an
+arbitrary host symbol does not make it callable. The proposed foreign
+interface should begin with a narrow set of integer and pointer types.
+A string is not a C string;
+it has a length and may contain NUL. Converting it requires an explicit
+copy or a borrow with a documented lifetime. A pointer passed to C must
+remain valid for the duration of the call, and the C function must not
+retain it unless the interface says it may.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Boundary issue & Proposed rule & Production concern \\
+\hline
+Argument registers & Host C compiler chooses & Match platform ABI exactly \\
+Closure call & Generated wrapper & Environment + code pointer \\
+String & Length-bearing value & Encoding, NUL, ownership \\
+Pointer lifetime & Call-scoped borrow & Pinning, GC, threads \\
+Failure & Return/status convention & Exceptions, errno, unwinding \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Generate Wrappers Instead of Casting Function Pointers}
+
+A C cast cannot turn a closure struct into a function pointer. Calling
+through an incompatible function-pointer type is also undefined. Use a
+wrapper with the exact C prototype instead. For a callback into SysML, it
+receives C arguments, converts them to SysML values, calls the closure,
+and converts the result back. An outgoing foreign-call wrapper performs
+the opposite conversions around a call to the host function. A captured
+callback additionally needs an explicit context argument or a documented
+registration mechanism; a bare C function pointer cannot carry captures.
+A closure call inside generated C
+can use an explicit environment parameter rather than pretending to be a
+bare function pointer.
+
+This wrapper also gives the implementation a place to check arity and
+value tags. A production compiler might erase those checks after proving
+the source type correct; a tutorial should keep them visible and test
+their failure paths.
+
+\Cref{fig:visual-466} shows the three frames: language call, generated
+wrapper, and host C function. The wrapper is not a source-level function;
+it is an artifact of the boundary. Its source location should still be
+recorded so a failure can point to the \texttt{extern} declaration or call.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (call) at (0,1.5) {SysML call};
+  \node[tome box dark] (wrap) at (3.2,0) {generated wrapper};
+  \node[tome box] (host) at (6.4,1.5) {C function};
+  \node[tome box accent] (ret) at (6.4,-1.5) {converted result};
+  \draw[tome arrow] (call) -- (wrap);
+  \draw[tome arrow] (wrap) -- (host);
+  \draw[tome arrow] (host) -- (ret);
+  \draw[tome arrow] (ret) -- (call);
+\end{tikzpicture}
+\caption{A generated wrapper isolates the language representation from the host calling convention.}
+\label{fig:visual-466}
+\end{figure}
+
+\section{Test the ABI With Small, Deliberate Programs}
+
+A useful ABI test has one argument, four arguments, and a mixture of
+integer and pointer values. It checks that the returned value reaches the
+source-level caller and that the host function sees the expected bytes.
+For a closure, it checks that the captured environment survives the call
+and that two closures with different captures do not share state.
+
+Do not test the ABI by inspecting generated assembly unless the chapter is
+about assembly. Test the observable call. If the emitted C compiles with
+warnings, fix the warnings; an implicit function declaration is a silent
+ABI assumption. Compile with the same flags the tutorial documents.
+
+\begin{verbatim}
+extern fn putchar(c: int) -> int;
+
+fn main() -> int = {
+    putchar(65);
+    0
+};
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Trace One Foreign Call}
+
+The source declares \texttt{putchar} with one integer argument and an
+integer result. The parser records that annotation; the current
+\texttt{--check} mode only checks the frontend, not the foreign ABI or
+types. The example prints \texttt{A} through the preinstalled primitive,
+which exists even without the declaration. In \texttt{src/interp.c}, this
+primitive calls \texttt{fputc} on the configured output stream, casts its
+result to \texttt{unsigned char}, and then constructs a SysML integer.
+Consequently a host \texttt{EOF} result loses its negative error value;
+a source test for a negative result cannot detect that failure. An emitter
+that simply widens C's \texttt{putchar} result would differ here. A
+future adapter must either preserve the implemented conversion or change
+the primitive contract and tests together. It must also define how an
+arbitrary 64-bit argument is converted to C's \texttt{int}.
+
+The wrapper must not pass a pointer to a temporary string and let the host
+retain it. The proposed foreign interface is call-scoped. A function
+that stores the pointer needs a different contract and a way for the
+language to keep the storage alive. That is an ownership feature, not a
+small ABI detail.
+
+\section{State the Unsupported Cases}
+
+A foreign function with a struct-by-value argument, a variadic signature,
+a callback that outlives the call, or a thread-affine runtime is outside
+the proposed boundary. General foreign calls are themselves
+unsupported by the current executable. The compiler should reject those
+declarations or mark them unsupported before code generation. Do not emit
+a plausible C cast and hope that the platform ABI makes it work.
+
+The chapter's contribution is the discipline of naming the boundary. Once
+the boundary is explicit, adding a new foreign type is a reviewable change
+to the checker, the runtime conversion, and the tests. Without it, every
+new declaration becomes an untested platform experiment.

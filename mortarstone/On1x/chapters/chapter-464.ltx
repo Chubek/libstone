@@ -1,0 +1,160 @@
+\section{Make the Dispatch Loop Boring}
+
+\noindent\textbf{Design work, not an implemented backend.} The repository
+currently executes parsed ASTs using \texttt{sysml/src/interp.c}; it has
+no bytecode compiler, verifier, VM, or VM trace mode. The CLI rejects
+\texttt{--vm} with ``VM backend is specified but not built in this
+reference'' and exit status 2. All instruction tables, algorithms,
+figures, and traces in this chapter describe a proposed extension.
+The current CLI type-checks before evaluation; this chapter adds a
+proposed backend below that checked AST. \texttt{make test} runs frontend,
+checker, interpreter, and optimizer tests, not interpreter/VM differential
+execution.
+
+A stack VM is a loop over instructions. Each iteration reads an opcode,
+reads any operands, performs the operation, and advances the instruction
+pointer. The loop should be small enough to inspect and regular enough
+that a verifier can reason about stack depth. Clever dispatch techniques
+can come later; the first version should make the state transition clear.
+
+The VM state has a program counter, a value stack, a call stack, and a
+current frame. A frame records the function's local base, its return
+address, and the closure environment needed for lookup. The value stack
+may grow; the implementation must check capacity before pushing. A failed
+check is a runtime failure with a source span if one is available.
+
+\section{Choose a Calling Protocol}
+
+A simple protocol pushes the callee and arguments, then a call instruction
+creates a frame and jumps to the callee's entry. A return instruction
+restores the caller's frame and pushes the result. The callee's arity is
+checked against the call's argument count. The frame's local slots are
+initialized to a distinct uninitialized value, not to zero, so an
+uninitialized read cannot masquerade as an integer zero.
+
+For closures, the frame also records the capture environment. A lookup of
+a free variable either reads a capture slot or walks the environment
+chain, depending on the lowering. The VM must not use the host C call
+stack to store a language closure's captured environment; a returned
+closure must outlive the host frame that created it.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+VM state & Purpose & Failure if corrupted \\
+\hline
+Program counter & Next instruction & Invalid jump or operand read \\
+Value stack & Operands and results & Underflow or type mismatch \\
+Call stack & Return frames & Return to wrong caller \\
+Frame locals & Parameters and locals & Uninitialized or out-of-range slot \\
+Constructor table & Identity and arity & Wrong field layout or missing arm \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Define Every Runtime Failure}
+
+Integer overflow, division by zero, invalid pointer operations, wrong
+argument counts, unbound names, and non-exhaustive matches are language
+failures that the VM must report. Stack underflow and invalid bytecode are
+implementation failures that the verifier should prevent. A VM that
+segfaults on either category is not a useful oracle.
+
+The current evaluator reports arithmetic overflow, division by zero,
+wrong argument counts, unbound names, and unmatched constructors through
+\texttt{fail}. It does not diagnose undersized allocations or loads and
+stores after release; those can cause undefined host behavior. Its
+recursion uses the C stack, with no depth guard. Thus the stronger failure
+policy above is a design goal, not an existing safety guarantee.
+
+The reference interpreter uses a longjmp-based failure path for compact
+error propagation. A VM can use an explicit status code per instruction or
+a checked error state. Either is acceptable if the source span is
+preserved and the process exits with a nonzero status. Do not use
+\texttt{abort} for an ordinary language error; it prevents tests from
+distinguishing the failure from a crash.
+
+\Cref{fig:visual-464} shows one dispatch iteration. The diagram is
+deliberately small: fetch, decode, execute, advance. Everything else in
+the VM is support for the operations that the loop invokes.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (fetch) at (0,0) {fetch};
+  \node[tome box] (decode) at (2.7,0) {decode};
+  \node[tome box dark] (exec) at (5.4,0) {execute};
+  \node[tome box] (advance) at (8.1,0) {advance};
+  \draw[tome arrow] (fetch) -- (decode);
+  \draw[tome arrow] (decode) -- (exec);
+  \draw[tome arrow] (exec) -- (advance);
+  \draw[tome arrow] (advance) -- ++(0,-1.4) -| (fetch);
+\end{tikzpicture}
+\caption{One dispatch iteration: fetch, decode, execute, advance; the state is explicit at every step.}
+\label{fig:visual-464}
+\end{figure}
+
+\section{Optimize Only After the Oracle Agrees}
+
+A VM is a good place to measure dispatch overhead, but optimization
+before differential agreement is premature. First make the VM produce the
+same observable results as the interpreter on the supported subset. Then
+measure instruction counts and stack traffic. A superinstruction or a
+computed-goto dispatch may improve throughput, but it must not change
+failure behavior or evaluation order.
+
+Keep a trace mode that prints the program counter, opcode, stack depth, and
+source span. The trace is a debugging view; it is not part of the language
+semantics. A test should not depend on a particular trace unless the
+chapter explicitly documents that trace as an observable interface.
+
+\begin{verbatim}
+while (pc < code_len) {
+    Instr in = code[pc++];
+    switch (in.op) {
+    case PUSH_INT: push(INT(in.imm)); break;
+    case ADD: {
+        Value b = pop_int(); Value a = pop_int();
+        push(checked_add(a, b)); break;
+    }
+    case JUMP_IF_FALSE:
+        if (!pop_bool()) pc = in.target; break;
+    case CALL:
+        call(in.argc); break;
+    case RETURN:
+        return_from_frame(); break;
+    default:
+        vm_error("invalid opcode");
+    }
+}
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Trace a Recursive Call}
+
+In the proposed protocol, evaluating \texttt{fact(3)} first pushes the
+closure for \texttt{fact}, then 3, calls it, and enters a
+frame with \texttt{n = 3}. The body compares \texttt{n <= 1}; false, so it
+loads \texttt{n}, calls \texttt{fact(n - 1)}, multiplies the result by
+\texttt{n}, and returns. The recursive call creates another frame. A
+return pops only that frame and restores the caller's program counter.
+
+Inspect the call stack after the second recursive call. The frames should
+show distinct \texttt{n} values, not one shared slot. If the implementation
+stores locals in a single global array indexed only by slot number, the
+recursive frames will overwrite one another. The frame base must be
+adjusted for each call.
+
+\section{Make the VM Comparable to the Interpreter}
+
+The VM should expose a small API: compile a program, run it with an output
+sink and an input source, and return a status. The harness can then run
+both backends on the same fixture and compare output, exit status, and
+failure category. Do not compare internal instruction counts unless the
+test is specifically about the compiler.
+
+Completing this design would give SysML a second executable implementation
+and enable differential testing. Today only the tree-walking evaluator is
+available. A future disagreement would provide a concrete counterexample
+for debugging; it would not by itself identify which backend was wrong.

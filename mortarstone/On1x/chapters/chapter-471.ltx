@@ -1,0 +1,171 @@
+\section{Errors Are Part of the Operational Semantics}
+
+A language error is not an implementation accident. Division by zero,
+integer overflow, a failed match, an out-of-range conversion, and a failed
+allocation all need a defined observable behavior. For detected runtime failures, \texttt{interp\_program} returns a failure
+status with a line/column diagnostic; the CLI prints it and exits nonzero.
+This does not cover unchecked pointer access or every host arithmetic
+corner case. That is one choice;
+returning a result value, throwing an exception, or trapping are others.
+Future VM and C backends must preserve this policy; neither backend is
+currently executable.
+
+The tutorial uses a fail-fast diagnostic for runtime errors. It does not
+promise that every error is recoverable. A production language may add a
+\texttt{result} type or an exception mechanism, but then every function
+type and every foreign boundary changes. Do not add recovery in one
+backend and leave another aborting.
+
+\section{Separate Static Rejection From Runtime Failure}
+
+The intended static semantics would reject unbound names, arity errors,
+obvious type mismatches, and unknown constructors. Others depend on values:
+division by zero, overflow, a failed allocation, or a non-exhaustive match
+on a value that the checker could not prove exhaustive. A runtime check is
+still useful even when the checker is sound, because it protects against
+compiler bugs and, in a future VM, malformed bytecode.
+The current CLI's \texttt{--check} mode parses and type-checks without
+executing. Unbound names and call arity/type errors are rejected before
+the evaluator runs; value-dependent failures remain runtime diagnostics.
+
+A runtime failure should identify the operation and the source span. It
+should not print a host address as if it were a source location. If the
+error occurs in generated C, keep a span table or a comment mapping the
+generated line back to the source. A message that says only ``abort'' is
+not a language diagnostic.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Failure & Phase & Reference behavior \\
+\hline
+Unbound name & Runtime & Fail on lookup \\
+Wrong arity & Runtime & Fail at call \\
+Integer overflow & Runtime & Fail with operation and span \\
+Division by zero & Runtime & Fail with operation and span \\
+Non-exhaustive match & Runtime & Fail when no arm matches \\
+Allocation failure & Runtime & Report failed evaluator calloc \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Do Not Use C Undefined Behavior as a Language Error}
+
+Signed integer overflow in C is undefined. If SysML wants a checked error,
+the implementation must check before the operation; relying on the host
+to trap is not portable. A null pointer dereference is also undefined in
+C, not a language-level exception. The interpreter's pointer operations
+are checked only for the runtime tag, not for liveness or bounds.
+Addition, subtraction, and multiplication use checked compiler builtins;
+division and remainder check both zero and the
+\texttt{INT64\_MIN / -1} or \texttt{INT64\_MIN \% -1} overflow case.
+The optional literal folder likewise leaves these operations in place so
+execution reports the original diagnostic.
+
+A panic mechanism can be implemented with \texttt{longjmp} or with an
+explicit status propagation. The interpreter uses \texttt{longjmp} to keep
+the evaluator compact; a library embedding might prefer status returns.
+A production implementation must restore runtime state and release
+temporary resources according to its contract. The reference evaluator
+currently leaks its allocated values and environments on both success and
+failure; its \texttt{longjmp} path provides no cleanup or language unwinding. A panic that leaves a half-updated global table is a
+bug even if the process exits.
+
+\Cref{fig:visual-471} illustrates the intended separation of a future
+static rejection, a runtime
+diagnostic, and a host failure. The first two are language behaviors; the
+third is outside the language unless the FFI contract maps it.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (check) at (0,1.4) {checker};
+  \node[tome box] (run) at (3.2,0) {runtime};
+  \node[tome box dark] (panic) at (6.4,1.4) {language failure};
+  \node[tome box] (host) at (6.4,-1.4) {host failure};
+  \draw[tome arrow] (check) -- node[left,font=\small]{reject} (run);
+  \draw[tome arrow] (run) -- (panic);
+  \draw[tome dashed] (run) -- (host);
+\end{tikzpicture}
+\caption{In the proposed checked pipeline, the checker rejects statically; the runtime reports value-dependent failures; host failure needs an explicit interface.}
+\label{fig:visual-471}
+\end{figure}
+
+\section{Test the Failure Category, Not Only the Exit Code}
+
+A test for division by zero should assert that the process failed, that
+the message names division, and that the span points to the division
+expression. Under the implemented static semantics, a test for an unbound name
+should assert that the checker failed before any output was produced.
+Today lookup fails only when evaluated, possibly after earlier output.
+These are different obligations.
+If both merely return status 1, a regression can move the failure to the
+wrong phase without being noticed.
+
+Test overflow at \texttt{INT64\_MAX + 1} and \texttt{INT64\_MIN - 1}.
+Test a match with a missing constructor. Test a call with too few and too
+many arguments. Test an allocation request of zero or a negative size if
+the reference implementation defines that as an error. Keep host-dependent
+cases out of the portable suite or mark them explicitly.
+
+The following excerpt matches the error-buffer guards in
+\texttt{sysml/src/interp.c}. These runtime failure tests are recommended
+coverage; the current shell runner checks malformed syntax, unbound names,
+invalid main results, division by zero, and an unbound extern call, but
+not this full error matrix.
+
+\begin{verbatim}
+static void fail(Ctx *c, Span sp, const char *fmt, ...) {
+    va_list ap; va_start(ap, fmt);
+    if (c->errcap) {
+        int n = snprintf(c->err, c->errcap,
+                         "line %u:%u: ", sp.line, sp.column);
+        if (n < 0) n = 0;
+        if ((size_t)n < c->errcap)
+            vsnprintf(c->err + n, c->errcap - (size_t)n, fmt, ap);
+        else c->err[c->errcap - 1] = 0;
+    }
+    va_end(ap);
+    longjmp(c->fail, 1);
+}
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Trace a Non-Exhaustive Match}
+
+Source:
+
+\begin{verbatim}
+type Option = None | Some(int);
+fn unwrap(o: Option) -> int =
+  match o with | Some(x) => x end;
+\end{verbatim}
+
+A future checker can use the two constructors to report the missing
+\texttt{None} arm. The current evaluator performs no coverage checking;
+it reports a non-exhaustive match when \texttt{unwrap} is called with
+\texttt{None}. The fragment above needs a \texttt{main} declaration to
+run as a complete program. Both outcomes are language failures, but they occur at
+different phases and should be tested accordingly.
+
+A production language might make exhaustiveness a mandatory static check.
+The design contract calls for a coverage diagnostic rather than mandatory
+static rejection; implementing that diagnostic remains extension work. If the
+checker rejects, the runtime check remains as a defensive measure for
+malformed bytecode or a compiler bug. It should not be the only line of
+defense in a language that claims to check matches.
+
+\section{Recover Only Where the Semantics Allow It}
+
+A panic can be caught at a boundary if the runtime supports unwinding and
+the language defines which state survives. SysML does not. A host library
+that catches a host signal and continues is not implementing SysML
+exceptions. Keep recovery as a designed extension with its own typing
+rules and tests.
+
+The error chapter's conclusion is deliberately modest: each detected language failure should have
+a phase, a source span, and a defined category; future backends must not
+silently change that category. Host failures and the unchecked operations
+identified above remain outside that guarantee. That is enough to make later features debuggable,
+even without a full exception system.

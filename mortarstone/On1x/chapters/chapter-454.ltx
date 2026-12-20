@@ -1,0 +1,132 @@
+\section{Separate a Spelling From the Binding It Denotes}
+
+An identifier token answers which bytes the author wrote. A variable AST
+node answers where that spelling occurs in an expression. A binding
+answers which declaration gives the occurrence meaning. A runtime
+environment answers which value that declaration has in a particular
+activation. These are related questions, but substituting one answer for
+another is a common source of closure and shadowing errors.
+
+The frontend preserves names as arena-owned strings and occurrences as
+source spans. It does not intern strings or assign binding numbers.
+Consequently pointer equality is not a valid name comparison: two copies
+of \texttt{x} can have different addresses and the same spelling. The
+checker or resolver must compare string contents or explicitly introduce
+an intern table. Conversely, equal contents do not establish that two
+uses refer to the same binding.
+
+\section{Read Scope From the AST's Child Relationships}
+
+A nonrecursive \texttt{let} initializer is checked and evaluated in the
+outer environment. Its body is checked and evaluated in an environment
+extended with the new name. An anonymous function binds its parameters
+in its body. Each match arm binds its field variables in that arm's body,
+and those names are absent from other arms. A top-level recursive
+function needs a different rule: bind its own name monomorphically while
+checking the body, then generalize the completed declaration.
+
+The file \texttt{sysml/examples/frontend-scope.sysml} contains:
+
+\begin{verbatim}
+fn main() -> int = {
+  let x = 10;
+  let saved = fn(y: int) => x + y;
+  { let x = 20; print_int(x); };
+  saved(1)
+};
+\end{verbatim}
+
+Under lexical scope the print observes 20, and the call returns 11.
+The \texttt{x} used by the closure is the outer binding. Calling the
+closure from a place with another \texttt{x} must not change that choice.
+SysML has no assignment to immutable local bindings, so this example
+does not require mutable captured cells. Capturing an explicit pointer,
+however, still shares access to its allocated storage.
+
+\section{Trace Shadowing Without Replacing the Parent Environment}
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Program point & Nearest bindings & Lookup of \texttt{x} \\
+\hline
+Outer initializer & Previous environment & No new \texttt{x} yet \\
+After outer let & \texttt{x = 10} & Outer binding \\
+Closure creation & \texttt{x = 10} & Captured lexical parent \\
+Inside nested block & \texttt{x = 20}, outer parent & Inner binding \\
+After nested block & Outer bindings & Outer binding \\
+Closure call & \texttt{y = 1}, captured parent & Outer binding \\
+\hline
+\end{tabular}
+\end{center}
+
+\Cref{fig:visual-454} shows why entering a scope should extend an
+environment rather than overwrite an existing record in place. If closure
+creation retained a pointer to a mutable map and the nested block simply
+replaced its \texttt{x} entry, the closure would observe 20. Restoring that
+entry later would not fix a closure invoked inside the nested block.
+Persistent parent links or correctly managed scope frames avoid that bug.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box dark] (outer) at (4,2) {Outer: \texttt{x = 10}};
+  \node[tome box] (inner) at (0,0) {Block: \texttt{x = 20}};
+  \node[tome box accent] (closure) at (4,0) {Closure parent};
+  \node[tome box] (call) at (8,0) {Call: \texttt{y = 1}};
+  \draw[tome arrow] (inner) -- node[left]{parent} (outer);
+  \draw[tome arrow] (closure) -- (outer);
+  \draw[tome arrow] (call) -- (closure);
+\end{tikzpicture}
+\caption{Lookup walks lexical parent links. The nested block is not the closure's captured parent.}
+\label{fig:visual-454}
+\end{figure}
+
+% Annotated walkthrough
+\section{Inspect the Parser's Binding Representation}
+
+The following real excerpt from \texttt{sequence} in
+\texttt{sysml/src/parser.c} builds the binding and its continuation:
+
+\begin{verbatim}
+e=expr_new(p->arena,EX_LET,start);
+e->as.let.name=name(p);
+if(accept(p,TOK_COLON))
+    e->as.let.annotation=type_parse(p);
+expect(p,TOK_EQ);
+e->as.let.value=expression(p,0);
+expect(p,TOK_SEMI);
+e->as.let.body=sequence(p);
+\end{verbatim}
+
+The initializer and body are separate pointers. This is the representation
+that makes the scoping rule explicit to downstream consumers. In the
+example, \texttt{saved} appears inside the body of the outer \texttt{x}
+let. The inner block's let contains only its own remaining block; it does
+not enclose the final call to \texttt{saved}. Braces can disappear from
+the AST when grouping alone suffices, while the binding structure remains.
+
+\section{Use the Same Scope Rule With Different Payloads}
+
+The checker maps a value name to a type scheme, instantiating a generalized
+scheme at each use. The runtime maps a value name to a tagged value or
+another runtime binding representation. A constructor environment also
+needs its arity and result type; an arm's field binders get types from
+that constructor. These environment payloads differ even when their
+parent-link lookup rule is the same. Neither belongs in the lexer.
+
+This chapter specifies the obligations imposed by frontend syntax; the
+checker and evaluator chapters supply the concrete environment modules.
+If a later resolver adds binding IDs, it should preserve spelling and
+span for diagnostics. If a backend chooses local slots instead, closure
+conversion must connect each resolved binding to the correct capture or
+parameter slot. A spelling alone is insufficient as an activation index.
+
+Finally, keep lifetimes aligned. Parser names and bodies live in the AST
+arena. Checker schemes need their own documented lifetime. Runtime
+closures retaining AST bodies require that arena to outlive execution;
+closures retaining environment frames require those frames to outlive
+the creating call. Resetting a parser arena after parsing but before
+running an AST-based closure violates the interface even if the source
+buffer itself has already been safely released.

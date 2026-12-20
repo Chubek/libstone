@@ -1,0 +1,134 @@
+\section{Decide Whether Concurrency Is in the Language}
+
+SysML's reference runtime is single-threaded. That is a design boundary,
+not an oversight. A language can expose threads, actors, asynchronous
+tasks, or no concurrency at all. Each choice changes the type system, the
+runtime, and the foreign interface. A tutorial that adds a thread API
+without changing those layers would be demonstrating a library, not a
+language feature.
+
+All task APIs, message queues, and scheduling examples below are proposed
+extensions. No scheduler, thread-attachment protocol, or callback facility
+is implemented or tested by the reference runner.
+
+This chapter therefore separates three questions. What can a program
+express concurrently? What does the runtime guarantee about shared
+memory? How does a foreign call interact with the scheduler? A language
+must answer all three before it can claim a concurrency model.
+
+\section{Start With Noninterference}
+
+The simplest extension is isolated tasks that communicate by messages.
+Each task owns its local state; a message carries an immutable value or a
+transferable resource. There is no shared mutable heap between tasks, so a
+data race is not expressible. The runtime still needs a scheduler, queues,
+and a failure policy for a task that panics.
+
+A second design shares memory and provides locks or atomic operations.
+That requires a memory model: which writes become visible to which reads,
+and in what order. C11 atomics provide one vocabulary, but the language
+must define its own guarantees rather than saying ``whatever the host
+does.'' A data race in C is undefined; a language with shared memory must
+decide whether it is an error, a trap, or a defined nondeterministic
+behavior.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Model & Expressive cost & Runtime obligation \\
+\hline
+Isolated tasks + messages & Copies or transfers values & Queues, scheduling, failure \\
+Shared memory + locks & Blocking and deadlock possible & Memory model and lock protocol \\
+Actors & Per-actor state, message order & Mailboxes, supervision \\
+Async tasks & Suspension points and cancellation & Scheduler and cancellation safety \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Do Not Hide Blocking in a Foreign Call}
+
+A foreign function may block for an unbounded time. In a single-threaded
+runtime, that blocks the whole program. In a multi-threaded runtime, it
+blocks one worker; the scheduler may need another. The FFI declaration
+must say whether a call may block, whether it may call back into SysML,
+and whether it may run on any thread.
+
+A callback from a foreign thread is especially difficult. The runtime may
+not have a current SysML frame on that thread, and the garbage collector
+or environment chain may not be prepared for it. The reference builtins run synchronously on the evaluator's single thread;
+there is no callback boundary. A concurrent extension must
+add a thread-attachment protocol and test it.
+
+\Cref{fig:visual-472} shows a message-passing boundary. The shared arrow
+is absent on purpose: tasks do not share mutable local state in this
+design. A queue owns the messages until a receiver takes them.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box dark] (a) at (0,1.2) {task A};
+  \node[tome box dark] (b) at (6.4,1.2) {task B};
+  \node[tome box] (q) at (3.2,0) {message queue};
+  \node[tome box accent] (r) at (3.2,-1.7) {runtime scheduler};
+  \draw[tome arrow] (a) -- (q);
+  \draw[tome arrow] (q) -- (b);
+  \draw[tome arrow] (r) -- (q);
+\end{tikzpicture}
+\caption{Isolated tasks communicate through owned messages; a future scheduler must define ordering and failure observations.}
+\label{fig:visual-472}
+\end{figure}
+
+\section{Make Failure and Cancellation Explicit}
+
+A task can fail. Does the failure terminate the process, notify a
+supervisor, or return an error to a join handle? A task can be cancelled.
+At which points is cancellation allowed, and what happens to a held lock
+or a partially written message? These questions are part of the language
+model, not implementation details.
+
+If the runtime cannot answer them, it should not expose cancellation. A
+cancellation that tears down a thread at an arbitrary instruction can
+leave shared state inconsistent. A cooperative cancellation point is safer
+but requires the compiler and runtime to agree on where checks occur.
+
+Proposed API pseudocode (not accepted SysML syntax):
+
+\begin{verbatim}
+task = spawn(fn() => work());
+send(queue, 42);
+value = receive(queue);
+join(task);
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Trace a Message Without Shared State}
+
+Task A evaluates \texttt{send(queue, 42)}. The runtime copies or transfers
+the integer into a queue owned by the channel. Task B evaluates
+\texttt{receive(queue)} and gets a value. If the queue is bounded, the
+send may block until space is available; the language must define whether
+that is a scheduling point or an error. If the receiver has stopped, the
+send must fail or be discarded according to the channel's contract.
+
+Now make the message a pointer. If the pointer is copied, both tasks can
+access the same storage; the isolation claim is false. If ownership is
+transferred, task A must not use the pointer afterward. The type system
+needs an affine or linear discipline to enforce that transfer. A tutorial
+can describe the rule, but a runtime that merely copies the pointer has
+not implemented it.
+
+\section{Keep the Single-Threaded Reference Executable}
+
+The reference interpreter is single-threaded; a VM is not built yet.
+The evaluator's environments and heap operations provide no synchronization
+or documented concurrent embedding contract. Adding a thread that calls
+into the same runtime without a lock is outside the contract. The chapter
+should not claim thread safety that the tests do not establish.
+
+A future extension can add a scheduler and a message type, but it must
+also add tests for interleavings, failure, and shutdown. A single happy
+path with one producer and one consumer is a start, not a proof of a
+concurrency model. The same standard used for the sequential semantics
+applies here: define the observation, implement it, and test the failure
+cases.

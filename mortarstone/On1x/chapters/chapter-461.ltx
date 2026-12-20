@@ -1,0 +1,175 @@
+\section{Make Allocation Part of the Language, Not a Hidden Service}
+
+\noindent\textbf{Implementation status.} The primitives described here are
+implemented in \texttt{sysml/src/interp.c}. The allocation-header listing
+is an extension sketch. The current CLI has static type checking and
+runtime tag checks, but no pointer provenance, bounds, or liveness checks.
+
+Systems programming requires control over storage. SysML exposes
+\texttt{alloc}, \texttt{load}, \texttt{store}, and \texttt{free} as runtime-checked
+primitives. Their presence changes the language's obligations: a program
+can create aliases, retain an address after release, or access storage
+outside the requested size. The type \texttt{ptr} deliberately does not
+erase those obligations; it only says that the value names storage.
+
+A language with automatic collection would hide the release operation.
+A language with regions would tie release to a scope. A language with
+ownership would restrict aliases and uses. This tutorial chooses explicit
+release and documents the resulting hazards. That makes the memory model
+small enough to implement in a chapter and honest enough to discuss its
+limits.
+
+\section{Separate the Pointer From the Cell}
+
+The value of a pointer is an address. The cell is the storage at that
+address. In this evaluator, assigning a pointer to another binding shares the
+same boxed \texttt{Value}; it copies neither the box nor the cell.
+A write through either binding is observable through the other.
+\texttt{free} releases the cell and clears the address in that shared box,
+so all such aliases subsequently contain a null address. This is a detail
+of the reference implementation that a backend must account for.
+
+The tutorial's \texttt{load} and \texttt{store} operate on an eight-byte
+cell. This is a convention, not a general memory API. A real language
+would need a store of a declared type, a size, or a byte sequence.
+Without that information, the implementation cannot check bounds. The
+chapter should show the primitive's exact contract so that a reader does
+not infer a stronger guarantee from the word \texttt{ptr}.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Operation & Reads/writes & Not checked by the tutorial \\
+\hline
+\texttt{alloc(n)} & Allocates at least \(n\) bytes & Alignment beyond host malloc \\
+\texttt{store(p,v)} & First eight bytes at \(p\) & Whether \(p\) is live or large enough \\
+\texttt{load(p)} & First eight bytes at \(p\) & Whether \(p\) is live or large enough \\
+\texttt{free(p)} & Releases the allocation & Whether another alias remains \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{Preserve Evaluation Order Around Effects}
+
+\texttt{store(p, f(x))} must evaluate \texttt{p} and the argument in the
+source order, then perform the write. If the emitter translates this to a
+C expression where argument evaluation order is unspecified, a program
+with effects can change meaning. The interpreter evaluates explicitly in
+order, so it defines the tutorial's behavior. A backend that cannot match
+that order must introduce temporaries or reject the construct.
+
+The same issue applies to \texttt{free}. If an argument expression uses
+the pointer, the call must observe the value before release. Do not
+optimize a free across an observable load without a memory analysis. The
+tutorial's optimizer, if any, treats allocation operations as effects
+unless a chapter proves otherwise.
+
+\Cref{fig:visual-461} shows the distinction between a live pointer, an
+aliased pointer, and a released cell. The diagram is a model of the
+programmer's obligations, not a claim that the runtime maintains a
+liveness map.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box dark] (p) at (0,1) {\texttt{p}};
+  \node[tome box dark] (q) at (0,-.6) {\texttt{q = p}};
+  \node[tome box accent] (cell) at (4,0.2) {cell: 42};
+  \node[tome box] (free) at (8,0.2) {released};
+  \draw[tome arrow] (p) -- (cell);
+  \draw[tome arrow] (q) -- (cell);
+  \draw[tome arrow, dashed] (cell) -- node[above]{free} (free);
+\end{tikzpicture}
+\caption{Bindings share a pointer box; release invalidates the cell and clears the shared address.}
+\label{fig:visual-461}
+\end{figure}
+
+\section{Represent Memory in the Runtime}
+
+The interpreter's pointer value contains a host address. Allocation uses
+zero-filled storage; load and store copy a fixed-width integer with
+\texttt{memcpy}. Free passes the address to the host allocator and sets the
+pointer value to null. It does not maintain an allocation-size or liveness table. A repeated
+\texttt{free} through the same box calls the host \texttt{free(NULL)}, which
+is harmless; a later load or store through that box is still unchecked. A runtime that wanted to diagnose those mistakes would need
+a table of live allocations and a policy for stale addresses.
+
+An alternative representation uses an offset into an arena. That makes
+serialization and bounds checking easier but complicates interoperability
+with C libraries. A third uses handles with generation numbers, which can
+detect stale references at the cost of an indirection. Each choice has a
+different failure mode; the language definition must choose one rather
+than letting the C implementation decide by accident.
+
+This proposed allocation-header sketch is not the implementation in
+\texttt{interp.c}, and its returned address needs a corresponding release
+routine that recovers the header:
+
+\begin{verbatim}
+typedef struct Block {
+    size_t size;
+    unsigned char *bytes;
+    struct Block *next;
+} Block;
+
+void *alloc(size_t n) {
+    Block *b = malloc(sizeof *b + n);
+    if (!b) return NULL;
+    b->size = n;
+    b->bytes = (unsigned char *)(b + 1);
+    memset(b->bytes, 0, n);
+    return b->bytes;
+}
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Trace a Store, a Load, and a Release}
+
+Start with \texttt{p = alloc(8)}. The host returns a zeroed cell. Evaluate
+\texttt{store(p, 7)}: the source argument \texttt{p} yields the address;
+the literal yields an integer 7; the primitive copies the integer into the
+cell. Evaluate \texttt{load(p)}: the same address yields 7. Evaluate
+\texttt{free(p)}: the host allocation is released and the runtime pointer
+value becomes null.
+
+Now make a second binding \texttt{q = p} before the free. After
+\texttt{free(p)}, \texttt{q} shares the cleared box. A load through
+\texttt{q} would pass a null address to \texttt{memcpy} and is outside the
+contract. The tutorial does not promise a trap;
+it promises that the program has violated its memory discipline. A test
+that expects a particular crash is testing the host allocator, not the
+language.
+
+The \texttt{pointer-alias} regression in \texttt{sysml/tests/eval.c}
+allocates eight bytes, observes the initial zero, stores 42 through
+\texttt{p}, reads 42 through \texttt{q}, then frees through both aliases.
+It does not perform a load after release. Positive sizes below eight are
+accepted by \texttt{alloc}, but cannot safely be used with these cell
+operations; there is no bounds diagnostic.
+
+Strings use a different representation: a copied byte buffer and an
+explicit length. The \texttt{string-bytes} regression prints the three
+bytes \texttt{a}, NUL, \texttt{b}, followed by a newline;
+\texttt{print\_string} uses \texttt{fwrite}, not a NUL-terminated print.
+Equality currently compares string boxes by identity, not byte content:
+a binding equals itself, while two separately evaluated identical
+literals do not compare equal. Tuples, closures, pointers, and constructor
+values likewise use box identity; integers, booleans, and unit have value
+equality. These are current evaluator behaviors, not structural equality
+or an implemented string library.
+
+\section{State What Would Make the Model Safer}
+
+Three extensions are worth naming. A sized pointer or slice can check
+bounds. A region discipline can tie allocation to a lexical scope. A
+borrow checker can prevent use after free and conflicting mutation. None
+of them is a small change to the type checker alone: they also change the
+runtime representation and the diagnostics. A chapter that adds one should
+show the changed type rules, the changed representation, and a program that
+was accepted before but is rejected now, or vice versa.
+
+Until then, keep examples within the tutorial's contract and label any
+unsafe experiment. The point of a systems language is not to pretend that
+unsafe operations are safe; it is to make their costs and obligations
+visible.

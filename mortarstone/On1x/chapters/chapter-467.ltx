@@ -1,0 +1,184 @@
+\section{Begin With a Translation Unit You Can Inspect}
+
+A C emitter is a program that writes a C program. The first requirement is
+not clever code; it is a translation unit whose declarations, helper
+types, and entry point are visible. This chapter designs an extension,
+not a working backend: \texttt{--emit-c} currently reports that the C
+emitter is not built. All C and pseudocode listings below are proposed
+translations, not captured emitter output. The proposed emitter writes a
+header-like preamble with integer typedefs, a tagged value type if needed,
+runtime helper prototypes, and one C function per SysML function. The output should
+compile with a normal C11 compiler and should not depend on the SysML
+executable at run time.
+
+Emitting readable C has two benefits. A reader can compare the source and
+the generated code, and a test can compile the output independently. A
+compiler that emits only unreadable machine code makes the tutorial harder
+to teach, even if the code is faster. Readability is an engineering
+choice, not a claim about production quality.
+
+\section{Translate Expressions Without Changing Order}
+
+An expression emitter returns a C expression string and a type, or emits a
+temporary when the expression has an effect. For a pure arithmetic tree,
+\texttt{x + 1} can become \texttt{x + 1} only when a range proof rules
+out signed overflow; otherwise it needs checked addition. For a call with
+side effects,
+the emitter must not place the call in a C expression whose argument
+evaluation order is unspecified. The safe pattern is a sequence of
+temporary assignments. This sketch assumes integer operands and proposed
+helper functions:
+
+\begin{verbatim}
+int64_t t0 = sysml_eval_left();
+int64_t t1 = sysml_eval_right();
+int64_t t2 = sysml_add_checked(t0, t1);
+\end{verbatim}
+
+The interpreter evaluates an ordinary call's callee first and then its
+arguments from left to right. Binary operands, tuple fields, and
+constructor arguments also run from left to right. The operators
+\texttt{\&\&} and \texttt{||} short-circuit; temporaries for their
+right operands must remain inside the branch that needs them.
+
+The exact helper names depend on the proposed runtime. The important
+property is
+that the source order is preserved and that overflow behavior matches the
+language. If the language wraps, use unsigned arithmetic or a documented
+wrapping helper. If it traps, call a checked helper.
+
+\section{Emit Types and Constructors}
+
+A user type becomes a C struct with a tag and a union of variant layouts,
+or one struct per variant with a common header. A constructor expression
+allocates or initializes the appropriate layout. A match reads the tag,
+checks it against the expected constructor, and accesses only the active
+variant. A field access in the wrong arm is not a valid C access.
+
+Generated type names need a stable naming scheme. Use a module prefix and
+the source type name, and mangle characters that are not valid in C
+identifiers. Do not rely on source names being unique across modules; two
+modules may both declare \texttt{Option}. The tutorial's single-module
+subset can use a simpler scheme, but the emitter should leave a place for
+the module prefix.
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Source form & C shape & Required support \\
+\hline
+\texttt{int} literal & Signed constant expression & Handle \texttt{INT64\_MIN} separately \\
+arithmetic & checked helper or operator & Overflow policy \\
+\texttt{if} & C \texttt{if} plus temporaries & Preserve branch result \\
+tuple & generated struct & Field order and names \\
+constructor & tagged struct & Identity and arity \\
+closure & struct + code pointer & Captured environment \\
+\hline
+\end{tabular}
+\end{center}
+
+\Cref{fig:visual-467} shows the emitter's two outputs: declarations and
+function bodies. A test compiles both together; an emitter that writes a
+body but omits a helper declaration has not produced a translation unit.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (ast) at (0,1.5) {checked AST};
+  \node[tome box dark] (emit) at (3.2,0) {emitter};
+  \node[tome box] (decl) at (6.4,1.5) {declarations};
+  \node[tome box] (body) at (6.4,0) {function bodies};
+  \node[tome box accent] (cc) at (6.4,-1.6) {C compiler};
+  \draw[tome arrow] (ast) -- (emit);
+  \draw[tome arrow] (emit) -- (decl);
+  \draw[tome arrow] (emit) -- (body);
+  \draw[tome arrow] (decl) -- (cc);
+  \draw[tome arrow] (body) -- (cc);
+\end{tikzpicture}
+\caption{An emitter must produce a complete translation unit, not a fragment that happens to look like C.}
+\label{fig:visual-467}
+\end{figure}
+
+\section{Reject What You Cannot Represent}
+
+The emitter should maintain a supported-feature list. A closure with a
+captured pointer may be outside it. Nested patterns and foreign
+struct-by-value signatures already lie outside the current frontend
+subset; a future backend must not silently accept them either. On
+encountering one, report a source-span diagnostic and stop.
+Do not emit a C cast that compiles but violates the language's semantics.
+
+This is especially important for integer operations. C signed overflow is
+undefined; if SysML integers are checked, emitting \texttt{a + b} directly
+is wrong even if the test program happens to avoid overflow. Use a helper
+that checks before adding, or compile with a documented wrapping
+representation if the source says wrapping. The source contract decides.
+
+The following proposed pseudocode covers integer results and boolean
+conditions. Here \texttt{materialize} immediately emits a fresh local
+initialized from its argument, and recursive emission writes statements
+into the currently open C block. This keeps effects inside their branch.
+The literal helper uses \texttt{INT64\_MIN} for the minimum integer,
+\texttt{(-INT64\_C(m))} for other negative magnitudes, and
+\texttt{INT64\_C(n)} for nonnegative values; it does not paste a signed
+minimum literal into the macro. The preamble includes \texttt{stdint.h}.
+
+\begin{verbatim}
+emit_expr(e):
+  case INT(n): return signed_constant(n)
+  case VAR(x): return c_name(x)
+  case BINARY(TOK_PLUS,l,r):
+      a = materialize(emit_expr(l))
+      b = materialize(emit_expr(r))
+      return materialize("sysml_add_checked(" + a + ", " + b + ")")
+  case IF(c,t,e):
+      cond = materialize(emit_expr(c))
+      tmp = fresh()
+      emit("int64_t " + tmp + ";")
+      emit("if (" + cond + ") {")
+      yes = emit_expr(t)
+      emit(tmp + " = " + yes + ";")
+      emit("} else {")
+      no = emit_expr(e)
+      emit(tmp + " = " + no + ";")
+      emit("}")
+      return tmp
+\end{verbatim}
+
+% Annotated walkthrough
+\section{Trace the C for a Checked Addition}
+
+Source: \texttt{fn add(x: int, y: int) -> int = x + y;}. The checked AST
+would know that both operands are integers after type checking. The
+proposed emitter would write a C function with two \texttt{int64\_t}
+parameters and a call to a checked-add helper. The helper
+returns a status or aborts according to the language's failure contract.
+This declaration alone supplies no \texttt{main} and prints nothing.
+A source driver must explicitly call \texttt{print\_int(add(2, 3))} if
+printed output is wanted; an emitter must not invent that call.
+
+Inspect the generated file for the helper declaration. If it is missing,
+a conforming C11 compiler must diagnose the undeclared function;
+acceptance as an extension is not a valid translation. If the helper uses
+signed addition without a check, the emitted
+program's overflow behavior differs from the interpreter's. A test should
+include the boundary values, not only small positive integers.
+
+\section{Keep Source Spans in Comments}
+
+Before each generated function, write a comment with the source file and
+line range. Before a complex expression, write the source text in a
+comment when it is short and safe to include. Escape comment terminators,
+backslashes, and control bytes before embedding source text in C. Do not
+include a comment
+that terminates early or contains a newline that changes layout. A debug
+build can use these comments to map a C failure back to a SysML
+expression; a release build can strip them.
+
+The emitter is not the type checker. It may rely on checked types, but it
+must still avoid undefined C behavior in the translation. In particular,
+it must not assume that a C compiler evaluates arguments left to right,
+that signed overflow wraps, or that a pointer converted from an integer is
+valid. Those assumptions are language design decisions, and the emitter
+must implement the chosen decisions explicitly.

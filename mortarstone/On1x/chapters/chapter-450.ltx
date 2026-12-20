@@ -1,0 +1,125 @@
+\section{Choose a Contract Small Enough to Execute}
+
+SysML is the language we will carry from source text to execution in
+this tutorial. It combines expression-oriented ML syntax with explicit
+systems operations. A conditional produces a value; a function is a
+value that can capture its lexical environment; a pointer names storage
+obtained by an explicit allocation. The combination is useful because it
+forces the implementation to connect type inference, closures, and memory
+ownership without requiring a large surface language first.
+
+The executable agreement is \texttt{sysml/DESIGN.md}. When prose discusses
+an alternative, that discussion does not change the agreement. In
+particular, this tutorial's name is unrelated to the industrial modeling
+language of the same name. Our SysML is a small programming language whose
+reference implementation uses portable C11 and the C standard library.
+
+The starting declarations are algebraic types, external functions, and
+function definitions. Parameters and results may omit annotations. Local
+\texttt{let} bindings are immutable, and the final expression of a block
+supplies its value. A trailing semicolon discards that final value and
+makes the block return unit. Allocation and mutation through pointers are
+explicit operations, rather than assignment to local variables.
+
+\section{State the Boundaries Before Adding Features}
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Decision & Reference behavior & Deferred alternative \\
+\hline
+Integers & Signed 64-bit values & Arbitrary precision \\
+Local binding & Immutable lexical \texttt{let} & Mutable local cells \\
+Allocation & Explicit \texttt{alloc}/\texttt{free} & Automatic collection \\
+Patterns & Constructors with variable fields & Nested patterns \\
+Names & Unqualified identifiers & Qualified module paths \\
+Frontend & Hand-written C11 & Parser generator \\
+\hline
+\end{tabular}
+\end{center}
+
+These boundaries give later chapters something testable. For example,
+\texttt{load} and \texttt{store} operate on an eight-byte cell; they do not
+constitute a complete provenance or bounds discipline. A discussion of
+regions can explain how to improve that discipline, but must label the
+improvement as an extension. Likewise, concurrency is a boundary to
+analyze, rather than a promise that this small runtime contains a scheduler.
+
+The lexer recognizes a dot because it is reserved punctuation. The parser
+currently diagnoses its use in an expression. ASCII identifiers,
+nonnested block comments, and byte-based diagnostic columns are deliberate
+frontend policies recorded in \texttt{include/sysml.h}. None should be
+mistaken for a Unicode identifier or display-width specification.
+
+\section{Keep One Frontend for Several Execution Paths}
+
+\Cref{fig:visual-450} places the checker between parsing and every
+execution path. Successful parsing proves that an expression has a
+syntactic shape. It does not prove that a call has the right arity, that
+an identifier is bound, or that both sides of an addition are integers.
+Those are obligations of the checker. A backend that cannot implement a
+checked feature must issue an explicit unsupported-feature diagnostic.
+
+% Explanatory visual
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[tome diagram]
+  \node[tome box] (src) at (0,0) {Source};
+  \node[tome box] (ast) at (2.5,0) {Parse AST};
+  \node[tome box dark] (ty) at (5,0) {Check};
+  \node[tome box accent] (eval) at (8,1.5) {Evaluator};
+  \node[tome box accent] (vm) at (8,0) {Bytecode / VM};
+  \node[tome box accent] (c) at (8,-1.5) {C emitter};
+  \draw[tome arrow] (src) -- (ast);
+  \draw[tome arrow] (ast) -- (ty);
+  \draw[tome arrow] (ty) -- (eval);
+  \draw[tome arrow] (ty) -- (vm);
+  \draw[tome arrow] (ty) -- (c);
+\end{tikzpicture}
+\caption{The same source and typing decisions precede each execution path.}
+\label{fig:visual-450}
+\end{figure}
+
+The tree evaluator is the executable semantic reference. Comparing it
+with the VM is useful only when both accept the tested feature and start
+with equivalent inputs and fresh runtime state. Agreement between two
+backends cannot establish that the lexer recognized a literal correctly;
+frontend fixtures need independent expected tokens and AST shapes.
+
+% Annotated walkthrough
+\section{Make the Ownership Boundary Visible in C}
+
+The constructors in \texttt{sysml/src/ast.c} are intentionally small.
+This is a complete implementation excerpt, rather than a proposed API:
+
+\begin{verbatim}
+Expr *expr_new(Arena *a, ExprKind kind, Span span) {
+    Expr *e=arena_alloc(a,sizeof(*e));
+    e->kind=kind; e->span=span; return e;
+}
+\end{verbatim}
+
+The arena supplies zero-initialized, suitably aligned storage, so the
+inferred-type pointer starts as null. Children and lists are attached by
+the parser. All AST allocations, copied names, and decoded strings live
+until the arena is reset. There is no recursive AST destructor: releasing
+the arena releases the graph in one operation. A runtime closure that
+retains an AST body therefore requires the AST arena to remain alive.
+An arena reset is an ownership event, not merely a cache optimization.
+
+\section{Find the Implementation by Responsibility}
+
+The header publishes tokens, spans, syntactic annotations, expression and
+declaration shapes, diagnostics, and parsing entry points.
+\texttt{arena.c} handles allocation and diagnostics;
+\texttt{lexer.c} recognizes tokens; \texttt{parser.c} assembles syntax;
+\texttt{ast.c} constructs nodes and prints a readable structural dump.
+The type checker, evaluator, bytecode engine, C emitter, and command-line
+driver build on those shared shapes in their own modules.
+
+The frontend test in \texttt{sysml/tests/frontend.c} can run before the
+other modules exist. Its executable belongs under \texttt{build/sysml/},
+as do later compiler and book outputs. Keeping generated files there
+makes a source diff meaningful: a changed chapter or C file is not hidden
+among auxiliary files. The first milestone is a warning-free C11 frontend
+that rejects malformed input and exposes stable syntax to subsequent passes.
