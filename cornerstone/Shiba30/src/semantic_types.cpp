@@ -1,6 +1,7 @@
 #include "semantic.hpp"
 #include "tokens.hpp"
 
+#include <bit>
 #include <limits>
 #include <optional>
 #include <tuple>
@@ -47,6 +48,17 @@ const Type unknown{Form::unknown}, integer{Form::integer}, floating{Form::floati
     boolean{Form::integer, "bool"}, characterType{Form::integer, "char"},
     nullType{Form::nullptrType, "nullptr_t"};
 
+const Type integerTypes[] = {
+    Type(Form::integer, "int"), Type(Form::integer, "unsigned int"),
+    Type(Form::integer, "long"), Type(Form::integer, "unsigned long"),
+    Type(Form::integer, "long long"), Type(Form::integer, "unsigned long long"),
+};
+constexpr uint64_t integerLimits[] = {
+    std::numeric_limits<int>::max(), std::numeric_limits<unsigned int>::max(),
+    std::numeric_limits<long>::max(), std::numeric_limits<unsigned long>::max(),
+    std::numeric_limits<long long>::max(), std::numeric_limits<unsigned long long>::max(),
+};
+
 enum class Null { no, maybe, yes };
 enum class Lvalue { unknown, no, yes };
 struct Value {
@@ -87,14 +99,63 @@ bool scalar(Ty type) {
     return arithmetic(type) || type->form == Form::pointer || type->form == Form::nullptrType;
 }
 
+// Shiba30 uses host C integer widths. Leave enum, extended and bit-precise
+// promotions unresolved when this table cannot establish their result.
+size_t promotedIntegerIndex(Ty type) {
+    if (type->form == Form::integer) {
+        for (size_t i = 0; i < std::size(integerTypes); ++i)
+            if (type->name == integerTypes[i].name) return i;
+        if (one(type->name, {"bool", "signed char", "short"})) return 0;
+        if (type->name == "char")
+            return std::numeric_limits<char>::max() <= std::numeric_limits<int>::max() ? 0 : 1;
+        if (type->name == "unsigned char")
+            return std::numeric_limits<unsigned char>::max() <= integerLimits[0] ? 0 : 1;
+        if (type->name == "unsigned short")
+            return std::numeric_limits<unsigned short>::max() <= integerLimits[0] ? 0 : 1;
+    }
+    return std::size(integerTypes);
+}
+
+Ty promotedInteger(Ty type) {
+    if (one(type->name, {"_BitInt", "unsigned _BitInt"})) return type;
+    auto index = promotedIntegerIndex(type);
+    return index == std::size(integerTypes) ? &integer : &integerTypes[index];
+}
+
+Ty commonArithmetic(Ty left, Ty right) {
+    if (left->form == Form::floating || right->form == Form::floating) {
+        if (left->form != Form::floating) return right;
+        if (right->form != Form::floating || left->name == right->name) return left;
+        for (const auto &family : {std::array<string_view, 3>{"float", "double", "long double"},
+                                   std::array<string_view, 3>{"_Decimal32", "_Decimal64", "_Decimal128"}}) {
+            auto a = std::find(family.begin(), family.end(), left->name);
+            auto b = std::find(family.begin(), family.end(), right->name);
+            if (a != family.end() && b != family.end()) return a > b ? left : right;
+        }
+        return &floating;
+    }
+    auto a = promotedIntegerIndex(left), b = promotedIntegerIndex(right);
+    if (a > b) std::swap(a, b);
+    if (b == std::size(integerTypes)) return &integer;
+    // Signed and unsigned counterparts occupy adjacent slots.
+    if (a % 2 && !(b % 2) && integerLimits[b] < integerLimits[a]) ++b;
+    return &integerTypes[b];
+}
+
 bool floatingLiteral(string_view text) {
     auto exp = text.starts_with("0x") || text.starts_with("0X") ? "pP" : "eE";
     return text.find('.') != string_view::npos || text.find_first_of(exp) != string_view::npos;
 }
 
-// The parser has already checked token syntax. Skip computation when the
-// magnitude is too large rather than assuming a target integer width.
-std::optional<uint64_t> integerLiteral(string_view text) {
+struct IntegerLiteral {
+    uint64_t magnitude;
+    string_view suffix;
+    bool decimal;
+};
+
+// The parser has already checked token syntax. A value larger than this
+// model can represent remains unknown.
+std::optional<IntegerLiteral> integerLiteral(string_view text) {
     if (text.empty() || floatingLiteral(text)) return {};
     unsigned base = text[0] == '0' ? 8 : 10;
     if (text.starts_with("0x") || text.starts_with("0X")) {
@@ -105,7 +166,9 @@ std::optional<uint64_t> integerLiteral(string_view text) {
         text.remove_prefix(2);
     }
     uint64_t value = 0;
-    for (char c : text) {
+    size_t i = 0;
+    for (; i < text.size(); ++i) {
+        char c = text[i];
         if (c == '\'') continue;
         unsigned digit = c >= '0' && c <= '9' ? c - '0' :
                          c >= 'a' && c <= 'f' ? c - 'a' + 10 :
@@ -114,7 +177,7 @@ std::optional<uint64_t> integerLiteral(string_view text) {
         if (value > (std::numeric_limits<uint64_t>::max() - digit) / base) return {};
         value = value * base + digit;
     }
-    return value;
+    return IntegerLiteral{value, text.substr(i), base == 10};
 }
 
 unsigned qualifications(Ty type) {
@@ -177,11 +240,17 @@ struct Specifiers {
     Ty type = &unknown;
     unsigned storage = 0;
     bool inferred = false;
+    unsigned qualifiers = 0;
 };
 
 struct Derivation {
     sh_id origin;
     Type type;
+};
+
+struct UnfinishedDefinition {
+    string name;
+    size_t scope;
 };
 
 struct NestingLimit {};
@@ -199,6 +268,7 @@ class Types {
     const SemanticReport &report;
     const SemanticReport &warning;
     SemanticFacts &facts;
+    vector<UnfinishedDefinition> unfinishedDefinitions;
     std::deque<Type> types;
     std::deque<Record> records;
     vector<Scope> scopes{{}};
@@ -492,11 +562,7 @@ class Types {
         if (primary == SH_NONE) {
             invalid |= complex || longs > 2;
             if (!inferred) {
-                static constexpr string_view integerNames[][3] = {
-                    {"int", "long", "long long"},
-                    {"unsigned int", "unsigned long", "unsigned long long"}
-                };
-                if (!invalid) type = save(Type(Form::integer, integerNames[sign == "unsigned"][longs]));
+                if (!invalid) type = &integerTypes[2 * longs + (sign == "unsigned")];
             }
         } else {
             const auto &spec = node(primary);
@@ -518,15 +584,16 @@ class Types {
                 primarySpecifier(part, {}, 0, false);
         }
         if (invalid && !opaque) report(id, "incompatible type specifiers");
-        if (invalid || opaque) return {&unknown, storageClasses, inferred};
+        if (invalid || opaque) return {&unknown, storageClasses, inferred, quals};
         checkQualifiers(type, quals, id);
-        return {qualified(type, qualifications(type) | quals), storageClasses, inferred};
+        return {qualified(type, qualifications(type) | quals), storageClasses, inferred, quals};
     }
 
     std::optional<uint64_t> literalSize(sh_id id) const {
         while (node(id).kind == "group" && node(id).children.size() == 1)
             id = node(id).children[0];
-        if (node(id).kind == "number") return integerLiteral(node(id).text);
+        if (node(id).kind == "number")
+            if (auto literal = integerLiteral(node(id).text)) return literal->magnitude;
         return {};
     }
 
@@ -670,6 +737,66 @@ class Types {
         return qualified(type, 0);
     }
 
+    Ty expressionType(Value value) {
+        return value.bitField ? &integer : converted(value.type);
+    }
+
+    Ty literalType(const IntegerLiteral &literal) {
+        auto suffix = literal.suffix;
+        bool uns = suffix.find_first_of("uU") != string_view::npos;
+        if (suffix.starts_with("u") || suffix.starts_with("U")) suffix.remove_prefix(1);
+        else if (uns) suffix.remove_suffix(1);
+        if (one(suffix, {"wb", "WB"})) {
+            Type type(Form::integer, uns ? "unsigned _BitInt" : "_BitInt");
+            type.size = std::max(uns ? 1u : 2u,
+                                 unsigned(std::bit_width(literal.magnitude)) + !uns);
+            return save(std::move(type));
+        }
+        for (size_t i = 2 * suffix.size(); i < std::size(integerTypes); ++i) {
+            bool candidateUnsigned = i % 2 != 0;
+            if ((uns ? candidateUnsigned : !literal.decimal || !candidateUnsigned) &&
+                literal.magnitude <= integerLimits[i])
+                return &integerTypes[i];
+        }
+        return &integer;
+    }
+
+    Ty floatingType(string_view text) {
+        static const Type types[] = {
+            Type(Form::floating, "float"), Type(Form::floating, "double"),
+            Type(Form::floating, "long double"), Type(Form::floating, "_Decimal32"),
+            Type(Form::floating, "_Decimal64"), Type(Form::floating, "_Decimal128"),
+        };
+        if (text.ends_with("df") || text.ends_with("DF")) return &types[3];
+        if (text.ends_with("dd") || text.ends_with("DD")) return &types[4];
+        if (text.ends_with("dl") || text.ends_with("DL")) return &types[5];
+        if (text.ends_with("f") || text.ends_with("F")) return &types[0];
+        if (text.ends_with("l") || text.ends_with("L")) return &types[2];
+        return &types[1];
+    }
+
+    Value visitUnderspecifiedInitializer(sh_id binding, sh_id initializer) {
+        unfinishedDefinitions.push_back({identifier_key(node(binding).text), scopes.size() - 1});
+        auto value = visit(initializer);
+        unfinishedDefinitions.pop_back();
+        return value;
+    }
+
+    void checkInitializerReference(sh_id id) {
+        if (unfinishedDefinitions.empty()) return;
+        auto key = identifier_key(node(id).text);
+        for (auto definition = unfinishedDefinitions.rbegin();
+             definition != unfinishedDefinitions.rend(); ++definition) {
+            if (definition->name != key) continue;
+            // A prototype or another nested scope in the initializer can
+            // introduce its own identifier with the same spelling.
+            for (size_t scope = scopes.size(); scope > definition->scope + 1; --scope)
+                if (scopes[scope - 1].symbols.contains(key)) return;
+            report(id, "reference to underspecified identifier in its initializer");
+            return;
+        }
+    }
+
     // The types need not be compatible to allow assignment conversions.
     // A possible integer null pointer constant is left to constant-expression analysis.
     bool unassignable(Ty destination, Value value) {
@@ -708,6 +835,9 @@ class Types {
         if ((spec.storage & automatic) && !spec.inferred &&
             (global || spec.storage != automatic) && spec.type->form != Form::unknown)
             report(id, "auto with file scope or another storage class requires type inference");
+        if (spec.inferred && std::count_if(decl.children.begin(), decl.children.end(),
+                                          [&](sh_id part) { return node(part).kind == "binding"; }) != 1)
+            report(id, "inferred declaration requires exactly one declarator");
         bool declaresTag = false;
         if (specId != SH_NONE)
             for (auto part : node(specId).children) {
@@ -720,8 +850,11 @@ class Types {
             const auto &b = node(binding);
             if (b.kind != "binding" && b.kind != "member") continue;
             auto declId = child(binding, "declarator");
+            if (spec.inferred && firstDerived(declId) != SH_NONE)
+                report(declId, "inferred declaration requires a plain identifier declarator");
             Ty type = declarator(declId, spec.type);
-            if (implementationAttribute(id) || implementationAttribute(binding)) type = &unknown;
+            bool opaque = implementationAttribute(id) || implementationAttribute(binding);
+            if (opaque) type = &unknown;
             if (b.kind == "member") {
                 if (type->form == Form::noValue || type->form == Form::function)
                     report(binding, "member cannot have void or function type");
@@ -738,16 +871,28 @@ class Types {
                     if (part != declId) visit(part);
                 continue;
             }
-            if (!isAlias && type->form == Form::noValue && !(spec.storage & external))
+            auto initializer = std::find_if(b.children.begin(), b.children.end(), [&](sh_id part) {
+                return part != declId && !one(node(part).kind, {"asm-name", "attribute"});
+            });
+            bool initialized = initializer != b.children.end();
+            if (spec.inferred && (!initialized || node(*initializer).kind == "initializer"))
+                report(binding, "inferred declaration requires an expression initializer");
+            std::optional<Value> initialValue;
+            if (initialized && (spec.inferred || (spec.storage & compileTime)))
+                initialValue = visitUnderspecifiedInitializer(binding, *initializer);
+            if (spec.inferred && initialValue && !opaque) {
+                type = expressionType(*initialValue);
+                checkQualifiers(type, spec.qualifiers, id);
+                type = qualified(type, qualifications(type) | spec.qualifiers);
+            }
+            if (!isAlias && type->form == Form::noValue &&
+                (spec.inferred || !(spec.storage & external)))
                 report(binding, "object cannot be declared with void type");
             if (!isAlias && type->form == Form::function &&
                 ((spec.storage & thread) || (!global && (spec.storage & ~external))))
                 report(binding, "invalid storage class for function declaration");
             if (spec.storage & compileTime)
                 type = qualified(type, qualifications(type) | constant);
-            bool initialized = std::any_of(b.children.begin(), b.children.end(), [&](sh_id part) {
-                return part != declId && !one(node(part).kind, {"asm-name", "attribute"});
-            });
             if (!global && (spec.storage & thread) && !(spec.storage & (external | internal)))
                 report(binding, "block-scope thread_local requires static or extern");
             if (!global && (spec.storage & external) && initialized)
@@ -764,17 +909,18 @@ class Types {
             }
             // An opaque typedef or extension can still denote a function.
             bool local = !global && !isAlias && !(spec.storage & external) &&
-                         type->form != Form::function && type->form != Form::unknown;
+                         (spec.inferred ||
+                          (type->form != Form::function && type->form != Form::unknown));
             bind(binding, {type, isAlias ? SymbolKind::typedefName : SymbolKind::ordinary, local,
                            global && initialized,
                            isAlias ? Linkage::none : linkage(binding, type, spec.storage, global),
                            bool(spec.storage & thread), bool(spec.storage & compileTime)});
-            for (auto part : b.children) {
-                if (part == declId || one(node(part).kind, {"asm-name", "attribute"})) continue;
-                auto value = visit(part);
+            if (initialized) {
+                auto part = *initializer;
+                auto value = initialValue ? *initialValue : visit(part);
                 if (type->form == Form::function)
                     report(part, "function declaration cannot have an initializer");
-                else if (node(part).kind != "initializer" && type->form != Form::array &&
+                else if (!spec.inferred && node(part).kind != "initializer" && type->form != Form::array &&
                          unassignable(type, value))
                     report(part, "initializer has incompatible type");
             }
@@ -861,17 +1007,17 @@ class Types {
         if (one(op, {"&&", "||"})) {
             if (!scalar(left) || !scalar(right))
                 report(id, "logical operator requires scalar operands");
-            return &integer;
+            return &integerTypes[0];
         }
+        if (one(op, {"==", "!=", "<", "<=", ">", ">="})) return &integerTypes[0];
         if (one(op, {"%", "<<", ">>", "&", "^", "|"})) {
             if (!integerType(left) || !integerType(right))
                 report(id, "operator requires integer operands");
-            return &integer;
+            return one(op, {"<<", ">>"}) ? promotedInteger(left) : commonArithmetic(left, right);
         }
         if (one(op, {"+", "-", "*", "/"})) {
             if (arithmetic(left) && arithmetic(right))
-                return left->form == Form::floating || right->form == Form::floating
-                           ? &floating : &integer;
+                return commonArithmetic(left, right);
             if ((op == "+" || op == "-") && left->form == Form::pointer && integerType(right))
                 return left;
             if (op == "+" && right->form == Form::pointer && integerType(left))
@@ -925,7 +1071,7 @@ class Types {
                 report(parts[1], "assignment has incompatible operand types");
             if (n.text != "=") {
                 auto op = string_view(n.text).substr(0, n.text.size() - 1);
-                auto type = binaryType(id, op, converted(left.type), converted(right.type));
+                auto type = binaryType(id, op, expressionType(left), expressionType(right));
                 if (unassignable(left.type, {type, Null::no}))
                     report(id, "compound assignment result has incompatible type");
             }
@@ -942,16 +1088,22 @@ class Types {
         }
         if (n.kind == "binary" && parts.size() == 2) {
             auto right = visit(parts[1]);
-            auto type = n.text == "," ? converted(right.type)
-                                      : binaryType(id, n.text, converted(left.type), converted(right.type));
+            auto type = n.text == "," ? expressionType(right)
+                                      : binaryType(id, n.text, expressionType(left), expressionType(right));
             return {type, n.text == "," ? Null::no : Null::maybe, Lvalue::no};
+        }
+        if (n.kind == "conditional" && parts.size() == 3) {
+            auto yes = expressionType(visit(parts[1]));
+            auto no = expressionType(visit(parts[2]));
+            auto type = arithmetic(yes) && arithmetic(no) ? commonArithmetic(yes, no) : &unknown;
+            return {type, Null::maybe, Lvalue::no};
         }
         if (n.kind == "postfix") {
             increment(parts[0], left);
             return {converted(left.type), Null::no, Lvalue::no};
         }
         for (size_t i = 1; i < parts.size(); ++i) visit(parts[i]);
-        return n.kind == "conditional" ? Value{&unknown, Null::maybe, Lvalue::no} : Value{};
+        return {};
     }
 
     Value visitExpressionChain(sh_id id) {
@@ -1032,14 +1184,15 @@ class Types {
             auto type = n.text == "!" ? converted(value.type) : &unknown;
             if (type->form != Form::unknown && !scalar(type))
                 report(id, "logical negation requires a scalar operand");
-            return {&integer, Null::maybe, Lvalue::no};
+            return {n.text == "!" ? &integerTypes[0] : &integer, Null::maybe, Lvalue::no};
         } else if (one(n.text, {"+", "-", "~"})) {
             if (value.type->form == Form::unknown) return {&unknown, Null::maybe, Lvalue::no};
             if (n.text == "~" ? !integerType(value.type) : !arithmetic(value.type))
                 report(id, n.text == "~" ? "operator requires an integer operand"
                                          : "operator requires an arithmetic operand");
-            if (value.type->form == Form::floating) return {&floating, Null::no, Lvalue::no};
-            return {&integer, n.text == "~" ? Null::maybe : value.null, Lvalue::no};
+            auto type = expressionType(value);
+            if (value.type->form == Form::floating) return {type, Null::no, Lvalue::no};
+            return {promotedInteger(type), n.text == "~" ? Null::maybe : value.null, Lvalue::no};
         }
         return {};
     }
@@ -1064,6 +1217,7 @@ class Types {
         if (expressionChain(id)) {
             return visitExpressionChain(id);
         } else if (n.kind == "identifier") {
+            checkInitializerReference(id);
             const auto *symbol = lookup(n.text);
             if (symbol && symbol->kind == SymbolKind::ordinary)
                 return {symbol->type,
@@ -1073,12 +1227,13 @@ class Types {
             if (symbol && symbol->kind == SymbolKind::enumerator)
                 return {&integer, Null::maybe, Lvalue::no};
         } else if (n.kind == "number") {
-            if (floatingLiteral(n.text)) return {&floating, Null::no, Lvalue::no};
-            auto value = integerLiteral(n.text);
-            return {&integer, !value ? Null::maybe : *value ? Null::no : Null::yes, Lvalue::no};
+            if (floatingLiteral(n.text)) return {floatingType(n.text), Null::no, Lvalue::no};
+            if (auto literal = integerLiteral(n.text))
+                return {literalType(*literal), literal->magnitude ? Null::no : Null::yes, Lvalue::no};
+            return {&integer, Null::maybe, Lvalue::no};
         } else if (n.kind == "character") {
             // The type and value depend on the encoding prefix and execution character set.
-            return {&integer, Null::maybe, Lvalue::no};
+            return {n.text.starts_with("'") ? &integerTypes[0] : &integer, Null::maybe, Lvalue::no};
         } else if (n.kind == "constant") {
             if (n.text == "nullptr") return {&nullType, Null::yes, Lvalue::no};
             return {&boolean, n.text == "false" ? Null::yes : Null::no, Lvalue::no};

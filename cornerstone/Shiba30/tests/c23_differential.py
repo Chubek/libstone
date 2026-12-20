@@ -96,6 +96,16 @@ CONSTRAINTS = {
     "valid-modifiable-lvalues": (
         True, "void f(int *p, int i) { *(p + i) += 1; ++i[p]; }",
     ),
+    "inference-converts-initializer": (
+        True, "int call(int); void f(void) { const int n = 1; int a[2]; "
+              "auto copy = n; auto p = a; auto fn = call; copy = fn(p[0]); }",
+    ),
+    "inference-uses-arithmetic-conversions": (True, "auto n = 1 + 2u; extern unsigned n;"),
+    "inference-uses-floating-suffix": (True, "auto n = 1.0f + 2; extern float n;"),
+    "inference-parenthesized-declarator": (True, "auto (n) = 1; extern int n;"),
+    "inference-initializer-has-nested-scope": (
+        True, "void f(void) { auto n = sizeof(int (*)(int n, int a[sizeof(n)])); }",
+    ),
     "valid-recursive-record": (
         True, "struct S { struct S *next; int x; }; int f(struct S *p) { return p->next->x; }",
     ),
@@ -116,6 +126,26 @@ CONSTRAINTS = {
     "evaluated-call-assertion": (False, "int f(void); static_assert(f());"),
     "file-initializer-call": (False, "int f(void); int x = f();"),
     "static-initializer-call": (False, "int f(void); void g(void) { static int x[1] = {f()}; }"),
+    "inference-without-initializer": (False, "void f(void) { auto n; }"),
+    "inference-with-braced-initializer": (False, "void f(void) { auto n = {1}; }"),
+    "inference-self-reference": (
+        False, "void f(void) { int n = 1; { auto n = n; } }",
+    ),
+    "constexpr-self-reference": (False, "constexpr int n = n;"),
+    "inferred-integer-suffix-mismatch": (False, "auto n = 1UL; extern long n;"),
+    "inferred-floating-suffix-mismatch": (False, "auto n = 1.0f; extern double n;"),
+    "inferred-pointer-mismatch": (
+        False, "void f(void) { int a[2]; auto p = a; char *q = p; }",
+    ),
+    "inferred-function-arity": (
+        False, "int call(int); void f(void) { auto fn = call; fn(); }",
+    ),
+    "inferred-type-in-generic-association": (
+        False, "auto n = 1; int x = _Generic(n, int: 1, typeof(n): 2);",
+    ),
+    "inferred-const-qualification": (
+        False, "void f(void) { const auto n = 1; n = 2; }",
+    ),
     "invalid-alignment": (False, "alignas(3) int value;"),
     "assignment-to-rvalue": (False, "void f(void) { (1 + 2) = 4; }"),
     "update-through-pointer-to-const": (False, "void f(const int *p) { (*p)++; }"),

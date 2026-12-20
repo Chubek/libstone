@@ -127,7 +127,13 @@ static void constraints(sh_context *context) {
                        "static thread_local int item; void f(void) { extern int item; }",
                        "thread_local must appear in every declaration of the same object");
     rejects_constraint(context, "int f(void); static_assert(f());",
-                       "evaluated assignment, call, or update in constant expression");
+                        "evaluated assignment, call, or update in constant expression");
+    rejects_constraint(context, "void f(void) { auto n = 1, m = 2; }",
+                        "inferred declaration requires exactly one declarator");
+    rejects_constraint(context, "void f(void) { auto *p = (int *)0; }",
+                        "inferred declaration requires a plain identifier declarator");
+    rejects_constraint(context, "constexpr int n = sizeof(n);",
+                        "reference to underspecified identifier in its initializer");
     assert(compile(context, "int f(void); static_assert(sizeof(f()) == sizeof(int));", NULL));
 }
 

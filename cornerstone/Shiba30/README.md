@@ -381,6 +381,12 @@ and type constraints, argument and return checks, label and jump constraints,
 and constant-expression constraints such as `static_assert`, array bounds, and
 evaluated calls in static-storage initializers.
 
+The checker applies C23 `auto` inference for simple identifier declarators
+(including parenthesized identifiers). It uses the converted initializer type
+for later type checks and rejects references to an underspecified object in
+its own initializer. It requires one declarator and an expression initializer;
+expressions whose types the checker cannot resolve remain unknown.
+
 For functions it can lower, the checker uses Wetstone's CFG reachability and
 sparse conditional constant propagation to warn about possible fallthrough
 from a non-`void` function. It models loops, branches, named jumps, and `switch`
