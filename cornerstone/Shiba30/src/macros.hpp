@@ -1,6 +1,7 @@
 #pragma once
 #include "tokens.hpp"
 #include <climits>
+#include <cstdio>
 #include <type_traits>
 #include <ctime>
 
@@ -62,7 +63,7 @@ inline size_t closing(const Tokens &v, size_t i) {
 }
 struct Macro {
     bool fn = false, variadic = false;
-    vector<string> params;
+    vector<string> params, paramKeys;
     Tokens body;
 };
 struct Macros {
@@ -125,24 +126,40 @@ struct Macros {
         host();
         auto now = std::time(nullptr);
         std::tm tm{};
-        localtime_r(&now, &tm);
+        bool haveTime = now != std::time_t(-1) && localtime_r(&now, &tm);
         char buf[64];
-        strftime(buf, sizeof buf, "%b %e %Y", &tm);
+        static constexpr const char *months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                                 "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+        if (haveTime && tm.tm_mon >= 0 && tm.tm_mon < 12)
+            std::snprintf(buf, sizeof buf, "%s %2d %04d", months[tm.tm_mon], tm.tm_mday,
+                          tm.tm_year + 1900);
+        else
+            std::snprintf(buf, sizeof buf, "Jan  1 1970");
         define(tokenize("__DATE__ " + quote(buf)));
-        strftime(buf, sizeof buf, "%T", &tm);
+        if (haveTime)
+            std::snprintf(buf, sizeof buf, "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
+        else
+            std::snprintf(buf, sizeof buf, "00:00:00");
         define(tokenize("__TIME__ " + quote(buf)));
         for (auto x :
              {"__STDC__ 1", "__STDC_VERSION__ 202311L", "__STDC_HOSTED__ 1",
+              "__STDC_UTF_16__ 1", "__STDC_UTF_32__ 1",
               "__STDC_EMBED_NOT_FOUND__ 0", "__STDC_EMBED_FOUND__ 1", "__STDC_EMBED_EMPTY__ 2"})
             define(tokenize(x));
     }
     bool defined(const string &x) const {
-        return defs.contains(x) || one(x, {"__FILE__", "__LINE__", "__has_embed", "__has_include",
+        auto key = identifier_key(x);
+        return defs.contains(key) || one(key, {"__FILE__", "__LINE__", "__has_embed", "__has_include",
                                            "__has_include_next", "__has_c_attribute",
                                            "__has_feature", "__building_module"});
     }
+    bool undefine(const string &x) {
+        return defs.erase(identifier_key(x)) != 0;
+    }
     void define(const Tokens &t) {
         require(!t.empty() && t[0].kind == ident, "macro name required");
+        auto name = identifier_key(t[0].s);
+        require(!one(name, {"__VA_ARGS__", "__VA_OPT__"}), "invalid macro name");
         Macro m;
         size_t i = 1;
         if (i < t.size() && t[i].is("(") && !t[i].space) {
@@ -156,9 +173,12 @@ struct Macros {
                         ++i;
                         break;
                     }
-                    require(t[i].kind == ident && !one(t[i].s, {"__VA_ARGS__", "__VA_OPT__"}) &&
-                                std::find(m.params.begin(), m.params.end(), t[i].s) == m.params.end(),
-                            "invalid macro parameter");
+                    require(t[i].kind == ident, "invalid macro parameter");
+                    auto key = identifier_key(t[i].s);
+                    require(!one(key, {"__VA_ARGS__", "__VA_OPT__"}) &&
+                                std::find(m.paramKeys.begin(), m.paramKeys.end(), key) ==
+                                    m.paramKeys.end(), "invalid macro parameter");
+                    m.paramKeys.push_back(std::move(key));
                     m.params.push_back(t[i++].s);
                     if (i == t.size() || !t[i].is(",")) break;
                     ++i;
@@ -166,6 +186,8 @@ struct Macros {
             }
             require(i < t.size() && t[i++].is(")"), "macro parameter list needs ')'");
         }
+        if (!m.fn && i < t.size())
+            require(t[i].space, "object-like macro replacement requires whitespace");
         m.body = slice(t, i);
         if (!m.body.empty())
             require(!paste(m.body.front()) && !paste(m.body.back()), "misplaced ##");
@@ -183,25 +205,31 @@ struct Macros {
             }
             if (hash(x) && m.fn) {
                 require(j + 1 < m.body.size(), "invalid stringification");
-                const auto &operand = m.body[j + 1].s;
+                const auto &token = m.body[j + 1];
+                require(token.kind == ident, "invalid stringification");
+                auto operand = identifier_key(token.s);
                 require(one(operand, {"__VA_ARGS__", "__VA_OPT__"}) ||
-                            std::find(m.params.begin(), m.params.end(), operand) != m.params.end(),
+                            std::find(m.paramKeys.begin(), m.paramKeys.end(), operand) != m.paramKeys.end(),
                         "invalid stringification");
             }
         }
-        auto it = defs.find(t.front().s);
+        auto it = defs.find(name);
         if (it != defs.end()) {
             auto &old = it->second;
+            bool identical = old.body.size() == m.body.size();
+            for (size_t j = 0; identical && j < m.body.size(); ++j)
+                identical = old.body[j].s == m.body[j].s &&
+                            (j == 0 || old.body[j].space == m.body[j].space);
             require(old.fn == m.fn && old.variadic == m.variadic && old.params == m.params &&
-                        spell(old.body, true) == spell(m.body, true),
+                        identical,
                     "incompatible redefinition: " + t.front().s);
         }
-        defs[t.front().s] = std::move(m);
+        defs[name] = std::move(m);
     }
     Tokens substitute(const Macro &m, const Token &call, vector<Tokens> args, unsigned depth) {
         std::map<string, Tokens> raw, expanded;
         for (size_t i = 0; i < m.params.size(); ++i)
-            raw[m.params[i]] = std::move(args[i]);
+            raw[m.paramKeys[i]] = std::move(args[i]);
         if (m.variadic && args.size() > m.params.size())
             raw["__VA_ARGS__"] = std::move(args.back());
         else if (m.variadic)
@@ -223,16 +251,17 @@ struct Macros {
                 bool stringized = m.fn && hash(x);
                 if (stringized) require(++i < last, "bad # operand");
                 const auto &operand = m.body[i];
+                auto key = operand.kind == ident ? identifier_key(operand.s) : string{};
                 Tokens part;
                 if (operand.is("__VA_OPT__")) {
                     size_t end = closing(m.body, i + 1);
                     // Finish substituting the contents before applying an outer # or ##.
                     if (!prescan("__VA_ARGS__").empty()) part = self(self, i + 2, end);
                     i = end;
-                } else if (raw.contains(operand.s)) {
+                } else if (operand.kind == ident && raw.contains(key)) {
                     part = (stringized || join || (i + 1 < last && paste(m.body[i + 1])))
-                               ? raw.at(operand.s)
-                               : prescan(operand.s);
+                               ? raw.at(key)
+                               : prescan(key);
                 } else {
                     require(!stringized, "bad # operand");
                     part.push_back(operand);
@@ -285,9 +314,10 @@ struct Macros {
                 x.kind = x.is("__FILE__") ? literal : number;
                 x.s = x.kind == literal ? quote(file) : std::to_string(x.line);
             }
-            auto it = defs.find(x.s);
+            auto key = x.kind == ident ? identifier_key(x.s) : string{};
+            auto it = defs.find(key);
             if (it == defs.end() ||
-                std::find(x.hidden.begin(), x.hidden.end(), x.s) != x.hidden.end() ||
+                std::find(x.hidden.begin(), x.hidden.end(), key) != x.hidden.end() ||
                 (it->second.fn && (q.empty() || !q.front().is("(")))) {
                 ++emitted;
                 if (consume)
@@ -344,8 +374,8 @@ struct Macros {
                 for (auto &h : x.hidden)
                     if (std::find(i->hidden.begin(), i->hidden.end(), h) == i->hidden.end())
                         i->hidden.push_back(h);
-                if (std::find(i->hidden.begin(), i->hidden.end(), x.s) == i->hidden.end())
-                    i->hidden.push_back(x.s);
+                if (std::find(i->hidden.begin(), i->hidden.end(), key) == i->hidden.end())
+                    i->hidden.push_back(key);
                 q.push_front(std::move(*i));
             }
         }

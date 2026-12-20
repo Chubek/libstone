@@ -65,7 +65,12 @@ int sh_register(sh_context *, sh_hook, const char *name, sh_handler, void *);
 int sh_add_pass(sh_context *, sh_phase, sh_pass, void *);
 int sh_set_pipeline(sh_context *, const char *mull_source);
 int sh_set_language(sh_context *, const char *name);
-/* Route built-in stdout delivery, MuLL stdout, and preprocessor warnings.
+/* Enable optional C23 constraint checks and static-analysis warnings for future
+ * compilations on this context. Requires the built-in C23 grammar without ATX
+ * extensions. Constraint errors fail sh_compile or sh_parse_c and are available
+ * via sh_error. Preprocess-only sh_preprocess calls do not run the analysis. */
+int sh_set_semantic_analysis(sh_context *, int enabled);
+/* Route built-in stdout delivery, MuLL stdout, and preprocessing and analysis warnings.
  * A NULL writer restores that stream's default. Writers are borrowed. */
 int sh_set_streams(sh_context *, sh_write out, void *out_user, sh_write err, void *err_user);
 /* ATX grammar terminals use literal spellings, @id, @number or @string.

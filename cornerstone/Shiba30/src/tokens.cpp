@@ -27,21 +27,63 @@ static bool identifier_start(string_view text, size_t i) {
            (ch == '\\' && i + 1 < text.size() && (text[i + 1] == 'u' || text[i + 1] == 'U'));
 }
 
-static void identifier_character(string_view text, size_t &i) {
-    if (text[i++] != '\\') return;
-    char kind = text[i++];
+static uint32_t universal_character(string_view text, size_t &i) {
+    char kind = text[i + 1];
+    i += 2; // backslash and u/U
+    uint32_t value = 0;
+    auto consume_digit = [&] {
+        require(i < text.size() && hex_digit(text[i]), "bad universal character name");
+        char c = text[i];
+        require(value <= 0x10ffff >> 4, "invalid universal character name");
+        value = (value << 4) + (digit(c) ? c - '0' : (c | 32) - 'a' + 10);
+        ++i;
+    };
     if (kind == 'u' && i < text.size() && text[i] == '{') {
         size_t start = ++i;
         while (i < text.size() && hex_digit(text[i]))
-            ++i;
+            consume_digit();
         require(i > start && i < text.size() && text[i] == '}', "bad universal character name");
         ++i;
-        return;
+    } else {
+        for (size_t digits = kind == 'u' ? 4 : 8; digits; --digits)
+            consume_digit();
     }
-    for (size_t digits = kind == 'u' ? 4 : 8; digits; --digits) {
-        require(i < text.size() && hex_digit(text[i]), "bad universal character name");
+    require(value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff),
+            "invalid universal character name");
+    // Outside literals, the basic character set and control characters are forbidden.
+    require(value >= 0xa0, "universal character name denotes basic or control character");
+    return value;
+}
+
+static void identifier_character(string_view text, size_t &i) {
+    if (text[i] == '\\')
+        (void) universal_character(text, i);
+    else
         ++i;
+}
+
+string identifier_key(string_view spelling) {
+    string result;
+    for (size_t i = 0; i < spelling.size();) {
+        if (spelling[i] != '\\' || i + 1 == spelling.size() ||
+            (spelling[i + 1] != 'u' && spelling[i + 1] != 'U')) {
+            result += spelling[i++];
+            continue;
+        }
+        uint32_t c = universal_character(spelling, i);
+        if (c <= 0x7ff) {
+            result += char(0xc0 | (c >> 6));
+        } else if (c <= 0xffff) {
+            result += char(0xe0 | (c >> 12));
+            result += char(0x80 | ((c >> 6) & 0x3f));
+        } else {
+            result += char(0xf0 | (c >> 18));
+            result += char(0x80 | ((c >> 12) & 0x3f));
+            result += char(0x80 | ((c >> 6) & 0x3f));
+        }
+        result += char(0x80 | (c & 0x3f));
     }
+    return result;
 }
 
 Tokens scan(string_view s, bool &comment, size_t line) {

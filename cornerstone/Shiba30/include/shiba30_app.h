@@ -25,8 +25,9 @@ typedef struct {
 } sh_app_io;
 
 /* Run the shiba CLI synchronously, with conventional argc/argv (argv[0]
- * is ignored). Return 0 on success or 1 on error. The caller retains
- * ownership of all arguments and callback state. A missing input/output
+ * is ignored). Loads Shiba30.yaml from the working directory if present,
+ * unless --config or --no-config is supplied. Return 0 on success or 1 on error.
+ * The caller retains ownership of all arguments and callback state. A missing input/output
  * callback fails if needed; a missing stderr callback discards diagnostics.
  * A NULL io is equivalent to supplying no callbacks. */
 int sh_app_run(int argc, const char *const *argv, const sh_app_io *io);

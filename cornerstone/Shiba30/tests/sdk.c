@@ -97,6 +97,37 @@ static int count_bytes(void *user, const void *data, size_t size) {
     return 1;
 }
 
+static int macro_hook(sh_context *c, const sh_request *r, void *user) {
+    int defined = -1;
+    (void)user;
+    CHECK(sh_macro_defined(c, "VALUE", &defined) && defined);
+    CHECK(sh_macro_undef(c, "VALUE"));
+    CHECK(sh_macro_defined(c, "VALUE", &defined) && !defined);
+    CHECK(sh_macro_undef(c, "VALUE"));
+    CHECK(sh_define_object(c, "VALUE", "73"));
+    CHECK(sh_macro_expand(c, "VALUE + 1", r->write, r->writer));
+    return r->write(r->writer, "\n", 1);
+}
+
+static void macro_sdk(void) {
+    sh_context *c = sh_new();
+    int result = 5;
+    CHECK(c);
+    CHECK(!sh_macro_defined(c, "VALUE", &result) && result == 5);
+    CHECK(!sh_macro_undef(c, "VALUE"));
+    CHECK(!sh_macro_expand(c, "VALUE", count_bytes, NULL));
+    CHECK(sh_define_object(c, "VALUE", "12"));
+    CHECK(sh_register(c, SH_DIRECTIVE, "macro_test", macro_hook, NULL));
+    const char input[] = "#macro_test\nVALUE\n";
+    CHECK(sh_preprocess(c, input, sizeof input - 1, "macro.c", NULL));
+    const char *text = sh_source(c, NULL);
+    CHECK(strstr(text, "73 + 1") && strstr(text, "73\n"));
+    const char retry[] = "VALUE\n";
+    CHECK(sh_preprocess(c, retry, sizeof retry - 1, "macro.c", NULL));
+    CHECK(strstr(sh_source(c, NULL), "12"));
+    sh_free(c);
+}
+
 static sh_resource_status resolve(sh_context *c, const sh_resource_request *request,
                                   sh_resource *resource, void *user) {
     (void)c;
@@ -157,6 +188,7 @@ static void preprocess_in_process(void) {
 }
 
 int main(void) {
+    macro_sdk();
     preprocess_in_process();
     sh_context *c = sh_new();
     CHECK(c);

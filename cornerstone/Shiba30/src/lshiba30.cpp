@@ -195,7 +195,7 @@ template <sh_phase Phase> int runStage(sh_context *ctx, void *user) {
         const auto &source = *static_cast<const string *>(user);
         const string label = string("Lua ") + phaseNames[Phase] + " stage";
         try {
-            shiba_lua::Libraries libraries;
+            shiba_lua::Libraries libraries(ctx);
             State state;
             shiba_lua::bind_readonly(state, ctx);
             libraries.bind(state, "__shiba30_bindings");

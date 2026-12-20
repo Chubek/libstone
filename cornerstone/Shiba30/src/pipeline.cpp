@@ -118,6 +118,7 @@ void sh_context::run() {
         needStage(stage == prepared, "call after Preprocess or UseInput");
         parse();
         stage = parsed;
+        if (semanticAnalysis) analyzeC23();
         return V{};
     });
     bind("Analyze", [&] {

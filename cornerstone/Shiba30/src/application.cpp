@@ -1,15 +1,16 @@
-#include "shiba30.h"
+#include "extensions.hpp"
 #include "shiba30_app.h"
-#include "shiba30_lua.h"
-#include <fstream>
 #include <charconv>
+#include <fstream>
+#include <functional>
 #include <memory>
-#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
+namespace fs = std::filesystem;
 using std::string;
 using std::string_view;
 constexpr size_t inputLimit = 64u << 20;
@@ -19,25 +20,36 @@ void appendInput(string &input, const char *data, size_t size) {
     input.append(data, size);
 }
 
-string readInput(const string &path, const sh_app_io &io) {
+} // namespace
+
+string shiba_app::readFile(const fs::path &path) {
     string input;
     char buf[16384];
-    if (path == "-") {
-        if (!io.read_stdin) throw std::runtime_error("stdin callback is missing");
-        for (;;) {
-            size_t size = 0;
-            if (io.read_stdin(io.stdin_user, buf, sizeof buf, &size) != 1 || size > sizeof buf)
-                throw std::runtime_error("read failed");
-            if (!size) return input;
-            appendInput(input, buf, size);
-        }
-    }
     std::ifstream file(path, std::ios::binary);
-    if (!file) throw std::runtime_error("cannot open " + path);
-    while (file.read(buf, sizeof buf) || file.gcount())
-        appendInput(input, buf, file.gcount());
-    if (file.bad() || !file.eof()) throw std::runtime_error("read failed");
+    if (!file) throw std::runtime_error("cannot open " + path.string());
+    try {
+        while (file.read(buf, sizeof buf) || file.gcount())
+            appendInput(input, buf, file.gcount());
+        if (file.bad() || !file.eof()) throw std::runtime_error("read failed");
+    } catch (const std::exception &e) {
+        throw std::runtime_error(path.string() + ": " + e.what());
+    }
     return input;
+}
+
+namespace {
+string readInput(const string &path, const sh_app_io &io) {
+    if (path != "-") return shiba_app::readFile(path);
+    if (!io.read_stdin) throw std::runtime_error("stdin callback is missing");
+    string input;
+    char buf[16384];
+    for (;;) {
+        size_t size = 0;
+        if (io.read_stdin(io.stdin_user, buf, sizeof buf, &size) != 1 || size > sizeof buf)
+            throw std::runtime_error("read failed");
+        if (!size) return input;
+        appendInput(input, buf, size);
+    }
 }
 
 void writeOutput(const sh_app_io &io, const void *data, size_t size) {
@@ -78,7 +90,10 @@ void run(int argc, const char *const *argv, sh_app_io &io) {
         },
         &io));
     string input, target = "ast", format, sink, path;
-    std::set<string> scriptSinks;
+    fs::path config = "Shiba30.yaml";
+    bool explicitConfig = false;
+    shiba_app::Extensions extensions{c, {}};
+    std::vector<std::function<void()>> registrations;
     sh_options opt{};
     for (int i = 1; i < argc; ++i) {
         if (!argv[i]) throw std::runtime_error("invalid arguments");
@@ -95,9 +110,11 @@ void run(int argc, const char *const *argv, sh_app_io &io) {
                 "  --target ast|cst|source|graph|linear|xml|lua|tcl|xtas|c-ast|c-cst\n"
                 "  --format json|sexpr|bson|yaml|raw  --sink stdout|memory|file|mmap|NAME  "
                 "-o PATH\n"
+                "  --config FILE  --no-config  (default: ./Shiba30.yaml if present)\n"
                 "  --pipeline FILE.mull  --atx declaration|statement|primary KIND "
                 "FILE.ebnf\n"
                 "  --atx-keyword SLOT KIND KEYWORD FILE.ebnf  --child KIND INDEX CHILD_KIND\n"
+                "  --analyze  check C23 constraints and report static-analysis warnings\n"
                 "  --lua|--tcl directive|block|pragma|format|sink NAME FILE\n"
                 "  --lua-stage analyze|transform|adapt FILE\n";
             writeOutput(io, help.data(), help.size());
@@ -108,6 +125,8 @@ void run(int argc, const char *const *argv, sh_app_io &io) {
             opt.allow_import = 1;
         else if (arg == "--no-scripts")
             opt.no_scripts = 1;
+        else if (arg == "--analyze")
+            check(sh_set_semantic_analysis(c, 1));
         else if (arg == "-nostdinc")
             opt.no_system_includes = 1;
         else if (arg == "-E")
@@ -124,22 +143,21 @@ void run(int argc, const char *const *argv, sh_app_io &io) {
             check(sh_include(c, (arg == "-I" ? next() : arg.substr(2)).c_str()));
         else if (arg.starts_with("-D"))
             check(sh_define(c, (arg == "-D" ? next() : arg.substr(2)).c_str()));
-        else if (arg == "--pipeline")
-            check(sh_set_pipeline(c, readInput(next(), io).c_str()));
-        else if (arg == "--atx" || arg == "--atx-keyword") {
-            auto slot = next(), kind = next();
-            string keyword;
-            if (arg == "--atx-keyword") keyword = next();
-            auto grammar = readInput(next(), io);
+        else if (arg == "--atx-keyword") {
+            auto slot = next(), kind = next(), keyword = next(), file = next();
             if (slot != "declaration" && slot != "statement" && slot != "primary")
                 throw std::runtime_error("bad slot");
-            sh_atx_spec spec{};
-            spec.slot = slot == "declaration" ? SH_DECLARATION
-                      : slot == "statement" ? SH_STATEMENT : SH_PRIMARY;
-            spec.label = kind.c_str();
-            spec.ebnf = grammar.c_str();
-            if (arg == "--atx-keyword") spec.keyword = keyword.c_str();
-            check(sh_atx_register(c, &spec));
+            auto position = slot == "declaration" ? SH_DECLARATION
+                          : slot == "statement" ? SH_STATEMENT : SH_PRIMARY;
+            registrations.emplace_back([&, position, kind, keyword, file] {
+                auto grammar = readInput(file, io);
+                sh_atx_spec spec{};
+                spec.slot = position;
+                spec.label = kind.c_str();
+                spec.ebnf = grammar.c_str();
+                spec.keyword = keyword.c_str();
+                check(sh_atx_register(c, &spec));
+            });
         } else if (arg == "--child") {
             auto parent = next(), raw = next(), kind = next();
             size_t index = 0;
@@ -147,30 +165,34 @@ void run(int argc, const char *const *argv, sh_app_io &io) {
             auto result = std::from_chars(raw.data(), end, index);
             if (result.ec != std::errc{} || result.ptr != end)
                 throw std::runtime_error("invalid child index: " + raw);
-            check(sh_contract_child(c, parent.c_str(), index, kind.c_str(), nullptr));
+            registrations.emplace_back([&, parent, index, kind] {
+                check(sh_contract_child(c, parent.c_str(), index, kind.c_str(), nullptr));
+            });
+        } else if (arg == "--config") {
+            config = next();
+            if (config.empty()) throw std::runtime_error("missing config path");
+            explicitConfig = true;
+        } else if (arg == "--no-config") {
+            config.clear();
+        } else if (arg == "--pipeline") {
+            auto file = next();
+            registrations.emplace_back([&, file] { extensions.pipeline(readInput(file, io)); });
+        } else if (arg == "--atx") {
+            auto slot = next(), kind = next(), file = next();
+            registrations.emplace_back([&, slot, kind, file] {
+                extensions.atx(slot, kind, readInput(file, io));
+            });
         } else if (arg == "--lua-stage") {
-            auto phase = next();
-            if (phase != "analyze" && phase != "transform" && phase != "adapt")
-                throw std::runtime_error("bad Lua stage: " + phase);
-            auto program = readInput(next(), io);
-            check(sh_lua_stage(c,
-                               phase == "analyze"     ? SH_ANALYZE
-                               : phase == "transform" ? SH_TRANSFORM
-                                                      : SH_ADAPT,
-                               program.c_str()));
+            auto phase = next(), file = next();
+            registrations.emplace_back([&, phase, file] {
+                extensions.stage(phase, readInput(file, io));
+            });
         } else if (arg == "--lua" || arg == "--tcl") {
-            auto hook = next(), name = next(), program = readInput(next(), io);
-            if (hook != "directive" && hook != "block" && hook != "pragma" && hook != "format" &&
-                hook != "sink")
-                throw std::runtime_error("bad hook");
-            check(sh_script_hook(c,
-                                 hook == "directive" ? SH_DIRECTIVE
-                                 : hook == "block"   ? SH_BLOCK
-                                 : hook == "pragma"  ? SH_PRAGMA
-                                 : hook == "format"  ? SH_FORMAT
-                                                     : SH_SINK,
-                                 name.c_str(), arg == "--lua" ? "lua" : "tcl", program.c_str()));
-            if (hook == "sink") scriptSinks.insert(name);
+            auto kind = next(), name = next(), file = next();
+            string language = arg == "--lua" ? "lua" : "tcl";
+            registrations.emplace_back([&, kind, name, file, language] {
+                extensions.hook(kind, name, language, readInput(file, io));
+            });
         } else if (arg != "-" && arg.starts_with("-"))
             throw std::runtime_error("unknown option: " + arg);
         else if (input.empty())
@@ -178,12 +200,15 @@ void run(int argc, const char *const *argv, sh_app_io &io) {
         else
             throw std::runtime_error("expected one translation unit");
     }
+    if (!config.empty() && (explicitConfig || fs::exists(fs::symlink_status(config))))
+        extensions.loadManifest(config);
+    for (const auto &add : registrations) add();
     if (input.empty()) input = "-";
     if (sink.empty()) sink = path.empty() ? "stdout" : "file";
     const bool toStdout = sink == "stdout";
     const bool fileSink = sink == "file" || sink == "mmap";
     const bool scriptSink =
-        !toStdout && sink != "memory" && !fileSink && scriptSinks.contains(sink);
+        !toStdout && sink != "memory" && !fileSink && extensions.scriptSinks.contains(sink);
     if (!path.empty() && !fileSink && !scriptSink)
         throw std::runtime_error("-o needs file, mmap, or a registered script sink");
     if (format.empty())

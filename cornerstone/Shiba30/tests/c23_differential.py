@@ -1,0 +1,260 @@
+"""C23 preprocessing, syntax, and constraint regressions against a host C compiler.
+
+The compiler is an oracle only for the selected, portable test inputs, not for
+overall conformance. Unsupported valid C23 syntax is skipped per case.
+"""
+import json
+import re
+import subprocess
+import sys
+
+SHIBA, CC, GROUP = sys.argv[1:]
+
+# C23 6.10.5.1-4: prescan, rescanning, placemarkers and __VA_OPT__.
+PREPROCESS = {
+    "prescan-stringize": """
+#define VALUE 23
+#define RAW(x) #x
+#define EXPAND(x) RAW(x)
+RAW(VALUE) EXPAND(VALUE)
+""",
+    "rescan-across-boundary": """
+#define APPLY(x) x
+#define FUNC(x) [x]
+#define ALIAS FUNC
+APPLY(ALIAS)(ok)
+""",
+    "empty-placemarkers": """
+#define CAT(a,b) a ## b
+CAT(,x) CAT(x,) CAT(,) CAT(he,llo)
+""",
+    "va-opt-expanded-empty": """
+#define EMPTY
+#define F(...) begin __VA_OPT__(present) end
+F() F(EMPTY) F(token)
+""",
+    "va-opt-paste": """
+#define H2(X,Y,...) __VA_OPT__(X ## Y,) __VA_ARGS__
+H2(a,b,c,d) H2(a,b)
+""",
+    "va-opt-stringize-placemarker": """
+#define H3(X,...) #__VA_OPT__(X ## X X ## X)
+H3(,0)
+""",
+    "va-opt-paste-placemarker": """
+#define H4(X,...) __VA_OPT__(a X ## X) ## b
+H4(,1)
+""",
+    "conditional-short-circuit": """
+#if (1 || (1 / 0)) && (0 ? (1 / 0) : 1)
+selected
+#else
+wrong
+#endif
+""",
+    "elifdef": """
+#define PRESENT 1
+#if 0
+wrong
+#elifdef PRESENT
+selected
+#elifndef ABSENT
+wrong
+#endif
+""",
+}
+
+# C23 6.2.1 / 6.7: typedef scope and declarator parsing, plus C23 syntax.
+# These are syntax tests; they deliberately avoid semantic diagnostics.
+VALID = {
+    "typedef-inner-shadow": "typedef int T; void f(void) { int T; T = 1; } T x;\n",
+    "typedef-parameter-scope": "typedef int T; int f(int T) { return T; } T x;\n",
+    "nested-declarators": "typedef int T; T (*f(T (*p)(T)))(T);\n",
+    "generic-selection": "int f(int x) { return _Generic(x, int: 1, default: 0); }\n",
+    "designated-initializer": "struct S { int a[2]; }; struct S s = { .a = {[1] = 4} };\n",
+    "c23-empty-initializer": "int a[3] = {};\n",
+    "c23-bitint": "unsigned _BitInt(9) x = 0b1'0000uwb;\n",
+    "c23-attributes": "[[nodiscard]] int f(void);\n",
+}
+INVALID = {
+    "missing-expression": "int f(void) { return 1 + ; }\n",
+    "unclosed-declarator": "int (*f(int x)(void);\n",
+    "missing-initializer": "int x = ;\n",
+    "bad-generic": "int x = _Generic(, int: 1);\n",
+}
+CONSTRAINTS = {
+    "valid-loop-control": (True, "void f(int n) { while (n--) { if (n) continue; break; } }"),
+    "valid-forward-goto": (True, "void f(void) { goto done; done: return; }"),
+    "goto-out-of-vla-scope": (True, "void f(int n) { { int a[n]; goto done; } done: ; }"),
+    "valid-static-assert": (True, 'static_assert(1, "true");'),
+    "short-circuit-assertion": (True, "static_assert(1 || 1 / 0);"),
+    "unevaluated-call-assertion": (True, "int f(void); static_assert(sizeof(f()) == sizeof(int));"),
+    "automatic-initializer-call": (True, "int f(void); void g(void) { int x = f(); }"),
+    "static-initializer-sizeof-call": (True, "int f(void); int x = sizeof(f());"),
+    "parameter-qualifier": (True, "int f(int *restrict p); int f(int *p) {return *p;}"),
+    "extern-inherits-visible-static": (True, "static int x; void f(void) { extern int x; }"),
+    "valid-modifiable-lvalues": (
+        True, "void f(int *p, int i) { *(p + i) += 1; ++i[p]; }",
+    ),
+    "valid-recursive-record": (
+        True, "struct S { struct S *next; int x; }; int f(struct S *p) { return p->next->x; }",
+    ),
+    "valid-shadowed-tag": (
+        True, "struct S { int x; }; int f(void) { struct S { int y; }; "
+              "struct S s = {1}; return s.y; }",
+    ),
+    "valid-thread-local": (
+        True, "static _Thread_local int x; void f(void) { extern _Thread_local int x; "
+              "static _Thread_local int y; y = x; }",
+    ),
+    "mixed-type-specifiers": (False, "unsigned float x;"),
+    "incompatible-redeclaration": (False, "char x; int x;"),
+    "call-arity": (False, "int f(int); int g(void) { return f(); }"),
+    "missing-return-value": (False, "int f(void) { return; }"),
+    "duplicate-generic-default": (False, "int x = _Generic(0, default: 1, default: 2);"),
+    "failed-static-assert": (False, 'static_assert(0, "false");'),
+    "evaluated-call-assertion": (False, "int f(void); static_assert(f());"),
+    "file-initializer-call": (False, "int f(void); int x = f();"),
+    "static-initializer-call": (False, "int f(void); void g(void) { static int x[1] = {f()}; }"),
+    "invalid-alignment": (False, "alignas(3) int value;"),
+    "assignment-to-rvalue": (False, "void f(void) { (1 + 2) = 4; }"),
+    "update-through-pointer-to-const": (False, "void f(const int *p) { (*p)++; }"),
+    "assignment-to-array": (False, "void f(void) { int a[2], b[2]; a = b; }"),
+    "address-of-rvalue": (False, "void f(void) { (void)&(1 + 2); }"),
+    "noninteger-modulo": (False, "int f(float x) { return x % 2; }"),
+    "logical-operator-on-aggregate": (
+        False, "struct S { int member; }; int f(struct S x) { return x && 1; }",
+    ),
+    "noninteger-subscript": (False, "int f(int *p) { return p[1.0]; }"),
+    "missing-member": (False, "struct S { int x; }; int f(struct S *p) { return p->missing; }"),
+    "update-const-member": (False, "struct S { int x; }; void f(const struct S *p) { p->x++; }"),
+    "address-of-bit-field": (
+        False, "struct S { unsigned x:1; }; void f(struct S s) { (void)&s.x; }",
+    ),
+    "block-thread-local-without-static-or-extern": (False, "void f(void) { _Thread_local int x; }"),
+    "thread-local-function": (False, "_Thread_local int f(void);"),
+    "thread-local-mismatch-across-scopes": (
+        False, "void f(void) { extern _Thread_local int x; } void g(void) { extern int x; }",
+    ),
+    "stray-break": (False, "void f(void) { break; }"),
+    "stray-continue": (False, "void f(void) { switch (0) { default: continue; } }"),
+    "undefined-label": (False, "void f(void) { goto missing; }"),
+    "goto-into-vla-scope": (False, "void f(int n) { goto done; int a[n]; done: ; }"),
+    "duplicate-label": (False, "void f(void) { a: ; a: ; }"),
+    "duplicate-default": (False, "void f(void) { switch (0) { default: ; default: ; } }"),
+    "duplicate-converted-case": (
+        False, "void f(unsigned x) { switch (x) { case -1: break; case ~0u: break; } }",
+    ),
+}
+
+# The host checks acceptance here; only Shiba's end-of-function warning is specified.
+SWITCH_FLOW = {
+    "converted-constant-case": (
+        False, "int f(void) { switch (~0u) { case -1: return 1; default: break; } }",
+    ),
+    "constant-case-break": (
+        True, "int f(void) { switch (1) { case 1: break; default: return 1; } }",
+    ),
+    "switch-without-labels": (True, "int f(int x) { switch (x) { return 1; } }"),
+    "case-inside-loop": (
+        False, "int f(void) { switch (1) { while (0) { case 1: break; } return 1; } }",
+    ),
+    "goto-out-of-case": (
+        True, "int f(void) { switch (1) { case 1: goto end; default: return 1; } end: ; }",
+    ),
+}
+
+TOKEN = re.compile(
+    r"""(?:u8|u|U|L)?"(?:\\.|[^"\\])*"|"""
+    r"""(?:u8|u|U|L)?'(?:\\.|[^'\\])*'|"""
+    r"""[A-Za-z_]\w*|(?:\d|\.\d)(?:[\w.]|[eEpP][+-])*|"""
+    r"""%:%:|>>=|<<=|\.\.\.|##|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||"""
+    r"""[*\/%+\-&^|!<>=]=|<:|:>|<%|%>|%:|[^\s]"""
+)
+
+
+def run(argv, source):
+    return subprocess.run(argv, input=source, text=True, capture_output=True, timeout=15)
+
+
+def tokens(text):
+    return TOKEN.findall(text)
+
+
+def main():
+    failures = []
+    skipped = []
+    cc_base = [CC, "-std=c2x", "-x", "c"]
+    baseline = run(cc_base + ["-fsyntax-only", "-"], "int baseline;\n")
+    if baseline.returncode:
+        print(f"Host compiler cannot run C2x tests: {baseline.stderr}", file=sys.stderr)
+        return True
+    if GROUP == "preprocess":
+        for name, source in PREPROCESS.items():
+            ref = run(cc_base + ["-E", "-P", "-"], source)
+            if ref.returncode:
+                skipped.append(name)
+                continue
+            actual = run([SHIBA, "--no-config", "-E"], source)
+            if actual.returncode or tokens(actual.stdout) != tokens(ref.stdout):
+                failures.append(f"{name}: host={ref.stdout!r}; shiba={actual.stdout!r}; "
+                                f"status={actual.returncode}; stderr={actual.stderr!r}")
+    elif GROUP == "frontend":
+        for name, source in VALID.items():
+            ref = run(cc_base + ["-fsyntax-only", "-"], source)
+            if ref.returncode:
+                skipped.append(name)
+                continue
+            actual = run([SHIBA, "--no-config"], source)
+            try:
+                doc = json.loads(actual.stdout) if not actual.returncode else None
+                assert isinstance(doc["nodes"], list) and doc["nodes"]
+            except (ValueError, KeyError, TypeError, AssertionError):
+                failures.append(f"{name}: expected AST; status={actual.returncode}; "
+                                f"stderr={actual.stderr!r}; stdout={actual.stdout[:200]!r}")
+        for name, source in INVALID.items():
+            ref = run(cc_base + ["-fsyntax-only", "-"], source)
+            if not ref.returncode:
+                failures.append(f"{name}: host unexpectedly accepted invalid syntax")
+                continue
+            actual = run([SHIBA, "--no-config"], source)
+            if not actual.returncode:
+                failures.append(f"{name}: expected syntax rejection; stdout={actual.stdout[:200]!r}")
+    elif GROUP == "semantic":
+        shiba_analyze = [SHIBA, "--no-config", "--analyze", "--sink", "memory"]
+        cc_semantic = cc_base + ["-pedantic-errors", "-fsyntax-only", "-"]
+        for name, (valid, source) in CONSTRAINTS.items():
+            ref = run(cc_semantic, source)
+            if bool(ref.returncode) == valid:
+                if valid:
+                    skipped.append(name)
+                    continue
+                failures.append(f"{name}: host unexpectedly accepted invalid source")
+                continue
+            actual = run(shiba_analyze, source)
+            if bool(actual.returncode) == valid or (not valid and ": error:" not in actual.stderr):
+                failures.append(f"{name}: shiba status={actual.returncode}; "
+                                f"stderr={actual.stderr!r}")
+        for name, (warns, source) in SWITCH_FLOW.items():
+            ref = run(cc_semantic, source)
+            if ref.returncode:
+                failures.append(f"{name}: host rejected valid source: {ref.stderr!r}")
+                continue
+            actual = run(shiba_analyze, source)
+            warning = "<stdin>:1: warning: control may reach end of non-void function 'f'\n"
+            expected = warning if warns else ""
+            if actual.returncode or actual.stderr != expected:
+                failures.append(f"{name}: expected stderr={expected!r}; "
+                                f"shiba status={actual.returncode}; stderr={actual.stderr!r}")
+    else:
+        raise ValueError(GROUP)
+    if skipped:
+        print("Host compiler lacks support for:", ", ".join(skipped))
+    for failure in failures:
+        print("FAIL:", failure, file=sys.stderr)
+    print(f"{GROUP}: {len(failures)} failures, {len(skipped)} host skips")
+    return bool(failures)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

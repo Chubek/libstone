@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "shiba30_plugin.h"
 #include <cstring>
 #include <type_traits>
 
@@ -141,6 +142,12 @@ int sh_script_hook(sh_context *c, sh_hook hook, const char *name, const char *en
         c->hooks[{hook, name}] = {nullptr, nullptr, engine, script};
     });
 }
+int sh_lua_plugin(sh_context *c, const char *name, const char *path) {
+    return configure(c, [&] {
+        require(name && *name && path && *path, "invalid Lua plugin");
+        c->luaPlugins.insert_or_assign(name, path);
+    });
+}
 int sh_add_pass(sh_context *c, sh_phase phase, sh_pass pass, void *user) {
     return configure(c, [&] {
         require(inRange(phase, SH_ANALYZE, SH_ADAPT) && pass, "invalid pass");
@@ -155,6 +162,9 @@ int sh_set_language(sh_context *c, const char *s) {
         require(s && *s, "missing language");
         c->language = s;
     });
+}
+int sh_set_semantic_analysis(sh_context *c, int enabled) {
+    return configure(c, [&] { c->semanticAnalysis = enabled != 0; });
 }
 int sh_set_streams(sh_context *c, sh_write out, void *out_user, sh_write err, void *err_user) {
     return configure(c, [&] {
@@ -207,11 +217,15 @@ int sh_validate(sh_context *c) {
 int sh_parse_c(sh_context *c, const void *data, size_t size, const char *file) {
     return c && c->withTranslation([&] {
         c->setInput(data, size, file);
+        if (c->semanticAnalysis)
+            require(c->atx.empty(),
+                    "C23 semantic analysis requires the built-in C23 grammar without ATX extensions");
         c->source = c->original;
         c->stage = sh_context::prepared;
         parse_c(*c);
         c->validate();
         c->stage = sh_context::parsed;
+        if (c->semanticAnalysis) c->analyzeC23();
     });
 }
 int sh_contract(sh_context *c, const char *kind, size_t min, size_t max) {
@@ -230,6 +244,11 @@ int sh_compile(sh_context *c, const void *data, size_t size, const char *file,
         string sink(opt.sink ? opt.sink : "memory");
         string path(opt.path ? opt.path : "");
         c->setInput(data, size, file);
+        if (c->semanticAnalysis) {
+            require(target != "source", "C23 semantic analysis needs a parsed target");
+            require(c->language == "c23" && c->atx.empty(),
+                    "C23 semantic analysis requires the built-in C23 grammar without ATX extensions");
+        }
         c->target = std::move(target);
         c->format = std::move(format);
         c->sink = std::move(sink);

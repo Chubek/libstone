@@ -9,12 +9,15 @@ using namespace ccamr;
 
 struct Libraries::Impl {
     static constexpr auto registryKey = "shiba30.native.libraries";
+    const sh_context *context;
     struct Entry {
         string path;
         tdyn::Library library;
         sh_lua_plugin_fn call;
     };
     vector<Entry> entries;
+
+    explicit Impl(const sh_context *ctx) : context(ctx) {}
 
     struct Result {
         string bytes;
@@ -44,10 +47,7 @@ struct Libraries::Impl {
         return *text;
     }
 
-    static Value load(State &state, std::span<const Value> args, Span where) {
-        if (args.size() != 1) throw Error(where, "expected load_library(path)");
-        const auto &path = name(args[0], where, "library path");
-        auto &entries = get(state).entries;
+    Value open(const string &path, Span where) {
         for (size_t i = 0; i < entries.size(); ++i)
             if (entries[i].path == path) return Value(int64_t(i + 1));
         if (entries.size() >= 64) throw Error(where, "Lua native library limit exceeded");
@@ -60,6 +60,23 @@ struct Libraries::Impl {
             throw Error(where, "cannot load " + path + ": " + error.what());
         }
         return Value(int64_t(entries.size()));
+    }
+
+    static Value load(State &state, std::span<const Value> args, Span where) {
+        if (args.size() != 1) throw Error(where, "expected load_library(path)");
+        return get(state).open(name(args[0], where, "library path"), where);
+    }
+
+    static Value plugin(State &state, std::span<const Value> args, Span where) {
+        if (args.size() != 1) throw Error(where, "expected load_plugin(name)");
+        const auto &alias = name(args[0], where, "plugin name");
+        auto &libraries = get(state);
+        if (libraries.context) {
+            const auto &plugins = libraries.context->luaPlugins;
+            auto found = plugins.find(alias);
+            if (found != plugins.end()) return libraries.open(found->second, where);
+        }
+        throw Error(where, "unknown Lua plugin: " + alias);
     }
 
     static Value call(State &state, std::span<const Value> args, Span where) {
@@ -86,7 +103,7 @@ struct Libraries::Impl {
     }
 };
 
-Libraries::Libraries() : impl(std::make_unique<Impl>()) {}
+Libraries::Libraries(const sh_context *ctx) : impl(std::make_unique<Impl>(ctx)) {}
 Libraries::~Libraries() = default;
 
 void Libraries::bind(State &state, const char *table) {
@@ -94,7 +111,8 @@ void Libraries::bind(State &state, const char *table) {
     require((state.find_value(Impl::registryKey) ||
              state.register_value(Impl::registryKey, Value(LightUserdata{
                  reinterpret_cast<std::uintptr_t>(impl.get())}))) &&
-                state.register_function(prefix + "load_library", &Impl::load) &&
+                 state.register_function(prefix + "load_library", &Impl::load) &&
+                 state.register_function(prefix + "load_plugin", &Impl::plugin) &&
                 state.register_function(prefix + "call", &Impl::call),
             "could not initialize Lua native library bindings");
 }

@@ -88,7 +88,7 @@ template <bool Remove> Value macroQuery(State &state, Args args, Span where) {
     arity(args, 1, where, Remove ? "undef(name)" : "defined(name)");
     try {
         auto name = macroName(text(args[0], where));
-        if constexpr (Remove) return Value(macros(state).defs.erase(name) != 0);
+        if constexpr (Remove) return Value(macros(state).undefine(name));
         return Value(macros(state).defined(name));
     } catch (const std::exception &error) {
         throw Error(where, error.what());
@@ -133,7 +133,7 @@ int sh_pp_undef(sh_context *ctx, const char *name) {
     return ctx && ctx->protect([&] {
         require(ctx->activeMacros, "no active preprocessor");
         require(name, "macro name required");
-        ctx->activeMacros->defs.erase(macroName(name));
+        ctx->activeMacros->undefine(macroName(name));
     });
 }
 
@@ -147,6 +147,18 @@ int sh_pp_expand(sh_context *ctx, const char *source, size_t line, sh_write writ
         auto result = pp::spell(ctx->activeMacros->expand(tokens));
         ctx->check(write(user, result.data(), result.size()), "macro expansion writer failed");
     });
+}
+
+int sh_macro_defined(sh_context *ctx, const char *name, int *result) {
+    return sh_pp_defined(ctx, name, result);
+}
+
+int sh_macro_undef(sh_context *ctx, const char *name) {
+    return sh_pp_undef(ctx, name);
+}
+
+int sh_macro_expand(sh_context *ctx, const char *source, sh_write write, void *writer) {
+    return sh_pp_expand(ctx, source, 1, write, writer);
 }
 
 bool shiba_lua::bind_preprocessor(State &state, const sh_context *ctx, NativeFn writer) {

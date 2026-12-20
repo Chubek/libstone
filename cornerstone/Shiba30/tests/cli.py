@@ -13,8 +13,8 @@ EXE = Path(sys.argv[1]).resolve()
 BASE = Path(__file__).resolve().parents[1]
 
 
-def run(src, *args, fail=False):
-    p = subprocess.run([EXE, *args], input=src.encode(), capture_output=True, timeout=15)
+def run(src, *args, fail=False, cwd=None):
+    p = subprocess.run([EXE, *args], input=src.encode(), capture_output=True, timeout=15, cwd=cwd)
     assert p.returncode == int(fail), (args, src[:200], p.returncode, p.stderr, p.stdout[:300])
     return p.stderr if fail else p.stdout
 
@@ -313,7 +313,7 @@ def lua_pipeline(tmp):
                    "--sink", name) == expected
 
 
-def lua_preprocessing(tmp):
+def lua_preprocessing(tmp, library):
     directive = BASE / "directives/default.lua"
     pragma = BASE / "pragmas/feature.lua"
     config = ("--lua", "directive", "sh_default", directive, "--lua", "pragma", "sh_feature", pragma)
@@ -334,18 +334,6 @@ def lua_preprocessing(tmp):
     assert pp('_Pragma("custom")', "--lua", "pragma", "custom", custom) == "int n = 3 + 3 ;"
     assert pp('_Pragma("sh_feature ENABLED") ENABLED', *config) == "1"
 
-    fixture = tmp / "plugin.c"
-    fixture.write_text("""
-        #include "shiba30_plugin.h"
-        #include <string.h>
-        int shiba30_lua_plugin_v1(const char *op, const void *data, size_t size,
-                                 sh_write write, void *writer) {
-            return !strcmp(op, "copy") && write(writer, data, size);
-        }
-    """)
-    library = tmp / "plugin.so"
-    subprocess.run([sys.argv[2], "-shared", "-fPIC", "-I", BASE / "include",
-                    fixture, "-o", library], check=True)
     path = json.dumps(str(library))
     custom.write_text(f"""
         local plugin = lshiba30pp.load_library({path})
@@ -367,6 +355,95 @@ def lua_preprocessing(tmp):
     assert tree["nodes"][tree["root"]]["kind"] == "plugin-unit"
 
 
+def build_plugin(tmp):
+    fixture = tmp / "plugin.c"
+    fixture.write_text("""
+        #include "shiba30_plugin.h"
+        #include <string.h>
+        int shiba30_lua_plugin_v1(const char *op, const void *data, size_t size,
+                                 sh_write write, void *writer) {
+            return !strcmp(op, "copy") && write(writer, data, size);
+        }
+    """)
+    library = tmp / "plugin.so"
+    subprocess.run([sys.argv[2], "-shared", "-fPIC", "-I", BASE / "include",
+                    fixture, "-o", library], check=True)
+    return library
+
+
+def manifest(tmp, library):
+    project = tmp / "manifest project"
+    project.mkdir()
+    config = project / "Shiba30.yaml"
+    (project / "declare.tcl").write_text('puts "int $shiba_argument;"')
+    (project / "override.lua").write_text('print("int override;")')
+    config.write_text(f"""
+        plugins:
+          copy: ../{library.name}
+        hooks:
+          - {{kind: directive, name: declare, language: tcl, file: declare.tcl}}
+          - kind: directive
+            name: native
+            language: lua
+            source: |
+              local p = lshiba30pp.load_plugin("copy")
+              lshiba30pp.write(lshiba30pp.call(p, "copy", "int native;"))
+          - kind: sink
+            name: wrap
+            language: lua
+            source: lshiba30.write("wrapped " .. lshiba30.data)
+        atx:
+          - slot: statement
+            kind: defer
+            source: "Defer = 'defer' '@id' '(' ')' ';';"
+        lua_stages:
+          - phase: transform
+            source: |
+              local p = lshiba30.load_plugin("copy")
+              lshiba30.rewrite(lshiba30.root(), lshiba30.call(p, "copy", "configured-unit"), "")
+    """)
+    src = "#declare x\n#native\n"
+    expected = b"int x ;\nint native ;\n"
+    assert run(src, "-E", cwd=project) == expected
+    assert run(src, "-E", "--config", config, cwd=tmp) == expected
+    assert b"unregistered extension: declare" in run(src, "-E", "--no-config", fail=True, cwd=project)
+    assert b"disabled" in run(src, "-E", "--no-scripts", fail=True, cwd=project)
+    assert b"disabled" in run("int x;", "--no-scripts", fail=True, cwd=project)
+    dst = project / "out"
+    assert run(src, "-E", "--sink", "wrap", cwd=project) == b"wrapped " + expected
+    assert not run(src, "-E", "--sink", "wrap", "-o", dst, cwd=project)
+    assert dst.read_bytes() == b"wrapped " + expected
+    assert run("#declare x", "-E", "--lua", "directive", "declare", "override.lua",
+               cwd=project) == b"int override ;\n"
+
+    tree = json.loads(run("void f(void) { defer cleanup(); }", cwd=project))
+    assert tree["nodes"][tree["root"]]["kind"] == "configured-unit"
+    assert any(node["kind"] == "defer" for node in tree["nodes"])
+    assert b"missing.yaml" in run("int x;", "--config", "missing.yaml", fail=True, cwd=project)
+
+    shutil.copyfile(BASE / "examples/normalize.mull", project / "normalize.mull")
+    config.write_text("pipeline: normalize.mull")
+    tree = json.loads(run("bool flag = true;", cwd=project))
+    assert any(node["kind"] == "number" and node["text"] == "1" for node in tree["nodes"])
+
+    for text, message in (
+        ("hooks: [", b"Shiba30.yaml:"),
+        ("hooks: []\nhooks: []", b"duplicate field: hooks"),
+        ("hooks: {}", b"expected a sequence for hooks"),
+        ("atx: [{slot: statement, kind: defer}]", b"exactly one of file or source"),
+        ("hooks: [{kind: directive, name: x, language: lua, file: missing.lua}]", b"missing.lua"),
+        ("unexpected: []", b"unknown field: unexpected"),
+        ("{}\n---\n{}", b"expected a single YAML document"),
+    ):
+        config.write_text(text)
+        assert message in run("int x;", fail=True, cwd=project)
+    assert run("", "--help", cwd=project).startswith(b"shiba ")
+
+
 with tempfile.TemporaryDirectory() as directory:
-    for test in (preprocessing, parsing, contracts, scripts, output, lua_pipeline, lua_preprocessing):
-        test(Path(directory))
+    tmp = Path(directory)
+    for test in (preprocessing, parsing, contracts, scripts, output, lua_pipeline):
+        test(tmp)
+    plugin = build_plugin(tmp)
+    lua_preprocessing(tmp, plugin)
+    manifest(tmp, plugin)

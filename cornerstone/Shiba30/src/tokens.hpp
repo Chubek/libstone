@@ -11,6 +11,8 @@ struct Token {
 };
 using Tokens = vector<Token>;
 Tokens scan(string_view, bool &comment, size_t line = 1);
+// Decode UCNs for identifier lookup without losing the spelling used by #.
+string identifier_key(string_view spelling);
 inline Tokens tokenize(string_view text) {
     bool comment = false;
     auto t = scan(text, comment);

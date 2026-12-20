@@ -66,7 +66,7 @@ int sh_lua(const char *script, const sh_script_data *d, sh_write write, void *us
     Bridge b{d, write, user};
     const char *file = d->file && *d->file ? d->file : "Lua script";
     try {
-        shiba_lua::Libraries libraries;
+        shiba_lua::Libraries libraries(d->context);
         State st;
         shiba_lua::bind_readonly(st, d->context);
         libraries.bind(st, "__shiba30_bindings");

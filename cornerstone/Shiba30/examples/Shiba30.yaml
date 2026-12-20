@@ -1,0 +1,22 @@
+hooks:
+  - kind: directive
+    name: sh_default
+    language: lua
+    file: ../directives/default.lua
+  - kind: pragma
+    name: sh_feature
+    language: lua
+    file: ../pragmas/feature.lua
+  - kind: format
+    name: dot
+    language: lua
+    file: ../formats/dot.lua
+  - kind: sink
+    name: hex
+    language: lua
+    file: ../sinks/hex.lua
+
+atx:
+  - slot: statement
+    kind: defer
+    file: defer.ebnf

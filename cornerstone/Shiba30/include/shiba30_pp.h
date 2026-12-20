@@ -23,6 +23,16 @@ int sh_define_function(sh_context *, const char *name, const char *parameters,
 int sh_pp_defined(sh_context *, const char *name, int *present);
 int sh_pp_undef(sh_context *, const char *name);
 int sh_pp_expand(sh_context *, const char *source, size_t line, sh_write, void *user);
+/* Inspect or modify the current translation's macro environment. These
+ * functions are available only while a preprocessing hook is running; they
+ * do not change definitions registered for later translations.
+ * sh_macro_defined returns its answer through result. sh_macro_undef succeeds
+ * even when the name was not defined. sh_macro_expand writes the expanded
+ * token spelling (not a NUL-terminated string) to the borrowed writer. Its
+ * source must be a NUL-terminated single line without CR or LF. */
+int sh_macro_defined(sh_context *, const char *name, int *result);
+int sh_macro_undef(sh_context *, const char *name);
+int sh_macro_expand(sh_context *, const char *source, sh_write, void *writer);
 
 #ifdef __cplusplus
 }

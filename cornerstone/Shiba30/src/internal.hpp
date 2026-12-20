@@ -72,10 +72,12 @@ struct sh_context {
     string error, file, original, source, output, payload;
     string pipeline, language = "c23", target, format, sink, path;
     bool no_pp = false, imports = false, no_system = false, no_scripts = false, running = false;
+    bool semanticAnalysis = false;
     vector<string> includes, defines;
     std::map<std::pair<sh_hook, string>, Handler> hooks;
     std::map<sh_phase, vector<std::pair<sh_pass, void *>>> passes;
     std::deque<string> luaStages;
+    std::map<string, string> luaPlugins;
     pp::Macros *activeMacros = nullptr;
     sh_write stdoutWriter = nullptr, stderrWriter = nullptr;
     void *stdoutUser = nullptr, *stderrUser = nullptr;
@@ -127,6 +129,7 @@ struct sh_context {
     string invoke(sh_hook, const string &, const string &, string_view, size_t = 0);
     string script(const string &, const string &, const string &, size_t, string_view = {});
     void validate();
+    void analyzeC23();
     void passesFor(sh_phase);
     void adapt();
     void parse();

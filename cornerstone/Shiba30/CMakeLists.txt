@@ -82,10 +82,14 @@ configure_file(src/config.hpp.in config.hpp @ONLY)
 
 add_library(shiba30 SHARED
   src/core.cpp src/parser.cpp src/preprocess.cpp src/tokens.cpp src/pipeline.cpp
+  src/semantic.cpp src/semantic_types.cpp src/semantic_control.cpp src/semantic_constants.cpp
+  src/semantic_flow.cpp
   src/render.cpp src/events.c src/lshiba30.cpp src/lshiba30pp.cpp src/lua_library.cpp)
 add_library(Shiba30::shiba30 ALIAS shiba30)
 set_target_properties(shiba30 PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(shiba30 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+# The analyzer consumes Wetstone's header-only CFG algorithms.
+target_include_directories(shiba30 SYSTEM PRIVATE "${shiba30_repo}")
 target_link_libraries(shiba30 PRIVATE shiba30_lua shiba30_tcl Tourchstone::dynload)
 
 foreach(target IN ITEMS shiba30_lua shiba30)
@@ -122,9 +126,11 @@ else()
   target_include_directories(shiba30 SYSTEM PRIVATE "${JSON_PATH}")
 endif()
 
-add_library(shiba30_app SHARED src/application.cpp)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SHIBA30_YAML REQUIRED IMPORTED_TARGET yaml-0.1)
+add_library(shiba30_app SHARED src/application.cpp src/extensions.cpp)
 add_library(Shiba30::shiba30_app ALIAS shiba30_app)
-target_link_libraries(shiba30_app PUBLIC shiba30)
+target_link_libraries(shiba30_app PUBLIC shiba30 PRIVATE PkgConfig::SHIBA30_YAML)
 
 set_target_properties(shiba30 shiba30_app shiba30_lua shiba30_tcl PROPERTIES
   CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
@@ -204,9 +210,44 @@ if(SHIBA30_BUILD_TESTS)
   set_tests_properties(shiba.example PROPERTIES PASS_REGULAR_EXPRESSION "sample.*other")
   add_test(NAME shiba.sdk COMMAND shiba_test)
   add_test(NAME shiba.application COMMAND shiba_application_test)
+  # These exercise internal headers directly, not the shared library ABI.
+  # Compile tokens.cpp into each executable only where it is needed.
+  foreach(unit IN ITEMS macros tokens condition_standalone)
+    add_executable(shiba_${unit}_test "tests/${unit}.cpp")
+    target_compile_features(shiba_${unit}_test PRIVATE cxx_std_20)
+    target_include_directories(shiba_${unit}_test PRIVATE include)
+    if(NOT unit STREQUAL "condition_standalone")
+      target_sources(shiba_${unit}_test PRIVATE src/tokens.cpp)
+      if(TARGET Firestone::lr)
+        target_link_libraries(shiba_${unit}_test PRIVATE Firestone::lr)
+      else()
+        target_include_directories(shiba_${unit}_test SYSTEM PRIVATE "${shiba30_repo}/firestone")
+      endif()
+    endif()
+    add_test(NAME shiba.${unit} COMMAND shiba_${unit}_test)
+  endforeach()
+  foreach(unit IN ITEMS preprocess_directives script_adapters semantic)
+    add_executable(shiba_${unit}_test "tests/${unit}.c")
+    target_compile_features(shiba_${unit}_test PRIVATE c_std_11)
+    target_link_libraries(shiba_${unit}_test PRIVATE shiba30)
+    add_test(NAME shiba.${unit} COMMAND shiba_${unit}_test)
+  endforeach()
+  # These test programs use assert for both checks and calls under test.
+  foreach(unit IN ITEMS macros tokens condition_standalone preprocess_directives script_adapters semantic)
+    if(MSVC)
+      target_compile_options(shiba_${unit}_test PRIVATE /UNDEBUG)
+    else()
+      target_compile_options(shiba_${unit}_test PRIVATE -UNDEBUG)
+    endif()
+  endforeach()
   if(SHIBA30_BUILD_CLI)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME shiba.cli COMMAND Python3::Interpreter
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.py" "$<TARGET_FILE:shiba>" "${CMAKE_C_COMPILER}")
+    foreach(group IN ITEMS preprocess frontend semantic)
+      add_test(NAME shiba.c23.${group} COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/c23_differential.py"
+        "$<TARGET_FILE:shiba>" "${CMAKE_C_COMPILER}" "${group}")
+    endforeach()
   endif()
 endif()

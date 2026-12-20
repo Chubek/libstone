@@ -13,8 +13,8 @@ DFA, recursive descent cursor and LALR tables for syntax extensions.
 ## Build and run
 
 From the repository root on Linux, use CMake 3.20+, a C and C++20 toolchain,
-pkg-config, libtommath 1.2+, PCRE2 (8-bit), zlib and utf8proc 2.12+ development
-files. CLI tests use Python 3. The build uses the repository copies of Firestone,
+pkg-config, libtommath 1.2+, PCRE2 (8-bit), zlib, libyaml and utf8proc 2.12+
+development files. CLI tests use Python 3. The build uses the repository copies of Firestone,
 Millstone, CCAMR, Xtl, Tourchstone Dynload and nlohmann/json. A system
 installation of nlohmann/json also works when the vendored header is omitted
 from a sparse checkout.
@@ -38,6 +38,52 @@ The remaining examples assume the Shiba30 directory and `shiba` on PATH.
 Input defaults to stdin. A single dash also selects stdin. CLI defaults are
 AST, JSON and stdout. `-o` selects a file, unless `--sink mmap` is specified.
 The C API defaults to AST, JSON and a memory buffer.
+
+## Project extensions
+
+Put `Shiba30.yaml` in the working directory to register extensions on every
+`shiba` run. Use `--config path/to/manifest.yaml` to select another manifest,
+or `--no-config` to skip loading one. The application driver `sh_app_run`
+uses the same rules. Paths in the manifest are relative to its directory.
+
+```yaml
+hooks:
+  - kind: directive
+    name: emit
+    language: lua
+    source: |
+      lshiba30pp.write("int " .. lshiba30pp.argument .. ";")
+atx:
+  - slot: statement
+    kind: defer
+    source: "Defer = 'defer' '@id' '(' ')' ';';"
+lua_stages:
+  - phase: analyze
+    file: stages/verify.lua
+plugins:
+  my_plugin: plugins/my_plugin.so
+```
+
+In this example, `#emit value` emits `int value;`, and `defer cleanup();`
+parses as a `defer` node in a function body. Hook kinds are `directive`,
+`block`, `pragma`, `format` and `sink`; languages are `lua` and `tcl`.
+Choose one of `file` or inline `source` per hook, ATX grammar or Lua stage.
+An optional top-level `pipeline: path/to/pipeline.mull` selects a MuLL
+pipeline. Select registered output hooks with `--format NAME` and `--sink NAME`.
+Lua hooks and stages can open a declared native plugin with
+`lshiba30.load_plugin("my_plugin")` or `lshiba30pp.load_plugin("my_plugin")`.
+
+The manifest is trusted project code. CLI hooks and `--pipeline` override the
+corresponding manifest registrations. ATX rules and Lua stages are registered in
+list order, with CLI registrations appended. `--no-scripts` still disables
+script hooks and Lua stages.
+
+Try the [example manifest](examples/Shiba30.yaml) from the Shiba30 directory:
+
+```sh
+printf '#sh_default SIZE 40\nSIZE\n' | shiba -E --config examples/Shiba30.yaml
+shiba --config examples/Shiba30.yaml examples/defer.c
+```
 
 ## Preprocessing and trust
 
@@ -220,6 +266,8 @@ sh_pp_expand from shiba30_pp.h. They operate on the active translation.
 Pass the request line to sh_pp_expand for logical line expansion and supply
 the callback's writer to return the expanded text. The consume example in
 [tests/contracts.c](tests/contracts.c) expands and removes a definition.
+The sh_macro_defined, sh_macro_undef and sh_macro_expand entry points are also
+available; sh_macro_expand uses logical line 1.
 
 The Lua examples include [require](directives/require.lua) for checking a
 configuration macro, [scale](directives/scale.lua) for defining a function-like
@@ -317,12 +365,43 @@ Use the same calls on `lshiba30pp` from a preprocessing hook. Handles belong to
 one interpreter invocation. A plugin returns its result through the provided
 writer and signals failure by returning zero.
 
+## C23 static analysis
+
+Run `shiba --analyze --sink memory input.c` to check a translation unit without
+printing its AST. Without `--sink memory`, the normal output is produced if the
+checks pass. The C SDK enables the same checks with
+`sh_set_semantic_analysis(ctx, 1)`. Analysis runs immediately after parsing,
+before custom analysis or transform passes, and needs the built-in C23 grammar.
+It also runs after `sh_parse_c` when the SDK supplies already prepared source.
+Use `--no-config` if the automatically loaded manifest registers ATX extensions.
+
+The checker reports the first supported C23 constraint violation as an error,
+using preprocessor source locations when available. Checks include declaration
+and type constraints, argument and return checks, label and jump constraints,
+and constant-expression constraints such as `static_assert`, array bounds, and
+evaluated calls in static-storage initializers.
+
+For functions it can lower, the checker uses Wetstone's CFG reachability and
+sparse conditional constant propagation to warn about possible fallthrough
+from a non-`void` function. It models loops, branches, named jumps, and `switch`
+dispatch, including case fallthrough. A known selector can prune the dispatch
+edges; an unresolved selector keeps every case and the default or no-match path.
+Opaque calls are modeled as possibly returning normally.
+
+The checker tracks linkage within one translation unit, including `extern`
+declarations that inherit visible internal linkage. Incompatible declarations
+of a linked identifier in different scopes and mixed internal/external linkage
+are warnings. Warnings go to the configured stderr stream and do not by
+themselves fail compilation. A clean run does not mean all C23 constraints were
+checked or all paths were modeled.
+
 ## Scope and limits
 
-The front end produces syntax and performs structural checks. Type checking,
-linkage validation, code generation for machine targets and exhaustive ISO C23
-conformance testing are outside the current implementation. Source text is
-expected to be UTF-8. Full Unicode identifier normalization, every
+The default front end produces syntax and performs structural checks. Complete
+type checking, linkage validation across translation units, code generation for
+machine targets and exhaustive ISO C23 conformance testing are outside the
+current implementation.
+Source text is expected to be UTF-8. Full Unicode identifier normalization, every
 implementation-defined escape and all compiler-specific builtins are unverified.
 The preprocessor uses 64-bit arithmetic and host types. Vendor headers can
 require explicit compatibility definitions. For example, on glibc the

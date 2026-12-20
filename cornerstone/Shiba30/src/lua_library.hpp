@@ -1,4 +1,5 @@
 #pragma once
+#include "shiba30.h"
 #include <memory>
 
 namespace ccamr {
@@ -11,7 +12,7 @@ class Libraries {
     std::unique_ptr<Impl> impl;
 
   public:
-    Libraries();
+    explicit Libraries(const sh_context *);
     ~Libraries();
     void bind(ccamr::State &, const char *table);
 };

@@ -70,7 +70,7 @@ class Preprocessor : public Macros {
     Resource locate(Tokens args, bool embed, bool probe = false, bool next = false) {
         if (args.empty() || (!args[0].is("<") && args[0].kind != literal)) args = expand(args);
         require(!args.empty(), "missing resource name");
-        bool local = args[0].kind == literal;
+        bool local = args[0].kind == literal && args[0].s.starts_with('"');
         size_t i = 1;
         string name;
         if (local)
@@ -84,12 +84,15 @@ class Preprocessor : public Macros {
         require(!name.empty(), "empty resource name");
         Resource r;
         bool supported = true;
-        auto params = expand(slice(args, i));
+        auto params = slice(args, i);
+        if (embed) params = expand(params);
         std::set<string> seen;
         for (size_t j = 0; j < params.size();) {
             require(embed, "tokens after header name");
+            require(params[j].kind == ident, "expected embed parameter name");
             string key = params[j++].s;
             if (j + 1 < params.size() && params[j].is("::")) {
+                require(params[j + 1].kind == ident, "expected embed parameter name");
                 key += "::" + params[j + 1].s;
                 j += 2;
             }
@@ -105,6 +108,8 @@ class Preprocessor : public Macros {
                 require(!one(key, {"limit", "prefix", "suffix", "if_empty"}),
                         "missing embed arguments");
             if (key == "limit") {
+                for (const auto &token : data)
+                    require(!token.is("defined"), "defined is not permitted in embed limit");
                 r.count = Condition(data).eval();
                 require(r.count <= INT64_MAX, "negative embed limit");
             } else if (key == "prefix")
@@ -176,6 +181,17 @@ class Preprocessor : public Macros {
     bool condition(const Tokens &raw) {
         Tokens temp;
         for (size_t i = 0; i < raw.size(); ++i) {
+            if (i + 2 < raw.size() &&
+                one(raw[i].s, {"__has_include", "__has_include_next", "__has_embed"}) &&
+                raw[i + 1].is("(") && raw[i + 2].is("<")) {
+                temp.push_back(raw[i++]);
+                temp.push_back(raw[i++]);
+                do {
+                    temp.push_back(raw[i]);
+                } while (++i < raw.size() && !raw[i - 1].is(">"));
+                --i;
+                continue;
+            }
             if (!raw[i].is("defined")) {
                 temp.push_back(raw[i]);
                 continue;
@@ -185,6 +201,15 @@ class Preprocessor : public Macros {
             require(i < raw.size() && raw[i].kind == ident, "defined needs a name");
             temp.push_back(synthetic(defined(raw[i].s) ? "1" : "0", number, current));
             if (paren) require(++i < raw.size() && raw[i].is(")"), "defined needs ')'");
+        }
+        // A directly written <header-name> is not macro-replaced. Protect its
+        // component identifiers from the ordinary expression expansion.
+        for (size_t i = 0; i + 2 < temp.size(); ++i) {
+            if (!one(temp[i].s, {"__has_include", "__has_include_next", "__has_embed"}) ||
+                !temp[i + 1].is("(") || !temp[i + 2].is("<"))
+                continue;
+            for (size_t j = i + 3; j < temp.size() && !temp[j].is(">"); ++j)
+                if (temp[j].kind == ident) temp[j].hidden.push_back(identifier_key(temp[j].s));
         }
         auto t = expand(temp);
         Tokens final;
@@ -200,13 +225,16 @@ class Preprocessor : public Macros {
             Tokens arg = slice(t, i + 2, end);
             unsigned value = 0;
             if (x.is("__has_c_attribute")) {
+                require((arg.size() == 1 && arg[0].kind == ident) ||
+                            (arg.size() == 3 && arg[0].kind == ident && arg[1].is("::") &&
+                             arg[2].kind == ident),
+                        "expected attribute token");
                 string key = spell(arg, true);
                 if (key.size() > 4 && key.starts_with("__") && key.ends_with("__"))
                     key = key.substr(2, key.size() - 4);
-                if (one(key, {"deprecated", "fallthrough", "maybe_unused"})) value = 201904;
-                if (key == "nodiscard") value = 202003;
-                if (one(key, {"noreturn", "_Noreturn"})) value = 202202;
-                if (one(key, {"reproducible", "unsequenced"})) value = 202207;
+                if (one(key, {"deprecated", "fallthrough", "maybe_unused", "nodiscard",
+                              "noreturn", "reproducible", "unsequenced"}))
+                    value = 202311;
             } else if (one(x.s, {"__has_feature", "__building_module"})) {
                 // Clang's C headers use these probes for compiler extensions and modules.
                 // Shiba30 has no Clang extension or module state to advertise.
@@ -355,7 +383,9 @@ class Preprocessor : public Macros {
                 b.otherwise = cmd == "else";
                 b.active = b.parent && !b.taken && (b.otherwise || test());
                 b.taken |= b.active;
-            } else if (cmd == "begin") {
+            } else if (!live)
+                continue;
+            else if (cmd == "begin") {
                 require(args.size() >= 3 && args[0].is("(") && args[1].kind == ident &&
                             args.back().is(")"),
                         "expected #begin(language, options)");
@@ -396,13 +426,11 @@ class Preprocessor : public Macros {
                     c.trees[0] = Tree{};
                     process(generated, inputFile, current, depth + 1, file);
                 }
-            } else if (!live)
-                continue;
-            else if (cmd == "define")
+            } else if (cmd == "define")
                 define(args);
             else if (cmd == "undef") {
                 require(args.size() == 1 && args[0].kind == ident, "bad #undef");
-                defs.erase(args[0].s);
+                undefine(args[0].s);
             } else if (cmd == "pragma")
                 pragma(args, current, depth);
             else if (cmd == "error")
@@ -445,7 +473,8 @@ class Preprocessor : public Macros {
                 auto n = std::stoll(a[0].s);
                 require(n > 0 && n <= INT32_MAX, "#line out of range");
                 if (a.size() == 2) {
-                    require(a[1].kind == literal, "bad #line filename");
+                    require(a[1].kind == literal && a[1].s.starts_with('"'),
+                            "bad #line filename");
                     file = a[1].s.substr(1, a[1].s.size() - 2);
                     c.logicalFile = file;
                 }

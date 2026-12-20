@@ -153,6 +153,7 @@ class Parser {
     vector<lr::Symbol> symbols;
     lr::RecursiveDescent cursor;
     vector<std::map<string, bool>> scopes{{}};
+    std::map<sh_id, std::map<string, bool>> parameterScopes;
     int depth = 0;
 
     size_t pos() const { return cursor.position(); }
@@ -199,12 +200,14 @@ class Parser {
         return node(start, std::move(kind), {}, text);
     }
     bool typeName(const string &x) const {
+        auto key = identifier_key(x);
         for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
-            if (it->contains(x)) return it->at(x);
+            if (it->contains(key)) return it->at(key);
         return false;
     }
     bool typeStart(size_t n = 0) const {
-        return specifier(word(n)) || qualifier(word(n)) || typeName(word(n)) ||
+        return specifier(word(n)) || qualifier(word(n)) ||
+               (peek(n).kind == ident && typeName(word(n))) ||
                one(word(n), {"alignas", "_Alignas"});
     }
     bool declarationStart() const {
@@ -327,7 +330,7 @@ class Parser {
                     string key = name();
                     auto values = attributes();
                     if (eat("=")) values.push_back(expr(3));
-                    scopes.back()[key] = false;
+                    scopes.back()[identifier_key(key)] = false;
                     ch.push_back(node(p, "enumerator", std::move(values), key));
                 } while (eat(",") && !is("}"));
             } else {
@@ -379,7 +382,7 @@ class Parser {
                 if (key == "typedef" && isTypedef) *isTypedef = true;
                 if (key == "auto") infer = true;
             } else if (!qualifier(key) && key != "__extension__") {
-                if (type || !typeName(key)) break;
+                if (type || peek().kind != ident || !typeName(key)) break;
                 type = true;
             }
             ch.push_back(leaf("specifier"));
@@ -390,7 +393,11 @@ class Parser {
     sh_id typeExpr(SpecContext context = SpecContext::Type) {
         size_t start = pos();
         Ids ch{specs(context)};
-        if (is("*") || is("(") || is("[")) ch.push_back(declarator(nullptr, true));
+        if (is("*") || is("(") || is("[")) {
+            auto decl = declarator(nullptr, true);
+            checkArrayQualifiers(decl, false);
+            ch.push_back(decl);
+        }
         return node(start, "type", std::move(ch));
     }
     sh_id declarator(string *out, bool optional = false) {
@@ -421,8 +428,17 @@ class Parser {
             if (is("[") && word(1) != "[") {
                 take();
                 Ids dim;
-                while (qualifier(word()) || is("static"))
+                bool hasStatic = is("static");
+                if (hasStatic) dim.push_back(leaf("qualifier"));
+                while (qualifier(word()))
                     dim.push_back(leaf("qualifier"));
+                if (is("static")) {
+                    if (hasStatic) error("duplicate static in array declarator");
+                    hasStatic = true;
+                    dim.push_back(leaf("qualifier"));
+                }
+                if (hasStatic && (is("]") || (is("*") && word(1) == "]")))
+                    error("static array declarator requires a size");
                 if (is("*") && word(1) == "]")
                     dim.push_back(leaf("vla"));
                 else if (!is("]"))
@@ -443,15 +459,22 @@ class Parser {
                         auto sub = attributes();
                         sub.push_back(specs());
                         string arg;
-                        if (!is(",") && !is(")")) sub.push_back(declarator(&arg, true));
-                        if (!arg.empty()) scopes.back()[arg] = false;
+                        if (!is(",") && !is(")")) {
+                            auto decl = declarator(&arg, true);
+                            checkArrayQualifiers(decl, true);
+                            sub.push_back(decl);
+                        }
+                        if (!arg.empty()) scopes.back()[identifier_key(arg)] = false;
                         params.push_back(node(b, "parameter", std::move(sub), arg));
                     } while (eat(","));
                 }
                 need(")");
+                auto parameterScope = std::move(scopes.back());
                 scopes.pop_back();
                 attrs(params);
-                ch.push_back(node(p, "parameters", std::move(params)));
+                auto parameterList = node(p, "parameters", std::move(params));
+                parameterScopes.emplace(parameterList, std::move(parameterScope));
+                ch.push_back(parameterList);
             } else
                 break;
         }
@@ -472,6 +495,20 @@ class Parser {
                 pointer = child;
         }
         return pointer;
+    }
+    void checkArrayQualifiers(sh_id decl, bool parameter) {
+        auto outer = parameter ? firstDerived(decl) : SH_NONE;
+        auto check = [&](auto &&self, sh_id id) -> void {
+            const auto &n = ast.nodes[id];
+            if (n.kind == "parameters") return;
+            if (n.kind == "array" && id != outer)
+                for (auto child : n.children)
+                    if (ast.nodes[child].kind == "qualifier")
+                        error("array qualifiers and static require an outermost parameter array");
+            if (n.kind == "declarator")
+                for (auto child : n.children) self(self, child);
+        };
+        check(check, decl);
     }
     sh_id init() {
         Guard guard(depth);
@@ -528,7 +565,11 @@ class Parser {
                 size_t p = pos();
                 string key;
                 Ids sub;
-                if (!member || !is(":")) sub.push_back(declarator(&key));
+                if (!member || !is(":")) {
+                    auto decl = declarator(&key);
+                    checkArrayQualifiers(decl, false);
+                    sub.push_back(decl);
+                }
                 if (!member && one(word(), {"__asm", "__asm__"})) {
                     auto p = pos();
                     take();
@@ -542,7 +583,7 @@ class Parser {
                              c.source.substr(ts[p].begin, ts[pos() - 1].end - ts[p].begin)));
                     attrs(sub);
                 }
-                if (!member) scopes.back()[key] = alias;
+                if (!member) scopes.back()[identifier_key(key)] = alias;
                 if (global && first && !alias && is("{")) {
                     auto params = firstDerived(sub[0]);
                     if (params == SH_NONE || ast.nodes[params].kind != "parameters")
@@ -574,7 +615,11 @@ class Parser {
                          "__extension__"})) {
             auto op = take();
             sh_id operand;
-            if (one(op, {"sizeof", "alignof", "_Alignof"}) && is("(") &&
+            if (one(op, {"alignof", "_Alignof"})) {
+                need("(");
+                operand = typeExpr();
+                need(")");
+            } else if (op == "sizeof" && is("(") &&
                 (typeStart(1) || storage(word(1)))) {
                 take();
                 operand = parenthesizedType();
@@ -628,7 +673,7 @@ class Parser {
             result = leaf("character");
         } else if (one(word(), {"true", "false", "nullptr"}))
             result = leaf("constant");
-        else if (id())
+        else if (id() && !typeName(word()))
             result = leaf("identifier");
         else
             error("expected expression");
@@ -681,11 +726,7 @@ class Parser {
         auto start = pos();
         need("{");
         scopes.emplace_back();
-        if (params != SH_NONE)
-            for (auto param : ast.nodes[params].children) {
-                const auto &n = ast.nodes[param];
-                if (n.kind == "parameter" && !n.text.empty()) scopes.back()[n.text] = false;
-            }
+        if (params != SH_NONE) scopes.back() = parameterScopes.at(params);
         Ids ch;
         while (!eat("}")) {
             if (cursor.atEnd()) error("missing '}'");
@@ -711,6 +752,12 @@ class Parser {
         need(")");
         return value;
     }
+    sh_id scopedStatement() {
+        scopes.emplace_back();
+        auto result = statement();
+        scopes.pop_back();
+        return result;
+    }
     sh_id statement(bool blockItem = false) {
         Guard guard(depth);
         auto start = pos();
@@ -731,14 +778,18 @@ class Parser {
             return node(start, "label", std::move(ch), key);
         }
         if (eat("if") || eat("switch") || eat("while")) {
+            scopes.emplace_back();
             ch.push_back(paren());
-            ch.push_back(statement());
-            if (key == "if" && eat("else")) ch.push_back(statement());
+            ch.push_back(scopedStatement());
+            if (key == "if" && eat("else")) ch.push_back(scopedStatement());
+            scopes.pop_back();
         } else if (eat("do")) {
-            ch.push_back(statement());
+            scopes.emplace_back();
+            ch.push_back(scopedStatement());
             need("while");
             ch.push_back(paren());
             need(";");
+            scopes.pop_back();
         } else if (eat("for")) {
             need("(");
             scopes.emplace_back();
@@ -758,7 +809,7 @@ class Parser {
             ch.push_back(node(p, "for-test", std::move(v)));
             if (!is(")")) ch.push_back(expr());
             need(")");
-            ch.push_back(statement());
+            ch.push_back(scopedStatement());
             scopes.pop_back();
         } else if (eat("return")) {
             if (!is(";")) ch.push_back(expr());

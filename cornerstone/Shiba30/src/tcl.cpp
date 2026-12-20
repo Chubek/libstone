@@ -16,6 +16,8 @@ struct Bridge {
     void *user;
     Tcl_ObjCmdProc *channel_puts = nullptr;
     ClientData channel_data = nullptr;
+    Tcl_ObjCmdProc *channel_command = nullptr;
+    ClientData channel_command_data = nullptr;
     bool failed = false;
 
     bool emit(const char *bytes, size_t size) noexcept {
@@ -71,6 +73,17 @@ int output(void *ctx, Xtl_Interp *i, int argc, Xtl_Obj *const *argv) {
     return XTL_OK;
 }
 
+int channel(void *ctx, Xtl_Interp *i, int argc, Xtl_Obj *const *argv) {
+    auto &b = *static_cast<Bridge *>(ctx);
+    if (argc > 1) {
+        const auto subcommand = bytes(argv[1]);
+        // Xtl accepts unambiguous abbreviations for channel subcommands.
+        if (subcommand == "pu" || subcommand == "put" || subcommand == "puts")
+            return output(ctx, i, argc - 1, argv + 1);
+    }
+    return b.channel_command(b.channel_command_data, i, argc, argv);
+}
+
 template <bool text> int lookup(void *ctx, Xtl_Interp *i, int argc, Xtl_Obj *const *argv) {
     auto &b = *static_cast<Bridge *>(ctx);
     Tcl_WideInt id;
@@ -119,14 +132,22 @@ int sh_tcl(const char *script, const sh_script_data *d, sh_write write, void *us
             return 0;
         }
         // Keep Xtl's native command for explicit channels other than stdout.
-        Tcl_CmdInfo puts;
+        Tcl_CmdInfo puts, chan;
         if (!Tcl_GetCommandInfo(i, "puts", &puts) || !puts.isNativeObjectProc ||
+            puts.deleteProc || !Tcl_GetCommandInfo(i, "chan", &chan) ||
+            !chan.isNativeObjectProc || chan.deleteProc ||
             Xtl_CreateObjCommand(i, "puts", output, &b, nullptr) != XTL_OK) {
             report(error, n, "could not install Tcl output command");
             return 0;
         }
         b.channel_puts = puts.objProc;
         b.channel_data = puts.objClientData;
+        b.channel_command = chan.objProc;
+        b.channel_command_data = chan.objClientData;
+        if (Xtl_CreateObjCommand(i, "chan", channel, &b, nullptr) != XTL_OK) {
+            report(error, n, "could not install Tcl channel command");
+            return 0;
+        }
         if (Xtl_CreateObjCommand(i, "shiba_kind", lookup<false>, &b, nullptr) != XTL_OK ||
             Xtl_CreateObjCommand(i, "shiba_text", lookup<true>, &b, nullptr) != XTL_OK ||
             !set_global(i, "shiba_count", std::to_string(sh_count(d->context, SH_AST)).c_str()) ||
