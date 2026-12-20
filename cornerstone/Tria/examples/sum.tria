@@ -1,0 +1,4 @@
+# A recursive sum
+sum = atom ('+' atom)* ;
+atom = number | '(' sum ')' ;
+number = [0-9]+ ;
