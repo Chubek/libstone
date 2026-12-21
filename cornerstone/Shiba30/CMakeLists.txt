@@ -180,6 +180,8 @@ install(DIRECTORY examples/contracts DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba
 install(DIRECTORY stages formats sinks directives pragmas DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30"
   FILES_MATCHING PATTERN "*.lua" PATTERN "README.md")
 
+add_subdirectory(SDK)
+
 set(shiba30_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/Shiba30")
 configure_package_config_file(cmake/Shiba30Config.cmake.in Shiba30Config.cmake
   INSTALL_DESTINATION "${shiba30_package_dir}")

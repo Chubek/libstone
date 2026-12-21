@@ -1,0 +1,615 @@
+diff --git a/cornerstone/Shiba30/CMakeLists.txt b/cornerstone/Shiba30/CMakeLists.txt
+index e2f091f..0a3c4c9 100644
+--- a/cornerstone/Shiba30/CMakeLists.txt
++++ b/cornerstone/Shiba30/CMakeLists.txt
+@@ -180,6 +180,8 @@ install(DIRECTORY examples/contracts DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba
+ install(DIRECTORY stages formats sinks directives pragmas DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30"
+   FILES_MATCHING PATTERN "*.lua" PATTERN "README.md")
+ 
++add_subdirectory(SDK)
++
+ set(shiba30_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/Shiba30")
+ configure_package_config_file(cmake/Shiba30Config.cmake.in Shiba30Config.cmake
+   INSTALL_DESTINATION "${shiba30_package_dir}")
+diff --git a/cornerstone/Shiba30/README.md b/cornerstone/Shiba30/README.md
+index bfce104..7bdc14b 100644
+--- a/cornerstone/Shiba30/README.md
++++ b/cornerstone/Shiba30/README.md
+@@ -3,7 +3,7 @@
+ Shiba30 is a MuLL-driven C23 syntax front end. [The default MuLL program](src/pipeline.mull)
+ selects preprocessing, parsing, analysis, transformation, IR construction,
+ serialization and delivery. The host exposes these operations as `FS:Shiba`.
+-[The SDK](include/shiba30.h) has a C ABI. The implementation uses C++20 and C.
++[The C ABI](include/shiba30.h) is also available through the [C++20 SDK](SDK/README.md).
+ 
+ Shiba30 scans, expands macros, evaluates conditional expressions, reads includes
+ and embedded resources, and parses the resulting tokens in process. There is
+diff --git a/cornerstone/Shiba30/SDK/CMakeLists.txt b/cornerstone/Shiba30/SDK/CMakeLists.txt
+new file mode 100644
+index 0000000..8ddea8d
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/CMakeLists.txt
+@@ -0,0 +1,22 @@
++add_library(shiba30_sdk INTERFACE)
++add_library(Shiba30::sdk ALIAS shiba30_sdk)
++set_target_properties(shiba30_sdk PROPERTIES EXPORT_NAME sdk)
++target_compile_features(shiba30_sdk INTERFACE cxx_std_20)
++target_link_libraries(shiba30_sdk INTERFACE Shiba30::shiba30)
++target_include_directories(shiba30_sdk INTERFACE
++  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
++  "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
++install(TARGETS shiba30_sdk EXPORT Shiba30Targets)
++install(DIRECTORY include/shiba30 DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
++
++if(SHIBA30_BUILD_TESTS)
++  enable_testing()
++  foreach(name IN ITEMS core pipeline)
++    add_executable(shiba30_sdk_${name} tests/${name}.cpp)
++    target_link_libraries(shiba30_sdk_${name} PRIVATE Shiba30::sdk)
++    add_test(NAME shiba.sdk.${name} COMMAND shiba30_sdk_${name})
++  endforeach()
++  add_executable(shiba30_sdk_send examples/send.cpp)
++  target_link_libraries(shiba30_sdk_send PRIVATE Shiba30::sdk)
++  add_test(NAME shiba.sdk.send COMMAND shiba30_sdk_send)
++endif()
+diff --git a/cornerstone/Shiba30/SDK/README.md b/cornerstone/Shiba30/SDK/README.md
+new file mode 100644
+index 0000000..a95d6ed
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/README.md
+@@ -0,0 +1,108 @@
++# Shiba30 C++20 SDK
++
++The header <shiba30/sdk.hpp> wraps the existing Shiba30 C ABI. Link the
++Shiba30 library once. The wrapper has no separate binary or runtime.
++
++## Build
++
++From the libstone root, with the dependencies in the parent README installed:
++
++    cmake -S cornerstone/Shiba30 -B build/shiba -DSHIBA30_BUILD_TESTS=ON
++    cmake --build build/shiba -j2
++    ctest --test-dir build/shiba -R '^shiba\.sdk\.' --output-on-failure
++    cmake --install build/shiba --prefix "$PWD/prefix"
++
++In a consuming CMake project, use the installed Shiba30 package or the
++Shiba30 source subdirectory. The target supplies include paths, C++20 and
++the link dependency.
++
++~~~cmake
++find_package(Shiba30 CONFIG REQUIRED)
++add_executable(inspect inspect.cpp)
++target_link_libraries(inspect PRIVATE Shiba30::sdk)
++~~~
++
++For an existing build, compile the example from cornerstone/Shiba30:
++
++    c++ -std=c++20 -Iinclude -ISDK/include SDK/examples/send.cpp \
++        -L../../build/shiba -Wl,-rpath,"$PWD/../../build/shiba" -lshiba30 -o send
++    ./send
++
++## Embed the compiler
++
++~~~cpp
++#include <shiba30/sdk.hpp>
++#include <iostream>
++
++int main() try {
++    shiba30::session s;
++    s.define("ANSWER=42").capture();
++    s.on(SH_ANALYZE, [](shiba30::translation t) {
++        std::cerr << t.count() << " AST nodes\n";
++    });
++    auto json = s.compile("int answer = ANSWER;", "answer.c", {.target = "graph"});
++    std::cout << json;
++    std::cerr << s.take_stderr();
++} catch (const std::exception& e) {
++    std::cerr << e.what() << '\n';
++    return 1;
++}
++~~~
++
++- compile and compile_file run the MuLL pipeline. options defaults to AST,
++  JSON and memory. The returned string preserves binary data including NUL.
++  For file or mmap delivery set sink and path and read the destination.
++  The source target skips parsing. The graph and linear targets run adaptation.
++- parse consumes prepared C without preprocessing, passes or rendering.
++  semantics() enables the built-in C23 checks, which exclude ATX grammars.
++- preprocess returns prepared text. preprocess_virtual resolves include and
++  embed names by exact map key, disables filesystem fallback and disables
++  scripts. It does not sandbox callbacks. To parse that text, call parse on
++  the returned string. That starts a new translation and resets the location
++  map, so query original locations before parsing.
++- capture redirects the native stdout and stderr writers. take_stdout and
++  take_stderr return accumulated bytes and clear the corresponding buffer.
++- native() borrows the underlying context for other C API operations.
++  Never free it. Use one session per concurrent compilation.
++
++## Extensions and transformations
++
++[The send example](examples/send.cpp) adds a statement grammar, checks
++arity and child contracts, and finds matching nodes. rules returns owned
++copies. remove_rule removes one grammar by index. The engine stores contracts
++separately. Pass two null pointers to child to clear a child constraint.
++
++~~~cpp
++shiba30::session s;
++s.hook(SH_DIRECTIVE, "answer", [](shiba30::translation, shiba30::request r) {
++    return "int " + std::string(r.argument) + " = VALUE;";
++});
++auto code = s.preprocess_virtual("#include \"defs.h\"\n#answer result\n",
++                                 {{"defs.h", "#define VALUE 42\n"}});
++auto t = s.parse(code);
++~~~
++
++Hook results go to the ABI writer. For a sink or a language parser that
++produces no bytes, return an empty string. A language parser builds children
++before parents with add and set_root. Pass callbacks receive a translation.
++Use find or walk to collect IDs, then rewrite or replace after traversal.
++Call validate after manual edits. The pipeline checks contracts after each
++pass. IR adapters can clear_ir, emit instructions and connect them with
++named relations. See [core tests](tests/core.cpp) and [pipeline tests](tests/pipeline.cpp).
++
++## Ownership and failures
++
++A noncopyable, nonmovable session owns its context and registered callables.
++Captured references must outlive callback use. Replacing a hook retains the
++old callable until session destruction. Avoid recursive compilation,
++configuration during callbacks and destruction of an active session.
++A translation borrows the session and always refers to its current results.
++IDs and source offsets belong to one translation. A new compilation, parse
++or preprocessing run can invalidate them even on failure. Strings, nodes,
++instructions and edges returned by value own their data. Request views and
++walk callback references expire on return.
++
++Failed native operations throw shiba30::error. Hook and pass exceptions
++become Shiba30 diagnostics at the ABI boundary. Walk rethrows the original
++exception after returning from the C visitor. Registration calls apply
++individually. A failed chain does not roll back earlier configuration.
+diff --git a/cornerstone/Shiba30/SDK/examples/send.cpp b/cornerstone/Shiba30/SDK/examples/send.cpp
+new file mode 100644
+index 0000000..4aa7c04
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/examples/send.cpp
+@@ -0,0 +1,22 @@
++#include <shiba30/sdk.hpp>
++#include <iostream>
++
++int main() try {
++    shiba30::session compiler;
++    compiler.syntax({SH_STATEMENT, "send", "Send = 'send' '@id' ',' '@string' ';';", "send", 10, 5})
++            .contract("send", 5, 5)
++            .child("send", 1, "identifier")
++            .child("send", 2, "punctuator", ",");
++    auto tree = compiler.parse(R"(void notify(void) { send console, "hello"; })", "demo.c");
++    auto sends = tree.find("send");
++    for (auto id : sends) {
++        auto call = tree.get(id);
++        auto at = tree.locate(call.begin);
++        std::cout << at.file << ':' << at.line << " sends to "
++                  << tree.get(call.children.at(1)).text << '\n';
++    }
++    return sends.size() == 1 ? 0 : 1;
++} catch (const std::exception& e) {
++    std::cerr << e.what() << '\n';
++    return 1;
++}
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/sdk.hpp b/cornerstone/Shiba30/SDK/include/shiba30/sdk.hpp
+new file mode 100644
+index 0000000..c9656fe
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/include/shiba30/sdk.hpp
+@@ -0,0 +1,294 @@
++#pragma once
++#include <shiba30.h>
++#include <exception>
++#include <fstream>
++#include <functional>
++#include <iterator>
++#include <list>
++#include <map>
++#include <memory>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++namespace shiba30 {
++static_assert(SH_ABI_VERSION == 1, "Unsupported Shiba30 ABI");
++using std::string;
++using std::string_view;
++using std::size_t;
++struct error : std::runtime_error { using std::runtime_error::runtime_error; };
++struct node {
++    string kind, text;
++    size_t begin = 0, end = 0;
++    std::vector<sh_id> children;
++};
++struct location { string file; size_t line; };
++struct instruction { string op, text; sh_id origin = SH_NONE; };
++struct edge { sh_id from, to; string relation; };
++struct rule {
++    sh_slot slot;
++    string label, grammar;
++    string keyword{};
++    int priority = 0;
++    size_t max_tokens = 0;
++};
++struct options {
++    string target = "ast", format = "json", sink = "memory", path{};
++    bool no_preprocess = false, allow_import = false;
++    bool no_system_includes = false, no_scripts = false;
++};
++
++namespace detail {
++inline void check(sh_context* ctx, int ok, const char* fallback = "Shiba30 operation failed") {
++    if (ok) return;
++    auto msg = sh_error(ctx);
++    throw error(msg && *msg ? msg : fallback);
++}
++inline node copy(const sh_node& n) {
++    node result{n.kind, n.text ? n.text : "", n.begin, n.end, {}};
++    if (n.count) result.children.assign(n.children, n.children + n.count);
++    return result;
++}
++inline sh_node borrow(const node& n) {
++    return {n.kind.c_str(), n.text.c_str(), n.begin, n.end, n.children.data(), n.children.size()};
++}
++template<class F> int protect(sh_context* ctx, F&& f) noexcept {
++    try { f(); return 1; }
++    catch (const std::exception& e) { return sh_fail(ctx, e.what()); }
++    catch (...) { return sh_fail(ctx, "unknown C++ callback exception"); }
++}
++} // namespace detail
++
++// Non-owning access for passes, custom parsers and existing C embedders.
++class translation {
++    sh_context* c;
++public:
++    explicit translation(sh_context* value) : c(value) {
++        if (!c) throw error("null Shiba30 context");
++    }
++    sh_context* native() const noexcept { return c; }
++    string source() const {
++        size_t n;
++        auto p = sh_source(c, &n);
++        return string(p, n);
++    }
++    string output() const {
++        size_t n;
++        auto p = static_cast<const char*>(sh_output(c, &n));
++        return string(p, n);
++    }
++    location locate(size_t offset) const {
++        const char* file;
++        size_t line;
++        if (!sh_location(c, offset, &file, &line)) throw error("invalid source offset");
++        return {file, line};
++    }
++    size_t count(sh_tree tree = SH_AST) const { return sh_count(c, tree); }
++    sh_id root(sh_tree tree = SH_AST) const { return sh_root(c, tree); }
++    node get(sh_id id, sh_tree tree = SH_AST) const {
++        sh_node n{};
++        if (!sh_get(c, tree, id, &n)) throw error("invalid node ID");
++        return detail::copy(n);
++    }
++    using visitor = std::function<void(sh_id, const node&, size_t)>;
++    void walk(const visitor& visit, sh_tree tree = SH_AST) const {
++        struct state { const visitor& fn; std::exception_ptr failure; } args{visit, {}};
++        auto thunk = [](void* user, sh_id id, const sh_node* n, size_t depth) noexcept -> int {
++            auto& s = *static_cast<state*>(user);
++            try { s.fn(id, detail::copy(*n), depth); return 1; }
++            catch (...) { s.failure = std::current_exception(); return 0; }
++        };
++        int ok = sh_walk(c, tree, thunk, &args);
++        if (args.failure) std::rethrow_exception(args.failure);
++        detail::check(c, ok, "tree walk failed");
++    }
++    std::vector<sh_id> find(string_view kind, sh_tree tree = SH_AST) const {
++        std::vector<sh_id> ids;
++        walk([&](sh_id id, const node& n, size_t) {
++            if (n.kind == kind) ids.push_back(id);
++        }, tree);
++        return ids;
++    }
++    sh_id add(const node& n, sh_tree tree = SH_AST) {
++        auto view = detail::borrow(n);
++        auto id = sh_add(c, tree, &view);
++        detail::check(c, id != SH_NONE);
++        return id;
++    }
++    void set_root(sh_id id, sh_tree tree = SH_AST) { detail::check(c, sh_set_root(c, tree, id)); }
++    void replace(sh_id id, const node& n) {
++        auto view = detail::borrow(n);
++        detail::check(c, sh_replace(c, id, &view));
++    }
++    void rewrite(sh_id id, const string& kind, const string& text) {
++        detail::check(c, sh_rewrite(c, id, kind.c_str(), text.c_str()));
++    }
++    void clear_ir() { detail::check(c, sh_clear_ir(c)); }
++    sh_id emit(const instruction& ins) {
++        sh_instruction view{ins.op.c_str(), ins.text.c_str(), ins.origin};
++        auto id = sh_emit(c, &view);
++        detail::check(c, id != SH_NONE);
++        return id;
++    }
++    void connect(sh_id from, sh_id to, const string& relation) {
++        sh_edge e{from, to, relation.c_str()};
++        detail::check(c, sh_connect(c, &e));
++    }
++    bool reachable(sh_id from, sh_id to) const { return sh_reachable(c, from, to); }
++    std::vector<instruction> instructions() const {
++        std::vector<instruction> out;
++        for (size_t i = 0; i < sh_instruction_count(c); ++i) {
++            sh_instruction v{};
++            if (!sh_instruction_at(c, static_cast<sh_id>(i), &v)) throw error("invalid instruction");
++            out.push_back({v.op, v.text, v.origin});
++        }
++        return out;
++    }
++    std::vector<edge> edges() const {
++        std::vector<edge> out;
++        for (size_t i = 0; i < sh_edge_count(c); ++i) {
++            sh_edge v{};
++            if (!sh_edge_at(c, i, &v)) throw error("invalid edge");
++            out.push_back({v.from, v.to, v.relation});
++        }
++        return out;
++    }
++};
++
++struct request {
++    string_view name, argument, data;
++    size_t line;
++};
++using resources = std::map<string, string, std::less<>>;
++class session {
++public:
++    using handler = std::function<string(translation, request)>;
++    using pass = std::function<void(translation)>;
++private:
++    // The ABI retains user pointers. List addresses survive later registrations.
++    string standard_out, standard_err;
++    static int append(void* target, const void* data, size_t size) noexcept {
++        try {
++            if (size) static_cast<string*>(target)->append(static_cast<const char*>(data), size);
++            return 1;
++        } catch (...) { return 0; }
++    }
++    std::list<handler> hooks;
++    std::list<pass> passes;
++    std::unique_ptr<sh_context, decltype(&sh_free)> ctx{sh_new(), sh_free};
++    void check(int ok) const { detail::check(native(), ok); }
++    static int invoke(sh_context* c, const sh_request* r, void* user) noexcept {
++        return detail::protect(c, [&] {
++            auto bytes = r->size ? string_view(static_cast<const char*>(r->data), r->size) : string_view{};
++            string result = (*static_cast<handler*>(user))(translation(c),
++                {r->name, r->argument ? r->argument : "", bytes, r->line});
++            if (!result.empty() && (!r->write || !r->write(r->writer, result.data(), result.size())))
++                throw error("hook output rejected");
++        });
++    }
++    static int execute(sh_context* c, void* user) noexcept {
++        return detail::protect(c, [&] { (*static_cast<pass*>(user))(translation(c)); });
++    }
++    static sh_resource_status resolve(sh_context*, const sh_resource_request* r,
++                                      sh_resource* out, void* user) noexcept {
++        const auto& files = *static_cast<const resources*>(user);
++        auto it = files.find(string_view(r->name));
++        if (it == files.end()) return SH_RESOURCE_MISSING;
++        *out = {it->first.c_str(), it->second.data(), it->second.size()};
++        return SH_RESOURCE_FOUND;
++    }
++public:
++    session() { if (!ctx) throw std::bad_alloc(); }
++    session(const session&) = delete;
++    session& operator=(const session&) = delete;
++    sh_context* native() const noexcept { return ctx.get(); }
++    translation current() const { return translation(native()); }
++    session& capture(bool enabled = true) {
++        check(sh_set_streams(native(), enabled ? append : nullptr, &standard_out,
++                             enabled ? append : nullptr, &standard_err));
++        return *this;
++    }
++    string take_stdout() { return std::exchange(standard_out, {}); }
++    string take_stderr() { return std::exchange(standard_err, {}); }
++    session& define(const string& s) { check(sh_define(native(), s.c_str())); return *this; }
++    session& include(const string& s) { check(sh_include(native(), s.c_str())); return *this; }
++    session& language(const string& s) { check(sh_set_language(native(), s.c_str())); return *this; }
++    session& pipeline(const string& s) { check(sh_set_pipeline(native(), s.c_str())); return *this; }
++    session& semantics(bool on = true) { check(sh_set_semantic_analysis(native(), on)); return *this; }
++    session& syntax(const rule& r) {
++        sh_atx_spec spec{r.slot, r.label.c_str(), r.grammar.c_str(),
++                         r.keyword.empty() ? nullptr : r.keyword.c_str(), r.priority, r.max_tokens};
++        check(sh_atx_register(native(), &spec));
++        return *this;
++    }
++    std::vector<rule> rules() const {
++        std::vector<rule> out;
++        for (size_t i = 0; i < sh_atx_count(native()); ++i) {
++            sh_atx_spec r{};
++            check(sh_atx_at(native(), i, &r));
++            out.push_back({r.slot, r.label, r.ebnf, r.keyword ? r.keyword : "", r.priority, r.max_tokens});
++        }
++        return out;
++    }
++    session& remove_rule(size_t i) { check(sh_atx_remove(native(), i)); return *this; }
++    session& contract(const string& kind, size_t min, size_t max) {
++        check(sh_contract(native(), kind.c_str(), min, max));
++        return *this;
++    }
++    session& child(const string& kind, size_t index, const char* type, const char* text = nullptr) {
++        check(sh_contract_child(native(), kind.c_str(), index, type, text));
++        return *this;
++    }
++    void validate() const { check(sh_validate(native())); }
++    session& hook(sh_hook slot, const string& name, handler fn) {
++        if (!fn) throw error("empty hook");
++        hooks.push_back(std::move(fn));
++        if (!sh_register(native(), slot, name.c_str(), invoke, &hooks.back())) {
++            hooks.pop_back();
++            check(0);
++        }
++        return *this;
++    }
++    session& on(sh_phase phase, pass fn) {
++        if (!fn) throw error("empty pass");
++        passes.push_back(std::move(fn));
++        if (!sh_add_pass(native(), phase, execute, &passes.back())) {
++            passes.pop_back();
++            check(0);
++        }
++        return *this;
++    }
++    string preprocess(string_view code, const string& file = "<input>",
++                      sh_preprocess_options opts = {}) {
++        check(sh_preprocess(native(), code.data(), code.size(), file.c_str(), &opts));
++        return current().source();
++    }
++    string preprocess_virtual(string_view code, const resources& files,
++                              const string& file = "<input>") {
++        sh_preprocess_options opts{};
++        opts.no_filesystem = opts.no_scripts = opts.no_system_includes = 1;
++        opts.resolve = resolve;
++        opts.user = const_cast<resources*>(&files);
++        return preprocess(code, file, opts);
++    }
++    translation parse(string_view code, const string& file = "<input>") {
++        check(sh_parse_c(native(), code.data(), code.size(), file.c_str()));
++        return current();
++    }
++    string compile(string_view code, const string& file = "<input>", const options& opts = {}) {
++        sh_options raw{opts.target.c_str(), opts.format.c_str(), opts.sink.c_str(), opts.path.c_str(),
++                       opts.no_preprocess, opts.allow_import, opts.no_system_includes, opts.no_scripts};
++        check(sh_compile(native(), code.data(), code.size(), file.c_str(), &raw));
++        return current().output();
++    }
++    string compile_file(const string& path, const options& opts = {}) {
++        std::ifstream in(path, std::ios::binary);
++        if (!in) throw error("cannot open " + path);
++        string code{std::istreambuf_iterator<char>(in), {}};
++        if (in.bad()) throw error("cannot read " + path);
++        return compile(code, path, opts);
++    }
++};
++} // namespace shiba30
+diff --git a/cornerstone/Shiba30/SDK/tests/core.cpp b/cornerstone/Shiba30/SDK/tests/core.cpp
+new file mode 100644
+index 0000000..74048a3
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/tests/core.cpp
+@@ -0,0 +1,72 @@
++#include <shiba30/sdk.hpp>
++#include <iostream>
++
++using namespace shiba30;
++static void expect(bool ok, const char* message) {
++    if (!ok) throw std::runtime_error(message);
++}
++template<class F> void rejects(F f, string_view contains = {}) {
++    try { f(); }
++    catch (const error& e) {
++        if (string_view(e.what()).find(contains) == string_view::npos) throw;
++        return;
++    }
++    throw std::runtime_error("expected rejection");
++}
++int main() try {
++    session s;
++    s.syntax({SH_STATEMENT, "send", "Send = 'send' '@id' ',' '@string' ';';", "send", 10, 5})
++     .contract("send", 5, 5)
++     .child("send", 1, "identifier")
++     .child("send", 2, "punctuator", ",");
++    auto rules = s.rules();
++    expect(rules.size() == 1 && rules[0].keyword == "send", "ATX metadata");
++    auto t = s.parse("void f(void){\n send out, \"hello\";\n}", "a.c");
++    auto ids = t.find("send");
++    expect(ids.size() == 1 && t.count(SH_CST), "extension or CST missing");
++    auto n = t.get(ids.front());
++    expect(t.locate(n.begin).line == 2 && t.locate(n.begin).file == "a.c", "location");
++    auto token = n.children.at(2);
++    auto saved = t.get(token);
++    t.rewrite(token, "punctuator", ";");
++    rejects([&]{ s.validate(); }, "expected");
++    t.replace(token, saved);
++    s.validate();
++    auto a = t.emit({"send", "out", ids[0]});
++    auto b = t.emit({"exit", ""});
++    t.connect(a, b, "next");
++    expect(t.reachable(a, b) && !t.reachable(b, a), "reachability");
++    expect(t.instructions().at(0).origin == ids.front() && t.edges().at(0).to == b, "IR");
++    t.clear_ir();
++    expect(t.edges().empty() && t.instructions().empty(), "clear IR");
++    rejects([&]{ t.get(SH_NONE); });
++    bool rethrown = false;
++    try { t.walk([](auto, const auto&, auto){ throw std::logic_error("visitor"); }); }
++    catch (const std::logic_error&) { rethrown = true; }
++    expect(rethrown, "visitor exception lost");
++    s.remove_rule(0);
++    expect(s.rules().empty() && rules[0].label == "send", "rule copy");
++    s.semantics();
++    rejects([&]{ s.parse("int f(void) { break; }"); });
++    s.parse("int f(void) { return 1; }");
++    expect(saved.text == ",", "node snapshot");
++    session pp;
++    pp.capture().preprocess_virtual("#warning from-sdk\n", {});
++    expect(pp.take_stderr().find("from-sdk") != string::npos && pp.take_stderr().empty(), "capture");
++    pp.hook(SH_DIRECTIVE, "answer", [](translation, request r) {
++        return "int " + string(r.argument) + " = VALUE;";
++    }).hook(SH_DIRECTIVE, "stop", [](translation, request) -> string {
++        throw error("rejected directive");
++    });
++    resources files{{"defs.h", "#define VALUE 42\n"}};
++    rejects([&]{ pp.preprocess_virtual("#include \"missing.h\"\n", files); });
++    rejects([&]{ pp.preprocess_virtual("#stop\n", files); }, "rejected directive");
++    auto prepared = pp.preprocess_virtual("#include \"defs.h\"\n#answer result\n", files);
++    expect(prepared.find("42") != string::npos && prepared.find("result") != string::npos,
++           "virtual header or directive failed");
++    pp.parse(prepared);
++    std::cout << "SDK core tests passed\n";
++} catch (const std::exception& e) {
++    std::cerr << e.what() << '\n';
++    return 1;
++}
+diff --git a/cornerstone/Shiba30/SDK/tests/pipeline.cpp b/cornerstone/Shiba30/SDK/tests/pipeline.cpp
+new file mode 100644
+index 0000000..9f2e138
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/tests/pipeline.cpp
+@@ -0,0 +1,35 @@
++#include <shiba30/sdk.hpp>
++#include <iostream>
++using namespace shiba30;
++
++int main() try {
++    string phases;
++    bool reject = true;
++    session s;
++    s.on(SH_ANALYZE, [&](translation t) {
++        if (reject) throw error("rejected by analysis");
++        if (t.root() == SH_NONE) throw error("missing AST");
++        phases += 'A';
++    }).on(SH_TRANSFORM, [&](translation) {
++        phases += 'T';
++    }).on(SH_ADAPT, [&](translation t) {
++        if (t.instructions().empty()) throw error("empty IR");
++        phases += 'I';
++    });
++    try {
++        s.compile("int x;");
++        return 1;
++    } catch (const error& e) {
++        if (string_view(e.what()).find("rejected by analysis") == string_view::npos) throw;
++    }
++    reject = false;
++    auto json = s.compile("int x;", "x.c", {.target = "graph"});
++    if (json.empty() || phases != "ATI") return 1;
++    s.hook(SH_FORMAT, "binarytest", [](translation, request) { return string("a\0b", 3); });
++    auto bytes = s.compile("int y;", "y.c", {.format = "binarytest"});
++    if (bytes != string("a\0b", 3) || phases != "ATIAT") return 1;
++    return 0;
++} catch (const std::exception& e) {
++    std::cerr << e.what() << '\n';
++    return 1;
++}

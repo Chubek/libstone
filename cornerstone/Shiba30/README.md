@@ -3,7 +3,7 @@
 Shiba30 is a MuLL-driven C23 syntax front end. [The default MuLL program](src/pipeline.mull)
 selects preprocessing, parsing, analysis, transformation, IR construction,
 serialization and delivery. The host exposes these operations as `FS:Shiba`.
-[The SDK](include/shiba30.h) has a C ABI. The implementation uses C++20 and C.
+[The C ABI](include/shiba30.h) is also available through the [C++20 SDK](SDK/README.md).
 
 Shiba30 scans, expands macros, evaluates conditional expressions, reads includes
 and embedded resources, and parses the resulting tokens in process. There is
