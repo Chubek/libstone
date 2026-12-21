@@ -1,0 +1,19 @@
+#!/bin/sh
+# Discover the directories expected by the original Pascal-style file search.
+set -eu
+engine=$(dirname "$0")/tex82ps
+locate_dir() {
+    path=$(kpsewhich "$1") || { echo "Cannot locate $1 with kpsewhich" >&2; exit 1; }
+    dirname "$path"
+}
+base=$(locate_dir plain.tex)
+patterns=$(locate_dir hyphen.tex)
+cm=$(locate_dir cmr10.tfm)
+knuth=$(locate_dir manfnt.tfm)
+export TEXINPUTS="$base:$patterns:${TEXINPUTS-}"
+export TEXFONTS="$cm:$knuth:${TEXFONTS-}"
+if [ ! -s plain.fmt ]; then
+    "$engine" -interaction=nonstopmode '\input plain \dump'
+fi
+[ "$#" -gt 0 ] || exit 0
+exec "$engine" -interaction=nonstopmode '&plain' "$@"
