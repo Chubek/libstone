@@ -1,0 +1,10 @@
+{
+ "name":"proto3",
+ "types":{"i32":"int32","i64":"int64","u32":"uint32","u64":"uint64","f32":"float","f64":"double"},
+ "document":"syntax = \"proto3\";\n\n{records}{requests}service {module} {\n{methods}}\n",
+ "record":"message {name} {\n{fields}}\n",
+ "field":"  {type} {name} = {index};\n",
+ "request":"message {name}Request {\n{args}}\nmessage {name}Response {\n  {type} value = 1;\n}\n",
+ "method":"  rpc {name} ({name}Request) returns ({name}Response);\n",
+ "arg":"  {type} {name} = {index};\n","arg_sep":""
+}

@@ -1,0 +1,4 @@
+# The grammar's first line is the delimiter; emit parsed fields one per line.
+val Text <- G:Native("text");
+val delimiter <- Text:Split(model:grammar, "\n")[0];
+return Text:Join(Text:Split(data, delimiter), "\n") + "\n";

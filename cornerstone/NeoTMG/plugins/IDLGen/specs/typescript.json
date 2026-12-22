@@ -1,0 +1,9 @@
+{
+ "name":"typescript",
+ "types":{"i32":"number","i64":"bigint","u32":"number","u64":"bigint","bool":"boolean","f32":"number","f64":"number","bytes":"Uint8Array"},
+ "document":"{records}export interface {module} {\n{methods}}\n",
+ "record":"export interface {name} {\n{fields}}\n\n",
+ "field":"  {name}: {type};\n",
+ "method":"  {name}({args}): {type};\n",
+ "arg":"{name}: {type}"
+}

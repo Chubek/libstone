@@ -1,0 +1,23 @@
+module Calculator;
+record Point { x: i32; y: i32; }
+fn describe(p: Point): string;
+fn factorial(n: u64): u64 {
+  set total, 1;
+  loop:
+  dec n, done;
+  set k, n;
+  inc k;
+  mul total, k;
+  goto loop;
+  done: return total;
+}
+fn sum(a: u64, b: u64): u64 {
+  loop: dec b, done;
+  inc a;
+  goto loop;
+  done: return a;
+}
+fn positive(n: u32): u32 {
+  require n;
+  return n;
+}

@@ -1,0 +1,45 @@
+use strict;
+use warnings;
+use Test::More;
+use TMG;
+sub run { TMG->new($_[0])->run($_[1]//'',full=>1,render=>1) }
+sub out {
+    my ($source,$input,$want,$desc)=@_;
+    my $r=run($source,$input);
+    is($r->{ok}?$r->{output}:$r->{error},$want,$desc);
+}
+ok(!run('m: <a> <b> | <a> <c>;','ac')->{ok},'commit after first action');
+ok(run('m: (<a> <b>) | <a> <c>;','ac')->{ok},'group restores cursor');
+ok(run('m: <a>/b; b: <b>;','b')->{ok},'branch on failure');
+ok(run('m: <a>\b <b>; b: <c>;','b')->{ok},'tested failure continues');
+ok(run('m: <a>\b <b>; b: <c>;','ac')->{ok},'success jump');
+ok(!run('m: <a>;','ab')->{ok},'full match');
+out('m: any(<<a>>) <-> any(<<b>>) scopy;','a-b','ab','literals excluded');
+out('m: smark string(!<<;>>) <;> scopy;','word;','word','complement');
+out('m: string(<<a>><<b>>) scopy;','abab','abab','union');
+out('m: <>> * = { <<> * };',">\n","<\n",'angle and newline');
+out('m: ignore(<< >>) a <b>; a: smark ignore(0) any(<<a>>) scopy;',' a b','a','local ignore');
+out('m: [x=2+3*4] decimal(x); x: 0;','','20','flat infix precedence');
+out('m: [x=10] [x=+2] decimal(x); x: 0;','','10','octal and assignment');
+out('m: [x=10.] [x==10.?] octal(x); x: 0;','','12','decimal literal, predicate');
+out('m: [x=0?1/0:7] decimal(x); x: 0;','','7','conditional');
+out('m: a | decimal(x); a: [x++] fail; x: 0;','','1','side effect survives');
+out('m: a | decimal(x); a: push(1,x) [x++] fail; x: 0;','','0','dynamic save');
+out('m: char(x) decimal(x); x: 0;','A','65','raw byte');
+out('m: a.left b.right = { right left }; a: = { <A> }; b: = { <B> };','','BA','aliases');
+out('m: a = { 1.1 1.0 }; a: = { <X> } = { <Y> };','','XY','bundle indexing');
+out('m: = { <a> } = { <b> } = { 1 2 } reduce(3);','','ba','reduction');
+out('m: = { <x> } = { wrap({ 1 }) }; wrap: (v){ <[> v <]> };','','[x]','lazy argument');
+out('m: = (2){ $1 $2 } = { 1({<a>},{<b>}) };','','ba','translation parameters');
+out('m: twice((<x>)) = good; twice: params(1) $1 $1; good: { <yes> };','xx','yes','anonymous parsing argument');
+out('m: table(t) any(<<a>>) enter(t,i) find(t,j) getnam(t,j);','a','a','symbol lookup');
+out('m: smark string(<<xy>>) size(n) decimal(n);','xy','2','size');
+my $p=TMG->new('m: diag(w) parse(w) = { <end> }; w: = { <ok> };');
+my $r=$p->run('');
+is($r->{diagnostic},'ok','diagnostic channel');
+is($r->{output},'ok','entry translation deferred');
+is($p->run('',render=>1)->{output},'okend','optional render');
+eval { TMG->new('m: <abc>') }; like($@,qr/grammar 1:/,'source location');
+eval { TMG->new('m: goto(m);')->run('',steps=>20) }; like($@,qr/step limit/,'loop guard');
+eval { run('m: bad;') }; like($@,qr/undefined rule/,'unknown rule');
+done_testing;

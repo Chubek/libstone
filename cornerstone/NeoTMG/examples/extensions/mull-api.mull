@@ -1,0 +1,15 @@
+val signature <- fn(method) {
+    var out <- method:name + "(";
+    var i <- 0;
+    while i < G:Len(method:args) {
+        if i > 0 { out <- out + ", "; }
+        out <- out + method:args[i]:type;
+        i <- i + 1;
+    }
+    return out + ") -> " + method:type + "\n";
+};
+
+val List <- G:Native("list");
+return List:Fold(model:methods, "api " + model:name + "\n", fn(out, method) {
+    return out + signature(method);
+});

@@ -1,0 +1,8 @@
+{
+ "name":"contract","types":{},
+ "document":"contract {module} {\n{records}{methods}}\n",
+ "record":"  struct {name} {\n{fields}  }\n",
+ "field":"    {name}: {type};\n",
+ "method":"  operation {name}({args}): {type}{conditions};\n",
+ "arg":"{name}: {type}"
+}

@@ -1,0 +1,9 @@
+{
+ "name":"wit","case":"kebab",
+ "types":{"i32":"s32","i64":"s64","bytes":"list<u8>","f32":"f32","f64":"f64","u32":"u32","u64":"u64","bool":"bool","string":"string"},
+ "document":"package neo:{module};\n\ninterface {module} {\n{records}{methods}}\n",
+ "record":"  record {name} {\n{fields}  }\n",
+ "field":"    {name}: {type},\n",
+ "method":"  {name}: func({args}) -> {type};\n",
+ "arg":"{name}: {type}"
+}

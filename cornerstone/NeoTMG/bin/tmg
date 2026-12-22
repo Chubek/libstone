@@ -1,0 +1,48 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use FindBin;
+use lib "$FindBin::Bin/../lib";
+use TMG;
+use Getopt::Long;
+my ($check,$help,$compile,%opt);
+my $usage="Usage: tmg [--check] [--compile] [--full] [--render] [--trace] [--steps N] [--start RULE] grammar.t [input]\n";
+GetOptions('compile'=>\$compile,'help'=>\$help,'check'=>\$check,'trace'=>\$opt{trace},'full'=>\$opt{full},
+           'render'=>\$opt{render},'steps=i'=>\$opt{steps},'start=s'=>\$opt{start}) or die $usage;
+if ($help) { print $usage; exit 0 }
+die $usage unless @ARGV==1 || @ARGV==2;
+sub readall {
+    my ($path)=@_;
+    local $/;
+    return <STDIN> // '' if $path eq '-';
+    open my $fh,'<:raw',$path or die "$path: $!\n";
+    return <$fh> // '';
+}
+my $result=eval {
+    my $t=TMG->new(readall($ARGV[0]));
+    exit 0 if $check;
+    if ($compile) {
+        require Data::Dumper;
+        my $tree=Data::Dumper->new([$t],['grammar'])->Purity(1)->Dump;
+        print "#!/usr/bin/env perl\n",readall($INC{'TMG.pm'}),"\npackage main;\nour \$grammar;\n",$tree;
+        print <<'RUNNER';
+die "Usage: $0 [input]\n" if @ARGV>1;
+my $fh=\*STDIN;
+if (@ARGV && $ARGV[0] ne '-') {
+    open $fh,'<:raw',$ARGV[0] or die "$ARGV[0]: $!\n";
+}
+local $/;
+my $r=eval { $grammar->run(scalar(<$fh>)//'') };
+if ($@) { print STDERR $@; exit 2 }
+print $r->{output};
+print STDERR $r->{diagnostic};
+unless ($r->{ok}) { print STDERR "$r->{error}\n"; exit 1 }
+RUNNER
+        exit 0;
+    }
+    $t->run(readall($ARGV[1]//'-'),%opt);
+};
+if ($@) { print STDERR $@; exit 2 }
+print $result->{output};
+print STDERR $result->{diagnostic};
+unless ($result->{ok}) { print STDERR "$result->{error}\n"; exit 1 }

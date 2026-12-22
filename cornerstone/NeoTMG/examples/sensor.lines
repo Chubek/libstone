@@ -1,0 +1,3 @@
+Sensor
+temperature f64
+ready bool

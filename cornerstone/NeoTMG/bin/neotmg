@@ -1,0 +1,114 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use FindBin;
+use lib "$FindBin::Bin/../lib";
+use NeoTMG;
+use NeoTMG::IDL;
+use Getopt::Long qw(GetOptions Configure);
+use JSON::PP;
+Configure(qw(no_auto_abbrev no_ignore_case));
+my $usage=<<'END';
+neotmg translate GRAMMAR [INPUT] [--full --render --start NAME --trace]
+neotmg idl TARGET [SOURCE] [--plain --frontend neo|json --spec FILE]
+neotmg run FILE METHOD [N ...] [--steps N]
+neotmg pipe [INPUT] --pass NAME[:ARG] ...
+neotmg list
+Options: --plugin FILE --native-plugin FILE --pass NAME[:ARG] --sink NAME[:ARG] -o FILE
+Custom generator: --backend NAME=LANG:FILE
+Scripted TMG action: --action NAME=LANG:FILE
+Alternate parser: --parser NAME [--parser-script NAME=mull:FILE]
+Scripted assembly selector: --selector-script NAME=mull:FILE
+Script languages: lua, ccamr, xtl, txl, mull
+END
+my (@before,@plugins,@native_plugins,@parser_scripts,@selector_scripts,
+    @passes,@specs,@backends,@actions,@checks,%o,$help,$out,$sink);
+GetOptions('before=s@'=>\@before,'help'=>\$help,'plugin=s@'=>\@plugins,'pass=s@'=>\@passes,
+           'native-plugin=s@'=>\@native_plugins,'parser=s'=>\$o{parser},'parser-script=s@'=>\@parser_scripts,
+           'selector-script=s@'=>\@selector_scripts,
+           'spec=s@'=>\@specs,'backend=s@'=>\@backends,'action=s@'=>\@actions,
+           'check=s@'=>\@checks,'sink=s'=>\$sink,'o=s'=>\$out,
+           'plain'=>\$o{plain},'frontend=s'=>\$o{frontend},'start=s'=>\$o{start},
+           'steps=i'=>\$o{steps},'trace'=>\$o{trace},'full'=>\$o{full},
+           'render'=>\$o{render}) or die $usage;
+if ($help || !@ARGV) { print $usage; exit 0 }
+sub execute {
+    my $sdk=NeoTMG->new;
+    $sdk->load("$sdk->{root}/plugins/IDLGen/IDLGen.pl");
+    $sdk->load($_) for @plugins;
+    $sdk->load_native($_) for @native_plugins;
+    for my $entry (@parser_scripts) {
+        my ($name,$path)=$entry=~/\A([\w.-]+)=mull:(.+)\z/ or die "expected NAME=mull:FILE\n";
+        $sdk->register(parser=>$name=>sub {
+            my ($grammar,$input,$options)=@_;
+            my $text=$sdk->script(mull=>$path,{
+                kind=>'parser',data=>$input,model=>{grammar=>$grammar,options=>$options},
+            });
+            return {kind=>'text',data=>$text};
+        });
+    }
+    for my $entry (@selector_scripts) {
+        my ($name,$path)=$entry=~/\A([\w.-]+)=mull:(.+)\z/ or die "expected NAME=mull:FILE\n";
+        $sdk->register(selector=>$name=>sub {
+            my ($artifact,$arg)=@_;
+            my $text=$sdk->script(mull=>$path,{
+                %$artifact,model=>{artifact=>$artifact->{model},argument=>$arg},
+            });
+            return {kind=>'assembly',data=>$text};
+        });
+    }
+    NeoTMG::IDLGen::install_spec($sdk,decode_json(NeoTMG::read_file($_))) for @specs;
+    for my $mode (qw(generator action)) {
+        for my $entry ($mode eq 'generator' ? @backends : @actions) {
+            my ($n,$lang,$path)=$entry=~/\A([\w.-]+)=(lua|ccamr|xtl|txl|mull):(.+)\z/ or die "expected NAME=LANG:FILE\n";
+            $sdk->register($mode,$n,sub {
+                my ($x,@args)=@_;
+                if ($mode eq 'action') {
+                    my $view={word=>$x->{word},args=>\@args,remaining=>substr($x->{input},$x->{pos})};
+                    my $result=$sdk->script($lang,$path,{kind=>'action',model=>$view,data=>$view->{word}});
+                    return undef if $result eq 'fail';
+                    return {text=>$result};
+                }
+                my $text=$sdk->script($lang,$path,{kind=>'neo-ir',model=>$x,data=>NeoTMG::json($x)});
+                return {kind=>$n,data=>$text};
+            });
+        }
+    }
+    die "choose either -o or --sink\n" if defined $out && defined $sink;
+    $sink=defined($out) && $out ne '-' ? "file:$out" : ($sink//'stdout');
+    die "steps must be nonnegative\n" if defined($o{steps}) && $o{steps}<0;
+    my $cmd=shift @ARGV;
+    die "--parser requires translate\n" if defined $o{parser} && $cmd ne 'translate';
+    my $a;
+    if ($cmd eq 'list') {
+        for my $type (qw(frontend generator validator action pass sink parser selector)) {
+            print "$type\t",join(' ',sort keys %{$sdk->{$type}}),"\n";
+        }
+        return;
+    } elsif ($cmd eq 'translate') {
+        my $g=shift @ARGV // die $usage;
+        my $src=$sdk->pipeline({kind=>'grammar',data=>NeoTMG::read_file($g)},\@before);
+        $a=$sdk->translate($src->{data},NeoTMG::read_file(shift(@ARGV)//'-'),%o);
+        print STDERR $a->{diagnostic}//'';
+    } elsif ($cmd eq 'idl') {
+        $o{target}=shift @ARGV // die $usage;
+        die "idlgen is the driver, choose an output target\n" if $o{target} eq 'idlgen';
+        $o{checks}=[map { $sdk->{validator}{$_}//die "unknown validator $_\n" } @checks];
+        my $src=$sdk->pipeline({kind=>'source',data=>NeoTMG::read_file(shift(@ARGV)//'-')},\@before);
+        $a=$sdk->call(generator=>'idlgen',$src->{data},\%o);
+    } elsif ($cmd eq 'pipe') {
+        $a={kind=>'bytes',data=>NeoTMG::read_file(shift(@ARGV)//'-')};
+    } elsif ($cmd eq 'run') {
+        my $file=shift @ARGV // die $usage;
+        my $name=shift @ARGV // die $usage;
+        my $data=NeoTMG::read_file($file);
+        my $model=$data=~/^\s*\{/ && $data!~/\@NeoIDL\/1 / ? decode_json($data) : NeoTMG::IDL::decode($data);
+        my $limit=$o{steps}//1_000_000;
+        my $result=NeoTMG::IDL::run($model,$name,\@ARGV,$limit||undef);
+        @ARGV=();
+        $a={kind=>'integer',data=>"$result\n"};
+    } else { die $usage }
+    die $usage if @ARGV;
+    $sdk->pipeline($a,\@passes,$sink);
+}
+eval { execute(); 1 } or do { print STDERR "neotmg: $@"; exit 1 };

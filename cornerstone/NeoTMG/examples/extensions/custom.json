@@ -1,0 +1,6 @@
+{
+  "name":"bus","comment":"#","types":{"string":"text","u64":"counter"},
+  "document":"bus {module}\n{records}{methods}",
+  "record":"  data {name}({fields})\n","field":"{name}={type}","field_sep":", ",
+  "method":"  call {name}({args}) -> {type}\n","arg":"{name}={type}"
+}

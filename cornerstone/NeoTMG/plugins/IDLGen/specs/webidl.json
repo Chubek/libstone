@@ -1,0 +1,9 @@
+{
+ "name":"webidl",
+ "types":{"i32":"long","u32":"unsigned long","i64":"long long","u64":"unsigned long long","string":"DOMString","bytes":"Uint8Array","bool":"boolean","f32":"float","f64":"double"},
+ "document":"{records}interface {module} {\n{methods}};\n",
+ "record":"dictionary {name} {\n{fields}};\n\n",
+ "field":"  required {type} {name};\n",
+ "method":"  {type} {name}({args});\n",
+ "arg":"{type} {name}"
+}

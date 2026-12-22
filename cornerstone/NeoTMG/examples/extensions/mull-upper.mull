@@ -1,0 +1,3 @@
+# Use as a pass or as an action on the current TMG word.
+val Text <- G:Native("text");
+return Text:Upper(data);
