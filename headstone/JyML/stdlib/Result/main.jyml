@@ -1,0 +1,7 @@
+let is_ok x = match x with Ok _ -> true | Error _ -> false;;
+let map f x = match x with Ok a -> Ok (f a) | Error e -> Error e;;
+let map_error f x = match x with Ok a -> Ok a | Error e -> Error (f e);;
+let bind f x = match x with Ok a -> f a | Error e -> Error e;;
+let fold success failure x = match x with Ok a -> success a | Error e -> failure e;;
+let to_option x = match x with Ok a -> Some a | Error _ -> None;;
+let value fallback x = match x with Ok a -> a | Error _ -> fallback;;

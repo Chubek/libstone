@@ -1,0 +1,10 @@
+{
+  "name": "Result",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Result.mjs",
+      "kind": "module"
+    }
+  }
+}

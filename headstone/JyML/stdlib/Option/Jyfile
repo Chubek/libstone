@@ -1,0 +1,10 @@
+{
+  "name": "Option",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Option.mjs",
+      "kind": "module"
+    }
+  }
+}

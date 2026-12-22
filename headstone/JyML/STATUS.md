@@ -272,3 +272,18 @@ compiler backend. See the platform reference for exclusions (including
 WASI, imported WASM capabilities, full TOML/YAML, generic channels, advanced
 render resources, and remote package resolution). Tests do not claim GPU
 hardware conformance or a fully passing cumulative release gate.
+
+## Portable standard libraries
+
+Added 30 packages under stdlib/ with Jyfile manifests, 15 in JyML and
+15 using typed bindings to runtime/portable.mjs. scripts/jymlc.py embeds
+the new runtime. See docs/stdlib.md and the check-stdlib Makefile target.
+
+- Pre-change make clean && make check passed stages 1–3 and stopped at
+  the stage 4 browser gate because Firefox was unavailable.
+- The Amalgam8 SDK unittest suite passed all 44 tests.
+- make check-stdlib check-platform passed. The new tests execute normal
+  and -O2 builds in Node, check type errors and inspect bundled HTML.
+- Repeating tests/check_stdlib.py with JYML_TEST_COMPILER pointing to
+  the staged install passed, as did python3 tests/check_install.py.
+- Browser execution of these new libraries remains unverified.

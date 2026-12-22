@@ -1,0 +1,7 @@
+import "std:IntMath" as I;;
+let make n d = if d = 0 then None else
+  let g = I.gcd n d in let factor = if d < 0 then 0 - g else g in Some (n / factor,d / factor);;
+let add (a,b) (c,d) = make (a*d + b*c) (b*d);;
+let subtract (a,b) (c,d) = make (a*d - b*c) (b*d);;
+let multiply (a,b) (c,d) = make (a*c) (b*d);;
+let divide (a,b) (c,d) = if d = 0 then None else make (a*d) (b*c);;

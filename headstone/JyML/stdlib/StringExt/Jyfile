@@ -1,0 +1,10 @@
+{
+  "name": "StringExt",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/StringExt.mjs",
+      "kind": "module"
+    }
+  }
+}

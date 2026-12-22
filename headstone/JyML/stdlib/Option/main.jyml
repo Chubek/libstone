@@ -1,0 +1,8 @@
+let is_some x = match x with Some _ -> true | None -> false;;
+let is_none x = match x with None -> true | Some _ -> false;;
+let map f x = match x with Some a -> Some (f a) | None -> None;;
+let bind f x = match x with Some a -> f a | None -> None;;
+let or_else fallback x = match x with None -> fallback () | Some a -> Some a;;
+let value fallback x = match x with None -> fallback | Some a -> a;;
+let to_list x = match x with None -> [] | Some a -> [a];;
+let to_result err x = match x with None -> Error err | Some a -> Ok a;;

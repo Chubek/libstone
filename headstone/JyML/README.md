@@ -90,3 +90,5 @@ make check-webgpu JYML_BROWSERS=chromium
 
 See [Platform libraries and builds](docs/platform.md) for all APIs, the
 manifest format, examples, capabilities, and limitations.
+
+See the [portable standard library reference](docs/stdlib.md) for collection, arithmetic, encoding, text, date and numerical packages.

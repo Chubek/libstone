@@ -1,0 +1,10 @@
+{
+  "name": "Base64",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Base64.mjs",
+      "kind": "module"
+    }
+  }
+}

@@ -40,7 +40,7 @@ build/jybuild: scripts/jybuild.py scripts/jymlc.py build/parser
 
 .PHONY: all check check-1 check-2 check-3 check-4 check-5 check-6 check-7 check-8 check-release clean
 
-check: check-8 check-platform
+check: check-8 check-platform check-stdlib
 
 check-1: all
 	sh tests/check.sh
@@ -73,7 +73,11 @@ check-8: check-7
 check-platform: all
 	$(PYTHON) tests/check_platform.py
 
-.PHONY: check-platform check-webgpu
+.PHONY: check-platform check-webgpu check-stdlib
+
+check-stdlib: all
+	$(PYTHON) tests/check_stdlib.py
+	node tests/portable_runtime.mjs
 
 check-webgpu: all
 	$(PYTHON) tests/check_webgpu.py

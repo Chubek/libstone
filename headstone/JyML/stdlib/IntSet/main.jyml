@@ -1,0 +1,6 @@
+let rec contains x xs = match xs with [] -> false | y :: tail -> if x = y then true else contains x tail;;
+let add x xs = if contains x xs then xs else x :: xs;;
+let of_list xs = List.fold_left (fun acc x -> add x acc) [] xs;;
+let union a b = of_list (a @ b);;
+let intersect a b = List.fold_left (fun acc x -> if contains x b then add x acc else acc) [] a;;
+let difference a b = List.fold_left (fun acc x -> if contains x b then acc else add x acc) [] a;;

@@ -1,0 +1,3 @@
+external parse_row : string -> (string array, string) result = "../../runtime/portable.mjs" "csv_parse_row";;
+external format_row : string array -> string = "../../runtime/portable.mjs" "csv_format_row";;
+external quote : string -> string = "../../runtime/portable.mjs" "csv_quote";;

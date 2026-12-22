@@ -1,0 +1,11 @@
+(* FIFO queue. The rear list is reversed only when the front is exhausted. *)
+type 'a t = Q of ('a list * 'a list);;
+let empty () = Q ([],[]);;
+let enqueue x (Q (front,back)) = Q (front,x :: back);;
+let normalize (Q (front,back)) =
+  match front with [] -> (List.reverse back,[]) | _ :: _ -> (front,back);;
+let dequeue q = let (front,back) = normalize q in
+  match front with [] -> None | x :: xs -> Some (x,Q (xs,back));;
+let peek q = match dequeue q with None -> None | Some (x,_) -> Some x;;
+let to_list (Q (front,back)) = front @ List.reverse back;;
+let size (Q (front,back)) = List.length front + List.length back;;

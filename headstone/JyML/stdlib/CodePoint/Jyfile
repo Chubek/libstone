@@ -1,0 +1,10 @@
+{
+  "name": "CodePoint",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/CodePoint.mjs",
+      "kind": "module"
+    }
+  }
+}

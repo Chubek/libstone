@@ -1,0 +1,10 @@
+{
+  "name": "Assoc",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Assoc.mjs",
+      "kind": "module"
+    }
+  }
+}

@@ -1,0 +1,3 @@
+external matches : string -> string -> bool = "../../runtime/portable.mjs" "glob_matches";;
+external filter : string -> string array -> string array = "../../runtime/portable.mjs" "glob_filter";;
+external escape : string -> string = "../../runtime/portable.mjs" "glob_escape";;

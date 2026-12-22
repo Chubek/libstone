@@ -1,0 +1,10 @@
+{
+  "name": "Pair",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Pair.mjs",
+      "kind": "module"
+    }
+  }
+}

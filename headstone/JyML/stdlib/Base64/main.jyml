@@ -1,0 +1,4 @@
+external encode : bytes -> string = "../../runtime/portable.mjs" "base64_encode";;
+external decode : string -> (bytes, string) result = "../../runtime/portable.mjs" "base64_decode";;
+external encode_url : bytes -> string = "../../runtime/portable.mjs" "base64_encode_url";;
+external decode_url : string -> (bytes, string) result = "../../runtime/portable.mjs" "base64_decode_url";;

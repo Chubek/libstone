@@ -1,0 +1,7 @@
+let rec collect step stop i acc =
+  if (step > 0 && i < stop) || (step < 0 && i > stop)
+  then collect step stop (i + step) (i :: acc) else List.reverse acc;;
+let by step start stop = if step = 0 then Error "zero step" else Ok (collect step stop start []);;
+let ascending start stop = collect 1 stop start [];;
+let descending start stop = collect (-1) stop start [];;
+let indices n = ascending 0 n;;

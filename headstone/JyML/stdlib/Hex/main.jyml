@@ -1,0 +1,3 @@
+external encode : bytes -> string = "../../runtime/portable.mjs" "hex_encode";;
+external decode : string -> (bytes, string) result = "../../runtime/portable.mjs" "hex_decode";;
+external upper : bytes -> string = "../../runtime/portable.mjs" "hex_upper";;

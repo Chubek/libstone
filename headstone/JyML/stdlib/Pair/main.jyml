@@ -1,0 +1,7 @@
+let make a b = (a,b);;
+let first (a,_) = a;;
+let second (_,b) = b;;
+let swap (a,b) = (b,a);;
+let map f g (a,b) = (f a,g b);;
+let curry f a b = f (a,b);;
+let uncurry f (a,b) = f a b;;

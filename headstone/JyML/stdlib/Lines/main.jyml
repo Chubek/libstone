@@ -1,0 +1,4 @@
+external split : string -> string array = "../../runtime/portable.mjs" "lines_split";;
+external join : string array -> string = "../../runtime/portable.mjs" "lines_join";;
+external normalize : string -> string = "../../runtime/portable.mjs" "lines_normalize";;
+external count : string -> int = "../../runtime/portable.mjs" "lines_count";;

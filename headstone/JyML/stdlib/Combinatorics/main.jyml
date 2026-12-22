@@ -1,0 +1,7 @@
+let permutations n k =
+  let rec loop a b acc = if b = 0 then acc else loop (a - 1) (b - 1) (acc * a)
+  in if k < 0 || k > n then None else Some (loop n k 1);;
+let factorial n = permutations n n;;
+let choose n k =
+  let rec loop i limit acc = if i > limit then acc else loop (i + 1) limit (acc * (n - i + 1) / i)
+  in if k < 0 || k > n then None else Some (loop 1 (if k < n - k then k else n - k) 1);;

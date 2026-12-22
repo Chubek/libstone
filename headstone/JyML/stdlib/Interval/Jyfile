@@ -1,0 +1,10 @@
+{
+  "name": "Interval",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Interval.mjs",
+      "kind": "module"
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Predicate",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Predicate.mjs",
+      "kind": "module"
+    }
+  }
+}

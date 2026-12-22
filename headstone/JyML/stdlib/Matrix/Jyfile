@@ -1,0 +1,10 @@
+{
+  "name": "Matrix",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Matrix.mjs",
+      "kind": "module"
+    }
+  }
+}

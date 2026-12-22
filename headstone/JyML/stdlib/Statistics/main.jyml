@@ -1,0 +1,4 @@
+external mean : float array -> float option = "../../runtime/portable.mjs" "statistics_mean";;
+external median : float array -> float option = "../../runtime/portable.mjs" "statistics_median";;
+external variance : float array -> float option = "../../runtime/portable.mjs" "statistics_variance";;
+external sum : float array -> float = "../../runtime/portable.mjs" "statistics_sum";;

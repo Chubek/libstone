@@ -1,0 +1,12 @@
+let head xs = match xs with [] -> None | x :: _ -> Some x;;
+let rec drop n xs = if n <= 0 then xs else match xs with [] -> [] | _ :: tail -> drop (n - 1) tail;;
+let nth n xs = if n < 0 then None else head (drop n xs);;
+let take n xs =
+  let rec loop left rest acc = if left <= 0 then List.reverse acc else
+    match rest with [] -> List.reverse acc | x :: tail -> loop (left - 1) tail (x :: acc)
+  in loop n xs [];;
+let filter_map f xs = List.reverse (List.fold_left (fun acc x ->
+  match f x with None -> acc | Some y -> y :: acc) [] xs);;
+let partition p xs =
+  let (a,b) = List.fold_left (fun (yes,no) x -> if p x then (x :: yes,no) else (yes,x :: no)) ([],[]) xs
+  in (List.reverse a,List.reverse b);;

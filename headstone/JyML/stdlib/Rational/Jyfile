@@ -1,0 +1,10 @@
+{
+  "name": "Rational",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Rational.mjs",
+      "kind": "module"
+    }
+  }
+}

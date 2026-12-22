@@ -1,0 +1,10 @@
+{
+  "name": "Glob",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Glob.mjs",
+      "kind": "module"
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Combinatorics",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Combinatorics.mjs",
+      "kind": "module"
+    }
+  }
+}

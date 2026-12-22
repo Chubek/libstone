@@ -1,0 +1,5 @@
+external starts_with : string -> string -> bool = "../../runtime/portable.mjs" "stringext_starts_with";;
+external ends_with : string -> string -> bool = "../../runtime/portable.mjs" "stringext_ends_with";;
+external replace_all : string -> string -> string -> string = "../../runtime/portable.mjs" "stringext_replace_all";;
+external reverse : string -> string = "../../runtime/portable.mjs" "stringext_reverse";;
+external words : string -> string array = "../../runtime/portable.mjs" "stringext_words";;

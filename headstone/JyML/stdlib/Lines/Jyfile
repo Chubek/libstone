@@ -1,0 +1,10 @@
+{
+  "name": "Lines",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Lines.mjs",
+      "kind": "module"
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Hex",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Hex.mjs",
+      "kind": "module"
+    }
+  }
+}

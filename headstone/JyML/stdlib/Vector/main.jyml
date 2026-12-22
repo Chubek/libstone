@@ -1,0 +1,4 @@
+external dot : float array -> float array -> (float, string) result = "../../runtime/portable.mjs" "vector_dot";;
+external add : float array -> float array -> (float array, string) result = "../../runtime/portable.mjs" "vector_add";;
+external scale : float -> float array -> float array = "../../runtime/portable.mjs" "vector_scale";;
+external norm : float array -> float = "../../runtime/portable.mjs" "vector_norm";;

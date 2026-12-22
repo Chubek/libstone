@@ -1,0 +1,10 @@
+{
+  "name": "Lists",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Lists.mjs",
+      "kind": "module"
+    }
+  }
+}

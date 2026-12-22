@@ -121,7 +121,7 @@ def bundled_runtime(specifier):
         return ROOT / 'runtime/core.mjs'
     if Path(specifier).is_absolute():
         path = Path(specifier).resolve()
-        for name in ('stdlib.mjs', 'wasm.mjs', 'webgpu.mjs'):
+        for name in ('stdlib.mjs', 'portable.mjs', 'wasm.mjs', 'webgpu.mjs'):
             if path == (ROOT / 'runtime' / name).resolve():
                 return path
     return None

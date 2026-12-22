@@ -1,0 +1,3 @@
+external identity : int -> (float array, string) result = "../../runtime/portable.mjs" "matrix_identity";;
+external transpose : int -> int -> float array -> (float array, string) result = "../../runtime/portable.mjs" "matrix_transpose";;
+external multiply : int -> int -> int -> float array -> float array -> (float array, string) result = "../../runtime/portable.mjs" "matrix_multiply";;

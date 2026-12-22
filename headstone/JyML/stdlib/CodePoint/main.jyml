@@ -1,0 +1,4 @@
+external of_string : string -> int array = "../../runtime/portable.mjs" "codepoint_of_string";;
+external to_string : int array -> (string, string) result = "../../runtime/portable.mjs" "codepoint_to_string";;
+external valid : int -> bool = "../../runtime/portable.mjs" "codepoint_valid";;
+external count : string -> int = "../../runtime/portable.mjs" "codepoint_count";;

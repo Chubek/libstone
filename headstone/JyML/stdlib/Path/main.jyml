@@ -1,0 +1,6 @@
+external normalize : string -> string = "../../runtime/portable.mjs" "path_normalize";;
+external join : string -> string -> string = "../../runtime/portable.mjs" "path_join";;
+external dirname : string -> string = "../../runtime/portable.mjs" "path_dirname";;
+external basename : string -> string = "../../runtime/portable.mjs" "path_basename";;
+external extension : string -> string = "../../runtime/portable.mjs" "path_extension";;
+external absolute : string -> bool = "../../runtime/portable.mjs" "path_absolute";;

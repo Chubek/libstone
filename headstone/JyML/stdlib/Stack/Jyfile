@@ -1,0 +1,10 @@
+{
+  "name": "Stack",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Stack.mjs",
+      "kind": "module"
+    }
+  }
+}

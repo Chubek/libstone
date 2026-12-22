@@ -1,0 +1,5 @@
+let compose f g x = f (g x);;
+let flip f a b = f b a;;
+let on f project x y = f (project x) (project y);;
+let tap f x = let () = f x in x;;
+let rec iterate n f x = if n <= 0 then x else iterate (n - 1) f (f x);;

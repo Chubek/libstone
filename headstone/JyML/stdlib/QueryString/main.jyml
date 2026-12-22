@@ -1,0 +1,5 @@
+external get : string -> string -> string option = "../../runtime/portable.mjs" "querystring_get";;
+external all : string -> string -> string array = "../../runtime/portable.mjs" "querystring_all";;
+external set : string -> string -> string -> string = "../../runtime/portable.mjs" "querystring_set";;
+external append : string -> string -> string -> string = "../../runtime/portable.mjs" "querystring_append";;
+external remove : string -> string -> string = "../../runtime/portable.mjs" "querystring_remove";;

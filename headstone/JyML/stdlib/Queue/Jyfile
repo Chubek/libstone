@@ -1,0 +1,10 @@
+{
+  "name": "Queue",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Queue.mjs",
+      "kind": "module"
+    }
+  }
+}

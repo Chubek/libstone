@@ -1,0 +1,5 @@
+let negate p x = if p x then false else true;;
+let both p q x = p x && q x;;
+let either p q x = p x || q x;;
+let contramap f p x = p (f x);;
+let between lo hi x = lo <= x && x <= hi;;

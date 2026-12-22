@@ -1,0 +1,6 @@
+let empty () = [];;
+let push x stack = x :: stack;;
+let peek stack = match stack with [] -> None | x :: _ -> Some x;;
+let pop stack = match stack with [] -> None | x :: xs -> Some (x,xs);;
+let size stack = List.length stack;;
+let is_empty stack = match stack with [] -> true | _ :: _ -> false;;

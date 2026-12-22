@@ -1,0 +1,7 @@
+let rec find key xs = match xs with [] -> None | (k,v) :: tail ->
+  if String.equal key k then Some v else find key tail;;
+let remove key xs = List.reverse (List.fold_left (fun acc (k,v) ->
+  if String.equal k key then acc else (k,v) :: acc) [] xs);;
+let put key value xs = (key,value) :: remove key xs;;
+let keys xs = List.map (fun (k,_) -> k) xs;;
+let values xs = List.map (fun (_,v) -> v) xs;;

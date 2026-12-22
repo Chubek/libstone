@@ -1,0 +1,10 @@
+{
+  "name": "IntSet",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/IntSet.mjs",
+      "kind": "module"
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Vector",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Vector.mjs",
+      "kind": "module"
+    }
+  }
+}

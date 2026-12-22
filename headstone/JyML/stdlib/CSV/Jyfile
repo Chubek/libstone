@@ -1,0 +1,10 @@
+{
+  "name": "CSV",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/CSV.mjs",
+      "kind": "module"
+    }
+  }
+}

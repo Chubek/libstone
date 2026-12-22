@@ -1,0 +1,10 @@
+{
+  "name": "IntMath",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/IntMath.mjs",
+      "kind": "module"
+    }
+  }
+}

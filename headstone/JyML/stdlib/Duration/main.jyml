@@ -1,0 +1,6 @@
+external seconds : int -> int = "../../runtime/portable.mjs" "duration_seconds";;
+external minutes : int -> int = "../../runtime/portable.mjs" "duration_minutes";;
+external hours : int -> int = "../../runtime/portable.mjs" "duration_hours";;
+external days : int -> int = "../../runtime/portable.mjs" "duration_days";;
+external format : int -> string = "../../runtime/portable.mjs" "duration_format";;
+external parse : string -> (int, string) result = "../../runtime/portable.mjs" "duration_parse";;

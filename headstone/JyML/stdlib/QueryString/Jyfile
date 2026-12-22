@@ -1,0 +1,10 @@
+{
+  "name": "QueryString",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/QueryString.mjs",
+      "kind": "module"
+    }
+  }
+}

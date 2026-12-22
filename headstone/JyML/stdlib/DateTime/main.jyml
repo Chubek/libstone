@@ -1,0 +1,4 @@
+external parse : string -> (int, string) result = "../../runtime/portable.mjs" "datetime_parse";;
+external iso : int -> (string, string) result = "../../runtime/portable.mjs" "datetime_iso";;
+external weekday : int -> (int, string) result = "../../runtime/portable.mjs" "datetime_weekday";;
+external leap_year : int -> bool = "../../runtime/portable.mjs" "datetime_leap_year";;

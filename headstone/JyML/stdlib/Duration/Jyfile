@@ -1,0 +1,10 @@
+{
+  "name": "Duration",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Duration.mjs",
+      "kind": "module"
+    }
+  }
+}

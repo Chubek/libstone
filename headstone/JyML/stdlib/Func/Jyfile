@@ -1,0 +1,10 @@
+{
+  "name": "Func",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Func.mjs",
+      "kind": "module"
+    }
+  }
+}

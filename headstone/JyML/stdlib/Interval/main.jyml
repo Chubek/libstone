@@ -1,0 +1,8 @@
+let make a b = if a <= b then (a,b) else (b,a);;
+let contains (a,b) x = a <= x && x <= b;;
+let width (a,b) = b - a;;
+let shift delta (a,b) = (a + delta,b + delta);;
+let intersect (a,b) (c,d) =
+  let lo = if a > c then a else c in let hi = if b < d then b else d in
+  if lo > hi then None else Some (lo,hi);;
+let hull (a,b) (c,d) = (if a < c then a else c,if b > d then b else d);;

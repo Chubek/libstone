@@ -1,0 +1,10 @@
+{
+  "name": "Statistics",
+  "targets": {
+    "library": {
+      "entry": "main.jyml",
+      "output": "build/Statistics.mjs",
+      "kind": "module"
+    }
+  }
+}

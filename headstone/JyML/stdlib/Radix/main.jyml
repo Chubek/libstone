@@ -1,0 +1,4 @@
+external format : int -> int -> (string, string) result = "../../runtime/portable.mjs" "radix_format";;
+external parse : int -> string -> (int, string) result = "../../runtime/portable.mjs" "radix_parse";;
+external binary : int -> string = "../../runtime/portable.mjs" "radix_binary";;
+external octal : int -> string = "../../runtime/portable.mjs" "radix_octal";;
