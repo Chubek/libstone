@@ -1,0 +1,16 @@
+# Insertion positions assume ascending integers.
+
+# example [[[1,2,2],2],1]
+operator lowerBound Ints Int -> Int "bisect.bisect_left(a0,a1)"
+
+# example [[[1,2,2],2],3]
+operator upperBound Ints Int -> Int "bisect.bisect_right(a0,a1)"
+
+# example [[["x"],"y"],-1]
+operator findLine Lines Text -> Int "a0.index(a1) if a1 in a0 else -1"
+
+# example [[["x","a","x"],"x"],[0,2]]
+operator findAll Lines Text -> Ints "[i for i,s in enumerate(a0) if s==a1]"
+
+# example [[["x"],"x"],true]
+operator hasLine Lines Text -> Bool "a1 in a0"

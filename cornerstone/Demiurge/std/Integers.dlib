@@ -1,0 +1,16 @@
+# Exact integer arithmetic with floor and ceiling division.
+
+# example [[-5,2],-2]
+operator ceilDiv Int Int -> Int "-(-a0//a1)"
+
+# example [[24],4]
+operator intRoot Int -> Int "math.isqrt(a0)"
+
+# example [[-2,3],-8]
+operator intPower Int Int -> Int "nonnegativePower(a0,a1)"
+
+# example [[0],0]
+operator signum Int -> Int "(a0>0)-(a0<0)"
+
+# example [[-5,2],[-3,1]]
+operator quotRem Int Int -> Ints "list(divmod(a0,a1))"

@@ -1,0 +1,16 @@
+# Input precedes pattern. Matches return the entire match.
+
+# example [["a12b3","([0-9]+)"],["12","3"]]
+operator regexAll Text Text -> Lines "[m.group() for m in re.finditer(a1,a0)]"
+
+# example [["abc","a."],false]
+operator regexFull Text Text -> Bool "re.fullmatch(a1,a0) is not None"
+
+# example [["abc","b"],true]
+operator regexHas Text Text -> Bool "re.search(a1,a0) is not None"
+
+# example [["aa","a","b"],"bb"]
+operator regexSub Text Text Text -> Text "re.sub(a1,a2,a0)"
+
+# example [["a.b"],"a\\.b"]
+operator regexEscape Text -> Text "re.escape(a0)"

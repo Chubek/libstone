@@ -1,0 +1,16 @@
+# JSON object operations return new objects. Right keys override left keys.
+
+# example [[{"x":0},"x"],true]
+operator objectHas Json Text -> Bool "a1 in asObject(a0)"
+
+# example [[{"a":1},{"a":2}],{"a":2}]
+operator objectMerge Json Json -> Json "{**asObject(a0),**asObject(a1)}"
+
+# example [[{"a":1,"b":2},"a"],{"b":2}]
+operator objectDrop Json Text -> Json "{k:v for k,v in asObject(a0).items() if k!=a1}"
+
+# example [[{"a":1,"b":2},["b"]],{"b":2}]
+operator objectSelect Json Lines -> Json "selectKeys(a0,a1)"
+
+# example [[{}],0]
+operator objectSize Json -> Int "len(asObject(a0))"

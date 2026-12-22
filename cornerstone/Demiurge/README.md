@@ -124,10 +124,19 @@ separate diagnostics.
 | Library | Adds a Python run(**inputs) API returning a list of output values |
 | IR | A separate typed instruction interpreter with Math and Logic loaded |
 
-The nine standard libraries are Files, Streams, Text, Lists, Math, Logic,
-Predicates, Stats and Data. The .dlib files under std are the signature
-reference. Data covers JSON operations and CSV columns. Available types are
-Text, Int, Bool, Lines (list of strings), Ints (list of integers) and Json.
+Demiurge ships [39 standard libraries](std/README.md) with 231 typed
+operators. Each .dlib file gives the signatures and implementations.
+The six value types are Text, Int, Bool, Lines (list of strings), Ints
+(list of integers) and Json.
+
+For a filter combining Unicode normalization, case folding, frequency
+ranking and HTML escaping, try [report.dem](examples/report.dem).
+
+    bin/demiurge examples/report.dem -o build/report
+    printf '%s\n' Tea Coffee TEA | build/report --limit 1
+
+This prints `<ul><li>tea</li></ul>`. The generated program carries the
+helpers its operations need and runs independently of the source tree.
 
 Resolve modules by name from the source directory, then each -I directory,
 then profiles and std. Repeated dependencies load once. Cycles, conflicting

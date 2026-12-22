@@ -1,0 +1,16 @@
+# Standard Base64 with strict decoding, byte vectors or UTF-8 text.
+
+# example [["hi"],"aGk="]
+operator base64Encode Text -> Text "base64.b64encode(a0.encode()).decode('ascii')"
+
+# example [["aGk="],"hi"]
+operator base64Decode Text -> Text "base64.b64decode(a0,validate=True).decode('utf8')"
+
+# example [[[255]],"/w=="]
+operator base64Bytes Ints -> Text "base64.b64encode(byteVector(a0)).decode('ascii')"
+
+# example [["AAE="],[0,1]]
+operator base64Values Text -> Ints "list(base64.b64decode(a0,validate=True))"
+
+# example [["abc"],"YWJj"]
+operator base64Url Text -> Text "base64.urlsafe_b64encode(a0.encode()).decode('ascii')"

@@ -1,0 +1,16 @@
+# Unicode-aware case transforms and comparisons.
+
+# example [["Straße"],"strasse"]
+operator caseFold Text -> Text "a0.casefold()"
+
+# example [["new york"],"New York"]
+operator caseTitle Text -> Text "a0.title()"
+
+# example [["Ab"],"aB"]
+operator caseSwap Text -> Text "a0.swapcase()"
+
+# example [["hI"],"Hi"]
+operator caseCap Text -> Text "a0.capitalize()"
+
+# example [["SS","ß"],true]
+operator caseEqual Text Text -> Bool "a0.casefold()==a1.casefold()"

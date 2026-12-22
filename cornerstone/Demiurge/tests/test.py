@@ -170,6 +170,54 @@ class TestPrograms(unittest.TestCase):
             invoke(COMPILER, "-", "-o", target, data=spec, error=error)
             self.assertEqual(target.read_text(), "before")
 
+    def test_operator_examples(self):
+        # Compile all example-bearing modules together, then run each witness
+        # through the generated verifier, interpreter and result type check.
+        modules = []
+        examples = {}
+        for path in sorted((ROOT / "std").glob("*.dlib")):
+            lines = path.read_text(encoding="utf8").splitlines()
+            if not any(line.startswith("# example ") for line in lines):
+                continue
+            modules.append(path.stem)
+            for i, line in enumerate(lines):
+                if line.startswith("operator "):
+                    self.assertTrue(lines[i-1].startswith("# example "), line)
+                    name = line.split()[1]
+                    self.assertNotIn(name, examples)
+                    examples[name] = json.loads(lines[i-1][10:])
+        self.assertGreaterEqual(len(modules), 30)
+        self.assertGreaterEqual(len(examples), 150)
+        lines = ["program Witnesses", "use IR", "import " + " ".join(modules)]
+        lines.extend(f"opcode {name} {name}" for name in examples)
+        exe = self.dir / "witnesses"
+        invoke(COMPILER, "-", "-o", exe, data="\n".join(lines))
+        execute = runpy.run_path(str(exe))["execute"]
+        for name, (args, expected) in examples.items():
+            with self.subTest(operator=name):
+                actual = execute([["result", name, *args]])["result"]
+                self.assertEqual(json.dumps(actual, sort_keys=True),
+                                 json.dumps(expected, sort_keys=True))
+        for name, args in [
+            ("dotProduct", [[1], []]), ("transposeTable", [[[1], []]]),
+            ("byteLength", [1]), ("hexEncode", [[256]]), ("base64Decode", ["?!"]),
+            ("intPower", [2, -1]), ("objectSize", [[]]), ("jsonCount", [{}]),
+            ("objectSelect", [[], []]),
+            ("utf8Decode", [[255]]), ("dateOrdinal", ["2023-02-29"]),
+        ]:
+            with self.subTest(invalid=name), self.assertRaises((ValueError, TypeError)):
+                execute([["result", name, *args]])
+
+    def test_compose_standard_libraries(self):
+        exe = self.dir / "report"
+        invoke(COMPILER, ROOT / "examples/report.dem", "-o", exe)
+        self.assertEqual(invoke(exe, data="Café\nCAFE\u0301\nTea\nTea\nTea\n"),
+                         "<ul><li>tea</li><li>café</li></ul>\n")
+        source = exe.read_text()
+        self.assertIn("import unicodedata", source)
+        self.assertNotIn("import urllib", source)
+        self.assertNotIn("def writeTable", source)
+
     def test_all_library_expressions(self):
         modules = sorted((ROOT / "std").glob("*.dlib"))
         lines = ["program All", "use IR Unix", "import " + " ".join(p.stem for p in modules)]

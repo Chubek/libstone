@@ -1,0 +1,16 @@
+# URL decomposition and relative resolution without network access.
+
+# example [["https://a/b"],"https"]
+operator urlScheme Text -> Text "urllib.parse.urlsplit(a0).scheme"
+
+# example [["https://Example.org:80/a"],"example.org"]
+operator urlHost Text -> Text "urllib.parse.urlsplit(a0).hostname or ''"
+
+# example [["https://a/b?q"],"/b"]
+operator urlPath Text -> Text "urllib.parse.urlsplit(a0).path"
+
+# example [["/a?x=y#z"],"x=y"]
+operator urlQuery Text -> Text "urllib.parse.urlsplit(a0).query"
+
+# example [["https://a/b/","../c"],"https://a/c"]
+operator urlJoin Text Text -> Text "urllib.parse.urljoin(a0,a1)"

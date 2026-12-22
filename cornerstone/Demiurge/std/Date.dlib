@@ -1,0 +1,16 @@
+# ISO calendar dates, measured in whole days.
+
+# example [["2024-02-28",1],"2024-02-29"]
+operator dateAdd Text Int -> Text "(datetime.date.fromisoformat(a0)+datetime.timedelta(days=a1)).isoformat()"
+
+# example [["2024-02-28","2024-03-01"],2]
+operator daysBetween Text Text -> Int "(datetime.date.fromisoformat(a1)-datetime.date.fromisoformat(a0)).days"
+
+# example [["2024-01-01"],1]
+operator isoWeekday Text -> Int "datetime.date.fromisoformat(a0).isoweekday()"
+
+# example [["2024-01-31"],[2024,1,31]]
+operator dateParts Text -> Ints "list(datetime.date.fromisoformat(a0).timetuple()[:3])"
+
+# example [["0001-01-01"],1]
+operator dateOrdinal Text -> Int "datetime.date.fromisoformat(a0).toordinal()"

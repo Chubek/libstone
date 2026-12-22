@@ -1,0 +1,16 @@
+# Whole seconds. Parts use floor division with a nonnegative remainder.
+
+# example [[2],120]
+operator fromMinutes Int -> Int "a0*60"
+
+# example [[2],7200]
+operator fromHours Int -> Int "a0*3600"
+
+# example [[2],172800]
+operator fromDays Int -> Int "a0*86400"
+
+# example [[90061],[1,1,1,1]]
+operator durationParts Int -> Ints "[a0//86400,a0//3600%24,a0//60%60,a0%60]"
+
+# example [[3661],"1:01:01"]
+operator durationText Int -> Text "str(datetime.timedelta(seconds=a0))"

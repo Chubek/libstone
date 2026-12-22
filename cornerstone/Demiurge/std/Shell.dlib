@@ -1,0 +1,16 @@
+# POSIX argument quoting and tokenization only. No commands run.
+
+# example [["one 'two words'"],["one","two words"]]
+operator shellSplit Text -> Lines "shlex.split(a0)"
+
+# example [[["one","two words"]],"one 'two words'"]
+operator shellJoin Lines -> Text "shlex.join(a0)"
+
+# example [[""],"''"]
+operator shellQuote Text -> Text "shlex.quote(a0)"
+
+# example [["a # b"],["a"]]
+operator shellTokens Text -> Lines "shlex.split(a0,comments=True)"
+
+# example [["a   b"],"a b"]
+operator shellNormalize Text -> Text "shlex.join(shlex.split(a0))"

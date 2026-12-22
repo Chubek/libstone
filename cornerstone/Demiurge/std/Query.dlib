@@ -1,0 +1,16 @@
+# Query strings preserve blank and repeated values.
+
+# example [["a=1&a="],{"a":["1",""]}]
+operator queryParse Text -> Json "urllib.parse.parse_qs(a0,keep_blank_values=True)"
+
+# example [[{"a":["1","2"]}],"a=1&a=2"]
+operator queryBuild Json -> Text "urllib.parse.urlencode(asObject(a0),doseq=True)"
+
+# example [["a=x+y","a"],["x y"]]
+operator queryValues Text Text -> Lines "urllib.parse.parse_qs(a0,keep_blank_values=True).get(a1,[])"
+
+# example [["a/b"],"a%2Fb"]
+operator quoteComponent Text -> Text "urllib.parse.quote(a0,safe='')"
+
+# example [["a%2Fb"],"a/b"]
+operator unquoteComponent Text -> Text "urllib.parse.unquote(a0,errors='strict')"

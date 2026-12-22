@@ -1,0 +1,16 @@
+# Widths count characters, not terminal cells.
+
+# example [["one two",4],["one","two"]]
+operator wrapText Text Int -> Lines "textwrap.wrap(a0,width=a1)"
+
+# example [["a",3],"  a"]
+operator padLeft Text Int -> Text "a0.rjust(a1)"
+
+# example [["a",3],"a  "]
+operator padRight Text Int -> Text "a0.ljust(a1)"
+
+# example [["a",3]," a "]
+operator centerText Text Int -> Text "a0.center(a1)"
+
+# example [["  a\n  b"],"a\nb"]
+operator dedentText Text -> Text "textwrap.dedent(a0)"

@@ -1,0 +1,16 @@
+# Zero-based indexing and half-open slices.
+
+# example [[["a","b"],-1],"b"]
+operator lineAt Lines Int -> Text "a0[a1]"
+
+# example [[["a","b"],0,1],["a"]]
+operator lineSlice Lines Int Int -> Lines "a0[a1:a2]"
+
+# example [[["a"],"b"],["a","b"]]
+operator appendLine Lines Text -> Lines "a0+[a1]"
+
+# example [[["a"],["b"]],["a","b"]]
+operator concatLines Lines Lines -> Lines "a0+a1"
+
+# example [[["a"]],["0: a"]]
+operator enumerateLines Lines -> Lines "[f'{i}: {s}' for i,s in enumerate(a0)]"

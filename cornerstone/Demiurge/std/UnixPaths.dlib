@@ -1,0 +1,19 @@
+# Lexical POSIX paths without filesystem access.
+
+# example [["a/../b"],"b"]
+operator pathNormalize Text -> Text "posixpath.normpath(a0)"
+
+# example [["file.tar.gz"],".gz"]
+operator pathSuffix Text -> Text "PurePosixPath(a0).suffix"
+
+# example [["file.tar.gz"],"file.tar"]
+operator pathStem Text -> Text "PurePosixPath(a0).stem"
+
+# example [["/a/b"],["/","a","b"]]
+operator pathParts Text -> Lines "list(PurePosixPath(a0).parts)"
+
+# example [["/tmp/a","/tmp"],"a"]
+operator pathRelative Text Text -> Text "str(PurePosixPath(a0).relative_to(a1))"
+
+# example [["/tmp"],true]
+operator pathAbsolute Text -> Bool "PurePosixPath(a0).is_absolute()"

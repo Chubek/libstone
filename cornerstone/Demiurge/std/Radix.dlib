@@ -1,0 +1,16 @@
+# Format integers without prefixes or parse with an explicit base.
+
+# example [[10],"1010"]
+operator binaryText Int -> Text "format(a0,'b')"
+
+# example [[64],"100"]
+operator octalText Int -> Text "format(a0,'o')"
+
+# example [[255],"ff"]
+operator hexText Int -> Text "format(a0,'x')"
+
+# example [["FF",16],255]
+operator parseBase Text Int -> Int "int(a0,a1)"
+
+# example [[-100],3]
+operator decimalWidth Int -> Int "len(str(abs(a0)))"

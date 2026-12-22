@@ -1,0 +1,16 @@
+# UTC timestamps in whole Unix seconds.
+
+# example [[0],"1970-01-01T00:00:00+00:00"]
+operator epochISO Int -> Text "datetime.datetime.fromtimestamp(a0,datetime.timezone.utc).isoformat()"
+
+# example [[-1],"1969-12-31"]
+operator epochDate Int -> Text "datetime.datetime.fromtimestamp(a0,datetime.timezone.utc).date().isoformat()"
+
+# example [[3601],"01:00:01"]
+operator epochTime Int -> Text "datetime.datetime.fromtimestamp(a0,datetime.timezone.utc).time().isoformat()"
+
+# example [[-1],-1]
+operator epochDay Int -> Int "a0//86400"
+
+# example [[-1],86399]
+operator daySecond Int -> Int "a0%86400"

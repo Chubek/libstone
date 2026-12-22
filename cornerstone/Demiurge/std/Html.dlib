@@ -1,0 +1,16 @@
+# Escape plain text for HTML elements and quoted attributes.
+
+# example [["\"<&"],"&quot;&lt;&amp;"]
+operator htmlEscape Text -> Text "html.escape(a0,quote=True)"
+
+# example [["\"&"],"\"&amp;"]
+operator htmlText Text -> Text "html.escape(a0,quote=False)"
+
+# example [["&#65;"],"A"]
+operator htmlUnescape Text -> Text "html.unescape(a0)"
+
+# example [[["a&"]],"<ul><li>a&amp;</li></ul>"]
+operator htmlList Lines -> Text "'<ul>'+''.join('<li>'+html.escape(s)+'</li>' for s in a0)+'</ul>'"
+
+# example [["<x>"],"<pre>&lt;x&gt;</pre>"]
+operator htmlPre Text -> Text "'<pre>'+html.escape(a0)+'</pre>'"

@@ -1,0 +1,19 @@
+# Signed integer operations. Population count uses the magnitude.
+
+# example [[6,3],2]
+operator bitAnd Int Int -> Int "a0&a1"
+
+# example [[6,3],7]
+operator bitOr Int Int -> Int "a0|a1"
+
+# example [[6,3],5]
+operator bitXor Int Int -> Int "a0^a1"
+
+# example [[-7],3]
+operator bitCount Int -> Int "bin(a0).count('1')"
+
+# example [[3,2],12]
+operator shiftLeft Int Int -> Int "a0<<a1"
+
+# example [[-4,1],-2]
+operator shiftRight Int Int -> Int "a0>>a1"

@@ -1,0 +1,16 @@
+# Byte vectors contain integers in the range 0 through 255.
+
+# example [["é"],[195,169]]
+operator utf8Encode Text -> Ints "list(a0.encode('utf8'))"
+
+# example [[[195,169]],"é"]
+operator utf8Decode Ints -> Text "byteVector(a0).decode('utf8')"
+
+# example [[[0,255]],"00ff"]
+operator hexEncode Ints -> Text "byteVector(a0).hex()"
+
+# example [["00 ff"],[0,255]]
+operator hexDecode Text -> Ints "list(bytes.fromhex(a0))"
+
+# example [["é"],2]
+operator byteLength Text -> Int "len(a0.encode('utf8'))"

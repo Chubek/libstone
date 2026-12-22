@@ -1,0 +1,16 @@
+# Set results are sorted and duplicate-free.
+
+# example [[["b","a"],["b"]],["a","b"]]
+operator setUnion Lines Lines -> Lines "sorted(set(a0).union(a1))"
+
+# example [[["a","b"],["b"]],["b"]]
+operator setIntersection Lines Lines -> Lines "sorted(set(a0).intersection(a1))"
+
+# example [[["a","b"],["b"]],["a"]]
+operator setDifference Lines Lines -> Lines "sorted(set(a0).difference(a1))"
+
+# example [[["a","b"],["b","c"]],["a","c"]]
+operator setXor Lines Lines -> Lines "sorted(set(a0).symmetric_difference(a1))"
+
+# example [[[],["a"]],true]
+operator isSubset Lines Lines -> Bool "set(a0).issubset(a1)"

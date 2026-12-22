@@ -1,0 +1,16 @@
+# One JSON value per nonblank line, with arrays for batches.
+
+# example [[["1","","true"]],[1,true]]
+operator jsonLines Lines -> Json "[json.loads(s) for s in a0 if s.strip()]"
+
+# example [[[1,"x"]],["1","\"x\""]]
+operator jsonRecords Json -> Lines "[json.dumps(x,ensure_ascii=False,allow_nan=False) for x in asArray(a0)]"
+
+# example [[[1,2],-1],2]
+operator jsonAt Json Int -> Json "asArray(a0)[a1]"
+
+# example [[[1,2]],2]
+operator jsonCount Json -> Int "len(asArray(a0))"
+
+# example [[[{"x":1},{"x":2}],"x"],[1,2]]
+operator jsonColumn Json Text -> Json "[asObject(x)[a1] for x in asArray(a0)]"

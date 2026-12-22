@@ -1,0 +1,16 @@
+# Compare lists of lines without trailing line terminators.
+
+# example [[["a"],["b"]],["- a","+ b"]]
+operator diffLines Lines Lines -> Lines "list(difflib.ndiff(a0,a1))"
+
+# example [[["- a","+ b"]],["a"]]
+operator diffOld Lines -> Lines "list(difflib.restore(a0,1))"
+
+# example [[["- a","+ b"]],["b"]]
+operator diffNew Lines -> Lines "list(difflib.restore(a0,2))"
+
+# example [[["a"],["a"]],[]]
+operator diffUnified Lines Lines -> Lines "list(difflib.unified_diff(a0,a1,'old','new',lineterm=''))"
+
+# example [["foo",["food","bar"]],["food"]]
+operator closeNames Text Lines -> Lines "difflib.get_close_matches(a0,a1)"

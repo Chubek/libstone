@@ -1,0 +1,16 @@
+# Divisibility and common factors.
+
+# example [[-8,6],2]
+operator gcd Int Int -> Int "math.gcd(a0,a1)"
+
+# example [[0,3],0]
+operator lcm Int Int -> Int "math.lcm(a0,a1)"
+
+# example [[5,8],true]
+operator coprime Int Int -> Bool "math.gcd(a0,a1)==1"
+
+# example [[21,3],true]
+operator divisible Int Int -> Bool "a0%a1==0"
+
+# example [[[12,18,24]],6]
+operator commonFactor Ints -> Int "math.gcd(*a0)"

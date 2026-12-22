@@ -121,8 +121,38 @@ def app(ir):
             print(fragment(mode))
 
 
+def operator_support(ir):
+    """Resolve the transitive helper dependencies of live expressions."""
+    def references(tree):
+        return {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+
+    support = {}
+    for node in ast.parse(fragment("operators")).body:
+        if isinstance(node, ast.FunctionDef):
+            support[node.name] = node
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                support[alias.asname or alias.name.split(".")[0]] = node
+
+    pending = set()
+    for op in ir.get("code", []) + ir["isa"]:
+        for step in op.get("chain", [op]):
+            if "expr" in step:
+                pending.update(references(ast.parse(step["expr"], mode="eval")))
+    needed = set()
+    while pending:
+        name = pending.pop()
+        if name in support and name not in needed:
+            needed.add(name)
+            pending.update(references(support[name]))
+    for name, node in support.items():
+        if name in needed:
+            print(ast.unparse(node))
+
+
 def generate(ir):
     print(fragment("prelude"))
+    operator_support(ir)
     print(f"NAME = {ir['name']!r}\nDESCRIPTION = {ir['description']!r}\n")
     (machine if ir["isa"] else app)(ir)
     print(fragment("entry"))

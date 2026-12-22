@@ -1,0 +1,16 @@
+# Ties follow first occurrence.
+
+# example [[["a","b","a"]],{"a":2,"b":1}]
+operator histogram Lines -> Json "dict(collections.Counter(a0))"
+
+# example [[["a","b","b"],1],["b"]]
+operator topNames Lines Int -> Lines "[s for s,n in collections.Counter(a0).most_common(a1)]"
+
+# example [[["b","a","b"]],["b"]]
+operator duplicates Lines -> Lines "[s for s,n in collections.Counter(a0).items() if n>1]"
+
+# example [[["a","a","b"]],["b"]]
+operator singletons Lines -> Lines "[s for s,n in collections.Counter(a0).items() if n==1]"
+
+# example [[["a","a"],"a"],2]
+operator occurrences Lines Text -> Int "a0.count(a1)"

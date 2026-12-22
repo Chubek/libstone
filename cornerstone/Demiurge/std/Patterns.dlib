@@ -1,0 +1,16 @@
+# Case-sensitive wildcard matching over strings, including slashes.
+
+# example [["read.me","*.me"],true]
+operator wildMatch Text Text -> Bool "fnmatch.fnmatchcase(a0,a1)"
+
+# example [[["a.c","b.h"],"*.c"],["a.c"]]
+operator wildKeep Lines Text -> Lines "[s for s in a0 if fnmatch.fnmatchcase(s,a1)]"
+
+# example [[["a.c","b.h"],"*.c"],["b.h"]]
+operator wildDrop Lines Text -> Lines "[s for s in a0 if not fnmatch.fnmatchcase(s,a1)]"
+
+# example [["a.h",["*.c","*.h"]],true]
+operator wildAny Text Lines -> Bool "any(fnmatch.fnmatchcase(a0,p) for p in a1)"
+
+# example [[["a","b"],"?"],2]
+operator wildCount Lines Text -> Int "sum(fnmatch.fnmatchcase(s,a1) for s in a0)"

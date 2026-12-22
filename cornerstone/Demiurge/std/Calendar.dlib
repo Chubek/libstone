@@ -1,0 +1,16 @@
+# Gregorian calendar queries with ISO weekday numbering.
+
+# example [[1900],false]
+operator leapYear Int -> Bool "calendar.isleap(a0)"
+
+# example [[2024,2],29]
+operator monthDays Int Int -> Int "calendar.monthrange(a0,a1)[1]"
+
+# example [[2024,1],1]
+operator firstWeekday Int Int -> Int "calendar.monthrange(a0,a1)[0]+1"
+
+# example [[2000],366]
+operator yearDays Int -> Int "365+calendar.isleap(a0)"
+
+# example [["2021-01-01"],[2020,53,5]]
+operator isoWeek Text -> Ints "list(datetime.date.fromisoformat(a0).isocalendar())"

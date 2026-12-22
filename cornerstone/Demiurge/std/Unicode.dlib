@@ -1,0 +1,19 @@
+# Normalize and inspect Unicode code points.
+
+# example [["e\u0301"],"é"]
+operator unicodeNFC Text -> Text "unicodedata.normalize('NFC',a0)"
+
+# example [["é"],"e\u0301"]
+operator unicodeNFD Text -> Text "unicodedata.normalize('NFD',a0)"
+
+# example [["①"],"1"]
+operator unicodeNFKC Text -> Text "unicodedata.normalize('NFKC',a0)"
+
+# example [["Aβ"],[65,946]]
+operator codePoints Text -> Ints "list(map(ord,a0))"
+
+# example [[[65,946]],"Aβ"]
+operator fromPoints Ints -> Text "''.join(map(chr,a0))"
+
+# example [["A2"],["Lu","Nd"]]
+operator unicodeCategories Text -> Lines "[unicodedata.category(c) for c in a0]"

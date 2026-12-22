@@ -1,0 +1,16 @@
+# Exact counting, including empty selections.
+
+# example [[0],1]
+operator factorial Int -> Int "math.factorial(a0)"
+
+# example [[5,2],10]
+operator combinations Int Int -> Int "math.comb(a0,a1)"
+
+# example [[5,2],20]
+operator permutations Int Int -> Int "math.perm(a0,a1)"
+
+# example [[3],[1,3,3,1]]
+operator pascalRow Int -> Ints "[math.comb(a0,i) for i in range(nonnegative(a0)+1)]"
+
+# example [[[2,1,1]],12]
+operator multinomial Ints -> Int "math.factorial(sum(a0))//math.prod(map(math.factorial,a0))"

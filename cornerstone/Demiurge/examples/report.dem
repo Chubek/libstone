@@ -1,0 +1,10 @@
+program report "Rank equivalent lines and render an escaped HTML list"
+use Filter
+import Unicode Case Frequency Html
+option limit 10 "Maximum number of entries"
+let raw readlines
+map normalized unicodeNFC raw
+map folded caseFold normalized
+let ranked topNames folded limit
+let result htmlList ranked
+emit result

@@ -1,0 +1,16 @@
+# Delimited rows with CSV quoting and strict rectangular transposition.
+
+# example [["\"a,b\",c\n"],[["a,b","c"]]]
+operator csvRead Text -> Json "list(csv.reader(io.StringIO(a0,newline=''),strict=True))"
+
+# example [["a\tb"],[["a","b"]]]
+operator tsvRead Text -> Json "list(csv.reader(io.StringIO(a0,newline=''),delimiter='\\t',strict=True))"
+
+# example [[[["a,b","c"]]],"\"a,b\",c\r\n"]
+operator csvWrite Json -> Text "writeTable(a0,',')"
+
+# example [[[["a","b"]]],"a\tb\r\n"]
+operator tsvWrite Json -> Text "writeTable(a0,'\\t')"
+
+# example [[[["a","b"],["c","d"]]],[["a","c"],["b","d"]]]
+operator transposeTable Json -> Json "[list(col) for col in zip(*tableRows(a0))]"
