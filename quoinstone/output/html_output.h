@@ -1,11 +1,11 @@
-#ifndef DOMTEX_OUTPUT_HTML_OUTPUT_H
-#define DOMTEX_OUTPUT_HTML_OUTPUT_H
+#ifndef QUOTEX_OUTPUT_HTML_OUTPUT_H
+#define QUOTEX_OUTPUT_HTML_OUTPUT_H
 
 #include "output_driver.h"
 #include <memory>
 #include <string>
 
-namespace domtex {
+namespace quotex {
 
 class HTMLOutput : public OutputDriver {
 public:
@@ -38,6 +38,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

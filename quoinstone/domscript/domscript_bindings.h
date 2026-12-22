@@ -1,10 +1,10 @@
-#ifndef DOMTEX_DOMSCRIPT_BINDINGS_H
-#define DOMTEX_DOMSCRIPT_BINDINGS_H
+#ifndef QUOTEX_DOMSCRIPT_BINDINGS_H
+#define QUOTEX_DOMSCRIPT_BINDINGS_H
 
 #include <memory>
 #include <string>
 
-namespace domtex {
+namespace quotex {
 
 class Engine;
 
@@ -62,6 +62,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
-#endif // DOMTEX_DOMSCRIPT_BINDINGS_H
+#endif // QUOTEX_DOMSCRIPT_BINDINGS_H

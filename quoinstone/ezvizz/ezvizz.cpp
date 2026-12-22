@@ -3,7 +3,7 @@
 #include "../extensions/extensions.h"
 #include "../g3/g3.h"
 
-namespace domtex {
+namespace quotex {
 
 bool ezvizz_render_events(const std::string& events,
                           const std::string& backend, std::string& rendered,
@@ -31,4 +31,4 @@ void EzvizzExtension::begin_document() {}
 
 void EzvizzExtension::end_document() {}
 
-} // namespace domtex
+} // namespace quotex

@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <sstream>
 
-namespace domtex {
+namespace quotex {
 
 struct IndexExtension::Impl {
     int columns = 2;
@@ -37,4 +37,4 @@ void IndexExtension::set_columns(int n) { impl_->columns = n; }
 void IndexExtension::set_heading(const std::string& heading) { impl_->heading = heading; }
 void IndexExtension::set_letter_groups(bool enable) { impl_->letter_groups = enable; }
 
-} // namespace domtex
+} // namespace quotex

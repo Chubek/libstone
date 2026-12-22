@@ -1,5 +1,5 @@
-#ifndef DOMTEX_FONTS_FONT_MANAGER_H
-#define DOMTEX_FONTS_FONT_MANAGER_H
+#ifndef QUOTEX_FONTS_FONT_MANAGER_H
+#define QUOTEX_FONTS_FONT_MANAGER_H
 
 #include <string>
 #include <vector>
@@ -8,21 +8,22 @@
 #include <cstdint>
 #include <optional>
 
-namespace domtex {
+namespace quotex {
 
 struct FontMetrics {
-    int32_t design_size;
-    int32_t em;
-    int32_t ex;
-    int32_t x_height;
-    int32_t quad;
-    int32_t slant;
+    int32_t design_size = 0;
+    int32_t em = 0;
+    int32_t ex = 0;
+    int32_t x_height = 0;
+    int32_t quad = 0;
+    int32_t slant = 0;
     std::vector<int32_t> char_widths;
     std::vector<int32_t> char_heights;
     std::vector<int32_t> char_depths;
     std::vector<int32_t> italic_corrections;
     std::vector<std::pair<int32_t, int32_t>> ligatures;
     std::vector<int32_t> kerns;
+    std::unordered_map<uint32_t, int32_t> unicode_widths;
 };
 
 struct FontSpec {
@@ -68,6 +69,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

@@ -1,9 +1,9 @@
-#ifndef DOMTEX_LATEX_CORE_EXTENSION_H
-#define DOMTEX_LATEX_CORE_EXTENSION_H
+#ifndef QUOTEX_LATEX_CORE_EXTENSION_H
+#define QUOTEX_LATEX_CORE_EXTENSION_H
 
 #include "../../extensions/extensions.h"
 
-namespace domtex {
+namespace quotex {
 
 class LatexCoreExtension final : public Extension {
 public:
@@ -12,6 +12,6 @@ public:
     void initialize(Engine& engine) override;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

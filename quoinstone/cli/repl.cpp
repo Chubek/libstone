@@ -1,5 +1,5 @@
 #include "repl.h"
-#include "../include/domtex/domtex.h"
+#include "../include/quotex/quotex.h"
 #include <domrl/domrl.h>
 
 #include <algorithm>
@@ -9,7 +9,7 @@
 #include <string_view>
 #include <utility>
 
-namespace domtex {
+namespace quotex {
 
 namespace {
 static const char* const k_command_words[] = {
@@ -81,7 +81,7 @@ static void tex_highlighter(drl_session*, const char* text, size_t length,
 
 struct REPL::Impl {
     Engine& engine;
-    std::string prompt = "domtex> ";
+    std::string prompt = "quotex> ";
     bool syntax_highlighting = true;
     bool history_enabled = true;
     bool completion_enabled = true;
@@ -99,7 +99,7 @@ void REPL::run() {
     config.history_max = 512;
     if (!impl_->syntax_highlighting) config.flags |= DRL_F_NO_COLOR;
     if (drl_session_new(&editor, &config) != DRL_OK) {
-        std::fprintf(stderr, "domtex: could not initialize DomRL\n");
+        std::fprintf(stderr, "quotex: could not initialize DomRL\n");
         return;
     }
     drl_set_word_break_chars(editor, " \t\r\n{}[]$%&");
@@ -114,10 +114,10 @@ void REPL::run() {
     drl_theme_set_style(editor, "bracket", &bracket);
     drl_theme_set_style(editor, "math", &math);
     if (impl_->history_enabled) {
-        drl_history_load(editor, impl_->history_file.empty() ? ".domtex_history" : impl_->history_file.c_str());
+        drl_history_load(editor, impl_->history_file.empty() ? ".quotex_history" : impl_->history_file.c_str());
     }
 
-    const std::string history_path = impl_->history_file.empty() ? ".domtex_history" : impl_->history_file;
+    const std::string history_path = impl_->history_file.empty() ? ".quotex_history" : impl_->history_file;
 
     char* raw = nullptr;
     while (drl_session_read(editor, impl_->prompt.c_str(), &raw) == DRL_OK && raw != nullptr) {
@@ -128,7 +128,7 @@ void REPL::run() {
             break;
         }
         if (std::strcmp(line.c_str(), "\\help") == 0) {
-            std::cout << "DOMTeX REPL: enter TeX source, \\quit to exit.\n";
+            std::cout << "QuoTeX REPL: enter TeX source, \\quit to exit.\n";
         } else if (line[0] != '\0') {
             impl_->engine.compile_string(line.c_str());
             if (impl_->history_enabled) drl_history_add(editor, line.c_str());
@@ -146,4 +146,4 @@ void REPL::enable_history(bool enable) { impl_->history_enabled = enable; }
 void REPL::enable_completion(bool enable) { impl_->completion_enabled = enable; }
 void REPL::set_history_file(const std::string& path) { impl_->history_file = path; }
 
-} // namespace domtex
+} // namespace quotex

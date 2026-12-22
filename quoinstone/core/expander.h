@@ -1,13 +1,14 @@
-#ifndef DOMTEX_CORE_EXPANDER_H
-#define DOMTEX_CORE_EXPANDER_H
+#ifndef QUOTEX_CORE_EXPANDER_H
+#define QUOTEX_CORE_EXPANDER_H
 
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <functional>
 #include <vector>
 
-namespace domtex {
+namespace quotex {
 
 struct Token;
 
@@ -21,6 +22,8 @@ public:
 
     // Expand a token sequence
     std::string expand(const std::string& input);
+    std::string expand_with_sections(const std::string& input,
+                                     std::vector<std::size_t>& section_offsets);
 
     // Check if a name is defined
     bool is_defined(const std::string& name) const;
@@ -35,6 +38,8 @@ public:
     std::string expanded(const std::string& input);
 
 private:
+    std::string expand_impl(const std::string& input,
+                            std::vector<std::size_t>* section_offsets);
     struct Macro {
         std::string replacement;
         std::vector<std::string> params;
@@ -44,6 +49,6 @@ private:
     std::unordered_map<std::string, Macro> macros_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

@@ -48,6 +48,10 @@ struct ImageSink final : ps::OutputSink {
 - `color_space` names the active family, and `color` contains its recorded
   components. `details["color_space"]` describes the parsed space where
   available (including ranges, base/alternate spaces and lookup data).
+  `details["raster_color"]`, when present, gives the paint-time `space` and
+  `components` for preview. It records alternate-space and lookup results,
+  CIE XYZ followed by the source white point, or the converted process CMYK
+  components. No-paint Separation colors use `None`.
   `details["pattern"]` carries `type` and `matrix`, plus tiling parameters or
   a `shading` object. `pattern_underlying` describes the base space for
   uncolored tiling. The optional `pattern_cell` contains the device-space marks

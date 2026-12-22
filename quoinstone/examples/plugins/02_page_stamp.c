@@ -1,42 +1,42 @@
-#include "../../../domimpl/domtex/plugins/plugin_api.h"
+#include "../../plugins/plugin_api.h"
 
-static int init(DOMTeXState* state) {
-    domtex_state_set_aux(state, "plugin.page-stamp", "enabled");
+static int init(QuoTeXState* state) {
+    quotex_state_set_aux(state, "plugin.page-stamp", "enabled");
     return 0;
 }
 
-static int shutdown(DOMTeXState* state) {
-    domtex_state_log(state, "page-stamp plugin shutdown");
+static int shutdown(QuoTeXState* state) {
+    quotex_state_log(state, "page-stamp plugin shutdown");
     return 0;
 }
 
-static int begin_document(DOMTeXState* state) {
-    domtex_state_set_aux(state, "document.stamp", "prepared");
+static int begin_document(QuoTeXState* state) {
+    quotex_state_set_aux(state, "document.stamp", "prepared");
     return 0;
 }
 
-static int end_document(DOMTeXState* state) {
-    domtex_state_log(state, "page-stamp plugin end document");
+static int end_document(QuoTeXState* state) {
+    quotex_state_log(state, "page-stamp plugin end document");
     return 0;
 }
 
-static int begin_page(DOMTeXState* state, int page) {
+static int begin_page(QuoTeXState* state, int page) {
     (void)page;
-    domtex_state_set_aux(state, "page.stamp", "draft");
+    quotex_state_set_aux(state, "page.stamp", "draft");
     return 0;
 }
 
-static int end_page(DOMTeXState* state, int page) {
+static int end_page(QuoTeXState* state, int page) {
     (void)page;
-    domtex_state_warn(state, "page stamp complete");
+    quotex_state_warn(state, "page stamp complete");
     return 0;
 }
 
-static const DOMTeXPluginEntry entry = {
-    {"page-stamp", "0.1.0", "DOMTeX", "Attach a page stamp marker", DOMTEX_PLUGIN_API_VERSION},
+static const QuoTeXPluginEntry entry = {
+    {"page-stamp", "0.1.0", "QuoTeX", "Attach a page stamp marker", QUOTEX_PLUGIN_API_VERSION},
     init, shutdown, begin_document, end_document, begin_page, end_page
 };
 
-const DOMTeXPluginEntry* domtex_plugin_get_entry(void) {
+const QuoTeXPluginEntry* quotex_plugin_get_entry(void) {
     return &entry;
 }

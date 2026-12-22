@@ -173,8 +173,12 @@ local function encode_page(vm, page, page_device)
       number(state.miterlimit)
       number(state.dash_offset or 0)
       numbers(state.dash_values or {})
+      local color_device = state.page_device or state.pattern_page_device
       fields({color_space = state.color_space, pattern = pattern_details(state.pattern),
-              pattern_underlying = state.pattern_underlying, shading = mark.shading,
+               pattern_underlying = state.pattern_underlying, shading = mark.shading,
+               raster_color = mark.raster_color,
+               use_cie_color = color_device and vm.scalar_value(color_device.UseCIEColor) == true or nil,
+               custom_process_conversion = mark.custom_process_conversion,
               halftone = state.halftone, smoothness = state.smoothness,
               black_generation = state.black_generation,
               undercolor_removal = state.undercolor_removal}, 0)

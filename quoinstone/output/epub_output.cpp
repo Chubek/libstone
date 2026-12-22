@@ -3,7 +3,7 @@
 #include <fstream>
 #include <unordered_map>
 
-namespace domtex {
+namespace quotex {
 
 namespace {
 
@@ -86,4 +86,4 @@ void EPUBOutput::set_rights(const std::string& rights) { impl_->rights = rights;
 
 const std::string& EPUBOutput::buffer() const { return impl_->buffer; }
 
-} // namespace domtex
+} // namespace quotex

@@ -3,7 +3,7 @@
 #include "../extensions/extensions.h"
 #include "../output/output_driver.h"
 
-namespace domtex {
+namespace quotex {
 
 namespace {
 
@@ -62,4 +62,4 @@ void PageBuilder::shipout(OutputDriver& driver, ExtensionManager* hooks) {
 int PageBuilder::page_count() const { return impl_->pages; }
 PageSpec PageBuilder::page_spec() const { return impl_->spec; }
 
-} // namespace domtex
+} // namespace quotex

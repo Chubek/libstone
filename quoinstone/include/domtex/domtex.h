@@ -1,17 +1,18 @@
 // ╔═══════════════════════════════════════════════════════════════════════════╗
-// ║  DOMTeX — Public API                                                     ║
+// ║  QuoTeX — Public API                                                     ║
 // ╚═══════════════════════════════════════════════════════════════════════════╝
 
-#ifndef DOMTEX_H
-#define DOMTEX_H
+#ifndef QUOTEX_H
+#define QUOTEX_H
 
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <vector>
 #include <memory>
 #include <optional>
 
-namespace domtex {
+namespace quotex {
 
 // Forward declarations
 class Engine;
@@ -22,6 +23,7 @@ class Typesetter;
 class PageBuilder;
 class FontManager;
 class OutputDriver;
+class LatexRuntime;
 
 // ═══════════════════════════════════════════════════════════════════
 //  Engine — top-level orchestrator
@@ -38,6 +40,10 @@ public:
     // Compile from a string
     bool compile_string(const std::string& source);
 
+    // Rebuild every section of subsequent file compilations and refresh the cache.
+    void set_force_rebuild(bool force);
+    void set_cache_verbose(bool verbose);
+
     // Set output format
     enum class OutputFormat { PDF, HTML, EPUB, XHTML, Markdown, PlainText };
     void set_output_format(OutputFormat fmt);
@@ -53,10 +59,13 @@ public:
     FontManager& font_manager();
 
 private:
+    friend class LatexRuntime;
+    bool compile_document(const std::string& source, const std::string& path,
+                          const std::vector<std::size_t>& section_offsets, bool latex);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
-#endif // DOMTEX_H
+#endif // QUOTEX_H

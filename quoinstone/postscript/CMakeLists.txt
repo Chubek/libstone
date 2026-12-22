@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(Postscript VERSION 0.1.0 LANGUAGES CXX)
+project(Postscript VERSION 0.1.0 LANGUAGES C CXX)
 
 option(POSTSCRIPT_BUILD_CLI "Build the PostScript stack and PDF driver" ON)
 option(POSTSCRIPT_BUILD_REPL "Build the TTyPack interactive PostScript REPL" "${UNIX}")
@@ -58,7 +58,21 @@ file(CONFIGURE OUTPUT "${bundle}" CONTENT "${data}" @ONLY)
 
 add_library(quoinstone_postscript STATIC
   src/device.cpp src/interpreter.cpp src/operator.cpp src/output.cpp src/session.cpp
-  src/flate.cpp src/pdf.cpp src/type1_fonts.cpp)
+  src/flate.cpp src/pdf.cpp src/type1_fonts.cpp src/vector_backend.cpp)
+# Compile the repository's zlib into the archive so installed consumers do not
+# need a separately installed compression library.
+set(postscript_zlib "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/metatk/third_party/PDF-Writer/Zlib")
+add_library(quoinstone_postscript_zlib OBJECT
+  "${postscript_zlib}/adler32.c" "${postscript_zlib}/compress.c"
+  "${postscript_zlib}/crc32.c" "${postscript_zlib}/deflate.c"
+  "${postscript_zlib}/infback.c" "${postscript_zlib}/inffast.c"
+  "${postscript_zlib}/inflate.c" "${postscript_zlib}/inftrees.c"
+  "${postscript_zlib}/trees.c" "${postscript_zlib}/uncompr.c"
+  "${postscript_zlib}/zutil.c")
+set_target_properties(quoinstone_postscript_zlib PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_definitions(quoinstone_postscript_zlib PRIVATE Z_PREFIX)
+target_sources(quoinstone_postscript PRIVATE $<TARGET_OBJECTS:quoinstone_postscript_zlib>)
+target_compile_definitions(quoinstone_postscript PRIVATE Z_PREFIX)
 add_library(Quoinstone::Postscript ALIAS quoinstone_postscript)
 set_target_properties(quoinstone_postscript PROPERTIES EXPORT_NAME Postscript)
 target_compile_features(quoinstone_postscript PUBLIC cxx_std_17)
@@ -67,9 +81,7 @@ target_include_directories(quoinstone_postscript PUBLIC
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
   PRIVATE "${ccamr_include}" "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(quoinstone_postscript SYSTEM PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../millstone/kernels")
-find_package(ZLIB REQUIRED)
-target_link_libraries(quoinstone_postscript PRIVATE ZLIB::ZLIB)
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../millstone/kernels" "${postscript_zlib}")
 set(POSTSCRIPT_WITH_TYPE1 OFF)
 if(POSTSCRIPT_ENABLE_TYPE1 OR POSTSCRIPT_TYPE1_FONT_DIR)
   find_package(Freetype REQUIRED)
@@ -91,6 +103,9 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   include(CTest)
 endif()
 if(BUILD_TESTING)
+  add_executable(postscript_vector_backend tests/vector-backend.cpp)
+  target_link_libraries(postscript_vector_backend PRIVATE Quoinstone::Postscript)
+  add_test(NAME postscript.vector_backend COMMAND postscript_vector_backend)
   add_executable(postscript_execution_api tests/execution-api.cpp)
   target_link_libraries(postscript_execution_api PRIVATE Quoinstone::Postscript)
   add_test(NAME postscript.execution_api COMMAND postscript_execution_api)

@@ -1,12 +1,12 @@
-#ifndef DOMTEX_CORE_PARSER_H
-#define DOMTEX_CORE_PARSER_H
+#ifndef QUOTEX_CORE_PARSER_H
+#define QUOTEX_CORE_PARSER_H
 
 #include <string>
 #include <vector>
 #include <memory>
 #include <string_view>
 
-namespace domtex {
+namespace quotex {
 
 class Tokenizer;
 class Expander;
@@ -54,6 +54,6 @@ private:
     Expander& expander_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

@@ -1,8 +1,9 @@
 #include "parser.h"
 #include "tokenizer.h"
 #include "expander.h"
+#include "../../third_party/utf8proc/utf8proc.h"
 
-namespace domtex {
+namespace quotex {
 
 Parser::Parser(Tokenizer& tokenizer, Expander& expander)
     : tokenizer_(tokenizer), expander_(expander) {}
@@ -74,7 +75,9 @@ std::unique_ptr<AstNode> Parser::parse_token() {
             break;
         default:
             node->kind = NodeKind::Character;
-            node->text.assign(1, static_cast<char>(token.char_code));
+            utf8proc_uint8_t encoded[4];
+            if (auto n = utf8proc_encode_char(static_cast<utf8proc_int32_t>(token.char_code), encoded); n > 0)
+                node->text.assign(reinterpret_cast<const char*>(encoded), static_cast<size_t>(n));
             break;
     }
     return node;
@@ -104,4 +107,4 @@ std::unique_ptr<AstNode> Parser::parse_group() {
     return group;
 }
 
-} // namespace domtex
+} // namespace quotex

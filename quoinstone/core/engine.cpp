@@ -4,7 +4,8 @@
 #include "parser.h"
 #include "typesetter.h"
 #include "page_builder.h"
-#include "../domscript/domscript_bindings.h"
+#include "section_cache.h"
+#include "script_syntax.h"
 #include "../fonts/font_manager.h"
 #include "../extensions/extensions.h"
 #include "../output/output_driver.h"
@@ -15,10 +16,11 @@
 #include <fstream>
 #include <iterator>
 #include <filesystem>
+#include <iostream>
 #include <unordered_map>
 #include <utility>
 
-namespace domtex {
+namespace quotex {
 
 namespace {
 
@@ -115,10 +117,8 @@ struct Engine::Impl {
     Typesetter typesetter;
     OutputFormat output_format = OutputFormat::PDF;
     std::string output_path;
-    // Lazily created on the first document containing a domil block, so
-    // plain TeX pays no Domscript startup cost otherwise.
-    std::unique_ptr<DomscriptBindings> domscript;
-
+    bool force_rebuild = false;
+    bool cache_verbose = false;
     Impl()
         : tokenizer(),
           expander(),
@@ -136,37 +136,59 @@ bool Engine::compile(const std::string& path) {
     std::ifstream in(path);
     if (!in) return false;
     std::string source((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    const std::string saved_output_path = impl_->output_path;
-    if (impl_->output_path.empty()) {
-        impl_->output_path = derive_output_path(path, impl_->output_format);
-    }
-    const bool ok = compile_string(source);
-    impl_->output_path = saved_output_path;
-    return ok;
+    return compile_document(source, path, {}, false);
 }
 
 bool Engine::compile_string(const std::string& source) {
-    std::string expanded = source;
-    if (expanded.find("\\begin{domil}") != std::string::npos) {
-        if (!impl_->domscript) {
-            impl_->domscript = std::make_unique<DomscriptBindings>(*this);
-        }
-        // Plain DOMTeX only handles domil blocks (inject); the legacy
-        // domscript environment stays a DOMLaTeX-only behavior.
-        expanded = impl_->domscript->expand_script_blocks(expanded, false);
+    return compile_document(source, {}, {}, false);
+}
+
+bool Engine::compile_document(const std::string& source, const std::string& path,
+                              const std::vector<std::size_t>& section_offsets, bool latex) {
+    try {
+        check_script_syntax(source);
+    } catch (const std::runtime_error& error) {
+        std::cerr << "quotex: " << error.what() << '\n';
+        return false;
     }
-    impl_->tokenizer.set_input(expanded);
-    auto ast = impl_->parser.parse();
-    if (!ast) return false;
-    auto node = impl_->typesetter.typeset(*ast);
+    SectionBuild sections(path, latex, impl_->force_rebuild);
+    auto node = sections.build(source, section_offsets, impl_->tokenizer,
+                               impl_->parser, impl_->typesetter);
+    const bool incremental = static_cast<bool>(node);
+    if (incremental) {
+        impl_->typesetter.layout_document(*node);
+    } else {
+        impl_->tokenizer.set_input(source);
+        auto ast = impl_->parser.parse();
+        if (!ast) return false;
+        node = impl_->typesetter.typeset(*ast);
+    }
     std::vector<std::unique_ptr<TypesetNode>> pages;
     if (node) pages.push_back(std::move(node));
     impl_->page_builder.build_pages(pages);
     auto driver = make_output_driver(impl_->output_format);
-    if (!impl_->output_path.empty()) driver->set_output_path(impl_->output_path);
+    if (!impl_->output_path.empty()) {
+        driver->set_output_path(impl_->output_path);
+    } else if (!path.empty()) {
+        driver->set_output_path(derive_output_path(path, impl_->output_format));
+    }
     impl_->page_builder.shipout(*driver, &impl_->extensions);
+    sections.publish();
+    if (impl_->cache_verbose && !path.empty()) {
+        std::cerr << path << ": section cache: ";
+        if (incremental) {
+            std::cerr << sections.reused() << " reused, " << sections.rebuilt() << " rebuilt";
+            if (impl_->force_rebuild) std::cerr << " (forced)";
+        } else {
+            std::cerr << "full build";
+        }
+        std::cerr << '\n';
+    }
     return true;
 }
+
+void Engine::set_force_rebuild(bool force) { impl_->force_rebuild = force; }
+void Engine::set_cache_verbose(bool verbose) { impl_->cache_verbose = verbose; }
 
 void Engine::set_output_format(OutputFormat fmt) { impl_->output_format = fmt; }
 Engine::OutputFormat Engine::output_format() const { return impl_->output_format; }
@@ -179,4 +201,4 @@ Typesetter& Engine::typesetter() { return impl_->typesetter; }
 PageBuilder& Engine::page_builder() { return impl_->page_builder; }
 FontManager& Engine::font_manager() { return impl_->font_manager; }
 
-} // namespace domtex
+} // namespace quotex

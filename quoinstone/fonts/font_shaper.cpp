@@ -1,7 +1,7 @@
 #include "font_shaper.h"
 #include <algorithm>
 
-namespace domtex {
+namespace quotex {
 
 struct FontShaper::Impl {
     std::vector<std::string> enabled_features;
@@ -54,4 +54,4 @@ void FontShaper::set_script(const std::string& script) {
     impl_->script = script;
 }
 
-} // namespace domtex
+} // namespace quotex

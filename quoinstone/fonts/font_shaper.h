@@ -1,5 +1,5 @@
-#ifndef DOMTEX_FONTS_FONT_SHAPER_H
-#define DOMTEX_FONTS_FONT_SHAPER_H
+#ifndef QUOTEX_FONTS_FONT_SHAPER_H
+#define QUOTEX_FONTS_FONT_SHAPER_H
 
 #include <string>
 #include <vector>
@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <optional>
 
-namespace domtex {
+namespace quotex {
 
 struct GlyphInfo {
     uint32_t codepoint;
@@ -55,6 +55,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

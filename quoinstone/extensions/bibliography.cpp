@@ -3,7 +3,7 @@
 #include <sstream>
 #include <fstream>
 
-namespace domtex {
+namespace quotex {
 
 struct BibliographyExtension::Impl {
     std::string style = "apa";
@@ -39,4 +39,4 @@ std::string BibliographyExtension::generate_bibliography() {
 }
 void BibliographyExtension::set_sort_order(SortOrder order) { impl_->sort_order = order; }
 
-} // namespace domtex
+} // namespace quotex

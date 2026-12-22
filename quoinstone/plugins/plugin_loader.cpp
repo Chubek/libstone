@@ -7,7 +7,7 @@
 #include <memory>
 #include <utility>
 
-namespace domtex {
+namespace quotex {
 
 namespace {
 
@@ -25,8 +25,8 @@ struct PluginLoader::Impl {
     struct RuntimePlugin {
         LoadedPlugin meta;
         dynalo::native::handle handle = dynalo::native::invalid_handle();
-        const DOMTeXPluginEntry* entry = nullptr;
-        std::unique_ptr<DOMTeXState> state;
+        const QuoTeXPluginEntry* entry = nullptr;
+        std::unique_ptr<QuoTeXState> state;
         bool initialized = false;
 
         RuntimePlugin() = default;
@@ -58,9 +58,9 @@ bool PluginLoader::load(const std::string& path) {
 
     dynalo::native::handle handle = dynalo::open(path);
     try {
-        auto get_entry = dynalo::get_function<const DOMTeXPluginEntry*(void)>(handle, "domtex_plugin_get_entry");
-        const DOMTeXPluginEntry* entry = get_entry ? get_entry() : nullptr;
-        if (!entry || entry->info.api_version != DOMTEX_PLUGIN_API_VERSION) {
+        auto get_entry = dynalo::get_function<const QuoTeXPluginEntry*(void)>(handle, "quotex_plugin_get_entry");
+        const QuoTeXPluginEntry* entry = get_entry ? get_entry() : nullptr;
+        if (!entry || entry->info.api_version != QUOTEX_PLUGIN_API_VERSION) {
             safe_close(handle);
             return false;
         }
@@ -72,7 +72,7 @@ bool PluginLoader::load(const std::string& path) {
                         handle};
         runtime.handle = handle;
         runtime.entry = entry;
-        runtime.state = std::make_unique<DOMTeXState>();
+        runtime.state = std::make_unique<QuoTeXState>();
         if (runtime.entry->init) {
             if (runtime.entry->init(runtime.state.get()) != 0) {
                 dynalo::close(handle);
@@ -116,8 +116,8 @@ std::vector<std::string> PluginLoader::find_plugins(const std::string& search_pa
 }
 
 std::vector<std::string> PluginLoader::plugin_search_paths() {
-    return {"/usr/lib/domtex/plugins", "/usr/local/lib/domtex/plugins",
-            "~/.domtex/plugins"};
+    return {"/usr/lib/quotex/plugins", "/usr/local/lib/quotex/plugins",
+            "~/.quotex/plugins"};
 }
 
 void PluginLoader::fire_init(Engine& engine) {
@@ -175,4 +175,4 @@ void PluginLoader::fire_end_page(int page) {
     }
 }
 
-} // namespace domtex
+} // namespace quotex

@@ -1,42 +1,42 @@
-#include "../../../domimpl/domtex/plugins/plugin_api.h"
+#include "../../plugins/plugin_api.h"
 
-static int init(DOMTeXState* state) {
-    domtex_state_set_aux(state, "plugin.running-heads", "enabled");
+static int init(QuoTeXState* state) {
+    quotex_state_set_aux(state, "plugin.running-heads", "enabled");
     return 0;
 }
 
-static int shutdown(DOMTeXState* state) {
-    domtex_state_log(state, "running-heads plugin shutdown");
+static int shutdown(QuoTeXState* state) {
+    quotex_state_log(state, "running-heads plugin shutdown");
     return 0;
 }
 
-static int begin_document(DOMTeXState* state) {
-    domtex_state_log(state, "running-heads plugin begin document");
+static int begin_document(QuoTeXState* state) {
+    quotex_state_log(state, "running-heads plugin begin document");
     return 0;
 }
 
-static int end_document(DOMTeXState* state) {
-    domtex_state_log(state, "running-heads plugin end document");
+static int end_document(QuoTeXState* state) {
+    quotex_state_log(state, "running-heads plugin end document");
     return 0;
 }
 
-static int begin_page(DOMTeXState* state, int page) {
+static int begin_page(QuoTeXState* state, int page) {
     (void)page;
-    domtex_state_set_aux(state, "page.header", "running");
+    quotex_state_set_aux(state, "page.header", "running");
     return 0;
 }
 
-static int end_page(DOMTeXState* state, int page) {
+static int end_page(QuoTeXState* state, int page) {
     (void)page;
-    domtex_state_set_aux(state, "page.footer", "running");
+    quotex_state_set_aux(state, "page.footer", "running");
     return 0;
 }
 
-static const DOMTeXPluginEntry entry = {
-    {"running-heads", "0.1.0", "DOMTeX", "Set simple running head state", DOMTEX_PLUGIN_API_VERSION},
+static const QuoTeXPluginEntry entry = {
+    {"running-heads", "0.1.0", "QuoTeX", "Set simple running head state", QUOTEX_PLUGIN_API_VERSION},
     init, shutdown, begin_document, end_document, begin_page, end_page
 };
 
-const DOMTeXPluginEntry* domtex_plugin_get_entry(void) {
+const QuoTeXPluginEntry* quotex_plugin_get_entry(void) {
     return &entry;
 }

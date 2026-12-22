@@ -2,7 +2,7 @@
 
 #include "../extensions/extensions.h"
 
-namespace domtex {
+namespace quotex {
 
 G3Extension::G3Extension() = default;
 
@@ -14,4 +14,4 @@ void G3Extension::initialize(Engine& engine) { (void)engine; }
 
 void G3Extension::shutdown() {}
 
-} // namespace domtex
+} // namespace quotex

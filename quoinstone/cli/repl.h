@@ -1,10 +1,10 @@
-#ifndef DOMTEX_CLI_REPL_H
-#define DOMTEX_CLI_REPL_H
+#ifndef QUOTEX_CLI_REPL_H
+#define QUOTEX_CLI_REPL_H
 
 #include <string>
 #include <memory>
 
-namespace domtex {
+namespace quotex {
 
 class Engine;
 
@@ -32,6 +32,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

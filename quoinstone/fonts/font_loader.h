@@ -1,11 +1,11 @@
-#ifndef DOMTEX_FONTS_FONT_LOADER_H
-#define DOMTEX_FONTS_FONT_LOADER_H
+#ifndef QUOTEX_FONTS_FONT_LOADER_H
+#define QUOTEX_FONTS_FONT_LOADER_H
 
 #include <string>
 #include <memory>
 #include <vector>
 
-namespace domtex {
+namespace quotex {
 
 struct FontMetrics;
 struct FontSpec;
@@ -15,7 +15,7 @@ public:
     FontLoader();
     ~FontLoader();
 
-    // Load a TrueType/OpenType font via FreeType
+    // Load Unicode metrics from TrueType/OpenType or WOFF via bundled FreeType.
     bool load_truetype(const std::string& path, FontMetrics& metrics);
 
     // Load a Type1 font
@@ -38,6 +38,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

@@ -1,5 +1,5 @@
-#ifndef DOMTEX_EZVIZZ_EZVIZZ_H
-#define DOMTEX_EZVIZZ_EZVIZZ_H
+#ifndef QUOTEX_EZVIZZ_EZVIZZ_H
+#define QUOTEX_EZVIZZ_EZVIZZ_H
 
 // ezvizz — DOMTeX low-level visualization plugin (control plane).
 //
@@ -18,7 +18,7 @@
 
 #include "../extensions/extensions.h"
 
-namespace domtex {
+namespace quotex {
 
 class Engine;
 
@@ -42,6 +42,6 @@ public:
     void end_document() override;
 };
 
-} // namespace domtex
+} // namespace quotex
 
-#endif // DOMTEX_EZVIZZ_EZVIZZ_H
+#endif // QUOTEX_EZVIZZ_EZVIZZ_H

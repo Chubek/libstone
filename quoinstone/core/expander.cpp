@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cctype>
 
-namespace domtex {
+namespace quotex {
 
 Expander::Expander() {}
 
@@ -12,6 +12,17 @@ void Expander::define(const std::string& name, const std::string& replacement,
 }
 
 std::string Expander::expand(const std::string& input) {
+    return expand_impl(input, nullptr);
+}
+
+std::string Expander::expand_with_sections(const std::string& input,
+                                           std::vector<std::size_t>& section_offsets) {
+    section_offsets.clear();
+    return expand_impl(input, &section_offsets);
+}
+
+std::string Expander::expand_impl(const std::string& input,
+                                  std::vector<std::size_t>* section_offsets) {
     auto expand_impl = [&](auto&& self, const std::string& text, int depth, bool respect_protected) -> std::string {
         if (depth > 100) return text;
         std::string out;
@@ -24,6 +35,10 @@ std::string Expander::expand(const std::string& input) {
             while (j < text.size() && std::isalpha(static_cast<unsigned char>(text[j]))) ++j;
             if (j == i + 1 && j < text.size()) ++j;
             std::string name = text.substr(i + 1, j - i - 1);
+            if (section_offsets && depth == 0 &&
+                (name == "section" || name == "subsection")) {
+                section_offsets->push_back(out.size());
+            }
             auto it = macros_.find(name);
             if (it == macros_.end()) {
                 out.append(text, i, j - i);
@@ -134,4 +149,4 @@ std::string Expander::expanded(const std::string& input) {
     return result;
 }
 
-} // namespace domtex
+} // namespace quotex

@@ -88,7 +88,8 @@ remain subject to what the VM implements. General printer PostScript,
 including `dvips` output, may require more operators or VM resources.
 
 The encoder accepts up to 1024 pages, page dimensions of 0.001–14400 points,
-and up to 64 MiB of PDF drawing commands. PDF geometry operands are bounded
+and up to 64 MiB of uncompressed PDF drawing commands. Content streams are
+Flate-compressed internally when doing so reduces their size. PDF geometry operands are bounded
 to ±10 million and serialized to nine fractional digits; strokes whose
 paint matrix is singular at that precision are rejected. Session limits
 also apply.
@@ -138,6 +139,22 @@ when installed, rasterizes every fixture page for pixel checks.
 and `{!help}` for directives, including creating and switching between
 independent tabs. The preview presents the last emitted page; configure a
 `Rasterizer` in `ReplOptions` to display its pixels.
+
+The built-in Millstone preview supports closed and open dashes, one-device-pixel
+hairlines, colored and uncolored tiling, and function-based, axial, and radial
+shading in DeviceGray, DeviceRGB, or DeviceCMYK. Shading functions can be
+exponential, stitched, or linearly interpolated from packed string samples.
+Solid paints support Indexed, Separation, DeviceN, and CIEBasedA/ABC/DEF/DEFG.
+Tiling uses the recorded geometric lattice with subpixel sampling; it does not
+emulate printer-specific tile snapping. CMYK uses the interpreter's device
+conversion, including black generation and undercolor removal when converting
+solid RGB for a CMYK page device. CIE preview uses Bradford-adapted sRGB rather
+than a printer color-rendering dictionary or black-point mapping.
+
+Preview reports unsupported mesh shadings, non-device shading color spaces,
+file-backed/cubic sampled functions, custom RGB-to-CMYK procedures for gradients,
+custom halftones, and `UseCIEColor` device remapping. The vector PDF encoder uses
+the separate feature set described above.
 
 The REPL build requires a C++20 compiler and is enabled by default on POSIX.
 Set `-DPOSTSCRIPT_BUILD_REPL=OFF` to build only the C++17 core and stack CLI.

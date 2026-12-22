@@ -12,6 +12,7 @@
 #include <charconv>
 #include <cmath>
 #include <stdexcept>
+#include <zlib.h>
 
 namespace quoinstone::postscript {
 namespace {
@@ -259,8 +260,24 @@ std::string encode_pdf(const std::vector<RecordedPage>& pages) {
         }
         stream_bytes += contents.data.size;
         auto& stream = streams[i];
-        if (!mulib_pdfstructure_stream(contents.slice(), &stream.data))
+        // Keep small or incompressible streams unfiltered; the filter and
+        // zlib wrapper can otherwise make them larger than the original.
+        uLongf compressed_size = compressBound(static_cast<uLong>(contents.data.size));
+        std::string compressed(compressed_size, '\0');
+        const auto status = compress2(reinterpret_cast<Bytef*>(compressed.data()),
+                                      &compressed_size, contents.data.data,
+                                      static_cast<uLong>(contents.data.size), Z_DEFAULT_COMPRESSION);
+        if (status != Z_OK) throw std::runtime_error("PDF stream compression failed");
+        compressed.resize(compressed_size);
+        if (compressed.size() + sizeof(" /Filter /FlateDecode") - 1 < contents.data.size) {
+            stream.append("<< /Length ");
+            stream.append(std::to_string(compressed.size()));
+            stream.append(" /Filter /FlateDecode >>\nstream\n");
+            stream.append(compressed);
+            stream.append("\nendstream");
+        } else if (!mulib_pdfstructure_stream(contents.slice(), &stream.data)) {
             throw std::bad_alloc{};
+        }
         objects[page_id] = stream.slice();
     }
     tree += "] >>";

@@ -1,5 +1,5 @@
-#ifndef DOMTEX_G3_G3_H
-#define DOMTEX_G3_G3_H
+#ifndef QUOTEX_G3_G3_H
+#define QUOTEX_G3_G3_H
 
 // G3 — DOMTeX graphics data plane.
 //
@@ -49,4 +49,4 @@ bool has_backend(const std::string& backend);
 
 } // namespace g3
 
-#endif // DOMTEX_G3_G3_H
+#endif // QUOTEX_G3_G3_H

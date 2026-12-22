@@ -6,7 +6,7 @@
 #include <cstdlib>
 #include <map>
 
-namespace domtex {
+namespace quotex {
 
 namespace {
 
@@ -38,9 +38,9 @@ void add_flag(cli::App& app, const std::string& name, bool& value,
 } // namespace
 
 CLIOptions parse_cli_options(int argc, char** argv, bool latex_mode) {
-    cli::App app{latex_mode ? "domlatex" : "domtex", "0.1.0"};
-    app.description(latex_mode ? "DOMLaTeX — LaTeX compatibility frontend for DOMTeX"
-                               : "DOMTeX — A Modern, Different Implementation of TeX");
+    cli::App app{latex_mode ? "quolatex" : "quotex", "0.1.0"};
+    app.description(latex_mode ? "DOMLaTeX — LaTeX compatibility frontend for QuoTeX"
+                               : "QuoTeX — A Modern, Different Implementation of TeX");
 
     CLIOptions opts;
 
@@ -72,9 +72,12 @@ CLIOptions parse_cli_options(int argc, char** argv, bool latex_mode) {
         opts.output_format = format->second;
     });
 
+    add_flag(app, "force-rebuild", opts.force_rebuild, "Rebuild all sections and refresh the cache");
+    add_flag(app, "verbose", opts.verbose, "Show section cache results", 'v');
+
     if (!latex_mode) {
         // Compilation
-        add_flag(app, "incremental", opts.incremental, "Incremental compilation");
+        add_flag(app, "incremental", opts.incremental, "Incremental compilation (enabled by default)");
         add_flag(app, "draft", opts.draft_mode, "Draft mode");
         add_flag(app, "halt-on-error", opts.halt_on_error, "Halt on first error");
         add_option(app, "interaction", opts.interaction_mode, "Interaction mode (0-3)");
@@ -82,10 +85,6 @@ CLIOptions parse_cli_options(int argc, char** argv, bool latex_mode) {
         // Format
         add_option(app, "format", opts.format, "Format name");
         add_option(app, "fmt-file", opts.fmt_file, "Precompiled format file");
-
-        // Domscript
-        add_multi_option(app, "domscript-script", opts.domscript_scripts, "Domscript script to execute");
-        add_option(app, "domscript-entry", opts.domscript_entry, "Domscript entry point");
 
         // Plugins
         add_multi_option(app, "plugin", opts.plugins, "Plugin to load");
@@ -99,7 +98,6 @@ CLIOptions parse_cli_options(int argc, char** argv, bool latex_mode) {
         add_option(app, "epub-version", opts.epub_version, "ePUB version");
 
         // Debug
-        add_flag(app, "verbose", opts.verbose, "Verbose output", 'v');
         add_flag(app, "trace", opts.trace, "Trace execution");
         add_flag(app, "stats", opts.show_stats, "Show compilation statistics");
 
@@ -124,4 +122,4 @@ CLIOptions parse_cli_options(int argc, char** argv, bool latex_mode) {
     return opts;
 }
 
-} // namespace domtex
+} // namespace quotex

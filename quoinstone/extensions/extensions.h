@@ -1,12 +1,12 @@
-#ifndef DOMTEX_EXTENSIONS_EXTENSIONS_H
-#define DOMTEX_EXTENSIONS_EXTENSIONS_H
+#ifndef QUOTEX_EXTENSIONS_EXTENSIONS_H
+#define QUOTEX_EXTENSIONS_EXTENSIONS_H
 
 #include <string>
 #include <vector>
 #include <memory>
 #include <functional>
 
-namespace domtex {
+namespace quotex {
 
 class Engine;
 
@@ -64,6 +64,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

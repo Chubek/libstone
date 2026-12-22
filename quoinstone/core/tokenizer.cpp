@@ -1,6 +1,7 @@
 #include "tokenizer.h"
+#include "../../third_party/utf8proc/utf8proc.h"
 
-namespace domtex {
+namespace quotex {
 
 struct Tokenizer::Impl {
     std::string source;
@@ -8,6 +9,7 @@ struct Tokenizer::Impl {
     int line = 1;
     int col = 1;
     CatCode cat_codes[256] = {};
+    bool default_cat_codes = true;
     std::optional<Token> peeked;
 };
 
@@ -57,6 +59,20 @@ Token Tokenizer::next_token() {
     auto eof = Token{CatCode::Invalid, 0, {}};
     while (impl_->pos < impl_->source.size()) {
         unsigned char c = static_cast<unsigned char>(impl_->source[impl_->pos]);
+        if (c >= 128) {
+            utf8proc_int32_t cp = 0;
+            auto n = utf8proc_iterate(
+                reinterpret_cast<const utf8proc_uint8_t*>(impl_->source.data() + impl_->pos),
+                static_cast<utf8proc_ssize_t>(impl_->source.size() - impl_->pos), &cp);
+            if (n < 0) {
+                ++impl_->pos;
+                ++impl_->col;
+                return {CatCode::Invalid, c, {}};
+            }
+            impl_->pos += static_cast<size_t>(n);
+            ++impl_->col;
+            return {CatCode::Other, static_cast<uint32_t>(cp), {}};
+        }
         auto code = impl_->cat_codes[c];
 
         if (code == CatCode::Comment) {
@@ -117,12 +133,17 @@ int Tokenizer::line_number() const { return impl_->line; }
 int Tokenizer::column() const { return impl_->col; }
 
 void Tokenizer::set_cat_code(uint32_t ch, CatCode code) {
-    if (ch < 256) impl_->cat_codes[ch] = code;
+    if (ch < 256 && impl_->cat_codes[ch] != code) {
+        impl_->cat_codes[ch] = code;
+        impl_->default_cat_codes = false;
+    }
 }
+
+bool Tokenizer::uses_default_cat_codes() const { return impl_->default_cat_codes; }
 
 CatCode Tokenizer::cat_code(uint32_t ch) const {
     if (ch < 256) return impl_->cat_codes[ch];
     return CatCode::Other;
 }
 
-} // namespace domtex
+} // namespace quotex

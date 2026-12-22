@@ -1,12 +1,12 @@
-#ifndef DOMTEX_EXTENSIONS_BIBLIOGRAPHY_H
-#define DOMTEX_EXTENSIONS_BIBLIOGRAPHY_H
+#ifndef QUOTEX_EXTENSIONS_BIBLIOGRAPHY_H
+#define QUOTEX_EXTENSIONS_BIBLIOGRAPHY_H
 
 #include "extensions.h"
 #include <string>
 #include <vector>
 #include <memory>
 
-namespace domtex {
+namespace quotex {
 
 // BibTeX/BibLaTeX replacement
 class BibliographyExtension : public Extension {
@@ -43,6 +43,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

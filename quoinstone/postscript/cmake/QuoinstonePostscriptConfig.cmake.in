@@ -1,7 +1,6 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
-find_dependency(ZLIB)
 if(@POSTSCRIPT_BUILD_REPL@)
   find_dependency(Threads)
 endif()

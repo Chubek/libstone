@@ -3,6 +3,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import zlib
 
 
 driver, fixture = sys.argv[1:3]
@@ -24,6 +25,34 @@ assert result.returncode == 0, result.stderr
 assert result.stderr == b"PDF fixture\n", result.stderr
 assert result.stdout.startswith(b"%PDF-1.4\n"), result.stdout[:100]
 assert result.stdout.endswith(b"%%EOF\n"), result.stdout[-100:]
+
+# Check stream lengths and decoding without relying on an external PDF tool.
+streams = list(re.finditer(
+    rb"<<\s*/Length\s+(\d+)(\s*/Filter\s*/FlateDecode)?\s*>>\s*stream\r?\n",
+    result.stdout,
+))
+assert len(streams) == 3, len(streams)
+assert any(stream.group(2) for stream in streams), "fixture should compress"
+assert any(not stream.group(2) for stream in streams), "blank page should remain unfiltered"
+for stream in streams:
+    start = stream.end()
+    end = start + int(stream.group(1))
+    assert result.stdout[end:].startswith(b"\nendstream")
+    data = result.stdout[start:end]
+    if stream.group(2):
+        data = zlib.decompress(data)
+    if data:
+        assert b"q\n" in data and b"Q\n" in data
+
+# Binary compressed data must not invalidate object offsets.
+xref_offset = int(re.search(rb"startxref\s+(\d+)\s+%%EOF", result.stdout).group(1))
+xref = result.stdout[xref_offset:]
+header = re.match(rb"xref\s+0\s+(\d+)\s*\n", xref)
+assert header
+entries = xref[header.end():].splitlines()
+for object_id in range(1, int(header.group(1))):
+    offset = int(entries[object_id][:10])
+    assert result.stdout[offset:].startswith(f"{object_id} 0 obj".encode())
 
 rejected(b"0 0 10 10 rectfill", 2, b"emitted no pages")
 rejected(b"showpage 1 (wrong type) add", 1, b"typecheck at byte")

@@ -1,11 +1,11 @@
-#ifndef DOMTEX_CORE_PAGE_BUILDER_H
-#define DOMTEX_CORE_PAGE_BUILDER_H
+#ifndef QUOTEX_CORE_PAGE_BUILDER_H
+#define QUOTEX_CORE_PAGE_BUILDER_H
 
 #include <memory>
 #include <vector>
 #include <cstdint>
 
-namespace domtex {
+namespace quotex {
 
 struct TypesetNode;
 class OutputDriver;
@@ -46,6 +46,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

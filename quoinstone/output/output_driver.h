@@ -1,12 +1,12 @@
-#ifndef DOMTEX_OUTPUT_OUTPUT_DRIVER_H
-#define DOMTEX_OUTPUT_OUTPUT_DRIVER_H
+#ifndef QUOTEX_OUTPUT_OUTPUT_DRIVER_H
+#define QUOTEX_OUTPUT_OUTPUT_DRIVER_H
 
 #include <string>
 #include <memory>
 #include <vector>
 #include <cstdint>
 
-namespace domtex {
+namespace quotex {
 
 struct TypesetNode;
 struct PageSpec;
@@ -37,6 +37,6 @@ public:
     virtual void flush() = 0;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

@@ -1,5 +1,5 @@
-#ifndef DOMTEX_PLUGINS_PLUGIN_API_H
-#define DOMTEX_PLUGINS_PLUGIN_API_H
+#ifndef QUOTEX_PLUGINS_PLUGIN_API_H
+#define QUOTEX_PLUGINS_PLUGIN_API_H
 
 #include <stdint.h>
 
@@ -8,14 +8,14 @@ extern "C" {
 #endif
 
 // ═══════════════════════════════════════════════════════════════════
-//  DOMTeX Plugin C API
+//  QuoTeX Plugin C API
 // ═══════════════════════════════════════════════════════════════════
 
-#define DOMTEX_PLUGIN_API_VERSION 1
+#define QUOTEX_PLUGIN_API_VERSION 1
 
-typedef struct DOMTeXState {
+typedef struct QuoTeXState {
     int reserved;
-} DOMTeXState;
+} QuoTeXState;
 
 // Plugin info structure
 typedef struct {
@@ -24,41 +24,41 @@ typedef struct {
     const char* author;
     const char* description;
     int api_version;
-} DOMTeXPluginInfo;
+} QuoTeXPluginInfo;
 
 // Plugin lifecycle functions
-typedef int (*domtex_plugin_init_fn)(DOMTeXState* state);
-typedef int (*domtex_plugin_shutdown_fn)(DOMTeXState* state);
+typedef int (*quotex_plugin_init_fn)(QuoTeXState* state);
+typedef int (*quotex_plugin_shutdown_fn)(QuoTeXState* state);
 
 // Plugin hooks
-typedef int (*domtex_plugin_begin_doc_fn)(DOMTeXState* state);
-typedef int (*domtex_plugin_end_doc_fn)(DOMTeXState* state);
-typedef int (*domtex_plugin_begin_page_fn)(DOMTeXState* state, int page);
-typedef int (*domtex_plugin_end_page_fn)(DOMTeXState* state, int page);
+typedef int (*quotex_plugin_begin_doc_fn)(QuoTeXState* state);
+typedef int (*quotex_plugin_end_doc_fn)(QuoTeXState* state);
+typedef int (*quotex_plugin_begin_page_fn)(QuoTeXState* state, int page);
+typedef int (*quotex_plugin_end_page_fn)(QuoTeXState* state, int page);
 
 // Plugin entry point — must be exported by the shared library
 typedef struct {
-    DOMTeXPluginInfo info;
-    domtex_plugin_init_fn init;
-    domtex_plugin_shutdown_fn shutdown;
-    domtex_plugin_begin_doc_fn begin_document;
-    domtex_plugin_end_doc_fn end_document;
-    domtex_plugin_begin_page_fn begin_page;
-    domtex_plugin_end_page_fn end_page;
-} DOMTeXPluginEntry;
+    QuoTeXPluginInfo info;
+    quotex_plugin_init_fn init;
+    quotex_plugin_shutdown_fn shutdown;
+    quotex_plugin_begin_doc_fn begin_document;
+    quotex_plugin_end_doc_fn end_document;
+    quotex_plugin_begin_page_fn begin_page;
+    quotex_plugin_end_page_fn end_page;
+} QuoTeXPluginEntry;
 
 // Retrieve the plugin entry point
-typedef const DOMTeXPluginEntry* (*domtex_plugin_get_entry_fn)(void);
+typedef const QuoTeXPluginEntry* (*quotex_plugin_get_entry_fn)(void);
 
 // State accessors for plugins
-void domtex_state_set_aux(DOMTeXState* state, const char* key, const char* value);
-const char* domtex_state_get_aux(DOMTeXState* state, const char* key);
-void domtex_state_log(DOMTeXState* state, const char* message);
-void domtex_state_warn(DOMTeXState* state, const char* message);
-void domtex_state_error(DOMTeXState* state, const char* message);
+void quotex_state_set_aux(QuoTeXState* state, const char* key, const char* value);
+const char* quotex_state_get_aux(QuoTeXState* state, const char* key);
+void quotex_state_log(QuoTeXState* state, const char* message);
+void quotex_state_warn(QuoTeXState* state, const char* message);
+void quotex_state_error(QuoTeXState* state, const char* message);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif // DOMTEX_PLUGINS_PLUGIN_API_H
+#endif // QUOTEX_PLUGINS_PLUGIN_API_H

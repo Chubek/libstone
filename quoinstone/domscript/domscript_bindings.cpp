@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-namespace domtex {
+namespace quotex {
 
 namespace {
 
@@ -636,4 +636,4 @@ bool DomscriptBindings::call_function(const std::string& function_name,
     return eval_with_output(script, chunk_name, output_out);
 }
 
-} // namespace domtex
+} // namespace quotex

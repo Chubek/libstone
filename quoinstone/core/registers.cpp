@@ -1,6 +1,6 @@
 #include "registers.h"
 
-namespace domtex {
+namespace quotex {
 
 struct RegisterSet::Impl {
     std::vector<int32_t> counts;
@@ -115,4 +115,4 @@ int RegisterSet::count(RegisterKind kind) const {
     return 0;
 }
 
-} // namespace domtex
+} // namespace quotex

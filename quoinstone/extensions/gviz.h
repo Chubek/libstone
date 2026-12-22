@@ -1,12 +1,12 @@
-#ifndef DOMTEX_EXTENSIONS_GVIZ_H
-#define DOMTEX_EXTENSIONS_GVIZ_H
+#ifndef QUOTEX_EXTENSIONS_GVIZ_H
+#define QUOTEX_EXTENSIONS_GVIZ_H
 
 #include "extensions.h"
 #include <string>
 #include <vector>
 #include <map>
 
-namespace domtex {
+namespace quotex {
 
 class Engine;
 
@@ -112,6 +112,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
-#endif // DOMTEX_EXTENSIONS_GVIZ_H
+#endif // QUOTEX_EXTENSIONS_GVIZ_H

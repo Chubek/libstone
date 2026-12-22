@@ -1,7 +1,7 @@
 #include "color.h"
 #include <algorithm>
 
-namespace domtex {
+namespace quotex {
 
 struct ColorManager::Impl {
     std::unordered_map<std::string, ColorValue> named_colors;
@@ -45,4 +45,4 @@ void ColorManager::set_bg_color(const ColorValue& color) { impl_->bg_color = col
 ColorValue ColorManager::current_text_color() const { return impl_->text_color; }
 ColorValue ColorManager::current_bg_color() const { return impl_->bg_color; }
 
-} // namespace domtex
+} // namespace quotex

@@ -1,8 +1,8 @@
 #include "latex_graphics.h"
-#include "../../include/domtex/domtex.h"
+#include "../../include/quotex/quotex.h"
 #include "../../core/expander.h"
 
-namespace domtex {
+namespace quotex {
 
 const char* LatexGraphicsExtension::name() const { return "latex-graphics"; }
 const char* LatexGraphicsExtension::version() const { return "0.1.0"; }
@@ -12,4 +12,4 @@ void LatexGraphicsExtension::initialize(Engine& engine) {
     engine.expander().define("label", "", {"name"});
 }
 
-} // namespace domtex
+} // namespace quotex

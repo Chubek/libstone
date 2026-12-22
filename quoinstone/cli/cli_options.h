@@ -1,11 +1,11 @@
-#ifndef DOMTEX_CLI_CLI_OPTIONS_H
-#define DOMTEX_CLI_CLI_OPTIONS_H
+#ifndef QUOTEX_CLI_CLI_OPTIONS_H
+#define QUOTEX_CLI_CLI_OPTIONS_H
 
 #include <string>
 #include <vector>
 #include <memory>
 
-namespace domtex {
+namespace quotex {
 
 enum class OutputFormat {
     PDF,
@@ -26,17 +26,14 @@ struct CLIOptions {
 
     // Compilation
     bool incremental = false;
+    bool force_rebuild = false;
     bool draft_mode = false;
     bool halt_on_error = false;
     int interaction_mode = 3; // errorstopmode
 
     // Format
-    std::string format;       // e.g., "domtex", "domscriptlatex"
+    std::string format;
     std::string fmt_file;     // precompiled format file
-
-    // Domscript
-    std::vector<std::string> domscript_scripts;  // scripts to execute
-    std::string domscript_entry;                  // entry point
 
     // Plugins
     std::vector<std::string> plugins;       // plugin paths to load
@@ -67,6 +64,6 @@ struct CLIOptions {
 // Parse command-line arguments using DomCLI. LaTeX mode requires input files.
 CLIOptions parse_cli_options(int argc, char** argv, bool latex_mode = false);
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

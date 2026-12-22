@@ -1,12 +1,12 @@
-#ifndef DOMTEX_PLUGINS_PLUGIN_LOADER_H
-#define DOMTEX_PLUGINS_PLUGIN_LOADER_H
+#ifndef QUOTEX_PLUGINS_PLUGIN_LOADER_H
+#define QUOTEX_PLUGINS_PLUGIN_LOADER_H
 
 #include <string>
 #include <vector>
 #include <memory>
 #include <functional>
 
-namespace domtex {
+namespace quotex {
 
 class Engine;
 
@@ -50,6 +50,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

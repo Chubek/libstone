@@ -4,15 +4,15 @@
 #include <iostream>
 
 namespace {
-std::unordered_map<DOMTeXState*, std::unordered_map<std::string, std::string>> g_state_aux;
+std::unordered_map<QuoTeXState*, std::unordered_map<std::string, std::string>> g_state_aux;
 }
 
-void domtex_state_set_aux(DOMTeXState* state, const char* key, const char* value) {
+void quotex_state_set_aux(QuoTeXState* state, const char* key, const char* value) {
     if (!state || !key || !value) return;
     g_state_aux[state][key] = value;
 }
 
-const char* domtex_state_get_aux(DOMTeXState* state, const char* key) {
+const char* quotex_state_get_aux(QuoTeXState* state, const char* key) {
     if (!state || !key) return nullptr;
     auto state_it = g_state_aux.find(state);
     if (state_it == g_state_aux.end()) return nullptr;
@@ -20,17 +20,17 @@ const char* domtex_state_get_aux(DOMTeXState* state, const char* key) {
     return it == state_it->second.end() ? nullptr : it->second.c_str();
 }
 
-void domtex_state_log(DOMTeXState* state, const char* message) {
+void quotex_state_log(QuoTeXState* state, const char* message) {
     if (!state || !message) return;
-    std::clog << "[domtex] " << message << '\n';
+    std::clog << "[quotex] " << message << '\n';
 }
 
-void domtex_state_warn(DOMTeXState* state, const char* message) {
+void quotex_state_warn(QuoTeXState* state, const char* message) {
     if (!state || !message) return;
-    std::clog << "[domtex:warn] " << message << '\n';
+    std::clog << "[quotex:warn] " << message << '\n';
 }
 
-void domtex_state_error(DOMTeXState* state, const char* message) {
+void quotex_state_error(QuoTeXState* state, const char* message) {
     if (!state || !message) return;
-    std::clog << "[domtex:error] " << message << '\n';
+    std::clog << "[quotex:error] " << message << '\n';
 }

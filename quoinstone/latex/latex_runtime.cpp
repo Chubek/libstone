@@ -1,29 +1,30 @@
 #include "latex_runtime.h"
-#include "../include/domtex/domtex.h"
+#include "../include/quotex/quotex.h"
 #include "../core/expander.h"
+#include "../core/script_syntax.h"
 #include "../extensions/extensions.h"
 #include "../ezvizz/ezvizz.h"
 #include "../g3/g3_extension.h"
 #include "extensions/latex_core.h"
 #include "extensions/latex_graphics.h"
-#include "../domscript/domscript_bindings.h"
 
 #include <fstream>
 #include <iterator>
 #include <cctype>
 #include <unordered_map>
 #include <vector>
-#include <filesystem>
+#include <iostream>
+#include <utility>
 
-namespace domtex {
+namespace quotex {
 
 struct LatexRuntime::Impl {
     Engine& engine;
     ExtensionManager extension_manager;
-    DomscriptBindings domscript;
+    SourceTransform source_transform;
     bool installed = false;
 
-    explicit Impl(Engine& value) : engine(value), domscript(value) {}
+    explicit Impl(Engine& value) : engine(value) {}
 };
 
 LatexRuntime::LatexRuntime(Engine& engine)
@@ -77,9 +78,11 @@ void LatexRuntime::install() {
     expander.define("ldots", "...", {});
     expander.define("dots", "...", {});
 
-    impl_->domscript.initialize();
-    impl_->domscript.load_standard_libraries();
     impl_->installed = true;
+}
+
+void LatexRuntime::set_source_transform(SourceTransform transform) {
+    impl_->source_transform = std::move(transform);
 }
 
 static bool consume_group(const std::string& source, size_t& pos, char open,
@@ -95,108 +98,6 @@ static bool consume_group(const std::string& source, size_t& pos, char open,
     if (depth != 0) return false;
     value = source.substr(start, pos - start - 1);
     return true;
-}
-
-static std::string expand_script_blocks(const std::string& source, DomscriptBindings& domscript) {
-    return domscript.expand_script_blocks(source, /*handle_legacy_domscript=*/true);
-}
-
-// Module roots holding domlatex.* libraries (mirrors
-// ensure_domtex_module_path in domscript_bindings.cpp).
-static std::vector<std::string> domlatex_module_roots() {
-    std::vector<std::string> roots;
-#ifdef DOMWEAVE_SOURCE_DIR
-    roots.emplace_back(std::string(DOMWEAVE_SOURCE_DIR) +
-                       "/domimpl/domtex/domlatex/stdlib");
-#endif
-#ifdef DOMLATEX_STDLIB_DIR
-    roots.emplace_back(DOMLATEX_STDLIB_DIR);
-#endif
-    return roots;
-}
-
-static bool domlatex_module_available(const std::string& name) {
-    for (const auto& root : domlatex_module_roots()) {
-        std::error_code ec;
-        const std::string path =
-            root + "/domlatex/" + name + "/" + name + ".doml";
-        if (std::filesystem::is_regular_file(path, ec)) return true;
-    }
-    return false;
-}
-
-// Collect class/package names from the raw preamble so their
-// domlatex.* modules can be imported before any domil block runs.
-// Names without a shipped module (standard LaTeX classes like
-// article, packages like graphicx) are silently ignored.
-static std::vector<std::string> scan_preamble_modules(const std::string& source) {
-    std::vector<std::string> names;
-    auto record = [&](const std::string& raw) {
-        size_t begin = 0;
-        while (begin < raw.size()) {
-            while (begin < raw.size() &&
-                   std::isspace(static_cast<unsigned char>(raw[begin]))) {
-                ++begin;
-            }
-            size_t end = begin;
-            while (end < raw.size() && (std::isalnum(static_cast<unsigned char>(raw[end])) ||
-                                        raw[end] == '_')) {
-                ++end;
-            }
-            if (end > begin) {
-                const std::string name = raw.substr(begin, end - begin);
-                bool known = false;
-                for (const auto& prev : names) {
-                    if (prev == name) {
-                        known = true;
-                        break;
-                    }
-                }
-                if (!known) names.push_back(name);
-            }
-            while (end < raw.size() && raw[end] != ',') ++end;
-            begin = (end < raw.size()) ? end + 1 : end;
-        }
-    };
-    for (const char* command : {"\\documentclass", "\\usepackage"}) {
-        const std::string tag = command;
-        size_t pos = 0;
-        while ((pos = source.find(tag, pos)) != std::string::npos) {
-            size_t cursor = pos + tag.size();
-            while (cursor < source.size() &&
-                   std::isspace(static_cast<unsigned char>(source[cursor]))) {
-                ++cursor;
-            }
-            std::string optional;
-            if (cursor < source.size() && source[cursor] == '[') {
-                if (!consume_group(source, cursor, '[', ']', optional)) {
-                    ++pos;
-                    continue;
-                }
-                while (cursor < source.size() &&
-                       std::isspace(static_cast<unsigned char>(source[cursor]))) {
-                    ++cursor;
-                }
-            }
-            std::string arg;
-            if (cursor >= source.size() || source[cursor] != '{' ||
-                !consume_group(source, cursor, '{', '}', arg)) {
-                ++pos;
-                continue;
-            }
-            record(arg);
-            pos = cursor;
-        }
-    }
-    return names;
-}
-
-static void import_preamble_modules(const std::string& source,
-                                    DomscriptBindings& domscript) {
-    for (const auto& name : scan_preamble_modules(source)) {
-        if (!domlatex_module_available(name)) continue;
-        domscript.execute_module("domlatex." + name);
-    }
 }
 
 static std::string normalize_latex(const std::string& source) {
@@ -373,13 +274,30 @@ static bool validate_latex(const std::string& source) {
 }
 
 bool LatexRuntime::compile_string(const std::string& source) {
+    return compile_document(source, {});
+}
+
+bool LatexRuntime::compile_document(const std::string& source, const std::string& path) {
     install();
-    import_preamble_modules(source, impl_->domscript);
-    auto packaged = preprocess_packages(source);
-    auto expanded = expand_script_blocks(packaged, impl_->domscript);
+    std::string expanded = source;
+    try {
+        if (impl_->source_transform) {
+            check_script_syntax(source, /*before_transform=*/true);
+            expanded = impl_->source_transform(source);
+        }
+        check_script_syntax(expanded);
+        expanded = preprocess_packages(expanded);
+    } catch (const std::exception& error) {
+        std::cerr << "quolatex: " << error.what() << '\n';
+        return false;
+    }
     if (!validate_latex(expanded)) return false;
     auto stripped = normalize_latex(expanded);
-    return impl_->engine.compile_string(impl_->engine.expander().expand(stripped));
+    auto& expander = impl_->engine.expander();
+    if (path.empty()) return impl_->engine.compile_string(expander.expand(stripped));
+    std::vector<std::size_t> section_offsets;
+    auto prepared = expander.expand_with_sections(stripped, section_offsets);
+    return impl_->engine.compile_document(prepared, path, section_offsets, true);
 }
 
 bool LatexRuntime::compile_file(const std::string& path) {
@@ -387,23 +305,7 @@ bool LatexRuntime::compile_file(const std::string& path) {
     if (!input) return false;
     std::string source((std::istreambuf_iterator<char>(input)),
                        std::istreambuf_iterator<char>());
-    const std::string& saved_path = impl_->engine.output_path();
-    if (saved_path.empty()) {
-        std::filesystem::path p(path);
-        auto fmt = impl_->engine.output_format();
-        std::string ext;
-        switch (fmt) {
-            case Engine::OutputFormat::PDF:      ext = ".pdf";   break;
-            case Engine::OutputFormat::HTML:     ext = ".html";  break;
-            case Engine::OutputFormat::EPUB:     ext = ".epub";  break;
-            case Engine::OutputFormat::XHTML:    ext = ".xhtml"; break;
-            case Engine::OutputFormat::Markdown: ext = ".md";    break;
-            case Engine::OutputFormat::PlainText: ext = ".txt";  break;
-        }
-        p.replace_extension(ext);
-        impl_->engine.set_output_path(p.string());
-    }
-    return compile_string(source);
+    return compile_document(source, path);
 }
 
 ExtensionManager& LatexRuntime::extensions() {
@@ -411,9 +313,4 @@ ExtensionManager& LatexRuntime::extensions() {
     return impl_->extension_manager;
 }
 
-DomscriptBindings& LatexRuntime::domscript() {
-    install();
-    return impl_->domscript;
-}
-
-} // namespace domtex
+} // namespace quotex

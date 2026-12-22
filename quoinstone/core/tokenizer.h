@@ -1,5 +1,5 @@
-#ifndef DOMTEX_CORE_TOKENIZER_H
-#define DOMTEX_CORE_TOKENIZER_H
+#ifndef QUOTEX_CORE_TOKENIZER_H
+#define QUOTEX_CORE_TOKENIZER_H
 
 #include <string>
 #include <string_view>
@@ -7,7 +7,7 @@
 #include <optional>
 #include <memory>
 
-namespace domtex {
+namespace quotex {
 
 enum class CatCode : uint8_t {
     Escape = 0,
@@ -59,12 +59,13 @@ public:
 
     // Get category code for a character
     CatCode cat_code(uint32_t ch) const;
+    bool uses_default_cat_codes() const;
 
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

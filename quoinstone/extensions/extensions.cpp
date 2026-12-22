@@ -1,7 +1,7 @@
 #include "extensions.h"
 #include <unordered_map>
 
-namespace domtex {
+namespace quotex {
 
 struct ExtensionManager::Impl {
     std::vector<std::unique_ptr<Extension>> extensions;
@@ -59,4 +59,4 @@ std::vector<std::string> ExtensionManager::list_extensions() const {
     return names;
 }
 
-} // namespace domtex
+} // namespace quotex

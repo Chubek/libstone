@@ -1,5 +1,5 @@
-#ifndef DOMTEX_G3_EXTENSION_H
-#define DOMTEX_G3_EXTENSION_H
+#ifndef QUOTEX_G3_EXTENSION_H
+#define QUOTEX_G3_EXTENSION_H
 
 // G3 extension shell: advertises the graphics data plane and
 // participates in document lifecycle. Registered as "g3".
@@ -10,7 +10,7 @@
 
 #include "../extensions/extensions.h"
 
-namespace domtex {
+namespace quotex {
 
 class Engine;
 
@@ -23,6 +23,6 @@ public:
     void shutdown() override;
 };
 
-} // namespace domtex
+} // namespace quotex
 
-#endif // DOMTEX_G3_EXTENSION_H
+#endif // QUOTEX_G3_EXTENSION_H

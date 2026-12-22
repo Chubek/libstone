@@ -540,17 +540,15 @@ local function install(vm)
       if family == "CIEBasedDEF" then
         local rows = array_values(items[4])
         if not rows or #rows ~= dims[1] then return nil, "typecheck" end
-        local bytes_per_row = 3 * dims[2] * dims[3]
         for i = 1, #rows do
           if vm.composite_kind(rows[i]) ~= "string" or not rows[i].readable or
-             rows[i].length < bytes_per_row then
+             rows[i].length // 3 // dims[2] < dims[3] then
             return nil, "rangecheck"
           end
         end
       else
         local rows = array_values(items[5])
         if not rows or #rows ~= dims[1] then return nil, "typecheck" end
-        local bytes_per_string = 3 * dims[3] * dims[4]
         for h = 1, #rows do
           local strings = array_values(rows[h])
           if not strings or #strings ~= dims[2] then
@@ -558,7 +556,7 @@ local function install(vm)
           end
           for i = 1, #strings do
             if vm.composite_kind(strings[i]) ~= "string" or
-               not strings[i].readable or strings[i].length < bytes_per_string then
+               not strings[i].readable or strings[i].length // 3 // dims[3] < dims[4] then
               return nil, "rangecheck"
             end
           end
@@ -771,7 +769,10 @@ local function install(vm)
     local lookup = space.lookup
     if vm.composite_kind(lookup) == "string" then
       local first = lookup.offset + i * count
-      for c = 1, count do values[c] = lookup.data[first + c] / 255.0 end
+      for c = 1, count do
+        local lo, hi = component_range(space.base, c)
+        values[c] = lo + (hi - lo) * (lookup.data[first + c] / 255.0)
+      end
       return values
     end
     return graphics.sample(lookup, {i}, count)
@@ -779,7 +780,7 @@ local function install(vm)
   local function transform_tint(space, components)
     return graphics.sample(space.tint, components, space.alternative.components)
   end
-  local function device_color(space, components, depth)
+  local function device_color(space, components, depth, cie)
     if depth > 8 then return nil end
     if space.family == "DeviceGray" then
       return "DeviceGray", {clamp(components[1], 0.0, 1.0)}
@@ -795,11 +796,18 @@ local function install(vm)
     elseif space.family == "Indexed" then
       local base, err = lookup_index(space, components[1])
       if not base then return nil, err end
-      return device_color(space.base, base, depth + 1)
+      return device_color(space.base, base, depth + 1, cie)
     elseif space.family == "Separation" or space.family == "DeviceN" then
+      if cie and space.family == "Separation" then
+        local name = name_text(space.colorant)
+        if name == "None" then return "None", {} end
+        if name == "All" then return "DeviceGray", {components[1]} end
+      end
       local alternative, err = transform_tint(space, components)
       if not alternative then return nil, err end
-      return device_color(space.alternative, alternative, depth + 1)
+      return device_color(space.alternative, alternative, depth + 1, cie)
+    elseif cie then
+      return cie(space, components)
     end
     return nil
   end
@@ -836,8 +844,8 @@ local function install(vm)
            1.0 - math.min(1.0, m + k),
            1.0 - math.min(1.0, y + k)
   end
-  local function rgb_to_cmyk(r, g, b)
-    local state = graphics.current
+  local function rgb_to_cmyk(r, g, b, state)
+    state = state or graphics.current
     local c, m, y = 1.0 - r, 1.0 - g, 1.0 - b
     local k = math.min(c, m, y)
     local under, err = graphics.sample(state.undercolor_removal or identity_procedure,
@@ -851,6 +859,113 @@ local function install(vm)
            clamp(m - under[1], 0.0, 1.0),
            clamp(y - under[1], 0.0, 1.0),
            clamp(black[1], 0.0, 1.0)
+  end
+
+  -- Resolve guest Decode procedures while the VM is available. The preview
+  -- converts the resulting XYZ and source white to its display color space.
+  local function cie_color(space, components)
+    local family, d = space.family, space.dictionary
+    if not d then return nil, "rangecheck" end
+    local function range(key, size)
+      local values = number_array(dict_entry(d, key), size * 2)
+      if values then return values end
+      values = {}
+      for i = 1, size do values[2*i-1], values[2*i] = 0.0, 1.0 end
+      return values
+    end
+    local function decode(values, suffix)
+      local bounds = range("Range" .. suffix, #values)
+      local entry = dict_entry(d, "Decode" .. suffix)
+      local procedures = suffix == "A" and {entry} or procedure_array(entry, #values)
+      local decoded = {}
+      for i = 1, #values do
+        local lo, hi = bounds[2*i-1], bounds[2*i]
+        if lo > hi then return nil, "rangecheck" end
+        local v = clamp(values[i], lo, hi)
+        if procedures and procedures[i] then
+          local result, err = graphics.sample(procedures[i], {v}, 1)
+          if not result then return nil, err end
+          v = result[1]
+        end
+        decoded[i] = v
+      end
+      return decoded
+    end
+    local function matrix(values, suffix)
+      local m = number_array(dict_entry(d, "Matrix" .. suffix), 3 * #values)
+      if not m then return suffix == "A" and {values[1], values[1], values[1]} or values end
+      local out = {0.0, 0.0, 0.0}
+      for i = 1, #values do
+        for j = 1, 3 do out[j] = out[j] + m[3*i-3+j] * values[i] end
+      end
+      return out
+    end
+    if family == "CIEBasedDEF" or family == "CIEBasedDEFG" then
+      local dim = #components
+      local decoded, err = decode(components, dim == 3 and "DEF" or "DEFG")
+      if not decoded then return nil, err end
+      local bounds = range(dim == 3 and "RangeHIJ" or "RangeHIJK", dim)
+      local table_values = array_values(dict_entry(d, "Table"))
+      local rows = array_values(table_values[dim+1])
+      local first, fraction = {}, {}
+      for i = 1, dim do
+        local lo, hi = bounds[2*i-1], bounds[2*i]
+        if lo > hi then return nil, "rangecheck" end
+        local size = scalar(table_values[i])
+        local pos = hi == lo and 0 or (clamp(decoded[i], lo, hi)-lo)/(hi-lo)*(size-1)
+        first[i] = math.min(math.floor(pos), size-2)
+        fraction[i] = pos-first[i]
+      end
+      local rgb = {0.0, 0.0, 0.0}
+      for corner = 0, (1 << dim)-1 do
+        local index, weight = {}, 1.0
+        for i = 1, dim do
+          local high = (corner >> (i-1)) & 1
+          index[i] = first[i]+high
+          weight = weight * (high == 1 and fraction[i] or (1-fraction[i]))
+        end
+        local row, texel
+        if dim == 3 then
+          row = rows[index[1]+1]
+          texel = index[2]*scalar(table_values[3])+index[3]
+        else
+          row = array_values(rows[index[1]+1])[index[2]+1]
+          texel = index[3]*scalar(table_values[4])+index[4]
+        end
+        for i = 1, 3 do rgb[i] = rgb[i] + weight*row.data[row.offset+3*texel+i]/255.0 end
+      end
+      local abc = range("RangeABC", 3)
+      for i = 1, 3 do rgb[i] = abc[2*i-1]+rgb[i]*(abc[2*i]-abc[2*i-1]) end
+      components = rgb
+    end
+    local suffix = family == "CIEBasedA" and "A" or "ABC"
+    local decoded, err = decode(components, suffix)
+    if not decoded then return nil, err end
+    decoded, err = decode(matrix(decoded, suffix), "LMN")
+    if not decoded then return nil, err end
+    local xyz = matrix(decoded, "LMN")
+    local white = number_array(dict_entry(d, "WhitePoint"), 3)
+    for i = 1, 3 do
+      if not finite(xyz[i]) then return nil, "rangecheck" end
+      xyz[3+i] = white[i]
+    end
+    return "CIE-XYZ", xyz
+  end
+
+  local function resolve_paint_color(state, process_model)
+    local space = state.color_space or device_space(state.colorspace)
+    local family, values = device_color(space, state.color, 0, cie_color)
+    if not family then return nil, values or "rangecheck" end
+    if process_model == "DeviceCMYK" then
+      if family == "DeviceGray" then
+        family, values = "DeviceCMYK", {0.0, 0.0, 0.0, 1.0-values[1]}
+      elseif family == "DeviceRGB" then
+        local c, m, y, k = rgb_to_cmyk(values[1], values[2], values[3], state)
+        if not c then return nil, m end
+        family, values = "DeviceCMYK", {c, m, y, k}
+      end
+    end
+    return {space = family, components = values}
   end
   function graphics.cmyk_color()
     local state = graphics.current
@@ -2757,6 +2872,12 @@ local function install(vm)
     return shading
   end
 
+  local function color_conversion_metadata(state)
+    local device = state.page_device or state.pattern_page_device
+    return device and name_text(device.ProcessColorModel) == "DeviceCMYK" and
+       (state.black_generation ~= identity_procedure or state.undercolor_removal ~= identity_procedure) or nil
+  end
+
   function graphics.shfill()
     local s, n = vm.stack, #vm.stack
     if n < 1 then return nil, "stackunderflow" end
@@ -2766,7 +2887,9 @@ local function install(vm)
     if not ps_inverse(state.ctm) then return nil, "undefinedresult" end
     local snapshot = clone(state)
     snapshot.device = nil
-    state.device.record({operation = "shfill", state = snapshot, shading = shading})
+    snapshot.pattern, snapshot.pattern_underlying = nil, nil
+    state.device.record({operation = "shfill", state = snapshot, shading = shading,
+                         custom_process_conversion = color_conversion_metadata(snapshot)})
     s[n] = nil
     return true
   end
@@ -2843,7 +2966,20 @@ local function install(vm)
   end
 
   record_mark = function(target, mark)
-    local pattern = mark.state.pattern
+    local state = mark.state
+    local pattern = state.pattern
+    local color_device = state.page_device or state.pattern_page_device
+    local process_model = color_device and name_text(color_device.ProcessColorModel)
+    if target ~= null_device and state.colorspace ~= "Pattern" and
+       (not device_space(state.colorspace) or
+        (process_model == "DeviceCMYK" and state.colorspace ~= "DeviceCMYK")) then
+      local resolved, err = resolve_paint_color(state, process_model)
+      if not resolved then return nil, err end
+      mark.raster_color = resolved
+    end
+    if pattern and pattern.shading then
+      mark.custom_process_conversion = color_conversion_metadata(state)
+    end
     -- A graphics snapshot copies plain tables. The instance is the shared VM
     -- dictionary; use it to identify recursive use of the same pattern.
     if pattern and pattern.paint and target ~= null_device then
@@ -2852,6 +2988,7 @@ local function install(vm)
       if vm.limit < 1 then return nil, "stackoverflow" end
       local cell = clone(pattern_states[instance])
       local marks = {}
+      cell.pattern_page_device = color_device
       cell.device = {default_matrix = cell.ctm,
         record = function(item) marks[#marks + 1] = item end}
       if pattern.uncolored then

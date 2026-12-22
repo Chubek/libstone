@@ -1,5 +1,5 @@
-#ifndef DOMTEX_CORE_REGISTERS_H
-#define DOMTEX_CORE_REGISTERS_H
+#ifndef QUOTEX_CORE_REGISTERS_H
+#define QUOTEX_CORE_REGISTERS_H
 
 #include <string>
 #include <unordered_map>
@@ -9,7 +9,7 @@
 #include <optional>
 #include <memory>
 
-namespace domtex {
+namespace quotex {
 
 // Infinite registers — no 256-register limit
 
@@ -50,6 +50,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

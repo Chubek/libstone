@@ -11,7 +11,7 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace domtex {
+namespace quotex {
 
 struct GvizExtension::Impl {
     domgviz::Graph graph;
@@ -213,4 +213,4 @@ const std::vector<GvizExtension::Edge>& GvizExtension::edges() const {
     return impl_->cached_edges;
 }
 
-} // namespace domtex
+} // namespace quotex

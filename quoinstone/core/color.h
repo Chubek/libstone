@@ -1,5 +1,5 @@
-#ifndef DOMTEX_CORE_COLOR_H
-#define DOMTEX_CORE_COLOR_H
+#ifndef QUOTEX_CORE_COLOR_H
+#define QUOTEX_CORE_COLOR_H
 
 #include <string>
 #include <unordered_map>
@@ -8,7 +8,7 @@
 #include <memory>
 #include <optional>
 
-namespace domtex {
+namespace quotex {
 
 // Color models
 struct RGBColor { uint8_t r, g, b; };
@@ -45,6 +45,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

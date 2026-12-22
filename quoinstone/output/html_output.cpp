@@ -3,7 +3,7 @@
 #include <fstream>
 #include <unordered_map>
 
-namespace domtex {
+namespace quotex {
 
 namespace {
 
@@ -40,7 +40,11 @@ HTMLOutput::HTMLOutput() : impl_(std::make_unique<Impl>()) {}
 HTMLOutput::~HTMLOutput() = default;
 
 void HTMLOutput::begin_document(const std::string& title, const PageSpec& spec) {
-    impl_->buffer = std::string(impl_->xhtml ? "<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>" : "<html><head><title>") + escape_html(title) + "</title></head><body>";
+    impl_->buffer = std::string(impl_->xhtml ? "<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>" : "<html><head><title>") + escape_html(title) + "</title>";
+    if (!impl_->css_path.empty())
+        impl_->buffer += "<link rel=\"stylesheet\" href=\"" + escape_html(impl_->css_path) +
+                         (impl_->xhtml ? "\" />" : "\">");
+    impl_->buffer += "</head><body>";
     (void)spec;
 }
 
@@ -76,4 +80,4 @@ void HTMLOutput::set_xhtml(bool enable) { impl_->xhtml = enable; }
 
 const std::string& HTMLOutput::buffer() const { return impl_->buffer; }
 
-} // namespace domtex
+} // namespace quotex

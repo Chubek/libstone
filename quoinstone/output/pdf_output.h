@@ -1,10 +1,10 @@
-#ifndef DOMTEX_OUTPUT_PDF_OUTPUT_H
-#define DOMTEX_OUTPUT_PDF_OUTPUT_H
+#ifndef QUOTEX_OUTPUT_PDF_OUTPUT_H
+#define QUOTEX_OUTPUT_PDF_OUTPUT_H
 
 #include "output_driver.h"
 #include <memory>
 
-namespace domtex {
+namespace quotex {
 
 class PDFOutput : public OutputDriver {
 public:
@@ -40,6 +40,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

@@ -3,7 +3,7 @@
 #include <fstream>
 #include <sstream>
 
-namespace domtex {
+namespace quotex {
 
 struct CrossrefExtension::Impl {
     std::string aux_file;
@@ -61,4 +61,4 @@ void CrossrefExtension::read_aux_file() {
     }
 }
 
-} // namespace domtex
+} // namespace quotex

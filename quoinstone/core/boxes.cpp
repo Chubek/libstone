@@ -1,7 +1,7 @@
 #include "boxes.h"
 #include "typesetter.h"
 
-namespace domtex {
+namespace quotex {
 
 namespace {
 
@@ -64,4 +64,4 @@ void BoxManager::lower(Box& box, int32_t amount) { box.shift_amount -= amount; }
 void BoxManager::move_left(Box& box, int32_t amount) { box.shift_amount -= amount; }
 void BoxManager::move_right(Box& box, int32_t amount) { box.shift_amount += amount; }
 
-} // namespace domtex
+} // namespace quotex

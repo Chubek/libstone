@@ -1,12 +1,12 @@
-#ifndef DOMTEX_EXTENSIONS_CROSSREF_H
-#define DOMTEX_EXTENSIONS_CROSSREF_H
+#ifndef QUOTEX_EXTENSIONS_CROSSREF_H
+#define QUOTEX_EXTENSIONS_CROSSREF_H
 
 #include "extensions.h"
 #include <string>
 #include <memory>
 #include <vector>
 
-namespace domtex {
+namespace quotex {
 
 // Enhanced label/ref system with forward references
 class CrossrefExtension : public Extension {
@@ -49,6 +49,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif

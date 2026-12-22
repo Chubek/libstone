@@ -2,7 +2,7 @@
 #include "typesetter.h"
 #include <sstream>
 
-namespace domtex {
+namespace quotex {
 
 struct MathTypesetter::Impl {
     bool ot_math_enabled = true;
@@ -59,4 +59,4 @@ std::string MathTypesetter::to_mathml(const std::vector<MathAtom>& atoms) {
     return oss.str();
 }
 
-} // namespace domtex
+} // namespace quotex

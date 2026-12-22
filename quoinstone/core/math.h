@@ -1,12 +1,12 @@
-#ifndef DOMTEX_CORE_MATH_H
-#define DOMTEX_CORE_MATH_H
+#ifndef QUOTEX_CORE_MATH_H
+#define QUOTEX_CORE_MATH_H
 
 #include <memory>
 #include <vector>
 #include <string>
 #include <cstdint>
 
-namespace domtex {
+namespace quotex {
 
 struct TypesetNode;
 
@@ -73,6 +73,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace domtex
+} // namespace quotex
 
 #endif
