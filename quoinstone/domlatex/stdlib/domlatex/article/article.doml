@@ -1,0 +1,42 @@
+/// # `domlatex.article` — Article document class
+///
+/// The everyday workhorse: journal papers, handouts, short reports.
+/// Select it with `\documentclass{article}` (or let DOMLaTeX pick it
+/// by default) and compose the front matter with the builders below.
+/// ```doml
+/// import domlatex.article
+/// tex.print(article.preamble("11pt"))
+/// tex.print(article.titleblock("On Noodles", "A. Author", "2026"))
+/// ```
+module domlatex.article
+
+import domtex.latex
+
+/// Emit the preamble line, optionally with class options.
+let article_preamble = fn(options) { "\\documentclass[" + options + "]{article}" }
+
+/// Emit the bare preamble line.
+let article_preamble_bare = fn() { "\\documentclass{article}" }
+
+let article = %{
+  /// Emit the preamble line, optionally with class options.
+  preamble => fn(options) { article_preamble(options) },
+  /// Emit the bare preamble line.
+  preamble_bare => fn() { article_preamble_bare() },
+  /// Build a complete title block (title, author, date, maketitle).
+  titleblock => fn(title, author, date) { latex.command("title", title) + latex.command("author", author) + latex.command("date", date) + "\\maketitle" },
+  /// Section heading.
+  section => fn(title) { latex.section(title) },
+  /// Subsection heading.
+  subsection => fn(title) { latex.subsection(title) },
+  /// Subsubsection heading.
+  subsubsection => fn(title) { latex.subsubsection(title) },
+  /// Standalone abstract environment.
+  abstract => fn(text) { latex.environment("abstract", text) },
+  /// Keywords line for the front matter.
+  keywords => fn(text) { latex.command("keywords", text) },
+  /// Appendix break.
+  appendix => fn() { "\\appendix" },
+  /// Thanks footnote for the title block.
+  thanks => fn(text) { latex.footnote(text) },
+}

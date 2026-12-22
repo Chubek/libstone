@@ -1,0 +1,24 @@
+module domtex.reading
+
+fn reading_for(day) {
+  let readings = ["Psalm 23", "Psalm 46", "Psalm 121", "John 1", "Romans 8", "Isaiah 40", "Genesis 1"]
+  Unwrap(readings[day % 7])
+}
+
+let reading = %{
+  day => reading_for,
+  week => fn(start) {
+    [
+      reading_for(start),
+      reading_for(start + 1),
+      reading_for(start + 2),
+      reading_for(start + 3),
+      reading_for(start + 4),
+      reading_for(start + 5),
+      reading_for(start + 6),
+    ]
+  },
+  verse_range => fn(book, first, last) { book + " " + first + "--" + last },
+  checklist_item => fn(label) { "\\item $\\square$ " + label },
+  plan_title => fn(title) { "\\section*{" + title + "}" },
+}

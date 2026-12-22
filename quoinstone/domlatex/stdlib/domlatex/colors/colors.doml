@@ -1,0 +1,28 @@
+/// # `domlatex.colors` — Color package
+///
+/// Named colors, text/background coloring, and color blends in
+/// the spirit of xcolor.
+/// ```doml
+/// import domlatex.colors
+/// tex.print(colors.text("red", "Stop."))
+/// ```
+module domlatex.colors
+
+import domtex.latex
+
+let colors = %{
+  /// Define a named HTML color.
+  define => fn(name, spec) { latex.command("definecolor", name + spec) },
+  /// Colored text.
+  text => fn(color, body) { "\\textcolor{" + color + "}{" + body + "}" },
+  /// Colored box background.
+  background => fn(color, body) { "\\colorbox{" + color + "}{" + body + "}" },
+  /// Page background color.
+  page => fn(color) { latex.command("pagecolor", color) },
+  /// Blend of two colors (e.g. "red!50!white").
+  blend => fn(a, b) { a + "!" + b },
+  /// Blend with a percentage split.
+  blend_pct => fn(a, pct, b) { a + "!" + pct + "!" + b },
+  /// Switch the running text color.
+  use => fn(color) { latex.command("color", color) },
+}

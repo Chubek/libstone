@@ -1,0 +1,32 @@
+/// # `domlatex.fonts` — Font package
+///
+/// Family, series, shape, and size switches plus a combined
+/// styling helper.
+/// ```doml
+/// import domlatex.fonts
+/// tex.print(fonts.sans("Hello."))
+/// ```
+module domlatex.fonts
+
+import domtex.latex
+
+let fonts = %{
+  /// Roman family.
+  roman => fn(text) { latex.command("textrm", text) },
+  /// Sans-serif family.
+  sans => fn(text) { latex.command("textsf", text) },
+  /// Typewriter family.
+  mono => fn(text) { latex.command("texttt", text) },
+  /// Bold series.
+  bold => fn(text) { latex.command("textbf", text) },
+  /// Medium series.
+  medium => fn(text) { latex.command("textmd", text) },
+  /// Italic shape.
+  italic => fn(text) { latex.command("textit", text) },
+  /// Small caps shape.
+  small_caps => fn(text) { latex.command("textsc", text) },
+  /// Combined family/series/shape styling.
+  style => fn(family, series, shape, text) { latex.command("fontstyle", family + series + shape + text) },
+  /// Size switch by LaTeX size name.
+  size => fn(name, text) { latex.command(name, text) },
+}

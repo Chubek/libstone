@@ -1,0 +1,28 @@
+/// # `domlatex.poster` — Poster document class
+///
+/// Conference posters: banner title, columns, and boxed findings
+/// that survive shrinking to a single sheet.
+/// ```doml
+/// import domlatex.poster
+/// tex.print(poster.finding_box("Result", "It works."))
+/// ```
+module domlatex.poster
+
+import domtex.latex
+
+let poster = %{
+  /// Emit the preamble line with class options (e.g. paper size).
+  preamble => fn(options) { "\\documentclass[" + options + "]{poster}" },
+  /// Emit the bare preamble line.
+  preamble_bare => fn() { "\\documentclass{poster}" },
+  /// Banner title block.
+  banner => fn(title, authors) { latex.environment("banner", latex.command("title", title) + authors) },
+  /// Poster column.
+  column => fn(body) { latex.environment("postercolumn", body) },
+  /// Boxed finding with heading.
+  finding_box => fn(heading, body) { latex.environment("findingbox", latex.command("findinghead", heading) + body) },
+  /// Figure panel with caption.
+  figure_panel => fn(graphic, caption) { latex.environment("figurepanel", graphic + latex.command("caption", caption)) },
+  /// QR/contact strip at the foot.
+  contact_strip => fn(text) { latex.environment("contactstrip", text) },
+}

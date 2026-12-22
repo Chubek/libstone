@@ -1,0 +1,28 @@
+/// # `domlatex.quotes` — Quotation package
+///
+/// Block quotes, verse, epigraphs, and pull quotes for prose and
+/// poetry alike.
+/// ```doml
+/// import domlatex.quotes
+/// tex.print(quotes.epigraph("Words.", "Poet"))
+/// ```
+module domlatex.quotes
+
+import domtex.latex
+
+let quotes = %{
+  /// Block quotation.
+  block => fn(text) { latex.environment("quote", text) },
+  /// Long quotation (indented first lines).
+  long => fn(text) { latex.environment("quotation", text) },
+  /// Verse stanza (line breaks honored).
+  verse => fn(text) { latex.environment("verse", text) },
+  /// Epigraph with attribution.
+  epigraph => fn(text, author) { latex.environment("epigraph", text + latex.command("epigraphauthor", author)) },
+  /// Pull quote for magazine layouts.
+  pull => fn(text) { latex.environment("pullquote", text) },
+  /// Inline double-quoted text.
+  inline => fn(text) { "``" + text + "''" },
+  /// Inline single-quoted text.
+  inline_single => fn(text) { "`" + text + "'" },
+}

@@ -1,0 +1,26 @@
+/// # `domlatex.footers` — Page footer package
+///
+/// Running feet: page numbers, centered credits, and rule
+/// separators mirroring the headers package.
+/// ```doml
+/// import domlatex.footers
+/// tex.print(footers.page_number())
+/// ```
+module domlatex.footers
+
+import domtex.latex
+
+let footers = %{
+  /// Left foot field.
+  left => fn(text) { latex.command("lfoot", text) },
+  /// Center foot field.
+  center => fn(text) { latex.command("cfoot", text) },
+  /// Right foot field.
+  right => fn(text) { latex.command("rfoot", text) },
+  /// Plain page number foot.
+  page_number => fn() { latex.command("cfoot", "\\thepage") },
+  /// Footer rule separator.
+  rule => fn() { latex.command("footrule", "") },
+  /// Copyright footer line.
+  copyright => fn(text) { latex.command("cfoot", text) },
+}

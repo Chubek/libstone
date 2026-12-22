@@ -1,0 +1,30 @@
+/// # `domlatex.lists` — List package
+///
+/// Bulleted, numbered, description, and inline lists with custom
+/// labels and nesting helpers.
+/// ```doml
+/// import domlatex.lists
+/// tex.print(lists.bullets("apples"))
+/// ```
+module domlatex.lists
+
+import domtex.latex
+
+let lists = %{
+  /// Bulleted list around a body of \item entries.
+  bullets => fn(body) { latex.environment("itemize", body) },
+  /// Numbered list around a body of \item entries.
+  numbered => fn(body) { latex.environment("enumerate", body) },
+  /// Description list around a body of \item[label] entries.
+  description => fn(body) { latex.environment("description", body) },
+  /// Single bullet item.
+  item => fn(text) { "\\item " + text },
+  /// Single numbered item with explicit label.
+  labeled_item => fn(label, text) { "\\item[" + label + "] " + text },
+  /// Inline comma list (no environment).
+  inline => fn(a, b) { a + ", " + b },
+  /// Nested list helper (inner environment inside an item).
+  nested => fn(item, inner) { "\\item " + item + inner },
+  /// Compact list with tightened spacing.
+  compact => fn(body) { latex.environment("compactitem", body) },
+}

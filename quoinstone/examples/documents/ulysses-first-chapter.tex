@@ -1,0 +1,66 @@
+% DOMTeX example: a typeset study of the opening chapter of Ulysses.
+
+\def\chaptertitle#1{\centerline{\bfseries #1}\bigskip}
+\def\epigraph#1#2{\begin{quote}\itshape #1\par\hfill---#2\end{quote}}
+\def\marginalnote#1{\hbox{\scriptsize\itshape[#1]}}
+\def\wrenemit#1{#1}
+\newcount\scene
+\scene=1
+
+\begin{wren}
+import "domtex/tex" for (Tex)
+import "domtex/node" for (Node)
+
+class Ulysses {
+  static sceneLabel(number) { "Scene " + number.toString }
+  static ornament(word) { "❦ " + word + " ❦" }
+}
+var chapter = Ulysses
+var runningHead = chapter.ornament("Telemachus")
+var sceneCaption = chapter.sceneLabel(1)
+Tex.set_dimen("chapter-rule", 18.0)
+Node.new_rule(240.0, 0.6, 0.0)
+\end{wren}
+
+\chaptertitle{Ulysses --- Telemachus}
+\epigraph{Introibo ad altare Dei.}{Stephen Dedalus}
+
+\noindent
+\wrenemit{\marginalnote{Scene \the\scene}}
+Stately, plump Buck Mulligan came from the stairhead, bearing a bowl of lather
+on which a mirror and a razor lay crossed.  A yellow dressing-gown, ungirdled,
+was sustained gently behind him on the mild morning air.
+
+\bigskip
+\centerline{\hrulefill}
+\smallskip
+
+\noindent
+He held the bowl aloft and intoned:
+\begin{quote}
+  \itshape Introibo ad altare Dei.
+\end{quote}
+
+\def\aside#1{\par\smallskip\noindent\hskip2em\scriptsize\itshape #1\par\normalsize}
+\aside{The opening gesture is theatrical: liturgy, breakfast, and mockery share
+one stage.  The Wren helper above supplies the running ornament and scene label.}
+
+\scene=2
+\noindent
+\wrenemit{\marginalnote{Scene \the\scene}}
+He peered sideways up and gave a long, slow whistle of call, then paused in
+rich attention to the shaving bowl as though it were a chalice.
+
+\medskip
+\def\motif#1{\textsc{#1}\quad}
+\motif{Sea}\motif{Tower}\motif{Usurper}
+
+\noindent
+The sea was visible beyond the parapet, breathing in broad strokes beneath the
+morning.  Stephen, in black, watched the foam and listened to the banter from
+above.  The chapter's comedy is edged with grief: every bright object carries
+the weight of a remembered absence.
+
+\vfill
+\centerline{\itshape \wrenemit{❦ Telemachus --- a Wren-decorated reading copy ❦}}
+\eject

@@ -1,0 +1,18 @@
+\def\row#1#2{\noindent\textbf{#1}\hfill #2\par}
+\def\sep{\centerline{\rule{0.58\textwidth}{0.4pt}}}
+
+\begin{wren}
+class StyleCard {
+  static banner() { "Publisher style card" }
+}
+var banner = StyleCard.banner()
+\end{wren}
+
+\centerline{\bfseries Publisher Style Card}
+\row{Trim}{Keep margins wide enough for notes.}
+\row{Body}{Use one paragraph rhythm and one running voice.}
+\row{Excerpt}{Short public-domain passages are enough for proofing.}
+\row{Delivery}{Use this page to check fonts, spacing, and page breaks.}
+\sep
+\centerline{\small A practical production reference.}
+\eject

@@ -1,0 +1,7 @@
+% dombnf — example DOMTeX macro package for qualified imports.
+%
+% Loaded with \import[qualified=bnf]{dombnf}; its macros are then called
+% as \bnf:rule, \bnf:alt and \bnf:tok.
+\def\rule#1{[BNF rule: #1]}
+\newcommand{\alt}[2][or]{(#1: #2)}
+\def\tok#1{`#1'}

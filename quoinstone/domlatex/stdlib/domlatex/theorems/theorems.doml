@@ -1,0 +1,30 @@
+/// # `domlatex.theorems` — Theorem package
+///
+/// amsthm-style environments: theorems, lemmas, proofs, and
+/// definitions with optional attribution.
+/// ```doml
+/// import domlatex.theorems
+/// tex.print(theorems.theorem("All dough rises."))
+/// ```
+module domlatex.theorems
+
+import domtex.latex
+
+let theorems = %{
+  /// Theorem block.
+  theorem => fn(body) { latex.environment("theorem", body) },
+  /// Lemma block.
+  lemma => fn(body) { latex.environment("lemma", body) },
+  /// Corollary block.
+  corollary => fn(body) { latex.environment("corollary", body) },
+  /// Proposition block.
+  proposition => fn(body) { latex.environment("proposition", body) },
+  /// Definition block.
+  definition => fn(body) { latex.environment("definition", body) },
+  /// Proof block with QED mark.
+  proof => fn(body) { latex.environment("proof", body) },
+  /// Remark block.
+  remark => fn(body) { latex.environment("remark", body) },
+  /// Named theorem (attribution).
+  named => fn(name, body) { latex.environment("theorem", latex.command("theoremname", name) + body) },
+}

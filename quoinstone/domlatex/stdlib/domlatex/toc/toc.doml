@@ -1,0 +1,26 @@
+/// # `domlatex.toc` — Table of contents package
+///
+/// Contents, figure/table lists, and manual entries with dot
+/// leaders and page numbers.
+/// ```doml
+/// import domlatex.toc
+/// tex.print(toc.entry("Intro", "1"))
+/// ```
+module domlatex.toc
+
+import domtex.latex
+
+let toc = %{
+  /// Table of contents.
+  contents => fn() { "\\tableofcontents" },
+  /// List of figures.
+  figures => fn() { "\\listoffigures" },
+  /// List of tables.
+  tables => fn() { "\\listoftables" },
+  /// Manual contents entry (title, page).
+  entry => fn(title, page) { latex.command("tocentry", title + " " + page) },
+  /// Manual figure entry (title, page).
+  figure_entry => fn(title, page) { latex.command("lofentry", title + " " + page) },
+  /// Dot-leader row.
+  dotted => fn(title, page) { title + "\\dotfill " + page },
+}

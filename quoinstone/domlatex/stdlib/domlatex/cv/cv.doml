@@ -1,0 +1,28 @@
+/// # `domlatex.cv` — Curriculum vitae class
+///
+/// Resumes with contact block, dated entries, skills, and
+/// publications. Terse by design.
+/// ```doml
+/// import domlatex.cv
+/// tex.print(cv.entry("2020-2024", "Baker", "Rosewood"))
+/// ```
+module domlatex.cv
+
+import domtex.latex
+
+let cv = %{
+  /// Emit the preamble line with class options.
+  preamble => fn(options) { "\\documentclass[" + options + "]{cv}" },
+  /// Emit the bare preamble line.
+  preamble_bare => fn() { "\\documentclass{cv}" },
+  /// Contact block (name, email, phone).
+  contact => fn(name, email, phone) { latex.environment("contact", latex.command("cvname", name) + latex.command("cvemail", email) + latex.command("cvphone", phone)) },
+  /// Section heading.
+  section => fn(title) { latex.section(title) },
+  /// Dated entry (dates, role, place).
+  entry => fn(dates, role, place) { latex.environment("cventry", latex.command("cvdates", dates) + latex.command("cvrole", role) + place) },
+  /// Skill with level.
+  skill => fn(name, level) { latex.command("cvskill", name + " " + level) },
+  /// Publication line.
+  publication => fn(text) { latex.command("cvpub", text) },
+}

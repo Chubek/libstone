@@ -1,0 +1,40 @@
+/// # `domlatex.graph` — Graph drawing package
+///
+/// The high-level companion to ezvizz: flowcharts, trees, and node
+/// diagrams that compile down to ezvizz scenes. Where ezvizz is
+/// pixels, `graph` is ideas — declare structure, get pictures.
+/// Positions are explicit coordinates (no arithmetic inside
+/// builders); labels sit on the coordinates you give them.
+/// ```doml
+/// import domlatex.graph
+/// graph.canvas(400, 200)
+/// graph.node(50, 100, "Start")
+/// graph.node(250, 100, "End")
+/// graph.labeled_edge(66, 100, 234, 100, "go")
+/// tex.print(graph.show("svg"))
+/// ```
+module domlatex.graph
+
+import std.stringmod
+import domtex.latex
+
+let graph = %{
+  /// Open a drawing canvas of the given size.
+  canvas => fn(w, h) { ezvizz.canvas(w, h) },
+  /// Labeled node: a circle with a caption dot at the same point.
+  node => fn(x, y, label) { __ezvizz_emit(stringmod.format("circle {0} {1} 16\nlabel {0} {1} \"{2}\"", x, y, label)) },
+  /// Directed edge between two coordinates.
+  edge => fn(x1, y1, x2, y2) { ezvizz.arrow(x1, y1, x2, y2, 8) },
+  /// Directed edge with a caption at its head.
+  labeled_edge => fn(x1, y1, x2, y2, label) { __ezvizz_emit(stringmod.format("arrow {0} {1} {2} {3} 8\nlabel {2} {3} \"{4}\"", x1, y1, x2, y2, label)) },
+  /// Flowchart process box (caller captions it with label()).
+  process => fn(x, y, w, h) { ezvizz.rect(x, y, w, h) },
+  /// Flowchart decision diamond from explicit corner points.
+  decision => fn(pts) { ezvizz.polygon(pts) },
+  /// Tree edge: a curved quadratic parent-child link.
+  tree_edge => fn(x1, y1, x2, y2) { ezvizz.quad(x1, y1, x1, y2, x2, y2) },
+  /// Render the accumulated scene for a backend.
+  show => fn(backend) { ezvizz.render(backend) },
+  /// Wrap a rendered scene in a LaTeX figure with caption.
+  figure => fn(scene, caption) { latex.environment("figure", scene + latex.command("caption", caption)) },
+}

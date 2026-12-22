@@ -1,0 +1,30 @@
+/// # `domlatex.thesis` — Thesis document class
+///
+/// Dissertations with dedication, acknowledgements, vita, committee
+/// page, and chapter abstracts.
+/// ```doml
+/// import domlatex.thesis
+/// tex.print(thesis.committee_page("Dr. A, Dr. B"))
+/// ```
+module domlatex.thesis
+
+import domtex.latex
+
+let thesis = %{
+  /// Emit the preamble line with class options.
+  preamble => fn(options) { "\\documentclass[" + options + "]{thesis}" },
+  /// Emit the bare preamble line.
+  preamble_bare => fn() { "\\documentclass{thesis}" },
+  /// Dedication page.
+  dedication => fn(text) { latex.environment("dedication", text) },
+  /// Acknowledgements page.
+  acknowledgements => fn(text) { latex.environment("acknowledgements", text) },
+  /// Committee signature page.
+  committee_page => fn(text) { latex.environment("committee", text) },
+  /// Author vita.
+  vita => fn(text) { latex.environment("vita", text) },
+  /// Chapter heading.
+  chapter => fn(title) { latex.command("chapter", title) },
+  /// Chapter abstract.
+  chapter_abstract => fn(text) { latex.environment("chapterabstract", text) },
+}

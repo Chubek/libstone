@@ -1,0 +1,15 @@
+module domtex.bibliography
+
+fn cmd(name, body) { "\\" + name + "{" + body + "}" }
+
+let bibliography = %{
+  cite => fn(key) { cmd("cite", key) },
+  cite_text => fn(key) { cmd("citet", key) },
+  cite_paren => fn(key) { cmd("citep", key) },
+  footcite => fn(key) { cmd("footcite", key) },
+  nocite => fn(key) { cmd("nocite", key) },
+  bibliography => fn(name) { cmd("bibliography", name) },
+  style => fn(name) { cmd("bibliographystyle", name) },
+  bibitem => fn(key, text) { "\\bibitem{" + key + "} " + text },
+  entry => fn(key, author, title, year) { "\\bibitem{" + key + "} " + author + ". \\emph{" + title + "}. " + year + "." },
+}

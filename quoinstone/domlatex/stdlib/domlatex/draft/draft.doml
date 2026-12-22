@@ -1,0 +1,26 @@
+/// # `domlatex.draft` — Draft tooling package
+///
+/// Marginal notes, TODO markers, review highlights, and
+/// change tracking for manuscripts under review.
+/// ```doml
+/// import domlatex.draft
+/// tex.print(draft.todo("Cite the bakery."))
+/// ```
+module domlatex.draft
+
+import domtex.latex
+
+let draft = %{
+  /// Marginal note.
+  margin => fn(text) { latex.command("marginpar", text) },
+  /// TODO marker.
+  todo => fn(text) { latex.environment("todo", text) },
+  /// Review highlight.
+  highlight => fn(text) { latex.environment("highlight", text) },
+  /// Inserted text in change tracking.
+  inserted => fn(text) { latex.environment("inserted", text) },
+  /// Deleted text in change tracking.
+  deleted => fn(text) { latex.environment("deleted", text) },
+  /// Question for the reviewer.
+  query => fn(text) { latex.environment("query", text) },
+}

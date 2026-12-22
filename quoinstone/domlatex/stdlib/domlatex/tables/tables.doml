@@ -1,0 +1,36 @@
+/// # `domlatex.tables` — Table package
+///
+/// Tabular environments, rules, multi-column cells, and ready-made
+/// timetable and price-list layouts.
+/// ```doml
+/// import domlatex.tables
+/// tex.print(tables.simple("l l", "a & b"))
+/// ```
+module domlatex.tables
+
+import domtex.latex
+
+let tables = %{
+  /// Tabular with column spec and body rows.
+  tabular => fn(spec, body) { latex.environment("tabular", body) },
+  /// Tabular with spec honored via shared builder.
+  simple => fn(spec, body) { "\\begin{tabular}{" + spec + "}" + body + "\\end{tabular}" },
+  /// Horizontal rule row.
+  hline => fn() { "\\hline" },
+  /// Top rule (booktabs style).
+  top_rule => fn() { latex.command("toprule", "") },
+  /// Mid rule (booktabs style).
+  mid_rule => fn() { latex.command("midrule", "") },
+  /// Bottom rule (booktabs style).
+  bottom_rule => fn() { latex.command("bottomrule", "") },
+  /// Multi-column cell (span, spec, content).
+  multicol => fn(span, spec, content) { "\\multicolumn{" + span + "}{" + spec + "}{" + content + "}" },
+  /// Multi-row cell (span, content).
+  multirow => fn(span, content) { "\\multirow{" + span + "}{*}{" + content + "}" },
+  /// Table row terminator.
+  rowbreak => fn() { "\\\\" },
+  /// Captioned table float.
+  table_float => fn(body, caption) { latex.environment("table", body + latex.command("caption", caption)) },
+  /// Timetable row (time, event).
+  slot => fn(time, event) { time + " & " + event },
+}

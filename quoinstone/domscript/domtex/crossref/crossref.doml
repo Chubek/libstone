@@ -1,0 +1,16 @@
+module domtex.crossref
+
+fn cmd(name, body) { "\\" + name + "{" + body + "}" }
+
+let crossref = %{
+  label => fn(key) { cmd("label", key) },
+  ref => fn(key) { cmd("ref", key) },
+  page_ref => fn(key) { cmd("pageref", key) },
+  auto_ref => fn(key) { cmd("autoref", key) },
+  eq_ref => fn(key) { cmd("eqref", key) },
+  named_target => fn(key, text) { "\\hypertarget{" + key + "}{" + text + "}" },
+  link => fn(key, text) { "\\hyperlink{" + key + "}{" + text + "}" },
+  section_label => fn(title, key) { cmd("section", title) + cmd("label", key) },
+  figure_ref => fn(key) { "Figure~" + cmd("ref", key) },
+  table_ref => fn(key) { "Table~" + cmd("ref", key) },
+}

@@ -1,0 +1,30 @@
+/// # `domlatex.exam` — Exam and quiz class
+///
+/// Question papers with point values, solution environments,
+/// and grading tables.
+/// ```doml
+/// import domlatex.exam
+/// tex.print(exam.question(10, "Explain dough."))
+/// ```
+module domlatex.exam
+
+import domtex.latex
+
+let exam = %{
+  /// Emit the preamble line with class options.
+  preamble => fn(options) { "\\documentclass[" + options + "]{exam}" },
+  /// Emit the bare preamble line.
+  preamble_bare => fn() { "\\documentclass{exam}" },
+  /// Question with point value.
+  question => fn(points, body) { latex.environment("question", latex.command("points", points) + body) },
+  /// Solution block (hidden in student copies).
+  solution => fn(body) { latex.environment("solution", body) },
+  /// Grading table.
+  grade_table => fn(body) { latex.environment("gradetable", body) },
+  /// Exam header (course, date, duration).
+  header => fn(course, date, duration) { latex.environment("examheader", latex.command("examcourse", course) + latex.command("examdate", date) + latex.command("examduration", duration)) },
+  /// True/false item.
+  true_false => fn(body) { latex.environment("truefalse", body) },
+  /// Multiple-choice item.
+  choice => fn(body) { "\\choice " + body },
+}

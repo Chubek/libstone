@@ -1,0 +1,28 @@
+/// # `domlatex.code` — Code listing package
+///
+/// Verbatim listings, inline code, language-tagged blocks, and
+/// line-numbered displays for technical writing.
+/// ```doml
+/// import domlatex.code
+/// tex.print(code.block("let x = 1"))
+/// ```
+module domlatex.code
+
+import domtex.latex
+
+let code = %{
+  /// Verbatim listing block.
+  block => fn(body) { latex.environment("verbatim", body) },
+  /// Inline monospaced fragment.
+  inline => fn(text) { latex.command("texttt", text) },
+  /// Language-tagged listing.
+  language => fn(lang, body) { latex.environment("codelisting", body) },
+  /// Line-numbered listing.
+  numbered => fn(body) { latex.environment("numberedcode", body) },
+  /// File header above a listing.
+  file => fn(name) { latex.command("codefile", name) },
+  /// Terminal transcript block.
+  terminal => fn(body) { latex.environment("terminal", body) },
+  /// Placeholder for user input in transcripts.
+  prompt => fn() { "\\prompt " },
+}

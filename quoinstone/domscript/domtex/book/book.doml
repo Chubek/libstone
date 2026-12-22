@@ -1,0 +1,18 @@
+module domtex.book
+
+import domtex.latex
+
+let book = %{
+  document_class => fn() { "\\documentclass{book}" },
+  document_class_with => fn(options) { "\\documentclass[" + options + "]{book}" },
+  frontmatter => fn() { "\\frontmatter" },
+  mainmatter => fn() { "\\mainmatter" },
+  backmatter => fn() { "\\backmatter" },
+  part => fn(title) { latex.command("part", title) },
+  chapter => fn(title) { latex.command("chapter", title) },
+  heading => fn(title) { latex.command("chapter", title) },
+  dedication => fn(text) { latex.environment("flushright", text) },
+  table_of_contents => fn() { "\\tableofcontents" },
+  list_of_figures => fn() { "\\listoffigures" },
+  list_of_tables => fn() { "\\listoftables" },
+}

@@ -1,0 +1,77 @@
+/// # `domlatex.symbols` — Symbol package
+///
+/// Greek letters, operators, arrows, and miscellaneous glyphs as
+/// named builders, so authors never memorize backslash names.
+/// ```doml
+/// import domlatex.symbols
+/// tex.print(symbols.alpha() + " " + symbols.rightarrow())
+/// ```
+module domlatex.symbols
+
+fn sym(name) { "\\" + name }
+fn sym_arg(name, arg) { "\\" + name + "{" + arg + "}" }
+
+let symbols = %{
+  /// Lowercase Greek alphabet.
+  alpha => fn() { sym("alpha") },
+  /// Lowercase Greek alphabet.
+  beta => fn() { sym("beta") },
+  /// Lowercase Greek alphabet.
+  gamma => fn() { sym("gamma") },
+  /// Lowercase Greek alphabet.
+  delta => fn() { sym("delta") },
+  /// Lowercase Greek alphabet.
+  epsilon => fn() { sym("epsilon") },
+  /// Lowercase Greek alphabet.
+  theta => fn() { sym("theta") },
+  /// Lowercase Greek alphabet.
+  lambda => fn() { sym("lambda") },
+  /// Lowercase Greek alphabet.
+  mu => fn() { sym("mu") },
+  /// Lowercase Greek alphabet.
+  pi => fn() { sym("pi") },
+  /// Lowercase Greek alphabet.
+  sigma => fn() { sym("sigma") },
+  /// Lowercase Greek alphabet.
+  omega => fn() { sym("omega") },
+  /// Uppercase Omega.
+  Omega => fn() { sym("Omega") },
+  /// Uppercase Delta.
+  Delta => fn() { sym("Delta") },
+  /// Infinity.
+  infinity => fn() { sym("infty") },
+  /// Partial differential.
+  partial => fn() { sym("partial") },
+  /// Right arrow.
+  rightarrow => fn() { sym("rightarrow") },
+  /// Left arrow.
+  leftarrow => fn() { sym("leftarrow") },
+  /// Double right arrow.
+  Rightarrow => fn() { sym("Rightarrow") },
+  /// Times sign.
+  times => fn() { sym("times") },
+  /// Division sign.
+  div => fn() { sym("div") },
+  /// Plus-minus sign.
+  plusminus => fn() { sym("pm") },
+  /// Not equal.
+  neq => fn() { sym("neq") },
+  /// Less-than-or-equal.
+  leq => fn() { sym("leq") },
+  /// Greater-than-or-equal.
+  geq => fn() { sym("geq") },
+  /// Approximately equal.
+  approx => fn() { sym("approx") },
+  /// Element of.
+  in => fn() { sym("in") },
+  /// For all.
+  forall => fn() { sym("forall") },
+  /// There exists.
+  exists => fn() { sym("exists") },
+  /// Empty set.
+  emptyset => fn() { sym("emptyset") },
+  /// Degree symbol with value.
+  degree => fn(value) { value + sym("circ") },
+  /// Percent with value.
+  percent => fn(value) { value + "\\%" },
+}

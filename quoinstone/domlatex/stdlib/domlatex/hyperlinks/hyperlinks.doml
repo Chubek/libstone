@@ -1,0 +1,30 @@
+/// # `domlatex.hyperlinks` — Hyperlink package
+///
+/// URLs, email links, internal references, and PDF metadata for
+/// navigable documents.
+/// ```doml
+/// import domlatex.hyperlinks
+/// tex.print(hyperlinks.web("https://example.test", "Example"))
+/// ```
+module domlatex.hyperlinks
+
+import domtex.latex
+
+let hyperlinks = %{
+  /// Linked URL with display text.
+  web => fn(url, text) { "\\href{" + url + "}{" + text + "}" },
+  /// Bare URL.
+  bare => fn(url) { latex.command("url", url) },
+  /// Email link.
+  email => fn(address) { "\\href{mailto:" + address + "}{" + address + "}" },
+  /// Internal reference.
+  ref => fn(label) { latex.command("ref", label) },
+  /// Page reference.
+  page_ref => fn(label) { latex.command("pageref", label) },
+  /// Hyper target anchor.
+  target => fn(name, body) { latex.environment("hypertarget", body) },
+  /// Link to a target anchor.
+  jump => fn(name, text) { latex.command("hyperlink", name + text) },
+  /// PDF title metadata.
+  pdf_title => fn(text) { latex.command("pdfinfo", text) },
+}

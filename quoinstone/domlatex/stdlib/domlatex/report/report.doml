@@ -1,0 +1,32 @@
+/// # `domlatex.report` — Report document class
+///
+/// Multi-chapter technical reports with executive summaries,
+/// findings, and recommendations.
+/// ```doml
+/// import domlatex.report
+/// tex.print(report.executive_summary("Sales rose."))
+/// ```
+module domlatex.report
+
+import domtex.latex
+
+let report = %{
+  /// Emit the preamble line with class options.
+  preamble => fn(options) { "\\documentclass[" + options + "]{report}" },
+  /// Emit the bare preamble line.
+  preamble_bare => fn() { "\\documentclass{report}" },
+  /// Executive summary environment.
+  executive_summary => fn(text) { latex.environment("executivesummary", text) },
+  /// Chapter heading.
+  chapter => fn(title) { latex.command("chapter", title) },
+  /// Section heading.
+  section => fn(title) { latex.section(title) },
+  /// Numbered finding.
+  finding => fn(text) { latex.environment("finding", text) },
+  /// Numbered recommendation.
+  recommendation => fn(text) { latex.environment("recommendation", text) },
+  /// Title page break.
+  titlepage => fn() { latex.environment("titlepage", "") },
+  /// Table of contents.
+  table_of_contents => fn() { "\\tableofcontents" },
+}

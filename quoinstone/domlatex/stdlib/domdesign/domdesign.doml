@@ -1,0 +1,73 @@
+/// # `domlatex.domdesign` — DOMLaTeX bridge package
+///
+/// A proof-of-concept `.sty` package implemented in Domscript. It exposes
+/// structured package commands to the DOMLaTeX package bridge while keeping
+/// regular Domscript helper functions available for command dispatch.
+/// ```latex
+/// \usepackage[theme=modern]{domdesign}
+/// \domcard[title={Build Status},status=success]{All tests passed}
+/// ```
+// domlatex-bridge-package
+import domtex.latex
+
+let domdesign_state = %{
+  "theme" => "modern",
+  "compact" => "false",
+  "cards" => 0,
+}
+
+fn pick(args, key, fallback) {
+  match args[key] {
+    :Some[value] => value
+    :None => fallback
+  }
+}
+
+fn domdesign_init(args) {
+  let theme = pick(args, "theme", domdesign_state.theme)
+  let compact = pick(args, "compact", domdesign_state.compact)
+  domdesign_state["theme"] = theme
+  domdesign_state["compact"] = compact
+  ""
+}
+
+fn domdesign_status_style(status) {
+  match status {
+    "success" => "textbf"
+    "active" => "emph"
+    "warning" => "textit"
+    "failed" => "textbf"
+    _ => "textsc"
+  }
+}
+
+fn domdesign_badge(args) {
+  let status = pick(args, "status", "active")
+  "\\" + domdesign_status_style(status) + "{" + status + "}"
+}
+
+fn domdesign_card(args) {
+  let title = pick(args, "title", "Untitled")
+  let status = pick(args, "status", "active")
+  let owner = pick(args, "owner", "")
+  let description = pick(args, "description", "")
+  domdesign_state["cards"] = domdesign_state.cards + 1
+
+  let badge = domdesign_badge(%{"status" => status})
+  let owner_line = if owner == "" { "" } else { "\\\\ Owner: " + owner }
+  let body = badge + owner_line + "\\\\ " + description
+  latex.environment("center",
+    latex.environment("framed",
+      latex.bold(title) + "\\\\ " + body))
+}
+
+let domdesign = %{
+  /// Initialize package-level options such as `theme` and `compact`.
+  init => fn(args) { domdesign_init(args) },
+
+  /// Render a status badge from named arguments.
+  badge => fn(args) { domdesign_badge(args) },
+
+  /// Render a framed status card from named arguments and body text.
+  card => fn(args) { domdesign_card(args) },
+}

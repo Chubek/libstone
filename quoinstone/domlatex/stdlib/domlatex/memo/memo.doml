@@ -1,0 +1,26 @@
+/// # `domlatex.memo` — Memorandum class
+///
+/// Office memoranda: To/From/Date/Subject headers with a ruled
+/// body. One preamble, one header, done.
+/// ```doml
+/// import domlatex.memo
+/// tex.print(memo.header("Team", "Boss", "Today", "Lunch"))
+/// ```
+module domlatex.memo
+
+import domtex.latex
+
+let memo = %{
+  /// Emit the preamble line with class options.
+  preamble => fn(options) { "\\documentclass[" + options + "]{memo}" },
+  /// Emit the bare preamble line.
+  preamble_bare => fn() { "\\documentclass{memo}" },
+  /// Memo header (to, from, date, subject).
+  header => fn(to, from, date, subject) { latex.environment("memoheader", latex.command("memoto", to) + latex.command("memofrom", from) + latex.command("memodate", date) + latex.command("memosubject", subject)) },
+  /// To field.
+  to => fn(text) { latex.command("memoto", text) },
+  /// From field.
+  from => fn(text) { latex.command("memofrom", text) },
+  /// Subject field.
+  subject => fn(text) { latex.command("memosubject", text) },
+}

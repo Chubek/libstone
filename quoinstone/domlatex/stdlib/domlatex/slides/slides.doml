@@ -1,0 +1,30 @@
+/// # `domlatex.slides` — Presentation slides class
+///
+/// A DOMTeX-native slide deck: frames with titles, bullets,
+/// overlays, and speaker notes. No Beamer required.
+/// ```doml
+/// import domlatex.slides
+/// tex.print(slides.frame("Hello", "First point."))
+/// ```
+module domlatex.slides
+
+import domtex.latex
+
+let slides = %{
+  /// Emit the preamble line with class options.
+  preamble => fn(options) { "\\documentclass[" + options + "]{slides}" },
+  /// Emit the bare preamble line.
+  preamble_bare => fn() { "\\documentclass{slides}" },
+  /// Slide frame with title and body.
+  frame => fn(title, body) { latex.environment("frame", latex.command("frametitle", title) + body) },
+  /// Title slide.
+  title_slide => fn(title, author) { latex.environment("titleslide", latex.command("title", title) + latex.command("author", author)) },
+  /// Bullet point.
+  bullet => fn(text) { "\\item " + text },
+  /// Overlay-only content for a given slide number.
+  overlay => fn(number, body) { latex.environment("only", body) },
+  /// Speaker note (stripped from handouts).
+  note => fn(text) { latex.environment("note", text) },
+  /// Section divider slide.
+  divider => fn(title) { latex.environment("dividerslide", title) },
+}

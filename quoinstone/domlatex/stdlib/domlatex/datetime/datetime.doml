@@ -1,0 +1,23 @@
+/// # `domlatex.datetime` — Date and time package
+///
+/// Fixed dates, ranges, timestamps, and deadline callouts.
+/// ```doml
+/// import domlatex.datetime
+/// tex.print(datetime.today())
+/// ```
+module domlatex.datetime
+
+import domtex.latex
+
+let datetime = %{
+  /// Today's date.
+  today => fn() { "\\today" },
+  /// Fixed date line.
+  date => fn(text) { latex.command("date", text) },
+  /// Date range (from, to).
+  range => fn(from, to) { from + "--" + to },
+  /// Timestamp (date, time).
+  timestamp => fn(date, time) { date + " " + time },
+  /// Deadline callout.
+  deadline => fn(text) { latex.environment("deadline", text) },
+}
