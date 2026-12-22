@@ -1,4 +1,5 @@
 #include <quoinstone/document.hpp>
+#include <quoinstone/math.hpp>
 #include "token_machine.hpp"
 #include <libmeta/ParametricMacros.hpp>
 #include <libmeta/Unquote.hpp>
@@ -26,6 +27,7 @@ std::string trim(std::string s){auto a=s.find_first_not_of(" \r\n\t");if(a==s.np
 bool safe_name(const std::string& s){return !s.empty()&&s.size()<=128&&std::all_of(s.begin(),s.end(),[](unsigned char c){return std::isalnum(c)||c=='-'||c=='_'||c==':'||c=='.';});}
 struct Reader {
     const Tokens& ts; const std::map<std::string,size_t>& arities, ext;
+    const std::map<std::string,std::string>& envs;bool declarations;
     size_t i=0,depth=0;
     bool is(const Token& t,std::string_view s){return t.cat==Cat::control&&t.text==s;}
     const Token& take(){if(i==ts.size())throw SourceError(ts.empty()?0:ts.back().offset,"unexpected end of document");return ts[i++];}
@@ -46,6 +48,13 @@ struct Reader {
         }
         --depth;if(group||!env.empty()||!math.empty())throw SourceError(ts.empty()?0:ts.back().offset,"unterminated group, environment or math");return out;
     }
+    std::string nonspace_delimiter(){
+        spaces();auto t=take();
+        static const std::map<std::string,std::string> named={{"{","{"},{"}","}"},{"langle","⟨"},{"rangle","⟩"},{"lbrace","{"},{"rbrace","}"},{"vert","|"},{"Vert","‖"},{"|","‖"}};
+        if(t.cat==Cat::control){auto p=named.find(t.text);if(p!=named.end())return p->second;}
+        else if(t.text=="("||t.text==")"||t.text=="["||t.text=="]"||t.text=="|"||t.text=="."||t.text=="<"||t.text==">")return t.text;
+        throw SourceError(t.offset,"unsupported math delimiter");
+    }
     Syntax item(){
         if(++depth>128)throw SourceError(i<ts.size()?ts[i].offset:0,"document nesting limit");
         struct Guard{size_t& depth;~Guard(){--depth;}} guard{depth};
@@ -58,17 +67,22 @@ struct Reader {
         if(t.cat!=Cat::control&&t.cat!=Cat::active){if(t.cat==Cat::parameter)throw SourceError(t.offset,"parameter marker outside macro");return Syntax::atom(t.text);}
         auto n=t.text;
         if(n=="("||n=="[")return form(n=="("?"math":"displaymath",seq(false,{},n=="("?")":"]"));
-        if(n=="begin"){auto env=trim(text(arg()));static const std::map<std::string,std::string> envs={{"document","group"},{"itemize","ul"},{"enumerate","ol"},{"quote","blockquote"},{"center","center"},{"equation","displaymath"},{"abstract","blockquote"}};auto e=envs.find(env);if(e==envs.end())throw SourceError(t.offset,"unsupported environment "+env);return form(e->second,seq(false,env));}
-        if(n=="item")return form("item-marker");
+        if(n=="begin"){auto env=trim(text(arg()));auto e=envs.find(env);if(e==envs.end())throw SourceError(t.offset,"unsupported environment "+env);return form(e->second,seq(false,env));}
+
         if(n=="par")return form("parbreak");
-        if(n=="newpage"||n=="clearpage")return form("pagebreak");
+        if(n=="newpage")return form("pagebreak");
         if(n=="\\")return form("break");
         if(n==" "||n=="%"||n=="#"||n=="&"||n=="_"||n=="{"||n=="}"||n=="$")return Syntax::atom(n);
+        if(n=="sqrt"){auto index=optional();auto body=arg();if(index.empty())return form("sqrt",{std::move(body)});return form("root",{std::move(body),Syntax::atom(index)});}
+        if(n=="left"||n=="right"){
+            auto d=nonspace_delimiter();
+            return form(n=="left"?"left-fence":"right-fence",{Syntax::atom(d)});
+        }
         if(n=="quad")return Syntax::atom("  ");
         if(n=="qquad")return Syntax::atom("    ");
         if(n=="ldots"||n=="dots")return Syntax::atom("…");
-        if(n=="documentclass"||n=="usepackage"){auto o=optional();auto value=arg();return form(n,{std::move(value),Syntax::atom(o)});}
-        if(n=="maketitle"||n=="tableofcontents")return form(n);
+        if(declarations&&(n=="documentclass"||n=="usepackage")){auto o=optional();auto value=arg();return form(n,{std::move(value),Syntax::atom(o)});}
+
         static const std::map<std::string,std::string> symbols={{"alpha","α"},{"beta","β"},{"gamma","γ"},{"delta","δ"},{"theta","θ"},{"lambda","λ"},{"pi","π"},{"sigma","σ"},{"omega","ω"},{"infty","∞"},{"times","×"},{"cdot","·"},{"le","≤"},{"ge","≥"},{"neq","≠"},{"pm","±"},{"rightarrow","→"},{"sum","∑"},{"int","∫"}};
         if(auto p=symbols.find(n);p!=symbols.end())return Syntax::atom(p->second);
         bool extension=false;size_t arity=0;
@@ -102,7 +116,7 @@ void paragraphs(DocumentNode& n){
         return;}
     std::vector<DocumentNode> raw;for(auto& c:n.children)flatten_groups(raw,std::move(c));n.children.clear();DocumentNode p("p");
     auto flush=[&]{if(!trim(content(p)).empty()||std::any_of(p.children.begin(),p.children.end(),[](auto&x){return x.kind=="label"||x.kind=="ref";}))n.children.push_back(std::move(p));p=DocumentNode("p");};
-    for(auto& c:raw){if(c.kind=="parbreak"){flush();}else if(block(c.kind)){flush();paragraphs(c);n.children.push_back(std::move(c));}else{if(c.kind=="text"&&p.children.empty())c.text=trim(c.text);p.children.push_back(std::move(c));}}flush();
+    for(auto& c:raw){if(c.kind=="parbreak"){flush();}else if(block(c.kind)){flush();paragraphs(c);n.children.push_back(std::move(c));}else{if(c.kind=="text"&&p.children.empty()){auto first=c.text.find_first_not_of(" \r\n\t");c.text=first==c.text.npos?std::string{}:c.text.substr(first);}p.children.push_back(std::move(c));}}flush();
 }
 void metadata(Document& d,DocumentNode& n,std::string& options,std::vector<std::string>& requested){
     std::vector<DocumentNode> next;
@@ -139,7 +153,7 @@ void resolve(Document& d){
 f::Contract document_contract(){
     f::Contract c;for(auto k:{"document","group","p","strong","em","mono","underline","h1","h2","h3","ul","ol","li","blockquote","center","math","displaymath","sup","sub","sqrt","titleblock","toc","href","url","footnote","cite"})c[k]={};
     for(auto k:{"text","label","ref","tocentry","break","pagebreak","parbreak","item-marker"})c[k]={0,0};
-    c["frac"]={2,2};c["href"]={2,2};
+    c["frac"]={2,2};c["root"]={2,2};c["left-fence"]={1,1};c["right-fence"]={1,1};c["mathtext"]={1,1};c["over"]={0,0};c["atop"]={0,0};c["href"]={2,2};
     for(auto k:{"url","sqrt","sup","sub","strong","em","mono","underline"})c[k]={1,1};
     return c;
 }
@@ -167,13 +181,18 @@ std::string scripts(std::string source,const std::map<std::string,Compiler::Scri
 }
 }
 Compiler::Compiler():contract_(document_contract()){
-    const std::map<std::string,std::string> names={{"textbf","strong"},{"textit","em"},{"emph","em"},{"texttt","mono"},{"underline","underline"},{"section","h1"},{"chapter","h1"},{"subsection","h2"},{"subsubsection","h3"},{"textsuperscript","sup"},{"textsubscript","sub"}};
-    for(auto& [name,node]:names)define(name,1,m::ParametricMacro({"body"},m::SyntaxTemplate(form(node,{m::unquote(Syntax::identifier("body"))}))));
-    for(auto name:{"title","author","date","language","label","ref","url","footnote","cite","sqrt"})arities_[name]=1;
-    arities_["frac"]=2;arities_["href"]=2;
-    for(auto name:{"article","book","report"})register_class(name,m::MetaClass(Syntax::identifier(name),{{Syntax::identifier("fontsize"),Syntax::atom("11")},{Syntax::identifier("papersize"),Syntax::atom("letter")}}));
-    for(auto name:{"amsmath","amssymb","hyperref"})register_package(name,[](Compiler&){});
+    register_class("plain",m::MetaClass(Syntax::identifier("plain"),{{Syntax::identifier("fontsize"),Syntax::atom("11")},{Syntax::identifier("papersize"),Syntax::atom("letter")}}));
+    for(auto [name,node]:std::map<std::string,std::string>{{"frac","frac"},{"sqrt","sqrt"},{"text","mathtext"},{"over","over"},{"atop","atop"}}){
+        arities_[name]=name=="frac"?2:(name=="over"||name=="atop")?0:1;
+        if(name!=node)define_node(name,node,arities_[name]);
+    }
 }
+void Compiler::define_node(std::string n,std::string node,size_t arity){
+    if(n==node){if(!safe_name(n)||arity>32)throw std::invalid_argument("invalid semantic command");arities_[n]=arity;return;}
+    define(std::move(n),arity,[node=std::move(node)](const Syntax& s,m::ExpansionContext&)->std::optional<Syntax>{return form(node,s.children);});
+}
+void Compiler::register_environment(std::string name,std::string node){if(!safe_name(name)||!safe_name(node))throw std::invalid_argument("invalid environment");environments_[std::move(name)]=std::move(node);}
+void Compiler::set_default_class(std::string name){if(!classes_.count(name))throw std::invalid_argument("unknown default class");default_class_=std::move(name);}
 void Compiler::define(std::string n,size_t arity,m::Macro macro){if(!safe_name(n)||arity>32)throw std::invalid_argument("invalid structural macro");macros_.define(n,std::move(macro));arities_[n]=arity;}
 void Compiler::define_extension(std::string n,size_t arity,m::Macro macro){if(!safe_name(n)||arity>32)throw std::invalid_argument("invalid AST extension");extensions_.define(n,std::move(macro));extension_arities_[n]=arity;}
 void Compiler::add_transform(Transform t){if(!t)throw std::invalid_argument("empty source transform");transforms_.push_back(std::move(t));}
@@ -188,7 +207,7 @@ Document Compiler::parse(std::string_view source,std::string file){
     auto tokens=TokenMachine(prepared).run();
     // Locate explicit package declarations before parsing structural commands.
     std::set<std::string> loaded;
-    for(size_t i=0;i<tokens.size();++i)if(tokens[i].cat==Cat::control&&tokens[i].text=="usepackage"){
+    for(size_t i=0;i<tokens.size();++i)if(session.format_declarations_&&tokens[i].cat==Cat::control&&tokens[i].text=="usepackage"){
         size_t j=i+1;while(j<tokens.size()&&tokens[j].cat==Cat::space)++j;
         if(j<tokens.size()&&tokens[j].text=="[")throw SourceError(tokens[j].offset,"package options are not supported");
         while(j<tokens.size()&&tokens[j].cat==Cat::space)++j;
@@ -197,7 +216,7 @@ Document Compiler::parse(std::string_view source,std::string file){
         if(j==tokens.size())throw SourceError(tokens[i].offset,"unterminated package");
         std::stringstream ss(names);std::string name;while(std::getline(ss,name,',')){name=trim(name);auto it=session.packages_.find(name);if(it==session.packages_.end())throw SourceError(tokens[i].offset,"unknown package "+name);if(loaded.insert(name).second){auto load=it->second;load(session);}}
     }
-    Reader reader{tokens,session.arities_,session.extension_arities_};
+    Reader reader{tokens,session.arities_,session.extension_arities_,session.environments_,session.format_declarations_};
     auto tree=form("document",reader.seq(false,{}));
     m::ExpansionLimits lim{50000,256,500000};
     tree=m::expand_stages(session.macros_,tree,{0},lim);
@@ -205,7 +224,7 @@ Document Compiler::parse(std::string_view source,std::string file){
     tree=session.macros_.expand(tree,0,lim);
     tree=session.ppx_.run(std::move(tree),1);
     auto rewritten=session.rewriter_.run(std::move(tree));if(rewritten.stop!=firestone::rewrite::RewriteStop::NormalForm)throw std::runtime_error("document rewrite budget exceeded");
-    Document d;d.root=lower(rewritten.syntax,file);
+    Document d;d.class_name=session.default_class_;d.root=lower(rewritten.syntax,file);
     if(d.root.kind!="document")throw std::runtime_error("document root required");
     std::string options;std::vector<std::string> requested;metadata(d,d.root,options,requested);
     auto clazz=session.classes_.find(d.class_name);if(clazz==session.classes_.end())throw std::runtime_error("unknown document class: "+d.class_name);
@@ -220,6 +239,7 @@ Document Compiler::parse(std::string_view source,std::string file){
     auto root=d.dependencies.add_node(file.empty()?"<memory>":file);for(auto& p:loaded){auto id=d.dependencies.add_node("package:"+p);d.dependencies.add_edge(root,id);}
     resolve(d);paragraphs(d.root);
     auto errors=f::verify_ast(d.root,session.contract_);if(!errors.empty())throw std::runtime_error("document contract: "+errors.front().message);
+    (void)math_formulas(d.root);
     return d;
 }
 Result Compiler::compile(std::string_view source,const Options& opts,std::string file){

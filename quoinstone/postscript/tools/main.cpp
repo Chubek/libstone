@@ -1,10 +1,12 @@
 #include <postscript/interpreter.hpp>
+#include <postscript/math.hpp>
 #include <postscript/pdf.hpp>
 #include <postscript/session.hpp>
 #include <exception>
 #include <iostream>
 #include <iterator>
 #include <string_view>
+#include <stdexcept>
 
 #ifdef _WIN32
 #include <cstdio>
@@ -14,8 +16,9 @@
 
 int main(int argc, char** argv) try {
     const bool pdf = argc == 2 && std::string_view(argv[1]) == "--pdf";
-    if (argc != 1 && !pdf) {
-        std::cerr << "usage: quoin-ps [--pdf] < input.ps\n";
+    const bool mathml = argc == 2 && std::string_view(argv[1]) == "--mathml";
+    if (argc != 1 && !pdf && !mathml) {
+        std::cerr << "usage: quoin-ps [--pdf|--mathml] < input.ps\n";
         return 2;
     }
 #ifdef _WIN32
@@ -26,7 +29,10 @@ int main(int argc, char** argv) try {
         return 2;
     }
 #endif
-    const std::string input(std::istreambuf_iterator<char>{std::cin}, {});
+    std::string input;
+    if(mathml){char buf[8192];while(std::cin.read(buf,sizeof buf)||std::cin.gcount()){input.append(buf,static_cast<size_t>(std::cin.gcount()));if(input.size()>128*1024*1024)throw std::runtime_error("PostScript input limit");}if(!std::cin.eof())throw std::runtime_error("read failed");
+        std::cout<<quoinstone::postscript::math::mathml_document(quoinstone::postscript::math::decode_comments(input));return std::cout?0:2;}
+    input.assign(std::istreambuf_iterator<char>{std::cin}, {});
     namespace ps = quoinstone::postscript;
     ps::PageCollector pages(1024);
     ps::SessionOptions options;

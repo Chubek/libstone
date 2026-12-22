@@ -1,4 +1,5 @@
-#include <quoinstone/document.hpp>
+#include <quoinstone/latex.hpp>
+#include <quoinstone/math.hpp>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -17,7 +18,25 @@ static void rejects(Compiler& c,std::string_view s){
 }
 int main(){
     try{
-        Compiler c;
+        Compiler c=quoinstone::latex::make_engine();
+        auto plain=quoinstone::tex::make_engine();
+        rejects(plain,R"(\section{unavailable})");
+        check(compile(plain,R"(before $x$ after)",Format::html).find("before <math")!=std::string::npos,"inline math whitespace");
+        auto mml=compile(plain,R"($a+x_1^2+{1\over 2}+\sqrt{y}$)",Format::mathml);
+        check(mml.find("<msubsup>")!=mml.npos&&mml.find("<mfrac>")!=mml.npos&&mml.find("<msqrt>")!=mml.npos,"math tree");
+        check(mml.find("<mi>x</mi>")!=mml.npos,"script atom");
+        auto fences=compile(plain,R"($\left(\sqrt[3]{\frac{x}{y}}\right)^2$)",Format::mathml);
+        check(fences.find("<mroot>")!=fences.npos&&fences.find("stretchy=\"true\"")!=fences.npos,"indexed roots and scalable fences");
+        rejects(plain,R"($\left(x$)");rejects(plain,R"($x\right)$)");
+        rejects(plain,R"($x^2^3$)");rejects(plain,R"($^2$)");
+        auto d=plain.parse(R"($\frac{a}{b}$)");
+        Options options;auto display=layout(d,options);
+        auto& line=display.pages.at(0).lines.at(0);
+        check(!line.rules.empty()&&line.runs.size()>=2,"fraction rule and independent glyph runs");
+        check(line.runs.at(0).glyphs.at(0).y>line.runs.at(1).glyphs.at(0).y,"fraction vertical placement");
+        auto fs=math_formulas(d.root);
+        auto encoded=quoinstone::postscript::math::encode_comments(fs);
+        check(quoinstone::postscript::math::mathml_document(fs)==quoinstone::postscript::math::mathml_document(quoinstone::postscript::math::decode_comments(encoded)),"QuoinPS semantic roundtrip");
         auto t=compile(c,R"(\def\pair#1,#2;{#2 and #1}\pair red,blue;)");
         check(t.find("blue and red")!=t.npos,"delimited arguments");
         t=compile(c,R"(\def\x{outer}{\def\x{inner}\x} \x {\gdef\x{global}} \x)");

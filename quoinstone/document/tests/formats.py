@@ -8,6 +8,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 exe = pathlib.Path(sys.argv[1]).resolve()
+tex = pathlib.Path(sys.argv[2]).resolve()
+ps = pathlib.Path(sys.argv[3]).resolve()
 
 def run(*args, **kw):
     return subprocess.run([str(exe), *map(str, args)], check=True, **kw)
@@ -25,12 +27,13 @@ with tempfile.TemporaryDirectory() as tmp:
 \par
 \begin{enumerate}\item First\item Second\end{enumerate}
 See \ref{hello}. $x^2+\frac{1}{2}$
+$$\left(\sqrt[3]{\frac{a}{b}}\right)^2$$
 \newpage
 Second page.
 \end{document}
 """, encoding="utf-8")
     outputs = {}
-    for fmt in ("html", "xhtml", "pdf", "ps", "epub", "md", "text", "docir"):
+    for fmt in ("html", "xhtml", "pdf", "ps", "epub", "md", "text", "docir", "mathml"):
         target = root / ("output." + fmt)
         run("-f", fmt, "-o", target, source)
         outputs[fmt] = target
@@ -47,6 +50,16 @@ Second page.
         assert "Bold" in extracted and "Second page" in extracted, extracted
         assert "فارسی" in extracted or "یسراف" in extracted, extracted
     assert outputs["ps"].read_bytes().startswith(b"%!PS-Adobe-3.0")
+    assert b"%%QuoinMath: 1" in outputs["ps"].read_bytes()
+    mathml = subprocess.check_output([str(ps), "--mathml", str(outputs["ps"])])
+    ET.fromstring(mathml)
+    assert mathml == outputs["mathml"].read_bytes()
+    # QuoinPS rejects malformed semantic records rather than evaluating PostScript.
+    assert subprocess.run([str(ps), "--mathml"], input=b"%%QuoinMath: 1\n%%QuoinMathData: 0G\n", capture_output=True).returncode != 0
+    assert subprocess.run([str(ps), "--mathml"], input=b"%!PS\nshowpage\n", capture_output=True).returncode != 0
+    assert subprocess.run([str(tex), "-f", "text", "-"], input=b"\\section{not plain}", capture_output=True).returncode != 0
+    assert b"plain" in subprocess.check_output([str(tex), "-f", "text", "-"],input=b"plain $x^2$")
+    assert b"not plain" in subprocess.check_output([str(exe), "-f", "text", "-"],input=b"\\section{not plain}")
     if shutil.which("gs"):
         subprocess.run(["gs", "-q", "-dBATCH", "-dNOPAUSE", "-sDEVICE=nullpage", str(outputs["ps"])], check=True)
     with zipfile.ZipFile(outputs["epub"]) as z:

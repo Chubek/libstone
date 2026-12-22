@@ -161,3 +161,25 @@ Set `-DPOSTSCRIPT_BUILD_REPL=OFF` to build only the C++17 core and stack CLI.
 After `cmake --install build/ps`, an external CMake project can use
 `find_package(QuoinstonePostscript CONFIG REQUIRED)` and link
 `Quoinstone::Postscript` or `Quoinstone::PostscriptRepl` if installed.
+
+## Semantic mathematics and MathML
+
+QuoinTeX-generated PostScript contains versioned `%%QuoinMath` DSC
+comments. Convert the preserved typed formula trees to Presentation MathML
+without executing PostScript:
+
+```sh
+quoin-ps --mathml < equations.ps > equations.mml
+# Lightweight standalone converter from the main Quoinstone build:
+quoinps --mathml equations.ps > equations.mml
+```
+
+The SDK in `<postscript/math.hpp>` exposes a validated formula tree,
+`typeset(formula.root, size, measure)` for box layout,
+`mathml(formula)`, and `encode_comments` / `decode_comments`.
+The measurement callback supplies glyph metrics; generated box marks
+include baseline-relative text positions and fraction/radical rules.
+PDF and PostScript document backends consume the same marks.
+A single formula emits a MathML root; multiple formulas emit XHTML
+containing MathML. Arbitrary PostScript without semantic records is
+rejected rather than attempting to infer formulas from drawn paths.

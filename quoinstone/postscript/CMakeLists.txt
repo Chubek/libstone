@@ -58,7 +58,7 @@ file(CONFIGURE OUTPUT "${bundle}" CONTENT "${data}" @ONLY)
 
 add_library(quoinstone_postscript STATIC
   src/device.cpp src/interpreter.cpp src/operator.cpp src/output.cpp src/session.cpp
-  src/flate.cpp src/pdf.cpp src/type1_fonts.cpp src/vector_backend.cpp)
+  src/flate.cpp src/pdf.cpp src/type1_fonts.cpp src/vector_backend.cpp src/math.cpp)
 # Compile the repository's zlib into the archive so installed consumers do not
 # need a separately installed compression library.
 set(postscript_zlib "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/metatk/third_party/PDF-Writer/Zlib")
@@ -75,7 +75,7 @@ target_sources(quoinstone_postscript PRIVATE $<TARGET_OBJECTS:quoinstone_postscr
 target_compile_definitions(quoinstone_postscript PRIVATE Z_PREFIX)
 add_library(Quoinstone::Postscript ALIAS quoinstone_postscript)
 set_target_properties(quoinstone_postscript PROPERTIES EXPORT_NAME Postscript)
-target_compile_features(quoinstone_postscript PUBLIC cxx_std_17)
+target_compile_features(quoinstone_postscript PUBLIC cxx_std_20)
 target_include_directories(quoinstone_postscript PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"

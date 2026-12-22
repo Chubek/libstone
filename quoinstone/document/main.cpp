@@ -11,16 +11,16 @@
 
 using namespace quoinstone::document;
 namespace fs=std::filesystem;
-int main(int argc,char** argv){
+int run_cli(int argc,char** argv,Compiler compiler){
     try{
         Options opts;std::string output;std::vector<std::string> files;bool trusted=false, verbose=false, positional=false;
         for(int i=1;i<argc;++i){
             std::string a=argv[i];auto value=[&]{if(++i>=argc)throw std::invalid_argument("missing value for "+a);return std::string(argv[i]);};
             if(positional||a=="-"){files.push_back(a);continue;}
             if(a=="--"){positional=true;continue;}
-            if(a=="--help"||a=="-h"){std::cout<<"Quoinstone 0.2 — programmable document compiler\nUsage: quointex [options] INPUT...\n"
+            if(a=="--help"||a=="-h"){std::cout<<"Quoinstone 0.3 — programmable document compiler\nUsage: quointex|quoinlatex [options] INPUT...\n"
               "  -o, --outfile PATH       destination (or - for stdout)\n"
-              "  -f, --output-format FMT  pdf, ps, html, xhtml, epub, md, text, docir\n"
+              "  -f, --output-format FMT  pdf, ps, html, xhtml, epub, md, text, docir, mathml\n"
               "  --font PATH             regular TrueType font\n"
               "  --bold-font PATH        bold TrueType font\n"
               "  --italic-font PATH      italic TrueType font\n"
@@ -32,7 +32,7 @@ int main(int argc,char** argv){
               "  --verify-smt            use bounded SMT line feasibility checking\n"
               "  --trusted-ccamr         explicitly enable trusted script evaluation\n"
               "  --verbose               print output statistics\n";return 0;}
-            if(a=="--version"){std::cout<<"Quoinstone 0.2.0\n";return 0;}
+            if(a=="--version"){std::cout<<"Quoinstone 0.3.0\n";return 0;}
             if(a=="-o"||a=="--outfile"||a=="--output")output=value();
             else if(a=="-f"||a=="--output-format")opts.format=parse_format(value());
             else if(a=="--font")opts.font=value();
@@ -55,7 +55,6 @@ int main(int argc,char** argv){
         }
         if(files.empty())throw std::invalid_argument("no input; use - for stdin");
         if(files.size()>1&&!output.empty())throw std::invalid_argument("one output path cannot be used with multiple inputs");
-        Compiler compiler;
         if(trusted){
 #ifdef QUOINSTONE_ENABLE_CCAMR
             enable_ccamr(compiler);

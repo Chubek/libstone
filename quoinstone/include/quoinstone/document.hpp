@@ -17,7 +17,7 @@
 namespace quoinstone::document {
 using DocumentNode = firestone::front::Node;
 using Syntax = firestone::meta::Syntax;
-enum class Format { pdf, html, xhtml, epub, postscript, markdown, text, docir };
+enum class Format { pdf, html, xhtml, epub, postscript, markdown, text, docir, mathml };
 struct Document {
     DocumentNode root;
     std::string title="Untitled", author, language="en", class_name="article";
@@ -52,6 +52,10 @@ public:
     using Script=std::function<std::string(std::string_view)>;
     using Package=std::function<void(Compiler&)>;
     Compiler();
+    void define_node(std::string name,std::string node,std::size_t arity);
+    void register_environment(std::string name,std::string node);
+    void enable_format_declarations() noexcept {format_declarations_=true;}
+    void set_default_class(std::string name);
     // Structural macro names omit the backslash; stage 0 is command expansion.
     void define(std::string name, std::size_t arity, firestone::meta::Macro macro);
     void define_extension(std::string name,std::size_t arity,firestone::meta::Macro macro);
@@ -72,6 +76,9 @@ private:
     firestone::front::Contract contract_;
     std::map<std::string,std::size_t> arities_, extension_arities_;
     std::map<std::string,Package> packages_;
+    std::map<std::string,std::string> environments_;
+    bool format_declarations_=false;
+    std::string default_class_="plain";
     std::map<std::string,firestone::meta::MetaClass> classes_;
     std::map<std::string,Script> scripts_;
     std::vector<Transform> transforms_;

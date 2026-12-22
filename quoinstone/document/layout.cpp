@@ -1,4 +1,5 @@
 #include <quoinstone/document.hpp>
+#include <quoinstone/math.hpp>
 #include <mulib-bidi.h>
 #include <mulib-fontshape.h>
 #include <algorithm>
@@ -14,11 +15,12 @@
 namespace quoinstone::document {
 namespace {
 struct Style {bool bold=false,italic=false,under=false;double size=11;bool mono=false;bool operator==(const Style&o)const{return bold==o.bold&&italic==o.italic&&under==o.under&&size==o.size&&mono==o.mono;}};
-struct Span {size_t a,b;Style style;};
+namespace qm=postscript::math;
+struct Span {size_t a,b;Style style;std::shared_ptr<qm::Formula> math={};};
 struct Block {std::string text;std::vector<Span> spans;double before=0,after=5,indent=0;bool center=false,page=false,heading=false;};
 void append(Block& b,std::string_view s,Style style){
     if(s.empty())return;
-    if(!b.spans.empty()&&b.spans.back().style==style)b.spans.back().b+=s.size();
+    if(!b.spans.empty()&&!b.spans.back().math&&b.spans.back().style==style)b.spans.back().b+=s.size();
     else b.spans.push_back({b.text.size(),b.text.size()+s.size(),style});
     b.text+=s;
 }
@@ -31,7 +33,12 @@ void inline_text(Block& b,const DocumentNode& n,Style style){
     if(k=="em")style.italic=true;
     if(k=="underline")style.under=true;
     if(k=="mono")style.mono=true;
-    if(k=="math"||k=="displaymath")style.italic=true;
+    if(k=="math"||k=="displaymath"){
+        auto formula=std::make_shared<qm::Formula>(math_formula(n));
+        if(formula->display)style.size*=1.15;
+        size_t a=b.text.size();b.text+="\xEF\xBF\xBC";
+        b.spans.push_back({a,b.text.size(),style,std::move(formula)});return;
+    }
     if(k=="frac"&&n.children.size()==2){append(b,"(",style);inline_text(b,n.children[0],style);append(b,")/",style);append(b,"(",style);inline_text(b,n.children[1],style);append(b,")",style);return;}
     if(k=="sqrt")append(b,"√(",style);
     if(k=="sup")append(b,"^",style);
@@ -85,9 +92,10 @@ struct Bidi {
     std::unique_ptr<mulib_uniproc_t,decltype(&mulib_uniproc_close)> ctx{mulib_uniproc_open(nullptr,0),mulib_uniproc_close};
     Bidi(){if(!ctx)throw std::runtime_error("ICU runtime is required for paged Unicode output");}
 };
-struct Shaped {DisplayLine line;double width=0,size=0; bool rtl=false;};
+struct Shaped {DisplayLine line;double width=0,size=0,ascent=0,descent=0; bool rtl=false,has_math=false;};
 Shaped shape(Fonts& fonts,Bidi& bidi,const Block& b,size_t a,size_t z,const std::string& lang){
-    Shaped out;out.line.logical_text=b.text.substr(a,z-a);if(a==z)return out;
+    Shaped out;if(a==z)return out;
+    for(auto& sp:b.spans)if(sp.b>a&&sp.a<z){if(sp.math)out.line.logical_text+=qm::linear(sp.math->root);else out.line.logical_text+=b.text.substr(std::max(a,sp.a),std::min(z,sp.b)-std::max(a,sp.a));}
     mulib_bidi_result_t res{};
     if(mulib_bidi_resolve(bidi.ctx.get(),b.text.data()+a,z-a,-1,&res))throw std::runtime_error("Unicode bidi resolution failed");
     struct Cleanup {mulib_bidi_result_t* p;~Cleanup(){mulib_bidi_destroy(p);}} cleanup{&res};
@@ -95,9 +103,17 @@ Shaped shape(Fonts& fonts,Bidi& bidi,const Block& b,size_t a,size_t z,const std:
     for(size_t ri=0;ri<res.count;++ri){
         size_t start=a+res.runs[ri].start,end=start+res.runs[ri].length;
         bool rtl=res.runs[ri].level%2;
-        std::vector<Span> parts;for(auto& sp:b.spans)if(sp.b>start&&sp.a<end)parts.push_back({std::max(start,sp.a),std::min(end,sp.b),sp.style});
+        std::vector<Span> parts;for(auto& sp:b.spans)if(sp.b>start&&sp.a<end)parts.push_back({std::max(start,sp.a),std::min(end,sp.b),sp.style,sp.math});
         if(rtl)std::reverse(parts.begin(),parts.end());
         for(auto s:parts){
+            if(s.math){
+                if(s.a+3!=s.b)throw std::runtime_error("split math object");
+                auto leaf=[&](std::string_view text,double size,bool italic){Block tmp;auto st=s.style;st.size=size;st.italic=italic;st.under=false;append(tmp,text,st);return shape(fonts,bidi,tmp,0,tmp.text.size(),lang);};
+                auto box=qm::typeset(s.math->root,s.style.size,[&](std::string_view text,double size,bool italic){auto l=leaf(text,size,italic);return qm::Metrics{l.width,size*.85,size*.25};});
+                for(auto& mark:box.text){auto l=leaf(mark.text,mark.size,mark.italic);for(auto& r:l.line.runs){for(auto& g:r.glyphs){g.x+=out.width+mark.x;g.y+=mark.y;}out.line.runs.push_back(std::move(r));}}
+                for(auto& r:box.rules)out.line.rules.push_back({out.width+r.x,r.y,r.width,r.height});
+                out.width+=box.metrics.width;out.ascent=std::max(out.ascent,box.metrics.ascent);out.descent=std::max(out.descent,box.metrics.descent);out.size=std::max(out.size,s.style.size);out.has_math=true;continue;
+            }
             auto path=fonts.path(s.style);auto font=fonts.get(path);
             mulib_fontshape_options_t opt{};opt.direction=rtl?"rtl":"ltr";opt.language=lang.c_str();
             mulib_fontshape_run_t run{};
@@ -112,7 +128,7 @@ Shaped shape(Fonts& fonts,Bidi& bidi,const Block& b,size_t a,size_t z,const std:
                 if(v.cluster!=previous&&j!=clusters.end())logical=b.text.substr(s.a+v.cluster,*j-v.cluster);
                 r.glyphs.push_back({v.glyph,out.width+v.x_offset*scale,v.y_offset*scale,v.x_advance*scale,std::move(logical)});out.width+=v.x_advance*scale;previous=v.cluster;}
             if(s.style.under&&out.width>startx)out.line.rules.push_back({startx,-s.style.size*.12,out.width-startx,std::max(.4,s.style.size*.045)});
-            out.size=std::max(out.size,s.style.size);out.line.runs.push_back(std::move(r));
+            out.size=std::max(out.size,s.style.size);out.ascent=std::max(out.ascent,s.style.size);out.descent=std::max(out.descent,s.style.size*.3);out.line.runs.push_back(std::move(r));
         }
     }
     return out;
@@ -165,12 +181,13 @@ DisplayIR layout(const Document& d,const Options& options){
                 auto lines=break_lines(fonts,bidi,b,a,z,width,d.language,o.verify_smt);
                 for(auto range:lines){
                     auto l=shape(fonts,bidi,b,range.a,range.b,d.language);
-                    double height=std::max(l.size,o.font_size)*1.45;
+                    double height=std::max(std::max(l.size,o.font_size)*1.45,l.ascent+l.descent+o.font_size*.15);
+                    if(height>o.page_height-2*o.margin)throw std::runtime_error("formula or line exceeds page height");
                     if(y-height<o.margin)page();
-                    double x=o.margin+b.indent+(b.center?(width-l.width)/2:l.rtl?width-l.width:0),baseline=y-l.size;
+                    double x=o.margin+b.indent+(b.center?(width-l.width)/2:l.rtl?width-l.width:0),baseline=y-std::max(l.size,l.ascent);
                     // Stretch spaces on nonterminal LTR lines only.
                     double stretch=0;size_t spaces=0;
-                    if(o.justify&&!b.center&&!l.rtl&&!b.heading&&range.b<z){for(auto& r:l.line.runs)for(auto&g:r.glyphs)if(g.logical==" ")++spaces;if(spaces)stretch=std::min((width-l.width)/spaces,l.size*.35);}
+                    if(o.justify&&!l.has_math&&!b.center&&!l.rtl&&!b.heading&&range.b<z){for(auto& r:l.line.runs)for(auto&g:r.glyphs)if(g.logical==" ")++spaces;if(spaces)stretch=std::min((width-l.width)/spaces,l.size*.35);}
                     double extra=0;
                     for(auto& r:l.line.runs)for(auto&g:r.glyphs){g.x+=x+extra;g.y+=baseline;if(g.logical==" ")extra+=stretch;}
                     for(auto& r:l.line.rules){r.x+=x;r.y+=baseline;}

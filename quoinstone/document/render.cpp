@@ -1,4 +1,5 @@
 #include <quoinstone/document.hpp>
+#include <quoinstone/math.hpp>
 #include <libfront/ASTSerializer.hpp>
 #include <mulib-pdfstructure.h>
 #include <mulib-sfnt.h>
@@ -29,13 +30,7 @@ std::string html_node(const DocumentNode& n,bool math=false){
     if(k=="ref")return tag("a",xml(n.text)," href=\"#"+xml(n.tags.at("target"))+"\"");
     if(k=="break")return "<br/>";
     if(k=="pagebreak")return "<div class=\"pagebreak\"></div>";
-    if(k=="math"||k=="displaymath")return tag("math",tag("mrow",children(n,true))," xmlns=\"http://www.w3.org/1998/Math/MathML\""+std::string(k=="displaymath"?" display=\"block\"":""));
-    if(math){
-        if(k=="frac")return tag("mfrac",tag("mrow",children(n.children[0],true))+tag("mrow",children(n.children[1],true)));
-        if(k=="sqrt")return tag("msqrt",children(n,true));
-        if(k=="sup"||k=="sub")return tag("mrow",tag("mo",k=="sup"?"^":"_")+children(n,true));
-        return children(n,true);
-    }
+    if(k=="math"||k=="displaymath")return postscript::math::mathml(math_formula(n));
     if(k=="href"||k=="url"){auto url=plain_text(n.children[0]);auto body=k=="href"?html_node(n.children[1]):xml(url);return safe_url(url)?tag("a",body," href=\""+xml(url)+"\""):body;}
     if(k=="footnote")return tag("span"," ("+children(n,false)+")"," class=\"footnote\"");
     if(k=="cite")return "["+children(n,false)+"]";
@@ -51,15 +46,8 @@ std::string html_node(const DocumentNode& n,bool math=false){
 }
 std::string children(const DocumentNode& n,bool math){
     std::string s;
-    for(size_t i=0;i<n.children.size();++i){
-        auto& c=n.children[i];auto value=html_node(c,math);
-        if(math&&i+1<n.children.size()&&(n.children[i+1].kind=="sup"||n.children[i+1].kind=="sub")){
-            auto& first=n.children[++i];auto a=tag("mrow",children(first,true));
-            if(i+1<n.children.size()&&((first.kind=="sup"&&n.children[i+1].kind=="sub")||(first.kind=="sub"&&n.children[i+1].kind=="sup"))){auto& second=n.children[++i];auto b=tag("mrow",children(second,true));value=tag("msubsup",tag("mrow",value)+(first.kind=="sub"?a+b:b+a));}
-            else value=tag(first.kind=="sup"?"msup":"msub",tag("mrow",value)+a);
-        }
-        s+=value;
-    }return s;
+    for(auto& c:n.children)s+=html_node(c,math);
+return s;
 }
 std::string html(const Document& d,bool xhtml){
     return std::string(xhtml?"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n":"<!DOCTYPE html>\n")+"<html"+(xhtml?" xmlns=\"http://www.w3.org/1999/xhtml\"":"")+" lang=\""+xml(d.language)+"\""+(xhtml?" xml:lang=\""+xml(d.language)+"\"":"")+" dir=\"auto\"><head><meta charset=\"utf-8\"/><title>"+xml(d.title)+"</title><style>body{max-width:48rem;margin:auto;padding:2rem;font-family:serif;line-height:1.55}.center,.titleblock{text-align:center}.underline{text-decoration:underline}.pagebreak{break-before:page}blockquote{margin-inline:2rem}code{font-family:monospace}</style></head><body>"+html_node(d.root)+"</body></html>\n";
@@ -195,9 +183,9 @@ std::string outline(mulib_fontdraw_t* f,unsigned glyph){
         s+="closepath\n";first=end+1;
     }return s;
 }
-std::string postscript(const DisplayIR& display){
+std::string render_ps(const Document& doc,const DisplayIR& display){
     struct Face{std::unique_ptr<mulib_fontdraw_t,decltype(&mulib_fontdraw_close)> font{nullptr,mulib_fontdraw_close};unsigned units=0,number=0;std::map<unsigned,std::string> glyphs;};
-    std::map<std::string,Face> faces;std::string s="%!PS-Adobe-3.0\n%%Pages: "+std::to_string(display.pages.size())+"\n";
+    std::map<std::string,Face> faces;std::string s="%!PS-Adobe-3.0\n%%Pages: "+std::to_string(display.pages.size())+"\n"+postscript::math::encode_comments(math_formulas(doc.root));
     for(auto& p:display.pages)for(auto& line:p.lines)for(auto& r:line.runs){
         auto [it,inserted]=faces.try_emplace(r.font_path);auto& f=it->second;if(inserted){auto raw=read_font(r.font_path);mulib_sfnt_font_t sf{};uint16_t units;if(!mulib_sfnt_open(&sf,raw.data(),raw.size())||!mulib_sfnt_units_per_em(&sf,&units))throw std::runtime_error("invalid PostScript font");f.units=units;f.number=unsigned(faces.size());f.font.reset(mulib_fontdraw_open(r.font_path.c_str(),0,16,nullptr));if(!f.font)throw std::runtime_error("FreeType unavailable");}
         for(auto&g:r.glyphs)if(!f.glyphs.count(g.id)){f.glyphs[g.id]="g"+std::to_string(f.number)+"_"+std::to_string(g.id);s+="/"+f.glyphs[g.id]+" { newpath\n"+outline(f.font.get(),g.id)+"fill } bind def\n";}
@@ -212,6 +200,7 @@ std::string plain_text(const DocumentNode& n){
     if(k=="text"||k=="ref"||k=="tocentry")return n.text;
     if(k=="label")return {};
     if(k=="break"||k=="pagebreak")return "\n";
+    if(k=="math"||k=="displaymath")return postscript::math::linear(math_formula(n).root);
     if(k=="frac"&&n.children.size()==2)return "("+plain_text(n.children[0])+")/("+plain_text(n.children[1])+")";
     if(k=="href"&&n.children.size()==2)return plain_text(n.children[1]);
     std::string s;for(auto&c:n.children)s+=plain_text(c);
@@ -225,10 +214,10 @@ std::string render(const Document& d,const Options& options,size_t* pages){
     if(pages)*pages=0;
     switch(options.format){
         case Format::html:return html(d,false);case Format::xhtml:return html(d,true);case Format::epub:return epub(d);
-        case Format::text:return plain_text(d.root);case Format::markdown:return markdown(d.root);case Format::docir:return firestone::front::serialize(d.root);
-        default: {auto display=layout(d,options);if(pages)*pages=display.pages.size();return options.format==Format::pdf?pdf(d,display):postscript(display);}
+        case Format::text:return plain_text(d.root);case Format::markdown:return markdown(d.root);case Format::docir:return firestone::front::serialize(d.root);case Format::mathml:return postscript::math::mathml_document(math_formulas(d.root));
+        default: {auto display=layout(d,options);if(pages)*pages=display.pages.size();return options.format==Format::pdf?pdf(d,display):render_ps(d,display);}
     }
 }
-std::string format_name(Format f){switch(f){case Format::pdf:return "pdf";case Format::html:return "html";case Format::xhtml:return "xhtml";case Format::epub:return "epub";case Format::postscript:return "ps";case Format::markdown:return "md";case Format::text:return "txt";case Format::docir:return "docir";}throw std::invalid_argument("format");}
-Format parse_format(std::string_view s){if(s=="pdf")return Format::pdf;if(s=="html")return Format::html;if(s=="xhtml")return Format::xhtml;if(s=="epub")return Format::epub;if(s=="ps"||s=="postscript")return Format::postscript;if(s=="md"||s=="markdown")return Format::markdown;if(s=="txt"||s=="text")return Format::text;if(s=="docir")return Format::docir;throw std::invalid_argument("unknown output format "+std::string(s));}
+std::string format_name(Format f){switch(f){case Format::pdf:return "pdf";case Format::html:return "html";case Format::xhtml:return "xhtml";case Format::epub:return "epub";case Format::postscript:return "ps";case Format::markdown:return "md";case Format::text:return "txt";case Format::docir:return "docir";case Format::mathml:return "mml";}throw std::invalid_argument("format");}
+Format parse_format(std::string_view s){if(s=="pdf")return Format::pdf;if(s=="html")return Format::html;if(s=="xhtml")return Format::xhtml;if(s=="epub")return Format::epub;if(s=="ps"||s=="postscript")return Format::postscript;if(s=="md"||s=="markdown")return Format::markdown;if(s=="txt"||s=="text")return Format::text;if(s=="docir")return Format::docir;if(s=="mathml"||s=="mml")return Format::mathml;throw std::invalid_argument("unknown output format "+std::string(s));}
 }
