@@ -21,6 +21,7 @@ typedef struct {
     size_t count;
 } tr_tree;
 
+/* Text rules use '=' or '<-' and end in ';'. Ordered choice uses '|' or '/'. */
 tr_grammar *tr_compile(const char *source, tr_error *error);
 tr_grammar *tr_file(const char *path, tr_error *error);
 void tr_free(tr_grammar *g);
@@ -44,6 +45,8 @@ int tr_finish(tr_grammar *, tr_error *);
 /* NULL start selects the first rule. Input is a NUL-terminated byte string.
    The caller provides an unused out. Success consumes all input; failure
    leaves out empty and reports a diagnostic if error is non-NULL.
+   Left recursion and successful empty iterations are errors when reached.
+   A mismatch may include multiple expectations at the furthest failure.
    The tree borrows names from g. Release the tree before freeing g. */
 int tr_parse(const tr_grammar *g, const char *start, const char *input,
              tr_tree *out, tr_error *error);

@@ -1,0 +1,6 @@
+# Ordered units: 1h30m15s, 30m, -5s. No repeated units or leading zeroes.
+duration <- '-'? (hours minutes? seconds? / minutes seconds? / seconds) !. ;
+hours    <- amount 'h' ;
+minutes  <- amount 'm' ;
+seconds  <- amount 's' ;
+amount   <- '0' ![0-9] / [1-9] [0-9]* ;

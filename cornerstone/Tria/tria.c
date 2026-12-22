@@ -100,8 +100,14 @@ static tr_expr *find(const tr_grammar *g,const char *name) {
 }
 int tr_rule(tr_grammar *g,const char *name,tr_expr *body) {
     if (!g || g->ready) return 0;
-    if (!name || !*name || find(g,name)) {
-        bad(g,"duplicate or empty rule name");
+    if (!name || !*name) {
+        bad(g,"empty rule name");
+        return 0;
+    }
+    if (find(g,name)) {
+        char msg[160];
+        snprintf(msg,sizeof msg,"duplicate rule %s",name);
+        bad(g,msg);
         return 0;
     }
     tr_expr *x=make(g,RULE,body,NULL,name);
@@ -112,12 +118,16 @@ int tr_finish(tr_grammar *g,tr_error *e) {
     if (!g) { report(e,NULL,0,"missing grammar"); return 0; }
     if (g->ready) return 1;
     if (!g->first) bad(g,"expected a rule");
+    const tr_expr *missing=NULL;
     for (tr_expr *x=g->pool;x && !g->err.line;x=x->next) {
-        if (x->op==REF && !(x->a=find(g,x->text))) {
-            char msg[160];
-            snprintf(msg,sizeof msg,"undefined rule %s",x->text);
-            report(&g->err,g->src,x->pos,msg);
-        }
+        if (x->op==REF && !(x->a=find(g,x->text)) &&
+            (!missing || x->pos<=missing->pos))
+            missing=x;
+    }
+    if (missing) {
+        char msg[160];
+        snprintf(msg,sizeof msg,"undefined rule %s",missing->text);
+        report(&g->err,g->src,missing->pos,msg);
     }
     if (g->err.line) { if (e) *e=g->err; return 0; }
     g->src=NULL;
@@ -161,6 +171,7 @@ static tr_expr *choice(tr_grammar *,int);
 static tr_expr *term(tr_grammar *g,int depth) {
     if (depth>128) return bad(g,"grammar nesting limit");
     char c=look(g);
+    size_t start=g->pos;
     tr_expr *x=NULL;
     if (c=='!' || c=='&') {
         g->pos++;
@@ -173,16 +184,20 @@ static tr_expr *term(tr_grammar *g,int depth) {
     } else if (eat(g,'.')) x=tr_any(g);
     else if (c=='[' || c=='\'' || c=='"') {
         char stop=c=='['?']':c;
-        size_t start=++g->pos;
+        size_t content=++g->pos;
         const char *s=g->src;
         while (s[g->pos] && s[g->pos]!=stop) {
             if (s[g->pos]=='\\' && s[g->pos+1]) g->pos++;
             g->pos++;
         }
-        if (!s[g->pos]) return bad(g,"unterminated literal or class");
-        char *raw=slice(g,start);
+        if (!s[g->pos]) {
+            report(&g->err,s,start,c=='['?"unterminated byte class":"unterminated literal");
+            return NULL;
+        }
+        char *raw=slice(g,content);
         if (!raw) return NULL;
-        g->pos++;
+        size_t end=g->pos+1;
+        g->pos=start;
         if (c=='[') x=tr_set(g,raw);
         else {
             const char *p=raw;
@@ -192,8 +207,9 @@ static tr_expr *term(tr_grammar *g,int depth) {
             x=tr_lit(g,raw);
         }
         free(raw);
+        g->pos=end;
     } else {
-        size_t start=g->pos;
+        if (!letter(c)) return bad(g,"expected a parsing expression");
         char *name=ident(g);
         if (!name) return NULL;
         x=tr_ref(g,name);
@@ -211,12 +227,12 @@ static tr_expr *choice(tr_grammar *g,int depth) {
         tr_expr *seq=term(g,depth);
         while (seq) {
             char c=look(g);
-            if (!c || strchr("|);",c)) break;
+            if (!c || strchr("|/);",c)) break;
             seq=tr_seq(g,seq,term(g,depth));
         }
         if (!seq) return NULL;
         all=all?tr_alt(g,all,seq):seq;
-    } while (all && eat(g,'|'));
+    } while (all && (eat(g,'|') || eat(g,'/')));
     return all;
 }
 tr_grammar *tr_compile(const char *src,tr_error *e) {
@@ -225,13 +241,22 @@ tr_grammar *tr_compile(const char *src,tr_error *e) {
     if (!g) { report(e,NULL,0,"out of memory"); return NULL; }
     g->src=src;
     while (!g->err.line && look(g)) {
+        size_t start=g->pos;
         char *name=ident(g);
         if (!name) break;
-        if (!eat(g,'=')) bad(g,"expected =");
-        else {
+        if (!eat(g,'=')) {
+            if (src[g->pos]=='<' && src[g->pos+1]=='-') g->pos+=2;
+            else bad(g,"expected = or <-");
+        }
+        if (!g->err.line) {
             tr_expr *body=choice(g,0);
             if (!eat(g,';')) bad(g,"expected ;");
-            else tr_rule(g,name,body);
+            else {
+                size_t end=g->pos;
+                g->pos=start;
+                tr_rule(g,name,body);
+                g->pos=end;
+            }
         }
         free(name);
     }
@@ -275,36 +300,62 @@ typedef struct frame {
     struct frame *prev;
 } frame;
 typedef struct {
+    size_t pos, count;
+    const tr_expr *items[6];
+    int more;
+} expectations;
+typedef struct {
     const char *input, *fatal;
-    size_t pos, capacity, far, fatal_pos, steps;
+    const tr_expr *fatal_rule;
+    size_t pos, capacity, fatal_pos, steps;
     unsigned lookahead;
-    const tr_expr *expected;
+    expectations expected;
     frame *active;
     tr_tree tree;
 } parser;
 
-static int stop(parser *p,const char *message) {
+static int stop(parser *p,const char *message,const tr_expr *rule) {
     p->fatal=message;
     p->fatal_pos=p->pos;
+    p->fatal_rule=rule;
     return 0;
+}
+
+static void expect(expectations *e,size_t pos,const tr_expr *x) {
+    if (pos<e->pos) return;
+    if (pos>e->pos) {
+        e->pos=pos;
+        e->count=0;
+        e->more=0;
+    }
+    const tr_expr *item=x->op==NOT?x->a:x;
+    for (size_t i=0;i<e->count;i++) {
+        const tr_expr *old=e->items[i];
+        if (old->op!=x->op) continue;
+        if (old->op==NOT) old=old->a;
+        if (old==item || (item->op<=REF && old->op==item->op &&
+                          !strcmp(old->text,item->text))) return;
+    }
+    if (e->count<sizeof e->items/sizeof e->items[0]) e->items[e->count++]=x;
+    else e->more=1;
 }
 
 static int match(parser *p,const tr_expr *x,unsigned depth) {
     if (p->fatal) return 0;
     if (depth>512 || ++p->steps>10000000)
-        return stop(p,"parser depth or work limit exceeded");
+        return stop(p,"parser depth or work limit exceeded",NULL);
     size_t start=p->pos, mark=p->tree.count;
     unsigned c=(unsigned char)p->input[start];
     int ok=0;
     switch (x->op) {
     case RULE: {
         for (frame *f=p->active;f && f->pos==start;f=f->prev)
-            if (f->rule==x) return stop(p,"left recursion");
+            if (f->rule==x) return stop(p,"left recursion",x);
         if (!p->lookahead) {
             if (mark==p->capacity) {
                 size_t cap=mark?mark*2:16;
                 tr_node *nodes=realloc(p->tree.nodes,cap*sizeof *nodes);
-                if (!nodes) return stop(p,"out of memory");
+                if (!nodes) return stop(p,"out of memory",NULL);
                 p->capacity=cap;
                 p->tree.nodes=nodes;
             }
@@ -337,34 +388,86 @@ static int match(parser *p,const tr_expr *x,unsigned depth) {
         for (;;) {
             size_t before=p->pos;
             if (!match(p,x->a,depth+1)) break;
-            if (p->pos==before) { ok=stop(p,"empty match in repetition"); break; }
+            if (p->pos==before) {
+                ok=stop(p,"empty match in repetition",p->active->rule);
+                break;
+            }
             ok=1;
         }
         break;
     case NOT: case PEEK: {
-        size_t far=p->far;
-        const tr_expr *expected=p->expected;
+        expectations expected=p->expected;
         p->lookahead++;
         ok=match(p,x->a,depth+1);
         p->lookahead--;
-        if (ok || x->op==NOT) {
-            p->far=far;
-            p->expected=expected;
-        }
+        if (ok || x->op==NOT) p->expected=expected;
         if (x->op==NOT) ok=!ok;
         p->pos=start;
         break;
     }
     }
     if (ok && !p->fatal) return 1;
-    if (!p->fatal && p->pos>=p->far && (x->op<=ANY || x->op==NOT)) {
-        p->far=p->pos;
-        p->expected=x;
-    }
+    if (!p->fatal && (x->op<=ANY || x->op==NOT)) expect(&p->expected,p->pos,x);
     p->pos=start;
     p->tree.count=mark;
     return 0;
 }
+
+static void describe(const tr_expr *x,char *label,size_t size) {
+    int neg=x->op==NOT;
+    if (neg) x=x->a;
+    if (x->op==ANY || x->op>REF) {
+        snprintf(label,size,"%s",x->op==ANY?(neg?"end of input":"any byte"):
+                 "input permitted by lookahead");
+        return;
+    }
+    size_t n=0;
+    if (neg) { memcpy(label,"not ",4); n=4; }
+    label[n++]=x->op==SET?'[':'\'';
+    const unsigned char *s=(const unsigned char *)x->text;
+    while (*s) {
+        unsigned c=*s++;
+        char escaped[5]={(char)c,0};
+        if (c=='\n') strcpy(escaped,"\\n");
+        else if (c=='\r') strcpy(escaped,"\\r");
+        else if (c=='\t') strcpy(escaped,"\\t");
+        else if (c<32 || c>=127) snprintf(escaped,sizeof escaped,"\\x%02X",c);
+        else if (x->op!=SET && (c=='\\' || c=='\'')) {
+            escaped[0]='\\';
+            escaped[1]=(char)c;
+        }
+        size_t length=strlen(escaped);
+        if (n+length+5>size) { memcpy(label+n,"...",3); n+=3; break; }
+        memcpy(label+n,escaped,length);
+        n+=length;
+    }
+    label[n++]=x->op==SET?']':'\'';
+    label[n]=0;
+}
+
+static void describe_expected(const expectations *e,char *msg,size_t size) {
+    if (!e->count) return;
+    if (e->count==1 && e->items[0]->op==NOT && e->items[0]->a->op>REF) {
+        snprintf(msg,size,"unexpected input");
+        return;
+    }
+    size_t n=sizeof "expected "-1;
+    memcpy(msg,"expected ",n);
+    for (size_t i=0;i<e->count;i++) {
+        char label[48];
+        describe(e->items[i],label,sizeof label);
+        const char *separator=i?" or ":"";
+        size_t length=strlen(separator)+strlen(label);
+        if (n+length+sizeof " or ...">size) {
+            snprintf(msg+n,size-n," or ...");
+            return;
+        }
+        snprintf(msg+n,size-n,"%s%s",separator,label);
+        n+=length;
+    }
+    if (e->more) snprintf(msg+n,size-n," or ...");
+}
+
 void tr_drop(tr_tree *t) {
     if (t) { free(t->nodes); *t=(tr_tree){0}; }
 }
@@ -379,16 +482,17 @@ int tr_parse(const tr_grammar *g,const char *start,const char *input,tr_tree *ou
     parser p={.input=input};
     int ok=match(&p,root,0);
     if (ok && !input[p.pos]) { *out=p.tree; return 1; }
-    if (p.fatal) report(e,input,p.fatal_pos,p.fatal);
-    else {
+    if (p.fatal) {
+        char msg[160];
+        if (p.fatal_rule)
+            snprintf(msg,sizeof msg,"%s in rule %s",p.fatal,p.fatal_rule->text);
+        else snprintf(msg,sizeof msg,"%s",p.fatal);
+        report(e,input,p.fatal_pos,msg);
+    } else {
         char msg[160]="expected end of input";
-        if (p.expected && (!ok || p.far>p.pos)) {
-            const tr_expr *x=p.expected;
-            const char *fmt=x->op==SET?"expected [%s]":x->op==LIT?"expected '%s'":
-                x->op==NOT?"unexpected input%s":"expected any byte%s";
-            snprintf(msg,sizeof msg,fmt,x->op==ANY?"":x->text);
-        }
-        report(e,input,p.pos>p.far?p.pos:p.far,msg);
+        if (!ok || p.expected.pos>p.pos)
+            describe_expected(&p.expected,msg,sizeof msg);
+        report(e,input,p.pos>p.expected.pos?p.pos:p.expected.pos,msg);
     }
     tr_drop(&p.tree);
     return 0;
