@@ -32,7 +32,8 @@ class TestPrograms(unittest.TestCase):
         cls.addClassCleanup(temp.cleanup)
         cls.dir = Path(temp.name)
         for src in (ROOT / "examples").glob("*.dem"):
-            invoke(COMPILER, src, "-o", cls.dir / src.stem)
+            plugins = ["--plugin", src.with_name("affine.lua")] if src.stem == "calibrate" else []
+            invoke(COMPILER, *plugins, src, "-o", cls.dir / src.stem)
 
     def test_list(self):
         folder = self.dir / "files"

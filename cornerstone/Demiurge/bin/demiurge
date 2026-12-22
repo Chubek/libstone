@@ -4,18 +4,19 @@ use warnings;
 use FindBin qw($RealBin);
 use lib "$RealBin/../../NeoTMG/lib";
 use NeoTMG;
+use Encode qw(encode decode FB_CROAK);
 use Getopt::Long;
 use JSON::PP;
 use File::Temp qw(tempfile);
 use File::Basename qw(dirname);
 
 my $home="$RealBin/..";
-my (@include,$out,$help);
-my ($emit,$budget)=('python',100000);
-GetOptions('I=s@'=>\@include,'o=s'=>\$out,'emit=s'=>\$emit,'budget=i'=>\$budget,'help'=>\$help)
+my (@include,@plugins,$out,$help);
+my ($emit,$budget)=('mlvm',100000);
+GetOptions('plugin=s@'=>\@plugins,'I=s@'=>\@include,'o=s'=>\$out,'emit=s'=>\$emit,'budget=i'=>\$budget,'help'=>\$help)
     or die "bad arguments\n";
 if ($help || @ARGV!=1) {
-    print "usage: demiurge [-I dir] [--budget N] [--emit ast|hir|mull|mir|lir|python|dot|check] [-o file] source.dem\n";
+    print "usage: demiurge [-I dir] [--plugin file] [--budget N] [--emit ast|hir|mull|mir|lir|mlvm|schedule|semantic|python|dot|check|NAME] [-o file] source.dem\n";
     exit($help ? 0 : 2);
 }
 die "budget must be 1..10000000\n" unless $budget>=1 && $budget<=10000000;
@@ -23,11 +24,30 @@ my $sdk=NeoTMG->new;
 my $parser=$sdk->compile(NeoTMG::read_file("$home/src/declaration.nt"));
 my $json=JSON::PP->new->canonical->ascii->allow_nonref;
 sub pack_ir { return {kind=>$_[0],data=>NeoTMG::json($_[1])} }
+my $source=NeoTMG::read_file($ARGV[0]);
+my $spec='';
+my $manifest={libraries=>{},backends=>[],synthesis=>[]};
+sub extension {
+    my ($action,$key,$payload)=@_;
+    my $request=NeoTMG::json({action=>$action,key=>$key,payload=>$payload,
+                               plugins=>\@plugins,spec=>$spec});
+    return NeoTMG::command($request,'python3',"$home/SDK/extensions.py");
+}
+my $name='';
+if ($source =~ /^\s*\{!Demiurge\s*:\s*"([a-zA-Z_]\w*)"\s*\}/) {
+    $name=$1;
+    $spec=decode('UTF-8',$source,FB_CROAK);
+}
+if (@plugins || length $spec) {
+    $manifest=decode_json(extension('prepare',$name,undef));
+    $source=encode('UTF-8',$manifest->{source}) if length $spec;
+}
 sub parse_file {
-    my ($path)=@_;
+    my ($path,$content)=@_;
+    $content//=NeoTMG::read_file($path);
     my @ast;
     my $n=0;
-    for my $line (split /\n/,NeoTMG::read_file($path)) {
+    for my $line (split /\n/,$content) {
         ++$n;
         $line =~ s/\s+$//;
         next unless length $line;
@@ -78,9 +98,12 @@ sub link_units {
                     fail("cyclic dependency $file") if $active{$file};
                     next if $loaded{$file};
                     my ($path)=grep {-f} map {"$_/$file"} (dirname($ARGV[0]),@include,"$home/profiles","$home/std");
-                    fail("cannot find $file") unless $path;
+                    my $virtual=$ext eq 'dlib' ? $manifest->{libraries}{$m} : undef;
+                    fail("library conflicts with $path") if $path && defined $virtual;
+                    fail("cannot find $file") unless $path || defined $virtual;
                     local $active{$file}=1;
-                    $visit->(parse_file($path),$ext);
+                    $visit->(defined $virtual ? parse_file("<$file>",encode("UTF-8",$virtual))
+                                               : parse_file($path),$ext);
                     $where=$stmt->{at};
                     push @modules,$file;
                     $loaded{$file}=1;
@@ -135,12 +158,33 @@ sub elaborate {
         push @nodes,{at=>$where,ports=>[],%$node};
         return $slot;
     };
-    for my $stmt (@$body) {
+    my %methods=map {$_=>1} @{$manifest->{synthesis}};
+    my @queue=@$body;
+    while (@queue) {
+        my $stmt=shift @queue;
         $where=$stmt->{at};
         my ($k,@a)=($stmt->{key},@{$stmt->{args}});
         my $name=shift @a;
         my $arity=sub {fail("wrong argument count for $k") unless @a==$_[0]};
-        if ($k eq 'program') {
+        if ($k eq 'synth') {
+            ident($name);
+            my $method=shift @a // fail("expected synthesis method");
+            fail("unknown synthesis method $method") unless $methods{$method};
+            my $expansion=extension('synthesis',$method,{
+                name=>$name, args=>\@a, budget=>$budget, nodes=>\@nodes,
+                operators=>$ops, capabilities=>$h->{capabilities}, at=>$where
+            });
+            my $generated=parse_file("$where<$method>",$expansion);
+            fail("synthesis method must bind $name") unless @$generated;
+            for (@$generated) {
+                fail("invalid synthesis declaration $_->{key}")
+                    unless $_->{key}=~/^(let|derive|learn|const|map|filter|fold|ensure|distinct)$/;
+            }
+            fail("synthesis method must bind $name") unless grep {
+                $_->{key} ne 'distinct' && $_->{key} ne 'ensure' && ($_->{args}[0]//'') eq $name
+            } @$generated;
+            unshift @queue,@$generated;
+        } elsif ($k eq 'program') {
             fail("duplicate program") if $h->{name};
             $h->{name}=ident($name);
             fail("expected optional description") if @a>1;
@@ -388,19 +432,29 @@ for my $pair ([hir=>\&elaborate],[mir=>\&synthesize],[lir=>\&lower]) {
 }
 $sdk->register(pass=>demull=>sub {{kind=>'mull',data=>policy(decode_json($_[0]{data}))}});
 $sdk->register(pass=>dot=>sub {{kind=>'dot',data=>graph(decode_json($_[0]{data}))}});
-$sdk->register(pass=>python=>sub {
-    return {kind=>'python',data=>NeoTMG::command($_[0]{data},'python3',"$home/src/backend.py")};
-});
 my %pipeline=(ast=>[],hir=>['hir'],mull=>[qw(hir demull)],mir=>[qw(hir mir)],
-              lir=>[qw(hir mir lir)],dot=>[qw(hir mir lir dot)],
-              python=>[qw(hir mir lir python)],check=>[qw(hir mir lir python)]);
+              lir=>[qw(hir mir lir)],dot=>[qw(hir mir lir dot)]);
+for my $target (qw(mlvm schedule semantic python check)) {
+    my $backend=$target eq 'check' ? 'mlvm' : $target;
+    $sdk->register(pass=>"demiurge-$target"=>sub {
+        return {kind=>$backend,data=>NeoTMG::command($_[0]{data},'python3',"$home/src/backend.py",$backend)};
+    });
+    $pipeline{$target}=[qw(hir mir lir),"demiurge-$target"];
+}
+for my $target (@{$manifest->{backends}}) {
+    die "reserved target $target\n" if exists $pipeline{$target};
+    $sdk->register(pass=>"demiurge-$target"=>sub {
+        return {kind=>$target,data=>extension('backends',$target,decode_json($_[0]{data}))};
+    });
+    $pipeline{$target}=[qw(hir mir lir),"demiurge-$target"];
+}
 die "unknown target $emit\n" unless exists $pipeline{$emit};
-my $artifact=$sdk->pipeline(pack_ir('ast',parse_file($ARGV[0])),$pipeline{$emit});
+my $artifact=$sdk->pipeline(pack_ir('ast',parse_file($ARGV[0],$source)),$pipeline{$emit});
 exit 0 if $emit eq 'check';
 if (defined $out) {
     my ($fh,$path)=tempfile(DIR=>dirname($out),UNLINK=>1);
     print $fh $artifact->{data} or die "$path: $!";
     close $fh or die "$path: $!";
-    chmod 0755,$path or die "$path: $!" if $emit eq 'python';
+    chmod 0755,$path or die "$path: $!" if $emit eq 'python' || $emit eq 'mlvm';
     rename $path,$out or die "$out: $!";
 } else {print $artifact->{data}}

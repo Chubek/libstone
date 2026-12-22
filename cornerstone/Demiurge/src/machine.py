@@ -25,16 +25,6 @@ def verify(program):
     return types
 
 
-def execute(program):
-    verify(program)
-    env = {}
-    for dest, op, *args in program:
-        _, result, fn = ISA[op]
-        values = [env[a["ref"]] if isinstance(a, dict) and set(a) == {"ref"} else a for a in args]
-        env[dest] = checked(result, fn(*values))
-    return env
-
-
 def main():
     parser = argparse.ArgumentParser(prog=NAME, description=DESCRIPTION)
     parser.add_argument("file", nargs="?", type=argparse.FileType("r"), default=sys.stdin)

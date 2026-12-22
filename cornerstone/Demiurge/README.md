@@ -1,6 +1,7 @@
 # Demiurge
 
-Demiurge synthesizes standalone Python programs from typed dataflow graphs.
+Demiurge synthesizes programs from typed dataflow graphs. The default
+backend targets the demiurge.graph.v1 dialect on Novostone MLVM.
 Specify exact connections, leave ports open for search, request a conversion
 chain or give examples of a reduction. Profiles supply capabilities and
 libraries supply typed operations. One graph can drive multiple interfaces.
@@ -8,7 +9,7 @@ libraries supply typed operations. One graph can drive multiple interfaces.
 ## Build and run
 
 From `cornerstone/Demiurge`, use a C++20 compiler, Make, Perl 5.20+ with core
-modules, and Python 3.9+. Keep NeoTMG and Firestone in their repository
+modules, and Python 3.9+. Keep NeoTMG, Firestone, Headstone CCAMR and Novostone MLVM in their repository
 locations. No CPAN or pip packages are needed.
 
     make test
@@ -20,7 +21,16 @@ locations. No CPAN or pip packages are needed.
     bin/demiurge examples/library.dem -o build/scores.py
     PYTHONPATH=build python3 -c 'import scores; print(scores.run(scores=[1,-2,3]))'
 
-The generated files need Python alone. Interactive modes also require Tk
+Default executables use Python and build/libdemiurge.so. Override the
+runtime location with LDEMIURGE. Use --emit python for direct Python output.
+See the [SDK guide](SDK/README.md) for CCAMR specifications, library and
+synthesis extensions, custom backends and the C ABI.
+
+    bin/demiurge examples/ls.lua -o build/ls
+    bin/demiurge --plugin examples/affine.lua examples/calibrate.dem -o build/cal
+    build/cal -7
+
+Interactive modes also require Tk
 and a display for GUI, or curses and a terminal for TUI. Use arrows or j/k,
 Enter and q in the TUI. GUI is the default when both are available.
 
@@ -65,6 +75,7 @@ and at least one emit or opcode.
 | `fold n add ys zero` | Left fold with a named seed and a binary operator. |
 | `ensure ok "message"` | Check a Bool as soon as its producer runs. |
 | `button "Add" fieldName newValue` | Replace a field with a same-typed value computed from the current state. |
+| `synth x method args` | Bind the result of an SDK synthesis method. |
 | `emit x y` | Emit values in order. Lists print one item per line. |
 | `opcode plus add` | Define an instruction of an IR machine. |
 
@@ -80,10 +91,10 @@ The compiler uses NeoTMG's SDK to compile `src/declaration.nt` and register
 ordered artifact passes. The HIR pass links declarations and types ports.
 The MIR pass generates MuLL calls, executes them in LibDSL's embedded runtime
 and reads the witnesses from LibSynth. LIR schedules live computations,
-separating interface inputs from operations. The Python pass emits and
-syntax-checks standalone source. Inspect intermediate artifacts with
+separating interface inputs from operations. MLVM parses, lowers, verifies and serializes the
+execution schedule. The host generator checks the executable syntax. Inspect intermediate artifacts with
 `bin/demiurge --emit STAGE examples/discover.dem` using ast, hir, mull, mir,
-lir, dot, python or check. The check target runs through code generation
+lir, dot, schedule, semantic, mlvm, python or check. The check target runs through code generation
 without writing output. Pipe mull output into build/engine to replay search.
 DOT output describes scheduled data dependencies.
 
@@ -136,7 +147,7 @@ ranking and HTML escaping, try [report.dem](examples/report.dem).
     printf '%s\n' Tea Coffee TEA | build/report --limit 1
 
 This prints `<ul><li>tea</li></ul>`. The generated program carries the
-helpers its operations need and runs independently of the source tree.
+helpers its operations need and uses the shared runtime by default.
 
 Resolve modules by name from the source directory, then each -I directory,
 then profiles and std. Repeated dependencies load once. Cycles, conflicting
@@ -161,8 +172,7 @@ declared in application sources. Implementations are trusted Python expressions
 with positional operands a0, a1 and so on. The generated prelude provides
 standard modules including math, re, json, csv, itertools and pathlib.Path.
 Only run programs generated from trusted sources and module directories.
-Profiles combine existing capabilities. New UI implementations or output
-languages require backend code.
+Profiles combine existing capabilities. Use SDK backend registrations to add output languages.
 
 ## Defining an intermediate language
 
