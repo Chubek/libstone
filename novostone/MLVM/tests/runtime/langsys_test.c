@@ -43,5 +43,22 @@ int main(void) {
     r = mlvm_rt_run(extra, NULL, NULL, NULL, 0);
     assert(r.kind == MLVM_RT_VALIDATION && r.valid);
     assert(mlvm_rt_run(extra, &data, NULL, NULL, 0).kind == MLVM_RT_INVALID_ARGUMENT);
+    {
+        const char *bad_keys[] = {"data", NULL};
+        mlvm_rt_value bad_items[] = {{MLVM_RT_INT, 0, NULL, NULL},
+                                     {MLVM_RT_INT, 0, NULL, NULL}};
+        mlvm_rt_value bad = {MLVM_RT_DICT, 2, bad_keys, bad_items};
+        mlvm_rt_kernel invalid = {"bad", "runtime", "analysis", NULL, 1, 0};
+        assert(mlvm_rt_run(extra, &bad, NULL, NULL, 0).kind == MLVM_RT_INVALID_ARGUMENT);
+        bad_keys[1] = "data";
+        assert(mlvm_rt_run(extra, &bad, NULL, NULL, 0).kind == MLVM_RT_INVALID_ARGUMENT);
+        assert(mlvm_rt_run(&invalid, NULL, NULL, NULL, 0).kind == MLVM_RT_INVALID_ARGUMENT);
+        bad_keys[0] = "x";
+        bad_keys[1] = NULL;
+        payload.items = &bad;
+        assert(mlvm_rt_run(extra, &payload, "validate_input", NULL, 0).kind == MLVM_RT_INVALID_ARGUMENT);
+        bad_keys[1] = "x";
+        assert(mlvm_rt_run(extra, &payload, "summarize", sorted, 2).kind == MLVM_RT_INVALID_ARGUMENT);
+    }
     return 0;
 }

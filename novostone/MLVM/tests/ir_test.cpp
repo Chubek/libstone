@@ -73,6 +73,7 @@ Value source(const char *text, bool check = false)
 
 int main()
 {
+    assert(mlvm_ir_get_level(nullptr) == MLVM_IR_INVALID);
     const auto registry = run("list_dialects");
     const auto *dialects = success(registry);
     assert(dialects->kind == MLVM_K_ARRAY && dialects->as.array.len == 3);
@@ -83,11 +84,14 @@ int main()
                        "local function f(y) if y > 0 then return x + y end return 0 end\n"
                        "return f(22)", true);
     auto ast = create("parse", nullptr, text.get());
+    assert(mlvm_ir_get_level(ast.get()) == MLVM_IR_AST);
     text.reset();
     success(run("verify", ast.get()));
     assert(equals(get(success(run("project", ast.get())), "level"), "ast"));
 
     auto semantic = create("lower", ast.get());
+    assert(mlvm_ir_get_level(semantic.get()) == MLVM_IR_SEMANTIC);
+    assert(mlvm_ir_get_level(ast.get()) == MLVM_IR_AST);
     success(run("verify", semantic.get()));
     const auto semantic_projection = run("project", semantic.get());
     const auto *projection = success(semantic_projection);
@@ -118,6 +122,7 @@ int main()
     assert(equals(get(success(serialized_again), "bytes"), get(success(package), "bytes")->as.string));
 
     auto bytecode = create("lower", decoded.get());
+    assert(mlvm_ir_get_level(bytecode.get()) == MLVM_IR_BYTECODE);
     success(run("verify", bytecode.get()));
     assert(equals(get(success(run("project", bytecode.get())), "level"), "bytecode"));
     const auto arithmetic = run("execute", bytecode.get());

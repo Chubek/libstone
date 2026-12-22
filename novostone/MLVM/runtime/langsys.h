@@ -107,12 +107,23 @@ static inline mlvm_rt_result mlvm_rt_run(const mlvm_rt_kernel *kernel,
     mlvm_rt_result r = {0};
     const mlvm_rt_value *data;
     size_t i, j;
-    if (!kernel || !kernel->operation_count || (payload && payload->kind != MLVM_RT_DICT)) {
+    if (!kernel || !kernel->operation_count || !kernel->operations ||
+        (payload && payload->kind != MLVM_RT_DICT)) {
         r.kind = MLVM_RT_INVALID_ARGUMENT; return r;
     }
     if (!payload) payload = &empty;
     if (payload->length && (!payload->keys || !payload->items)) {
         r.kind = MLVM_RT_INVALID_ARGUMENT; return r;
+    }
+    for (i = 0; i < kernel->operation_count; ++i) {
+        if (!kernel->operations[i]) { r.kind = MLVM_RT_INVALID_ARGUMENT; return r; }
+    }
+    for (i = 0; i < payload->length; ++i) {
+        if (!payload->keys[i]) { r.kind = MLVM_RT_INVALID_ARGUMENT; return r; }
+        for (j = 0; j < i; ++j)
+            if (!strcmp(payload->keys[i], payload->keys[j])) {
+                r.kind = MLVM_RT_INVALID_ARGUMENT; return r;
+            }
     }
     r.operation = operation ? operation : kernel->operations[0];
     for (i = 0; i < kernel->operation_count; ++i)
@@ -122,13 +133,21 @@ static inline mlvm_rt_result mlvm_rt_run(const mlvm_rt_kernel *kernel,
     }
     data = payload;
     for (i = 0; i < payload->length; ++i) {
-        if (!payload->keys[i]) { r.kind = MLVM_RT_INVALID_ARGUMENT; return r; }
-        if (!strcmp(payload->keys[i], "data")) { data = &payload->items[i]; break; }
+        if (!strcmp(payload->keys[i], "data")) data = &payload->items[i];
     }
     r.data = data;
     r.type_name = mlvm_rt_type_name(data->kind);
     if (!r.type_name || (data->kind == MLVM_RT_DICT && data->length && !data->keys)) {
         r.kind = MLVM_RT_INVALID_ARGUMENT; return r;
+    }
+    if (data->kind == MLVM_RT_DICT) {
+        for (i = 0; i < data->length; ++i) {
+            if (!data->keys[i]) { r.kind = MLVM_RT_INVALID_ARGUMENT; return r; }
+            for (j = 0; j < i; ++j)
+                if (!strcmp(data->keys[i], data->keys[j])) {
+                    r.kind = MLVM_RT_INVALID_ARGUMENT; return r;
+                }
+        }
     }
     if (!strcmp(r.operation, "validate_input")) {
         r.kind = MLVM_RT_VALIDATION;

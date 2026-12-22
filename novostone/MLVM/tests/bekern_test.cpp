@@ -78,9 +78,70 @@ void test_machine_ir()
     auto selection = result("bekern.isel.instruction_selection", "select_instructions", payload.get());
     const auto selected = items(get(selection.get(), "instructions"));
     check(selected.size() == 2 && text(get(selected[1], "opcode")) == "ADD",
-          "instruction selection did not use the requested pattern");
+           "instruction selection did not use the requested pattern");
+    check(text(items(get(selected[1], "defs")).front()) == "v1" &&
+          text(items(get(selected[1], "uses")).front()) == "v0",
+          "selection must preserve machine operands");
     check(text(get(items(get(payload.get(), "instructions"))[1], "opcode")) == "add",
           "BEKERN mutated caller data");
+}
+
+void test_selection_order_and_rules()
+{
+    auto payload = object();
+    auto input = array();
+    push(input.get(), instruction("add", "v0", "v1"));
+    push(input.get(), instruction("ADD", "v0", "v1"));
+    put(payload.get(), "instructions", std::move(input));
+    auto patterns = object();
+    put(patterns.get(), "add", string("ADD"));
+    put(payload.get(), "patterns", std::move(patterns));
+    auto selected = result("bekern.isel.instruction_selection", "select_instructions", payload.get());
+    const auto output = items(get(selected.get(), "instructions"));
+    check(has_integer(get(selected.get(), "matched"), 1) &&
+          text(get(output[0], "opcode")) == "ADD" &&
+          text(items(get(output[0], "uses")).front()) == "v1",
+          "scalar rules must preserve operands and count per-instruction changes");
+
+    auto universal = object();
+    auto program = object();
+    auto blocks = array();
+    for (const auto *id : {"z", "a"}) {
+        auto block = object();
+        put(block.get(), "id", string(id));
+        push(blocks.get(), std::move(block));
+    }
+    put(program.get(), "blocks", std::move(blocks));
+    put(program.get(), "entry", string("z"));
+    auto operations = array();
+    for (const auto *id : {"first", "second", "third"}) {
+        auto op = object();
+        put(op.get(), "id", string(id));
+        put(op.get(), "block", string(std::string_view(id) == "third" ? "a" : "z"));
+        push(operations.get(), std::move(op));
+    }
+    put(program.get(), "operations", std::move(operations));
+    put(universal.get(), "program", std::move(program));
+    auto matches = array();
+    for (const auto *id : {"third", "second", "first"}) {
+        auto match = object();
+        put(match.get(), "id", string(id));
+        auto covers = array();
+        push(covers.get(), string(id));
+        put(match.get(), "covers", std::move(covers));
+        push(matches.get(), std::move(match));
+    }
+    put(universal.get(), "matches", std::move(matches));
+    auto result_value = result("bekern.isel.instruction_selection", "cover_dag", universal.get());
+    const auto emitted = items(get(result_value.get(), "instructions"));
+    check(emitted.size() == 3 && text(get(emitted[0], "match")) == "first" &&
+          text(get(emitted[1], "match")) == "second" &&
+          text(get(emitted[2], "match")) == "third",
+          "machine instructions must follow block and operation order");
+    put(get(universal.get(), "program"), "entry", string("missing"));
+    auto invalid = run("bekern.isel.instruction_selection", "cover_dag", universal.get());
+    check(text(get(get(invalid.get(), "result"), "status")) == "error",
+          "unknown program entry must be rejected");
 }
 
 void test_target_operations()
@@ -326,6 +387,7 @@ void test_universal_selection()
 int main()
 {
     test_machine_ir();
+    test_selection_order_and_rules();
     test_target_operations();
     test_rv64i_text();
     test_native_artifacts();

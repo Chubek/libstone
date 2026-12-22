@@ -317,11 +317,27 @@ Value simple_select(const mlvm_k_value *payload)
     size_t matched = 0;
     for (const auto *instruction : input) {
         const auto *selected = get(rules, opcode(instruction));
-        if (selected && std::none_of(input.begin(), input.end(), [&](const auto *original) {
-                return equal(original, selected);
-            }))
+        Value lowered;
+        if (selected && instruction->kind == MLVM_K_OBJECT) {
+            lowered = clone(instruction);
+            if (selected->kind == MLVM_K_STRING) {
+                put(lowered.get(), "opcode", clone(selected));
+            } else if (selected->kind == MLVM_K_OBJECT) {
+                for (size_t i = 0; i < selected->as.object.len; ++i)
+                    put(lowered.get(), selected->as.object.keys[i], clone(selected->as.object.values[i]));
+            } else {
+                throw std::invalid_argument("selection rule must be a string or mapping");
+            }
+        } else if (selected) {
+            if (selected->kind != MLVM_K_STRING && selected->kind != MLVM_K_OBJECT)
+                throw std::invalid_argument("selection rule must be a string or mapping");
+            lowered = clone(selected);
+        } else {
+            lowered = clone(instruction);
+        }
+        if (selected && !equal(instruction, lowered.get()))
             ++matched;
-        push(output.get(), clone(selected ? selected : instruction));
+        push(output.get(), std::move(lowered));
     }
     auto result = object();
     put(result.get(), "instructions", std::move(output));
@@ -534,8 +550,9 @@ UniversalProgram normalize_program(const mlvm_k_value *program, const mlvm_k_val
         set_default(operation.get(), "opcode", opcode ? clone(opcode) : string("op" + std::to_string(i)));
     }
     const auto entry = result.block_index.find(value_string(get(program, "entry"), result.block_ids.front()));
-    if (entry != result.block_index.end())
-        result.entry = entry->second;
+    if (entry == result.block_index.end())
+        throw std::invalid_argument("program entry references unknown block");
+    result.entry = entry->second;
     if (is_array(locations) && truthy(locations))
         result.locations = string_list(locations);
     else if (const auto *stored = get(program, "locations"))
@@ -795,8 +812,15 @@ public:
             put(placements.get(), matches[index].id, string(program.block_ids[best->places[index]]));
         }
         auto emission_order = best->selected;
+        std::vector<size_t> block_rank(program.block_ids.size());
+        for (size_t i = 0; i < best->order.size(); ++i)
+            block_rank[best->order[i]] = i;
         std::stable_sort(emission_order.begin(), emission_order.end(), [&](size_t a, size_t b) {
-            return program.block_ids[best->places[a]] < program.block_ids[best->places[b]];
+            const auto left = block_rank[best->places[a]];
+            const auto right = block_rank[best->places[b]];
+            if (left != right)
+                return left < right;
+            return matches[a].covers.front() < matches[b].covers.front();
         });
         for (const auto index : emission_order) {
             const auto &match = matches[index];

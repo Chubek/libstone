@@ -228,7 +228,7 @@ std::pair<std::set<std::string>, std::set<std::string>> uses_defs(const mlvm_k_v
         }
     }
     for (size_t i = first_use; i < arguments.size(); ++i)
-        if (arguments[i] && !defs.contains(*arguments[i]))
+        if (arguments[i])
             uses.insert(*arguments[i]);
     return {std::move(uses), std::move(defs)};
 }
@@ -416,6 +416,11 @@ Interference interference_graph(const std::vector<Value> &intervals)
             {endpoint(interval, "start"), endpoint(interval, "end")};
     }
     Interference graph;
+    for (const auto &[name, unused] : bounds) {
+        (void)unused;
+        graph.neighbors.try_emplace(name);
+        graph.nodes.push_back(name);
+    }
     for (auto left = bounds.begin(); left != bounds.end(); ++left)
         for (auto right = std::next(left); right != bounds.end(); ++right)
             if (left->second.first <= right->second.second &&
@@ -456,53 +461,46 @@ Value allocate(const mlvm_k_value *payload, bool graph_coloring)
             std::stable_sort(graph.nodes.begin(), graph.nodes.end(), [&](const auto &a, const auto &b) {
                 return graph.neighbors.at(a).size() > graph.neighbors.at(b).size();
             });
-            std::map<std::string, std::string> colors;
+            std::map<std::string, std::optional<std::string>> colors;
             for (const auto &name : graph.nodes) {
                 std::set<std::string> forbidden;
                 for (const auto &neighbor : graph.neighbors.at(name))
-                    if (const auto color = colors.find(neighbor); color != colors.end())
-                        forbidden.insert(color->second);
+                    if (const auto color = colors.find(neighbor);
+                        color != colors.end() && color->second)
+                        forbidden.insert(*color->second);
                 const auto candidate = std::find_if(available.begin(), available.end(),
                     [&](const auto &reg) { return !forbidden.contains(reg); });
-                colors[name] = candidate == available.end() ? "spill" : *candidate;
+                colors[name] = candidate == available.end() ? std::nullopt :
+                    std::optional<std::string>(*candidate);
             }
-            auto replacements = available;
-            std::sort(replacements.rbegin(), replacements.rend());
-            for (const auto &interval : intervals) {
-                const auto *name = get(interval.get(), "name");
-                const auto mapped = colors.find(name ? value_string(name) : "");
-                if (mapped == colors.end() || mapped->second != "spill")
-                    continue;
-                const auto replacement = std::find_if(replacements.begin(), replacements.end(),
-                    [&](const auto &reg) {
-                        return std::none_of(colors.begin(), colors.end(),
-                            [&](const auto &item) { return item.second == reg; });
-                    });
-                if (replacement != replacements.end())
-                    mapped->second = *replacement;
-            }
-            // The original graph result omits uncolored nodes from both fields.
             for (const auto &name : graph.nodes)
-                if (colors.at(name) != "spill")
-                    put(assignment.get(), name, string(colors.at(name)));
+                if (colors.at(name))
+                    put(assignment.get(), name, string(*colors.at(name)));
+                else
+                    spills.push_back(name);
             active_names = available;
         } else {
-            std::vector<const mlvm_k_value *> active;
+            std::vector<std::pair<const mlvm_k_value *, std::string>> active;
             for (const auto &interval : intervals) {
                 const auto start = endpoint(interval.get(), "start");
-                std::erase_if(active, [&](const auto *item) {
-                    return as_integer(required(item, "end"), 0) < start;
+                std::erase_if(active, [&](const auto &item) {
+                    return as_integer(required(item.first, "end"), 0) < start;
                 });
                 auto name = value_string(required(interval.get(), "name"));
-                if (active.size() < available.size()) {
-                    put(assignment.get(), name, string(available[active.size()]));
-                    active.push_back(interval.get());
+                const auto free = std::find_if(available.begin(), available.end(), [&](const auto &reg) {
+                    return std::none_of(active.begin(), active.end(), [&](const auto &item) {
+                        return item.second == reg;
+                    });
+                });
+                if (free != available.end()) {
+                    put(assignment.get(), name, string(*free));
+                    active.emplace_back(interval.get(), *free);
                 } else {
                     spills.push_back(std::move(name));
                 }
             }
-            for (const auto *interval : active)
-                active_names.push_back(value_string(required(interval, "name")));
+            for (const auto &interval : active)
+                active_names.push_back(value_string(required(interval.first, "name")));
         }
     }
     put(result.get(), "assignment", std::move(assignment));

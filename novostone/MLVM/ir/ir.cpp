@@ -481,3 +481,15 @@ extern "C" void mlvm_ir_free(mlvm_ir_module *module)
 {
     delete module;
 }
+
+extern "C" mlvm_ir_level mlvm_ir_get_level(const mlvm_ir_module *module)
+{
+    if (!module)
+        return MLVM_IR_INVALID;
+    switch (level(*module)) {
+    case Level::ast: return MLVM_IR_AST;
+    case Level::semantic: return MLVM_IR_SEMANTIC;
+    case Level::bytecode: return MLVM_IR_BYTECODE;
+    }
+    return MLVM_IR_INVALID;
+}

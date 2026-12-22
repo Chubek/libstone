@@ -10,6 +10,17 @@ extern "C" {
 /* Immutable native IR. Release using mlvm_ir_free(). */
 typedef struct mlvm_ir_module mlvm_ir_module;
 
+/* The level is immutable for the lifetime of a handle. INVALID is returned
+ * for a NULL handle. Lowering creates a new handle, leaving its input intact. */
+typedef enum {
+    MLVM_IR_INVALID = 0,
+    MLVM_IR_AST,
+    MLVM_IR_SEMANTIC,
+    MLVM_IR_BYTECODE
+} mlvm_ir_level;
+
+mlvm_ir_level mlvm_ir_get_level(const mlvm_ir_module *module);
+
 /*
  * Return an owned {status, operation, value, diagnostics} object. NULL means
  * the call could not construct a result. Release it using mlvm_k_free().

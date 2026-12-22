@@ -139,6 +139,7 @@ install(FILES coverage.json capabilities.json DESTINATION ${CMAKE_INSTALL_DATADI
 install(FILES ilkern/ilkern.h ilkern/modules.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/ilkern)
 install(FILES bekern/bekern.h bekern/modules.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/bekern)
 install(FILES graphics/graphics.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/graphics)
+install(FILES dialect/sdk.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/dialect)
 install(DIRECTORY analyzer concurrency extcc ffi generator interop interp
   intrinsics ir memory optimization polyhedral runtime support transformer validator
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM
@@ -206,6 +207,9 @@ if((CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND BUILD_TESTING) OR NOV
     add_test(NAME "mlvm_${name}" COMMAND "mlvm_test_${name}")
   endfunction()
 
+  mlvm_cpp_test(dialect_sdk mlvm)
+  target_include_directories(mlvm_test_dialect_sdk PRIVATE "${mlvm_repository}/firestone")
+
   add_executable(mlvm_test_ilkern tests/ilkern_test.cpp)
   target_compile_features(mlvm_test_ilkern PRIVATE cxx_std_20)
   target_link_libraries(mlvm_test_ilkern PRIVATE MLVM::ilkern)
@@ -224,8 +228,12 @@ if((CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND BUILD_TESTING) OR NOV
     target_compile_definitions(mlvm_test_bekern PRIVATE MLVM_HAVE_SANDSTONE)
   endif()
   add_test(NAME mlvm_bekern COMMAND mlvm_test_bekern)
+  mlvm_cpp_test(regalloc_schedule bekern)
+  mlvm_cpp_test(amd64_abi bekern)
 
   mlvm_cpp_test(ir ir)
+  mlvm_cpp_test(pass_manager mlvm)
+  mlvm_cpp_test(optimization_safety ilkern)
   mlvm_cpp_test(graphics graphics)
   mlvm_cpp_test(superoptimizer superoptimizer)
   mlvm_cpp_test(pgo ilkern)
@@ -282,6 +290,12 @@ if((CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND BUILD_TESTING) OR NOV
       "-DVMWEAVE=${mlvm_vmweave}" "-DCC=${CMAKE_C_COMPILER}"
       "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/libdsl-vmweave/$<CONFIG>"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/arithmetic.cmake")
+    if(TARGET mlvm_cli AND Python3_Interpreter_FOUND)
+      add_test(NAME mlvm_arithmetic_differential COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/arithmetic_differential.py"
+        "$<TARGET_FILE:mlvm_sexpr_compile>" "$<TARGET_FILE:mlvm_cli>"
+        "${mlvm_vmweave}" "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}/examples")
+    endif()
   endif()
 
   if(mlvm_enable_sandstone AND NOT CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_NAME STREQUAL "Linux"

@@ -34,3 +34,19 @@ document operand and result types, region structure, successor arguments and
 effects before relying on it in a rewrite. In particular, effect-free
 arithmetic and operations that may trap, read memory or perform I/O require
 different rewrite rules.
+
+## C++ dialect schema SDK
+
+`MLVM/dialect/sdk.hpp` provides a header-only `mlvm::dialect::Dialect`
+registry. Declare fully qualified operations with exact operand and result
+type names, region and successor counts, and explicit effects (`pure` must be
+used alone). `verify` checks an instance against that signature; it does not
+check SSA, region contents, successor arguments, or effect semantics.
+`reflect` returns a Firestone LibMeta `MetaObject` with fields `name`,
+`operands`, `results`, `regions`, `successors`, and `effects`, suitable for
+macro-time inspection. Registration does not extend the CCAMR IR or provide
+parsing, execution, or lowering.
+
+Consumers need C++17 and Firestone's LibMeta headers (e.g. link their CMake
+target to `MLVM::mlvm` and `Firestone::meta`). An installed MLVM package does
+not itself install or find Firestone.

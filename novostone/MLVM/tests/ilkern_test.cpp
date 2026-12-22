@@ -1,9 +1,11 @@
 #include "MLVM/ilkern/ilkern.h"
 
 #include <cstdlib>
+#include <initializer_list>
 #include <iostream>
 #include <memory>
 #include <string_view>
+#include <utility>
 
 namespace {
 
@@ -33,6 +35,22 @@ const mlvm_k_value *field(const mlvm_k_value *tree, const char *key)
 bool equals(const mlvm_k_value *value, std::string_view expected)
 {
     return value->kind == MLVM_K_STRING && value->as.string == expected;
+}
+
+bool contains(const mlvm_k_value *array, std::string_view expected)
+{
+    for (size_t i = 0; i < array->as.array.len; ++i)
+        if (equals(array->as.array.items[i], expected))
+            return true;
+    return false;
+}
+
+mlvm_k_value *str_array(std::initializer_list<const char *> values)
+{
+    auto result = own(mlvm_k_new(MLVM_K_ARRAY));
+    for (auto value : values)
+        check(mlvm_k_push(result.get(), mlvm_k_string(value)), "append string");
+    return result.release();
 }
 
 void set(mlvm_k_value *tree, const char *key, mlvm_k_value *value)
@@ -264,6 +282,102 @@ int main()
     const auto universal = own(mlvm_ilkern_run("ilkern.backend.isel_suite", selection_input.get(), operation.get()));
     check(equals(field(field(result_value(universal), "machine_ir"), "status"), "sat"),
           "ILKERN's universal selector did not run the native solver");
+
+    // A diamond with edge-specific phi uses and an unreachable predecessor.
+    auto cfg = own(mlvm_k_new(MLVM_K_OBJECT));
+    auto functions = own(mlvm_k_new(MLVM_K_ARRAY));
+    auto fn = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(fn.get(), "name", mlvm_k_string("f"));
+    set(fn.get(), "entry", mlvm_k_string("entry"));
+    auto blocks = own(mlvm_k_new(MLVM_K_ARRAY));
+    auto add_block = [&](const char *name, std::initializer_list<const char *> successors,
+                         mlvm_k_value *instructions) {
+        auto block = own(mlvm_k_new(MLVM_K_OBJECT));
+        set(block.get(), "name", mlvm_k_string(name));
+        set(block.get(), "successors", str_array(successors));
+        set(block.get(), "instructions", instructions);
+        check(mlvm_k_push(blocks.get(), block.release()), "append block");
+    };
+    auto empty = [] { return mlvm_k_new(MLVM_K_ARRAY); };
+    add_block("entry", {"left", "right"}, empty());
+    add_block("left", {"join"}, empty());
+    add_block("right", {"join"}, empty());
+    add_block("dead", {"join"}, empty());
+    auto phi_instructions = own(empty());
+    auto phi = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(phi.get(), "op", mlvm_k_string("phi"));
+    set(phi.get(), "result", mlvm_k_string("z"));
+    auto incoming = own(empty());
+    for (auto pair : {std::pair{"left", "x"}, std::pair{"right", "y"},
+                      std::pair{"dead", "q"}}) {
+        auto edge = own(mlvm_k_new(MLVM_K_OBJECT));
+        set(edge.get(), "block", mlvm_k_string(pair.first));
+        set(edge.get(), "value", mlvm_k_string(pair.second));
+        check(mlvm_k_push(incoming.get(), edge.release()), "append incoming");
+    }
+    set(phi.get(), "incoming", incoming.release());
+    check(mlvm_k_push(phi_instructions.get(), phi.release()), "append phi");
+    add_block("join", {}, phi_instructions.release());
+    set(fn.get(), "blocks", blocks.release());
+    check(mlvm_k_push(functions.get(), fn.release()), "append function");
+    set(cfg.get(), "functions", functions.release());
+    operation = options("solve_liveness");
+    auto live = own(mlvm_ilkern_run("ilkern.analysis.dataflow_facts", cfg.get(), operation.get()));
+    auto facts = field(field(result_value(live), "liveness"), "f");
+    check(contains(field(field(facts, "left"), "live_out"), "x") &&
+          !contains(field(field(facts, "left"), "live_out"), "y") &&
+          contains(field(field(facts, "right"), "live_out"), "y") &&
+          !contains(field(field(facts, "join"), "live_in"), "x"),
+          "phi operands must be live on their incoming edges only");
+    operation = options("compute_frontiers");
+    auto frontier = own(mlvm_ilkern_run("ilkern.graphs.dominance", cfg.get(), operation.get()));
+    const auto *frontiers = field(field(result_value(frontier), "frontiers"), "f");
+    check(contains(field(frontiers, "left"), "join") &&
+          !mlvm_k_get(frontiers, "dead"), "unreachable predecessors polluted dominance frontier");
+    operation = options("check_dominance");
+    set(cfg.get(), "a", mlvm_k_string("missing"));
+    set(cfg.get(), "b", mlvm_k_string("missing"));
+    auto query = own(mlvm_ilkern_run("ilkern.graphs.dominance", cfg.get(), operation.get()));
+    check(!field(field(result_value(query), "dominates"), "f")->as.boolean,
+          "unknown blocks must not dominate themselves");
+
+    auto mutable_fn = const_cast<mlvm_k_value *>(field(cfg.get(), "functions")->as.array.items[0]);
+    auto join = const_cast<mlvm_k_value *>(field(mutable_fn, "blocks")->as.array.items[4]);
+    auto reordered = own(empty());
+    auto nop = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(nop.get(), "op", mlvm_k_string("nop"));
+    check(mlvm_k_push(reordered.get(), nop.release()), "append nop");
+    check(mlvm_k_push(reordered.get(), mlvm_k_clone(field(join, "instructions")->as.array.items[0])),
+          "append reordered phi");
+    set(join, "instructions", reordered.release());
+    operation = options("check_phi_consistency");
+    auto verified = own(mlvm_ilkern_run("ilkern.verify.ir_verifier", cfg.get(), operation.get()));
+    check(!field(result_value(verified), "valid")->as.boolean &&
+          equals(field(field(result_value(verified), "diagnostics")->as.array.items[0], "code"),
+                 "phi-not-at-start"), "phi ordering was not verified");
+
+    auto loop_cfg = own(mlvm_k_new(MLVM_K_OBJECT));
+    auto loop_functions = own(mlvm_k_new(MLVM_K_ARRAY));
+    auto loop_fn = own(mlvm_k_new(MLVM_K_OBJECT));
+    set(loop_fn.get(), "name", mlvm_k_string("loop"));
+    auto loop_blocks = own(mlvm_k_new(MLVM_K_ARRAY));
+    auto loop_block = [&](const char *name, std::initializer_list<const char *> successors) {
+        auto block = own(mlvm_k_new(MLVM_K_OBJECT));
+        set(block.get(), "name", mlvm_k_string(name));
+        set(block.get(), "successors", str_array(successors));
+        check(mlvm_k_push(loop_blocks.get(), block.release()), "append loop block");
+    };
+    loop_block("entry", {"header"});
+    loop_block("header", {"latch1", "latch2"});
+    loop_block("latch1", {"header"});
+    loop_block("latch2", {"header"});
+    set(loop_fn.get(), "blocks", loop_blocks.release());
+    check(mlvm_k_push(loop_functions.get(), loop_fn.release()), "append loop function");
+    set(loop_cfg.get(), "functions", loop_functions.release());
+    operation = options("compute_loop_depth");
+    auto depths = own(mlvm_ilkern_run("ilkern.graphs.loop_nest", loop_cfg.get(), operation.get()));
+    check(field(field(field(result_value(depths), "loop_depth"), "loop"), "header")->as.integer == 1,
+          "multiple latches must not count as nested loops");
 
     check(!mlvm_ilkern_run("missing.kernel", nullptr, nullptr), "unknown name should return NULL");
 }

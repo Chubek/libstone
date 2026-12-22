@@ -377,8 +377,11 @@ Value dominance(std::string_view operation, Json input, Json payload)
             continue;
         auto graph = make_graph(function, true);
         auto parents = dominators(graph);
+        const auto reachable_order = reverse_postorder(graph);
+        const Names reachable(reachable_order.begin(), reachable_order.end());
         if (query) {
-            put(report.get(), name, boolean(dominates(parents, left, right)));
+            put(report.get(), name, boolean(reachable.contains(left) && reachable.contains(right) &&
+                                            dominates(parents, left, right)));
         } else if (operation == "compute_dominators") {
             auto idom = object(), children = object();
             std::map<std::string, Names> child_sets;
@@ -395,10 +398,12 @@ Value dominance(std::string_view operation, Json input, Json payload)
         } else {
             std::map<std::string, Names> frontiers;
             for (const auto &[label, block] : graph.blocks) {
-                if (block.predecessors.size() < 2)
+                if (!reachable.contains(label))
                     continue;
                 auto stop = parents.find(label);
                 for (auto predecessor : block.predecessors) {
+                    if (!reachable.contains(predecessor))
+                        continue;
                     while (stop == parents.end() || predecessor != stop->second) {
                         frontiers[predecessor].insert(label);
                         auto parent = parents.find(predecessor);
@@ -547,9 +552,12 @@ Value loop_nest(std::string_view operation, Json input)
             put(report.get(), name, loop_json(loops));
         } else if (operation == "compute_loop_depth") {
             auto depths = object();
+            std::map<std::string, Names> bodies;
+            for (const auto &loop : loops)
+                bodies[loop.header].insert(loop.body.begin(), loop.body.end());
             for (auto block : items(get(function, "blocks"))) {
                 auto label = block_name(block);
-                auto depth = std::ranges::count_if(loops, [&](const auto &loop) { return loop.body.contains(label); });
+                auto depth = std::ranges::count_if(bodies, [&](const auto &loop) { return loop.second.contains(label); });
                 put(depths.get(), label, integer(depth));
             }
             put(report.get(), name, std::move(depths));
@@ -1050,9 +1058,15 @@ void verify_phis(Json input, mlvm_k_value *diagnostics)
         for (auto block : items(get(function, "blocks"))) {
             auto label = block_name(block);
             const auto &expected = graph.blocks.at(label).predecessors;
+            bool non_phi_seen = false;
             for (auto instruction : items(get(block, "instructions"))) {
-                if (opcode(instruction) != "phi")
+                if (opcode(instruction) != "phi") {
+                    non_phi_seen = true;
                     continue;
+                }
+                if (non_phi_seen)
+                    diagnostic(diagnostics, "phi-not-at-start",
+                               function_name(function) + "/" + label + ": phi follows a non-phi instruction");
                 Names incoming;
                 for (auto item : items(get(instruction, "incoming"))) {
                     const auto predecessor = name_of(either(item, "block", "from"));
@@ -1188,14 +1202,36 @@ struct BlockFacts {
 BlockFacts block_facts(Json block)
 {
     BlockFacts facts;
+    const auto targets_list = names(get(block, "successors"));
+    const Names targets(targets_list.begin(), targets_list.end());
+    const auto use = [&](const std::string &value) {
+        if (!literal(value) && !facts.definitions.contains(value))
+            facts.uses.insert(value);
+    };
+    const auto visit = [&](Json instruction) {
+        const auto op = opcode(instruction);
+        const bool branch = one_of(op, {"br", "branch", "jump", "cond_br", "jnz", "switch"});
+        if (op != "phi" || items(get(instruction, "incoming")).empty())
+            for (const auto &operand : operands(instruction))
+                if (!branch || !targets.contains(operand))
+                    use(operand);
+        if (branch)
+            if (auto condition = either(instruction, "condition", "cond"))
+                use(repr(condition));
+        if (one_of(op, {"ret", "return"}))
+            if (auto value = either(instruction, "value", "src"))
+                use(repr(value));
+    };
     for (auto instruction : items(get(block, "instructions"))) {
-        for (const auto &operand : operands(instruction))
-            if (!facts.definitions.contains(operand))
-                facts.uses.insert(operand);
+        visit(instruction);
         auto result = result_name(instruction);
         if (!result.empty())
             facts.definitions.insert(result);
     }
+    if (auto condition = get(block, "condition"))
+        use(repr(condition));
+    if (auto terminator = get(block, "terminator"))
+        visit(terminator);
     return facts;
 }
 
@@ -1207,12 +1243,42 @@ void join_sets(Set &destination, const Set &source)
 
 Value liveness(const Graph &graph)
 {
-    auto states = solve_dataflow<Names>(graph, false, join_sets<Names>,
-        [](const std::string &, Json record, const Names &live_out) {
-            auto facts = block_facts(record);
-            std::ranges::set_difference(live_out, facts.definitions, std::inserter(facts.uses, facts.uses.end()));
-            return facts.uses;
-        });
+    std::map<std::string, DataflowState<Names>> states;
+    std::deque<std::string> pending(graph.order.begin(), graph.order.end());
+    Names queued(graph.order.begin(), graph.order.end());
+    for (const auto &label : graph.order)
+        states.try_emplace(label);
+    while (!pending.empty()) {
+        auto label = std::move(pending.front());
+        pending.pop_front();
+        queued.erase(label);
+        const auto &block = graph.blocks.at(label);
+        Names live_out;
+        for (const auto &successor : block.successors) {
+            join_sets(live_out, states.at(successor).in);
+            for (auto instruction : items(get(graph.blocks.at(successor).record, "instructions"))) {
+                if (opcode(instruction) != "phi")
+                    continue;
+                for (auto edge : items(get(instruction, "incoming"))) {
+                    auto value = either(edge, "value", "arg");
+                    if (name_of(either(edge, "block", "from")) == label && value &&
+                        !literal(repr(value)))
+                        live_out.insert(repr(value));
+                }
+            }
+        }
+        auto facts = block_facts(block.record);
+        std::ranges::set_difference(live_out, facts.definitions,
+                                    std::inserter(facts.uses, facts.uses.end()));
+        auto &state = states.at(label);
+        state.out = std::move(live_out);
+        if (state.in == facts.uses)
+            continue;
+        state.in = std::move(facts.uses);
+        for (const auto &predecessor : block.predecessors)
+            if (queued.insert(predecessor).second)
+                pending.push_back(predecessor);
+    }
     auto result = object();
     for (const auto &[label, state] : states) {
         auto block = field("live_in", strings(state.in));

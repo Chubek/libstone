@@ -427,6 +427,58 @@ Value calling_convention(std::string_view operation, const mlvm_k_value *payload
 {
     if (operation != "assign_args" && operation != "lower_call" && operation != "lower_return")
         return {};
+    if (text(get(payload, "abi")) == "amd64-sysv") {
+        if (operation != "assign_args")
+            throw std::invalid_argument("amd64-sysv supports assign_args only; call and return lowering require operand moves");
+        const auto *args = sequence(field(payload, "args", get(payload, "arguments")), "args");
+        constexpr std::string_view gpr[] = {"rdi", "rsi", "rdx", "rcx", "r8", "r9"};
+        constexpr std::string_view xmm[] = {"xmm0", "xmm1", "xmm2", "xmm3",
+                                            "xmm4", "xmm5", "xmm6", "xmm7"};
+        size_t gi = 0, fi = 0, stack = 0;
+        std::set<std::string> names;
+        auto locations = object();
+        auto ordered = array();
+        for (const auto *arg : items(args)) {
+            if (!has_kind(arg, MLVM_K_OBJECT) || !has_kind(get(arg, "name"), MLVM_K_STRING) ||
+                !has_kind(get(arg, "type"), MLVM_K_STRING))
+                throw std::invalid_argument("amd64-sysv arguments require string name and type");
+            const auto name = std::string(text(get(arg, "name")));
+            const auto type = text(get(arg, "type"));
+            if (name.empty() || !names.insert(name).second)
+                throw std::invalid_argument("amd64-sysv argument names must be nonempty and unique");
+            const bool fp = type == "f32" || type == "f64";
+            if (!fp && type != "i8" && type != "i16" && type != "i32" &&
+                type != "i64" && type != "ptr")
+                throw std::invalid_argument("unsupported amd64-sysv argument type");
+            Value location;
+            if (fp && fi < std::size(xmm))
+                location = string(xmm[fi++]);
+            else if (!fp && gi < std::size(gpr))
+                location = string(gpr[gi++]);
+            else {
+                if (stack > static_cast<size_t>(std::numeric_limits<long long>::max() - 8))
+                    throw std::invalid_argument("argument stack size is out of range");
+                location = object();
+                // Offset from the caller's RSP immediately before call.
+                put(location.get(), "stack_offset", integer(stack));
+                stack += 8;
+            }
+            auto record = object();
+            put(record.get(), "name", string(name));
+            put(record.get(), "location", clone(location.get()));
+            push(ordered.get(), std::move(record));
+            put(locations.get(), name, std::move(location));
+        }
+        auto result = object();
+        put(result.get(), "locations", std::move(locations));
+        put(result.get(), "arguments", std::move(ordered));
+        put(result.get(), "integer_registers_used", integer(gi));
+        put(result.get(), "vector_registers_used", integer(fi));
+        put(result.get(), "registers_used", integer(gi + fi));
+        put(result.get(), "stack_args", integer(stack / 8));
+        put(result.get(), "stack_size", integer(stack));
+        return result;
+    }
     const auto *args = sequence(field(payload, "args", get(payload, "arguments")), "args");
     auto result = object();
     if (operation == "assign_args") {
@@ -526,6 +578,30 @@ Value stack_layout(const mlvm_k_value *payload)
 Value emit_frame(std::string_view opcode, const mlvm_k_value *payload)
 {
     const auto size = as_integer(get(payload, "frame_size"), 0);
+    if (text(get(payload, "abi")) == "amd64-sysv") {
+        if (size < 0 || size > 0x7fffffff || size % 16)
+            throw std::invalid_argument("amd64-sysv frame_size must be a nonnegative 16-byte multiple fitting imm32");
+        auto output = array();
+        const auto emit = [&](std::string_view line) {
+            auto instruction = object();
+            put(instruction.get(), "text", string(line));
+            push(output.get(), std::move(instruction));
+        };
+        if (opcode == "prologue") {
+            emit("push rbp");
+            emit("mov rbp, rsp");
+            if (size)
+                emit("sub rsp, " + std::to_string(size));
+        } else {
+            emit("mov rsp, rbp");
+            emit("pop rbp");
+            emit("ret");
+        }
+        auto result = object();
+        put(result.get(), "instructions", std::move(output));
+        put(result.get(), "frame_size", integer(size));
+        return result;
+    }
     auto instruction = object();
     put(instruction.get(), "opcode", string(opcode));
     put(instruction.get(), "frame_size", integer(size));

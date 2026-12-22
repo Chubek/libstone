@@ -4,6 +4,7 @@
 #include <deque>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 
 namespace mlvm::bekern::detail {
@@ -14,6 +15,7 @@ const mlvm_k_value *field(const mlvm_k_value *, std::string_view, std::string_vi
 std::vector<const mlvm_k_value *> instructions(const mlvm_k_value *);
 std::pair<std::set<std::string>, std::set<std::string>> uses_defs(const mlvm_k_value *);
 std::string value_string(const mlvm_k_value *);
+std::string opcode(const mlvm_k_value *);
 bool truth(const mlvm_k_value *);
 long long as_integer(const mlvm_k_value *, long long);
 Value utility(std::string_view, const mlvm_k_value *);
@@ -27,17 +29,39 @@ using namespace machine;
 Value schedule_dag(const std::vector<const mlvm_k_value *> &input)
 {
     std::map<std::string, size_t> last_definition;
+    std::map<std::string, std::set<size_t>> readers;
+    std::optional<size_t> barrier;
     std::vector<std::vector<size_t>> successors(input.size());
     std::vector<size_t> indegree(input.size());
     std::deque<size_t> ready;
     for (size_t i = 0; i < input.size(); ++i) {
         const auto [uses, defs] = uses_defs(input[i]);
         std::set<size_t> parents;
+        if (barrier)
+            parents.insert(*barrier);
         for (const auto &name : uses)
             if (const auto parent = last_definition.find(name); parent != last_definition.end())
                 parents.insert(parent->second);
-        for (const auto &name : defs)
+        for (const auto &name : defs) {
+            if (const auto parent = last_definition.find(name); parent != last_definition.end())
+                parents.insert(parent->second);
+            if (const auto prior = readers.find(name); prior != readers.end())
+                parents.insert(prior->second.begin(), prior->second.end());
+            readers[name].clear();
             last_definition[name] = i;
+        }
+        for (const auto &name : uses)
+            readers[name].insert(i);
+        const auto op = opcode(input[i]);
+        const bool has_side_effects = truth(get(input[i], "side_effects")) ||
+            truth(get(input[i], "volatile")) || op.starts_with("load") ||
+            op.starts_with("store") || op.starts_with("call") ||
+            op.starts_with("ret") || op.starts_with("br") || op.starts_with("jmp");
+        if (has_side_effects) {
+            for (size_t prior = 0; prior < i; ++prior)
+                parents.insert(prior);
+            barrier = i;
+        }
         for (const auto parent : parents)
             successors[parent].push_back(i);
         indegree[i] = parents.size();
@@ -78,31 +102,32 @@ Value detect_hazards(const mlvm_k_value *payload,
                      const std::vector<const mlvm_k_value *> &input, bool insert_stalls)
 {
     const auto latency = as_integer(get(payload, "latency"), 1);
-    std::map<std::string, size_t> last_definition, resources;
+    if (latency < 0)
+        throw std::invalid_argument("latency cannot be negative");
+    std::map<std::string, std::pair<size_t, size_t>> last_definition;
+    std::map<std::string, size_t> resources;
     auto hazards = array();
     auto output = array();
     for (size_t i = 0; i < input.size(); ++i) {
         const auto *instruction = input[i];
         const auto [uses, defs] = uses_defs(instruction);
+        size_t stalls = 0;
+        const auto cycle = output->as.array.len;
         const auto record = [&](std::string_view kind, Value hazard) {
             put(hazard.get(), "kind", string(kind));
             push(hazards.get(), std::move(hazard));
-            if (insert_stalls) {
-                auto stall = object();
-                put(stall.get(), "opcode", string("nop"));
-                put(stall.get(), "reason", string(kind));
-                push(output.get(), std::move(stall));
-            }
         };
         for (const auto &name : uses) {
             const auto producer = last_definition.find(name);
             if (producer != last_definition.end() &&
-                static_cast<long long>(i - producer->second) <= latency) {
+                cycle - producer->second.second <= static_cast<unsigned long long>(latency)) {
                 auto hazard = object();
                 put(hazard.get(), "register", string(name));
-                put(hazard.get(), "producer", integer(producer->second));
+                put(hazard.get(), "producer", integer(producer->second.first));
                 put(hazard.get(), "consumer", integer(i));
                 record("RAW", std::move(hazard));
+                stalls = std::max(stalls, static_cast<size_t>(latency) -
+                                            (cycle - producer->second.second) + 1);
             }
         }
         if (const auto *resource = get(instruction, "resource"); truth(resource)) {
@@ -116,8 +141,15 @@ Value detect_hazards(const mlvm_k_value *payload,
             }
             resources[name] = i;
         }
+        if (insert_stalls)
+            for (size_t n = 0; n < stalls; ++n) {
+                auto stall = object();
+                put(stall.get(), "opcode", string("nop"));
+                put(stall.get(), "reason", string("RAW"));
+                push(output.get(), std::move(stall));
+            }
         for (const auto &name : defs)
-            last_definition[name] = i;
+            last_definition[name] = {i, output->as.array.len};
         push(output.get(), clone(instruction));
     }
     auto result = object();

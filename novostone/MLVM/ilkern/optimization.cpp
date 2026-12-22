@@ -331,13 +331,28 @@ Value constant_pass(std::string_view op, Json input)
                     put(const_cast<mlvm_k_value *>(block), "successors", strings(targets));
                 continue;
             }
+            // These passes accept non-SSA input as well as SSA. Facts from a
+            // different block or a later definition are not necessarily
+            // available here, so only propagate facts established in order.
+            constants.clear();
             for (auto instruction : instructions(block)) {
                 auto *updated = const_cast<mlvm_k_value *>(instruction);
+                const auto code = opcode(instruction);
+                const auto dest = result_name(instruction);
+                if (code == "const" || code == "constant" || code == "literal") {
+                    if (!dest.empty()) {
+                        constants.erase(dest);
+                        if (auto value = literal(either(instruction, "value", "literal")))
+                            constants[dest] = *value;
+                    }
+                    continue;
+                }
                 if (op == "fold_constants") {
                     const auto value = fold(instruction, constants);
+                    if (!dest.empty())
+                        constants.erase(dest);
                     if (!value)
                         continue;
-                    const auto dest = result_name(instruction);
                     if (!dest.empty())
                         constants[dest] = *value;
                     put(updated, "op", string("const"));
@@ -360,6 +375,8 @@ Value constant_pass(std::string_view op, Json input)
                     put(updated, "operands", std::move(args));
                     ++count;
                 }
+                if (!dest.empty())
+                    constants.erase(dest);
             }
         }
         if (op == "solve_sccp")
@@ -567,7 +584,7 @@ Value dead_code_pass(std::string_view op, Json input)
     auto report = object();
     long long count = 0;
     for (auto function : items(get(mod.get(), "functions"))) {
-        const auto used = eliminate ? used_values(function) : NameSet{};
+        auto used = eliminate ? used_values(function) : NameSet{};
         const auto slots = stores ? dead_slots(function) : NameSet{};
         const auto copies = eliminate || stores ? NameMap{} : copy_table(function);
         if (stores)
@@ -619,6 +636,28 @@ Value dead_code_pass(std::string_view op, Json input)
                     for (auto key : {"condition", "cond", "value", "src"})
                         substitute_copy(term, key, copies);
             }
+        }
+        // A single sweep leaves chains of now-unused definitions behind.
+        // Iterate because removing one pure instruction can make its inputs dead.
+        if (eliminate) {
+            long long removed;
+            do {
+                removed = 0;
+                used = used_values(function);
+                for (auto block : blocks(function)) {
+                    auto kept = array();
+                    for (auto instruction : instructions(block)) {
+                        const auto dest = result_name(instruction);
+                        if (!dest.empty() && !used.contains(dest) && pure.contains(opcode(instruction))) {
+                            ++removed;
+                            continue;
+                        }
+                        push(kept.get(), clone(instruction));
+                    }
+                    put(const_cast<mlvm_k_value *>(block), "instructions", std::move(kept));
+                }
+                count += removed;
+            } while (removed);
         }
     }
     auto result = record(field("module", std::move(mod)),
@@ -1014,6 +1053,32 @@ bool inline_site(mlvm_k_value *caller, Json site_block, size_t position,
     const auto callee_name = name(callee_function, "anonymous");
     const auto site_label = name(site_block, "entry");
     const auto existing = block_map(caller);
+    NameSet caller_values;
+    for (auto param : items(get(caller, "params")))
+        caller_values.insert(scalar(param->kind == MLVM_K_OBJECT ? get(param, "name") : param));
+    each_instruction(caller, [&](Json instruction) {
+        if (auto dest = result_name(instruction); !dest.empty())
+            caller_values.insert(std::move(dest));
+    });
+    NameSet callee_values;
+    each_instruction(callee_function, [&](Json instruction) {
+        if (auto dest = result_name(instruction); !dest.empty())
+            callee_values.insert(std::move(dest));
+    });
+    // An exit without an explicit return may be a trap or an unreachable
+    // terminator. Turning it into a return changes program behavior.
+    bool has_return = false;
+    for (auto block : blocks(callee_function)) {
+        const auto body = instructions(block);
+        const auto term = get(block, "terminator");
+        const bool returns = opcode(term) == "return" || opcode(term) == "ret" ||
+            (!body.empty() && (opcode(body.back()) == "return" || opcode(body.back()) == "ret"));
+        if (successors(block).empty() && !returns)
+            return false;
+        has_return |= returns;
+    }
+    if (!has_return)
+        return false;
     NameMap labels;
     std::string post;
     std::string suffix;
@@ -1021,6 +1086,9 @@ bool inline_site(mlvm_k_value *caller, Json site_block, size_t position,
         suffix = "__in_" + callee_name + "_" + std::to_string(serial);
         post = site_label + "__post_" + std::to_string(serial);
         if (!existing.contains(post) &&
+            std::ranges::none_of(callee_values, [&](const auto &value) {
+                return caller_values.contains(value + suffix);
+            }) &&
             std::ranges::none_of(callee_blocks, [&](const auto &entry) {
                 return existing.contains(entry.first + suffix);
             }))
@@ -1034,7 +1102,9 @@ bool inline_site(mlvm_k_value *caller, Json site_block, size_t position,
     auto args = operands(call);
     if (!either(call, "callee", "fn") && !args.empty())
         args.erase(args.begin());
-    const auto params = names(items(get(callee_function, "params")));
+    Names params;
+    for (auto param : items(get(callee_function, "params")))
+        params.push_back(scalar(param->kind == MLVM_K_OBJECT ? get(param, "name") : param));
     if (params.size() != args.size())
         return false;
     NameMap variables;
@@ -1094,7 +1164,7 @@ bool inline_site(mlvm_k_value *caller, Json site_block, size_t position,
             }
             push(body.get(), std::move(updated));
         }
-        if (returns_here || successors(block.get()).empty()) {
+        if (returns_here) {
             ++returns;
             if (ret) {
                 return_value = rename(ret);
@@ -1319,8 +1389,9 @@ std::vector<Invariant> invariants(Json function, const Loop &loop)
                 ++index;
                 const auto op = opcode(instruction);
                 const auto dest = result_name(instruction);
-                if (dest.empty() || available.contains(dest) || op == "phi" ||
-                    has_side_effects(op) || terminators.contains(op))
+                // Unknown operations, including loads and calls not listed in
+                // the effect table, must never be treated as loop invariant.
+                if (dest.empty() || available.contains(dest) || !pure.contains(op))
                     continue;
                 const auto args = operands(instruction);
                 const auto invariant = [&](Json value) {
