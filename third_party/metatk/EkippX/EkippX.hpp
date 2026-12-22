@@ -166,6 +166,20 @@ struct SourceRange {
   SourceLocation end{};
 };
 
+struct ExpansionSpan {
+  std::size_t output_begin;
+  std::size_t output_end;
+  std::size_t source_begin;
+  bool expanded;
+};
+
+struct MappedExpansion {
+  String output;
+  // Half-open, ordered output spans. Copied spans advance one source byte
+  // per output byte; expanded spans point at the outermost invocation.
+  std::vector<ExpansionSpan> spans;
+};
+
 /**
  * @brief User-facing diagnostic emitted during lexing, parsing, or expansion.
  */
@@ -1062,6 +1076,13 @@ public:
     return expand_text_impl(input, source_name, 0);
   }
 
+  [[nodiscard]] MappedExpansion expand_mapped(StringView input, StringView source_name = "<memory>") {
+    if (input.size() > config_.limits.max_input_size) throw LimitError("input exceeds configured maximum size");
+    MappedExpansion result;
+    result.output = expand_text_impl(input, source_name, 0, &result.spans);
+    return result;
+  }
+
   [[nodiscard]] ParseResult lex(StringView input, StringView source_name = "<memory>") const {
     ParseResult result;
     result.tokens = ParserFacade(config_).lex(input, source_name);
@@ -1305,10 +1326,18 @@ public:
   }
 
 private:
-  [[nodiscard]] String expand_text_impl(StringView input, StringView source_name, std::size_t depth) {
+  [[nodiscard]] String expand_text_impl(StringView input, StringView source_name, std::size_t depth,
+                                        std::vector<ExpansionSpan>* spans = nullptr) {
     if (depth > config_.limits.max_recursion_depth) throw LimitError("maximum recursion depth exceeded");
     std::string result;
     std::size_t cursor = 0;
+    std::size_t copied_begin = 0;
+    auto record_copied = [&] {
+      if (spans && cursor > copied_begin) {
+        spans->push_back({result.size() - (cursor - copied_begin), result.size(),
+                          copied_begin, false});
+      }
+    };
     std::size_t steps = 0;
     while (cursor < input.size()) {
       if (++steps > config_.limits.max_output_size) {
@@ -1339,6 +1368,8 @@ private:
       }
       const auto close_index = detail::find_matching(input, open_index, open, close);
       if (!close_index) throw ParseError("unterminated invocation");
+      record_copied();
+      const auto expansion_begin = result.size();
 
       Invocation invocation;
       invocation.callee = *parsed_name;
@@ -1368,8 +1399,12 @@ private:
         finish_trace(trace_id, false, error.what());
         throw;
       }
+      if (spans && result.size() > expansion_begin)
+        spans->push_back({expansion_begin, result.size(), cursor, true});
       cursor = *close_index + 1;
+      copied_begin = cursor;
     }
+    record_copied();
     return result;
   }
 

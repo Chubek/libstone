@@ -417,6 +417,10 @@ struct MatchLimitExceeded : std::runtime_error {
     MatchLimitExceeded() : std::runtime_error("e-graph match work limit exceeded") {}
 };
 
+struct OperationInterrupted : std::runtime_error {
+    OperationInterrupted() : std::runtime_error("e-graph operation interrupted") {}
+};
+
 // ============================================================
 // Main EGraph
 // ============================================================
@@ -424,6 +428,24 @@ struct MatchLimitExceeded : std::runtime_error {
 class EGraph {
 public:
     EGraph() = default;
+
+    using NodeObserver = std::function<void(ENodeId, EClassId, ENode const&)>;
+    using MergeObserver = std::function<void(EClassId, EClassId, EClassId,
+                                             std::optional<ENodeId>, std::optional<ENodeId>)>;
+
+    // Called after actual insertions and unions. Congruence unions carry the
+    // two colliding nodes, in the same order as their classes. Callbacks must
+    // not mutate or reenter the graph.
+    void set_observers(NodeObserver node, MergeObserver merge) {
+        node_observer_ = std::move(node);
+        merge_observer_ = std::move(merge);
+    }
+
+    // If the callback requests a stop, discard this graph after catching
+    // OperationInterrupted: a rebuild may have only partially completed.
+    void set_interrupt(std::function<bool()> stop) {
+        interrupt_ = std::move(stop);
+    }
 
     // ----------------------------
     // Core insertion
@@ -433,7 +455,17 @@ public:
         return add_term(t);
     }
 
+    EClassId add_node(ENode node) {
+        return add_enode(std::move(node));
+    }
+
     EClassId merge(EClassId a, EClassId b) {
+        return merge_impl(a, b);
+    }
+
+private:
+    EClassId merge_impl(EClassId a, EClassId b, std::optional<ENodeId> left = {},
+                        std::optional<ENodeId> right = {}) {
         a = find(a);
         b = find(b);
         if (a == b) return a;
@@ -449,9 +481,11 @@ public:
 
         ++stats_.unions_performed;
         changed_ = true;
+        if (merge_observer_) merge_observer_(a, b, root, left, right);
         return root;
     }
 
+public:
     EClassId find(EClassId id) {
         return uf_.find(id);
     }
@@ -470,6 +504,7 @@ public:
     // ----------------------------
 
     void rebuild() {
+        check_interrupt();
         // Canonicalize nodes and rehashcons them.
         // Production note: a more optimized implementation would maintain
         // per-class worklists and parent-use indexes by operator.
@@ -481,6 +516,7 @@ public:
             new_memo.reserve(enodes_.size() * 2 + 1);
 
             for (ENodeId nid{0}; nid.value < enodes_.size(); ++nid.value) {
+                check_interrupt();
                 auto node = enodes_[nid.value];
                 for (auto& c : node.children) {
                     c = find(c);
@@ -497,7 +533,7 @@ public:
                     auto r1 = find(owner1);
                     auto r2 = find(owner2);
                     if (r1 != r2) {
-                        merge(r1, r2);
+                        merge_impl(r1, r2, nid, existing);
                         local_change = true;
                     }
                 }
@@ -551,11 +587,11 @@ public:
                 if (lrep != rrep) {
                     merge(lrep, rrep);
                     ++applied;
+                    ++stats_.rewrites_applied;
                 }
             }
         }
 
-        stats_.rewrites_applied += applied;
         return applied;
     }
 
@@ -628,6 +664,7 @@ private:
     template <bool Bounded, class CostModel>
     Extracted extract_impl(EClassId root, CostModel& cost_model,
                            typename CostModel::cost_type max_cost) {
+        check_interrupt();
         root = find(root);
 
         using Cost = typename CostModel::cost_type;
@@ -654,6 +691,7 @@ private:
                 Best cand_best = best[rep.value];
 
                 for (auto nid : ec.nodes) {
+                    check_interrupt();
                     auto const& n = enodes_.at(nid.value);
 
                     if (n.is_literal()) {
@@ -753,6 +791,13 @@ private:
     std::unordered_map<ENode, ENodeId> memo_;  // canonical enode -> enode id
     RunnerStats stats_{};
     bool changed_ = false;
+    NodeObserver node_observer_;
+    MergeObserver merge_observer_;
+    std::function<bool()> interrupt_;
+
+    void check_interrupt() const {
+        if (interrupt_ && interrupt_()) throw OperationInterrupted{};
+    }
 
     // ----------------------------
     // Allocation helpers
@@ -781,6 +826,7 @@ private:
 
     EClassId add_enode(ENode n,
                        std::size_t node_limit = std::numeric_limits<std::size_t>::max()) {
+        check_interrupt();
         for (auto& c : n.children) {
             c = find(c);
         }
@@ -802,6 +848,7 @@ private:
         }
 
         changed_ = true;
+        if (node_observer_) node_observer_(nid, eid, enodes_.at(nid.value));
         return eid;
     }
 
@@ -827,7 +874,8 @@ private:
     // Matching
     // ----------------------------
 
-    static void charge_match_work(std::size_t* work) {
+    void charge_match_work(std::size_t* work) const {
+        check_interrupt();
         if (!work) return;
         if (*work == 0) throw MatchLimitExceeded{};
         --*work;
@@ -916,6 +964,7 @@ private:
     void rebuild_classes_from_owner() {
         std::vector<std::vector<ENodeId>> grouped(classes_.size());
         for (ENodeId nid{0}; nid.value < owner_.size(); ++nid.value) {
+            check_interrupt();
             owner_[nid.value] = find(owner_[nid.value]);
             grouped[owner_[nid.value].value].push_back(nid);
         }
@@ -927,6 +976,7 @@ private:
         }
 
         for (ENodeId nid{0}; nid.value < enodes_.size(); ++nid.value) {
+            check_interrupt();
             auto const& node = enodes_[nid.value];
             auto own = owner_[nid.value];
             for (auto child : node.children) {
