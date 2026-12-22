@@ -298,8 +298,10 @@ std::string emit_lua(const qamrpp::Manifest& m, const std::string& root) {
     if (native != "nil" && native != "integer" && native != "number" && native != "boolean" &&
         native != "string" && native != "lightuserdata") throw std::runtime_error("unsupported Lua native type: " + native);
     if (native == "nil" && c != "void") throw std::runtime_error("nil mapping requires void: " + c);
-    if (native == "lightuserdata" && c.find('*') == std::string::npos)
-      throw std::runtime_error("opaque mapping requires a pointer: " + c);
+    if (native == "lightuserdata" &&
+        (c.find('*') == std::string::npos ||
+         (option(opts, "ownership") != "borrowed" && option(opts, "ownership") != "opaque")))
+      throw std::runtime_error("Lua opaque mapping requires a borrowed or unmanaged pointer: " + c);
     if (!returning && native == "nil") throw std::runtime_error("void Lua parameter");
     return std::pair{native, option(opts, "nullable") == "true"};
   };

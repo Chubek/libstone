@@ -50,6 +50,9 @@ typedef enum {
     CHOMSKY3_ERROR_PARSE_INVALID_PROPERTY = 115,  /* Invalid Unicode property */
     CHOMSKY3_ERROR_PARSE_TOO_COMPLEX = 116,       /* Pattern too complex */
     CHOMSKY3_ERROR_PARSE_RECURSION_LIMIT = 117,   /* Recursion depth exceeded */
+    CHOMSKY3_ERROR_REGEX_UNDEFINED_DEFINITION = 118,
+    CHOMSKY3_ERROR_REGEX_CYCLIC_DEFINITION = 119,
+    CHOMSKY3_ERROR_REGEX_DUPLICATE_DEFINITION = 120,
     
     /* Compilation errors (200-299) */
     CHOMSKY3_ERROR_COMPILE_GENERIC = 200,   /* Generic compilation error */

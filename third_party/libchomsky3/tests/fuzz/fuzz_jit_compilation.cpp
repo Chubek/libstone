@@ -1,38 +1,22 @@
 // AFL fuzzer for JIT code generation paths
-#include <stdint.h>
-#include <stddef.h>
-#include <stdlib.h>
-#include "chomsky3.h"
+#include "chomsky3/chomsky3.h"
 
-#ifdef CHOMSKY3_HAS_JIT
-#include "sljit/sljitLir.h"
-#endif
+#include <string>
+#include <unistd.h>
 
 __AFL_FUZZ_INIT();
 
-int main(void) {
-#ifdef __AFL_HAVE_MANUAL_CONTROL
+int main() {
     __AFL_INIT();
-#endif
-    
-    unsigned char *buf = __AFL_FUZZ_TESTCASE_BUF;
-    
-    while (__AFL_LOOP(10000)) {
-        int len = __AFL_FUZZ_TESTCASE_LEN;
-        
-#ifdef CHOMSKY3_HAS_JIT
-        struct sljit_compiler *compiler = sljit_create_compiler(NULL, NULL);
-        if (compiler) {
-            // Fuzz JIT compilation with arbitrary input patterns
-            D_Parser *parser = new_D_Parser(&parser_tables_gram, 0);
-            if (parser) {
-                dparse(parser, (char*)buf, len);
-                free_D_Parser(parser);
-            }
-            sljit_free_compiler(compiler);
+    const auto *data = reinterpret_cast<const char *>(__AFL_FUZZ_TESTCASE_BUF);
+
+    while (__extension__ __AFL_LOOP(10000)) {
+        std::string pattern(data, __AFL_FUZZ_TESTCASE_LEN);
+        auto *compiled = chomsky3_compile(nullptr, pattern.c_str(), CHOMSKY3_TARGET_JIT,
+                                         CHOMSKY3_FLAG_NONE, nullptr);
+        if (compiled) {
+            chomsky3_pattern_free(compiled);
         }
-#endif
     }
-    
     return 0;
 }

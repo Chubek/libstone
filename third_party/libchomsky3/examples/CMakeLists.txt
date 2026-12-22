@@ -30,6 +30,9 @@ add_chomsky3_example(jit-compilation jit-compilation.c)
 add_chomsky3_example(resource-limits resource-limits.c)
 add_chomsky3_example(unicode-character-lookup unicode-chatacter-lookup.c)
 add_chomsky3_example(url-parsing url-parsing.c)
+enable_language(CXX)
+add_chomsky3_example(regex-extensions regex-extensions.cpp)
+target_compile_features(regex-extensions PRIVATE cxx_std_11)
 
 # ============================================================================
 # Summary
@@ -41,3 +44,4 @@ message(STATUS "  - jit-compilation")
 message(STATUS "  - resource-limits")
 message(STATUS "  - unicode-character-lookup")
 message(STATUS "  - url-parsing")
+message(STATUS "  - regex-extensions")

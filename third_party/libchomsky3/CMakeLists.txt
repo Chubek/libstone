@@ -6,6 +6,8 @@ project(libchomsky3
     LANGUAGES C
 )
 
+include(GNUInstallDirs)
+
 # ============================================================================
 # Project Options
 # ============================================================================
@@ -41,17 +43,23 @@ endif()
 # Main Library Target
 # ============================================================================
 
+set(CHOMSKY3_JIT_ENABLED FALSE)
 if(CHOMSKY3_ENABLE_JIT)
     set(SLJIT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sljit")
 
-    if(EXISTS "${SLJIT_DIR}/sljit_src/sljitLir.h")
+    if(EXISTS "${SLJIT_DIR}/sljit_src/sljitLir.h" AND
+       EXISTS "${SLJIT_DIR}/sljit_src/sljitLir.c" AND
+       EXISTS "${SLJIT_DIR}/regex_src/regexJIT.h" AND
+       EXISTS "${SLJIT_DIR}/regex_src/regexJIT.c")
         message(STATUS "Found SLJIT in third_party/sljit")
 
-        add_library(sljit STATIC
+        # Embed the bundled backend so installed static builds do not need a
+        # separate SLJIT library or CMake target.
+        add_library(sljit OBJECT
             ${SLJIT_DIR}/sljit_src/sljitLir.c
             ${SLJIT_DIR}/regex_src/regexJIT.c
-            ${SLJIT_DIR}/regex_src/regexMain.c
         )
+        set_target_properties(sljit PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
         target_include_directories(sljit PUBLIC
             ${CMAKE_CURRENT_SOURCE_DIR}/third_party
@@ -67,17 +75,22 @@ if(CHOMSKY3_ENABLE_JIT)
         set(CHOMSKY3_JIT_ENABLED TRUE)
     else()
         message(WARNING "SLJIT not found in third_party/sljit - JIT disabled")
-        set(CHOMSKY3_JIT_ENABLED FALSE)
     endif()
-else()
-    set(CHOMSKY3_JIT_ENABLED FALSE)
 endif()
 
 file(GLOB_RECURSE CHOMSKY3_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c"
 )
-if(NOT CHOMSKY3_JIT_ENABLED)
-    list(FILTER CHOMSKY3_SOURCES EXCLUDE REGEX "/vm/jit(_sljit)?\\.c$")
+
+if(CHOMSKY3_JIT_ENABLED)
+    list(REMOVE_ITEM CHOMSKY3_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/jit_disabled.c"
+    )
+else()
+    list(REMOVE_ITEM CHOMSKY3_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/jit.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/vm/jit_sljit.c"
+    )
 endif()
 
 add_library(chomsky3 ${CHOMSKY3_SOURCES})
@@ -93,26 +106,19 @@ target_include_directories(chomsky3
 set_target_properties(chomsky3 PROPERTIES
     VERSION ${PROJECT_VERSION}
     SOVERSION ${PROJECT_VERSION_MAJOR}
-    PUBLIC_HEADER include/chomsky3.h
-    C_VISIBILITY_PRESET hidden
-    VISIBILITY_INLINES_HIDDEN ON
 )
 
 target_include_directories(chomsky3 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/unicode_names)
 
-if(CHOMSKY3_ENABLE_JIT)
-    target_compile_definitions(chomsky3 PRIVATE CHOMSKY3_BUILD)
-    target_include_directories(chomsky3 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-endif()
-
+target_compile_definitions(chomsky3 PRIVATE CHOMSKY3_BUILD)
 target_link_libraries(chomsky3 PRIVATE m)
 
 # ============================================================================
 # SLJIT Integration (JIT Compilation Support)
 # ============================================================================
 
-if(TARGET sljit)
-    target_link_libraries(chomsky3 PRIVATE sljit)
+if(CHOMSKY3_JIT_ENABLED)
+    target_sources(chomsky3 PRIVATE $<TARGET_OBJECTS:sljit>)
     target_include_directories(chomsky3 PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/third_party
         ${SLJIT_DIR}
@@ -120,8 +126,6 @@ if(TARGET sljit)
         ${SLJIT_DIR}/regex_src
     )
     target_compile_definitions(chomsky3 PUBLIC CHOMSKY3_HAS_JIT=1)
-else()
-    message(STATUS "CHOMSKY3_HAS_JIT disabled: SLJIT target unavailable")
 endif()
 
 # ============================================================================
@@ -160,8 +164,10 @@ if(CHOMSKY3_INSTALL)
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-        PUBLIC_HEADER DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
     )
+
+    install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+        FILES_MATCHING PATTERN "*.h")
 
     install(EXPORT chomsky3Targets
         FILE chomsky3Targets.cmake

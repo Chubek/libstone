@@ -193,8 +193,8 @@ static void emit_data_section(srcbuf_t *sb, const chomsky3_bytecode_t *bc) {
  * Failure paths jump to `fail` (the caller provides that label); control
  * continues to the next instruction on success unless noted. */
 static void emit_instruction(srcbuf_t *sb, const chomsky3_bytecode_t *bc,
-                             const chomsky3_instruction_t *inst, uint32_t pc) {
-    (void)bc;
+                             const chomsky3_instruction_t *inst, uint32_t pc,
+                             bool lookahead) {
     switch (inst->opcode) {
         case CHOMSKY3_OP_CHAR:
             sb_printf(sb,
@@ -259,12 +259,15 @@ static void emit_instruction(srcbuf_t *sb, const chomsky3_bytecode_t *bc,
 
         case CHOMSKY3_OP_SPLIT:
             sb_printf(sb,
-                "bt[bt_top].pc = %uu; bt[bt_top].pos = sp; bt_top++;\n"
-                "goto L%u;\n", inst->operand2, inst->operand1);
+                "if (bt_top < sizeof(bt) / sizeof(bt[0])) {\n"
+                "    bt[bt_top++] = (chomsky3_bt_t){%uu, sp, captures->undo_size};\n"
+                "}%s\n"
+                "goto L%u;\n", inst->operand2, lookahead ? "" : " else goto fail;", inst->operand1);
             break;
 
         case CHOMSKY3_OP_MATCH:
-            sb_puts(sb, "goto matched;\n");
+            if (!lookahead) sb_puts(sb, "*position = sp;\n");
+            sb_puts(sb, "return 1;\n");
             break;
 
         case CHOMSKY3_OP_FAIL:
@@ -306,45 +309,46 @@ static void emit_instruction(srcbuf_t *sb, const chomsky3_bytecode_t *bc,
             break;
 
         case CHOMSKY3_OP_SAVE_START:
-            /* Capture slots beyond group 0 require dynamic state; group 0
-             * start is tracked implicitly by the match out-params. */
-            if (inst->operand1 == 0) {
-                sb_puts(sb, "cap0_start = sp;\n");
-            } else {
-                sb_printf(sb, "caps[%uu] = sp;\n", inst->operand1 * 2);
-            }
-            break;
-
         case CHOMSKY3_OP_SAVE_END:
-            if (inst->operand1 == 0) {
-                sb_puts(sb, "cap0_end = sp;\n");
-            } else {
-                sb_printf(sb, "caps[%uu] = sp;\n", inst->operand1 * 2 + 1);
+            if (inst->operand1 < bc->header.num_captures) {
+                sb_printf(sb,
+                    "if (!chomsky3_save_capture(captures, %uu, sp, %s, %s)) return -1;\n",
+                    inst->operand1, inst->opcode == CHOMSKY3_OP_SAVE_START ? "true" : "false",
+                    lookahead ? "true" : "bt_top != 0");
             }
             break;
 
         case CHOMSKY3_OP_BACKREF:
+            if (inst->operand1 >= bc->header.num_captures) {
+                sb_puts(sb, "goto fail;\n");
+                break;
+            }
             sb_printf(sb,
                 "{\n"
-                "    const char *rs = caps[%uu];\n"
-                "    const char *re = caps[%uu];\n"
-                "    if (!rs || !re) goto fail;\n"
+                "    const char *rs = captures->groups[%uu].start;\n"
+                "    const char *re = captures->groups[%uu].end;\n"
+                "    if (!rs || !re || re < rs) goto fail;\n"
                 "    size_t rl = (size_t)(re - rs);\n"
                 "    if ((size_t)(end - sp) < rl || memcmp(sp, rs, rl) != 0) goto fail;\n"
                 "    sp += rl;\n"
-                "}\n", inst->operand1 * 2, inst->operand1 * 2 + 1);
+                "}\n", inst->operand1, inst->operand1);
             break;
 
         case CHOMSKY3_OP_LOOK_AHEAD:
         case CHOMSKY3_OP_LOOK_AHEAD_NEG:
-            /* Lookahead bodies are emitted as separate static functions by
-             * the caller; here we just invoke them. The mapping from
-             * instruction index to helper name is fixed: la_fn_<pc>. */
             sb_printf(sb,
-                "if (%sla_fn_%u(input, end, sp, caps, caps_count)) goto fail;\n"
-                "goto L%u;\n",
-                inst->opcode == CHOMSKY3_OP_LOOK_AHEAD_NEG ? "" : "!",
-                pc, inst->operand2);
+                "{\n"
+                "    size_t checkpoint = captures->undo_size;\n"
+                "    int result = la_fn_%u(input, end, sp, captures);\n"
+                "    %schomsky3_restore_captures(captures, checkpoint);\n"
+                "    if (result < 0) return -1;\n"
+                "%s"
+                "    if (result != %d) goto fail;\n"
+                "}\n"
+                "goto L%u;\n", pc,
+                inst->opcode == CHOMSKY3_OP_LOOK_AHEAD_NEG ? "" : "if (result != 1) ",
+                lookahead ? "" : "    if (bt_top == 0) captures->undo_size = 0;\n",
+                inst->opcode == CHOMSKY3_OP_LOOK_AHEAD_NEG ? 0 : 1, inst->operand2);
             break;
 
         case CHOMSKY3_OP_NOP:
@@ -360,26 +364,53 @@ static void emit_instruction(srcbuf_t *sb, const chomsky3_bytecode_t *bc,
     }
 }
 
-/* Find lookahead instructions so their bodies can be emitted as helper
- * functions. Returns number found. */
-static size_t collect_lookaheads(const chomsky3_bytecode_t *bc,
-                                 uint32_t *pcs, size_t max) {
-    size_t n = 0;
-    for (uint32_t i = 0; i < bc->header.num_instructions && n < max; i++) {
-        chomsky3_opcode_t op = bc->instructions[i].opcode;
-        if (op == CHOMSKY3_OP_LOOK_AHEAD || op == CHOMSKY3_OP_LOOK_AHEAD_NEG) {
-            pcs[n++] = i;
-        }
-    }
-    return n;
+static bool is_lookahead(chomsky3_opcode_t opcode) {
+    return opcode == CHOMSKY3_OP_LOOK_AHEAD || opcode == CHOMSKY3_OP_LOOK_AHEAD_NEG;
 }
 
 static const char *C_PREAMBLE =
     "#include <stddef.h>\n"
     "#include <stdbool.h>\n"
+    "#include <stdint.h>\n"
+    "#include <stdlib.h>\n"
     "#include <string.h>\n"
     "\n"
-    "typedef struct { unsigned pc; const char *pos; } chomsky3_bt_t;\n"
+    "typedef struct { unsigned pc; const char *pos; size_t checkpoint; } chomsky3_bt_t;\n"
+    "typedef struct { const char *start; const char *end; } chomsky3_capture_t;\n"
+    "typedef struct { unsigned group; chomsky3_capture_t previous; } chomsky3_capture_undo_t;\n"
+    "typedef struct {\n"
+    "    chomsky3_capture_t *groups;\n"
+    "    chomsky3_capture_undo_t *undo;\n"
+    "    size_t undo_size;\n"
+    "    size_t undo_capacity;\n"
+    "} chomsky3_capture_state_t;\n"
+    "\n"
+    "static bool chomsky3_save_capture(chomsky3_capture_state_t *state, unsigned group,\n"
+    "                                 const char *pos, bool starting, bool reversible) {\n"
+    "    chomsky3_capture_t *capture = &state->groups[group];\n"
+    "    if (reversible) {\n"
+    "        if (state->undo_size == state->undo_capacity) {\n"
+    "            size_t capacity = state->undo_capacity;\n"
+    "            if (capacity > SIZE_MAX / sizeof(*state->undo) / 2) return false;\n"
+    "            capacity = capacity ? capacity * 2 : 32;\n"
+    "            chomsky3_capture_undo_t *undo = realloc(state->undo, capacity * sizeof(*undo));\n"
+    "            if (!undo) return false;\n"
+    "            state->undo = undo;\n"
+    "            state->undo_capacity = capacity;\n"
+    "        }\n"
+    "        state->undo[state->undo_size++] = (chomsky3_capture_undo_t){group, *capture};\n"
+    "    }\n"
+    "    if (starting) *capture = (chomsky3_capture_t){pos, NULL};\n"
+    "    else capture->end = pos;\n"
+    "    return true;\n"
+    "}\n"
+    "\n"
+    "static void chomsky3_restore_captures(chomsky3_capture_state_t *state, size_t checkpoint) {\n"
+    "    while (state->undo_size > checkpoint) {\n"
+    "        const chomsky3_capture_undo_t *undo = &state->undo[--state->undo_size];\n"
+    "        state->groups[undo->group] = undo->previous;\n"
+    "    }\n"
+    "}\n"
     "\n"
     "static bool chomsky3_is_word(char c) {\n"
     "    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||\n"
@@ -404,60 +435,53 @@ static const char *C_PREAMBLE =
     "}\n"
     "\n";
 
-/* Emit a backtracking dispatch footer: pops the backtrack stack and
- * dispatches to the recorded label. `fail_label` is the label this code
- * is reached from. */
-static void emit_backtrack_footer(srcbuf_t *sb, const chomsky3_bytecode_t *bc,
-                                  uint32_t from, uint32_t to) {
+/* Restore the input and captures before trying the saved alternative. */
+static void emit_backtrack_footer(srcbuf_t *sb, uint32_t from, uint32_t to) {
     sb_puts(sb,
+        "    goto fail;\n"
         "fail:\n"
-        "    if (bt_top == 0) return false;\n"
+        "    if (bt_top == 0) return 0;\n"
         "    bt_top--;\n"
         "    sp = bt[bt_top].pos;\n"
+        "    chomsky3_restore_captures(captures, bt[bt_top].checkpoint);\n"
         "    switch (bt[bt_top].pc) {\n");
 
-    for (uint32_t i = from; i < to && i < bc->header.num_instructions; i++) {
+    for (uint32_t i = from; i < to; i++) {
         sb_printf(sb, "        case %uu: goto L%u;\n", i, i);
     }
 
     sb_puts(sb,
-        "        default: return false;\n"
+        "        default: return 0;\n"
         "    }\n");
 }
 
-/* Emit a lookahead helper function covering [body, cont) of the program.
- * Self-contained: uses its own label namespace (the L%u labels never
- * collide because each helper is a separate function). */
-static void emit_lookahead_fn(srcbuf_t *sb, const chomsky3_bytecode_t *bc,
-                              uint32_t la_pc, uint32_t caps_count) {
-    (void)caps_count;
-    const chomsky3_instruction_t *la = &bc->instructions[la_pc];
-    uint32_t body = la->operand1;
-    uint32_t cont = la->operand2;
+static void emit_lookahead_signature(srcbuf_t *sb, uint32_t pc) {
+    sb_printf(sb,
+        "static int la_fn_%u(const char *input, const char *end, const char *sp,\n"
+        "                   chomsky3_capture_state_t *captures)", pc);
+}
+
+/* Runners return 1 for a match, 0 for no match, or -1 on allocation failure.
+ * The caller resolves the capture checkpoint of each lookahead. */
+static void emit_runner(srcbuf_t *sb, const chomsky3_bytecode_t *bc,
+                        uint32_t from, uint32_t to, bool lookahead) {
+    if (to > bc->header.num_instructions) to = bc->header.num_instructions;
 
     sb_printf(sb,
-        "static bool la_fn_%u(const char *input, const char *end, const char *sp,\n"
-        "                     const char **caps, size_t caps_count) {\n"
-        "    chomsky3_bt_t bt[128];\n"
-        "    unsigned bt_top = 0;\n"
-        "    (void)caps_count;\n",
-        la_pc);
+        "    chomsky3_bt_t bt[%u];\n"
+        "    size_t bt_top = 0;\n"
+        "    (void)input;\n"
+        "    (void)end;\n"
+        "    (void)sp;\n", lookahead ? 256u : 1024u);
+    if (lookahead) sb_puts(sb, "    unsigned steps = 0;\n");
 
-    for (uint32_t i = body; i < cont && i < bc->header.num_instructions; i++) {
-        const chomsky3_instruction_t *inst = &bc->instructions[i];
+    for (uint32_t i = from; i < to; i++) {
         sb_printf(sb, "L%u:\n", i);
-        switch (inst->opcode) {
-            case CHOMSKY3_OP_MATCH:
-                sb_puts(sb, "return true;\n");
-                break;
-            default:
-                emit_instruction(sb, bc, inst, i);
-                break;
-        }
-        /* Fall through to the next label */
+        if (lookahead) sb_puts(sb, "    if (++steps > 100000u) return 0;\n");
+        emit_instruction(sb, bc, &bc->instructions[i], i, lookahead);
     }
 
-    emit_backtrack_footer(sb, bc, body, cont);
+    emit_backtrack_footer(sb, from, to);
     sb_puts(sb, "}\n\n");
 }
 
@@ -471,9 +495,7 @@ static chomsky3_error_t generate_c_source(const chomsky3_bytecode_t *bc,
     srcbuf_t sb;
     sb_init(&sb);
 
-    uint32_t la_pcs[64];
-    size_t num_la = collect_lookaheads(bc, la_pcs, 64);
-    uint32_t caps_count = bc->header.num_captures * 2;
+    uint32_t num_instructions = bc->header.num_instructions;
 
     sb_puts(&sb, "/* Generated by libchomsky3 */\n");
     if (bc->pattern_source) {
@@ -483,53 +505,43 @@ static chomsky3_error_t generate_c_source(const chomsky3_bytecode_t *bc,
     sb_puts(&sb, C_PREAMBLE);
     emit_data_section(&sb, bc);
 
-    /* Lookahead helpers must precede the main function */
-    for (size_t i = 0; i < num_la; i++) {
-        emit_lookahead_fn(&sb, bc, la_pcs[i], caps_count);
+    /* Forward declarations let lookahead helpers call nested assertions. */
+    for (uint32_t i = 0; i < num_instructions; i++) {
+        if (is_lookahead(bc->instructions[i].opcode)) {
+            emit_lookahead_signature(&sb, i);
+            sb_puts(&sb, ";\n");
+        }
     }
-
-    sb_printf(&sb,
-        "bool %s(const char *input, size_t length, size_t *match_start, size_t *match_end) {\n"
-        "    const char *end = input + length;\n"
-        "    const char *sp = input;\n"
-        "    const char *cap0_start = NULL;\n"
-        "    const char *cap0_end = NULL;\n",
-        function_name);
-    if (caps_count > 2) {
-        sb_printf(&sb,
-            "    const char *capstore[%uu];\n"
-            "    const char **caps = capstore;\n"
-            "    size_t caps_count = %uu;\n"
-            "    for (size_t i = 0; i < %uu; i++) caps[i] = NULL;\n",
-            caps_count, caps_count, caps_count);
-    } else {
-        sb_puts(&sb,
-            "    const char *capstore[2];\n"
-            "    const char **caps = capstore;\n"
-            "    size_t caps_count = 2;\n"
-            "    caps[0] = NULL; caps[1] = NULL;\n");
-    }
-    sb_printf(&sb,
-        "    chomsky3_bt_t bt[%uu];\n"
-        "    unsigned bt_top = 0;\n"
-        "\n",
-        bc->header.num_instructions > 0 ? bc->header.num_instructions * 2 : 64);
-
-    for (uint32_t i = 0; i < bc->header.num_instructions; i++) {
-        sb_printf(&sb, "L%u:\n", i);
-        emit_instruction(&sb, bc, &bc->instructions[i], i);
-        /* Fall through to the next label */
+    for (uint32_t i = 0; i < num_instructions; i++) {
+        const chomsky3_instruction_t *inst = &bc->instructions[i];
+        if (is_lookahead(inst->opcode)) {
+            emit_lookahead_signature(&sb, i);
+            sb_puts(&sb, " {\n");
+            emit_runner(&sb, bc, inst->operand1, inst->operand2, true);
+        }
     }
 
     sb_puts(&sb,
-        "matched:\n"
-        "    if (match_start) *match_start = (size_t)(cap0_start ? cap0_start - input : 0);\n"
-        "    if (match_end) *match_end = (size_t)(cap0_end ? cap0_end - input : (sp - input));\n"
-        "    return true;\n"
-        "\n");
+        "static int chomsky3_run(const char *input, const char *end, const char **position,\n"
+        "                        chomsky3_capture_state_t *captures) {\n"
+        "    const char *sp = *position;\n");
+    emit_runner(&sb, bc, 0, num_instructions, false);
 
-    emit_backtrack_footer(&sb, bc, 0, bc->header.num_instructions);
-    sb_puts(&sb, "}\n");
+    sb_printf(&sb,
+        "bool %s(const char *input, size_t length, size_t *match_start, size_t *match_end) {\n"
+        "    (void)chomsky3_class_match;\n"
+        "    (void)chomsky3_save_capture;\n"
+        "    if (!input) return false;\n"
+        "    chomsky3_capture_t groups[%uu] = {0};\n"
+        "    chomsky3_capture_state_t captures = {groups, NULL, 0, 0};\n"
+        "    const char *sp = input;\n"
+        "    int result = chomsky3_run(input, input + length, &sp, &captures);\n"
+        "    free(captures.undo);\n"
+        "    if (result != 1) return false;\n"
+        "    if (match_start) *match_start = groups[0].start ? (size_t)(groups[0].start - input) : 0;\n"
+        "    if (match_end) *match_end = (size_t)((groups[0].end ? groups[0].end : sp) - input);\n"
+        "    return true;\n"
+        "}\n", function_name, bc->header.num_captures ? bc->header.num_captures : 1);
 
     if (sb.oom) {
         sb_free(&sb);

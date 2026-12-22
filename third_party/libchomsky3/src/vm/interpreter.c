@@ -40,18 +40,21 @@ typedef struct {
     chomsky3_vm_stats_t stats;
 } vm_runtime_state_t;
 
-/* Compatibility runtime capture representation (temporary/interpreter-only). */
 typedef struct {
     const char *start;
     const char *end;
 } vm_capture_t;
 
+typedef struct {
+    uint32_t group;
+    vm_capture_t previous;
+} vm_capture_undo_t;
+
 /* Backtracking stack frame. */
 typedef struct {
     uint32_t pc;
     const char *input_pos;
-    uint32_t capture_count;
-    uint32_t repeat_count;
+    size_t capture_checkpoint;
 } vm_stack_frame_t;
 
 /* Internal execution context. */
@@ -68,7 +71,11 @@ typedef struct {
     uint32_t stack_capacity;
 
     vm_capture_t *captures;
-    uint32_t capture_capacity;
+    uint32_t num_captures;
+    vm_capture_undo_t *capture_undo;
+    size_t capture_undo_size;
+    size_t capture_undo_capacity;
+    chomsky3_error_t error;
 
     uint64_t step_count;
     uint64_t backtrack_count;
@@ -77,14 +84,10 @@ typedef struct {
     bool matched;
 } vm_exec_context_t;
 
-/* Bounded recursive sub-matcher used for lookahead assertions. Runs the
- * instruction range [body_pc, cont_pc) against the input starting at `pos`
- * with a private backtracking stack; returns true if the sub-program
- * reaches its terminating MATCH. Captures made inside the lookahead are
- * written into ctx->captures (POSIX/PCRE semantics) but the input position
- * is never advanced by the caller. */
-static bool vm_run_lookahead(const vm_exec_context_t *ctx,
-                             uint32_t body_pc, uint32_t cont_pc,
+/* Evaluate an assertion without advancing the caller's input position.
+ * Only a successful positive lookahead publishes its captures. */
+static bool vm_run_lookahead(vm_exec_context_t *ctx,
+                             const chomsky3_instruction_t *assertion,
                              const char *pos);
 
 static bool vm_exec_instruction(vm_exec_context_t *ctx);
@@ -114,9 +117,9 @@ static bool vm_init_context(vm_exec_context_t *ctx,
         return false;
     }
 
-    ctx->capture_capacity = (uint32_t)(bytecode->header.num_captures * 2u);
-    if (ctx->capture_capacity > 0) {
-        ctx->captures = calloc(ctx->capture_capacity, sizeof(vm_capture_t));
+    ctx->num_captures = bytecode->header.num_captures;
+    if (ctx->num_captures > 0) {
+        ctx->captures = calloc(ctx->num_captures, sizeof(vm_capture_t));
         if (!ctx->captures) {
             free(ctx->stack);
             return false;
@@ -132,6 +135,73 @@ static void vm_cleanup_context(vm_exec_context_t *ctx)
 {
     free(ctx->stack);
     free(ctx->captures);
+    free(ctx->capture_undo);
+}
+
+/* Log the previous capture only while an alternative or assertion can undo
+ * the write. Frames store a log index rather than duplicating every group. */
+static bool vm_save_capture(vm_exec_context_t *ctx, uint32_t group,
+                            const char *pos, bool starting, bool reversible)
+{
+    if (group >= ctx->num_captures) {
+        return true;
+    }
+
+    vm_capture_t *capture = &ctx->captures[group];
+    if (reversible) {
+        if (ctx->capture_undo_size == ctx->capture_undo_capacity) {
+            size_t capacity = ctx->capture_undo_capacity;
+            if (capacity > SIZE_MAX / sizeof(*ctx->capture_undo) / 2) {
+                ctx->error = CHOMSKY3_ERROR_OUT_OF_MEMORY;
+                return false;
+            }
+            capacity = capacity ? capacity * 2 : 32;
+            vm_capture_undo_t *undo = realloc(ctx->capture_undo,
+                                              capacity * sizeof(*undo));
+            if (!undo) {
+                ctx->error = CHOMSKY3_ERROR_OUT_OF_MEMORY;
+                return false;
+            }
+            ctx->capture_undo = undo;
+            ctx->capture_undo_capacity = capacity;
+        }
+        ctx->capture_undo[ctx->capture_undo_size++] =
+            (vm_capture_undo_t){group, *capture};
+    }
+
+    if (starting) {
+        *capture = (vm_capture_t){pos, NULL};
+    } else {
+        capture->end = pos;
+    }
+    return true;
+}
+
+static void vm_restore_captures(vm_exec_context_t *ctx, size_t checkpoint)
+{
+    while (ctx->capture_undo_size > checkpoint) {
+        const vm_capture_undo_t *undo = &ctx->capture_undo[--ctx->capture_undo_size];
+        ctx->captures[undo->group] = undo->previous;
+    }
+}
+
+static bool vm_match_backref(const vm_exec_context_t *ctx, uint32_t group,
+                             const char **pos)
+{
+    if (group >= ctx->num_captures) {
+        return false;
+    }
+    const vm_capture_t *capture = &ctx->captures[group];
+    if (!capture->start || !capture->end || capture->end < capture->start) {
+        return false;
+    }
+    size_t length = (size_t)(capture->end - capture->start);
+    if (length > (size_t)(ctx->input_end - *pos) ||
+        memcmp(*pos, capture->start, length) != 0) {
+        return false;
+    }
+    *pos += length;
+    return true;
 }
 
 static bool vm_is_word_char(char c)
@@ -211,6 +281,10 @@ static chomsky3_error_t vm_execute_internal(const chomsky3_bytecode_t *bytecode,
         }
 
         if (!vm_exec_instruction(&ctx)) {
+            if (ctx.error != CHOMSKY3_OK) {
+                result = ctx.error;
+                break;
+            }
             if (ctx.stack_size == 0) {
                 result = CHOMSKY3_ERROR_NO_MATCH;
                 break;
@@ -247,13 +321,13 @@ static chomsky3_error_t vm_execute_internal(const chomsky3_bytecode_t *bytecode,
                         break;
                     }
 
-                    for (size_t i = 0; i < m->num_groups && (i * 2u) < ctx.capture_capacity; i++) {
-                        m->groups[i].start = ctx.captures[i * 2u].start;
-                        m->groups[i].end = ctx.captures[i * 2u + 1u].end;
-                        m->groups[i].length =
-                            (m->groups[i].start && m->groups[i].end)
-                                ? (size_t)(m->groups[i].end - m->groups[i].start)
-                                : 0;
+                    for (size_t i = 0; i < m->num_groups; i++) {
+                        const vm_capture_t *capture = &ctx.captures[i];
+                        if (capture->start && capture->end && capture->end >= capture->start) {
+                            m->groups[i].start = capture->start;
+                            m->groups[i].end = capture->end;
+                            m->groups[i].length = (size_t)(capture->end - capture->start);
+                        }
                     }
                 }
 
@@ -436,57 +510,33 @@ static bool vm_exec_instruction(vm_exec_context_t *ctx)
         }
 
         case CHOMSKY3_OP_SAVE_START:
-            if (inst->operand1 * 2u < ctx->capture_capacity) {
-                ctx->captures[inst->operand1 * 2u].start = ctx->input_pos;
-            }
-            ctx->pc++;
-            return true;
-
         case CHOMSKY3_OP_SAVE_END:
-            if (inst->operand1 * 2u + 1u < ctx->capture_capacity) {
-                ctx->captures[inst->operand1 * 2u + 1u].end = ctx->input_pos;
+            if (!vm_save_capture(ctx, inst->operand1, ctx->input_pos,
+                                 inst->opcode == CHOMSKY3_OP_SAVE_START,
+                                 ctx->stack_size != 0)) {
+                return false;
             }
             ctx->pc++;
             return true;
 
-        case CHOMSKY3_OP_BACKREF: {
-            uint32_t group = inst->operand1;
-            if (group * 2u + 1u >= ctx->capture_capacity) {
+        case CHOMSKY3_OP_BACKREF:
+            if (!vm_match_backref(ctx, inst->operand1, &ctx->input_pos)) {
                 return false;
             }
-
-            const char *ref_start = ctx->captures[group * 2u].start;
-            const char *ref_end = ctx->captures[group * 2u + 1u].end;
-            if (!ref_start || !ref_end) {
-                return false;
-            }
-
-            size_t ref_len = (size_t)(ref_end - ref_start);
-            if (ctx->input_pos + ref_len > ctx->input_end) {
-                return false;
-            }
-            if (memcmp(ctx->input_pos, ref_start, ref_len) != 0) {
-                return false;
-            }
-
-            ctx->input_pos += ref_len;
             ctx->pc++;
             return true;
-        }
 
         case CHOMSKY3_OP_LOOK_AHEAD:
-            if (vm_run_lookahead(ctx, inst->operand1, inst->operand2, ctx->input_pos)) {
-                ctx->pc = inst->operand2;
-                return true;
+        case CHOMSKY3_OP_LOOK_AHEAD_NEG: {
+            bool matched = vm_run_lookahead(ctx, inst, ctx->input_pos);
+            if (ctx->stack_size == 0) {
+                ctx->capture_undo_size = 0;
             }
-            return false;
-
-        case CHOMSKY3_OP_LOOK_AHEAD_NEG:
-            if (!vm_run_lookahead(ctx, inst->operand1, inst->operand2, ctx->input_pos)) {
+            if (matched) {
                 ctx->pc = inst->operand2;
-                return true;
             }
-            return false;
+            return matched;
+        }
 
         case CHOMSKY3_OP_REPEAT:
         case CHOMSKY3_OP_REPEAT_LAZY:
@@ -520,8 +570,7 @@ static bool vm_push_frame(vm_exec_context_t *ctx, uint32_t pc, const char *pos)
     vm_stack_frame_t *frame = &ctx->stack[ctx->stack_size++];
     frame->pc = pc;
     frame->input_pos = pos;
-    frame->capture_count = ctx->capture_capacity;
-    frame->repeat_count = 0;
+    frame->capture_checkpoint = ctx->capture_undo_size;
     return true;
 }
 
@@ -532,6 +581,7 @@ static bool vm_pop_frame(vm_exec_context_t *ctx)
     }
 
     vm_stack_frame_t *frame = &ctx->stack[--ctx->stack_size];
+    vm_restore_captures(ctx, frame->capture_checkpoint);
     ctx->pc = frame->pc;
     ctx->input_pos = frame->input_pos;
     return true;
@@ -556,8 +606,8 @@ static bool vm_check_limits(const vm_exec_context_t *ctx)
     return true;
 }
 
-static bool vm_run_lookahead(const vm_exec_context_t *outer,
-                             uint32_t body_pc, uint32_t cont_pc,
+static bool vm_run_lookahead(vm_exec_context_t *outer,
+                             const chomsky3_instruction_t *assertion,
                              const char *pos)
 {
     enum { LA_STACK_CAP = 256, LA_STEP_CAP = 100000 };
@@ -566,15 +616,16 @@ static bool vm_run_lookahead(const vm_exec_context_t *outer,
     const char *input_start = outer->input_start;
     const char *input_end = outer->input_end;
 
-    uint32_t *stack_pc = malloc(LA_STACK_CAP * sizeof(uint32_t));
-    const char **stack_pos = malloc(LA_STACK_CAP * sizeof(const char *));
-    if (!stack_pc || !stack_pos) {
-        free(stack_pc);
-        free(stack_pos);
+    vm_stack_frame_t *stack = malloc(LA_STACK_CAP * sizeof(*stack));
+    if (!stack) {
+        outer->error = CHOMSKY3_ERROR_OUT_OF_MEMORY;
         return false;
     }
 
-    uint32_t pc = body_pc;
+    size_t capture_checkpoint = outer->capture_undo_size;
+    bool positive = assertion->opcode == CHOMSKY3_OP_LOOK_AHEAD;
+    uint32_t pc = assertion->operand1;
+    uint32_t cont_pc = assertion->operand2;
     const char *sp = pos;
     size_t stack_size = 0;
     uint64_t steps = 0;
@@ -647,9 +698,8 @@ static bool vm_run_lookahead(const vm_exec_context_t *outer,
 
             case CHOMSKY3_OP_SPLIT:
                 if (stack_size < LA_STACK_CAP) {
-                    stack_pc[stack_size] = inst->operand2;
-                    stack_pos[stack_size] = sp;
-                    stack_size++;
+                    stack[stack_size++] =
+                        (vm_stack_frame_t){inst->operand2, sp, outer->capture_undo_size};
                 }
                 /* On stack exhaustion the alternative is simply not
                  * recorded; matching continues with the first branch. */
@@ -692,40 +742,22 @@ static bool vm_run_lookahead(const vm_exec_context_t *outer,
             }
 
             case CHOMSKY3_OP_SAVE_START:
-                if (inst->operand1 * 2u < outer->capture_capacity) {
-                    ((vm_exec_context_t *)outer)->captures[inst->operand1 * 2u].start = sp;
-                }
-                pc++;
-                break;
-
             case CHOMSKY3_OP_SAVE_END:
-                if (inst->operand1 * 2u + 1u < outer->capture_capacity) {
-                    ((vm_exec_context_t *)outer)->captures[inst->operand1 * 2u + 1u].end = sp;
-                }
+                fail = !vm_save_capture(outer, inst->operand1, sp,
+                                        inst->opcode == CHOMSKY3_OP_SAVE_START, true);
                 pc++;
                 break;
 
-            case CHOMSKY3_OP_BACKREF: {
-                uint32_t group = inst->operand1;
-                if (group * 2u + 1u >= outer->capture_capacity) { fail = true; break; }
-                const char *ref_start = outer->captures[group * 2u].start;
-                const char *ref_end = outer->captures[group * 2u + 1u].end;
-                if (!ref_start || !ref_end) { fail = true; break; }
-                size_t ref_len = (size_t)(ref_end - ref_start);
-                if (sp + ref_len > input_end || memcmp(sp, ref_start, ref_len) != 0)
-                    fail = true;
-                else { sp += ref_len; pc++; }
+            case CHOMSKY3_OP_BACKREF:
+                fail = !vm_match_backref(outer, inst->operand1, &sp);
+                pc++;
                 break;
-            }
 
             case CHOMSKY3_OP_LOOK_AHEAD:
-            case CHOMSKY3_OP_LOOK_AHEAD_NEG: {
-                bool sub = vm_run_lookahead(outer, inst->operand1, inst->operand2, sp);
-                bool want = (inst->opcode == CHOMSKY3_OP_LOOK_AHEAD);
-                if (sub != want) fail = true;
-                else pc = inst->operand2;
+            case CHOMSKY3_OP_LOOK_AHEAD_NEG:
+                fail = !vm_run_lookahead(outer, inst, sp);
+                pc = inst->operand2;
                 break;
-            }
 
             case CHOMSKY3_OP_NOP:
             case CHOMSKY3_OP_DEBUG:
@@ -738,19 +770,25 @@ static bool vm_run_lookahead(const vm_exec_context_t *outer,
                 break;
         }
 
+        if (outer->error != CHOMSKY3_OK) {
+            break;
+        }
         if (fail) {
             if (stack_size == 0) {
                 break;
             }
-            stack_size--;
-            pc = stack_pc[stack_size];
-            sp = stack_pos[stack_size];
+            const vm_stack_frame_t *frame = &stack[--stack_size];
+            vm_restore_captures(outer, frame->capture_checkpoint);
+            pc = frame->pc;
+            sp = frame->input_pos;
         }
     }
 
-    free(stack_pc);
-    free(stack_pos);
-    return matched;
+    free(stack);
+    if (!matched || !positive) {
+        vm_restore_captures(outer, capture_checkpoint);
+    }
+    return outer->error == CHOMSKY3_OK && matched == positive;
 }
 
 chomsky3_vm_t *chomsky3_vm_new(chomsky3_context_t *ctx,

@@ -1,30 +1,28 @@
 // AFL fuzzer for grammar action evaluation and scope handling
-#include <stdint.h>
-#include <stddef.h>
-#include <stdlib.h>
-#include "chomsky3.h"
+#include <dparse.h>
+#include <string>
+#include <unistd.h>
+
+extern "C" D_ParserTables parser_tables_expr;
 
 __AFL_FUZZ_INIT();
 
-int main(void) {
-#ifdef __AFL_HAVE_MANUAL_CONTROL
+int main() {
     __AFL_INIT();
-#endif
-    
-    unsigned char *buf = __AFL_FUZZ_TESTCASE_BUF;
-    
-    while (__AFL_LOOP(10000)) {
+    const auto *data = reinterpret_cast<const char *>(__AFL_FUZZ_TESTCASE_BUF);
+
+    while (__extension__ __AFL_LOOP(10000)) {
         int len = __AFL_FUZZ_TESTCASE_LEN;
-        
+        std::string input(data, len);
+
         // Test with user parse node state
-        D_Parser *parser = new_D_Parser(&expr_grammar_tables, sizeof(int));
+        D_Parser *parser = new_D_Parser(&parser_tables_expr, sizeof(int));
         if (parser) {
             parser->save_parse_tree = 1;
-            dparse(parser, (char*)buf, len);
-            // Actions with $$.value, $0.value, ${scope} are exercised
+            D_ParseNode *node = dparse(parser, input.data(), len);
+            if (node) free_D_ParseNode(parser, node);
             free_D_Parser(parser);
         }
     }
-    
     return 0;
 }

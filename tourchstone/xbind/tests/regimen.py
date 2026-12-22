@@ -35,11 +35,12 @@ TARGETS = {
 
 HELLO_SPEC = "tourchstone/xbind/examples/hello/hello.xbind"
 DOGFOOD_SPEC = "tourchstone/xbind/Dogfooding.xbind"
+XTL_SPEC = "headstone/Xtl/Xtl.xbind"
 BASE_TARGETS = tuple(name for name in TARGETS if name not in {"SMLNJ", "Crystal", "Pascal", "Tcl"})
 
 
 def spec_targets(relative: str) -> tuple[str, ...]:
-    if relative == HELLO_SPEC:
+    if relative in (HELLO_SPEC, XTL_SPEC):
         return tuple(TARGETS)
     if relative == DOGFOOD_SPEC:
         return (*BASE_TARGETS, "Pascal", "Tcl")
@@ -54,6 +55,7 @@ REPOSITORY_SPECS = {
     "firestone/Firestone.xbind": "firestone",
     "flintstone/Flintstone.xbind": "flintstone",
     "headstone/SMTLIB2/SMTLIB2.xbind": "smtlib2",
+    XTL_SPEC: "xtl",
     "tourchstone/Tourchstone.xbind": "tourchstone",
     "tourchstone/dyninvoke/DynINVOKE.xbind": "dyninvoke",
     "tourchstone/dynload/DynLOAD.xbind": "dynload",

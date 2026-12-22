@@ -87,26 +87,14 @@ static size_t emit_data(emitter_t *e, const void *bytes, size_t size) {
 /* ========================================================================
  * Character class encoding
  *
- * Multi-range classes are stored in the data section as a sequence of
- * (lo, hi) byte pairs terminated by (0,0) when 0 is not a member, or a
- * count-prefixed list. We use: [count:u16][lo,hi pairs as u8] for byte
- * ranges, which covers ASCII classes. Flags word encodes negation and
- * named classes (\d \w \s membership).
+ * Multi-range classes store a count and flags followed by (lo, hi) byte
+ * pairs. The flags encode negation and named-class membership.
  * ======================================================================== */
 
 #define CLASS_FLAG_NEGATED 0x01
 #define CLASS_FLAG_DIGIT   0x02
 #define CLASS_FLAG_WORD    0x04
 #define CLASS_FLAG_SPACE   0x08
-
-/* GCC's -Wmaybe-uninitialized fires a false positive on cc->ranges reads
- * when emit_char_class is inlined into emit_node and the caller passed an
- * anonymous-struct array via void*. The ranges are always fully written
- * before the call; suppress locally rather than contort the code. */
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
-#endif
 
 static chomsky3_error_t emit_char_class(emitter_t *e, const chomsky3_char_class_t *cc) {
     /* Compute effective flags: for negated \d/\w/\s (\D \W \S) the parser
@@ -141,7 +129,7 @@ static chomsky3_error_t emit_char_class(emitter_t *e, const chomsky3_char_class_
         if (cc->ranges[i].start <= 0xFF) range_count++;
     }
 
-    size_t offset = emit_data(e, NULL, 0); /* current offset */
+    size_t offset = e->data_size;
     uint8_t header[4];
     header[0] = (uint8_t)(range_count & 0xFF);
     header[1] = (uint8_t)((range_count >> 8) & 0xFF);
@@ -216,13 +204,9 @@ static chomsky3_error_t emit_node(emitter_t *e, const chomsky3_regex_node_t *nod
         case CHOMSKY3_NODE_LITERAL:
             if (node->data.literal > 0xFF) {
                 /* Out of byte domain: encode as single-range class */
-                chomsky3_char_class_t cc = {0};
-                struct { uint32_t start; uint32_t end; } r =
+                chomsky3_regex_range_t range =
                     { node->data.literal, node->data.literal };
-                /* Anonymous-struct members can't share a type across TUs;
-                 * the layout is two u32s either way, so copy via void*. */
-                cc.ranges = (void *)&r;
-                cc.num_ranges = 1;
+                chomsky3_char_class_t cc = { .num_ranges = 1, .ranges = &range };
                 return emit_char_class(e, &cc);
             }
             if (e->flags & CHOMSKY3_FLAG_CASE_INSENSITIVE &&
@@ -232,21 +216,9 @@ static chomsky3_error_t emit_node(emitter_t *e, const chomsky3_regex_node_t *nod
                 if (ch >= 'a' && ch <= 'z') hi = ch - 32;
                 else if (ch >= 'A' && ch <= 'Z') lo = ch + 32;
                 if (lo != hi) {
-                    /* Emit class with both cases. Heap-allocate the range
-                     * list: passing a local array through the anonymous
-                     * struct pointer trips -Wmaybe-uninitialized under
-                     * inlining, and emit copies are trivially small. */
-                    struct { uint32_t start; uint32_t end; } *rs =
-                        malloc(2 * sizeof(*rs));
-                    if (!rs) return CHOMSKY3_ERR_OUT_OF_MEMORY;
-                    rs[0].start = lo; rs[0].end = lo;
-                    rs[1].start = hi; rs[1].end = hi;
-                    chomsky3_char_class_t cc = {0};
-                    cc.ranges = (void *)rs;
-                    cc.num_ranges = 2;
-                    chomsky3_error_t err = emit_char_class(e, &cc);
-                    free(rs);
-                    return err;
+                    chomsky3_regex_range_t ranges[] = {{lo, lo}, {hi, hi}};
+                    chomsky3_char_class_t cc = { .num_ranges = 2, .ranges = ranges };
+                    return emit_char_class(e, &cc);
                 }
             }
             return emit_inst(e, CHOMSKY3_OP_CHAR, node->data.literal, 0, 0);
@@ -487,6 +459,7 @@ chomsky3_error_t chomsky3_bytecode_from_ir(
     emitter_t e;
     memset(&e, 0, sizeof(e));
     e.flags = ir->flags;
+    chomsky3_error_t err;
 
     /* Unanchored search: prepend implicit .*? prefix unless the pattern
      * is anchored at the start. */
@@ -494,7 +467,7 @@ chomsky3_error_t chomsky3_bytecode_from_ir(
     if (!anchored) {
         /* L1: SPLIT L3, L2 (lazy); L2: ANY_NL; JUMP L1; L3: <pattern> */
         size_t l1 = e.count;
-        chomsky3_error_t err = emit_inst(&e, CHOMSKY3_OP_SPLIT, 0, 0, 0);
+        err = emit_inst(&e, CHOMSKY3_OP_SPLIT, 0, 0, 0);
         if (err != CHOMSKY3_OK) goto fail;
         size_t l2 = e.count;
         err = emit_inst(&e, CHOMSKY3_OP_ANY_NL, 0, 0, 0);
@@ -507,7 +480,6 @@ chomsky3_error_t chomsky3_bytecode_from_ir(
     }
 
     /* Whole-match capture: group 0 */
-    chomsky3_error_t err = CHOMSKY3_OK;
     err = emit_inst(&e, CHOMSKY3_OP_SAVE_START, 0, 0, 0);
     if (err != CHOMSKY3_OK) goto fail;
     err = emit_node(&e, ast->root);

@@ -54,8 +54,7 @@ void scanner(std::ostream& out, const spec& cfg, const chomsky3::lexer_dfa& dfa,
     out << "default: break;\n}\n}\n";
 }
 }
-std::string emit(const spec& input, const std::string& prefix, bool flex) {
-    spec cfg = input;
+std::string emit(spec cfg, const std::string& prefix, bool flex) {
     if (cfg.rules.empty()) throw std::runtime_error("scanner has no rules");
     if (cfg.simd && !flex && cfg.limit.empty()) throw std::runtime_error("SIMD requires define:YYLIMIT");
     std::ostringstream out;

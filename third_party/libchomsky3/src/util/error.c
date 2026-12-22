@@ -89,6 +89,22 @@ const char *chomsky3_error_string(chomsky3_error_code_t code)
             return "Syntax error";
         case CHOMSKY3_ERROR_PARSE_INVALID_RANGE:
             return "Out of range";
+        case CHOMSKY3_ERROR_REGEX_UNDEFINED_DEFINITION:
+            return "undefined regex definition";
+        case CHOMSKY3_ERROR_REGEX_CYCLIC_DEFINITION:
+            return "cyclic regex definition";
+        case CHOMSKY3_ERROR_REGEX_DUPLICATE_DEFINITION:
+            return "duplicate regex definition";
+        case CHOMSKY3_ERROR_LIMIT_PATTERN_SIZE:
+            return "Pattern size limit exceeded";
+        case CHOMSKY3_ERROR_PARSE_RECURSION_LIMIT:
+            return "Pattern recursion limit exceeded";
+        case CHOMSKY3_ERROR_PARSE_UNMATCHED_PAREN:
+            return "Unmatched parenthesis";
+        case CHOMSKY3_ERROR_PARSE_UNMATCHED_BRACKET:
+            return "Unmatched bracket";
+        case CHOMSKY3_ERROR_PARSE_UNEXPECTED_END:
+            return "Unexpected end of pattern";
         case CHOMSKY3_ERROR_EXEC_INVALID_STATE:
             return "Invalid state";
         case CHOMSKY3_ERROR_EXEC_TIMEOUT:

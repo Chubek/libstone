@@ -3,6 +3,7 @@
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
+#include <utility>
 
 int main(int argc, char** argv) {
     try {
@@ -34,7 +35,11 @@ int main(int argc, char** argv) {
             source.assign(std::istreambuf_iterator<char>(file), {});
         }
         std::string generated;
-        if (flex) { auto cfg = regexppc::parse_flex(source); cfg.simd = simd; generated = regexppc::emit(cfg, "regexppc", true); }
+        if (flex) {
+            auto cfg = regexppc::parse_flex(source);
+            cfg.simd = simd;
+            generated = regexppc::emit(std::move(cfg), "regexppc", true);
+        }
         else generated = regexppc::transform_re2c(source, simd);
         if (output.empty() || output == "-") { std::cout << generated; if (!std::cout) throw std::runtime_error("output write failed"); }
         else {

@@ -14,6 +14,7 @@
 #include "chomsky3/bytecode.h"
 #include "chomsky3/compiler.h"
 #include "chomsky3/codegen_c.h"
+#include "plugin_internal.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -23,15 +24,6 @@
 #include "chomsky3/jit.h"
 #endif
 
-/* Context: shared state for compilation/execution. Deliberately small;
- * exists so resource policies can be attached later without ABI churn. */
-struct chomsky3_context {
-    size_t max_steps;
-    size_t max_backtrack;
-    size_t max_stack_depth;
-    int jit_disabled;               /* Runtime JIT kill-switch */
-};
-
 /* Pattern layout is in pattern.h; bytecode.code holds an owned
  * chomsky3_bytecode_t* for BYTECODE and JIT targets. */
 
@@ -40,6 +32,10 @@ chomsky3_context_t *chomsky3_context_new(void) {
 }
 
 void chomsky3_context_free(chomsky3_context_t *ctx) {
+    if (!ctx || ctx->plugin_callback_active) {
+        return;
+    }
+    chomsky3_plugins_destroy(ctx);
     free(ctx);
 }
 
@@ -89,12 +85,20 @@ chomsky3_pattern_t *chomsky3_compile(
     chomsky3_context_t *owned_ctx = NULL;
 
     if (error) *error = CHOMSKY3_OK;
-    if (!pattern) {
+    if (!pattern || (target != CHOMSKY3_TARGET_BYTECODE &&
+                     target != CHOMSKY3_TARGET_JIT &&
+                     target != CHOMSKY3_TARGET_C_SOURCE)) {
         if (error) *error = CHOMSKY3_ERR_INVALID_ARGUMENT;
         return NULL;
     }
 
-    if (!ctx) {
+    if (ctx) {
+        err = chomsky3_plugins_validate_compile(ctx, pattern, target, flags);
+        if (err != CHOMSKY3_OK) {
+            if (error) *error = err;
+            return NULL;
+        }
+    } else {
         owned_ctx = chomsky3_context_new();
         if (!owned_ctx) {
             if (error) *error = CHOMSKY3_ERR_OUT_OF_MEMORY;
@@ -248,12 +252,7 @@ chomsky3_pattern_t *chomsky3_compile(
     }
 
     chomsky3_regex_free(regex);
-    /* Note: an owned context is intentionally leaked into pat->ctx — the
-     * pattern keeps it alive and chomsky3_pattern_free releases it. To
-     * track that, owned contexts are marked via jit_disabled high bit. */
-    if (owned_ctx) {
-        owned_ctx->jit_disabled |= 0x40000000; /* "owned by pattern" marker */
-    }
+    pat->owns_context = owned_ctx != NULL;
 
     if (error) *error = CHOMSKY3_OK;
     return pat;
@@ -280,7 +279,7 @@ void chomsky3_pattern_free(chomsky3_pattern_t *pattern) {
     }
 
     /* Release an internally-owned context */
-    if (pattern->ctx && (pattern->ctx->jit_disabled & 0x40000000)) {
+    if (pattern->owns_context) {
         chomsky3_context_free(pattern->ctx);
     }
 
@@ -299,10 +298,14 @@ bool chomsky3_exec(
 
     chomsky3_match_t *vmatch = NULL;
     chomsky3_error_t err;
+    chomsky3_context_t *ctx = pattern->ctx;
+    bool has_custom_limits = ctx &&
+        (ctx->max_steps || ctx->max_backtrack || ctx->max_stack_depth);
 
 #ifdef CHOMSKY3_HAS_JIT
+    /* The interpreter enforces per-context execution limits. */
     if (pattern->target == CHOMSKY3_TARGET_JIT && pattern->jit.code &&
-        pattern->ctx && !pattern->ctx->jit_disabled) {
+        ctx && !ctx->jit_disabled && !has_custom_limits) {
         err = chomsky3_jit_execute((const chomsky3_jit_code_t *)pattern->jit.code,
                                    input, length, 0, &vmatch);
         if (err == CHOMSKY3_OK && vmatch) {
@@ -319,18 +322,16 @@ bool chomsky3_exec(
             return false;
         }
 
-        chomsky3_vm_t *vm = chomsky3_vm_new(pattern->ctx, bc);
+        chomsky3_vm_t *vm = chomsky3_vm_new(ctx, bc);
         if (!vm) {
             return false;
         }
 
-        if (pattern->ctx &&
-            (pattern->ctx->max_steps || pattern->ctx->max_backtrack ||
-             pattern->ctx->max_stack_depth)) {
+        if (has_custom_limits) {
             chomsky3_vm_limits_t limits = {
-                .max_steps = pattern->ctx->max_steps,
-                .max_stack_depth = pattern->ctx->max_stack_depth,
-                .max_backtrack = pattern->ctx->max_backtrack,
+                .max_steps = ctx->max_steps,
+                .max_stack_depth = ctx->max_stack_depth,
+                .max_backtrack = ctx->max_backtrack,
                 .timeout_ns = 0
             };
             chomsky3_vm_set_limits(vm, &limits);
@@ -462,7 +463,6 @@ chomsky3_pattern_t *chomsky3_deserialize(
             if (error) *error = CHOMSKY3_ERR_OUT_OF_MEMORY;
             return NULL;
         }
-        owned_ctx->jit_disabled |= 0x40000000;
         ctx = owned_ctx;
     }
 
@@ -483,6 +483,7 @@ chomsky3_pattern_t *chomsky3_deserialize(
     }
 
     pat->ctx = ctx;
+    pat->owns_context = owned_ctx != NULL;
     pat->target = CHOMSKY3_TARGET_BYTECODE;
     pat->flags = (chomsky3_flags_t)bc->header.flags;
     pat->num_groups = bc->header.num_captures > 0 ? bc->header.num_captures - 1 : 0;

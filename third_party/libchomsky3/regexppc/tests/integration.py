@@ -81,8 +81,9 @@ int main(int argc, char **argv) {
         const char *start = cursor;
         /*!regexppc
             regexppc:define:YYLIMIT = limit;
-            regexppc:lua { define("digit", "[0-9]"); }
-            digit+ { printf("N:%.*s\n", (int)(cursor-start), start); }
+            regexppc:lua { define("number", "digit+"); }
+            digit = [0-9];
+            number { printf("N:%.*s\n", (int)(cursor-start), start); }
             [a-z]+ { printf("W:%.*s\n", (int)(cursor-start), start); }
             * { printf("X:%.*s\n", (int)(cursor-start), start); }
         */
@@ -102,11 +103,19 @@ int main(int argc, char **argv) {
 int main(void) { yylex(); yylex_destroy(); return 0; }
 '''
     assert scanner(lua_flex, b"1" * 70000, flex=True, simd=True) == b"70000\n"
+    lua_example = (root / "examples/regex-extensions.l").read_text()
+    assert scanner(lua_example, b"on 2026-12-20 and 2027-01-02", flex=True) == b"DATE 2026-12-20\nDATE 2027-01-02\n"
 
     assert scanner('%%\n"a" { }\n%%\nint main(void) { yylex(); yylex_destroy(); }\n', b"x", flex=True) == b"x"
     errors = [
         ("/*!regexppc [ { } */", "unterminated"),
         ("/*!regexppc a = b; b = a; a { } */", "cyclic"),
+        ('/*!regexppc regexppc:lua { define("a", "a"); } a { } */', "cyclic"),
+        ('/*!regexppc a = [a]; regexppc:lua { define("a", "[b]"); } a { } */', "duplicate"),
+        ('/*!regexppc regexppc:lua { define("bad-name", "[a]"); } * { } */', "Invalid argument"),
+        ('/*!regexppc regexppc:lua { define("a", 9); } * { } */', "requires two strings"),
+        ('/*!regexppc regexppc:lua { define("a", "[a]"); } a { } */\n'
+         '/*!regexppc a { } */', "undefined"),
         ("/*!regexppc missing { } */", "undefined"),
         ('/*!regexppc "a"* { } */', "empty"),
         ('/*!regexppc "a"{4097} { } */', "limit"),

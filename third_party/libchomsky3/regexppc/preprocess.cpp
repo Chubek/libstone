@@ -3,6 +3,10 @@
 #include <stdexcept>
 
 namespace regexppc {
+spec::spec() : definitions(chomsky3_regex_extensions_new(), chomsky3_regex_extensions_free) {
+    if (!definitions) throw std::bad_alloc();
+}
+
 std::string trim(const std::string& s) {
     auto a = s.find_first_not_of(" \t\r\n");
     if (a == std::string::npos) return {};
@@ -44,7 +48,13 @@ std::string action(const std::string& s, std::size_t& p) {
     }
     throw std::runtime_error("unterminated action");
 }
-std::string normalize(const std::string& s, const spec& cfg, bool re2c, std::set<std::string> expanding) {
+static bool identifier_start(char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+}
+
+static std::string to_ere(const std::string& s, bool re2c) {
+    if (s.find('\0') != std::string::npos) throw std::runtime_error("NUL in regex; use \\x00");
+    if (re2c && trim(s) == "*") return "[\\x00-\\xff]";
     std::string out;
     for (std::size_t p = 0; p < s.size();) {
         char c = s[p];
@@ -76,26 +86,41 @@ std::string normalize(const std::string& s, const spec& cfg, bool re2c, std::set
         } else if (c == '\\') {
             out += s[p++];
             if (p == s.size()) throw std::runtime_error("incomplete escape");
-            out += s[p++];
-        } else if ((re2c && (std::isalpha(static_cast<unsigned char>(c)) || c == '_')) ||
-                   (!re2c && c == '{' && p + 1 < s.size() &&
-                    (std::isalpha(static_cast<unsigned char>(s[p + 1])) || s[p + 1] == '_'))) {
-            if (!re2c) ++p;
+            char escaped = s[p++];
+            out += escaped;
+            if (escaped == 'x') {
+                for (int digits = 0; digits < 2 && p < s.size() &&
+                     std::isxdigit(static_cast<unsigned char>(s[p])); ++digits)
+                    out += s[p++];
+            }
+        } else if (re2c && identifier_start(c)) {
             auto start = p++;
-            while (p < s.size() && (std::isalnum(static_cast<unsigned char>(s[p])) || s[p] == '_')) ++p;
-            auto name = s.substr(start, p - start);
-            if (!re2c && (p == s.size() || s[p++] != '}')) throw std::runtime_error("invalid definition reference");
-            auto def = cfg.definitions.find(name);
-            if (def == cfg.definitions.end()) throw std::runtime_error("undefined regex: " + name);
-            if (!expanding.insert(name).second) throw std::runtime_error("cyclic regex definition: " + name);
-            out += "(" + normalize(def->second, cfg, re2c, expanding) + ")";
-            expanding.erase(name);
+            while (p < s.size() && (identifier_start(s[p]) || (s[p] >= '0' && s[p] <= '9'))) ++p;
+            out += '{' + s.substr(start, p - start) + '}';
         } else {
             ++p;
             if (!re2c || !std::isspace(static_cast<unsigned char>(c))) out += c;
         }
     }
-    if (trim(s) == "*" && re2c) return "[\\x00-\\xff]";
     return out;
+}
+
+void define_regex(spec& cfg, const std::string& name, const std::string& fragment, bool re2c) {
+    if (name.find('\0') != std::string::npos) throw std::runtime_error("NUL in regex definition name");
+    auto ere = to_ere(fragment, re2c);
+    auto error = chomsky3_regex_extensions_define(cfg.definitions.get(), name.c_str(), ere.c_str());
+    if (error != CHOMSKY3_OK)
+        throw std::runtime_error("regex definition " + name + ": " + chomsky3_error_string(error));
+}
+
+std::string normalize(const std::string& s, const spec& cfg, bool re2c) {
+    auto ere = to_ere(s, re2c);
+    chomsky3_error_t error;
+    std::unique_ptr<char, decltype(&chomsky3_regex_extensions_free_pattern)> expanded(
+        chomsky3_regex_extensions_expand(cfg.definitions.get(), ere.c_str(), &error),
+        chomsky3_regex_extensions_free_pattern);
+    if (!expanded)
+        throw std::runtime_error(std::string(chomsky3_error_string(error)) + " in rule: " + s);
+    return expanded.get();
 }
 }

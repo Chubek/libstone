@@ -3,26 +3,19 @@
  * 
  * Just-In-Time compiler for compiling bytecode to native machine code
  * using the SLJIT (Stack-Less Just-In-Time) compiler backend.
- * 
- * Architecture: Multi-pass compilation with optimization pipeline
- * - Pass 1: Bytecode analysis and IR generation
- * - Pass 2: Optimization (DCE, constant folding, CSE, etc.)
- * - Pass 3: Register allocation
- * - Pass 4: Native code generation via SLJIT
- * - Pass 5: Code patching and finalization
  */
 
 #include "chomsky3/jit.h"
 #include "chomsky3/bytecode.h"
 #include "chomsky3/util/error.h"
 #include "chomsky3/util/memory.h"
-#include "chomsky3/util/debug.h"
 
+#include <inttypes.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
-#include <assert.h>
 
 /* SLJIT backend */
 #include <sljitLir.h>
@@ -61,9 +54,6 @@
 #endif
 
 /* Constants */
-#define CHOMSKY3_JIT_VERSION "1.0.0"
-#define CHOMSKY3_JIT_MAX_REGISTERS 32
-#define CHOMSKY3_JIT_MAX_LABELS 1024
 #define CHOMSKY3_JIT_DEFAULT_STACK_SIZE (64 * 1024)
 #define CHOMSKY3_JIT_DEFAULT_CACHE_SIZE (16 * 1024 * 1024)
 #define CHOMSKY3_JIT_INLINE_THRESHOLD 50
@@ -92,41 +82,46 @@ typedef struct {
 
 /* JIT compiler */
 struct chomsky3_jit_compiler {
-    chomsky3_context_t *ctx;
     chomsky3_jit_config_t config;
-    
-    /* SLJIT compiler */
-    struct sljit_compiler *sljit;
     
     /* Code cache */
     chomsky3_jit_cache_t *cache;
     
     /* Statistics */
     chomsky3_jit_stats_t stats;
-    
-    /* Labels for jumps */
-    struct sljit_label **labels;
-    size_t num_labels;
-    size_t labels_capacity;
-    
-    /* Scratch registers */
-    sljit_s32 scratch_regs[CHOMSKY3_JIT_MAX_REGISTERS];
-    size_t num_scratch_regs;
-    
-    /* Saved registers */
-    sljit_s32 saved_regs[CHOMSKY3_JIT_MAX_REGISTERS];
-    size_t num_saved_regs;
 };
 
-/* Forward declarations */
+typedef struct {
+    chomsky3_jit_code_t public_code;
+    chomsky3_bytecode_t bytecode;
+    chomsky3_jit_opt_level_t opt_level;
+} jit_code_t;
+
+typedef struct {
+    size_t slot;
+    size_t start;
+    size_t end;
+} jit_capture_undo_t;
+
+typedef struct {
+    size_t end;
+    size_t *captures;
+    jit_capture_undo_t *undo;
+    size_t undo_size;
+    size_t undo_capacity;
+} jit_result_t;
+
+typedef int (SLJIT_FUNC *jit_native_func_t)(const char *, size_t, size_t, jit_result_t *);
+
+static int jit_entry(const char *, size_t, size_t, size_t *, size_t *,
+                     size_t *, size_t, void *);
+static bool jit_same_bytecode(const chomsky3_bytecode_t *, const chomsky3_bytecode_t *);
 static chomsky3_error_t jit_compile_bytecode(
     chomsky3_jit_compiler_t *compiler,
-    const chomsky3_bytecode_t *bytecode,
-    chomsky3_jit_code_t *code
+    jit_code_t *code
 );
 
 static uint64_t get_time_ns(void);
-/* static void compute_sha256_hex(const uint8_t *data, size_t len, char *output); */
 
 /* ========================================================================
  * Configuration and Initialization
@@ -174,24 +169,13 @@ chomsky3_arch_t chomsky3_jit_detect_arch(void) {
 }
 
 bool chomsky3_jit_is_available(chomsky3_arch_t arch) {
-    switch (arch) {
-        case CHOMSKY3_ARCH_X86:
-        case CHOMSKY3_ARCH_X86_64:
-        case CHOMSKY3_ARCH_ARM:
-        case CHOMSKY3_ARCH_ARM64:
-        case CHOMSKY3_ARCH_ARM_THUMB2:
-        case CHOMSKY3_ARCH_MIPS:
-        case CHOMSKY3_ARCH_MIPS64:
-        case CHOMSKY3_ARCH_PPC:
-        case CHOMSKY3_ARCH_PPC64:
-        case CHOMSKY3_ARCH_SPARC:
-        case CHOMSKY3_ARCH_S390X:
-        case CHOMSKY3_ARCH_RISCV:
-        case CHOMSKY3_ARCH_RISCV64:
-            return true;
-        default:
-            return false;
-    }
+#if defined(SLJIT_CONFIG_UNSUPPORTED) && SLJIT_CONFIG_UNSUPPORTED
+    (void)arch;
+    return false;
+#else
+    return arch != CHOMSKY3_ARCH_UNKNOWN && arch == CHOMSKY3_NATIVE_ARCH &&
+           sizeof(size_t) == sizeof(sljit_sw);
+#endif
 }
 
 const char *chomsky3_jit_arch_name(chomsky3_arch_t arch) {
@@ -227,20 +211,11 @@ chomsky3_jit_compiler_t *chomsky3_jit_compiler_create(
     if (!compiler) return NULL;
     
     memset(compiler, 0, sizeof(*compiler));
-    compiler->ctx = ctx;
-    
     /* Copy or use default config */
     if (config) {
         compiler->config = *config;
     } else {
         chomsky3_jit_config_default(&compiler->config);
-    }
-    
-    /* Create SLJIT compiler */
-    compiler->sljit = sljit_create_compiler(NULL);
-    if (!compiler->sljit) {
-        chomsky3_free(compiler);
-        return NULL;
     }
     
     /* Initialize cache if enabled */
@@ -256,21 +231,6 @@ chomsky3_jit_compiler_t *chomsky3_jit_compiler_create(
         }
     }
     
-    /* Allocate label array */
-    compiler->labels_capacity = CHOMSKY3_JIT_MAX_LABELS;
-    compiler->labels = chomsky3_malloc(
-        compiler->labels_capacity * sizeof(struct sljit_label *)
-    );
-    if (!compiler->labels) {
-        if (compiler->cache) {
-            if (compiler->cache->cache_dir) free(compiler->cache->cache_dir);
-            chomsky3_free(compiler->cache);
-        }
-        sljit_free_compiler(compiler->sljit);
-        chomsky3_free(compiler);
-        return NULL;
-    }
-    
     return compiler;
 }
 
@@ -281,19 +241,9 @@ void chomsky3_jit_compiler_destroy(chomsky3_jit_compiler_t *compiler) {
     if (compiler->cache) {
         chomsky3_jit_cache_clear(compiler);
         if (compiler->cache->cache_dir) {
-            free(compiler->cache->cache_dir);
+            chomsky3_free(compiler->cache->cache_dir);
         }
         chomsky3_free(compiler->cache);
-    }
-    
-    /* Free labels */
-    if (compiler->labels) {
-        chomsky3_free(compiler->labels);
-    }
-    
-    /* Free SLJIT compiler */
-    if (compiler->sljit) {
-        sljit_free_compiler(compiler->sljit);
     }
     
     chomsky3_free(compiler);
@@ -308,6 +258,7 @@ chomsky3_error_t chomsky3_jit_compile(
     const chomsky3_bytecode_t *bytecode,
     chomsky3_jit_code_t **code
 ) {
+    if (!compiler) return CHOMSKY3_ERROR_INVALID_ARGUMENT;
     return chomsky3_jit_compile_ex(
         compiler,
         bytecode,
@@ -327,38 +278,69 @@ chomsky3_error_t chomsky3_jit_compile_ex(
     if (!compiler || !bytecode || !code) {
         return CHOMSKY3_ERROR_INVALID_ARGUMENT;
     }
-    
+    *code = NULL;
+
+    if (bytecode->header.magic != 0x43484F4D || !bytecode->instructions ||
+        !bytecode->header.num_instructions ||
+        (bytecode->header.data_size && !bytecode->data)) {
+        return CHOMSKY3_ERROR_COMPILATION_FAILED;
+    }
+    if (!chomsky3_jit_is_available(compiler->config.target_arch)) {
+        return CHOMSKY3_ERROR_JIT_NOT_AVAILABLE;
+    }
+
     uint64_t start_time = get_time_ns();
-    
-    /* Check cache first */
+
+    char cache_key[65];
     if (compiler->cache) {
-        char cache_key[65];
         chomsky3_jit_cache_key(bytecode, flags, opt_level, cache_key, sizeof(cache_key));
-        
+
         chomsky3_jit_code_t *cached = NULL;
         if (chomsky3_jit_cache_get(compiler, cache_key, &cached) == CHOMSKY3_OK && cached) {
-            *code = cached;
-            compiler->stats.cache_hits++;
-            return CHOMSKY3_OK;
+            if (cached->func == jit_entry && cached->flags == (uint32_t)flags &&
+                ((jit_code_t *)cached)->opt_level == opt_level &&
+                jit_same_bytecode(bytecode, &((jit_code_t *)cached)->bytecode)) {
+                *code = cached;
+                compiler->stats.cache_hits++;
+                return CHOMSKY3_OK;
+            }
+            chomsky3_jit_code_unref(cached);
         }
         compiler->stats.cache_misses++;
     }
-    
-    /* Allocate code structure */
-    chomsky3_jit_code_t *new_code = chomsky3_malloc(sizeof(*new_code));
-    if (!new_code) {
-        return CHOMSKY3_ERROR_OUT_OF_MEMORY;
-    }
-    
-    memset(new_code, 0, sizeof(*new_code));
+
+    jit_code_t *native = calloc(1, sizeof(*native));
+    if (!native) return CHOMSKY3_ERROR_OUT_OF_MEMORY;
+    chomsky3_jit_code_t *new_code = &native->public_code;
     new_code->arch = compiler->config.target_arch;
     new_code->flags = flags;
     new_code->ref_count = 1;
-    
-    /* Compile bytecode to native code */
-    chomsky3_error_t err = jit_compile_bytecode(compiler, bytecode, new_code);
+    new_code->bytecode_size = bytecode->total_size;
+    native->opt_level = opt_level;
+
+    /* Native code references its constants after the caller frees bytecode.
+     * The instruction snapshot also verifies cache hits against hash collisions. */
+    native->bytecode.header = bytecode->header;
+    size_t count = bytecode->header.num_instructions;
+    native->bytecode.instructions = calloc(count, sizeof(*bytecode->instructions));
+    if (!native->bytecode.instructions) {
+        chomsky3_jit_code_free(new_code);
+        return CHOMSKY3_ERROR_OUT_OF_MEMORY;
+    }
+    memcpy(native->bytecode.instructions, bytecode->instructions,
+           count * sizeof(*bytecode->instructions));
+    if (bytecode->header.data_size) {
+        native->bytecode.data = malloc(bytecode->header.data_size);
+        if (!native->bytecode.data) {
+            chomsky3_jit_code_free(new_code);
+            return CHOMSKY3_ERROR_OUT_OF_MEMORY;
+        }
+        memcpy(native->bytecode.data, bytecode->data, bytecode->header.data_size);
+    }
+
+    chomsky3_error_t err = jit_compile_bytecode(compiler, native);
     if (err != CHOMSKY3_OK) {
-        chomsky3_free(new_code);
+        chomsky3_jit_code_free(new_code);
         return err;
     }
     
@@ -373,8 +355,6 @@ chomsky3_error_t chomsky3_jit_compile_ex(
     
     /* Store in cache */
     if (compiler->cache) {
-        char cache_key[65];
-        chomsky3_jit_cache_key(bytecode, flags, opt_level, cache_key, sizeof(cache_key));
         new_code->cache_key = chomsky3_strdup(cache_key);
         new_code->cache_timestamp = end_time;
         chomsky3_jit_cache_put(compiler, cache_key, new_code);
@@ -384,82 +364,470 @@ chomsky3_error_t chomsky3_jit_compile_ex(
     return CHOMSKY3_OK;
 }
 
-/* Internal compilation implementation */
-static chomsky3_error_t jit_compile_bytecode(
-    chomsky3_jit_compiler_t *compiler,
-    const chomsky3_bytecode_t *bytecode,
-    chomsky3_jit_code_t *code
-) {
-    struct sljit_compiler *c = compiler->sljit;
-    
-    /* Function prologue */
-    sljit_emit_enter(c, 0,
-        SLJIT_ARGS4(W, W, P, W, P), /* 4 arguments */
-        3, /* 3 scratch registers */
-        3, /* 3 saved registers */
-        0  /* no float registers */
-    );
-    
-    /* Register allocation:
-     * S0 = input string pointer
-     * S1 = input length
-     * S2 = current offset
-     * R0 = temporary
-     * R1 = temporary
-     * R2 = temporary
-     */
-    
-    /* Load arguments */
-    sljit_emit_op1(c, SLJIT_MOV_P, SLJIT_S0, 0, SLJIT_IMM, 0); /* input */
-    sljit_emit_op1(c, SLJIT_MOV, SLJIT_S1, 0, SLJIT_IMM, 0);   /* length */
-    sljit_emit_op1(c, SLJIT_MOV, SLJIT_S2, 0, SLJIT_IMM, 0);   /* offset */
-    
-    /* TODO: Implement bytecode translation
-     * This is a placeholder that demonstrates the structure.
-     * A real implementation would:
-     * 1. Parse bytecode instructions
-     * 2. Generate corresponding SLJIT instructions
-     * 3. Handle jumps, branches, and loops
-     * 4. Implement regex matching logic
-     * 5. Handle captures and backreferences
-     */
-    
-    /* Simple example: always return success with match at offset 0 */
-    /* struct sljit_label *success_label = */ sljit_emit_label(c);
-    
-    /* Set match_start = offset */
-    sljit_emit_op1(c, SLJIT_MOV, SLJIT_R0, 0, SLJIT_S2, 0);
-    sljit_emit_op1(c, SLJIT_MOV_P, SLJIT_R1, 0, SLJIT_IMM, 0); /* match_start ptr */
-    sljit_emit_op1(c, SLJIT_MOV, SLJIT_MEM1(SLJIT_R1), 0, SLJIT_R0, 0);
-    
-    /* Set match_end = offset + 1 */
-    sljit_emit_op2(c, SLJIT_ADD, SLJIT_R0, 0, SLJIT_S2, 0, SLJIT_IMM, 1);
-    sljit_emit_op1(c, SLJIT_MOV_P, SLJIT_R1, 0, SLJIT_IMM, 0); /* match_end ptr */
-    sljit_emit_op1(c, SLJIT_MOV, SLJIT_MEM1(SLJIT_R1), 0, SLJIT_R0, 0);
-    
-    /* Return 1 (success) */
-    sljit_emit_return(c, SLJIT_MOV, SLJIT_IMM, 1);
-    
-    /* Generate code */
-    sljit_s32 code_size = 0;
-    void *code_ptr = sljit_generate_code(c, 0, &code_size);
-    if (!code_ptr) {
-        return CHOMSKY3_ERROR_COMPILATION_FAILED;
+/* The backtracking stack mirrors the interpreter defaults. Each entry saves
+ * the resume label, input offset and capture checkpoint. A separate budget
+ * on backward jumps and popped frames prevents non-consuming cycles. */
+enum {
+    JIT_STACK_DEPTH = 1024,
+    JIT_WORD_SIZE = sizeof(sljit_sw),
+    JIT_FRAME_SIZE = 3 * JIT_WORD_SIZE,
+    JIT_RESULT_SLOT = 0,
+    JIT_BUDGET_SLOT = JIT_WORD_SIZE,
+    JIT_STACK_SIZE_SLOT = 2 * JIT_WORD_SIZE,
+    JIT_STACK_BASE = 3 * JIT_WORD_SIZE,
+    JIT_LOOP_BUDGET = 1000000
+};
+
+enum {
+    JIT_INPUT = SLJIT_S0,
+    JIT_LENGTH = SLJIT_S1,
+    JIT_POS = SLJIT_S2
+};
+
+typedef struct jit_fixup {
+    struct sljit_jump *jump;
+    size_t target;
+    struct jit_fixup *next;
+} jit_fixup_t;
+
+typedef struct {
+    struct sljit_compiler *sljit;
+    jit_fixup_t *fixups;
+    bool fixup_failed;
+    size_t fail;
+    size_t no_match;
+    size_t loop_limit;
+    size_t out_of_memory;
+    bool backtracks;
+} jit_emitter_t;
+
+static void jit_fixup(jit_emitter_t *emitter, struct sljit_jump *jump, size_t target) {
+    if (!jump || emitter->fixup_failed) return;
+    jit_fixup_t *fixup = sljit_alloc_memory(emitter->sljit, sizeof(*fixup));
+    if (!fixup) {
+        emitter->fixup_failed = true;
+        return;
     }
-    
-    
-    /* Store in code structure */
-    code->code_ptr = code_ptr;
-    code->code_size = code_size;
-    code->bytecode_size = bytecode ? bytecode->header.num_instructions : 0;
-    code->speedup_factor = 2.0f; /* Estimated */
-    
+    *fixup = (jit_fixup_t){jump, target, emitter->fixups};
+    emitter->fixups = fixup;
+}
+
+static void jit_fail_if(jit_emitter_t *emitter, sljit_s32 type,
+                        sljit_s32 reg, sljit_s32 rhs, sljit_sw value) {
+    jit_fixup(emitter, sljit_emit_cmp(emitter->sljit, type, reg, 0, rhs, value),
+              emitter->fail);
+}
+
+static bool jit_word(unsigned char byte) {
+    return (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+           (byte >= '0' && byte <= '9') || byte == '_';
+}
+
+static sljit_s32 SLJIT_FUNC jit_word_boundary(const unsigned char *input,
+                                              size_t length, size_t pos) {
+    return (pos > 0 && jit_word(input[pos - 1])) !=
+           (pos < length && jit_word(input[pos]));
+}
+
+static sljit_s32 SLJIT_FUNC jit_match_string(const unsigned char *input,
+                                             const unsigned char *literal,
+                                             size_t length, sljit_s32 icase) {
+    if (!icase) return memcmp(input, literal, length) == 0;
+    for (size_t i = 0; i < length; i++) {
+        unsigned char lhs = input[i], rhs = literal[i];
+        if (lhs >= 'A' && lhs <= 'Z') lhs += 'a' - 'A';
+        if (rhs >= 'A' && rhs <= 'Z') rhs += 'a' - 'A';
+        if (lhs != rhs) return 0;
+    }
+    return 1;
+}
+
+static sljit_s32 SLJIT_FUNC jit_match_class(sljit_s32 ch, const uint8_t *data,
+                                           size_t size) {
+    /* Same serialized class format and ASCII shorthands as the interpreter. */
+    if (size < 4) return 0;
+    size_t ranges = (size_t)data[0] | ((size_t)data[1] << 8);
+    unsigned flags = (unsigned)data[2] | ((unsigned)data[3] << 8);
+    bool member = false;
+    for (size_t i = 0; i < ranges && i < (size - 4) / 2; i++) {
+        if (ch >= data[4 + i * 2] && ch <= data[5 + i * 2]) {
+            member = true;
+            break;
+        }
+    }
+    if ((flags & 2) && ch >= '0' && ch <= '9') member = true;
+    if ((flags & 4) && jit_word((unsigned char)ch)) member = true;
+    if ((flags & 8) && (ch == ' ' || (ch >= '\t' && ch <= '\r'))) member = true;
+    return member != ((flags & 1) != 0);
+}
+
+static sljit_s32 SLJIT_FUNC jit_save_capture(jit_result_t *result, size_t slot,
+                                           size_t pos, size_t stack_size) {
+    size_t first = slot & ~(size_t)1;
+    if (stack_size) {
+        if (result->undo_size == result->undo_capacity) {
+            size_t capacity = result->undo_capacity;
+            if (capacity > SIZE_MAX / sizeof(*result->undo) / 2) return 0;
+            capacity = capacity ? capacity * 2 : 32;
+            jit_capture_undo_t *undo = realloc(result->undo, capacity * sizeof(*undo));
+            if (!undo) return 0;
+            result->undo = undo;
+            result->undo_capacity = capacity;
+        }
+        result->undo[result->undo_size++] =
+            (jit_capture_undo_t){first, result->captures[first], result->captures[first + 1]};
+    }
+    result->captures[slot] = pos;
+    if (slot == first) result->captures[first + 1] = SIZE_MAX;
+    return 1;
+}
+
+static void SLJIT_FUNC jit_restore_captures(jit_result_t *result, size_t checkpoint) {
+    while (result->undo_size > checkpoint) {
+        const jit_capture_undo_t *undo = &result->undo[--result->undo_size];
+        result->captures[undo->slot] = undo->start;
+        result->captures[undo->slot + 1] = undo->end;
+    }
+}
+
+static void jit_emit_budget_check(jit_emitter_t *emitter) {
+    struct sljit_compiler *c = emitter->sljit;
+    sljit_emit_op2(c, SLJIT_SUB, SLJIT_MEM1(SLJIT_SP), JIT_BUDGET_SLOT,
+                   SLJIT_MEM1(SLJIT_SP), JIT_BUDGET_SLOT, SLJIT_IMM, 1);
+    jit_fixup(emitter, sljit_emit_cmp(c, SLJIT_EQUAL, SLJIT_MEM1(SLJIT_SP),
+              JIT_BUDGET_SLOT, SLJIT_IMM, 0), emitter->loop_limit);
+}
+
+static void jit_emit_branch(jit_emitter_t *emitter, size_t pc, size_t target) {
+    if (target <= pc) jit_emit_budget_check(emitter);
+    jit_fixup(emitter, sljit_emit_jump(emitter->sljit, SLJIT_JUMP), target);
+}
+
+static chomsky3_error_t jit_emit_instruction(jit_emitter_t *emitter,
+                                            const chomsky3_bytecode_t *bytecode,
+                                            size_t pc) {
+    struct sljit_compiler *c = emitter->sljit;
+    const chomsky3_instruction_t *inst = &bytecode->instructions[pc];
+    uint32_t first = inst->operand1, second = inst->operand2;
+    size_t count = bytecode->header.num_instructions;
+    struct sljit_jump *at_edge;
+    const uint8_t *data = bytecode->data;
+
+    switch (inst->opcode) {
+    case CHOMSKY3_OP_CHAR:
+    case CHOMSKY3_OP_CHAR_RANGE:
+    case CHOMSKY3_OP_CHAR_CLASS:
+    case CHOMSKY3_OP_ANY:
+    case CHOMSKY3_OP_ANY_NL:
+        jit_fail_if(emitter, SLJIT_GREATER_EQUAL, JIT_POS, JIT_LENGTH, 0);
+        if (inst->opcode == CHOMSKY3_OP_CHAR_CLASS) {
+            if (first > bytecode->header.data_size ||
+                second > bytecode->header.data_size - first)
+                return CHOMSKY3_ERROR_COMPILATION_FAILED;
+            sljit_emit_op1(c, SLJIT_MOV_U8, SLJIT_R0, 0,
+                           SLJIT_MEM2(JIT_INPUT, JIT_POS), 0);
+            sljit_emit_op1(c, SLJIT_MOV_P, SLJIT_R1, 0, SLJIT_IMM,
+                           data ? (sljit_sw)(uintptr_t)(data + first) : 0);
+            sljit_emit_op1(c, SLJIT_MOV, SLJIT_R2, 0, SLJIT_IMM, second);
+            sljit_emit_icall(c, SLJIT_CALL, SLJIT_ARGS3(32, 32, P, W), SLJIT_IMM,
+                            SLJIT_FUNC_ADDR(jit_match_class));
+            jit_fail_if(emitter, SLJIT_EQUAL | SLJIT_32, SLJIT_R0, SLJIT_IMM, 0);
+        } else if (inst->opcode == CHOMSKY3_OP_CHAR ||
+                   inst->opcode == CHOMSKY3_OP_CHAR_RANGE ||
+                   (inst->opcode == CHOMSKY3_OP_ANY && first)) {
+            sljit_emit_op1(c, CHAR_MIN < 0 ? SLJIT_MOV_S8 : SLJIT_MOV_U8,
+                           SLJIT_R0, 0, SLJIT_MEM2(JIT_INPUT, JIT_POS), 0);
+            if (inst->opcode == CHOMSKY3_OP_CHAR) {
+                jit_fail_if(emitter, SLJIT_NOT_EQUAL, SLJIT_R0, SLJIT_IMM, (char)first);
+            } else if (inst->opcode == CHOMSKY3_OP_CHAR_RANGE) {
+                jit_fail_if(emitter, SLJIT_SIG_LESS, SLJIT_R0, SLJIT_IMM, (char)first);
+                jit_fail_if(emitter, SLJIT_SIG_GREATER, SLJIT_R0, SLJIT_IMM, (char)second);
+            } else {
+                jit_fail_if(emitter, SLJIT_EQUAL, SLJIT_R0, SLJIT_IMM, '\n');
+            }
+        }
+        sljit_emit_op2(c, SLJIT_ADD, JIT_POS, 0, JIT_POS, 0, SLJIT_IMM, 1);
+        break;
+
+    case CHOMSKY3_OP_STRING:
+    case CHOMSKY3_OP_STRING_ICASE:
+        if (first > bytecode->header.data_size ||
+            second > bytecode->header.data_size - first)
+            return CHOMSKY3_ERROR_COMPILATION_FAILED;
+        if (!second) break;
+        sljit_emit_op2(c, SLJIT_SUB, SLJIT_R0, 0, JIT_LENGTH, 0, JIT_POS, 0);
+        jit_fail_if(emitter, SLJIT_LESS, SLJIT_R0, SLJIT_IMM, second);
+        sljit_emit_op2(c, SLJIT_ADD, SLJIT_R0, 0, JIT_INPUT, 0, JIT_POS, 0);
+        sljit_emit_op1(c, SLJIT_MOV_P, SLJIT_R1, 0, SLJIT_IMM,
+                       (sljit_sw)(uintptr_t)(data + first));
+        sljit_emit_op1(c, SLJIT_MOV, SLJIT_R2, 0, SLJIT_IMM, second);
+        sljit_emit_op1(c, SLJIT_MOV32, SLJIT_R3, 0, SLJIT_IMM,
+                       inst->opcode == CHOMSKY3_OP_STRING_ICASE);
+        sljit_emit_icall(c, SLJIT_CALL, SLJIT_ARGS4(32, P, P, W, 32), SLJIT_IMM,
+                        SLJIT_FUNC_ADDR(jit_match_string));
+        jit_fail_if(emitter, SLJIT_EQUAL | SLJIT_32, SLJIT_R0, SLJIT_IMM, 0);
+        sljit_emit_op2(c, SLJIT_ADD, JIT_POS, 0, JIT_POS, 0, SLJIT_IMM, second);
+        break;
+
+    case CHOMSKY3_OP_JUMP:
+        if (first >= count) return CHOMSKY3_ERROR_COMPILATION_FAILED;
+        jit_emit_branch(emitter, pc, first);
+        break;
+
+    case CHOMSKY3_OP_SPLIT:
+        if (first >= count || second >= count) return CHOMSKY3_ERROR_COMPILATION_FAILED;
+        sljit_emit_op1(c, SLJIT_MOV, SLJIT_R0, 0,
+                       SLJIT_MEM1(SLJIT_SP), JIT_STACK_SIZE_SLOT);
+        jit_fail_if(emitter, SLJIT_GREATER_EQUAL, SLJIT_R0, SLJIT_IMM,
+                    JIT_STACK_DEPTH * JIT_FRAME_SIZE);
+        sljit_get_local_base(c, SLJIT_R1, 0, JIT_STACK_BASE);
+        sljit_emit_op2(c, SLJIT_ADD, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_R0, 0);
+        jit_fixup(emitter, sljit_emit_op_addr(c, SLJIT_MOV_ADDR, SLJIT_R2, 0), second);
+        sljit_emit_op1(c, SLJIT_MOV_P, SLJIT_MEM1(SLJIT_R1), 0, SLJIT_R2, 0);
+        sljit_emit_op1(c, SLJIT_MOV, SLJIT_MEM1(SLJIT_R1), JIT_WORD_SIZE, JIT_POS, 0);
+        if (bytecode->header.num_captures) {
+            sljit_emit_op1(c, SLJIT_MOV_P, SLJIT_R2, 0,
+                           SLJIT_MEM1(SLJIT_SP), JIT_RESULT_SLOT);
+            sljit_emit_op1(c, SLJIT_MOV, SLJIT_R2, 0, SLJIT_MEM1(SLJIT_R2),
+                           offsetof(jit_result_t, undo_size));
+            sljit_emit_op1(c, SLJIT_MOV, SLJIT_MEM1(SLJIT_R1), JIT_WORD_SIZE * 2, SLJIT_R2, 0);
+        }
+        sljit_emit_op2(c, SLJIT_ADD, SLJIT_MEM1(SLJIT_SP), JIT_STACK_SIZE_SLOT,
+                       SLJIT_R0, 0, SLJIT_IMM, JIT_FRAME_SIZE);
+        jit_emit_branch(emitter, pc, first);
+        break;
+
+    case CHOMSKY3_OP_MATCH:
+        sljit_emit_op1(c, SLJIT_MOV_P, SLJIT_R0, 0,
+                       SLJIT_MEM1(SLJIT_SP), JIT_RESULT_SLOT);
+        sljit_emit_op1(c, SLJIT_MOV, SLJIT_MEM1(SLJIT_R0), offsetof(jit_result_t, end),
+                       JIT_POS, 0);
+        sljit_emit_return(c, SLJIT_MOV32, SLJIT_IMM, 1);
+        break;
+
+    case CHOMSKY3_OP_FAIL:
+        jit_fixup(emitter, sljit_emit_jump(c, SLJIT_JUMP), emitter->fail);
+        break;
+
+    case CHOMSKY3_OP_ANCHOR_START:
+        jit_fail_if(emitter, SLJIT_NOT_EQUAL, JIT_POS, SLJIT_IMM, 0);
+        break;
+
+    case CHOMSKY3_OP_ANCHOR_END:
+        jit_fail_if(emitter, SLJIT_NOT_EQUAL, JIT_POS, JIT_LENGTH, 0);
+        break;
+
+    case CHOMSKY3_OP_ANCHOR_LINE_START:
+    case CHOMSKY3_OP_ANCHOR_LINE_END:
+        if (inst->opcode == CHOMSKY3_OP_ANCHOR_LINE_START) {
+            at_edge = sljit_emit_cmp(c, SLJIT_EQUAL, JIT_POS, 0, SLJIT_IMM, 0);
+            sljit_emit_op2(c, SLJIT_SUB, SLJIT_R0, 0, JIT_POS, 0, SLJIT_IMM, 1);
+        } else {
+            at_edge = sljit_emit_cmp(c, SLJIT_EQUAL, JIT_POS, 0, JIT_LENGTH, 0);
+            sljit_emit_op1(c, SLJIT_MOV, SLJIT_R0, 0, JIT_POS, 0);
+        }
+        sljit_emit_op1(c, SLJIT_MOV_U8, SLJIT_R0, 0, SLJIT_MEM2(JIT_INPUT, SLJIT_R0), 0);
+        jit_fail_if(emitter, SLJIT_NOT_EQUAL, SLJIT_R0, SLJIT_IMM, '\n');
+        jit_fixup(emitter, at_edge, pc + 1);
+        break;
+
+    case CHOMSKY3_OP_ANCHOR_WORD:
+    case CHOMSKY3_OP_ANCHOR_NWORD:
+        sljit_emit_op1(c, SLJIT_MOV_P, SLJIT_R0, 0, JIT_INPUT, 0);
+        sljit_emit_op1(c, SLJIT_MOV, SLJIT_R1, 0, JIT_LENGTH, 0);
+        sljit_emit_op1(c, SLJIT_MOV, SLJIT_R2, 0, JIT_POS, 0);
+        sljit_emit_icall(c, SLJIT_CALL, SLJIT_ARGS3(32, P, W, W), SLJIT_IMM,
+                        SLJIT_FUNC_ADDR(jit_word_boundary));
+        jit_fail_if(emitter, SLJIT_EQUAL | SLJIT_32, SLJIT_R0, SLJIT_IMM,
+                    inst->opcode == CHOMSKY3_OP_ANCHOR_NWORD);
+        break;
+
+    case CHOMSKY3_OP_SAVE_START:
+    case CHOMSKY3_OP_SAVE_END: {
+        if (first >= bytecode->header.num_captures) break;
+        size_t slot = (size_t)first * 2 + (inst->opcode == CHOMSKY3_OP_SAVE_END);
+        sljit_emit_op1(c, SLJIT_MOV_P, SLJIT_R0, 0,
+                       SLJIT_MEM1(SLJIT_SP), JIT_RESULT_SLOT);
+        if (emitter->backtracks) {
+            sljit_emit_op1(c, SLJIT_MOV, SLJIT_R1, 0, SLJIT_IMM, slot);
+            sljit_emit_op1(c, SLJIT_MOV, SLJIT_R2, 0, JIT_POS, 0);
+            sljit_emit_op1(c, SLJIT_MOV, SLJIT_R3, 0,
+                           SLJIT_MEM1(SLJIT_SP), JIT_STACK_SIZE_SLOT);
+            sljit_emit_icall(c, SLJIT_CALL, SLJIT_ARGS4(32, P, W, W, W), SLJIT_IMM,
+                            SLJIT_FUNC_ADDR(jit_save_capture));
+            jit_fixup(emitter, sljit_emit_cmp(c, SLJIT_EQUAL | SLJIT_32, SLJIT_R0, 0,
+                      SLJIT_IMM, 0), emitter->out_of_memory);
+        } else {
+            sljit_emit_op1(c, SLJIT_MOV_P, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_R0),
+                           offsetof(jit_result_t, captures));
+            sljit_emit_op1(c, SLJIT_MOV, SLJIT_MEM1(SLJIT_R0), slot * JIT_WORD_SIZE,
+                           JIT_POS, 0);
+            if (inst->opcode == CHOMSKY3_OP_SAVE_START)
+                sljit_emit_op1(c, SLJIT_MOV, SLJIT_MEM1(SLJIT_R0), (slot + 1) * JIT_WORD_SIZE,
+                               SLJIT_IMM, -1);
+        }
+        break;
+    }
+
+    case CHOMSKY3_OP_NOP:
+    case CHOMSKY3_OP_DEBUG:
+    case CHOMSKY3_OP_CHECKPOINT:
+        break;
+
+    default:
+        /* Backreferences, lookarounds, optimized repeats and unknown opcodes
+         * require interpreter fallback; do not publish partial code. */
+        return CHOMSKY3_ERROR_JIT_UNSUPPORTED_FEATURE;
+    }
     return CHOMSKY3_OK;
+}
+
+static chomsky3_error_t jit_compile_bytecode(chomsky3_jit_compiler_t *compiler,
+                                            jit_code_t *code) {
+    const chomsky3_bytecode_t *bytecode = &code->bytecode;
+    size_t count = bytecode->header.num_instructions;
+    size_t captures = bytecode->header.num_captures;
+    if (count > SIZE_MAX / sizeof(struct sljit_label *) - 4 ||
+        captures > (size_t)PTRDIFF_MAX / (2 * JIT_WORD_SIZE))
+        return CHOMSKY3_ERROR_COMPILE_TOO_LARGE;
+
+    bool backtracks = false;
+    for (size_t pc = 0; pc < count; pc++) {
+        if (bytecode->instructions[pc].opcode == CHOMSKY3_OP_SPLIT) {
+            backtracks = true;
+            break;
+        }
+    }
+    if (backtracks && compiler->config.stack_size < JIT_STACK_BASE + JIT_STACK_DEPTH * JIT_FRAME_SIZE)
+        return CHOMSKY3_ERROR_JIT_UNSUPPORTED_FEATURE;
+
+    struct sljit_compiler *c = sljit_create_compiler(NULL);
+    if (!c) return CHOMSKY3_ERROR_OUT_OF_MEMORY;
+    struct sljit_label **labels = calloc(count + 4, sizeof(*labels));
+    if (!labels) {
+        sljit_free_compiler(c);
+        return CHOMSKY3_ERROR_OUT_OF_MEMORY;
+    }
+    jit_emitter_t emitter = {.sljit = c, .no_match = count,
+                            .fail = count + 1, .loop_limit = count + 2,
+                            .out_of_memory = count + 3, .backtracks = backtracks};
+    sljit_emit_enter(c, 0, SLJIT_ARGS4(32, P, W, W, P_R), 4, 3,
+                     backtracks ? JIT_STACK_BASE + JIT_STACK_DEPTH * JIT_FRAME_SIZE
+                                : JIT_STACK_BASE);
+    jit_fixup(&emitter, sljit_emit_cmp(c, SLJIT_GREATER, JIT_POS, 0, JIT_LENGTH, 0),
+              emitter.no_match);
+    sljit_emit_op1(c, SLJIT_MOV_P, SLJIT_MEM1(SLJIT_SP), JIT_RESULT_SLOT, SLJIT_R3, 0);
+    sljit_emit_op1(c, SLJIT_MOV, SLJIT_MEM1(SLJIT_SP), JIT_BUDGET_SLOT,
+                   SLJIT_IMM, JIT_LOOP_BUDGET);
+    if (backtracks)
+        sljit_emit_op1(c, SLJIT_MOV, SLJIT_MEM1(SLJIT_SP), JIT_STACK_SIZE_SLOT, SLJIT_IMM, 0);
+
+    chomsky3_error_t err = CHOMSKY3_OK;
+    for (size_t pc = 0; pc < count && err == CHOMSKY3_OK; pc++) {
+        labels[pc] = sljit_emit_label(c);
+        err = jit_emit_instruction(&emitter, bytecode, pc);
+    }
+    if (err == CHOMSKY3_OK) {
+        labels[emitter.no_match] = sljit_emit_label(c);
+        if (!backtracks) labels[emitter.fail] = labels[emitter.no_match];
+        sljit_emit_return(c, SLJIT_MOV32, SLJIT_IMM, 0);
+        if (backtracks) {
+            labels[emitter.fail] = sljit_emit_label(c);
+            sljit_emit_op1(c, SLJIT_MOV, SLJIT_R0, 0,
+                           SLJIT_MEM1(SLJIT_SP), JIT_STACK_SIZE_SLOT);
+            jit_fixup(&emitter, sljit_emit_cmp(c, SLJIT_EQUAL, SLJIT_R0, 0, SLJIT_IMM, 0),
+                      emitter.no_match);
+            jit_emit_budget_check(&emitter);
+            sljit_emit_op2(c, SLJIT_SUB, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, JIT_FRAME_SIZE);
+            sljit_emit_op1(c, SLJIT_MOV, SLJIT_MEM1(SLJIT_SP), JIT_STACK_SIZE_SLOT, SLJIT_R0, 0);
+            sljit_get_local_base(c, SLJIT_R1, 0, JIT_STACK_BASE);
+            sljit_emit_op2(c, SLJIT_ADD, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_R0, 0);
+            sljit_emit_op1(c, SLJIT_MOV, JIT_POS, 0, SLJIT_MEM1(SLJIT_R1), JIT_WORD_SIZE);
+            if (captures) {
+                sljit_emit_op1(c, SLJIT_MOV_P, SLJIT_R0, 0,
+                               SLJIT_MEM1(SLJIT_SP), JIT_RESULT_SLOT);
+                sljit_emit_op1(c, SLJIT_MOV, SLJIT_R1, 0, SLJIT_MEM1(SLJIT_R1), JIT_WORD_SIZE * 2);
+                sljit_emit_icall(c, SLJIT_CALL, SLJIT_ARGS2V(P, W), SLJIT_IMM,
+                                SLJIT_FUNC_ADDR(jit_restore_captures));
+                sljit_emit_op1(c, SLJIT_MOV, SLJIT_R0, 0,
+                               SLJIT_MEM1(SLJIT_SP), JIT_STACK_SIZE_SLOT);
+                sljit_get_local_base(c, SLJIT_R1, 0, JIT_STACK_BASE);
+                sljit_emit_op2(c, SLJIT_ADD, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_R0, 0);
+            }
+            sljit_emit_ijump(c, SLJIT_JUMP, SLJIT_MEM1(SLJIT_R1), 0);
+        }
+        labels[emitter.loop_limit] = sljit_emit_label(c);
+        sljit_emit_return(c, SLJIT_MOV32, SLJIT_IMM, -CHOMSKY3_ERROR_LIMIT_COMPLEXITY);
+        labels[emitter.out_of_memory] = sljit_emit_label(c);
+        sljit_emit_return(c, SLJIT_MOV32, SLJIT_IMM, -CHOMSKY3_ERROR_OUT_OF_MEMORY);
+
+        if (emitter.fixup_failed || sljit_get_compiler_error(c) != SLJIT_SUCCESS) {
+            err = CHOMSKY3_ERROR_COMPILATION_FAILED;
+        } else {
+            for (jit_fixup_t *fixup = emitter.fixups; fixup; fixup = fixup->next)
+                sljit_set_label(fixup->jump, labels[fixup->target]);
+            code->public_code.code_ptr = sljit_generate_code(c, 0, NULL);
+            code->public_code.code_size = sljit_get_generated_code_size(c);
+            if (!code->public_code.code_ptr)
+                err = CHOMSKY3_ERROR_COMPILATION_FAILED;
+            else if (compiler->config.max_code_size &&
+                     code->public_code.code_size > compiler->config.max_code_size)
+                err = CHOMSKY3_ERROR_COMPILE_TOO_LARGE;
+        }
+    }
+    free(labels);
+    sljit_free_compiler(c);
+    code->public_code.func = jit_entry;
+    return err;
 }
 
 /* ========================================================================
  * Execution
  * ======================================================================== */
+
+/* SLJIT supports four ABI arguments. The public ABI adapter takes the code
+ * object in its context parameter and packages the native result arguments. */
+static int jit_run(const chomsky3_jit_code_t *code, const char *input, size_t length,
+                   size_t offset, jit_result_t *result, size_t slots) {
+    for (size_t i = 0; i < slots; i++) result->captures[i] = SIZE_MAX;
+    union { void *ptr; jit_native_func_t fn; } entry = {.ptr = code->code_ptr};
+    int matched = entry.fn(input, length, offset, result);
+    free(result->undo);
+    if (matched > 0) {
+        for (size_t i = 0; i < slots; i += 2) {
+            size_t start = result->captures[i], end = result->captures[i + 1];
+            if (start == SIZE_MAX || end == SIZE_MAX || end < start)
+                result->captures[i] = result->captures[i + 1] = SIZE_MAX;
+        }
+    }
+    return matched;
+}
+
+static int jit_entry(const char *input, size_t length, size_t offset,
+                     size_t *match_start, size_t *match_end, size_t *captures,
+                     size_t num_captures, void *context) {
+    const jit_code_t *code = context;
+    if (!code || !code->public_code.code_ptr || !input || !match_start || !match_end ||
+        (!captures && num_captures))
+        return -CHOMSKY3_ERROR_INVALID_ARGUMENT;
+    if (offset > length) return 0;
+
+    size_t slots = (size_t)code->bytecode.header.num_captures * 2;
+    size_t local[8];
+    size_t *positions = slots <= sizeof(local) / sizeof(*local) ?
+                        local : malloc(slots * sizeof(*positions));
+    if (!positions) return -CHOMSKY3_ERROR_OUT_OF_MEMORY;
+    jit_result_t result = {.captures = positions};
+    int matched = jit_run(&code->public_code, input, length, offset, &result, slots);
+    if (matched > 0) {
+        *match_start = offset;
+        *match_end = result.end;
+        for (size_t i = 0; i < num_captures; i++)
+            captures[i] = i < slots ? positions[i] : SIZE_MAX;
+    }
+    if (positions != local) free(positions);
+    return matched;
+}
 
 chomsky3_error_t chomsky3_jit_execute(
     const chomsky3_jit_code_t *code,
@@ -468,43 +836,7 @@ chomsky3_error_t chomsky3_jit_execute(
     size_t offset,
     chomsky3_match_t **match
 ) {
-    if (!code || !code->code_ptr || !input || !match) {
-        return CHOMSKY3_ERROR_INVALID_ARGUMENT;
-    }
-    
-    size_t match_start = 0;
-    size_t match_end = 0;
-    const chomsky3_jit_func_t func =
-        (chomsky3_jit_func_t)(uintptr_t)SLJIT_FUNC_ADDR(code->code_ptr);
-    if (!func) {
-        return CHOMSKY3_ERROR_INTERNAL;
-    }
-    
-    int result = func(
-        input, length, offset,
-        &match_start, &match_end,
-        NULL, 0, NULL
-    );
-    
-    if (result <= 0) {
-        *match = NULL;
-        return CHOMSKY3_OK; /* No match */
-    }
-    
-    /* Create match result */
-    chomsky3_match_t *m = chomsky3_malloc(sizeof(*m));
-    if (!m) {
-        return CHOMSKY3_ERROR_OUT_OF_MEMORY;
-    }
-    
-    m->start = (match_start <= length) ? input + match_start : NULL;
-    m->end = (match_end <= length) ? input + match_end : NULL;
-    m->length = (match_end >= match_start) ? (match_end - match_start) : 0;
-    m->num_groups = 0;
-    m->groups = NULL;
-    
-    *match = m;
-    return CHOMSKY3_OK;
+    return chomsky3_jit_execute_captures(code, input, length, offset, NULL, 0, match);
 }
 
 chomsky3_error_t chomsky3_jit_execute_captures(
@@ -516,55 +848,55 @@ chomsky3_error_t chomsky3_jit_execute_captures(
     size_t num_captures,
     chomsky3_match_t **match
 ) {
-    if (!code || !code->code_ptr || !input || !match) {
+    if (!match) return CHOMSKY3_ERROR_INVALID_ARGUMENT;
+    *match = NULL;
+    if (!code || code->func != jit_entry || !code->code_ptr || !input ||
+        (!captures && num_captures))
         return CHOMSKY3_ERROR_INVALID_ARGUMENT;
+    if (offset > length) return CHOMSKY3_OK;
+
+    size_t groups = ((const jit_code_t *)code)->bytecode.header.num_captures;
+    size_t slots = groups * 2;
+    size_t local[8];
+    size_t *positions = slots <= sizeof(local) / sizeof(*local) ?
+                        local : malloc(slots * sizeof(*positions));
+    if (!positions) return CHOMSKY3_ERROR_OUT_OF_MEMORY;
+
+    jit_result_t result = {.captures = positions};
+    int matched = jit_run(code, input, length, offset, &result, slots);
+    if (matched <= 0) {
+        if (positions != local) free(positions);
+        return matched == 0 ? CHOMSKY3_OK : (chomsky3_error_t)-matched;
     }
-    
-    size_t match_start = 0;
-    size_t match_end = 0;
-    size_t captured_pairs = num_captures / 2u;
-    const chomsky3_jit_func_t func =
-        (chomsky3_jit_func_t)(uintptr_t)SLJIT_FUNC_ADDR(code->code_ptr);
-    if (!func) {
-        return CHOMSKY3_ERROR_INTERNAL;
+
+    chomsky3_match_t *m = calloc(1, sizeof(*m));
+    if (m && groups) {
+        m->groups = calloc(groups, sizeof(*m->groups));
+        if (!m->groups) {
+            free(m);
+            m = NULL;
+        }
     }
-    
-    int result = func(
-        input, length, offset,
-        &match_start, &match_end,
-        captures, num_captures, NULL
-    );
-    
-    if (result <= 0) {
-        *match = NULL;
-        return CHOMSKY3_OK;
-    }
-    
-    chomsky3_match_t *m = chomsky3_malloc(sizeof(*m));
     if (!m) {
+        if (positions != local) free(positions);
         return CHOMSKY3_ERROR_OUT_OF_MEMORY;
     }
-    
-    m->start = (match_start <= length) ? input + match_start : NULL;
-    m->end = (match_end <= length) ? input + match_end : NULL;
-    m->length = (match_end >= match_start) ? (match_end - match_start) : 0;
-    m->num_groups = captured_pairs;
-    
-    if (num_captures > 0) {
-        m->groups = chomsky3_malloc(captured_pairs * sizeof(*m->groups));
-        if (m->groups) {
-            for (size_t i = 0; i < captured_pairs; ++i) {
-                size_t group_start = captures[i * 2u];
-                size_t group_end = captures[i * 2u + 1u];
-                m->groups[i].start = (group_start <= length) ? input + group_start : NULL;
-                m->groups[i].end = (group_end <= length) ? input + group_end : NULL;
-                m->groups[i].length = (group_end >= group_start) ? (group_end - group_start) : 0;
-            }
+
+    m->start = input + offset;
+    m->end = input + result.end;
+    m->length = result.end - offset;
+    m->num_groups = groups;
+    for (size_t i = 0; i < groups; i++) {
+        size_t start = positions[i * 2], end = positions[i * 2 + 1];
+        if (start != SIZE_MAX) {
+            m->groups[i].start = input + start;
+            m->groups[i].end = input + end;
+            m->groups[i].length = end - start;
         }
-    } else {
-        m->groups = NULL;
     }
-    
+    for (size_t i = 0; i < num_captures; i++)
+        captures[i] = i < slots ? positions[i] : SIZE_MAX;
+    if (positions != local) free(positions);
     *match = m;
     return CHOMSKY3_OK;
 }
@@ -573,7 +905,7 @@ chomsky3_error_t chomsky3_jit_execute_captures(
  * Code Management
  * ======================================================================== */
 
-void chomsky3_jit_code_free(chomsky3_jit_code_t *code) {
+static void jit_destroy_code(chomsky3_jit_code_t *code) {
     if (!code) return;
     
     if (code->code_ptr) {
@@ -585,10 +917,17 @@ void chomsky3_jit_code_free(chomsky3_jit_code_t *code) {
     }
     
     if (code->cache_key) {
-        free(code->cache_key);
+        chomsky3_free(code->cache_key);
     }
-    
-    chomsky3_free(code);
+    jit_code_t *native = (jit_code_t *)code;
+    free(native->bytecode.instructions);
+    free(native->bytecode.data);
+    free(native);
+}
+
+void chomsky3_jit_code_free(chomsky3_jit_code_t *code) {
+    /* Each cache hit gives the caller its own reference. */
+    chomsky3_jit_code_unref(code);
 }
 
 void chomsky3_jit_code_ref(chomsky3_jit_code_t *code) {
@@ -602,7 +941,7 @@ void chomsky3_jit_code_unref(chomsky3_jit_code_t *code) {
     
     code->ref_count--;
     if (code->ref_count <= 0) {
-        chomsky3_jit_code_free(code);
+        jit_destroy_code(code);
     }
 }
 
@@ -631,7 +970,7 @@ chomsky3_error_t chomsky3_jit_cache_enable(
     
     if (cache_dir) {
         if (compiler->cache->cache_dir) {
-            free(compiler->cache->cache_dir);
+            chomsky3_free(compiler->cache->cache_dir);
         }
         compiler->cache->cache_dir = chomsky3_strdup(cache_dir);
     }
@@ -645,7 +984,7 @@ void chomsky3_jit_cache_disable(chomsky3_jit_compiler_t *compiler) {
     chomsky3_jit_cache_clear(compiler);
     
     if (compiler->cache->cache_dir) {
-        free(compiler->cache->cache_dir);
+        chomsky3_free(compiler->cache->cache_dir);
     }
     
     chomsky3_free(compiler->cache);
@@ -661,7 +1000,7 @@ chomsky3_error_t chomsky3_jit_cache_clear(chomsky3_jit_compiler_t *compiler) {
     while (entry) {
         chomsky3_jit_cache_entry_t *next = entry->next;
         
-        if (entry->key) free(entry->key);
+        chomsky3_free(entry->key);
         if (entry->code) chomsky3_jit_code_unref(entry->code);
         chomsky3_free(entry);
         
@@ -723,6 +1062,10 @@ chomsky3_error_t chomsky3_jit_cache_put(
     }
     
     entry->key = chomsky3_strdup(cache_key);
+    if (!entry->key) {
+        chomsky3_free(entry);
+        return CHOMSKY3_ERROR_OUT_OF_MEMORY;
+    }
     entry->code = (chomsky3_jit_code_t *)code;
     chomsky3_jit_code_ref(entry->code);
     entry->timestamp = get_time_ns();
@@ -753,12 +1096,32 @@ chomsky3_error_t chomsky3_jit_cache_put(
         compiler->cache->total_size -= evict->code->code_size;
         compiler->cache->count--;
         
-        if (evict->key) free(evict->key);
+        chomsky3_free(evict->key);
         chomsky3_jit_code_unref(evict->code);
         chomsky3_free(evict);
     }
     
     return CHOMSKY3_OK;
+}
+
+static bool jit_same_bytecode(const chomsky3_bytecode_t *lhs, const chomsky3_bytecode_t *rhs) {
+    if (lhs->header.num_instructions != rhs->header.num_instructions ||
+        lhs->header.num_captures != rhs->header.num_captures ||
+        lhs->header.data_size != rhs->header.data_size)
+        return false;
+    for (size_t i = 0; i < lhs->header.num_instructions; i++) {
+        const chomsky3_instruction_t *a = &lhs->instructions[i], *b = &rhs->instructions[i];
+        if (a->opcode != b->opcode || a->operand1 != b->operand1 ||
+            a->operand2 != b->operand2 || a->operand3 != b->operand3)
+            return false;
+    }
+    return !lhs->header.data_size || !memcmp(lhs->data, rhs->data, lhs->header.data_size);
+}
+
+static uint64_t jit_hash_word(uint64_t hash, uint32_t word) {
+    for (unsigned shift = 0; shift < 32; shift += 8)
+        hash = (hash ^ ((word >> shift) & 0xff)) * UINT64_C(1099511628211);
+    return hash;
 }
 
 chomsky3_error_t chomsky3_jit_cache_key(
@@ -768,13 +1131,30 @@ chomsky3_error_t chomsky3_jit_cache_key(
     char *output,
     size_t output_size)
 {
-    (void)bytecode;
-    (void)flags;
-    (void)opt_level;
-    if (!output || output_size == 0) {
+    if (!bytecode || !output || !output_size ||
+        (bytecode->header.num_instructions && !bytecode->instructions) ||
+        (bytecode->header.data_size && !bytecode->data)) {
         return CHOMSKY3_ERROR_INVALID_ARGUMENT;
     }
-    snprintf(output, output_size, "cache_key_stub");
+    if (output_size < 17) return CHOMSKY3_ERROR_BUFFER_TOO_SMALL;
+
+    /* FNV-1a is just a lookup key; compilation compares the full image on hit. */
+    uint64_t hash = UINT64_C(14695981039346656037);
+    hash = jit_hash_word(hash, flags);
+    hash = jit_hash_word(hash, opt_level);
+    hash = jit_hash_word(hash, bytecode->header.num_instructions);
+    hash = jit_hash_word(hash, bytecode->header.num_captures);
+    hash = jit_hash_word(hash, bytecode->header.data_size);
+    for (size_t i = 0; i < bytecode->header.num_instructions; i++) {
+        const chomsky3_instruction_t *inst = &bytecode->instructions[i];
+        hash = jit_hash_word(hash, inst->opcode);
+        hash = jit_hash_word(hash, inst->operand1);
+        hash = jit_hash_word(hash, inst->operand2);
+        hash = jit_hash_word(hash, inst->operand3);
+    }
+    for (size_t i = 0; i < bytecode->header.data_size; i++)
+        hash = (hash ^ bytecode->data[i]) * UINT64_C(1099511628211);
+    snprintf(output, output_size, "%016" PRIx64, hash);
     return CHOMSKY3_OK;
 }
 
@@ -785,12 +1165,15 @@ void chomsky3_jit_get_stats(
     if (!compiler || !stats) {
         return;
     }
-    memset(stats, 0, sizeof(*stats));
+    *stats = compiler->stats;
+    if (stats->total_compilations)
+        stats->avg_compile_time_ms = (float)stats->total_compile_time_ns /
+                                     (1000000.0f * (float)stats->total_compilations);
 }
 
 void chomsky3_jit_reset_stats(chomsky3_jit_compiler_t *compiler)
 {
-    (void)compiler;
+    if (compiler) memset(&compiler->stats, 0, sizeof(compiler->stats));
 }
 
 static uint64_t get_time_ns(void) {

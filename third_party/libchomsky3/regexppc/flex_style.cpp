@@ -3,11 +3,32 @@
 #include <stdexcept>
 
 namespace regexppc {
+/* Flex section markers occupy a line of their own; %% inside a quoted
+ * pattern or preamble is not a section separator. */
+static std::size_t section_marker(const std::string& s, std::size_t start, bool preamble) {
+    std::size_t line = start;
+    while (line < s.size()) {
+        auto end = s.find('\n', line);
+        if (end == std::string::npos) end = s.size();
+        auto text = trim(s.substr(line, end - line));
+        if (preamble && text == "%{") {
+            auto close = s.find("%}", end);
+            if (close == std::string::npos) throw std::runtime_error("unterminated %{ preamble");
+            auto next = s.find('\n', close + 2);
+            line = next == std::string::npos ? s.size() : next + 1;
+            continue;
+        }
+        if (text == "%%") return line + s.substr(line, end - line).find("%%");
+        line = end == s.size() ? end : end + 1;
+    }
+    return std::string::npos;
+}
+
 spec parse_flex(const std::string& s) {
     spec cfg;
-    auto first = s.find("%%");
+    auto first = section_marker(s, 0, true);
     if (first == std::string::npos) throw std::runtime_error("Flex input needs %% before rules");
-    auto second = s.find("%%", first + 2);
+    auto second = section_marker(s, first + 2, false);
     std::string defs = s.substr(0, first);
     auto a = defs.find("%{");
     if (a != std::string::npos) {
@@ -23,7 +44,7 @@ spec parse_flex(const std::string& s) {
             std::string chunk = line.substr(4), more;
             while (std::getline(lines, more)) chunk += '\n' + more;
             std::size_t pos = 0;
-            run_lua(action(chunk, pos), cfg);
+            run_lua(action(chunk, pos), cfg, false);
             defs = chunk.substr(pos);
             lines.clear(); lines.str(defs);
             continue;
@@ -45,7 +66,7 @@ spec parse_flex(const std::string& s) {
         } else if (!name.empty() && name[0] == '%') throw std::runtime_error("unsupported Flex declaration: " + name);
         else {
             std::string expression; std::getline(words, expression);
-            if (!cfg.definitions.emplace(name, trim(expression)).second) throw std::runtime_error("duplicate definition: " + name);
+            define_regex(cfg, name, trim(expression), false);
         }
     }
     std::string rules = s.substr(first + 2, second == std::string::npos ? std::string::npos : second - first - 2);

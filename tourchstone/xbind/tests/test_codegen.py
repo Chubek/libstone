@@ -171,6 +171,21 @@ functions={x.func("f",{returns="int",symbol="_foo",symbol_version="v2"})}}''')
         self.assertIn("out-buffer", result.stderr)
         self.assertEqual(result.stdout, "")
 
+    def test_lua_rejects_managed_opaque_ownership(self):
+        declarations = [
+            'x.func("create",{returns="object *",ownership="owned"})',
+            'x.func("destroy",{params={x.param("p","object *",{ownership="consumed"})}})',
+        ]
+        for declaration in declarations:
+            with self.subTest(declaration=declaration):
+                spec = self.spec('return x.library{name="a",targets={x.target("Lua")},'
+                                 'typedefs={x.typedef("object *","opaque",{ownership="opaque"})},'
+                                 'functions={' + declaration + '}}')
+                result = self.cli("--emit-lua", spec)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("borrowed or unmanaged pointer", result.stderr)
+
     def test_target_override_precedence_and_module_option(self):
         spec = self.spec('''return x.library{name="a",targets={x.target("Lua",{module="custom",typedefs={x.typedef("T","integer")}})},
 typedefs={x.typedef("T","unsupported")},functions={x.func("f",{returns="T"})}}''')

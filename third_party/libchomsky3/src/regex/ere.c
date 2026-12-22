@@ -232,25 +232,48 @@ static int advance(ere_parser_t *p) {
 
 static bool parse_alternation(ere_parser_t *p, chomsky3_regex_node_t **out);
 
+/* Add the byte set denoted by a shorthand, including its complement when
+ * uppercase. Ranges can be unioned with other members before an outer [^...]
+ * negation is applied. */
+static bool add_escape_class(chomsky3_regex_node_t *node, int esc) {
+    bool complement = esc == 'D' || esc == 'W' || esc == 'S';
+    int kind = complement ? esc + ('a' - 'A') : esc;
+    int start = -1;
+    for (int c = 0; c <= 256; c++) {
+        bool member = false;
+        if (c < 256) {
+            if (kind == 'd') member = c >= '0' && c <= '9';
+            else if (kind == 'w')
+                member = (c >= '0' && c <= '9') ||
+                         (c >= 'A' && c <= 'Z') ||
+                         (c >= 'a' && c <= 'z') || c == '_';
+            else
+                member = c == ' ' || (c >= '\t' && c <= '\r');
+            if (complement) member = !member;
+        }
+        if (member && start < 0) start = c;
+        if (!member && start >= 0) {
+            if (!chomsky3_char_class_add_range(node, (uint32_t)start,
+                                               (uint32_t)(c - 1)))
+                return false;
+            start = -1;
+        }
+    }
+    return true;
+}
+
 /* Escape class helper: builds a char class node for \d \w \s (and negations). */
 static chomsky3_regex_node_t *make_escape_class(ere_parser_t *p, int esc, size_t pos) {
-    chomsky3_cclass_flags_t flags = CHOMSKY3_CCLASS_NONE;
-    bool negated = false;
-    switch (esc) {
-        case 'd': flags = CHOMSKY3_CCLASS_DIGIT; break;
-        case 'D': flags = CHOMSKY3_CCLASS_DIGIT; negated = true; break;
-        case 'w': flags = CHOMSKY3_CCLASS_WORD; break;
-        case 'W': flags = CHOMSKY3_CCLASS_WORD; negated = true; break;
-        case 's': flags = CHOMSKY3_CCLASS_SPACE; break;
-        case 'S': flags = CHOMSKY3_CCLASS_SPACE; negated = true; break;
-        default: return NULL;
-    }
-    chomsky3_regex_node_t *node = chomsky3_node_char_class(flags);
+    chomsky3_regex_node_t *node = chomsky3_node_char_class(CHOMSKY3_CCLASS_NONE);
     if (!node) {
         parse_fail(p, CHOMSKY3_ERROR_OUT_OF_MEMORY, pos);
         return NULL;
     }
-    if (negated) node->data.char_class.flags |= CHOMSKY3_CCLASS_NEGATED;
+    if (!add_escape_class(node, esc)) {
+        chomsky3_node_free(node);
+        parse_fail(p, CHOMSKY3_ERROR_OUT_OF_MEMORY, pos);
+        return NULL;
+    }
     return node;
 }
 
@@ -301,9 +324,14 @@ static chomsky3_regex_node_t *parse_escape_node(ere_parser_t *p, size_t esc_pos)
         case '6': case '7': case '8': case '9': {
             uint32_t id = (uint32_t)(c - '0');
             while (peek(p) >= '0' && peek(p) <= '9') {
-                id = id * 10u + (uint32_t)(advance(p) - '0');
+                uint32_t digit = (uint32_t)(advance(p) - '0');
+                if (id > (UINT32_MAX - digit) / 10u) {
+                    parse_fail(p, CHOMSKY3_ERROR_PARSE_INVALID_BACKREF, esc_pos);
+                    return NULL;
+                }
+                id = id * 10u + digit;
             }
-            if (id == 0 || id > p->group_count) {
+            if (id > p->group_count) {
                 parse_fail(p, CHOMSKY3_ERROR_PARSE_INVALID_BACKREF, esc_pos);
                 return NULL;
             }
@@ -355,12 +383,10 @@ static chomsky3_regex_node_t *parse_char_class(ere_parser_t *p, size_t start_pos
             }
             switch (esc) {
                 case 'd': case 'D': case 'w': case 'W': case 's': case 'S': {
-                    /* Fold the named class into this class via flags. */
-                    chomsky3_cclass_flags_t extra = CHOMSKY3_CCLASS_NONE;
-                    if (esc == 'd' || esc == 'D') extra = CHOMSKY3_CCLASS_DIGIT;
-                    else if (esc == 'w' || esc == 'W') extra = CHOMSKY3_CCLASS_WORD;
-                    else extra = CHOMSKY3_CCLASS_SPACE;
-                    node->data.char_class.flags |= extra;
+                    if (!add_escape_class(node, esc)) {
+                        parse_fail(p, CHOMSKY3_ERROR_OUT_OF_MEMORY, start_pos);
+                        goto fail;
+                    }
                     have_prev = false; /* named classes cannot start a range */
                     continue;
                 }

@@ -57,15 +57,18 @@ typedef struct {
     uint32_t max;               /* UINT32_MAX for unbounded */
 } chomsky3_repeat_t;
 
+/* Inclusive character range. */
+typedef struct {
+    uint32_t start;
+    uint32_t end;
+} chomsky3_regex_range_t;
+
 /* Character class representation */
 typedef struct {
     chomsky3_cclass_flags_t flags;
     uint8_t *bitmap;            /* 256-bit bitmap for character membership */
     size_t num_ranges;
-    struct {
-        uint32_t start;
-        uint32_t end;
-    } *ranges;                  /* Unicode ranges */
+    chomsky3_regex_range_t *ranges; /* Unicode ranges */
 } chomsky3_char_class_t;
 
 /* Regex node structure */

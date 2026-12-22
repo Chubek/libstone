@@ -1,6 +1,7 @@
 #include "regexppc.h"
 #include <cctype>
 #include <stdexcept>
+#include <utility>
 
 namespace regexppc {
 spec parse_re2c(const std::string& s) {
@@ -10,7 +11,7 @@ spec parse_re2c(const std::string& s) {
         skip_space(s, p);
         if (p == s.size()) break;
         if (s.compare(p, 12, "regexppc:lua") == 0) {
-            p += 12; run_lua(action(s, p), cfg); continue;
+            p += 12; run_lua(action(s, p), cfg, true); continue;
         }
         if (s.compare(p, 9, "regexppc:") == 0 || s.compare(p, 5, "re2c:") == 0) {
             auto end = s.find(';', p), eq = s.find('=', p);
@@ -65,10 +66,7 @@ spec parse_re2c(const std::string& s) {
                 if (!def_class && c == ';') break;
             }
             if (end >= s.size()) throw std::runtime_error("unterminated definition");
-            if (expression.empty() || expression.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos)
-                throw std::runtime_error("invalid definition name");
-            if (!cfg.definitions.emplace(expression, trim(s.substr(p, end - p))).second)
-                throw std::runtime_error("duplicate definition: " + expression);
+            define_regex(cfg, expression, trim(s.substr(p, end - p)), true);
             p = end + 1;
         } else if (s[p] == '{') {
             rule r; r.pattern = expression; r.action = action(s, p); cfg.rules.push_back(r);
@@ -88,7 +86,7 @@ std::string transform_re2c(const std::string& s, bool simd) {
         if (end == std::string::npos) throw std::runtime_error("unterminated RegexPPC block");
         auto cfg = parse_re2c(s.substr(begin + 11, end - begin - 11));
         cfg.simd = cfg.simd || simd;
-        out += emit(cfg, "regexppc_" + std::to_string(block++), false);
+        out += emit(std::move(cfg), "regexppc_" + std::to_string(block++), false);
         p = end + 2;
     }
     if (!block) throw std::runtime_error("no /*!regexppc block found");
