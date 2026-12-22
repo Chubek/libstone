@@ -1,1 +1,0 @@
-#Pragma cephyr extension "ADT"

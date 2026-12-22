@@ -326,3 +326,8 @@ AGENTS.md
 /.shards/
 *.dwarf
 
+# NeoTMG uses a hand-written Makefile and keeps its Perl sources in lib/.
+!/cornerstone/NeoTMG/Makefile
+!/cornerstone/NeoTMG/lib/
+/cornerstone/NeoTMG/lib/auto/
+
