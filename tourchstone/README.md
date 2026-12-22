@@ -8,6 +8,7 @@ tools used by the rest of libstone.
 | `xbind/` | `TOURCHSTONE_BUILD_XBIND` | Strict spec runner, JSON IR, compiler signature probes, Lua/DomLuaBind generator and nine-target inventory. |
 | `dynload/` | `TOURCHSTONE_BUILD_DYNLOAD` | Native dynamic-loader wrapper with Yellowstone qBFD-backed object inspection. |
 | `dyninvoke/` | `TOURCHSTONE_BUILD_DYNINVOKE` | libffi/dyncall-style ABI layout, call, and closure support over qBFD and Sandstone ISA data. |
+| [`dynidl/`](dynidl/README.md) | Perl CLI | NeoTMG generation of WebIDL, Component Model WIT, Protocol Buffers, TypeScript, and core Wasm function types. |
 
 XBind defaults to `ON`. The native loader/invocation options default to `ON`
 only when the active Yellowstone qBFD component is available. With Yellowstone

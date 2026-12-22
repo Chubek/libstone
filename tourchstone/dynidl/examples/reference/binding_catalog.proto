@@ -1,0 +1,34 @@
+syntax = "proto3";
+
+message TargetInfo {
+  string name = 1;
+  bool enabled = 2;
+}
+message versionRequest {
+}
+message versionResponse {
+  string value = 1;
+}
+message targetCountRequest {
+}
+message targetCountResponse {
+  uint32 value = 1;
+}
+message targetAtRequest {
+  uint32 index = 1;
+}
+message targetAtResponse {
+  TargetInfo value = 1;
+}
+message acceptsSignatureRequest {
+  bytes signature = 1;
+}
+message acceptsSignatureResponse {
+  bool value = 1;
+}
+service BindingCatalog {
+  rpc version (versionRequest) returns (versionResponse);
+  rpc targetCount (targetCountRequest) returns (targetCountResponse);
+  rpc targetAt (targetAtRequest) returns (targetAtResponse);
+  rpc acceptsSignature (acceptsSignatureRequest) returns (acceptsSignatureResponse);
+}

@@ -1,0 +1,12 @@
+package neo:binding-catalog;
+
+interface binding-catalog {
+  record target-info {
+    name: string,
+    enabled: bool,
+  }
+  version: func() -> string;
+  target-count: func() -> u32;
+  target-at: func(index: u32) -> target-info;
+  accepts-signature: func(signature: list<u8>) -> bool;
+}

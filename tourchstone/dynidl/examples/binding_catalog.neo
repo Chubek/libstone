@@ -1,0 +1,11 @@
+module BindingCatalog;
+
+record TargetInfo {
+    name: string;
+    enabled: bool;
+}
+
+fn version(): string;
+fn targetCount(): u32;
+fn targetAt(index: u32): TargetInfo;
+fn acceptsSignature(signature: bytes): bool;
