@@ -7,7 +7,7 @@
 
 ## Purpose
 
-Bounds-checked output dvifont structures binary inspection and record access.
+Read binary font data and resolve DVI character advances from TeX Font Metric (TFM) files.
 
 ## API
 
@@ -17,13 +17,25 @@ int mulib_dvifont_open(mulib_dvifont_view_t *v, const void *bytes, size_t size);
 int mulib_dvifont_read_u16(const mulib_dvifont_view_t *v, size_t offset, uint16_t *value);
 int mulib_dvifont_read_u32(const mulib_dvifont_view_t *v, size_t offset, uint32_t *value);
 int mulib_dvifont_slice(const mulib_dvifont_view_t *v, size_t offset, size_t length, mulib_typecore_slice_t *out);
+int mulib_dvifont_tfm_load(mulib_typecore_slice_t tfm, uint32_t scale, mulib_dvifont_tfm_t *out);
+int mulib_dvifont_tfm_advance(const mulib_dvifont_tfm_t *tfm, uint32_t code, int32_t *out);
 ```
 
 ## Behavior and limitations
 
-Basic bounded binary substrate for output dvifont structures; decoding all semantics/encodings is not implemented.
+Pass the TFM bytes and the scale from a DVI font definition (`0 < scale < 2^27`) to
+`mulib_dvifont_tfm_load`. The result owns its checksum and byte-indexed metrics;
+the original bytes can be discarded. The caller can compare the checksum with the
+DVI font definition when both checksums are nonzero.
 
-The public API validates arguments and most size/range boundaries; check integer and memory errors, and do not assume advanced standard conformance. For untrusted files or documents, add fuzzing and independent-format validation before production deployment.
+`mulib_dvifont_tfm_advance` returns a signed advance in DVI units, using TeX's
+integer scaling. A zero width-table index indicates a missing character; a
+nonzero index can refer to an advance of zero. Both calls return 1 on success
+or 0 on failure and leave the output unchanged on failure.
+
+The loader checks the declared table layout, the character range, width indexes,
+and width encodings. It permits trailing bytes after the declared tables. It
+does not interpret other metrics, ligature or kern programs, or glyph outlines.
 
 ## Integrating with MuLIB
 
