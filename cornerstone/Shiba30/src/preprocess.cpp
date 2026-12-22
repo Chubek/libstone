@@ -537,6 +537,7 @@ void sh_context::resetTranslation() noexcept {
         tree.nodes.clear();
         tree.root = SH_NONE;
     }
+    extensionNodes.clear();
     ir.clear();
     edges.clear();
     pragmas.clear();

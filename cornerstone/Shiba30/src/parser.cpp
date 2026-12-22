@@ -257,7 +257,9 @@ class Parser {
         Ids ch;
         for (size_t j = 0; j < n; ++j)
             ch.push_back(leaf(category(peek().kind)));
-        return node(start, winner->name, std::move(ch));
+        auto id = node(start, winner->name, std::move(ch));
+        c.extensionNodes.emplace(id, std::make_pair(slot, winner->name));
+        return id;
     }
     void balanced() {
         Guard guard(depth);

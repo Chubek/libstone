@@ -12,7 +12,7 @@ using namespace ccamr;
 using Args = std::span<const Value>;
 constexpr auto contextKey = "shiba30.binding.context";
 constexpr auto phaseKey = "shiba30.binding.phase";
-constexpr const char *phaseNames[] = {"analyze", "transform", "adapt"};
+constexpr const char *phaseNames[] = {"analyze", "transform", "adapt", "desugar"};
 
 const sh_context *context(State &state) {
     return reinterpret_cast<const sh_context *>(
@@ -148,11 +148,32 @@ void checkMutation(sh_context &ctx, bool ok, Span where) {
 }
 
 Value rewrite(State &state, Args args, Span where) {
-    auto &ctx = mutableContext(state, SH_TRANSFORM, where, "rewrite");
+    auto phase = *state.find_value(phaseKey)->as_integer();
+    auto &ctx = mutableContext(state, phase == SH_DESUGAR ? SH_DESUGAR : SH_TRANSFORM, where, "rewrite");
     arity(args, 3, where, "rewrite(id, kind, text)");
     auto &kind = cstring(args[1], where, "kind");
     auto &text = cstring(args[2], where, "text");
     checkMutation(ctx, sh_rewrite(&ctx, idOf(args[0]), kind.c_str(), text.c_str()), where);
+    return {};
+}
+
+// Preserve source spans while replacing an extension node's children.
+Value replace(State &state, Args args, Span where) {
+    auto phase = *state.find_value(phaseKey)->as_integer();
+    auto &ctx = mutableContext(state, phase == SH_DESUGAR ? SH_DESUGAR : SH_TRANSFORM, where, "replace");
+    if (args.size() < 3) throw Error(where, "expected lshiba30.replace(id, kind, text, ...children)");
+    sh_node n{};
+    auto id = idOf(args[0]);
+    if (!sh_get(&ctx, SH_AST, id, &n)) throw Error(where, "invalid node ID");
+    auto &kind = cstring(args[1], where, "kind");
+    auto &text = cstring(args[2], where, "text");
+    Ids children;
+    for (size_t i = 3; i < args.size(); ++i) children.push_back(idOf(args[i]));
+    n.kind = kind.c_str();
+    n.text = text.c_str();
+    n.children = children.data();
+    n.count = children.size();
+    checkMutation(ctx, sh_replace(&ctx, id, &n), where);
     return {};
 }
 
@@ -202,6 +223,7 @@ template <sh_phase Phase> int runStage(sh_context *ctx, void *user) {
             require(state.register_value(phaseKey, Value(std::int64_t(Phase))),
                     "could not initialize lshiba30 phase");
             bindNative(state, "rewrite", &rewrite);
+            bindNative(state, "replace", &replace);
             bindNative(state, "clear_ir", &clearIR);
             bindNative(state, "emit", &emit);
             bindNative(state, "connect", &connect);
@@ -246,10 +268,10 @@ int sh_lua_stage(sh_context *ctx, sh_phase phase, const char *script) {
     std::underlying_type_t<sh_phase> rawPhase;
     std::memcpy(&rawPhase, &phase, sizeof rawPhase);
     constexpr sh_pass callbacks[] = {&runStage<SH_ANALYZE>, &runStage<SH_TRANSFORM>,
-                                     &runStage<SH_ADAPT>};
+                                     &runStage<SH_ADAPT>, &runStage<SH_DESUGAR>};
     if (!ctx->protect([&] {
             require(!ctx->running, "configuration locked during compilation or callbacks");
-            require(rawPhase >= SH_ANALYZE && rawPhase <= SH_ADAPT && script, "invalid Lua stage");
+            require(rawPhase >= SH_ANALYZE && rawPhase <= SH_DESUGAR && script, "invalid Lua stage");
             ctx->luaStages.emplace_back(script);
         }))
         return 0;

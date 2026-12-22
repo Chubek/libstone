@@ -150,7 +150,7 @@ int sh_lua_plugin(sh_context *c, const char *name, const char *path) {
 }
 int sh_add_pass(sh_context *c, sh_phase phase, sh_pass pass, void *user) {
     return configure(c, [&] {
-        require(inRange(phase, SH_ANALYZE, SH_ADAPT) && pass, "invalid pass");
+        require(inRange(phase, SH_ANALYZE, SH_DESUGAR) && pass, "invalid pass");
         c->passes[phase].emplace_back(pass, user);
     });
 }
@@ -217,9 +217,7 @@ int sh_validate(sh_context *c) {
 int sh_parse_c(sh_context *c, const void *data, size_t size, const char *file) {
     return c && c->withTranslation([&] {
         c->setInput(data, size, file);
-        if (c->semanticAnalysis)
-            require(c->atx.empty(),
-                    "C23 semantic analysis requires the built-in C23 grammar without ATX extensions");
+        c->no_scripts = true;
         c->source = c->original;
         c->stage = sh_context::prepared;
         parse_c(*c);
@@ -246,8 +244,8 @@ int sh_compile(sh_context *c, const void *data, size_t size, const char *file,
         c->setInput(data, size, file);
         if (c->semanticAnalysis) {
             require(target != "source", "C23 semantic analysis needs a parsed target");
-            require(c->language == "c23" && c->atx.empty(),
-                    "C23 semantic analysis requires the built-in C23 grammar without ATX extensions");
+            require(c->language == "c23",
+                    "C23 semantic analysis requires the built-in C23 parser");
         }
         c->target = std::move(target);
         c->format = std::move(format);
@@ -494,6 +492,43 @@ void sh_context::passesFor(sh_phase phase) {
         check(fn(this, user), "pipeline pass failed");
         validate();
     }
+}
+void sh_context::desugar() {
+    passesFor(SH_DESUGAR);
+    traverse(trees[SH_AST], [&](sh_id id, const Node &n, size_t) {
+        auto ext = extensionNodes.find(id);
+        if (ext == extensionNodes.end()) return;
+        const auto &[slot, originalKind] = ext->second;
+        const auto is = [&](std::initializer_list<string_view> kinds) {
+            return std::find(kinds.begin(), kinds.end(), n.kind) != kinds.end();
+        };
+        bool lowered = slot == SH_DECLARATION
+            ? is({"declaration", "typedef", "function", "empty-declaration", "static-assert"})
+            : slot == SH_STATEMENT
+                ? is({"compound", "attributed", "label", "if", "switch", "while", "do", "for",
+                      "return", "break", "continue", "goto", "expression-statement"})
+                : is({"identifier", "number", "character", "constant", "string-literal", "group",
+                      "binary", "assignment", "conditional", "unary", "cast", "compound-literal",
+                      "generic", "access", "call", "subscript", "postfix"});
+        auto count = n.children.size();
+        if (is({"return", "expression-statement"})) lowered &= count <= 1;
+        if (is({"break", "continue", "identifier", "number", "character", "constant"}))
+            lowered &= count == 0;
+        if (is({"unary", "group", "postfix", "goto"})) lowered &= count == 1;
+        if (is({"binary", "assignment", "access", "subscript", "cast", "compound-literal",
+                "while", "switch", "do"})) lowered &= count == 2;
+        if (n.kind == "conditional") lowered &= count == 3;
+        if (n.kind == "if") lowered &= count == 2 || count == 3;
+        if (n.kind == "for") lowered &= count == 3 || count == 4;
+        if (n.kind == "generic") lowered &= count >= 2;
+        if (is({"call", "string-literal", "attributed", "static-assert"})) lowered &= count >= 1;
+        if (lowered && originalKind != n.kind) return;
+        const char *where = file.c_str();
+        size_t line = 1;
+        sh_location(this, n.begin, &where, &line);
+        throw std::runtime_error(string(where) + ":" + std::to_string(line) +
+                                 ": unlowered ATX node '" + originalKind + "' before C23 semantic analysis");
+    });
 }
 void sh_context::adapt() {
     Ids index(trees[0].nodes.size(), SH_NONE);

@@ -2,6 +2,7 @@
 #include <cstdio>
 
 void sh_context::analyzeC23() {
+    desugar();
     const auto &tree = trees[SH_AST];
     auto diagnostic = [&](sh_id id, const char *severity, string_view message) {
         const char *name = file.c_str();

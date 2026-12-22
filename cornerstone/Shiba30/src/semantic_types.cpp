@@ -39,6 +39,7 @@ struct Member {
 
 struct Record {
     std::map<string, Member> members;
+    vector<string> memberOrder;
     bool complete = false;
     bool opaqueMembers = false;
     bool constMember = false;
@@ -775,9 +776,9 @@ class Types {
         return &types[1];
     }
 
-    Value visitUnderspecifiedInitializer(sh_id binding, sh_id initializer) {
+    Value visitUnderspecifiedInitializer(sh_id binding, sh_id initializer, Ty type) {
         unfinishedDefinitions.push_back({identifier_key(node(binding).text), scopes.size() - 1});
-        auto value = visit(initializer);
+        auto value = initialize(type, initializer);
         unfinishedDefinitions.pop_back();
         return value;
     }
@@ -824,6 +825,108 @@ class Types {
         return incompatible(left, right, true);
     }
 
+    bool incomplete(Ty type) {
+        return type->form == Form::noValue ||
+               (type->form == Form::record && type->record && !type->record->complete) ||
+               (type->form == Form::array && !type->bounded);
+    }
+
+    // Validate known array bounds and member designators. Brace elision across
+    // nested aggregates needs a full subobject cursor; when that is ambiguous,
+    // keep visiting expressions and checking explicit designators.
+    Value initialize(Ty type, sh_id id) {
+        if (node(id).kind != "initializer") return visit(id);
+        Nesting guard(depth);
+        const auto &items = node(id).children;
+        // A character array may be initialized by a string in optional braces.
+        if (type->form == Form::array && type->inner->form == Form::integer &&
+            one(type->inner->name, {"char", "signed char", "unsigned char"}) &&
+            items.size() == 1 && node(items.front()).children.size() == 1) {
+            auto expr = node(items.front()).children.front();
+            if (node(expr).kind == "string-literal") {
+                visit(expr);
+                return {};
+            }
+        }
+        std::optional<uint64_t> next = 0;
+        for (auto item : node(id).children) {
+            const auto &parts = node(item).children;
+            if (parts.empty()) continue;
+            Ty target = type;
+            if (parts.size() > 1) {
+                for (size_t i = 0; i + 1 < parts.size(); ++i) {
+                    const auto &designator = node(parts[i]);
+                    if (designator.kind == "index" && designator.children.size() == 1) {
+                        auto index = designator.children[0];
+                        auto value = visit(index);
+                        if (value.type->form != Form::unknown && !integerType(value.type))
+                            report(index, "array designator requires an integer index");
+                        auto bound = literalSize(index);
+                        const auto &indexNode = node(index);
+                        if (indexNode.kind == "unary" && indexNode.text == "-" &&
+                            indexNode.children.size() == 1 &&
+                            !value.type->name.starts_with("unsigned")) {
+                            auto magnitude = literalSize(indexNode.children.front());
+                            if (magnitude && *magnitude)
+                                report(index, "array designator cannot be negative");
+                        }
+                        if (target->form == Form::array) {
+                            if (bound && target->size && *bound >= *target->size)
+                                report(index, "array designator exceeds array bound");
+                            target = target->inner;
+                        } else {
+                            if (target->form != Form::unknown)
+                                report(parts[i], "array designator requires an array");
+                            target = &unknown;
+                        }
+                        if (i == 0) next = bound;
+                    } else if (designator.kind == "field") {
+                        if (target->form == Form::record && target->record && target->record->complete) {
+                            auto key = identifier_key(designator.text);
+                            const auto &record = *target->record;
+                            auto member = record.members.find(key);
+                            if (member == record.members.end()) {
+                                if (!record.opaqueMembers)
+                                    report(parts[i], "initializer designates nonexistent member '" + designator.text + "'");
+                                target = &unknown;
+                            } else {
+                                if (i == 0 && !record.opaqueMembers) {
+                                    auto pos = std::find(record.memberOrder.begin(), record.memberOrder.end(), key);
+                                    next = uint64_t(pos - record.memberOrder.begin());
+                                }
+                                target = member->second.type;
+                            }
+                        } else {
+                            if (target->form != Form::unknown && target->form != Form::record)
+                                report(parts[i], "member designator requires a structure or union");
+                            target = &unknown;
+                        }
+                    }
+                }
+                if (parts.size() > 2) next.reset();
+            } else if (type->form == Form::array) {
+                if (next && type->size && *next >= *type->size)
+                    report(item, "excess elements in array initializer");
+                target = next ? type->inner : &unknown;
+            } else if (type->form == Form::record) {
+                if (next && type->record && type->record->complete && !type->record->opaqueMembers &&
+                    *next < type->record->memberOrder.size())
+                    target = type->record->members.at(type->record->memberOrder[*next]).type;
+                else target = &unknown;
+            }
+            auto value = initialize(target, parts.back());
+            if (node(parts.back()).kind != "initializer" &&
+                target->form != Form::array && target->form != Form::record &&
+                unassignable(target, value))
+                report(parts.back(), "initializer has incompatible type");
+            if ((target->form == Form::array || target->form == Form::record) &&
+                node(parts.back()).kind != "initializer") next.reset();
+            if (next && *next != UINT64_MAX) ++*next;
+            else next.reset();
+        }
+        return {};
+    }
+
     void declaration(sh_id id, Record *record = nullptr) {
         const auto &decl = node(id);
         auto specId = child(id, "specifiers");
@@ -865,6 +968,7 @@ class Types {
                     auto [field, inserted] = record->members.try_emplace(
                         identifier_key(b.text), Member{type, bitField});
                     if (!inserted) field->second = {&unknown, false};
+                    else record->memberOrder.push_back(field->first);
                     record->constMember |= constObject(type);
                 }
                 for (auto part : b.children)
@@ -879,7 +983,7 @@ class Types {
                 report(binding, "inferred declaration requires an expression initializer");
             std::optional<Value> initialValue;
             if (initialized && (spec.inferred || (spec.storage & compileTime)))
-                initialValue = visitUnderspecifiedInitializer(binding, *initializer);
+                initialValue = visitUnderspecifiedInitializer(binding, *initializer, type);
             if (spec.inferred && initialValue && !opaque) {
                 type = expressionType(*initialValue);
                 checkQualifiers(type, spec.qualifiers, id);
@@ -917,7 +1021,7 @@ class Types {
                            bool(spec.storage & thread), bool(spec.storage & compileTime)});
             if (initialized) {
                 auto part = *initializer;
-                auto value = initialValue ? *initialValue : visit(part);
+                auto value = initialValue ? *initialValue : initialize(type, part);
                 if (type->form == Form::function)
                     report(part, "function declaration cannot have an initializer");
                 else if (!spec.inferred && node(part).kind != "initializer" && type->form != Form::array &&
@@ -953,6 +1057,9 @@ class Types {
         if (returnType->form != Form::unknown && returnType->form != Form::noValue)
             facts.valueReturning.insert(id);
         scopes.push_back(std::move(parameters));
+        Type functionName(Form::array, {}, qualified(&characterType, constant));
+        functionName.bounded = true;
+        scopes.back().symbols.try_emplace("__func__", Symbol{save(std::move(functionName)), SymbolKind::ordinary, true});
         for (auto item : node(body).children) visit(item);
         scopes.pop_back();
         returnType = previous;
@@ -1121,25 +1228,47 @@ class Types {
         return value;
     }
 
-    void genericSelection(sh_id id) {
+    Value genericSelection(sh_id id) {
         // Compare only types whose compatibility is fully known here. In
         // particular, enum compatibility and typeof expressions can depend
         // on the target, and a pointer can still have an opaque pointee.
         using Key = std::tuple<Form, string_view, std::optional<uint64_t>, vector<unsigned>>;
         std::set<Key> seen;
-        bool defaultSeen = false;
+        bool defaultSeen = false, possibleMatch = false, uncertain = false;
+        Value selected, fallback;
+        bool definite = false;
+        Ty control = expressionType(visit(node(id).children.front()));
+        auto known = [](Ty type) {
+            while (type->form == Form::pointer) type = type->inner;
+            return one(type->name, {"void", "bool", "char", "signed char", "unsigned char",
+                                   "short", "unsigned short", "int", "unsigned int", "long",
+                                   "unsigned long", "long long", "unsigned long long", "float",
+                                   "double", "long double", "nullptr_t", "_Decimal32", "_Decimal64",
+                                   "_Decimal128"}) ||
+                   (one(type->name, {"_BitInt", "unsigned _BitInt"}) && type->size);
+        };
         for (auto part : node(id).children) {
             const auto &association = node(part);
             if (association.kind != "association" || association.children.size() != 2) {
-                visit(part);
                 continue;
             }
             auto selector = association.children[0];
             if (node(selector).kind == "default") {
                 if (defaultSeen) report(selector, "duplicate default generic association");
                 defaultSeen = true;
+                fallback = visit(association.children[1]);
             } else {
                 Ty type = visit(selector).type;
+                if (incomplete(type) || type->form == Form::function)
+                    report(selector, "generic association requires a complete object type");
+                auto value = visit(association.children[1]);
+                if (!incompatible(control, type)) {
+                    possibleMatch = true;
+                    if (known(control) && known(type)) {
+                        selected = value;
+                        definite = true;
+                    } else uncertain = true;
+                }
                 vector<unsigned> qualifiers;
                 while (type->form == Form::pointer) {
                     qualifiers.push_back(type->qualifiers);
@@ -1153,8 +1282,12 @@ class Types {
                     !seen.emplace(type->form, type->name, type->size, std::move(qualifiers)).second)
                     report(selector, "duplicate compatible type in generic association");
             }
-            visit(association.children[1]);
         }
+        if (!possibleMatch && !defaultSeen)
+            report(id, "generic selection has no compatible association and no default");
+        if (!possibleMatch && defaultSeen) return fallback;
+        if (definite && !uncertain) return selected;
+        return {};
     }
 
     Value unary(sh_id id) {
@@ -1181,6 +1314,8 @@ class Types {
         } else if (one(n.text, {"!", "sizeof", "alignof", "_Alignof"})) {
             if (n.text == "sizeof" && value.bitField)
                 report(id, "sizeof cannot be applied to a bit-field");
+            if (n.text != "!" && (incomplete(value.type) || value.type->form == Form::function))
+                report(id, n.text + " requires a complete object type");
             auto type = n.text == "!" ? converted(value.type) : &unknown;
             if (type->form != Form::unknown && !scalar(type))
                 report(id, "logical negation requires a scalar operand");
@@ -1226,6 +1361,7 @@ class Types {
                         symbol->type->form == Form::function ? Lvalue::no : Lvalue::yes};
             if (symbol && symbol->kind == SymbolKind::enumerator)
                 return {&integer, Null::maybe, Lvalue::no};
+            report(id, "undeclared identifier '" + n.text + "'");
         } else if (n.kind == "number") {
             if (floatingLiteral(n.text)) return {floatingType(n.text), Null::no, Lvalue::no};
             if (auto literal = integerLiteral(n.text))
@@ -1252,7 +1388,7 @@ class Types {
                 return {qualified(type, qualifications(type) | constant), Null::maybe};
             return {type, Null::no};
         } else if (n.kind == "generic") {
-            genericSelection(id);
+            return genericSelection(id);
         } else if (n.kind == "group" && parts.size() == 1) {
             return visit(parts[0]);
         } else if (n.kind == "unary" && parts.size() == 1) {
@@ -1260,7 +1396,7 @@ class Types {
         } else if (one(n.kind, {"cast", "compound-literal"}) && parts.size() == 2) {
             auto operand = visit(parts[0]);
             auto target = operand.type;
-            auto value = visit(parts[1]);
+            auto value = n.kind == "compound-literal" ? initialize(target, parts[1]) : visit(parts[1]);
             Null null = n.kind == "compound-literal" ? operand.null : Null::no;
             if (n.kind == "cast" && target->form == Form::pointer &&
                 target->inner->form == Form::noValue && !target->inner->qualifiers &&

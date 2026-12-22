@@ -168,7 +168,7 @@ void Extensions::atx(const string &slot, const string &kind, const string &gramm
 
 void Extensions::stage(const string &phase, const string &source) {
     static const std::map<string_view, sh_phase> phases = {
-        {"analyze", SH_ANALYZE}, {"transform", SH_TRANSFORM}, {"adapt", SH_ADAPT}};
+        {"analyze", SH_ANALYZE}, {"transform", SH_TRANSFORM}, {"adapt", SH_ADAPT}, {"desugar", SH_DESUGAR}};
     auto found = phases.find(phase);
     if (found == phases.end()) throw std::runtime_error("bad Lua stage: " + phase);
     check(sh_lua_stage(context, found->second, source.c_str()));

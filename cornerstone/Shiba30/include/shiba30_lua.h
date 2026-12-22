@@ -17,7 +17,9 @@ extern "C" {
  * Missing entries return nil. Node children form a dense one-based list of
  * AST IDs. An instruction's origin is an AST node ID or nil.
  *
- * Only SH_TRANSFORM may call rewrite(id, kind, text). Only SH_ADAPT may call
+ * Only SH_DESUGAR and SH_TRANSFORM may call rewrite(id, kind, text) or
+ * replace(id, kind, text, ...children), which preserves the node span.
+ * Only SH_ADAPT may call
  * clear_ir(), emit(op, text, origin), and connect(from, to, relation). emit
  * accepts nil for a missing origin and returns the instruction ID.
  * load_library(path) and call(handle, operation, bytes) use the native plugin

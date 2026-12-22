@@ -13,7 +13,7 @@ typedef struct sh_context sh_context;
 typedef enum { SH_AST, SH_CST } sh_tree;
 typedef enum { SH_DIRECTIVE, SH_BLOCK, SH_PRAGMA, SH_FORMAT, SH_SINK, SH_LANGUAGE } sh_hook;
 typedef enum { SH_DECLARATION, SH_STATEMENT, SH_PRIMARY } sh_slot;
-typedef enum { SH_ANALYZE, SH_TRANSFORM, SH_ADAPT } sh_phase;
+typedef enum { SH_ANALYZE, SH_TRANSFORM, SH_ADAPT, SH_DESUGAR } sh_phase;
 typedef struct {
     const char *kind, *text;
     size_t begin, end; /* half-open byte offsets in sh_source */
@@ -66,8 +66,9 @@ int sh_add_pass(sh_context *, sh_phase, sh_pass, void *);
 int sh_set_pipeline(sh_context *, const char *mull_source);
 int sh_set_language(sh_context *, const char *name);
 /* Enable optional C23 constraint checks and static-analysis warnings for future
- * compilations on this context. Requires the built-in C23 grammar without ATX
- * extensions. Constraint errors fail sh_compile or sh_parse_c and are available
+ * compilations on this context. Requires the built-in C23 parser. ATX nodes
+ * must be lowered to ordinary C AST nodes by SH_DESUGAR passes before checking.
+ * Constraint errors fail sh_compile or sh_parse_c and are available
  * via sh_error. Preprocess-only sh_preprocess calls do not run the analysis. */
 int sh_set_semantic_analysis(sh_context *, int enabled);
 /* Route built-in stdout delivery, MuLL stdout, and preprocessing and analysis warnings.
@@ -98,7 +99,9 @@ int sh_contract_child(sh_context *, const char *parent, size_t index,
 /* Recheck current trees, including edits made outside the pipeline. */
 int sh_validate(sh_context *);
 /* Parse prepared C directly with ATX and contracts, without preprocessing,
- * scripts, passes, IR or delivery. Replaces prior results like sh_compile. */
+ * scripts, ordinary passes, IR or delivery. With semantic analysis enabled,
+ * native SH_DESUGAR passes run before checking. Lua passes are disabled here.
+ * Replaces prior results like sh_compile. */
 int sh_parse_c(sh_context *, const void *, size_t, const char *filename);
 int sh_contract(sh_context *, const char *kind, size_t min_children, size_t max_children);
 int sh_compile(sh_context *, const void *, size_t, const char *filename, const sh_options *);

@@ -53,8 +53,13 @@ int main() try {
   JSON and memory. The returned string preserves binary data including NUL.
   For file or mmap delivery set sink and path and read the destination.
   The source target skips parsing. The graph and linear targets run adaptation.
-- parse consumes prepared C without preprocessing, passes or rendering.
-  semantics() enables the built-in C23 checks, which exclude ATX grammars.
+- parse consumes prepared C without preprocessing, ordinary passes or rendering.
+  semantics() enables built-in C23 checks and runs native SH_DESUGAR passes
+  beforehand. Register one with session.desugar(callback) or
+  session.on(SH_DESUGAR, callback). Unused ATX registrations are allowed.
+  Each reachable extension must be lowered to ordinary C before checking;
+  syntax-only parses retain extension nodes. Prepared parsing disables Lua stages.
+  See SDK/tests/core.cpp for an end-to-end example.
 - preprocess returns prepared text. preprocess_virtual resolves include and
   embed names by exact map key, disables filesystem fallback and disables
   scripts. It does not sandbox callbacks. To parse that text, call parse on

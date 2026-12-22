@@ -85,6 +85,7 @@ struct sh_context {
     std::map<string, std::map<size_t, ChildContract>> childContracts;
     vector<std::shared_ptr<Atx>> atx;
     Tree trees[2];
+    std::map<sh_id, std::pair<sh_slot, string>> extensionNodes;
     std::deque<Insn> ir;
     std::deque<Edge> edges;
     std::deque<Pragma> pragmas;
@@ -130,6 +131,7 @@ struct sh_context {
     string script(const string &, const string &, const string &, size_t, string_view = {});
     void validate();
     void analyzeC23();
+    void desugar();
     void passesFor(sh_phase);
     void adapt();
     void parse();

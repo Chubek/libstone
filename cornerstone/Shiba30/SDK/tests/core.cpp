@@ -50,6 +50,36 @@ int main() try {
     rejects([&]{ s.parse("int f(void) { break; }"); });
     s.parse("int f(void) { return 1; }");
     expect(saved.text == ",", "node snapshot");
+    session ext;
+    ext.syntax({SH_STATEMENT, "return_number", "R = 'ret' '@number' ';';", "ret"})
+       .contract("return_number", 3, 3).semantics();
+    ext.parse("int f(void) { return 1; }"); // unused ATX registration is fine
+    rejects([&]{ ext.parse("int f(void) { ret 1; }"); }, "unlowered ATX node");
+    rejects([&]{ ext.parse("int f(void) { ret 1; }"); }, "unlowered ATX node");
+    expect(ext.current().root() == SH_NONE, "failed parse retains tree");
+    session malformed;
+    malformed.syntax({SH_STATEMENT, "return_number", "R = 'ret' '@number' ';';", "ret"})
+             .semantics().desugar([](translation tree) {
+                 for (auto id : tree.find("return_number")) tree.rewrite(id, "return", "");
+             });
+    rejects([&]{ malformed.parse("int f(void) { ret 42; }"); }, "unlowered ATX node");
+    ext.desugar([](translation tree) {
+        for (auto id : tree.find("return_number")) {
+            auto n = tree.get(id);
+            n.kind = "return";
+            n.children = {n.children.at(1)};
+            tree.replace(id, n);
+        }
+    });
+    auto lowered = ext.parse("int f(void) { ret 42; }");
+    expect(lowered.find("return_number").empty() && lowered.find("return").size() == 1,
+           "desugaring failed");
+    rejects([&]{ ext.parse("void f(void) { ret 42; }"); }, "void function cannot return");
+    rejects([&]{ ext.parse("int f(void) { ret 42; break; }"); }, "break");
+    ext.parse("int f(void) { ret 7; }"); // retry after failed semantic analysis
+    ext.semantics(false);
+    expect(ext.parse("int f(void) { ret 7; }").find("return_number").size() == 1,
+           "syntax-only parse should preserve ATX nodes");
     session pp;
     pp.capture().preprocess_virtual("#warning from-sdk\n", {});
     expect(pp.take_stderr().find("from-sdk") != string::npos && pp.take_stderr().empty(), "capture");

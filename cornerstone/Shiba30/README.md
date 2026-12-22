@@ -342,10 +342,10 @@ memory.
 
 ### Lua stages
 
-Use `--lua-stage analyze|transform|adapt FILE` to run a CCAMR Lua stage, or
+Use `--lua-stage desugar|analyze|transform|adapt FILE` to run a CCAMR Lua stage, or
 register its source with `sh_lua_stage` from `shiba30_lua.h`. The option is
 repeatable. Stages run in registration order within their phase and receive the
-`lshiba30` bindings for inspecting the AST, rewriting nodes during transforms,
+`lshiba30` bindings for inspecting the AST, rewriting or replacing nodes during desugaring and transforms,
 or constructing IR during adaptation. See [the stage catalog](stages/README.md)
 for the supplied passes and what each one does.
 
@@ -371,15 +371,43 @@ Run `shiba --analyze --sink memory input.c` to check a translation unit without
 printing its AST. Without `--sink memory`, the normal output is produced if the
 checks pass. The C SDK enables the same checks with
 `sh_set_semantic_analysis(ctx, 1)`. Analysis runs immediately after parsing,
-before custom analysis or transform passes, and needs the built-in C23 grammar.
-It also runs after `sh_parse_c` when the SDK supplies already prepared source.
-Use `--no-config` if the automatically loaded manifest registers ATX extensions.
+before custom analysis or transform passes, and needs the built-in C23 parser.
+ATX registrations can coexist with semantic analysis. When checks are enabled,
+`SH_DESUGAR` passes run first, after initial AST contract validation. Each pass
+must produce ordinary C AST nodes and preserve valid spans and tree structure.
+An unlowered reachable ATX node fails the translation with its original source
+location. The CST still represents the original syntax. Syntax-only runs retain
+ATX nodes and skip desugaring.
+
+For example, register the statement rule `R = 'ret' '@number' ';';` with
+label `return_number`, and pass the following as a `--lua-stage desugar` script:
+
+```lua
+for id = 0, lshiba30.count() - 1 do
+    local n = lshiba30.node(id)
+    if n.kind == "return_number" then
+        lshiba30.replace(id, "return", "", n.children[2])
+    end
+end
+```
+
+With `--analyze`, `int f(void) { ret 42; }` passes while
+`void f(void) { ret 42; }` fails ordinary return-type checking. Native
+embedders can register a desugaring pass with `sh_add_pass(ctx, SH_DESUGAR, ...)`.
+Prepared-source `sh_parse_c` also runs native desugaring when checks are enabled,
+but continues to disable scripts. Lowering callbacks are trusted AST producers;
+they must follow the standard C AST conventions. Extensions that introduce new
+typedef names needed during parsing require further parser integration.
 
 The checker reports the first supported C23 constraint violation as an error,
 using preprocessor source locations when available. Checks include declaration
 and type constraints, argument and return checks, label and jump constraints,
 and constant-expression constraints such as `static_assert`, array bounds, and
-evaluated calls in static-storage initializers.
+evaluated calls in static-storage initializers. The checker also diagnoses
+undeclared identifiers, incomplete object operands of sizeof/alignof, known
+array initializer overruns, invalid member designators, and generic selections
+with no compatible association. Complex brace elision and target-dependent
+array bounds and compatibility remain partial.
 
 The checker applies C23 `auto` inference for simple identifier declarators
 (including parenthesized identifiers). It uses the converted initializer type

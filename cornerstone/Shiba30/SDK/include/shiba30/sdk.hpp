@@ -251,6 +251,8 @@ public:
         }
         return *this;
     }
+    // Lower extension nodes before built-in C23 semantic analysis.
+    session& desugar(pass fn) { return on(SH_DESUGAR, std::move(fn)); }
     session& on(sh_phase phase, pass fn) {
         if (!fn) throw error("empty pass");
         passes.push_back(std::move(fn));

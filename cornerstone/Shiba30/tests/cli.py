@@ -261,6 +261,25 @@ def lua_pipeline(tmp):
     assert tree["nodes"][tree["root"]]["kind"] == "lua-unit"
     run(source, *args, "--no-scripts", fail=True)
     run(source, "--lua-stage", "analyze", stage, fail=True)
+    grammar = tmp / "ret.ebnf"
+    grammar.write_text("R = 'ret' '@number' ';';")
+    ret = tmp / "ret.lua"
+    ret.write_text("""
+        for id = 0, lshiba30.count() - 1 do
+            local n = lshiba30.node(id)
+            if n.kind == "return_number" then
+                lshiba30.replace(id, "return", "", n.children[2])
+            end
+        end
+    """)
+    ext = ("--atx-keyword", "statement", "return_number", "ret", grammar)
+    run("int f(void) { return 1; }", *ext, "--analyze")
+    assert b"unlowered ATX node" in run("int f(void) { ret 42; }", *ext, "--analyze", fail=True)
+    desugar = (*ext, "--lua-stage", "desugar", ret, "--analyze")
+    tree = document("int f(void) { ret 42; }", *desugar)
+    assert any(n["kind"] == "return" for n in tree["nodes"])
+    assert b"void function cannot return" in run("void f(void) { ret 42; }", *desugar, fail=True)
+    run("int f(void) { ret 42; }", *desugar, "--no-scripts", fail=True)
     lower = tmp / "lower.lua"
     lower.write_text("""
         lshiba30.clear_ir()

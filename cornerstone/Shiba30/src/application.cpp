@@ -116,7 +116,7 @@ void run(int argc, const char *const *argv, sh_app_io &io) {
                 "  --atx-keyword SLOT KIND KEYWORD FILE.ebnf  --child KIND INDEX CHILD_KIND\n"
                 "  --analyze  check C23 constraints and report static-analysis warnings\n"
                 "  --lua|--tcl directive|block|pragma|format|sink NAME FILE\n"
-                "  --lua-stage analyze|transform|adapt FILE\n";
+                "  --lua-stage desugar|analyze|transform|adapt FILE\n";
             writeOutput(io, help.data(), help.size());
             return;
         } else if (arg == "--no-preprocess")
