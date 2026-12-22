@@ -1,5 +1,6 @@
 #include "bytecode.h"
 #include "trace_jit.h"
+#include "../il/pipeline.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -112,7 +113,12 @@ int Xtl_VMExecute(Xtl_Interp *ip, const Xtl_ILUnit *unit) {
             }
             case XTL_IL_ADD:
             case XTL_IL_SUB:
-            case XTL_IL_MUL: {
+            case XTL_IL_MUL:
+            case XTL_IL_DIV:
+            case XTL_IL_MOD:
+            case XTL_IL_AND:
+            case XTL_IL_OR:
+            case XTL_IL_XOR: {
                 if (!temp_ok(unit, insn->src1, tmps) ||
                     !temp_ok(unit, insn->src2, tmps)) {
                     rc = vm_error(ip, insn, "undefined temp");
@@ -120,7 +126,7 @@ int Xtl_VMExecute(Xtl_Interp *ip, const Xtl_ILUnit *unit) {
                 }
                 if (insn->line > 0) ip->errorLine = insn->line;
                 Xtl_Obj *result = NULL;
-                char op = insn->op == XTL_IL_ADD ? '+' : insn->op == XTL_IL_SUB ? '-' : '*';
+                char op = Xtl_ILArithmeticChar(insn->op);
                 rc = Xtl_EvalArithmetic(ip, op, tmps[insn->src1], tmps[insn->src2],
                                         &result);
                 if (rc == XTL_OK) {

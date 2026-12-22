@@ -294,9 +294,37 @@ static void check_vm_branch(int native) {
     Xtl_DeleteInterp(ip);
 }
 
+static void check_bitwise(int native) {
+    Xtl_Interp *ip = Xtl_CreateInterp();
+    CHECK(ip != NULL);
+    if (!ip) return;
+    CHECK(Xtl_Eval(ip, "set a -5; set b 16") == XTL_OK);
+    Xtl_ILUnit *unit = Xtl_CompileScript(ip, "expr {($a & 7) | ($b ^ 2)}", NULL, 0);
+    CHECK(unit != NULL);
+    if (unit) {
+        for (int i = 0; i < XTL_TRACE_HOT_THRESHOLD + 2; ++i) {
+            CHECK(Xtl_ExecUnit(ip, unit) == XTL_OK);
+            CHECK(strcmp(Xtl_GetStringResult(ip), "19") == 0);
+        }
+        CHECK((Xtl_TraceCacheStats(unit->traceCache).entered > 0) == native);
+        Xtl_FreeUnit(unit);
+    }
+    unit = Xtl_CompileScript(ip, "expr {$a / 3}", NULL, 0);
+    CHECK(unit != NULL);
+    if (unit) {
+        for (int i = 0; i < XTL_TRACE_HOT_THRESHOLD + 2; ++i) {
+            CHECK(Xtl_ExecUnit(ip, unit) == XTL_OK);
+            CHECK(strcmp(Xtl_GetStringResult(ip), "-2") == 0);
+        }
+        Xtl_FreeUnit(unit);
+    }
+    Xtl_DeleteInterp(ip);
+}
+
 int main(void) {
     int native = Xtl_TraceNativeAvailable();
     check_dispatch(native);
+    check_bitwise(native);
     check_vm_overflow(native);
     if (native) {
         check_identity();

@@ -15,7 +15,7 @@ temps own one refcount each; the store shares.
 | `const` | `tD = const literal` | fresh string value (no substitution) |
 | `loadvar` | `tD = loadvar name` | variable read (error when missing) |
 | `storevar` | `storevar name, tS` | variable write; result value is `tS` |
-| `add/sub/mul` | `tD = op tA, tB` | integer arithmetic (`expr` core) |
+| `add/sub/mul/div/mod/and/or/xor` | `tD = op tA, tB` | arithmetic and bitwise operators (`expr` core) |
 | `call` | `[tD =] call "head", "w1", ... [vN]` | runtime dispatch with guard |
 | `jump/jump_if_false` | `jump target`, `jump_if_false tS, target` | unconditional or conditional transfer |
 | `ret` | `ret tS` | procedure/script return (code RETURN) |
@@ -30,7 +30,7 @@ empty head = dynamic dispatch, no guard).
 ## Lowering
 
 `Xtl_LowerScript` specializes an isolated, braced `expr` with supported
-integer literals, variable references, and `+`, `-`, `*`. Other commands use
+literals, variable references, and `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`. The evaluator preserves Tcl numeric semantics, including floor division and divisor-signed remainder. Other commands use
 captured calls. Inlined expressions still use the standard arithmetic and
 variable operations whenever they leave the native trace.
 
@@ -62,7 +62,7 @@ The VM counts visits within retained IL units and compiles hot runs of integer
 operations and observed branch paths using Sandstone's SandSLAB and x86 ISA.
 Native code keeps intermediate integers in a private buffer. On overflow,
 unsupported values, or a different branch outcome, execution resumes in the
-VM at the appropriate instruction. Variable accesses and Tcl calls remain VM
+VM at the appropriate instruction. Division, remainder, variable accesses and Tcl calls remain VM
 operations. Unit ownership also controls the lifetime of the executable
 mappings. `-DXTL_USE_JIT=OFF` uses the portable VM throughout.
 
@@ -92,3 +92,17 @@ guaranteed; the pass only removes native instructions for matching traces.
   operations: `trace add/remove variable name ops proc`,
   `trace info variable name`. `rename old new` re-links a command in its
   namespace (empty new deletes), moving versions and the epoch.
+
+## Standalone arithmetic AOT
+
+```sh
+xtl-aot -e '($x & 7) | ($y ^ 2)' -o program.c
+cc -std=c17 program.c -o program
+./program -5 16
+```
+
+The standalone output handles checked signed-long addition, subtraction,
+multiplication, floor division, divisor-signed remainder and bitwise
+AND/OR/XOR. Zero divisors, noncanonical command-line integers and native
+overflow fail explicitly with status 3. It does not silently truncate Tcl
+bignums; arbitrary Tcl programs still need the evaluator.

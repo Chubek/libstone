@@ -42,6 +42,18 @@ int Xtl_ILCheckedArith(Xtl_ILOp op, long a, long b, long *value) {
             }
             *value = a * b;
             return 1;
+        case XTL_IL_DIV:
+        case XTL_IL_MOD: {
+            if (!b || (a == LONG_MIN && b == -1)) return 0;
+            long q = a / b, r = a % b;
+            /* Tcl uses floor division and divisor-signed remainder. */
+            if (r && ((r < 0) != (b < 0))) { --q; r += b; }
+            *value = op == XTL_IL_DIV ? q : r;
+            return 1;
+        }
+        case XTL_IL_AND: *value = a & b; return 1;
+        case XTL_IL_OR: *value = a | b; return 1;
+        case XTL_IL_XOR: *value = a ^ b; return 1;
         default:
             return 0;
     }

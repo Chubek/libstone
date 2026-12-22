@@ -25,6 +25,8 @@ Xtl_Interp *Xtl_CreateInterp(void){
     }
     Xtl_RegisterBuiltins(ip);
     Xtl_TclPackageInit(ip);
+    extern int Xtl_ScriptDslInit(Xtl_Interp *);
+    if (Xtl_ScriptDslInit(ip) != XTL_OK) { Xtl_DeleteInterp(ip); return NULL; }
 #ifndef _WIN32
     Xtl_PackageDiscoveryInit(ip);
 #endif
@@ -45,6 +47,10 @@ static void DeleteInterpStorage(void *data) {
     Xtl_DecrRefCount(ip->scriptFile);
     Xtl_ClearErrorState(ip);
     Xtl_ProfileReset(ip);
+#ifdef XTL_HAS_FFI
+    extern void Xtl_FfiFree(Xtl_Interp *);
+    Xtl_FfiFree(ip);
+#endif
     dt_free(ip);
 }
 

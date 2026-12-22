@@ -1,0 +1,22 @@
+#!/usr/bin/env xtlsh
+# Project CLI. Run inside a project; Xtlfile.tcl is trusted Tcl code.
+proc usage {} {
+    puts stderr "usage: xtlproject plan|build ?task ...? | install ROOT NAME VERSION DIRECTORY | remove ROOT NAME VERSION"
+    error "invalid arguments"
+}
+set action [lindex $argv 0]
+set rest [lrange $argv 1 end]
+switch -- $action {
+    plan - build {
+        package require xtl::project 0.1
+        ::xtl::project::load Xtlfile.tcl
+        puts [::xtl::project::$action {*}$rest]
+    }
+    install - remove {
+        package require xtl::localpkg 0.1
+        if {($action eq "install" && [llength $rest] != 4) ||
+            ($action eq "remove" && [llength $rest] != 3)} {usage}
+        puts [::xtl::localpkg::$action {*}$rest]
+    }
+    default {usage}
+}

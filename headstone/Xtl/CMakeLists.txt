@@ -16,7 +16,7 @@ option(XTL_USE_TTYPACK "Use TTyPack for the interactive POSIX shell and local IP
 option(XTL_USE_ISOCLINE "Use isocline for interactive editing when TTyPack is disabled" ON)
 option(XTL_USE_JIT "Compile hot IL traces with Sandstone on Linux x86-64" ON)
 option(XTL_USE_DYNAMO "Use Dynamo identity rewrites in native IL traces" ON)
-option(XTL_USE_FFI "Enable native shared-library loading and dyncall" OFF)
+option(XTL_USE_FFI "Enable native shared-library loading and dyncall" ${UNIX})
 option(XTL_USE_INTERNAL_UTF8PROC "Compile repository utf8proc into Xtl" ON)
 
 add_compile_options(-Wall -Wextra -Wpedantic -Wno-unused-parameter)
@@ -85,6 +85,7 @@ add_library(xtl STATIC
     src/dsl/compile.c
     src/dsl/path.c
     src/dsl/register.c
+    src/dsl/script.c
     src/frontend/liblr_bridge.cpp
     src/frontend/parser.c
     src/runtime/value.c
@@ -150,6 +151,7 @@ if(WIN32)
         src/platform/windows/socket.c
     )
 else()
+    target_compile_definitions(xtl PRIVATE XTL_DEFAULT_LIBRARY="${CMAKE_INSTALL_FULL_DATADIR}/xtl/library")
     target_sources(xtl PRIVATE
         src/platform/unix/init.c
         src/platform/unix/file.c
@@ -158,6 +160,7 @@ else()
     )
 endif()
 if(XTL_USE_FFI)
+    target_compile_definitions(xtl PRIVATE XTL_HAS_FFI=1)
     target_sources(xtl PRIVATE
         $<TARGET_OBJECTS:xtl_dyncall>
         src/interop/ffi.c src/interop/dynalo_loader.cpp)
@@ -251,6 +254,9 @@ endif()
 
 add_executable(xtlsh tools/xtlsh.c)
 target_link_libraries(xtlsh PRIVATE xtl)
+if(XTL_USE_FFI)
+    set_target_properties(xtlsh PROPERTIES ENABLE_EXPORTS ON)
+endif()
 if(XTL_USE_TTYPACK)
     if(NOT UNIX)
         message(FATAL_ERROR "The TTyPack shell requires a POSIX platform")
@@ -317,3 +323,6 @@ install(FILES "${XTL_TOM_DIR}/tommath.h" DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/xtl.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
 install(EXPORT XtlTargets FILE XtlTargets.cmake NAMESPACE Xtl:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Xtl)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/XtlConfig.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Xtl)
+
+install(DIRECTORY library/ DESTINATION ${CMAKE_INSTALL_DATADIR}/xtl/library)
+install(PROGRAMS tools/xtlproject DESTINATION ${CMAKE_INSTALL_BINDIR})

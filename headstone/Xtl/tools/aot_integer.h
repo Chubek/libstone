@@ -1,6 +1,6 @@
 #ifndef XTL_AOT_INTEGER_H
 #define XTL_AOT_INTEGER_H
-#include "il.h"
+#include "pipeline.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,7 +28,9 @@ static int aot_emit(FILE *out, const Xtl_ILUnit *u, FILE *diagnostic) {
             if(k==count) names[count++]=in->text;
             break;
         }
-        case XTL_IL_ADD: case XTL_IL_SUB: case XTL_IL_MUL: case XTL_IL_DONE: break;
+        case XTL_IL_ADD: case XTL_IL_SUB: case XTL_IL_MUL:
+        case XTL_IL_DIV: case XTL_IL_MOD: case XTL_IL_AND:
+        case XTL_IL_OR: case XTL_IL_XOR: case XTL_IL_DONE: break;
         default: valid=0;
         }
     }
@@ -48,6 +50,9 @@ static int aot_emit(FILE *out, const Xtl_ILUnit *u, FILE *diagnostic) {
           "case '-':if((b<0&&a>LONG_MAX+b)||(b>0&&a<LONG_MIN+b))return 0;*r=a-b;return 1;"
           "case '*':if(a>0){if(b>LONG_MAX/a||b<LONG_MIN/a)return 0;}"
           "else if(a<0){if((b>0&&a<LONG_MIN/b)||(b<0&&b<LONG_MAX/a))return 0;}*r=a*b;return 1;"
+          "case '/':case '%':{if(!b||(a==LONG_MIN&&b==-1))return 0;"
+          "long q=a/b,s=a%b;if(s&&((s<0)!=(b<0))){--q;s+=b;}*r=k=='/'?q:s;return 1;}"
+          "case '&':*r=a&b;return 1;case '|':*r=a|b;return 1;case '^':*r=a^b;return 1;"
           "default:return 0;}}\n",out);
     fprintf(out,"int main(int argc,char**argv){long t[%d]={0};(void)argv;(void)op;(void)parse;\n",u->numTmps);
     fprintf(out,"if(argc!=%zu){fputs(\"wrong number of arguments\\n\",stderr);return 2;}\n",count+1);
@@ -58,7 +63,7 @@ static int aot_emit(FILE *out, const Xtl_ILUnit *u, FILE *diagnostic) {
             size_t k=0; while(strcmp(names[k],in->text))++k;
             fprintf(out,"if(!parse(argv[%zu],&t[%d]))goto range;\n",k+1,in->dst);
         } else if(in->op!=XTL_IL_DONE) {
-            char op=in->op==XTL_IL_ADD?'+':in->op==XTL_IL_SUB?'-':'*';
+            char op=Xtl_ILArithmeticChar(in->op);
             fprintf(out,"if(!op('%c',t[%d],t[%d],&t[%d]))goto range;\n",op,in->src1,in->src2,in->dst);
         }
     }

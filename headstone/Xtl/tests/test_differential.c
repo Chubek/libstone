@@ -207,15 +207,18 @@ int main(void) {
         printf("SKIP: no tclsh found (set TCLSH)\n");
         return 77;
     }
-    printf("reference (%s): ", tclsh_bin());
-    fflush(stdout);
-    char version[512];
-    snprintf(version, sizeof(version), "printf 'puts [info patchlevel]\\n' | \"%s\"",
-             tclsh_bin());
-    if (system(version) != 0) {
-        printf("SKIP: tclsh failed\n");
+    char version[512], patchlevel[80] = {0};
+    snprintf(version, sizeof(version), "printf 'puts [info patchlevel]\\n' | \"%s\"", tclsh_bin());
+    FILE *probe = popen(version, "r");
+    if (!probe) return 77;
+    int read_ok = fgets(patchlevel, sizeof(patchlevel), probe) != NULL;
+    int status = pclose(probe), major = 0, minor = 0;
+    if (!read_ok || status != 0 || sscanf(patchlevel, "%d.%d", &major, &minor) != 2 ||
+        major < 9 || (major == 9 && minor < 1)) {
+        printf("SKIP: Tcl 9.1 reference required; got %s", patchlevel);
         return 77;
     }
+    printf("reference (%s): %s", tclsh_bin(), patchlevel);
     for (i = 0; g_cases[i]; i++) check_case(g_cases[i], 1);
     for (i = 0; g_class_only[i]; i++) check_case(g_class_only[i], 0);
     (void)g_skipped;

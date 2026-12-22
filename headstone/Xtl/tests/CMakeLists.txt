@@ -113,7 +113,7 @@ add_test(NAME tcl_package_event COMMAND test_tcl_package_event)
 
 add_executable(test_differential test_differential.c)
 target_link_libraries(test_differential PRIVATE xtl)
-find_program(XTL_TEST_TCLSH NAMES tclsh9.1 tclsh9.0 tclsh
+find_program(XTL_TEST_TCLSH NAMES tclsh9.1 tclsh9.0
     HINTS "$ENV{HOME}/tcl/unix" NAMES_PER_DIR)
 if(XTL_TEST_TCLSH)
   target_compile_definitions(test_differential PRIVATE XTL_TEST_TCLSH="${XTL_TEST_TCLSH}")

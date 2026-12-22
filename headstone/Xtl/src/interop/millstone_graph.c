@@ -20,11 +20,11 @@ static int index_value(Tcl_Interp *ip, Tcl_Obj *o, size_t limit, size_t *out) {
 }
 static int graph_command(void *data, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv) {
     (void)data;
-    if(objc<4 || objc>5) return Xtl_WrongArgs(ip,"millstone::graph toposort|bfs vertices edges ?start?");
+    if(objc<4 || objc>5) return Xtl_WrongArgs(ip,"millstone::graph toposort|bfs|reverse vertices edges ?start?");
     const char *op=Tcl_GetString(objv[1]);
-    int bfs=!strcmp(op,"bfs");
-    if((!bfs && strcmp(op,"toposort")) || objc!=(bfs?5:4))
-        return Xtl_WrongArgs(ip,"millstone::graph toposort|bfs vertices edges ?start?");
+    int bfs=!strcmp(op,"bfs"), reverse=!strcmp(op,"reverse");
+    if((!bfs && !reverse && strcmp(op,"toposort")) || objc!=(bfs?5:4))
+        return Xtl_WrongArgs(ip,"millstone::graph toposort|bfs|reverse vertices edges ?start?");
     Tcl_WideInt count;
     if(Tcl_GetWideIntFromObj(ip,objv[2],&count)!=TCL_OK) return XTL_ERROR;
     /* Dense adjacency matrix: cap allocation to 16 MiB. */
@@ -45,6 +45,34 @@ static int graph_command(void *data, Xtl_Interp *ip, int objc, Xtl_Obj *const *o
         if(np!=2) { Xtl_SetError(ip,"edge must contain two vertices"); goto done; }
         if(!index_value(ip,pair[0],n,&a)||!index_value(ip,pair[1],n,&b)) goto done;
         if(!mulib_graph_edge(&g,a,b,1)) { Xtl_SetError(ip,"invalid graph edge"); goto done; }
+    }
+    if (reverse) {
+        mulib_graph_t reversed = {0};
+        if (!mulib_graph_reverse(&g, &reversed)) {
+            Xtl_SetError(ip, "graph reversal failed"); goto done;
+        }
+        result = Tcl_NewListObj(0, NULL);
+        if (!result) { mulib_graph_free(&reversed); Xtl_SetError(ip, "out of memory"); goto done; }
+        Tcl_IncrRefCount(result);
+        int status = XTL_OK;
+        for (size_t a = 0; a < n && status == XTL_OK; ++a)
+            for (size_t b = 0; b < n && status == XTL_OK; ++b) {
+                if (!reversed.edges[a*n+b]) continue;
+                Tcl_Obj *pair[] = {Tcl_NewWideIntObj((Tcl_WideInt)a),
+                                   Tcl_NewWideIntObj((Tcl_WideInt)b)};
+                Tcl_Obj *edge = pair[0] && pair[1] ? Tcl_NewListObj(2, pair) : NULL;
+                if (!edge) {
+                    if (pair[0]) Tcl_BounceRefCount(pair[0]);
+                    if (pair[1]) Tcl_BounceRefCount(pair[1]);
+                    status = Xtl_SetError(ip, "out of memory");
+                    break;
+                }
+                status = Tcl_ListObjAppendElement(ip, result, edge);
+                Tcl_BounceRefCount(edge);
+            }
+        mulib_graph_free(&reversed);
+        if (status == XTL_OK) { Tcl_SetObjResult(ip, result); rc = XTL_OK; }
+        goto done;
     }
     int size;
     if(bfs) size=mulib_graph_bfs(&g,start,order,n);

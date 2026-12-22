@@ -123,6 +123,9 @@ const char *arithmetic(Xtl_ILOp op) {
         case XTL_IL_ADD: return "add";
         case XTL_IL_SUB: return "sub";
         case XTL_IL_MUL: return "imul";
+        case XTL_IL_AND: return "and";
+        case XTL_IL_OR: return "or";
+        case XTL_IL_XOR: return "xor";
         default: return nullptr;
     }
 }

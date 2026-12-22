@@ -749,8 +749,22 @@ int Xtl_ParseExprTokens(const char *text, size_t length, const Xtl_ExprTokenSink
     return rc;
 }
 
+static Xtl_ILOp arithmetic_opcode(ExprOp op) {
+    switch (op) {
+    case EX_ADD: return XTL_IL_ADD;
+    case EX_SUB: return XTL_IL_SUB;
+    case EX_MUL: return XTL_IL_MUL;
+    case EX_DIV: return XTL_IL_DIV;
+    case EX_MOD: return XTL_IL_MOD;
+    case EX_BIT_AND: return XTL_IL_AND;
+    case EX_BIT_OR: return XTL_IL_OR;
+    case EX_BIT_XOR: return XTL_IL_XOR;
+    default: return XTL_IL_DONE;
+    }
+}
+
 static int lowerable_binary(ExprOp op) {
-    return op == EX_ADD || op == EX_SUB || op == EX_MUL;
+    return arithmetic_opcode(op) != XTL_IL_DONE;
 }
 
 /* A root literal must already have Tcl's canonical decimal spelling.  A
@@ -785,7 +799,7 @@ static int lower_arithmetic_node(Xtl_ILUnit *unit, const ExprNode *node, int lin
         int rhs = lower_arithmetic_node(unit, node->right, line, depth + 1);
         if (rhs < 0) return -1;
         int dst = Xtl_ILAllocTemp(unit);
-        Xtl_ILOp op = node->op == EX_ADD ? XTL_IL_ADD : node->op == EX_SUB ? XTL_IL_SUB : XTL_IL_MUL;
+        Xtl_ILOp op = arithmetic_opcode(node->op);
         return dst >= 0 && Xtl_ILEmitArith(unit, op, dst, lhs, rhs, line) ? dst : -1;
     }
     if (node->op != EX_LITERAL && (node->op != EX_VARIABLE || node->index.text)) return -1;
@@ -1201,8 +1215,19 @@ done:
 
 int Xtl_EvalArithmetic(Xtl_Interp *ip, char op, Xtl_Obj *a, Xtl_Obj *b,
                        Xtl_Obj **result) {
-    ExprNode node = {.op = op == '+' ? EX_ADD : op == '-' ? EX_SUB : EX_MUL,
-                     .text = {&op, 1}};
+    ExprOp kind;
+    switch (op) {
+    case '+': kind = EX_ADD; break;
+    case '-': kind = EX_SUB; break;
+    case '*': kind = EX_MUL; break;
+    case '/': kind = EX_DIV; break;
+    case '%': kind = EX_MOD; break;
+    case '&': kind = EX_BIT_AND; break;
+    case '|': kind = EX_BIT_OR; break;
+    case '^': kind = EX_BIT_XOR; break;
+    default: return Xtl_SetError(ip, "invalid IL arithmetic operator");
+    }
+    ExprNode node = {.op = kind, .text = {&op, 1}};
     *result = arithmetic(ip, &node, a, b);
     return *result ? XTL_OK : XTL_ERROR;
 }

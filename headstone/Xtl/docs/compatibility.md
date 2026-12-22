@@ -47,7 +47,7 @@ half-close outside supported duplex endpoints remain incomplete. The Unix
 and Unix attributes, with some dangling-link and forced-permission edge cases
 remaining. On POSIX, the default package-unknown handler scans `auto_path`
 entries and their immediate children for `pkgIndex.tcl`, including paths
-added by an index. Tcl module paths, full default `auto_path` initialization,
+added by an index. The configured Xtl library directory (or `XTL_LIBRARY`) is appended to the search path so installed Xtl packages can be required. Tcl module paths, full default `auto_path` initialization,
 `TCLLIBPATH` normalization, and some duplicate-index and error-reporting
 details remain incomplete. Package discovery on other platforms and the full
 command and C API inventories in `man/` remain open. The differential tests compare selected
@@ -84,3 +84,9 @@ on Unix.
 Async handlers run at command boundaries but do not wake a blocked notifier.
 Zlib gzip headers and some stream-command features are not supported. These
 limits apply even where a family's focused tests pass.
+
+Xtl's `load` supports Xtl-source-compatible native extensions with inferred or
+explicit package initializers. It does not make upstream Tcl's stubs ABI
+compatible. For raw C function calls use `ffi_load` and `ffi_symbol`; initialized
+extension modules stay mapped for process lifetime because native objects may
+outlive their interpreter. See [extensions](extensions.md).

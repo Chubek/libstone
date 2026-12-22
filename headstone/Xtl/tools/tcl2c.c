@@ -13,39 +13,54 @@
  * (block comments, declarations first); the default is C99.
  */
 #include <stdio.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
 static void c_escape(FILE *f, const char *s) {
+    size_t width = 0;
     for (; *s; s++) {
-        if (*s == '\\') fputs("\\\\", f);
-        else if (*s == '"') fputs("\\\"", f);
-        else if (*s == '\n') fputs("\\n\"\n\"", f);
-        else fputc(*s, f);
+        unsigned char c = (unsigned char)*s;
+        if (width >= 60) { fputs("\"\n\"", f); width = 0; }
+        /* Fixed three-digit octal escapes are safe even before digits and
+         * protect non-ASCII, controls, trigraphs, backslashes and quotes. */
+        if (c < 32 || c >= 127 || c == '?' || c == '\\' || c == '"') {
+            fprintf(f, "\\%03o", (unsigned)c);
+            width += 4;
+        } else {
+            fputc(c, f);
+            ++width;
+        }
     }
 }
 
 static char *read_all(FILE *f, const char *what) {
-    size_t cap = 1 << 14, n = 0;
-    char *buf = (char *)malloc(cap);
-    size_t r;
-    if (!buf) {
-        fprintf(stderr, "tcl2c: out of memory reading %s\n", what);
-        exit(1);
-    }
-    while ((r = fread(buf + n, 1, cap - n - 1, f)) > 0) {
-        n += r;
-        if (n + 1 >= cap) {
-            cap *= 2;
-            buf = (char *)realloc(buf, cap);
-            if (!buf) {
-                fprintf(stderr, "tcl2c: out of memory reading %s\n", what);
-                exit(1);
-            }
+    size_t cap = 4096, n = 0;
+    char *buf = malloc(cap);
+    if (!buf) return NULL;
+    for (;;) {
+        if (n == cap - 1) {
+            if (cap >= (size_t)INT_MAX) goto fail;
+            size_t larger = cap > (size_t)INT_MAX / 2 ? (size_t)INT_MAX : cap * 2;
+            char *next = realloc(buf, larger);
+            if (!next) goto fail;
+            buf = next; cap = larger;
         }
+        size_t r = fread(buf + n, 1, cap - n - 1, f);
+        n += r;
+        if (ferror(f)) goto fail;
+        if (!r) break;
+    }
+    if (memchr(buf, 0, n)) {
+        fprintf(stderr, "tcl2c: NUL byte in %s\n", what);
+        free(buf); return NULL;
     }
     buf[n] = '\0';
     return buf;
+fail:
+    fprintf(stderr, "tcl2c: cannot read %s or source too large\n", what);
+    free(buf);
+    return NULL;
 }
 
 static void usage(const char *prog) {
@@ -80,7 +95,7 @@ int main(int argc, char **argv) {
     }
     if (!script) {
         if (filepath) {
-            FILE *f = fopen(filepath, "r");
+            FILE *f = fopen(filepath, "rb");
             if (!f) {
                 perror(filepath);
                 return 1;
@@ -93,6 +108,7 @@ int main(int argc, char **argv) {
             script = owned;
         }
     }
+    if (!script || strlen(script) > INT_MAX) { free(owned); return 1; }
     out = fopen(outpath, "w");
     if (!out) {
         perror(outpath);
@@ -108,33 +124,52 @@ int main(int argc, char **argv) {
     }
     fprintf(out, "#include <stdio.h>\n");
     fprintf(out, "#include <xtl.h>\n");
-    fprintf(out, "static const char *tcl_source =\n\"");
+    fprintf(out, "static const char tcl_source[] =\n\"");
     c_escape(out, script);
     fprintf(out, "\";\n");
-    fprintf(out, "int main(int argc, char **argv)\n{\n");
-    if (ansic) {
-        fprintf(out, "Xtl_Interp *ip;\nint rc;\nconst char *r;\n");
-        fprintf(out, "ip = Xtl_CreateInterp();\n");
-        fprintf(out, "if (!ip) return 99;\n");
-        fprintf(out, "rc = Xtl_Eval(ip, tcl_source);\n");
-        fprintf(out, "r = Xtl_GetStringResult(ip);\n");
-        fprintf(out, "if (rc == XTL_ERROR) fprintf(stderr, \"error: %%s\\n\", r ? r : \"\");\n");
-        fprintf(out, "else if (r && r[0] != 0) printf(\"%%s\\n\", r);\n");
-        fprintf(out, "Xtl_DeleteInterp(ip);\n");
-        fprintf(out, "return rc == XTL_ERROR ? 1 : 0;\n");
-    } else {
-        fprintf(out, "Xtl_Interp *ip = Xtl_CreateInterp();\n");
-        fprintf(out, "int rc;\nconst char *r;\n");
-        fprintf(out, "if (!ip) return 99;\n");
-        fprintf(out, "rc = Xtl_Eval(ip, tcl_source);\n");
-        fprintf(out, "r = Xtl_GetStringResult(ip);\n");
-        fprintf(out, "if (rc == XTL_ERROR) fprintf(stderr, \"error: %%s\\n\", r ? r : \"\");\n");
-        fprintf(out, "else if (r && r[0] != 0) printf(\"%%s\\n\", r);\n");
-        fprintf(out, "Xtl_DeleteInterp(ip);\n");
-        fprintf(out, "return rc == XTL_ERROR ? 1 : 0;\n");
-    }
-    fprintf(out, "}\n");
-    fclose(out);
+    fputs("static int set_global(Xtl_Interp *ip, const char *name, Xtl_Obj *value)\n"
+          "{\n"
+          "    int rc;\n"
+          "    if (!value) return XTL_ERROR;\n"
+          "    rc = Xtl_SetVar(ip, name, value, XTL_GLOBAL_ONLY);\n"
+          "    Xtl_DecrRefCount(value);\n"
+          "    return rc;\n"
+          "}\n"
+          "static int startup(Xtl_Interp *ip, int argc, char **argv)\n"
+          "{\n"
+          "    int i, rc;\n"
+          "    Xtl_Obj *args, *arg;\n"
+          "    args = Xtl_NewStringObj(\"\", 0);\n"
+          "    if (!args) return XTL_ERROR;\n"
+          "    for (i = 1; i < argc; ++i) {\n"
+          "        arg = Xtl_NewStringObj(argv[i], -1);\n"
+          "        rc = arg ? Xtl_ListObjAppendElement(ip, args, arg) : XTL_ERROR;\n"
+          "        Xtl_DecrRefCount(arg);\n"
+          "        if (rc != XTL_OK) { Xtl_DecrRefCount(args); return rc; }\n"
+          "    }\n"
+          "    if (set_global(ip, \"argv\", args) != XTL_OK ||\n"
+          "        set_global(ip, \"argv0\", Xtl_NewStringObj(argc ? argv[0] : \"\", -1)) != XTL_OK ||\n"
+          "        set_global(ip, \"argc\", Xtl_NewIntObj(argc ? argc - 1 : 0)) != XTL_OK ||\n"
+          "        set_global(ip, \"tcl_interactive\", Xtl_NewIntObj(0)) != XTL_OK) return XTL_ERROR;\n"
+          "    return XTL_OK;\n"
+          "}\n"
+          "int main(int argc, char **argv)\n"
+          "{\n"
+          "    Xtl_Interp *ip;\n"
+          "    int rc;\n"
+          "    const char *r;\n"
+          "    ip = Xtl_CreateInterp();\n"
+          "    if (!ip) return 99;\n"
+          "    rc = startup(ip, argc, argv);\n"
+          "    if (rc == XTL_OK) rc = Xtl_EvalEx(ip, tcl_source, (int)(sizeof(tcl_source)-1), 0);\n"
+          "    r = Xtl_GetStringResult(ip);\n"
+          "    if (rc != XTL_OK && rc != XTL_RETURN) fprintf(stderr, \"error: %s\\n\", r ? r : \"\");\n"
+          "    else if (r && *r) printf(\"%s\\n\", r);\n"
+          "    Xtl_DeleteInterp(ip);\n"
+          "    return rc == XTL_OK || rc == XTL_RETURN ? 0 : 1;\n"
+          "}\n", out);
+    int status = ferror(out);
+    if (fclose(out)) status = 1;
     free(owned);
-    return 0;
+    return status ? 1 : 0;
 }

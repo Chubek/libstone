@@ -18,3 +18,20 @@ with tempfile.TemporaryDirectory() as d:
     before=source.read_bytes()
     assert run([sys.argv[1],'-e','[exec bad]','-o',str(source)]).returncode!=0
     assert source.read_bytes()==before
+
+    for expression, args, expected in [
+        ('$x / $y', ['-7', '3'], '-3'),
+        ('$x % $y', ['7', '-3'], '-2'),
+        ('($x & 7) | $y ^ 2', ['-5', '16'], '19'),
+    ]:
+        r=run([sys.argv[1],'-e',expression,'-o',str(source)])
+        assert r.returncode==0,r.stderr
+        r=run([sys.argv[2],'-std=c17','-Wall','-Wextra','-Werror',str(source),'-o',str(exe)])
+        assert r.returncode==0,r.stderr
+        r=run([str(exe),*args])
+        assert r.returncode==0 and r.stdout.strip()==expected,r
+    r=run([sys.argv[1],'-e','$x / $y','-o',str(source)])
+    assert r.returncode==0,r.stderr
+    r=run([sys.argv[2],'-std=c17',str(source),'-o',str(exe)])
+    assert r.returncode==0,r.stderr
+    assert run([str(exe),'5','0']).returncode==3

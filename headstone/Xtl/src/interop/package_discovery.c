@@ -95,7 +95,25 @@ static int discover(void *clientData, Xtl_Interp *interp, int objc,
 void Xtl_PackageDiscoveryInit(Xtl_Interp *interp) {
     const char *path = getenv("TCLLIBPATH");
     Tcl_Obj *value = Tcl_NewStringObj(path ? path : "", -1);
-    Tcl_SetVar2Ex(interp, "auto_path", NULL, value, TCL_GLOBAL_ONLY);
+    Tcl_IncrRefCount(value);
+    Tcl_Obj *paths = Tcl_DuplicateObj(value);
+    Tcl_DecrRefCount(value);
+    if (paths) {
+        Tcl_IncrRefCount(paths);
+        const char *library = getenv("XTL_LIBRARY");
+#ifdef XTL_DEFAULT_LIBRARY
+        if (!library || !*library) library = XTL_DEFAULT_LIBRARY;
+#endif
+        if (library && *library) {
+            Tcl_Obj *dir = Tcl_NewStringObj(library, -1);
+            if (dir) {
+                Tcl_ListObjAppendElement(NULL, paths, dir);
+                Tcl_BounceRefCount(dir);
+            }
+        }
+        Tcl_SetVar2Ex(interp, "auto_path", NULL, paths, TCL_GLOBAL_ONLY);
+        Tcl_DecrRefCount(paths);
+    }
     Xtl_CreateObjCommand(interp, "tclPkgUnknown", discover, NULL, NULL);
     Tcl_Eval(interp,
         "proc ::xtl_pkg_source {dir} {source [file join $dir pkgIndex.tcl]};"

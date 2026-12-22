@@ -130,6 +130,7 @@ struct Xtl_Interp {
     int returnLevel;
     struct Xtl_TclAssoc *tclAssocData;
     struct Xtl_TclPackages *tclPackages;
+    struct Xtl_FfiState *ffiState;
     Xtl_Obj *returnOptions;
     Xtl_Obj *scriptFile;
     int cmdCount;

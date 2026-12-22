@@ -13,6 +13,11 @@ Xtl_ILOperands Xtl_ILBindOperands(Xtl_ILOp op) {
         case XTL_IL_ADD:
         case XTL_IL_SUB:
         case XTL_IL_MUL:
+        case XTL_IL_DIV:
+        case XTL_IL_MOD:
+        case XTL_IL_AND:
+        case XTL_IL_OR:
+        case XTL_IL_XOR:
             return (Xtl_ILOperands){ 1, 1, 1 };
         default:
             return (Xtl_ILOperands){ 0, 0, 0 };
@@ -20,7 +25,35 @@ Xtl_ILOperands Xtl_ILBindOperands(Xtl_ILOp op) {
 }
 
 int Xtl_ILIsArithmetic(Xtl_ILOp op) {
-    return op == XTL_IL_ADD || op == XTL_IL_SUB || op == XTL_IL_MUL;
+    return Xtl_ILArithmeticChar(op) != 0;
+}
+
+char Xtl_ILArithmeticChar(Xtl_ILOp op) {
+    switch (op) {
+    case XTL_IL_ADD: return '+';
+    case XTL_IL_SUB: return '-';
+    case XTL_IL_MUL: return '*';
+    case XTL_IL_DIV: return '/';
+    case XTL_IL_MOD: return '%';
+    case XTL_IL_AND: return '&';
+    case XTL_IL_OR: return '|';
+    case XTL_IL_XOR: return '^';
+    default: return 0;
+    }
+}
+
+const char *Xtl_ILArithmeticName(Xtl_ILOp op) {
+    switch (op) {
+    case XTL_IL_ADD: return "add";
+    case XTL_IL_SUB: return "sub";
+    case XTL_IL_MUL: return "mul";
+    case XTL_IL_DIV: return "div";
+    case XTL_IL_MOD: return "mod";
+    case XTL_IL_AND: return "and";
+    case XTL_IL_OR: return "or";
+    case XTL_IL_XOR: return "xor";
+    default: return NULL;
+    }
 }
 
 int Xtl_ILIsBranch(Xtl_ILOp op) {

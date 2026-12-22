@@ -14,7 +14,7 @@ grep -q "xtl.h" "$work/prog.c" || { echo "missing xtl.h include"; exit 1; }
 if grep -q "#include <tcl.h>" "$work/prog.c"; then echo "unexpected tcl.h include"; exit 1; fi
 # shellcheck disable=SC2086
 cc "$@" -I"$INC" "$work/prog.c" "$LIBXTL" -o "$work/prog" \
-    -ldl -lpthread -ltommath -lpcre2-8 -lz -lutf8proc -lm -lstdc++ || exit 1
+    -ldl -lpthread -lm -lstdc++ || exit 1
 out=$("$work/prog") || exit 1
 [ "$out" = "42" ] || { echo "wrong output: $out"; exit 1; }
 
@@ -22,5 +22,12 @@ out=$("$work/prog") || exit 1
 if grep -q "//" "$work/proga.c"; then echo "ansic output has // comments"; exit 1; fi
 # shellcheck disable=SC2086
 cc "$@" -std=gnu89 -c "$work/proga.c" -o "$work/proga.o" -I"$INC" || exit 1
+
+"$TCL2C" -e 'puts [list $argc $argv]; puts {a??b Café}' -o "$work/argv.c" || exit 1
+cc "$@" -std=c17 -Wall -Wextra -Werror -I"$INC" "$work/argv.c" "$LIBXTL" -o "$work/argv" \
+    -ldl -lpthread -lm -lstdc++ || exit 1
+out=$("$work/argv" 'two words' ';literal') || exit 1
+expected=$(printf '2 {{two words} {;literal}}\na??b Café')
+[ "$out" = "$expected" ] || { echo "wrong argv output: $out"; exit 1; }
 
 echo "transpile check passed"

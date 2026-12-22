@@ -10,6 +10,9 @@ endforeach()
 file(GLOB phase3_tcl CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/test_*.tcl")
 foreach(source IN LISTS phase3_tcl)
     get_filename_component(name "${source}" NAME_WE)
+    if(name STREQUAL "test_ffi_validation" AND NOT XTL_USE_FFI)
+        continue()
+    endif()
     add_test(NAME phase3_${name} COMMAND $<TARGET_FILE:xtlsh> "${source}")
 endforeach()
 
@@ -40,4 +43,9 @@ if(Python3_Interpreter_FOUND AND XTL_PHASE3_REFERENCE_TCLSH AND NOT CMAKE_CROSSC
         ${CMAKE_CURRENT_SOURCE_DIR}/conformance.py
         --xtl $<TARGET_FILE:xtlsh> --reference ${XTL_PHASE3_REFERENCE_TCLSH}
         --report ${CMAKE_CURRENT_BINARY_DIR}/conformance.json)
+endif()
+
+if(UNIX)
+    add_test(NAME phase3_project COMMAND $<TARGET_FILE:xtlsh> "${CMAKE_CURRENT_SOURCE_DIR}/project_test.tcl")
+    set_tests_properties(phase3_project PROPERTIES ENVIRONMENT "XTL_LIBRARY=${CMAKE_CURRENT_SOURCE_DIR}/../../library")
 endif()

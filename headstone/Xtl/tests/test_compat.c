@@ -212,6 +212,17 @@ int main(int argc, char **argv) {
               "expr boolean");
     }
 
+    {
+        Tcl_Obj *words[] = {Tcl_NewStringObj("load", -1),
+                            Tcl_NewStringObj(argv[1], -1),
+                            Tcl_NewStringObj("Sample", -1)};
+        for (int j = 0; j < 3; ++j) Tcl_IncrRefCount(words[j]);
+        CHECK(Tcl_EvalObjv(ip, 3, words, 0) == TCL_OK, "source extension Tcl load");
+        CHECK(Tcl_EvalObjv(ip, 3, words, 0) == TCL_OK, "repeat load idempotent");
+        CHECK_STR(ip, "sample::add 20 22", "42");
+        for (int j = 0; j < 3; ++j) Tcl_DecrRefCount(words[j]);
+    }
+
     /* load the sample extension (built only against our tcl.h) */
     handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!handle) {

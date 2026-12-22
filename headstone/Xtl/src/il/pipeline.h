@@ -18,6 +18,8 @@ typedef struct {
 
 Xtl_ILOperands Xtl_ILBindOperands(Xtl_ILOp op);
 int Xtl_ILIsArithmetic(Xtl_ILOp op);
+char Xtl_ILArithmeticChar(Xtl_ILOp op);
+const char *Xtl_ILArithmeticName(Xtl_ILOp op);
 int Xtl_ILIsBranch(Xtl_ILOp op);
 int Xtl_ILHasBranches(const Xtl_ILUnit *unit);
 int Xtl_ILInferInteger(const Xtl_ILInsn *insn, long *value);

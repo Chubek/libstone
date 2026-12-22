@@ -128,9 +128,13 @@ int Xtl_ILPrint(const Xtl_ILUnit *unit, char *buffer, size_t bufferSize) {
                 break;
             case XTL_IL_ADD:
             case XTL_IL_SUB:
-            case XTL_IL_MUL: {
-                const char *name = insn->op == XTL_IL_ADD ? "add" :
-                                   insn->op == XTL_IL_SUB ? "sub" : "mul";
+            case XTL_IL_MUL:
+            case XTL_IL_DIV:
+            case XTL_IL_MOD:
+            case XTL_IL_AND:
+            case XTL_IL_OR:
+            case XTL_IL_XOR: {
+                const char *name = Xtl_ILArithmeticName(insn->op);
                 write_format(&writer, "t%d = %s t%d, t%d", insn->dst, name,
                              insn->src1, insn->src2);
                 break;

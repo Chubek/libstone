@@ -24,28 +24,28 @@ fscheck absolute {file pathtype /tmp}
 fscheck / {file separator}
 fscheck / {lindex [file volumes] end}
 fscheck native {file system /tmp}
-fscheck 1 {file isdirectory /tmp/opencode}
-fscheck 0 {file isfile /tmp/opencode}
-fscheck 1 {file exists /tmp/opencode}
-fscheck 0 {file exists /tmp/opencode/xtl-fs-no-such-entry-31f2d}
-fscheck directory {file type /tmp/opencode}
-fscheck directory {dict get [file stat /tmp/opencode] type}
-fscheck directory {file stat /tmp/opencode info; set info(type)}
+fscheck 1 {file isdirectory /tmp}
+fscheck 0 {file isfile /tmp}
+fscheck 1 {file exists /tmp}
+fscheck 0 {file exists /tmp/xtl-fs-no-such-entry-31f2d}
+fscheck directory {file type /tmp}
+fscheck directory {dict get [file stat /tmp] type}
+fscheck directory {file stat /tmp info; set info(type)}
 fscheck [file home] {file tildeexpand ~/}
 fscheck literal~name {file tildeexpand literal~name}
-fscheck 1 {catch {file size /tmp/opencode/xtl-fs-no-such-entry-31f2d}}
-fscheck 1 {catch {file readlink /tmp/opencode}}
+fscheck 1 {catch {file size /tmp/xtl-fs-no-such-entry-31f2d}}
+fscheck 1 {catch {file readlink /tmp}}
 fscheck 1 {catch {file unknown /tmp}}
 fscheck 1 {catch {file s /tmp}}
 fscheck [pwd] {
     set old [pwd]
-    cd /tmp/opencode
+    cd /tmp
     cd $old
     pwd
 }
-fscheck 1 {catch {cd /tmp/opencode/xtl-fs-no-such-entry-31f2d}}
+fscheck 1 {catch {cd /tmp/xtl-fs-no-such-entry-31f2d}}
 
-set work [file tempdir /tmp/opencode/xtl-filesystem]
+set work [file tempdir /tmp/xtl-filesystem]
 set old [pwd]
 try {
     cd $work

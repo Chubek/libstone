@@ -7,7 +7,8 @@
   "ownership": "graph and output vector allocated and released within a single call",
   "operations": {
     "toposort": {"symbols": ["mulib_graph_init", "mulib_graph_edge", "mulib_graph_toposort", "mulib_graph_free"], "effects": ["allocation", "local-mutation"], "inputs": ["vertices:usize<=4096", "edges:array<pair<usize,usize>>"], "result": "array<usize>"},
-    "bfs": {"symbols": ["mulib_graph_init", "mulib_graph_edge", "mulib_graph_bfs", "mulib_graph_free"], "effects": ["allocation", "local-mutation"], "inputs": ["vertices:usize<=4096", "edges:array<pair<usize,usize>>", "start:usize"], "result": "array<usize>"}
+    "bfs": {"symbols": ["mulib_graph_init", "mulib_graph_edge", "mulib_graph_bfs", "mulib_graph_free"], "effects": ["allocation", "local-mutation"], "inputs": ["vertices:usize<=4096", "edges:array<pair<usize,usize>>", "start:usize"], "result": "array<usize>"},
+    "reverse": {"symbols": ["mulib_graph_init", "mulib_graph_edge", "mulib_graph_reverse", "mulib_graph_free"], "effects": ["allocation", "local-mutation"], "inputs": ["vertices:usize<=4096", "edges:array<pair<usize,usize>>"], "result": "array<pair<usize,usize>>"}
   },
   "note": "Hand-authored contract for this compiled adapter. Not a generated YKB binding or general KIR format."
 }
