@@ -1,0 +1,16 @@
+*.o
+*.a
+/standard.tdb
+/test-api
+/termspec
+/tsc
+/tsdump
+/tsinfo
+/tsimport
+/tsexport
+/tsprobe
+/tsput
+/tstrace
+/tslint
+/tsdiff
+/tsvm

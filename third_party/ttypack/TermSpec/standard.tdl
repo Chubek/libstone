@@ -1,0 +1,68 @@
+trait vt {
+ cursor {
+  move(row:u16,col:u16) = CSI(row+1,col+1,"H");
+  up(n:u16)=CSI(n,"A");
+  down(n:u16)=CSI(n,"B");
+  right(n:u16)=CSI(n,"C");
+  left(n:u16)=CSI(n,"D");
+  show=CSI("?25h");
+  hide=CSI("?25l");
+  shape(n:u8)=CSI(n," q");
+ }
+ screen {
+  clear=CSI("2J");
+  clear_eol=CSI("0K");
+  alt_enter=CSI("?1049h");
+  alt_leave=CSI("?1049l");
+  scroll(n:u16)=CSI(n,"S");
+ }
+ style {
+  reset=CSI("0m");
+  bold=CSI("1m");
+  italic=CSI("3m");
+  underline=CSI("4m");
+  reverse=CSI("7m");
+ }
+ keyboard {
+  up=CSI("A");
+  down=CSI("B");
+  left=CSI("D");
+  right=CSI("C");
+ }
+}
+trait indexed {
+ use vt;
+ display.colors=256;
+ display.truecolor=unknown;
+ style.fg(i:u8)=CSI(38,5,i,"m");
+ style.bg(i:u8)=CSI(48,5,i,"m");
+ paste.enable=CSI("?2004h");
+ paste.disable=CSI("?2004l");
+ focus.enable=CSI("?1004h");
+ focus.disable=CSI("?1004l");
+ mouse.enable="\E[?1000h\E[?1006h";
+ mouse.disable="\E[?1006l\E[?1000l";
+}
+trait modern {
+ use indexed;
+ display.truecolor=true;
+ style.foreground.rgb(r:u8,g:u8,b:u8)=CSI(38,2,r,g,b,"m");
+ style.background.rgb(r:u8,g:u8,b:u8)=CSI(48,2,r,g,b,"m");
+ screen.begin=CSI("?2026h");
+ screen.end=CSI("?2026l");
+ hyperlink.osc8=true;
+}
+terminal dumb { display.colors=0; }
+terminal ansi { use vt; cancel screen.alt_enter; cancel screen.alt_leave; }
+terminal xterm-256color { use indexed; }
+terminal tmux-256color { use indexed; }
+terminal alacritty { use modern; }
+terminal xterm-kitty {
+ use modern;
+ graphics.kitty=true;
+ keyboard.kitty=true;
+ keyboard.enable=CSI(">3u");
+ keyboard.disable=CSI("<u");
+}
+terminal iterm2 { use modern; graphics.iterm2=true; }
+terminal sixel { use indexed; graphics.sixel=true; }
