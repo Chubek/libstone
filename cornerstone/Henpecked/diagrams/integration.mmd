@@ -1,0 +1,11 @@
+flowchart LR
+    W[Wetstone obligations] --> A[Typed semantic adapters]
+    P[Novostone PCC] --> A
+    D[Dynamo] --> A
+    S[Sandstone ArchML] --> A
+    Y[LibSynth] --> A
+    A --> T[Henpecked tactics]
+    T <--> M[SMTLIB2 / solver conduit]
+    T --> C[Certificate / proof term]
+    C --> K[Kernel]
+    K --> R[Scoped checked artifact]

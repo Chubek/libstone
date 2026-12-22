@@ -1,0 +1,13 @@
+// Proposed syntax — not yet executable by Henpecked.
+theory Propositional : HOL {
+    theorem identity : forall P : Bool, P -> P
+    proof { intro P; intro h; exact h; }
+    theorem composition :
+        forall P : Bool, forall Q : Bool, forall R : Bool,
+        (P -> Q) -> (Q -> R) -> P -> R
+    proof {
+        intro P; intro Q; intro R;
+        intro pq; intro qr; intro p;
+        apply qr; apply pq; exact p;
+    }
+}

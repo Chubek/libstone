@@ -1,0 +1,5 @@
+// Future DTT dialect: proposed syntax; not executable.
+theory Types : DTT {
+    theorem identity : forall A : Type0, A -> A
+    proof { intro A; intro a; exact a; }
+}

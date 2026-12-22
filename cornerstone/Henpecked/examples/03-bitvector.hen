@@ -1,0 +1,6 @@
+// Proposed semantics: BV32 is a wrapping bit vector, not C signed int.
+theory BitVectorRewrites : HOL {
+    import std::bv32;
+    theorem double_shift : forall x : BV32, x * 2 = shl(x, 1)
+    proof { smt; }
+}

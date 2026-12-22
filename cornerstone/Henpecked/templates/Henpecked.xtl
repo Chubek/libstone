@@ -1,0 +1,9 @@
+# Xtl package orchestration design sketch. Confirm real syntax first.
+# package Henpecked {
+#   version 0.1.0
+#   theories ["theories/Pure", "theories/HOL", "theories/BitVector"]
+#   checker "hencheck"
+#   policy "no-user-axioms"
+#   lock "Henpecked.lock"
+#   target check ["theories/HOL"]
+# }

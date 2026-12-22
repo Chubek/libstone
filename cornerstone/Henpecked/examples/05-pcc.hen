@@ -1,0 +1,9 @@
+// Semantic sketch; formal operational definitions are required.
+theory PCC::PureBV32 : HOL {
+    import semantics::pure_bv32;
+    theorem fold_add_zero :
+        forall expr : Expr, forall state : State,
+        observe(eval(add(expr, zero), state)) =
+        observe(eval(expr, state))
+    proof { simp; }
+}

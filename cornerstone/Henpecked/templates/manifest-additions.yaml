@@ -1,0 +1,20 @@
+# Proposed additions; adapt to the actual Libstone MANIFEST.yaml schema.
+# These entries are design metadata, not buildable registry entries.
+henpecked:
+  path: cornerstone/Henpecked
+  status: proposed
+  components:
+    - kernel
+    - hol
+    - frontend
+    - tactic
+    - certificate
+    - hencheck
+    - dtt
+  optional_integrations:
+    - headstone/SMTLIB2
+    - headstone/CCAMR
+    - headstone/Xtl
+    - novostone/PCC
+    - wetstone/verification
+    - firestone/libsynth

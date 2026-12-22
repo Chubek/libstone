@@ -1,0 +1,19 @@
+test_bad_atom (test_mini_kernel.TestMiniKernel.test_bad_atom) ... ok
+test_bool_index (test_mini_kernel.TestMiniKernel.test_bool_index) ... ok
+test_composition (test_mini_kernel.TestMiniKernel.test_composition) ... ok
+test_cycle (test_mini_kernel.TestMiniKernel.test_cycle) ... ok
+test_depth (test_mini_kernel.TestMiniKernel.test_depth) ... ok
+test_forged_node (test_mini_kernel.TestMiniKernel.test_forged_node) ... ok
+test_identity (test_mini_kernel.TestMiniKernel.test_identity) ... ok
+test_limit (test_mini_kernel.TestMiniKernel.test_limit) ... ok
+test_negative_index (test_mini_kernel.TestMiniKernel.test_negative_index) ... ok
+test_non_implication (test_mini_kernel.TestMiniKernel.test_non_implication) ... ok
+test_open_assumption (test_mini_kernel.TestMiniKernel.test_open_assumption) ... ok
+test_weakening (test_mini_kernel.TestMiniKernel.test_weakening) ... ok
+test_wrong_application (test_mini_kernel.TestMiniKernel.test_wrong_application) ... ok
+test_wrong_claim (test_mini_kernel.TestMiniKernel.test_wrong_claim) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.002s
+
+OK

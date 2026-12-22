@@ -1,0 +1,15 @@
+// Proposed syntax — std theory and induction tactic are planned.
+theory Arithmetic : HOL {
+    import std::nat;
+    def twice(n : Nat) : Nat = n + n;
+    theorem twice_zero : twice(0) = 0
+    proof { unfold twice; simp; }
+    theorem add_zero_right : forall n : Nat, n + 0 = n
+    proof {
+        intro n;
+        induction n {
+            case Zero => { simp; }
+            case Succ(k, ih) => { simp; rewrite ih; reflexivity; }
+        }
+    }
+}

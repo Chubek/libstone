@@ -1,0 +1,11 @@
+flowchart TD
+    A[Theory source] --> B[Parser / HPIR-H]
+    B --> C[Elaborator / HPIR-M]
+    C --> D[Goal and tactic engine]
+    D <--> E[SMT, e-graphs, synthesis]
+    D --> F[Candidate HPIR-L]
+    F --> G[Independent kernel checker]
+    G -->|Admit| H[Immutable theorem]
+    G -->|Reject| I[Diagnostic / unknown]
+    H --> J[Replayable artifact]
+    J --> G

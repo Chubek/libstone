@@ -1,0 +1,14 @@
+{
+  "illustrative": true,
+  "format_version": "draft-0",
+  "logic": "PROP-IMP",
+  "kernel_rule_version": "draft-0",
+  "theory_digest": null,
+  "nodes": [
+    {"rule": "ASSUME", "proposition": {"atom":"P"}},
+    {"rule": "IMP_INTRO", "premises":[0], "proposition":{"atom":"P"}}
+  ],
+  "root": 1,
+  "claim": {"assumptions": [], "conclusion": {"imp":[{"atom":"P"},{"atom":"P"}]}},
+  "user_axioms": []
+}
