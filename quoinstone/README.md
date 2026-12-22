@@ -11,7 +11,9 @@ and SDK remain in the tree.
 The new compiler is independent of the historical external DomLIBS checkout.
 On Linux it needs a C11 compiler, C++20 compiler and POSIX make. For paged
 output, install ICU, HarfBuzz, FreeType and TrueType fonts (DejaVu is discovered
-by default); the Millstone kernels load the shared libraries at runtime.
+by default, with Liberation Sans/Mono as a fallback); the Millstone kernels
+load the shared libraries at runtime. The fallback is not a substitute for
+script-aware font fallback and may lack glyphs required by multilingual text.
 HTML, text, DocIR and EPUB do not need the font services. Python 3 is used by
 the format tests; Poppler and Ghostscript are optional independent validators.
 

@@ -20,7 +20,7 @@ void validate_impl(const Node& n,size_t depth,size_t& count){
         for(size_t i=0;i<n.text.size();){
             unsigned char c=n.text[i++];size_t k=c<128?0:c>=0xC2&&c<=0xDF?1:c>=0xE0&&c<=0xEF?2:c>=0xF0&&c<=0xF4?3:99;
             if(k>n.text.size()-i||(c<32&&c!=9&&c!=10&&c!=13))throw std::runtime_error("invalid math text");
-            for(size_t j=0;j<k;++j){unsigned char b=n.text[i++];if((b&0xC0)!=0x80||(j==0&&((c==0xE0&&b<0xA0)||(c==0xED&&b>=0xA0)||(c==0xF0&&b<0x90)||(c==0xF4&&b>=0x90))))throw std::runtime_error("invalid math UTF-8");}
+            for(size_t j=0;j<k;++j){unsigned char b=n.text[i++];if((b&0xC0)!=0x80||(j==0&&((c==0xE0&&b<0xA0)||(c==0xED&&b>=0xA0)||(c==0xF0&&b<0x90)||(c==0xF4&&b>=0x90)))||(c==0xEF&&j==1&&static_cast<unsigned char>(n.text[i-2])==0xBF&&b>=0xBE))throw std::runtime_error("invalid math UTF-8 or XML character");}
         }break;
     default:throw std::runtime_error("unknown math node");
     }
@@ -29,7 +29,7 @@ void validate_impl(const Node& n,size_t depth,size_t& count){
     if(n.kind==Kind::row||min){if(!n.text.empty())throw std::runtime_error("text on math container");}
     for(auto& c:n.children)validate_impl(c,depth+1,count);
 }
-std::string xml(std::string_view s){std::string o;for(char c:s){switch(c){case '&':o+="&amp;";break;case '<':o+="&lt;";break;case '>':o+="&gt;";break;default:o+=c;}}return o;}
+std::string xml(std::string_view s){std::string o;for(char c:s){switch(c){case '&':o+="&amp;";break;case '<':o+="&lt;";break;case '>':o+="&gt;";break;case '\r':o+="&#13;";break;default:o+=c;}}return o;}
 std::string markup(const Node& n){
     const char* names[]={"mrow","mi","mn","mo","mtext","mfrac","mfrac","msqrt","msub","msup","msubsup","mroot","mrow"};
     if(n.kind==Kind::fenced){auto fence=[](const Node& d){return d.text.empty()?std::string{}:"<mo fence=\"true\" stretchy=\"true\">"+xml(d.text)+"</mo>";};return "<mrow>"+fence(n.children[0])+markup(n.children[1])+fence(n.children[2])+"</mrow>";}

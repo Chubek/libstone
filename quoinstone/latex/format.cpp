@@ -12,9 +12,38 @@ void install(tex::Engine& e){
     e.define_node("maketitle","maketitle",0);
     e.define_node("tableofcontents","toc",0);
     e.define_node("clearpage","pagebreak",0);
-    for(auto [name,node]:std::map<std::string,std::string>{{"document","group"},{"itemize","ul"},{"enumerate","ol"},{"quote","blockquote"},{"center","center"},{"equation","displaymath"},{"abstract","blockquote"}})e.register_environment(name,node);
+    e.define_node("newline","break",0);
+    // Equation numbering, display style selection, and class-specific
+    // typography are not represented by the public document tree.
+    for(auto [name,node]:std::map<std::string,std::string>{{"document","group"},{"itemize","ul"},{"enumerate","ol"},{"quote","blockquote"},{"quotation","blockquote"},{"center","center"},{"math","math"},{"displaymath","displaymath"},{"equation","displaymath"},{"abstract","blockquote"}})e.register_environment(name,node);
+    // These are layout profiles, not full LaTeX classes: all three currently
+    // share 11pt/letter defaults and the same heading numbering. The compiler
+    // accepts only 10pt/11pt/12pt and a4paper/letterpaper class options.
     for(auto name:{"article","book","report"})e.register_class(name,m::MetaClass(Syntax::identifier(name),{{Syntax::identifier("fontsize"),Syntax::atom("11")},{Syntax::identifier("papersize"),Syntax::atom("letter")}}));
     e.set_default_class("article");
-    for(auto name:{"amsmath","amssymb","hyperref"})e.register_package(name,[](tex::Engine&){});
+    // The supported package subsets are deliberately small: commands whose
+    // semantics cannot be represented by the public document tree remain
+    // undefined instead of silently pretending to implement them. Package
+    // options and real package files are not supported.
+    e.register_package("amsmath",[](tex::Engine& session){
+        // All three fraction commands produce the same semantic fraction;
+        // the renderer does not distinguish display and text math styles.
+        session.define_node("dfrac","frac",2);
+        session.define_node("tfrac","frac",2);
+        session.define("binom",2,[](const Syntax& s,m::ExpansionContext&)->std::optional<Syntax>{
+            return Syntax::form("group",{
+                Syntax::form("left-fence",{Syntax::atom("(")}),
+                s.children.at(0),Syntax::form("atop"),s.children.at(1),
+                Syntax::form("right-fence",{Syntax::atom(")")})});
+        });
+    });
+    e.register_package("amssymb",[](tex::Engine& session){
+        session.define("varnothing",0,[](const Syntax&,m::ExpansionContext&)->std::optional<Syntax>{
+            return Syntax::atom("∅");
+        });
+    });
+    // href and url are part of the base format; hyperref currently adds no
+    // other commands. Unsupported hyperref commands still fail explicitly.
+    e.register_package("hyperref",[](tex::Engine&){});
 }
 }

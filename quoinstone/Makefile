@@ -10,7 +10,7 @@ LDLIBS = -ldl
 BUILD = build
 CCAMR = -DQUOINSTONE_ENABLE_CCAMR=1 -I../headstone/CCAMR/include
 
-OBJECTS = $(BUILD)/token_machine.o $(BUILD)/compiler.o $(BUILD)/layout.o $(BUILD)/render.o $(BUILD)/math.o $(BUILD)/kernels.o
+OBJECTS = $(BUILD)/token_machine.o $(BUILD)/compiler.o $(BUILD)/layout.o $(BUILD)/render.o $(BUILD)/math.o $(BUILD)/kernels.o $(BUILD)/tex_c.o
 
 all: $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/domtex $(BUILD)/domlatex $(BUILD)/quoinps
 
@@ -36,6 +36,10 @@ $(BUILD)/render.o: document/render.cpp include/quoinstone/document.hpp include/q
 $(BUILD)/kernels.o: document/kernels.c
 	mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c document/kernels.c -o $@
+
+$(BUILD)/tex_c.o: sdk/tex_c.cpp include/quoinstone/tex_c.h include/quoinstone/tex.hpp
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c sdk/tex_c.cpp -o $@
 
 $(BUILD)/libquoinstone.a: $(OBJECTS)
 	$(AR) rcs $@ $(OBJECTS)

@@ -2,6 +2,9 @@
 #ifdef QUOINSTONE_ENABLE_CCAMR
 #include <quoinstone/trusted_scripts.hpp>
 #endif
+#ifdef QUOINSTONE_ENABLE_QMR
+#include "../integrations/qmr_document.hpp"
+#endif
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -13,7 +16,8 @@ using namespace quoinstone::document;
 namespace fs=std::filesystem;
 int run_cli(int argc,char** argv,Compiler compiler){
     try{
-        Options opts;std::string output;std::vector<std::string> files;bool trusted=false, verbose=false, positional=false;
+        Options opts;std::string output;std::vector<std::string> files;bool trusted=false, trusted_qmr=false, verbose=false, positional=false;
+        std::vector<std::string> qmr_vars;
         for(int i=1;i<argc;++i){
             std::string a=argv[i];auto value=[&]{if(++i>=argc)throw std::invalid_argument("missing value for "+a);return std::string(argv[i]);};
             if(positional||a=="-"){files.push_back(a);continue;}
@@ -31,6 +35,8 @@ int run_cli(int argc,char** argv,Compiler compiler){
               "  --ragged                disable interword justification\n"
               "  --verify-smt            use bounded SMT line feasibility checking\n"
               "  --trusted-ccamr         explicitly enable trusted script evaluation\n"
+              "  --trusted-qmr           execute input as a trusted Lua-backed QMR template\n"
+              "  --qmr-var NAME=VALUE    set a string template value (requires --trusted-qmr)\n"
               "  --verbose               print output statistics\n";return 0;}
             if(a=="--version"){std::cout<<"Quoinstone 0.3.0\n";return 0;}
             if(a=="-o"||a=="--outfile"||a=="--output")output=value();
@@ -49,12 +55,29 @@ int run_cli(int argc,char** argv,Compiler compiler){
             else if(a=="--ragged")opts.justify=false;
             else if(a=="--verify-smt")opts.verify_smt=true;
             else if(a=="--trusted-ccamr")trusted=true;
+            else if(a=="--trusted-qmr")trusted_qmr=true;
+            else if(a=="--qmr-var")qmr_vars.push_back(value());
             else if(a=="--verbose"||a=="-v")verbose=true;
             else if(!a.empty()&&a[0]=='-')throw std::invalid_argument("unknown option "+a);
             else files.push_back(a);
         }
         if(files.empty())throw std::invalid_argument("no input; use - for stdin");
         if(files.size()>1&&!output.empty())throw std::invalid_argument("one output path cannot be used with multiple inputs");
+        if(!qmr_vars.empty()&&!trusted_qmr)throw std::invalid_argument("--qmr-var requires --trusted-qmr");
+        if(trusted_qmr){
+#ifdef QUOINSTONE_ENABLE_QMR
+            moonstone::qmr::Context context;
+            for(const auto& item:qmr_vars){
+                auto pos=item.find('=');
+                if(pos==std::string::npos||pos==0)throw std::invalid_argument("--qmr-var requires NAME=VALUE");
+                if(!context.emplace(item.substr(0,pos),item.substr(pos+1)).second)
+                    throw std::invalid_argument("duplicate --qmr-var name");
+            }
+            quoinstone::integrations::enable_qmr_document(compiler,std::move(context),{},"<command-line-template>");
+#else
+            throw std::runtime_error("this build has no QMR adapter");
+#endif
+        }
         if(trusted){
 #ifdef QUOINSTONE_ENABLE_CCAMR
             enable_ccamr(compiler);

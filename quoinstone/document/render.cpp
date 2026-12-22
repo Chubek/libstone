@@ -19,7 +19,39 @@
 
 namespace quoinstone::document {
 namespace {
-std::string xml(std::string_view s){std::string r;for(unsigned char c:s){switch(c){case '&':r+="&amp;";break;case '<':r+="&lt;";break;case '>':r+="&gt;";break;case '"':r+="&quot;";break;case '\'':r+="&apos;";break;default:if(c>=32||c=='\t'||c=='\n'||c=='\r')r+=char(c);else throw std::runtime_error("invalid XML character");}}return r;}
+std::string xml(std::string_view s){
+    std::string r;
+    for(size_t i=0;i<s.size();){
+        const auto first=static_cast<unsigned char>(s[i]);
+        unsigned cp=first;size_t length=1;
+        if(first>=0xC2&&first<=0xDF){cp=first&0x1F;length=2;}
+        else if(first>=0xE0&&first<=0xEF){cp=first&0x0F;length=3;}
+        else if(first>=0xF0&&first<=0xF4){cp=first&0x07;length=4;}
+        else if(first>=0x80)throw std::runtime_error("invalid UTF-8 in XML output");
+        if(length>s.size()-i)throw std::runtime_error("invalid UTF-8 in XML output");
+        for(size_t j=1;j<length;++j){
+            auto c=static_cast<unsigned char>(s[i+j]);
+            if((c&0xC0)!=0x80)throw std::runtime_error("invalid UTF-8 in XML output");
+            cp=(cp<<6)|(c&0x3F);
+        }
+        if((length==2&&cp<0x80)||(length==3&&cp<0x800)||(length==4&&cp<0x10000)||
+           cp>0x10FFFF||(cp>=0xD800&&cp<=0xDFFF))
+            throw std::runtime_error("invalid UTF-8 in XML output");
+        if(!(cp==0x9||cp==0xA||cp==0xD||(cp>=0x20&&cp<=0xD7FF)||
+             (cp>=0xE000&&cp<=0xFFFD)||(cp>=0x10000&&cp<=0x10FFFF)))
+            throw std::runtime_error("invalid XML character");
+        switch(cp){
+            case '&':r+="&amp;";break;case '<':r+="&lt;";break;
+            case '>':r+="&gt;";break;case '"':r+="&quot;";break;
+            case '\'':r+="&apos;";break;
+            case '\t':r+="&#9;";break;case '\n':r+="&#10;";break;
+            case '\r':r+="&#13;";break;
+            default:r.append(s.substr(i,length));
+        }
+        i+=length;
+    }
+    return r;
+}
 std::string tag(const std::string& n,const std::string& content,const std::string& extra={}){return "<"+n+extra+">"+content+"</"+n+">";}
 bool safe_url(std::string_view url){return url.starts_with("https://")||url.starts_with("http://")||url.starts_with("mailto:")||url.starts_with("#");}
 std::string children(const DocumentNode& n,bool math);
@@ -37,7 +69,7 @@ std::string html_node(const DocumentNode& n,bool math=false){
     if(k=="mono")return tag("code",children(n,false));
     if(k=="underline")return tag("span",children(n,false)," class=\"underline\"");
     if(k=="center"||k=="titleblock")return tag("div",children(n,false)," class=\""+k+"\"");
-    if(k=="toc"){std::string s="<h2>Contents</h2><ol>";for(auto&e:n.children)s+="<li><a href=\"#heading-"+xml(e.tags.at("number"))+"\">"+xml(e.tags.at("number")+" "+e.text)+"</a></li>";return s+"</ol>";}
+    if(k=="toc"){std::string s="<nav aria-label=\"Contents\"><h2>Contents</h2><ol>";for(auto&e:n.children)s+="<li><a href=\"#heading-"+xml(e.tags.at("number"))+"\">"+xml(e.tags.at("number")+" "+e.text)+"</a></li>";return s+"</ol></nav>";}
     if(k=="document"||k=="group")return children(n,false);
     if(k=="h1"||k=="h2"||k=="h3"){auto num=n.tags.find("number"),id=n.tags.find("id");return tag(k,(num==n.tags.end()?"":xml(num->second)+" ")+children(n,false),id==n.tags.end()?"":" id=\""+xml(id->second)+"\"");}
     if(k=="strong"||k=="em"||k=="sup"||k=="sub"||k=="p"||k=="ul"||k=="ol"||k=="li"||k=="blockquote")return tag(k,children(n,false),k=="p"?" dir=\"auto\"":"");
@@ -162,8 +194,19 @@ std::string epub(const Document& d){
     add("META-INF/container.xml","<?xml version=\"1.0\"?><container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles><rootfile full-path=\"EPUB/package.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>",8);
     auto body=html(d,true);uint64_t id=14695981039346656037ull;for(unsigned char c:body){id^=c;id*=1099511628211ull;}
     std::string opf="<?xml version=\"1.0\" encoding=\"UTF-8\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"id\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier id=\"id\">urn:quoinstone:"+std::to_string(id)+"</dc:identifier><dc:title>"+xml(d.title)+"</dc:title><dc:language>"+xml(d.language)+"</dc:language><dc:creator>"+xml(d.author)+"</dc:creator><meta property=\"dcterms:modified\">2000-01-01T00:00:00Z</meta></metadata><manifest><item id=\"document\" href=\"document.xhtml\" media-type=\"application/xhtml+xml\""+std::string(body.find("<math")!=body.npos?" properties=\"mathml\"":"")+"/><item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/></manifest><spine><itemref idref=\"document\"/></spine></package>";
-    std::string nav="<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><title>Contents</title></head><body><nav epub:type=\"toc\"><h1>Contents</h1><ol>";
-    size_t count=0;auto walk=[&](auto&&self,const DocumentNode& n)->void{if(auto id=n.tags.find("id");id!=n.tags.end()){nav+="<li><a href=\"document.xhtml#"+xml(id->second)+"\">"+xml(plain_text(n))+"</a></li>";++count;}for(auto&c:n.children)self(self,c);};walk(walk,d.root);
+    std::string nav="<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\""+xml(d.language)+"\" xml:lang=\""+xml(d.language)+"\"><head><title>Contents</title></head><body><nav epub:type=\"toc\" aria-label=\"Contents\"><h1>Contents</h1><ol>";
+    size_t count=0;auto walk=[&](auto&&self,const DocumentNode& n)->void{
+        if(n.kind=="h1"||n.kind=="h2"||n.kind=="h3"){
+            auto id=n.tags.find("id");
+            if(id!=n.tags.end()){
+                std::string label;auto number=n.tags.find("number");
+                if(number!=n.tags.end()&&!number->second.empty())label=number->second+" ";
+                for(auto& child:n.children)label+=plain_text(child);
+                nav+="<li><a href=\"document.xhtml#"+xml(id->second)+"\">"+xml(label)+"</a></li>";++count;
+            }
+        }
+        for(auto&c:n.children)self(self,c);
+    };walk(walk,d.root);
     if(!count)nav+="<li><a href=\"document.xhtml\">"+xml(d.title)+"</a></li>";
     nav+="</ol></nav></body></html>";
     add("EPUB/package.opf",opf,8);add("EPUB/nav.xhtml",nav,8);add("EPUB/document.xhtml",body,8);

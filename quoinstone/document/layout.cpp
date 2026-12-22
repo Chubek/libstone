@@ -2,8 +2,15 @@
 #include <quoinstone/math.hpp>
 #include <mulib-bidi.h>
 #include <mulib-fontshape.h>
+// Keep this private implementation independent of the optional Unicode adapter.
+#define mulib_unibreak_find quoinstone_layout_unibreak_find
+#define MULIB_IMPL_UNIBREAK
+#include <mulib-unibreak.h>
+#undef MULIB_IMPL_UNIBREAK
+#undef mulib_unibreak_find
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <limits>
 #include <map>
@@ -68,11 +75,17 @@ void blocks(std::vector<Block>& out,const DocumentNode& n,double size,double ind
 std::string default_font(bool bold,bool italic,bool mono=false){
     std::string file=bold?(italic?"DejaVuSans-BoldOblique.ttf":"DejaVuSans-Bold.ttf"):(italic?"DejaVuSans-Oblique.ttf":"DejaVuSans.ttf");
     if(mono)file.insert(10,"Mono");
-    for(auto base:{"/usr/share/fonts/truetype/dejavu/","/usr/share/fonts/TTF/","/usr/local/share/fonts/"}){std::string p=std::string(base)+file;if(std::filesystem::is_regular_file(p))return p;}return {};
+    for(auto base:{"/usr/share/fonts/truetype/dejavu/","/usr/share/fonts/TTF/","/usr/local/share/fonts/"}){std::string p=std::string(base)+file;if(std::filesystem::is_regular_file(p))return p;}
+    std::string family=mono?"LiberationMono":"LiberationSans";
+    std::string style=bold?(italic?"BoldItalic":"Bold"):(italic?"Italic":"Regular");
+    for(auto base:{"/usr/share/fonts/truetype/liberation/","/usr/share/fonts/liberation/"}){std::string p=std::string(base)+family+"-"+style+".ttf";if(std::filesystem::is_regular_file(p))return p;}
+    return {};
 }
 struct Fonts {
     const Options& o;
     std::map<std::string,std::unique_ptr<mulib_fontshape_t,decltype(&mulib_fontshape_close)>> cache;
+    std::vector<std::string> candidates;
+    bool scanned=false;
     explicit Fonts(const Options& opts):o(opts){}
     std::string path(Style s)const{
         if(s.mono){auto path=o.mono_font.empty()?default_font(s.bold,s.italic,true):o.mono_font;if(path.empty())throw std::runtime_error("monospace font missing");return path;}
@@ -87,12 +100,78 @@ struct Fonts {
         if(!f)throw std::runtime_error("HarfBuzz could not open font "+p);
         auto r=f.get();cache.emplace(p,std::move(f));return r;
     }
+    const std::vector<std::string>& fallbacks(){
+        if(scanned)return candidates;
+        scanned=true;
+        for(auto root:{"/usr/share/fonts","/usr/local/share/fonts"}){
+            std::error_code ec;
+            std::filesystem::recursive_directory_iterator it(root,std::filesystem::directory_options::skip_permission_denied,ec),end;
+            for(;it!=end;it.increment(ec)){
+                if(ec){ec.clear();continue;}
+                auto p=it->path();
+                if(it->is_regular_file(ec)&&(p.extension()==".ttf"||p.extension()==".TTF"))candidates.push_back(p.string());
+                ec.clear();
+            }
+        }
+        std::sort(candidates.begin(),candidates.end(),[](const auto& a,const auto& b){
+            auto rank=[](const auto& p){return p.find("NotoSans")!=std::string::npos?0:1;};
+            return std::make_tuple(rank(a),a)<std::make_tuple(rank(b),b);
+        });
+        return candidates;
+    }
+    mulib_fontshape_t* optional(const std::string& p){
+        auto it=cache.find(p);if(it!=cache.end())return it->second.get();
+        auto f=std::unique_ptr<mulib_fontshape_t,decltype(&mulib_fontshape_close)>(mulib_fontshape_open(p.c_str(),0,1000,nullptr),mulib_fontshape_close);
+        auto r=f.get();cache.emplace(p,std::move(f));return r;
+    }
 };
 struct Bidi {
     std::unique_ptr<mulib_uniproc_t,decltype(&mulib_uniproc_close)> ctx{mulib_uniproc_open(nullptr,0),mulib_uniproc_close};
     Bidi(){if(!ctx)throw std::runtime_error("ICU runtime is required for paged Unicode output");}
 };
 struct Shaped {DisplayLine line;double width=0,size=0,ascent=0,descent=0; bool rtl=false,has_math=false;};
+struct FontPart {size_t a,b;std::string path,script;};
+std::vector<FontPart> font_parts(Fonts& fonts,Bidi& bidi,const Block& b,Span s){
+    mulib_unibreak_boundary_t* raw=nullptr;size_t count=0;
+    if(quoinstone_layout_unibreak_find(bidi.ctx.get(),MULIB_UNIBREAK_GRAPHEME,nullptr,b.text.data()+s.a,s.b-s.a,&raw,&count))
+        throw std::runtime_error("Unicode grapheme detection failed");
+    std::unique_ptr<mulib_unibreak_boundary_t,decltype(&std::free)> boundaries(raw,std::free);
+    auto primary=fonts.path(s.style);fonts.get(primary);
+    struct Cluster {size_t a,b;std::string script,path;std::vector<uint32_t> required;};
+    std::vector<Cluster> clusters;
+    for(size_t i=0;i+1<count;++i){
+        Cluster c{s.a+raw[i].offset,s.a+raw[i+1].offset,"Zyyy",{}, {}};
+        for(size_t at=c.a;at<c.b;){
+            uint32_t cp;size_t used;char script[5];int ignorable,category;
+            if(!mulib_utf8_decode((const unsigned char*)b.text.data()+at,c.b-at,&cp,&used)||
+               mulib_uniproc_script(bidi.ctx.get(),cp,script,&ignorable)||
+               mulib_uniproc_properties(bidi.ctx.get(),cp,&category,nullptr,nullptr,nullptr))
+                throw std::runtime_error("Unicode itemization failed");
+            if(std::string_view(script)!="Zyyy"&&std::string_view(script)!="Zinh")c.script=script;
+            if(!ignorable&&!(category>=13&&category<=16))c.required.push_back(cp);
+            at+=used;
+        }
+        clusters.push_back(std::move(c));
+    }
+    for(size_t i=0;i<clusters.size();++i)if(clusters[i].script=="Zyyy"||clusters[i].script=="Zinh"){
+        if(i&&clusters[i-1].script!="Zyyy"&&clusters[i-1].script!="Zinh")clusters[i].script=clusters[i-1].script;
+        else for(size_t j=i+1;j<clusters.size();++j)if(clusters[j].script!="Zyyy"&&clusters[j].script!="Zinh"){clusters[i].script=clusters[j].script;break;}
+    }
+    for(auto& c:clusters){
+        auto covers=[&](mulib_fontshape_t* f){if(!f)return false;for(auto cp:c.required)if(mulib_fontshape_covers(f,cp)!=1)return false;return true;};
+        if(covers(fonts.get(primary)))c.path=primary;
+        else {
+            for(auto& path:fonts.fallbacks())if(path!=primary&&covers(fonts.optional(path))){c.path=path;break;}
+            if(c.path.empty())throw std::runtime_error("font lacks glyph for text near "+b.text.substr(c.a,12));
+        }
+    }
+    std::vector<FontPart> result;
+    for(auto& c:clusters){
+        if(!result.empty()&&result.back().path==c.path&&result.back().script==c.script)result.back().b=c.b;
+        else result.push_back({c.a,c.b,c.path,c.script});
+    }
+    return result;
+}
 Shaped shape(Fonts& fonts,Bidi& bidi,const Block& b,size_t a,size_t z,const std::string& lang){
     Shaped out;if(a==z)return out;
     for(auto& sp:b.spans)if(sp.b>a&&sp.a<z){if(sp.math)out.line.logical_text+=qm::linear(sp.math->root);else out.line.logical_text+=b.text.substr(std::max(a,sp.a),std::min(z,sp.b)-std::max(a,sp.a));}
@@ -114,21 +193,26 @@ Shaped shape(Fonts& fonts,Bidi& bidi,const Block& b,size_t a,size_t z,const std:
                 for(auto& r:box.rules)out.line.rules.push_back({out.width+r.x,r.y,r.width,r.height});
                 out.width+=box.metrics.width;out.ascent=std::max(out.ascent,box.metrics.ascent);out.descent=std::max(out.descent,box.metrics.descent);out.size=std::max(out.size,s.style.size);out.has_math=true;continue;
             }
-            auto path=fonts.path(s.style);auto font=fonts.get(path);
-            mulib_fontshape_options_t opt{};opt.direction=rtl?"rtl":"ltr";opt.language=lang.c_str();
+            auto items=font_parts(fonts,bidi,b,s);if(rtl)std::reverse(items.begin(),items.end());
+            double startx=out.width;
+            for(const auto& item:items){
+            auto path=item.path;auto font=fonts.get(path);
+            mulib_fontshape_options_t opt{};opt.direction=rtl?"rtl":"ltr";opt.language=lang.c_str();opt.script=item.script.c_str();
             mulib_fontshape_run_t run{};
-            if(mulib_fontshape_shape(font,b.text.data()+s.a,s.b-s.a,&opt,&run))throw std::runtime_error("font shaping failed");
+            if(mulib_fontshape_shape(font,b.text.data()+item.a,item.b-item.a,&opt,&run))throw std::runtime_error("font shaping failed");
             struct RunCleanup{mulib_fontshape_run_t*p;~RunCleanup(){mulib_fontshape_run_destroy(p);}} rc{&run};
             std::vector<unsigned> clusters;for(size_t g=0;g<run.count;++g)clusters.push_back(run.glyphs[g].cluster);
-            clusters.push_back(unsigned(s.b-s.a));std::sort(clusters.begin(),clusters.end());clusters.erase(std::unique(clusters.begin(),clusters.end()),clusters.end());
-            GlyphRun r{path,s.style.size,{}};double startx=out.width;unsigned previous=std::numeric_limits<unsigned>::max();double scale=s.style.size/1000;
-            for(size_t g=0;g<run.count;++g){auto v=run.glyphs[g];if(v.glyph==0)throw std::runtime_error("font lacks glyph for text near "+b.text.substr(s.a+v.cluster,12));
-                if(v.cluster>=s.b-s.a)throw std::runtime_error("invalid shaped cluster");
+            clusters.push_back(unsigned(item.b-item.a));std::sort(clusters.begin(),clusters.end());clusters.erase(std::unique(clusters.begin(),clusters.end()),clusters.end());
+            GlyphRun r{path,s.style.size,{}};unsigned previous=std::numeric_limits<unsigned>::max();double scale=s.style.size/1000;
+            for(size_t g=0;g<run.count;++g){auto v=run.glyphs[g];if(v.glyph==0)throw std::runtime_error("font lacks glyph for text near "+b.text.substr(item.a+v.cluster,12));
+                if(v.cluster>=item.b-item.a)throw std::runtime_error("invalid shaped cluster");
                 auto j=std::upper_bound(clusters.begin(),clusters.end(),v.cluster);std::string logical;
-                if(v.cluster!=previous&&j!=clusters.end())logical=b.text.substr(s.a+v.cluster,*j-v.cluster);
+                if(v.cluster!=previous&&j!=clusters.end())logical=b.text.substr(item.a+v.cluster,*j-v.cluster);
                 r.glyphs.push_back({v.glyph,out.width+v.x_offset*scale,v.y_offset*scale,v.x_advance*scale,std::move(logical)});out.width+=v.x_advance*scale;previous=v.cluster;}
+            out.line.runs.push_back(std::move(r));
+            }
             if(s.style.under&&out.width>startx)out.line.rules.push_back({startx,-s.style.size*.12,out.width-startx,std::max(.4,s.style.size*.045)});
-            out.size=std::max(out.size,s.style.size);out.ascent=std::max(out.ascent,s.style.size);out.descent=std::max(out.descent,s.style.size*.3);out.line.runs.push_back(std::move(r));
+            out.size=std::max(out.size,s.style.size);out.ascent=std::max(out.ascent,s.style.size);out.descent=std::max(out.descent,s.style.size*.3);
         }
     }
     return out;
@@ -151,7 +235,10 @@ std::vector<Range> break_lines(Fonts& fonts,Bidi& bidi,const Block& b,size_t a,s
             auto e=end(j);if(e<=starts[i])continue;
             work+=e-starts[i];if(work>32*1024*1024)throw std::runtime_error("paragraph shaping work budget exceeded");
             auto measured=shape(fonts,bidi,b,starts[i],e,lang).width;
-            if(measured>width+.01){if(j==i+1)throw std::runtime_error("word wider than the text area; add a break or increase page width");break;}
+            // The SMT adapter checks the same width limit after monotonic
+            // rounding to thousandths.  Accepting a tolerance here would let
+            // the normal path overflow and make verification mode disagree.
+            if(measured>width){if(j==i+1)throw std::runtime_error("word wider than the text area; add a break or increase page width");break;}
             auto slack=width-measured;double penalty=j+1==n?1:1+slack*slack;
             if(verify_smt)edges.push_back({i,j,(int64_t)std::llround(measured*1000),(uint64_t)std::llround(penalty*100)});
             if(cost[i]+penalty<cost[j]){cost[j]=cost[i]+penalty;prev[j]=i;}

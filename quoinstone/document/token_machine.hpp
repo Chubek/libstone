@@ -41,6 +41,7 @@ private:
     bool line_empty_=true, space_pending_=false, global_=false;
     std::deque<Token> pending_;
     std::vector<Frame> frames_{1};
+    std::vector<bool> brace_groups_;
     std::vector<bool> conditions_;
     TokenLimits limits_;
     std::optional<Token> raw();
@@ -57,6 +58,7 @@ private:
     Tokens delimited(const Tokens&);
     Tokens replacement(const Token&, Macro);
     Tokens expand_definition(Tokens);
+    void validate_replacement(const Tokens&, std::size_t) const;
     Tokens one(Token, bool eager=false, std::size_t depth=0);
     void define(const Token&, bool, bool, bool);
     void newcommand(const Token&, bool, bool);
@@ -67,7 +69,7 @@ private:
     long long count(unsigned) const;
     void put_count(unsigned,long long);
     void tick(std::size_t);
-    void scope_begin(std::size_t);
-    void scope_end(std::size_t);
+    void scope_begin(std::size_t, bool);
+    void scope_end(std::size_t, bool);
 };
 }

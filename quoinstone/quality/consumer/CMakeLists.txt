@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(QuoinstoneConsumer LANGUAGES CXX)
+find_package(Quoinstone CONFIG REQUIRED)
+add_executable(consumer main.cpp)
+target_link_libraries(consumer PRIVATE Quoinstone::TeX Quoinstone::LaTeX Quoinstone::PSMath)
