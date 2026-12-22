@@ -78,3 +78,10 @@ option(LIBSTONE_BUILD_TILLY "Build the Tilly frontend and runner" OFF)
 if(LIBSTONE_BUILD_TILLY)
   add_subdirectory(mortarstone/Tilly)
 endif()
+
+# Quoinstone's modern document compiler can be built independently of the
+# historical DomTeX dependency tree.
+option(LIBSTONE_BUILD_QUOINSTONE "Build Quoinstone document processing" OFF)
+if(LIBSTONE_BUILD_QUOINSTONE)
+  add_subdirectory(quoinstone)
+endif()

@@ -1,0 +1,186 @@
+#include <quoinstone/document.hpp>
+#include <mulib-bidi.h>
+#include <mulib-fontshape.h>
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <limits>
+#include <map>
+#include <memory>
+#include <stdexcept>
+#include <tuple>
+#include "../layout/smt_line_break.h"
+
+namespace quoinstone::document {
+namespace {
+struct Style {bool bold=false,italic=false,under=false;double size=11;bool mono=false;bool operator==(const Style&o)const{return bold==o.bold&&italic==o.italic&&under==o.under&&size==o.size&&mono==o.mono;}};
+struct Span {size_t a,b;Style style;};
+struct Block {std::string text;std::vector<Span> spans;double before=0,after=5,indent=0;bool center=false,page=false,heading=false;};
+void append(Block& b,std::string_view s,Style style){
+    if(s.empty())return;
+    if(!b.spans.empty()&&b.spans.back().style==style)b.spans.back().b+=s.size();
+    else b.spans.push_back({b.text.size(),b.text.size()+s.size(),style});
+    b.text+=s;
+}
+void inline_text(Block& b,const DocumentNode& n,Style style){
+    auto k=n.kind;
+    if(k=="text"||k=="ref"||k=="tocentry"){append(b,n.text,style);return;}
+    if(k=="label")return;
+    if(k=="break"){append(b,"\n",style);return;}
+    if(k=="strong")style.bold=true;
+    if(k=="em")style.italic=true;
+    if(k=="underline")style.under=true;
+    if(k=="mono")style.mono=true;
+    if(k=="math"||k=="displaymath")style.italic=true;
+    if(k=="frac"&&n.children.size()==2){append(b,"(",style);inline_text(b,n.children[0],style);append(b,")/",style);append(b,"(",style);inline_text(b,n.children[1],style);append(b,")",style);return;}
+    if(k=="sqrt")append(b,"√(",style);
+    if(k=="sup")append(b,"^",style);
+    if(k=="sub")append(b,"_",style);
+    if(k=="footnote")append(b," (",style);
+    if(k=="cite")append(b,"[",style);
+    if(k=="href"&&n.children.size()==2){style.under=true;inline_text(b,n.children[1],style);return;}
+    for(auto& c:n.children)inline_text(b,c,style);
+    if(k=="sqrt"||k=="footnote")append(b,")",style);
+    if(k=="cite")append(b,"]",style);
+}
+void blocks(std::vector<Block>& out,const DocumentNode& n,double size,double indent=0,bool center=false){
+    auto k=n.kind;
+    if(k=="pagebreak"){Block b;b.page=true;out.push_back(std::move(b));return;}
+    if(k=="ul"||k=="ol"){
+        unsigned number=0;for(auto&item:n.children){size_t start=out.size();blocks(out,item,size,indent+16,center);if(out.size()>start){auto& b=out[start];Block prefix;prefix.indent=b.indent;prefix.before=b.before;prefix.after=b.after;prefix.center=b.center;append(prefix,k=="ul"?"• ":std::to_string(++number)+". ",Style{false,false,false,size});auto shift=prefix.text.size();prefix.text+=b.text;for(auto s:b.spans){s.a+=shift;s.b+=shift;prefix.spans.push_back(s);}b=std::move(prefix);}}return;
+    }
+    if(k=="toc"){Block title;title.heading=true;title.before=8;append(title,"Contents",Style{true,false,false,size*1.35});out.push_back(std::move(title));for(auto& e:n.children){Block b;b.indent=indent+8;append(b,e.tags.at("number")+" "+e.text,Style{false,false,false,size});out.push_back(std::move(b));}return;}
+    if(k=="document"||k=="group"||k=="li"||k=="blockquote"||k=="center"||k=="titleblock"){
+        for(auto& c:n.children)blocks(out,c,size,indent+(k=="blockquote"?24:0),center||k=="center"||k=="titleblock");
+        return;
+    }
+    Block b;b.indent=indent;b.center=center||k=="displaymath";Style s{false,false,false,size};
+    if(k=="h1"||k=="h2"||k=="h3"){b.heading=true;b.before=12;b.after=7;s.bold=true;s.size*=k=="h1"?1.5:k=="h2"?1.3:1.15;if(auto i=n.tags.find("number");i!=n.tags.end())append(b,i->second+" ",s);}
+    inline_text(b,n,s);if(!b.text.empty())out.push_back(std::move(b));
+}
+std::string default_font(bool bold,bool italic,bool mono=false){
+    std::string file=bold?(italic?"DejaVuSans-BoldOblique.ttf":"DejaVuSans-Bold.ttf"):(italic?"DejaVuSans-Oblique.ttf":"DejaVuSans.ttf");
+    if(mono)file.insert(10,"Mono");
+    for(auto base:{"/usr/share/fonts/truetype/dejavu/","/usr/share/fonts/TTF/","/usr/local/share/fonts/"}){std::string p=std::string(base)+file;if(std::filesystem::is_regular_file(p))return p;}return {};
+}
+struct Fonts {
+    const Options& o;
+    std::map<std::string,std::unique_ptr<mulib_fontshape_t,decltype(&mulib_fontshape_close)>> cache;
+    explicit Fonts(const Options& opts):o(opts){}
+    std::string path(Style s)const{
+        if(s.mono){auto path=o.mono_font.empty()?default_font(s.bold,s.italic,true):o.mono_font;if(path.empty())throw std::runtime_error("monospace font missing");return path;}
+        auto p=s.bold?(s.italic?o.bold_italic_font:o.bold_font):(s.italic?o.italic_font:o.font);
+        if(p.empty()){if(!o.font.empty()&&!s.bold&&!s.italic)p=o.font;else p=default_font(s.bold,s.italic);}
+        if(p.empty())throw std::runtime_error("font missing; configure explicit regular/bold/italic font paths");
+        return p;
+    }
+    mulib_fontshape_t* get(const std::string& p){
+        auto it=cache.find(p);if(it!=cache.end())return it->second.get();
+        auto f=std::unique_ptr<mulib_fontshape_t,decltype(&mulib_fontshape_close)>(mulib_fontshape_open(p.c_str(),0,1000,nullptr),mulib_fontshape_close);
+        if(!f)throw std::runtime_error("HarfBuzz could not open font "+p);
+        auto r=f.get();cache.emplace(p,std::move(f));return r;
+    }
+};
+struct Bidi {
+    std::unique_ptr<mulib_uniproc_t,decltype(&mulib_uniproc_close)> ctx{mulib_uniproc_open(nullptr,0),mulib_uniproc_close};
+    Bidi(){if(!ctx)throw std::runtime_error("ICU runtime is required for paged Unicode output");}
+};
+struct Shaped {DisplayLine line;double width=0,size=0; bool rtl=false;};
+Shaped shape(Fonts& fonts,Bidi& bidi,const Block& b,size_t a,size_t z,const std::string& lang){
+    Shaped out;out.line.logical_text=b.text.substr(a,z-a);if(a==z)return out;
+    mulib_bidi_result_t res{};
+    if(mulib_bidi_resolve(bidi.ctx.get(),b.text.data()+a,z-a,-1,&res))throw std::runtime_error("Unicode bidi resolution failed");
+    struct Cleanup {mulib_bidi_result_t* p;~Cleanup(){mulib_bidi_destroy(p);}} cleanup{&res};
+    out.rtl=res.paragraph_level%2;
+    for(size_t ri=0;ri<res.count;++ri){
+        size_t start=a+res.runs[ri].start,end=start+res.runs[ri].length;
+        bool rtl=res.runs[ri].level%2;
+        std::vector<Span> parts;for(auto& sp:b.spans)if(sp.b>start&&sp.a<end)parts.push_back({std::max(start,sp.a),std::min(end,sp.b),sp.style});
+        if(rtl)std::reverse(parts.begin(),parts.end());
+        for(auto s:parts){
+            auto path=fonts.path(s.style);auto font=fonts.get(path);
+            mulib_fontshape_options_t opt{};opt.direction=rtl?"rtl":"ltr";opt.language=lang.c_str();
+            mulib_fontshape_run_t run{};
+            if(mulib_fontshape_shape(font,b.text.data()+s.a,s.b-s.a,&opt,&run))throw std::runtime_error("font shaping failed");
+            struct RunCleanup{mulib_fontshape_run_t*p;~RunCleanup(){mulib_fontshape_run_destroy(p);}} rc{&run};
+            std::vector<unsigned> clusters;for(size_t g=0;g<run.count;++g)clusters.push_back(run.glyphs[g].cluster);
+            clusters.push_back(unsigned(s.b-s.a));std::sort(clusters.begin(),clusters.end());clusters.erase(std::unique(clusters.begin(),clusters.end()),clusters.end());
+            GlyphRun r{path,s.style.size,{}};double startx=out.width;unsigned previous=std::numeric_limits<unsigned>::max();double scale=s.style.size/1000;
+            for(size_t g=0;g<run.count;++g){auto v=run.glyphs[g];if(v.glyph==0)throw std::runtime_error("font lacks glyph for text near "+b.text.substr(s.a+v.cluster,12));
+                if(v.cluster>=s.b-s.a)throw std::runtime_error("invalid shaped cluster");
+                auto j=std::upper_bound(clusters.begin(),clusters.end(),v.cluster);std::string logical;
+                if(v.cluster!=previous&&j!=clusters.end())logical=b.text.substr(s.a+v.cluster,*j-v.cluster);
+                r.glyphs.push_back({v.glyph,out.width+v.x_offset*scale,v.y_offset*scale,v.x_advance*scale,std::move(logical)});out.width+=v.x_advance*scale;previous=v.cluster;}
+            if(s.style.under&&out.width>startx)out.line.rules.push_back({startx,-s.style.size*.12,out.width-startx,std::max(.4,s.style.size*.045)});
+            out.size=std::max(out.size,s.style.size);out.line.runs.push_back(std::move(r));
+        }
+    }
+    return out;
+}
+struct Range{size_t a,b;};
+std::vector<Range> break_lines(Fonts& fonts,Bidi& bidi,const Block& b,size_t a,size_t z,double width,const std::string& lang,bool verify_smt){
+    // Use real glyph advances for feasible edges. Keep the final line ragged,
+    // penalize slack and bound candidate work. Bidi resolution happens per line.
+    std::vector<size_t> starts{a};for(size_t i=a;i<z;++i)if(b.text[i]==' '&&i+1<z&&b.text[i+1]!=' ')starts.push_back(i+1);starts.push_back(z);
+    if(starts.size()>4096)throw std::runtime_error("paragraph has too many breakpoints; split it into smaller paragraphs");
+    auto end=[&](size_t j){size_t p=starts[j];while(p>a&&b.text[p-1]==' ')--p;return p;};
+    const auto n=starts.size();std::vector<double> cost(n,std::numeric_limits<double>::infinity());std::vector<size_t> prev(n,n);cost[0]=0;
+    std::vector<quotex::layout::Breakpoint> points;std::vector<quotex::layout::Line> edges;
+    if(verify_smt&&n>256)throw std::runtime_error("SMT line verification supports at most 256 breakpoints");
+    for(size_t i=0;i<n;++i)points.push_back({starts[i],i==0?quotex::layout::BreakKind::start:i+1==n?quotex::layout::BreakKind::end:quotex::layout::BreakKind::ordinary});
+    size_t work=0;
+    for(size_t i=0;i+1<n;++i){
+        if(!std::isfinite(cost[i]))continue;
+        for(size_t j=i+1;j<n;++j){
+            auto e=end(j);if(e<=starts[i])continue;
+            work+=e-starts[i];if(work>32*1024*1024)throw std::runtime_error("paragraph shaping work budget exceeded");
+            auto measured=shape(fonts,bidi,b,starts[i],e,lang).width;
+            if(measured>width+.01){if(j==i+1)throw std::runtime_error("word wider than the text area; add a break or increase page width");break;}
+            auto slack=width-measured;double penalty=j+1==n?1:1+slack*slack;
+            if(verify_smt)edges.push_back({i,j,(int64_t)std::llround(measured*1000),(uint64_t)std::llround(penalty*100)});
+            if(cost[i]+penalty<cost[j]){cost[j]=cost[i]+penalty;prev[j]=i;}
+        }
+    }
+    if(prev.back()==n)throw std::runtime_error("no feasible line layout");
+    if(verify_smt){auto answer=quotex::layout::break_lines(points,edges,(int64_t)std::llround(width*1000));if(answer.status!=quotex::layout::Status::success)throw std::runtime_error("SMT line layout verification failed");}
+    std::vector<Range> result;for(size_t j=n-1;j;j=prev[j])result.push_back({starts[prev[j]],end(j)});std::reverse(result.begin(),result.end());return result;
+}
+}
+DisplayIR layout(const Document& d,const Options& options){
+    Options o=options;
+    if(o.use_document_geometry&&d.a4){o.page_width=595.276;o.page_height=841.89;}
+    if(o.use_document_font_size)o.font_size=d.font_size;
+    if(!std::isfinite(o.page_width)||!std::isfinite(o.page_height)||!std::isfinite(o.margin)||!std::isfinite(o.font_size)||o.page_width<=2*o.margin+30||o.page_height<=2*o.margin+30||o.margin<0||o.page_width>14400||o.page_height>14400||o.font_size<6||o.font_size>72||!o.max_pages||o.max_pages>4096)throw std::runtime_error("invalid page geometry");
+    Fonts fonts(o);Bidi bidi;std::vector<Block> bs;blocks(bs,d.root,o.font_size);DisplayIR result;double y=0;
+    auto page=[&]{if(result.pages.size()==o.max_pages)throw std::runtime_error("page limit exceeded");result.pages.push_back({o.page_width,o.page_height,{}});y=o.page_height-o.margin;};
+    page();
+    for(auto& b:bs){
+        if(b.page){if(!result.pages.back().lines.empty())page();continue;}
+        double width=o.page_width-2*o.margin-b.indent;if(width<20)throw std::runtime_error("indent exceeds text area");
+        y-=b.before;
+        if(b.heading&&y-o.font_size*3<o.margin&&!result.pages.back().lines.empty())page();
+        for(size_t a=0;a<b.text.size();){
+            size_t z=b.text.find('\n',a);if(z==std::string::npos)z=b.text.size();while(a<z&&b.text[a]==' ')++a;
+            if(a<z){
+                auto lines=break_lines(fonts,bidi,b,a,z,width,d.language,o.verify_smt);
+                for(auto range:lines){
+                    auto l=shape(fonts,bidi,b,range.a,range.b,d.language);
+                    double height=std::max(l.size,o.font_size)*1.45;
+                    if(y-height<o.margin)page();
+                    double x=o.margin+b.indent+(b.center?(width-l.width)/2:l.rtl?width-l.width:0),baseline=y-l.size;
+                    // Stretch spaces on nonterminal LTR lines only.
+                    double stretch=0;size_t spaces=0;
+                    if(o.justify&&!b.center&&!l.rtl&&!b.heading&&range.b<z){for(auto& r:l.line.runs)for(auto&g:r.glyphs)if(g.logical==" ")++spaces;if(spaces)stretch=std::min((width-l.width)/spaces,l.size*.35);}
+                    double extra=0;
+                    for(auto& r:l.line.runs)for(auto&g:r.glyphs){g.x+=x+extra;g.y+=baseline;if(g.logical==" ")extra+=stretch;}
+                    for(auto& r:l.line.rules){r.x+=x;r.y+=baseline;}
+                    result.pages.back().lines.push_back(std::move(l.line));y-=height;
+                }
+            }else y-=o.font_size*1.45;
+            a=z==b.text.size()?z:z+1;
+        }
+        y-=b.after;
+    }
+    return result;
+}
+}

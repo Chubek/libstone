@@ -6,6 +6,7 @@
 #include <unordered_map>
 #include <memory>
 #include <utility>
+#include <new>
 
 namespace quotex {
 
@@ -32,8 +33,17 @@ struct PluginLoader::Impl {
         RuntimePlugin() = default;
         RuntimePlugin(const RuntimePlugin&) = delete;
         RuntimePlugin& operator=(const RuntimePlugin&) = delete;
-        RuntimePlugin(RuntimePlugin&&) noexcept = default;
-        RuntimePlugin& operator=(RuntimePlugin&&) noexcept = default;
+        RuntimePlugin(RuntimePlugin&& other) noexcept
+            : meta(std::move(other.meta)), handle(std::exchange(other.handle, dynalo::native::invalid_handle())),
+              entry(std::exchange(other.entry, nullptr)), state(std::move(other.state)),
+              initialized(std::exchange(other.initialized, false)) {}
+        RuntimePlugin& operator=(RuntimePlugin&& other) noexcept {
+            if (this != &other) {
+                this->~RuntimePlugin();
+                new (this) RuntimePlugin(std::move(other));
+            }
+            return *this;
+        }
 
         ~RuntimePlugin() {
             if (entry && entry->shutdown && state && initialized) {
@@ -70,12 +80,11 @@ bool PluginLoader::load(const std::string& path) {
                         entry->info.version ? entry->info.version : "0.1.0",
                         path,
                         handle};
-        runtime.handle = handle;
+        runtime.handle = std::exchange(handle, dynalo::native::invalid_handle());
         runtime.entry = entry;
         runtime.state = std::make_unique<QuoTeXState>();
         if (runtime.entry->init) {
             if (runtime.entry->init(runtime.state.get()) != 0) {
-                dynalo::close(handle);
                 return false;
             }
             runtime.initialized = true;

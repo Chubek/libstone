@@ -1,0 +1,234 @@
+#include <quoinstone/document.hpp>
+#include <libfront/ASTSerializer.hpp>
+#include <mulib-pdfstructure.h>
+#include <mulib-sfnt.h>
+#include <mulib-zip.h>
+#include <mulib-uniproc.h>
+#include <mulib-fontdraw.h>
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <locale>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <tuple>
+
+namespace quoinstone::document {
+namespace {
+std::string xml(std::string_view s){std::string r;for(unsigned char c:s){switch(c){case '&':r+="&amp;";break;case '<':r+="&lt;";break;case '>':r+="&gt;";break;case '"':r+="&quot;";break;case '\'':r+="&apos;";break;default:if(c>=32||c=='\t'||c=='\n'||c=='\r')r+=char(c);else throw std::runtime_error("invalid XML character");}}return r;}
+std::string tag(const std::string& n,const std::string& content,const std::string& extra={}){return "<"+n+extra+">"+content+"</"+n+">";}
+bool safe_url(std::string_view url){return url.starts_with("https://")||url.starts_with("http://")||url.starts_with("mailto:")||url.starts_with("#");}
+std::string children(const DocumentNode& n,bool math);
+std::string html_node(const DocumentNode& n,bool math=false){
+    auto k=n.kind;
+    if(k=="text")return math?tag("mtext",xml(n.text)):xml(n.text);
+    if(k=="label")return "<span id=\""+xml(n.text)+"\"></span>";
+    if(k=="ref")return tag("a",xml(n.text)," href=\"#"+xml(n.tags.at("target"))+"\"");
+    if(k=="break")return "<br/>";
+    if(k=="pagebreak")return "<div class=\"pagebreak\"></div>";
+    if(k=="math"||k=="displaymath")return tag("math",tag("mrow",children(n,true))," xmlns=\"http://www.w3.org/1998/Math/MathML\""+std::string(k=="displaymath"?" display=\"block\"":""));
+    if(math){
+        if(k=="frac")return tag("mfrac",tag("mrow",children(n.children[0],true))+tag("mrow",children(n.children[1],true)));
+        if(k=="sqrt")return tag("msqrt",children(n,true));
+        if(k=="sup"||k=="sub")return tag("mrow",tag("mo",k=="sup"?"^":"_")+children(n,true));
+        return children(n,true);
+    }
+    if(k=="href"||k=="url"){auto url=plain_text(n.children[0]);auto body=k=="href"?html_node(n.children[1]):xml(url);return safe_url(url)?tag("a",body," href=\""+xml(url)+"\""):body;}
+    if(k=="footnote")return tag("span"," ("+children(n,false)+")"," class=\"footnote\"");
+    if(k=="cite")return "["+children(n,false)+"]";
+    if(k=="mono")return tag("code",children(n,false));
+    if(k=="underline")return tag("span",children(n,false)," class=\"underline\"");
+    if(k=="center"||k=="titleblock")return tag("div",children(n,false)," class=\""+k+"\"");
+    if(k=="toc"){std::string s="<h2>Contents</h2><ol>";for(auto&e:n.children)s+="<li><a href=\"#heading-"+xml(e.tags.at("number"))+"\">"+xml(e.tags.at("number")+" "+e.text)+"</a></li>";return s+"</ol>";}
+    if(k=="document"||k=="group")return children(n,false);
+    if(k=="h1"||k=="h2"||k=="h3"){auto num=n.tags.find("number"),id=n.tags.find("id");return tag(k,(num==n.tags.end()?"":xml(num->second)+" ")+children(n,false),id==n.tags.end()?"":" id=\""+xml(id->second)+"\"");}
+    if(k=="strong"||k=="em"||k=="sup"||k=="sub"||k=="p"||k=="ul"||k=="ol"||k=="li"||k=="blockquote")return tag(k,children(n,false),k=="p"?" dir=\"auto\"":"");
+    if(k=="sqrt"||k=="frac")return tag("span",xml(plain_text(n)));
+    throw std::runtime_error("no HTML renderer for node "+k);
+}
+std::string children(const DocumentNode& n,bool math){
+    std::string s;
+    for(size_t i=0;i<n.children.size();++i){
+        auto& c=n.children[i];auto value=html_node(c,math);
+        if(math&&i+1<n.children.size()&&(n.children[i+1].kind=="sup"||n.children[i+1].kind=="sub")){
+            auto& first=n.children[++i];auto a=tag("mrow",children(first,true));
+            if(i+1<n.children.size()&&((first.kind=="sup"&&n.children[i+1].kind=="sub")||(first.kind=="sub"&&n.children[i+1].kind=="sup"))){auto& second=n.children[++i];auto b=tag("mrow",children(second,true));value=tag("msubsup",tag("mrow",value)+(first.kind=="sub"?a+b:b+a));}
+            else value=tag(first.kind=="sup"?"msup":"msub",tag("mrow",value)+a);
+        }
+        s+=value;
+    }return s;
+}
+std::string html(const Document& d,bool xhtml){
+    return std::string(xhtml?"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n":"<!DOCTYPE html>\n")+"<html"+(xhtml?" xmlns=\"http://www.w3.org/1999/xhtml\"":"")+" lang=\""+xml(d.language)+"\""+(xhtml?" xml:lang=\""+xml(d.language)+"\"":"")+" dir=\"auto\"><head><meta charset=\"utf-8\"/><title>"+xml(d.title)+"</title><style>body{max-width:48rem;margin:auto;padding:2rem;font-family:serif;line-height:1.55}.center,.titleblock{text-align:center}.underline{text-decoration:underline}.pagebreak{break-before:page}blockquote{margin-inline:2rem}code{font-family:monospace}</style></head><body>"+html_node(d.root)+"</body></html>\n";
+}
+std::string markdown(const DocumentNode& n){
+    auto k=n.kind;
+    if(k=="text"||k=="ref")return n.text;
+    if(k=="label")return {};
+    if(k=="break")return "  \n";
+    if(k=="pagebreak")return "\n---\n";
+    std::string s;for(auto&c:n.children)s+=markdown(c);
+    if(k=="h1"||k=="h2"||k=="h3")return std::string(k[1]-'0','#')+" "+s+"\n\n";
+    if(k=="p")return s+"\n\n";
+    if(k=="strong")return "**"+s+"**";
+    if(k=="em")return "*"+s+"*";
+    if(k=="mono")return "`"+s+"`";
+    if(k=="li")return "- "+s;
+    if(k=="math")return "$"+plain_text(n)+"$";
+    if(k=="displaymath")return "$$"+plain_text(n)+"$$\n\n";
+    if(k=="frac"||k=="sqrt"||k=="sup"||k=="sub")return plain_text(n);
+    if(k=="href")return "["+plain_text(n.children[1])+"]("+plain_text(n.children[0])+")";
+    return s;
+}
+std::string hex16(unsigned v){static constexpr char digits[]="0123456789ABCDEF";std::string s(4,'0');for(int i=3;i>=0;--i){s[i]=digits[v&15];v>>=4;}return s;}
+std::string unicode_hex(std::string_view text,bool bom){
+    uint16_t* data=nullptr;size_t n=0;if(mulib_uniproc_utf16(text.data(),text.size(),&data,&n,nullptr))throw std::runtime_error("invalid UTF-8 output");
+    std::unique_ptr<uint16_t,decltype(&std::free)> guard(data,std::free);
+    std::string s=bom?"FEFF":"";for(size_t i=0;i<n;++i)s+=hex16(data[i]);return s;
+}
+std::string number(double v){if(!std::isfinite(v)||std::abs(v)>1e8)throw std::runtime_error("display coordinate outside supported range");std::ostringstream s;s.imbue(std::locale::classic());s<<std::fixed<<std::setprecision(6)<<v;return s.str();}
+std::string ref(size_t n){return std::to_string(n)+" 0 R";}
+struct PDF {
+    std::vector<std::string> objects;
+    size_t add(std::string s={}){objects.push_back(std::move(s));return objects.size();}
+    void set(size_t i,std::string s){objects.at(i-1)=std::move(s);}
+    size_t stream(std::string data,std::string extra={}){return add("<< /Length "+std::to_string(data.size())+extra+" >>\nstream\n"+data+"\nendstream");}
+    std::string finish(size_t root,size_t info){
+        std::vector<mulib_typecore_slice_t> slices;for(auto& o:objects)slices.push_back({reinterpret_cast<const unsigned char*>(o.data()),o.size()});
+        mulib_typecore_buf_t out{};if(!mulib_pdfstructure_write(slices.data(),slices.size(),root,info,&out))throw std::runtime_error("PDF assembly failed");
+        struct Cleanup{mulib_typecore_buf_t*p;~Cleanup(){mulib_typecore_free(p);}} cleanup{&out};
+        return std::string(reinterpret_cast<const char*>(out.data),out.size);
+    }
+};
+std::string read_font(const std::string& p){
+    std::ifstream in(p,std::ios::binary|std::ios::ate);if(!in)throw std::runtime_error("unable to read font "+p);
+    auto n=in.tellg();if(n<=0||n>32*1024*1024)throw std::runtime_error("font file size outside limits");std::string s(size_t(n),'\0');in.seekg(0);if(!in.read(s.data(),n))throw std::runtime_error("font read failed");return s;
+}
+struct FontData {
+    size_t resource=0,object=0;
+    std::map<std::pair<unsigned,std::string>,unsigned> ids;
+    std::vector<std::pair<unsigned,std::string>> codes{{0,{}}};
+    unsigned cid(const Glyph& g){auto key=std::make_pair(g.id,g.logical);auto p=ids.find(key);if(p!=ids.end())return p->second;if(g.id>65535||codes.size()>=65536)throw std::runtime_error("PDF CID limit");auto id=unsigned(codes.size());ids.emplace(key,id);codes.push_back(std::move(key));return id;}
+};
+std::string embed_font(PDF& p,const std::string& path,FontData& d){
+    auto raw=read_font(path);mulib_sfnt_font_t sf{};mulib_typecore_slice_t glyf{},os2{},head{},hhea{};uint16_t upem=0;
+    if(!mulib_sfnt_open(&sf,raw.data(),raw.size())||!mulib_sfnt_table(&sf,"glyf",&glyf)||!mulib_sfnt_units_per_em(&sf,&upem))throw std::runtime_error("PDF currently requires a standalone TrueType outline font: "+path);
+    uint16_t fsType=0;if(mulib_sfnt_table(&sf,"OS/2",&os2)&&mulib_typecore_read16be(os2,8,&fsType)&&(fsType&0x202))throw std::runtime_error("font embedding prohibited by OS/2 fsType");
+    std::string name="QuoinFont"+std::to_string(d.resource);
+    mulib_typecore_slice_t hmtx{};
+    uint16_t nmetrics=0;
+    if(!mulib_sfnt_table(&sf,"head",&head)||!mulib_sfnt_table(&sf,"hhea",&hhea)||
+       !mulib_sfnt_table(&sf,"hmtx",&hmtx)||!mulib_typecore_read16be(hhea,34,&nmetrics)||!nmetrics)
+        throw std::runtime_error("TrueType horizontal metrics missing");
+    auto metric=[&](mulib_typecore_slice_t t,size_t at){uint16_t value=0;if(!mulib_typecore_read16be(t,at,&value))throw std::runtime_error("truncated TrueType metric");return int(std::lround(double(static_cast<int16_t>(value))*1000/upem));};
+    std::string bbox;for(size_t at:{36u,38u,40u,42u})bbox+=std::to_string(metric(head,at))+" ";
+    auto ascent=metric(hhea,4),descent=metric(hhea,6);
+    std::string widths="[0 [";
+    for(auto& code:d.codes){uint16_t width=0;if(!mulib_typecore_read16be(hmtx,4*std::min<unsigned>(code.first,nmetrics-1),&width))throw std::runtime_error("truncated glyph advance");widths+=std::to_string(int(std::lround(double(width)*1000/upem)))+" ";}
+    widths+="]]";
+    auto file=p.stream(std::move(raw)," /Length1 "+std::to_string(sf.data.size));
+    auto descriptor=p.add("<< /Type /FontDescriptor /FontName /"+name+" /Flags 4 /FontBBox ["+bbox+"] /ItalicAngle 0 /Ascent "+std::to_string(ascent)+" /Descent "+std::to_string(descent)+" /CapHeight "+std::to_string(ascent)+" /StemV 80 /FontFile2 "+ref(file)+" >>");
+    std::string cidmap;for(auto& code:d.codes){cidmap+=char(code.first>>8);cidmap+=char(code.first&255);}
+    auto mapping=p.stream(std::move(cidmap));
+    auto descendant=p.add("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /"+name+" /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor "+ref(descriptor)+" /W "+widths+" /CIDToGIDMap "+ref(mapping)+" >>");
+    std::string cmap="/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /QuoinUCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n";
+    std::vector<std::string> mappings;for(size_t i=1;i<d.codes.size();++i)if(!d.codes[i].second.empty())mappings.push_back("<"+hex16(unsigned(i))+"> <"+unicode_hex(d.codes[i].second,false)+">\n");
+    for(size_t i=0;i<mappings.size();i+=100){size_t n=std::min<size_t>(100,mappings.size()-i);cmap+=std::to_string(n)+" beginbfchar\n";for(size_t j=0;j<n;++j)cmap+=mappings[i+j];cmap+="endbfchar\n";}
+    cmap+="endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
+    auto unicode=p.stream(std::move(cmap));p.set(d.object,"<< /Type /Font /Subtype /Type0 /BaseFont /"+name+" /Encoding /Identity-H /DescendantFonts ["+ref(descendant)+"] /ToUnicode "+ref(unicode)+" >>");return name;
+}
+std::string pdf(const Document& doc,const DisplayIR& display){
+    PDF p;size_t catalog=p.add(),pages=p.add();std::map<std::string,FontData> fonts;
+    std::vector<size_t> page_ids;
+    for(auto& page:display.pages){
+        std::string content,resources;
+        std::map<size_t,size_t> page_fonts;
+        for(auto& l:page.lines){
+            content+="/Span << /ActualText <"+unicode_hex(l.logical_text,true)+"> >> BDC\n";
+            for(auto& run:l.runs){
+                auto [it,inserted]=fonts.try_emplace(run.font_path);auto& f=it->second;if(inserted){f.resource=fonts.size();f.object=p.add();}
+                page_fonts[f.resource]=f.object;
+                content+="BT /F"+std::to_string(f.resource)+" "+number(run.size)+" Tf\n";
+                for(auto&g:run.glyphs)content+="1 0 0 1 "+number(g.x)+" "+number(g.y)+" Tm <"+hex16(f.cid(g))+"> Tj\n";
+                content+="ET\n";
+            }
+            content+="EMC\n";for(auto& r:l.rules)content+=number(r.x)+" "+number(r.y)+" "+number(r.width)+" "+number(r.height)+" re f\n";
+        }
+        for(auto& [resource,obj]:page_fonts)resources+=" /F"+std::to_string(resource)+" "+ref(obj);
+        auto stream=p.stream(std::move(content));page_ids.push_back(p.add("<< /Type /Page /Parent "+ref(pages)+" /MediaBox [0 0 "+number(page.width)+" "+number(page.height)+"] /Resources << /Font <<"+resources+" >> >> /Contents "+ref(stream)+" >>"));
+    }
+    for(auto& [path,d]:fonts)embed_font(p,path,d);
+    std::string kids;for(auto id:page_ids)kids+=ref(id)+" ";
+    p.set(pages,"<< /Type /Pages /Count "+std::to_string(page_ids.size())+" /Kids ["+kids+"] >>");
+    p.set(catalog,"<< /Type /Catalog /Pages "+ref(pages)+" /Lang <"+unicode_hex(doc.language,true)+"> >>");
+    auto info=p.add("<< /Title <"+unicode_hex(doc.title,true)+"> /Author <"+unicode_hex(doc.author,true)+"> /Producer (Quoinstone) >>");
+    return p.finish(catalog,info);
+}
+std::string epub(const Document& d){
+    mulib_zip_writer_t writer{};struct Cleanup{mulib_zip_writer_t*p;~Cleanup(){mulib_zip_writer_free(p);}} cleanup{&writer};
+    auto add=[&](const char* path,std::string_view s,unsigned method){if(mulib_zip_add(&writer,path,s.data(),s.size(),method)!=MULIB_ZIP_OK)throw std::runtime_error("EPUB archive write failed");};
+    add("mimetype","application/epub+zip",0);
+    add("META-INF/container.xml","<?xml version=\"1.0\"?><container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles><rootfile full-path=\"EPUB/package.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>",8);
+    auto body=html(d,true);uint64_t id=14695981039346656037ull;for(unsigned char c:body){id^=c;id*=1099511628211ull;}
+    std::string opf="<?xml version=\"1.0\" encoding=\"UTF-8\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"id\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier id=\"id\">urn:quoinstone:"+std::to_string(id)+"</dc:identifier><dc:title>"+xml(d.title)+"</dc:title><dc:language>"+xml(d.language)+"</dc:language><dc:creator>"+xml(d.author)+"</dc:creator><meta property=\"dcterms:modified\">2000-01-01T00:00:00Z</meta></metadata><manifest><item id=\"document\" href=\"document.xhtml\" media-type=\"application/xhtml+xml\""+std::string(body.find("<math")!=body.npos?" properties=\"mathml\"":"")+"/><item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/></manifest><spine><itemref idref=\"document\"/></spine></package>";
+    std::string nav="<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><title>Contents</title></head><body><nav epub:type=\"toc\"><h1>Contents</h1><ol>";
+    size_t count=0;auto walk=[&](auto&&self,const DocumentNode& n)->void{if(auto id=n.tags.find("id");id!=n.tags.end()){nav+="<li><a href=\"document.xhtml#"+xml(id->second)+"\">"+xml(plain_text(n))+"</a></li>";++count;}for(auto&c:n.children)self(self,c);};walk(walk,d.root);
+    if(!count)nav+="<li><a href=\"document.xhtml\">"+xml(d.title)+"</a></li>";
+    nav+="</ol></nav></body></html>";
+    add("EPUB/package.opf",opf,8);add("EPUB/nav.xhtml",nav,8);add("EPUB/document.xhtml",body,8);
+    if(mulib_zip_finish(&writer)!=MULIB_ZIP_OK)throw std::runtime_error("EPUB finalization failed");
+    return std::string(reinterpret_cast<const char*>(writer.bytes.data),writer.bytes.length);
+}
+struct Point{double x,y;};
+Point middle(Point a,Point b){return {(a.x+b.x)/2,(a.y+b.y)/2};}
+std::string point(Point p){return number(p.x)+" "+number(p.y)+" ";}
+std::string outline(mulib_fontdraw_t* f,unsigned glyph){
+    mulib_fontdraw_outline_t o{};if(mulib_fontdraw_outline(f,glyph,1,&o))throw std::runtime_error("glyph outline unavailable");struct Cleanup{mulib_fontdraw_outline_t*p;~Cleanup(){mulib_fontdraw_outline_destroy(p);}} cleanup{&o};
+    std::string s;size_t first=0;
+    for(size_t ci=0;ci<o.contour_count;++ci){size_t end=o.contours[ci];if(end<first||end>=o.point_count)throw std::runtime_error("invalid glyph contour");auto pt=[&](size_t i){return Point{double(o.points[i].x),double(o.points[i].y)};};auto on=[&](size_t i){return (o.points[i].tag&3)==1;};Point start;
+        if(on(first))start=pt(first);else if(on(end))start=pt(end);else start=middle(pt(first),pt(end));
+        Point cur=start;s+=point(start)+"moveto\n";size_t i=first;
+        while(i<=end){auto tag=o.points[i].tag&3;auto p=pt(i);if(tag==1){s+=point(p)+"lineto\n";cur=p;++i;}else if(tag==0){Point next=i==end?start:on(i+1)?pt(i+1):middle(p,pt(i+1));Point c1={cur.x+2*(p.x-cur.x)/3,cur.y+2*(p.y-cur.y)/3},c2={next.x+2*(p.x-next.x)/3,next.y+2*(p.y-next.y)/3};s+=point(c1)+point(c2)+point(next)+"curveto\n";cur=next;i+=i<end&&on(i+1)?2:1;}else throw std::runtime_error("PostScript outline backend requires quadratic TrueType glyphs");}
+        s+="closepath\n";first=end+1;
+    }return s;
+}
+std::string postscript(const DisplayIR& display){
+    struct Face{std::unique_ptr<mulib_fontdraw_t,decltype(&mulib_fontdraw_close)> font{nullptr,mulib_fontdraw_close};unsigned units=0,number=0;std::map<unsigned,std::string> glyphs;};
+    std::map<std::string,Face> faces;std::string s="%!PS-Adobe-3.0\n%%Pages: "+std::to_string(display.pages.size())+"\n";
+    for(auto& p:display.pages)for(auto& line:p.lines)for(auto& r:line.runs){
+        auto [it,inserted]=faces.try_emplace(r.font_path);auto& f=it->second;if(inserted){auto raw=read_font(r.font_path);mulib_sfnt_font_t sf{};uint16_t units;if(!mulib_sfnt_open(&sf,raw.data(),raw.size())||!mulib_sfnt_units_per_em(&sf,&units))throw std::runtime_error("invalid PostScript font");f.units=units;f.number=unsigned(faces.size());f.font.reset(mulib_fontdraw_open(r.font_path.c_str(),0,16,nullptr));if(!f.font)throw std::runtime_error("FreeType unavailable");}
+        for(auto&g:r.glyphs)if(!f.glyphs.count(g.id)){f.glyphs[g.id]="g"+std::to_string(f.number)+"_"+std::to_string(g.id);s+="/"+f.glyphs[g.id]+" { newpath\n"+outline(f.font.get(),g.id)+"fill } bind def\n";}
+    }
+    size_t index=0;for(auto& p:display.pages){++index;s+="%%Page: "+std::to_string(index)+" "+std::to_string(index)+"\n<< /PageSize ["+number(p.width)+" "+number(p.height)+"] >> setpagedevice\n";
+        for(auto& line:p.lines){for(auto& r:line.runs){auto& f=faces.at(r.font_path);for(auto&g:r.glyphs){auto scale=number(r.size/f.units);s+="gsave "+number(g.x)+" "+number(g.y)+" translate "+scale+" "+scale+" scale "+f.glyphs.at(g.id)+" grestore\n";}}for(auto& r:line.rules)s+=number(r.x)+" "+number(r.y)+" "+number(r.width)+" "+number(r.height)+" rectfill\n";}s+="showpage\n";}
+    return s+"%%EOF\n";
+}
+}
+std::string plain_text(const DocumentNode& n){
+    auto k=n.kind;
+    if(k=="text"||k=="ref"||k=="tocentry")return n.text;
+    if(k=="label")return {};
+    if(k=="break"||k=="pagebreak")return "\n";
+    if(k=="frac"&&n.children.size()==2)return "("+plain_text(n.children[0])+")/("+plain_text(n.children[1])+")";
+    if(k=="href"&&n.children.size()==2)return plain_text(n.children[1]);
+    std::string s;for(auto&c:n.children)s+=plain_text(c);
+    if(k=="sqrt")return "√("+s+")";
+    if(k=="sup")return "^"+s;
+    if(k=="sub")return "_"+s;
+    if(k=="p"||k=="h1"||k=="h2"||k=="h3"||k=="li")return s+"\n";
+    return s;
+}
+std::string render(const Document& d,const Options& options,size_t* pages){
+    if(pages)*pages=0;
+    switch(options.format){
+        case Format::html:return html(d,false);case Format::xhtml:return html(d,true);case Format::epub:return epub(d);
+        case Format::text:return plain_text(d.root);case Format::markdown:return markdown(d.root);case Format::docir:return firestone::front::serialize(d.root);
+        default: {auto display=layout(d,options);if(pages)*pages=display.pages.size();return options.format==Format::pdf?pdf(d,display):postscript(display);}
+    }
+}
+std::string format_name(Format f){switch(f){case Format::pdf:return "pdf";case Format::html:return "html";case Format::xhtml:return "xhtml";case Format::epub:return "epub";case Format::postscript:return "ps";case Format::markdown:return "md";case Format::text:return "txt";case Format::docir:return "docir";}throw std::invalid_argument("format");}
+Format parse_format(std::string_view s){if(s=="pdf")return Format::pdf;if(s=="html")return Format::html;if(s=="xhtml")return Format::xhtml;if(s=="epub")return Format::epub;if(s=="ps"||s=="postscript")return Format::postscript;if(s=="md"||s=="markdown")return Format::markdown;if(s=="txt"||s=="text")return Format::text;if(s=="docir")return Format::docir;throw std::invalid_argument("unknown output format "+std::string(s));}
+}

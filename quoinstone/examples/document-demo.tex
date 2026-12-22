@@ -1,0 +1,24 @@
+\documentclass[12pt,a4paper]{article}
+\title{Quoinstone: a programmable document}
+\author{Libstone}
+\newcommand{\term}[1]{\textbf{#1}}
+\begin{document}
+\maketitle
+\tableofcontents
+\section{Document processing}\label{intro}
+A \term{semantic document} can be published to multiple formats.
+
+\section{Unicode}
+English and فارسی can coexist in a paragraph.
+\textit{Formatting} and \texttt{code} retain their semantic roles.
+Refer to Section \ref{intro}.
+
+\section{Math and lists}
+The HTML backend uses MathML for $x^2+\frac{1}{2}$.
+
+\begin{enumerate}
+\item Expand and validate the source.
+\item Lay out or serialize the document.
+\item Publish.
+\end{enumerate}
+\end{document}

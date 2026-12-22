@@ -1,0 +1,39 @@
+name: Quoinstone
+on:
+  push:
+    paths:
+      - 'quoinstone/**'
+      - 'firestone/**'
+      - 'millstone/kernels/**'
+      - 'headstone/CCAMR/**'
+      - 'headstone/SMTLIB2/**'
+      - '.github/workflows/quoinstone.yml'
+  pull_request:
+    paths:
+      - 'quoinstone/**'
+      - 'firestone/**'
+      - 'millstone/kernels/**'
+      - 'headstone/CCAMR/**'
+      - 'headstone/SMTLIB2/**'
+      - '.github/workflows/quoinstone.yml'
+permissions:
+  contents: read
+jobs:
+  document:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            quoinstone
+            firestone
+            millstone/kernels
+            headstone/CCAMR
+            headstone/SMTLIB2
+      - run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core fonts-dejavu-extra libicu-dev libharfbuzz0b libfreetype6 poppler-utils ghostscript
+      - run: make -C quoinstone -j2 test
+      - run: cmake -S quoinstone -B /tmp/quoinstone-build -DQUOINSTONE_ENABLE_CCAMR=OFF
+      - run: cmake --build /tmp/quoinstone-build -j2
+      - run: ctest --test-dir /tmp/quoinstone-build --output-on-failure
+      - run: cmake --install /tmp/quoinstone-build --prefix /tmp/quoinstone-install

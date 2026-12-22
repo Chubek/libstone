@@ -1,0 +1,20 @@
+/* One definition for each header-only Millstone kernel used by the document engine. */
+#define MULIB_IMPL_DYNLOAD
+#define MULIB_IMPL_UTF8
+#define MULIB_IMPL_UNIPROC
+#define MULIB_IMPL_BIDI
+#define MULIB_IMPL_FONTSHAPE
+#define MULIB_IMPL_FONTDRAW
+#define MULIB_IMPL_TYPECORE
+#define MULIB_IMPL_SFNT
+#define MULIB_IMPL_PDFSTRUCTURE
+#define MULIB_IMPL_BUFFER
+#define MULIB_IMPL_CRC32
+#define MULIB_IMPL_DEFLATE
+#define MULIB_IMPL_ZIP
+#include <mulib-bidi.h>
+#include <mulib-fontshape.h>
+#include <mulib-fontdraw.h>
+#include <mulib-sfnt.h>
+#include <mulib-pdfstructure.h>
+#include <mulib-zip.h>

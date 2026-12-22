@@ -249,3 +249,11 @@ The default dependency root is `libstone/third_party`. Packagers may vendor
 dependencies there, or point individual `LIBSTONE_*_SOURCE_DIR` variables at
 external read-only checkouts. Configure-time checks verify source files only;
 they do not fetch or update dependencies.
+
+## Quoinstone
+
+[Quoinstone](quoinstone/README.md) is the native programmable document
+compiler. Its modern document compiler uses Firestone LibMeta and LibFront
+for macro expansion and semantic document processing, with Millstone
+kernels for Unicode shaping and paged output. Build and test it independently
+with `make -C quoinstone` and `make -C quoinstone test`.
