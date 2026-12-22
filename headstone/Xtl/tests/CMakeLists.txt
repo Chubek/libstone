@@ -2,6 +2,10 @@ add_executable(test_basic test_basic.c)
 target_link_libraries(test_basic PRIVATE xtl)
 add_test(NAME basic COMMAND test_basic)
 
+add_executable(test_dsl test_dsl.c)
+target_link_libraries(test_dsl PRIVATE xtl)
+add_test(NAME dsl_dialect COMMAND test_dsl "${CMAKE_CURRENT_BINARY_DIR}/dsl-input.tmp")
+
 add_subdirectory(phase3)
 
 add_test(NAME list_string_dict COMMAND xtlsh

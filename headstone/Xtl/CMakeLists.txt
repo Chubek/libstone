@@ -42,9 +42,18 @@ if(XTL_USE_FFI)
     set_source_files_properties(${XTL_DYNCALL_DIR}/dyncall_call.S PROPERTIES LANGUAGE ASM)
 endif()
 
+set(XTL_TRIA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../cornerstone/Tria")
 add_library(xtl STATIC
+    ${XTL_TRIA_DIR}/tria.c
     src/api/xtl.c
     src/api/il_api.c
+    src/dialects/load.c
+    src/dialects/registry.c
+    src/dialects/serialize.c
+    src/dialects/syntactic_ext.c
+    src/dsl/compile.c
+    src/dsl/path.c
+    src/dsl/register.c
     src/frontend/liblr_bridge.cpp
     src/frontend/parser.c
     src/runtime/value.c
@@ -131,6 +140,7 @@ target_include_directories(xtl PUBLIC
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_include_directories(xtl PRIVATE src src/frontend src/il src/runtime src/vm)
+target_include_directories(xtl SYSTEM PRIVATE "${XTL_TRIA_DIR}")
 target_include_directories(xtl SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../firestone")
 target_include_directories(xtl SYSTEM PRIVATE "${XTL_THIRD_PARTY}/metatk/DSLtk")
 target_link_libraries(xtl PRIVATE ${CMAKE_DL_LIBS} PkgConfig::XTL_TOMMATH PkgConfig::XTL_PCRE2 ZLIB::ZLIB)
@@ -254,7 +264,7 @@ install(FILES include/xtl.h include/tcl.h include/tclTomMath.h include/xtl_tcl_u
     include/xtl_tcl_async.h include/xtl_tcl_unicode.h include/xtl_tcl_encoding.h
     include/xtl_tcl_thread.h
     include/xtl_tcl_environment.h include/xtl_tcl_channels.h include/xtl_tcl_zlib.h
-    include/xtl_tcl_parse.h
+    include/xtl_tcl_parse.h include/xtl_dialect.h include/xtl_dsl.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/xtl.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
 install(EXPORT XtlTargets FILE XtlTargets.cmake NAMESPACE Xtl:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Xtl)
