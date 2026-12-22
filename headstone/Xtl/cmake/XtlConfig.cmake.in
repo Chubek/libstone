@@ -1,10 +1,7 @@
 @PACKAGE_INIT@
 include(CMakeFindDependencyMacro)
-find_dependency(PkgConfig)
-find_dependency(ZLIB)
-pkg_check_modules(XTL_TOMMATH REQUIRED IMPORTED_TARGET libtommath>=1.2)
-pkg_check_modules(XTL_PCRE2 REQUIRED IMPORTED_TARGET libpcre2-8)
-if(@UNIX@)
+if(@UNIX@ AND NOT @XTL_USE_INTERNAL_UTF8PROC@)
+    find_dependency(PkgConfig)
     pkg_check_modules(XTL_UTF8PROC REQUIRED IMPORTED_TARGET libutf8proc>=2.12)
 endif()
 if(@UNIX@ OR @XTL_USE_MEMTKX@ OR @XTL_NATIVE_JIT@)

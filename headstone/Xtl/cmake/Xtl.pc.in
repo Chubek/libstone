@@ -5,7 +5,7 @@ includedir=@XTL_PC_INCLUDEDIR@
 Name: xtl
 Description: Xtl Tcl implementation
 Version: @PROJECT_VERSION@
-Requires.private: libtommath >= 1.2, libpcre2-8, zlib@XTL_PC_UTF8PROC_REQUIREMENT@
+Requires.private: @XTL_PC_UTF8PROC_REQUIREMENT@
 Libs: -L${libdir} -lxtl
 Libs.private: @XTL_PC_PRIVATE_LIBS@
 Cflags: -I${includedir}

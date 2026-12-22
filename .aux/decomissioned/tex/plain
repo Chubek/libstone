@@ -1,0 +1,103 @@
+#!/bin/sh
+set -eu
+
+fail() {
+    printf 'plain: %s\n' "$*" >&2
+    exit 1
+}
+
+for argument do
+    case $argument in
+        -h|-help|--help)
+            printf '%s\n' 'Usage: plain [ENGINE-OPTION ...] [--] [FILE | \COMMAND ...]' \
+                '' 'Build plain.fmt in the current directory if needed, then run Plain TeX.' \
+                'With no arguments, only build or reuse the format.' \
+                'Engine options override the default -interaction=nonstopmode.'
+            exit 0 ;;
+        --) break ;;
+        -*) ;;
+        *) break ;;
+    esac
+done
+
+format=./plain.fmt
+format_ready() {
+    [ -f "$format" ] && [ -r "$format" ] && [ -s "$format" ]
+}
+
+require_format_destination() {
+    if [ -e "$format" ] || [ -L "$format" ]; then
+        [ -f "$format" ] && [ -r "$format" ] ||
+            fail "cannot use plain.fmt: expected a readable regular file"
+    fi
+}
+
+if format_ready; then
+    building=false
+    [ "$#" -gt 0 ] || exit 0
+else
+    require_format_destination
+    building=true
+fi
+
+working_dir=$(pwd -P)
+case $0 in
+    /*) launcher=$0 ;;
+    *) launcher=$working_dir/$0 ;;
+esac
+while [ -L "$launcher" ]; do
+    target=$(readlink "$launcher") || fail "cannot resolve launcher: $launcher"
+    case $target in
+        /*) launcher=$target ;;
+        *) launcher=${launcher%/*}/$target ;;
+    esac
+done
+engine=${launcher%/*}/tex82ps
+[ -f "$engine" ] && [ -x "$engine" ] ||
+    fail "cannot execute $engine; build tex82ps first"
+
+# Preserve relative search directories when INITEX runs in the staging area.
+bootstrap_path() {
+    paths=$1
+    printf '%s' "$working_dir"
+    while [ -n "$paths" ]; do
+        directory=${paths%%:*}
+        case $directory in
+            ''|.) ;;
+            /*) printf ':%s' "$directory" ;;
+            *) printf ':%s/%s' "$working_dir" "$directory" ;;
+        esac
+        case $paths in
+            *:*) paths=${paths#*:} ;;
+            *) break ;;
+        esac
+    done
+}
+
+build_format() (
+    stage=$(mktemp -d ./.plain.XXXXXX) ||
+        fail "cannot stage plain.fmt in the current directory"
+    trap 'rm -rf "$stage"' 0
+    trap 'exit 1' HUP INT TERM
+    (
+        export TEXINPUTS=$(bootstrap_path "${TEXINPUTS-}")
+        export TEXFONTS=$(bootstrap_path "${TEXFONTS-}")
+        cd "$stage" && "$engine" -interaction=nonstopmode '\input plain \dump' </dev/null
+    ) || {
+        status=$?
+        printf 'plain: could not build plain.fmt (tex82ps status %s)\n' "$status" >&2
+        exit "$status"
+    }
+    [ -f "$stage/plain.fmt" ] && [ -r "$stage/plain.fmt" ] && [ -s "$stage/plain.fmt" ] ||
+        fail "tex82ps did not produce plain.fmt"
+    if ! format_ready; then
+        require_format_destination
+        mv -f "$stage/plain.fmt" "$format" || fail "cannot publish plain.fmt"
+    fi
+)
+
+if "$building"; then
+    build_format
+fi
+[ "$#" -gt 0 ] || exit 0
+exec "$engine" -interaction=nonstopmode '&plain' "$@"

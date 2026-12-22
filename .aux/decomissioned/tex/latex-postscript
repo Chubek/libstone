@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 2 ]; then
+    printf 'Usage: latex-postscript INPUT.dvi OUTPUT.ps\n' >&2
+    exit 2
+fi
+
+engine=${0%/*}/tex82ps
+if [ ! -x "$engine" ]; then
+    printf 'latex-postscript: cannot execute %s; build tex82ps first\n' "$engine" >&2
+    exit 1
+fi
+exec "$engine" --dvi-to-postscript "$1" "$2"

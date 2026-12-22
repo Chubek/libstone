@@ -10,10 +10,6 @@ include(GNUInstallDirs)
 include(CTest)
 include(CMakePackageConfigHelpers)
 find_package(Threads REQUIRED)
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(XTL_TOMMATH REQUIRED IMPORTED_TARGET libtommath>=1.2)
-pkg_check_modules(XTL_PCRE2 REQUIRED IMPORTED_TARGET libpcre2-8)
-find_package(ZLIB REQUIRED)
 
 option(XTL_USE_MEMTKX "Use MemTKX for memory management and GC" ON)
 option(XTL_USE_TTYPACK "Use TTyPack for the interactive POSIX shell and local IPC" ${UNIX})
@@ -21,11 +17,43 @@ option(XTL_USE_ISOCLINE "Use isocline for interactive editing when TTyPack is di
 option(XTL_USE_JIT "Compile hot IL traces with Sandstone on Linux x86-64" ON)
 option(XTL_USE_DYNAMO "Use Dynamo identity rewrites in native IL traces" ON)
 option(XTL_USE_FFI "Enable native shared-library loading and dyncall" OFF)
+option(XTL_USE_INTERNAL_UTF8PROC "Compile repository utf8proc into Xtl" ON)
 
 add_compile_options(-Wall -Wextra -Wpedantic -Wno-unused-parameter)
 add_compile_definitions(_GNU_SOURCE _DEFAULT_SOURCE _POSIX_C_SOURCE=200809L)
 
 set(XTL_THIRD_PARTY "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party")
+set(XTL_PCRE_DIR "${XTL_THIRD_PARTY}/libglr/third_party/PCRE2")
+if(NOT TARGET pcre2-8-static)
+    function(xtl_add_pcre2)
+        cmake_policy(SET CMP0077 NEW)
+        set(BUILD_STATIC_LIBS ON)
+        set(BUILD_SHARED_LIBS OFF)
+        set(PCRE2_BUILD_TESTS OFF)
+        set(PCRE2_BUILD_PCRE2GREP OFF)
+        set(PCRE2_BUILD_PCRE2_8 ON)
+        set(PCRE2_BUILD_PCRE2_16 OFF)
+        set(PCRE2_BUILD_PCRE2_32 OFF)
+        set(PCRE2_SUPPORT_UNICODE ON)
+        set(PCRE2_SUPPORT_LIBZ OFF)
+        set(PCRE2_SUPPORT_LIBBZ2 OFF)
+        set(PCRE2_SUPPORT_LIBREADLINE OFF)
+        add_subdirectory("${XTL_PCRE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/xtl-pcre2" EXCLUDE_FROM_ALL)
+    endfunction()
+    xtl_add_pcre2()
+endif()
+set_target_properties(pcre2-8-static PROPERTIES POSITION_INDEPENDENT_CODE ON)
+get_target_property(XTL_PCRE_BINARY_DIR pcre2-8-static BINARY_DIR)
+get_target_property(XTL_PCRE_SOURCE_DIR pcre2-8-static SOURCE_DIR)
+set(XTL_TOM_DIR "${XTL_THIRD_PARTY}/libtommath")
+set(XTL_ZLIB_DIR "${XTL_THIRD_PARTY}/metatk/third_party/PDF-Writer/Zlib")
+file(GLOB XTL_TOM_SOURCES CONFIGURE_DEPENDS "${XTL_TOM_DIR}/bn_*.c")
+set_source_files_properties(${XTL_TOM_SOURCES} PROPERTIES
+    COMPILE_DEFINITIONS TCL_WITH_EXTERNAL_TOMMATH)
+set(XTL_ZLIB_SOURCES adler32 compress crc32 deflate gzclose gzlib gzread
+    gzwrite infback inffast inflate inftrees trees uncompr zutil)
+list(TRANSFORM XTL_ZLIB_SOURCES PREPEND "${XTL_ZLIB_DIR}/")
+list(TRANSFORM XTL_ZLIB_SOURCES APPEND ".c")
 if(XTL_USE_FFI)
     set(XTL_TERM_DEPS "${XTL_THIRD_PARTY}/termlib/third_party")
     set(XTL_DYNCALL_DIR "${XTL_TERM_DEPS}/dyncall/dyncall")
@@ -44,6 +72,9 @@ endif()
 
 set(XTL_TRIA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../cornerstone/Tria")
 add_library(xtl STATIC
+    $<TARGET_OBJECTS:pcre2-8-static>
+    ${XTL_TOM_SOURCES}
+    ${XTL_ZLIB_SOURCES}
     ${XTL_TRIA_DIR}/tria.c
     src/api/xtl.c
     src/api/il_api.c
@@ -137,13 +168,16 @@ if(XTL_USE_FFI)
 endif()
 target_include_directories(xtl PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${XTL_TOM_DIR}>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_include_directories(xtl PRIVATE src src/frontend src/il src/runtime src/vm)
 target_include_directories(xtl SYSTEM PRIVATE "${XTL_TRIA_DIR}")
+target_include_directories(xtl SYSTEM PRIVATE "${XTL_TOM_DIR}" "${XTL_ZLIB_DIR}"
+    "${XTL_PCRE_BINARY_DIR}" "${XTL_PCRE_SOURCE_DIR}/src")
 target_include_directories(xtl SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../firestone")
 target_include_directories(xtl SYSTEM PRIVATE "${XTL_THIRD_PARTY}/metatk/DSLtk")
-target_link_libraries(xtl PRIVATE ${CMAKE_DL_LIBS} PkgConfig::XTL_TOMMATH PkgConfig::XTL_PCRE2 ZLIB::ZLIB)
+target_link_libraries(xtl PRIVATE ${CMAKE_DL_LIBS})
 set(XTL_PC_PRIVATE_LIBS "")
 if(UNIX)
     target_link_libraries(xtl PRIVATE m)
@@ -183,9 +217,22 @@ if(XTL_USE_JIT AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
 endif()
 set(XTL_PC_UTF8PROC_REQUIREMENT "")
 if(UNIX)
-    pkg_check_modules(XTL_UTF8PROC REQUIRED IMPORTED_TARGET libutf8proc>=2.12)
-    target_link_libraries(xtl PRIVATE PkgConfig::XTL_UTF8PROC)
-    set(XTL_PC_UTF8PROC_REQUIREMENT ", libutf8proc >= 2.12")
+    if(XTL_USE_INTERNAL_UTF8PROC)
+        set(XTL_UTF8PROC_DIR "${XTL_THIRD_PARTY}/utf8proc")
+        if(NOT EXISTS "${XTL_UTF8PROC_DIR}/utf8proc.c" OR
+           NOT EXISTS "${XTL_UTF8PROC_DIR}/utf8proc_data.c" OR
+           NOT EXISTS "${XTL_UTF8PROC_DIR}/utf8proc.h")
+            message(FATAL_ERROR "Repository utf8proc sources missing at ${XTL_UTF8PROC_DIR}; supply them or set XTL_USE_INTERNAL_UTF8PROC=OFF")
+        endif()
+        target_sources(xtl PRIVATE "${XTL_UTF8PROC_DIR}/utf8proc.c")
+        target_include_directories(xtl SYSTEM PRIVATE "${XTL_UTF8PROC_DIR}")
+        target_compile_definitions(xtl PRIVATE UTF8PROC_STATIC)
+    else()
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(XTL_UTF8PROC REQUIRED IMPORTED_TARGET libutf8proc>=2.12)
+        target_link_libraries(xtl PRIVATE PkgConfig::XTL_UTF8PROC)
+        set(XTL_PC_UTF8PROC_REQUIREMENT "libutf8proc >= 2.12")
+    endif()
     target_sources(xtl PRIVATE src/interop/tcl_thread.c src/interop/tcl_environment.c
         src/interop/tcl_channels.c src/runtime/commands/filesystem.c
         src/runtime/commands/channels.c src/interop/tcl_unicode.c
@@ -266,6 +313,7 @@ install(FILES include/xtl.h include/tcl.h include/tclTomMath.h include/xtl_tcl_u
     include/xtl_tcl_environment.h include/xtl_tcl_channels.h include/xtl_tcl_zlib.h
     include/xtl_tcl_parse.h include/xtl_dialect.h include/xtl_dsl.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES "${XTL_TOM_DIR}/tommath.h" DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/xtl.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
 install(EXPORT XtlTargets FILE XtlTargets.cmake NAMESPACE Xtl:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Xtl)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/XtlConfig.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Xtl)

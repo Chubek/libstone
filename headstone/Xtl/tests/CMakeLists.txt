@@ -119,6 +119,14 @@ if(XTL_TEST_TCLSH)
   target_compile_definitions(test_differential PRIVATE XTL_TEST_TCLSH="${XTL_TEST_TCLSH}")
 endif()
 add_test(NAME differential COMMAND test_differential)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../quoinstone/latex/extensions/xtl_script_sources_test.cpp")
+  add_executable(test_quoinlatex_xtl
+    ../../../quoinstone/latex/extensions/xtl_script_sources_test.cpp
+    ../../../quoinstone/core/expander.cpp)
+  target_link_libraries(test_quoinlatex_xtl PRIVATE xtl)
+  set_target_properties(test_quoinlatex_xtl PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+  add_test(NAME quoinlatex_xtl COMMAND test_quoinlatex_xtl)
+endif()
 set_tests_properties(differential PROPERTIES SKIP_RETURN_CODE 77)
 
 if(XTL_USE_MEMTKX)
