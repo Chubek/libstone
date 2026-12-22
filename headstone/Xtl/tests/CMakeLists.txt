@@ -194,3 +194,5 @@ else()
           ${CMAKE_CURRENT_SOURCE_DIR}/../include
           $<TARGET_FILE:xtl>)
 endif()
+
+add_test(NAME protocol COMMAND xtlsh ${CMAKE_CURRENT_SOURCE_DIR}/commands/protocol.tcl)

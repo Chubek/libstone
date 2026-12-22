@@ -77,6 +77,11 @@ void Xtl_NsFree(Namespace *ns) {
         Xtl_NsFree(child);
     }
     while (ns->commands) Xtl_DestroyCommandEntry(&ns->commands);
+    while (ns->aliases) {
+        Xtl_Alias *a = ns->aliases;
+        ns->aliases = a->next;
+        dt_free(a->name); dt_free(a->target); dt_free(a);
+    }
     if (ns->publicInfo.deleteProc)
         ns->publicInfo.deleteProc(ns->publicInfo.clientData);
     for (VarEntry *v = ns->vars; v;) { VarEntry *n = v->next; Xtl_FreeVarEntry(v); v = n; }
@@ -177,18 +182,27 @@ CommandEntry *Xtl_NsCreateCommand(Namespace *ns, const char *name, Xtl_CmdProc p
     return e;
 }
 
-int Xtl_CommandLookup(Xtl_Interp *ip, const char *name, CommandEntry **out) {
+static CommandEntry *DirectLookup(Xtl_Interp *ip, const char *name) {
     char *simple = NULL;
     Namespace *ns = Xtl_NsSplitCommand(ip, name, 0, &simple);
-    *out = ns ? Xtl_NsFindCommand(ns, simple) : NULL;
-    if (*out || ip->curNs == ip->globalNs || (name[0] == ':' && name[1] == ':'))
-        return XTL_OK;
-    Namespace *saved = ip->curNs;
-    ip->curNs = ip->globalNs;
-    ns = Xtl_NsSplitCommand(ip, name, 0, &simple);
-    ip->curNs = saved;
-    if (ns) *out = Xtl_NsFindCommand(ns, simple);
-    return XTL_OK;
+    return ns ? Xtl_NsFindCommand(ns, simple) : NULL;
+}
+
+int Xtl_CommandLookup(Xtl_Interp *ip, const char *name, CommandEntry **out) {
+    *out = DirectLookup(ip, name);
+    if (*out) return XTL_OK;
+    if (ip->curNs != ip->globalNs && !(name[0] == ':' && name[1] == ':')) {
+        Namespace *saved = ip->curNs;
+        ip->curNs = ip->globalNs;
+        *out = DirectLookup(ip, name);
+        ip->curNs = saved;
+        if (*out) return XTL_OK;
+    }
+    char *expanded = NULL;
+    int status = Xtl_AliasExpand(ip, name, &expanded);
+    if (status == XTL_OK && expanded) *out = DirectLookup(ip, expanded);
+    dt_free(expanded);
+    return status;
 }
 
 static void DisableNamespace(Namespace *ns) {

@@ -82,6 +82,11 @@ typedef struct CommandEntry {
     struct CommandEntry *next;
 } CommandEntry;
 
+typedef struct Xtl_Alias {
+    char *name, *target;
+    struct Xtl_Alias *next;
+} Xtl_Alias;
+
 struct Namespace {
     Tcl_Namespace publicInfo;
     char *name;
@@ -92,6 +97,7 @@ struct Namespace {
     int deleted;
     VarEntry *vars;
     CommandEntry *commands;
+    Xtl_Alias *aliases;
 };
 
 typedef struct ChanEntry {
@@ -194,6 +200,8 @@ CommandEntry *Xtl_FindCommandEntry(Xtl_Interp *ip, const char *name);
 CommandEntry *Xtl_NsFindCommand(Namespace *ns, const char *simple);
 CommandEntry *Xtl_NsCreateCommand(Namespace *ns, const char *name, Xtl_CmdProc proc, void *cd, Xtl_CmdDeleteProc del);
 int Xtl_CommandLookup(Xtl_Interp *ip, const char *name, CommandEntry **out);
+int Xtl_AliasInit(Xtl_Interp *ip);
+int Xtl_AliasExpand(Xtl_Interp *ip, const char *name, char **expanded);
 CommandEntry *Xtl_CreateCommandEntry(Xtl_Interp *ip, const char *name,
                                     Xtl_CmdProc proc, void *cd, Xtl_CmdDeleteProc del);
 int Xtl_DeleteCommandEntry(Xtl_Interp *ip, CommandEntry *entry);

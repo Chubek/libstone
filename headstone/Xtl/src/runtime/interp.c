@@ -25,6 +25,8 @@ Xtl_Interp *Xtl_CreateInterp(void){
     }
     Xtl_RegisterBuiltins(ip);
     Xtl_TclPackageInit(ip);
+    extern int Xtl_ProtocolInit(Xtl_Interp *);
+    if (Xtl_AliasInit(ip) != XTL_OK || Xtl_ProtocolInit(ip) != XTL_OK) { Xtl_DeleteInterp(ip); return NULL; }
     extern int Xtl_ScriptDslInit(Xtl_Interp *);
     if (Xtl_ScriptDslInit(ip) != XTL_OK) { Xtl_DeleteInterp(ip); return NULL; }
 #ifndef _WIN32

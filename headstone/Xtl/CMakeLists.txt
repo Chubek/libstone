@@ -95,6 +95,9 @@ add_library(xtl STATIC
     src/runtime/variable.c
     src/runtime/frame.c
     src/runtime/namespace.c
+    src/runtime/alias.c
+    src/protocol/abnf.cpp
+    src/protocol/protocol.cpp
     src/runtime/eval.c
     src/runtime/builtins.c
     src/runtime/jit_support.c

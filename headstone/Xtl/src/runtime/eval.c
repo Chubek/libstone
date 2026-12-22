@@ -355,8 +355,8 @@ static int Invoke(Xtl_Interp *ip, Xtl_Obj ***args, size_t argc, size_t *cap) {
     CommandEntry *entry = NULL;
     Xtl_ResetResult(ip);
     const char *nameBytes = Xtl_GetString(argv[0]);
-    if (!memchr(nameBytes, '\0', (size_t)argv[0]->length))
-        Xtl_CommandLookup(ip, nameBytes, &entry);
+    if (!memchr(nameBytes, '\0', (size_t)argv[0]->length) &&
+        Xtl_CommandLookup(ip, nameBytes, &entry) != XTL_OK) return XTL_ERROR;
     if (entry) return entry->proc(entry->clientData, ip, (int)argc, argv);
 
     Xtl_CommandLookup(ip, "::unknown", &entry);
