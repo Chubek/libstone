@@ -68,6 +68,17 @@ static inline int mulib_stroke_outline(const mulib_canvas_path *src,mulib_pen pe
     size_t end=0,first=0;
     for (size_t i=0;i<src->count;i++) {
         mulib_edge e=src->edges[i];
+        if (e.start==MULIB_STROKE_DOT) {
+            double x=e.b.x-e.a.x,y=e.b.y-e.a.y,len=hypot(x,y);
+            if (pen.cap==MULIB_CAP_ROUND && !mulib_pen_disk_(dst,e.a,r)) return 0;
+            if (pen.cap==MULIB_CAP_SQUARE && len>0) {
+                x*=r/len; y*=r/len;
+                mulib_xy poly[]={{e.a.x+x-y,e.a.y+y+x},{e.a.x-x-y,e.a.y-y+x},
+                                 {e.a.x-x+y,e.a.y-y-x},{e.a.x+x+y,e.a.y+y-x}};
+                if (!mulib_pen_polygon_(dst,poly,4)) return 0;
+            }
+            continue;
+        }
         if (e.start) {
             first=end=i; phase=0;
             while (end+1<src->count&&!src->edges[end+1].start) end++;

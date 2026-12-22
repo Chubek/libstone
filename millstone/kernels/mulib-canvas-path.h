@@ -6,6 +6,9 @@
 #define MULIB_CANVAS_PATH_H
 #include "mulib-bezier.h"
 typedef struct { mulib_xy a,b; unsigned start,close; } mulib_edge;
+/* Stroke-only contour: a is the dot center and b gives the cap direction.
+ * If they coincide the dot has no defined orientation. */
+enum { MULIB_STROKE_DOT = 2 };
 typedef struct {
     mulib_edge *edges;
     size_t count,capacity,first;
@@ -35,6 +38,16 @@ static inline int mulib_path_segment(mulib_canvas_path *p,mulib_xy v)
     mulib_edge e={p->current,v,p->count==p->first,0};
     p->edges[p->count++]=e;
     p->current=v;
+    return 1;
+}
+
+static inline int mulib_path_stroke_dot(mulib_canvas_path *p,mulib_xy center,mulib_xy direction)
+{
+    if (!p||!p->edges||p->count>=p->capacity||
+        !mulib_xy_valid(center)||!mulib_xy_valid(direction)) return 0;
+    mulib_edge e={center,direction,MULIB_STROKE_DOT,0};
+    p->edges[p->count++]=e;
+    p->open=0;
     return 1;
 }
 
