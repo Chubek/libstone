@@ -223,4 +223,82 @@ proc ::xtl::oo::invoke {state method args} {
         if {[namespace exists $state]} {namespace eval $state {set __xtl_filtering 0}}
     }
 }
+# Canonical entry points for the native subset. Do not provide TclOO's package
+# name: the full TclOO package and its binary C stubs live in xtlsh-tcl91.
+namespace eval ::oo {}
+if {[namespace which -command ::oo::class] eq ""} {
+proc ::oo::class {operation args} {
+    if {$operation ne "create" || [llength $args] ni {1 2}} {
+        error "native oo::class supports create name ?definition?"
+    }
+    set definition {}
+    if {[llength $args] == 2} {set definition [lindex $args 1]}
+    return [uplevel 1 [list ::xtl::oo::class create [lindex $args 0] $definition]]
+}
+}
+# Transactional changes to methods, fields and special methods. Changing
+# inheritance after creation requires recomputing descendant linearizations;
+# reject it instead of corrupting the existing class graph.
+proc ::xtl::oo::define {name args} {
+    if {![llength $args]} {error "oo::define requires a definition"}
+    variable registry
+    set caller [uplevel 1 {namespace current}]
+    set state [lindex [resolve [list $name] $caller] 0]
+    set scratch ::xtl::oo::classes::edit[incr ::xtl::oo::serial]
+    namespace eval $scratch {
+        variable methods {}; variable fields {}; variable constructor {}; variable destructor {}
+        proc method {name arglist body} {::variable methods; dict set methods $name [list $arglist $body]}
+        proc variable {args} {
+            ::variable fields
+            foreach name $args {
+                if {![regexp {^[A-Za-z_][A-Za-z_0-9]*$} $name] || [string match __xtl_* $name]} {error "invalid object field: $name"}
+                if {$name ni $fields} {lappend fields $name}
+            }
+        }
+        proc constructor {arglist body} {::variable constructor;set constructor [list $arglist $body]}
+        proc destructor {body} {::variable destructor;set destructor [list {} $body]}
+        proc superclass {args} {error "native oo::define cannot mutate inheritance"}
+        proc mixin {args} {error "native oo::define cannot mutate mixins"}
+        proc filter {args} {error "native oo::define cannot mutate filters"}
+        proc deletemethod {args} {
+            ::variable methods
+            foreach name $args {
+                if {![dict exists $methods $name]} {error "unknown method: $name"}
+                dict unset methods $name
+            }
+        }
+        proc renamemethod {old new} {
+            ::variable methods
+            if {![dict exists $methods $old] || [dict exists $methods $new]} {error "invalid method rename"}
+            dict set methods $new [dict get $methods $old]
+            dict unset methods $old
+        }
+    }
+    try {
+        foreach field {methods fields constructor destructor} {
+            namespace eval $scratch [list set $field [namespace eval $state [list set $field]]]
+        }
+        if {[llength $args] == 1} {namespace eval $scratch [lindex $args 0]} else {
+            namespace eval $scratch [list {*}$args]
+        }
+        # A filter may not be deleted on a class that declares it.
+        set activeFilters {}
+        dict for {public klass} $registry {lappend activeFilters {*}[namespace eval $klass {set filters}]}
+        foreach f $activeFilters {
+            if {![dict exists [namespace eval $scratch {set methods}] $f] &&
+                [dict exists [namespace eval $state {set methods}] $f]} {
+                error "cannot remove an active filter: $f"
+            }
+        }
+        foreach field {methods fields constructor destructor} {
+            namespace eval $state [list set $field [namespace eval $scratch [list set $field]]]
+        }
+    } finally {namespace delete $scratch}
+    return
+}
+if {[namespace which -command ::oo::define] eq ""} {
+proc ::oo::define {name args} {
+    return [uplevel 1 [list ::xtl::oo::define $name {*}$args]]
+}
+}
 package provide xtl::oo 0.1

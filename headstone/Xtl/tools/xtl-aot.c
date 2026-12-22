@@ -2,9 +2,12 @@
 #include "il/il.h"
 #include "compiler/expr.h"
 #include "aot_integer.h"
+#include "aot_script.h"
 int main(int argc,char **argv) {
+    if(argc==5 && !strcmp(argv[1],"--script") && !strcmp(argv[3],"-o"))
+        return aot_script_file(argv[2],argv[4]);
     if(argc!=5 || strcmp(argv[1],"-e") || strcmp(argv[3],"-o")) {
-        fprintf(stderr,"usage: %s -e 'integer expression' -o file.c\n",argv[0]); return 2;
+        fprintf(stderr,"usage: %s -e 'integer expression' -o file.c | --script file.tcl -o file.c\n",argv[0]); return 2;
     }
     Xtl_ILUnit u; Xtl_ILUnitInit(&u);
     u.resultTemp=Xtl_LowerArithmetic(&u,argv[2],strlen(argv[2]),1);

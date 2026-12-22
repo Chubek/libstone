@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Parallel content-addressed builds from a declarative, argv-only task DAG."""
+import argparse
+import concurrent.futures
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def relative(text):
+    p = PurePosixPath(text)
+    if not text or p.is_absolute() or "\\" in text or ":" in text or any(x in (".", "..") for x in text.split("/")):
+        raise ValueError(f"unsafe project path: {text}")
+    return p.as_posix()
+
+def checked(root, path):
+    p = root
+    for part in PurePosixPath(path).parts:
+        p = p / part
+        if p.is_symlink():
+            raise ValueError(f"symlink in project path: {path}")
+    return p
+
+def atomic_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, filename = tempfile.mkstemp(dir=path.parent, prefix=".xtl-")
+    try:
+        with os.fdopen(fd, "w") as out:
+            json.dump(data, out, sort_keys=True, indent=2)
+            out.write("\n")
+        os.replace(filename, path)
+    finally:
+        if os.path.exists(filename):
+            os.unlink(filename)
+
+def graph(data, targets):
+    tasks = data["tasks"]
+    if not isinstance(tasks, dict) or not tasks:
+        raise ValueError("tasks must be a nonempty object")
+    producers = {}
+    paths = []
+    for name, spec in tasks.items():
+        if not isinstance(name, str) or not name:
+            raise ValueError("invalid task name")
+        deps, argv, inputs, outputs = (spec.get(k, []) for k in ("deps", "argv", "inputs", "outputs"))
+        if any(not isinstance(x, list) or not all(isinstance(v, str) and v for v in x)
+               for x in (deps, argv, inputs, outputs)) or not argv or not outputs:
+            raise ValueError(f"{name}: require string deps/argv/inputs/outputs and nonempty argv/outputs")
+        spec["deps"], spec["inputs"], spec["outputs"] = deps, [relative(p) for p in inputs], [relative(p) for p in outputs]
+        if len(set(deps)) != len(deps):
+            raise ValueError(f"{name}: duplicate dependency")
+        for p in spec["inputs"]:
+            if p.startswith(".xtlbuild/") or p == ".xtlbuild":
+                raise ValueError("reserved input path")
+        for p in spec["outputs"]:
+            if p.startswith(".xtlbuild/") or p == ".xtlbuild":
+                raise ValueError("reserved output path")
+            if p in spec["inputs"]:
+                raise ValueError(f"{name}: in-place output forbidden")
+            for q in paths:
+                if p == q or p.startswith(q + "/") or q.startswith(p + "/"):
+                    raise ValueError(f"overlapping task outputs: {p}, {q}")
+            paths.append(p)
+            producers[p] = name
+    active, order, ancestors = set(), [], {}
+    def visit(name):
+        if name in active:
+            raise ValueError(f"dependency cycle at {name}")
+        if name in ancestors:
+            return
+        if name not in tasks:
+            raise ValueError(f"unknown task {name}")
+        active.add(name)
+        parents = set(tasks[name]["deps"])
+        for dep in tasks[name]["deps"]:
+            visit(dep)
+            parents.update(ancestors[dep])
+        ancestors[name] = parents
+        active.remove(name)
+        for path in tasks[name]["inputs"]:
+            producer = producers.get(path)
+            if producer and producer not in parents:
+                raise ValueError(f"{name}: input {path} produced by undeclared dependency {producer}")
+        order.append(name)
+    for name in targets:
+        visit(name)
+    return tasks, order
+
+class Builder:
+    def __init__(self, root, spec, allow_host):
+        self.root, self.spec, self.allow_host = root, spec, allow_host
+        self.state = checked(root, ".xtlbuild")
+        self.state.mkdir(exist_ok=True)
+        self.bwrap = shutil.which("bwrap")
+        if not allow_host and not self.bwrap:
+            raise ValueError("strict builds require bubblewrap; use --allow-host only for non-hermetic builds")
+        self.toolroots = []
+        for value in spec.get("toolchains", []):
+            path = Path(value)
+            if not path.is_absolute() or not path.is_dir() or path == Path("/") or ".." in path.parts:
+                raise ValueError(f"invalid toolchain root {value}")
+            # Never grant a blanket home, project, or system configuration mount.
+            path = path.resolve()
+            if path == self.root or self.root.is_relative_to(path) or path.is_relative_to(self.root) or path in (Path("/home"), Path("/etc"), Path("/root"), Path("/tmp")):
+                raise ValueError(f"toolchain root would expose host/project files: {path}")
+            self.toolroots.append(str(path))
+        self.base_env = {"PATH": spec.get("path", "/usr/bin:/bin"), "LANG": "C", "LC_ALL": "C", "TZ": "UTC", "SOURCE_DATE_EPOCH": str(spec.get("source_date_epoch", 0))}
+    def task(self, name, task, dep_keys):
+        with tempfile.TemporaryDirectory(prefix="task-", dir=self.state) as tmp:
+            stage = Path(tmp)
+            env = dict(self.base_env)
+            custom = task.get("env", {})
+            if not isinstance(custom, dict) or not all(isinstance(k, str) and isinstance(v, str) and "=" not in k and k for k, v in custom.items()):
+                raise ValueError(f"{name}: invalid environment")
+            env.update(custom)
+            env["HOME"] = "/work/.home" if not self.allow_host else str(stage / ".home")
+            env["TMPDIR"] = "/tmp" if not self.allow_host else str(stage / ".tmp")
+            (stage / ".home").mkdir()
+            (stage / ".tmp").mkdir()
+            # Fingerprint copied inputs and use only these copies during build.
+            ih = {}
+            for p in task["inputs"]:
+                src = checked(self.root, p)
+                if not src.is_file() or src.is_symlink():
+                    raise ValueError(f"{name}: missing regular input {p}")
+                dst = stage / p
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+                ih[p] = [digest(dst), stat.S_IMODE(dst.stat().st_mode)]
+            for p in task["outputs"]:
+                (stage / p).parent.mkdir(parents=True, exist_ok=True)
+            argv = task["argv"]
+            tool = shutil.which(argv[0], path=env["PATH"])
+            if not tool:
+                raise ValueError(f"{name}: command not on declared PATH: {argv[0]}")
+            # The compiler/launcher and explicit toolchain identity contribute
+            # to the cache. User should pin toolchain contents with an identity.
+            tool = str(Path(tool).resolve())
+            key_data = [task, ih, dep_keys, self.base_env, self.spec.get("toolchain_id", ""), self.toolroots,
+                        digest(Path(tool)), self.allow_host]
+            key = hashlib.sha256(json.dumps(key_data, sort_keys=True).encode()).hexdigest()
+            state = self.state / (hashlib.sha256(name.encode()).hexdigest() + ".json")
+            if state.exists() and not state.is_symlink():
+                old = json.loads(state.read_text())
+                if old.get("key") == key and all(checked(self.root,p).is_file()
+                    and digest(checked(self.root,p)) == old.get("outputs", {}).get(p) for p in task["outputs"]):
+                    return key, "cached", ""
+            if self.allow_host:
+                cmd = [tool, *argv[1:]]
+                cwd = stage
+            else:
+                cmd = [self.bwrap, "--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
+                       "--tmpfs", "/", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
+                # Standard Linux runtime and executable toolchain mounts are
+                # read-only. No host /etc, HOME, project root or network.
+                roots = [p for p in ("/usr", "/bin", "/lib", "/lib64", *self.toolroots) if Path(p).exists()]
+                for path in dict.fromkeys(roots):
+                    cmd.extend(["--ro-bind", path, path])
+                cmd.extend(["--bind", str(stage), "/work", "--chdir", "/work"])
+                for k, v in env.items():
+                    cmd.extend(["--setenv", k, v])
+                cmd.extend(["--", tool, *argv[1:]])
+                cwd = stage
+            result = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=task.get("timeout", 3600))
+            if result.returncode:
+                raise RuntimeError(f"{name}: exited {result.returncode}\n{result.stdout}")
+            hashes = {}
+            for p in task["outputs"]:
+                src = checked(stage, p)
+                if not src.is_file() or src.is_symlink():
+                    raise RuntimeError(f"{name}: missing regular output {p}")
+                hashes[p] = digest(src)
+            for p in task["outputs"]:
+                dst = checked(self.root, p)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                fd, temp = tempfile.mkstemp(dir=dst.parent, prefix=".xtl-output-")
+                os.close(fd)
+                try:
+                    shutil.copy2(stage / p, temp)
+                    os.replace(temp, dst)
+                finally:
+                    if os.path.exists(temp):
+                        os.unlink(temp)
+            atomic_json(state, {"key": key, "outputs": hashes})
+            return key, "built", result.stdout
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("-f", "--file", default="Xtlfile.json")
+    parser.add_argument("-j", "--jobs", type=int, default=max(1, os.cpu_count() or 1))
+    parser.add_argument("--allow-host", action="store_true", help="staged builds without filesystem/network isolation")
+    parser.add_argument("--plan", action="store_true")
+    parser.add_argument("targets", nargs="*")
+    args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("jobs must be positive")
+    manifest = Path(args.file).resolve()
+    spec = json.loads(manifest.read_text())
+    targets = args.targets or [spec["default"]]
+    tasks, order = graph(spec, targets)
+    if args.plan:
+        print("\n".join(order))
+        return
+    if not args.allow_host and not spec.get("toolchain_id"):
+        raise ValueError("strict builds require a pinned toolchain_id")
+    builder = Builder(manifest.parent, spec, args.allow_host)
+    pending, running, done = set(order), {}, {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as executor:
+        while pending or running:
+            for name in order:
+                if len(running) >= args.jobs:
+                    break
+                if name in pending and all(d in done for d in tasks[name]["deps"]):
+                    pending.remove(name)
+                    future = executor.submit(builder.task, name, tasks[name], [done[d] for d in tasks[name]["deps"]])
+                    running[future] = name
+            if not running:
+                raise RuntimeError("no runnable tasks")
+            for future in concurrent.futures.wait(running, return_when=concurrent.futures.FIRST_COMPLETED).done:
+                name = running.pop(future)
+                key, status, output = future.result()
+                done[name] = key
+                print(f"{status} {name}", flush=True)
+                if output:
+                    print(output, end="" if output.endswith("\n") else "\n", flush=True)
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
+        print(f"xtlbuild: {error}", file=sys.stderr)
+        sys.exit(1)

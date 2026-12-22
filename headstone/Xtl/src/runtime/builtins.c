@@ -132,7 +132,12 @@ static int cmd_eval(void *cd, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv) {
 }
 
 int Xtl_SourceFile(Xtl_Interp *ip, const char *path) {
+#ifdef _WIN32
+    extern FILE *Xtl_WindowsOpenUtf8(const char *, const wchar_t *);
+    FILE *file = Xtl_WindowsOpenUtf8(path,L"rb");
+#else
     FILE *file = fopen(path, "rb");
+#endif
     if (!file) return Xtl_SetError(ip, "couldn't read file \"%s\": %s", path, strerror(errno));
     size_t length = 0, capacity = 4096;
     char *buffer = dt_malloc(capacity);
@@ -313,6 +318,9 @@ void Xtl_RegisterBuiltins(Xtl_Interp *ip){
     Xtl_ChannelsCmdInit(ip);
     Xtl_CreateObjCommand(ip,"unicode",cmd_unicode,NULL,NULL);
     Xtl_CreateObjCommand(ip,"encoding",Xtl_EncodingObjCmd,NULL,NULL);
+#else
+    extern int Xtl_WindowsFilesystemInit(Xtl_Interp *);
+    Xtl_WindowsFilesystemInit(ip);
 #endif
     Xtl_RegisterMathFunctions(ip);
 }

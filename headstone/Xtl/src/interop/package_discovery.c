@@ -1,11 +1,16 @@
 #include "internal.h"
 #include "tcl.h"
 
+#ifndef _WIN32
 #include <dirent.h>
+#include <unistd.h>
+#else
+extern FILE *Xtl_WindowsOpenUtf8(const char *, const wchar_t *);
+extern void Xtl_WindowsScanPackageDirs(Xtl_Interp *,const char *,void (*)(Xtl_Interp *,const char *));
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 /* Indexes are evaluated in a procedure frame, as in Tcl: $dir is local,
  * while explicit global declarations in the index still work. */
@@ -17,8 +22,15 @@ static void source_index(Tcl_Interp *interp, const char *dir) {
     Tcl_DStringAppend(&path, "pkgIndex.tcl", -1);
     Tcl_DString translated;
     Tcl_DStringInit(&translated);
+#ifdef _WIN32
+    FILE *probe=Xtl_WindowsOpenUtf8(Tcl_DStringValue(&path),L"rb");
+    int readable=probe!=NULL;
+    if(probe)fclose(probe);
+#else
     const char *filename = Tcl_TranslateFileName(NULL, Tcl_DStringValue(&path), &translated);
-    if (filename && access(filename, R_OK) == 0) {
+    int readable=filename && access(filename,R_OK)==0;
+#endif
+    if (readable) {
         Tcl_DStringInit(&command);
         Tcl_DStringAppend(&command, "::xtl_pkg_source", -1);
         Tcl_DStringAppendElement(&command, dir);
@@ -34,6 +46,9 @@ static void source_index(Tcl_Interp *interp, const char *dir) {
 }
 
 static void scan_dir(Tcl_Interp *interp, const char *dir) {
+#ifdef _WIN32
+    Xtl_WindowsScanPackageDirs(interp,dir,source_index);
+#else
     Tcl_DString translated;
     Tcl_DStringInit(&translated);
     const char *path = Tcl_TranslateFileName(NULL, *dir ? dir : ".", &translated);
@@ -53,6 +68,7 @@ static void scan_dir(Tcl_Interp *interp, const char *dir) {
         closedir(stream);
     }
     Tcl_DStringFree(&translated);
+#endif
     source_index(interp, dir);
 }
 

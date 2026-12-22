@@ -19,7 +19,9 @@ Extensions can include Xtl's `tcl.h` and link to `libxtl` or the CMake target
 interpreter and command lifecycle, evaluation and results, variables, strings,
 byte arrays, lists, dictionaries, numeric conversions, allocators, hash tables,
 packages, and timer/idle/event queues. Xtl uses its own interpreter and object
-representations. It does not expose Tcl's binary extension stubs ABI.
+representations. It does not expose Tcl's binary extension stubs ABI. A separate executable,
+`xtlsh-tcl91`, runs the actual upstream Tcl 9.1 runtime and supports its
+binary ABI; see [extended runtime and tooling](phase4-completion.md).
 
 In the shell, `xtlsh script.tcl args...` sets `argv`, `argc`, `argv0` and
 `tcl_interactive`. Interactive POSIX builds use TTyPack by default.
@@ -49,7 +51,7 @@ remaining. On POSIX, the default package-unknown handler scans `auto_path`
 entries and their immediate children for `pkgIndex.tcl`, including paths
 added by an index. The configured Xtl library directory (or `XTL_LIBRARY`) is appended to the search path so installed Xtl packages can be required. Tcl module paths, full default `auto_path` initialization,
 `TCLLIBPATH` normalization, and some duplicate-index and error-reporting
-details remain incomplete. Package discovery on other platforms and the full
+details remain incomplete. Windows now has native file and package-discovery paths, but parity and the full
 command and C API inventories in `man/` remain open. The differential tests compare selected
 results and completion classes; exact error messages and stack metadata can
 differ.

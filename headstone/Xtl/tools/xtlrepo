@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Fetch exact, SHA-256-pinned Xtl packages from HTTPS JSON repositories."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import stat
+import sys
+import tempfile
+import urllib.parse
+import urllib.request
+import zipfile
+
+MAX_INDEX = 8 * 1024 * 1024
+MAX_ARCHIVE = 128 * 1024 * 1024
+MAX_EXPANDED = 256 * 1024 * 1024
+
+def check_url(url, local):
+    p = urllib.parse.urlsplit(url)
+    if p.scheme == "https" and p.hostname and not p.username and not p.password:
+        return
+    if local and p.scheme == "file" and not p.netloc:
+        return
+    raise ValueError("repository and archive URLs must use HTTPS (file fixtures require --allow-file)")
+
+class Redirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check_url(newurl, False)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+def fetch(url, limit, local):
+    check_url(url, local)
+    with urllib.request.build_opener(Redirect()).open(url, timeout=30) as f:
+        check_url(f.geturl(), local)
+        data = f.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("download exceeds size limit")
+    return data
+
+def name_version(name, version):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*(?:[ab][0-9]+)?", version):
+        raise ValueError("invalid package name or version")
+
+def valid_hash(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[a-fA-F0-9]{64}",value):
+        raise ValueError("invalid SHA-256")
+    return value.lower()
+
+def resolve(args):
+    name_version(args.name, args.version)
+    if args.lock and Path(args.lock).exists():
+        entry=json.loads(Path(args.lock).read_text())
+        if entry.get("name") != args.name or entry.get("version") != args.version or entry.get("repository") != args.repository:
+            raise ValueError("lock file does not describe this request")
+        valid_hash(entry["sha256"]); check_url(entry["url"],args.allow_file)
+        return entry
+    data=fetch(args.repository,MAX_INDEX,args.allow_file)
+    if args.index_sha256 and hashlib.sha256(data).hexdigest()!=valid_hash(args.index_sha256):
+        raise ValueError("index checksum mismatch")
+    item=json.loads(data)["packages"][args.name][args.version]
+    url=urllib.parse.urljoin(args.repository,item["url"])
+    check_url(url,args.allow_file)
+    return {"name":args.name,"version":args.version,"repository":args.repository,"url":url,"sha256":valid_hash(item["sha256"])}
+
+def extract(archive, target):
+    total=0; seen=set()
+    with zipfile.ZipFile(archive) as z:
+        if len(z.infolist())>10000:
+            raise ValueError("too many archive members")
+        for info in z.infolist():
+            name=info.filename.rstrip("/")
+            p=PurePosixPath(name)
+            if not name or p.is_absolute() or "\\" in name or ":" in name or any(k in ("", ".", "..") for k in name.split("/")):
+                raise ValueError(f"unsafe archive member {name}")
+            for part in p.parts:
+                if (part.endswith((".", " ")) or any(ord(c)<32 or c in '<>"|?*' for c in part)
+                    or re.fullmatch(r"(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])",part.split(".")[0],re.I)):
+                    raise ValueError(f"unsafe archive member {name}")
+            key=name.casefold()
+            if key in seen:
+                raise ValueError(f"duplicate archive member {name}")
+            seen.add(key)
+            mode=(info.external_attr >> 16)&0xffff
+            if stat.S_IFMT(mode) not in (0,stat.S_IFREG,stat.S_IFDIR):
+                raise ValueError("archive contains symlink or special file")
+            total+=info.file_size
+            if total>MAX_EXPANDED:
+                raise ValueError("expanded archive too large")
+            dst=target.joinpath(*p.parts)
+            if info.is_dir():
+                dst.mkdir(parents=True,exist_ok=True)
+            else:
+                dst.parent.mkdir(parents=True,exist_ok=True)
+                with z.open(info) as inp,dst.open("xb") as out:
+                    shutil.copyfileobj(inp,out)
+                if mode & 0o111:
+                    dst.chmod(0o755)
+    if not (target/"pkgIndex.tcl").is_file():
+        raise ValueError("package must contain root pkgIndex.tcl")
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("repository")
+    p.add_argument("name")
+    p.add_argument("version")
+    p.add_argument("--store",required=True)
+    p.add_argument("--lock")
+    p.add_argument("--index-sha256")
+    p.add_argument("--allow-file",action="store_true",help="local fixture repositories only")
+    args=p.parse_args()
+    entry=resolve(args)
+    archive=fetch(entry["url"],MAX_ARCHIVE,args.allow_file)
+    if hashlib.sha256(archive).hexdigest()!=valid_hash(entry["sha256"]):
+        raise ValueError("archive SHA-256 mismatch")
+    root=Path(args.store).resolve()
+    root.mkdir(parents=True,exist_ok=True)
+    target=root/f'{args.name}-{args.version}'
+    if target.exists() or target.is_symlink():
+        raise ValueError("package version already installed")
+    with tempfile.TemporaryDirectory(prefix=".xtl-stage-",dir=root) as tmp:
+        stage=Path(tmp)/"package"; stage.mkdir()
+        file=Path(tmp)/"download.zip";file.write_bytes(archive)
+        extract(file,stage)
+        # A concurrent installer cannot silently replace a nonempty directory.
+        stage.rename(target)
+    if args.lock and not Path(args.lock).exists():
+        with Path(args.lock).open("x") as f:
+            json.dump(entry,f,indent=2,sort_keys=True);f.write("\n")
+    print(target)
+
+if __name__=="__main__":
+    try:
+        main()
+    except (OSError,ValueError,TypeError,KeyError,zipfile.BadZipFile) as e:
+        print(f"xtlrepo: {e}",file=sys.stderr);sys.exit(1)

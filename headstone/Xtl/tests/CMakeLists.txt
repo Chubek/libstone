@@ -1,3 +1,11 @@
+# C tests use assert for both checks and calls under test. Keep those
+# operations enabled even when the library is built in Release mode.
+if(MSVC)
+  add_compile_options(/UNDEBUG)
+else()
+  add_compile_options(-UNDEBUG)
+endif()
+
 add_executable(test_basic test_basic.c)
 target_link_libraries(test_basic PRIVATE xtl)
 add_test(NAME basic COMMAND test_basic)
@@ -196,3 +204,20 @@ else()
 endif()
 
 add_test(NAME protocol COMMAND xtlsh ${CMAKE_CURRENT_SOURCE_DIR}/commands/protocol.tcl)
+
+# Phase 4: native stack switching, hot procedure compilation, package tooling.
+add_test(NAME phase4_runtime COMMAND xtlsh
+    ${CMAKE_CURRENT_SOURCE_DIR}/phase4/runtime.tcl
+    ${CMAKE_CURRENT_SOURCE_DIR}/../library/oo-subset.tcl)
+add_executable(test_coro_lifecycle phase4/coro_lifecycle.c)
+target_link_libraries(test_coro_lifecycle PRIVATE xtl)
+add_test(NAME phase4_coro_lifecycle COMMAND test_coro_lifecycle)
+if(UNIX AND NOT APPLE)
+  find_package(Python3 QUIET COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME phase4_tooling COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/phase4/tooling.py
+      ${CMAKE_CURRENT_SOURCE_DIR}/.. $<TARGET_FILE:xtlsh>
+      $<TARGET_FILE:xtl-aot> $<TARGET_FILE:xtl> ${CMAKE_C_COMPILER} ${XTL_USE_FFI})
+  endif()
+endif()

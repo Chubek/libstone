@@ -245,6 +245,7 @@ int Xtl_EvalProcBody(Xtl_Interp *ip, ProcDef *pd, int objc, Xtl_Obj *const *objv
 void Xtl_ReleaseProc(void *data) {
     ProcDef *pd = data;
     if (--pd->refCount) return;
+    Xtl_ProcJitFree(pd);
     dt_free(pd->name);
     dt_free(pd->args);
     dt_free(pd->body);
@@ -252,7 +253,10 @@ void Xtl_ReleaseProc(void *data) {
 }
 
 static int EvalBody(Xtl_Interp *ip, void *script) {
-    return Xtl_Eval(ip, script);
+    return Xtl_Eval(ip,script);
+}
+static int EvalJitProcBody(Xtl_Interp *ip,void *definition) {
+    return Xtl_JitProcBody(ip,(ProcDef*)definition);
 }
 
 static int InvokeProc(void *data, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv) {
@@ -262,7 +266,7 @@ static int InvokeProc(void *data, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv
     Xtl_CommandLookup(ip, objv[0]->bytes, &entry);
     if (entry && entry->proc == InvokeProc && entry->clientData == pd)
         pd->ns = entry->ns;
-    int rc = Xtl_EvalProcBody(ip, pd, objc, objv, EvalBody, pd->body);
+    int rc = Xtl_EvalProcBody(ip, pd, objc, objv, EvalJitProcBody, pd);
     Xtl_ReleaseProc(pd);
     return rc;
 }

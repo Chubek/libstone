@@ -118,6 +118,8 @@ struct ProcDef {
     char *body;
     Namespace *ns;
     int refCount;
+    unsigned long jitHits;
+    struct Xtl_ProcJit *jit;
 };
 
 struct Xtl_Interp {
@@ -130,6 +132,7 @@ struct Xtl_Interp {
     Namespace *retiredNamespaces;
     CallFrame *frame;
     int evalDepth;
+    struct Xtl_Coroutine *coroutine, *coroutines;
     Tcl_Size recursionLimit;
     int deleted;
     int allowExceptions;
@@ -152,6 +155,7 @@ struct Xtl_Interp {
     unsigned long guardEpoch;   /* bumped on any command (re)definition */
     unsigned long varEpoch;     /* bumped on any global-variable write */
     int profileOn;
+    unsigned long jitThreshold, jitCompiled, jitNativeRuns, jitIlRuns;
     struct ProfileEntry *profile;  /* per-command execution counts */
     Xtl_HotProc hotProc;     /* fires when a count reaches hotThreshold */
     unsigned long hotThreshold;
@@ -201,6 +205,13 @@ CommandEntry *Xtl_NsFindCommand(Namespace *ns, const char *simple);
 CommandEntry *Xtl_NsCreateCommand(Namespace *ns, const char *name, Xtl_CmdProc proc, void *cd, Xtl_CmdDeleteProc del);
 int Xtl_CommandLookup(Xtl_Interp *ip, const char *name, CommandEntry **out);
 int Xtl_AliasInit(Xtl_Interp *ip);
+int Xtl_CoroutineInit(Xtl_Interp *ip);
+int Xtl_ProcJitInit(Xtl_Interp *ip);
+int Xtl_JitProcBody(Xtl_Interp *ip, ProcDef *pd);
+void Xtl_ProcJitFree(ProcDef *pd);
+int Xtl_CoroutineInfo(Xtl_Interp *ip);
+int Xtl_CoroutineCancelled(Xtl_Interp *ip);
+void Xtl_CoroutineShutdown(Xtl_Interp *ip);
 int Xtl_AliasExpand(Xtl_Interp *ip, const char *name, char **expanded);
 CommandEntry *Xtl_CreateCommandEntry(Xtl_Interp *ip, const char *name,
                                     Xtl_CmdProc proc, void *cd, Xtl_CmdDeleteProc del);

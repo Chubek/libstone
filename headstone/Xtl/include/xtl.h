@@ -130,6 +130,12 @@ void Xtl_FreeParseError(char *errMsg);
  * case for dispatch), else NULL (borrowed). */
 const char *Xtl_CommandHead(const Xtl_Command *cmd);
 
+/* Generated native bodies call pre-parsed commands; dynamic lookup and
+ * Tcl substitutions retain the interpreter's normal semantics. */
+typedef int (*Xtl_NativeBody)(Xtl_Interp *, void *);
+int Xtl_RunNativeBody(Xtl_Interp *, Xtl_NativeBody, void *);
+int Xtl_RunPreparedCommand(Xtl_Interp *, const Xtl_Command *);
+
 /* Execution profiling (loop/hotness input for trace-based JIT tiers).
  * Counts live per interpreter while enabled; enabling never changes
  * semantics. The hot callback fires synchronously when a command's count

@@ -1,6 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
 project(Xtl VERSION 0.1.0 LANGUAGES C CXX)
-enable_language(ASM)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -9,18 +8,34 @@ set(CMAKE_C_EXTENSIONS OFF)
 include(GNUInstallDirs)
 include(CTest)
 include(CMakePackageConfigHelpers)
+option(XTL_TCL91_COMPAT_ONLY "Build the real upstream Tcl 9.1 ABI compatibility executable only" OFF)
+option(XTL_BUILD_TCL91_COMPAT "Also build xtlsh-tcl91 against upstream Tcl 9.1" OFF)
+if(XTL_TCL91_COMPAT_ONLY OR XTL_BUILD_TCL91_COMPAT)
+    include(cmake/Tcl91Compat.cmake)
+    if(XTL_TCL91_COMPAT_ONLY)
+        return()
+    endif()
+endif()
+enable_language(ASM)
 find_package(Threads REQUIRED)
 
 option(XTL_USE_MEMTKX "Use MemTKX for memory management and GC" ON)
 option(XTL_USE_TTYPACK "Use TTyPack for the interactive POSIX shell and local IPC" ${UNIX})
 option(XTL_USE_ISOCLINE "Use isocline for interactive editing when TTyPack is disabled" ON)
 option(XTL_USE_JIT "Compile hot IL traces with Sandstone on Linux x86-64" ON)
+option(XTL_USE_BASELINE_JIT "Enable native prepared-command procedure code on Linux x86-64" ON)
 option(XTL_USE_DYNAMO "Use Dynamo identity rewrites in native IL traces" ON)
 option(XTL_USE_FFI "Enable native shared-library loading and dyncall" ${UNIX})
 option(XTL_USE_INTERNAL_UTF8PROC "Compile repository utf8proc into Xtl" ON)
 
-add_compile_options(-Wall -Wextra -Wpedantic -Wno-unused-parameter)
-add_compile_definitions(_GNU_SOURCE _DEFAULT_SOURCE _POSIX_C_SOURCE=200809L)
+if(MSVC)
+    add_compile_options(/W3)
+else()
+    add_compile_options(-Wall -Wextra -Wpedantic -Wno-unused-parameter)
+endif()
+if(UNIX)
+    add_compile_definitions(_GNU_SOURCE _DEFAULT_SOURCE _POSIX_C_SOURCE=200809L)
+endif()
 
 set(XTL_THIRD_PARTY "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party")
 set(XTL_PCRE_DIR "${XTL_THIRD_PARTY}/libglr/third_party/PCRE2")
@@ -96,6 +111,7 @@ add_library(xtl STATIC
     src/runtime/frame.c
     src/runtime/namespace.c
     src/runtime/alias.c
+    src/runtime/coroutine.c
     src/protocol/abnf.cpp
     src/protocol/protocol.cpp
     src/runtime/eval.c
@@ -130,36 +146,41 @@ add_library(xtl STATIC
     src/il/typeinfer.c
     src/vm/execute.c
     src/vm/trace_jit.cpp
+    src/vm/proc_jit.c
     src/interop/tcl_compat.c
     src/interop/tcl_async.c
     src/interop/tcl_format.c
     src/interop/tcl_event.c
     src/interop/tcl_hash.c
     src/interop/tcl_package.c
+    src/interop/package_discovery.c
     src/interop/tcl_parse.c
     src/interop/tcl_util.c
     src/interop/tcl_zlib.c
 )
 add_library(Xtl::xtl ALIAS xtl)
+if(XTL_USE_BASELINE_JIT)
+    target_compile_definitions(xtl PRIVATE XTL_BASELINE_JIT=1)
+endif()
 option(XTL_USE_MILLSTONE_GRAPH "Expose the checked Millstone graph package" ON)
 if(XTL_USE_MILLSTONE_GRAPH)
     target_sources(xtl PRIVATE src/interop/millstone_graph.c)
     target_compile_definitions(xtl PRIVATE XTL_HAS_MILLSTONE_GRAPH=1)
 endif()
 set_target_properties(xtl PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_definitions(xtl PRIVATE XTL_DEFAULT_LIBRARY="${CMAKE_INSTALL_FULL_DATADIR}/xtl/library")
 if(WIN32)
+    target_link_libraries(xtl PRIVATE ws2_32)
     target_sources(xtl PRIVATE
         src/platform/windows/init.c
         src/platform/windows/file.c
         src/platform/windows/socket.c
     )
 else()
-    target_compile_definitions(xtl PRIVATE XTL_DEFAULT_LIBRARY="${CMAKE_INSTALL_FULL_DATADIR}/xtl/library")
     target_sources(xtl PRIVATE
         src/platform/unix/init.c
         src/platform/unix/file.c
         src/platform/unix/socket.c
-        src/interop/package_discovery.c
     )
 endif()
 if(XTL_USE_FFI)
@@ -328,4 +349,4 @@ install(EXPORT XtlTargets FILE XtlTargets.cmake NAMESPACE Xtl:: DESTINATION ${CM
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/XtlConfig.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Xtl)
 
 install(DIRECTORY library/ DESTINATION ${CMAKE_INSTALL_DATADIR}/xtl/library)
-install(PROGRAMS tools/xtlproject DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(PROGRAMS tools/xtlproject tools/xtlbuild tools/xtlrepo tools/xtl-kbind DESTINATION ${CMAKE_INSTALL_BINDIR})

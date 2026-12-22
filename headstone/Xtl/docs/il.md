@@ -106,3 +106,15 @@ multiplication, floor division, divisor-signed remainder and bitwise
 AND/OR/XOR. Zero divisors, noncanonical command-line integers and native
 overflow fail explicitly with status 3. It does not silently truncate Tcl
 bignums; arbitrary Tcl programs still need the evaluator.
+
+## General script AOT and hot procedures
+
+`xtl-aot --script program.tcl -o program.c` emits parsed command data
+and straight-line native C command dispatch. The generated program links
+to Xtl; dynamic code, substitutions and commands continue using the
+runtime. This is separate from the standalone arithmetic output above.
+
+The opt-in `xtl::jit enable ?threshold?` command enables the Linux x86-64
+native procedure tier, including general prepared command sequences and
+the existing arithmetic specialization. See [extended runtime and tooling](phase4-completion.md)
+for invocation, scope and limitations.

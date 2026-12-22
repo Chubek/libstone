@@ -4,9 +4,7 @@
 #include <string.h>
 #include <limits.h>
 
-#ifndef _WIN32
 void Xtl_PackageDiscoveryInit(Xtl_Interp *ip);
-#endif
 
 #ifdef XTL_HAS_MILLSTONE_GRAPH
 int Xtl_MillstoneGraphInit(Xtl_Interp *);
@@ -26,12 +24,10 @@ Xtl_Interp *Xtl_CreateInterp(void){
     Xtl_RegisterBuiltins(ip);
     Xtl_TclPackageInit(ip);
     extern int Xtl_ProtocolInit(Xtl_Interp *);
-    if (Xtl_AliasInit(ip) != XTL_OK || Xtl_ProtocolInit(ip) != XTL_OK) { Xtl_DeleteInterp(ip); return NULL; }
+    if (Xtl_AliasInit(ip) != XTL_OK || Xtl_CoroutineInit(ip) != XTL_OK || Xtl_ProcJitInit(ip) != XTL_OK || Xtl_ProtocolInit(ip) != XTL_OK) { Xtl_DeleteInterp(ip); return NULL; }
     extern int Xtl_ScriptDslInit(Xtl_Interp *);
     if (Xtl_ScriptDslInit(ip) != XTL_OK) { Xtl_DeleteInterp(ip); return NULL; }
-#ifndef _WIN32
     Xtl_PackageDiscoveryInit(ip);
-#endif
 #ifdef XTL_HAS_MILLSTONE_GRAPH
     if (Xtl_MillstoneGraphInit(ip) != XTL_OK) { Xtl_DeleteInterp(ip); return NULL; }
 #endif
@@ -58,8 +54,11 @@ static void DeleteInterpStorage(void *data) {
 
 void Xtl_DeleteInterp(Xtl_Interp *ip) {
     if (!ip || ip->deleted) return;
+    Tcl_Preserve(ip);
     ip->deleted = 1;
+    Xtl_CoroutineShutdown(ip);
     Tcl_EventuallyFree(ip, DeleteInterpStorage);
+    Tcl_Release(ip);
 }
 
 int Xtl_EvalBegin(Xtl_Interp *ip) {

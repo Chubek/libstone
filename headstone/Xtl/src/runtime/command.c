@@ -225,7 +225,7 @@ static int cmd_info(void *cd, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv) {
 #ifndef _WIN32
         "nameofexecutable",
 #endif
-        "args", "body", "default", "level",
+        "args", "body", "default", "level", "coroutine",
         NULL
     };
     enum { CMDCOUNT, COMMANDS, COMPLETE, EXISTS, GLOBALS, LOCALS,
@@ -233,7 +233,7 @@ static int cmd_info(void *cd, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv) {
 #ifndef _WIN32
            NAMEOFEXECUTABLE,
 #endif
-           ARGS, BODY, DEFAULT, LEVEL };
+           ARGS, BODY, DEFAULT, LEVEL, COROUTINE };
     if (objc < 2) return Xtl_WrongArgs(ip, "info subcommand ?arg ...?");
     int option;
     if (Tcl_GetIndexFromObj(ip, objv[1], options, "subcommand", 0, &option) != TCL_OK)
@@ -241,6 +241,10 @@ static int cmd_info(void *cd, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv) {
     if (option == ARGS || option == BODY || option == DEFAULT)
         return InfoProcedure(ip, option == ARGS ? 0 : option == BODY ? 1 : 2, objc, objv);
     if (option == LEVEL) return InfoLevel(ip, objc, objv);
+    if (option == COROUTINE) {
+        if (objc != 2) return Xtl_WrongArgs(ip,"info coroutine");
+        return Xtl_CoroutineInfo(ip);
+    }
     if (option == COMMANDS || option == PROCS || option == GLOBALS ||
         option == LOCALS || option == VARS) {
         if (objc > 3)

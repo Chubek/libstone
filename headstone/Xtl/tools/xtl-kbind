@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Generate Xtl C extensions from compiler-checked Millstone C declarations.
+
+GCC -aux-info supplies the actual target/preprocessor-resolved function
+declarations. Unsupported signatures are inventoried rather than cast to
+untyped pointers. One translation unit/package per kernel avoids most macro
+and symbol conflicts.
+"""
+import argparse
+import concurrent.futures
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+SIGNED = {
+    "signed char":("SCHAR_MIN","SCHAR_MAX"), "char":("CHAR_MIN","CHAR_MAX"),
+    "short int":("SHRT_MIN","SHRT_MAX"), "short":("SHRT_MIN","SHRT_MAX"),
+    "int":("INT_MIN","INT_MAX"), "long int":("LONG_MIN","LONG_MAX"),
+    "long":("LONG_MIN","LONG_MAX"), "long long int":("LLONG_MIN","LLONG_MAX"),
+    "long long":("LLONG_MIN","LLONG_MAX"), "ptrdiff_t":("PTRDIFF_MIN","PTRDIFF_MAX"),
+}
+UNSIGNED = {
+    "unsigned char":"UCHAR_MAX", "short unsigned int":"USHRT_MAX", "unsigned short":"USHRT_MAX",
+    "unsigned short int":"USHRT_MAX", "unsigned int":"UINT_MAX", "unsigned":"UINT_MAX",
+    "long unsigned int":"ULONG_MAX", "unsigned long":"ULONG_MAX", "unsigned long int":"ULONG_MAX",
+    "long long unsigned int":"ULLONG_MAX", "unsigned long long":"ULLONG_MAX",
+    "unsigned long long int":"ULLONG_MAX", "size_t":"SIZE_MAX",
+}
+for bits in (8,16,32,64):
+    SIGNED[f"int{bits}_t"]=(f"INT{bits}_MIN",f"INT{bits}_MAX")
+    UNSIGNED[f"uint{bits}_t"]=f"UINT{bits}_MAX"
+
+def norm(s):
+    return " ".join(s.replace("*"," * ").split())
+def parameter(s):
+    t=norm(s)
+    if t.startswith("const ") and "*" not in t:
+        t=t[6:]
+    if t in SIGNED or t in UNSIGNED or t in ("float","double","bool","_Bool","void","...") or t.endswith("*"):
+        return t
+    m=re.match(r"(.+?) ([A-Za-z_]\w*)$",t)
+    if m and (m[1] in SIGNED or m[1] in UNSIGNED or m[1] in ("float","double","bool","_Bool") or m[1].endswith("*")):
+        return m[1]
+    return t
+def ident(s):
+    return re.sub("[^A-Za-z0-9_]","_",s)
+def declaration(line, header):
+    m=re.match(r"/\*\s+(.*?):\d+:[A-Z]+\s+\*/\s+(?:extern|static)\s+(.+?)\s+(mulib_\w+)\s*\((.*?)\);",line)
+    if not m or Path(m[1]).name!=header.name:
+        return None
+    return norm(m[2]),m[3],[parameter(x) for x in m[4].split(",")] if m[4] and m[4]!="void" else []
+def kind(t):
+    if t in SIGNED:return "signed"
+    if t in UNSIGNED:return "unsigned"
+    if t in ("float","double"):return "float"
+    if t in ("_Bool","bool"):return "bool"
+    if t=="void":return "void"
+    return None
+
+def wrapper(pkg, ret, func, params, byte_pairs):
+    result_kind=kind(ret)
+    if result_kind is None:
+        return None,"unsupported return type "+ret
+    code=[]; args=[]; pos=1; i=0
+    while i<len(params):
+        t=params[i]; k=kind(t); var=f"a{i}"
+        if byte_pairs and t in ("const void *","const unsigned char *","const uint8_t *","const char *") and i+1<len(params) and params[i+1]=="size_t":
+            code.append(f"  Tcl_Size n{i}=0; unsigned char *{var}=Tcl_GetBytesFromObj(ip,objv[{pos}],&n{i}); if(!{var})return TCL_ERROR;")
+            args.extend([f"({t}){var}",f"(size_t)n{i}"]); i+=2; pos+=1
+            continue
+        if k not in ("signed","unsigned","float","bool"):
+            return None,"unsupported parameter type "+t
+        if k=="signed":
+            lo,hi=SIGNED[t]
+            code.append(f"  Tcl_WideInt v{i}; if(Tcl_GetWideIntFromObj(ip,objv[{pos}],&v{i})!=TCL_OK)return TCL_ERROR; if(v{i}<(Tcl_WideInt){lo} || v{i}>(Tcl_WideInt){hi})return range_error(ip);")
+        elif k=="unsigned":
+            hi=UNSIGNED[t]
+            code.append(f"  Tcl_WideUInt v{i}; if(Tcl_GetWideUIntFromObj(ip,objv[{pos}],&v{i})!=TCL_OK)return TCL_ERROR; if(v{i}>(Tcl_WideUInt){hi})return range_error(ip);")
+        elif k=="float":
+            code.append(f"  double v{i}; if(Tcl_GetDoubleFromObj(ip,objv[{pos}],&v{i})!=TCL_OK)return TCL_ERROR;")
+            if t=="float":code.append(f"  if(isfinite(v{i}) && (v{i}>FLT_MAX || v{i}<-FLT_MAX))return range_error(ip);")
+        else:
+            code.append(f"  int v{i}; if(Tcl_GetBooleanFromObj(ip,objv[{pos}],&v{i})!=TCL_OK)return TCL_ERROR;")
+        args.append(f"({t})v{i}"); i+=1;pos+=1
+    call=f"{func}({','.join(args)})"
+    expr={"signed":f"Tcl_NewWideIntObj((Tcl_WideInt){call})",
+          "unsigned":f"Tcl_NewWideUIntObj((Tcl_WideUInt){call})",
+          "float":f"Tcl_NewDoubleObj((double){call})",
+          "bool":f"Tcl_NewBooleanObj({call})"}
+    code.insert(0,f"static int wrap_{func}(ClientData cd,Tcl_Interp *ip,int objc,Tcl_Obj *const *objv){{\n  (void)cd; if(objc!={pos}){{Tcl_WrongNumArgs(ip,1,objv,\"{pos-1} typed argument(s)\");return TCL_ERROR;}}")
+    if result_kind=="void":
+        code.append(f"  {call}; Tcl_ResetResult(ip); return TCL_OK;\n}}")
+    else:
+        code.append(f"  Tcl_Obj *r={expr[result_kind]}; if(!r)return TCL_ERROR; Tcl_SetObjResult(ip,r);return TCL_OK;\n}}")
+    return "\n".join(code),None
+
+def generate(header,args,root,output):
+    stem=header.stem.removeprefix("mulib-")
+    pkg="millstone::"+stem
+    record={"kernel":header.name,"package":pkg,"bound":[],"unsupported":[]}
+    with tempfile.TemporaryDirectory(prefix="xtl-kbind-") as work:
+        source=Path(work)/"probe.c"; aux=Path(work)/"probe.aux"
+        source.write_text(f'#include "{header.name}"\n')
+        p=subprocess.run([args.cc,*args.cflag,"-std=c11","-I",str(root),"-fsyntax-only","-aux-info",str(aux),str(source)],capture_output=True,text=True,errors="replace",timeout=60)
+        if p.returncode or not aux.exists():
+            record.update(status="compiler-rejected",diagnostic=p.stderr[-3000:]);return record
+        decls={}
+        for line in aux.read_text(errors="replace").splitlines():
+            d=declaration(line,header)
+            if d:decls[d[1]]=d
+    code=[]; names=[]
+    for ret,func,params in decls.values():
+        c,error=wrapper(pkg,ret,func,params,args.byte_pairs)
+        sig={"name":func,"return":ret,"parameters":params}
+        if error:record["unsupported"].append({**sig,"reason":error})
+        else:code.append(c); names.append(func);record["bound"].append(sig)
+    if not names:
+        record["status"]="no-safe-signatures";return record
+    folder=output/stem; folder.mkdir(parents=True,exist_ok=True)
+    # Define a conventional implementation macro only when declared by the
+    # actual header; static inline-only headers need no macro.
+    macro="MULIB_IMPL_"+ident(stem).upper()
+    header_text=header.read_text(errors="replace")
+    pre=f"#define {macro}\n" if re.search(r"\b"+re.escape(macro)+r"\b",header_text) else ""
+    init="Millstone_"+ident(stem)+"_Init"
+    code_out=folder/"binding.c"
+    code_out.write_text('/* Generated by xtl-kbind; regenerate, do not edit. */\n#include "tcl.h"\n#include <stdint.h>\n#include <stddef.h>\n#include <limits.h>\n#include <float.h>\n#include <math.h>\n'+pre+f'#include "{header.name}"\n'
+       '#if defined(_WIN32)\n#define EXPORT __declspec(dllexport)\n#else\n#define EXPORT __attribute__((visibility("default")))\n#endif\n'
+       'static int range_error(Tcl_Interp*ip){Tcl_SetObjResult(ip,Tcl_NewStringObj("kernel argument out of range",-1));return TCL_ERROR;}\n'
+       +"\n".join(code)+f'\nEXPORT int {init}(Tcl_Interp *ip){{\n'
+       +"\n".join(f'  if(!Tcl_CreateObjCommand(ip,"::{pkg}::{fn}",wrap_{fn},NULL,NULL))return TCL_ERROR;' for fn in names)
+       +f'\n  return Tcl_PkgProvide(ip,"{pkg}","1.0");\n}}\n')
+    # Tcl explicit symbol bypasses capitalization/inference; extension suffix
+    # supplied by compiler/platform rather than assuming Linux at load time.
+    ext=".dll" if os.name=="nt" else ".dylib" if sys.platform=="darwin" else ".so"
+    lib="binding"+ext
+    (folder/"pkgIndex.tcl").write_text(f'package ifneeded {pkg} 1.0 [list load [file join $dir {lib}] {init}]\n')
+    record["status"]="generated";record["source"]=str(code_out.relative_to(output))
+    if args.build:
+        cmd=[args.cc,*args.cflag,"-std=c11","-shared","-fPIC","-I",str(args.xtl_include),"-I",str(root),str(code_out),"-o",str(folder/lib),"-lm",*args.ldflag]
+        p=subprocess.run(cmd,capture_output=True,text=True,errors="replace",timeout=120)
+        record["status"]="built" if p.returncode==0 else "build-failed"
+        if p.returncode:record["diagnostic"]=p.stderr[-3000:]
+    return record
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--kernels",required=True,type=Path)
+    p.add_argument("--out",required=True,type=Path)
+    p.add_argument("--all",action="store_true")
+    p.add_argument("--require-complete",action="store_true",help="fail if any selected header or discovered signature is not bound")
+    p.add_argument("--cc",default=os.environ.get("CC","gcc"))
+    p.add_argument("--cflag",action="append",default=[])
+    p.add_argument("--ldflag",action="append",default=[])
+    p.add_argument("--build",action="store_true")
+    p.add_argument("--xtl-include",type=Path,required=True)
+    p.add_argument("--byte-pairs",action="store_true",help="opt in to coalescing const byte pointer + size_t as byte-array input; inspect each API contract")
+    p.add_argument("-j","--jobs",type=int,default=4)
+    p.add_argument("headers",nargs="*")
+    args=p.parse_args()
+    root=args.kernels.resolve(); output=args.out.resolve();output.mkdir(parents=True,exist_ok=True)
+    args.xtl_include=args.xtl_include.resolve()
+    if args.jobs<1:p.error("jobs must be positive")
+    if args.all and args.headers:p.error("choose --all or headers")
+    headers=sorted(root.glob("mulib-*.h")) if args.all else [root/h for h in args.headers]
+    if not headers:p.error("no headers selected")
+    if any(h.parent.resolve()!=root or not h.is_file() or not re.fullmatch(r"mulib-[A-Za-z0-9_.+-]+\.h",h.name) for h in headers):
+        p.error("only top-level mulib-*.h headers are accepted")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        futures=[pool.submit(generate,h,args,root,output) for h in headers]
+        records=[]
+        for h,f in zip(headers,futures):
+            try:records.append(f.result())
+            except (OSError,ValueError,subprocess.SubprocessError) as e:
+                records.append({"kernel":h.name,"status":"failed","diagnostic":str(e)})
+    (output/"bindings.json").write_text(json.dumps(records,indent=2,sort_keys=True)+"\n")
+    counts={}
+    for r in records:counts[r["status"]]=counts.get(r["status"],0)+1
+    print(json.dumps({"headers":len(records),"functions":sum(len(r.get("bound",[])) for r in records),"statuses":counts}))
+    if args.require_complete and any(r["status"] not in ("built","generated") or r.get("unsupported") for r in records):return 1
+    if not args.all and any(r["status"] not in ("built","generated") for r in records):return 1
+    return 0
+if __name__=="__main__":
+    sys.exit(main())

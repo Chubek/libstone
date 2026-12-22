@@ -351,6 +351,7 @@ static int ReserveArgs(Xtl_Interp *ip, Xtl_Obj ***argv, size_t *cap, size_t need
 
 static int Invoke(Xtl_Interp *ip, Xtl_Obj ***args, size_t argc, size_t *cap) {
     if (ip->deleted) return Xtl_SetError(ip, "attempt to evaluate in a deleted interpreter");
+    if (Xtl_CoroutineCancelled(ip)) return Xtl_SetError(ip, "coroutine cancelled");
     Xtl_Obj **argv = *args;
     CommandEntry *entry = NULL;
     Xtl_ResetResult(ip);
@@ -481,6 +482,17 @@ static int EvalCommand(Xtl_Interp *ip, const Xtl_Command *cmd,
 
 int Xtl_EvalOneCommand(Xtl_Interp *ip, const Xtl_Command *cmd) {
     return EvalCommand(ip, cmd, NULL, 0);
+}
+
+int Xtl_RunPreparedCommand(Xtl_Interp *ip, const Xtl_Command *cmd) {
+    if (!ip || !cmd) return XTL_ERROR;
+    return Xtl_EvalOneCommand(ip,cmd);
+}
+
+int Xtl_RunNativeBody(Xtl_Interp *ip, Xtl_NativeBody body, void *data) {
+    if (!ip || !body || Xtl_EvalBegin(ip) != XTL_OK) return XTL_ERROR;
+    ResetCompletion(ip);
+    return Xtl_EvalEnd(ip,body(ip,data));
 }
 
 int Xtl_EvalScript(Xtl_Interp *ip, Xtl_Script *script) {
