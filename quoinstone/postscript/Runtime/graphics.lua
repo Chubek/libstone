@@ -1170,7 +1170,7 @@ local function install(vm)
     state.pattern_underlying = nil
     state.linewidth, state.linecap, state.linejoin = 1.0, 0, 0
     state.miterlimit = 10.0
-    state.dash, state.dash_offset = nil, nil
+    state.dash, state.dash_values, state.dash_offset = nil, nil, nil
     if device_parameters then
       state.flatness = default_flatness
       state.smoothness = 0.0
@@ -2098,7 +2098,7 @@ local function install(vm)
 
   -- Stroke-to-outline in user space, where the line width applies.
   local function ps_stroke_polygons(subpaths, width, cap, join, miterlimit, dash)
-    local halfwidth = width / 2
+    local halfwidth = math.abs(width) / 2
     local polygons = {}
     if not (halfwidth > 0) then return polygons end
     for i = 1, #subpaths do
@@ -2200,19 +2200,8 @@ local function install(vm)
     local miterlimit = state.miterlimit
     if type(miterlimit) ~= "number" or miterlimit < 1 then miterlimit = 10 end
     local dash
-    if state.dash then
-      dash = {array = array_values(state.dash), phase = state.dash_offset or 0}
-    end
-    if dash and dash.array then
-      local clean = {}
-      for i = 1, #dash.array do
-        local value = scalar(dash.array[i])
-        if not ps_number(value) or value < 0 then
-          return nil, "rangecheck"
-        end
-        clean[i] = value * 1.0
-      end
-      dash = {array = clean, phase = dash.phase or 0}
+    if state.dash_values then
+      dash = {array = state.dash_values, phase = state.dash_offset or 0}
     end
     local device_subpaths, why = ps_subpaths(state.path, state.flatness)
     if not device_subpaths then return nil, why end

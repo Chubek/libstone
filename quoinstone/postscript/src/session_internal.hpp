@@ -10,7 +10,7 @@ class OperatorRegistry;
 
 namespace detail {
 
-// Bootstrap reads ps_limit and returns a closure accepting one source string.
+// Bootstrap reads the host limits and returns a closure accepting one source string.
 // The closure returns "offset:error:stack"; ps_emit_page, when installed, accepts
 // a serialized page and returns true on success or false at the host queue limit.
 ccamr::Program make_session_program(const OperatorRegistry* operators);

@@ -1039,7 +1039,7 @@ void makeaccent()
   if (p != 0) {
     {
       x = fontinfo[(5 + parambase[f])].cint;
-      s = (fontinfo[(1 + parambase[f])].cint / 65536);
+      s = fontinfo[1 + parambase[f]].cint / 65536.0;
       a = fontinfo[(widthbase[f] + fontinfo[(charbase[f] + mem[p].hh.b1)].qqqq.b0)].cint;
       doassignments();
       q = 0;
@@ -1058,7 +1058,7 @@ void makeaccent()
       }
       if (q != 0) {
         {
-          t = (fontinfo[(1 + parambase[f])].cint / 65536);
+          t = fontinfo[1 + parambase[f]].cint / 65536.0;
           i = fontinfo[(charbase[f] + mem[q].hh.b1)].qqqq;
           w = fontinfo[(widthbase[f] + i.b0)].cint;
           h = fontinfo[(heightbase[f] + ((i.b1 - 0) / 16))].cint;
@@ -1068,7 +1068,7 @@ void makeaccent()
               mem[(p + 4)].cint = (x - h);
             }
           }
-          delta = round((((w - a) / 2) + (h * t)) - (x * s));
+          delta = round((w - a) / 2.0 + h * t - x * s);
           r = newkern(delta);
           mem[r].hh.b1 = 2;
           mem[curlist.tailfield].hh.rh = r;

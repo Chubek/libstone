@@ -13,16 +13,20 @@ local function apply(vm)
   if not a.readable then return nil, "invalidaccess" end
   if offset - offset ~= 0 then return nil, "rangecheck" end
   if a.length > (vm.graphics.dash_limit or 65535) then return nil, "limitcheck" end
-  local positive = false
+  local values, positive = {}, false
   for i = 1, a.length do
     local x = a.data[a.offset + i]
     if vm.scalar_value then x = vm.scalar_value(x) end
     if type(x) ~= "number" then return nil, "typecheck" end
     if x < 0 or x - x ~= 0 then return nil, "rangecheck" end
     if x > 0 then positive = true end
+    values[i] = x * 1.0
   end
   if a.length > 0 and not positive then return nil, "rangecheck" end
+  -- currentdash returns the original array; the pen uses the values installed
+  -- by setdash, even if the caller subsequently modifies that array.
   vm.graphics.current.dash = a
+  vm.graphics.current.dash_values = values
   vm.graphics.current.dash_offset = offset
   s[n - 1], s[n] = nil, nil
   return true

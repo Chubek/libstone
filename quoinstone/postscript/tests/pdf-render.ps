@@ -1,0 +1,61 @@
+%!PS-Adobe-3.0
+<< /PageSize [144 144] >> setpagedevice
+
+/box {
+  4 2 roll moveto
+  exch dup 0 rlineto exch 0 exch rlineto neg 0 rlineto closepath
+} bind def
+
+1 0 0 setrgbcolor
+8 104 18 24 rectfill
+
+0 setgray
+newpath 34 88 38 40 box 44 100 18 18 box eofill
+
+gsave
+  newpath 84 92 44 40 box 98 102 18 18 box eoclip
+  80 96 44 32 rectclip
+  0 1 0 setrgbcolor
+  78 90 54 46 rectfill
+grestore
+
+gsave
+  newpath clip
+  0 setgray 0 0 144 144 rectfill
+grestore
+
+0 0 1 setrgbcolor
+newpath 80 46 moveto 80 86 120 86 120 46 curveto closepath fill
+
+0 setgray
+newpath 18 22 moveto 78 22 lineto
+gsave
+  % The path is already positioned. Only the pen changes at stroke time.
+  110 100 translate 2 3 scale
+  /dashes [4] def
+  -4 setlinewidth dashes -2 setdash
+  dashes 0 0 put stroke
+grestore
+showpage
+
+<< /PageSize [96 72] >> setpagedevice
+0 1 1 0 setcmykcolor
+10 10 40 30 rectfill
+0 setgray -6 setlinewidth
+60 16 moveto 60 40 lineto strokepath fill
+
+% Bitmap-like glyph runs using a self-contained Type 3 font.
+/FixtureGlyphs <<
+  /FontType 3 /FontMatrix [1 0 0 1 0 0] /FontBBox [0 0 5 7]
+  /Encoding [/box]
+  /BuildGlyph {
+    pop pop 8 0 setcharwidth
+    0 0 5 2 rectfill 0 2 2 5 rectfill 2 5 3 2 rectfill
+  }
+>> definefont setfont
+75 16 moveto <0000> show
+
+(PDF fixture\n) print
+showpage
+showpage
+%%EOF

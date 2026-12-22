@@ -567,4 +567,9 @@ void storefmtfile()
   }
   eqtb[tracing_stats_code].cint = 0;
   wclose(&(fmtfile));
+  if (erstat(&fmtfile) != 0) {
+    fprintf(stderr, "tex82ps: cannot write format %s: %s\n",
+            tex_file_name(nameoffile), strerror(erstat(&fmtfile)));
+    history = 3;
+  }
 }

@@ -13,7 +13,9 @@ clip. The recording page device's initial clip is its `PageSize` rectangle.
 Each entry contains a device-space `path` and a `rule` of `nonzero` or
 `evenodd`. An entry with an empty path denotes an empty region. Each path and
 mark is an independent snapshot, so later path and clipping changes do not
-alter it.
+alter it. `setdash` retains its operand array for `currentdash` and stores a
+separate copy of the pen's dash lengths. Editing the array changes what
+`currentdash` exposes; call `setdash` again to change how strokes are painted.
 
 `showpage` and `copypage` send snapshots to a host session's
 [`OutputSink`](OUTPUT.md), or collect them in `graphics.device.pages` when the

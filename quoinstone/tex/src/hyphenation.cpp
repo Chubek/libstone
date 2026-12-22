@@ -571,15 +571,15 @@ void newpatterns()
           hyf[0] = 0;
         if (hc[k] == 0)
           hyf[k] = 0;
-        l = k;
         v = 0;
-        while (l > 0) {
+        /* hyf[0] holds a weight before the pattern's first letter. */
+        for (l = k; l >= 0; --l) {
           if (hyf[l] != 0)
             v = newtrieop(k - l, hyf[l], v);
-          --l;
         }
-        /* Insert the word (hc[1..k]) into the trie. */
+        /* Insert the language followed by the pattern into the trie. */
         q = 0;
+        l = 0;
         hc[0] = curlang;
         while (l <= k) {
           c = hc[l];
@@ -616,7 +616,7 @@ void newpatterns()
         }
         trieo[q] = v;
       }
-      if (curcmd == 2)                  /* \par ends the patterns */
+      if (curcmd == 2)                  /* the closing brace ends the patterns */
         return;
       k = 0;
       hyf[0] = 0;

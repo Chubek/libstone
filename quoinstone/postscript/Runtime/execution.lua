@@ -58,7 +58,8 @@ LZWEncode NullEncode RunLengthDecode RunLengthEncode SubFileDecode CIEBasedA CIE
 DeviceCMYK DeviceGray DeviceRGB Indexed Pattern Separation CIEBasedDEF CIEBasedDEFG DeviceN
 ]])
 
-local function install(vm, scan)
+local function install(vm, scan, step_limit)
+  step_limit = step_limit or 4096
   vm.object_format = 1
   function vm.scan(source, pos)
     return scan(source, pos, vm.object_format ~= 0)
@@ -511,7 +512,7 @@ local function install(vm, scan)
   end
   local function take_step()
     steps = steps + 1
-    return steps <= 4096
+    return steps <= step_limit
   end
   function vm.unwind(kind)
     local base = kind == "loop" and exit_base or execution_base

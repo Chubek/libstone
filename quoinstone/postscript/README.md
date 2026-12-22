@@ -43,8 +43,9 @@ RunLength encoding and decoding, plus `NullEncode`, `SubFileDecode`,
 not open host files.
 
 The [recording device](Runtime/RECORDING.md) supplies page and vector marks to
-registered output sinks. Rasterization is provided by an embedding
-application. Shadings and halftones are recorded for deferred rendering.
+registered output sinks. The CLI can [write vector PDF](#render-to-pdf).
+Rasterization is provided by an embedding application. Shadings and halftones
+are recorded for deferred rendering.
 Clip and stroke outlines use polygon approximations.
 Guide coverage is not a PostScript LanguageLevel conformance claim.
 [VM save/restore](Runtime/SAVE-RESTORE.md) covers local VM and graphics state
@@ -57,6 +58,71 @@ CMake embeds the trusted `Commands/*.lua` and `Runtime/*.lua` files. The host
 checks directive attachment before registration and passes guest text as data.
 Audit guide provenance with `python3 quoinstone/postscript/tools/audit.py`.
 
+## Render to PDF
+
+```sh
+build/ps/quoin-ps --pdf < quoinstone/postscript/tests/pdf-render.ps > drawing.pdf
+```
+
+`--pdf` sends binary PDF 1.4 to stdout and guest `print` output to stderr.
+It writes the pages emitted by the VM (`showpage`, `copypage`, and page-device
+callbacks), in order, including blank pages. Use an explicit `showpage` for
+the final page; reaching EOF does not emit one. PostScript errors exit 1;
+documents that emit no pages, unsupported rendering features, and host/I/O
+errors exit 2. Conversion completes before writing PDF bytes to stdout.
+For documents with many vector paths, the PDF driver allows up to 65,536
+PostScript execution steps and 100 million CCAMR instructions per submission.
+SDK callers can set the same bounds with `SessionOptions::execution_step_limit`
+and `SessionOptions::instruction_limit`; the SDK defaults remain lower.
+
+The renderer supports vector lines and cubic curves, nonzero and even-odd
+fills, intersecting clips, grayscale/RGB/CMYK device colors, and strokes with
+paint-time transforms, caps, joins, miter limits, dash patterns, and hairlines.
+Rectangle and arc operators and text that the VM resolves into supported
+outline marks use the same path renderer. Text outlines are not searchable
+PDF text. Page dimensions use `/PageSize` in points; sampling resolution and
+other physical printer settings do not become PDF attributes.
+Shading, patterns, non-device colors, halftones, and custom black generation
+or undercolor removal are rejected. Image operators and font availability
+remain subject to what the VM implements. General printer PostScript,
+including `dvips` output, may require more operators or VM resources.
+
+The encoder accepts up to 1024 pages, page dimensions of 0.001–14400 points,
+and up to 64 MiB of PDF drawing commands. PDF geometry operands are bounded
+to ±10 million and serialized to nine fractional digits; strokes whose
+paint matrix is singular at that precision are rejected. Session limits
+also apply.
+
+Embedders can pass PostScript text (including bytes read from a stream) to
+the normal session API and get PDF bytes from the same page recording:
+
+```cpp
+#include <postscript/pdf.hpp>
+#include <postscript/session.hpp>
+#include <stdexcept>
+
+std::string convert(std::string_view postscript) {
+    namespace ps = quoinstone::postscript;
+    ps::PageCollector pages(1024);
+    ps::SessionOptions options;
+    options.output = &pages;
+    const auto result = ps::Session(options).evaluate(postscript);
+    if (!result.error.empty())
+        throw std::runtime_error(result.error + " at byte " + std::to_string(result.offset));
+    return ps::encode_pdf(pages.pages());
+}
+```
+
+`SessionOptions::output` also accepts an application's own `OutputSink`
+for other uses of the same recorded pages. TeX-style producers can send
+`setpagedevice` with `/PageSize`, `rectfill` for rules or bitmap runs, and
+`showpage` for each page. For reusable glyphs, the fixture shows a
+self-contained Type 3 font drawn with `definefont`, `setfont`, and `show`.
+
+The writer uses the Millstone MuLIB PDF structure, color, and matrix kernels.
+Conversion requires no external programs. In tests, Poppler's `pdftoppm`,
+when installed, rasterizes every fixture page for pixel checks.
+
 ## SDK and REPL
 
 | Interface | Use it to |
@@ -64,6 +130,7 @@ Audit guide provenance with `python3 quoinstone/postscript/tools/audit.py`.
 | [`postscript/session.hpp`](docs/session.md) | Keep definitions, stacks, and graphics state across submissions. |
 | [`postscript/operator.hpp`](OPERATOR-SDK.md) | Register trusted CCAMR operators and inspect their stack effects. |
 | [`postscript/output.hpp`](Runtime/OUTPUT.md) | Consume recorded pages in a vector writer or supply an RGBA rasterizer. |
+| [`postscript/pdf.hpp`](#render-to-pdf) | Encode recorded pages as vector PDF. |
 | [`postscript/device.hpp`](docs/device-sdk.md) | Implement printer and finishing jobs with capability checks, page delivery, and cancellation. |
 | [`postscript/repl.hpp`](repl/REPL.md) | Embed the REPL and pass it a rasterizer for its preview pane. |
 

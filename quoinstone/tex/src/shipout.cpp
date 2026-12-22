@@ -685,7 +685,7 @@ void hlistout()
           movement(curv - dviv, 157);
           dviv = curv;
         }
-        dvibuf[dviptr] = 132;         /* put_rule */
+        dvibuf[dviptr] = 132;         /* set_rule: also advances horizontally */
         ++dviptr;
         if (dviptr == dvilimit)
           dviswap();
@@ -954,7 +954,12 @@ void shipout(uint16_t p)
       enddiagnostic(1);
     }
   }
-  if ((((mem[(p + 3)].cint > 1073741823) || (mem[(p + 2)].cint > 1073741823)) || (((mem[(p + 3)].cint + mem[(p + 2)].cint) + eqtb[v_offset_code].cint) > 1073741823)) || ((mem[(p + 1)].cint + eqtb[h_offset_code].cint) > 1073741823)) {
+  const long long page_height = static_cast<long long>(mem[p + 3].cint)
+                              + mem[p + 2].cint + eqtb[v_offset_code].cint;
+  const long long page_width = static_cast<long long>(mem[p + 1].cint)
+                             + eqtb[h_offset_code].cint;
+  if (mem[p + 3].cint > 1073741823 || mem[p + 2].cint > 1073741823 ||
+      page_height > 1073741823 || page_width > 1073741823) {
     {
       {
         if (interaction == 3) {
@@ -981,12 +986,10 @@ void shipout(uint16_t p)
       return;
     }
   }
-  if (((mem[(p + 3)].cint + mem[(p + 2)].cint) + eqtb[v_offset_code].cint) > maxv) {
-    maxv = ((mem[(p + 3)].cint + mem[(p + 2)].cint) + eqtb[v_offset_code].cint);
-  }
-  if ((mem[(p + 1)].cint + eqtb[h_offset_code].cint) > maxh) {
-    maxh = (mem[(p + 1)].cint + eqtb[h_offset_code].cint);
-  }
+  if (page_height > maxv)
+    maxv = static_cast<int>(page_height);
+  if (page_width > maxh)
+    maxh = static_cast<int>(page_width);
   dvih = 0;
   dviv = 0;
   curh = eqtb[h_offset_code].cint;
@@ -1001,7 +1004,8 @@ void shipout(uint16_t p)
       if (namelength > filenamesize - 3) {
         fprintf(stderr, "tex82ps: job name too long for .ps extension\n");
         history = 3;
-        tex_jump(9999);
+        shipout_finish(p);
+        jumpout();
       }
       memcpy(nameoffile + 1 + namelength, ".ps", 3);
       namelength += 3;
@@ -1010,13 +1014,15 @@ void shipout(uint16_t p)
       if (!dvifile.handle) {
         perror("tex82ps: temporary DVI stream");
         history = 3;
-        tex_jump(9999);
+        shipout_finish(p);
+        jumpout();
       }
       outputfilename = bmakenamestring(&(dvifile));
     }
   }
   if (totalpages == 0) {
     {
+      preparemag();
       {
         dvi_out(247);
       }
@@ -1025,7 +1031,6 @@ void shipout(uint16_t p)
       }
       dvifour(25400000);
       dvifour(473628672);
-      preparemag();
       dvifour(eqtb[mag_code].cint);
       oldsetting = selector;
       selector = 21;

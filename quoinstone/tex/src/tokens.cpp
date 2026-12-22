@@ -795,12 +795,13 @@ void conditional()
     while (n != 0) {
       passtext();
       if (condptr == savecondptr) {
-        if (curchr == 4)
-          n = n - 1;
-        else {
+        if (curchr != 4) {
           conditional_finish();
           return;
         }
+        // Negative indices skip every \or branch.
+        if (n > 0)
+          --n;
       } else if (curchr == 2) {
         p = condptr;
         ifline = mem[p + 1].cint;

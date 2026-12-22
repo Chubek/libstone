@@ -56,7 +56,7 @@ std::string bootstrap(const OperatorRegistry* operators) {
     code += "vm.font_resources = new_font_resources(vm, ps_resource_catalog, ps_type1_font)\n";
     code += "install_composite_fonts(vm)\n";
     code += "install_graphics(vm)\n";
-    code += "install_execution(vm, scan)\n";
+    code += "install_execution(vm, scan, ps_execution_step_limit)\n";
     code += "numeric_service.install(vm, scan)\n";
     code += "install_streams(vm, ps_flate_open, ps_flate_process)\n";
     code += "install_save_restore(vm)\n";

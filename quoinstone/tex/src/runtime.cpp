@@ -1,3 +1,6 @@
+#include <filesystem>
+#include <string>
+
 #include "engine.hpp"
 
 static const char tex_embedded_pool[] =
@@ -1053,11 +1056,35 @@ jmp_buf tex_exit_environment;
 bool tex_exit_environment_ready;
 int tex_command_argc;
 char **tex_command_argv;
+static std::filesystem::path resource_root;
+
+static std::filesystem::path executable_path(const char *name)
+{
+    namespace fs = std::filesystem;
+    std::error_code error;
+    if (strchr(name, '/'))
+        return fs::canonical(name, error);
+    const char *environment = getenv("PATH");
+    const std::string path = environment ? environment : "";
+    size_t start = 0;
+    for (;;) {
+        const size_t end = path.find(':', start);
+        const auto candidate = fs::path(path.substr(start, end - start)) / name;
+        if (access(candidate.c_str(), X_OK) == 0)
+            return fs::canonical(candidate, error);
+        if (end == std::string::npos)
+            return {};
+        start = end + 1;
+    }
+}
 
 void tex_runtime_set_arguments(int argc, char **argv)
 {
     tex_command_argc = argc;
     tex_command_argv = argv;
+    const auto executable = executable_path(argv[0]);
+    if (!executable.empty())
+        resource_root = executable.parent_path() / "resources";
 }
 
 /*
@@ -1093,10 +1120,15 @@ void tex_parse_options(void)
         size_t i;
 
         if (strcmp(arg, "-help") == 0 || strcmp(arg, "--help") == 0) {
-            fputs("usage: tex82ps [-interaction=MODE] [&FORMAT] [FILE|\\COMMAND]\n"
+            fputs("usage: tex82ps [-interaction=MODE] [--] [&FORMAT] [FILE|\\COMMAND]\n"
                   "MODE is batchmode, nonstopmode, scrollmode or errorstopmode.\n",
                   stderr);
             exit(EXIT_SUCCESS);
+        }
+        if (strcmp(arg, "--") == 0) {
+            while (++in < tex_command_argc)
+                tex_command_argv[out++] = tex_command_argv[in];
+            break;
         }
         if (strncmp(arg, "-interaction=", 13) == 0) {
             for (i = 0; i < sizeof modes / sizeof modes[0]; ++i)
@@ -1141,59 +1173,42 @@ const char *tex_file_name(const char *name)
     return cleaned;
 }
 
-const char *tex_resolve_input(const char *logical_name)
+const char *tex_find_resource(const char *name, const char *environment, const char *bundled)
 {
     static char resolved[2048];
-    const char *name = logical_name;
-    const char *environment_name = NULL;
-    const char *search_path;
-    const char *part;
-    struct {
-        const char *prefix;
-        const char *environment;
-    } mappings[] = {
-        {"TeXfonts:", "TEXFONTS"},
-        {"TeXinputs:", "TEXINPUTS"},
-        {"TeXformats:", "TEXFORMATS"},
-    };
-    size_t mapping;
-
-    for (mapping = 0; mapping < sizeof(mappings) / sizeof(mappings[0]);
-         ++mapping) {
-        size_t prefix_length = strlen(mappings[mapping].prefix);
-        if (strncmp(name, mappings[mapping].prefix, prefix_length) == 0) {
-            name += prefix_length;
-            environment_name = mappings[mapping].environment;
-            break;
-        }
-    }
-    if (strchr(name, '/') != NULL || environment_name == NULL)
+    if (strchr(name, '/') != NULL || access(name, R_OK) == 0)
         return name;
-    if (access(name, R_OK) == 0)
-        return name;
-
-    search_path = getenv(environment_name);
-    if (search_path == NULL)
-        return name;
-    part = search_path;
-    for (;;) {
+    for (const char *part = getenv(environment); part; ) {
         const char *separator = strchr(part, ':');
         size_t directory_length = separator == NULL
             ? strlen(part) : (size_t)(separator - part);
-        int length;
-
-        if (directory_length == 0)
-            length = snprintf(resolved, sizeof(resolved), "%s", name);
-        else
-            length = snprintf(resolved, sizeof(resolved), "%.*s/%s",
-                              (int)directory_length, part, name);
-        if (length >= 0 && (size_t)length < sizeof(resolved)
-            && access(resolved, R_OK) == 0)
-            return resolved;
-        if (separator == NULL)
-            break;
-        part = separator + 1;
+        if (directory_length > 0 && directory_length < sizeof(resolved)) {
+            const int length = snprintf(resolved, sizeof(resolved), "%.*s/%s",
+                                        (int)directory_length, part, name);
+            if (length >= 0 && (size_t)length < sizeof(resolved)
+                && access(resolved, R_OK) == 0)
+                return resolved;
+        }
+        part = separator ? separator + 1 : nullptr;
     }
+    if (bundled && !resource_root.empty()) {
+        const auto path = resource_root / bundled / name;
+        if (path.native().size() < sizeof(resolved) && access(path.c_str(), R_OK) == 0) {
+            memcpy(resolved, path.c_str(), path.native().size() + 1);
+            return resolved;
+        }
+    }
+    return name;
+}
+
+const char *tex_resolve_input(const char *name)
+{
+    if (strncmp(name, "TeXfonts:", 9) == 0)
+        return tex_find_resource(name + 9, "TEXFONTS", "knuth");
+    if (strncmp(name, "TeXinputs:", 10) == 0)
+        return tex_find_resource(name + 10, "TEXINPUTS", "knuth");
+    if (strncmp(name, "TeXformats:", 11) == 0)
+        return tex_find_resource(name + 11, "TEXFORMATS", nullptr);
     return name;
 }
 
@@ -1210,7 +1225,7 @@ void tex_text_reset(alphafile *file, const char *name,
 {
     (void)options;
     memset(file, 0, sizeof(*file));
-    if (strncmp(tex_file_name(name), "TTY:", 4) == 0) {
+    if (strcmp(tex_file_name(name), "TTY:") == 0) {
         if (tex_command_argc > 1) {
             int argument;
             file->handle = tmpfile();
@@ -1229,7 +1244,7 @@ void tex_text_reset(alphafile *file, const char *name,
         file->current = '\n';
         file->at_eoln = true;
         file->synthetic_eol = true;
-    } else if (strstr(tex_file_name(name), "TEX.POOL") != NULL) {
+    } else if (strcmp(tex_file_name(name), "TeXformats:TEX.POOL") == 0) {
         file->handle = tmpfile();
         if (file->handle != NULL) {
             fwrite(tex_embedded_pool, 1, sizeof(tex_embedded_pool) - 1,
@@ -1250,7 +1265,7 @@ void tex_text_rewrite(alphafile *file, const char *name,
 {
     (void)options;
     memset(file, 0, sizeof(*file));
-    if (strncmp(tex_file_name(name), "TTY:", 4) == 0)
+    if (strcmp(tex_file_name(name), "TTY:") == 0)
         file->handle = stdout;
     else
         file->handle = fopen(tex_file_name(name), "w");
@@ -1321,8 +1336,18 @@ void tex_word_rewrite(wordfile *file, const char *name,
 
 void tex_text_get(alphafile *file)
 {
-    if (file->handle != NULL)
+    if (file->handle != NULL) {
+        const bool after_cr = file->current == '\r';
         tex_text_prime(file);
+        if (after_cr && file->current == '\n')
+            tex_text_prime(file);
+        if (file == &termin && file->at_eof && file->handle != stdin) {
+            /* Command-line input precedes any subsequent terminal input. */
+            tex_text_close(file);
+            file->handle = stdin;
+            tex_text_prime(file);
+        }
+    }
 }
 
 void tex_byte_get(bytefile *file)
@@ -1361,8 +1386,8 @@ void tex_byte_close(bytefile *file)
 
 void tex_word_close(wordfile *file)
 {
-    if (file->handle != NULL)
-        fclose(file->handle);
+    if (file->handle != NULL && fclose(file->handle) == EOF && file->status == 0)
+        file->status = errno ? errno : EIO;
     file->handle = NULL;
 }
 
@@ -1374,12 +1399,8 @@ void tex_text_readln(alphafile *file)
     }
     while (!file->at_eof && !file->at_eoln)
         tex_text_get(file);
-    if (!file->at_eof) {
-        int previous = file->current;
+    if (!file->at_eof)
         tex_text_get(file);
-        if (previous == '\r' && file->current == '\n')
-            tex_text_get(file);
-    }
 }
 
 void tex_text_write_char(alphafile *file, int value)

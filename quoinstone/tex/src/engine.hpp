@@ -113,6 +113,7 @@ void tex_jump(int label);
 int odd(int value);
 const char *tex_file_name(const char *name);
 const char *tex_resolve_input(const char *logical_name);
+const char *tex_find_resource(const char *name, const char *environment, const char *bundled);
 void tex_text_prime(alphafile *file);
 void tex_text_reset(alphafile *file, const char *name,
                            const char *options);
@@ -1194,4 +1195,5 @@ void initprim();
 
 void dvi_out(int b);
 long long emit_postscript(FILE *input, const char *path);
+int convert_dvi_file(const char *input, const char *output);
 extern char postscript_path[filenamesize + 2];

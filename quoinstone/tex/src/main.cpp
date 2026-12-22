@@ -3,6 +3,11 @@
 int main(int argc, char *argv[])
 {
   tex_runtime_set_arguments(argc, argv);
+  if (argc > 1 && strcmp(argv[1], "--dvi-to-postscript") == 0) {
+    if (argc == 4) return convert_dvi_file(argv[2], argv[3]);
+    fprintf(stderr, "usage: tex82ps --dvi-to-postscript INPUT.dvi OUTPUT.ps\n");
+    return 2;
+  }
   tex_parse_options();
   int tex_jump_label = setjmp(tex_exit_environment);
   tex_exit_environment_ready = true;
@@ -190,6 +195,7 @@ int main(int argc, char *argv[])
   close_and_terminate:
   closefilesandterminate();
   exit_now:
+  aclose(&termin);
   readyalready = 0;
   return history == 0 ? 0 : 1;
 }

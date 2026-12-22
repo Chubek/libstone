@@ -142,11 +142,6 @@ local function encode_page(vm, page, page_device)
       for j = 1, path_coordinates[operation + 1] do number(segment.points[j]) end
     end
   end
-  local function dash(array)
-    local length = array and array.length or 0
-    count(length)
-    for i = 1, length do number(vm.scalar_value(array.data[array.offset + i])) end
-  end
   local function pattern_details(pattern)
     if not pattern then return nil end
     return {type = pattern.shading and 2 or 1, matrix = pattern.matrix,
@@ -177,7 +172,7 @@ local function encode_page(vm, page, page_device)
       byte(state.linejoin)
       number(state.miterlimit)
       number(state.dash_offset or 0)
-      dash(state.dash)
+      numbers(state.dash_values or {})
       fields({color_space = state.color_space, pattern = pattern_details(state.pattern),
               pattern_underlying = state.pattern_underlying, shading = mark.shading,
               halftone = state.halftone, smoothness = state.smoothness,

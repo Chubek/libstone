@@ -760,6 +760,7 @@ int initterminal()
     if (!inputln(&termin, 1)) {
       tex_text_newline(&termout);
       tex_text_write_string(&termout, "! End of file on the terminal... why?");
+      tex_text_newline(&termout);
       return 0;
     }
     curinput.locfield = first;

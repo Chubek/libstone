@@ -16,9 +16,9 @@
 namespace quoinstone::postscript {
 namespace {
 
-constexpr ccamr::Limits session_limits() {
+constexpr ccamr::Limits session_limits(std::size_t instructions) {
     ccamr::Limits limits;
-    limits.instructions = 1000000;
+    limits.instructions = instructions;
     return limits;
 }
 
@@ -152,12 +152,14 @@ struct Runtime {
     Runtime(const Runtime&) = delete;
     Runtime& operator=(const Runtime&) = delete;
 
-    Runtime(const ccamr::Program& program, std::size_t stack_limit, bool has_page_sink,
+    Runtime(const ccamr::Program& program, std::size_t stack_limit, std::size_t execution_step_limit,
+            const ccamr::Limits& limits, bool has_page_sink,
             const std::vector<ResourceSource>& resources, const detail::Type1Fonts& type1_fonts) {
-        state.set_limits(session_limits());
+        state.set_limits(limits);
         detail::install_flate(state, flate_budget);
         type1_fonts.install(state);
-        if (!state.set_global("ps_limit", stack_limit))
+        if (!state.set_global("ps_limit", stack_limit) ||
+            !state.set_global("ps_execution_step_limit", execution_step_limit))
             throw std::runtime_error("unable to initialize PostScript session");
         const auto context = static_cast<ccamr::LightUserdata>(
             reinterpret_cast<std::uintptr_t>(&pending));
@@ -216,9 +218,14 @@ struct Runtime {
 
 struct Session::Impl {
     explicit Impl(SessionOptions options)
-        : stack_limit(options.stack_limit), output(options.output),
+        : stack_limit(options.stack_limit), limits(session_limits(options.instruction_limit)),
+          execution_step_limit(options.execution_step_limit),
+          output(options.output),
           resources(std::move(options.resources)), type1_fonts(std::move(options.type1_fonts)) {
         validate_resources(resources);
+        if (limits.instructions == 0 || execution_step_limit == 0 ||
+            execution_step_limit > std::numeric_limits<std::int64_t>::max())
+            throw std::invalid_argument("invalid PostScript execution budget");
         if (!valid_stack_limit()) return;
         if (options.operators) extensions.emplace(detail::make_session_program(options.operators));
         reset();
@@ -232,11 +239,14 @@ struct Session::Impl {
         if (valid_stack_limit()) {
             const auto& program = extensions ? *extensions : detail::builtin_session_program();
             runtime = std::make_unique<Runtime>(
-                program, stack_limit, output != nullptr, resources, type1_fonts);
+                program, stack_limit, execution_step_limit, limits, output != nullptr,
+                resources, type1_fonts);
         }
     }
 
     std::size_t stack_limit;
+    ccamr::Limits limits;
+    std::size_t execution_step_limit;
     OutputSink* output;
     std::vector<ResourceSource> resources;
     detail::Type1Fonts type1_fonts;
@@ -250,7 +260,7 @@ Session::~Session() = default;
 
 Result Session::evaluate(std::string_view source) {
     ActiveSubmission active(impl_->active);
-    if (!impl_->valid_stack_limit() || source.size() > session_limits().source_bytes)
+    if (!impl_->valid_stack_limit() || source.size() > impl_->limits.source_bytes)
         return {"", "limitcheck", 0};
     if (!impl_->runtime) impl_->reset();
 

@@ -1,19 +1,58 @@
 #include <postscript/interpreter.hpp>
+#include <postscript/pdf.hpp>
+#include <postscript/session.hpp>
+#include <exception>
 #include <iostream>
 #include <iterator>
-#include <exception>
+#include <string_view>
 
-int main() try {
+#ifdef _WIN32
+#include <cstdio>
+#include <fcntl.h>
+#include <io.h>
+#endif
+
+int main(int argc, char** argv) try {
+    const bool pdf = argc == 2 && std::string_view(argv[1]) == "--pdf";
+    if (argc != 1 && !pdf) {
+        std::cerr << "usage: quoin-ps [--pdf] < input.ps\n";
+        return 2;
+    }
+#ifdef _WIN32
+    if (pdf && (_setmode(_fileno(stdin), _O_BINARY) == -1 ||
+                _setmode(_fileno(stdout), _O_BINARY) == -1 ||
+                _setmode(_fileno(stderr), _O_BINARY) == -1)) {
+        std::cerr << "unable to set binary I/O mode\n";
+        return 2;
+    }
+#endif
     const std::string input(std::istreambuf_iterator<char>{std::cin}, {});
-    const auto result = quoinstone::postscript::evaluate(input);
-    std::cout.write(result.stdout_bytes.data(), static_cast<std::streamsize>(result.stdout_bytes.size()));
+    namespace ps = quoinstone::postscript;
+    ps::PageCollector pages(1024);
+    ps::SessionOptions options;
+    options.output = &pages;
+    // Outlined text emitted by TeX needs a larger budget than stack jobs.
+    options.instruction_limit = 100000000;
+    options.execution_step_limit = 65536;
+    const auto result = pdf ? ps::Session(options).evaluate(input)
+                            : ps::evaluate(input);
+    auto& guest_output = pdf ? std::cerr : std::cout;
+    guest_output.write(result.stdout_bytes.data(),
+                       static_cast<std::streamsize>(result.stdout_bytes.size()));
     if (!result.error.empty()) {
         std::cerr << result.error << " at byte " << result.offset << '\n';
         return 1;
     }
-    if (!result.stack.empty() || result.stdout_bytes.empty()) std::cout << result.stack << '\n';
-    return 0;
+    if (pdf) {
+        const auto bytes = ps::encode_pdf(pages.pages());
+        std::cout.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    } else if (!result.stack.empty() || result.stdout_bytes.empty()) {
+        std::cout << result.stack << '\n';
+    }
+    if (std::cout.flush()) return 0;
+    std::cerr << "unable to write output\n";
+    return 2;
 } catch (const std::exception& e) {
-    std::cerr << "CCAMR: " << e.what() << '\n';
+    std::cerr << "quoin-ps: " << e.what() << '\n';
     return 2;
 }

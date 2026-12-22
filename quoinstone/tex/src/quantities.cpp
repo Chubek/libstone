@@ -49,8 +49,8 @@ void scanoptionalequals()
 
 
 /* §407 — scankeyword (TeX.p:1689) */
-/* If the next tokens spell the keyword |s| (spaces allowed between letters),
-   consume them and return 1; otherwise push them back and return 0. */
+/* Skip leading spaces, then match the keyword |s|. On failure, put back
+   the matched prefix and the first nonmatching token. */
 int scankeyword(int s)
 {
   uint16_t p, q;
@@ -73,7 +73,6 @@ int scankeyword(int s)
         begintokenlist(mem[backup_head].hh.rh, 3);
       return 0;
     }
-    /* a space between letters is simply skipped, without advancing */
   }
   flushlist(mem[backup_head].hh.rh);
   return 1;
@@ -1134,7 +1133,8 @@ void scandimen(int mu, int inf, int shortcut)
       if (eqtb[mag_code].cint != 1000) {
         {
           curval = xnoverd(curval, 1000, eqtb[mag_code].cint);
-          f = (((1000 * f) + (65536 * remainder)) / eqtb[mag_code].cint);
+          // At high magnifications the numerator can exceed a signed 32-bit int.
+          f = (1000LL * f + 65536LL * remainder) / eqtb[mag_code].cint;
           curval = (curval + (f / 65536));
           f = (f % 65536);
         }

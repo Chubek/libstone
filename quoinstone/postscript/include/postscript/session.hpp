@@ -28,6 +28,8 @@ struct SessionOptions {
     OutputSink* output = nullptr; // Must outlive the session.
     std::vector<ResourceSource> resources{}; // Owned by the session; empty by default.
     std::vector<Type1FontSource> type1_fonts{}; // Owned by the session; requires FreeType support.
+    std::size_t instruction_limit = 1000000; // CCAMR instructions per submission.
+    std::size_t execution_step_limit = 4096; // PostScript execution steps per submission.
 };
 
 /// A persistent PostScript VM. Each evaluate call submits a complete input.

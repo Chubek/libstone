@@ -11,6 +11,7 @@ void closefilesandterminate()
   for (k = 0; k <= 15; ++k) {
     if (writeopen[k]) {
       aclose(&(writefile[k]));
+      writeopen[k] = 0;
     }
   }
   eqtb[new_line_char_code].cint = (-1);
@@ -35,6 +36,8 @@ void closefilesandterminate()
     printnl(837);
   } else {
     {
+      // A magnification error can jump back into shutdown.
+      preparemag();
       {
         dvi_out(248);
       }
@@ -42,7 +45,6 @@ void closefilesandterminate()
       lastbop = ((dvioffset + dviptr) - 5);
       dvifour(25400000);
       dvifour(473628672);
-      preparemag();
       dvifour(eqtb[mag_code].cint);
       dvifour(maxv);
       dvifour(maxh);
@@ -91,6 +93,8 @@ void closefilesandterminate()
       const auto bytes = emit_postscript(dvifile.handle, postscript_path);
       if (bytes < 0) {
         history = 3;
+        if (logopened)
+          fprintf(logfile.handle, "\n! PostScript output failed for %s.", postscript_path);
       } else {
         printnl(838);
         slowprint(outputfilename);
@@ -106,9 +110,10 @@ void closefilesandterminate()
         for (char *p = digits; *p; ++p) printchar(*p);
         print(841);
       }
-      bclose(&(dvifile));
     }
   }
+  if (dvifile.handle)
+    bclose(&(dvifile));
   if (logopened) {
     {
       tex_text_newline(&(logfile));
@@ -119,6 +124,7 @@ void closefilesandterminate()
           printnl(1275);
           slowprint(logname);
           printchar(46);
+          println();
         }
       }
     }

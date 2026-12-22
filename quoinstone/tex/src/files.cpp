@@ -30,14 +30,14 @@ int morename(uint8_t c)
         poolptr = (poolptr + 1);
       }
       if ((c == 62) || (c == 58)) {
-        {
-          areadelimiter = (poolptr - strstart[strptr]);
-          extdelimiter = 0;
-        }
-      } else {
-        if ((c == 46) && (extdelimiter == 0)) {
-          extdelimiter = (poolptr - strstart[strptr]);
-        }
+        areadelimiter = (poolptr - strstart[strptr]);
+        extdelimiter = 0;
+      } else if (c == '/') {
+        /* Keep POSIX directory components in the job name, but only
+           recognize an extension in the final component. */
+        extdelimiter = 0;
+      } else if ((c == 46) && (extdelimiter == 0)) {
+        extdelimiter = (poolptr - strstart[strptr]);
       }
       result = 1;
     }
@@ -128,9 +128,12 @@ void packbufferedname(int n, int a, int b)
   int k = 0;
   uint8_t c = 0;
   int j = 0;
-  if ((((n + b) - a) + 5) > filenamesize) {
-    b = (((a + filenamesize) - n) - 5);
-  }
+  /* The caller can supply either a format stem or the .fmt file name. */
+  if (b - a >= 3 && buffer[b - 3] == '.' && buffer[b - 2] == 'f'
+      && buffer[b - 1] == 'm' && buffer[b] == 't')
+    b -= 4;
+  if (n + b - a + 5 > filenamesize)
+    b = a + filenamesize - n - 5;
   k = 0;
   for (j = 1; j <= n; ++j) {
     {

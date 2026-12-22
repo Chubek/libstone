@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(Postscript VERSION 0.1.0 LANGUAGES CXX)
 
-option(POSTSCRIPT_BUILD_CLI "Build the PostScript stack driver" ON)
+option(POSTSCRIPT_BUILD_CLI "Build the PostScript stack and PDF driver" ON)
 option(POSTSCRIPT_BUILD_REPL "Build the TTyPack interactive PostScript REPL" "${UNIX}")
 option(POSTSCRIPT_ENABLE_TYPE1 "Enable FreeType support for host-supplied Type 1 bytes" OFF)
 set(POSTSCRIPT_TYPE1_FONT_DIR "" CACHE PATH "Directory of URW Base35 Type 1 fonts for Standard 14 compatibility")
@@ -58,7 +58,7 @@ file(CONFIGURE OUTPUT "${bundle}" CONTENT "${data}" @ONLY)
 
 add_library(quoinstone_postscript STATIC
   src/device.cpp src/interpreter.cpp src/operator.cpp src/output.cpp src/session.cpp
-  src/flate.cpp src/type1_fonts.cpp)
+  src/flate.cpp src/pdf.cpp src/type1_fonts.cpp)
 add_library(Quoinstone::Postscript ALIAS quoinstone_postscript)
 set_target_properties(quoinstone_postscript PROPERTIES EXPORT_NAME Postscript)
 target_compile_features(quoinstone_postscript PUBLIC cxx_std_17)
@@ -66,6 +66,8 @@ target_include_directories(quoinstone_postscript PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
   PRIVATE "${ccamr_include}" "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(quoinstone_postscript SYSTEM PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../millstone/kernels")
 find_package(ZLIB REQUIRED)
 target_link_libraries(quoinstone_postscript PRIVATE ZLIB::ZLIB)
 set(POSTSCRIPT_WITH_TYPE1 OFF)
@@ -141,6 +143,15 @@ if(BUILD_TESTING)
   if(POSTSCRIPT_BUILD_CLI)
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
+      find_program(POSTSCRIPT_PDFTOPPM_EXECUTABLE pdftoppm)
+      set(pdf_test_options)
+      if(POSTSCRIPT_PDFTOPPM_EXECUTABLE)
+        list(APPEND pdf_test_options "${POSTSCRIPT_PDFTOPPM_EXECUTABLE}")
+      endif()
+      add_test(NAME postscript.pdf_render
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/pdf-render.py"
+                "$<TARGET_FILE:quoin-ps>" "${CMAKE_CURRENT_SOURCE_DIR}/tests/pdf-render.ps"
+                ${pdf_test_options})
       foreach(test IN ITEMS execution-driver access-driver binary-sequences filter-driver
                             stdout-driver resource-driver debug-output-driver composite-fonts)
         string(REPLACE "-" "_" test_name "${test}")
