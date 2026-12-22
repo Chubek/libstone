@@ -1,0 +1,8 @@
+%start main
+%skip /[ \t]*/
+%token HEAD /[A-Za-z][A-Za-z0-9_]*/
+%token ITEM /"(?:[^"\\]|\\.)*"|->|-?[0-9]+|[A-Za-z_][A-Za-z0-9_.]*|\?/
+%token COMMENT /#[^\n]*/
+main: parse(line);
+line: HEAD.h tail.t eof = { h * t } | COMMENT eof = {} | eof = {};
+tail: ITEM.i tail.t = { i * t } | COMMENT = {} | = {};

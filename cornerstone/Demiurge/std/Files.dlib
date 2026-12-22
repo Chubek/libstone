@@ -1,0 +1,11 @@
+require unix
+operator read Text -> Text "Path(a0).read_text(encoding='utf8')"
+operator basename Text -> Text "Path(a0).name"
+operator parent Text -> Text "str(Path(a0).parent)"
+operator path Text Text -> Text "str(Path(a0)/a1)"
+operator exists Text -> Bool "Path(a0).exists()"
+operator size Text -> Int "Path(a0).stat().st_size"
+operator entries Text Bool -> Lines "[p.name for p in Path(a0).iterdir() if a1 or not p.name.startswith('.')]"
+operator glob Text Text -> Lines "[str(p) for p in Path(a0).glob(a1)]"
+operator cwd -> Text "os.getcwd()"
+operator env Text Text -> Text "os.getenv(a0,a1)"

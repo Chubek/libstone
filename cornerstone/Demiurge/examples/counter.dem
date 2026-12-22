@@ -1,0 +1,10 @@
+program Counter
+use GUI TUI
+import Math
+field value 0 "Current value"
+field step 1 "Step"
+let next add value step
+let prev sub value step
+button "Increase" value next
+button "Decrease" value prev
+emit value

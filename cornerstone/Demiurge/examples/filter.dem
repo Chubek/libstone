@@ -1,0 +1,9 @@
+program shortlist
+use Filter
+arg pattern Text "Regular expression"
+option limit 10 "Maximum matches"
+let input readlines
+let matched grep input pattern
+let unique uniq matched
+let result head unique limit
+emit result

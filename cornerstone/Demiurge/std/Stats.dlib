@@ -1,0 +1,9 @@
+import Math
+operator sizeOf Ints -> Int "len(a0)"
+operator minimum Ints -> Int "min(a0)"
+operator maximum Ints -> Int "max(a0)"
+operator meanFloor Ints -> Int "sum(a0)//len(a0)"
+operator medianLow Ints -> Int "sorted(a0)[(len(a0)-1)//2]"
+operator cumulative Ints -> Ints "list(itertools.accumulate(a0))"
+operator ascending Ints -> Ints "sorted(a0)"
+operator square Int -> Int "a0*a0"

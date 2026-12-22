@@ -1,0 +1,3 @@
+require unix
+operator stdin -> Text "sys.stdin.read()"
+operator readlines -> Lines "sys.stdin.read().splitlines()"

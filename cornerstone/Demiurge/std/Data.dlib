@@ -1,0 +1,6 @@
+operator parse Text -> Json "json.loads(a0)"
+operator get Json Text -> Json "a0[a1]"
+operator keys Json -> Lines "list(a0.keys())"
+operator pretty Json -> Text "json.dumps(a0,indent=2,ensure_ascii=False)"
+operator encode Json -> Text "json.dumps(a0,sort_keys=True)"
+operator csv Lines Int -> Lines "[r[a1] for r in csv.reader(a0)]"

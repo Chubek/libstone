@@ -1,0 +1,8 @@
+operator and Bool Bool -> Bool "a0 and a1"
+operator or Bool Bool -> Bool "a0 or a1"
+operator not Bool -> Bool "not a0"
+operator lt Int Int -> Bool "a0 < a1"
+operator eq Int Int -> Bool "a0 == a1"
+operator match Text Text -> Bool "a0 == a1"
+operator choose Bool Int Int -> Int "a1 if a0 else a2"
+operator select Bool Text Text -> Text "a1 if a0 else a2"

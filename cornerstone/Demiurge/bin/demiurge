@@ -1,0 +1,406 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use FindBin qw($RealBin);
+use lib "$RealBin/../../NeoTMG/lib";
+use NeoTMG;
+use Getopt::Long;
+use JSON::PP;
+use File::Temp qw(tempfile);
+use File::Basename qw(dirname);
+
+my $home="$RealBin/..";
+my (@include,$out,$help);
+my ($emit,$budget)=('python',100000);
+GetOptions('I=s@'=>\@include,'o=s'=>\$out,'emit=s'=>\$emit,'budget=i'=>\$budget,'help'=>\$help)
+    or die "bad arguments\n";
+if ($help || @ARGV!=1) {
+    print "usage: demiurge [-I dir] [--budget N] [--emit ast|hir|mull|mir|lir|python|dot|check] [-o file] source.dem\n";
+    exit($help ? 0 : 2);
+}
+die "budget must be 1..10000000\n" unless $budget>=1 && $budget<=10000000;
+my $sdk=NeoTMG->new;
+my $parser=$sdk->compile(NeoTMG::read_file("$home/src/declaration.nt"));
+my $json=JSON::PP->new->canonical->ascii->allow_nonref;
+sub pack_ir { return {kind=>$_[0],data=>NeoTMG::json($_[1])} }
+sub parse_file {
+    my ($path)=@_;
+    my @ast;
+    my $n=0;
+    for my $line (split /\n/,NeoTMG::read_file($path)) {
+        ++$n;
+        $line =~ s/\s+$//;
+        next unless length $line;
+        my $where="$path:$n";
+        my $r=eval { $parser->run($line,full=>1) };
+        die "$where: $@" if $@;
+        my @words=split /\n/,$r->{data};
+        next unless @words;
+        push @ast,{at=>$where,key=>shift @words,args=>\@words};
+    }
+    return \@ast;
+}
+my $id=qr/^[A-Za-z_][A-Za-z_0-9]*$/;
+my $type=qr/^(?:Text|Int|Bool|Lines|Ints|Json)$/;
+my $where=$ARGV[0];
+sub fail { die "$where: $_[0]\n" }
+sub ident { fail("expected identifier") unless ($_[0]//'') =~ $id; return $_[0] }
+sub string {
+    my ($s)=@_;
+    fail("expected quoted string") unless defined($s) && $s =~ /^"/;
+    my $v=eval {decode_json($s)};
+    fail("bad string: $@") if $@;
+    return $v;
+}
+sub literal {
+    my ($v)=@_;
+    return ('Text',string($v)) if $v =~ /^"/;
+    return ('Bool',$v eq 'true' ? JSON::PP::true : JSON::PP::false) if $v =~ /^(true|false)$/;
+    return ('Int',0+$v) if $v =~ /^-?\d{1,15}$/;
+    fail("invalid literal $v");
+}
+
+# Resolve dependencies once, in declaration order, with explicit cycle detection.
+sub link_units {
+    my ($root)=@_;
+    my (%loaded,%active,%caps,%ops,@body,@modules,@requirements);
+    my $visit;
+    $visit=sub {
+        my ($tree,$kind)=@_;
+        for my $stmt (@$tree) {
+            $where=$stmt->{at};
+            my ($k,@a)=($stmt->{key},@{$stmt->{args}});
+            fail("empty $k") unless @a;
+            if ($k eq 'use' || $k eq 'import') {
+                my $ext=$k eq 'use' ? 'dprof' : 'dlib';
+                for my $m (@a) {
+                    my $file=ident($m).".$ext";
+                    fail("cyclic dependency $file") if $active{$file};
+                    next if $loaded{$file};
+                    my ($path)=grep {-f} map {"$_/$file"} (dirname($ARGV[0]),@include,"$home/profiles","$home/std");
+                    fail("cannot find $file") unless $path;
+                    local $active{$file}=1;
+                    $visit->(parse_file($path),$ext);
+                    $where=$stmt->{at};
+                    push @modules,$file;
+                    $loaded{$file}=1;
+                }
+            } elsif ($k eq 'provide' && $kind eq 'dprof') {
+                $caps{ident($_)}=1 for @a;
+            } elsif ($k eq 'require') {
+                push @requirements,[$where,ident($_)] for @a;
+            } elsif ($k eq 'operator') {
+                my $name=shift @a;
+                fail("bad operator name") unless $name =~ /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/;
+                fail("duplicate operator $name") if $ops{$name};
+                fail("expected inputs -> result expression") unless @a>=3 && $a[-3] eq '->';
+                my $expr=string(pop @a);
+                my $result=pop @a;
+                pop @a;
+                for (@a,$result) {fail("unknown type $_") unless /$type/}
+                $ops{$name}={inputs=>\@a,type=>$result,expr=>$expr};
+            } elsif ($kind eq 'dem') {
+                push @body,$stmt;
+            } else { fail("unexpected $k in $kind") }
+        }
+    };
+    $visit->($root,'dem');
+    undef $visit;
+    for (@requirements) {
+        $where=$_->[0];
+        fail("missing capability $_->[1]") unless $caps{$_->[1]};
+    }
+    return (\%caps,\%ops,\@body,\@modules);
+}
+
+sub elaborate {
+    my ($caps,$ops,$body,$modules)=link_units($_[0]);
+    my (%names,%flags,%codes,%labels,@nodes,@outputs,@buttons,@checks,@distinct,@isa);
+    my $h={modules=>$modules,capabilities=>[sort keys %$caps],nodes=>\@nodes,
+           outputs=>\@outputs,buttons=>\@buttons,checks=>\@checks,isa=>\@isa,distinct=>\@distinct};
+    my $need=sub {fail("requires $_[0] profile capability") unless $caps->{$_[0]}};
+    my $lookup=sub {
+        my ($name)=@_;
+        fail("undefined value $name") unless exists $names{$name};
+        return $names{$name};
+    };
+    my $insert=sub {
+        my ($node)=@_;
+        my $slot=scalar @nodes;
+        if (defined(my $name=$node->{name})) {
+            ident($name);
+            fail("reserved or duplicate value $name") if $name =~ /^(true|false)$/ || exists $names{$name};
+            $names{$name}=$slot;
+        }
+        push @nodes,{at=>$where,ports=>[],%$node};
+        return $slot;
+    };
+    for my $stmt (@$body) {
+        $where=$stmt->{at};
+        my ($k,@a)=($stmt->{key},@{$stmt->{args}});
+        my $name=shift @a;
+        my $arity=sub {fail("wrong argument count for $k") unless @a==$_[0]};
+        if ($k eq 'program') {
+            fail("duplicate program") if $h->{name};
+            $h->{name}=ident($name);
+            fail("expected optional description") if @a>1;
+            $h->{description}=@a ? string($a[0]) : $name;
+        } elsif ($k eq 'arg' || $k eq 'flag' || $k eq 'option' || $k eq 'field' || $k eq 'const') {
+            my $node={kind=>$k,name=>$name};
+            $need->('cli') if $k =~ /^(arg|flag|option)$/;
+            $need->('ui') if $k eq 'field';
+            if ($k eq 'flag') {
+                $arity->(3);
+                my ($short,$long)=map {string($_)} @a[0,1];
+                fail("invalid flag") unless $short =~ /^-[a-zA-Z]$/ && $long =~ /^--[a-z][a-z0-9-]*$/;
+                for ($short,$long) {fail("duplicate or reserved flag $_") if /^(-h|--help)$/ || $flags{$_}++}
+                @$node{qw(short long type)}=($short,$long,'Bool');
+            } elsif ($k eq 'arg') {
+                $arity->(2);
+                fail("expected Text, Int, Ints or Lines") unless $a[0] =~ /^(Text|Int|Ints|Lines)$/;
+                $node->{type}=$a[0];
+            } else {
+                $arity->($k eq 'const' ? 1 : 2);
+                @$node{qw(type value)}=literal($a[0]);
+                fail("use flag for booleans") if $k ne 'const' && $node->{type} eq 'Bool';
+                if ($k eq "option" || $k eq "field") {
+                    my $long="--$name";
+                    fail("duplicate option $long") if $long eq "--help" || $flags{$long}++;
+                }
+            }
+            $node->{help}=string($a[-1]) unless $k eq 'const';
+            $insert->($node);
+        } elsif ($k eq 'let' || $k eq 'learn') {
+            my ($op,$examples);
+            my $fn=shift @a // fail("missing operator");
+            if ($k eq 'learn') {
+                $examples=eval {JSON::PP->new->decode(string($fn))};
+                fail("expected JSON example array") unless ref($examples) eq 'ARRAY' && @$examples;
+                for my $row (@$examples) {
+                    fail("expected [[integers],integer]") unless ref($row) eq 'ARRAY' && @$row==2 && ref($row->[0]) eq 'ARRAY';
+                    for (@{$row->[0]},$row->[1]) {
+                        fail("expected integer example") unless defined && !ref && /^-?\d{1,15}$/;
+                        $_=0+$_;
+                    }
+                }
+                $op={inputs=>['Ints'],type=>'Int'};
+                $fn='learn';
+            } else {
+                $op=$ops->{$fn} // fail("unknown operator $fn");
+            }
+            $arity->(scalar @{$op->{inputs}});
+            my @ports;
+            for my $arg (@a) {
+                my $want=$op->{inputs}[@ports];
+                my $slot;
+                if ($arg ne '?') {
+                    if ($arg =~ $id && $arg !~ /^(true|false)$/) {
+                        $slot=$lookup->($arg);
+                    } else {
+                        my ($t,$v)=literal($arg);
+                        $slot=$insert->({kind=>'const',type=>$t,value=>$v});
+                    }
+                    fail("$fn expected $want, got $nodes[$slot]{type}") unless $nodes[$slot]{type} eq $want;
+                }
+                push @ports,[$want,$slot];
+            }
+            $insert->({kind=>$k,name=>$name,op=>$fn,type=>$op->{type},ports=>\@ports,
+                       $examples ? (examples=>$examples) : (expr=>$op->{expr})});
+        } elsif ($k eq 'map' || $k eq 'filter' || $k eq 'fold') {
+            $arity->($k eq 'fold' ? 3 : 2);
+            my ($fn,$input,$seed)=@a;
+            my $op=$ops->{$fn} // fail("unknown operator $fn");
+            my $slot=$lookup->($input);
+            my %elem=(Lines=>'Text',Ints=>'Int');
+            my %collection=reverse %elem;
+            my $list=$nodes[$slot]{type};
+            my $item=$elem{$list} // fail("$k requires Lines or Ints");
+            my $result=$op->{type};
+            my $signature=join(' ',@{$op->{inputs}});
+            my @ports=([$list,$slot]);
+            if ($k eq 'fold') {
+                my $acc=$lookup->($seed);
+                fail("expected (accumulator, element) -> accumulator")
+                    unless $nodes[$acc]{type} eq $result && $signature eq "$result $item";
+                push @ports,[$result,$acc];
+            } else {
+                fail("expected unary $item operator") unless $signature eq $item;
+                if ($k eq 'filter') {
+                    fail("predicate must return Bool") unless $result eq 'Bool';
+                    $result=$list;
+                } else {
+                    $result=$collection{$result} // fail("unsupported map result");
+                }
+            }
+            $insert->({kind=>$k,name=>$name,type=>$result,op=>$fn,expr=>$op->{expr},ports=>\@ports});
+        } elsif ($k eq 'ensure') {
+            $arity->(1);
+            my $slot=$lookup->($name);
+            fail("expected Bool condition") unless $nodes[$slot]{type} eq 'Bool';
+            push @checks,[$slot,string($a[0])];
+        } elsif ($k eq 'derive') {
+            my ($goal,$from,$source,$via,@palette)=@a;
+            fail("expected derive NAME TYPE from VALUE via OPERATORS")
+                unless @palette && $goal =~ $type && $from eq 'from' && $via eq 'via';
+            my $slot=$lookup->($source);
+            my @edges;
+            for my $fn (@palette) {
+                my $op=$ops->{$fn} // fail("unknown operator $fn");
+                fail("$fn is not unary") unless @{$op->{inputs}}==1;
+                push @edges,{%$op,op=>$fn};
+            }
+            $insert->({kind=>$k,name=>$name,type=>$goal,ports=>[[$nodes[$slot]{type},$slot]],
+                       palette=>\@edges});
+        } elsif ($k eq 'distinct') {
+            $arity->(0);
+            my $slot=$lookup->($name);
+            fail("distinct requires multiple ports") if @{$nodes[$slot]{ports}}<2;
+            push @distinct,$slot;
+        } elsif ($k eq 'emit') {
+            push @outputs,map {$lookup->($_)} ($name,@a);
+        } elsif ($k eq 'button') {
+            $need->('ui');
+            $arity->(2);
+            my ($field,$source)=map {$lookup->($_)} @a;
+            fail("expected matching field and value") unless $nodes[$field]{kind} eq 'field' && $nodes[$field]{type} eq $nodes[$source]{type};
+            my $label=string($name);
+            fail("duplicate button $label") if $labels{$label}++;
+            push @buttons,[$label,$field,$source];
+        } elsif ($k eq 'opcode') {
+            $need->('ir');
+            $arity->(1);
+            ident($name);
+            fail("duplicate opcode $name") if $codes{$name}++;
+            my $op=$ops->{$a[0]} // fail("unknown operator $a[0]");
+            push @isa,{name=>$name,%$op};
+        } else { fail("unknown declaration $k") }
+    }
+    $where=$ARGV[0];
+    fail("missing program") unless $h->{name};
+    fail("need emit or opcode") unless @outputs || @isa;
+    fail("IR machines require a separate program") if @isa && (@nodes || @outputs || $caps->{ui});
+    fail("Library requires an application graph") if @isa && $caps->{library};
+    fail("UI needs gui or tui") if $caps->{ui} && !$caps->{gui} && !$caps->{tui};
+    return $h;
+}
+
+sub policy {
+    my ($h)=@_;
+    my @rows;
+    my @tests;
+    my %different=map {$_=>1} @{$h->{distinct}};
+    my $base=0;
+    my $src=NeoTMG::read_file("$home/src/policy.mull");
+    for my $n (@{$h->{nodes}}) {
+        my $ports=$n->{ports};
+        if ($different{scalar @rows}) {
+            for my $i (0..$#$ports) {
+                for my $j (0..$i-1) {
+                    push @tests,'s['.($base+$i).'] != s['.($base+$j).']';
+                }
+            }
+        }
+        $base+=@$ports;
+        push @rows,[$n->{type},$ports];
+        if ($n->{palette}) {
+            my @edges=map {[$_->{inputs}[0],$_->{type}]} @{$n->{palette}};
+            $src.='Derive("'.$ports->[0][0].'", "'.$n->{type}.'", '.$json->encode(\@edges)
+                 .", compatible, $budget);\n";
+        }
+        $src.="Learn(".$json->encode($n->{examples}).", $budget);\n" if $n->{examples};
+    }
+    my $rows=$json->encode(\@rows);
+    $rows=~s/null/nil/g;
+    my $accept=join(' and ',@tests) || 'true';
+    return $src."solve($rows, fn(s) { return $accept; }, $budget);\n";
+}
+
+sub synthesize {
+    my ($h)=@_;
+    my $engine="$home/build/engine";
+    die "Run make in cornerstone/Demiurge first\n" unless -x $engine;
+    my @lines=split /\n/,NeoTMG::command(policy($h),$engine);
+    my ($tag,$count,@slots)=split ' ',pop @lines;
+    die "invalid wiring response\n" unless $tag eq 'wire';
+    $h->{candidates}=0+$count;
+    for my $n (@{$h->{nodes}}) {
+        $n->{args}=[map {0+shift @slots} @{delete $n->{ports}}];
+        if ($n->{kind} eq 'derive') {
+            my ($tag,$count,@indices)=split ' ',shift @lines;
+            die "invalid derivation response\n" unless $tag eq 'derive';
+            my $edges=delete $n->{palette};
+            $n->{chain}=[map {$edges->[$_]} @indices];
+            $n->{candidates}=0+$count;
+            $n->{op}=join('.',map {$_->{op}} @{$n->{chain}}) || 'identity';
+        }
+        if ($n->{kind} eq 'learn') {
+            my ($tag,$count,$f,$m,$r)=split ' ',shift @lines;
+            die "invalid reduction response\n" unless $tag eq 'learn';
+            my $test=('True','x>0','x<0','x%2==0','x%2!=0')[$f];
+            my $map=$r ? '1' : ('x','x*x','abs(x)','-x')[$m];
+            $n->{expr}="sum($map for x in a0 if $test)";
+            $n->{candidates}=0+$count;
+            delete $n->{examples};
+        }
+    }
+    delete $h->{distinct};
+    return $h;
+}
+
+# Schedule only reachable operations. Keep all declared inputs for the API.
+sub lower {
+    my ($h)=@_;
+    my $nodes=delete $h->{nodes};
+    my %live=map {$_=>1} (@{$h->{outputs}},map {($_->[1],$_->[2])} @{$h->{buttons}});
+    $live{$_->[0]}=1 for @{$h->{checks}};
+    my (@inputs,@code);
+    for my $i (reverse 0..$#$nodes) {
+        my $n=$nodes->[$i];
+        $n->{slot}=0+$i;
+        delete $n->{at};
+        if ($n->{kind}=~/^(arg|option|flag|field)$/) {
+            unshift @inputs,$n;
+        } elsif ($live{$i}) {
+            $live{$_}=1 for @{$n->{args}};
+            unshift @code,$n;
+        }
+    }
+    delete $h->{modules};
+    return {%$h,inputs=>\@inputs,code=>\@code};
+}
+sub graph {
+    my ($h)=@_;
+    my $dot="digraph program {\n";
+    for my $n (@{$h->{inputs}},@{$h->{code}}) {
+        my $id=$n->{slot};
+        my $label=($n->{name}//$id).' '.($n->{op}//$n->{kind}).' : '.$n->{type};
+        $dot.="  v$id [label=\"$label\"];\n";
+        $dot.="  v$_ -> v$id;\n" for @{$n->{args}};
+    }
+    for my $op (@{$h->{isa}}) {
+        $dot.="  op_$op->{name} [label=\"$op->{name} : ".join(',',@{$op->{inputs}})." -> $op->{type}\"];\n";
+    }
+    return $dot."}\n";
+}
+for my $pair ([hir=>\&elaborate],[mir=>\&synthesize],[lir=>\&lower]) {
+    my ($kind,$pass)=@$pair;
+    $sdk->register(pass=>$kind=>sub {pack_ir($kind,$pass->(decode_json($_[0]{data})))});
+}
+$sdk->register(pass=>demull=>sub {{kind=>'mull',data=>policy(decode_json($_[0]{data}))}});
+$sdk->register(pass=>dot=>sub {{kind=>'dot',data=>graph(decode_json($_[0]{data}))}});
+$sdk->register(pass=>python=>sub {
+    return {kind=>'python',data=>NeoTMG::command($_[0]{data},'python3',"$home/src/backend.py")};
+});
+my %pipeline=(ast=>[],hir=>['hir'],mull=>[qw(hir demull)],mir=>[qw(hir mir)],
+              lir=>[qw(hir mir lir)],dot=>[qw(hir mir lir dot)],
+              python=>[qw(hir mir lir python)],check=>[qw(hir mir lir python)]);
+die "unknown target $emit\n" unless exists $pipeline{$emit};
+my $artifact=$sdk->pipeline(pack_ir('ast',parse_file($ARGV[0])),$pipeline{$emit});
+exit 0 if $emit eq 'check';
+if (defined $out) {
+    my ($fh,$path)=tempfile(DIR=>dirname($out),UNLINK=>1);
+    print $fh $artifact->{data} or die "$path: $!";
+    close $fh or die "$path: $!";
+    chmod 0755,$path or die "$path: $!" if $emit eq 'python';
+    rename $path,$out or die "$out: $!";
+} else {print $artifact->{data}}

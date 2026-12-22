@@ -1,0 +1,5 @@
+# The host supplies type names and optional producer indices.
+val compatible <- fn(expected, actual) { return expected == actual; };
+val solve <- fn(rows, accepts, budget) {
+    return Wire(rows, compatible, accepts, budget);
+};

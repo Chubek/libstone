@@ -1,0 +1,3 @@
+/build/
+!/Makefile
+__pycache__/

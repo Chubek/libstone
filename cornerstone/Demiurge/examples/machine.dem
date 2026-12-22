@@ -1,0 +1,6 @@
+program TinyIR
+use IR
+opcode plus add
+opcode times mul
+opcode less lt
+opcode pick choose

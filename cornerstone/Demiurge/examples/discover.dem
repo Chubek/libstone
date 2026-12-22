@@ -1,0 +1,8 @@
+program difference
+use CLI
+import Math
+arg first Int "Subtrahend"
+arg second Int "Minuend"
+let answer sub ? ?
+distinct answer
+emit answer

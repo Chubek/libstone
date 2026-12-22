@@ -1,0 +1,12 @@
+program Scores
+use CLI Library
+import Stats Predicates
+arg scores Ints "Test scores"
+filter valid positive scores
+let n sizeOf valid
+let ok positive n
+ensure ok "Expected at least one positive score"
+map squared square valid
+const zero 0
+fold total add squared zero
+emit total

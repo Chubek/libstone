@@ -1,0 +1,9 @@
+program dls "List directory entries"
+use CLI Unix
+import Lists
+option path "." "Directory to list"
+flag all "-a" "--all" "Include hidden names"
+flag reverse "-r" "--reverse" "Sort descending"
+let entries entries path all
+let result order entries reverse
+emit result

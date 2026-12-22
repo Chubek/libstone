@@ -1,0 +1,5 @@
+program energy "Infer a reduction from examples"
+use CLI
+arg values Ints "Input vector"
+learn energy "[[[1,2,-3],5], [[-4,2],4], [[3,4],25]]" values
+emit energy

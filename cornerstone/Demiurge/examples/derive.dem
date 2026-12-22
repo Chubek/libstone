@@ -1,0 +1,6 @@
+program total "Find a conversion chain from text to a number"
+use CLI
+import Text Lists Math
+arg data Text "Space-separated integers"
+derive result Int from data via strings sum numbers words
+emit result

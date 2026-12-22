@@ -1,0 +1,8 @@
+operator even Int -> Bool "a0 % 2 == 0"
+operator odd Int -> Bool "a0 % 2 != 0"
+operator positive Int -> Bool "a0 > 0"
+operator negative Int -> Bool "a0 < 0"
+operator nonempty Text -> Bool "bool(a0)"
+operator digit Text -> Bool "a0.isdigit()"
+operator alpha Text -> Bool "a0.isalpha()"
+operator blank Text -> Bool "not a0.strip()"
