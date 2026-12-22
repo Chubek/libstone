@@ -1,0 +1,19 @@
+# Experimental generic MLVM surface syntax, version 0.
+# Parsing recognizes structure only; registered dialects define semantics.
+module = ws 'module' boundary ws '{' ws operation* '}' ws;
+operation = assignment? qualified ws '(' ws values? ')' ws literals? signature? ';' ws;
+assignment = value (ws ',' ws value)* ws '=' ws;
+signature = ':' ws type_list ws '->' ws type_list ws;
+type_list = '(' ws types? ')';
+values = value (ws ',' ws value)* ws;
+literals = '[' ws literal (ws ',' ws literal)* ws ']' ws;
+literal = ('true' | 'false' | number) boundary;
+number = '-'? [0-9]+ ('.' [0-9]+)? ([eE] [+-]? [0-9]+)?;
+types = type (ws ',' ws type)* ws;
+value = '%' identifier;
+type = identifier ('.' identifier)*;
+qualified = identifier '.' identifier ('.' identifier)*;
+identifier = [a-zA-Z_] [a-zA-Z_0-9]*;
+boundary = ![a-zA-Z_0-9];
+ws = ([ \t\r\n] | comment)*;
+comment = '#' [^\r\n]*;

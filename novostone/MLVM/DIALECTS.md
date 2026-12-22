@@ -1,5 +1,83 @@
 # Dialects
 
+## Multi-dialect IR
+
+`MLVM::dialect` provides a context-owned schema registry. C callers use
+`MLVM/dialect/registry.h`; C++ callers use `mlvm::dialect::Registry` from
+`MLVM/dialect/registry.hpp`. Register a namespace and its operations together.
+An operation schema declares exact operand and result types, region and
+successor counts, and explicit effects.
+
+The Tria grammar in [`syntax/mlvm.tria`](syntax/mlvm.tria) is the source of
+truth for the flat textual IR. `MLVM::syntax` parses it against the same registry
+and checks SSA definitions, operand types, and result counts. See
+[`syntax/README.md`](syntax/README.md) for the syntax and its current scope.
+
+Lua and Tcl can author the same schemas. Evaluate a trusted Lua script with
+`mlvm::interop::load_ccamr_dialect(state, source)` from `interop/ccamr_dialect.hpp`,
+or a trusted Tcl script with `load_xtl_dialect(interp, source)` from
+`interop/xtl_dialect.hpp`. Pass the returned schema to `Registry::add`. For example:
+
+```lua
+return {
+    namespace = "arith",
+    operations = {
+        {name = "arith.add", operands = {"f64", "f64"},
+         results = {"f64"}, effects = {"pure"}}
+    }
+}
+```
+
+In Tcl the equivalent is:
+
+```tcl
+return [dict create namespace arith operations \
+    [list [dict create name arith.add operands {f64 f64} results {f64} effects {pure}]]]
+```
+
+These are schema definitions; registering one makes its signature available to
+the parser and verifier, but does not supply an implementation or a lowering rule.
+
+### MuLL scalar lowering
+
+Link `MLVM::mull` and include `<MLVM/backend/mull/pipeline.hpp>`. Register
+the scalar `arith` and `func` schemas with
+`mlvm::backend::mull::register_scalar_dialects(registry)`, then parse a module:
+
+```
+module {
+  %left = arith.constant() [6];
+  %right = arith.constant() [7];
+  %product = arith.fmul(%left, %right);
+  func.return(%product);
+}
+```
+
+`lower_typed_scalar_to_mull(module)` returns MuLL source. Pass that source to
+`compile` to get the transformed MuLL graph, Mu3AC, or final assembly. The
+assembly stage currently supports `linux-amd64` and requires Firestone's
+`rwbank/mull-native.sexpr` via `Options::selection_rules`. Link the emitted
+assembly with Firestone's matching Mu3AC runtime. Scalar lowering uses MuLL's
+finite `f64` and Boolean semantics.
+
+### Limestone scalar bridge
+
+`backend/limestone` provides a separate `MLVM::limestone` CMake target linked
+to `Limestone::core`. It accepts a typed, straight-line `i64` block and builds
+Unisel IR. Its compile path uses caller-supplied Metacode target metadata for
+Unisel or Limeburg selection, scheduling, and optional RegTL allocation and
+encoding. It does not feed the MuLL backend.
+
+To build and test the bridge with the repository's Limestone dependencies:
+
+```sh
+cmake -S novostone/MLVM/backend/limestone -B build/mlvm-limestone
+cmake --build build/mlvm-limestone
+ctest --test-dir build/mlvm-limestone --output-on-failure
+```
+
+## Legacy dialect kernels
+
 The legacy dialect kernels live in `ilkern/dialects.cpp`; their interchange
 contract comes from the dialect declarations under `.aux/sources-of-truth/ilkern`.
 Inspect their individual operations before using them as compiler passes:

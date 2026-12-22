@@ -1,8 +1,25 @@
 #include <MLVM/bekern/bekern.h>
+#include <MLVM/dialect/registry.h>
 #include <MLVM/ilkern/ilkern.h>
 #include <MLVM/optimization/pgo_pipeline.h>
 
 #include <stdio.h>
+
+static int dialect_registry_works(void)
+{
+    const char *effects[] = {"pure"};
+    const mlvm_dialect_operation operation = {
+        .name = "sample.nop", .effects = {effects, 1}
+    };
+    const mlvm_dialect_descriptor dialect = {"sample", &operation, 1};
+    const mlvm_dialect_instance instance = {.name = "sample.nop"};
+    mlvm_dialect_registry *registry = mlvm_dialect_registry_create();
+    int passed = registry &&
+        mlvm_dialect_registry_register(registry, &dialect, NULL) == MLVM_DIALECT_OK &&
+        mlvm_dialect_registry_verify(registry, &instance, NULL) == MLVM_DIALECT_OK;
+    mlvm_dialect_registry_free(registry);
+    return passed;
+}
 
 static int pgo_rejects_missing_function(void)
 {
@@ -46,13 +63,13 @@ int main(void)
     const mlvm_k_value *value = mlvm_k_get(mlvm_k_get(result, "result"), "value");
     const mlvm_k_value *size = mlvm_k_get(value, "size");
     passed = size && size->kind == MLVM_K_INTEGER && size->as.integer == 16 &&
-             pgo_rejects_missing_function();
+             pgo_rejects_missing_function() && dialect_registry_works();
 done:
     mlvm_k_free(result);
     mlvm_k_free(slots);
     mlvm_k_free(options);
     mlvm_k_free(payload);
     if (!passed)
-        fputs("installed MLVM failed the kernel, frame lowering, or PGO check\n", stderr);
+        fputs("installed MLVM failed the kernel, frame lowering, PGO, or dialect check\n", stderr);
     return !passed;
 }

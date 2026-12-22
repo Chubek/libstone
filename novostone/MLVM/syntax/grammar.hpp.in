@@ -1,0 +1,7 @@
+#pragma once
+
+namespace mlvm::syntax {
+inline constexpr char grammar_source[] = R"mlvm_tria(
+@mlvm_grammar_source@
+)mlvm_tria";
+}

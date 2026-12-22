@@ -74,6 +74,23 @@ and full-source directive import and emission.
 The Lua bridge supports literal `ldomil` calls through its restricted built-in
 evaluator. It does not execute general Lua programs.
 
+### Optional language adapters
+
+See [Dialects](DIALECTS.md#multi-dialect-ir) for the shared C/C++ registry, the
+Tria IR parser, and dialect schema authoring in CCAMR Lua and Xtl Tcl.
+
+The C++20 headers `MLVM/interop/ccamr.hpp`, `mull.hpp`, and `xtl.hpp`
+install a `mlvm_check_lua` native function (CCAMR and Xtl) or
+`MLVM:CheckLua` (MuLL). Each accepts one source string and returns true after
+MLVM parses, lowers, and verifies its CCAMR semantic IR; failures become
+language errors. The source is not executed, and embedded NUL is rejected.
+These checks use MLVM's default CCAMR limits and options, not those of the
+calling runtime. They do not provide general language-to-MLVM lowering or a
+sandbox. Link `MLVM::ir` and supply the appropriate CCAMR, LibDSL, or Xtl
+headers and, for Xtl, its library. Call `mlvm::interop::install_ccamr(state)`,
+`install_mull(runtime)`, or `install_xtl(interp)` explicitly. Duplicate names
+are rejected by the installers.
+
 The `ilkern.compose.pipeline` kernel accepts a stage list and threads each
 stage's `result.value` into the next stage's payload. For example:
 

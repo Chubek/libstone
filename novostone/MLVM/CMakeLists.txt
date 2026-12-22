@@ -106,6 +106,24 @@ endfunction()
 mlvm_component(ir ir/ir.cpp)
 target_include_directories(mlvm_ir SYSTEM PRIVATE "${mlvm_repository}/headstone/CCAMR/include")
 
+mlvm_component(dialect dialect/registry.cpp)
+target_compile_features(mlvm_dialect INTERFACE cxx_std_17)
+
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/syntax/mlvm.tria")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/syntax/mlvm.tria" mlvm_grammar_source)
+configure_file(syntax/grammar.hpp.in mlvm_syntax_grammar.hpp @ONLY)
+mlvm_component(syntax syntax/module.cpp "${mlvm_repository}/cornerstone/Tria/tria.c")
+target_compile_features(mlvm_syntax PRIVATE c_std_11 INTERFACE cxx_std_17)
+target_include_directories(mlvm_syntax PRIVATE
+  "${CMAKE_CURRENT_BINARY_DIR}" "${mlvm_repository}/cornerstone/Tria")
+target_link_libraries(mlvm_syntax PUBLIC MLVM::dialect)
+
+mlvm_component(mull backend/mull/pipeline.cpp backend/mull/scalar.cpp)
+target_compile_features(mlvm_mull INTERFACE cxx_std_17)
+target_include_directories(mlvm_mull SYSTEM PRIVATE "${mlvm_repository}/firestone/libdsl")
+target_link_libraries(mlvm_mull PUBLIC MLVM::syntax)
+
 if(MLVM_BUILD_CLI AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(mlvm_cli tools/mlvm.cpp tools/xtl_project.cpp)
   set_target_properties(mlvm_cli PROPERTIES OUTPUT_NAME mlvm CXX_EXTENSIONS OFF)
@@ -131,19 +149,26 @@ if(UNIX)
   target_link_libraries(mlvm_graphics PRIVATE m)
 endif()
 
-install(TARGETS mlvm mlvm_bekern mlvm_ilkern mlvm_ir mlvm_superoptimizer
+install(TARGETS mlvm mlvm_bekern mlvm_ilkern mlvm_ir mlvm_dialect mlvm_syntax mlvm_mull mlvm_superoptimizer
   mlvm_concurrency mlvm_graphics EXPORT MLVMTargets
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(FILES kernel.h catalog.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM)
 install(FILES coverage.json capabilities.json DESTINATION ${CMAKE_INSTALL_DATADIR}/mlvm)
+install(FILES syntax/mlvm.tria DESTINATION ${CMAKE_INSTALL_DATADIR}/mlvm/syntax)
 install(FILES ilkern/ilkern.h ilkern/modules.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/ilkern)
 install(FILES bekern/bekern.h bekern/modules.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/bekern)
 install(FILES graphics/graphics.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/graphics)
-install(FILES dialect/sdk.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/dialect)
+install(FILES dialect/sdk.hpp dialect/registry.h dialect/registry.hpp
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/dialect)
+install(FILES syntax/module.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/syntax)
+install(FILES backend/mull/pipeline.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/backend/mull)
 install(DIRECTORY analyzer concurrency extcc ffi generator interop interp
   intrinsics ir memory optimization polyhedral runtime support transformer validator
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM
   FILES_MATCHING PATTERN "*.h")
+install(FILES interop/lua_check.hpp interop/ccamr.hpp interop/mull.hpp interop/xtl.hpp
+  interop/ccamr_dialect.hpp interop/xtl_dialect.hpp interop/script_dialect.hpp
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/MLVM/interop)
 install(EXPORT MLVMTargets NAMESPACE MLVM::
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/MLVM)
 configure_package_config_file(cmake/MLVMConfig.cmake.in
@@ -153,6 +178,10 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/MLVMConfig.cmake"
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/MLVM)
 
 if((CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND BUILD_TESTING) OR NOVOSTONE_BUILD_TESTS)
+  add_executable(mlvm_test_grammar syntax/grammar_test.c "${mlvm_repository}/cornerstone/Tria/tria.c")
+  target_compile_features(mlvm_test_grammar PRIVATE c_std_11)
+  target_include_directories(mlvm_test_grammar PRIVATE "${mlvm_repository}/cornerstone/Tria")
+  add_test(NAME mlvm_grammar COMMAND mlvm_test_grammar "${CMAKE_CURRENT_SOURCE_DIR}/syntax/mlvm.tria")
   find_package(Python3 QUIET COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND AND EXISTS "${mlvm_repository}/.aux/sources-of-truth/langsys")
     add_test(NAME mlvm_catalog_reproducibility
@@ -208,6 +237,8 @@ if((CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND BUILD_TESTING) OR NOV
   endfunction()
 
   mlvm_cpp_test(dialect_sdk mlvm)
+  mlvm_cpp_test(dialect_registry dialect)
+  mlvm_cpp_test(syntax_module syntax)
   target_include_directories(mlvm_test_dialect_sdk PRIVATE "${mlvm_repository}/firestone")
 
   add_executable(mlvm_test_ilkern tests/ilkern_test.cpp)
@@ -232,6 +263,30 @@ if((CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND BUILD_TESTING) OR NOV
   mlvm_cpp_test(amd64_abi bekern)
 
   mlvm_cpp_test(ir ir)
+  mlvm_cpp_test(interop_ccamr ir)
+  target_link_libraries(mlvm_test_interop_ccamr PRIVATE MLVM::syntax)
+  target_include_directories(mlvm_test_interop_ccamr SYSTEM PRIVATE "${mlvm_repository}/headstone/CCAMR/include")
+  mlvm_cpp_test(interop_mull ir)
+  target_include_directories(mlvm_test_interop_mull SYSTEM PRIVATE "${mlvm_repository}/firestone/libdsl")
+  if(NOT TARGET Xtl::xtl)
+    find_package(Xtl CONFIG QUIET)
+  endif()
+  if(TARGET Xtl::xtl)
+    mlvm_cpp_test(interop_xtl ir)
+    target_link_libraries(mlvm_test_interop_xtl PRIVATE MLVM::syntax Xtl::xtl)
+  endif()
+  add_executable(mlvm_test_mull_pipeline tests/mull_pipeline_test.cpp)
+  target_compile_features(mlvm_test_mull_pipeline PRIVATE cxx_std_20)
+  target_link_libraries(mlvm_test_mull_pipeline PRIVATE MLVM::mull)
+  add_test(NAME mlvm_mull_pipeline COMMAND mlvm_test_mull_pipeline "${mlvm_repository}/firestone/libdsl")
+  if(TARGET mull-mu3ac-cpp AND NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME mlvm_mull_pipeline_native COMMAND "${CMAKE_COMMAND}"
+      "-DEMITTER=$<TARGET_FILE:mlvm_test_mull_pipeline>" "-DCXX=${CMAKE_CXX_COMPILER}"
+      "-DLIBDSL_ROOT=${mlvm_repository}/firestone/libdsl"
+      "-DRUNTIME=$<TARGET_FILE:mull-mu3ac-cpp>"
+      "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/mull-pipeline/$<CONFIG>"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/mull_pipeline_native.cmake")
+  endif()
   mlvm_cpp_test(pass_manager mlvm)
   mlvm_cpp_test(optimization_safety ilkern)
   mlvm_cpp_test(graphics graphics)
