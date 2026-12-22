@@ -66,6 +66,7 @@ binutils/
 *.exe
 *.out
 *.app
+/quoinstone/tex/tex82ps
 
 # Build directories
 build/
@@ -77,6 +78,7 @@ CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
 Makefile
+!/quoinstone/tex/Makefile
 install_manifest.txt
 compile_commands.json
 
