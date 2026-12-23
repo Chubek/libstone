@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "packages": {
+    "libgit2": {
+      "github": "https://github.com/libgit2/libgit2.git",
+      "commit": "919f6d56705c158dfa96cf070799ce91c07834f9",
+      "keep": null
+    },
+    "CLI11": {
+      "github": "https://github.com/CLIUtils/CLI11.git",
+      "commit": "569d9ae5813cb7d26a3da179288a84b8089b54d1",
+      "keep": ["include", "LICENSE", "README.md"]
+    },
+    "dynalo": {
+      "github": "https://github.com/maddouri/dynalo.git",
+      "commit": "411199d712003195966b380bb4f5dcd2d63f4733",
+      "keep": null
+    },
+    "globpp": {
+      "github": "https://github.com/p-ranav/glob.git",
+      "commit": "9500d81a9798318252c0695ce909d56b35171173",
+      "keep": ["include", "source", "LICENSE", "README.md"]
+    },
+    "kaguya": {
+      "github": "https://github.com/satoren/kaguya.git",
+      "commit": "cf0451a36132bb8985d593e683ba85f616d7b027",
+      "keep": ["include", "LICENSE_1_0.txt", "README.md"]
+    },
+    "lua": {
+      "github": "https://github.com/lua/lua.git",
+      "commit": "0b29f408433e92953cc72b1d3e06c7ac8139e439",
+      "keep": ["*.c", "*.h", "makefile", "Makefile", "README.md", "README"]
+    }
+  }
+}

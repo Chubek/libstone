@@ -1,0 +1,13 @@
+prefix=${pcfiledir}/../..
+exec_prefix=${prefix}
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: DOMBuild Services
+Description: Content-addressed packages and materialized build environments
+Version: @PROJECT_VERSION@
+Requires: @DOMBUILD_SERVICE_REQUIRES@
+Libs: -L${libdir} -ldombuild_services
+Libs.private: -ldombuild_git -ldl
+Requires.private: @DOMBUILD_GIT_REQUIRES@
+Cflags: -I${includedir}

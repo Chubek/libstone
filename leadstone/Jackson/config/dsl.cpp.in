@@ -1,0 +1,4 @@
+#include "dsl.h"
+extern "C" const char *dbld_dsl_source(void) {
+  return R"DOMBUILD(@DOMBUILD_DSL@)DOMBUILD";
+}

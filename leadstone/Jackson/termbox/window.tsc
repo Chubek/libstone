@@ -1,0 +1,23 @@
+# Termlib owns the PTY, VT model, font shaping, input and resize propagation.
+G:import "compositor";
+G:import "emulator";
+const J = G:load "std.json";
+const ENV = G:load "std.env";
+const title = ENV:get "TERMBOX_NAME" "Termbox";
+const font = ENV:get "TERMBOX_FONT" "monospace";
+const output = compositor_m:new 800 480 title;
+const terminal = emulator_m:new output 30 100 font;
+emulator_m:spawn terminal "exec \"$TERMBOX_SHELL\"";
+running = true;
+while running do
+  event = emulator_m:step terminal 50;
+  if event do
+    kind = J:get event "type";
+    if G:eq kind "close" do running = false; end
+    if G:eq kind "destroy" do running = false; end
+  end
+  state = emulator_m:status terminal;
+  if G:eq state "eof" do running = false; end
+end
+emulator_m:close terminal;
+compositor_m:close output;
