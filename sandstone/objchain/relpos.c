@@ -54,7 +54,8 @@ static int transfer(OcObject *out,OcIndex *names,const OcObject *in,OcError *e) 
         OcSymbol *prev=out->sym+map[j];
         unsigned oldbind=ELF64_ST_BIND(prev->info);
         int defined=s.section!=OC_UNDEF, olddef=prev->section!=OC_UNDEF;
-        if(defined && olddef && bind==STB_GLOBAL && oldbind==STB_GLOBAL) {
+        int common=s.section==OC_COMMON, oldcommon=prev->section==OC_COMMON;
+        if(defined && olddef && !common && !oldcommon && bind==STB_GLOBAL && oldbind==STB_GLOBAL) {
             oc_error(e,"duplicate strong definition: %s",s.name); goto done;
         }
         /* Non-default ELF visibility is ordered from most to least
@@ -62,7 +63,12 @@ static int transfer(OcObject *out,OcIndex *names,const OcObject *in,OcError *e) 
          * the resolved definition more restrictive than its own visibility. */
         unsigned char vis=!s.vis?prev->vis:!prev->vis?s.vis:
                           s.vis<prev->vis?s.vis:prev->vis;
-        if((defined && (!olddef || (bind==STB_GLOBAL && oldbind==STB_WEAK))) ||
+        if(common && oldcommon) {
+            if(s.value>prev->value) prev->value=s.value;
+            if(s.size>prev->size) prev->size=s.size;
+        } else if((defined && (!olddef ||
+                   (!common && oldcommon && bind==STB_GLOBAL) ||
+                   (bind==STB_GLOBAL && oldbind==STB_WEAK))) ||
            (!defined && !olddef && bind==STB_GLOBAL && oldbind==STB_WEAK)) {
             s.name=prev->name; *prev=s;
         }

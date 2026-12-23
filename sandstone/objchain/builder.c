@@ -7,7 +7,7 @@ void oc_free(OcObject *o) {
     free(o->sec); free(o->sym); free(o->rel); *o=(OcObject){0};
 }
 int oc_symbol(OcObject *o,OcSymbol s,uint32_t *id,OcError *e) {
-    if(!s.name || (s.section>=o->ns && s.section!=OC_ABS && s.section!=OC_UNDEF))
+    if(!s.name || (s.section>=o->ns && s.section!=OC_ABS && s.section!=OC_UNDEF && s.section!=OC_COMMON))
         return oc_error(e,"invalid symbol");
     size_t name_size=strlen(s.name)+1;
     if(name_size>OC_MAX-o->name_total) return oc_error(e,"object name budget exceeded");
@@ -34,7 +34,9 @@ int oc_check(const OcObject *o,OcError *e) {
     }
     for(size_t i=0;i<o->ny;++i) {
         const OcSymbol *s=o->sym+i;
-        if(!s->name || s->vis>3 || (s->section>=o->ns && s->section!=OC_ABS && s->section!=OC_UNDEF) ||
+        if(!s->name || s->vis>3 || (s->section>=o->ns && s->section!=OC_ABS && s->section!=OC_UNDEF && s->section!=OC_COMMON) ||
+           (s->section==OC_COMMON && (!oc_alignment(s->value) || s->size>OC_MAX ||
+               ELF64_ST_BIND(s->info)!=STB_GLOBAL)) ||
            (s->section<o->ns && !oc_range(o->sec[s->section].size,s->value,s->size)))
             return oc_error(e,"invalid symbol %zu",i);
     }

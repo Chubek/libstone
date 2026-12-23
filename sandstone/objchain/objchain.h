@@ -5,9 +5,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include "stdspec.h"
+#include "objchain_sdk.h"
 #define OC_MAX (64u * 1024u * 1024u)
 #define OC_UNDEF UINT32_MAX
 #define OC_ABS (UINT32_MAX - 1u)
+#define OC_COMMON (UINT32_MAX - 2u)
 typedef struct { char text[256]; } OcError;
 typedef struct { unsigned char *p; size_t n, cap; } OcBytes;
 typedef struct { char *name; uint32_t type; uint64_t flags, align, size, entsize; OcBytes b; } OcSection;
@@ -90,6 +92,7 @@ int oc_dwarf_loc(OcDwarfBuilder *,const OcObject *,uint32_t,uint64_t,
 int oc_dwarf_emit(OcDwarfBuilder *,OcObject *,OcError *);
 void oc_dwarf_free(OcDwarfBuilder *);
 int oc_width(uint32_t);
+int oc_fix_target(uint16_t,unsigned char *,size_t,uint32_t,uint64_t,int64_t,uint64_t,OcError *);
 int oc_fix(unsigned char *,size_t,uint32_t,uint64_t,int64_t,uint64_t,OcError *);
 int oc_elf_read(const char *,OcObject *,OcError *);
 int oc_elf_read_bytes(const char *,const OcBytes *,OcObject *,OcError *);
@@ -112,6 +115,8 @@ int oc_archive_open(OcArchive *,const OcBytes *,const char *,OcError *);
 int oc_archive_member(const OcArchive *,size_t,OcBytes *);
 void oc_archive_free(OcArchive *);
 int oc_combine(OcObject *,const char *const *,size_t,const char *,OcError *);
+int oc_static_object_ex(const char *,const char *,const OcObject *,const ObjChainStaticOptions *,OcError *);
+int oc_static_object(const char *,const char *,const OcObject *,OcError *);
 int oc_static(const char *,const char *,const char *const *,size_t,OcError *);
 int oc_write_mode(const char *,const void *,size_t,unsigned,OcError *);
 int oc_partial(const char *,const char *const *,size_t,OcError *);

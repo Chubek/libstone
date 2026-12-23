@@ -1,5 +1,6 @@
 #include "objchain.h"
 #include "objchain_api.h"
+#include "objchain_plugin.h"
 #include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -16,6 +17,8 @@ static int usage(FILE *f) {
           "       objchain link-script SCRIPT.ld OUTPUT\n"
           "       objchain link-rel OUTPUT.o INPUT.o...\n"
           "       objchain link-static ENTRY OUTPUT INPUT.o...\n"
+          "       objchain link-static-gc ENTRY OUTPUT INPUT.o...\n"
+          "       objchain link-plugin PLUGIN MODE ENTRY|- OUTPUT INPUT... [-- TOOL OPTIONS...]\n"
           "       objchain host-link TOOL [TOOL-ARGS...]\n",f);
     return 2;
 }
@@ -76,6 +79,26 @@ int main(int argc,char **argv) {
         rc=oc_partial(argv[2],(const char *const *)(argv+3),(size_t)(argc-3),&e);
     } else if(!strcmp(cmd,"link-static") && argc>=5) {
         rc=oc_static(argv[3],argv[2],(const char *const *)(argv+4),(size_t)(argc-4),&e);
+    } else if(!strcmp(cmd,"link-static-gc") && argc>=5) {
+        ObjChainStaticOptions opt={.gc_sections=1};
+        ObjChainError err;
+        rc=objchain_link_static_ex(argv[3],argv[2],(const char *const *)(argv+4),(size_t)(argc-4),&opt,&err);
+        if(rc) oc_error(&e,"%s",err.message);
+    } else if(!strcmp(cmd,"link-plugin") && argc>=7) {
+        ObjChainLinkMode mode=0;
+        if(!strcmp(argv[3],"rel")) mode=OBJCHAIN_LINK_REL;
+        else if(!strcmp(argv[3],"static")) mode=OBJCHAIN_LINK_STATIC;
+        else if(!strcmp(argv[3],"shared")) mode=OBJCHAIN_LINK_SHARED;
+        else if(!strcmp(argv[3],"pie")) mode=OBJCHAIN_LINK_PIE;
+        else if(!strcmp(argv[3],"exec")) mode=OBJCHAIN_LINK_EXEC;
+        int split=6;
+        while(split<argc && strcmp(argv[split],"--")) ++split;
+        ObjChainError error;
+        rc=objchain_plugin_link(argv[2],mode,strcmp(argv[4],"-")?argv[4]:NULL,argv[5],
+            (const char *const *)(argv+6),(size_t)(split-6),
+            split<argc?(const char *const *)(argv+split+1):NULL,
+            split<argc?(size_t)(argc-split-1):0,&error);
+        if(rc) oc_error(&e,"%s",error.message);
     } else if(!strcmp(cmd,"host-link") && argc>=3) {
         rc=oc_host_link(argv[2],argv+2,&e);
     } else {
@@ -83,7 +106,7 @@ int main(int argc,char **argv) {
            !strcmp(cmd,"source") ||
            !strcmp(cmd,"from-sexp") || !strcmp(cmd,"spec") ||
            !strcmp(cmd,"link-spec") || !strcmp(cmd,"link-script") || !strcmp(cmd,"link-rel") ||
-           !strcmp(cmd,"link-static") || !strcmp(cmd,"host-link"))
+           !strcmp(cmd,"link-static") || !strcmp(cmd,"link-static-gc") || !strcmp(cmd,"link-plugin") || !strcmp(cmd,"host-link"))
             fprintf(stderr,"objchain: wrong number of arguments for '%s'\n",cmd);
         else
             fprintf(stderr,"objchain: unknown command '%s'\n",cmd);

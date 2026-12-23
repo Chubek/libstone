@@ -1,0 +1,22 @@
+name: ObjChain native core
+on:
+  push:
+    paths:
+      - 'sandstone/objchain/**'
+      - '.github/workflows/objchain.yml'
+  pull_request:
+    paths:
+      - 'sandstone/objchain/**'
+      - '.github/workflows/objchain.yml'
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: sandstone/objchain
+      - run: sudo apt-get update && sudo apt-get install -y build-essential zlib1g-dev binutils cmake python3
+      - run: make -C sandstone/objchain -j2 check
+      - run: cmake -S sandstone/objchain -B /tmp/objchain-build -DOBJCHAIN_WITH_XTL=OFF -DOBJCHAIN_DWARF=OFF
+      - run: cmake --build /tmp/objchain-build --parallel 2
+      - run: ctest --test-dir /tmp/objchain-build --output-on-failure

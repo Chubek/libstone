@@ -253,10 +253,10 @@ class Integration(unittest.TestCase):
         _start: ret
             .data
         slot: .quad 0
-            .reloc slot, R_X86_64_GOTPCREL, _start
+            .reloc slot, R_X86_64_TLSGD, _start
         """)
         self.oc("link-rel", "partial.o", "unknown.o")
-        self.assertIn(b"R_X86_64_GOTPCREL", self.run_cmd("readelf", "-rW", "partial.o").stdout)
+        self.assertIn(b"R_X86_64_TLSGD", self.run_cmd("readelf", "-rW", "partial.o").stdout)
         (self.cwd / "keep").write_bytes(b"untouched")
         result = self.oc("link-static", "_start", "keep", "partial.o", status=1)
         self.assertIn(b"unsupported", result.stderr.lower())

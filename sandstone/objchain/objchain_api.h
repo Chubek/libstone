@@ -16,8 +16,8 @@ typedef struct ObjChainError {
 } ObjChainError;
 
 /* Inputs are supported ELF64 ET_REL objects or indexed GNU archives.
- * Selected objects must agree on target and ABI flags. A static link
- * currently requires x86-64. */
+ * Selected objects must agree on target and ABI flags. Static linking
+ * supports a subset of AMD64, AArch64 and RV64 relocations. */
 int objchain_link_relocatable(const char *output, const char *const *inputs,
                              size_t input_count, ObjChainError *error);
 int objchain_link_static(const char *output, const char *entry,

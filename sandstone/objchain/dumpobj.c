@@ -14,6 +14,7 @@ int oc_dump(FILE *out,const OcObject *o) {
                 (unsigned)ELF64_ST_BIND(s->info),(unsigned)ELF64_ST_TYPE(s->info));
         if(s->section==OC_UNDEF) fputs("UND",out);
         else if(s->section==OC_ABS) fputs("ABS",out);
+        else if(s->section==OC_COMMON) fputs("COM",out);
         else fprintf(out,"%u",s->section);
         fprintf(out," value=%#" PRIx64 " size=%" PRIu64 "\n",s->value,s->size);
     }

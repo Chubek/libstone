@@ -49,7 +49,7 @@ int oc_elf_write(const char *path,const OcObject *o,OcError *e) {
             const OcSymbol *s=o->sym+i;
             if((ELF64_ST_BIND(s->info)!=STB_LOCAL)!=pass) continue;
             Elf64_Sym x={.st_info=s->info,.st_other=s->vis,.st_value=s->value,.st_size=s->size};
-            x.st_shndx=s->section==OC_UNDEF?SHN_UNDEF:s->section==OC_ABS?SHN_ABS:(uint16_t)(s->section+1);
+            x.st_shndx=s->section==OC_UNDEF?SHN_UNDEF:s->section==OC_ABS?SHN_ABS:s->section==OC_COMMON?SHN_COMMON:(uint16_t)(s->section+1);
             if(str(&strtab,s->name,&x.st_name,e)) goto done;
             ids[i]=(uint32_t)(symtab.n/sizeof x);
             if(oc_add(&symtab,&x,sizeof x,e)) goto done;

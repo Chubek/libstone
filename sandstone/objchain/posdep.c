@@ -57,6 +57,8 @@ static size_t member_index(const OcArchive *archive, uint64_t offset)
 
 int oc_archive_open(OcArchive *archive, const OcBytes *bytes, const char *path, OcError *error)
 {
+    if(bytes->n<SARMAG || memcmp(bytes->p,ARMAG,SARMAG))
+        return oc_error(error,"%s: expected ordinary GNU archive",path);
     archive->bytes = *bytes;
     OcBytes index = {0};
     size_t width = 0;
@@ -114,7 +116,7 @@ malformed:
 
 int oc_archive_member(const OcArchive *archive, size_t member, OcBytes *bytes)
 {
-    return member_data(&archive->bytes, archive->members[member], bytes);
+    return member>=archive->member_count?-1:member_data(&archive->bytes, archive->members[member], bytes);
 }
 
 void oc_archive_free(OcArchive *archive)

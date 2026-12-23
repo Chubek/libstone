@@ -1,7 +1,8 @@
 # Sandstone ObjChain
 
 ObjChain handles little-endian ELF64 relocatable objects for AMD64, AArch64,
-and RISC-V, and links freestanding AMD64 static executables. Its
+and RISC-V, and links freestanding static executables for these targets with
+a restricted set of native relocations. Its
 [target specifications](stdspec/README.md) also identify thin Mach-O and
 PE/COFF targets. Executable object declarations and link plans use Xtl.
 
@@ -20,7 +21,21 @@ The Xtl build uses pkg-config and development libraries for LibTomMath,
 PCRE2 (8-bit), zlib and utf8proc >=2.12. ObjChain embeds Xtl without its
 optional JIT, FFI, and interactive shell dependencies.
 
-Use `-DOBJCHAIN_WITH_XTL=OFF` for the native core only. To build as part
+Use `-DOBJCHAIN_WITH_XTL=OFF` for the native core only. For a minimal
+POSIX Make build with GCC-compatible compilers, zlib, and Python:
+
+```sh
+cd sandstone/objchain
+make
+make check
+```
+
+The Makefile builds the native library, CLI and two example plugins.
+It does not enable Xtl, CCAMR, the viewer or elfutils. CMake builds the
+viewer only when TTyPack headers are available; set
+`OBJCHAIN_TTYPACK_INCLUDE` to an external checkout or
+`OBJCHAIN_BUILD_VIEWER=OFF` to disable discovery. The example plugins
+are enabled by default via `OBJCHAIN_BUILD_PLUGINS`. To build as part
 of Sandstone, enable `SANDSTONE_BUILD_OBJCHAIN`; enable the ObjChain
 Xtl/test switches separately as needed. Standalone `core` and `xtl`
 CMake presets are also provided.
@@ -44,6 +59,8 @@ DWARF source lookup is enabled when pkg-config finds elfutils (`libdw`
 | `spec INPUT.txl OUTPUT.o` | Run trusted Xtl declarations and emit a native relocatable object with optional [DWARF source annotations](stdspec/README.md#dwarf-source-annotations). |
 | `link-rel OUTPUT.o INPUT.o...` | Resolve global and weak symbols and emit an ELF relocatable object with rewritten indices; leave final relocation to a subsequent link. |
 | `link-static ENTRY OUTPUT INPUT.o...` | Lay out load segments, resolve references, and emit a freestanding ELF executable with a non-executable stack. |
+| `link-static-gc ENTRY OUTPUT INPUT.o...` | Drop unreachable allocated sections before native linking. |
+| `link-plugin PLUGIN MODE ENTRY|- OUTPUT INPUT... [-- TOOL OPTIONS...]` | Invoke an explicit versioned linker plugin. |
 | `link-spec PLAN.txl OUTPUT` | Evaluate a trusted Xtl plan for either native link mode. |
 | `link-script SCRIPT.ld OUTPUT` | Link a native static image from a GNU-style input script. |
 | `objchain-link-ccamr PLAN.lua OUTPUT` | Evaluate a CCAMR link plan for either native link mode. |
@@ -132,14 +149,18 @@ Native object inputs and selected archive members are little-endian ELF64
 ET_REL files. Partial linking
 requires matching targets and ELF header flags; for RISC-V, attribute
 sections must agree when present in multiple inputs. It preserves separate
-input contributions and handles local, strong, and weak symbols. Common
-symbols and COMDAT groups are unsupported. S-expression version 1 retains
+input contributions and handles local, strong, and weak symbols. Common symbols are preserved, coalesced by maximum size and alignment,
+and allocated in writable storage for final links. Native COMDAT groups remain
+unsupported; the compiler-driver plugin accepts them. S-expression version 1 retains
 its default AMD64 target with flags zero. Version 2 records the target and
-flags explicitly. The AMD64 static emitter uses page-aligned load segments,
+flags explicitly. The native static emitter uses page-aligned load segments,
 honors larger section alignment, does not need libc, and omits output section headers. The executable must
-supply an entry point and any startup logic it needs. It has no dynamic
-loader, TLS, constructor dispatch, relaxation, or custom section placement.
-Use `host-link` explicitly when you need those features.
+supply an entry point and any startup logic it needs. Native output has no dynamic loader, TLS, constructor dispatch,
+instruction relaxation, or arbitrary section placement. Static AMD64 GOT slots,
+direct PLT32 references, basic AArch64 and RV64 instruction relocations, a
+configurable image base and optional section GC are supported. The explicit
+compiler-driver plugin can delegate advanced linker semantics. See
+[SDK.md](SDK.md) for the exact support matrix and examples.
 
 This is not a lossless editor for every ELF. The reader rejects unsupported
 section relationships, ELF classes, machines and encodings. It preserves
@@ -152,6 +173,9 @@ lookup requires linked ELF with embedded DWARF and does not search for
 separate debug files.
 
 ## Embedding
+
+For the in-memory object builder, archive reader, JIT, static link options and
+plugin ABI, see [SDK.md](SDK.md).
 
 Include `<objchain/objchain_api.h>` from the installed include directory and
 link `libobjchain.a` and zlib (for example, `-lobjchain -lz`). CMake consumers

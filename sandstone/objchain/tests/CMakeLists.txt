@@ -1,9 +1,11 @@
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME objchain_wrappers
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_wrappers.py")
+if(TARGET objchain-objdump)
 add_test(NAME objchain_objdump
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/objdump.py"
             "$<TARGET_FILE:objchain-objdump>" "${CMAKE_C_COMPILER}")
+endif()
 set(_oc_regression_ccamr)
 if(TARGET objchain-link-ccamr)
     set(_oc_regression_ccamr "$<TARGET_FILE:objchain-link-ccamr>")
@@ -56,4 +58,16 @@ if(OBJCHAIN_WITH_XTL)
     add_test(NAME objchain_dwarf_annotations
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/check.py"
                 annotations "$<TARGET_FILE:objchain>" "${CMAKE_C_COMPILER}" "${_oc_has_dwarf}")
+endif()
+
+add_executable(objchain_sdk_test sdk.c)
+target_link_libraries(objchain_sdk_test PRIVATE Sandstone::ObjChain)
+add_test(NAME objchain_sdk COMMAND objchain_sdk_test)
+add_test(NAME objchain_native_extensions COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/extensions.py" "$<TARGET_FILE:objchain>" "${CMAKE_C_COMPILER}")
+if(TARGET objchain_driver AND TARGET objchain_lto)
+    add_test(NAME objchain_plugins COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/plugins.py" "$<TARGET_FILE:objchain>"
+        "${CMAKE_C_COMPILER}" "$<TARGET_FILE:objchain_driver>" "$<TARGET_FILE:objchain_lto>")
+    set_tests_properties(objchain_plugins PROPERTIES SKIP_RETURN_CODE 77)
 endif()

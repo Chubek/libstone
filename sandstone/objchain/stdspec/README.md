@@ -26,9 +26,12 @@ little-endian ELF64 relocatable files. ELF32, Mach-O, and PE/COFF are limited
 to target identification and the metadata in these headers. The PE
 relocation tables describe COFF section relocations; PE image base
 relocations in `.reloc` have a separate numbering scheme. The native static
-linker applies only `NONE`, `ABS64`, `PC64`, `PC32`, `PLT32`, `ABS32`, and
-`ABS32S` for AMD64 ELF. The tables do not implement a dynamic loader,
-GOT/PLT or TLS allocation, or instruction relaxation.
+linker implements a subset of ELF64 AMD64, AArch64 and RV64 relocation
+semantics, including AMD64 static GOT slots. The complete list of native
+relocations and limitations is in [SDK.md](../SDK.md). Dynamic linking,
+TLS, instruction relaxation and other format writers require an explicit
+external tool. The format tables are metadata, and do not imply that
+each recorded relocation is implemented in the native linker.
 
 The ELF tables also describe some relocations used by dynamic loaders and
 old objects. `object_declarable` distinguishes these records from ordinary

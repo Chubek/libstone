@@ -94,6 +94,9 @@ int oc_elf_read_bytes(const char *path,const OcBytes *bytes,OcObject *o,OcError 
             { oc_error(e,"%s: unsupported section %zu (type %u)",path,i,s.sh_type); goto end; }
         const char *n=name_at(&b,sh[h.e_shstrndx],s.sh_name);
         if(!n) goto format;
+        if(!strncmp(n,".gnu.lto_",9) || !strncmp(n,".gnu.offload_lto_",17)) {
+            oc_error(e,"%s: LTO input requires an explicit compiler plugin",path); goto end;
+        }
         if(s.sh_flags&SHF_COMPRESSED) {
             Elf64_Chdr ch; unsigned char *data=NULL; uLongf len;
             if(s.sh_type==SHT_NOBITS || (s.sh_flags&SHF_ALLOC) || s.sh_size<sizeof ch) goto format;
@@ -128,6 +131,7 @@ int oc_elf_read_bytes(const char *path,const OcBytes *bytes,OcObject *o,OcError 
                ((ELF64_ST_BIND(x.st_info)==STB_LOCAL)!=(j<s.sh_info))) goto format;
             uint32_t id=OC_UNDEF;
             if(x.st_shndx==SHN_ABS) id=OC_ABS;
+            else if(x.st_shndx==SHN_COMMON) id=OC_COMMON;
             else if(x.st_shndx!=SHN_UNDEF) {
                 if(x.st_shndx>=h.e_shnum || map[x.st_shndx]==OC_UNDEF) {
                     oc_error(e,"%s: unsupported symbol section index %u",path,x.st_shndx); goto end;
