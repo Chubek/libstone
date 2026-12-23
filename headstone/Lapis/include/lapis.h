@@ -56,7 +56,8 @@ typedef struct {
     size_t frame, height, mark, next;
 } som_ir_state;
 
-/* Each reachable PC has one incoming stack shape. Loop marks form a
+/* Verify the shared v1 format, including opcodes used only by some runtimes.
+   Each reachable PC has one incoming stack shape. Loop marks form a
    persistent linked stack indexed by the PC of the LOOP instruction. */
 static inline som_ir_report som_ir_verify(const som_ir_module *m){
     som_ir_report r={NULL,0,0,0};
@@ -111,7 +112,8 @@ static inline som_ir_report som_ir_verify(const som_ir_module *m){
             }else pop=x->op==SOM_IR_IVSET;
             break;
         case SOM_IR_CLASS: SOM_IR_REQUIRE(a<m->nk,"bad class index"); break;
-        case SOM_IR_DEFINE: SOM_IR_REQUIRE(a && a<m->nf && !m->funcs[a].block,"bad method"); break;
+        case SOM_IR_DEFINE: SOM_IR_REQUIRE(a && a<m->nf && !m->funcs[a].block &&
+            !m->funcs[a].captured,"bad method"); break;
         case SOM_IR_POP: pop=1; push=0; break;
         case SOM_IR_DUP: pop=1; push=2; break;
         case SOM_IR_ARRAY: pop=a; break;
@@ -125,7 +127,10 @@ static inline som_ir_report som_ir_verify(const som_ir_module *m){
         case SOM_IR_JUMP: branch=1; fall=0; push=0; break;
         case SOM_IR_AND: case SOM_IR_OR: keep=1; branch=1; pop=1; push=0; break;
         case SOM_IR_JFALSE: case SOM_IR_JTRUE: branch=1; pop=1; push=0; break;
-        case SOM_IR_RETURN: pop=1; push=0; fall=0; break;
+        case SOM_IR_RETURN:
+            /* A return reads the top and exits the frame with all its marks. */
+            SOM_IR_REQUIRE(v.height,"stack underflow");
+            continue;
         case SOM_IR_LOOP: mark=pc; push=0; break;
         case SOM_IR_UNLOOP: case SOM_IR_REWIND:
             SOM_IR_REQUIRE(mark!=SIZE_MAX,"missing loop");
