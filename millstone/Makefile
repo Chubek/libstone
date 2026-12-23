@@ -280,3 +280,11 @@ build/boot-tools-linux: tests/boot-tools-linux.c $(HEADERS) | build
 	$(CC) $(CPPFLAGS) $(UV_CFLAGS) $(CFLAGS) $< $(LDFLAGS) $(UV_LIBS) -pthread -ldl -o $@
 build/mkinitramfs: examples/mkinitramfs.c $(HEADERS) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDLIBS) -o $@
+
+# Native Git storage and protocol kernels. Git is the test oracle only.
+.PHONY: check-gitkat
+check: check-gitkat
+check-gitkat: build/test_gitkat_kernels
+	sh tests/test_gitkat_interop.sh ./build/test_gitkat_kernels
+build/test_gitkat_kernels: tests/test_gitkat_kernels.c $(HEADERS) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDLIBS) -o $@

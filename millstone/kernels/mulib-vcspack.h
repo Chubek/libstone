@@ -8,6 +8,7 @@
 #include "mulib-adler32.h"
 #include "mulib-endian.h"
 #include "mulib-git.h"
+#include "mulib-vcspackreader.h"
 #ifdef __cplusplus
 extern "C"
 {

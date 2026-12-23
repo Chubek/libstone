@@ -6,6 +6,7 @@
 #define MULIB_VCSCOMMIT_H
 #include "mulib-strbuf.h"
 #include "mulib-vcsrepo.h"
+#include "mulib-vcscommitread.h"
 #ifdef __cplusplus
 extern "C"
 {

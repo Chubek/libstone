@@ -7,8 +7,8 @@ inspiration:
 - ctl (user-supplied)
 - klib (user-supplied)
 license: MIT
-module_count: 2368
-implemented_module_count: 1599
+module_count: 2422
+implemented_module_count: 1653
 bounded_module_count: 769
 modules:
 - name: affine
@@ -18567,6 +18567,438 @@ modules:
   dependencies: []
   status: bounded
   test: tests/boot-tools-linux.c
+- name: atomicfile
+  header: kernels/mulib-atomicfile.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_ATOMICFILE
+  purpose: "POSIX atomic replacement with exclusive lock and fsync of new contents."
+  dependencies: [lockfile]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: diff3
+  header: kernels/mulib-diff3.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_DIFF3
+  purpose: "Three-way byte-buffer merge using common-prefix/suffix change regions. Overlapping edits produce conflict markers."
+  dependencies: [buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: dirscan
+  header: kernels/mulib-dirscan.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_DIRSCAN
+  purpose: "POSIX recursive directory scan using lstat (does not follow symlinks); bounded depth/count."
+  dependencies: [buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: histogramdiff
+  header: kernels/mulib-histogramdiff.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_HISTOGRAMDIFF
+  purpose: "Low-frequency anchored histogram-style diff with bounded Myers gaps."
+  dependencies: [myers]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: lockfile
+  header: kernels/mulib-lockfile.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_LOCKFILE
+  purpose: "POSIX exclusive .lock creation and rename. Trusted parent directory; caller owns durability policy."
+  dependencies: [buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: myers
+  header: kernels/mulib-myers.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_MYERS
+  purpose: "Myers shortest edit script on uint64 tokens, bounded trace memory."
+  dependencies: [buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: patiencediff
+  header: kernels/mulib-patiencediff.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_PATIENCEDIFF
+  purpose: "Unique-token anchored patience-style diff with bounded Myers gaps."
+  dependencies: [myers]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: similarity
+  header: kernels/mulib-similarity.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_SIMILARITY
+  purpose: "Byte histogram similarity score in basis points (order-insensitive)."
+  dependencies: [buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsalternates
+  header: kernels/mulib-vcsalternates.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSALTERNATES
+  purpose: "Parse newline-delimited objects/info/alternates paths relative to an object directory."
+  dependencies: [buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsattributes
+  header: kernels/mulib-vcsattributes.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSATTRIBUTES
+  purpose: "Visit attributes from matching non-macro .gitattributes rules."
+  dependencies: [wildmatch]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsbitmap
+  header: kernels/mulib-vcsbitmap.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSBITMAP
+  purpose: "Git EWAH word stream decoder; uncompressed bitmap output in little byte bit order."
+  dependencies: [buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsblame
+  header: kernels/mulib-vcsblame.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSBLAME
+  purpose: "Transfer line/token provenance through an edit script for one parent; compose across history."
+  dependencies: [myers, vcsoid]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsbundle
+  header: kernels/mulib-vcsbundle.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSBUNDLE
+  purpose: "Git bundle v2/v3 header parsing and v2 header generation; pack payload remains borrowed."
+  dependencies: [vcsoid, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcscachetree
+  header: kernels/mulib-vcscachetree.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSCACHETREE
+  purpose: "Parse TREE index extension preorder nodes and invalidated entries."
+  dependencies: [vcsoid, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcscheckout
+  header: kernels/mulib-vcscheckout.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSCHECKOUT
+  purpose: "Safe regular-file checkout under a root fd, no symlink traversal or overwrite."
+  dependencies: [buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcscommitgraph
+  header: kernels/mulib-vcscommitgraph.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSCOMMITGRAPH
+  purpose: "Read single-file commit graph v1, OID lookup and parent/tree/generation fields."
+  dependencies: [vcsoid, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcscommitread
+  header: kernels/mulib-vcscommitread.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSCOMMITREAD
+  purpose: "Commit header/message decoding with continuation lines and typed tree/parent traversal."
+  dependencies: [vcsoid]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsconfig
+  header: kernels/mulib-vcsconfig.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSCONFIG
+  purpose: "Git configuration visitor for sections, subsections, keys and quoted/escaped values; no includes."
+  dependencies: [buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsdelta
+  header: kernels/mulib-vcsdelta.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSDELTA
+  purpose: "Git pack delta instruction codec (COPY/INSERT), bounded output."
+  dependencies: [buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsdiscover
+  header: kernels/mulib-vcsdiscover.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSDISCOVER
+  purpose: "POSIX repository discovery of .git directories, gitfiles and bare repositories."
+  dependencies: [fs, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsfilter
+  header: kernels/mulib-vcsfilter.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSFILTER
+  purpose: "Binary-aware CRLF clean and LF-to-CRLF smudge transformations."
+  dependencies: [buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsfsck
+  header: kernels/mulib-vcsfsck.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSFSCK
+  purpose: "Verify object identity and basic object structure; visit tree dependencies."
+  dependencies: [vcstree, vcstag, vcsodb]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsignore
+  header: kernels/mulib-vcsignore.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSIGNORE
+  purpose: "Evaluate one gitignore rule file relative to its directory, last match wins. Caller supplies ancestor exclusion."
+  dependencies: [wildmatch]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsindex
+  header: kernels/mulib-vcsindex.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSINDEX
+  purpose: "Git index v2/v3/v4 reader, v2 writer, checksum and extension framing."
+  dependencies: [vcsoid, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsloose
+  header: kernels/mulib-vcsloose.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSLOOSE
+  purpose: "Read and write checksum-verified loose objects in a trusted object directory."
+  dependencies: [vcsobject, zlib, atomicfile, fs, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsmerge
+  header: kernels/mulib-vcsmerge.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSMERGE
+  purpose: "Three-way flat-tree entry merge decisions including delete and mode conflicts."
+  dependencies: [vcstree, diff3]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsmergebase
+  header: kernels/mulib-vcsmergebase.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSMERGEBASE
+  purpose: "Find best common ancestors of two commits by bounded graph reachability."
+  dependencies: [vcsrevwalk]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsmidx
+  header: kernels/mulib-vcsmidx.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSMIDX
+  purpose: "Read a Git multi-pack index v1 (un-chained), with sorted ID lookup and large offsets."
+  dependencies: [vcsoid, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsnegotiation
+  header: kernels/mulib-vcsnegotiation.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSNEGOTIATION
+  purpose: "Construct fetch want/have/deepen/done argument pkt-lines."
+  dependencies: [vcsprotocol, vcsoid, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsobject
+  header: kernels/mulib-vcsobject.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSOBJECT
+  purpose: "Canonical Git object framing and typed views."
+  dependencies: [vcsoid, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsodb
+  header: kernels/mulib-vcsodb.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSODB
+  purpose: "Object database backend contract with verified reads and loose backend."
+  dependencies: [vcsloose]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsoid
+  header: kernels/mulib-vcsoid.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSOID
+  purpose: "Raw SHA-1/SHA-256 object IDs and hash/hex conversion (SHA-1 compatibility only)."
+  dependencies: [sha, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcspackedrefs
+  header: kernels/mulib-vcspackedrefs.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSPACKEDREFS
+  purpose: "Read packed-refs (including peeled lines) through a callback or lookup."
+  dependencies: [vcsoid]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcspackidx
+  header: kernels/mulib-vcspackidx.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSPACKIDX
+  purpose: "Git pack index v2 read/write, fanout, CRC and 64-bit offset lookup."
+  dependencies: [vcsoid, crc32, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcspackreader
+  header: kernels/mulib-vcspackreader.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSPACKREADER
+  purpose: "Native Git PACK v2/v3 scanner for compressed, OFS_DELTA and REF_DELTA objects, with optional thin-pack base callback."
+  dependencies: [vcsdelta, vcsobject, zlib, crc32, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcspatch
+  header: kernels/mulib-vcspatch.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSPATCH
+  purpose: "Parse Git extended patch headers; text hunk application uses mulib-unidiff."
+  dependencies: [buffer, unidiff]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcspathspec
+  header: kernels/mulib-vcspathspec.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSPATHSPEC
+  purpose: "Basic Git pathspec with literal, glob, top, icase and exclude magic."
+  dependencies: [wildmatch]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsprotocol
+  header: kernels/mulib-vcsprotocol.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSPROTOCOL
+  purpose: "Protocol pkt-line framing and protocol-v2 command request/capability advertisement handling."
+  dependencies: [buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsreflog
+  header: kernels/mulib-vcsreflog.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSREFLOG
+  purpose: "Reflog record parsing and canonical append encoding."
+  dependencies: [vcsoid, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsrefs
+  header: kernels/mulib-vcsrefs.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSREFS
+  purpose: "File-backed direct and symbolic refs, packed fallback, bounded resolution and locked CAS. Trusted git directory."
+  dependencies: [vcspackedrefs, atomicfile, fs, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsreftable
+  header: kernels/mulib-vcsreftable.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSREFTABLE
+  purpose: "Reftable v1/v2 header and footer validation, block framing (record codecs separate)."
+  dependencies: [crc32, vcsoid, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsrename
+  header: kernels/mulib-vcsrename.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSRENAME
+  purpose: "Bounded greedy rename candidate pairing based on byte similarity."
+  dependencies: [similarity]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsrepack
+  header: kernels/mulib-vcsrepack.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSREPACK
+  purpose: "Build a non-delta compressed pack from verified ODB objects, SHA-1 or SHA-256."
+  dependencies: [vcsodb, zlib, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsrevparse
+  header: kernels/mulib-vcsrevparse.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSREVPARSE
+  purpose: "Resolve refs/full object IDs with parent and first-parent suffixes through callbacks."
+  dependencies: [vcsoid, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsrevwalk
+  header: kernels/mulib-vcsrevwalk.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSREVWALK
+  purpose: "Bounded breadth-first commit walk with duplicate suppression."
+  dependencies: [vcsoid]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcssideband
+  header: kernels/mulib-vcssideband.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSSIDEBAND
+  purpose: "Git side-band multiplexing and demultiplexing."
+  dependencies: [vcsprotocol, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcssmarthttp
+  header: kernels/mulib-vcssmarthttp.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSSMARTHTTP
+  purpose: "Smart HTTP request construction through a caller-supplied HTTP/TLS exchange."
+  dependencies: [buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcssplitindex
+  header: kernels/mulib-vcssplitindex.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSSPLITINDEX
+  purpose: "Decode link extension shared-index hash and EWAH delete/replace masks."
+  dependencies: [vcsbitmap, vcsoid]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcstag
+  header: kernels/mulib-vcstag.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSTAG
+  purpose: "Annotated tag header codec with borrowed tagger/message fields."
+  dependencies: [vcsobject, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcstransaction
+  header: kernels/mulib-vcstransaction.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSTRANSACTION
+  purpose: "Prepare all loose-ref compare-and-swap updates before committing; report partial commit on I/O failure."
+  dependencies: [vcsrefs, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcstree
+  header: kernels/mulib-vcstree.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSTREE
+  purpose: "Git tree entry codec enforcing valid modes and canonical ordering."
+  dependencies: [vcsobject, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: vcsworktree
+  header: kernels/mulib-vcsworktree.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_VCSWORKTREE
+  purpose: "Resolve linked worktree common directory and worktree-private administrative paths."
+  dependencies: [vcsdiscover, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: wildmatch
+  header: kernels/mulib-wildmatch.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_WILDMATCH
+  purpose: "Bounded path-aware wildcard matching supporting bracket classes, escapes and globstar."
+  dependencies: [buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
+- name: zlib
+  header: kernels/mulib-zlib.h
+  manual: manual/gitkat-kernels.md
+  macro: MULIB_IMPL_ZLIB
+  purpose: "RFC 1950 zlib framing (no preset dictionaries), bounded prefix and exact decoding."
+  dependencies: [deflate, adler32, buffer]
+  status: implemented
+  test: tests/test_gitkat_kernels.c
 project_files:
 - file: examples/mkinitramfs.c
   purpose: Build a reproducible initramfs from a static executable.
@@ -23660,3 +24092,7 @@ project_files:
   purpose: "Focused regression suite for test_typeinfer_subtype."
 - file: tests/test_typeinfer_unify.c
   purpose: "Focused regression suite for test_typeinfer_unify."
+- file: tests/test_gitkat_interop.sh
+  purpose: "Git interoperability suite for native GitKat kernels."
+- file: tests/test_gitkat_kernels.c
+  purpose: "Combined native GitKat kernel contracts and fixtures."
