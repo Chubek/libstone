@@ -47,6 +47,11 @@ def operation(n, refs):
         args = [f"a{i}" for i in range(len(n["args"]))]
         slots = ", ".join(refs)
         fn = expression(n, args)
+        if n["kind"] in ("map", "filter", "fold"):
+            # Check every application, including predicates and intermediate
+            # accumulator values, not just the enclosing collection.
+            result = n["op_result"]
+            fn = f"(lambda {', '.join(args)}: checked({result!r}, {fn}({', '.join(args)})))"
         if n["kind"] in ("map", "filter"):
             value = f"list({n['kind']}({fn}, {slots}))"
         elif n["kind"] == "fold":

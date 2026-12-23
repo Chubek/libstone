@@ -29,9 +29,13 @@ def native(action, source):
         lib.demiurge_free(ptr)
 
 
-def compile_source(source, *, target="mlvm", plugins=(), includes=(), budget=100000):
+def compile_source(source, *, target=None, plugins=(), includes=(), budget=100000, structured=False, profile=None):
     """Compile an in-memory .dem or annotated CCAMR string, returning text."""
-    cmd = [ROOT / "bin/demiurge", "--emit", target, "--budget", str(budget)]
+    if target=="native" or profile=="Native": raise ValueError("use compile_native_file for binary output")
+    cmd = [ROOT / "bin/demiurge", "--budget", str(budget)]
+    if structured: cmd.append("--structured")
+    if target is not None: cmd.extend(["--emit",target])
+    if profile is not None: cmd.extend(["--profile",profile])
     for flag, paths in [("--plugin", plugins), ("-I", includes)]:
         for path in paths:
             cmd.extend([flag, path])
@@ -43,8 +47,20 @@ def compile_source(source, *, target="mlvm", plugins=(), includes=(), budget=100
 
 def compile_file(path, **options):
     path = Path(path)
-    options["includes"] = [path.parent, *options.get("includes", ())]
+    if path.suffix==".dms": options["structured"]=True
+    if not options.get("structured"):
+        options["includes"] = [path.parent, *options.get("includes", ())]
     return compile_source(path.read_text(encoding="utf8"), **options)
+
+
+def compile_native_file(path, output, *, budget=100000):
+    """Compile a structured source file to a native executable atomically."""
+    result = subprocess.run([ROOT/"bin/demiurge","--structured","--emit","native",
+                             "--budget",str(budget),"-o",output,path],
+                            text=True,capture_output=True)
+    if result.returncode:
+        raise ValueError(result.stderr.strip())
+    return Path(output)
 
 
 class Registry:

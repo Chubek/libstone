@@ -1,0 +1,22 @@
+# demiurge: structured
+@synthesize([([-3],9), ([2],4), ([4],16)], operators=["mul"])
+def square(x: Int) -> Int:
+    pass
+
+@synthesize([([1,2,-3],5), ([-4,2],4), ([3,4],25)], strategy="reduction")
+def energy(xs: List[Int]) -> Int:
+    pass
+
+class Counter:
+    value: Int
+    @synthesize([([0,2],2), ([3,4],7), ([-1,3],2)],
+                strategy="update", field="value", operators=["add"])
+    def advance(self, step: Int) -> Int:
+        pass
+
+def main() -> Int:
+    c: Counter = Counter(10)
+    print(c.advance(5))
+    print(square(6))
+    print(energy([7,-6,5]))
+    return 0

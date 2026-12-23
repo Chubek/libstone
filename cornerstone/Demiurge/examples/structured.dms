@@ -1,0 +1,26 @@
+# demiurge: structured
+def square(x: Int) -> Int:
+    return hole(Int, [x], [([-3], 9), ([2], 4), ([4], 16)], operators=["mul"])
+
+def sum_squares(n: Int) -> Int:
+    assert n >= 0, "negative count"
+    total: Int = 0
+    for i in range(n):
+        total += square(i)
+    return total
+
+def apply(f: Fn[[Int], Int], n: Int) -> Int:
+    return f(n)
+
+class Counter:
+    value: Int
+    def advance(self, step: Int) -> Int:
+        self.value = hole(Int, [self.value, step], [([0,2],2), ([3,4],7), ([-1,3],2)], operators=["add"])
+        return self.value
+
+def main() -> Int:
+    c: Counter = Counter(10)
+    print(c.advance(5))
+    print(sum_squares(5))
+    print(apply(square, 6))
+    return 0

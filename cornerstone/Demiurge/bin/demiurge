@@ -2,7 +2,7 @@
 use strict;
 use warnings;
 use FindBin qw($RealBin);
-use lib "$RealBin/../../NeoTMG/lib";
+use lib ($ENV{DEMIURGE_NEOTMG_PATH} ? "$ENV{DEMIURGE_NEOTMG_PATH}/lib" : "$RealBin/../../NeoTMG/lib");
 use NeoTMG;
 use Encode qw(encode decode FB_CROAK);
 use Getopt::Long;
@@ -11,20 +11,45 @@ use File::Temp qw(tempfile);
 use File::Basename qw(dirname);
 
 my $home="$RealBin/..";
-my (@include,@plugins,$out,$help);
-my ($emit,$budget)=('mlvm',100000);
-GetOptions('plugin=s@'=>\@plugins,'I=s@'=>\@include,'o=s'=>\$out,'emit=s'=>\$emit,'budget=i'=>\$budget,'help'=>\$help)
+my (@include,@plugins,$out,$help,$profile);
+my ($emit,$budget,$structured)=(undef,100000,0);
+GetOptions('structured'=>\$structured,'profile=s'=>\$profile,'plugin=s@'=>\@plugins,'I=s@'=>\@include,'o=s'=>\$out,'emit=s'=>\$emit,'budget=i'=>\$budget,'help'=>\$help)
     or die "bad arguments\n";
 if ($help || @ARGV!=1) {
-    print "usage: demiurge [-I dir] [--plugin file] [--budget N] [--emit ast|hir|mull|mir|lir|mlvm|schedule|semantic|python|dot|check|NAME] [-o file] source.dem\n";
+    print "usage: demiurge [--structured] [-I dir] [--plugin file] [--profile name|file] [--budget N] [--emit ast|hir|mull|mir|lir|mlvm|schedule|semantic|python|c11|native|ccamr|sygus|smtlib2|dot|check|NAME] [-o file] source.dem|source.dms\n";
     exit($help ? 0 : 2);
 }
 die "budget must be 1..10000000\n" unless $budget>=1 && $budget<=10000000;
 my $sdk=NeoTMG->new;
+my $source=NeoTMG::read_file($ARGV[0]);
+$structured ||= $ARGV[0]=~/\.dms$/ || $source =~ /^\s*#\s*demiurge:\s*structured\b/;
+die "--profile and --emit are mutually exclusive\n" if defined($emit) && defined($profile);
+$emit //= $structured ? 'python' : 'mlvm';
+if ($structured) {
+    die "--emit native requires -o FILE\n" if $emit eq "native" && !defined($out);
+    die "structured programs do not accept legacy library include paths\n" if @include;
+    my $request=NeoTMG::json({source=>decode('UTF-8',$source,FB_CROAK),path=>$ARGV[0],target=>$emit,budget=>$budget,plugins=>\@plugins,profile=>$profile});
+    $sdk->register(pass=>'structured'=>sub {
+        return {kind=>$emit,data=>NeoTMG::command($_[0]{data},'python3',"$home/src/structured.py")};
+    });
+    my $artifact=$sdk->pipeline({kind=>'structured-source',data=>$request},['structured']);
+    exit 0 if $emit eq 'check';
+    my $binary=$artifact->{data}=~/^(?:\x7fELF|MZ|\xcf\xfa\xed\xfe|\xfe\xed\xfa\xcf|\xce\xfa\xed\xfe|\xfe\xed\xfa\xce)/;
+    die "binary output requires -o FILE\n" if $binary && !defined($out);
+    if (defined $out) {
+        my ($fh,$path)=tempfile(DIR=>dirname($out),UNLINK=>1);
+        binmode $fh;
+        print $fh $artifact->{data} or die "$path: $!";
+        close $fh or die "$path: $!";
+        chmod 0755,$path or die "$path: $!" if $binary || $artifact->{data}=~/^#!/;
+        rename $path,$out or die "$out: $!";
+    } else { print $artifact->{data} }
+    exit 0;
+}
+die "--profile requires a structured program\n" if defined $profile;
 my $parser=$sdk->compile(NeoTMG::read_file("$home/src/declaration.nt"));
 my $json=JSON::PP->new->canonical->ascii->allow_nonref;
 sub pack_ir { return {kind=>$_[0],data=>NeoTMG::json($_[1])} }
-my $source=NeoTMG::read_file($ARGV[0]);
 my $spec='';
 my $manifest={libraries=>{},backends=>[],synthesis=>[]};
 sub extension {
@@ -86,7 +111,7 @@ sub link_units {
     my (%loaded,%active,%caps,%ops,@body,@modules,@requirements);
     my $visit;
     $visit=sub {
-        my ($tree,$kind)=@_;
+        my ($tree,$kind,$standard)=@_;
         for my $stmt (@$tree) {
             $where=$stmt->{at};
             my ($k,@a)=($stmt->{key},@{$stmt->{args}});
@@ -103,7 +128,7 @@ sub link_units {
                     fail("cannot find $file") unless $path || defined $virtual;
                     local $active{$file}=1;
                     $visit->(defined $virtual ? parse_file("<$file>",encode("UTF-8",$virtual))
-                                               : parse_file($path),$ext);
+                                               : parse_file($path),$ext, defined($path) && index($path,"$home/std/")==0 && $m !~ /^(Files|Streams)$/);
                     $where=$stmt->{at};
                     push @modules,$file;
                     $loaded{$file}=1;
@@ -112,7 +137,9 @@ sub link_units {
                 $caps{ident($_)}=1 for @a;
             } elsif ($k eq 'require') {
                 push @requirements,[$where,ident($_)] for @a;
-            } elsif ($k eq 'operator') {
+            } elsif ($k eq 'operator' || $k eq 'pure') {
+                my $pure = $standard || $k eq 'pure';
+                fail("expected pure operator") if $k eq 'pure' && shift(@a) ne 'operator';
                 my $name=shift @a;
                 fail("bad operator name") unless $name =~ /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/;
                 fail("duplicate operator $name") if $ops{$name};
@@ -121,7 +148,7 @@ sub link_units {
                 my $result=pop @a;
                 pop @a;
                 for (@a,$result) {fail("unknown type $_") unless /$type/}
-                $ops{$name}={inputs=>\@a,type=>$result,expr=>$expr};
+                $ops{$name}={inputs=>\@a,type=>$result,expr=>$expr,effect=>$pure ? 0 : 1};
             } elsif ($kind eq 'dem') {
                 push @body,$stmt;
             } else { fail("unexpected $k in $kind") }
@@ -249,7 +276,7 @@ sub elaborate {
                 push @ports,[$want,$slot];
             }
             $insert->({kind=>$k,name=>$name,op=>$fn,type=>$op->{type},ports=>\@ports,
-                       $examples ? (examples=>$examples) : (expr=>$op->{expr})});
+                       $examples ? (examples=>$examples) : (expr=>$op->{expr},effect=>$op->{effect})});
         } elsif ($k eq 'map' || $k eq 'filter' || $k eq 'fold') {
             $arity->($k eq 'fold' ? 3 : 2);
             my ($fn,$input,$seed)=@a;
@@ -276,7 +303,7 @@ sub elaborate {
                     $result=$collection{$result} // fail("unsupported map result");
                 }
             }
-            $insert->({kind=>$k,name=>$name,type=>$result,op=>$fn,expr=>$op->{expr},ports=>\@ports});
+            $insert->({kind=>$k,name=>$name,type=>$result,op=>$fn,expr=>$op->{expr},op_result=>$op->{type},effect=>$op->{effect},ports=>\@ports});
         } elsif ($k eq 'ensure') {
             $arity->(1);
             my $slot=$lookup->($name);
@@ -376,6 +403,7 @@ sub synthesize {
             $n->{chain}=[map {$edges->[$_]} @indices];
             $n->{candidates}=0+$count;
             $n->{op}=join('.',map {$_->{op}} @{$n->{chain}}) || 'identity';
+            $n->{effect}=(grep {$_->{effect}} @{$n->{chain}}) ? 1 : 0;
         }
         if ($n->{kind} eq 'learn') {
             my ($tag,$count,$f,$m,$r)=split ' ',shift @lines;
@@ -404,7 +432,7 @@ sub lower {
         delete $n->{at};
         if ($n->{kind}=~/^(arg|option|flag|field)$/) {
             unshift @inputs,$n;
-        } elsif ($live{$i}) {
+        } elsif ($live{$i} || $n->{effect}) {
             $live{$_}=1 for @{$n->{args}};
             unshift @code,$n;
         }

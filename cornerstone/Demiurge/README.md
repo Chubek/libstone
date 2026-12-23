@@ -1,5 +1,7 @@
 # Demiurge
 
+Demiurge also supports a [structured, multi-paradigm synthesis frontend](STRUCTURED.md) for statically typed imperative, functional and object-oriented programs, with SyGuS/SMT contracts and native C11, Python and MLVM output. The original graph DSL described below remains supported.
+
 Demiurge synthesizes programs from typed dataflow graphs. The default
 backend targets the demiurge.graph.v1 dialect on Novostone MLVM.
 Specify exact connections, leave ports open for search, request a conversion

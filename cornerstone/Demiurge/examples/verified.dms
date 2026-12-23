@@ -1,0 +1,9 @@
+# demiurge: structured
+@synthesize([([0],1), ([2],3)], operators=["add"],
+    requires="v0 >= 0 and v0 <= 10", ensures="result == v0 + 1")
+def increment(n: Int) -> Int:
+    pass
+
+def main() -> Int:
+    print(increment(7))
+    return 0
