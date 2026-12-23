@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+int check_syntax(void);
+
 #define CHECK(test) do { if(!(test)) { fprintf(stderr,"failed at %d: %s (%s)\n",__LINE__,#test,som_error(v)); exit(1); } } while(0)
 static int64_t num(som_value o) {
     int64_t n=0;
@@ -17,6 +19,7 @@ static int capture(void *ctx,const char *s,size_t n) {
     memcpy(ctx,s,n); return 1;
 }
 int main(void) {
+    if(check_syntax()) return 1;
     char buf[32]={0};
     som_config conf=som_defaults();
     conf.write=capture; conf.context=buf;
@@ -44,6 +47,17 @@ int main(void) {
     CHECK(strstr(som_error(v),"escaped"));
     CHECK(num(som_eval(v,"(#(1 2 3) collect: [:x | x * x]) at: 3"))==9);
     CHECK(som_eval(v,"#hello == 'hello' asSymbol")==som_bool(v,1));
+    CHECK(num(som_eval(v,"'\\0rest' length"))==5);
+    CHECK(som_eval(v,"'\\0a' = '\\0b'")==som_bool(v,0));
+    CHECK(som_eval(v,"#'\\0a' == ('\\0' + 'a') asSymbol")==som_bool(v,1));
+    CHECK(num(som_eval(v,"'a\\0b' indexOf: '\\0b'"))==2);
+    CHECK(num(som_eval(v,"('a\\0b' split: '\\0') length"))==2);
+    size_t byte_count;
+    som_value bytes=som_eval(v,"'a\\0b' charAt: 2");
+    const char *data=som_get_string_bytes(bytes,&byte_count);
+    CHECK(data&&byte_count==1&&!data[0]);
+    CHECK(som_symbol_bytes(v,"a\0b",3)==som_eval(v,"#'a\\0b'"));
+    CHECK(!som_eval(v,"42 perform: #'asString\\0x'"));
     CHECK(som_eval(v,"1.5 + 2 = 3.5")==som_bool(v,1));
     CHECK(!som_eval(v,"1 / 0"));
     CHECK(!som_eval(v,"9223372036854775807 + 1"));
@@ -69,6 +83,20 @@ int main(void) {
     CHECK(num(som_eval(v,"State save: 13. State read"))==13);
     CHECK(num(som_eval(v,"State perform: #save: withArguments: #(17). State read"))==17);
     CHECK(som_eval(v,"system global: #State")==som_global(v,"State"));
+    CHECK(som_eval(v,"system hasGlobal: #savedValue")==som_bool(v,0));
+    CHECK(num(som_eval(v,"system global: #savedValue put: 8. savedValue"))==8);
+    CHECK(som_eval(v,"system global: #savedValue put: nil. system hasGlobal: #savedValue")==som_bool(v,1));
+    CHECK(som_eval(v,"system global: #savedValue")==som_nil(v));
+    CHECK(num(som_eval(v,"system ticks"))>=0);
+    CHECK(num(som_eval(v,"system time"))>=0);
+    CHECK(num(som_eval(v,"system gcStats length"))==3);
+    CHECK(som_eval(v,"system fullGC")==som_bool(v,0));
+    int status;
+    CHECK(!som_exit_status(v,&status));
+    CHECK(!som_eval(v,"system exit: 17. 1 / 0"));
+    CHECK(som_exit_status(v,&status)&&status==17&&!*som_error(v));
+    CHECK(num(som_eval(v,"5"))==5);
+    CHECK(!som_exit_status(v,NULL));
     CHECK(!som_load(v,"Broken = Base ( | x | )"));
     som_destroy(v);
     conf.steps=100;

@@ -1,0 +1,7 @@
+ConformanceMiddle = ConformanceBase (
+  score = ( ^ [ super score + 10 ] value )
+
+  ----
+
+  label = ( ^ [ super label concatenate: '-middle' ] value )
+)

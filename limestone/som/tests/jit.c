@@ -38,6 +38,11 @@ int main(void){
     arg=som_int(v,INT64_MAX);
     assert(!som_send(v,obj,"square:",1,&arg) && strstr(som_error(v),"overflow"));
     assert(som_jit_statistics(v).misses==2);
+    assert(som_enable_bigints(v));
+    som_value wide=som_send(v,obj,"square:",1,&arg);
+    assert(som_type(wide)==SOM_INTEGER && !som_get_int(wide,&n));
+    assert(som_get_int(som_send(v,obj,"square:",1,&(som_value){som_int(v,2)}),&n) && n==5);
+    assert(som_jit_statistics(v).hits==10 && som_jit_statistics(v).misses==3);
     for(int i=0;i<3;i++)assert(som_send(v,obj,"other",0,NULL)==obj);
     assert(som_jit_statistics(v).rejected==1);
     assert(som_jit_enable(v,0));

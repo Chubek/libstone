@@ -1,9 +1,10 @@
 # SOM for Limestone
 
 A C11 syntax-tree interpreter for the [Simple Object Machine](https://som-st.github.io/).
-All bootstrap classes, control flow and primitives are implemented in C.
-The .som examples are client programs. No external VM or language core
-is loaded. The standalone build needs a C compiler, ar, make and libm.
+The C runtime provides the bootstrap classes and primitives. SOM classes
+outside the bootstrap, including the upstream collection library, can be
+loaded from source on the classpath. The standalone build needs a C
+compiler, `ar`, `make`, and `libm`.
 
 ## Run
 
@@ -11,24 +12,35 @@ is loaded. The standalone build needs a C compiler, ar, make and libm.
 make check
 ./build/som examples/Fibonacci.som
 ./build/som examples/Args.som -- hello world
+./build/som -cp examples Args hello world
 ./build/som -e '1 to: 5 do: [:i | i println]. 42'
 ./build/som examples/Fibonacci.som -e 'Fibonacci new fib: 8'
 ```
 
-Files load left to right, one class per file. Load superclasses first.
-By default the CLI sends run to a new instance of the last class.
-With -- it sends run: with an array containing the class name symbol
-followed by argument strings. Expression mode prints the last value.
-Files are limited to 4 MiB. The Makefile builds libsom.a and libsom.so
+Use a class name or load one or more files left to right, one class per
+file. The CLI searches the explicit files' directories, the ordered `-cp`
+directories, then the current directory. Separate directories with `:`
+on Unix or `;` on Windows. The loader resolves superclasses and referenced
+classes on demand, and reports class-name mismatches and cycles.
+
+The CLI instantiates the entry class and sends `run:` if defined, otherwise
+`run`. The argument array starts with the class name string, followed by
+the other command-line strings. The legacy `Class.som -- args` form sends
+`run:` with a class name symbol. `-e` prints the last value. `system exit:`
+sets the CLI exit status.
+
+Files are limited to 4 MiB. The Makefile builds `libsom.a` and `libsom.so`
 for Unix. CMake exposes Limestone::SOM and accepts BUILD_SHARED_LIBS.
 
 ## Embedding
 
-Include som.h and link libsom. The VM owns every object and copies input
-text. An object handle is valid until som_destroy on its VM. A NULL result
-means failure and is distinct from som_nil. Inspect som_error immediately
-after failure. Lookup and type probes can return NULL or zero for absence
-without setting a diagnostic. Arrays use one-based indexing.
+Include `som.h` and link `libsom`. The VM owns every object and copies
+input text. An object handle is valid until `som_destroy` on its VM. A
+`NULL` execution result means failure or a guest exit, distinct from
+`som_nil`. Check `som_exit_status` and `som_error` immediately. A guest
+exit unwinds the current execution without terminating the host. Lookup
+and type probes can report absence without setting a diagnostic. Arrays
+use one-based indexing.
 
 ```c
 #include "som.h"
@@ -45,41 +57,59 @@ int main(void) {
 }
 ```
 
-Use som_load for class definitions and som_send for message dispatch.
-Classes persist across calls. Expression locals are fresh each time.
-Failed calls preserve prior side effects. Each VM is single-threaded and
-non-reentrant. Separate VMs share no interpreter state. som_defaults
-sets a 64 MiB arena cap, 2 million evaluation steps per call, and a
-nesting limit of 256. Configure output and limits before som_create.
-The arena retains syntax trees, values and activation records until
-destruction, including failed parses. Monitor som_used for reserved
-bytes and recycle VMs for long-running workloads. There is no tracing
-collector. Resource limits do not sandbox native code.
+Use `som_load` for class definitions and `som_send` for message dispatch.
+To load from disk, call `som_load_file` or configure `som_set_classpath`
+before calling `som_load_class`, `som_eval`, or `som_run`. A new VM has
+no implicit search path. The `System loadFile:` primitive can read files
+directly. `som_sdk.h` describes native method registration and field access.
+
+Classes persist across calls. Expression locals are fresh each time. Failed
+calls preserve prior side effects. Each VM is single-threaded and
+non-reentrant; separate VMs share no interpreter state. `som_defaults`
+sets a 64 MiB arena cap, 2 million evaluation steps per call, and a nesting
+limit of 256. Configure output and limits before `som_create`. The arena
+retains syntax trees, values, and activations until destruction, including
+failed parses. Monitor `som_used` for reserved bytes. The interpreter is
+not a sandbox.
 
 ## Language coverage
 
-- Classes, single inheritance, instance and class fields, class-side
-  methods after ----, self, super, implicit receiver returns and explicit ^.
+- Classes and metaclasses, single inheritance, instance and class fields,
+  class-side methods after `----`, `self`, `super`, implicit receiver
+  returns, and explicit `^`.
 - Unary, binary and keyword sends in Smalltalk precedence order, assignment,
-  locals, lexical blocks, mutable captures and non-local returns.
-  Invoking a return from a block after its home has exited is an error.
-- Signed 64-bit integers, doubles, strings, interned symbols, arrays,
-  booleans, nil, conditional sends, loops, reflection and console output.
-- SDK registration of native methods and primitive declarations.
+  locals, lexical blocks, mutable captures, non-local returns, and
+  `escapedBlock:`, `unknownGlobal:`, and `doesNotUnderstand:arguments:` hooks.
+- Integers, doubles, byte strings, interned symbols, arrays, booleans, nil,
+  conditionals, loops, reflection, console and file I/O, and timing.
+- Native method registration and primitive declarations.
 
-This is a subset. The C bootstrap supplies a compact built-in protocol.
-Full upstream class-library compatibility, metaclass reflection, automatic
-classpath loading, arbitrary precision, Unicode indexing and bytecode
-generation are outside this version. Selectors assembled from keywords
-are capped at 255 bytes and sends at 32 arguments. Separate adjacent
-operator tokens with spaces. Strings use NUL-terminated bytes.
+The CLI enables wide integers up to 16,384 bits. Embedders get checked
+signed 64-bit integers by default and can opt in with `som_enable_bigints`.
+`som_get_int` fails for a value outside the signed 64-bit range. Strings
+and symbols can contain NUL bytes; use `som_get_string_bytes` for their
+full length. Indexing and character classification are byte-oriented.
+Keyword selectors are capped at 255 bytes and sends at 32 arguments.
+Separate adjacent operator tokens with spaces. `System fullGC` returns
+false because the arena is retained until VM destruction.
 
 ## Tests
 
-make check runs the VM tests, the SDK example against the shared library,
-and CLI fixtures. It covers precedence, class-side state, inheritance,
-super sends, lexical capture, escaped returns, invalid programs, resource
-limits, cross-VM handles and atomic binding registration.
+`make check` runs the interpreter, IR, SDK, classpath, and conformance
+tests. For a standalone CMake build, use `ctest --test-dir build`
+after building with `BUILD_TESTING=ON`.
+
+With an [upstream SOM checkout](https://github.com/SOM-st/SOM), run:
+
+```sh
+upstream=/path/to/SOM
+./build/som -cp "$upstream/TestSuite:$upstream/Smalltalk" TestHarness
+./build/conformance tests/conformance "$upstream/TestSuite/BasicInterpreterTests"
+```
+
+Upstream revision `12ddd9b` reports 221 successful tests and two
+unsupported optional features (`unicode` and `fullGCWithEffect`). The
+standalone conformance runner also exercises 61 upstream interpreter cases.
 
 ## SOM IR v1
 
@@ -90,7 +120,9 @@ frontend. The SOM source interpreter still evaluates its own syntax tree.
 A module borrows contiguous code, text, function and class tables. Counts
 are nc, nt, nf and nk. Capacity fields are for growing producers. Provide
 valid backing storage and NUL-terminated text with byte lengths excluding
-the terminator. This is an in-memory interface for trusted producers.
+the terminator. String and symbol literals can contain interior NULs;
+global, field, and selector names cannot. This is an in-memory interface
+for trusted producers.
 Initialize unused fields to zero. Function zero is the program entry.
 Function intervals are half-open and may contain skipped nested bodies.
 Use SIZE_MAX for absent owner or superclass. Owner indexes classes, parent
@@ -118,13 +150,15 @@ first failing PC, peak operand depth and reachable instruction count.
 It checks reachable instructions only. Runtime types and selector lookup
 remain dynamic. It does not validate arbitrary memory or serialized input.
 
-som_ir_vm.h supplies som_ir_run for the native SOM message subset.
-It supports literals except symbols, globals, self, locals, fields, arrays,
-stack operations, jumps, short circuiting, CALL and RETURN. Load classes
-with som_load first. Express arithmetic through selector sends such as +.
-Other instructions fail when reached. Only nil and false are falsey.
-The instruction budget is per invocation. Each send uses the VM's own
-execution limits. Pass handles from one VM and release them with som_destroy.
+`som_ir_vm.h` supplies `som_ir_run` for the native SOM execution profile.
+It supports literals, globals, self, locals, fields, arrays, indexing,
+arithmetic, comparisons, stack and loop operations, jumps, short circuiting,
+`CALL`, and `RETURN`. `HASH`, `CLASS`, `DEFINE`, and `BLOCKCALL` fail when
+reached. Load classes with `som_load` first. The IR's direct integer
+arithmetic stays in the signed 64-bit range. IR indexing is zero-based
+with negative offsets from the end; SOM messages such as `at:` use
+one-based indexing. Only nil and false are falsey. The instruction budget
+is per invocation. Each send uses the VM's own execution limits.
 
 ## Optional Linux AMD64 JIT
 

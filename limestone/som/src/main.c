@@ -5,55 +5,150 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
-static som_value load_file(som_vm *vm,const char *path) {
-    FILE *f=fopen(path,"rb");
-    if(!f) { perror(path); return NULL; }
-    size_t max=4u*1024*1024;
-    char *buf=malloc(max+1);
-    if(!buf) { fclose(f); return NULL; }
-    size_t n=fread(buf,1,max+1,f);
-    int bad=ferror(f)||n>max||memchr(buf,0,n);
-    fclose(f);
-    som_value k=NULL;
-    if(bad) fprintf(stderr,"%s: unreadable, binary or larger than 4 MiB\n",path);
-    else { buf[n]=0; k=som_load(vm,buf); }
-    free(buf);
-    return k;
+#ifdef _WIN32
+#define CLASSPATH_SEPARATOR ';'
+#else
+#define CLASSPATH_SEPARATOR ':'
+#endif
+
+static int file_argument(const char *arg) {
+    size_t length=strlen(arg);
+    if(length>=4&&!strcmp(arg+length-4,".som")) return 1;
+#ifdef _WIN32
+    struct _stat info;
+    return !_stat(arg,&info)&&!(info.st_mode&_S_IFDIR);
+#else
+    struct stat info;
+    return !stat(arg,&info)&&!S_ISDIR(info.st_mode);
+#endif
 }
+
+static size_t directory_length(const char *path) {
+    size_t length=0;
+#ifdef _WIN32
+    if(path[0]&&path[1]==':') length=2;
+#endif
+    for(size_t i=0;path[i];i++) {
+        if(path[i]=='/'
+#ifdef _WIN32
+            ||path[i]=='\\'
+#endif
+        ) length=i+1;
+    }
+    return length;
+}
+
+static int configure_classpath(som_vm *vm,const char *path,char **files,size_t count) {
+    size_t entries=count+1, dirs=0;
+    if(path) {
+        entries++;
+        for(const char *p=path;*p;p++) if(*p==CLASSPATH_SEPARATOR) entries++;
+    }
+    if(entries>SIZE_MAX/sizeof(const char *)) return 0;
+    const char **parts=malloc(entries*sizeof *parts);
+    if(!parts) return 0;
+    char *list=NULL;
+    int ok=0;
+    for(size_t i=0;i<count;i++) {
+        size_t length=directory_length(files[i]);
+        if(!length) continue;
+        char *dir=malloc(length+1);
+        if(!dir) goto done;
+        memcpy(dir,files[i],length); dir[length]=0;
+        parts[dirs++]=dir;
+    }
+    entries=dirs;
+    if(path) {
+        size_t length=strlen(path)+1;
+        list=malloc(length);
+        if(!list) goto done;
+        memcpy(list,path,length);
+        parts[entries++]=list;
+        for(char *p=list;*p;p++) {
+            if(*p==CLASSPATH_SEPARATOR) {
+                *p=0;
+                parts[entries++]=p+1;
+            }
+        }
+    }
+    parts[entries++]=".";
+    ok=som_set_classpath(vm,entries,parts);
+done:
+    for(size_t i=0;i<dirs;i++) free((void *)parts[i]);
+    free(list);
+    free(parts);
+    return ok;
+}
+
+static som_value run(som_vm *vm,som_value cls,int argc,char **argv,int legacy) {
+    som_value name=som_send(vm,cls,"name",0,NULL);
+    if(!name) return NULL;
+    som_value args=som_array(vm,(size_t)argc+1);
+    if(!args||!som_put(args,1,legacy?name:som_string(vm,som_get_string(name)))) return NULL;
+    for(int i=0;i<argc;i++)
+        if(!som_put(args,(size_t)i+2,som_string(vm,argv[i]))) return NULL;
+    if(!legacy) return som_run(vm,cls,args);
+    som_value obj=som_send(vm,cls,"new",0,NULL);
+    return obj?som_send(vm,obj,"run:",1,&args):NULL;
+}
+
+static int usage(void) {
+    fputs("usage: som [-cp path] [-e 'expression' | Class [args...]\n"
+          "                      | Class.som ... [-e 'expression' | [--] args...]]\n",stderr);
+    return 2;
+}
+
 int main(int argc,char **argv) {
+    int first=1;
+    const char *path=NULL;
+    if(first<argc&&!strcmp(argv[first],"-cp")) {
+        if(argc-first<3) return usage();
+        path=argv[first+1]; first+=2;
+    }
+    if(first==argc) return usage();
+    int after_files=first;
+    while(after_files<argc&&argv[after_files][0]!='-'&&file_argument(argv[after_files]))
+        after_files++;
+    int i=after_files;
+    const char *class_name=NULL;
+    if(i==first&&argv[i][0]!='-') class_name=argv[i++];
+    int eval=i<argc&&!strcmp(argv[i],"-e");
+    int separator=i<argc&&!strcmp(argv[i],"--");
+    if((eval&&argc-i!=2)||(!class_name&&after_files==first&&!eval)) return usage();
+
     som_vm *vm=som_create(NULL);
     if(!vm) return 1;
+    som_enable_bigints(vm);
 #ifdef SOM_JIT
     som_jit_enable(vm,8);
 #endif
-    int i=1,status=1;
+    int status=1;
     som_value k=NULL,r=NULL;
-    while(i<argc&&argv[i][0]!='-') {
-        k=load_file(vm,argv[i++]);
+    if(!configure_classpath(vm,path,argv+first,(size_t)(after_files-first))) {
+        if(!*som_error(vm)) fputs("som: out of memory setting classpath\n",stderr);
+        goto done;
+    }
+    for(int file=first;file<after_files;file++) {
+        k=som_load_file(vm,argv[file]);
         if(!k) goto done;
     }
-    if(i+2==argc&&!strcmp(argv[i],"-e")) {
+    if(class_name) {
+        k=som_load_class(vm,class_name);
+        if(!k) goto done;
+    }
+    if(eval) {
         r=som_eval(vm,argv[i+1]);
         if(r) r=som_send(vm,r,"println",0,NULL);
-    } else if(k&&i<argc&&!strcmp(argv[i],"--")) {
-        som_value obj=som_send(vm,k,"new",0,NULL);
-        som_value args=som_array(vm,(size_t)(argc-i));
-        if(!obj||!args) goto done;
-        if(!som_put(args,1,som_send(vm,k,"name",0,NULL))) goto done;
-        for(int j=i+1;j<argc;j++)
-            if(!som_put(args,(size_t)(j-i+1),som_string(vm,argv[j]))) goto done;
-        r=som_send(vm,obj,"run:",1,&args);
-    } else if(k&&i==argc) {
-        som_value obj=som_send(vm,k,"new",0,NULL);
-        if(obj) r=som_send(vm,obj,"run",0,NULL);
     } else {
-        fputs("usage: som [Class.som ...] [-e 'expression' | -- args...]\n",stderr);
-        status=2;
+        i+=separator;
+        r=run(vm,k,argc-i,argv+i,separator&&!class_name);
     }
     if(r) status=0;
 done:
-    if(status&&*som_error(vm)) fprintf(stderr,"som: %s\n",som_error(vm));
+    if(status&&!som_exit_status(vm,&status)&&*som_error(vm))
+        fprintf(stderr,"som: %s\n",som_error(vm));
     som_destroy(vm);
     return status;
 }

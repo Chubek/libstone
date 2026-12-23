@@ -1,0 +1,16 @@
+ConformanceBase = (
+  | number |
+
+  number: value = ( number := value )
+  score = ( ^ number )
+  dynamicScore = ( ^ self score )
+  + value = ( ^ self score + value )
+
+  ----
+
+  | count |
+
+  count: value = ( count := value )
+  count = ( ^ count )
+  label = ( ^ 'base' )
+)

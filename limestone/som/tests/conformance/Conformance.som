@@ -1,0 +1,168 @@
+Conformance = ConformanceMiddle (
+  | trace |
+
+  score = ( ^ super score * 2 )
+
+  inheritance = (
+    | first second |
+    first := Conformance new number: 5.
+    second := Conformance new number: 1.
+    ^ (first dynamicScore + second score) * 100 + (first + 3)
+  )
+
+  classSide = (
+    ConformanceBase count: 7.
+    Conformance count: 9.
+    ^ (Conformance label concatenate: (ConformanceBase count asString))
+        concatenate: Conformance count asString
+  )
+
+  makePair: start = (
+    | total pair |
+    total := start.
+    pair := Array new: 2.
+    pair at: 1 put: [:step | total := total + step. total].
+    pair at: 2 put: [total].
+    ^ pair
+  )
+
+  closures = (
+    | first second |
+    first := self makePair: 10.
+    second := self makePair: 30.
+    (first at: 1) value: 4.
+    [ | first | first := second. (first at: 1) value: 2 ] value.
+    ^ (first at: 2) value * 100 + (second at: 2) value
+  )
+
+  runBlock: block = (
+    block value.
+    trace := 999.
+  )
+
+  findIn: items = (
+    items do: [:item |
+      trace := trace + 1.
+      item > 3 ifTrue: [
+        self perform: #runBlock: withArguments: ((Array new: 1) at: 1 put: [ ^ item ]).
+        trace := 888
+      ]
+    ].
+    ^ 0
+  )
+
+  nonLocalReturn = (
+    | result |
+    trace := 0.
+    result := self findIn: #(1 4 9).
+    ^ result * 100 + trace
+  )
+
+  mark: digit = ( trace := trace * 10 + digit. ^ digit )
+  target = ( self mark: 1. ^ self )
+  combine: left with: right = ( ^ left * 10 + right )
+
+  sendOrder = (
+    | answer |
+    trace := 0.
+    answer := self target combine: (self mark: 2) + 1 * 2 with: (self mark: 3).
+    ^ trace * 100 + answer
+  )
+
+  keywords = (
+    | selector |
+    selector := (#(0 #(#combine:with: 'combine:with:')) at: 2) at: 1.
+    selector == 'combine:with:' asSymbol ifFalse: [ ^ -1 ].
+    ^ self perform: selector withArguments: #(4 2)
+  )
+
+  reflectedSuper = (
+    | item |
+    item := Conformance new number: 7.
+    (item class superclass == ConformanceMiddle) ifFalse: [ ^ -1 ].
+    (item class class superclass == ConformanceMiddle class) ifFalse: [ ^ -2 ].
+    ^ item perform: #score inSuperclass: ConformanceMiddle
+  )
+
+  reflectedMethod = (
+    | item |
+    item := Conformance new.
+    item instVarAt: 1 put: 3.
+    ConformanceMiddle methods do: [:method |
+      method signature == #score ifTrue: [
+        method holder == ConformanceMiddle ifFalse: [ ^ -1 ].
+        ^ item perform: method signature
+      ]
+    ].
+    ^ -2
+  )
+
+  doesNotUnderstand: selector arguments: arguments = (
+    selector == #missing:and: ifFalse: [ ^ -1 ].
+    ^ self score * 100 + ((arguments at: 1) * 10) + (arguments at: 2)
+  )
+
+  missingSend = (
+    self number: 2.
+    ^ self missing: 4 and: 5
+  )
+
+  unknownGlobal: name = (
+    name == #ConformanceMissingGlobal ifFalse: [ ^ -1 ].
+    ^ self score
+  )
+
+  globalReader = ( ^ [ ConformanceMissingGlobal ] )
+
+  missingGlobal = (
+    self number: 11.
+    ^ (Conformance new number: 4) globalReader value
+  )
+
+  escapedBlock: block = ( ^ trace * 10 + 1 )
+
+  makeEscapedBlock = (
+    trace := 0.
+    ^ [ ^ self mark: 7 ]
+  )
+
+  escapedReturn = (
+    "Use the same sender and creator: upstream VMs differ on the handler
+     receiver when those objects differ."
+    ^ self makeEscapedBlock value
+  )
+
+  collections = (
+    | source transformed total |
+    source := Array new: 3.
+    (source at: 1) == nil ifFalse: [ ^ -1 ].
+    1 to: source length do: [:index | source at: index put: index].
+    transformed := source collect: [:item | item * item].
+    total := 0.
+    transformed do: [:item | total := total + item].
+    ^ total * 10 + (source at: 3)
+  )
+
+  coercion = (
+    | result |
+    result := 0.
+    #(1 2.5 -1 0.25) do: [:value | result := result + value].
+    ^ result
+  )
+
+  run: arguments = (
+    self inheritance println.
+    self classSide println.
+    self closures println.
+    self nonLocalReturn println.
+    self sendOrder println.
+    self keywords println.
+    self reflectedSuper println.
+    self reflectedMethod println.
+    self missingSend println.
+    self missingGlobal println.
+    self escapedReturn println.
+    self collections println.
+    self coercion println.
+  )
+)
