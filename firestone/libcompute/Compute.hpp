@@ -126,7 +126,7 @@ public:
     template<class T> static Argument scalar(const T& value) {
         static_assert(std::is_trivially_copyable<T>::value && !std::is_pointer<T>::value, "scalar arguments must be plain values");
         Argument result; result.native_.scalar.resize(sizeof(T)); result.native_.bytes = sizeof(T);
-        std::memcpy(result.native_.scalar.data(), &value, sizeof(T)); return result;
+        std::memcpy(result.native_.scalar.data(), std::addressof(value), sizeof(T)); return result;
     }
     static Argument buffer(const Buffer& value) {
         value.check(); Argument result; result.owner_ = value.resource_;

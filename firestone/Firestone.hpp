@@ -9,6 +9,7 @@
 #include "libcompute/HIP.hpp"
 #include "libcompute/OpenCL.hpp"
 #include "libcompute/OpenMP.hpp"
+#include "libcompute/ROCM.hpp"
 #include "libcompute/SYCL.hpp"
 #include "libconcurrency/Atomics.hpp"
 #include "libconcurrency/Channel.hpp"

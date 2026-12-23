@@ -29,6 +29,15 @@ foreach(component IN LISTS firestone_components)
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/firestone>)
 endforeach()
 add_library(Firestone::firestone ALIAS firestone)
+# Simdette requires C++20; keep it separate from the C++17 aggregate.
+add_library(firestone_simd INTERFACE)
+add_library(Firestone::simd ALIAS firestone_simd)
+set_target_properties(firestone_simd PROPERTIES EXPORT_NAME simd)
+target_compile_features(firestone_simd INTERFACE cxx_std_20)
+target_include_directories(firestone_simd INTERFACE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../third_party/simdette/include>
+  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/firestone>)
 # LibDSL is independent of the C++17 component aggregate.
 add_library(firestone_dsl INTERFACE)
 add_library(Firestone::dsl ALIAS firestone_dsl)
@@ -78,13 +87,17 @@ set_target_properties(firestone_native_dsl PROPERTIES EXPORT_NAME native_dsl)
 target_link_libraries(firestone_native_dsl INTERFACE firestone_dsl firestone firestone_synth)
 target_compile_definitions(firestone_native_dsl INTERFACE LIBDSL_FIRESTONE=1)
 
-install(TARGETS firestone firestone_dsl firestone_native_dsl ${firestone_targets} EXPORT FirestoneTargets)
+install(TARGETS firestone firestone_dsl firestone_native_dsl firestone_simd ${firestone_targets} EXPORT FirestoneTargets)
 install(FILES Firestone.hpp FireIR.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/firestone)
 install(FILES libdsl/LibDSL.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/firestone/libdsl)
 install(DIRECTORY libdsl/mull/native libdsl/mull/stdlib
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/firestone/libdsl/mull
   FILES_MATCHING PATTERN "*.hpp")
 install(DIRECTORY ${firestone_directories} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/firestone FILES_MATCHING PATTERN "*.hpp")
+install(DIRECTORY ../third_party/simdette/include/simdette DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/firestone
+  FILES_MATCHING PATTERN "*.hpp")
+install(FILES ../third_party/simdette/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/Firestone
+  RENAME simdette-LICENSE)
 install(EXPORT FirestoneTargets NAMESPACE Firestone:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Firestone)
 configure_package_config_file(cmake/FirestoneConfig.cmake.in
   ${CMAKE_CURRENT_BINARY_DIR}/FirestoneConfig.cmake
@@ -119,6 +132,7 @@ if(FIRESTONE_BUILD_TESTS)
   include(tests/LRCodegen.cmake)
   file(GLOB_RECURSE firestone_headers RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS
     ${firestone_header_patterns})
+  list(REMOVE_ITEM firestone_headers libcompute/SIMD.hpp)
   list(APPEND firestone_headers Firestone.hpp FireIR.hpp)
   foreach(header IN LISTS firestone_headers)
     string(MAKE_C_IDENTIFIER ${header} header_id)
@@ -132,6 +146,13 @@ if(FIRESTONE_BUILD_TESTS)
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(firestone_header_check PRIVATE -Wall -Wextra -Wpedantic -Werror)
   endif()
+  add_executable(firestone_simd_test tests/simd.cpp)
+  target_link_libraries(firestone_simd_test PRIVATE Firestone::simd)
+  set_target_properties(firestone_simd_test PROPERTIES CXX_EXTENSIONS OFF)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(firestone_simd_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME firestone.simd COMMAND firestone_simd_test)
   add_test(NAME firestone.install COMMAND ${CMAKE_COMMAND}
     -DFIRESTONE_SOURCE=${CMAKE_CURRENT_SOURCE_DIR} -DFIRESTONE_BINARY=${CMAKE_CURRENT_BINARY_DIR}
     "-DFIRESTONE_CXX_COMPILER=${CMAKE_CXX_COMPILER}" "-DFIRESTONE_CONFIG=$<CONFIG>"

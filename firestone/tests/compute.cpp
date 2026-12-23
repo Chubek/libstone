@@ -5,6 +5,10 @@
 #include <numeric>
 
 using namespace firestone::compute;
+struct ScalarWithOverloadedAddress {
+    int value;
+    const ScalarWithOverloadedAddress* operator&() const = delete;
+};
 struct DeviceState {
     NativeHandle next = 1;
     std::map<NativeHandle, std::vector<std::byte>> buffers;
@@ -83,14 +87,37 @@ template<class Device> void exercise() {
     survivor = {}; CHECK(state->buffers.empty() && state->releases == 3);
     auto failed = adapter(state); failed.allocate = [](std::size_t) -> NativeHandle { return 0; };
     Device failing(std::move(failed)); throws<std::runtime_error>([&] { failing.allocate(4); });
+    auto scalar_adapter = adapter(state);
+    bool scalar_checked = false;
+    scalar_adapter.launch = [&scalar_checked](NativeHandle, const NDRange&, const std::vector<NativeArgument>& args) {
+        CHECK(args.size() == 1 && args[0].scalar.size() == sizeof(ScalarWithOverloadedAddress));
+        ScalarWithOverloadedAddress value{};
+        std::memcpy(std::addressof(value), args[0].scalar.data(), sizeof(value));
+        CHECK(value.value == 42);
+        scalar_checked = true;
+    };
+    Device scalar_device(std::move(scalar_adapter));
+    auto scalar_kernel = scalar_device.compile("test add kernel", "add", {"checked"});
+    scalar_device.launch(scalar_kernel, NDRange{}, {Argument::scalar(ScalarWithOverloadedAddress{42})});
+    CHECK(scalar_checked);
 }
 int main() { return test_main([] {
-    exercise<CUDA>(); exercise<HIP>(); exercise<OpenCL>(); exercise<SYCL>();
+    exercise<CUDA>(); exercise<HIP>(); exercise<ROCM>(); exercise<OpenCL>(); exercise<SYCL>();
     std::vector<int> values(1000);
     OpenMP::parallel_for(values.size(), [&](std::size_t i) { values[i] = static_cast<int>(i); });
     CHECK(std::accumulate(values.begin(), values.end(), 0) == 499500);
     CHECK(OpenMP::parallel_reduce(1000, 0, [](std::size_t i) { return static_cast<int>(i); }, [](int a, int b) { return a + b; }) == 499500);
     CHECK(OpenMP::parallel_reduce(4, std::string(), [](std::size_t i) { return std::to_string(i); }, [](std::string a, std::string b) { return a + b; }) == "0123");
     throws<std::runtime_error>([] { OpenMP::parallel_for(100, [](std::size_t i) { if (i == 7) throw std::runtime_error("map failure"); }); });
+    if constexpr (std::numeric_limits<std::size_t>::digits > std::numeric_limits<std::int64_t>::digits) {
+        bool range_rejected = false;
+        try {
+            OpenMP::parallel_reduce(std::numeric_limits<std::size_t>::max(), 0,
+                                    [](std::size_t) { return 1; }, [](int a, int b) { return a + b; });
+        } catch (const std::length_error& error) {
+            range_rejected = std::string(error.what()) == "OpenMP iteration range";
+        }
+        CHECK(range_rejected);
+    }
     CHECK(OpenMP::max_threads() >= 1);
 }); }

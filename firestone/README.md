@@ -109,8 +109,9 @@ For LibDSL, request the `dsl` component and link `Firestone::dsl`, or copy
 | `libvm/Compiler.hpp`, `BytecodeBinary.hpp`, `Loader.hpp` | Transactional SSA lowering with parallel phi copies, bounded portable binary decoding, linking, caching and disassembly |
 | `libvm/*ThreadedCode.hpp`, `MethodJIT.hpp`, `TraceJIT.hpp`, `AOT.hpp`, `OSR.hpp`, `Deopt.hpp` | Portable host-handler dispatch, method hotness, trace recording/guards, backend callbacks, explicit activation transfer and reconstruction |
 | `libbignum/BigInt.hpp`, `BigFloat.hpp`, `Complex128.hpp` | Signed arbitrary-precision integers; finite decimal floating point with configurable precision and ties-to-even rounding; two-component binary64 complex numbers |
-| `libcompute/CUDA.hpp`, `HIP.hpp`, `OpenCL.hpp`, `SYCL.hpp` | SDK callback adapters, shared context/resource ownership, checked transfers, kernel compilation/dispatch contracts |
+| `libcompute/CUDA.hpp`, `HIP.hpp`, `ROCM.hpp`, `OpenCL.hpp`, `SYCL.hpp` | SDK callback adapters, shared context/resource ownership, checked transfers, kernel compilation/dispatch contracts; ROCM is an alias of HIP, not a native runtime |
 | `libcompute/OpenMP.hpp` | Host parallel iteration, deterministic map/fold, exception propagation, serial fallback |
+| `libcompute/SIMD.hpp` | Opt-in C++20 simdette float batches: SSE when enabled at compile time, scalar otherwise; link `Firestone::simd` and include the header explicitly |
 | `libgfx/GLSL.hpp`, `HLSL.hpp`, `MSL.hpp`, `WGSL.hpp`, `SPIR-V.hpp` | Shader-source contracts, compiler callback, SPIR-V binary framing/serialization and ID allocation |
 | `libgfx/Wayland.hpp`, `X11.hpp`, `DRM.hpp` | Native display callback adapters, move-only surfaces, checked frames and event polling |
 | `libintrin/SSE4.hpp`, `AVX2.hpp`, `AVX512.hpp`, `NEON.hpp`, `FPU.hpp` | Portable vector lane operations/masks, defined modular integer arithmetic, feature queries, scalar FP environment helpers |

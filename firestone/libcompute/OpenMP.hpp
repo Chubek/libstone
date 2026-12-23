@@ -31,7 +31,7 @@ public:
     }
     // Always executable: serial fallback when compiled without OpenMP.
     template<class Function> static void parallel_for(std::size_t count, Function function) {
-        if (count > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) throw std::length_error("OpenMP iteration range");
+        check_count(count);
 #ifdef _OPENMP
         std::exception_ptr failure; std::mutex mutex;
 #pragma omp parallel for schedule(static)
@@ -47,11 +47,16 @@ public:
     // Parallel map, ordered fold: floating-point reduction order is deterministic.
     template<class T, class Map, class Reduce>
     static T parallel_reduce(std::size_t count, T initial, Map map, Reduce reduce) {
+        check_count(count);
         // optional<T> avoids default-construction requirements and vector<bool> bit sharing.
         std::vector<std::optional<T>> values(count);
         parallel_for(count, [&](std::size_t i) { values[i].emplace(map(i)); });
         for (auto& value : values) initial = reduce(std::move(initial), std::move(*value));
         return initial;
+    }
+private:
+    static void check_count(std::size_t count) {
+        if (count > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) throw std::length_error("OpenMP iteration range");
     }
 };
 } // namespace firestone::compute
