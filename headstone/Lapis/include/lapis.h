@@ -12,7 +12,153 @@
 extern "C" {
 #endif
 
+/* BEGIN SOM IR */
+#ifndef LIMESTONE_SOM_IR_H
+#define LIMESTONE_SOM_IR_H
+#include <stdint.h>
+#include <stddef.h>
+#include <stdlib.h>
+#define SOM_IR_VERSION 1u
+typedef enum {
+    SOM_IR_NIL, SOM_IR_TRUE, SOM_IR_FALSE, SOM_IR_INT, SOM_IR_FLOAT, SOM_IR_STRING,
+    SOM_IR_SYMBOL, SOM_IR_SELF, SOM_IR_LOAD, SOM_IR_STORE, SOM_IR_IVGET, SOM_IR_IVSET,
+    SOM_IR_CONST, SOM_IR_POP, SOM_IR_DUP, SOM_IR_ARRAY, SOM_IR_HASH, SOM_IR_INDEX,
+    SOM_IR_SETINDEX, SOM_IR_ADD, SOM_IR_SUB, SOM_IR_MUL, SOM_IR_DIV, SOM_IR_MOD, SOM_IR_POW,
+    SOM_IR_NEG, SOM_IR_POS, SOM_IR_EQ, SOM_IR_NE, SOM_IR_LT, SOM_IR_LE, SOM_IR_GT, SOM_IR_GE,
+    SOM_IR_NOT, SOM_IR_JUMP, SOM_IR_JFALSE, SOM_IR_JTRUE, SOM_IR_AND, SOM_IR_OR,
+    SOM_IR_CALL, SOM_IR_DEFINE, SOM_IR_CLASS, SOM_IR_RETURN, SOM_IR_LOOP, SOM_IR_UNLOOP, SOM_IR_REWIND, SOM_IR_BLOCKCALL, SOM_IR_SHL
+} som_ir_opcode;
+typedef struct {
+    som_ir_opcode op; size_t a,b,line,col;
+    int64_t integer; double real;
+} som_ir_insn;
+typedef struct { char *p; size_t n; } som_ir_text;
+typedef struct {
+    size_t name,owner,arity,locals,entry,end,captured; int block;
+} som_ir_func;
+typedef struct { size_t name,parent; } som_ir_class;
+typedef struct {
+    som_ir_insn *code; size_t nc,cc;
+    som_ir_text *texts; size_t nt,ct;
+    som_ir_func *funcs; size_t nf,cf;
+    som_ir_class *classes; size_t nk,ck;
+} som_ir_module;
+static inline const char *som_ir_name(som_ir_opcode op){
+    static const char *const names[]={"NIL","TRUE","FALSE","INT","FLOAT","STRING","SYMBOL","SELF","LOAD","STORE","IVGET","IVSET","CONST","POP","DUP","ARRAY","HASH","INDEX","SETINDEX","ADD","SUB","MUL","DIV","MOD","POW","NEG","POS","EQ","NE","LT","LE","GT","GE","NOT","JUMP","JFALSE","JTRUE","AND","OR","CALL","DEFINE","CLASS","RETURN","LOOP","UNLOOP","REWIND","BLOCKCALL","SHL"};
+    return (unsigned)op <= SOM_IR_SHL ? names[op] : "INVALID";
+}
+typedef struct {
+    const char *error;
+    size_t pc, peak, reachable;
+} som_ir_report;
+
+typedef struct {
+    size_t frame, height, mark, next;
+} som_ir_state;
+
+/* Each reachable PC has one incoming stack shape. Loop marks form a
+   persistent linked stack indexed by the PC of the LOOP instruction. */
+static inline som_ir_report som_ir_verify(const som_ir_module *m){
+    som_ir_report r={NULL,0,0,0};
+    som_ir_state *s=NULL;
+    size_t head=SIZE_MAX;
+#define SOM_IR_REQUIRE(test,msg) do { if(!(test)){r.error=msg;free(s);return r;} } while(0)
+    SOM_IR_REQUIRE(m && m->code && m->nc && m->funcs && m->nf &&
+        (!m->nt || m->texts) && (!m->nk || m->classes),"missing module table");
+    SOM_IR_REQUIRE(m->nc<=SIZE_MAX/sizeof(*s),"oversized code");
+    s=(som_ir_state *)calloc(m->nc,sizeof(*s));
+    SOM_IR_REQUIRE(s,"IR allocation failed");
+    for(size_t i=0;i<m->nt;i++)
+        SOM_IR_REQUIRE(m->texts[i].p,"missing text");
+    for(size_t i=0;i<m->nk;i++){
+        const som_ir_class *k=m->classes+i;
+        SOM_IR_REQUIRE(k->name<m->nt && (k->parent==SIZE_MAX || k->parent<m->nt),"bad class");
+    }
+    for(size_t i=0;i<m->nf;i++){
+        const som_ir_func *f=m->funcs+i;
+        SOM_IR_REQUIRE(f->entry<f->end && f->end<=m->nc &&
+            f->captured<=f->locals && f->arity<=f->locals-f->captured &&
+            (f->owner==SIZE_MAX || f->owner<m->nk) &&
+            (!i || f->block || f->name<m->nt),"bad function");
+        som_ir_state *v=s+f->entry;
+        SOM_IR_REQUIRE(!v->frame,"duplicate entry");
+        v->frame=i+1; v->mark=SIZE_MAX; v->next=head; head=f->entry;
+    }
+    while(head!=SIZE_MAX){
+        size_t pc=head;
+        r.pc=pc; r.reachable++;
+        som_ir_state v=s[pc];
+        head=v.next;
+        const som_ir_func *f=m->funcs+v.frame-1;
+        const som_ir_insn *x=m->code+pc;
+        size_t a=x->a, pop=0, push=1, mark=v.mark;
+        int branch=0, fall=1, keep=0;
+        switch(x->op){
+        case SOM_IR_NIL: case SOM_IR_TRUE: case SOM_IR_FALSE: case SOM_IR_SELF:
+        case SOM_IR_INT: case SOM_IR_FLOAT: break;
+        case SOM_IR_LOAD: case SOM_IR_STORE:
+            SOM_IR_REQUIRE(a<f->locals,"bad local");
+            pop=x->op==SOM_IR_STORE; break;
+        case SOM_IR_STRING: case SOM_IR_SYMBOL: case SOM_IR_CONST:
+        case SOM_IR_IVGET: case SOM_IR_IVSET: case SOM_IR_CALL: case SOM_IR_BLOCKCALL:
+            SOM_IR_REQUIRE(a<m->nt,"bad symbol");
+            if(x->op==SOM_IR_BLOCKCALL)
+                SOM_IR_REQUIRE(x->integer>0 && (uint64_t)x->integer<m->nf &&
+                    m->funcs[x->integer].block && m->funcs[x->integer].captured<=f->locals,"bad closure");
+            if(x->op==SOM_IR_CALL || x->op==SOM_IR_BLOCKCALL){
+                SOM_IR_REQUIRE(x->b<SIZE_MAX,"arity overflow");
+                pop=x->b+1;
+            }else pop=x->op==SOM_IR_IVSET;
+            break;
+        case SOM_IR_CLASS: SOM_IR_REQUIRE(a<m->nk,"bad class index"); break;
+        case SOM_IR_DEFINE: SOM_IR_REQUIRE(a && a<m->nf && !m->funcs[a].block,"bad method"); break;
+        case SOM_IR_POP: pop=1; push=0; break;
+        case SOM_IR_DUP: pop=1; push=2; break;
+        case SOM_IR_ARRAY: pop=a; break;
+        case SOM_IR_HASH: SOM_IR_REQUIRE(a<=SIZE_MAX/2,"hash overflow"); pop=a*2; break;
+        case SOM_IR_SETINDEX: pop=3; break;
+        case SOM_IR_NEG: case SOM_IR_POS: case SOM_IR_NOT: pop=1; break;
+        case SOM_IR_INDEX: case SOM_IR_ADD: case SOM_IR_SUB: case SOM_IR_MUL:
+        case SOM_IR_DIV: case SOM_IR_MOD: case SOM_IR_POW: case SOM_IR_EQ:
+        case SOM_IR_NE: case SOM_IR_LT: case SOM_IR_LE: case SOM_IR_GT:
+        case SOM_IR_GE: case SOM_IR_SHL: pop=2; break;
+        case SOM_IR_JUMP: branch=1; fall=0; push=0; break;
+        case SOM_IR_AND: case SOM_IR_OR: keep=1; branch=1; pop=1; push=0; break;
+        case SOM_IR_JFALSE: case SOM_IR_JTRUE: branch=1; pop=1; push=0; break;
+        case SOM_IR_RETURN: pop=1; push=0; fall=0; break;
+        case SOM_IR_LOOP: mark=pc; push=0; break;
+        case SOM_IR_UNLOOP: case SOM_IR_REWIND:
+            SOM_IR_REQUIRE(mark!=SIZE_MAX,"missing loop");
+            v.height=s[mark].height;
+            if(x->op==SOM_IR_UNLOOP)mark=s[mark].mark;
+            push=0; break;
+        default: SOM_IR_REQUIRE(0,"invalid opcode");
+        }
+        SOM_IR_REQUIRE(v.height>=pop,"stack underflow");
+        size_t h=v.height-pop+push;
+        SOM_IR_REQUIRE(mark==SIZE_MAX || h>=s[mark].height,"loop stack underflow");
+        if(h>r.peak)r.peak=h;
+        for(int edge=0;edge<2;edge++){
+            if(edge?!branch:!fall)continue;
+            size_t target=edge?a:pc+1, height=h+(edge && keep);
+            SOM_IR_REQUIRE(target>=f->entry && target<f->end,"edge outside function");
+            som_ir_state *to=s+target;
+            if(to->frame){
+                SOM_IR_REQUIRE(to->frame==v.frame && to->height==height && to->mark==mark,"inconsistent join");
+            }else{
+                to->frame=v.frame; to->height=height; to->mark=mark;
+                to->next=head; head=target;
+            }
+        }
+    }
+#undef SOM_IR_REQUIRE
+    free(s);
+    return r;
+}
+#endif
+/* END SOM IR */
 typedef struct lapis_program lapis_program;
+const som_ir_module *lapis_ir(const lapis_program *);
 typedef struct lapis_vm lapis_vm;
 typedef struct lapis_object lapis_object;
 
@@ -119,36 +265,13 @@ typedef struct {
     const char *src; size_t len,pos,line,col;
 } lp_lexer;
 
-typedef enum {
-    LP_OP_NIL, LP_OP_TRUE, LP_OP_FALSE, LP_OP_INT, LP_OP_FLOAT, LP_OP_STRING,
-    LP_OP_SYMBOL, LP_OP_SELF, LP_OP_LOAD, LP_OP_STORE, LP_OP_IVGET, LP_OP_IVSET,
-    LP_OP_CONST, LP_OP_POP, LP_OP_DUP, LP_OP_ARRAY, LP_OP_HASH, LP_OP_INDEX,
-    LP_OP_SETINDEX, LP_OP_ADD, LP_OP_SUB, LP_OP_MUL, LP_OP_DIV, LP_OP_MOD, LP_OP_POW,
-    LP_OP_NEG, LP_OP_POS, LP_OP_EQ, LP_OP_NE, LP_OP_LT, LP_OP_LE, LP_OP_GT, LP_OP_GE,
-    LP_OP_NOT, LP_OP_JUMP, LP_OP_JFALSE, LP_OP_JTRUE, LP_OP_AND, LP_OP_OR,
-    LP_OP_CALL, LP_OP_DEFINE, LP_OP_CLASS, LP_OP_RETURN, LP_OP_LOOP, LP_OP_UNLOOP, LP_OP_REWIND, LP_OP_BLOCKCALL, LP_OP_SHL
-} lp_opcode;
-typedef struct {
-    lp_opcode op; size_t a,b,line,col;
-    int64_t integer; double real;
-} lp_insn;
-typedef struct { char *p; size_t n; } lp_text;
-typedef struct {
-    size_t name,owner,arity,locals,entry,end,captured; int block;
-} lp_func;
-typedef struct { size_t name,parent; } lp_class;
-struct lapis_program {
-    lp_insn *code; size_t nc,cc;
-    lp_text *texts; size_t nt,ct;
-    lp_func *funcs; size_t nf,cf;
-    lp_class *classes; size_t nk,ck;
-};
+
 typedef struct lp_loop {
     struct lp_loop *outer; size_t start; size_t breaks[256],nb;
 } lp_loop;
 typedef struct {
     lp_lexer lex; lp_token t,next,prev;
-    lapis_program *p; lapis_error error;
+    som_ir_module *p; lapis_error error;
     size_t names[LP_LOCAL_MAX],nlocals,function,owner,depth; int no_do_block;
     lp_loop *loop;
 } lp_parser;
@@ -248,15 +371,15 @@ static int lp_reserve(void **ptr,size_t *cap,size_t count,size_t item,size_t lim
 }
 static size_t lp_text_add(lp_parser *p,const char *s,size_t n){
     for(size_t i=0;i<p->p->nt;i++)if(p->p->texts[i].n==n&&!memcmp(p->p->texts[i].p,s,n))return i;
-    if(!lp_reserve((void **)&p->p->texts,&p->p->ct,p->p->nt+1,sizeof(lp_text),LP_SYMBOL_MAX)){lp_fail(p,LAPIS_LIMIT,"literal/name table exhausted");return 0;}
+    if(!lp_reserve((void **)&p->p->texts,&p->p->ct,p->p->nt+1,sizeof(som_ir_text),LP_SYMBOL_MAX)){lp_fail(p,LAPIS_LIMIT,"literal/name table exhausted");return 0;}
     char *x=(char *)malloc(n+1);if(!x){lp_fail(p,LAPIS_MEMORY,"out of memory");return 0;}memcpy(x,s,n);x[n]=0;
     size_t i=p->p->nt++;p->p->texts[i].p=x;p->p->texts[i].n=n;return i;
 }
 static size_t lp_name(lp_parser *p,lp_token t){return lp_text_add(p,t.p,t.n);}
-static size_t lp_emit(lp_parser *p,lp_opcode op,size_t a,size_t b){
+static size_t lp_emit(lp_parser *p,som_ir_opcode op,size_t a,size_t b){
     if(p->error.status!=LAPIS_OK)return 0;
-    if(!lp_reserve((void **)&p->p->code,&p->p->cc,p->p->nc+1,sizeof(lp_insn),LP_CODE_MAX)){lp_fail(p,LAPIS_LIMIT,"instruction table exhausted");return 0;}
-    size_t i=p->p->nc++;lp_insn *in=p->p->code+i;
+    if(!lp_reserve((void **)&p->p->code,&p->p->cc,p->p->nc+1,sizeof(som_ir_insn),LP_CODE_MAX)){lp_fail(p,LAPIS_LIMIT,"instruction table exhausted");return 0;}
+    size_t i=p->p->nc++;som_ir_insn *in=p->p->code+i;
     memset(in,0,sizeof *in);in->op=op;in->a=a;in->b=b;in->line=p->prev.line?p->prev.line:p->t.line;in->col=p->prev.line?p->prev.col:p->t.col;return i;
 }
 static void lp_patch(lp_parser *p,size_t i,size_t target){if(p->error.status==LAPIS_OK&&i<p->p->nc)p->p->code[i].a=target;}
@@ -277,11 +400,11 @@ static int lp_attach_block(lp_parser *p,size_t call){
     if(!brace&&(p->t.type!=LP_DO||p->no_do_block))return 1;
     lp_advance(p);
     if(!lp_enter(p))return 0;
-    if(!lp_reserve((void **)&p->p->funcs,&p->p->cf,p->p->nf+1,sizeof(lp_func),LP_SYMBOL_MAX)){lp_fail(p,LAPIS_MEMORY,"block table exhausted");p->depth--;return 0;}
+    if(!lp_reserve((void **)&p->p->funcs,&p->p->cf,p->p->nf+1,sizeof(som_ir_func),LP_SYMBOL_MAX)){lp_fail(p,LAPIS_MEMORY,"block table exhausted");p->depth--;return 0;}
     size_t f=p->p->nf++,old_f=p->function,old_n=p->nlocals,old_names[LP_LOCAL_MAX];
     memcpy(old_names,p->names,sizeof old_names);
     lp_loop *old_loop=p->loop;p->loop=NULL;p->function=f;
-    lp_func *b=p->p->funcs+f;memset(b,0,sizeof *b);b->block=1;b->captured=old_n;b->owner=p->owner;
+    som_ir_func *b=p->p->funcs+f;memset(b,0,sizeof *b);b->block=1;b->captured=old_n;b->owner=p->owner;
     lp_newlines(p);
     if(lp_accept(p,LP_PIPE)){
         if(p->t.type!=LP_PIPE)do{
@@ -293,13 +416,13 @@ static int lp_attach_block(lp_parser *p,size_t call){
         lp_expect(p,LP_PIPE,"expected '|' after block parameters");
     }
     b->arity=p->nlocals-old_n;
-    size_t skip=lp_emit(p,LP_OP_JUMP,0,0);b->entry=p->p->nc;
+    size_t skip=lp_emit(p,SOM_IR_JUMP,0,0);b->entry=p->p->nc;
     lp_sequence(p);lp_expect(p,brace?LP_RC:LP_END,brace?"expected '}' after block":"expected 'end' after block");
-    lp_emit(p,LP_OP_RETURN,0,0);b=p->p->funcs+f;b->locals=p->nlocals;b->end=p->p->nc;
+    lp_emit(p,SOM_IR_RETURN,0,0);b=p->p->funcs+f;b->locals=p->nlocals;b->end=p->p->nc;
     p->nlocals=old_n;memcpy(p->names,old_names,sizeof old_names);p->function=old_f;p->loop=old_loop;p->depth--;
     lp_patch(p,skip,p->p->nc);
     if(p->error.status!=LAPIS_OK)return 0;
-    p->p->code[call].op=LP_OP_BLOCKCALL;p->p->code[call].integer=(int64_t)f;return 1;
+    p->p->code[call].op=SOM_IR_BLOCKCALL;p->p->code[call].integer=(int64_t)f;return 1;
 }
 static size_t lp_call_args(lp_parser *p){
     size_t n=0;lp_newlines(p);
@@ -330,47 +453,47 @@ static size_t lp_string_literal(lp_parser *p,lp_token t){
 static int lp_primary(lp_parser *p){
     lp_token t=p->t;size_t id,i,n=0;lp_advance(p);
     switch(t.type){
-    case LP_NIL:lp_emit(p,LP_OP_NIL,0,0);break;
-    case LP_TRUE:lp_emit(p,LP_OP_TRUE,0,0);break;
-    case LP_FALSE:lp_emit(p,LP_OP_FALSE,0,0);break;
-    case LP_SELF:lp_emit(p,LP_OP_SELF,0,0);break;
+    case LP_NIL:lp_emit(p,SOM_IR_NIL,0,0);break;
+    case LP_TRUE:lp_emit(p,SOM_IR_TRUE,0,0);break;
+    case LP_FALSE:lp_emit(p,SOM_IR_FALSE,0,0);break;
+    case LP_SELF:lp_emit(p,SOM_IR_SELF,0,0);break;
     case LP_INT:case LP_REAL:{
         char s[128];size_t k=0;
         for(size_t j=0;j<t.n;j++)if(t.p[j]!='_'){if(k==sizeof s-1){lp_fail(p,LAPIS_RANGE_ERROR,"numeric literal too long");return 0;}s[k++]=t.p[j];}
         s[k]=0;errno=0;char *end=NULL;
-        if(t.type==LP_INT){intmax_t v=strtoimax(s,&end,10);if(errno||*end||v<INT64_MIN||v>INT64_MAX){lp_fail(p,LAPIS_RANGE_ERROR,"integer literal out of range");return 0;}i=lp_emit(p,LP_OP_INT,0,0);if(p->error.status==LAPIS_OK)p->p->code[i].integer=(int64_t)v;}
-        else{double v=strtod(s,&end);if(errno||*end||!isfinite(v)){lp_fail(p,LAPIS_RANGE_ERROR,"float literal out of range");return 0;}i=lp_emit(p,LP_OP_FLOAT,0,0);if(p->error.status==LAPIS_OK)p->p->code[i].real=v;}
+        if(t.type==LP_INT){intmax_t v=strtoimax(s,&end,10);if(errno||*end||v<INT64_MIN||v>INT64_MAX){lp_fail(p,LAPIS_RANGE_ERROR,"integer literal out of range");return 0;}i=lp_emit(p,SOM_IR_INT,0,0);if(p->error.status==LAPIS_OK)p->p->code[i].integer=(int64_t)v;}
+        else{double v=strtod(s,&end);if(errno||*end||!isfinite(v)){lp_fail(p,LAPIS_RANGE_ERROR,"float literal out of range");return 0;}i=lp_emit(p,SOM_IR_FLOAT,0,0);if(p->error.status==LAPIS_OK)p->p->code[i].real=v;}
         break;}
-    case LP_STR:id=lp_string_literal(p,t);lp_emit(p,LP_OP_STRING,id,0);break;
+    case LP_STR:id=lp_string_literal(p,t);lp_emit(p,SOM_IR_STRING,id,0);break;
     case LP_COLON:
         if(p->t.type!=LP_ID&&p->t.type!=LP_CONST&&p->t.type!=LP_STR){lp_fail(p,LAPIS_SYNTAX,"expected symbol name");return 0;}
-        id=p->t.type==LP_STR?lp_string_literal(p,p->t):lp_name(p,p->t);lp_advance(p);lp_emit(p,LP_OP_SYMBOL,id,0);break;
-    case LP_IVAR:lp_emit(p,LP_OP_IVGET,lp_name(p,t),0);break;
-    case LP_CONST:lp_emit(p,LP_OP_CONST,lp_name(p,t),0);break;
+        id=p->t.type==LP_STR?lp_string_literal(p,p->t):lp_name(p,p->t);lp_advance(p);lp_emit(p,SOM_IR_SYMBOL,id,0);break;
+    case LP_IVAR:lp_emit(p,SOM_IR_IVGET,lp_name(p,t),0);break;
+    case LP_CONST:lp_emit(p,SOM_IR_CONST,lp_name(p,t),0);break;
     case LP_ID:
         id=lp_name(p,t);i=lp_local(p,id,0);
-        if(lp_accept(p,LP_LP)){lp_emit(p,LP_OP_SELF,0,0);n=lp_call_args(p);if(!lp_attach_block(p,lp_emit(p,LP_OP_CALL,id,n)))return 0;}
-        else if(i!=LP_NONE)lp_emit(p,LP_OP_LOAD,i,0);
+        if(lp_accept(p,LP_LP)){lp_emit(p,SOM_IR_SELF,0,0);n=lp_call_args(p);if(!lp_attach_block(p,lp_emit(p,SOM_IR_CALL,id,n)))return 0;}
+        else if(i!=LP_NONE)lp_emit(p,SOM_IR_LOAD,i,0);
         else if((lp_command_start(p->t.type)||p->t.type==LP_LB)&&t.p+t.n<p->t.p&&p->t.type!=LP_LC){
-            lp_emit(p,LP_OP_SELF,0,0);size_t argc=0;
+            lp_emit(p,SOM_IR_SELF,0,0);size_t argc=0;
             do{lp_newlines(p);if(!lp_expr(p,3))return 0;argc++;
                 if(argc>255){lp_fail(p,LAPIS_LIMIT,"too many arguments");return 0;}}while(lp_accept(p,LP_COMMA));
-            if(!lp_attach_block(p,lp_emit(p,LP_OP_CALL,id,argc)))return 0;
+            if(!lp_attach_block(p,lp_emit(p,SOM_IR_CALL,id,argc)))return 0;
         }
-        else{lp_emit(p,LP_OP_SELF,0,0);if(!lp_attach_block(p,lp_emit(p,LP_OP_CALL,id,0)))return 0;}
+        else{lp_emit(p,SOM_IR_SELF,0,0);if(!lp_attach_block(p,lp_emit(p,SOM_IR_CALL,id,0)))return 0;}
         break;
     case LP_LP:lp_newlines(p);if(!lp_expr(p,1))return 0;lp_newlines(p);lp_expect(p,LP_RP,"expected ')'");break;
     case LP_LB:
         lp_newlines(p);while(p->t.type!=LP_RB&&p->error.status==LAPIS_OK){
             if(!lp_expr(p,1))return 0;
             n++;lp_newlines(p);if(!lp_accept(p,LP_COMMA))break;lp_newlines(p);}
-        lp_expect(p,LP_RB,"expected ']'");lp_emit(p,LP_OP_ARRAY,n,0);break;
+        lp_expect(p,LP_RB,"expected ']'");lp_emit(p,SOM_IR_ARRAY,n,0);break;
     case LP_LC:
         lp_newlines(p);while(p->t.type!=LP_RC&&p->error.status==LAPIS_OK){
-            if(p->t.type==LP_ID&&p->next.type==LP_COLON){id=lp_name(p,p->t);lp_advance(p);lp_advance(p);lp_emit(p,LP_OP_SYMBOL,id,0);}
+            if(p->t.type==LP_ID&&p->next.type==LP_COLON){id=lp_name(p,p->t);lp_advance(p);lp_advance(p);lp_emit(p,SOM_IR_SYMBOL,id,0);}
             else{if(!lp_expr(p,1)||!lp_expect(p,LP_ARROW,"expected '=>' in hash"))return 0;}
             lp_newlines(p);if(!lp_expr(p,1))return 0;n++;lp_newlines(p);if(!lp_accept(p,LP_COMMA))break;lp_newlines(p);}
-        lp_expect(p,LP_RC,"expected '}'");lp_emit(p,LP_OP_HASH,n,0);break;
+        lp_expect(p,LP_RC,"expected '}'");lp_emit(p,SOM_IR_HASH,n,0);break;
     case LP_IF:case LP_UNLESS:return lp_condition(p,t.type==LP_UNLESS);
     case LP_WHILE:case LP_UNTIL:return lp_loop_expr(p,t.type==LP_UNTIL);
     default:lp_error_set(&p->error,LAPIS_SYNTAX,t.line,t.col,"expected expression");return 0;
@@ -378,9 +501,9 @@ static int lp_primary(lp_parser *p){
     while(p->error.status==LAPIS_OK){
         if(lp_accept(p,LP_DOT)){
             if(p->t.type!=LP_ID&&p->t.type!=LP_CONST){lp_fail(p,LAPIS_SYNTAX,"expected method name");return 0;}
-            id=lp_name(p,p->t);lp_advance(p);n=lp_accept(p,LP_LP)?lp_call_args(p):0;if(!lp_attach_block(p,lp_emit(p,LP_OP_CALL,id,n)))return 0;
+            id=lp_name(p,p->t);lp_advance(p);n=lp_accept(p,LP_LP)?lp_call_args(p):0;if(!lp_attach_block(p,lp_emit(p,SOM_IR_CALL,id,n)))return 0;
         }else if(lp_accept(p,LP_LB)){
-            lp_newlines(p);if(!lp_expr(p,1))return 0;lp_newlines(p);lp_expect(p,LP_RB,"expected ']'");lp_emit(p,LP_OP_INDEX,0,0);
+            lp_newlines(p);if(!lp_expr(p,1))return 0;lp_newlines(p);lp_expect(p,LP_RB,"expected ']'");lp_emit(p,SOM_IR_INDEX,0,0);
         }else break;
     }
     return p->error.status==LAPIS_OK;
@@ -392,36 +515,36 @@ static unsigned lp_prec(lp_token_type t){
     case LP_EQ:case LP_NE:return 6;case LP_LT:case LP_LE:case LP_GT:case LP_GE:return 7;
     case LP_SHL:return 8;case LP_PLUS:case LP_MINUS:return 9;case LP_STAR:case LP_SLASH:case LP_MOD:return 10;case LP_POW:return 12;default:return 0;}
 }
-static lp_opcode lp_binop(lp_token_type t){
+static som_ir_opcode lp_binop(lp_token_type t){
     switch(t){
-    case LP_PLUS:case LP_ADD_ASSIGN:return LP_OP_ADD;case LP_MINUS:case LP_SUB_ASSIGN:return LP_OP_SUB;
-    case LP_STAR:case LP_MUL_ASSIGN:return LP_OP_MUL;case LP_SLASH:case LP_DIV_ASSIGN:return LP_OP_DIV;
-    case LP_SHL:return LP_OP_SHL;case LP_MOD:return LP_OP_MOD;case LP_POW:return LP_OP_POW;case LP_EQ:return LP_OP_EQ;case LP_NE:return LP_OP_NE;
-    case LP_LT:return LP_OP_LT;case LP_LE:return LP_OP_LE;case LP_GT:return LP_OP_GT;case LP_GE:return LP_OP_GE;default:return LP_OP_NIL;}
+    case LP_PLUS:case LP_ADD_ASSIGN:return SOM_IR_ADD;case LP_MINUS:case LP_SUB_ASSIGN:return SOM_IR_SUB;
+    case LP_STAR:case LP_MUL_ASSIGN:return SOM_IR_MUL;case LP_SLASH:case LP_DIV_ASSIGN:return SOM_IR_DIV;
+    case LP_SHL:return SOM_IR_SHL;case LP_MOD:return SOM_IR_MOD;case LP_POW:return SOM_IR_POW;case LP_EQ:return SOM_IR_EQ;case LP_NE:return SOM_IR_NE;
+    case LP_LT:return SOM_IR_LT;case LP_LE:return SOM_IR_LE;case LP_GT:return SOM_IR_GT;case LP_GE:return SOM_IR_GE;default:return SOM_IR_NIL;}
 }
 static int lp_expr_inner(lp_parser *p,unsigned min){
     lp_token_type t=p->t.type;size_t start=p->p->nc;
     if((t==LP_ID||t==LP_IVAR)&&lp_prec(p->next.type)==3&&min<=3){
         size_t id=lp_name(p,p->t),loc=t==LP_ID?lp_local(p,id,1):id;
         lp_advance(p);lp_token_type op=p->t.type;lp_advance(p);
-        if(op!=LP_ASSIGN)lp_emit(p,t==LP_ID?LP_OP_LOAD:LP_OP_IVGET,loc,0);
+        if(op!=LP_ASSIGN)lp_emit(p,t==LP_ID?SOM_IR_LOAD:SOM_IR_IVGET,loc,0);
         lp_newlines(p);if(!lp_expr(p,3))return 0;
         if(op!=LP_ASSIGN)lp_emit(p,lp_binop(op),0,0);
-        lp_emit(p,t==LP_ID?LP_OP_STORE:LP_OP_IVSET,loc,0);
+        lp_emit(p,t==LP_ID?SOM_IR_STORE:SOM_IR_IVSET,loc,0);
     }else if(t==LP_MINUS||t==LP_PLUS||t==LP_NOT||t==LP_KNOT){
         lp_advance(p);if(!lp_expr(p,t==LP_KNOT?3:t==LP_NOT?13:11))return 0;
-        lp_emit(p,t==LP_MINUS?LP_OP_NEG:t==LP_PLUS?LP_OP_POS:LP_OP_NOT,0,0);
+        lp_emit(p,t==LP_MINUS?SOM_IR_NEG:t==LP_PLUS?SOM_IR_POS:SOM_IR_NOT,0,0);
     }else if(!lp_primary(p))return 0;
     while(p->error.status==LAPIS_OK){
         t=p->t.type;unsigned prec=lp_prec(t);
         if(!prec||prec<min)break;
         lp_advance(p);lp_newlines(p);
         if(prec==3){
-            if(t!=LP_ASSIGN||p->p->nc<=start||p->p->code[p->p->nc-1].op!=LP_OP_INDEX){lp_fail(p,LAPIS_SYNTAX,"invalid assignment target");return 0;}
-            p->p->nc--;if(!lp_expr(p,3))return 0;lp_emit(p,LP_OP_SETINDEX,0,0);continue;
+            if(t!=LP_ASSIGN||p->p->nc<=start||p->p->code[p->p->nc-1].op!=SOM_IR_INDEX){lp_fail(p,LAPIS_SYNTAX,"invalid assignment target");return 0;}
+            p->p->nc--;if(!lp_expr(p,3))return 0;lp_emit(p,SOM_IR_SETINDEX,0,0);continue;
         }
         if(t==LP_AND||t==LP_KAND||t==LP_OR||t==LP_KOR){
-            size_t j=lp_emit(p,t==LP_AND||t==LP_KAND?LP_OP_AND:LP_OP_OR,0,0);
+            size_t j=lp_emit(p,t==LP_AND||t==LP_KAND?SOM_IR_AND:SOM_IR_OR,0,0);
             if(!lp_expr(p,prec+1))return 0;
             lp_patch(p,j,p->p->nc);
         }else{
@@ -443,37 +566,37 @@ static int lp_condition(lp_parser *p,int invert){
     size_t ends[256],n=0;
     for(;;){
         if(!lp_expr(p,1)||!lp_separator(p,LP_THEN))return 0;
-        size_t jf=lp_emit(p,invert?LP_OP_JTRUE:LP_OP_JFALSE,0,0);
+        size_t jf=lp_emit(p,invert?SOM_IR_JTRUE:SOM_IR_JFALSE,0,0);
         if(!lp_sequence(p))return 0;
         if(n==256){lp_fail(p,LAPIS_LIMIT,"too many elsif branches");return 0;}
-        ends[n++]=lp_emit(p,LP_OP_JUMP,0,0);lp_patch(p,jf,p->p->nc);
+        ends[n++]=lp_emit(p,SOM_IR_JUMP,0,0);lp_patch(p,jf,p->p->nc);
         if(lp_accept(p,LP_ELSIF)){if(invert){lp_fail(p,LAPIS_SYNTAX,"elsif after unless");return 0;}continue;}
         break;
     }
     if(lp_accept(p,LP_ELSE)){lp_newlines(p);if(!lp_sequence(p))return 0;}
-    else lp_emit(p,LP_OP_NIL,0,0);
+    else lp_emit(p,SOM_IR_NIL,0,0);
     if(!lp_expect(p,LP_END,"expected 'end' after conditional"))return 0;
     for(size_t i=0;i<n;i++)lp_patch(p,ends[i],p->p->nc);
     return 1;
 }
 static int lp_loop_expr(lp_parser *p,int invert){
-    lp_loop loop;memset(&loop,0,sizeof loop);loop.outer=p->loop;lp_emit(p,LP_OP_LOOP,0,0);loop.start=p->p->nc;p->loop=&loop;
+    lp_loop loop;memset(&loop,0,sizeof loop);loop.outer=p->loop;lp_emit(p,SOM_IR_LOOP,0,0);loop.start=p->p->nc;p->loop=&loop;
     /* Loop is a statement-expression; break/next are bare transfers only. */
-    int old_no_do=p->no_do_block;p->no_do_block=1;int ok=lp_expr(p,1);p->no_do_block=old_no_do;ok=ok&&lp_separator(p,LP_DO);size_t j=lp_emit(p,invert?LP_OP_JTRUE:LP_OP_JFALSE,0,0);
+    int old_no_do=p->no_do_block;p->no_do_block=1;int ok=lp_expr(p,1);p->no_do_block=old_no_do;ok=ok&&lp_separator(p,LP_DO);size_t j=lp_emit(p,invert?SOM_IR_JTRUE:SOM_IR_JFALSE,0,0);
     if(ok)ok=lp_sequence(p)&&lp_expect(p,LP_END,"expected 'end' after loop");
-    if(ok){lp_emit(p,LP_OP_POP,0,0);lp_emit(p,LP_OP_JUMP,loop.start,0);lp_patch(p,j,p->p->nc);
+    if(ok){lp_emit(p,SOM_IR_POP,0,0);lp_emit(p,SOM_IR_JUMP,loop.start,0);lp_patch(p,j,p->p->nc);
         for(size_t i=0;i<loop.nb;i++)lp_patch(p,loop.breaks[i],p->p->nc);
-        lp_emit(p,LP_OP_UNLOOP,0,0);lp_emit(p,LP_OP_NIL,0,0);}
+        lp_emit(p,SOM_IR_UNLOOP,0,0);lp_emit(p,SOM_IR_NIL,0,0);}
     p->loop=loop.outer;return ok;
 }
 static int lp_define(lp_parser *p){
     if(p->function!=0){lp_fail(p,LAPIS_SYNTAX,"nested method definitions are unsupported");return 0;}
     if(p->t.type!=LP_ID){lp_fail(p,LAPIS_SYNTAX,"expected method name");return 0;}
     size_t name=lp_name(p,p->t);lp_advance(p);
-    if(!lp_reserve((void **)&p->p->funcs,&p->p->cf,p->p->nf+1,sizeof(lp_func),LP_SYMBOL_MAX)){lp_fail(p,LAPIS_MEMORY,"method table exhausted");return 0;}
+    if(!lp_reserve((void **)&p->p->funcs,&p->p->cf,p->p->nf+1,sizeof(som_ir_func),LP_SYMBOL_MAX)){lp_fail(p,LAPIS_MEMORY,"method table exhausted");return 0;}
     size_t f=p->p->nf++,old_n=p->nlocals,old_names[LP_LOCAL_MAX];memcpy(old_names,p->names,sizeof old_names);
     lp_loop *old_loop=p->loop;p->loop=NULL;p->nlocals=0;p->function=f;
-    lp_func *func=&p->p->funcs[f];memset(func,0,sizeof *func);func->name=name;func->owner=p->owner;
+    som_ir_func *func=&p->p->funcs[f];memset(func,0,sizeof *func);func->name=name;func->owner=p->owner;
     int parens=lp_accept(p,LP_LP);
     if(parens)lp_newlines(p);
     if((parens&&p->t.type!=LP_RP)||(!parens&&p->t.type==LP_ID)){
@@ -486,29 +609,29 @@ static int lp_define(lp_parser *p){
     }
     func->arity=p->nlocals;
     if(parens)lp_expect(p,LP_RP,"expected ')' after parameters");
-    size_t skip=lp_emit(p,LP_OP_JUMP,0,0);func->entry=p->p->nc;
+    size_t skip=lp_emit(p,SOM_IR_JUMP,0,0);func->entry=p->p->nc;
     if(lp_accept(p,LP_ASSIGN)){lp_expr(p,1);}
     else if(lp_expect(p,LP_NL,"expected newline after method declaration")){lp_sequence(p);lp_expect(p,LP_END,"expected 'end' after method");}
-    lp_emit(p,LP_OP_RETURN,0,0);func=&p->p->funcs[f];func->locals=p->nlocals;func->end=p->p->nc;
+    lp_emit(p,SOM_IR_RETURN,0,0);func=&p->p->funcs[f];func->locals=p->nlocals;func->end=p->p->nc;
     p->nlocals=old_n;memcpy(p->names,old_names,sizeof old_names);p->function=0;p->loop=old_loop;
-    lp_patch(p,skip,p->p->nc);lp_emit(p,LP_OP_DEFINE,f,0);return p->error.status==LAPIS_OK;
+    lp_patch(p,skip,p->p->nc);lp_emit(p,SOM_IR_DEFINE,f,0);return p->error.status==LAPIS_OK;
 }
 static int lp_class_def(lp_parser *p){
     if(p->function||p->owner!=LP_NONE||p->t.type!=LP_CONST){lp_fail(p,LAPIS_SYNTAX,"expected top-level class name");return 0;}
     size_t name=lp_name(p,p->t),parent=LP_NONE;lp_advance(p);
     if(lp_accept(p,LP_LT)){if(p->t.type!=LP_CONST){lp_fail(p,LAPIS_SYNTAX,"expected superclass name");return 0;}parent=lp_name(p,p->t);lp_advance(p);}
-    if(!lp_reserve((void **)&p->p->classes,&p->p->ck,p->p->nk+1,sizeof(lp_class),LP_SYMBOL_MAX)){lp_fail(p,LAPIS_MEMORY,"class table exhausted");return 0;}
+    if(!lp_reserve((void **)&p->p->classes,&p->p->ck,p->p->nk+1,sizeof(som_ir_class),LP_SYMBOL_MAX)){lp_fail(p,LAPIS_MEMORY,"class table exhausted");return 0;}
     size_t k=p->p->nk++;p->p->classes[k].name=name;p->p->classes[k].parent=parent;
     if(!lp_expect(p,LP_NL,"expected newline after class name"))return 0;
-    lp_emit(p,LP_OP_CLASS,k,0);lp_emit(p,LP_OP_POP,0,0);p->owner=k;
+    lp_emit(p,SOM_IR_CLASS,k,0);lp_emit(p,SOM_IR_POP,0,0);p->owner=k;
     lp_newlines(p);
     while(lp_accept(p,LP_DEF)&&p->error.status==LAPIS_OK){
         if(!lp_define(p))break;
-        lp_emit(p,LP_OP_POP,0,0);lp_newlines(p);
+        lp_emit(p,SOM_IR_POP,0,0);lp_newlines(p);
     }
     p->owner=LP_NONE;
     if(!lp_expect(p,LP_END,"class bodies currently accept method declarations only"))return 0;
-    lp_emit(p,LP_OP_CONST,name,0);return 1;
+    lp_emit(p,SOM_IR_CONST,name,0);return 1;
 }
 static int lp_end_stmt(lp_token_type t){return t==LP_EOF||t==LP_NL||t==LP_END||t==LP_ELSE||t==LP_ELSIF||t==LP_RC;}
 static int lp_command_start(lp_token_type t){return t==LP_ID||t==LP_CONST||t==LP_IVAR||t==LP_INT||t==LP_REAL||t==LP_STR||t==LP_COLON||t==LP_LC||t==LP_TRUE||t==LP_FALSE||t==LP_NIL||t==LP_SELF;}
@@ -517,64 +640,73 @@ static int lp_statement(lp_parser *p){
     if(lp_accept(p,LP_CLASS))return lp_class_def(p);
     if(lp_accept(p,LP_RETURN)){
         if(!p->function||p->p->funcs[p->function].block){lp_fail(p,LAPIS_SYNTAX,"return outside method or inside block");return 0;}
-        if(lp_end_stmt(p->t.type)||p->t.type==LP_IF||p->t.type==LP_UNLESS)lp_emit(p,LP_OP_NIL,0,0);
+        if(lp_end_stmt(p->t.type)||p->t.type==LP_IF||p->t.type==LP_UNLESS)lp_emit(p,SOM_IR_NIL,0,0);
         else if(!lp_expr(p,1))return 0;
-        lp_emit(p,LP_OP_RETURN,0,0);return 1;
+        lp_emit(p,SOM_IR_RETURN,0,0);return 1;
     }
     if(p->t.type==LP_BREAK||p->t.type==LP_NEXT){
         lp_token_type t=p->t.type;lp_advance(p);
         if(!p->loop||(!lp_end_stmt(p->t.type)&&p->t.type!=LP_IF&&p->t.type!=LP_UNLESS)){lp_fail(p,LAPIS_SYNTAX,"only bare break/next inside a loop are supported");return 0;}
-        if(t==LP_NEXT){lp_emit(p,LP_OP_REWIND,0,0);lp_emit(p,LP_OP_JUMP,p->loop->start,0);}
-        else{if(p->loop->nb==256){lp_fail(p,LAPIS_LIMIT,"too many break sites");return 0;}p->loop->breaks[p->loop->nb++]=lp_emit(p,LP_OP_JUMP,0,0);}
-        lp_emit(p,LP_OP_NIL,0,0);return 1;
+        if(t==LP_NEXT){lp_emit(p,SOM_IR_REWIND,0,0);lp_emit(p,SOM_IR_JUMP,p->loop->start,0);}
+        else{if(p->loop->nb==256){lp_fail(p,LAPIS_LIMIT,"too many break sites");return 0;}p->loop->breaks[p->loop->nb++]=lp_emit(p,SOM_IR_JUMP,0,0);}
+        lp_emit(p,SOM_IR_NIL,0,0);return 1;
     }
     return lp_expr(p,1);
 }
 /* A postfix conditional evaluates its predicate before the body, even though
  * a single-pass compiler emitted the body first. */
 static int lp_statement_mod(lp_parser *p){
-    size_t entry=lp_emit(p,LP_OP_JUMP,0,0),body=p->p->nc;
+    size_t entry=lp_emit(p,SOM_IR_JUMP,0,0),body=p->p->nc;
     if(!lp_statement(p))return 0;
     if(p->t.type!=LP_IF&&p->t.type!=LP_UNLESS){lp_patch(p,entry,body);return 1;}
     lp_token_type when=p->t.type;lp_advance(p);
-    size_t finish=lp_emit(p,LP_OP_JUMP,0,0);lp_patch(p,entry,p->p->nc);
+    size_t finish=lp_emit(p,SOM_IR_JUMP,0,0);lp_patch(p,entry,p->p->nc);
     if(!lp_expr(p,1))return 0;
-    lp_emit(p,when==LP_IF?LP_OP_JTRUE:LP_OP_JFALSE,body,0);
-    lp_emit(p,LP_OP_NIL,0,0);lp_patch(p,finish,p->p->nc);return 1;
+    lp_emit(p,when==LP_IF?SOM_IR_JTRUE:SOM_IR_JFALSE,body,0);
+    lp_emit(p,SOM_IR_NIL,0,0);lp_patch(p,finish,p->p->nc);return 1;
 }
 static int lp_sequence(lp_parser *p){
     if(!lp_enter(p))return 0;
     lp_newlines(p);int any=0;
     while(p->error.status==LAPIS_OK&&!lp_end_stmt(p->t.type)){
-        if(any)lp_emit(p,LP_OP_POP,0,0);
+        if(any)lp_emit(p,SOM_IR_POP,0,0);
         if(!lp_statement_mod(p))break;
         any=1;
         if(!lp_end_stmt(p->t.type)){lp_fail(p,LAPIS_SYNTAX,"expected statement separator");break;}
         lp_newlines(p);
     }
-    if(!any)lp_emit(p,LP_OP_NIL,0,0);
+    if(!any)lp_emit(p,SOM_IR_NIL,0,0);
     p->depth--;return p->error.status==LAPIS_OK;
 }
-void lapis_program_free(lapis_program *p){
+struct lapis_program { som_ir_module ir; };
+const som_ir_module *lapis_ir(const lapis_program *prog){return prog?&prog->ir:NULL;}
+void lapis_program_free(lapis_program *prog){
+    som_ir_module *p=prog?&prog->ir:NULL;
     if(!p)return;
     for(size_t i=0;i<p->nt;i++)free(p->texts[i].p);
-    free(p->texts);free(p->code);free(p->funcs);free(p->classes);free(p);
+    free(p->texts);free(p->code);free(p->funcs);free(p->classes);free(prog);
 }
 lapis_status lapis_compile(const char *s,size_t n,lapis_program **out,lapis_error *e){
-    lp_parser p;memset(&p,0,sizeof p);p.owner=LP_NONE;
+    lapis_program *program=NULL;lp_parser p;memset(&p,0,sizeof p);p.owner=LP_NONE;
     if(!out||(!s&&n)||n>LP_SOURCE_MAX||(n&&memchr(s,0,n))){
         lp_error_set(&p.error,n>LP_SOURCE_MAX?LAPIS_LIMIT:LAPIS_ARGUMENT_ERROR,0,0,"invalid source");goto failed;}
-    p.p=(lapis_program *)calloc(1,sizeof *p.p);
-    if(!p.p||!lp_reserve((void **)&p.p->funcs,&p.p->cf,1,sizeof(lp_func),LP_SYMBOL_MAX)){lp_error_set(&p.error,LAPIS_MEMORY,0,0,"out of memory");goto failed;}
-    memset(p.p->funcs,0,sizeof(lp_func));p.p->nf=1;p.p->funcs[0].owner=LP_NONE;
+    program=(lapis_program *)calloc(1,sizeof *program);p.p=program?&program->ir:NULL;
+    if(!p.p||!lp_reserve((void **)&p.p->funcs,&p.p->cf,1,sizeof(som_ir_func),LP_SYMBOL_MAX)){lp_error_set(&p.error,LAPIS_MEMORY,0,0,"out of memory");goto failed;}
+    memset(p.p->funcs,0,sizeof(som_ir_func));p.p->nf=1;p.p->funcs[0].owner=LP_NONE;
     p.lex.src=s?s:"";p.lex.len=n;p.lex.line=1;p.lex.col=1;
     p.t=lp_lex(&p.lex);p.next=lp_lex(&p.lex);
     if(!lp_sequence(&p)||!lp_expect(&p,LP_EOF,"unexpected token"))goto failed;
-    lp_emit(&p,LP_OP_RETURN,0,0);p.p->funcs[0].locals=p.nlocals;p.p->funcs[0].end=p.p->nc;
+    lp_emit(&p,SOM_IR_RETURN,0,0);p.p->funcs[0].locals=p.nlocals;p.p->funcs[0].end=p.p->nc;
     if(p.error.status!=LAPIS_OK)goto failed;
-    *out=p.p;if(e)*e=p.error;return LAPIS_OK;
+    som_ir_report check=som_ir_verify(p.p);
+    if(check.error){
+        const som_ir_insn *at=p.p->code+(check.pc<p.p->nc?check.pc:0);
+        lp_error_set(&p.error,LAPIS_RUNTIME,at->line,at->col,check.error);
+        goto failed;
+    }
+    *out=program;if(e)*e=p.error;return LAPIS_OK;
 failed:
-    lapis_program_free(p.p);if(e)*e=p.error;return p.error.status;
+    lapis_program_free(program);if(e)*e=p.error;return p.error.status;
 }
 
 /* VM storage. Each allocation belongs to the VM's bounded heap, reclaimed
@@ -603,8 +735,8 @@ struct lapis_vm {
     lp_method *methods; size_t nm,cm;
     lp_constant *constants; size_t nk,ck;
     lapis_object **owners;
-    const lapis_program *p;
-    const lp_insn *current;
+    const som_ir_module *p;
+    const som_ir_insn *current;
     lapis_error error;
     lapis_write_fn output; void *output_ctx;
     int running;
@@ -839,8 +971,8 @@ static int lp_mul_i(int64_t a,int64_t b,int64_t *r){
 static int lp_pow_i(int64_t a,uint64_t b,int64_t *r){
     int64_t v=1;while(b){if((b&1)&&!lp_mul_i(v,a,&v))return 0;b>>=1;if(b&&!lp_mul_i(a,a,&a))return 0;}*r=v;return 1;
 }
-static int lp_binary(lapis_vm *vm,lp_opcode op,lapis_value a,lapis_value b,lapis_value *out){
-    if(op==LP_OP_SHL){
+static int lp_binary(lapis_vm *vm,som_ir_opcode op,lapis_value a,lapis_value b,lapis_value *out){
+    if(op==SOM_IR_SHL){
         if(a.type==LAPIS_ARRAY){
             lapis_object *o=a.as.object;size_t n=o->u.array.length;
             if(n==SIZE_MAX||!lp_grow_array(vm,o,n+1))return 0;
@@ -848,7 +980,7 @@ static int lp_binary(lapis_vm *vm,lp_opcode op,lapis_value a,lapis_value b,lapis
         }
         if(a.type==LAPIS_STRING&&b.type==LAPIS_STRING){
             lapis_object *o=a.as.object;lapis_value result;
-            if(!lp_binary(vm,LP_OP_ADD,a,b,&result))return 0;
+            if(!lp_binary(vm,SOM_IR_ADD,a,b,&result))return 0;
             o->u.text=result.as.object->u.text;*out=a;return 1;
         }
         if(a.type==LAPIS_INTEGER&&b.type==LAPIS_INTEGER&&b.as.integer>=0&&b.as.integer<64){
@@ -856,47 +988,47 @@ static int lp_binary(lapis_vm *vm,lp_opcode op,lapis_value a,lapis_value b,lapis
         }
         lp_vm_error(vm,LAPIS_TYPE_ERROR,"unsupported left shift");return 0;
     }
-    if(op==LP_OP_EQ||op==LP_OP_NE){
+    if(op==SOM_IR_EQ||op==SOM_IR_NE){
         size_t budget=vm->limit.steps-vm->steps,initial=budget;int equal=lp_equal_rec(a,b,0,&budget);
         vm->steps+=initial-budget;if(!budget){lp_vm_error(vm,LAPIS_LIMIT,"comparison budget exhausted");return 0;}
-        *out=lapis_bool(equal==(op==LP_OP_EQ));return 1;
+        *out=lapis_bool(equal==(op==SOM_IR_EQ));return 1;
     }
     if(a.type==LAPIS_STRING&&b.type==LAPIS_STRING){
         lapis_object *x=a.as.object,*y=b.as.object;
         size_t n=x->u.text.length,m=y->u.text.length;
-        if(op==LP_OP_ADD){if(n>SIZE_MAX-m||n+m==SIZE_MAX){lp_vm_error(vm,LAPIS_LIMIT,"string too large");return 0;}
+        if(op==SOM_IR_ADD){if(n>SIZE_MAX-m||n+m==SIZE_MAX){lp_vm_error(vm,LAPIS_LIMIT,"string too large");return 0;}
             lapis_object *o=lp_object(vm,LAPIS_STRING);if(!o)return 0;
             char *p=(char *)lp_heap(vm,n+m+1);if(!p)return 0;
             memcpy(p,x->u.text.bytes,n);memcpy(p+n,y->u.text.bytes,m);o->u.text.bytes=p;o->u.text.length=n+m;*out=lp_objval(o);return 1;}
         int c=memcmp(x->u.text.bytes,y->u.text.bytes,n<m?n:m);if(!c)c=(n>m)-(n<m);
-        if(op>=LP_OP_LT&&op<=LP_OP_GE){*out=lapis_bool(op==LP_OP_LT?c<0:op==LP_OP_LE?c<=0:op==LP_OP_GT?c>0:c>=0);return 1;}
+        if(op>=SOM_IR_LT&&op<=SOM_IR_GE){*out=lapis_bool(op==SOM_IR_LT?c<0:op==SOM_IR_LE?c<=0:op==SOM_IR_GT?c>0:c>=0);return 1;}
     }
-    if(a.type==LAPIS_ARRAY&&b.type==LAPIS_ARRAY&&op==LP_OP_ADD){
+    if(a.type==LAPIS_ARRAY&&b.type==LAPIS_ARRAY&&op==SOM_IR_ADD){
         size_t n=a.as.object->u.array.length,m=b.as.object->u.array.length;
         if(n>SIZE_MAX-m){lp_vm_error(vm,LAPIS_LIMIT,"array too large");return 0;}
         if(lapis_array(vm,NULL,0,out)!=LAPIS_OK||!lp_grow_array(vm,out->as.object,n+m))return 0;
         lapis_object *o=out->as.object;if(n)memcpy(o->u.array.items,a.as.object->u.array.items,n*sizeof(lapis_value));if(m)memcpy(o->u.array.items+n,b.as.object->u.array.items,m*sizeof(lapis_value));o->u.array.length=n+m;return 1;
     }
     if(!lp_numeric(a)||!lp_numeric(b)){lp_vm_error(vm,LAPIS_TYPE_ERROR,"unsupported operands: %s and %s",lp_type_name(a),lp_type_name(b));return 0;}
-    if(op>=LP_OP_LT&&op<=LP_OP_GE){
+    if(op>=SOM_IR_LT&&op<=SOM_IR_GE){
         long double x=a.type==LAPIS_INTEGER?(long double)a.as.integer:a.as.real,y=b.type==LAPIS_INTEGER?(long double)b.as.integer:b.as.real;
-        *out=lapis_bool(op==LP_OP_LT?x<y:op==LP_OP_LE?x<=y:op==LP_OP_GT?x>y:x>=y);return 1;
+        *out=lapis_bool(op==SOM_IR_LT?x<y:op==SOM_IR_LE?x<=y:op==SOM_IR_GT?x>y:x>=y);return 1;
     }
-    if(a.type==LAPIS_INTEGER&&b.type==LAPIS_INTEGER&&(op!=LP_OP_POW||b.as.integer>=0)){
+    if(a.type==LAPIS_INTEGER&&b.type==LAPIS_INTEGER&&(op!=SOM_IR_POW||b.as.integer>=0)){
         int64_t x=a.as.integer,y=b.as.integer,z=0;int ok=1;
-        switch(op){case LP_OP_ADD:ok=lp_add_i(x,y,&z);break;case LP_OP_SUB:ok=lp_sub_i(x,y,&z);break;
-        case LP_OP_MUL:ok=lp_mul_i(x,y,&z);break;case LP_OP_POW:ok=lp_pow_i(x,(uint64_t)y,&z);break;
-        case LP_OP_DIV:case LP_OP_MOD:
+        switch(op){case SOM_IR_ADD:ok=lp_add_i(x,y,&z);break;case SOM_IR_SUB:ok=lp_sub_i(x,y,&z);break;
+        case SOM_IR_MUL:ok=lp_mul_i(x,y,&z);break;case SOM_IR_POW:ok=lp_pow_i(x,(uint64_t)y,&z);break;
+        case SOM_IR_DIV:case SOM_IR_MOD:
             if(!y){lp_vm_error(vm,LAPIS_ZERO_DIVISION,"divided by zero");return 0;}
-            if(x==INT64_MIN&&y==-1){if(op==LP_OP_MOD)z=0;else ok=0;}
-            else{int64_t q=x/y,r=x%y;if(r&&((r<0)!=(y<0))){q--;r+=y;}z=op==LP_OP_DIV?q:r;}break;
+            if(x==INT64_MIN&&y==-1){if(op==SOM_IR_MOD)z=0;else ok=0;}
+            else{int64_t q=x/y,r=x%y;if(r&&((r<0)!=(y<0))){q--;r+=y;}z=op==SOM_IR_DIV?q:r;}break;
         default:ok=0;break;}
         if(!ok){lp_vm_error(vm,LAPIS_RANGE_ERROR,"integer overflow");return 0;}*out=lapis_integer(z);return 1;
     }
     double x=lp_double(a),y=lp_double(b),z;
-    switch(op){case LP_OP_ADD:z=x+y;break;case LP_OP_SUB:z=x-y;break;case LP_OP_MUL:z=x*y;break;case LP_OP_DIV:z=x/y;break;
-    case LP_OP_MOD:if(y==0){lp_vm_error(vm,LAPIS_ZERO_DIVISION,"divided by zero");return 0;}z=fmod(x,y);if(z&&((z<0)!=(y<0)))z+=y;break;
-    case LP_OP_POW:z=pow(x,y);break;default:lp_vm_error(vm,LAPIS_RUNTIME,"invalid arithmetic opcode");return 0;}
+    switch(op){case SOM_IR_ADD:z=x+y;break;case SOM_IR_SUB:z=x-y;break;case SOM_IR_MUL:z=x*y;break;case SOM_IR_DIV:z=x/y;break;
+    case SOM_IR_MOD:if(y==0){lp_vm_error(vm,LAPIS_ZERO_DIVISION,"divided by zero");return 0;}z=fmod(x,y);if(z&&((z<0)!=(y<0)))z+=y;break;
+    case SOM_IR_POW:z=pow(x,y);break;default:lp_vm_error(vm,LAPIS_RUNTIME,"invalid arithmetic opcode");return 0;}
     *out=lapis_float(z);return 1;
 }
 static const char *lp_name_at(lapis_vm *vm,size_t name){return vm->p->texts[name].p;}
@@ -1065,7 +1197,7 @@ static int lp_block_dispatch(lapis_vm *vm,lapis_value recv,size_t name,const lap
     lp_vm_error(vm,LAPIS_NAME_ERROR,"method '%s' does not support a block",s);return 0;
 }
 static int lp_execute_frame(lapis_vm *vm,size_t index,lapis_value self,const lapis_value *args,size_t argc,lapis_value *out,lapis_value *capture){
-    const lp_func *f=vm->p->funcs+index;
+    const som_ir_func *f=vm->p->funcs+index;
     if(!f->block&&argc!=f->arity){lp_vm_error(vm,LAPIS_ARGUMENT_ERROR,"wrong number of method arguments (got %zu, expected %zu)",argc,f->arity);return 0;}
     if(vm->depth>=vm->limit.call_depth){lp_vm_error(vm,LAPIS_LIMIT,"call depth exhausted");return 0;}
     vm->depth++;
@@ -1074,76 +1206,76 @@ static int lp_execute_frame(lapis_vm *vm,size_t index,lapis_value self,const lap
     size_t copy=argc<f->arity?argc:f->arity;
     if(copy)memcpy(local+f->captured,args,copy*sizeof *args);
     size_t base=vm->sp,pc=f->entry,marks[LP_PARSE_DEPTH],nmarks=0;int ok=0;
-    const lp_insn *caller=vm->current;
+    const som_ir_insn *caller=vm->current;
     while(pc<f->end&&vm->error.status==LAPIS_OK){
-        const lp_insn *in=vm->p->code+pc++;vm->current=in;
+        const som_ir_insn *in=vm->p->code+pc++;vm->current=in;
         if(vm->steps>=vm->limit.steps){lp_vm_error(vm,LAPIS_LIMIT,"instruction budget exhausted");break;}vm->steps++;
         lapis_value a,b,v=lapis_nil();size_t k,n;lapis_object *o;
         switch(in->op){
-        case LP_OP_NIL:if(!lp_push(vm,v))goto done;break;
-        case LP_OP_TRUE:case LP_OP_FALSE:if(!lp_push(vm,lapis_bool(in->op==LP_OP_TRUE)))goto done;break;
-        case LP_OP_INT:if(!lp_push(vm,lapis_integer(in->integer)))goto done;break;
-        case LP_OP_FLOAT:if(!lp_push(vm,lapis_float(in->real)))goto done;break;
-        case LP_OP_STRING:case LP_OP_SYMBOL:
-            if(lp_text_value(vm,in->op==LP_OP_STRING?LAPIS_STRING:LAPIS_SYMBOL,vm->p->texts[in->a].p,vm->p->texts[in->a].n,&v)!=LAPIS_OK||!lp_push(vm,v))goto done;
+        case SOM_IR_NIL:if(!lp_push(vm,v))goto done;break;
+        case SOM_IR_TRUE:case SOM_IR_FALSE:if(!lp_push(vm,lapis_bool(in->op==SOM_IR_TRUE)))goto done;break;
+        case SOM_IR_INT:if(!lp_push(vm,lapis_integer(in->integer)))goto done;break;
+        case SOM_IR_FLOAT:if(!lp_push(vm,lapis_float(in->real)))goto done;break;
+        case SOM_IR_STRING:case SOM_IR_SYMBOL:
+            if(lp_text_value(vm,in->op==SOM_IR_STRING?LAPIS_STRING:LAPIS_SYMBOL,vm->p->texts[in->a].p,vm->p->texts[in->a].n,&v)!=LAPIS_OK||!lp_push(vm,v))goto done;
             break;
-        case LP_OP_SELF:if(!lp_push(vm,self))goto done;break;
-        case LP_OP_LOAD:if(!lp_push(vm,local[in->a]))goto done;break;
-        case LP_OP_STORE:if(!lp_need(vm,base,1))goto done;local[in->a]=vm->stack[vm->sp-1];break;
-        case LP_OP_IVGET:case LP_OP_IVSET:{
+        case SOM_IR_SELF:if(!lp_push(vm,self))goto done;break;
+        case SOM_IR_LOAD:if(!lp_push(vm,local[in->a]))goto done;break;
+        case SOM_IR_STORE:if(!lp_need(vm,base,1))goto done;local[in->a]=vm->stack[vm->sp-1];break;
+        case SOM_IR_IVGET:case SOM_IR_IVSET:{
             if(self.type!=LAPIS_INSTANCE){lp_vm_error(vm,LAPIS_TYPE_ERROR,"instance variable needs an object receiver");goto done;}
             o=self.as.object;const char *name=lp_name_at(vm,in->a);size_t len=vm->p->texts[in->a].n;
             /* Lookup by borrowed text, allocate a new key only on insertion. */
             size_t i=0;for(;i<o->u.instance.length;i++){lapis_object *key=o->u.instance.fields[i].key.as.object;if(key->u.text.length==len&&!memcmp(key->u.text.bytes,name,len))break;}
-            if(in->op==LP_OP_IVGET){if(i<o->u.instance.length)v=o->u.instance.fields[i].value;if(!lp_push(vm,v))goto done;}
+            if(in->op==SOM_IR_IVGET){if(i<o->u.instance.length)v=o->u.instance.fields[i].value;if(!lp_push(vm,v))goto done;}
             else{if(!lp_need(vm,base,1))goto done;v=vm->stack[vm->sp-1];
                 if(i<o->u.instance.length)o->u.instance.fields[i].value=v;
                 else{if(lapis_string(vm,name,len,&a)!=LAPIS_OK||!lp_pairs_set(vm,&o->u.instance.fields,&o->u.instance.length,&o->u.instance.capacity,a,v))goto done;}}
             break;}
-        case LP_OP_CONST:o=lp_constant_get(vm,in->a);if(!o){lp_vm_error(vm,LAPIS_NAME_ERROR,"uninitialized constant %s",lp_name_at(vm,in->a));goto done;}if(!lp_push(vm,lp_objval(o)))goto done;break;
-        case LP_OP_POP:if(!lp_need(vm,base,1))goto done;vm->sp--;break;
-        case LP_OP_DUP:if(!lp_need(vm,base,1)||!lp_push(vm,vm->stack[vm->sp-1]))goto done;break;
-        case LP_OP_ARRAY:
+        case SOM_IR_CONST:o=lp_constant_get(vm,in->a);if(!o){lp_vm_error(vm,LAPIS_NAME_ERROR,"uninitialized constant %s",lp_name_at(vm,in->a));goto done;}if(!lp_push(vm,lp_objval(o)))goto done;break;
+        case SOM_IR_POP:if(!lp_need(vm,base,1))goto done;vm->sp--;break;
+        case SOM_IR_DUP:if(!lp_need(vm,base,1)||!lp_push(vm,vm->stack[vm->sp-1]))goto done;break;
+        case SOM_IR_ARRAY:
             n=in->a;if(!lp_need(vm,base,n)||lapis_array(vm,vm->stack+vm->sp-n,n,&v)!=LAPIS_OK)goto done;vm->sp-=n;if(!lp_push(vm,v))goto done;break;
-        case LP_OP_HASH:
+        case SOM_IR_HASH:
             n=in->a;if(n>SIZE_MAX/2||!lp_need(vm,base,n*2))goto done;
             o=lp_object(vm,LAPIS_HASH);if(!o)goto done;vm->sp-=n*2;
             for(size_t i=0;i<n;i++)if(!lp_pairs_set(vm,&o->u.hash.items,&o->u.hash.length,&o->u.hash.capacity,vm->stack[vm->sp+2*i],vm->stack[vm->sp+2*i+1]))goto done;
             if(!lp_push(vm,lp_objval(o)))goto done;
             break;
-        case LP_OP_INDEX:
+        case SOM_IR_INDEX:
             if(!lp_need(vm,base,2))goto done;
             b=vm->stack[--vm->sp];a=vm->stack[--vm->sp];if(!lp_index_get(vm,a,b,&v)||!lp_push(vm,v))goto done;break;
-        case LP_OP_SETINDEX:
+        case SOM_IR_SETINDEX:
             if(!lp_need(vm,base,3))goto done;
             v=vm->stack[--vm->sp];b=vm->stack[--vm->sp];a=vm->stack[--vm->sp];if(!lp_index_set(vm,a,b,v)||!lp_push(vm,v))goto done;break;
-        case LP_OP_SHL:case LP_OP_ADD:case LP_OP_SUB:case LP_OP_MUL:case LP_OP_DIV:case LP_OP_MOD:case LP_OP_POW:case LP_OP_EQ:case LP_OP_NE:case LP_OP_LT:case LP_OP_LE:case LP_OP_GT:case LP_OP_GE:
+        case SOM_IR_SHL:case SOM_IR_ADD:case SOM_IR_SUB:case SOM_IR_MUL:case SOM_IR_DIV:case SOM_IR_MOD:case SOM_IR_POW:case SOM_IR_EQ:case SOM_IR_NE:case SOM_IR_LT:case SOM_IR_LE:case SOM_IR_GT:case SOM_IR_GE:
             if(!lp_need(vm,base,2))goto done;
             b=vm->stack[--vm->sp];a=vm->stack[--vm->sp];if(!lp_binary(vm,in->op,a,b,&v)||!lp_push(vm,v))goto done;break;
-        case LP_OP_NEG:case LP_OP_POS:case LP_OP_NOT:
+        case SOM_IR_NEG:case SOM_IR_POS:case SOM_IR_NOT:
             if(!lp_need(vm,base,1))goto done;
-            a=vm->stack[vm->sp-1];if(in->op==LP_OP_NOT)v=lapis_bool(!lapis_truthy(a));
+            a=vm->stack[vm->sp-1];if(in->op==SOM_IR_NOT)v=lapis_bool(!lapis_truthy(a));
             else if(!lp_numeric(a)){lp_vm_error(vm,LAPIS_TYPE_ERROR,"unary operator requires numeric operand");goto done;}
-            else if(in->op==LP_OP_POS)v=a;
+            else if(in->op==SOM_IR_POS)v=a;
             else if(a.type==LAPIS_FLOAT)v=lapis_float(-a.as.real);
             else{if(a.as.integer==INT64_MIN){lp_vm_error(vm,LAPIS_RANGE_ERROR,"integer overflow");goto done;}v=lapis_integer(-a.as.integer);}
             vm->stack[vm->sp-1]=v;break;
-        case LP_OP_JUMP:pc=in->a;break;
-        case LP_OP_JFALSE:case LP_OP_JTRUE:
+        case SOM_IR_JUMP:pc=in->a;break;
+        case SOM_IR_JFALSE:case SOM_IR_JTRUE:
             if(!lp_need(vm,base,1))goto done;
-            if(lapis_truthy(vm->stack[--vm->sp])==(in->op==LP_OP_JTRUE))pc=in->a;
+            if(lapis_truthy(vm->stack[--vm->sp])==(in->op==SOM_IR_JTRUE))pc=in->a;
             break;
-        case LP_OP_AND:case LP_OP_OR:
+        case SOM_IR_AND:case SOM_IR_OR:
             if(!lp_need(vm,base,1))goto done;
-            if(lapis_truthy(vm->stack[vm->sp-1])==(in->op==LP_OP_OR))pc=in->a;else vm->sp--;
+            if(lapis_truthy(vm->stack[vm->sp-1])==(in->op==SOM_IR_OR))pc=in->a;else vm->sp--;
             break;
-        case LP_OP_CALL:
+        case SOM_IR_CALL:
             n=in->b;if(!lp_need(vm,base,n+1))goto done;k=vm->sp-n-1;
             a=vm->stack[k];
             if(!lp_dispatch(vm,a,in->a,vm->stack+k+1,n,&v))goto done;
             vm->sp=k;if(!lp_push(vm,v))goto done;break;
-        case LP_OP_DEFINE:{
-            const lp_func *m=vm->p->funcs+in->a;
+        case SOM_IR_DEFINE:{
+            const som_ir_func *m=vm->p->funcs+in->a;
             lapis_object *method_owner=m->owner==LP_NONE?NULL:vm->owners[m->owner];
             size_t slot=0;while(slot<vm->nm&&(vm->methods[slot].name!=m->name||vm->methods[slot].owner!=method_owner))slot++;
             if(slot==vm->nm){
@@ -1153,8 +1285,8 @@ static int lp_execute_frame(lapis_vm *vm,size_t index,lapis_value self,const lap
             lp_method *d=vm->methods+slot;d->name=m->name;d->function=in->a;d->owner=method_owner;
             if(lp_text_value(vm,LAPIS_SYMBOL,vm->p->texts[m->name].p,vm->p->texts[m->name].n,&v)!=LAPIS_OK||!lp_push(vm,v))goto done;
             break;}
-        case LP_OP_CLASS:{
-            const lp_class *c=vm->p->classes+in->a;
+        case SOM_IR_CLASS:{
+            const som_ir_class *c=vm->p->classes+in->a;
             lapis_object *parent=c->parent==LP_NONE?NULL:lp_constant_get(vm,c->parent);
             if(c->parent!=LP_NONE&&!parent){lp_vm_error(vm,LAPIS_NAME_ERROR,"unknown superclass %s",lp_name_at(vm,c->parent));goto done;}
             o=lp_constant_get(vm,c->name);
@@ -1165,16 +1297,16 @@ static int lp_execute_frame(lapis_vm *vm,size_t index,lapis_value self,const lap
                 if(!lp_reserve((void **)&vm->constants,&vm->ck,vm->nk+1,sizeof(lp_constant),LP_SYMBOL_MAX)){lp_vm_error(vm,LAPIS_MEMORY,"constant table exhausted");goto done;}
                 vm->constants[vm->nk].name=c->name;vm->constants[vm->nk++].object=o;}
             vm->owners[in->a]=o;if(!lp_push(vm,lp_objval(o)))goto done;break;}
-        case LP_OP_LOOP:
+        case SOM_IR_LOOP:
             if(nmarks==LP_PARSE_DEPTH){lp_vm_error(vm,LAPIS_LIMIT,"loop nesting exhausted");goto done;}marks[nmarks++]=vm->sp;break;
-        case LP_OP_UNLOOP:case LP_OP_REWIND:
+        case SOM_IR_UNLOOP:case SOM_IR_REWIND:
             if(!nmarks){lp_vm_error(vm,LAPIS_RUNTIME,"invalid loop transfer");goto done;}
-            vm->sp=marks[nmarks-1];if(in->op==LP_OP_UNLOOP)nmarks--;break;
-        case LP_OP_BLOCKCALL:
+            vm->sp=marks[nmarks-1];if(in->op==SOM_IR_UNLOOP)nmarks--;break;
+        case SOM_IR_BLOCKCALL:
             n=in->b;if(!lp_need(vm,base,n+1))goto done;k=vm->sp-n-1;
             if(!lp_block_dispatch(vm,vm->stack[k],in->a,vm->stack+k+1,n,(size_t)in->integer,self,local,&v))goto done;
             vm->sp=k;if(!lp_push(vm,v))goto done;break;
-        case LP_OP_RETURN:
+        case SOM_IR_RETURN:
             if(!lp_need(vm,base,1))goto done;
             *out=vm->stack[vm->sp-1];ok=1;goto done;
         }
@@ -1187,9 +1319,9 @@ done:
 lapis_status lapis_run(lapis_vm *vm,const lapis_program *prog,lapis_value *out,lapis_error *e){
     lapis_error invalid;memset(&invalid,0,sizeof invalid);
     if(!vm||!prog||!out||vm->running){lp_error_set(&invalid,LAPIS_ARGUMENT_ERROR,0,0,"invalid or reentrant run");if(e)*e=invalid;return invalid.status;}
-    vm->running=1;vm->p=prog;
+    vm->running=1;vm->p=lapis_ir(prog);
     memset(&vm->error,0,sizeof vm->error);vm->steps=vm->sp=vm->depth=vm->nm=vm->nk=0;vm->current=NULL;
-    free(vm->owners);vm->owners=(lapis_object **)calloc(prog->nk?prog->nk:1,sizeof *vm->owners);
+    free(vm->owners);vm->owners=(lapis_object **)calloc(vm->p->nk?vm->p->nk:1,sizeof *vm->owners);
     lapis_value result=lapis_nil();int ok=0;
     if(!vm->owners)lp_vm_error(vm,LAPIS_MEMORY,"out of memory");
     else ok=lp_execute(vm,0,lapis_nil(),NULL,0,&result);
@@ -1202,15 +1334,15 @@ lapis_status lapis_eval(lapis_vm *vm,const char *s,size_t n,lapis_value *out,lap
     lapis_program *p=NULL;lapis_status st=lapis_compile(s,n,&p,e);if(st!=LAPIS_OK)return st;
     st=lapis_run(vm,p,out,e);lapis_program_free(p);return st;
 }
-int lapis_disassemble(const lapis_program *p,FILE *out){
-    static const char *ops[]={"NIL","TRUE","FALSE","INT","FLOAT","STRING","SYMBOL","SELF","LOAD","STORE","IVGET","IVSET","CONST","POP","DUP","ARRAY","HASH","INDEX","SETINDEX","ADD","SUB","MUL","DIV","MOD","POW","NEG","POS","EQ","NE","LT","LE","GT","GE","NOT","JUMP","JFALSE","JTRUE","AND","OR","CALL","DEFINE","CLASS","RETURN","LOOP","UNLOOP","REWIND","BLOCKCALL","SHL"};
+int lapis_disassemble(const lapis_program *prog,FILE *out){
+    const som_ir_module *p=lapis_ir(prog);
     if(!p||!out)return 0;
     for(size_t i=0;i<p->nc;i++){
-        const lp_insn *in=p->code+i;
-        if(fprintf(out,"%06zu %4zu:%-3zu %-10s %zu %zu",i,in->line,in->col,ops[in->op],in->a,in->b)<0)return 0;
-        if(in->op==LP_OP_INT&&fprintf(out," %" PRId64,in->integer)<0)return 0;
-        if(in->op==LP_OP_FLOAT&&fprintf(out," %.17g",in->real)<0)return 0;
-        if((in->op==LP_OP_CALL||in->op==LP_OP_BLOCKCALL||in->op==LP_OP_CONST||in->op==LP_OP_IVGET||in->op==LP_OP_IVSET)&&fprintf(out," ; %s",p->texts[in->a].p)<0)return 0;
+        const som_ir_insn *in=p->code+i;
+        if(fprintf(out,"%06zu %4zu:%-3zu %-10s %zu %zu",i,in->line,in->col,som_ir_name(in->op),in->a,in->b)<0)return 0;
+        if(in->op==SOM_IR_INT&&fprintf(out," %" PRId64,in->integer)<0)return 0;
+        if(in->op==SOM_IR_FLOAT&&fprintf(out," %.17g",in->real)<0)return 0;
+        if((in->op==SOM_IR_CALL||in->op==SOM_IR_BLOCKCALL||in->op==SOM_IR_CONST||in->op==SOM_IR_IVGET||in->op==SOM_IR_IVSET)&&fprintf(out," ; %s",p->texts[in->a].p)<0)return 0;
         if(fputc('\n',out)==EOF)return 0;
     }return !ferror(out);
 }

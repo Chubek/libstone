@@ -6,7 +6,7 @@ Headstone. No Ruby interpreter, libffi, C++ runtime, parser generator or
 other Libstone component is required at runtime. Link the C math library
 where the platform requires it.
 
-Lapis implements a useful **Ruby subset**, with its own bytecode and object
+Lapis implements a useful **Ruby subset**, with SOM IR and a Ruby object
 model. It does not claim complete compatibility with CRuby, mruby, YARV
 instruction sequences or Ruby's standard library.
 
@@ -174,3 +174,17 @@ compiler/VM/embedding behavior, checks a separately linked C++17 consumer,
 and tests the CLI. `make check-fuzz` compiles and runs a deterministic
 20,000-input syntax/VM stress harness. The tests specify the current
 compatibility boundary; they do not represent the full upstream Ruby test suite.
+
+## SOM IR
+
+The parser emits Limestone SOM IR directly. Compilation verifies the module
+before publishing it. The Lapis interpreter implements all 48 operations
+with Ruby semantics. Use lapis_ir(program) for a borrowed view. Treat all
+tables as immutable and release them together with lapis_program_free.
+Use -d with examples/counter.rb to inspect methods, fields and block calls.
+
+Run make check-som in the monorepo to compile examples/som.c. It passes
+the same instructions directly to the SOM message interpreter and prints 3.
+Only operations and selectors shared by the two runtimes are portable.
+Run sh sync-ir.sh after editing limestone/som/include/som_ir.h to refresh
+the standalone header. The check-som target detects drift.

@@ -32,3 +32,10 @@ build/fuzz-parser: tests/fuzz_parser.c include/lapis.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) tests/fuzz_parser.c $(LDLIBS) -o $@
 check-fuzz: build/fuzz-parser
 	./build/fuzz-parser
+
+SOM = ../../limestone/som
+check-som: build
+	sh sync-ir.sh --check
+	$(MAKE) -C $(SOM) build/libsom.a
+	$(CC) $(CPPFLAGS) -I$(SOM)/include $(CFLAGS) examples/som.c $(SOM)/build/libsom.a $(LDLIBS) -o build/som-example
+	./build/som-example
