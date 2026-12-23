@@ -1,5 +1,7 @@
 # MuLIB manuals
 
+The [Linux proxy manual](proxy.md) covers SOCKS, CONNECT, relays, TUN and transparent routing.
+
 Start with the [complete module index](index.md),
 [integration guide](integration.md), and [data/search modules](data-search.md).
 

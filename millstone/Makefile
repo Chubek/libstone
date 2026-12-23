@@ -288,3 +288,15 @@ check-gitkat: build/test_gitkat_kernels
 	sh tests/test_gitkat_interop.sh ./build/test_gitkat_kernels
 build/test_gitkat_kernels: tests/test_gitkat_kernels.c $(HEADERS) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDLIBS) -o $@
+
+.PHONY: check-proxy check-proxy-live
+check-proxy: build/test-proxy-linux build/mulib-proxy-local build/mulib-proxy-plan build/proxy-live
+	./build/test-proxy-linux
+	./build/mulib-proxy-local
+	./build/mulib-proxy-plan
+
+build/proxy-live: tests/proxy-live.c $(HEADERS) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDLIBS) -o $@
+
+check-proxy-live: build/proxy-live
+	./build/proxy-live
