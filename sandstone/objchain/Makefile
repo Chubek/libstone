@@ -10,11 +10,13 @@ LDLIBS = -lz -ldl
 CORE = buffstream.o strings.o sections.o builder.o names.o relocation.o backpatch.o \
  readobj.o inspect_elf.o writeobj.o dumpobj.o obj2sexp.o sexp2obj.o relpos.o memorymap.o \
  shared.o runtime.o spectxl.o pathsolve.o posdep.o ldscript.o api.o dwarfemit.o dwarfsym.o \
- sdk.o jit.o plugin.o stdspec.o
+ sdk.o jit.o plugin.o native.o stdspec.o
 all: objchain objchain-driver.so objchain-lto.so
 
 .c.o:
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -fPIC -c $< -o $@
+native.o: native.cpp
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 -fPIC -c native.cpp -o $@
 stdspec.o: stdspec.cpp
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 -fPIC -c stdspec.cpp -o $@
 $(CORE) startup.o: objchain.h stdspec.h objchain_api.h objchain_sdk.h objchain_plugin.h sdk_internal.h

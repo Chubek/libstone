@@ -12,6 +12,17 @@ static int got_reference(uint16_t machine,uint32_t type) {
     return machine==EM_X86_64 && (type==R_X86_64_GOTPCREL || type==R_X86_64_GOTPCRELX ||
                                  type==R_X86_64_REX_GOTPCRELX || type==R_X86_64_GOTPCREL64);
 }
+/* Relax a RIP-relative 64-bit GOT load to LEA only for a defined
+ * non-preemptible static symbol and the canonical addend. */
+static int relax_load(const OcObject *o,const OcReloc *r) {
+    if(o->machine!=EM_X86_64 || r->type!=R_X86_64_REX_GOTPCRELX ||
+       r->addend!=-4 || r->symbol>=o->ny || r->offset<3 ||
+       o->sym[r->symbol].section>=o->ns) return 0;
+    const OcSection *src=o->sec+r->section;
+    if(!(src->flags&SHF_EXECINSTR) || !src->b.p) return 0;
+    const unsigned char *p=src->b.p+r->offset;
+    return (p[-3]&0xf8)==0x48 && p[-2]==0x8b && (p[-1]&0xc7)==5;
+}
 static unsigned class_of(const OcSection *s) {
     if(s->flags&SHF_EXECINSTR) return 0;
     if(s->flags&SHF_WRITE) return 2;
@@ -73,7 +84,7 @@ int oc_static_object_ex(const char *path,const char *entry,const OcObject *objec
     if(mark_sections(&o,entry,opt,live,e)) goto end;
     for(size_t j=0;j<o.nr;++j) {
         const OcReloc *r=o.rel+j;
-        if(live[r->section] && got_reference(o.machine,r->type)) {
+        if(live[r->section] && !relax_load(&o,r) && got_reference(o.machine,r->type)) {
             size_t id=r->symbol==OC_UNDEF?o.ny:r->symbol;
             if(!got[id]) got[id]=++got_count;
         }
@@ -181,7 +192,10 @@ int oc_static_object_ex(const char *path,const char *entry,const OcObject *objec
         }
         uint32_t type=r->type;
         int64_t addend=r->addend;
-        if(got_reference(o.machine,type)) {
+        if(relax_load(&o,r)) {
+            out.p[map[r->section].offset+r->offset-2]=0x8d;
+            type=R_X86_64_PC32;
+        } else if(got_reference(o.machine,type)) {
             size_t id=r->symbol==OC_UNDEF?o.ny:r->symbol;
             size_t off=got_start+(got[id]-1)*8;
             for(unsigned k=0;k<8;++k) out.p[off+k]=(unsigned char)(val>>(k*8));

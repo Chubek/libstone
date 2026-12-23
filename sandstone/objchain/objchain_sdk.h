@@ -88,6 +88,13 @@ int objchain_archive_symbol(const ObjChainArchive *, size_t index, const char **
 int objchain_archive_member_data(const ObjChainArchive *, size_t index, const unsigned char **data, size_t *size);
 ObjChainObject *objchain_archive_member_object(const ObjChainArchive *, size_t index, ObjChainError *);
 
+/* Fixed input slots, ELF64 objects only. Destroy releases all cached data. */
+typedef struct ObjChainSession ObjChainSession;
+ObjChainSession *objchain_session_create(size_t count);
+void objchain_session_destroy(ObjChainSession *);
+int objchain_session_link(ObjChainSession *,const char *const *paths,size_t count,
+                          const char *entry,const char *output,size_t *reused,ObjChainError *);
+
 /* Native AMD64 JIT for trusted, already combined freestanding objects.
  * No external imports, TLS, GOT or constructors. Images own their storage;
  * pointers returned by lookup expire when the image is destroyed. */

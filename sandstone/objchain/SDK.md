@@ -16,8 +16,8 @@ The original path-based C API remains source compatible.
 | Static image base and section GC | SDK, entry/retained/explicit root reachability | Full linker options |
 | Custom linker-script section placement | Input/search/entry subset only | GNU-style script with compatible linker |
 | AMD64 GOT | Static local slots | Dynamic GOT/PLT with compatible linker |
-| Dynamic ELF, PIE, TLS, constructors, symbol versions | No | Compatible compiler/linker |
-| Relaxation, ICF, incremental/parallel links | No | Depends on chosen linker |
+| Dynamic ELF, PIE, TLS, constructors, symbol versions | AMD64 shared objects and PIE subset, no TLS or versions | Compatible compiler/linker |
+| Relaxation, ICF, incremental/parallel links | AMD64 GOT load relaxation and parsed input cache | Depends on chosen linker |
 | LTO | Explicit GCC plugin materializes native objects | Compiler-specific |
 | JIT | AMD64, trusted freestanding objects | External loader not included |
 
@@ -81,7 +81,7 @@ regardless of GC. Use `objchain link-static-gc` for the default root policy.
 Native final relocation coverage:
 
 - AMD64: NONE, 64, 32, 32S, PC32, PC64, PLT32, GOTPCREL, GOTPCRELX,
-  REX_GOTPCRELX, GOTPCREL64. GOT references are left unrelaxed.
+  REX_GOTPCRELX, GOTPCREL64. Canonical REX_GOTPCRELX loads can relax to LEA.
 - AArch64: NONE, ABS16/32/64, PREL16/32/64, CALL26, JUMP26,
   CONDBR19, TSTBR14, LD_PREL_LO19, ADR_PREL_LO21, ADR_PREL_PG_HI21
   (including NC), ADD_ABS_LO12_NC, LDST8/16/32/64/128_ABS_LO12_NC.
@@ -160,3 +160,35 @@ For a cross-target use the matching compiler driver and ABI flags.
 construction, JIT execution, common-symbol handling, native section GC,
 GOT linking, cross-target relocation-byte checks, COMDAT delegation, TLS
 and PIE linking, staged failure handling, and actual GCC LTO.
+
+## Native dynamic output and repeated links
+
+Use the following commands with PIC AMD64 ELF64 inputs. They run in process.
+
+```sh
+objchain link-dynamic - libanswer.so answer.o
+objchain link-dynamic _start program start.o -- ./libanswer.so
+objchain emit-text elf32 answer i386.bin answer.o
+objchain emit-text macho64 _answer amd64.bin answer.macho
+objchain emit-text coff64 answer amd64.bin answer.obj
+```
+
+A dash selects a shared object. An entry name selects a freestanding PIE
+using /lib64/ld-linux-x86-64.so.2. Arguments after the separator become
+literal DT_NEEDED strings. Supply startup code and dependencies explicitly.
+The output uses a SysV hash, eager GOT slots, PLT call stubs, RELATIVE,
+GLOB_DAT and 64-bit dynamic relocations. Local calls bind directly.
+Use one init and fini array at most. TLS, symbol versions, IFUNC, COPY,
+lazy binding, complete interposition semantics and automatic dependency
+search are outside this backend. Use -fno-common.
+
+The three emit-text formats package raw target bytes as one exported
+function with no relocations. They do not translate instruction sets or
+convert general ELF objects. Supply the actual symbol spelling.
+
+For repeated static links, create an ObjChainSession with one slot per
+ELF64 object and call objchain_session_link repeatedly in the same process.
+The reused count reports byte-identical inputs whose parsed representation
+was retained. Each link rereads files and rebuilds symbol resolution, layout,
+relocations and output. Archives and persistent caches are unsupported.
+Release the cache with objchain_session_destroy.

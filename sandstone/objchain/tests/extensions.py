@@ -57,3 +57,25 @@ with tempfile.TemporaryDirectory() as work:
         assert data[offset:offset+4]==expected, (data[offset:offset+4],expected)
     image("elf64-aarch64",0,bytes.fromhex("00000094000000d4"),283,bytes.fromhex("01000094"),183)
     image("elf64-riscv64",0,bytes.fromhex("ef00000073000000"),17,bytes.fromhex("ef004000"),243)
+    # Native loader and format checks. No plugin or compiler in the link step.
+    import ctypes
+    pathlib.Path("lib.c").write_text("int number=42; int answer(void){return number;}")
+    run(cc,"-fPIC","-c","lib.c")
+    run(binary,"link-dynamic","-","libnative.so","lib.o")
+    assert ctypes.CDLL("./libnative.so").answer()==42
+    run(binary,"link-dynamic","_start","pie","start.o","--","./libnative.so")
+    run("./pie",expected=42)
+    pathlib.Path("raw").write_bytes(b"\xc3")
+    for fmt in ("elf32","macho64","coff64"):
+        run(binary,"emit-text",fmt,"_answerlong","raw",fmt)
+    assert b"_answerlong" in run("readelf","-sW","elf32")
+    assert b"_answerlong" in run("objdump","-t","coff64")
+    mach=pathlib.Path("macho64").read_bytes()
+    assert mach[:4]==bytes.fromhex("cffaedfe") and mach[208]==195
+    assert mach[struct.unpack_from("<I",mach,200)[0]+1:].startswith(b"_answerlong\0")
+    # Verify the opcode change, not just the executable result.
+    pathlib.Path("load.S").write_text(".global answer\nanswer: mov shared@GOTPCREL(%rip),%rax\nmov (%rax),%eax\nret\n")
+    run(cc,"-c","load.S")
+    run(binary,"link-static","_start","relaxed","start.o","load.o","strong.o")
+    assert b"\x48\x8d\x05" in pathlib.Path("relaxed").read_bytes()
+    run("./relaxed",expected=17)

@@ -191,3 +191,51 @@ int oc_partial(const char *output,const char *const *inputs,size_t n,OcError *e)
     if(!rc) rc=oc_elf_write(output,&out,e);
     oc_free(&out); return rc;
 }
+
+/* Parsed input cache for repeated links in a compiler process. Compare
+ * contents exactly, including when a path is replaced within one clock tick. */
+typedef struct { OcBytes bytes; OcObject parsed; } CachedInput;
+struct ObjChainSession { CachedInput *inputs; size_t count; };
+void objchain_session_destroy(ObjChainSession *s) {
+    if(!s) return;
+    for(size_t i=0;i<s->count;i++) {
+        free(s->inputs[i].bytes.p); oc_free(&s->inputs[i].parsed);
+    }
+    free(s->inputs); free(s);
+}
+ObjChainSession *objchain_session_create(size_t count) {
+    if(!count || count>OC_MAX/sizeof(CachedInput)) return NULL;
+    ObjChainSession *s=calloc(1,sizeof *s);
+    if(s && !(s->inputs=calloc(count,sizeof *s->inputs))) { free(s); return NULL; }
+    if(s) s->count=count;
+    return s;
+}
+int objchain_session_link(ObjChainSession *s,const char *const *paths,size_t count,
+                          const char *entry,const char *output,size_t *reused,ObjChainError *error) {
+    OcError e={0}; OcIndex names={0}; OcObject out={0}; int rc=-1;
+    if(reused) *reused=0;
+    if(!s || !paths || count!=s->count || !output || !*output || !entry || !*entry) {
+        oc_error(&e,"invalid incremental link request"); goto done;
+    }
+    for(size_t i=0;i<count;i++) {
+        CachedInput *c=s->inputs+i; OcBytes b={0};
+        if(!paths[i]) { oc_error(&e,"missing input"); goto done; }
+        if(oc_read(paths[i],&b,&e)) { free(b.p); goto done; }
+        if(c->bytes.n && b.n==c->bytes.n && !memcmp(b.p,c->bytes.p,b.n)) {
+            free(b.p); if(reused) ++*reused;
+        } else {
+            OcObject parsed={0};
+            if(oc_elf_read_bytes(paths[i],&b,&parsed,&e)) { free(b.p); goto done; }
+            free(c->bytes.p); oc_free(&c->parsed); c->bytes=b; c->parsed=parsed;
+        }
+        if(!i) { out.machine=c->parsed.machine; out.elf_flags=c->parsed.elf_flags; }
+        if(out.machine!=c->parsed.machine || out.elf_flags!=c->parsed.elf_flags) {
+            oc_error(&e,"incompatible incremental inputs"); goto done;
+        }
+        if(transfer(&out,&names,&c->parsed,&e)) goto done;
+    }
+    rc=oc_static_object(output,entry,&out,&e);
+done:
+    if(error) snprintf(error->message,sizeof error->message,"%s",e.text);
+    free(names.p); oc_free(&out); return rc;
+}

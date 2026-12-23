@@ -50,6 +50,8 @@ DWARF source lookup is enabled when pkg-config finds elfutils (`libdw`
 
 ## Commands
 
+See [native output and incremental SDK](SDK.md#native-dynamic-output-and-repeated-links) for link-dynamic, emit-text and the parsed input cache.
+
 | Command | Behavior |
 |---|---|
 | `identify INPUT` | Report the target from a supported ELF, thin Mach-O, PE, or ordinary COFF header. |

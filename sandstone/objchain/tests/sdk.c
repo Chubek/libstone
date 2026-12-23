@@ -33,6 +33,16 @@ int main(void) {
     char path[80]; snprintf(path,sizeof path,"sdk-%ld.o",(long)getpid());
     assert(!objchain_object_write(o,path,&error));
     ObjChainObject *round=objchain_object_read(path,&error);
+    ObjChainSession *session=objchain_session_create(1);
+    const char *files[]={path};
+    size_t hits=0;
+    char image[100]; snprintf(image,sizeof image,"%s.image",path);
+    assert(session && !objchain_session_link(session,files,1,"answer",image,&hits,&error) && !hits);
+    assert(!objchain_session_link(session,files,1,"answer",image,&hits,&error) && hits==1);
+    assert(!objchain_section_append(o,data,bytes,sizeof bytes,&error));
+    assert(!objchain_object_write(o,path,&error));
+    assert(!objchain_session_link(session,files,1,"answer",image,&hits,&error) && !hits);
+    objchain_session_destroy(session); unlink(image);
     unlink(path); assert(round && objchain_relocation_count(round)==1);
     objchain_object_destroy(o);
 #if defined(__x86_64__)

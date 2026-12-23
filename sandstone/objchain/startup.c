@@ -19,6 +19,8 @@ static int usage(FILE *f) {
           "       objchain link-static ENTRY OUTPUT INPUT.o...\n"
           "       objchain link-static-gc ENTRY OUTPUT INPUT.o...\n"
           "       objchain link-plugin PLUGIN MODE ENTRY|- OUTPUT INPUT... [-- TOOL OPTIONS...]\n"
+          "       objchain link-dynamic ENTRY|- OUTPUT OBJECT... [-- NEEDED...]\n"
+          "       objchain emit-text elf32|macho64|coff64 SYMBOL RAW OUTPUT\n"
           "       objchain host-link TOOL [TOOL-ARGS...]\n",f);
     return 2;
 }
@@ -77,6 +79,10 @@ int main(int argc,char **argv) {
         rc=oc_link_script(argv[2],argv[3],&e);
     } else if(!strcmp(cmd,"link-rel") && argc>=4) {
         rc=oc_partial(argv[2],(const char *const *)(argv+3),(size_t)(argc-3),&e);
+    } else if(!strcmp(cmd,"emit-text") && argc==6) {
+        rc=oc_text_object(argv[2],argv[3],argv[4],argv[5],&e);
+    } else if(!strcmp(cmd,"link-dynamic") && argc>=5) {
+        rc=oc_dynamic(argv[3],argv[2],argc-4,argv+4,&e);
     } else if(!strcmp(cmd,"link-static") && argc>=5) {
         rc=oc_static(argv[3],argv[2],(const char *const *)(argv+4),(size_t)(argc-4),&e);
     } else if(!strcmp(cmd,"link-static-gc") && argc>=5) {

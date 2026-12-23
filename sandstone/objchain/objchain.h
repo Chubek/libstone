@@ -117,6 +117,8 @@ void oc_archive_free(OcArchive *);
 int oc_combine(OcObject *,const char *const *,size_t,const char *,OcError *);
 int oc_static_object_ex(const char *,const char *,const OcObject *,const ObjChainStaticOptions *,OcError *);
 int oc_static_object(const char *,const char *,const OcObject *,OcError *);
+int oc_text_object(const char *,const char *,const char *,const char *,OcError *);
+int oc_dynamic(const char *,const char *,int,char **,OcError *);
 int oc_static(const char *,const char *,const char *const *,size_t,OcError *);
 int oc_write_mode(const char *,const void *,size_t,unsigned,OcError *);
 int oc_partial(const char *,const char *const *,size_t,OcError *);
