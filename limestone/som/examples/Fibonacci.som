@@ -1,0 +1,9 @@
+Fibonacci = (
+  fib: n = (
+    ^ n <= 1 ifTrue: 1 ifFalse: [
+      (self fib: (n - 1)) + (self fib: (n - 2))
+    ]
+  )
+
+  run = ( (self fib: 10) println )
+)
