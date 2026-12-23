@@ -97,7 +97,8 @@ static inline som_ir_report som_ir_verify(const som_ir_module *m){
             }else pop=x->op==SOM_IR_IVSET;
             break;
         case SOM_IR_CLASS: SOM_IR_REQUIRE(a<m->nk,"bad class index"); break;
-        case SOM_IR_DEFINE: SOM_IR_REQUIRE(a && a<m->nf && !m->funcs[a].block,"bad method"); break;
+        case SOM_IR_DEFINE: SOM_IR_REQUIRE(a && a<m->nf && !m->funcs[a].block &&
+            !m->funcs[a].captured,"bad method"); break;
         case SOM_IR_POP: pop=1; push=0; break;
         case SOM_IR_DUP: pop=1; push=2; break;
         case SOM_IR_ARRAY: pop=a; break;

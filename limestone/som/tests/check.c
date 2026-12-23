@@ -1,4 +1,5 @@
 #include "som_sdk.h"
+#include "som_ir_vm.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +10,22 @@ int check_syntax(void);
 static int64_t num(som_value o) {
     int64_t n=0;
     return som_get_int(o,&n)?n:INT64_MIN;
+}
+static void check_gc_during_ir(som_vm *v) {
+    CHECK(som_eval(v,"10 timesRepeat: [Array new: 16]. 0"));
+    som_ir_text text[]={{"system",6},{"fullGC",6}};
+    som_ir_insn code[]={
+        {.op=SOM_IR_INT,.integer=123}, {.op=SOM_IR_ARRAY,.a=1},
+        {.op=SOM_IR_STORE,.a=0}, {.op=SOM_IR_POP},
+        {.op=SOM_IR_CONST,.a=0}, {.op=SOM_IR_CALL,.a=1},
+        {.op=SOM_IR_JFALSE,.a=11},
+        {.op=SOM_IR_LOAD,.a=0}, {.op=SOM_IR_INT,.integer=0},
+        {.op=SOM_IR_INDEX}, {.op=SOM_IR_RETURN},
+        {.op=SOM_IR_NIL}, {.op=SOM_IR_RETURN},
+    };
+    som_ir_func fn={.owner=SIZE_MAX,.locals=1,.end=sizeof code/sizeof *code};
+    som_ir_module program={.code=code,.nc=fn.end,.texts=text,.nt=2,.funcs=&fn,.nf=1};
+    CHECK(num(som_ir_run(v,&program,0,som_nil(v),0,NULL,100))==123);
 }
 static som_value identity(som_vm *v,som_value x,size_t n,const som_value *a,void *ctx) {
     (void)v; (void)n; (void)a; (void)ctx;
@@ -90,7 +107,7 @@ int main(void) {
     CHECK(num(som_eval(v,"system ticks"))>=0);
     CHECK(num(som_eval(v,"system time"))>=0);
     CHECK(num(som_eval(v,"system gcStats length"))==3);
-    CHECK(som_eval(v,"system fullGC")==som_bool(v,0));
+    CHECK(som_eval(v,"system fullGC")==som_bool(v,1));
     int status;
     CHECK(!som_exit_status(v,&status));
     CHECK(!som_eval(v,"system exit: 17. 1 / 0"));
@@ -98,6 +115,7 @@ int main(void) {
     CHECK(num(som_eval(v,"5"))==5);
     CHECK(!som_exit_status(v,NULL));
     CHECK(!som_load(v,"Broken = Base ( | x | )"));
+    check_gc_during_ir(v);
     som_destroy(v);
     conf.steps=100;
     v=som_create(&conf);

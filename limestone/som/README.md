@@ -5,6 +5,8 @@ The C runtime provides the bootstrap classes and primitives. SOM classes
 outside the bootstrap, including the upstream collection library, can be
 loaded from source on the classpath. The standalone build needs a C
 compiler, `ar`, `make`, and `libm`.
+Unicode classification uses the in-tree `third_party/utf8proc`; no system
+Unicode library or locale setting is required.
 
 ## Run
 
@@ -66,11 +68,12 @@ directly. `som_sdk.h` describes native method registration and field access.
 Classes persist across calls. Expression locals are fresh each time. Failed
 calls preserve prior side effects. Each VM is single-threaded and
 non-reentrant; separate VMs share no interpreter state. `som_defaults`
-sets a 64 MiB arena cap, 2 million evaluation steps per call, and a nesting
-limit of 256. Configure output and limits before `som_create`. The arena
-retains syntax trees, values, and activations until destruction, including
-failed parses. Monitor `som_used` for reserved bytes. The interpreter is
-not a sandbox.
+sets a 64 MiB heap cap, 2 million evaluation steps per call, and a nesting
+limit of 256. Configure output and limits before `som_create`. The heap
+keeps handles exposed through the embedding API valid through VM
+destruction. Unreachable guest allocations, including cycles and temporary
+syntax trees, can be reclaimed by `system fullGC`. Monitor `som_used` for
+VM heap usage. The interpreter is not a sandbox.
 
 ## Language coverage
 
@@ -88,28 +91,32 @@ The CLI enables wide integers up to 16,384 bits. Embedders get checked
 signed 64-bit integers by default and can opt in with `som_enable_bigints`.
 `som_get_int` fails for a value outside the signed 64-bit range. Strings
 and symbols can contain NUL bytes; use `som_get_string_bytes` for their
-full length. Indexing and character classification are byte-oriented.
+full length. Indexing remains byte-oriented. `isLetters`, `isDigits`, and
+`isWhiteSpace` classify Unicode letters, decimal digits, and whitespace in
+UTF-8; they return false for empty or malformed text.
 Keyword selectors are capped at 255 bytes and sends at 32 arguments.
-Separate adjacent operator tokens with spaces. `System fullGC` returns
-false because the arena is retained until VM destruction.
+Separate adjacent operator tokens with spaces. `system fullGC` collects
+synchronously and returns true if it reclaimed memory. `system gcStats`
+reports collection count, time spent collecting in milliseconds, and
+current VM heap usage in bytes.
 
 ## Tests
 
-`make check` runs the interpreter, IR, SDK, classpath, and conformance
-tests. For a standalone CMake build, use `ctest --test-dir build`
+`make check` runs the interpreter, garbage collection, IR, SDK, classpath,
+and conformance tests. For a standalone CMake build, use `ctest --test-dir build`
 after building with `BUILD_TESTING=ON`.
 
 With an [upstream SOM checkout](https://github.com/SOM-st/SOM), run:
 
 ```sh
 upstream=/path/to/SOM
-./build/som -cp "$upstream/TestSuite:$upstream/Smalltalk" TestHarness
+./build/som -cp "$upstream/TestSuite:$upstream/Smalltalk" TestHarness --fail-on-optionals
 ./build/conformance tests/conformance "$upstream/TestSuite/BasicInterpreterTests"
 ```
 
-Upstream revision `12ddd9b` reports 221 successful tests and two
-unsupported optional features (`unicode` and `fullGCWithEffect`). The
-standalone conformance runner also exercises 61 upstream interpreter cases.
+Upstream revision `12ddd9b` reports 221 successful tests and no unsupported
+optional features. The standalone conformance runner also exercises 61
+upstream interpreter cases.
 
 ## SOM IR v1
 
@@ -150,15 +157,18 @@ first failing PC, peak operand depth and reachable instruction count.
 It checks reachable instructions only. Runtime types and selector lookup
 remain dynamic. It does not validate arbitrary memory or serialized input.
 
-`som_ir_vm.h` supplies `som_ir_run` for the native SOM execution profile.
-It supports literals, globals, self, locals, fields, arrays, indexing,
-arithmetic, comparisons, stack and loop operations, jumps, short circuiting,
-`CALL`, and `RETURN`. `HASH`, `CLASS`, `DEFINE`, and `BLOCKCALL` fail when
-reached. Load classes with `som_load` first. The IR's direct integer
-arithmetic stays in the signed 64-bit range. IR indexing is zero-based
-with negative offsets from the end; SOM messages such as `at:` use
-one-based indexing. Only nil and false are falsey. The instruction budget
-is per invocation. Each send uses the VM's own execution limits.
+`som_ir_vm.h` supplies `som_ir_run` for native execution of all v1 opcodes.
+Hashes preserve insertion order and support indexed lookup and update.
+`CLASS` declares or reopens a class; `DEFINE` installs a method whose IR
+remains valid when the original module is released. `BLOCKCALL` runs
+synchronous iterator blocks (`times`, array `each`, `map`, `collect`,
+`select`, `reduce`, `inject`, and hash `each`) with lexical captures.
+
+Direct IR integer arithmetic stays in the signed 64-bit range. IR sequence
+indexing is zero-based with negative offsets from the end; SOM messages
+such as `at:` use one-based indexing. Only nil and false are falsey.
+The instruction budget is shared across nested IR calls in an invocation,
+and native sends use the VM's own execution limits.
 
 ## Optional Linux AMD64 JIT
 

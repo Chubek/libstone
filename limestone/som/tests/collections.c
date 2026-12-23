@@ -54,6 +54,15 @@ int main(void) {
     check_true(v,"('number: ' + 42) = 'number: 42'");
     check_true(v,"('\\t\\n' isWhiteSpace && ['AbC' isLetters]) && ['019' isDigits]");
     check_true(v,"'' isWhiteSpace not && ['0a' isDigits not]");
+    check_true(v,"'aOo\xc3\xb6\xc3\xa9\xc3\x89\xc3\xad\xc3\xa4' isLetters");
+    check_true(v,"#'\xf0\x90\x90\x80\xe6\xbc\xa2' isLetters");
+    check_true(v,"'1\xd9\xa2\xef\xbc\x93' isDigits");
+    check_true(v,"'\\t\xc2\x85\xc2\xa0\xe2\x80\xa8' isWhiteSpace");
+    check_true(v,"('e\xcc\x81' isLetters) not");
+    check_true(v,"('\\0' isWhiteSpace) not");
+    check_true(v,"('\xc0\xaf' isLetters) not");
+    check_true(v,"('\xed\xa0\x80' isLetters) not");
+    check_true(v,"('\xe2\x80' isLetters) not");
     check_true(v,"| parts | parts := '.a..' split: '.'. "
                  "(parts length = 4) && [(parts first = '') && [(parts last = '') && [(parts at: 2) = 'a']]]");
     check_true(v,"(('fooo' charAt: 1) = 'f') && [(('fooo' indexOf: 'oo' startingAt: 3) = 3)]");

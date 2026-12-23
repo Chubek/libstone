@@ -2,6 +2,7 @@
 #include "som_jit.h"
 #endif
 #include "som_sdk.h"
+#include "ir_internal.h"
 #include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -13,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <utf8proc.h>
 
 #define ARGS 32
 #define SAME(a,b) (strcmp((a),(b))==0)
@@ -21,6 +23,17 @@ typedef struct Node Node;
 typedef struct Env Env;
 typedef struct Method Method;
 typedef struct Slot Slot;
+enum HeapKind { HEAP_BYTES, HEAP_OBJECT, HEAP_SLOT, HEAP_NODE, HEAP_ENV, HEAP_METHOD };
+typedef union Heap Heap;
+union Heap {
+    max_align_t align;
+    struct {
+        Heap *next, *pending;
+        size_t size;
+        enum HeapKind kind;
+        unsigned marked:1, published:1;
+    } cell;
+};
 struct Slot { const char *name; Obj value; Slot *next; };
 struct Method {
 #ifdef SOM_JIT
@@ -32,6 +45,8 @@ struct Method {
     Node *body;
     som_primitive fn;
     void *ctx;
+    const SomIRCode *ir;
+    size_t ir_function;
     Obj reflection, holder;
     Method *next;
 };
@@ -44,14 +59,16 @@ struct som_object {
     size_t byte_length;
     int64_t identity;
     unsigned wide_integer:1;
+    unsigned ir_class:1;
     union {
         int64_t i;
         const BigInt *big;
         double d;
         const char *str;
-        struct { size_t n; Obj *items; } array;
+        struct { size_t n, capacity; Obj *items; } array;
         struct { Env *outer; Node *node; } block;
         Method *invokable;
+        struct { size_t count; Obj pairs; } hash;
         struct {
             const char *name;
             Obj parent, instance_class;
@@ -67,8 +84,6 @@ struct Env {
     size_t epoch;
     int live;
 };
-typedef union Arena Arena;
-union Arena { max_align_t align; struct { Arena *next; size_t used, cap; } chunk; };
 typedef struct ClassLoad {
     struct ClassLoad *next;
     const char *name;
@@ -79,17 +94,25 @@ typedef struct ClassLoad {
 typedef struct CallFrame CallFrame;
 struct CallFrame {
     CallFrame *previous;
-    Obj receiver;
+    Obj receiver, start;
+    Method *method;
     const char *selector;
-    size_t line;
+    size_t line, count;
+    Obj args[ARGS];
+    const Obj *wide_args;
 };
+typedef struct Activation Activation;
+struct Activation { Activation *previous; Env *env; Node *body; };
+typedef struct ValueRoots ValueRoots;
+struct ValueRoots { ValueRoots *previous; const Obj *items; size_t count; };
 struct som_vm {
 #ifdef SOM_JIT
     size_t threshold; Method *compiled; som_jit_stats stats;
 #endif
     som_config conf;
-    Arena *heap;
-    size_t used, fuel, depth, epoch, line;
+    Heap *heap;
+    size_t used, allocations, collections, fuel, depth, epoch, line;
+    double collection_ms;
     int64_t next_identity;
     Slot *globals, *symbols;
     const char **classpath;
@@ -98,16 +121,20 @@ struct som_vm {
     Obj types[SOM_INSTANCE+1], nil, yes, no, system, root;
     Obj block_classes[3];
     Obj metaclass, method_class, primitive_class;
-    Env *activation, *returning;
+    Activation *activation;
+    Env *returning;
     Obj result;
     char error[256];
     jmp_buf trap;
-    int busy, bigints;
+    int busy, in_callback, bigints;
     int exited, exit_status, clock_started;
     struct timespec started;
     int64_t last_ticks;
     uint32_t random_state;
     CallFrame *calls;
+    ValueRoots *roots;
+    SomIRFrame *ir_frame;
+    Obj ir_hash_class;
 };
 
 static void message(som_vm *v,const char *fmt,...) {
@@ -133,31 +160,42 @@ static void enter(som_vm *v) {
     tick(v);
     if(++v->depth>v->conf.depth) stop(v,"nesting limit exceeded");
 }
-static void *reserve(som_vm *v,size_t n) {
-    const size_t a=_Alignof(max_align_t);
-    if(n>SIZE_MAX-a) return NULL;
-    n=(n+a-1)/a*a;
-    Arena *b=v->heap;
-    if(!b || n>b->chunk.cap-b->chunk.used) {
-        size_t left=v->conf.heap_bytes-v->used;
-        if(left<sizeof *b || n>left-sizeof *b) return NULL;
-        size_t cap=n>8192?n:8192;
-        if(cap>left-sizeof *b) cap=left-sizeof *b;
-        b=calloc(1,sizeof *b+cap);
-        if(!b) return NULL;
-        b->chunk.next=v->heap;
-        b->chunk.cap=cap;
-        v->heap=b;
-        v->used+=sizeof *b+cap;
-    }
-    void *p=(char *)(b+1)+b->chunk.used;
-    b->chunk.used+=n;
+static void *reserve(som_vm *v,size_t n,enum HeapKind kind) {
+    size_t left=v->conf.heap_bytes-v->used;
+    if(left<sizeof(Heap)||n>left-sizeof(Heap)) return NULL;
+    Heap *h=calloc(1,sizeof *h+n);
+    if(!h) return NULL;
+    h->cell.next=v->heap;
+    h->cell.size=n;
+    h->cell.kind=kind;
+    v->heap=h;
+    v->used+=sizeof *h+n;
+    v->allocations++;
+    return h+1;
+}
+static void release(som_vm *v,Heap **link) {
+    Heap *h=*link;
+    *link=h->cell.next;
+    v->used-=sizeof *h+h->cell.size;
+    v->allocations--;
+    free(h);
+}
+static void *alloc_cell(som_vm *v,size_t n,enum HeapKind kind) {
+    void *p=reserve(v,n,kind);
+    if(!p) stop(v,"heap budget exhausted");
     return p;
 }
 static void *alloc_vm(som_vm *v,size_t n) {
-    void *p=reserve(v,n);
-    if(!p) stop(v,"heap budget exhausted");
-    return p;
+    return alloc_cell(v,n,HEAP_BYTES);
+}
+static Obj publish(Obj x) {
+    /* A public value handle is valid until som_destroy. Internal calls reuse
+     * the same API helpers without publishing temporary guest values. */
+    if(x&&(!x->vm->busy||x->vm->in_callback)) {
+        Heap *h=(Heap *)x-1;
+        h->cell.published=1;
+    }
+    return x;
 }
 static char *copy(som_vm *v,const char *s,size_t n) {
     char *r=alloc_vm(v,n+1);
@@ -166,7 +204,7 @@ static char *copy(som_vm *v,const char *s,size_t n) {
     return r;
 }
 static Obj make(som_vm *v,som_kind kind) {
-    Obj x=alloc_vm(v,sizeof *x);
+    Obj x=alloc_cell(v,sizeof *x,HEAP_OBJECT);
     x->vm=v; x->kind=kind; x->cls=v->types[kind];
     return x;
 }
@@ -182,7 +220,7 @@ static Slot *find(Slot *s,const char *name) {
     return s;
 }
 static void bind(som_vm *v,Slot **head,const char *name,Obj x) {
-    Slot *s=alloc_vm(v,sizeof *s);
+    Slot *s=alloc_cell(v,sizeof *s,HEAP_SLOT);
     s->name=name; s->value=x; s->next=*head; *head=s;
 }
 static Obj raw_class(som_vm *v,const char *name,Obj parent) {
@@ -245,10 +283,7 @@ void som_destroy(som_vm *v) {
 #ifdef SOM_JIT
     for(Method *m=v->compiled;m;m=m->linked)som_jit_free(m->native);
 #endif
-    while(v->heap) {
-        Arena *b=v->heap;
-        v->heap=b->chunk.next; free(b);
-    }
+    while(v->heap) release(v,&v->heap);
     free(v->classpath);
     free(v);
 }
@@ -331,9 +366,9 @@ Obj som_fail(som_vm *v,const char *s) {
 static Obj external(som_vm *v,som_kind k,size_t extra) {
     if(!v) return NULL;
     if(extra>SIZE_MAX-sizeof(struct som_object)) return som_fail(v,"heap budget exhausted");
-    Obj x=reserve(v,sizeof *x+extra);
+    Obj x=reserve(v,sizeof *x+extra,HEAP_OBJECT);
     if(!x) return som_fail(v,"heap budget exhausted");
-    x->vm=v; x->kind=k; x->cls=v->types[k]; return x;
+    x->vm=v; x->kind=k; x->cls=v->types[k]; return publish(x);
 }
 Obj som_int(som_vm *v,int64_t n) { Obj x=external(v,SOM_INTEGER,0); if(x) x->u.i=n; return x; }
 Obj som_double(som_vm *v,double n) { Obj x=external(v,SOM_DOUBLE,0); if(x) x->u.d=n; return x; }
@@ -397,22 +432,22 @@ Obj som_array(som_vm *v,size_t n) {
     if(!x) return NULL;
     Obj *p=(Obj *)(x+1);
     for(size_t i=0;i<n;i++) p[i]=v->nil;
-    x->u.array.n=n; x->u.array.items=p; return x;
+    x->u.array.n=x->u.array.capacity=n; x->u.array.items=p; return x;
 }
 size_t som_length(Obj x) { return som_type(x)==SOM_ARRAY?x->u.array.n:0; }
-Obj som_at(Obj x,size_t i) { return i&&i<=som_length(x)?x->u.array.items[i-1]:NULL; }
+Obj som_at(Obj x,size_t i) { return i&&i<=som_length(x)?publish(x->u.array.items[i-1]):NULL; }
 int som_put(Obj x,size_t i,Obj y) {
-    if(!som_at(x,i)||!y||y->vm!=x->vm) return 0;
+    if(!i||i>som_length(x)||!y||y->vm!=x->vm) return 0;
     x->u.array.items[i-1]=y; return 1;
 }
 Obj som_global(som_vm *v,const char *name) {
     Slot *s=v&&name?find(v->globals,name):NULL;
-    return s?s->value:NULL;
+    return s?publish(s->value):NULL;
 }
 const char *som_class_name(Obj x) { return x?x->cls->u.type.name:NULL; }
 Obj som_field(Obj x,const char *name) {
     Slot *s=x&&name?find(x->fields,name):NULL;
-    return s?s->value:NULL;
+    return s?publish(s->value):NULL;
 }
 int som_set_field(Obj x,const char *name,Obj value) {
     Slot *s=x&&name?find(x->fields,name):NULL;
@@ -446,6 +481,181 @@ struct Node {
     Node *next,*left,*args;
     Slot *vars;
 };
+
+typedef struct {
+    Heap *pending, **index;
+    size_t count;
+} Trace;
+
+static void mark_cell(Trace *trace,Heap *h) {
+    if(h->cell.marked) return;
+    h->cell.marked=1;
+    h->cell.pending=trace->pending;
+    trace->pending=h;
+}
+static void mark(Trace *trace,const void *base) {
+    if(base) mark_cell(trace,(Heap *)base-1);
+}
+static int heap_order(const void *left,const void *right) {
+    uintptr_t a=(uintptr_t)(*(Heap *const *)left+1);
+    uintptr_t b=(uintptr_t)(*(Heap *const *)right+1);
+    return (a>b)-(a<b);
+}
+/* Names and text can be static, separately allocated, or inside a value. */
+static void mark_text(Trace *trace,const char *text) {
+    if(!text) return;
+    uintptr_t address=(uintptr_t)text;
+    size_t low=0,high=trace->count;
+    while(low<high) {
+        size_t mid=low+(high-low)/2;
+        Heap *h=trace->index[mid];
+        uintptr_t base=(uintptr_t)(h+1);
+        if(address<base) high=mid;
+        else if(address-base>=h->cell.size) low=mid+1;
+        else { mark_cell(trace,h); return; }
+    }
+}
+static void mark_values(Trace *trace,const Obj *items,size_t count) {
+    for(size_t i=0;i<count;i++) mark(trace,items[i]);
+}
+static void trace_cell(som_vm *v,Trace *trace,Heap *h) {
+    void *base=h+1;
+    switch(h->cell.kind) {
+    case HEAP_BYTES: break;
+    case HEAP_OBJECT: {
+        Obj x=base;
+        mark(trace,x->cls);
+        mark(trace,x->fields);
+        switch(x->kind) {
+        case SOM_CLASS:
+            mark_text(trace,x->u.type.name);
+            mark(trace,x->u.type.parent);
+            mark(trace,x->u.type.instance_class);
+            mark(trace,x->u.type.layout);
+            mark(trace,x->u.type.methods);
+            mark(trace,x->u.type.builtins);
+            break;
+        case SOM_BLOCK:
+            mark(trace,x->u.block.outer);
+            mark(trace,x->u.block.node);
+            break;
+        case SOM_ARRAY:
+            if(x->u.array.items!=(Obj *)(x+1)) mark(trace,x->u.array.items);
+            mark_values(trace,x->u.array.items,x->u.array.n);
+            break;
+        case SOM_STRING: case SOM_SYMBOL: mark_text(trace,x->u.str); break;
+        case SOM_INTEGER: if(x->wide_integer) mark(trace,x->u.big); break;
+        case SOM_INSTANCE:
+            if(x->cls==v->method_class||x->cls==v->primitive_class)
+                mark(trace,x->u.invokable);
+            if(x->cls==v->ir_hash_class) mark(trace,x->u.hash.pairs);
+            break;
+        default: break;
+        }
+        break;
+    }
+    case HEAP_SLOT: {
+        Slot *s=base;
+        mark_text(trace,s->name);
+        mark(trace,s->value);
+        mark(trace,s->next);
+        break;
+    }
+    case HEAP_NODE: {
+        Node *n=base;
+        mark_text(trace,n->name);
+        mark(trace,n->value);
+        mark(trace,n->left);
+        mark(trace,n->args);
+        mark(trace,n->next);
+        mark(trace,n->vars);
+        break;
+    }
+    case HEAP_ENV: {
+        Env *e=base;
+        mark(trace,e->outer);
+        mark(trace,e->home);
+        mark(trace,e->self);
+        mark(trace,e->owner);
+        mark(trace,e->locals);
+        break;
+    }
+    case HEAP_METHOD: {
+        Method *m=base;
+        mark_text(trace,m->name);
+        mark(trace,m->body);
+        mark(trace,m->reflection);
+        mark(trace,m->holder);
+        mark(trace,m->next);
+        mark(trace,m->ir);
+        break;
+    }
+    }
+}
+/* Only explicit fullGC sends collect. All execution paths that can reach a
+ * guest send must register their live values before the send, never at malloc. */
+static int full_gc(som_vm *v) {
+    struct timespec start,end;
+    int timed=timespec_get(&start,TIME_UTC)==TIME_UTC;
+    Trace trace={.count=v->allocations};
+    trace.index=malloc(trace.count*sizeof *trace.index);
+    if(!trace.index) return 0;
+    size_t i=0;
+    for(Heap *h=v->heap;h;h=h->cell.next) {
+        trace.index[i++]=h;
+        if(h->cell.published) mark_cell(&trace,h);
+    }
+    qsort(trace.index,trace.count,sizeof *trace.index,heap_order);
+    mark(&trace,v->globals);
+    for(Slot *s=v->symbols;s;s=s->next) mark(&trace,s->value);
+    mark_values(&trace,v->types,sizeof v->types/sizeof *v->types);
+    mark_values(&trace,v->block_classes,sizeof v->block_classes/sizeof *v->block_classes);
+    Obj builtins[]={v->nil,v->yes,v->no,v->system,v->root,
+                    v->metaclass,v->method_class,v->primitive_class,v->ir_hash_class};
+    mark_values(&trace,builtins,sizeof builtins/sizeof *builtins);
+#ifdef SOM_JIT
+    for(Method *m=v->compiled;m;m=m->linked) mark(&trace,m);
+#endif
+    for(Activation *a=v->activation;a;a=a->previous) {
+        mark(&trace,a->env);
+        mark(&trace,a->body);
+    }
+    for(CallFrame *f=v->calls;f;f=f->previous) {
+        mark(&trace,f->receiver);
+        mark(&trace,f->start);
+        mark(&trace,f->method);
+        mark_text(&trace,f->selector);
+        mark_values(&trace,f->wide_args?f->wide_args:f->args,f->count);
+    }
+    for(ValueRoots *r=v->roots;r;r=r->previous) mark_values(&trace,r->items,r->count);
+    for(SomIRFrame *f=v->ir_frame;f;f=f->previous) {
+        mark_values(&trace,f->slots,f->live);
+        mark(&trace,f->run->owned);
+    }
+    mark(&trace,v->returning);
+    if(v->returning) mark(&trace,v->result);
+    while(trace.pending) {
+        Heap *h=trace.pending;
+        trace.pending=h->cell.pending;
+        h->cell.pending=NULL;
+        trace_cell(v,&trace,h);
+    }
+    free(trace.index);
+    size_t before=v->used;
+    Heap **link=&v->heap;
+    while(*link) {
+        Heap *h=*link;
+        if(!h->cell.marked) release(v,link);
+        else { h->cell.marked=0; link=&h->cell.next; }
+    }
+    v->collections++;
+    if(timed&&timespec_get(&end,TIME_UTC)==TIME_UTC) {
+        double ms=difftime(end.tv_sec,start.tv_sec)*1e3+(end.tv_nsec-start.tv_nsec)/1e6;
+        if(ms>0) v->collection_ms+=ms;
+    }
+    return v->used<before;
+}
+
 static int operator_char(char c) { return c&&strchr("~&|*/\\+=><,@%-",c)!=NULL; }
 static Token lex(Parser *p) {
     som_vm *v=p->v;
@@ -530,7 +740,7 @@ static char *need(Parser *p,int kind,const char *expected) {
     return s;
 }
 static Node *node(Parser *p,int op) {
-    Node *n=alloc_vm(p->v,sizeof *n);
+    Node *n=alloc_cell(p->v,sizeof *n,HEAP_NODE);
     n->op=op; n->line=p->t.line; return n;
 }
 static void declare(Parser *p,Slot **vars,const char *expected) {
@@ -834,7 +1044,7 @@ static Obj parse_class(Parser *p) {
             if(find(base->u.type.layout,field->name)) stop(v,"duplicate inherited field %s",field->name);
     while(!accept(p,')')) {
         if(!p->side&&accept(p,SIDE)) { p->side=1; locals(p,&k->fields); continue; }
-        Method *m=alloc_vm(v,sizeof *m);
+        Method *m=alloc_cell(v,sizeof *m,HEAP_METHOD);
         m->side=p->side; Node *b=m->body=node(p,BODY);
         if(p->t.kind==KEY) {
             char buf[256]; size_t len=0;
@@ -869,11 +1079,11 @@ static Obj run_body(som_vm *v,Env *e,Node *b,size_t n,const Obj *args) {
     for(Slot *s=b->vars;s;s=s->next) {
         bind(v,&e->locals,s->name,i<n?args[i]:v->nil); i++;
     }
-    Env *previous=v->activation;
-    v->activation=e;
+    Activation frame={v->activation,e,b};
+    v->activation=&frame;
     Obj last=v->nil;
     for(Node *x=b->left;x&&!v->returning;x=x->next) last=evaluate(v,e,x);
-    v->activation=previous;
+    v->activation=frame.previous;
     return last;
 }
 static Slot *lookup(Env *e,const char *name) {
@@ -915,9 +1125,12 @@ static Obj eval_node(som_vm *v,Env *e,Node *x) {
     case ARRAY: {
         Obj a=som_array(v,x->count);
         if(!a) stop(v,"array allocation failed");
+        ValueRoots roots={v->roots,&a,1};
+        v->roots=&roots;
         size_t i=0;
         for(Node *item=x->args;item&&!v->returning;item=item->next)
             a->u.array.items[i++]=evaluate(v,e,item);
+        v->roots=roots.previous;
         return a;
     }
     case RETURN: {
@@ -929,19 +1142,24 @@ static Obj eval_node(som_vm *v,Env *e,Node *x) {
         return r;
     }
     case SEND: {
-        Obj recv=evaluate(v,e,x->left),args[ARGS];
+        Obj values[ARGS+1];
+        values[0]=evaluate(v,e,x->left);
         if(v->returning) return v->nil;
-        size_t i=0;
+        ValueRoots roots={v->roots,values,1};
+        v->roots=&roots;
         for(Node *a=x->args;a;a=a->next) {
-            args[i++]=evaluate(v,e,a);
-            if(v->returning) return v->nil;
+            Obj arg=evaluate(v,e,a);
+            if(v->returning) { v->roots=roots.previous; return v->nil; }
+            values[roots.count++]=arg;
         }
         Obj start=NULL;
         if(x->left->op==VARIABLE&&SAME(x->left->name,"super")) {
             if(!e->owner||!(start=e->owner->u.type.parent)) stop(v,"no superclass");
         }
         v->line=x->line;
-        return dispatch(v,recv,start,x->name,i,args);
+        Obj result=dispatch(v,values[0],start,x->name,roots.count-1,values+1);
+        v->roots=roots.previous;
+        return result;
     }
     default: stop(v,"invalid expression");
     }
@@ -954,15 +1172,18 @@ static Obj evaluate(som_vm *v,Env *e,Node *x) {
 static Obj invoke(som_vm *v,Obj b,size_t n,const Obj *args) {
     if(b->kind!=SOM_BLOCK||b->u.block.node->count!=n) stop(v,"block arity mismatch");
     enter(v);
-    Env *e=alloc_vm(v,sizeof *e),*outer=b->u.block.outer;
+    Env *e=alloc_cell(v,sizeof *e,HEAP_ENV),*outer=b->u.block.outer;
     e->outer=outer; e->home=outer->home; e->self=outer->self;
     e->owner=outer->owner;
+    ValueRoots roots={v->roots,&b,1};
+    v->roots=&roots;
     Obj r=run_body(v,e,b->u.block.node,n,args);
     if(v->returning==e) {
         v->returning=NULL;
-        Obj sender=v->activation?v->activation->self:v->root;
+        Obj sender=v->activation?v->activation->env->self:v->root;
         r=dispatch(v,sender,NULL,"escapedBlock:",1,&b);
     }
+    v->roots=roots.previous;
     v->depth--; return r;
 }
 static Obj force(som_vm *v,Obj x) { return dispatch(v,x,NULL,"value",0,NULL); }
@@ -996,8 +1217,10 @@ static const char *display(som_vm *v,Obj x) {
     return copy(v,buf,strlen(buf));
 }
 static void write_text(som_vm *v,const char *s,size_t n,int diagnostic) {
+    v->in_callback=1;
     int ok=diagnostic&&v->conf.write==output
         ? fwrite(s,1,n,stderr)==n : v->conf.write(v->conf.context,s,n);
+    v->in_callback=0;
     if(!ok) stop(v,"write failed");
 }
 static void write_value(som_vm *v,Obj x,int diagnostic) {
@@ -1096,12 +1319,12 @@ static Obj system_message(som_vm *v,Obj x,const char *s,size_t n,const Obj *a) {
     if(SYS("time",0)) return integer(v,system_ticks(v)/1000);
     if(SYS("ticks",0)) return integer(v,system_ticks(v));
     if(SYS("totalCompilationTime",0)) return integer(v,0);
-    if(SYS("fullGC",0)) return v->no;
+    if(SYS("fullGC",0)) return som_bool(v,full_gc(v));
     if(SYS("gcStats",0)) {
         Obj stats=som_array(v,3);
         if(!stats) stop(v,"array allocation failed");
-        stats->u.array.items[0]=integer(v,0);
-        stats->u.array.items[1]=integer(v,0);
+        stats->u.array.items[0]=integer(v,(uintmax_t)v->collections>INT64_MAX?INT64_MAX:(int64_t)v->collections);
+        stats->u.array.items[1]=integer(v,v->collection_ms>=0x1p63?INT64_MAX:(int64_t)v->collection_ms);
         stats->u.array.items[2]=integer(v,(uintmax_t)v->used>INT64_MAX?INT64_MAX:(int64_t)v->used);
         return stats;
     }
@@ -1403,7 +1626,10 @@ static Method *find_method(Obj *holder,const char *selector) {
 static Obj start_application(som_vm *v,Obj klass,Obj args) {
     if(som_type(klass)!=SOM_CLASS||klass->vm!=v||som_type(args)!=SOM_ARRAY||args->vm!=v)
         stop(v,"run requires a class and argument array from this VM");
+    ValueRoots roots={v->roots,&args,1};
+    v->roots=&roots;
     Obj app=dispatch(v,klass,NULL,"new",0,NULL);
+    v->roots=roots.previous;
     if(v->returning) return v->nil;
     Obj holder=app->cls;
     if(find_method(&holder,"run:")) return dispatch(v,app,NULL,"run:",1,&args);
@@ -1514,10 +1740,13 @@ static Obj object_comma(som_vm *v,Obj x,Obj y) {
 }
 static Obj invoke_reflected(som_vm *,Obj,Method *,size_t,const Obj *);
 static Obj array_fill(som_vm *v,Obj x,Obj value) {
+    ValueRoots roots={v->roots,&x,1};
+    v->roots=&roots;
     for(size_t i=0;i<som_length(x)&&!v->returning;i++) {
         Obj item=force(v,value);
         if(!v->returning) x->u.array.items[i]=item;
     }
+    v->roots=roots.previous;
     return x;
 }
 static size_t array_index(som_vm *v,Obj x,int64_t index) {
@@ -1561,15 +1790,18 @@ static Obj array_select(som_vm *v,Obj x,Obj block,int reject) {
     if(!vector) vector=resolve_class(v,"Vector");
     if(!vector) stop(v,"Vector class not found");
     Obj capacity=integer(v,(int64_t)som_length(x));
-    Obj result=dispatch(v,vector,NULL,"new:",1,&capacity);
+    Obj values[]={dispatch(v,vector,NULL,"new:",1,&capacity),NULL};
+    ValueRoots roots={v->roots,values,2};
+    v->roots=&roots;
     for(size_t i=0;i<som_length(x)&&!v->returning;i++) {
-        Obj item=x->u.array.items[i];
-        Obj predicate=dispatch(v,block,NULL,"value:",1,&item);
+        values[1]=x->u.array.items[i];
+        Obj predicate=dispatch(v,block,NULL,"value:",1,values+1);
         if(v->returning) break;
         if(!reject&&predicate->kind!=SOM_BOOLEAN) stop(v,"expected Boolean");
-        if(predicate==(reject?v->no:v->yes)) dispatch(v,result,NULL,"append:",1,&item);
+        if(predicate==(reject?v->no:v->yes)) dispatch(v,values[0],NULL,"append:",1,values+1);
     }
-    return result;
+    v->roots=roots.previous;
+    return values[0];
 }
 static Obj array_union(som_vm *v,Obj x,Obj other) {
     Obj set=som_global(v,"Set");
@@ -1629,6 +1861,36 @@ static size_t string_find(som_vm *v,const char *bytes,size_t length,
         if(!memcmp(bytes+i,needle,needle_length)) return i;
     }
     return SIZE_MAX;
+}
+enum TextProperty { TEXT_LETTERS, TEXT_DIGITS, TEXT_WHITESPACE };
+static int text_has_property(som_vm *v,Obj x,enum TextProperty property) {
+    size_t remaining=x->byte_length;
+    if(!remaining) return 0;
+    const utf8proc_uint8_t *bytes=(const utf8proc_uint8_t *)x->u.str;
+    while(remaining) {
+        tick(v);
+        utf8proc_int32_t point;
+        utf8proc_ssize_t width=utf8proc_iterate(bytes,remaining<4?(utf8proc_ssize_t)remaining:4,&point);
+        if(width<1) return 0;
+        utf8proc_category_t category=utf8proc_category(point);
+        switch(property) {
+        case TEXT_LETTERS:
+            if(category<UTF8PROC_CATEGORY_LU||category>UTF8PROC_CATEGORY_LO) return 0;
+            break;
+        case TEXT_DIGITS:
+            if(category!=UTF8PROC_CATEGORY_ND) return 0;
+            break;
+        case TEXT_WHITESPACE:
+            /* Unicode White_Space includes separators, ASCII space controls and NEL. */
+            if(category!=UTF8PROC_CATEGORY_ZS&&category!=UTF8PROC_CATEGORY_ZL&&
+               category!=UTF8PROC_CATEGORY_ZP&&point!=0x85&&!(point>=9&&point<=13))
+                return 0;
+            break;
+        }
+        bytes+=width;
+        remaining-=(size_t)width;
+    }
+    return 1;
 }
 static Obj string_split(som_vm *v,Obj x,Obj delimiter) {
     const char *bytes=x->u.str,*needle=require_text(v,delimiter);
@@ -1880,11 +2142,14 @@ static Obj builtin(som_vm *v,Obj x,Obj start,const char *s,size_t n,const Obj *a
                 block=a[2];
             }
             Obj target=IS("collect:",1)?array_or_stop(v,length):x;
+            ValueRoots roots={v->roots,&target,1};
+            v->roots=&roots;
             for(size_t i=first;i<first+count&&!v->returning;i++) {
                 Obj item=IS("doIndexes:",1)?integer(v,(int64_t)i+1):x->u.array.items[i];
                 Obj r=dispatch(v,block,NULL,"value:",1,&item);
                 if(target!=x&&!v->returning) target->u.array.items[i]=r;
             }
+            v->roots=roots.previous;
             return target;
         }
         if(IS("copy",0)||IS("copyFrom:",1)||IS("copyFrom:to:",2)) {
@@ -1939,12 +2204,9 @@ static Obj builtin(som_vm *v,Obj x,Obj start,const char *s,size_t n,const Obj *a
             for(size_t i=0;i<length;i++) hash=31*hash+(unsigned char)str[i];
             return integer(v,hash);
         }
-        if(IS("isWhiteSpace",0)||IS("isLetters",0)||IS("isDigits",0)) {
-            const char *allowed="0123456789";
-            if(IS("isWhiteSpace",0)) allowed=" \t\n\r\v\f";
-            if(IS("isLetters",0)) allowed="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-            return som_bool(v,length&&strspn(str,allowed)==length);
-        }
+        if(IS("isWhiteSpace",0)) return som_bool(v,text_has_property(v,x,TEXT_WHITESPACE));
+        if(IS("isLetters",0)) return som_bool(v,text_has_property(v,x,TEXT_LETTERS));
+        if(IS("isDigits",0)) return som_bool(v,text_has_property(v,x,TEXT_DIGITS));
         if(IS("primSubstringFrom:to:",2)||IS("substringFrom:to:",2)||IS("charAt:",1)) {
             int64_t lo=number(v,y),hi=n==2?number(v,a[1]):lo;
             if(lo<1||hi<lo-1||(uint64_t)hi>length||(IS("substringFrom:to:",2)&&hi<lo))
@@ -2001,7 +2263,7 @@ static Obj builtin(som_vm *v,Obj x,Obj start,const char *s,size_t n,const Obj *a
 
 static void add_builtins(som_vm *v,Obj k,const char *const *names) {
     for(;*names;names++) {
-        Method *m=alloc_vm(v,sizeof *m);
+        Method *m=alloc_cell(v,sizeof *m,HEAP_METHOD);
         m->name=*names; m->holder=k; m->builtin=1; m->primitive=1;
         for(const char *p=m->name;*p;p++) m->count+=*p==':';
         if(operator_char(*m->name)) m->count=1;
@@ -2087,19 +2349,28 @@ static void bootstrap_protocol(som_vm *v) {
 #ifdef SOM_JIT
 #include "tier.h"
 #endif
+#include "ir_vm_impl.h"
+
 static Obj invoke_method(som_vm *v,Obj x,Obj holder,Method *m,size_t n,const Obj *args) {
     if(n!=m->count) stop(v,"wrong argument count for %s",m->name);
     Obj r;
-    if(m->builtin) r=builtin(v,x,holder,m->name,n,args);
+    if(m->ir) {
+        size_t *budget=v->ir_frame?v->ir_frame->run->budget:&v->fuel;
+        SomIRRun run={&m->ir->module,m->ir->peak,budget,m->ir};
+        r=som_ir_frame(v,&run,m->ir_function,x,n,args,NULL);
+        if(!r) stop(v,"%s",som_error(v));
+    } else if(m->builtin) r=builtin(v,x,holder,m->name,n,args);
     else if(m->primitive) {
         if(!m->fn) stop(v,"unbound primitive %s",m->name);
+        v->in_callback=1;
         r=m->fn(v,x,n,args,m->ctx);
+        v->in_callback=0;
 #ifdef SOM_JIT
     } else if(v->threshold && (r=try_native(v,m,args))!=NULL) {
         /* Complete native result. */
 #endif
     } else {
-        Env *e=alloc_vm(v,sizeof *e);
+        Env *e=alloc_cell(v,sizeof *e,HEAP_ENV);
         e->home=e; e->live=1; e->epoch=v->epoch;
         e->owner=holder; e->self=x;
         run_body(v,e,m->body,n,args);
@@ -2110,23 +2381,26 @@ static Obj invoke_method(som_vm *v,Obj x,Obj holder,Method *m,size_t n,const Obj
 }
 static Obj invoke_reflected(som_vm *v,Obj x,Method *m,size_t n,const Obj *args) {
     enter(v);
-    CallFrame frame={v->calls,x,m->name,v->line};
+    CallFrame frame={.previous=v->calls,.receiver=x,.method=m,.selector=m->name,.line=v->line,.count=n};
+    if(n) memcpy(frame.args,args,n*sizeof *args);
     v->calls=&frame;
-    Obj r=invoke_method(v,x,m->holder,m,n,args);
+    Obj r=invoke_method(v,x,m->holder,m,n,n?frame.args:NULL);
     v->calls=frame.previous;
     v->depth--;
     return r;
 }
 static Obj dispatch(som_vm *v,Obj x,Obj start,const char *s,size_t n,const Obj *args) {
     enter(v);
-    CallFrame frame={v->calls,x,s,v->line};
+    CallFrame frame={.previous=v->calls,.receiver=x,.start=start,.selector=s,.line=v->line,.count=n};
+    if(n>ARGS) frame.wide_args=args; /* Wide v1 IR sends already have rooted argument slots. */
+    else if(n) args=memcpy(frame.args,args,n*sizeof *args);
     v->calls=&frame;
     Obj lookup_start=start?start:x->cls;
     Obj holder=lookup_start;
-    Method *m=find_method(&holder,s);
+    Method *m=frame.method=find_method(&holder,s);
     Obj r=NULL;
     if(m) r=invoke_method(v,x,holder,m,n,args);
-    else {
+    else if(!(r=ir_builtin(v,x,s,n,args))) {
         Method *fallback=find_builtin(lookup_start,s);
         if(fallback&&n!=fallback->count) stop(v,"wrong argument count for %s",s);
         if(!start||start==x->cls||fallback) r=builtin(v,x,lookup_start,s,n,args);
@@ -2143,10 +2417,11 @@ static Obj dispatch(som_vm *v,Obj x,Obj start,const char *s,size_t n,const Obj *
     v->calls=frame.previous;
     v->depth--; return r;
 }
-enum ExecuteMode { EVAL_SOURCE, LOAD_SOURCE, LOAD_NAME, LOAD_FILE, SEND_MESSAGE, RUN_CLASS };
+enum ExecuteMode { EVAL_SOURCE, LOAD_SOURCE, LOAD_NAME, LOAD_FILE, SEND_MESSAGE, RUN_CLASS, RUN_IR };
 
-static Obj execute(som_vm *v,enum ExecuteMode mode,const char *src,Obj recv,size_t n,const Obj *a) {
+static Obj execute(som_vm *v,enum ExecuteMode mode,const void *input,Obj recv,size_t n,const Obj *a) {
     if(!v||v->busy) return NULL;
+    const char *src=input;
     v->line=1; v->depth=0; v->fuel=v->conf.steps; v->epoch++;
     v->activation=NULL; v->returning=NULL; v->error[0]=0; v->exited=0; v->busy=1;
     if(setjmp(v->trap)) {
@@ -2156,12 +2431,19 @@ static Obj execute(som_vm *v,enum ExecuteMode mode,const char *src,Obj recv,size
             message(v,"%.100s: %.150s",v->loading->path,error);
         }
         while(v->loading) end_load(v);
-        v->calls=NULL; v->returning=NULL; v->busy=0;
+        while(v->ir_frame) som_ir_pop(v);
+        v->calls=NULL; v->roots=NULL; v->activation=NULL;
+        v->returning=NULL; v->result=NULL; v->in_callback=0; v->busy=0;
         return NULL;
     }
     if(!src&&mode!=RUN_CLASS) stop(v,"null input");
     Obj r;
     switch(mode) {
+    case RUN_IR: {
+        const SomIRInvocation *invocation=input;
+        r=som_ir_frame(v,invocation->run,invocation->function,recv,n,a,NULL);
+        break;
+    }
     case SEND_MESSAGE:
         if(!recv||recv->vm!=v||n>ARGS||(n&&!a)) stop(v,"invalid send");
         for(size_t i=0;i<n;i++) if(!a[i]||a[i]->vm!=v) stop(v,"invalid argument");
@@ -2191,7 +2473,7 @@ static Obj execute(som_vm *v,enum ExecuteMode mode,const char *src,Obj recv,size
         p.next=lex(&p); advance(&p);
         Node *body=node(&p,BODY);
         sequence(&p,body,0);
-        Env *e=alloc_vm(v,sizeof *e);
+        Env *e=alloc_cell(v,sizeof *e,HEAP_ENV);
         e->self=v->root; e->home=e; e->live=1; e->epoch=v->epoch;
         r=run_body(v,e,body,0,NULL); e->live=0;
         if(v->returning==e) r=v->result;
@@ -2200,7 +2482,7 @@ static Obj execute(som_vm *v,enum ExecuteMode mode,const char *src,Obj recv,size
     default:
         stop(v,"invalid execution mode");
     }
-    v->busy=0; v->returning=NULL; return r;
+    v->busy=0; v->returning=NULL; v->result=NULL; return publish(r);
 }
 Obj som_load(som_vm *v,const char *src) { return execute(v,LOAD_SOURCE,src,NULL,0,NULL); }
 Obj som_load_class(som_vm *v,const char *name) { return execute(v,LOAD_NAME,name,NULL,0,NULL); }
@@ -2210,6 +2492,9 @@ Obj som_send(som_vm *v,Obj x,const char *s,size_t n,const Obj *a) {
     return execute(v,SEND_MESSAGE,s,x,n,a);
 }
 Obj som_run(som_vm *v,Obj cls,Obj args) { return execute(v,RUN_CLASS,NULL,cls,1,&args); }
+Obj som_ir_execute(som_vm *v,const SomIRInvocation *input,Obj self,size_t n,const Obj *args) {
+    return execute(v,RUN_IR,input,self,n,args);
+}
 
 int som_set_classpath(som_vm *v,size_t count,const char *const *directories) {
     if(!v||v->busy) return 0;
@@ -2269,10 +2554,12 @@ int som_install(som_vm *v,uint32_t version,const som_binding *spec,size_t n) {
     Obj *targets=malloc(n*sizeof *targets);
     if(!targets) { message(v,"out of memory validating native bindings"); return 0; }
     int ok=0;
-    size_t bytes=0,new_methods=0;
+    Heap *checkpoint=v->heap;
+    Method *pending=NULL,**tail=&pending;
     for(size_t i=0;i<n;i++) {
         const som_binding *b=spec+i;
-        Obj k=targets[i]=som_global(v,b->class_name);
+        Slot *global=b->class_name?find(v->globals,b->class_name):NULL;
+        Obj k=targets[i]=global?global->value:NULL;
         if(som_type(k)!=SOM_CLASS||!b->selector||!*b->selector||
            !b->invoke||b->arity>ARGS||(b->class_side!=0&&b->class_side!=1)) {
             message(v,"invalid native binding at %zu",i); goto done;
@@ -2292,31 +2579,25 @@ int som_install(som_vm *v,uint32_t version,const som_binding *spec,size_t n) {
             }
         if(!old) {
             size_t length=strlen(b->selector)+1;
-            if(length>SIZE_MAX-sizeof(Method)||bytes>SIZE_MAX-sizeof(Method)-length) {
+            if(length>SIZE_MAX-sizeof(Method)) {
                 message(v,"native binding table too large"); goto done;
             }
-            bytes+=sizeof(Method)+length;
-            new_methods++;
+            Method *m=reserve(v,sizeof *m+length,HEAP_METHOD);
+            if(!m) { message(v,"heap budget exhausted"); goto done; }
+            m->name=memcpy(m+1,b->selector,length);
+            *tail=m;
+            tail=&m->next;
         }
     }
 
-    /* Reserve all new methods and names together before changing any class. */
-    Method *next=NULL;
-    char *names=NULL;
-    if(bytes) {
-        next=reserve(v,bytes);
-        if(!next) { message(v,"heap budget exhausted"); goto done; }
-        names=(char *)(next+new_methods);
-    }
+    /* Commit only after validating the table and reserving every new method. */
     for(size_t i=0;i<n;i++) {
         const som_binding *b=spec+i;
         Obj k=targets[i];
         Method *m=method_in(k,b->class_side,b->selector);
         if(!m) {
-            m=next++;
-            size_t length=strlen(b->selector)+1;
-            m->name=memcpy(names,b->selector,length);
-            names+=length;
+            m=pending;
+            pending=pending->next;
             m->side=b->class_side;
             m->count=b->arity;
             m->primitive=1;
@@ -2327,7 +2608,8 @@ int som_install(som_vm *v,uint32_t version,const som_binding *spec,size_t n) {
         m->ctx=b->context;
     }
     ok=1;
-done:
+ done:
+    if(!ok) while(v->heap!=checkpoint) release(v,&v->heap);
     free(targets);
     return ok;
 }

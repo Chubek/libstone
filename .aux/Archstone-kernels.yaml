@@ -1,0 +1,2217 @@
+directory: millstone/kernels
+scope: Proposed inventory
+count: 256
+kernels:
+- id: 1
+  name: cpuid
+  header: mulib-cpuid.h
+  family: Hardware
+  consumers:
+  - ArchCompute
+  purpose: CPU features
+  origin: original
+- id: 2
+  name: cpuinfo
+  header: mulib-cpuinfo.h
+  family: Hardware
+  consumers:
+  - ArchCompute
+  purpose: Processor characteristics
+  origin: original
+- id: 3
+  name: cputopo
+  header: mulib-cputopo.h
+  family: Hardware
+  consumers:
+  - ArchCompute
+  purpose: Socket and thread topology
+  origin: original
+- id: 4
+  name: cacheinfo
+  header: mulib-cacheinfo.h
+  family: Hardware
+  consumers:
+  - ArchCompute
+  purpose: Cache hierarchy
+  origin: original
+- id: 5
+  name: numa
+  header: mulib-numa.h
+  family: Hardware
+  consumers:
+  - ArchCompute
+  purpose: Memory placement
+  origin: original
+- id: 6
+  name: cpuaffinity
+  header: mulib-cpuaffinity.h
+  family: Hardware
+  consumers:
+  - ArchCompute
+  purpose: Thread placement
+  origin: original
+- id: 7
+  name: hwcap
+  header: mulib-hwcap.h
+  family: Hardware
+  consumers:
+  - ArchCompute
+  purpose: Portable capabilities
+  origin: original
+- id: 8
+  name: pcibus
+  header: mulib-pcibus.h
+  family: Hardware
+  consumers:
+  - ArchCompute
+  purpose: PCI enumeration
+  origin: original
+- id: 9
+  name: gpuprobe
+  header: mulib-gpuprobe.h
+  family: Hardware
+  consumers:
+  - ArchCompute
+  purpose: GPU discovery
+  origin: original
+- id: 10
+  name: devregistry
+  header: mulib-devregistry.h
+  family: Hardware
+  consumers:
+  - ArchCompute
+  purpose: Device registration
+  origin: original
+- id: 11
+  name: alignedalloc
+  header: mulib-alignedalloc.h
+  family: Memory
+  consumers:
+  - ArchCompute
+  - ArchTensors
+  - ArchWeights
+  purpose: Aligned allocation
+  origin: original
+- id: 12
+  name: arena
+  header: mulib-arena.h
+  family: Memory
+  consumers:
+  - ArchCompute
+  - ArchTensors
+  - ArchWeights
+  purpose: Arena allocation
+  origin: original
+- id: 13
+  name: mempool
+  header: mulib-mempool.h
+  family: Memory
+  consumers:
+  - ArchCompute
+  - ArchTensors
+  - ArchWeights
+  purpose: Reusable pools
+  origin: original
+- id: 14
+  name: slab
+  header: mulib-slab.h
+  family: Memory
+  consumers:
+  - ArchCompute
+  - ArchTensors
+  - ArchWeights
+  purpose: Fixed-size blocks
+  origin: original
+- id: 15
+  name: buddy
+  header: mulib-buddy.h
+  family: Memory
+  consumers:
+  - ArchCompute
+  - ArchTensors
+  - ArchWeights
+  purpose: Buddy allocation
+  origin: original
+- id: 16
+  name: vmm
+  header: mulib-vmm.h
+  family: Memory
+  consumers:
+  - ArchCompute
+  - ArchTensors
+  - ArchWeights
+  purpose: Virtual memory
+  origin: original
+- id: 17
+  name: hugepage
+  header: mulib-hugepage.h
+  family: Memory
+  consumers:
+  - ArchCompute
+  - ArchTensors
+  - ArchWeights
+  purpose: Huge pages
+  origin: original
+- id: 18
+  name: pinnedmem
+  header: mulib-pinnedmem.h
+  family: Memory
+  consumers:
+  - ArchCompute
+  - ArchTensors
+  - ArchWeights
+  purpose: Locked host buffers
+  origin: original
+- id: 19
+  name: memregion
+  header: mulib-memregion.h
+  family: Memory
+  consumers:
+  - ArchCompute
+  - ArchTensors
+  - ArchWeights
+  purpose: Region tracking
+  origin: original
+- id: 20
+  name: scratchpad
+  header: mulib-scratchpad.h
+  family: Memory
+  consumers:
+  - ArchCompute
+  - ArchTensors
+  - ArchWeights
+  purpose: Temporary workspaces
+  origin: original
+- id: 21
+  name: atomics
+  header: mulib-atomics.h
+  family: Concurrency
+  consumers:
+  - ArchCompute
+  - ArchHarness
+  purpose: Atomic operations
+  origin: original
+- id: 22
+  name: spinlock
+  header: mulib-spinlock.h
+  family: Concurrency
+  consumers:
+  - ArchCompute
+  - ArchHarness
+  purpose: Busy waiting
+  origin: original
+- id: 23
+  name: futex
+  header: mulib-futex.h
+  family: Concurrency
+  consumers:
+  - ArchCompute
+  - ArchHarness
+  purpose: Linux wait and wake
+  origin: original
+- id: 24
+  name: barrier
+  header: mulib-barrier.h
+  family: Concurrency
+  consumers:
+  - ArchCompute
+  - ArchHarness
+  purpose: Thread rendezvous
+  origin: original
+- id: 25
+  name: semaphore
+  header: mulib-semaphore.h
+  family: Concurrency
+  consumers:
+  - ArchCompute
+  - ArchHarness
+  purpose: Counting semaphores
+  origin: original
+- id: 26
+  name: threadpool
+  header: mulib-threadpool.h
+  family: Concurrency
+  consumers:
+  - ArchCompute
+  - ArchHarness
+  purpose: Persistent workers
+  origin: original
+- id: 27
+  name: worksteal
+  header: mulib-worksteal.h
+  family: Concurrency
+  consumers:
+  - ArchCompute
+  - ArchHarness
+  purpose: Work stealing
+  origin: original
+- id: 28
+  name: mpmc
+  header: mulib-mpmc.h
+  family: Concurrency
+  consumers:
+  - ArchCompute
+  - ArchHarness
+  purpose: Multi-producer multi-consumer queues
+  origin: original
+- id: 29
+  name: spsc
+  header: mulib-spsc.h
+  family: Concurrency
+  consumers:
+  - ArchCompute
+  - ArchHarness
+  purpose: Single-producer single-consumer queues
+  origin: original
+- id: 30
+  name: waitgroup
+  header: mulib-waitgroup.h
+  family: Concurrency
+  consumers:
+  - ArchCompute
+  - ArchHarness
+  purpose: Completion tracking
+  origin: original
+- id: 31
+  name: taskgraph
+  header: mulib-taskgraph.h
+  family: Execution
+  consumers:
+  - ArchCompute
+  purpose: Task dependencies
+  origin: original
+- id: 32
+  name: jobsched
+  header: mulib-jobsched.h
+  family: Execution
+  consumers:
+  - ArchCompute
+  purpose: Job scheduling
+  origin: original
+- id: 33
+  name: cmdqueue
+  header: mulib-cmdqueue.h
+  family: Execution
+  consumers:
+  - ArchCompute
+  purpose: Command submission
+  origin: original
+- id: 34
+  name: cmdbuffer
+  header: mulib-cmdbuffer.h
+  family: Execution
+  consumers:
+  - ArchCompute
+  purpose: Command recording
+  origin: original
+- id: 35
+  name: computequeue
+  header: mulib-computequeue.h
+  family: Execution
+  consumers:
+  - ArchCompute
+  purpose: Work queues
+  origin: original
+- id: 36
+  name: computestream
+  header: mulib-computestream.h
+  family: Execution
+  consumers:
+  - ArchCompute
+  purpose: Ordered async execution
+  origin: original
+- id: 37
+  name: fence
+  header: mulib-fence.h
+  family: Execution
+  consumers:
+  - ArchCompute
+  purpose: Completion fences
+  origin: original
+- id: 38
+  name: computeevent
+  header: mulib-computeevent.h
+  family: Execution
+  consumers:
+  - ArchCompute
+  purpose: Event dependencies
+  origin: original
+- id: 39
+  name: dispatch
+  header: mulib-dispatch.h
+  family: Execution
+  consumers:
+  - ArchCompute
+  purpose: Runtime selection
+  origin: original
+- id: 40
+  name: kernreg
+  header: mulib-kernreg.h
+  family: Execution
+  consumers:
+  - ArchCompute
+  purpose: Kernel registration
+  origin: original
+- id: 41
+  name: simd
+  header: mulib-simd.h
+  family: SIMD
+  consumers:
+  - ArchCompute
+  - ArchBLAS
+  purpose: Portable vectors
+  origin: original
+- id: 42
+  name: simdmask
+  header: mulib-simdmask.h
+  family: SIMD
+  consumers:
+  - ArchCompute
+  - ArchBLAS
+  purpose: Predicates
+  origin: original
+- id: 43
+  name: simdshuffle
+  header: mulib-simdshuffle.h
+  family: SIMD
+  consumers:
+  - ArchCompute
+  - ArchBLAS
+  purpose: Lane permutations
+  origin: original
+- id: 44
+  name: simdreduce
+  header: mulib-simdreduce.h
+  family: SIMD
+  consumers:
+  - ArchCompute
+  - ArchBLAS
+  purpose: Horizontal reductions
+  origin: original
+- id: 45
+  name: simdconvert
+  header: mulib-simdconvert.h
+  family: SIMD
+  consumers:
+  - ArchCompute
+  - ArchBLAS
+  purpose: Lane conversions
+  origin: original
+- id: 46
+  name: x86vec
+  header: mulib-x86vec.h
+  family: SIMD
+  consumers:
+  - ArchCompute
+  - ArchBLAS
+  purpose: SSE and AVX
+  origin: original
+- id: 47
+  name: x86tile
+  header: mulib-x86tile.h
+  family: SIMD
+  consumers:
+  - ArchCompute
+  - ArchBLAS
+  purpose: AMX tiles
+  origin: original
+- id: 48
+  name: armvec
+  header: mulib-armvec.h
+  family: SIMD
+  consumers:
+  - ArchCompute
+  - ArchBLAS
+  purpose: NEON and SVE
+  origin: original
+- id: 49
+  name: riscvvec
+  header: mulib-riscvvec.h
+  family: SIMD
+  consumers:
+  - ArchCompute
+  - ArchBLAS
+  purpose: RVV operations
+  origin: original
+- id: 50
+  name: prefetch
+  header: mulib-prefetch.h
+  family: SIMD
+  consumers:
+  - ArchCompute
+  - ArchBLAS
+  purpose: Cache hints
+  origin: original
+- id: 51
+  name: float16
+  header: mulib-float16.h
+  family: Formats
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  - ArchWeights
+  purpose: IEEE binary16
+  origin: original
+- id: 52
+  name: bfloat16
+  header: mulib-bfloat16.h
+  family: Formats
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  - ArchWeights
+  purpose: BF16 conversion
+  origin: original
+- id: 53
+  name: float8
+  header: mulib-float8.h
+  family: Formats
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  - ArchWeights
+  purpose: E4M3 and E5M2
+  origin: original
+- id: 54
+  name: float4
+  header: mulib-float4.h
+  family: Formats
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  - ArchWeights
+  purpose: FP4 conversion
+  origin: original
+- id: 55
+  name: lowbit
+  header: mulib-lowbit.h
+  family: Formats
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  - ArchWeights
+  purpose: Packed integers
+  origin: original
+- id: 56
+  name: fixedpoint
+  header: mulib-fixedpoint.h
+  family: Formats
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  - ArchWeights
+  purpose: Fixed point arithmetic
+  origin: original
+- id: 57
+  name: complex
+  header: mulib-complex.h
+  family: Formats
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  - ArchWeights
+  purpose: Complex arithmetic
+  origin: original
+- id: 58
+  name: saturate
+  header: mulib-saturate.h
+  family: Formats
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  - ArchWeights
+  purpose: Saturating arithmetic
+  origin: original
+- id: 59
+  name: rounding
+  header: mulib-rounding.h
+  family: Formats
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  - ArchWeights
+  purpose: Rounding modes
+  origin: original
+- id: 60
+  name: numconvert
+  header: mulib-numconvert.h
+  family: Formats
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  - ArchWeights
+  purpose: Numeric conversions
+  origin: original
+- id: 61
+  name: fastmath
+  header: mulib-fastmath.h
+  family: Math
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Approximate functions
+  origin: original
+- id: 62
+  name: vecmath
+  header: mulib-vecmath.h
+  family: Math
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Vector elementary functions
+  origin: original
+- id: 63
+  name: expapprox
+  header: mulib-expapprox.h
+  family: Math
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Exponentials
+  origin: original
+- id: 64
+  name: logapprox
+  header: mulib-logapprox.h
+  family: Math
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Logarithms
+  origin: original
+- id: 65
+  name: trigapprox
+  header: mulib-trigapprox.h
+  family: Math
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Trigonometry
+  origin: original
+- id: 66
+  name: rsqrt
+  header: mulib-rsqrt.h
+  family: Math
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Reciprocal square root
+  origin: original
+- id: 67
+  name: polyeval
+  header: mulib-polyeval.h
+  family: Math
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Polynomial evaluation
+  origin: original
+- id: 68
+  name: compensated
+  header: mulib-compensated.h
+  family: Math
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Compensated sums
+  origin: original
+- id: 69
+  name: reduction
+  header: mulib-reduction.h
+  family: Math
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Numeric reductions
+  origin: original
+- id: 70
+  name: scan
+  header: mulib-scan.h
+  family: Math
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Prefix scans
+  origin: original
+- id: 71
+  name: dotprod
+  header: mulib-dotprod.h
+  family: Dense
+  consumers:
+  - ArchBLAS
+  purpose: Dot products
+  origin: original
+- id: 72
+  name: axpy
+  header: mulib-axpy.h
+  family: Dense
+  consumers:
+  - ArchBLAS
+  purpose: Scaled vector addition
+  origin: original
+- id: 73
+  name: vecnorm
+  header: mulib-vecnorm.h
+  family: Dense
+  consumers:
+  - ArchBLAS
+  purpose: Vector norms
+  origin: original
+- id: 74
+  name: matvec
+  header: mulib-matvec.h
+  family: Dense
+  consumers:
+  - ArchBLAS
+  purpose: Matrix vector products
+  origin: original
+- id: 75
+  name: matmul
+  header: mulib-matmul.h
+  family: Dense
+  consumers:
+  - ArchBLAS
+  purpose: Reference matrix products
+  origin: original
+- id: 76
+  name: gemmkernel
+  header: mulib-gemmkernel.h
+  family: Dense
+  consumers:
+  - ArchBLAS
+  purpose: GEMM microkernels
+  origin: original
+- id: 77
+  name: matpack
+  header: mulib-matpack.h
+  family: Dense
+  consumers:
+  - ArchBLAS
+  purpose: Panel packing
+  origin: original
+- id: 78
+  name: mattranspose
+  header: mulib-mattranspose.h
+  family: Dense
+  consumers:
+  - ArchBLAS
+  purpose: Blocked transpose
+  origin: original
+- id: 79
+  name: matblock
+  header: mulib-matblock.h
+  family: Dense
+  consumers:
+  - ArchBLAS
+  purpose: Cache tiling
+  origin: original
+- id: 80
+  name: batchgemm
+  header: mulib-batchgemm.h
+  family: Dense
+  consumers:
+  - ArchBLAS
+  purpose: Batched GEMM
+  origin: original
+- id: 81
+  name: sparsecoo
+  header: mulib-sparsecoo.h
+  family: Sparse
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Coordinate storage
+  origin: original
+- id: 82
+  name: sparsecsr
+  header: mulib-sparsecsr.h
+  family: Sparse
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Compressed rows
+  origin: original
+- id: 83
+  name: sparsecsc
+  header: mulib-sparsecsc.h
+  family: Sparse
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Compressed columns
+  origin: original
+- id: 84
+  name: sparsebsr
+  header: mulib-sparsebsr.h
+  family: Sparse
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Block rows
+  origin: original
+- id: 85
+  name: sparseell
+  header: mulib-sparseell.h
+  family: Sparse
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: ELLPACK storage
+  origin: original
+- id: 86
+  name: sparseconvert
+  header: mulib-sparseconvert.h
+  family: Sparse
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Format conversion
+  origin: original
+- id: 87
+  name: spmv
+  header: mulib-spmv.h
+  family: Sparse
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Sparse matrix vector products
+  origin: original
+- id: 88
+  name: spmm
+  header: mulib-spmm.h
+  family: Sparse
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Sparse dense products
+  origin: original
+- id: 89
+  name: spgemm
+  header: mulib-spgemm.h
+  family: Sparse
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Sparse sparse products
+  origin: original
+- id: 90
+  name: sparsemask
+  header: mulib-sparsemask.h
+  family: Sparse
+  consumers:
+  - ArchBLAS
+  - ArchTensors
+  purpose: Structured masks
+  origin: original
+- id: 91
+  name: ndarray
+  header: mulib-ndarray.h
+  family: Arrays
+  consumers:
+  - ArchTensors
+  purpose: Array descriptors
+  origin: original
+- id: 92
+  name: ndshape
+  header: mulib-ndshape.h
+  family: Arrays
+  consumers:
+  - ArchTensors
+  purpose: Shape arithmetic
+  origin: original
+- id: 93
+  name: ndstride
+  header: mulib-ndstride.h
+  family: Arrays
+  consumers:
+  - ArchTensors
+  purpose: Stride calculation
+  origin: original
+- id: 94
+  name: ndindex
+  header: mulib-ndindex.h
+  family: Arrays
+  consumers:
+  - ArchTensors
+  purpose: Coordinate mapping
+  origin: original
+- id: 95
+  name: nditer
+  header: mulib-nditer.h
+  family: Arrays
+  consumers:
+  - ArchTensors
+  purpose: Strided iteration
+  origin: original
+- id: 96
+  name: ndview
+  header: mulib-ndview.h
+  family: Arrays
+  consumers:
+  - ArchTensors
+  purpose: Shared views
+  origin: original
+- id: 97
+  name: ndslice
+  header: mulib-ndslice.h
+  family: Arrays
+  consumers:
+  - ArchTensors
+  purpose: Slicing
+  origin: original
+- id: 98
+  name: broadcast
+  header: mulib-broadcast.h
+  family: Arrays
+  consumers:
+  - ArchTensors
+  purpose: Broadcast shapes
+  origin: original
+- id: 99
+  name: ndlayout
+  header: mulib-ndlayout.h
+  family: Arrays
+  consumers:
+  - ArchTensors
+  purpose: Layout permutations
+  origin: original
+- id: 100
+  name: ndoffset
+  header: mulib-ndoffset.h
+  family: Arrays
+  consumers:
+  - ArchTensors
+  purpose: Checked byte offsets
+  origin: original
+- id: 101
+  name: elementwise
+  header: mulib-elementwise.h
+  family: Tensor operations
+  consumers:
+  - ArchTensors
+  - ArchInfer
+  purpose: Pointwise arithmetic
+  origin: original
+- id: 102
+  name: ndreduce
+  header: mulib-ndreduce.h
+  family: Tensor operations
+  consumers:
+  - ArchTensors
+  - ArchInfer
+  purpose: Axis reductions
+  origin: original
+- id: 103
+  name: gather
+  header: mulib-gather.h
+  family: Tensor operations
+  consumers:
+  - ArchTensors
+  - ArchInfer
+  purpose: Indexed reads
+  origin: original
+- id: 104
+  name: scatter
+  header: mulib-scatter.h
+  family: Tensor operations
+  consumers:
+  - ArchTensors
+  - ArchInfer
+  purpose: Indexed writes
+  origin: original
+- id: 105
+  name: concat
+  header: mulib-concat.h
+  family: Tensor operations
+  consumers:
+  - ArchTensors
+  - ArchInfer
+  purpose: Concatenation
+  origin: original
+- id: 106
+  name: pad
+  header: mulib-pad.h
+  family: Tensor operations
+  consumers:
+  - ArchTensors
+  - ArchInfer
+  purpose: Boundary padding
+  origin: original
+- id: 107
+  name: unfold
+  header: mulib-unfold.h
+  family: Tensor operations
+  consumers:
+  - ArchTensors
+  - ArchInfer
+  purpose: Sliding windows
+  origin: original
+- id: 108
+  name: im2col
+  header: mulib-im2col.h
+  family: Tensor operations
+  consumers:
+  - ArchTensors
+  - ArchInfer
+  purpose: Convolution lowering
+  origin: original
+- id: 109
+  name: einsum
+  header: mulib-einsum.h
+  family: Tensor operations
+  consumers:
+  - ArchTensors
+  - ArchInfer
+  purpose: Einstein summation planning
+  origin: original
+- id: 110
+  name: contraction
+  header: mulib-contraction.h
+  family: Tensor operations
+  consumers:
+  - ArchTensors
+  - ArchInfer
+  purpose: Tensor contractions
+  origin: original
+- id: 111
+  name: quantize
+  header: mulib-quantize.h
+  family: Quantization
+  consumers:
+  - ArchWeights
+  - ArchBLAS
+  - ArchInfer
+  purpose: Encode values
+  origin: original
+- id: 112
+  name: dequantize
+  header: mulib-dequantize.h
+  family: Quantization
+  consumers:
+  - ArchWeights
+  - ArchBLAS
+  - ArchInfer
+  purpose: Decode values
+  origin: original
+- id: 113
+  name: requantize
+  header: mulib-requantize.h
+  family: Quantization
+  consumers:
+  - ArchWeights
+  - ArchBLAS
+  - ArchInfer
+  purpose: Change scales
+  origin: original
+- id: 114
+  name: bitpack
+  header: mulib-bitpack.h
+  family: Quantization
+  consumers:
+  - ArchWeights
+  - ArchBLAS
+  - ArchInfer
+  purpose: Pack and unpack bits
+  origin: original
+- id: 115
+  name: blockquant
+  header: mulib-blockquant.h
+  family: Quantization
+  consumers:
+  - ArchWeights
+  - ArchBLAS
+  - ArchInfer
+  purpose: Block scales
+  origin: original
+- id: 116
+  name: groupquant
+  header: mulib-groupquant.h
+  family: Quantization
+  consumers:
+  - ArchWeights
+  - ArchBLAS
+  - ArchInfer
+  purpose: Group scales
+  origin: original
+- id: 117
+  name: codebook
+  header: mulib-codebook.h
+  family: Quantization
+  consumers:
+  - ArchWeights
+  - ArchBLAS
+  - ArchInfer
+  purpose: Lookup quantization
+  origin: original
+- id: 118
+  name: quantcal
+  header: mulib-quantcal.h
+  family: Quantization
+  consumers:
+  - ArchWeights
+  - ArchBLAS
+  - ArchInfer
+  purpose: Calibration statistics
+  origin: original
+- id: 119
+  name: qdot
+  header: mulib-qdot.h
+  family: Quantization
+  consumers:
+  - ArchWeights
+  - ArchBLAS
+  - ArchInfer
+  purpose: Quantized dot products
+  origin: original
+- id: 120
+  name: qgemm
+  header: mulib-qgemm.h
+  family: Quantization
+  consumers:
+  - ArchWeights
+  - ArchBLAS
+  - ArchInfer
+  purpose: Quantized GEMM
+  origin: original
+- id: 121
+  name: activation
+  header: mulib-activation.h
+  family: Neural networks
+  consumers:
+  - ArchInfer
+  purpose: Nonlinear activations
+  origin: original
+- id: 122
+  name: softmax
+  header: mulib-softmax.h
+  family: Neural networks
+  consumers:
+  - ArchInfer
+  purpose: Stable softmax and log-softmax
+  origin: original
+- id: 123
+  name: layernorm
+  header: mulib-layernorm.h
+  family: Neural networks
+  consumers:
+  - ArchInfer
+  purpose: Layer normalization
+  origin: original
+- id: 124
+  name: rmsnorm
+  header: mulib-rmsnorm.h
+  family: Neural networks
+  consumers:
+  - ArchInfer
+  purpose: RMS normalization
+  origin: original
+- id: 125
+  name: groupnorm
+  header: mulib-groupnorm.h
+  family: Neural networks
+  consumers:
+  - ArchInfer
+  purpose: Group normalization
+  origin: original
+- id: 126
+  name: batchnorm
+  header: mulib-batchnorm.h
+  family: Neural networks
+  consumers:
+  - ArchInfer
+  purpose: Batch normalization
+  origin: original
+- id: 127
+  name: conv
+  header: mulib-conv.h
+  family: Neural networks
+  consumers:
+  - ArchInfer
+  purpose: Direct convolution
+  origin: original
+- id: 128
+  name: pooling
+  header: mulib-pooling.h
+  family: Neural networks
+  consumers:
+  - ArchInfer
+  purpose: Max and average pooling
+  origin: original
+- id: 129
+  name: embedding
+  header: mulib-embedding.h
+  family: Neural networks
+  consumers:
+  - ArchInfer
+  purpose: Embedding lookup
+  origin: original
+- id: 130
+  name: dropout
+  header: mulib-dropout.h
+  family: Neural networks
+  consumers:
+  - ArchInfer
+  purpose: Training masks
+  origin: original
+- id: 131
+  name: rope
+  header: mulib-rope.h
+  family: Transformers
+  consumers:
+  - ArchInfer
+  purpose: Rotary positions
+  origin: original
+- id: 132
+  name: alibi
+  header: mulib-alibi.h
+  family: Transformers
+  consumers:
+  - ArchInfer
+  purpose: Linear attention biases
+  origin: original
+- id: 133
+  name: attnmask
+  header: mulib-attnmask.h
+  family: Transformers
+  consumers:
+  - ArchInfer
+  purpose: Attention masks
+  origin: original
+- id: 134
+  name: sdpa
+  header: mulib-sdpa.h
+  family: Transformers
+  consumers:
+  - ArchInfer
+  purpose: Scaled dot product attention
+  origin: original
+- id: 135
+  name: onlineattn
+  header: mulib-onlineattn.h
+  family: Transformers
+  consumers:
+  - ArchInfer
+  purpose: Tiled online softmax attention
+  origin: original
+- id: 136
+  name: kvcache
+  header: mulib-kvcache.h
+  family: Transformers
+  consumers:
+  - ArchInfer
+  purpose: Key and value storage
+  origin: original
+- id: 137
+  name: pagedkv
+  header: mulib-pagedkv.h
+  family: Transformers
+  consumers:
+  - ArchInfer
+  purpose: KV page allocation
+  origin: original
+- id: 138
+  name: moeroute
+  header: mulib-moeroute.h
+  family: Transformers
+  consumers:
+  - ArchInfer
+  purpose: Expert routing
+  origin: original
+- id: 139
+  name: swiglu
+  header: mulib-swiglu.h
+  family: Transformers
+  consumers:
+  - ArchInfer
+  purpose: Gated feedforward
+  origin: original
+- id: 140
+  name: selectivescan
+  header: mulib-selectivescan.h
+  family: Transformers
+  consumers:
+  - ArchInfer
+  purpose: State space scan
+  origin: original
+- id: 141
+  name: prng
+  header: mulib-prng.h
+  family: Sampling
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Reproducible generators
+  origin: original
+- id: 142
+  name: philox
+  header: mulib-philox.h
+  family: Sampling
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Parallel counter generator
+  origin: original
+- id: 143
+  name: distribution
+  header: mulib-distribution.h
+  family: Sampling
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Probability distributions
+  origin: original
+- id: 144
+  name: categorical
+  header: mulib-categorical.h
+  family: Sampling
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Discrete sampling
+  origin: original
+- id: 145
+  name: aliasmethod
+  header: mulib-aliasmethod.h
+  family: Sampling
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Alias tables
+  origin: original
+- id: 146
+  name: topk
+  header: mulib-topk.h
+  family: Sampling
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Partial selection
+  origin: original
+- id: 147
+  name: topp
+  header: mulib-topp.h
+  family: Sampling
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Nucleus filtering
+  origin: original
+- id: 148
+  name: temperature
+  header: mulib-temperature.h
+  family: Sampling
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Logit scaling
+  origin: original
+- id: 149
+  name: logits
+  header: mulib-logits.h
+  family: Sampling
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Logit processing
+  origin: original
+- id: 150
+  name: entropy
+  header: mulib-entropy.h
+  family: Sampling
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Distribution entropy
+  origin: original
+- id: 151
+  name: mmap
+  header: mulib-mmap.h
+  family: Storage
+  consumers:
+  - ArchWeights
+  purpose: File mapping
+  origin: original
+- id: 152
+  name: fileview
+  header: mulib-fileview.h
+  family: Storage
+  consumers:
+  - ArchWeights
+  purpose: Bounded regions
+  origin: original
+- id: 153
+  name: binreader
+  header: mulib-binreader.h
+  family: Storage
+  consumers:
+  - ArchWeights
+  purpose: Checked binary reads
+  origin: original
+- id: 154
+  name: binwriter
+  header: mulib-binwriter.h
+  family: Storage
+  consumers:
+  - ArchWeights
+  purpose: Binary encoding
+  origin: original
+- id: 155
+  name: endian
+  header: mulib-endian.h
+  family: Storage
+  consumers:
+  - ArchWeights
+  purpose: Byte order conversion
+  origin: original
+- id: 156
+  name: varint
+  header: mulib-varint.h
+  family: Storage
+  consumers:
+  - ArchWeights
+  purpose: Variable width integers
+  origin: original
+- id: 157
+  name: sectionfile
+  header: mulib-sectionfile.h
+  family: Storage
+  consumers:
+  - ArchWeights
+  purpose: Section directories
+  origin: original
+- id: 158
+  name: blobstore
+  header: mulib-blobstore.h
+  family: Storage
+  consumers:
+  - ArchWeights
+  purpose: Named blobs
+  origin: original
+- id: 159
+  name: shardfile
+  header: mulib-shardfile.h
+  family: Storage
+  consumers:
+  - ArchWeights
+  purpose: Logical split files
+  origin: original
+- id: 160
+  name: tensorfile
+  header: mulib-tensorfile.h
+  family: Storage
+  consumers:
+  - ArchWeights
+  purpose: Tensor descriptors
+  origin: original
+- id: 161
+  name: gguf
+  header: mulib-gguf.h
+  family: Interop
+  consumers:
+  - ArchWeights
+  - ArchHarness
+  purpose: GGUF containers
+  origin: original
+- id: 162
+  name: safetensors
+  header: mulib-safetensors.h
+  family: Interop
+  consumers:
+  - ArchWeights
+  - ArchHarness
+  purpose: Safetensors containers
+  origin: original
+- id: 163
+  name: npy
+  header: mulib-npy.h
+  family: Interop
+  consumers:
+  - ArchWeights
+  - ArchHarness
+  purpose: NumPy arrays
+  origin: original
+- id: 164
+  name: npz
+  header: mulib-npz.h
+  family: Interop
+  consumers:
+  - ArchWeights
+  - ArchHarness
+  purpose: NumPy archives
+  origin: original
+- id: 165
+  name: protobuf
+  header: mulib-protobuf.h
+  family: Interop
+  consumers:
+  - ArchWeights
+  - ArchHarness
+  purpose: Protobuf wire encoding
+  origin: original
+- id: 166
+  name: flatbuffers
+  header: mulib-flatbuffers.h
+  family: Interop
+  consumers:
+  - ArchWeights
+  - ArchHarness
+  purpose: FlatBuffers access
+  origin: original
+- id: 167
+  name: dlpack
+  header: mulib-dlpack.h
+  family: Interop
+  consumers:
+  - ArchWeights
+  - ArchHarness
+  purpose: Tensor exchange
+  origin: original
+- id: 168
+  name: json
+  header: mulib-json.h
+  family: Interop
+  consumers:
+  - ArchWeights
+  - ArchHarness
+  purpose: JSON serialization
+  origin: original
+- id: 169
+  name: zstd
+  header: mulib-zstd.h
+  family: Interop
+  consumers:
+  - ArchWeights
+  - ArchHarness
+  purpose: Zstandard adapter
+  origin: original
+- id: 170
+  name: crc32c
+  header: mulib-crc32c.h
+  family: Interop
+  consumers:
+  - ArchWeights
+  - ArchHarness
+  purpose: Corruption checks
+  origin: original
+- id: 171
+  name: utf8
+  header: mulib-utf8.h
+  family: Tokenization
+  consumers:
+  - ArchInfer
+  purpose: UTF-8 codec
+  origin: original
+- id: 172
+  name: unicode
+  header: mulib-unicode.h
+  family: Tokenization
+  consumers:
+  - ArchInfer
+  purpose: Character properties
+  origin: original
+- id: 173
+  name: uninorm
+  header: mulib-uninorm.h
+  family: Tokenization
+  consumers:
+  - ArchInfer
+  purpose: Unicode normalization
+  origin: original
+- id: 174
+  name: trie
+  header: mulib-trie.h
+  family: Tokenization
+  consumers:
+  - ArchInfer
+  purpose: Prefix trees
+  origin: original
+- id: 175
+  name: doubletrie
+  header: mulib-doubletrie.h
+  family: Tokenization
+  consumers:
+  - ArchInfer
+  purpose: Double array tries
+  origin: original
+- id: 176
+  name: aho
+  header: mulib-aho.h
+  family: Tokenization
+  consumers:
+  - ArchInfer
+  purpose: Multi-pattern matching
+  origin: original
+- id: 177
+  name: bpe
+  header: mulib-bpe.h
+  family: Tokenization
+  consumers:
+  - ArchInfer
+  purpose: Byte pair encoding
+  origin: original
+- id: 178
+  name: wordpiece
+  header: mulib-wordpiece.h
+  family: Tokenization
+  consumers:
+  - ArchInfer
+  purpose: Longest match segmentation
+  origin: original
+- id: 179
+  name: unigram
+  header: mulib-unigram.h
+  family: Tokenization
+  consumers:
+  - ArchInfer
+  purpose: Probabilistic segmentation
+  origin: original
+- id: 180
+  name: viterbi
+  header: mulib-viterbi.h
+  family: Tokenization
+  consumers:
+  - ArchInfer
+  purpose: Optimal sequence decoding
+  origin: original
+- id: 181
+  name: dag
+  header: mulib-dag.h
+  family: Graphs
+  consumers:
+  - ArchTensors
+  purpose: Directed acyclic graphs
+  origin: original
+- id: 182
+  name: toposort
+  header: mulib-toposort.h
+  family: Graphs
+  consumers:
+  - ArchTensors
+  purpose: Dependency order
+  origin: original
+- id: 183
+  name: graphwalk
+  header: mulib-graphwalk.h
+  family: Graphs
+  consumers:
+  - ArchTensors
+  purpose: Graph traversal
+  origin: original
+- id: 184
+  name: graphmatch
+  header: mulib-graphmatch.h
+  family: Graphs
+  consumers:
+  - ArchTensors
+  purpose: Subgraph matching
+  origin: original
+- id: 185
+  name: graphrewrite
+  header: mulib-graphrewrite.h
+  family: Graphs
+  consumers:
+  - ArchTensors
+  purpose: Graph transformation
+  origin: original
+- id: 186
+  name: liveness
+  header: mulib-liveness.h
+  family: Graphs
+  consumers:
+  - ArchTensors
+  purpose: Value lifetimes
+  origin: original
+- id: 187
+  name: memschedule
+  header: mulib-memschedule.h
+  family: Graphs
+  consumers:
+  - ArchTensors
+  purpose: Allocation planning
+  origin: original
+- id: 188
+  name: intervalalloc
+  header: mulib-intervalalloc.h
+  family: Graphs
+  consumers:
+  - ArchTensors
+  purpose: Interval storage reuse
+  origin: original
+- id: 189
+  name: costmodel
+  header: mulib-costmodel.h
+  family: Graphs
+  consumers:
+  - ArchTensors
+  purpose: Execution cost
+  origin: original
+- id: 190
+  name: partition
+  header: mulib-partition.h
+  family: Graphs
+  consumers:
+  - ArchTensors
+  purpose: Workload partitioning
+  origin: original
+- id: 191
+  name: monotime
+  header: mulib-monotime.h
+  family: Measurement
+  consumers:
+  - ArchHarness
+  purpose: Monotonic clocks
+  origin: original
+- id: 192
+  name: cyclecount
+  header: mulib-cyclecount.h
+  family: Measurement
+  consumers:
+  - ArchHarness
+  purpose: CPU cycles
+  origin: original
+- id: 193
+  name: perfcount
+  header: mulib-perfcount.h
+  family: Measurement
+  consumers:
+  - ArchHarness
+  purpose: Hardware counters
+  origin: original
+- id: 194
+  name: benchmark
+  header: mulib-benchmark.h
+  family: Measurement
+  consumers:
+  - ArchHarness
+  purpose: Repeated measurements
+  origin: original
+- id: 195
+  name: profiler
+  header: mulib-profiler.h
+  family: Measurement
+  consumers:
+  - ArchHarness
+  purpose: Scoped profiling
+  origin: original
+- id: 196
+  name: traceevent
+  header: mulib-traceevent.h
+  family: Measurement
+  consumers:
+  - ArchHarness
+  purpose: Timeline recording
+  origin: original
+- id: 197
+  name: histogram
+  header: mulib-histogram.h
+  family: Measurement
+  consumers:
+  - ArchHarness
+  purpose: Latency buckets
+  origin: original
+- id: 198
+  name: runningstats
+  header: mulib-runningstats.h
+  family: Measurement
+  consumers:
+  - ArchHarness
+  purpose: Online statistics
+  origin: original
+- id: 199
+  name: numcompare
+  header: mulib-numcompare.h
+  family: Measurement
+  consumers:
+  - ArchHarness
+  purpose: Tolerance checks
+  origin: original
+- id: 200
+  name: mlmetrics
+  header: mulib-mlmetrics.h
+  family: Measurement
+  consumers:
+  - ArchHarness
+  purpose: Model quality metrics
+  origin: original
+- id: 201
+  name: cudadrv
+  header: mulib-cudadrv.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: CUDA driver
+  origin: original
+- id: 202
+  name: cudart
+  header: mulib-cudart.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: CUDA runtime
+  origin: original
+- id: 203
+  name: nvrtc
+  header: mulib-nvrtc.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: Runtime CUDA compiler
+  origin: original
+- id: 204
+  name: hipdrv
+  header: mulib-hipdrv.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: HIP execution
+  origin: original
+- id: 205
+  name: hiprtc
+  header: mulib-hiprtc.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: HIP compilation
+  origin: original
+- id: 206
+  name: opencl
+  header: mulib-opencl.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: OpenCL dispatch
+  origin: original
+- id: 207
+  name: vkcompute
+  header: mulib-vkcompute.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: Vulkan dispatch
+  origin: original
+- id: 208
+  name: metalcompute
+  header: mulib-metalcompute.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: Metal dispatch
+  origin: original
+- id: 209
+  name: wgpucompute
+  header: mulib-wgpucompute.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: WebGPU dispatch
+  origin: original
+- id: 210
+  name: levelzero
+  header: mulib-levelzero.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: Intel Level Zero
+  origin: original
+- id: 211
+  name: spirv
+  header: mulib-spirv.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: SPIR-V modules
+  origin: original
+- id: 212
+  name: ptx
+  header: mulib-ptx.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: PTX emission
+  origin: original
+- id: 213
+  name: gpumem
+  header: mulib-gpumem.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: Device allocation
+  origin: original
+- id: 214
+  name: gpuqueue
+  header: mulib-gpuqueue.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: GPU submission
+  origin: original
+- id: 215
+  name: gpufence
+  header: mulib-gpufence.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: GPU synchronization
+  origin: original
+- id: 216
+  name: gpumodule
+  header: mulib-gpumodule.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: Device program loading
+  origin: original
+- id: 217
+  name: gpucaps
+  header: mulib-gpucaps.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: GPU capabilities
+  origin: original
+- id: 218
+  name: gpucopy
+  header: mulib-gpucopy.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: Async transfers
+  origin: original
+- id: 219
+  name: gpuprofile
+  header: mulib-gpuprofile.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: Device timing
+  origin: original
+- id: 220
+  name: gpucache
+  header: mulib-gpucache.h
+  family: GPU
+  consumers:
+  - ArchCompute
+  purpose: Compiled kernel caching
+  origin: original
+- id: 221
+  name: collective
+  header: mulib-collective.h
+  family: Distributed
+  consumers:
+  - ArchCompute
+  - ArchInfer
+  purpose: Collective operations
+  origin: original
+- id: 222
+  name: allreduce
+  header: mulib-allreduce.h
+  family: Distributed
+  consumers:
+  - ArchCompute
+  - ArchInfer
+  purpose: Distributed reduction
+  origin: original
+- id: 223
+  name: allgather
+  header: mulib-allgather.h
+  family: Distributed
+  consumers:
+  - ArchCompute
+  - ArchInfer
+  purpose: Distributed gathering
+  origin: original
+- id: 224
+  name: reducescatter
+  header: mulib-reducescatter.h
+  family: Distributed
+  consumers:
+  - ArchCompute
+  - ArchInfer
+  purpose: Reduce and partition
+  origin: original
+- id: 225
+  name: alltoall
+  header: mulib-alltoall.h
+  family: Distributed
+  consumers:
+  - ArchCompute
+  - ArchInfer
+  purpose: Pairwise exchange
+  origin: original
+- id: 226
+  name: ringcomm
+  header: mulib-ringcomm.h
+  family: Distributed
+  consumers:
+  - ArchCompute
+  - ArchInfer
+  purpose: Ring transport
+  origin: original
+- id: 227
+  name: treecomm
+  header: mulib-treecomm.h
+  family: Distributed
+  consumers:
+  - ArchCompute
+  - ArchInfer
+  purpose: Tree transport
+  origin: original
+- id: 228
+  name: shmtransport
+  header: mulib-shmtransport.h
+  family: Distributed
+  consumers:
+  - ArchCompute
+  - ArchInfer
+  purpose: Shared memory transport
+  origin: original
+- id: 229
+  name: tcptransport
+  header: mulib-tcptransport.h
+  family: Distributed
+  consumers:
+  - ArchCompute
+  - ArchInfer
+  purpose: TCP transport
+  origin: original
+- id: 230
+  name: rdmatransport
+  header: mulib-rdmatransport.h
+  family: Distributed
+  consumers:
+  - ArchCompute
+  - ArchInfer
+  purpose: RDMA adapter
+  origin: original
+- id: 231
+  name: nccl
+  header: mulib-nccl.h
+  family: Distributed
+  consumers:
+  - ArchCompute
+  - ArchInfer
+  purpose: NVIDIA collectives
+  origin: original
+- id: 232
+  name: rccl
+  header: mulib-rccl.h
+  family: Distributed
+  consumers:
+  - ArchCompute
+  - ArchInfer
+  purpose: AMD collectives
+  origin: original
+- id: 233
+  name: mpiadapter
+  header: mulib-mpiadapter.h
+  family: Distributed
+  consumers:
+  - ArchCompute
+  - ArchInfer
+  purpose: MPI adapter
+  origin: original
+- id: 234
+  name: rendezvous
+  header: mulib-rendezvous.h
+  family: Distributed
+  consumers:
+  - ArchCompute
+  - ArchInfer
+  purpose: Worker discovery
+  origin: original
+- id: 235
+  name: mesh
+  header: mulib-mesh.h
+  family: Distributed
+  consumers:
+  - ArchCompute
+  - ArchInfer
+  purpose: Device meshes
+  origin: original
+- id: 236
+  name: awf
+  header: mulib-awf.h
+  family: Model loading
+  consumers:
+  - ArchWeights
+  - ArchInfer
+  purpose: Native weight container
+  origin: addition
+- id: 237
+  name: shardindex
+  header: mulib-shardindex.h
+  family: Model loading
+  consumers:
+  - ArchWeights
+  - ArchInfer
+  purpose: Tensor to shard lookup
+  origin: addition
+- id: 238
+  name: weightmap
+  header: mulib-weightmap.h
+  family: Model loading
+  consumers:
+  - ArchWeights
+  - ArchInfer
+  purpose: Logical parameter aliases
+  origin: addition
+- id: 239
+  name: weightcheck
+  header: mulib-weightcheck.h
+  family: Model loading
+  consumers:
+  - ArchWeights
+  - ArchInfer
+  purpose: Validate dtype and shape
+  origin: addition
+- id: 240
+  name: lazyload
+  header: mulib-lazyload.h
+  family: Model loading
+  consumers:
+  - ArchWeights
+  - ArchInfer
+  purpose: Deferred materialization
+  origin: addition
+- id: 241
+  name: readplan
+  header: mulib-readplan.h
+  family: Model loading
+  consumers:
+  - ArchWeights
+  - ArchInfer
+  purpose: Coalesce file ranges
+  origin: addition
+- id: 242
+  name: vocab
+  header: mulib-vocab.h
+  family: Model loading
+  consumers:
+  - ArchWeights
+  - ArchInfer
+  purpose: Token ID tables
+  origin: addition
+- id: 243
+  name: pretoken
+  header: mulib-pretoken.h
+  family: Model loading
+  consumers:
+  - ArchWeights
+  - ArchInfer
+  purpose: Split text before BPE
+  origin: addition
+- id: 244
+  name: mergerank
+  header: mulib-mergerank.h
+  family: Model loading
+  consumers:
+  - ArchWeights
+  - ArchInfer
+  purpose: BPE pair priorities
+  origin: addition
+- id: 245
+  name: specialtoken
+  header: mulib-specialtoken.h
+  family: Model loading
+  consumers:
+  - ArchWeights
+  - ArchInfer
+  purpose: Reserved token matching
+  origin: addition
+- id: 246
+  name: posembed
+  header: mulib-posembed.h
+  family: Inference runtime
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Learned position lookup
+  origin: addition
+- id: 247
+  name: kvbudget
+  header: mulib-kvbudget.h
+  family: Inference runtime
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Estimate cache bytes
+  origin: addition
+- id: 248
+  name: prefixcache
+  header: mulib-prefixcache.h
+  family: Inference runtime
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Match cached prompts
+  origin: addition
+- id: 249
+  name: batchpack
+  header: mulib-batchpack.h
+  family: Inference runtime
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Pack ragged requests
+  origin: addition
+- id: 250
+  name: seqstate
+  header: mulib-seqstate.h
+  family: Inference runtime
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Track sequence positions
+  origin: addition
+- id: 251
+  name: stopmatch
+  header: mulib-stopmatch.h
+  family: Inference runtime
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Streaming stop strings
+  origin: addition
+- id: 252
+  name: beamselect
+  header: mulib-beamselect.h
+  family: Inference runtime
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Rank beam candidates
+  origin: addition
+- id: 253
+  name: logprob
+  header: mulib-logprob.h
+  family: Inference runtime
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Token log probabilities
+  origin: addition
+- id: 254
+  name: grammarfilter
+  header: mulib-grammarfilter.h
+  family: Inference runtime
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Filter invalid token continuations
+  origin: addition
+- id: 255
+  name: streamdecode
+  header: mulib-streamdecode.h
+  family: Inference runtime
+  consumers:
+  - ArchInfer
+  - ArchHarness
+  purpose: Assemble incremental UTF-8 output
+  origin: addition
+- id: 256
+  name: polyhedra
+  header: mulib-polyhedra.h
+  family: Affine domains
+  consumers:
+  - ArchTensors
+  purpose: Integer half-spaces, intersection and bounded lattice point enumeration
+  origin: requested_extra

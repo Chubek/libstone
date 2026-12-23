@@ -16,9 +16,12 @@ extern "C" {
    SHL supports integers. Equality uses native SOM messages. CALL uses
    the native SOM message protocol, including one-based at:.
 
-   HASH, CLASS, DEFINE and BLOCKCALL are outside this execution profile
-   and fail when reached. An entry frame cannot have captured locals.
-   Budget counts IR instructions; sends use the VM's execution limits. */
+   HASH preserves key insertion order and supports indexed lookup and update.
+   CLASS declares or reopens a VM class. DEFINE installs a method and
+   returns its selector as a symbol. Installed methods retain their IR in vm.
+   BLOCKCALL runs synchronous iterator blocks with lexical local bindings.
+   An entry frame cannot have captured locals. Budget counts IR instructions
+   across nested IR calls; native sends use the VM's execution limits. */
 som_value som_ir_run(som_vm *vm,const som_ir_module *module,size_t function,
                      som_value self,size_t argc,const som_value *argv,size_t budget);
 

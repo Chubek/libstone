@@ -1,7 +1,9 @@
-#include "som_ir_vm.h"
+#include "ir_internal.h"
 #include "som_sdk.h"
 #include <math.h>
 #include <string.h>
+
+enum { IR_SELF, IR_ITERATOR_RESULT, IR_ITERATOR_ITEM, IR_FRAME_ROOTS };
 
 static int truthy(som_vm *vm,som_value value){
     return value!=som_nil(vm) && value!=som_bool(vm,0);
@@ -90,11 +92,11 @@ static som_value concatenate_arrays(som_vm *vm,som_value left,som_value right){
 
 static som_value binary(som_vm *vm,som_ir_opcode op,som_value left,som_value right){
     if(op==SOM_IR_EQ || op==SOM_IR_NE)
-        return som_send(vm,left,op==SOM_IR_EQ?"=":"<>",1,&right);
+        return som_ir_send(vm,left,op==SOM_IR_EQ?"=":"<>",1,&right);
     if(op==SOM_IR_ADD && som_type(left)==SOM_ARRAY && som_type(right)==SOM_ARRAY)
         return concatenate_arrays(vm,left,right);
     if(som_type(left)==SOM_STRING && som_type(right)==SOM_STRING){
-        if(op==SOM_IR_ADD)return som_send(vm,left,"concatenate:",1,&right);
+        if(op==SOM_IR_ADD)return som_ir_send(vm,left,"concatenate:",1,&right);
         if(op>=SOM_IR_LT && op<=SOM_IR_GE){
             size_t left_size,right_size;
             const char *l=som_get_string_bytes(left,&left_size);
@@ -153,6 +155,7 @@ static som_value unary(som_vm *vm,som_ir_opcode op,som_value operand){
 }
 
 static som_value index_value(som_vm *vm,som_value target,som_value key,som_value assigned){
+    if(som_ir_is_hash(vm,target))return som_ir_hash_index(vm,target,key,assigned);
     int64_t index;
     som_kind kind=som_type(target);
     if(!som_get_int(key,&index) || (kind!=SOM_ARRAY && (kind!=SOM_STRING || assigned)))
@@ -176,25 +179,159 @@ static som_value index_value(som_vm *vm,som_value target,som_value key,som_value
     return som_string_bytes(vm,text+offset,1);
 }
 
-som_value som_ir_run(som_vm *vm,const som_ir_module *m,size_t id,
-                     som_value self,size_t argc,const som_value *argv,size_t budget){
-    if(!vm)return NULL;
-    som_ir_report check=som_ir_verify(m);
-    if(check.error)return som_fail(vm,check.error);
-    if(id>=m->nf || !self || (argc && !argv))return som_fail(vm,"invalid IR invocation");
-    const som_ir_func *f=m->funcs+id;
-    if(f->captured || argc!=f->arity || f->locals>=SIZE_MAX-check.peak)
-        return som_fail(vm,"invalid IR frame");
-    som_value *locals=calloc(f->locals+check.peak+1,sizeof(*locals));
-    if(!locals)return som_fail(vm,"IR frame allocation failed");
-    som_value *stack=locals+f->locals,result=NULL;
-    size_t *marks=NULL,nmarks=0,mark_capacity=0;
-    for(size_t i=0;i<f->locals;i++){
-        locals[i]=i<argc?argv[i]:som_nil(vm);
-        if(!locals[i]){som_fail(vm,"null IR argument");goto done;}
+static const char *ir_name(som_vm *vm,const som_ir_text *text){
+    if(memchr(text->p,0,text->n)){
+        som_fail(vm,"embedded NUL in SOM name");
+        return NULL;
     }
+    return som_get_string(som_symbol_bytes(vm,text->p,text->n));
+}
+
+static int table_offset(size_t *size,size_t *offset,size_t count,size_t item,size_t align){
+    size_t padding=(align-*size%align)%align;
+    if(padding>SIZE_MAX-*size)return 0;
+    *offset=*size+padding;
+    if(count>(SIZE_MAX-*offset)/item)return 0;
+    *size=*offset+count*item;
+    return 1;
+}
+
+/* A persistent method may outlive the caller's original IR tables and texts. */
+static SomIRCode *retain_code(som_vm *vm,const som_ir_module *m,size_t peak){
+    size_t size=sizeof(SomIRCode),code,texts,funcs,classes;
+    if(!table_offset(&size,&code,m->nc,sizeof(*m->code),_Alignof(som_ir_insn)) ||
+       !table_offset(&size,&texts,m->nt,sizeof(*m->texts),_Alignof(som_ir_text)) ||
+       !table_offset(&size,&funcs,m->nf,sizeof(*m->funcs),_Alignof(som_ir_func)) ||
+       !table_offset(&size,&classes,m->nk,sizeof(*m->classes),_Alignof(som_ir_class))){
+        som_fail(vm,"IR module too large");
+        return NULL;
+    }
+    size_t bytes=size;
+    for(size_t i=0;i<m->nt;i++){
+        if(m->texts[i].n>=SIZE_MAX-size){
+            som_fail(vm,"IR text table too large");
+            return NULL;
+        }
+        size+=m->texts[i].n+1;
+    }
+    char *storage=som_ir_alloc(vm,size);
+    SomIRCode *owned=(SomIRCode *)storage;
+    owned->peak=peak;
+    owned->module=(som_ir_module){
+        .code=memcpy(storage+code,m->code,m->nc*sizeof(*m->code)),.nc=m->nc,
+        .texts=(som_ir_text *)(storage+texts),.nt=m->nt,
+        .funcs=memcpy(storage+funcs,m->funcs,m->nf*sizeof(*m->funcs)),.nf=m->nf,
+        .classes=(som_ir_class *)(storage+classes),.nk=m->nk
+    };
+    if(m->nk)memcpy(owned->module.classes,m->classes,m->nk*sizeof(*m->classes));
+    for(size_t i=0;i<m->nt;i++){
+        size_t length=m->texts[i].n;
+        char *text=memcpy(storage+bytes,m->texts[i].p,length);
+        text[length]=0;
+        owned->module.texts[i]=(som_ir_text){text,length};
+        bytes+=length+1;
+    }
+    return owned;
+}
+
+static som_value define_method(som_vm *vm,SomIRRun *run,som_value self,size_t id){
+    const som_ir_module *m=run->module;
+    const som_ir_func *f=m->funcs+id;
+    const char *name=ir_name(vm,m->texts+f->name);
+    if(!name)return NULL;
+    som_value owner=NULL;
+    if(f->owner!=SIZE_MAX){
+        const char *class_name=ir_name(vm,m->texts+m->classes[f->owner].name);
+        if(!class_name)return NULL;
+        owner=som_global(vm,class_name);
+        if(som_type(owner)!=SOM_CLASS)return som_fail(vm,"undefined IR method owner");
+    }
+    if(!run->owned)run->owned=retain_code(vm,m,run->peak);
+    return run->owned?som_ir_define(vm,self,name,owner,run->owned,id):NULL;
+}
+
+static som_value block_call(som_vm *vm,SomIRFrame *frame,size_t id,som_value *locals,
+                            const char *name,som_value receiver,size_t argc,const som_value *argv){
+    SomIRRun *run=frame->run;
+    som_value self=frame->slots[IR_SELF],*temporary=frame->slots+IR_ITERATOR_RESULT;
+    int64_t times;
+    if(!strcmp(name,"times") && som_get_int(receiver,&times)){
+        if(argc)return som_fail(vm,"wrong argument count for times");
+        for(int64_t i=0;i<times;i++){
+            som_value index=som_int(vm,i);
+            if(!index || !som_ir_frame(vm,run,id,self,1,&index,locals))return NULL;
+            if(som_ir_returning(vm))break;
+        }
+        return receiver;
+    }
+    int each=!strcmp(name,"each");
+    int hash=som_ir_is_hash(vm,receiver);
+    if(each && hash){
+        if(argc)return som_fail(vm,"wrong argument count for each");
+        size_t count=som_ir_hash_size(receiver);
+        for(size_t i=0;i<count;i++){
+            som_value items=som_ir_hash_items(receiver);
+            som_value pair[]={som_at(items,2*i+1),som_at(items,2*i+2)};
+            if(!som_ir_frame(vm,run,id,self,2,pair,locals))return NULL;
+            if(som_ir_returning(vm))break;
+        }
+        return receiver;
+    }
+    int map=!strcmp(name,"map") || !strcmp(name,"collect");
+    int select=!strcmp(name,"select");
+    int reduce=!strcmp(name,"reduce") || !strcmp(name,"inject");
+    if(som_type(receiver)!=SOM_ARRAY || !(each || map || select || reduce))
+        return som_fail(vm,"method does not support a block");
+    if(argc>(size_t)reduce)return som_fail(vm,"wrong argument count for array iterator");
+    size_t count=som_length(receiver),i=0,length=0;
+    if(map || select){
+        *temporary=som_array(vm,count);
+        if(!*temporary)return NULL;
+    }else if(reduce){
+        *temporary=argc?argv[0]:som_nil(vm);
+        if(!argc && count)*temporary=som_at(receiver,++i);
+    }
+    for(;i<count && i<som_length(receiver);i++){
+        som_value item=som_at(receiver,i+1);
+        frame->slots[IR_ITERATOR_ITEM]=item;
+        som_value args[]={reduce?*temporary:item,item};
+        som_value result=som_ir_frame(vm,run,id,self,reduce?2:1,args,locals);
+        if(!result)return NULL;
+        if(som_ir_returning(vm))break;
+        if(reduce)*temporary=result;
+        else if(map || (select && truthy(vm,result)))som_put(*temporary,++length,map?result:item);
+    }
+    som_value result=receiver;
+    if(map || select){
+        som_ir_array_truncate(*temporary,length);
+        result=*temporary;
+    }else if(reduce)result=*temporary;
+    *temporary=NULL;
+    frame->slots[IR_ITERATOR_ITEM]=NULL;
+    return result;
+}
+
+som_value som_ir_frame(som_vm *vm,SomIRRun *run,size_t id,som_value self,
+                      size_t argc,const som_value *argv,som_value *capture){
+    const som_ir_module *m=run->module;
+    const som_ir_func *f=m->funcs+id;
+    if((!capture && (f->captured || argc!=f->arity)) || run->peak>SIZE_MAX-IR_FRAME_ROOTS ||
+       f->locals>SIZE_MAX-IR_FRAME_ROOTS-run->peak)
+        return som_fail(vm,"invalid IR frame");
+    SomIRFrame *frame=som_ir_push(vm,run,IR_FRAME_ROOTS+f->locals+run->peak);
+    if(!frame)return NULL;
+    frame->slots[IR_SELF]=self;
+    som_value *locals=frame->slots+IR_FRAME_ROOTS;
+    som_value *stack=locals+f->locals,result=NULL;
+    size_t nmarks=0,mark_capacity=0;
+    size_t copy=argc<f->arity?argc:f->arity;
+    for(size_t i=0;i<f->locals;i++)locals[i]=som_nil(vm);
+    if(f->captured)memcpy(locals,capture,f->captured*sizeof(*locals));
+    if(copy)memcpy(locals+f->captured,argv,copy*sizeof(*locals));
     size_t pc=f->entry,sp=0;
-    while(budget--){
+    while(*run->budget){
+        --*run->budget;
+        frame->live=IR_FRAME_ROOTS+f->locals+sp;
         const som_ir_insn *x=m->code+pc++;
         size_t a=x->a;
         som_value value=NULL;
@@ -214,6 +351,10 @@ som_value som_ir_run(som_vm *vm,const som_ir_module *m,size_t id,
             for(size_t i=0;value && i<a;i++)
                 if(!som_put(value,i+1,stack[sp+i]))value=som_fail(vm,"invalid array item");
             break;
+        case SOM_IR_HASH:
+            sp-=a*2;
+            value=som_ir_hash(vm,a,stack+sp);
+            break;
         case SOM_IR_INDEX:case SOM_IR_SETINDEX:{
             som_value assigned=x->op==SOM_IR_SETINDEX?stack[--sp]:NULL;
             sp-=2;
@@ -228,25 +369,32 @@ som_value som_ir_run(som_vm *vm,const som_ir_module *m,size_t id,
         case SOM_IR_NEG:case SOM_IR_POS:case SOM_IR_NOT:
             value=unary(vm,x->op,stack[--sp]);
             break;
-        case SOM_IR_STRING:case SOM_IR_SYMBOL:case SOM_IR_CONST:case SOM_IR_IVGET:
-        case SOM_IR_IVSET:case SOM_IR_CALL:{
-            const char *name=m->texts[a].p;
-            size_t length=m->texts[a].n;
-            if(x->op==SOM_IR_STRING)value=som_string_bytes(vm,name,length);
-            else if(x->op==SOM_IR_SYMBOL)value=som_symbol_bytes(vm,name,length);
-            else if(memchr(name,0,length)){som_fail(vm,"embedded NUL in SOM name");goto done;}
-            else if(x->op==SOM_IR_CONST){
+        case SOM_IR_STRING:value=som_string_bytes(vm,m->texts[a].p,m->texts[a].n);break;
+        case SOM_IR_SYMBOL:value=som_symbol_bytes(vm,m->texts[a].p,m->texts[a].n);break;
+        case SOM_IR_CLASS:{
+            const som_ir_class *c=m->classes+a;
+            const char *name=ir_name(vm,m->texts+c->name),*parent=NULL;
+            if(!name)goto done;
+            if(c->parent!=SIZE_MAX && !(parent=ir_name(vm,m->texts+c->parent)))goto done;
+            value=som_ir_declare_class(vm,name,parent);
+            break;}
+        case SOM_IR_DEFINE:
+            value=define_method(vm,run,self,a);
+            break;
+        case SOM_IR_CONST:case SOM_IR_IVGET:case SOM_IR_IVSET:case SOM_IR_CALL:case SOM_IR_BLOCKCALL:{
+            const char *name=ir_name(vm,m->texts+a);
+            if(!name)goto done;
+            if(x->op==SOM_IR_CONST){
                 value=som_global(vm,name);
                 if(!value)som_fail(vm,"unknown IR global");
             }else if(x->op==SOM_IR_IVGET){
-                value=som_field(self,name);
-                if(!value)som_fail(vm,"unknown IR field");
+                value=som_ir_field(vm,self,name,NULL);
             }else if(x->op==SOM_IR_IVSET){
-                if(som_set_field(self,name,stack[sp-1]))continue;
-                som_fail(vm,"invalid IR field assignment");
+                if(som_ir_field(vm,self,name,stack[sp-1]))continue;
             }else{
                 sp-=1+x->b;
-                value=som_send(vm,stack[sp],name,x->b,stack+sp+1);
+                value=x->op==SOM_IR_CALL?som_ir_send(vm,stack[sp],name,x->b,stack+sp+1):
+                    block_call(vm,frame,(size_t)x->integer,locals,name,stack[sp],x->b,stack+sp+1);
             }
             break;}
         case SOM_IR_JUMP:pc=a;continue;
@@ -261,26 +409,41 @@ som_value som_ir_run(som_vm *vm,const som_ir_module *m,size_t id,
             if(nmarks==mark_capacity){
                 /* The verifier bounds nesting by the number of instructions. */
                 size_t capacity=mark_capacity?mark_capacity*2:4;
-                size_t *grown=realloc(marks,capacity*sizeof(*marks));
-                if(!grown){som_fail(vm,"IR loop allocation failed");goto done;}
-                marks=grown;
+                if(!som_ir_reserve_marks(vm,frame,capacity))goto done;
                 mark_capacity=capacity;
             }
-            marks[nmarks++]=sp;
+            frame->marks[nmarks++]=sp;
             continue;
         case SOM_IR_REWIND:case SOM_IR_UNLOOP:
-            sp=marks[nmarks-1];
+            sp=frame->marks[nmarks-1];
             if(x->op==SOM_IR_UNLOOP)nmarks--;
             continue;
         case SOM_IR_RETURN:result=stack[sp-1];goto done;
-        default:som_fail(vm,"operation outside SOM message profile");goto done;
+        default:som_fail(vm,"invalid IR opcode");goto done;
         }
         if(!value)goto done;
+        if(som_ir_returning(vm)){result=som_nil(vm);goto done;}
         stack[sp++]=value;
     }
     som_fail(vm,"IR step limit");
  done:
-    free(marks);
-    free(locals);
+    if(f->captured)memcpy(capture,locals,f->captured*sizeof(*locals));
+    som_ir_pop(vm);
     return result;
+}
+
+som_value som_ir_run(som_vm *vm,const som_ir_module *m,size_t id,
+                     som_value self,size_t argc,const som_value *argv,size_t budget){
+    if(!vm)return NULL;
+    som_ir_report check=som_ir_verify(m);
+    if(check.error)return som_fail(vm,check.error);
+    if(id>=m->nf || !som_ir_owns(vm,self) || (argc && !argv))
+        return som_fail(vm,"invalid IR invocation");
+    const som_ir_func *f=m->funcs+id;
+    if(f->captured || argc!=f->arity)return som_fail(vm,"invalid IR frame");
+    for(size_t i=0;i<argc;i++)
+        if(!som_ir_owns(vm,argv[i]))return som_fail(vm,"invalid IR argument");
+    SomIRRun run={m,check.peak,&budget,NULL};
+    SomIRInvocation invocation={&run,id};
+    return som_ir_execute(vm,&invocation,self,argc,argv);
 }
