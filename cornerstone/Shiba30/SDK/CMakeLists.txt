@@ -11,7 +11,9 @@ install(DIRECTORY include/shiba30 DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 
 if(SHIBA30_BUILD_TESTS)
   enable_testing()
-  foreach(name IN ITEMS core pipeline)
+  foreach(name IN ITEMS core pipeline closure_dependence_standalone
+      dominance_environ flow_externality loop_intensionality_helpers
+      memory_scope_standalone typemap_standalone)
     add_executable(shiba30_sdk_${name} tests/${name}.cpp)
     target_link_libraries(shiba30_sdk_${name} PRIVATE Shiba30::sdk)
     add_test(NAME shiba.sdk.${name} COMMAND shiba30_sdk_${name})
