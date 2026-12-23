@@ -1,0 +1,88 @@
+#---------------------------------------------------------------------------
+#  Doxyfile.in for Moonpie (template processed by CMake)
+#---------------------------------------------------------------------------
+
+PROJECT_NAME           = "Moonpie"
+PROJECT_NUMBER         = "@MOONPIE_VERSION@"
+PROJECT_BRIEF          = "Header-only C++ implementation of Lua 5.4 with AOT compilation"
+
+OUTPUT_DIRECTORY       = "@CMAKE_BINARY_DIR@/doc"
+CREATE_SUBDIRS         = YES
+
+INPUT                  = @MOONPIE_DOXY_INPUT_PATHS@
+FILE_PATTERNS          = *.h *.hpp *.cpp *.cc *.cxx *.ipp *.tpp *.dox
+RECURSIVE              = YES
+EXCLUDE_PATTERNS       = */third_party/* */build/*
+
+OPTIMIZE_OUTPUT_FOR_C  = NO
+BUILTIN_STL_SUPPORT    = YES
+JAVADOC_AUTOBRIEF      = YES
+
+EXTRACT_ALL            = YES
+EXTRACT_PRIVATE        = NO
+EXTRACT_STATIC         = NO
+EXTRACT_LOCAL_CLASSES  = YES
+EXTRACT_ANON_NSPACES   = YES
+
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = NO
+
+PREDEFINED             = \
+    MOONPIE_HEADER_ONLY=1 \
+    LUA_VERSION_5_4=1
+
+#---------------------------------------------------------------------------
+#  Graphviz / Diagrams
+#---------------------------------------------------------------------------
+
+HAVE_DOT               = YES
+DOT_NUM_THREADS        = 4
+DOT_IMAGE_FORMAT       = svg
+INTERACTIVE_SVG        = YES
+CLASS_DIAGRAMS         = YES
+UML_LOOK               = YES
+
+#---------------------------------------------------------------------------
+#  HTML
+#---------------------------------------------------------------------------
+
+GENERATE_HTML          = YES
+HTML_OUTPUT            = html
+HTML_TIMESTAMP         = YES
+HTML_DYNAMIC_SECTIONS  = YES
+
+#---------------------------------------------------------------------------
+#  XML (for external tools)
+#---------------------------------------------------------------------------
+
+GENERATE_XML           = YES
+XML_OUTPUT             = xml
+
+#---------------------------------------------------------------------------
+#  Layout
+#---------------------------------------------------------------------------
+
+LAYOUT_FILE            = "@CMAKE_SOURCE_DIR@/doc/DoxygenLayout.xml"
+
+#---------------------------------------------------------------------------
+#  Aliases for code grouping
+#---------------------------------------------------------------------------
+
+ALIASES += astnode="\\ingroup ast_nodes"
+ALIASES += irnode="\\ingroup ir_nodes"
+ALIASES += luaapi="\\ingroup lua_api"
+ALIASES += pegparse="\\ingroup parsing"
+ALIASES += jitpass="\\ingroup jit_passes"
+ALIASES += bytecode="\\ingroup bytecode"
+ALIASES += pattern="\\ingroup pattern_matching"
+
+#---------------------------------------------------------------------------
+#  Quiet / warnings
+#---------------------------------------------------------------------------
+
+QUIET                  = NO
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+WARN_LOGFILE           = "@CMAKE_BINARY_DIR@/doxygen-warnings.log"

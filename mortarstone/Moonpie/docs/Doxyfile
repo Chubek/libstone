@@ -1,0 +1,129 @@
+#---------------------------------------------------------------------------
+# Project related configuration options
+#---------------------------------------------------------------------------
+
+PROJECT_NAME           = "Moonpie"
+PROJECT_NUMBER         = "0.1.0"
+PROJECT_BRIEF          = "Header-only C++ implementation of Lua 5.4 with AOT compilation"
+PROJECT_LOGO           =
+OUTPUT_DIRECTORY       = doc/output
+CREATE_SUBDIRS         = YES
+
+OPTIMIZE_OUTPUT_FOR_C  = NO
+OPTIMIZE_OUTPUT_JAVA   = NO
+OPTIMIZE_FOR_FORTRAN   = NO
+OPTIMIZE_OUTPUT_VHDL   = NO
+OPTIMIZE_OUTPUT_SLICE  = NO
+
+# We’re documenting modern C++ template-heavy code
+OPTIMIZE_OUTPUT_FOR_C  = NO
+BUILTIN_STL_SUPPORT    = YES
+EXTRACT_ALL            = YES
+EXTRACT_PRIVATE        = NO
+EXTRACT_STATIC         = NO
+EXTRACT_LOCAL_CLASSES  = YES
+EXTRACT_ANON_NSPACES   = YES
+
+#---------------------------------------------------------------------------
+# Build related configuration options
+#---------------------------------------------------------------------------
+
+QUIET                  = NO
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+WARN_NO_PARAMDOC       = NO
+
+WARN_LOGFILE           = doxygen-warnings.log
+
+INPUT                  = ../include ../src ../tests .
+
+FILE_PATTERNS          = *.h *.hpp *.hxx *.hh *.cpp *.cc *.cxx *.ipp *.tpp *.dox
+RECURSIVE              = YES
+EXCLUDE_PATTERNS       = */build/* */cmake-*/* */third_party/*
+
+# If Moonpie has embedded Lua examples or scripts:
+EXTENSION_MAPPING      = lua=C++
+
+#---------------------------------------------------------------------------
+# Source code parsing configuration
+#---------------------------------------------------------------------------
+
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = NO
+PREDEFINED             = \
+    MOONPIE_HEADER_ONLY=1 \
+    LUA_VERSION_5_4=1
+
+# If you use a lot of template metaprogramming (Brigand, etc.):
+TEMPLATE_RELATIONS     = YES
+CALL_GRAPH             = YES
+CALLER_GRAPH           = YES
+HAVE_DOT               = YES
+DOT_NUM_THREADS        = 4
+CLASS_DIAGRAMS         = YES
+
+#---------------------------------------------------------------------------
+# Documentation structure configuration
+#---------------------------------------------------------------------------
+
+JAVADOC_AUTOBRIEF      = YES
+QT_AUTOBRIEF           = NO
+MULTILINE_CPP_IS_BRIEF = NO
+
+TAB_SIZE               = 4
+ALIASES                += astnode="\\ingroup ast_nodes"
+ALIASES                += irnode="\\ingroup ir_nodes"
+ALIASES                += luaapi="\\ingroup lua_api"
+ALIASES                += jitpass="\\ingroup jit_passes"
+ALIASES                += bytecode="\\ingroup bytecode"
+ALIASES                += pegparse="\\ingroup parsing"
+ALIASES                += pattern="\\ingroup pattern_matching"
+
+#---------------------------------------------------------------------------
+# Build output formats
+#---------------------------------------------------------------------------
+
+GENERATE_HTML          = YES
+HTML_OUTPUT            = html
+HTML_TIMESTAMP         = YES
+HTML_DYNAMIC_SECTIONS  = YES
+
+GENERATE_LATEX         = NO
+GENERATE_MAN           = NO
+GENERATE_RTF           = NO
+GENERATE_XML           = YES
+XML_OUTPUT             = xml
+
+#---------------------------------------------------------------------------
+# Dot/GraphViz options
+#---------------------------------------------------------------------------
+
+DOT_FONTNAME           = Helvetica
+DOT_FONTSIZE           = 10
+INTERACTIVE_SVG        = YES
+DOT_IMAGE_FORMAT       = svg
+UML_LOOK               = YES
+UML_LIMIT_NUM_FIELDS   = 25
+
+#---------------------------------------------------------------------------
+# Diagrams and grouping
+#---------------------------------------------------------------------------
+
+ENABLE_PREPROCESSING   = YES
+ALPHABETICAL_INDEX     = YES
+GENERATE_TREEVIEW      = YES
+
+# Grouping
+ENABLE_GROUPING        = YES
+DISTRIBUTE_GROUP_DOC   = YES
+GROUP_NESTED_COMPOUNDS = YES
+
+#---------------------------------------------------------------------------
+# Warnings for undocumented API (optional stricter mode)
+#---------------------------------------------------------------------------
+
+# Set to YES later to enforce documentation coverage
+# WARN_IF_UNDOCUMENTED   = YES
+# EXTRACT_ALL            = NO

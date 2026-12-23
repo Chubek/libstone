@@ -1,0 +1,14 @@
+// Moonpie IDL Language example
+module math {
+    interface Calculator {
+        int add(int a, int b);
+        double multiply(double x, double y);
+    }
+    
+    enum Operation {
+        Add,
+        Subtract,
+        Multiply,
+        Divide
+    }
+}
