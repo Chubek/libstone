@@ -95,6 +95,24 @@ Call validate after manual edits. The pipeline checks contracts after each
 pass. IR adapters can clear_ir, emit instructions and connect them with
 named relations. See [core tests](tests/core.cpp) and [pipeline tests](tests/pipeline.cpp).
 
+## Native shards
+
+Call `session.load_shard("/path/to/shard.so")` before compiling. Tourchstone
+Dynload opens the library, and Shiba30 resolves its `shiba30_shard_v1` entry
+point. Export that function using the C ABI in
+[`shiba30_shard.h`](../include/shiba30_shard.h). Its dispatch table names the
+shard and lists its passes with their phases. A pass receives a borrowed
+context and a host function table for AST, IR, source, and diagnostic
+operations; the shard can use that table without linking against `libshiba30`.
+
+Passes run in registration order within each phase, alongside `session.on`
+passes. They follow the same pipeline rules, including when desugaring runs.
+Names must be unique within the session. A rejected load registers no passes;
+a successful load stays active across translations until the session is
+destroyed. Shards are trusted native code, independent of Lua plugins and the
+script enable/disable setting. See [the test shard](tests/shard_fixture.c) for
+a minimal implementation.
+
 ## Ownership and failures
 
 A noncopyable, nonmovable session owns its context and registered callables.

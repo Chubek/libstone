@@ -1,5 +1,6 @@
 #pragma once
 #include <shiba30.h>
+#include <shiba30_shard.h>
 #include <exception>
 #include <fstream>
 #include <functional>
@@ -253,6 +254,11 @@ public:
     }
     // Lower extension nodes before built-in C23 semantic analysis.
     session& desugar(pass fn) { return on(SH_DESUGAR, std::move(fn)); }
+    session& load_shard(const string& path) {
+        if (path.find('\0') != string::npos) throw error("invalid shard library path");
+        check(sh_load_shard(native(), path.c_str()));
+        return *this;
+    }
     session& on(sh_phase phase, pass fn) {
         if (!fn) throw error("empty pass");
         passes.push_back(std::move(fn));

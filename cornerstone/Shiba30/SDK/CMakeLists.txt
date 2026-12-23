@@ -21,4 +21,18 @@ if(SHIBA30_BUILD_TESTS)
   add_executable(shiba30_sdk_send examples/send.cpp)
   target_link_libraries(shiba30_sdk_send PRIVATE Shiba30::sdk)
   add_test(NAME shiba.sdk.send COMMAND shiba30_sdk_send)
+  foreach(fixture IN ITEMS shard_fixture invalid_shard_fixture incompatible_shard_fixture)
+    add_library(shiba30_sdk_${fixture} MODULE tests/shard_fixture.c)
+    target_compile_features(shiba30_sdk_${fixture} PRIVATE c_std_11)
+    target_include_directories(shiba30_sdk_${fixture} PRIVATE ../include)
+  endforeach()
+  target_compile_definitions(shiba30_sdk_invalid_shard_fixture PRIVATE SHIBA30_INVALID_SHARD)
+  target_compile_definitions(shiba30_sdk_incompatible_shard_fixture PRIVATE SHIBA30_INCOMPATIBLE_SHARD)
+  add_executable(shiba30_sdk_shard tests/shard.cpp)
+  target_link_libraries(shiba30_sdk_shard PRIVATE Shiba30::sdk)
+  add_dependencies(shiba30_sdk_shard shiba30_sdk_shard_fixture shiba30_sdk_invalid_shard_fixture
+    shiba30_sdk_incompatible_shard_fixture)
+  add_test(NAME shiba.sdk.shard COMMAND shiba30_sdk_shard
+    $<TARGET_FILE:shiba30_sdk_shard_fixture> $<TARGET_FILE:shiba30_sdk_invalid_shard_fixture>
+    $<TARGET_FILE:shiba30_sdk_incompatible_shard_fixture>)
 endif()

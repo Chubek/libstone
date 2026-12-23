@@ -173,7 +173,7 @@ install(TARGETS shiba30 shiba30_app EXPORT Shiba30Targets
   RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(TARGETS shiba30_lua shiba30_tcl ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(FILES include/shiba30.h include/shiba30_app.h include/shiba30_lua.h
-  include/shiba30_pp.h include/shiba30_plugin.h
+  include/shiba30_pp.h include/shiba30_plugin.h include/shiba30_shard.h
   DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(FILES "${shiba30_pipeline}" DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30")
 install(DIRECTORY examples/contracts DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30/examples")

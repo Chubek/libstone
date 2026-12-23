@@ -56,6 +56,7 @@ inline const char *atx_slot_name(sh_slot slot) {
     return slot == SH_DECLARATION ? "declaration" : slot == SH_STATEMENT ? "statement" : "primary";
 }
 struct Atx;
+struct Shard;
 struct ChildContract {
     string kind, text;
     bool checkText;
@@ -75,6 +76,7 @@ struct sh_context {
     bool semanticAnalysis = false;
     vector<string> includes, defines;
     std::map<std::pair<sh_hook, string>, Handler> hooks;
+    std::map<string, std::shared_ptr<Shard>> shards;
     std::map<sh_phase, vector<std::pair<sh_pass, void *>>> passes;
     std::deque<string> luaStages;
     std::map<string, string> luaPlugins;

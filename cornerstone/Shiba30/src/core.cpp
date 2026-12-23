@@ -1,9 +1,28 @@
 #include "internal.hpp"
 #include "shiba30_plugin.h"
+#include "shiba30_shard.h"
 #include <cstring>
+#include <dynload.hpp>
 #include <type_traits>
 
+struct Shard {
+    tdyn::Library library;
+    vector<sh_shard_pass_v1> passes;
+};
+
 namespace {
+constexpr sh_shard_host_v1 shardHost{
+    SH_SHARD_ABI_VERSION, sizeof(sh_shard_host_v1), sh_fail, sh_source, sh_location,
+    sh_pragma_count, sh_pragma_at, sh_count, sh_root, sh_get, sh_walk, sh_add,
+    sh_set_root, sh_rewrite, sh_replace, sh_clear_ir, sh_emit, sh_connect,
+    sh_instruction_count, sh_instruction_at, sh_edge_count, sh_edge_at, sh_reachable
+};
+
+int runShardPass(sh_context *c, void *data) {
+    auto &pass = *static_cast<const sh_shard_pass_v1 *>(data);
+    return pass.run(c, &shardHost) == 1;
+}
+
 // C callers can pass values outside a C++ enum's range.
 template <class E> bool inRange(const E &value, E first, E last) {
     std::underlying_type_t<E> raw;
@@ -152,6 +171,37 @@ int sh_add_pass(sh_context *c, sh_phase phase, sh_pass pass, void *user) {
     return configure(c, [&] {
         require(inRange(phase, SH_ANALYZE, SH_DESUGAR) && pass, "invalid pass");
         c->passes[phase].emplace_back(pass, user);
+    });
+}
+int sh_load_shard(sh_context *c, const char *path) {
+    return configure(c, [&] {
+        require(path && *path, "missing shard library path");
+        CallbackScope locked(*c);
+        auto library = tdyn::Library::open(path);
+        auto entry = library.symbol<sh_shard_entry_v1>(SH_SHARD_SYMBOL);
+        require(entry != nullptr, "null shard entry point");
+        const auto *dispatch = entry();
+        require(dispatch && dispatch->version == SH_SHARD_ABI_VERSION &&
+                    dispatch->size >= sizeof(sh_shard_dispatch_v1),
+                "incompatible Shiba30 shard dispatch table");
+        require(dispatch->name && *dispatch->name, "missing shard name");
+        string name = dispatch->name;
+        require(!c->shards.contains(name), "shard already loaded: " + name);
+        require(dispatch->passes && dispatch->pass_count, "shard has no passes: " + name);
+
+        auto shard = std::make_shared<Shard>();
+        shard->library = std::move(library);
+        auto passes = c->passes;
+        for (size_t i = 0; i < dispatch->pass_count; ++i) {
+            const auto &pass = dispatch->passes[i];
+            require(inRange(pass.phase, SH_ANALYZE, SH_DESUGAR) && pass.run,
+                    "invalid pass in shard: " + name);
+            shard->passes.push_back(pass);
+        }
+        for (auto &pass : shard->passes)
+            passes[pass.phase].emplace_back(runShardPass, &pass);
+        c->shards.emplace(std::move(name), std::move(shard));
+        c->passes.swap(passes);
     });
 }
 int sh_set_pipeline(sh_context *c, const char *s) {
