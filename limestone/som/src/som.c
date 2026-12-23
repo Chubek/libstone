@@ -1,3 +1,6 @@
+#ifdef SOM_JIT
+#include "som_jit.h"
+#endif
 #include "som_sdk.h"
 #include <ctype.h>
 #include <errno.h>
@@ -19,6 +22,9 @@ typedef struct Method Method;
 typedef struct Slot Slot;
 struct Slot { const char *name; Obj value; Slot *next; };
 struct Method {
+#ifdef SOM_JIT
+    size_t calls,cost; int tried; som_jit_code *native; Method *linked;
+#endif
     const char *name;
     int side, primitive;
     size_t count;
@@ -51,6 +57,9 @@ struct Env {
 typedef union Arena Arena;
 union Arena { max_align_t align; struct { Arena *next; size_t used, cap; } chunk; };
 struct som_vm {
+#ifdef SOM_JIT
+    size_t threshold; Method *compiled; som_jit_stats stats;
+#endif
     som_config conf;
     Arena *heap;
     size_t used, fuel, depth, epoch, line;
@@ -154,6 +163,9 @@ som_config som_defaults(void) {
 }
 void som_destroy(som_vm *v) {
     if(!v || v->busy) return;
+#ifdef SOM_JIT
+    for(Method *m=v->compiled;m;m=m->linked)som_jit_free(m->native);
+#endif
     while(v->heap) {
         Arena *b=v->heap;
         v->heap=b->chunk.next; free(b);
@@ -792,6 +804,9 @@ static Obj builtin(som_vm *v,Obj x,const char *s,size_t n,const Obj *a) {
 }
 
 
+#ifdef SOM_JIT
+#include "tier.h"
+#endif
 static Obj dispatch(som_vm *v,Obj x,Obj start,const char *s,size_t n,const Obj *args) {
     enter(v);
     int side=x->kind==SOM_CLASS;
@@ -805,6 +820,10 @@ static Obj dispatch(som_vm *v,Obj x,Obj start,const char *s,size_t n,const Obj *
         if(m->primitive) {
             if(!m->fn) stop(v,"unbound primitive %s",s);
             r=m->fn(v,x,n,args,m->ctx);
+#ifdef SOM_JIT
+        } else if(v->threshold && (r=try_native(v,m,args))!=NULL) {
+            /* Complete native result. */
+#endif
         } else {
             Env *e=alloc_vm(v,sizeof *e);
             e->home=e; e->live=1; e->epoch=v->epoch;

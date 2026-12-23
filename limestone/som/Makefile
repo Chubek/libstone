@@ -31,3 +31,23 @@ check: all build/check build/ir-test
 	test "$$(./build/som examples/Args.som -- hello)" = hello
 clean:
 	rm -rf build
+
+CXX = c++
+LIBDSL = $(firstword $(wildcard ../../third_party/libdsl ../../firestone/libdsl))
+build/jit.o: src/jit.cpp include/som_jit.h include/som_ir.h $(LIBDSL)/LibDSL.hpp
+	mkdir -p build
+	$(CXX) $(CPPFLAGS) -std=c++20 -O1 -I$(LIBDSL) -DSOM_ISA_DIR='"$(abspath $(LIBDSL))/instr"' -c src/jit.cpp -o $@
+build/tier.o: src/som.c src/tier.h include/som_jit.h include/som_ir.h include/som.h include/som_sdk.h
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DSOM_JIT -c src/som.c -o $@
+build/libsomjit.a: build/tier.o build/ir.o build/jit.o
+	ar rcs $@ build/tier.o build/ir.o build/jit.o
+build/som-jit: src/main.c build/libsomjit.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DSOM_JIT -c src/main.c -o build/main-jit.o
+	$(CXX) build/main-jit.o build/libsomjit.a $(LDLIBS) -o $@
+jit: build/som-jit
+check-jit: jit tests/jit.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c tests/jit.c -o build/test-jit.o
+	$(CXX) build/test-jit.o build/libsomjit.a $(LDLIBS) -o build/test-jit
+	./build/test-jit
+	test "$$(./build/som-jit examples/Fibonacci.som)" = 89

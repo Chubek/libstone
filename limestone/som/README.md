@@ -125,3 +125,29 @@ with som_load first. Express arithmetic through selector sends such as +.
 Other instructions fail when reached. Only nil and false are falsey.
 The instruction budget is per invocation. Each send uses the VM's own
 execution limits. Pass handles from one VM and release them with som_destroy.
+
+## Optional Linux AMD64 JIT
+
+Run make check-jit with GNU Make and a C++20 compiler. The default C11
+build stays independent. The JIT build searches ../../third_party/libdsl
+then ../../firestone/libdsl. Override LIBDSL on the make command line or
+set LIBDSL_ISA_DIR at runtime to relocate the trusted amd64.isa catalog.
+
+build/som-jit promotes methods on call eight. Embedders link build/libsomjit.a
+using the C++ linker, include som_jit.h and call som_jit_enable(vm, threshold).
+Zero disables promotion and native dispatch. som_jit_statistics reports
+compiled methods, native hits, guard misses and rejected methods.
+
+The tier accepts single explicit returns of integer expressions over arguments
+and literals using +, - and *. It lowers to verified SOM IR, rewrites safe
+identities with LibDSL EGraph, selects long integer tiles with selectInstructions,
+then encodes the catalog templates with an AMD64 emitter. Each allocation
+transitions from writable to executable. Up to 256 compiled methods are
+retained per VM until destruction, outside the interpreter heap budget.
+Methods are considered once. Type changes, operator overrides, insufficient
+fuel or depth, overflow and unsupported methods use the interpreter.
+
+For standalone IR, som_jit_compile accepts up to 128 instructions using INT,
+argument LOAD, ADD, SUB, MUL and a final RETURN. Pass an error buffer for
+diagnostics. som_jit_call returns zero on invalid arguments or overflow.
+Free owned code with som_jit_free. See tests/jit.c for both APIs.

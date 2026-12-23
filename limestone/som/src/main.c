@@ -1,3 +1,6 @@
+#ifdef SOM_JIT
+#include "som_jit.h"
+#endif
 #include "som.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +24,9 @@ static som_value load_file(som_vm *vm,const char *path) {
 int main(int argc,char **argv) {
     som_vm *vm=som_create(NULL);
     if(!vm) return 1;
+#ifdef SOM_JIT
+    som_jit_enable(vm,8);
+#endif
     int i=1,status=1;
     som_value k=NULL,r=NULL;
     while(i<argc&&argv[i][0]!='-') {
