@@ -1,0 +1,1087 @@
+diff --git a/firestone/CMakeLists.txt b/firestone/CMakeLists.txt
+index 7aaf089..90070b5 100644
+--- a/firestone/CMakeLists.txt
++++ b/firestone/CMakeLists.txt
+@@ -110,7 +110,7 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/FirestoneConfig.cmake
+ if(FIRESTONE_BUILD_TESTS)
+   add_subdirectory(tests/libdsl)
+   foreach(suite IN ITEMS checked_operations front front_analysis_regression front_binder front_contract_regression front_control_flow front_graph_regression front_serialization_regression front_transform_regression front_traversal_regression
+-      ir representations rewrite trs eqsat memory types objects semantics cps algorithms extensions vm vm_compiler vm_binary vm_tiering bignum compute concurrency gfx intrin hardening isel isched regalloc meta
++      ir representations rewrite trs eqsat memory types objects semantics sema_extensions cps algorithms extensions vm vm_compiler vm_binary vm_tiering bignum compute concurrency gfx intrin hardening isel isched regalloc meta
+       meta_component_regressions meta_directive_ppx_regression meta_expansion_regression meta_quotation_protocol_regression
+       lr_automata lr_bottom_up lr_top_down lr_utf8 lr_generators lr_runtimes
+       lr_diagnostics lr_diagnostic_recovery)
+diff --git a/firestone/Firestone.hpp b/firestone/Firestone.hpp
+index 023fe5a..15e7054 100644
+--- a/firestone/Firestone.hpp
++++ b/firestone/Firestone.hpp
+@@ -115,6 +115,21 @@
+ #include "libsema/CallCheck.hpp"
+ #include "libsema/DefiniteAssignment.hpp"
+ #include "libsema/EffectCheck.hpp"
++#include "libsema/UseDefIndex.hpp"
++#include "libsema/PhiCheck.hpp"
++#include "libsema/DominanceCheck.hpp"
++#include "libsema/UnusedValueCheck.hpp"
++#include "libsema/LiteralCheck.hpp"
++#include "libsema/ConversionCheck.hpp"
++#include "libsema/OverloadResolution.hpp"
++#include "libsema/MutabilityCheck.hpp"
++#include "libsema/ShadowCheck.hpp"
++#include "libsema/ReturnPathCheck.hpp"
++#include "libsema/RecursionCheck.hpp"
++#include "libsema/OpcodePolicy.hpp"
++#include "libsema/MemoryAccessCheck.hpp"
++#include "libsema/TransitiveEffectCheck.hpp"
++#include "libsema/SemanticPipeline.hpp"
+ #include "libvm/Address.hpp"
+ #include "libvm/Module.hpp"
+ #include "libvm/Opcode.hpp"
+diff --git a/firestone/README.md b/firestone/README.md
+index 6e09186..37cf310 100644
+--- a/firestone/README.md
++++ b/firestone/README.md
+@@ -100,6 +100,7 @@ For LibDSL, request the `dsl` component and link `Firestone::dsl`, or copy
+ | `libobject/ClassHierarchy.hpp`, `ObjectLayout.hpp`, `Dispatch.hpp`, `ObjectVisitor.hpp` | Multiple inheritance, versioned layouts, checked dynamic dispatch, cycle-preserving deep cloning |
+ | `libsema/TypeCheck.hpp`, `BlockCheck.hpp`, `SymCheck.hpp`, `OverflowCheck.hpp` | Representation/type checks, return signatures, symbol resolution, UB-free signed arithmetic checks |
+ | `libsema/SymbolTable.hpp`, `CallCheck.hpp`, `DefiniteAssignment.hpp`, `EffectCheck.hpp` | Lexical scopes, callee signatures, must-assignment dataflow, configurable effect summaries |
++| [Additional LibSema checks](docs/API.md#additional-semantic-checks) | Use-def indices, SSA/phi checks, literal and conversion policies, overload resolution, mutability, memory access, return paths, recursion, transitive effects, and composable checking |
+ | `libtype/Atomic.hpp`, `Imperative.hpp`, `SystemF.hpp` | Shared scalar types, structural imperative types, polymorphic lambda terms and explicit System F type checking |
+ | `libtype/TypeLayout.hpp`, `TypePrinter.hpp`, `Unification.hpp`, `Conversion.hpp` | Checked target-configurable layout, formatting, occurs-checked type unification, conversion classification |
+ | `librewrite/Traversal.hpp`, `Unification.hpp`, `CriticalPairs.hpp`, `Strategy.hpp` | Positioned traversal, first-order unification, symbolic rule overlaps, composable rewriting strategies |
+diff --git a/firestone/docs/API.md b/firestone/docs/API.md
+index b9cc2cf..ec846a3 100644
+--- a/firestone/docs/API.md
++++ b/firestone/docs/API.md
+@@ -350,6 +350,57 @@ conservatively have all three effects. A named empty summary declares a pure
+ call. `EffectPolicy::pure()` permits only operations with empty effect summaries;
+ policy checks report positioned diagnostics rather than modifying the program.
+ 
++### Additional semantic checks
++
++All headers below are independently includable through `Firestone::sema`
++and exported by `Firestone.hpp`. They report `ir::Diagnostics` or explicit
++analysis results and do not rewrite the IR. Indices in diagnostics refer to
++the input CFG; rebuild snapshots after editing it.
++
++| Header | Entry point and contract |
++| --- | --- |
++| `UseDefIndex.hpp` | `UseDefIndex(cfg, parameters)` records all definition and use sites, including duplicate definitions and phi edge labels. |
++| `PhiCheck.hpp` | `check_phis(cfg)` checks phi placement, shape, duplicate labels, and predecessor coverage. |
++| `DominanceCheck.hpp` | `check_value_dominance(cfg, parameters)` checks raw SSA definition uniqueness and availability at normal and edge uses. Run phi checks too. Unreachable blocks follow the IR dominator convention (self-dominance). |
++| `UnusedValueCheck.hpp` | `check_unused_values(cfg, parameters, policy)` reports values with no syntactic uses; effectful results and parameters are opt-in. It is not a liveness analysis or DCE. |
++| `LiteralCheck.hpp` | `check_literal` / `check_literals` validate represented signed integer, boolean and binary32/64 literals, including optional finite-only/exact-binary32 policies. Source literals beyond the IR storage width must be checked before lowering. |
++| `ConversionCheck.hpp` | `classify_conversion` / `check_conversion` implement a conservative scalar conversion relation; signless i1 denotes boolean and other integers are signed. Explicit-only classification does not implement a runtime cast or guarantee a particular value is representable. |
++| `OverloadResolution.hpp` | `resolve_overload(candidates, argument_types)` selects nondominated applicable signatures; explicit-only conversions are not applicable. Exact outranks widening, then variadic extras; equal typed costs favor nonvariadic signatures. Incomparable or tied best candidates stay ambiguous. Candidate indices refer to input order. |
++| `MutabilityCheck.hpp` | `check_mutability` checks direct named store destinations with lexical symbol lookup. It does not infer pointer aliases or deep constness. |
++| `ShadowCheck.hpp` | `check_declaration` checks name/type validity, same-scope duplicates, and optionally forbids or restricts shadowing; call before insertion. |
++| `ReturnPathCheck.hpp` | `check_return_paths(cfg, policy)` diagnoses reachable fallthrough; optionally requires a reachable return and rejects reachable cycles. This is structural, not a proof of path feasibility or termination. Pair with `check_returns` for result types. |
++| `RecursionCheck.hpp` | `check_recursion(call_graph, policy)` forbids direct or mutual recursion independently using the explicit call graph. |
++| `OpcodePolicy.hpp` | `check_opcodes(cfg, policy)` enforces an optional allowlist and a denylist (deny wins), including unreachable instructions. |
++| `MemoryAccessCheck.hpp` | `check_memory_access` checks loads/stores against caller-supplied pointer-name to pointee-type mappings. It does not prove memory bounds, lifetime, or aliasing. |
++| `TransitiveEffectCheck.hpp` | `summarize_transitive_effects(bodies, external)` propagates read/write/unknown-call effects to a fixed point, including recursion. Internal bodies take precedence over external summaries; unknown calls are conservative. `check_transitive_effects` applies an effect policy to all bodies. |
++| `SemanticPipeline.hpp` | `SemanticPipeline::add(name, check)` and `run(cfg)` compose caller-selected read-only checks in order. Reports preserve stage names; optional early stop and flattened diagnostics are available. |
++
++Example for a raw SSA CFG:
++
++```cpp
++#include <libsema/BlockCheck.hpp>
++#include <libsema/PhiCheck.hpp>
++#include <libsema/DominanceCheck.hpp>
++#include <libsema/SemanticPipeline.hpp>
++
++firestone::sema::SemanticReport analyze(
++    const firestone::ir::ControlFlowGraph& cfg,
++    std::set<firestone::ir::ValueId> parameters) {
++    using namespace firestone::sema;
++    SemanticPipeline pipeline;
++    pipeline.add("blocks", [](const auto& g) { return check_blocks(g); });
++    pipeline.add("phi", check_phis);
++    pipeline.add("dominance", [&](const auto& g) {
++        return check_value_dominance(g, parameters);
++    });
++    return pipeline.run(cfg);
++}
++```
++
++Policies and callbacks are explicitly supplied; this does not impose a new
++language's conversion, recursion, aliasing or effect semantics on existing
++Firestone consumers. Run type and call checks as appropriate for the IR.
++
+ `checked_integer` evaluates signed add/subtract/multiply/divide/remainder,
+ negation, and shifts at widths 1–64 without performing overflowing intermediate
+ arithmetic. Results distinguish overflow, zero divisors, invalid shifts, and
+diff --git a/firestone/libsema/ConversionCheck.hpp b/firestone/libsema/ConversionCheck.hpp
+new file mode 100644
+index 0000000..c91783f
+--- /dev/null
++++ b/firestone/libsema/ConversionCheck.hpp
+@@ -0,0 +1,51 @@
++#pragma once
++#include "../libir/Common.hpp"
++
++namespace firestone::sema {
++
++enum class ConversionRank { Exact, Widening, ExplicitOnly, Incompatible };
++
++// A conservative scalar policy: implicit conversions preserve every value.
++// i1 is boolean, other integer widths are signed. Only binary32/64 floating
++// formats have known precision here; equal valid types always match.
++inline ConversionRank classify_conversion(const ir::Type& from, const ir::Type& to) {
++    using ir::TypeKind;
++    if (!from.valid_value() || !to.valid_value()) return ConversionRank::Incompatible;
++    if (from == to) return ConversionRank::Exact;
++    if (from.kind == TypeKind::Integer && to.kind == TypeKind::Integer) {
++        if (!from.name.empty() || !to.name.empty()) return ConversionRank::Incompatible;
++        return to.bits > from.bits ? ConversionRank::Widening : ConversionRank::ExplicitOnly;
++    }
++    auto precision = [](unsigned bits) -> unsigned { return bits == 32 ? 24 : bits == 64 ? 53 : 0; };
++    if (from.kind == TypeKind::Float && to.kind == TypeKind::Float) {
++        if (!from.name.empty() || !to.name.empty() || !precision(from.bits) || !precision(to.bits))
++            return ConversionRank::Incompatible;
++        return from.bits < to.bits ? ConversionRank::Widening : ConversionRank::ExplicitOnly;
++    }
++    if (from.kind == TypeKind::Integer && to.kind == TypeKind::Float) {
++        if (!from.name.empty() || !to.name.empty() || !precision(to.bits)) return ConversionRank::Incompatible;
++        const auto significant = from.bits == 1 ? 1u : from.bits - 1;
++        return significant <= precision(to.bits) ? ConversionRank::Widening : ConversionRank::ExplicitOnly;
++    }
++    if (from.kind == TypeKind::Float && to.kind == TypeKind::Integer)
++        return from.name.empty() && to.name.empty() && precision(from.bits) ? ConversionRank::ExplicitOnly : ConversionRank::Incompatible;
++    if (from.kind == TypeKind::Pointer && to.kind == TypeKind::Pointer &&
++        (from.name.empty() || to.name.empty())) return ConversionRank::ExplicitOnly;
++    return ConversionRank::Incompatible;
++}
++
++inline bool conversion_allowed(ConversionRank rank, bool explicit_conversion = false) {
++    return rank == ConversionRank::Exact || rank == ConversionRank::Widening ||
++           (explicit_conversion && rank == ConversionRank::ExplicitOnly);
++}
++
++inline ir::Diagnostics check_conversion(const ir::Type& from, const ir::Type& to, bool explicit_conversion = false) {
++    ir::Diagnostics out;
++    auto rank = classify_conversion(from, to);
++    if (!conversion_allowed(rank, explicit_conversion))
++        ir::diagnose(out, rank == ConversionRank::ExplicitOnly ? "conversion.explicit_required" : "conversion.incompatible",
++                     rank == ConversionRank::ExplicitOnly ? "conversion requires an explicit operation" : "types are incompatible");
++    return out;
++}
++
++} // namespace firestone::sema
+diff --git a/firestone/libsema/DominanceCheck.hpp b/firestone/libsema/DominanceCheck.hpp
+new file mode 100644
+index 0000000..dd52fda
+--- /dev/null
++++ b/firestone/libsema/DominanceCheck.hpp
+@@ -0,0 +1,39 @@
++#pragma once
++#include "UseDefIndex.hpp"
++
++namespace firestone::sema {
++
++// Checks raw SSA-form CFGs, including edge uses of phi operands. Malformed
++// phi labels are reported by check_phis; they cannot establish dominance.
++inline ir::Diagnostics check_value_dominance(const ir::ControlFlowGraph& cfg,
++                                             const std::set<ir::ValueId>& parameters = {}) {
++    UseDefIndex index(cfg, parameters);
++    auto out = index.check_unique_definitions();
++    if (cfg.blocks().empty()) return out;
++    auto dom = cfg.dominators();
++    for (const auto& item : index.uses()) {
++        const auto& defs = index.definitions(item.first);
++        for (const auto& use : item.second) {
++            if (item.first == ir::invalid_id || defs.empty()) {
++                ir::diagnose(out, "ssa.undefined_use", "value has no definition", use.block, use.instruction);
++                continue;
++            }
++            if (defs.size() != 1 || defs.front().parameter) continue;
++            auto at = use.block;
++            auto position = use.instruction;
++            if (cfg.block(at).instructions[position].opcode == ir::Opcode::Phi) {
++                auto predecessors = cfg.predecessors(at);
++                if (!use.incoming || std::find(predecessors.begin(), predecessors.end(), *use.incoming) == predecessors.end()) continue;
++                at = *use.incoming;
++                position = cfg.block(at).instructions.size();
++                if (position && ir::is_terminator(cfg.block(at).instructions.back().opcode)) --position;
++            }
++            const auto& d = defs.front();
++            if (!dom.at(at).count(d.block) || (d.block == at && d.instruction >= position))
++                ir::diagnose(out, "ssa.use_dominance", "definition does not dominate use", use.block, use.instruction);
++        }
++    }
++    return out;
++}
++
++} // namespace firestone::sema
+diff --git a/firestone/libsema/LiteralCheck.hpp b/firestone/libsema/LiteralCheck.hpp
+new file mode 100644
+index 0000000..483de53
+--- /dev/null
++++ b/firestone/libsema/LiteralCheck.hpp
+@@ -0,0 +1,53 @@
++#pragma once
++#include "OverflowCheck.hpp"
++#include "../libir/ControlFlowGraph.hpp"
++#include <cmath>
++
++namespace firestone::sema {
++
++struct LiteralPolicy {
++    bool allow_nonfinite = false;
++    bool require_exact_float32 = false;
++    bool allow_wide_integer = true;
++};
++
++// Operand stores signed int64 or double, so wider source literals must be
++// checked before lowering. This checks only the represented literal.
++inline ir::Diagnostics check_literal(const ir::Operand& o, LiteralPolicy policy = {}) {
++    ir::Diagnostics out;
++    if (o.kind == ir::OperandKind::Integer) {
++        if (o.type.kind != ir::TypeKind::Integer || !o.type.bits)
++            ir::diagnose(out, "literal.integer_type", "integer literal requires positive integer width");
++        else if (o.type == ir::Type::boolean()) {
++            if (o.integer != 0 && o.integer != 1) ir::diagnose(out, "literal.boolean", "boolean must be zero or one");
++        } else if (o.type.bits > 64) {
++            if (!policy.allow_wide_integer) ir::diagnose(out, "literal.integer_width", "wide integer literal is not allowed");
++        } else if (!SignedRange(o.type.bits).contains(o.integer))
++            ir::diagnose(out, "literal.integer_range", "integer literal exceeds signed width");
++    } else if (o.kind == ir::OperandKind::Float) {
++        if (o.type.kind != ir::TypeKind::Float || (o.type.bits != 32 && o.type.bits != 64)) {
++            ir::diagnose(out, "literal.float_type", "float literal requires binary32 or binary64");
++        } else if (!std::isfinite(o.floating)) {
++            if (!policy.allow_nonfinite) ir::diagnose(out, "literal.nonfinite", "nonfinite floating literal is forbidden");
++        } else if (o.type.bits == 32) {
++            if (std::abs(o.floating) > std::numeric_limits<float>::max())
++                ir::diagnose(out, "literal.float_range", "literal exceeds binary32 range");
++            else if (policy.require_exact_float32 && static_cast<double>(static_cast<float>(o.floating)) != o.floating)
++                ir::diagnose(out, "literal.float_precision", "literal requires rounding to binary32");
++        }
++    }
++    return out;
++}
++
++inline ir::Diagnostics check_literals(const ir::ControlFlowGraph& cfg, LiteralPolicy policy = {}) {
++    ir::Diagnostics out;
++    for (auto b : cfg.blocks()) {
++        const auto& instructions = cfg.block(b).instructions;
++        for (std::size_t n = 0; n < instructions.size(); ++n)
++            for (const auto& operand : instructions[n].operands)
++                ir::append_diagnostics(out, check_literal(operand, policy), b, n);
++    }
++    return out;
++}
++
++} // namespace firestone::sema
+diff --git a/firestone/libsema/MemoryAccessCheck.hpp b/firestone/libsema/MemoryAccessCheck.hpp
+new file mode 100644
+index 0000000..d536d37
+--- /dev/null
++++ b/firestone/libsema/MemoryAccessCheck.hpp
+@@ -0,0 +1,47 @@
++#pragma once
++#include "../libir/ControlFlowGraph.hpp"
++
++namespace firestone::sema {
++
++// Frontends opt into typed-address checking by assigning pointer type names
++// to pointee types. This does not prove bounds, lifetime, or aliasing.
++struct MemoryAccessPolicy {
++    std::map<std::string, ir::Type> pointees;
++    bool require_known_pointee = true;
++};
++inline ir::Diagnostics check_memory_access(const ir::Instruction& i, const MemoryAccessPolicy& policy,
++                                           const std::function<ir::Type(ir::ValueId)>& resolve) {
++    ir::Diagnostics out;
++    if (i.opcode != ir::Opcode::Load && i.opcode != ir::Opcode::Store) return out;
++    if (i.operands.size() != (i.opcode == ir::Opcode::Load ? 1u : 2u)) {
++        ir::diagnose(out, "memory.arity", "incorrect memory operand count"); return out;
++    }
++    auto address = ir::operand_type(i.operands[0], resolve);
++    if (address.kind != ir::TypeKind::Pointer || !address.valid_value()) {
++        ir::diagnose(out, "memory.address_type", "memory address must be a pointer"); return out;
++    }
++    auto pointee = policy.pointees.find(address.name);
++    if (pointee == policy.pointees.end()) {
++        if (policy.require_known_pointee) ir::diagnose(out, "memory.unknown_pointee", "pointer has no known pointee type");
++        return out;
++    }
++    if (!pointee->second.valid_value()) {
++        ir::diagnose(out, "memory.invalid_pointee", "invalid registered pointee type"); return out;
++    }
++    auto value = i.opcode == ir::Opcode::Load ? i.type : ir::operand_type(i.operands[1], resolve);
++    if (value != pointee->second)
++        ir::diagnose(out, "memory.pointee_type", "access value type differs from pointer pointee");
++    return out;
++}
++inline ir::Diagnostics check_memory_access(const ir::ControlFlowGraph& cfg, const MemoryAccessPolicy& policy,
++                                           const std::function<ir::Type(ir::ValueId)>& resolve) {
++    ir::Diagnostics out;
++    for (auto b : cfg.blocks()) {
++        const auto& ins = cfg.block(b).instructions;
++        for (std::size_t n = 0; n < ins.size(); ++n)
++            ir::append_diagnostics(out, check_memory_access(ins[n], policy, resolve), b, n);
++    }
++    return out;
++}
++
++} // namespace firestone::sema
+diff --git a/firestone/libsema/MutabilityCheck.hpp b/firestone/libsema/MutabilityCheck.hpp
+new file mode 100644
+index 0000000..a1a3587
+--- /dev/null
++++ b/firestone/libsema/MutabilityCheck.hpp
+@@ -0,0 +1,29 @@
++#pragma once
++#include "SymbolTable.hpp"
++#include "../libir/ControlFlowGraph.hpp"
++
++namespace firestone::sema {
++
++// Direct named-store policy; does not claim alias/points-to or deep constness.
++inline ir::Diagnostics check_mutability(const ir::Instruction& i, const SymbolTable& symbols, ScopeId scope = 0) {
++    ir::Diagnostics out;
++    if (i.opcode != ir::Opcode::Store || i.operands.empty() || i.operands.front().kind != ir::OperandKind::Symbol) return out;
++    const auto& name = i.operands.front().symbol;
++    const auto* symbol = symbols.lookup(scope, name);
++    if (!symbol) ir::diagnose(out, "mutability.undefined", "unknown store destination: " + name);
++    else if (!symbol->mutable_value) ir::diagnose(out, "mutability.immutable", "store to immutable symbol: " + name);
++    return out;
++}
++inline ir::Diagnostics check_mutability(const ir::ControlFlowGraph& cfg, const SymbolTable& symbols,
++                                        const std::map<ir::BlockId, ScopeId>& scopes = {}) {
++    ir::Diagnostics out;
++    for (auto b : cfg.blocks()) {
++        const auto scope = scopes.count(b) ? scopes.at(b) : symbols.root();
++        const auto& instructions = cfg.block(b).instructions;
++        for (std::size_t n = 0; n < instructions.size(); ++n)
++            ir::append_diagnostics(out, check_mutability(instructions[n], symbols, scope), b, n);
++    }
++    return out;
++}
++
++} // namespace firestone::sema
+diff --git a/firestone/libsema/OpcodePolicy.hpp b/firestone/libsema/OpcodePolicy.hpp
+new file mode 100644
+index 0000000..a99fbff
+--- /dev/null
++++ b/firestone/libsema/OpcodePolicy.hpp
+@@ -0,0 +1,25 @@
++#pragma once
++#include "../libir/ControlFlowGraph.hpp"
++
++namespace firestone::sema {
++
++struct OpcodePolicy {
++    std::optional<std::set<ir::Opcode>> allowed;
++    std::set<ir::Opcode> forbidden;
++    bool permits(ir::Opcode opcode) const {
++        return !forbidden.count(opcode) && (!allowed || allowed->count(opcode));
++    }
++};
++
++// Applies to every emitted instruction, including unreachable code.
++inline ir::Diagnostics check_opcodes(const ir::ControlFlowGraph& cfg, const OpcodePolicy& policy) {
++    ir::Diagnostics out;
++    for (auto b : cfg.blocks()) {
++        const auto& ins = cfg.block(b).instructions;
++        for (std::size_t n = 0; n < ins.size(); ++n) if (!policy.permits(ins[n].opcode))
++            ir::diagnose(out, "opcode.forbidden", "instruction is forbidden by opcode policy", b, n);
++    }
++    return out;
++}
++
++} // namespace firestone::sema
+diff --git a/firestone/libsema/OverloadResolution.hpp b/firestone/libsema/OverloadResolution.hpp
+new file mode 100644
+index 0000000..234e807
+--- /dev/null
++++ b/firestone/libsema/OverloadResolution.hpp
+@@ -0,0 +1,62 @@
++#pragma once
++#include "CallCheck.hpp"
++#include "ConversionCheck.hpp"
++
++namespace firestone::sema {
++
++struct OverloadCandidate { std::string id; FunctionSignature signature; };
++enum class OverloadStatus { NoMatch, Unique, Ambiguous };
++struct OverloadResult {
++    OverloadStatus status = OverloadStatus::NoMatch;
++    std::optional<std::size_t> selected;
++    std::vector<std::size_t> best;
++    ir::Diagnostics diagnostics;
++};
++
++// Each pair is compared argument by argument, not by summing conversion costs.
++// A variadic argument is less specific than a typed one. Return type is not
++// considered. Tied/incomparable candidates remain ambiguous.
++inline OverloadResult resolve_overload(const std::vector<OverloadCandidate>& candidates,
++                                       const std::vector<ir::Type>& arguments) {
++    struct Match { std::size_t index; std::vector<unsigned> costs; bool variadic; };
++    std::vector<Match> matches;
++    OverloadResult out;
++    for (std::size_t i = 0; i < candidates.size(); ++i) {
++        const auto& c = candidates[i];
++        try { validate_signature(c.signature); }
++        catch (const std::invalid_argument& e) {
++            ir::diagnose(out.diagnostics, "overload.signature", c.id + ": " + e.what()); continue;
++        }
++        const auto count = c.signature.parameters.size();
++        if (arguments.size() < count || (!c.signature.variadic && arguments.size() != count)) continue;
++        Match match{i, {}, c.signature.variadic};
++        bool valid = true;
++        for (std::size_t p = 0; p < arguments.size(); ++p) {
++            if (!arguments[p].valid_value()) { valid = false; break; }
++            if (p >= count) { match.costs.push_back(2); continue; }
++            auto rank = classify_conversion(arguments[p], c.signature.parameters[p]);
++            if (!conversion_allowed(rank)) { valid = false; break; }
++            match.costs.push_back(rank == ConversionRank::Exact ? 0u : 1u);
++        }
++        if (valid) matches.push_back(std::move(match));
++    }
++    auto better = [](const Match& a, const Match& b) {
++        bool strictly = false;
++        for (std::size_t p = 0; p < a.costs.size(); ++p) {
++            if (a.costs[p] > b.costs[p]) return false;
++            strictly |= a.costs[p] < b.costs[p];
++        }
++        return strictly || (!a.variadic && b.variadic);
++    };
++    for (const auto& a : matches) {
++        bool dominated = false;
++        for (const auto& b : matches) if (a.index != b.index && better(b, a)) { dominated = true; break; }
++        if (!dominated) out.best.push_back(a.index);
++    }
++    if (out.best.size() == 1) { out.status = OverloadStatus::Unique; out.selected = out.best.front(); }
++    else if (out.best.empty()) ir::diagnose(out.diagnostics, "overload.no_match", "no applicable overload");
++    else { out.status = OverloadStatus::Ambiguous; ir::diagnose(out.diagnostics, "overload.ambiguous", "multiple best overloads"); }
++    return out;
++}
++
++} // namespace firestone::sema
+diff --git a/firestone/libsema/PhiCheck.hpp b/firestone/libsema/PhiCheck.hpp
+new file mode 100644
+index 0000000..9e13a76
+--- /dev/null
++++ b/firestone/libsema/PhiCheck.hpp
+@@ -0,0 +1,32 @@
++#pragma once
++#include "../libir/ControlFlowGraph.hpp"
++
++namespace firestone::sema {
++
++// The predecessor set is by block, not by parallel CFG edge.
++inline ir::Diagnostics check_phis(const ir::ControlFlowGraph& cfg) {
++    ir::Diagnostics out;
++    for (auto b : cfg.blocks()) {
++        auto predecessors = cfg.predecessors(b);
++        std::set<ir::BlockId> expected(predecessors.begin(), predecessors.end());
++        bool past_phi = false;
++        const auto& instructions = cfg.block(b).instructions;
++        for (std::size_t n = 0; n < instructions.size(); ++n) {
++            const auto& i = instructions[n];
++            if (i.opcode != ir::Opcode::Phi) { past_phi = true; continue; }
++            if (past_phi) ir::diagnose(out, "phi.position", "phi occurs after a non-phi instruction", b, n);
++            if (!i.result || i.operands.empty() || i.incoming_blocks.size() != i.operands.size())
++                ir::diagnose(out, "phi.shape", "phi requires a result and matching nonempty labels and values", b, n);
++            std::set<ir::BlockId> seen;
++            for (auto p : i.incoming_blocks) {
++                if (!expected.count(p)) ir::diagnose(out, "phi.predecessor", "phi label is not a predecessor", b, n);
++                if (!seen.insert(p).second) ir::diagnose(out, "phi.duplicate", "phi repeats a predecessor", b, n);
++            }
++            for (auto p : expected) if (!seen.count(p))
++                ir::diagnose(out, "phi.missing", "phi does not cover predecessor " + std::to_string(p), b, n);
++        }
++    }
++    return out;
++}
++
++} // namespace firestone::sema
+diff --git a/firestone/libsema/RecursionCheck.hpp b/firestone/libsema/RecursionCheck.hpp
+new file mode 100644
+index 0000000..3bf7a80
+--- /dev/null
++++ b/firestone/libsema/RecursionCheck.hpp
+@@ -0,0 +1,22 @@
++#pragma once
++#include "../libir/CallGraph.hpp"
++
++namespace firestone::sema {
++
++struct RecursionPolicy { bool allow_direct = true; bool allow_mutual = true; };
++inline ir::Diagnostics check_recursion(const ir::CallGraph& calls, RecursionPolicy policy = {}) {
++    ir::Diagnostics out;
++    if (!policy.allow_direct) for (auto n : calls.graph().nodes()) {
++        auto successors = calls.graph().successors(n);
++        if (std::find(successors.begin(), successors.end(), n) != successors.end())
++            ir::diagnose(out, "recursion.direct", "direct recursion: " + calls.graph().node(n).name, n);
++    }
++    if (!policy.allow_mutual) for (const auto& component : calls.graph().strongly_connected_components()) {
++        if (component.size() <= 1) continue;
++        for (auto n : component)
++            ir::diagnose(out, "recursion.mutual", "mutual recursion: " + calls.graph().node(n).name, n);
++    }
++    return out;
++}
++
++} // namespace firestone::sema
+diff --git a/firestone/libsema/ReturnPathCheck.hpp b/firestone/libsema/ReturnPathCheck.hpp
+new file mode 100644
+index 0000000..f629c66
+--- /dev/null
++++ b/firestone/libsema/ReturnPathCheck.hpp
+@@ -0,0 +1,38 @@
++#pragma once
++#include "../libir/ControlFlowGraph.hpp"
++
++namespace firestone::sema {
++
++struct ReturnPathPolicy {
++    bool require_some_return = false;
++    bool reject_reachable_cycles = false;
++};
++
++// Checks structural reachable exits. Optional cycle rejection is conservative:
++// loops with an exit may still terminate in practice; no feasibility proof.
++inline ir::Diagnostics check_return_paths(const ir::ControlFlowGraph& cfg, ReturnPathPolicy policy = {}) {
++    ir::Diagnostics out;
++    if (cfg.blocks().empty()) { ir::diagnose(out, "return.no_entry", "CFG has no entry"); return out; }
++    auto reachable = cfg.graph().reachable(cfg.entry());
++    bool saw_return = false;
++    for (auto b : reachable) {
++        const auto& ins = cfg.block(b).instructions;
++        if (!ins.empty() && ins.back().opcode == ir::Opcode::Return) saw_return = true;
++        else if (cfg.successors(b).empty())
++            ir::diagnose(out, "return.fallthrough", "reachable exit lacks a return", b);
++    }
++    if (policy.require_some_return && !saw_return)
++        ir::diagnose(out, "return.none", "no return is reachable", cfg.entry());
++    if (policy.reject_reachable_cycles) {
++        for (const auto& component : cfg.graph().strongly_connected_components()) {
++            if (component.empty() || !reachable.count(component.front())) continue;
++            auto b = component.front();
++            auto successors = cfg.successors(b);
++            if (component.size() > 1 || std::find(successors.begin(), successors.end(), b) != successors.end())
++                ir::diagnose(out, "return.cycle", "reachable cycle prevents a structural termination guarantee", b);
++        }
++    }
++    return out;
++}
++
++} // namespace firestone::sema
+diff --git a/firestone/libsema/SemanticPipeline.hpp b/firestone/libsema/SemanticPipeline.hpp
+new file mode 100644
+index 0000000..7ccde84
+--- /dev/null
++++ b/firestone/libsema/SemanticPipeline.hpp
+@@ -0,0 +1,44 @@
++#pragma once
++#include "../libir/ControlFlowGraph.hpp"
++
++namespace firestone::sema {
++
++struct SemanticStageResult { std::string name; ir::Diagnostics diagnostics; };
++struct SemanticReport {
++    std::vector<SemanticStageResult> stages;
++    bool ok() const {
++        for (const auto& stage : stages) if (!stage.diagnostics.empty()) return false;
++        return true;
++    }
++    ir::Diagnostics flatten() const {
++        ir::Diagnostics out;
++        for (const auto& stage : stages)
++            out.insert(out.end(), stage.diagnostics.begin(), stage.diagnostics.end());
++        return out;
++    }
++};
++
++// Ordered, caller-selected, read-only checking. Checks may capture resolvers
++// or policies; keep referenced state alive. Exceptions propagate to callers.
++class SemanticPipeline {
++public:
++    using Check = std::function<ir::Diagnostics(const ir::ControlFlowGraph&)>;
++    void add(std::string name, Check check) {
++        if (name.empty() || !check) throw std::invalid_argument("invalid semantic stage");
++        for (const auto& stage : stages_) if (stage.first == name)
++            throw std::invalid_argument("duplicate semantic stage: " + name);
++        stages_.emplace_back(std::move(name), std::move(check));
++    }
++    SemanticReport run(const ir::ControlFlowGraph& cfg, bool stop_on_diagnostics = false) const {
++        SemanticReport out;
++        for (const auto& stage : stages_) {
++            out.stages.push_back({stage.first, stage.second(cfg)});
++            if (stop_on_diagnostics && !out.stages.back().diagnostics.empty()) break;
++        }
++        return out;
++    }
++private:
++    std::vector<std::pair<std::string, Check>> stages_;
++};
++
++} // namespace firestone::sema
+diff --git a/firestone/libsema/ShadowCheck.hpp b/firestone/libsema/ShadowCheck.hpp
+new file mode 100644
+index 0000000..05ba1e4
+--- /dev/null
++++ b/firestone/libsema/ShadowCheck.hpp
+@@ -0,0 +1,25 @@
++#pragma once
++#include "SymbolTable.hpp"
++
++namespace firestone::sema {
++
++enum class ShadowPolicy { Allow, Forbid, RequireSameType };
++
++// Call before inserting the declaration. No changes are made to SymbolTable.
++inline ir::Diagnostics check_declaration(const SymbolTable& symbols, ScopeId scope,
++                                         const Symbol& candidate, ShadowPolicy policy = ShadowPolicy::Allow) {
++    ir::Diagnostics out;
++    if (candidate.name.empty() || !candidate.type.valid_value())
++        ir::diagnose(out, "declaration.invalid", "invalid symbol name or type", candidate.declaration);
++    if (symbols.lookup_local(scope, candidate.name))
++        ir::diagnose(out, "declaration.duplicate", "duplicate declaration: " + candidate.name, candidate.declaration);
++    else if (auto outer = symbols.lookup(scope, candidate.name)) {
++        if (policy == ShadowPolicy::Forbid)
++            ir::diagnose(out, "declaration.shadow", "declaration shadows outer symbol: " + candidate.name, candidate.declaration);
++        else if (policy == ShadowPolicy::RequireSameType && candidate.type != outer->type)
++            ir::diagnose(out, "declaration.shadow_type", "shadowing changes symbol type: " + candidate.name, candidate.declaration);
++    }
++    return out;
++}
++
++} // namespace firestone::sema
+diff --git a/firestone/libsema/TransitiveEffectCheck.hpp b/firestone/libsema/TransitiveEffectCheck.hpp
+new file mode 100644
+index 0000000..203a9e4
+--- /dev/null
++++ b/firestone/libsema/TransitiveEffectCheck.hpp
+@@ -0,0 +1,61 @@
++#pragma once
++#include "EffectCheck.hpp"
++
++namespace firestone::sema {
++
++using EffectSummaryMap = std::map<std::string, std::set<Effect>>;
++using FunctionBodies = std::map<std::string, std::reference_wrapper<const ir::ControlFlowGraph>>;
++
++// Includes all blocks conservatively. Internal bodies take precedence over
++// external declarations. Recursive components converge via finite set union.
++inline EffectSummaryMap summarize_transitive_effects(const FunctionBodies& bodies,
++                                                      const EffectSummaryMap& external = {}) {
++    EffectSummaryMap summary = external;
++    std::map<std::string, std::set<std::string>> edges;
++    const std::set<Effect> unknown{Effect::Read, Effect::Write, Effect::Call};
++    for (const auto& item : bodies) {
++        auto& direct = summary[item.first];
++        direct.clear();
++        const auto& cfg = item.second.get();
++        for (auto b : cfg.blocks()) for (const auto& i : cfg.block(b).instructions) {
++            if (i.opcode == ir::Opcode::Load) direct.insert(Effect::Read);
++            else if (i.opcode == ir::Opcode::Store) direct.insert(Effect::Write);
++            else if (i.opcode == ir::Opcode::Call) {
++                if (bodies.count(i.annotation)) edges[item.first].insert(i.annotation);
++                else {
++                    auto ext = external.find(i.annotation);
++                    const auto& effects = ext == external.end() ? unknown : ext->second;
++                    direct.insert(effects.begin(), effects.end());
++                }
++            }
++        }
++    }
++    bool changed;
++    do {
++        changed = false;
++        for (const auto& item : edges) {
++            auto& target = summary.at(item.first);
++            for (const auto& callee : item.second) {
++                const auto& source = summary.at(callee);
++                if (&target == &source) continue;
++                auto size = target.size();
++                target.insert(source.begin(), source.end());
++                changed |= size != target.size();
++            }
++        }
++    } while (changed);
++    return summary;
++}
++
++inline ir::Diagnostics check_transitive_effects(const FunctionBodies& bodies,
++                                                EffectPolicy policy) {
++    policy.calls = summarize_transitive_effects(bodies, policy.calls);
++    ir::Diagnostics out;
++    for (const auto& item : bodies) {
++        auto errors = check_effects(item.second.get(), policy);
++        for (auto& d : errors) { d.message = item.first + ": " + d.message; out.push_back(std::move(d)); }
++    }
++    return out;
++}
++
++} // namespace firestone::sema
+diff --git a/firestone/libsema/UnusedValueCheck.hpp b/firestone/libsema/UnusedValueCheck.hpp
+new file mode 100644
+index 0000000..dc6ce9c
+--- /dev/null
++++ b/firestone/libsema/UnusedValueCheck.hpp
+@@ -0,0 +1,24 @@
++#pragma once
++#include "UseDefIndex.hpp"
++
++namespace firestone::sema {
++
++struct UnusedValuePolicy { bool report_parameters = false; bool report_effectful_results = false; };
++// Reports zero syntactic uses, not dead-code elimination. A use in an
++// unreachable block still counts, and effectful instructions are not removed.
++inline ir::Diagnostics check_unused_values(const ir::ControlFlowGraph& cfg,
++                                           const std::set<ir::ValueId>& parameters = {},
++                                           UnusedValuePolicy policy = {}) {
++    UseDefIndex index(cfg, parameters);
++    ir::Diagnostics out;
++    for (const auto& item : index.definitions()) {
++        if (item.second.size() != 1 || item.first == ir::invalid_id || !index.uses(item.first).empty()) continue;
++        const auto& d = item.second.front();
++        if (d.parameter ? !policy.report_parameters :
++            (!policy.report_effectful_results && ir::is_effectful(cfg.block(d.block).instructions[d.instruction].opcode))) continue;
++        ir::diagnose(out, "value.unused", "value " + std::to_string(item.first) + " has no uses", d.block, d.instruction);
++    }
++    return out;
++}
++
++} // namespace firestone::sema
+diff --git a/firestone/libsema/UseDefIndex.hpp b/firestone/libsema/UseDefIndex.hpp
+new file mode 100644
+index 0000000..7e483c7
+--- /dev/null
++++ b/firestone/libsema/UseDefIndex.hpp
+@@ -0,0 +1,67 @@
++#pragma once
++#include "../libir/ControlFlowGraph.hpp"
++
++namespace firestone::sema {
++
++// Locations belong to the CFG at construction time. Rebuild after mutation.
++struct ValueDefinition {
++    ir::BlockId block = ir::invalid_id;
++    std::size_t instruction = ir::invalid_id;
++    bool parameter = false;
++};
++struct ValueUse {
++    ir::BlockId block;
++    std::size_t instruction, operand;
++    std::optional<ir::BlockId> incoming;
++};
++
++class UseDefIndex {
++public:
++    explicit UseDefIndex(const ir::ControlFlowGraph& cfg, const std::set<ir::ValueId>& parameters = {}) {
++        for (auto v : parameters) definitions_[v].push_back({ir::invalid_id, ir::invalid_id, true});
++        for (auto b : cfg.blocks()) {
++            const auto& instructions = cfg.block(b).instructions;
++            for (std::size_t n = 0; n < instructions.size(); ++n) {
++                const auto& i = instructions[n];
++                if (i.result) definitions_[*i.result].push_back({b, n, false});
++                for (std::size_t p = 0; p < i.operands.size(); ++p) {
++                    if (i.operands[p].kind != ir::OperandKind::Value) continue;
++                    std::optional<ir::BlockId> incoming;
++                    if (i.opcode == ir::Opcode::Phi && p < i.incoming_blocks.size())
++                        incoming = i.incoming_blocks[p];
++                    uses_[i.operands[p].value].push_back({b, n, p, incoming});
++                }
++            }
++        }
++    }
++    const std::map<ir::ValueId, std::vector<ValueDefinition>>& definitions() const { return definitions_; }
++    const std::map<ir::ValueId, std::vector<ValueUse>>& uses() const { return uses_; }
++    const std::vector<ValueDefinition>& definitions(ir::ValueId id) const {
++        static const std::vector<ValueDefinition> empty;
++        auto found = definitions_.find(id);
++        return found == definitions_.end() ? empty : found->second;
++    }
++    const std::vector<ValueUse>& uses(ir::ValueId id) const {
++        static const std::vector<ValueUse> empty;
++        auto found = uses_.find(id);
++        return found == uses_.end() ? empty : found->second;
++    }
++    ir::Diagnostics check_unique_definitions() const {
++        ir::Diagnostics out;
++        for (const auto& item : definitions_) {
++            if (item.first == ir::invalid_id)
++                for (const auto& d : item.second)
++                    ir::diagnose(out, "ssa.invalid_definition", "invalid value identifier", d.block, d.instruction);
++            for (std::size_t i = 1; i < item.second.size(); ++i) {
++                const auto& d = item.second[i];
++                ir::diagnose(out, "ssa.duplicate_definition", "multiple definitions of value " + std::to_string(item.first), d.block, d.instruction);
++            }
++        }
++        return out;
++    }
++private:
++    std::map<ir::ValueId, std::vector<ValueDefinition>> definitions_;
++    std::map<ir::ValueId, std::vector<ValueUse>> uses_;
++};
++
++} // namespace firestone::sema
+diff --git a/firestone/tests/sema_extensions.cpp b/firestone/tests/sema_extensions.cpp
+new file mode 100644
+index 0000000..b5178fa
+--- /dev/null
++++ b/firestone/tests/sema_extensions.cpp
+@@ -0,0 +1,259 @@
++#include "Test.hpp"
++#include <cmath>
++
++using namespace firestone::ir;
++using namespace firestone::sema;
++
++namespace {
++Instruction constant(ValueId v, std::int64_t n, Type type = Type::integer()) {
++    return {Opcode::Constant, v, type, {Operand::constant(n, type)}, {}, {}, {}};
++}
++Instruction call(std::string name) {
++    return {Opcode::Call, {}, Type::void_type(), {}, {}, {}, std::move(name)};
++}
++void ssa_checks() {
++    ControlFlowGraph cfg;
++    auto e = cfg.create_block(), a = cfg.create_block(), b = cfg.create_block(), j = cfg.create_block();
++    cfg.branch(e, Operand::ref(0), a, b);
++    cfg.append(a, constant(1, 5)); cfg.jump(a, j);
++    cfg.append(b, constant(2, 6)); cfg.jump(b, j);
++    cfg.append(j, {Opcode::Phi, ValueId{3}, Type::integer(), {Operand::ref(1), Operand::ref(2)}, {}, {a, b}, {}});
++    cfg.append(j, constant(4, 17));
++    cfg.return_value(j, Operand::ref(3));
++    UseDefIndex index(cfg, {0});
++    CHECK(index.definitions(0).front().parameter);
++    CHECK(index.definitions(3).front().block == j);
++    CHECK(index.uses(1).size() == 1 && index.uses(1).front().incoming == a);
++    CHECK(index.uses(3).front().instruction == 2 && !index.uses(3).front().incoming);
++    CHECK(index.uses(500).empty() && index.definitions(500).empty());
++    CHECK(index.check_unique_definitions().empty());
++    CHECK(check_phis(cfg).empty());
++    CHECK(check_value_dominance(cfg, {0}).empty());
++    auto unused = check_unused_values(cfg, {0});
++    CHECK(unused.size() == 1 && unused[0].node == j && unused[0].instruction == 1);
++    CHECK(check_unused_values(cfg, {0, 100}, {true, false}).size() == 2);
++
++    ControlFlowGraph malformed;
++    auto m = malformed.create_block(), n = malformed.create_block(), z = malformed.create_block();
++    malformed.branch(m, Operand::constant(1, Type::boolean()), n, z);
++    malformed.append(n, constant(3, 5)); malformed.jump(n, z);
++    malformed.append(z, constant(4, 1));
++    malformed.append(z, {Opcode::Phi, ValueId{5}, Type::integer(),
++                         {Operand::ref(3), Operand::ref(4), Operand::ref(88)}, {}, {n, n, z}, {}});
++    malformed.append(z, constant(3, 8));
++    malformed.return_value(z, Operand::ref(88));
++    auto phis = check_phis(malformed);
++    CHECK(has_code(phis, "phi.position") && has_code(phis, "phi.duplicate"));
++    CHECK(has_code(phis, "phi.predecessor") && has_code(phis, "phi.missing"));
++    auto domains = check_value_dominance(malformed);
++    CHECK(has_code(domains, "ssa.duplicate_definition") && has_code(domains, "ssa.undefined_use"));
++    CHECK(has_code(domains, "ssa.use_dominance"));
++    CHECK(UseDefIndex(malformed).definitions(3).size() == 2);
++
++    ControlFlowGraph forward;
++    auto f = forward.create_block();
++    forward.append(f, {Opcode::Copy, ValueId{1}, Type::integer(), {Operand::ref(2)}, {}, {}, {}});
++    forward.append(f, constant(2, 1));
++    forward.return_value(f, Operand::ref(1));
++    CHECK(has_code(check_value_dominance(forward), "ssa.use_dominance"));
++    CHECK(has_code(check_value_dominance(forward, {2}), "ssa.duplicate_definition"));
++
++    ControlFlowGraph loop;
++    auto init = loop.create_block(), header = loop.create_block(), body = loop.create_block(), exit = loop.create_block();
++    loop.append(init, constant(1, 0)); loop.jump(init, header);
++    loop.append(header, {Opcode::Phi, ValueId{2}, Type::integer(), {Operand::ref(1), Operand::ref(3)}, {}, {init, body}, {}});
++    loop.branch(header, Operand::ref(0), body, exit);
++    loop.append(body, {Opcode::Add, ValueId{3}, Type::integer(), {Operand::ref(2), Operand::constant(1)}, {}, {}, {}});
++    loop.jump(body, header);
++    loop.return_value(exit, Operand::ref(2));
++    CHECK(check_phis(loop).empty() && check_value_dominance(loop, {0}).empty());
++    CHECK(check_return_paths(loop).empty());
++    CHECK(has_code(check_return_paths(loop, {true, true}), "return.cycle"));
++
++    ControlFlowGraph invalid;
++    auto ib = invalid.create_block();
++    invalid.append(ib, {Opcode::Phi, {}, Type::integer(), {Operand::ref(24)}, {}, {}, {}});
++    invalid.return_value(ib);
++    CHECK(has_code(check_phis(invalid), "phi.shape"));
++    CHECK(has_code(check_value_dominance(invalid), "ssa.undefined_use"));
++    CHECK(check_value_dominance(ControlFlowGraph{}).empty());
++
++    ControlFlowGraph dead_values;
++    auto dv = dead_values.create_block();
++    dead_values.append(dv, {Opcode::Call, ValueId{0}, Type::integer(), {}, {}, {}, "side_effect"});
++    dead_values.append(dv, constant(1, 0));
++    dead_values.return_value(dv);
++    CHECK(check_unused_values(dead_values).size() == 1);
++    CHECK(check_unused_values(dead_values, {}, {false, true}).size() == 2);
++    ControlFlowGraph phi_edge;
++    auto pe = phi_edge.create_block(), pj = phi_edge.create_block();
++    phi_edge.jump(pe, pj);
++    phi_edge.append(pj, {Opcode::Phi, ValueId{1}, Type::integer(), {Operand::ref(1)}, {}, {pe}, {}});
++    phi_edge.return_value(pj, Operand::ref(1));
++    CHECK(check_phis(phi_edge).empty());
++    CHECK(has_code(check_value_dominance(phi_edge), "ssa.use_dominance"));
++}
++void scalar_checks() {
++    auto i8 = Type::integer(8), i16 = Type::integer(16), i32 = Type::integer(32), i64 = Type::integer(64);
++    auto f32 = Type::floating(32), f64 = Type::floating(64);
++    CHECK(check_literal(Operand::constant(127, i8)).empty());
++    CHECK(check_literal(Operand::constant(-128, i8)).empty());
++    CHECK(has_code(check_literal(Operand::constant(-129, i8)), "literal.integer_range"));
++    CHECK(has_code(check_literal(Operand::constant(128, i8)), "literal.integer_range"));
++    CHECK(has_code(check_literal(Operand::constant(2, Type::boolean())), "literal.boolean"));
++    CHECK(has_code(check_literal(Operand::constant(1, f64)), "literal.integer_type"));
++    CHECK(check_literal(Operand::constant(1, Type::integer(128))).empty());
++    CHECK(has_code(check_literal(Operand::constant(1, Type::integer(128)), {false, false, false}), "literal.integer_width"));
++    CHECK(has_code(check_literal(Operand::real(std::numeric_limits<double>::infinity())), "literal.nonfinite"));
++    CHECK(check_literal(Operand::real(std::numeric_limits<double>::quiet_NaN()), {true, false, true}).empty());
++    CHECK(has_code(check_literal(Operand::real(std::numeric_limits<double>::max(), f32)), "literal.float_range"));
++    CHECK(has_code(check_literal(Operand::real(0.1, f32), {false, true, true}), "literal.float_precision"));
++    CHECK(check_literal(Operand::real(0.5, f32), {false, true, true}).empty());
++    CHECK(has_code(check_literal(Operand::real(1, Type::floating(16))), "literal.float_type"));
++    CHECK(classify_conversion(i8, i8) == ConversionRank::Exact);
++    CHECK(classify_conversion(i8, i16) == ConversionRank::Widening);
++    CHECK(classify_conversion(i16, i8) == ConversionRank::ExplicitOnly);
++    CHECK(classify_conversion(Type::boolean(), i8) == ConversionRank::Widening);
++    CHECK(classify_conversion(i8, Type::boolean()) == ConversionRank::ExplicitOnly);
++    CHECK(classify_conversion(i32, f64) == ConversionRank::Widening);
++    CHECK(classify_conversion(i32, f32) == ConversionRank::ExplicitOnly);
++    CHECK(classify_conversion(i64, f64) == ConversionRank::ExplicitOnly);
++    CHECK(classify_conversion(f32, f64) == ConversionRank::Widening);
++    CHECK(classify_conversion(f64, f32) == ConversionRank::ExplicitOnly);
++    CHECK(classify_conversion(f64, i32) == ConversionRank::ExplicitOnly);
++    CHECK(classify_conversion(Type::pointer("T"), Type::pointer()) == ConversionRank::ExplicitOnly);
++    CHECK(classify_conversion(Type::pointer("T"), Type::pointer("U")) == ConversionRank::Incompatible);
++    CHECK(classify_conversion(Type::memory(), i32) == ConversionRank::Incompatible);
++    CHECK(classify_conversion(Type{}, Type{}) == ConversionRank::Incompatible);
++    CHECK(has_code(check_conversion(i16, i8), "conversion.explicit_required"));
++    CHECK(check_conversion(i16, i8, true).empty());
++    CHECK(has_code(check_conversion(f32, Type::pointer(), true), "conversion.incompatible"));
++
++    std::vector<OverloadCandidate> choices{{"wide", {i32, {i16}, false}}, {"exact", {i32, {i8}, false}},
++                                           {"variadic", {i32, {i8}, true}}};
++    auto exact = resolve_overload(choices, {i8});
++    CHECK(exact.status == OverloadStatus::Unique && exact.selected == 1);
++    CHECK(resolve_overload(choices, {i8, i32}).selected == 2);
++    CHECK(resolve_overload(choices, {i64}).status == OverloadStatus::NoMatch);
++    CHECK(resolve_overload(choices, {i8, Type{}}).status == OverloadStatus::NoMatch);
++    choices = {{"L", {i32, {i8, i16}, false}}, {"R", {i32, {i16, i8}, false}}};
++    auto ambiguous = resolve_overload(choices, {i8, i8});
++    CHECK(ambiguous.status == OverloadStatus::Ambiguous && ambiguous.best.size() == 2 && !ambiguous.selected);
++    choices.push_back({"both", {i32, {i8, i8}, false}});
++    CHECK(resolve_overload(choices, {i8, i8}).selected == 2);
++    choices.push_back({"same", {f32, {i8, i8}, false}});
++    CHECK(resolve_overload(choices, {i8, i8}).status == OverloadStatus::Ambiguous);
++    choices = {{"invalid", {Type{}, {i8}, false}}};
++    CHECK(has_code(resolve_overload(choices, {i8}).diagnostics, "overload.signature"));
++}
++void policy_checks() {
++    SymbolTable symbols;
++    auto i32 = Type::integer(), p32 = Type::pointer("i32");
++    symbols.declare(0, {"p", p32, false, 10});
++    auto child = symbols.child(0);
++    Symbol candidate{"p", p32, true, 11};
++    CHECK(check_declaration(symbols, child, candidate).empty());
++    CHECK(has_code(check_declaration(symbols, child, candidate, ShadowPolicy::Forbid), "declaration.shadow"));
++    CHECK(check_declaration(symbols, child, candidate, ShadowPolicy::RequireSameType).empty());
++    CHECK(has_code(check_declaration(symbols, child, {"p", i32, false, 11}, ShadowPolicy::RequireSameType), "declaration.shadow_type"));
++    CHECK(has_code(check_declaration(symbols, 0, candidate), "declaration.duplicate"));
++    CHECK(has_code(check_declaration(symbols, child, {"", Type{}, false, 11}), "declaration.invalid"));
++    symbols.declare(child, candidate);
++    Instruction store{Opcode::Store, {}, Type::void_type(), {Operand::named("p", p32), Operand::constant(1)}, {}, {}, {}};
++    CHECK(has_code(check_mutability(store, symbols), "mutability.immutable"));
++    CHECK(check_mutability(store, symbols, child).empty());
++    MemoryAccessPolicy memory{{{"i32", i32}}, true};
++    auto resolver = [&](ValueId v) { return v == 0 ? p32 : Type{}; };
++    CHECK(check_memory_access(store, memory, resolver).empty());
++    auto wrong = store;
++    wrong.operands[1] = Operand::real(1);
++    CHECK(has_code(check_memory_access(wrong, memory, resolver), "memory.pointee_type"));
++    wrong.operands[0] = Operand::constant(0);
++    CHECK(has_code(check_memory_access(wrong, memory, resolver), "memory.address_type"));
++    wrong.operands.clear();
++    CHECK(has_code(check_memory_access(wrong, memory, resolver), "memory.arity"));
++    wrong = store; wrong.operands[0] = Operand::named("unknown", Type::pointer());
++    CHECK(has_code(check_memory_access(wrong, memory, resolver), "memory.unknown_pointee"));
++    CHECK(has_code(check_mutability(wrong, symbols), "mutability.undefined"));
++    memory.require_known_pointee = false;
++    CHECK(check_memory_access(wrong, memory, resolver).empty());
++    Instruction load{Opcode::Load, ValueId{1}, i32, {Operand::ref(0)}, {}, {}, {}};
++    CHECK(check_memory_access(load, memory, resolver).empty());
++    load.type = Type::floating();
++    CHECK(has_code(check_memory_access(load, memory, resolver), "memory.pointee_type"));
++
++    ControlFlowGraph cfg;
++    auto entry = cfg.create_block();
++    cfg.append(entry, store); cfg.append(entry, constant(1, 128, Type::integer(8))); cfg.return_value(entry);
++    CHECK(check_mutability(cfg, symbols, {{entry, child}}).empty());
++    CHECK(check_mutability(cfg, symbols)[0].node == entry);
++    CHECK(check_memory_access(cfg, memory, resolver).empty());
++    CHECK(has_code(check_literals(cfg), "literal.integer_range"));
++    OpcodePolicy opcodes;
++    CHECK(check_opcodes(cfg, opcodes).empty());
++    opcodes.allowed = std::set<Opcode>{Opcode::Store, Opcode::Constant, Opcode::Return};
++    CHECK(check_opcodes(cfg, opcodes).empty());
++    opcodes.forbidden.insert(Opcode::Store);
++    CHECK(has_code(check_opcodes(cfg, opcodes), "opcode.forbidden"));
++    opcodes.allowed = std::set<Opcode>{};
++    CHECK(check_opcodes(cfg, opcodes).size() == 3);
++
++    SemanticPipeline pipeline;
++    throws<std::invalid_argument>([&] { pipeline.add("", check_phis); });
++    pipeline.add("phi", check_phis);
++    pipeline.add("literal", [](const auto& g) { return check_literals(g); });
++    pipeline.add("opcodes", [&](const auto& g) { return check_opcodes(g, opcodes); });
++    throws<std::invalid_argument>([&] { pipeline.add("phi", check_phis); });
++    auto report = pipeline.run(cfg);
++    CHECK(!report.ok() && report.stages.size() == 3 && report.flatten().size() == 4);
++    CHECK(pipeline.run(cfg, true).stages.size() == 2);
++    CHECK(SemanticPipeline{}.run(cfg).ok());
++}
++void interprocedural_checks() {
++    CallGraph calls;
++    auto a = calls.function("a"), b = calls.function("b"), c = calls.function("c");
++    calls.call(a, b); calls.call(b, a); calls.call(c, c);
++    CHECK(check_recursion(calls).empty());
++    CHECK(check_recursion(calls, {false, true}).size() == 1);
++    CHECK(check_recursion(calls, {true, false}).size() == 2);
++    CHECK(check_recursion(calls, {false, false}).size() == 3);
++
++    ControlFlowGraph fa, fb, fc, fd;
++    auto ba = fa.create_block(), bb = fb.create_block(), bc = fc.create_block(), bd = fd.create_block();
++    fa.append(ba, call("b")); fa.return_value(ba);
++    fb.append(bb, call("a"));
++    fb.append(bb, {Opcode::Store, {}, Type::void_type(),
++                   {Operand::named("p", Type::pointer()), Operand::constant(1)}, {}, {}, {}});
++    fb.return_value(bb);
++    fc.append(bc, call("foreign")); fc.return_value(bc);
++    fd.append(bd, call("pure")); fd.return_value(bd);
++    FunctionBodies bodies{{"a", std::cref(fa)}, {"b", std::cref(fb)}, {"c", std::cref(fc)}, {"d", std::cref(fd)}};
++    EffectSummaryMap external{{"pure", {}}, {"b", {Effect::Read}}};
++    auto summary = summarize_transitive_effects(bodies, external);
++    CHECK(summary.at("a") == std::set<Effect>{Effect::Write});
++    CHECK(summary.at("b") == std::set<Effect>{Effect::Write});
++    CHECK(summary.at("c") == std::set<Effect>({Effect::Read, Effect::Write, Effect::Call}));
++    CHECK(summary.at("d").empty());
++    auto policy = EffectPolicy::pure(); policy.calls = external;
++    auto errors = check_transitive_effects(bodies, policy);
++    CHECK(has_code(errors, "effect.write") && has_code(errors, "effect.call"));
++    for (const auto& d : errors) CHECK(d.message.find("d: ") != 0);
++
++    ControlFlowGraph cfg;
++    CHECK(has_code(check_return_paths(cfg), "return.no_entry"));
++    auto entry = cfg.create_block(), dead = cfg.create_block();
++    CHECK(has_code(check_return_paths(cfg, {true, false}), "return.fallthrough"));
++    CHECK(has_code(check_return_paths(cfg, {true, false}), "return.none"));
++    cfg.return_value(entry);
++    CHECK(check_return_paths(cfg, {true, true}).empty()); // dead fallthrough is ignored
++    cfg.jump(dead, dead);
++    CHECK(check_return_paths(cfg, {true, true}).empty()); // dead cycle is ignored
++    ControlFlowGraph self;
++    auto s = self.create_block(); self.jump(s, s);
++    CHECK(has_code(check_return_paths(self, {true, true}), "return.cycle"));
++}
++}
++
++int main() { return test_main([] {
++    ssa_checks(); scalar_checks(); policy_checks(); interprocedural_checks();
++}); }
