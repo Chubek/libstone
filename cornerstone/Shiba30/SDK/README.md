@@ -129,3 +129,93 @@ Failed native operations throw shiba30::error. Hook and pass exceptions
 become Shiba30 diagnostics at the ABI boundary. Walk rethrows the original
 exception after returning from the C visitor. Registration calls apply
 individually. A failed chain does not roll back earlier configuration.
+
+## Analysis modules
+
+The following C++20 headers work with the existing SDK and require no C ABI
+changes. Include the modules you use. For example, to inspect a branch merge,
+link against Shiba30::sdk and run this program.
+
+```cpp
+#include <shiba30/lowering.hpp>
+#include <iostream>
+
+int main() {
+    shiba30::session s;
+    auto unit = s.parse("int f(int x){int y=0;if(x)y=1;return y;}", "demo.c");
+    shiba30::semantic_model model(unit, "demo.c");
+    for (auto fn : model.functions()) {
+        auto ir = shiba30::lower(model, fn);
+        for (const auto& v : ir.values)
+            if (v.op == "phi" && v.incoming.size() > 1)
+                std::cout << model.syntax().get(v.origin).text << " merges "
+                          << v.incoming.size() << " paths\n";
+    }
+}
+```
+
+### Source and semantic queries
+
+- `declarations.hpp` copies an AST into a `syntax_snapshot`. IDs belong to that
+  snapshot. A subsequent parse on the same session leaves the copy intact.
+- `symbols.hpp` resolves ordinary identifiers using nested scopes.
+  `semantic.hpp` indexes simple bindings, function definitions and parameters,
+  records identifier references, and reports unresolved names. Use
+  `model.symbols().declaration_of(use)`, `model.references_to(decl)` and
+  `model.type_of(id)`. A function definition's type query returns its result
+  type. This syntactic index is separate from the C23 constraint checker.
+  Complex declarators, typedef expansion, tag/member and enum namespaces,
+  full conversions and linkage merging are outside its scope. Check
+  `known()` before using a type.
+- `target.hpp`, `types.hpp` and `datalayout.hpp` model 8-bit bytes, conventional
+  integer widths, pointers, float/double, and simple fixed arrays. Choose
+  ILP32, LP64 (default), or LLP64 and a 4- or 8-byte wide scalar alignment.
+  `data_layout::record` returns byte offsets, size including tail padding and
+  alignment for ordinary structs and unions. Packed records, bit-fields,
+  long double and ABI-specific calling conventions require separate handling.
+- `source_manager.hpp` stores named byte buffers with one-based lines and byte
+  columns. `diagnostics.hpp` formats diagnostics and applies non-overlapping
+  edits to half-open byte ranges in the original buffer. Use prepared source
+  for AST offsets. The snapshot does not retain preprocessor origin mappings.
+
+### Control flow and dataflow
+
+- `cfg.hpp` builds statement-level blocks for compounds, declarations,
+  expression statements, if/else, while, do/while, for, break, continue and
+  return. Branch successors are ordered true then false. Switch, labels,
+  goto and custom statements throw. The synthetic exit may be unreachable.
+- `ssa.hpp` supplies value IDs, ordered instructions and predecessor-indexed
+  phi inputs. Record local definitions and reads, then call `finish()` to
+  resolve deferred predecessors including backedges. Single-input phis are
+  retained. `verifier.hpp` checks block targets, reachability, definition
+  ownership, dominance, phi coverage and phi type consistency. Its checks are
+  structural and do not establish C expression legality.
+- `lowering.hpp` lowers plain signed int functions with automatic int locals,
+  decimal integer literals, simple assignments, arithmetic and comparisons,
+  increment/decrement and the structured statements above. Literal spelling
+  is available through the origin node. Use semantically checked input.
+  Unsupported expressions such as calls, short-circuit logic and memory
+  accesses throw. This is an opt-in SDK representation separate from the
+  default MuLL structural IR.
+- `points_to.hpp` solves flow-insensitive address and copy constraints supplied
+  by the caller. Use `escape` for unknown targets and call `solve()` after
+  changes. `alias.hpp` compares target sets assuming distinct concrete object
+  IDs for disjoint objects. Missing or incomplete facts produce may-alias.
+
+### Tooling
+
+- `analysis_manager.hpp` caches copyable analysis results by name and type for
+  one unit. Cached references expire on invalidation. In `pass_manager.hpp`
+  a pass returns true on mutation. The manager clears the cache after a
+  change or an exception. Callers must invalidate after external mutation.
+- `compilation_database.hpp` accepts a parsed JSON array via
+  `compilation_database::from_json(nlohmann::json::parse(input))`. The caller
+  supplies the JSON header. Lookup uses lexically normalized paths and
+  preserves multiple commands per file. Command strings remain opaque.
+- `incremental.hpp` tracks changed files and transitive dependents using
+  caller-supplied include edges. Rebuild callbacks receive the filename and
+  bytes and should throw on failure. Failed files remain pending. Rebuilds
+  operate on whole files, without subtree reuse.
+
+Run the integrated tests with `ctest -R shiba.sdk.analysis_modules` from the
+Shiba30 build directory.
