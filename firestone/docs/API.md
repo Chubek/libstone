@@ -410,6 +410,11 @@ ranges and constant arithmetic. Boolean literals use zero/one validation;
 checked signed arithmetic otherwise uses two's-complement signed ranges. No
 dynamic range, unsigned arithmetic, or arbitrary-width arithmetic is inferred.
 
+## Diagnostics and repair (`firestone::diag`)
+
+See [LibDiag](Diagnostics.md) for the diagnostic, info, suggest, fix, and repair
+interfaces, their transaction semantics, extension API, and output formats.
+
 ## Additional rewriting and e-graph tooling
 
 `Position` is a vector of child indices. Traversal provides preorder positions,

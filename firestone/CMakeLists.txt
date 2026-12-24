@@ -17,7 +17,7 @@ if(FIRESTONE_ENABLE_OPENMP)
   find_package(OpenMP REQUIRED COMPONENTS CXX)
 endif()
 
-set(firestone_components ir rewrite trs eqsat cps memory object sema type vm bignum compute concurrency gfx intrin isel isched regalloc lr front meta)
+set(firestone_components ir rewrite trs eqsat cps memory object sema diag type vm bignum compute concurrency gfx intrin isel isched regalloc lr front meta)
 add_library(firestone INTERFACE)
 foreach(component IN LISTS firestone_components)
   add_library(firestone_${component} INTERFACE)
@@ -67,6 +67,7 @@ target_link_libraries(firestone_cps INTERFACE firestone_ir)
 target_link_libraries(firestone_type INTERFACE firestone_ir firestone_memory)
 target_link_libraries(firestone_object INTERFACE firestone_ir firestone_type)
 target_link_libraries(firestone_sema INTERFACE firestone_ir)
+target_link_libraries(firestone_diag INTERFACE firestone_ir firestone_front firestone_lr)
 target_link_libraries(firestone_vm INTERFACE firestone_ir firestone_sema firestone_bignum)
 target_link_libraries(firestone_concurrency INTERFACE Threads::Threads)
 target_link_libraries(firestone_compute INTERFACE Threads::Threads)
@@ -110,13 +111,15 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/FirestoneConfig.cmake
 if(FIRESTONE_BUILD_TESTS)
   add_subdirectory(tests/libdsl)
   foreach(suite IN ITEMS checked_operations front front_analysis_regression front_binder front_contract_regression front_control_flow front_graph_regression front_serialization_regression front_transform_regression front_traversal_regression
-      ir representations rewrite trs eqsat memory types objects semantics sema_extensions cps algorithms extensions vm vm_compiler vm_binary vm_tiering bignum compute concurrency gfx intrin hardening isel isched regalloc meta
+      ir representations rewrite trs eqsat memory types objects semantics sema_extensions diag cps algorithms extensions vm vm_compiler vm_binary vm_tiering bignum compute concurrency gfx intrin hardening isel isched regalloc meta
       meta_component_regressions meta_directive_ppx_regression meta_expansion_regression meta_quotation_protocol_regression
       lr_automata lr_bottom_up lr_top_down lr_utf8 lr_generators lr_runtimes
       lr_diagnostics lr_diagnostic_recovery)
     add_executable(firestone_${suite}_test tests/${suite}.cpp)
     if(suite MATCHES "^lr_")
       target_link_libraries(firestone_${suite}_test PRIVATE Firestone::lr)
+    elseif(suite STREQUAL "diag")
+      target_link_libraries(firestone_${suite}_test PRIVATE Firestone::diag)
     elseif(suite MATCHES "^meta($|_)")
       target_link_libraries(firestone_${suite}_test PRIVATE Firestone::meta)
     else()

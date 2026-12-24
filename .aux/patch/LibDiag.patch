@@ -1,0 +1,1838 @@
+diff --git a/MANIFEST.yaml b/MANIFEST.yaml
+index e7c51f0..ece75d3 100644
+--- a/MANIFEST.yaml
++++ b/MANIFEST.yaml
+@@ -273,6 +273,7 @@ subsystems:
+   docs:
+   - firestone/README.md
+   - firestone/docs/LibDSL.md
++  - firestone/docs/Diagnostics.md
+   components:
+   - libir
+   - librewrite
+@@ -287,6 +288,7 @@ subsystems:
+   - libdsl
+   - libtype
+   - libsema
++  - libdiag
+   - libmemory
+   - libobject
+   - libcompute
+diff --git a/firestone/CMakeLists.txt b/firestone/CMakeLists.txt
+index 90070b5..c1f8754 100644
+--- a/firestone/CMakeLists.txt
++++ b/firestone/CMakeLists.txt
+@@ -17,7 +17,7 @@ if(FIRESTONE_ENABLE_OPENMP)
+   find_package(OpenMP REQUIRED COMPONENTS CXX)
+ endif()
+ 
+-set(firestone_components ir rewrite trs eqsat cps memory object sema type vm bignum compute concurrency gfx intrin isel isched regalloc lr front meta)
++set(firestone_components ir rewrite trs eqsat cps memory object sema diag type vm bignum compute concurrency gfx intrin isel isched regalloc lr front meta)
+ add_library(firestone INTERFACE)
+ foreach(component IN LISTS firestone_components)
+   add_library(firestone_${component} INTERFACE)
+@@ -67,6 +67,7 @@ target_link_libraries(firestone_cps INTERFACE firestone_ir)
+ target_link_libraries(firestone_type INTERFACE firestone_ir firestone_memory)
+ target_link_libraries(firestone_object INTERFACE firestone_ir firestone_type)
+ target_link_libraries(firestone_sema INTERFACE firestone_ir)
++target_link_libraries(firestone_diag INTERFACE firestone_ir firestone_front firestone_lr)
+ target_link_libraries(firestone_vm INTERFACE firestone_ir firestone_sema firestone_bignum)
+ target_link_libraries(firestone_concurrency INTERFACE Threads::Threads)
+ target_link_libraries(firestone_compute INTERFACE Threads::Threads)
+@@ -110,13 +111,15 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/FirestoneConfig.cmake
+ if(FIRESTONE_BUILD_TESTS)
+   add_subdirectory(tests/libdsl)
+   foreach(suite IN ITEMS checked_operations front front_analysis_regression front_binder front_contract_regression front_control_flow front_graph_regression front_serialization_regression front_transform_regression front_traversal_regression
+-      ir representations rewrite trs eqsat memory types objects semantics sema_extensions cps algorithms extensions vm vm_compiler vm_binary vm_tiering bignum compute concurrency gfx intrin hardening isel isched regalloc meta
++      ir representations rewrite trs eqsat memory types objects semantics sema_extensions diag cps algorithms extensions vm vm_compiler vm_binary vm_tiering bignum compute concurrency gfx intrin hardening isel isched regalloc meta
+       meta_component_regressions meta_directive_ppx_regression meta_expansion_regression meta_quotation_protocol_regression
+       lr_automata lr_bottom_up lr_top_down lr_utf8 lr_generators lr_runtimes
+       lr_diagnostics lr_diagnostic_recovery)
+     add_executable(firestone_${suite}_test tests/${suite}.cpp)
+     if(suite MATCHES "^lr_")
+       target_link_libraries(firestone_${suite}_test PRIVATE Firestone::lr)
++    elseif(suite STREQUAL "diag")
++      target_link_libraries(firestone_${suite}_test PRIVATE Firestone::diag)
+     elseif(suite MATCHES "^meta($|_)")
+       target_link_libraries(firestone_${suite}_test PRIVATE Firestone::meta)
+     else()
+diff --git a/firestone/Firestone.hpp b/firestone/Firestone.hpp
+index 15e7054..af8bf19 100644
+--- a/firestone/Firestone.hpp
++++ b/firestone/Firestone.hpp
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include "libfront/Front.hpp"
++#include "libdiag/LibDiag.hpp"
+ #include "libbignum/BigInt.hpp"
+ #include "libbignum/BigFloat.hpp"
+ #include "libbignum/Complex128.hpp"
+diff --git a/firestone/README.md b/firestone/README.md
+index 37cf310..cc455c5 100644
+--- a/firestone/README.md
++++ b/firestone/README.md
+@@ -50,7 +50,7 @@ target_link_libraries(my_compiler PRIVATE Firestone::firestone)
+ For an IR-only umbrella, include `<FireIR.hpp>` (also installed and checked independently).
+ 
+ Individual targets are `Firestone::ir`, `Firestone::rewrite`, `Firestone::trs`, `Firestone::eqsat`,
+-`Firestone::cps`, `Firestone::memory`, `Firestone::object`, `Firestone::sema`, and
++`Firestone::cps`, `Firestone::memory`, `Firestone::object`, `Firestone::sema`, `Firestone::diag`, and
+ `Firestone::type`, `Firestone::vm`, `Firestone::bignum`, `Firestone::compute`,
+ `Firestone::concurrency`, `Firestone::gfx`, `Firestone::intrin`, `Firestone::isel`,
+ `Firestone::isched`, `Firestone::regalloc`, and `Firestone::lr`.
+@@ -101,6 +101,7 @@ For LibDSL, request the `dsl` component and link `Firestone::dsl`, or copy
+ | `libsema/TypeCheck.hpp`, `BlockCheck.hpp`, `SymCheck.hpp`, `OverflowCheck.hpp` | Representation/type checks, return signatures, symbol resolution, UB-free signed arithmetic checks |
+ | `libsema/SymbolTable.hpp`, `CallCheck.hpp`, `DefiniteAssignment.hpp`, `EffectCheck.hpp` | Lexical scopes, callee signatures, must-assignment dataflow, configurable effect summaries |
+ | [Additional LibSema checks](docs/API.md#additional-semantic-checks) | Use-def indices, SSA/phi checks, literal and conversion policies, overload resolution, mutability, memory access, return paths, recursion, transitive effects, and composable checking |
++| [LibDiag](docs/Diagnostics.md) | Structured diagnostics, transactional source edits, fix-its, advice, extensible repair validation and ranking, text/JSON output |
+ | `libtype/Atomic.hpp`, `Imperative.hpp`, `SystemF.hpp` | Shared scalar types, structural imperative types, polymorphic lambda terms and explicit System F type checking |
+ | `libtype/TypeLayout.hpp`, `TypePrinter.hpp`, `Unification.hpp`, `Conversion.hpp` | Checked target-configurable layout, formatting, occurs-checked type unification, conversion classification |
+ | `librewrite/Traversal.hpp`, `Unification.hpp`, `CriticalPairs.hpp`, `Strategy.hpp` | Positioned traversal, first-order unification, symbolic rule overlaps, composable rewriting strategies |
+@@ -120,7 +121,7 @@ For LibDSL, request the `dsl` component and link `Firestone::dsl`, or copy
+ 
+ Namespaces follow component names: `firestone::ir`, `firestone::rewrite`,
+ `firestone::eqsat`, `firestone::cps`, `firestone::memory`, `firestone::object`,
+-`firestone::sema`, `firestone::type`, `firestone::trs`, `firestone::vm`, `firestone::bignum`,
++`firestone::sema`, `firestone::diag`, `firestone::type`, `firestone::trs`, `firestone::vm`, `firestone::bignum`,
+ `firestone::compute`, `firestone::gfx`, `firestone::intrin`, `firestone::concurrency`,
+ `firestone::isel`, `firestone::isched`, `firestone::regalloc`, and `firestone::lr`.
+ 
+diff --git a/firestone/docs/API.md b/firestone/docs/API.md
+index ec846a3..4c5fd04 100644
+--- a/firestone/docs/API.md
++++ b/firestone/docs/API.md
+@@ -410,6 +410,11 @@ ranges and constant arithmetic. Boolean literals use zero/one validation;
+ checked signed arithmetic otherwise uses two's-complement signed ranges. No
+ dynamic range, unsigned arithmetic, or arbitrary-width arithmetic is inferred.
+ 
++## Diagnostics and repair (`firestone::diag`)
++
++See [LibDiag](Diagnostics.md) for the diagnostic, info, suggest, fix, and repair
++interfaces, their transaction semantics, extension API, and output formats.
++
+ ## Additional rewriting and e-graph tooling
+ 
+ `Position` is a vector of child indices. Traversal provides preorder positions,
+diff --git a/firestone/docs/Diagnostics.md b/firestone/docs/Diagnostics.md
+new file mode 100644
+index 0000000..1c0264b
+--- /dev/null
++++ b/firestone/docs/Diagnostics.md
+@@ -0,0 +1,221 @@
++# LibDiag: structured compiler diagnostics and repair
++
++LibDiag is a C++17 header-only subsystem under `firestone::diag`. Link
++`Firestone::diag` and include `<libdiag/LibDiag.hpp>`, or include individual
++headers. It is also exported by `<Firestone.hpp>`. It does not own a compiler,
++write to disk, perform language-specific type inference, or silently apply
++a compiler's recovery actions.
++
++## Four interfaces
++
++| Interface | Purpose |
++| --- | --- |
++| `info(message, span)` | Context, origin, explanation or other non-editing evidence. |
++| `suggest(explanation, alternatives)` | Human advice, optionally with independently selectable fixes. |
++| `fix(explanation, edits, applicability)` | A checked, concrete source edit transaction; preview or explicitly apply it. |
++| `RepairEngine::repair(sources, diagnostic, limits)` | Generate, validate and rank candidates using registered providers and validators. |
++
++A diagnostic can carry several fixes or suggestions. Alternatives are mutually
++exclusive by convention; do not concatenate them. Severity identifies the
++problem; applicability identifies how confidently a change can be applied.
++A fatal diagnostic can have an uncertain suggestion.
++
++## Basic use
++
++```cpp
++#include <libdiag/LibDiag.hpp>
++#include <iostream>
++
++int main() {
++    using namespace firestone::diag;
++    SourceManager sources;
++    sources.add("main.c", "int x = 1");
++    SourceSpan end{"main.c", 9, 9}; // half-open byte range
++
++    DiagnosticEngine engine;
++    engine.registry().add({
++        "parser.semicolon", Severity::Error, "missing semicolon",
++        "parser", "language manual: declarations"
++    });
++    engine.add_consumer([&](const Diagnostic& d) {
++        std::cerr << render_text(d, sources);
++    });
++
++    auto d = engine.registry().create("parser.semicolon", {}, end);
++    d.label({"main.c", 0, 9}, "declaration")
++     .info(info("A declaration ends with a semicolon."))
++     .suggest(suggest("Check the end of the declaration."))
++     .fix(fix("Insert semicolon", {make_edit(sources, end, ";")},
++              Applicability::MachineApplicable));
++    engine.emit(d);
++
++    // Explicit, in-memory only. Calling emit() never applies an edit.
++    auto preview = preview_fix(sources, d.fixes.front());
++    if (preview)
++        std::cout << preview.sources->file("main.c").text() << '\n';
++    return 0;
++}
++```
++
++## Source snapshots and edit transactions
++
++- File IDs are nonempty strings chosen by the host; they need not be paths.
++- Offsets are **half-open byte ranges**, and locations are one-based line and
++  byte column, not display cells, Unicode characters, or LSP UTF-16 columns.
++  LF defines line boundaries; CRLF is removed from displayed line contents.
++- An empty span inserts, an empty replacement deletes, and a nonempty
++  replacement substitutes. Use `make_edit` against the current buffer.
++- Source buffers are immutable, reference-counted snapshots. Edits retain their
++  original buffer, file revision and expected slice. This rejects stale edits
++  even on divergent copies having the same revision number. Distinct buffers
++  with identical full bytes and revision are equivalent. Views from
++  `SourceFile::line` or `SourceManager::slice` are borrowed; retain the
++  corresponding snapshot if needed across source mutation.
++- `preview_edits` validates every edit against the same snapshot, detects
++  invalid ranges, revision or snapshot mismatches, expected-text mismatches,
++  conflicts, and no-op edits. Nonempty adjacent edits are legal; an insertion
++  at either boundary of another edit is rejected to avoid ambiguous ordering.
++  Multi-file edits are all-or-nothing. The result holds a new source manager;
++  the input remains unchanged. Each changed file gets one revision increment.
++- `apply_edits` commits the same transaction in memory, explicitly.
++  `apply_fix` defaults to machine-applicable fixes only. Pass
++  `allow_uncertain=true` to apply a user-selected uncertain fix; a placeholder
++  must first be resolved into concrete edits. No API writes files.
++- JSON describes edits using file, range, revision, expected and replacement;
++  it intentionally omits the retained full-source snapshot. A transport host
++  must retain its original source version, verify it against the current
++  document, and rebind edits to that version with `make_edit`. Do not rebind
++  stale suggestions blindly. Binary source is supported for byte editing;
++  JSON rejects invalid UTF-8 rather than silently corrupting bytes.
++
++## Diagnostic engine
++
++`DiagnosticRegistry` holds stable codes, titles, default severity, category
++and documentation. `create` and `report` require a registered code; `emit`
++also accepts diagnostics supplied directly by frontends or adapters. A
++diagnostic includes an optional primary span, labels, information, fixes,
++suggestions, ordered path events and provenance frames. The engine is not an
++AST, parser or path analyzer; frontends fill those fields.
++
++`DiagnosticPolicy` supports minimum severity, per-code suppression or severity
++overrides, warnings-as-errors, deduplication and a maximum accepted-report
++count. Filtering and severity remapping are explicit. Deduplication compares
++every field, so distinct suggestions or evidence sharing a position survive.
++`emit` returns Accepted, Suppressed, Duplicate or Limit. Counts include
++accepted error/fatal reports, suppressed, duplicate and limited reports.
++A host that suppresses or caps output must track its compiler's independent
++success/failure state, rather than treating `has_errors()` as proof that the
++program is valid. Synchronous consumers receive accepted reports. Callbacks
++must not modify the engine during dispatch; consumer exceptions propagate.
++`clear()` resets reports and counts, not configuration.
++
++`render_text` produces human-readable reports with byte locations; it does
++not claim visual caret alignment for multibyte source. `render_json` emits
++valid JSON for diagnostics and repair reports with structured ranges, edits,
++suggestions, path/provenance, validation status and errors. It uses byte
++coordinates, not the LSP wire format. A CLI, IDE or LSP server is a host
++consumer, not a dependency of LibDiag.
++
++## Repair extension SDK
++
++`RepairProvider` receives the original project snapshot, triggering diagnostic
++and remaining candidate budget. It returns candidates with an ID, a concrete
++fix and a nonnegative cost. Providers can wrap rule-based transformations,
++AST rewrites, edit distance, a constraint solver, LibSynth or Syren. The
++built-in `diagnostic_fix_provider()` exposes diagnostic fix-its and each
++suggestion alternative separately.
++
++`RepairValidator` receives the unchanged and candidate source managers,
++triggering diagnostic and candidate. Return `Pass`, `Fail` or `Unknown`,
++with an explanation. For example, a compiler adapter can parse and type-check
++the modified snapshot, compare interfaces and execute regression checks in
++its own controlled environment.
++
++```cpp
++using namespace firestone::diag;
++
++RepairReport run_repairs(const SourceManager& sources, const Diagnostic& d,
++                         RepairProvider extra_method, RepairValidator compile,
++                         RepairValidator tests) {
++    RepairEngine repairs;
++    repairs.add_provider("fixits", diagnostic_fix_provider());
++    repairs.add_provider("external-method", std::move(extra_method));
++    repairs.add_validator("compile", std::move(compile));
++    repairs.add_validator("regression", std::move(tests));
++    return repairs.repair(sources, d, {64, 128});
++}
++```
++
++A malformed edit or failed validator is Rejected; missing validators means
++Unverified; an Unknown result or insufficient budget is Inconclusive.
++Validated means every configured validator passed, **not** that the patch is
++proved correct for all inputs. Provider and validator exceptions are recorded
++as issues or Unknown, never as success. Validation stops on known failure.
++Reports are stably ranked by evidence state, cost, edit count and replaced
++plus inserted bytes, in that order. The original source is not mutated.
++Candidate and callback budgets limit adopted candidates and validator calls;
++the limit flags indicate exhaustion (candidate limit may mean truncation).
++The trusted provider must respect its advisory budget, and hosts must impose
++appropriate resource/time limits on expensive callbacks externally. The
++ordering is deterministic for deterministic providers; the engine is not a
++sandbox, scheduler, compiler or test runner. Callbacks may not modify the
++engine during dispatch. New providers and validators register independently.
++
++`validate` evaluates one chosen candidate. `apply_repair` revalidates the
++candidate against the current source, requires all configured validators to
++pass and honors applicability. It returns the evidence and whether the edit
++was committed in memory. An invalid/stale or inconclusive candidate is not
++applied. Fixes do not receive a free correctness guarantee just because
++the diagnostic had high severity.
++
++## Compatibility adapters
++
++`Adapters.hpp` converts LibFront diagnostics (source spans), LibIR/LibSema
++diagnostics (optional node/instruction-to-span resolver), and LibLR
++diagnostic actions. The adapters preserve existing component ABI/API.
++LibLR silent recovery stays silent. Byte recovery patches only become
++uncertain fix-its when the source bytes match the caller's current buffer;
++token patches need a frontend-owned token-to-byte mapping. Recovery never
++silently edits the user's source.
++
++## Headers
++
++| Header | Responsibility |
++| --- | --- |
++| SourceSpan.hpp | Byte ranges and line/column location |
++| SourceManager.hpp | Owned, immutable versioned source buffers |
++| TextEdit.hpp | Checked multi-file edit transactions |
++| Info.hpp | Labels and information |
++| Suggestion.hpp | Advice and alternative fixes |
++| FixIt.hpp | Concrete fix-its and applicability |
++| Diagnostic.hpp | Structured diagnostic and fluent construction |
++| DiagnosticPath.hpp | Ordered analyzer path events |
++| DiagnosticProvenance.hpp | Macro/constraint/lowering provenance |
++| DiagnosticRegistry.hpp | Diagnostic descriptors and initialization |
++| DiagnosticPolicy.hpp | Filtering, severity and limits |
++| DiagnosticDeduplication.hpp | Exact diagnostic equality |
++| DiagnosticConsumer.hpp | Synchronous sink interface |
++| DiagnosticEngine.hpp | Reporting, counters and dispatch |
++| RepairCandidate.hpp | Candidate and validation evidence data |
++| RepairRanking.hpp | Stable ranking and edit cost |
++| RepairEngine.hpp | Provider/validator extension API, bounded search dispatch |
++| DiagnosticRenderer.hpp | Plain text rendering |
++| JsonRenderer.hpp | Structured JSON output |
++| Adapters.hpp | LibFront/LibIR/LibLR compatibility |
++| LibDiag.hpp | Component umbrella |
++
++## Build and regression tests
++
++From the repository root:
++
++```sh
++cmake -S firestone -B build-diag -DFIRESTONE_BUILD_TESTS=ON
++cmake --build build-diag --target firestone_diag_test
++ctest --test-dir build-diag -R '^firestone\.diag$' --output-on-failure
++```
++
++The regression suite exercises source locations, revision and snapshot
++validation, multi-file rollback, exhaustive small-range edit conflicts,
++diagnostic policy, renderers, adapters, provider/validator failures and
++budgets, and actual LibLR parsing of candidate repairs. The install-consumer
++suite also links against the exported `Firestone::diag` target.
+diff --git a/firestone/libdiag/Adapters.hpp b/firestone/libdiag/Adapters.hpp
+new file mode 100644
+index 0000000..53048c5
+--- /dev/null
++++ b/firestone/libdiag/Adapters.hpp
+@@ -0,0 +1,56 @@
++#pragma once
++#include "Diagnostic.hpp"
++#include "../libfront/Common.hpp"
++#include "../libir/Common.hpp"
++#include "../liblr/DiagnosticsCore.hpp"
++#include <functional>
++
++namespace firestone::diag {
++inline Diagnostic from_front(const front::Diagnostic& diagnostic, DiagnosticCode code = "front.error",
++                             Severity severity = Severity::Error) {
++    std::optional<SourceSpan> span;
++    if (!diagnostic.span.file.empty())
++        span = SourceSpan{diagnostic.span.file, diagnostic.span.begin, diagnostic.span.end};
++    return {std::move(code), severity, diagnostic.message, std::move(span)};
++}
++using IRSourceResolver = std::function<std::optional<SourceSpan>(ir::NodeId, std::size_t)>;
++inline Diagnostic from_ir(const ir::Diagnostic& diagnostic, IRSourceResolver resolve = {},
++                          Severity severity = Severity::Error) {
++    std::optional<SourceSpan> span;
++    if (resolve) span = resolve(diagnostic.node, diagnostic.instruction);
++    Diagnostic out{diagnostic.code, severity, diagnostic.message, span};
++    if (diagnostic.node != ir::invalid_id)
++        out.info(info("IR node " + std::to_string(diagnostic.node)));
++    if (diagnostic.instruction != ir::invalid_id)
++        out.info(info("IR instruction " + std::to_string(diagnostic.instruction)));
++    return out;
++}
++// Parser recovery is not a source edit by default. Byte patches are only
++// offered against a matching source snapshot; token patches require a caller's
++// token-to-source mapping. Silent patches produce no user-visible diagnostic.
++inline std::optional<Diagnostic> from_lr(const lr::LRDiagState& state, const lr::LRDiagAction& action,
++                                         const SourceManager& sources, const FileId& file) {
++    using S = lr::LRDiagSeverity;
++    if (action.severity == S::silent_patch) return {};
++    Severity severity = action.severity == S::error ? Severity::Error :
++                        action.severity == S::warning ? Severity::Warning : Severity::Info;
++    const bool matching = sources.contains(file) &&
++        std::string_view(sources.file(file).text()) == state.source;
++    std::optional<SourceSpan> span;
++    SourceSpan raw{file, state.byteBegin, state.byteEnd};
++    if (matching && sources.valid(raw)) span = raw;
++    Diagnostic out{state.phase == lr::LRDiagPhase::lexical ? "lr.lexical" : "lr.syntax",
++                   severity, action.message.empty() ? "parser recovery" : action.message, span};
++    if (!action.suggestion.empty()) out.suggest(suggest(action.suggestion));
++    if (action.patch && action.severity != S::error) {
++        if (auto bytes = std::get_if<lr::LRBytePatch>(&*action.patch)) {
++            SourceSpan target{file, bytes->begin, bytes->end};
++            if (matching && sources.valid(target) && sources.slice(target) != bytes->replacement)
++                out.fix(fix("possible parser repair", {make_edit(sources, target, bytes->replacement)},
++                            Applicability::MaybeIncorrect));
++            else out.info(info("parser patch cannot be mapped to this source snapshot"));
++        } else out.info(info("token recovery requires source mapping before suggesting edits"));
++    }
++    return out;
++}
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/Diagnostic.hpp b/firestone/libdiag/Diagnostic.hpp
+new file mode 100644
+index 0000000..7763b3b
+--- /dev/null
++++ b/firestone/libdiag/Diagnostic.hpp
+@@ -0,0 +1,58 @@
++#pragma once
++#include "Suggestion.hpp"
++#include "DiagnosticPath.hpp"
++#include "DiagnosticProvenance.hpp"
++
++namespace firestone::diag {
++using DiagnosticCode = std::string;
++enum class Severity { Info, Note, Warning, Error, Fatal };
++inline const char* severity_name(Severity s) {
++    switch (s) {
++    case Severity::Info: return "info";
++    case Severity::Note: return "note";
++    case Severity::Warning: return "warning";
++    case Severity::Error: return "error";
++    case Severity::Fatal: return "fatal";
++    }
++    throw std::invalid_argument("invalid severity");
++}
++inline const char* applicability_name(Applicability a) {
++    switch (a) {
++    case Applicability::Unspecified: return "unspecified";
++    case Applicability::MaybeIncorrect: return "maybe-incorrect";
++    case Applicability::HasPlaceholders: return "has-placeholders";
++    case Applicability::MachineApplicable: return "machine-applicable";
++    }
++    throw std::invalid_argument("invalid applicability");
++}
++struct Diagnostic {
++    DiagnosticCode code;
++    Severity severity;
++    std::string message;
++    std::optional<SourceSpan> primary;
++    std::vector<Label> labels;
++    std::vector<Info> information;
++    std::vector<Suggestion> suggestions;
++    std::vector<FixIt> fixes;
++    DiagnosticPath path;
++    DiagnosticProvenance provenance;
++
++    Diagnostic(DiagnosticCode code, Severity severity, std::string message,
++               std::optional<SourceSpan> primary = {})
++        : code(std::move(code)), severity(severity), message(std::move(message)), primary(std::move(primary)) {}
++    Diagnostic& label(SourceSpan span, std::string message) {
++        labels.push_back({std::move(span), std::move(message)}); return *this;
++    }
++    Diagnostic& info(Info item) { information.push_back(std::move(item)); return *this; }
++    Diagnostic& suggest(Suggestion item) { suggestions.push_back(std::move(item)); return *this; }
++    Diagnostic& fix(FixIt item) { fixes.push_back(std::move(item)); return *this; }
++    Diagnostic& event(PathEvent item) { path.push_back(std::move(item)); return *this; }
++    Diagnostic& origin(ProvenanceFrame item) { provenance.push_back(std::move(item)); return *this; }
++    bool operator==(const Diagnostic& other) const {
++        return std::tie(code, severity, message, primary, labels, information, suggestions, fixes, path, provenance) ==
++               std::tie(other.code, other.severity, other.message, other.primary, other.labels, other.information,
++                        other.suggestions, other.fixes, other.path, other.provenance);
++    }
++};
++using Diagnostics = std::vector<Diagnostic>;
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/DiagnosticConsumer.hpp b/firestone/libdiag/DiagnosticConsumer.hpp
+new file mode 100644
+index 0000000..f00f27d
+--- /dev/null
++++ b/firestone/libdiag/DiagnosticConsumer.hpp
+@@ -0,0 +1,9 @@
++#pragma once
++#include "Diagnostic.hpp"
++#include <functional>
++
++namespace firestone::diag {
++// Callbacks receive the accepted diagnostic; copy it to retain it. They run
++// synchronously and may throw. They must not mutate the engine during dispatch.
++using DiagnosticConsumer = std::function<void(const Diagnostic&)>;
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/DiagnosticDeduplication.hpp b/firestone/libdiag/DiagnosticDeduplication.hpp
+new file mode 100644
+index 0000000..583136e
+--- /dev/null
++++ b/firestone/libdiag/DiagnosticDeduplication.hpp
+@@ -0,0 +1,10 @@
++#pragma once
++#include "Diagnostic.hpp"
++
++namespace firestone::diag {
++// Exact equality, not just code or location: distinct suggestions, evidence
++// and paths at the same span must survive.
++inline bool contains_diagnostic(const Diagnostics& diagnostics, const Diagnostic& candidate) {
++    return std::find(diagnostics.begin(), diagnostics.end(), candidate) != diagnostics.end();
++}
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/DiagnosticEngine.hpp b/firestone/libdiag/DiagnosticEngine.hpp
+new file mode 100644
+index 0000000..a2a8a12
+--- /dev/null
++++ b/firestone/libdiag/DiagnosticEngine.hpp
+@@ -0,0 +1,54 @@
++#pragma once
++#include "DiagnosticConsumer.hpp"
++#include "DiagnosticDeduplication.hpp"
++#include "DiagnosticPolicy.hpp"
++#include "DiagnosticRegistry.hpp"
++
++namespace firestone::diag {
++enum class EmitResult { Accepted, Suppressed, Duplicate, Limit };
++struct DiagnosticCounts {
++    std::size_t accepted = 0, suppressed = 0, duplicates = 0, limited = 0, errors = 0;
++};
++class DiagnosticEngine {
++public:
++    explicit DiagnosticEngine(DiagnosticPolicy policy = {}) : policy_(std::move(policy)) {}
++    DiagnosticRegistry& registry() { return registry_; }
++    const DiagnosticRegistry& registry() const { return registry_; }
++    const DiagnosticPolicy& policy() const { return policy_; }
++    void set_policy(DiagnosticPolicy policy) { policy_ = std::move(policy); }
++    void add_consumer(DiagnosticConsumer consumer) {
++        if (!consumer) throw std::invalid_argument("empty diagnostic consumer");
++        consumers_.push_back(std::move(consumer));
++    }
++    EmitResult emit(Diagnostic diagnostic) {
++        if (diagnostic.code.empty() || diagnostic.message.empty()) throw std::invalid_argument("invalid diagnostic");
++        (void)severity_name(diagnostic.severity);
++        auto severity = policy_.classify(diagnostic);
++        if (!severity) { ++counts_.suppressed; return EmitResult::Suppressed; }
++        diagnostic.severity = *severity;
++        (void)severity_name(*severity);
++        if (policy_.deduplicate && contains_diagnostic(diagnostics_, diagnostic)) {
++            ++counts_.duplicates; return EmitResult::Duplicate;
++        }
++        if (diagnostics_.size() >= policy_.maximum_reports) { ++counts_.limited; return EmitResult::Limit; }
++        diagnostics_.push_back(diagnostic);
++        ++counts_.accepted;
++        if (*severity >= Severity::Error) ++counts_.errors;
++        for (const auto& consumer : consumers_) consumer(diagnostic);
++        return EmitResult::Accepted;
++    }
++    EmitResult report(const DiagnosticCode& code, std::string message = {}, std::optional<SourceSpan> span = {}) {
++        return emit(registry_.create(code, std::move(message), std::move(span)));
++    }
++    const Diagnostics& diagnostics() const { return diagnostics_; }
++    const DiagnosticCounts& counts() const { return counts_; }
++    bool has_errors() const { return counts_.errors != 0; }
++    void clear() { diagnostics_.clear(); counts_ = {}; }
++private:
++    DiagnosticPolicy policy_;
++    DiagnosticRegistry registry_;
++    Diagnostics diagnostics_;
++    DiagnosticCounts counts_;
++    std::vector<DiagnosticConsumer> consumers_;
++};
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/DiagnosticPath.hpp b/firestone/libdiag/DiagnosticPath.hpp
+new file mode 100644
+index 0000000..bf7f083
+--- /dev/null
++++ b/firestone/libdiag/DiagnosticPath.hpp
+@@ -0,0 +1,13 @@
++#pragma once
++#include "Info.hpp"
++#include <vector>
++
++namespace firestone::diag {
++enum class EventKind { Note, Branch, Call, Return, Value, Failure };
++struct PathEvent {
++    EventKind kind = EventKind::Note;
++    Info detail;
++    bool operator==(const PathEvent& other) const { return kind == other.kind && detail == other.detail; }
++};
++using DiagnosticPath = std::vector<PathEvent>;
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/DiagnosticPolicy.hpp b/firestone/libdiag/DiagnosticPolicy.hpp
+new file mode 100644
+index 0000000..ad1d545
+--- /dev/null
++++ b/firestone/libdiag/DiagnosticPolicy.hpp
+@@ -0,0 +1,27 @@
++#pragma once
++#include "Diagnostic.hpp"
++
++namespace firestone::diag {
++struct DiagnosticPolicy {
++    Severity minimum = Severity::Info;
++    bool warnings_as_errors = false;
++    bool deduplicate = true;
++    std::size_t maximum_reports = 1000;
++    // nullopt suppresses this code; otherwise remap its severity.
++    std::map<DiagnosticCode, std::optional<Severity>> overrides;
++
++    std::optional<Severity> classify(const Diagnostic& diagnostic) const {
++        auto severity = diagnostic.severity;
++        auto found = overrides.find(diagnostic.code);
++        if (found != overrides.end()) {
++            if (!found->second) return {};
++            severity = *found->second;
++        }
++        if (warning_as_error(severity)) severity = Severity::Error;
++        if (severity < minimum) return {};
++        return severity;
++    }
++private:
++    bool warning_as_error(Severity severity) const { return warnings_as_errors && severity == Severity::Warning; }
++};
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/DiagnosticProvenance.hpp b/firestone/libdiag/DiagnosticProvenance.hpp
+new file mode 100644
+index 0000000..6651dac
+--- /dev/null
++++ b/firestone/libdiag/DiagnosticProvenance.hpp
+@@ -0,0 +1,16 @@
++#pragma once
++#include "Info.hpp"
++#include <vector>
++
++namespace firestone::diag {
++// Ordered links supplied by frontend or analyzer (macro expansion,
++// template instantiation, constraint origin, lowering, and so forth).
++struct ProvenanceFrame {
++    std::string phase;
++    Info detail;
++    bool operator==(const ProvenanceFrame& other) const {
++        return phase == other.phase && detail == other.detail;
++    }
++};
++using DiagnosticProvenance = std::vector<ProvenanceFrame>;
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/DiagnosticRegistry.hpp b/firestone/libdiag/DiagnosticRegistry.hpp
+new file mode 100644
+index 0000000..f3b6763
+--- /dev/null
++++ b/firestone/libdiag/DiagnosticRegistry.hpp
+@@ -0,0 +1,30 @@
++#pragma once
++#include "Diagnostic.hpp"
++
++namespace firestone::diag {
++struct DiagnosticDescriptor {
++    DiagnosticCode code;
++    Severity default_severity;
++    std::string title, category, documentation;
++};
++class DiagnosticRegistry {
++public:
++    void add(DiagnosticDescriptor descriptor) {
++        if (descriptor.code.empty() || descriptor.title.empty() || entries_.count(descriptor.code))
++            throw std::invalid_argument("invalid or duplicate diagnostic descriptor");
++        (void)severity_name(descriptor.default_severity);
++        auto code = descriptor.code;
++        entries_.emplace(std::move(code), std::move(descriptor));
++    }
++    const DiagnosticDescriptor* find(const DiagnosticCode& code) const {
++        auto it = entries_.find(code);
++        return it == entries_.end() ? nullptr : &it->second;
++    }
++    Diagnostic create(const DiagnosticCode& code, std::string message = {}, std::optional<SourceSpan> span = {}) const {
++        const auto& entry = entries_.at(code);
++        return {code, entry.default_severity, message.empty() ? entry.title : std::move(message), std::move(span)};
++    }
++private:
++    std::map<DiagnosticCode, DiagnosticDescriptor> entries_;
++};
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/DiagnosticRenderer.hpp b/firestone/libdiag/DiagnosticRenderer.hpp
+new file mode 100644
+index 0000000..7d99f88
+--- /dev/null
++++ b/firestone/libdiag/DiagnosticRenderer.hpp
+@@ -0,0 +1,83 @@
++#pragma once
++#include "Diagnostic.hpp"
++#include "RepairCandidate.hpp"
++#include <sstream>
++
++namespace firestone::diag {
++inline const char* event_name(EventKind kind) {
++    switch (kind) {
++    case EventKind::Note: return "note";
++    case EventKind::Branch: return "branch";
++    case EventKind::Call: return "call";
++    case EventKind::Return: return "return";
++    case EventKind::Value: return "value";
++    case EventKind::Failure: return "failure";
++    }
++    throw std::invalid_argument("invalid path event");
++}
++// Avoid raw terminal escapes or control characters in displayed source.
++inline std::string display_text(std::string_view input) {
++    std::string out;
++    constexpr char hex[] = "0123456789abcdef";
++    for (unsigned char c : input) {
++        if (c < 32 || c == 127) {
++            out += "\\x";
++            out += hex[c >> 4]; out += hex[c & 15];
++        } else out += static_cast<char>(c);
++    }
++    return out;
++}
++inline std::string render_location(const SourceManager& sources, const SourceSpan& span) {
++    std::ostringstream stream;
++    stream << display_text(span.file);
++    if (sources.valid(span)) {
++        auto location = sources.locate(span);
++        stream << ':' << location.line << ':' << location.byte_column;
++    } else stream << ":[bytes " << span.begin << ',' << span.end << ')';
++    return stream.str();
++}
++inline std::string render_text(const Diagnostic& diagnostic, const SourceManager& sources) {
++    std::ostringstream stream;
++    if (diagnostic.primary) stream << render_location(sources, *diagnostic.primary) << ": ";
++    stream << severity_name(diagnostic.severity) << '[' << display_text(diagnostic.code) << "]: "
++           << display_text(diagnostic.message) << '\n';
++    if (diagnostic.primary && sources.valid(*diagnostic.primary)) {
++        auto location = sources.locate(*diagnostic.primary);
++        stream << "  | " << display_text(sources.file(diagnostic.primary->file).line(location.line)) << '\n';
++    }
++    auto info_line = [&](std::string_view kind, const Info& info) {
++        stream << "  " << kind << ": " << display_text(info.message);
++        if (info.span) stream << " (" << render_location(sources, *info.span) << ')';
++        stream << '\n';
++    };
++    auto fix_line = [&](const FixIt& fixit, std::string_view indent) {
++        stream << indent << "fix (" << applicability_name(fixit.applicability) << "): "
++               << display_text(fixit.explanation) << '\n';
++        for (const auto& edit : fixit.edits)
++            stream << indent << "  " << render_location(sources, edit.span)
++                   << " [bytes " << edit.span.begin << ',' << edit.span.end << ") replace "
++                   << display_text(edit.expected) << " with " << display_text(edit.replacement) << '\n';
++    };
++    for (const auto& label : diagnostic.labels) info_line("label", {label.message, label.span});
++    for (const auto& info : diagnostic.information) info_line("info", info);
++    for (const auto& frame : diagnostic.provenance) info_line("origin " + display_text(frame.phase), frame.detail);
++    for (const auto& event : diagnostic.path) info_line(event_name(event.kind), event.detail);
++    for (const auto& fixit : diagnostic.fixes) fix_line(fixit, "  ");
++    for (const auto& suggestion : diagnostic.suggestions) {
++        info_line("suggest", {suggestion.explanation, {}});
++        for (const auto& alternative : suggestion.alternatives) fix_line(alternative, "    ");
++    }
++    return stream.str();
++}
++inline std::string render_repair(const RepairEvaluation& evaluation) {
++    std::ostringstream stream;
++    stream << display_text(evaluation.candidate.id) << " [" << repair_state_name(evaluation.state) << "]: "
++           << display_text(evaluation.explanation) << '\n';
++    for (const auto& step : evaluation.validation) {
++        const char* status = step.evidence.status == ValidationStatus::Pass ? "pass" :
++                             step.evidence.status == ValidationStatus::Fail ? "fail" : "unknown";
++        stream << "  " << display_text(step.name) << ": " << status << " (" << display_text(step.evidence.explanation) << ")\n";
++    }
++    return stream.str();
++}
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/FixIt.hpp b/firestone/libdiag/FixIt.hpp
+new file mode 100644
+index 0000000..6e65d46
+--- /dev/null
++++ b/firestone/libdiag/FixIt.hpp
+@@ -0,0 +1,41 @@
++#pragma once
++#include "TextEdit.hpp"
++
++namespace firestone::diag {
++enum class Applicability { Unspecified, MaybeIncorrect, HasPlaceholders, MachineApplicable };
++inline bool valid_applicability(Applicability value) {
++    switch (value) {
++    case Applicability::Unspecified: case Applicability::MaybeIncorrect:
++    case Applicability::HasPlaceholders: case Applicability::MachineApplicable: return true;
++    }
++    return false;
++}
++struct FixIt {
++    std::string explanation;
++    TextEdits edits;
++    Applicability applicability = Applicability::Unspecified;
++    bool operator==(const FixIt& other) const {
++        return std::tie(explanation, edits, applicability) ==
++               std::tie(other.explanation, other.edits, other.applicability);
++    }
++};
++inline FixIt fix(std::string explanation, TextEdits edits,
++                 Applicability applicability = Applicability::Unspecified) {
++    if (explanation.empty() || edits.empty() || !valid_applicability(applicability)) throw std::invalid_argument("fix requires explanation and edits");
++    return {std::move(explanation), std::move(edits), applicability};
++}
++inline EditResult preview_fix(const SourceManager& sources, const FixIt& candidate) {
++    if (candidate.edits.empty() || candidate.explanation.empty() || !valid_applicability(candidate.applicability))
++        throw std::invalid_argument("invalid fix");
++    return preview_edits(sources, candidate.edits);
++}
++// Uncertain edits require an explicit caller choice. Placeholders are never
++// applied by this interface; callers must first turn them into real edits.
++inline EditResult apply_fix(SourceManager& sources, const FixIt& candidate, bool allow_uncertain = false) {
++    if (candidate.edits.empty() || candidate.explanation.empty() || !valid_applicability(candidate.applicability) ||
++        candidate.applicability == Applicability::HasPlaceholders ||
++        (!allow_uncertain && candidate.applicability != Applicability::MachineApplicable))
++        throw std::invalid_argument("fix is not applicable under the chosen policy");
++    return apply_edits(sources, candidate.edits);
++}
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/Info.hpp b/firestone/libdiag/Info.hpp
+new file mode 100644
+index 0000000..b978d5a
+--- /dev/null
++++ b/firestone/libdiag/Info.hpp
+@@ -0,0 +1,25 @@
++#pragma once
++#include "SourceSpan.hpp"
++#include <optional>
++#include <utility>
++
++namespace firestone::diag {
++// Informational evidence is never a source edit.
++struct Info {
++    std::string message;
++    std::optional<SourceSpan> span;
++    bool operator==(const Info& other) const {
++        return std::tie(message, span) == std::tie(other.message, other.span);
++    }
++};
++inline Info info(std::string message, std::optional<SourceSpan> span = {}) {
++    return {std::move(message), std::move(span)};
++}
++struct Label {
++    SourceSpan span;
++    std::string message;
++    bool operator==(const Label& other) const {
++        return std::tie(span, message) == std::tie(other.span, other.message);
++    }
++};
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/JsonRenderer.hpp b/firestone/libdiag/JsonRenderer.hpp
+new file mode 100644
+index 0000000..559cc67
+--- /dev/null
++++ b/firestone/libdiag/JsonRenderer.hpp
+@@ -0,0 +1,153 @@
++#pragma once
++#include "DiagnosticRenderer.hpp"
++#include "RepairEngine.hpp"
++#include <locale>
++
++namespace firestone::diag {
++namespace detail {
++// JSON transport requires Unicode text. Reject malformed UTF-8 rather than
++// silently replacing bytes (especially inside machine-applicable edits).
++inline std::size_t utf8_sequence(std::string_view s, std::size_t i) {
++    auto c = static_cast<unsigned char>(s[i]);
++    if (c < 0x80) return 1;
++    std::size_t n = c >= 0xc2 && c <= 0xdf ? 2 : c >= 0xe0 && c <= 0xef ? 3 : c >= 0xf0 && c <= 0xf4 ? 4 : 0;
++    if (!n || n > s.size() - i) throw std::invalid_argument("JSON requires valid UTF-8");
++    auto next = static_cast<unsigned char>(s[i + 1]);
++    if ((c == 0xe0 && next < 0xa0) || (c == 0xed && next >= 0xa0) ||
++        (c == 0xf0 && next < 0x90) || (c == 0xf4 && next > 0x8f))
++        throw std::invalid_argument("JSON requires valid UTF-8");
++    for (std::size_t p = 1; p < n; ++p)
++        if ((static_cast<unsigned char>(s[i + p]) & 0xc0) != 0x80)
++            throw std::invalid_argument("JSON requires valid UTF-8");
++    return n;
++}
++inline void quote(std::ostream& out, std::string_view text) {
++    constexpr char hex[] = "0123456789abcdef";
++    out << '"';
++    for (std::size_t i = 0; i < text.size();) {
++        auto c = static_cast<unsigned char>(text[i]);
++        auto n = utf8_sequence(text, i);
++        if (c == '"' || c == '\\') out << '\\' << static_cast<char>(c);
++        else if (c < 32) out << "\\u00" << hex[c >> 4] << hex[c & 15];
++        else out.write(text.data() + i, static_cast<std::streamsize>(n));
++        i += n;
++    }
++    out << '"';
++}
++template<class Range, class Render>
++inline void array(std::ostream& out, const Range& items, Render render) {
++    out << '[';
++    bool first = true;
++    for (const auto& item : items) { if (!first) out << ','; first = false; render(item); }
++    out << ']';
++}
++inline void span(std::ostream& out, const SourceManager& sources, const std::optional<SourceSpan>& location) {
++    if (!location) { out << "null"; return; }
++    out << "{\"file\":"; quote(out, location->file);
++    out << ",\"begin\":" << location->begin << ",\"end\":" << location->end;
++    if (sources.valid(*location)) {
++        auto loc = sources.locate(*location);
++        out << ",\"line\":" << loc.line << ",\"byte_column\":" << loc.byte_column;
++    }
++    out << '}';
++}
++inline void information(std::ostream& out, const SourceManager& sources, const Info& info) {
++    out << "{\"message\":"; quote(out, info.message);
++    out << ",\"span\":"; span(out, sources, info.span); out << '}';
++}
++inline void fixit(std::ostream& out, const SourceManager& sources, const FixIt& fix) {
++    out << "{\"explanation\":"; quote(out, fix.explanation);
++    out << ",\"applicability\":"; quote(out, applicability_name(fix.applicability));
++    out << ",\"edits\":";
++    array(out, fix.edits, [&](const TextEdit& edit) {
++        out << "{\"span\":"; span(out, sources, edit.span);
++        out << ",\"revision\":" << edit.revision << ",\"expected\":"; quote(out, edit.expected);
++        out << ",\"replacement\":"; quote(out, edit.replacement); out << '}';
++    });
++    out << '}';
++}
++} // namespace detail
++
++inline std::string render_json(const Diagnostic& diagnostic, const SourceManager& sources) {
++    std::ostringstream out;
++    out.imbue(std::locale::classic());
++    out << "{\"code\":"; detail::quote(out, diagnostic.code);
++    out << ",\"severity\":"; detail::quote(out, severity_name(diagnostic.severity));
++    out << ",\"message\":"; detail::quote(out, diagnostic.message);
++    out << ",\"primary\":"; detail::span(out, sources, diagnostic.primary);
++    out << ",\"labels\":";
++    detail::array(out, diagnostic.labels, [&](const Label& label) {
++        detail::information(out, sources, {label.message, label.span});
++    });
++    out << ",\"information\":";
++    detail::array(out, diagnostic.information, [&](const Info& info) { detail::information(out, sources, info); });
++    out << ",\"fixes\":";
++    detail::array(out, diagnostic.fixes, [&](const FixIt& fix) { detail::fixit(out, sources, fix); });
++    out << ",\"suggestions\":";
++    detail::array(out, diagnostic.suggestions, [&](const Suggestion& suggestion) {
++        out << "{\"explanation\":"; detail::quote(out, suggestion.explanation);
++        out << ",\"alternatives\":";
++        detail::array(out, suggestion.alternatives, [&](const FixIt& fix) { detail::fixit(out, sources, fix); });
++        out << '}';
++    });
++    out << ",\"path\":";
++    detail::array(out, diagnostic.path, [&](const PathEvent& event) {
++        out << "{\"kind\":"; detail::quote(out, event_name(event.kind));
++        out << ",\"detail\":"; detail::information(out, sources, event.detail); out << '}';
++    });
++    out << ",\"provenance\":";
++    detail::array(out, diagnostic.provenance, [&](const ProvenanceFrame& frame) {
++        out << "{\"phase\":"; detail::quote(out, frame.phase);
++        out << ",\"detail\":"; detail::information(out, sources, frame.detail); out << '}';
++    });
++    out << '}';
++    return out.str();
++}
++
++inline std::string render_json(const RepairReport& report, const SourceManager& sources) {
++    std::ostringstream out;
++    out.imbue(std::locale::classic());
++    out << "{\"candidate_limit_reached\":" << (report.candidate_limit_reached ? "true" : "false")
++        << ",\"validation_limit_reached\":" << (report.validation_limit_reached ? "true" : "false")
++        << ",\"validation_calls\":" << report.validation_calls << ",\"provider_issues\":";
++    detail::array(out, report.provider_issues, [&](const ProviderIssue& issue) {
++        out << "{\"provider\":"; detail::quote(out, issue.provider);
++        out << ",\"message\":"; detail::quote(out, issue.message); out << '}';
++    });
++    out << ",\"candidates\":";
++    detail::array(out, report.candidates, [&](const RepairEvaluation& e) {
++        out << "{\"id\":"; detail::quote(out, e.candidate.id);
++        out << ",\"provider\":"; detail::quote(out, e.provider);
++        out << ",\"state\":"; detail::quote(out, repair_state_name(e.state));
++        out << ",\"cost\":" << e.candidate.cost << ",\"explanation\":"; detail::quote(out, e.explanation);
++        out << ",\"proposal\":"; detail::fixit(out, sources, e.candidate.proposal);
++        out << ",\"validation\":";
++        detail::array(out, e.validation, [&](const ValidationStep& step) {
++            out << "{\"name\":"; detail::quote(out, step.name);
++            out << ",\"status\":"; detail::quote(out, step.evidence.status == ValidationStatus::Pass ? "pass" :
++                step.evidence.status == ValidationStatus::Fail ? "fail" : "unknown");
++            out << ",\"explanation\":"; detail::quote(out, step.evidence.explanation); out << '}';
++        });
++        out << ",\"edit_errors\":";
++        detail::array(out, e.edit_errors, [&](const EditError& error) {
++            out << "{\"code\":";
++            using Code = EditError::Code;
++            const char* code = "unknown";
++            switch (error.code) {
++            case Code::InvalidSpan: code = "invalid-span"; break;
++            case Code::StaleRevision: code = "stale-revision"; break;
++            case Code::StaleSnapshot: code = "stale-snapshot"; break;
++            case Code::ExpectedMismatch: code = "expected-mismatch"; break;
++            case Code::Conflict: code = "conflict"; break;
++            case Code::NoChange: code = "no-change"; break;
++            }
++            detail::quote(out, code); out << ",\"index\":" << error.index << ",\"conflicting_index\":";
++            if (error.conflicting_index) out << *error.conflicting_index; else out << "null";
++            out << '}';
++        });
++        out << '}';
++    });
++    out << '}';
++    return out.str();
++}
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/LibDiag.hpp b/firestone/libdiag/LibDiag.hpp
+new file mode 100644
+index 0000000..3dcadbe
+--- /dev/null
++++ b/firestone/libdiag/LibDiag.hpp
+@@ -0,0 +1,15 @@
++#pragma once
++#include "SourceSpan.hpp"
++#include "SourceManager.hpp"
++#include "TextEdit.hpp"
++#include "Info.hpp"
++#include "FixIt.hpp"
++#include "Suggestion.hpp"
++#include "Diagnostic.hpp"
++#include "DiagnosticRegistry.hpp"
++#include "DiagnosticPolicy.hpp"
++#include "DiagnosticEngine.hpp"
++#include "RepairEngine.hpp"
++#include "DiagnosticRenderer.hpp"
++#include "JsonRenderer.hpp"
++#include "Adapters.hpp"
+diff --git a/firestone/libdiag/RepairCandidate.hpp b/firestone/libdiag/RepairCandidate.hpp
+new file mode 100644
+index 0000000..7bfc283
+--- /dev/null
++++ b/firestone/libdiag/RepairCandidate.hpp
+@@ -0,0 +1,37 @@
++#pragma once
++#include "Diagnostic.hpp"
++
++namespace firestone::diag {
++enum class ValidationStatus { Pass, Fail, Unknown };
++enum class RepairState { Validated, Inconclusive, Unverified, Rejected };
++struct ValidationEvidence {
++    ValidationStatus status = ValidationStatus::Unknown;
++    std::string explanation;
++};
++struct ValidationStep {
++    std::string name;
++    ValidationEvidence evidence;
++};
++struct RepairCandidate {
++    std::string id;
++    FixIt proposal;
++    std::size_t cost = 0;
++};
++struct RepairEvaluation {
++    RepairCandidate candidate;
++    std::string provider;
++    RepairState state = RepairState::Unverified;
++    std::vector<EditError> edit_errors;
++    std::vector<ValidationStep> validation;
++    std::string explanation;
++};
++inline const char* repair_state_name(RepairState state) {
++    switch (state) {
++    case RepairState::Validated: return "validated";
++    case RepairState::Inconclusive: return "inconclusive";
++    case RepairState::Unverified: return "unverified";
++    case RepairState::Rejected: return "rejected";
++    }
++    throw std::invalid_argument("invalid repair state");
++}
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/RepairEngine.hpp b/firestone/libdiag/RepairEngine.hpp
+new file mode 100644
+index 0000000..d4db595
+--- /dev/null
++++ b/firestone/libdiag/RepairEngine.hpp
+@@ -0,0 +1,160 @@
++#pragma once
++#include "RepairRanking.hpp"
++#include <functional>
++
++namespace firestone::diag {
++// Providers can wrap AST rewrites, solvers, synthesizers, or other methods.
++// The remaining candidate budget is advisory to trusted callbacks; the
++// engine independently limits the returned list and validator invocations.
++using RepairProvider = std::function<std::vector<RepairCandidate>(
++    const SourceManager&, const Diagnostic&, std::size_t)>;
++using RepairValidator = std::function<ValidationEvidence(
++    const SourceManager&, const SourceManager&, const Diagnostic&, const RepairCandidate&)>;
++
++struct RepairLimits {
++    std::size_t maximum_candidates = 128;
++    std::size_t maximum_validation_calls = 512;
++};
++struct ProviderIssue { std::string provider, message; };
++struct RepairReport {
++    std::vector<RepairEvaluation> candidates;
++    std::vector<ProviderIssue> provider_issues;
++    std::size_t validation_calls = 0;
++    bool candidate_limit_reached = false;
++    bool validation_limit_reached = false;
++};
++struct RepairApplyResult {
++    RepairEvaluation evaluation;
++    bool applied = false;
++};
++
++class RepairEngine {
++public:
++    void add_provider(std::string name, RepairProvider provider) {
++        add_named(providers_, std::move(name), std::move(provider));
++    }
++    void add_validator(std::string name, RepairValidator validator) {
++        add_named(validators_, std::move(name), std::move(validator));
++    }
++    RepairEvaluation validate(const SourceManager& sources, const Diagnostic& diagnostic,
++                              RepairCandidate candidate, RepairLimits limits = {}) const {
++        std::size_t calls = 0;
++        bool exhausted = false;
++        return evaluate(sources, diagnostic, std::move(candidate), {}, limits, calls, exhausted);
++    }
++    RepairReport repair(const SourceManager& sources, const Diagnostic& diagnostic, RepairLimits limits = {}) const {
++        RepairReport out;
++        for (const auto& provider : providers_) {
++            if (out.candidates.size() >= limits.maximum_candidates) { out.candidate_limit_reached = true; break; }
++            auto remaining = limits.maximum_candidates - out.candidates.size();
++            std::vector<RepairCandidate> proposed;
++            try { proposed = provider.second(sources, diagnostic, remaining); }
++            catch (const std::exception& e) { out.provider_issues.push_back({provider.first, e.what()}); continue; }
++            catch (...) { out.provider_issues.push_back({provider.first, "provider threw"}); continue; }
++            if (proposed.size() > remaining) {
++                out.candidate_limit_reached = true;
++                proposed.resize(remaining);
++            }
++            for (auto& candidate : proposed)
++                out.candidates.push_back(evaluate(sources, diagnostic, std::move(candidate), provider.first,
++                                                  limits, out.validation_calls, out.validation_limit_reached));
++        }
++        if (out.candidates.size() == limits.maximum_candidates) out.candidate_limit_reached = true;
++        rank_repairs(out.candidates);
++        return out;
++    }
++    // Explicit application in memory. Re-run every registered validator against
++    // the CURRENT input, rather than trusting a possibly stale prior report.
++    // Passing validators is evidence under caller-defined checks, not a proof
++    // of whole-program correctness. Applicability remains independent.
++    RepairApplyResult apply_repair(SourceManager& sources, const Diagnostic& diagnostic,
++                                   RepairCandidate candidate, bool allow_uncertain = false,
++                                   RepairLimits limits = {}) const {
++        auto evaluation = validate(sources, diagnostic, std::move(candidate), limits);
++        RepairApplyResult result{std::move(evaluation), false};
++        if (result.evaluation.state != RepairState::Validated) return result;
++        const auto& proposal = result.evaluation.candidate.proposal;
++        if (!allow_uncertain && proposal.applicability != Applicability::MachineApplicable) return result;
++        result.applied = static_cast<bool>(apply_fix(sources, proposal, allow_uncertain));
++        return result;
++    }
++private:
++    template<class Callback>
++    static void add_named(std::vector<std::pair<std::string, Callback>>& list, std::string name, Callback callback) {
++        if (name.empty() || !callback) throw std::invalid_argument("invalid repair extension");
++        for (const auto& entry : list) if (entry.first == name) throw std::invalid_argument("duplicate repair extension");
++        list.emplace_back(std::move(name), std::move(callback));
++    }
++
++    RepairEvaluation evaluate(const SourceManager& sources, const Diagnostic& diagnostic,
++                              RepairCandidate candidate, std::string provider, RepairLimits limits,
++                              std::size_t& calls, bool& exhausted) const {
++        RepairEvaluation out;
++        out.candidate = std::move(candidate);
++        out.provider = std::move(provider);
++        const auto& proposal = out.candidate.proposal;
++        if (out.candidate.id.empty() || proposal.explanation.empty() || proposal.edits.empty() ||
++            (!valid_applicability(proposal.applicability) || proposal.applicability == Applicability::HasPlaceholders)) {
++            out.state = RepairState::Rejected;
++            out.explanation = "missing candidate identity, concrete edits, or explanation";
++            return out;
++        }
++        auto edited = preview_fix(sources, proposal);
++        if (!edited) {
++            out.state = RepairState::Rejected;
++            out.edit_errors = std::move(edited.errors);
++            out.explanation = "edit transaction failed";
++            return out;
++        }
++        if (validators_.empty()) { out.explanation = "no validators configured"; return out; }
++        bool unknown = false;
++        for (const auto& validator : validators_) {
++            if (calls >= limits.maximum_validation_calls) {
++                exhausted = true;
++                out.state = RepairState::Inconclusive;
++                out.explanation = "validation budget exhausted";
++                return out;
++            }
++            ++calls;
++            ValidationEvidence evidence;
++            try { evidence = validator.second(sources, *edited.sources, diagnostic, out.candidate); }
++            catch (const std::exception& e) { evidence = {ValidationStatus::Unknown, e.what()}; }
++            catch (...) { evidence = {ValidationStatus::Unknown, "validator threw"}; }
++            if (evidence.status != ValidationStatus::Pass && evidence.status != ValidationStatus::Fail &&
++                evidence.status != ValidationStatus::Unknown)
++                evidence = {ValidationStatus::Unknown, "invalid validator status"};
++            const auto status = evidence.status;
++            out.validation.push_back({validator.first, std::move(evidence)});
++            if (status == ValidationStatus::Fail) {
++                out.state = RepairState::Rejected;
++                out.explanation = "validator rejected candidate";
++                return out;
++            }
++            unknown |= status == ValidationStatus::Unknown;
++        }
++        out.state = unknown ? RepairState::Inconclusive : RepairState::Validated;
++        out.explanation = unknown ? "validation incomplete" : "all configured validators passed";
++        return out;
++    }
++
++    std::vector<std::pair<std::string, RepairProvider>> providers_;
++    std::vector<std::pair<std::string, RepairValidator>> validators_;
++};
++
++// Convenience provider: propose all diagnostic fix-its and each alternative
++// individually. A suggestion without edits remains advice, not a repair.
++inline RepairProvider diagnostic_fix_provider() {
++    return [](const SourceManager&, const Diagnostic& diagnostic, std::size_t budget) {
++        std::vector<RepairCandidate> out;
++        auto add = [&](const FixIt& fixit, const std::string& id) {
++            if (out.size() < budget) out.push_back({id, fixit, changed_bytes(fixit)});
++        };
++        for (std::size_t i = 0; i < diagnostic.fixes.size() && out.size() < budget; ++i)
++            add(diagnostic.fixes[i], "fix:" + std::to_string(i));
++        for (std::size_t i = 0; i < diagnostic.suggestions.size() && out.size() < budget; ++i)
++            for (std::size_t j = 0; j < diagnostic.suggestions[i].alternatives.size() && out.size() < budget; ++j)
++                add(diagnostic.suggestions[i].alternatives[j], "suggest:" + std::to_string(i) + ":" + std::to_string(j));
++        return out;
++    };
++}
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/RepairRanking.hpp b/firestone/libdiag/RepairRanking.hpp
+new file mode 100644
+index 0000000..f73ad99
+--- /dev/null
++++ b/firestone/libdiag/RepairRanking.hpp
+@@ -0,0 +1,25 @@
++#pragma once
++#include "RepairCandidate.hpp"
++
++namespace firestone::diag {
++inline std::size_t changed_bytes(const FixIt& proposal) {
++    std::size_t bytes = 0;
++    for (const auto& edit : proposal.edits)
++        for (auto count : {edit.expected.size(), edit.replacement.size()}) {
++            if (count > std::numeric_limits<std::size_t>::max() - bytes)
++                return std::numeric_limits<std::size_t>::max();
++            bytes += count;
++        }
++    return bytes;
++}
++// Evidence comes first, then provider cost, number of edits, total replaced
++// plus inserted bytes. Stable ordering preserves provider order on exact ties.
++inline void rank_repairs(std::vector<RepairEvaluation>& candidates) {
++    auto key = [](const RepairEvaluation& e) {
++        return std::make_tuple(e.state, e.candidate.cost, e.candidate.proposal.edits.size(),
++                               changed_bytes(e.candidate.proposal));
++    };
++    std::stable_sort(candidates.begin(), candidates.end(),
++                     [&](const auto& a, const auto& b) { return key(a) < key(b); });
++}
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/SourceManager.hpp b/firestone/libdiag/SourceManager.hpp
+new file mode 100644
+index 0000000..f7e1160
+--- /dev/null
++++ b/firestone/libdiag/SourceManager.hpp
+@@ -0,0 +1,81 @@
++#pragma once
++#include "SourceSpan.hpp"
++#include <algorithm>
++#include <cstdint>
++#include <limits>
++#include <map>
++#include <memory>
++#include <stdexcept>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++namespace firestone::diag {
++using Revision = std::uint64_t;
++
++class SourceFile {
++public:
++    SourceFile(std::string text, Revision revision) : text_(std::make_shared<const std::string>(std::move(text))), revision_(revision) {
++        starts_.push_back(0);
++        for (std::size_t i = 0; i < text_->size(); ++i)
++            if ((*text_)[i] == '\n') starts_.push_back(i + 1);
++    }
++    const std::string& text() const { return *text_; }
++    std::shared_ptr<const std::string> snapshot() const { return text_; }
++    Revision revision() const { return revision_; }
++    std::size_t line_count() const { return starts_.size(); }
++    SourceLocation locate(std::size_t offset) const {
++        if (offset > text_->size()) throw std::out_of_range("source offset");
++        const auto it = std::upper_bound(starts_.begin(), starts_.end(), offset);
++        auto line = static_cast<std::size_t>(it - starts_.begin());
++        return {line, offset - starts_[line - 1] + 1};
++    }
++    // One-based lines; line terminators (LF or CRLF) are not returned.
++    std::string_view line(std::size_t number) const {
++        if (!number || number > starts_.size()) throw std::out_of_range("source line");
++        auto begin = starts_[number - 1];
++        auto end = number < starts_.size() ? starts_[number] : text_->size();
++        if (end > begin && (*text_)[end - 1] == '\n') {
++            --end;
++            if (end > begin && (*text_)[end - 1] == '\r') --end;
++        }
++        return std::string_view(*text_).substr(begin, end - begin);
++    }
++private:
++    std::shared_ptr<const std::string> text_;
++    Revision revision_;
++    std::vector<std::size_t> starts_;
++};
++
++// In-memory buffers only. No path is opened, canonicalized or written to disk.
++class SourceManager {
++public:
++    void add(FileId id, std::string text) {
++        if (id.empty() || contains(id)) throw std::invalid_argument("invalid or duplicate source identity");
++        files_.emplace(std::move(id), SourceFile(std::move(text), 1));
++    }
++    void replace(const FileId& id, std::string text) {
++        const auto revision = file(id).revision();
++        if (revision == std::numeric_limits<Revision>::max()) throw std::overflow_error("source revision exhausted");
++        files_.at(id) = SourceFile(std::move(text), revision + 1);
++    }
++    void swap(SourceManager& other) noexcept { files_.swap(other.files_); }
++    bool contains(const FileId& id) const { return files_.count(id) != 0; }
++    const SourceFile& file(const FileId& id) const { return files_.at(id); }
++    const std::map<FileId, SourceFile>& files() const { return files_; }
++    bool valid(const SourceSpan& span) const {
++        auto f = files_.find(span.file);
++        return span.well_formed() && f != files_.end() && span.end <= f->second.text().size();
++    }
++    std::string_view slice(const SourceSpan& span) const {
++        if (!valid(span)) throw std::out_of_range("invalid source span");
++        return std::string_view(file(span.file).text()).substr(span.begin, span.end - span.begin);
++    }
++    SourceLocation locate(const SourceSpan& span) const {
++        if (!valid(span)) throw std::out_of_range("invalid source span");
++        return file(span.file).locate(span.begin);
++    }
++private:
++    std::map<FileId, SourceFile> files_;
++};
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/SourceSpan.hpp b/firestone/libdiag/SourceSpan.hpp
+new file mode 100644
+index 0000000..1b75485
+--- /dev/null
++++ b/firestone/libdiag/SourceSpan.hpp
+@@ -0,0 +1,29 @@
++#pragma once
++#include <cstddef>
++#include <string>
++#include <tuple>
++
++namespace firestone::diag {
++using FileId = std::string;
++
++// Half-open byte offsets into a caller-owned source snapshot.
++struct SourceSpan {
++    FileId file;
++    std::size_t begin = 0, end = 0;
++    bool well_formed() const { return !file.empty() && begin <= end; }
++    bool empty() const { return begin == end; }
++    auto key() const { return std::tie(file, begin, end); }
++    bool operator==(const SourceSpan& other) const { return key() == other.key(); }
++    bool operator<(const SourceSpan& other) const { return key() < other.key(); }
++    bool overlaps(const SourceSpan& other) const {
++        return file == other.file && begin < end && other.begin < other.end &&
++               begin < other.end && other.begin < end;
++    }
++};
++struct SourceLocation {
++    std::size_t line = 1, byte_column = 1;
++    bool operator==(const SourceLocation& other) const {
++        return line == other.line && byte_column == other.byte_column;
++    }
++};
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/Suggestion.hpp b/firestone/libdiag/Suggestion.hpp
+new file mode 100644
+index 0000000..4ed8c36
+--- /dev/null
++++ b/firestone/libdiag/Suggestion.hpp
+@@ -0,0 +1,18 @@
++#pragma once
++#include "FixIt.hpp"
++
++namespace firestone::diag {
++// Advice alone or several mutually exclusive concrete alternatives. They
++// must not be concatenated and applied together by a consumer.
++struct Suggestion {
++    std::string explanation;
++    std::vector<FixIt> alternatives;
++    bool operator==(const Suggestion& other) const {
++        return std::tie(explanation, alternatives) == std::tie(other.explanation, other.alternatives);
++    }
++};
++inline Suggestion suggest(std::string explanation, std::vector<FixIt> alternatives = {}) {
++    if (explanation.empty()) throw std::invalid_argument("suggestion requires explanation");
++    return {std::move(explanation), std::move(alternatives)};
++}
++} // namespace firestone::diag
+diff --git a/firestone/libdiag/TextEdit.hpp b/firestone/libdiag/TextEdit.hpp
+new file mode 100644
+index 0000000..aac670a
+--- /dev/null
++++ b/firestone/libdiag/TextEdit.hpp
+@@ -0,0 +1,113 @@
++#pragma once
++#include "SourceManager.hpp"
++#include <optional>
++
++namespace firestone::diag {
++struct TextEdit {
++    SourceSpan span;
++    Revision revision = 0;
++    std::string expected;
++    std::string replacement;
++    std::shared_ptr<const std::string> snapshot;
++    bool operator==(const TextEdit& other) const {
++        return std::tie(span, revision, expected, replacement) ==
++               std::tie(other.span, other.revision, other.expected, other.replacement) &&
++               (snapshot == other.snapshot || (snapshot && other.snapshot && *snapshot == *other.snapshot));
++    }
++};
++using TextEdits = std::vector<TextEdit>;
++
++inline TextEdit make_edit(const SourceManager& sources, SourceSpan span, std::string replacement) {
++    auto expected = std::string(sources.slice(span));
++    const auto& file = sources.file(span.file);
++    return {std::move(span), file.revision(), std::move(expected), std::move(replacement), file.snapshot()};
++}
++
++// Treat insertions at either boundary of another edit as conflicting, as
++// their ordering would be ambiguous. Adjacent nonempty replacements are OK.
++inline bool edits_conflict(const SourceSpan& a, const SourceSpan& b) {
++    if (a.file != b.file) return false;
++    if (a.empty()) return b.begin <= a.begin && a.begin <= b.end;
++    if (b.empty()) return a.begin <= b.begin && b.begin <= a.end;
++    return a.overlaps(b);
++}
++
++struct EditError {
++    enum class Code { InvalidSpan, StaleRevision, StaleSnapshot, ExpectedMismatch, Conflict, NoChange };
++    Code code;
++    std::size_t index;
++    std::optional<std::size_t> conflicting_index;
++};
++struct EditResult {
++    std::optional<SourceManager> sources;
++    std::vector<EditError> errors;
++    explicit operator bool() const { return sources.has_value(); }
++};
++
++// Validate against one unmodified input snapshot, then apply per file from
++// back to front. On failure neither source nor partial edits are returned.
++inline EditResult preview_edits(const SourceManager& sources, const TextEdits& edits) {
++    EditResult out;
++    using Code = EditError::Code;
++    std::map<FileId, std::vector<std::size_t>> groups;
++    for (std::size_t i = 0; i < edits.size(); ++i) {
++        const auto& edit = edits[i];
++        if (!sources.valid(edit.span)) { out.errors.push_back({Code::InvalidSpan, i, {}}); continue; }
++        if (sources.file(edit.span.file).revision() != edit.revision) {
++            out.errors.push_back({Code::StaleRevision, i, {}}); continue;
++        }
++        if (!edit.snapshot || (edit.snapshot != sources.file(edit.span.file).snapshot() &&
++            *edit.snapshot != sources.file(edit.span.file).text())) {
++            out.errors.push_back({Code::StaleSnapshot, i, {}}); continue;
++        }
++        if (sources.slice(edit.span) != std::string_view(edit.expected)) {
++            out.errors.push_back({Code::ExpectedMismatch, i, {}}); continue;
++        }
++        if (edit.expected == edit.replacement) {
++            out.errors.push_back({Code::NoChange, i, {}}); continue;
++        }
++        groups[edit.span.file].push_back(i);
++    }
++    for (auto& group : groups) {
++        auto& ids = group.second;
++        std::sort(ids.begin(), ids.end(), [&](auto a, auto b) {
++            return std::tie(edits[a].span.begin, edits[a].span.end, a) <
++                   std::tie(edits[b].span.begin, edits[b].span.end, b);
++        });
++        // Track the preceding edit with the greatest end offset. Reporting
++        // one witness per conflicting edit is sufficient to reject the set.
++        if (ids.empty()) continue;
++        auto active = ids.front();
++        for (std::size_t n = 1; n < ids.size(); ++n) {
++            auto current = ids[n];
++            if (edits_conflict(edits[active].span, edits[current].span))
++                out.errors.push_back({Code::Conflict, current, active});
++            if (edits[current].span.end > edits[active].span.end) active = current;
++        }
++    }
++    if (!out.errors.empty()) return out;
++    SourceManager changed = sources;
++    for (const auto& group : groups) {
++        auto text = changed.file(group.first).text();
++        for (auto it = group.second.rbegin(); it != group.second.rend(); ++it) {
++            const auto& edit = edits[*it];
++            text.replace(edit.span.begin, edit.span.end - edit.span.begin, edit.replacement);
++        }
++        if (text == sources.file(group.first).text()) {
++            out.errors.push_back({Code::NoChange, group.second.front(), {}});
++            return out;
++        }
++        changed.replace(group.first, std::move(text));
++    }
++    out.sources = std::move(changed);
++    return out;
++}
++inline EditResult apply_edits(SourceManager& sources, const TextEdits& edits) {
++    auto result = preview_edits(sources, edits);
++    if (result) {
++        SourceManager copy = *result.sources;
++        sources.swap(copy);
++    }
++    return result;
++}
++} // namespace firestone::diag
+diff --git a/firestone/tests/consumer/CMakeLists.txt b/firestone/tests/consumer/CMakeLists.txt
+index 8bd4850..df8f55b 100644
+--- a/firestone/tests/consumer/CMakeLists.txt
++++ b/firestone/tests/consumer/CMakeLists.txt
+@@ -4,7 +4,7 @@ enable_testing()
+ set(CMAKE_CXX_STANDARD 17)
+ set(CMAKE_CXX_STANDARD_REQUIRED ON)
+ set(CMAKE_CXX_EXTENSIONS OFF)
+-find_package(Firestone 0.1 CONFIG REQUIRED COMPONENTS ir rewrite trs eqsat cps memory object sema type vm bignum compute concurrency gfx intrin isel isched regalloc lr dsl synth meta simd)
++find_package(Firestone 0.1 CONFIG REQUIRED COMPONENTS ir rewrite trs eqsat cps memory object sema diag type vm bignum compute concurrency gfx intrin isel isched regalloc lr dsl synth meta simd)
+ add_executable(consumer main.cpp)
+ target_link_libraries(consumer PRIVATE Firestone::firestone)
+ add_executable(vm_consumer vm.cpp)
+@@ -18,6 +18,8 @@ add_executable(codegen_consumer codegen.cpp)
+ target_link_libraries(codegen_consumer PRIVATE Firestone::isel Firestone::isched)
+ add_executable(regalloc_consumer regalloc.cpp)
+ target_link_libraries(regalloc_consumer PRIVATE Firestone::regalloc)
++add_executable(diag_consumer ../diag.cpp)
++target_link_libraries(diag_consumer PRIVATE Firestone::diag)
+ add_executable(lr_consumer lr.cpp)
+ target_link_libraries(lr_consumer PRIVATE Firestone::lr)
+ add_executable(dsl_consumer dsl.cpp)
+@@ -40,6 +42,6 @@ endforeach()
+ add_library(meta_header_check OBJECT ${meta_header_sources})
+ target_link_libraries(meta_header_check PRIVATE Firestone::meta)
+ 
+-foreach(consumer_target IN ITEMS consumer vm_consumer foundation_consumer trs_consumer codegen_consumer regalloc_consumer lr_consumer dsl_consumer synth_consumer simd_consumer)
++foreach(consumer_target IN ITEMS consumer vm_consumer foundation_consumer trs_consumer codegen_consumer regalloc_consumer diag_consumer lr_consumer dsl_consumer synth_consumer simd_consumer)
+   add_test(NAME ${consumer_target} COMMAND ${consumer_target})
+ endforeach()
+diff --git a/firestone/tests/diag.cpp b/firestone/tests/diag.cpp
+new file mode 100644
+index 0000000..3e451b4
+--- /dev/null
++++ b/firestone/tests/diag.cpp
+@@ -0,0 +1,280 @@
++#include <libdiag/LibDiag.hpp>
++#include <liblr/LALR.hpp>
++#include <iostream>
++
++using namespace firestone::diag;
++
++namespace {
++#define CHECK(...) do { if (!(__VA_ARGS__)) throw std::runtime_error(std::string("diag.cpp:") + std::to_string(__LINE__) + ": " #__VA_ARGS__); } while (false)
++template<class Exception, class F>
++void throws(F f) {
++    try { f(); } catch (const Exception&) { return; }
++    throw std::runtime_error("expected exception");
++}
++bool has_edit_error(const EditResult& result, EditError::Code code) {
++    return std::any_of(result.errors.begin(), result.errors.end(), [&](const auto& error) { return error.code == code; });
++}
++void source_and_edits() {
++    SourceManager source;
++    source.add("a", "ab\r\n\xc3\xa9\n");
++    source.add("b", "1234");
++    CHECK(source.file("a").line_count() == 3);
++    CHECK(source.file("a").line(1) == "ab");
++    CHECK(source.file("a").line(2) == "\xc3\xa9");
++    CHECK(source.file("a").line(3).empty());
++    CHECK(source.file("a").locate(0) == SourceLocation{1, 1});
++    CHECK(source.file("a").locate(5) == SourceLocation{2, 2});
++    CHECK(source.file("a").locate(7) == SourceLocation{3, 1});
++    CHECK(source.slice({"a", 4, 6}) == "\xc3\xa9");
++    CHECK(!source.valid({"a", 7, 8}) && !source.valid({"a", 3, 2}) && !source.valid({"z", 0, 0}));
++    CHECK(SourceSpan{"a", 0, 2}.overlaps({"a", 1, 3}));
++    CHECK(!SourceSpan{"a", 1, 1}.overlaps({"a", 0, 2}));
++    throws<std::out_of_range>([&] { (void)source.file("a").line(0); });
++    throws<std::out_of_range>([&] { (void)source.file("a").locate(8); });
++    throws<std::invalid_argument>([&] { source.add("a", "duplicate"); });
++
++    auto a = make_edit(source, {"a", 0, 2}, "ABC");
++    auto b1 = make_edit(source, {"b", 0, 2}, "");
++    auto b2 = make_edit(source, {"b", 2, 4}, "XY");
++    auto preview = preview_edits(source, {b2, a, b1});
++    CHECK(preview && preview.sources->file("a").text() == "ABC\r\n\xc3\xa9\n");
++    CHECK(preview.sources->file("b").text() == "XY");
++    CHECK(source.file("b").text() == "1234" && source.file("a").revision() == 1);
++    CHECK(preview.sources->file("a").revision() == 2 && preview.sources->file("b").revision() == 2);
++    auto stale = a; stale.revision = 42;
++    CHECK(has_edit_error(apply_edits(source, {b1, stale}), EditError::Code::StaleRevision));
++    CHECK(source.file("b").text() == "1234");
++
++    auto branch1 = source, branch2 = source;
++    branch1.replace("b", "123X"); branch2.replace("b", "123Y");
++    auto branch_edit = make_edit(branch1, {"b", 0, 1}, "z");
++    CHECK(has_edit_error(preview_edits(branch2, {branch_edit}), EditError::Code::StaleSnapshot));
++    auto unbound = branch_edit; unbound.snapshot.reset();
++    CHECK(has_edit_error(preview_edits(branch1, {unbound}), EditError::Code::StaleSnapshot));
++    CHECK(preview_edits(branch1, {branch_edit}));
++    auto mismatch = a; mismatch.expected = "zz";
++    CHECK(has_edit_error(preview_edits(source, {mismatch}), EditError::Code::ExpectedMismatch));
++    auto invalid = a; invalid.span.end = 100;
++    CHECK(has_edit_error(preview_edits(source, {invalid}), EditError::Code::InvalidSpan));
++    auto no_change = a; no_change.replacement = no_change.expected;
++    CHECK(has_edit_error(preview_edits(source, {no_change}), EditError::Code::NoChange));
++    CHECK(has_edit_error(preview_edits(source, {make_edit(source, {"b", 0, 2}, ""), make_edit(source, {"b", 2, 4}, "1234")}), EditError::Code::NoChange));
++    auto insert = make_edit(source, {"b", 2, 2}, "!");
++
++    // Exhaustively compare the sorted conflict detector with the direct
++    // pairwise predicate for three edits over a four-byte source.
++    std::vector<TextEdit> ranges;
++    for (std::size_t begin = 0; begin <= 4; ++begin)
++        for (std::size_t end = begin; end <= 4; ++end)
++            ranges.push_back(make_edit(source, {"b", begin, end}, "x"));
++    for (const auto& x : ranges) for (const auto& y : ranges) for (const auto& z : ranges) {
++        const auto conflict = edits_conflict(x.span, y.span) || edits_conflict(x.span, z.span) || edits_conflict(y.span, z.span);
++        CHECK(has_edit_error(preview_edits(source, {x, y, z}), EditError::Code::Conflict) == conflict);
++    }
++    CHECK(has_edit_error(preview_edits(source, {insert, b1}), EditError::Code::Conflict));
++    CHECK(has_edit_error(preview_edits(source, {b2, insert}), EditError::Code::Conflict));
++    CHECK(has_edit_error(preview_edits(source, {insert, insert}), EditError::Code::Conflict));
++    CHECK(has_edit_error(preview_edits(source, {b1, make_edit(source, {"b", 1, 3}, "x")}), EditError::Code::Conflict));
++    CHECK(apply_edits(source, {insert}));
++    CHECK(source.file("b").text() == "12!34" && source.file("b").revision() == 2);
++    CHECK(has_edit_error(preview_edits(source, {b1}), EditError::Code::StaleRevision));
++
++    auto machine = fix("replace a", {a}, Applicability::MachineApplicable);
++    CHECK(apply_fix(source, machine));
++    CHECK(source.file("a").text().substr(0, 3) == "ABC");
++    auto uncertain = fix("change b", {make_edit(source, {"b", 0, 2}, "xx")}, Applicability::MaybeIncorrect);
++    throws<std::invalid_argument>([&] { (void)apply_fix(source, uncertain); });
++    CHECK(apply_fix(source, uncertain, true));
++    auto placeholder = fix("placeholder", {make_edit(source, {"b", 0, 2}, "TODO")}, Applicability::HasPlaceholders);
++    throws<std::invalid_argument>([&] { (void)apply_fix(source, placeholder, true); });
++}
++Diagnostic fixture(const SourceManager& source) {
++    auto position = source.file("example").text().size();
++    Diagnostic d{"syntax.semicolon", Severity::Error, "missing \";\"\n", SourceSpan{"example", position, position}};
++    d.label({"example", 0, 1}, "statement")
++     .info(info("expected terminal ';'"))
++     .origin({"parsing", info("statement grammar", SourceSpan{"example", 0, 1})})
++     .event({EventKind::Failure, info("at end of input", SourceSpan{"example", position, position})})
++     .fix(fix("insert semicolon", {make_edit(source, {"example", position, position}, ";")}, Applicability::MachineApplicable))
++     .suggest(suggest("alternative repair",
++                      {fix("replace statement", {make_edit(source, {"example", 0, 1}, "a;")}, Applicability::MaybeIncorrect)}))
++     .suggest(suggest("check the grammar"));
++    return d;
++}
++void engine_and_rendering() {
++    SourceManager source;
++    source.add("example", "a");
++    DiagnosticPolicy policy;
++    policy.maximum_reports = 3;
++    policy.warnings_as_errors = true;
++    policy.overrides["ignore"] = std::nullopt;
++    policy.overrides["demote"] = Severity::Info;
++    DiagnosticEngine engine(policy);
++    engine.registry().add({"warn", Severity::Warning, "default warning", "types", "docs"});
++    CHECK(engine.registry().find("warn")->category == "types");
++    CHECK(engine.registry().find("other") == nullptr);
++    throws<std::invalid_argument>([&] { engine.registry().add({"warn", Severity::Error, "duplicate", "", ""}); });
++    throws<std::out_of_range>([&] { (void)engine.report("unknown"); });
++    Diagnostics seen;
++    engine.add_consumer([&](const auto& d) { seen.push_back(d); });
++    CHECK(engine.report("warn") == EmitResult::Accepted);
++    CHECK(seen.front().severity == Severity::Error && engine.has_errors());
++    CHECK(engine.report("warn") == EmitResult::Duplicate);
++    CHECK(engine.emit({"ignore", Severity::Error, "suppressed"}) == EmitResult::Suppressed);
++    auto d = fixture(source);
++    CHECK(engine.emit(d) == EmitResult::Accepted);
++    CHECK(engine.emit(d) == EmitResult::Duplicate);
++    auto different = d;
++    different.suggest(suggest("more advice"));
++    CHECK(engine.emit(different) == EmitResult::Accepted); // distinct evidence retained
++    CHECK(engine.emit({"demote", Severity::Error, "too many reports"}) == EmitResult::Limit);
++    CHECK(engine.counts().errors == 3 && engine.counts().duplicates == 2);
++    CHECK(engine.counts().suppressed == 1 && engine.counts().limited == 1 && seen.size() == 3);
++    engine.clear();
++    CHECK(engine.diagnostics().empty() && !engine.has_errors() && engine.counts().accepted == 0);
++    CHECK(engine.emit({"demote", Severity::Error, "remapped"}) == EmitResult::Accepted);
++    CHECK(!engine.has_errors() && engine.diagnostics()[0].severity == Severity::Info);
++    policy.minimum = Severity::Warning;
++    engine.set_policy(policy);
++    CHECK(engine.emit({"info", Severity::Info, "below minimum"}) == EmitResult::Suppressed);
++    auto text = render_text(d, source);
++    CHECK(text.find("example:1:2: error[syntax.semicolon]") != std::string::npos);
++    CHECK(text.find("machine-applicable") != std::string::npos && text.find("alternative repair") != std::string::npos);
++    CHECK(text.find("origin parsing") != std::string::npos && text.find("failure: at end") != std::string::npos);
++    CHECK(display_text("\x1b[31m") == "\\x1b[31m");
++    CHECK(render_location(source, {"missing", 3, 7}).find("[bytes 3,7)") != std::string::npos);
++    auto json = render_json(d, source);
++    CHECK(json.find("\\u000a") != std::string::npos && json.find("\\\";\\\"") != std::string::npos);
++    CHECK(json.find("\"byte_column\":2") != std::string::npos);
++    CHECK(json.find("\"replacement\":\";\"") != std::string::npos);
++    CHECK(json.find("\"provenance\"") != std::string::npos);
++    auto unicode = Diagnostic{"unicode", Severity::Info, "caf\xc3\xa9"};
++    CHECK(render_json(unicode, source).find("caf\xc3\xa9") != std::string::npos);
++    auto bad = Diagnostic{"bad", Severity::Error, std::string("\xc0\xaf", 2)};
++    throws<std::invalid_argument>([&] { (void)render_json(bad, source); });
++}
++void adapters() {
++    SourceManager source;
++    source.add("example", "a");
++    auto front = from_front({{"example", 0, 1}, "frontend report"});
++    CHECK(front.primary == SourceSpan{"example", 0, 1} && front.severity == Severity::Error);
++    CHECK(!from_front({{}, "no location"}).primary);
++    auto ir = from_ir({"type", "bad type", 3, 4}, [](auto node, auto instruction) -> std::optional<SourceSpan> {
++        CHECK(node == 3 && instruction == 4); return SourceSpan{"example", 0, 1};
++    });
++    CHECK(ir.primary && ir.information.size() == 2 && ir.code == "type");
++    using namespace firestone::lr;
++    LRDiagState state{};
++    state.phase = LRDiagPhase::syntactic;
++    state.source = source.file("example").text();
++    state.byteBegin = state.byteEnd = 1;
++    LRDiagAction action{LRDiagSeverity::loud_patch, "missing semicolon", LRBytePatch{1, 1, ";"}, "insert a token"};
++    auto diagnostic = from_lr(state, action, source, "example");
++    CHECK(diagnostic && diagnostic->fixes.size() == 1 && diagnostic->suggestions.size() == 1);
++    CHECK(diagnostic->fixes[0].applicability == Applicability::MaybeIncorrect);
++    CHECK(preview_fix(source, diagnostic->fixes[0]).sources->file("example").text() == "a;");
++    action.severity = LRDiagSeverity::silent_patch;
++    CHECK(!from_lr(state, action, source, "example"));
++    action.severity = LRDiagSeverity::error;
++    CHECK(from_lr(state, action, source, "example")->fixes.empty());
++    action.severity = LRDiagSeverity::warning;
++    state.source = "different";
++    CHECK(from_lr(state, action, source, "example")->fixes.empty());
++    state.source = "a";
++    action.patch = LRTokenPatch{1, 1, {}};
++    CHECK(from_lr(state, action, source, "example")->information.size() == 1);
++}
++RepairValidator parser_validator() {
++    using namespace firestone::lr;
++    auto grammar = readEBNF("statement = 'a' ';';");
++    auto a = grammar.findTerminal("a").value();
++    auto semi = grammar.findTerminal(";").value();
++    return [parser = LRParser(grammar), a, semi](const auto&, const SourceManager& result, const auto&, const auto&) {
++        std::vector<Symbol> tokens;
++        for (char c : result.file("example").text()) {
++            if (c == 'a') tokens.push_back(a);
++            else if (c == ';') tokens.push_back(semi);
++            else return ValidationEvidence{ValidationStatus::Fail, "lexer rejected byte"};
++        }
++        return parser.parse(tokens) ? ValidationEvidence{ValidationStatus::Pass, "LR parser accepted"} :
++                                      ValidationEvidence{ValidationStatus::Fail, "LR parser rejected"};
++    };
++}
++RepairReport repairs(SourceManager& source, const Diagnostic& d) {
++    RepairEngine engine;
++    engine.add_provider("fixits", diagnostic_fix_provider());
++    engine.add_provider("broken", [](const auto&, const auto&, std::size_t) -> std::vector<RepairCandidate> {
++        throw std::runtime_error("provider failure");
++    });
++    engine.add_provider("other", [](const SourceManager& s, const auto&, std::size_t) {
++        auto stale = make_edit(s, {"example", 1, 1}, ";"); stale.revision = 999;
++        return std::vector<RepairCandidate>{
++            {"bad", fix("bad insertion", {make_edit(s, {"example", 1, 1}, "x")}), 0},
++            {"stale", fix("stale edit", {stale}), 0},
++            {"placeholder", fix("placeholder", {make_edit(s, {"example", 1, 1}, "TODO")}, Applicability::HasPlaceholders), 0}
++        };
++    });
++    engine.add_validator("parse", parser_validator());
++    engine.add_validator("check", [](const auto& before, const auto& after, const auto&, const auto&) {
++        CHECK(before.file("example").text() == "a");
++        CHECK(after.file("example").text() == "a;");
++        return ValidationEvidence{ValidationStatus::Pass, "required content present"};
++    });
++    throws<std::invalid_argument>([&] { engine.add_validator("check", parser_validator()); });
++    auto report = engine.repair(source, d);
++    CHECK(report.candidates.size() == 5 && report.provider_issues.size() == 1);
++    CHECK(report.validation_calls == 5);
++    CHECK(report.candidates[0].candidate.id == "fix:0" && report.candidates[0].state == RepairState::Validated);
++    CHECK(report.candidates[1].state == RepairState::Validated);
++    CHECK(report.candidates[2].state == RepairState::Rejected);
++    CHECK(source.file("example").text() == "a");
++    CHECK(engine.repair(source, d, {0, 1}).candidate_limit_reached);
++    auto bounded = engine.repair(source, d, {1, 1});
++    CHECK(bounded.candidate_limit_reached && bounded.validation_limit_reached);
++    CHECK(bounded.candidates.front().state == RepairState::Inconclusive);
++    CHECK(engine.repair(source, d, {8, 0}).validation_calls == 0);
++
++    auto candidate = report.candidates.front().candidate;
++    CHECK(RepairEngine{}.validate(source, d, candidate).state == RepairState::Unverified);
++    RepairEngine unknown;
++    unknown.add_validator("unknown", [](const auto&, const auto&, const auto&, const auto&) {
++        return ValidationEvidence{ValidationStatus::Unknown, "not enough evidence"};
++    });
++    CHECK(unknown.validate(source, d, candidate).state == RepairState::Inconclusive);
++    unknown.add_validator("fail", [](const auto&, const auto&, const auto&, const auto&) {
++        return ValidationEvidence{ValidationStatus::Fail, "failed"};
++    });
++    CHECK(unknown.validate(source, d, candidate).state == RepairState::Rejected);
++    RepairEngine thrown;
++    thrown.add_validator("throw", [](const auto&, const auto&, const auto&, const auto&) -> ValidationEvidence {
++        throw std::runtime_error("unavailable");
++    });
++    CHECK(thrown.validate(source, d, candidate).state == RepairState::Inconclusive);
++    CHECK(!unknown.apply_repair(source, d, candidate).applied);
++    auto uncertain = report.candidates[1].candidate;
++    CHECK(!engine.apply_repair(source, d, uncertain).applied);
++    auto accepted = engine.apply_repair(source, d, candidate);
++    CHECK(accepted.applied && source.file("example").text() == "a;");
++    CHECK(!engine.apply_repair(source, d, candidate).applied); // stale
++    CHECK(render_repair(report.candidates[0]).find("validated") != std::string::npos);
++    return report;
++}
++}
++
++int main(int argc, char** argv) {
++    try {
++        SourceManager source;
++        source.add("example", "a");
++        auto diagnostic = fixture(source);
++        auto original = source;
++        auto report = repairs(source, diagnostic);
++        if (argc > 1 && std::string(argv[1]) == "--json") {
++            std::cout << render_json(diagnostic, original) << '\n' << render_json(report, original) << '\n';
++            return 0;
++        }
++        source_and_edits();
++        engine_and_rendering();
++        adapters();
++        return 0;
++    } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
++}
