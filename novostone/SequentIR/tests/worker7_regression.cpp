@@ -1,6 +1,7 @@
 #include "sequentir/ir.hpp"
 #include <cstdint>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -83,12 +84,38 @@ end
         rejects([] { parse("sequent 1\nfunc f u32\njoin e\nbranch true e\nend\n"); },
                 "branch CONDITION");
         rejects([] { parse("sequent 1\nfunc f u32\njoin e\nreturn 0\n"); }, "incomplete");
-        // A verified in-memory program is not subject to the parser's byte limit.
-        // Consequently serialize(p) is not guaranteed to be parseable.
-        auto oversized = boolarg;
-        oversized.functions[0].name = std::string(8 * 1024 * 1024, 'a');
-        auto large_text = serialize(oversized);
-        rejects([&] { parse(large_text); }, "input exceeds 8 MiB");
+        constexpr std::size_t text_limit = 8 * 1024 * 1024;
+        const auto bool_text = serialize(boolarg);
+        const std::string end_line = "end";
+        std::string padded = bool_text.substr(0, bool_text.size() - end_line.size() - 1);
+        padded += '#';
+        padded.resize(text_limit - end_line.size() - 2, 'x');
+        padded += "\r\n" + end_line;
+        check(padded.size() == text_limit, "unterminated boundary fixture");
+        check(serialize(parse(padded)) == bool_text, "exact limit without final newline");
+        padded += '\n';
+        rejects([&] { parse(padded); }, "input exceeds 8 MiB");
+        padded.erase(padded.find('#') + 1, 1);
+        check(serialize(parse(padded)) == bool_text, "exact limit with final newline");
+
+        std::istringstream long_line(std::string(text_limit, ' ') + "overlong");
+        rejects([&] { deserialize(long_line); }, "input exceeds 8 MiB");
+        check(long_line.peek() == 'o', "stream consumed bytes beyond the input limit");
+
+        auto boundary = boolarg;
+        auto& name = boundary.functions[0].name;
+        name.resize(name.size() + text_limit - bool_text.size(), 'a');
+        auto boundary_text = serialize(boundary);
+        check(boundary_text.size() == text_limit, "exact limit serialized size");
+        check(serialize(parse(boundary_text)) == boundary_text, "exact limit roundtrip");
+        name += 'a';
+        verify(boundary);
+        rejects([&] { serialize(boundary); }, "output exceeds 8 MiB");
+
+        boundary_text.pop_back();
+        boundary_text.insert(boundary_text.find("func ") + 5, 1, 'a');
+        auto unterminated = parse(boundary_text);
+        rejects([&] { serialize(unterminated); }, "output exceeds 8 MiB");
         std::cout << "worker7 regressions passed\n";
         return 0;
     } catch (const std::exception& e) {

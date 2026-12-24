@@ -13,7 +13,7 @@ def run(*args, **kwargs):
 
 source = """sequent 1
 extern foreign u32 v0 worker3_foreign f u32
-extern other u32 seq_local_v0 worker3_foreign f u32
+extern other u32 seq_local_v1 worker3_foreign f u32
 func local_v0 u32
 join entry x:u32
 cut add x 1 -> y:u32
@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as directory:
     exe = root / "out"
     c.write_text(run(cli, "compile", "c", str(src)) + """
 unsigned long v0(unsigned long x) { return x * 2UL; }
-unsigned long seq_local_v0(unsigned long x) { return x * 2UL; }
+unsigned long seq_local_v1(unsigned long x) { return x * 2UL; }
 int main(void) {
     if (seq_calculate(9UL) != 37UL) return 1;
     if (seq_swap(7UL, 19UL) != 19UL) return 2;
@@ -76,11 +76,17 @@ assert seq_bits(4294967295, 33) == 2147483649
     assert run(cli, "run", str(src), "swap", "7", "19") == "19"
     assert run(cli, "run", str(src), "bits", "4294967295", "33") == "2147483649"
 
-    for symbol in ("return", "seq_f"):
+    for symbol, diagnostic in (
+        ("return", "keyword"),
+        ("seq_f", "collides with generated function"),
+        ("__LINE__", "predefined macro"),
+        ("__FILE__", "predefined macro"),
+    ):
         src.write_text("sequent 1\nextern ext u32 " + symbol +
                        " worker3_foreign f u32\nfunc f u32\njoin entry\nreturn 0\nend\n")
         result = subprocess.run([cli, "compile", "c", str(src)], text=True, capture_output=True)
         assert result.returncode and "C external symbol" in result.stderr, result.stderr
+        assert diagnostic in result.stderr, result.stderr
         run(cli, "compile", "python", str(src))
 
     src.write_text("""sequent 1

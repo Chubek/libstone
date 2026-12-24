@@ -85,11 +85,11 @@ spellings such as leading zeroes, so it is not a unique representation of
 semantically equivalent programs. Re-serializing parsed serialized text is
 stable for inputs within the parser limit.
 
-The parser counts each line's bytes plus one, including an unterminated final
-line, and rejects totals greater than 8 MiB. It reads a complete line before
-checking this bound, so this is not a strict peak-memory limit. Serialization
-does not enforce the input limit: a large verified in-memory program can
-serialize to text that `parse` rejects. Incomplete joins, unsupported
+Parsing and serialization both reject text larger than 8 MiB. The parser
+counts bytes actually present, including comments and line endings, and does
+not consume bytes beyond the limit. The limit applies to text size; it does
+not cap total parser or verifier allocations. Serialization can reject a
+valid program if its formatted text exceeds the limit. Incomplete joins, unsupported
 operations, unknown names and invalid literals are rejected. No parsing or
 scripting API is a security sandbox. Foreign symbols and native libraries are
 trusted executable code.

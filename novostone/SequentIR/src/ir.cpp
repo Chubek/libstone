@@ -4,11 +4,16 @@
 #include <cctype>
 #include <charconv>
 #include <deque>
+#include <locale>
 #include <set>
 #include <sstream>
+#include <streambuf>
+#include <string_view>
 #include <limits>
 namespace sequentir {
 namespace {
+constexpr std::size_t text_limit = 8 * 1024 * 1024;
+
 void require(bool ok,const std::string& msg) { if(!ok) throw Error(msg); }
 bool ident(const std::string& s) {
     return !s.empty() && (std::isalpha(static_cast<unsigned char>(s[0])) || s[0]=='_')
@@ -24,12 +29,78 @@ Binding binding(const std::string& s) {
     auto i=s.find(':'); require(i!=std::string::npos,"expected name:type: "+s);
     Binding b{s.substr(0,i),Type::parse(s.substr(i+1))}; require(ident(b.name),"invalid binding name: "+b.name); return b;
 }
-std::vector<std::string> tokens(std::string s) {
-    auto comment=s.find('#'); if(comment!=std::string::npos) s.resize(comment);
-    std::istringstream in(s); std::vector<std::string> v; std::string t;
-    while(in>>t) v.push_back(t);
+bool read_line(std::istream& in, std::string& line, std::size_t& remaining) {
+    line.clear();
+    if (!std::istream::sentry(in, true)) return false;
+    using Traits = std::istream::traits_type;
+    auto* buffer = in.rdbuf();
+    const auto delimiter = in.widen('\n');
+    bool extracted = false;
+    bool comment = false;
+    bool over_limit = false;
+    try {
+        while (remaining != 0) {
+            auto next = buffer->sbumpc();
+            if (Traits::eq_int_type(next, Traits::eof())) break;
+            --remaining;
+            extracted = true;
+            auto c = Traits::to_char_type(next);
+            if (c == delimiter) return true;
+            if (c == '#') comment = true;
+            if (!comment) line += c;
+        }
+        // Check for excess input without consuming it or growing the line buffer.
+        if (remaining == 0)
+            over_limit = !Traits::eq_int_type(buffer->sgetc(), Traits::eof());
+    } catch (...) {
+        // Preserve the stream's badbit exception behavior for read failures.
+        if (in.exceptions() & std::ios::badbit) {
+            try { in.setstate(std::ios::badbit); } catch (const std::ios_base::failure&) {}
+            throw;
+        }
+        in.setstate(std::ios::badbit);
+        return false;
+    }
+    if (over_limit) throw Error("input exceeds 8 MiB");
+    in.setstate(extracted ? std::ios::eofbit : std::ios::eofbit | std::ios::failbit);
+    return extracted;
+}
+
+std::vector<std::string> tokens(const std::string& s) {
+    const std::locale locale;
+    const auto& ctype = std::use_facet<std::ctype<char>>(locale);
+    const auto* end = s.data() + s.size();
+    auto* start = ctype.scan_not(std::ctype_base::space, s.data(), end);
+    std::vector<std::string> v;
+    while (start != end) {
+        auto* next = ctype.scan_is(std::ctype_base::space, start, end);
+        v.emplace_back(start, next);
+        start = ctype.scan_not(std::ctype_base::space, next, end);
+    }
     return v;
 }
+
+class StringInput : public std::streambuf {
+public:
+    explicit StringInput(const std::string& text) {
+        // setg requires a mutable pointer; reading through it does not modify text.
+        auto* first = const_cast<char*>(text.data());
+        setg(first, first, first + text.size());
+    }
+};
+
+class TextOutput {
+    std::string text_;
+public:
+    TextOutput& operator<<(std::string_view text) {
+        if (text.size() > text_limit - text_.size()) throw Error("output exceeds 8 MiB");
+        text_.append(text);
+        return *this;
+    }
+    TextOutput& operator<<(char c) { return *this << std::string_view(&c, 1); }
+    std::string take() { return std::move(text_); }
+};
+
 std::vector<Operand> operands(const std::vector<std::string>& t,std::size_t a,std::size_t b) {
     std::vector<Operand> r; for(;a<b;++a) r.push_back({t[a]}); return r;
 }
@@ -70,8 +141,8 @@ std::uint32_t primitive(const std::string& op,const std::vector<std::uint32_t>& 
     if(op=="ge") return x>=y;
     throw Error("unknown primitive "+op);
 }
-void print_args(std::ostream& out,const std::vector<Operand>& a) { for(const auto& x:a) out<<' '<<x.text; }
-void print_edge(std::ostream& out,const Edge& e) { out<<e.target; print_args(out,e.args); }
+void print_args(TextOutput& out,const std::vector<Operand>& a) { for(const auto& x:a) out<<' '<<x.text; }
+void print_edge(TextOutput& out,const Edge& e) { out<<e.target; print_args(out,e.args); }
 }
 Type Type::parse(const std::string& s) {
     Type t; std::string n=s;
@@ -98,9 +169,9 @@ std::uint32_t Operand::number() const {
 }
 Program deserialize(std::istream& in) {
     Program p; Function* f=nullptr; Join* j=nullptr; bool terminated=false, header=false;
-    std::string line; std::size_t ln=0, bytes=0;
-    while(std::getline(in,line)) {
-        ++ln; bytes+=line.size()+1; require(bytes<=8*1024*1024,"input exceeds 8 MiB");
+    std::string line; std::size_t ln=0, remaining=text_limit;
+    while(read_line(in,line,remaining)) {
+        ++ln;
         auto t=tokens(line); if(t.empty()) continue;
         try {
             if(!header) {require(t==std::vector<std::string>{"sequent","1"},"expected sequent 1");header=true;continue;}
@@ -136,9 +207,13 @@ Program deserialize(std::istream& in) {
     }
     require(header&&!f&&!in.bad(),"incomplete input"); verify(p); return p;
 }
-Program parse(const std::string& s) {std::istringstream in(s);return deserialize(in);}
+Program parse(const std::string& s) {
+    StringInput buffer(s);
+    std::istream in(&buffer);
+    return deserialize(in);
+}
 std::string serialize(const Program& p) {
-    verify(p); std::ostringstream out; out<<"sequent 1\n";
+    verify(p); TextOutput out; out<<"sequent 1\n";
     for(const auto& e:p.externals) {
         out<<"extern "<<e.name<<' '<<e.result.str()<<' '<<e.c_symbol<<' '<<e.python_module<<' '<<e.python_symbol;
         for(const auto& t:e.args) out<<' '<<t.str();
@@ -159,7 +234,7 @@ std::string serialize(const Program& p) {
         }
         out<<"end\n";
     }
-    return out.str();
+    return out.take();
 }
 static void verify_impl(const Program& p,TypeOracle* oracle) {
     auto compatible=[&](const Type& actual,const Type& expected,const std::string& msg){

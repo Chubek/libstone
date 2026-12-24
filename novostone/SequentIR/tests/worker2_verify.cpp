@@ -10,6 +10,27 @@ static void rejects(const std::function<void()>& test) {
     throw std::runtime_error("expected verification failure");
 }
 
+class CustomBackend final : public Backend {
+public:
+    void schedule(const Program&, const Target&, Schedule& s) const override {
+        s.at("f").at("entry").order = {0, 1, 2};
+    }
+
+    void select(const Program&, const Target&, Schedule& s) const override {
+        s.at("f").at("entry").selected = {"fused"};
+    }
+
+    void allocate(const Program&, Schedule& s) const override {
+        s.at("f").at("entry").slots = {{"fused", 4}};
+    }
+
+    std::string emit(const Program&, const Target&, const Schedule& s) const override {
+        const auto& join = s.at("f").at("entry");
+        return std::to_string(join.order.front()) + ":" +
+               std::to_string(join.slots.at(join.selected.at(0)));
+    }
+};
+
 int main() {
     const auto p = parse(
         "sequent 1\n"
@@ -50,9 +71,26 @@ int main() {
     const auto result = first == 0 ? "a" : "b";
     bad["f"]["entry"].slots[result] = bad["f"]["entry"].slots[other];
     rejects([&] { worker2::verify_allocated_schedule(p, *t, bad); });
+    for (const auto* name : {"c", "python"}) {
+        const auto source = backend(name);
+        const auto source_target = target(name);
+        rejects([&] { source->emit(p, *source_target, bad); });
+    }
     bad = s;
     bad["f"]["entry"].order = {2, 0, 1};
     rejects([&] { worker2::verify_allocated_schedule(p, *t, bad); });
+    bad.erase("f");
+    rejects([&] { verify_schedule(p, bad); });
+    bad = s;
+    bad.at("f").erase("entry");
+    rejects([&] { verify_schedule(p, bad); });
+
+    auto alternative = s;
+    alternative.at("f").at("entry").selected[0] = "+ /* custom selection */";
+    if (b->emit(p, *t, alternative).find("/* custom selection */") == std::string::npos)
+        throw std::runtime_error("source emitter ignored custom selection");
+    if (compile(p, *t, CustomBackend{}) != "0:4")
+        throw std::runtime_error("custom passes did not reach the custom emitter");
 
     const auto edges = parse(
         "sequent 1\nfunc g u32\njoin entry x:u32 y:u32 b:bool\n"

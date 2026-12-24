@@ -95,3 +95,21 @@ functions must uphold declared resource contracts. Memory regions in the
 embedding API are not implicit runtime heap instructions. Source targets use
 local slot allocation, with physical register allocation delegated to the
 downstream compiler or interpreter.
+
+## Capability matrix
+
+These statuses describe the v1 scalar dialect, not general sequent calculus.
+“Verified” means covered by the project's tests, not formally proven.
+
+| Capability | Status | Scope |
+| --- | --- | --- |
+| Scalar cuts, joins, branching and linear/affine checks | Verified | First-order `u32` and `bool` core |
+| Reference evaluator and C89/Python targets | Verified | Supported scalar constructs; selected differential tests |
+| Scheduling and local slots | Partial | Local scheduling and slots; physical register allocation is delegated |
+| Embedding and native libraries | Partial | Existing C API and scalar libraries; no general ownership or FFI runtime |
+| Typus, CCAMR and Xtl integration | Partial | Optional adapters and checks; not a complete language integration |
+| Text serialization | Verified | Version 1 text; parsing and serialization share an 8 MiB limit |
+| JSON and versioned binary serialization | Unsupported | No supported implementation |
+| Higher-order terms, general linear logic and evaluation strategies | Unsupported | No closures, general connectives, polymorphism or call-by-need |
+| MLVM or machine-code lowering | Unsupported | No supported backend |
+| General memory operations and native foreign calls | Unsupported | Embedding regions and callbacks are not IR heap operations or a general FFI |

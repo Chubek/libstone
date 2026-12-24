@@ -1,4 +1,5 @@
 #include "sequentir/ir.hpp"
+#include "worker2_verify.hpp"
 #include <algorithm>
 #include <set>
 #include <sstream>
@@ -29,6 +30,7 @@ class SourceBackend final:public Backend {
 public:
     explicit SourceBackend(bool py):py_(py){}
     std::string emit(const Program& p,const Target&,const Schedule& s)const override {
+        worker2::verify_allocated_schedule(p,s);
         std::ostringstream o;
         auto name=[](const std::string& n){return "seq_"+n;};
         auto label=[](const std::string& n){return "join_"+n;};
@@ -43,9 +45,13 @@ public:
                 "long","register","return","short","signed","sizeof","static",
                 "struct","switch","typedef","union","unsigned","void","volatile","while"
             };
+            static const std::set<std::string> predefined_macros={
+                "__DATE__","__FILE__","__LINE__","__STDC__","__TIME__"
+            };
             std::map<std::string,std::size_t> extern_arities;
             for(const auto& e:p.externals) {
                 if(keywords.count(e.c_symbol))throw Error("C external symbol is a keyword: "+e.c_symbol);
+                if(predefined_macros.count(e.c_symbol))throw Error("C external symbol is a predefined macro: "+e.c_symbol);
                 if(globals.count(e.c_symbol))throw Error("C external symbol collides with generated function: "+e.c_symbol);
                 auto inserted=extern_arities.emplace(e.c_symbol,e.args.size());
                 if(!inserted.second&&inserted.first->second!=e.args.size())
@@ -159,10 +165,16 @@ Schedule schedule(const Program& p,const Target& t){
 }
 void verify_schedule(const Program& p,const Schedule& s){
     verify(p);
-    for(const auto& f:p.functions)for(const auto& j:f.joins){
-        const auto& order=s.at(f.name).at(j.name).order;auto d=deps(j);std::set<std::size_t> done;
-        if(order.size()!=d.size())throw Error("invalid schedule size");
-        for(auto i:order){if(i>=d.size()||done.count(i)||!std::includes(done.begin(),done.end(),d[i].begin(),d[i].end()))throw Error("invalid schedule dependency");done.insert(i);}
+    for(const auto& f:p.functions){
+        const auto function=s.find(f.name);
+        if(function==s.end())throw Error("missing schedule for function "+f.name);
+        for(const auto& j:f.joins){
+            const auto join=function->second.find(j.name);
+            if(join==function->second.end())throw Error("missing schedule for join "+f.name+"/"+j.name);
+            const auto& order=join->second.order;auto d=deps(j);std::set<std::size_t> done;
+            if(order.size()!=d.size())throw Error("invalid schedule size");
+            for(auto i:order){if(i>=d.size()||done.count(i)||!std::includes(done.begin(),done.end(),d[i].begin(),d[i].end()))throw Error("invalid schedule dependency");done.insert(i);}
+        }
     }
 }
 void Backend::select(const Program& p,const Target& t,Schedule& s)const{

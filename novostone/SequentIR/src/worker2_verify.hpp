@@ -7,11 +7,10 @@
 namespace sequentir {
 namespace worker2 {
 
-// Verify the default selection convention (selected is indexed by source cut)
-// and simulate slot contents through each scheduled join. This is an opt-in
-// check for backends that use the standard local-slot representation.
-inline void verify_allocated_schedule(const Program& p, const Target& target,
-                                      const Schedule& schedule) {
+// Check the source-cut indexing of selection and simulate the standard local
+// slots. Only compare instruction strings when checking default selection.
+inline void verify_allocated_schedule(const Program& p, const Schedule& schedule,
+                                      const Target* default_target = nullptr) {
     verify_schedule(p, schedule);
     for (const auto& function : p.functions) {
         for (const auto& join : function.joins) {
@@ -22,9 +21,10 @@ inline void verify_allocated_schedule(const Program& p, const Target& target,
             };
             if (scheduled.selected.size() != join.cuts.size())
                 fail("incorrect selection size");
-            for (std::size_t i = 0; i < join.cuts.size(); ++i)
-                if (scheduled.selected[i] != target.select(join.cuts[i]))
-                    fail("incorrect selection for cut " + std::to_string(i));
+            if (default_target)
+                for (std::size_t i = 0; i < join.cuts.size(); ++i)
+                    if (scheduled.selected[i] != default_target->select(join.cuts[i]))
+                        fail("incorrect selection for cut " + std::to_string(i));
 
             auto slot = [&](const std::string& name) -> std::size_t {
                 auto it = scheduled.slots.find(name);
@@ -62,6 +62,11 @@ inline void verify_allocated_schedule(const Program& p, const Target& target,
                 for (const auto& operand : exit.no.args) read(operand);
         }
     }
+}
+
+inline void verify_allocated_schedule(const Program& p, const Target& target,
+                                      const Schedule& schedule) {
+    verify_allocated_schedule(p, schedule, &target);
 }
 
 } // namespace worker2

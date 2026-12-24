@@ -5,9 +5,9 @@
 `parse(string)` and `deserialize(istream)` return a verified `Program`;
 `serialize(program)` verifies before producing version-1 text. They throw
 on invalid input or an invalid program. Formatting removes comments and
-standardizes whitespace, but retains literal spelling. Serialized text can
-exceed the parser's 8 MiB input limit when constructed from a large in-memory
-program; see [Semantics](spec/Semantics.md) for the exact limit and grammar.
+standardizes whitespace, but retains literal spelling. Parsing and
+serialization both reject text larger than 8 MiB; see
+[Semantics](spec/Semantics.md) for the exact limit and grammar.
 
 `evaluate(program, function, arguments, fuel, foreign)` verifies first, then
 executes using u32 values. Fuel defaults to one million and is shared by
