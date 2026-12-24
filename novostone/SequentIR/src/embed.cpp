@@ -6,6 +6,7 @@
 #include <ffi.h>
 #include <algorithm>
 #include <climits>
+#include <cstring>
 #include <iterator>
 #include <list>
 #include <sstream>
@@ -138,6 +139,9 @@ public:
                         result_, arguments_.data()) != FFI_OK)
             throw Error("cannot prepare native foreign signature for " + symbol_);
     }
+    void invoke(void* result, void** arguments) {
+        ffi_call(&cif_, function_, result, arguments);
+    }
     std::uint32_t call(const External& ext, const std::vector<std::uint32_t>& operands) {
         if(ext.c_symbol != symbol_ || scalar(ext.result) != result_ ||
            ext.args.size() != arguments_.size() || operands.size() != arguments_.size())
@@ -159,10 +163,200 @@ public:
         }
         // libffi widens integral returns smaller than a machine register.
         ffi_arg result = 0;
-        ffi_call(&cif_, function_, &result, addresses.data());
+        invoke(&result, addresses.data());
         if(result_ == &ffi_type_uint8 && result > 1)
             throw Error("native foreign call returned invalid bool: " + ext.name);
         return static_cast<std::uint32_t>(result);
+    }
+};
+
+ffi_type* ffi_host_scalar(seq_ffi_type kind) {
+    switch(kind) {
+    case SEQ_FFI_U32:
+    case SEQ_FFI_BOOL: return ffi_scalar(kind);
+    case SEQ_FFI_U8: return &ffi_type_uint8;
+    case SEQ_FFI_U64: return &ffi_type_uint64;
+    case SEQ_FFI_FLOAT: return &ffi_type_float;
+    case SEQ_FFI_DOUBLE: return &ffi_type_double;
+    case SEQ_FFI_VOID: return &ffi_type_void;
+    }
+    return nullptr;
+}
+
+// Bound both recursion and the expanded signature, including repeated uses of
+// a layout. libffi may place by-value arguments in temporary stack storage.
+constexpr std::size_t ffi_max_nesting = 32;
+constexpr std::size_t ffi_max_types = 4096;
+
+class NativeValueType {
+    seq_ffi_type kind_;
+    ffi_type record_{};
+    ffi_type* abi_ = nullptr;
+    std::vector<std::unique_ptr<NativeValueType>> fields_;
+    std::vector<ffi_type*> elements_;
+    std::vector<std::size_t> offsets_;
+
+    template<typename Integer>
+    static void narrow_return(void* bytes) {
+        if constexpr(sizeof(Integer) < sizeof(ffi_arg)) {
+            ffi_arg wide;
+            std::memcpy(&wide, bytes, sizeof(wide));
+            const auto narrowed = static_cast<Integer>(wide);
+            std::memcpy(bytes, &narrowed, sizeof(narrowed));
+        }
+    }
+
+public:
+    // The prepared ffi_cif can point into members of this object.
+    NativeValueType(const NativeValueType&) = delete;
+    NativeValueType& operator=(const NativeValueType&) = delete;
+
+    NativeValueType(const seq_ffi_value_type& description, bool allow_void,
+                    const std::string& location, std::size_t& remaining,
+                    std::vector<const seq_ffi_struct*>& parents)
+        : kind_(description.kind) {
+        if(!remaining)throw Error("typed native signature has too many types");
+        --remaining;
+        if(kind_ != SEQ_FFI_STRUCT) {
+            if(description.layout)throw Error(location + ": unexpected struct layout on a scalar type");
+            if(kind_ == SEQ_FFI_VOID && !allow_void)throw Error(location + ": void is only valid as a result");
+            abi_ = ffi_host_scalar(kind_);
+            if(!abi_)throw Error(location + ": unsupported typed native type tag");
+            return;
+        }
+
+        const auto* layout = description.layout;
+        if(!layout || !layout->field_count || !layout->fields)
+            throw Error(location + ": missing or empty struct layout");
+        if(std::find(parents.begin(), parents.end(), layout) != parents.end())
+            throw Error(location + ": recursive struct layout");
+        if(parents.size() == ffi_max_nesting)throw Error(location + ": struct nesting is too deep");
+        if(layout->field_count > remaining)throw Error(location + ": too many typed native fields");
+
+        parents.push_back(layout);
+        fields_.reserve(layout->field_count);
+        elements_.reserve(layout->field_count + 1);
+        offsets_.resize(layout->field_count);
+        for(std::size_t i = 0; i < layout->field_count; ++i) {
+            const auto field_location = location + " field " + std::to_string(i + 1);
+            fields_.push_back(std::make_unique<NativeValueType>(layout->fields[i].type, false,
+                                                               field_location, remaining, parents));
+            elements_.push_back(fields_.back()->abi());
+        }
+        parents.pop_back();
+        elements_.push_back(nullptr);
+        record_.type = FFI_TYPE_STRUCT;
+        record_.elements = elements_.data();
+        if(ffi_get_struct_offsets(FFI_DEFAULT_ABI, &record_, offsets_.data()) != FFI_OK)
+            throw Error(location + ": libffi cannot lay out struct");
+        if(record_.size != layout->size || record_.alignment != layout->alignment)
+            throw Error(location + ": struct size or alignment mismatch (ABI expects size " +
+                        std::to_string(record_.size) + ", alignment " + std::to_string(record_.alignment) + ")");
+        for(std::size_t i = 0; i < offsets_.size(); ++i)
+            if(offsets_[i] != layout->fields[i].offset)
+                throw Error(location + " field " + std::to_string(i + 1) +
+                            ": struct offset mismatch (ABI expects " + std::to_string(offsets_[i]) + ")");
+        abi_ = &record_;
+    }
+
+    ffi_type* abi() const { return abi_; }
+    std::size_t size() const { return kind_ == SEQ_FFI_VOID ? 0 : abi_->size; }
+
+    void normalize_return(void* bytes) const {
+        switch(kind_) {
+        case SEQ_FFI_BOOL:
+        case SEQ_FFI_U8: narrow_return<std::uint8_t>(bytes); break;
+        case SEQ_FFI_U32: narrow_return<std::uint32_t>(bytes); break;
+        case SEQ_FFI_U64: narrow_return<std::uint64_t>(bytes); break;
+        }
+    }
+
+    // Both representations use native offsets. Copy only fields so that
+    // uninitialized input/return padding never crosses the embedding boundary.
+    bool copy_fields(unsigned char* destination, const unsigned char* source) const {
+        if(kind_ == SEQ_FFI_STRUCT) {
+            for(std::size_t i = 0; i < fields_.size(); ++i)
+                if(!fields_[i]->copy_fields(destination + offsets_[i], source + offsets_[i]))return false;
+            return true;
+        }
+        if(kind_ == SEQ_FFI_BOOL && *source > 1)return false;
+        std::memcpy(destination, source, size());
+        return true;
+    }
+};
+
+struct NativeSignature {
+    std::unique_ptr<NativeValueType> result;
+    std::vector<std::unique_ptr<NativeValueType>> arguments;
+
+    NativeSignature(const seq_ffi_value_type& result_type,
+                    const seq_ffi_value_type* argument_types, std::size_t count) {
+        if(count >= ffi_max_types)throw Error("typed native signature has too many arguments");
+        std::size_t remaining = ffi_max_types;
+        std::vector<const seq_ffi_struct*> parents;
+        result = std::make_unique<NativeValueType>(result_type, true, "result", remaining, parents);
+        arguments.reserve(count);
+        for(std::size_t i = 0; i < count; ++i)
+            arguments.push_back(std::make_unique<NativeValueType>(argument_types[i], false,
+                "argument " + std::to_string(i + 1), remaining, parents));
+    }
+
+    std::vector<ffi_type*> ffi_arguments() const {
+        std::vector<ffi_type*> types;
+        types.reserve(arguments.size());
+        for(const auto& argument : arguments)types.push_back(argument->abi());
+        return types;
+    }
+};
+
+class TypedNativeForeign {
+    NativeSignature signature_;
+    NativeForeign function_;
+
+public:
+    TypedNativeForeign(const char* path, const char* symbol, const seq_ffi_value_type& result,
+                       const seq_ffi_value_type* arguments, std::size_t count)
+        : signature_(result, arguments, count),
+          function_(SharedLibrary(path), symbol, signature_.result->abi(), signature_.ffi_arguments()) {}
+
+    void call(const seq_ffi_argument* args, std::size_t count, void* output, std::size_t output_size) {
+        if(count != signature_.arguments.size())throw Error("typed native argument count mismatch");
+        const auto& result = *signature_.result;
+        if(output_size != result.size() || bool(output) != (output_size != 0))
+            throw Error("typed native result buffer size or pointer mismatch");
+
+        std::vector<firestone::memory::Allocation> values;
+        std::vector<void*> addresses;
+        values.reserve(count);
+        addresses.reserve(count);
+        for(std::size_t i = 0; i < count; ++i) {
+            const auto& type = *signature_.arguments[i];
+            if(!args[i].data || args[i].size != type.size())
+                throw Error("typed native argument " + std::to_string(i + 1) + " buffer size or pointer mismatch");
+            auto& storage = values.emplace_back(type.size(), type.abi()->alignment);
+            std::memset(storage.data(), 0, storage.size());
+            if(!type.copy_fields(static_cast<unsigned char*>(storage.data()),
+                                 static_cast<const unsigned char*>(args[i].data)))
+                throw Error("invalid bool in typed native argument " + std::to_string(i + 1));
+            addresses.push_back(storage.data());
+        }
+
+        if(!output_size) {
+            function_.invoke(nullptr, addresses.data());
+            return;
+        }
+
+        // libffi needs a register-sized (or larger) return buffer. Stage the
+        // checked representation separately so a rejected result leaves output intact.
+        firestone::memory::Allocation native_result(std::max(output_size, sizeof(ffi_arg)),
+            std::max<std::size_t>(result.abi()->alignment, alignof(ffi_arg)));
+        std::vector<unsigned char> checked_result(output_size, 0);
+        std::memset(native_result.data(), 0, native_result.size());
+        function_.invoke(native_result.data(), addresses.data());
+        result.normalize_return(native_result.data());
+        if(!result.copy_fields(checked_result.data(), static_cast<const unsigned char*>(native_result.data())))
+            throw Error("invalid bool in typed native result");
+        std::memcpy(output, checked_result.data(), output_size);
     }
 };
 
@@ -170,8 +364,10 @@ struct ForeignEntry {
     seq_foreign callback = nullptr;
     void* user = nullptr;
     std::unique_ptr<NativeForeign> native;
+    std::unique_ptr<TypedNativeForeign> typed;
 
     std::uint32_t call(const External& ext, const std::vector<std::uint32_t>& operands) const {
+        if(typed)throw Error("typed native binding is host-only: " + ext.name);
         if(native)return native->call(ext, operands);
         std::uint32_t result = 0;
         if(callback(user, operands.data(), operands.size(), &result))
@@ -406,7 +602,7 @@ int seq_bind_foreign(seq_context* c,const char* name,seq_foreign fn,void* user){
     try{
         c->error.clear();
         if(c->changing_libraries)throw Error("cannot bind during a library lifecycle hook");
-        if(!name||!*name||!fn||!c->foreign.emplace(name,ForeignEntry{fn,user,nullptr}).second)
+        if(!name||!*name||!fn||!c->foreign.emplace(name,ForeignEntry{fn,user,nullptr,nullptr}).second)
             throw Error("invalid or duplicate foreign binding");
         return 0;
     }
@@ -428,9 +624,39 @@ int seq_bind_native_foreign(seq_context* c, const char* name, const char* path,
         for(std::size_t i = 0; i < count; ++i)argument_types.push_back(ffi_scalar(arguments[i]));
         auto native = std::make_unique<NativeForeign>(SharedLibrary(path), symbol, return_type,
                                                       std::move(argument_types));
-        c->foreign.emplace(name, ForeignEntry{nullptr, nullptr, std::move(native)});
+        c->foreign.emplace(name, ForeignEntry{nullptr, nullptr, std::move(native), nullptr});
         return 0;
     }catch(const std::exception& e){set_error(c,e.what());return 1;}catch(...){set_error(c,"native foreign binding exception");return 1;}
+}
+int seq_bind_typed_native_foreign(seq_context* c, const char* name, const char* path,
+                                  const char* symbol, const seq_ffi_value_type* result,
+                                  const seq_ffi_value_type* arguments, size_t count) {
+    if(!c)return 1;
+    try {
+        c->error.clear();
+        LibraryChange change(*c);
+        if(!name || !*name || !symbol || !*symbol || !result || (count && !arguments))
+            throw Error("invalid typed native foreign binding");
+        if(c->foreign.count(name))throw Error("duplicate foreign binding: " + std::string(name));
+        auto typed = std::make_unique<TypedNativeForeign>(path, symbol, *result, arguments, count);
+        c->foreign.emplace(name, ForeignEntry{nullptr, nullptr, nullptr, std::move(typed)});
+        return 0;
+    }catch(const std::exception& e){set_error(c,e.what());return 1;}catch(...){set_error(c,"typed native foreign binding exception");return 1;}
+}
+int seq_call_typed_native_foreign(seq_context* c, const char* name,
+                                  const seq_ffi_argument* arguments, size_t count,
+                                  void* result, size_t result_size) {
+    if(!c)return 1;
+    try {
+        c->error.clear();
+        ActiveCall call(*c);
+        if(!name || !*name || (count && !arguments))throw Error("invalid typed native foreign call");
+        auto it = c->foreign.find(name);
+        if(it == c->foreign.end() || !it->second.typed)
+            throw Error("unknown typed native binding: " + std::string(name));
+        it->second.typed->call(arguments, count, result, result_size);
+        return 0;
+    }catch(const std::exception& e){set_error(c,e.what());return 1;}catch(...){set_error(c,"typed native foreign call exception");return 1;}
 }
 int seq_invoke(seq_context* c,const char* n,const char* input,seq_sink sink,void* user){
     if(!c)return 1;

@@ -13,7 +13,7 @@ namespace sequentir::calculus {
 // These are logical types, not Firestone storage layouts.
 class Type {
 public:
-    enum class Kind { scalar, unit, arrow, product, sum };
+    enum class Kind { scalar, unit, arrow, product, sum, tensor, tensor_unit, plus, with, linear_arrow, bang };
 
     Type() = default; // u32
     explicit Type(sequentir::Type scalar);
@@ -21,10 +21,17 @@ public:
     static Type arrow(Type domain, Type codomain);
     static Type product(Type left, Type right);
     static Type sum(Type left, Type right);
+    // The logical linear connectives require the structured discipline and CBV.
+    static Type tensor(Type left, Type right);
+    static Type tensor_unit();
+    static Type plus(Type left, Type right);
+    static Type with(Type left, Type right);
+    static Type linear_arrow(Type domain, Type codomain);
+    static Type bang(Type payload);
 
     Kind kind() const { return kind_; }
     const sequentir::Type& scalar() const;
-    const Type& first() const;
+    const Type& first() const; // Also the payload type of bang.
     const Type& second() const;
     Usage usage() const;
     std::string str() const;
@@ -37,6 +44,7 @@ private:
     sequentir::Type scalar_;
     std::shared_ptr<const Parts> parts_;
     explicit Type(Kind kind);
+    Type(Kind kind, Type first);
     Type(Kind kind, Type first, Type second);
 };
 
@@ -72,6 +80,22 @@ Consumer split(Binding left, Binding right, Command body);
 Consumer cases(Binding left, Command on_left, Binding right, Command on_right);
 Consumer discard_unit(Command body);
 Consumer branch(Command on_true, Command on_false);
+
+Producer tensor(Producer left, Producer right);
+Producer tensor_unit();
+Producer plus_left(Producer left, Type right);
+Producer plus_right(Type left, Producer right);
+Producer with(Producer left, Producer right);
+Producer linear_lambda(Binding parameter, Producer body);
+Producer promote(Producer body);
+
+Consumer split_tensor(Binding left, Binding right, Command body);
+Consumer discard_tensor_unit(Command body);
+Consumer plus_cases(Binding left, Command on_left, Binding right, Command on_right);
+Consumer project_left(Consumer result, Type right);
+Consumer project_right(Type left, Consumer result);
+Consumer linear_apply(Producer argument, Consumer result);
+Consumer derelict(Consumer result);
 Command cut(Producer, Consumer);
 
 Type type_of(const Producer&);

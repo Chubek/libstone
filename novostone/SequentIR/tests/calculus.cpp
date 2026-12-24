@@ -231,6 +231,200 @@ void resources() {
     rejects([&] { verify({linear, cut(token, halt(linear))}); }, "require the structured");
 }
 
+void linear_connectives() {
+    auto one = Type::tensor_unit();
+    Binding l{"l", linear}, u{"u", one}, x{"x", word}, y{"y", word};
+    auto token = acquire(u32(40), linear);
+    auto consume_unit = cut(variable(u), discard_tensor_unit(result(release(variable(l)))));
+    auto product = tensor(token, tensor_unit());
+    check(type_of(product) == Type::tensor(linear, one), "wrong tensor introduction type");
+    returns({word, cut(product, split_tensor(l, u, consume_unit)), structured}, value, 40);
+
+    auto labeled = Type::plus(word, word);
+    auto sum = plus_cases(x, result(add(release(variable(l)), variable(x))),
+                          y, result(add(release(variable(l)), variable(y))));
+    for (auto side : {Side::left, Side::right}) {
+        auto variant = side == Side::left ? plus_left(u32(1), word) : plus_right(word, u32(2));
+        auto head = evaluate({labeled, cut(variant, halt(labeled)), structured}, value);
+        check(head.type == labeled && head.injection == side, "linear plus lost its tag or type");
+        auto expected = side == Side::left ? 41u : 42u;
+        returns({word, cut(token, mu_tilde(l, cut(variant, sum))), structured}, value, expected);
+    }
+    auto resource_cases = plus_cases(u, cut(variable(u), discard_tensor_unit(result(u32(0)))),
+                                     l, result(release(variable(l))));
+    returns({word, cut(plus_left(tensor_unit(), linear), resource_cases), structured}, value, 0);
+    returns({word, cut(plus_right(one, token), resource_cases), structured}, value, 40);
+
+    auto choice = Type::with(word, word);
+    Binding out{"out", word}, saved{"saved", choice}, shadow{"l", word};
+    auto left = release(variable(l));
+    auto right = mu(out, cut(tensor_unit(), discard_tensor_unit(
+        cut(add(release(variable(l)), u32(1)), covariable(out)))));
+    auto selected = mu_tilde(x, result(add(variable(x), variable(shadow))));
+    for (auto side : {Side::left, Side::right}) {
+        auto project = side == Side::left ? project_left(selected, word) : project_right(word, selected);
+        auto selection = cut(u32(1), mu_tilde(shadow, cut(variable(saved), project)));
+        Program program{word, cut(token, mu_tilde(l, cut(with(left, right),
+                                                   mu_tilde(saved, selection)))), structured};
+        Machine machine(program, value);
+        bool saw_choice = false, saw_unit = false;
+        while (!machine.halted()) {
+            auto focused = machine.current_cut_type();
+            check(focused == word || focused == linear || focused == choice || focused == one,
+                  "unexpected cut type during additive projection");
+            saw_choice |= focused == choice;
+            saw_unit |= focused == one;
+            check(machine.step() && machine.statistics().steps < 100, "additive projection did not halt");
+        }
+        check(saw_choice && saw_unit == (side == Side::right), "with forced an unselected branch");
+        check(machine.result().type == word && machine.result().scalar == (side == Side::left ? 41u : 42u),
+              "projection lost its definition environment or continuation");
+    }
+}
+
+void linear_closures() {
+    auto one = Type::tensor_unit();
+    auto arrow = Type::linear_arrow(one, word);
+    Binding l{"l", linear}, u{"u", one}, f{"f", arrow}, out{"out", word}, send{"send", arrow};
+    auto body = mu(out, cut(variable(u), discard_tensor_unit(
+        cut(release(variable(l)), covariable(out)))));
+    auto closure = linear_lambda(u, body);
+    auto pass = mu(send, cut(closure, covariable(send)));
+    Program program{word, cut(acquire(u32(42), linear), mu_tilde(l,
+        cut(pass, mu_tilde(f, cut(variable(f), linear_apply(tensor_unit(), halt(word))))))), structured};
+    check(type_of(closure) == arrow, "wrong linear implication introduction type");
+    returns(program, value, 42);
+
+    auto reusable_type = Type::arrow(word, word);
+    Binding x{"x", word}, g{"g", reusable_type};
+    auto reusable = lambda(x, add(variable(x), u32(1)));
+    auto one_shot = linear_lambda(g, mu(out, cut(variable(g), apply(u32(41), covariable(out)))));
+    returns({word, cut(one_shot, linear_apply(reusable, halt(word))), structured}, value, 42);
+}
+
+void linear_exponential() {
+    auto one = Type::tensor_unit();
+    auto bang = Type::bang(linear);
+    Binding n{"n", word}, boxed{"boxed", bang}, out{"out", linear};
+    Binding first{"first", linear}, second{"second", linear};
+    auto body = mu(out, cut(tensor_unit(), discard_tensor_unit(
+        cut(acquire(variable(n), linear), covariable(out)))));
+    auto box = promote(body);
+    auto both = result(add(release(variable(first)), release(variable(second))));
+    auto use_twice = derelict(mu_tilde(first,
+        cut(variable(boxed), derelict(mu_tilde(second, both)))));
+    auto program = [&](Command use) {
+        return Program{word, cut(u32(21), mu_tilde(n, cut(box, mu_tilde(boxed, use)))), structured};
+    };
+    check(type_of(box) == bang && bang.first() == linear && bang.usage() == Usage::unrestricted,
+          "wrong promotion type or usage");
+    check(bang == Type::bang(Type(sequentir::Type::parse("lin:u32"))) &&
+          bang != Type::bang(word) && bang.str() == "!lin:u32", "incorrect exponential type equality");
+    rejects([&] { (void)bang.second(); }, "no second component");
+
+    auto count_unit_steps = [&](const Program& entry, std::uint32_t expected) {
+        Machine machine(entry, value);
+        unsigned unit_steps = 0;
+        while (!machine.halted()) {
+            auto focused = machine.current_cut_type();
+            check(focused == bang || focused == one || focused == linear || focused == word,
+                  "unexpected cut type during dereliction");
+            unit_steps += focused == one;
+            check(machine.step() && machine.statistics().steps < 100, "exponential did not halt");
+        }
+        check(machine.result().type == word && machine.result().scalar == expected,
+              "exponential lost the answer type or value");
+        return unit_steps;
+    };
+    auto unused = program(result(u32(42)));
+    auto once = program(cut(variable(boxed), derelict(mu_tilde(first, result(release(variable(first)))))));
+    auto twice = program(cut(u32(0), mu_tilde(n, cut(variable(boxed), use_twice))));
+    auto single_replay = count_unit_steps(once, 21);
+    check(count_unit_steps(unused, 42) == 0 && single_replay > 0 &&
+          count_unit_steps(twice, 42) == 2 * single_replay, "promotion must replay only at dereliction");
+}
+
+void invalid_linear_derivations() {
+    auto one = Type::tensor_unit();
+    auto product = Type::tensor(word, word);
+    auto sum = Type::plus(word, word);
+    auto choice = Type::with(word, word);
+    auto arrow = Type::linear_arrow(word, word);
+    auto token = acquire(u32(42), linear);
+    Binding l{"l", linear}, a{"a", affine}, u{"u", one}, out{"out", word}, x{"x", word}, y{"y", word};
+    Binding f{"f", arrow}, w{"w", choice}, p{"p", product}, s{"s", sum};
+
+    check(one.usage() == Usage::linear && product.usage() == Usage::linear && sum.usage() == Usage::linear &&
+          choice.usage() == Usage::linear && arrow.usage() == Usage::linear,
+          "linear connective has a non-linear outer usage");
+    for (const auto& bound : {std::pair{tensor_unit(), u}, std::pair{tensor(u32(0), u32(1)), p},
+                              std::pair{plus_left(u32(0), word), s}, std::pair{with(u32(0), u32(1)), w},
+                              std::pair{linear_lambda(x, variable(x)), f}}) {
+        const auto& term = bound.first;
+        const auto& binding = bound.second;
+        rejects([&] { verify({word, cut(term, mu_tilde(binding, result(u32(0)))), structured}); },
+                "unused linear");
+        auto doubled = tensor(variable(binding), variable(binding));
+        auto doubled_type = type_of(doubled);
+        rejects([&] { verify({doubled_type,
+            cut(term, mu_tilde(binding, cut(doubled, halt(doubled_type)))), structured}); }, "reused qualified");
+    }
+
+    auto reject_cut = [&](Producer term, Consumer consumer) {
+        rejects([&] { verify({word, cut(term, consumer), structured}); }, "type mismatch");
+    };
+    reject_cut(tensor_unit(), discard_unit(result(u32(0))));
+    reject_cut(tensor(u32(0), u32(1)), split(x, y, result(u32(0))));
+    reject_cut(plus_left(u32(0), word), cases(x, result(u32(0)), y, result(u32(1))));
+    reject_cut(with(u32(0), u32(1)), project_left(halt(word), truth));
+    reject_cut(linear_lambda(x, variable(x)), apply(u32(0), halt(word)));
+    reject_cut(promote(tensor_unit()), derelict(halt(word)));
+
+    rejects([&] { verify({word, cut(token, mu_tilde(l,
+        cut(with(release(variable(l)), u32(0)), project_left(halt(word), word)))), structured}); }, "use linear");
+    rejects([&] { verify({word, cut(token, mu_tilde(l,
+        cut(plus_left(u32(0), word), plus_cases(x, result(release(variable(l))), y, result(u32(0)))))),
+        structured}); }, "use linear");
+    auto maybe_release = with(release(variable(a)), u32(0));
+    auto optional = acquire(u32(42), affine);
+    auto project_and_reuse = project_right(word, mu_tilde(x, result(release(variable(a)))));
+    rejects([&] { verify({word, cut(optional,
+        mu_tilde(a, cut(maybe_release, project_and_reuse))), structured}); }, "reused qualified");
+    rejects([&] { verify({word,
+        cut(linear_lambda(u, u32(0)), linear_apply(tensor_unit(), halt(word))), structured}); }, "unused linear");
+
+    auto captures = [&](const Binding& binding, Producer resource) {
+        auto closure = linear_lambda(x, release(variable(binding)));
+        auto box = promote(closure);
+        rejects([&] { verify({type_of(box),
+            cut(resource, mu_tilde(binding, cut(box, halt(type_of(box))))), structured}); }, "promotion captures");
+        auto reusable = lambda(x, closure);
+        rejects([&] { verify({type_of(reusable),
+            cut(resource, mu_tilde(binding, cut(reusable, halt(type_of(reusable))))), structured}); },
+            "lambda captures");
+    };
+    captures(l, token);
+    captures(a, optional);
+
+    auto escape = mu(x, cut(u32(5), covariable(out)));
+    for (auto body : {cut(with(u32(0), escape), project_left(covariable(out), word)),
+                      cut(promote(escape), derelict(covariable(out))),
+                      cut(linear_lambda(y, escape), linear_apply(u32(0), covariable(out)))}) {
+        rejects([&] { verify({word, result(mu(out, body)), structured}); }, "nonlocal continuation");
+    }
+    auto abort = mu(x, result(u32(0)));
+    rejects([&] { verify({word, cut(promote(abort), derelict(halt(word))), structured}); }, "nonlocal halt");
+
+    auto box = promote(u32(42));
+    rejects([&] { verify({word, cut(box, derelict(halt(word)))}); }, "require the structured");
+    for (auto strategy : {name, need})
+        rejects([&] { evaluate({word, cut(box, derelict(halt(word))), structured}, strategy); },
+                "require call-by-value");
+    // Even an unused branch of a type or an ordinary arrow's domain carries the restriction.
+    auto nested = lambda({"g", Type::bang(word)}, u32(0));
+    rejects([&] { verify({type_of(nested), cut(nested, halt(type_of(nested)))}); }, "require the structured");
+}
+
 void invalid_derivations() {
     Binding x{"x", word};
     rejects([&] { verify({word, result(variable(x))}); }, "unbound calculus variable");
@@ -314,6 +508,10 @@ int main() {
         sharing();
         connectives();
         resources();
+        linear_connectives();
+        linear_closures();
+        linear_exponential();
+        invalid_linear_derivations();
         invalid_derivations();
         scalar_compatibility();
     } catch (const std::exception& error) {

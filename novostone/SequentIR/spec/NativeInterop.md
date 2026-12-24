@@ -1,9 +1,9 @@
 # Native extensions and foreign calls
 
 The embedding API is still ABI version 1. Its existing `seq_register` and
-`seq_bind_foreign` functions continue to register C callbacks. The two
-interfaces below are additive; loading an extension does not implicitly bind
-an IR external, and binding an external does not register extension commands.
+`seq_bind_foreign` functions continue to register C callbacks. The interfaces
+below are additive. Extensions, IR externals, and host calls are registered
+independently.
 
 ## Extension descriptor, version 1
 
@@ -63,7 +63,7 @@ lifecycle hook on the same context. Contexts still require external
 synchronization if shared across threads. Hooks and callbacks should not let
 exceptions cross the C interface.
 
-## Typed foreign calls
+## Native scalar bindings for IR externals
 
 Include `sequentir/interop.h`. `seq_bind_native_foreign` resolves the
 specified symbol in a shared library and prepares a libffi call interface
@@ -101,6 +101,83 @@ Registration and loading functions return zero on success or nonzero on
 failure; retrieve diagnostics with `seq_error(ctx)`. On a failed registration
 the attempted names remain available. On a failed invocation no evaluator
 result is emitted; side effects already performed by called code are its own.
+
+## Host calls with C structs by value
+
+`seq_bind_typed_native_foreign` prepares a fixed signature for direct calls
+from an embedding host through `seq_call_typed_native_foreign`. A signature can
+pass or return ordinary C structs by value, including nested structs. The
+supported leaf types are `uint8_t` (`SEQ_FFI_U8`), `uint32_t` (`SEQ_FFI_U32`),
+`uint64_t` (`SEQ_FFI_U64`), `float` (`SEQ_FFI_FLOAT`), `double` (`SEQ_FFI_DOUBLE`),
+and `uint8_t` checked for values 0 or 1 (`SEQ_FFI_BOOL`). `SEQ_FFI_VOID` is
+available for a function's result. These calls use the platform's default C
+ABI. Pointers, arrays, unions, bit-fields, flexible array members, packed or
+explicitly over-aligned structs, and variadic functions are outside this API.
+
+Each `SEQ_FFI_STRUCT` specifies the native `sizeof`, alignment, and every
+field's `offsetof` and type in declaration order. Do not list padding as a
+field. Libffi computes the offsets, alignment and size from the actual field
+types, and registration checks every supplied value before publishing the
+binding. For example, to call `struct reading adjust(struct reading, uint32_t)`
+from C11:
+
+```c
+struct reading { uint8_t valid; uint32_t value; };
+
+const seq_ffi_field fields[] = {
+    {offsetof(struct reading, valid), {SEQ_FFI_BOOL, NULL}},
+    {offsetof(struct reading, value), {SEQ_FFI_U32, NULL}},
+};
+const seq_ffi_struct layout = {
+    sizeof(struct reading), _Alignof(struct reading),
+    fields, sizeof(fields) / sizeof(fields[0]),
+};
+const seq_ffi_value_type result_type = {SEQ_FFI_STRUCT, &layout};
+const seq_ffi_value_type arg_types[] = {
+    {SEQ_FFI_STRUCT, &layout}, {SEQ_FFI_U32, NULL},
+};
+int status = seq_bind_typed_native_foreign(ctx, "adjust_reading",
+    "/path/to/library.so", "adjust", &result_type, arg_types, 2);
+
+struct reading input = {1, 42}, result;
+uint32_t increment = 7;
+const seq_ffi_argument args[] = {
+    {&input, sizeof(input)}, {&increment, sizeof(increment)},
+};
+if (!status)
+    status = seq_call_typed_native_foreign(ctx, "adjust_reading", args, 2,
+                                          &result, sizeof(result));
+```
+
+In C++ use `alignof`. Signature data is borrowed only during registration;
+layout descriptors may be reused in multiple positions. Recursive layouts,
+empty structs, nesting deeper than 32 structs, and signatures containing more
+than 4096 types (including the result, arguments, and repeated nested fields)
+are rejected. This bounds layout traversal and temporary native argument
+storage.
+
+Arguments and the result are native byte representations of their bound
+types. Sizes must match exactly. A zero-argument call can pass `NULL, 0`;
+a void result requires `NULL, 0`. Buffers need not be aligned: the call uses
+aligned temporary storage. Arguments are copied before invocation, so a
+result buffer may overlap argument bytes. Struct padding is ignored on input
+and zeroed on output, including padding within nested structs. Invalid
+arguments (including invalid boolean fields) prevent invocation. A failed
+call leaves the output buffer intact; native side effects may already have
+occurred if the result is invalid.
+
+Typed host bindings retain the library until their context is destroyed. They
+share the foreign binding name space with the scalar IR binding functions, so
+duplicate names fail without replacing an earlier binding. A failed bind
+leaves the name available. `seq_error` reports failures. The shared library
+must be trusted, and its actual C prototype must match the descriptor:
+libffi can validate a proposed layout but cannot infer or verify a symbol's
+prototype or field types.
+
+`seq_call_typed_native_foreign` calls only typed host bindings. These bindings
+are not callable from IR `extern` declarations or `std.eval.run`, which use
+the scalar evaluator. The extension version 1 descriptor and host function
+table are unchanged.
 
 ## Memory helpers
 

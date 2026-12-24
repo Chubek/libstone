@@ -1,4 +1,4 @@
-#include "sequentir/calculus.hpp"
+#include "calculus_nodes.hpp"
 
 #include <algorithm>
 #include <array>
@@ -28,7 +28,8 @@ Usage combine(Usage left, Usage right) {
 } // namespace
 
 struct Type::Parts {
-    Type first, second;
+    Type first;
+    std::optional<Type> second;
     Usage usage;
 };
 
@@ -41,14 +42,25 @@ Type::Type(sequentir::Type scalar) : scalar_(std::move(scalar)) {
 }
 
 Type::Type(Kind kind) : kind_(kind) {}
+Type::Type(Kind kind, Type first) : kind_(kind),
+    parts_(std::make_shared<const Parts>(Parts{std::move(first), std::nullopt, Usage::unrestricted})) {}
 Type::Type(Kind kind, Type first, Type second) : kind_(kind) {
-    auto usage = kind == Kind::arrow ? Usage::unrestricted : combine(first.usage(), second.usage());
+    auto usage = kind == Kind::product || kind == Kind::sum
+        ? combine(first.usage(), second.usage()) : Usage::unrestricted;
     parts_ = std::make_shared<const Parts>(Parts{std::move(first), std::move(second), usage});
 }
 Type Type::unit() { return Type(Kind::unit); }
 Type Type::arrow(Type domain, Type codomain) { return Type(Kind::arrow, std::move(domain), std::move(codomain)); }
 Type Type::product(Type left, Type right) { return Type(Kind::product, std::move(left), std::move(right)); }
 Type Type::sum(Type left, Type right) { return Type(Kind::sum, std::move(left), std::move(right)); }
+Type Type::tensor(Type left, Type right) { return Type(Kind::tensor, std::move(left), std::move(right)); }
+Type Type::tensor_unit() { return Type(Kind::tensor_unit); }
+Type Type::plus(Type left, Type right) { return Type(Kind::plus, std::move(left), std::move(right)); }
+Type Type::with(Type left, Type right) { return Type(Kind::with, std::move(left), std::move(right)); }
+Type Type::linear_arrow(Type domain, Type codomain) {
+    return Type(Kind::linear_arrow, std::move(domain), std::move(codomain));
+}
+Type Type::bang(Type payload) { return Type(Kind::bang, std::move(payload)); }
 
 const sequentir::Type& Type::scalar() const {
     require(kind_ == Kind::scalar, "calculus type is not a scalar");
@@ -61,13 +73,22 @@ const Type& Type::first() const {
 }
 
 const Type& Type::second() const {
-    require(bool(parts_), "calculus type has no second component");
-    return parts_->second;
+    require(parts_ && parts_->second, "calculus type has no second component");
+    return *parts_->second;
 }
 
 Usage Type::usage() const {
-    if (kind_ == Kind::scalar) return scalar_.usage;
-    return parts_ ? parts_->usage : Usage::unrestricted;
+    switch (kind_) {
+    case Kind::scalar: return scalar_.usage;
+    case Kind::tensor: case Kind::tensor_unit: case Kind::plus: case Kind::with: case Kind::linear_arrow:
+        return Usage::linear;
+    case Kind::product: case Kind::sum:
+        require(bool(parts_), "calculus type has no components");
+        return parts_->usage;
+    case Kind::unit: case Kind::arrow: case Kind::bang:
+        return Usage::unrestricted;
+    }
+    throw Error("invalid calculus type");
 }
 
 std::string Type::str() const {
@@ -77,6 +98,12 @@ std::string Type::str() const {
     case Kind::arrow: return "(" + first().str() + " -> " + second().str() + ")";
     case Kind::product: return "(" + first().str() + " * " + second().str() + ")";
     case Kind::sum: return "(" + first().str() + " + " + second().str() + ")";
+    case Kind::tensor: return "(" + first().str() + " tensor " + second().str() + ")";
+    case Kind::tensor_unit: return "tensor-unit";
+    case Kind::plus: return "(" + first().str() + " oplus " + second().str() + ")";
+    case Kind::with: return "(" + first().str() + " & " + second().str() + ")";
+    case Kind::linear_arrow: return "(" + first().str() + " -o " + second().str() + ")";
+    case Kind::bang: return "!" + first().str();
     }
     throw Error("invalid calculus type");
 }
@@ -85,38 +112,12 @@ bool Type::operator==(const Type& other) const {
     if (kind_ != other.kind_) return false;
     if (kind_ == Kind::scalar) return scalar_ == other.scalar_;
     if (parts_ == other.parts_) return true;
-    return parts_ && other.parts_ && first() == other.first() && second() == other.second();
+    return parts_ && other.parts_ && parts_->first == other.parts_->first &&
+           parts_->second == other.parts_->second;
 }
 
 namespace {
-
-struct Variable { std::string name; };
-struct Literal { std::uint32_t number; };
-struct Lambda { Binding parameter; Producer body; };
-struct Mu { Binding continuation; Command body; };
-struct Unit {};
-struct Pair { Producer left, right; };
-struct Injection { Side side; Producer payload; };
-struct Primitive { std::string operation; std::vector<Producer> operands; };
-using ProducerForm = std::variant<Variable, Literal, Lambda, Mu, Unit, Pair, Injection, Primitive>;
-
-struct Covariable { std::string name; };
-struct Halt {};
-struct Apply { Producer argument; Consumer result; };
-struct MuTilde { Binding parameter; Command body; };
-struct Split { Binding left, right; Command body; };
-struct Cases { Binding left; Command on_left; Binding right; Command on_right; };
-struct DiscardUnit { Command body; };
-struct Branch { Command on_true, on_false; };
-using ConsumerForm = std::variant<Covariable, Halt, Apply, MuTilde, Split, Cases, DiscardUnit, Branch>;
-
-} // namespace
-
-struct ProducerNode { Type type; ProducerForm form; };
-struct ConsumerNode { Type type; ConsumerForm form; };
-struct CommandNode { Producer producer; Consumer consumer; };
-
-namespace {
+using namespace detail;
 
 Producer producer(Type type, ProducerForm form) {
     return std::make_shared<const ProducerNode>(ProducerNode{std::move(type), std::move(form)});
@@ -206,6 +207,62 @@ Consumer discard_unit(Command body) { return consumer(Type::unit(), DiscardUnit{
 Consumer branch(Command on_true, Command on_false) {
     return consumer(bool_type(), Branch{std::move(on_true), std::move(on_false)});
 }
+
+Producer tensor(Producer left, Producer right) {
+    auto type = Type::tensor(annotation(left), annotation(right));
+    return producer(std::move(type), Pair{std::move(left), std::move(right)});
+}
+Producer tensor_unit() { return producer(Type::tensor_unit(), Unit{}); }
+Producer plus_left(Producer left, Type right) {
+    auto type = Type::plus(annotation(left), std::move(right));
+    return producer(std::move(type), Injection{Side::left, std::move(left)});
+}
+Producer plus_right(Type left, Producer right) {
+    auto type = Type::plus(std::move(left), annotation(right));
+    return producer(std::move(type), Injection{Side::right, std::move(right)});
+}
+Producer with(Producer left, Producer right) {
+    auto type = Type::with(annotation(left), annotation(right));
+    return producer(std::move(type), With{std::move(left), std::move(right)});
+}
+Producer linear_lambda(Binding parameter, Producer body) {
+    auto type = Type::linear_arrow(parameter.type, annotation(body));
+    return producer(std::move(type), Lambda{std::move(parameter), std::move(body)});
+}
+Producer promote(Producer body) {
+    auto type = Type::bang(annotation(body));
+    return producer(std::move(type), Promote{std::move(body)});
+}
+
+Consumer split_tensor(Binding left, Binding right, Command body) {
+    auto type = Type::tensor(left.type, right.type);
+    return consumer(std::move(type), Split{std::move(left), std::move(right), std::move(body)});
+}
+Consumer discard_tensor_unit(Command body) {
+    return consumer(Type::tensor_unit(), DiscardUnit{std::move(body)});
+}
+Consumer plus_cases(Binding left, Command on_left, Binding right, Command on_right) {
+    auto type = Type::plus(left.type, right.type);
+    return consumer(std::move(type), Cases{std::move(left), std::move(on_left),
+                                         std::move(right), std::move(on_right)});
+}
+Consumer project_left(Consumer result, Type right) {
+    auto type = Type::with(annotation(result), std::move(right));
+    return consumer(std::move(type), Project{Side::left, std::move(result)});
+}
+Consumer project_right(Type left, Consumer result) {
+    auto type = Type::with(std::move(left), annotation(result));
+    return consumer(std::move(type), Project{Side::right, std::move(result)});
+}
+Consumer linear_apply(Producer argument, Consumer result) {
+    auto type = Type::linear_arrow(annotation(argument), annotation(result));
+    return consumer(std::move(type), Apply{std::move(argument), std::move(result)});
+}
+Consumer derelict(Consumer result) {
+    auto type = Type::bang(annotation(result));
+    return consumer(std::move(type), Derelict{std::move(result)});
+}
+
 Command cut(Producer term, Consumer continuation) {
     return std::make_shared<const CommandNode>(CommandNode{std::move(term), std::move(continuation)});
 }
@@ -298,6 +355,7 @@ class Checker {
     std::vector<Local> variables_;
     std::vector<Binding> continuations_;
     std::size_t resource_floor_ = 0, continuation_floor_ = 0;
+    const char* capture_rule_ = nullptr;
     std::size_t depth_ = 0;
     std::size_t remaining_ = 1000000;
     bool allow_halt_ = true;
@@ -316,11 +374,26 @@ class Checker {
             break;
         case Type::Kind::unit:
             break;
+        case Type::Kind::tensor_unit:
+            require_linear_logic();
+            break;
+        case Type::Kind::bang:
+            require_linear_logic();
+            check_type(type.first());
+            break;
+        case Type::Kind::tensor: case Type::Kind::plus: case Type::Kind::with: case Type::Kind::linear_arrow:
+            require_linear_logic();
+            [[fallthrough]];
         case Type::Kind::arrow: case Type::Kind::product: case Type::Kind::sum:
             check_type(type.first());
             check_type(type.second());
             break;
         }
+    }
+
+    void require_linear_logic() {
+        require(structured(), "linear logical types require the structured discipline");
+        restricted_ = true;
     }
 
     void bind(const Binding& binding) {
@@ -348,6 +421,29 @@ class Checker {
                 throw Error("branches use linear calculus variable differently: " + local.binding.name);
             local.used = local.used || after_left[i].used;
         }
+    }
+
+    template<class Body>
+    void check_deferred(Body body) {
+        auto floor = continuation_floor_;
+        auto allow_halt = allow_halt_;
+        // The continuation supplied at elimination is not in the body's lexical scope.
+        continuation_floor_ = continuations_.size();
+        allow_halt_ = false;
+        body();
+        allow_halt_ = allow_halt;
+        continuation_floor_ = floor;
+    }
+
+    template<class Body>
+    void check_unrestricted_captures(const char* rule, Body body) {
+        auto floor = resource_floor_;
+        auto previous_rule = capture_rule_;
+        resource_floor_ = variables_.size();
+        capture_rule_ = rule;
+        body();
+        resource_floor_ = floor;
+        capture_rule_ = previous_rule;
     }
 
     void check(const Producer& term) {
@@ -380,7 +476,7 @@ class Checker {
             match(type, local.binding.type);
             if (type.usage() != Usage::unrestricted) {
                 if (i - 1 < resource_floor_)
-                    throw Error("lambda captures a qualified calculus variable: " + variable.name);
+                    throw Error(std::string(capture_rule_) + " captures a qualified calculus variable: " + variable.name);
                 if (local.used) throw Error("reused qualified calculus variable: " + variable.name);
                 local.used = true;
             }
@@ -392,19 +488,18 @@ class Checker {
     void check_producer(const Type&, const Literal&) {}
     void check_producer(const Type&, const Unit&) {}
 
-    void check_producer(const Type&, const Lambda& lambda) {
-        auto floor = resource_floor_;
-        auto continuation_floor = continuation_floor_;
-        auto allow_halt = allow_halt_;
-        resource_floor_ = variables_.size();
-        continuation_floor_ = continuations_.size();
-        allow_halt_ = false;
-        bind(lambda.parameter);
-        check(lambda.body);
-        unbind();
-        resource_floor_ = floor;
-        continuation_floor_ = continuation_floor;
-        allow_halt_ = allow_halt;
+    void check_producer(const Type& type, const Lambda& lambda) {
+        auto body = [&] {
+            bind(lambda.parameter);
+            check(lambda.body);
+            unbind();
+        };
+        check_deferred([&] {
+            if (type.kind() == Type::Kind::arrow)
+                check_unrestricted_captures("lambda", body);
+            else
+                body();
+        });
     }
 
     void check_producer(const Type&, const Mu& mu) {
@@ -423,6 +518,18 @@ class Checker {
     }
 
     void check_producer(const Type&, const Injection& injection) { check(injection.payload); }
+
+    void check_producer(const Type&, const With& choice) {
+        check_deferred([&] {
+            alternatives([&] { check(choice.left); }, [&] { check(choice.right); });
+        });
+    }
+
+    void check_producer(const Type&, const Promote& promotion) {
+        check_deferred([&] {
+            check_unrestricted_captures("promotion", [&] { check(promotion.body); });
+        });
+    }
 
     void check_producer(const Type& type, const Primitive& primitive) {
         const auto& op = operation(primitive.operation);
@@ -488,6 +595,9 @@ class Checker {
         alternatives([&] { check(branch.on_true); }, [&] { check(branch.on_false); });
     }
 
+    void check_consumer(const Type&, const Project& projection) { check(projection.result); }
+    void check_consumer(const Type&, const Derelict& dereliction) { check(dereliction.result); }
+
 public:
     Checker(const Program& program, TypeOracle* oracle) : program_(program), oracle_(oracle) {}
 
@@ -516,7 +626,9 @@ struct CommandClosure { const CommandNode* term; const Environment* environment;
 struct FunctionValue { const Lambda* term; const Environment* environment; };
 struct ProductValue { Cell* left; Cell* right; };
 struct SumValue { Side side; Cell* payload; };
-using ValueForm = std::variant<std::uint32_t, FunctionValue, Unit, ProductValue, SumValue>;
+struct WithValue { const With* term; const Environment* environment; };
+struct BangValue { ProducerClosure body; };
+using ValueForm = std::variant<std::uint32_t, FunctionValue, Unit, ProductValue, SumValue, WithValue, BangValue>;
 struct Value { const Type* type; ValueForm form; };
 
 struct Busy {};
@@ -579,7 +691,7 @@ struct Machine::Impl {
         require(strategy == Strategy::call_by_value || strategy == Strategy::call_by_name ||
                 strategy == Strategy::call_by_need, "invalid calculus evaluation strategy");
         auto restricted = Checker(this->program, oracle).run();
-        require(!restricted || strict(), "qualified calculus types require call-by-value");
+        require(!restricted || strict(), "qualified or linear logical calculus types require call-by-value");
         require(!need() || this->program.discipline == Discipline::structured,
                 "call-by-need requires the structured calculus discipline");
     }
@@ -714,6 +826,16 @@ struct Machine::Impl {
         }
     }
 
+    void produce(Evaluate next, const With& choice) {
+        deliver({&next.producer.term->type, WithValue{&choice, next.producer.environment}},
+                next.consumer);
+    }
+
+    void produce(Evaluate next, const Promote& promotion) {
+        ProducerClosure body{promotion.body.get(), next.producer.environment};
+        deliver({&next.producer.term->type, BangValue{body}}, next.consumer);
+    }
+
     void produce(Evaluate next, const Primitive& primitive) {
         auto& operand = primitive.operands.front();
         auto continuation = frame(&operand->type,
@@ -818,6 +940,17 @@ struct Machine::Impl {
 
     void eliminate(Value value, const Environment* environment, const Branch& branch) {
         enter(std::get<std::uint32_t>(value.form) ? branch.on_true : branch.on_false, environment);
+    }
+
+    void eliminate(Value value, const Environment* environment, const Project& projection) {
+        auto choice = std::get<WithValue>(value.form);
+        const auto& selected = projection.side == Side::left ? choice.term->left : choice.term->right;
+        evaluate({selected.get(), choice.environment}, close({projection.result.get(), environment}));
+    }
+
+    void eliminate(Value value, const Environment* environment, const Derelict& dereliction) {
+        // Evaluating on each elimination allows independently produced linear payloads.
+        evaluate(std::get<BangValue>(value.form).body, close({dereliction.result.get(), environment}));
     }
 
     bool step() {

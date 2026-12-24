@@ -29,6 +29,12 @@ The [higher-order calculus](spec/Calculus.md) has a separate C++ AST and
 steppable interpreter in `sequentir/calculus.hpp`. Use `calculus::verify`,
 `calculus::evaluate`, or `calculus::Machine` to work with typed cuts and
 select the evaluation strategy.
+To compile an unrestricted call-by-value calculus program with a scalar
+result, call `calculus::compile_source` in `sequentir/calculus_backend.hpp`;
+see the [higher-order backend specification](spec/CalculusBackends.md).
+The [System F frontend](spec/Polymorphism.md) adds explicit universal and
+existential types and elaborates closed, first-order observations to verified
+calculus commands.
 
 The standalone regression below tests the serialization and evaluator APIs
 without CMake or the optional adapters, from the repository root:
@@ -84,38 +90,14 @@ A C extension can invoke any of the core operations using `seq_core`, call
 other registered extensions with `seq_invoke`, or send bytes to the
 host-configured sink with `seq_send`. Register the sink using `seq_set_sink`.
 The ABI also supports [versioned extension descriptors, shared-library loading
-and typed scalar foreign calls](spec/NativeInterop.md). The existing
+and typed scalar and host aggregate foreign calls](spec/NativeInterop.md). The existing
 `seq_bind_foreign` API continues to register interpreter callbacks.
 
 ### Standard libraries
 
-The standard libraries provide the following native entry points. All input is textual.
-For requests with a selector, a newline separates it from the IR or payload.
-
-| Library | Exports | Input |
-| --- | --- | --- |
-| std.meta | parse, fragment, function, send | whole IR; function fragment; function name + IR; IR |
-| std.sink | write | payload |
-| std.verify | check | IR |
-| std.serialize | encode | IR |
-| std.deserialize | decode | serialized IR |
-| std.analysis | facts | IR |
-| std.rewrite | fold | IR |
-| std.target | compile | target + IR |
-| std.schedule | list | target + IR |
-| std.eval | run | function and arguments + IR |
-| std.symbols | list | IR |
-| std.interop | list | IR |
-| std.cfg | edges | IR |
-| std.linear | resources | IR |
-| std.type | layout | type |
-| std.memory | allocate, release, used, read, write | byte size, region, empty, region offset + length/data |
-| std.memory | copy, align_up | destination region and offset, source region and offset, length; offset and alignment |
-| std.version | get | empty |
-| std.library | list | empty |
-| std.text | length, utf8_length, trim | text |
-| std.math | sum | whitespace-separated u32s |
-| std.bits | popcount | u32 |
+The [standard library reference](spec/StandardLibrary.md) documents all 44
+exports across 32 namespaces, including each input and output format.
+Use `std.library.list` or `seqir libraries` to discover registered exports.
 
 `std.meta.send` canonicalizes and sends an entire parsed module through the
 configured sink, while returning the same bytes to the invocation's output.

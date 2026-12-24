@@ -13,6 +13,7 @@ Logical types are structural:
 
 ```
 A, B ::= S | 1 | A → B | A × B | A + B
+      | I | A ⊗ B | A ⊕ B | A & B | A ⊸ B | !A
 
 p ::= x | word | bool | λ(x : A).p | μ(a : A).c
     | () | (p, p) | inl[B](p) | inr[A](p) | op[S](p, ...)
@@ -22,6 +23,8 @@ k ::= a | halt[A] | p · k | μ̃(x : A).c
     | discard-unit.c | if { true ⇒ c; false ⇒ c }
 c ::= ⟨p | k⟩
 ```
+
+The term forms for the linear connectives are listed below.
 
 Producer judgments are `Γ ; Δ ⊢ p : A`, consumer judgments are
 `Γ ; Δ ⊢ k consumes A`, and command judgments are `Γ ; Δ ⊢ c`. All three
@@ -65,13 +68,14 @@ discipline sequences a local computation. Checking `μ`'s body does not change
 the enclosing destination. The restriction applies even to code that may not
 be evaluated.
 
-The structured discipline additionally permits qualified scalars. A program
-whose annotations contain a qualified scalar anywhere (including inside an
-arrow) must run under CBV. Outer usage is unrestricted for unit and arrows.
-A product or sum takes the stronger usage of its components, in the order
-`unrestricted < affine < linear`. A sum's usage is independent of its tag.
-A lambda cannot refer to an outer variable with affine or linear usage; its
-own parameter and variables bound within its body can have either usage.
+The structured discipline additionally permits qualified scalars and the
+explicit linear connectives. A program whose annotations contain any such
+type (including inside an ordinary arrow) must run under CBV. The ordinary
+unit and arrow are unrestricted. An ordinary product or sum takes the stronger
+usage of its components, in the order `unrestricted < affine < linear`.
+A sum's usage is independent of its tag. An ordinary lambda cannot refer
+to an outer variable with affine or linear usage; its own parameter and
+variables bound within its body can have either usage.
 
 To check a resource judgment, start each newly bound variable unused:
 
@@ -93,6 +97,37 @@ For example, `⟨acquire[lin:u32](42) | μ̃(x : lin:u32).
 or reusing `x` cannot be derived. Sending a qualified producer to a
 same-typed destination transfers the token, including when that destination
 is `halt`; the calculus does not track copies of the resulting host value.
+
+### Explicit linear connectives
+
+The following rules give an intuitionistic linear fragment within the
+structured calculus. `I`, `⊗`, `⊕`, `&`, and `⊸` are distinct from the ordinary
+connectives and always have linear outer usage, even on unrestricted components.
+`!A` has unrestricted outer usage for every payload type `A`.
+For elimination rules that take a result consumer, the selected or produced
+value becomes that consumer's input.
+
+| Type | Introduction | Elimination |
+|---|---|---|
+| `I` (`tensor_unit`) | `tensor_unit()` introduces the multiplicative unit with no resource references. | `discard_tensor_unit(c)` consumes exactly one unit, then enters `c` with the remaining context. |
+| `A ⊗ B` (`tensor`) | `tensor(p, q)` evaluates `p : A` and `q : B` in sequence. Their qualified contexts must be disjoint. | `split_tensor(x : A, y : B, c)` binds both components in `c`. Each binding follows its component's usage. |
+| `A ⊕ B` (`plus`) | `plus_left(p, B)` and `plus_right(A, q)` evaluate only the given payload. | `plus_cases(x : A, c, y : B, d)` checks both bodies from the same incoming context, using the sum/branch rule above. It enters only the tagged body with its payload binding. |
+| `A & B` (`with`) | `with(p, q)` delays both producers. Check both from the same incoming context: each must use the same outer linear bindings, and the used affine bindings are merged conservatively. | `project_left(k, B)` and `project_right(A, k)` consume the choice and evaluate only the requested producer for `k`. |
+| `A ⊸ B` (`linear_arrow`) | `linear_lambda(x : A, p)` delays `p : B` and may capture affine and linear variables. Its parameter follows the usage of `A`. | `linear_apply(q, k)` evaluates `q : A` and calls the function once, with its result going to `k`. |
+| `!A` (`bang`) | `promote(p)` delays `p : A`. The body may refer only to unrestricted outer variables; bindings made inside the box follow their own usage. | `derelict(k)` evaluates the box's body for `k`. A variable bound at `!A` may be weakened or contracted, and each dereliction evaluates the body independently. |
+
+Tensor, plus, and application use the same sequential or alternative context
+rules as their ordinary counterparts. A linear function consumes its captures
+when it is introduced, transferring them into the function value. A `with`
+transfers the shared context into the choice, so executing one projection is
+enough to use every captured linear variable. Neither delayed body can enter
+an enclosing covariable or `halt`: only a `μ` installed within that body
+introduces a named return destination. This restriction also applies to a
+promoted body, so repeating it cannot re-enter a continuation from the
+box's definition. For example, `promote(acquire[lin:u32](42))` may be
+derelicted twice to produce two fresh tokens; `promote(x)` with
+`x : lin:u32` is rejected. This is a mixed system: unqualified scalars and
+ordinary unrestricted values still admit weakening and contraction without `!`.
 
 ## Closure machine
 
@@ -130,15 +165,18 @@ Enter `⟨p | k⟩` by closing both sides in the command environment and demandi
   control under call-by-need has no semantics in this API.
 
 Lambda bodies run in the lambda's environment extended by the parameter.
-Product elimination binds both fields in the split body's consumer
-environment; sum elimination binds only the selected payload in the selected
-branch. A boolean selects one command. Discarding unit enters its command.
-All primitives demand their operands strictly, from left to right under
-every strategy. Literals, lambdas and unit are immediately deliverable
-values. `halt` delivers a scalar or the weak head of a compound value.
+Product and tensor elimination bind both fields in the split body's consumer
+environment; sum and plus elimination bind only the selected payload in the
+selected branch. A boolean selects one command. Discarding either unit enters
+its command. `with` and `promote` produce closures immediately: a projection
+or dereliction evaluates the relevant body in the producer's environment with
+the result consumer closed in the eliminator's environment. A promoted body
+is re-evaluated, including when its result is linear; it never shares a
+memoized linear value. All primitives demand their operands strictly from
+left to right. `halt` delivers a scalar or the weak head of a compound value.
 The host `Result` gives the type, scalar bits for a scalar (boolean `0` or
-`1`), and the side for a sum. To inspect or apply compound values, compose
-their consumers within the calculus.
+`1`), and the side for a sum or plus. To inspect or apply compound values,
+compose their consumers within the calculus.
 
 Every runtime continuation has an input type. For example, an application
 frame accepts `A` while the function body produces `B` for the saved result
@@ -148,9 +186,10 @@ The machine checks the equality of focused producer/value and continuation
 types as it installs each demand or delivery. Beta binding, `μ`/`μ̃`,
 constructor elimination and frame updates use the same types as those
 premises, so stepping changes the focused cut type as work is decomposed while
-preserving the type `R` of any answer. Structured branch selection follows a
-single resource derivation. `Machine::current_cut_type()` exposes the focused
-type while stepping.
+preserving the type `R` of any answer. In particular, a projection changes the
+focused type from `A & B` to the selected `A` or `B`; dereliction changes `!A`
+to `A`. Structured branch selection follows a single resource derivation.
+`Machine::current_cut_type()` exposes the focused type while stepping.
 
 One unit of fuel is one call to `Machine::step()` on a non-halted state,
 including command entry, administrative frame transitions, and delivery to
@@ -181,6 +220,7 @@ well-typed scalar cuts and `primitive` for well-typed scalar primitives;
 the existing `TypusOracle` and `SequentIR.typ` can answer those goals.
 Logical type and resource-context derivations are checked by the C++ verifier.
 
-This dialect has no text/ASDL syntax, v1 import or backend lowering, foreign
-calls, recursive definitions, polymorphic types, unrestricted control with
-qualified resources, or general linear/affine closure promotion rules.
+The explicit linear connectives have no v1 serialization or backend lowering.
+The fragment does not include additive units, multiplicative par, the dual
+exponential `?`, or unrestricted control over linear resources. The core
+calculus has no text/ASDL syntax, foreign calls, or recursive definitions.

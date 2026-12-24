@@ -77,14 +77,17 @@ path. Resource qualifiers are independent of Firestone storage types.
 | --- | --- |
 | IR and embedding | `include/sequentir/ir.hpp`, `include/sequentir/embed.h` |
 | Higher-order calculus | `include/sequentir/calculus.hpp` |
+| Higher-order compilation | `include/sequentir/calculus_backend.hpp`, [ANSI C89 and Python 3](spec/CalculusBackends.md) |
+| Polymorphism | `include/sequentir/polymorphism.hpp`, [System F frontend](spec/Polymorphism.md) |
 | Target | subclass `Target` for instruction selection and latency |
 | Backend | subclass `Backend` for scheduling, selection, allocation, emission |
 | Analysis | `analyze`, `analyze_control_flow` in `include/sequentir/analysis.hpp`, `Registry::analysis` |
 | Rewrite | `rewrite`, `Registry::transformation`, `fold_constants` |
 | Serialization | `parse`, `deserialize`, `serialize`, [JSON and binary codecs](spec/serialization.md) |
 | Memory | `layout`, bounded region-based `Memory` |
-| Interop | `External`, evaluator callbacks, [native scalar calls](spec/NativeInterop.md#typed-foreign-calls) |
+| Interop | `External`, evaluator callbacks, [native scalar and host aggregate calls](spec/NativeInterop.md) |
 | Native Extension | `seq_register`, `seq_invoke`, `seq_core`, sinks, [extension descriptors and loading](spec/NativeInterop.md#extension-descriptor-version-1) |
+| Standard library | [32 C namespaces and 44 exports](spec/StandardLibrary.md) |
 | Scripting | optional CCAMR and Xtl adapters and Lua/Tcl modules |
 
 A C++ embedder links `build/libsequentir.a` and includes both `include` and
@@ -106,9 +109,12 @@ recursive and nonrecursive joins, branching, scalar resource introduction,
 transfer and elimination. This is a linear usage checker over a first-order
 core, not a fully general multiplicative/additive linear-logic theorem prover.
 The higher-order calculus supports closures, continuations, products, sums,
-and several evaluation strategies through its C++ API. The scalar formats
-and compiled backends do not accept those constructs, and the calculus does
-not implement polymorphism, general linear logic, or heap values. Resource
+and several evaluation strategies through its C++ API. Its structured
+call-by-value fragment supports tensor and its unit, additive sum and choice,
+linear implication, and promotion and dereliction. A separate C++ compiler
+API emits ANSI C89 and Python 3 for the unrestricted higher-order CBV
+fragment with scalar results. The scalar file formats do not represent
+higher-order programs. Resource
 tokens are scalar abstractions; external
 functions must uphold declared resource contracts. Memory regions in the
 embedding API are not implicit runtime heap instructions. Source targets use
@@ -125,13 +131,16 @@ scope column distinguishes the scalar dialect from the higher-order API.
 | Scalar cuts, joins, branching and linear/affine checks | Verified | First-order `u32` and `bool` core |
 | Reference evaluator and C89/Python targets | Verified | Supported scalar constructs; selected differential tests |
 | Scheduling and local slots | Partial | Configurable Firestone scheduling and local slots; physical register allocation is delegated |
-| Embedding and native libraries | Partial | Versioned extension loading and lifecycle; scalar standard libraries |
+| Embedding and native libraries | Partial | Versioned extension loading and lifecycle; 32 native standard-library namespaces |
 | Typus, CCAMR and Xtl integration | Partial | Optional adapters and checks; not a complete language integration |
 | Text serialization | Verified | Version 1 text; parsing and serialization share an 8 MiB limit |
 | Versioned binary serialization | Partial | C++ API wraps canonical v1 text in a bounded binary envelope |
 | JSON serialization | Verified | Bounded structural v1 format for the scalar program |
 | Higher-order terms and evaluation strategies | Verified | C++ AST; classical CBV/CBN, structured call-by-need and qualified CBV |
-| General linear logic and polymorphism | Unsupported | No general connectives, type quantification, or recursive types |
+| Higher-order compilation | Partial | C89/Python for unrestricted CBV with scalar results; no compound or linear types |
+| Linear logic | Partial | Structured CBV linear fragment; no par, additive units, `?`, or classical linear control |
+| Polymorphism and existentials | Verified | System F frontend; closed, first-order observations run on the calculus machine |
+| Native recursive types | Unsupported | Polymorphic encodings are supported by the System F frontend |
 | MLVM lowering | Verified | Optional CCIR backend for unrestricted scalars, branches, loops, and internal calls |
 | Machine-code lowering | Unsupported | No supported backend |
-| Memory and native foreign calls | Partial | Embedding regions and `u32` / `bool` C calls; no IR heap operations or aggregate FFI |
+| Memory and native foreign calls | Partial | Embedding regions, `u32` / `bool` C calls from scalar IR, and by-value nested structs via the host API |
