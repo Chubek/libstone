@@ -100,6 +100,7 @@ For LibDSL, request the `dsl` component and link `Firestone::dsl`, or copy
 | `libobject/ClassHierarchy.hpp`, `ObjectLayout.hpp`, `Dispatch.hpp`, `ObjectVisitor.hpp` | Multiple inheritance, versioned layouts, checked dynamic dispatch, cycle-preserving deep cloning |
 | `libsema/TypeCheck.hpp`, `BlockCheck.hpp`, `SymCheck.hpp`, `OverflowCheck.hpp` | Representation/type checks, return signatures, symbol resolution, UB-free signed arithmetic checks |
 | `libsema/SymbolTable.hpp`, `CallCheck.hpp`, `DefiniteAssignment.hpp`, `EffectCheck.hpp` | Lexical scopes, callee signatures, must-assignment dataflow, configurable effect summaries |
+| [Additional LibSema checks](docs/API.md#additional-semantic-checks) | Use-def indices, SSA/phi checks, literal and conversion policies, overload resolution, mutability, memory access, return paths, recursion, transitive effects, and composable checking |
 | `libtype/Atomic.hpp`, `Imperative.hpp`, `SystemF.hpp` | Shared scalar types, structural imperative types, polymorphic lambda terms and explicit System F type checking |
 | `libtype/TypeLayout.hpp`, `TypePrinter.hpp`, `Unification.hpp`, `Conversion.hpp` | Checked target-configurable layout, formatting, occurs-checked type unification, conversion classification |
 | `librewrite/Traversal.hpp`, `Unification.hpp`, `CriticalPairs.hpp`, `Strategy.hpp` | Positioned traversal, first-order unification, symbolic rule overlaps, composable rewriting strategies |

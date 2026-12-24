@@ -350,6 +350,57 @@ conservatively have all three effects. A named empty summary declares a pure
 call. `EffectPolicy::pure()` permits only operations with empty effect summaries;
 policy checks report positioned diagnostics rather than modifying the program.
 
+### Additional semantic checks
+
+All headers below are independently includable through `Firestone::sema`
+and exported by `Firestone.hpp`. They report `ir::Diagnostics` or explicit
+analysis results and do not rewrite the IR. Indices in diagnostics refer to
+the input CFG; rebuild snapshots after editing it.
+
+| Header | Entry point and contract |
+| --- | --- |
+| `UseDefIndex.hpp` | `UseDefIndex(cfg, parameters)` records all definition and use sites, including duplicate definitions and phi edge labels. |
+| `PhiCheck.hpp` | `check_phis(cfg)` checks phi placement, shape, duplicate labels, and predecessor coverage. |
+| `DominanceCheck.hpp` | `check_value_dominance(cfg, parameters)` checks raw SSA definition uniqueness and availability at normal and edge uses. Run phi checks too. Unreachable blocks follow the IR dominator convention (self-dominance). |
+| `UnusedValueCheck.hpp` | `check_unused_values(cfg, parameters, policy)` reports values with no syntactic uses; effectful results and parameters are opt-in. It is not a liveness analysis or DCE. |
+| `LiteralCheck.hpp` | `check_literal` / `check_literals` validate represented signed integer, boolean and binary32/64 literals, including optional finite-only/exact-binary32 policies. Source literals beyond the IR storage width must be checked before lowering. |
+| `ConversionCheck.hpp` | `classify_conversion` / `check_conversion` implement a conservative scalar conversion relation; signless i1 denotes boolean and other integers are signed. Explicit-only classification does not implement a runtime cast or guarantee a particular value is representable. |
+| `OverloadResolution.hpp` | `resolve_overload(candidates, argument_types)` selects nondominated applicable signatures; explicit-only conversions are not applicable. Exact outranks widening, then variadic extras; equal typed costs favor nonvariadic signatures. Incomparable or tied best candidates stay ambiguous. Candidate indices refer to input order. |
+| `MutabilityCheck.hpp` | `check_mutability` checks direct named store destinations with lexical symbol lookup. It does not infer pointer aliases or deep constness. |
+| `ShadowCheck.hpp` | `check_declaration` checks name/type validity, same-scope duplicates, and optionally forbids or restricts shadowing; call before insertion. |
+| `ReturnPathCheck.hpp` | `check_return_paths(cfg, policy)` diagnoses reachable fallthrough; optionally requires a reachable return and rejects reachable cycles. This is structural, not a proof of path feasibility or termination. Pair with `check_returns` for result types. |
+| `RecursionCheck.hpp` | `check_recursion(call_graph, policy)` forbids direct or mutual recursion independently using the explicit call graph. |
+| `OpcodePolicy.hpp` | `check_opcodes(cfg, policy)` enforces an optional allowlist and a denylist (deny wins), including unreachable instructions. |
+| `MemoryAccessCheck.hpp` | `check_memory_access` checks loads/stores against caller-supplied pointer-name to pointee-type mappings. It does not prove memory bounds, lifetime, or aliasing. |
+| `TransitiveEffectCheck.hpp` | `summarize_transitive_effects(bodies, external)` propagates read/write/unknown-call effects to a fixed point, including recursion. Internal bodies take precedence over external summaries; unknown calls are conservative. `check_transitive_effects` applies an effect policy to all bodies. |
+| `SemanticPipeline.hpp` | `SemanticPipeline::add(name, check)` and `run(cfg)` compose caller-selected read-only checks in order. Reports preserve stage names; optional early stop and flattened diagnostics are available. |
+
+Example for a raw SSA CFG:
+
+```cpp
+#include <libsema/BlockCheck.hpp>
+#include <libsema/PhiCheck.hpp>
+#include <libsema/DominanceCheck.hpp>
+#include <libsema/SemanticPipeline.hpp>
+
+firestone::sema::SemanticReport analyze(
+    const firestone::ir::ControlFlowGraph& cfg,
+    std::set<firestone::ir::ValueId> parameters) {
+    using namespace firestone::sema;
+    SemanticPipeline pipeline;
+    pipeline.add("blocks", [](const auto& g) { return check_blocks(g); });
+    pipeline.add("phi", check_phis);
+    pipeline.add("dominance", [&](const auto& g) {
+        return check_value_dominance(g, parameters);
+    });
+    return pipeline.run(cfg);
+}
+```
+
+Policies and callbacks are explicitly supplied; this does not impose a new
+language's conversion, recursion, aliasing or effect semantics on existing
+Firestone consumers. Run type and call checks as appropriate for the IR.
+
 `checked_integer` evaluates signed add/subtract/multiply/divide/remainder,
 negation, and shifts at widths 1–64 without performing overflowing intermediate
 arithmetic. Results distinguish overflow, zero divisors, invalid shifts, and
