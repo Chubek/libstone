@@ -415,6 +415,11 @@ dynamic range, unsigned arithmetic, or arbitrary-width arithmetic is inferred.
 See [LibDiag](Diagnostics.md) for the diagnostic, info, suggest, fix, and repair
 interfaces, their transaction semantics, extension API, and output formats.
 
+## Program repair (`firestone::repair`)
+
+See [LibRepair](Repair.md) for diagnostic-driven repair methods, extension
+providers, bounded search, fault localization and optional LibSynth selection.
+
 ## Additional rewriting and e-graph tooling
 
 `Position` is a vector of child indices. Traversal provides preorder positions,

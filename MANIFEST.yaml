@@ -274,6 +274,7 @@ subsystems:
   - firestone/README.md
   - firestone/docs/LibDSL.md
   - firestone/docs/Diagnostics.md
+  - firestone/docs/Repair.md
   components:
   - libir
   - librewrite
@@ -289,6 +290,7 @@ subsystems:
   - libtype
   - libsema
   - libdiag
+  - librepair
   - libmemory
   - libobject
   - libcompute

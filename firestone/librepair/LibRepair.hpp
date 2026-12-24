@@ -1,0 +1,13 @@
+#pragma once
+#include "EditDistance.hpp"
+#include "TypoRepair.hpp"
+#include "RuleRepair.hpp"
+#include "TokenRepair.hpp"
+#include "RewriteRepair.hpp"
+#include "FaultLocalization.hpp"
+#include "PatchComposition.hpp"
+#include "MutationRepair.hpp"
+#include "ConstraintRepair.hpp"
+#include "ExpressionRepair.hpp"
+#include "Minimization.hpp"
+#include "Validators.hpp"

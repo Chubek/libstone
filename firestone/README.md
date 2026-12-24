@@ -50,7 +50,7 @@ target_link_libraries(my_compiler PRIVATE Firestone::firestone)
 For an IR-only umbrella, include `<FireIR.hpp>` (also installed and checked independently).
 
 Individual targets are `Firestone::ir`, `Firestone::rewrite`, `Firestone::trs`, `Firestone::eqsat`,
-`Firestone::cps`, `Firestone::memory`, `Firestone::object`, `Firestone::sema`, `Firestone::diag`, and
+`Firestone::cps`, `Firestone::memory`, `Firestone::object`, `Firestone::sema`, `Firestone::diag`, `Firestone::repair`, and
 `Firestone::type`, `Firestone::vm`, `Firestone::bignum`, `Firestone::compute`,
 `Firestone::concurrency`, `Firestone::gfx`, `Firestone::intrin`, `Firestone::isel`,
 `Firestone::isched`, `Firestone::regalloc`, and `Firestone::lr`.
@@ -102,6 +102,7 @@ For LibDSL, request the `dsl` component and link `Firestone::dsl`, or copy
 | `libsema/SymbolTable.hpp`, `CallCheck.hpp`, `DefiniteAssignment.hpp`, `EffectCheck.hpp` | Lexical scopes, callee signatures, must-assignment dataflow, configurable effect summaries |
 | [Additional LibSema checks](docs/API.md#additional-semantic-checks) | Use-def indices, SSA/phi checks, literal and conversion policies, overload resolution, mutability, memory access, return paths, recursion, transitive effects, and composable checking |
 | [LibDiag](docs/Diagnostics.md) | Structured diagnostics, transactional source edits, fix-its, advice, extensible repair validation and ranking, text/JSON output |
+| [LibRepair](docs/Repair.md) | Bounded typo, grammar, rewrite, mutation, constraint and expression repair; fault localization, minimization, validation and optional C++20 LibSynth integration |
 | `libtype/Atomic.hpp`, `Imperative.hpp`, `SystemF.hpp` | Shared scalar types, structural imperative types, polymorphic lambda terms and explicit System F type checking |
 | `libtype/TypeLayout.hpp`, `TypePrinter.hpp`, `Unification.hpp`, `Conversion.hpp` | Checked target-configurable layout, formatting, occurs-checked type unification, conversion classification |
 | `librewrite/Traversal.hpp`, `Unification.hpp`, `CriticalPairs.hpp`, `Strategy.hpp` | Positioned traversal, first-order unification, symbolic rule overlaps, composable rewriting strategies |
@@ -121,7 +122,7 @@ For LibDSL, request the `dsl` component and link `Firestone::dsl`, or copy
 
 Namespaces follow component names: `firestone::ir`, `firestone::rewrite`,
 `firestone::eqsat`, `firestone::cps`, `firestone::memory`, `firestone::object`,
-`firestone::sema`, `firestone::diag`, `firestone::type`, `firestone::trs`, `firestone::vm`, `firestone::bignum`,
+`firestone::sema`, `firestone::diag`, `firestone::repair`, `firestone::type`, `firestone::trs`, `firestone::vm`, `firestone::bignum`,
 `firestone::compute`, `firestone::gfx`, `firestone::intrin`, `firestone::concurrency`,
 `firestone::isel`, `firestone::isched`, `firestone::regalloc`, and `firestone::lr`.
 

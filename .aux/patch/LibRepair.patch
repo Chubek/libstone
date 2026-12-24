@@ -1,0 +1,1855 @@
+diff --git a/MANIFEST.yaml b/MANIFEST.yaml
+index ece75d3..bfdd044 100644
+--- a/MANIFEST.yaml
++++ b/MANIFEST.yaml
+@@ -274,6 +274,7 @@ subsystems:
+   - firestone/README.md
+   - firestone/docs/LibDSL.md
+   - firestone/docs/Diagnostics.md
++  - firestone/docs/Repair.md
+   components:
+   - libir
+   - librewrite
+@@ -289,6 +290,7 @@ subsystems:
+   - libtype
+   - libsema
+   - libdiag
++  - librepair
+   - libmemory
+   - libobject
+   - libcompute
+diff --git a/firestone/CMakeLists.txt b/firestone/CMakeLists.txt
+index c1f8754..c761ff3 100644
+--- a/firestone/CMakeLists.txt
++++ b/firestone/CMakeLists.txt
+@@ -17,7 +17,7 @@ if(FIRESTONE_ENABLE_OPENMP)
+   find_package(OpenMP REQUIRED COMPONENTS CXX)
+ endif()
+ 
+-set(firestone_components ir rewrite trs eqsat cps memory object sema diag type vm bignum compute concurrency gfx intrin isel isched regalloc lr front meta)
++set(firestone_components ir rewrite trs eqsat cps memory object sema diag repair type vm bignum compute concurrency gfx intrin isel isched regalloc lr front meta)
+ add_library(firestone INTERFACE)
+ foreach(component IN LISTS firestone_components)
+   add_library(firestone_${component} INTERFACE)
+@@ -47,6 +47,12 @@ target_include_directories(firestone_dsl INTERFACE
+   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/libdsl>
+   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/firestone/libdsl>)
+ add_subdirectory(libsynth)
++# Keep the optional LibSynth bridge out of the C++17 aggregate.
++add_library(firestone_repair_synth INTERFACE)
++add_library(Firestone::repair_synth ALIAS firestone_repair_synth)
++set_target_properties(firestone_repair_synth PROPERTIES EXPORT_NAME repair_synth)
++target_compile_features(firestone_repair_synth INTERFACE cxx_std_20)
++target_link_libraries(firestone_repair_synth INTERFACE firestone_repair firestone_synth)
+ if(FIRESTONE_BUILD_MULL)
+   add_subdirectory(libdsl/mull)
+ endif()
+@@ -68,6 +74,7 @@ target_link_libraries(firestone_type INTERFACE firestone_ir firestone_memory)
+ target_link_libraries(firestone_object INTERFACE firestone_ir firestone_type)
+ target_link_libraries(firestone_sema INTERFACE firestone_ir)
+ target_link_libraries(firestone_diag INTERFACE firestone_ir firestone_front firestone_lr)
++target_link_libraries(firestone_repair INTERFACE firestone_diag firestone_lr firestone_sema firestone_rewrite)
+ target_link_libraries(firestone_vm INTERFACE firestone_ir firestone_sema firestone_bignum)
+ target_link_libraries(firestone_concurrency INTERFACE Threads::Threads)
+ target_link_libraries(firestone_compute INTERFACE Threads::Threads)
+@@ -88,7 +95,7 @@ set_target_properties(firestone_native_dsl PROPERTIES EXPORT_NAME native_dsl)
+ target_link_libraries(firestone_native_dsl INTERFACE firestone_dsl firestone firestone_synth)
+ target_compile_definitions(firestone_native_dsl INTERFACE LIBDSL_FIRESTONE=1)
+ 
+-install(TARGETS firestone firestone_dsl firestone_native_dsl firestone_simd ${firestone_targets} EXPORT FirestoneTargets)
++install(TARGETS firestone firestone_dsl firestone_native_dsl firestone_simd firestone_repair_synth ${firestone_targets} EXPORT FirestoneTargets)
+ install(FILES Firestone.hpp FireIR.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/firestone)
+ install(FILES libdsl/LibDSL.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/firestone/libdsl)
+ install(DIRECTORY libdsl/mull/native libdsl/mull/stdlib
+@@ -111,13 +118,15 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/FirestoneConfig.cmake
+ if(FIRESTONE_BUILD_TESTS)
+   add_subdirectory(tests/libdsl)
+   foreach(suite IN ITEMS checked_operations front front_analysis_regression front_binder front_contract_regression front_control_flow front_graph_regression front_serialization_regression front_transform_regression front_traversal_regression
+-      ir representations rewrite trs eqsat memory types objects semantics sema_extensions diag cps algorithms extensions vm vm_compiler vm_binary vm_tiering bignum compute concurrency gfx intrin hardening isel isched regalloc meta
++      ir representations rewrite trs eqsat memory types objects semantics sema_extensions diag repair cps algorithms extensions vm vm_compiler vm_binary vm_tiering bignum compute concurrency gfx intrin hardening isel isched regalloc meta
+       meta_component_regressions meta_directive_ppx_regression meta_expansion_regression meta_quotation_protocol_regression
+       lr_automata lr_bottom_up lr_top_down lr_utf8 lr_generators lr_runtimes
+       lr_diagnostics lr_diagnostic_recovery)
+     add_executable(firestone_${suite}_test tests/${suite}.cpp)
+     if(suite MATCHES "^lr_")
+       target_link_libraries(firestone_${suite}_test PRIVATE Firestone::lr)
++    elseif(suite STREQUAL "repair")
++      target_link_libraries(firestone_${suite}_test PRIVATE Firestone::repair)
+     elseif(suite STREQUAL "diag")
+       target_link_libraries(firestone_${suite}_test PRIVATE Firestone::diag)
+     elseif(suite MATCHES "^meta($|_)")
+@@ -135,7 +144,7 @@ if(FIRESTONE_BUILD_TESTS)
+   include(tests/LRCodegen.cmake)
+   file(GLOB_RECURSE firestone_headers RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS
+     ${firestone_header_patterns})
+-  list(REMOVE_ITEM firestone_headers libcompute/SIMD.hpp)
++  list(REMOVE_ITEM firestone_headers libcompute/SIMD.hpp librepair/synth/SynthBridge.hpp)
+   list(APPEND firestone_headers Firestone.hpp FireIR.hpp)
+   foreach(header IN LISTS firestone_headers)
+     string(MAKE_C_IDENTIFIER ${header} header_id)
+@@ -149,6 +158,14 @@ if(FIRESTONE_BUILD_TESTS)
+   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+     target_compile_options(firestone_header_check PRIVATE -Wall -Wextra -Wpedantic -Werror)
+   endif()
++  add_executable(firestone_repair_synth_test tests/repair_synth.cpp)
++  target_link_libraries(firestone_repair_synth_test PRIVATE Firestone::repair_synth)
++  set_target_properties(firestone_repair_synth_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
++  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
++    target_compile_options(firestone_repair_synth_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
++  endif()
++  add_test(NAME firestone.repair_synth COMMAND firestone_repair_synth_test)
++  set_tests_properties(firestone.repair_synth PROPERTIES TIMEOUT 60)
+   add_executable(firestone_simd_test tests/simd.cpp)
+   target_link_libraries(firestone_simd_test PRIVATE Firestone::simd)
+   set_target_properties(firestone_simd_test PROPERTIES CXX_EXTENSIONS OFF)
+diff --git a/firestone/Firestone.hpp b/firestone/Firestone.hpp
+index af8bf19..1c73e1e 100644
+--- a/firestone/Firestone.hpp
++++ b/firestone/Firestone.hpp
+@@ -2,6 +2,7 @@
+ 
+ #include "libfront/Front.hpp"
+ #include "libdiag/LibDiag.hpp"
++#include "librepair/LibRepair.hpp"
+ #include "libbignum/BigInt.hpp"
+ #include "libbignum/BigFloat.hpp"
+ #include "libbignum/Complex128.hpp"
+diff --git a/firestone/README.md b/firestone/README.md
+index cc455c5..5f62f76 100644
+--- a/firestone/README.md
++++ b/firestone/README.md
+@@ -50,7 +50,7 @@ target_link_libraries(my_compiler PRIVATE Firestone::firestone)
+ For an IR-only umbrella, include `<FireIR.hpp>` (also installed and checked independently).
+ 
+ Individual targets are `Firestone::ir`, `Firestone::rewrite`, `Firestone::trs`, `Firestone::eqsat`,
+-`Firestone::cps`, `Firestone::memory`, `Firestone::object`, `Firestone::sema`, `Firestone::diag`, and
++`Firestone::cps`, `Firestone::memory`, `Firestone::object`, `Firestone::sema`, `Firestone::diag`, `Firestone::repair`, and
+ `Firestone::type`, `Firestone::vm`, `Firestone::bignum`, `Firestone::compute`,
+ `Firestone::concurrency`, `Firestone::gfx`, `Firestone::intrin`, `Firestone::isel`,
+ `Firestone::isched`, `Firestone::regalloc`, and `Firestone::lr`.
+@@ -102,6 +102,7 @@ For LibDSL, request the `dsl` component and link `Firestone::dsl`, or copy
+ | `libsema/SymbolTable.hpp`, `CallCheck.hpp`, `DefiniteAssignment.hpp`, `EffectCheck.hpp` | Lexical scopes, callee signatures, must-assignment dataflow, configurable effect summaries |
+ | [Additional LibSema checks](docs/API.md#additional-semantic-checks) | Use-def indices, SSA/phi checks, literal and conversion policies, overload resolution, mutability, memory access, return paths, recursion, transitive effects, and composable checking |
+ | [LibDiag](docs/Diagnostics.md) | Structured diagnostics, transactional source edits, fix-its, advice, extensible repair validation and ranking, text/JSON output |
++| [LibRepair](docs/Repair.md) | Bounded typo, grammar, rewrite, mutation, constraint and expression repair; fault localization, minimization, validation and optional C++20 LibSynth integration |
+ | `libtype/Atomic.hpp`, `Imperative.hpp`, `SystemF.hpp` | Shared scalar types, structural imperative types, polymorphic lambda terms and explicit System F type checking |
+ | `libtype/TypeLayout.hpp`, `TypePrinter.hpp`, `Unification.hpp`, `Conversion.hpp` | Checked target-configurable layout, formatting, occurs-checked type unification, conversion classification |
+ | `librewrite/Traversal.hpp`, `Unification.hpp`, `CriticalPairs.hpp`, `Strategy.hpp` | Positioned traversal, first-order unification, symbolic rule overlaps, composable rewriting strategies |
+@@ -121,7 +122,7 @@ For LibDSL, request the `dsl` component and link `Firestone::dsl`, or copy
+ 
+ Namespaces follow component names: `firestone::ir`, `firestone::rewrite`,
+ `firestone::eqsat`, `firestone::cps`, `firestone::memory`, `firestone::object`,
+-`firestone::sema`, `firestone::diag`, `firestone::type`, `firestone::trs`, `firestone::vm`, `firestone::bignum`,
++`firestone::sema`, `firestone::diag`, `firestone::repair`, `firestone::type`, `firestone::trs`, `firestone::vm`, `firestone::bignum`,
+ `firestone::compute`, `firestone::gfx`, `firestone::intrin`, `firestone::concurrency`,
+ `firestone::isel`, `firestone::isched`, `firestone::regalloc`, and `firestone::lr`.
+ 
+diff --git a/firestone/docs/API.md b/firestone/docs/API.md
+index 4c5fd04..f5c87da 100644
+--- a/firestone/docs/API.md
++++ b/firestone/docs/API.md
+@@ -415,6 +415,11 @@ dynamic range, unsigned arithmetic, or arbitrary-width arithmetic is inferred.
+ See [LibDiag](Diagnostics.md) for the diagnostic, info, suggest, fix, and repair
+ interfaces, their transaction semantics, extension API, and output formats.
+ 
++## Program repair (`firestone::repair`)
++
++See [LibRepair](Repair.md) for diagnostic-driven repair methods, extension
++providers, bounded search, fault localization and optional LibSynth selection.
++
+ ## Additional rewriting and e-graph tooling
+ 
+ `Position` is a vector of child indices. Traversal provides preorder positions,
+diff --git a/firestone/docs/Repair.md b/firestone/docs/Repair.md
+new file mode 100644
+index 0000000..93c4719
+--- /dev/null
++++ b/firestone/docs/Repair.md
+@@ -0,0 +1,253 @@
++# LibRepair
++
++A C++17 program-repair toolkit in `firestone::repair`. LibDiag owns diagnostics,
++source snapshots, concrete transactions, applicability and validation dispatch;
++LibRepair implements algorithms to propose and rank possible changes. The
++language frontend still owns ASTs, token payloads, scope, rendering, and
++the meaning of application-specific contracts.
++
++```cmake
++find_package(Firestone 0.1 CONFIG REQUIRED COMPONENTS repair)
++target_link_libraries(my_frontend PRIVATE Firestone::repair)
++```
++
++Include `<librepair/LibRepair.hpp>` (also available from `<Firestone.hpp>`).
++An optional separate C++20 target `Firestone::repair_synth` provides
++`<librepair/synth/SynthBridge.hpp>`. It invokes LibSynth's actual bounded
++program-repair selector without requiring C++20 in the core aggregate.
++
++## Methods and interfaces
++
++| Header | Algorithm / public entry point |
++| --- | --- |
++| Common.hpp | Search limits, reports, statuses, LibDiag candidate factory |
++| EditDistance.hpp | Unit-cost Levenshtein / restricted adjacent-transposition distance |
++| TypoRepair.hpp | Type- and scope-aware identifier repair, `repair_typo`, `typo_provider` |
++| RuleRepair.hpp | Diagnostic-specific rule bank, predicates and transformations, `RuleBank::provider` |
++| TokenRepair.hpp | Bounded minimum-unit-cost token-sequence repair using LibLR recognition; `repair_tokens`, `token_provider` |
++| RewriteRepair.hpp | Single-step structural matching/substitution via LibRewrite at mapped subtrees; `repair_rewrites`, `rewrite_provider` |
++| FaultLocalization.hpp | Ochiai, Tarantula, Jaccard, DStar2 coverage-based fault ranking |
++| PatchComposition.hpp | Compatible multi-site edit composition, at most one alternative per choice group |
++| MutationRepair.hpp | Enumerate frontend-selected mutations, optionally combine across independent sites |
++| ConstraintRepair.hpp | Weighted soft-constraint subset search, solver/checker oracle, `constraint_provider` |
++| ExpressionRepair.hpp | Bottom-up finite typed expression synthesis from examples, checked integer arithmetic |
++| Minimization.hpp | Validation-guided removal of unnecessary edits, one-edit minimality evidence |
++| Validators.hpp | Diagnostic-regression heuristic and caller-defined validation cases |
++| LibRepair.hpp | Core umbrella |
++| synth/SynthBridge.hpp | C++20 selection via actual `libstone::firestone::synth::repair::first` |
++
++## Embedding example
++
++Each provider is a `firestone::diag::RepairProvider`; it can be registered
++alongside a Syren, LibSynth, SMT or application-specific provider.
++
++```cpp
++#include <librepair/LibRepair.hpp>
++
++using namespace firestone;
++
++diag::RepairReport propose_repairs(
++    const diag::SourceManager& sources,
++    const diag::Diagnostic& diagnostic,
++    repair::NameLookup visible_names,
++    diag::RepairValidator compile_and_check,
++    diag::RepairValidator regression) {
++
++    repair::RuleBank rules;
++    rules.add(repair::literal_rule("missing-semi", "syntax.semicolon",
++                                  "", ";", "insert missing semicolon",
++                                  diag::Applicability::MachineApplicable));
++
++    diag::RepairEngine engine;
++    engine.add_provider("fixits", diag::diagnostic_fix_provider());
++    engine.add_provider("rules", rules.provider());
++    engine.add_provider("typos", repair::typo_provider(std::move(visible_names)));
++    engine.add_validator("compile", std::move(compile_and_check));
++    engine.add_validator("regression", std::move(regression));
++    return engine.repair(sources, diagnostic, {64, 128});
++}
++```
++
++A report ranks candidates by validation state and then cost, edit count and
++changed bytes. The engine never modifies source on generation or validation.
++A user-selected candidate can be revalidated and applied in memory through
++LibDiag's `apply_repair`; newly synthesized, mutated or rewritten candidates
++use MaybeIncorrect applicability. Validation does not establish programmer
++intent, and a passing test suite is not a proof of whole-program correctness.
++
++## Algorithm details
++
++### Typo repair and rules
++
++`edit_distance` uses byte-level optimal string alignment (restricted
++Damerau/adjacent transpositions) or ordinary Levenshtein distance if
++transposition is disabled. A cell budget bounds the DP. A frontend dealing
++with Unicode identifiers can implement a custom metric instead of treating
++multi-byte characters as single letters.
++
++`repair_typo` considers only supplied visible names; with an expected type
++it filters via existing LibSema conversion rules (exact or optionally
++widening, no implicit narrowing). Candidates are ordered by distance, type
++rank, scope distance and spelling. `visible_names` adapts LibSema's lexical
++symbol table, distinguishing local from outer declarations; a frontend can
++supply finer-grained scope distances. Candidate cost is the edit distance.
++A literal repair rule requires both an exact diagnostic code and expected
++primary-span bytes. A zero-width span plus an empty expected string inserts
++text. Other rules can implement arbitrary caller-owned pattern/predicate
++logic; the bank previews the concrete edits before proposing them.
++
++### Syntax repair
++
++`repair_tokens` performs layer-by-layer breadth-first search of insertion,
++deletion and substitution over a caller-supplied alphabet. The LibLR parser
++recognizes the **complete** candidate input using an existing conflict-free
++LR table; the original grammar's language is not altered. If it finds a
++solution, all strictly cheaper layers have been checked, establishing
++minimum unit edit cost within the specified alphabet and bounds. If the
++current layer is cut short, `Limit` means same-cost alternatives may be
++missing. `AlreadyValid` means no syntax repair is needed. This is a simple
++bounded whole-input algorithm, **not CPCT+**. The recognizer does not recover
++concrete spelling, trivia, comments, payloads, or source spans.
++
++A `TokenRepairTask` supplies explicit source region, original symbols,
++alphabet and callback to render corrected symbols. A provider offers only
++concrete changed texts; the frontend must re-lex and parse the emitted
++candidate to validate it. Rendering an entire region is intentional and is
++not a guarantee of trivia preservation. Use the smallest complete parsing
++region suitable for the language.
++
++### Structural, mutation and multi-location repair
++
++`repair_rewrites` calls LibRewrite's match/substitute on each frontend-
++supplied source-mapped subtree. Guards are respected, unchanged and duplicate
++replacements are skipped, and the printer may reject an unrenderable term.
++This is one transformation per candidate, rather than a global rewrite
++fixpoint. A frontend may supply sites selected by its AST traverser.
++
++`localize_faults` computes spectrum suspiciousness from passing/failing test
++coverage sets. Sites hit by all failures and no passes rank highly. Scores
++are not proof of causal responsibility; DStar2 can be positive infinity;
++there is no ranking when no test failed.
++
++`mutate_sites` enumerates alternatives such as replacing an operator,
++constant or predicate at explicit sites. It does not randomly mutate bytes
++or invent missing language semantics. `compose_repairs` selects at most
++one alternative from each choice group; optional groups may be skipped.
++The depth bound limits selected groups, and DFS cost is the sum of provider
++costs. The transaction is validated against the original snapshot; overlapping,
++stale and equivalent changed-file results are discarded. Results are ordered
++by cost among those actually found. Truncated DFS is not globally optimal.
++
++### Constraint localization
++
++`localize_constraints` uses a cost-ordered priority queue of soft-constraint
++subsets. It passes disabled IDs to a host-defined consistency oracle and
++never removes hard constraints. Positive weights guarantee increasing
++cost along search edges. The oracle can wrap a SAT/SMT solver, compiler
++constraint checker, or specification checker: Pass means consistent, Fail
++means inconsistent, Unknown means not established. The engine returns
++minimal accepted-cost sets among explored candidates and explicitly marks
++whether the minimum is justified within the configured depth/cost domain.
++A cheaper unresolved state or truncated search prevents an optimality claim.
++Unresolved equal-cost states can leave the alternatives incomplete.
++
++These sets localize likely conflicting constraints. The `constraint_provider`
++adapter takes a frontend mapping from a relaxation to a concrete fix, marks
++it MaybeIncorrect, and previews it. A frontend must map
++the sets to actual source edits and recheck all original requirements; simply
++dropping a constraint is not a repair. This is not a built-in MaxSMT solver.
++
++### Example-directed expression repair
++
++`synthesize_expression` enumerates a small typed expression DSL from
++variables, constants and an explicit operator alphabet. Values are signed
++64-bit integers or Booleans. Arithmetic uses LibSema checked integer
++operations; an expression that traps on any example is excluded. It
++supports arithmetic (+, -, *, /, %, unary -), equality, signed comparisons,
++Boolean connectives and conditional selection. All retained subexpressions
++are total on every example, even branches not selected by a conditional;
++this deliberately omits programs relying on partial subexpressions hidden
++by short circuiting. The rendered syntax is C-like; the embedding language
++must check that its actual arithmetic and types agree.
++
++Search proceeds by AST-node count, then stops at the first successful cost
++layer. Optional observational pruning retains the cheapest representative
++for an equal value vector, type and depth. Distinct expressions equivalent
++on the examples may behave differently elsewhere; disable the pruning to
++retain more alternatives. Only supplied examples are evaluated; no general
++correctness is claimed. `expression_provider` renders replacements at a
++frontend-supplied source span and still requires independent validation.
++
++### Minimization and validation
++
++`minimize_repair` first validates the starting proposal, then tries removing
++one edit at a time and revalidates the remainder. It never uses an empty
++patch or mutates the input. After each accepted deletion it restarts the
++scan. A complete final scan with no Unknown result establishes minimality
++under deletion of one edit from the retained nonempty subset, not global
++minimality. Budget exhaustion preserves the last accepted subset and the
++incomplete status. A changed proposal is marked MaybeIncorrect.
++
++`diagnostic_regression_validator` compares diagnostic code/message
++multiplicities before and after (ignoring moving source spans), rejects new
++error/fatal identities, and requires a decrease in the trigger count.
++It is intentionally a heuristic, not a compiler or equivalence proof.
++`case_validator` runs caller-owned checks, fails on any Fail and returns
++Unknown if any check is unresolved. A check suite cannot be empty.
++
++### LibSynth bridge (optional C++20)
++
++```cpp
++#include <librepair/synth/SynthBridge.hpp>
++
++auto select(const firestone::diag::SourceManager& source,
++            const firestone::diag::Diagnostic& d,
++            const std::vector<firestone::diag::RepairCandidate>& candidates,
++            const firestone::diag::RepairEngine& validators) {
++    return firestone::repair::select_with_libsynth(
++        source, d, candidates, validators, {256, 128, 4096, 4096, 0});
++}
++```
++
++Link `Firestone::repair_synth`. The bridge calls LibSynth's ProgramRepair
++selector with concrete immutable candidate identities, validates edits and
++requires all registered LibDiag validators to pass. It preserves LibSynth's
++status, budget trace and bounded evidence, including interrupted searches
++that retain a best accepted candidate. It never silently claims an
++unverified candidate is accepted. The bridge does not replace LibSynth's
++general SyGuS/SMT/component synthesis facilities.
++
++## Budgets and safety
++
++`SearchLimits` sets maximum results, admitted states, work, depth and cost.
++Depth means token edit distance, selected groups, disabled constraints or
++expression-tree depth depending on the algorithm. Expression cost means
++AST nodes. Work is algorithm-specific iteration/DP/recognition accounting,
++not a wall-clock guarantee. Opaque frontend printers, predicates, parsers,
++solvers and validators are trusted code. They may perform more work than a
++single counted callback and must have their own cancellation, process
++isolation and resource budgets when running untrusted source. Coverage
++ranking is linear in supplied coverage plus sorting; the other algorithms
++are bounded. `Found` means solutions in the configured domain;
++`Exhausted` does not prove no repair exists outside that domain.
++`Limit` and `Unknown` explicitly preserve incomplete evidence.
++Use direct algorithm reports when those details matter; the LibDiag
++provider adapters return only candidate lists for its shared validator API.
++All transactions and previews remain in memory. No filesystem mutation,
++compiler invocation, test execution or network call is hidden inside a
++repair algorithm.
++
++## Tests
++
++```sh
++cmake -S firestone -B build-repair -DFIRESTONE_BUILD_TESTS=ON
++cmake --build build-repair --target firestone_repair_test firestone_repair_synth_test
++ctest --test-dir build-repair -R '^firestone\.(repair|repair_synth)$' --output-on-failure
++```
++
++The C++17 tests exercise typo repair, code-specific rules, actual LibLR
++recognition and validation, LibRewrite, fault localization, constraint
++unknown/limit handling, multi-file composition, minimization and expression
++synthesis, including overflow rejection. The C++20 test verifies actual
++LibSynth selection, bounded search and rejection of unverified candidates.
++Both have installed-package consumer targets.
+diff --git a/firestone/librepair/Common.hpp b/firestone/librepair/Common.hpp
+new file mode 100644
+index 0000000..cf3e3b6
+--- /dev/null
++++ b/firestone/librepair/Common.hpp
+@@ -0,0 +1,38 @@
++#pragma once
++#include "../libdiag/RepairEngine.hpp"
++#include <limits>
++
++namespace firestone::repair {
++enum class SearchStatus { Exhausted, Found, Limit, Unknown, AlreadyValid };
++struct SearchLimits {
++    std::size_t maximum_results = 64;
++    std::size_t maximum_states = 4096;
++    std::size_t maximum_work = 100000;
++    std::size_t maximum_depth = 3;
++    std::size_t maximum_cost = std::numeric_limits<std::size_t>::max();
++};
++template<class T>
++struct SearchReport {
++    SearchStatus status = SearchStatus::Exhausted;
++    std::vector<T> results;
++    std::size_t states = 0, work = 0;
++};
++inline std::size_t saturated_add(std::size_t a, std::size_t b) {
++    return b > std::numeric_limits<std::size_t>::max() - a ?
++           std::numeric_limits<std::size_t>::max() : a + b;
++}
++inline bool consume(std::size_t& count, std::size_t maximum, std::size_t amount = 1) {
++    if (count > maximum || amount > maximum - count) return false;
++    count += amount; return true;
++}
++inline diag::RepairCandidate make_candidate(const diag::SourceManager& sources, diag::SourceSpan span,
++                                            std::string replacement, std::string id, std::string explanation,
++                                            std::size_t cost, diag::Applicability applicability = diag::Applicability::MaybeIncorrect) {
++    return {std::move(id), diag::fix(std::move(explanation),
++            {diag::make_edit(sources, std::move(span), std::move(replacement))}, applicability), cost};
++}
++inline SearchLimits provider_limits(SearchLimits limits, std::size_t remaining) {
++    limits.maximum_results = std::min(limits.maximum_results, remaining);
++    return limits;
++}
++} // namespace firestone::repair
+diff --git a/firestone/librepair/ConstraintRepair.hpp b/firestone/librepair/ConstraintRepair.hpp
+new file mode 100644
+index 0000000..94c865d
+--- /dev/null
++++ b/firestone/librepair/ConstraintRepair.hpp
+@@ -0,0 +1,98 @@
++#pragma once
++#include "Common.hpp"
++#include <queue>
++#include <set>
++
++namespace firestone::repair {
++struct RepairConstraint { std::string id; std::size_t weight = 1; bool hard = false; };
++struct Relaxation { std::vector<std::string> disabled; std::size_t cost = 0; };
++using ConsistencyCheck = std::function<diag::ValidationEvidence(const std::vector<std::string>&)>;
++struct ConstraintReport : SearchReport<Relaxation> { bool minimum_proven = false; };
++
++// Cost-ordered weighted soft-constraint relaxation. The callback decides
++// consistency under the disabled IDs, e.g. via an SMT solver or type checker.
++// Unknown is never mistaken for satisfiable or unsatisfiable. Relaxing a
++// constraint localizes a potential fault; it does not itself edit a program.
++inline ConstraintReport localize_constraints(const std::vector<RepairConstraint>& constraints,
++                                             const ConsistencyCheck& check, SearchLimits limits = {}) {
++    if (!check) throw std::invalid_argument("missing consistency oracle");
++    std::set<std::string> ids;
++    std::vector<RepairConstraint> soft;
++    for (const auto& c : constraints) {
++        if (c.id.empty() || !ids.insert(c.id).second || !c.weight) throw std::invalid_argument("invalid constraint");
++        if (!c.hard) soft.push_back(c);
++    }
++    ConstraintReport out;
++    if (!limits.maximum_states || !limits.maximum_work || !limits.maximum_results) { out.status = SearchStatus::Limit; return out; }
++    struct State { std::vector<std::size_t> chosen; std::size_t next = 0, cost = 0; };
++    auto later = [](const State& a, const State& b) { return std::tie(a.cost, a.chosen) > std::tie(b.cost, b.chosen); };
++    std::priority_queue<State, std::vector<State>, decltype(later)> queue(later);
++    queue.push({}); out.states = 1;
++    std::optional<std::size_t> best, first_unknown;
++    bool truncated = false;
++    while (!queue.empty()) {
++        auto state = queue.top(); queue.pop();
++        if (best && state.cost > *best) break;
++        std::vector<std::string> disabled;
++        for (auto i : state.chosen) disabled.push_back(soft[i].id);
++        if (!consume(out.work, limits.maximum_work)) { truncated = true; break; }
++        diag::ValidationEvidence verdict;
++        try { verdict = check(disabled); }
++        catch (...) { verdict = {diag::ValidationStatus::Unknown, "oracle threw"}; }
++        if (verdict.status == diag::ValidationStatus::Pass) {
++            if (state.chosen.empty()) { out.status = SearchStatus::AlreadyValid; out.minimum_proven = true; return out; }
++            best = state.cost;
++            if (out.results.size() >= limits.maximum_results) { truncated = true; break; }
++            out.results.push_back({std::move(disabled), state.cost});
++            continue; // positive weights: descendants cannot tie
++        }
++        if (verdict.status != diag::ValidationStatus::Fail && !first_unknown) first_unknown = state.cost;
++        if (state.chosen.size() >= limits.maximum_depth || best) continue;
++        for (std::size_t i = state.next; i < soft.size(); ++i) {
++            if (!consume(out.work, limits.maximum_work)) { truncated = true; break; }
++            if (soft[i].weight > limits.maximum_cost - state.cost) continue;
++            if (!consume(out.states, limits.maximum_states)) { truncated = true; break; }
++            auto next = state;
++            next.chosen.push_back(i); next.next = i + 1; next.cost += soft[i].weight;
++            queue.push(std::move(next));
++        }
++        // Keep examining existing frontier after a state cap; no optimality
++        // claim is made if a cheaper branch could have been omitted.
++    }
++    out.minimum_proven = best && !truncated && (!first_unknown || *first_unknown >= *best);
++    out.status = truncated ? SearchStatus::Limit :
++                 first_unknown && (!best || *first_unknown <= *best) ? SearchStatus::Unknown :
++                 best ? SearchStatus::Found : SearchStatus::Exhausted;
++    return out;
++}
++// Convert a relaxation into a concrete source edit only through a frontend
++// mapping. A consistent relaxed problem does not establish that the edited
++// program satisfies the original constraints.
++struct ConstraintRepairTask {
++    std::vector<RepairConstraint> constraints;
++    ConsistencyCheck check;
++    std::function<std::optional<diag::FixIt>(const Relaxation&)> render;
++};
++using ConstraintTaskFactory = std::function<std::optional<ConstraintRepairTask>(
++    const diag::SourceManager&, const diag::Diagnostic&)>;
++inline diag::RepairProvider constraint_provider(ConstraintTaskFactory factory, SearchLimits limits = {}) {
++    if (!factory) throw std::invalid_argument("missing constraint repair task factory");
++    return [factory = std::move(factory), limits](const auto& sources, const auto& diagnostic, std::size_t remaining) {
++        std::vector<diag::RepairCandidate> results;
++        if (!remaining) return results;
++        auto task = factory(sources, diagnostic);
++        if (!task || !task->check || !task->render) return results;
++        auto report = localize_constraints(task->constraints, task->check, provider_limits(limits, remaining));
++        for (const auto& relaxation : report.results) {
++            auto proposed = task->render(relaxation);
++            if (!proposed || proposed->explanation.empty() || proposed->edits.empty() ||
++                !diag::valid_applicability(proposed->applicability) ||
++                proposed->applicability == diag::Applicability::HasPlaceholders) continue;
++            proposed->applicability = diag::Applicability::MaybeIncorrect;
++            if (!diag::preview_fix(sources, *proposed)) continue;
++            results.push_back({"constraint:" + std::to_string(results.size()), std::move(*proposed), relaxation.cost});
++        }
++        return results;
++    };
++}
++} // namespace firestone::repair
+diff --git a/firestone/librepair/EditDistance.hpp b/firestone/librepair/EditDistance.hpp
+new file mode 100644
+index 0000000..0a7b3af
+--- /dev/null
++++ b/firestone/librepair/EditDistance.hpp
+@@ -0,0 +1,33 @@
++#pragma once
++#include "Common.hpp"
++
++namespace firestone::repair {
++struct DistanceResult { std::optional<std::size_t> distance; std::size_t work = 0; };
++
++// Unit-cost optimal string alignment (restricted adjacent transpositions).
++// Operates on bytes; a Unicode-aware frontend can supply its own metric.
++// The budget counts DP cells and prevents allocation of an unbounded row.
++inline DistanceResult edit_distance(std::string_view a, std::string_view b, std::size_t maximum_work = 100000,
++                                    bool allow_transposition = true) {
++    if (a.size() < b.size()) std::swap(a, b);
++    DistanceResult out;
++    if (b.empty()) { out.distance = a.size(); return out; }
++    if (b.size() == std::numeric_limits<std::size_t>::max() ||
++        a.size() > maximum_work / b.size()) return out;
++    std::vector<std::size_t> previous(b.size() + 1), current(b.size() + 1), older(b.size() + 1);
++    for (std::size_t j = 0; j <= b.size(); ++j) previous[j] = j;
++    for (std::size_t i = 1; i <= a.size(); ++i) {
++        current[0] = i;
++        for (std::size_t j = 1; j <= b.size(); ++j) {
++            auto value = std::min({previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] != b[j - 1])});
++            if (allow_transposition && i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1])
++                value = std::min(value, older[j - 2] + 1);
++            current[j] = value;
++            ++out.work;
++        }
++        older.swap(previous); previous.swap(current);
++    }
++    out.distance = previous.back();
++    return out;
++}
++} // namespace firestone::repair
+diff --git a/firestone/librepair/ExpressionRepair.hpp b/firestone/librepair/ExpressionRepair.hpp
+new file mode 100644
+index 0000000..7be6379
+--- /dev/null
++++ b/firestone/librepair/ExpressionRepair.hpp
+@@ -0,0 +1,235 @@
++#pragma once
++#include "Common.hpp"
++#include "../libsema/OverflowCheck.hpp"
++#include <set>
++#include <variant>
++
++namespace firestone::repair {
++using Scalar = std::variant<std::int64_t, bool>;
++enum class ScalarType { Integer, Boolean };
++inline ScalarType scalar_type(const Scalar& value) {
++    return std::holds_alternative<std::int64_t>(value) ? ScalarType::Integer : ScalarType::Boolean;
++}
++struct ExpressionVariable { std::string name; ScalarType type; };
++struct ExpressionExample { std::vector<Scalar> inputs; Scalar expected; };
++struct ExpressionTask {
++    std::vector<ExpressionVariable> variables;
++    std::vector<ExpressionExample> examples;
++    std::vector<Scalar> constants{std::int64_t{0}, std::int64_t{1}, false, true};
++    std::vector<ir::Opcode> operators{ir::Opcode::Add, ir::Opcode::Sub, ir::Opcode::Mul, ir::Opcode::Neg,
++        ir::Opcode::Lt, ir::Opcode::Le, ir::Opcode::Gt, ir::Opcode::Ge, ir::Opcode::Eq, ir::Opcode::Ne,
++        ir::Opcode::And, ir::Opcode::Or, ir::Opcode::Not, ir::Opcode::Select};
++    std::size_t maximum_nodes = 7;
++    bool prune_observationally_equivalent = true;
++};
++struct Expression {
++    std::string text;
++    ScalarType type = ScalarType::Integer;
++    std::size_t nodes = 0, depth = 0;
++    std::vector<Scalar> observations;
++};
++inline bool identifier(std::string_view text) {
++    auto letter = [](unsigned char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; };
++    if (text.empty() || !letter(static_cast<unsigned char>(text.front())) || text == "true" || text == "false") return false;
++    for (unsigned char c : text) if (!letter(c) && !(c >= '0' && c <= '9')) return false;
++    return true;
++}
++inline std::string scalar_text(const Scalar& value) {
++    if (auto integer = std::get_if<std::int64_t>(&value)) {
++        if (*integer == std::numeric_limits<std::int64_t>::min()) return "(-9223372036854775807 - 1)";
++        return std::to_string(*integer);
++    }
++    return std::get<bool>(value) ? "true" : "false";
++}
++namespace detail {
++inline unsigned arity(ir::Opcode op) {
++    using O = ir::Opcode;
++    switch (op) {
++    case O::Neg: case O::Not: return 1;
++    case O::Select: return 3;
++    case O::Add: case O::Sub: case O::Mul: case O::Div: case O::Mod: case O::Eq: case O::Ne:
++    case O::Lt: case O::Le: case O::Gt: case O::Ge: case O::And: case O::Or: return 2;
++    default: return 0;
++    }
++}
++inline const char* spelling(ir::Opcode op) {
++    using O = ir::Opcode;
++    switch (op) {
++    case O::Add: return "+"; case O::Sub: return "-"; case O::Mul: return "*"; case O::Div: return "/";
++    case O::Mod: return "%"; case O::Eq: return "=="; case O::Ne: return "!="; case O::Lt: return "<";
++    case O::Le: return "<="; case O::Gt: return ">"; case O::Ge: return ">="; case O::And: return "&&";
++    case O::Or: return "||"; case O::Neg: return "-"; case O::Not: return "!"; default: return "";
++    }
++}
++inline std::optional<Scalar> evaluate(ir::Opcode op, const Scalar& x, const Scalar* y, const Scalar* z) {
++    using O = ir::Opcode;
++    const auto* a = std::get_if<std::int64_t>(&x);
++    const auto* b = y ? std::get_if<std::int64_t>(y) : nullptr;
++    if (op == O::Select) {
++        if (!y || !z || !std::holds_alternative<bool>(x) || y->index() != z->index()) return {};
++        return std::get<bool>(x) ? *y : *z;
++    }
++    if (op == O::Not) {
++        if (auto boolean = std::get_if<bool>(&x)) return Scalar{!*boolean};
++        return {};
++    }
++    if (op == O::Neg) {
++        if (!a) return {};
++        auto checked = sema::checked_integer(op, *a);
++        return checked ? std::optional<Scalar>{Scalar{*checked.value}} : std::nullopt;
++    }
++    if (!y || x.index() != y->index()) return {};
++    if (op == O::Eq) return Scalar{x == *y};
++    if (op == O::Ne) return Scalar{x != *y};
++    if (op == O::And || op == O::Or) {
++        if (!std::holds_alternative<bool>(x)) return {};
++        auto first = std::get<bool>(x), second = std::get<bool>(*y);
++        return Scalar{op == O::And ? first && second : first || second};
++    }
++    if (!a || !b) return {};
++    switch (op) {
++    case O::Lt: return Scalar{*a < *b}; case O::Le: return Scalar{*a <= *b};
++    case O::Gt: return Scalar{*a > *b}; case O::Ge: return Scalar{*a >= *b};
++    default: {
++        auto checked = sema::checked_integer(op, *a, *b);
++        return checked ? std::optional<Scalar>{Scalar{*checked.value}} : std::nullopt;
++    }
++    }
++}
++} // namespace detail
++
++// Bottom-up, smallest-AST-first enumeration of typed, total-on-examples
++// expressions. Integer arithmetic is checked signed i64; any example trap
++// discards the expression. Observational pruning is optional; when enabled,
++// retain only the cheapest expression for each sample vector AND depth
++// (a deeper cheap expression must not hide a shallower usable one).
++inline SearchReport<Expression> synthesize_expression(const ExpressionTask& task, SearchLimits limits = {}) {
++    if (task.examples.empty()) throw std::invalid_argument("expression repair needs examples");
++    std::set<std::string> names;
++    for (const auto& variable : task.variables)
++        if (!identifier(variable.name) || !names.insert(variable.name).second) throw std::invalid_argument("invalid expression variable");
++    const auto result_type = scalar_type(task.examples.front().expected);
++    std::vector<Scalar> expected;
++    for (const auto& example : task.examples) {
++        if (example.inputs.size() != task.variables.size() || scalar_type(example.expected) != result_type)
++            throw std::invalid_argument("inconsistent example signature");
++        for (std::size_t i = 0; i < example.inputs.size(); ++i)
++            if (scalar_type(example.inputs[i]) != task.variables[i].type) throw std::invalid_argument("inconsistent example input type");
++        expected.push_back(example.expected);
++    }
++    std::set<ir::Opcode> ops;
++    for (auto op : task.operators) {
++        if (!detail::arity(op)) throw std::invalid_argument("unsupported expression operator");
++        ops.insert(op);
++    }
++    SearchReport<Expression> out;
++    const auto maximum_nodes = std::min({task.maximum_nodes, limits.maximum_cost, limits.maximum_work});
++    if (!maximum_nodes || !limits.maximum_depth || !limits.maximum_states || !limits.maximum_results) {
++        out.status = SearchStatus::Limit; return out;
++    }
++    std::vector<std::vector<Expression>> levels(2);
++    std::set<std::tuple<ScalarType, std::size_t, std::vector<Scalar>>> observations;
++    std::set<std::string> syntax;
++    bool limited = false;
++    auto charge = [&]() {
++        auto consumed = consume(out.work, limits.maximum_work, saturated_add(task.examples.size(), 1));
++        if (!consumed) limited = true;
++        return consumed;
++    };
++    auto add = [&](Expression expression) {
++        if (expression.depth > limits.maximum_depth) return;
++        if (syntax.count(expression.text)) return;
++        if (task.prune_observationally_equivalent &&
++            observations.count({expression.type, expression.depth, expression.observations})) return;
++        if (!consume(out.states, limits.maximum_states)) { limited = true; return; }
++        syntax.insert(expression.text);
++        if (task.prune_observationally_equivalent)
++            observations.emplace(expression.type, expression.depth, expression.observations);
++        const bool matches = expression.type == result_type && expression.observations == expected;
++        if (matches) {
++            if (out.results.size() >= limits.maximum_results) { limited = true; return; }
++            out.results.push_back(expression);
++        }
++        levels[expression.nodes].push_back(std::move(expression));
++    };
++    for (std::size_t i = 0; i < task.variables.size() && !limited; ++i) {
++        if (!charge()) break;
++        Expression e{task.variables[i].name, task.variables[i].type, 1, 1, {}};
++        for (const auto& example : task.examples) e.observations.push_back(example.inputs[i]);
++        add(std::move(e));
++    }
++    for (const auto& constant : task.constants) {
++        if (limited || !charge()) break;
++        add({scalar_text(constant), scalar_type(constant), 1, 1, std::vector<Scalar>(expected.size(), constant)});
++    }
++    auto build = [&](ir::Opcode op, const Expression& a, const Expression* b, const Expression* c, std::size_t nodes) {
++        if (limited || !charge()) return;
++        auto depth = 1 + std::max({a.depth, b ? b->depth : 0u, c ? c->depth : 0u});
++        if (depth > limits.maximum_depth) return;
++        Expression e; e.nodes = nodes; e.depth = depth;
++        if (c) e.text = "(" + a.text + " ? " + b->text + " : " + c->text + ")";
++        else if (b) e.text = "(" + a.text + " " + detail::spelling(op) + " " + b->text + ")";
++        else e.text = "(" + std::string(detail::spelling(op)) + "(" + a.text + "))";
++        for (std::size_t i = 0; i < expected.size(); ++i) {
++            auto value = detail::evaluate(op, a.observations[i], b ? &b->observations[i] : nullptr,
++                                          c ? &c->observations[i] : nullptr);
++            if (!value) return;
++            e.observations.push_back(*value);
++        }
++        e.type = scalar_type(e.observations.front());
++        add(std::move(e));
++    };
++    for (std::size_t n = 2; n <= maximum_nodes && !limited && out.results.empty(); ++n) {
++        levels.emplace_back();
++        // Bound bookkeeping even for grammars with no productive terms.
++        if (!consume(out.work, limits.maximum_work)) { limited = true; break; }
++        for (auto op : ops) {
++            if (limited || !consume(out.work, limits.maximum_work)) { limited = true; break; }
++            auto arity = detail::arity(op);
++            if (arity == 1) {
++                for (const auto& a : levels[n - 1]) { build(op, a, nullptr, nullptr, n); if (limited) break; }
++            } else if (arity == 2) {
++                for (std::size_t i = 1; i < n - 1 && !limited; ++i) {
++                    if (!consume(out.work, limits.maximum_work)) { limited = true; break; }
++                    for (const auto& a : levels[i]) {
++                        for (const auto& b : levels[n - 1 - i]) { build(op, a, &b, nullptr, n); if (limited) break; }
++                        if (limited) break;
++                    }
++                }
++            } else {
++                for (std::size_t i = 1; i < n - 2 && !limited; ++i) {
++                    for (std::size_t j = 1; j < n - 1 - i && !limited; ++j) {
++                        if (!consume(out.work, limits.maximum_work)) { limited = true; break; }
++                        for (const auto& a : levels[i]) {
++                            for (const auto& b : levels[j]) {
++                                for (const auto& c : levels[n - 1 - i - j]) { build(op, a, &b, &c, n); if (limited) break; }
++                                if (limited) break;
++                            }
++                            if (limited) break;
++                        }
++                    }
++                }
++            }
++        }
++        if (n == maximum_nodes) break; // avoid overflow at size_t maximum
++    }
++    out.status = limited ? SearchStatus::Limit : out.results.empty() ? SearchStatus::Exhausted : SearchStatus::Found;
++    return out;
++}
++struct ExpressionRepairTask { diag::SourceSpan span; ExpressionTask expression; };
++using ExpressionTaskFactory = std::function<std::optional<ExpressionRepairTask>(const diag::SourceManager&, const diag::Diagnostic&)>;
++inline diag::RepairProvider expression_provider(ExpressionTaskFactory factory, SearchLimits limits = {}) {
++    if (!factory) throw std::invalid_argument("missing expression repair task factory");
++    return [factory = std::move(factory), limits](const auto& sources, const auto& diagnostic, std::size_t remaining) {
++        std::vector<diag::RepairCandidate> results;
++        if (!remaining) return results;
++        auto task = factory(sources, diagnostic);
++        if (!task || !sources.valid(task->span)) return results;
++        auto report = synthesize_expression(task->expression, provider_limits(limits, remaining));
++        for (auto& expression : report.results) if (expression.text != sources.slice(task->span))
++            results.push_back(make_candidate(sources, task->span, std::move(expression.text),
++                "expression:" + std::to_string(results.size()), "example-directed expression replacement", expression.nodes));
++        return results;
++    };
++}
++} // namespace firestone::repair
+diff --git a/firestone/librepair/FaultLocalization.hpp b/firestone/librepair/FaultLocalization.hpp
+new file mode 100644
+index 0000000..7cef428
+--- /dev/null
++++ b/firestone/librepair/FaultLocalization.hpp
+@@ -0,0 +1,55 @@
++#pragma once
++#include "Common.hpp"
++#include <cmath>
++#include <set>
++
++namespace firestone::repair {
++enum class SpectrumMetric { Ochiai, Tarantula, Jaccard, DStar2 };
++struct CoverageCase { bool passed; std::set<std::string> executed_sites; };
++struct SuspiciousSite {
++    std::string id;
++    std::size_t failing_hits = 0, passing_hits = 0;
++    double score = 0;
++};
++// Coverage is counted once per test and site. This is statistical suspicion,
++// not proof of root cause. Sites absent from all traces are not ranked.
++inline std::vector<SuspiciousSite> localize_faults(const std::vector<CoverageCase>& cases,
++                                                 SpectrumMetric metric = SpectrumMetric::Ochiai) {
++    std::size_t failing = 0, passing = 0;
++    std::map<std::string, SuspiciousSite> sites;
++    for (const auto& test : cases) {
++        if (test.passed) ++passing; else ++failing;
++        for (const auto& id : test.executed_sites) {
++            if (id.empty()) throw std::invalid_argument("empty coverage site ID");
++            auto& site = sites[id]; site.id = id;
++            if (test.passed) ++site.passing_hits; else ++site.failing_hits;
++        }
++    }
++    std::vector<SuspiciousSite> result;
++    if (!failing) return result;
++    for (auto& item : sites) {
++        auto& site = item.second;
++        double ef = static_cast<double>(site.failing_hits), ep = static_cast<double>(site.passing_hits);
++        double nf = static_cast<double>(failing - site.failing_hits);
++        switch (metric) {
++        case SpectrumMetric::Ochiai:
++            site.score = ef ? ef / std::sqrt(static_cast<double>(failing) * (ef + ep)) : 0; break;
++        case SpectrumMetric::Tarantula: {
++            auto f = ef / static_cast<double>(failing);
++            auto p = passing ? ep / static_cast<double>(passing) : 0;
++            site.score = f + p > 0 ? f / (f + p) : 0; break;
++        }
++        case SpectrumMetric::Jaccard: site.score = ef / (ef + ep + nf); break;
++        case SpectrumMetric::DStar2:
++            site.score = ep + nf > 0 ? ef * ef / (ep + nf) :
++                (ef > 0 ? std::numeric_limits<double>::infinity() : 0); break;
++        default: throw std::invalid_argument("invalid spectrum metric");
++        }
++        result.push_back(site);
++    }
++    std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
++        return a.score != b.score ? a.score > b.score : a.id < b.id;
++    });
++    return result;
++}
++} // namespace firestone::repair
+diff --git a/firestone/librepair/LibRepair.hpp b/firestone/librepair/LibRepair.hpp
+new file mode 100644
+index 0000000..d6cbd1a
+--- /dev/null
++++ b/firestone/librepair/LibRepair.hpp
+@@ -0,0 +1,13 @@
++#pragma once
++#include "EditDistance.hpp"
++#include "TypoRepair.hpp"
++#include "RuleRepair.hpp"
++#include "TokenRepair.hpp"
++#include "RewriteRepair.hpp"
++#include "FaultLocalization.hpp"
++#include "PatchComposition.hpp"
++#include "MutationRepair.hpp"
++#include "ConstraintRepair.hpp"
++#include "ExpressionRepair.hpp"
++#include "Minimization.hpp"
++#include "Validators.hpp"
+diff --git a/firestone/librepair/Minimization.hpp b/firestone/librepair/Minimization.hpp
+new file mode 100644
+index 0000000..e9e5ee5
+--- /dev/null
++++ b/firestone/librepair/Minimization.hpp
+@@ -0,0 +1,63 @@
++#pragma once
++#include "Common.hpp"
++
++namespace firestone::repair {
++struct MinimizationResult {
++    SearchStatus status = SearchStatus::Unknown;
++    std::optional<diag::RepairCandidate> candidate;
++    std::size_t validation_calls = 0;
++    bool single_edit_minimal = false;
++};
++
++// Greedy deletion-based delta reduction over a concrete edit set. Revalidate
++// after each removal; keep the last accepted nonempty subset. A complete final
++// pass with only failures proves one-edit minimality, not global minimality.
++inline MinimizationResult minimize_repair(const diag::SourceManager& sources, const diag::Diagnostic& diagnostic,
++    diag::RepairCandidate candidate, const diag::RepairValidator& validate, std::size_t maximum_calls = 128) {
++    if (!validate) throw std::invalid_argument("missing repair validator");
++    MinimizationResult out;
++    auto test = [&](const diag::RepairCandidate& current) -> diag::ValidationStatus {
++        if (!consume(out.validation_calls, maximum_calls)) { out.status = SearchStatus::Limit; return diag::ValidationStatus::Unknown; }
++        if (current.id.empty() || current.proposal.explanation.empty() || current.proposal.edits.empty() ||
++            !diag::valid_applicability(current.proposal.applicability) || current.proposal.applicability == diag::Applicability::HasPlaceholders)
++            return diag::ValidationStatus::Fail;
++        auto preview = diag::preview_fix(sources, current.proposal);
++        if (!preview) return diag::ValidationStatus::Fail;
++        try {
++            auto verdict = validate(sources, *preview.sources, diagnostic, current).status;
++            return verdict == diag::ValidationStatus::Pass || verdict == diag::ValidationStatus::Fail ? verdict : diag::ValidationStatus::Unknown;
++        } catch (...) { return diag::ValidationStatus::Unknown; }
++    };
++    auto initial = test(candidate);
++    if (initial != diag::ValidationStatus::Pass) {
++        if (out.status != SearchStatus::Limit) out.status = initial == diag::ValidationStatus::Fail ? SearchStatus::Exhausted : SearchStatus::Unknown;
++        return out;
++    }
++    out.candidate = candidate;
++    while (candidate.proposal.edits.size() > 1) {
++        bool removed = false, unknown = false;
++        for (std::size_t i = 0; i < candidate.proposal.edits.size(); ++i) {
++            auto trial = candidate;
++            trial.proposal.edits.erase(trial.proposal.edits.begin() + static_cast<std::ptrdiff_t>(i));
++            // A minimized variant is a new uncertain proposal, not the
++            // original producer's machine-applicable fix.
++            trial.proposal.applicability = diag::Applicability::MaybeIncorrect;
++            // Keep the original provider-assigned cost (not comparable to bytes).
++            auto verdict = test(trial);
++            if (out.status == SearchStatus::Limit) return out;
++            if (verdict == diag::ValidationStatus::Pass) {
++                candidate = std::move(trial); out.candidate = candidate; removed = true; break;
++            }
++            unknown |= verdict == diag::ValidationStatus::Unknown;
++        }
++        if (!removed) {
++            out.single_edit_minimal = !unknown;
++            out.status = unknown ? SearchStatus::Unknown : SearchStatus::Found;
++            return out;
++        }
++    }
++    out.single_edit_minimal = true;
++    out.status = SearchStatus::Found;
++    return out;
++}
++} // namespace firestone::repair
+diff --git a/firestone/librepair/MutationRepair.hpp b/firestone/librepair/MutationRepair.hpp
+new file mode 100644
+index 0000000..2827beb
+--- /dev/null
++++ b/firestone/librepair/MutationRepair.hpp
+@@ -0,0 +1,45 @@
++#pragma once
++#include "PatchComposition.hpp"
++
++namespace firestone::repair {
++struct MutationSite {
++    std::string id;
++    diag::SourceSpan span;
++    std::vector<std::string> replacements;
++    std::size_t cost = 1;
++    bool optional = true;
++};
++// A frontend selects eligible sites (operators, constants, guards, calls,
++// statements) and supplies replacements; never mutate arbitrary source bytes.
++inline SearchReport<diag::RepairCandidate> mutate_sites(const diag::SourceManager& sources,
++    const std::vector<MutationSite>& sites, SearchLimits limits = {}) {
++    SearchReport<diag::RepairCandidate> early;
++    std::vector<ChoiceGroup> groups;
++    for (const auto& site : sites) {
++        if (!consume(early.work, limits.maximum_work)) { early.status = SearchStatus::Limit; return early; }
++        if (!sources.valid(site.span)) throw std::invalid_argument("invalid mutation span");
++        ChoiceGroup group{site.id, {}, site.optional};
++        std::set<std::string> seen;
++        for (const auto& replacement : site.replacements) {
++            if (!consume(early.work, limits.maximum_work)) { early.status = SearchStatus::Limit; return early; }
++            if (replacement == sources.slice(site.span) || !seen.insert(replacement).second) continue;
++            group.alternatives.push_back({site.id + ":" + std::to_string(group.alternatives.size()),
++                diag::fix("mutate " + site.id, {diag::make_edit(sources, site.span, replacement)},
++                          diag::Applicability::MaybeIncorrect), site.cost});
++        }
++        groups.push_back(std::move(group));
++    }
++    limits.maximum_work -= early.work;
++    auto report = compose_repairs(sources, groups, limits);
++    report.work += early.work;
++    return report;
++}
++using MutationSites = std::function<std::vector<MutationSite>(const diag::SourceManager&, const diag::Diagnostic&)>;
++inline diag::RepairProvider mutation_provider(MutationSites sites, SearchLimits limits = {}) {
++    if (!sites) throw std::invalid_argument("missing mutation site selector");
++    return [sites = std::move(sites), limits](const auto& sources, const auto& diagnostic, std::size_t remaining) {
++        if (!remaining) return std::vector<diag::RepairCandidate>{};
++        return mutate_sites(sources, sites(sources, diagnostic), provider_limits(limits, remaining)).results;
++    };
++}
++} // namespace firestone::repair
+diff --git a/firestone/librepair/PatchComposition.hpp b/firestone/librepair/PatchComposition.hpp
+new file mode 100644
+index 0000000..64c718f
+--- /dev/null
++++ b/firestone/librepair/PatchComposition.hpp
+@@ -0,0 +1,79 @@
++#pragma once
++#include "Common.hpp"
++#include <set>
++
++namespace firestone::repair {
++struct RepairChoice { std::string id; diag::FixIt proposal; std::size_t cost = 1; };
++struct ChoiceGroup { std::string id; std::vector<RepairChoice> alternatives; bool optional = true; };
++
++// Select at most one alternative per group. Search is bounded DFS, not a
++// claim of global optimality when truncated. Each result is checked against
++// the original source snapshot and deduplicated by actual changed file bytes.
++inline SearchReport<diag::RepairCandidate> compose_repairs(const diag::SourceManager& sources,
++    const std::vector<ChoiceGroup>& groups, SearchLimits limits = {}) {
++    SearchReport<diag::RepairCandidate> out;
++    using Changes = std::vector<std::pair<diag::FileId, std::string>>;
++    std::set<Changes> seen;
++    std::set<std::string> group_ids;
++    for (const auto& group : groups) {
++        if (group.id.empty() || !group_ids.insert(group.id).second) throw std::invalid_argument("invalid or duplicate choice group");
++        for (const auto& choice : group.alternatives)
++            if (choice.id.empty()) throw std::invalid_argument("empty choice identity");
++    }
++    // Avoid stack exhaustion independently of caller's work budget.
++    if (groups.size() > 256) { out.status = SearchStatus::Limit; return out; }
++    diag::TextEdits edits;
++    std::function<void(std::size_t, std::size_t, std::size_t)> visit;
++    visit = [&](std::size_t group_index, std::size_t count, std::size_t cost) {
++        if (out.status == SearchStatus::Limit) return;
++        if (!consume(out.states, limits.maximum_states) || !consume(out.work, limits.maximum_work)) {
++            out.status = SearchStatus::Limit; return;
++        }
++        if (group_index == groups.size()) {
++            if (edits.empty()) return;
++            auto checked = diag::preview_edits(sources, edits);
++            if (!checked) return;
++            Changes changes;
++            for (const auto& f : checked.sources->files())
++                if (f.second.text() != sources.file(f.first).text()) changes.emplace_back(f.first, f.second.text());
++            if (!seen.insert(std::move(changes)).second) return;
++            if (out.results.size() >= limits.maximum_results) { out.status = SearchStatus::Limit; return; }
++            out.results.push_back({"composition:" + std::to_string(out.results.size()),
++                diag::fix("combine " + std::to_string(count) + " repair alternatives", edits, diag::Applicability::MaybeIncorrect), cost});
++            return;
++        }
++        const auto& group = groups[group_index];
++        if (group.optional) visit(group_index + 1, count, cost);
++        if (count >= limits.maximum_depth) return;
++        for (const auto& choice : group.alternatives) {
++            if (out.status == SearchStatus::Limit) break;
++            if (!consume(out.work, limits.maximum_work)) { out.status = SearchStatus::Limit; break; }
++            if (choice.cost > limits.maximum_cost - cost || choice.proposal.edits.empty() ||
++                !diag::valid_applicability(choice.proposal.applicability) ||
++                choice.proposal.applicability == diag::Applicability::HasPlaceholders) continue;
++            bool conflict = false;
++            for (const auto& edit : choice.proposal.edits) {
++                for (const auto& prior : edits) if (diag::edits_conflict(edit.span, prior.span)) { conflict = true; break; }
++                if (conflict) break;
++            }
++            if (conflict) continue;
++            auto previous = edits.size();
++            edits.insert(edits.end(), choice.proposal.edits.begin(), choice.proposal.edits.end());
++            visit(group_index + 1, count + 1, cost + choice.cost);
++            edits.resize(previous);
++        }
++    };
++    visit(0, 0, 0);
++    std::stable_sort(out.results.begin(), out.results.end(), [](const auto& a, const auto& b) { return a.cost < b.cost; });
++    if (out.status != SearchStatus::Limit && !out.results.empty()) out.status = SearchStatus::Found;
++    return out;
++}
++using CompositionFactory = std::function<std::vector<ChoiceGroup>(const diag::SourceManager&, const diag::Diagnostic&)>;
++inline diag::RepairProvider composition_provider(CompositionFactory factory, SearchLimits limits = {}) {
++    if (!factory) throw std::invalid_argument("missing composition factory");
++    return [factory = std::move(factory), limits](const auto& sources, const auto& diagnostic, std::size_t remaining) {
++        if (!remaining) return std::vector<diag::RepairCandidate>{};
++        return compose_repairs(sources, factory(sources, diagnostic), provider_limits(limits, remaining)).results;
++    };
++}
++} // namespace firestone::repair
+diff --git a/firestone/librepair/RewriteRepair.hpp b/firestone/librepair/RewriteRepair.hpp
+new file mode 100644
+index 0000000..2e07c29
+--- /dev/null
++++ b/firestone/librepair/RewriteRepair.hpp
+@@ -0,0 +1,50 @@
++#pragma once
++#include "Common.hpp"
++#include "../librewrite/Rewrite.hpp"
++#include "../librewrite/Traversal.hpp"
++
++namespace firestone::repair {
++struct RewriteSite {
++    diag::SourceSpan span;
++    rewrite::Term term;
++};
++using RewritePrinter = std::function<std::optional<std::string>(const rewrite::Term&)>;
++using RewriteSites = std::function<std::vector<RewriteSite>(const diag::SourceManager&, const diag::Diagnostic&)>;
++
++// Each site is a source-mapped subtree supplied by a frontend. Apply single
++// rule rewrites, not an unrestricted fixpoint rewrite of the entire program.
++inline SearchReport<diag::RepairCandidate> repair_rewrites(const diag::SourceManager& sources,
++    const std::vector<RewriteSite>& sites, const std::vector<rewrite::Rule>& rules,
++    const RewritePrinter& print, SearchLimits limits = {}) {
++    if (!print) throw std::invalid_argument("missing rewrite printer");
++    SearchReport<diag::RepairCandidate> out;
++    std::set<std::pair<diag::SourceSpan, std::string>> seen;
++    for (const auto& site : sites) {
++        if (!consume(out.states, limits.maximum_states)) { out.status = SearchStatus::Limit; break; }
++        if (!sources.valid(site.span)) continue;
++        for (const auto& rule : rules) {
++            if (!consume(out.work, limits.maximum_work)) { out.status = SearchStatus::Limit; return out; }
++            if (!limits.maximum_cost) continue;
++            auto bindings = rewrite::match(rule.lhs, site.term);
++            if (!bindings || (rule.guard && !rule.guard(*bindings))) continue;
++            auto changed = rewrite::substitute(rule.rhs, *bindings);
++            if (changed == site.term) continue;
++            auto text = print(changed);
++            if (!text || *text == sources.slice(site.span) || !seen.emplace(site.span, *text).second) continue;
++            if (out.results.size() >= limits.maximum_results) { out.status = SearchStatus::Limit; return out; }
++            out.results.push_back(make_candidate(sources, site.span, std::move(*text),
++                "rewrite:" + rule.name + ":" + std::to_string(out.results.size()), "apply rewrite rule " + rule.name, 1));
++        }
++    }
++    if (out.status != SearchStatus::Limit && !out.results.empty()) out.status = SearchStatus::Found;
++    return out;
++}
++inline diag::RepairProvider rewrite_provider(RewriteSites sites, std::vector<rewrite::Rule> rules,
++                                              RewritePrinter print, SearchLimits limits = {}) {
++    if (!sites || !print) throw std::invalid_argument("missing rewrite frontend callback");
++    return [sites = std::move(sites), rules = std::move(rules), print = std::move(print), limits]
++           (const auto& sources, const auto& diagnostic, std::size_t remaining) {
++        return repair_rewrites(sources, sites(sources, diagnostic), rules, print, provider_limits(limits, remaining)).results;
++    };
++}
++} // namespace firestone::repair
+diff --git a/firestone/librepair/RuleRepair.hpp b/firestone/librepair/RuleRepair.hpp
+new file mode 100644
+index 0000000..2a3dcb8
+--- /dev/null
++++ b/firestone/librepair/RuleRepair.hpp
+@@ -0,0 +1,63 @@
++#pragma once
++#include "Common.hpp"
++
++namespace firestone::repair {
++struct RepairRule {
++    std::string id;
++    std::function<bool(const diag::SourceManager&, const diag::Diagnostic&)> matches;
++    std::function<std::optional<diag::FixIt>(const diag::SourceManager&, const diag::Diagnostic&)> transform;
++    std::size_t cost = 1;
++};
++class RuleBank {
++public:
++    void add(RepairRule rule) {
++        if (rule.id.empty() || !rule.matches || !rule.transform) throw std::invalid_argument("invalid repair rule");
++        for (const auto& previous : rules_) if (previous.id == rule.id) throw std::invalid_argument("duplicate repair rule");
++        rules_.push_back(std::move(rule));
++    }
++    SearchReport<diag::RepairCandidate> propose(const diag::SourceManager& sources, const diag::Diagnostic& diagnostic,
++                                                SearchLimits limits = {}) const {
++        SearchReport<diag::RepairCandidate> report;
++        for (const auto& rule : rules_) {
++            if (!consume(report.states, limits.maximum_states) || !consume(report.work, limits.maximum_work)) {
++                report.status = SearchStatus::Limit; break;
++            }
++            if (rule.cost > limits.maximum_cost || !rule.matches(sources, diagnostic)) continue;
++            auto fix = rule.transform(sources, diagnostic);
++            if (!fix || fix->edits.empty() || fix->applicability == diag::Applicability::HasPlaceholders) continue;
++            if (!diag::preview_fix(sources, *fix)) continue;
++            if (report.results.size() >= limits.maximum_results) { report.status = SearchStatus::Limit; break; }
++            report.results.push_back({"rule:" + rule.id, std::move(*fix), rule.cost});
++        }
++        std::stable_sort(report.results.begin(), report.results.end(), [](const auto& a, const auto& b) { return a.cost < b.cost; });
++        if (report.status != SearchStatus::Limit && !report.results.empty()) report.status = SearchStatus::Found;
++        return report;
++    }
++    diag::RepairProvider provider(SearchLimits limits = {}) const {
++        return [bank = *this, limits](const auto& sources, const auto& diagnostic, std::size_t remaining) {
++            return bank.propose(sources, diagnostic, provider_limits(limits, remaining)).results;
++        };
++    }
++private:
++    std::vector<RepairRule> rules_;
++};
++// Match both diagnostic identity and exact old bytes. A zero-width primary
++// span with an empty expected string is a localized insertion rule.
++inline RepairRule literal_rule(std::string id, diag::DiagnosticCode code, std::string expected,
++                               std::string replacement, std::string explanation,
++                               diag::Applicability applicability = diag::Applicability::MaybeIncorrect,
++                               std::size_t cost = 1) {
++    if (code.empty() || explanation.empty() || expected == replacement || !diag::valid_applicability(applicability))
++        throw std::invalid_argument("invalid literal repair rule");
++    return {std::move(id),
++        [code = std::move(code), expected = std::move(expected)](const auto& sources, const auto& diagnostic) {
++            return diagnostic.code == code && diagnostic.primary && sources.valid(*diagnostic.primary) &&
++                   sources.slice(*diagnostic.primary) == expected;
++        },
++        [replacement = std::move(replacement), explanation = std::move(explanation), applicability]
++        (const auto& sources, const auto& diagnostic) -> std::optional<diag::FixIt> {
++            if (!diagnostic.primary || !sources.valid(*diagnostic.primary)) return {};
++            return diag::fix(explanation, {diag::make_edit(sources, *diagnostic.primary, replacement)}, applicability);
++        }, cost};
++}
++} // namespace firestone::repair
+diff --git a/firestone/librepair/TokenRepair.hpp b/firestone/librepair/TokenRepair.hpp
+new file mode 100644
+index 0000000..68c2398
+--- /dev/null
++++ b/firestone/librepair/TokenRepair.hpp
+@@ -0,0 +1,109 @@
++#pragma once
++#include "Common.hpp"
++#include "../liblr/LALR.hpp"
++
++namespace firestone::repair {
++using Tokens = std::vector<lr::Symbol>;
++struct TokenRepairReport : SearchReport<Tokens> {
++    std::optional<std::size_t> edit_cost;
++    bool minimum_cost_known = false;
++};
++
++// Breadth-first unit-cost correction over insert/delete/substitute. The
++// recognizer sees complete input, not a local success heuristic. All lower
++// layers are checked before accepting a repair. This is not CPCT+.
++inline TokenRepairReport repair_tokens(const lr::LRParser& parser, const Tokens& original, Tokens alphabet,
++                                       SearchLimits limits = {}) {
++    TokenRepairReport report;
++    const auto& grammar = parser.table().grammar();
++    lr::validateInput(grammar, original); lr::validateInput(grammar, alphabet);
++    std::sort(alphabet.begin(), alphabet.end());
++    alphabet.erase(std::unique(alphabet.begin(), alphabet.end()), alphabet.end());
++    if (!limits.maximum_states || !limits.maximum_work || !limits.maximum_results ||
++        original.size() > limits.maximum_work || alphabet.size() > limits.maximum_work) {
++        report.status = SearchStatus::Limit; return report;
++    }
++    std::set<Tokens> seen{original};
++    std::vector<Tokens> layer{original};
++    report.states = 1;
++    auto max_depth = std::min(limits.maximum_depth, limits.maximum_cost);
++    bool partial_layer = false;
++    for (std::size_t depth = 0; ; ++depth) {
++        // Charge at least one operation plus token count per recognition.
++        for (const auto& tokens : layer) {
++            if (!consume(report.work, limits.maximum_work, saturated_add(tokens.size(), 1))) {
++                report.status = SearchStatus::Limit; return report;
++            }
++            if (!parser.accepts(tokens)) continue;
++            if (!depth) { report.status = SearchStatus::AlreadyValid; report.edit_cost = 0; report.minimum_cost_known = true; return report; }
++            report.edit_cost = depth;
++            report.minimum_cost_known = true; // all strictly cheaper layers were complete
++            if (report.results.size() >= limits.maximum_results) {
++                report.status = SearchStatus::Limit; return report;
++            }
++            report.results.push_back(tokens);
++        }
++        if (!report.results.empty()) {
++            report.status = partial_layer ? SearchStatus::Limit : SearchStatus::Found; return report;
++        }
++        if (partial_layer) { report.status = SearchStatus::Limit; return report; }
++        if (depth == max_depth) { report.status = SearchStatus::Exhausted; return report; }
++        std::vector<Tokens> next;
++        auto enqueue = [&](Tokens candidate) {
++            if (!consume(report.work, limits.maximum_work, saturated_add(candidate.size(), 1))) { partial_layer = true; return; }
++            if (seen.count(candidate)) return;
++            if (!consume(report.states, limits.maximum_states)) { partial_layer = true; return; }
++            seen.insert(candidate); next.push_back(std::move(candidate));
++        };
++        for (const auto& tokens : layer) {
++            for (std::size_t i = 0; i <= tokens.size() && !partial_layer; ++i) {
++                if (i < tokens.size()) {
++                    auto deleted = tokens; deleted.erase(deleted.begin() + static_cast<std::ptrdiff_t>(i)); enqueue(std::move(deleted));
++                    for (auto terminal : alphabet) {
++                        if (partial_layer) break;
++                        if (tokens[i] == terminal) continue;
++                        auto changed = tokens; changed[i] = terminal; enqueue(std::move(changed));
++                    }
++                }
++                for (auto terminal : alphabet) {
++                    if (partial_layer) break;
++                    auto inserted = tokens;
++                    inserted.insert(inserted.begin() + static_cast<std::ptrdiff_t>(i), terminal); enqueue(std::move(inserted));
++                }
++            }
++            if (partial_layer) break;
++        }
++        if (next.empty()) { report.status = partial_layer ? SearchStatus::Limit : SearchStatus::Exhausted; return report; }
++        layer = std::move(next);
++    }
++}
++
++// The frontend owns a concrete rendering of the whole repair region. It
++// must preserve token payloads/trivia as needed; recognition of token kinds
++// alone is not validation of emitted source text.
++struct TokenRepairTask {
++    diag::SourceSpan region;
++    Tokens original, alphabet;
++    std::function<std::optional<std::string>(const Tokens&)> render;
++};
++using TokenTaskFactory = std::function<std::optional<TokenRepairTask>(const diag::SourceManager&, const diag::Diagnostic&)>;
++inline diag::RepairProvider token_provider(lr::LRParser parser, TokenTaskFactory task_factory, SearchLimits limits = {}) {
++    if (!task_factory) throw std::invalid_argument("missing token repair task factory");
++    return [parser = std::move(parser), task_factory = std::move(task_factory), limits]
++           (const auto& sources, const auto& diagnostic, std::size_t remaining) {
++        std::vector<diag::RepairCandidate> out;
++        if (!remaining) return out;
++        auto task = task_factory(sources, diagnostic);
++        if (!task || !task->render || !sources.valid(task->region)) return out;
++        auto report = repair_tokens(parser, task->original, task->alphabet, provider_limits(limits, remaining));
++        std::set<std::string> rendered;
++        for (const auto& tokens : report.results) {
++            auto text = task->render(tokens);
++            if (!text || *text == sources.slice(task->region) || !rendered.insert(*text).second) continue;
++            out.push_back(make_candidate(sources, task->region, std::move(*text), "token:" + std::to_string(out.size()),
++                                         "candidate token-sequence correction", *report.edit_cost));
++        }
++        return out;
++    };
++}
++} // namespace firestone::repair
+diff --git a/firestone/librepair/TypoRepair.hpp b/firestone/librepair/TypoRepair.hpp
+new file mode 100644
+index 0000000..42de7ad
+--- /dev/null
++++ b/firestone/librepair/TypoRepair.hpp
+@@ -0,0 +1,75 @@
++#pragma once
++#include "EditDistance.hpp"
++#include "../libsema/ConversionCheck.hpp"
++#include "../libsema/SymbolTable.hpp"
++
++namespace firestone::repair {
++struct VisibleName {
++    std::string name;
++    ir::Type type;
++    std::size_t scope_distance = 0;
++};
++struct TypoOptions {
++    std::size_t maximum_distance = 2;
++    std::optional<ir::Type> expected_type;
++    bool allow_widening = true;
++};
++inline std::vector<VisibleName> visible_names(const sema::SymbolTable& symbols, sema::ScopeId scope) {
++    std::vector<VisibleName> out;
++    for (const auto& symbol : symbols.visible(scope))
++        out.push_back({symbol.name, symbol.type,
++                       symbols.declaring_scope(scope, symbol.name) == scope ? 0u : 1u});
++    return out;
++}
++
++// Frontends supply just the names visible at the diagnostic position.
++// Candidates must satisfy the optional expected type without an explicit cast.
++inline SearchReport<diag::RepairCandidate> repair_typo(const diag::SourceManager& sources, const diag::SourceSpan& span,
++                                                       const std::vector<VisibleName>& names, TypoOptions options = {},
++                                                       SearchLimits limits = {}) {
++    SearchReport<diag::RepairCandidate> report;
++    if (!sources.valid(span) || span.empty()) return report;
++    auto spelling = sources.slice(span);
++    struct Choice { std::string name; std::size_t distance, type_rank, scope; };
++    std::vector<Choice> choices;
++    for (const auto& name : names) {
++        if (!consume(report.states, limits.maximum_states) || !consume(report.work, limits.maximum_work)) {
++            report.status = SearchStatus::Limit; break;
++        }
++        if (name.name.empty() || name.name == spelling) continue;
++        auto difference = name.name.size() > spelling.size() ? name.name.size() - spelling.size() : spelling.size() - name.name.size();
++        if (difference > options.maximum_distance) continue;
++        std::size_t type_rank = 0;
++        if (options.expected_type) {
++            auto rank = sema::classify_conversion(name.type, *options.expected_type);
++            if (rank == sema::ConversionRank::Widening && options.allow_widening) type_rank = 1;
++            else if (rank != sema::ConversionRank::Exact) continue;
++        }
++        auto distance = edit_distance(spelling, name.name, limits.maximum_work - report.work);
++        report.work += distance.work;
++        if (!distance.distance) { report.status = SearchStatus::Limit; break; }
++        if (*distance.distance > options.maximum_distance || *distance.distance > limits.maximum_cost) continue;
++        choices.push_back({name.name, *distance.distance, type_rank, name.scope_distance});
++    }
++    std::sort(choices.begin(), choices.end(), [](const auto& a, const auto& b) {
++        return std::tie(a.distance, a.type_rank, a.scope, a.name) < std::tie(b.distance, b.type_rank, b.scope, b.name);
++    });
++    std::set<std::string> seen;
++    for (const auto& choice : choices) if (seen.insert(choice.name).second) {
++        if (report.results.size() >= limits.maximum_results) { report.status = SearchStatus::Limit; break; }
++        report.results.push_back(make_candidate(sources, span, choice.name, "typo:" + choice.name,
++            "replace with visible compatible name " + choice.name, choice.distance));
++    }
++    if (report.status != SearchStatus::Limit && !report.results.empty()) report.status = SearchStatus::Found;
++    return report;
++}
++using NameLookup = std::function<std::vector<VisibleName>(const diag::SourceManager&, const diag::Diagnostic&)>;
++inline diag::RepairProvider typo_provider(NameLookup lookup, TypoOptions options = {}, SearchLimits limits = {}) {
++    if (!lookup) throw std::invalid_argument("missing name lookup");
++    return [lookup = std::move(lookup), options, limits](const auto& sources, const auto& diagnostic, std::size_t remaining) {
++        if (!diagnostic.primary || !remaining) return std::vector<diag::RepairCandidate>{};
++        return repair_typo(sources, *diagnostic.primary, lookup(sources, diagnostic), options,
++                           provider_limits(limits, remaining)).results;
++    };
++}
++} // namespace firestone::repair
+diff --git a/firestone/librepair/Validators.hpp b/firestone/librepair/Validators.hpp
+new file mode 100644
+index 0000000..ad484df
+--- /dev/null
++++ b/firestone/librepair/Validators.hpp
+@@ -0,0 +1,51 @@
++#pragma once
++#include "Common.hpp"
++
++namespace firestone::repair {
++using DiagnosticAnalyzer = std::function<std::optional<diag::Diagnostics>(const diag::SourceManager&)>;
++// Require strictly fewer reports of the triggering (code,message) pair and
++// no new error/fatal code/message multiplicities. Ignore span shifts. This
++// is a heuristic validator; a compiler/test/contract validator is still needed.
++inline diag::RepairValidator diagnostic_regression_validator(DiagnosticAnalyzer analyze) {
++    if (!analyze) throw std::invalid_argument("missing diagnostic analyzer");
++    return [analyze = std::move(analyze)](const auto& before, const auto& after, const auto& target, const auto&) {
++        auto old = analyze(before), now = analyze(after);
++        if (!old || !now) return diag::ValidationEvidence{diag::ValidationStatus::Unknown, "analysis unavailable"};
++        using Key = std::pair<diag::DiagnosticCode, std::string>;
++        auto count = [](const auto& diagnostics, bool errors_only) {
++            std::map<Key, std::size_t> out;
++            for (const auto& d : diagnostics) if (!errors_only || d.severity >= diag::Severity::Error)
++                ++out[{d.code, d.message}];
++            return out;
++        };
++        auto old_errors = count(*old, true), new_errors = count(*now, true);
++        for (const auto& entry : new_errors) if (entry.second > old_errors[entry.first])
++            return diag::ValidationEvidence{diag::ValidationStatus::Fail, "new diagnostic: " + entry.first.first};
++        Key key{target.code, target.message};
++        if (count(*now, false)[key] >= count(*old, false)[key])
++            return diag::ValidationEvidence{diag::ValidationStatus::Fail, "target diagnostic count did not decrease"};
++        return diag::ValidationEvidence{diag::ValidationStatus::Pass, "target count decreased without new error identities"};
++    };
++}
++struct ValidationCase {
++    std::string name;
++    std::function<diag::ValidationEvidence(const diag::SourceManager&)> check;
++};
++inline diag::RepairValidator case_validator(std::vector<ValidationCase> cases) {
++    if (cases.empty()) throw std::invalid_argument("empty validation case suite");
++    for (const auto& c : cases) if (c.name.empty() || !c.check) throw std::invalid_argument("invalid validation case");
++    return [cases = std::move(cases)](const auto&, const auto& after, const auto&, const auto&) {
++        std::string unknown;
++        for (const auto& c : cases) {
++            diag::ValidationEvidence verdict;
++            try { verdict = c.check(after); }
++            catch (...) { verdict = {diag::ValidationStatus::Unknown, "case threw"}; }
++            if (verdict.status == diag::ValidationStatus::Fail)
++                return diag::ValidationEvidence{diag::ValidationStatus::Fail, c.name + ": " + verdict.explanation};
++            if (verdict.status != diag::ValidationStatus::Pass && unknown.empty()) unknown = c.name + ": " + verdict.explanation;
++        }
++        return unknown.empty() ? diag::ValidationEvidence{diag::ValidationStatus::Pass, "all cases passed"} :
++                                 diag::ValidationEvidence{diag::ValidationStatus::Unknown, unknown};
++    };
++}
++} // namespace firestone::repair
+diff --git a/firestone/librepair/synth/SynthBridge.hpp b/firestone/librepair/synth/SynthBridge.hpp
+new file mode 100644
+index 0000000..8b753f2
+--- /dev/null
++++ b/firestone/librepair/synth/SynthBridge.hpp
+@@ -0,0 +1,37 @@
++#pragma once
++#include "../Common.hpp"
++#include "../../libsynth/ProgramRepair.hpp"
++
++namespace firestone::repair {
++namespace synthesis = ::libstone::firestone::synth;
++// Optional C++20 layer. LibSynth meters candidate selection and preserves
++// bounded evidence/status. A candidate is accepted only if all configured
++// LibDiag validators pass. The original source is never edited.
++inline synthesis::Outcome<diag::RepairCandidate> select_with_libsynth(
++    const diag::SourceManager& sources, const diag::Diagnostic& diagnostic,
++    std::span<const diag::RepairCandidate> patches, const diag::RepairEngine& engine,
++    synthesis::Budget budget, diag::RepairLimits validation_limits = {}) {
++    using Candidate = diag::RepairCandidate;
++    auto apply = [&](const Candidate&, const Candidate& patch) -> std::optional<Candidate> {
++        if (patch.id.empty() || patch.proposal.explanation.empty() || patch.proposal.edits.empty() ||
++            !diag::valid_applicability(patch.proposal.applicability) ||
++            patch.proposal.applicability == diag::Applicability::HasPlaceholders ||
++            !diag::preview_fix(sources, patch.proposal)) return {};
++        return patch;
++    };
++    auto validate = [&](const Candidate& candidate) {
++        auto evaluation = engine.validate(sources, diagnostic, candidate, validation_limits);
++        switch (evaluation.state) {
++        case diag::RepairState::Validated: return synthesis::Verification::Accepted;
++        case diag::RepairState::Rejected: return synthesis::Verification::Refuted;
++        default: return synthesis::Verification::Undecided;
++        }
++    };
++    auto hash = [](const Candidate& c) { return std::hash<std::string>{}(c.id); };
++    auto equal = [](const Candidate& a, const Candidate& b) {
++        return a.id == b.id && a.cost == b.cost && a.proposal == b.proposal;
++    };
++    return synthesis::repair::first(Candidate{}, patches, apply, validate,
++                                    [](const Candidate& c) { return c.cost; }, budget, hash, equal);
++}
++} // namespace firestone::repair
+diff --git a/firestone/tests/consumer/CMakeLists.txt b/firestone/tests/consumer/CMakeLists.txt
+index df8f55b..49ff260 100644
+--- a/firestone/tests/consumer/CMakeLists.txt
++++ b/firestone/tests/consumer/CMakeLists.txt
+@@ -4,7 +4,7 @@ enable_testing()
+ set(CMAKE_CXX_STANDARD 17)
+ set(CMAKE_CXX_STANDARD_REQUIRED ON)
+ set(CMAKE_CXX_EXTENSIONS OFF)
+-find_package(Firestone 0.1 CONFIG REQUIRED COMPONENTS ir rewrite trs eqsat cps memory object sema diag type vm bignum compute concurrency gfx intrin isel isched regalloc lr dsl synth meta simd)
++find_package(Firestone 0.1 CONFIG REQUIRED COMPONENTS ir rewrite trs eqsat cps memory object sema diag repair repair_synth type vm bignum compute concurrency gfx intrin isel isched regalloc lr dsl synth meta simd)
+ add_executable(consumer main.cpp)
+ target_link_libraries(consumer PRIVATE Firestone::firestone)
+ add_executable(vm_consumer vm.cpp)
+@@ -18,6 +18,11 @@ add_executable(codegen_consumer codegen.cpp)
+ target_link_libraries(codegen_consumer PRIVATE Firestone::isel Firestone::isched)
+ add_executable(regalloc_consumer regalloc.cpp)
+ target_link_libraries(regalloc_consumer PRIVATE Firestone::regalloc)
++add_executable(repair_consumer ../repair.cpp)
++target_link_libraries(repair_consumer PRIVATE Firestone::repair)
++add_executable(repair_synth_consumer ../repair_synth.cpp)
++target_link_libraries(repair_synth_consumer PRIVATE Firestone::repair_synth)
++set_target_properties(repair_synth_consumer PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+ add_executable(diag_consumer ../diag.cpp)
+ target_link_libraries(diag_consumer PRIVATE Firestone::diag)
+ add_executable(lr_consumer lr.cpp)
+@@ -42,6 +47,6 @@ endforeach()
+ add_library(meta_header_check OBJECT ${meta_header_sources})
+ target_link_libraries(meta_header_check PRIVATE Firestone::meta)
+ 
+-foreach(consumer_target IN ITEMS consumer vm_consumer foundation_consumer trs_consumer codegen_consumer regalloc_consumer diag_consumer lr_consumer dsl_consumer synth_consumer simd_consumer)
++foreach(consumer_target IN ITEMS consumer vm_consumer foundation_consumer trs_consumer codegen_consumer regalloc_consumer diag_consumer repair_consumer repair_synth_consumer lr_consumer dsl_consumer synth_consumer simd_consumer)
+   add_test(NAME ${consumer_target} COMMAND ${consumer_target})
+ endforeach()
+diff --git a/firestone/tests/repair.cpp b/firestone/tests/repair.cpp
+new file mode 100644
+index 0000000..6b500fe
+--- /dev/null
++++ b/firestone/tests/repair.cpp
+@@ -0,0 +1,227 @@
++#include <librepair/LibRepair.hpp>
++#include <iostream>
++
++using namespace firestone;
++using namespace firestone::repair;
++using diag::ValidationStatus;
++
++namespace {
++#define CHECK(...) do { if (!(__VA_ARGS__)) throw std::runtime_error(std::string("repair.cpp:") + std::to_string(__LINE__) + ": " #__VA_ARGS__); } while (false)
++template<class F> void invalid(F f) {
++    try { f(); } catch (const std::invalid_argument&) { return; }
++    throw std::runtime_error("expected invalid_argument");
++}
++void names_and_rules() {
++    CHECK(edit_distance("coutn", "count").distance == 1);
++    CHECK(edit_distance("coutn", "count", 100, false).distance == 2);
++    CHECK(edit_distance("kitten", "sitting").distance == 3);
++    CHECK(edit_distance("", "abc").distance == 3);
++    CHECK(!edit_distance("abcdef", "abcdef", 5).distance);
++    CHECK(edit_distance("a", "b", 1).distance == 1);
++    sema::SymbolTable symbols;
++    symbols.declare(0, {"count", ir::Type::integer(), false, 1});
++    auto child = symbols.child(0);
++    symbols.declare(child, {"court", ir::Type::pointer(), false, 2});
++    auto visible = visible_names(symbols, child);
++    CHECK(visible.size() == 2);
++    diag::SourceManager source; source.add("main", "coutn");
++    diag::SourceSpan span{"main", 0, 5};
++    auto report = repair_typo(source, span, visible, {2, ir::Type::integer(), false});
++    CHECK(report.status == SearchStatus::Found && report.results.size() == 1);
++    CHECK(report.results[0].proposal.edits[0].replacement == "count");
++    CHECK(repair_typo(source, span, visible, {2, ir::Type::integer(), false}, {0, 10, 100, 3, 10}).status == SearchStatus::Limit);
++    CHECK(repair_typo(source, span, visible, {2, ir::Type::integer(), false}, {5, 0, 100, 3, 10}).status == SearchStatus::Limit);
++    diag::Diagnostic diagnostic("name.undefined", diag::Severity::Error, "undefined", span);
++    diag::RepairEngine engine;
++    engine.add_provider("typo", typo_provider([visible](const auto&, const auto&) { return visible; },
++                                             {2, ir::Type::integer(), false}));
++    engine.add_validator("expected", [](const auto&, const auto& changed, const auto&, const auto&) {
++        return diag::ValidationEvidence{changed.file("main").text() == "count" ? ValidationStatus::Pass : ValidationStatus::Fail, "resolved"};
++    });
++    auto candidates = engine.repair(source, diagnostic);
++    CHECK(candidates.candidates.size() == 1 && candidates.candidates[0].state == diag::RepairState::Validated);
++    CHECK(source.file("main").text() == "coutn");
++    RuleBank rules;
++    rules.add(literal_rule("rename", "name.undefined", "coutn", "count", "resolve typo", diag::Applicability::MachineApplicable));
++    invalid([&] { rules.add(literal_rule("rename", "name.undefined", "coutn", "count", "duplicate")); });
++    CHECK(rules.propose(source, diagnostic).results.size() == 1);
++    CHECK(rules.propose(source, {"different", diag::Severity::Error, "undefined", span}).results.empty());
++    CHECK(rules.propose(source, {"name.undefined", diag::Severity::Error, "undefined", diag::SourceSpan{"main", 0, 3}}).results.empty());
++    auto rule_provider = rules.provider();
++    CHECK(rule_provider(source, diagnostic, 1).size() == 1);
++}
++void tokens_and_rewrites() {
++    auto grammar = lr::readEBNF("statement = 'a' ';' | 'b' ';';");
++    lr::LRParser parser(grammar);
++    auto a = grammar.findTerminal("a").value(), b = grammar.findTerminal("b").value(), semi = grammar.findTerminal(";").value();
++    auto report = repair_tokens(parser, {a}, {a, b, semi});
++    CHECK(report.status == SearchStatus::Found && report.edit_cost == 1 && report.minimum_cost_known);
++    CHECK(report.results == std::vector<Tokens>{{a, semi}});
++    auto empty = repair_tokens(parser, {}, {a, b, semi});
++    CHECK(empty.edit_cost == 2 && empty.results.size() == 2 && empty.minimum_cost_known);
++    CHECK(repair_tokens(parser, {a, semi}, {a, b, semi}).status == SearchStatus::AlreadyValid);
++    CHECK(repair_tokens(parser, {a}, {semi}, {64, 1, 1000, 3, 10}).status == SearchStatus::Limit);
++    CHECK(repair_tokens(parser, {}, {a, b, semi}, {64, 100, 1000, 1, 10}).status == SearchStatus::Exhausted);
++    invalid([&] { (void)repair_tokens(parser, {grammar.eof()}, {a}); });
++    diag::SourceManager source; source.add("main", "a");
++    diag::Diagnostic d("syntax", diag::Severity::Error, "expected semicolon", diag::SourceSpan{"main", 1, 1});
++    auto provider = token_provider(parser, [=](const auto&, const auto&) -> std::optional<TokenRepairTask> {
++        return TokenRepairTask{{"main", 0, 1}, {a}, {semi}, [=](const Tokens& tokens) -> std::optional<std::string> {
++            std::string result;
++            for (auto token : tokens) {
++                if (token == a) result += 'a'; else if (token == semi) result += ';'; else return {};
++            }
++            return result;
++        }};
++    });
++    auto result = provider(source, d, 4);
++    CHECK(result.size() == 1 && result.front().proposal.edits.front().replacement == "a;");
++    diag::RepairEngine engine; engine.add_provider("tokens", provider);
++    engine.add_validator("parse", [=](const auto&, const auto& after, const auto&, const auto&) {
++        Tokens tokens;
++        for (auto c : after.file("main").text()) {
++            if (c == 'a') tokens.push_back(a); else if (c == ';') tokens.push_back(semi);
++            else return diag::ValidationEvidence{ValidationStatus::Fail, "lexical"};
++        }
++        return diag::ValidationEvidence{parser.accepts(tokens) ? ValidationStatus::Pass : ValidationStatus::Fail, "parsed"};
++    });
++    CHECK(engine.repair(source, d).candidates.front().state == diag::RepairState::Validated);
++
++    source.replace("main", "a+0");
++    auto term = rewrite::parse("(+ a 0)");
++    std::vector<rewrite::Rule> rules{{"zero", rewrite::parse("(+ ?x 0)"), rewrite::parse("?x")},
++                                     {"guard", rewrite::parse("(+ ?x 0)"), rewrite::parse("other"),
++                                      [](const auto&) { return false; }}};
++    auto printer = [](const rewrite::Term& t) -> std::optional<std::string> {
++        if (t.children.empty()) return t.op;
++        return {};
++    };
++    auto rewrites = repair_rewrites(source, {{{"main", 0, 3}, term}}, rules, printer);
++    CHECK(rewrites.status == SearchStatus::Found && rewrites.results.size() == 1);
++    CHECK(rewrites.results[0].proposal.edits[0].replacement == "a");
++    CHECK(term == rewrite::parse("(+ a 0)"));
++    CHECK(repair_rewrites(source, {{{"main", 0, 3}, term}}, rules, printer, {64, 10, 0, 3, 10}).status == SearchStatus::Limit);
++}
++void localization_and_constraints() {
++    std::vector<CoverageCase> coverage{{false, {"bug", "common"}}, {false, {"bug"}},
++                                       {true, {"common", "safe"}}, {true, {"safe"}}};
++    for (auto metric : {SpectrumMetric::Ochiai, SpectrumMetric::Tarantula, SpectrumMetric::Jaccard, SpectrumMetric::DStar2}) {
++        auto ranks = localize_faults(coverage, metric);
++        CHECK(ranks.size() == 3 && ranks[0].id == "bug" && ranks[0].failing_hits == 2);
++        CHECK(ranks.back().id == "safe" && ranks.back().score == 0);
++    }
++    CHECK(localize_faults({{true, {"x"}}}).empty());
++    std::vector<RepairConstraint> constraints{{"hard", 1, true}, {"expensive", 5, false}, {"cheap", 1, false}};
++    auto oracle = [](const std::vector<std::string>& disabled) {
++        CHECK(std::find(disabled.begin(), disabled.end(), "hard") == disabled.end());
++        return diag::ValidationEvidence{disabled.empty() ? ValidationStatus::Fail : ValidationStatus::Pass, "consistent"};
++    };
++    auto report = localize_constraints(constraints, oracle);
++    CHECK(report.status == SearchStatus::Found && report.minimum_proven && report.results.size() == 1);
++    CHECK(report.results[0].disabled == std::vector<std::string>{"cheap"} && report.results[0].cost == 1);
++    auto unknown = localize_constraints(constraints, [](const auto& disabled) {
++        if (disabled.empty()) return diag::ValidationEvidence{ValidationStatus::Fail, "conflict"};
++        if (disabled == std::vector<std::string>{"cheap"}) return diag::ValidationEvidence{ValidationStatus::Unknown, "timeout"};
++        return diag::ValidationEvidence{ValidationStatus::Pass, "consistent"};
++    });
++    CHECK(unknown.status == SearchStatus::Unknown && !unknown.minimum_proven && !unknown.results.empty());
++    CHECK(localize_constraints(constraints, oracle, {64, 1, 100, 3, 10}).status == SearchStatus::Limit);
++    CHECK(localize_constraints({{"hard", 1, true}}, oracle).status == SearchStatus::Exhausted);
++    CHECK(localize_constraints(constraints, [](const auto&) { return diag::ValidationEvidence{ValidationStatus::Pass, "consistent"}; }).status == SearchStatus::AlreadyValid);
++    invalid([&] { (void)localize_constraints({{"x", 0, false}}, oracle); });
++
++    diag::SourceManager sources; sources.add("source", "bad");
++    diag::Diagnostic d("type", diag::Severity::Error, "conflict", diag::SourceSpan{"source", 0, 3});
++    auto provider = constraint_provider([constraints, oracle](const auto& snapshot, const auto&) -> std::optional<ConstraintRepairTask> {
++        auto edit = diag::make_edit(snapshot, {"source", 0, 3}, "good");
++        return ConstraintRepairTask{constraints, oracle, [edit](const auto& relaxation) -> std::optional<diag::FixIt> {
++            if (relaxation.disabled != std::vector<std::string>{"cheap"}) return {};
++            return diag::fix("repair conflicting type expression", {edit}, diag::Applicability::MachineApplicable);
++        }};
++    });
++    auto candidates = provider(sources, d, 4);
++    CHECK(candidates.size() == 1 && candidates[0].cost == 1);
++    CHECK(candidates[0].proposal.applicability == diag::Applicability::MaybeIncorrect);
++    CHECK(diag::preview_fix(sources, candidates[0].proposal).sources->file("source").text() == "good");
++}
++void mutation_and_minimize() {
++    diag::SourceManager source; source.add("main", "a b"); source.add("other", "c");
++    diag::Diagnostic d("mutation", diag::Severity::Error, "change", diag::SourceSpan{"main", 0, 1});
++    std::vector<MutationSite> sites{{"x", {"main", 0, 1}, {"X", "X", "a"}}, {"y", {"main", 2, 3}, {"Y"}}};
++    auto report = mutate_sites(source, sites);
++    CHECK(report.status == SearchStatus::Found && report.results.size() == 3);
++    auto combined = std::find_if(report.results.begin(), report.results.end(), [](const auto& c) { return c.proposal.edits.size() == 2; });
++    CHECK(combined != report.results.end() && combined->cost == 2);
++    auto preview = diag::preview_fix(source, combined->proposal);
++    CHECK(preview && preview.sources->file("main").text() == "X Y");
++    auto required = sites; required[0].optional = required[1].optional = false;
++    CHECK(mutate_sites(source, required).results.size() == 1);
++    CHECK(mutate_sites(source, sites, {64, 100, 1000, 1, 10}).results.size() == 2);
++    CHECK(mutate_sites(source, sites, {64, 100, 0, 3, 10}).status == SearchStatus::Limit);
++    auto overlapping = sites; overlapping[1].span = {"main", 0, 2};
++    CHECK(mutate_sites(source, overlapping).results.size() == 2);
++    auto multi = sites; multi[1].span = {"other", 0, 1};
++    CHECK(mutate_sites(source, multi).results.size() == 3);
++    auto validate = [](const auto&, const auto& changed, const auto&, const auto&) {
++        return diag::ValidationEvidence{changed.file("main").text().front() == 'X' ? ValidationStatus::Pass : ValidationStatus::Fail, "target behavior"};
++    };
++    auto reduced = minimize_repair(source, d, *combined, validate);
++    CHECK(reduced.status == SearchStatus::Found && reduced.single_edit_minimal && reduced.candidate->proposal.edits.size() == 1);
++    CHECK(diag::preview_fix(source, reduced.candidate->proposal).sources->file("main").text() == "X b");
++    auto limited = minimize_repair(source, d, *combined, validate, 1);
++    CHECK(limited.status == SearchStatus::Limit && limited.candidate->proposal.edits.size() == 2 && !limited.single_edit_minimal);
++    CHECK(source.file("main").text() == "a b");
++
++    auto diagnostic_validator = diagnostic_regression_validator([](const auto& s) -> std::optional<diag::Diagnostics> {
++        diag::Diagnostics out;
++        if (s.file("main").text().front() != 'X') out.emplace_back("mutation", diag::Severity::Error, "change");
++        return out;
++    });
++    CHECK(diagnostic_validator(source, *preview.sources, d, *combined).status == ValidationStatus::Pass);
++    auto cases = case_validator({{"unknown", [](const auto&) { return diag::ValidationEvidence{ValidationStatus::Unknown, "missing"}; }},
++                                  {"fail", [](const auto&) { return diag::ValidationEvidence{ValidationStatus::Fail, "failed"}; }}});
++    CHECK(cases(source, *preview.sources, d, *combined).status == ValidationStatus::Fail);
++}
++Scalar integer(std::int64_t n) { return Scalar{n}; }
++void expressions() {
++    ExpressionTask task;
++    task.variables = {{"a", ScalarType::Integer}, {"b", ScalarType::Integer}};
++    task.constants.clear();
++    task.operators = {ir::Opcode::Gt, ir::Opcode::Select};
++    task.examples = {{{integer(3), integer(1)}, integer(3)}, {{integer(1), integer(3)}, integer(3)},
++                     {{integer(-3), integer(-1)}, integer(-1)}, {{integer(0), integer(0)}, integer(0)}};
++    auto result = synthesize_expression(task, {64, 4096, 100000, 3, 10});
++    CHECK(result.status == SearchStatus::Found && !result.results.empty());
++    CHECK(result.results.front().text.find('?') != std::string::npos && result.results.front().nodes == 6);
++    CHECK(result.results.front().observations == std::vector<Scalar>({integer(3), integer(3), integer(-1), integer(0)}));
++    CHECK(synthesize_expression(task, {64, 100, 1, 3, 10}).status == SearchStatus::Limit);
++    task.maximum_nodes = 2;
++    CHECK(synthesize_expression(task).results.empty());
++    ExpressionTask overflow;
++    overflow.variables = {{"x", ScalarType::Integer}};
++    overflow.constants = {integer(1)};
++    overflow.operators = {ir::Opcode::Add};
++    overflow.maximum_nodes = 3;
++    overflow.examples = {{{integer(std::numeric_limits<std::int64_t>::max())}, integer(0)}, {{integer(1)}, integer(2)}};
++    CHECK(synthesize_expression(overflow).results.empty());
++    overflow.examples.clear(); invalid([&] { (void)synthesize_expression(overflow); });
++
++    ExpressionTask arithmetic;
++    arithmetic.variables = {{"x", ScalarType::Integer}};
++    arithmetic.constants = {integer(1)};
++    arithmetic.operators = {ir::Opcode::Add, ir::Opcode::Sub};
++    arithmetic.examples = {{{integer(1)}, integer(2)}, {{integer(5)}, integer(6)}, {{integer(-2)}, integer(-1)}};
++    diag::SourceManager source; source.add("expr", "x");
++    diag::Diagnostic d("wrong", diag::Severity::Error, "wrong expression", diag::SourceSpan{"expr", 0, 1});
++    auto provider = expression_provider([arithmetic](const auto&, const auto&) -> std::optional<ExpressionRepairTask> {
++        return ExpressionRepairTask{{"expr", 0, 1}, arithmetic};
++    });
++    auto candidates = provider(source, d, 4);
++    CHECK(!candidates.empty() && candidates[0].proposal.edits[0].replacement.find('+') != std::string::npos);
++    CHECK(source.file("expr").text() == "x");
++}
++}
++int main() {
++    try { names_and_rules(); tokens_and_rewrites(); localization_and_constraints(); mutation_and_minimize(); expressions(); return 0; }
++    catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
++}
+diff --git a/firestone/tests/repair_synth.cpp b/firestone/tests/repair_synth.cpp
+new file mode 100644
+index 0000000..b835415
+--- /dev/null
++++ b/firestone/tests/repair_synth.cpp
+@@ -0,0 +1,28 @@
++#include <librepair/synth/SynthBridge.hpp>
++#include <iostream>
++using namespace firestone;
++
++int main() {
++    try {
++        diag::SourceManager sources; sources.add("a", "x");
++        diag::SourceSpan span{"a", 0, 1};
++        diag::Diagnostic diagnostic{"wrong", diag::Severity::Error, "wrong expression", span};
++        std::vector<diag::RepairCandidate> patches{
++            repair::make_candidate(sources, span, "y", "expensive", "replace x", 10),
++            repair::make_candidate(sources, span, "z", "cheap", "replace x", 1),
++            repair::make_candidate(sources, span, "!", "bad", "bad replacement", 0)
++        };
++        diag::RepairEngine engine;
++        engine.add_validator("accepted-syntax", [](const auto&, const auto& after, const auto&, const auto&) {
++            return diag::ValidationEvidence{after.file("a").text() == "!" ? diag::ValidationStatus::Fail : diag::ValidationStatus::Pass, "syntax"};
++        });
++        auto outcome = repair::select_with_libsynth(sources, diagnostic, patches, engine, {20, 20, 100, 100, 0});
++        if (outcome.status != repair::synthesis::SearchStatus::Found || !outcome.candidate ||
++            outcome.candidate->id != "cheap" || sources.file("a").text() != "x") throw std::runtime_error("selection failed");
++        auto bounded = repair::select_with_libsynth(sources, diagnostic, patches, engine, {0, 20, 100, 100, 0});
++        if (bounded.status != repair::synthesis::SearchStatus::Limit || bounded.candidate) throw std::runtime_error("budget failed");
++        auto undecided = repair::select_with_libsynth(sources, diagnostic, patches, diag::RepairEngine{}, {20, 20, 100, 100, 0});
++        if (undecided.status != repair::synthesis::SearchStatus::Unknown || undecided.candidate) throw std::runtime_error("unverified candidate accepted");
++        return 0;
++    } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
++}
