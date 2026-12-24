@@ -18,6 +18,7 @@ if(NOVOSTONE_PCC_REQUIRE_SATIE AND NOT NOVOSTONE_PCC_USE_SATIE)
 endif()
 
 add_subdirectory(MLVM)
+add_subdirectory(SequentIR)
 
 foreach(component IN ITEMS Datalog CCDB DatabaseBasedIR QueryBasedIR SpeculativeIR CostCC PCC ActionSemantics)
   add_library(novostone_${component} ${component}/${component}.cpp)

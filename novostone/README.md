@@ -25,6 +25,7 @@ or Pascal interpreters and LaTeX documents.
 | `Novostone::PCC` / `PCC` | Deterministic constrained rewrite artifacts, SMT-LIB2 obligations for all built-in rewrites, and abstract and x86-64 SysV register-allocation checks | Proof-carrying optimization vertical slice |
 | `Novostone::PCCPackage` / `PCC` (optional) | Signed source-level packages, independent proof replay, and a verifier for OpenSSH forced-command deployment | Authenticated proof distribution |
 | `Novostone::ActionSemantics` / `ActionSemantics` | `.acsem` parser, generated AST/visitor, validated action equations, five synthesis targets | Mosses and Watt's Action Semantics |
+| `Novostone::SequentIR` / [SequentIR](SequentIR/README.md) | Typed normalized cuts, linear/affine contexts, target scheduling, C89/Python generation and native scripting APIs | Sequent-calculus compiler IR |
 
 Dependency order:
 

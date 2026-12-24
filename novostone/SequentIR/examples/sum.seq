@@ -1,0 +1,36 @@
+sequent 1
+func sum u32
+join entry n:u32
+  jump loop n 0
+join loop i:u32 acc:u32
+  cut gt i 0 -> again:bool
+  branch again body i acc | done acc
+join body i:u32 acc:u32
+  cut add acc i -> next:u32
+  cut sub i 1 -> prev:u32
+  jump loop prev next
+join done result:u32
+  return result
+end
+func resource u32
+join entry n:u32
+  cut acquire n -> res:lin:u32
+  cut gt n 0 -> test:bool
+  branch test yes res | no res
+join yes a:lin:u32
+  cut release a -> n:u32
+  return n
+join no a:lin:u32
+  cut release a -> n:u32
+  return n
+end
+func constant u32
+join entry
+  cut add 20 22 -> val:u32
+  return val
+end
+func wrap u32
+join entry x:u32
+  cut add x 1 -> y:u32
+  return y
+end
