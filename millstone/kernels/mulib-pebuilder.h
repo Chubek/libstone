@@ -180,3 +180,24 @@ mulib_pebuilder_text (mulib_buffer_t *out, const void *p, size_t n,
   return ok;
 }
 #endif
+
+/** @file mulib-pebuilder.h
+ * @brief Compute aligned PE section raw and virtual extents.
+ * Bounded static-inline C11 API; see manual/binary-toolchain.md. */
+#ifndef MULIB_PEBUILDER_BINARY_TOOLCHAIN_H
+#define MULIB_PEBUILDER_BINARY_TOOLCHAIN_H
+#include <stddef.h>
+#include <stdint.h>
+#include <limits.h>
+#include <string.h>
+#include <stdio.h>
+#include "mulib-binalign.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+static inline int mulib_pebuilder_extent(uint64_t bytes,uint64_t files,uint64_t file_align,uint64_t section_align,uint64_t *raw,uint64_t *virt){return raw&&virt&&mulib_binalign_up(files,file_align,raw)&&mulib_binalign_up(bytes,section_align,virt);}
+#ifdef __cplusplus
+}
+#endif
+#endif

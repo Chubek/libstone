@@ -79,3 +79,23 @@ extern "C"
 }
 #endif
 #endif
+
+/** @file mulib-bitpack.h
+ * @brief Insert a bounded bit field.
+ * Bounded static-inline C11 API; see manual/binary-toolchain.md. */
+#ifndef MULIB_BITPACK_BINARY_TOOLCHAIN_H
+#define MULIB_BITPACK_BINARY_TOOLCHAIN_H
+#include <stddef.h>
+#include <stdint.h>
+#include <limits.h>
+#include <string.h>
+#include <stdio.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+static inline int mulib_bitpack_insert(uint64_t *p,unsigned shift,unsigned bits,uint64_t v){if(!p||!bits||bits>64||shift>64-bits)return 0;uint64_t mask=UINT64_MAX>>(64-bits);if(v>mask)return 0;*p=(*p&~(mask<<shift))|(v<<shift);return 1;}
+#ifdef __cplusplus
+}
+#endif
+#endif

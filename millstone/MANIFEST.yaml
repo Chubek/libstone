@@ -7,9 +7,9 @@ inspiration:
 - ctl (user-supplied)
 - klib (user-supplied)
 license: MIT
-module_count: 2422
+module_count: 2540
 implemented_module_count: 1653
-bounded_module_count: 769
+bounded_module_count: 887
 modules:
 - name: affine
   header: kernels/mulib-affine.h
@@ -18999,6 +18999,1187 @@ modules:
   dependencies: [deflate, adler32, buffer]
   status: implemented
   test: tests/test_gitkat_kernels.c
+- name: binspan
+  header: kernels/mulib-binspan.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Checked range and addition"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: bincursor
+  header: kernels/mulib-bincursor.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Endian integer cursor"
+  dependencies: ["binspan"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: binview
+  header: kernels/mulib-binview.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Borrowed binary slices"
+  dependencies: ["binspan"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: binalign
+  header: kernels/mulib-binalign.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Power-of-two alignment"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: binpatch
+  header: kernels/mulib-binpatch.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Checked nonoverlapping batch patch (source must not alias destination)"
+  dependencies: ["binspan"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: binlayout
+  header: kernels/mulib-binlayout.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Sequential aligned placement"
+  dependencies: ["binalign"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: binstream
+  header: kernels/mulib-binstream.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Exact callback streaming"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: leb128
+  header: kernels/mulib-leb128.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Unsigned and signed LEB128"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: strtab
+  header: kernels/mulib-strtab.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Bounded deduplicating string table"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: objtarget
+  header: kernels/mulib-objtarget.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Target format and machine validation"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: objsection
+  header: kernels/mulib-objsection.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Section extent validation"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: objsegment
+  header: kernels/mulib-objsegment.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Load segment extent validation"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: objfragment
+  header: kernels/mulib-objfragment.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Fragment range validation"
+  dependencies: ["objsection", "binspan"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: objatom
+  header: kernels/mulib-objatom.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Named fragment containment"
+  dependencies: ["objfragment"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: symbinding
+  header: kernels/mulib-symbinding.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Symbol precedence (undefined, weak, common, strong)"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: symvisibility
+  header: kernels/mulib-symvisibility.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "ELF visibility propagation"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: objmodel
+  header: kernels/mulib-objmodel.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Borrowed common model and validation"
+  dependencies: ["objtarget", "objsection"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: symresolve
+  header: kernels/mulib-symresolve.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Resolve named globals by binding"
+  dependencies: ["objmodel", "symbinding"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: objvalidate
+  header: kernels/mulib-objvalidate.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Check relocation fields against section bounds"
+  dependencies: ["objmodel"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: objmerge
+  header: kernels/mulib-objmerge.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Rebase symbol and relocation indices for concatenation"
+  dependencies: ["objmodel"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: objtransform
+  header: kernels/mulib-objtransform.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Remap section indices"
+  dependencies: ["objmodel"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: objgraph
+  header: kernels/mulib-objgraph.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Directed dependency reachability"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: symversion
+  header: kernels/mulib-symversion.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Explicit version matching"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: symalias
+  header: kernels/mulib-symalias.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Alias chain resolution"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: symindex
+  header: kernels/mulib-symindex.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Sorted name lookup"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: symintern
+  header: kernels/mulib-symintern.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Symbol interning"
+  dependencies: ["strtab"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: symmangle
+  header: kernels/mulib-symmangle.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Itanium source-name encoding without types"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: symdemangle
+  header: kernels/mulib-symdemangle.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Decode Itanium unqualified source names"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: symexport
+  header: kernels/mulib-symexport.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Filter defined externally visible symbols"
+  dependencies: ["objmodel"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: relocdesc
+  header: kernels/mulib-relocdesc.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Scalar relocation descriptor"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: relocexpr
+  header: kernels/mulib-relocexpr.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Evaluate modulo-64 ABS, PC and base-relative expressions"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: reloccheck
+  header: kernels/mulib-reloccheck.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Signed and unsigned field range"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: relocfield
+  header: kernels/mulib-relocfield.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Checked endian scalar patch and scaling"
+  dependencies: ["relocdesc", "reloccheck"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: relocpair
+  header: kernels/mulib-relocpair.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "RISC-V rounded HI20 and LO12 split"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: relocamd64
+  header: kernels/mulib-relocamd64.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Selected ELF scalar relocations (unsupported type rejected)"
+  dependencies: ["relocfield", "relocexpr"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: reloci386
+  header: kernels/mulib-reloci386.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Selected ELF scalar relocations (unsupported type rejected)"
+  dependencies: ["relocfield", "relocexpr"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: relocaarch64
+  header: kernels/mulib-relocaarch64.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Selected ELF scalar relocations (unsupported type rejected)"
+  dependencies: ["relocfield", "relocexpr"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: relocarm
+  header: kernels/mulib-relocarm.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Selected ELF scalar relocations (unsupported type rejected)"
+  dependencies: ["relocfield", "relocexpr"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: relocriscv
+  header: kernels/mulib-relocriscv.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Selected ELF scalar relocations (unsupported type rejected)"
+  dependencies: ["relocfield", "relocexpr"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: elf32
+  header: kernels/mulib-elf32.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "ELF header validation and multi-section ET_REL serialization"
+  dependencies: ["objmodel", "binalign", "binlayout"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: elf64
+  header: kernels/mulib-elf64.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "ELF header validation and multi-section ET_REL serialization"
+  dependencies: ["objmodel", "binalign", "binlayout"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: elfphdr
+  header: kernels/mulib-elfphdr.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "ELF64 little-endian program header serialization"
+  dependencies: ["objsegment"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: elfdynamic
+  header: kernels/mulib-elfdynamic.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "ELF64 dynamic entry serialization"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: elfhash
+  header: kernels/mulib-elfhash.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "System V ELF symbol hash"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: gnuhash
+  header: kernels/mulib-gnuhash.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "GNU ELF symbol hash"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: elfversion
+  header: kernels/mulib-elfversion.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Decode version index and hidden flag"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: elfnote
+  header: kernels/mulib-elfnote.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Read next ELF note in specified endianness (4-byte alignment)"
+  dependencies: ["bincursor", "binview", "binalign"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: elfrelr
+  header: kernels/mulib-elfrelr.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Decode RELR words into relocation addresses"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: elfcompress
+  header: kernels/mulib-elfcompress.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Read ELF compressed-section headers (payload decompression supplied by caller)"
+  dependencies: ["bincursor"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: coffreloc
+  header: kernels/mulib-coffreloc.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Ordinary COFF relocation record reader"
+  dependencies: ["bincursor"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: coffsymbol
+  header: kernels/mulib-coffsymbol.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Read ordinary COFF symbol name (inline or string table)"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: coffbigobj
+  header: kernels/mulib-coffbigobj.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Validate bigobj signature class ID and read section count"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: peimports
+  header: kernels/mulib-peimports.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Decode PE32 or PE32+ ordinal thunk"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: peexports
+  header: kernels/mulib-peexports.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Validate named export ordinal index"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: macholoadcmd
+  header: kernels/mulib-macholoadcmd.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Read bounded Mach-O load command"
+  dependencies: ["bincursor", "binview"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: machoreloc
+  header: kernels/mulib-machoreloc.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Decode nonscattered little-endian Mach-O relocation"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: machofat
+  header: kernels/mulib-machofat.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Read big-endian universal binary slice (fat32 or fat64)"
+  dependencies: ["bincursor", "binview"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: wasmobj
+  header: kernels/mulib-wasmobj.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Read Wasm section envelope with unsigned LEB size"
+  dependencies: ["bincursor", "binview", "leb128"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: ar
+  header: kernels/mulib-ar.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Ordinary Unix ar iteration and fixed header writing"
+  dependencies: ["bincursor", "binview", "binspan"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: arthin
+  header: kernels/mulib-arthin.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Detect GNU thin archive and resolve a safe relative member spelling"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: arindex
+  header: kernels/mulib-arindex.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "GNU 32-bit archive symbol index lookup"
+  dependencies: ["bincursor"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: ranlib
+  header: kernels/mulib-ranlib.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Encode GNU 32-bit archive index from names and member offsets"
+  dependencies: ["arindex"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: arselect
+  header: kernels/mulib-arselect.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Find first unselected archive member defining unresolved symbol"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: libgroup
+  header: kernels/mulib-libgroup.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Iterate archive group callbacks to convergence with budget"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: libresolve
+  header: kernels/mulib-libresolve.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Construct a conventional static or shared library basename"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: soname
+  header: kernels/mulib-soname.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Match a shared library basename with optional numeric suffix"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: implib
+  header: kernels/mulib-implib.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Parse COFF short import object header and payload"
+  dependencies: ["binview"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: libdeps
+  header: kernels/mulib-libdeps.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Transitive shared library dependency reachability"
+  dependencies: ["objgraph"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: linklayout
+  header: kernels/mulib-linklayout.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Aligned output section placement with maximum extent"
+  dependencies: ["binlayout"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: linkregion
+  header: kernels/mulib-linkregion.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Allocate bounded aligned MEMORY region space"
+  dependencies: ["binalign"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: linkaddress
+  header: kernels/mulib-linkaddress.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Translate VMA into LMA within a region"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: linkexpr
+  header: kernels/mulib-linkexpr.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Checked unsigned binary linker expression operator"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: linkwildcard
+  header: kernels/mulib-linkwildcard.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Glob matching for section names (* and ?)"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: linkorder
+  header: kernels/mulib-linkorder.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Stable sort indices by explicit priority"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: linkconstraints
+  header: kernels/mulib-linkconstraints.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Check address range, alignment and forbidden overlaps"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: linkoverlay
+  header: kernels/mulib-linkoverlay.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Compute maximum VMA footprint and consecutive LMA offsets"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: linkmap
+  header: kernels/mulib-linkmap.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Emit a single deterministic map entry"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: linkassert
+  header: kernels/mulib-linkassert.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Assert link-time numeric condition with diagnostic"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: got
+  header: kernels/mulib-got.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Assign stable GOT entry offsets by symbol ID"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: plt
+  header: kernels/mulib-plt.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "AMD64 eager PLT jump through RIP-relative GOT slot"
+  dependencies: ["reloccheck"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: dynsym
+  header: kernels/mulib-dynsym.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Serialize ELF64 dynamic symbol entry"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: dynreloc
+  header: kernels/mulib-dynreloc.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Serialize ELF64 RELA entries"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: lazybind
+  header: kernels/mulib-lazybind.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Resolve and populate caller-owned lazy binding slots (serialized caller)"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: linktls
+  header: kernels/mulib-linktls.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Layout static TLS blocks with alignment"
+  dependencies: ["binlayout"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: tlsdesc
+  header: kernels/mulib-tlsdesc.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Serialize a 64-bit TLS descriptor pair"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: ifunc
+  header: kernels/mulib-ifunc.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Invoke explicitly supplied indirect function resolver"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: initarray
+  header: kernels/mulib-initarray.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Run trusted constructor or destructor callbacks in order"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: relro
+  header: kernels/mulib-relro.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Compute full-page protectable interior of a relocated range"
+  dependencies: ["binalign"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: comdat
+  header: kernels/mulib-comdat.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Select first prevailing COMDAT signature (ELF ANY policy)"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: sectiongc
+  header: kernels/mulib-sectiongc.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Mark sections reachable from supplied roots"
+  dependencies: ["objgraph"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: icf
+  header: kernels/mulib-icf.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Find equal relocation-free code bodies (caller determines eligibility)"
+  dependencies: ["binview"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: constmerge
+  header: kernels/mulib-constmerge.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Find an identical constant at an aligned pool offset"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: stringmerge
+  header: kernels/mulib-stringmerge.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Find a string suffix in a NUL-terminated string pool"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: relax
+  header: kernels/mulib-relax.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Bounded fixed-point relaxation callback"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: branchrange
+  header: kernels/mulib-branchrange.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Check signed scaled branch displacement"
+  dependencies: ["reloccheck"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: thunk
+  header: kernels/mulib-thunk.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "AMD64 absolute indirect jump thunk (14 bytes)"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: veneer
+  header: kernels/mulib-veneer.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "AArch64 absolute veneer using x16 and literal load"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: lto
+  header: kernels/mulib-lto.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Versioned callback for compiler-supplied LTO transformation"
+  dependencies: ["binview"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: dwarf
+  header: kernels/mulib-dwarf.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Read DWARF 32/64 initial unit length and bounded payload"
+  dependencies: ["bincursor", "binview"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: dwarfdie
+  header: kernels/mulib-dwarfdie.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Read a DIE abbreviation code (zero closes sibling list)"
+  dependencies: ["bincursor", "leb128"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: dwarfabbrev
+  header: kernels/mulib-dwarfabbrev.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Read abbreviation header and child flag"
+  dependencies: ["dwarfdie"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: dwarfline
+  header: kernels/mulib-dwarfline.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "DWARF special-opcode line/address register advance"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: dwarfexpr
+  header: kernels/mulib-dwarfexpr.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Evaluate bounded DWARF literal, constu, plus, minus and stack-value subset"
+  dependencies: ["leb128"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: dwarfrange
+  header: kernels/mulib-dwarfrange.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Lookup address in half-open range table"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: ehframe
+  header: kernels/mulib-ehframe.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Read .eh_frame CIE/FDE record envelope (DWARF32)"
+  dependencies: ["bincursor", "binview"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: cfi
+  header: kernels/mulib-cfi.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Apply primary DW_CFA_advance_loc instruction"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: unwind
+  header: kernels/mulib-unwind.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Walk frame chain through trusted bounded memory callback"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: codeview
+  header: kernels/mulib-codeview.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Read length-prefixed CodeView record and kind"
+  dependencies: ["bincursor", "binview"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: linkdigest
+  header: kernels/mulib-linkdigest.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Deterministic FNV-1a 64-bit change fingerprint (not cryptographic)"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: linkcache
+  header: kernels/mulib-linkcache.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Byte-exact cached input comparison (digest is prefilter only)"
+  dependencies: ["binview", "linkdigest"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: linkdirty
+  header: kernels/mulib-linkdirty.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Propagate dirty state along dependent edges"
+  dependencies: ["objgraph"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: linkslots
+  header: kernels/mulib-linkslots.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Fit incremental content into an existing address reservation"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: linkdelta
+  header: kernels/mulib-linkdelta.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Find next contiguous changed byte span in equal-length images"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: linkparallel
+  header: kernels/mulib-linkparallel.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Deterministically partition independent jobs among workers"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: jitlink
+  header: kernels/mulib-jitlink.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Patch resolved AMD64 relocation fields in JIT image"
+  dependencies: ["relocamd64"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: jitmemory
+  header: kernels/mulib-jitmemory.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Executable page state transition via caller platform callback"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: jitsymbol
+  header: kernels/mulib-jitsymbol.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Lookup caller-managed runtime symbol registrations"
+  dependencies: []
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+- name: linkplugin
+  header: kernels/mulib-linkplugin.h
+  manual: manual/binary-toolchain.md
+  implementation: static-inline
+  purpose: "Versioned synchronous link extension callback"
+  dependencies: ["objmodel"]
+  status: bounded
+  example: examples/mulib-binary-toolchain.c
+  test: tests/test-binary-toolchain.c
+
+
 project_files:
 - file: examples/mkinitramfs.c
   purpose: Build a reproducible initramfs from a static executable.

@@ -85,3 +85,8 @@ commands and links to module manuals. To select just these tests after building:
 ```sh
 ctest --test-dir tests/build -R '^mulib_test_data_' --output-on-failure
 ```
+
+## Binary toolchain primitives
+
+Run `make check-binary-toolchain` for the 120 binary toolchain module
+checks and the aligned-layout and AMD64 relocation example.

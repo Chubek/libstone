@@ -300,3 +300,8 @@ build/proxy-live: tests/proxy-live.c $(HEADERS) | build
 
 check-proxy-live: build/proxy-live
 	./build/proxy-live
+
+.PHONY: check-binary-toolchain
+check-binary-toolchain: build/test-binary-toolchain build/mulib-binary-toolchain
+	./build/test-binary-toolchain
+	./build/mulib-binary-toolchain
