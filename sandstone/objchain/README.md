@@ -30,11 +30,11 @@ make
 make check
 ```
 
-The Makefile builds the native library, CLI and two example plugins.
+The Makefile builds the native library, CLI and linker plugins.
 It does not enable Xtl, CCAMR, the viewer or elfutils. CMake builds the
 viewer only when TTyPack headers are available; set
 `OBJCHAIN_TTYPACK_INCLUDE` to an external checkout or
-`OBJCHAIN_BUILD_VIEWER=OFF` to disable discovery. The example plugins
+`OBJCHAIN_BUILD_VIEWER=OFF` to disable discovery. The linker plugins
 are enabled by default via `OBJCHAIN_BUILD_PLUGINS`. To build as part
 of Sandstone, enable `SANDSTONE_BUILD_OBJCHAIN`; enable the ObjChain
 Xtl/test switches separately as needed. Standalone `core` and `xtl`
@@ -63,6 +63,7 @@ See [native output and incremental SDK](SDK.md#native-dynamic-output-and-repeate
 | `link-static ENTRY OUTPUT INPUT.o...` | Lay out load segments, resolve references, and emit a freestanding ELF executable with a non-executable stack. |
 | `link-static-gc ENTRY OUTPUT INPUT.o...` | Drop unreachable allocated sections before native linking. |
 | `link-plugin PLUGIN MODE ENTRY|- OUTPUT INPUT... [-- TOOL OPTIONS...]` | Invoke an explicit versioned linker plugin. |
+| `kernel-ld PLUGIN -o OUTPUT [LD-ARGS...]` | Run the native AMD64 kernel link plugin with ordered linker arguments. |
 | `link-spec PLAN.txl OUTPUT` | Evaluate a trusted Xtl plan for either native link mode. |
 | `link-script SCRIPT.ld OUTPUT` | Link a native static image from a GNU-style input script. |
 | `objchain-link-ccamr PLAN.lua OUTPUT` | Evaluate a CCAMR link plan for either native link mode. |
@@ -129,6 +130,9 @@ Paths are relative to the script directory. A bare `-lanswer` looks for
 searches the declared directories in order, then the script directory.
 Use `objchain host-link ld -T layout.ld -o program start.o` for section
 placement, `GROUP`, or other GNU linker directives.
+
+For Linux kernel builds, use the [kernel linker plugin](SDK.md#linux-kernel-linker-plugin).
+It is intended for replaying post-compilation AMD64 kernel link commands.
 
 The equivalent CCAMR plan returns a table:
 

@@ -12,7 +12,7 @@ option(OBJCHAIN_WITH_XTL "Enable executable Xtl object specifications" "${_oc_st
 option(OBJCHAIN_WITH_CCAMR "Build the CCAMR link-plan tool" OFF)
 set(OBJCHAIN_TTYPACK_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/ttypack/include" CACHE PATH "TTyPack headers")
 option(OBJCHAIN_BUILD_VIEWER "Build interactive viewer when TTyPack is available" ON)
-option(OBJCHAIN_BUILD_PLUGINS "Build sample linker plugins" ON)
+option(OBJCHAIN_BUILD_PLUGINS "Build linker plugins" ON)
 option(OBJCHAIN_BUILD_TESTS "Build and register ObjChain tests" "${_oc_standalone}")
 set(OBJCHAIN_DWARF "AUTO" CACHE STRING "Enable DWARF source lookup: AUTO, ON, or OFF")
 set_property(CACHE OBJCHAIN_DWARF PROPERTY STRINGS AUTO ON OFF)
@@ -115,12 +115,23 @@ if(OBJCHAIN_BUILD_PLUGINS)
         set_target_properties(objchain_${_plugin} PROPERTIES PREFIX "" OUTPUT_NAME "objchain-${_plugin}" C_STANDARD 11)
         install(TARGETS objchain_${_plugin} LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/objchain")
     endforeach()
+    add_library(objchain_kernel MODULE plugins/kernel.c plugins/kernel_inputs.c plugins/kernel_partial.c
+        plugins/kernel_script.c plugins/kernel_image.c plugins/kernel_build_id.c)
+    target_link_libraries(objchain_kernel PRIVATE objchain_lib)
+    target_link_options(objchain_kernel PRIVATE "LINKER:--as-needed")
+    target_compile_options(objchain_kernel PRIVATE -Wall -Wextra -Wpedantic)
+    set_target_properties(objchain_kernel PROPERTIES PREFIX "" OUTPUT_NAME "objchain-kernel"
+        C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    install(TARGETS objchain_kernel LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/objchain")
 endif()
 
 # The wrapper names are intentionally distinct from the compiled tools.
 set(_oc_wrapper_names objchain-dump objchain-to-sexp objchain-from-sexp
     objchain-spec objchain-link-rel objchain-link-static objchain-link-spec
     objchain-host-link)
+if(TARGET objchain_kernel)
+    list(APPEND _oc_wrapper_names objchain-kernel-ld)
+endif()
 if(TARGET objchain-objdump)
     list(APPEND _oc_wrapper_names objchain-view)
 endif()

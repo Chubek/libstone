@@ -114,6 +114,9 @@ void oc_plan_free(OcLinkPlan *);
 int oc_archive_open(OcArchive *,const OcBytes *,const char *,OcError *);
 int oc_archive_member(const OcArchive *,size_t,OcBytes *);
 void oc_archive_free(OcArchive *);
+/* Preserve input section contributions while merging a checked, compatible
+ * object into an existing link and updating its global symbol index. */
+int oc_transfer_object(OcObject *,OcIndex *,const OcObject *,OcError *);
 int oc_combine(OcObject *,const char *const *,size_t,const char *,OcError *);
 int oc_static_object_ex(const char *,const char *,const OcObject *,const ObjChainStaticOptions *,OcError *);
 int oc_static_object(const char *,const char *,const OcObject *,OcError *);

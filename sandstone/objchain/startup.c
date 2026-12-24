@@ -19,6 +19,7 @@ static int usage(FILE *f) {
           "       objchain link-static ENTRY OUTPUT INPUT.o...\n"
           "       objchain link-static-gc ENTRY OUTPUT INPUT.o...\n"
           "       objchain link-plugin PLUGIN MODE ENTRY|- OUTPUT INPUT... [-- TOOL OPTIONS...]\n"
+          "       objchain kernel-ld PLUGIN -o OUTPUT [LD-ARGS...]\n"
           "       objchain link-dynamic ENTRY|- OUTPUT OBJECT... [-- NEEDED...]\n"
           "       objchain emit-text elf32|macho64|coff64 SYMBOL RAW OUTPUT\n"
           "       objchain host-link TOOL [TOOL-ARGS...]\n",f);
@@ -46,6 +47,57 @@ static int source(const char *path, const char *text, OcError *error) {
     if (printf("%s:%u:%u\n", location.file, location.line, location.column) < 0 || fflush(stdout))
         return oc_error(error, "could not write output");
     return 0;
+}
+
+static int kernel_ld(const char *plugin, char *const *argv, size_t count, OcError *error) {
+    if (count == 1 && (!strcmp(argv[0], "--version") || !strcmp(argv[0], "-v"))) {
+        return puts("ObjChain native Linux kernel linker (AMD64)") == EOF
+                   ? oc_error(error, "could not write version") : 0;
+    }
+
+    const char **options = calloc(count + 1, sizeof *options);
+    if (!options) return oc_error(error, "out of memory");
+    const char *output = NULL;
+    size_t kept = 0;
+    int operands = 0, rc = -1;
+    for (size_t i = 0; i < count; ++i) {
+        const char *arg = argv[i];
+        if (!operands && (!strcmp(arg, "-o") || !strcmp(arg, "--output"))) {
+            if (i + 1 == count || !*argv[i + 1]) {
+                oc_error(error, "missing filename after %s", arg);
+                goto done;
+            }
+            output = argv[++i];
+        } else if (!operands && !strncmp(arg, "--output=", 9)) {
+            output = arg + 9;
+        } else if (!operands && !strncmp(arg, "-o", 2) && strcmp(arg, "-omagic") &&
+                   strncmp(arg, "-oformat", 8) && strncmp(arg, "-orphan-handling", 16)) {
+            output = arg + 2;
+        } else {
+            options[kept++] = arg;
+            if (!strcmp(arg, "--"))
+                operands = 1;
+            if (!operands && i + 1 < count &&
+                (!strcmp(arg, "-T") || !strcmp(arg, "--script") ||
+                 !strcmp(arg, "-e") || !strcmp(arg, "--entry") ||
+                 !strcmp(arg, "-u") || !strcmp(arg, "--undefined") ||
+                 !strcmp(arg, "-m") || !strcmp(arg, "-z") ||
+                 !strcmp(arg, "-Map") || !strcmp(arg, "--orphan-handling")))
+                options[kept++] = argv[++i];
+        }
+    }
+    if (!output || !*output) {
+        oc_error(error, "kernel links require an output path (-o OUTPUT)");
+        goto done;
+    }
+
+    ObjChainError diagnostic;
+    rc = objchain_plugin_link(plugin, OBJCHAIN_LINK_EXEC, NULL, output,
+                              NULL, 0, options, kept, &diagnostic);
+    if (rc) oc_error(error, "%s", diagnostic.message);
+done:
+    free(options);
+    return rc;
 }
 
 int main(int argc,char **argv) {
@@ -105,6 +157,8 @@ int main(int argc,char **argv) {
             split<argc?(const char *const *)(argv+split+1):NULL,
             split<argc?(size_t)(argc-split-1):0,&error);
         if(rc) oc_error(&e,"%s",error.message);
+    } else if(!strcmp(cmd,"kernel-ld") && argc>=4) {
+        rc=kernel_ld(argv[2],argv+3,(size_t)(argc-3),&e);
     } else if(!strcmp(cmd,"host-link") && argc>=3) {
         rc=oc_host_link(argv[2],argv+2,&e);
     } else {
@@ -112,7 +166,8 @@ int main(int argc,char **argv) {
            !strcmp(cmd,"source") ||
            !strcmp(cmd,"from-sexp") || !strcmp(cmd,"spec") ||
            !strcmp(cmd,"link-spec") || !strcmp(cmd,"link-script") || !strcmp(cmd,"link-rel") ||
-           !strcmp(cmd,"link-static") || !strcmp(cmd,"link-static-gc") || !strcmp(cmd,"link-plugin") || !strcmp(cmd,"host-link"))
+           !strcmp(cmd,"link-static") || !strcmp(cmd,"link-static-gc") || !strcmp(cmd,"link-plugin") ||
+           !strcmp(cmd,"kernel-ld") || !strcmp(cmd,"host-link"))
             fprintf(stderr,"objchain: wrong number of arguments for '%s'\n",cmd);
         else
             fprintf(stderr,"objchain: unknown command '%s'\n",cmd);

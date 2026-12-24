@@ -5,7 +5,7 @@
 
 /* Keep input contributions distinct; final section layout is the host
  * linker's job. Only symbol indices, not section offsets, are rewritten. */
-static int transfer(OcObject *out,OcIndex *names,const OcObject *in,OcError *e) {
+int oc_transfer_object(OcObject *out,OcIndex *names,const OcObject *in,OcError *e) {
     uint32_t *map=calloc(in->ny+1,sizeof *map);
     uint32_t *sections=calloc(in->ns+1,sizeof *sections);
     if(!map || !sections) {
@@ -93,7 +93,7 @@ static int transfer_bytes(OcObject *out,OcIndex *names,const char *path,
     }
     if(!rc && (input.machine!=out->machine || input.elf_flags!=out->elf_flags))
         rc=oc_error(error,"%s: ELF target or ABI flags differ from first input",path);
-    if(!rc) rc=transfer(out,names,&input,error);
+    if(!rc) rc=oc_transfer_object(out,names,&input,error);
     oc_free(&input);
     return rc;
 }
@@ -232,7 +232,7 @@ int objchain_session_link(ObjChainSession *s,const char *const *paths,size_t cou
         if(out.machine!=c->parsed.machine || out.elf_flags!=c->parsed.elf_flags) {
             oc_error(&e,"incompatible incremental inputs"); goto done;
         }
-        if(transfer(&out,&names,&c->parsed,&e)) goto done;
+        if(oc_transfer_object(&out,&names,&c->parsed,&e)) goto done;
     }
     rc=oc_static_object(output,entry,&out,&e);
 done:

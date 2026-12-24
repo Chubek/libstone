@@ -1,0 +1,3 @@
+#!/bin/sh
+: "${OBJCHAIN_KERNEL_PLUGIN:?set OBJCHAIN_KERNEL_PLUGIN to the path to objchain-kernel.so}"
+exec "${OBJCHAIN_BIN:-objchain}" kernel-ld "$OBJCHAIN_KERNEL_PLUGIN" "$@"

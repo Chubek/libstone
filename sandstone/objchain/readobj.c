@@ -87,10 +87,14 @@ int oc_elf_read_bytes(const char *path,const OcBytes *bytes,OcObject *o,OcError 
                 goto format;
             continue;
         }
+        /* Fixed-size PROGBITS records need not be mergeable. Linux objtool,
+         * for example, emits .static_call_sites with its record size set. */
+        int fixed_progbits=s.sh_type==SHT_PROGBITS && s.sh_entsize &&
+                           !(s.sh_size%s.sh_entsize);
         if(!oc_target_section(tmp.machine,s.sh_type) || s.sh_link || s.sh_info ||
            (s.sh_flags&(SHF_GROUP|SHF_LINK_ORDER|SHF_INFO_LINK)) ||
            (s.sh_entsize && !(s.sh_flags&SHF_MERGE) && s.sh_type!=SHT_INIT_ARRAY &&
-            s.sh_type!=SHT_FINI_ARRAY && s.sh_type!=SHT_PREINIT_ARRAY))
+             s.sh_type!=SHT_FINI_ARRAY && s.sh_type!=SHT_PREINIT_ARRAY && !fixed_progbits))
             { oc_error(e,"%s: unsupported section %zu (type %u)",path,i,s.sh_type); goto end; }
         const char *n=name_at(&b,sh[h.e_shstrndx],s.sh_name);
         if(!n) goto format;

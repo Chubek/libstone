@@ -71,3 +71,9 @@ if(TARGET objchain_driver AND TARGET objchain_lto)
         "${CMAKE_C_COMPILER}" "$<TARGET_FILE:objchain_driver>" "$<TARGET_FILE:objchain_lto>")
     set_tests_properties(objchain_plugins PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+if(TARGET objchain_kernel)
+    add_test(NAME objchain_kernel_link COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/kernel_link.py" "$<TARGET_FILE:objchain>"
+        "${CMAKE_C_COMPILER}" "$<TARGET_FILE:objchain_kernel>")
+    set_tests_properties(objchain_kernel_link PROPERTIES SKIP_RETURN_CODE 77)
+endif()

@@ -111,7 +111,9 @@ version, name and synchronous link callback, defined in
 `objchain_plugin.h`. The host provides a shell-free process runner and
 native relocatable/static linker. Request fields identify the link mode,
 entry symbol, output, private staging directory, input paths and optional
-arguments. The plugin owns temporary files it creates. ObjChain publishes
+arguments. An invocation may supply only options when a plugin takes an
+ordered argument vector containing both paths and flags. The plugin owns
+temporary files it creates. ObjChain publishes
 a successful regular output by atomic rename and removes its staging tree.
 An ABI mismatch or failure leaves the prior output untouched. Plugins run
 as trusted native code with the same permissions as ObjChain.
@@ -154,12 +156,62 @@ are `rel`, `static`, `shared`, `pie`, and `exec`. For normal executable
 startup, constructors and libc, use `exec` or `pie` with entry `-`.
 For a cross-target use the matching compiler driver and ABI flags.
 
+### Linux kernel linker plugin
+
+`objchain-kernel.so` links AMD64 ELF objects in-process. Use it with objects from
+a non-LTO Linux kernel build. It preserves the order of object and archive
+arguments, including archive groups and whole-archive scopes. For final ELF
+output, pass the generated kernel linker script with `-T` or `--script`.
+
+Run from the existing kernel build directory so paths in the captured link
+command and thin archives resolve as they did in the build. For example, a
+relocatable link with a built-in archive is:
+
+```sh
+/path/to/objchain kernel-ld /path/to/objchain-kernel.so \
+    -m elf_x86_64 -r -o vmlinux.o --whole-archive vmlinux.a --no-whole-archive
+```
+
+For a final link, replay the linker arguments from a verbose Kbuild log. Keep
+the target flags, generated script, and generated objects, and provide an
+explicit `-o` destination. For example, a `tinyconfig` build can be linked
+with:
+
+```sh
+/path/to/objchain kernel-ld /path/to/objchain-kernel.so \
+    -m elf_x86_64 -z noexecstack -z max-page-size=0x200000 \
+    --build-id=sha1 --orphan-handling=warn \
+    --script=arch/x86/kernel/vmlinux.lds -o vmlinux \
+    --whole-archive vmlinux.a .vmlinux.export.o init/version-timestamp.o \
+    --no-whole-archive --start-group --end-group
+```
+
+Kbuild's kallsyms, BTF, and boot image packaging are separate steps. A kernel
+that uses kallsyms needs the same sequence of links and symbol generation it
+would use with another linker.
+
+The `objchain-kernel-ld` wrapper selects the plugin from `OBJCHAIN_KERNEL_PLUGIN`
+and the executable from `OBJCHAIN_BIN` (default: `objchain` on `PATH`). Use it
+to replay linker invocations without repeating the plugin path. Kbuild's
+configure-time linker identification recognizes GNU ld and LLD; the wrapper
+reports ObjChain's own identity.
+
+ObjChain stages the primary output beside its destination and publishes it only
+on success. A map requested with `-Map` is a separate output.
+
+The plugin has relinked a non-LTO x86-64 Linux `tinyconfig` build and booted a
+serial-console variant to userspace in QEMU. It supports retaining relocations
+with `--emit-relocs`. Other architectures, LTO objects, linker-driven section
+garbage collection, and arbitrary GNU linker scripts are outside this scope.
+The existing ObjChain input and object size limits apply.
+
 ## Tests
 
 `make check` builds and executes the original core tests plus object
 construction, JIT execution, common-symbol handling, native section GC,
 GOT linking, cross-target relocation-byte checks, COMDAT delegation, TLS
-and PIE linking, staged failure handling, and actual GCC LTO.
+and PIE linking, staged failure handling, actual GCC LTO, and the Linux kernel
+linker plugin's ordered arguments and ELF output.
 
 ## Native dynamic output and repeated links
 

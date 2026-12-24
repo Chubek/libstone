@@ -27,10 +27,29 @@ with tempfile.TemporaryDirectory() as work:
     run(cc,"-c","one.S"); run(cc,"-c","two.S"); run(cc,"-c","pick.c")
     run(binary,"link-plugin",driver,"exec","-","comdat","pick.o","one.o","two.o","--",cc,"-Wl,--gc-sections")
     run("./comdat",expected=42)
+    # An options-only request can carry positional operands among linker flags.
+    for parent in ("- staging", "@ staging"):
+        pathlib.Path(parent).mkdir()
+        output=f"{parent}/program"
+        run(binary,"link-plugin",driver,"exec","-",output,"--",cc,
+            "pick.o","-Wl,--start-group","one.o","two.o","-Wl,--end-group")
+        run(f"./{output}",expected=42)
+        assert not list(pathlib.Path(parent).glob(".objchain-plugin-*"))
     # The plugin stages outputs and leaves an old output intact after failure.
     pathlib.Path("old").write_bytes(b"keep")
     run(binary,"link-plugin",driver,"static","_start","old","missing.o","--",cc,expected=1)
+    empty=run(binary,"link-plugin",driver,"exec","-","old","--",expected=1)
+    assert b"invalid plugin link request" in empty.stderr
     assert pathlib.Path("old").read_bytes()==b"keep"
+    # A special destination is protected, while a symlink entry is replaceable.
+    os.mkfifo("sink")
+    special=run(binary,"link-plugin",driver,"exec","-","sink","pick.o","one.o","--",cc,expected=1)
+    assert b"destination is not a regular file or symlink" in special.stderr
+    pathlib.Path("alias").symlink_to("sink")
+    run(binary,"link-plugin",driver,"exec","-","alias","pick.o","one.o","--",cc)
+    assert pathlib.Path("sink").is_fifo()
+    assert not pathlib.Path("alias").is_symlink()
+    run("./alias",expected=42)
     assert not list(pathlib.Path(".").glob(".objchain-plugin-*"))
     # GCC is required for this particular sample. Test real slim LTO inputs.
     gcc=shutil.which("gcc")

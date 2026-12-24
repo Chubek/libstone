@@ -29,7 +29,8 @@ int objchain_plugin_link(const char *path,ObjChainLinkMode mode,const char *entr
                          ObjChainError *error) {
     OcError e={0}; ObjChainError plug_error={{0}};
     int rc=-1, staged=0; char *dir=NULL,*temp=NULL; void *handle=NULL;
-    if(!path || !*path || !output || !*output || !inputs || !n || (no && !options) ||
+    if(!path || !*path || !output || !*output || (!n && !no) ||
+       (n && !inputs) || (no && !options) ||
        mode<OBJCHAIN_LINK_REL || mode>OBJCHAIN_LINK_EXEC ||
        (mode==OBJCHAIN_LINK_STATIC && (!entry || !*entry))) {
         oc_error(&e,"invalid plugin link request"); goto done;
@@ -62,7 +63,12 @@ int objchain_plugin_link(const char *path,ObjChainLinkMode mode,const char *entr
     if(!dir || !temp) { oc_error(&e,"out of memory"); goto done; }
     const char *slash=strrchr(output,'/');
     size_t prefix=slash?(size_t)(slash-output+1):0;
-    memcpy(dir,output,prefix); strcpy(dir+prefix,".objchain-plugin-XXXXXX");
+    size_t offset=0;
+    /* A tool can interpret leading '-' and '@' as options or response files. */
+    if(prefix && (*output=='-' || *output=='@')) {
+        memcpy(dir,"./",2); offset=2;
+    }
+    memcpy(dir+offset,output,prefix); strcpy(dir+offset+prefix,".objchain-plugin-XXXXXX");
     if(!mkdtemp(dir)) { oc_error(&e,"cannot stage plugin output: %s",strerror(errno)); free(dir); dir=NULL; goto done; }
     staged=1;
     snprintf(temp,plen+48,"%s/output",dir);
@@ -75,6 +81,14 @@ int objchain_plugin_link(const char *path,ObjChainLinkMode mode,const char *entr
     struct stat st;
     if(lstat(temp,&st) || !S_ISREG(st.st_mode) || !st.st_size) {
         oc_error(&e,"plugin did not produce a regular nonempty output"); goto done;
+    }
+    if(lstat(output,&st)==0) {
+        if(!S_ISREG(st.st_mode) && !S_ISLNK(st.st_mode)) {
+            oc_error(&e,"cannot publish plugin output: destination is not a regular file or symlink");
+            goto done;
+        }
+    } else if(errno!=ENOENT) {
+        oc_error(&e,"cannot inspect plugin output destination: %s",strerror(errno)); goto done;
     }
     if(rename(temp,output)) { oc_error(&e,"cannot publish plugin output: %s",strerror(errno)); goto done; }
     rc=0;
