@@ -24,6 +24,8 @@ CORE(release,"memory.release")
 CORE(used,"memory.used")
 CORE(readmem,"memory.read")
 CORE(writemem,"memory.write")
+CORE(copymem,"memory.copy")
+CORE(alignmem,"memory.align_up")
 CORE(version,"version")
 CORE(libraries,"libraries")
 static int sink(seq_context *c,const char *s,seq_sink out,void *u){
@@ -110,7 +112,8 @@ int seq_register_stdlib(seq_context *c){
         {"std.memory.release",release},{"std.memory.used",used},{"std.memory.read",readmem},{"std.memory.write",writemem},
         {"std.version.get",version},{"std.library.list",libraries},{"std.text.length",text_length},
         {"std.math.sum",math_sum},{"std.bits.popcount",popcount},
-        {"std.text.utf8_length",text_utf8_length},{"std.text.trim",text_trim}
+        {"std.text.utf8_length",text_utf8_length},{"std.text.trim",text_trim},
+        {"std.memory.copy",copymem},{"std.memory.align_up",alignmem}
     };
     size_t i;for(i=0;i<sizeof(exports)/sizeof(exports[0]);++i)if(seq_register(c,exports[i].name,exports[i].fn))return 1;
     return 0;

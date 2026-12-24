@@ -1,19 +1,13 @@
-#include "sequentir/ir.hpp"
+#include "sequentir/scheduling.hpp"
 #include "worker2_verify.hpp"
+#ifdef SEQUENTIR_HAS_MLVM
+#include "mlvm_backend.hpp"
+#endif
 #include <algorithm>
 #include <set>
 #include <sstream>
 namespace sequentir {
 namespace {
-using Deps=std::vector<std::set<std::size_t>>;
-Deps deps(const Join& j) {
-    Deps d(j.cuts.size());std::map<std::string,std::size_t> def;std::optional<std::size_t> barrier;
-    for(std::size_t i=0;i<j.cuts.size();++i) {
-        const auto& c=j.cuts[i];for(const auto& a:c.args)if(auto k=def.find(a.text);k!=def.end())d[i].insert(k->second);
-        if(effectful(c)){if(barrier)d[i].insert(*barrier);barrier=i;}
-        def[c.into.name]=i;
-    }return d;
-}
 class SourceTarget final:public Target {
     std::string name_;
 public:
@@ -151,35 +145,19 @@ public:
     }
 };
 }
-std::unique_ptr<Target> target(const std::string& n){if(n=="c"||n=="python")return std::make_unique<SourceTarget>(n);throw Error("unknown target "+n);}
-std::unique_ptr<Backend> backend(const std::string& n){if(n=="c"||n=="python")return std::make_unique<SourceBackend>(n=="python");throw Error("unknown backend "+n);}
-Schedule schedule(const Program& p,const Target& t){
-    verify(p);Schedule s;
-    for(const auto& f:p.functions)for(const auto& j:f.joins){
-        auto d=deps(j);auto& result=s[f.name][j.name];std::vector<std::uint64_t> critical(d.size());
-        for(std::size_t i=d.size();i>0;--i){auto k=i-1;critical[k]+=std::max(1u,t.latency(j.cuts[k]));for(auto pred:d[k])critical[pred]=std::max(critical[pred],critical[k]);}
-        std::set<std::size_t> done;
-        while(done.size()<d.size()){
-            std::optional<std::size_t> best;
-            for(std::size_t i=0;i<d.size();++i)if(!done.count(i)&&std::includes(done.begin(),done.end(),d[i].begin(),d[i].end())&&(!best||critical[i]>critical[*best]))best=i;
-            if(!best)throw Error("cyclic cut dependencies");
-            result.order.push_back(*best);done.insert(*best);
-        }
-    }return s;
+std::unique_ptr<Target> target(const std::string& n){
+    if(n=="c"||n=="python")return std::make_unique<SourceTarget>(n);
+#ifdef SEQUENTIR_HAS_MLVM
+    if(n=="mlvm")return mlvm_backend::make_target();
+#endif
+    throw Error("unknown target "+n);
 }
-void verify_schedule(const Program& p,const Schedule& s){
-    verify(p);
-    for(const auto& f:p.functions){
-        const auto function=s.find(f.name);
-        if(function==s.end())throw Error("missing schedule for function "+f.name);
-        for(const auto& j:f.joins){
-            const auto join=function->second.find(j.name);
-            if(join==function->second.end())throw Error("missing schedule for join "+f.name+"/"+j.name);
-            const auto& order=join->second.order;auto d=deps(j);std::set<std::size_t> done;
-            if(order.size()!=d.size())throw Error("invalid schedule size");
-            for(auto i:order){if(i>=d.size()||done.count(i)||!std::includes(done.begin(),done.end(),d[i].begin(),d[i].end()))throw Error("invalid schedule dependency");done.insert(i);}
-        }
-    }
+std::unique_ptr<Backend> backend(const std::string& n){
+    if(n=="c"||n=="python")return std::make_unique<SourceBackend>(n=="python");
+#ifdef SEQUENTIR_HAS_MLVM
+    if(n=="mlvm")return mlvm_backend::make_backend();
+#endif
+    throw Error("unknown backend "+n);
 }
 void Backend::select(const Program& p,const Target& t,Schedule& s)const{
     verify_schedule(p,s);
@@ -207,7 +185,20 @@ void Backend::allocate(const Program& p,Schedule& s)const{
         }
     }
 }
-std::string compile(const Program& p,const Target& t,const Backend& b){auto s=schedule(p,t);b.schedule(p,t,s);verify_schedule(p,s);b.select(p,t,s);b.allocate(p,s);return b.emit(p,t,s);}
+std::string compile(const Program& p,const Target& t,const Backend& b){return compile(p,t,b,{});}
+std::string compile(const Program& p,const Target& t,const Backend& b,const PipelineOptions& options){
+    Schedule s;
+    if(options.scheduler){
+        verify(p);
+        s=options.scheduler(p,t);
+        verify_schedule(p,s);
+    }else s=schedule(p,t);
+    b.schedule(p,t,s);
+    verify_schedule(p,s);
+    b.select(p,t,s);
+    b.allocate(p,s);
+    return b.emit(p,t,s);
+}
 void Registry::analysis(std::string n,Analysis a){if(!a||!analyses_.emplace(std::move(n),std::move(a)).second)throw Error("invalid or duplicate analysis");}
 void Registry::transformation(std::string n,Rewrite r){if(!r||!rewrites_.emplace(std::move(n),std::move(r)).second)throw Error("invalid or duplicate rewrite");}
 void Registry::add_target(std::shared_ptr<Target> t){if(!t)throw Error("null target");auto n=t->name();if(!targets_.emplace(n,std::move(t)).second)throw Error("duplicate target");}

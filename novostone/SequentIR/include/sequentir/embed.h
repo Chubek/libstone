@@ -27,6 +27,10 @@ int seq_memory_write(seq_context *, uint64_t region, size_t offset,
                      const void *bytes, size_t length);
 int seq_memory_read(seq_context *, uint64_t region, size_t offset, size_t length,
                     seq_sink, void *user);
+/* Copy a snapshot of the source range. Overlapping ranges in one region are
+ * allowed. If either range is invalid, the destination is unchanged. */
+int seq_memory_copy(seq_context *, uint64_t destination, size_t destination_offset,
+                    uint64_t source, size_t source_offset, size_t length);
 void seq_set_sink(seq_context *, seq_sink, void *);
 int seq_send(seq_context *, const char *, size_t);
 int seq_register_stdlib(seq_context *);

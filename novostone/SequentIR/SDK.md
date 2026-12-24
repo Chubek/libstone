@@ -13,6 +13,10 @@ serialization both reject text larger than 8 MiB; see
 `deserialize_binary`. The version-1 envelope contains the `SQIR` magic, an
 eight-byte big-endian payload length and canonical text. The complete envelope
 and its text payload are bounded independently; see the header for limits.
+The same header provides `serialize_json` and `deserialize_json` for
+[structural JSON v1](spec/serialization.md). `analyze_control_flow` in
+`sequentir/analysis.hpp` returns the scalar control-flow graph, reachability,
+and immediate dominators.
 
 `evaluate(program, function, arguments, fuel, foreign)` verifies first, then
 executes using u32 values. Fuel defaults to one million and is shared by
@@ -20,6 +24,11 @@ recursive calls; each join entry and cut costs one unit. The optional foreign
 callback receives the external declaration and its argument values. It is
 required if execution reaches an external call. Bool arguments and results
 must be 0 or 1. This is an interpreter, not a sandbox for callbacks.
+
+The [higher-order calculus](spec/Calculus.md) has a separate C++ AST and
+steppable interpreter in `sequentir/calculus.hpp`. Use `calculus::verify`,
+`calculus::evaluate`, or `calculus::Machine` to work with typed cuts and
+select the evaluation strategy.
 
 The standalone regression below tests the serialization and evaluator APIs
 without CMake or the optional adapters, from the repository root:
@@ -34,7 +43,9 @@ c++ -std=c++17 -I novostone/SequentIR/include -I . \
 ## C embedding and native extensions
 
 The C API is an isolated context with ABI version 1. Link the C++ static
-library with the C++ driver. Callbacks return zero for success, and return
+library with the C++ driver, libffi and the platform's dynamic loader
+library when needed (for example `-lffi -ldl` on Linux). The CMake target
+`Novostone::SequentIR` supplies these dependencies. Callbacks return zero for success, and return
 nonzero if an error occurred. Input is a NUL-terminated UTF-8 string.
 Output arrives through a byte-counted callback; memory is borrowed until the
 callback returns. A context is not thread-safe. Use one context per thread or
@@ -72,9 +83,9 @@ All standard libraries are registered with the same API in `stdlib/stdlib.c`.
 A C extension can invoke any of the core operations using `seq_core`, call
 other registered extensions with `seq_invoke`, or send bytes to the
 host-configured sink with `seq_send`. Register the sink using `seq_set_sink`.
-The ABI includes `seq_bind_foreign` for registering an interpreter callback
-for a declared external symbol. Dynamic loading is left to the embedding
-application.
+The ABI also supports [versioned extension descriptors, shared-library loading
+and typed scalar foreign calls](spec/NativeInterop.md). The existing
+`seq_bind_foreign` API continues to register interpreter callbacks.
 
 ### Standard libraries
 
@@ -99,6 +110,7 @@ For requests with a selector, a newline separates it from the IR or payload.
 | std.linear | resources | IR |
 | std.type | layout | type |
 | std.memory | allocate, release, used, read, write | byte size, region, empty, region offset + length/data |
+| std.memory | copy, align_up | destination region and offset, source region and offset, length; offset and alignment |
 | std.version | get | empty |
 | std.library | list | empty |
 | std.text | length, utf8_length, trim | text |
@@ -169,7 +181,9 @@ They do not change either interpreter's global standard library.
   Source `scripts/sequentir.tcl` to obtain the `seqir` namespace.
   The host must keep the context alive until the interpreter command is
   destroyed. When the enclosing CMake build provides an `xtl` target,
-  SequentIR builds the adapter and registers its tests.
+  SequentIR builds the adapter and registers its tests. For a standalone
+  build, set `-DSEQUENTIR_BUILD_XTL=ON` and point `CMAKE_PREFIX_PATH` at an
+  installed Xtl package if CMake cannot find it.
 
 Both scripting modules operate on canonical source. Analysis returns JSON
 facts; rewrite returns a new verified source string. This avoids exposing

@@ -4,11 +4,14 @@ A normalized, strict sequent-calculus IR for Novostone, with explicit cuts,
 named continuations, affine and linear value contexts, and a source-target
 compiler. The first dialect is a first-order scalar core. It trades a general
 classical proof language for a representation with straightforward CFG
-lowering. See [the semantics](spec/Semantics.md) for precise guarantees.
+lowering. See [the scalar semantics](spec/Semantics.md) for precise
+guarantees. The separate [higher-order calculus](spec/Calculus.md) provides
+a typed C++ AST and a step-by-step interpreter.
 
 ## Build and use
 
-From this directory, with a C++17 compiler, C11 compiler and Python 3.10+:
+From this directory, with a C++17 compiler, C11 compiler, libffi development
+files and Python 3.10+:
 
 ```sh
 make
@@ -16,6 +19,8 @@ make test
 build/seqir --help
 build/seqir verify examples/sum.seq
 build/seqir analyze examples/sum.seq
+build/seqir analyze --cfg examples/sum.seq
+build/seqir format --to json examples/sum.seq
 build/seqir schedule c examples/sum.seq
 build/seqir optimize examples/sum.seq
 build/seqir run examples/sum.seq sum 10
@@ -36,13 +41,17 @@ The CLI accepts `-` as the input file to read standard input. Diagnostics go
 to standard error. `seqir library NAME [FILE]` passes its input to the named
 native export and writes its output followed by a newline; some exports also
 send data to the configured sink (standard error).
-Inputs are limited to 8 MiB and cannot contain NUL bytes.
+Text and JSON inputs are limited to 8 MiB and cannot contain NUL bytes.
+The binary format allows an additional 12-byte header.
 
 The C target emits functions named `seq_NAME` using ANSI C89, with unsigned
 long parameters and results (portable modulo-2^32 arithmetic). The Python
 target emits Python 3 functions with the same names. Both translate joins
 to direct transfers (goto and a dispatch loop respectively). The host supplies
 the entry point. The reference evaluator runs named functions with a fuel bound.
+Build with `-DSEQUENTIR_BUILD_MLVM=ON` to enable `seqir compile mlvm FILE`
+for the [unrestricted scalar subset](spec/backends.md#mlvm). It emits
+binary CCIR for `mlvm verify` and `mlvm run`.
 
 ## Example
 
@@ -67,14 +76,15 @@ path. Resource qualifiers are independent of Firestone storage types.
 | API | Header / entry point |
 | --- | --- |
 | IR and embedding | `include/sequentir/ir.hpp`, `include/sequentir/embed.h` |
+| Higher-order calculus | `include/sequentir/calculus.hpp` |
 | Target | subclass `Target` for instruction selection and latency |
 | Backend | subclass `Backend` for scheduling, selection, allocation, emission |
-| Analysis | `analyze`, `Registry::analysis` |
+| Analysis | `analyze`, `analyze_control_flow` in `include/sequentir/analysis.hpp`, `Registry::analysis` |
 | Rewrite | `rewrite`, `Registry::transformation`, `fold_constants` |
-| Serialization | `parse`, `deserialize`, `serialize` |
+| Serialization | `parse`, `deserialize`, `serialize`, [JSON and binary codecs](spec/serialization.md) |
 | Memory | `layout`, bounded region-based `Memory` |
-| Interop | `External`, evaluator foreign callback, target symbol mapping |
-| Native Extension | versioned C ABI `seq_register`, `seq_invoke`, `seq_core`, sinks |
+| Interop | `External`, evaluator callbacks, [native scalar calls](spec/NativeInterop.md#typed-foreign-calls) |
+| Native Extension | `seq_register`, `seq_invoke`, `seq_core`, sinks, [extension descriptors and loading](spec/NativeInterop.md#extension-descriptor-version-1) |
 | Scripting | optional CCAMR and Xtl adapters and Lua/Tcl modules |
 
 A C++ embedder links `build/libsequentir.a` and includes both `include` and
@@ -95,9 +105,11 @@ The executable v1 dialect supports u32 and bool, direct and external calls,
 recursive and nonrecursive joins, branching, scalar resource introduction,
 transfer and elimination. This is a linear usage checker over a first-order
 core, not a fully general multiplicative/additive linear-logic theorem prover.
-First-class continuations, closures, products/sums, polymorphism,
-heap-valued IR, exception/control effects, call-by-need and machine-code
-backends remain future work. Resource tokens are scalar abstractions; external
+The higher-order calculus supports closures, continuations, products, sums,
+and several evaluation strategies through its C++ API. The scalar formats
+and compiled backends do not accept those constructs, and the calculus does
+not implement polymorphism, general linear logic, or heap values. Resource
+tokens are scalar abstractions; external
 functions must uphold declared resource contracts. Memory regions in the
 embedding API are not implicit runtime heap instructions. Source targets use
 local slot allocation, with physical register allocation delegated to the
@@ -105,19 +117,21 @@ downstream compiler or interpreter.
 
 ## Capability matrix
 
-These statuses describe the v1 scalar dialect, not general sequent calculus.
-“Verified” means covered by the project's tests, not formally proven.
+“Verified” means covered by the project's tests, not formally proven. The
+scope column distinguishes the scalar dialect from the higher-order API.
 
 | Capability | Status | Scope |
 | --- | --- | --- |
 | Scalar cuts, joins, branching and linear/affine checks | Verified | First-order `u32` and `bool` core |
 | Reference evaluator and C89/Python targets | Verified | Supported scalar constructs; selected differential tests |
-| Scheduling and local slots | Partial | Local scheduling and slots; physical register allocation is delegated |
-| Embedding and native libraries | Partial | Existing C API and scalar libraries; no general ownership or FFI runtime |
+| Scheduling and local slots | Partial | Configurable Firestone scheduling and local slots; physical register allocation is delegated |
+| Embedding and native libraries | Partial | Versioned extension loading and lifecycle; scalar standard libraries |
 | Typus, CCAMR and Xtl integration | Partial | Optional adapters and checks; not a complete language integration |
 | Text serialization | Verified | Version 1 text; parsing and serialization share an 8 MiB limit |
 | Versioned binary serialization | Partial | C++ API wraps canonical v1 text in a bounded binary envelope |
-| JSON serialization | Unsupported | No supported implementation |
-| Higher-order terms, general linear logic and evaluation strategies | Unsupported | No closures, general connectives, polymorphism or call-by-need |
-| MLVM or machine-code lowering | Unsupported | No supported backend |
-| General memory operations and native foreign calls | Unsupported | Embedding regions and callbacks are not IR heap operations or a general FFI |
+| JSON serialization | Verified | Bounded structural v1 format for the scalar program |
+| Higher-order terms and evaluation strategies | Verified | C++ AST; classical CBV/CBN, structured call-by-need and qualified CBV |
+| General linear logic and polymorphism | Unsupported | No general connectives, type quantification, or recursive types |
+| MLVM lowering | Verified | Optional CCIR backend for unrestricted scalars, branches, loops, and internal calls |
+| Machine-code lowering | Unsupported | No supported backend |
+| Memory and native foreign calls | Partial | Embedding regions and `u32` / `bool` C calls; no IR heap operations or aggregate FFI |

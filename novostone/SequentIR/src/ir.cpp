@@ -1,7 +1,7 @@
 #include "sequentir/ir.hpp"
+#include "sequentir/analysis.hpp"
 #include "firestone/libtype/TypeLayout.hpp"
 #include <algorithm>
-#include <cctype>
 #include <charconv>
 #include <deque>
 #include <locale>
@@ -16,8 +16,9 @@ constexpr std::size_t text_limit = 8 * 1024 * 1024;
 
 void require(bool ok,const std::string& msg) { if(!ok) throw Error(msg); }
 bool ident(const std::string& s) {
-    return !s.empty() && (std::isalpha(static_cast<unsigned char>(s[0])) || s[0]=='_')
-        && std::all_of(s.begin(),s.end(),[](unsigned char c){return std::isalnum(c)||c=='_';});
+    auto letter = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'; };
+    return !s.empty() && letter(s.front()) &&
+        std::all_of(s.begin() + 1, s.end(), [&](char c) { return letter(c) || (c >= '0' && c <= '9'); });
 }
 bool module_name(const std::string& s) {
     std::istringstream in(s); std::string part;
@@ -327,6 +328,88 @@ std::string Facts::json() const {
     std::ostringstream o;o<<"{\"functions\":"<<functions<<",\"joins\":"<<joins<<",\"cuts\":"<<cuts<<",\"edges\":"<<edges<<",\"linear\":"<<linear<<",\"affine\":"<<affine<<",\"effects\":"<<effects<<",\"uses\":{";
     bool first=true;for(const auto& kv:uses){if(!first)o<<',';first=false;o<<'\"'<<kv.first<<"\":"<<kv.second;}o<<"}}";return o.str();
 }
+namespace {
+void find_dominators(std::vector<JoinFlow>& joins) {
+    struct Visit { std::size_t join; std::size_t next = 0; };
+    std::vector<Visit> stack{{0}};
+    std::vector<std::size_t> postorder;
+    joins.front().reachable = true;
+    while (!stack.empty()) {
+        auto& current = stack.back();
+        const auto& successors = joins[current.join].successors;
+        if (current.next == successors.size()) {
+            postorder.push_back(current.join);
+            stack.pop_back();
+            continue;
+        }
+        auto next = successors[current.next++];
+        if (!joins[next].reachable) {
+            joins[next].reachable = true;
+            stack.push_back({next});
+        }
+    }
+
+    // Intersect known dominator chains in reverse postorder. This stores one
+    // parent per join, rather than a quadratic matrix of dominator sets.
+    std::vector<std::size_t> rank(joins.size());
+    for (std::size_t i = 0; i < postorder.size(); ++i) rank[postorder[i]] = i;
+    std::vector<std::optional<std::size_t>> parents(joins.size());
+    parents[0] = 0;
+    auto intersect = [&](std::size_t a, std::size_t b) {
+        while (a != b) {
+            if (rank[a] < rank[b]) a = *parents[a];
+            else b = *parents[b];
+        }
+        return a;
+    };
+
+    bool changed;
+    do {
+        changed = false;
+        for (auto at = postorder.rbegin() + 1; at != postorder.rend(); ++at) {
+            std::optional<std::size_t> parent;
+            for (auto pred : joins[*at].predecessors) {
+                if (!parents[pred]) continue;
+                parent = parent ? intersect(*parent, pred) : pred;
+            }
+            if (parent != parents[*at]) {
+                parents[*at] = parent;
+                changed = true;
+            }
+        }
+    } while (changed);
+    for (std::size_t i = 1; i < joins.size(); ++i) joins[i].immediate_dominator = parents[i];
+}
+}
+
+std::vector<FunctionFlow> analyze_control_flow(const Program& p) {
+    verify(p);
+    std::vector<FunctionFlow> functions;
+    functions.reserve(p.functions.size());
+    for (const auto& function : p.functions) {
+        FunctionFlow flow{function.name, {}};
+        flow.joins.reserve(function.joins.size());
+        std::map<std::string_view, std::size_t> ids;
+        for (const auto& join : function.joins) {
+            ids.emplace(join.name, flow.joins.size());
+            flow.joins.push_back({join.name, {}, {}, false, {}});
+        }
+        for (std::size_t from = 0; from < function.joins.size(); ++from) {
+            const auto& transfer = function.joins[from].exit;
+            auto add_edge = [&](const Edge& edge) {
+                auto to = ids.at(edge.target);
+                flow.joins[from].successors.push_back(to);
+                flow.joins[to].predecessors.push_back(from);
+            };
+            if (transfer.kind != Transfer::Kind::ret) add_edge(transfer.yes);
+            if (transfer.kind == Transfer::Kind::branch) add_edge(transfer.no);
+        }
+        find_dominators(flow.joins);
+        functions.push_back(std::move(flow));
+    }
+    return functions;
+}
+
 bool rewrite(Program& p,const Rewrite& r) {verify(p);auto copy=p; if(!r(copy))return false;verify(copy);p=std::move(copy);return true;}
 bool fold_constants(Program& p) {
     return rewrite(p,[](Program& q){

@@ -17,4 +17,10 @@ constexpr std::size_t binary_default_limit = binary_payload_limit + binary_heade
 
 std::string serialize_binary(const Program&, std::size_t max_bytes = binary_default_limit);
 Program deserialize_binary(std::string_view, std::size_t max_bytes = binary_default_limit);
+
+// Structural UTF-8 JSON v1. The input and output limits apply to the entire
+// document. Both operations verify the program; see spec/serialization.md.
+constexpr std::size_t json_document_limit = 8 * 1024 * 1024;
+std::string serialize_json(const Program&, std::size_t max_bytes = json_document_limit);
+Program deserialize_json(std::string_view, std::size_t max_bytes = json_document_limit);
 }
