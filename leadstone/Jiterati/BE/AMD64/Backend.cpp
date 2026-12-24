@@ -1,7 +1,7 @@
 #include "Backend.hpp"
+#include "AMD64.hpp"
 
 #include <cstring>
-#include <sstream>
 #include <stdexcept>
 #include <vector>
 
@@ -59,17 +59,27 @@ public:
 void* allocate_executable(std::vector<unsigned char> const& code, std::size_t& allocation_size) {
     allocation_size = code.size();
 #if defined(_WIN32)
-    void* memory = VirtualAlloc(nullptr, allocation_size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    void* memory = VirtualAlloc(nullptr, allocation_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!memory) throw std::runtime_error("VirtualAlloc failed for executable memory");
     std::memcpy(memory, code.data(), code.size());
+    DWORD old_protection = 0;
+    if (!VirtualProtect(memory, allocation_size, PAGE_EXECUTE_READ, &old_protection) ||
+        !FlushInstructionCache(GetCurrentProcess(), memory, code.size())) {
+        VirtualFree(memory, 0, MEM_RELEASE);
+        throw std::runtime_error("failed to make AMD64 code executable");
+    }
     return memory;
 #else
     long page_size = sysconf(_SC_PAGESIZE);
     if (page_size <= 0) page_size = 4096;
     allocation_size = ((code.size() + static_cast<std::size_t>(page_size) - 1) / static_cast<std::size_t>(page_size)) * static_cast<std::size_t>(page_size);
-    void* memory = mmap(nullptr, allocation_size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    void* memory = mmap(nullptr, allocation_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (memory == MAP_FAILED) throw std::runtime_error("mmap failed for executable memory");
     std::memcpy(memory, code.data(), code.size());
+    if (mprotect(memory, allocation_size, PROT_READ | PROT_EXEC) != 0) {
+        munmap(memory, allocation_size);
+        throw std::runtime_error("mprotect failed for executable memory");
+    }
     return memory;
 #endif
 }
@@ -85,44 +95,34 @@ CompiledFunction::Deleter executable_deleter() {
     };
 }
 
-bool is_param(Value value, std::size_t index) {
-    return value.is_vreg() && value.vreg_index() == index;
-}
-
-std::vector<unsigned char> compile_add_i32_two_args(Function& fn) {
-    auto* entry = fn.entry_block();
-    if (!entry) throw std::runtime_error("amd64 backend requires an entry block");
-    auto const& instructions = entry->instructions();
-    if (fn.param_count() == 2 && fn.ret_type() == Type::i32() && instructions.size() == 2) {
-        Instruction const* add = instructions[0];
-        Instruction const* ret = instructions[1];
-        if (add->opcode() == Opcode::Add && ret->opcode() == Opcode::Ret && ret->operands().size() == 1 &&
-            ret->operand(0).is_vreg() && ret->operand(0).vreg_index() == add->id() && add->operands().size() == 2 &&
-            is_param(add->operand(0), 0) && is_param(add->operand(1), 1)) {
-#if defined(_WIN32)
-            return { 0x89, 0xC8, 0x01, 0xD0, 0xC3 }; // mov eax, ecx; add eax, edx; ret
-#else
-            return { 0x89, 0xF8, 0x01, 0xF0, 0xC3 }; // mov eax, edi; add eax, esi; ret
-#endif
-        }
-    }
-    throw std::runtime_error("amd64 backend currently supports i32 add of two parameters for executable JIT compilation");
-}
-
 } // namespace
 
-std::unique_ptr<CompiledFunction> AMD64Backend::compile_function(Function& fn) {
-    auto code = compile_add_i32_two_args(fn);
+std::unique_ptr<CompiledFunction> amd64::install_code(MachineFunction const& fn) {
+#if !defined(__x86_64__) && !defined(_M_X64)
+    throw std::runtime_error("amd64: executable JIT requires an AMD64 host");
+#endif
+    auto code = emit_code(fn);
     std::size_t code_size = code.size();
     std::size_t allocation_size = 0;
+    auto deleter = executable_deleter();
     void* memory = allocate_executable(code, allocation_size);
-    auto result = std::make_unique<CompiledFunction>(memory, allocation_size, executable_deleter());
+    std::unique_ptr<CompiledFunction> result;
+    try {
+        result = std::make_unique<CompiledFunction>(memory, allocation_size, deleter);
+    } catch (...) {
+        deleter(memory, allocation_size);
+        throw;
+    }
     result->set_code_size(code_size);
     return result;
 }
 
+std::unique_ptr<CompiledFunction> AMD64Backend::compile_function(Function& fn) {
+    return compile_machine_function(fn, *find_backend_pipeline("amd64"));
+}
+
 std::string AMD64Backend::emit_assembly(Function& fn) {
-    return disassemble(fn);
+    return emit_machine_assembly({fn.name(), {lower_to_machine_ir(fn)}}, *find_backend_pipeline("amd64"));
 }
 
 std::unique_ptr<AssemblerContext> AMD64Backend::create_assembler_context() {
@@ -137,18 +137,6 @@ ABI& AMD64Backend::abi() {
 RegAllocator& AMD64Backend::allocator() {
     static TrivialAllocator allocator;
     return allocator;
-}
-
-std::string AMD64Backend::disassemble(Function& fn) {
-    std::ostringstream out;
-    out << "; AMD64 assembly for " << fn.name() << '\n';
-    for (auto const& block : fn.blocks()) {
-        out << block->name() << ":\n";
-        for (auto const* instruction : block->instructions()) {
-            out << "  ; " << instruction->to_string() << '\n';
-        }
-    }
-    return out.str();
 }
 
 } // namespace jiterati::be

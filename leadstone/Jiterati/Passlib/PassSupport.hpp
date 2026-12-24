@@ -203,8 +203,10 @@ inline void remove_blocks(Function& fn, std::unordered_set<Block*> const& dead) 
     for (auto* block : dead) {
         for (auto* inst : block->instructions()) instructions.insert(inst);
         for (auto* succ : block->successors()) remove_phi_edge(succ, block);
+        block->set_successors({});
     }
     for (auto& block : fn.blocks()) {
+        if (dead.count(block.get())) continue;
         auto edges = block->successors();
         edges.erase(std::remove_if(edges.begin(), edges.end(), [&](auto* edge) { return dead.count(edge); }), edges.end());
         block->set_successors(std::move(edges));

@@ -2,6 +2,7 @@
  *  @brief Implementation of the ISA-driven generic backend.
  */
 #include "IsaBackend.hpp"
+#include "../Pipeline.hpp"
 
 #include "../../include/Jiterati-Asm.hpp"
 
@@ -159,6 +160,10 @@ std::string core_op_name(Opcode op) {
         case Opcode::ICmpSLe: return "sle";
         case Opcode::ICmpSGt: return "sgt";
         case Opcode::ICmpSGe: return "sge";
+        case Opcode::ICmpULt: return "sltu";
+        case Opcode::ICmpULe: return "sleu";
+        case Opcode::ICmpUGt: return "sgtu";
+        case Opcode::ICmpUGe: return "sgeu";
         case Opcode::Ret: return "ret";
         case Opcode::Br: return "j";
         case Opcode::CondBr: return "br";
@@ -168,46 +173,6 @@ std::string core_op_name(Opcode op) {
         case Opcode::Copy: return "mov";
         case Opcode::Select: return "select";
         default: return opcode_name(op);
-    }
-}
-
-/// Map TAC opcodes to conventional isa operation names.
-std::string tac_op_name(ir::TACOpcode op) {
-    using TOC = ir::TACOpcode;
-    switch (op) {
-        case TOC::Add: return "add";
-        case TOC::Sub: return "sub";
-        case TOC::Mul: return "mul";
-        case TOC::SDiv: return "div";
-        case TOC::UDiv: return "divu";
-        case TOC::SRem: return "rem";
-        case TOC::URem: return "remu";
-        case TOC::Neg: return "neg";
-        case TOC::And: return "and";
-        case TOC::Or: return "or";
-        case TOC::Xor: return "xor";
-        case TOC::Shl: return "sll";
-        case TOC::LShr: return "srl";
-        case TOC::AShr: return "sra";
-        case TOC::Not: return "not";
-        case TOC::Eq: return "seq";
-        case TOC::Ne: return "sne";
-        case TOC::SLt: return "slt";
-        case TOC::SLe: return "sle";
-        case TOC::SGt: return "sgt";
-        case TOC::SGe: return "sge";
-        case TOC::ULt: return "sltu";
-        case TOC::ULe: return "sleu";
-        case TOC::UGt: return "sgtu";
-        case TOC::UGe: return "sgeu";
-        case TOC::Select: return "select";
-        case TOC::Call: return "call";
-        case TOC::Return: return "ret";
-        case TOC::Branch: return "j";
-        case TOC::CondBranch: return "br";
-        case TOC::Move: return "mov";
-        case TOC::Const: return "li";
-        default: return ir::tac_opcode_str(op);
     }
 }
 
@@ -502,30 +467,7 @@ std::unique_ptr<CompiledFunction> IsaBackend::compile_function(Function& fn) {
 }
 
 std::string IsaBackend::emit_assembly(Function& fn) {
-    std::ostringstream out;
-    out << "; jiterati isa backend: target=" << target_.id
-        << " arch=" << database_.arch << " source=" << target_.isa_file << "\n";
-    for (auto const& block : fn.blocks()) {
-        out << block->name() << ":\n";
-        for (auto const* inst : block->instructions()) {
-            std::string want = resolve_op(database_, core_op_name(inst->opcode()));
-            std::map<std::string, std::string> operands;
-            if (!inst->operands().empty()) {
-                operands["rd"] = inst->operands()[0].to_string();
-                if (inst->operands().size() > 1)
-                    operands["rs1"] = inst->operands()[1].to_string();
-                if (inst->operands().size() > 2)
-                    operands["rs2"] = inst->operands()[2].to_string();
-                operands["rs"] = inst->operands()[0].to_string();
-            }
-            if (database_.find_operation(want))
-                out << "  " << database_.render(want, operands) << "\n";
-            else
-                out << "  ; " << opcode_name(inst->opcode()) << " (no '" << want
-                    << "' form in " << target_.isa_file << ")\n";
-        }
-    }
-    return out.str();
+    return emit_machine_assembly({fn.name(), {lower_to_machine_ir(fn)}}, machine_pipeline(target_.id));
 }
 
 std::unique_ptr<AssemblerContext> IsaBackend::create_assembler_context() {
@@ -548,62 +490,65 @@ std::unique_ptr<Backend> create_isa_backend(std::string_view target_id) {
     return std::make_unique<IsaBackend>(*target);
 }
 
-std::string emit_tac_assembly(ir::TACModule const& module, std::string_view target_id) {
-    IsaTarget const* target = find_isa_target(target_id);
-    IsaDatabase db = IsaDatabase::for_target(target_id);
-    std::ostringstream out;
-    out << "; module " << module.name << " target=" << target_id;
-    if (target) out << " source=" << target->isa_file;
-    out << "\n";
-    for (auto const& fn : module.functions) {
-        out << "\n" << fn.name << ":\n";
-        for (auto const& block : fn.blocks) {
-            out << "." << block.label() << ":\n";
-            for (auto const& inst : block.instructions) {
-                std::string want = resolve_op(db, tac_op_name(inst.opcode));
-                std::map<std::string, std::string> operands;
-                for (std::size_t i = 0; i < inst.operands.size() && i < 3; ++i) {
-                    operands[i == 0 ? "rd" : (i == 1 ? "rs1" : "rs2")] =
-                        inst.operands[i].str();
-                }
-                if (db.find_operation(want))
-                    out << "  " << db.render(want, operands) << "\n";
-                else
-                    out << "  ; " << inst.str() << "\n";
+BackendPipeline machine_pipeline(std::string_view target) {
+    auto db = std::make_shared<IsaDatabase const>(IsaDatabase::for_target(target));
+    auto const* descriptor = find_isa_target(target);
+    BackendPipeline pipeline;
+    pipeline.select_instructions = [db](MachineFunction& function) {
+        for (auto& block : function.blocks) {
+            for (auto& inst : block.instructions) {
+                if (inst.opcode == "const") inst.opcode = "li";
+                else if (inst.operation) inst.opcode = core_op_name(*inst.operation);
+                inst.opcode = resolve_op(*db, inst.opcode);
             }
         }
-    }
-    return out.str();
+    };
+    pipeline.emit_assembly = [db, id = std::string(target), descriptor](MachineModule const& module) {
+        std::ostringstream out;
+        out << "; module " << module.name << " target=" << id;
+        if (descriptor) out << " source=" << descriptor->isa_file;
+        out << "\n";
+        for (auto const& fn : module.functions) {
+            out << "\n" << fn.name << ":\n";
+            for (auto const& block : fn.blocks) {
+                out << "." << block.label << ":\n";
+                for (auto const& inst : block.instructions) {
+                    if (!db->find_operation(inst.opcode)) {
+                        out << "  ; " << inst.comment << "\n";
+                        continue;
+                    }
+                    std::map<std::string, std::string> operands;
+                    std::size_t source = 0;
+                    for (auto const& operand : inst.operands) {
+                        auto const* location = fn.location(operand);
+                        std::string const& text = location ? location->name : operand.text;
+                        if (operand.is_def) operands["rd"] = text;
+                        else if (operand.kind == MachineOperandKind::Block) operands.try_emplace("label", text);
+                        else if (operand.kind == MachineOperandKind::Symbol) operands.try_emplace("symbol", text);
+                        else if (++source <= 3) {
+                            operands["rs" + std::to_string(source)] = text;
+                            if (source == 1) operands["rs"] = text;
+                        }
+                    }
+                    out << "  " << db->render(inst.opcode, operands) << "\n";
+                }
+            }
+        }
+        return out.str();
+    };
+    return pipeline;
 }
 
-namespace {
-// TAC-level compiler adapter routing through the ISA database.
-class IsaIrCompiler final : public ir::ICompiler {
-public:
-    explicit IsaIrCompiler(IsaTarget target) : target_(target) {}
-    std::string target() const override { return std::string(target_.id); }
-    ir::ArtifactFormat format() const override { return ir::ArtifactFormat::Assembly; }
-    ir::CompilationArtifact compile(ir::TACModule const& module,
-                                    ir::CompileOptions options) override {
-        ir::TACModule work = module;
-        if (options.optimize_tac) ir::peephole(work);
-        ir::CompilationArtifact artifact{target(), format()};
-        if (options.verify_input) artifact.diagnostics = ir::validate(work);
-        if (!artifact.ok()) return artifact;
-        artifact.text = emit_tac_assembly(work, target_.id);
-        artifact.bytes.assign(artifact.text.begin(), artifact.text.end());
-        return artifact;
-    }
-
-private:
-    IsaTarget target_;
-};
-} // namespace
+std::string emit_tac_assembly(ir::TACModule const& module, std::string_view target_id) {
+    return emit_machine_assembly(lower_to_machine_ir(module), machine_pipeline(target_id));
+}
 
 std::unique_ptr<ir::ICompiler> create_isa_ir_compiler(std::string_view target_id) {
     IsaTarget const* target = find_isa_target(target_id);
     if (!target) return nullptr;
-    return std::make_unique<IsaIrCompiler>(*target);
+    return make_ir_compiler(std::string(target_id),
+                            std::make_shared<BackendPipeline const>(machine_pipeline(target_id)),
+                            ir::ArtifactFormat::Assembly);
 }
 
 } // namespace jiterati::be::isa

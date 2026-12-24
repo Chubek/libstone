@@ -102,5 +102,5 @@ GENERATE_XML            = NO
 # Misc
 #-----------------------------------------------------------------------
 
-STRIP_FROM_PATH         = "@CMAKE_SOURCE_DIR@"
+STRIP_FROM_PATH         = "@PROJECT_SOURCE_DIR@"
 FULL_PATH_NAMES         = NO

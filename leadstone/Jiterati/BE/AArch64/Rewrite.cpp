@@ -8,7 +8,7 @@ namespace {
 
 using Insts = std::vector<MachineInst>;
 
-void append(Insts& out, std::string op, std::vector<std::string> operands) {
+void append(Insts& out, std::string op, std::vector<MachineOperand> operands) {
     MachineInst mi;
     mi.opcode = std::move(op);
     mi.operands = std::move(operands);
@@ -21,11 +21,11 @@ bool expand_comparison(MachineInst const& inst, Insts& out) {
     if (inst.opcode.rfind("cset.", 0) != 0) return false;
     if (inst.operands.size() < 3) return false;
     std::string cond = inst.opcode.substr(5); // text after "cset."
-    std::string const& rd = inst.operands[0];
-    std::string const& a = inst.operands[1];
-    std::string const& b = inst.operands[2];
+    auto const& rd = inst.operands[0];
+    auto const& a = inst.operands[1];
+    auto const& b = inst.operands[2];
     append(out, "cmp", { a, b });
-    append(out, "cset", { rd, cond });
+    append(out, "cset", { rd, MachineOperand::target(cond) });
     if (!inst.comment.empty()) out.front().comment = inst.comment;
     return true;
 }
@@ -38,11 +38,13 @@ bool expand_remainder(MachineInst const& inst, Insts& out) {
     else if (inst.opcode == "urem") divop = "udiv";
     else return false;
     if (inst.operands.size() < 3) return false;
-    std::string const& rd = inst.operands[0];
-    std::string const& a = inst.operands[1];
-    std::string const& b = inst.operands[2];
+    auto const& rd = inst.operands[0];
+    auto const& a = inst.operands[1];
+    auto const& b = inst.operands[2];
+    auto quotient = rd;
+    quotient.is_def = false;
     append(out, divop, { rd, a, b });
-    append(out, "msub", { rd, rd, b, a });
+    append(out, "msub", { rd, quotient, b, a });
     if (!inst.comment.empty()) out.front().comment = inst.comment;
     return true;
 }

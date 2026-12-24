@@ -1,5 +1,6 @@
 # Each transformation and analysis is a separate translation unit.
 set(JITERATI_PASS_SOURCES
+    Passlib/PassManager.cpp
     Passlib/PassRegistry.cpp
     Passlib/CFGAnalysis.cpp
     Passlib/DominatorAnalysis.cpp

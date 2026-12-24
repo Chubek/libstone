@@ -15,11 +15,13 @@ using Insts = std::vector<MachineInst>;
 bool expand_comparison(MachineInst const& inst, Insts& out) {
     auto const& ops = inst.operands;
     if (ops.size() < 3) return false;
-    std::string const& rd = ops[0];
-    std::string const& a = ops[1];
-    std::string const& b = ops[2];
+    auto const& rd = ops[0];
+    auto const& a = ops[1];
+    auto const& b = ops[2];
+    auto result_use = rd;
+    result_use.is_def = false;
 
-    auto emit = [&](std::string op, std::vector<std::string> operands) {
+    auto emit = [&](std::string op, std::vector<MachineOperand> operands) {
         MachineInst mi;
         mi.opcode = std::move(op);
         mi.operands = std::move(operands);
@@ -28,10 +30,10 @@ bool expand_comparison(MachineInst const& inst, Insts& out) {
 
     if (inst.opcode == "seq") {
         emit("xor", { rd, a, b });
-        emit("seqz", { rd, rd });
+        emit("seqz", { rd, result_use });
     } else if (inst.opcode == "sne") {
         emit("xor", { rd, a, b });
-        emit("snez", { rd, rd });
+        emit("snez", { rd, result_use });
     } else if (inst.opcode == "slt" || inst.opcode == "sltu") {
         return false; // native single instruction
     } else if (inst.opcode == "sgt") {
@@ -40,16 +42,16 @@ bool expand_comparison(MachineInst const& inst, Insts& out) {
         emit("sltu", { rd, b, a });
     } else if (inst.opcode == "sle") {
         emit("slt", { rd, b, a });           // a <= b <=> !(b < a)
-        emit("xori", { rd, rd, "1" });
+        emit("xori", { rd, result_use, MachineOperand::target("1") });
     } else if (inst.opcode == "ule") {
         emit("sltu", { rd, b, a });
-        emit("xori", { rd, rd, "1" });
+        emit("xori", { rd, result_use, MachineOperand::target("1") });
     } else if (inst.opcode == "sge") {
         emit("slt", { rd, a, b });           // a >= b <=> !(a < b)
-        emit("xori", { rd, rd, "1" });
+        emit("xori", { rd, result_use, MachineOperand::target("1") });
     } else if (inst.opcode == "uge") {
         emit("sltu", { rd, a, b });
-        emit("xori", { rd, rd, "1" });
+        emit("xori", { rd, result_use, MachineOperand::target("1") });
     } else {
         return false;
     }

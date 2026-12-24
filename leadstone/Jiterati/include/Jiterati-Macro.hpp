@@ -4,13 +4,11 @@
 // Jiterati-Macro.hpp
 //
 // Lua macro interface for Jiterati.
-// This header provides the Lua/sol2-facing scaffolding used to define and
-// register macros that operate on the Jiterati IR.
 // -----------------------------------------------------------------------------
 //
 // Expected dependencies:
 //   - Jiterati.hpp
-//   - sol2 (vendored in dependencies/)
+//   - sol2 (vendored in third_party/)
 //   - Lua headers/libraries
 //
 // Notes:
@@ -31,7 +29,6 @@
 #include <utility>
 #include <vector>
 
-// We have CMake take care of including `dependencies/sol2` into the include paths
 #include <sol/sol.hpp>
 
 namespace jiterati {
@@ -117,7 +114,7 @@ private:
 // -----------------------------------------------------------------------------
 
 /**
- * @brief Owns the Lua state and exposes the ljiterati API.
+ * @brief Owns or borrows a Lua state and exposes the ljiterati API.
  *
  * This is the bridge layer between sol2 and the Jiterati macro system.
  */
@@ -133,6 +130,7 @@ public:
     const MacroRegistry& registry() const;
 
     void open_libraries();
+    /** Register ljiterati globals on this runtime's Lua state. */
     void bind_api();
 
     void load_file(const std::string& path);
@@ -144,7 +142,7 @@ private:
     // initialization regardless of the constructor init-list order).
     std::unique_ptr<sol::state> owned_lua_;
     sol::state* lua_ = nullptr;
-    MacroRegistry registry_;
+    std::shared_ptr<MacroRegistry> registry_ = std::make_shared<MacroRegistry>();
 };
 
 // -----------------------------------------------------------------------------
@@ -153,11 +151,38 @@ private:
 
 /**
  * @brief Registers the ljiterati module into a Lua state.
+ *
+ * `ljiterati.ir.build(name, return_type, parameter_types, emit)` builds one
+ * function and calls `emit` with its SSA parameter handles. Instructions use
+ * a stack local to the current build; each block boundary requires an empty
+ * stack. The function owns its IR and is returned only after a successful
+ * build. C++ hosts may also supply a borrowed `Function*` directly to a graph
+ * query, provided the function lives until the query completes.
+ *
+ * `ljiterati.graph.cfg(fn)`, `dfg(fn)` and `pdg(fn)` return independent Lua
+ * snapshots. Each has a `kind`, a `name`, and 1-based `nodes` and `edges`
+ * arrays; edge `from` and `to` fields index `nodes`. CFG nodes are basic
+ * blocks; DFG and PDG nodes are parameters, instructions and constants.
+ * SSA edges include operand position and, for phi, the incoming block.
+ * PDG additionally records branch-dependent instructions and conservative
+ * memory ordering edges between potentially aliasing accesses.
+ *
+ * @param lua Lua state.
+ * @param registry Registry; it must outlive the installed bindings.
  */
 void register_ljiterati(sol::state& lua, MacroRegistry& registry);
 
 /**
  * @brief Registers macro-related helpers and constructors.
+ *
+ * `macro.new(name)` returns a callback table; `macro.get(name)` looks up the
+ * latest table, or returns nil. `macro.run(macro_or_name, ...)` and
+ * `M.run(...)` send arguments to `main` and return its results. Optional `init`
+ * and `cleanup` take no arguments; cleanup also runs if main raises after
+ * successful initialization.
+ *
+ * @param lua Lua state.
+ * @param registry Registry; it must outlive the installed bindings.
  */
 void register_macro_api(sol::state& lua, MacroRegistry& registry);
 
@@ -181,6 +206,13 @@ void load_macro_script(LuaRuntime& runtime, const std::string& path);
 void execute_macro_script(LuaRuntime& runtime, const std::string& code);
 
 } // namespace jiterati
+
+/** @brief Native Lua 5.4 loader for `require("ljiterati")`. */
+extern "C"
+#if defined(_WIN32) && defined(JITERATI_LUA_MODULE)
+__declspec(dllexport)
+#endif
+int luaopen_ljiterati(lua_State* state);
 
 // -----------------------------------------------------------------------------
 // Implementation
@@ -246,9 +278,7 @@ inline const Macro* MacroRegistry::find(std::string_view name) const {
 }
 
 inline Macro& MacroRegistry::emplace(std::string name) {
-    auto [it, inserted] = macros_.try_emplace(std::move(name));
-    (void)inserted;
-    return it->second;
+    return macros_.try_emplace(name, name).first->second;
 }
 
 inline void MacroRegistry::add(Macro macro) {
@@ -285,11 +315,11 @@ inline const sol::state& LuaRuntime::state() const {
 }
 
 inline MacroRegistry& LuaRuntime::registry() {
-    return registry_;
+    return *registry_;
 }
 
 inline const MacroRegistry& LuaRuntime::registry() const {
-    return registry_;
+    return *registry_;
 }
 
 inline void LuaRuntime::open_libraries() {
@@ -301,11 +331,6 @@ inline void LuaRuntime::open_libraries() {
                          sol::lib::math,
                          sol::lib::os,
                          sol::lib::debug);
-}
-
-inline void LuaRuntime::bind_api() {
-    if (!lua_) return;
-    register_ljiterati(*lua_, registry_);
 }
 
 inline void LuaRuntime::load_file(const std::string& path) {
@@ -322,128 +347,6 @@ inline void LuaRuntime::run_string(const std::string& code) {
 
 inline Macro make_macro(std::string name) {
     return Macro(std::move(name));
-}
-
-// Lua bindings ----------------------------------------------------------------
-
-namespace detail {
-
-inline std::string host_arch() {
-#if defined(__x86_64__) || defined(_M_X64)
-    return "amd64";
-#elif defined(__aarch64__) || defined(_M_ARM64)
-    return "aarch64";
-#elif defined(__riscv) && __riscv_xlen == 64
-    return "rv64";
-#elif defined(__wasm__)
-    return "wasm";
-#else
-    return "unknown";
-#endif
-}
-
-inline std::string host_os() {
-#if defined(_WIN32)
-    return "windows";
-#elif defined(__APPLE__)
-    return "darwin";
-#elif defined(__linux__)
-    return "linux";
-#elif defined(__wasm__)
-    return "wasm";
-#else
-    return "unknown";
-#endif
-}
-
-inline void invoke_lua_callback(sol::table macro, char const* name) {
-    sol::object callback = macro[name];
-    if (callback == sol::nil) return;
-    if (!callback.is<sol::protected_function>()) {
-        throw std::runtime_error(std::string("ljiterati.macro callback is not callable: ") + name);
-    }
-    sol::protected_function fn = callback.as<sol::protected_function>();
-    sol::protected_function_result result = fn();
-    if (!result.valid()) {
-        sol::error error = result;
-        throw std::runtime_error(error.what());
-    }
-}
-
-inline void emit_noop(std::string const&) {}
-
-} // namespace detail
-
-inline void register_ljiterati(sol::state& lua, MacroRegistry& registry) {
-    sol::table lj = lua.create_named_table("ljiterati");
-    register_macro_api(lua, registry);
-
-    sol::table insn = lua.create_table();
-    auto emit = [](std::string mnemonic) { detail::emit_noop(mnemonic); return mnemonic; };
-    insn.set_function("nop", [emit] { return emit("nop"); });
-    insn.set_function("load", [emit](sol::object) { return emit("load"); });
-    insn.set_function("const", [emit](sol::object) { return emit("const"); });
-    insn.set_function("const_i32", [emit](std::int32_t) { return emit("const_i32"); });
-    insn.set_function("add", [emit] { return emit("add"); });
-    insn.set_function("sub", [emit] { return emit("sub"); });
-    insn.set_function("mul", [emit] { return emit("mul"); });
-    insn.set_function("div", [emit] { return emit("div"); });
-    insn.set_function("dec", [emit](sol::object) { return emit("dec"); });
-    insn.set_function("cmp_eq", [emit] { return emit("cmp_eq"); });
-    insn.set_function("jump", [emit](sol::object) { return emit("jump"); });
-    insn.set_function("jump_if", [emit](sol::object) { return emit("jump_if"); });
-    insn.set_function("label", [emit](sol::object) { return emit("label"); });
-    insn.set_function("ret", [emit] { return emit("ret"); });
-    insn.set_function("ret_void", [emit] { return emit("ret_void"); });
-    lj["insn"] = insn;
-
-    sol::table label = lua.create_table();
-    label.set_function("new", [](std::string name) { return name; });
-    lj["label"] = label;
-
-    sol::table type = lua.create_table();
-    type.set_function("i32", [] { return std::string("i32"); });
-    type.set_function("i64", [] { return std::string("i64"); });
-    type.set_function("f32", [] { return std::string("f32"); });
-    type.set_function("f64", [] { return std::string("f64"); });
-    type.set_function("ptr", [] { return std::string("ptr"); });
-    lj["type"] = type;
-
-    sol::table runtime = lua.create_table();
-    runtime.set_function("version", [] { return std::string("Jiterati Lua Bridge 0.1.0"); });
-    runtime.set_function("arch", [] { return detail::host_arch(); });
-    runtime.set_function("os", [] { return detail::host_os(); });
-    lj["runtime"] = runtime;
-}
-
-inline void register_macro_api(sol::state& lua, MacroRegistry& registry) {
-    sol::table lj = lua["ljiterati"].get_or_create<sol::table>();
-    sol::table macro = lua.create_table();
-
-    macro.set_function("new", [&lua, &registry](std::string name) {
-        Macro& registered = registry.emplace(name);
-        registered.set_name(name);
-        sol::table table = lua.create_table();
-        table["name"] = name;
-        table["init"] = sol::nil;
-        table["main"] = sol::nil;
-        table["cleanup"] = sol::nil;
-        table["run"] = [table]() mutable {
-            detail::invoke_lua_callback(table, "init");
-            detail::invoke_lua_callback(table, "main");
-            detail::invoke_lua_callback(table, "cleanup");
-        };
-        return table;
-    });
-    macro.set_function("count", [&registry] { return registry.size(); });
-    macro.set_function("exists", [&registry](std::string name) { return registry.has(name); });
-    macro.set_function("run", [](sol::table table) {
-        detail::invoke_lua_callback(table, "init");
-        detail::invoke_lua_callback(table, "main");
-        detail::invoke_lua_callback(table, "cleanup");
-    });
-
-    lj["macro"] = macro;
 }
 
 inline void load_macro_script(LuaRuntime& runtime, const std::string& path) {

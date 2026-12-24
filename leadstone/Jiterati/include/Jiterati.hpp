@@ -679,7 +679,9 @@ inline std::string Instruction::to_string() const {
     auto format_operand = [this](Value const& op) {
         if (op.is_const() && parent_ != nullptr && parent_->function() != nullptr) {
             Function const* function = parent_->function();
-            return constant_to_string(function->const_value(op.const_index()), function->const_type(op.const_index()));
+            if (op.const_index() < function->const_count()) {
+                return constant_to_string(function->const_value(op.const_index()), function->const_type(op.const_index()));
+            }
         }
         return op.to_string();
     };

@@ -2,6 +2,8 @@
  *  @brief `.jbc` file IO: save/load over the vendored zstd helper.
  */
 #include "Jiterati-Bytecode.hpp"
+#include "Jiterati-Native.hpp"
+#include "TemporaryDirectory.hpp"
 #include "zstd/zstd.hpp"
 
 #include <cstdint>
@@ -42,6 +44,8 @@ void write_file(std::string const& path, std::string const& data) {
     std::ofstream output(path, std::ios::binary);
     if (!output) throw std::runtime_error("bytecode: cannot write " + path);
     output.write(data.data(), static_cast<std::streamsize>(data.size()));
+    output.close();
+    if (!output) throw std::runtime_error("bytecode: write failed for " + path);
 }
 
 std::string json_field(std::string const& json, std::string const& key) {
@@ -53,6 +57,74 @@ std::string json_field(std::string const& json, std::string const& key) {
     return end == std::string::npos ? std::string{} : json.substr(pos, end - pos);
 }
 
+struct Signature {
+    Type result;
+    std::vector<Type> parameters;
+};
+
+Type abi_type(std::string_view text) {
+    auto first = text.find_first_not_of(" \t");
+    if (first == std::string_view::npos) throw std::runtime_error("bytecode: missing ABI type");
+    text.remove_prefix(first);
+    auto token = text.substr(0, text.find_first_of(" \t\r\n="));
+    if (token == "i32") return Type::i32();
+    if (token == "i64") return Type::i64();
+    throw std::runtime_error("bytecode: execution supports only i32 and i64 ABI types");
+}
+
+Signature executable_signature(std::string_view ir, std::size_t arity) {
+    if (ir.rfind("fn ", 0) != 0 && ir.rfind("func ", 0) != 0) {
+        // Raw records without a recognized IR signature predate typed execution.
+        if (arity != 0 && arity != 2) throw std::runtime_error("bytecode: untyped entries support 0 or 2 i32 args");
+        return {Type::i32(), std::vector<Type>(arity, Type::i32())};
+    }
+
+    bool terse = ir.rfind("fn ", 0) == 0;
+    auto begin = ir.find('(');
+    auto end = ir.find(')');
+    if (begin == std::string_view::npos || end == std::string_view::npos || end < begin) {
+        throw std::runtime_error("bytecode: malformed executable signature");
+    }
+    auto arrow = ir.find("->", end);
+    if (terse && arrow == std::string_view::npos) throw std::runtime_error("bytecode: missing result type");
+    Signature signature{abi_type(terse ? ir.substr(arrow + 2) : ir.substr(5)), {}};
+    auto parameters = ir.substr(begin + 1, end - begin - 1);
+    while (parameters.find_first_not_of(" \t") != std::string_view::npos) {
+        auto comma = parameters.find(',');
+        auto parameter = parameters.substr(0, comma);
+        auto colon = parameter.find(':');
+        if (terse && colon == std::string_view::npos) throw std::runtime_error("bytecode: missing parameter type");
+        signature.parameters.push_back(abi_type(terse ? parameter.substr(colon + 1) : parameter));
+        if (comma == std::string_view::npos) break;
+        parameters.remove_prefix(comma + 1);
+    }
+    if (signature.parameters.size() != arity) throw std::runtime_error("bytecode: entry argument count mismatch");
+    return signature;
+}
+
+#if defined(_WIN32)
+constexpr std::size_t native_argument_limit = 4;
+#else
+constexpr std::size_t native_argument_limit = 6;
+#endif
+
+template <typename Result, typename... Args>
+std::int64_t invoke(void* entry, Signature const& signature,
+                    std::vector<std::int64_t> const& arguments, Args... values) {
+    constexpr auto count = sizeof...(Args);
+    if (count == arguments.size()) {
+        return reinterpret_cast<Result (*)(Args...)>(entry)(values...);
+    }
+    if constexpr (count < native_argument_limit) {
+        auto value = arguments[count];
+        if (signature.parameters[count] == Type::i32()) {
+            return invoke<Result>(entry, signature, arguments, values..., static_cast<std::int32_t>(value));
+        }
+        return invoke<Result>(entry, signature, arguments, values..., value);
+    }
+    throw std::runtime_error("bytecode: too many native arguments");
+}
+
 } // namespace
 
 void save(BytecodeModule const& image, std::string const& path) {
@@ -60,13 +132,12 @@ void save(BytecodeModule const& image, std::string const& path) {
     std::string payload = encode_records(image.functions);
     std::string raw = header + "\n" + payload;
     if (third_party::zstd::available()) {
-        fs::path tmp = fs::temp_directory_path() / "jiterati-jbc-write.tmp";
-        fs::path tmp_z = fs::temp_directory_path() / "jiterati-jbc-write.tmp.zst";
+        detail::TemporaryDirectory work("jiterati-jbc-write");
+        fs::path tmp = work.path() / "image";
+        fs::path tmp_z = work.path() / "image.zst";
         write_file(tmp.string(), raw);
         third_party::zstd::compress(tmp, tmp_z);
         std::string compressed = read_file(tmp_z.string());
-        fs::remove(tmp);
-        fs::remove(tmp_z);
         write_file(path, std::string(kMagic) + compressed);
     } else {
         write_file(path, std::string(kMagic) + raw);
@@ -84,13 +155,12 @@ BytecodeModule load(std::string const& path) {
     std::string body = blob.substr(sizeof(kMagic) - 1);
     if (third_party::zstd::available()) {
         try {
-            fs::path tmp_z = fs::temp_directory_path() / "jiterati-jbc-read.tmp.zst";
-            fs::path tmp = fs::temp_directory_path() / "jiterati-jbc-read.tmp";
+            detail::TemporaryDirectory work("jiterati-jbc-read");
+            fs::path tmp_z = work.path() / "image.zst";
+            fs::path tmp = work.path() / "image";
             write_file(tmp_z.string(), body);
             third_party::zstd::decompress(tmp_z, tmp);
             body = read_file(tmp.string());
-            fs::remove(tmp_z);
-            fs::remove(tmp);
         } catch (...) {
             // Fall back to treating the body as raw records.
         }
@@ -129,11 +199,11 @@ void bundle_file(std::string const& jbc_path, std::string const& out_path) {
     BytecodeModule image = load(jbc_path);
     std::string stub = "#!/bin/sh\n# jiterati bundle entry=" + image.entry +
                        " target=" + image.target + "\n"
-                       "# runtime stub: executes via `jiterati-cli run \"$0\"`\n"
+                        "# runtime stub: executes via `jiterati-cli run \"$0\" --exec`\n"
                        "if command -v jiterati-cli >/dev/null 2>&1; then\n"
-                       "  exec jiterati-cli run \"$0\" \"$@\"\n"
+                        "  exec jiterati-cli run \"$0\" --exec \"$@\"\n"
                        "else\n"
-                       "  exec Jiterati-CLI run \"$0\" \"$@\"\n"
+                        "  exec Jiterati-CLI run \"$0\" --exec \"$@\"\n"
                        "fi\n";
     write_file(out_path, stub + marker.substr(1) + image_bytes);
 #if !defined(_WIN32)
@@ -142,11 +212,10 @@ void bundle_file(std::string const& jbc_path, std::string const& out_path) {
 }
 
 void bundle(BytecodeModule const& image, std::string const& path) {
-    fs::path tmp = fs::temp_directory_path() / "jiterati-bundle-tmp.jbc";
+    detail::TemporaryDirectory work("jiterati-bundle");
+    fs::path tmp = work.path() / "image.jbc";
     save(image, tmp.string());
     bundle_file(tmp.string(), path);
-    std::error_code ec;
-    fs::remove(tmp, ec);
 }
 
 bool is_bundle(std::string const& path) {
@@ -168,47 +237,47 @@ std::int64_t execute(BytecodeModule const& image, std::string const& entry,
     if (record->code.empty())
         throw std::runtime_error("bytecode: entry '" + entry +
                                  "' carries no executable payload");
-    if (args.size() != 0 && args.size() != 2)
-        throw std::runtime_error("bytecode: execute supports 0 or 2 i32 args");
-    std::size_t size = record->code.size();
+    auto target = record->target.empty() ? image.target : record->target;
+    if (!target.empty() && target != native::host_target()) {
+        throw std::runtime_error("bytecode: executable target " + target + " does not match the host");
+    }
+    if (args.size() > native_argument_limit) throw std::runtime_error("bytecode: too many native arguments");
+    auto signature = executable_signature(record->ir_text, args.size());
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (signature.parameters[i] == Type::i32() && (args[i] < INT32_MIN || args[i] > INT32_MAX)) {
+            throw std::runtime_error("bytecode: argument outside i32 range");
+        }
+    }
+    auto size = record->code.size();
+    if (record->entry_offset >= size) throw std::runtime_error("bytecode: invalid native entry offset");
 #if defined(_WIN32)
     void* memory = VirtualAlloc(nullptr, size, MEM_COMMIT | MEM_RESERVE,
-                                PAGE_EXECUTE_READWRITE);
+                                PAGE_READWRITE);
     if (!memory) throw std::runtime_error("bytecode: VirtualAlloc failed");
+    CompiledFunction bytes(memory, size, [](void* base, std::size_t) { VirtualFree(base, 0, MEM_RELEASE); });
     std::memcpy(memory, record->code.data(), size);
-    std::int64_t result = 0;
-    if (args.empty()) {
-        using Fn = int (*)();
-        result = reinterpret_cast<Fn>(memory)();
-    } else {
-        using Fn = int (*)(int, int);
-        result = reinterpret_cast<Fn>(memory)(static_cast<int>(args[0]),
-                                              static_cast<int>(args[1]));
+    DWORD old_protection = 0;
+    if (!VirtualProtect(memory, size, PAGE_EXECUTE_READ, &old_protection) ||
+        !FlushInstructionCache(GetCurrentProcess(), memory, size)) {
+        throw std::runtime_error("bytecode: cannot finalize executable memory");
     }
-    VirtualFree(memory, 0, MEM_RELEASE);
-    return result;
 #else
-    long page = sysconf(_SC_PAGESIZE);
-    if (page <= 0) page = 4096;
-    std::size_t alloc = ((size + static_cast<std::size_t>(page) - 1) /
-                         static_cast<std::size_t>(page)) *
-                        static_cast<std::size_t>(page);
-    void* memory = mmap(nullptr, alloc, PROT_READ | PROT_WRITE | PROT_EXEC,
+    void* memory = mmap(nullptr, size, PROT_READ | PROT_WRITE,
                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (memory == MAP_FAILED) throw std::runtime_error("bytecode: mmap failed");
+    CompiledFunction bytes(memory, size, [](void* base, std::size_t length) { munmap(base, length); });
     std::memcpy(memory, record->code.data(), size);
-    std::int64_t result = 0;
-    if (args.empty()) {
-        using Fn = int (*)();
-        result = reinterpret_cast<Fn>(memory)();
-    } else {
-        using Fn = int (*)(int, int);
-        result = reinterpret_cast<Fn>(memory)(static_cast<int>(args[0]),
-                                              static_cast<int>(args[1]));
+    if (mprotect(memory, size, PROT_READ | PROT_EXEC) != 0) {
+        throw std::runtime_error("bytecode: cannot finalize executable memory");
     }
-    munmap(memory, alloc);
-    return result;
+#if defined(__GNUC__) || defined(__clang__)
+    auto* code = static_cast<char*>(memory);
+    __builtin___clear_cache(code, code + size);
 #endif
+#endif
+    auto* address = static_cast<std::uint8_t*>(bytes.entry()) + record->entry_offset;
+    if (signature.result == Type::i32()) return invoke<std::int32_t>(address, signature, args);
+    return invoke<std::int64_t>(address, signature, args);
 }
 
 } // namespace jiterati::bytecode

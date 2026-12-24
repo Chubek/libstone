@@ -10,6 +10,7 @@
 #include "Jiterati-Native.hpp"
 #include "Jiterati-SIMD.hpp"
 #include "DocIR/Kernels.hpp"
+#include "TemporaryDirectory.hpp"
 #include "zstd/zstd.hpp"
 
 #include <algorithm>
@@ -71,16 +72,13 @@ std::string read_file(fs::path const& path) {
     return out.str();
 }
 
-fs::path temporary_path(std::string const& stem) {
-    static unsigned counter = 0;
-    return fs::temp_directory_path() / (stem + "-" + std::to_string(++counter) + ".tmp");
-}
-
 void write_file(fs::path const& path, std::string const& text) {
     if (path.has_parent_path()) fs::create_directories(path.parent_path());
     std::ofstream output(path, std::ios::binary);
     if (!output) throw CliError("unable to write file: " + path.string());
     output.write(text.data(), static_cast<std::streamsize>(text.size()));
+    output.close();
+    if (!output) throw CliError("write failed: " + path.string());
 }
 
 std::string trim(std::string_view text) {
@@ -147,12 +145,15 @@ void print_global_help(std::ostream& out) {
 
 void print_command_help(std::string const& command, std::ostream& out) {
     if (command == "compile") {
-        out << "Usage: jiterati-cli compile [--target amd64|aarch64|rv64|wasm|arm32|riscv32|mips32|mips64|ppc32|ppc64|s390x|sparc64|loongarch64|loongarch32|m68k|avr|hexagon|bpf|amdgpu|nvptx|spirv|tricore] [--emit asm|ir|obj|exe|bc] [--out PATH] FILE\n"
+        out << "Usage: jiterati-cli compile [--target TARGET] [--emit asm|ir|obj|exe|bc] [--out PATH] [--run] FILE\n"
             << "Examples:\n"
             << "  jiterati-cli compile --target rv64 foo.ir\n"
-            << "  jiterati-cli compile --target arm32 --emit obj --out foo.o foo.ir\n"
+            << "  jiterati-cli compile --target wasm --emit asm --out foo.wat foo.ir\n"
+            << "  jiterati-cli compile --target amd64 --emit obj --out foo.o foo.ir\n"
             << "  jiterati-cli compile --target amd64 --emit bc --out foo.jbc foo.ir\n"
-            << "  jiterati-cli compile --target amd64 --emit exe --out foo foo.ir --run\n";
+            << "  jiterati-cli compile --target amd64 --emit exe --out foo foo.ir --run\n"
+            << "Use backend --list for target names. ELF objects require native cc or Clang.\n"
+            << "Executable output requires AMD64 Linux and cc. --run requires --emit exe.\n";
     } else if (command == "parse") {
         out << "Usage: jiterati-cli parse FILE\n";
     } else if (command == "validate") {
@@ -338,11 +339,10 @@ std::map<std::string, std::string> read_raw_archive(fs::path const& raw_archive)
 std::map<std::string, std::string> read_archive(fs::path const& package) {
     std::string data = read_file(package);
     if (data.rfind(archive_magic, 0) == 0) return read_raw_archive(package);
-    fs::path raw = temporary_path("jiterati-jpkg-read");
+    jiterati::detail::TemporaryDirectory work("jiterati-jpkg-read");
+    fs::path raw = work.path() / "package";
     jiterati::third_party::zstd::decompress(package, raw);
-    auto entries = read_raw_archive(raw);
-    fs::remove(raw);
-    return entries;
+    return read_raw_archive(raw);
 }
 
 void write_archive(fs::path const& package, fs::path const& root) {
@@ -362,7 +362,8 @@ void write_archive(fs::path const& package, fs::path const& root) {
     }
     validate_manifest_files(manifest, pending_entries);
     if (package.has_parent_path()) fs::create_directories(package.parent_path());
-    fs::path raw = temporary_path("jiterati-jpkg-write");
+    jiterati::detail::TemporaryDirectory work("jiterati-jpkg-write");
+    fs::path raw = work.path() / "package";
     std::ofstream output(raw, std::ios::binary);
     if (!output) throw CliError("unable to write temporary package: " + raw.string());
     output << archive_magic;
@@ -372,9 +373,8 @@ void write_archive(fs::path const& package, fs::path const& root) {
         output << '\n';
     }
     output.close();
+    if (!output) throw CliError("unable to write temporary package: " + raw.string());
     jiterati::third_party::zstd::compress(raw, package);
-    fs::remove(raw);
-    (void)manifest;
 }
 
 bool safe_relative_path(std::string const& path) {
@@ -442,19 +442,8 @@ int parse_ir_file(fs::path const& file, bool verbose) {
 
 std::string format_ir_file(fs::path const& file);
 
-std::unique_ptr<jiterati::ir::ICompiler> create_ir_compiler(std::string const& target) {
-    if (target == "amd64") return jiterati::ir::create_amd64_ir_compiler();
-    if (target == "aarch64") return jiterati::ir::create_aarch64_ir_compiler();
-    if (target == "rv64") return jiterati::ir::create_rv64_ir_compiler();
-    if (target == "wasm") return jiterati::ir::create_wasm_ir_compiler();
-    if (auto isa = jiterati::be::isa::create_isa_ir_compiler(target)) return isa;
-    throw CliError("unknown target: " + target);
-}
-
 bool known_target(std::string const& target) {
-    if (target == "amd64" || target == "aarch64" || target == "rv64" || target == "wasm")
-        return true;
-    return jiterati::be::isa::find_isa_target(target) != nullptr;
+    return jiterati::be::find_backend_pipeline(target) != nullptr;
 }
 
 void print_ir_diagnostics(fs::path const& file, std::vector<jiterati::ir::Diagnostic> const& diagnostics) {
@@ -470,19 +459,19 @@ std::string compile_ir_text(fs::path const& file, std::string const& target, std
     std::vector<jiterati::ir::Diagnostic> diagnostics;
     auto terse = jiterati::ir::parse_terse_module(text, &diagnostics);
     if (!terse) {
-        if (!diagnostics.empty()) {
-            std::cerr << file << ": error: failed to parse terse IR\n";
-            print_ir_diagnostics(file, diagnostics);
-            std::string error;
-            if (jiterati::parse_jbl(text, &error)) {
-                throw CliError("compile accepts terse IR only; JBL input is parse/format only");
-            }
-            throw CliError("failed to parse input");
+        std::string error;
+        if (auto module = jiterati::parse_jbl(text, &error)) {
+            auto pipeline = jiterati::be::find_backend_pipeline(target);
+            return jiterati::be::emit_machine_assembly(jiterati::lower_to_machine_ir(*module), *pipeline);
         }
+        std::cerr << file << ": error: failed to parse textual IR\n";
+        print_ir_diagnostics(file, diagnostics);
+        if (!error.empty()) std::cerr << file << ": note: JBL parser: " << error << '\n';
         throw CliError("failed to parse input");
     }
 
-    auto compiler = create_ir_compiler(target);
+    auto compiler = jiterati::ir::create_ir_compiler(target);
+    if (!compiler) throw CliError("target does not emit assembly: " + target);
     auto artifact = compiler->compile(*terse);
     if (!artifact.ok()) {
         std::cerr << file << ": error: failed to compile textual IR\n";
@@ -537,7 +526,9 @@ int command_compile(Options const& options) {
     std::string emit = value_after(options, "--emit").value_or("asm");
     std::set<std::string> emits = {"asm", "ir", "obj", "exe", "bc"};
     if (!known_target(target)) throw CliError("unknown target: " + target);
+    if (auto const* descriptor = jiterati::be::isa::find_isa_target(target)) target = descriptor->id;
     if (emits.count(emit) == 0) throw CliError("unknown emit kind: " + emit);
+    if (emit != "exe" && has_arg(options, "--run")) throw CliError("--run requires --emit exe");
     std::ostringstream output;
     if (emit == "asm" || emit == "ir") {
         output << compile_ir_text(pos[0], target, emit);
@@ -545,29 +536,45 @@ int command_compile(Options const& options) {
         auto text = read_file(pos[0]);
         std::vector<jiterati::ir::Diagnostic> diagnostics;
         auto terse = jiterati::ir::parse_terse_module(text, &diagnostics);
-        if (!terse) throw CliError("compile --emit bc accepts terse IR only");
+        if (!terse) {
+            print_ir_diagnostics(pos[0], diagnostics);
+            throw CliError("compile --emit bc accepts terse IR only");
+        }
+        auto module = jiterati::ir::lower_to_tac(*terse);
+        diagnostics = jiterati::ir::validate(module);
+        print_ir_diagnostics(pos[0], diagnostics);
+        if (std::any_of(diagnostics.begin(), diagnostics.end(), [](auto const& diagnostic) {
+                return diagnostic.severity == jiterati::ir::Diagnostic::Severity::Error;
+            })) {
+            throw CliError("bytecode input failed validation");
+        }
+        jiterati::ir::peephole(module);
         jiterati::bytecode::BytecodeModule image;
         image.target = target;
-        std::string assembly;
-        try {
-            assembly = compile_ir_text(pos[0], target, "asm");
-        } catch (...) {
-        }
-        // Natively assembled payload shared by all functions in the module.
-        std::vector<std::uint8_t> native_code;
-        if (!assembly.empty()) {
-            auto report = jiterati::native::assemble_text(target, assembly);
-            if (report.ok && !report.object_bytes.empty()) {
-                auto code = jiterati::native::extract_text_section(report.object_bytes);
-                native_code = code.empty() ? report.object_bytes : code;
-            }
-        }
-        for (auto const& fn : terse->functions) {
+        auto pipeline = jiterati::be::find_backend_pipeline(target);
+        auto executable_type = [](jiterati::ir::Type type) {
+            return type == jiterati::ir::Type::i32() || type == jiterati::ir::Type::i64();
+        };
+        for (std::size_t i = 0; i < terse->functions.size(); ++i) {
+            auto const& fn = terse->functions[i];
             jiterati::bytecode::BytecodeFunction record;
             record.name = fn.name;
             record.target = target;
             record.ir_text = fn.str();
-            record.code = native_code;
+            bool callable = executable_type(fn.return_type) &&
+                std::all_of(fn.parameters.begin(), fn.parameters.end(), [&](auto const& parameter) {
+                    return executable_type(parameter.type);
+                });
+            if (callable && pipeline->emit_executable && pipeline->executable_is_position_independent &&
+                target == jiterati::native::host_target()) {
+                try {
+                    auto compiled = jiterati::be::compile_machine_function(
+                        jiterati::lower_to_machine_ir(module.functions[i]), *pipeline);
+                    if (compiled) record.code = compiled->code_bytes();
+                } catch (std::runtime_error const&) {
+                    // Retain IR for functions that require linker resolution or unsupported lowering.
+                }
+            }
             image.functions.push_back(std::move(record));
         }
         if (!image.functions.empty()) image.entry = image.functions.front().name;
@@ -578,34 +585,33 @@ int command_compile(Options const& options) {
         }
         output << jiterati::bytecode::describe(image);
     } else {
-        // obj/exe: assemble textual assembly natively (Keystone when enabled,
-        // otherwise the host C toolchain), then emit a real object or link a
-        // minimal executable. Without any assembler the assembly text itself
-        // is embedded so the file stays inspectable.
+        if (emit == "exe" && target != "amd64")
+            throw CliError("executable linking is supported only for AMD64 on Linux; use --emit asm for " + target);
         std::string assembly = compile_ir_text(pos[0], target, "asm");
-        auto asm_report = jiterati::native::assemble_text(target, assembly);
         std::string provenance;
-        std::vector<std::uint8_t> payload;
-        bool payload_is_object = false;
-        if (asm_report.ok && !asm_report.object_bytes.empty()) {
-            payload = asm_report.object_bytes;
-            payload_is_object = true;
-            provenance = "assembled";
-        } else {
-            payload.assign(assembly.begin(), assembly.end());
-            provenance = asm_report.log.empty() ? "text fallback" : asm_report.log;
-        }
         std::vector<std::uint8_t> file_bytes;
-        if (emit == "obj" && payload_is_object) {
-            file_bytes = payload; // genuine relocatable object
+        if (emit == "exe") {
+            try {
+                file_bytes = jiterati::native::link_amd64_program(assembly);
+            } catch (std::runtime_error const& error) {
+                throw CliError(error.what());
+            }
+            provenance = "linked";
         } else {
-            file_bytes = jiterati::native::link_executable(target, payload, payload_is_object);
+            auto asm_report = jiterati::native::assemble_object(target, assembly);
+            if (!asm_report.is_relocatable_object()) {
+                std::string reason = asm_report.ok ? "assembler returned raw instruction bytes" : asm_report.log;
+                throw CliError("cannot produce a relocatable object for " + target + ": " + reason +
+                               "\nUse a compatible ELF assembler or request --emit asm.");
+            }
+            file_bytes = std::move(asm_report.object_bytes);
+            provenance = "assembled";
         }
         std::string out_path = value_after(options, "--out").value_or("");
-        bool temporary = false;
+        std::optional<jiterati::detail::TemporaryDirectory> temporary;
         if (out_path.empty() && has_arg(options, "--run")) {
-            out_path = (temporary_path("jiterati-run-exe").string());
-            temporary = true;
+            temporary.emplace("jiterati-run-exe");
+            out_path = (temporary->path() / "program").string();
         }
         if (!out_path.empty()) {
             std::string blob(reinterpret_cast<char const*>(file_bytes.data()), file_bytes.size());
@@ -625,10 +631,6 @@ int command_compile(Options const& options) {
                                    jiterati::native::host_target() + " only");
                 auto run = jiterati::native::run_file(out_path);
                 std::cout << run.output;
-                if (temporary) {
-                    std::error_code ec;
-                    fs::remove(out_path, ec);
-                }
                 return run.exit_code;
             }
             return 0;
@@ -827,7 +829,12 @@ int command_run(Options const& options) {
     if (!has_arg(options, "--exec")) return 0;
     std::string entry = value_after(options, "--entry").value_or(image.entry);
     auto args = parse_int_args(value_after(options, "--args").value_or(""));
-    std::int64_t result = jiterati::bytecode::execute(image, entry, args);
+    std::int64_t result;
+    try {
+        result = jiterati::bytecode::execute(image, entry, args);
+    } catch (std::runtime_error const& error) {
+        throw CliError(error.what());
+    }
     std::cout << entry << "(";
     for (std::size_t i = 0; i < args.size(); ++i) {
         if (i) std::cout << ", ";

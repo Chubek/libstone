@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace jiterati::ir {
@@ -60,6 +61,7 @@ std::unique_ptr<ICompiler> create_amd64_ir_compiler();
 std::unique_ptr<ICompiler> create_aarch64_ir_compiler();
 std::unique_ptr<ICompiler> create_rv64_ir_compiler();
 std::unique_ptr<ICompiler> create_wasm_ir_compiler();
+std::unique_ptr<ICompiler> create_ir_compiler(std::string_view target);
 
 } // namespace jiterati::ir
 

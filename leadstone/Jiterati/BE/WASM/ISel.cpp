@@ -1,85 +1,109 @@
 #include "ISel.hpp"
 
+#include <stdexcept>
+
 namespace jiterati::be::wasm {
 namespace {
 
-// Map a TAC opcode to a WASM opcode name.  The backend operates on i64 values.
-// neg/not have no direct WASM form and are emitted as pseudos lowered in
-// rewrite() (neg = 0 - x, not = x ^ -1).  Everything else maps to a real WASM
-// instruction name; the emitted text is an illustrative (non-stack-correct)
-// translation rather than loadable WAT.
-std::string opcode(ir::TACOpcode op) {
+char const* binary_suffix(Opcode op, bool fp) {
     switch (op) {
-        // Integer arithmetic.
-        case ir::TACOpcode::Add:  return "i64.add";
-        case ir::TACOpcode::Sub:  return "i64.sub";
-        case ir::TACOpcode::Mul:  return "i64.mul";
-        case ir::TACOpcode::SDiv: return "i64.div_s";
-        case ir::TACOpcode::UDiv: return "i64.div_u";
-        case ir::TACOpcode::SRem: return "i64.rem_s";
-        case ir::TACOpcode::URem: return "i64.rem_u";
-        // Bitwise / shifts.
-        case ir::TACOpcode::And:  return "i64.and";
-        case ir::TACOpcode::Or:   return "i64.or";
-        case ir::TACOpcode::Xor:  return "i64.xor";
-        case ir::TACOpcode::Shl:  return "i64.shl";
-        case ir::TACOpcode::LShr: return "i64.shr_u";
-        case ir::TACOpcode::AShr: return "i64.shr_s";
-        // Unary (pseudos; lowered in rewrite()).
-        case ir::TACOpcode::Neg:  return "i64.neg";
-        case ir::TACOpcode::Not:  return "i64.not";
-        // Comparisons.
-        case ir::TACOpcode::Eq:   return "i64.eq";
-        case ir::TACOpcode::Ne:   return "i64.ne";
-        case ir::TACOpcode::SLt:  return "i64.lt_s";
-        case ir::TACOpcode::SLe:  return "i64.le_s";
-        case ir::TACOpcode::SGt:  return "i64.gt_s";
-        case ir::TACOpcode::SGe:  return "i64.ge_s";
-        case ir::TACOpcode::ULt:  return "i64.lt_u";
-        case ir::TACOpcode::ULe:  return "i64.le_u";
-        case ir::TACOpcode::UGt:  return "i64.gt_u";
-        case ir::TACOpcode::UGe:  return "i64.ge_u";
-        // Data movement / control flow.
-        case ir::TACOpcode::Const:      return "i64.const";
-        case ir::TACOpcode::Move:       return "local.set";
-        case ir::TACOpcode::Select:     return "select";
-        case ir::TACOpcode::Phi:        return "phi";
-        case ir::TACOpcode::Nop:        return "nop";
-        case ir::TACOpcode::Call:       return "call";
-        case ir::TACOpcode::Branch:     return "br";
-        case ir::TACOpcode::CondBranch: return "br_if";
-        default: return "jiterati." + ir::tac_opcode_str(op);
+    case Opcode::Add: return "add";
+    case Opcode::Sub: return "sub";
+    case Opcode::Mul: return "mul";
+    case Opcode::SDiv: return fp ? "div" : "div_s";
+    case Opcode::UDiv: return "div_u";
+    case Opcode::SRem: return "rem_s";
+    case Opcode::URem: return "rem_u";
+    case Opcode::And: return "and";
+    case Opcode::Or: return "or";
+    case Opcode::Xor: return "xor";
+    case Opcode::Shl: return "shl";
+    case Opcode::LShr: return "shr_u";
+    case Opcode::AShr: return "shr_s";
+    case Opcode::ICmpEq: return "eq";
+    case Opcode::ICmpNe: return "ne";
+    case Opcode::ICmpSLt: return fp ? "lt" : "lt_s";
+    case Opcode::ICmpSLe: return fp ? "le" : "le_s";
+    case Opcode::ICmpSGt: return fp ? "gt" : "gt_s";
+    case Opcode::ICmpSGe: return fp ? "ge" : "ge_s";
+    case Opcode::ICmpULt: return "lt_u";
+    case Opcode::ICmpULe: return "le_u";
+    case Opcode::ICmpUGt: return "gt_u";
+    case Opcode::ICmpUGe: return "ge_u";
+    default: return nullptr;
     }
+}
+
+bool supported_scalar(Type type) {
+    return type.prim() != PrimType::I8 && type.prim() != PrimType::I16;
+}
+
+std::string select_opcode(MachineInstruction const& inst) {
+    if (!inst.operation) {
+        if (inst.opcode == "nop") return inst.opcode;
+        throw std::invalid_argument("WebAssembly: missing semantic opcode for " + inst.opcode);
+    }
+    for (auto const& op : inst.operands) {
+        if (!supported_scalar(op.type)) throw std::invalid_argument("WebAssembly: narrow integer legalization required");
+    }
+    auto op = *inst.operation;
+    switch (op) {
+    case Opcode::Copy: return "local.set";
+    case Opcode::Select: return "select";
+    case Opcode::Phi: return "phi";
+    case Opcode::Call: return "call";
+    case Opcode::Br: return "br";
+    case Opcode::CondBr: return "br_if";
+    case Opcode::Ret: return "return";
+    case Opcode::Unreachable: return "unreachable";
+    case Opcode::Neg: return inst.type.is_float()
+        ? std::string(value_class_name(value_class(inst.type))) + ".neg" : "integer.neg";
+    case Opcode::Not: return "integer.not";
+    case Opcode::Trunc: return "integer.trunc";
+    case Opcode::ZExt: return "integer.zext";
+    case Opcode::SExt: return "integer.sext";
+    case Opcode::IntToPtr: return "integer.zext";
+    case Opcode::PtrToInt: return "integer.trunc";
+    default: break;
+    }
+    if (inst.operands.size() == 3 && inst.operands[0].is_def) {
+        auto const type = inst.operands[1].type;
+        if (type == Type::i1() && (op == Opcode::SDiv || op == Opcode::SRem || op == Opcode::AShr ||
+            (op >= Opcode::ICmpSLt && op <= Opcode::ICmpSGe))) {
+            throw std::invalid_argument("WebAssembly: signed arithmetic on i1 requires legalization");
+        }
+        if (auto suffix = binary_suffix(op, type.is_float())) {
+            std::string_view name(suffix);
+            bool fp_only = name == "lt" || name == "le" || name == "gt" || name == "ge" || name == "div";
+            bool shared = name == "add" || name == "sub" || name == "mul" || name == "eq" || name == "ne";
+            if (!type.is_float() || fp_only || shared) {
+                return std::string(value_class_name(value_class(type))) + "." + suffix;
+            }
+        }
+    }
+    throw std::invalid_argument("WebAssembly: unsupported opcode " + inst.opcode);
 }
 
 } // namespace
 
 WasmFunction select(ir::TACFunction const& function) {
-    WasmFunction out;
-    out.name = function.name;
-    out.return_type = function.return_type;
-    out.parameters = function.parameters;
-    for (auto const& block : function.blocks) {
-        WasmBlock wasm_block;
-        wasm_block.label = block.label();
-        for (auto const& instruction : block.instructions) {
-            WasmInst inst;
-            inst.comment = instruction.str();
-            if (instruction.opcode == ir::TACOpcode::Return) {
-                inst.opcode = "return";
-                if (!instruction.operands.empty()) inst.operands = { instruction.operands[0].str() };
-            } else {
-                inst.opcode = opcode(instruction.opcode);
-                if (instruction.result.has_value()) inst.operands.push_back(instruction.result->str());
-                for (auto const& operand : instruction.operands) inst.operands.push_back(operand.str());
-                for (auto target : instruction.targets) inst.operands.push_back("bb" + std::to_string(target));
-                if (!instruction.symbol.empty()) inst.operands.push_back(instruction.symbol);
-            }
-            wasm_block.instructions.push_back(std::move(inst));
-        }
-        out.blocks.push_back(std::move(wasm_block));
-    }
+    auto out = lower_to_machine_ir(function);
+    select_instructions(out);
     return out;
+}
+
+void select_instructions(MachineFunction& function) {
+    if (!supported_scalar(function.return_type)) {
+        throw std::invalid_argument("WebAssembly: narrow integer return type requires legalization");
+    }
+    for (auto const& parameter : function.parameters) {
+        if (!supported_scalar(parameter.type)) {
+            throw std::invalid_argument("WebAssembly: narrow integer parameter requires legalization");
+        }
+    }
+    for (auto& block : function.blocks) {
+        for (auto& inst : block.instructions) inst.opcode = select_opcode(inst);
+    }
 }
 
 } // namespace jiterati::be::wasm

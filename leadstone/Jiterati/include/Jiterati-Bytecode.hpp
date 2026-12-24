@@ -73,9 +73,9 @@ void bundle_file(std::string const& jbc_path, std::string const& out_path);
 bool is_bundle(std::string const& path);
 
 /** Execute the entry's embedded machine code on this host.
- *  `args` supports 0 or 2 `int32` values (signatures `i32()` and
- *  `i32(i32,i32)`); returns the callee's `int` result. Throws when the
- *  record carries no executable payload. */
+ *  Typed entries support i32 and i64 arguments and results, with up to six
+ *  register arguments (four on Windows). Raw records without a signature
+ *  support the legacy 0 or 2 i32 arguments. */
 std::int64_t execute(BytecodeModule const& image, std::string const& entry,
                      std::vector<std::int64_t> args = {});
 

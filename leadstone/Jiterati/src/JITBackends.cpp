@@ -1,9 +1,8 @@
 /** @file src/JITBackends.cpp
  *  @brief Backend factory for the easy JIT session API.
  *
- *  Host targets use their hand-written executable backends; every other
- *  `third_party/isa` target routes to the generic ISA backend (assembly
- *  emission; executable lowering reports a descriptive error).
+ *  Hand-written targets share the CLI's MachineIR pipelines. Other targets
+ *  may use the ISA adapter or a pipeline registered by the SDK.
  */
 #include "Jiterati-JIT.hpp"
 
@@ -13,8 +12,13 @@
 namespace jiterati::jit {
 
 std::unique_ptr<Backend> make_backend(std::string_view target) {
-    if (target == "amd64") return std::make_unique<be::AMD64Backend>();
-    if (auto isa = be::isa::create_isa_backend(target)) return isa;
+    if (auto const* descriptor = be::isa::find_isa_target(target)) {
+        auto id = std::string_view(descriptor->id);
+        if (id == "amd64") return std::make_unique<be::AMD64Backend>();
+        if (id != "aarch64" && id != "rv64" && id != "wasm") return be::isa::create_isa_backend(id);
+    }
+    if (auto pipeline = be::find_backend_pipeline(target))
+        return std::make_unique<be::MachineBackend>(std::string(target), std::move(pipeline));
     return nullptr;
 }
 

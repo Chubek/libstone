@@ -7,7 +7,7 @@
 - a C compiler (required by the project declaration);
 - GNU Make, Ninja, or another CMake-supported build tool.
 
-Lua/sol2 support is enabled by default and uses the vendored headers/sources in the repository. Doxygen is optional; without it, the `docs` target reports that documentation generation is unavailable.
+Lua/sol2 support is enabled by default. It uses the vendored sol2 headers and requires Lua 5.4 headers and libraries. Doxygen is optional; without it, the `docs` target reports that documentation generation is unavailable.
 
 ## Configure and build
 
@@ -51,6 +51,7 @@ Installation provides:
 - public headers: `include/jiterati/`;
 - pkg-config metadata: `lib/pkgconfig/jiterati.pc`;
 - vendored dependency headers under `include/jiterati/third_party/`;
+- Lua SDK: `lib/libjiterati_lua.a`, `lib/pkgconfig/jiterati-lua.pc`, and the `ljiterati` module in `lib/lua/5.4/` when Lua support is built;
 - generated HTML documentation under `share/doc/jiterati/` when Doxygen is available.
 
 Add the selected prefix to the environment when needed:
@@ -59,6 +60,9 @@ Add the selected prefix to the environment when needed:
 export PATH="$HOME/.local/bin:$PATH"
 export PKG_CONFIG_PATH="$HOME/.local/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
 ```
+
+For a custom install prefix, include its `lib/lua/5.4/?.so` in `LUA_CPATH`
+(`?.dll` on Windows) so Lua 5.4 can `require("ljiterati")`.
 
 The CLI help text uses the spelling `jiterati-cli`; the CMake-installed executable is named `Jiterati-CLI`. Create a symlink or shell alias if a lowercase command is preferred.
 

@@ -8,6 +8,7 @@
 #define JITERATI_BE_HPP_INCLUDED
 
 #include "Jiterati.hpp"
+#include "Jiterati-MachineIR.hpp"
 
 #include <cstdint>
 #include <cstddef>
@@ -15,6 +16,7 @@
 #include <memory>
 #include <functional>
 #include <set>
+#include <string_view>
 #include <unordered_map>
 
 namespace jiterati {
@@ -197,6 +199,75 @@ public:
     /** Access the register allocator used by this backend. */
     virtual RegAllocator& allocator() = 0;
 };
+
+namespace be {
+
+/** MachineIR code generation callbacks for one target.
+ *
+ *  Stages run in order: instruction selection, scheduling, register allocation,
+ *  late lowering, emission. Selection may replace instructions and operands.
+ *  Scheduling sees selected instructions, their defs/uses and side-effect flags
+ *  and must preserve dependencies, phi/terminator placement and effects.
+ *  Allocation can rewrite operands and populate MachineFunction::allocations.
+ *  Unset stages are skipped. Emitters consume the resulting MachineIR.
+ */
+struct BackendPipeline {
+    using Stage = std::function<void(MachineFunction&)>;
+    Stage select_instructions;
+    Stage schedule_instructions;
+    Stage allocate_registers;
+    Stage finalize_instructions;
+    std::function<std::string(MachineModule const&)> emit_assembly;
+    std::function<std::unique_ptr<CompiledFunction>(MachineFunction const&)> emit_executable;
+    /** The executable bytes may be copied to another address and executed
+     *  unchanged, without relocations or auxiliary allocations. */
+    bool executable_is_position_independent = false;
+};
+
+/** Run MachineIR stages on one function. A function may be submitted once. */
+void prepare_machine_function(MachineFunction& function, BackendPipeline const& pipeline);
+
+/** Run the MachineIR pipeline on a generic module and emit target text. */
+std::string emit_machine_assembly(MachineModule module, BackendPipeline const& pipeline);
+
+/** Lower a core function, run the MachineIR pipeline and install executable code. */
+std::unique_ptr<CompiledFunction> compile_machine_function(Function const& function,
+                                                           BackendPipeline const& pipeline);
+
+/** Run the MachineIR pipeline on a generic function and install executable code. */
+std::unique_ptr<CompiledFunction> compile_machine_function(MachineFunction function,
+                                                           BackendPipeline const& pipeline);
+
+/** Register an SDK target for compiler and JIT target lookup. Returns false
+ *  for a duplicate or reserved target. Throws for an empty id or no emitters.
+ *  Callbacks are invoked without the registry lock and must synchronize shared state.
+ */
+bool register_backend(std::string target, BackendPipeline pipeline);
+
+/** Fetch a target pipeline (including built-in backends), or nullptr. The
+ *  descriptor can be copied to replace stages for an individual compilation.
+ */
+std::shared_ptr<BackendPipeline const> find_backend_pipeline(std::string_view target);
+
+/** Backend adapter for SDK targets. The legacy ABI/allocator/context APIs are
+ *  optional; override them if the target provides those separate facilities.
+ */
+class MachineBackend : public Backend {
+public:
+    MachineBackend(std::string target, std::shared_ptr<BackendPipeline const> pipeline);
+    std::string target_id() const override;
+    std::unique_ptr<CompiledFunction> compile_function(Function& fn) override;
+    std::string emit_assembly(Function& fn) override;
+    std::unique_ptr<AssemblerContext> create_assembler_context() override;
+    ABI& abi() override;
+    RegAllocator& allocator() override;
+
+private:
+    std::string target_;
+    std::shared_ptr<BackendPipeline const> pipeline_;
+};
+
+} // namespace be
 
 // -----------------------------------------------------------------------------
 // Backend helpers

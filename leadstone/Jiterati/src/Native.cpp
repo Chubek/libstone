@@ -2,6 +2,7 @@
  *  @brief Process-level native facilities: system assembler, runner, ELF reader.
  */
 #include "Jiterati-Native.hpp"
+#include "TemporaryDirectory.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -33,6 +34,8 @@ void write_bytes(std::string const& path, std::string const& data) {
     if (file.has_parent_path()) fs::create_directories(file.parent_path());
     std::ofstream output(path, std::ios::binary | std::ios::trunc);
     output.write(data.data(), static_cast<std::streamsize>(data.size()));
+    output.close();
+    if (!output) throw std::runtime_error("native: cannot write " + path);
 }
 
 std::string shell_quote(std::string const& text) {
@@ -42,11 +45,6 @@ std::string shell_quote(std::string const& text) {
         else out += c;
     }
     return out + "'";
-}
-
-unsigned counter() {
-    static unsigned n = 0;
-    return ++n;
 }
 
 } // namespace
@@ -59,24 +57,37 @@ bool have_system_toolchain() {
 #endif
 }
 
-AssembleReport assemble_text(std::string_view target, std::string_view assembly) {
+static AssembleReport assemble_text(std::string_view target, std::string_view assembly, bool require_object) {
     AssembleReport report;
-    // Route 1: Keystone when the build enabled it.
-    if (asmlink::have_keystone()) {
+    // Keystone produces raw instruction bytes, not a relocatable object.
+    if (!require_object && asmlink::have_keystone()) {
         asmlink::AssembleResult ks = asmlink::assemble(target, assembly);
         report.ok = ks.ok;
         report.object_bytes = std::move(ks.bytes);
         report.log = ks.error;
         return report;
     }
-    // Route 2: system cc for host targets.
-    if (have_system_toolchain() && target == host_target() &&
-        (target == "amd64" || target == "aarch64" || target == "rv64")) {
-        std::string stem =
-            (fs::temp_directory_path() / ("jiterati-asm-" + std::to_string(counter()))).string();
+    std::string triple;
+    if (target == "amd64") triple = "x86_64-linux-gnu";
+    if (target == "aarch64") triple = "aarch64-linux-gnu";
+    if (target == "rv64") triple = "riscv64-linux-gnu";
+
+    std::string driver;
+#if defined(__linux__)
+    if (!triple.empty() && target == host_target() && have_system_toolchain()) driver = "cc";
+#endif
+#if !defined(_WIN32)
+    if (!triple.empty() && driver.empty() && std::system("command -v clang >/dev/null 2>&1") == 0) {
+        driver = "clang --target=" + triple;
+        if (target == "rv64") driver += " -march=rv64gc -mabi=lp64d";
+    }
+#endif
+    if (!driver.empty()) {
+        detail::TemporaryDirectory work("jiterati-asm");
+        std::string stem = (work.path() / "program").string();
         write_bytes(stem + ".s", to_gas(assembly, target));
         std::string log_path = stem + ".log";
-        std::string command = "cc -c -o " + shell_quote(stem + ".o") + " " +
+        std::string command = driver + " -c -o " + shell_quote(stem + ".o") + " " +
                               shell_quote(stem + ".s") + " >" + shell_quote(log_path) +
                               " 2>&1";
         int rc = std::system(command.c_str());
@@ -87,21 +98,29 @@ AssembleReport assemble_text(std::string_view target, std::string_view assembly)
                 object.size() > 4 && object[0] == '\x7f' && object[1] == 'E') {
                 report.ok = true;
                 report.object_bytes.assign(object.begin(), object.end());
+                if (require_object && !report.is_relocatable_object()) {
+                    report.ok = false;
+                    report.log += "\nassembler output is not an ELF relocatable object";
+                }
             } else {
                 report.log += "\nassembler produced no ELF object";
             }
         } else {
-            report.log = "cc -c failed (exit " + std::to_string(rc) + "):\n" + report.log;
+            report.log = driver + " -c failed (exit " + std::to_string(rc) + "):\n" + report.log;
         }
-        std::error_code ec;
-        fs::remove(stem + ".s", ec);
-        fs::remove(stem + ".o", ec);
-        fs::remove(log_path, ec);
         return report;
     }
-    report.log = "no assembler for target " + std::string(target) +
-                 " (keystone disabled, no host cc route)";
+    report.log = "no compatible ELF assembler for " + std::string(target) +
+                 " (use a native cc or Clang with cross-target support)";
     return report;
+}
+
+AssembleReport assemble_text(std::string_view target, std::string_view assembly) {
+    return assemble_text(target, assembly, false);
+}
+
+AssembleReport assemble_object(std::string_view target, std::string_view assembly) {
+    return assemble_text(target, assembly, true);
 }
 
 std::vector<std::uint8_t> link_executable(std::string_view target,
@@ -115,6 +134,49 @@ std::vector<std::uint8_t> link_executable(std::string_view target,
     return asmlink::link_elf(target, text);
 }
 
+std::vector<std::uint8_t> link_amd64_program(std::string_view assembly) {
+#if defined(__linux__) && defined(__x86_64__)
+    std::istringstream lines{std::string(assembly)};
+    std::string line;
+    std::string entry;
+    while (std::getline(lines, line)) {
+        if (line.rfind("global ", 0) == 0) {
+            entry = line.substr(7);
+            break;
+        }
+    }
+    if (entry.empty() || entry.find_first_not_of(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.$") != std::string::npos ||
+        entry == "_start")
+        throw std::runtime_error("native: AMD64 program needs an exported function as its entry point");
+    if (!have_system_toolchain()) throw std::runtime_error("native: AMD64 program linking requires cc");
+
+    detail::TemporaryDirectory scratch("jiterati-link");
+    auto source = (scratch.path() / "program.s").string();
+    auto output = (scratch.path() / "program").string();
+    auto log = (scratch.path() / "link.log").string();
+    std::string program = to_gas(assembly, "amd64");
+    program += "\n.globl _start\n_start:\n"
+               "  and rsp, -16\n"
+               "  xor edi, edi\n  xor esi, esi\n  xor edx, edx\n"
+               "  xor ecx, ecx\n  xor r8d, r8d\n  xor r9d, r9d\n"
+               "  call " + entry + "\n"
+               "  mov edi, eax\n  mov eax, 60\n  syscall\n"
+               ".section .note.GNU-stack,\"\",@progbits\n";
+    write_bytes(source, program);
+    std::string command = "cc -nostdlib -no-pie -Wl,-e,_start -o " + shell_quote(output) +
+                          " " + shell_quote(source) + " >" + shell_quote(log) + " 2>&1";
+    if (std::system(command.c_str()) != 0)
+        throw std::runtime_error("native: AMD64 program linking failed:\n" + read_bytes(log));
+    std::string bytes = read_bytes(output);
+    if (bytes.empty()) throw std::runtime_error("native: linker produced no AMD64 program");
+    return {bytes.begin(), bytes.end()};
+#else
+    (void)assembly;
+    throw std::runtime_error("native: AMD64 program linking requires an AMD64 Linux host");
+#endif
+}
+
 RunReport run_file(std::string const& path, std::vector<std::string> const& args) {
     RunReport report;
 #if defined(_WIN32)
@@ -123,8 +185,8 @@ RunReport run_file(std::string const& path, std::vector<std::string> const& args
     command += " >NUL 2>&1";
     report.exit_code = std::system(command.c_str());
 #else
-    std::string out_path =
-        (fs::temp_directory_path() / ("jiterati-run-" + std::to_string(counter()) + ".log")).string();
+    detail::TemporaryDirectory work("jiterati-run");
+    std::string out_path = (work.path() / "output.log").string();
     std::string command = shell_quote(path);
     for (auto const& arg : args) command += " " + shell_quote(arg);
     command += " >" + shell_quote(out_path) + " 2>&1";
@@ -132,8 +194,6 @@ RunReport run_file(std::string const& path, std::vector<std::string> const& args
     if (WIFEXITED(rc)) report.exit_code = WEXITSTATUS(rc);
     else report.exit_code = 128;
     report.output = read_bytes(out_path);
-    std::error_code ec;
-    fs::remove(out_path, ec);
 #endif
     return report;
 }

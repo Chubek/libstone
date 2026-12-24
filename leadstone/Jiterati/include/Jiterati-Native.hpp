@@ -83,15 +83,33 @@ struct AssembleReport {
     bool ok = false;
     std::vector<std::uint8_t> object_bytes;
     std::string log;
+
+    /** True for an ELF relocatable object, rather than raw instruction bytes. */
+    bool is_relocatable_object() const {
+        auto const& bytes = object_bytes;
+        if (!ok || bytes.size() < 52 || bytes[0] != 0x7f || bytes[1] != 'E' ||
+            bytes[2] != 'L' || bytes[3] != 'F') return false;
+        if (bytes[4] != 1 && (bytes[4] != 2 || bytes.size() < 64)) return false;
+        return (bytes[5] == 1 && bytes[16] == 1 && bytes[17] == 0) ||
+               (bytes[5] == 2 && bytes[16] == 0 && bytes[17] == 1);
+    }
 };
 
 /** Assemble `assembly` for `target` (implemented in src/Native.cpp). */
 AssembleReport assemble_text(std::string_view target, std::string_view assembly);
 
+/** Assemble a relocatable ELF object. Requires a compatible host toolchain. */
+AssembleReport assemble_object(std::string_view target, std::string_view assembly);
+
 /** Link object bytes into an executable image (ELF stub or system cc). */
 std::vector<std::uint8_t> link_executable(std::string_view target,
                                           std::vector<std::uint8_t> const& object_or_text,
                                           bool object_is_elf = false);
+
+/** Assemble and link AMD64 text as a Linux program. The first exported
+ *  function is called with zeroed integer argument registers; its i32 return
+ *  value is passed to the exit syscall. Host toolchain is required. */
+std::vector<std::uint8_t> link_amd64_program(std::string_view assembly);
 
 /** Copy JIT machine code out of a compiled function. */
 inline std::vector<std::uint8_t> compile_to_bytes(Function& fn, Backend& backend) {

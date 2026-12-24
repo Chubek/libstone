@@ -40,4 +40,12 @@ std::vector<Reg> allocatable_fprs() {
     return { Reg::XMM0, Reg::XMM1, Reg::XMM2, Reg::XMM3, Reg::XMM4, Reg::XMM5, Reg::XMM6, Reg::XMM7 };
 }
 
+std::vector<Reg> native_integer_args() {
+#if defined(_WIN32)
+    return {Reg::RCX, Reg::RDX, Reg::R8, Reg::R9};
+#else
+    return sysv_abi().integer_args;
+#endif
+}
+
 } // namespace jiterati::be::amd64

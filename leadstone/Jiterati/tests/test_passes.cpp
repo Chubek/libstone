@@ -231,6 +231,77 @@ static void analysis_tests() {
     verify(*fn);
 }
 
+namespace {
+
+class CountingAnalysis : public FunctionPass, public AnalysisPass {
+public:
+    explicit CountingAnalysis(unsigned& count, std::string dependency = "CFGAnalysis")
+        : count_(count), dependency_(std::move(dependency)) {}
+    std::string name() const override { return "test-analysis"; }
+    std::vector<std::string> required_analyses() const override { return {dependency_}; }
+    void run(Function& fn) override {
+        ++count_;
+        result_.postorder = {fn.entry_block()};
+    }
+    PassResult const* result() const override { return &result_; }
+private:
+    unsigned& count_;
+    std::string dependency_;
+    PassResult result_;
+};
+
+class ReadAnalysis : public FunctionPass, public TransformPass {
+public:
+    std::string name() const override { return "read-test-analysis"; }
+    std::vector<std::string> required_analyses() const override { return {"test-analysis"}; }
+    std::vector<std::string> preserved_analyses() const override { return {"test-analysis", "cfg"}; }
+    void run(Function&) override { CHECK(false); }
+    void run_with_analyses(Function& fn, AnalysisManager const& analyses) override {
+        auto* test = analyses.find(fn, "test-analysis");
+        auto* cfg = analyses.find(fn, "cfg");
+        CHECK(test && cfg);
+        CHECK(test->postorder.front() == fn.entry_block());
+        CHECK(cfg->postorder.back() == fn.entry_block());
+    }
+};
+
+} // namespace
+
+static void pass_manager_tests() {
+    Module module;
+    auto* a = module.create_function<void()>("a");
+    auto* b = module.create_function<void()>("b");
+    a->create_block("a")->ret_void();
+    b->create_block("b")->ret_void();
+    unsigned count = 0;
+    PassManager manager;
+    manager.register_analysis("test-analysis", [&] { return std::make_unique<CountingAnalysis>(count); });
+    manager.add(std::make_unique<ReadAnalysis>());
+    manager.add(std::make_unique<ReadAnalysis>());
+    manager.add(create_pass("constant-folding"));
+    manager.add(std::make_unique<ReadAnalysis>());
+    manager.run(module);
+    CHECK(count == 4);
+    CHECK(manager.analyses().find(*a, "test-analysis")->postorder.front() == a->entry_block());
+    CHECK(manager.analyses().find(*b, "test-analysis")->postorder.front() == b->entry_block());
+    manager.run(module);
+    CHECK(count == 8);
+    manager.invalidate();
+    CHECK(!manager.analyses().find(*a, "test-analysis"));
+
+    PassManager cycle;
+    cycle.register_analysis("test-analysis", [&] {
+        return std::make_unique<CountingAnalysis>(count, "test-analysis");
+    });
+    cycle.add(std::make_unique<ReadAnalysis>());
+    bool rejected = false;
+    try { cycle.run(module); }
+    catch (std::runtime_error const& error) {
+        rejected = std::string(error.what()).find("cyclic analysis dependency") != std::string::npos;
+    }
+    CHECK(rejected && !cycle.analyses().find(*a, "cfg"));
+}
+
 int main() {
     CHECK(available_passes().size() == 55);
     std::set<std::string_view> names;
@@ -240,5 +311,6 @@ int main() {
     }
     bool rejected = false; try { parse_jpl_pipeline("constant-folding; misspelled"); } catch (std::invalid_argument const&) { rejected = true; } CHECK(rejected);
     scalar_tests(); folding_tests(); cfg_tests(); memory_tests(); dead_and_schedule_tests(); call_and_simd_tests(); analysis_tests();
+    pass_manager_tests();
     std::puts("test_passes passed");
 }

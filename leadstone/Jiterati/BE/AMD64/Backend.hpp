@@ -10,26 +10,14 @@ namespace jiterati::be {
 
 /// Concrete AMD64 (System V / x86-64) backend.
 ///
-/// This backend lowers the core `jiterati::Function` IR directly to x86-64
-/// machine code and returns a `CompiledFunction` backed by a region of
-/// executable memory (allocated with `mmap`).  It is the path exercised by the
-/// JIT entry point `JIT::compile(fn, backend)`.
+/// Lowers through MachineIR to x86-64 bytes in executable memory.
+/// Text assembly and the JIT use the same encoder.
 ///
-/// The encoder supports a practical subset of the IR sufficient for integer
-/// arithmetic, comparisons, control flow, memory access and intra-module calls:
-///
-///   - integer add / sub / mul / sdiv / udiv / srem / urem
-///   - bitwise and / or / xor / shl / lshr / ashr / neg / not
-///   - icmp (all signed/unsigned predicates) producing i1
-///   - copy, const materialisation, select (cmov)
-///   - load / store / alloca (stack-slot based)
-///   - br / condbr (block labels)
-///   - ret / call (intra-module, resolved when the callee is co-compiled)
-///
-/// Every value is spilled to a stack slot (`[rbp - 8*slot]`) and scratch
-/// registers (rax, rcx, rdx, r10, r11) are used transiently.  This trades
-/// performance for simplicity and correctness, which is the right trade-off for
-/// a teaching/reference JIT.
+/// Supports scalar integer/pointer parameters in ABI registers, arithmetic,
+/// comparisons, conversions, loads/stores, branches and returns. Calls are
+/// emitted for assembly and object linking; the in-memory JIT has no resolver.
+/// The general allocator uses stack homes across blocks; a single binary
+/// operation followed by a return can use ABI registers directly.
 class AMD64Backend : public Backend {
 public:
     AMD64Backend() = default;
@@ -44,10 +32,6 @@ public:
     ABI& abi() override;
     RegAllocator& allocator() override;
 
-private:
-    // Internal textual-assembly emitter (used by emit_assembly() and as a
-    // debugging aid).  Defined in Backend.cpp.
-    std::string disassemble(Function& fn);
 };
 
 } // namespace jiterati::be

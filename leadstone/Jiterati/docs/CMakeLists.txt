@@ -7,17 +7,17 @@ set(DOCS_BINARY_DIR  ${CMAKE_CURRENT_BINARY_DIR})
 if(DOXYGEN_FOUND)
     # Source directories to index
     set(DOXYGEN_INPUT_DIRS
-        "${CMAKE_SOURCE_DIR}/include"
-        "${CMAKE_SOURCE_DIR}/IR"
-        "${CMAKE_SOURCE_DIR}/BE"
-        "${CMAKE_SOURCE_DIR}/Passlib"
-        "${CMAKE_SOURCE_DIR}/Plugins"
-        "${CMAKE_SOURCE_DIR}/docs"
-        "${CMAKE_SOURCE_DIR}/specs"
+        "${PROJECT_SOURCE_DIR}/include"
+        "${PROJECT_SOURCE_DIR}/IR"
+        "${PROJECT_SOURCE_DIR}/BE"
+        "${PROJECT_SOURCE_DIR}/Passlib"
+        "${PROJECT_SOURCE_DIR}/Plugins"
+        "${PROJECT_SOURCE_DIR}/docs"
+        "${PROJECT_SOURCE_DIR}/specs"
     )
 
     string(REPLACE ";" " " DOXYGEN_INPUT "${DOXYGEN_INPUT_DIRS}")
-    set(DOXYGEN_OUTPUT_DIR "${CMAKE_BINARY_DIR}/docs")
+    set(DOXYGEN_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}")
 
     configure_file(
         "${CMAKE_CURRENT_SOURCE_DIR}/Doxyfile.in"
@@ -27,7 +27,7 @@ if(DOXYGEN_FOUND)
 
     add_custom_target(docs
         COMMAND "${DOXYGEN_EXECUTABLE}" "${CMAKE_CURRENT_BINARY_DIR}/Doxyfile"
-        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
         COMMENT "Generating Jiterati API and manual documentation"
         VERBATIM
     )

@@ -2,9 +2,9 @@
 #define JITERATI_BE_AARCH64_AARCH64_HPP_INCLUDED
 
 #include "../../IR/IR.hpp"
+#include "Jiterati-MachineIR.hpp"
 
 #include <cstddef>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -28,14 +28,9 @@ struct ABI {
     std::size_t stack_alignment = 16;
 };
 
-struct MachineInst { std::string opcode; std::vector<std::string> operands; std::string comment; };
-struct MachineBlock { std::string label; std::vector<MachineInst> instructions; };
-struct MachineFunction {
-    std::string name;
-    std::vector<MachineBlock> blocks;
-    std::map<std::string, Reg> vreg_assignment;
-    std::size_t stack_size = 0;
-};
+using MachineInst = MachineInstruction;
+using ::jiterati::MachineBlock;
+using ::jiterati::MachineFunction;
 
 char const* reg_name(Reg reg);
 ABI aapcs64_abi();
@@ -43,6 +38,7 @@ RegClass reg_class(ir::Type type);
 std::vector<Reg> allocatable_gprs();
 std::vector<Reg> allocatable_fprs();
 MachineFunction select(ir::TACFunction const& function);
+void select_instructions(MachineFunction& function);
 void allocate_registers(MachineFunction& function);
 void rewrite(MachineFunction& function);
 bool peephole(MachineFunction& function);

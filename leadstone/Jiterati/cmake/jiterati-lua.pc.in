@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/@JITERATI_PC_PREFIX@
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@/jiterati
+
+Name: Jiterati Lua
+Description: Jiterati Lua macros, graph analyses and VM synthesis
+Version: @PROJECT_VERSION@
+Requires: jiterati lua5.4
+Libs: -L${libdir} -ljiterati_lua
+Cflags: -I${includedir}/third_party/sol2/include

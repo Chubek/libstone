@@ -26,4 +26,15 @@ char const* value_class_name(ValueClass cls) {
     return "i32";
 }
 
+ValueClass value_class(Type type) {
+    switch (type.prim()) {
+        case PrimType::Void: return ValueClass::Void;
+        case PrimType::I64:
+        case PrimType::Ptr: return ValueClass::I64;
+        case PrimType::F32: return ValueClass::F32;
+        case PrimType::F64: return ValueClass::F64;
+        default: return ValueClass::I32;
+    }
+}
+
 } // namespace jiterati::be::wasm

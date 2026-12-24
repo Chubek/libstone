@@ -73,15 +73,37 @@ pipeline.run(module);
 
 The bundled pass library includes CFG, dominator, liveness, constant folding/propagation, dead-code removal, strength reduction, and peephole optimization. Preserve semantic IR in passes; target legality and machine instruction selection belong to backends.
 
+SDK passes declare `required_analyses()` and read the results via
+`run_with_analyses`. Register custom analysis factories with
+`PassManager::register_analysis`; built-ins are resolved by name. A function
+pass may declare `preserved_analyses()` for results it leaves valid. Function
+transforms otherwise invalidate that function's snapshots, and module
+transforms invalidate all snapshots. Query the remaining results via
+`pipeline.analyses().find(fn, name)`.
+
 ## Workflow: backends
 
 Backends follow common stages:
 
 ```text
-instruction selection → register allocation → rewrite → peephole → emission
+MachineIR → instruction selection → scheduling → register allocation → finalization → BE emission
 ```
 
+`Jiterati-MachineIR.hpp` describes the common functions, blocks, operands,
+and allocated locations. Register SDK targets with
+`jiterati::be::register_backend` and a `BackendPipeline` containing the
+target's stage callbacks and text or executable emitter. SDK consumers use
+the normal `jit::make_backend` or `ir::create_ir_compiler` lookup. To replace a
+stage for one invocation, copy the descriptor from `find_backend_pipeline`
+and pass the copy to `compile_machine_function` or `emit_machine_assembly`.
+
 Use `backend --list` to inspect targets known to the build. Architecture metadata is maintained separately from backend algorithms; consult `.agents/datasets/` when extending a backend.
+
+`--emit asm` produces native assembly, or WAT for `--target wasm`. For
+AMD64, AArch64, and RV64, `--emit obj` uses a native ELF `cc` or Clang's
+cross-target assembler. `--emit exe` links an AMD64 Linux executable and
+uses the first function as the entry point, with zeroed integer argument
+registers and its return value as the process exit status.
 
 ## Workflow: plugins and packages
 
@@ -124,10 +146,23 @@ Enable Lua support at configure time (it is on by default), include `Jiterati-Ma
 #include <Jiterati-Macro.hpp>
 
 jiterati::LuaRuntime runtime;
+runtime.open_libraries();
+runtime.bind_api();
 jiterati::load_macro_script(runtime, "Macros/QuickAdd.lua");
 ```
 
-Lua scripts interact through the registered `ljiterati` module. Existing examples include `Macros/QuickAdd.lua`, `QuickSubtract.lua`, `QuickMultiply.lua`, `QuickDivide.lua`, and `CountDownLoop.lua`. The binding surface is defined by `Lua/JiteratiBinding.cpp` and `include/Jiterati-Macro.hpp`.
+Link the embedded SDK with `jiterati_lua`, or use `require("ljiterati")`
+from Lua 5.4. The bundled [macros](Macros/README.md) include CFG, DFG, and
+program-dependence graph queries. `ljiterati.vm.synthesize` compiles a
+[Lua VM specification](specs/VM-Synthesis.md) into a callable machine.
+
+## Workflow: meta-tracing
+
+Use the [meta-tracing SDK](specs/MetaTrace.md) to run S-expressions through
+the CESK evaluator or the G-machine graph reducer. A session records hot
+interpreter paths, compiles them to the selected backend when available,
+and resumes interpretation on guard failure. Additional interpreter
+semantics are registered through `trace::SDK`.
 
 ## Diagnostics and configuration
 

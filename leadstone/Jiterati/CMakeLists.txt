@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(Jiterati VERSION 0.1.0 LANGUAGES CXX C)
 
+include(GNUInstallDirs)
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -14,8 +16,10 @@ option(JITERATI_BUILD_DOCS "Enable the documentation target" ON)
 # pkg-config: configure jiterati.pc
 # ---------------------------------------------------------------------------
 set(JITERATI_PC_FILE ${CMAKE_CURRENT_BINARY_DIR}/jiterati.pc)
+file(RELATIVE_PATH JITERATI_PC_PREFIX "${CMAKE_INSTALL_FULL_LIBDIR}/pkgconfig"
+    "${CMAKE_INSTALL_PREFIX}")
 configure_file(
-    "${CMAKE_SOURCE_DIR}/cmake/jiterati.pc.in"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/jiterati.pc.in"
     "${JITERATI_PC_FILE}"
     @ONLY
 )
@@ -26,6 +30,7 @@ configure_file(
 set(JITERATI_PUBLIC_HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/include/Jiterati.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/include/Jiterati-BE.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/Jiterati-MachineIR.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/include/Jiterati-Macro.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/include/Jiterati-Pass.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/include/Jiterati-Plugin.hpp
@@ -37,6 +42,8 @@ set(JITERATI_PUBLIC_HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/include/Jiterati-Bytecode.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/include/Jiterati-Disasm.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/include/Jiterati-Native.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/Jiterati-Trace.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/Jiterati-VM.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/include/DSLtk.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/BE/ISA/IsaBackend.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/DocIR/Kernels.hpp
@@ -45,6 +52,8 @@ set(JITERATI_PUBLIC_HEADERS
 # Backend sources
 set(JITERATI_BACKEND_SOURCES
     src/JIT.cpp
+    BE/Pipeline.cpp
+    BE/RiscScalar.cpp
     BE/Metadata.cpp
     BE/AMD64/AMD64.cpp
     BE/AMD64/Backend.cpp
@@ -71,7 +80,6 @@ set(JITERATI_BACKEND_SOURCES
     BE/WASM/WASM.cpp
     BE/WASM/ISel.cpp
     BE/WASM/RegAlloc.cpp
-    BE/WASM/Rewrite.cpp
     BE/WASM/Peephole.cpp
     BE/WASM/Emit.cpp
     BE/WASM/IRCompiler.cpp
@@ -80,10 +88,13 @@ set(JITERATI_BACKEND_SOURCES
     src/JITBackends.cpp
     src/Bytecode.cpp
     src/Native.cpp
+    src/MetaTrace.cpp
+    src/TraceMachines.cpp
     IR/AST.cpp
     IR/TAC.cpp
     IR/Terse.cpp
     IR/Analyze.cpp
+    IR/MachineIR.cpp
     IR/Rewrite.cpp
     IR/Peephole.cpp
     IR/Parse.cpp
@@ -105,12 +116,6 @@ set(JITERATI_DSL_SOURCES
     src/Jiterati-JPL.cpp
 )
 
-# Lua bindings
-set(JITERATI_LUA_SOURCES
-    Lua/JiteratiBinding.cpp
-)
-
-
 if(JITERATI_BUILD_DOCS)
     add_subdirectory(docs)
 
@@ -119,14 +124,14 @@ if(JITERATI_BUILD_DOCS)
         message(STATUS \"Building Jiterati documentation...\")
         execute_process(
             COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target docs
-            WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
         )
     ")
 
     # Install generated HTML documentation
     install(
-        DIRECTORY "${CMAKE_BINARY_DIR}/docs/html"
-        DESTINATION share/doc/jiterati
+        DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/docs/html"
+        DESTINATION ${CMAKE_INSTALL_DOCDIR}
+        OPTIONAL
     )
 endif()
 
@@ -150,6 +155,37 @@ target_include_directories(jiterati PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/simdette/include
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/metatk
 )
+
+if(JITERATI_BUILD_LUA)
+    find_package(Lua 5.4 EXACT QUIET)
+    if(LUA_FOUND)
+        add_library(jiterati_lua_objects OBJECT Lua/JiteratiBinding.cpp Lua/VMSynthesis.cpp)
+        target_compile_definitions(jiterati_lua_objects PRIVATE JITERATI_LUA_MODULE)
+        target_include_directories(jiterati_lua_objects SYSTEM PRIVATE ${LUA_INCLUDE_DIR})
+        target_link_libraries(jiterati_lua_objects PRIVATE jiterati)
+        set_target_properties(jiterati jiterati_lua_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+        add_library(jiterati_lua STATIC $<TARGET_OBJECTS:jiterati_lua_objects>)
+        target_include_directories(jiterati_lua SYSTEM PUBLIC ${LUA_INCLUDE_DIR})
+        target_link_libraries(jiterati_lua PUBLIC jiterati ${LUA_LIBRARIES})
+
+        add_library(ljiterati MODULE $<TARGET_OBJECTS:jiterati_lua_objects>)
+        target_link_libraries(ljiterati PRIVATE jiterati ${LUA_LIBRARIES})
+        set_target_properties(ljiterati PROPERTIES PREFIX "")
+
+        install(TARGETS jiterati_lua ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+        install(TARGETS ljiterati LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/lua/5.4
+                                 RUNTIME DESTINATION ${CMAKE_INSTALL_LIBDIR}/lua/5.4)
+        install(DIRECTORY Macros/ DESTINATION ${CMAKE_INSTALL_DATADIR}/jiterati/macros
+                FILES_MATCHING PATTERN "*.lua")
+
+        configure_file(cmake/jiterati-lua.pc.in jiterati-lua.pc @ONLY)
+        install(FILES "${CMAKE_CURRENT_BINARY_DIR}/jiterati-lua.pc"
+                DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+    else()
+        message(STATUS "Lua 5.4 development files not found; Lua SDK disabled")
+    endif()
+endif()
 
 # Optional native assemblers/disassemblers. These stay OFF by default because
 # third_party/keystone and third_party/capstone require building their
@@ -177,18 +213,18 @@ endif()
 # ---------------------------------------------------------------------------
 
 # Base install location for third-party dependencies
-set(JITERATI_TP_INSTALL_DIR include/jiterati/third_party)
+set(JITERATI_TP_INSTALL_DIR ${CMAKE_INSTALL_INCLUDEDIR}/jiterati/third_party)
 
 # CLI11 (header-only)
 install(
-    DIRECTORY ${CMAKE_SOURCE_DIR}/third_party/CLI11/
+    DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/third_party/CLI11/
     DESTINATION ${JITERATI_TP_INSTALL_DIR}/CLI11
     FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h"
 )
 
 # sol2 (header-only)
 install(
-    DIRECTORY ${CMAKE_SOURCE_DIR}/third_party/sol2/include/
+    DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sol2/include/
     DESTINATION ${JITERATI_TP_INSTALL_DIR}/sol2/include
     FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h"
 )
@@ -196,22 +232,22 @@ install(
 # Lua (vendored headers — if you ship your own Lua)
 # If you rely on system Lua, remove this section.
 install(
-    DIRECTORY ${CMAKE_SOURCE_DIR}/third_party/lua/
+    DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/third_party/lua/
     DESTINATION ${JITERATI_TP_INSTALL_DIR}/lua
     FILES_MATCHING PATTERN "*.h"
 )
 
 # zstd (headers)
 install(
-    DIRECTORY ${CMAKE_SOURCE_DIR}/third_party/zstd/
+    DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/third_party/zstd/
     DESTINATION ${JITERATI_TP_INSTALL_DIR}/zstd
     FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp"
 )
 
 # zstd library (static)
-if(EXISTS ${CMAKE_SOURCE_DIR}/third_party/zstd/libzstd.a)
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/zstd/libzstd.a)
     install(
-        FILES ${CMAKE_SOURCE_DIR}/third_party/zstd/libzstd.a
+        FILES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/zstd/libzstd.a
         DESTINATION lib
     )
 endif()
@@ -277,18 +313,27 @@ if(JITERATI_BUILD_TESTS)
     target_link_libraries(jiterati_test_native PRIVATE jiterati)
     add_test(NAME native COMMAND jiterati_test_native)
 
-    if(JITERATI_BUILD_LUA)
-        # sol2 supports Lua 5.1-5.4; the vendored third_party/lua tracks Lua
-        # 5.5, so the Lua test binds the system Lua 5.4 explicitly.
-        find_path(LUA54_INCLUDE_DIR lua.h PATHS /usr/include/lua5.4 NO_DEFAULT_PATH)
-        find_library(LUA54_LIBRARY NAMES lua5.4)
-        if(LUA54_INCLUDE_DIR AND LUA54_LIBRARY)
-            add_executable(jiterati_test_lua tests/test_lua.cpp)
-            target_include_directories(jiterati_test_lua PRIVATE ${LUA54_INCLUDE_DIR})
-            target_link_libraries(jiterati_test_lua PRIVATE jiterati ${LUA54_LIBRARY})
-            add_test(NAME lua COMMAND jiterati_test_lua)
-        else()
-            message(STATUS "lua5.4 not found; skipping jiterati_test_lua")
+    add_executable(jiterati_test_trace tests/test_trace.cpp)
+    target_link_libraries(jiterati_test_trace PRIVATE jiterati)
+    add_test(NAME trace COMMAND jiterati_test_trace)
+
+    if(TARGET jiterati_lua)
+        add_executable(jiterati_test_lua tests/test_lua.cpp)
+        target_link_libraries(jiterati_test_lua PRIVATE jiterati_lua)
+        add_test(NAME lua COMMAND jiterati_test_lua)
+        set_tests_properties(lua PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+        add_executable(jiterati_test_vm_synthesis tests/test_vm_synthesis.cpp)
+        target_link_libraries(jiterati_test_vm_synthesis PRIVATE jiterati_lua)
+        add_test(NAME vm_synthesis COMMAND jiterati_test_vm_synthesis
+            "${CMAKE_CURRENT_SOURCE_DIR}/examples/vm_synthesis.lua")
+
+        find_program(JITERATI_LUA_EXECUTABLE NAMES lua5.4 lua54)
+        if(JITERATI_LUA_EXECUTABLE)
+            add_test(NAME lua_module COMMAND "${JITERATI_LUA_EXECUTABLE}" -e
+                "local j = require('ljiterati'); assert(j.macro and j.graph and j.vm)")
+            set_tests_properties(lua_module PROPERTIES
+                ENVIRONMENT "LUA_CPATH=$<TARGET_FILE_DIR:ljiterati>/?${CMAKE_SHARED_MODULE_SUFFIX}")
         endif()
     endif()
 
@@ -324,12 +369,13 @@ endif()
 # ---------------------------------------------------------------------------
 # Install rules
 # ---------------------------------------------------------------------------
-install(FILES ${JITERATI_PUBLIC_HEADERS} DESTINATION include/jiterati)
-install(TARGETS jiterati ARCHIVE DESTINATION lib)
-install(TARGETS Jiterati-CLI RUNTIME DESTINATION bin)
+install(FILES ${JITERATI_PUBLIC_HEADERS} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/jiterati)
+install(FILES IR/IR.hpp IR/ICompiler.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/jiterati/IR)
+install(TARGETS jiterati ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(TARGETS Jiterati-CLI RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 # Install pkg-config file
 install(
     FILES "${JITERATI_PC_FILE}"
-    DESTINATION lib/pkgconfig
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
 )

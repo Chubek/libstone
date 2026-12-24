@@ -6,40 +6,40 @@ backends:
     dataset: .agents/datasets/amd64.lua
     relocation_model: [static, pic]
     object_formats: [elf64, macho64, coff]
-    executable_formats: [elf, macho, pe]
-    code_generation_stages: [instruction_selection, register_allocation, rewrite, peephole, emission]
-    supported_features: [integer_arithmetic, branches, calls, basic_memory_ops]
-    limitations: [full vector ISA coverage is dataset-driven and may be incomplete in handwritten code]
+    executable_formats: [elf]
+    code_generation_stages: [machine_ir, instruction_selection, scheduling, register_allocation, finalization, emission]
+    supported_features: [integer_arithmetic, branches, phi_edge_copies, calls_via_assembly, basic_memory_ops, native_jit]
+    limitations: [floating_point_and_vector_lowering_are_not_implemented, jit_calls_need_symbol_resolution]
   - name: AArch64
-    supported_targets: [aarch64-linux-gnu, arm64-darwin]
+    supported_targets: [aarch64-linux-gnu]
     architecture: ARM64 / AArch64
     dataset: .agents/datasets/aarch64.lua
     relocation_model: [static, pic]
-    object_formats: [elf64, macho64]
-    executable_formats: [elf, macho]
-    code_generation_stages: [instruction_selection, register_allocation, rewrite, peephole, emission]
-    supported_features: [integer_arithmetic, branches, calls, basic_memory_ops]
-    limitations: [platform ABI differences must be represented explicitly]
+    object_formats: [elf64_via_assembler]
+    executable_formats: []
+    code_generation_stages: [machine_ir, instruction_selection, scheduling, register_allocation, finalization, emission]
+    supported_features: [integer_arithmetic, branches, phi_edge_copies, calls, basic_memory_ops]
+    limitations: [floating_point_and_narrow_integer_lowering_are_not_implemented, direct_calls_use_register_arguments, assembly_only_without_external_tools]
   - name: RV64
-    supported_targets: [riscv64-linux-gnu]
+    supported_targets: [riscv64-linux-gnu_rv64gc]
     architecture: RISC-V 64
     dataset: .agents/datasets/rv64.lua
     relocation_model: [static, pic]
-    object_formats: [elf64]
-    executable_formats: [elf]
-    code_generation_stages: [instruction_selection, register_allocation, rewrite, peephole, emission]
-    supported_features: [rv64i, integer_arithmetic, branches, calls]
-    limitations: [extensions beyond baseline RV64 require feature validation]
+    object_formats: [elf64_via_assembler]
+    executable_formats: []
+    code_generation_stages: [machine_ir, instruction_selection, scheduling, register_allocation, finalization, emission]
+    supported_features: [integer_arithmetic, branches, phi_edge_copies, calls, basic_memory_ops]
+    limitations: [floating_point_and_narrow_integer_lowering_are_not_implemented, direct_calls_use_register_arguments, m_extension_required_for_mul_div_rem]
   - name: WASM
-    supported_targets: [wasm32-unknown-unknown, wasm64-unknown-unknown]
+    supported_targets: [wasm]
     architecture: WebAssembly
     dataset: .agents/datasets/wasm.lua
     relocation_model: [module]
-    object_formats: [wasm]
-    executable_formats: [wasm]
-    code_generation_stages: [instruction_selection, virtual_register_mapping, rewrite, peephole, emission]
-    supported_features: [stack_machine_emission, integer_arithmetic, structured_control_flow]
-    limitations: [host imports and linear-memory ABI must be specified by embedding configuration]
+    object_formats: []
+    executable_formats: [wasm_via_external_wat_assembler]
+    code_generation_stages: [machine_ir, instruction_selection, scheduling, local_allocation, finalization, wat_emission]
+    supported_features: [integer_and_float_arithmetic, structured_control_flow, phi_edge_copies, module_internal_calls]
+    limitations: [linear_memory_and_import_lowering_are_not_implemented]
   - name: ISA-ARM32
     supported_targets: [arm-linux-gnueabihf]
     architecture: ARM32 / ARMv7-A
