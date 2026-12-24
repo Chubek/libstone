@@ -30,20 +30,28 @@ inline std::optional<TypeSubstitution> unify(const Type& left, const Type& right
     validate(left, true); validate(right, true);
     TypeSubstitution substitution;
     std::vector<std::pair<Type, Type>> pending{{left, right}};
-    while (!pending.empty()) {
-        auto pair = pending.back(); pending.pop_back();
-        auto a = apply_substitution(pair.first, substitution), b = apply_substitution(pair.second, substitution);
-        if (a == b) continue;
-        if (b.kind == Kind::Variable && a.kind != Kind::Variable) std::swap(a, b);
-        if (a.kind == Kind::Variable) {
-            if (occurs(a.name, b)) return {};
-            substitution[a.name] = std::move(b); continue;
+    // A valid binding in isolation (notably T = void) may be invalid in
+    // another occurrence's context, such as an array element or parameter.
+    try {
+        while (!pending.empty()) {
+            auto pair = pending.back(); pending.pop_back();
+            auto a = apply_substitution(pair.first, substitution), b = apply_substitution(pair.second, substitution);
+            if (a == b) continue;
+            if (b.kind == Kind::Variable && a.kind != Kind::Variable) std::swap(a, b);
+            if (a.kind == Kind::Variable) {
+                if (occurs(a.name, b)) return {};
+                substitution[a.name] = std::move(b); continue;
+            }
+            if (a.kind != b.kind || a.scalar != b.scalar || a.name != b.name || a.count != b.count ||
+                a.fields != b.fields || a.parts.size() != b.parts.size()) return {};
+            for (std::size_t i = 0; i < a.parts.size(); ++i) pending.emplace_back(a.parts[i], b.parts[i]);
         }
-        if (a.kind != b.kind || a.scalar != b.scalar || a.name != b.name || a.count != b.count ||
-            a.fields != b.fields || a.parts.size() != b.parts.size()) return {};
-        for (std::size_t i = 0; i < a.parts.size(); ++i) pending.emplace_back(a.parts[i], b.parts[i]);
+        for (auto& binding : substitution) binding.second = apply_substitution(binding.second, substitution);
+        (void)apply_substitution(left, substitution);
+        (void)apply_substitution(right, substitution);
+    } catch (const std::invalid_argument&) {
+        return {};
     }
-    for (auto& binding : substitution) binding.second = apply_substitution(binding.second, substitution);
     return substitution;
 }
 
