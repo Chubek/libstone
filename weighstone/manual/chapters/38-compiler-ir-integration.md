@@ -1,16 +1,16 @@
 # Chapter 38: Compiler IR Integration
 
-**Domain:** integration · **Status:** planned · **Primary reference:** `manual/chapters/38-compiler-ir-integration.md`
+**Domain:** integration · **Status:** partial · **Primary reference:** `include/Weighstone/CCINT/InductionVariable.hpp`
 
 ## Problem and model
 
-A compiler-specific adapter should map SSA values, constants, types, branches and loop structure to CCINT facts, and invalidate cached facts when IR changes.
+Representation-independent SSAArithmeticMap records, typed machine values, affine layouts, and ScalarEvolution provide reusable adapter APIs. QueryCache scopes numerical evidence by revision and assumptions.
 
 At every compiler optimization boundary it is necessary to identify what is known about the input program, which arithmetic universe is being modeled, and whether the facts have been inferred conservatively. A result is useful only insofar as it remains true for every execution admitted by those assumptions. This chapter describes this issue in the context of **compiler ir integration**.
 
 ## Method and API contract
 
-Keep core headers independent of LLVM, GCC and custom compiler ownership types.
+Map source IR types, dominance and loop facts in the consuming frontend. Keep core independent of compiler ownership types.
 
 When implementing or extending the API, document preconditions, output guarantees, exceptional situations, and complexity. Use exact integer values for mathematical reasoning; when the source language describes fixed-width behavior, perform arithmetic through `BitVector` or a formally specified adapter. A query should return an explicit `unknown` if it lacks enough evidence, rather than guessing from an example.
 
@@ -22,13 +22,13 @@ For a concrete experiment, begin by constructing a test case in `tests/test_ccin
 
 ## Failure modes and precision
 
-The source distribution deliberately does not include an LLVM pass or an SSA bridge.
+No automatic LLVM, GCC, Firestone or other concrete IR pass is included.
 
 There are two distinct outcomes when an optimizer cannot establish a result: the proposition may actually be false, or the chosen abstraction may simply be too weak to prove it. Reserve `disproven` for the former when a sound proof is available, and `unknown` for the latter. This distinction is especially important when eliminating safety checks.
 
 ## Exercise
 
-Design an abstract ValueRef and AssumptionSet to mediate a range query. Add a regression test that covers a normal case, an extreme boundary, and at least one invalid or inconclusive case. Explain why your assertions use mathematical versus bitvector semantics.
+Adapt a two-input verified phi and prove the recurrence valid through the final update. Add a regression test that covers a normal case, an extreme boundary, and at least one invalid or inconclusive case. Explain why your assertions use mathematical versus bitvector semantics.
 
 ## Further engineering
 

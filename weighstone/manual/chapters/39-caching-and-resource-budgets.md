@@ -1,16 +1,16 @@
 # Chapter 39: Caching and Resource Budgets
 
-**Domain:** performance · **Status:** planned · **Primary reference:** `manual/chapters/39-caching-and-resource-budgets.md`
+**Domain:** performance · **Status:** implemented · **Primary reference:** `include/Weighstone/CCINT/QueryCache.hpp`
 
 ## Problem and model
 
-Demand-driven analysis avoids wasting time on every integer expression. Symbolic DAGs, solver results and normalized constraints can be memoized under the right assumptions.
+QueryCache is a bounded LRU keyed by exact revision, query, semantics, assumption and budget identities. Solver and lattice algorithms provide explicit work limits.
 
 At every compiler optimization boundary it is necessary to identify what is known about the input program, which arithmetic universe is being modeled, and whether the facts have been inferred conservatively. A result is useful only insofar as it remains true for every execution admitted by those assumptions. This chapter describes this issue in the context of **caching and resource budgets**.
 
 ## Method and API contract
 
-Key caches by target semantics, expression identity, assumption scope and dataflow epoch.
+Evict invalidated snapshots and distinguish an unknown result under one budget from a query under another.
 
 When implementing or extending the API, document preconditions, output guarantees, exceptional situations, and complexity. Use exact integer values for mathematical reasoning; when the source language describes fixed-width behavior, perform arithmetic through `BitVector` or a formally specified adapter. A query should return an explicit `unknown` if it lacks enough evidence, rather than guessing from an example.
 
@@ -22,13 +22,13 @@ For a concrete experiment, begin by constructing a test case in `tests/test_ccin
 
 ## Failure modes and precision
 
-Stale facts and unbounded solver effort can cause miscompilation or unacceptable build times.
+A cache key supplied by a caller must faithfully identify its inputs; budgets are not process sandboxes or wall-clock guarantees.
 
 There are two distinct outcomes when an optimizer cannot establish a result: the proposition may actually be false, or the chosen abstraction may simply be too weak to prove it. Reserve `disproven` for the former when a sound proof is available, and `unknown` for the latter. This distinction is especially important when eliminating safety checks.
 
 ## Exercise
 
-Specify a cache invalidation scheme for loop unrolling and SSA replacement. Add a regression test that covers a normal case, an extreme boundary, and at least one invalid or inconclusive case. Explain why your assertions use mathematical versus bitvector semantics.
+Verify cache eviction and revision invalidation. Add a regression test that covers a normal case, an extreme boundary, and at least one invalid or inconclusive case. Explain why your assertions use mathematical versus bitvector semantics.
 
 ## Further engineering
 

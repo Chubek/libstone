@@ -1,16 +1,16 @@
 # Chapter 37: Undefined and Poison Semantics
 
-**Domain:** semantics · **Status:** planned · **Primary reference:** `manual/chapters/37-undefined-and-poison-semantics.md`
+**Domain:** semantics · **Status:** implemented · **Primary reference:** `include/Weighstone/CCINT/IntegerSemantics.hpp`
 
 ## Problem and model
 
-Compiler IRs may distinguish wrapping, undefined overflow, poison-producing arithmetic, saturating operations and trapping conversions. These distinctions are essential during proof and rewrite.
+IntegerSemantics distinguishes wrapping, trapping, saturating, undefined and poison-producing arithmetic; ConstantFold preserves exceptional status and AbstractBitVector exposes may-defined values separately.
 
 At every compiler optimization boundary it is necessary to identify what is known about the input program, which arithmetic universe is being modeled, and whether the facts have been inferred conservatively. A result is useful only insofar as it remains true for every execution admitted by those assumptions. This chapter describes this issue in the context of **undefined and poison semantics**.
 
 ## Method and API contract
 
-Attach a semantic policy to each IR operation and reject transformations when assumptions are incomplete.
+Attach explicit policy to each operation and reject transformations when assumptions are incomplete.
 
 When implementing or extending the API, document preconditions, output guarantees, exceptional situations, and complexity. Use exact integer values for mathematical reasoning; when the source language describes fixed-width behavior, perform arithmetic through `BitVector` or a formally specified adapter. A query should return an explicit `unknown` if it lacks enough evidence, rather than guessing from an example.
 
@@ -28,7 +28,7 @@ There are two distinct outcomes when an optimizer cannot establish a result: the
 
 ## Exercise
 
-Write a table comparing add behavior in C, LLVM, and a modulo arithmetic DSL. Add a regression test that covers a normal case, an extreme boundary, and at least one invalid or inconclusive case. Explain why your assertions use mathematical versus bitvector semantics.
+Compare add behavior under wrapping, saturation, poison and trapping. Add a regression test that covers a normal case, an extreme boundary, and at least one invalid or inconclusive case. Explain why your assertions use mathematical versus bitvector semantics.
 
 ## Further engineering
 

@@ -46,8 +46,14 @@ files:
   - path: 'include/Weighstone/CCINT/Abstract.hpp'
     purpose: 'Interval-congruence product with one-sided, singleton and bottom reduction'
     status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/AbstractBitVector.hpp'
+    purpose: 'Wrapped ranges, known-bit domain and definedness-aware transfers'
+    status: implemented-or-documentation
   - path: 'include/Weighstone/CCINT/Affine.hpp'
     purpose: 'Validated ordered affine maps, evaluation and positional composition'
+    status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/AffineEqualities.hpp'
+    purpose: 'Exact rational affine equalities, meet, affine-hull join and forget'
     status: implemented-or-documentation
   - path: 'include/Weighstone/CCINT/BigInt.hpp'
     purpose: 'Boost-based exact integer alias, integer division and GCD/LCM operations'
@@ -55,17 +61,53 @@ files:
   - path: 'include/Weighstone/CCINT/BitVector.hpp'
     purpose: 'Fixed-width modular integers, signed interpretation, shifts and rotates'
     status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/BitWidth.hpp'
+    purpose: 'Conservative signed and unsigned bit-width proof'
+    status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/BoundsProof.hpp'
+    purpose: 'Affine index and allocation byte-containment obligations'
+    status: implemented-or-documentation
   - path: 'include/Weighstone/CCINT/Checked.hpp'
     purpose: 'Signed/unsigned overflow-aware addition, subtraction and multiplication'
     status: implemented-or-documentation
   - path: 'include/Weighstone/CCINT/Congruence.hpp'
     purpose: 'Modular-congruence lattice operations and meet using CRT'
     status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/ConstantFold.hpp'
+    purpose: 'Policy-aware integer folding, comparisons, conversions and selection'
+    status: implemented-or-documentation
   - path: 'include/Weighstone/CCINT/Constraints.hpp'
     purpose: 'Conservative proof of affine constraints from interval bounds'
     status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/Counterexample.hpp'
+    purpose: 'Explicit universal proof status with checked integer witnesses'
+    status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/DependenceSolver.hpp'
+    purpose: 'Symbolic ordered affine memory-conflict relations'
+    status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/DifferenceBounds.hpp'
+    purpose: 'Exact integer difference-bound matrix closure'
+    status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/Equivalence.hpp'
+    purpose: 'Affine and bounded machine outcome equivalence'
+    status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/FloatingPoint.hpp'
+    purpose: 'Exact rational binary floating-point encoding, operations and rounding'
+    status: implemented-or-documentation
   - path: 'include/Weighstone/CCINT/Graph.hpp'
     purpose: 'Dependence graphs with loop permutation and parallel-axis legality queries'
+    status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/InductionVariable.hpp'
+    purpose: 'Representation-independent SSA phi recurrence recognition'
+    status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/IntegerLattice.hpp'
+    purpose: 'Unimodular Smith and row Hermite normal forms and integer systems'
+    status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/IntegerProjection.hpp'
+    purpose: 'Integer-strengthened projection with explicit exactness and finite projection'
+    status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/IntegerSemantics.hpp'
+    purpose: 'Explicit fixed-width overflow, division and shift policies'
     status: implemented-or-documentation
   - path: 'include/Weighstone/CCINT/Interval.hpp'
     purpose: 'Unbounded/bounded intervals with lattice and arithmetic operators'
@@ -85,11 +127,26 @@ files:
   - path: 'include/Weighstone/CCINT/NumberTheory.hpp'
     purpose: 'Extended GCD, modular inverse, generalized CRT and divisibility'
     status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/Octagon.hpp'
+    purpose: 'Coherent signed-node integer octagonal constraints'
+    status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/ParametricPolyhedron.hpp'
+    purpose: 'Affine parameter binding and feasible-coordinate projection'
+    status: implemented-or-documentation
   - path: 'include/Weighstone/CCINT/Polyhedron.hpp'
     purpose: 'Integer affine sets, budgeted elimination, enumeration and conservative constraint proofs'
     status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/Presburger.hpp'
+    purpose: 'Bounded quantification and periodic single-variable unbounded decision'
+    status: implemented-or-documentation
   - path: 'include/Weighstone/CCINT/Proof.hpp'
     purpose: 'Conservative mathematical integer equality query'
+    status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/ProofCertificate.hpp'
+    purpose: 'Verifiable nonnegative-combination certificates'
+    status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/QueryCache.hpp'
+    purpose: 'Bounded revision-aware LRU query caching'
     status: implemented-or-documentation
   - path: 'include/Weighstone/CCINT/Rational.hpp'
     purpose: 'Normalized exact rational arithmetic'
@@ -97,11 +154,32 @@ files:
   - path: 'include/Weighstone/CCINT/Recurrence.hpp'
     purpose: 'Mathematical affine induction recurrence and strict/inclusive signed-direction trip counts'
     status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/ReducedProduct.hpp'
+    purpose: 'Reduced modular interval, congruence and known-bit product'
+    status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/ScalarEvolution.hpp'
+    purpose: 'Loop-invariant affine initial values and constant-step evolution'
+    status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/ScheduleLegality.hpp'
+    purpose: 'Affine schedule and parallel-axis legality proof queries'
+    status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/StrengthReduction.hpp'
+    purpose: 'Power-of-two integer shift transformation legality'
+    status: implemented-or-documentation
   - path: 'include/Weighstone/CCINT/Symbolic.hpp'
     purpose: 'Immutable expression trees and small algebraic normalizer'
     status: implemented-or-documentation
   - path: 'include/Weighstone/CCINT/Tensor.hpp'
     purpose: 'Exact tensor shapes, strided layouts, broadcasting, reshape and affine index bounds'
+    status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/TripCount.hpp'
+    purpose: 'Exact and parameterized trip counts and machine-range verification'
+    status: implemented-or-documentation
+  - path: 'include/Weighstone/CCINT/WrappedInterval.hpp'
+    purpose: 'Finite unions of unsigned modular intervals'
+    status: implemented-or-documentation
+  - path: 'manual/Advanced.md'
+    purpose: 'Advanced numerical extension API and safety contracts'
     status: implemented-or-documentation
   - path: 'manual/CCINT.md'
     purpose: 'CCINT 40-chapter manual index, conventions and scope'
@@ -191,38 +269,38 @@ files:
     purpose: 'Manual chapter 28: Trip Counts; capability implemented'
     status: implemented-or-documentation
   - path: 'manual/chapters/29-induction-variable-recognition.md'
-    purpose: 'Manual chapter 29: Induction Variable Recognition; capability planned'
-    status: planned-design
+    purpose: 'Manual chapter 29: Induction Variable Recognition; capability implemented'
+    status: implemented-or-documentation
   - path: 'manual/chapters/30-bitwidth-reduction.md'
-    purpose: 'Manual chapter 30: Bitwidth Reduction; capability planned'
-    status: planned-design
+    purpose: 'Manual chapter 30: Bitwidth Reduction; capability implemented'
+    status: implemented-or-documentation
   - path: 'manual/chapters/31-bounds-check-elimination.md'
     purpose: 'Manual chapter 31: Bounds-Check Elimination; capability implemented'
     status: implemented-or-documentation
   - path: 'manual/chapters/32-strength-reduction.md'
-    purpose: 'Manual chapter 32: Strength Reduction; capability planned'
-    status: planned-design
+    purpose: 'Manual chapter 32: Strength Reduction; capability implemented'
+    status: implemented-or-documentation
   - path: 'manual/chapters/33-dependence-analysis.md'
     purpose: 'Manual chapter 33: Dependence Analysis; capability implemented'
     status: implemented-or-documentation
   - path: 'manual/chapters/34-isl-and-presburger-backends.md'
-    purpose: 'Manual chapter 34: ISL and Presburger Backends; capability planned'
-    status: planned-design
+    purpose: 'Manual chapter 34: ISL and Presburger Backends; capability partial'
+    status: implemented-or-documentation
   - path: 'manual/chapters/35-smt-and-bitvector-solving.md'
-    purpose: 'Manual chapter 35: SMT and Bitvector Solving; capability planned'
-    status: planned-design
+    purpose: 'Manual chapter 35: SMT and Bitvector Solving; capability partial'
+    status: implemented-or-documentation
   - path: 'manual/chapters/36-testing-and-differential-fuzzing.md'
     purpose: 'Manual chapter 36: Testing and Differential Fuzzing; capability implemented'
     status: implemented-or-documentation
   - path: 'manual/chapters/37-undefined-and-poison-semantics.md'
-    purpose: 'Manual chapter 37: Undefined and Poison Semantics; capability planned'
-    status: planned-design
+    purpose: 'Manual chapter 37: Undefined and Poison Semantics; capability implemented'
+    status: implemented-or-documentation
   - path: 'manual/chapters/38-compiler-ir-integration.md'
-    purpose: 'Manual chapter 38: Compiler IR Integration; capability planned'
-    status: planned-design
+    purpose: 'Manual chapter 38: Compiler IR Integration; capability partial'
+    status: implemented-or-documentation
   - path: 'manual/chapters/39-caching-and-resource-budgets.md'
-    purpose: 'Manual chapter 39: Caching and Resource Budgets; capability planned'
-    status: planned-design
+    purpose: 'Manual chapter 39: Caching and Resource Budgets; capability implemented'
+    status: implemented-or-documentation
   - path: 'manual/chapters/40-roadmap-and-extension-contracts.md'
     purpose: 'Manual chapter 40: Roadmap and Extension Contracts; capability implemented'
     status: implemented-or-documentation
@@ -249,6 +327,12 @@ files:
     status: implemented-or-documentation
   - path: 'tests/test_ccint.cpp'
     purpose: 'Compiler-built smoke and boundary regression suite'
+    status: implemented-or-documentation
+  - path: 'tests/test_extended_analysis.cpp'
+    purpose: 'Lattice, relational domains, projection, proof, quantifier and schedule tests'
+    status: implemented-or-documentation
+  - path: 'tests/test_extended_arithmetic.cpp'
+    purpose: 'Exhaustive machine, abstract, binary floating and recurrence regression checks'
     status: implemented-or-documentation
   - path: 'tests/test_optimization.cpp'
     purpose: 'Tensor layout, exhaustive small graph, signed tiling and memory dependence regressions'

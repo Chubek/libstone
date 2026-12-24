@@ -1,16 +1,16 @@
 # Chapter 34: ISL and Presburger Backends
 
-**Domain:** polyhedral · **Status:** planned · **Primary reference:** `include/Weighstone/CCINT/Polyhedron.hpp`
+**Domain:** polyhedral · **Status:** partial · **Primary reference:** `include/Weighstone/CCINT/Presburger.hpp`
 
 ## Problem and model
 
-The implemented Polyhedron provides conjunctions of integer affine constraints, intersection, membership, unary bounding boxes and budgeted proofs. Integer-strengthened Fourier-Motzkin elimination proves emptiness; only witnesses or complete enumeration establish nonemptiness. External ISL and complete Presburger backends remain future work.
+IntegerProjection provides exact unit-side elimination and explicitly approximate general projection; Presburger supports finite quantified formulas, periodic exact single-variable quantifier-free elimination, affine existential queries, and a backend callback for general unbounded queries.
 
 At every compiler optimization boundary it is necessary to identify what is known about the input program, which arithmetic universe is being modeled, and whether the facts have been inferred conservatively. A result is useful only insofar as it remains true for every execution admitted by those assumptions. This chapter describes this issue in the context of **isl and presburger backends**.
 
 ## Method and API contract
 
-Use the local exact APIs for bounded and simple relational problems; map unsupported queries to unknown. Future foreign solvers must preserve context lifetime and distinguish timeout from disproof.
+Use IntegerLattice for integer equality systems and ParametricPolyhedron for parameter specialization. External ISL and a complete general quantifier eliminator are not integrated.
 
 When implementing or extending the API, document preconditions, output guarantees, exceptional situations, and complexity. Use exact integer values for mathematical reasoning; when the source language describes fixed-width behavior, perform arithmetic through `BitVector` or a formally specified adapter. A query should return an explicit `unknown` if it lacks enough evidence, rather than guessing from an example.
 
@@ -22,13 +22,13 @@ For a concrete experiment, begin by constructing a test case in `tests/test_ccin
 
 ## Failure modes and precision
 
-No ISL adapter, projection, union representation or parametric scheduler ships in this version. A rational solution is not proof of integer feasibility.
+An approximate projection cannot establish integer feasibility without a witness. Nested general unbounded queries can remain Unknown.
 
 There are two distinct outcomes when an optimizer cannot establish a result: the proposition may actually be false, or the chosen abstraction may simply be too weak to prove it. Reserve `disproven` for the former when a sound proof is available, and `unknown` for the latter. This distinction is especially important when eliminating safety checks.
 
 ## Exercise
 
-Compare 2*x+2*y=1 with x-y>=1 and explain an emptiness proof versus an inconclusive unbounded search. Add a regression test that covers a normal case, an extreme boundary, and at least one invalid or inconclusive case. Explain why your assertions use mathematical versus bitvector semantics.
+Project the integer equality y=2*x with 0<=y<=4 and retain the holes by exact finite projection. Add a regression test that covers a normal case, an extreme boundary, and at least one invalid or inconclusive case. Explain why your assertions use mathematical versus bitvector semantics.
 
 ## Implemented local polyhedron API
 

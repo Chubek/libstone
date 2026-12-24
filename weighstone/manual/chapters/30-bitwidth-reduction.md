@@ -1,16 +1,16 @@
 # Chapter 30: Bitwidth Reduction
 
-**Domain:** optimization · **Status:** planned · **Primary reference:** `manual/chapters/30-bitwidth-reduction.md`
+**Domain:** optimization · **Status:** implemented · **Primary reference:** `include/Weighstone/CCINT/BitWidth.hpp`
 
 ## Problem and model
 
-Value ranges and known-bit masks can prove when a value fits a narrower representation. Width changes must preserve all uses, comparison semantics and potential overflow properties.
+The minimum signed or unsigned width follows from proven bounds; AbstractBitVector combines wrapped intervals with known bits.
 
 At every compiler optimization boundary it is necessary to identify what is known about the input program, which arithmetic universe is being modeled, and whether the facts have been inferred conservatively. A result is useful only insofar as it remains true for every execution admitted by those assumptions. This chapter describes this issue in the context of **bitwidth reduction**.
 
 ## Method and API contract
 
-Compute signed/unsigned minimal widths from proved bounds and use target-specific cast operations.
+Use can_narrow to establish value preservation for truncation followed by matching extension.
 
 When implementing or extending the API, document preconditions, output guarantees, exceptional situations, and complexity. Use exact integer values for mathematical reasoning; when the source language describes fixed-width behavior, perform arithmetic through `BitVector` or a formally specified adapter. A query should return an explicit `unknown` if it lacks enough evidence, rather than guessing from an example.
 
@@ -22,13 +22,13 @@ For a concrete experiment, begin by constructing a test case in `tests/test_ccin
 
 ## Failure modes and precision
 
-The current library provides primitives, not an end-to-end IR rewrite.
+An insufficient bound is not a counterexample, and narrowing recurrence operations also requires preservation of intermediate semantics.
 
 There are two distinct outcomes when an optimizer cannot establish a result: the proposition may actually be false, or the chosen abstraction may simply be too weak to prove it. Reserve `disproven` for the former when a sound proof is available, and `unknown` for the latter. This distinction is especially important when eliminating safety checks.
 
 ## Exercise
 
-For values in [0,1000], determine the minimum unsigned bit width. Add a regression test that covers a normal case, an extreme boundary, and at least one invalid or inconclusive case. Explain why your assertions use mathematical versus bitvector semantics.
+Prove that a value in [0,31] fits five unsigned bits but not five signed bits. Add a regression test that covers a normal case, an extreme boundary, and at least one invalid or inconclusive case. Explain why your assertions use mathematical versus bitvector semantics.
 
 ## Further engineering
 

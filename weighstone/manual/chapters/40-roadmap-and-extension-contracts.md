@@ -4,13 +4,13 @@
 
 ## Problem and model
 
-Weighstone includes exact arithmetic, integer-polyhedron proofs, bounded dependence analysis, tensor metadata, graph utilities and loop tiling. Advanced IR integration, parametric scheduling, SMT, proof certificates and generic fixed-point engines remain follow-up work.
+Weighstone provides exact arithmetic, machine semantics, abstract domains, affine and lattice reasoning, symbolic dependence and schedule legality, proof and counterexample evidence, exact binary floating point, and bounded equivalence.
 
 At every compiler optimization boundary it is necessary to identify what is known about the input program, which arithmetic universe is being modeled, and whether the facts have been inferred conservatively. A result is useful only insofar as it remains true for every execution admitted by those assumptions. This chapter describes this issue in the context of **roadmap and extension contracts**.
 
 ## Method and API contract
 
-Preserve conservative result types and test invariants before adding optimization features.
+Keep the numerical core compiler-independent and use typed adapters with explicit assumptions.
 
 When implementing or extending the API, document preconditions, output guarantees, exceptional situations, and complexity. Use exact integer values for mathematical reasoning; when the source language describes fixed-width behavior, perform arithmetic through `BitVector` or a formally specified adapter. A query should return an explicit `unknown` if it lacks enough evidence, rather than guessing from an example.
 
@@ -22,13 +22,13 @@ For a concrete experiment, begin by constructing a test case in `tests/test_ccin
 
 ## Failure modes and precision
 
-A header existing in the file tree does not imply the entire associated research topic is implemented.
+Complete general Presburger elimination, external ISL/SMT integrations, schedule synthesis and production IR passes remain separate work.
 
 There are two distinct outcomes when an optimizer cannot establish a result: the proposition may actually be false, or the chosen abstraction may simply be too weak to prove it. Reserve `disproven` for the former when a sound proof is available, and `unknown` for the latter. This distinction is especially important when eliminating safety checks.
 
 ## Exercise
 
-Prioritize either a Presburger adapter or a fixed-point engine and define acceptance tests. Add a regression test that covers a normal case, an extreme boundary, and at least one invalid or inconclusive case. Explain why your assertions use mathematical versus bitvector semantics.
+Use a symbolic dependence relation to prove or refute a proposed interchange. Add a regression test that covers a normal case, an extreme boundary, and at least one invalid or inconclusive case. Explain why your assertions use mathematical versus bitvector semantics.
 
 ## Further engineering
 

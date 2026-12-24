@@ -1,16 +1,16 @@
 # Chapter 32: Strength Reduction
 
-**Domain:** optimization · **Status:** planned · **Primary reference:** `manual/chapters/32-strength-reduction.md`
+**Domain:** optimization · **Status:** implemented · **Primary reference:** `include/Weighstone/CCINT/StrengthReduction.hpp`
 
 ## Problem and model
 
-Strength reduction replaces expensive arithmetic with equivalent cheaper operations, such as multiplication by an integer constant using shifts/additions.
+Power-of-two multiplication and division legality queries use explicit machine-integer policy and abstract ranges.
 
 At every compiler optimization boundary it is necessary to identify what is known about the input program, which arithmetic universe is being modeled, and whether the facts have been inferred conservatively. A result is useful only insofar as it remains true for every execution admitted by those assumptions. This chapter describes this issue in the context of **strength reduction**.
 
 ## Method and API contract
 
-Use a cost model plus signedness and overflow contracts to decide whether a rewrite is both legal and profitable.
+Prove no overflow when required; do not replace negative signed division with arithmetic shift without rounding evidence.
 
 When implementing or extending the API, document preconditions, output guarantees, exceptional situations, and complexity. Use exact integer values for mathematical reasoning; when the source language describes fixed-width behavior, perform arithmetic through `BitVector` or a formally specified adapter. A query should return an explicit `unknown` if it lacks enough evidence, rather than guessing from an example.
 
@@ -22,13 +22,13 @@ For a concrete experiment, begin by constructing a test case in `tests/test_ccin
 
 ## Failure modes and precision
 
-Modern instruction costs are target-dependent; arithmetic equivalence alone is insufficient.
+A legal rewrite is not necessarily profitable and must preserve the frontend evaluation contract.
 
 There are two distinct outcomes when an optimizer cannot establish a result: the proposition may actually be false, or the chosen abstraction may simply be too weak to prove it. Reserve `disproven` for the former when a sound proof is available, and `unknown` for the latter. This distinction is especially important when eliminating safety checks.
 
 ## Exercise
 
-Compare x*10 with (x<<3)+(x<<1) under wrapping 32-bit arithmetic. Add a regression test that covers a normal case, an extreme boundary, and at least one invalid or inconclusive case. Explain why your assertions use mathematical versus bitvector semantics.
+Check a signed 8-bit multiplication strength reduction with a potentially overflowing operand. Add a regression test that covers a normal case, an extreme boundary, and at least one invalid or inconclusive case. Explain why your assertions use mathematical versus bitvector semantics.
 
 ## Further engineering
 

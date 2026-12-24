@@ -2,7 +2,10 @@
 
 **Weighstone Manual — 40 Chapters**
 
-This manual describes implemented APIs, mathematical invariants, known limitations, and designs for future compiler components. Chapters with `planned` status are explanatory design material, **not** implemented features. All current Weighstone headers use C++20 and Boost.Multiprecision. Start with the `README.md` and build the test executable before adding an optimizer pass.
+This manual describes implemented APIs, mathematical invariants, known limitations, and designs for future compiler components. Chapters with `planned` status are design material; `partial` denotes implemented subfeatures with explicit remaining integration or theory limits. All current Weighstone headers use C++20 and Boost.Multiprecision. Start with the `README.md` and build the test executable before adding an optimizer pass.
+
+See [Advanced CCINT API](Advanced.md) for the 25 numerical extension headers,
+contracts and worked examples.
 
 ## Table of contents
 
@@ -34,17 +37,17 @@ This manual describes implemented APIs, mathematical invariants, known limitatio
 26. [Equality Queries](chapters/26-equality-queries.md) — implemented
 27. [Affine Recurrences](chapters/27-affine-recurrences.md) — implemented
 28. [Trip Counts](chapters/28-trip-counts.md) — implemented
-29. [Induction Variable Recognition](chapters/29-induction-variable-recognition.md) — planned
-30. [Bitwidth Reduction](chapters/30-bitwidth-reduction.md) — planned
+29. [Induction Variable Recognition](chapters/29-induction-variable-recognition.md) — implemented
+30. [Bitwidth Reduction](chapters/30-bitwidth-reduction.md) — implemented
 31. [Bounds-Check Elimination](chapters/31-bounds-check-elimination.md) — implemented
-32. [Strength Reduction](chapters/32-strength-reduction.md) — planned
+32. [Strength Reduction](chapters/32-strength-reduction.md) — implemented
 33. [Dependence Analysis](chapters/33-dependence-analysis.md) — implemented
-34. [ISL and Presburger Backends](chapters/34-isl-and-presburger-backends.md) — planned
-35. [SMT and Bitvector Solving](chapters/35-smt-and-bitvector-solving.md) — planned
+34. [ISL and Presburger Backends](chapters/34-isl-and-presburger-backends.md) — partial
+35. [SMT and Bitvector Solving](chapters/35-smt-and-bitvector-solving.md) — partial
 36. [Testing and Differential Fuzzing](chapters/36-testing-and-differential-fuzzing.md) — implemented
-37. [Undefined and Poison Semantics](chapters/37-undefined-and-poison-semantics.md) — planned
-38. [Compiler IR Integration](chapters/38-compiler-ir-integration.md) — planned
-39. [Caching and Resource Budgets](chapters/39-caching-and-resource-budgets.md) — planned
+37. [Undefined and Poison Semantics](chapters/37-undefined-and-poison-semantics.md) — implemented
+38. [Compiler IR Integration](chapters/38-compiler-ir-integration.md) — partial
+39. [Caching and Resource Budgets](chapters/39-caching-and-resource-budgets.md) — implemented
 40. [Roadmap and Extension Contracts](chapters/40-roadmap-and-extension-contracts.md) — implemented
 
 ## Conventions

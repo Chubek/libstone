@@ -29,6 +29,14 @@ Build/tests: `cmake -S . -B build && cmake --build build && ctest --test-dir bui
 - Bounded affine memory-dependence analysis, loop interchange legality and loop-carried dependence checks.
 - Exact tensor shapes, broadcasting, strided layouts, transposition, contiguous reshape, affine linearization and index-bounds proofs.
 - Deterministic directed graphs, topological sorting and iterative strongly connected components.
+- Explicit machine-integer semantics, constant folding, wrapped ranges, known-bit/congruence reduced products and bit-width proofs.
+- Generic SSA induction recognition, symbolic trip counts, strength-reduction and bounds legality.
+- Difference-bound matrices, octagons, rational affine equalities, integer projection, Smith/Hermite forms and integer-system solving.
+- Bounded quantified Presburger evaluation, periodic single-variable unbounded decision, parameter specialization and symbolic affine memory relations/schedule verification.
+- Exact rational binary floating-point operations with rounding and exceptions, checked linear certificates, counterexamples, bounded machine equivalence and revision-aware query caching.
+
+See the [25-header advanced API reference](manual/Advanced.md) for precise
+algorithm contracts, integration examples and limits.
 
 ## Loop and tensor reasoning
 
@@ -55,9 +63,11 @@ See the runnable `examples/loop_tensor.cpp`. Public APIs live in
   `contains`, `bounding_box`, `integer_points`, `is_empty`, and `prove` use exact
   `BigInt` arithmetic. Integer-strengthened Fourier–Motzkin elimination can prove
   emptiness; it never infers integer feasibility from a rational solution.
-  Enumeration requires a finite box derived from unary constraints, so even
-  some bounded relational sets return `unknown`. There is no projection or
-  parametric scheduler. Variables must be declared; composition is positional.
+  The original enumeration API uses unary constraints; `IntegerProjection.hpp`
+  adds relational box strengthening, exact unit-side projection and explicitly
+  approximate general projection. `project_finite` preserves holes in bounded
+  projections. Parametric instantiation and schedule legality are implemented;
+  automatic parametric schedule synthesis is not. Variables must be declared; composition is positional.
 - **Verdicts:** `is_empty` describes emptiness; `prove` and `prove_in_bounds`
   describe universal properties. For these property queries, `disproven` means
   false everywhere, while mixed domains can return `unknown`. Legality queries
@@ -98,7 +108,9 @@ See the runnable `examples/loop_tensor.cpp`. Public APIs live in
 
 The build checks each header independently. CTest includes exhaustive low-width
 arithmetic, reduced-product checks, small-polyhedron enumeration oracles, all
-three-vertex directed graphs, and loop-tiling/tensor-layout properties. Run:
+three-vertex directed graphs, loop-tiling/tensor-layout properties, exhaustive
+finite binary16 round trips and sampled binary32 arithmetic, exhaustive small
+integer-matrix identities, quantified reasoning and symbolic schedule legality. Run:
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
@@ -108,6 +120,6 @@ ctest --test-dir build --output-on-failure
 
 ## Deliberate limits
 
-This is an **implemented foundation**, not a production-complete optimizer. No complete Presburger/SMT solver, parametric polyhedral scheduler, generic abstract interpretation fixed-point engine, e-graph, instruction cost model or proof-producing validator is included. Proofs report `unknown` when the engine cannot decide. The symbolic normalizer, polyhedra, tensors and loops use **mathematical integers** and must not be applied to trapping/poison/overflow-sensitive compiler IR without establishing semantic compatibility. `BitVector` fixed-width operations explicitly wrap; shifts of >= width use totalizing semantics defined by CCINT, not necessarily the semantics of a target IR. `trunc` rejects widening, and `zext`/`sext` reject narrowing; known-bit widths share the bitvector width limit.
+This is an **implemented numerical toolkit**, not a production-complete optimizer. General unbounded quantified Presburger elimination, external ISL/SMT backends, automatic parametric schedule synthesis, concrete compiler passes, and a generic abstract-interpretation worklist engine are separate work. The new bounded/periodic decision procedures, symbolic legality queries, affine certificate producer/checker and exact binary floating-point facilities have explicitly documented domains. Proofs report `unknown` when the engine cannot decide. The symbolic normalizer, polyhedra, tensors and loops use **mathematical integers** and must not be applied to trapping/poison/overflow-sensitive compiler IR without establishing semantic compatibility. `BitVector` fixed-width operations explicitly wrap; shifts of >= width use totalizing semantics defined by CCINT, not necessarily the semantics of a target IR. `trunc` rejects widening, and `zext`/`sext` reject narrowing; known-bit widths share the bitvector width limit.
 
 See `manual/CCINT.md`, `manual/chapters/`, and `MANIFEST.yaml` for detailed coverage and current status.

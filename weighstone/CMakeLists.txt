@@ -34,6 +34,13 @@ if(WEIGHSTONE_BUILD_TESTS)
   target_link_libraries(weighstone_optimization PRIVATE Weighstone)
   add_test(NAME optimization COMMAND weighstone_optimization)
   add_test(NAME loop_tensor_example COMMAND weighstone_loop_tensor)
+  add_executable(weighstone_extended_arithmetic tests/test_extended_arithmetic.cpp)
+  target_link_libraries(weighstone_extended_arithmetic PRIVATE Weighstone)
+  add_test(NAME extended_arithmetic COMMAND weighstone_extended_arithmetic)
+  add_executable(weighstone_extended_analysis tests/test_extended_analysis.cpp)
+  target_link_libraries(weighstone_extended_analysis PRIVATE Weighstone)
+  add_test(NAME extended_analysis COMMAND weighstone_extended_analysis)
+  set_tests_properties(extended_arithmetic extended_analysis PROPERTIES TIMEOUT 120)
   # Compile every header in its own translation unit: umbrella include order
   # must not conceal missing dependencies in a header-only library.
   file(GLOB_RECURSE WEIGHSTONE_HEADERS CONFIGURE_DEPENDS

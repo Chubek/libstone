@@ -1,16 +1,16 @@
 # Chapter 35: SMT and Bitvector Solving
 
-**Domain:** solver · **Status:** planned · **Primary reference:** `manual/chapters/35-smt-and-bitvector-solving.md`
+**Domain:** solver · **Status:** partial · **Primary reference:** `include/Weighstone/CCINT/Equivalence.hpp`
 
 ## Problem and model
 
-SMT solvers can reason about bitvector equivalence, signed versus unsigned comparisons and quantified constraints beyond simple interval proofs.
+Machine equivalence compares defined bitvector outcomes and explicit exceptional statuses by complete bounded enumeration; Presburger exposes an optional trusted backend callback.
 
 At every compiler optimization boundary it is necessary to identify what is known about the input program, which arithmetic universe is being modeled, and whether the facts have been inferred conservatively. A result is useful only insofar as it remains true for every execution admitted by those assumptions. This chapter describes this issue in the context of **smt and bitvector solving**.
 
 ## Method and API contract
 
-Design a backend-neutral query containing assumptions, theory, time budget and expected proof kind.
+Use ProofCertificate for independently checkable affine contradiction combinations and Counterexample for concrete witnesses. External SMT transports are not bundled.
 
 When implementing or extending the API, document preconditions, output guarantees, exceptional situations, and complexity. Use exact integer values for mathematical reasoning; when the source language describes fixed-width behavior, perform arithmetic through `BitVector` or a formally specified adapter. A query should return an explicit `unknown` if it lacks enough evidence, rather than guessing from an example.
 
@@ -22,7 +22,7 @@ For a concrete experiment, begin by constructing a test case in `tests/test_ccin
 
 ## Failure modes and precision
 
-Timeout and unknown are not disproof; solver formulas must accurately model IR poison/traps.
+Timeout and unknown are not disproof; formulas must accurately model IR poison and traps.
 
 There are two distinct outcomes when an optimizer cannot establish a result: the proposition may actually be false, or the chosen abstraction may simply be too weak to prove it. Reserve `disproven` for the former when a sound proof is available, and `unknown` for the latter. This distinction is especially important when eliminating safety checks.
 
