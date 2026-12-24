@@ -1,11 +1,11 @@
 #include <quoinstone/document.hpp>
 #include <quoinstone/math.hpp>
+#include "typography.hpp"
 #include <libfront/ASTSerializer.hpp>
 #include <mulib-pdfstructure.h>
 #include <mulib-sfnt.h>
 #include <mulib-zip.h>
-#include <mulib-uniproc.h>
-#include <mulib-fontdraw.h>
+#include <mulib-utf8.h>
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -105,9 +105,22 @@ std::string markdown(const DocumentNode& n){
 }
 std::string hex16(unsigned v){static constexpr char digits[]="0123456789ABCDEF";std::string s(4,'0');for(int i=3;i>=0;--i){s[i]=digits[v&15];v>>=4;}return s;}
 std::string unicode_hex(std::string_view text,bool bom){
-    uint16_t* data=nullptr;size_t n=0;if(mulib_uniproc_utf16(text.data(),text.size(),&data,&n,nullptr))throw std::runtime_error("invalid UTF-8 output");
-    std::unique_ptr<uint16_t,decltype(&std::free)> guard(data,std::free);
-    std::string s=bom?"FEFF":"";for(size_t i=0;i<n;++i)s+=hex16(data[i]);return s;
+    std::string encoded=bom?"FEFF":"";
+    for (std::size_t offset=0;offset<text.size();) {
+        std::uint32_t scalar;
+        std::size_t width;
+        if (!mulib_utf8_decode(reinterpret_cast<const unsigned char*>(text.data()+offset),
+                               text.size()-offset,&scalar,&width))
+            throw std::runtime_error("invalid UTF-8 output");
+        if (scalar<=0xffff) encoded+=hex16(scalar);
+        else {
+            scalar-=0x10000;
+            encoded+=hex16(0xd800+(scalar>>10));
+            encoded+=hex16(0xdc00+(scalar&0x3ff));
+        }
+        offset+=width;
+    }
+    return encoded;
 }
 std::string number(double v){if(!std::isfinite(v)||std::abs(v)>1e8)throw std::runtime_error("display coordinate outside supported range");std::ostringstream s;s.imbue(std::locale::classic());s<<std::fixed<<std::setprecision(6)<<v;return s.str();}
 std::string ref(size_t n){return std::to_string(n)+" 0 R";}
@@ -213,24 +226,45 @@ std::string epub(const Document& d){
     if(mulib_zip_finish(&writer)!=MULIB_ZIP_OK)throw std::runtime_error("EPUB finalization failed");
     return std::string(reinterpret_cast<const char*>(writer.bytes.data),writer.bytes.length);
 }
-struct Point{double x,y;};
-Point middle(Point a,Point b){return {(a.x+b.x)/2,(a.y+b.y)/2};}
-std::string point(Point p){return number(p.x)+" "+number(p.y)+" ";}
-std::string outline(mulib_fontdraw_t* f,unsigned glyph){
-    mulib_fontdraw_outline_t o{};if(mulib_fontdraw_outline(f,glyph,1,&o))throw std::runtime_error("glyph outline unavailable");struct Cleanup{mulib_fontdraw_outline_t*p;~Cleanup(){mulib_fontdraw_outline_destroy(p);}} cleanup{&o};
-    std::string s;size_t first=0;
-    for(size_t ci=0;ci<o.contour_count;++ci){size_t end=o.contours[ci];if(end<first||end>=o.point_count)throw std::runtime_error("invalid glyph contour");auto pt=[&](size_t i){return Point{double(o.points[i].x),double(o.points[i].y)};};auto on=[&](size_t i){return (o.points[i].tag&3)==1;};Point start;
-        if(on(first))start=pt(first);else if(on(end))start=pt(end);else start=middle(pt(first),pt(end));
-        Point cur=start;s+=point(start)+"moveto\n";size_t i=first;
-        while(i<=end){auto tag=o.points[i].tag&3;auto p=pt(i);if(tag==1){s+=point(p)+"lineto\n";cur=p;++i;}else if(tag==0){Point next=i==end?start:on(i+1)?pt(i+1):middle(p,pt(i+1));Point c1={cur.x+2*(p.x-cur.x)/3,cur.y+2*(p.y-cur.y)/3},c2={next.x+2*(p.x-next.x)/3,next.y+2*(p.y-next.y)/3};s+=point(c1)+point(c2)+point(next)+"curveto\n";cur=next;i+=i<end&&on(i+1)?2:1;}else throw std::runtime_error("PostScript outline backend requires quadratic TrueType glyphs");}
-        s+="closepath\n";first=end+1;
-    }return s;
+std::string point(double x,double y){return number(x)+" "+number(y)+" ";}
+std::string outline(hb_font_t* font,unsigned glyph){
+    static const auto draw=[] {
+        using Draw=std::unique_ptr<hb_draw_funcs_t,decltype(&hb_draw_funcs_destroy)>;
+        Draw funcs(hb_draw_funcs_create(),hb_draw_funcs_destroy);
+        hb_draw_funcs_set_move_to_func(funcs.get(),
+            [](hb_draw_funcs_t*,void* data,hb_draw_state_t*,float x,float y,void*){
+                *static_cast<std::string*>(data)+=point(x,y)+"moveto\n";
+            },nullptr,nullptr);
+        hb_draw_funcs_set_line_to_func(funcs.get(),
+            [](hb_draw_funcs_t*,void* data,hb_draw_state_t*,float x,float y,void*){
+                *static_cast<std::string*>(data)+=point(x,y)+"lineto\n";
+            },nullptr,nullptr);
+        hb_draw_funcs_set_cubic_to_func(funcs.get(),
+            [](hb_draw_funcs_t*,void* data,hb_draw_state_t*,float ax,float ay,float bx,float by,float x,float y,void*){
+                *static_cast<std::string*>(data)+=point(ax,ay)+point(bx,by)+point(x,y)+"curveto\n";
+            },nullptr,nullptr);
+        hb_draw_funcs_set_close_path_func(funcs.get(),
+            [](hb_draw_funcs_t*,void* data,hb_draw_state_t*,void*){
+                *static_cast<std::string*>(data)+="closepath\n";
+            },nullptr,nullptr);
+        hb_draw_funcs_make_immutable(funcs.get());
+        return funcs;
+    }();
+    std::string result;
+    hb_font_draw_glyph(font,glyph,draw.get(),&result);
+    return result;
 }
 std::string render_ps(const Document& doc,const DisplayIR& display){
-    struct Face{std::unique_ptr<mulib_fontdraw_t,decltype(&mulib_fontdraw_close)> font{nullptr,mulib_fontdraw_close};unsigned units=0,number=0;std::map<unsigned,std::string> glyphs;};
+    struct Face{typography::Font font{nullptr,hb_font_destroy};unsigned units=0,number=0;std::map<unsigned,std::string> glyphs;};
     std::map<std::string,Face> faces;std::string s="%!PS-Adobe-3.0\n%%Pages: "+std::to_string(display.pages.size())+"\n"+postscript::math::encode_comments(math_formulas(doc.root));
     for(auto& p:display.pages)for(auto& line:p.lines)for(auto& r:line.runs){
-        auto [it,inserted]=faces.try_emplace(r.font_path);auto& f=it->second;if(inserted){auto raw=read_font(r.font_path);mulib_sfnt_font_t sf{};uint16_t units;if(!mulib_sfnt_open(&sf,raw.data(),raw.size())||!mulib_sfnt_units_per_em(&sf,&units))throw std::runtime_error("invalid PostScript font");f.units=units;f.number=unsigned(faces.size());f.font.reset(mulib_fontdraw_open(r.font_path.c_str(),0,16,nullptr));if(!f.font)throw std::runtime_error("FreeType unavailable");}
+        auto [it,inserted]=faces.try_emplace(r.font_path);auto& f=it->second;if(inserted){
+            f.font=typography::open_font(r.font_path.c_str(),0);
+            if(!f.font)throw std::runtime_error("invalid PostScript font");
+            f.units=hb_face_get_upem(hb_font_get_face(f.font.get()));
+            if(!f.units)throw std::runtime_error("invalid PostScript font scale");
+            f.number=unsigned(faces.size());
+        }
         for(auto&g:r.glyphs)if(!f.glyphs.count(g.id)){f.glyphs[g.id]="g"+std::to_string(f.number)+"_"+std::to_string(g.id);s+="/"+f.glyphs[g.id]+" { newpath\n"+outline(f.font.get(),g.id)+"fill } bind def\n";}
     }
     size_t index=0;for(auto& p:display.pages){++index;s+="%%Page: "+std::to_string(index)+" "+std::to_string(index)+"\n<< /PageSize ["+number(p.width)+" "+number(p.height)+"] >> setpagedevice\n";
@@ -258,9 +292,12 @@ std::string render(const Document& d,const Options& options,size_t* pages){
     switch(options.format){
         case Format::html:return html(d,false);case Format::xhtml:return html(d,true);case Format::epub:return epub(d);
         case Format::text:return plain_text(d.root);case Format::markdown:return markdown(d.root);case Format::docir:return firestone::front::serialize(d.root);case Format::mathml:return postscript::math::mathml_document(math_formulas(d.root));
-        default: {auto display=layout(d,options);if(pages)*pages=display.pages.size();return options.format==Format::pdf?pdf(d,display):render_ps(d,display);}
+        case Format::pdf: case Format::postscript: {auto display=layout(d,options);if(pages)*pages=display.pages.size();return options.format==Format::pdf?pdf(d,display):render_ps(d,display);}
+        case Format::dvi: case Format::tex_format:
+            throw std::invalid_argument("DVI and format dumps require the e-TeX backend");
     }
+    throw std::invalid_argument("format");
 }
-std::string format_name(Format f){switch(f){case Format::pdf:return "pdf";case Format::html:return "html";case Format::xhtml:return "xhtml";case Format::epub:return "epub";case Format::postscript:return "ps";case Format::markdown:return "md";case Format::text:return "txt";case Format::docir:return "docir";case Format::mathml:return "mml";}throw std::invalid_argument("format");}
-Format parse_format(std::string_view s){if(s=="pdf")return Format::pdf;if(s=="html")return Format::html;if(s=="xhtml")return Format::xhtml;if(s=="epub")return Format::epub;if(s=="ps"||s=="postscript")return Format::postscript;if(s=="md"||s=="markdown")return Format::markdown;if(s=="txt"||s=="text")return Format::text;if(s=="docir")return Format::docir;if(s=="mathml"||s=="mml")return Format::mathml;throw std::invalid_argument("unknown output format "+std::string(s));}
+std::string format_name(Format f){switch(f){case Format::pdf:return "pdf";case Format::html:return "html";case Format::xhtml:return "xhtml";case Format::epub:return "epub";case Format::postscript:return "ps";case Format::markdown:return "md";case Format::text:return "txt";case Format::docir:return "docir";case Format::mathml:return "mml";case Format::dvi:return "dvi";case Format::tex_format:return "fmt";}throw std::invalid_argument("format");}
+Format parse_format(std::string_view s){if(s=="pdf")return Format::pdf;if(s=="html")return Format::html;if(s=="xhtml")return Format::xhtml;if(s=="epub")return Format::epub;if(s=="ps"||s=="postscript")return Format::postscript;if(s=="md"||s=="markdown")return Format::markdown;if(s=="txt"||s=="text")return Format::text;if(s=="docir")return Format::docir;if(s=="mathml"||s=="mml")return Format::mathml;if(s=="dvi")return Format::dvi;if(s=="fmt")return Format::tex_format;throw std::invalid_argument("unknown output format "+std::string(s));}
 }

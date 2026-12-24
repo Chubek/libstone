@@ -20,6 +20,7 @@ int main(void) {
     assert(quointex_v1_engine_create(NULL) == QUOINTEX_V1_INVALID_ARGUMENT);
     assert(quointex_v1_engine_create(&engine) == QUOINTEX_V1_OK);
     assert(quointex_v1_format_supported(QUOINTEX_V1_TEXT));
+    assert(quointex_v1_format_supported(QUOINTEX_V1_DVI));
     assert(!quointex_v1_format_supported(-1));
     assert(!quointex_v1_format_supported(999));
     assert(strcmp(quointex_v1_status_string(QUOINTEX_V1_COMPILE_ERROR), "compile error") == 0);
@@ -66,8 +67,15 @@ int main(void) {
     assert(quointex_v1_compile(engine, NULL, 1, QUOINTEX_V1_TEXT, &result)
            == QUOINTEX_V1_INVALID_ARGUMENT && !result);
     assert(quointex_v1_compile(engine, source, sizeof(source)-1,
-                               (quointex_v1_format)999, &result)
+                                (quointex_v1_format)999, &result)
            == QUOINTEX_V1_INVALID_ARGUMENT && !result);
+    const char etex[] = "\\ifnum\\numexpr20+22\\relax=42 e-TeX\\else\\errmessage{Bad result}\\fi\\bye";
+    assert(quointex_v1_compile(engine, etex, sizeof(etex)-1,
+                               QUOINTEX_V1_DVI, &result) == QUOINTEX_V1_OK);
+    assert(quointex_v1_result_pages(result) == 1);
+    assert(quointex_v1_result_size(result) >= 2 &&
+           memcmp(quointex_v1_result_bytes(result), "\xF7\x02", 2) == 0);
+    quointex_v1_result_destroy(result);
     assert(quointex_v1_compile(engine, source, sizeof(source)-1,
                                QUOINTEX_V1_EPUB, &result) == QUOINTEX_V1_OK);
     assert(quointex_v1_result_size(result) > 4);

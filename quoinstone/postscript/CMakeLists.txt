@@ -56,9 +56,13 @@ endforeach()
 string(APPEND data "};\n")
 file(CONFIGURE OUTPUT "${bundle}" CONTENT "${data}" @ONLY)
 
+if(NOT TARGET quoinstone_dvi)
+  add_subdirectory(dvi)
+endif()
 add_library(quoinstone_postscript STATIC
   src/device.cpp src/interpreter.cpp src/operator.cpp src/output.cpp src/session.cpp
-  src/flate.cpp src/pdf.cpp src/type1_fonts.cpp src/vector_backend.cpp src/math.cpp)
+  src/flate.cpp src/pdf.cpp src/type1_fonts.cpp src/vector_backend.cpp src/math.cpp
+  $<TARGET_OBJECTS:quoinstone_dvi>)
 # Compile the repository's zlib into the archive so installed consumers do not
 # need a separately installed compression library.
 set(postscript_zlib "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/metatk/third_party/PDF-Writer/Zlib")
@@ -209,6 +213,10 @@ write_basic_package_version_file(
 install(TARGETS quoinstone_postscript EXPORT QuoinstonePostscriptTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  install(DIRECTORY ../texlib/ DESTINATION "${CMAKE_INSTALL_DATADIR}/quoinstone/texlib"
+    FILES_MATCHING PATTERN "*.tfm" PATTERN "*.pfb" PATTERN "AMS-OFL.txt")
+endif()
 install(EXPORT QuoinstonePostscriptTargets
   NAMESPACE Quoinstone:: DESTINATION "${postscript_package_dir}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/QuoinstonePostscriptConfig.cmake"

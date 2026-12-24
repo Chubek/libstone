@@ -1,0 +1,51 @@
+#pragma once
+
+#include <quoinstone/script_context.hpp>
+#include <filesystem>
+#include <map>
+
+namespace quoinstone::document {
+
+struct ScriptBindings {
+    std::function<std::string(unsigned)> get_count;
+    std::function<void(unsigned, int)> set_count;
+    std::function<std::string(std::string_view)> expand;
+    std::function<void(const std::string&, unsigned, std::string_view)> define_macro;
+    std::function<void(std::string_view, std::string_view)> set_typography;
+    std::function<void(const std::string&)> register_package;
+    std::function<void(const std::string&, const std::string&, const std::string&)> register_class;
+};
+
+class ScriptJob {
+public:
+    using Evaluators = std::map<std::string, DocumentScript>;
+    ScriptJob(const Evaluators&, const std::string& file, bool latex);
+    std::string prepare(std::string_view source, const std::string& format_script);
+    std::string execute(std::size_t id, const ScriptBindings&);
+    bool empty() const noexcept { return actions_.empty(); }
+    const std::string& font_size() const noexcept { return font_size_; }
+    const std::string& paper_size() const noexcept { return paper_size_; }
+
+private:
+    enum class Kind { inline_code, package, document_class };
+    struct Action {
+        Kind kind;
+        std::string language, code, name;
+        std::filesystem::path file;
+    };
+
+    std::string queue(Action);
+    std::filesystem::path find_file(std::string_view name, bool script_only) const;
+    std::string activate(std::string_view name, Kind, const ScriptBindings&);
+
+    const Evaluators& evaluators_;
+    std::filesystem::path root_, active_dir_;
+    bool latex_;
+    std::vector<Action> actions_;
+    std::map<std::string, std::string> packages_;
+    std::map<std::string, bool> loaded_;
+    std::string font_size_, paper_size_;
+    std::size_t remaining_ = 10000, script_bytes_ = 0, depth_ = 0;
+};
+
+}

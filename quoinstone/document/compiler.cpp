@@ -1,5 +1,7 @@
 #include <quoinstone/document.hpp>
 #include <quoinstone/math.hpp>
+#include "etex.hpp"
+#include "script_job.hpp"
 #include "token_machine.hpp"
 #include <libmeta/ParametricMacros.hpp>
 #include <libmeta/Unquote.hpp>
@@ -197,14 +199,51 @@ void Compiler::define(std::string n,size_t arity,m::Macro macro){if(!safe_name(n
 void Compiler::define_extension(std::string n,size_t arity,m::Macro macro){if(!safe_name(n)||arity>32)throw std::invalid_argument("invalid AST extension");extensions_.define(n,std::move(macro));extension_arities_[n]=arity;}
 void Compiler::add_transform(Transform t){if(!t)throw std::invalid_argument("empty source transform");transforms_.push_back(std::move(t));}
 void Compiler::register_script(std::string name,Script s){if(!safe_name(name)||!s)throw std::invalid_argument("invalid script");scripts_[std::move(name)]=std::move(s);}
+void Compiler::register_document_script(std::string name,DocumentScript script) {
+    if(!safe_name(name)||!script)throw std::invalid_argument("invalid document script");
+    document_scripts_[std::move(name)]=std::move(script);
+}
 void Compiler::register_package(std::string name,Package p){if(!safe_name(name)||!p)throw std::invalid_argument("invalid package");packages_[std::move(name)]=std::move(p);}
 void Compiler::register_class(std::string name,m::MetaClass schema){if(!safe_name(name))throw std::invalid_argument("invalid document class");classes_.insert_or_assign(std::move(name),std::move(schema));}
-Document Compiler::parse(std::string_view source,std::string file){
+std::string Compiler::prepare_source(std::string_view source) const {
     if(source.size()>8*1024*1024)throw SourceError(0,"source limit exceeded");
+    std::string prepared(source);
+    for (const auto& transform : transforms_) {
+        prepared=transform(prepared);
+        if(prepared.size()>8*1024*1024)throw SourceError(0,"source transform limit exceeded");
+    }
+    return scripts(std::move(prepared),scripts_);
+}
+Document Compiler::parse(std::string_view source,std::string file){
+    return parse_document(source,std::move(file),{});
+}
+Document Compiler::parse_document(std::string_view source,std::string file,const std::string& format_script){
     // Per-document copy prevents package definitions from leaking into later documents.
     Compiler session=*this;
-    std::string prepared(source);for(auto&t:session.transforms_){prepared=t(prepared);if(prepared.size()>8*1024*1024)throw SourceError(0,"source transform limit exceeded");}prepared=scripts(std::move(prepared),session.scripts_);
-    auto tokens=TokenMachine(prepared).run();
+    ScriptJob scripts(session.document_scripts_,file,session.format_declarations_);
+    auto prepared=scripts.prepare(session.prepare_source(source),format_script);
+    TokenMachine machine(prepared);
+    TokenMachine::Script run_script;
+    if (!scripts.empty()) {
+        ScriptBindings bindings;
+        bindings.get_count=[&](unsigned index){return std::to_string(machine.get_count(index));};
+        bindings.set_count=[&](unsigned index,int value){machine.set_count(index,value);};
+        bindings.expand=[&](std::string_view text){return machine.expand_script_tokens(text);};
+        bindings.define_macro=[&](const std::string& name,unsigned arity,std::string_view text){
+            machine.define_script_macro(name,arity,text);
+        };
+        bindings.register_package=[&](const std::string& name){
+            session.packages_.try_emplace(name,[](Compiler&){});
+        };
+        if (session.format_declarations_)
+            bindings.register_class=[&](const std::string& name,const std::string& size,const std::string& paper){
+                session.register_class(name,m::MetaClass(Syntax::identifier(name),{
+                    {Syntax::identifier("fontsize"),Syntax::atom(size)},
+                    {Syntax::identifier("papersize"),Syntax::atom(paper)}}));
+            };
+        run_script=[&,bindings=std::move(bindings)](std::size_t id,TokenMachine&){return scripts.execute(id,bindings);};
+    }
+    auto tokens=machine.run(run_script);
     // Locate explicit package declarations before parsing structural commands.
     std::set<std::string> loaded;
     for(size_t i=0;i<tokens.size();++i)if(session.format_declarations_&&tokens[i].cat==Cat::control&&tokens[i].text=="usepackage"){
@@ -232,9 +271,13 @@ Document Compiler::parse(std::string_view source,std::string file){
     if(!publishable.matches(clazz->second))throw std::runtime_error("document class does not satisfy layout protocol");
     std::vector<m::MetaBinding> values;std::stringstream os(options);std::string setting;while(std::getline(os,setting,',')){setting=trim(setting);if(setting=="10pt"||setting=="11pt"||setting=="12pt")values.emplace_back(Syntax::identifier("fontsize"),Syntax::atom(setting.substr(0,2)));else if(setting=="a4paper"||setting=="letterpaper")values.emplace_back(Syntax::identifier("papersize"),Syntax::atom(setting=="a4paper"?"a4":"letter"));else if(!setting.empty())throw std::runtime_error("unsupported document class option: "+setting);}
     m::MetaObject obj(clazz->second,std::move(values));auto fs=obj.find(Syntax::identifier("fontsize"));auto ps=obj.find(Syntax::identifier("papersize"));
-    d.font_size=std::stod(fs->text);if(!(d.font_size>=6&&d.font_size<=72))throw std::runtime_error("invalid class font size");
-    if(ps->text!="a4"&&ps->text!="letter")throw std::runtime_error("invalid class paper size");
-    d.a4=ps->text=="a4";
+    const auto& font_size=scripts.font_size().empty()?fs->text:scripts.font_size();
+    std::size_t parsed=0;
+    d.font_size=std::stod(font_size,&parsed);
+    if(parsed!=font_size.size()||!(d.font_size>=6&&d.font_size<=72))throw std::runtime_error("invalid class font size");
+    const auto& paper_size=scripts.paper_size().empty()?ps->text:scripts.paper_size();
+    if(paper_size!="a4"&&paper_size!="letter")throw std::runtime_error("invalid class paper size");
+    d.a4=paper_size=="a4";
     if(!safe_name(d.language))throw std::runtime_error("invalid document language");
     auto root=d.dependencies.add_node(file.empty()?"<memory>":file);for(auto& p:loaded){auto id=d.dependencies.add_node("package:"+p);d.dependencies.add_edge(root,id);}
     resolve(d);paragraphs(d.root);
@@ -243,9 +286,26 @@ Document Compiler::parse(std::string_view source,std::string file){
     return d;
 }
 Result Compiler::compile(std::string_view source,const Options& opts,std::string file){
-    Result r;try{r.document=parse(source,file);if(r.document.language=="en"&&opts.language!="en")r.document.language=opts.language;if(!safe_name(r.document.language))throw std::runtime_error("invalid document language");r.bytes=render(r.document,opts,&r.pages);}
-    catch(const SourceError& e){r.error=(file.empty()?"input":file)+":"+std::to_string(e.offset)+": "+e.what();}
-    catch(const std::exception& e){r.error=(file.empty()?"input":file)+": "+e.what();}return r;
+    Result r;
+    try {
+        if (etex_ && etex_output(opts)) {
+            ScriptJob scripts(document_scripts_,file,false);
+            return compile_etex(scripts.prepare(prepare_source(source),opts.format_script),opts,file,scripts);
+        }
+        if (opts.format==Format::dvi||opts.format==Format::tex_format)
+            throw std::invalid_argument("DVI and format dumps require the e-TeX backend");
+        if (!opts.texlib.empty() || !opts.tex_format.empty())
+            throw std::invalid_argument("TeX data and formats require e-TeX paged output");
+        r.document=parse_document(source,file,opts.format_script);
+        if(r.document.language=="en"&&opts.language!="en")r.document.language=opts.language;
+        if(!safe_name(r.document.language))throw std::runtime_error("invalid document language");
+        r.bytes=render(r.document,opts,&r.pages);
+    } catch (const SourceError& e) {
+        r.error=(file.empty()?"input":file)+":"+std::to_string(e.offset)+": "+e.what();
+    } catch (const std::exception& e) {
+        r.error=(file.empty()?"input":file)+": "+e.what();
+    }
+    return r;
 }
 void write_atomic(const std::string& path,std::string_view bytes){
     namespace fs=std::filesystem;

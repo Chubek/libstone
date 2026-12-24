@@ -157,7 +157,17 @@ void TokenMachine::newcommand(const Token& command,bool renew,bool provide){
     bool exists=macro(name.front());if(provide&&exists)return;if((renew&&!exists)||(!renew&&!provide&&exists))throw SourceError(command.offset,"newcommand/renewcommand definition conflict");
     assign(key(name.front()),std::move(m),global_);
 }
-long long TokenMachine::number(){auto t=nonspace("integer");std::string s;if(t.text=="-"||t.text=="+"){if(t.text=="-")s="-";t=need("integer");}
+long long TokenMachine::number(std::size_t depth){
+    if(depth>=limits_.groups)throw SourceError(pos_,"numeric nesting limit");
+    auto t=nonspace("integer");std::string s;if(t.text=="-"||t.text=="+"){if(t.text=="-")s="-";t=nonspace("integer");}
+    if(is_control(t,"count")){
+        const auto index=number(depth+1);
+        if(index<0||index>65535)throw SourceError(t.offset,"count index out of range");
+        const auto value=count(static_cast<unsigned>(index));
+        if(s.empty())return value;
+        if(value==std::numeric_limits<long long>::min())throw SourceError(t.offset,"count overflow");
+        return -value;
+    }
     while(digit(t)){s+=t.text;auto next=raw();if(!next){t={Cat::invalid,"",pos_};break;}t=*next;}
     if(t.cat!=Cat::space&&(t.cat!=Cat::invalid||t.text=="@edef"))unread(t);
     long long v=0;auto r=std::from_chars(s.data(),s.data()+s.size(),v);if(r.ec!=std::errc{}||r.ptr!=s.data()+s.size())throw SourceError(t.offset,"invalid integer");return v;}
@@ -167,13 +177,65 @@ void TokenMachine::put_count(unsigned i,long long v){if(global_){for(auto& f:fra
 void TokenMachine::scope_begin(size_t at,bool brace){if(frames_.size()>=limits_.groups)throw SourceError(at,"scope depth limit");frames_.emplace_back();brace_groups_.push_back(brace);}
 void TokenMachine::scope_end(size_t at,bool brace){if(frames_.size()==1)throw SourceError(at,"unmatched group end");if(brace_groups_.back()!=brace)throw SourceError(at,"mismatched group end");frames_.pop_back();brace_groups_.pop_back();}
 void TokenMachine::skip_branch(bool until_else){size_t depth=0;while(true){auto t=need("conditional");if(conditional(t))++depth;else if(is_control(t,"fi")){if(!depth){conditions_.pop_back();return;}--depth;}else if(!depth&&until_else&&is_control(t,"else"))return;}}
-Tokens TokenMachine::run(){
+Tokens TokenMachine::lex_script_tokens(std::string_view source) {
+    TokenMachine input(source, limits_);
+    input.line_empty_ = false;
+    for (const auto& frame : frames_)
+        for (const auto& [character, cat] : frame.cats) input.frames_.front().cats[character] = cat;
+    Tokens tokens;
+    while (auto token = input.raw()) {
+        tick(pos_);
+        if (tokens.size() == limits_.output_tokens) throw SourceError(pos_, "script token limit");
+        token->offset = pos_;
+        tokens.push_back(std::move(*token));
+    }
+    return tokens;
+}
+
+std::string TokenMachine::expand_script_tokens(std::string_view source) {
+    std::string result;
+    for (const auto& token : expand_definition(lex_script_tokens(source))) {
+        if (token.cat == Cat::control) result += '\\';
+        result += token.text;
+        if (token.cat == Cat::control && category(token.text.substr(0, 1)) == Cat::letter) result += ' ';
+        if (result.size() > limits_.source_bytes) throw SourceError(pos_, "script expansion limit");
+    }
+    return result;
+}
+
+void TokenMachine::define_script_macro(const std::string& name, unsigned arity, std::string_view source) {
+    Macro definition;
+    definition.delimiters.resize(arity);
+    definition.replacement=lex_script_tokens(source);
+    std::size_t depth=0;
+    for (const auto& token : definition.replacement) {
+        if (token.cat==Cat::begin) ++depth;
+        if (token.cat==Cat::end) {
+            if (!depth) throw SourceError(pos_,"unbalanced scripted macro");
+            --depth;
+        }
+    }
+    if (depth) throw SourceError(pos_,"unbalanced scripted macro");
+    validate_replacement(definition.replacement,arity);
+    assign(name,std::move(definition),false);
+}
+
+Tokens TokenMachine::run(const Script& script){
     Tokens out;
     while(auto tok=raw()){auto t=std::move(*tok);bool frozen=t.frozen;t.frozen=false;
         if(!frozen&&control(t)){
             if(macro(t)){prepend(replacement(t,*macro(t)));continue;}
             if(t.cat==Cat::control){
-                 auto n=t.text;
+                  auto n=t.text;
+                  if (script && n=="quoinrunscript" && !global_) {
+                      const auto open=nonspace("script index");
+                      if (open.cat!=Cat::begin) throw SourceError(t.offset,"expected a script index group");
+                      const auto index=number();
+                      if (index<0 || need("script index").cat!=Cat::end)
+                          throw SourceError(t.offset,"invalid script index");
+                      prepend(lex_script_tokens(script(static_cast<std::size_t>(index),*this)));
+                      continue;
+                  }
                  if(n=="global"){global_=true;continue;}
                  if(global_&&n!="protected"&&n!="def"&&n!="gdef"&&n!="edef"&&n!="xdef"&&n!="newcommand"&&n!="renewcommand"&&n!="providecommand"&&n!="let"&&n!="catcode"&&n!="count"&&n!="advance"&&n!="multiply"&&n!="divide")
                      throw SourceError(t.offset,"global prefix without assignment");

@@ -34,6 +34,7 @@ bool set_format(quoinstone::tex::Options& options, quointex_v1_format format) {
     case QUOINTEX_V1_TEXT: options.format = F::text; break;
     case QUOINTEX_V1_DOCIR: options.format = F::docir; break;
     case QUOINTEX_V1_MATHML: options.format = F::mathml; break;
+    case QUOINTEX_V1_DVI: options.format = F::dvi; break;
     default: return false;
     }
     return true;
@@ -70,7 +71,7 @@ quointex_v1_status quointex_v1_engine_create(quointex_v1_engine **out) {
 void quointex_v1_engine_destroy(quointex_v1_engine *engine) { delete engine; }
 
 int quointex_v1_format_supported(quointex_v1_format format) {
-    return format >= QUOINTEX_V1_PDF && format <= QUOINTEX_V1_MATHML;
+    return format >= QUOINTEX_V1_PDF && format <= QUOINTEX_V1_DVI;
 }
 
 const char *quointex_v1_status_string(quointex_v1_status status) {
@@ -150,6 +151,12 @@ quointex_v1_status quointex_v1_options_set_max_pages(quointex_v1_options *option
     size_t max_pages) {
     if (!options || !max_pages) return QUOINTEX_V1_INVALID_ARGUMENT;
     options->options.max_pages = max_pages;
+    return QUOINTEX_V1_OK;
+}
+
+quointex_v1_status quointex_v1_options_set_semantic(quointex_v1_options *options, int enabled) {
+    if (!options) return QUOINTEX_V1_INVALID_ARGUMENT;
+    options->options.semantic = enabled != 0;
     return QUOINTEX_V1_OK;
 }
 

@@ -1,4 +1,5 @@
 #pragma once
+#include "script_context.hpp"
 #include <libmeta/ExpansionManager.hpp>
 #include <libmeta/PPX.hpp>
 #include <libmeta/ASTExtension.hpp>
@@ -17,7 +18,7 @@
 namespace quoinstone::document {
 using DocumentNode = firestone::front::Node;
 using Syntax = firestone::meta::Syntax;
-enum class Format { pdf, html, xhtml, epub, postscript, markdown, text, docir, mathml };
+enum class Format { pdf, html, xhtml, epub, postscript, markdown, text, docir, mathml, dvi, tex_format };
 struct Document {
     DocumentNode root;
     std::string title="Untitled", author, language="en", class_name="article";
@@ -32,6 +33,9 @@ struct Options {
     double page_width=612, page_height=792, margin=72, font_size=11;
     bool use_document_geometry=true, use_document_font_size=true, justify=true, verify_smt=false;
     std::size_t max_pages=1024;
+    bool semantic=false;
+    std::string texlib, tex_format;
+    std::string format_script; // Trusted .qlua or .qtxl format initializer.
 };
 struct Glyph { unsigned id; double x,y,advance; std::string logical; };
 struct GlyphRun { std::string font_path; double size; std::vector<Glyph> glyphs; };
@@ -52,6 +56,7 @@ public:
     using Script=std::function<std::string(std::string_view)>;
     using Package=std::function<void(Compiler&)>;
     Compiler();
+    void use_etex(bool enable=true) noexcept { etex_=enable; }
     void define_node(std::string name,std::string node,std::size_t arity);
     void register_environment(std::string name,std::string node);
     void enable_format_declarations() noexcept {format_declarations_=true;}
@@ -61,6 +66,7 @@ public:
     void define_extension(std::string name,std::size_t arity,firestone::meta::Macro macro);
     void add_transform(Transform);
     void register_script(std::string command, Script);
+    void register_document_script(std::string language, DocumentScript);
     void register_package(std::string name, Package);
     void register_class(std::string name, firestone::meta::MetaClass);
     firestone::meta::PPXPipeline& ppx() noexcept { return ppx_; }
@@ -69,6 +75,8 @@ public:
     Document parse(std::string_view source, std::string file = {});
     Result compile(std::string_view source,const Options& options={},std::string file={});
 private:
+    std::string prepare_source(std::string_view) const;
+    Document parse_document(std::string_view, std::string, const std::string& format_script);
     firestone::meta::ExpansionManager macros_;
     firestone::meta::ASTExtensions extensions_;
     firestone::meta::PPXPipeline ppx_;
@@ -78,9 +86,11 @@ private:
     std::map<std::string,Package> packages_;
     std::map<std::string,std::string> environments_;
     bool format_declarations_=false;
+    bool etex_=false;
     std::string default_class_="plain";
     std::map<std::string,firestone::meta::MetaClass> classes_;
     std::map<std::string,Script> scripts_;
+    std::map<std::string,DocumentScript> document_scripts_;
     std::vector<Transform> transforms_;
 };
 DisplayIR layout(const Document&, const Options&);

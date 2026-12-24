@@ -34,7 +34,8 @@ enum {
     QUOINTEX_V1_MARKDOWN = 5,
     QUOINTEX_V1_TEXT = 6,
     QUOINTEX_V1_DOCIR = 7,
-    QUOINTEX_V1_MATHML = 8
+    QUOINTEX_V1_MATHML = 8,
+    QUOINTEX_V1_DVI = 9
 };
 
 uint32_t quointex_v1_abi_version(void);
@@ -62,6 +63,8 @@ quointex_v1_status quointex_v1_options_set_geometry(quointex_v1_options *options
     double width, double height, double margin, double font_size);
 quointex_v1_status quointex_v1_options_set_max_pages(quointex_v1_options *options,
     size_t max_pages);
+/* Nonzero selects Quoinstone's semantic PDF/PostScript renderer. */
+quointex_v1_status quointex_v1_options_set_semantic(quointex_v1_options *options, int enabled);
 
 /* Same ownership and source rules as quointex_v1_compile. Options must not
    be NULL and may be destroyed after this call returns. */

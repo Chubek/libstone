@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -27,8 +28,13 @@ struct SourceError : std::runtime_error {
 struct TokenLimits { std::size_t source_bytes=8*1024*1024, steps=500000, output_tokens=200000, groups=128; };
 class TokenMachine {
 public:
+    using Script = std::function<std::string(std::size_t, TokenMachine&)>;
     explicit TokenMachine(std::string_view input, TokenLimits limits={});
-    Tokens run();
+    Tokens run(const Script& script = {});
+    long long get_count(unsigned index) const { return count(index); }
+    void set_count(unsigned index, int value) { put_count(index, value); }
+    std::string expand_script_tokens(std::string_view source);
+    void define_script_macro(const std::string& name, unsigned arity, std::string_view source);
 private:
     struct Macro { Tokens prefix, replacement; std::vector<Tokens> delimiters; bool protect=false; };
     struct Frame {
@@ -58,13 +64,14 @@ private:
     Tokens delimited(const Tokens&);
     Tokens replacement(const Token&, Macro);
     Tokens expand_definition(Tokens);
+    Tokens lex_script_tokens(std::string_view source);
     void validate_replacement(const Tokens&, std::size_t) const;
     Tokens one(Token, bool eager=false, std::size_t depth=0);
     void define(const Token&, bool, bool, bool);
     void newcommand(const Token&, bool, bool);
     void skip_branch(bool);
     bool is_control(const Token&, std::string_view) const;
-    long long number();
+    long long number(std::size_t depth=0);
     unsigned register_index();
     long long count(unsigned) const;
     void put_count(unsigned,long long);
