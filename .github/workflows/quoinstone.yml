@@ -6,6 +6,7 @@ on:
       - 'firestone/**'
       - 'millstone/kernels/**'
       - 'headstone/CCAMR/**'
+      - 'headstone/Xtl/**'
       - 'headstone/SMTLIB2/**'
       - '.github/workflows/quoinstone.yml'
   pull_request:
@@ -14,6 +15,7 @@ on:
       - 'firestone/**'
       - 'millstone/kernels/**'
       - 'headstone/CCAMR/**'
+      - 'headstone/Xtl/**'
       - 'headstone/SMTLIB2/**'
       - '.github/workflows/quoinstone.yml'
 permissions:
@@ -30,7 +32,16 @@ jobs:
             firestone
             millstone/kernels
             headstone/CCAMR
+            headstone/Xtl
             headstone/SMTLIB2
+            cornerstone/Tria
+            leadstone/LibGLR/third_party/PCRE2
+            third_party/freetype
+            third_party/harfbuzz
+            third_party/libtommath
+            third_party/metatk/DSLtk
+            third_party/metatk/third_party/PDF-Writer/Zlib
+            third_party/utf8proc
       - run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core fonts-dejavu-extra libicu-dev libharfbuzz0b libfreetype6 poppler-utils ghostscript
       - run: make -C quoinstone -j2 test
       - run: cmake -S quoinstone -B /tmp/quoinstone-build -DQUOINSTONE_ENABLE_CCAMR=OFF

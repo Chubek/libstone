@@ -1,0 +1,14 @@
+machine Calc {
+    stack = 1024;
+    slots = 0;
+    memory = 0;
+    fuel = 100000;
+    instruction PUSH(n:i64) stack 0 -> 1 { push(n); next; }
+    instruction ADD() stack 2 -> 1 { let rhs = pop(); let lhs = pop(); push(lhs + rhs); next; }
+    instruction SUB() stack 2 -> 1 { let rhs = pop(); let lhs = pop(); push(lhs - rhs); next; }
+    instruction MUL() stack 2 -> 1 { let rhs = pop(); let lhs = pop(); push(lhs * rhs); next; }
+    instruction DIV() stack 2 -> 1 { let rhs = pop(); let lhs = pop(); push(lhs / rhs); next; }
+    instruction REM() stack 2 -> 1 { let rhs = pop(); let lhs = pop(); push(lhs % rhs); next; }
+    instruction NEG() stack 1 -> 1 { push(-pop()); next; }
+    instruction HALT() stack 1 -> 0 { halt(pop()); }
+}

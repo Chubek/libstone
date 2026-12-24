@@ -1,0 +1,68 @@
+/*!
+\mainpage Moonpie: Header-only Lua 5.4 AOT Compiler in C++
+\author Your Name <you@example.com>
+
+\section intro Introduction
+
+Moonpie is a header-only C++ implementation of Lua 5.4 that performs
+ahead-of-time (AOT) compilation of Lua code into a compact intermediate
+representation (IR) and then into native code.
+
+It uses:
+
+- PEGTL for parsing Lua source into an abstract syntax tree (AST)
+- Brigand and other TMP utilities for type-level AST transformations
+- Mach7 for pattern matching over AST and IR nodes
+- range-v3, boolinq, and pipes for query-like analysis pipelines
+- tinyfsm for state machines in the front-end and codegen pipeline
+- refl-cpp, magic_enum, nameof, and pfr for reflection and enum/string utilities
+
+The goal is to provide an embeddable engine that:
+
+- Mimics Lua 5.4 semantics closely
+- Is fully header-only and easy to integrate
+- Allows ahead-of-time compilation for performance-sensitive environments
+
+\section architecture Architecture Overview
+
+The Moonpie toolchain can be thought of in several stages:
+
+- \ref parsing "Parsing": Parse Lua source into an AST via PEGTL
+- \ref ast "AST": Perform structural analyses and transformations
+- \ref ir "Intermediate Representation (IR)": Lower the AST into a typed IR
+- \ref bytecode "Bytecode & Codegen": Generate bytecode or native code
+- \ref lua_api "Embedding API": Expose a Lua 5.4-like C++ API for hosts
+
+\section getting_started Getting Started
+
+\subsection include_headers Including Moonpie
+
+Moonpie is header-only. To use it, simply add the `include/` directory
+to your project’s include path and include the main header:
+
+\code{.cpp}
+#include <moonpie/moonpie.hpp>
+
+int main() {
+    moonpie::state L;
+    L.load_string("print(1 + 2)");
+    L.run();
+}
+\endcode
+
+\subsection build_integration Build Integration
+
+- Define `MOONPIE_HEADER_ONLY` before including Moonpie headers
+- Ensure your toolchain supports C++17 (or later) with concepts (if used)
+- Link against any optional runtime dependencies if the project uses them
+
+\section doc_structure Documentation Structure
+
+- \ref ast "AST module": AST nodes, visitors, and transformations
+- \ref parsing "Parsing module": PEGTL grammar and parser entry points
+- \ref ir "IR module": IR nodes, passes, and analyses
+- \ref jit_passes "JIT/AOT passes": Optimization and lowering passes
+- \ref lua_api "Lua API": Public embedding API for host applications
+
+See \ref modules for all modules.
+*/

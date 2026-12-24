@@ -1,0 +1,13 @@
+{
+  "name": "moonpie",
+  "version": "1.0.0",
+  "description": "Header-only C++ implementation of Lua 5.4 with AOT compilation",
+  "main": "include/moonpie/moonpie.hpp",
+  "scripts": {
+"build": "cmake -B build && cmake --build build",
+"test": "cd build && ctest",
+"clean": "rm -rf build .moonpie-cache"
+  },
+  "keywords": ["lua", "compiler", "aot", "jit", "cpp"],
+  "license": "MIT"
+}

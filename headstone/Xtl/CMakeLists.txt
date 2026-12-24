@@ -38,7 +38,7 @@ if(UNIX)
 endif()
 
 set(XTL_THIRD_PARTY "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party")
-set(XTL_PCRE_DIR "${XTL_THIRD_PARTY}/libglr/third_party/PCRE2")
+set(XTL_PCRE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../leadstone/LibGLR/third_party/PCRE2")
 if(NOT TARGET pcre2-8-static)
     function(xtl_add_pcre2)
         cmake_policy(SET CMP0077 NEW)

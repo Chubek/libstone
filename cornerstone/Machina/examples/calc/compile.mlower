@@ -1,0 +1,11 @@
+lower Program { child 0; emit HALT(); }
+lower Expr { all; }
+lower Term { all; }
+lower Factor { child 0; }
+lower Integer { emit PUSH(value(0)); }
+lower Neg { child 0; emit NEG(); }
+lower Add { child 0; emit ADD(); }
+lower Sub { child 0; emit SUB(); }
+lower Mul { child 0; emit MUL(); }
+lower Div { child 0; emit DIV(); }
+lower Rem { child 0; emit REM(); }

@@ -1,0 +1,65 @@
+/*! \defgroup parsing Parsing
+ *  \brief PEGTL-based Lua parser and lexer.
+ *
+ *  This module contains the PEGTL grammar for Lua 5.4 and helpers that
+ *  construct the AST from parsed input.
+ */
+
+/*! \defgroup ast AST
+ *  \brief Abstract syntax tree representation of Lua 5.4 programs.
+ *
+ *  AST node types, visitors, and transformations. Uses Brigand and other
+ *  template metaprogramming utilities for compile-time analysis and
+ *  structure manipulation.
+ *
+ *  \ingroup parsing
+ */
+
+/*! \defgroup ast_nodes AST Nodes
+ *  \ingroup ast
+ *  \brief Individual AST node types and their properties.
+ */
+
+/*! \defgroup ir IR
+ *  \brief Intermediate representation used by the AOT compiler.
+ *
+ *  IR nodes and related utilities, including pattern matching with Mach7
+ *  and range-based analyses.
+ */
+
+/*! \defgroup ir_nodes IR Nodes
+ *  \ingroup ir
+ *  \brief IR-level representation of Lua instructions and control flow.
+ */
+
+/*! \defgroup jit_passes JIT/AOT Passes
+ *  \brief Optimization and lowering passes over AST/IR.
+ *
+ *  Includes passes that:
+ *  - Simplify expressions
+ *  - Perform constant folding
+ *  - Lower high-level constructs to a lower-level IR or bytecode
+ *  - Prepare the program for final code generation
+ */
+
+/*! \defgroup bytecode Bytecode & Codegen
+ *  \brief Bytecode or native code generation backend.
+ *
+ *  Responsible for turning IR into executable code or bytecode.
+ */
+
+/*! \defgroup lua_api Lua Embedding API
+ *  \brief Public C++ API for embedding Moonpie.
+ *
+ *  Provides:
+ *  - `moonpie::state` (or equivalent) for managing the interpreter state
+ *  - Functions to load strings/files
+ *  - Facilities for registering C++ functions, reading/writing variables, etc.
+ */
+
+/*! \defgroup pattern_matching Pattern Matching
+ *  \brief Mach7-based pattern matching utilities for AST and IR.
+ *
+ *  Utilities and helpers that wrap Mach7 to provide concise matching on
+ *  node types and payloads.
+ */

@@ -1,0 +1,15 @@
+/*!
+\page modules Moonpie Modules
+
+Moonpie is organized into the following modules:
+
+- \ref parsing          "Parsing": PEGTL grammar and parser helpers
+- \ref ast              "AST": AST node types and transformations
+- \ref ast_nodes        "AST Nodes": Concrete AST node definitions
+- \ref ir               "IR": Intermediate representation and analyses
+- \ref ir_nodes         "IR Nodes": Low-level IR constructs
+- \ref jit_passes       "JIT/AOT Passes": Optimization and lowering passes
+- \ref bytecode         "Bytecode & Codegen": Backends and code generation
+- \ref lua_api          "Lua Embedding API": Public API for embedding Moonpie
+- \ref pattern_matching "Pattern Matching": Mach7-based utilities
+*/

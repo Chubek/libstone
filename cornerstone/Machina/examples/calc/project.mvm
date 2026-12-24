@@ -1,0 +1,8 @@
+project {
+    machine = "machine.mstate";
+    grammar = "syntax.mgram";
+    lowering = "compile.mlower";
+    baseline_after = 2;
+    optimize_after = 4;
+    quantum = 2;
+}

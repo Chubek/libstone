@@ -1,0 +1,12 @@
+start Program;
+Program = Expr EOF;
+Expr = Term (Add | Sub)*;
+Add = "+" Term;
+Sub = "-" Term;
+Term = Factor (Mul | Div | Rem)*;
+Mul = "*" Factor;
+Div = "/" Factor;
+Rem = "%" Factor;
+Factor = Neg | Integer | "(" Expr ")";
+Neg = "-" Factor;
+Integer = INT;

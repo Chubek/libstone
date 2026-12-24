@@ -1,0 +1,7 @@
+start Program;
+Program = Statement* Return EOF;
+Statement = Move | Add | Mul;
+Move = "mov" IDENT "," INT ";";
+Add = "add" IDENT "," IDENT "," IDENT ";";
+Mul = "mul" IDENT "," IDENT "," IDENT ";";
+Return = "return" IDENT ";";

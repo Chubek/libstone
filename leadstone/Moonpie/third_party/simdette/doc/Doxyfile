@@ -1,0 +1,26 @@
+# Doxygen configuration for Simdette
+
+PROJECT_NAME           = "Simdette"
+OUTPUT_DIRECTORY       = doxygen
+INPUT                  = ../include
+RECURSIVE              = YES
+EXTRACT_ALL            = YES
+GENERATE_HTML          = YES
+GENERATE_XML           = YES
+HTML_OUTPUT            = html
+XML_OUTPUT             = xml
+ALWAYS_DETAILED_SEC    = YES
+INLINE_INHERITED_MEMB  = NO
+FULL_PATH_NAMES        = YES
+STRIP_FROM_PATH        = .
+STRIP_FROM_INC_PATH    = include
+SHORT_NAMES            = YES
+JAVADOC_AUTOBRIEF      = YES
+QUIET                  = YES
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = NO
+WARN_IF_DOC_ERROR      = YES
+WARN_NO_PARAMDOC       = YES
+GENERATE_HTMLHELP      = NO
+CHAINED_INCLUDES       = YES
+PREDEFINED             = "SIMDETTE_ALWAYS_INLINE="__forceinline

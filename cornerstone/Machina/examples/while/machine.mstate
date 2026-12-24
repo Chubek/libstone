@@ -1,0 +1,22 @@
+machine While {
+    stack = 1024;
+    slots = 256;
+    memory = 4096;
+    fuel = 100000;
+    instruction PUSH(n:i64) stack 0 -> 1 { push(n); next; }
+    instruction ADD() stack 2 -> 1 { let b=pop(); let a=pop(); push(a+b); next; }
+    instruction SUB() stack 2 -> 1 { let b=pop(); let a=pop(); push(a-b); next; }
+    instruction MUL() stack 2 -> 1 { let b=pop(); let a=pop(); push(a*b); next; }
+    instruction DIV() stack 2 -> 1 { let b=pop(); let a=pop(); push(a/b); next; }
+    instruction NEG() stack 1 -> 1 { push(-pop()); next; }
+    instruction LT() stack 2 -> 1 { let b=pop(); let a=pop(); push(a<b); next; }
+    instruction GT() stack 2 -> 1 { let b=pop(); let a=pop(); push(a>b); next; }
+    instruction EQ() stack 2 -> 1 { let b=pop(); let a=pop(); push(a==b); next; }
+    instruction LOAD(s:slot) stack 0 -> 1 { push(load(s)); next; }
+    instruction STORE(s:slot) stack 1 -> 0 { store(s,pop()); next; }
+    instruction READ() stack 1 -> 1 { push(read(pop())); next; }
+    instruction WRITE() stack 2 -> 0 { let value=pop(); let address=pop(); write(address,value); next; }
+    instruction JMP(dst:target) stack 0 -> 0 { jump(dst); }
+    instruction JZ(dst:target) stack 1 -> 0 { if(pop()==0){jump(dst);}else{next;} }
+    instruction HALT() stack 1 -> 0 { halt(pop()); }
+}

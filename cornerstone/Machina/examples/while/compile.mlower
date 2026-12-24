@@ -1,0 +1,48 @@
+lower Program { all; }
+lower Stmt { child 0; }
+lower Let { child 1; emit STORE(slot(0)); }
+lower Set { child 1; emit STORE(slot(0)); }
+lower Loop {
+    with top {
+        with done {
+            mark top;
+            child 0;
+            emit JZ(label(done));
+            rest 1;
+            emit JMP(label(top));
+            mark done;
+        }
+    }
+}
+lower If {
+    with alternate {
+        with done {
+            child 0;
+            emit JZ(label(alternate));
+            child 1;
+            emit JMP(label(done));
+            mark alternate;
+            child 2;
+            mark done;
+        }
+    }
+}
+lower Then { all; }
+lower Else { all; }
+lower Write { all; emit WRITE(); }
+lower Return { child 0; emit HALT(); }
+lower Expr { all; }
+lower Sum { all; }
+lower Term { all; }
+lower Less { child 0; emit LT(); }
+lower Greater { child 0; emit GT(); }
+lower Equal { child 0; emit EQ(); }
+lower Add { child 0; emit ADD(); }
+lower Sub { child 0; emit SUB(); }
+lower Mul { child 0; emit MUL(); }
+lower Div { child 0; emit DIV(); }
+lower Factor { child 0; }
+lower Neg { child 0; emit NEG(); }
+lower Integer { emit PUSH(value(0)); }
+lower Variable { emit LOAD(slot(0)); }
+lower Read { child 0; emit READ(); }

@@ -1,0 +1,5 @@
+mov r0, 6;
+mov r1, 7;
+mul r2, r0, r1;
+add r3, r2, r0;
+return r3;

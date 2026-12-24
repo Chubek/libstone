@@ -1,0 +1,21 @@
+machine Register {
+    stack = 0;
+    slots = 64;
+    memory = 0;
+    fuel = 10000;
+    instruction MOV(dst:slot,value:i64) stack 0 -> 0 {
+        store(dst,value);
+        next;
+    }
+    instruction ADD(dst:slot,a:slot,b:slot) stack 0 -> 0 {
+        store(dst,load(a)+load(b));
+        next;
+    }
+    instruction MUL(dst:slot,a:slot,b:slot) stack 0 -> 0 {
+        store(dst,load(a)*load(b));
+        next;
+    }
+    instruction RET(src:slot) stack 0 -> 0 {
+        halt(load(src));
+    }
+}

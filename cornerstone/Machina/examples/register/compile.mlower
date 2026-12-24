@@ -1,0 +1,6 @@
+lower Program { all; }
+lower Statement { child 0; }
+lower Move { emit MOV(slot(0),value(1)); }
+lower Add { emit ADD(slot(0),slot(1),slot(2)); }
+lower Mul { emit MUL(slot(0),slot(1),slot(2)); }
+lower Return { emit RET(slot(0)); }

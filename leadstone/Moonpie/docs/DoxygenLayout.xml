@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<doxygenlayout version="1.0">
+
+  <!-----------------------------------------------------------------------
+      Main Page
+  ----------------------------------------------------------------------->
+  <navindex>
+    <tab type="mainpage" visible="yes" title="Main Page"/>
+    <tab type="pages"    visible="yes" title="Documentation"/>
+    <tab type="modules"  visible="yes" title="Modules"/>
+    <tab type="namespaces" visible="yes" title="Namespaces"/>
+    <tab type="classes"  visible="yes" title="Classes"/>
+    <tab type="files"    visible="yes" title="Files"/>
+  </navindex>
+
+  <!-----------------------------------------------------------------------
+      Sections
+  ----------------------------------------------------------------------->
+  <sectiondef id="user-defined" type="user-defined">
+    <header>User Documentation</header>
+  </sectiondef>
+
+  <sectiondef id="parsing" type="user-defined">
+    <header>Parsing (PEGTL)</header>
+  </sectiondef>
+
+  <sectiondef id="ast" type="user-defined">
+    <header>AST / Brigand Transformations</header>
+  </sectiondef>
+
+  <sectiondef id="ir" type="user-defined">
+    <header>IR Structure & Analysis</header>
+  </sectiondef>
+
+  <sectiondef id="jit" type="user-defined">
+    <header>JIT / AOT Passes</header>
+  </sectiondef>
+
+  <sectiondef id="bytecode" type="user-defined">
+    <header>Bytecode / Codegen</header>
+  </sectiondef>
+
+  <sectiondef id="api" type="user-defined">
+    <header>Lua Embedding API</header>
+  </sectiondef>
+
+</doxygenlayout>
