@@ -1,9 +1,11 @@
 # SequentIR v1
 
-The concrete grammar is line-based; spaces delimit tokens, and `#` starts a
-comment. The protocol is canonical UTF-8/ASCII identifiers; identifiers use
-letters, digits and underscore and begin with a letter or underscore.
-Unsigned integers are decimal u32. Boolean literals are true and false.
+The concrete grammar is line-based. Whitespace separates tokens; `#` begins
+a comment through the end of the line, and blank and comment-only lines are
+ignored. In the C locale identifiers use ASCII letters, digits and underscore
+and begin with a letter or underscore. The implementation uses C character
+classification rather than validating UTF-8. Unsigned integers are decimal
+u32 (leading zeroes are accepted). Boolean literals are `true` and `false`.
 
 ```ebnf
 program   = "sequent" "1" newline { external | function } ;
@@ -20,6 +22,15 @@ operand   = name | unsigned_integer | "true" | "false" ;
 transfer  = "return" operand | "jump" edge | "branch" operand edge "|" edge ;
 edge      = name { operand } ;
 ```
+
+There must be at least one function. A function must have at least one join,
+each join ends in exactly one transfer, and `end` closes the function rather
+than an individual join. Declaration order is preserved within the external
+and function lists, but the serializer emits all externals before functions.
+The module is a dot-separated sequence of identifiers. The tokens `true` and
+`false` cannot be binding names. Function and external names share a namespace;
+join names are unique within their function. An operand not recognized as a
+literal must name a binding in the current join.
 
 Each function has a return type and its first join is the entry continuation.
 Names for bindings are unique within each join. A join has an isolated context
@@ -67,10 +78,29 @@ valid scalar values (bool must be 0 or 1) and external callees must return
 values in the declared domain. The interpreter checks bool results, while
 generated code normalizes them. On valid-domain inputs the two agree.
 
-Serialization version 1 is textual and checked before use. The parser is
-bounded to 8 MiB and rejects incomplete joins, unsupported operations,
-unknown names and invalid literals. No parsing or scripting API is a security
-sandbox. Foreign symbols and native libraries are trusted executable code.
+Serialization version 1 is textual and checked before use. `parse` and
+`deserialize` verify after parsing; `serialize` verifies before writing.
+Serialization normalizes layout and removes comments, but retains literal
+spellings such as leading zeroes, so it is not a unique representation of
+semantically equivalent programs. Re-serializing parsed serialized text is
+stable for inputs within the parser limit.
+
+The parser counts each line's bytes plus one, including an unterminated final
+line, and rejects totals greater than 8 MiB. It reads a complete line before
+checking this bound, so this is not a strict peak-memory limit. Serialization
+does not enforce the input limit: a large verified in-memory program can
+serialize to text that `parse` rejects. Incomplete joins, unsupported
+operations, unknown names and invalid literals are rejected. No parsing or
+scripting API is a security sandbox. Foreign symbols and native libraries are
+trusted executable code.
+
+The evaluator verifies its program first. Its first join receives the supplied
+arguments; every join entry and every cut consumes one unit of fuel, while a
+transfer consumes no additional unit. Calls share that fuel and have a
+maximum active depth of 512, counting the initial function. Each join checks
+argument arity and bool values (0 or 1). External calls require a supplied
+callback; their bool results are checked. Operand values for a transfer are
+collected before rebinding the destination parameters.
 
 Optimization is transactional: transformation callbacks receive a copy and
 the result is verified before it replaces the original. The built-in

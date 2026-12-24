@@ -50,10 +50,14 @@ static int meta_fragment(seq_context *c,const char *s,seq_sink out,void *u){
 static int text_length(seq_context *c,const char *s,seq_sink out,void *u){
     char b[40];int n;(void)c;n=snprintf(b,sizeof(b),"%zu",strlen(s));return n<0?1:out(u,b,(size_t)n);
 }
+/* Use ASCII whitespace explicitly, independent of the host locale. */
+static int text_space(char ch){
+    return ch==' '||ch=='\t'||ch=='\n'||ch=='\r'||ch=='\v'||ch=='\f';
+}
 static int math_sum(seq_context *c,const char *s,seq_sink out,void *u){
     uint32_t v=0;char *end;char b[40];int n;(void)c;
-    while(*s){while(*s==' '||*s=='\t'||*s=='\n')++s;if(!*s)break;if(*s<'0'||*s>'9')return 1;
-        errno=0;unsigned long x=strtoul(s,&end,10);if(errno||x>UINT32_MAX||end==s||(*end&&*end!=' '&&*end!='\t'&&*end!='\n'))return 1;v+=(uint32_t)x;s=end;}
+    while(*s){while(text_space(*s))++s;if(!*s)break;if(*s<'0'||*s>'9')return 1;
+        errno=0;unsigned long x=strtoul(s,&end,10);if(errno||x>UINT32_MAX||end==s||(*end&&!text_space(*end)))return 1;v+=(uint32_t)x;s=end;}
     n=snprintf(b,sizeof(b),"%lu",(unsigned long)v);return n<0?1:out(u,b,(size_t)n);
 }
 static int popcount(seq_context *c,const char *s,seq_sink out,void *u){

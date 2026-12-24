@@ -32,7 +32,37 @@ public:
         std::ostringstream o;
         auto name=[](const std::string& n){return "seq_"+n;};
         auto label=[](const std::string& n){return "join_"+n;};
-        auto local=[](std::size_t id){return "v"+std::to_string(id);};
+        std::string prefix="seq_local_";
+        std::set<std::string> globals;
+        for(const auto& f:p.functions)globals.insert(name(f.name));
+        if(py_)for(const auto& e:p.externals)globals.insert(name(e.name));
+        if(!py_) {
+            static const std::set<std::string> keywords={
+                "auto","break","case","char","const","continue","default","do",
+                "double","else","enum","extern","float","for","goto","if","int",
+                "long","register","return","short","signed","sizeof","static",
+                "struct","switch","typedef","union","unsigned","void","volatile","while"
+            };
+            std::map<std::string,std::size_t> extern_arities;
+            for(const auto& e:p.externals) {
+                if(keywords.count(e.c_symbol))throw Error("C external symbol is a keyword: "+e.c_symbol);
+                if(globals.count(e.c_symbol))throw Error("C external symbol collides with generated function: "+e.c_symbol);
+                auto inserted=extern_arities.emplace(e.c_symbol,e.args.size());
+                if(!inserted.second&&inserted.first->second!=e.args.size())
+                    throw Error("conflicting C external declarations: "+e.c_symbol);
+            }
+            for(const auto& e:p.externals)globals.insert(e.c_symbol);
+        }
+        // Locals and parameters must not hide any callable global symbol.
+        for(;;) {
+            bool conflict=false;
+            for(const auto& n:globals)if(n.rfind(prefix,0)==0){conflict=true;break;}
+            if(!conflict)break;
+            prefix+="x";
+        }
+        auto local=[&](std::size_t id){return prefix+"v"+std::to_string(id);};
+        auto arg=[&](std::size_t id){return prefix+"arg"+std::to_string(id);};
+        auto next=[&](std::size_t id){return prefix+"next"+std::to_string(id);};
         auto ctype=[](const Type&){return "unsigned long";};
         if(py_)o<<"# SequentIR v1 (Python 3)\nimport importlib as _seq_import\n";
         else o<<"/* SequentIR v1 (ANSI C89); unsigned long >= 32 bits */\n";
@@ -49,7 +79,7 @@ public:
             if(py_)o<<"def ";else o<<ctype(f.result)<<' ';
             o<<name(f.name)<<'(';
             if(!py_&&f.joins[0].params.empty())o<<"void";
-            for(std::size_t i=0;i<f.joins[0].params.size();++i){if(i)o<<", ";if(!py_)o<<"unsigned long ";o<<"arg"<<i;}
+            for(std::size_t i=0;i<f.joins[0].params.size();++i){if(i)o<<", ";if(!py_)o<<"unsigned long ";o<<arg(i);}
             o<<')';if(declaration)o<<";\n";else o<<(py_?":\n":" {\n");
         };
         if(!py_)for(const auto& f:p.functions)signature(f,true);
@@ -59,13 +89,13 @@ public:
             for(const auto& j:f.joins){slots=std::max(slots,s.at(f.name).at(j.name).slot_count);arity=std::max(arity,j.params.size());}
             if(!py_){
                 for(std::size_t i=0;i<slots;++i)o<<"    unsigned long "<<local(i)<<";\n";
-                for(std::size_t i=0;i<arity;++i)o<<"    unsigned long next"<<i<<";\n";
+                for(std::size_t i=0;i<arity;++i)o<<"    unsigned long "<<next(i)<<";\n";
                 // Mark labels and staging temporaries as used even for a single join.
-                for(std::size_t i=0;i<arity;++i)o<<"    next"<<i<<" = 0UL; (void)next"<<i<<";\n";
+                for(std::size_t i=0;i<arity;++i)o<<"    "<<next(i)<<" = 0UL; (void)"<<next(i)<<";\n";
             }
             const auto& initial=s.at(f.name).at(f.joins[0].name);
             for(std::size_t i=0;i<f.joins[0].params.size();++i){
-                o<<"    "<<local(initial.slots.at(f.joins[0].params[i].name))<<" = arg"<<i<<" & "<<(f.joins[0].params[i].type.boolean()?"1":"4294967295")<<(py_?"\n":"UL;\n");
+                o<<"    "<<local(initial.slots.at(f.joins[0].params[i].name))<<" = "<<arg(i)<<" & "<<(f.joins[0].params[i].type.boolean()?"1":"4294967295")<<(py_?"\n":"UL;\n");
             }
             if(py_)o<<"    pc = '"<<f.joins[0].name<<"'\n    while True:\n";
             else o<<"    goto "<<label(f.joins[0].name)<<";\n";
@@ -92,8 +122,8 @@ public:
                 }
                 auto move=[&](const Edge& e,const std::string& pad){
                     const auto& dest=s.at(f.name).at(e.target);const Join* jj=nullptr;for(const auto& x:f.joins)if(x.name==e.target)jj=&x;
-                    for(std::size_t k=0;k<e.args.size();++k)statement(pad,"next"+std::to_string(k)+" = "+expr(e.args[k]));
-                    for(std::size_t k=0;k<e.args.size();++k)statement(pad,local(dest.slots.at(jj->params[k].name))+" = next"+std::to_string(k));
+                    for(std::size_t k=0;k<e.args.size();++k)statement(pad,next(k)+" = "+expr(e.args[k]));
+                    for(std::size_t k=0;k<e.args.size();++k)statement(pad,local(dest.slots.at(jj->params[k].name))+" = "+next(k));
                     if(py_){statement(pad,"pc = '"+e.target+"'");statement(pad,"continue");}else statement(pad,"goto "+label(e.target));
                 };
                 const auto& t=j.exit;

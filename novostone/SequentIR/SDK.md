@@ -1,5 +1,31 @@
 # SequentIR SDK
 
+## C++ serialization and evaluation
+
+`parse(string)` and `deserialize(istream)` return a verified `Program`;
+`serialize(program)` verifies before producing version-1 text. They throw
+on invalid input or an invalid program. Formatting removes comments and
+standardizes whitespace, but retains literal spelling. Serialized text can
+exceed the parser's 8 MiB input limit when constructed from a large in-memory
+program; see [Semantics](spec/Semantics.md) for the exact limit and grammar.
+
+`evaluate(program, function, arguments, fuel, foreign)` verifies first, then
+executes using u32 values. Fuel defaults to one million and is shared by
+recursive calls; each join entry and cut costs one unit. The optional foreign
+callback receives the external declaration and its argument values. It is
+required if execution reaches an external call. Bool arguments and results
+must be 0 or 1. This is an interpreter, not a sandbox for callbacks.
+
+The standalone regression below tests the serialization and evaluator APIs
+without CMake or the optional adapters, from the repository root:
+
+```sh
+c++ -std=c++17 -I novostone/SequentIR/include -I . \
+  novostone/SequentIR/tests/worker7_regression.cpp \
+  novostone/SequentIR/src/ir.cpp -o /tmp/worker7-regression
+/tmp/worker7-regression
+```
+
 ## C embedding and native extensions
 
 The C API is an isolated context with ABI version 1. Link the C++ static

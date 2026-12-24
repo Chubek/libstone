@@ -1,10 +1,13 @@
 #include "sequentir/xtl.h"
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 struct buffer {char *p;size_t n;};
 static int append(void *ptr,const char *s,size_t n){
     struct buffer *b=(struct buffer*)ptr;char *p;
-    if(n>(size_t)TCL_SIZE_MAX-b->n)return 1;
+    /* Xtl's Tcl_NewStringObj currently accepts at most INT_MAX bytes. */
+    if((n && !s)||n>(size_t)INT_MAX-b->n)return 1;
+    if(!n)return 0;
     p=(char*)realloc(b->p,b->n+n+1);if(!p)return 1;
     memcpy(p+b->n,s,n);b->n+=n;p[b->n]=0;b->p=p;return 0;
 }

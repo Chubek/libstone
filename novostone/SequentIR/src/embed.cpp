@@ -11,6 +11,10 @@ struct seq_context {
 };
 namespace {
 using namespace sequentir;
+// Error reporting must itself never allow an allocation failure to escape a C ABI.
+void set_error(seq_context* c,const char* message) noexcept {
+    try { c->error=message; } catch (...) { c->error.clear(); }
+}
 int emit(seq_sink sink,void* user,const std::string& s){if(!sink||sink(user,s.data(),s.size()))throw Error("output sink rejected data");return 0;}
 std::pair<std::string,std::string> split(const std::string& s){auto n=s.find('\n');if(n==std::string::npos)throw Error("expected first line followed by input");return {s.substr(0,n),s.substr(n+1)};}
 std::uint64_t number(const std::string& s){std::size_t n=0;if(s.empty()||s.find_first_not_of("0123456789")!=std::string::npos)throw Error("expected unsigned integer");auto v=std::stoull(s,&n);if(n!=s.size())throw Error("invalid number");return v;}
@@ -66,18 +70,27 @@ unsigned seq_version(void){return SEQ_ABI_VERSION;}
 seq_context* seq_create(void){try{auto c=std::make_unique<seq_context>();if(seq_register_stdlib(c.get()))return nullptr;return c.release();}catch(...){return nullptr;}}
 void seq_destroy(seq_context* c){delete c;}
 const char* seq_error(const seq_context* c){return c?c->error.c_str():"null context";}
-int seq_register(seq_context* c,const char* n,seq_native fn){if(!c)return 1;try{if(!n||!*n||!fn||!c->natives.emplace(n,fn).second)throw Error("invalid or duplicate native registration");return 0;}catch(const std::exception& e){c->error=e.what();return 1;}catch(...){return 1;}}
+int seq_register(seq_context* c,const char* n,seq_native fn){if(!c)return 1;try{c->error.clear();if(!n||!*n||!fn||!c->natives.emplace(n,fn).second)throw Error("invalid or duplicate native registration");return 0;}catch(const std::exception& e){set_error(c,e.what());return 1;}catch(...){set_error(c,"native registration exception");return 1;}}
 int seq_bind_foreign(seq_context* c,const char* name,seq_foreign fn,void* user){
     if(!c)return 1;
-    try{if(!name||!*name||!fn||!c->foreign.emplace(name,std::make_pair(fn,user)).second)throw Error("invalid or duplicate foreign binding");return 0;}
-    catch(const std::exception& e){c->error=e.what();return 1;}catch(...){return 1;}
+    try{c->error.clear();if(!name||!*name||!fn||!c->foreign.emplace(name,std::make_pair(fn,user)).second)throw Error("invalid or duplicate foreign binding");return 0;}
+    catch(const std::exception& e){set_error(c,e.what());return 1;}catch(...){set_error(c,"foreign binding exception");return 1;}
 }
 int seq_invoke(seq_context* c,const char* n,const char* input,seq_sink sink,void* user){
     if(!c)return 1;
     try{c->error.clear();if(!n||!input||!sink)throw Error("invalid invocation");auto it=c->natives.find(n);if(it==c->natives.end())throw Error("unknown native "+std::string(n));int status=it->second(c,input,sink,user);if(status&&c->error.empty())c->error="native extension failed";return status;}
-    catch(const std::exception& e){c->error=e.what();return 1;}catch(...){c->error="native exception";return 1;}
+    catch(const std::exception& e){set_error(c,e.what());return 1;}catch(...){set_error(c,"native exception");return 1;}
 }
-int seq_core(seq_context* c,const char* op,const char* input,seq_sink sink,void* user){if(!c)return 1;try{c->error.clear();if(!op||!input||!sink)throw Error("invalid core request");return emit(sink,user,core(*c,op,input));}catch(const std::exception& e){c->error=e.what();return 1;}catch(...){c->error="core exception";return 1;}}
+int seq_core(seq_context* c,const char* op,const char* input,seq_sink sink,void* user){if(!c)return 1;try{c->error.clear();if(!op||!input||!sink)throw Error("invalid core request");return emit(sink,user,core(*c,op,input));}catch(const std::exception& e){set_error(c,e.what());return 1;}catch(...){set_error(c,"core exception");return 1;}}
 void seq_set_sink(seq_context* c,seq_sink sink,void* user){if(c){c->sink=sink;c->user=user;}}
-int seq_send(seq_context* c,const char* s,size_t n){if(!c)return 1;if(!c->sink||(!s&&n)){c->error="no configured sink or invalid bytes";return 1;}try{return c->sink(c->user,s,n);}catch(...){c->error="sink exception";return 1;}}
+int seq_send(seq_context* c,const char* s,size_t n){
+    if(!c)return 1;
+    if(!c->sink||(!s&&n)){set_error(c,"no configured sink or invalid bytes");return 1;}
+    try{
+        // A zero-length send still supplies a valid pointer to the callback.
+        int status=c->sink(c->user,s?s:"",n);
+        if(status&&c->error.empty())set_error(c,"output sink rejected data");
+        return status;
+    }catch(...){set_error(c,"sink exception");return 1;}
+}
 }

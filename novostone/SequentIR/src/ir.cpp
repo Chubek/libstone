@@ -214,9 +214,14 @@ static void verify_impl(const Program& p,TypeOracle* oracle) {
                 done(e);
             };
             const auto& t=j.exit;
+            auto empty_edge=[](const Edge& e){return e.target.empty()&&e.args.empty();};
             switch(t.kind) {
-            case Transfer::Kind::ret: compatible(get(env,t.value),f.result,"return type mismatch in "+f.name);done(env);break;
-            case Transfer::Kind::jump:check_edge(env,t.yes);break;
+            case Transfer::Kind::ret:
+                require(empty_edge(t.yes)&&empty_edge(t.no),"return has extraneous continuation");
+                compatible(get(env,t.value),f.result,"return type mismatch in "+f.name);done(env);break;
+            case Transfer::Kind::jump:
+                require(t.value.text.empty()&&empty_edge(t.no),"jump has extraneous operands");
+                check_edge(env,t.yes);break;
             case Transfer::Kind::branch:compatible(get(env,t.value),scalar(true),"branch requires unrestricted bool");check_edge(env,t.yes);check_edge(env,t.no);break;
             default:throw Error("invalid transfer");
             }
