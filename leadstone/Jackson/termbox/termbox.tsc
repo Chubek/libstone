@@ -1,8 +1,0 @@
-# Reuse the host TTY; the C host supplies the libshell executable path.
-const X = G:load "std.exec";
-const status = X:system "exec \"$TERMBOX_SHELL\"";
-if G:eq status 0 do
-  G:puts "";
-else
-  G:die "Termbox shell exited unsuccessfully";
-end

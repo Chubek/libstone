@@ -1,8 +1,0 @@
-/* Embedded DSL; generated from src/dsl.rb. */
-#ifdef __cplusplus
-extern "C" {
-#endif
-const char *dbld_dsl_source(void);
-#ifdef __cplusplus
-}
-#endif
