@@ -19,6 +19,14 @@ int seq_register(seq_context *, const char *qualified_name, seq_native);
 int seq_bind_foreign(seq_context *, const char *external_name, seq_foreign, void *user);
 int seq_invoke(seq_context *, const char *qualified_name, const char *input, seq_sink, void *);
 int seq_core(seq_context *, const char *operation, const char *input, seq_sink, void *);
+/* Access an existing memory region using byte counts, including embedded NULs.
+ * The write input may be NULL only when length is zero. Read output is
+ * borrowed until the sink returns. A nonzero sink result makes the read fail.
+ * Successful writes take effect before this function returns. */
+int seq_memory_write(seq_context *, uint64_t region, size_t offset,
+                     const void *bytes, size_t length);
+int seq_memory_read(seq_context *, uint64_t region, size_t offset, size_t length,
+                    seq_sink, void *user);
 void seq_set_sink(seq_context *, seq_sink, void *);
 int seq_send(seq_context *, const char *, size_t);
 int seq_register_stdlib(seq_context *);

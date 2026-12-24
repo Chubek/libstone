@@ -51,7 +51,11 @@ public:
             std::map<std::string,std::size_t> extern_arities;
             for(const auto& e:p.externals) {
                 if(keywords.count(e.c_symbol))throw Error("C external symbol is a keyword: "+e.c_symbol);
-                if(predefined_macros.count(e.c_symbol))throw Error("C external symbol is a predefined macro: "+e.c_symbol);
+                // Later C standards and implementations define additional
+                // __STDC_* macros, including optional feature-test macros.
+                // The entire prefix is reserved by the C implementation.
+                if(predefined_macros.count(e.c_symbol)||e.c_symbol.rfind("__STDC_",0)==0)
+                    throw Error("C external symbol is a predefined macro or reserved macro name: "+e.c_symbol);
                 if(globals.count(e.c_symbol))throw Error("C external symbol collides with generated function: "+e.c_symbol);
                 auto inserted=extern_arities.emplace(e.c_symbol,e.args.size());
                 if(!inserted.second&&inserted.first->second!=e.args.size())

@@ -2,13 +2,13 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
-struct buffer {char *p;size_t n;};
+struct buffer {char *p;size_t n;int failed;};
 static int append(void *ptr,const char *s,size_t n){
     struct buffer *b=(struct buffer*)ptr;char *p;
     /* Xtl's Tcl_NewStringObj currently accepts at most INT_MAX bytes. */
-    if((n && !s)||n>(size_t)INT_MAX-b->n)return 1;
+    if(b->failed||(n && !s)||n>(size_t)INT_MAX-b->n){b->failed=1;return 1;}
     if(!n)return 0;
-    p=(char*)realloc(b->p,b->n+n+1);if(!p)return 1;
+    p=(char*)realloc(b->p,b->n+n+1);if(!p){b->failed=1;return 1;}
     memcpy(p+b->n,s,n);b->n+=n;p[b->n]=0;b->p=p;return 0;
 }
 static int invoke(ClientData data,Tcl_Interp *interp,int objc,Tcl_Obj *const *objv){
@@ -18,6 +18,7 @@ static int invoke(ClientData data,Tcl_Interp *interp,int objc,Tcl_Obj *const *ob
     if((size_t)n!=strlen(name)||(size_t)m!=strlen(input)){Tcl_SetObjResult(interp,Tcl_NewStringObj("NUL in request",-1));return TCL_ERROR;}
     status=seq_invoke((seq_context*)data,name,input,append,&b);
     if(status)Tcl_SetObjResult(interp,Tcl_NewStringObj(seq_error((seq_context*)data),-1));
+    else if(b.failed){status=1;Tcl_SetObjResult(interp,Tcl_NewStringObj("SequentIR output collection failed",-1));}
     else Tcl_SetObjResult(interp,Tcl_NewStringObj(b.p?b.p:"",(Tcl_Size)b.n));
     free(b.p);return status?TCL_ERROR:TCL_OK;
 }

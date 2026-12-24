@@ -1,0 +1,35 @@
+(* SequentIR v1 line-oriented syntax. # starts a comment through end of line.
+   Tokens are separated by whitespace, except NAME:TYPE is one token.
+   Semantic checks, including references and primitive arities, are separate. *)
+program     = header, newline, { blank | external | function } ;
+header      = "sequent", ws, "1" ;
+external    = "extern", ws, name, ws, type, ws, name, ws, module, ws, name,
+              { ws, type }, newline ;
+function    = "func", ws, name, ws, type, newline,
+              { blank }, join, { blank | join }, "end", newline ;
+join        = "join", ws, name, { ws, binding }, newline,
+              { blank | cut }, transfer, newline ;
+cut         = "cut", ws, op, { ws, operand }, ws, "->", ws, binding, newline ;
+transfer    = "return", ws, operand
+            | "jump", ws, edge
+            | "branch", ws, operand, ws, edge, ws, "|", ws, edge ;
+edge        = name, { ws, operand } ;
+binding     = name, ":", type ;
+type        = [ "lin:" | "aff:" ], ( "u32" | "bool" ) ;
+operand     = name | decimal | "true" | "false" ;
+op          = "copy" | "acquire" | "release" | "add" | "sub" | "mul"
+            | "and" | "or" | "xor" | "shl" | "shr" | "eq" | "lt"
+            | "le" | "ne" | "gt" | "ge" | "call.", name ;
+module      = name, { ".", name } ;
+name        = ( letter | "_" ), { letter | digit | "_" } ;
+decimal     = digit, { digit } ; (* range 0..4294967295 *)
+letter      = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I"
+            | "J" | "K" | "L" | "M" | "N" | "O" | "P" | "Q" | "R"
+            | "S" | "T" | "U" | "V" | "W" | "X" | "Y" | "Z"
+            | "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i"
+            | "j" | "k" | "l" | "m" | "n" | "o" | "p" | "q" | "r"
+            | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z" ;
+digit       = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
+ws          = ? one or more non-newline whitespace characters ? ;
+newline     = ? line ending, or end of input on the final line ? ;
+blank       = ? whitespace and/or comment followed by newline ? ;

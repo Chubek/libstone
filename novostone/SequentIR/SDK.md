@@ -9,6 +9,11 @@ standardizes whitespace, but retains literal spelling. Parsing and
 serialization both reject text larger than 8 MiB; see
 [Semantics](spec/Semantics.md) for the exact limit and grammar.
 
+`sequentir/serialization.hpp` also provides `serialize_binary` and
+`deserialize_binary`. The version-1 envelope contains the `SQIR` magic, an
+eight-byte big-endian payload length and canonical text. The complete envelope
+and its text payload are bounded independently; see the header for limits.
+
 `evaluate(program, function, arguments, fuel, foreign)` verifies first, then
 executes using u32 values. Fuel defaults to one million and is shared by
 recursive calls; each join entry and cut costs one unit. The optional foreign
@@ -73,7 +78,7 @@ application.
 
 ### Standard libraries
 
-Twenty-one namespaces provide 28 native entry points. All input is textual.
+The standard libraries provide the following native entry points. All input is textual.
 For requests with a selector, a newline separates it from the IR or payload.
 
 | Library | Exports | Input |
@@ -96,7 +101,7 @@ For requests with a selector, a newline separates it from the IR or payload.
 | std.memory | allocate, release, used, read, write | byte size, region, empty, region offset + length/data |
 | std.version | get | empty |
 | std.library | list | empty |
-| std.text | length | text |
+| std.text | length, utf8_length, trim | text |
 | std.math | sum | whitespace-separated u32s |
 | std.bits | popcount | u32 |
 
@@ -156,15 +161,15 @@ They do not change either interpreter's global standard library.
   `scripts/sequentir.lua` to obtain the module table. The Lua API exposes
   verify, analyze, fold, format and transform(callback). The callback receives
   IR source and the library table; its output is parsed and verified.
-  Run `make test-ccamr` for an end-to-end CCAMR execution test.
+  Configure with `-DSEQUENTIR_BUILD_CCAMR=ON`, build, and run CTest to
+  exercise the adapter.
 
 - Xtl: compile `src/xtl.c` against `headstone/Xtl/include`, link the adapter
   and SequentIR with Xtl, and call `seq_xtl_install(interp, ctx)`.
   Source `scripts/sequentir.tcl` to obtain the `seqir` namespace.
   The host must keep the context alive until the interpreter command is
-  destroyed. Run `make xtl-adapter` for compile-time API checking and
-  `make test-xtl XTL_LIBS='...'` for the runtime integration test with your
-  built Xtl link dependencies.
+  destroyed. When the enclosing CMake build provides an `xtl` target,
+  SequentIR builds the adapter and registers its tests.
 
 Both scripting modules operate on canonical source. Analysis returns JSON
 facts; rewrite returns a new verified source string. This avoids exposing
@@ -177,5 +182,6 @@ API, without shelling out. Construct a `TypusOracle` with the Typus SDK
 directory and the `spec/SequentIR.typ` book. Pass it to
 `verify_with(program, oracle)` to check the native resource invariants and
 derive each actual primitive and compatibility judgment with Typus. It also
-accepts another `TypeOracle` implementation. Run `make test-typus-native`
-with CPython development headers to exercise the in-process path.
+accepts another `TypeOracle` implementation. The Python-based Typus check
+is registered by CMake when Python is available and requires the repository's
+Typus SDK.

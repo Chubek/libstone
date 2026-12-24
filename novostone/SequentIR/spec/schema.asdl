@@ -1,0 +1,19 @@
+-- Abstract model of the supported SequentIR v1 text, not a binary layout.
+-- Names and operands are strings; semantic validity is enforced by verify().
+module SequentIR {
+    program = Program(external* externals, function* functions)
+    external = External(identifier name, identifier c_symbol,
+                        string python_module, identifier python_symbol,
+                        type* args, type result)
+    function = Function(identifier name, type result, join* joins)
+    join = Join(identifier name, binding* params, cut* cuts, transfer exit)
+    binding = Binding(identifier name, type value_type)
+    type = Type(storage storage_type, usage multiplicity)
+    storage = U32 | Bool
+    usage = Unrestricted | Affine | Linear
+    operand = Operand(string text)
+    cut = Cut(string op, operand* args, binding into)
+    edge = Edge(identifier target, operand* args)
+    transfer = Return(operand value) | Jump(edge target)
+             | Branch(operand condition, edge yes, edge no)
+}

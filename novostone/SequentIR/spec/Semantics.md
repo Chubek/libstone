@@ -89,7 +89,9 @@ Parsing and serialization both reject text larger than 8 MiB. The parser
 counts bytes actually present, including comments and line endings, and does
 not consume bytes beyond the limit. The limit applies to text size; it does
 not cap total parser or verifier allocations. Serialization can reject a
-valid program if its formatted text exceeds the limit. Incomplete joins, unsupported
+valid program if its formatted text exceeds the limit. A stream left in a failed
+state without EOF is rejected even if the bytes read form a complete program.
+Incomplete joins, unsupported
 operations, unknown names and invalid literals are rejected. No parsing or
 scripting API is a security sandbox. Foreign symbols and native libraries are
 trusted executable code.

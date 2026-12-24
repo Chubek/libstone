@@ -32,6 +32,12 @@ cmake --build build-cmake
 ctest --test-dir build-cmake --output-on-failure
 ```
 
+The CLI accepts `-` as the input file to read standard input. Diagnostics go
+to standard error. `seqir library NAME [FILE]` passes its input to the named
+native export and writes its output followed by a newline; some exports also
+send data to the configured sink (standard error).
+Inputs are limited to 8 MiB and cannot contain NUL bytes.
+
 The C target emits functions named `seq_NAME` using ANSI C89, with unsigned
 long parameters and results (portable modulo-2^32 arithmetic). The Python
 target emits Python 3 functions with the same names. Both translate joins
@@ -78,7 +84,8 @@ specifies the cut signatures and compatibility judgments. The Typus SDK
 checker independently derives them for the verified program. The native
 verifier checks scopes, arity, and resource contexts and is always run before
 execution or compilation. Typus checks are a separate optional proof pass
-and run by default in the test suite.
+and are registered in the test suite when Python is available; they also
+require the Typus SDK in the repository.
 
 See [SDK.md](SDK.md) for C extension and custom backend examples.
 
@@ -109,7 +116,8 @@ These statuses describe the v1 scalar dialect, not general sequent calculus.
 | Embedding and native libraries | Partial | Existing C API and scalar libraries; no general ownership or FFI runtime |
 | Typus, CCAMR and Xtl integration | Partial | Optional adapters and checks; not a complete language integration |
 | Text serialization | Verified | Version 1 text; parsing and serialization share an 8 MiB limit |
-| JSON and versioned binary serialization | Unsupported | No supported implementation |
+| Versioned binary serialization | Partial | C++ API wraps canonical v1 text in a bounded binary envelope |
+| JSON serialization | Unsupported | No supported implementation |
 | Higher-order terms, general linear logic and evaluation strategies | Unsupported | No closures, general connectives, polymorphism or call-by-need |
 | MLVM or machine-code lowering | Unsupported | No supported backend |
 | General memory operations and native foreign calls | Unsupported | Embedding regions and callbacks are not IR heap operations or a general FFI |

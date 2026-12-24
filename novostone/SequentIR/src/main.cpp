@@ -27,9 +27,9 @@ int main(int argc,char** argv){
     try{
         std::unique_ptr<seq_context,decltype(&seq_destroy)> c(seq_create(),seq_destroy);if(!c)throw sequentir::Error("context allocation failed");
         seq_set_sink(c.get(),sink,&std::cerr);
-        if(argc==1||std::string(argv[1])=="--help"||std::string(argv[1])=="help"){help();check_output();return 0;}
+        if(argc==1||(argc==2&&(std::string(argv[1])=="--help"||std::string(argv[1])=="help"))){help();check_output();return 0;}
         std::string cmd=argv[1],op,input;
-        if(cmd=="--version"){std::cout<<"SequentIR 1\n";check_output();return 0;}
+        if(cmd=="--version"&&argc==2){std::cout<<"SequentIR 1\n";check_output();return 0;}
         if(cmd=="targets"&&argc==2){std::cout<<"c\tANSI C89\npython\tPython 3\n";check_output();return 0;}
         if(cmd=="libraries"&&argc==2)op="libraries";
         else if((cmd=="verify"||cmd=="format"||cmd=="analyze"||cmd=="optimize")&&argc==3){op=cmd=="format"?"serialize":cmd=="optimize"?"rewrite":cmd;input=read(argv[2]);}

@@ -205,7 +205,7 @@ Program deserialize(std::istream& in) {
             }
         } catch(const std::exception& e) {throw Error("line "+std::to_string(ln)+": "+e.what());}
     }
-    require(header&&!f&&!in.bad(),"incomplete input"); verify(p); return p;
+    require(header&&!f&&!in.bad()&&(!in.fail()||in.eof()),"incomplete input"); verify(p); return p;
 }
 Program parse(const std::string& s) {
     StringInput buffer(s);
@@ -242,13 +242,17 @@ static void verify_impl(const Program& p,TypeOracle* oracle) {
     };
     require(!p.functions.empty(),"program has no functions");
     std::set<std::string> symbols;
+    std::map<std::string,const External*> externals;
+    std::map<std::string,const Function*> functions;
     for(const auto& e:p.externals) {
         require(ident(e.name)&&ident(e.c_symbol)&&ident(e.python_symbol)&&module_name(e.python_module)&&symbols.insert(e.name).second,"invalid or duplicate external "+e.name);
         e.result.str();for(const auto& t:e.args)t.str();
+        externals.emplace(e.name,&e);
     }
     for(const auto& f:p.functions) {
         require(ident(f.name)&&symbols.insert(f.name).second&&!f.joins.empty(),"invalid or duplicate function "+f.name);
         f.result.str();
+        functions.emplace(f.name,&f);
     }
     for(const auto& f:p.functions) {
         std::map<std::string,const Join*> joins;
@@ -272,8 +276,10 @@ static void verify_impl(const Program& p,TypeOracle* oracle) {
                 else if(arith(c.op)) {require(args==std::vector<Type>{scalar(),scalar()},"primitive "+c.op+" requires two unrestricted u32");result=scalar(cmp(c.op));}
                 else if(c.op.rfind("call.",0)==0) {
                     auto n=c.op.substr(5);std::vector<Type> expected;
-                    if(auto callee=find_function(p,n)){for(const auto& b:callee->joins[0].params)expected.push_back(b.type);result=callee->result;}
-                    else if(auto ext=find_external(p,n)){expected=ext->args;result=ext->result;}
+                    auto callee=functions.find(n);
+                    auto ext=externals.find(n);
+                    if(callee!=functions.end()){for(const auto& b:callee->second->joins[0].params)expected.push_back(b.type);result=callee->second->result;}
+                    else if(ext!=externals.end()){expected=ext->second->args;result=ext->second->result;}
                     else throw Error("unknown callee "+n);
                     require(args.size()==expected.size(),"argument arity mismatch for "+n);
                     for(std::size_t k=0;k<args.size();++k)compatible(args[k],expected[k],"argument type mismatch for "+n);

@@ -82,9 +82,32 @@ int seq_invoke(seq_context* c,const char* n,const char* input,seq_sink sink,void
     catch(const std::exception& e){set_error(c,e.what());return 1;}catch(...){set_error(c,"native exception");return 1;}
 }
 int seq_core(seq_context* c,const char* op,const char* input,seq_sink sink,void* user){if(!c)return 1;try{c->error.clear();if(!op||!input||!sink)throw Error("invalid core request");return emit(sink,user,core(*c,op,input));}catch(const std::exception& e){set_error(c,e.what());return 1;}catch(...){set_error(c,"core exception");return 1;}}
+int seq_memory_write(seq_context* c,uint64_t region,size_t offset,const void* bytes,size_t length){
+    if(!c)return 1;
+    try{
+        c->error.clear();
+        if(!bytes&&length)throw Error("invalid memory write bytes");
+        std::vector<unsigned char> data;
+        if(length){auto p=static_cast<const unsigned char*>(bytes);data.assign(p,p+length);}
+        c->memory.write(region,offset,data);
+        return 0;
+    }catch(const std::exception& e){set_error(c,e.what());return 1;}catch(...){set_error(c,"memory write exception");return 1;}
+}
+int seq_memory_read(seq_context* c,uint64_t region,size_t offset,size_t length,seq_sink sink,void* user){
+    if(!c)return 1;
+    try{
+        c->error.clear();
+        if(!sink)throw Error("invalid memory read sink");
+        auto bytes=c->memory.read(region,offset,length);
+        const char* data=bytes.empty()?"":reinterpret_cast<const char*>(bytes.data());
+        if(sink(user,data,bytes.size()))throw Error("output sink rejected data");
+        return 0;
+    }catch(const std::exception& e){set_error(c,e.what());return 1;}catch(...){set_error(c,"memory read exception");return 1;}
+}
 void seq_set_sink(seq_context* c,seq_sink sink,void* user){if(c){c->sink=sink;c->user=user;}}
 int seq_send(seq_context* c,const char* s,size_t n){
     if(!c)return 1;
+    c->error.clear();
     if(!c->sink||(!s&&n)){set_error(c,"no configured sink or invalid bytes");return 1;}
     try{
         // A zero-length send still supplies a valid pointer to the callback.
