@@ -174,8 +174,12 @@ class Parser {
         const char *where = c.file.c_str();
         if (!c.origins.empty())
             sh_location(&c, cursor.atEnd() ? c.source.size() : peek().begin, &where, &line);
-        throw std::runtime_error(string(where) + ":" + std::to_string(line) + ": " + message +
-                                 (cursor.atEnd() ? " at end of input" : " near '" + word() + "'"));
+        auto text = message + (cursor.atEnd() ? " at end of input" : " near '" + word() + "'");
+        auto begin = cursor.atEnd() ? c.source.size() : peek().begin;
+        auto end = cursor.atEnd() ? begin : peek().end;
+        auto span = c.originalSpan(begin,end);
+        c.diagnostics.report("shiba.parser", SH_DIAG_ERROR, text, span, where, line);
+        throw std::runtime_error(string(where) + ":" + std::to_string(line) + ": " + text);
     }
     void need(string_view s) {
         if (!eat(s)) error("expected '" + string(s) + "'");

@@ -1,3 +1,4 @@
+#include "shiba30_repair.h"
 #include "condition.hpp"
 #include "config.hpp"
 #include <sstream>
@@ -436,8 +437,12 @@ class Preprocessor : public Macros {
             else if (cmd == "error")
                 throw std::runtime_error("#error " + spell(args, true));
             else if (cmd == "warning") {
+                auto text = spell(args, true);
+                require(c.diagnostics.report("shiba.preprocess.warning", SH_DIAG_WARNING,
+                                             text, {}, file, current),
+                        "diagnostic reporting failed");
                 string message =
-                    file + ":" + std::to_string(current) + ": warning: " + spell(args, true) + "\n";
+                    file + ":" + std::to_string(current) + ": warning: " + text + "\n";
                 if (c.stderrWriter)
                     c.check(c.stderrWriter(c.stderrUser, message.data(), message.size()),
                             "stderr write failed");
@@ -513,6 +518,9 @@ class Preprocessor : public Macros {
         try {
             process(c.original, File{c.file, bool(options.no_filesystem)}, 1, 0);
         } catch (const std::exception &e) {
+            // Preserve the logical location while still inside the preprocessor:
+            // resetTranslation() discards it after a failed translation.
+            c.diagnostics.report("shiba.preprocess", SH_DIAG_ERROR, e.what(), {}, file, current);
             throw std::runtime_error(file + ":" + std::to_string(current) + ": " + e.what());
         }
     }
@@ -555,6 +563,10 @@ void sh_context::setInput(const void *data, size_t size, const char *filename) {
     stage = input;
     original = std::move(inputBytes);
     file = std::move(inputFile);
+    repairRawMode = false;
+    resetSemantics();
+    diagnostics.reset(file, original);
+    sh_repair_clear_results(this);
     require(original.find('\0') == string::npos, "NUL in source");
 }
 int sh_preprocess(sh_context *c, const void *data, size_t size, const char *filename,

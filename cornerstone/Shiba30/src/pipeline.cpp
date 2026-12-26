@@ -118,7 +118,7 @@ void sh_context::run() {
         needStage(stage == prepared, "call after Preprocess or UseInput");
         parse();
         stage = parsed;
-        if (semanticAnalysis) analyzeC23();
+        if (semanticAnalysis) analyzeSelected();
         return V{};
     });
     bind("Analyze", [&] {
@@ -126,18 +126,22 @@ void sh_context::run() {
                   "call after Parse or Transform, before Adapt or Serialize");
         // MuLL may have changed node kinds after Parse validated the tree.
         validate();
+        if (semanticAnalysis) analyzeSelected();
         passesFor(SH_ANALYZE);
+        if (semanticAnalysis) analyzeSelected();
         return V{};
     });
     bind("Transform", [&] {
         needStage(stage == parsed, "call after Parse and before Adapt or Serialize");
         validate();
         passesFor(SH_TRANSFORM);
+        if (semanticAnalysis) analyzeSelected();
         stage = transformed;
         return V{};
     });
     bind("Adapt", [&] {
         needStage(stage == transformed, "call after Transform and before Serialize");
+        if (semanticAnalysis) analyzeSelected();
         adapt();
         stage = adapted;
         return V{};
@@ -150,6 +154,7 @@ void sh_context::run() {
             needStage(stage == adapted, "graph and linear targets require Adapt");
         else
             needStage(stage == transformed, "syntax targets require Transform, without Adapt");
+        if (semanticAnalysis && target != "source") analyzeSelected();
         render();
         stage = rendered;
         return V{};
@@ -164,5 +169,6 @@ void sh_context::run() {
     vm.run(pipeline.empty() ? string_view(shiba_pipeline) : string_view(pipeline), "pipeline.mull");
     check(stage == done, string("pipeline.mull: program finished at stage '") + stageName(stage) +
                              "' without calling FS:Shiba:Deliver()");
+    require(!diagnostics.has_errors(),diagnostics.last_error());
     deliver();
 }

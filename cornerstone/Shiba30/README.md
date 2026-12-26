@@ -371,7 +371,11 @@ Run `shiba --analyze --sink memory input.c` to check a translation unit without
 printing its AST. Without `--sink memory`, the normal output is produced if the
 checks pass. The C SDK enables the same checks with
 `sh_set_semantic_analysis(ctx, 1)`. Analysis runs immediately after parsing,
-before custom analysis or transform passes, and needs the built-in C23 parser.
+before custom analysis or transform passes, and rechecks after AST mutations.
+The default model needs the built-in C23 parser; a replacement provider can be
+registered and selected through `shiba30_semantic.h`. See
+[Frontend services](FRONTEND-SERVICES.md) for semantic-provider, diagnostic,
+message and repair APIs.
 ATX registrations can coexist with semantic analysis. When checks are enabled,
 `SH_DESUGAR` passes run first, after initial AST contract validation. Each pass
 must produce ordinary C AST nodes and preserve valid spans and tree structure.
@@ -425,8 +429,9 @@ Opaque calls are modeled as possibly returning normally.
 The checker tracks linkage within one translation unit, including `extern`
 declarations that inherit visible internal linkage. Incompatible declarations
 of a linked identifier in different scopes and mixed internal/external linkage
-are warnings. Warnings go to the configured stderr stream and do not by
-themselves fail compilation. A clean run does not mean all C23 constraints were
+are warnings. Warnings go to the configured stderr stream and the structured diagnostic
+engine; they do not normally fail compilation unless a warnings-as-errors
+policy is configured. A clean run does not mean all C23 constraints were
 checked or all paths were modeled.
 
 ## Scope and limits

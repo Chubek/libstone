@@ -1,4 +1,5 @@
 #include <shiba30/sdk.hpp>
+#include <shiba30/semantic.hpp>
 #include <iostream>
 
 using namespace shiba30;
@@ -14,6 +15,40 @@ template<class F> void rejects(F f, string_view contains = {}) {
     throw std::runtime_error("expected rejection");
 }
 int main() try {
+    symbol_table symbols;
+    symbols.define("x", 1);
+    expect(symbols.reference("x", 3) == 1, "symbol lookup");
+    symbols.bind_resolved(3, 1);
+    expect(symbols.references_to(1) == std::vector<sh_id>{3}, "duplicate reference");
+    symbols.enter();
+    symbols.define("x", 2);
+    symbols.reference("x", 3);
+    expect(symbols.references_to(1).empty() &&
+           symbols.references_to(2) == std::vector<sh_id>{3}, "reference rebinding");
+    symbols.define("y", 3);
+    expect(symbols.references_to(2).empty() && symbols.declaration_of(3) == 3,
+           "declaration rebinding");
+    symbols.reference("x", 4);
+    expect(symbols.reference("missing", 4) == SH_NONE &&
+           symbols.declaration_of(4) == SH_NONE && symbols.references_to(2).empty(),
+           "unresolved rebinding");
+    symbols.leave();
+
+    session semantics;
+    auto unit = semantics.parse("int f(void){ int x=1; return x; }");
+    semantic_model snapshot(unit);
+    auto ref = unit.find("identifier").back();
+    auto decl = snapshot.symbols().declaration_of(ref);
+    expect(snapshot.status() == SH_SEMANTIC_CHECKED && decl != SH_NONE &&
+           snapshot.type_of(ref).integral(), "semantic snapshot");
+    expect(snapshot.references_to(decl) == std::vector<sh_id>{ref}, "semantic references");
+    unit.rewrite(ref, "identifier", "missing");
+    semantic_model invalid_snapshot(unit);
+    expect(invalid_snapshot.status() == SH_SEMANTIC_INVALID &&
+           !invalid_snapshot.diagnostics().empty(), "invalid semantic snapshot");
+    expect(snapshot.syntax().get(ref).text == "x" &&
+           snapshot.symbols().declaration_of(ref) == decl, "snapshot ownership");
+
     session s;
     s.syntax({SH_STATEMENT, "send", "Send = 'send' '@id' ',' '@string' ';';", "send", 10, 5})
      .contract("send", 5, 5)

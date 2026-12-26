@@ -2,9 +2,12 @@
 #include "internal.hpp"
 #include "lua_library.hpp"
 #include "shiba30_lua.h"
+#include "shiba30_semantic.h"
+#include "shiba30_diag.h"
 #include <ccamr/vm.hpp>
 #include <cstring>
 #include <iterator>
+#include <limits>
 #include <type_traits>
 
 namespace {
@@ -93,6 +96,86 @@ Value node(State &state, Args args, Span where) {
     return fields.value();
 }
 
+Value semanticStatus(State &state, Args args, Span where) {
+    arity(args, 0, where, "semantic_status()");
+    return Value(std::int64_t(sh_semantic_status(context(state))));
+}
+
+Value semanticDeclaration(State &state, Args args, Span where) {
+    arity(args, 1, where, "semantic_declaration(id)");
+    auto id = idOf(args[0]);
+    return id == SH_NONE ? Value{} : idValue(sh_semantic_declaration(context(state), id));
+}
+
+// Copy borrowed SDK strings into VM objects before returning to scripts.
+Value sizeValue(std::uint64_t n) {
+    return n <= std::uint64_t(std::numeric_limits<std::int64_t>::max())
+        ? Value(std::int64_t(n)) : Value(std::to_string(n));
+}
+Value textValue(const char *text) { return text ? Value(text) : Value{}; }
+
+Value semanticRevision(State &state, Args args, Span where) {
+    arity(args, 0, where, "semantic_revision()");
+    return sizeValue(sh_semantic_revision(context(state)));
+}
+
+Value semanticType(State &state, Args args, Span where) {
+    arity(args, 1, where, "semantic_type(id)");
+    sh_semantic_type type{};
+    if (!sh_semantic_type_at(context(state), idOf(args[0]), &type)) return {};
+    auto &heap = *state.gc_heap();
+    GcRoot fields(heap, heap.make_table());
+    auto &result = *table_of(fields.value());
+    result.raw_set(Value("spelling"), textValue(type.spelling), where);
+    result.raw_set(Value("pointers"), Value(std::int64_t(type.pointers)), where);
+    result.raw_set(Value("is_unsigned"), Value(type.is_unsigned != 0), where);
+    result.raw_set(Value("read_only"), Value(type.read_only != 0), where);
+    result.raw_set(Value("has_extent"), Value(type.has_extent != 0), where);
+    if (type.has_extent) result.raw_set(Value("extent"), sizeValue(type.extent), where);
+    return fields.value();
+}
+
+Value semanticVisible(State &state, Args args, Span where) {
+    arity(args, 1, where, "semantic_visible(id)");
+    auto id = idOf(args[0]);
+    auto &heap = *state.gc_heap();
+    GcRoot fields(heap, heap.make_table());
+    auto &result = *table_of(fields.value());
+    size_t count = sh_semantic_visible_count(context(state), id);
+    for (size_t i = 0; i < count; ++i)
+        result.raw_set_int(std::int64_t(i + 1), textValue(sh_semantic_visible_at(context(state), id, i)), where);
+    return fields.value();
+}
+
+Value diagnosticCount(State &state, Args args, Span where) {
+    arity(args, 0, where, "diag_count()");
+    return sizeValue(sh_diag_count(context(state)));
+}
+
+Value diagnostic(State &state, Args args, Span where) {
+    arity(args, 1, where, "diag(index)");
+    std::int64_t index;
+    if (!args[0].is_number() || !tointeger(args[0], index) || index < 0 ||
+        std::uint64_t(index) > std::numeric_limits<size_t>::max()) return {};
+    sh_diag_record diag{};
+    if (!sh_diag_at(context(state), static_cast<size_t>(index), &diag)) return {};
+    auto &heap = *state.gc_heap();
+    GcRoot fields(heap, heap.make_table());
+    auto &result = *table_of(fields.value());
+    result.raw_set(Value("code"), textValue(diag.code), where);
+    result.raw_set(Value("message"), textValue(diag.message), where);
+    result.raw_set(Value("severity"), Value(std::int64_t(diag.severity)), where);
+    result.raw_set(Value("has_span"), Value(diag.has_span != 0), where);
+    result.raw_set(Value("file"), textValue(diag.file), where);
+    result.raw_set(Value("begin"), sizeValue(diag.begin), where);
+    result.raw_set(Value("end"), sizeValue(diag.end), where);
+    result.raw_set(Value("line"), sizeValue(diag.line), where);
+    result.raw_set(Value("byte_column"), sizeValue(diag.byte_column), where);
+    result.raw_set(Value("logical_file"), textValue(diag.logical_file), where);
+    result.raw_set(Value("logical_line"), sizeValue(diag.logical_line), where);
+    return fields.value();
+}
+
 Value instructionCount(State &state, Args args, Span where) {
     arity(args, 0, where, "instruction_count()");
     return Value(std::int64_t(sh_instruction_count(context(state))));
@@ -145,6 +228,19 @@ void checkMutation(sh_context &ctx, bool ok, Span where) {
         auto message = std::exchange(ctx.error, {});
         throw Error(where, message.empty() ? "Shiba30 mutation failed" : std::move(message));
     }
+}
+
+Value semanticEmit(State &state, Args args, Span where) {
+    auto &ctx = mutableContext(state, SH_ANALYZE, where, "semantic_emit");
+    arity(args, 4, where, "semantic_emit(id, code, message, warning)");
+    auto id = idOf(args[0]);
+    if (id == SH_NONE) throw Error(where, "semantic diagnostic requires an AST node ID");
+    auto &code = cstring(args[1], where, "code");
+    auto &message = cstring(args[2], where, "message");
+    if (!args[3].is_boolean()) throw Error(where, "warning must be a Boolean");
+    checkMutation(ctx, sh_semantic_emit(&ctx, id, code.c_str(), message.c_str(),
+                                      args[3].truthy()), where);
+    return {};
 }
 
 Value rewrite(State &state, Args args, Span where) {
@@ -223,6 +319,7 @@ template <sh_phase Phase> int runStage(sh_context *ctx, void *user) {
             require(state.register_value(phaseKey, Value(std::int64_t(Phase))),
                     "could not initialize lshiba30 phase");
             bindNative(state, "rewrite", &rewrite);
+            bindNative(state, "semantic_emit", &semanticEmit);
             bindNative(state, "replace", &replace);
             bindNative(state, "clear_ir", &clearIR);
             bindNative(state, "emit", &emit);
@@ -252,6 +349,13 @@ void shiba_lua::bind_readonly(State &state, const sh_context *ctx) {
                                                   reinterpret_cast<std::uintptr_t>(ctx)})),
             "could not initialize lshiba30 context");
     bindNative(state, "root", &root);
+    bindNative(state, "semantic_status", &semanticStatus);
+    bindNative(state, "semantic_revision", &semanticRevision);
+    bindNative(state, "semantic_type", &semanticType);
+    bindNative(state, "semantic_visible", &semanticVisible);
+    bindNative(state, "diag_count", &diagnosticCount);
+    bindNative(state, "diag", &diagnostic);
+    bindNative(state, "semantic_declaration", &semanticDeclaration);
     bindNative(state, "count", &count);
     bindNative(state, "node", &node);
     bindNative(state, "atx_count", &atxCount);

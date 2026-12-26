@@ -83,13 +83,14 @@ configure_file(src/config.hpp.in config.hpp @ONLY)
 add_library(shiba30 SHARED
   src/core.cpp src/parser.cpp src/preprocess.cpp src/tokens.cpp src/pipeline.cpp
   src/semantic.cpp src/semantic_types.cpp src/semantic_control.cpp src/semantic_constants.cpp
-  src/semantic_flow.cpp
+  src/semantic_flow.cpp src/diagnostics.cpp src/repair.cpp
   src/render.cpp src/events.c src/lshiba30.cpp src/lshiba30pp.cpp src/lua_library.cpp)
 add_library(Shiba30::shiba30 ALIAS shiba30)
 set_target_properties(shiba30 PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(shiba30 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 # The analyzer consumes Wetstone's header-only CFG algorithms.
-target_include_directories(shiba30 SYSTEM PRIVATE "${shiba30_repo}")
+target_include_directories(shiba30 SYSTEM PRIVATE "${shiba30_repo}"
+  "${shiba30_repo}/weighstone/include" "${shiba30_repo}/third_party/boost/include")
 target_link_libraries(shiba30 PRIVATE shiba30_lua shiba30_tcl Tourchstone::dynload)
 
 foreach(target IN ITEMS shiba30_lua shiba30)
@@ -174,6 +175,7 @@ install(TARGETS shiba30 shiba30_app EXPORT Shiba30Targets
 install(TARGETS shiba30_lua shiba30_tcl ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(FILES include/shiba30.h include/shiba30_app.h include/shiba30_lua.h
   include/shiba30_pp.h include/shiba30_plugin.h include/shiba30_shard.h
+  include/shiba30_semantic.h include/shiba30_diag.h include/shiba30_repair.h
   DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(FILES "${shiba30_pipeline}" DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30")
 install(DIRECTORY examples/contracts DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30/examples")
@@ -195,6 +197,28 @@ install(FILES
 
 if(SHIBA30_BUILD_TESTS)
   enable_testing()
+  foreach(unit IN ITEMS c23_firestone diagnostics repair scripts_semantic semantic_providers advanced_repair firestone_front)
+    if(unit STREQUAL "scripts_semantic")
+      add_executable(shiba_${unit}_test tests/${unit}.c)
+      target_compile_features(shiba_${unit}_test PRIVATE c_std_11)
+    else()
+      add_executable(shiba_${unit}_test tests/${unit}.cpp)
+      target_compile_features(shiba_${unit}_test PRIVATE cxx_std_20)
+      target_include_directories(shiba_${unit}_test PRIVATE SDK/include)
+      if(unit STREQUAL "advanced_repair" OR unit STREQUAL "firestone_front")
+        target_include_directories(shiba_${unit}_test SYSTEM PRIVATE
+          "${shiba30_repo}/firestone" "${shiba30_repo}/third_party/boost/include")
+      endif()
+    endif()
+    # These tests use assert for both checks and calls under test.
+    if(MSVC)
+      target_compile_options(shiba_${unit}_test PRIVATE /UNDEBUG)
+    else()
+      target_compile_options(shiba_${unit}_test PRIVATE -UNDEBUG)
+    endif()
+    target_link_libraries(shiba_${unit}_test PRIVATE shiba30)
+    add_test(NAME shiba.${unit} COMMAND shiba_${unit}_test)
+  endforeach()
   add_executable(shiba_contract_test tests/contracts.c)
   target_compile_features(shiba_contract_test PRIVATE c_std_11)
   target_link_libraries(shiba_contract_test PRIVATE shiba30)
@@ -218,6 +242,7 @@ if(SHIBA30_BUILD_TESTS)
     add_executable(shiba_${unit}_test "tests/${unit}.cpp")
     target_compile_features(shiba_${unit}_test PRIVATE cxx_std_20)
     target_include_directories(shiba_${unit}_test PRIVATE include)
+    target_include_directories(shiba_${unit}_test SYSTEM PRIVATE "${shiba30_repo}")
     if(NOT unit STREQUAL "condition_standalone")
       target_sources(shiba_${unit}_test PRIVATE src/tokens.cpp)
       if(TARGET Firestone::lr)

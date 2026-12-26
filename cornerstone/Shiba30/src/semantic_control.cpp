@@ -1,5 +1,7 @@
 #include "semantic.hpp"
 #include "condition.hpp"
+#include <Weighstone/CCINT/IntegerSemantics.hpp>
+#include <Weighstone/CCINT/ConstantFold.hpp>
 #include <limits>
 #include <optional>
 
@@ -18,52 +20,55 @@ struct Integer {
 
 using Value = std::optional<Integer>;
 
-unsigned width(Type type) {
+struct IntegerModel {
+    sh_semantic_target target;
+    explicit IntegerModel(sh_semantic_target target) : target(target) {}
+unsigned width(Type type) const {
     switch (type) {
         case Type::boolean: return 1;
-        case Type::plainChar: case Type::schar: case Type::uchar: return CHAR_BIT;
-        case Type::shortInt: case Type::ushort: return std::numeric_limits<unsigned short>::digits;
-        case Type::sint: case Type::uint: return std::numeric_limits<unsigned int>::digits;
-        case Type::slong: case Type::ulong: return std::numeric_limits<unsigned long>::digits;
-        case Type::sllong: case Type::ullong: return std::numeric_limits<unsigned long long>::digits;
+        case Type::plainChar: case Type::schar: case Type::uchar: return target.char_bits;
+        case Type::shortInt: case Type::ushort: return target.short_bits;
+        case Type::sint: case Type::uint: return target.int_bits;
+        case Type::slong: case Type::ulong: return target.long_bits;
+        case Type::sllong: case Type::ullong: return target.long_long_bits;
         default: return 0;
     }
 }
 
-bool unsignedType(Type type) {
+bool unsignedType(Type type) const {
     return type == Type::boolean || type == Type::uchar || type == Type::ushort ||
            type == Type::uint || type == Type::ulong || type == Type::ullong ||
-           (type == Type::plainChar && CHAR_MIN == 0);
+           (type == Type::plainChar && !target.char_is_signed);
 }
 
-uint64_t mask(Type type) {
+uint64_t mask(Type type) const {
     auto bits = width(type);
     return bits >= 64 ? UINT64_MAX : (uint64_t{1} << bits) - 1;
 }
 
-uint64_t maxValue(Type type) {
+uint64_t maxValue(Type type) const {
     return unsignedType(type) ? mask(type) : mask(type) >> 1;
 }
 
-bool negative(Integer value) {
+bool negative(Integer value) const {
     return !unsignedType(value.type) && value.bits > maxValue(value.type);
 }
 
-uint64_t extended(Integer value) {
+uint64_t extended(Integer value) const {
     return negative(value) ? value.bits | ~mask(value.type) : value.bits;
 }
 
-Integer convert(Integer value, Type type) {
+Integer convert(Integer value, Type type) const {
     return {type, type == Type::boolean ? value.bits != 0 : extended(value) & mask(type)};
 }
 
-Type promote(Type type) {
+Type promote(Type type) const {
     if (type >= Type::boolean && type < Type::sint)
-        return maxValue(type) <= INT_MAX ? Type::sint : Type::uint;
+        return maxValue(type) <= maxValue(Type::sint) ? Type::sint : Type::uint;
     return type;
 }
 
-Type commonType(Type lhs, Type rhs) {
+Type commonType(Type lhs, Type rhs) const {
     lhs = promote(lhs);
     rhs = promote(rhs);
     if (lhs > rhs) std::swap(lhs, rhs);
@@ -72,13 +77,13 @@ Type commonType(Type lhs, Type rhs) {
     return rhs;
 }
 
-bool floatingLiteral(string_view text) {
+bool floatingLiteral(string_view text) const {
     if (text.starts_with("0b") || text.starts_with("0B")) return false;
     return text.find_first_of(text.starts_with("0x") || text.starts_with("0X")
                                   ? ".pP" : ".eE") != string_view::npos;
 }
 
-bool singleOrdinaryCharacter(string_view spelling) {
+bool singleOrdinaryCharacter(string_view spelling) const {
     // The preprocessing decoder packs multicharacter constants and decodes
     // non-ASCII source characters without knowing the execution encoding.
     auto body = spelling.substr(1, spelling.size() - 2);
@@ -91,7 +96,7 @@ bool singleOrdinaryCharacter(string_view spelling) {
     return body.size() <= 3 && body.find_first_not_of("01234567") == string_view::npos;
 }
 
-Value integerLiteral(const Node &node) {
+Value integerLiteral(const Node &node) const {
     if (node.kind == "character" && node.text.starts_with("'") &&
         !singleOrdinaryCharacter(node.text))
         return {};
@@ -131,7 +136,7 @@ Value integerLiteral(const Node &node) {
     return {};
 }
 
-Value binaryValue(string_view op, Integer left, Integer right) {
+Value binaryValue(string_view op, Integer left, Integer right) const {
     if (op == "<<" || op == ">>") {
         auto type = promote(left.type);
         auto x = convert(left, type);
@@ -157,37 +162,23 @@ Value binaryValue(string_view op, Integer left, Integer right) {
     if (op == "|") return Integer{type, x | y};
     if (op == "^") return Integer{type, x ^ y};
 
-    uint64_t result;
-    if (unsignedType(type)) {
-        if (op == "+") result = x + y;
-        else if (op == "-") result = x - y;
-        else if (op == "*") result = x * y;
-        else if (op == "/" && y) result = x / y;
-        else if (op == "%" && y) result = x % y;
-        else return {};
-    } else {
-        auto a = int64_t(extended(lhs));
-        auto b = int64_t(extended(rhs));
-        int64_t maximum = maxValue(type), minimum = -maximum - 1;
-        if (op == "+") {
-            if (b > 0 ? a > maximum - b : a < minimum - b) return {};
-            result = uint64_t(a + b);
-        } else if (op == "-") {
-            if (b > 0 ? a < minimum + b : a > maximum + b) return {};
-            result = uint64_t(a - b);
-        } else if (op == "*") {
-            if (a > 0 && (b > maximum / a || b < minimum / a)) return {};
-            if (a < 0 && (b < maximum / a || (b > 0 && a < minimum / b))) return {};
-            result = uint64_t(a * b);
-        } else {
-            if (!b || (a == minimum && b == -1)) return {};
-            if (op == "/") result = uint64_t(a / b);
-            else if (op == "%") result = uint64_t(a % b);
-            else return {};
-        }
-    }
-    return Integer{type, result & mask(type)};
+    namespace cc = weighstone::ccint;
+    std::optional<cc::IntOp> operation;
+    if (op == "+") operation = cc::IntOp::add;
+    else if (op == "-") operation = cc::IntOp::sub;
+    else if (op == "*") operation = cc::IntOp::mul;
+    else if (op == "/") operation = cc::IntOp::div;
+    else if (op == "%") operation = cc::IntOp::rem;
+    if (!operation || !width(type)) return {};
+    const cc::IntegerSemantics semantics{width(type), unsignedType(type) ? cc::Signedness::unsigned_integer : cc::Signedness::signed_integer,
+        unsignedType(type) ? cc::OverflowMode::wrapping : cc::OverflowMode::undefined,
+        cc::ExceptionalMode::undefined};
+    const auto result = cc::evaluate_integer(semantics, *operation, cc::BitVector(width(type), x), cc::BitVector(width(type), y));
+    if (!result.defined()) return {};
+    return Integer{type, result.value->unsigned_value().convert_to<uint64_t>()};
 }
+
+};
 
 struct Binding {
     Type type = Type::unknown;
@@ -220,7 +211,7 @@ struct Switch {
     std::set<std::pair<bool, uint64_t>> cases;
 };
 
-class Control {
+class Control : private IntegerModel {
     const Tree &tree;
     const SemanticReport &report;
     SemanticFacts &facts;
@@ -342,7 +333,18 @@ class Control {
             return eval(0);
         } else if (expr.kind == "cast" && children.size() == 2) {
             auto type = typeName(node(children[0]));
-            if (auto value = eval(1); value && width(type)) return convert(*value, type);
+            if (auto value = eval(1); value && width(type)) {
+                auto result = convert(*value, type);
+                // An out-of-range conversion to a signed type is
+                // implementation-defined (or raises a signal). Widths alone
+                // do not determine its result, so do not feed a guessed
+                // two's-complement value into assertions or control flow.
+                if (!unsignedType(type) &&
+                    (negative(result) != negative(*value) ||
+                     extended(result) != extended(*value)))
+                    return {};
+                return result;
+            }
         } else if (expr.kind == "unary" && children.size() == 1 &&
                    one(expr.text, {"+", "-", "~", "!"})) {
             auto value = eval(0);
@@ -491,15 +493,23 @@ class Control {
                 for (auto bound : node(type).children)
                     if (node(bound).kind == "vla" || (!enumInDeclarator && runtime(bound)))
                         info.vm = true;
-        if (info.vm && decl != SH_NONE && !binding.text.empty() && scopeEnd)
-            activeVm = Range{node(decl).end, scopeEnd};
+        if (info.vm && decl != SH_NONE && !binding.text.empty()) {
+            if (!scopeEnd) report(decl, "variably modified type must have block or function prototype scope");
+            else activeVm = Range{node(decl).end, scopeEnd};
+        }
         auto key = identifier_key(binding.text);
         if (!binding.text.empty()) scopes.back()[key] = info;
         for (auto child : binding.children) {
             if (child == decl || child == specs) continue;
             if (!alias && info.namedConstant && width(info.type) &&
                 !one(node(child).kind, {"attribute", "asm-name"}) && !declaresEnumerator(child))
-                if (auto value = evaluate(child)) info.value = convert(*value, info.type);
+                if (auto value = evaluate(child)) {
+                    auto converted = convert(*value, info.type);
+                    if (info.type != Type::boolean &&
+                        (negative(converted) != negative(*value) || extended(converted) != extended(*value)))
+                        report(child, "constexpr integer initializer is not representable in its declared type");
+                    else info.value = converted;
+                }
             walk(child);
         }
         if (!binding.text.empty()) scopes.back()[std::move(key)] = info;
@@ -642,6 +652,8 @@ class Control {
                 if (part.kind == "for-test" && !part.children.empty()) test = part.children.front();
             }
             auto checkTest = [&] {
+                if (test != SH_NONE && !declaresEnumerator(test))
+                    if (auto value = evaluate(test)) facts.constantTruth[test] = value->bits != 0;
                 auto type = test == SH_NONE || declaresEnumerator(test)
                                 ? Type::unknown : expressionType(test);
                 if (kind == "switch" && nonInteger(type))
@@ -725,15 +737,35 @@ class Control {
 
   public:
     Control(const Tree &tree, const SemanticReport &report, SemanticFacts &facts)
-        : tree(tree), report(report), facts(facts) {}
+        : IntegerModel(facts.target), tree(tree), report(report), facts(facts) {}
 
     void walk(sh_id root) {
         Ids pending{root};
         while (!pending.empty()) {
             auto id = pending.back();
             pending.pop_back();
+            const auto &entry = node(id);
+            if (entry.kind == "identifier") {
+                if (const auto *binding = lookup(entry.text)) {
+                    if (binding->namedConstant && binding->value) {
+                        const auto value = *binding->value;
+                        const bool neg = negative(value);
+                        facts.namedIntegerValues[id] = {neg ? uint64_t(0) - extended(value) : value.bits, neg};
+                    } else if (!binding->namedConstant && width(binding->type)) {
+                        facts.runtimeIdentifiers.insert(id);
+                    }
+                }
+            }
+            if (entry.kind == "static-assert") {
+                for (auto part : entry.children) {
+                    if (node(part).kind == "attribute") continue;
+                    if (!declaresEnumerator(part)) if (auto value = evaluate(part))
+                        facts.constantTruth[part] = value->bits != 0;
+                    break;
+                }
+            }
             if (walkScoped(id)) continue;
-            const auto &children = node(id).children;
+            const auto &children = entry.children;
             pending.insert(pending.end(), children.rbegin(), children.rend());
         }
     }

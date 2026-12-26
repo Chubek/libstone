@@ -13,7 +13,7 @@ if(SHIBA30_BUILD_TESTS)
   enable_testing()
   foreach(name IN ITEMS analysis_modules core pipeline closure_dependence_standalone
       dominance_environ flow_externality loop_intensionality_helpers
-      memory_scope_standalone typemap_standalone)
+      memory_scope_standalone typemap_standalone rust_memory)
     add_executable(shiba30_sdk_${name} tests/${name}.cpp)
     target_link_libraries(shiba30_sdk_${name} PRIVATE Shiba30::sdk)
     if(MSVC)

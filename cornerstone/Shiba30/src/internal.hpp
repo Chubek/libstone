@@ -1,5 +1,7 @@
 #pragma once
 #include "shiba30.h"
+#include "semantic_facts.hpp"
+#include "diagnostics.hpp"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -57,6 +59,7 @@ inline const char *atx_slot_name(sh_slot slot) {
 }
 struct Atx;
 struct Shard;
+struct ShibaRepairState;
 struct ChildContract {
     string kind, text;
     bool checkText;
@@ -73,7 +76,28 @@ struct sh_context {
     string error, file, original, source, output, payload;
     string pipeline, language = "c23", target, format, sink, path;
     bool no_pp = false, imports = false, no_system = false, no_scripts = false, running = false;
-    bool semanticAnalysis = false;
+    bool semanticAnalysis = false, repairRawMode = false;
+    bool semanticPublishing = false, semanticHardError = false, semanticDesugared = false;
+    sh_semantic_state semanticState = SH_SEMANTIC_NOT_RUN;
+    uint64_t semanticRevision = 0;
+    string semanticProvider = "c23";
+    SemanticFacts semanticFacts;
+    sh_semantic_target semanticTarget = semanticFacts.target;
+    std::map<string, SemRegistration> semanticProviders;
+    vector<std::pair<string, SemRegistration>> semanticRules;
+    std::map<sh_semantic_stage,SemRegistration> semanticStages;
+    ShibaDiagnostics diagnostics;
+    std::shared_ptr<ShibaRepairState> repairState;
+    void invalidateSemantics() noexcept {
+        ++semanticRevision;
+        if (semanticState != SH_SEMANTIC_NOT_RUN) semanticState = SH_SEMANTIC_STALE;
+    }
+    void resetSemantics();
+    void reportFailure() noexcept;
+    void analyzeSelected();
+    void emitSemantic(sh_id, const char *, const char *, bool);
+    std::optional<ShibaDiagnostics::Span> originalSpan(size_t, size_t) const;
+
     vector<string> includes, defines;
     std::map<std::pair<sh_hook, string>, Handler> hooks;
     std::map<string, std::shared_ptr<Shard>> shards;
@@ -124,8 +148,13 @@ struct sh_context {
     template <class F> int withTranslation(F run) {
         if (running) return sh_fail(this, "compilation locked during compilation or callbacks");
         running = true;
-        int result = protect(run);
-        if (!result) resetTranslation();
+        int result = protect([&] { run(); require(!diagnostics.has_errors(), diagnostics.last_error()); });
+        if (!result) {
+            reportFailure();
+            if (semanticAnalysis && (semanticState != SH_SEMANTIC_NOT_RUN || semanticHardError))
+                semanticState = SH_SEMANTIC_INVALID;
+            resetTranslation();
+        }
         running = false;
         return result;
     }
@@ -134,6 +163,7 @@ struct sh_context {
     void validate();
     void analyzeC23();
     void desugar();
+    void checkDesugared();
     void passesFor(sh_phase);
     void adapt();
     void parse();

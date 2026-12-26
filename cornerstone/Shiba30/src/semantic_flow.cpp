@@ -2,6 +2,7 @@
 #include "tokens.hpp"
 #include "wetstone/dataflow-analysis/SCCP.hpp"
 #include "wetstone/path-analysis/Ctrlflow.hpp"
+#include "firestone/libsema/ReturnPathCheck.hpp"
 
 namespace {
 namespace ir = wetstone::ir;
@@ -70,7 +71,26 @@ class Flow {
         std::reverse(cfg.blocks.begin(), cfg.blocks.end());
         if (!wetstone::path::reachable(cfg).contains(end)) return false;
         const auto flow = wetstone::df::sccp(cfg, maxIterations);
-        return flow.converged && flow.executable.contains(end);
+        if (!flow.converged || !flow.executable.contains(end)) return false;
+        // Lower only feasible SCCP edges into Firestone's structural return
+        // checker. Opaque branch edges remain possible. The synthetic end is
+        // intentionally unterminated; the real return block has Return.
+        firestone::ir::ControlFlowGraph reachability;
+        std::map<BlockId, firestone::ir::BlockId> blocks;
+        for (auto id : flow.executable) blocks[id] = reachability.create_block();
+        reachability.set_entry(blocks.at(cfg.entry));
+        for (auto id : flow.executable) {
+            if (id == end) continue;
+            if (id == returnBlock) { reachability.return_value(blocks.at(id)); continue; }
+            vector<firestone::ir::BlockId> targets;
+            for (const auto &[from, to] : flow.edges)
+                if (from == id) targets.push_back(blocks.at(to));
+            if (targets.size() == 1) reachability.jump(blocks.at(id), targets[0]);
+            else if (targets.size() == 2) reachability.branch(blocks.at(id), firestone::ir::Operand::constant(0, firestone::ir::Type::boolean()), targets[0], targets[1]);
+        }
+        for (const auto &diagnostic : firestone::sema::check_return_paths(reachability))
+            if (diagnostic.node == blocks.at(end)) return true;
+        return false;
     }
 
   private:
@@ -118,6 +138,10 @@ class Flow {
         if (depth == maxDepth || id >= tree.nodes.size()) return false;
         const auto &node = tree.nodes[id];
         const auto &children = node.children;
+        if (auto found = facts.constantTruth.find(id); found != facts.constantTruth.end()) {
+            emit(at, Opcode::Branch, {Operand::constant(found->second)}, {yes, no});
+            return true;
+        }
         if (children.size() == 1) {
             if (node.kind == "group") return test(children[0], at, yes, no, depth + 1);
             if (node.kind == "unary" && node.text == "!")

@@ -70,6 +70,65 @@ int main() try {
 - native() borrows the underlying context for other C API operations.
   Never free it. Use one session per concurrent compilation.
 
+## Rust memory semantics
+
+Include `<shiba30/rust_memory.hpp>` to analyze a lowered Rust function with
+`shiba30::rust_memory::analyze`. This opt-in, header-only extension takes its
+own control-flow graph and never runs the C semantic analyzer or changes a
+Shiba30 session. For example, the write below is accepted because it follows
+the last use of the shared loan:
+
+~~~cpp
+#include <shiba30/rust_memory.hpp>
+
+namespace memory = shiba30::rust_memory;
+using memory::operation;
+
+memory::body function{
+    .places = {{.writable = true}},
+    .loans = {{.target = 0}},
+    .blocks = {{.events = {{operation::borrow_shared, 0, 0},
+                           {operation::use_shared, memory::none, 0},
+                           {operation::write, 0}},
+                .successors = {}}},
+    .initially_initialized = {0},
+};
+auto issues = memory::analyze(function); // Empty
+~~~
+
+- Supply stable place, loan and block IDs (indices into the corresponding
+  tables). Represent each aggregate with its complete tree of disjoint
+  fields. Set `copyable` per place and `has_drop` if the type itself implements
+  `Drop`. A direct write or mutable borrow requires a writable place and
+  writable ancestors; a live, unassigned immutable root can be initialized
+  as a whole once.
+- Roots have live storage at entry, and `initially_initialized` lists the
+  roots whose values are present. `storage_dead` ends a root’s storage and
+  invalidates its loans; `storage_live` starts fresh, uninitialized storage.
+  `drop` is an explicit consuming operation (a read for `Copy` values).
+  Full and partial moves, reinitialization, and reads are checked across
+  branches and loops.
+- Each loan has one static borrow event. For a reborrow, name the authorizing
+  loan as its parent. `use_shared` and `use_mut` keep that loan live through
+  the access; omit the target to access its entire referent. `use_mut` mutates
+  an initialized referent in place. Last-use liveness, loan availability at
+  joins, and overlapping shared and mutable accesses are checked separately.
+- A terminal block can end in one or more `escape` events to return
+  references. Mark a root `can_escape` only when the lowering has established
+  that its caller-owned or static storage outlives the required return
+  lifetime. Simultaneously returned references retain their aliasing checks.
+- Results identify the block and event, with a place or loan when relevant.
+  Use `<shiba30/rust_memory_diagnostics.hpp>` and `to_diagnostic` to apply
+  SDK formatting with a source range supplied by the lowering.
+
+The checker uses conservative control-flow joins. It is not a Rust parser or
+a replacement for `rustc`: the caller supplies type, place, and lifetime
+facts. The input model does not express dynamic indexing, arbitrary pointer
+dereferences, two-phase borrows, `UnsafeCell`, implicit destructor execution,
+or generic lifetime inference. Lower unsupported operations into equivalent
+supported events when possible; an access can only be widened to a whole
+place when that preserves its ownership effect.
+
 ## Extensions and transformations
 
 [The send example](examples/send.cpp) adds a statement grammar, checks
@@ -132,8 +191,8 @@ individually. A failed chain does not roll back earlier configuration.
 
 ## Analysis modules
 
-The following C++20 headers work with the existing SDK and require no C ABI
-changes. Include the modules you use. For example, to inspect a branch merge,
+The following C++20 headers work with the SDK. Include the modules you use.
+For example, to inspect a branch merge,
 link against Shiba30::sdk and run this program.
 
 ```cpp
@@ -158,15 +217,22 @@ int main() {
 
 - `declarations.hpp` copies an AST into a `syntax_snapshot`. IDs belong to that
   snapshot. A subsequent parse on the same session leaves the copy intact.
-- `symbols.hpp` resolves ordinary identifiers using nested scopes.
-  `semantic.hpp` indexes simple bindings, function definitions and parameters,
-  records identifier references, and reports unresolved names. Use
-  `model.symbols().declaration_of(use)`, `model.references_to(decl)` and
-  `model.type_of(id)`. A function definition's type query returns its result
-  type. This syntactic index is separate from the C23 constraint checker.
-  Complex declarators, typedef expansion, tag/member and enum namespaces,
-  full conversions and linkage merging are outside its scope. Check
-  `known()` before using a type.
+- `semantic.hpp` copies the native selected provider's semantic facts; it
+  no longer performs a second independent name/type analysis. Use
+  `model.symbols().declaration_of(use)`, `model.references_to(decl)`,
+  `model.type_fact(id)`, `model.type_of(id)` and `model.status()`. A function
+  definition's scalar projection represents its result type. Unsupported
+  projections remain unknown; check `known()`. Register replacement models
+  or additive rules with `session::register_semantic_model` and
+  `session::register_semantic_rule`, select with `set_semantic_model`.
+  Construction requests analysis when the native facts are not run or stale;
+  it may therefore run provider callbacks and change native diagnostics. It
+  retains invalid or incomplete results rather than throwing on analysis
+  failure, so check `status()` and inspect `diagnostics()` before relying on
+  facts. The snapshot owns its syntax, facts and diagnostics and does not
+  update after edits or a new translation. `symbols().lookup()` only covers
+  file-scope ordinary names; use declaration IDs for resolved local references.
+  See [Frontend services](../FRONTEND-SERVICES.md).
 - `target.hpp`, `types.hpp` and `datalayout.hpp` model 8-bit bytes, conventional
   integer widths, pointers, float/double, and simple fixed arrays. Choose
   ILP32, LP64 (default), or LLP64 and a 4- or 8-byte wide scalar alignment.
@@ -176,7 +242,12 @@ int main() {
 - `source_manager.hpp` stores named byte buffers with one-based lines and byte
   columns. `diagnostics.hpp` formats diagnostics and applies non-overlapping
   edits to half-open byte ranges in the original buffer. Use prepared source
-  for AST offsets. The snapshot does not retain preprocessor origin mappings.
+  for AST offsets. The legacy `diagnostics.hpp` convenience structures are
+  retained for compatibility. `diagnostic_engine.hpp` is the authoritative
+  LibDiag-backed record, policy, catalog and rendering API;
+  `repair_engine.hpp` registers providers and validators and previews ranked
+  candidate edits. The AST snapshot itself does not retain all expansion
+  provenance.
 
 ### Control flow and dataflow
 

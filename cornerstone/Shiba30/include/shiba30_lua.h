@@ -17,6 +17,15 @@ extern "C" {
  * Missing entries return nil. Node children form a dense one-based list of
  * AST IDs. An instruction's origin is an AST node ID or nil.
  *
+ * Semantic queries: semantic_status(), semantic_revision(), semantic_type(id),
+ * semantic_declaration(id), semantic_visible(id), diag_count(), diag(index).
+ * Status/severity values use the C enums in shiba30_semantic.h/shiba30_diag.h.
+ * Types and diagnostics are copied snapshots, invisible/unknown IDs return
+ * nil (visible names return a list). Wide unsigned sizes above the Lua signed
+ * integer range are decimal strings. Only SH_ANALYZE stage scripts can call
+ * semantic_emit(id, code, message, warningBoolean); emitted diagnostics are
+ * structured reports, and errors reject compilation independently of Lua pcall.
+ *
  * Only SH_DESUGAR and SH_TRANSFORM may call rewrite(id, kind, text) or
  * replace(id, kind, text, ...children), which preserves the node span.
  * Only SH_ADAPT may call

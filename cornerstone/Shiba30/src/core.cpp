@@ -131,7 +131,7 @@ const char *sh_error(const sh_context *c) {
     return c ? c->error.c_str() : "null context";
 }
 int sh_fail(sh_context *c, const char *msg) {
-    if (c) c->protect([&] { c->error = msg && *msg ? msg : "callback failed"; });
+    if (c && !c->diagnostics.notifying()) c->protect([&] { c->error = msg && *msg ? msg : "callback failed"; });
     return 0;
 }
 int sh_include(sh_context *c, const char *p) {
@@ -210,11 +210,11 @@ int sh_set_pipeline(sh_context *c, const char *s) {
 int sh_set_language(sh_context *c, const char *s) {
     return configure(c, [&] {
         require(s && *s, "missing language");
-        c->language = s;
+        c->language = s; c->invalidateSemantics();
     });
 }
 int sh_set_semantic_analysis(sh_context *c, int enabled) {
-    return configure(c, [&] { c->semanticAnalysis = enabled != 0; });
+    return configure(c, [&] { c->semanticAnalysis = enabled != 0; c->invalidateSemantics(); });
 }
 int sh_set_streams(sh_context *c, sh_write out, void *out_user, sh_write err, void *err_user) {
     return configure(c, [&] {
@@ -268,12 +268,14 @@ int sh_parse_c(sh_context *c, const void *data, size_t size, const char *file) {
     return c && c->withTranslation([&] {
         c->setInput(data, size, file);
         c->no_scripts = true;
+        c->repairRawMode = true;
+        c->no_pp = true;
         c->source = c->original;
         c->stage = sh_context::prepared;
         parse_c(*c);
         c->validate();
         c->stage = sh_context::parsed;
-        if (c->semanticAnalysis) c->analyzeC23();
+        if (c->semanticAnalysis) c->analyzeSelected();
     });
 }
 int sh_contract(sh_context *c, const char *kind, size_t min, size_t max) {
@@ -294,13 +296,14 @@ int sh_compile(sh_context *c, const void *data, size_t size, const char *file,
         c->setInput(data, size, file);
         if (c->semanticAnalysis) {
             require(target != "source", "C23 semantic analysis needs a parsed target");
-            require(c->language == "c23",
+            require(c->semanticProvider != "c23" || c->language == "c23",
                     "C23 semantic analysis requires the built-in C23 parser");
         }
         c->target = std::move(target);
         c->format = std::move(format);
         c->sink = std::move(sink);
         c->path = std::move(path);
+        c->repairRawMode = false;
         c->no_pp = opt.no_preprocess;
         c->imports = opt.allow_import;
         c->no_system = opt.no_system_includes;
@@ -378,22 +381,28 @@ sh_id sh_add(sh_context *c, sh_tree t, const sh_node *n) {
     sh_id id = SH_NONE;
     if (c)
         c->protect([&] {
+            require(!c->semanticPublishing && !c->diagnostics.notifying(), "semantic/diagnostic callback cannot mutate AST");
             auto node = copyNode(*c, t, n);
             id = c->trees[t].add(std::move(node));
+            if (t == SH_AST) c->invalidateSemantics();
         });
     return id;
 }
 int sh_set_root(sh_context *c, sh_tree t, sh_id id) {
     return c && c->protect([&] {
+        require(!c->semanticPublishing && !c->diagnostics.notifying(), "semantic/diagnostic callback cannot mutate AST");
         require(valid(t) && id < c->trees[t].nodes.size(), "invalid root");
         c->trees[t].root = id;
+        if (t == SH_AST) c->invalidateSemantics();
     });
 }
 int sh_replace(sh_context *c, sh_id id, const sh_node *n) {
     return c && c->protect([&] {
+        require(!c->semanticPublishing && !c->diagnostics.notifying(), "semantic/diagnostic callback cannot mutate AST");
         require(id < sh_count(c, SH_AST), "invalid rewrite id");
         auto updated = copyNode(*c, SH_AST, n);
         c->trees[0].nodes[id] = std::move(updated);
+        c->invalidateSemantics();
     });
 }
 int sh_rewrite(sh_context *c, sh_id id, const char *kind, const char *text) {
@@ -541,10 +550,14 @@ void sh_context::passesFor(sh_phase phase) {
     for (auto [fn, user] : passes[phase]) {
         check(fn(this, user), "pipeline pass failed");
         validate();
+        require(!diagnostics.has_errors(), diagnostics.last_error());
     }
 }
 void sh_context::desugar() {
     passesFor(SH_DESUGAR);
+    checkDesugared();
+}
+void sh_context::checkDesugared() {
     traverse(trees[SH_AST], [&](sh_id id, const Node &n, size_t) {
         auto ext = extensionNodes.find(id);
         if (ext == extensionNodes.end()) return;

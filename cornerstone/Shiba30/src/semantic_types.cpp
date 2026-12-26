@@ -43,6 +43,8 @@ struct Record {
     bool complete = false;
     bool opaqueMembers = false;
     bool constMember = false;
+    vector<sh_id> flexibleMembers;
+    vector<sh_id> memberIds;
 };
 
 const Type unknown{Form::unknown}, integer{Form::integer}, floating{Form::floating},
@@ -54,11 +56,7 @@ const Type integerTypes[] = {
     Type(Form::integer, "long"), Type(Form::integer, "unsigned long"),
     Type(Form::integer, "long long"), Type(Form::integer, "unsigned long long"),
 };
-constexpr uint64_t integerLimits[] = {
-    std::numeric_limits<int>::max(), std::numeric_limits<unsigned int>::max(),
-    std::numeric_limits<long>::max(), std::numeric_limits<unsigned long>::max(),
-    std::numeric_limits<long long>::max(), std::numeric_limits<unsigned long long>::max(),
-};
+
 
 enum class Null { no, maybe, yes };
 enum class Lvalue { unknown, no, yes };
@@ -102,46 +100,6 @@ bool scalar(Ty type) {
 
 // Shiba30 uses host C integer widths. Leave enum, extended and bit-precise
 // promotions unresolved when this table cannot establish their result.
-size_t promotedIntegerIndex(Ty type) {
-    if (type->form == Form::integer) {
-        for (size_t i = 0; i < std::size(integerTypes); ++i)
-            if (type->name == integerTypes[i].name) return i;
-        if (one(type->name, {"bool", "signed char", "short"})) return 0;
-        if (type->name == "char")
-            return std::numeric_limits<char>::max() <= std::numeric_limits<int>::max() ? 0 : 1;
-        if (type->name == "unsigned char")
-            return std::numeric_limits<unsigned char>::max() <= integerLimits[0] ? 0 : 1;
-        if (type->name == "unsigned short")
-            return std::numeric_limits<unsigned short>::max() <= integerLimits[0] ? 0 : 1;
-    }
-    return std::size(integerTypes);
-}
-
-Ty promotedInteger(Ty type) {
-    if (one(type->name, {"_BitInt", "unsigned _BitInt"})) return type;
-    auto index = promotedIntegerIndex(type);
-    return index == std::size(integerTypes) ? &integer : &integerTypes[index];
-}
-
-Ty commonArithmetic(Ty left, Ty right) {
-    if (left->form == Form::floating || right->form == Form::floating) {
-        if (left->form != Form::floating) return right;
-        if (right->form != Form::floating || left->name == right->name) return left;
-        for (const auto &family : {std::array<string_view, 3>{"float", "double", "long double"},
-                                   std::array<string_view, 3>{"_Decimal32", "_Decimal64", "_Decimal128"}}) {
-            auto a = std::find(family.begin(), family.end(), left->name);
-            auto b = std::find(family.begin(), family.end(), right->name);
-            if (a != family.end() && b != family.end()) return a > b ? left : right;
-        }
-        return &floating;
-    }
-    auto a = promotedIntegerIndex(left), b = promotedIntegerIndex(right);
-    if (a > b) std::swap(a, b);
-    if (b == std::size(integerTypes)) return &integer;
-    // Signed and unsigned counterparts occupy adjacent slots.
-    if (a % 2 && !(b % 2) && integerLimits[b] < integerLimits[a]) ++b;
-    return &integerTypes[b];
-}
 
 bool floatingLiteral(string_view text) {
     auto exp = text.starts_with("0x") || text.starts_with("0X") ? "pP" : "eE";
@@ -231,6 +189,7 @@ struct Symbol {
     Linkage linkage = Linkage::none;
     bool threadLocal = false;
     bool constantExpression = false;
+    sh_id declarationId = SH_NONE;
 };
 struct Scope {
     std::map<string, Symbol> symbols;
@@ -276,6 +235,56 @@ class Types {
     std::map<string, std::array<std::optional<Symbol>, 2>> linked;
     Ty returnType = &unknown;
     size_t depth = 0;
+
+    static uint64_t integerLimitFor(unsigned width, bool uns) {
+        if (!width || width > 64) return UINT64_MAX;
+        auto valueBits = width - !uns;
+        return valueBits == 64 ? UINT64_MAX : (uint64_t(1) << valueBits) - 1;
+    }
+    uint64_t integerLimit(size_t i) const {
+        unsigned width = i < 2 ? facts.target.int_bits : i < 4 ? facts.target.long_bits : facts.target.long_long_bits;
+        return integerLimitFor(width, i % 2 != 0);
+    }
+size_t promotedIntegerIndex(Ty type) {
+    if (type->form == Form::integer) {
+        for (size_t i = 0; i < std::size(integerTypes); ++i)
+            if (type->name == integerTypes[i].name) return i;
+        if (one(type->name, {"bool", "signed char", "short"})) return 0;
+        if (type->name == "char")
+            return integerLimitFor(facts.target.char_bits, !facts.target.char_is_signed) <= integerLimit(0) ? 0 : 1;
+        if (type->name == "unsigned char")
+            return integerLimitFor(facts.target.char_bits, true) <= integerLimit(0) ? 0 : 1;
+        if (type->name == "unsigned short")
+            return integerLimitFor(facts.target.short_bits, true) <= integerLimit(0) ? 0 : 1;
+    }
+    return std::size(integerTypes);
+}
+
+Ty promotedInteger(Ty type) {
+    if (one(type->name, {"_BitInt", "unsigned _BitInt"})) return type;
+    auto index = promotedIntegerIndex(type);
+    return index == std::size(integerTypes) ? &integer : &integerTypes[index];
+}
+
+Ty commonArithmetic(Ty left, Ty right) {
+    if (left->form == Form::floating || right->form == Form::floating) {
+        if (left->form != Form::floating) return right;
+        if (right->form != Form::floating || left->name == right->name) return left;
+        for (const auto &family : {std::array<string_view, 3>{"float", "double", "long double"},
+                                   std::array<string_view, 3>{"_Decimal32", "_Decimal64", "_Decimal128"}}) {
+            auto a = std::find(family.begin(), family.end(), left->name);
+            auto b = std::find(family.begin(), family.end(), right->name);
+            if (a != family.end() && b != family.end()) return a > b ? left : right;
+        }
+        return &floating;
+    }
+    auto a = promotedIntegerIndex(left), b = promotedIntegerIndex(right);
+    if (a > b) std::swap(a, b);
+    if (b == std::size(integerTypes)) return &integer;
+    // Signed and unsigned counterparts occupy adjacent slots.
+    if (a % 2 && !(b % 2) && integerLimit(b) < integerLimit(a)) ++b;
+    return &integerTypes[b];
+}
 
     const Node &node(sh_id id) const { return tree.nodes[id]; }
     sh_id child(sh_id id, string_view kind) const {
@@ -359,8 +368,29 @@ class Types {
         previous = symbol;
     }
 
+    void recordType(sh_id id, Ty type) {
+        if (type->form == Form::unknown) return;
+        SemanticTypeFact fact;
+        fact.readOnly = constObject(type);
+        while (type->form == Form::pointer || type->form == Form::array || type->form == Form::function) {
+            if (type->form == Form::pointer) ++fact.pointers;
+            if (type->form == Form::array && !fact.extent && type->size && *type->size <= SIZE_MAX)
+                fact.extent = static_cast<size_t>(*type->size);
+            type = type->inner;
+        }
+        if (type->form == Form::unknown) return;
+        fact.spelling = string(type->name);
+        if (!type->tag.empty()) fact.spelling += (fact.spelling.empty() ? "enum " : " ") + type->tag;
+        if (fact.spelling.empty()) return;
+        fact.isUnsigned = type->name.starts_with("unsigned");
+        facts.types.insert_or_assign(id, std::move(fact));
+    }
+
     void bind(sh_id id, Symbol symbol) {
+        recordType(id, symbol.type);
         if (node(id).text.empty()) return;
+        symbol.declarationId = id;
+        facts.declarations.insert_or_assign(id, id);
         auto key = identifier_key(node(id).text);
         auto [found, inserted] = scopes.back().symbols.try_emplace(key, symbol);
         if (!inserted) {
@@ -445,6 +475,13 @@ class Types {
                     (kind != "empty-declaration" || implementationAttribute(part)))
                     definition.opaqueMembers = true;
                 visit(part);
+            }
+        }
+        if (!enumeration && !definition.opaqueMembers) {
+            for (auto member : definition.flexibleMembers) {
+                if (spec.kind != "struct" || definition.memberOrder.size() < 2 ||
+                    definition.memberIds.empty() || definition.memberIds.back() != member)
+                    report(member, "flexible array member requires a structure with another named member and must be last");
             }
         }
         // The tag is visible within its definition, but its members become
@@ -617,8 +654,10 @@ class Types {
             Ty type = declarator(decl, spec.type, !bodyScope);
             if (implementationAttribute(part)) type = &unknown;
             if (type->form == Form::noValue) {
-                if (count == 1 && decl == SH_NONE && !spec.storage && !type->qualifiers)
+                if (count == 1 && decl == SH_NONE && !spec.storage && !type->qualifiers) {
+                    recordType(part, type);
                     continue;
+                }
                 report(part, "void must be the sole, unnamed parameter");
                 type = &unknown;
             }
@@ -756,7 +795,7 @@ class Types {
         for (size_t i = 2 * suffix.size(); i < std::size(integerTypes); ++i) {
             bool candidateUnsigned = i % 2 != 0;
             if ((uns ? candidateUnsigned : !literal.decimal || !candidateUnsigned) &&
-                literal.magnitude <= integerLimits[i])
+                literal.magnitude <= integerLimit(i))
                 return &integerTypes[i];
         }
         return &integer;
@@ -838,6 +877,7 @@ class Types {
         if (node(id).kind != "initializer") return visit(id);
         Nesting guard(depth);
         const auto &items = node(id).children;
+        if (scalar(type) && items.size() > 1) report(id, "excess elements in scalar initializer");
         // A character array may be initialized by a string in optional braces.
         if (type->form == Form::array && type->inner->form == Form::integer &&
             one(type->inner->name, {"char", "signed char", "unsigned char"}) &&
@@ -961,6 +1001,10 @@ class Types {
             if (b.kind == "member") {
                 if (type->form == Form::noValue || type->form == Form::function)
                     report(binding, "member cannot have void or function type");
+                if (record) {
+                    record->memberIds.push_back(binding);
+                    if (type->form == Form::array && !type->bounded) record->flexibleMembers.push_back(binding);
+                }
                 if (record && !b.text.empty()) {
                     bool bitField = std::any_of(b.children.begin(), b.children.end(), [&](sh_id part) {
                         return part != declId && node(part).kind != "attribute";
@@ -1103,6 +1147,8 @@ class Types {
     void increment(sh_id id, Value value) {
         modifiable(id, value);
         auto type = value.type;
+        if (type->form == Form::pointer && (incomplete(type->inner) || type->inner->form == Form::function))
+            report(id, "pointer arithmetic requires pointer to a complete object type");
         if (type->form != Form::unknown &&
             !(arithmetic(type) && !type->name.ends_with("_Complex")) &&
             type->form != Form::pointer)
@@ -1125,12 +1171,22 @@ class Types {
         if (one(op, {"+", "-", "*", "/"})) {
             if (arithmetic(left) && arithmetic(right))
                 return commonArithmetic(left, right);
-            if ((op == "+" || op == "-") && left->form == Form::pointer && integerType(right))
-                return left;
-            if (op == "+" && right->form == Form::pointer && integerType(left))
-                return right;
-            if (op == "-" && left->form == Form::pointer && right->form == Form::pointer)
+            auto validPointerArithmetic = [&](Ty pointer) {
+                auto pointee = pointer->inner;
+                if (pointee->form == Form::function || incomplete(pointee))
+                    report(id, "pointer arithmetic requires pointer to a complete object type");
+            };
+            if ((op == "+" || op == "-") && left->form == Form::pointer && integerType(right)) {
+                validPointerArithmetic(left); return left;
+            }
+            if (op == "+" && right->form == Form::pointer && integerType(left)) {
+                validPointerArithmetic(right); return right;
+            }
+            if (op == "-" && left->form == Form::pointer && right->form == Form::pointer) {
+                validPointerArithmetic(left); validPointerArithmetic(right);
+                if (incompatible(left->inner, right->inner, true)) report(id, "pointer subtraction requires compatible object types");
                 return &integer;
+            }
             report(id, "invalid operands to arithmetic operator");
         }
         return &unknown;
@@ -1187,8 +1243,13 @@ class Types {
         if (n.kind == "subscript" && parts.size() == 2) {
             auto lhs = converted(left.type);
             auto rhs = converted(visit(parts[1]).type);
-            if (lhs->form == Form::pointer && integerType(rhs)) return {lhs->inner, Null::no, Lvalue::yes};
-            if (rhs->form == Form::pointer && integerType(lhs)) return {rhs->inner, Null::no, Lvalue::yes};
+            auto pointee = lhs->form == Form::pointer && integerType(rhs) ? lhs->inner :
+                rhs->form == Form::pointer && integerType(lhs) ? rhs->inner : nullptr;
+            if (pointee) {
+                if (incomplete(pointee) || pointee->form == Form::function)
+                    report(id, "subscript requires pointer to a complete object type");
+                return {pointee, Null::no, Lvalue::yes};
+            }
             if (lhs->form != Form::unknown && rhs->form != Form::unknown)
                 report(id, "subscript requires a pointer and an integer");
             return {};
@@ -1223,8 +1284,10 @@ class Types {
             id = node(id).children.front();
         } while (expressionChain(id));
         auto value = visit(id);
-        for (auto part = pending.rbegin(); part != pending.rend(); ++part)
+        for (auto part = pending.rbegin(); part != pending.rend(); ++part) {
             value = expressionTail(*part, value);
+            recordType(*part, value.type);
+        }
         return value;
     }
 
@@ -1346,6 +1409,11 @@ class Types {
     }
 
     Value visit(sh_id id) {
+        auto value = visitImpl(id);
+        recordType(id, value.type);
+        return value;
+    }
+    Value visitImpl(sh_id id) {
         Nesting guard(depth);
         const auto &n = node(id);
         const auto &parts = n.children;
@@ -1354,6 +1422,8 @@ class Types {
         } else if (n.kind == "identifier") {
             checkInitializerReference(id);
             const auto *symbol = lookup(n.text);
+            if (symbol && symbol->declarationId != SH_NONE)
+                facts.declarations.insert_or_assign(id, symbol->declarationId);
             if (symbol && symbol->kind == SymbolKind::ordinary)
                 return {symbol->type,
                         symbol->constantExpression || symbol->type->form == Form::unknown
@@ -1361,6 +1431,12 @@ class Types {
                         symbol->type->form == Form::function ? Lvalue::no : Lvalue::yes};
             if (symbol && symbol->kind == SymbolKind::enumerator)
                 return {&integer, Null::maybe, Lvalue::no};
+            std::set<string> seen;
+            vector<string> visible;
+            for (auto scope = scopes.rbegin(); scope != scopes.rend(); ++scope)
+                for (const auto &[name, value] : scope->symbols)
+                    if (seen.insert(name).second && value.kind != SymbolKind::typedefName) visible.push_back(name);
+            facts.visibleNames.insert_or_assign(id, std::move(visible));
             report(id, "undeclared identifier '" + n.text + "'");
         } else if (n.kind == "number") {
             if (floatingLiteral(n.text)) return {floatingType(n.text), Null::no, Lvalue::no};

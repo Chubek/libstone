@@ -1,5 +1,6 @@
 #pragma once
 #include <shiba30.h>
+#include <shiba30_semantic.h>
 #include <shiba30_shard.h>
 #include <exception>
 #include <fstream>
@@ -167,6 +168,7 @@ class session {
 public:
     using handler = std::function<string(translation, request)>;
     using pass = std::function<void(translation)>;
+    using semantic_provider = std::function<sh_semantic_state(translation)>;
 private:
     // The ABI retains user pointers. List addresses survive later registrations.
     string standard_out, standard_err;
@@ -178,6 +180,7 @@ private:
     }
     std::list<handler> hooks;
     std::list<pass> passes;
+    std::list<semantic_provider> semantic_providers;
     std::unique_ptr<sh_context, decltype(&sh_free)> ctx{sh_new(), sh_free};
     void check(int ok) const { detail::check(native(), ok); }
     static int invoke(sh_context* c, const sh_request* r, void* user) noexcept {
@@ -188,6 +191,12 @@ private:
             if (!result.empty() && (!r->write || !r->write(r->writer, result.data(), result.size())))
                 throw error("hook output rejected");
         });
+    }
+    static sh_semantic_state run_semantic(sh_context* c, void* user) noexcept {
+        try { return (*static_cast<semantic_provider*>(user))(translation(c)); }
+        catch (const std::exception& e) { sh_fail(c,e.what()); }
+        catch (...) { sh_fail(c,"unknown semantic callback exception"); }
+        return SH_SEMANTIC_INVALID;
     }
     static int execute(sh_context* c, void* user) noexcept {
         return detail::protect(c, [&] { (*static_cast<pass*>(user))(translation(c)); });
@@ -218,6 +227,37 @@ public:
     session& language(const string& s) { check(sh_set_language(native(), s.c_str())); return *this; }
     session& pipeline(const string& s) { check(sh_set_pipeline(native(), s.c_str())); return *this; }
     session& semantics(bool on = true) { check(sh_set_semantic_analysis(native(), on)); return *this; }
+    session& set_semantic_model(const string& name) { check(sh_semantic_select(native(),name.c_str())); return *this; }
+    session& register_semantic_model(const string& name, semantic_provider fn) {
+        if(!fn)throw error("empty semantic provider");
+        semantic_providers.push_back(std::move(fn));
+        if(!sh_semantic_register(native(),name.c_str(),run_semantic,&semantic_providers.back())) {
+            semantic_providers.pop_back();check(0);
+        }
+        return *this;
+    }
+    session& register_semantic_rule(const string& name, semantic_provider fn) {
+        if(!fn)throw error("empty semantic rule");
+        semantic_providers.push_back(std::move(fn));
+        if(!sh_semantic_add_rule(native(),name.c_str(),run_semantic,&semantic_providers.back())) {
+            semantic_providers.pop_back();check(0);
+        }
+        return *this;
+    }
+    session& semantic_stage(sh_semantic_stage slot, semantic_provider fn={}) {
+        if(!fn) { check(sh_semantic_set_stage(native(),slot,nullptr,nullptr)); return *this; }
+        semantic_providers.push_back(std::move(fn));
+        if(!sh_semantic_set_stage(native(),slot,run_semantic,&semantic_providers.back())) {
+            semantic_providers.pop_back();check(0);
+        }
+        return *this;
+    }
+    session& remove_semantic_rule(const string& name) {
+        check(sh_semantic_remove_rule(native(),name.c_str()));return *this;
+    }
+    session& semantic_target(const sh_semantic_target& profile) {
+        check(sh_semantic_set_target(native(),&profile));return *this;
+    }
     session& syntax(const rule& r) {
         sh_atx_spec spec{r.slot, r.label.c_str(), r.grammar.c_str(),
                          r.keyword.empty() ? nullptr : r.keyword.c_str(), r.priority, r.max_tokens};

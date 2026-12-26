@@ -1,12 +1,15 @@
 #include "semantic.hpp"
+#include <Weighstone/CCINT/IntegerSemantics.hpp>
+#include <firestone/libtype/TypeLayout.hpp>
 #include <bit>
 #include <charconv>
 #include <optional>
 
 namespace {
-// Shiba30 has no C target data layout. For standard integers use only the
-// minimum widths guaranteed by C23 5.2.5.3.2; bit-precise types carry their
-// exact width. A value that needs more information stays unknown.
+// Exact _BitInt arithmetic uses the declared width. This portable fallback
+// uses standard C minimum arithmetic widths until the target-specific control
+// evaluator can establish the actual value. sizeof and width constraints use
+// the selected storage-width profile; no ABI alignments are invented.
 enum class Rank {
     unknown,
     boolean,
@@ -31,22 +34,24 @@ struct Type {
 constexpr Type boolType{Rank::boolean, true, 1};
 constexpr Type intType{Rank::int_, false, 16};
 
+using BigInt = weighstone::ccint::BigInt;
+constexpr unsigned modelBitLimit = 4096;
 struct Integer {
-    uint64_t magnitude;
+    BigInt magnitude;
     bool negative = false;
 
-    Integer(uint64_t magnitude, bool negative = false)
+    Integer(BigInt magnitude, bool negative = false)
         : magnitude(magnitude), negative(negative && magnitude != 0) {}
-    uint64_t bits() const { return negative ? uint64_t(0) - magnitude : magnitude; }
+    BigInt bits() const { return negative ? BigInt(-magnitude) : magnitude; }
 };
 
-uint64_t mask(unsigned width) {
-    return width >= 64 ? UINT64_MAX : (uint64_t(1) << width) - 1;
+BigInt mask(unsigned width) {
+    return weighstone::ccint::power_of_two(width) - 1;
 }
 
 bool fits(Type type, Integer value) {
     if (!type.width) return false;
-    if (value.negative) return !type.uns && value.magnitude <= (uint64_t(1) << (type.width - 1));
+    if (value.negative) return !type.uns && value.magnitude <= weighstone::ccint::power_of_two(type.width - 1);
     return value.magnitude <= mask(type.width - !type.uns);
 }
 
@@ -114,15 +119,19 @@ Evaluation number(string text) {
     int base = hex ? 16 : binary ? 2 : text.starts_with("0") ? 8 : 10;
     auto start = text.data() + (hex || binary ? 2 : 0);
     auto end = text.data() + text.size();
-    uint64_t magnitude = 0;
-    auto parsed = std::from_chars(start, end, magnitude, base);
-    // Leading zero does not select octal in a decimal floating constant (e.g. 09e0).
     if (text.find('.') != string::npos ||
-        (!binary && text.find_first_of(hex ? "pP" : "eE") != string::npos))
-        return {Form::noninteger};
-    if (parsed.ec != std::errc{}) return {};
-
-    string_view suffix(parsed.ptr, size_t(end - parsed.ptr));
+        (!binary && text.find_first_of(hex ? "pP" : "eE") != string::npos)) return {Form::noninteger};
+    BigInt magnitude = 0;
+    auto cursor = start;
+    for (; cursor != end; ++cursor) {
+        char c = *cursor;
+        int digit = c >= '0' && c <= '9' ? c-'0' : c >= 'a' && c <= 'f' ? c-'a'+10 : c >= 'A' && c <= 'F' ? c-'A'+10 : base;
+        if (digit >= base) break;
+        magnitude = magnitude * base + digit;
+        if (magnitude != 0 && boost::multiprecision::msb(magnitude) >= modelBitLimit) return {};
+    }
+    if (cursor == start) return {};
+    string_view suffix(cursor, size_t(end - cursor));
     bool uns = suffix.starts_with("u") || suffix.starts_with("U") || suffix.ends_with("u") ||
                suffix.ends_with("U");
     if (suffix.starts_with("u") || suffix.starts_with("U"))
@@ -130,8 +139,8 @@ Evaluation number(string text) {
     else if (uns)
         suffix.remove_suffix(1);
     if (suffix == "wb" || suffix == "WB") {
-        auto width = std::max(uns ? 1u : 2u, unsigned(std::bit_width(magnitude)) + !uns);
-        if (width > 64) return {};
+        auto width = std::max(uns ? 1u : 2u, (magnitude == 0 ? 0u : unsigned(boost::multiprecision::msb(magnitude)+1)) + !uns);
+        if (width > modelBitLimit) return {};
         return integer({Rank::bitInt, uns, width}, Integer(magnitude));
     }
 
@@ -184,9 +193,9 @@ Evaluation shift(sh_id id, string_view op, Integer left, Integer right, Type typ
         return invalid(id, "left shift of a negative value in constant expression");
     if (!type.width || right.magnitude >= type.width || left.negative) return integer(type);
     auto a = left.magnitude;
-    auto b = right.magnitude;
+    auto b = right.magnitude.convert_to<unsigned>();
     if (op == ">>") return integer(type, Integer(a >> b));
-    return arithmetic(id, type, Integer(a << b), a > (UINT64_MAX >> b));
+    return arithmetic(id, type, Integer(a << b));
 }
 
 bool comparison(string_view op) {
@@ -205,16 +214,18 @@ bool compare(string_view op, Integer left, Integer right) {
     return !less;
 }
 
-Integer fromBits(uint64_t bits, Type type) {
+Integer fromBits(BigInt bits, Type type) {
     bits &= mask(type.width);
-    if (!type.uns && (bits & (uint64_t(1) << (type.width - 1))))
-        return Integer((uint64_t(0) - bits) & mask(type.width), true);
+    if (!type.uns && (bits & weighstone::ccint::power_of_two(type.width - 1)))
+        return Integer(BigInt(-bits) & mask(type.width), true);
     return Integer(bits);
 }
 
 class Constants {
     const Tree &tree;
     const SemanticReport &report;
+    SemanticFacts &facts;
+    mutable std::map<sh_id, Evaluation> exactConstants;
 
     Type specifierType(sh_id id, unsigned depth) const {
         unsigned longs = 0, bitWidth = 0;
@@ -224,7 +235,7 @@ class Constants {
             const auto &spec = tree.nodes[child];
             if (spec.kind != "specifier") return {};
             string_view word = spec.text;
-            if (word == "const" || word == "volatile") continue;
+            if (word == "const" || word == "volatile" || word == "constexpr" || word == "static" || word == "register") continue;
             if (word == "unsigned")
                 uns = true;
             else if (word == "signed")
@@ -244,8 +255,8 @@ class Constants {
             else if (word == "_BitInt" && spec.children.size() == 1) {
                 rank = Rank::bitInt;
                 auto width = eval(spec.children.front(), true, depth);
-                if (!width.value || width.value->negative || width.value->magnitude > 64) return {};
-                bitWidth = unsigned(width.value->magnitude);
+                if (!width.value || width.value->negative || width.value->magnitude > modelBitLimit) return {};
+                bitWidth = width.value->magnitude.convert_to<unsigned>();
             } else
                 return {};
         }
@@ -305,18 +316,38 @@ class Constants {
         if (!lhs || !rhs) return integer(type);
         if (relation) return integer(intType, Integer(compare(op, *lhs, *rhs)));
 
+        // Exact bit-precise types use CCINT's explicit machine semantics. For
+        // standard types the minimum-width portable model remains conservative.
+        if (common.exact()) {
+            namespace cc = weighstone::ccint;
+            std::optional<cc::IntOp> operation;
+            if (op == "+") operation = cc::IntOp::add;
+            else if (op == "-") operation = cc::IntOp::sub;
+            else if (op == "*") operation = cc::IntOp::mul;
+            else if (op == "/") operation = cc::IntOp::div;
+            else if (op == "%") operation = cc::IntOp::rem;
+            else if (op == "&") operation = cc::IntOp::bit_and;
+            else if (op == "|") operation = cc::IntOp::bit_or;
+            else if (op == "^") operation = cc::IntOp::bit_xor;
+            if (operation) {
+                const cc::IntegerSemantics policy{common.width, common.uns ? cc::Signedness::unsigned_integer : cc::Signedness::signed_integer,
+                    common.uns ? cc::OverflowMode::wrapping : cc::OverflowMode::undefined, cc::ExceptionalMode::undefined};
+                auto r = cc::evaluate_integer(policy, *operation, cc::BitVector(common.width, lhs->bits()), cc::BitVector(common.width, rhs->bits()));
+                if (!r.defined()) return invalid(id, "signed integer overflow in constant expression");
+                return integer(type, fromBits(r.value->unsigned_value(), common));
+            }
+        }
         auto a = lhs->magnitude;
         auto b = rhs->magnitude;
         if (op == "+" || op == "-") {
             bool negRight = rhs->negative != (op == "-");
             if (lhs->negative == negRight)
-                return arithmetic(id, type, Integer(a + b, lhs->negative), b > UINT64_MAX - a);
+                return arithmetic(id, type, Integer(a + b, lhs->negative));
             return arithmetic(id, type,
                               a >= b ? Integer(a - b, lhs->negative) : Integer(b - a, negRight));
         }
         if (op == "*")
-            return arithmetic(id, type, Integer(a * b, lhs->negative != rhs->negative),
-                              b && a > UINT64_MAX / b);
+            return arithmetic(id, type, Integer(a * b, lhs->negative != rhs->negative));
         if (op == "/" || op == "%") {
             auto quotient = arithmetic(id, type, Integer(a / b, lhs->negative != rhs->negative));
             if (op == "/" || !quotient.value) return quotient;
@@ -335,6 +366,27 @@ class Constants {
             auto type = typeName(child, depth);
             if (type.rank == Rank::character || type.rank == Rank::plainChar)
                 return integer({}, Integer(1));
+            if (op == "sizeof") {
+                // The selected profile specifies storage widths for ordinary
+                // integers, but not bool/_BitInt padding or ABI alignments.
+                unsigned bits = type.rank == Rank::shortInt ? facts.target.short_bits :
+                    type.rank == Rank::int_ ? facts.target.int_bits :
+                    type.rank == Rank::longInt ? facts.target.long_bits :
+                    type.rank == Rank::longLong ? facts.target.long_long_bits : 0;
+                if (bits && facts.target.char_bits && bits % facts.target.char_bits == 0) {
+                    const auto bytes = bits / facts.target.char_bits;
+                    if (facts.target.char_bits == 8) {
+                        // Firestone's layout is in octets. Scalar padding is
+                        // already included in the profile's type width; avoid
+                        // imposing its generic ABI alignment on C's layout.
+                        firestone::type::LayoutPolicy policy;
+                        policy.maximum_scalar_alignment = 1;
+                        auto layout = firestone::type::layout(firestone::type::Type::atomic(firestone::ir::Type::integer(bits)), policy);
+                        return integer({}, Integer(layout.size));
+                    }
+                    return integer({}, Integer(bytes));
+                }
+            }
             if (type.width) return integer({});
             return {};
         }
@@ -365,6 +417,18 @@ class Constants {
             (node.kind == "unary" && (node.text == "++" || node.text == "--")))
             return live ? invalid(id, "evaluated assignment, call, or update in constant expression")
                         : Evaluation{};
+        if (node.kind == "identifier") {
+            if (auto declaration = facts.declarations.find(id); declaration != facts.declarations.end())
+                if (auto found = exactConstants.find(declaration->second); found != exactConstants.end()) {
+                    auto result = found->second;
+                    if (!live) result.value.reset();
+                    return result;
+                }
+            if (auto it = facts.namedIntegerValues.find(id); it != facts.namedIntegerValues.end())
+                return integer({}, live ? std::optional<Integer>{Integer(it->second.first, it->second.second)} : std::nullopt);
+            if (facts.runtimeIdentifiers.contains(id))
+                return live ? invalid(id, "evaluated nonconstant integer object in constant expression") : Evaluation{};
+        }
         if (node.kind == "number") return number(node.text);
         if (node.kind == "character") return character(node.text);
         if (node.kind == "constant") {
@@ -423,7 +487,12 @@ class Constants {
         auto expression = *child++;
         auto value =
             requireInteger(expression, "static assertion requires an integer constant expression");
-        if (!value || value->magnitude) return;
+        if (value && value->magnitude) return;
+        if (!value) {
+            auto known = facts.constantTruth.find(expression);
+            if (known == facts.constantTruth.end()) { facts.incomplete = true; return; }
+            if (known->second) return;
+        }
         string message = "static assertion failed";
         if (child != node.children.end()) {
             message += ": ";
@@ -449,6 +518,7 @@ class Constants {
                 const auto &item = tree.nodes[child];
                 return item.kind == "specifier" && item.text == "unsigned";
             });
+            if (value->magnitude > modelBitLimit) report(expression, "_BitInt width exceeds the 4096-bit semantic model limit");
             if (value->negative || value->magnitude < (uns ? 1u : 2u))
                 report(expression, uns ? "unsigned _BitInt width must be at least 1"
                                        : "signed _BitInt width must be at least 2");
@@ -457,8 +527,43 @@ class Constants {
             auto value =
                 requireInteger(expression, "alignment requires an integer constant expression");
             if (value &&
-                (value->negative || (value->magnitude && !std::has_single_bit(value->magnitude))))
+                (value->negative || (value->magnitude && (value->magnitude & (value->magnitude - 1)) != 0)))
                 report(expression, "alignment must be zero or a positive power of two");
+        }
+    }
+
+    void rememberExactConstants(const Node &decl) const {
+        sh_id specs = SH_NONE;
+        bool constexprObject = false;
+        for (auto id : decl.children) if (tree.nodes[id].kind == "specifiers") {
+            specs = id;
+            for (auto spec : tree.nodes[id].children)
+                if (tree.nodes[spec].kind == "specifier" && tree.nodes[spec].text == "constexpr") constexprObject = true;
+        }
+        if (!constexprObject || specs == SH_NONE) return;
+        auto type = specifierType(specs, 0);
+        if (!type.exact()) return;
+        for (auto id : decl.children) {
+            const auto &binding = tree.nodes[id];
+            if (binding.kind != "binding") continue;
+            bool simple = true;
+            sh_id initializer = SH_NONE;
+            for (auto child : binding.children) {
+                const auto &part = tree.nodes[child];
+                if (part.kind == "declarator") simple &= std::all_of(part.children.begin(), part.children.end(), [&](sh_id item) {
+                    return tree.nodes[item].kind == "name";
+                });
+                else if (part.kind != "attribute" && part.kind != "asm-name") initializer = child;
+            }
+            if (!simple || initializer == SH_NONE || tree.nodes[initializer].kind == "initializer") continue;
+            auto value = eval(initializer);
+            if (value.value) {
+                if (type.rank != Rank::boolean && !fits(type, *value.value)) {
+                    report(initializer, "constexpr integer initializer is not representable in its declared type");
+                    continue;
+                }
+                exactConstants.insert_or_assign(id, integer(type, convert(*value.value, type)));
+            } else if (value.form != Form::invalid) facts.incomplete = true;
         }
     }
 
@@ -507,6 +612,7 @@ class Constants {
         if (node.kind == "static-assert") {
             staticAssert(node);
         } else if (node.kind == "declaration" && parent != SH_NONE) {
+            rememberExactConstants(node);
             staticInitializers(node, tree.nodes[parent].kind == "translation-unit");
         } else if (node.kind == "array") {
             for (auto child : node.children) {
@@ -531,7 +637,11 @@ class Constants {
                 for (auto child : tree.nodes[parent].children) {
                     if (tree.nodes[child].kind != "specifiers") continue;
                     auto type = specifierType(child, 0);
-                    if (type.exact() && value->magnitude > type.width)
+                    unsigned bits = type.exact() ? type.width :
+                        type.rank == Rank::character || type.rank == Rank::plainChar ? facts.target.char_bits :
+                        type.rank == Rank::shortInt ? facts.target.short_bits : type.rank == Rank::int_ ? facts.target.int_bits :
+                        type.rank == Rank::longInt ? facts.target.long_bits : type.rank == Rank::longLong ? facts.target.long_long_bits : 0;
+                    if (bits && value->magnitude > bits)
                         report(width, "bit-field width exceeds the width of its type");
                     break;
                 }
@@ -556,7 +666,7 @@ class Constants {
     }
 
   public:
-    Constants(const Tree &tree, const SemanticReport &report) : tree(tree), report(report) {}
+    Constants(const Tree &tree, const SemanticReport &report, SemanticFacts &facts) : tree(tree), report(report), facts(facts) {}
 
     void run() const {
         if (tree.root == SH_NONE) return;
@@ -574,6 +684,6 @@ class Constants {
 };
 } // namespace
 
-void sh_semantic_constants(const Tree &tree, const SemanticReport &report) {
-    Constants(tree, report).run();
+void sh_semantic_constants(const Tree &tree, const SemanticReport &report, SemanticFacts &facts) {
+    Constants(tree, report, facts).run();
 }
