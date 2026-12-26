@@ -1,0 +1,3 @@
+# For a u8 signature the finite domain can be exhausted.
+rpn1 8 1
+x0 x0 mul 0 add

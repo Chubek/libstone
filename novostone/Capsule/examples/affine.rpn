@@ -1,0 +1,3 @@
+# x0 * (2+3) + 0, arithmetic modulo 2^32
+rpn1 32 1
+x0 2 3 add mul 0 add

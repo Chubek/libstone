@@ -1,0 +1,3 @@
+# (x0 + 250) - 5 + 13, folded to x0 + 2 modulo 256.
+rpn1 8 1
+x0 250 add 5 sub 13 add

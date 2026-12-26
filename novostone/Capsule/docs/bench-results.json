@@ -1,0 +1,46 @@
+{
+  "affine/retain": {
+    "runs": 7,
+    "unique_capsule_ids": 1,
+    "capture_ms_min": 23.503321,
+    "capture_ms_median": 25.574868,
+    "capture_ms_max": 29.980864,
+    "compiler_stage_ms_median": 0.039809,
+    "manifest_bytes": 1786,
+    "output_ir_bytes": 31,
+    "decision": "accepted \"validator accepted under recorded policy\""
+  },
+  "affine/fold": {
+    "runs": 7,
+    "unique_capsule_ids": 1,
+    "capture_ms_min": 35.586187,
+    "capture_ms_median": 47.009231,
+    "capture_ms_max": 71.842061,
+    "compiler_stage_ms_median": 0.05383,
+    "manifest_bytes": 1764,
+    "output_ir_bytes": 19,
+    "decision": "accepted \"validator accepted under recorded policy\""
+  },
+  "nonlinear/retain": {
+    "runs": 7,
+    "unique_capsule_ids": 1,
+    "capture_ms_min": 38.586339,
+    "capture_ms_median": 43.840212,
+    "capture_ms_max": 63.113979,
+    "compiler_stage_ms_median": 0.038667,
+    "manifest_bytes": 1786,
+    "output_ir_bytes": 26,
+    "decision": "accepted \"validator accepted under recorded policy\""
+  },
+  "nonlinear/fold": {
+    "runs": 7,
+    "unique_capsule_ids": 1,
+    "capture_ms_min": 26.008842,
+    "capture_ms_median": 31.002408,
+    "capture_ms_max": 36.911529,
+    "compiler_stage_ms_median": 0.086899,
+    "manifest_bytes": 1792,
+    "output_ir_bytes": 26,
+    "decision": "fallback \"insufficient or refuted validation; prior IR retained\""
+  }
+}

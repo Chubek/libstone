@@ -1,0 +1,7 @@
+!/Makefile
+/build/
+/build-cmake/
+/store/
+/other-store/
+*.hcap
+/capture.csv
