@@ -1,0 +1,18 @@
+Shiba=1 GCC=1: int n=1; static_assert(n);
+Shiba=1 GCC=1: void f(int n){static_assert(n);}
+Shiba=1 GCC=1: constexpr int n=0; static_assert(n);
+Shiba=1 GCC=1: enum { A=0 }; static_assert(A);
+Shiba=1 GCC=1: static_assert(((_BitInt(65))1)==2);
+Shiba=1 GCC=1: static_assert(sizeof(int)==1);
+Shiba=1 GCC=1: int n=1; int x=n;
+Shiba=1 GCC=1: int n=1; constexpr int x=n;
+Shiba=1 GCC=1: int x; enum { E=x };
+Shiba=1 GCC=1: struct S { unsigned int b:100; };
+Shiba=1 GCC=1: struct S { int a[]; };
+Shiba=1 GCC=1: struct S { int a[]; int b; };
+Shiba=1 GCC=1: void *f(void *p){return p+1;}
+Shiba=1 GCC=1: int x={1,2};
+Shiba=1 GCC=1: int n; int a[n];
+Shiba=1 GCC=1: enum { A=-1 }; int a[A];
+Shiba=1 GCC=1: int n; alignas(n) int x;
+17/17 formerly misaccepted constraints rejected by both.

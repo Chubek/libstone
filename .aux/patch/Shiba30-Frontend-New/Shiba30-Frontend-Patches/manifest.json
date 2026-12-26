@@ -1,0 +1,116 @@
+{
+  "base": "48804db66e80ecd0348db6cbc50268113c03dad8",
+  "apply_order": [
+    "01-semantic-provider-sdk.patch",
+    "02-c23-semantic-model.patch",
+    "03-structured-diagnostics-messages.patch",
+    "04-code-repair-engine.patch",
+    "05-ccamr-xtl-bindings.patch",
+    "06-firestone-frontend-bridge.patch",
+    "07-advanced-synthesis-proof-repair.patch",
+    "08-build-documentation.patch"
+  ],
+  "patches": [
+    {
+      "file": "01-semantic-provider-sdk.patch",
+      "sha256": "128025d1c35fc249f924afea2ad2c87633891ddb8d7dfab7b8caac1a003b91b2",
+      "bytes": 50036,
+      "paths": [
+        "cornerstone/Shiba30/include/shiba30_semantic.h",
+        "cornerstone/Shiba30/src/semantic_facts.hpp",
+        "cornerstone/Shiba30/src/semantic.hpp",
+        "cornerstone/Shiba30/src/semantic.cpp",
+        "cornerstone/Shiba30/src/internal.hpp",
+        "cornerstone/Shiba30/src/core.cpp",
+        "cornerstone/Shiba30/src/pipeline.cpp",
+        "cornerstone/Shiba30/SDK/include/shiba30/sdk.hpp",
+        "cornerstone/Shiba30/SDK/include/shiba30/semantic.hpp",
+        "cornerstone/Shiba30/SDK/include/shiba30/symbols.hpp",
+        "cornerstone/Shiba30/tests/semantic_providers.cpp"
+      ]
+    },
+    {
+      "file": "02-c23-semantic-model.patch",
+      "sha256": "24bad002fc543c388b51bda982088f5000eb7d335c4351bb3ffa8a64afbdfa29",
+      "bytes": 51711,
+      "paths": [
+        "cornerstone/Shiba30/src/semantic_types.cpp",
+        "cornerstone/Shiba30/src/semantic_control.cpp",
+        "cornerstone/Shiba30/src/semantic_constants.cpp",
+        "cornerstone/Shiba30/src/semantic_flow.cpp",
+        "cornerstone/Shiba30/tests/c23_firestone.cpp"
+      ]
+    },
+    {
+      "file": "03-structured-diagnostics-messages.patch",
+      "sha256": "2d3ef13f9f7eac79a4f6c3b3843f49282ccd1f2267bd578456c2cccd78babac5",
+      "bytes": 40901,
+      "paths": [
+        "cornerstone/Shiba30/include/shiba30_diag.h",
+        "cornerstone/Shiba30/src/diagnostics.hpp",
+        "cornerstone/Shiba30/src/diagnostics.cpp",
+        "cornerstone/Shiba30/src/parser.cpp",
+        "cornerstone/Shiba30/src/preprocess.cpp",
+        "cornerstone/Shiba30/SDK/include/shiba30/diagnostic_engine.hpp",
+        "cornerstone/Shiba30/tests/diagnostics.cpp"
+      ]
+    },
+    {
+      "file": "04-code-repair-engine.patch",
+      "sha256": "3dfce06810f78d988d9ba99a2e6aaba914a8b8182cd4677500364755ffc6482c",
+      "bytes": 30475,
+      "paths": [
+        "cornerstone/Shiba30/include/shiba30_repair.h",
+        "cornerstone/Shiba30/src/repair.hpp",
+        "cornerstone/Shiba30/src/repair.cpp",
+        "cornerstone/Shiba30/SDK/include/shiba30/repair_engine.hpp",
+        "cornerstone/Shiba30/tests/repair.cpp"
+      ]
+    },
+    {
+      "file": "05-ccamr-xtl-bindings.patch",
+      "sha256": "b54238ba24296fcb29868911d1b32b2f2933820257d14c6a6d34e035180d03f6",
+      "bytes": 21653,
+      "paths": [
+        "cornerstone/Shiba30/include/shiba30_lua.h",
+        "cornerstone/Shiba30/src/lshiba30.cpp",
+        "cornerstone/Shiba30/src/tcl.cpp",
+        "cornerstone/Shiba30/tests/scripts_semantic.c",
+        "cornerstone/Shiba30/SEMANTIC-SCRIPTS.md"
+      ]
+    },
+    {
+      "file": "06-firestone-frontend-bridge.patch",
+      "sha256": "3b015bd58c24a075bd6b8239d4b67e0830559143798eafe2148998a47d892395",
+      "bytes": 10808,
+      "paths": [
+        "cornerstone/Shiba30/SDK/include/shiba30/firestone_front.hpp",
+        "cornerstone/Shiba30/tests/firestone_front.cpp",
+        "cornerstone/Shiba30/FIRESTONE-FRONT.md"
+      ]
+    },
+    {
+      "file": "07-advanced-synthesis-proof-repair.patch",
+      "sha256": "83456e245723d97f256540fbdca68b6c6eb63a7e90475d5110464e73574bd891",
+      "bytes": 12362,
+      "paths": [
+        "cornerstone/Shiba30/SDK/include/shiba30/advanced_repair.hpp",
+        "cornerstone/Shiba30/tests/advanced_repair.cpp",
+        "cornerstone/Shiba30/ADVANCED-REPAIR.md"
+      ]
+    },
+    {
+      "file": "08-build-documentation.patch",
+      "sha256": "73170fc1a190e52b444da2249d728dd221a4f484b8830d96a3c6e304862fc016",
+      "bytes": 18183,
+      "paths": [
+        "cornerstone/Shiba30/CMakeLists.txt",
+        "cornerstone/Shiba30/README.md",
+        "cornerstone/Shiba30/SDK/README.md",
+        "cornerstone/Shiba30/FRONTEND-SERVICES.md"
+      ]
+    }
+  ],
+  "changed_paths": 43,
+  "replay_verified": true
+}

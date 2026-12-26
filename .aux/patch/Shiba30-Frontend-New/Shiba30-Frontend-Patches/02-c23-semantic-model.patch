@@ -1,0 +1,1017 @@
+diff --git a/cornerstone/Shiba30/src/semantic_constants.cpp b/cornerstone/Shiba30/src/semantic_constants.cpp
+index 01fc689a31b1643a8efd613d7cc457461f93f99d..0540f8b632a7f58646280186d03bbb55077e3cca 100644
+--- a/cornerstone/Shiba30/src/semantic_constants.cpp
++++ b/cornerstone/Shiba30/src/semantic_constants.cpp
+@@ -1,12 +1,15 @@
+ #include "semantic.hpp"
++#include <Weighstone/CCINT/IntegerSemantics.hpp>
++#include <firestone/libtype/TypeLayout.hpp>
+ #include <bit>
+ #include <charconv>
+ #include <optional>
+ 
+ namespace {
+-// Shiba30 has no C target data layout. For standard integers use only the
+-// minimum widths guaranteed by C23 5.2.5.3.2; bit-precise types carry their
+-// exact width. A value that needs more information stays unknown.
++// Exact _BitInt arithmetic uses the declared width. This portable fallback
++// uses standard C minimum arithmetic widths until the target-specific control
++// evaluator can establish the actual value. sizeof and width constraints use
++// the selected storage-width profile; no ABI alignments are invented.
+ enum class Rank {
+     unknown,
+     boolean,
+@@ -31,22 +34,24 @@ struct Type {
+ constexpr Type boolType{Rank::boolean, true, 1};
+ constexpr Type intType{Rank::int_, false, 16};
+ 
++using BigInt = weighstone::ccint::BigInt;
++constexpr unsigned modelBitLimit = 4096;
+ struct Integer {
+-    uint64_t magnitude;
++    BigInt magnitude;
+     bool negative = false;
+ 
+-    Integer(uint64_t magnitude, bool negative = false)
++    Integer(BigInt magnitude, bool negative = false)
+         : magnitude(magnitude), negative(negative && magnitude != 0) {}
+-    uint64_t bits() const { return negative ? uint64_t(0) - magnitude : magnitude; }
++    BigInt bits() const { return negative ? BigInt(-magnitude) : magnitude; }
+ };
+ 
+-uint64_t mask(unsigned width) {
+-    return width >= 64 ? UINT64_MAX : (uint64_t(1) << width) - 1;
++BigInt mask(unsigned width) {
++    return weighstone::ccint::power_of_two(width) - 1;
+ }
+ 
+ bool fits(Type type, Integer value) {
+     if (!type.width) return false;
+-    if (value.negative) return !type.uns && value.magnitude <= (uint64_t(1) << (type.width - 1));
++    if (value.negative) return !type.uns && value.magnitude <= weighstone::ccint::power_of_two(type.width - 1);
+     return value.magnitude <= mask(type.width - !type.uns);
+ }
+ 
+@@ -114,15 +119,19 @@ Evaluation number(string text) {
+     int base = hex ? 16 : binary ? 2 : text.starts_with("0") ? 8 : 10;
+     auto start = text.data() + (hex || binary ? 2 : 0);
+     auto end = text.data() + text.size();
+-    uint64_t magnitude = 0;
+-    auto parsed = std::from_chars(start, end, magnitude, base);
+-    // Leading zero does not select octal in a decimal floating constant (e.g. 09e0).
+     if (text.find('.') != string::npos ||
+-        (!binary && text.find_first_of(hex ? "pP" : "eE") != string::npos))
+-        return {Form::noninteger};
+-    if (parsed.ec != std::errc{}) return {};
+-
+-    string_view suffix(parsed.ptr, size_t(end - parsed.ptr));
++        (!binary && text.find_first_of(hex ? "pP" : "eE") != string::npos)) return {Form::noninteger};
++    BigInt magnitude = 0;
++    auto cursor = start;
++    for (; cursor != end; ++cursor) {
++        char c = *cursor;
++        int digit = c >= '0' && c <= '9' ? c-'0' : c >= 'a' && c <= 'f' ? c-'a'+10 : c >= 'A' && c <= 'F' ? c-'A'+10 : base;
++        if (digit >= base) break;
++        magnitude = magnitude * base + digit;
++        if (magnitude != 0 && boost::multiprecision::msb(magnitude) >= modelBitLimit) return {};
++    }
++    if (cursor == start) return {};
++    string_view suffix(cursor, size_t(end - cursor));
+     bool uns = suffix.starts_with("u") || suffix.starts_with("U") || suffix.ends_with("u") ||
+                suffix.ends_with("U");
+     if (suffix.starts_with("u") || suffix.starts_with("U"))
+@@ -130,8 +139,8 @@ Evaluation number(string text) {
+     else if (uns)
+         suffix.remove_suffix(1);
+     if (suffix == "wb" || suffix == "WB") {
+-        auto width = std::max(uns ? 1u : 2u, unsigned(std::bit_width(magnitude)) + !uns);
+-        if (width > 64) return {};
++        auto width = std::max(uns ? 1u : 2u, (magnitude == 0 ? 0u : unsigned(boost::multiprecision::msb(magnitude)+1)) + !uns);
++        if (width > modelBitLimit) return {};
+         return integer({Rank::bitInt, uns, width}, Integer(magnitude));
+     }
+ 
+@@ -184,9 +193,9 @@ Evaluation shift(sh_id id, string_view op, Integer left, Integer right, Type typ
+         return invalid(id, "left shift of a negative value in constant expression");
+     if (!type.width || right.magnitude >= type.width || left.negative) return integer(type);
+     auto a = left.magnitude;
+-    auto b = right.magnitude;
++    auto b = right.magnitude.convert_to<unsigned>();
+     if (op == ">>") return integer(type, Integer(a >> b));
+-    return arithmetic(id, type, Integer(a << b), a > (UINT64_MAX >> b));
++    return arithmetic(id, type, Integer(a << b));
+ }
+ 
+ bool comparison(string_view op) {
+@@ -205,16 +214,18 @@ bool compare(string_view op, Integer left, Integer right) {
+     return !less;
+ }
+ 
+-Integer fromBits(uint64_t bits, Type type) {
++Integer fromBits(BigInt bits, Type type) {
+     bits &= mask(type.width);
+-    if (!type.uns && (bits & (uint64_t(1) << (type.width - 1))))
+-        return Integer((uint64_t(0) - bits) & mask(type.width), true);
++    if (!type.uns && (bits & weighstone::ccint::power_of_two(type.width - 1)))
++        return Integer(BigInt(-bits) & mask(type.width), true);
+     return Integer(bits);
+ }
+ 
+ class Constants {
+     const Tree &tree;
+     const SemanticReport &report;
++    SemanticFacts &facts;
++    mutable std::map<sh_id, Evaluation> exactConstants;
+ 
+     Type specifierType(sh_id id, unsigned depth) const {
+         unsigned longs = 0, bitWidth = 0;
+@@ -224,7 +235,7 @@ class Constants {
+             const auto &spec = tree.nodes[child];
+             if (spec.kind != "specifier") return {};
+             string_view word = spec.text;
+-            if (word == "const" || word == "volatile") continue;
++            if (word == "const" || word == "volatile" || word == "constexpr" || word == "static" || word == "register") continue;
+             if (word == "unsigned")
+                 uns = true;
+             else if (word == "signed")
+@@ -244,8 +255,8 @@ class Constants {
+             else if (word == "_BitInt" && spec.children.size() == 1) {
+                 rank = Rank::bitInt;
+                 auto width = eval(spec.children.front(), true, depth);
+-                if (!width.value || width.value->negative || width.value->magnitude > 64) return {};
+-                bitWidth = unsigned(width.value->magnitude);
++                if (!width.value || width.value->negative || width.value->magnitude > modelBitLimit) return {};
++                bitWidth = width.value->magnitude.convert_to<unsigned>();
+             } else
+                 return {};
+         }
+@@ -305,18 +316,38 @@ class Constants {
+         if (!lhs || !rhs) return integer(type);
+         if (relation) return integer(intType, Integer(compare(op, *lhs, *rhs)));
+ 
++        // Exact bit-precise types use CCINT's explicit machine semantics. For
++        // standard types the minimum-width portable model remains conservative.
++        if (common.exact()) {
++            namespace cc = weighstone::ccint;
++            std::optional<cc::IntOp> operation;
++            if (op == "+") operation = cc::IntOp::add;
++            else if (op == "-") operation = cc::IntOp::sub;
++            else if (op == "*") operation = cc::IntOp::mul;
++            else if (op == "/") operation = cc::IntOp::div;
++            else if (op == "%") operation = cc::IntOp::rem;
++            else if (op == "&") operation = cc::IntOp::bit_and;
++            else if (op == "|") operation = cc::IntOp::bit_or;
++            else if (op == "^") operation = cc::IntOp::bit_xor;
++            if (operation) {
++                const cc::IntegerSemantics policy{common.width, common.uns ? cc::Signedness::unsigned_integer : cc::Signedness::signed_integer,
++                    common.uns ? cc::OverflowMode::wrapping : cc::OverflowMode::undefined, cc::ExceptionalMode::undefined};
++                auto r = cc::evaluate_integer(policy, *operation, cc::BitVector(common.width, lhs->bits()), cc::BitVector(common.width, rhs->bits()));
++                if (!r.defined()) return invalid(id, "signed integer overflow in constant expression");
++                return integer(type, fromBits(r.value->unsigned_value(), common));
++            }
++        }
+         auto a = lhs->magnitude;
+         auto b = rhs->magnitude;
+         if (op == "+" || op == "-") {
+             bool negRight = rhs->negative != (op == "-");
+             if (lhs->negative == negRight)
+-                return arithmetic(id, type, Integer(a + b, lhs->negative), b > UINT64_MAX - a);
++                return arithmetic(id, type, Integer(a + b, lhs->negative));
+             return arithmetic(id, type,
+                               a >= b ? Integer(a - b, lhs->negative) : Integer(b - a, negRight));
+         }
+         if (op == "*")
+-            return arithmetic(id, type, Integer(a * b, lhs->negative != rhs->negative),
+-                              b && a > UINT64_MAX / b);
++            return arithmetic(id, type, Integer(a * b, lhs->negative != rhs->negative));
+         if (op == "/" || op == "%") {
+             auto quotient = arithmetic(id, type, Integer(a / b, lhs->negative != rhs->negative));
+             if (op == "/" || !quotient.value) return quotient;
+@@ -335,6 +366,27 @@ class Constants {
+             auto type = typeName(child, depth);
+             if (type.rank == Rank::character || type.rank == Rank::plainChar)
+                 return integer({}, Integer(1));
++            if (op == "sizeof") {
++                // The selected profile specifies storage widths for ordinary
++                // integers, but not bool/_BitInt padding or ABI alignments.
++                unsigned bits = type.rank == Rank::shortInt ? facts.target.short_bits :
++                    type.rank == Rank::int_ ? facts.target.int_bits :
++                    type.rank == Rank::longInt ? facts.target.long_bits :
++                    type.rank == Rank::longLong ? facts.target.long_long_bits : 0;
++                if (bits && facts.target.char_bits && bits % facts.target.char_bits == 0) {
++                    const auto bytes = bits / facts.target.char_bits;
++                    if (facts.target.char_bits == 8) {
++                        // Firestone's layout is in octets. Scalar padding is
++                        // already included in the profile's type width; avoid
++                        // imposing its generic ABI alignment on C's layout.
++                        firestone::type::LayoutPolicy policy;
++                        policy.maximum_scalar_alignment = 1;
++                        auto layout = firestone::type::layout(firestone::type::Type::atomic(firestone::ir::Type::integer(bits)), policy);
++                        return integer({}, Integer(layout.size));
++                    }
++                    return integer({}, Integer(bytes));
++                }
++            }
+             if (type.width) return integer({});
+             return {};
+         }
+@@ -365,6 +417,18 @@ class Constants {
+             (node.kind == "unary" && (node.text == "++" || node.text == "--")))
+             return live ? invalid(id, "evaluated assignment, call, or update in constant expression")
+                         : Evaluation{};
++        if (node.kind == "identifier") {
++            if (auto declaration = facts.declarations.find(id); declaration != facts.declarations.end())
++                if (auto found = exactConstants.find(declaration->second); found != exactConstants.end()) {
++                    auto result = found->second;
++                    if (!live) result.value.reset();
++                    return result;
++                }
++            if (auto it = facts.namedIntegerValues.find(id); it != facts.namedIntegerValues.end())
++                return integer({}, live ? std::optional<Integer>{Integer(it->second.first, it->second.second)} : std::nullopt);
++            if (facts.runtimeIdentifiers.contains(id))
++                return live ? invalid(id, "evaluated nonconstant integer object in constant expression") : Evaluation{};
++        }
+         if (node.kind == "number") return number(node.text);
+         if (node.kind == "character") return character(node.text);
+         if (node.kind == "constant") {
+@@ -423,7 +487,12 @@ class Constants {
+         auto expression = *child++;
+         auto value =
+             requireInteger(expression, "static assertion requires an integer constant expression");
+-        if (!value || value->magnitude) return;
++        if (value && value->magnitude) return;
++        if (!value) {
++            auto known = facts.constantTruth.find(expression);
++            if (known == facts.constantTruth.end()) { facts.incomplete = true; return; }
++            if (known->second) return;
++        }
+         string message = "static assertion failed";
+         if (child != node.children.end()) {
+             message += ": ";
+@@ -449,6 +518,7 @@ class Constants {
+                 const auto &item = tree.nodes[child];
+                 return item.kind == "specifier" && item.text == "unsigned";
+             });
++            if (value->magnitude > modelBitLimit) report(expression, "_BitInt width exceeds the 4096-bit semantic model limit");
+             if (value->negative || value->magnitude < (uns ? 1u : 2u))
+                 report(expression, uns ? "unsigned _BitInt width must be at least 1"
+                                        : "signed _BitInt width must be at least 2");
+@@ -457,11 +527,46 @@ class Constants {
+             auto value =
+                 requireInteger(expression, "alignment requires an integer constant expression");
+             if (value &&
+-                (value->negative || (value->magnitude && !std::has_single_bit(value->magnitude))))
++                (value->negative || (value->magnitude && (value->magnitude & (value->magnitude - 1)) != 0)))
+                 report(expression, "alignment must be zero or a positive power of two");
+         }
+     }
+ 
++    void rememberExactConstants(const Node &decl) const {
++        sh_id specs = SH_NONE;
++        bool constexprObject = false;
++        for (auto id : decl.children) if (tree.nodes[id].kind == "specifiers") {
++            specs = id;
++            for (auto spec : tree.nodes[id].children)
++                if (tree.nodes[spec].kind == "specifier" && tree.nodes[spec].text == "constexpr") constexprObject = true;
++        }
++        if (!constexprObject || specs == SH_NONE) return;
++        auto type = specifierType(specs, 0);
++        if (!type.exact()) return;
++        for (auto id : decl.children) {
++            const auto &binding = tree.nodes[id];
++            if (binding.kind != "binding") continue;
++            bool simple = true;
++            sh_id initializer = SH_NONE;
++            for (auto child : binding.children) {
++                const auto &part = tree.nodes[child];
++                if (part.kind == "declarator") simple &= std::all_of(part.children.begin(), part.children.end(), [&](sh_id item) {
++                    return tree.nodes[item].kind == "name";
++                });
++                else if (part.kind != "attribute" && part.kind != "asm-name") initializer = child;
++            }
++            if (!simple || initializer == SH_NONE || tree.nodes[initializer].kind == "initializer") continue;
++            auto value = eval(initializer);
++            if (value.value) {
++                if (type.rank != Rank::boolean && !fits(type, *value.value)) {
++                    report(initializer, "constexpr integer initializer is not representable in its declared type");
++                    continue;
++                }
++                exactConstants.insert_or_assign(id, integer(type, convert(*value.value, type)));
++            } else if (value.form != Form::invalid) facts.incomplete = true;
++        }
++    }
++
+     void staticInitializers(const Node &decl, bool fileScope) const {
+         bool needsConstant = fileScope;
+         for (auto id : decl.children) {
+@@ -507,6 +612,7 @@ class Constants {
+         if (node.kind == "static-assert") {
+             staticAssert(node);
+         } else if (node.kind == "declaration" && parent != SH_NONE) {
++            rememberExactConstants(node);
+             staticInitializers(node, tree.nodes[parent].kind == "translation-unit");
+         } else if (node.kind == "array") {
+             for (auto child : node.children) {
+@@ -531,7 +637,11 @@ class Constants {
+                 for (auto child : tree.nodes[parent].children) {
+                     if (tree.nodes[child].kind != "specifiers") continue;
+                     auto type = specifierType(child, 0);
+-                    if (type.exact() && value->magnitude > type.width)
++                    unsigned bits = type.exact() ? type.width :
++                        type.rank == Rank::character || type.rank == Rank::plainChar ? facts.target.char_bits :
++                        type.rank == Rank::shortInt ? facts.target.short_bits : type.rank == Rank::int_ ? facts.target.int_bits :
++                        type.rank == Rank::longInt ? facts.target.long_bits : type.rank == Rank::longLong ? facts.target.long_long_bits : 0;
++                    if (bits && value->magnitude > bits)
+                         report(width, "bit-field width exceeds the width of its type");
+                     break;
+                 }
+@@ -556,7 +666,7 @@ class Constants {
+     }
+ 
+   public:
+-    Constants(const Tree &tree, const SemanticReport &report) : tree(tree), report(report) {}
++    Constants(const Tree &tree, const SemanticReport &report, SemanticFacts &facts) : tree(tree), report(report), facts(facts) {}
+ 
+     void run() const {
+         if (tree.root == SH_NONE) return;
+@@ -574,6 +684,6 @@ class Constants {
+ };
+ } // namespace
+ 
+-void sh_semantic_constants(const Tree &tree, const SemanticReport &report) {
+-    Constants(tree, report).run();
++void sh_semantic_constants(const Tree &tree, const SemanticReport &report, SemanticFacts &facts) {
++    Constants(tree, report, facts).run();
+ }
+diff --git a/cornerstone/Shiba30/src/semantic_control.cpp b/cornerstone/Shiba30/src/semantic_control.cpp
+index eb3df385f780b3d2fce8b88379b5d00a9b5dc893..23f9ed806286b4b1b8e4535b4a6db471b691749e 100644
+--- a/cornerstone/Shiba30/src/semantic_control.cpp
++++ b/cornerstone/Shiba30/src/semantic_control.cpp
+@@ -1,5 +1,7 @@
+ #include "semantic.hpp"
+ #include "condition.hpp"
++#include <Weighstone/CCINT/IntegerSemantics.hpp>
++#include <Weighstone/CCINT/ConstantFold.hpp>
+ #include <limits>
+ #include <optional>
+ 
+@@ -18,52 +20,55 @@ struct Integer {
+ 
+ using Value = std::optional<Integer>;
+ 
+-unsigned width(Type type) {
++struct IntegerModel {
++    sh_semantic_target target;
++    explicit IntegerModel(sh_semantic_target target) : target(target) {}
++unsigned width(Type type) const {
+     switch (type) {
+         case Type::boolean: return 1;
+-        case Type::plainChar: case Type::schar: case Type::uchar: return CHAR_BIT;
+-        case Type::shortInt: case Type::ushort: return std::numeric_limits<unsigned short>::digits;
+-        case Type::sint: case Type::uint: return std::numeric_limits<unsigned int>::digits;
+-        case Type::slong: case Type::ulong: return std::numeric_limits<unsigned long>::digits;
+-        case Type::sllong: case Type::ullong: return std::numeric_limits<unsigned long long>::digits;
++        case Type::plainChar: case Type::schar: case Type::uchar: return target.char_bits;
++        case Type::shortInt: case Type::ushort: return target.short_bits;
++        case Type::sint: case Type::uint: return target.int_bits;
++        case Type::slong: case Type::ulong: return target.long_bits;
++        case Type::sllong: case Type::ullong: return target.long_long_bits;
+         default: return 0;
+     }
+ }
+ 
+-bool unsignedType(Type type) {
++bool unsignedType(Type type) const {
+     return type == Type::boolean || type == Type::uchar || type == Type::ushort ||
+            type == Type::uint || type == Type::ulong || type == Type::ullong ||
+-           (type == Type::plainChar && CHAR_MIN == 0);
++           (type == Type::plainChar && !target.char_is_signed);
+ }
+ 
+-uint64_t mask(Type type) {
++uint64_t mask(Type type) const {
+     auto bits = width(type);
+     return bits >= 64 ? UINT64_MAX : (uint64_t{1} << bits) - 1;
+ }
+ 
+-uint64_t maxValue(Type type) {
++uint64_t maxValue(Type type) const {
+     return unsignedType(type) ? mask(type) : mask(type) >> 1;
+ }
+ 
+-bool negative(Integer value) {
++bool negative(Integer value) const {
+     return !unsignedType(value.type) && value.bits > maxValue(value.type);
+ }
+ 
+-uint64_t extended(Integer value) {
++uint64_t extended(Integer value) const {
+     return negative(value) ? value.bits | ~mask(value.type) : value.bits;
+ }
+ 
+-Integer convert(Integer value, Type type) {
++Integer convert(Integer value, Type type) const {
+     return {type, type == Type::boolean ? value.bits != 0 : extended(value) & mask(type)};
+ }
+ 
+-Type promote(Type type) {
++Type promote(Type type) const {
+     if (type >= Type::boolean && type < Type::sint)
+-        return maxValue(type) <= INT_MAX ? Type::sint : Type::uint;
++        return maxValue(type) <= maxValue(Type::sint) ? Type::sint : Type::uint;
+     return type;
+ }
+ 
+-Type commonType(Type lhs, Type rhs) {
++Type commonType(Type lhs, Type rhs) const {
+     lhs = promote(lhs);
+     rhs = promote(rhs);
+     if (lhs > rhs) std::swap(lhs, rhs);
+@@ -72,13 +77,13 @@ Type commonType(Type lhs, Type rhs) {
+     return rhs;
+ }
+ 
+-bool floatingLiteral(string_view text) {
++bool floatingLiteral(string_view text) const {
+     if (text.starts_with("0b") || text.starts_with("0B")) return false;
+     return text.find_first_of(text.starts_with("0x") || text.starts_with("0X")
+                                   ? ".pP" : ".eE") != string_view::npos;
+ }
+ 
+-bool singleOrdinaryCharacter(string_view spelling) {
++bool singleOrdinaryCharacter(string_view spelling) const {
+     // The preprocessing decoder packs multicharacter constants and decodes
+     // non-ASCII source characters without knowing the execution encoding.
+     auto body = spelling.substr(1, spelling.size() - 2);
+@@ -91,7 +96,7 @@ bool singleOrdinaryCharacter(string_view spelling) {
+     return body.size() <= 3 && body.find_first_not_of("01234567") == string_view::npos;
+ }
+ 
+-Value integerLiteral(const Node &node) {
++Value integerLiteral(const Node &node) const {
+     if (node.kind == "character" && node.text.starts_with("'") &&
+         !singleOrdinaryCharacter(node.text))
+         return {};
+@@ -131,7 +136,7 @@ Value integerLiteral(const Node &node) {
+     return {};
+ }
+ 
+-Value binaryValue(string_view op, Integer left, Integer right) {
++Value binaryValue(string_view op, Integer left, Integer right) const {
+     if (op == "<<" || op == ">>") {
+         auto type = promote(left.type);
+         auto x = convert(left, type);
+@@ -157,38 +162,24 @@ Value binaryValue(string_view op, Integer left, Integer right) {
+     if (op == "|") return Integer{type, x | y};
+     if (op == "^") return Integer{type, x ^ y};
+ 
+-    uint64_t result;
+-    if (unsignedType(type)) {
+-        if (op == "+") result = x + y;
+-        else if (op == "-") result = x - y;
+-        else if (op == "*") result = x * y;
+-        else if (op == "/" && y) result = x / y;
+-        else if (op == "%" && y) result = x % y;
+-        else return {};
+-    } else {
+-        auto a = int64_t(extended(lhs));
+-        auto b = int64_t(extended(rhs));
+-        int64_t maximum = maxValue(type), minimum = -maximum - 1;
+-        if (op == "+") {
+-            if (b > 0 ? a > maximum - b : a < minimum - b) return {};
+-            result = uint64_t(a + b);
+-        } else if (op == "-") {
+-            if (b > 0 ? a < minimum + b : a > maximum + b) return {};
+-            result = uint64_t(a - b);
+-        } else if (op == "*") {
+-            if (a > 0 && (b > maximum / a || b < minimum / a)) return {};
+-            if (a < 0 && (b < maximum / a || (b > 0 && a < minimum / b))) return {};
+-            result = uint64_t(a * b);
+-        } else {
+-            if (!b || (a == minimum && b == -1)) return {};
+-            if (op == "/") result = uint64_t(a / b);
+-            else if (op == "%") result = uint64_t(a % b);
+-            else return {};
+-        }
+-    }
+-    return Integer{type, result & mask(type)};
++    namespace cc = weighstone::ccint;
++    std::optional<cc::IntOp> operation;
++    if (op == "+") operation = cc::IntOp::add;
++    else if (op == "-") operation = cc::IntOp::sub;
++    else if (op == "*") operation = cc::IntOp::mul;
++    else if (op == "/") operation = cc::IntOp::div;
++    else if (op == "%") operation = cc::IntOp::rem;
++    if (!operation || !width(type)) return {};
++    const cc::IntegerSemantics semantics{width(type), unsignedType(type) ? cc::Signedness::unsigned_integer : cc::Signedness::signed_integer,
++        unsignedType(type) ? cc::OverflowMode::wrapping : cc::OverflowMode::undefined,
++        cc::ExceptionalMode::undefined};
++    const auto result = cc::evaluate_integer(semantics, *operation, cc::BitVector(width(type), x), cc::BitVector(width(type), y));
++    if (!result.defined()) return {};
++    return Integer{type, result.value->unsigned_value().convert_to<uint64_t>()};
+ }
+ 
++};
++
+ struct Binding {
+     Type type = Type::unknown;
+     bool namedConstant = false;
+@@ -220,7 +211,7 @@ struct Switch {
+     std::set<std::pair<bool, uint64_t>> cases;
+ };
+ 
+-class Control {
++class Control : private IntegerModel {
+     const Tree &tree;
+     const SemanticReport &report;
+     SemanticFacts &facts;
+@@ -491,15 +482,23 @@ class Control {
+                 for (auto bound : node(type).children)
+                     if (node(bound).kind == "vla" || (!enumInDeclarator && runtime(bound)))
+                         info.vm = true;
+-        if (info.vm && decl != SH_NONE && !binding.text.empty() && scopeEnd)
+-            activeVm = Range{node(decl).end, scopeEnd};
++        if (info.vm && decl != SH_NONE && !binding.text.empty()) {
++            if (!scopeEnd) report(decl, "variably modified type must have block or function prototype scope");
++            else activeVm = Range{node(decl).end, scopeEnd};
++        }
+         auto key = identifier_key(binding.text);
+         if (!binding.text.empty()) scopes.back()[key] = info;
+         for (auto child : binding.children) {
+             if (child == decl || child == specs) continue;
+             if (!alias && info.namedConstant && width(info.type) &&
+                 !one(node(child).kind, {"attribute", "asm-name"}) && !declaresEnumerator(child))
+-                if (auto value = evaluate(child)) info.value = convert(*value, info.type);
++                if (auto value = evaluate(child)) {
++                    auto converted = convert(*value, info.type);
++                    if (info.type != Type::boolean &&
++                        (negative(converted) != negative(*value) || extended(converted) != extended(*value)))
++                        report(child, "constexpr integer initializer is not representable in its declared type");
++                    else info.value = converted;
++                }
+             walk(child);
+         }
+         if (!binding.text.empty()) scopes.back()[std::move(key)] = info;
+@@ -642,6 +641,8 @@ class Control {
+                 if (part.kind == "for-test" && !part.children.empty()) test = part.children.front();
+             }
+             auto checkTest = [&] {
++                if (test != SH_NONE && !declaresEnumerator(test))
++                    if (auto value = evaluate(test)) facts.constantTruth[test] = value->bits != 0;
+                 auto type = test == SH_NONE || declaresEnumerator(test)
+                                 ? Type::unknown : expressionType(test);
+                 if (kind == "switch" && nonInteger(type))
+@@ -725,15 +726,35 @@ class Control {
+ 
+   public:
+     Control(const Tree &tree, const SemanticReport &report, SemanticFacts &facts)
+-        : tree(tree), report(report), facts(facts) {}
++        : IntegerModel(facts.target), tree(tree), report(report), facts(facts) {}
+ 
+     void walk(sh_id root) {
+         Ids pending{root};
+         while (!pending.empty()) {
+             auto id = pending.back();
+             pending.pop_back();
++            const auto &entry = node(id);
++            if (entry.kind == "identifier") {
++                if (const auto *binding = lookup(entry.text)) {
++                    if (binding->namedConstant && binding->value) {
++                        const auto value = *binding->value;
++                        const bool neg = negative(value);
++                        facts.namedIntegerValues[id] = {neg ? uint64_t(0) - extended(value) : value.bits, neg};
++                    } else if (!binding->namedConstant && width(binding->type)) {
++                        facts.runtimeIdentifiers.insert(id);
++                    }
++                }
++            }
++            if (entry.kind == "static-assert") {
++                for (auto part : entry.children) {
++                    if (node(part).kind == "attribute") continue;
++                    if (!declaresEnumerator(part)) if (auto value = evaluate(part))
++                        facts.constantTruth[part] = value->bits != 0;
++                    break;
++                }
++            }
+             if (walkScoped(id)) continue;
+-            const auto &children = node(id).children;
++            const auto &children = entry.children;
+             pending.insert(pending.end(), children.rbegin(), children.rend());
+         }
+     }
+diff --git a/cornerstone/Shiba30/src/semantic_flow.cpp b/cornerstone/Shiba30/src/semantic_flow.cpp
+index 24393e97f02125b8a8496f24e1573639350601f0..7d19e4c9bad1e68be6344c3363efb32a5dfbdaf8 100644
+--- a/cornerstone/Shiba30/src/semantic_flow.cpp
++++ b/cornerstone/Shiba30/src/semantic_flow.cpp
+@@ -2,6 +2,7 @@
+ #include "tokens.hpp"
+ #include "wetstone/dataflow-analysis/SCCP.hpp"
+ #include "wetstone/path-analysis/Ctrlflow.hpp"
++#include "firestone/libsema/ReturnPathCheck.hpp"
+ 
+ namespace {
+ namespace ir = wetstone::ir;
+@@ -70,7 +71,26 @@ class Flow {
+         std::reverse(cfg.blocks.begin(), cfg.blocks.end());
+         if (!wetstone::path::reachable(cfg).contains(end)) return false;
+         const auto flow = wetstone::df::sccp(cfg, maxIterations);
+-        return flow.converged && flow.executable.contains(end);
++        if (!flow.converged || !flow.executable.contains(end)) return false;
++        // Lower only feasible SCCP edges into Firestone's structural return
++        // checker. Opaque branch edges remain possible. The synthetic end is
++        // intentionally unterminated; the real return block has Return.
++        firestone::ir::ControlFlowGraph reachability;
++        std::map<BlockId, firestone::ir::BlockId> blocks;
++        for (auto id : flow.executable) blocks[id] = reachability.create_block();
++        reachability.set_entry(blocks.at(cfg.entry));
++        for (auto id : flow.executable) {
++            if (id == end) continue;
++            if (id == returnBlock) { reachability.return_value(blocks.at(id)); continue; }
++            vector<firestone::ir::BlockId> targets;
++            for (const auto &[from, to] : flow.edges)
++                if (from == id) targets.push_back(blocks.at(to));
++            if (targets.size() == 1) reachability.jump(blocks.at(id), targets[0]);
++            else if (targets.size() == 2) reachability.branch(blocks.at(id), firestone::ir::Operand::constant(0, firestone::ir::Type::boolean()), targets[0], targets[1]);
++        }
++        for (const auto &diagnostic : firestone::sema::check_return_paths(reachability))
++            if (diagnostic.node == blocks.at(end)) return true;
++        return false;
+     }
+ 
+   private:
+@@ -118,6 +138,10 @@ class Flow {
+         if (depth == maxDepth || id >= tree.nodes.size()) return false;
+         const auto &node = tree.nodes[id];
+         const auto &children = node.children;
++        if (auto found = facts.constantTruth.find(id); found != facts.constantTruth.end()) {
++            emit(at, Opcode::Branch, {Operand::constant(found->second)}, {yes, no});
++            return true;
++        }
+         if (children.size() == 1) {
+             if (node.kind == "group") return test(children[0], at, yes, no, depth + 1);
+             if (node.kind == "unary" && node.text == "!")
+diff --git a/cornerstone/Shiba30/src/semantic_types.cpp b/cornerstone/Shiba30/src/semantic_types.cpp
+index f5faf241fa5bdfd77ed23677e7d27617e92c3340..b110df1ed23e8fe52eafef6ecb1e95b30882db23 100644
+--- a/cornerstone/Shiba30/src/semantic_types.cpp
++++ b/cornerstone/Shiba30/src/semantic_types.cpp
+@@ -43,6 +43,8 @@ struct Record {
+     bool complete = false;
+     bool opaqueMembers = false;
+     bool constMember = false;
++    vector<sh_id> flexibleMembers;
++    vector<sh_id> memberIds;
+ };
+ 
+ const Type unknown{Form::unknown}, integer{Form::integer}, floating{Form::floating},
+@@ -54,11 +56,7 @@ const Type integerTypes[] = {
+     Type(Form::integer, "long"), Type(Form::integer, "unsigned long"),
+     Type(Form::integer, "long long"), Type(Form::integer, "unsigned long long"),
+ };
+-constexpr uint64_t integerLimits[] = {
+-    std::numeric_limits<int>::max(), std::numeric_limits<unsigned int>::max(),
+-    std::numeric_limits<long>::max(), std::numeric_limits<unsigned long>::max(),
+-    std::numeric_limits<long long>::max(), std::numeric_limits<unsigned long long>::max(),
+-};
++
+ 
+ enum class Null { no, maybe, yes };
+ enum class Lvalue { unknown, no, yes };
+@@ -102,46 +100,6 @@ bool scalar(Ty type) {
+ 
+ // Shiba30 uses host C integer widths. Leave enum, extended and bit-precise
+ // promotions unresolved when this table cannot establish their result.
+-size_t promotedIntegerIndex(Ty type) {
+-    if (type->form == Form::integer) {
+-        for (size_t i = 0; i < std::size(integerTypes); ++i)
+-            if (type->name == integerTypes[i].name) return i;
+-        if (one(type->name, {"bool", "signed char", "short"})) return 0;
+-        if (type->name == "char")
+-            return std::numeric_limits<char>::max() <= std::numeric_limits<int>::max() ? 0 : 1;
+-        if (type->name == "unsigned char")
+-            return std::numeric_limits<unsigned char>::max() <= integerLimits[0] ? 0 : 1;
+-        if (type->name == "unsigned short")
+-            return std::numeric_limits<unsigned short>::max() <= integerLimits[0] ? 0 : 1;
+-    }
+-    return std::size(integerTypes);
+-}
+-
+-Ty promotedInteger(Ty type) {
+-    if (one(type->name, {"_BitInt", "unsigned _BitInt"})) return type;
+-    auto index = promotedIntegerIndex(type);
+-    return index == std::size(integerTypes) ? &integer : &integerTypes[index];
+-}
+-
+-Ty commonArithmetic(Ty left, Ty right) {
+-    if (left->form == Form::floating || right->form == Form::floating) {
+-        if (left->form != Form::floating) return right;
+-        if (right->form != Form::floating || left->name == right->name) return left;
+-        for (const auto &family : {std::array<string_view, 3>{"float", "double", "long double"},
+-                                   std::array<string_view, 3>{"_Decimal32", "_Decimal64", "_Decimal128"}}) {
+-            auto a = std::find(family.begin(), family.end(), left->name);
+-            auto b = std::find(family.begin(), family.end(), right->name);
+-            if (a != family.end() && b != family.end()) return a > b ? left : right;
+-        }
+-        return &floating;
+-    }
+-    auto a = promotedIntegerIndex(left), b = promotedIntegerIndex(right);
+-    if (a > b) std::swap(a, b);
+-    if (b == std::size(integerTypes)) return &integer;
+-    // Signed and unsigned counterparts occupy adjacent slots.
+-    if (a % 2 && !(b % 2) && integerLimits[b] < integerLimits[a]) ++b;
+-    return &integerTypes[b];
+-}
+ 
+ bool floatingLiteral(string_view text) {
+     auto exp = text.starts_with("0x") || text.starts_with("0X") ? "pP" : "eE";
+@@ -231,6 +189,7 @@ struct Symbol {
+     Linkage linkage = Linkage::none;
+     bool threadLocal = false;
+     bool constantExpression = false;
++    sh_id declarationId = SH_NONE;
+ };
+ struct Scope {
+     std::map<string, Symbol> symbols;
+@@ -277,6 +236,56 @@ class Types {
+     Ty returnType = &unknown;
+     size_t depth = 0;
+ 
++    static uint64_t integerLimitFor(unsigned width, bool uns) {
++        if (!width || width > 64) return UINT64_MAX;
++        auto valueBits = width - !uns;
++        return valueBits == 64 ? UINT64_MAX : (uint64_t(1) << valueBits) - 1;
++    }
++    uint64_t integerLimit(size_t i) const {
++        unsigned width = i < 2 ? facts.target.int_bits : i < 4 ? facts.target.long_bits : facts.target.long_long_bits;
++        return integerLimitFor(width, i % 2 != 0);
++    }
++size_t promotedIntegerIndex(Ty type) {
++    if (type->form == Form::integer) {
++        for (size_t i = 0; i < std::size(integerTypes); ++i)
++            if (type->name == integerTypes[i].name) return i;
++        if (one(type->name, {"bool", "signed char", "short"})) return 0;
++        if (type->name == "char")
++            return integerLimitFor(facts.target.char_bits, !facts.target.char_is_signed) <= integerLimit(0) ? 0 : 1;
++        if (type->name == "unsigned char")
++            return integerLimitFor(facts.target.char_bits, true) <= integerLimit(0) ? 0 : 1;
++        if (type->name == "unsigned short")
++            return integerLimitFor(facts.target.short_bits, true) <= integerLimit(0) ? 0 : 1;
++    }
++    return std::size(integerTypes);
++}
++
++Ty promotedInteger(Ty type) {
++    if (one(type->name, {"_BitInt", "unsigned _BitInt"})) return type;
++    auto index = promotedIntegerIndex(type);
++    return index == std::size(integerTypes) ? &integer : &integerTypes[index];
++}
++
++Ty commonArithmetic(Ty left, Ty right) {
++    if (left->form == Form::floating || right->form == Form::floating) {
++        if (left->form != Form::floating) return right;
++        if (right->form != Form::floating || left->name == right->name) return left;
++        for (const auto &family : {std::array<string_view, 3>{"float", "double", "long double"},
++                                   std::array<string_view, 3>{"_Decimal32", "_Decimal64", "_Decimal128"}}) {
++            auto a = std::find(family.begin(), family.end(), left->name);
++            auto b = std::find(family.begin(), family.end(), right->name);
++            if (a != family.end() && b != family.end()) return a > b ? left : right;
++        }
++        return &floating;
++    }
++    auto a = promotedIntegerIndex(left), b = promotedIntegerIndex(right);
++    if (a > b) std::swap(a, b);
++    if (b == std::size(integerTypes)) return &integer;
++    // Signed and unsigned counterparts occupy adjacent slots.
++    if (a % 2 && !(b % 2) && integerLimit(b) < integerLimit(a)) ++b;
++    return &integerTypes[b];
++}
++
+     const Node &node(sh_id id) const { return tree.nodes[id]; }
+     sh_id child(sh_id id, string_view kind) const {
+         for (auto part : node(id).children)
+@@ -359,8 +368,29 @@ class Types {
+         previous = symbol;
+     }
+ 
++    void recordType(sh_id id, Ty type) {
++        if (type->form == Form::unknown) return;
++        SemanticTypeFact fact;
++        fact.readOnly = constObject(type);
++        while (type->form == Form::pointer || type->form == Form::array || type->form == Form::function) {
++            if (type->form == Form::pointer) ++fact.pointers;
++            if (type->form == Form::array && !fact.extent && type->size && *type->size <= SIZE_MAX)
++                fact.extent = static_cast<size_t>(*type->size);
++            type = type->inner;
++        }
++        if (type->form == Form::unknown) return;
++        fact.spelling = string(type->name);
++        if (!type->tag.empty()) fact.spelling += (fact.spelling.empty() ? "enum " : " ") + type->tag;
++        if (fact.spelling.empty()) return;
++        fact.isUnsigned = type->name.starts_with("unsigned");
++        facts.types.insert_or_assign(id, std::move(fact));
++    }
++
+     void bind(sh_id id, Symbol symbol) {
++        recordType(id, symbol.type);
+         if (node(id).text.empty()) return;
++        symbol.declarationId = id;
++        facts.declarations.insert_or_assign(id, id);
+         auto key = identifier_key(node(id).text);
+         auto [found, inserted] = scopes.back().symbols.try_emplace(key, symbol);
+         if (!inserted) {
+@@ -447,6 +477,13 @@ class Types {
+                 visit(part);
+             }
+         }
++        if (!enumeration && !definition.opaqueMembers) {
++            for (auto member : definition.flexibleMembers) {
++                if (spec.kind != "struct" || definition.memberOrder.size() < 2 ||
++                    definition.memberIds.empty() || definition.memberIds.back() != member)
++                    report(member, "flexible array member requires a structure with another named member and must be last");
++            }
++        }
+         // The tag is visible within its definition, but its members become
+         // available only after the closing brace. Keep the first definition
+         // if C23 repeats it: any valid repetition must describe the same type.
+@@ -617,8 +654,10 @@ class Types {
+             Ty type = declarator(decl, spec.type, !bodyScope);
+             if (implementationAttribute(part)) type = &unknown;
+             if (type->form == Form::noValue) {
+-                if (count == 1 && decl == SH_NONE && !spec.storage && !type->qualifiers)
++                if (count == 1 && decl == SH_NONE && !spec.storage && !type->qualifiers) {
++                    recordType(part, type);
+                     continue;
++                }
+                 report(part, "void must be the sole, unnamed parameter");
+                 type = &unknown;
+             }
+@@ -756,7 +795,7 @@ class Types {
+         for (size_t i = 2 * suffix.size(); i < std::size(integerTypes); ++i) {
+             bool candidateUnsigned = i % 2 != 0;
+             if ((uns ? candidateUnsigned : !literal.decimal || !candidateUnsigned) &&
+-                literal.magnitude <= integerLimits[i])
++                literal.magnitude <= integerLimit(i))
+                 return &integerTypes[i];
+         }
+         return &integer;
+@@ -838,6 +877,7 @@ class Types {
+         if (node(id).kind != "initializer") return visit(id);
+         Nesting guard(depth);
+         const auto &items = node(id).children;
++        if (scalar(type) && items.size() > 1) report(id, "excess elements in scalar initializer");
+         // A character array may be initialized by a string in optional braces.
+         if (type->form == Form::array && type->inner->form == Form::integer &&
+             one(type->inner->name, {"char", "signed char", "unsigned char"}) &&
+@@ -961,6 +1001,10 @@ class Types {
+             if (b.kind == "member") {
+                 if (type->form == Form::noValue || type->form == Form::function)
+                     report(binding, "member cannot have void or function type");
++                if (record) {
++                    record->memberIds.push_back(binding);
++                    if (type->form == Form::array && !type->bounded) record->flexibleMembers.push_back(binding);
++                }
+                 if (record && !b.text.empty()) {
+                     bool bitField = std::any_of(b.children.begin(), b.children.end(), [&](sh_id part) {
+                         return part != declId && node(part).kind != "attribute";
+@@ -1103,6 +1147,8 @@ class Types {
+     void increment(sh_id id, Value value) {
+         modifiable(id, value);
+         auto type = value.type;
++        if (type->form == Form::pointer && (incomplete(type->inner) || type->inner->form == Form::function))
++            report(id, "pointer arithmetic requires pointer to a complete object type");
+         if (type->form != Form::unknown &&
+             !(arithmetic(type) && !type->name.ends_with("_Complex")) &&
+             type->form != Form::pointer)
+@@ -1125,12 +1171,22 @@ class Types {
+         if (one(op, {"+", "-", "*", "/"})) {
+             if (arithmetic(left) && arithmetic(right))
+                 return commonArithmetic(left, right);
+-            if ((op == "+" || op == "-") && left->form == Form::pointer && integerType(right))
+-                return left;
+-            if (op == "+" && right->form == Form::pointer && integerType(left))
+-                return right;
+-            if (op == "-" && left->form == Form::pointer && right->form == Form::pointer)
++            auto validPointerArithmetic = [&](Ty pointer) {
++                auto pointee = pointer->inner;
++                if (pointee->form == Form::function || incomplete(pointee))
++                    report(id, "pointer arithmetic requires pointer to a complete object type");
++            };
++            if ((op == "+" || op == "-") && left->form == Form::pointer && integerType(right)) {
++                validPointerArithmetic(left); return left;
++            }
++            if (op == "+" && right->form == Form::pointer && integerType(left)) {
++                validPointerArithmetic(right); return right;
++            }
++            if (op == "-" && left->form == Form::pointer && right->form == Form::pointer) {
++                validPointerArithmetic(left); validPointerArithmetic(right);
++                if (incompatible(left->inner, right->inner, true)) report(id, "pointer subtraction requires compatible object types");
+                 return &integer;
++            }
+             report(id, "invalid operands to arithmetic operator");
+         }
+         return &unknown;
+@@ -1187,8 +1243,13 @@ class Types {
+         if (n.kind == "subscript" && parts.size() == 2) {
+             auto lhs = converted(left.type);
+             auto rhs = converted(visit(parts[1]).type);
+-            if (lhs->form == Form::pointer && integerType(rhs)) return {lhs->inner, Null::no, Lvalue::yes};
+-            if (rhs->form == Form::pointer && integerType(lhs)) return {rhs->inner, Null::no, Lvalue::yes};
++            auto pointee = lhs->form == Form::pointer && integerType(rhs) ? lhs->inner :
++                rhs->form == Form::pointer && integerType(lhs) ? rhs->inner : nullptr;
++            if (pointee) {
++                if (incomplete(pointee) || pointee->form == Form::function)
++                    report(id, "subscript requires pointer to a complete object type");
++                return {pointee, Null::no, Lvalue::yes};
++            }
+             if (lhs->form != Form::unknown && rhs->form != Form::unknown)
+                 report(id, "subscript requires a pointer and an integer");
+             return {};
+@@ -1223,8 +1284,10 @@ class Types {
+             id = node(id).children.front();
+         } while (expressionChain(id));
+         auto value = visit(id);
+-        for (auto part = pending.rbegin(); part != pending.rend(); ++part)
++        for (auto part = pending.rbegin(); part != pending.rend(); ++part) {
+             value = expressionTail(*part, value);
++            recordType(*part, value.type);
++        }
+         return value;
+     }
+ 
+@@ -1346,6 +1409,11 @@ class Types {
+     }
+ 
+     Value visit(sh_id id) {
++        auto value = visitImpl(id);
++        recordType(id, value.type);
++        return value;
++    }
++    Value visitImpl(sh_id id) {
+         Nesting guard(depth);
+         const auto &n = node(id);
+         const auto &parts = n.children;
+@@ -1354,6 +1422,8 @@ class Types {
+         } else if (n.kind == "identifier") {
+             checkInitializerReference(id);
+             const auto *symbol = lookup(n.text);
++            if (symbol && symbol->declarationId != SH_NONE)
++                facts.declarations.insert_or_assign(id, symbol->declarationId);
+             if (symbol && symbol->kind == SymbolKind::ordinary)
+                 return {symbol->type,
+                         symbol->constantExpression || symbol->type->form == Form::unknown
+@@ -1361,6 +1431,12 @@ class Types {
+                         symbol->type->form == Form::function ? Lvalue::no : Lvalue::yes};
+             if (symbol && symbol->kind == SymbolKind::enumerator)
+                 return {&integer, Null::maybe, Lvalue::no};
++            std::set<string> seen;
++            vector<string> visible;
++            for (auto scope = scopes.rbegin(); scope != scopes.rend(); ++scope)
++                for (const auto &[name, value] : scope->symbols)
++                    if (seen.insert(name).second && value.kind != SymbolKind::typedefName) visible.push_back(name);
++            facts.visibleNames.insert_or_assign(id, std::move(visible));
+             report(id, "undeclared identifier '" + n.text + "'");
+         } else if (n.kind == "number") {
+             if (floatingLiteral(n.text)) return {floatingType(n.text), Null::no, Lvalue::no};
+diff --git a/cornerstone/Shiba30/tests/c23_firestone.cpp b/cornerstone/Shiba30/tests/c23_firestone.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..468ba139e93852dedf4764484989db074d0f1738
+--- /dev/null
++++ b/cornerstone/Shiba30/tests/c23_firestone.cpp
+@@ -0,0 +1,38 @@
++#include "shiba30.h"
++#include "shiba30_semantic.h"
++#include <cstring>
++#include <iostream>
++#include <stdexcept>
++#include <string>
++#define CHECK(x) do { if (!(x)) throw std::runtime_error(std::string("c23_firestone line ") + std::to_string(__LINE__) + ": " #x); } while (false)
++static bool compile(sh_context *context,const char *source) {return sh_compile(context,source,std::strlen(source),"test.c",nullptr);}
++int main() {
++    auto *context = sh_new();
++    try {
++        CHECK(context);
++        CHECK(sh_set_semantic_analysis(context,1));
++        CHECK(compile(context,"enum E { first=2, second=first+1 }; constexpr int value=second; static_assert(value==3);"));
++        CHECK(!compile(context,"enum E { first=2, second=first+1 }; constexpr int value=second; static_assert(value==4);"));
++        CHECK(!compile(context,"int runtime; int constant=runtime;"));
++        CHECK(compile(context,"int runtime; int *address=&runtime;"));
++        CHECK(!compile(context,"int runtime; int array[runtime];"));
++        CHECK(compile(context,"void f(int n) { int array[n]; }"));
++        CHECK(compile(context,"static_assert(((unsigned _BitInt(65))1 << 64) != 0);"));
++        CHECK(!compile(context,"static_assert(((unsigned _BitInt(65))1 << 64) == 0);"));
++        CHECK(!compile(context,"constexpr unsigned _BitInt(65) big = ((unsigned _BitInt(65))1 << 64); static_assert(big==0);"));
++        CHECK(!compile(context,"struct Only { int flexible[]; };"));
++        CHECK(!compile(context,"struct NotLast { int first; int flexible[]; int last; };"));
++        CHECK(compile(context,"struct Good { int count; int flexible[]; };"));
++        CHECK(!compile(context,"struct Oversize { unsigned int member:999; };"));
++        CHECK(!compile(context,"void *f(void *p) { return p + 1; }"));
++        CHECK(!compile(context,"int scalar = {1,2};"));
++        CHECK(!compile(context,"enum E { Negative=-1 }; int array[Negative];"));
++        CHECK(!compile(context,"int n; alignas(n) int object;"));
++        sh_semantic_target profile{8,16,16,32,64,32,1};
++        CHECK(sh_semantic_set_target(context,&profile));
++        CHECK(compile(context,"static_assert(sizeof(int)==2); static_assert(sizeof(long)==4);"));
++        CHECK(!compile(context,"static_assert(sizeof(int)==4);"));
++        CHECK(!compile(context,"enum E { A=1 }; void f(void) { int A=1; static_assert(A); }"));
++        sh_free(context);
++    } catch (const std::exception &error) {std::cerr << error.what() << ": " << (context ? sh_error(context) : "no context") << '\n'; if(context) sh_free(context); return 1;}
++}

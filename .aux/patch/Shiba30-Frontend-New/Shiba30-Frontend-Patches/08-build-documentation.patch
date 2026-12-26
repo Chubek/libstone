@@ -1,0 +1,312 @@
+diff --git a/cornerstone/Shiba30/CMakeLists.txt b/cornerstone/Shiba30/CMakeLists.txt
+index 6b03f84ea916f2767d78034d806160977b6e16e5..ed15c28cd5c250fa6d3beea6b81bac3cad5c19ab 100644
+--- a/cornerstone/Shiba30/CMakeLists.txt
++++ b/cornerstone/Shiba30/CMakeLists.txt
+@@ -83,13 +83,14 @@ configure_file(src/config.hpp.in config.hpp @ONLY)
+ add_library(shiba30 SHARED
+   src/core.cpp src/parser.cpp src/preprocess.cpp src/tokens.cpp src/pipeline.cpp
+   src/semantic.cpp src/semantic_types.cpp src/semantic_control.cpp src/semantic_constants.cpp
+-  src/semantic_flow.cpp
++  src/semantic_flow.cpp src/diagnostics.cpp src/repair.cpp
+   src/render.cpp src/events.c src/lshiba30.cpp src/lshiba30pp.cpp src/lua_library.cpp)
+ add_library(Shiba30::shiba30 ALIAS shiba30)
+ set_target_properties(shiba30 PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+ target_include_directories(shiba30 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+ # The analyzer consumes Wetstone's header-only CFG algorithms.
+-target_include_directories(shiba30 SYSTEM PRIVATE "${shiba30_repo}")
++target_include_directories(shiba30 SYSTEM PRIVATE "${shiba30_repo}"
++  "${shiba30_repo}/weighstone/include" "${shiba30_repo}/third_party/boost/include")
+ target_link_libraries(shiba30 PRIVATE shiba30_lua shiba30_tcl Tourchstone::dynload)
+ 
+ foreach(target IN ITEMS shiba30_lua shiba30)
+@@ -174,6 +175,7 @@ install(TARGETS shiba30 shiba30_app EXPORT Shiba30Targets
+ install(TARGETS shiba30_lua shiba30_tcl ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+ install(FILES include/shiba30.h include/shiba30_app.h include/shiba30_lua.h
+   include/shiba30_pp.h include/shiba30_plugin.h include/shiba30_shard.h
++  include/shiba30_semantic.h include/shiba30_diag.h include/shiba30_repair.h
+   DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+ install(FILES "${shiba30_pipeline}" DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30")
+ install(DIRECTORY examples/contracts DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30/examples")
+@@ -195,6 +197,27 @@ install(FILES
+ 
+ if(SHIBA30_BUILD_TESTS)
+   enable_testing()
++  foreach(unit IN ITEMS c23_firestone diagnostics repair scripts_semantic semantic_providers advanced_repair firestone_front)
++    if(unit STREQUAL "scripts_semantic")
++      add_executable(shiba_${unit}_test tests/${unit}.c)
++      target_compile_features(shiba_${unit}_test PRIVATE c_std_11)
++    else()
++      add_executable(shiba_${unit}_test tests/${unit}.cpp)
++      target_compile_features(shiba_${unit}_test PRIVATE cxx_std_20)
++      target_include_directories(shiba_${unit}_test PRIVATE SDK/include)
++      if(MSVC)
++        target_compile_options(shiba_${unit}_test PRIVATE /UNDEBUG)
++      else()
++        target_compile_options(shiba_${unit}_test PRIVATE -UNDEBUG)
++      endif()
++      if(unit STREQUAL "advanced_repair" OR unit STREQUAL "firestone_front")
++        target_include_directories(shiba_${unit}_test SYSTEM PRIVATE
++          "${shiba30_repo}/firestone" "${shiba30_repo}/third_party/boost/include")
++      endif()
++    endif()
++    target_link_libraries(shiba_${unit}_test PRIVATE shiba30)
++    add_test(NAME shiba.${unit} COMMAND shiba_${unit}_test)
++  endforeach()
+   add_executable(shiba_contract_test tests/contracts.c)
+   target_compile_features(shiba_contract_test PRIVATE c_std_11)
+   target_link_libraries(shiba_contract_test PRIVATE shiba30)
+@@ -218,6 +241,7 @@ if(SHIBA30_BUILD_TESTS)
+     add_executable(shiba_${unit}_test "tests/${unit}.cpp")
+     target_compile_features(shiba_${unit}_test PRIVATE cxx_std_20)
+     target_include_directories(shiba_${unit}_test PRIVATE include)
++    target_include_directories(shiba_${unit}_test SYSTEM PRIVATE "${shiba30_repo}")
+     if(NOT unit STREQUAL "condition_standalone")
+       target_sources(shiba_${unit}_test PRIVATE src/tokens.cpp)
+       if(TARGET Firestone::lr)
+diff --git a/cornerstone/Shiba30/FRONTEND-SERVICES.md b/cornerstone/Shiba30/FRONTEND-SERVICES.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..14461e4a8551b23db1d83e268a9c6ea15dc2db16
+--- /dev/null
++++ b/cornerstone/Shiba30/FRONTEND-SERVICES.md
+@@ -0,0 +1,169 @@
++# Extensible frontend services
++
++Shiba30 is a frontend, not a native compiler/backend. A session owns a syntax
++tree, preprocessing and source provenance, a selected semantic provider,
++diagnostics and speculative code repairs. Consumers decide what to do with
++its results. Existing parse-only clients remain parse-only.
++
++## Model selection and lifecycle
++
++Include `<shiba30_semantic.h>` from C or `<shiba30/semantic.hpp>` from C++20.
++No native code generation or machine target is needed. The built-in provider
++is named `c23`; `sh_set_semantic_analysis(ctx,1)` preserves the old opt-in
++behavior and `sh_semantic_select(ctx,"c23")` explicitly selects it. A custom
++parser can select a custom provider instead. The direct prepared-C entry point
++still parses C, while `sh_compile` uses the session's selected parser.
++
++A provider runs synchronously on the immutable AST. It publishes types,
++resolved declaration identities and visible-name information via the C API.
++Additional named semantic rules run in registration order after the model,
++unless an earlier check rejected the input. They use the same publication
++interface. The default C23 model's four native services (binding/type
++checking, control constraints, constants/layout, and flow) can also be
++replaced independently with `sh_semantic_set_stage` or
++`session::semantic_stage`. Restoring a slot selects its shipped service.
++Replacement services are responsible for downstream facts; when they
++cannot establish a requirement they return INCOMPLETE. The native C23
++binder/type checker is combined to preserve declarator and scope semantics.
++Provider and rule user pointers are borrowed; the session owns
++the registry, not the associated user data. C++ session methods retain
++their callback objects. Callback errors cannot cross the C ABI. Provider
++callbacks are trusted and must not edit the AST or re-enter the compiler.
++Desugaring and AST transformations remain separate services.
++
++```cpp
++#include <shiba30/semantic.hpp>
++using namespace shiba30;
++int main() {
++    session s;
++    s.register_semantic_model("my-model", [](translation tree) {
++        for (auto id : tree.find("number")) {
++            sh_semantic_type type{"int", 0, 0, 0, 0, 0};
++            if (!sh_semantic_publish_type(tree.native(), id, &type))
++                return SH_SEMANTIC_INVALID;
++        }
++        // This demonstrates fact publication, not a complete language model.
++        return SH_SEMANTIC_INCOMPLETE;
++    }).set_semantic_model("my-model");
++    auto unit = s.parse("int x=1;");
++    semantic_model snapshot(unit);
++    return snapshot.status() == SH_SEMANTIC_INCOMPLETE ? 0 : 1;
++}
++```
++
++`sh_semantic_status` distinguishes not-run, checked, invalid, incomplete and
++stale. Checked means the selected model's implemented checks finished, **not**
++a guarantee of exhaustive C23 conformance. Incomplete means the provider
++explicitly could not establish a needed fact. For inspection tools, incomplete
++analysis can still produce syntax and partial semantic facts. Clients that
++require checked semantics must check the status. AST mutation invalidates
++the revision. Query APIs do not expose stale facts. A pipeline rechecks the
++current revision before adaptation/serialization and after analysis or
++transform passes. The initial extension-desugaring callbacks run once, not
++again for every revision. A C++ `semantic_model` is an owned projection of
++the native result, including types and resolved identity, rather than a second
++syntax-driven checker. Constructing it explicitly requests analysis when the
++session has only parsed. Explicit `sh_semantic_analyze` does not destroy the AST
++on rejection; failed normal compile/parse retains structured diagnostics but
++continues the existing behavior of clearing AST/output.
++
++The native C23 provider uses target integer widths, Weighstone CCINT exact
++integer computations, Firestone type layout helpers and LibSema return-path
++checking, and Wetstone control-flow analysis. Firestone types/IR do not by
++themselves represent C nominal tag identity, qualifiers, storage, declarators,
++and declaration namespaces; those C-specific rules live in the shipped
++provider. The scalar SDK type is intentionally a projection, not a complete
++C type encoding. Low-level semantic type spelling and identity are available
++through `sh_semantic_type_at` and `sh_semantic_declaration`.
++
++The target profile controls ordinary integer/pointer widths and plain char
++signedness, without requiring a target code emitter. Complex ABI-dependent
++record/union packing, bit-field placement, floating point formats, complete
++variadic/function compatibility, cross-unit linkage and arbitrary C23
++constant-expression rules are not comprehensively implemented. Exact
++bit-precise expression folding is bounded at 4096 bits; scoped named integer
++values used by the control checker are limited to its represented value
++domain. Treat unsupported or unmodeled facts conservatively.
++
++## Diagnostics and messages
++
++Include `<shiba30_diag.h>` or `<shiba30/diagnostic_engine.hpp>`.
++The C ABI exposes stable codes, severity, physical byte spans where known,
++logical file/line where available, a descriptor catalog and text/JSON
++rendering. LibDiag owns the versioned physical input snapshot, diagnostic
++registry, severity policy and rendering. Register a descriptor, configure
++its localized message templates and choose a locale. Templates support
++numbered arguments (`{0}`) and escaped braces; fallback is the English
++template, then the descriptor title. Explicit report messages are never
++silently rewritten. Clients may attach observers. Reporting errors remains
++independent of filtering, deduplication and output limits; user consumers may
++not recursively emit/mutate through the callback.
++
++Built-in lexical/syntax/preprocessing/semantic failures retain the previous
++`sh_error` compatibility interface. Structured records survive normal failed
++translations. They are reset before the next input. Semantic-origin records
++are invalidated on reanalysis. `sh_diag_report` and
++`sh_diag_report_message` expose the catalog to external components.
++`sh_semantic_emit` emits a diagnostic from a provider or script analysis
++pass, without needing a registered descriptor; its hard errors reject the
++translation. For registered descriptors, `sh_diag_report_details` and
++`diagnostic_engine::report_details` supply labels, contextual information,
++advice, concrete fixes, and mutually exclusive suggested alternatives.
++LibDiag binds each edit to the source snapshot and rejects conflicting or
++invalid edits before publication. Attached fixes become candidates of the
++built-in repair provider; rendering does not apply them. Use the same code
++across locales. Built-in constraints still
++stop at the first supported semantic error; the catalog is extensible but a
++complete localized catalog for all C23 errors is not shipped.
++
++AST offsets refer to prepared source. Physical spans are only attached for
++byte-identical input, or unambiguous identity-token mapping without
++directives, macros or splicing. Logical origin information is retained for
++other reports; macro expansion, generated code and includes are not guessed
++as editable original text. This is intentionally conservative pending full
++preprocessor spelling/expansion provenance.
++
++## Repairs
++
++Include `<shiba30_repair.h>` or `<shiba30/repair_engine.hpp>`.
++Built-in providers use LibRepair's rule bank for expected punctuation and
++scope-aware typo search. LibDiag owns candidate validation, ranking and
++transaction preview. A frontend replay validator reparses original and
++candidate text with equivalent built-in settings in a fresh context. It
++requires the target report to be removed and the candidate to have no errors;
++incomplete semantic validation is unknown. Configuration that cannot be
++faithfully replayed without running custom callbacks or obtaining resources
++is also unknown. Clients may add separate repair providers and validators;
++the library never auto-applies a candidate or writes files. Proof of intent
++or semantic equivalence requires additional evidence and is not implied by
++successful parsing. Results become stale after source or semantic revision
++changes. Preview explicitly, then let the embedding application decide
++whether to apply edits.
++
++```cpp
++#include <shiba30/diagnostic_engine.hpp>
++#include <shiba30/repair_engine.hpp>
++#include <iostream>
++using namespace shiba30;
++int main() {
++    session s;
++    s.semantics();
++    try { s.parse("int f(int value){return vaule;}", "demo.c"); }
++    catch (const error&) {
++        diagnostic_engine diagnostics(s.native());
++        repair_engine repairs(s);
++        if (!diagnostics.size()) return 1;
++        auto report = repairs.generate(0);
++        for (size_t i = 0; i < report.candidates.size(); ++i)
++            std::cout << report.candidates[i].explanation << "\n"
++                      << repairs.preview(i) << "\n";
++    }
++}
++```
++
++Additional extension APIs are described in [Semantic scripts](SEMANTIC-SCRIPTS.md)
++[Firestone frontend bridge](FIRESTONE-FRONT.md), and
++[Advanced repair providers](ADVANCED-REPAIR.md). The optional Firestone
++headers require the corresponding Firestone SDK includes in the consumer.
++The basic C and C++ frontend interfaces do not require exposing Firestone
++C++ types in Shiba30's public C ABI.
+diff --git a/cornerstone/Shiba30/README.md b/cornerstone/Shiba30/README.md
+index 898960be9517cc00a4a90dce399b019d3bfbfbcb..d3c2fd17306f7f38b5522076655a20e207ec6bf3 100644
+--- a/cornerstone/Shiba30/README.md
++++ b/cornerstone/Shiba30/README.md
+@@ -371,7 +371,11 @@ Run `shiba --analyze --sink memory input.c` to check a translation unit without
+ printing its AST. Without `--sink memory`, the normal output is produced if the
+ checks pass. The C SDK enables the same checks with
+ `sh_set_semantic_analysis(ctx, 1)`. Analysis runs immediately after parsing,
+-before custom analysis or transform passes, and needs the built-in C23 parser.
++before custom analysis or transform passes, and rechecks after AST mutations.
++The default model needs the built-in C23 parser; a replacement provider can be
++registered and selected through `shiba30_semantic.h`. See
++[Frontend services](FRONTEND-SERVICES.md) for semantic-provider, diagnostic,
++message and repair APIs.
+ ATX registrations can coexist with semantic analysis. When checks are enabled,
+ `SH_DESUGAR` passes run first, after initial AST contract validation. Each pass
+ must produce ordinary C AST nodes and preserve valid spans and tree structure.
+@@ -425,8 +429,9 @@ Opaque calls are modeled as possibly returning normally.
+ The checker tracks linkage within one translation unit, including `extern`
+ declarations that inherit visible internal linkage. Incompatible declarations
+ of a linked identifier in different scopes and mixed internal/external linkage
+-are warnings. Warnings go to the configured stderr stream and do not by
+-themselves fail compilation. A clean run does not mean all C23 constraints were
++are warnings. Warnings go to the configured stderr stream and the structured diagnostic
++engine; they do not normally fail compilation unless a warnings-as-errors
++policy is configured. A clean run does not mean all C23 constraints were
+ checked or all paths were modeled.
+ 
+ ## Scope and limits
+diff --git a/cornerstone/Shiba30/SDK/README.md b/cornerstone/Shiba30/SDK/README.md
+index 66fa008d4f1933df5b884270bcb22f668f4ff5cf..554cf9d88c20d8fd1b974287412b3f3e706edd5a 100644
+--- a/cornerstone/Shiba30/SDK/README.md
++++ b/cornerstone/Shiba30/SDK/README.md
+@@ -158,15 +158,15 @@ int main() {
+ 
+ - `declarations.hpp` copies an AST into a `syntax_snapshot`. IDs belong to that
+   snapshot. A subsequent parse on the same session leaves the copy intact.
+-- `symbols.hpp` resolves ordinary identifiers using nested scopes.
+-  `semantic.hpp` indexes simple bindings, function definitions and parameters,
+-  records identifier references, and reports unresolved names. Use
+-  `model.symbols().declaration_of(use)`, `model.references_to(decl)` and
+-  `model.type_of(id)`. A function definition's type query returns its result
+-  type. This syntactic index is separate from the C23 constraint checker.
+-  Complex declarators, typedef expansion, tag/member and enum namespaces,
+-  full conversions and linkage merging are outside its scope. Check
+-  `known()` before using a type.
++- `semantic.hpp` copies the native selected provider's semantic facts; it
++  no longer performs a second independent name/type analysis. Use
++  `model.symbols().declaration_of(use)`, `model.references_to(decl)`,
++  `model.type_fact(id)`, `model.type_of(id)` and `model.status()`. A function
++  definition's scalar projection represents its result type. Unsupported
++  projections remain unknown; check `known()`. Register replacement models
++  or additive rules with `session::register_semantic_model` and
++  `session::register_semantic_rule`, select with `set_semantic_model`.
++  See [Frontend services](../FRONTEND-SERVICES.md).
+ - `target.hpp`, `types.hpp` and `datalayout.hpp` model 8-bit bytes, conventional
+   integer widths, pointers, float/double, and simple fixed arrays. Choose
+   ILP32, LP64 (default), or LLP64 and a 4- or 8-byte wide scalar alignment.
+@@ -176,7 +176,12 @@ int main() {
+ - `source_manager.hpp` stores named byte buffers with one-based lines and byte
+   columns. `diagnostics.hpp` formats diagnostics and applies non-overlapping
+   edits to half-open byte ranges in the original buffer. Use prepared source
+-  for AST offsets. The snapshot does not retain preprocessor origin mappings.
++  for AST offsets. The legacy `diagnostics.hpp` convenience structures are
++  retained for compatibility. `diagnostic_engine.hpp` is the authoritative
++  LibDiag-backed record, policy, catalog and rendering API;
++  `repair_engine.hpp` registers providers and validators and previews ranked
++  candidate edits. The AST snapshot itself does not retain all expansion
++  provenance.
+ 
+ ### Control flow and dataflow
+ 

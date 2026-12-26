@@ -1,0 +1,433 @@
+diff --git a/cornerstone/Shiba30/SEMANTIC-SCRIPTS.md b/cornerstone/Shiba30/SEMANTIC-SCRIPTS.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..59db56d2783239b3676078d09183977149f68b4b
+--- /dev/null
++++ b/cornerstone/Shiba30/SEMANTIC-SCRIPTS.md
+@@ -0,0 +1,59 @@
++# Semantic scripting SDK
++
++Register an analysis script with `sh_lua_stage(context, SH_ANALYZE, script)`.
++When the selected semantic model has run, the local `lshiba30` table permits
++inspecting its published frontend facts and accumulated diagnostics. The
++script may emit an additional warning or error:
++
++```lua
++if lshiba30.semantic_status() == 1 then  -- SH_SEMANTIC_CHECKED
++    for id = 0, lshiba30.count() - 1 do
++        local ty = lshiba30.semantic_type(id)
++        if ty and ty.pointers > 2 then
++            lshiba30.semantic_emit(id, "project.deep_pointer",
++                                   "Review this pointer indirection", true)
++        end
++    end
++end
++```
++
++The example is a project-specific lint rule, not a C language constraint.
++The last argument is a Boolean: true produces a warning; false produces an
++error that rejects compilation. Only registered SH_ANALYZE Lua stage scripts
++may emit semantic diagnostics; ordinary directive/format/sink scripts are
++read-only. An error is a compiler diagnostic, not merely a Lua exception.
++
++| Lua query | Xtl query | Result |
++| --- | --- | --- |
++| `semantic_status()` | `shiba_semantic_status` | Numeric `sh_semantic_state` |
++| `semantic_revision()` | `shiba_semantic_revision` | Semantic fact revision |
++| `semantic_type(id)` | `shiba_semantic_type id` | Record with spelling, pointers, is_unsigned, read_only, has_extent, optional extent |
++| `semantic_declaration(id)` | `shiba_semantic_declaration id` | Declaration AST ID |
++| `semantic_visible(id)` | `shiba_semantic_visible id` | Visible names, list |
++| `diag_count()` | `shiba_diag_count` | Diagnostic count |
++| `diag(index)` | `shiba_diag index` | Diagnostic record |
++
++The Lua queries belong to `lshiba30`. Both bindings use zero-based AST IDs
++and diagnostic indices. Missing facts return nil in Lua and an empty result in
++Xtl; visible names are returned as lists. Record values in Xtl are
++dictionary-compatible lists, for example:
++
++```tcl
++if {[shiba_diag_count] > 0} {
++    set d [shiba_diag 0]
++    puts [dict get $d message]
++}
++```
++
++The diagnostic fields match `sh_diag_record`: code, message, severity, has_span,
++file, begin, end, line, byte_column, logical_file and logical_line. Physical
++span offsets and logical preprocessing locations are distinct. Missing strings
++are nil in Lua and empty in Xtl. Records copy all returned values into the
++interpreter, rather than borrowing compiler storage. Lua sizes exceeding its
++signed integer range are decimal strings.
++
++The Xtl adapter is a directive/format/sink bridge rather than an analysis-pass
++registry; these commands never mutate the compiler. Consult the current
++semantic status before interpreting facts. NOT_RUN, INCOMPLETE, INVALID or
++STALE are not equivalent to a checked result, and scripts must not infer facts
++that the current provider has not published.
+diff --git a/cornerstone/Shiba30/include/shiba30_lua.h b/cornerstone/Shiba30/include/shiba30_lua.h
+index 9f1a3aeacbdb7e655c0edce1f0de249ad8a1c02a..9a857b5d984c485e81281c6e8dce54d008456e82 100644
+--- a/cornerstone/Shiba30/include/shiba30_lua.h
++++ b/cornerstone/Shiba30/include/shiba30_lua.h
+@@ -17,6 +17,15 @@ extern "C" {
+  * Missing entries return nil. Node children form a dense one-based list of
+  * AST IDs. An instruction's origin is an AST node ID or nil.
+  *
++ * Semantic queries: semantic_status(), semantic_revision(), semantic_type(id),
++ * semantic_declaration(id), semantic_visible(id), diag_count(), diag(index).
++ * Status/severity values use the C enums in shiba30_semantic.h/shiba30_diag.h.
++ * Types and diagnostics are copied snapshots, invisible/unknown IDs return
++ * nil (visible names return a list). Wide unsigned sizes above the Lua signed
++ * integer range are decimal strings. Only SH_ANALYZE stage scripts can call
++ * semantic_emit(id, code, message, warningBoolean); emitted diagnostics are
++ * structured reports, and errors reject compilation independently of Lua pcall.
++ *
+  * Only SH_DESUGAR and SH_TRANSFORM may call rewrite(id, kind, text) or
+  * replace(id, kind, text, ...children), which preserves the node span.
+  * Only SH_ADAPT may call
+diff --git a/cornerstone/Shiba30/src/lshiba30.cpp b/cornerstone/Shiba30/src/lshiba30.cpp
+index 71ebda972e1c04b2ed034ac68ae6704b75c9555a..bc32ff8362c8e9373e66c0f18db692796a7a0b8e 100644
+--- a/cornerstone/Shiba30/src/lshiba30.cpp
++++ b/cornerstone/Shiba30/src/lshiba30.cpp
+@@ -2,9 +2,12 @@
+ #include "internal.hpp"
+ #include "lua_library.hpp"
+ #include "shiba30_lua.h"
++#include "shiba30_semantic.h"
++#include "shiba30_diag.h"
+ #include <ccamr/vm.hpp>
+ #include <cstring>
+ #include <iterator>
++#include <limits>
+ #include <type_traits>
+ 
+ namespace {
+@@ -93,6 +96,83 @@ Value node(State &state, Args args, Span where) {
+     return fields.value();
+ }
+ 
++Value semanticStatus(State &state, Args args, Span where) {
++    arity(args, 0, where, "semantic_status()");
++    return Value(std::int64_t(sh_semantic_status(context(state))));
++}
++
++Value semanticDeclaration(State &state, Args args, Span where) {
++    arity(args, 1, where, "semantic_declaration(id)");
++    auto id = idOf(args[0]);
++    return id == SH_NONE ? Value{} : idValue(sh_semantic_declaration(context(state), id));
++}
++
++// Copy borrowed SDK strings into VM objects before returning to scripts.
++Value sizeValue(std::uint64_t n) {
++    return n <= std::uint64_t(std::numeric_limits<std::int64_t>::max())
++        ? Value(std::int64_t(n)) : Value(std::to_string(n));
++}
++Value textValue(const char *text) { return text ? Value(text) : Value{}; }
++
++Value semanticRevision(State &state, Args args, Span where) {
++    arity(args, 0, where, "semantic_revision()");
++    return sizeValue(sh_semantic_revision(context(state)));
++}
++
++Value semanticType(State &state, Args args, Span where) {
++    arity(args, 1, where, "semantic_type(id)");
++    sh_semantic_type type{};
++    if (!sh_semantic_type_at(context(state), idOf(args[0]), &type)) return {};
++    auto &heap = *state.gc_heap();
++    GcRoot fields(heap, heap.make_table());
++    auto &result = *table_of(fields.value());
++    result.raw_set(Value("spelling"), textValue(type.spelling), where);
++    result.raw_set(Value("pointers"), Value(std::int64_t(type.pointers)), where);
++    result.raw_set(Value("is_unsigned"), Value(type.is_unsigned != 0), where);
++    result.raw_set(Value("read_only"), Value(type.read_only != 0), where);
++    result.raw_set(Value("has_extent"), Value(type.has_extent != 0), where);
++    if (type.has_extent) result.raw_set(Value("extent"), sizeValue(type.extent), where);
++    return fields.value();
++}
++
++Value semanticVisible(State &state, Args args, Span where) {
++    arity(args, 1, where, "semantic_visible(id)");
++    auto id = idOf(args[0]);
++    auto &heap = *state.gc_heap();
++    GcRoot fields(heap, heap.make_table());
++    auto &result = *table_of(fields.value());
++    size_t count = sh_semantic_visible_count(context(state), id);
++    for (size_t i = 0; i < count; ++i)
++        result.raw_set_int(std::int64_t(i + 1), textValue(sh_semantic_visible_at(context(state), id, i)), where);
++    return fields.value();
++}
++
++Value diagnosticCount(State &state, Args args, Span where) {
++    arity(args, 0, where, "diag_count()");
++    return sizeValue(sh_diag_count(context(state)));
++}
++
++Value diagnostic(State &state, Args args, Span where) {
++    arity(args, 1, where, "diag(index)");
++    sh_diag_record diag{};
++    if (!sh_diag_at(context(state), idOf(args[0]), &diag)) return {};
++    auto &heap = *state.gc_heap();
++    GcRoot fields(heap, heap.make_table());
++    auto &result = *table_of(fields.value());
++    result.raw_set(Value("code"), textValue(diag.code), where);
++    result.raw_set(Value("message"), textValue(diag.message), where);
++    result.raw_set(Value("severity"), Value(std::int64_t(diag.severity)), where);
++    result.raw_set(Value("has_span"), Value(diag.has_span != 0), where);
++    result.raw_set(Value("file"), textValue(diag.file), where);
++    result.raw_set(Value("begin"), sizeValue(diag.begin), where);
++    result.raw_set(Value("end"), sizeValue(diag.end), where);
++    result.raw_set(Value("line"), sizeValue(diag.line), where);
++    result.raw_set(Value("byte_column"), sizeValue(diag.byte_column), where);
++    result.raw_set(Value("logical_file"), textValue(diag.logical_file), where);
++    result.raw_set(Value("logical_line"), sizeValue(diag.logical_line), where);
++    return fields.value();
++}
++
+ Value instructionCount(State &state, Args args, Span where) {
+     arity(args, 0, where, "instruction_count()");
+     return Value(std::int64_t(sh_instruction_count(context(state))));
+@@ -147,6 +227,19 @@ void checkMutation(sh_context &ctx, bool ok, Span where) {
+     }
+ }
+ 
++Value semanticEmit(State &state, Args args, Span where) {
++    auto &ctx = mutableContext(state, SH_ANALYZE, where, "semantic_emit");
++    arity(args, 4, where, "semantic_emit(id, code, message, warning)");
++    auto id = idOf(args[0]);
++    if (id == SH_NONE) throw Error(where, "semantic diagnostic requires an AST node ID");
++    auto &code = cstring(args[1], where, "code");
++    auto &message = cstring(args[2], where, "message");
++    if (!args[3].is_boolean()) throw Error(where, "warning must be a Boolean");
++    checkMutation(ctx, sh_semantic_emit(&ctx, id, code.c_str(), message.c_str(),
++                                      args[3].truthy()), where);
++    return {};
++}
++
+ Value rewrite(State &state, Args args, Span where) {
+     auto phase = *state.find_value(phaseKey)->as_integer();
+     auto &ctx = mutableContext(state, phase == SH_DESUGAR ? SH_DESUGAR : SH_TRANSFORM, where, "rewrite");
+@@ -223,6 +316,7 @@ template <sh_phase Phase> int runStage(sh_context *ctx, void *user) {
+             require(state.register_value(phaseKey, Value(std::int64_t(Phase))),
+                     "could not initialize lshiba30 phase");
+             bindNative(state, "rewrite", &rewrite);
++            bindNative(state, "semantic_emit", &semanticEmit);
+             bindNative(state, "replace", &replace);
+             bindNative(state, "clear_ir", &clearIR);
+             bindNative(state, "emit", &emit);
+@@ -252,6 +346,13 @@ void shiba_lua::bind_readonly(State &state, const sh_context *ctx) {
+                                                   reinterpret_cast<std::uintptr_t>(ctx)})),
+             "could not initialize lshiba30 context");
+     bindNative(state, "root", &root);
++    bindNative(state, "semantic_status", &semanticStatus);
++    bindNative(state, "semantic_revision", &semanticRevision);
++    bindNative(state, "semantic_type", &semanticType);
++    bindNative(state, "semantic_visible", &semanticVisible);
++    bindNative(state, "diag_count", &diagnosticCount);
++    bindNative(state, "diag", &diagnostic);
++    bindNative(state, "semantic_declaration", &semanticDeclaration);
+     bindNative(state, "count", &count);
+     bindNative(state, "node", &node);
+     bindNative(state, "atx_count", &atxCount);
+diff --git a/cornerstone/Shiba30/src/tcl.cpp b/cornerstone/Shiba30/src/tcl.cpp
+index 5b1f748c13a28722b7e778596361c0ee55e62aef..8cf1e481dc0186ae408b8a5467d95a572b2dff1a 100644
+--- a/cornerstone/Shiba30/src/tcl.cpp
++++ b/cornerstone/Shiba30/src/tcl.cpp
+@@ -1,6 +1,9 @@
+ #include "shiba30.h"
++#include "shiba30_semantic.h"
++#include "shiba30_diag.h"
+ #include <tcl.h>
+ #include <cstdio>
++#include <cstdint>
+ #include <exception>
+ #include <limits>
+ #include <memory>
+@@ -99,6 +102,93 @@ template <bool text> int lookup(void *ctx, Xtl_Interp *i, int argc, Xtl_Obj *con
+     return set_result(i, text ? node.text : node.kind) ? XTL_OK : fail(i, "out of memory");
+ }
+ 
++using Obj = std::unique_ptr<Xtl_Obj, decltype(&Xtl_DecrRefCount)>;
++Obj owned(Xtl_Obj *value) { return Obj(value, Xtl_DecrRefCount); }
++
++bool append(Xtl_Interp *i, Xtl_Obj *list, const char *text) {
++    auto item = owned(Xtl_NewStringObj(text ? text : "", -1));
++    return item && Xtl_ListObjAppendElement(i, list, item.get()) == XTL_OK;
++}
++bool field(Xtl_Interp *i, Xtl_Obj *list, const char *key, const char *value) {
++    return append(i, list, key) && append(i, list, value);
++}
++bool number(Xtl_Interp *i, Xtl_Obj *list, const char *key, std::uint64_t value) {
++    return field(i, list, key, std::to_string(value).c_str());
++}
++
++enum class Query { status, revision, declaration, type, visible, diag_count, diag };
++template <Query Q> int query(void *ctx, Xtl_Interp *i, int argc, Xtl_Obj *const *argv) {
++    try {
++        auto &b = *static_cast<Bridge *>(ctx);
++        const auto *context = b.data->context;
++        constexpr bool no_id = Q == Query::status || Q == Query::revision || Q == Query::diag_count;
++        if (argc != (no_id ? 1 : 2)) {
++            Tcl_WrongNumArgs(i, 1, argv, no_id ? "" : "id");
++            return XTL_ERROR;
++        }
++        if constexpr (Q == Query::status)
++            return set_result(i, std::to_string(sh_semantic_status(context)).c_str()) ? XTL_OK : XTL_ERROR;
++        if constexpr (Q == Query::revision)
++            return set_result(i, std::to_string(sh_semantic_revision(context)).c_str()) ? XTL_OK : XTL_ERROR;
++        if constexpr (Q == Query::diag_count)
++            return set_result(i, std::to_string(sh_diag_count(context)).c_str()) ? XTL_OK : XTL_ERROR;
++
++        Tcl_WideInt raw;
++        if (Tcl_GetWideIntFromObj(i, argv[1], &raw) != TCL_OK) return XTL_ERROR;
++        if (raw < 0 || raw >= SH_NONE) return fail(i, "Shiba query index out of range");
++        auto id = static_cast<sh_id>(raw);
++        if constexpr (Q == Query::declaration) {
++            auto declaration = sh_semantic_declaration(context, id);
++            return set_result(i, declaration == SH_NONE ? "" : std::to_string(declaration).c_str())
++                ? XTL_OK : XTL_ERROR;
++        }
++        auto *raw_list = Tcl_NewListObj(0, nullptr);
++        if (raw_list) Tcl_IncrRefCount(raw_list);
++        auto list = owned(raw_list);
++        if (!list) return fail(i, "out of memory");
++        if constexpr (Q == Query::type) {
++            sh_semantic_type type{};
++            if (sh_semantic_type_at(context, id, &type)) {
++                if (!field(i, list.get(), "spelling", type.spelling) ||
++                    !number(i, list.get(), "pointers", type.pointers) ||
++                    !number(i, list.get(), "is_unsigned", type.is_unsigned != 0) ||
++                    !number(i, list.get(), "read_only", type.read_only != 0) ||
++                    !number(i, list.get(), "has_extent", type.has_extent != 0) ||
++                    (type.has_extent && !number(i, list.get(), "extent", type.extent)))
++                    return fail(i, "could not construct semantic type");
++            }
++        }
++        if constexpr (Q == Query::visible) {
++            for (size_t j = 0, count = sh_semantic_visible_count(context, id); j < count; ++j)
++                if (!append(i, list.get(), sh_semantic_visible_at(context, id, j)))
++                    return fail(i, "could not construct visible symbols");
++        }
++        if constexpr (Q == Query::diag) {
++            sh_diag_record d{};
++            if (sh_diag_at(context, id, &d)) {
++                if (!field(i, list.get(), "code", d.code) ||
++                    !field(i, list.get(), "message", d.message) ||
++                    !number(i, list.get(), "severity", d.severity) ||
++                    !number(i, list.get(), "has_span", d.has_span != 0) ||
++                    !field(i, list.get(), "file", d.file) ||
++                    !number(i, list.get(), "begin", d.begin) ||
++                    !number(i, list.get(), "end", d.end) ||
++                    !number(i, list.get(), "line", d.line) ||
++                    !number(i, list.get(), "byte_column", d.byte_column) ||
++                    !field(i, list.get(), "logical_file", d.logical_file) ||
++                    !number(i, list.get(), "logical_line", d.logical_line))
++                    return fail(i, "could not construct diagnostic");
++            }
++        }
++        Xtl_SetObjResult(i, list.get());
++        return XTL_OK;
++    } catch (const std::exception &e) {
++        return fail(i, e.what());
++    } catch (...) {
++        return fail(i, "Shiba query failed");
++    }
++}
++
+ bool set_global(Xtl_Interp *i, const char *name, const char *text, int size = -1) {
+     auto value = Xtl_NewStringObj(text ? text : "", size);
+     if (!value) return false;
+@@ -150,6 +240,13 @@ int sh_tcl(const char *script, const sh_script_data *d, sh_write write, void *us
+         }
+         if (Xtl_CreateObjCommand(i, "shiba_kind", lookup<false>, &b, nullptr) != XTL_OK ||
+             Xtl_CreateObjCommand(i, "shiba_text", lookup<true>, &b, nullptr) != XTL_OK ||
++            Xtl_CreateObjCommand(i, "shiba_semantic_status", query<Query::status>, &b, nullptr) != XTL_OK ||
++            Xtl_CreateObjCommand(i, "shiba_semantic_revision", query<Query::revision>, &b, nullptr) != XTL_OK ||
++            Xtl_CreateObjCommand(i, "shiba_semantic_declaration", query<Query::declaration>, &b, nullptr) != XTL_OK ||
++            Xtl_CreateObjCommand(i, "shiba_semantic_type", query<Query::type>, &b, nullptr) != XTL_OK ||
++            Xtl_CreateObjCommand(i, "shiba_semantic_visible", query<Query::visible>, &b, nullptr) != XTL_OK ||
++            Xtl_CreateObjCommand(i, "shiba_diag_count", query<Query::diag_count>, &b, nullptr) != XTL_OK ||
++            Xtl_CreateObjCommand(i, "shiba_diag", query<Query::diag>, &b, nullptr) != XTL_OK ||
+             !set_global(i, "shiba_count", std::to_string(sh_count(d->context, SH_AST)).c_str()) ||
+             !set_global(i, "shiba_line", std::to_string(d->line).c_str()) ||
+             !set_global(i, "shiba_data", d->data, static_cast<int>(d->size)) ||
+diff --git a/cornerstone/Shiba30/tests/scripts_semantic.c b/cornerstone/Shiba30/tests/scripts_semantic.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..197546c754a26a2713361cfbdaf91ed3f0194776
+--- /dev/null
++++ b/cornerstone/Shiba30/tests/scripts_semantic.c
+@@ -0,0 +1,77 @@
++#include "shiba30.h"
++#include "shiba30_diag.h"
++#include "shiba30_lua.h"
++#include "shiba30_semantic.h"
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define CHECK(x) do { if (!(x)) { fprintf(stderr, "check failed: %s (%s:%d)\n", #x, __FILE__, __LINE__); exit(1); } } while (0)
++struct buffer { char data[4096]; size_t size; };
++static int write_buffer(void *user, const void *bytes, size_t count) {
++    struct buffer *b = user;
++    if (count >= sizeof b->data - b->size) return 0;
++    memcpy(b->data + b->size, bytes, count);
++    b->size += count; b->data[b->size] = 0;
++    return 1;
++}
++static int compile(sh_context *ctx) {
++    const char *source = "int f(int x) { int y = x + 1; return y; }";
++    return sh_compile(ctx, source, strlen(source), "script.c", NULL);
++}
++static size_t report_index(const sh_context *ctx, const char *code) {
++    for (size_t i = 0; i < sh_diag_count(ctx); ++i) {
++        sh_diag_record r;
++        if (sh_diag_at(ctx, i, &r) && !strcmp(r.code, code)) return i;
++    }
++    return (size_t)-1;
++}
++int main(void) {
++    sh_context *ctx = sh_new();
++    CHECK(ctx && sh_semantic_select(ctx, "c23"));
++    CHECK(sh_lua_stage(ctx, SH_ANALYZE,
++        "assert(lshiba30.semantic_status()==1)\n"
++        "local found=false\n"
++        "for i=0,lshiba30.count()-1 do\n"
++        " local t=lshiba30.semantic_type(i)\n"
++        " if t then assert(type(t.spelling)=='string'); found=true end\n"
++        "end\n"
++        "assert(found)\n"
++        "assert(type(lshiba30.semantic_visible(lshiba30.root()))=='table')\n"
++        "lshiba30.semantic_emit(lshiba30.root(),'test.script.warning','script warning text',true)\n"));
++    int compiled = compile(ctx);
++    if (!compiled) fprintf(stderr, "compile: %s\n", sh_error(ctx));
++    CHECK(compiled);
++    CHECK(!sh_diag_has_errors(ctx));
++    const size_t index = report_index(ctx, "test.script.warning");
++    CHECK(index != (size_t)-1);
++    struct buffer out = {{0},0};
++    char script[512], error[512];
++    sh_script_data data = {"script.c", "", "", 1, ctx, "", 0};
++    snprintf(script,sizeof script,
++             "local d=lshiba30.diag(%zu); assert(d.severity==2); lshiba30.write(d.message)",index);
++    CHECK(sh_lua(script,&data,write_buffer,&out,error,sizeof error));
++    CHECK(!strcmp(out.data,"script warning text"));
++    out.size=0;
++    snprintf(script,sizeof script,
++             "set d [shiba_diag %zu]; puts -nonewline [dict get $d message]",index);
++    CHECK(sh_tcl(script,&data,write_buffer,&out,error,sizeof error));
++    CHECK(!strcmp(out.data,"script warning text"));
++    out.size=0;
++    CHECK(sh_tcl("puts -nonewline [shiba_semantic_status]",&data,write_buffer,&out,error,sizeof error));
++    CHECK(atoi(out.data)==(int)sh_semantic_status(ctx));
++    CHECK(!sh_lua("lshiba30.semantic_emit(0,'x','bad',false)",&data,write_buffer,&out,error,sizeof error));
++    sh_free(ctx);
++
++    ctx=sh_new();
++    CHECK(ctx && sh_semantic_select(ctx,"c23"));
++    CHECK(sh_lua_stage(ctx,SH_ANALYZE,
++       "pcall(function() "
++       "lshiba30.semantic_emit(lshiba30.root(),'test.script.error','script hard error',false) "
++       "end)"));
++    CHECK(!compile(ctx));
++    CHECK(sh_diag_has_errors(ctx) && report_index(ctx,"test.script.error")!=(size_t)-1);
++    sh_free(ctx);
++    puts("semantic Lua and Xtl bindings passed");
++    return 0;
++}

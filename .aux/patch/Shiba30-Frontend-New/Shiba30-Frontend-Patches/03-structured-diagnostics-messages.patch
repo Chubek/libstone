@@ -1,0 +1,658 @@
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/diagnostic_engine.hpp b/cornerstone/Shiba30/SDK/include/shiba30/diagnostic_engine.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..869f712caaebd5b3bbdd1d359d6c590e655383ff
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/include/shiba30/diagnostic_engine.hpp
+@@ -0,0 +1,82 @@
++#pragma once
++#include <shiba30/sdk.hpp>
++#include <shiba30_diag.h>
++#include <optional>
++
++namespace shiba30 {
++struct diagnostic_record {
++    string code,message,file,logical_file;
++    sh_diag_severity level=SH_DIAG_INFO;
++    std::optional<std::pair<size_t,size_t>> span;
++    size_t line=0,byte_column=0,logical_line=0;
++};
++struct diagnostic_descriptor {
++    string code,title,category,documentation;
++    sh_diag_severity level=SH_DIAG_INFO;
++};
++// Non-owning view of a context. Records are copied so they can be retained
++// independently of subsequent compiler runs. Native consumers remain borrowed.
++class diagnostic_engine {
++    sh_context* context_;
++    static int append(void* target,const void* bytes,size_t count) noexcept {
++        try { static_cast<string*>(target)->append(static_cast<const char*>(bytes),count);return 1; }
++        catch(...) {return 0;}
++    }
++public:
++    explicit diagnostic_engine(sh_context* context):context_(context){if(!context_)throw error("null Shiba30 context");}
++    size_t size() const { return sh_diag_count(context_); }
++    bool has_errors() const { return sh_diag_has_errors(context_)!=0; }
++    diagnostic_record at(size_t index) const {
++        sh_diag_record r{};if(!sh_diag_at(context_,index,&r))throw error("diagnostic not found");
++        diagnostic_record out;out.code=r.code;out.message=r.message;out.level=r.severity;
++        if(r.has_span){out.file=r.file;out.span={{r.begin,r.end}};out.line=r.line;out.byte_column=r.byte_column;}
++        if(r.logical_file)out.logical_file=r.logical_file;
++        out.logical_line=r.logical_line;return out;
++    }
++    std::vector<diagnostic_record> records() const {
++        std::vector<diagnostic_record> out;out.reserve(size());
++        for(size_t i=0;i<size();++i)out.push_back(at(i));
++        return out;
++    }
++    string render(size_t index,sh_diag_format format=SH_DIAG_TEXT) const {
++        string result;if(!sh_diag_render(context_,index,format,append,&result))throw error("diagnostic rendering failed");return result;
++    }
++    void register_descriptor(const diagnostic_descriptor& d) {
++        sh_diag_descriptor native{d.code.c_str(),d.title.c_str(),d.category.c_str(),d.documentation.c_str(),d.level};
++        if(!sh_diag_register(context_,&native))throw error("diagnostic registration failed");
++    }
++    std::vector<diagnostic_descriptor> catalog() const {
++        std::vector<diagnostic_descriptor> result;
++        for(size_t i=0;i<sh_diag_catalog_count(context_);++i){sh_diag_descriptor d{};
++            if(!sh_diag_catalog_at(context_,i,&d))throw error("diagnostic catalog read failed");
++            result.push_back({d.code,d.title,d.category,d.documentation,d.severity});}
++        return result;
++    }
++    void message(const string& code,const string& text,const string& locale="en") {
++        if(!sh_diag_message(context_,locale.c_str(),code.c_str(),text.c_str()))throw error("diagnostic message registration failed");
++    }
++    void locale(const string& name) {
++        if(!sh_diag_set_locale(context_,name.c_str()))throw error("diagnostic locale failed");
++    }
++    sh_diag_policy policy() const {sh_diag_policy p{};if(!sh_diag_get_policy(context_,&p))throw error("diagnostic policy unavailable");return p;}
++    void policy(const sh_diag_policy& p){if(!sh_diag_set_policy(context_,&p))throw error("diagnostic policy failed");}
++    void report_message(const string& code,const std::vector<string>& arguments,
++                        std::optional<std::pair<size_t,size_t>> span={},const string& logical_file={},size_t logical_line=0){
++        std::vector<const char*> args;args.reserve(arguments.size());for(const auto& item:arguments)args.push_back(item.c_str());
++        if(!sh_diag_report_message(context_,code.c_str(),args.data(),args.size(),span.has_value(),span?span->first:0,span?span->second:0,
++                                   logical_file.empty()?nullptr:logical_file.c_str(),logical_line))throw error("diagnostic message report failed");
++    }
++    // The detail arrays are borrowed only during this call. LibDiag binds
++    // their concrete replacement bytes to the immutable original snapshot.
++    void report_details(const string& code,const string& message,const sh_diag_details& details,
++                   std::optional<std::pair<size_t,size_t>> span={},const string& logical_file={},size_t logical_line=0) {
++        if(!sh_diag_report_details(context_,code.c_str(),message.c_str(),span.has_value(),span?span->first:0,span?span->second:0,
++               logical_file.empty()?nullptr:logical_file.c_str(),logical_line,&details))throw error("structured diagnostic report failed");
++    }
++    void report(const string& code,const string& message={},std::optional<std::pair<size_t,size_t>> span={},
++                const string& logical_file={},size_t logical_line=0) {
++        if(!sh_diag_report(context_,code.c_str(),message.c_str(),span.has_value(),span?span->first:0,span?span->second:0,
++                           logical_file.empty()?nullptr:logical_file.c_str(),logical_line))throw error("diagnostic report failed");
++    }
++};
++}
+diff --git a/cornerstone/Shiba30/include/shiba30_diag.h b/cornerstone/Shiba30/include/shiba30_diag.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..694e32dbcfe68ce3ba50235a65471929a298b845
+--- /dev/null
++++ b/cornerstone/Shiba30/include/shiba30_diag.h
+@@ -0,0 +1,93 @@
++#ifndef SHIBA30_DIAG_H
++#define SHIBA30_DIAG_H
++#include "shiba30.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++typedef enum { SH_DIAG_INFO, SH_DIAG_NOTE, SH_DIAG_WARNING, SH_DIAG_ERROR, SH_DIAG_FATAL } sh_diag_severity;
++typedef struct {
++    const char *code, *message;
++    sh_diag_severity severity;
++    /* Original physical source bytes, NOT preprocessed source offsets.
++       If has_span is zero, file is NULL and begin/end/line/column are zero. */
++    int has_span;
++    const char *file;
++    size_t begin, end, line, byte_column;
++    const char *logical_file; /* NULL if unavailable; independent of physical span */
++    size_t logical_line;
++} sh_diag_record;
++typedef struct {
++    const char *code, *title, *category, *documentation;
++    sh_diag_severity severity;
++} sh_diag_descriptor;
++typedef void (*sh_diag_consumer)(void *user, const sh_diag_record *record);
++typedef enum { SH_DIAG_TEXT, SH_DIAG_JSON } sh_diag_format;
++
++/* Reports survive failed translations, and are replaced at the next run.
++   Borrowed strings remain valid until reports are modified or cleared. */
++size_t sh_diag_count(const sh_context *);
++int sh_diag_at(const sh_context *, size_t index, sh_diag_record *);
++int sh_diag_has_errors(const sh_context *);
++/* Renders a single diagnostic through LibDiag to a borrowed writer. */
++int sh_diag_render(const sh_context *, size_t index, sh_diag_format, sh_write, void *);
++/* Descriptor strings are copied; duplicate codes are rejected. Catalog and
++   consumer configuration persist for subsequent translations. */
++int sh_diag_register(sh_context *, const sh_diag_descriptor *);
++size_t sh_diag_catalog_count(const sh_context *);
++int sh_diag_catalog_at(const sh_context *, size_t index, sh_diag_descriptor *);
++int sh_diag_catalog_find(const sh_context *, const char *code, sh_diag_descriptor *);
++int sh_diag_set_consumer(sh_context *, sh_diag_consumer, void *user);
++/* Emit a registered descriptor with its default severity. NULL/empty message
++   selects catalog title. No source span is invented; any supplied original
++   byte span must be valid. This is diagnostic-only; the current compiler run
++   still owns its stage result. Recursive emission from a consumer is rejected. */
++int sh_diag_report(sh_context *, const char *code, const char *message,
++                   int has_span, size_t begin, size_t end,
++                   const char *logical_file, size_t logical_line);
++/* Structured details: every span refers to the current ORIGINAL source.
++   Alternatives in a suggestion are mutually exclusive. Each fix is an atomic
++   edit set; invalid/conflicting/no-op edits reject the entire report. Nothing
++   writes source or disk. Replacement bytes are copied, not borrowed. */
++typedef struct { const char *message; int has_span; size_t begin, end; } sh_diag_info;
++typedef struct { const char *message; size_t begin, end; } sh_diag_label;
++typedef struct { size_t begin, end; const char *replacement; size_t replacement_size; } sh_diag_edit;
++typedef enum { SH_DIAG_UNSPECIFIED, SH_DIAG_MAYBE_INCORRECT, SH_DIAG_PLACEHOLDERS, SH_DIAG_MACHINE_APPLICABLE } sh_diag_applicability;
++typedef struct {
++    const char *explanation;
++    const sh_diag_edit *edits; size_t edit_count;
++    sh_diag_applicability applicability;
++} sh_diag_fix;
++typedef struct {
++    const char *explanation;
++    const sh_diag_fix *alternatives; size_t alternative_count;
++} sh_diag_suggestion;
++typedef struct {
++    const sh_diag_info *information; size_t information_count;
++    const sh_diag_label *labels; size_t label_count;
++    const sh_diag_fix *fixes; size_t fix_count;
++    const sh_diag_suggestion *suggestions; size_t suggestion_count;
++} sh_diag_details;
++int sh_diag_report_details(sh_context *, const char *code, const char *message,
++    int has_span, size_t begin, size_t end, const char *logical_file, size_t logical_line,
++    const sh_diag_details *);
++/* Locale templates are copied, indexed by registered diagnostic code and
++   locale. Exact locale falls back to "en", then descriptor title. Placeholders
++   are zero-based {0}, {1}, etc.; {{ and }} escape braces. Invalid templates or
++   missing arguments fail without a report. A NULL locale selects "en". */
++int sh_diag_message(sh_context *, const char *locale, const char *code, const char *template_text);
++int sh_diag_set_locale(sh_context *, const char *locale);
++int sh_diag_report_message(sh_context *, const char *code, const char *const *arguments, size_t count,
++                           int has_span, size_t begin, size_t end, const char *logical_file, size_t logical_line);
++typedef struct {
++    sh_diag_severity minimum;
++    int warnings_as_errors, deduplicate;
++    size_t maximum_reports;
++} sh_diag_policy;
++/* Suppressing or limiting an original error never makes it successful. */
++int sh_diag_set_policy(sh_context *, const sh_diag_policy *);
++int sh_diag_get_policy(const sh_context *, sh_diag_policy *);
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/cornerstone/Shiba30/src/diagnostics.cpp b/cornerstone/Shiba30/src/diagnostics.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..4ea7eb43fd4f95bdabefb94f001fff49cb17b54b
+--- /dev/null
++++ b/cornerstone/Shiba30/src/diagnostics.cpp
+@@ -0,0 +1,274 @@
++#include "internal.hpp"
++#include "diagnostics.hpp"
++#include <firestone/libdiag/DiagnosticRenderer.hpp>
++#include <firestone/libdiag/JsonRenderer.hpp>
++#include <cstring>
++#include <iterator>
++#include <type_traits>
++
++namespace {
++namespace diag = firestone::diag;
++std::optional<diag::Severity> severity(sh_diag_severity s) {
++    std::underlying_type_t<sh_diag_severity> raw;
++    std::memcpy(&raw,&s,sizeof raw);
++    if(raw<SH_DIAG_INFO || raw>SH_DIAG_FATAL) return {};
++    return static_cast<diag::Severity>(raw);
++}
++sh_diag_descriptor descriptor_view(const diag::DiagnosticDescriptor& d) {
++    return {d.code.c_str(),d.title.c_str(),d.category.c_str(),d.documentation.c_str(),static_cast<sh_diag_severity>(d.default_severity)};
++}
++const sh_diag_descriptor builtin[] = {
++    {"shiba.input", "Invalid input", "frontend", "Input or translation setup failed", SH_DIAG_ERROR},
++    {"shiba.preprocess", "Preprocessing failed", "preprocessor", "The source could not be prepared", SH_DIAG_ERROR},
++    {"shiba.preprocess.warning", "Preprocessor warning", "preprocessor", "Warning during preprocessing", SH_DIAG_WARNING},
++    {"shiba.parser", "Parsing failed", "parser", "The source does not match the grammar", SH_DIAG_ERROR},
++    {"shiba.semantic", "C23 constraint violation", "semantics", "A semantic constraint was violated", SH_DIAG_ERROR},
++    {"shiba.semantic.unresolved", "Unresolved identifier", "semantics", "An identifier could not be resolved in its scope", SH_DIAG_ERROR},
++    {"shiba.semantic.warning", "Static analysis warning", "semantics", "A potential defect was identified", SH_DIAG_WARNING},
++    {"shiba.pipeline", "Pipeline failed", "pipeline", "A compilation stage failed", SH_DIAG_ERROR},
++    {"shiba.callback", "Callback failed", "extension", "An extension reported a failure", SH_DIAG_ERROR},
++    {"shiba.internal", "Internal compiler error", "compiler", "An unexpected compiler failure occurred", SH_DIAG_FATAL}
++};
++bool semantic_code(const std::string& code) {
++    return code=="shiba.semantic" || code.rfind("shiba.semantic.",0)==0;
++}
++// With args==nullptr only validate the placeholder grammar.
++std::optional<std::string> substitute(const std::string& input,const std::vector<std::string>* args) {
++    std::string out;
++    for(size_t i=0;i<input.size();) {
++        char c=input[i++];
++        if(c!='{'&&c!='}') {if(args){if(out.size()==65536)return {};out+=c;}continue;}
++        if(i<input.size()&&input[i]==c){++i;if(args){if(out.size()==65536)return {};out+=c;}continue;}
++        if(c=='}'||i==input.size()||input[i]<'0'||input[i]>'9')return {};
++        size_t index=0;
++        while(i<input.size()&&input[i]>='0'&&input[i]<='9') {
++            index=index*10+size_t(input[i++]-'0');if(index>=64)return {};
++        }
++        if(i==input.size()||input[i++]!='}')return {};
++        if(args){if(index>=args->size()||(*args)[index].size()>65536-out.size())return {};out+=(*args)[index];}
++        if(out.size()>65536)return {};
++    }
++    if(out.size()>65536)return {};
++    return out;
++}
++// Copy and verify all structured detail before a diagnostic is emitted.
++// Aggregate budgets bound untrusted host-provided arrays/replacement sizes.
++struct DetailBuilder {
++    const diag::SourceManager& sources;
++    const std::string& file;
++    size_t items=0, bytes=0;
++    bool budget(size_t count,const void* data) {
++        if(count>128-items || (count&&!data))return false;
++        items+=count;return true;
++    }
++    std::string text(const char* value) {
++        if(!value||!*value)throw std::invalid_argument("empty diagnostic detail");
++        size_t n=std::strlen(value);if(n>1048576-bytes)throw std::invalid_argument("diagnostic detail budget");
++        bytes+=n;return std::string(value,n);
++    }
++    diag::SourceSpan span(size_t begin,size_t end) {
++        diag::SourceSpan result{file,begin,end};if(!sources.valid(result))throw std::invalid_argument("invalid detail span");return result;
++    }
++    diag::FixIt fix(const sh_diag_fix& f) {
++        std::underlying_type_t<sh_diag_applicability> raw;
++        std::memcpy(&raw,&f.applicability,sizeof raw);
++        if(raw<SH_DIAG_UNSPECIFIED||raw>SH_DIAG_MACHINE_APPLICABLE||!f.edit_count||!budget(f.edit_count,f.edits))
++            throw std::invalid_argument("invalid fix descriptor");
++        auto explanation=text(f.explanation);diag::TextEdits edits;
++        for(size_t i=0;i<f.edit_count;++i){const auto& e=f.edits[i];
++            if((e.replacement_size&&!e.replacement)||e.replacement_size>1048576-bytes)throw std::invalid_argument("invalid replacement");
++            bytes+=e.replacement_size;
++            edits.push_back(diag::make_edit(sources,span(e.begin,e.end),std::string(e.replacement?e.replacement:"",e.replacement_size)));
++        }
++        auto result=diag::fix(std::move(explanation),std::move(edits),static_cast<diag::Applicability>(raw));
++        if(!diag::preview_fix(sources,result))throw std::invalid_argument("invalid or conflicting edit set");
++        return result;
++    }
++    void attach(diag::Diagnostic& d,const sh_diag_details& detail) {
++        if(!budget(detail.information_count,detail.information)||!budget(detail.label_count,detail.labels)||
++           !budget(detail.fix_count,detail.fixes)||!budget(detail.suggestion_count,detail.suggestions))throw std::invalid_argument("invalid detail array");
++        for(size_t i=0;i<detail.information_count;++i){const auto& x=detail.information[i];
++            if(x.has_span!=0&&x.has_span!=1)throw std::invalid_argument("invalid detail span flag");
++            auto location=x.has_span?std::optional<diag::SourceSpan>{span(x.begin,x.end)}:std::nullopt;
++            d.info(diag::info(text(x.message),std::move(location)));}
++        for(size_t i=0;i<detail.label_count;++i){const auto& x=detail.labels[i];d.label(span(x.begin,x.end),text(x.message));}
++        for(size_t i=0;i<detail.fix_count;++i)d.fix(fix(detail.fixes[i]));
++        for(size_t i=0;i<detail.suggestion_count;++i){const auto& x=detail.suggestions[i];
++            if(!budget(x.alternative_count,x.alternatives))throw std::invalid_argument("invalid alternatives");
++            std::vector<diag::FixIt> alternatives;
++            for(size_t j=0;j<x.alternative_count;++j)alternatives.push_back(fix(x.alternatives[j]));
++            d.suggest(diag::suggest(text(x.explanation),std::move(alternatives)));}
++    }
++};
++struct Guard { bool& locked; bool old; explicit Guard(bool& l):locked(l),old(std::exchange(l,true)){} ~Guard(){locked=old;} };
++}
++ShibaDiagnostics::ShibaDiagnostics() { for (const auto& d:builtin) register_descriptor(d); }
++void ShibaDiagnostics::clear_reports() noexcept {
++    if (notifying_) return;
++    engine_.clear(); logical_.clear(); last_error_.clear(); hard_errors_.clear(); error_sequence_=0; hard_error_=false;
++}
++void ShibaDiagnostics::clear_semantic_reports() {
++    if(notifying_)return;
++    auto fresh=engine_;fresh.clear();std::vector<Logical> kept;
++    // Existing entries have already passed policy. Keep them unchanged even
++    // if a client modified policy since their publication.
++    diag::DiagnosticPolicy unfiltered;unfiltered.deduplicate=false;
++    unfiltered.maximum_reports=engine_.diagnostics().size();fresh.set_policy(unfiltered);
++    kept.reserve(logical_.size());
++    for(size_t i=0;i<engine_.diagnostics().size();++i) if(!logical_.at(i).semantic) {
++        if(fresh.emit(engine_.diagnostics()[i])==diag::EmitResult::Accepted)kept.push_back(logical_.at(i));
++    }
++    fresh.set_policy(engine_.policy());engine_=std::move(fresh);logical_=std::move(kept);
++    for(auto i=hard_errors_.begin();i!=hard_errors_.end();)if(i->first.second)i=hard_errors_.erase(i);else ++i;
++    hard_error_=!hard_errors_.empty();last_error_.clear();size_t latest=0;
++    for(const auto& item:hard_errors_)if(item.second.first>=latest){latest=item.second.first;last_error_=item.second.second;}
++}
++void ShibaDiagnostics::reset(std::string file,std::string original) {
++    if(notifying_) throw std::logic_error("diagnostics locked during consumer callback");
++    if(file.empty()) file="<input>";
++    diag::SourceManager fresh;
++    fresh.add(file,std::move(original));
++    sources_.swap(fresh); file_=std::move(file); clear_reports();
++}
++bool ShibaDiagnostics::report(const std::string& code,sh_diag_severity level,const std::string& message,
++                             std::optional<Span> span,std::string logical_file,size_t logical_line,bool semantic,const sh_diag_details* details) noexcept {
++    if(notifying_) return false;
++    auto kind=severity(level); if(!kind || code.empty()) return false;
++    semantic=semantic || semantic_code(code);
++    if(*kind>=diag::Severity::Error && !details) hard_error_=true;
++    try {
++        std::optional<diag::SourceSpan> physical;
++        if(span && !file_.empty()) {
++            diag::SourceSpan candidate{file_,span->first,span->second};
++            if(sources_.valid(candidate)) physical=std::move(candidate);
++        }
++        auto desc=engine_.registry().find(code);
++        auto text=message.empty()?expand_message(code,{}).value_or(desc?desc->title:code):message;
++        diag::Diagnostic record(code,*kind,text,physical);
++        if(details) DetailBuilder{sources_,file_}.attach(record,*details);
++        if(!logical_file.empty()||logical_line) record.origin({"logical-source",{logical_file+(logical_line?":"+std::to_string(logical_line):""),{}}});
++        auto classified=engine_.policy().classify(record);
++        if(*kind>=diag::Severity::Error || (classified&&*classified>=diag::Severity::Error)) {
++            hard_error_=true;
++            last_error_=logical_file.empty()?std::string{}:logical_file+(logical_line?":"+std::to_string(logical_line):"")+": ";
++            if(last_error_.empty() && physical) last_error_=diag::render_location(sources_,*physical)+": ";
++            last_error_+=(*kind==diag::Severity::Fatal?"fatal: ":"error: ");
++            last_error_+=text;
++            hard_errors_[{code,semantic}]={++error_sequence_,last_error_};
++        }
++        // Preallocate parallel metadata before emitting; accepted reports and
++        // logical locations remain index-aligned even on allocation failures.
++        logical_.reserve(logical_.size()+1);
++        Logical logical{std::move(logical_file),logical_line,semantic};
++        auto result=engine_.emit(std::move(record));
++        if(result!=diag::EmitResult::Accepted) return true;
++        logical_.push_back(std::move(logical));
++        if(consumer_) {
++            sh_diag_record view{};
++            if(at(logical_.size()-1,view)) {
++                Guard lock(notifying_);
++                try { consumer_(user_,&view); } catch(...) { /* observer cannot change compiler outcome */ }
++            }
++        }
++        return true;
++    } catch(...) { return false; }
++}
++bool ShibaDiagnostics::at(size_t index,sh_diag_record& out) const {
++    if(index>=engine_.diagnostics().size() || index>=logical_.size()) return false;
++    const auto& d=engine_.diagnostics()[index];const auto& l=logical_[index];
++    out={};out.code=d.code.c_str();out.message=d.message.c_str();out.severity=static_cast<sh_diag_severity>(d.severity);
++    out.logical_file=l.file.empty()?nullptr:l.file.c_str();out.logical_line=l.line;
++    if(d.primary && sources_.valid(*d.primary)) {
++        auto loc=sources_.locate(*d.primary);out.has_span=1;out.file=d.primary->file.c_str();
++        out.begin=d.primary->begin;out.end=d.primary->end;out.line=loc.line;out.byte_column=loc.byte_column;
++    }
++    return true;
++}
++bool ShibaDiagnostics::render(size_t i,sh_diag_format format,std::string& out) const {
++    if(i>=engine_.diagnostics().size()) return false;
++    if(format==SH_DIAG_TEXT) out=diag::render_text(engine_.diagnostics()[i],sources_);
++    else if(format==SH_DIAG_JSON) out=diag::render_json(engine_.diagnostics()[i],sources_);
++    else return false;
++    return true;
++}
++bool ShibaDiagnostics::register_descriptor(const sh_diag_descriptor& d) {
++    auto kind=severity(d.severity);
++    if(notifying_||!kind||!d.code||!*d.code||!d.title||!*d.title||catalog_.count(d.code)) return false;
++    diag::DiagnosticDescriptor entry{d.code,*kind,d.title,d.category?d.category:"",d.documentation?d.documentation:""};
++    auto key=entry.code;
++    auto it=catalog_.emplace(key,entry).first;
++    try { engine_.registry().add(std::move(entry)); }
++    catch(...) { catalog_.erase(it);throw; }
++    return true;
++}
++bool ShibaDiagnostics::catalog_at(size_t i,sh_diag_descriptor& out) const {
++    if(i>=catalog_.size()) return false;
++    out=descriptor_view(std::next(catalog_.begin(),i)->second);return true;
++}
++bool ShibaDiagnostics::catalog_find(const std::string& key,sh_diag_descriptor& out) const {
++    auto it=catalog_.find(key);if(it==catalog_.end()) return false;out=descriptor_view(it->second);return true;
++}
++bool ShibaDiagnostics::set_consumer(sh_diag_consumer fn,void* user) noexcept {
++    if(notifying_) return false;
++    consumer_=fn;user_=user;return true;
++}
++bool ShibaDiagnostics::register_message(std::string locale,std::string code,std::string text){
++    if(notifying_||locale.empty()||locale.size()>64||!catalog_.count(code)||text.empty()||text.size()>65536||!substitute(text,nullptr))return false;
++    messages_.insert_or_assign({std::move(locale),std::move(code)},std::move(text));return true;
++}
++bool ShibaDiagnostics::set_locale(std::string locale){if(notifying_||locale.empty()||locale.size()>64)return false;locale_=std::move(locale);return true;}
++std::optional<std::string> ShibaDiagnostics::expand_message(const std::string& code,const std::vector<std::string>& arguments) const{
++    auto found=messages_.find({locale_,code});if(found==messages_.end())found=messages_.find({"en",code});
++    if(found!=messages_.end())return substitute(found->second,&arguments);
++    auto d=catalog_.find(code);if(d==catalog_.end()||!arguments.empty())return {};return d->second.title;
++}
++bool ShibaDiagnostics::set_policy(const sh_diag_policy& p){
++    auto level=severity(p.minimum);
++    if(notifying_||!level||p.maximum_reports>100000||(p.warnings_as_errors!=0&&p.warnings_as_errors!=1)||(p.deduplicate!=0&&p.deduplicate!=1))return false;
++    auto result=engine_.policy();result.minimum=*level;result.warnings_as_errors=p.warnings_as_errors!=0;
++    result.deduplicate=p.deduplicate!=0;result.maximum_reports=p.maximum_reports;engine_.set_policy(std::move(result));return true;
++}
++sh_diag_policy ShibaDiagnostics::policy() const {
++    const auto& p=engine_.policy();return {static_cast<sh_diag_severity>(p.minimum),p.warnings_as_errors,p.deduplicate,p.maximum_reports};
++}
++extern "C" {
++size_t sh_diag_count(const sh_context* c){return c?c->diagnostics.engine().diagnostics().size():0;}
++int sh_diag_has_errors(const sh_context* c){return c&&c->diagnostics.has_errors();}
++int sh_diag_at(const sh_context* c,size_t i,sh_diag_record* out){try{return c&&out&&c->diagnostics.at(i,*out);}catch(...){return 0;}}
++int sh_diag_render(const sh_context* c,size_t i,sh_diag_format format,sh_write write,void* user){
++    try {if(!c||!write)return 0;std::string text;if(!c->diagnostics.render(i,format,text))return 0;
++        Guard lock(const_cast<sh_context*>(c)->running);return write(user,text.data(),text.size())==1;}catch(...){return 0;}
++}
++int sh_diag_register(sh_context* c,const sh_diag_descriptor* d){try{return c&&d&&!c->running&&c->diagnostics.register_descriptor(*d);}catch(...){return 0;}}
++size_t sh_diag_catalog_count(const sh_context* c){return c?c->diagnostics.catalog_count():0;}
++int sh_diag_catalog_at(const sh_context* c,size_t i,sh_diag_descriptor* out){try{return c&&out&&c->diagnostics.catalog_at(i,*out);}catch(...){return 0;}}
++int sh_diag_catalog_find(const sh_context* c,const char* code,sh_diag_descriptor* out){try{return c&&code&&out&&c->diagnostics.catalog_find(code,*out);}catch(...){return 0;}}
++int sh_diag_set_consumer(sh_context* c,sh_diag_consumer fn,void* user){return c&&!c->running&&c->diagnostics.set_consumer(fn,user);}
++int sh_diag_report(sh_context* c,const char* code,const char* message,int has_span,size_t begin,size_t end,const char* logical,size_t line){
++    return sh_diag_report_details(c,code,message,has_span,begin,end,logical,line,nullptr);
++}
++int sh_diag_report_details(sh_context* c,const char* code,const char* message,int has_span,size_t begin,size_t end,const char* logical,size_t line,const sh_diag_details* details){
++    try {
++        if(!c||!code||c->diagnostics.notifying()||(has_span!=0&&has_span!=1))return 0;
++        sh_diag_descriptor desc{};if(!c->diagnostics.catalog_find(code,desc))return 0;
++        std::optional<ShibaDiagnostics::Span> span;
++        if(has_span){if(!c->diagnostics.sources().valid({c->diagnostics.file(),begin,end}))return 0;span={{begin,end}};}
++        Guard lock(c->running);
++        return c->diagnostics.report(code,desc.severity,message?message:"",span,logical?logical:"",line,c->semanticPublishing,details);
++    }catch(...){return 0;}
++}
++int sh_diag_message(sh_context* c,const char* locale,const char* code,const char* text){try{return c&&!c->running&&code&&text&&c->diagnostics.register_message(locale?locale:"en",code,text);}catch(...){return 0;}}
++int sh_diag_set_locale(sh_context* c,const char* locale){try{return c&&!c->running&&c->diagnostics.set_locale(locale?locale:"en");}catch(...){return 0;}}
++int sh_diag_set_policy(sh_context* c,const sh_diag_policy* p){try{return c&&!c->running&&p&&c->diagnostics.set_policy(*p);}catch(...){return 0;}}
++int sh_diag_get_policy(const sh_context* c,sh_diag_policy* p){if(!c||!p)return 0;*p=c->diagnostics.policy();return 1;}
++int sh_diag_report_message(sh_context* c,const char* code,const char*const* args,size_t count,int has_span,size_t begin,size_t end,const char* logical,size_t line){
++    try{
++        if(!c||!code||count>64||(count&&!args))return 0;
++        std::vector<std::string> arguments;size_t total=0;
++        for(size_t i=0;i<count;++i){if(!args[i])return 0;size_t n=std::strlen(args[i]);if(n>65536-total)return 0;total+=n;arguments.emplace_back(args[i],n);}
++        auto message=c->diagnostics.expand_message(code,arguments);if(!message||message->empty())return 0;
++        return sh_diag_report(c,code,message->c_str(),has_span,begin,end,logical,line);
++    }catch(...){return 0;}
++}
++
++}
+diff --git a/cornerstone/Shiba30/src/diagnostics.hpp b/cornerstone/Shiba30/src/diagnostics.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..cebc3d7a98e3bd18c496c7b2e0c62e9c33be263a
+--- /dev/null
++++ b/cornerstone/Shiba30/src/diagnostics.hpp
+@@ -0,0 +1,50 @@
++#pragma once
++#include "shiba30_diag.h"
++#include <firestone/libdiag/DiagnosticEngine.hpp>
++#include <firestone/libdiag/SourceManager.hpp>
++#include <string>
++#include <map>
++#include <optional>
++#include <vector>
++
++class ShibaDiagnostics {
++public:
++    using Span = std::pair<size_t,size_t>;
++    ShibaDiagnostics();
++    void reset(std::string file, std::string original);
++    void clear_reports() noexcept;
++    void clear_semantic_reports();
++    bool report(const std::string& code, sh_diag_severity severity, const std::string& message,
++                std::optional<Span> span={}, std::string logical_file={}, size_t logical_line=0, bool semantic=false, const sh_diag_details* details=nullptr) noexcept;
++    bool has_errors() const noexcept { return hard_error_; }
++    const std::string& last_error() const noexcept { return last_error_; }
++    const firestone::diag::SourceManager& sources() const noexcept { return sources_; }
++    const firestone::diag::DiagnosticEngine& engine() const noexcept { return engine_; }
++    const std::string& file() const noexcept { return file_; }
++    bool at(size_t index, sh_diag_record& out) const;
++    bool render(size_t index, sh_diag_format format, std::string& out) const;
++    bool register_descriptor(const sh_diag_descriptor& descriptor);
++    size_t catalog_count() const noexcept { return catalog_.size(); }
++    bool catalog_at(size_t index, sh_diag_descriptor& out) const;
++    bool catalog_find(const std::string& code, sh_diag_descriptor& out) const;
++    bool set_consumer(sh_diag_consumer fn, void* user) noexcept;
++    bool register_message(std::string locale,std::string code,std::string text);
++    bool set_locale(std::string locale);
++    std::optional<std::string> expand_message(const std::string& code,const std::vector<std::string>& arguments) const;
++    bool set_policy(const sh_diag_policy&);
++    sh_diag_policy policy() const;
++    bool notifying() const noexcept { return notifying_; }
++private:
++    struct Logical { std::string file; size_t line; bool semantic; };
++    firestone::diag::SourceManager sources_;
++    firestone::diag::DiagnosticEngine engine_;
++    std::map<std::string,firestone::diag::DiagnosticDescriptor> catalog_;
++    std::vector<Logical> logical_;
++    std::string file_, last_error_, locale_="en";
++    std::map<std::pair<std::string,std::string>,std::string> messages_;
++    std::map<std::pair<std::string,bool>,std::pair<size_t,std::string>> hard_errors_;
++    size_t error_sequence_=0;
++    sh_diag_consumer consumer_=nullptr;
++    void* user_=nullptr;
++    bool notifying_=false, hard_error_=false;
++};
+diff --git a/cornerstone/Shiba30/src/parser.cpp b/cornerstone/Shiba30/src/parser.cpp
+index e4176004aa3df8420e84bab183118befdd72d19d..9e87b1b72959f9bbc59cfc57c4f042f9699ab708 100644
+--- a/cornerstone/Shiba30/src/parser.cpp
++++ b/cornerstone/Shiba30/src/parser.cpp
+@@ -174,8 +174,12 @@ class Parser {
+         const char *where = c.file.c_str();
+         if (!c.origins.empty())
+             sh_location(&c, cursor.atEnd() ? c.source.size() : peek().begin, &where, &line);
+-        throw std::runtime_error(string(where) + ":" + std::to_string(line) + ": " + message +
+-                                 (cursor.atEnd() ? " at end of input" : " near '" + word() + "'"));
++        auto text = message + (cursor.atEnd() ? " at end of input" : " near '" + word() + "'");
++        auto begin = cursor.atEnd() ? c.source.size() : peek().begin;
++        auto end = cursor.atEnd() ? begin : peek().end;
++        auto span = c.originalSpan(begin,end);
++        c.diagnostics.report("shiba.parser", SH_DIAG_ERROR, text, span, where, line);
++        throw std::runtime_error(string(where) + ":" + std::to_string(line) + ": " + text);
+     }
+     void need(string_view s) {
+         if (!eat(s)) error("expected '" + string(s) + "'");
+diff --git a/cornerstone/Shiba30/src/preprocess.cpp b/cornerstone/Shiba30/src/preprocess.cpp
+index 18d92aed968deda47b272dd90bcb2d6cf232caf7..dd0015cb80d3057203a04c6379adcd701aa6b05b 100644
+--- a/cornerstone/Shiba30/src/preprocess.cpp
++++ b/cornerstone/Shiba30/src/preprocess.cpp
+@@ -1,3 +1,4 @@
++#include "shiba30_repair.h"
+ #include "condition.hpp"
+ #include "config.hpp"
+ #include <sstream>
+@@ -436,8 +437,10 @@ class Preprocessor : public Macros {
+             else if (cmd == "error")
+                 throw std::runtime_error("#error " + spell(args, true));
+             else if (cmd == "warning") {
++                auto text = spell(args, true);
++                c.diagnostics.report("shiba.preprocess.warning", SH_DIAG_WARNING, text, {}, file, current);
+                 string message =
+-                    file + ":" + std::to_string(current) + ": warning: " + spell(args, true) + "\n";
++                    file + ":" + std::to_string(current) + ": warning: " + text + "\n";
+                 if (c.stderrWriter)
+                     c.check(c.stderrWriter(c.stderrUser, message.data(), message.size()),
+                             "stderr write failed");
+@@ -555,6 +558,10 @@ void sh_context::setInput(const void *data, size_t size, const char *filename) {
+     stage = input;
+     original = std::move(inputBytes);
+     file = std::move(inputFile);
++    repairRawMode = false;
++    resetSemantics();
++    diagnostics.reset(file, original);
++    sh_repair_clear_results(this);
+     require(original.find('\0') == string::npos, "NUL in source");
+ }
+ int sh_preprocess(sh_context *c, const void *data, size_t size, const char *filename,
+diff --git a/cornerstone/Shiba30/tests/diagnostics.cpp b/cornerstone/Shiba30/tests/diagnostics.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..5de656ef85efc8f6ab4465b28c434ac0c036055c
+--- /dev/null
++++ b/cornerstone/Shiba30/tests/diagnostics.cpp
+@@ -0,0 +1,78 @@
++#include <shiba30/diagnostic_engine.hpp>
++#include <shiba30_repair.h>
++#include <iostream>
++#include <memory>
++#include <cstring>
++#include <stdexcept>
++#define CHECK(x) do { if(!(x))throw std::runtime_error("check failed: " #x); } while(0)
++struct Observer {sh_context* ctx; unsigned count=0; bool recursive=false;};
++static void observe(void* user,const sh_diag_record* r){
++    auto& o=*static_cast<Observer*>(user);++o.count;
++    o.recursive=sh_diag_report(o.ctx,r->code,"recursive",0,0,0,nullptr,0)!=0;
++}
++int main(){try{
++    std::unique_ptr<sh_context,decltype(&sh_free)> context(sh_new(),sh_free);CHECK(context);
++    shiba30::diagnostic_engine engine(context.get());
++    CHECK(engine.catalog().size()>=9);
++    engine.register_descriptor({"demo.note","Demo note","example","Custom diagnostic",SH_DIAG_NOTE});
++    sh_diag_descriptor desc{};CHECK(sh_diag_catalog_find(context.get(),"demo.note",&desc));
++    CHECK(std::strcmp(desc.title,"Demo note")==0);
++    CHECK(!sh_diag_register(context.get(),&desc));
++    Observer observer{context.get()};CHECK(sh_diag_set_consumer(context.get(),observe,&observer));
++    const char original[]="int a;\nint b;\n";
++    CHECK(sh_parse_c(context.get(),original,sizeof(original)-1,"physical.c"));
++    engine.report("demo.note","",{{7,10}},"logical.c",77);
++    CHECK(engine.size()==1 && observer.count==1 && !observer.recursive);
++    auto r=engine.at(0);CHECK(r.code=="demo.note"&&r.message=="Demo note"&&r.file=="physical.c"&&r.span&&r.line==2&&r.byte_column==1&&r.logical_line==77&&r.logical_file=="logical.c");
++    CHECK(engine.render(0).find("logical.c:77")!=std::string::npos);
++    CHECK(engine.render(0,SH_DIAG_JSON).find("\"primary\":{")!=std::string::npos);
++    engine.report("demo.note","",{{7,10}},"logical.c",77);CHECK(engine.size()==1);
++    CHECK(!sh_diag_report(context.get(),"demo.note","bad span",1,0,999,nullptr,0));
++    CHECK(!sh_diag_report(context.get(),"missing","",0,0,0,nullptr,0));
++    sh_diag_info info{"rename only this declaration",0,0,0};
++    sh_diag_label label{"declaration",11,12};
++    const sh_diag_edit edit{11,12,"c",1}, alternative{11,12,"d",1};
++    const sh_diag_fix fix{"rename b to c",&edit,1,SH_DIAG_MACHINE_APPLICABLE},
++                      alt{"rename b to d",&alternative,1,SH_DIAG_MAYBE_INCORRECT};
++    const sh_diag_suggestion suggestion{"choose a different name",&alt,1};
++    const sh_diag_details details{&info,1,&label,1,&fix,1,&suggestion,1};
++    engine.report_details("demo.note","rename candidate",details,{{11,12}});
++    CHECK(engine.size()==2);
++    auto structured=engine.render(1,SH_DIAG_JSON);
++    CHECK(structured.find("rename only this declaration")!=std::string::npos &&
++          structured.find("rename b to c")!=std::string::npos && structured.find("rename b to d")!=std::string::npos &&
++          structured.find("\"expected\":\"b\"")!=std::string::npos);
++    CHECK(engine.render(1).find("choose a different name")!=std::string::npos);
++    sh_repair_summary summary{};CHECK(sh_repair_generate(context.get(),1,nullptr,&summary));
++    bool direct=false, suggested=false;
++    for(size_t i=0;i<sh_repair_count(context.get());++i){sh_repair_view view{};CHECK(sh_repair_get(context.get(),i,&view));
++        if(std::strcmp(view.provider,"builtin-fix")!=0)continue;
++        size_t bytes=0;const char* preview=sh_repair_preview(context.get(),i,&bytes);CHECK(preview);
++        std::string result(preview,bytes);direct|=result=="int a;\nint c;\n";suggested|=result=="int a;\nint d;\n";
++    }
++    CHECK(direct&&suggested);
++    size_t unchanged_size=0;const char* unchanged=sh_source(context.get(),&unchanged_size);
++    CHECK(std::string(unchanged,unchanged_size)==original);
++    const sh_diag_edit conflicting[]={{11,12,"c",1},{11,12,"d",1}};
++    const sh_diag_fix bad_fix{"overlap",conflicting,2,SH_DIAG_MACHINE_APPLICABLE};
++    const sh_diag_details bad_details{nullptr,0,nullptr,0,&bad_fix,1,nullptr,0};
++    CHECK(!sh_diag_report_details(context.get(),"shiba.parser","invalid edit",0,0,0,nullptr,0,&bad_details));
++    CHECK(engine.size()==2&&!engine.has_errors());
++    const char invalid[]="int = ;";
++    CHECK(!sh_parse_c(context.get(),invalid,sizeof(invalid)-1,"bad.c"));
++    CHECK(engine.has_errors() && engine.size()>=1);
++    auto saved=engine.records(); CHECK(!saved.empty());
++    CHECK(sh_parse_c(context.get(),original,sizeof(original)-1,"physical.c"));
++    CHECK(!engine.has_errors() && engine.size()==0 && r.file=="physical.c");
++    CHECK(sh_diag_catalog_find(context.get(),"demo.note",&desc));
++    engine.message("demo.note","Unexpected {0} {{literal}}","en");
++    engine.message("demo.note","Inattendu {0}","fr");engine.locale("fr");
++    engine.report_message("demo.note",{"token"});CHECK(engine.at(0).message=="Inattendu token");
++    engine.locale("de");engine.report_message("demo.note",{"value"});CHECK(engine.at(1).message=="Unexpected value {literal}");
++    CHECK(!sh_diag_message(context.get(),"en","demo.note","broken {abc}"));
++    CHECK(!sh_diag_report_message(context.get(),"demo.note",nullptr,0,0,0,0,nullptr,0));
++    auto policy=engine.policy();policy.maximum_reports=0;engine.policy(policy);
++    engine.report("shiba.parser","hard error despite zero report budget");CHECK(engine.has_errors());
++    CHECK(engine.size()==2);
++    std::cout<<"Structured diagnostics and catalog passed\n";return 0;
++}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

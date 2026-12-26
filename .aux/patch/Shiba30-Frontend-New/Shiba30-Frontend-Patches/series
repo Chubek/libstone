@@ -1,0 +1,8 @@
+01-semantic-provider-sdk.patch
+02-c23-semantic-model.patch
+03-structured-diagnostics-messages.patch
+04-code-repair-engine.patch
+05-ccamr-xtl-bindings.patch
+06-firestone-frontend-bridge.patch
+07-advanced-synthesis-proof-repair.patch
+08-build-documentation.patch

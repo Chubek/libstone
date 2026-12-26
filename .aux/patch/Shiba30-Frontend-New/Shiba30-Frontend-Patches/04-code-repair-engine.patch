@@ -1,0 +1,579 @@
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/repair_engine.hpp b/cornerstone/Shiba30/SDK/include/shiba30/repair_engine.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..76cad7ab18220b6a47d5bf85c2b394ec8ec1dc40
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/include/shiba30/repair_engine.hpp
+@@ -0,0 +1,67 @@
++#pragma once
++#include <shiba30/sdk.hpp>
++#include <shiba30_repair.h>
++
++namespace shiba30 {
++struct repair_edit { size_t begin, end; string replacement; };
++struct repair_evidence { string name, explanation; sh_repair_verdict verdict; };
++struct repair_candidate {
++    string id, provider, explanation;
++    sh_repair_state state;
++    sh_repair_applicability applicability;
++    size_t cost;
++    std::vector<repair_edit> edits;
++    std::vector<repair_evidence> evidence;
++};
++struct repair_result {
++    std::vector<repair_candidate> candidates;
++    std::vector<std::pair<string,string>> provider_issues;
++    sh_repair_summary summary{};
++};
++// Non-owning facade. The session owns callbacks and report lifetimes; all
++// returned records are copied. C callback user pointers remain borrowed.
++class repair_engine {
++    sh_context *context_;
++public:
++    explicit repair_engine(session &owner):context_(owner.native()){}
++    explicit repair_engine(sh_context *context):context_(context){
++        if(!context_)throw error("missing repair context");
++    }
++    void provider(const string &name,sh_repair_provider fn,void *user=nullptr) {
++        detail::check(context_,sh_repair_add_provider(context_,name.c_str(),fn,user),"repair provider registration failed");
++    }
++    void validator(const string &name,sh_repair_validator fn,void *user=nullptr) {
++        detail::check(context_,sh_repair_add_validator(context_,name.c_str(),fn,user),"repair validator registration failed");
++    }
++    repair_result generate(size_t diagnostic,const sh_repair_limits *limits=nullptr) {
++        repair_result report;
++        detail::check(context_,sh_repair_generate(context_,diagnostic,limits,&report.summary),"repair generation failed");
++        for(size_t i=0;i<report.summary.candidates;++i){
++            sh_repair_view raw{};
++            detail::check(context_,sh_repair_get(context_,i,&raw));
++            repair_candidate candidate{raw.id,raw.provider,raw.explanation,
++                raw.state,raw.applicability,raw.cost,{},{}};
++            for(size_t j=0;j<raw.edit_count;++j){
++                sh_repair_edit edit{};detail::check(context_,sh_repair_edit_at(context_,i,j,&edit));
++                candidate.edits.push_back({edit.begin,edit.end,string(edit.replacement,edit.replacement_size)});
++            }
++            for(size_t j=0;j<raw.validation_count;++j){
++                sh_repair_evidence evidence{};detail::check(context_,sh_repair_evidence_at(context_,i,j,&evidence));
++                candidate.evidence.push_back({evidence.name,evidence.explanation,evidence.verdict});
++            }
++            report.candidates.push_back(std::move(candidate));
++        }
++        for(size_t i=0;i<report.summary.provider_issues;++i){
++            const char *name=nullptr,*message=nullptr;
++            detail::check(context_,sh_repair_issue_at(context_,i,&name,&message));
++            report.provider_issues.emplace_back(name,message);
++        }
++        return report;
++    }
++    string preview(size_t index){
++        size_t size=0;const char *bytes=sh_repair_preview(context_,index,&size);
++        if(!bytes)throw error("repair preview unavailable or stale");
++        return string(bytes,size);
++    }
++};
++}
+diff --git a/cornerstone/Shiba30/include/shiba30_repair.h b/cornerstone/Shiba30/include/shiba30_repair.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d9020a2e9c578bc98dbb89cf18b0d3dbf116364d
+--- /dev/null
++++ b/cornerstone/Shiba30/include/shiba30_repair.h
+@@ -0,0 +1,77 @@
++#ifndef SHIBA30_REPAIR_H
++#define SHIBA30_REPAIR_H
++#include "shiba30.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++typedef enum {
++    SH_REPAIR_VALIDATED, SH_REPAIR_INCONCLUSIVE, SH_REPAIR_UNVERIFIED, SH_REPAIR_REJECTED
++} sh_repair_state;
++typedef enum { SH_REPAIR_PASS, SH_REPAIR_FAIL, SH_REPAIR_UNKNOWN } sh_repair_verdict;
++typedef enum {
++    SH_REPAIR_UNSPECIFIED, SH_REPAIR_MAYBE_INCORRECT, SH_REPAIR_PLACEHOLDERS, SH_REPAIR_MACHINE_APPLICABLE
++} sh_repair_applicability;
++typedef struct {
++    const char *file, *code, *message, *source;
++    size_t size, begin, end;
++    uint64_t revision;
++    int has_span;
++} sh_repair_request;
++typedef struct {
++    size_t begin, end;
++    const char *replacement;
++    size_t replacement_size;
++} sh_repair_edit;
++typedef struct {
++    const char *id, *explanation;
++    const sh_repair_edit *edits;
++    size_t count, cost;
++    sh_repair_applicability applicability;
++} sh_repair_proposal;
++typedef int (*sh_repair_emit)(void *, const sh_repair_proposal *);
++typedef int (*sh_repair_provider)(void *, const sh_repair_request *, size_t remaining,
++                                  sh_repair_emit, void *emitter);
++typedef sh_repair_verdict (*sh_repair_validator)(void *, const sh_repair_request *,
++                                                const char *preview, size_t preview_size);
++typedef struct {
++    const char *id, *provider, *explanation;
++    sh_repair_state state;
++    sh_repair_applicability applicability;
++    size_t cost, edit_count, validation_count;
++} sh_repair_view;
++typedef struct {
++    const char *name, *explanation;
++    sh_repair_verdict verdict;
++} sh_repair_evidence;
++typedef struct {
++    size_t max_candidates, max_validation_calls;
++} sh_repair_limits;
++typedef struct {
++    size_t candidates, validation_calls, provider_issues;
++    int candidate_limit_reached, validation_limit_reached;
++} sh_repair_summary;
++
++/* Trusted callbacks. Registration copies names; user pointers remain borrowed.
++ * Callbacks receive immutable request and preview buffers, no live context.
++ * Proposal arrays/replacements are copied during emit. Return 1 on success. */
++int sh_repair_add_provider(sh_context *, const char *, sh_repair_provider, void *);
++int sh_repair_add_validator(sh_context *, const char *, sh_repair_validator, void *);
++/* Diagnostic index refers to the current structured diagnostic snapshot.
++ * A NULL limits pointer selects bounded defaults; zero fields mean zero.
++ * Generation never changes input bytes, AST, files, or diagnostic history. */
++int sh_repair_generate(sh_context *, size_t diagnostic_index, const sh_repair_limits *, sh_repair_summary *);
++size_t sh_repair_count(const sh_context *);
++int sh_repair_get(const sh_context *, size_t, sh_repair_view *);
++int sh_repair_edit_at(const sh_context *, size_t, size_t, sh_repair_edit *);
++int sh_repair_evidence_at(const sh_context *, size_t, size_t, sh_repair_evidence *);
++int sh_repair_issue_at(const sh_context *, size_t, const char **provider, const char **message);
++/* Explicit preview of the guarded edit transaction, even if unvalidated.
++ * Caller chooses whether to use the result. Never commits changes.
++ * Views are borrowed until re-generation, clearing or a new translation. */
++const char *sh_repair_preview(sh_context *, size_t, size_t *);
++void sh_repair_clear_results(sh_context *);
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/cornerstone/Shiba30/src/repair.cpp b/cornerstone/Shiba30/src/repair.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ddaf1f14eaa413343ebc90263e74925efe96e196
+--- /dev/null
++++ b/cornerstone/Shiba30/src/repair.cpp
+@@ -0,0 +1,282 @@
++#include "internal.hpp"
++#include "diagnostics.hpp"
++#include "repair.hpp"
++#include "tokens.hpp"
++#include <librepair/RuleRepair.hpp>
++#include <librepair/TypoRepair.hpp>
++
++namespace {
++namespace dg=firestone::diag;
++namespace rp=firestone::repair;
++constexpr size_t candidateCap=128, validationCap=512, editCap=64;
++struct Running {
++    sh_context &c;
++    explicit Running(sh_context &c):c(c){c.running=true;}
++    ~Running(){c.running=false;}
++};
++bool same_snapshot(const sh_context &c) {
++    if (!c.repairState) return false;
++    const auto &s=*c.repairState;
++    const auto &current=c.diagnostics.sources();
++    return s.semanticRevision==c.semanticRevision && !s.file.empty() && current.contains(s.file) && s.snapshot.contains(s.file) &&
++           current.file(s.file).revision()==s.snapshot.file(s.file).revision() &&
++           current.file(s.file).matches_snapshot(s.snapshot.file(s.file).snapshot());
++}
++ShibaRepairState &state(sh_context &c) {
++    if (!c.repairState) c.repairState=std::make_shared<ShibaRepairState>();
++    return *c.repairState;
++}
++sh_repair_request request(const dg::SourceManager &sources,const std::string &file,
++                          const dg::Diagnostic &d) {
++    const auto &f=sources.file(file);
++    const bool span=d.primary && d.primary->file==file && sources.valid(*d.primary);
++    return {file.c_str(),d.code.c_str(),d.message.c_str(),f.text().data(),f.text().size(),
++            span?d.primary->begin:0,span?d.primary->end:0,f.revision(),span};
++}
++struct Emitter {
++    const dg::SourceManager &sources;
++    const std::string &file;
++    size_t remaining;
++    std::vector<dg::RepairCandidate> results;
++    bool invalid=false;
++};
++int emit(void *data,const sh_repair_proposal *p) {
++    auto &e=*static_cast<Emitter*>(data);
++    try {
++        if (e.results.size()>=e.remaining) return 0;
++        require(p && p->id && *p->id && p->explanation && *p->explanation &&
++                p->edits && p->count && p->count<=editCap &&
++                p->applicability>=SH_REPAIR_UNSPECIFIED &&
++                p->applicability<=SH_REPAIR_MACHINE_APPLICABLE,"invalid repair proposal");
++        dg::TextEdits edits;
++        for(size_t i=0;i<p->count;++i) {
++            const auto &x=p->edits[i];
++            require((x.replacement||!x.replacement_size) && x.replacement_size<=limit,
++                    "invalid replacement");
++            std::string replacement(x.replacement?x.replacement:"",x.replacement_size);
++            require(replacement.find('\0')==std::string::npos,"NUL in replacement");
++            edits.push_back(dg::make_edit(e.sources,{e.file,x.begin,x.end},std::move(replacement)));
++        }
++        e.results.push_back({p->id,dg::fix(p->explanation,std::move(edits),
++            static_cast<dg::Applicability>(p->applicability)),p->cost});
++        return 1;
++    } catch(...) {e.invalid=true;return 0;}
++}
++int discard(void *,const void *,size_t){return 1;}
++
++// A parser insertion is only offered for a diagnostic physically mapped to
++// its exact cursor; semantic errors never trigger punctuation guesses.
++dg::RepairProvider punctuation_provider() {
++    return [](const dg::SourceManager &sources,const dg::Diagnostic &d,size_t remaining){
++        rp::RuleBank bank;
++        if(!remaining || d.code!="shiba.parser" || !d.primary || !sources.valid(*d.primary)) return std::vector<dg::RepairCandidate>{};
++        for(const auto token:{";",")","]","}"}) {
++            if(d.message.find("expected '"+std::string(token)+"'")==std::string::npos) continue;
++            const auto primary=*d.primary;
++            bank.add({std::string("insert-")+token,
++                [code=d.code](const auto&,const auto& diag){return diag.code==code;},
++                [primary,token](const auto &s,const auto&)->std::optional<dg::FixIt>{
++                    auto point=primary;point.end=point.begin;
++                    return dg::fix(std::string("insert missing '")+token+"'",
++                        {dg::make_edit(s,point,token)},dg::Applicability::MaybeIncorrect);
++                },1});
++        }
++        rp::SearchLimits limits;limits.maximum_results=remaining;
++        return bank.propose(sources,d,limits).results;
++    };
++}
++
++dg::RepairProvider typo_provider(const sh_context &c){
++    return [&c](const dg::SourceManager &sources,const dg::Diagnostic &d,size_t remaining){
++        if(!remaining || !d.primary || !sources.valid(*d.primary) ||
++           d.message.find("undeclared identifier '")==std::string::npos)
++            return std::vector<dg::RepairCandidate>{};
++        const auto spelling=sources.slice(*d.primary);
++        if(spelling.empty() || spelling.size()>128 ||
++           d.message.find("'"+std::string(spelling)+"'")==std::string::npos)
++            return std::vector<dg::RepairCandidate>{};
++        // A physically mapped identifier can be matched against the
++        // preserved native scope facts, even after the failed AST is gone.
++        std::vector<rp::VisibleName> names;
++        std::set<std::string> seen;
++        bool scopeKnown=false;
++        for(const auto &[id,range]:c.semanticFacts.ranges) {
++            if(range.first!=d.primary->begin || range.second!=d.primary->end) continue;
++            const auto fact=c.semanticFacts.visibleNames.find(id);
++            if(fact==c.semanticFacts.visibleNames.end())continue;
++            scopeKnown=true;
++            for(const auto &name:fact->second) if(name.size()<=128 && seen.insert(name).second)
++                names.push_back({name,firestone::ir::Type{},0});
++        }
++        // Fallback when no native scope was preserved: simple typed preceding
++        // declarations are hypotheses only, never treated as scope proof.
++        if(!scopeKnown) {
++            const auto prefix=std::string_view(sources.file(d.primary->file).text()).substr(0,d.primary->begin);
++            if(prefix.size()>1048576) return std::vector<dg::RepairCandidate>{};
++            auto tokens=tokenize(prefix);
++            for(size_t i=1;i<tokens.size() && names.size()<4096;++i) {
++                if(tokens[i].kind!=ident || tokens[i].s.size()>128 ||
++                   !one(tokens[i-1].s,{"int","char","long","short","float","double","bool","_Bool"}) ||
++                   !seen.insert(tokens[i].s).second) continue;
++                names.push_back({tokens[i].s,firestone::ir::Type{},1});
++            }
++        }
++        rp::SearchLimits limits;limits.maximum_results=remaining;
++        auto found=rp::repair_typo(sources,*d.primary,names,{},limits).results;
++        for(auto &item:found) item.proposal.explanation=
++            std::string(scopeKnown?"visible name: ":"possible preceding declaration: ")+
++            item.proposal.edits.front().replacement;
++        return found;
++    };
++}
++
++// No user pipeline, hook, resolver, desugaring pass, or custom semantic
++// provider is run from repair. If those participated, replay is unavailable.
++// Include/pragma directives also require a reproducible resource snapshot.
++dg::ValidationEvidence validate_frontend(const sh_context &c,const dg::SourceManager &before,
++                                         const dg::SourceManager &after,const dg::Diagnostic &target,
++                                         const std::string &file) {
++    const bool customHook=std::any_of(c.hooks.begin(),c.hooks.end(),[](const auto &entry){
++        const auto &[key,handler]=entry;
++        return handler.fn || !handler.script.empty() || key.first!=SH_BLOCK ||
++               !one(key.second,{"Lua","Tcl"});
++    });
++    const bool customPass=std::any_of(c.passes.begin(),c.passes.end(),[](const auto &entry){
++        return !entry.second.empty();
++    });
++    if(c.language!="c23" || !c.pipeline.empty() || customHook || customPass ||
++       !c.shards.empty() || !c.luaStages.empty() || !c.luaPlugins.empty() || !c.atx.empty() ||
++       c.semanticProvider!="c23" || !c.semanticRules.empty() || !c.semanticStages.empty())
++        return {dg::ValidationStatus::Unknown,"custom frontend configuration cannot be faithfully replayed without callbacks"};
++    const auto &old=before.file(file).text(), &next=after.file(file).text();
++    if(next.size()>limit || old.find('#')!=std::string::npos || next.find('#')!=std::string::npos ||
++       old.find("%:")!=std::string::npos || next.find("%:")!=std::string::npos)
++        return {dg::ValidationStatus::Unknown,"preprocessing resource/directive state is not snapshotted"};
++    std::unique_ptr<sh_context,decltype(&sh_free)> fresh(sh_new(),sh_free);
++    if(!fresh) return {dg::ValidationStatus::Unknown,"fresh frontend unavailable"};
++    fresh->language=c.language; fresh->semanticAnalysis=c.semanticAnalysis;
++    fresh->semanticTarget=c.semanticTarget;
++    fresh->includes=c.includes;fresh->defines=c.defines;
++    fresh->contracts=c.contracts;fresh->childContracts=c.childContracts;
++    sh_set_streams(fresh.get(),discard,nullptr,discard,nullptr);
++    auto run=[&](const std::string &text){
++        if(c.repairRawMode) return sh_parse_c(fresh.get(),text.data(),text.size(),file.c_str());
++        // Replay only the built-in frontend up through semantic analysis.
++        sh_options opt{};opt.target="ast";opt.format="json";opt.sink="memory";
++        opt.no_preprocess=c.no_pp;opt.allow_import=c.imports;
++        opt.no_system_includes=c.no_system;opt.no_scripts=1;
++        return sh_compile(fresh.get(),text.data(),text.size(),file.c_str(),&opt);
++    };
++    (void)run(old);
++    auto baseline=fresh->diagnostics.engine().diagnostics();
++    if(std::none_of(baseline.begin(),baseline.end(),[&](const auto &d){
++        return d.code==target.code && d.message==target.message;}))
++        return {dg::ValidationStatus::Unknown,"original diagnostic was not reproduced"};
++    const auto ok=run(next);
++    const auto &current=fresh->diagnostics.engine().diagnostics();
++    if(!ok || std::any_of(current.begin(),current.end(),[&](const auto &d){
++        return d.severity>=dg::Severity::Error || (d.code==target.code && d.message==target.message);}))
++        return {dg::ValidationStatus::Fail,"recompiled candidate still has errors or target diagnostic"};
++    if(c.semanticAnalysis && sh_semantic_status(fresh.get())!=SH_SEMANTIC_CHECKED)
++        return {dg::ValidationStatus::Unknown,"fresh semantic analysis did not finish"};
++    return {dg::ValidationStatus::Pass,"fresh native frontend accepted candidate; not a behavioral proof"};
++}
++} // namespace
++
++extern "C" {
++int sh_repair_add_provider(sh_context *c,const char *name,sh_repair_provider callback,void *user) {
++    if(!c||c->running||!name||!*name||!callback)return 0;
++    try{return state(*c).providers.emplace(name,ShibaRepairState::Provider{callback,user}).second;}catch(...){return 0;}
++}
++int sh_repair_add_validator(sh_context *c,const char *name,sh_repair_validator callback,void *user) {
++    if(!c||c->running||!name||!*name||!callback)return 0;
++    try{return state(*c).validators.emplace(name,ShibaRepairState::Validator{callback,user}).second;}catch(...){return 0;}
++}
++void sh_repair_clear_results(sh_context *c) {
++    if(!c||!c->repairState||c->repairState->generating)return;
++    auto &s=*c->repairState;s.report={};s.snapshot={};s.file.clear();s.preview.clear();
++}
++int sh_repair_generate(sh_context *c,size_t index,const sh_repair_limits *limits,sh_repair_summary *summary) {
++    if(!c||c->running||c->diagnostics.notifying())return 0;
++    try {
++        Running guard(*c);
++        auto &s=state(*c);sh_repair_clear_results(c);
++        const auto &reports=c->diagnostics.engine().diagnostics();
++        if(index>=reports.size())return 0;
++        s.snapshot=c->diagnostics.sources();s.file=c->diagnostics.file();
++        s.semanticRevision=c->semanticRevision;
++        if(!s.snapshot.contains(s.file))return 0;
++        const auto diagnostic=reports[index];
++        dg::RepairEngine engine;
++        engine.add_provider("builtin-fix",dg::diagnostic_fix_provider());
++        engine.add_provider("builtin-punctuation",punctuation_provider());
++        engine.add_provider("builtin-typo",typo_provider(*c));
++        for(auto [name,provider]:s.providers)engine.add_provider("custom:"+name,
++            [provider,&s](const auto &sources,const auto &d,size_t remaining){
++                auto req=request(sources,s.file,d);Emitter emitter{sources,s.file,remaining,{},false};
++                if(!provider.callback(provider.user,&req,remaining,emit,&emitter)||emitter.invalid)
++                    throw std::runtime_error("repair provider failed or emitted malformed proposal");
++                return std::move(emitter.results);
++            });
++        engine.add_validator("native-frontend",[&](const auto &before,const auto &after,const auto &d,const auto&){
++            return validate_frontend(*c,before,after,d,s.file);
++        });
++        for(auto [name,validator]:s.validators)engine.add_validator("custom:"+name,
++            [validator,&s](const auto &before,const auto &after,const auto &d,const auto&){
++                auto req=request(before,s.file,d);const auto &text=after.file(s.file).text();
++                auto result=validator.callback(validator.user,&req,text.data(),text.size());
++                return dg::ValidationEvidence{
++                    result==SH_REPAIR_PASS?dg::ValidationStatus::Pass:result==SH_REPAIR_FAIL?
++                    dg::ValidationStatus::Fail:dg::ValidationStatus::Unknown,"custom validator"};
++            });
++        dg::RepairLimits bound;
++        if(limits){bound.maximum_candidates=std::min(limits->max_candidates,candidateCap);
++            bound.maximum_validation_calls=std::min(limits->max_validation_calls,validationCap);}
++        struct ReportGuard {
++            ShibaRepairState &state;
++            explicit ReportGuard(ShibaRepairState &s):state(s){state.generating=true;}
++            ~ReportGuard(){state.generating=false;}
++        } reportGuard(s);
++        s.report=engine.repair(s.snapshot,diagnostic,bound);
++        if(summary)*summary={s.report.candidates.size(),s.report.validation_calls,s.report.provider_issues.size(),
++            s.report.candidate_limit_reached,s.report.validation_limit_reached};
++        return 1;
++    }catch(...){sh_repair_clear_results(c);return 0;}
++}
++size_t sh_repair_count(const sh_context *c){return c&&same_snapshot(*c)?c->repairState->report.candidates.size():0;}
++int sh_repair_get(const sh_context *c,size_t index,sh_repair_view *view){
++    if(!view||index>=sh_repair_count(c))return 0;
++    const auto &e=c->repairState->report.candidates[index];
++    *view={e.candidate.id.c_str(),e.provider.c_str(),e.candidate.proposal.explanation.c_str(),
++        static_cast<sh_repair_state>(e.state),static_cast<sh_repair_applicability>(e.candidate.proposal.applicability),
++        e.candidate.cost,e.candidate.proposal.edits.size(),e.validation.size()};return 1;
++}
++int sh_repair_edit_at(const sh_context *c,size_t index,size_t edit,sh_repair_edit *view){
++    if(!view||index>=sh_repair_count(c))return 0;
++    const auto &edits=c->repairState->report.candidates[index].candidate.proposal.edits;
++    if(edit>=edits.size())return 0;
++    const auto &e=edits[edit];*view={e.span.begin,e.span.end,e.replacement.data(),e.replacement.size()};return 1;
++}
++int sh_repair_evidence_at(const sh_context *c,size_t index,size_t evidence,sh_repair_evidence *view){
++    if(!view||index>=sh_repair_count(c))return 0;
++    const auto &steps=c->repairState->report.candidates[index].validation;
++    if(evidence>=steps.size())return 0;
++    const auto &step=steps[evidence];*view={step.name.c_str(),step.evidence.explanation.c_str(),
++        static_cast<sh_repair_verdict>(step.evidence.status)};return 1;
++}
++int sh_repair_issue_at(const sh_context *c,size_t index,const char **provider,const char **message){
++    if(!c||!provider||!message||!same_snapshot(*c)||index>=c->repairState->report.provider_issues.size())return 0;
++    const auto &issue=c->repairState->report.provider_issues[index];*provider=issue.provider.c_str();*message=issue.message.c_str();return 1;
++}
++const char *sh_repair_preview(sh_context *c,size_t index,size_t *size){
++    if(size)*size=0;
++    if(!c||c->running||index>=sh_repair_count(c))return nullptr;
++    try{
++        auto &s=*c->repairState;
++        const auto &proposal=s.report.candidates[index].candidate.proposal;
++        auto edited=dg::preview_fix(c->diagnostics.sources(),proposal);
++        if(!edited||proposal.applicability==dg::Applicability::HasPlaceholders)return nullptr;
++        s.preview=edited.sources->file(s.file).text();if(size)*size=s.preview.size();return s.preview.c_str();
++    }catch(...){return nullptr;}
++}
++}
+diff --git a/cornerstone/Shiba30/src/repair.hpp b/cornerstone/Shiba30/src/repair.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..97d0f4b114e1bf2cf59b9e7bd847e49cd8de1c31
+--- /dev/null
++++ b/cornerstone/Shiba30/src/repair.hpp
+@@ -0,0 +1,15 @@
++#pragma once
++#include "shiba30_repair.h"
++#include <libdiag/RepairEngine.hpp>
++#include <map>
++struct ShibaRepairState {
++    struct Provider { sh_repair_provider callback; void *user; };
++    struct Validator { sh_repair_validator callback; void *user; };
++    std::map<std::string,Provider> providers;
++    std::map<std::string,Validator> validators;
++    firestone::diag::RepairReport report;
++    firestone::diag::SourceManager snapshot;
++    std::string file, preview;
++    uint64_t semanticRevision = 0;
++    bool generating = false;
++};
+diff --git a/cornerstone/Shiba30/tests/repair.cpp b/cornerstone/Shiba30/tests/repair.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..c45e78cab021c185043c4cacb00dc57e06956efe
+--- /dev/null
++++ b/cornerstone/Shiba30/tests/repair.cpp
+@@ -0,0 +1,108 @@
++#include "shiba30_repair.h"
++#include "shiba30_diag.h"
++#include "shiba30_semantic.h"
++#include <shiba30/repair_engine.hpp>
++#include <cassert>
++#include <cstring>
++#include <string>
++
++namespace {
++int proposer(void *user,const sh_repair_request *request,size_t remaining,sh_repair_emit emit,void *emitter) {
++    ++*static_cast<int*>(user);
++    if(!remaining || !request->has_span)return 1;
++    const sh_repair_edit edit{request->begin,request->end,"count",5};
++    const sh_repair_proposal proposal{"replace","custom replacement",&edit,1,1,SH_REPAIR_MAYBE_INCORRECT};
++    return emit(emitter,&proposal);
++}
++sh_repair_verdict unknown(void *,const sh_repair_request *,const char *,size_t){return SH_REPAIR_UNKNOWN;}
++size_t find_diagnostic(sh_context *c,const char *message){
++    for(size_t i=0;i<sh_diag_count(c);++i){
++        sh_diag_record r{};assert(sh_diag_at(c,i,&r));
++        if(std::strstr(r.message,message))return i;
++    }
++    assert(false && "missing diagnostic");return 0;
++}
++}
++
++int main(){
++    shiba30::session owner;
++    auto *c=owner.native();owner.semantics();
++    shiba30::repair_engine engine(owner);
++    int calls=0;
++    engine.provider("test",proposer,&calls);
++    const std::string source="int main(void) { int count=1; return coutn; }";
++    assert(!sh_parse_c(c,source.data(),source.size(),"repair.c"));
++    const auto index=find_diagnostic(c,"undeclared identifier");
++    const auto original_error=std::string(sh_error(c));
++    auto report=engine.generate(index);
++    assert(calls==1);
++    assert(std::string(sh_error(c))==original_error);
++    assert(find_diagnostic(c,"undeclared identifier")==index);
++    bool typo=false,custom=false;
++    for(size_t i=0;i<report.candidates.size();++i){
++        const auto &r=report.candidates[i];
++        if(r.provider=="builtin-typo" || r.provider=="custom:test"){
++            const auto preview=engine.preview(i);
++            assert(preview=="int main(void) { int count=1; return count; }");
++            assert(r.state==SH_REPAIR_VALIDATED);
++            assert(r.applicability==SH_REPAIR_MAYBE_INCORRECT);
++            typo|=r.provider=="builtin-typo";custom|=r.provider=="custom:test";
++        }
++    }
++    assert(typo&&custom);
++    engine.validator("proof",unknown);
++    report=engine.generate(index);
++    assert(!report.candidates.empty());
++    for(const auto &candidate:report.candidates)
++        assert(candidate.state!=SH_REPAIR_VALIDATED);
++    const sh_repair_limits capped{0,0};
++    assert(engine.generate(index,&capped).candidates.empty());
++    assert(sh_repair_count(c)==0);
++    report=engine.generate(index);
++    assert(!report.candidates.empty());
++    const std::string okay="int main(void){return 0;}";
++    assert(sh_parse_c(c,okay.data(),okay.size(),"repair.c"));
++    assert(sh_repair_count(c)==0);
++    assert(sh_repair_preview(c,0,nullptr)==nullptr);
++    assert(!sh_parse_c(c,source.data(),source.size(),"repair.c"));
++    assert(!engine.generate(find_diagnostic(c,"undeclared identifier")).candidates.empty());
++    assert(calls>=3); // registration persisted across translations
++
++    // A built-in rule derives a conservative punctuation insertion from the
++    // mapped parser cursor. It is not labelled machine-applicable.
++    shiba30::session syntax;
++    shiba30::repair_engine syntax_engine(syntax);
++    const std::string missing="int main(void){return 0}";
++    assert(!sh_parse_c(syntax.native(),missing.data(),missing.size(),"syntax.c"));
++    auto fixes=syntax_engine.generate(find_diagnostic(syntax.native(),"expected ';'"));
++    bool punctuation=false;
++    for(size_t i=0;i<fixes.candidates.size();++i)
++        if(fixes.candidates[i].provider=="builtin-punctuation"){
++            assert(syntax_engine.preview(i)=="int main(void){return 0;}");
++            assert(fixes.candidates[i].state==SH_REPAIR_VALIDATED);
++            punctuation=true;
++        }
++    assert(punctuation);
++
++    // Normal compilation preprocesses whitespace. Physical token mapping
++    // must still select the original misspelling rather than a prepared offset.
++    shiba30::session normal;
++    normal.semantics();
++    const std::string spaced="int main(void) { int   count=1;  return   coutn; }";
++    assert(!sh_compile(normal.native(),spaced.data(),spaced.size(),"normal.c",nullptr));
++    shiba30::repair_engine normal_engine(normal);
++    auto suggestions=normal_engine.generate(find_diagnostic(normal.native(),"undeclared identifier"));
++    bool normal_typo=false;
++    for(size_t i=0;i<suggestions.candidates.size();++i)
++        if(suggestions.candidates[i].provider=="builtin-typo") {
++            assert(normal_engine.preview(i)=="int main(void) { int   count=1;  return   count; }");
++            assert(suggestions.candidates[i].state==SH_REPAIR_VALIDATED);
++            normal_typo=true;
++        }
++    assert(normal_typo);
++    sh_semantic_target machine{};
++    assert(sh_semantic_get_target(normal.native(),&machine));
++    assert(sh_semantic_set_target(normal.native(),&machine));
++    assert(sh_repair_count(normal.native())==0);
++    assert(sh_repair_preview(normal.native(),0,nullptr)==nullptr);
++}

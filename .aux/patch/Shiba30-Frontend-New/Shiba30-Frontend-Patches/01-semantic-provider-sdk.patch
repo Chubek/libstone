@@ -1,0 +1,1047 @@
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/sdk.hpp b/cornerstone/Shiba30/SDK/include/shiba30/sdk.hpp
+index ae88d0a2c7e86d4a05b64e8b78d0223df6ded641..d4e0ba650f795cdd696369ccdfcc5e6da804508a 100644
+--- a/cornerstone/Shiba30/SDK/include/shiba30/sdk.hpp
++++ b/cornerstone/Shiba30/SDK/include/shiba30/sdk.hpp
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include <shiba30.h>
++#include <shiba30_semantic.h>
+ #include <shiba30_shard.h>
+ #include <exception>
+ #include <fstream>
+@@ -167,6 +168,7 @@ class session {
+ public:
+     using handler = std::function<string(translation, request)>;
+     using pass = std::function<void(translation)>;
++    using semantic_provider = std::function<sh_semantic_state(translation)>;
+ private:
+     // The ABI retains user pointers. List addresses survive later registrations.
+     string standard_out, standard_err;
+@@ -178,6 +180,7 @@ private:
+     }
+     std::list<handler> hooks;
+     std::list<pass> passes;
++    std::list<semantic_provider> semantic_providers;
+     std::unique_ptr<sh_context, decltype(&sh_free)> ctx{sh_new(), sh_free};
+     void check(int ok) const { detail::check(native(), ok); }
+     static int invoke(sh_context* c, const sh_request* r, void* user) noexcept {
+@@ -189,6 +192,12 @@ private:
+                 throw error("hook output rejected");
+         });
+     }
++    static sh_semantic_state run_semantic(sh_context* c, void* user) noexcept {
++        try { return (*static_cast<semantic_provider*>(user))(translation(c)); }
++        catch (const std::exception& e) { sh_fail(c,e.what()); }
++        catch (...) { sh_fail(c,"unknown semantic callback exception"); }
++        return SH_SEMANTIC_INVALID;
++    }
+     static int execute(sh_context* c, void* user) noexcept {
+         return detail::protect(c, [&] { (*static_cast<pass*>(user))(translation(c)); });
+     }
+@@ -218,6 +227,37 @@ public:
+     session& language(const string& s) { check(sh_set_language(native(), s.c_str())); return *this; }
+     session& pipeline(const string& s) { check(sh_set_pipeline(native(), s.c_str())); return *this; }
+     session& semantics(bool on = true) { check(sh_set_semantic_analysis(native(), on)); return *this; }
++    session& set_semantic_model(const string& name) { check(sh_semantic_select(native(),name.c_str())); return *this; }
++    session& register_semantic_model(const string& name, semantic_provider fn) {
++        if(!fn)throw error("empty semantic provider");
++        semantic_providers.push_back(std::move(fn));
++        if(!sh_semantic_register(native(),name.c_str(),run_semantic,&semantic_providers.back())) {
++            semantic_providers.pop_back();check(0);
++        }
++        return *this;
++    }
++    session& register_semantic_rule(const string& name, semantic_provider fn) {
++        if(!fn)throw error("empty semantic rule");
++        semantic_providers.push_back(std::move(fn));
++        if(!sh_semantic_add_rule(native(),name.c_str(),run_semantic,&semantic_providers.back())) {
++            semantic_providers.pop_back();check(0);
++        }
++        return *this;
++    }
++    session& semantic_stage(sh_semantic_stage slot, semantic_provider fn={}) {
++        if(!fn) { check(sh_semantic_set_stage(native(),slot,nullptr,nullptr)); return *this; }
++        semantic_providers.push_back(std::move(fn));
++        if(!sh_semantic_set_stage(native(),slot,run_semantic,&semantic_providers.back())) {
++            semantic_providers.pop_back();check(0);
++        }
++        return *this;
++    }
++    session& remove_semantic_rule(const string& name) {
++        check(sh_semantic_remove_rule(native(),name.c_str()));return *this;
++    }
++    session& semantic_target(const sh_semantic_target& profile) {
++        check(sh_semantic_set_target(native(),&profile));return *this;
++    }
+     session& syntax(const rule& r) {
+         sh_atx_spec spec{r.slot, r.label.c_str(), r.grammar.c_str(),
+                          r.keyword.empty() ? nullptr : r.keyword.c_str(), r.priority, r.max_tokens};
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/semantic.hpp b/cornerstone/Shiba30/SDK/include/shiba30/semantic.hpp
+index 47ec4ec4da4676362e0e48b48b3be406578a4556..0184ad0bf4e239be8bd9d07c0ca64c6ba3fb1c9e 100644
+--- a/cornerstone/Shiba30/SDK/include/shiba30/semantic.hpp
++++ b/cornerstone/Shiba30/SDK/include/shiba30/semantic.hpp
+@@ -1,108 +1,100 @@
+ #pragma once
++#include <sstream>
+ #include <set>
+ #include <shiba30/declarations.hpp>
+ #include <shiba30/diagnostics.hpp>
+ #include <shiba30/symbols.hpp>
++#include <shiba30_diag.h>
++
+ namespace shiba30 {
++struct semantic_type_fact {
++    string spelling;
++    unsigned pointers = 0;
++    bool is_unsigned = false, read_only = false;
++    std::optional<size_t> extent;
++    c_type scalar_projection() const {
++        std::istringstream input(spelling);
++        std::vector<string> words;
++        for(string word;input>>word;) words.push_back(std::move(word));
++        auto type=builtin_type(words);
++        if(!type.known())return {};
++        type.pointers=pointers; type.is_unsigned=is_unsigned;
++        type.read_only=read_only; type.extent=extent;
++        return type;
++    }
++};
++// Immutable snapshot of the same provider result used by the native frontend.
++// A syntax-only session can explicitly request semantic analysis by constructing
++// this object. Failed analysis retains the syntax and partial facts in that
++// context when sh_semantic_analyze is called separately.
+ class semantic_model {
+     syntax_snapshot tree;
+     symbol_table table;
+-    std::map<sh_id, c_type> types;
++    std::map<sh_id,semantic_type_fact> types;
++    std::map<sh_id,std::vector<string>> visible;
+     std::vector<diagnostic> messages;
+-    string file;
+-    void visit(sh_id id, sh_id parent, unsigned depth) {
+-        if (depth > 1024)
+-            throw error("semantic traversal depth exceeded");
+-        auto &n = tree.get(id);
+-        auto &k = n.kind;
+-        if (k == "function" || k == "binding" || k == "parameter") {
+-            if (!n.text.empty())
+-                table.define(n.text, id);
+-            types[id] = tree.declared_type(k == "binding" ? parent : id, id);
+-        }
+-        if (k == "identifier") {
+-            auto def = table.reference(n.text, id);
+-            if (def == SH_NONE)
+-                messages.push_back({severity::warning,
+-                                    "unresolved",
+-                                    "unresolved identifier " + n.text,
+-                                    {file, n.begin, n.end}});
+-            else if (tree.get(def).kind != "function")
+-                types[id] = type_of(def);
+-        }
+-        bool scope = k == "function" || k == "compound" || k == "for";
+-        if (scope)
+-            table.enter();
+-        if (k == "parameters" && parent != SH_NONE && !function_declarators.contains(parent)) {
+-            scope = true;
+-            table.enter();
++    sh_semantic_state state=SH_SEMANTIC_NOT_RUN;
++    uint64_t revision=0;
++    static translation analyzed(translation t) {
++        auto ctx=t.native();
++        auto previous=sh_semantic_status(ctx);
++        if(previous==SH_SEMANTIC_NOT_RUN || previous==SH_SEMANTIC_STALE)
++            sh_semantic_analyze(ctx);
++        return t;
++    }
++public:
++    explicit semantic_model(translation t, string filename="<input>") :tree(analyzed(t)) {
++        auto ctx=t.native();
++        state=sh_semantic_status(ctx);
++        // The global lookup view retains only file-scope ordinary names.
++        // Resolved reference/declaration identities below come directly from
++        // the provider, including shadowed declarations in nested scopes.
++        std::set<sh_id> globals;
++        for(auto id:tree.get(tree.root()).children) {
++            if(tree.get(id).kind=="function")globals.insert(id);
++            if(tree.get(id).kind=="declaration" || tree.get(id).kind=="typedef")
++                for(auto child:tree.get(id).children)
++                    if(tree.get(child).kind=="binding")globals.insert(child);
+         }
+-        if (k == "function")
+-            function_declarators.insert(tree.child(id, "declarator"));
+-        if (k != "struct" && k != "union")
+-            for (auto c : n.children)
+-                visit(c, id, depth + 1);
+-        if (scope)
+-            table.leave();
+-        if (n.children.empty()) {
+-            if (k == "number" && n.text.find_first_not_of("0123456789") == string::npos) {
+-                int v;
+-                auto end = n.text.data() + n.text.size();
+-                auto r = std::from_chars(n.text.data(), end, v);
+-                if (r.ec == std::errc{} && r.ptr == end)
+-                    types[id] = {scalar_kind::integer};
++        revision=sh_semantic_revision(ctx);
++        for(sh_id id=0;id<t.count();++id) {
++            sh_semantic_type type{};
++            if(sh_semantic_type_at(ctx,id,&type)) {
++                types.emplace(id,semantic_type_fact{type.spelling,type.pointers,type.is_unsigned!=0,
++                    type.read_only!=0,type.has_extent?std::optional<size_t>(type.extent):std::nullopt});
+             }
+-            if (k == "character")
+-                types[id] = {scalar_kind::integer};
+-            return;
+-        }
+-        auto first = n.children.front();
+-        auto a = type_of(first);
+-        if (k == "assignment" || k == "group" || k == "postfix")
+-            types[id] = a;
+-        if (k == "unary") {
+-            if (n.text == "&" && a.known() && !a.extent)
+-                types[id] = a.address();
+-            else if (n.text == "*" && a.pointers)
+-                types[id] = a.element();
+-            else if (n.text == "!")
+-                types[id] = {scalar_kind::integer};
+-            else if (a.base == scalar_kind::integer && !a.pointers)
+-                types[id] = a;
+-        }
+-        if (k == "subscript" && (a.extent || a.pointers))
+-            types[id] = a.element();
+-        if (k == "call") {
+-            auto d = table.declaration_of(first);
+-            if (d != SH_NONE && tree.get(d).kind == "function")
+-                types[id] = type_of(d);
++            auto decl=sh_semantic_declaration(ctx,id);
++            if(decl!=SH_NONE) {
++                if(decl==id && globals.contains(id) && !tree.get(id).text.empty()) table.define(tree.get(id).text,id);
++                table.bind_resolved(id,decl);
++            }
++            for(size_t n=0;n<sh_semantic_visible_count(ctx,id);++n)
++                if(auto name=sh_semantic_visible_at(ctx,id,n))visible[id].emplace_back(name);
+         }
+-        if (k == "binary") {
+-            auto b = type_of(n.children.back());
+-            if (n.text == ",")
+-                types[id] = b;
+-            else if (n.text == "==" || n.text == "!=" || n.text == "<" || n.text == ">" ||
+-                     n.text == "<=" || n.text == ">=" || n.text == "&&" || n.text == "||")
+-                types[id] = {scalar_kind::integer};
+-            else if (a == b && a.integral() && a.base >= scalar_kind::integer)
+-                types[id] = a;
++        for(size_t i=0;i<sh_diag_count(ctx);++i) {
++            sh_diag_record r{};
++            if(!sh_diag_at(ctx,i,&r))continue;
++            messages.push_back({r.severity>=SH_DIAG_ERROR?severity::failure:
++                r.severity==SH_DIAG_WARNING?severity::warning:severity::note,
++                r.code?r.code:"",r.message?r.message:"",
++                {r.file?r.file:filename,r.begin,r.end}});
+         }
+     }
+-    std::set<sh_id> function_declarators;
+-
+-  public:
+-    explicit semantic_model(translation t, string filename = "<input>")
+-        : tree(t), file(std::move(filename)) {
+-        visit(tree.root(), SH_NONE, 0);
++    sh_semantic_state status() const { return state; }
++    uint64_t source_revision() const { return revision; }
++    const syntax_snapshot& syntax() const {return tree;}
++    const symbol_table& symbols() const {return table;}
++    const semantic_type_fact* type_fact(sh_id id) const {
++        auto p=types.find(id);return p==types.end()?nullptr:&p->second;
+     }
+-    const syntax_snapshot &syntax() const { return tree; }
+-    const symbol_table &symbols() const { return table; }
+     c_type type_of(sh_id id) const {
+-        auto p = types.find(id);
+-        return p == types.end() ? c_type{} : p->second;
++        auto p=type_fact(id);return p?p->scalar_projection():c_type{};
++    }
++    std::vector<string> visible_names(sh_id id) const {
++        auto it=visible.find(id);return it==visible.end()?std::vector<string>{}:it->second;
+     }
+-    auto functions() const { return tree.functions(); }
+-    auto references_to(sh_id id) const { return table.references_to(id); }
+-    const auto &diagnostics() const { return messages; }
++    auto functions() const {return tree.functions();}
++    auto references_to(sh_id id) const {return table.references_to(id);}
++    const auto& diagnostics() const {return messages;}
+ };
+ } // namespace shiba30
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/symbols.hpp b/cornerstone/Shiba30/SDK/include/shiba30/symbols.hpp
+index 5b1081a411689da649f42cbb80f2a3a82483413d..ebf70771a9979ebbcdde140f30f5739bce3ef6c6 100644
+--- a/cornerstone/Shiba30/SDK/include/shiba30/symbols.hpp
++++ b/cornerstone/Shiba30/SDK/include/shiba30/symbols.hpp
+@@ -31,6 +31,12 @@ class symbol_table {
+         }
+         return def;
+     }
++    // Import resolved identities from an authoritative semantic provider.
++    void bind_resolved(sh_id reference, sh_id declaration) {
++        if(reference == SH_NONE || declaration == SH_NONE) return;
++        bindings[reference] = declaration;
++        if(reference != declaration) uses[declaration].push_back(reference);
++    }
+     sh_id declaration_of(sh_id id) const {
+         auto i = bindings.find(id);
+         return i == bindings.end() ? SH_NONE : i->second;
+diff --git a/cornerstone/Shiba30/include/shiba30_semantic.h b/cornerstone/Shiba30/include/shiba30_semantic.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..92621ed7b27fea40d8d69f8b3ed77c4156a90089
+--- /dev/null
++++ b/cornerstone/Shiba30/include/shiba30_semantic.h
+@@ -0,0 +1,74 @@
++#ifndef SHIBA30_SEMANTIC_H
++#define SHIBA30_SEMANTIC_H
++#include "shiba30.h"
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* A provider or rule is called synchronously on the immutable prepared AST.
++ * It may publish facts and diagnostics, but may not mutate the AST. Return
++ * CHECKED if finished, INVALID for an error, INCOMPLETE for unknown.
++ * Success does not establish conformance beyond the provider's rules. */
++typedef enum {
++    SH_SEMANTIC_NOT_RUN = 0, SH_SEMANTIC_CHECKED = 1,
++    SH_SEMANTIC_INVALID = 2, SH_SEMANTIC_INCOMPLETE = 3,
++    SH_SEMANTIC_STALE = 4
++} sh_semantic_state;
++typedef sh_semantic_state (*sh_semantic_provider)(sh_context *, void *);
++
++typedef struct {
++    const char *spelling;
++    unsigned pointers;
++    int is_unsigned, read_only, has_extent;
++    size_t extent;
++} sh_semantic_type;
++
++/* Target-independent frontend configuration; no backend is selected.
++ * The built-in profile uses the host's widths, unless explicitly set.
++ * Widths are in bits; supported integer widths must be nonzero and ordered.
++ * A custom provider may use its own ABI policy instead. */
++typedef struct {
++    unsigned char_bits, short_bits, int_bits, long_bits, long_long_bits, pointer_bits;
++    int char_is_signed;
++} sh_semantic_target;
++
++int sh_semantic_set_target(sh_context *, const sh_semantic_target *);
++int sh_semantic_get_target(const sh_context *, sh_semantic_target *);
++/* Register named model and select it; "c23" is built in and reserved.
++ * Registration and selection are context configuration; user pointers are
++ * borrowed for as long as registered. A selected model enables analysis. */
++int sh_semantic_register(sh_context *, const char *, sh_semantic_provider, void *);
++int sh_semantic_select(sh_context *, const char *);
++const char *sh_semantic_selected(const sh_context *);
++int sh_semantic_add_rule(sh_context *, const char *, sh_semantic_provider, void *);
++int sh_semantic_remove_rule(sh_context *, const char *);
++/* The shipped C23 model is itself a composition of four services. Override
++ * any one while retaining the others; NULL restores the built-in service.
++ * A replacement is responsible for facts its downstream services consume.
++ * Custom whole-model providers may implement their own stage architecture. */
++typedef enum {
++    SH_SEMANTIC_BIND_TYPES, SH_SEMANTIC_CONTROL,
++    SH_SEMANTIC_CONSTANTS, SH_SEMANTIC_FLOW
++} sh_semantic_stage;
++int sh_semantic_set_stage(sh_context *, sh_semantic_stage, sh_semantic_provider, void *);
++
++int sh_semantic_analyze(sh_context *);
++sh_semantic_state sh_semantic_status(const sh_context *);
++uint64_t sh_semantic_revision(const sh_context *);
++int sh_semantic_type_at(const sh_context *, sh_id, sh_semantic_type *);
++sh_id sh_semantic_declaration(const sh_context *, sh_id);
++size_t sh_semantic_visible_count(const sh_context *, sh_id);
++const char *sh_semantic_visible_at(const sh_context *, sh_id, size_t);
++/* Fact publishers are usable only during a provider/rule callback.
++ * All supplied strings are copied. Query results are borrowed until next
++ * mutation, analysis, translation or destruction. */
++int sh_semantic_publish_type(sh_context *, sh_id, const sh_semantic_type *);
++int sh_semantic_publish_declaration(sh_context *, sh_id, sh_id);
++int sh_semantic_publish_visible(sh_context *, sh_id, const char *);
++int sh_semantic_emit(sh_context *, sh_id, const char *code, const char *message, int warning);
++
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/cornerstone/Shiba30/src/core.cpp b/cornerstone/Shiba30/src/core.cpp
+index 99e2df049cc41d5356b6c24b503847eeeebfa96e..76a0ac0599746b6a088e88a90bd9aefff78e5c71 100644
+--- a/cornerstone/Shiba30/src/core.cpp
++++ b/cornerstone/Shiba30/src/core.cpp
+@@ -131,7 +131,7 @@ const char *sh_error(const sh_context *c) {
+     return c ? c->error.c_str() : "null context";
+ }
+ int sh_fail(sh_context *c, const char *msg) {
+-    if (c) c->protect([&] { c->error = msg && *msg ? msg : "callback failed"; });
++    if (c && !c->diagnostics.notifying()) c->protect([&] { c->error = msg && *msg ? msg : "callback failed"; });
+     return 0;
+ }
+ int sh_include(sh_context *c, const char *p) {
+@@ -210,11 +210,11 @@ int sh_set_pipeline(sh_context *c, const char *s) {
+ int sh_set_language(sh_context *c, const char *s) {
+     return configure(c, [&] {
+         require(s && *s, "missing language");
+-        c->language = s;
++        c->language = s; c->invalidateSemantics();
+     });
+ }
+ int sh_set_semantic_analysis(sh_context *c, int enabled) {
+-    return configure(c, [&] { c->semanticAnalysis = enabled != 0; });
++    return configure(c, [&] { c->semanticAnalysis = enabled != 0; c->invalidateSemantics(); });
+ }
+ int sh_set_streams(sh_context *c, sh_write out, void *out_user, sh_write err, void *err_user) {
+     return configure(c, [&] {
+@@ -268,12 +268,14 @@ int sh_parse_c(sh_context *c, const void *data, size_t size, const char *file) {
+     return c && c->withTranslation([&] {
+         c->setInput(data, size, file);
+         c->no_scripts = true;
++        c->repairRawMode = true;
++        c->no_pp = true;
+         c->source = c->original;
+         c->stage = sh_context::prepared;
+         parse_c(*c);
+         c->validate();
+         c->stage = sh_context::parsed;
+-        if (c->semanticAnalysis) c->analyzeC23();
++        if (c->semanticAnalysis) c->analyzeSelected();
+     });
+ }
+ int sh_contract(sh_context *c, const char *kind, size_t min, size_t max) {
+@@ -294,13 +296,14 @@ int sh_compile(sh_context *c, const void *data, size_t size, const char *file,
+         c->setInput(data, size, file);
+         if (c->semanticAnalysis) {
+             require(target != "source", "C23 semantic analysis needs a parsed target");
+-            require(c->language == "c23",
++            require(c->semanticProvider != "c23" || c->language == "c23",
+                     "C23 semantic analysis requires the built-in C23 parser");
+         }
+         c->target = std::move(target);
+         c->format = std::move(format);
+         c->sink = std::move(sink);
+         c->path = std::move(path);
++        c->repairRawMode = false;
+         c->no_pp = opt.no_preprocess;
+         c->imports = opt.allow_import;
+         c->no_system = opt.no_system_includes;
+@@ -378,22 +381,28 @@ sh_id sh_add(sh_context *c, sh_tree t, const sh_node *n) {
+     sh_id id = SH_NONE;
+     if (c)
+         c->protect([&] {
++            require(!c->semanticPublishing && !c->diagnostics.notifying(), "semantic/diagnostic callback cannot mutate AST");
+             auto node = copyNode(*c, t, n);
+             id = c->trees[t].add(std::move(node));
++            if (t == SH_AST) c->invalidateSemantics();
+         });
+     return id;
+ }
+ int sh_set_root(sh_context *c, sh_tree t, sh_id id) {
+     return c && c->protect([&] {
++        require(!c->semanticPublishing && !c->diagnostics.notifying(), "semantic/diagnostic callback cannot mutate AST");
+         require(valid(t) && id < c->trees[t].nodes.size(), "invalid root");
+         c->trees[t].root = id;
++        if (t == SH_AST) c->invalidateSemantics();
+     });
+ }
+ int sh_replace(sh_context *c, sh_id id, const sh_node *n) {
+     return c && c->protect([&] {
++        require(!c->semanticPublishing && !c->diagnostics.notifying(), "semantic/diagnostic callback cannot mutate AST");
+         require(id < sh_count(c, SH_AST), "invalid rewrite id");
+         auto updated = copyNode(*c, SH_AST, n);
+         c->trees[0].nodes[id] = std::move(updated);
++        c->invalidateSemantics();
+     });
+ }
+ int sh_rewrite(sh_context *c, sh_id id, const char *kind, const char *text) {
+@@ -541,10 +550,14 @@ void sh_context::passesFor(sh_phase phase) {
+     for (auto [fn, user] : passes[phase]) {
+         check(fn(this, user), "pipeline pass failed");
+         validate();
++        require(!diagnostics.has_errors(), diagnostics.last_error());
+     }
+ }
+ void sh_context::desugar() {
+     passesFor(SH_DESUGAR);
++    checkDesugared();
++}
++void sh_context::checkDesugared() {
+     traverse(trees[SH_AST], [&](sh_id id, const Node &n, size_t) {
+         auto ext = extensionNodes.find(id);
+         if (ext == extensionNodes.end()) return;
+diff --git a/cornerstone/Shiba30/src/internal.hpp b/cornerstone/Shiba30/src/internal.hpp
+index afb7701fd15096b45b413e7c3a31cffe9e58b084..010b61ea2ca42f49df4eb845800ec55454b6b56a 100644
+--- a/cornerstone/Shiba30/src/internal.hpp
++++ b/cornerstone/Shiba30/src/internal.hpp
+@@ -1,5 +1,7 @@
+ #pragma once
+ #include "shiba30.h"
++#include "semantic_facts.hpp"
++#include "diagnostics.hpp"
+ #include <algorithm>
+ #include <array>
+ #include <cctype>
+@@ -57,6 +59,7 @@ inline const char *atx_slot_name(sh_slot slot) {
+ }
+ struct Atx;
+ struct Shard;
++struct ShibaRepairState;
+ struct ChildContract {
+     string kind, text;
+     bool checkText;
+@@ -73,7 +76,28 @@ struct sh_context {
+     string error, file, original, source, output, payload;
+     string pipeline, language = "c23", target, format, sink, path;
+     bool no_pp = false, imports = false, no_system = false, no_scripts = false, running = false;
+-    bool semanticAnalysis = false;
++    bool semanticAnalysis = false, repairRawMode = false;
++    bool semanticPublishing = false, semanticHardError = false, semanticDesugared = false;
++    sh_semantic_state semanticState = SH_SEMANTIC_NOT_RUN;
++    uint64_t semanticRevision = 0;
++    string semanticProvider = "c23";
++    SemanticFacts semanticFacts;
++    sh_semantic_target semanticTarget = semanticFacts.target;
++    std::map<string, SemRegistration> semanticProviders;
++    vector<std::pair<string, SemRegistration>> semanticRules;
++    std::map<sh_semantic_stage,SemRegistration> semanticStages;
++    ShibaDiagnostics diagnostics;
++    std::shared_ptr<ShibaRepairState> repairState;
++    void invalidateSemantics() noexcept {
++        ++semanticRevision;
++        if (semanticState != SH_SEMANTIC_NOT_RUN) semanticState = SH_SEMANTIC_STALE;
++    }
++    void resetSemantics();
++    void reportFailure() noexcept;
++    void analyzeSelected();
++    void emitSemantic(sh_id, const char *, const char *, bool);
++    std::optional<ShibaDiagnostics::Span> originalSpan(size_t, size_t) const;
++
+     vector<string> includes, defines;
+     std::map<std::pair<sh_hook, string>, Handler> hooks;
+     std::map<string, std::shared_ptr<Shard>> shards;
+@@ -124,8 +148,13 @@ struct sh_context {
+     template <class F> int withTranslation(F run) {
+         if (running) return sh_fail(this, "compilation locked during compilation or callbacks");
+         running = true;
+-        int result = protect(run);
+-        if (!result) resetTranslation();
++        int result = protect([&] { run(); require(!diagnostics.has_errors(), diagnostics.last_error()); });
++        if (!result) {
++            reportFailure();
++            if (semanticAnalysis && (semanticState != SH_SEMANTIC_NOT_RUN || semanticHardError))
++                semanticState = SH_SEMANTIC_INVALID;
++            resetTranslation();
++        }
+         running = false;
+         return result;
+     }
+@@ -134,6 +163,7 @@ struct sh_context {
+     void validate();
+     void analyzeC23();
+     void desugar();
++    void checkDesugared();
+     void passesFor(sh_phase);
+     void adapt();
+     void parse();
+diff --git a/cornerstone/Shiba30/src/pipeline.cpp b/cornerstone/Shiba30/src/pipeline.cpp
+index bd7173fe22e3e0904eed8ea660c6d2140a6d0944..fc306eb166407a31bd52d2a3e7b6bde21c376411 100644
+--- a/cornerstone/Shiba30/src/pipeline.cpp
++++ b/cornerstone/Shiba30/src/pipeline.cpp
+@@ -118,7 +118,7 @@ void sh_context::run() {
+         needStage(stage == prepared, "call after Preprocess or UseInput");
+         parse();
+         stage = parsed;
+-        if (semanticAnalysis) analyzeC23();
++        if (semanticAnalysis) analyzeSelected();
+         return V{};
+     });
+     bind("Analyze", [&] {
+@@ -126,18 +126,22 @@ void sh_context::run() {
+                   "call after Parse or Transform, before Adapt or Serialize");
+         // MuLL may have changed node kinds after Parse validated the tree.
+         validate();
++        if (semanticAnalysis) analyzeSelected();
+         passesFor(SH_ANALYZE);
++        if (semanticAnalysis) analyzeSelected();
+         return V{};
+     });
+     bind("Transform", [&] {
+         needStage(stage == parsed, "call after Parse and before Adapt or Serialize");
+         validate();
+         passesFor(SH_TRANSFORM);
++        if (semanticAnalysis) analyzeSelected();
+         stage = transformed;
+         return V{};
+     });
+     bind("Adapt", [&] {
+         needStage(stage == transformed, "call after Transform and before Serialize");
++        if (semanticAnalysis) analyzeSelected();
+         adapt();
+         stage = adapted;
+         return V{};
+@@ -150,6 +154,7 @@ void sh_context::run() {
+             needStage(stage == adapted, "graph and linear targets require Adapt");
+         else
+             needStage(stage == transformed, "syntax targets require Transform, without Adapt");
++        if (semanticAnalysis && target != "source") analyzeSelected();
+         render();
+         stage = rendered;
+         return V{};
+@@ -164,5 +169,6 @@ void sh_context::run() {
+     vm.run(pipeline.empty() ? string_view(shiba_pipeline) : string_view(pipeline), "pipeline.mull");
+     check(stage == done, string("pipeline.mull: program finished at stage '") + stageName(stage) +
+                              "' without calling FS:Shiba:Deliver()");
++    require(!diagnostics.has_errors(),diagnostics.last_error());
+     deliver();
+ }
+diff --git a/cornerstone/Shiba30/src/semantic.cpp b/cornerstone/Shiba30/src/semantic.cpp
+index 4d31169a38c1678a219c8c66f02bf44807f06f24..8d5028e2e004c6318e457420dff94d61f1f76c3c 100644
+--- a/cornerstone/Shiba30/src/semantic.cpp
++++ b/cornerstone/Shiba30/src/semantic.cpp
+@@ -1,29 +1,289 @@
+ #include "semantic.hpp"
++#include "tokens.hpp"
+ #include <cstdio>
+ 
++namespace {
++bool available(const sh_context *c) {
++    return c && c->trees[SH_AST].root != SH_NONE &&
++        (c->semanticPublishing || c->semanticState == SH_SEMANTIC_CHECKED ||
++         c->semanticState == SH_SEMANTIC_INCOMPLETE || c->semanticState == SH_SEMANTIC_INVALID);
++}
++template<typename F> int configureSemantic(sh_context *c, F f) {
++    return c && c->protect([&]{
++        require(!c->running && !c->diagnostics.notifying(), "semantic configuration locked");
++        c->error.clear();
++        f();
++        c->invalidateSemantics();
++    });
++}
++struct PublishingGuard {
++    sh_context &c;
++    explicit PublishingGuard(sh_context& ctx):c(ctx) { c.semanticPublishing=true; }
++    ~PublishingGuard() { c.semanticPublishing=false; }
++};
++bool valid_state(sh_semantic_state v) {
++    return v == SH_SEMANTIC_CHECKED || v == SH_SEMANTIC_INVALID || v == SH_SEMANTIC_INCOMPLETE;
++}
++}
++
++void sh_context::resetSemantics() {
++    semanticFacts = {};
++    semanticFacts.target = semanticTarget;
++    semanticState = SH_SEMANTIC_NOT_RUN;
++    semanticHardError = semanticPublishing = semanticDesugared = false;
++    ++semanticRevision;
++}
++void sh_context::reportFailure() noexcept {
++    try {
++        if (diagnostics.has_errors()) return;
++        const char* code = stage == idle || stage == input ?
++            (stage == input && !no_pp ? "shiba.preprocess" : "shiba.input") :
++            stage == prepared ? "shiba.parser" :
++            (semanticState == SH_SEMANTIC_INVALID ? "shiba.semantic" : "shiba.pipeline");
++        diagnostics.report(code, SH_DIAG_ERROR, error.empty() ? "translation failed" : error);
++    } catch (...) {}
++}
++// A byte-identical input is trivially mapped. Otherwise accept only an
++// identity token sequence with no directives, macro definitions or line
++// splicing. Never guess a physical range for included/generated tokens.
++std::optional<ShibaDiagnostics::Span> sh_context::originalSpan(size_t begin,size_t end) const {
++    if(begin>end || end>source.size())return {};
++    if(source==original)return std::pair{begin,end};
++    if(!defines.empty() || original.find('#')!=string::npos ||
++       original.find('\\')!=string::npos)return {};
++    try {
++        auto prepared=tokenize(source), physical=tokenize(original);
++        if(prepared.size()!=physical.size())return {};
++        for(size_t i=0;i<prepared.size();++i)
++            if(prepared[i].s!=physical[i].s || prepared[i].kind!=physical[i].kind)return {};
++        if(begin==end && begin==source.size())return std::pair{original.size(),original.size()};
++        std::optional<size_t> first,last;
++        for(size_t i=0;i<prepared.size();++i) {
++            if(prepared[i].begin==begin)first=physical[i].begin;
++            if(prepared[i].end==end)last=physical[i].end;
++        }
++        if(begin==end && first)return std::pair{*first,*first};
++        if(first&&last&&*first<=*last)return std::pair{*first,*last};
++    }catch(...){}
++    return {};
++}
++void sh_context::emitSemantic(sh_id id, const char *code, const char *message, bool warning) {
++    std::optional<ShibaDiagnostics::Span> span;
++    const char *name = file.c_str();
++    size_t line = 0;
++    if (id != SH_NONE) {
++        const auto &n = trees[SH_AST].nodes.at(id);
++        sh_location(this, n.begin, &name, &line);
++        span=originalSpan(n.begin,n.end);
++        if(span) semanticFacts.ranges[id]=*span;
++    }
++    if (!warning) semanticHardError=true;
++    require(diagnostics.report(code, warning ? SH_DIAG_WARNING : SH_DIAG_ERROR, message,
++                                span,name,line,true), "diagnostic reporting failed");
++    if (warning) {
++        auto text = string(name) + ":" + std::to_string(line) + ": warning: " + message + "\n";
++        if (stderrWriter)
++            check(stderrWriter(stderrUser, text.data(), text.size()), "stderr write failed");
++        else std::fwrite(text.data(), 1, text.size(), stderr);
++    }
++}
+ void sh_context::analyzeC23() {
+-    desugar();
+     const auto &tree = trees[SH_AST];
+-    auto diagnostic = [&](sh_id id, const char *severity, string_view message) {
+-        const char *name = file.c_str();
+-        size_t line = 1;
+-        sh_location(this, tree.nodes.at(id).begin, &name, &line);
+-        return string(name) + ":" + std::to_string(line) + ": " + severity + ": " +
+-               string(message);
+-    };
+     auto constraint = [&](sh_id id, string_view message) {
+-        throw std::runtime_error(diagnostic(id, "error", message));
++        const auto text=string(message);
++        const char* code = "shiba.semantic";
++        if (message.find("undeclared identifier") != string_view::npos ||
++            message.find("unresolved identifier") != string_view::npos)
++            code = "shiba.semantic.unresolved";
++        emitSemantic(id, code, text.c_str(), false);
++        throw std::runtime_error(diagnostics.last_error());
+     };
+     auto warning = [&](sh_id id, string_view message) {
+-        auto text = diagnostic(id, "warning", message) + "\n";
+-        if (stderrWriter)
+-            check(stderrWriter(stderrUser, text.data(), text.size()), "stderr write failed");
+-        else
+-            std::fwrite(text.data(), 1, text.size(), stderr);
++        emitSemantic(id,"shiba.semantic.warning",string(message).c_str(),true);
++    };
++    auto service = [&](sh_semantic_stage slot, auto builtin) {
++        auto it=semanticStages.find(slot);
++        if(it==semanticStages.end())builtin();
++        else {
++            auto result=it->second.fn(this,it->second.user);
++            require(valid_state(result),"semantic service returned invalid status");
++            check(error.empty(),"semantic service failed");
++            if(result==SH_SEMANTIC_INCOMPLETE)semanticFacts.incomplete=true;
++            if(result==SH_SEMANTIC_INVALID && !diagnostics.has_errors())
++                emitSemantic(SH_NONE,"shiba.semantic","semantic service rejected translation",false);
++        }
++        require(!semanticHardError && !diagnostics.has_errors(),diagnostics.last_error());
+     };
+-    SemanticFacts facts;
+-    sh_semantic_types(tree, constraint, warning, facts);
+-    sh_semantic_control(tree, constraint, facts);
+-    sh_semantic_constants(tree, constraint);
+-    sh_semantic_flow(tree, warning, facts);
++    service(SH_SEMANTIC_BIND_TYPES,[&]{sh_semantic_types(tree,constraint,warning,semanticFacts);});
++    service(SH_SEMANTIC_CONTROL,[&]{sh_semantic_control(tree,constraint,semanticFacts);});
++    service(SH_SEMANTIC_CONSTANTS,[&]{sh_semantic_constants(tree,constraint,semanticFacts);});
++    service(SH_SEMANTIC_FLOW,[&]{sh_semantic_flow(tree,warning,semanticFacts);});
++}
++void sh_context::analyzeSelected() {
++    if (semanticState == SH_SEMANTIC_CHECKED || semanticState == SH_SEMANTIC_INCOMPLETE) {
++        if (semanticHardError || diagnostics.has_errors()) {
++            semanticState=SH_SEMANTIC_INVALID;
++            throw std::runtime_error(diagnostics.last_error());
++        }
++        return;
++    }
++    require(trees[SH_AST].root != SH_NONE, "no AST to analyze");
++    if (semanticProvider == "c23") {
++        require(language == "c23", "C23 semantic analysis requires the built-in C23 parser");
++        // Run extension desugaring only once per translation; revalidation
++        // after a transformation checks the resulting tree, not the hooks again.
++        if (!semanticDesugared) { desugar(); semanticDesugared=true; }
++        else checkDesugared();
++    }
++    validate();
++    semanticFacts = {};
++    semanticFacts.target = semanticTarget;
++    for (sh_id i=0; i<trees[SH_AST].nodes.size(); ++i) {
++        const auto& n = trees[SH_AST].nodes[i];
++        semanticFacts.ranges.emplace(i,std::pair{n.begin,n.end});
++    }
++    semanticHardError=false;
++    // A report from an earlier AST revision may no longer be valid. The
++    // diagnostic engine handles removal of semantic reports on reanalysis.
++    if (semanticState == SH_SEMANTIC_STALE || semanticState == SH_SEMANTIC_INVALID) diagnostics.clear_semantic_reports();
++    semanticState = SH_SEMANTIC_NOT_RUN;
++    try {
++        PublishingGuard guard(*this);
++        sh_semantic_state result = SH_SEMANTIC_CHECKED;
++        if (semanticProvider == "c23") { analyzeC23(); if(semanticFacts.incomplete)result=SH_SEMANTIC_INCOMPLETE; }
++        else {
++            const auto &provider=semanticProviders.at(semanticProvider);
++            result=provider.fn(this,provider.user);
++            require(valid_state(result), "semantic provider returned invalid status");
++        }
++        check(error.empty(), "semantic provider failed");
++        for (const auto& entry:semanticRules) {
++            if (result == SH_SEMANTIC_INVALID || semanticHardError) break;
++            auto next=entry.second.fn(this,entry.second.user);
++            require(valid_state(next), "semantic rule returned invalid status: "+entry.first);
++            check(error.empty(), "semantic rule failed");
++            if(next==SH_SEMANTIC_INVALID || (next==SH_SEMANTIC_INCOMPLETE && result==SH_SEMANTIC_CHECKED))
++                result=next;
++        }
++        if (semanticHardError || diagnostics.has_errors() || result == SH_SEMANTIC_INVALID) {
++            if (!diagnostics.has_errors())
++                emitSemantic(SH_NONE,"shiba.semantic","semantic provider rejected the translation",false);
++            throw std::runtime_error(diagnostics.last_error());
++        }
++        semanticState=result;
++    } catch (...) { semanticState=SH_SEMANTIC_INVALID; throw; }
++}
++
++extern "C" {
++int sh_semantic_set_target(sh_context *c,const sh_semantic_target *t) {
++    return configureSemantic(c,[&]{
++        require(t && t->char_bits >= 8 && t->char_bits <= 64 &&
++                t->short_bits >= t->char_bits && t->int_bits >= t->short_bits &&
++                t->long_bits >= t->int_bits && t->long_long_bits >= t->long_bits &&
++                t->long_long_bits <= 64 && t->pointer_bits >= t->char_bits &&
++                t->pointer_bits <= 64 && (t->char_is_signed==0 || t->char_is_signed==1) &&
++                t->short_bits%t->char_bits==0 && t->int_bits%t->char_bits==0 &&
++                t->long_bits%t->char_bits==0 && t->long_long_bits%t->char_bits==0 &&
++                t->pointer_bits%t->char_bits==0,"invalid semantic target profile");
++        c->semanticTarget=*t;
++    });
++}
++int sh_semantic_get_target(const sh_context *c,sh_semantic_target *t) {
++    if(!c||!t)return 0; *t=c->semanticTarget;return 1;
++}
++int sh_semantic_register(sh_context *c,const char *name,sh_semantic_provider fn,void *user) {
++    return configureSemantic(c,[&]{
++        require(name && *name && string_view(name)!="c23" && fn,"invalid semantic model");
++        require(c->semanticProviders.emplace(name,SemRegistration{fn,user}).second,"duplicate semantic model");
++    });
++}
++int sh_semantic_select(sh_context *c,const char *name) {
++    return configureSemantic(c,[&]{
++        require(name && (string_view(name)=="c23" || c->semanticProviders.contains(name)),"unknown semantic model");
++        c->semanticProvider=name; c->semanticAnalysis=true;
++    });
++}
++const char *sh_semantic_selected(const sh_context *c) {return c?c->semanticProvider.c_str():nullptr;}
++int sh_semantic_add_rule(sh_context *c,const char *name,sh_semantic_provider fn,void *user) {
++    return configureSemantic(c,[&]{
++        require(name&&*name&&fn,"invalid semantic rule");
++        require(std::none_of(c->semanticRules.begin(),c->semanticRules.end(),[&](auto &e){return e.first==name;}),"duplicate semantic rule");
++        c->semanticRules.emplace_back(name,SemRegistration{fn,user});
++    });
++}
++int sh_semantic_remove_rule(sh_context *c,const char *name) {
++    return configureSemantic(c,[&]{
++        require(name,"invalid semantic rule");
++        auto it=std::find_if(c->semanticRules.begin(),c->semanticRules.end(),[&](auto &e){return e.first==name;});
++        require(it!=c->semanticRules.end(),"unknown semantic rule");c->semanticRules.erase(it);
++    });
++}
++int sh_semantic_set_stage(sh_context *c,sh_semantic_stage stage,sh_semantic_provider fn,void *user) {
++    return configureSemantic(c,[&]{
++        require(stage==SH_SEMANTIC_BIND_TYPES || stage==SH_SEMANTIC_CONTROL ||
++            stage==SH_SEMANTIC_CONSTANTS || stage==SH_SEMANTIC_FLOW,"invalid semantic stage");
++        if(fn)c->semanticStages.insert_or_assign(stage,SemRegistration{fn,user});
++        else c->semanticStages.erase(stage);
++    });
++}
++int sh_semantic_analyze(sh_context *c) {
++    if(!c||c->running||c->diagnostics.notifying())return 0;
++    c->running=true;
++    c->error.clear();
++    int ok=c->protect([&]{c->analyzeSelected();});
++    if(!ok)c->reportFailure();
++    c->running=false;
++    return ok;
++}
++sh_semantic_state sh_semantic_status(const sh_context *c){return c?c->semanticState:SH_SEMANTIC_NOT_RUN;}
++uint64_t sh_semantic_revision(const sh_context *c){return c?c->semanticRevision:0;}
++int sh_semantic_type_at(const sh_context *c,sh_id id,sh_semantic_type *t) {
++    if(!available(c)||!t)return 0;
++    auto it=c->semanticFacts.types.find(id);
++    if(it==c->semanticFacts.types.end())return 0;
++    const auto& x=it->second;
++    *t={x.spelling.c_str(),x.pointers,x.isUnsigned,x.readOnly,x.extent.has_value(),x.extent.value_or(0)};
++    return 1;
++}
++sh_id sh_semantic_declaration(const sh_context *c,sh_id id) {
++    if(!available(c))return SH_NONE;
++    auto it=c->semanticFacts.declarations.find(id);
++    return it==c->semanticFacts.declarations.end()?SH_NONE:it->second;
++}
++size_t sh_semantic_visible_count(const sh_context *c,sh_id id) {
++    if(!available(c))return 0;
++    auto it=c->semanticFacts.visibleNames.find(id);return it==c->semanticFacts.visibleNames.end()?0:it->second.size();
++}
++const char* sh_semantic_visible_at(const sh_context *c,sh_id id,size_t index) {
++    if(!available(c))return nullptr;
++    auto it=c->semanticFacts.visibleNames.find(id);
++    return it==c->semanticFacts.visibleNames.end()||index>=it->second.size()?nullptr:it->second[index].c_str();
++}
++int sh_semantic_publish_type(sh_context *c,sh_id id,const sh_semantic_type *t) {
++    return c&&c->protect([&]{
++        require(c->semanticPublishing && id<sh_count(c,SH_AST)&&t&&t->spelling&&*t->spelling,"invalid semantic type publication");
++        c->semanticFacts.types[id]={t->spelling,t->pointers,t->is_unsigned!=0,t->read_only!=0,
++                                    t->has_extent?std::optional<size_t>(t->extent):std::nullopt};
++    });
++}
++int sh_semantic_publish_declaration(sh_context *c,sh_id id,sh_id declaration) {
++    return c&&c->protect([&]{
++        require(c->semanticPublishing && id<sh_count(c,SH_AST)&&declaration<sh_count(c,SH_AST),"invalid semantic binding publication");
++        c->semanticFacts.declarations[id]=declaration;
++    });
++}
++int sh_semantic_publish_visible(sh_context *c,sh_id id,const char *name) {
++    return c&&c->protect([&]{
++        require(c->semanticPublishing && id<sh_count(c,SH_AST)&&name&&*name,"invalid visible name");
++        auto& names=c->semanticFacts.visibleNames[id];
++        if(std::find(names.begin(),names.end(),name)==names.end())names.emplace_back(name);
++    });
++}
++int sh_semantic_emit(sh_context *c,sh_id id,const char *code,const char *msg,int warning) {
++    return c&&c->protect([&]{
++        require(c->running && !c->diagnostics.notifying() && c->trees[SH_AST].root!=SH_NONE &&
++            (id==SH_NONE || id<sh_count(c,SH_AST)) && code&&*code&&msg,"invalid semantic diagnostic");
++        c->emitSemantic(id,code,msg,warning!=0);
++    });
++}
+ }
+diff --git a/cornerstone/Shiba30/src/semantic.hpp b/cornerstone/Shiba30/src/semantic.hpp
+index 051d8cc475575c364c1ae1f8231d4320776d2eab..0345b5bb1b770ced78b75ce534549ca4d5d351ab 100644
+--- a/cornerstone/Shiba30/src/semantic.hpp
++++ b/cornerstone/Shiba30/src/semantic.hpp
+@@ -3,14 +3,8 @@
+ 
+ using SemanticReport = std::function<void(sh_id, string_view)>;
+ 
+-struct SemanticFacts {
+-    std::set<sh_id> valueReturning;
+-    // Missing entry: unknown dispatch. SH_NONE: no matching label.
+-    std::map<sh_id, sh_id> switchTargets;
+-};
+-
+ void sh_semantic_types(const Tree &, const SemanticReport &, const SemanticReport &warning,
+                        SemanticFacts &);
+ void sh_semantic_control(const Tree &, const SemanticReport &, SemanticFacts &);
+-void sh_semantic_constants(const Tree &, const SemanticReport &);
++void sh_semantic_constants(const Tree &, const SemanticReport &, SemanticFacts &);
+ void sh_semantic_flow(const Tree &, const SemanticReport &, const SemanticFacts &);
+diff --git a/cornerstone/Shiba30/src/semantic_facts.hpp b/cornerstone/Shiba30/src/semantic_facts.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..a326af9b1ee140f04e1ddcee1c4219c125952d6b
+--- /dev/null
++++ b/cornerstone/Shiba30/src/semantic_facts.hpp
+@@ -0,0 +1,30 @@
++#pragma once
++#include "shiba30_semantic.h"
++#include <climits>
++#include <map>
++#include <optional>
++#include <set>
++#include <string>
++#include <vector>
++
++struct SemanticTypeFact {
++    std::string spelling;
++    unsigned pointers = 0;
++    bool isUnsigned = false, readOnly = false;
++    std::optional<size_t> extent;
++};
++struct SemanticFacts {
++    bool incomplete = false;
++    std::set<sh_id> valueReturning;
++    std::map<sh_id, sh_id> switchTargets;
++    std::map<sh_id, SemanticTypeFact> types;
++    std::map<sh_id, sh_id> declarations;
++    std::map<sh_id, std::vector<std::string>> visibleNames;
++    std::map<sh_id, bool> constantTruth;
++    std::map<sh_id, std::pair<uint64_t,bool>> namedIntegerValues;
++    std::set<sh_id> runtimeIdentifiers;
++    std::map<sh_id, std::pair<size_t,size_t>> ranges;
++    sh_semantic_target target{CHAR_BIT, sizeof(short)*CHAR_BIT, sizeof(int)*CHAR_BIT,
++        sizeof(long)*CHAR_BIT, sizeof(long long)*CHAR_BIT, sizeof(void*)*CHAR_BIT, CHAR_MIN < 0};
++};
++struct SemRegistration { sh_semantic_provider fn; void *user; };
+diff --git a/cornerstone/Shiba30/tests/semantic_providers.cpp b/cornerstone/Shiba30/tests/semantic_providers.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..05aeeba28d1f93e29ede7e081265f3957b2d5065
+--- /dev/null
++++ b/cornerstone/Shiba30/tests/semantic_providers.cpp
+@@ -0,0 +1,76 @@
++#include <shiba30/semantic.hpp>
++#include <shiba30/diagnostic_engine.hpp>
++#include <iostream>
++#include <stdexcept>
++#define CHECK(x) do {if(!(x))throw std::runtime_error(std::string("provider check: ")+#x);}while(0)
++using namespace shiba30;
++int main() {
++    try {
++        session s;
++        size_t calls=0;
++        s.register_semantic_model("demo",[&](translation t){
++            ++calls;
++            for(auto id:t.find("number")){
++                sh_semantic_type type{"long",0,0,0,0,0};
++                CHECK(sh_semantic_publish_type(t.native(),id,&type));
++            }
++            return SH_SEMANTIC_CHECKED;
++        }).set_semantic_model("demo");
++        auto t=s.parse("int f(void){return 1;}");
++        auto n=t.find("number").at(0);
++        auto revision=sh_semantic_revision(t.native());
++        semantic_model m(t);
++        CHECK(m.status()==SH_SEMANTIC_CHECKED&&m.type_of(n).base==scalar_kind::long_&&calls==1);
++        t.rewrite(n,"number","2");
++        CHECK(sh_semantic_status(t.native())==SH_SEMANTIC_STALE&&sh_semantic_revision(t.native())!=revision);
++        sh_semantic_type raw{};CHECK(!sh_semantic_type_at(t.native(),n,&raw));
++        CHECK(sh_semantic_analyze(t.native()));
++        CHECK(calls==2&&sh_semantic_type_at(t.native(),n,&raw));
++        CHECK(m.syntax().get(n).text=="1"); // old owned snapshot
++        s.register_semantic_rule("no-two",[](translation t){
++            for(auto id:t.find("number")) if(t.get(id).text=="2"){
++                CHECK(sh_semantic_emit(t.native(),id,"shiba.semantic.no-two","two is forbidden",0));
++                return SH_SEMANTIC_INVALID;
++            }
++            return SH_SEMANTIC_CHECKED;
++        });
++        CHECK(!sh_semantic_analyze(t.native())&&sh_semantic_status(t.native())==SH_SEMANTIC_INVALID);
++        CHECK(sh_diag_has_errors(t.native()));s.remove_semantic_rule("no-two");
++        CHECK(sh_semantic_analyze(t.native()));
++        CHECK(!sh_diag_has_errors(t.native()));
++
++        session invalid;
++        invalid.semantics().on(SH_TRANSFORM,[](translation t){
++            for(auto id:t.find("number"))t.rewrite(id,"identifier","undeclared_after_transform");
++        });
++        bool rejected=false;try{invalid.compile("int f(void){return 42;}", "demo.c");}catch(const error&){rejected=true;}
++        CHECK(rejected&&sh_diag_has_errors(invalid.native()));
++        diagnostic_engine diags(invalid.native());
++        CHECK(diags.size()>=1);
++        bool unresolved=false;for(auto&r:diags.records())if(r.code=="shiba.semantic.unresolved")unresolved=true;
++        CHECK(unresolved);
++
++        session incomplete;
++        incomplete.register_semantic_model("unknown",[](translation){return SH_SEMANTIC_INCOMPLETE;})
++                  .set_semantic_model("unknown");
++        incomplete.parse("int x;");
++        CHECK(sh_semantic_status(incomplete.native())==SH_SEMANTIC_INCOMPLETE);
++
++        session phases;
++        phases.semantics().semantic_stage(SH_SEMANTIC_CONSTANTS,[](translation){
++            return SH_SEMANTIC_INCOMPLETE; // explicitly declined by an alternate service
++        });
++        phases.parse("static_assert(0);");
++        CHECK(sh_semantic_status(phases.native())==SH_SEMANTIC_INCOMPLETE);
++        phases.semantic_stage(SH_SEMANTIC_CONSTANTS);
++        CHECK(!sh_semantic_analyze(phases.native()));
++
++        session native; native.semantics();
++        auto nt=native.parse("typedef int T; T f(T x){ T y=x; return y; }");
++        semantic_model nm(nt);
++        CHECK(nm.status()==SH_SEMANTIC_CHECKED&&nm.diagnostics().empty());
++        auto ref=nt.find("identifier").back();
++        CHECK(nm.type_of(ref).integral()&&nm.symbols().declaration_of(ref)!=SH_NONE);
++        std::cout<<"Semantic providers, shared facts and invalidation passed\n";
++    }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}
++}
