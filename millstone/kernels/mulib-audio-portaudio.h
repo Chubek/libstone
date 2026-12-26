@@ -30,6 +30,13 @@ static inline int mulib_audio_portaudio_callback(const void *in,void *out,unsign
 static inline PaError mulib_audio_portaudio_open(mulib_audio_portaudio *s){if(!mulib_audio_processor_valid(s->processor)||s->max_frames>ULONG_MAX||s->inputs>INT_MAX||s->outputs>INT_MAX)return paInvalidFlag;if(s->processor->prepare&&s->processor->prepare(s->state,s->rate,s->max_frames))return paInternalError;return Pa_OpenDefaultStream(&s->stream,(int)s->inputs,(int)s->outputs,paFloat32|paNonInterleaved,s->rate,(unsigned long)s->max_frames,mulib_audio_portaudio_callback,s);}
 static inline PaError mulib_audio_portaudio_start(mulib_audio_portaudio *s){return Pa_StartStream(s->stream);}
 static inline PaError mulib_audio_portaudio_close(mulib_audio_portaudio *s){return Pa_CloseStream(s->stream);}
+typedef bool (*mulib_audio_portaudio_device_visit)(void*,PaDeviceIndex,const PaDeviceInfo*);
+static inline PaError mulib_audio_portaudio_enumerate(mulib_audio_portaudio_device_visit visit,void *user){
+    if(!visit)return paBadBufferPtr;
+    PaDeviceIndex n=Pa_GetDeviceCount();if(n<0)return n;
+    for(PaDeviceIndex i=0;i<n;i++){const PaDeviceInfo *d=Pa_GetDeviceInfo(i);if(d&&!visit(user,i,d))break;}
+    return paNoError;
+}
 #endif
 #ifdef __cplusplus
 }

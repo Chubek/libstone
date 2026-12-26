@@ -25,6 +25,10 @@ static inline bool mulib_audio_graph_connect(mulib_audio_graph *g,mulib_audio_ed
     for(size_t i=0;i<g->edge_count;i++){mulib_audio_edge a=g->edges[i];if(a.source==e.source&&a.src_port==e.src_port&&a.dest==e.dest&&a.dst_port==e.dst_port)return false;}
     g->edges[g->edge_count++]=e;return true;
 }
+static inline bool mulib_audio_graph_disconnect(mulib_audio_graph *g,size_t edge){
+    if(edge>=g->edge_count)return false;
+    --g->edge_count;memmove(g->edges+edge,g->edges+edge+1,(g->edge_count-edge)*sizeof(*g->edges));return true;
+}
 #ifdef __cplusplus
 }
 #endif

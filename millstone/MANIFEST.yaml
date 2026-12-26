@@ -20598,7 +20598,7 @@ modules:
   header: kernels/mulib-audio-pluginipc.h
   manual: manual/musynth-daw.md
   implementation: static-inline
-  purpose: "Bounded shared-memory request/response transport using two SPSC channels."
+  purpose: "Bounded request/response queues and relocatable shared-memory SPSC channels."
   dependencies: [audio-spsc]
   status: bounded
   example: examples/mulib-musynth.c
@@ -26727,3 +26727,5 @@ project_files:
   purpose: "Multithreaded SPSC ring stress regression."
 - file: tests/check-musynth.sh
   purpose: "Standalone music kernel build and regression runner."
+- file: tests/musynth-ipc-process.c
+  purpose: "Relocatable cross-process shared queue regression."

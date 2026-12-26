@@ -50,6 +50,15 @@ static inline bool mulib_audio_clap_parameter_info(mulib_audio_clap *s,uint32_t 
     const clap_plugin_params_t *ext=s->plugin?(const clap_plugin_params_t*)s->plugin->get_extension(s->plugin,CLAP_EXT_PARAMS):NULL;
     return ext&&index<ext->count(s->plugin)&&ext->get_info(s->plugin,index,info);
 }
+static inline bool mulib_audio_clap_gui_create(mulib_audio_clap *s,const clap_window_t *parent,bool floating){
+    const clap_plugin_gui_t *g=s->plugin?(const clap_plugin_gui_t*)s->plugin->get_extension(s->plugin,CLAP_EXT_GUI):NULL;
+    if(!g||!parent||!g->is_api_supported(s->plugin,parent->api,floating)||!g->create(s->plugin,parent->api,floating))return false;
+    if((!floating&&!g->set_parent(s->plugin,parent))||(floating&&!g->set_transient(s->plugin,parent))||!g->show(s->plugin)){g->destroy(s->plugin);return false;}return true;
+}
+static inline void mulib_audio_clap_gui_destroy(mulib_audio_clap *s){
+    const clap_plugin_gui_t *g=s->plugin?(const clap_plugin_gui_t*)s->plugin->get_extension(s->plugin,CLAP_EXT_GUI):NULL;
+    if(g){g->hide(s->plugin);g->destroy(s->plugin);}
+}
 #endif
 #ifdef __cplusplus
 }

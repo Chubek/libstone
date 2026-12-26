@@ -28,6 +28,15 @@ static inline int mulib_audio_alsa_open(mulib_audio_alsa *s,const char *device,b
 static inline snd_pcm_sframes_t mulib_audio_alsa_write(mulib_audio_alsa *s,const float *p,snd_pcm_uframes_t n){snd_pcm_sframes_t rc=snd_pcm_writei(s->pcm,p,n);if(rc<0){int r=snd_pcm_recover(s->pcm,(int)rc,1);if(r<0)return r;rc=snd_pcm_writei(s->pcm,p,n);}return rc;}
 static inline snd_pcm_sframes_t mulib_audio_alsa_read(mulib_audio_alsa *s,float *p,snd_pcm_uframes_t n){snd_pcm_sframes_t rc=snd_pcm_readi(s->pcm,p,n);if(rc<0){int r=snd_pcm_recover(s->pcm,(int)rc,1);if(r<0)return r;rc=snd_pcm_readi(s->pcm,p,n);}return rc;}
 static inline void mulib_audio_alsa_close(mulib_audio_alsa *s){if(s->pcm)snd_pcm_close(s->pcm);s->pcm=NULL;}
+/* Device hint enumeration (control thread). Provider strings are valid only
+ * during the callback; it can copy them. Direction may be NULL for duplex. */
+typedef bool (*mulib_audio_alsa_device_visit)(void*,const char*,const char*,const char*);
+static inline int mulib_audio_alsa_enumerate(mulib_audio_alsa_device_visit visit,void *user){
+    if(!visit)return -1;
+    void **hints=NULL;int rc=snd_device_name_hint(-1,"pcm",&hints);if(rc<0)return rc;
+    for(void **h=hints;h&&*h;h++){char *name=snd_device_name_get_hint(*h,"NAME"),*desc=snd_device_name_get_hint(*h,"DESC"),*io=snd_device_name_get_hint(*h,"IOID");bool more=!name||visit(user,name,desc,io);free(name);free(desc);free(io);if(!more)break;}
+    snd_device_name_free_hint(hints);return 0;
+}
 #endif
 #ifdef __cplusplus
 }

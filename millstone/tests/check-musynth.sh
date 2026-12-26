@@ -11,6 +11,10 @@ flags="-std=c11 -Wall -Wextra -Wpedantic -Werror"
 "$temp/regressions"
 "$cc" $flags -Ikernels tests/musynth-spsc-thread.c -pthread -o "$temp/spsc"
 "$temp/spsc"
+if [ "$(uname -s)" = Linux ]; then
+    "$cc" $flags -Ikernels tests/musynth-ipc-process.c -o "$temp/ipc"
+    "$temp/ipc"
+fi
 # Only include newly documented audio module paths, not unrelated legacy headers.
 sed -n 's/^#include "\(mulib-.*\.h\)"/\1/p' tests/test-musynth-kernels.c |
 while IFS= read -r header; do
