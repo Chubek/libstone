@@ -173,10 +173,19 @@
     DECRQSS, and feature-specific OSC probes.
   examples: 'caps::query_async([](auto i){ return i.has_sixel; });'
 
+- name: KittyProto
+  path: "include/TTyTk/TTyTk-KittyProto.hpp"
+  exposes: [kitty::Key, kitty::KeyCode, kitty::Enhancement, kitty::Modifier, kitty::EventType, kitty::FunctionalForm, kitty::encode_key, kitty::decode_key, kitty::decode_csi_body, kitty::ModeCommand, kitty::encode_mode_command, kitty::decode_mode_command, kitty::query_flags, kitty::set_flags, kitty::push_flags, kitty::pop_flags, kitty::flags_reply, kitty::decode_flags_reply, kitty::probe_request, kitty::Probe]
+  depends_on: [Core, EscapeCodes]
+  description: >-
+    Kitty keyboard wire codec, named functional keys, progressive-enhancement
+    mode commands, flags replies, and ordered capability negotiation.
+  examples: 'auto seq = kitty::push_flags(kitty::Disambiguate);'
+
 - name: InputProto
   path: "include/TTyTk/TTyTk-InputProto.hpp"
   exposes: [input::Event, input::Key, input::Mouse, input::Paste, input::decode_seq, input::encode_seq]
-  depends_on: [Core, Automaton]
+  depends_on: [Core, Automaton, KittyProto]
   description: >-
     Encoder/Decoder for modern input protocols: Kitty keyboard,
     CSI u, SGR mouse (1006), and bracketed paste.

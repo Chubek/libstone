@@ -20,6 +20,7 @@
 #include <TTyTk/TTyTk-IPCTools.hpp>
 #include <TTyTk/TTyTk-ImageProto.hpp>
 #include <TTyTk/TTyTk-InputProto.hpp>
+#include <TTyTk/TTyTk-KittyProto.hpp>
 #include <TTyTk/TTyTk-JobControl.hpp>
 #include <TTyTk/TTyTk-KeyListener.hpp>
 #include <TTyTk/TTyTk-LineEdit.hpp>
