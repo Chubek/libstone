@@ -3,6 +3,7 @@
 #include "libfront/Front.hpp"
 #include "libdiag/LibDiag.hpp"
 #include "librepair/LibRepair.hpp"
+#include "libproof/LibProof.hpp"
 #include "libbignum/BigInt.hpp"
 #include "libbignum/BigFloat.hpp"
 #include "libbignum/Complex128.hpp"

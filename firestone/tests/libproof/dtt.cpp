@@ -1,0 +1,121 @@
+#include "Test.hpp"
+namespace dt=Firestone::proof::dtt;
+int main(){
+    dt::Checker c;
+    auto ident=dt::lam(dt::universe(0),dt::lam(dt::var(0),dt::var(0)));
+    auto type=dt::pi(dt::universe(0),dt::pi(dt::var(0),dt::var(1)));
+    CHECK(c.check(ident,type));CHECK(dt::check_serialized(dt::serialize(ident,type)));
+    CHECK(!c.check(dt::universe(0),dt::universe(0)));
+    CHECK(!c.check(dt::var(0),dt::nat()));
+    CHECK(!c.check(dt::lam(dt::nat(),dt::var(1)),dt::pi(dt::nat(),dt::nat())));
+    // Substitution must shift an open argument beneath a nested binder.
+    auto capture=dt::lam(dt::nat(),dt::app(
+        dt::lam(dt::nat(),dt::lam(dt::nat(),dt::var(1))),dt::var(0)));
+    auto capture_nf=dt::lam(dt::nat(),dt::lam(dt::nat(),dt::var(1)));
+    Budget capture_budget;
+    CHECK(dt::normalize(capture,capture_budget)==capture_nf);
+    CHECK(c.check(capture,dt::pi(dt::nat(),dt::pi(dt::nat(),dt::nat()))));
+    CHECK(!c.check(dt::lam(dt::nat(),dt::zero()),dt::pi(dt::nat(),dt::id(dt::nat(),dt::var(0),dt::var(0)))));
+    auto beta=dt::app(dt::app(ident,dt::nat()),dt::zero());CHECK(c.check(beta,dt::nat()));
+    auto let=dt::Expr::make(dt::Kind::Let,{dt::nat(),dt::zero(),dt::var(0)});CHECK(c.check(let,dt::nat()));
+    auto sig=dt::sigma(dt::nat(),dt::id(dt::nat(),dt::var(0),dt::var(0)));
+    auto pair=dt::Expr::make(dt::Kind::Pair,{sig,dt::zero(),dt::refl(dt::nat(),dt::zero())});
+    CHECK(c.check(pair,sig));CHECK(c.check(dt::Expr::make(dt::Kind::First,{pair}),dt::nat()));
+    CHECK(c.check(dt::Expr::make(dt::Kind::Second,{pair}),dt::id(dt::nat(),dt::zero(),dt::zero())));
+    CHECK(!c.check(dt::Expr::make(dt::Kind::Pair,{sig,dt::zero(),dt::refl(dt::nat(),dt::succ(dt::zero()))}),sig));
+    auto motive=dt::lam(dt::nat(),dt::nat()),step=dt::lam(dt::nat(),dt::lam(dt::nat(),dt::succ(dt::var(0))));
+    auto two=dt::succ(dt::succ(dt::zero()));
+    auto rec=dt::nat_rec(motive,dt::zero(),step,two);CHECK(c.check(rec,dt::nat()));
+    Budget b;CHECK(dt::normalize(rec,b)==two);
+    CHECK(!c.check(dt::nat_rec(motive,dt::zero(),dt::zero(),two),dt::nat()));
+    auto j_motive=dt::lam(dt::nat(),dt::lam(dt::id(dt::nat(),dt::zero(),dt::var(0)),dt::nat()));
+    auto j=dt::identity_elim(dt::nat(),dt::zero(),j_motive,two,dt::zero(),dt::refl(dt::nat(),dt::zero()));
+    CHECK(c.check(j,dt::nat()));CHECK(dt::normalize(j,b)==two);
+    CHECK(!c.check(dt::identity_elim(dt::nat(),dt::zero(),j_motive,two,dt::succ(dt::zero()),dt::refl(dt::nat(),dt::zero())),dt::nat()));
+    auto positivity_type=Type::named("Tree");
+    CHECK(check_constructor_positivity({positivity_type,Type::arrow(Type::natural(),positivity_type)},"Tree"));
+    CHECK(!check_constructor_positivity({Type::arrow(positivity_type,Type::natural())},"Tree"));
+    CHECK(size_change_termination({{0,0,1,{Change::Strict}}})==Status::Checked);
+    CHECK(size_change_termination({{0,0,1,{Change::NonIncreasing}}})==Status::Unknown);
+    CHECK(size_change_termination({{0,1,1,{Change::NonIncreasing}},{1,0,1,{Change::Strict}}})==Status::Checked);
+    Limits no_nodes;no_nodes.nodes=0;
+    CHECK(size_change_termination({{0,1,1,{Change::Strict}}},no_nodes)==Status::ResourceLimit);
+    Limits no_steps;no_steps.steps=0;
+    CHECK(size_change_termination({{0,1,1,{Change::Strict}}},no_steps)==Status::ResourceLimit);
+    auto bytes=dt::serialize(ident,type);
+    for(std::size_t i=0;i<bytes.size();++i)CHECK(!dt::check_serialized(std::string_view(bytes).substr(0,i)));
+    CHECK(!dt::check_serialized(bytes+"x"));
+    CHECK(!check_serialized(Theory(),bytes));
+    // The limit applies to decoding and checking together, not independently.
+    auto simple_bytes=dt::serialize(dt::zero(),dt::nat());
+    Limits tight;
+    for(tight.steps=0;tight.steps<1000&&!c.check(dt::zero(),dt::nat(),tight);++tight.steps){}
+    CHECK(tight.steps<1000);
+    CHECK(dt::check_serialized(simple_bytes,tight).diagnostic.status==Status::ResourceLimit);
+    // Both earlier and later external terms stay distinct from scoped locals.
+    auto external=Term::free("$local0",Type::natural());
+    Elaborator elab{Theory()};
+    auto local=elab.push("x",Type::natural(),{external});
+    CHECK(local!=external);
+    Budget elaboration_budget;
+    auto bound=elab.pop_bind(Op::Forall,equal(local,external),elaboration_budget);
+    std::set<Term> free;
+    collect_free(bound,free,elaboration_budget);
+    CHECK(free.count(external)==1);
+    CHECK(free.count(local)==0);
+    CHECK(bound.args()[0].args()[0].op()==Op::Bound);
+    Elaborator first{Theory()},second{Theory()};
+    CHECK(first.push("x",Type::natural())!=second.push("x",Type::natural()));
+    Elaborator scoped{Theory()};
+    auto outer=scoped.push("x",Type::natural());
+    auto late=Term::free(outer.symbol(),outer.type());
+    CHECK(late!=outer);CHECK(Term::free(late.symbol(),late.type())==late);
+    auto meta=scoped.metas().declare(outer.symbol(),outer.type());
+    CHECK(meta==late);CHECK(meta!=outer);
+    auto inner=scoped.push("x",Type::natural());
+    CHECK(scoped.lookup("x")==inner);
+    auto inner_bound=scoped.pop_bind(Op::Forall,equal(inner,outer),elaboration_budget);
+    CHECK(scoped.lookup("x")==outer);
+    auto both=scoped.pop_bind(Op::Forall,conjunction(inner_bound,equal(outer,late)),elaboration_budget);
+    std::set<Term> remaining;
+    collect_free(both,remaining,elaboration_budget);
+    CHECK(remaining.size()==1&&remaining.count(late)==1);
+    CHECK(!both.contains_local());
+    CHECK(wire::term(both.key(),elaboration_budget)==both);
+    CHECK(substitute(equal(outer,late),{{late,Term::number(1,Type::natural())}},elaboration_budget).args()[0]==outer);
+    std::string encoded;
+    throws_error([&]{wire::emit_term(encoded,equal(outer,late));});
+    throws_error([&]{wire::term(outer.key(),elaboration_budget);});
+    // Export checks also cover stale locals and locals revealed by resolution.
+    throws_error([&]{(void)scoped.finish(outer);});
+    throws_error([&]{(void)scoped.finish(equal(outer,late));});
+    CHECK(elab.finish(bound)==bound);
+    Elaborator solving{Theory()};
+    auto scope_var=solving.push("v",Type::natural());
+    auto hole=solving.metas().declare("hole",Type::natural());
+    solving.metas().bind(solving.theory(),hole,scope_var,elaboration_budget);
+    throws_error([&]{(void)solving.finish(hole);});
+    auto resolved=solving.metas().resolve(hole,elaboration_budget);
+    auto closed=solving.pop_bind(Op::Lambda,resolved,elaboration_budget);
+    CHECK(solving.finish(closed)==closed);
+    auto local_claim=equal(scope_var,scope_var);
+    auto local_cert=make_cert(Theory(),{ProofNode(Rule::Refl,{}, {scope_var})},{{},local_claim});
+    CHECK(!Kernel().check(Theory(),local_cert));
+    throws_error([&]{(void)serialize(local_cert);});
+    throws_error([&]{(void)Theory().with_axiom("bad",local_claim);});
+    throws_error([&]{(void)Theory().with_definition("bad",scope_var);});
+    TheoremIndex index;
+    throws_error([&]{index.insert("bad",Theory(),local_cert);});
+    auto quantified=Term::bind(Op::Forall,Type::natural(),
+                               equal(Term::bound(0,Type::natural()),Term::bound(0,Type::natural())));
+    auto hidden_local=make_cert(Theory(),{ProofNode(Rule::Refl,{}, {scope_var}),
+        ProofNode(Rule::ForallIntro,{0},{scope_var})},{{},quantified});
+    CHECK(!Kernel().check(Theory(),hidden_local));
+    auto assumption_cert=make_cert(Theory(),{ProofNode(Rule::Truth)},{{local_claim},Term::truth(true)});
+    CHECK(!Kernel().check(Theory(),assumption_cert));
+    auto ordinary=Term::free(scope_var.symbol(),scope_var.type());
+    auto ordinary_cert=make_cert(Theory(),{ProofNode(Rule::Refl,{}, {ordinary})},{{},equal(ordinary,ordinary)});
+    CHECK(Kernel().check(Theory(),ordinary_cert));
+    CHECK(scoped.finish(ordinary)==ordinary);
+    std::cout<<"predicative Pi, Sigma, Nat recursion, identity elimination, conversion and malformed DTT passed\n";
+}

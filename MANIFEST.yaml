@@ -291,6 +291,7 @@ subsystems:
   - libsema
   - libdiag
   - librepair
+  - libproof
   - libmemory
   - libobject
   - libcompute
@@ -1397,6 +1398,37 @@ subsystems:
   docs:
   - tourchstone/xbind/MANUAL.md
   - tourchstone/xbind/INTEROPERABILITY.md
+- id: firestone/libproof
+  path: firestone/libproof/
+  parent: firestone
+  summary: Versioned HOL and dependent type proof checkers, independently replayable proof artifacts,
+    exact arithmetic and propositional certificates, and extensible proof construction.
+  tags:
+    scope: component
+    status: functional
+    principle: conservative-reasoning
+    kind: library
+    domain: [verification, theorem-proving]
+  completion:
+    assessment: Header-only C++17 trusted kernel, separate predicative DTT checker, tactics, and CLI/C ABI.
+    evidence:
+    - firestone/docs/Proof.md
+    - firestone/tests/libproof/
+    gaps:
+    - General inductive families, arbitrary recursion, full higher-order unification and complete SMT proof formats are not admitted.
+  features:
+  - Typed HOL natural deduction, equality, definitions, axiom policy and dependency provenance
+  - Canonical proof DAG replay, RUP and exact affine/divisibility certificates
+  - Separate dependent Pi, Sigma, Nat and identity eliminators
+  - Bounded proof search, congruence, simplification and extension APIs
+  usages:
+  - name: Link LibProof
+    description: Use the installed header-only SDK or standalone package.
+    example: 'find_package(FirestoneProof CONFIG REQUIRED COMPONENTS proof)
+
+      target_link_libraries(my_prover PRIVATE Firestone::proof)'
+  docs:
+  - firestone/docs/Proof.md
 - id: firestone/libeqsat
   path: firestone/libeqsat/
   parent: firestone
