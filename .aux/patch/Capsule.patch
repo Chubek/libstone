@@ -1,0 +1,1283 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 82c0a1032adad50bd0a3576214d66088c6b8cefd..dc8ebfb3ccb8e4868b7131156f8dcdabdc1a28cd 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -44,6 +44,13 @@ endif()
+ 
+ option(LIBSTONE_BUILD_CEPHYR "Build the Cephyr C11 compiler driver" OFF)
+ option(LIBSTONE_BUILD_METAVECT "Build the MetaVect library and compiler" OFF)
++option(LIBSTONE_BUILD_CAPSULE "Build hermetic compilation capsules" OFF)
++if(LIBSTONE_BUILD_CAPSULE)
++  option(CAPSULE_BUILD_TESTS "Build Capsule tests" "${LIBSTONE_BUILD_TESTS}")
++  option(CAPSULE_BUILD_TOOLS "Build Capsule tools" "${LIBSTONE_BUILD_TOOLS}")
++  add_subdirectory(cornerstone/Capsule)
++endif()
++
+ option(LIBSTONE_BUILD_SHIBA30 "Build the Shiba30 syntax processor and application host" OFF)
+ if(LIBSTONE_BUILD_CEPHYR)
+   option(CEPHYR_BUILD_TESTS "Build and register Cephyr tests" "${LIBSTONE_BUILD_TESTS}")
+diff --git a/MANIFEST.yaml b/MANIFEST.yaml
+index 8d7e817731e81f24b86ffcf43cdf68f8543170c7..81caf0d61e7e238313edd0f6f940d09abf1779a2 100644
+--- a/MANIFEST.yaml
++++ b/MANIFEST.yaml
+@@ -126,6 +126,7 @@ subsystems:
+   - MetaVect verified MVIR with SVG and EPS backends
+   - ArchVirt machine profiles and headless virtual hardware
+   - Dynamo specification of multi-level IR synthesis and four semantic facets
++  - Capsule content-addressed compiler decisions and validation evidence
+   usages:
+   - name: Compile an architecture description
+     description: Check and compile an ISA specification, then assemble an instruction.
+@@ -161,6 +162,7 @@ subsystems:
+   - MetaVect
+   - ArchVirt
+   - Dynamo
++  - Capsule
+ - id: headstone
+   path: headstone/
+   summary: 'Header-only foundations for the languages libstone is written in: CCAMR, a Lua-compatible
+@@ -977,6 +979,37 @@ subsystems:
+   - qdwarf
+   - qwasm
+   - infobank
++- id: cornerstone/Capsule
++  path: cornerstone/Capsule/
++  parent: cornerstone
++  summary: Content-addressed compilation decisions with replay, scoped validation evidence and revision-safe publication.
++  tags:
++    scope: component
++    status: functional
++    principle: evidence-over-intuition
++    kind: framework
++    domain: [compiler-framework, verification, measurement, intermediate-representation]
++  completion:
++    assessment: Hermetic capsule format, store, replay SDK and executable modular-arithmetic reference compiler;
++      external untrusted native passes require an independently provided sandbox.
++    evidence:
++    - cornerstone/Capsule/tests/test.cpp
++    - cornerstone/Capsule/tests/cli.py
++  features:
++  - SHA-256 content addressing and canonical manifests
++  - Declared capabilities, guards, fallback and reproducible replay
++  - Evidence scopes and revision-aware cache invalidation
++  - Portable capsule exchange and inspection
++  depends_on:
++  - firestone
++  - millstone
++  docs:
++  - cornerstone/Capsule/README.md
++  - cornerstone/Capsule/docs/FORMAT.md
++  usages:
++  - name: Capture and replay a decision
++    description: Run the reference compiler with a ranked validation contract.
++    example: capsule compile store cornerstone/Capsule/examples/affine.rpn
+ - id: cornerstone/Dynamo
+   path: cornerstone/Dynamo/
+   parent: cornerstone
+diff --git a/cornerstone/Capsule/.gitignore b/cornerstone/Capsule/.gitignore
+new file mode 100644
+index 0000000000000000000000000000000000000000..36fbf9c859fa4e46ce33397843d0e5411712c509
+--- /dev/null
++++ b/cornerstone/Capsule/.gitignore
+@@ -0,0 +1,6 @@
++/build/
++/build-cmake/
++/store/
++/other-store/
++*.hcap
++/capture.csv
+diff --git a/cornerstone/Capsule/AGENTS.md b/cornerstone/Capsule/AGENTS.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..7c448127f340b9daa70b998115db6342b6d3b0fa
+--- /dev/null
++++ b/cornerstone/Capsule/AGENTS.md
+@@ -0,0 +1,12 @@
++# Capsule development
++
++- Keep canonical identity independent of timing, host locale, filesystem order,
++  pointer values and ambient process state. Bump schema version for wire changes.
++- Never treat a manifest's claimed verdict as proof: replay through a locally
++  registered validator and preserve its scope and evidence.
++- A guard/resource/validator failure must keep the previous IR. A stale revision
++  or wrong recipe must not publish. No arbitrary bundle-selected code execution.
++- Distinguish trusted native callbacks from an OS-enforced sandbox. Never label
++  a callback registry as a sandbox for malicious native code.
++- Run `make check`, standalone CMake/CTest, and negative integrity/authorization
++  regression cases. Keep measurements separate from semantic validity.
+diff --git a/cornerstone/Capsule/CMakeLists.txt b/cornerstone/Capsule/CMakeLists.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..8b687dc3fec4dc9d2ccb4905cc1a5bf677f695e0
+--- /dev/null
++++ b/cornerstone/Capsule/CMakeLists.txt
+@@ -0,0 +1,39 @@
++cmake_minimum_required(VERSION 3.20)
++project(Capsule VERSION 0.1.0 LANGUAGES C CXX)
++include(GNUInstallDirs)
++include(CMakePackageConfigHelpers)
++find_package(Threads REQUIRED)
++option(CAPSULE_BUILD_TESTS "Build Capsule regression tests" ON)
++option(CAPSULE_BUILD_TOOLS "Build Capsule CLI" ON)
++add_library(capsule_core STATIC src/hash.c src/store.cpp src/manifest.cpp src/runner.cpp src/reference.cpp)
++add_library(Capsule::Capsule ALIAS capsule_core)
++set_target_properties(capsule_core PROPERTIES EXPORT_NAME Capsule OUTPUT_NAME capsule C_STANDARD 11 C_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
++target_compile_features(capsule_core PUBLIC cxx_std_20)
++target_include_directories(capsule_core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
++  PRIVATE ../../millstone/kernels ../../firestone)
++target_link_libraries(capsule_core PUBLIC Threads::Threads)
++if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
++  target_compile_options(capsule_core PRIVATE -Wall -Wextra -Wpedantic)
++endif()
++if(CAPSULE_BUILD_TOOLS)
++  add_executable(capsule tools/main.cpp)
++  target_link_libraries(capsule PRIVATE Capsule::Capsule)
++  install(TARGETS capsule RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
++endif()
++if(CAPSULE_BUILD_TESTS)
++  enable_testing()
++  add_executable(capsule_test tests/test.cpp)
++  target_link_libraries(capsule_test PRIVATE Capsule::Capsule)
++  add_test(NAME capsule.sdk COMMAND capsule_test)
++  if(CAPSULE_BUILD_TOOLS)
++    find_package(Python3 REQUIRED COMPONENTS Interpreter)
++    add_test(NAME capsule.cli COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.py $<TARGET_FILE:capsule>)
++  endif()
++endif()
++install(TARGETS capsule_core EXPORT CapsuleTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
++install(DIRECTORY include/capsule DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
++set(package_dir ${CMAKE_INSTALL_LIBDIR}/cmake/Capsule)
++install(EXPORT CapsuleTargets NAMESPACE Capsule:: DESTINATION ${package_dir})
++configure_package_config_file(cmake/CapsuleConfig.cmake.in ${CMAKE_CURRENT_BINARY_DIR}/CapsuleConfig.cmake INSTALL_DESTINATION ${package_dir})
++write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/CapsuleConfigVersion.cmake VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
++install(FILES ${CMAKE_CURRENT_BINARY_DIR}/CapsuleConfig.cmake ${CMAKE_CURRENT_BINARY_DIR}/CapsuleConfigVersion.cmake DESTINATION ${package_dir})
+diff --git a/cornerstone/Capsule/Makefile b/cornerstone/Capsule/Makefile
+new file mode 100644
+index 0000000000000000000000000000000000000000..0a850dbdc4e218088aa8f9300b2fc3a65445c2a6
+--- /dev/null
++++ b/cornerstone/Capsule/Makefile
+@@ -0,0 +1,45 @@
++.POSIX:
++CC = cc
++CXX = c++
++AR = ar
++CFLAGS = -O2 -std=c11 -Wall -Wextra
++CXXFLAGS = -O2 -std=c++20 -Wall -Wextra -Wpedantic
++CPPFLAGS = -Iinclude -I../../millstone/kernels -I../../firestone
++LDFLAGS =
++LDLIBS = -pthread
++BUILD = build
++PREFIX = /usr/local
++OBJ = $(BUILD)/hash.o $(BUILD)/store.o $(BUILD)/manifest.o $(BUILD)/runner.o $(BUILD)/reference.o
++HEADERS = include/capsule/capsule.hpp include/capsule/reference.hpp
++all: $(BUILD)/capsule
++$(BUILD)/hash.o: src/hash.c ../../millstone/kernels/mulib-sha.h ../../millstone/kernels/detail/mulib-hash-core.h
++	mkdir -p $(BUILD)
++	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/hash.c -o $@
++$(BUILD)/store.o: src/store.cpp $(HEADERS)
++	mkdir -p $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c src/store.cpp -o $@
++$(BUILD)/manifest.o: src/manifest.cpp $(HEADERS)
++	mkdir -p $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c src/manifest.cpp -o $@
++$(BUILD)/runner.o: src/runner.cpp $(HEADERS)
++	mkdir -p $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c src/runner.cpp -o $@
++$(BUILD)/reference.o: src/reference.cpp $(HEADERS) ../../firestone/libir/Typed3AC.hpp ../../firestone/libir/Untyped3AC.hpp ../../firestone/libir/Common.hpp
++	mkdir -p $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c src/reference.cpp -o $@
++$(BUILD)/libcapsule.a: $(OBJ)
++	$(AR) rcs $@ $(OBJ)
++$(BUILD)/capsule: tools/main.cpp $(BUILD)/libcapsule.a
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) tools/main.cpp $(BUILD)/libcapsule.a $(LDLIBS) -o $@
++$(BUILD)/capsule-test: tests/test.cpp $(BUILD)/libcapsule.a
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) tests/test.cpp $(BUILD)/libcapsule.a $(LDLIBS) -o $@
++check: $(BUILD)/capsule $(BUILD)/capsule-test
++	$(BUILD)/capsule-test
++	python3 tests/cli.py $(BUILD)/capsule
++install: all
++	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib $(DESTDIR)$(PREFIX)/include/capsule
++	install -m 755 $(BUILD)/capsule $(DESTDIR)$(PREFIX)/bin/capsule
++	install -m 644 $(BUILD)/libcapsule.a $(DESTDIR)$(PREFIX)/lib/libcapsule.a
++	install -m 644 $(HEADERS) $(DESTDIR)$(PREFIX)/include/capsule/
++clean:
++	rm -rf $(BUILD)
+diff --git a/cornerstone/Capsule/README.md b/cornerstone/Capsule/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..52b4dd88aaffce34f78c5783326ff0f4b9e67597
+--- /dev/null
++++ b/cornerstone/Capsule/README.md
+@@ -0,0 +1,129 @@
++# Capsule — Hermetic Compilation Capsules
++
++Capsule is an embeddable C++20 decision-capture and replay library. It is not
++a general C/C++ compiler or a build-system replacement. A capsule records
++exactly **what a compiler knew, what it tried, why it accepted or rejected an
++alternative, and what it published**. The project implements the proposed
++Hermetic Compilation Capsules design against a small executable reference
++semantics and exposes the same infrastructure for other Libstone consumers.
++
++## Build
++
++Prerequisites: POSIX/Linux, C11/C++20 compilers, Make (or CMake ≥ 3.20), Python 3
++for tests. Uses `millstone/kernels/mulib-sha.h` and
++`firestone/libir/Typed3AC.hpp` from the same checkout; no fetched dependency.
++
++```sh
++cd cornerstone/Capsule
++make -j4 check
++# or
++cmake -S . -B build-cmake
++cmake --build build-cmake --parallel
++ctest --test-dir build-cmake --output-on-failure
++```
++
++Root build: `cmake -S . -B build -DLIBSTONE_BUILD_COMPONENTS=OFF
++-DLIBSTONE_BUILD_CAPSULE=ON` from libstone root. Capsule is opt-in.
++
++## Try it
++
++```sh
++CAP=build/capsule
++ID=$($CAP compile store examples/affine.rpn --revision 1 --metrics capture.csv)
++$CAP inspect store "$ID"
++$CAP verify store "$ID"       # hash/structural integrity, NOT proof validity
++$CAP replay store "$ID"       # rerun locally registered passes and validators
++$CAP pack store "$ID" decision.hcap
++OTHER=$($CAP unpack other-store decision.hcap)
++$CAP replay other-store "$OTHER"
++```
++
++The reference language accepts `rpn1 WIDTH ARITY` (WIDTH=8 or 32, ARITY=0–8),
++then whitespace-separated unsigned decimal constants, `x0`…`x7`, `add`,
++`sub`, `mul`, and `#` line comments. It has pure total modular arithmetic.
++`examples/affine.rpn` means `x0 * (2+3) + 0`. Capsule folds it to `x0 5 mul`
++and independently normalizes both expressions to an affine polynomial modulo
++2^32. The Firestone typed 3AC verifier checks types and defined-before-use.
++The proof claim has that precise scope, not arbitrary language semantics.
++
++```sh
++A=$($CAP compile store examples/nonlinear.rpn)
++B=$($CAP compile store examples/nonlinear.rpn --allow-bounded)
++$CAP diff store "$A" "$B"
++```
++
++By default only universal proofs or exact identity within the reference model
++are accepted. Nonlinear u8 examples can be exhaustively tested over the
++recorded finite signature (`--allow-bounded` explicitly accepts this scoped
++verdict). Sampled u32 tests never justify acceptance. A failed guard, denied
++capability, exhausted budget or inconclusive/refuted validator retains the
++previous IR. Rejected candidates and their evidence remain inspectable.
++`--profile EPOCH fold|retain` demonstrates pinned adaptive decisions;
++`--seed N`, `--revision N`, and `--semantic` are also available. A profile
++change or a different epoch changes the recipe identity. `get`/`put` expose
++content objects; `eval STORE IR args...` interprets canonical reference IR.
++
++## Architecture
++
++```text
++source / IR / target / toolchain / summaries / profile / assumptions
++                     │ SHA-256 objects
++                     ▼
++              canonical Recipe ───────────► recipe identity (cache key)
++                     │
++              revision + guard + budget
++                     │
++     trusted pass ──► candidate ──► separately registered validator
++                                      │
++                            evidence + scope + verdict
++                                      │
++                              selected IR / fallback
++                                      │
++      immutable Manifest + object closure ─► verification / replay / diff / exchange
++
++      measured compiler time and sizes ───► separate CSV keyed by manifest ID
++```
++
++- `capsule/capsule.hpp`: store, recipe/manifest codecs, component registry,
++  capability broker, validation, replay, bundles, inspector, cache and
++  revision publication gate.
++- `capsule/reference.hpp`: runnable reference compiler and evaluator; use as a
++  worked adapter for other compilers and IR dialects.
++- `tools/main.cpp`: CLI. The binary hashes its own local executable artifact.
++  A different executable does not silently substitute for a pinned toolchain.
++- `docs/FORMAT.md`, `docs/SDK.md`: wire format, trust boundary, and integration.
++
++**Important boundary:** Capsule does not load or execute code from a bundle.
++A local host must register the exact trusted implementations before replay.
++The supplied reference pass is a bounded, pure in-process computation. SDK
++native callbacks are trusted code; the broker restricts broker-mediated
++reads, not arbitrary native syscalls. Running arbitrary third-party compiler
++programs requires an external sandbox/worker adapter with an independently
++established filesystem, process, clock and network policy. A digest is not a
++signature or proof of a publisher's identity. `verify` only checks object
++integrity and manifest structure; `replay` re-executes the registered validator.
++
++## Evidence and experiment
++
++```sh
++python3 tests/bench.py build/capsule 7
++```
++
++The script compares affine and deliberately unfavorable nonlinear examples,
++retained versus optimized profiles, perturbs locale/timezone/thread environment,
++reports distinct identities, and reports whole-capture and pass-time
++min/median/max or median distributions and artifact size. These are compiler
++capture measurements; not a claim about program speed, energy, or universal
++correctness. Program outcomes in this baseline are exact/finite/sample evaluator
++observations. Timings are intentionally excluded from canonical identities.
++
++## Integration status
++
++A complete usable reference profile and general embeddable transport/runner
++are implemented. Other Libstone IRs can register deterministic serializers,
++passes, validators (including Firestone proof/SMT adapters) and output emitters;
++no claim is made that every existing compiler is already integrated. A host
++provides the actual toolchain/target identity and initial IR/source binding.
++The reference adapter checks source-to-IR correspondence. Real language
++exception, memory, floating-point, concurrency, FFI and ABI semantics must be
++explicitly modeled before such claims are admitted. See the [SDK guide](docs/SDK.md).
+diff --git a/cornerstone/Capsule/cmake/CapsuleConfig.cmake.in b/cornerstone/Capsule/cmake/CapsuleConfig.cmake.in
+new file mode 100644
+index 0000000000000000000000000000000000000000..7f3fe2860ebb7798c950ed40743a75674fe47c7f
+--- /dev/null
++++ b/cornerstone/Capsule/cmake/CapsuleConfig.cmake.in
+@@ -0,0 +1,5 @@
++@PACKAGE_INIT@
++include(CMakeFindDependencyMacro)
++find_dependency(Threads)
++include("${CMAKE_CURRENT_LIST_DIR}/CapsuleTargets.cmake")
++check_required_components(Capsule)
+diff --git a/cornerstone/Capsule/docs/FORMAT.md b/cornerstone/Capsule/docs/FORMAT.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..1096e91c3f456bda46c23152b4a2bd2794dd0083
+--- /dev/null
++++ b/cornerstone/Capsule/docs/FORMAT.md
+@@ -0,0 +1,81 @@
++# Canonical format v1 and verification contract
++
++All byte sequences are preserved exactly. SHA-256 is lowercase 64-character
++hex. Raw blobs have identity SHA-256(bytes), regardless of filename. The
++content store uses `objects/<digest>`, immutable insertion, atomic hard-link
++publication, verified read, a regular-file check, no symlink-following for
++object opens and bounded file reads. The root is chosen by the trusted local
++host; hostile modifications to the root, ancestor paths or denial of storage
++are outside the guarantee. No persistent index is trusted to prove integrity.
++
++## Encodings
++
++The format is binary, and textual inspection is a separate interface. There
++are three magic strings, each followed by one version byte `0x01`:
++`HCAP-RECIPE`, `HCAP-MANIFEST`, `HCAP-BUNDLE`. Integers are unsigned 64-bit
++big-endian (unless documented as a byte). A string or blob is encoded as u64
++length then exactly those bytes. A boolean is byte 0 or 1. A list is u64
++count followed by entries. Map records are ordered by ascending ASCII key;
++duplicates, noncanonical ordering, unknown enums, truncated data, excess
++lengths, trailing bytes and invalid digests are rejected by re-encoding.
++
++Recipe fields, in order:
++
++1. source, initial IR, target, toolchain, semantic model digests;
++2. revision and PRNG seed (u64); reproducibility byte (0 exact, 1 semantic);
++   `allow_bounded` boolean;
++3. input map: key, category byte (0 semantic, 1 observation, 2 assumption,
++   3 cache), content digest, epoch u64, observation target digest or empty;
++4. environment map: key, pinned boolean, value (empty if excluded);
++5. ordered stages: pass component, validator component, declared input names,
++   declared environment names, step/byte budgets (u64), guard assumption name,
++   checker-present boolean, optional guard component. A component encodes
++   name, version and implementation-artifact digest.
++
++Manifest fields: recipe body (without recipe magic), final output digest,
++list of steps. A step encodes before/candidate/selected digests (candidate
++may be empty), decision byte (0 accepted, 1 fallback, 2 error), verdict byte
++(0 unknown, 1 tested, 2 bounded, 3 proven, 4 refuted), scope, checked count u64,
++evidence-object digest, decision reason, actually-read input names and
++actually-observed environmental names. Every stage must chain from the
++preceding selected output, and a fallback/error cannot change the prior IR.
++Accepted results must carry the appropriate verdict under the recorded
++validation policy. Structure verification does **not** certify the verdict.
++`pipeline_id` and `evidence_id` separately hash canonical ordered descriptions
++with domain magic; the manifest binds both through its complete serialization.
++
++Bundle fields: manifest digest, manifest bytes, list of digest/blob pairs.
++The pairs are exactly the sorted unique set of all flat references reachable
++from the manifest, not directory paths or executable instructions. Missing,
++extra, duplicate, reordered, truncated and substituted objects are rejected;
++all hashes and closure are checked before the manifest is published to the
++receiver's trusted store. A partial write failure can leave harmless orphan
++blobs, never an accepted partial bundle. The default limits are 64 MiB/blob,
++4 MiB manifest, 256 MiB exchange/object closure, 64 stages, 4096 named inputs
++or environment entries, 256-byte ASCII identifiers and 64 KiB text fields.
++
++## Evidence semantics
++
++`Proven` means the *registered validator* produced evidence for the stated
++scope. `Bounded` means only the recorded finite domain or bounds; policy
++must opt in. `Tested` is insufficient for promotion even when all observed
++cases agree. `Refuted` carries a negative structural result or concrete
++counterexample. `Unknown` includes unsupported/inconclusive obligations and
++failed resource/guard execution. Native validator outputs are not inherently
++trusted merely because a bundle contains them: replay uses a locally trusted
++implementation, recomputes validation, and compares deterministic output
++and decision evidence. In semantic mode final output equivalence can be
++established by the locally registered final validator even if exact
++provenance differs; this does not authenticate the original history.
++
++Measurements are deliberately not included in the decision identity. The
++CSV uses a full capsule ID to attach compiler timing and size observations.
++It can itself be content-addressed with `put` and transported separately;
++never treat measured performance as proof. Profile snapshots consumed by a
++pass must include a target and epoch, are bound into the recipe, and must be
++explicitly declared. Cache objects may be recorded but are not accepted as
++semantic input through the broker. Guarded assumptions must name a checker
++and actually pass its check before candidate execution. All stages have a
++local step/byte budget. Ambient locale, clock, filesystem and scheduling are
++not queried by the reference adapter. Native callbacks must uphold the same
++contract; a process sandbox is a separate concern.
+diff --git a/cornerstone/Capsule/docs/SDK.md b/cornerstone/Capsule/docs/SDK.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..a8acea48a3f98630e6cf7fd3bebee5e55075b4e2
+--- /dev/null
++++ b/cornerstone/Capsule/docs/SDK.md
+@@ -0,0 +1,85 @@
++# Embedding Capsule
++
++Install via CMake or Make. CMake consumers use:
++
++```cmake
++find_package(Capsule CONFIG REQUIRED)
++target_link_libraries(my_compiler PRIVATE Capsule::Capsule)
++```
++
++Example using the actual shipped adapter:
++
++```cpp
++#include <capsule/reference.hpp>
++#include <iostream>
++int main() {
++    capsule::Store cas("capsule-cache");
++    // In production put the actual compiler executable, library or pinned
++    // toolchain descriptor (and its dependency closure) in the store.
++    auto host = cas.put("explicit development host identity");
++    auto recipe = capsule::reference::recipe(cas,
++        "rpn1 32 1 x0 2 3 add mul", host);
++    auto registry = capsule::reference::registry(cas, host);
++    auto result = capsule::run(cas, registry, recipe);
++    auto id = capsule::save(cas, result.manifest);
++    capsule::RevisionGate gate(recipe);
++    // Publish only after independent checks; gate also checks revision/key.
++    if (!capsule::replay(cas, registry, id).matched ||
++        !gate.publish(result.manifest)) return 1;
++    std::cout << capsule::inspect(result.manifest);
++}
++```
++
++For another dialect:
++
++1. Define canonical bytes for source and IR, imported semantic summaries,
++   target features, dependency identities and the observable semantic model.
++   Use `Store::put` and reference SHA-256 strings in `Recipe`. Select a compiler
++   artifact identity and instantiate `Registry` with it. Set an optional
++   `set_recipe_checker` to validate the initial source/IR/target relation
++   before any stage (the reference adapter does this); generic Capsule cannot
++   infer a faithful lowering. If an IR-only capsule has no proven source
++   correspondence, describe that explicitly in its semantic-model artifact.
++2. Register each `Component{name,version,implementation_hash}` with an actual
++   `Pass` and separately registered `Validator`; optional `Guard` observes a
++   declared assumption before transformation. The artifact digest is a host
++   attestation; a callback's C++ function identity cannot be inferred by
++   hashing its name. In the CLI built-in profile descriptors plus the actual
++   executable hash jointly bind the implementation. Do not register remote
++   untrusted pointers or execute bundle data.
++3. Describe pass pipeline order and declared read capabilities in `Stage`.
++   Native callbacks consume explicit resource data only from the `Context`:
++   `input`, `environment`, `target`, `semantics`, deterministic `random`, and
++   `tick`/`account` for work/bytes. Capability and budget failures latch even
++   when a callback catches an exception. Native callbacks are trusted and
++   must meter computation; a broker cannot prevent arbitrary native syscalls,
++   unbounded native loops, allocations or malicious validation claims. Keep
++   external untrusted workers out of this registry unless isolated by a
++   separately verified policy. Do not put secret environment values in a
++   public capsule.
++4. A validator receives prior IR and candidate IR; return `Validation`
++   with a scoped verdict, number of checked cases and concrete evidence
++   bytes. It can adapt Firestone IR verification, LibProof certificate
++   checking or a domain SMT solver, with accurately recorded semantics and
++   bounds. Unknown, test-only and refuted candidates retain the prior IR by
++   default. `allow_bounded` does not permit sampled tests.
++5. `run` returns `Execution` with canonical `Manifest` plus noncanonical
++   measurement records. Call `save`, `verify`, `inspect`, `diff`, `pack`,
++   `unpack`, `replay` as needed. Verify imported evidence by local replay,
++   not by interpreting its claimed verdict as authorization. `Cache` is a
++   thread-safe in-memory recipe-to-manifest index: a hit checks integrity and
++   recipe equality, not semantic trust. Replay before publishing. Any
++   changed declared input, target, profile epoch, assumption, budget,
++   environment, component or revision conservatively misses cache.
++6. Track monotonic revisions with `RevisionGate(recipe)` / `advance(recipe)`.
++   Publication requires the matching revision AND expected recipe hash. The
++   revision-only overload is available for hosts that guarantee a unique
++   request per revision. This protects stale results, not a forged manifest.
++   Validate/replay before publication. Registry registrations are completed
++   before concurrent runs; concurrent immutable store insertion is supported.
++
++The SDK is intended as a transport and decision layer for arbitrary IR bytes,
++not a replacement for their semantics, reference interpreter, proof checker
++or native backend. Candidate IR/output artifacts of future dialects can be
++ordinary bytes; their legal transformations must be validated by trusted
++model-specific adapters.
+diff --git a/cornerstone/Capsule/docs/VERIFICATION.md b/cornerstone/Capsule/docs/VERIFICATION.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..b2dc090c3503840fe5e642a3805bf1a16182edbd
+--- /dev/null
++++ b/cornerstone/Capsule/docs/VERIFICATION.md
+@@ -0,0 +1,32 @@
++# Initial implementation verification
++
++Base Libstone master: `d3a1138cd17f5a642fe66e7fef18db296baf6c0a`.
++GCC 14.2.0, CMake 3.31.6, Linux x86-64.
++
++- POSIX Makefile entry points (GNU Make): build and both SDK/CLI test suites passed.
++- Standalone CMake Release: 2/2 CTests passed.
++- Root CMake opt-in with unrelated component builds disabled: 2/2 CTests passed.
++- Relocated installed `Capsule::Capsule` package: independent C++ consumer
++  linked and performed a real capture/replay; installed CLI version query passed.
++- AddressSanitizer + UndefinedBehaviorSanitizer: both SDK/CLI suites passed
++  with leak detection disabled because LeakSanitizer cannot operate in the
++  sandbox's ptrace environment. (Sanitizer run preceded the final additional
++  two-stage regression and inspector-only named diff refinement.)
++- Test coverage includes SHA-256 known answers, source binding, canonical codec,
++  binary blobs, content corruption and bundle tampering, strict registry identity,
++  concurrent immutable publication, parent recipe/epoch invalidation, guard
++  fallback, step budget and capability denials (including swallowed failures),
++  forged evidence rejected on replay, wrong candidate counterexample, sampled
++  versus exhaustive bounded evidence, full u8 oracle checks, proof acceptance,
++  exact versus semantic replay, profile changes, and stale revision rejection.
++- Seven repetitions each of four benchmark scenarios (28 total), perturbing
++  process locale, timezone and thread environment settings. Each scenario
++  produced exactly one capsule ID. Affine retain/fold outputs were 31/19 bytes;
++  the nonlinear fold was refused under proof-only policy. Full capture timings
++  include process launch, executable hashing and filesystem CAS overhead;
++  `bench-results.json` records measured distribution and sizes for this environment.
++
++This is not a full monorepo build, production external compiler sandbox,
++security audit, cross-architecture binary reproducibility claim or language-wide
++formal correctness proof. It establishes the documented reference profile and
++transport/SDK contracts against actual compiled code.
+diff --git a/cornerstone/Capsule/docs/bench-results.json b/cornerstone/Capsule/docs/bench-results.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..fa047fe37c6132fec29e163e6348c3b886b795b0
+--- /dev/null
++++ b/cornerstone/Capsule/docs/bench-results.json
+@@ -0,0 +1,46 @@
++{
++  "affine/retain": {
++    "runs": 7,
++    "unique_capsule_ids": 1,
++    "capture_ms_min": 23.503321,
++    "capture_ms_median": 25.574868,
++    "capture_ms_max": 29.980864,
++    "compiler_stage_ms_median": 0.039809,
++    "manifest_bytes": 1786,
++    "output_ir_bytes": 31,
++    "decision": "accepted \"validator accepted under recorded policy\""
++  },
++  "affine/fold": {
++    "runs": 7,
++    "unique_capsule_ids": 1,
++    "capture_ms_min": 35.586187,
++    "capture_ms_median": 47.009231,
++    "capture_ms_max": 71.842061,
++    "compiler_stage_ms_median": 0.05383,
++    "manifest_bytes": 1764,
++    "output_ir_bytes": 19,
++    "decision": "accepted \"validator accepted under recorded policy\""
++  },
++  "nonlinear/retain": {
++    "runs": 7,
++    "unique_capsule_ids": 1,
++    "capture_ms_min": 38.586339,
++    "capture_ms_median": 43.840212,
++    "capture_ms_max": 63.113979,
++    "compiler_stage_ms_median": 0.038667,
++    "manifest_bytes": 1786,
++    "output_ir_bytes": 26,
++    "decision": "accepted \"validator accepted under recorded policy\""
++  },
++  "nonlinear/fold": {
++    "runs": 7,
++    "unique_capsule_ids": 1,
++    "capture_ms_min": 26.008842,
++    "capture_ms_median": 31.002408,
++    "capture_ms_max": 36.911529,
++    "compiler_stage_ms_median": 0.086899,
++    "manifest_bytes": 1792,
++    "output_ir_bytes": 26,
++    "decision": "fallback \"insufficient or refuted validation; prior IR retained\""
++  }
++}
+diff --git a/cornerstone/Capsule/examples/affine.rpn b/cornerstone/Capsule/examples/affine.rpn
+new file mode 100644
+index 0000000000000000000000000000000000000000..9b1426d21617e17becdcec405fa0e9bf421500fb
+--- /dev/null
++++ b/cornerstone/Capsule/examples/affine.rpn
+@@ -0,0 +1,3 @@
++# x0 * (2+3) + 0, arithmetic modulo 2^32
++rpn1 32 1
++x0 2 3 add mul 0 add
+diff --git a/cornerstone/Capsule/examples/nonlinear.rpn b/cornerstone/Capsule/examples/nonlinear.rpn
+new file mode 100644
+index 0000000000000000000000000000000000000000..9e2b3d8de2898c72242440c9d0565c3c552b0aab
+--- /dev/null
++++ b/cornerstone/Capsule/examples/nonlinear.rpn
+@@ -0,0 +1,3 @@
++# For a u8 signature the finite domain can be exhausted.
++rpn1 8 1
++x0 x0 mul 0 add
+diff --git a/cornerstone/Capsule/include/capsule/capsule.hpp b/cornerstone/Capsule/include/capsule/capsule.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..97916d1e29c4333eac7282f0a75f8a5706f8eddb
+--- /dev/null
++++ b/cornerstone/Capsule/include/capsule/capsule.hpp
+@@ -0,0 +1,175 @@
++#pragma once
++#include <cstdint>
++#include <filesystem>
++#include <functional>
++#include <map>
++#include <mutex>
++#include <optional>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <vector>
++#include <utility>
++
++namespace capsule {
++using Bytes = std::string; // byte-preserving, not necessarily UTF-8
++using Digest = std::string; // canonical lower-case SHA-256 hex
++struct Error : std::runtime_error { using std::runtime_error::runtime_error; };
++inline constexpr std::size_t max_blob = 64u << 20, max_manifest = 4u << 20, max_bundle = 256u << 20;
++Digest hash(std::string_view bytes);
++bool valid_digest(std::string_view);
++Bytes read_file(const std::filesystem::path&, std::size_t limit=max_blob);
++void write_file(const std::filesystem::path&, std::string_view); // exclusive, never overwrites
++
++// Store root must be selected by the local host, not by a capsule.
++class Store {
++    int dir_=-1;
++public:
++    explicit Store(const std::filesystem::path&);
++    ~Store(); Store(const Store&)=delete; Store& operator=(const Store&)=delete;
++    Digest put(std::string_view);
++    Bytes get(const Digest&) const; // verifies hash on every read
++};
++
++enum class Category : std::uint8_t { Semantic, Observation, Assumption, Cache };
++enum class Reproducibility : std::uint8_t { Bytes, Semantic };
++enum class Verdict : std::uint8_t { Unknown, Tested, Bounded, Proven, Refuted };
++enum class Decision : std::uint8_t { Accepted, Fallback, Error };
++struct Input {
++    Category category=Category::Semantic;
++    Digest content;
++    std::uint64_t epoch=0; // required for observations; zero otherwise
++    Digest target; // required for observations; empty otherwise
++    bool operator==(const Input&) const=default;
++};
++struct Environment {
++    bool pinned=false;
++    std::string value; // empty if excluded; excluded values cannot be requested
++    bool operator==(const Environment&) const=default;
++};
++struct Component {
++    std::string name, version;
++    Digest implementation; // artifact hash attested by local host registration
++    bool operator==(const Component&) const=default;
++};
++struct Budget {
++    std::uint64_t steps=1000000, bytes=max_blob;
++    bool operator==(const Budget&) const=default;
++};
++struct Stage {
++    Component pass, validator;
++    std::vector<std::string> reads, environment; // sorted, unique declared capabilities
++    Budget budget;
++    std::string guard; // name of assumption whose bytes must be evaluated by registered guard
++    std::optional<Component> guard_checker;
++    bool operator==(const Stage&) const=default;
++};
++struct Recipe {
++    Digest source, ir, target, toolchain, semantics;
++    std::uint64_t revision=0, seed=0;
++    Reproducibility reproducibility=Reproducibility::Bytes;
++    std::map<std::string,Input> inputs;
++    std::map<std::string,Environment> environment;
++    std::vector<Stage> stages;
++    bool allow_bounded=false; // opt-in; never equated with universal proof
++    bool operator==(const Recipe&) const=default;
++};
++struct Evidence {
++    Verdict verdict=Verdict::Unknown;
++    std::string scope; // actual semantic model / method / finite domain
++    std::uint64_t checked=0;
++    Digest artifact; // proof/observations/counterexample, never a naked success flag
++    bool operator==(const Evidence&) const=default;
++};
++struct Step {
++    Digest before, candidate, selected;
++    Decision decision=Decision::Error;
++    Evidence evidence;
++    std::string reason;
++    std::vector<std::string> inputs, environment; // actually observed, sorted
++    bool operator==(const Step&) const=default;
++};
++struct Manifest {
++    Recipe recipe;
++    Digest output;
++    std::vector<Step> steps;
++    bool operator==(const Manifest&) const=default;
++};
++Bytes encode(const Recipe&);
++Bytes encode(const Manifest&);
++Recipe decode_recipe(std::string_view);
++Manifest decode_manifest(std::string_view);
++Digest recipe_id(const Recipe&);
++Digest pipeline_id(const Recipe&);
++Digest evidence_id(const Manifest&);
++std::vector<Digest> references(const Manifest&); // complete sorted transitive blob closure (flat schema)
++Digest save(Store&,const Manifest&);
++Manifest load(const Store&,const Digest&);
++void verify(const Store&,const Manifest&); // integrity and structural consistency, NOT proof validity
++Bytes pack(const Store&,const Digest&); // self-contained bounded capsule exchange
++Digest unpack(Store&,std::string_view); // checks all bytes before publishing manifest
++std::string inspect(const Manifest&);
++std::string diff(const Manifest&,const Manifest&);
++
++// Native callbacks are trusted code. Context restricts all broker-mediated
++// reads, supplies pinned values, and meters declared work. It is not an OS sandbox.
++class Context {
++    const Store& store_; const Recipe& recipe_; const Stage& stage_;
++    std::uint64_t steps_=0, bytes_=0, rng_=0;
++    bool failed_=false;
++    std::vector<std::string> read_, env_;
++public:
++    Context(const Store&,const Recipe&,const Stage&,std::size_t stage_index);
++    void tick(std::uint64_t n=1);
++    void account(std::uint64_t n);
++    bool healthy() const noexcept { return !failed_; }
++    Bytes input(std::string_view name);
++    std::string environment(std::string_view name);
++    // The target and semantic model are always declared and content-addressed.
++    Bytes target(); Bytes semantics();
++    std::uint64_t random(); // deterministic SplitMix64 from recipe seed
++    std::vector<std::string> reads() const; std::vector<std::string> environments() const;
++};
++struct Validation { Verdict verdict=Verdict::Unknown; std::string scope; std::uint64_t checked=0; Bytes evidence; };
++using Pass = std::function<Bytes(Context&,std::string_view)>;
++using Validator = std::function<Validation(Context&,std::string_view,std::string_view)>;
++using Guard = std::function<bool(Context&,std::string_view)>;
++class Registry {
++    Digest toolchain_;
++    template<class F> using Entry=std::pair<Component,F>;
++    std::map<std::string,Entry<Pass>> passes_;
++    std::map<std::string,Entry<Validator>> validators_;
++    std::map<std::string,Entry<Guard>> guards_;
++    std::function<void(const Store&,const Recipe&)> recipe_checker_;
++public:
++    explicit Registry(Digest toolchain);
++    const Digest& toolchain() const { return toolchain_; }
++    void add_pass(Component,Pass); void add_validator(Component,Validator); void add_guard(Component,Guard);
++    void set_recipe_checker(std::function<void(const Store&,const Recipe&)> check) { recipe_checker_=std::move(check); }
++    void check_recipe(const Store& s,const Recipe& r) const { if(recipe_checker_)recipe_checker_(s,r); }
++    const Pass& pass(const Component&) const; const Validator& validator(const Component&) const; const Guard& guard(const Component&) const;
++};
++struct Measurement { std::size_t stage; std::uint64_t elapsed_ns, input_bytes, candidate_bytes; };
++struct Execution { Manifest manifest; std::vector<Measurement> measurements; }; // outside canonical manifest
++Execution run(Store&,const Registry&,const Recipe&);
++struct Replay { bool matched=false, exact=false; Digest replayed; std::string reason; };
++Replay replay(Store&,const Registry&,const Digest&);
++// Hosts must update the gate on every semantic revision; stale results cannot publish.
++class RevisionGate {
++    mutable std::mutex mu_; std::uint64_t revision_; std::optional<Digest> expected_, published_;
++public:
++    explicit RevisionGate(std::uint64_t r=0):revision_(r){}
++    explicit RevisionGate(const Recipe& r):revision_(r.revision),expected_(recipe_id(r)){}
++    void advance(std::uint64_t); void advance(const Recipe&);
++    bool publish(const Manifest&);
++    std::optional<Digest> current() const;
++};
++// Cache keys include every declared input (conservative invalidation). A hit
++// verifies the bundle but does not confer trust; replay before accepting remote work.
++class Cache {
++    mutable std::mutex mu_; std::map<Digest,Digest> entries_;
++public:
++    void remember(Store&,const Digest&);
++    std::optional<Digest> find(const Store&,const Recipe&) const;
++};
++}
+diff --git a/cornerstone/Capsule/include/capsule/reference.hpp b/cornerstone/Capsule/include/capsule/reference.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..396aef7ef0f2bf53c3ad8618c989d9b8d9ca0381
+--- /dev/null
++++ b/cornerstone/Capsule/include/capsule/reference.hpp
+@@ -0,0 +1,20 @@
++#pragma once
++#include <capsule/capsule.hpp>
++namespace capsule::reference {
++// Tiny, target-neutral expression compiler: u8/u32, at most eight inputs,
++// constants and modular add/sub/mul. No memory, exceptions, FP, or FFI.
++Bytes canonicalize(std::string_view source);
++std::uint32_t evaluate(std::string_view ir,const std::vector<std::uint32_t>& inputs);
++Bytes fold(Context&,std::string_view ir);
++Validation validate(Context&,std::string_view reference,std::string_view candidate);
++struct Options {
++    std::uint64_t revision=1, seed=1, profile_epoch=1;
++    std::string profile="fold";
++    Reproducibility reproducibility=Reproducibility::Bytes;
++    bool allow_bounded=false;
++};
++// Executable identity is an actual content-addressed compiler artifact provided
++// by the host. It must match when replaying. No capsule-selected code executes.
++Registry registry(Store&,const Digest& executable);
++Recipe recipe(Store&,std::string_view source,const Digest& executable,Options={});
++}
+diff --git a/cornerstone/Capsule/src/hash.c b/cornerstone/Capsule/src/hash.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..ac544251ce7598b520f08a78c3345799a8d4e3b7
+--- /dev/null
++++ b/cornerstone/Capsule/src/hash.c
+@@ -0,0 +1,3 @@
++#define MULIB_IMPL_SHA
++#define MULIB_HASH_NO_INTRINSICS
++#include "mulib-sha.h"
+diff --git a/cornerstone/Capsule/src/manifest.cpp b/cornerstone/Capsule/src/manifest.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f74606114826b67676e8ad3e41669add5fbf11e
+--- /dev/null
++++ b/cornerstone/Capsule/src/manifest.cpp
+@@ -0,0 +1,90 @@
++#include <capsule/capsule.hpp>
++#include <algorithm>
++#include <array>
++#include <set>
++#include <sstream>
++#include <iomanip>
++
++namespace capsule {
++namespace {
++constexpr std::size_t max_items=4096, max_text=65536, max_stages=64;
++void require(bool ok,std::string_view what){if(!ok)throw Error(std::string(what));}
++void digest(const Digest& d){require(valid_digest(d),"invalid SHA-256 reference");}
++void label(std::string_view s){require(!s.empty()&&s.size()<=256,"invalid identifier length");for(unsigned char c:s)require((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_'||c=='.'||c==':'||c=='/',"invalid identifier character");}
++void component(const Component& c){label(c.name);label(c.version);digest(c.implementation);}
++void names(const std::vector<std::string>& v){require(v.size()<=max_items,"too many names");require(std::is_sorted(v.begin(),v.end())&&std::adjacent_find(v.begin(),v.end())==v.end(),"noncanonical name list");for(auto& x:v)label(x);}
++void check_recipe(const Recipe& r){
++    for(auto* h:{&r.source,&r.ir,&r.target,&r.toolchain,&r.semantics})digest(*h);
++    require(unsigned(r.reproducibility)<=1,"invalid reproducibility mode");require(r.inputs.size()<=max_items&&r.environment.size()<=max_items&&r.stages.size()<=max_stages,"recipe exceeds item limits");
++    require(!r.stages.empty(),"empty pass pipeline");
++    for(auto& [key,in]:r.inputs){label(key);digest(in.content);require(unsigned(in.category)<=3,"invalid input category");if(in.category==Category::Observation){require(in.epoch>0&&in.target==r.target,"profile epoch or target mismatch");}else require(in.epoch==0&&in.target.empty(),"unexpected observation fields");}
++    for(auto& [key,e]:r.environment){label(key);require(e.value.size()<=max_text,"environment value too large");require(e.pinned||e.value.empty(),"excluded environmental value must not be recorded");}
++    for(auto& s:r.stages){component(s.pass);component(s.validator);names(s.reads);names(s.environment);require(s.budget.steps>0&&s.budget.steps<=1000000000&&s.budget.bytes>0&&s.budget.bytes<=max_blob,"invalid budget");
++        for(auto& n:s.reads){auto i=r.inputs.find(n);require(i!=r.inputs.end(),"undeclared input");require(i->second.category!=Category::Cache,"derived cache is not a trusted semantic input");}
++        for(auto& n:s.environment){auto i=r.environment.find(n);require(i!=r.environment.end()&&i->second.pinned,"environment capability not pinned");}
++        if(s.guard_checker){component(*s.guard_checker);require(!s.guard.empty()&&std::binary_search(s.reads.begin(),s.reads.end(),s.guard)&&r.inputs.at(s.guard).category==Category::Assumption,"guard must name declared assumption");}else require(s.guard.empty(),"guard checker missing");
++        for(auto& n:s.reads)if(r.inputs.at(n).category==Category::Assumption)require(n==s.guard&&s.guard_checker.has_value(),"assumption requires explicit guard");
++    }
++}
++bool accepted(const Recipe& r,Verdict v){return v==Verdict::Proven||(r.allow_bounded&&v==Verdict::Bounded);}
++void check_manifest(const Manifest& m){check_recipe(m.recipe);digest(m.output);require(m.steps.size()==m.recipe.stages.size(),"step count mismatch");auto before=m.recipe.ir;
++    for(std::size_t i=0;i<m.steps.size();++i){auto& x=m.steps[i];auto& s=m.recipe.stages[i];digest(x.before);digest(x.selected);if(!x.candidate.empty())digest(x.candidate);digest(x.evidence.artifact);require(x.before==before,"broken stage chain");require(unsigned(x.decision)<=2&&unsigned(x.evidence.verdict)<=4,"invalid decision or verdict");require(!x.reason.empty()&&x.reason.size()<=max_text&&!x.evidence.scope.empty()&&x.evidence.scope.size()<=max_text,"missing evidence scope/reason");names(x.inputs);names(x.environment);require(std::includes(s.reads.begin(),s.reads.end(),x.inputs.begin(),x.inputs.end())&&std::includes(s.environment.begin(),s.environment.end(),x.environment.begin(),x.environment.end()),"observed undeclared capability");
++        if(x.decision==Decision::Accepted)require(!x.candidate.empty()&&x.selected==x.candidate&&accepted(m.recipe,x.evidence.verdict),"invalid acceptance");else require(x.selected==x.before,"fallback changed IR");before=x.selected;}
++    require(before==m.output,"output is not selected chain result");
++}
++struct Writer {
++    Bytes b;std::size_t limit=max_manifest;
++    void raw(std::string_view x){require(x.size()<=limit-b.size(),"serialization limit");b.append(x);}
++    void u8(std::uint8_t x){char c=char(x);raw({&c,1});}
++    void u64(std::uint64_t x){for(int i=56;i>=0;i-=8)u8(std::uint8_t(x>>i));}
++    void text(std::string_view x){u64(x.size());raw(x);}
++    void list(const std::vector<std::string>& xs){u64(xs.size());for(auto& x:xs)text(x);}
++};
++struct Reader {
++    std::string_view b;
++    std::string_view raw(std::size_t n){require(n<=b.size(),"truncated capsule");auto r=b.substr(0,n);b.remove_prefix(n);return r;}
++    std::uint8_t u8(){return static_cast<unsigned char>(raw(1)[0]);}
++    std::uint64_t u64(){std::uint64_t n=0;for(int i=0;i<8;++i)n=(n<<8)|u8();return n;}
++    std::size_t count(std::size_t max){auto n=u64();require(n<=max,"capsule field/count exceeds limit");return std::size_t(n);}
++    bool flag(){auto n=u8();require(n<=1,"invalid boolean");return n!=0;}
++    Bytes text(std::size_t max=max_text){return Bytes(raw(count(max)));}
++    std::vector<std::string> list(){std::vector<std::string> xs;auto n=count(max_items);for(std::size_t i=0;i<n;++i)xs.push_back(text(256));return xs;}
++    void magic(std::string_view m){require(raw(m.size())==m,"bad capsule magic/version");}
++    void done(){require(b.empty(),"trailing capsule bytes");}
++};
++void put(Writer& w,const Component& c){w.text(c.name);w.text(c.version);w.text(c.implementation);}
++Component get_component(Reader& r){return {r.text(256),r.text(256),r.text(64)};}
++void put(Writer& w,const Recipe& r){
++    w.text(r.source);w.text(r.ir);w.text(r.target);w.text(r.toolchain);w.text(r.semantics);w.u64(r.revision);w.u64(r.seed);w.u8(unsigned(r.reproducibility));w.u8(r.allow_bounded);
++    w.u64(r.inputs.size());for(auto& [k,v]:r.inputs){w.text(k);w.u8(unsigned(v.category));w.text(v.content);w.u64(v.epoch);w.text(v.target);}
++    w.u64(r.environment.size());for(auto& [k,v]:r.environment){w.text(k);w.u8(v.pinned);w.text(v.value);}
++    w.u64(r.stages.size());for(auto& s:r.stages){put(w,s.pass);put(w,s.validator);w.list(s.reads);w.list(s.environment);w.u64(s.budget.steps);w.u64(s.budget.bytes);w.text(s.guard);w.u8(s.guard_checker.has_value());if(s.guard_checker)put(w,*s.guard_checker);}
++}
++Recipe get_recipe(Reader& d){Recipe r;r.source=d.text(64);r.ir=d.text(64);r.target=d.text(64);r.toolchain=d.text(64);r.semantics=d.text(64);r.revision=d.u64();r.seed=d.u64();r.reproducibility=Reproducibility(d.u8());r.allow_bounded=d.flag();
++    auto n=d.count(max_items);for(std::size_t i=0;i<n;++i){auto k=d.text(256);Input v{Category(d.u8()),d.text(64),d.u64(),d.text(64)};require(r.inputs.emplace(k,std::move(v)).second,"duplicate input");}
++    n=d.count(max_items);for(std::size_t i=0;i<n;++i){auto k=d.text(256);Environment v{d.flag(),d.text()};require(r.environment.emplace(k,std::move(v)).second,"duplicate environment property");}
++    n=d.count(max_stages);for(std::size_t i=0;i<n;++i){Stage s;s.pass=get_component(d);s.validator=get_component(d);s.reads=d.list();s.environment=d.list();s.budget={d.u64(),d.u64()};s.guard=d.text(256);if(d.flag())s.guard_checker=get_component(d);r.stages.push_back(std::move(s));}check_recipe(r);return r;
++}
++std::string safe(std::string_view s){std::ostringstream o;o<<'"';for(unsigned char c:s){if(c=='"'||c=='\\')o<<'\\'<<char(c);else if(c<32||c>=127)o<<"\\x"<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(c);else o<<char(c);}o<<'"';return o.str();}
++const char* verdict(Verdict v){switch(v){case Verdict::Unknown:return "unknown";case Verdict::Tested:return "tested";case Verdict::Bounded:return "bounded";case Verdict::Proven:return "proven";case Verdict::Refuted:return "refuted";}return "invalid";}
++}
++Bytes encode(const Recipe& r){check_recipe(r);Writer w;w.raw("HCAP-RECIPE\x01");put(w,r);return std::move(w.b);}
++Bytes encode(const Manifest& m){check_manifest(m);Writer w;w.raw("HCAP-MANIFEST\x01");put(w,m.recipe);w.text(m.output);w.u64(m.steps.size());for(auto& x:m.steps){w.text(x.before);w.text(x.candidate);w.text(x.selected);w.u8(unsigned(x.decision));w.u8(unsigned(x.evidence.verdict));w.text(x.evidence.scope);w.u64(x.evidence.checked);w.text(x.evidence.artifact);w.text(x.reason);w.list(x.inputs);w.list(x.environment);}return std::move(w.b);}
++Recipe decode_recipe(std::string_view bytes){require(bytes.size()<=max_manifest,"recipe too large");Reader r{bytes};r.magic("HCAP-RECIPE\x01");auto v=get_recipe(r);r.done();require(encode(v)==bytes,"noncanonical recipe");return v;}
++Manifest decode_manifest(std::string_view bytes){require(bytes.size()<=max_manifest,"manifest too large");Reader d{bytes};d.magic("HCAP-MANIFEST\x01");Manifest m;m.recipe=get_recipe(d);m.output=d.text(64);auto n=d.count(max_stages);for(std::size_t i=0;i<n;++i){Step x;x.before=d.text(64);x.candidate=d.text(64);x.selected=d.text(64);x.decision=Decision(d.u8());x.evidence={Verdict(d.u8()),d.text(),d.u64(),d.text(64)};x.reason=d.text();x.inputs=d.list();x.environment=d.list();m.steps.push_back(std::move(x));}d.done();require(encode(m)==bytes,"noncanonical manifest");return m;}
++Digest recipe_id(const Recipe& r){return hash(encode(r));}
++Digest pipeline_id(const Recipe& r){check_recipe(r);Writer w;w.raw("HCAP-PIPELINE\x01");w.u64(r.stages.size());for(auto& s:r.stages){put(w,s.pass);put(w,s.validator);w.list(s.reads);w.list(s.environment);w.u64(s.budget.steps);w.u64(s.budget.bytes);w.text(s.guard);w.u8(s.guard_checker.has_value());if(s.guard_checker)put(w,*s.guard_checker);}return hash(w.b);}
++Digest evidence_id(const Manifest& m){check_manifest(m);Writer w;w.raw("HCAP-EVIDENCE\x01");w.u64(m.steps.size());for(auto& x:m.steps){w.text(x.before);w.text(x.candidate);w.text(x.selected);w.u8(unsigned(x.evidence.verdict));w.text(x.evidence.scope);w.u64(x.evidence.checked);w.text(x.evidence.artifact);}return hash(w.b);}
++std::vector<Digest> references(const Manifest& m){check_manifest(m);std::set<Digest> s{m.recipe.source,m.recipe.ir,m.recipe.target,m.recipe.toolchain,m.recipe.semantics,m.output};for(auto& [_,v]:m.recipe.inputs)s.insert(v.content);for(auto& t:m.recipe.stages){s.insert(t.pass.implementation);s.insert(t.validator.implementation);if(t.guard_checker)s.insert(t.guard_checker->implementation);}for(auto& x:m.steps){s.insert(x.before);s.insert(x.selected);s.insert(x.evidence.artifact);if(!x.candidate.empty())s.insert(x.candidate);}return {s.begin(),s.end()};}
++void verify(const Store& s,const Manifest& m){std::size_t total=0;for(auto& id:references(m)){auto b=s.get(id);require(b.size()<=max_bundle-total,"capsule object budget exceeded");total+=b.size();}}
++Digest save(Store& s,const Manifest& m){verify(s,m);return s.put(encode(m));}
++Manifest load(const Store& s,const Digest& d){auto m=decode_manifest(s.get(d));verify(s,m);return m;}
++Bytes pack(const Store& s,const Digest& id){auto m=load(s,id);auto refs=references(m);Writer w;w.limit=max_bundle;w.raw("HCAP-BUNDLE\x01");w.text(id);w.text(encode(m));w.u64(refs.size());for(auto& d:refs){w.text(d);w.text(s.get(d));}return std::move(w.b);}
++Digest unpack(Store& s,std::string_view b){require(b.size()<=max_bundle,"bundle too large");Reader r{b};r.magic("HCAP-BUNDLE\x01");auto id=r.text(64);digest(id);auto encoded=r.text(max_manifest);require(hash(encoded)==id,"manifest hash mismatch");auto m=decode_manifest(encoded);auto refs=references(m);require(r.count(max_items+max_stages*10)==refs.size(),"bundle reference count mismatch");std::vector<std::pair<Digest,std::string_view>> seen;for(auto& expected:refs){auto d=r.text(64);require(d==expected,"missing, duplicate or reordered bundle object");auto bytes=r.raw(r.count(max_blob));require(hash(bytes)==d,"bundle object hash mismatch");seen.emplace_back(d,bytes);}r.done();for(auto& [d,bytes]:seen)require(s.put(bytes)==d,"object publish failed");require(save(s,m)==id,"manifest publish failed");return id;}
++std::string inspect(const Manifest& m){check_manifest(m);std::ostringstream o;o<<"capsule "<<hash(encode(m))<<"\nrecipe "<<recipe_id(m.recipe)<<"\npipeline "<<pipeline_id(m.recipe)<<"\nevidence-bundle "<<evidence_id(m)<<"\nrevision "<<m.recipe.revision<<" seed "<<m.recipe.seed<<"\nsource "<<m.recipe.source<<"\nir "<<m.recipe.ir<<"\ntarget "<<m.recipe.target<<"\ntoolchain "<<m.recipe.toolchain<<"\nsemantics "<<m.recipe.semantics<<"\nreproducibility "<<(m.recipe.reproducibility==Reproducibility::Bytes?"deterministic":"semantic")<<"\n";
++    for(auto& [k,v]:m.recipe.inputs)o<<"input "<<k<<" category="<<std::array<const char*,4>{"semantic","observation","assumption","cache"}[unsigned(v.category)]<<" hash="<<v.content<<" epoch="<<v.epoch<<" target="<<v.target<<'\n';
++    for(auto& [k,v]:m.recipe.environment)o<<"environment "<<k<<" "<<(v.pinned?safe(v.value):"excluded")<<'\n';
++    for(std::size_t i=0;i<m.steps.size();++i){auto& s=m.recipe.stages[i];auto& x=m.steps[i];o<<"stage "<<i<<' '<<s.pass.name<<'@'<<s.pass.version<<" impl="<<s.pass.implementation<<" validator="<<s.validator.name<<'@'<<s.validator.version<<" impl="<<s.validator.implementation<<"\n  before "<<x.before<<"\n  candidate "<<x.candidate<<"\n  selected "<<x.selected<<"\n  "<<(x.decision==Decision::Accepted?"accepted":x.decision==Decision::Fallback?"fallback":"error")<<" "<<safe(x.reason)<<"\n  "<<verdict(x.evidence.verdict)<<" scope="<<safe(x.evidence.scope)<<" checked="<<x.evidence.checked<<" evidence="<<x.evidence.artifact<<'\n';for(auto& n:x.inputs)o<<"  consumed "<<n<<'\n';for(auto& n:x.environment)o<<"  observed environment "<<n<<'\n';}
++    o<<"output "<<m.output<<'\n';return o.str();}
++std::string diff(const Manifest& a,const Manifest& b){std::ostringstream o;auto report=[&](std::string_view n,bool same){if(!same)o<<n<<" changed\n";};report("source",a.recipe.source==b.recipe.source);report("IR",a.recipe.ir==b.recipe.ir);report("target",a.recipe.target==b.recipe.target);report("toolchain",a.recipe.toolchain==b.recipe.toolchain);report("semantics",a.recipe.semantics==b.recipe.semantics);report("revision",a.recipe.revision==b.recipe.revision);report("environment",a.recipe.environment==b.recipe.environment);report("inputs/profile/assumptions",a.recipe.inputs==b.recipe.inputs);{std::set<std::string> input_keys,env_keys;for(auto& [k,_]:a.recipe.inputs)input_keys.insert(k);for(auto& [k,_]:b.recipe.inputs)input_keys.insert(k);for(auto& k:input_keys){auto x=a.recipe.inputs.find(k),y=b.recipe.inputs.find(k);report("  input "+k,x!=a.recipe.inputs.end()&&y!=b.recipe.inputs.end()&&x->second==y->second);}for(auto& [k,_]:a.recipe.environment)env_keys.insert(k);for(auto& [k,_]:b.recipe.environment)env_keys.insert(k);for(auto& k:env_keys){auto x=a.recipe.environment.find(k),y=b.recipe.environment.find(k);report("  environment "+k,x!=a.recipe.environment.end()&&y!=b.recipe.environment.end()&&x->second==y->second);}}report("seed",a.recipe.seed==b.recipe.seed);report("reproducibility/validation policy",a.recipe.reproducibility==b.recipe.reproducibility&&a.recipe.allow_bounded==b.recipe.allow_bounded);report("pipeline",a.recipe.stages==b.recipe.stages);for(std::size_t i=0;i<std::max(a.steps.size(),b.steps.size());++i)report("stage "+std::to_string(i),i<a.steps.size()&&i<b.steps.size()&&a.steps[i]==b.steps[i]);report("output",a.output==b.output);auto s=o.str();return s.empty()?"identical\n":s;}
++}
+diff --git a/cornerstone/Capsule/src/reference.cpp b/cornerstone/Capsule/src/reference.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ffbb71a29ee3b778add5e3002833c113ef91b7bd
+--- /dev/null
++++ b/cornerstone/Capsule/src/reference.cpp
+@@ -0,0 +1,65 @@
++#include <capsule/reference.hpp>
++#include <libir/Typed3AC.hpp>
++#include <algorithm>
++#include <charconv>
++#include <sstream>
++#include <array>
++#include <limits>
++
++namespace capsule::reference {
++namespace {
++constexpr std::string_view target_description="capsule.portable-rpn/u8-u32/v1";
++constexpr std::string_view semantic_description="pure total unsigned modular add sub mul; observable result only; arity and width invariant; no effects/v1";
++constexpr std::size_t max_ops=2048;
++enum class Op { Constant, Input, Add, Sub, Mul };
++struct Ins {Op op;std::uint32_t value=0;};
++struct Program {unsigned width=0, arity=0;std::vector<Ins> code;};
++void check(bool b,std::string_view reason){if(!b)throw Error(std::string(reason));}
++std::uint32_t number(std::string_view s){std::uint32_t n=0;auto p=std::from_chars(s.data(),s.data()+s.size(),n);check(!s.empty()&&p.ec==std::errc{}&&p.ptr==s.data()+s.size(),"invalid unsigned integer");return n;}
++std::uint32_t mask(unsigned width){return width==32?UINT32_MAX:255u;}
++std::uint32_t arithmetic(Op op,std::uint32_t a,std::uint32_t b,unsigned width){switch(op){case Op::Add:return (a+b)&mask(width);case Op::Sub:return (a-b)&mask(width);case Op::Mul:return std::uint32_t(std::uint64_t(a)*b)&mask(width);default:throw Error("not an arithmetic operation");}}
++// Explicit ASCII tokenizer, independent of host locale.
++std::vector<std::string_view> tokens(std::string_view source){check(source.size()<=65536,"reference input too large");std::vector<std::string_view> t;auto ws=[](char c){return c==' '||c=='\t'||c=='\r'||c=='\n';};for(std::size_t i=0;i<source.size();){if(ws(source[i])){++i;continue;}if(source[i]=='#'){while(i<source.size()&&source[i]!='\n')++i;continue;}auto a=i;while(i<source.size()&&!ws(source[i])&&source[i]!='#')++i;t.push_back(source.substr(a,i-a));check(t.size()<=max_ops+3,"too many instructions");}return t;}
++Program parse(std::string_view source){auto ts=tokens(source);check(ts.size()>=4&&ts[0]=="rpn1","expected rpn1 width arity instructions");Program p;p.width=number(ts[1]);p.arity=number(ts[2]);check((p.width==8||p.width==32)&&p.arity<=8,"unsupported type or arity");unsigned depth=0;for(std::size_t at=3;at<ts.size();++at){auto t=ts[at];Ins ins{};if(t=="add"||t=="sub"||t=="mul"){check(depth>=2,"stack underflow");--depth;ins.op=t=="add"?Op::Add:t=="sub"?Op::Sub:Op::Mul;}else if(t.starts_with('x')){ins={Op::Input,number(t.substr(1))};check(ins.value<p.arity,"input out of scope");++depth;}else{ins={Op::Constant,number(t)};check(ins.value<=mask(p.width),"constant outside width");++depth;}p.code.push_back(ins);}check(depth==1,"expression must have exactly one result");return p;}
++Bytes serialize(const Program& p){Bytes b="rpn1 "+std::to_string(p.width)+" "+std::to_string(p.arity)+"\n";for(auto& i:p.code){switch(i.op){case Op::Constant:b+=std::to_string(i.value);break;case Op::Input:b+='x';b+=std::to_string(i.value);break;case Op::Add:b+="add";break;case Op::Sub:b+="sub";break;case Op::Mul:b+="mul";break;}b+='\n';}return b;}
++// Adapt to actual Firestone typed 3AC. It checks type and defined-before-use
++// independently of the frontend stack shape; it does not prove equivalence.
++void verify_3ac(const Program& p){using namespace firestone::ir;Typed3AC ir;auto ty=Type::integer(p.width);std::vector<ValueId> args;for(unsigned i=0;i<p.arity;++i)args.push_back(ir.create_register(ty,true));std::vector<Operand> stack;
++    for(auto& x:p.code){if(x.op==Op::Input)stack.push_back(Operand::ref(args[x.value]));else if(x.op==Op::Constant)stack.push_back(Operand::constant(x.value,ty));else{auto b=stack.back();stack.pop_back();auto a=stack.back();stack.pop_back();auto op=x.op==Op::Add?Opcode::Add:x.op==Op::Sub?Opcode::Sub:Opcode::Mul;stack.push_back(Operand::ref(ir.compute(op,ty,{a,b})));}}
++    ir.emit({Opcode::Return,std::nullopt,Type::void_type(),{stack.back()},{},{},{}});auto d=ir.verify();check(d.empty(),d.empty()?"":d.front().message);
++}
++Program parse_ir(std::string_view s){auto p=parse(s);check(serialize(p)==s,"noncanonical reference IR");verify_3ac(p);return p;}
++std::uint32_t eval(const Program& p,const std::vector<std::uint32_t>& args){check(args.size()==p.arity,"arity mismatch");for(auto a:args)check(a<=mask(p.width),"argument out of width");std::vector<std::uint32_t> s;for(auto& i:p.code){if(i.op==Op::Constant)s.push_back(i.value);else if(i.op==Op::Input)s.push_back(args[i.value]);else{auto rhs=s.back();s.pop_back();auto lhs=s.back();s.back()=arithmetic(i.op,lhs,rhs,p.width);}}return s.back();}
++struct Affine {std::array<std::uint32_t,9> a{};bool known=true;};
++bool constant(const Affine& a){return a.known&&std::all_of(a.a.begin()+1,a.a.end(),[](auto n){return n==0;});}
++Affine normal(Context& c,const Program& p){std::vector<Affine> s;for(auto& i:p.code){c.tick();if(i.op==Op::Constant||i.op==Op::Input){Affine a;if(i.op==Op::Constant)a.a[0]=i.value;else a.a[i.value+1]=1;s.push_back(a);continue;}
++    auto b=s.back();s.pop_back();auto a=s.back();s.pop_back();Affine x;if(!a.known||!b.known)x.known=false;else if(i.op==Op::Mul){if(constant(a)||constant(b)){if(!constant(a))std::swap(a,b);for(std::size_t k=0;k<x.a.size();++k)x.a[k]=arithmetic(Op::Mul,a.a[0],b.a[k],p.width);}else x.known=false;}else for(std::size_t k=0;k<x.a.size();++k)x.a[k]=arithmetic(i.op,a.a[k],b.a[k],p.width);s.push_back(x);}return s.back();}
++std::string form(const Affine& a){std::string x;for(auto n:a.a)x+=std::to_string(n)+" ";return x;}
++std::string vector_text(const std::vector<std::uint32_t>& a){std::string s;for(auto n:a)s+=std::to_string(n)+" ";return s;}
++void model(Context& c){check(c.target()==target_description&&c.semantics()==semantic_description,"reference target/semantics mismatch");}
++Component identity(Store& s,std::string name){auto implementation=s.put("capsule builtin "+name+"/v1 (native identity additionally bound to executable hash)");return {std::move(name),"1",std::move(implementation)};}
++}
++Bytes canonicalize(std::string_view source){auto p=parse(source);verify_3ac(p);return serialize(p);}
++std::uint32_t evaluate(std::string_view ir,const std::vector<std::uint32_t>& args){return eval(parse_ir(ir),args);}
++Bytes fold(Context& c,std::string_view ir){model(c);auto profile=c.input("profile");check(c.environment("locale")=="C"&&c.environment("schedule")=="serial","unsupported pinned environment");auto p=parse_ir(ir);if(profile=="retain")return Bytes(ir);check(profile=="fold","unknown profile observation");
++    struct Expr {std::vector<Ins> code;std::optional<std::uint32_t> value;};std::vector<Expr> stack;
++    for(auto& i:p.code){c.tick();if(i.op==Op::Constant||i.op==Op::Input){stack.push_back({{i},i.op==Op::Constant?std::optional(i.value):std::nullopt});continue;}
++        auto b=std::move(stack.back());stack.pop_back();auto a=std::move(stack.back());stack.pop_back();if(a.value&&b.value){auto n=arithmetic(i.op,*a.value,*b.value,p.width);stack.push_back({{{Op::Constant,n}},n});}
++        else if((i.op==Op::Add||i.op==Op::Sub)&&b.value==0)stack.push_back(std::move(a));else if(i.op==Op::Add&&a.value==0)stack.push_back(std::move(b));else if(i.op==Op::Mul&&(a.value==0||b.value==0))stack.push_back({{{Op::Constant,0}},0});else if(i.op==Op::Mul&&a.value==1)stack.push_back(std::move(b));else if(i.op==Op::Mul&&b.value==1)stack.push_back(std::move(a));else {c.tick(b.code.size());a.code.insert(a.code.end(),b.code.begin(),b.code.end());a.code.push_back(i);a.value.reset();stack.push_back(std::move(a));}}
++    p.code=std::move(stack.back().code);verify_3ac(p);return serialize(p);
++}
++Validation validate(Context& c,std::string_view reference,std::string_view candidate){model(c);Program a,b;try{a=parse_ir(reference);b=parse_ir(candidate);}catch(const Error&){return {Verdict::Refuted,"structural/type/definition verification",0,"invalid typed IR"};}if(a.arity!=b.arity||a.width!=b.width)return {Verdict::Refuted,"observable signature",0,"signature changed"};
++    if(reference==candidate)return {Verdict::Proven,"identical canonical typed IR under pure total modular model",0,"identity certificate"};
++    auto left=normal(c,a),right=normal(c,b);if(left.known&&right.known&&left.a==right.a)return {Verdict::Proven,"universal affine equality modulo 2^"+std::to_string(a.width),0,"affine coefficients lhs "+form(left)+"\nrhs "+form(right)};
++    // Independent evaluator: exhaustive for <= 2 byte-valued inputs,
++    // otherwise deterministic adversarial/random differential samples.
++    bool exhaustive=a.width==8&&a.arity<=2;std::uint64_t count=exhaustive?(1ULL<<(8*a.arity)):256;std::vector<std::uint32_t> args(a.arity);
++    for(std::uint64_t i=0;i<count;++i){c.tick(a.code.size()+b.code.size()+1);for(unsigned j=0;j<a.arity;++j){if(exhaustive)args[j]=std::uint32_t((i>>(j*8))&255);else if(i<4)args[j]=std::array<std::uint32_t,4>{0,1,mask(a.width),mask(a.width)/2}[i];else args[j]=std::uint32_t(c.random())&mask(a.width);}auto x=eval(a,args),y=eval(b,args);if(x!=y)return {Verdict::Refuted,"differential execution under recorded modular model",i+1,"inputs "+vector_text(args)+"reference "+std::to_string(x)+" candidate "+std::to_string(y)};}
++    if(exhaustive)return {Verdict::Bounded,"all inputs of recorded u8 signature only",count,"exhaustive domain checked: "+std::to_string(count)};
++    return {Verdict::Tested,"256 deterministic samples; not universal equivalence",count,"sampled equality only"};
++}
++Registry registry(Store& s,const Digest& exe){(void)s.get(exe);Registry r(exe);r.set_recipe_checker([](const Store& store,const Recipe& recipe){check(store.get(recipe.target)==target_description&&store.get(recipe.semantics)==semantic_description,"reference target/semantics mismatch");check(canonicalize(store.get(recipe.source))==store.get(recipe.ir),"source and initial IR do not correspond");});r.add_pass(identity(s,"rpn-fold"),fold);r.add_validator(identity(s,"rpn-validate"),validate);r.add_guard(identity(s,"modular-guard"),[](Context& c,std::string_view v){model(c);return v=="unsigned-modular";});return r;}
++Recipe recipe(Store& s,std::string_view source,const Digest& exe,Options o){(void)s.get(exe);Recipe r;r.source=s.put(source);r.ir=s.put(canonicalize(source));r.target=s.put(target_description);r.toolchain=exe;r.semantics=s.put(semantic_description);r.revision=o.revision;r.seed=o.seed;r.reproducibility=o.reproducibility;r.allow_bounded=o.allow_bounded;
++    r.inputs["profile"]={Category::Observation,s.put(o.profile),o.profile_epoch,r.target};r.inputs["wrap-model"]={Category::Assumption,s.put("unsigned-modular"),0,{}};r.environment["locale"]={true,"C"};r.environment["schedule"]={true,"serial"};r.environment["wall-clock"]={false,{}};r.environment["machine-id"]={false,{}};
++    Stage st;st.pass=identity(s,"rpn-fold");st.validator=identity(s,"rpn-validate");st.guard="wrap-model";st.guard_checker=identity(s,"modular-guard");st.reads={"profile","wrap-model"};st.environment={"locale","schedule"};st.budget={20000000,max_blob};r.stages={std::move(st)};(void)encode(r);return r;}
++}
+diff --git a/cornerstone/Capsule/src/runner.cpp b/cornerstone/Capsule/src/runner.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..83371caaee84e9aee1a52f2bfd7ea604aa06163c
+--- /dev/null
++++ b/cornerstone/Capsule/src/runner.cpp
+@@ -0,0 +1,62 @@
++#include <capsule/capsule.hpp>
++#include <algorithm>
++#include <chrono>
++#include <limits>
++#include <set>
++
++namespace capsule {
++namespace {
++void require(bool v,std::string_view message){if(!v)throw Error(std::string(message));}
++std::vector<std::string> ordered(std::vector<std::string> xs){std::sort(xs.begin(),xs.end());xs.erase(std::unique(xs.begin(),xs.end()),xs.end());return xs;}
++bool accepted(const Recipe& r,Verdict v){return v==Verdict::Proven||(r.allow_bounded&&v==Verdict::Bounded);}
++template<class Map,class F> void add(Map& map,Component c,F f){require(valid_digest(c.implementation)&&!c.name.empty()&&!c.version.empty()&&bool(f),"invalid component registration");auto name=c.name;require(map.emplace(name,std::make_pair(std::move(c),std::move(f))).second,"duplicate component registration");}
++template<class Map> const auto& lookup(const Map& map,const Component& c){auto it=map.find(c.name);require(it!=map.end()&&it->second.first==c,"component identity not locally registered: "+c.name);return it->second.second;}
++void prepare(const Store& s,const Registry& reg,const Recipe& r){
++    (void)encode(r);require(reg.toolchain()==r.toolchain,"toolchain identity mismatch");std::set<Digest> seen;std::size_t total=0;
++    auto verify_blob=[&](const Digest& d){if(seen.insert(d).second){auto b=s.get(d);require(b.size()<=max_bundle-total,"recipe object budget exceeded");total+=b.size();}};
++    for(auto* d:{&r.source,&r.ir,&r.target,&r.toolchain,&r.semantics})verify_blob(*d);
++    for(auto& [_,v]:r.inputs)verify_blob(v.content);
++    for(auto& x:r.stages){(void)reg.pass(x.pass);(void)reg.validator(x.validator);verify_blob(x.pass.implementation);verify_blob(x.validator.implementation);if(x.guard_checker){(void)reg.guard(*x.guard_checker);verify_blob(x.guard_checker->implementation);}}
++    reg.check_recipe(s,r);
++}
++}
++Context::Context(const Store& s,const Recipe& r,const Stage& t,std::size_t i):store_(s),recipe_(r),stage_(t),rng_(r.seed+0x9e3779b97f4a7c15ULL*(i+1)){}
++void Context::tick(std::uint64_t n){if(failed_||n>stage_.budget.steps-steps_){failed_=true;throw Error("step budget exceeded or context failed");}steps_+=n;}
++void Context::account(std::uint64_t n){if(failed_||n>stage_.budget.bytes-bytes_){failed_=true;throw Error("byte budget exceeded or context failed");}bytes_+=n;}
++Bytes Context::input(std::string_view n){try{tick();auto name=std::string(n);require(std::binary_search(stage_.reads.begin(),stage_.reads.end(),name),"input capability denied");auto& v=recipe_.inputs.at(name);require(v.category!=Category::Cache,"derived cache cannot be a semantic input");auto b=store_.get(v.content);account(b.size());if(std::find(read_.begin(),read_.end(),name)==read_.end())read_.push_back(name);return b;}catch(...){failed_=true;throw;}}
++std::string Context::environment(std::string_view n){try{tick();auto name=std::string(n);require(std::binary_search(stage_.environment.begin(),stage_.environment.end(),name),"environment capability denied");auto& e=recipe_.environment.at(name);require(e.pinned,"environment property excluded");account(e.value.size());if(std::find(env_.begin(),env_.end(),name)==env_.end())env_.push_back(name);return e.value;}catch(...){failed_=true;throw;}}
++Bytes Context::target(){try{tick();auto b=store_.get(recipe_.target);account(b.size());return b;}catch(...){failed_=true;throw;}}
++Bytes Context::semantics(){try{tick();auto b=store_.get(recipe_.semantics);account(b.size());return b;}catch(...){failed_=true;throw;}}
++std::uint64_t Context::random(){tick();auto z=(rng_+=0x9e3779b97f4a7c15ULL);z=(z^(z>>30))*0xbf58476d1ce4e5b9ULL;z=(z^(z>>27))*0x94d049bb133111ebULL;return z^(z>>31);}
++std::vector<std::string> Context::reads() const{return ordered(read_);}
++std::vector<std::string> Context::environments() const{return ordered(env_);}
++Registry::Registry(Digest d):toolchain_(std::move(d)){require(valid_digest(toolchain_),"invalid toolchain digest");}
++void Registry::add_pass(Component c,Pass f){add(passes_,std::move(c),std::move(f));}
++void Registry::add_validator(Component c,Validator f){add(validators_,std::move(c),std::move(f));}
++void Registry::add_guard(Component c,Guard f){add(guards_,std::move(c),std::move(f));}
++const Pass& Registry::pass(const Component& c)const{return lookup(passes_,c);}
++const Validator& Registry::validator(const Component& c)const{return lookup(validators_,c);}
++const Guard& Registry::guard(const Component& c)const{return lookup(guards_,c);}
++Execution run(Store& s,const Registry& reg,const Recipe& r){prepare(s,reg,r);Execution result;auto& m=result.manifest;m.recipe=r;auto current=r.ir;
++    for(std::size_t i=0;i<r.stages.size();++i){auto& st=r.stages[i];Step x;x.before=x.selected=current;x.decision=Decision::Fallback;Context c(s,r,st,i);auto begin=std::chrono::steady_clock::now();std::size_t input_bytes=0,candidate_bytes=0;
++        try{auto input=s.get(current);input_bytes=input.size();c.account(input.size());bool guard_ok=true;if(st.guard_checker){auto assumption=c.input(st.guard);guard_ok=reg.guard(*st.guard_checker)(c,assumption);require(c.healthy(),"guard suppressed capability failure");}
++            if(!guard_ok){x.reason="guard rejected assumption";x.evidence={Verdict::Unknown,"guard did not hold",0,s.put("guard rejected; prior IR retained")};}
++            else {auto candidate=reg.pass(st.pass)(c,input);require(c.healthy(),"pass suppressed capability failure");candidate_bytes=candidate.size();c.account(candidate.size());x.candidate=s.put(candidate);auto v=reg.validator(st.validator)(c,input,candidate);require(c.healthy(),"validator suppressed capability failure");c.account(v.evidence.size());require(unsigned(v.verdict)<=4&&!v.scope.empty()&&v.scope.size()<=65536&&!v.evidence.empty(),"invalid validation evidence");x.evidence={v.verdict,v.scope,v.checked,s.put(v.evidence)};if(accepted(r,v.verdict)){x.selected=x.candidate;x.decision=Decision::Accepted;x.reason="validator accepted under recorded policy";}else x.reason="insufficient or refuted validation; prior IR retained";}
++        }catch(const std::exception&){ // Do not embed nondeterministic/secret-bearing exception strings in the capsule.
++            x.decision=Decision::Error;x.reason="pass, guard, validator or resource budget failed; prior IR retained";x.selected=x.before;x.evidence={Verdict::Unknown,"execution failure",0,s.put("execution failed before publication")};
++        }catch(...){x.decision=Decision::Error;x.reason="native callback failed; prior IR retained";x.selected=x.before;x.evidence={Verdict::Unknown,"native callback failure",0,s.put("native callback failed before publication")};}
++        x.inputs=c.reads();x.environment=c.environments();current=x.selected;m.steps.push_back(std::move(x));result.measurements.push_back({i,std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-begin).count()),input_bytes,candidate_bytes});
++    }
++    m.output=current;verify(s,m);return result;
++}
++Replay replay(Store& s,const Registry& reg,const Digest& d){auto old=load(s,d);auto execution=run(s,reg,old.recipe);auto& now=execution.manifest;auto replayed=save(s,now);if(replayed==d)return {true,true,replayed,"canonical manifest, evidence and output bytes reproduced"};if(old.recipe.reproducibility==Reproducibility::Bytes)return {false,false,replayed,diff(old,now)};
++    // Semantic comparison is weaker: it verifies final IR only, not the original decision history.
++    auto& stage=old.recipe.stages.back();try{Context c(s,old.recipe,stage,old.recipe.stages.size()-1);auto a=s.get(old.output),b=s.get(now.output);c.account(a.size());c.account(b.size());if(stage.guard_checker&&!reg.guard(*stage.guard_checker)(c,c.input(stage.guard)))return {false,false,replayed,"final comparison guard rejected"};auto v=reg.validator(stage.validator)(c,a,b);c.account(v.evidence.size());if(accepted(old.recipe,v.verdict)&&!v.evidence.empty()&&!v.scope.empty())return {true,false,replayed,"final outputs equivalent within validator scope: "+v.scope};}catch(...){return {false,false,replayed,"semantic comparison failed"};}return {false,false,replayed,"final outputs not validated equivalent"};
++}
++void RevisionGate::advance(std::uint64_t r){std::lock_guard lock(mu_);require(r>revision_,"revision must increase");revision_=r;expected_.reset();published_.reset();}
++void RevisionGate::advance(const Recipe& r){auto key=recipe_id(r);std::lock_guard lock(mu_);require(r.revision>revision_,"revision must increase");revision_=r.revision;expected_=std::move(key);published_.reset();}
++bool RevisionGate::publish(const Manifest& m){auto d=hash(encode(m));auto key=recipe_id(m.recipe);std::lock_guard lock(mu_);if(m.recipe.revision!=revision_||(expected_&&*expected_!=key))return false;published_=d;return true;}
++std::optional<Digest> RevisionGate::current()const{std::lock_guard lock(mu_);return published_;}
++void Cache::remember(Store& s,const Digest& d){auto m=load(s,d);auto k=recipe_id(m.recipe);std::lock_guard lock(mu_);entries_[k]=d;}
++std::optional<Digest> Cache::find(const Store& s,const Recipe& r)const{auto k=recipe_id(r);Digest d;{std::lock_guard lock(mu_);auto p=entries_.find(k);if(p==entries_.end())return {};d=p->second;}try{auto m=load(s,d);if(m.recipe!=r)return {};return d;}catch(...){return {};}}
++}
+diff --git a/cornerstone/Capsule/src/store.cpp b/cornerstone/Capsule/src/store.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..a38319ddffa50211a20a0d6c63d7f593ab1ef612
+--- /dev/null
++++ b/cornerstone/Capsule/src/store.cpp
+@@ -0,0 +1,51 @@
++#include <capsule/capsule.hpp>
++#include "mulib-sha.h"
++#include <algorithm>
++#include <atomic>
++#include <cerrno>
++#include <cstring>
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++namespace capsule {
++namespace {
++struct Fd { int n; explicit Fd(int fd):n(fd){} ~Fd(){if(n>=0)::close(n);} Fd(const Fd&)=delete; };
++[[noreturn]] void ioerr(std::string_view action){throw Error(std::string(action)+": "+std::strerror(errno));}
++Bytes read_fd(int fd,std::size_t limit) {
++    if(fd<0)ioerr("open");
++    struct stat st{};
++    if(::fstat(fd,&st)<0)ioerr("stat");
++    if(!S_ISREG(st.st_mode)||st.st_size<0||std::uint64_t(st.st_size)>limit)throw Error("not a bounded regular file");
++    Bytes out; out.reserve(std::size_t(st.st_size)); char b[8192];
++    for(;;){auto n=::read(fd,b,sizeof b);if(n==0)break;if(n<0){if(errno==EINTR)continue;ioerr("read");}
++        if(std::size_t(n)>limit-out.size())throw Error("file exceeds limit");
++        out.append(b,std::size_t(n));}
++    return out;
++}
++void write_fd(int fd,std::string_view b) {while(!b.empty()){auto n=::write(fd,b.data(),b.size());if(n<0&&errno==EINTR)continue;if(n<=0)ioerr("write");b.remove_prefix(std::size_t(n));}if(::fsync(fd)<0)ioerr("fsync");}
++}
++Digest hash(std::string_view bytes) { unsigned char d[32];if(!mulib_sha256(bytes.data(),bytes.size(),d))throw Error("SHA-256 failure");Digest s;const char* h="0123456789abcdef";for(auto b:d){s+=h[b>>4];s+=h[b&15];}return s; }
++bool valid_digest(std::string_view s){return s.size()==64&&std::all_of(s.begin(),s.end(),[](char x){return (x>='0'&&x<='9')||(x>='a'&&x<='f');});}
++Bytes read_file(const std::filesystem::path& p,std::size_t limit){Fd fd(::open(p.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK));return read_fd(fd.n,limit);}
++void write_file(const std::filesystem::path& p,std::string_view s){Fd fd(::open(p.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600));if(fd.n<0)ioerr("create file");try{write_fd(fd.n,s);}catch(...){::unlink(p.c_str());throw;}}
++Store::Store(const std::filesystem::path& p) {
++    std::filesystem::create_directories(p); Fd root(::open(p.c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW));if(root.n<0)ioerr("open store root");
++    if(::mkdirat(root.n,"objects",0700)<0&&errno!=EEXIST)ioerr("create objects");
++    dir_=::openat(root.n,"objects",O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);if(dir_<0)ioerr("open objects");
++}
++Store::~Store(){if(dir_>=0)::close(dir_);}
++Bytes Store::get(const Digest& id) const {if(!valid_digest(id))throw Error("invalid digest");Fd fd(::openat(dir_,id.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK));auto bytes=read_fd(fd.n,max_blob);if(hash(bytes)!=id)throw Error("object hash mismatch: "+id);return bytes;}
++Digest Store::put(std::string_view s) {
++    if(s.size()>max_blob)throw Error("blob exceeds limit");
++    auto id=hash(s);
++    struct stat st{}; if(::fstatat(dir_,id.c_str(),&st,AT_SYMLINK_NOFOLLOW)==0){(void)get(id);return id;}if(errno!=ENOENT)ioerr("inspect object");
++    static std::atomic_uint64_t serial{0};std::string tmp;int fd=-1;
++    for(unsigned i=0;i<100;++i){tmp=".tmp-"+std::to_string(::getpid())+"-"+std::to_string(serial++);fd=::openat(dir_,tmp.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);if(fd>=0)break;if(errno!=EEXIST)ioerr("create temporary object");}
++    if(fd<0)throw Error("temporary object collision");
++    Fd f(fd);
++    try{write_fd(f.n,s);if(::linkat(dir_,tmp.c_str(),dir_,id.c_str(),0)<0&&errno!=EEXIST)ioerr("publish object");(void)get(id);if(::fsync(dir_)<0)ioerr("sync object directory");}
++    catch(...){::unlinkat(dir_,tmp.c_str(),0);throw;}
++    ::unlinkat(dir_,tmp.c_str(),0);return id;
++}
++}
+diff --git a/cornerstone/Capsule/tests/bench.py b/cornerstone/Capsule/tests/bench.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..971a43edc09cfe9165fe62eb73bbd2a38447d065
+--- /dev/null
++++ b/cornerstone/Capsule/tests/bench.py
+@@ -0,0 +1,20 @@
++#!/usr/bin/env python3
++"""Small reproducibility experiment; elapsed CLI time includes startup + CAS.
++No claim about optimized program throughput. Compare profile=retain to fold.
++"""
++import json, os, pathlib, statistics, subprocess, sys, tempfile, time
++exe=pathlib.Path(sys.argv[1]).resolve(); n=int(sys.argv[2]) if len(sys.argv)>2 else 7
++assert 3<=n<=100
++with tempfile.TemporaryDirectory() as tmp:
++    w=pathlib.Path(tmp); report={}
++    for case,body in {'affine':'rpn1 32 1\nx0 2 3 add mul 0 add\n','nonlinear':'rpn1 32 1\nx0 x0 mul 0 add\n'}.items():
++        src=w/(case+'.rpn');src.write_text(body)
++        for profile in ('retain','fold'):
++            elapsed=[]; ids=[]; measurements=[]
++            for i in range(n):
++                env=dict(os.environ,LC_ALL=('C' if i%2 else 'C.UTF-8'),TZ=('UTC' if i%2 else 'Pacific/Honolulu'),OMP_NUM_THREADS=str(1+i%4)); metrics=w/f'{case}-{profile}-{i}.csv'
++                start=time.perf_counter_ns();p=subprocess.run([exe,'compile',w/'store',src,'--profile','1',profile,'--metrics',metrics],env=env,check=True,capture_output=True,text=True);elapsed.append(time.perf_counter_ns()-start);ids.append(p.stdout.strip());measurements.append(int(metrics.read_text().splitlines()[1].split(',')[2]))
++            assert len(set(ids))==1
++            capsule=ids[0];info=subprocess.check_output([exe,'inspect',w/'store',capsule],text=True);output=info.splitlines()[-1].split()[1];manifest_size=(w/'store'/'objects'/capsule).stat().st_size
++            report[case+'/'+profile]={'runs':n,'unique_capsule_ids':len(set(ids)),'capture_ms_min':min(elapsed)/1e6,'capture_ms_median':statistics.median(elapsed)/1e6,'capture_ms_max':max(elapsed)/1e6,'compiler_stage_ms_median':statistics.median(measurements)/1e6,'manifest_bytes':manifest_size,'output_ir_bytes':(w/'store'/'objects'/output).stat().st_size,'decision':next(x.strip() for x in info.splitlines() if x.strip().startswith(('accepted','fallback','error')))}
++    print(json.dumps(report,indent=2))
+diff --git a/cornerstone/Capsule/tests/cli.py b/cornerstone/Capsule/tests/cli.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..34506ed0c7e1e325ec3ae3cfbf7020b1ecca4b40
+--- /dev/null
++++ b/cornerstone/Capsule/tests/cli.py
+@@ -0,0 +1,27 @@
++#!/usr/bin/env python3
++import os, pathlib, subprocess, sys, tempfile
++exe = pathlib.Path(sys.argv[1]).resolve()
++def run(*args, env=None, ok=True):
++    p = subprocess.run([str(exe), *map(str,args)], text=True, capture_output=True, env=env)
++    if ok: assert p.returncode == 0, (args,p.stdout,p.stderr)
++    else: assert p.returncode != 0, (args,p.stdout,p.stderr)
++    return p.stdout.strip()
++with tempfile.TemporaryDirectory() as work:
++    w=pathlib.Path(work); a=w/'a'; b=w/'b'; src=w/'source.rpn'; src.write_text('rpn1 32 1\nx0 2 3 add mul 0 add\n'); metrics=w/'metrics.csv'
++    i=run('compile',a,src,'--metrics',metrics); assert len(i)==64 and metrics.read_text().startswith('capsule,stage,compiler_elapsed_ns')
++    # Pinned values, not the process's ambient locale/timezone or schedule.
++    for loc in ('C','C.UTF-8'):
++        env=dict(os.environ,LC_ALL=loc,TZ='Pacific/Honolulu',LANG=loc,OMP_NUM_THREADS='8')
++        assert run('compile',a,src,env=env)==i
++    assert 'proven' in run('inspect',a,i)
++    assert 'not semantic validation' in run('verify',a,i)
++    assert run('replay',a,i).splitlines()[0]==i
++    output=run('inspect',a,i).splitlines()[-1].split()[1]
++    assert run('eval',a,output,4294967295)=='4294967291'
++    box=w/'capsule.hcap';run('pack',a,i,box); assert run('unpack',b,box)==i; assert run('replay',b,i).splitlines()[0]==i
++    box2=w/'second.hcap';run('pack',b,i,box2);assert box.read_bytes()==box2.read_bytes()
++    run('pack',b,i,box2,ok=False) # exclusive output
++    corrupted=w/'bad.hcap'; data=bytearray(box.read_bytes());data[-1]^=1;corrupted.write_bytes(data);run('unpack',b,corrupted,ok=False)
++    j=run('compile',a,src,'--profile',2,'retain');assert j!=i and 'inputs/profile/assumptions changed' in run('diff',a,i,j)
++    run('inspect',a,'../outside',ok=False)
++    print('Capsule CLI determinism, metrics, bundle exchange and rejection tests passed')
+diff --git a/cornerstone/Capsule/tests/test.cpp b/cornerstone/Capsule/tests/test.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..62c75ae7ab144fbb09b2c43a04502ca1eaa0c8d2
+--- /dev/null
++++ b/cornerstone/Capsule/tests/test.cpp
+@@ -0,0 +1,38 @@
++#include <capsule/reference.hpp>
++#include <filesystem>
++#include <iostream>
++#include <thread>
++#include <cstdlib>
++#include <unistd.h>
++#include <fstream>
++using namespace capsule;
++#define CHECK(x) do {if(!(x))throw Error(std::string("check failed at line ")+std::to_string(__LINE__)+": " #x);}while(false)
++template<class F> void rejects(F f){bool rejected=false;try{f();}catch(const std::exception&){rejected=true;}CHECK(rejected);}
++int main(){char temp[]="/tmp/capsule-test-XXXXXX";if(!::mkdtemp(temp))return 1;struct Cleanup{std::filesystem::path p;~Cleanup(){std::error_code e;std::filesystem::remove_all(p,e);}} cleanup{temp};try{
++    CHECK(hash("")=="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");CHECK(hash("abc")=="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");Store a(cleanup.p/"a"), b(cleanup.p/"b");
++    auto binary=a.put(std::string_view("a\0b",3));CHECK(a.get(binary)==std::string("a\0b",3));rejects([&]{a.get("../escape");});
++    auto exe=a.put("test-host-binary-identity");auto reg=reference::registry(a,exe);auto r=reference::recipe(a,"rpn1 32 1\nx0 2 3 add mul 0 add\n",exe);auto encoded=encode(r);CHECK(decode_recipe(encoded)==r);rejects([&]{decode_recipe(encoded+"x");});
++    auto e=run(a,reg,r);auto m=e.manifest;CHECK(m.steps[0].decision==Decision::Accepted);CHECK(m.steps[0].evidence.verdict==Verdict::Proven);CHECK(reference::evaluate(a.get(m.output),{UINT32_MAX})==UINT32_MAX-4);CHECK(m.steps[0].inputs==std::vector<std::string>({"profile","wrap-model"}));CHECK(m.steps[0].environment==std::vector<std::string>({"locale","schedule"}));CHECK(e.measurements.size()==1);auto id=save(a,m);CHECK(load(a,id)==m);CHECK(replay(a,reg,id).exact);CHECK(valid_digest(pipeline_id(r))&&valid_digest(evidence_id(m)));auto forged_evidence=m;forged_evidence.steps[0].evidence.artifact=a.put("fabricated evidence");auto fake=save(a,forged_evidence);CHECK(!replay(a,reg,fake).matched);CHECK(save(a,run(a,reg,r).manifest)==id);
++    auto manifest=encode(m);for(std::size_t n=0;n<manifest.size();n+=17)rejects([&]{decode_manifest(std::string_view(manifest).substr(0,n));});rejects([&]{decode_manifest(manifest+"x");});auto forged=m;forged.steps[0].selected=r.ir;rejects([&]{encode(forged);});
++    auto sem=r;sem.reproducibility=Reproducibility::Semantic;auto sem_result=run(a,reg,sem).manifest;sem_result.output=sem.ir;sem_result.steps[0].selected=sem.ir;sem_result.steps[0].candidate=sem.ir;sem_result.steps[0].evidence.artifact=a.put("alternate equivalent canonical expression");auto sem_replay=replay(a,reg,save(a,sem_result));CHECK(sem_replay.matched&&!sem_replay.exact);
++    auto packed=pack(a,id);CHECK(unpack(b,packed)==id);auto regb=reference::registry(b,exe);CHECK(replay(b,regb,id).matched);CHECK(pack(b,id)==packed);auto bad=packed;bad.back()^=1;rejects([&]{unpack(b,bad);});rejects([&]{unpack(b,packed+"x");});
++    Cache cache;cache.remember(a,id);CHECK(cache.find(a,r)==id);auto changed=r;changed.inputs["profile"].epoch++;CHECK(!cache.find(a,changed));CHECK(recipe_id(r)!=recipe_id(changed));CHECK(diff(m,run(a,reg,changed).manifest).find("inputs/profile")!=std::string::npos);auto stale=r;stale.inputs["profile"].target=hash("other target");rejects([&]{encode(stale);});
++    RevisionGate gate(1);CHECK(gate.publish(m));CHECK(gate.current()==id);gate.advance(2);CHECK(!gate.publish(m));CHECK(!gate.current());changed.revision=2;CHECK(gate.publish(run(a,reg,changed).manifest));rejects([&]{gate.advance(2);});
++    RevisionGate strict(r);CHECK(strict.publish(m));auto different=r;different.inputs["profile"].epoch++;CHECK(!strict.publish(run(a,reg,different).manifest));
++    auto wrong_source=r;wrong_source.source=a.put("rpn1 32 1 77");rejects([&]{run(a,reg,wrong_source);});
++    auto multi=r;multi.stages.push_back(multi.stages.front());auto mm=run(a,reg,multi).manifest;CHECK(mm.steps.size()==2&&mm.steps[1].before==mm.steps[0].selected&&mm.output==m.output);CHECK(replay(a,reg,save(a,mm)).exact);
++    auto false_guard=r;false_guard.inputs["wrap-model"].content=a.put("signed-trapping");auto fg=run(a,reg,false_guard).manifest;CHECK(fg.steps[0].decision==Decision::Fallback&&fg.output==r.ir&&fg.steps[0].candidate.empty());
++    auto tiny=r;tiny.stages[0].budget.steps=1;auto failing=run(a,reg,tiny).manifest;CHECK(failing.steps[0].decision==Decision::Error&&failing.output==r.ir);
++    auto missing=r;missing.stages[0].pass.version="99";rejects([&]{run(a,reg,missing);});auto wrong=reference::registry(a,a.put("other toolchain"));rejects([&]{replay(a,wrong,id);});
++    auto cache_input=r;cache_input.inputs["cache"]={Category::Cache,a.put("cached facts"),0,{}};cache_input.stages[0].reads.insert(cache_input.stages[0].reads.begin(),"cache");rejects([&]{encode(cache_input);});auto env=r;env.stages[0].environment.push_back("wall-clock");rejects([&]{encode(env);});
++    auto unknown=r;unknown.stages[0].pass={"unknown","1",a.put("unknown implementation")};reg.add_pass(unknown.stages[0].pass,[](Context& c,std::string_view s){(void)c.environment("secret-env");return Bytes(s);});CHECK(run(a,reg,unknown).manifest.steps[0].decision==Decision::Error);
++    auto swallowed=r;swallowed.stages[0].pass={"swallowed","1",a.put("swallowed error fixture")};reg.add_pass(swallowed.stages[0].pass,[](Context& c,std::string_view input){try{(void)c.input("undeclared");}catch(...){}return Bytes(input);});CHECK(run(a,reg,swallowed).manifest.steps[0].decision==Decision::Error);
++    auto badpass=r;badpass.stages[0].pass={"badpass","1",a.put("untrusted optimizer fixture")};reg.add_pass(badpass.stages[0].pass,[](Context&,std::string_view){return reference::canonicalize("rpn1 32 1 77");});auto refused=run(a,reg,badpass).manifest;CHECK(refused.steps[0].evidence.verdict==Verdict::Refuted&&refused.output==r.ir);CHECK(!refused.steps[0].candidate.empty());
++    auto nonlinear=reference::recipe(a,"rpn1 8 1 x0 x0 mul 0 add",exe);auto unproved=run(a,reg,nonlinear).manifest;CHECK(unproved.steps[0].evidence.verdict==Verdict::Bounded&&unproved.steps[0].decision==Decision::Fallback);nonlinear.allow_bounded=true;auto bounded=run(a,reg,nonlinear).manifest;CHECK(bounded.steps[0].decision==Decision::Accepted&&bounded.steps[0].evidence.checked==256);for(unsigned n=0;n<256;++n)CHECK(reference::evaluate(a.get(bounded.output),{n})==((n*n)&255));
++    auto test_only=reference::recipe(a,"rpn1 32 1 x0 x0 mul 0 add",exe);test_only.allow_bounded=true;auto to=run(a,reg,test_only).manifest;CHECK(to.steps[0].evidence.verdict==Verdict::Tested&&to.steps[0].decision==Decision::Fallback);
++    auto retained=reference::recipe(a,"rpn1 32 1 x0 0 add",exe,{.profile="retain"});CHECK(run(a,reg,retained).manifest.output==retained.ir);
++    rejects([&]{reference::canonicalize("rpn1 32 1 add");});rejects([&]{reference::canonicalize("rpn1 8 1 999");});rejects([&]{reference::canonicalize("rpn1 32 1 x2");});
++    std::vector<std::thread> threads;std::vector<Digest> ids(8);for(std::size_t i=0;i<ids.size();++i)threads.emplace_back([&,i]{ids[i]=save(a,run(a,reg,r).manifest);});for(auto& t:threads)t.join();for(auto& d:ids)CHECK(d==id);
++    auto corrupt=a.put("integrity fixture");{std::ofstream f(cleanup.p/"a"/"objects"/corrupt);f<<"modified";}rejects([&]{a.get(corrupt);});rejects([&]{a.put("integrity fixture");});
++    std::cout<<"Capsule SDK, integrity, replay, validation, budgets, cache and concurrency tests passed\n";return 0;
++}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+diff --git a/cornerstone/Capsule/tools/main.cpp b/cornerstone/Capsule/tools/main.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..cea2e6b32daeb04e747ab67039e3fe587ed5d3f2
+--- /dev/null
++++ b/cornerstone/Capsule/tools/main.cpp
+@@ -0,0 +1,32 @@
++#include <capsule/reference.hpp>
++#include <iostream>
++#include <charconv>
++#include <filesystem>
++#include <sstream>
++#include <limits>
++
++namespace {
++using namespace capsule;
++std::uint64_t number(std::string_view x){std::uint64_t v=0;auto p=std::from_chars(x.data(),x.data()+x.size(),v);if(x.empty()||p.ec!=std::errc{}||p.ptr!=x.data()+x.size())throw Error("expected unsigned integer");return v;}
++void usage(){std::cerr<<"Capsule 0.1.0\n"
++"  capsule compile STORE SOURCE [--revision N] [--seed N] [--profile EPOCH fold|retain]\n"
++"                              [--semantic] [--allow-bounded] [--metrics FILE]\n"
++"  capsule inspect STORE CAPSULE\n  capsule verify STORE CAPSULE\n  capsule replay STORE CAPSULE\n"
++"  capsule diff STORE A B\n  capsule pack STORE CAPSULE FILE\n  capsule unpack STORE FILE\n"
++"  capsule put STORE FILE\n  capsule get STORE DIGEST FILE\n  capsule eval STORE IR [UNSIGNED-INPUTS...]\n";}
++Digest executable(Store& s,const char* argv0){std::error_code ec;auto p=std::filesystem::canonical("/proc/self/exe",ec);if(ec){p=std::filesystem::canonical(argv0,ec);if(ec)throw Error("cannot resolve local executable identity");}return s.put(read_file(p));}
++}
++int main(int argc,char** argv){using namespace capsule;try{if(argc==2&&(std::string_view(argv[1])=="--help"||std::string_view(argv[1])=="help")){usage();return 0;}if(argc==2&&std::string_view(argv[1])=="--version"){std::cout<<"Capsule 0.1.0\n";return 0;}if(argc<4){usage();return 2;}std::string_view cmd=argv[1];Store s(argv[2]);
++    if(cmd=="compile"){reference::Options o;std::string metrics;for(int i=4;i<argc;++i){std::string_view a=argv[i];auto arg=[&](){if(++i>=argc)throw Error("missing option argument");return std::string(argv[i]);};if(a=="--revision")o.revision=number(arg());else if(a=="--seed")o.seed=number(arg());else if(a=="--profile"){o.profile_epoch=number(arg());o.profile=arg();if(o.profile!="fold"&&o.profile!="retain")throw Error("unknown profile");}else if(a=="--semantic")o.reproducibility=Reproducibility::Semantic;else if(a=="--allow-bounded")o.allow_bounded=true;else if(a=="--metrics")metrics=arg();else throw Error("unknown option");}
++        auto exe=executable(s,argv[0]);auto r=reference::recipe(s,read_file(argv[3],65536),exe,o);auto reg=reference::registry(s,exe);auto result=run(s,reg,r);auto id=save(s,result.manifest);if(!metrics.empty()){std::ostringstream out;out<<"capsule,stage,compiler_elapsed_ns,input_bytes,candidate_bytes\n";for(auto& x:result.measurements)out<<id<<','<<x.stage<<','<<x.elapsed_ns<<','<<x.input_bytes<<','<<x.candidate_bytes<<'\n';write_file(metrics,out.str());}std::cout<<id<<'\n';return 0;}
++    if(cmd=="inspect"&&argc==4){std::cout<<inspect(load(s,argv[3]));return 0;}
++    if(cmd=="verify"&&argc==4){(void)load(s,argv[3]);std::cout<<"integrity valid (not semantic validation)\n";return 0;}
++    if(cmd=="replay"&&argc==4){auto reg=reference::registry(s,executable(s,argv[0]));auto v=replay(s,reg,argv[3]);std::cout<<v.replayed<<'\n'<<v.reason<<'\n';return v.matched?0:1;}
++    if(cmd=="diff"&&argc==5){std::cout<<diff(load(s,argv[3]),load(s,argv[4]));return 0;}
++    if(cmd=="pack"&&argc==5){write_file(argv[4],pack(s,argv[3]));return 0;}
++    if(cmd=="unpack"&&argc==4){std::cout<<unpack(s,read_file(argv[3],max_bundle))<<'\n';return 0;}
++    if(cmd=="put"&&argc==4){std::cout<<s.put(read_file(argv[3]))<<'\n';return 0;}
++    if(cmd=="get"&&argc==5){write_file(argv[4],s.get(argv[3]));return 0;}
++    if(cmd=="eval"){std::vector<std::uint32_t> args;for(int i=4;i<argc;++i){auto n=number(argv[i]);if(n>UINT32_MAX)throw Error("argument out of range");args.push_back(std::uint32_t(n));}std::cout<<reference::evaluate(s.get(argv[3]),args)<<'\n';return 0;}
++    usage();return 2;
++}catch(const std::exception& e){std::cerr<<"capsule: "<<e.what()<<'\n';return 1;}}
