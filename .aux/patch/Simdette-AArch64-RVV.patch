@@ -1,0 +1,1991 @@
+diff --git a/leadstone/Simdette/CMakeLists.txt b/leadstone/Simdette/CMakeLists.txt
+index c758cc19b52bb5653881a088e242f38852fc5760..79a21b55e94161612b2cbd7907e82c35929d9505 100644
+--- a/leadstone/Simdette/CMakeLists.txt
++++ b/leadstone/Simdette/CMakeLists.txt
+@@ -4,7 +4,7 @@
+ 
+ cmake_minimum_required(VERSION 3.14)
+ project(Simdette
+-    VERSION 0.2.0
++    VERSION 0.2.1
+     DESCRIPTION "Header-only C++20 SIMD abstraction library"
+     LANGUAGES CXX
+ )
+diff --git a/leadstone/Simdette/Makefile b/leadstone/Simdette/Makefile
+index 2b202f38c8f6624b09250a694a90417a7849b897..c3437bed529577da1cb1c12cea0e30500cf54843 100644
+--- a/leadstone/Simdette/Makefile
++++ b/leadstone/Simdette/Makefile
+@@ -3,7 +3,7 @@ CXX = c++
+ CXXFLAGS = -O2 -std=c++20 -Wall -Wextra
+ CPPFLAGS = -Iinclude
+ BUILD = build-make
+-TESTS = addition math memory_load linalg_vectors linalg_matrices linalg_fuzz comprehensive traits portable_simd
++TESTS = addition math memory_load linalg_vectors linalg_matrices linalg_fuzz comprehensive traits portable_simd native_arm_rvv runtime_arm_rvv
+ 
+ all: examples
+ 
+diff --git a/leadstone/Simdette/README.md b/leadstone/Simdette/README.md
+index ea7bfe3dac671d812902a5ddc01bc2ebbe80161a..bdf26beb5c302d0c5446d59d9fabdaa1835a54c8 100644
+--- a/leadstone/Simdette/README.md
++++ b/leadstone/Simdette/README.md
+@@ -1,4 +1,4 @@
+-# Simdette 0.2
++# Simdette 0.2.1
+ 
+ **General-purpose, header-only C++20 SIMD abstraction.** Simdette provides
+ fixed-width typed vector objects, architecture traits, masks, data movement,
+@@ -47,8 +47,8 @@ cmake --install build --prefix /your/prefix
+ | Family | Tags / implementation |
+ |---|---|
+ | x86 | SSE2, SSE3, SSSE3, SSE4.1/4.2, AVX, AVX2, AVX-512F/BW/DQ/VL; compiler-vector operations plus OS-aware multiversioned byte search/count and CRC32C |
+-| ARM | NEON; SVE/SVE2 fixed portable tiles and separate native scalable addition/chunk API |
+-| RISC-V | RVV fixed portable tile plus native VLEN and predicated m1 addition for supported compiler intrinsic versions |
++| ARM | AArch64 NEON; native SVE/SVE2 predicated integer/FP kernels, indexed memory and range SDK |
++| RISC-V | Native RVV m1 length-agnostic integer/FP operations, masks, compression, indexed memory and reductions |
+ | WebAssembly | SIMD128 compiler-vector backend |
+ | PowerPC | AltiVec / VSX compiler-vector backend |
+ | MIPS | MSA compiler-vector backend |
+@@ -84,10 +84,10 @@ older hardware. See the [architecture manual](docs/manual/architecture-support.m
+ - **Numeric / signal / image:** FP classification and elementary functions,
+   FMA, complex batches, FIR/dot product, RGBA deinterleave/composition/luma,
+   Mandelbrot and original linear algebra.
+-- **Dispatch:** explicit architecture tags, runtime x86 feature detection,
+-  generic dispatch among compiled tags, safe accelerated range leaves.
++- **Dispatch:** explicit architecture tags, runtime x86/Linux ARM64/RISC-V feature detection,
++  generic dispatch among compiled tags, safe multiversioned byte leaves.
+ 
+-Read the [API and contracts](docs/manual/general-simd.md), the
++Read the [native AArch64/RVV guide](docs/manual/native-arm-rvv.md), the [API and contracts](docs/manual/general-simd.md), the
+ [architecture guide](docs/manual/architecture-support.md) and
+ [verification notes](docs/manual/verification.md).
+ 
+diff --git a/leadstone/Simdette/build.meson b/leadstone/Simdette/build.meson
+index 99de1e6b2d3095784b7ca9d5a71f90d17e13744f..f9495b629d253bf6b9f02926e6fe91f6dd106078 100644
+--- a/leadstone/Simdette/build.meson
++++ b/leadstone/Simdette/build.meson
+@@ -1,9 +1,9 @@
+-project('simdette', 'cpp', version: '0.2.0', license: 'MIT',
++project('simdette', 'cpp', version: '0.2.1', license: 'MIT',
+   meson_version: '>=0.56.0', default_options: ['cpp_std=c++20'])
+ inc = include_directories('include')
+ simdette_dep = declare_dependency(include_directories: inc)
+ if get_option('build_tests')
+-  foreach name : ['addition','math','memory_load','linalg_vectors','linalg_matrices','linalg_fuzz','comprehensive','traits','portable_simd']
++  foreach name : ['addition','math','memory_load','linalg_vectors','linalg_matrices','linalg_fuzz','comprehensive','traits','portable_simd','native_arm_rvv','runtime_arm_rvv']
+     exe = executable('test_' + name, 'tests/test_' + name + '.cpp', dependencies: simdette_dep)
+     test(name, exe)
+   endforeach
+diff --git a/leadstone/Simdette/docs/manual/architecture-support.md b/leadstone/Simdette/docs/manual/architecture-support.md
+index 18dabd069e64c2995b2bb635cd27beee69d02e3a..ee16d410277aeca3ba7040f0fe8f4034cca1e45d 100644
+--- a/leadstone/Simdette/docs/manual/architecture-support.md
++++ b/leadstone/Simdette/docs/manual/architecture-support.md
+@@ -11,9 +11,9 @@ are added by the library.
+ | avx, avx2 | 32 | AVX / AVX2 |
+ | avx512 / avx512f, avx512bw, avx512dq, avx512vl | 64 | corresponding AVX-512 subset |
+ | neon | 16 | ARM NEON |
+-| sve, sve2 | 16 | portable fixed tile; native scalable range API separate |
++| sve, sve2 | 16 | fixed logical tile powered by local SVE registers; scalable range API separate |
+ | simd128 | 16 | WebAssembly SIMD128 |
+-| rvv | 16 | portable fixed tile; native scalable range API separate |
++| rvv | 16 | fixed logical tile powered by local RVV registers; scalable range API separate |
+ | altivec, vsx | 16 | PowerPC AltiVec/VSX |
+ | msa | 16 | MIPS MSA |
+ | lsx, lasx | 16 / 32 | LoongArch LSX/LASX |
+@@ -41,19 +41,23 @@ For scalable machines, `batch<T,sve>` and `batch<T,rvv>` retain fixed
+ 128-bit objects, since C++ sizeless register types cannot be data members.
+ `native_vector_bytes<A>()` / `native_lanes<T,A>()` query the actual SVE or
+ RVV VLEN when intrinsics are available. The `for_each_scalable_chunk` helper
+-passes bounded spans; `scalable_add` uses predicated SVE float/u32 addition or
+-RVV m1 float/u32 addition with suitable intrinsic and FP features enabled.
+-Other operations use fixed portable tiles. Unsupported targets do not lie
++passes bounded spans. The native range SDK now includes arithmetic, logical
++operations, saturation, comparisons, reductions, FMA, compaction, byte
++search, and checked indexed memory for the supported types and operations.
++Fixed `batch` objects call the same native leaves when appropriate; they
++remain storable C++ objects. See [native ARM/RVV](native-arm-rvv.md) for the
++precise instruction and fallback matrix. Unsupported targets do not lie
+ about actual scalable hardware width.
+ 
+ ## Runtime selection
+ 
+ `runtime::features()` queries x86 CPU and operating-system feature support
+-using the compiler's CPU detection. On other targets it reports no x86
+-features and does not claim a runtime probe. For bulk byte search/count and
+-CRC32C, `runtime::` functions call separately target-attributed x86 leaf
+-functions only after checking support, with scalar or compile-target
+-fallbacks. A request for an unavailable explicit backend falls back to scalar.
++using the compiler's CPU detection. Linux AArch64 and RISC-V query
++OS HWCAP/HWCAP2; RISC-V checks per-thread vector-disable state when the
++system headers expose the Linux interface. For byte search/count and CRC32C,
++runtime functions use separately target-attributed x86 and AArch64 leaves
++and Clang 19+ RV64 V byte leaves. They call these only after checking support,
++with scalar or compile-target fallbacks. A request for an unavailable explicit backend falls back to scalar.
+ 
+ `runtime::dispatch_compiled([](auto arch){ ... })` dispatches among tags
+ available in the compilation target. It is not generic multiversioning:
+diff --git a/leadstone/Simdette/docs/manual/general-simd.md b/leadstone/Simdette/docs/manual/general-simd.md
+index 8e3783b9bf064dbf967a77296f78237c93acce5d..4dd7d7cd4a38b4f06ba4ac272dd187ad89de0b1f 100644
+--- a/leadstone/Simdette/docs/manual/general-simd.md
++++ b/leadstone/Simdette/docs/manual/general-simd.md
+@@ -18,7 +18,8 @@ raw scalar buffers at the module boundary instead of native register objects.
+ | math/extended.hpp | named arithmetic, mul_add, fma, fmin/fmax, reciprocal, special functions, sincos, FP predicates |
+ | data/bytes.hpp, data/base64.hpp | ASCII predicates and case conversion, search/count, histogram, endian swap, UTF-8, strict hex/base64, CRC32C |
+ | dispatch/runtime.hpp | CPU features, backend selection, compiled-tag dispatch, multiversioned byte/CRC kernels |
+-| arch/scalable.hpp | real VLEN queries, chunk helper, scalable_add |
++| arch/scalable.hpp | real VLEN queries, native range availability, scalable binary arithmetic/comparison/FMA/reduction/filter |
++| arch/indexed.hpp | checked indexed range gather/scatter; native SVE and RVV |
+ | signal/complex.hpp | complex_batch, dot, fir_valid |
+ | image/pixels.hpp | rgba8/rgba_batch, opaque alpha composition, luma |
+ | algorithm/fractal.hpp | mandelbrot_iterations |
+diff --git a/leadstone/Simdette/docs/manual/index.md b/leadstone/Simdette/docs/manual/index.md
+index 68f801229649a6205b2d34dfa2473b3560da13f4..fd05ca5b26286f62f384d740d7c87f73230fc722 100644
+--- a/leadstone/Simdette/docs/manual/index.md
++++ b/leadstone/Simdette/docs/manual/index.md
+@@ -13,3 +13,5 @@ quick-reference
+ - [API and contracts](general-simd.md)
+ - [Architecture support and portable fallback](architecture-support.md)
+ - [Verification](verification.md)
++
++- [Native AArch64 and RISC-V backends](native-arm-rvv.md)
+diff --git a/leadstone/Simdette/docs/manual/native-arm-rvv-verification.md b/leadstone/Simdette/docs/manual/native-arm-rvv-verification.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..37714ad0401e0e0958d0285a785656498fb635a2
+--- /dev/null
++++ b/leadstone/Simdette/docs/manual/native-arm-rvv-verification.md
+@@ -0,0 +1,44 @@
++# Native backend verification
++
++Prerequisite: the 0.2 portable-core patch `Simdette-Portable-SIMD.patch`
++(SHA-256 `484827936834663f12225441a88adc42424c523c767b1c6e323d42062c98ef64`)
++on libstone master e83e4c474ac698dcecfa7616863465ba8d032c37. This follow-on
++patch applies to that result, not directly to the unmodified upstream tree.
++
++Toolchain: Zig 0.14.1 (Clang), static Linux musl executables, QEMU user-mode
++10.0.13; host x86-64 GCC. All eleven host Make test suites passed. Native test uses independent per-lane scalar
++reference functions and verifies native-path selection, arithmetic, binary
++comparisons, saturation, zero-divisor/min-overflow, FMA, reduction, NaNs,
++signed zero, exact aliasing, length rejection, capacity, masked indexed
++gather/scatter, duplicate scatter order and guard-page boundaries for all
++ten signed/unsigned integer and FP lane types.
++
++| Target / CPU | Observed register length | Executed |
++|---|---:|---|
++| AArch64 NEON Cortex-A72 | 128 bits | PASS |
++| AArch64 SVE | 128, 256, 512, 1024, 2048 bits | PASS at each |
++| AArch64 SVE2 | 128, 256, 512, 1024, 2048 bits | PASS at each |
++| RISC-V RV64GCV | 128, 256, 512, 1024 bits | PASS at each |
++
++QEMU's default SVE vector length can remain 512 bits even when the CPU
++maximum is larger; each final run explicitly set the default vector length
++via the CPU property. The native test reported 1,200 checked native calls
++on NEON, 1,254 on SVE/SVE2, and 1,350 on RVV, per execution. It also checked
++real indexed gather/scatter at guard pages. The generated AArch64 assembly
++contains SVE vector-indexed predicated LD1W/ST1W, and the RISC-V assembly
++contains masked VLUXEI32/64 and ordered VSOXEI32/64 instructions.
++
++A baseline AArch64 executable (without SVE compilation flags) passed
++against a Cortex-A72 with NEON selected and an SVE-capable max CPU with
++SVE selected. The **same** baseline RV64GC executable (without V compilation
++flags) passed on a non-V CPU with fallback and a V-capable CPU with RVV
++selected. The separately linked original portable SIMD regression suite
++also passed on NEON, SVE2 and RVV. This is native-instruction execution
++under emulation, not physical hardware measurement. GCC/MSVC non-host
++native backend compilation and real silicon performance remain to be tested.
++
++The native regression source also compiled with Clang `-Wall -Wextra -Werror`
++for AArch64 NEON, SVE2 and RV64GCV, and with strict host GCC warnings.
++Reproduce with `scripts/check_arm_rvv.sh`. Native ARM/RVV tests and the
++runtime-dispatch test are also registered with the normal CMake, Make,
++Meson and Ninja test targets and fall back correctly on other host ISAs.
+diff --git a/leadstone/Simdette/docs/manual/native-arm-rvv.md b/leadstone/Simdette/docs/manual/native-arm-rvv.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..f7223149eaf49ae1200ccd19fa09e80d9715593a
+--- /dev/null
++++ b/leadstone/Simdette/docs/manual/native-arm-rvv.md
+@@ -0,0 +1,128 @@
++# Native AArch64 and RISC-V backends (0.2.1)
++
++This is the follow-on to the Simdette 0.2 portable-core expansion. The
++existing `batch<T,A>` remains a storable, fixed-width C++ value. AArch64
++NEON uses 128-bit registers. SVE/SVE2 and RVV use native local, sizeless
++registers rather than illegal sizeless data members; their batch facade
++retains a fixed 128-bit logical tile. The length-agnostic span SDK uses
++the actual hardware vector length.
++
++## Supported native operations
++
++| Operation | AArch64 NEON | AArch64 SVE / SVE2 | RISC-V RVV m1 |
++|---|---|---|---|
++| Integer add/subtract | i/u8/16/32/64 | i/u8/16/32/64 | i/u8/16/32/64, gated by ELEN |
++| Integer multiply | i/u8/16/32 (64-bit fallback) | i/u8/16/32/64 | i/u8/16/32/64, gated by ELEN |
++| Integer division | portable | predicated i/u32/64; narrow fallback | i/u8/16/32/64 |
++| Integer remainder | portable | portable | i/u8/16/32/64 |
++| Integer AND/OR/XOR, min/max, sat add/sub | all integer lane types | all integer lane types | all enabled integer lane types |
++| FP add/sub/mul/div, min/max | f32/f64 | f32/f64 | f32/f64 gated by vector FP ELEN |
++| Six comparisons | native all supported lane types | native all supported lane types | native all supported lane types |
++| Fused multiply-add | f32/f64 VFMA | f32/f64 FMLA | f32/f64 VFMACC |
++| Fast sum | native horizontal reduction | native predicated reduction | native vector reduction |
++| Byte search/count | compare + horizontal reduction | predicate count/first-match | VFIRST/VCPOP |
++| Stable equality compaction | portable | COMPACT 32/64-bit elements | VCOMPRESS for enabled lane types |
++| Checked indexed gather | portable | u32/u64 element indices, 32/64-bit values | masked indexed loads with checked byte-offset scaling |
++| Checked indexed scatter | portable | native with unique-index promise; ordered fallback | ordered masked indexed stores, duplicates last-win |
++| FP bitwise, saturation multiply, complex shuffles | compiler-vector / portable | portable tile fallback | portable tile fallback |
++
++The fixed batch operators use the corresponding native leaves, including
++saturation, comparisons, min/max and FMA. Unsupported instructions retain
++the prior documented scalar semantics. Floating bitwise operations remain
++available over the raw lane representation. `native_range_available<T,A>`
++and `native_binary_available<Op,T,A>` expose compiled implementation
++availability, not proof of runtime CPU support.
++
++All integer arithmetic retains Simdette's modular semantics; quotient and
++remainder by zero are zero (RVV native zero-divisor results are explicitly
++corrected). Signed min/-1 is defined. AArch64 and RISC-V native saturating
++instructions may affect architectural sticky saturation flags. Floating-point
++min/max use comparisons and selection, preserving the existing choice of
++the second operand on equality or unordered comparisons rather than changing
++NaN/signed-zero behavior to hardware FMIN/FMAX semantics. `scalable_sum_fast`
++permits FP reassociation; use `sum` for sequential order.
++
++## Native range SDK
++
++```cpp
++#include <simdette/simdette.hpp>
++using namespace simdette;
++
++bool add_vectors(std::span<const float> a, std::span<const float> b,
++                 std::span<float> out) {
++    return scalable_add<float>(a, b, out);
++}
++```
++
++All range binary operations use
++`scalable_binary<binary_op::add,T,A>(a,b,out)`, with named wrappers
++`scalable_add/sub/mul/div/rem/bit_and/bit_or/bit_xor/min/max/sat_add/sat_sub`.
++Choose an explicit architecture tag or the default. Inputs and outputs must
++match sizes; size errors return false before writes. Exact in-place aliasing
++is permitted, partial overlap is not.
++
++`scalable_compare<compare_op::lt,T,A>(a,b,masks)` writes canonical all-bits
++masks, not numeric 1. `scalable_fma<T,A>` performs fused arithmetic;
++`scalable_sum_fast<T,A>` reduces; `scalable_filter_equal<T,A>` returns
++both total matches and actual writes, and supports exact in-place compaction.
++SVE uses whilelt predicates, RVV honors the VL returned by each vsetvl;
++NEON handles a complete register then a scalar tail. None read past spans.
++
++### Indexed memory
++
++```cpp
++std::array<float, 3> input{2.f, 4.f, 8.f};
++std::array<std::uint32_t, 4> indices{2, 0, 999, 1};
++std::array<float, 4> output{};
++std::array<std::uint32_t, 4> valid{};
++auto status = gather_indexed<float, std::uint32_t>(
++    input, indices, output, -1.0f, valid);
++```
++
++Output is [8,2,-1,4], with three valid lanes. The optional validity span
++contains all-bits-set for valid lanes. Size mismatch returns false without
++writes. Negative/overflowed and out-of-bounds indices are invalid.
++RVV indexed instructions take *byte* offsets: the native backend rejects
++domains whose valid scaled index cannot fit the index element type, before
++any write, so the scalar fallback can preserve correctness.
++
++`scatter_indexed` defaults to ordered last-valid-lane-wins for duplicate
++indices. RVV uses the ordered indexed-store instruction; SVE uses native
++scatter only if `scatter_policy::unique_indices` is explicitly supplied,
++a caller promise that valid indices are distinct. Otherwise SVE takes the
++ordered reference implementation. The bounds check is always retained;
++invalid destinations are ignored. Input and output spans must not overlap.
++
++## Feature detection and baseline multiversioning
++
++Linux AArch64 reads HWCAP ASIMD, SVE and CRC32 and HWCAP2 SVE2. Linux
++RISC-V reads the V HWCAP bit and checks PR_RISCV_V_GET_CONTROL where
++the kernel interface is available. The feature data distinguishes queried
++OS information from a compile-target assumption.
++
++For Linux AArch64, target-attributed SVE byte search/count and CRC32C
++leaves can be compiled into a NEON baseline executable (Clang or sufficiently
++recent GCC). The call is selected only when the corresponding HWCAP is
++available. LLVM 19+ likewise supports a target("arch=+v") RVV byte leaf in
++a baseline RV64 non-V executable. The portable and compilation-target
++fallbacks remain. General native arithmetic/indexed range functions require
++their compilation-target ISA; generic C++ callbacks cannot be transparently
++multiversioned. Do not globally compile a binary with SVE/RVV and then expect
++it to run on a non-vector CPU merely because one dispatcher checks HWCAP.
++
++Use `SIMDETTE_FORCE_SCALAR` or `SIMDETTE_FORCE_PORTABLE` to disable the native
++paths. On other compilers/OSes, disabled or unsupported features retain
++portable semantics; no unverified target attributes are emitted.
++
++## Verification
++
++Run the host suites with `make check`; use the official Zig compiler and
++QEMU user-mode executables for the reproducible target matrix:
++
++```sh
++ZIG=zig QEMU_AARCH64=qemu-aarch64 QEMU_RISCV64=qemu-riscv64 \
++    sh scripts/check_arm_rvv.sh
++```
++
++QEMU does not require sudo or binfmt registration for this script.
++See [native verification results](native-arm-rvv-verification.md).
+diff --git a/leadstone/Simdette/include/simdette/algorithm/range.hpp b/leadstone/Simdette/include/simdette/algorithm/range.hpp
+index 5fd375a9c8c9a06895d353f7536c7d656ac7a110..6835f807ef62b24764beaac947c65745025dc4d4 100644
+--- a/leadstone/Simdette/include/simdette/algorithm/range.hpp
++++ b/leadstone/Simdette/include/simdette/algorithm/range.hpp
+@@ -66,6 +66,7 @@ template<class T> [[nodiscard]] T sum(std::span<const T> a,T init={})noexcept{
+     return init;
+ }
+ template<class T,class A=default_arch> [[nodiscard]] T sum_fast(std::span<const T> a)noexcept{
++    if constexpr(detail::native::available_type<T,A>){T r{};if(detail::native::sum<T,A>(a.data(),a.size(),r))return r;}
+     using B=batch<T,A>;B acc(T{});std::size_t i=0;
+     for(;a.size()-i>=B::width;i+=B::width)acc+=B::load_unaligned(a.data()+i);
+     T r=acc.reduce_add();for(;i<a.size();++i)r=detail::add(r,a[i]);return r;
+diff --git a/leadstone/Simdette/include/simdette/arch/indexed.hpp b/leadstone/Simdette/include/simdette/arch/indexed.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..9a38404014f2c180d3f9265c2a28bb0b8452e930
+--- /dev/null
++++ b/leadstone/Simdette/include/simdette/arch/indexed.hpp
+@@ -0,0 +1,70 @@
++#pragma once
++#include "simdette/arch/native/kernels.hpp"
++#include <span>
++#include <limits>
++#include <utility>
++namespace simdette {
++struct indexed_result {bool sizes_match;std::size_t accessed;};
++enum class scatter_policy {ordered, unique_indices};
++namespace detail::native {
++template<class T,class I,class A>
++inline constexpr bool indexed_available=available_type<T,A> &&
++    (arm_scalable<A>||risc_scalable<A>) &&
++    (std::is_same_v<I,std::uint32_t>||std::is_same_v<I,std::uint64_t>) &&
++    sizeof(T)==sizeof(I);
++template<class T,class I,class A>
++bool indexed_gather(const T* src,std::size_t src_n,const I* ix,std::size_t n,T fill,T* out,I* valid,std::size_t& count)noexcept{
++    if constexpr(indexed_available<T,I,A>){
++#if defined(SIMDETTE_NATIVE_SVE)
++        if constexpr(arm_scalable<A>)return sve_gather(src,src_n,ix,n,fill,out,valid,count);
++#endif
++#if defined(SIMDETTE_NATIVE_RVV)
++        if constexpr(risc_scalable<A>)return rvv_gather(src,src_n,ix,n,fill,out,valid,count);
++#endif
++    }
++    (void)src;(void)src_n;(void)ix;(void)n;(void)fill;(void)out;(void)valid;(void)count;return false;
++}
++template<class T,class I,class A>
++bool indexed_scatter(T* dst,std::size_t dst_n,const I* ix,const T* values,std::size_t n,bool unique,std::size_t& count)noexcept{
++    if constexpr(indexed_available<T,I,A>){
++#if defined(SIMDETTE_NATIVE_SVE)
++        if constexpr(arm_scalable<A>)return sve_scatter(dst,dst_n,ix,values,n,unique,count);
++#endif
++#if defined(SIMDETTE_NATIVE_RVV)
++        if constexpr(risc_scalable<A>)return rvv_scatter(dst,dst_n,ix,values,n,unique,count);
++#endif
++    }
++    (void)dst;(void)dst_n;(void)ix;(void)values;(void)n;(void)unique;(void)count;return false;
++}
++}
++// Element-based unsigned or signed indices, not byte offsets. Invalid lanes
++// are filled and optional validity flags receive canonical all-bits masks.
++// Index, source, output and validity spans must not overlap.
++template<class T,std::integral I,class A=default_arch> requires is_simd_compatible_v<T> && is_simd_compatible_v<I>
++[[nodiscard]] indexed_result gather_indexed(std::span<const T> src,std::span<const I> ix,std::span<T> dst,T fill={},std::span<I> validity={})noexcept{
++    if(dst.size()!=ix.size()||(!validity.empty()&&validity.size()!=ix.size()))return {false,0};
++    std::size_t count=0;
++    if(detail::native::indexed_gather<T,I,A>(src.data(),src.size(),ix.data(),ix.size(),fill,dst.data(),validity.empty()?nullptr:validity.data(),count))return {true,count};
++    for(std::size_t i=0;i<ix.size();++i){
++        bool ok=std::in_range<std::size_t>(ix[i])&&static_cast<std::size_t>(ix[i])<src.size();
++        dst[i]=ok?src[static_cast<std::size_t>(ix[i])]:fill;
++        if(!validity.empty())validity[i]=detail::truth<I>(ok);
++        count+=ok;
++    }
++    return {true,count};
++}
++// Ordered policy is default: repeated valid index means last lane wins.
++// RVV uses ordered indexed stores. SVE uses scatter only with an explicit
++// unique_indices promise; otherwise ordered reference fallback is required.
++// All policies check bounds. No input span may alias destination.
++template<class T,std::integral I,class A=default_arch> requires is_simd_compatible_v<T> && is_simd_compatible_v<I>
++[[nodiscard]] indexed_result scatter_indexed(std::span<T> dst,std::span<const I> ix,std::span<const T> values,scatter_policy policy=scatter_policy::ordered)noexcept{
++    if(ix.size()!=values.size())return {false,0};
++    std::size_t count=0;
++    if(detail::native::indexed_scatter<T,I,A>(dst.data(),dst.size(),ix.data(),values.data(),ix.size(),policy==scatter_policy::unique_indices,count))return {true,count};
++    for(std::size_t i=0;i<ix.size();++i)if(std::in_range<std::size_t>(ix[i])){
++        auto j=static_cast<std::size_t>(ix[i]);if(j<dst.size()){dst[j]=values[i];++count;}
++    }
++    return {true,count};
++}
++} // namespace simdette
+diff --git a/leadstone/Simdette/include/simdette/arch/native/common.hpp b/leadstone/Simdette/include/simdette/arch/native/common.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..612be41a67f282fbb2d4f3cc8d97e2e91edddb94
+--- /dev/null
++++ b/leadstone/Simdette/include/simdette/arch/native/common.hpp
+@@ -0,0 +1,48 @@
++#pragma once
++#include "simdette/setup/config.hpp"
++#include "simdette/setup/detect_arch.hpp"
++#include "simdette/core/lane.hpp"
++#include <algorithm>
++#include <cmath>
++#include <cstddef>
++#include <type_traits>
++#include <limits>
++
++namespace simdette {
++// Operation tags are shared by native fixed-batch and scalable span APIs.
++enum class binary_op { add, sub, mul, div, rem, bit_and, bit_or, bit_xor, min, max, sat_add, sat_sub };
++enum class compare_op { eq, ne, lt, le, gt, ge };
++
++namespace detail::native {
++template<binary_op Op,class T> constexpr bool valid_binary =
++    (Op!=binary_op::rem && Op!=binary_op::sat_add && Op!=binary_op::sat_sub) || std::integral<T>;
++template<binary_op Op,class T> constexpr T scalar_binary(T a,T b)noexcept {
++    static_assert(valid_binary<Op,T>);
++    if constexpr(Op==binary_op::add)return detail::add(a,b);
++    else if constexpr(Op==binary_op::sub)return detail::sub(a,b);
++    else if constexpr(Op==binary_op::mul)return detail::mul(a,b);
++    else if constexpr(Op==binary_op::div)return detail::div(a,b);
++    else if constexpr(Op==binary_op::rem)return detail::rem(a,b);
++    else if constexpr(Op==binary_op::bit_and)return from_bits<T>(static_cast<lane_bits_t<T>>(bits(a)&bits(b)));
++    else if constexpr(Op==binary_op::bit_or)return from_bits<T>(static_cast<lane_bits_t<T>>(bits(a)|bits(b)));
++    else if constexpr(Op==binary_op::bit_xor)return from_bits<T>(static_cast<lane_bits_t<T>>(bits(a)^bits(b)));
++    else if constexpr(Op==binary_op::min)return a<b?a:b;
++    else if constexpr(Op==binary_op::max)return a>b?a:b;
++    else if constexpr(Op==binary_op::sat_add)return detail::sat_add(a,b);
++    else return detail::sat_sub(a,b);
++}
++template<compare_op Op,class T> constexpr bool scalar_compare(T a,T b)noexcept {
++    if constexpr(Op==compare_op::eq)return a==b;
++    else if constexpr(Op==compare_op::ne)return a!=b;
++    else if constexpr(Op==compare_op::lt)return a<b;
++    else if constexpr(Op==compare_op::le)return a<=b;
++    else if constexpr(Op==compare_op::gt)return a>b;
++    else return a>=b;
++}
++template<class T> constexpr bool bit_op(binary_op op)noexcept {
++    return op==binary_op::bit_and||op==binary_op::bit_or||op==binary_op::bit_xor;
++}
++template<class A> inline constexpr bool arm_scalable=std::is_same_v<A,sve>||std::is_same_v<A,sve2>;
++template<class A> inline constexpr bool risc_scalable=std::is_same_v<A,rvv>;
++} // namespace detail::native
++} // namespace simdette
+diff --git a/leadstone/Simdette/include/simdette/arch/native/kernels.hpp b/leadstone/Simdette/include/simdette/arch/native/kernels.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..819599bfdbc875b43d1fd5636f67216353ef6e2f
+--- /dev/null
++++ b/leadstone/Simdette/include/simdette/arch/native/kernels.hpp
+@@ -0,0 +1,126 @@
++#pragma once
++#include "simdette/arch/native/common.hpp"
++#include "simdette/arch/native/neon.hpp"
++#include "simdette/arch/native/sve.hpp"
++#include "simdette/arch/native/rvv.hpp"
++
++namespace simdette::detail::native {
++// Support queries are compile-time, not runtime CPU feature probes. A direct
++// explicit native tag shares the requirements of its compilation target.
++// Runtime callers use dispatch/runtime.hpp's OS-aware detector.
++template<class T,class A> inline constexpr bool available_type=
++#if defined(SIMDETTE_NATIVE_NEON64)
++    (std::is_same_v<A,neon> && is_simd_compatible_v<T>) ||
++#endif
++#if defined(SIMDETTE_NATIVE_SVE)
++    (arm_scalable<A> && is_simd_compatible_v<T> &&
++     (!std::is_same_v<A,sve2>||architecture_traits<sve2>::compiled)) ||
++#endif
++#if defined(SIMDETTE_NATIVE_RVV)
++    (risc_scalable<A> && is_simd_compatible_v<T> && (
++      (std::integral<T> && sizeof(T)<=4) ||
++# if defined(__riscv_v_elen) && __riscv_v_elen>=64
++      std::integral<T> ||
++# endif
++# if defined(__riscv_v_elen_fp) && __riscv_v_elen_fp>=32
++      std::is_same_v<T,float> ||
++# endif
++# if defined(__riscv_v_elen_fp) && __riscv_v_elen_fp>=64
++      std::is_same_v<T,double> ||
++# endif
++      false)) ||
++#endif
++    false;
++template<binary_op Op,class T,class A> inline bool binary(const T* a,const T* b,T* out,std::size_t n)noexcept{
++    if constexpr(!available_type<T,A>||!valid_binary<Op,T>){(void)a;(void)b;(void)out;(void)n;return false;}
++    else {
++#if defined(SIMDETTE_NATIVE_NEON64)
++        if constexpr(std::is_same_v<A,neon>)return neon_binary<Op>(a,b,out,n);
++#endif
++#if defined(SIMDETTE_NATIVE_SVE)
++        if constexpr(arm_scalable<A>)return sve_binary<Op>(a,b,out,n);
++#endif
++#if defined(SIMDETTE_NATIVE_RVV)
++        if constexpr(risc_scalable<A>)return rvv_binary<Op>(a,b,out,n);
++#endif
++        return false;
++    }
++}
++template<compare_op Op,class T,class A> inline bool compare(const T* a,const T* b,T* out,std::size_t n)noexcept{
++    if constexpr(!available_type<T,A>){(void)a;(void)b;(void)out;(void)n;return false;}else{
++#if defined(SIMDETTE_NATIVE_NEON64)
++        if constexpr(std::is_same_v<A,neon>)return neon_compare<Op>(a,b,out,n);
++#endif
++#if defined(SIMDETTE_NATIVE_SVE)
++        if constexpr(arm_scalable<A>)return sve_compare<Op>(a,b,out,n);
++#endif
++#if defined(SIMDETTE_NATIVE_RVV)
++        if constexpr(risc_scalable<A>)return rvv_compare<Op>(a,b,out,n);
++#endif
++        return false;
++    }
++}
++template<std::floating_point T,class A> inline bool fma(const T* a,const T* b,const T* c,T* out,std::size_t n)noexcept {
++    if constexpr(!available_type<T,A>){(void)a;(void)b;(void)c;(void)out;(void)n;return false;}else{
++#if defined(SIMDETTE_NATIVE_NEON64)
++        if constexpr(std::is_same_v<A,neon>)return neon_fma(a,b,c,out,n);
++#endif
++#if defined(SIMDETTE_NATIVE_SVE)
++        if constexpr(arm_scalable<A>)return sve_fma(a,b,c,out,n);
++#endif
++#if defined(SIMDETTE_NATIVE_RVV)
++        if constexpr(risc_scalable<A>)return rvv_fma(a,b,c,out,n);
++#endif
++        return false;
++    }
++}
++template<class T,class A> inline bool sum(const T* src,std::size_t n,T& out)noexcept{
++    if constexpr(!available_type<T,A>){(void)src;(void)n;(void)out;return false;}else{
++#if defined(SIMDETTE_NATIVE_NEON64)
++        if constexpr(std::is_same_v<A,neon>)return neon_sum(src,n,out);
++#endif
++#if defined(SIMDETTE_NATIVE_SVE)
++        if constexpr(arm_scalable<A>)return sve_sum(src,n,out);
++#endif
++#if defined(SIMDETTE_NATIVE_RVV)
++        if constexpr(risc_scalable<A>)return rvv_sum(src,n,out);
++#endif
++        return false;
++    }
++}
++template<class T,class A> inline bool filter_equal(const T* src,std::size_t n,T needle,T* dst,std::size_t cap,std::size_t& written,std::size_t& matched)noexcept {
++#if defined(SIMDETTE_NATIVE_SVE)
++    if constexpr(available_type<T,A> && arm_scalable<A> && sizeof(T)>=4)
++        return sve_filter_equal(src,n,needle,dst,cap,written,matched);
++#endif
++#if defined(SIMDETTE_NATIVE_RVV)
++    if constexpr(available_type<T,A> && risc_scalable<A>)
++        return rvv_filter_equal(src,n,needle,dst,cap,written,matched);
++#endif
++    (void)src;(void)n;(void)needle;(void)dst;(void)cap;(void)written;(void)matched;return false;
++}
++template<class A> constexpr bool byte_kernel_available=
++#if defined(SIMDETTE_NATIVE_NEON64)
++    std::is_same_v<A,neon> ||
++#endif
++#if defined(SIMDETTE_NATIVE_SVE)
++    (arm_scalable<A> && (!std::is_same_v<A,sve2>||architecture_traits<sve2>::compiled)) ||
++#endif
++#if defined(SIMDETTE_NATIVE_RVV)
++    risc_scalable<A> ||
++#endif
++    false;
++template<class A> inline std::size_t bytes(const std::uint8_t* p,std::size_t n,std::uint8_t needle,bool count)noexcept {
++#if defined(SIMDETTE_NATIVE_NEON64)
++    if constexpr(std::is_same_v<A,neon>)return neon_bytes(p,n,needle,count);
++#endif
++#if defined(SIMDETTE_NATIVE_SVE)
++    if constexpr(arm_scalable<A> && byte_kernel_available<A>)return sve_bytes(p,n,needle,count);
++#endif
++#if defined(SIMDETTE_NATIVE_RVV)
++    if constexpr(risc_scalable<A>)return rvv_bytes(p,n,needle,count);
++#endif
++    std::size_t r=0;for(std::size_t i=0;i<n;++i)if(p[i]==needle){if(!count)return i;++r;}
++    return count?r:n;
++}
++} // namespace simdette::detail::native
+diff --git a/leadstone/Simdette/include/simdette/arch/native/neon.hpp b/leadstone/Simdette/include/simdette/arch/native/neon.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..7c166c5b8b14a8cd8cd921a8227ac0d45f5c5cdf
+--- /dev/null
++++ b/leadstone/Simdette/include/simdette/arch/native/neon.hpp
+@@ -0,0 +1,123 @@
++#pragma once
++#include "simdette/arch/native/common.hpp"
++#if defined(SIMDETTE_ARCH_NEON) && (defined(__aarch64__) || defined(_M_ARM64)) && !defined(SIMDETTE_FORCE_PORTABLE) && __has_include(<arm_neon.h>)
++# include <arm_neon.h>
++# include <array>
++# include <cstring>
++# define SIMDETTE_NATIVE_NEON64 1
++namespace simdette::detail::native {
++// All operations accept scalar pointers, load complete registers and finish
++// with a bounded scalar tail. No alignment or accessible-padding assumption.
++#define SIMD_NEON_BINARY_SMALL(T,S,N) \
++template<binary_op Op> bool neon_binary(const T* a,const T* b,T* out,std::size_t n)noexcept { \
++    if constexpr(Op==binary_op::div||Op==binary_op::rem)return false; \
++    else {std::size_t i=0;for(;n-i>=N;i+=N){auto x=vld1q_##S(a+i),y=vld1q_##S(b+i);auto z=x; \
++        if constexpr(Op==binary_op::add)z=vaddq_##S(x,y); \
++        else if constexpr(Op==binary_op::sub)z=vsubq_##S(x,y); \
++        else if constexpr(Op==binary_op::mul)z=vmulq_##S(x,y); \
++        else if constexpr(Op==binary_op::bit_and)z=vandq_##S(x,y); \
++        else if constexpr(Op==binary_op::bit_or)z=vorrq_##S(x,y); \
++        else if constexpr(Op==binary_op::bit_xor)z=veorq_##S(x,y); \
++        else if constexpr(Op==binary_op::min)z=vminq_##S(x,y); \
++        else if constexpr(Op==binary_op::max)z=vmaxq_##S(x,y); \
++        else if constexpr(Op==binary_op::sat_add)z=vqaddq_##S(x,y); \
++        else if constexpr(Op==binary_op::sat_sub)z=vqsubq_##S(x,y); \
++        vst1q_##S(out+i,z);} \
++        for(;i<n;++i)out[i]=scalar_binary<Op>(a[i],b[i]);return true;} \
++}
++SIMD_NEON_BINARY_SMALL(std::int8_t,s8,16)
++SIMD_NEON_BINARY_SMALL(std::uint8_t,u8,16)
++SIMD_NEON_BINARY_SMALL(std::int16_t,s16,8)
++SIMD_NEON_BINARY_SMALL(std::uint16_t,u16,8)
++SIMD_NEON_BINARY_SMALL(std::int32_t,s32,4)
++SIMD_NEON_BINARY_SMALL(std::uint32_t,u32,4)
++#undef SIMD_NEON_BINARY_SMALL
++#define SIMD_NEON_BINARY64(T,S) \
++template<binary_op Op> bool neon_binary(const T* a,const T* b,T* out,std::size_t n)noexcept { \
++    if constexpr(Op==binary_op::mul||Op==binary_op::div||Op==binary_op::rem)return false; \
++    else {std::size_t i=0;for(;n-i>=2;i+=2){auto x=vld1q_##S(a+i),y=vld1q_##S(b+i);auto z=x; \
++        if constexpr(Op==binary_op::add)z=vaddq_##S(x,y); \
++        else if constexpr(Op==binary_op::sub)z=vsubq_##S(x,y); \
++        else if constexpr(Op==binary_op::bit_and)z=vandq_##S(x,y); \
++        else if constexpr(Op==binary_op::bit_or)z=vorrq_##S(x,y); \
++        else if constexpr(Op==binary_op::bit_xor)z=veorq_##S(x,y); \
++        else if constexpr(Op==binary_op::min)z=vbslq_##S(vcltq_##S(x,y),x,y); \
++        else if constexpr(Op==binary_op::max)z=vbslq_##S(vcgtq_##S(x,y),x,y); \
++        else if constexpr(Op==binary_op::sat_add)z=vqaddq_##S(x,y); \
++        else if constexpr(Op==binary_op::sat_sub)z=vqsubq_##S(x,y); \
++        vst1q_##S(out+i,z);} \
++        for(;i<n;++i)out[i]=scalar_binary<Op>(a[i],b[i]);return true;} \
++}
++SIMD_NEON_BINARY64(std::int64_t,s64)
++SIMD_NEON_BINARY64(std::uint64_t,u64)
++#undef SIMD_NEON_BINARY64
++#define SIMD_NEON_FP(T,S,N) \
++template<binary_op Op> bool neon_binary(const T* a,const T* b,T* out,std::size_t n)noexcept { \
++    if constexpr(!valid_binary<Op,T>||bit_op<T>(Op))return false; \
++    else {std::size_t i=0;for(;n-i>=N;i+=N){auto x=vld1q_##S(a+i),y=vld1q_##S(b+i);auto z=x; \
++        if constexpr(Op==binary_op::add)z=vaddq_##S(x,y); \
++        else if constexpr(Op==binary_op::sub)z=vsubq_##S(x,y); \
++        else if constexpr(Op==binary_op::mul)z=vmulq_##S(x,y); \
++        else if constexpr(Op==binary_op::div)z=vdivq_##S(x,y); \
++        else if constexpr(Op==binary_op::min)z=vbslq_##S(vcltq_##S(x,y),x,y); \
++        else if constexpr(Op==binary_op::max)z=vbslq_##S(vcgtq_##S(x,y),x,y); \
++        vst1q_##S(out+i,z);} \
++        for(;i<n;++i)out[i]=scalar_binary<Op>(a[i],b[i]);return true;} \
++} \
++inline bool neon_fma(const T* a,const T* b,const T* c,T* out,std::size_t n)noexcept { \
++    std::size_t i=0;for(;n-i>=N;i+=N)vst1q_##S(out+i,vfmaq_##S(vld1q_##S(c+i),vld1q_##S(a+i),vld1q_##S(b+i))); \
++    for(;i<n;++i)out[i]=std::fma(a[i],b[i],c[i]);return true; \
++}
++SIMD_NEON_FP(float,f32,4)
++SIMD_NEON_FP(double,f64,2)
++#undef SIMD_NEON_FP
++#define SIMD_NEON_CMP(T,S,U,US,N) \
++template<compare_op Op> bool neon_compare(const T* a,const T* b,T* out,std::size_t n)noexcept { \
++    std::size_t i=0;for(;n-i>=N;i+=N){auto x=vld1q_##S(a+i),y=vld1q_##S(b+i);auto m=vceqq_##S(x,y); \
++        if constexpr(Op==compare_op::ne)m=veorq_##US(m,vdupq_n_##US(std::numeric_limits<U>::max())); \
++        else if constexpr(Op==compare_op::lt)m=vcltq_##S(x,y); \
++        else if constexpr(Op==compare_op::le)m=vcleq_##S(x,y); \
++        else if constexpr(Op==compare_op::gt)m=vcgtq_##S(x,y); \
++        else if constexpr(Op==compare_op::ge)m=vcgeq_##S(x,y); \
++        std::array<U,N> tmp;vst1q_##US(tmp.data(),m);std::memcpy(out+i,tmp.data(),16);} \
++    for(;i<n;++i)out[i]=truth<T>(scalar_compare<Op>(a[i],b[i]));return true; \
++}
++SIMD_NEON_CMP(std::int8_t,s8,std::uint8_t,u8,16)
++SIMD_NEON_CMP(std::uint8_t,u8,std::uint8_t,u8,16)
++SIMD_NEON_CMP(std::int16_t,s16,std::uint16_t,u16,8)
++SIMD_NEON_CMP(std::uint16_t,u16,std::uint16_t,u16,8)
++SIMD_NEON_CMP(std::int32_t,s32,std::uint32_t,u32,4)
++SIMD_NEON_CMP(std::uint32_t,u32,std::uint32_t,u32,4)
++SIMD_NEON_CMP(std::int64_t,s64,std::uint64_t,u64,2)
++SIMD_NEON_CMP(std::uint64_t,u64,std::uint64_t,u64,2)
++SIMD_NEON_CMP(float,f32,std::uint32_t,u32,4)
++SIMD_NEON_CMP(double,f64,std::uint64_t,u64,2)
++#undef SIMD_NEON_CMP
++#define SIMD_NEON_SUM(T,S,N) \
++inline bool neon_sum(const T* in,std::size_t n,T& out)noexcept{ \
++    T r{};std::size_t i=0;for(;n-i>=N;i+=N)r=detail::add(r,vaddvq_##S(vld1q_##S(in+i))); \
++    for(;i<n;++i)r=detail::add(r,in[i]);out=r;return true;}
++SIMD_NEON_SUM(std::int8_t,s8,16)
++SIMD_NEON_SUM(std::uint8_t,u8,16)
++SIMD_NEON_SUM(std::int16_t,s16,8)
++SIMD_NEON_SUM(std::uint16_t,u16,8)
++SIMD_NEON_SUM(std::int32_t,s32,4)
++SIMD_NEON_SUM(std::uint32_t,u32,4)
++SIMD_NEON_SUM(std::int64_t,s64,2)
++SIMD_NEON_SUM(std::uint64_t,u64,2)
++SIMD_NEON_SUM(float,f32,4)
++SIMD_NEON_SUM(double,f64,2)
++#undef SIMD_NEON_SUM
++inline std::size_t neon_bytes(const std::uint8_t* p,std::size_t n,std::uint8_t needle,bool count)noexcept {
++    std::size_t i=0,total=0;auto key=vdupq_n_u8(needle);
++    for(;n-i>=16;i+=16){
++        auto m=vceqq_u8(vld1q_u8(p+i),key);
++        if(count)total+=vaddvq_u8(vshrq_n_u8(m,7));
++        else if(vmaxvq_u8(m)){std::array<std::uint8_t,16> x;vst1q_u8(x.data(),m);
++            for(std::size_t j=0;j<16;++j)if(x[j])return i+j;}
++    }
++    for(;i<n;++i)if(p[i]==needle){if(!count)return i;++total;}
++    return count?total:n;
++}
++} // namespace simdette::detail::native
++#endif
+diff --git a/leadstone/Simdette/include/simdette/arch/native/rvv.hpp b/leadstone/Simdette/include/simdette/arch/native/rvv.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..f3a3c97a472eb0d649e657aca7e524854d87f739
+--- /dev/null
++++ b/leadstone/Simdette/include/simdette/arch/native/rvv.hpp
+@@ -0,0 +1,179 @@
++#pragma once
++#include "simdette/arch/native/common.hpp"
++#if defined(SIMDETTE_ARCH_RVV) && !defined(SIMDETTE_FORCE_PORTABLE) && defined(__riscv_v_intrinsic) && __riscv_v_intrinsic >= 12000
++# include <riscv_vector.h>
++# define SIMDETTE_NATIVE_RVV 1
++# define SIMDETTE_RVV_INTRINSICS 1
++namespace simdette::detail::native {
++// RVV m1: actual VL is selected on every iteration, not assumed equal to
++// VLMAX. All vector types stay local to the function.
++#define SIMD_RVV_INT(T,S,B,DIV,REM,MIN,MAX,SADD,SSUB,LT,LE) \
++template<binary_op Op> bool rvv_binary(const T* a,const T* b,T* out,std::size_t n)noexcept{ \
++    for(std::size_t i=0;i<n;){auto vl=__riscv_vsetvl_e##B##m1(n-i); \
++        auto x=__riscv_vle##B##_v_##S##m1(a+i,vl),y=__riscv_vle##B##_v_##S##m1(b+i,vl);auto z=x; \
++        if constexpr(Op==binary_op::add)z=__riscv_vadd_vv_##S##m1(x,y,vl); \
++        else if constexpr(Op==binary_op::sub)z=__riscv_vsub_vv_##S##m1(x,y,vl); \
++        else if constexpr(Op==binary_op::mul)z=__riscv_vmul_vv_##S##m1(x,y,vl); \
++        else if constexpr(Op==binary_op::div||Op==binary_op::rem){ \
++            if constexpr(Op==binary_op::div)z=__riscv_##DIV##_vv_##S##m1(x,y,vl); \
++            else z=__riscv_##REM##_vv_##S##m1(x,y,vl); \
++            z=__riscv_vmerge_vxm_##S##m1(z,T{},__riscv_vmseq_vx_##S##m1_b##B(y,T{},vl),vl); \
++        } else if constexpr(Op==binary_op::bit_and)z=__riscv_vand_vv_##S##m1(x,y,vl); \
++        else if constexpr(Op==binary_op::bit_or)z=__riscv_vor_vv_##S##m1(x,y,vl); \
++        else if constexpr(Op==binary_op::bit_xor)z=__riscv_vxor_vv_##S##m1(x,y,vl); \
++        else if constexpr(Op==binary_op::min)z=__riscv_##MIN##_vv_##S##m1(x,y,vl); \
++        else if constexpr(Op==binary_op::max)z=__riscv_##MAX##_vv_##S##m1(x,y,vl); \
++        else if constexpr(Op==binary_op::sat_add)z=__riscv_##SADD##_vv_##S##m1(x,y,vl); \
++        else if constexpr(Op==binary_op::sat_sub)z=__riscv_##SSUB##_vv_##S##m1(x,y,vl); \
++        __riscv_vse##B##_v_##S##m1(out+i,z,vl);i+=vl;}return true;} \
++template<compare_op Op> bool rvv_compare(const T* a,const T* b,T* out,std::size_t n)noexcept{ \
++    for(std::size_t i=0;i<n;){auto vl=__riscv_vsetvl_e##B##m1(n-i); \
++        auto x=__riscv_vle##B##_v_##S##m1(a+i,vl),y=__riscv_vle##B##_v_##S##m1(b+i,vl); \
++        auto m=__riscv_vmseq_vv_##S##m1_b##B(x,y,vl); \
++        if constexpr(Op==compare_op::ne)m=__riscv_vmsne_vv_##S##m1_b##B(x,y,vl); \
++        else if constexpr(Op==compare_op::lt)m=__riscv_##LT##_vv_##S##m1_b##B(x,y,vl); \
++        else if constexpr(Op==compare_op::le)m=__riscv_##LE##_vv_##S##m1_b##B(x,y,vl); \
++        else if constexpr(Op==compare_op::gt)m=__riscv_##LT##_vv_##S##m1_b##B(y,x,vl); \
++        else if constexpr(Op==compare_op::ge)m=__riscv_##LE##_vv_##S##m1_b##B(y,x,vl); \
++        auto z=__riscv_vmerge_vxm_##S##m1(__riscv_vmv_v_x_##S##m1(T{},vl),truth<T>(true),m,vl); \
++        __riscv_vse##B##_v_##S##m1(out+i,z,vl);i+=vl;}return true;}
++SIMD_RVV_INT(std::int8_t,i8,8,vdiv,vrem,vmin,vmax,vsadd,vssub,vmslt,vmsle)
++SIMD_RVV_INT(std::uint8_t,u8,8,vdivu,vremu,vminu,vmaxu,vsaddu,vssubu,vmsltu,vmsleu)
++SIMD_RVV_INT(std::int16_t,i16,16,vdiv,vrem,vmin,vmax,vsadd,vssub,vmslt,vmsle)
++SIMD_RVV_INT(std::uint16_t,u16,16,vdivu,vremu,vminu,vmaxu,vsaddu,vssubu,vmsltu,vmsleu)
++SIMD_RVV_INT(std::int32_t,i32,32,vdiv,vrem,vmin,vmax,vsadd,vssub,vmslt,vmsle)
++SIMD_RVV_INT(std::uint32_t,u32,32,vdivu,vremu,vminu,vmaxu,vsaddu,vssubu,vmsltu,vmsleu)
++#if defined(__riscv_v_elen) && __riscv_v_elen >= 64
++SIMD_RVV_INT(std::int64_t,i64,64,vdiv,vrem,vmin,vmax,vsadd,vssub,vmslt,vmsle)
++SIMD_RVV_INT(std::uint64_t,u64,64,vdivu,vremu,vminu,vmaxu,vsaddu,vssubu,vmsltu,vmsleu)
++#endif
++#undef SIMD_RVV_INT
++#define SIMD_RVV_FP(T,S,B) \
++template<binary_op Op> bool rvv_binary(const T* a,const T* b,T* out,std::size_t n)noexcept{ \
++    if constexpr(!valid_binary<Op,T>||bit_op<T>(Op))return false;else{ \
++    for(std::size_t i=0;i<n;){auto vl=__riscv_vsetvl_e##B##m1(n-i); \
++        auto x=__riscv_vle##B##_v_##S##m1(a+i,vl),y=__riscv_vle##B##_v_##S##m1(b+i,vl);auto z=x; \
++        if constexpr(Op==binary_op::add)z=__riscv_vfadd_vv_##S##m1(x,y,vl); \
++        else if constexpr(Op==binary_op::sub)z=__riscv_vfsub_vv_##S##m1(x,y,vl); \
++        else if constexpr(Op==binary_op::mul)z=__riscv_vfmul_vv_##S##m1(x,y,vl); \
++        else if constexpr(Op==binary_op::div)z=__riscv_vfdiv_vv_##S##m1(x,y,vl); \
++        else if constexpr(Op==binary_op::min)z=__riscv_vmerge_vvm_##S##m1(y,x,__riscv_vmflt_vv_##S##m1_b##B(x,y,vl),vl); \
++        else if constexpr(Op==binary_op::max)z=__riscv_vmerge_vvm_##S##m1(y,x,__riscv_vmflt_vv_##S##m1_b##B(y,x,vl),vl); \
++        __riscv_vse##B##_v_##S##m1(out+i,z,vl);i+=vl;}return true;}} \
++template<compare_op Op> bool rvv_compare(const T* a,const T* b,T* out,std::size_t n)noexcept{ \
++    for(std::size_t i=0;i<n;){auto vl=__riscv_vsetvl_e##B##m1(n-i); \
++        auto x=__riscv_vle##B##_v_##S##m1(a+i,vl),y=__riscv_vle##B##_v_##S##m1(b+i,vl); \
++        auto m=__riscv_vmfeq_vv_##S##m1_b##B(x,y,vl); \
++        if constexpr(Op==compare_op::ne)m=__riscv_vmfne_vv_##S##m1_b##B(x,y,vl); \
++        else if constexpr(Op==compare_op::lt)m=__riscv_vmflt_vv_##S##m1_b##B(x,y,vl); \
++        else if constexpr(Op==compare_op::le)m=__riscv_vmfle_vv_##S##m1_b##B(x,y,vl); \
++        else if constexpr(Op==compare_op::gt)m=__riscv_vmflt_vv_##S##m1_b##B(y,x,vl); \
++        else if constexpr(Op==compare_op::ge)m=__riscv_vmfle_vv_##S##m1_b##B(y,x,vl); \
++        auto z=__riscv_vfmerge_vfm_##S##m1(__riscv_vfmv_v_f_##S##m1(T{},vl),truth<T>(true),m,vl); \
++        __riscv_vse##B##_v_##S##m1(out+i,z,vl);i+=vl;}return true;} \
++inline bool rvv_fma(const T* a,const T* b,const T* c,T* out,std::size_t n)noexcept{ \
++    for(std::size_t i=0;i<n;){auto vl=__riscv_vsetvl_e##B##m1(n-i); \
++        auto z=__riscv_vfmacc_vv_##S##m1(__riscv_vle##B##_v_##S##m1(c+i,vl),__riscv_vle##B##_v_##S##m1(a+i,vl),__riscv_vle##B##_v_##S##m1(b+i,vl),vl); \
++        __riscv_vse##B##_v_##S##m1(out+i,z,vl);i+=vl;}return true;}
++#if defined(__riscv_v_elen_fp) && __riscv_v_elen_fp >= 32
++SIMD_RVV_FP(float,f32,32)
++#endif
++#if defined(__riscv_v_elen_fp) && __riscv_v_elen_fp >= 64
++SIMD_RVV_FP(double,f64,64)
++#endif
++#undef SIMD_RVV_FP
++#define SIMD_RVV_SUM_INT(T,S,B) \
++inline bool rvv_sum(const T* a,std::size_t n,T& out)noexcept{ \
++    T r{};for(std::size_t i=0;i<n;){auto vl=__riscv_vsetvl_e##B##m1(n-i); \
++        auto v=__riscv_vle##B##_v_##S##m1(a+i,vl); \
++        auto z=__riscv_vredsum_vs_##S##m1_##S##m1(v,__riscv_vmv_v_x_##S##m1(r,1),vl); \
++        r=__riscv_vmv_x_s_##S##m1_##S(z);i+=vl;}out=r;return true;}
++SIMD_RVV_SUM_INT(std::int8_t,i8,8)
++SIMD_RVV_SUM_INT(std::uint8_t,u8,8)
++SIMD_RVV_SUM_INT(std::int16_t,i16,16)
++SIMD_RVV_SUM_INT(std::uint16_t,u16,16)
++SIMD_RVV_SUM_INT(std::int32_t,i32,32)
++SIMD_RVV_SUM_INT(std::uint32_t,u32,32)
++#if defined(__riscv_v_elen) && __riscv_v_elen>=64
++SIMD_RVV_SUM_INT(std::int64_t,i64,64)
++SIMD_RVV_SUM_INT(std::uint64_t,u64,64)
++#endif
++#undef SIMD_RVV_SUM_INT
++#define SIMD_RVV_SUM_FP(T,S,B) \
++inline bool rvv_sum(const T* a,std::size_t n,T& out)noexcept{ \
++    T r{};for(std::size_t i=0;i<n;){auto vl=__riscv_vsetvl_e##B##m1(n-i); \
++        auto v=__riscv_vle##B##_v_##S##m1(a+i,vl); \
++        auto z=__riscv_vfredusum_vs_##S##m1_##S##m1(v,__riscv_vfmv_v_f_##S##m1(r,1),vl); \
++        r=__riscv_vfmv_f_s_##S##m1_##S(z);i+=vl;}out=r;return true;}
++#if defined(__riscv_v_elen_fp) && __riscv_v_elen_fp>=32
++SIMD_RVV_SUM_FP(float,f32,32)
++#endif
++#if defined(__riscv_v_elen_fp) && __riscv_v_elen_fp>=64
++SIMD_RVV_SUM_FP(double,f64,64)
++#endif
++#undef SIMD_RVV_SUM_FP
++#define SIMD_RVV_FILTER(T,S,B,CMP) \
++inline bool rvv_filter_equal(const T* a,std::size_t n,T needle,T* out,std::size_t cap,std::size_t& written,std::size_t& matched)noexcept{ \
++    written=matched=0;for(std::size_t i=0;i<n;){auto vl=__riscv_vsetvl_e##B##m1(n-i);auto x=__riscv_vle##B##_v_##S##m1(a+i,vl); \
++        auto m=__riscv_##CMP##_##S##m1_b##B(x,needle,vl);auto c=__riscv_vcpop_m_b##B(m,vl);matched+=c; \
++        auto w=std::min<std::size_t>(c,cap-written);if(w){auto packed=__riscv_vcompress_vm_##S##m1(x,m,vl); \
++            __riscv_vse##B##_v_##S##m1(out+written,packed,w);written+=w;}i+=vl;}return true;}
++SIMD_RVV_FILTER(std::int8_t,i8,8,vmseq_vx)
++SIMD_RVV_FILTER(std::uint8_t,u8,8,vmseq_vx)
++SIMD_RVV_FILTER(std::int16_t,i16,16,vmseq_vx)
++SIMD_RVV_FILTER(std::uint16_t,u16,16,vmseq_vx)
++SIMD_RVV_FILTER(std::int32_t,i32,32,vmseq_vx)
++SIMD_RVV_FILTER(std::uint32_t,u32,32,vmseq_vx)
++#if defined(__riscv_v_elen) && __riscv_v_elen>=64
++SIMD_RVV_FILTER(std::int64_t,i64,64,vmseq_vx)
++SIMD_RVV_FILTER(std::uint64_t,u64,64,vmseq_vx)
++#endif
++#if defined(__riscv_v_elen_fp) && __riscv_v_elen_fp>=32
++SIMD_RVV_FILTER(float,f32,32,vmfeq_vf)
++#endif
++#if defined(__riscv_v_elen_fp) && __riscv_v_elen_fp>=64
++SIMD_RVV_FILTER(double,f64,64,vmfeq_vf)
++#endif
++#undef SIMD_RVV_FILTER
++// RVV indexed instructions consume byte offsets, so reject a source whose
++// valid element indices cannot be scaled into the chosen index SEW. That
++// case takes the portable path before any write occurs.
++#define SIMD_RVV_INDEXED(T,S,U,B,SHIFT,MERGE) \
++inline bool rvv_gather(const T* src,std::size_t src_n,const U* ix,std::size_t n,T fill,T* out,U* valid,std::size_t& count)noexcept{ \
++    if(!src_n||src_n-1>std::numeric_limits<U>::max()/sizeof(T))return false;count=0; \
++    for(std::size_t i=0;i<n;){auto vl=__riscv_vsetvl_e##B##m1(n-i);auto v=__riscv_vle##B##_v_u##B##m1(ix+i,vl); \
++        auto m=__riscv_vmsltu_vx_u##B##m1_b##B(v,static_cast<U>(src_n),vl); \
++        auto offsets=__riscv_vsll_vx_u##B##m1(v,SHIFT,vl);auto x=__riscv_vluxei##B##_v_##S##m1_m(m,src,offsets,vl); \
++        auto missing=__riscv_vmnot_m_b##B(m,vl); \
++        __riscv_vse##B##_v_##S##m1(out+i,__riscv_##MERGE##_##S##m1(x,fill,missing,vl),vl); \
++        if(valid){auto bits=__riscv_vmerge_vxm_u##B##m1(__riscv_vmv_v_x_u##B##m1(U{},vl),std::numeric_limits<U>::max(),m,vl); \
++            __riscv_vse##B##_v_u##B##m1(valid+i,bits,vl);}count+=__riscv_vcpop_m_b##B(m,vl);i+=vl;}return true;} \
++inline bool rvv_scatter(T* dst,std::size_t dst_n,const U* ix,const T* values,std::size_t n,bool,std::size_t& count)noexcept{ \
++    if(!dst_n||dst_n-1>std::numeric_limits<U>::max()/sizeof(T))return false;count=0; \
++    for(std::size_t i=0;i<n;){auto vl=__riscv_vsetvl_e##B##m1(n-i);auto v=__riscv_vle##B##_v_u##B##m1(ix+i,vl); \
++        auto m=__riscv_vmsltu_vx_u##B##m1_b##B(v,static_cast<U>(dst_n),vl);auto offsets=__riscv_vsll_vx_u##B##m1(v,SHIFT,vl); \
++        __riscv_vsoxei##B##_v_##S##m1_m(m,dst,offsets,__riscv_vle##B##_v_##S##m1(values+i,vl),vl); \
++        count+=__riscv_vcpop_m_b##B(m,vl);i+=vl;}return true;}
++SIMD_RVV_INDEXED(std::int32_t,i32,std::uint32_t,32,2,vmerge_vxm)
++SIMD_RVV_INDEXED(std::uint32_t,u32,std::uint32_t,32,2,vmerge_vxm)
++#if defined(__riscv_v_elen_fp) && __riscv_v_elen_fp>=32
++SIMD_RVV_INDEXED(float,f32,std::uint32_t,32,2,vfmerge_vfm)
++#endif
++#if defined(__riscv_v_elen) && __riscv_v_elen>=64
++SIMD_RVV_INDEXED(std::int64_t,i64,std::uint64_t,64,3,vmerge_vxm)
++SIMD_RVV_INDEXED(std::uint64_t,u64,std::uint64_t,64,3,vmerge_vxm)
++#endif
++#if defined(__riscv_v_elen_fp) && __riscv_v_elen_fp>=64
++SIMD_RVV_INDEXED(double,f64,std::uint64_t,64,3,vfmerge_vfm)
++#endif
++#undef SIMD_RVV_INDEXED
++inline std::size_t rvv_bytes(const std::uint8_t* p,std::size_t n,std::uint8_t needle,bool count)noexcept{
++    std::size_t total=0;for(std::size_t i=0;i<n;){auto vl=__riscv_vsetvl_e8m1(n-i);
++        auto m=__riscv_vmseq_vx_u8m1_b8(__riscv_vle8_v_u8m1(p+i,vl),needle,vl);
++        if(count)total+=__riscv_vcpop_m_b8(m,vl);
++        else{auto first=__riscv_vfirst_m_b8(m,vl);if(first>=0)return i+static_cast<std::size_t>(first);}
++        i+=vl;
++    }return count?total:n;
++}
++} // namespace simdette::detail::native
++#endif
+diff --git a/leadstone/Simdette/include/simdette/arch/native/sve.hpp b/leadstone/Simdette/include/simdette/arch/native/sve.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..9cdebd114b3c8fc5b7abfbc14e1674fd913ebb34
+--- /dev/null
++++ b/leadstone/Simdette/include/simdette/arch/native/sve.hpp
+@@ -0,0 +1,152 @@
++#pragma once
++#include "simdette/arch/native/common.hpp"
++#if defined(SIMDETTE_ARCH_SVE) && !defined(SIMDETTE_FORCE_PORTABLE)
++# include <arm_sve.h>
++# define SIMDETTE_NATIVE_SVE 1
++namespace simdette::detail::native {
++// Sizeless SVE registers remain local variables, never members. Every load
++// and store is explicitly predicated, including unaligned partial tails.
++#define SIMD_SVE_LOOP(T,S,B) \
++    std::size_t i=0;for(;i<n;){auto pg=svwhilelt_b##B(std::uint64_t(0),std::uint64_t(n-i)); \
++    auto x=svld1_##S(pg,a+i),y=svld1_##S(pg,b+i);auto z=x;
++#define SIMD_SVE_FINISH(T,S) \
++    svst1_##S(pg,out+i,z);i+=std::min<std::size_t>(svcntb()/sizeof(T),n-i);}return true;
++#define SIMD_SVE_INT_COMMON(S) \
++    if constexpr(Op==binary_op::add)z=svadd_##S##_x(pg,x,y); \
++    else if constexpr(Op==binary_op::sub)z=svsub_##S##_x(pg,x,y); \
++    else if constexpr(Op==binary_op::mul)z=svmul_##S##_x(pg,x,y); \
++    else if constexpr(Op==binary_op::bit_and)z=svand_##S##_x(pg,x,y); \
++    else if constexpr(Op==binary_op::bit_or)z=svorr_##S##_x(pg,x,y); \
++    else if constexpr(Op==binary_op::bit_xor)z=sveor_##S##_x(pg,x,y); \
++    else if constexpr(Op==binary_op::min)z=svmin_##S##_x(pg,x,y); \
++    else if constexpr(Op==binary_op::max)z=svmax_##S##_x(pg,x,y); \
++    else if constexpr(Op==binary_op::sat_add)z=svqadd_##S(x,y); \
++    else if constexpr(Op==binary_op::sat_sub)z=svqsub_##S(x,y);
++#define SIMD_SVE_SMALL(T,S,B) \
++template<binary_op Op> bool sve_binary(const T* a,const T* b,T* out,std::size_t n)noexcept{ \
++    if constexpr(Op==binary_op::div||Op==binary_op::rem)return false;else{SIMD_SVE_LOOP(T,S,B) SIMD_SVE_INT_COMMON(S) SIMD_SVE_FINISH(T,S)}}
++SIMD_SVE_SMALL(std::int8_t,s8,8)
++SIMD_SVE_SMALL(std::uint8_t,u8,8)
++SIMD_SVE_SMALL(std::int16_t,s16,16)
++SIMD_SVE_SMALL(std::uint16_t,u16,16)
++#undef SIMD_SVE_SMALL
++#define SIMD_SVE_WIDE(T,S,B) \
++template<binary_op Op> bool sve_binary(const T* a,const T* b,T* out,std::size_t n)noexcept{ \
++    if constexpr(Op==binary_op::rem)return false;else{SIMD_SVE_LOOP(T,S,B) SIMD_SVE_INT_COMMON(S) \
++    else if constexpr(Op==binary_op::div){auto nz=svcmpne_n_##S(pg,y,0);z=svdiv_##S##_z(nz,x,y);} \
++    SIMD_SVE_FINISH(T,S)}}
++SIMD_SVE_WIDE(std::int32_t,s32,32)
++SIMD_SVE_WIDE(std::uint32_t,u32,32)
++SIMD_SVE_WIDE(std::int64_t,s64,64)
++SIMD_SVE_WIDE(std::uint64_t,u64,64)
++#undef SIMD_SVE_WIDE
++#undef SIMD_SVE_INT_COMMON
++#define SIMD_SVE_FP(T,S,B) \
++template<binary_op Op> bool sve_binary(const T* a,const T* b,T* out,std::size_t n)noexcept{ \
++    if constexpr(!valid_binary<Op,T>||bit_op<T>(Op))return false;else{SIMD_SVE_LOOP(T,S,B) \
++    if constexpr(Op==binary_op::add)z=svadd_##S##_x(pg,x,y); \
++    else if constexpr(Op==binary_op::sub)z=svsub_##S##_x(pg,x,y); \
++    else if constexpr(Op==binary_op::mul)z=svmul_##S##_x(pg,x,y); \
++    else if constexpr(Op==binary_op::div)z=svdiv_##S##_x(pg,x,y); \
++    else if constexpr(Op==binary_op::min)z=svsel_##S(svcmplt_##S(pg,x,y),x,y); \
++    else if constexpr(Op==binary_op::max)z=svsel_##S(svcmpgt_##S(pg,x,y),x,y); \
++    SIMD_SVE_FINISH(T,S)}} \
++inline bool sve_fma(const T* a,const T* b,const T* c,T* out,std::size_t n)noexcept{ \
++    for(std::size_t i=0;i<n;){auto pg=svwhilelt_b##B(std::uint64_t(0),std::uint64_t(n-i)); \
++        auto z=svmla_##S##_x(pg,svld1_##S(pg,c+i),svld1_##S(pg,a+i),svld1_##S(pg,b+i)); \
++        svst1_##S(pg,out+i,z);i+=std::min<std::size_t>(svcntb()/sizeof(T),n-i);}return true;}
++SIMD_SVE_FP(float,f32,32)
++SIMD_SVE_FP(double,f64,64)
++#undef SIMD_SVE_FP
++#undef SIMD_SVE_LOOP
++#undef SIMD_SVE_FINISH
++#define SIMD_SVE_CMP(T,S,B) \
++template<compare_op Op> bool sve_compare(const T* a,const T* b,T* out,std::size_t n)noexcept{ \
++    for(std::size_t i=0;i<n;){auto pg=svwhilelt_b##B(std::uint64_t(0),std::uint64_t(n-i)); \
++        auto x=svld1_##S(pg,a+i),y=svld1_##S(pg,b+i);auto m=svcmpeq_##S(pg,x,y); \
++        if constexpr(Op==compare_op::ne)m=svcmpne_##S(pg,x,y); \
++        else if constexpr(Op==compare_op::lt)m=svcmplt_##S(pg,x,y); \
++        else if constexpr(Op==compare_op::le)m=svcmple_##S(pg,x,y); \
++        else if constexpr(Op==compare_op::gt)m=svcmpgt_##S(pg,x,y); \
++        else if constexpr(Op==compare_op::ge)m=svcmpge_##S(pg,x,y); \
++        auto z=svsel_##S(m,svdup_n_##S(truth<T>(true)),svdup_n_##S(T{})); \
++        svst1_##S(pg,out+i,z);i+=std::min<std::size_t>(svcntb()/sizeof(T),n-i);}return true;}
++SIMD_SVE_CMP(std::int8_t,s8,8)
++SIMD_SVE_CMP(std::uint8_t,u8,8)
++SIMD_SVE_CMP(std::int16_t,s16,16)
++SIMD_SVE_CMP(std::uint16_t,u16,16)
++SIMD_SVE_CMP(std::int32_t,s32,32)
++SIMD_SVE_CMP(std::uint32_t,u32,32)
++SIMD_SVE_CMP(std::int64_t,s64,64)
++SIMD_SVE_CMP(std::uint64_t,u64,64)
++SIMD_SVE_CMP(float,f32,32)
++SIMD_SVE_CMP(double,f64,64)
++#undef SIMD_SVE_CMP
++#define SIMD_SVE_SUM(T,S,B) \
++inline bool sve_sum(const T* a,std::size_t n,T& out)noexcept{ \
++    T r{};for(std::size_t i=0;i<n;){auto pg=svwhilelt_b##B(std::uint64_t(0),std::uint64_t(n-i)); \
++        r=detail::add(r,static_cast<T>(svaddv_##S(pg,svld1_##S(pg,a+i)))); \
++        i+=std::min<std::size_t>(svcntb()/sizeof(T),n-i);}out=r;return true;}
++SIMD_SVE_SUM(std::int8_t,s8,8)
++SIMD_SVE_SUM(std::uint8_t,u8,8)
++SIMD_SVE_SUM(std::int16_t,s16,16)
++SIMD_SVE_SUM(std::uint16_t,u16,16)
++SIMD_SVE_SUM(std::int32_t,s32,32)
++SIMD_SVE_SUM(std::uint32_t,u32,32)
++SIMD_SVE_SUM(std::int64_t,s64,64)
++SIMD_SVE_SUM(std::uint64_t,u64,64)
++SIMD_SVE_SUM(float,f32,32)
++SIMD_SVE_SUM(double,f64,64)
++#undef SIMD_SVE_SUM
++// SVE COMPACT operates on 32/64-bit elements; narrow types use the stable
++// portable compression implementation. Count all matches even after capacity.
++#define SIMD_SVE_FILTER(T,S,B) \
++inline bool sve_filter_equal(const T* a,std::size_t n,T needle,T* out,std::size_t cap,std::size_t& written,std::size_t& matched)noexcept{ \
++    written=matched=0;for(std::size_t i=0;i<n;){auto pg=svwhilelt_b##B(std::uint64_t(0),std::uint64_t(n-i)); \
++        auto x=svld1_##S(pg,a+i);auto m=svcmpeq_n_##S(pg,x,needle); \
++        auto c=static_cast<std::size_t>(svcntp_b##B(pg,m));matched+=c;auto w=std::min(c,cap-written); \
++        if(w){auto store_pg=svwhilelt_b##B(std::uint64_t(0),std::uint64_t(w));svst1_##S(store_pg,out+written,svcompact_##S(m,x));written+=w;} \
++        i+=std::min<std::size_t>(svcntb()/sizeof(T),n-i);}return true;}
++SIMD_SVE_FILTER(std::int32_t,s32,32)
++SIMD_SVE_FILTER(std::uint32_t,u32,32)
++SIMD_SVE_FILTER(std::int64_t,s64,64)
++SIMD_SVE_FILTER(std::uint64_t,u64,64)
++SIMD_SVE_FILTER(float,f32,32)
++SIMD_SVE_FILTER(double,f64,64)
++#undef SIMD_SVE_FILTER
++// Element-indexed gathers: predicated invalid addresses are never accessed.
++// Scatter requires the caller's unique-index promise (SVE duplicate stores
++// are unordered). The public ordered policy uses the reference path.
++#define SIMD_SVE_INDEXED(T,S,U,B) \
++inline bool sve_gather(const T* src,std::size_t src_n,const U* ix,std::size_t n,T fill,T* out,U* valid,std::size_t& count)noexcept{ \
++    if(!src_n)return false;count=0; \
++    for(std::size_t i=0;i<n;){auto pg=svwhilelt_b##B(std::uint64_t(0),std::uint64_t(n-i));auto v=svld1_u##B(pg,ix+i); \
++        auto m=src_n>std::numeric_limits<U>::max()?pg:svcmplt_n_u##B(pg,v,static_cast<U>(src_n)); \
++        auto x=svld1_gather_u##B##index_##S(m,src,v);svst1_##S(pg,out+i,svsel_##S(m,x,svdup_n_##S(fill))); \
++        if(valid)svst1_u##B(pg,valid+i,svsel_u##B(m,svdup_n_u##B(std::numeric_limits<U>::max()),svdup_n_u##B(0))); \
++        count+=svcntp_b##B(pg,m);i+=std::min<std::size_t>(svcntb()/sizeof(T),n-i);}return true;} \
++inline bool sve_scatter(T* dst,std::size_t dst_n,const U* ix,const T* values,std::size_t n,bool unique,std::size_t& count)noexcept{ \
++    if(!unique||!dst_n)return false;count=0; \
++    for(std::size_t i=0;i<n;){auto pg=svwhilelt_b##B(std::uint64_t(0),std::uint64_t(n-i));auto v=svld1_u##B(pg,ix+i); \
++        auto m=dst_n>std::numeric_limits<U>::max()?pg:svcmplt_n_u##B(pg,v,static_cast<U>(dst_n)); \
++        svst1_scatter_u##B##index_##S(m,dst,v,svld1_##S(pg,values+i)); \
++        count+=svcntp_b##B(pg,m);i+=std::min<std::size_t>(svcntb()/sizeof(T),n-i);}return true;}
++SIMD_SVE_INDEXED(std::int32_t,s32,std::uint32_t,32)
++SIMD_SVE_INDEXED(std::uint32_t,u32,std::uint32_t,32)
++SIMD_SVE_INDEXED(float,f32,std::uint32_t,32)
++SIMD_SVE_INDEXED(std::int64_t,s64,std::uint64_t,64)
++SIMD_SVE_INDEXED(std::uint64_t,u64,std::uint64_t,64)
++SIMD_SVE_INDEXED(double,f64,std::uint64_t,64)
++#undef SIMD_SVE_INDEXED
++inline std::size_t sve_bytes(const std::uint8_t* p,std::size_t n,std::uint8_t needle,bool count)noexcept{
++    std::size_t total=0;
++    for(std::size_t i=0;i<n;){auto pg=svwhilelt_b8(std::uint64_t(0),std::uint64_t(n-i));
++        auto m=svcmpeq_n_u8(pg,svld1_u8(pg,p+i),needle);
++        if(count)total+=svcntp_b8(pg,m);
++        else if(svptest_any(pg,m))return i+svcntp_b8(pg,svbrkb_b_z(pg,m));
++        i+=std::min<std::size_t>(svcntb(),n-i);
++    }
++    return count?total:n;
++}
++} // namespace simdette::detail::native
++#endif
+diff --git a/leadstone/Simdette/include/simdette/arch/scalable.hpp b/leadstone/Simdette/include/simdette/arch/scalable.hpp
+index 15bac8149da40a7c7dc32529954d4fda7c25be4a..878f6b72ed7ac19723974d57f3e6e5a92e06d9e3 100644
+--- a/leadstone/Simdette/include/simdette/arch/scalable.hpp
++++ b/leadstone/Simdette/include/simdette/arch/scalable.hpp
+@@ -1,18 +1,23 @@
+ #pragma once
+ #include "simdette/algorithm/range.hpp"
+-#if defined(SIMDETTE_ARCH_SVE)
+-# include <arm_sve.h>
+-#endif
+-#if defined(SIMDETTE_ARCH_RVV) && defined(__riscv_v_intrinsic) && __riscv_v_intrinsic >= 12000
+-# include <riscv_vector.h>
+-# define SIMDETTE_RVV_INTRINSICS 1
+-#endif
++#include "simdette/arch/native/kernels.hpp"
++
+ namespace simdette {
++// Availability describes compiled implementation, not hardware detection.
++template<class T,class A=default_arch> inline constexpr bool native_range_available=detail::native::available_type<T,A>;
++template<binary_op Op,class T,class A=default_arch> inline constexpr bool native_binary_available=
++    native_range_available<T,A> && detail::native::valid_binary<Op,T> &&
++    !(std::floating_point<T> && detail::native::bit_op<T>(Op)) &&
++    !(std::is_same_v<A,neon> && std::integral<T> &&
++      (Op==binary_op::div||Op==binary_op::rem||(Op==binary_op::mul&&sizeof(T)==8))) &&
++    !(detail::native::arm_scalable<A> && std::integral<T> &&
++      (Op==binary_op::rem||(Op==binary_op::div&&sizeof(T)<4)));
++
+ template<class A> [[nodiscard]] std::size_t native_vector_bytes()noexcept {
+-#if defined(SIMDETTE_ARCH_SVE)
+-    if constexpr(std::is_same_v<A,sve>||std::is_same_v<A,sve2>)return svcntb();
++#if defined(SIMDETTE_NATIVE_SVE)
++    if constexpr(detail::native::arm_scalable<A> && detail::native::byte_kernel_available<A>)return svcntb();
+ #endif
+-#if defined(SIMDETTE_RVV_INTRINSICS)
++#if defined(SIMDETTE_NATIVE_RVV)
+     if constexpr(std::is_same_v<A,rvv>)return __riscv_vsetvlmax_e8m1();
+ #endif
+     if constexpr(architecture_traits<A>::compiled && !architecture_traits<A>::scalable)return architecture_traits<A>::bytes;
+@@ -25,43 +30,70 @@ template<class T,class A=default_arch> [[nodiscard]] std::size_t native_lanes()n
+ template<class T,class A=default_arch,class F> void for_each_scalable_chunk(std::span<T> a,F&& f) {
+     auto w=native_lanes<T,A>();for(std::size_t i=0;i<a.size();){auto n=std::min(w,a.size()-i);f(a.subspan(i,n));i+=n;}
+ }
+-// Native predicated addition for the scalable backends (or same-semantics
+-// fixed-tile fallback). Exact input/output aliasing is safe.
+-template<class T,class A=default_arch> bool scalable_add(std::span<const T> a,std::span<const T> b,std::span<T> out)noexcept {
++
++// General length-agnostic range operation. SVE uses whilelt predicates;
++// RVV uses actual vsetvl results; NEON processes registers then scalar tail.
++// Exact in-place aliasing is safe; partial overlaps are not supported.
++template<binary_op Op,class T,class A=default_arch> requires detail::native::valid_binary<Op,T>
++bool scalable_binary(std::span<const T> a,std::span<const T> b,std::span<T> out)noexcept {
+     if(a.size()!=b.size()||a.size()!=out.size())return false;
+-#if defined(SIMDETTE_ARCH_SVE)
+-    if constexpr(std::is_same_v<A,sve>||std::is_same_v<A,sve2>) {
+-        if constexpr(std::is_same_v<T,float> || std::is_same_v<T,std::uint32_t>) {
+-            for(std::size_t i=0;i<a.size();){
+-                svbool_t pg=svwhilelt_b32(static_cast<std::uint64_t>(0),static_cast<std::uint64_t>(a.size()-i));
+-                if constexpr(std::is_same_v<T,float>)svst1_f32(pg,out.data()+i,svadd_f32_x(pg,svld1_f32(pg,a.data()+i),svld1_f32(pg,b.data()+i)));
+-                else svst1_u32(pg,out.data()+i,svadd_u32_x(pg,svld1_u32(pg,a.data()+i),svld1_u32(pg,b.data()+i)));
+-                i+=std::min<std::size_t>(svcntw(),a.size()-i);
+-            }
+-            return true;
+-        }
+-    }
+-#endif
+-#if defined(SIMDETTE_RVV_INTRINSICS)
+-    if constexpr(std::is_same_v<A,rvv> && std::is_same_v<T,std::uint32_t>){
+-        for(std::size_t i=0;i<a.size();){
+-            auto vl=__riscv_vsetvl_e32m1(a.size()-i);
+-            auto x=__riscv_vle32_v_u32m1(a.data()+i,vl),y=__riscv_vle32_v_u32m1(b.data()+i,vl);
+-            __riscv_vse32_v_u32m1(out.data()+i,__riscv_vadd_vv_u32m1(x,y,vl),vl);i+=vl;
+-        }
+-        return true;
+-    }
+-# if defined(__riscv_flen) && __riscv_flen>=32
+-    if constexpr(std::is_same_v<A,rvv> && std::is_same_v<T,float>){
+-        for(std::size_t i=0;i<a.size();){
+-            auto vl=__riscv_vsetvl_e32m1(a.size()-i);
+-            auto x=__riscv_vle32_v_f32m1(a.data()+i,vl),y=__riscv_vle32_v_f32m1(b.data()+i,vl);
+-            __riscv_vse32_v_f32m1(out.data()+i,__riscv_vfadd_vv_f32m1(x,y,vl),vl);i+=vl;
+-        }
+-        return true;
+-    }
+-# endif
+-#endif
+-    return transform_binary<T,A>(a,b,out,[](auto x,auto y){return x+y;});
++    if constexpr(native_range_available<T,A>)if(detail::native::binary<Op,T,A>(a.data(),b.data(),out.data(),a.size()))return true;
++    return transform_binary<T,A>(a,b,out,[](auto x,auto y){
++        if constexpr(Op==binary_op::add)return x+y;
++        else if constexpr(Op==binary_op::sub)return x-y;
++        else if constexpr(Op==binary_op::mul)return x*y;
++        else if constexpr(Op==binary_op::div)return x/y;
++        else if constexpr(Op==binary_op::rem)return x%y;
++        else if constexpr(Op==binary_op::bit_and)return x&y;
++        else if constexpr(Op==binary_op::bit_or)return x|y;
++        else if constexpr(Op==binary_op::bit_xor)return x^y;
++        else return x.zip(y,detail::native::scalar_binary<Op,T>);
++    });
++}
++#define SIMD_SCALABLE_BINARY(NAME,OP) \
++template<class T,class A=default_arch> requires detail::native::valid_binary<binary_op::OP,T> \
++bool scalable_##NAME(std::span<const T> a,std::span<const T> b,std::span<T> out)noexcept {return scalable_binary<binary_op::OP,T,A>(a,b,out);}
++SIMD_SCALABLE_BINARY(add,add)
++SIMD_SCALABLE_BINARY(sub,sub)
++SIMD_SCALABLE_BINARY(mul,mul)
++SIMD_SCALABLE_BINARY(div,div)
++SIMD_SCALABLE_BINARY(rem,rem)
++SIMD_SCALABLE_BINARY(bit_and,bit_and)
++SIMD_SCALABLE_BINARY(bit_or,bit_or)
++SIMD_SCALABLE_BINARY(bit_xor,bit_xor)
++SIMD_SCALABLE_BINARY(min,min)
++SIMD_SCALABLE_BINARY(max,max)
++SIMD_SCALABLE_BINARY(sat_add,sat_add)
++SIMD_SCALABLE_BINARY(sat_sub,sat_sub)
++#undef SIMD_SCALABLE_BINARY
++
++// Result contains the legacy all-bits-true T masks, never floating 1.0.
++template<compare_op Op,class T,class A=default_arch>
++bool scalable_compare(std::span<const T> a,std::span<const T> b,std::span<T> masks)noexcept {
++    if(a.size()!=b.size()||a.size()!=masks.size())return false;
++    if constexpr(native_range_available<T,A>)if(detail::native::compare<Op,T,A>(a.data(),b.data(),masks.data(),a.size()))return true;
++    return transform_binary<T,A>(a,b,masks,[](auto x,auto y){
++        if constexpr(Op==compare_op::eq)return x==y;
++        else if constexpr(Op==compare_op::ne)return x!=y;
++        else if constexpr(Op==compare_op::lt)return x<y;
++        else if constexpr(Op==compare_op::le)return x<=y;
++        else if constexpr(Op==compare_op::gt)return x>y;
++        else return x>=y;
++    });
++}
++template<std::floating_point T,class A=default_arch>
++bool scalable_fma(std::span<const T> a,std::span<const T> b,std::span<const T> c,std::span<T> out)noexcept{
++    if(a.size()!=b.size()||a.size()!=c.size()||a.size()!=out.size())return false;
++    if constexpr(native_range_available<T,A>)if(detail::native::fma<T,A>(a.data(),b.data(),c.data(),out.data(),a.size()))return true;
++    for(std::size_t i=0;i<a.size();++i)out[i]=std::fma(a[i],b[i],c[i]);
++    return true;
++}
++template<class T,class A=default_arch> [[nodiscard]] T scalable_sum_fast(std::span<const T> a)noexcept{
++    return sum_fast<T,A>(a);
++}
++template<class T,class A=default_arch> [[nodiscard]] compact_store_result scalable_filter_equal(std::span<const T> src,T needle,std::span<T> dst)noexcept{
++    std::size_t written=0,matched=0;
++    if(detail::native::filter_equal<T,A>(src.data(),src.size(),needle,dst.data(),dst.size(),written,matched))return {written,matched};
++    return filter<T,A>(src,dst,[needle](auto x){return equal(x,decltype(x)(needle));});
+ }
+ } // namespace simdette
+diff --git a/leadstone/Simdette/include/simdette/core/batch.hpp b/leadstone/Simdette/include/simdette/core/batch.hpp
+index 1a0639a389474f8af12b14b1a6d6f02ce4f2f529..9a521f2d7b5ba166820a24631c7c07ed864aa516 100644
+--- a/leadstone/Simdette/include/simdette/core/batch.hpp
++++ b/leadstone/Simdette/include/simdette/core/batch.hpp
+@@ -2,6 +2,7 @@
+ #include "simdette/setup/config.hpp"
+ #include "simdette/setup/detect_arch.hpp"
+ #include "simdette/core/lane.hpp"
++#include "simdette/arch/native/kernels.hpp"
+ #include <algorithm>
+ #include <array>
+ #include <bit>
+@@ -108,6 +109,10 @@ template<class T,class Arch=default_arch> struct batch {
+ #endif
+ #define SIMD_ARITH(OP,FN) \
+     [[nodiscard]] batch operator OP(batch const& b)const noexcept { \
++        if constexpr(detail::native::available_type<T,Arch>) { \
++            auto a=array(),c=b.array();array_type out{}; \
++            if(detail::native::binary<binary_op::FN,T,Arch>(a.data(),c.data(),out.data(),width))return from_array(out); \
++        } \
+         if constexpr(compiler_vector && std::is_floating_point_v<T>) return batch(value OP b.value); \
+         else { SIMD_UNSIGNED_ARITH(OP) return zip(b,detail::FN<T>); } \
+     }
+@@ -122,34 +127,48 @@ template<class T,class Arch=default_arch> struct batch {
+ #undef SIMD_ARITH
+ #undef SIMD_UNSIGNED_ARITH
+     [[nodiscard]] batch operator/(batch const& b)const noexcept {
++        if constexpr(detail::native::available_type<T,Arch>){auto a=array(),c=b.array();array_type out{};
++            if(detail::native::binary<binary_op::div,T,Arch>(a.data(),c.data(),out.data(),width))return from_array(out);}
+         if constexpr(compiler_vector && std::is_floating_point_v<T>)return batch(value/b.value);
+         else return zip(b,detail::div<T>);
+     }
+-    [[nodiscard]] batch operator%(batch const& b)const noexcept requires std::integral<T> {return zip(b,detail::rem<T>);}
+-#define SIMD_COMPARE(OP) \
++    [[nodiscard]] batch operator%(batch const& b)const noexcept requires std::integral<T> {
++        if constexpr(detail::native::available_type<T,Arch>){auto a=array(),c=b.array();array_type out{};
++            if(detail::native::binary<binary_op::rem,T,Arch>(a.data(),c.data(),out.data(),width))return from_array(out);}
++        return zip(b,detail::rem<T>);
++    }
++#define SIMD_COMPARE(OP,ENUM) \
+     [[nodiscard]] batch operator OP(batch const& b)const noexcept { \
++        if constexpr(detail::native::available_type<T,Arch>) { \
++            auto a=array(),c=b.array();array_type out{}; \
++            if(detail::native::compare<compare_op::ENUM,T,Arch>(a.data(),c.data(),out.data(),width))return from_array(out); \
++        } \
+         if constexpr(compiler_vector && !std::is_same_v<Arch,altivec> && !std::is_same_v<Arch,vsx>) {return from_native(value OP b.value);} \
+         else return zip(b,[](T x,T y){return detail::truth<T>(x OP y);}); \
+     }
+-    SIMD_COMPARE(==)
+-    SIMD_COMPARE(!=)
+-    SIMD_COMPARE(<)
+-    SIMD_COMPARE(<=)
+-    SIMD_COMPARE(>)
+-    SIMD_COMPARE(>=)
++    SIMD_COMPARE(==,eq)
++    SIMD_COMPARE(!=,ne)
++    SIMD_COMPARE(<,lt)
++    SIMD_COMPARE(<=,le)
++    SIMD_COMPARE(>,gt)
++    SIMD_COMPARE(>=,ge)
+ #undef SIMD_COMPARE
+ #ifdef SIMDETTE_COMPILER_VECTORS
+ #define SIMD_NATIVE_BITS(OP) if constexpr(compiler_vector)return native_unsigned(b,[](auto x,auto y){return x OP y;});else
+ #else
+ #define SIMD_NATIVE_BITS(OP)
+ #endif
+-#define SIMD_BITWISE(OP) \
++#define SIMD_BITWISE(OP,ENUM) \
+     [[nodiscard]] batch operator OP(batch const& b)const noexcept { \
++        if constexpr(detail::native::available_type<T,Arch>) { \
++            auto a=array(),c=b.array();array_type out{}; \
++            if(detail::native::binary<binary_op::ENUM,T,Arch>(a.data(),c.data(),out.data(),width))return from_array(out); \
++        } \
+         SIMD_NATIVE_BITS(OP) return zip(b,[](T a,T c){return detail::from_bits<T>(static_cast<detail::lane_bits_t<T>>(detail::bits(a) OP detail::bits(c)));}); \
+     }
+-    SIMD_BITWISE(&)
+-    SIMD_BITWISE(|)
+-    SIMD_BITWISE(^)
++    SIMD_BITWISE(&,bit_and)
++    SIMD_BITWISE(|,bit_or)
++    SIMD_BITWISE(^,bit_xor)
+ #undef SIMD_BITWISE
+ #undef SIMD_NATIVE_BITS
+     [[nodiscard]] batch operator~()const noexcept{return *this ^ batch(detail::truth<T>(true));}
+diff --git a/leadstone/Simdette/include/simdette/core/integer.hpp b/leadstone/Simdette/include/simdette/core/integer.hpp
+index cca3f6fcd27bf8c15fb48f7997f1cccc5277a10b..717e7f11b129df8d23c71abd379459b818478671 100644
+--- a/leadstone/Simdette/include/simdette/core/integer.hpp
++++ b/leadstone/Simdette/include/simdette/core/integer.hpp
+@@ -5,10 +5,14 @@
+ 
+ namespace simdette {
+ #define SIMD_SAT(NAME) \
+-template<std::integral T,class A> [[nodiscard]] batch<T,A> NAME(batch<T,A> a,batch<T,A> b)noexcept{return a.zip(b,detail::NAME<T>);}
++template<std::integral T,class A> [[nodiscard]] batch<T,A> NAME(batch<T,A> a,batch<T,A> b)noexcept { \
++    if constexpr(binary_op::NAME==binary_op::sat_add||binary_op::NAME==binary_op::sat_sub) { \
++        if constexpr(detail::native::available_type<T,A>){auto x=a.array(),y=b.array();typename batch<T,A>::array_type out{}; \
++            if(detail::native::binary<binary_op::NAME,T,A>(x.data(),y.data(),out.data(),a.width))return batch<T,A>::from_array(out);} \
++    }return a.zip(b,detail::NAME<T>); }
+ SIMD_SAT(sat_add)
+ SIMD_SAT(sat_sub)
+-SIMD_SAT(sat_mul)
++template<std::integral T,class A> [[nodiscard]] batch<T,A> sat_mul(batch<T,A> a,batch<T,A> b)noexcept{return a.zip(b,detail::sat_mul<T>);}
+ #undef SIMD_SAT
+ template<std::integral T,class A> [[nodiscard]] batch<T,A> logical_shift_right(batch<T,A> b,unsigned n)noexcept{return b.map([n](T v){return detail::shift_logical(v,n);});}
+ template<std::integral T,class A,std::integral I,class IA> requires(batch<T,A>::width==batch<I,IA>::width)
+diff --git a/leadstone/Simdette/include/simdette/data/bytes.hpp b/leadstone/Simdette/include/simdette/data/bytes.hpp
+index 1067ce8d87e05d9a0930841a822b69027d21dfc2..d314ec59f9e0e53de4674e14c951b1cbad475a6e 100644
+--- a/leadstone/Simdette/include/simdette/data/bytes.hpp
++++ b/leadstone/Simdette/include/simdette/data/bytes.hpp
+@@ -16,9 +16,11 @@ template<class A> [[nodiscard]] mask<byte,A> ascii_hex(batch<byte,A> x)noexcept{
+ template<class A> [[nodiscard]] batch<byte,A> ascii_lower(batch<byte,A> x)noexcept{return select(in_range(x,'A','Z'),x|batch<byte,A>(byte(32)),x);}
+ template<class A> [[nodiscard]] batch<byte,A> ascii_upper(batch<byte,A> x)noexcept{return select(in_range(x,'a','z'),x&batch<byte,A>(byte(0xdf)),x);}
+ template<class A=default_arch> [[nodiscard]] std::size_t find_byte(std::span<const byte> text,byte needle)noexcept{
++    if constexpr(detail::native::byte_kernel_available<A>)return detail::native::bytes<A>(text.data(),text.size(),needle,false);
+     return simdette::find_if<byte,A>(text,[needle](auto x){return equal(x,decltype(x)(needle));});
+ }
+ template<class A=default_arch> [[nodiscard]] std::size_t count_byte(std::span<const byte> text,byte needle)noexcept{
++    if constexpr(detail::native::byte_kernel_available<A>)return detail::native::bytes<A>(text.data(),text.size(),needle,true);
+     return simdette::count_if<byte,A>(text,[needle](auto x){return equal(x,decltype(x)(needle));});
+ }
+ template<class A=default_arch> [[nodiscard]] std::size_t find_any(std::span<const byte> text,std::span<const byte> needles)noexcept{
+diff --git a/leadstone/Simdette/include/simdette/dispatch/runtime.hpp b/leadstone/Simdette/include/simdette/dispatch/runtime.hpp
+index 6a77372835ad739809fcc4e4216b72194fcee952..7c228f9bbcc66e0e973d10c4d2b9c99738401cc6 100644
+--- a/leadstone/Simdette/include/simdette/dispatch/runtime.hpp
++++ b/leadstone/Simdette/include/simdette/dispatch/runtime.hpp
+@@ -3,15 +3,46 @@
+ #include <bit>
+ #include <cstring>
+ #include <span>
++#if defined(__linux__) && (defined(__aarch64__)||defined(__riscv))
++# include <sys/auxv.h>
++# include <sys/prctl.h>
++#endif
++#if defined(__aarch64__) && !defined(SIMDETTE_FORCE_SCALAR) && !defined(SIMDETTE_FORCE_PORTABLE)
++# if defined(__linux__) && defined(__has_include) && (defined(__clang__) || (defined(__GNUC__) && __GNUC__>=11))
++#  if __has_include(<arm_sve.h>)
++#   include <arm_sve.h>
++#   define SIMDETTE_SVE_MULTIVERSION 1
++#  endif
++#  if __has_include(<arm_acle.h>)
++#   include <arm_acle.h>
++#   define SIMDETTE_ARM_CRC_MULTIVERSION 1
++#   define SIMDETTE_ARM_CRC32 1
++#  endif
++# endif
++# if defined(__ARM_FEATURE_CRC32) && !defined(SIMDETTE_ARM_CRC32)
++#  include <arm_acle.h>
++#  define SIMDETTE_ARM_CRC32 1
++# endif
++#endif
++// LLVM 19+ supports RV64 target("arch=+v") and exposes byte-vector intrinsics
++// even in a baseline non-V translation unit. Other compiler versions use
++// separately compiled RVV functions when vector ISA is enabled.
++#if defined(__linux__) && defined(__riscv) && defined(__clang__) && __clang_major__>=19 && !defined(SIMDETTE_FORCE_SCALAR) && !defined(SIMDETTE_FORCE_PORTABLE)
++# if __has_include(<riscv_vector.h>)
++#  include <riscv_vector.h>
++#  define SIMDETTE_RVV_MULTIVERSION 1
++# endif
++#endif
+ #if (defined(__i386__)||defined(__x86_64__)) && (defined(__GNUC__)||defined(__clang__)) && !defined(_MSC_VER) && !defined(SIMDETTE_FORCE_SCALAR) && !defined(SIMDETTE_FORCE_PORTABLE)
+ # include <immintrin.h>
+ # define SIMDETTE_X86_MULTIVERSION 1
+ #endif
+ namespace simdette::runtime {
+-enum class backend { automatic, scalar, sse2, avx2, avx512bw, compiled };
++enum class backend { automatic, scalar, sse2, avx2, avx512bw, compiled, neon, sve, rvv };
+ struct cpu_features {
+     bool sse2=false, ssse3=false, sse41=false, sse42=false;
+     bool avx=false,avx2=false,avx512f=false,avx512bw=false,avx512dq=false,avx512vl=false,fma=false;
++    bool asimd=false, sve=false, sve2=false, rvv=false, arm_crc32=false;
+     // True only when the runtime detector actually queried CPU/OS state.
+     bool runtime_detected=false;
+ };
+@@ -25,13 +56,53 @@ struct cpu_features {
+     f.avx512f=__builtin_cpu_supports("avx512f"); f.avx512bw=__builtin_cpu_supports("avx512bw");
+     f.avx512dq=__builtin_cpu_supports("avx512dq"); f.avx512vl=__builtin_cpu_supports("avx512vl");
+     f.fma=__builtin_cpu_supports("fma"); f.runtime_detected=true;
++#endif
++#if defined(__linux__) && defined(__aarch64__)
++    // Linux AArch64 HWCAP ABI bits from asm/hwcap.h. Using the ABI numbers
++    // also works in libc sysroots that do not ship the architecture headers.
++    auto caps=getauxval(AT_HWCAP),caps2=getauxval(AT_HWCAP2);
++    f.asimd=(caps&(1UL<<1))!=0; f.arm_crc32=(caps&(1UL<<7))!=0;
++    f.sve=(caps&(1UL<<22))!=0; f.sve2=f.sve&&(caps2&(1UL<<1))!=0;
++    f.runtime_detected=true;
++#elif defined(__linux__) && defined(__riscv)
++    f.rvv=(getauxval(AT_HWCAP)&(1UL<<('V'-'A')))!=0;
++# if defined(PR_RISCV_V_GET_CONTROL) && defined(PR_RISCV_V_VSTATE_CTRL_CUR_MASK) && defined(PR_RISCV_V_VSTATE_CTRL_OFF)
++    if(f.rvv){auto control=prctl(PR_RISCV_V_GET_CONTROL,0L,0L,0L,0L);
++        if(control>=0 && (control&PR_RISCV_V_VSTATE_CTRL_CUR_MASK)==PR_RISCV_V_VSTATE_CTRL_OFF)f.rvv=false;}
++# endif
++    f.runtime_detected=true;
++#elif defined(__aarch64__) || defined(_M_ARM64)
++    // Non-Linux target contract: compiler-enabled ISA, no runtime query.
++    f.asimd=build_neon;f.sve=build_sve;f.sve2=build_sve2;
++# if defined(SIMDETTE_ARM_CRC32)
++    f.arm_crc32=true;
++# endif
++#elif defined(__riscv)
++    f.rvv=build_rvv;
+ #endif
+     return f;
+ }
+ [[nodiscard]] inline bool available(backend b)noexcept{
+     auto f=features();
+     switch(b){
+-        case backend::automatic:case backend::scalar:case backend::compiled:return true;
++        case backend::automatic:case backend::scalar:return true;
++        case backend::compiled:
++            if constexpr(std::is_same_v<default_arch,simdette::neon>)return f.asimd;
++            if constexpr(std::is_same_v<default_arch,simdette::sve>)return f.sve;
++            if constexpr(std::is_same_v<default_arch,simdette::sve2>)return f.sve2;
++            if constexpr(std::is_same_v<default_arch,simdette::rvv>)return f.rvv;
++            return true;
++        case backend::neon:return f.asimd&&simdette::detail::native::byte_kernel_available<simdette::neon>;
++        case backend::sve:return f.sve&&(
++#ifdef SIMDETTE_SVE_MULTIVERSION
++            true ||
++#endif
++            simdette::detail::native::byte_kernel_available<simdette::sve>);
++        case backend::rvv:return f.rvv&&(
++#ifdef SIMDETTE_RVV_MULTIVERSION
++            true ||
++#endif
++            simdette::detail::native::byte_kernel_available<simdette::rvv>);
+         case backend::sse2:return f.sse2;
+         case backend::avx2:return f.avx2;
+         case backend::avx512bw:return f.avx512f&&f.avx512bw;
+@@ -45,7 +116,10 @@ struct cpu_features {
+     if(f.avx2)return backend::avx2;
+     if(f.sse2)return backend::sse2;
+ #endif
+-    return backend::compiled;
++    if(available(backend::sve))return backend::sve;
++    if(available(backend::rvv))return backend::rvv;
++    if(available(backend::neon))return backend::neon;
++    return available(backend::compiled)?backend::compiled:backend::scalar;
+ }
+ // Compile-time tag dispatch for generic algorithms. Native GNU vector
+ // implementations are compiled only for the translation unit's enabled ISA.
+@@ -59,6 +133,15 @@ template<class F> decltype(auto) dispatch_compiled(F&& f) {
+     if constexpr(build_avx)if(cpu.avx)return f(avx{});
+     if constexpr(build_sse)if(cpu.sse2)return f(sse{});
+     return f(scalar{});
++#elif defined(__aarch64__) || defined(_M_ARM64)
++    auto cpu=features();
++    if constexpr(build_sve2)if(cpu.sve2)return f(simdette::sve2{});
++    if constexpr(build_sve)if(cpu.sve)return f(simdette::sve{});
++    if constexpr(build_neon)if(cpu.asimd)return f(simdette::neon{});
++    return f(scalar{});
++#elif defined(__riscv)
++    auto cpu=features();if constexpr(build_rvv)if(cpu.rvv)return f(simdette::rvv{});
++    return f(scalar{});
+ #else
+     return f(default_arch{});
+ #endif
+@@ -109,12 +192,73 @@ SIMD_TARGET("sse4.2") std::uint32_t crc32c_x86(std::span<const data::byte> src,s
+ #undef SIMD_AVX512_TARGET
+ #undef SIMD_TARGET
+ #endif
++// Target-attributed scalar-ABI leaves. On Linux ARM64 the baseline
++// program can remain NEON-only; a separate SVE leaf runs only after HWCAP
++// confirms SVE support. LLVM RV64 provides the analogous V leaf.
++#if defined(SIMDETTE_SVE_MULTIVERSION)
++# if defined(__clang__)
++__attribute__((target("sve"),noinline))
++# else
++__attribute__((target("+sve"),noinline))
++# endif
++inline std::size_t bytes_sve_mv(std::span<const data::byte> src,data::byte needle,bool count)noexcept{
++    std::size_t total=0;
++    for(std::size_t i=0;i<src.size();){auto pg=svwhilelt_b8(std::uint64_t(0),std::uint64_t(src.size()-i));
++        auto m=svcmpeq_n_u8(pg,svld1_u8(pg,src.data()+i),needle);
++        if(count)total+=svcntp_b8(pg,m);
++        else if(svptest_any(pg,m))return i+svcntp_b8(pg,svbrkb_b_z(pg,m));
++        i+=std::min<std::size_t>(svcntb(),src.size()-i);
++    }return count?total:src.size();
++}
++#endif
++#if defined(SIMDETTE_RVV_MULTIVERSION)
++__attribute__((target("arch=+v"),noinline))
++inline std::size_t bytes_rvv_mv(std::span<const data::byte> src,data::byte needle,bool count)noexcept{
++    std::size_t total=0;
++    for(std::size_t i=0;i<src.size();){auto vl=__riscv_vsetvl_e8m1(src.size()-i);
++        auto m=__riscv_vmseq_vx_u8m1_b8(__riscv_vle8_v_u8m1(src.data()+i,vl),needle,vl);
++        if(count)total+=__riscv_vcpop_m_b8(m,vl);
++        else{auto first=__riscv_vfirst_m_b8(m,vl);if(first>=0)return i+static_cast<std::size_t>(first);}
++        i+=vl;
++    }return count?total:src.size();
++}
++#endif
++#if defined(SIMDETTE_ARM_CRC32)
++# if defined(SIMDETTE_ARM_CRC_MULTIVERSION)
++#  if defined(__clang__)
++__attribute__((target("crc"),noinline))
++#  else
++__attribute__((target("+crc"),noinline))
++#  endif
++# endif
++inline std::uint32_t crc32c_arm(std::span<const data::byte> src,std::uint32_t seed)noexcept {
++    auto crc=~seed;std::size_t i=0;
++    for(;src.size()-i>=8;i+=8){std::uint64_t w;std::memcpy(&w,src.data()+i,8);
++        if constexpr(std::endian::native==std::endian::big)w=simdette::byteswap(w);
++        crc=__crc32cd(crc,w);}
++    for(;i<src.size();++i)crc=__crc32cb(crc,src[i]);
++    return ~crc;
++}
++#endif
+ inline std::size_t byte_operation(std::span<const data::byte> src,data::byte needle,bool count,backend requested)noexcept{
+     switch(choose(requested)){
+ #ifdef SIMDETTE_X86_MULTIVERSION
+         case backend::sse2:return bytes_sse2(src,needle,count);
+         case backend::avx2:return bytes_avx2(src,needle,count);
+         case backend::avx512bw:return bytes_avx512(src,needle,count);
++#endif
++        case backend::neon:return simdette::detail::native::bytes<simdette::neon>(src.data(),src.size(),needle,count);
++        case backend::sve:
++#ifdef SIMDETTE_SVE_MULTIVERSION
++            return bytes_sve_mv(src,needle,count);
++#else
++            return simdette::detail::native::bytes<simdette::sve>(src.data(),src.size(),needle,count);
++#endif
++        case backend::rvv:
++#ifdef SIMDETTE_RVV_MULTIVERSION
++            return bytes_rvv_mv(src,needle,count);
++#else
++            return simdette::detail::native::bytes<simdette::rvv>(src.data(),src.size(),needle,count);
+ #endif
+         case backend::compiled:return count?data::count_byte(src,needle):data::find_byte(src,needle);
+         default:return count?data::count_byte<scalar>(src,needle):data::find_byte<scalar>(src,needle);
+@@ -126,6 +270,8 @@ inline std::size_t byte_operation(std::span<const data::byte> src,data::byte nee
+ [[nodiscard]] inline std::uint32_t crc32c(std::span<const data::byte> src,std::uint32_t seed=0,bool allow_hardware=true)noexcept{
+ #ifdef SIMDETTE_X86_MULTIVERSION
+     if(allow_hardware&&features().sse42)return detail::crc32c_x86(src,seed);
++#elif defined(SIMDETTE_ARM_CRC32)
++    if(allow_hardware&&features().arm_crc32)return detail::crc32c_arm(src,seed);
+ #else
+     (void)allow_hardware;
+ #endif
+diff --git a/leadstone/Simdette/include/simdette/math/basic_math.hpp b/leadstone/Simdette/include/simdette/math/basic_math.hpp
+index 627f64042948694ac2fdf27365cb679e98d1557f..e745785deb1b8ddaaf7197e1f2f1bc8d3bad690f 100644
+--- a/leadstone/Simdette/include/simdette/math/basic_math.hpp
++++ b/leadstone/Simdette/include/simdette/math/basic_math.hpp
+@@ -179,6 +179,8 @@ template <typename T, typename Arch>
+ [[nodiscard]]
+ inline SIMDETTE_ALWAYS_INLINE batch<T, Arch> min(batch<T, Arch> const& a,
+                                                   batch<T, Arch> const& b) noexcept {
++    if constexpr(detail::native::available_type<T,Arch>){auto x=a.array(),y=b.array();typename batch<T,Arch>::array_type out{};
++        if(detail::native::binary<binary_op::min,T,Arch>(x.data(),y.data(),out.data(),a.width))return batch<T,Arch>::from_array(out);}
+     return detail::map_binary<T, Arch>(a, b, [](T lhs, T rhs) noexcept { return simdette::min(lhs, rhs); });
+ }
+ 
+@@ -186,6 +188,8 @@ template <typename T, typename Arch>
+ [[nodiscard]]
+ inline SIMDETTE_ALWAYS_INLINE batch<T, Arch> max(batch<T, Arch> const& a,
+                                                   batch<T, Arch> const& b) noexcept {
++    if constexpr(detail::native::available_type<T,Arch>){auto x=a.array(),y=b.array();typename batch<T,Arch>::array_type out{};
++        if(detail::native::binary<binary_op::max,T,Arch>(x.data(),y.data(),out.data(),a.width))return batch<T,Arch>::from_array(out);}
+     return detail::map_binary<T, Arch>(a, b, [](T lhs, T rhs) noexcept { return simdette::max(lhs, rhs); });
+ }
+ 
+diff --git a/leadstone/Simdette/include/simdette/math/extended.hpp b/leadstone/Simdette/include/simdette/math/extended.hpp
+index 134ad4b2469ac8cff5c5d54e07901a3f62f47825..d66dce8fd45396dedcba38145912aaa03bda824e 100644
+--- a/leadstone/Simdette/include/simdette/math/extended.hpp
++++ b/leadstone/Simdette/include/simdette/math/extended.hpp
+@@ -13,7 +13,11 @@ SIMD_NAMED_OP(div,/)
+ #undef SIMD_NAMED_OP
+ template<class T,class A> [[nodiscard]] batch<T,A> mul_add(batch<T,A> a,batch<T,A> b,batch<T,A> c)noexcept{return a*b+c;}
+ template<std::floating_point T,class A> [[nodiscard]] batch<T,A> fma(batch<T,A> a,batch<T,A> b,batch<T,A> c)noexcept{
+-    auto x=a.array(),y=b.array(),z=c.array(); for(std::size_t i=0;i<a.width;++i)x[i]=std::fma(x[i],y[i],z[i]);return batch<T,A>::from_array(x);
++    auto x=a.array(),y=b.array(),z=c.array();
++    if constexpr(detail::native::available_type<T,A>){typename batch<T,A>::array_type out{};
++        if(detail::native::fma<T,A>(x.data(),y.data(),z.data(),out.data(),a.width))return batch<T,A>::from_array(out);}
++    for(std::size_t i=0;i<a.width;++i)x[i]=std::fma(x[i],y[i],z[i]);
++    return batch<T,A>::from_array(x);
+ }
+ #define SIMD_FP_MAP(NAME,FN) \
+ template<std::floating_point T,class A> [[nodiscard]] batch<T,A> NAME(batch<T,A> b)noexcept{return b.map([](T x){return std::FN(x);});}
+diff --git a/leadstone/Simdette/include/simdette/setup/detect_arch.hpp b/leadstone/Simdette/include/simdette/setup/detect_arch.hpp
+index 02688c062bbe820ddd703cff381e02b770f5b755..bbc97965719b7339e72c7a2041864f7f87afceba 100644
+--- a/leadstone/Simdette/include/simdette/setup/detect_arch.hpp
++++ b/leadstone/Simdette/include/simdette/setup/detect_arch.hpp
+@@ -174,6 +174,8 @@ using default_arch=avx2;
+ using default_arch=avx;
+ #elif defined(SIMDETTE_ARCH_SSE)
+ using default_arch=sse;
++#elif defined(SIMDETTE_ARCH_SVE) && defined(__ARM_FEATURE_SVE2)
++using default_arch=sve2;
+ #elif defined(SIMDETTE_ARCH_SVE)
+ using default_arch=sve;
+ #elif defined(SIMDETTE_ARCH_NEON)
+diff --git a/leadstone/Simdette/include/simdette/simdette.hpp b/leadstone/Simdette/include/simdette/simdette.hpp
+index 6fa9f3cf765d26bcee6a077532c08a6762b1d89b..a1073e92e1f03247a3c18a2490cda28fff25ae2f 100644
+--- a/leadstone/Simdette/include/simdette/simdette.hpp
++++ b/leadstone/Simdette/include/simdette/simdette.hpp
+@@ -23,3 +23,4 @@
+ #include "image/pixels.hpp"
+ #include "algorithm/fractal.hpp"
+ #include "data/base64.hpp"
++#include "arch/indexed.hpp"
+diff --git a/leadstone/Simdette/meson.build b/leadstone/Simdette/meson.build
+index 99de1e6b2d3095784b7ca9d5a71f90d17e13744f..f9495b629d253bf6b9f02926e6fe91f6dd106078 100644
+--- a/leadstone/Simdette/meson.build
++++ b/leadstone/Simdette/meson.build
+@@ -1,9 +1,9 @@
+-project('simdette', 'cpp', version: '0.2.0', license: 'MIT',
++project('simdette', 'cpp', version: '0.2.1', license: 'MIT',
+   meson_version: '>=0.56.0', default_options: ['cpp_std=c++20'])
+ inc = include_directories('include')
+ simdette_dep = declare_dependency(include_directories: inc)
+ if get_option('build_tests')
+-  foreach name : ['addition','math','memory_load','linalg_vectors','linalg_matrices','linalg_fuzz','comprehensive','traits','portable_simd']
++  foreach name : ['addition','math','memory_load','linalg_vectors','linalg_matrices','linalg_fuzz','comprehensive','traits','portable_simd','native_arm_rvv','runtime_arm_rvv']
+     exe = executable('test_' + name, 'tests/test_' + name + '.cpp', dependencies: simdette_dep)
+     test(name, exe)
+   endforeach
+diff --git a/leadstone/Simdette/ninja.build b/leadstone/Simdette/ninja.build
+index 4ae438c1f3e676affb0cdcfb440e5cec6f0e9a53..3130d99bd7f120715c9d1b2618f9996dc4ebc911 100644
+--- a/leadstone/Simdette/ninja.build
++++ b/leadstone/Simdette/ninja.build
+@@ -25,5 +25,9 @@ build test_traits.exe: compile tests/test_traits.cpp
+ build .test_traits: check test_traits.exe
+ build test_portable_simd.exe: compile tests/test_portable_simd.cpp
+ build .test_portable_simd: check test_portable_simd.exe
+-build tests: phony .test_addition .test_math .test_memory_load .test_linalg_vectors .test_linalg_matrices .test_linalg_fuzz .test_comprehensive .test_traits .test_portable_simd
++build test_native_arm_rvv.exe: compile tests/test_native_arm_rvv.cpp
++build .test_native_arm_rvv: check test_native_arm_rvv.exe
++build test_runtime_arm_rvv.exe: compile tests/test_runtime_arm_rvv.cpp
++build .test_runtime_arm_rvv: check test_runtime_arm_rvv.exe
++build tests: phony .test_addition .test_math .test_memory_load .test_linalg_vectors .test_linalg_matrices .test_linalg_fuzz .test_comprehensive .test_traits .test_portable_simd .test_native_arm_rvv .test_runtime_arm_rvv
+ default tests
+diff --git a/leadstone/Simdette/scripts/check_arm_rvv.sh b/leadstone/Simdette/scripts/check_arm_rvv.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..a26ca9f543a868e7a103950905ecd3c07b788f86
+--- /dev/null
++++ b/leadstone/Simdette/scripts/check_arm_rvv.sh
+@@ -0,0 +1,47 @@
++#!/bin/sh
++# Execute real NEON, SVE/SVE2 and RVV instructions under QEMU user-mode
++# emulation. No privileged binfmt registration; Zig 0.14.1 + QEMU 10 used.
++set -eu
++cd "$(dirname "$0")/.."
++ZIG=${ZIG:-zig}
++QA=${QEMU_AARCH64:-qemu-aarch64}
++QR=${QEMU_RISCV64:-qemu-riscv64}
++BUILD=${BUILD:-build-arm-rvv}
++mkdir -p "$BUILD"
++arm_base=generic+neon
++riscv_base=generic_rv64+m+a+f+d+c
++arm_build(){
++    "$ZIG" c++ -std=c++20 -O1 -static -target aarch64-linux-musl -mcpu="$1" -Iinclude "$2" "$3" -o "$BUILD/$4"
++}
++rv_build(){
++    "$ZIG" c++ -std=c++20 -O1 -static -target riscv64-linux-musl -mcpu="$1" -Iinclude "$2" "$3" -o "$BUILD/$4"
++}
++arm_build "$arm_base+crc" tests/test_native_arm_rvv.cpp -DSIMDETTE_REQUIRE_NATIVE neon
++"$QA" -cpu cortex-a72 "$BUILD/neon"
++arm_build generic+sve tests/test_native_arm_rvv.cpp -DSIMDETTE_REQUIRE_NATIVE sve
++arm_build generic+sve+sve2 tests/test_native_arm_rvv.cpp -DSIMDETTE_REQUIRE_NATIVE sve2
++for name in sve sve2; do
++    for vq in 1 2 4 8 16; do
++        bytes=$((16*vq))
++        "$QA" -cpu "max,sve-max-vq=$vq,sve-default-vector-length=$bytes" "$BUILD/$name"
++    done
++done
++rv_build "$riscv_base+v" tests/test_native_arm_rvv.cpp -DSIMDETTE_REQUIRE_NATIVE rvv
++for vl in 128 256 512 1024; do
++    "$QR" -cpu "rv64,v=true,vlen=$vl,elen=64,vext_spec=v1.0" "$BUILD/rvv"
++done
++# Same baseline executables on CPU models with and without scalable vectors.
++arm_build "$arm_base" tests/test_runtime_arm_rvv.cpp -DSIMDETTE_BASELINE_TEST runtime_arm
++"$QA" -cpu cortex-a72 "$BUILD/runtime_arm" neon
++"$QA" -cpu max,sve-max-vq=4 "$BUILD/runtime_arm" sve
++rv_build "$riscv_base" tests/test_runtime_arm_rvv.cpp -DSIMDETTE_BASELINE_TEST runtime_rv
++"$QR" -cpu rv64,v=false "$BUILD/runtime_rv" no-rvv
++"$QR" -cpu rv64,v=true,vlen=256,elen=64,vext_spec=v1.0 "$BUILD/runtime_rv" rvv
++# The previous comprehensive portable suite also exercises each target's
++# default fixed-batch facade, now connected to these actual native leaves.
++arm_build "$arm_base+crc" tests/test_portable_simd.cpp -DSIMDETTE_TEST_DEFAULT_ONLY portable_neon
++"$QA" -cpu cortex-a72 "$BUILD/portable_neon"
++arm_build generic+sve+sve2 tests/test_portable_simd.cpp -DSIMDETTE_TEST_DEFAULT_ONLY portable_sve
++"$QA" -cpu max,sve-max-vq=4 "$BUILD/portable_sve"
++rv_build "$riscv_base+v" tests/test_portable_simd.cpp -DSIMDETTE_TEST_DEFAULT_ONLY portable_rvv
++"$QR" -cpu rv64,v=true,vlen=512,elen=64,vext_spec=v1.0 "$BUILD/portable_rvv"
+diff --git a/leadstone/Simdette/tests/CMakeLists.txt b/leadstone/Simdette/tests/CMakeLists.txt
+index e50226ba1b71e4301db091fc94d44984cd3c5683..6dc2c021307e0d367a50f03854a01978b91bc6af 100644
+--- a/leadstone/Simdette/tests/CMakeLists.txt
++++ b/leadstone/Simdette/tests/CMakeLists.txt
+@@ -1,4 +1,4 @@
+-set(SIMDETTE_TESTS addition math memory_load linalg_vectors linalg_matrices linalg_fuzz comprehensive traits portable_simd)
++set(SIMDETTE_TESTS addition math memory_load linalg_vectors linalg_matrices linalg_fuzz comprehensive traits portable_simd native_arm_rvv runtime_arm_rvv)
+ foreach(name IN LISTS SIMDETTE_TESTS)
+     add_executable(test_${name} test_${name}.cpp)
+     target_link_libraries(test_${name} PRIVATE Simdette::simdette)
+@@ -8,7 +8,7 @@ foreach(name IN LISTS SIMDETTE_TESTS)
+     else()
+         target_compile_options(test_${name} PRIVATE -UNDEBUG)
+     endif()
+-    if(name STREQUAL "portable_simd" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
++    if(name MATCHES "portable_simd|native_arm_rvv" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+         target_compile_options(test_${name} PRIVATE -O1)
+     endif()
+     add_test(NAME Simdette.${name} COMMAND test_${name})
+diff --git a/leadstone/Simdette/tests/test_native_arm_rvv.cpp b/leadstone/Simdette/tests/test_native_arm_rvv.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..197d03b58c83f14b1c037f35f98cf171206322af
+--- /dev/null
++++ b/leadstone/Simdette/tests/test_native_arm_rvv.cpp
+@@ -0,0 +1,208 @@
++#include "simdette/simdette.hpp"
++#include <array>
++#include <bit>
++#include <cmath>
++#include <cstdlib>
++#include <cstring>
++#include <iostream>
++#include <limits>
++#include <random>
++#include <span>
++#include <vector>
++#if defined(__unix__) || defined(__APPLE__)
++#include <sys/mman.h>
++#include <unistd.h>
++#endif
++
++using namespace simdette;
++#define CHECK(...) do{if(!(__VA_ARGS__)){std::cerr<<"FAIL line "<<__LINE__<<": " #__VA_ARGS__ "\n";std::abort();}}while(false)
++static std::mt19937_64 random_bits(0x73696d6465747465ULL);
++static std::size_t native_calls=0;
++
++template<class T> T random_lane() {
++    if constexpr(std::integral<T>)return std::bit_cast<T>(static_cast<std::make_unsigned_t<T>>(random_bits()));
++    else return static_cast<T>(static_cast<int>(random_bits()%2001)-1000)/T(16);
++}
++template<class T> bool equal_bits_or_nan(T a,T b) {
++    if constexpr(std::floating_point<T>){if(std::isnan(a)&&std::isnan(b))return true;}
++    return detail::bits(a)==detail::bits(b);
++}
++template<binary_op Op,class T,class A>
++void binary_case(std::span<const T> x,std::span<const T> y) {
++    const auto n=x.size();
++    std::vector<T> dest(n+2,T(93)),native(n+2,T(93)),inplace(x.begin(),x.end());
++    auto expected=[&](std::size_t i){return detail::native::scalar_binary<Op>(x[i],y[i]);};
++    bool used=detail::native::binary<Op,T,A>(x.data(),y.data(),native.data()+1,n);
++    CHECK(used==native_binary_available<Op,T,A>);
++    if(used){
++        ++native_calls;for(std::size_t i=0;i<n;++i)CHECK(equal_bits_or_nan(native[i+1],expected(i)));
++        CHECK(native.front()==T(93)&&native.back()==T(93));
++    }else{
++        for(auto v:native)CHECK(v==T(93)); // unsupported operation wrote nothing
++    }
++    CHECK(scalable_binary<Op,T,A>(x,y,std::span<T>(dest).subspan(1,n)));
++    for(std::size_t i=0;i<n;++i)CHECK(equal_bits_or_nan(dest[i+1],expected(i)));
++    CHECK(dest.front()==T(93)&&dest.back()==T(93));
++    CHECK(scalable_binary<Op,T,A>(std::span<const T>(inplace),y,inplace));
++    for(std::size_t i=0;i<n;++i)CHECK(equal_bits_or_nan(inplace[i],expected(i)));
++}
++template<compare_op Op,class T,class A>
++void compare_case(std::span<const T> x,std::span<const T> y) {
++    auto n=x.size();std::vector<T> out(n+2,T(17));
++    CHECK(scalable_compare<Op,T,A>(x,y,std::span<T>(out).subspan(1,n)));
++    if(native_range_available<T,A>)++native_calls;
++    CHECK(out.front()==T(17)&&out.back()==T(17));
++    for(std::size_t i=0;i<n;++i) {
++        auto expected=detail::native::scalar_compare<Op>(x[i],y[i]);
++        CHECK(detail::bits(out[i+1])==(expected?std::numeric_limits<detail::lane_bits_t<T>>::max():0));
++    }
++}
++template<class T,class A> void typed() {
++#if defined(SIMDETTE_REQUIRE_NATIVE)
++    CHECK(native_range_available<T,A>);
++#endif
++    std::size_t w=native_lanes<T,A>();
++    // Exercise exact boundaries and multiple hardware VLs; the sizes are
++    // calculated on the target, not hardcoded to 128 bits.
++    const std::array<std::size_t,8> sizes{0,1,w-1,w,w+1,2*w-1,2*w,3*w+5};
++    for(auto n:sizes){
++        std::vector<T> a(n),b(n),c(n);
++        for(std::size_t i=0;i<n;++i){a[i]=random_lane<T>();b[i]=random_lane<T>();c[i]=random_lane<T>();}
++        if(n>0){a[0]=std::numeric_limits<T>::lowest();b[0]=T(-1);}
++        if(n>1){a[1]=std::numeric_limits<T>::max();b[1]=T(1);}
++        if(n>2){a[2]=T(1);b[2]=T(0);}
++        if constexpr(std::floating_point<T>){
++            if(n>3){a[3]=T(-0.0);b[3]=T(0.0);}
++            if(n>4){a[4]=std::numeric_limits<T>::quiet_NaN();b[4]=T(2);}
++            if(n>5){a[5]=T(2);b[5]=std::numeric_limits<T>::quiet_NaN();}
++            if(n>6){a[6]=std::numeric_limits<T>::infinity();b[6]=T(-1);}
++        }
++        auto x=std::span<const T>(a),y=std::span<const T>(b);
++#define BINARY(OP) binary_case<binary_op::OP,T,A>(x,y)
++        BINARY(add);BINARY(sub);BINARY(mul);BINARY(div);BINARY(min);BINARY(max);
++        BINARY(bit_and);BINARY(bit_or);BINARY(bit_xor);
++        if constexpr(std::integral<T>){BINARY(rem);BINARY(sat_add);BINARY(sat_sub);}
++#undef BINARY
++#define CMP(OP) compare_case<compare_op::OP,T,A>(x,y)
++        CMP(eq);CMP(ne);CMP(lt);CMP(le);CMP(gt);CMP(ge);
++#undef CMP
++        // Explicit native FMA and reduction on finite values.
++        if constexpr(std::floating_point<T>){
++            for(std::size_t i=0;i<n;++i){a[i]=T(static_cast<int>(i%7)-3)/T(8);b[i]=T(i%5)/T(4);c[i]=T(i%3)/T(2);}
++            std::vector<T> out(n);CHECK(scalable_fma<T,A>(a,b,c,out));
++            for(std::size_t i=0;i<n;++i)CHECK(equal_bits_or_nan(out[i],std::fma(a[i],b[i],c[i])));
++            T exact{};for(T t:a)exact+=t;CHECK(scalable_sum_fast<T,A>(a)==exact);
++        } else {
++            T expected{};for(T t:a)expected=detail::add(expected,t);CHECK(scalable_sum_fast<T,A>(a)==expected);
++        }
++        // Compaction must be stable, capacity checked, support exact in-place.
++        std::vector<T> source(n);for(std::size_t i=0;i<n;++i)source[i]=i%3?T(7):T(12);
++        auto matches=static_cast<std::size_t>(std::count(source.begin(),source.end(),T(7)));
++        const auto cap=matches/2;std::vector<T> packed(cap+2,T(91));
++        auto r=scalable_filter_equal<T,A>(source,T(7),std::span<T>(packed).subspan(1,cap));
++        CHECK(r.matched==matches&&r.written==cap&&packed.front()==T(91)&&packed.back()==T(91));
++        for(std::size_t i=0;i<cap;++i)CHECK(packed[i+1]==T(7));
++        auto in_place=scalable_filter_equal<T,A>(std::span<const T>(source),T(7),source);
++        CHECK(in_place.matched==matches&&in_place.written==matches);
++        for(std::size_t j=0;j<matches;++j)CHECK(source[j]==T(7));
++    }
++    // Mismatched lengths must not write.
++    const std::array<T,1> one{T(1)};std::array<T,2> bad{T(9),T(9)};
++    CHECK(!scalable_add<T,A>(one,one,bad)&&bad[0]==T(9)&&bad[1]==T(9));
++}
++template<class T,class U,class A=default_arch> void indexed_tests(){
++    const std::size_t n=3*native_lanes<T,A>()+3;
++    std::vector<T> reference(n),out(n+2,T(99));std::vector<U> ix(n),valid(n+2,U(23));
++    for(std::size_t j=0;j<n;++j){reference[j]=static_cast<T>(j+1);ix[j]=static_cast<U>(n-1-j);}
++    ix[0]=std::numeric_limits<U>::max();ix[n-1]=static_cast<U>(n);
++    auto r=gather_indexed<T,U,A>(reference,ix,std::span<T>(out).subspan(1,n),T(-17),std::span<U>(valid).subspan(1,n));
++    CHECK(r.sizes_match&&r.accessed==n-2&&out.front()==T(99)&&out.back()==T(99));
++    CHECK(valid.front()==U(23)&&valid.back()==U(23));
++    for(std::size_t j=0;j<n;++j){
++        CHECK(out[j+1]==(ix[j]<n?reference[ix[j]]:T(-17)));
++        CHECK(valid[j+1]==(ix[j]<n?std::numeric_limits<U>::max():U(0)));
++    }
++    std::vector<T> dst(n,T(0));
++    auto sc=scatter_indexed<T,U,A>(dst,ix,reference,scatter_policy::unique_indices);
++    CHECK(sc.sizes_match&&sc.accessed==n-2);
++    for(std::size_t j=1;j<n-1;++j)CHECK(dst[ix[j]]==reference[j]);
++    // Duplicate indices span multiple hardware VLs; ordered last lane wins.
++    std::fill(ix.begin(),ix.end(),U(0));std::fill(dst.begin(),dst.end(),T{});
++    sc=scatter_indexed<T,U,A>(dst,ix,reference);
++    CHECK(sc.sizes_match&&sc.accessed==n&&dst[0]==reference.back());
++    if constexpr(detail::native::indexed_available<T,U,A>){
++        std::size_t accessed=0;
++        CHECK(detail::native::indexed_gather<T,U,A>(reference.data(),n,ix.data(),n,T{},out.data()+1,valid.data()+1,accessed)&&accessed==n);
++        ++native_calls;
++        for(std::size_t j=0;j<n;++j)CHECK(out[j+1]==reference[0]);
++    }
++    CHECK(!gather_indexed<T,U,A>(reference,ix,std::span<T>(out).first(1)).sizes_match);
++}
++static void byte_tests(){
++    std::size_t w=native_lanes<std::uint8_t>();std::vector<std::uint8_t> v(3*w+7);
++    for(auto& x:v)x=static_cast<std::uint8_t>(random_bits());
++    for(std::size_t i=0;i<v.size();++i)v[i]=(i%7==3?42:v[i]);
++    for(std::size_t n=0;n<=v.size();++n){
++        auto s=std::span<const std::uint8_t>(v).first(n);auto first=std::find(s.begin(),s.end(),42);
++        auto count=std::count(s.begin(),s.end(),42);
++        CHECK(data::find_byte(s,42)==static_cast<std::size_t>(first-s.begin()));
++        CHECK(data::count_byte(s,42)==static_cast<std::size_t>(count));
++        CHECK(runtime::find_byte(s,42)==static_cast<std::size_t>(first-s.begin()));
++        CHECK(runtime::count_byte(s,42)==static_cast<std::size_t>(count));
++    }
++    [[maybe_unused]] auto f=runtime::features();
++#if defined(__linux__) && defined(__aarch64__)
++    CHECK(f.runtime_detected&&f.asimd);
++#elif defined(__linux__) && defined(__riscv) && defined(SIMDETTE_REQUIRE_NATIVE)
++    CHECK(f.runtime_detected&&f.rvv);
++#endif
++    auto chosen=runtime::choose();
++#if defined(SIMDETTE_NATIVE_SVE)
++    CHECK(chosen==runtime::backend::sve);
++#elif defined(SIMDETTE_NATIVE_NEON64)
++    CHECK(chosen==runtime::backend::neon);
++#elif defined(SIMDETTE_NATIVE_RVV)
++    CHECK(chosen==runtime::backend::rvv);
++#endif
++    auto str=std::string_view("123456789");
++    std::span<const std::uint8_t> bytes(reinterpret_cast<const std::uint8_t*>(str.data()),str.size());
++    CHECK(runtime::crc32c(bytes)==0xe3069283u);
++    std::cout<<"Runtime backend="<<static_cast<int>(chosen)<<" vector_bytes="<<native_vector_bytes<default_arch>()<<"\n";
++}
++#if defined(__unix__) || defined(__APPLE__)
++template<class T> void guarded(){
++    const auto page=static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
++    void* raw=mmap(nullptr,2*page,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
++    CHECK(raw!=MAP_FAILED);auto p=static_cast<std::byte*>(raw);
++    CHECK(mprotect(p+page,page,PROT_NONE)==0);
++    T* last=reinterpret_cast<T*>(p+page-sizeof(T));*last=T(5);
++    std::span<T> one(last,1);std::span<const T> src(last,1);
++    CHECK(scalable_add<T>(src,src,one)&&*last==T(10));
++    CHECK(scalable_compare<compare_op::eq,T>(src,src,one)&&detail::bits(*last)==std::numeric_limits<detail::lane_bits_t<T>>::max());
++    *last=T(5);auto r=scalable_filter_equal<T>(src,T(5),one);CHECK(r.written==1&&r.matched==1&&*last==T(5));
++    if constexpr(std::floating_point<T>){CHECK(scalable_fma<T>(src,src,src,one)&&*last==T(30));}
++    if constexpr(sizeof(T)>=4){
++        using U=detail::lane_bits_t<T>;std::array<U,2> ix{0,1},valid{};std::array<T,2> out{},vals{T(7),T(8)};
++        *last=T(4);auto g=gather_indexed<T,U>(src,ix,out,T(-1),valid);CHECK(g.accessed==1&&out[0]==T(4)&&out[1]==T(-1)&&valid[1]==0);
++        auto sc=scatter_indexed<T,U>(one,ix,vals,scatter_policy::unique_indices);CHECK(sc.accessed==1&&*last==T(7));
++    }
++    CHECK(munmap(raw,2*page)==0);
++}
++#endif
++int main(){
++    using A=default_arch;
++    typed<std::int8_t,A>();typed<std::uint8_t,A>();typed<std::int16_t,A>();typed<std::uint16_t,A>();
++    typed<std::int32_t,A>();typed<std::uint32_t,A>();typed<std::int64_t,A>();typed<std::uint64_t,A>();
++    typed<float,A>();typed<double,A>();byte_tests();
++    indexed_tests<std::int32_t,std::uint32_t>();indexed_tests<std::uint32_t,std::uint32_t>();
++    indexed_tests<float,std::uint32_t>();indexed_tests<std::int64_t,std::uint64_t>();
++    indexed_tests<std::uint64_t,std::uint64_t>();indexed_tests<double,std::uint64_t>();
++#if defined(__unix__) || defined(__APPLE__)
++    guarded<std::uint8_t>();guarded<std::int64_t>();guarded<float>();guarded<double>();
++#endif
++    std::cout<<"All 10 types passed native range tests; native calls verified="<<native_calls
++             <<" arch="<<architecture_traits<A>::name<<"\n";
++#if defined(SIMDETTE_REQUIRE_NATIVE)
++    CHECK(native_calls>100);
++#endif
++}
+diff --git a/leadstone/Simdette/tests/test_runtime_arm_rvv.cpp b/leadstone/Simdette/tests/test_runtime_arm_rvv.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..1330c548063da58d1c21ede753b14f1fb447f3db
+--- /dev/null
++++ b/leadstone/Simdette/tests/test_runtime_arm_rvv.cpp
+@@ -0,0 +1,43 @@
++#include "simdette/simdette.hpp"
++#include <algorithm>
++#include <cstdlib>
++#include <iostream>
++#include <vector>
++#include <string_view>
++#if defined(__unix__) || defined(__APPLE__)
++#include <sys/mman.h>
++#include <unistd.h>
++#endif
++using namespace simdette;
++#define CHECK(...) do{if(!(__VA_ARGS__)){std::cerr<<"FAIL line "<<__LINE__<<": " #__VA_ARGS__ "\n";std::abort();}}while(false)
++int main(int argc,char** argv){
++    auto f=runtime::features(); auto b=runtime::choose();
++    if(argc>1){
++        std::string_view expected=argv[1];
++        if(expected=="sve")CHECK(b==runtime::backend::sve&&f.sve);
++        else if(expected=="neon")CHECK(b==runtime::backend::neon&&f.asimd&&!f.sve);
++        else if(expected=="rvv")CHECK(b==runtime::backend::rvv&&f.rvv);
++        else if(expected=="no-rvv")CHECK(b!=runtime::backend::rvv&&!f.rvv);
++        else CHECK(false);
++    }
++    std::vector<std::uint8_t> v(1200);for(std::size_t i=0;i<v.size();++i)v[i]=(i%13==12?42:std::uint8_t(i*7));
++    for(std::size_t n=0;n<v.size();n+=3){
++        std::span<const std::uint8_t> s(v.data(),n);
++        auto first=std::find(s.begin(),s.end(),42);auto count=std::count(s.begin(),s.end(),42);
++        for(auto backend:{runtime::backend::automatic,runtime::backend::neon,runtime::backend::sve,runtime::backend::rvv,runtime::backend::scalar}){
++            CHECK(runtime::find_byte(s,42,backend)==static_cast<std::size_t>(first-s.begin()));
++            CHECK(runtime::count_byte(s,42,backend)==static_cast<std::size_t>(count));
++        }
++    }
++    const std::string_view str="123456789";auto bytes=std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(str.data()),str.size());
++    CHECK(runtime::crc32c(bytes)==0xe3069283u);
++#if defined(__unix__) || defined(__APPLE__)
++    std::size_t page=static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
++    auto mem=static_cast<std::uint8_t*>(mmap(nullptr,page*2,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0));
++    CHECK(mem!=MAP_FAILED&&mprotect(mem+page,page,PROT_NONE)==0);
++    mem[page-1]=42;auto tail=std::span<const std::uint8_t>(mem+page-1,1);
++    CHECK(runtime::find_byte(tail,42)==0&&runtime::count_byte(tail,42)==1&&runtime::find_byte(tail,0)==1);
++    CHECK(munmap(mem,page*2)==0);
++#endif
++    std::cout<<"Baseline runtime dispatch PASS: backend "<<static_cast<int>(b)<<", asimd="<<f.asimd<<", sve="<<f.sve<<", rvv="<<f.rvv<<"\n";
++}
