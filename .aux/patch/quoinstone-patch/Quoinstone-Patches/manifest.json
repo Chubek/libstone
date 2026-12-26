@@ -1,0 +1,93 @@
+{
+  "base": "48804db66e80ecd0348db6cbc50268113c03dad8",
+  "files": 43,
+  "patches": [
+    {
+      "name": "01-release-engineering.patch",
+      "sha256": "6ae6adfba1fb6d3279f5e9da417eea48bc86e039beb88188a1e3925c2509700b",
+      "bytes": 16839,
+      "paths": [
+        ".github/workflows/quoinstone.yml",
+        ".gitmodules",
+        "quoinstone/RELEASE.md",
+        "quoinstone/postscript/CMakeLists.txt",
+        "quoinstone/postscript/README.md",
+        "quoinstone/scripts/check-release.sh"
+      ]
+    },
+    {
+      "name": "02-engine-consolidation.patch",
+      "sha256": "0f0772c48fabff144fe137b82e703b0b65bae5fdaed0d4e0565e15828c3dc145",
+      "bytes": 20198,
+      "paths": [
+        "quoinstone/document/CONSOLIDATION.md",
+        "quoinstone/document/compiler.cpp",
+        "quoinstone/document/consolidation.cpp",
+        "quoinstone/document/consolidation.hpp",
+        "quoinstone/document/tests/consolidation_test.cpp",
+        "quoinstone/extensions/crossref.cpp",
+        "quoinstone/extensions/crossref.h",
+        "quoinstone/extensions/index.cpp",
+        "quoinstone/extensions/index.h",
+        "quoinstone/latex/format.cpp"
+      ]
+    },
+    {
+      "name": "03-tex-layout-semantics.patch",
+      "sha256": "bfa2e6416ee465a2d8cd135ccf1627a653096039c0fd28819ebdb9bc8e34a8a4",
+      "bytes": 86711,
+      "paths": [
+        "quoinstone/document/compiler.cpp",
+        "quoinstone/document/docs/tex-layout.md",
+        "quoinstone/document/format_io.hpp",
+        "quoinstone/document/layout.cpp",
+        "quoinstone/document/tests/tex_layout_test.cpp",
+        "quoinstone/document/tex_layout.hpp",
+        "quoinstone/document/token_machine.cpp",
+        "quoinstone/document/token_machine.hpp"
+      ]
+    },
+    {
+      "name": "04-unicode-publishing.patch",
+      "sha256": "0cd333405d6ac8e50fbe600e0b26ec64fc71c87710652077a950a1716f30fce1",
+      "bytes": 35907,
+      "paths": [
+        "quoinstone/cmake/QuoinstoneConfig.cmake.in",
+        "quoinstone/document/UNICODE-PUBLISHING.md",
+        "quoinstone/document/kernels.c",
+        "quoinstone/document/layout.cpp",
+        "quoinstone/document/render.cpp",
+        "quoinstone/document/tests/semantic_output_test.py",
+        "quoinstone/document/tests/typography_test.cpp",
+        "quoinstone/document/typography.cpp",
+        "quoinstone/document/typography.hpp",
+        "quoinstone/include/quoinstone/document.hpp"
+      ]
+    },
+    {
+      "name": "05-sdk-packages-diagnostics-resources.patch",
+      "sha256": "cd759d572718c0d97ba5e23413d77692042086c2eae3180c6307d0cc350008b6",
+      "bytes": 94932,
+      "paths": [
+        "quoinstone/CMakeLists.txt",
+        "quoinstone/Makefile",
+        "quoinstone/document/compiler.cpp",
+        "quoinstone/document/layout.cpp",
+        "quoinstone/document/package_loader.cpp",
+        "quoinstone/document/render.cpp",
+        "quoinstone/document/resources_diagnostics.md",
+        "quoinstone/document/script_job.cpp",
+        "quoinstone/document/script_job.hpp",
+        "quoinstone/document/tests/resources_diagnostics_test.cpp",
+        "quoinstone/document/token_machine.cpp",
+        "quoinstone/document/token_machine.hpp",
+        "quoinstone/include/quoinstone/document.hpp",
+        "quoinstone/include/quoinstone/tex_c.h",
+        "quoinstone/sdk/PROVIDERS.md",
+        "quoinstone/sdk/tests/providers_test.cpp",
+        "quoinstone/sdk/tex_c.cpp"
+      ]
+    }
+  ],
+  "verification": "Exact original blobs, sequential git apply --check and git apply, final bytes and mode equal to tested working tree."
+}

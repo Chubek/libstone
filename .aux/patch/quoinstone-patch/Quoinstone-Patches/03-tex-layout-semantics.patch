@@ -1,0 +1,1060 @@
+diff --git a/quoinstone/document/compiler.cpp b/quoinstone/document/compiler.cpp
+index a7fff18abf1e5e75f6329a50aab67ff2d8b41216..cdb9a2b03732fca3fb5f148007c09325f6cbbb92 100644
+--- a/quoinstone/document/compiler.cpp
++++ b/quoinstone/document/compiler.cpp
+@@ -72,6 +72,9 @@ struct Reader {
+         if(n=="("||n=="[")return form(n=="("?"math":"displaymath",seq(false,{},n=="("?")":"]"));
+         if(n=="begin"){auto env=trim(text(arg()));auto e=envs.find(env);if(e==envs.end())throw SourceError(t.offset,"unsupported environment "+env);return form(e->second,seq(false,env));}
+ 
++        if(n=="qtexhskip"||n=="qtexvskip"||n=="qtexkern"||n=="qtexpenalty")return form(n,{arg()});
++        if(n=="qtexinsert")return form(n,{arg(),arg()});
++        if(n=="hbox"||n=="vbox"){spaces();if(i==ts.size()||ts[i].cat!=Cat::begin)throw SourceError(t.offset,"natural box requires a braced list (to/spread unsupported)");return form(n,{arg()});}
+         if(n=="par")return form("parbreak");
+         if(n=="newpage")return form("pagebreak");
+         if(n=="\\")return form("break");
+@@ -107,7 +110,7 @@ void flatten_groups(std::vector<DocumentNode>& dst,DocumentNode n){
+     if(n.kind=="group"){for(auto& c:n.children)flatten_groups(dst,std::move(c));}
+     else dst.push_back(std::move(n));
+ }
+-bool block(std::string_view k){return k=="h1"||k=="h2"||k=="h3"||k=="ul"||k=="ol"||k=="blockquote"||k=="center"||k=="displaymath"||k=="pagebreak"||k=="titleblock"||k=="toc";}
++bool block(std::string_view k){return k=="h1"||k=="h2"||k=="h3"||k=="ul"||k=="ol"||k=="blockquote"||k=="center"||k=="displaymath"||k=="pagebreak"||k=="titleblock"||k=="toc"||k=="qtexvskip"||k=="vbox";}
+ void paragraphs(DocumentNode& n){
+     if(n.kind=="ul"||n.kind=="ol"){
+         std::vector<DocumentNode> raw;for(auto& c:n.children)flatten_groups(raw,std::move(c));n.children.clear();DocumentNode* item=nullptr;
+@@ -118,7 +121,7 @@ void paragraphs(DocumentNode& n){
+     if(n.kind!="document"&&n.kind!="blockquote"&&n.kind!="center"&&n.kind!="li"){for(auto& c:n.children)paragraphs(c);
+         return;}
+     std::vector<DocumentNode> raw;for(auto& c:n.children)flatten_groups(raw,std::move(c));n.children.clear();DocumentNode p("p");
+-    auto flush=[&]{if(!trim(content(p)).empty()||std::any_of(p.children.begin(),p.children.end(),[](auto&x){return x.kind=="label"||x.kind=="ref";}))n.children.push_back(std::move(p));p=DocumentNode("p");};
++    auto flush=[&]{if(!trim(content(p)).empty()||std::any_of(p.children.begin(),p.children.end(),[](auto&x){return x.kind=="label"||x.kind=="ref"||x.kind=="qtexhskip"||x.kind=="qtexkern"||x.kind=="qtexpenalty"||x.kind=="hbox"||x.kind=="footnote";}))n.children.push_back(std::move(p));p=DocumentNode("p");};
+     for(auto& c:raw){if(c.kind=="parbreak"){flush();}else if(block(c.kind)){flush();paragraphs(c);n.children.push_back(std::move(c));}else{if(c.kind=="text"&&p.children.empty()){auto first=c.text.find_first_not_of(" \r\n\t");c.text=first==c.text.npos?std::string{}:c.text.substr(first);}p.children.push_back(std::move(c));}}flush();
+ }
+ void metadata(Document& d,DocumentNode& n,std::string& options,std::vector<std::string>& requested){
+@@ -138,6 +141,8 @@ void resolve(Document& d){ detail::resolve_extensions(d); }
+ f::Contract document_contract(){
+     f::Contract c;for(auto k:{"document","group","p","strong","em","mono","underline","h1","h2","h3","ul","ol","li","blockquote","center","math","displaymath","sup","sub","sqrt","titleblock","toc","href","url","footnote","cite"})c[k]={};
+     for(auto k:{"text","label","ref","tocentry","break","pagebreak","parbreak","item-marker"})c[k]={0,0};
++    for(auto k:{"qtexhskip","qtexvskip","qtexkern","qtexpenalty"})c[k]={0,0};
++    c["hbox"]={1,1};c["vbox"]={1,1};
+     c["frac"]={2,2};c["root"]={2,2};c["left-fence"]={1,1};c["right-fence"]={1,1};c["mathtext"]={1,1};c["over"]={0,0};c["atop"]={0,0};c["href"]={2,2};
+     for(auto k:{"url","sqrt","sup","sub","strong","em","mono","underline"})c[k]={1,1};
+     return c;
+diff --git a/quoinstone/document/docs/tex-layout.md b/quoinstone/document/docs/tex-layout.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..deaccda86a5a97533961ce8417765ee6c28abdf9
+--- /dev/null
++++ b/quoinstone/document/docs/tex-layout.md
+@@ -0,0 +1,138 @@
++# Modern TeX layout semantics
++
++The modern document compiler now has a scaled-dimension and glue model, natural
++box registers, a fitness-class paragraph breaker, and a vertical page builder.
++The implementation is used by `Compiler::parse` and the normal semantic
++`layout`/PDF/DVI/PostScript path; it is not a disconnected demonstration.
++
++## Dimension and register execution
++
++Dimensions use signed integer scaled points (`sp`, 65536 per TeX point), with
++TeX's `max_dimen` bound of 2^30−1 sp. The scanner accepts signed decimal
++numbers and the units `sp`, `pt`, `pc`, `bp`, `in`, `cm`, `mm`, `dd`, `cc`;
++physical-unit conversion rounds to a scaled point. The decimal scanner uses
++at most nine fractional digits for its conversion; very large decimal
++spellings, nonfinite geometry, overflow, and unknown units are rejected.
++Layout converts TeX points to PDF big points via 7200/7227, rather than
++assuming a TeX point is a PDF point.
++
++```
++\dimen0=12pt
++\advance\dimen0 by 0.5pt
++\multiply\dimen0 by 2
++\divide\dimen0 by 5
++\ifdim\dimen0>1pt Larger\else Smaller\fi
++\skip1=3pt plus 2pt minus 1pt
++\the\dimen0
++\the\skip1
++```
++
++Both numbered register families support scoped and global assignments, register
++references, and `\the` expansion. `\dimen` supports `\advance`, `\multiply`,
++`\divide`; the skip/glue register supports assignment and retrieval. Glue has
++natural width, stretch, shrink, and order 0 (finite), 1 (`fil`), 2 (`fill`), or
++3 (`filll`). Negative natural dimensions/kerns are permitted; negative
++stretch/shrink amounts are explicitly unsupported in this profile. `em`/`ex`,
++`\dimexpr`, LaTeX named length allocation, `\dimen` aliases, and arithmetic on
++skip registers are not implemented here.
++
++```
++A\hskip 15pt plus 4pt minus 2pt B
++C\kern -1pt D
++Left\hfill Right
++\par
++\vskip 20pt
++\hbox{unbreakable text}
++\penalty -10000
++More text
++```
++
++The expanded structural syntax carries numeric glue/penalty records in node
++tags, not printable text. `\hskip`, `\vskip`, `\kern`, `\hfil`, `\hfill`,
++`\hss`, `\vfil`, `\vfill`, and `\penalty` are consumed by the ordinary
++compiler. Horizontal glue has measured natural width and contributes to line
++stretch/shrink; a kern does not create its own breakpoint. An explicit
++penalty at a horizontal boundary blocks a breakpoint at +10000 and requires
++one at −10000. A penalty-only vertical block influences the preceding page
++break or forces a page boundary. `\newpage` remains an explicit boundary.
++
++## Natural boxes and box registers
++
++```
++\def\word{initial}
++\setbox0=\hbox{\word}
++\def\word{changed}
++\copy0  \box0  \copy0
++```
++
++The assignment captures execution of the braced natural box list in a local
++group, so its expanded content is not re-expanded against later macro or
++register changes. The example emits `initial` twice: `\copy` keeps the box,
++`\box` consumes that active register binding. Box assignments are group-scoped
++unless prefixed with `\global`. A box-register image stores captured tokens,
++not renderer-dependent glyphs. `\input` while capturing a box is rejected.
++The profile supports **natural** `\hbox{...}` and `\vbox{...}`; box target
++sizes (`to`, `spread`), `\wd`/`\ht`/`\dp`, unboxing, repositioning, font-state
++snapshots and TeX's exact box packing/leading dimensions are not modeled.
++A natural hbox is unbreakable inside a paragraph. A natural vbox is a vertical
++block whose constituent lines cannot be split across pages; oversized boxes
++produce an explicit layout error rather than silently overflowing.
++
++Format images use version 2 and preserve dimension, glue and captured box
++registers. Version 1 format images remain readable (their additional register
++state defaults to empty). Existing format images still contain trusted macro
++and script state and are subject to the usual format bounds/validation.
++
++## Paragraph and page breaking
++
++The paragraph engine obtains Unicode breakpoints and discretionary hyphens
++from the typography subsystem, resolves bidi by paragraph, and measures
++candidate lines using actual shaped glyph advances. For each candidate it
++computes available stretch/shrink, adjustment ratio, cubic badness and one
++of four fitness classes. The least-cost dynamic program carries fitness
++state, adds line and adjacent-fitness demerits, discretionary-hyphen costs,
++and signed penalties, and respects forced/prohibited breaks. It uses higher
++orders of glue before finite glue and does not shrink finite glue past its
++capacity. Selected lines are adjusted by the actual per-space/per-glue
++amounts, including explicit infinite glue. Final lines are ragged unless
++infinite glue calls for filling. Natural text space currently approximates
++stretch as half its measured width and shrink as one third; this is not
++TeX's TFM interword-glue or `\spaceskip` policy. A bounded optional SMT
++adapter checks feasible candidate edges, not equality of the complete
++fitness-state objective.
++
++The vertical builder places shaped lines and explicit vertical glue into a
++bounded list, finds least-cost feasible page breaks between forced page
++boundaries, includes page penalties and simple widow/orphan costs, and
++honors unsplittable vertical boxes. Leading/trailing discardable glue is
++removed. Intermediate pages prefer full heights; a final page is ragged
++unless it contains higher-order stretch. Line heights still use modern
++font/ascent measurements, not TeX's complete `\baselineskip`, `\lineskip`,
++`\prevdepth`, `\topskip` or `\vbadness` model.
++
++```
++Text\insert0{An insertion placed at the bottom of its reference page.} continues.
++```
++
++Modern `\footnote` nodes and explicit `\insert` classes 0–255 create numbered
++references and a bottom-of-page note block. The page solver reserves their
++measured height and keeps the reference and note on the same page. The
++current model uses one bottom note stream regardless of insertion class and
++keeps each insertion intact; insertion splitting, separate classes with TeX
++insertion registers, marks, floats, custom `\output` routines, `\shipout`
++control and full page-builder equivalence remain beyond this profile.
++
++Semantic IDs and roles survive line/page breaking for the tagged document
++renderer. Horizontal/vertical spacing semantics apply to the paginated
++layout path; structured HTML/text exports are not page-geometry equivalents.
++
++## Verification
++
++The end-to-end `quoinstone.tex_layout` regression checks scaled unit
++conversion, grouping and dimension arithmetic, conditionals, glue and box
++format-image round trip, natural box capture and destructive retrieval,
++measured horizontal/vertical spacing, forced line/page breaks, infinite
++vertical glue, same-page bottom insertions, and oversized unbreakable boxes.
++The existing token, document, format, native, script and SDK regressions run
++alongside it. These tests establish the implemented profile, not full TeX82
++or e-TeX compatibility.
+diff --git a/quoinstone/document/format_io.hpp b/quoinstone/document/format_io.hpp
+index fd35aa0555fd1da745fa1b94b7fa8ea702862320..72b385da19c9d5e76486739f384752c281f9c9bf 100644
+--- a/quoinstone/document/format_io.hpp
++++ b/quoinstone/document/format_io.hpp
+@@ -9,7 +9,8 @@
+ namespace quoinstone::document::format_io {
+ 
+ inline constexpr std::size_t limit = 16 * 1024 * 1024;
+-inline constexpr std::string_view magic = "Quoinstone-fmt-1\n";
++inline constexpr std::string_view magic = "Quoinstone-fmt-2\n";
++inline constexpr std::string_view legacy_magic = "Quoinstone-fmt-1\n";
+ 
+ [[noreturn]] inline void invalid() { throw std::runtime_error("invalid Quoinstone format"); }
+ 
+@@ -41,7 +42,10 @@ public:
+ class Reader {
+ public:
+     explicit Reader(std::string_view bytes) : bytes_(bytes) {
+-        if (bytes.size() > limit || take(magic.size()) != magic) invalid();
++        if (bytes.size() > limit) invalid();
++        const auto header = take(magic.size());
++        if(header == legacy_magic) version_=1;
++        else if(header != magic) invalid();
+     }
+     std::uint32_t number(std::uint32_t max = UINT32_MAX) {
+         const auto data = take(4);
+@@ -58,6 +62,7 @@ public:
+     }
+     std::string text() { return std::string(take(number(limit))); }
+     bool done() const { return bytes_.empty(); }
++    unsigned version() const noexcept { return version_; }
+ private:
+     std::string_view take(std::size_t size) {
+         if (size > bytes_.size()) invalid();
+@@ -66,6 +71,7 @@ private:
+         return data;
+     }
+     std::string_view bytes_;
++    unsigned version_=2;
+ };
+ 
+ }
+diff --git a/quoinstone/document/layout.cpp b/quoinstone/document/layout.cpp
+index efeb89d0597449ee997d4ee02a024ae46f121a01..00f36ef9e3056bbdeefde2dd4f22c2f5cda6d1ea 100644
+--- a/quoinstone/document/layout.cpp
++++ b/quoinstone/document/layout.cpp
+@@ -1,6 +1,8 @@
+ #include <quoinstone/document.hpp>
+ #include <quoinstone/math.hpp>
+ #include "typography.hpp"
++#include "tex_layout.hpp"
++#include <charconv>
+ #include <postscript/dvi.hpp>
+ #include <mulib-utf8.h>
+ #include <utf8proc.h>
+@@ -19,19 +21,31 @@ namespace quoinstone::document {
+ namespace {
+ struct Style {bool bold=false,italic=false,under=false;double size=11;bool mono=false;bool operator==(const Style&o)const{return bold==o.bold&&italic==o.italic&&under==o.under&&size==o.size&&mono==o.mono;}};
+ namespace qm=postscript::math;
+-struct Span {size_t a,b;Style style;std::shared_ptr<qm::Formula> math={};};
+-struct Block {std::string text;std::vector<Span> spans;double before=0,after=5,indent=0;bool center=false,page=false,heading=false;};
++struct Span {size_t a,b;Style style;std::shared_ptr<qm::Formula> math={};std::optional<texlayout::Glue> glue={};bool kern=false;};
++struct Block;
++struct Footnote {size_t at;std::shared_ptr<Block> block;};
++struct Block {std::string text;std::vector<Span> spans;double before=0,after=5,indent=0;bool center=false,page=false,heading=false,keep=false;
++    std::vector<std::pair<size_t,size_t>> fixed;std::map<size_t,int> penalties;std::vector<Footnote> notes;
++    std::optional<texlayout::Glue> vertical;std::string role="P";
++};
++long long integer_tag(std::string_view text){long long n=0;auto r=std::from_chars(text.data(),text.data()+text.size(),n);if(r.ec!=std::errc{}||r.ptr!=text.data()+text.size())throw std::runtime_error("invalid layout integer");return n;}
++texlayout::Glue glue_tag(const DocumentNode& n){std::string_view text=n.tags.at("value");std::array<long long,5> fields{};for(size_t i=0;i<fields.size();++i){auto at=text.find(',');if((i+1==fields.size())!=(at==text.npos))throw std::runtime_error("invalid glue record");fields[i]=integer_tag(text.substr(0,at));if(at!=text.npos)text.remove_prefix(at+1);}for(unsigned i=0;i<3;++i)texlayout::checked(fields[i]);if(fields[1]<0||fields[2]<0||fields[3]<0||fields[3]>3||fields[4]<0||fields[4]>3)throw std::runtime_error("invalid glue flexibility");return {fields[0],fields[1],fields[2],unsigned(fields[3]),unsigned(fields[4])};}
++bool fixed_at(const Block& b,size_t at){for(auto [a,z]:b.fixed)if(a<=at&&at<z)return true;return false;}
+ void append(Block& b,std::string_view s,Style style){
+     if(s.empty())return;
+-    if(!b.spans.empty()&&!b.spans.back().math&&b.spans.back().style==style)b.spans.back().b+=s.size();
++    if(!b.spans.empty()&&!b.spans.back().math&&!b.spans.back().glue&&b.spans.back().style==style)b.spans.back().b+=s.size();
+     else b.spans.push_back({b.text.size(),b.text.size()+s.size(),style});
+     b.text+=s;
+ }
+-void inline_text(Block& b,const DocumentNode& n,Style style){
++void inline_text(Block& b,const DocumentNode& n,Style style,size_t* note_counter=nullptr){
+     auto k=n.kind;
+     if(k=="text"||k=="ref"||k=="tocentry"){append(b,n.text,style);return;}
+     if(k=="label")return;
+-    if(k=="break"){append(b,"\n",style);return;}
++    if(k=="break"||k=="parbreak"){append(b,"\n",style);return;}
++    if(k=="qtexhskip"||k=="qtexkern"){auto a=b.text.size();b.text+="\xEF\xBF\xBC";b.spans.push_back({a,b.text.size(),style,{},glue_tag(n),k=="qtexkern"});return;}
++    if(k=="qtexpenalty"){auto value=integer_tag(n.tags.at("value"));b.penalties[b.text.size()]=int(std::clamp(value,-10000LL,10000LL));return;}
++    if(k=="hbox"){auto a=b.text.size();for(auto&c:n.children)inline_text(b,c,style,note_counter);if(b.text.find('\n',a)!=std::string::npos)throw std::runtime_error("paragraph break in horizontal box");b.fixed.push_back({a,b.text.size()});return;}
++    if(k=="footnote"&&note_counter){auto number=++*note_counter;auto a=b.text.size();auto mark="["+std::to_string(number)+"]";auto st=style;st.size=std::max(6.0,style.size*.75);append(b,mark,st);b.fixed.push_back({a,b.text.size()});auto note=std::make_shared<Block>();note->role="Note";append(*note,mark+" ",st);for(auto&c:n.children)inline_text(*note,c,st,nullptr);b.notes.push_back({a,note});return;}
+     if(k=="strong")style.bold=true;
+     if(k=="em")style.italic=true;
+     if(k=="underline")style.under=true;
+@@ -42,31 +56,32 @@ void inline_text(Block& b,const DocumentNode& n,Style style){
+         size_t a=b.text.size();b.text+="\xEF\xBF\xBC";
+         b.spans.push_back({a,b.text.size(),style,std::move(formula)});return;
+     }
+-    if(k=="frac"&&n.children.size()==2){append(b,"(",style);inline_text(b,n.children[0],style);append(b,")/",style);append(b,"(",style);inline_text(b,n.children[1],style);append(b,")",style);return;}
++    if(k=="frac"&&n.children.size()==2){append(b,"(",style);inline_text(b,n.children[0],style,note_counter);append(b,")/",style);append(b,"(",style);inline_text(b,n.children[1],style,note_counter);append(b,")",style);return;}
+     if(k=="sqrt")append(b,"√(",style);
+     if(k=="sup")append(b,"^",style);
+     if(k=="sub")append(b,"_",style);
+     if(k=="footnote")append(b," (",style);
+     if(k=="cite")append(b,"[",style);
+-    if(k=="href"&&n.children.size()==2){style.under=true;inline_text(b,n.children[1],style);return;}
+-    for(auto& c:n.children)inline_text(b,c,style);
++    if(k=="href"&&n.children.size()==2){style.under=true;inline_text(b,n.children[1],style,note_counter);return;}
++    for(auto& c:n.children)inline_text(b,c,style,note_counter);
+     if(k=="sqrt"||k=="footnote")append(b,")",style);
+     if(k=="cite")append(b,"]",style);
+ }
+-void blocks(std::vector<Block>& out,const DocumentNode& n,double size,double indent=0,bool center=false){
++void blocks(std::vector<Block>& out,const DocumentNode& n,double size,size_t& note_counter,double indent=0,bool center=false,std::string role="P"){
+     auto k=n.kind;
++    if(k=="qtexvskip"){Block b;b.before=b.after=0;b.vertical=glue_tag(n);out.push_back(std::move(b));return;}
+     if(k=="pagebreak"){Block b;b.page=true;out.push_back(std::move(b));return;}
+     if(k=="ul"||k=="ol"){
+-        unsigned number=0;for(auto&item:n.children){size_t start=out.size();blocks(out,item,size,indent+16,center);if(out.size()>start){auto& b=out[start];Block prefix;prefix.indent=b.indent;prefix.before=b.before;prefix.after=b.after;prefix.center=b.center;append(prefix,k=="ul"?"• ":std::to_string(++number)+". ",Style{false,false,false,size});auto shift=prefix.text.size();prefix.text+=b.text;for(auto s:b.spans){s.a+=shift;s.b+=shift;prefix.spans.push_back(s);}b=std::move(prefix);}}return;
++        unsigned number=0;for(auto&item:n.children){size_t start=out.size();blocks(out,item,size,note_counter,indent+16,center,"LI");if(out.size()>start){auto& b=out[start];Block prefix;prefix.indent=b.indent;prefix.before=b.before;prefix.after=b.after;prefix.center=b.center;prefix.heading=b.heading;prefix.keep=b.keep;prefix.role=b.role;append(prefix,k=="ul"?"• ":std::to_string(++number)+". ",Style{false,false,false,size});auto shift=prefix.text.size();prefix.text+=b.text;for(auto s:b.spans){s.a+=shift;s.b+=shift;prefix.spans.push_back(s);}for(auto [a,z]:b.fixed)prefix.fixed.emplace_back(a+shift,z+shift);for(auto [at,p]:b.penalties)prefix.penalties[at+shift]=p;for(auto note:b.notes){note.at+=shift;prefix.notes.push_back(std::move(note));}b=std::move(prefix);}}return;
+     }
+     if(k=="toc"){Block title;title.heading=true;title.before=8;append(title,"Contents",Style{true,false,false,size*1.35});out.push_back(std::move(title));for(auto& e:n.children){Block b;b.indent=indent+8;append(b,e.tags.at("number")+" "+e.text,Style{false,false,false,size});out.push_back(std::move(b));}return;}
+     if(k=="document"||k=="group"||k=="li"||k=="blockquote"||k=="center"||k=="titleblock"){
+-        for(auto& c:n.children)blocks(out,c,size,indent+(k=="blockquote"?24:0),center||k=="center"||k=="titleblock");
++        for(auto& c:n.children)blocks(out,c,size,note_counter,indent+(k=="blockquote"?24:0),center||k=="center"||k=="titleblock",k=="blockquote"?"BlockQuote":role);
+         return;
+     }
+-    Block b;b.indent=indent;b.center=center||k=="displaymath";Style s{false,false,false,size};
+-    if(k=="h1"||k=="h2"||k=="h3"){b.heading=true;b.before=12;b.after=7;s.bold=true;s.size*=k=="h1"?1.5:k=="h2"?1.3:1.15;if(auto i=n.tags.find("number");i!=n.tags.end())append(b,i->second+" ",s);}
+-    inline_text(b,n,s);if(!b.text.empty())out.push_back(std::move(b));
++    Block b;b.indent=indent;b.center=center||k=="displaymath";b.keep=k=="vbox";b.role=k=="displaymath"?"Formula":role;Style s{false,false,false,size};
++    if(k=="h1"||k=="h2"||k=="h3"){b.heading=true;b.role=k=="h1"?"H1":k=="h2"?"H2":"H3";b.before=12;b.after=7;s.bold=true;s.size*=k=="h1"?1.5:k=="h2"?1.3:1.15;if(auto i=n.tags.find("number");i!=n.tags.end())append(b,i->second+" ",s);}
++    inline_text(b,n,s,&note_counter);if(!b.text.empty()||!b.penalties.empty())out.push_back(std::move(b));
+ }
+ std::string default_font(bool bold,bool italic,bool mono=false){
+     const std::string family=mono?"LiberationMono":"LiberationSans";
+@@ -132,7 +147,8 @@ struct Fonts {
+         auto r=f.get();cache.emplace(p,std::move(f));return r;
+     }
+ };
+-struct Shaped {DisplayLine line;double width=0,size=0,ascent=0,descent=0; bool rtl=false,has_math=false;};
++struct GlueMark { double end; double stretch,shrink; unsigned stretch_order,shrink_order; bool space; };
++struct Shaped {DisplayLine line;double width=0,size=0,ascent=0,descent=0; bool rtl=false,has_math=false;std::vector<GlueMark> glues;};
+ struct FontPart {size_t a,b;std::string path;hb_script_t script;};
+ std::vector<FontPart> font_parts(Fonts& fonts,const Block& b,Span s){
+     const auto boundaries=typography::grapheme_boundaries(std::string_view(b.text).substr(s.a,s.b-s.a));
+@@ -180,11 +196,12 @@ Shaped shape(Fonts& fonts,const Block& b,size_t a,size_t z,const std::string& la
+     const auto bidi=typography::bidi_line(std::string_view(b.text).substr(a,z-a));
+     out.rtl=bidi.rtl;
+     for(const auto& part:bidi.runs){
+-        size_t start=a+part.start,end=start+part.length;
++        size_t start=part.start,end=start+part.length;
+         bool rtl=part.rtl;
+-        std::vector<Span> parts;for(auto& sp:b.spans)if(sp.b>start&&sp.a<end)parts.push_back({std::max(start,sp.a),std::min(end,sp.b),sp.style,sp.math});
++        std::vector<Span> parts;for(auto& sp:b.spans)if(sp.b>start&&sp.a<end)parts.push_back({std::max(start,sp.a),std::min(end,sp.b),sp.style,sp.math,sp.glue,sp.kern});
+         if(rtl)std::reverse(parts.begin(),parts.end());
+         for(auto s:parts){
++            if(s.glue){if(s.a+3!=s.b)throw std::runtime_error("split glue object");auto g=*s.glue;out.width+=texlayout::bp(g.width);if(!fixed_at(b,s.a))out.glues.push_back({out.width,texlayout::bp(g.stretch),texlayout::bp(g.shrink),g.stretch_order,g.shrink_order,false});out.size=std::max(out.size,s.style.size);continue;}
+             if(s.math){
+                 if(s.a+3!=s.b)throw std::runtime_error("split math object");
+                 auto leaf=[&](std::string_view text,double size,bool italic){Block tmp;auto st=s.style;st.size=size;st.italic=italic;st.under=false;append(tmp,text,st);return shape(fonts,tmp,0,tmp.text.size(),lang);};
+@@ -215,7 +232,7 @@ Shaped shape(Fonts& fonts,const Block& b,size_t a,size_t z,const std::string& la
+                 if(v.cluster>=item.b-item.a)throw std::runtime_error("invalid shaped cluster");
+                 auto j=std::upper_bound(clusters.begin(),clusters.end(),v.cluster);std::string logical;
+                 if(v.cluster!=previous&&j!=clusters.end())logical=b.text.substr(item.a+v.cluster,*j-v.cluster);
+-                r.glyphs.push_back({v.codepoint,out.width+p.x_offset*scale,p.y_offset*scale,p.x_advance*scale,std::move(logical)});out.width+=p.x_advance*scale;previous=v.cluster;}
++                r.glyphs.push_back({v.codepoint,out.width+p.x_offset*scale,p.y_offset*scale,p.x_advance*scale,std::move(logical)});out.width+=p.x_advance*scale;if(r.glyphs.back().logical==" "&&!fixed_at(b,item.a+v.cluster)){auto w=std::abs(p.x_advance*scale);out.glues.push_back({out.width,w*.5,w/3,0,0,true});}previous=v.cluster;}
+             out.line.runs.push_back(std::move(r));
+             }
+             if(s.style.under&&out.width>startx)out.line.rules.push_back({startx,-s.style.size*.12,out.width-startx,std::max(.4,s.style.size*.045)});
+@@ -224,74 +241,165 @@ Shaped shape(Fonts& fonts,const Block& b,size_t a,size_t z,const std::string& la
+     }
+     return out;
+ }
+-struct Range{size_t a,b;};
+-std::vector<Range> break_lines(Fonts& fonts,const Block& b,size_t a,size_t z,double width,const std::string& lang,bool verify_smt){
+-    // Use real glyph advances for feasible edges. Keep the final line ragged,
+-    // penalize slack and bound candidate work. Bidi resolution happens per line.
+-    std::vector<size_t> starts{a};for(size_t i=a;i<z;++i)if(b.text[i]==' '&&i+1<z&&b.text[i+1]!=' ')starts.push_back(i+1);starts.push_back(z);
+-    if(starts.size()>4096)throw std::runtime_error("paragraph has too many breakpoints; split it into smaller paragraphs");
+-    auto end=[&](size_t j){size_t p=starts[j];while(p>a&&b.text[p-1]==' ')--p;return p;};
+-    const auto n=starts.size();std::vector<double> cost(n,std::numeric_limits<double>::infinity());std::vector<size_t> prev(n,n);cost[0]=0;
+-    std::vector<quotex::layout::Breakpoint> points;std::vector<quotex::layout::Line> edges;
++struct Range {size_t a,b;texlayout::Fit fit;bool hyphen=false;};
++Shaped shape_line(Fonts& fonts,const Block& b,size_t a,size_t z,const std::string& lang,const typography::BidiParagraph& paragraph,bool hyphen){
++    auto line=shape(fonts,b,a,z,lang,&paragraph);if(!hyphen)return line;
++    Style st;for(const auto& sp:b.spans)if(sp.a<z&&sp.b>=z){st=sp.style;break;}
++    Block suffix;append(suffix,"-",st);auto h=shape(fonts,suffix,0,suffix.text.size(),lang);
++    if(line.rtl){for(auto& r:line.line.runs)for(auto& g:r.glyphs)g.x+=h.width;for(auto&r:line.line.rules)r.x+=h.width;for(auto&g:line.glues)g.end+=h.width;}
++    for(auto& run:h.line.runs){for(auto&g:run.glyphs){if(!line.rtl)g.x+=line.width;g.logical.clear();}line.line.runs.push_back(std::move(run));}
++    line.width+=h.width;return line;
++}
++texlayout::Flex line_flex(const Shaped& l){texlayout::Flex f;f.natural=l.width;for(const auto&g:l.glues){f.stretch[g.stretch_order]+=g.stretch;f.shrink[g.shrink_order]+=g.shrink;}return f;}
++std::vector<Range> break_lines(Fonts& fonts,const Block& b,size_t a,size_t z,double width,const std::string& lang,bool verify_smt,bool justify,const typography::BidiParagraph& paragraph){
++    struct Point{size_t start,end;int penalty;bool hyphen;};
++    std::map<size_t,Point> candidates;
++    auto add=[&](size_t pos,bool hyphen,int penalty){
++        if(pos<a||pos>z)return;
++        if(pos!=a&&pos!=z)for(auto [lo,hi]:b.fixed)if(lo<pos&&pos<hi)return;
++        size_t end=pos;while(end>a&&b.text[end-1]==' ')--end;
++        for(const auto&sp:b.spans)if(sp.glue&&!sp.kern&&sp.b==end){end=sp.a;break;}
++        candidates[pos]={pos,end,penalty,hyphen};
++    };
++    for(auto p:typography::break_opportunities(std::string_view(b.text).substr(a,z-a),lang))add(a+p.offset,p.hyphen,p.mandatory?-10000:p.hyphen?50:0);
++    for(const auto&sp:b.spans)if(sp.glue&&!sp.kern&&sp.b>a&&sp.b<z)add(sp.b,false,0);
++    for(auto [at,p]:b.penalties)if(at>a&&at<z)add(at,false,p);
++    add(a,false,0);add(z,false,-10000);
++    std::vector<Point> points;for(const auto& [_,p]:candidates)if(p.penalty<10000)points.push_back(p);
++    if(points.size()>4096)throw std::runtime_error("paragraph has too many breakpoints; split it into smaller paragraphs");
++    const auto n=points.size();
++    struct State{double cost=std::numeric_limits<double>::infinity();size_t prev=0;unsigned fitness=1;texlayout::Fit fit;};
++    std::vector<std::array<State,4>> dp(n);dp[0][1].cost=0;
++    std::vector<quotex::layout::Breakpoint> smt_points;std::vector<quotex::layout::Line> edges;
+     if(verify_smt&&n>256)throw std::runtime_error("SMT line verification supports at most 256 breakpoints");
+-    for(size_t i=0;i<n;++i)points.push_back({starts[i],i==0?quotex::layout::BreakKind::start:i+1==n?quotex::layout::BreakKind::end:quotex::layout::BreakKind::ordinary});
++    for(size_t i=0;i<n;++i)smt_points.push_back({points[i].start,i==0?quotex::layout::BreakKind::start:i+1==n?quotex::layout::BreakKind::end:quotex::layout::BreakKind::ordinary});
+     size_t work=0;
+     for(size_t i=0;i+1<n;++i){
+-        if(!std::isfinite(cost[i]))continue;
++        if(std::none_of(dp[i].begin(),dp[i].end(),[](const State&state){return std::isfinite(state.cost);}))continue;
++        auto start=points[i].start;while(start<z&&b.text[start]==' ')++start;
+         for(size_t j=i+1;j<n;++j){
+-            auto e=end(j);if(e<=starts[i])continue;
+-            work+=e-starts[i];if(work>32*1024*1024)throw std::runtime_error("paragraph shaping work budget exceeded");
+-            auto measured=shape(fonts,b,starts[i],e,lang).width;
+-            // The SMT adapter checks the same width limit after monotonic
+-            // rounding to thousandths.  Accepting a tolerance here would let
+-            // the normal path overflow and make verification mode disagree.
+-            if(measured>width){if(j==i+1)throw std::runtime_error("word wider than the text area; add a break or increase page width");break;}
+-            auto slack=width-measured;double penalty=j+1==n?1:1+slack*slack;
+-            if(verify_smt)edges.push_back({i,j,(int64_t)std::llround(measured*1000),(uint64_t)std::llround(penalty*100)});
+-            if(cost[i]+penalty<cost[j]){cost[j]=cost[i]+penalty;prev[j]=i;}
++            auto end=points[j].end;bool forced=points[j].penalty<=-10000;
++            if(end<=start){if(forced)break;continue;}
++            work+=end-start;if(work>32*1024*1024)throw std::runtime_error("paragraph shaping work budget exceeded");
++            auto l=shape_line(fonts,b,start,end,lang,paragraph,points[j].hyphen);auto f=line_flex(l);
++            bool infinite=f.stretch[1]>0||f.stretch[2]>0||f.stretch[3]>0;
++            auto fit=texlayout::fit(width-l.width,f,(!justify||forced)&&!infinite);
++            if(fit.feasible){
++                // A ragged nonfinal line still carries a slack cost so the
++                // globally selected breaks do not degenerate to one-word lines.
++                double ragged=(!justify&&!forced)?(width-l.width)*(width-l.width):0;
++                if(verify_smt)edges.push_back({i,j,(int64_t)std::llround(std::min(l.width,width)*1000),(uint64_t)std::llround(std::max(0.0,texlayout::demerits(fit,points[j].penalty,1)+ragged))});
++                for(unsigned prior=0;prior<4;++prior){auto cost=dp[i][prior].cost+texlayout::demerits(fit,points[j].penalty,prior,points[j].hyphen,points[i].hyphen)+ragged;
++                    if(cost<dp[j][fit.fitness].cost)dp[j][fit.fitness]={cost,i,prior,fit};}
++            }
++            // Negative kerns can make later candidates narrower; normally a
++            // sufficiently overfull prefix bounds the active-node search.
++            if(forced)break;
++            if(!fit.feasible&&l.width>width*1.25&&std::none_of(b.spans.begin(),b.spans.end(),[](auto&s){return s.glue&&s.glue->width<0;}))break;
+         }
+     }
+-    if(prev.back()==n)throw std::runtime_error("no feasible line layout");
+-    if(verify_smt){auto answer=quotex::layout::break_lines(points,edges,(int64_t)std::llround(width*1000));if(answer.status!=quotex::layout::Status::success)throw std::runtime_error("SMT line layout verification failed");}
+-    std::vector<Range> result;for(size_t j=n-1;j;j=prev[j])result.push_back({starts[prev[j]],end(j)});std::reverse(result.begin(),result.end());return result;
++    unsigned fitness=0;for(unsigned i=1;i<4;++i)if(dp.back()[i].cost<dp.back()[fitness].cost)fitness=i;
++    if(!std::isfinite(dp.back()[fitness].cost))throw std::runtime_error("no feasible line layout (box or word wider than text area)");
++    if(verify_smt){auto answer=quotex::layout::break_lines(smt_points,edges,(int64_t)std::llround(width*1000));if(answer.status!=quotex::layout::Status::success)throw std::runtime_error("SMT line layout verification failed");}
++    std::vector<Range> result;for(size_t j=n-1;j;){auto state=dp[j][fitness];auto start=points[state.prev].start;while(start<z&&b.text[start]==' ')++start;result.push_back({start,points[j].end,state.fit,points[j].hyphen});j=state.prev;fitness=state.fitness;}
++    std::reverse(result.begin(),result.end());return result;
+ }
++void adjust_line(Shaped& l,texlayout::Fit fit,double area,double margin,bool center){
++    auto amount=[&](const GlueMark& g){if(fit.ratio>0&&g.stretch_order==fit.order)return fit.ratio*g.stretch;if(fit.ratio<0&&g.shrink_order==fit.order)return fit.ratio*g.shrink;return 0.0;};
++    double full=l.width;for(const auto&g:l.glues)full+=amount(g);
++    auto shift=[&](double x){double extra=0;for(const auto& g:l.glues)if(x>=g.end-1e-8)extra+=amount(g);return extra;};
++    double origin=margin+(center?(area-full)/2:l.rtl?area-full:0);
++    for(auto& r:l.line.runs)for(auto&g:r.glyphs){auto old=g.x;g.x+=origin+shift(old);if(g.logical==" ")for(const auto&m:l.glues)if(m.space&&std::abs(m.end-(old+g.advance))<1e-6){g.advance+=amount(m);break;}}
++    for(auto&r:l.line.rules){auto old=r.x;r.x+=origin+shift(old);r.width+=shift(old+r.width)-shift(old);}
++}
++
+ }
+ DisplayIR layout(const Document& d,const Options& options){
+     Options o=options;
+     if(o.use_document_geometry&&d.a4){o.page_width=595.276;o.page_height=841.89;}
+     if(o.use_document_font_size)o.font_size=d.font_size;
+     if(!std::isfinite(o.page_width)||!std::isfinite(o.page_height)||!std::isfinite(o.margin)||!std::isfinite(o.font_size)||o.page_width<=2*o.margin+30||o.page_height<=2*o.margin+30||o.margin<0||o.page_width>14400||o.page_height>14400||o.font_size<6||o.font_size>72||!o.max_pages||o.max_pages>4096)throw std::runtime_error("invalid page geometry");
+-    Fonts fonts(o);std::vector<Block> bs;blocks(bs,d.root,o.font_size);DisplayIR result;double y=0;
+-    auto page=[&]{if(result.pages.size()==o.max_pages)throw std::runtime_error("page limit exceeded");result.pages.push_back({o.page_width,o.page_height,{}});y=o.page_height-o.margin;};
+-    page();
++    Fonts fonts(o);std::vector<Block> bs;size_t note_counter=0;blocks(bs,d.root,o.font_size,note_counter);DisplayIR result;
++    struct VLine { DisplayLine line;double height=0,ascent=0; };
++    struct VItem { std::optional<VLine> line;texlayout::Glue glue;int penalty=0;bool forced=false;std::vector<VLine> notes; };
++    std::vector<VItem> vertical;size_t semantic_id=0;
++    const double area=o.page_width-2*o.margin,goal=o.page_height-2*o.margin;
++    auto space=[&](double bp){if(bp!=0){VItem item;item.glue.width=texlayout::from_bp(bp);vertical.push_back(std::move(item));}};
++    auto place=[&](Shaped shaped,const Range& range,double width,const Block& b,size_t id,double nominal){
++        adjust_line(shaped,range.fit,width,o.margin+b.indent,b.center);
++        double height=std::max(std::max(shaped.size,nominal)*1.45,shaped.ascent+shaped.descent+nominal*.15);
++        if(height>goal)throw std::runtime_error("formula or line exceeds page height");
++        shaped.line.semantic_id=id;shaped.line.semantic_role=b.role;
++        return VLine{std::move(shaped.line),height,std::max(shaped.size,shaped.ascent)};
++    };
++    auto note_lines=[&](const Block& b){std::vector<VLine> out;auto id=++semantic_id;auto nominal=std::max(6.0,o.font_size*.75);
++        for(size_t a=0;a<b.text.size();){size_t z=b.text.find('\n',a);if(z==std::string::npos)z=b.text.size();
++            if(a<z){typography::BidiParagraph paragraph(std::string_view(b.text).substr(a,z-a),a);
++                for(const auto& r:break_lines(fonts,b,a,z,area,d.language,false,false,paragraph))out.push_back(place(shape_line(fonts,b,r.a,r.b,d.language,paragraph,r.hyphen),r,area,b,id,nominal));}
++            a=z==b.text.size()?z:z+1;
++        }return out;
++    };
+     for(auto& b:bs){
+-        if(b.page){if(!result.pages.back().lines.empty())page();continue;}
+-        double width=o.page_width-2*o.margin-b.indent;if(width<20)throw std::runtime_error("indent exceeds text area");
+-        y-=b.before;
+-        if(b.heading&&y-o.font_size*3<o.margin&&!result.pages.back().lines.empty())page();
++        if(b.page){VItem item;item.forced=true;vertical.push_back(std::move(item));continue;}
++        if(b.vertical){VItem item;item.glue=*b.vertical;vertical.push_back(item);continue;}
++        if(b.text.empty()){
++            for(const auto&[at,p]:b.penalties){(void)at;if(p<=-10000){VItem item;item.forced=true;vertical.push_back(item);}else for(auto it=vertical.rbegin();it!=vertical.rend()&&!it->forced;++it)if(it->line){it->penalty=p;break;}}
++            continue;
++        }
++        double width=area-b.indent;if(width<20)throw std::runtime_error("indent exceeds text area");
++        space(b.before);auto id=++semantic_id;std::vector<size_t> line_indices;
+         for(size_t a=0;a<b.text.size();){
+             size_t z=b.text.find('\n',a);if(z==std::string::npos)z=b.text.size();while(a<z&&b.text[a]==' ')++a;
+             if(a<z){
+-                auto lines=break_lines(fonts,b,a,z,width,d.language,o.verify_smt);
++                typography::BidiParagraph paragraph(std::string_view(b.text).substr(a,z-a),a);
++                auto lines=break_lines(fonts,b,a,z,width,d.language,o.verify_smt,o.justify&&!b.center&&!b.heading,paragraph);
+                 for(auto range:lines){
+-                    auto l=shape(fonts,b,range.a,range.b,d.language);
+-                    double height=std::max(std::max(l.size,o.font_size)*1.45,l.ascent+l.descent+o.font_size*.15);
+-                    if(height>o.page_height-2*o.margin)throw std::runtime_error("formula or line exceeds page height");
+-                    if(y-height<o.margin)page();
+-                    double x=o.margin+b.indent+(b.center?(width-l.width)/2:l.rtl?width-l.width:0),baseline=y-std::max(l.size,l.ascent);
+-                    // Stretch spaces on nonterminal LTR lines only.
+-                    double stretch=0;size_t spaces=0;
+-                    if(o.justify&&!l.has_math&&!b.center&&!l.rtl&&!b.heading&&range.b<z){for(auto& r:l.line.runs)for(auto&g:r.glyphs)if(g.logical==" ")++spaces;if(spaces)stretch=std::min((width-l.width)/spaces,l.size*.35);}
+-                    double extra=0;
+-                    for(auto& r:l.line.runs)for(auto&g:r.glyphs){g.x+=x+extra;g.y+=baseline;if(g.logical==" ")extra+=stretch;}
+-                    for(auto& r:l.line.rules){r.x+=x;r.y+=baseline;}
+-                    result.pages.back().lines.push_back(std::move(l.line));y-=height;
++                    VItem item;item.line=place(shape_line(fonts,b,range.a,range.b,d.language,paragraph,range.hyphen),range,width,b,id,o.font_size);
++                    for(const auto& note:b.notes)if(note.at>=range.a&&note.at<range.b){auto children=note_lines(*note.block);item.notes.insert(item.notes.end(),std::make_move_iterator(children.begin()),std::make_move_iterator(children.end()));}
++                    line_indices.push_back(vertical.size());vertical.push_back(std::move(item));
+                 }
+-            }else y-=o.font_size*1.45;
++            }else space(o.font_size*1.45);
+             a=z==b.text.size()?z:z+1;
+         }
+-        y-=b.after;
++        if(line_indices.size()>1){for(size_t i=0;i+1<line_indices.size();++i){auto& item=vertical[line_indices[i]];item.penalty=b.keep?10000:(i==0||i+2==line_indices.size())?150:0;}}
++        if(b.heading&&!line_indices.empty())vertical[line_indices.back()].penalty=1000;
++        space(b.after);
+     }
++    auto new_page=[&]{if(result.pages.size()==o.max_pages)throw std::runtime_error("page limit exceeded");result.pages.push_back({o.page_width,o.page_height,{}});};
++    auto emit=[&](VLine line,double y){for(auto& r:line.line.runs)for(auto&g:r.glyphs)g.y+=y-line.ascent;for(auto&r:line.line.rules)r.y+=y-line.ascent;result.pages.back().lines.push_back(std::move(line.line));};
++    // Page builder: find least-cost vertical breaks within each forced-break
++    // segment, discarding leading/trailing glue. The candidate height includes
++    // bottom insertion material, and finite shrink is never exceeded.
++    auto paginate=[&](size_t begin,size_t end){
++        std::vector<size_t> lines;for(size_t i=begin;i<end;++i)if(vertical[i].line)lines.push_back(i);if(lines.empty())return;
++        const auto n=lines.size();std::vector<double> cost(n+1,std::numeric_limits<double>::infinity());std::vector<size_t> prev(n+1,n+1);std::vector<texlayout::Fit> fits(n+1);cost[0]=0;size_t work=0;
++        for(size_t i=0;i<n;++i){if(!std::isfinite(cost[i]))continue;texlayout::Flex f;double notes=0;size_t cursor=lines[i];
++            for(size_t j=i;j<n;++j){if(++work>8*1024*1024)throw std::runtime_error("page breaking budget exceeded");auto at=lines[j];
++                while(cursor<=at){const auto& item=vertical[cursor++];if(item.line){f.natural+=item.line->height;for(const auto&note:item.notes)notes+=note.height;}else texlayout::add(f,item.glue);}
++                double reserve=notes?notes+o.font_size:0;auto delta=goal-reserve-f.natural;
++                bool infinite=f.stretch[1]>0||f.stretch[2]>0||f.stretch[3]>0;
++                auto fit=texlayout::fit(delta,f,j+1==n&&!infinite);if(!fit.feasible){if(delta<-goal)break;continue;}
++                int p=j+1==n?0:vertical[at].penalty;if(p>=10000)continue;
++                // Prefer full intermediate pages. Flexible vskip contributes
++                // cubic badness; final pages remain ragged unless fil glue
++                // occurs inside the page.
++                double bad=j+1==n?0:std::max(0.0,delta)*std::max(0.0,delta)+fit.badness;
++                double edge=1+bad+double(std::max(0,p))*std::max(0,p)/100.0-double(std::max(0,-p))*std::max(0,-p)/100.0;
++                auto total=cost[i]+edge;if(total<cost[j+1]){cost[j+1]=total;prev[j+1]=i;fits[j+1]=fit;}
++                if(cursor<end&&delta<0&&std::none_of(vertical.begin()+cursor,vertical.begin()+end,[](const auto& v){return !v.line&&v.glue.width<0;}))break;
++            }
++        }
++        if(prev[n]==n+1)throw std::runtime_error("no feasible page break (box or insertion too tall)");
++        std::vector<std::pair<size_t,size_t>> pages;for(size_t j=n;j;j=prev[j])pages.push_back({prev[j],j});std::reverse(pages.begin(),pages.end());
++        for(auto[i,j]:pages){new_page();double y=o.page_height-o.margin;auto fit=fits[j];std::vector<VLine> notes;double notes_height=0;
++            for(size_t k=lines[i];k<=lines[j-1];++k){auto& item=vertical[k];if(item.line){emit(std::move(*item.line),y);y-=item.line->height;for(auto&note:item.notes){notes_height+=note.height;notes.push_back(std::move(note));}}else{
++                    auto g=item.glue;double adjustment=0;if(fit.ratio>0&&fit.order==g.stretch_order)adjustment=texlayout::bp(g.stretch)*fit.ratio;if(fit.ratio<0&&fit.order==g.shrink_order)adjustment=texlayout::bp(g.shrink)*fit.ratio;y-=texlayout::bp(g.width)+adjustment;
++                }}
++            if(!notes.empty()){double note_y=o.margin+notes_height;for(auto&note:notes){auto h=note.height;emit(std::move(note),note_y);note_y-=h;}}
++        }
++    };
++    size_t segment=0;for(size_t i=0;i<vertical.size();++i)if(vertical[i].forced){paginate(segment,i);segment=i+1;}paginate(segment,vertical.size());
++    if(result.pages.empty())new_page();
+     return result;
+ }
+ }
+diff --git a/quoinstone/document/tests/tex_layout_test.cpp b/quoinstone/document/tests/tex_layout_test.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..8aaafd6b793e1faccbbce725610eff374e70b895
+--- /dev/null
++++ b/quoinstone/document/tests/tex_layout_test.cpp
+@@ -0,0 +1,37 @@
++#include "../token_machine.hpp"
++#include "../format_io.hpp"
++#include <quoinstone/document.hpp>
++#include <iostream>
++#include <stdexcept>
++#include <cmath>
++using namespace quoinstone::document;
++#define CHECK(x) do { if (!(x)) throw std::runtime_error(std::string("layout regression line ")+std::to_string(__LINE__)+": " #x); } while(false)
++static std::string tokens(TokenMachine& machine){std::string result;for(const auto&t:machine.run())if(t.cat!=Cat::space&&t.cat!=Cat::begin&&t.cat!=Cat::end)result+=t.text;return result;}
++static DisplayIR laid(std::string_view text, Options options={}) { Compiler compiler; return layout(compiler.parse(text),options); }
++static double gx(const DisplayIR& d,std::string_view logical) {for(auto& page:d.pages)for(auto& line:page.lines)for(auto& run:line.runs)for(auto& g:run.glyphs)if(g.logical==logical)return g.x;throw std::runtime_error("glyph not found");}
++static double gy(const DisplayIR& d,std::string_view logical) {for(auto& page:d.pages)for(auto& line:page.lines)for(auto& run:line.runs)for(auto& g:run.glyphs)if(g.logical==logical)return g.y;throw std::runtime_error("glyph not found");}
++int main(){try{
++    CHECK(texlayout::dimension("1","pt")==65536);
++    CHECK(texlayout::dimension("1","in")==4736287);
++    CHECK(texlayout::dimension("0.5","sp")==1);
++    CHECK(texlayout::dimension("-0.5","sp")==-1);
++    TokenMachine scoped(R"(\dimen0=1pt {\dimen0=2pt \the\dimen0}\the\dimen0)");CHECK(tokens(scoped)=="2pt1pt");
++    TokenMachine arithmetic(R"(\dimen0=1pt \advance\dimen0 by 0.5pt \multiply\dimen0 by 2 \ifdim\dimen0=3pt yes\else no\fi)");CHECK(tokens(arithmetic)=="yes");
++    TokenMachine box(R"(\def\word{old}\setbox2=\hbox{\word}\def\word{new}\copy2\box2\copy2)");CHECK(tokens(box)=="hboxoldhboxold");
++    TokenMachine capture(R"(\count1=7 \setbox1=\hbox{\count1=3 \the\count1}\the\count1\box1)");CHECK(tokens(capture)=="7hbox3");
++    TokenMachine persistent(R"(\dimen3=2pt \skip1=1pt plus 2fil minus 1pt \setbox0=\hbox{stored})");CHECK(tokens(persistent).empty());
++    format_io::Writer writer;writer.raw(format_io::magic);persistent.dump(writer);
++    TokenMachine loaded(R"(\the\dimen3 \the\skip1 \box0\copy0)");format_io::Reader reader(writer.bytes);loaded.load(reader);CHECK(reader.done());CHECK(tokens(loaded)=="2pt1ptplus2filminus1pthboxstored");
++    Options o;o.justify=false;auto baseline=laid("AB",o);auto spaced=laid(R"(A\hskip10pt B)",o);
++    CHECK(gx(spaced,"B")-gx(baseline,"B")>9.9);
++    auto forced=laid(R"(A\penalty-10000 B)",o);CHECK(gy(forced,"A")>gy(forced,"B"));
++    auto vertical=laid(R"(A\par\vskip20pt B)",o);CHECK(gy(vertical,"A")-gy(vertical,"B")>20);
++    auto foot=laid(R"(A\insert0{Bottom note.}B)",o);CHECK(foot.pages.size()==1);
++    bool bottom=false,reference=false;for(auto& line:foot.pages[0].lines){if(line.semantic_role=="Note"){bottom=true;CHECK(line.logical_text.find("Bottom")!=std::string::npos);CHECK(!line.runs.empty()&&line.runs.front().glyphs.front().y<o.margin+30);}else if(line.logical_text.find("[1]")!=std::string::npos)reference=true;}
++    CHECK(bottom&&reference);
++    auto page=laid(R"(A\par\vfill B)",o);CHECK(gy(page,"A")-gy(page,"B")>400);
++    auto boxed=laid(R"(\setbox0=\hbox{AB}\copy0\box0)",o);CHECK(!boxed.pages.empty());
++    auto explicit_pages=laid(R"(A\newpage B)",o);CHECK(explicit_pages.pages.size()==2);
++    Options small=o;small.page_width=100;small.margin=20;try{(void)laid(R"(\hbox{a very long natural box with many words})",small);throw std::runtime_error("oversized hbox accepted");}catch(const std::runtime_error&e){CHECK(std::string(e.what()).find("no feasible line layout")!=std::string::npos);}
++    std::cout<<"TeX layout tests passed\n";
++}catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}
+diff --git a/quoinstone/document/tex_layout.hpp b/quoinstone/document/tex_layout.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..85a7dc295dbf672325e838fc3284bd5c468e4d27
+--- /dev/null
++++ b/quoinstone/document/tex_layout.hpp
+@@ -0,0 +1,99 @@
++#pragma once
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <cstdint>
++#include <limits>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++
++namespace quoinstone::document::texlayout {
++// TeX's scaled point: exactly 65536 sp per TeX pt, max_dimen = 2^30-1 sp.
++using Sp = std::int64_t;
++inline constexpr Sp unity = 65536, max_dimen = 1073741823;
++inline Sp checked(Sp n) {
++    if (n < -max_dimen || n > max_dimen) throw std::overflow_error("TeX dimension overflow");
++    return n;
++}
++inline double bp(Sp n) { return double(n) * 7200.0 / (7227.0 * unity); }
++inline Sp from_bp(double n) {
++    if (!std::isfinite(n) || std::abs(n) > bp(max_dimen)) throw std::overflow_error("TeX dimension overflow");
++    return checked(std::llround(n * 7227.0 * unity / 7200.0));
++}
++inline std::string pt_string(Sp n) {
++    checked(n); bool minus = n < 0; if (minus) n = -n;
++    auto result = (minus ? std::string("-") : std::string{}) + std::to_string(n / unity);
++    auto rem = n % unity;
++    if (rem) {
++        result += '.';
++        while(rem) { rem*=10; result += char('0'+rem/unity); rem %= unity; }
++    }
++    return result+"pt";
++}
++// Exact decimal conversion, rounded to the nearest scaled point. Fractional
++// input length bounded to nine places to keep products in signed 64 bits.
++inline Sp dimension(std::string_view number, std::string_view unit) {
++    bool neg = false; if (!number.empty() && (number.front()=='-'||number.front()=='+')) {neg=number.front()=='-';number.remove_prefix(1);}
++    std::int64_t numer=0, denom=1;bool dot=false, have=false;unsigned decimals=0;
++    for (char c : number) {
++        if (c=='.'&&!dot) {dot=true;continue;}
++        if(c<'0'||c>'9')throw std::invalid_argument("invalid dimension number");
++        have=true;if(dot){if(++decimals>9)continue;denom*=10;}
++        if(numer>(1000000000000LL-(c-'0'))/10)throw std::overflow_error("TeX dimension overflow");numer=numer*10+c-'0';
++    }
++    if(!have)throw std::invalid_argument("dimension needs a number");
++    std::int64_t p=unity,q=1;
++    if(unit=="sp")p=1;
++    else if(unit=="pt"||unit=="fil"||unit=="fill"||unit=="filll"){}
++    else if(unit=="pc")p*=12;
++    else if(unit=="in"){p*=7227;q=100;}
++    else if(unit=="bp"){p*=7227;q=7200;}
++    else if(unit=="cm"){p*=7227;q=254;}
++    else if(unit=="mm"){p*=7227;q=2540;}
++    else if(unit=="dd"){p*=1238;q=1157;}
++    else if(unit=="cc"){p*=12*1238;q=1157;}
++    else throw std::invalid_argument("unsupported TeX unit");
++    const auto divisor=denom*q;
++    // Decompose before multiplying, avoiding a fragile host intermediate.
++    if(numer/divisor>max_dimen/p)throw std::overflow_error("TeX dimension overflow");
++    auto whole=numer/divisor*p;
++    // fractional conversion with long division; exact integer arithmetic.
++    auto rem=numer%divisor; Sp fractional=0, remprod=0;
++    for(int bit=62;bit>=0;--bit) {
++        fractional*=2; remprod*=2;
++        if((p>>bit)&1) remprod+=rem;
++        fractional+=remprod/divisor; remprod%=divisor;
++        if(fractional>max_dimen)throw std::overflow_error("TeX dimension overflow");
++    }
++    if(remprod>=divisor-remprod)++fractional;
++    auto value=checked(whole+fractional);return neg?-value:value;
++}
++struct Glue { Sp width=0, stretch=0, shrink=0; unsigned stretch_order=0, shrink_order=0; };
++struct Flex { double natural=0; std::array<double,4> stretch{}, shrink{}; };
++inline void add(Flex& f,const Glue& g) {f.natural+=bp(g.width); f.stretch.at(g.stretch_order)+=bp(g.stretch); f.shrink.at(g.shrink_order)+=bp(g.shrink);}
++struct Fit { bool feasible=false; double ratio=0; unsigned order=0, fitness=1; double badness=0; };
++inline Fit fit(double delta, const Flex& f,bool ragged=false) {
++    if(std::abs(delta)<1e-10)return {true,0,0,1,0};
++    const auto& amounts=delta>0?f.stretch:f.shrink;
++    unsigned order=3;while(order&&amounts[order]<=0)--order;
++    if(delta>0&&ragged)return {true,0,0,1,0};
++    if(amounts[order]<=0) return delta<0?Fit{}:Fit{true,0,0,3,10000};
++    auto ratio=delta/amounts[order];
++    if(delta<0&&order==0&&ratio<-1-1e-10)return {};
++    if(order)return {true,ratio,order,1,0};
++    auto abs=std::min(5.0,std::abs(ratio));
++    double badness=std::min(10000.0,100*abs*abs*abs);
++    unsigned fitness=ratio<-.5?0:ratio<=.5?1:ratio<=1?2:3;
++    return {true,ratio,order,fitness,badness};
++}
++inline double demerits(Fit f,int penalty,unsigned previous,bool flagged=false,bool previous_flagged=false) {
++    if(!f.feasible||penalty>=10000)return std::numeric_limits<double>::infinity();
++    auto d=(10+f.badness)*(10+f.badness);
++    if(penalty>=0)d+=double(penalty)*penalty;
++    else if(penalty>-10000)d-=double(penalty)*penalty;
++    if(std::abs(int(f.fitness)-int(previous))>1)d+=10000;
++    if(flagged&&previous_flagged)d+=100;
++    return d;
++}
++}
+diff --git a/quoinstone/document/token_machine.cpp b/quoinstone/document/token_machine.cpp
+index 3741ea783b0ab6df11418310d4e6f15006f9c7d4..c755e18c42908302d2dd05e74a277a65ebbf6f41 100644
+--- a/quoinstone/document/token_machine.cpp
++++ b/quoinstone/document/token_machine.cpp
+@@ -12,7 +12,7 @@ namespace {
+ bool digit(const Token& t) { return t.text.size()==1 && t.text[0]>='0' && t.text[0]<='9' && (t.cat==Cat::other||t.cat==Cat::letter); }
+ bool control(const Token& t) { return t.cat==Cat::control || t.cat==Cat::active; }
+ bool digit_parameter(const Token& t) { return digit(t) && t.text!="0"; }
+-bool conditional(const Token& t) { return t.cat==Cat::control && (t.text=="iftrue"||t.text=="iffalse"||t.text=="ifdefined"||t.text=="ifnum"); }
++bool conditional(const Token& t) { return t.cat==Cat::control && (t.text=="iftrue"||t.text=="iffalse"||t.text=="ifdefined"||t.text=="ifnum"||t.text=="ifdim"); }
+ void validate_utf8(std::string_view input) {
+     for(size_t i=0;i<input.size();) {
+         const auto width = utf8_width(input, i);
+@@ -41,6 +41,7 @@ Cat TokenMachine::category(std::string_view s) const {
+ std::optional<Token> TokenMachine::raw() {
+     for (;;) {
+     if(!pending_.empty()){ Token t=std::move(pending_.front());pending_.pop_front();tick(t.offset);return t; }
++    if(captured_depth_)return {};
+     auto scalar=[&](size_t& p){size_t a=p; unsigned char c=source_[p++]; p+=c<128?0:c<224?1:c<240?2:3;return source_.substr(a,p-a);};
+     while(pos_<source_.size()) {
+         auto at=pos_; auto s=scalar(pos_); auto cat=category(s);tick(at);
+@@ -57,8 +58,10 @@ std::optional<Token> TokenMachine::raw() {
+         if(cat==Cat::escape) {
+             if(pos_==source_.size())throw SourceError(at,"dangling escape");
+             std::string name=scalar(pos_);
++            std::size_t word_end=pos_;
+             if(category(name)==Cat::letter) {
+                 while(pos_<source_.size()){auto q=pos_;auto next=scalar(q);if(category(next)!=Cat::letter)break;name+=next;pos_=q;}
++                word_end=pos_;
+                 // Control-word following horizontal spaces are ignored, as is one line ending.
+                 while(pos_<source_.size()&&(source_[pos_]==' '||source_[pos_]=='\t'))++pos_;
+                 if(pos_<source_.size()&&(source_[pos_]=='\n'||source_[pos_]=='\r')) {
+@@ -88,20 +91,20 @@ void TokenMachine::prepend(const Tokens& ts){if(ts.size()>limits_.output_tokens|
+ std::string TokenMachine::key(const Token& t){return t.cat==Cat::active?"@active:"+t.text:t.text;}
+ const TokenMachine::Macro* TokenMachine::macro(const Token& t)const {if(!control(t))return nullptr;auto k=key(t);for(auto it=frames_.rbegin();it!=frames_.rend();++it){auto p=it->macros.find(k);if(p!=it->macros.end())return &p->second;}return nullptr;}
+ void TokenMachine::assign(const std::string& k,Macro m,bool global){if(global){for(auto&f:frames_)f.macros.erase(k);frames_.front().macros[k]=std::move(m);}else frames_.back().macros[k]=std::move(m);}
+-Tokens TokenMachine::group(Token begin){if(begin.cat!=Cat::begin)throw SourceError(begin.offset,"expected opening group");Tokens out;size_t d=1;while(d){auto t=need("group");if(t.cat==Cat::begin){if(++d>limits_.groups)throw SourceError(t.offset,"group limit");}if(t.cat==Cat::end&&!--d)break;out.push_back(std::move(t));if(out.size()>limits_.output_tokens)throw SourceError(begin.offset,"group token limit");}return out;}
+-Tokens TokenMachine::argument(){auto t=nonspace("argument");if(t.cat==Cat::begin)return group(std::move(t));if(t.cat==Cat::end)throw SourceError(t.offset,"unexpected group end");return {std::move(t)};}
++Tokens TokenMachine::group(Token begin){if(begin.cat!=Cat::begin)throw SourceError(begin,"expected opening group");Tokens out;size_t d=1;while(d){auto t=need("group");if(t.cat==Cat::begin){if(++d>limits_.groups)throw SourceError(t,"group limit");}if(t.cat==Cat::end&&!--d)break;out.push_back(std::move(t));if(out.size()>limits_.output_tokens)throw SourceError(begin,"group token limit");}return out;}
++Tokens TokenMachine::argument(){auto t=nonspace("argument");if(t.cat==Cat::begin)return group(std::move(t));if(t.cat==Cat::end)throw SourceError(t,"unexpected group end");return {std::move(t)};}
+ Tokens TokenMachine::delimited(const Tokens& delim){
+     if(delim.empty())return argument();
+     Tokens out;size_t depth=0;
+     while(true){auto t=need("delimited argument");out.push_back(t);
+         if(t.cat==Cat::begin)++depth;
+-        else if(t.cat==Cat::end){if(!depth)throw SourceError(t.offset,"unexpected group end in argument");--depth;}
++        else if(t.cat==Cat::end){if(!depth)throw SourceError(t,"unexpected group end in argument");--depth;}
+         if(!depth&&out.size()>=delim.size()&&std::equal(delim.rbegin(),delim.rend(),out.rbegin())){out.resize(out.size()-delim.size());return out;}
+-        if(out.size()>limits_.output_tokens)throw SourceError(t.offset,"argument limit");
++        if(out.size()>limits_.output_tokens)throw SourceError(t,"argument limit");
+     }
+ }
+ Tokens TokenMachine::replacement(const Token& call,Macro m){
+-    for(auto& expected:m.prefix)if(!(need("macro prefix")==expected))throw SourceError(call.offset,"macro prefix mismatch: "+call.text);
++    for(auto& expected:m.prefix)if(!(need("macro prefix")==expected))throw SourceError(call,"macro prefix mismatch: "+call.text);
+     std::vector<Tokens> args;for(auto& d:m.delimiters)args.push_back(delimited(d));
+     Tokens out;
+     for(size_t i=0;i<m.replacement.size();++i){auto t=m.replacement[i];if(t.cat==Cat::parameter){if(++i==m.replacement.size())throw SourceError(call.offset,"dangling parameter");auto p=m.replacement[i];if(p.cat==Cat::parameter)out.push_back(p);else if(digit_parameter(p)&&size_t(p.text[0]-'1')<args.size()){auto& a=args[p.text[0]-'1'];if(a.size()>limits_.output_tokens-out.size())throw SourceError(call.offset,"macro replacement limit");out.insert(out.end(),a.begin(),a.end());}else throw SourceError(call.offset,"bad parameter");}else out.push_back(std::move(t));if(out.size()>limits_.output_tokens)throw SourceError(call.offset,"macro replacement limit");}
+@@ -109,7 +112,7 @@ Tokens TokenMachine::replacement(const Token& call,Macro m){
+ }
+ bool TokenMachine::is_control(const Token&t,std::string_view name)const{return t.cat==Cat::control&&t.text==name;}
+ Tokens TokenMachine::one(Token t,bool eager,size_t depth){
+-    if(depth>=limits_.groups)throw SourceError(t.offset,"expansion nesting limit");
++    if(depth>=limits_.groups)throw SourceError(t,"expansion nesting limit");
+     if(t.frozen){t.frozen=false;return {t};}
+     if(auto m=macro(t);m&&!(eager&&m->protect))return replacement(t,*m);
+     if(is_control(t,"noexpand")){auto n=need("noexpand");n.frozen=true;return {n};}
+@@ -123,17 +126,24 @@ Tokens TokenMachine::one(Token t,bool eager,size_t depth){
+             i+=c<128?0:c<224?1:c<240?2:3;
+             auto s=spelling.substr(start,i-start);
+             out.push_back({s==" "?Cat::space:Cat::other,std::move(s),t.offset});
+-            if(out.size()>limits_.output_tokens)throw SourceError(t.offset,"string token limit");
++            if(out.size()>limits_.output_tokens)throw SourceError(t,"string token limit");
+         }
+         return out;
+     }
+     if(is_control(t,"expandafter")){auto first=need("expandafter first");auto second=need("expandafter second");auto r=one(second,eager,depth+1);r.insert(r.begin(),first);return r;}
+-    if(is_control(t,"csname")){std::string name;while(true){auto n=need("csname");if(is_control(n,"endcsname"))break;if(macro(n)){prepend(one(n,eager,depth+1));continue;}if(control(n)||n.cat==Cat::begin||n.cat==Cat::end)throw SourceError(n.offset,"invalid csname");if(n.cat!=Cat::space)name+=n.text; if(name.size()>4096)throw SourceError(n.offset,"csname limit");}return {{Cat::control,name,t.offset}};}
++    if(is_control(t,"csname")){std::string name;while(true){auto n=need("csname");if(is_control(n,"endcsname"))break;if(macro(n)){prepend(one(n,eager,depth+1));continue;}if(control(n)||n.cat==Cat::begin||n.cat==Cat::end)throw SourceError(n,"invalid csname");if(n.cat!=Cat::space)name+=n.text; if(name.size()>4096)throw SourceError(n,"csname limit");}return {{Cat::control,name,t.offset}};}
+     if(is_control(t,"the")){
+         auto reg=nonspace("the register");
+         if (is_control(reg,"numexpr")) return one(std::move(reg),eager,depth+1);
+-        if(!is_control(reg,"count"))throw SourceError(reg.offset,"the expects a count register or numexpr");
+-        auto v=std::to_string(count(register_index()));Tokens out;for(char c:v)out.push_back({Cat::other,std::string(1,c),t.offset});return out;
++        std::string v;
++        if(is_control(reg,"count"))v=std::to_string(count(register_index()));
++        else if(is_control(reg,"dimen"))v=texlayout::pt_string(dimen(register_index()));
++        else if(is_control(reg,"skip")){
++            auto g=skip(register_index());v=texlayout::pt_string(g.width);
++            auto component=[&](texlayout::Sp amount,unsigned order,std::string_view keyword){if(!amount)return;auto n=texlayout::pt_string(amount);if(order){n.resize(n.size()-2);n+="fi"+std::string(order,'l');}v+=" "+std::string(keyword)+" "+n;};
++            component(g.stretch,g.stretch_order,"plus");component(g.shrink,g.shrink_order,"minus");
++        }else throw SourceError(reg,"the expects a count, dimen, skip or numexpr");
++        Tokens out;for(char c:v)out.push_back({c==' '?Cat::space:Cat::other,std::string(1,c),t.offset});return out;
+     }
+     if(is_control(t,"numexpr")) {
+         Tokens out;
+@@ -151,7 +161,7 @@ Tokens TokenMachine::expand_definition(Tokens body) {
+         auto r=one(t,true);
+         if(!expandable&&r.size()==1&&r.front()==t&&!r.front().frozen)out.push_back(t);
+         else prepend(r);
+-        if(out.size()>limits_.output_tokens)throw SourceError(t.offset,"expanded definition limit");
++        if(out.size()>limits_.output_tokens)throw SourceError(t,"expanded definition limit");
+     }return out;
+ }
+ void TokenMachine::validate_replacement(const Tokens& body,std::size_t arity) const {
+@@ -195,16 +205,16 @@ long long TokenMachine::number(std::size_t depth){
+         long long value;
+         if (is_control(t,"count")) {
+             const auto index = number(depth + 1);
+-            if (index < 0 || index > 65535) throw SourceError(t.offset,"count index out of range");
++            if (index < 0 || index > 65535) throw SourceError(t,"count index out of range");
+             value = count(static_cast<unsigned>(index));
+         } else value = scan_numexpr(depth + 1);
+         if(s.empty())return value;
+-        if(value==std::numeric_limits<long long>::min())throw SourceError(t.offset,"count overflow");
++        if(value==std::numeric_limits<long long>::min())throw SourceError(t,"count overflow");
+         return -value;
+     }
+     while(digit(t)){s+=t.text;auto next=raw();if(!next){t={Cat::invalid,"",pos_};break;}t=expand(std::move(*next));}
+     if(t.cat!=Cat::space&&(t.cat!=Cat::invalid||t.text=="@edef"))unread(t);
+-    long long v=0;auto r=std::from_chars(s.data(),s.data()+s.size(),v);if(r.ec!=std::errc{}||r.ptr!=s.data()+s.size())throw SourceError(t.offset,"invalid integer");return v;}
++    long long v=0;auto r=std::from_chars(s.data(),s.data()+s.size(),v);if(r.ec!=std::errc{}||r.ptr!=s.data()+s.size())throw SourceError(t,"invalid integer");return v;}
+ long long TokenMachine::integer_expression(std::size_t depth, unsigned precedence) {
+     if (depth >= limits_.groups) throw SourceError(pos_, "numeric nesting limit");
+     auto first = nonspace("integer expression");
+@@ -258,6 +268,43 @@ long long TokenMachine::scan_numexpr(std::size_t depth) {
+ unsigned TokenMachine::register_index(){auto n=number();if(n<0||n>65535)throw SourceError(pos_,"count index out of range");return unsigned(n);}
+ long long TokenMachine::count(unsigned i)const{for(auto f=frames_.rbegin();f!=frames_.rend();++f){auto p=f->counts.find(i);if(p!=f->counts.end())return p->second;}return 0;}
+ void TokenMachine::put_count(unsigned i,long long v){if(global_){for(auto& f:frames_)f.counts.erase(i);frames_.front().counts[i]=v;}else frames_.back().counts[i]=v;}
++texlayout::Sp TokenMachine::dimen(unsigned i)const{for(auto f=frames_.rbegin();f!=frames_.rend();++f){auto p=f->dimens.find(i);if(p!=f->dimens.end())return p->second;}return 0;}
++texlayout::Glue TokenMachine::skip(unsigned i)const{for(auto f=frames_.rbegin();f!=frames_.rend();++f){auto p=f->skips.find(i);if(p!=f->skips.end())return p->second;}return {};}
++void TokenMachine::put_dimen(unsigned i,texlayout::Sp n){texlayout::checked(n);if(global_){for(auto&f:frames_)f.dimens.erase(i);frames_.front().dimens[i]=n;}else frames_.back().dimens[i]=n;}
++void TokenMachine::put_skip(unsigned i,texlayout::Glue g){if(global_){for(auto&f:frames_)f.skips.erase(i);frames_.front().skips[i]=g;}else frames_.back().skips[i]=g;}
++Token TokenMachine::numerical_token(){while(auto token=raw()){auto t=std::move(*token);if(!t.frozen&&(macro(t)||is_control(t,"the")||is_control(t,"numexpr"))){prepend(one(t));continue;}return t;}return {Cat::invalid,"",pos_};}
++bool TokenMachine::keyword(std::string_view word){
++    Tokens saved;auto t=numerical_token();while(t.cat==Cat::space){saved.push_back(t);t=numerical_token();}
++    for(size_t i=0;i<word.size();++i){if(t.cat!=Cat::invalid||!t.text.empty())saved.push_back(t);if(t.text!=word.substr(i,1)||control(t)){prepend(saved);return false;}if(i+1<word.size())t=numerical_token();}return true;
++}
++texlayout::Sp TokenMachine::scan_dimension(unsigned* order){
++    using namespace texlayout;
++    auto t=numerical_token();while(t.cat==Cat::space)t=numerical_token();bool neg=false;
++    while(t.text=="+"||t.text=="-"){if(t.text=="-")neg=!neg;t=numerical_token();while(t.cat==Cat::space)t=numerical_token();}
++    if(order)*order=0;
++    if(is_control(t,"dimen")||is_control(t,"skip")){auto n=is_control(t,"dimen")?dimen(register_index()):skip(register_index()).width;return neg?-n:n;}
++    std::string num=neg?"-":"";bool point=false;
++    while(digit(t)||(t.text=="."&&!point)){point|=t.text==".";num+=t.text;if(num.size()>32)throw SourceError(t,"dimension literal too long");t=numerical_token();}
++    if(t.cat!=Cat::invalid||!t.text.empty())unread(t);
++    std::string unit;
++    if(order){for(auto candidate:{"filll","fill","fil"})if(keyword(candidate)){unit=candidate;*order=unsigned(unit.size()-2);break;}}
++    if(unit.empty())for(auto candidate:{"sp","pt","pc","bp","in","cm","mm","dd","cc"})if(keyword(candidate)){unit=candidate;break;}
++    if(unit.empty())throw SourceError(t,"expected TeX dimension unit");
++    try{return dimension(num,unit);}catch(const std::exception&e){throw SourceError(t,e.what());}
++}
++texlayout::Glue TokenMachine::scan_glue(){
++    auto t=numerical_token();while(t.cat==Cat::space)t=numerical_token();
++    if(is_control(t,"skip"))return skip(register_index());
++    if(t.cat!=Cat::invalid||!t.text.empty())unread(t);
++    texlayout::Glue g;g.width=scan_dimension();
++    if(keyword("plus"))g.stretch=scan_dimension(&g.stretch_order);
++    if(keyword("minus"))g.shrink=scan_dimension(&g.shrink_order);
++    if(g.stretch<0||g.shrink<0)throw SourceError(pos_,"negative glue flexibility unsupported");return g;
++}
++Tokens TokenMachine::layout_tokens(std::string name,const std::string& value,std::size_t at){
++    Tokens out{{Cat::control,std::move(name),at},{Cat::begin,"{",at}};
++    for(char c:value)out.push_back({Cat::other,std::string(1,c),at});out.push_back({Cat::end,"}",at});return out;
++}
+ void TokenMachine::scope_begin(size_t at,bool brace){if(frames_.size()>=limits_.groups)throw SourceError(at,"scope depth limit");frames_.emplace_back();brace_groups_.push_back(brace);}
+ void TokenMachine::scope_end(size_t at,bool brace){if(frames_.size()==1)throw SourceError(at,"unmatched group end");if(brace_groups_.back()!=brace)throw SourceError(at,"mismatched group end");frames_.pop_back();brace_groups_.pop_back();}
+ void TokenMachine::skip_branch(bool until_else){size_t depth=0;while(true){auto t=need("conditional");if(conditional(t))++depth;else if(is_control(t,"fi")){if(!depth){conditions_.pop_back();return;}--depth;}else if(!depth&&until_else&&is_control(t,"else"))return;}}
+@@ -350,7 +397,9 @@ void TokenMachine::open_input(const Input& input) {
+     space_pending_ = false;
+ }
+ 
+-Tokens TokenMachine::run(const Script& script, const Input& input, bool plain, bool dumping){
++Tokens TokenMachine::run(const Script& script, const Input& input, bool plain, bool dumping){return execute(script,input,plain,dumping);}
++Tokens TokenMachine::execute(const Script& script, const Input& input, bool plain, bool dumping){
++    const auto frame_depth=frames_.size(),condition_depth=conditions_.size();
+     Tokens out;
+     while(auto tok=raw()){auto t=std::move(*tok);bool frozen=t.frozen;t.frozen=false;
+         if(!frozen&&control(t)){
+@@ -359,41 +408,68 @@ Tokens TokenMachine::run(const Script& script, const Input& input, bool plain, b
+                   auto n=t.text;
+                   if (script && n=="quoinrunscript" && !global_) {
+                       const auto open=nonspace("script index");
+-                      if (open.cat!=Cat::begin) throw SourceError(t.offset,"expected a script index group");
++                      if (open.cat!=Cat::begin) throw SourceError(t,"expected a script index group");
+                       const auto index=number();
+                       if (index<0 || need("script index").cat!=Cat::end)
+-                          throw SourceError(t.offset,"invalid script index");
++                          throw SourceError(t,"invalid script index");
+                        const auto emitted = script(static_cast<std::size_t>(index),*this);
+                        prepend(emitted.literal ? literal_tokens(emitted.text) : lex_script_tokens(emitted.text));
+                       continue;
+                   }
+                  if(n=="global"){global_=true;continue;}
+-                 if(global_&&n!="protected"&&n!="def"&&n!="gdef"&&n!="edef"&&n!="xdef"&&n!="newcommand"&&n!="renewcommand"&&n!="providecommand"&&n!="let"&&n!="catcode"&&n!="count"&&n!="advance"&&n!="multiply"&&n!="divide")
+-                     throw SourceError(t.offset,"global prefix without assignment");
++                 if(global_&&n!="protected"&&n!="def"&&n!="gdef"&&n!="edef"&&n!="xdef"&&n!="newcommand"&&n!="renewcommand"&&n!="providecommand"&&n!="let"&&n!="catcode"&&n!="count"&&n!="dimen"&&n!="skip"&&n!="setbox"&&n!="advance"&&n!="multiply"&&n!="divide")
++                     throw SourceError(t,"global prefix without assignment");
+                 bool protect=false;if(n=="protected"){protect=true;t=nonspace("protected definition");n=t.text;}
+                 if(n=="def"||n=="gdef"||n=="edef"||n=="xdef"){define(t,global_||n=="gdef"||n=="xdef",n=="edef"||n=="xdef",protect);global_=false;continue;}
+-                if(protect)throw SourceError(t.offset,"protected must precede a definition");
++                if(protect)throw SourceError(t,"protected must precede a definition");
+                 if(n=="newcommand"||n=="renewcommand"||n=="providecommand"){newcommand(t,n=="renewcommand",n=="providecommand");global_=false;continue;}
+                 if(n=="let"){auto a=nonspace("let name");auto b=nonspace("let value");if(b.text=="=")b=nonspace("let value");if(!control(a))throw SourceError(a.offset,"let needs control sequence");Macro m;if(auto p=macro(b))m=*p;else{b.frozen=true;m.replacement={b};}assign(key(a),std::move(m),global_);global_=false;continue;}
+-                if(n=="catcode"){auto ch=nonspace("catcode character");if(ch.text=="`")ch=need("catcode character");auto eq=nonspace("catcode assignment");if(eq.text!="=")unread(eq);auto value=number();if(value<0||value>15||ch.text.empty())throw SourceError(ch.offset,"invalid catcode");if(global_){for(auto&f:frames_)f.cats.erase(ch.text);frames_.front().cats[ch.text]=Cat(value);}else frames_.back().cats[ch.text]=Cat(value);global_=false;continue;}
++                if(n=="catcode"){auto ch=nonspace("catcode character");if(ch.text=="`")ch=need("catcode character");auto eq=nonspace("catcode assignment");if(eq.text!="=")unread(eq);auto value=number();if(value<0||value>15||ch.text.empty())throw SourceError(ch,"invalid catcode");if(global_){for(auto&f:frames_)f.cats.erase(ch.text);frames_.front().cats[ch.text]=Cat(value);}else frames_.back().cats[ch.text]=Cat(value);global_=false;continue;}
+                 if(n=="count"){auto i=register_index();auto eq=nonspace("count assignment");if(eq.text!="=")unread(eq);put_count(i,number());global_=false;continue;}
+-                 if(n=="advance"||n=="multiply"||n=="divide"){auto r=nonspace("arithmetic register");if(!is_control(r,"count"))throw SourceError(r.offset,"arithmetic only supports count");auto i=register_index();auto b=nonspace("arithmetic value");if(b.cat==Cat::letter&&b.text=="b"){auto y=need("by");if(y.cat!=Cat::letter||y.text!="y")throw SourceError(y.offset,"expected by");}else unread(b);auto value=number(),old=count(i),result=old;
+-                     if(n=="advance"){if((value>0&&old>std::numeric_limits<long long>::max()-value)||(value<0&&old<std::numeric_limits<long long>::min()-value))throw SourceError(t.offset,"count overflow");result=old+value;}
++                if(n=="setbox"){
++                    auto i=register_index();auto box=nonspace("box assignment");if(box.text=="=")box=nonspace("box constructor");
++                    if(!is_control(box,"hbox")&&!is_control(box,"vbox"))throw SourceError(box,"setbox requires hbox or vbox");
++                    auto start=nonspace("box group");if(start.cat!=Cat::begin)throw SourceError(start,"natural box requires a braced list");auto body=group(start);
++                    bool g=global_;global_=false;auto outer=std::move(pending_);pending_.clear();prepend(body);scope_begin(t.offset,false);++captured_depth_;
++                    Tokens built=execute(script,input,false,false);--captured_depth_;scope_end(t.offset,false);pending_=std::move(outer);
++                    Tokens stored{box,start};stored.insert(stored.end(),std::make_move_iterator(built.begin()),std::make_move_iterator(built.end()));stored.push_back({Cat::end,"}",t.offset});
++                    if(g){for(auto&f:frames_)f.boxes.erase(i);frames_.front().boxes[i]=std::move(stored);}else frames_.back().boxes[i]=std::move(stored);continue;
++                }
++                if(n=="box"||n=="copy"){
++                    auto i=register_index();for(auto f=frames_.rbegin();f!=frames_.rend();++f)if(auto p=f->boxes.find(i);p!=f->boxes.end()){
++                        if(p->second.size()>limits_.output_tokens-out.size())throw SourceError(t,"box output token limit");out.insert(out.end(),p->second.begin(),p->second.end());if(n=="box")p->second.clear();break;
++                    }continue;
++                }
++                if(n=="dimen"||n=="skip"){auto i=register_index();auto eq=nonspace("register assignment");if(eq.text!="=")unread(eq);if(n=="dimen")put_dimen(i,scan_dimension());else put_skip(i,scan_glue());global_=false;continue;}
++                if(n=="hskip"||n=="vskip"||n=="kern"||n=="hfil"||n=="hfill"||n=="hss"||n=="vfil"||n=="vfill"){
++                    texlayout::Glue g;
++                    if(n=="kern")g.width=scan_dimension();else if(n=="hskip"||n=="vskip")g=scan_glue();else {g.stretch=texlayout::unity;g.stretch_order=(n=="hfill"||n=="vfill")?2:1;if(n=="hss"){g.shrink=g.stretch;g.shrink_order=1;}}
++                    auto name=n=="kern"?"qtexkern":n.starts_with("v")?"qtexvskip":"qtexhskip";
++                    auto value=std::to_string(g.width)+","+std::to_string(g.stretch)+","+std::to_string(g.shrink)+","+std::to_string(g.stretch_order)+","+std::to_string(g.shrink_order);
++                    prepend(layout_tokens(name,value,t.offset));continue;
++                }
++                if(n=="penalty"){auto p=number();if(p<-10000)p=-10000;if(p>10000)p=10000;prepend(layout_tokens("qtexpenalty",std::to_string(p),t.offset));continue;}
++                if(n=="insert"){auto i=number();if(i<0||i>255)throw SourceError(t,"insertion class out of range");prepend(layout_tokens("qtexinsert",std::to_string(i),t.offset));continue;}
++                 if(n=="advance"||n=="multiply"||n=="divide"){auto r=nonspace("arithmetic register");if(is_control(r,"dimen")){
++                     auto i=register_index();keyword("by");auto old=dimen(i);auto value=n=="advance"?scan_dimension():number();
++                     try{if(n=="advance")put_dimen(i,texlayout::checked(old+value));else if(n=="divide"){if(!value)throw std::runtime_error("division by zero");put_dimen(i,old/value);}else{if(old&& (value>texlayout::max_dimen/std::abs(old)||value<-texlayout::max_dimen/std::abs(old)))throw std::overflow_error("TeX dimension overflow");put_dimen(i,old*value);}}catch(const std::exception&e){throw SourceError(t,e.what());}global_=false;continue;
++                 }if(!is_control(r,"count"))throw SourceError(r,"arithmetic only supports count");auto i=register_index();auto b=nonspace("arithmetic value");if(b.cat==Cat::letter&&b.text=="b"){auto y=need("by");if(y.cat!=Cat::letter||y.text!="y")throw SourceError(y.offset,"expected by");}else unread(b);auto value=number(),old=count(i),result=old;
++                     if(n=="advance"){if((value>0&&old>std::numeric_limits<long long>::max()-value)||(value<0&&old<std::numeric_limits<long long>::min()-value))throw SourceError(t,"count overflow");result=old+value;}
+                      else if(n=="multiply"){const auto lo=std::numeric_limits<long long>::min(),hi=std::numeric_limits<long long>::max();
+-                         if((old>0&&((value>0&&old>hi/value)||(value<0&&value<lo/old)))||(old<0&&((value>0&&old<lo/value)||(value<0&&old<hi/value))))throw SourceError(t.offset,"count overflow");
++                         if((old>0&&((value>0&&old>hi/value)||(value<0&&value<lo/old)))||(old<0&&((value>0&&old<lo/value)||(value<0&&old<hi/value))))throw SourceError(t,"count overflow");
+                          result=old*value;}
+-                     else {if(value==0)throw SourceError(t.offset,"division by zero");if(old==std::numeric_limits<long long>::min()&&value==-1)throw SourceError(t.offset,"count overflow");result=old/value;}
++                     else {if(value==0)throw SourceError(t,"division by zero");if(old==std::numeric_limits<long long>::min()&&value==-1)throw SourceError(t,"count overflow");result=old/value;}
+                      put_count(i,result);global_=false;continue;}
+-                if(conditional(t)){bool yes=n=="iftrue";if(n=="ifdefined")yes=macro(nonspace("ifdefined"))!=nullptr; if(n=="ifnum"){auto a=number();auto cmp=nonspace("comparison");auto b=number();if(cmp.text=="=")yes=a==b;else if(cmp.text=="<")yes=a<b;else if(cmp.text==">")yes=a>b;else throw SourceError(cmp.offset,"invalid numeric comparison");}conditions_.push_back(yes);if(!yes)skip_branch(true);continue;}
+-                if(n=="else"){if(conditions_.empty()||!conditions_.back())throw SourceError(t.offset,"unexpected else");skip_branch(false);continue;}
+-                if(n=="fi"){if(conditions_.empty())throw SourceError(t.offset,"unexpected fi");conditions_.pop_back();continue;}
++                if(conditional(t)){bool yes=n=="iftrue";if(n=="ifdefined")yes=macro(nonspace("ifdefined"))!=nullptr; if(n=="ifnum"||n=="ifdim"){auto a=n=="ifdim"?scan_dimension():number();auto cmp=nonspace("comparison");auto b=n=="ifdim"?scan_dimension():number();if(cmp.text=="=")yes=a==b;else if(cmp.text=="<")yes=a<b;else if(cmp.text==">")yes=a>b;else throw SourceError(cmp,"invalid numeric comparison");}conditions_.push_back(yes);if(!yes)skip_branch(true);continue;}
++                if(n=="else"){if(conditions_.empty()||!conditions_.back())throw SourceError(t,"unexpected else");skip_branch(false);continue;}
++                if(n=="fi"){if(conditions_.empty())throw SourceError(t,"unexpected fi");conditions_.pop_back();continue;}
+                  if(n=="begingroup"){scope_begin(t.offset,false);continue;}if(n=="endgroup"){scope_end(t.offset,false);continue;}
+                  if(n=="relax")continue;
+                  if(n=="input" && input){open_input(input);continue;}
+                  if(n=="endinput" && input){pos_=source_.size();continue;}
+                  if(n=="dump" && dumping)break;
+                  if(plain && (n=="bye"||n=="end"))break;
+-                 if(plain && (n=="nopagenumbers"||n=="vfill"))continue;
++                 if(plain && (n=="nopagenumbers"))continue;
+                  if(plain && n=="eject"){prepend({{Cat::control,"newpage",t.offset}});continue;}
+                  if(n=="errmessage"){
+                      std::string message;
+@@ -403,11 +479,11 @@ Tokens TokenMachine::run(const Script& script, const Input& input, bool plain, b
+                   if(n=="noexpand"||n=="string"||n=="expandafter"||n=="csname"||n=="the"||n=="numexpr"){prepend(one(t));continue;}
+             }
+         }
+-        if(global_)throw SourceError(t.offset,"global prefix without assignment");
++        if(global_)throw SourceError(t,"global prefix without assignment");
+          if(t.cat==Cat::begin)scope_begin(t.offset,true);else if(t.cat==Cat::end)scope_end(t.offset,true);
+         out.push_back(std::move(t));if(out.size()>limits_.output_tokens)throw SourceError(pos_,"output token limit");
+     }
+-    if(global_||frames_.size()!=1||!conditions_.empty())throw SourceError(pos_,"unclosed group or conditional");
++    if(global_||frames_.size()!=frame_depth||conditions_.size()!=condition_depth)throw SourceError(pos_,"unclosed group or conditional");
+     return out;
+ }
+ 
+@@ -440,6 +516,9 @@ void TokenMachine::dump(format_io::Writer& out) const {
+         out.number(index);
+         out.integer(value);
+     }
++    out.number(state.dimens.size());for(const auto&[i,n]:state.dimens){out.number(i);out.integer(n);}
++    out.number(state.skips.size());for(const auto&[i,g]:state.skips){out.number(i);out.integer(g.width);out.integer(g.stretch);out.integer(g.shrink);out.number(g.stretch_order);out.number(g.shrink_order);}
++    out.number(state.boxes.size());for(const auto&[i,b]:state.boxes){out.number(i);tokens(b);}
+ }
+ 
+ void TokenMachine::load(format_io::Reader& in) {
+@@ -476,6 +555,12 @@ void TokenMachine::load(format_io::Reader& in) {
+         auto index = in.number(65535);
+         if (!state.counts.emplace(index, in.integer()).second) format_io::invalid();
+     }
++    if(in.version()>=2){
++        auto dim=[&]{auto n=in.integer();if(n < -texlayout::max_dimen||n > texlayout::max_dimen)format_io::invalid();return n;};
++        for(auto count=in.number(65536);count;--count){auto i=in.number(65535);if(!state.dimens.emplace(i,dim()).second)format_io::invalid();}
++        for(auto count=in.number(65536);count;--count){auto i=in.number(65535);texlayout::Glue g{dim(),dim(),dim(),in.number(3),in.number(3)};if(g.stretch<0||g.shrink<0||!state.skips.emplace(i,g).second)format_io::invalid();}
++        for(auto count=in.number(65536);count;--count){auto i=in.number(65535);auto b=tokens();if(!b.empty()&&(b.size()<3||!control(b.front())||(b.front().text!="hbox"&&b.front().text!="vbox")||b[1].cat!=Cat::begin||b.back().cat!=Cat::end))format_io::invalid();if(!state.boxes.emplace(i,std::move(b)).second)format_io::invalid();}
++    }
+     frames_.front() = std::move(state);
+ }
+ }
+diff --git a/quoinstone/document/token_machine.hpp b/quoinstone/document/token_machine.hpp
+index 52ee6da077249c74f8ec3c159340cf1d3532c42b..a68bc30e2da202be6e9c4d27fa1d6be17bff63d0 100644
+--- a/quoinstone/document/token_machine.hpp
++++ b/quoinstone/document/token_machine.hpp
+@@ -9,6 +9,7 @@
+ #include <vector>
+ #include <optional>
+ #include <stdexcept>
++#include "tex_layout.hpp"
+ 
+ namespace quoinstone::document {
+ namespace format_io { class Writer; class Reader; }
+@@ -46,6 +47,9 @@ private:
+         std::map<std::string, Macro> macros;
+         std::map<std::string, Cat> cats;
+         std::map<unsigned, long long> counts;
++        std::map<unsigned, texlayout::Sp> dimens;
++        std::map<unsigned, texlayout::Glue> skips;
++        std::map<unsigned, Tokens> boxes;
+     };
+     std::string source_;
+     std::size_t pos_=0, steps_=0;
+@@ -63,6 +67,8 @@ private:
+     std::vector<Frame> frames_{1};
+     std::vector<bool> brace_groups_;
+     std::vector<bool> conditions_;
++    unsigned captured_depth_=0;
++    Tokens execute(const Script&,const Input&,bool plain,bool dumping);
+     TokenLimits limits_;
+     std::optional<Token> raw();
+     Token need(const char* purpose);
+@@ -93,6 +99,15 @@ private:
+     unsigned register_index();
+     long long count(unsigned) const;
+     void put_count(unsigned,long long);
++    texlayout::Sp dimen(unsigned) const;
++    texlayout::Glue skip(unsigned) const;
++    void put_dimen(unsigned,texlayout::Sp);
++    void put_skip(unsigned,texlayout::Glue);
++    Token numerical_token();
++    bool keyword(std::string_view);
++    texlayout::Sp scan_dimension(unsigned* order=nullptr);
++    texlayout::Glue scan_glue();
++    static Tokens layout_tokens(std::string, const std::string&, std::size_t);
+     void tick(std::size_t);
+     void scope_begin(std::size_t, bool);
+     void scope_end(std::size_t, bool);

@@ -1,0 +1,11 @@
+PASS plain TeX scoped macro
+PASS plain TeX count arithmetic
+PASS LaTeX formatting text
+PASS MathML namespace and selected tree
+SKIP MathML independent XML parse: missing xmllint
+PASS generate PDF
+SKIP PDF qpdf structural check: missing qpdf
+PASS PDF Poppler text extraction
+PASS generate PostScript
+PASS PostScript Ghostscript interpreter
+Result: 0 failed; SKIP means not tested.

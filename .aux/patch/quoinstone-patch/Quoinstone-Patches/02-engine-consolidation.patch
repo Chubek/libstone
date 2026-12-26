@@ -1,0 +1,382 @@
+diff --git a/quoinstone/document/CONSOLIDATION.md b/quoinstone/document/CONSOLIDATION.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..0c2de7b61a96071e9ea978e6c23d40bf14805d75
+--- /dev/null
++++ b/quoinstone/document/CONSOLIDATION.md
+@@ -0,0 +1,32 @@
++# Consolidated document extensions
++
++QuoinTeX and QuoinLaTeX both compile through
++`quoinstone::document::Compiler`. The modern compiler owns token expansion,
++semantic trees and all output. The optional historical DomTeX engine is not
++called by modern compilation. Its reusable reference and index facilities
++(`extensions/crossref.cpp` and `extensions/index.cpp`) are now linked into the
++modern document library and used during semantic resolution.
++
++- Numeric references and duplicate/unresolved label checking retain the modern
++  behavior. The shared table also carries heading titles for forward
++  `\nameref` references when the `hyperref` subset is selected.
++- `\usepackage{makeidx}` enables `\makeindex`, `\index{term}`,
++  `\index{term!subterm}`, and `\printindex`. These make an alphabetically
++  ordered, deduplicated **section-number** index. Entries before any heading
++  are attributed to the document. The generated index is a canonical heading
++  and list; HTML, text, PDF and all other renderers use their normal document
++  nodes. Index terms with custom sort keys, ranges, formatting directives, or
++  multiple subterm levels are rejected rather than silently misinterpreted.
++- Existing article/book/report profiles and options remain unchanged. The
++  modern profiles do not implement all standard class behaviors.
++
++Packages and extension state are per document; no auxiliary files are created
++by the shared resolver, and package callbacks do not leak to later documents.
++The old bibliography loader is a line-based placeholder, not a BibTeX parser;
++this consolidation deliberately does not pretend that it implements
++bibliography styles, citation resolution, or actual page indexes. Physical page
++references require pagination-derived anchors. Historical source, font, and
++output paths that are not ordinary reusable facilities remain outside the
++modern compiler.
++
++Run the linked regression with CTest (`quoinstone.consolidation`).
+diff --git a/quoinstone/document/compiler.cpp b/quoinstone/document/compiler.cpp
+index b4bf4a3b2d46c5baaaa08bc4645fc0dee31c4492..a7fff18abf1e5e75f6329a50aab67ff2d8b41216 100644
+--- a/quoinstone/document/compiler.cpp
++++ b/quoinstone/document/compiler.cpp
+@@ -1,6 +1,7 @@
+ #include <quoinstone/document.hpp>
+ #include <quoinstone/math.hpp>
+ #include "format_io.hpp"
++#include "consolidation.hpp"
+ #include "script_job.hpp"
+ #include "token_machine.hpp"
+ #include <libmeta/ParametricMacros.hpp>
+@@ -133,25 +134,7 @@ void metadata(Document& d,DocumentNode& n,std::string& options,std::vector<std::
+         else next.push_back(std::move(c));
+     }n.children=std::move(next);
+ }
+-void resolve(Document& d){
+-    std::map<std::string,std::string> labels;
+-    std::vector<std::pair<std::string,std::string>> headings;
+-    unsigned a=0,b=0,c=0;std::string current;
+-    auto visit=[&](auto&& self,DocumentNode& n)->void{
+-        if(n.kind=="h1"){++a;b=c=0;current=std::to_string(a);}
+-        else if(n.kind=="h2"){++b;c=0;current=std::to_string(a)+"."+std::to_string(b);}
+-        else if(n.kind=="h3"){++c;current=std::to_string(a)+"."+std::to_string(b)+"."+std::to_string(c);}
+-        if(n.kind=="h1"||n.kind=="h2"||n.kind=="h3"){n.tags["number"]=current;n.tags["id"]="heading-"+current;headings.emplace_back(current,content(n));}
+-        if(n.kind=="label"){auto k=trim(content(n));if(!safe_name(k)||current.empty()||!labels.emplace(k,current).second)throw std::runtime_error("invalid/duplicate label "+k);n.text=k;n.children.clear();}
+-        for(auto& c:n.children)self(self,c);
+-    };visit(visit,d.root);
+-    auto refs=[&](auto&& self,DocumentNode& n)->void {
+-        if(n.kind=="ref"){auto k=trim(content(n));auto l=labels.find(k);if(l==labels.end())throw std::runtime_error("unresolved reference: "+k);n.tags["target"]=k;n.text=l->second;n.children.clear();}
+-        else if(n.kind=="toc"){for(auto& h:headings)n.children.emplace_back("tocentry",h.second,std::vector<DocumentNode>{},f::Span{},f::Tags{{"number",h.first}});}
+-        else if(n.kind=="maketitle"){n.kind="titleblock";n.children={{"h1",{},{{"text",d.title}}}};if(!d.author.empty())n.children.emplace_back("p","",std::vector<DocumentNode>{{"text",d.author}});}
+-        else for(auto& c:n.children)self(self,c);
+-    };refs(refs,d.root);
+-}
++void resolve(Document& d){ detail::resolve_extensions(d); }
+ f::Contract document_contract(){
+     f::Contract c;for(auto k:{"document","group","p","strong","em","mono","underline","h1","h2","h3","ul","ol","li","blockquote","center","math","displaymath","sup","sub","sqrt","titleblock","toc","href","url","footnote","cite"})c[k]={};
+     for(auto k:{"text","label","ref","tocentry","break","pagebreak","parbreak","item-marker"})c[k]={0,0};
+diff --git a/quoinstone/document/consolidation.cpp b/quoinstone/document/consolidation.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..7aa2b65abd2960cf00942fcf89b4aa436e20e16a
+--- /dev/null
++++ b/quoinstone/document/consolidation.cpp
+@@ -0,0 +1,99 @@
++#include "consolidation.hpp"
++#include "../extensions/crossref.h"
++#include "../extensions/index.h"
++#include <algorithm>
++#include <cctype>
++#include <stdexcept>
++
++namespace quoinstone::document::detail {
++namespace {
++std::string content(const DocumentNode &n){
++    if(n.kind=="text"||(n.kind=="ref"&&n.children.empty()))return n.text;
++    std::string value;
++    for(const auto &c:n.children)value+=content(c);
++    return value;
++}
++std::string trim(std::string value){
++    auto first=value.find_first_not_of(" \r\n\t");
++    if(first==value.npos)return {};
++    return value.substr(first,value.find_last_not_of(" \r\n\t")-first+1);
++}
++bool safe_name(const std::string &name){
++    return !name.empty()&&name.size()<=128&&std::all_of(name.begin(),name.end(),
++        [](unsigned char ch){return std::isalnum(ch)||ch=='-'||ch=='_'||ch==':'||ch=='.';});
++}
++}
++
++void resolve_extensions(Document &d){
++    quotex::CrossrefExtension references;
++    quotex::IndexExtension index;
++    // The modern renderer already owns heading anchors, numbering, and
++    // links. Share the legacy reference table and ordered index entries,
++    // not its auxiliary files, source parser, or rendering routines.
++    std::vector<std::pair<std::string,std::string>> headings;
++    unsigned a=0,b=0,c=0;
++    std::string number,title;
++    auto collect=[&](auto &&self,DocumentNode &n)->void{
++        if(n.kind=="h1"){++a;b=c=0;number=std::to_string(a);}
++        else if(n.kind=="h2"){++b;c=0;number=std::to_string(a)+"."+std::to_string(b);}
++        else if(n.kind=="h3"){++c;number=std::to_string(a)+"."+std::to_string(b)+"."+std::to_string(c);}
++        if(n.kind=="h1"||n.kind=="h2"||n.kind=="h3"){
++            title=content(n);
++            n.tags["number"]=number;n.tags["id"]="heading-"+number;
++            headings.emplace_back(number,title);
++        }
++        if(n.kind=="label"){
++            auto key=trim(content(n));
++            if(!safe_name(key)||number.empty()||references.contains_label(key))
++                throw std::runtime_error("invalid/duplicate label "+key);
++            references.define_label(key,number);
++            references.define_title(key,title);
++            n.text=key;n.children.clear();
++        }
++        if(n.kind=="index-entry"){
++            auto term=trim(content(n));
++            if(term.empty()||term.size()>1024||term.find_first_of("@|")!=term.npos)
++                throw std::runtime_error("unsupported index entry syntax");
++            auto separator=term.find('!');
++            auto main=trim(term.substr(0,separator));
++            std::string sub;
++            if(separator!=term.npos)sub=trim(term.substr(separator+1));
++            if(main.empty()||(separator!=term.npos&&(sub.empty()||sub.find('!')!=sub.npos)))
++                throw std::runtime_error("invalid index term");
++            // Section number, not a physical page number. Page-number
++            // indexes require the later pagination pass to resolve anchors.
++            index.add_entry(main,number.empty()?"document":"section "+number,sub);
++            n=DocumentNode("group");
++        }
++        for(auto &child:n.children)self(self,child);
++    };
++    collect(collect,d.root);
++    auto finish=[&](auto&& self,DocumentNode& n)->void{
++        if(n.kind=="ref"||n.kind=="nameref"){
++            auto key=trim(content(n));
++            if(!references.contains_label(key))throw std::runtime_error("unresolved reference: "+key);
++            n.text=n.kind=="nameref"?references.nameref(key):references.ref(key);
++            n.kind="ref";n.tags["target"]=key;n.children.clear();
++        }else if(n.kind=="toc"){
++            for(auto& h:headings)n.children.emplace_back("tocentry",h.second,std::vector<DocumentNode>{},
++                firestone::front::Span{},firestone::front::Tags{{"number",h.first}});
++        }else if(n.kind=="maketitle"){
++            n.kind="titleblock";n.children={{"h1",{},{{"text",d.title}}}};
++            if(!d.author.empty())n.children.emplace_back("p","",std::vector<DocumentNode>{{"text",d.author}});
++        }else if(n.kind=="print-index"){
++            // Render through canonical list and unnumbered heading nodes.
++            auto entries=index.sorted_entries();
++            entries.erase(std::unique(entries.begin(),entries.end()),entries.end());
++            n=DocumentNode("group");
++            n.children.emplace_back("h1","",std::vector<DocumentNode>{{"text","Index"}});
++            DocumentNode list("ul");
++            for(const auto &[term,location]:entries){
++                list.children.emplace_back("item-marker");
++                list.children.emplace_back("text",term+" — "+location);
++            }
++            if(!entries.empty())n.children.push_back(std::move(list));
++        }else for(auto &child:n.children)self(self,child);
++    };
++    finish(finish,d.root);
++}
++}
+diff --git a/quoinstone/document/consolidation.hpp b/quoinstone/document/consolidation.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..5fa8a351f7ed20a896c48a816a3491173960519b
+--- /dev/null
++++ b/quoinstone/document/consolidation.hpp
+@@ -0,0 +1,7 @@
++#pragma once
++#include <quoinstone/document.hpp>
++namespace quoinstone::document::detail {
++// Resolve shared cross-reference/index facilities into existing DocumentIR.
++// No legacy parser, typesetter, file I/O, or independent output engine.
++void resolve_extensions(Document&);
++}
+diff --git a/quoinstone/document/tests/consolidation_test.cpp b/quoinstone/document/tests/consolidation_test.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..7db8b6daaa24b81f8a56f9d6f030161271d9d4ad
+--- /dev/null
++++ b/quoinstone/document/tests/consolidation_test.cpp
+@@ -0,0 +1,47 @@
++#include <quoinstone/latex.hpp>
++#include "../../extensions/crossref.h"
++#include "../../extensions/index.h"
++#include <iostream>
++#include <stdexcept>
++namespace d=quoinstone::document;
++static void check(bool result,const char *detail){if(!result)throw std::runtime_error(detail);}
++int main(){
++    try{
++        // Legacy and modern users share reference/index records.
++        quotex::CrossrefExtension refs;
++        refs.define_label("intro","1");
++        refs.define_title("intro","Introduction");
++        check(refs.contains_label("intro")&&refs.ref("intro")=="1"&&
++              refs.nameref("intro")=="Introduction","shared reference semantics");
++        quotex::IndexExtension index;
++        index.add_entry("zeta","section 2");index.add_entry("alpha","section 1");
++        check(index.sorted_entries().front().first=="alpha"&&
++              index.generate_index().find("alpha")<index.generate_index().find("zeta"),
++              "shared ordered index");
++        auto engine=quoinstone::latex::make_engine();
++        d::Options options;options.format=d::Format::html;
++        const auto source=R"(\documentclass{article}\usepackage{hyperref,makeidx}\makeindex
++            See \nameref{second}, numbered \ref{second}.
++            \section{First}\label{first}
++            \index{zeta}\index{alpha!detail}\index{zeta}
++            \section{Second}\label{second}\index{alpha}
++            \printindex)";
++        auto result=engine.compile(source,options);
++        if(!result)throw std::runtime_error(result.error);
++        check(result.bytes.find("href=\"#second\">Second</a>")!=std::string::npos,"forward named reference");
++        check(result.bytes.find("href=\"#second\">2</a>")!=std::string::npos,"forward numeric reference");
++        auto alpha=result.bytes.find("alpha — section 2");
++        auto sub=result.bytes.find("alpha:detail — section 1");
++        auto zeta=result.bytes.find("zeta — section 1");
++        check(alpha<sub&&sub<zeta&&zeta!=result.bytes.npos,"sorted section-level index");
++        check(result.bytes.find("zeta — section 1",zeta+1)==result.bytes.npos,"duplicate index entries removed");
++        check(result.bytes.find("<h1>Index</h1>")!=result.bytes.npos,"index emitted through normal document blocks");
++        check(!engine.compile(R"(\index{not enabled})",options),"package isolated per document");
++        check(!engine.compile(R"(\usepackage{hyperref}\nameref{missing})",options),"unresolved names rejected");
++        check(!engine.compile(R"(\usepackage{makeidx}\index{bad|range}\printindex)",options),"unsupported index syntax rejected");
++        check(!engine.compile(R"(\section{A}\label{x}\section{B}\label{x})",options),"duplicate labels rejected");
++        auto plain=quoinstone::tex::make_engine();
++        check(!plain.compile(R"(\printindex)",options),"plain profile not modified");
++        std::cout<<"consolidated engine tests passed\n";
++    }catch(const std::exception &e){std::cerr<<e.what()<<'\n';return 1;}
++}
+diff --git a/quoinstone/extensions/crossref.cpp b/quoinstone/extensions/crossref.cpp
+index 1d626448892110ea89eed001b0eb816b15799ebc..cec33763a76a2c5312062b027c169dc33df76a36 100644
+--- a/quoinstone/extensions/crossref.cpp
++++ b/quoinstone/extensions/crossref.cpp
+@@ -2,13 +2,15 @@
+ #include <algorithm>
+ #include <fstream>
+ #include <sstream>
++#include <unordered_map>
+ 
+ namespace quotex {
+ 
+ struct CrossrefExtension::Impl {
+     std::string aux_file;
+     std::unordered_map<std::string, std::string> labels;
+-    std::vector<std::tuple<std::string, int, int>> toc;
++    std::unordered_map<std::string, std::string> titles;
++    std::vector<TocEntry> toc;
+ };
+ 
+ CrossrefExtension::CrossrefExtension() : impl_(std::make_unique<Impl>()) {}
+@@ -22,6 +24,12 @@ void CrossrefExtension::end_document() {}
+ void CrossrefExtension::define_label(const std::string& name, const std::string& value) {
+     impl_->labels[name] = value;
+ }
++void CrossrefExtension::define_title(const std::string& name, const std::string& title) {
++    impl_->titles[name] = title;
++}
++bool CrossrefExtension::contains_label(const std::string& name) const {
++    return impl_->labels.contains(name);
++}
+ std::string CrossrefExtension::resolve_label(const std::string& name) const {
+     auto it = impl_->labels.find(name);
+     return it == impl_->labels.end() ? std::string{} : it->second;
+@@ -29,11 +37,15 @@ std::string CrossrefExtension::resolve_label(const std::string& name) const {
+ 
+ std::string CrossrefExtension::ref(const std::string& label) { return resolve_label(label); }
+ std::string CrossrefExtension::pageref(const std::string& label) { return resolve_label(label); }
+-std::string CrossrefExtension::nameref(const std::string& label) { return resolve_label(label); }
++std::string CrossrefExtension::nameref(const std::string& label) {
++    auto title=impl_->titles.find(label);
++    return title==impl_->titles.end()?resolve_label(label):title->second;
++}
+ 
+ void CrossrefExtension::add_toc_entry(const std::string& title, int level, int page) {
+     impl_->toc.emplace_back(title, level, page);
+ }
++std::vector<CrossrefExtension::TocEntry> CrossrefExtension::toc_entries() const { return impl_->toc; }
+ std::string CrossrefExtension::generate_toc() {
+     std::ostringstream oss;
+     for (const auto& [title, level, page] : impl_->toc) {
+diff --git a/quoinstone/extensions/crossref.h b/quoinstone/extensions/crossref.h
+index 255c0787f610a1a048cf4ed6e1f1b95ba8d5ecae..f950f46ff7b47cd1c4d386f08beaaec59304e282 100644
+--- a/quoinstone/extensions/crossref.h
++++ b/quoinstone/extensions/crossref.h
+@@ -24,6 +24,10 @@ public:
+ 
+     // Label management
+     void define_label(const std::string& name, const std::string& value);
++    // A semantic caller may attach the heading title without changing the
++    // legacy number/reference contract.
++    void define_title(const std::string& name, const std::string& title);
++    bool contains_label(const std::string& name) const;
+     std::string resolve_label(const std::string& name) const;
+ 
+     // Reference types
+@@ -33,6 +37,8 @@ public:
+ 
+     // Automatic table of contents
+     void add_toc_entry(const std::string& title, int level, int page);
++    struct TocEntry { std::string title; int level, page; };
++    std::vector<TocEntry> toc_entries() const;
+     std::string generate_toc();
+ 
+     // List of figures/tables
+diff --git a/quoinstone/extensions/index.cpp b/quoinstone/extensions/index.cpp
+index 1102b6f14c00a7e9f356b4bc266f64d1c2d8b077..43337f43e23938a7bf450f0a704ac4fdb414f79e 100644
+--- a/quoinstone/extensions/index.cpp
++++ b/quoinstone/extensions/index.cpp
+@@ -24,9 +24,13 @@ void IndexExtension::add_entry(const std::string& term, const std::string& locat
+     impl_->entries.push_back({term + (subterm.empty() ? "" : ":" + subterm), location});
+ }
+ 
+-std::string IndexExtension::generate_index() {
++std::vector<std::pair<std::string,std::string>> IndexExtension::sorted_entries() const {
+     auto entries = impl_->entries;
+     std::sort(entries.begin(), entries.end());
++    return entries;
++}
++std::string IndexExtension::generate_index() {
++    auto entries = sorted_entries();
+     std::ostringstream oss;
+     oss << impl_->heading << "\n";
+     for (const auto& [term, location] : entries) oss << term << " -> " << location << "\n";
+diff --git a/quoinstone/extensions/index.h b/quoinstone/extensions/index.h
+index 521862ef79e01e2ca32b140e8cc474346a1214b5..f87a2086bd87e55adeb05ec3100fae92da3fb477 100644
+--- a/quoinstone/extensions/index.h
++++ b/quoinstone/extensions/index.h
+@@ -27,6 +27,8 @@ public:
+                    const std::string& subterm = "");
+ 
+     // Generate the index
++    // Shared semantic entry order for document-tree consumers.
++    std::vector<std::pair<std::string,std::string>> sorted_entries() const;
+     std::string generate_index();
+ 
+     // Configuration
+diff --git a/quoinstone/latex/format.cpp b/quoinstone/latex/format.cpp
+index dda297a110541f88fe0d5092da9a8f0bbbf8f9d7..857d7d4c47504f031f0987d01a155feb42ec377c 100644
+--- a/quoinstone/latex/format.cpp
++++ b/quoinstone/latex/format.cpp
+@@ -43,8 +43,19 @@ void install(tex::Engine& e){
+             return Syntax::atom("∅");
+         });
+     });
+-    // href and url are part of the base format; hyperref currently adds no
+-    // other commands. Unsupported hyperref commands still fail explicitly.
+-    e.register_package("hyperref",[](tex::Engine&){});
++    // Reuse the shared reference table to resolve heading titles, including
++    // forward references, into the existing hyperlink node.
++    e.register_package("hyperref",[](tex::Engine& session){
++        session.define_node("nameref","nameref",1);
++    });
++    // Deliberately section-based index: page numbers require a later layout
++    // pass. Entries are collected once from expanded semantic syntax.
++    e.register_package("makeidx",[](tex::Engine& session){
++        session.define("makeindex",0,[](const Syntax&,m::ExpansionContext&)->std::optional<Syntax>{
++            return Syntax::form("group");
++        });
++        session.define_node("index","index-entry",1);
++        session.define_node("printindex","print-index",0);
++    });
+ }
+ }

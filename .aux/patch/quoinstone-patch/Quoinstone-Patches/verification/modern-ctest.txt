@@ -1,0 +1,52 @@
+Internal ctest changing into directory: <modern-build>
+Test project <modern-build>
+      Start 22: quoinstone.scripts
+      Start  5: quoinstone.document
+      Start 19: quoinstone.formats
+ 1/23 Test #22: quoinstone.scripts .................   Passed    0.31 sec
+      Start 20: quoinstone.native
+ 2/23 Test #19: quoinstone.formats .................   Passed    0.42 sec
+      Start 21: quoinstone.functions
+ 3/23 Test #20: quoinstone.native ..................   Passed    0.28 sec
+      Start 18: quoinstone.semantic_output
+ 4/23 Test #21: quoinstone.functions ...............   Passed    0.28 sec
+      Start  2: quoinstone.providers
+ 5/23 Test  #2: quoinstone.providers ...............   Passed    0.03 sec
+      Start 23: quoinstone.render_xml
+ 6/23 Test #18: quoinstone.semantic_output .........   Passed    0.15 sec
+      Start  6: quoinstone.typography
+ 7/23 Test  #6: quoinstone.typography ..............   Passed    0.03 sec
+      Start 17: quoinstone.unicode
+ 8/23 Test #23: quoinstone.render_xml ..............   Passed    0.05 sec
+      Start 11: quoinstone.latex_format
+ 9/23 Test #11: quoinstone.latex_format ............   Passed    0.01 sec
+      Start 13: quoinstone.c_abi
+10/23 Test #17: quoinstone.unicode .................   Passed    0.02 sec
+      Start  1: quoinstone.consolidation
+11/23 Test  #1: quoinstone.consolidation ...........   Passed    0.01 sec
+      Start  8: quoinstone.function_values
+12/23 Test  #8: quoinstone.function_values .........   Passed    0.00 sec
+      Start  3: quoinstone.resources_diagnostics
+13/23 Test  #3: quoinstone.resources_diagnostics ...   Passed    0.01 sec
+      Start 16: quoinstone.math_font
+14/23 Test #16: quoinstone.math_font ...............   Passed    0.00 sec
+      Start 14: quoinstone.xtl_document
+15/23 Test #14: quoinstone.xtl_document ............   Passed    0.00 sec
+      Start 12: quoinstone.libmeta
+16/23 Test #13: quoinstone.c_abi ...................   Passed    0.03 sec
+      Start  9: quoinstone.tokens
+17/23 Test #12: quoinstone.libmeta .................   Passed    0.00 sec
+18/23 Test  #9: quoinstone.tokens ..................   Passed    0.00 sec
+      Start 10: quoinstone.semantic_math
+      Start 15: quoinstone.math_semantics
+19/23 Test #15: quoinstone.math_semantics ..........   Passed    0.00 sec
+      Start  7: quoinstone.records
+20/23 Test #10: quoinstone.semantic_math ...........   Passed    0.00 sec
+      Start  4: quoinstone.tex_layout
+21/23 Test  #7: quoinstone.records .................   Passed    0.00 sec
+22/23 Test  #4: quoinstone.tex_layout ..............   Passed    0.04 sec
+23/23 Test  #5: quoinstone.document ................   Passed    1.11 sec
+
+100% tests passed, 0 tests failed out of 23
+
+Total Test time (real) =   1.11 sec

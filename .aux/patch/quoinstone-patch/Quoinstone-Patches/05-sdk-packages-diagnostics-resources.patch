@@ -1,0 +1,1485 @@
+diff --git a/quoinstone/CMakeLists.txt b/quoinstone/CMakeLists.txt
+index a4af86704e0984ad70c5842b4a00a56b143eb7d2..e1359cb1f3f3f90c6ac6a3bee21e168a59457de5 100644
+--- a/quoinstone/CMakeLists.txt
++++ b/quoinstone/CMakeLists.txt
+@@ -7,6 +7,7 @@ option(QUOINSTONE_BUILD_POSTSCRIPT "Build the CCAMR PostScript interpreter" OFF)
+ option(QUOINSTONE_ENABLE_CCAMR "Compile the opt-in trusted CCAMR CLI adapter" ON)
+ option(QUOINSTONE_ENABLE_XTL "Compile the opt-in trusted Xtl CLI adapter" ON)
+ option(QUOINSTONE_ENABLE_QMR "Compile the opt-in trusted QMR CLI adapter" OFF)
++option(QUOINSTONE_ENABLE_ICU "Use ICU Unicode line breaking and script support" ON)
+ option(QUOINSTONE_BUILD_TESTS "Build modern document tests" ON)
+ add_subdirectory(postscript/dvi)
+ if(QUOINSTONE_BUILD_LEGACY)
+@@ -15,7 +16,7 @@ elseif(QUOINSTONE_BUILD_POSTSCRIPT)
+   add_subdirectory(postscript)
+ endif()
+ add_library(quoinstone_document STATIC
+- document/token_machine.cpp document/compiler.cpp document/script_job.cpp document/functions.cpp document/records.cpp document/layout.cpp document/render.cpp document/math.cpp document/kernels.c document/typography.cpp sdk/tex_c.cpp
++ document/token_machine.cpp document/compiler.cpp document/script_job.cpp document/functions.cpp document/records.cpp document/layout.cpp document/render.cpp document/math.cpp document/kernels.c document/typography.cpp core/hyphenation.cpp packages/manifest.cpp document/consolidation.cpp document/package_loader.cpp extensions/crossref.cpp extensions/index.cpp sdk/tex_c.cpp
+  $<TARGET_OBJECTS:quoinstone_dvi>)
+ add_library(Quoinstone::Document ALIAS quoinstone_document)
+ set_target_properties(quoinstone_document PROPERTIES EXPORT_NAME Document C_STANDARD 11 C_STANDARD_REQUIRED ON)
+@@ -53,6 +54,17 @@ target_include_directories(quoinstone_ps_math PUBLIC
+   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/postscript/include>"
+   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+ target_link_libraries(quoinstone_document PUBLIC Quoinstone::PSMath)
++set(QUOINSTONE_CONFIG_NEEDS_ICU OFF)
++if(QUOINSTONE_ENABLE_ICU)
++  find_package(ICU QUIET COMPONENTS uc i18n)
++  if(ICU_FOUND)
++    target_compile_definitions(quoinstone_document PRIVATE QUOINSTONE_HAS_ICU=1)
++    target_link_libraries(quoinstone_document PRIVATE ICU::uc ICU::i18n)
++    set(QUOINSTONE_CONFIG_NEEDS_ICU ON)
++  else()
++    message(STATUS "ICU development files not found; using built-in Unicode fallback")
++  endif()
++endif()
+ add_library(Quoinstone::TeX ALIAS quoinstone_document)
+ add_library(quoinstone_latex STATIC latex/format.cpp)
+ add_library(Quoinstone::LaTeX ALIAS quoinstone_latex)
+@@ -123,7 +135,7 @@ install(FILES "${QUOINSTONE_SHEENBIDI}/LICENSE"
+ if(QUOINSTONE_ENABLE_CCAMR)
+   install(DIRECTORY ../headstone/CCAMR/include/ccamr DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+ endif()
+-install(DIRECTORY ../firestone/libmeta ../firestone/libfront ../firestone/libir ../firestone/librewrite
++install(DIRECTORY ../firestone/libmeta ../firestone/libfront ../firestone/libir ../firestone/librewrite ../firestone/libdiag ../firestone/librepair ../firestone/libsema ../firestone/liblr ../firestone/libtype
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/firestone FILES_MATCHING PATTERN "*.hpp")
+ install(EXPORT QuoinstoneTargets NAMESPACE Quoinstone:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Quoinstone)
+ configure_package_config_file(cmake/QuoinstoneConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/QuoinstoneConfig.cmake"
+@@ -132,6 +144,18 @@ write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/QuoinstoneConfigVe
+ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/QuoinstoneConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/QuoinstoneConfigVersion.cmake" DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Quoinstone)
+ if(QUOINSTONE_BUILD_TESTS)
+   enable_testing()
++  add_executable(quoinstone_consolidation_test document/tests/consolidation_test.cpp)
++  target_link_libraries(quoinstone_consolidation_test PRIVATE Quoinstone::LaTeX)
++  add_test(NAME quoinstone.consolidation COMMAND quoinstone_consolidation_test)
++  add_executable(quoinstone_providers_test sdk/tests/providers_test.cpp)
++  target_link_libraries(quoinstone_providers_test PRIVATE Quoinstone::LaTeX)
++  add_test(NAME quoinstone.providers COMMAND quoinstone_providers_test)
++  add_executable(quoinstone_resources_diagnostics_test document/tests/resources_diagnostics_test.cpp)
++  target_link_libraries(quoinstone_resources_diagnostics_test PRIVATE Quoinstone::LaTeX)
++  add_test(NAME quoinstone.resources_diagnostics COMMAND quoinstone_resources_diagnostics_test)
++  add_executable(quoinstone_tex_layout_test document/tests/tex_layout_test.cpp)
++  target_link_libraries(quoinstone_tex_layout_test PRIVATE Quoinstone::LaTeX)
++  add_test(NAME quoinstone.tex_layout COMMAND quoinstone_tex_layout_test)
+   add_executable(quoinstone_document_test document/tests/document_test.cpp)
+   target_link_libraries(quoinstone_document_test PRIVATE Quoinstone::LaTeX)
+   add_test(NAME quoinstone.document COMMAND quoinstone_document_test)
+@@ -183,6 +207,7 @@ if(QUOINSTONE_BUILD_TESTS)
+   add_test(NAME quoinstone.unicode COMMAND quoinstone_unicode_test)
+   find_package(Python3 QUIET COMPONENTS Interpreter)
+   if(Python3_Interpreter_FOUND)
++     add_test(NAME quoinstone.semantic_output COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/document/tests/semantic_output_test.py" "$<TARGET_FILE:quoinlatex>")
+      add_test(NAME quoinstone.formats COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/document/tests/formats.py" "$<TARGET_FILE:quoinlatex>" "$<TARGET_FILE:quointex>" "$<TARGET_FILE:quoinps>")
+      add_test(NAME quoinstone.native COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/document/tests/native.py" "$<TARGET_FILE:quointex>" "$<TARGET_FILE:quoinps>")
+      add_test(NAME quoinstone.functions COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/document/tests/functions.py" "$<TARGET_FILE:quointex>" "$<TARGET_FILE:quoinlatex>")
+diff --git a/quoinstone/Makefile b/quoinstone/Makefile
+index 72815a94e06bb26b627154983005f86fdae9f3a3..65a908e8306eff38efea0982b9f63d8fe4e83a7e 100644
+--- a/quoinstone/Makefile
++++ b/quoinstone/Makefile
+@@ -7,6 +7,10 @@ CXXFLAGS = -O2 -std=c++20 -Wall -Wextra
+ CPPFLAGS = -Iinclude -Ipostscript/include -I../firestone -I../millstone/kernels
+ LDFLAGS =
+ LDLIBS = -ldl
++# Optional ICU: make ICU_CPPFLAGS="-DQUOINSTONE_HAS_ICU=1 $(shell pkg-config --cflags icu-i18n)" ICU_LIBS="$(shell pkg-config --libs icu-i18n)"
++ICU_CPPFLAGS =
++ICU_LIBS =
++LDLIBS += $(ICU_LIBS)
+ BUILD = build
+ CCAMR = -DQUOINSTONE_ENABLE_CCAMR=1 -I../headstone/CCAMR/include
+ XTL = -DQUOINSTONE_ENABLE_XTL=1 -I../headstone/Xtl/include
+@@ -15,10 +19,10 @@ FREETYPE = ../third_party/freetype
+ HARFBUZZ = ../third_party/harfbuzz
+ UTF8PROC = ../third_party/utf8proc
+ SHEENBIDI = ../third_party/sheenbidi
+-TYPOGRAPHY_CPPFLAGS = -isystem $(HARFBUZZ)/src -isystem $(UTF8PROC) -isystem $(SHEENBIDI)/Headers
++TYPOGRAPHY_CPPFLAGS = $(ICU_CPPFLAGS) -isystem $(HARFBUZZ)/src -isystem $(UTF8PROC) -isystem $(SHEENBIDI)/Headers
+ FT_SOURCES = base/ftbase base/ftinit base/ftsystem base/ftdebug type1/type1 psaux/psaux psnames/psnames
+ FT_OBJECTS = $(addprefix $(BUILD)/ft/,$(addsuffix .o,$(FT_SOURCES)))
+-OBJECTS = $(BUILD)/token_machine.o $(BUILD)/compiler.o $(BUILD)/script_job.o $(BUILD)/functions.o $(BUILD)/records.o $(BUILD)/layout.o $(BUILD)/render.o $(BUILD)/math.o $(BUILD)/kernels.o $(BUILD)/tex_c.o $(BUILD)/dvi.o $(BUILD)/dvi-metrics.o $(FT_OBJECTS) $(BUILD)/typography.o $(BUILD)/harfbuzz.o $(BUILD)/utf8proc.o $(BUILD)/sheenbidi.o
++OBJECTS = $(BUILD)/token_machine.o $(BUILD)/compiler.o $(BUILD)/script_job.o $(BUILD)/functions.o $(BUILD)/records.o $(BUILD)/layout.o $(BUILD)/render.o $(BUILD)/math.o $(BUILD)/kernels.o $(BUILD)/tex_c.o $(BUILD)/dvi.o $(BUILD)/dvi-metrics.o $(FT_OBJECTS) $(BUILD)/typography.o $(BUILD)/hyphenation.o $(BUILD)/manifest.o $(BUILD)/consolidation.o $(BUILD)/package_loader.o $(BUILD)/crossref.o $(BUILD)/index.o $(BUILD)/harfbuzz.o $(BUILD)/utf8proc.o $(BUILD)/sheenbidi.o
+ 
+ all: $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/domtex $(BUILD)/domlatex $(BUILD)/quoinps
+ 
+@@ -74,6 +78,30 @@ $(BUILD)/utf8proc.o: $(UTF8PROC)/utf8proc.c $(UTF8PROC)/utf8proc.h $(UTF8PROC)/u
+ 	mkdir -p $(BUILD)
+ 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $(UTF8PROC)/utf8proc.c -o $@
+ 
++$(BUILD)/hyphenation.o: core/hyphenation.cpp core/hyphenation.h
++	mkdir -p $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c core/hyphenation.cpp -o $@
++
++$(BUILD)/manifest.o: packages/manifest.cpp packages/manifest.hpp
++	mkdir -p $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c packages/manifest.cpp -o $@
++
++$(BUILD)/consolidation.o: document/consolidation.cpp document/consolidation.hpp extensions/crossref.h extensions/index.h
++	mkdir -p $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c document/consolidation.cpp -o $@
++
++$(BUILD)/package_loader.o: document/package_loader.cpp packages/manifest.hpp include/quoinstone/document.hpp
++	mkdir -p $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c document/package_loader.cpp -o $@
++
++$(BUILD)/crossref.o: extensions/crossref.cpp extensions/crossref.h
++	mkdir -p $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c extensions/crossref.cpp -o $@
++
++$(BUILD)/index.o: extensions/index.cpp extensions/index.h
++	mkdir -p $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c extensions/index.cpp -o $@
++
+ $(BUILD)/typography.o: document/typography.cpp document/typography.hpp
+ 	mkdir -p $(BUILD)
+ 	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) -c document/typography.cpp -o $@
+@@ -153,11 +181,28 @@ $(BUILD)/records-test: document/tests/records_test.cpp $(BUILD)/records.o
+ $(BUILD)/function-values-test: document/tests/function_values_test.cpp $(BUILD)/functions.o $(BUILD)/records.o
+ 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) document/tests/function_values_test.cpp $(BUILD)/functions.o $(BUILD)/records.o -o $@
+ 
+-test: $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/quoinps $(BUILD)/document-test $(BUILD)/typography-test $(BUILD)/records-test $(BUILD)/function-values-test
++$(BUILD)/consolidation-test: document/tests/consolidation_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a
++	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) document/tests/consolidation_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(LDLIBS) -o $@
++
++$(BUILD)/tex-layout-test: document/tests/tex_layout_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a
++	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) document/tests/tex_layout_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(LDLIBS) -o $@
++
++$(BUILD)/resources-diagnostics-test: document/tests/resources_diagnostics_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a
++	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) document/tests/resources_diagnostics_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(LDLIBS) -o $@
++
++$(BUILD)/providers-test: sdk/tests/providers_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a
++	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) sdk/tests/providers_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(LDLIBS) -o $@
++
++test: $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/quoinps $(BUILD)/document-test $(BUILD)/typography-test $(BUILD)/records-test $(BUILD)/function-values-test $(BUILD)/consolidation-test $(BUILD)/tex-layout-test $(BUILD)/resources-diagnostics-test $(BUILD)/providers-test
+ 	$(BUILD)/document-test
+ 	$(BUILD)/typography-test
+ 	$(BUILD)/records-test
+ 	$(BUILD)/function-values-test
++	$(BUILD)/consolidation-test
++	$(BUILD)/tex-layout-test
++	$(BUILD)/resources-diagnostics-test
++	$(BUILD)/providers-test
++	python3 document/tests/semantic_output_test.py $(BUILD)/quoinlatex
+ 	python3 document/tests/formats.py $(BUILD)/quoinlatex $(BUILD)/quointex $(BUILD)/quoinps
+ 	python3 document/tests/native.py $(BUILD)/quointex $(BUILD)/quoinps
+ 	python3 document/tests/scripts.py $(BUILD)/quointex $(BUILD)/quoinlatex
+diff --git a/quoinstone/document/compiler.cpp b/quoinstone/document/compiler.cpp
+index cdb9a2b03732fca3fb5f148007c09325f6cbbb92..8b4c120bb316dcdc44f3bd819f31bd9c7ed228b0 100644
+--- a/quoinstone/document/compiler.cpp
++++ b/quoinstone/document/compiler.cpp
+@@ -9,6 +9,7 @@
+ #include <libmeta/StageBased.hpp>
+ #include <libfront/ASTVerifier.hpp>
+ #include <libfront/ASTSerializer.hpp>
++#include <librepair/EditDistance.hpp>
+ #include <algorithm>
+ #include <charconv>
+ #include <cctype>
+@@ -28,49 +29,75 @@ Syntax form(std::string n,m::SyntaxList c={}) {return Syntax::form(std::move(n),
+ std::string text(const Syntax& n){if(n.kind==m::SyntaxKind::atom||n.kind==m::SyntaxKind::identifier)return n.text;std::string s;for(auto&c:n.children)s+=text(c);return s;}
+ std::string trim(std::string s){auto a=s.find_first_not_of(" \r\n\t");if(a==s.npos)return {};return s.substr(a,s.find_last_not_of(" \r\n\t")-a+1);}
+ bool safe_name(const std::string& s){return !s.empty()&&s.size()<=128&&std::all_of(s.begin(),s.end(),[](unsigned char c){return std::isalnum(c)||c=='-'||c=='_'||c==':'||c=='.';});}
++using OriginKey=std::pair<m::SyntaxKind,std::string>;
++using OriginMap=std::map<OriginKey,std::optional<f::Span>>;
+ struct Reader {
+     const Tokens& ts; const std::map<std::string,size_t>& arities, ext;
+     const std::map<std::string,std::string>& envs;bool declarations;
+     size_t i=0,depth=0;
++    OriginMap origins{};
++    void remember(const Syntax& n,std::size_t begin,std::size_t end){
++        auto [it,inserted]=origins.emplace(OriginKey{n.kind,n.text},std::nullopt);
++        if(!inserted){it->second.reset();return;}
++        if(begin>=end||end>ts.size())return;
++        const auto& first=ts[begin];if(!first.original||first.file.empty())return;
++        std::size_t finish=first.offset;
++        for(auto j=begin;j<end;++j){
++            const auto& t=ts[j];
++            if(!t.original||t.file!=first.file||t.offset<finish||t.end<t.offset)return;
++            finish=t.end;
++        }
++        it->second=f::Span{first.file,first.offset,finish};
++    }
++
+     bool is(const Token& t,std::string_view s){return t.cat==Cat::control&&t.text==s;}
+     const Token& take(){if(i==ts.size())throw SourceError(ts.empty()?0:ts.back().offset,"unexpected end of document");return ts[i++];}
+     void spaces(){while(i<ts.size()&&ts[i].cat==Cat::space)++i;}
+-    Syntax arg(){spaces();const auto&t=take();if(t.cat==Cat::begin){auto v=seq(true,{});return form("group",std::move(v));}if(t.cat==Cat::end)throw SourceError(t.offset,"unexpected group end");--i;return item();}
+-    std::string optional(){spaces();if(i==ts.size()||ts[i].text!="["||ts[i].cat!=Cat::other)return {};++i;std::string s;while(i<ts.size()&&ts[i].text!="]"){if(ts[i].cat==Cat::control)throw SourceError(ts[i].offset,"control sequence in option");s+=ts[i++].text;}if(i==ts.size())throw SourceError(ts.back().offset,"unclosed option");++i;return s;}
++    Syntax arg(){spaces();const auto&t=take();if(t.cat==Cat::begin){auto v=seq(true,{});return form("group",std::move(v));}if(t.cat==Cat::end)throw SourceError(t,"unexpected group end");--i;return item();}
++    std::string optional(){spaces();if(i==ts.size()||ts[i].text!="["||ts[i].cat!=Cat::other)return {};++i;std::string s;while(i<ts.size()&&ts[i].text!="]"){if(ts[i].cat==Cat::control)throw SourceError(ts[i],"control sequence in option");s+=ts[i++].text;}if(i==ts.size())throw SourceError(ts.back().offset,"unclosed option");++i;return s;}
+     m::SyntaxList seq(bool group,std::string env,std::string_view math={}){
+         if(++depth>128)throw SourceError(i<ts.size()?ts[i].offset:0,"document nesting limit");
+         m::SyntaxList out;
++        std::size_t run_begin=0,run_end=0;bool merged=false;
++        auto finish_run=[&]{if(merged&&!out.empty())remember(out.back(),run_begin,run_end);merged=false;};
+         while(i<ts.size()){
+             auto&t=ts[i];
+-            if(t.cat==Cat::end){if(!group)throw SourceError(t.offset,"unmatched closing group");++i;--depth;return out;}
+-            if(!math.empty()&&((math=="$"&&t.cat==Cat::math)||(math!="$"&&is(t,math)))){++i;--depth;return out;}
+-            if(is(t,"end")){if(env.empty())throw SourceError(t.offset,"unexpected end environment");++i;auto n=trim(text(arg()));if(n!=env)throw SourceError(t.offset,"expected end{"+env+"}, got "+n);--depth;return out;}
+-            if(!math.empty()&&(t.cat==Cat::math||is(t,")")||is(t,"]")))throw SourceError(t.offset,"mismatched math delimiter");
+-            auto n=item();
+-            if(n.kind==m::SyntaxKind::atom&&!out.empty()&&out.back().kind==m::SyntaxKind::atom&&math.empty())out.back().text+=n.text;else out.push_back(std::move(n));
++            if(t.cat==Cat::end){if(!group)throw SourceError(t,"unmatched closing group");finish_run();++i;--depth;return out;}
++            if(!math.empty()&&((math=="$"&&t.cat==Cat::math)||(math!="$"&&is(t,math)))){finish_run();++i;--depth;return out;}
++            if(is(t,"end")){if(env.empty())throw SourceError(t,"unexpected end environment");++i;auto n=trim(text(arg()));if(n!=env)throw SourceError(t,"expected end{"+env+"}, got "+n);finish_run();--depth;return out;}
++            if(!math.empty()&&(t.cat==Cat::math||is(t,")")||is(t,"]")))throw SourceError(t,"mismatched math delimiter");
++            auto begin=i;auto n=item();
++            if(n.kind==m::SyntaxKind::atom&&!out.empty()&&out.back().kind==m::SyntaxKind::atom&&math.empty()){
++                if(!merged)origins[{out.back().kind,out.back().text}].reset();
++                origins[{n.kind,n.text}].reset();
++                out.back().text+=n.text;run_end=i;merged=true;
++            }else{finish_run();out.push_back(std::move(n));run_begin=begin;run_end=i;}
+         }
+-        --depth;if(group||!env.empty()||!math.empty())throw SourceError(ts.empty()?0:ts.back().offset,"unterminated group, environment or math");return out;
++        finish_run();--depth;if(group||!env.empty()||!math.empty())throw SourceError(ts.empty()?0:ts.back().offset,"unterminated group, environment or math");return out;
+     }
+     std::string nonspace_delimiter(){
+         spaces();auto t=take();
+         static const std::map<std::string,std::string> named={{"{","{"},{"}","}"},{"langle","⟨"},{"rangle","⟩"},{"lbrace","{"},{"rbrace","}"},{"vert","|"},{"Vert","‖"},{"|","‖"}};
+         if(t.cat==Cat::control){auto p=named.find(t.text);if(p!=named.end())return p->second;}
+         else if(t.text=="("||t.text==")"||t.text=="["||t.text=="]"||t.text=="|"||t.text=="."||t.text=="<"||t.text==">")return t.text;
+-        throw SourceError(t.offset,"unsupported math delimiter");
++        throw SourceError(t,"unsupported math delimiter");
+     }
+     Syntax item(){
++        auto begin=i;auto result=item_value();remember(result,begin,i);return result;
++    }
++    Syntax item_value(){
+         if(++depth>128)throw SourceError(i<ts.size()?ts[i].offset:0,"document nesting limit");
+         struct Guard{size_t& depth;~Guard(){--depth;}} guard{depth};
+         auto t=take();
+         if(t.cat==Cat::begin)return form("group",seq(true,{}));
+         if(t.cat==Cat::space)return Syntax::atom(" ");
+-        if(t.cat==Cat::math){bool display=i<ts.size()&&ts[i].cat==Cat::math;if(display)++i;auto v=seq(false,{},"$");if(display){if(i==ts.size()||ts[i].cat!=Cat::math)throw SourceError(t.offset,"unclosed display math");++i;}return form(display?"displaymath":"math",std::move(v));}
++        if(t.cat==Cat::math){bool display=i<ts.size()&&ts[i].cat==Cat::math;if(display)++i;auto v=seq(false,{},"$");if(display){if(i==ts.size()||ts[i].cat!=Cat::math)throw SourceError(t,"unclosed display math");++i;}return form(display?"displaymath":"math",std::move(v));}
+         if(t.cat==Cat::superscript||t.cat==Cat::subscript)return form(t.cat==Cat::superscript?"sup":"sub",{arg()});
+         if(t.cat==Cat::active&&t.text=="~")return Syntax::atom("\xC2\xA0");
+-        if(t.cat!=Cat::control&&t.cat!=Cat::active){if(t.cat==Cat::parameter)throw SourceError(t.offset,"parameter marker outside macro");return Syntax::atom(t.text);}
++        if(t.cat!=Cat::control&&t.cat!=Cat::active){if(t.cat==Cat::parameter)throw SourceError(t,"parameter marker outside macro");return Syntax::atom(t.text);}
+         auto n=t.text;
+         if(n=="("||n=="[")return form(n=="("?"math":"displaymath",seq(false,{},n=="("?")":"]"));
+-        if(n=="begin"){auto env=trim(text(arg()));auto e=envs.find(env);if(e==envs.end())throw SourceError(t.offset,"unsupported environment "+env);return form(e->second,seq(false,env));}
++        if(n=="begin"){auto env=trim(text(arg()));auto e=envs.find(env);if(e==envs.end())throw SourceError(t,"unsupported environment "+env);return form(e->second,seq(false,env));}
+ 
+         if(n=="qtexhskip"||n=="qtexvskip"||n=="qtexkern"||n=="qtexpenalty")return form(n,{arg()});
+         if(n=="qtexinsert")return form(n,{arg(),arg()});
+@@ -94,16 +121,32 @@ struct Reader {
+         bool extension=false;size_t arity=0;
+         if(auto p=arities.find(n);p!=arities.end())arity=p->second;
+         else if(auto p=ext.find(n);p!=ext.end()){arity=p->second;extension=true;}
+-        else throw SourceError(t.offset,"undefined or unsupported command \\"+n);
++        else {
++            SourceError e(t,"undefined or unsupported command \\"+n);
++            for(const auto& [name,arity]:arities){(void)arity;e.alternatives.push_back(name);}
++            for(const auto& [name,arity]:ext){(void)arity;e.alternatives.push_back(name);}
++            throw e;
++        }
+         m::SyntaxList args;for(size_t j=0;j<arity;++j)args.push_back(arg());
+         return extension?m::make_ast_extension(n,std::move(args)):form(n,std::move(args));
+     }
+ };
+-DocumentNode lower(const Syntax& s,const std::string& file){
+-    if(s.kind==m::SyntaxKind::atom)return {"text",s.text,{}, {file,0,0}};
++DocumentNode lower(const Syntax& s,const std::string& file,const OriginMap* origins=nullptr){
++    (void)file;
++    f::Span span{};
++    if(origins){auto found=origins->find({s.kind,s.text});if(found!=origins->end()&&found->second)span=*found->second;}
++    f::Tags tags{{"source-provenance",span.file.empty()?"unknown":"original"}};
++
++    if(s.kind==m::SyntaxKind::atom)return {"text",s.text,{},std::move(span),std::move(tags)};
+     if(s.kind!=m::SyntaxKind::form)throw std::runtime_error("unexpanded syntax object: "+s.text);
+-    std::vector<DocumentNode> c;for(auto&x:s.children)c.push_back(lower(x,file));
+-    return {s.text,{},std::move(c),{file,0,0}};
++    if(s.text=="qtexhskip"||s.text=="qtexvskip"||s.text=="qtexkern"||s.text=="qtexpenalty"){
++        DocumentNode node(s.text,{}, {},span,tags);node.tags["value"]=text(s.children.at(0));return node;
++    }
++    if(s.text=="qtexinsert"){
++        DocumentNode node("footnote",{}, {},span,tags);node.tags["insertion-class"]=text(s.children.at(0));node.children.push_back(lower(s.children.at(1),file,origins));return node;
++    }
++    std::vector<DocumentNode> c;for(auto&x:s.children)c.push_back(lower(x,file,origins));
++    return {s.text,{},std::move(c),std::move(span),std::move(tags)};
+ }
+ std::string content(const DocumentNode& n){if(n.kind=="text"||(n.kind=="ref"&&n.children.empty()))return n.text;std::string s;for(auto& c:n.children)s+=content(c);return s;}
+ void flatten_groups(std::vector<DocumentNode>& dst,DocumentNode n){
+@@ -169,7 +212,7 @@ std::string scripts(std::string source,const std::map<std::string,Compiler::Scri
+         out+=cb->second(std::string_view(source).substr(begin,pos-begin-1));if(out.size()>8*1024*1024)throw SourceError(start,"script output limit");
+     }return out;
+ }
+-std::string load_format(std::string name) {
++std::string load_format(std::string name, ScriptJob& scripts) {
+     namespace fs = std::filesystem;
+     fs::path file(std::move(name));
+     if (!file.has_extension()) file += ".fmt";
+@@ -184,14 +227,7 @@ std::string load_format(std::string name) {
+     for (const auto& dir : paths) {
+         auto path = dir / file;
+         if (!fs::is_regular_file(path)) continue;
+-        std::ifstream input(path, std::ios::binary | std::ios::ate);
+-        const auto size = input.tellg();
+-        if (size < 0 || size > static_cast<std::streamoff>(format_io::limit))
+-            throw std::runtime_error("invalid format size: " + path.string());
+-        std::string bytes(static_cast<std::size_t>(size), '\0');
+-        input.seekg(0);
+-        if (!input.read(bytes.data(), size)) throw std::runtime_error("cannot read format: " + path.string());
+-        return bytes;
++        return scripts.read_format(path);
+     }
+     throw std::runtime_error("cannot find Quoinstone format " + file.string());
+ }
+@@ -231,22 +267,40 @@ std::string Compiler::prepare_source(std::string_view source) const {
+ Document Compiler::parse(std::string_view source,std::string file){
+     return parse_document(source,std::move(file),{});
+ }
+-Document Compiler::parse_document(std::string_view source,std::string file,const Options& options,std::string* dump){
++Document Compiler::parse_document(std::string_view source,std::string file,const Options& options,std::string* dump,Result* tracking){
+     // Per-document copy prevents package definitions from leaking into later documents.
+     Compiler session=*this;
+-    ScriptJob scripts(session.document_scripts_,file,session.format_declarations_,options.texlib);
++    Result local;
++    if(!tracking)tracking=&local;
++    auto source_id=file.empty()||file=="-"?std::string("<memory>"):std::filesystem::weakly_canonical(file).string();
++    // In script-only format jobs the CLI supplies no TeX source. The host
++    // selected script is a separate resource, not the empty TeX snapshot.
++    if(source.empty()&&!options.format_script.empty()&&
++       std::filesystem::weakly_canonical(options.format_script).string()==source_id)source_id="<memory>";
++    tracking->sources.add(source_id,std::string(source));
++    ScriptJob scripts(session.document_scripts_,file,session.format_declarations_,options.texlib,options.resource_policy,tracking);
+     auto format = options.tex_format;
+     if (!dump && format.empty())
+         if (const auto* configured = std::getenv("QUOINTEX_FORMAT")) format = configured;
+     if (dump && !format.empty()) throw std::invalid_argument("a format dump starts with fresh state");
+     // Restore action indices before queuing any commands from the new document.
+-    auto format_bytes = format.empty() ? std::string{} : load_format(format);
++    auto format_bytes = format.empty() ? std::string{} : load_format(format,scripts);
+     std::optional<format_io::Reader> snapshot;
+     if (!format.empty()) {
+         snapshot.emplace(format_bytes);
+         scripts.load(*snapshot);
+     }
+-    TokenMachine machine(scripts.prepare(session.prepare_source(source),options.format_script));
++    auto prepared=scripts.prepare(session.prepare_source(source),options.format_script);
++    auto machine=[&]{
++        try{return TokenMachine(prepared);}
++        catch(SourceError& e){
++            if(prepared==source&&e.offset<source.size()){e.file=source_id;e.original=true;e.end=e.offset+1;}
++            throw;
++        }
++    }();
++    machine.source_identity(source_id,prepared==source,[&](std::string_view name,std::string_view text){
++        auto id=std::string(name);return tracking->sources.contains(id)&&tracking->sources.file(id).text()==text;
++    },options.resource_policy.max_include_depth);
+     if (snapshot) {
+         machine.load(*snapshot);
+         if (!snapshot->done()) format_io::invalid();
+@@ -284,6 +338,7 @@ Document Compiler::parse_document(std::string_view source,std::string file,const
+     }
+     // Locate explicit package declarations before parsing structural commands.
+     std::set<std::string> loaded;
++    std::vector<std::string> declared_packages;
+     for(size_t i=0;i<tokens.size();++i)if(session.format_declarations_&&tokens[i].cat==Cat::control&&tokens[i].text=="usepackage"){
+         size_t j=i+1;while(j<tokens.size()&&tokens[j].cat==Cat::space)++j;
+         if(j<tokens.size()&&tokens[j].text=="[")throw SourceError(tokens[j].offset,"package options are not supported");
+@@ -291,17 +346,27 @@ Document Compiler::parse_document(std::string_view source,std::string file,const
+         if(j==tokens.size()||tokens[j++].cat!=Cat::begin)throw SourceError(tokens[i].offset,"usepackage needs a group");
+         std::string names;while(j<tokens.size()&&tokens[j].cat!=Cat::end)names+=tokens[j++].text;
+         if(j==tokens.size())throw SourceError(tokens[i].offset,"unterminated package");
+-        std::stringstream ss(names);std::string name;while(std::getline(ss,name,',')){name=trim(name);auto it=session.packages_.find(name);if(it==session.packages_.end())throw SourceError(tokens[i].offset,"unknown package "+name);if(loaded.insert(name).second){auto load=it->second;load(session);}}
++        std::stringstream ss(names);std::string name;while(std::getline(ss,name,',')){name=trim(name);declared_packages.push_back(name);}
+     }
++    session.load_packages(declared_packages,loaded);
+     Reader reader{tokens,session.arities_,session.extension_arities_,session.environments_,session.format_declarations_};
+     auto tree=form("document",reader.seq(false,{}));
++    const auto original_tree=tree;
+     m::ExpansionLimits lim{50000,256,500000};
+     tree=m::expand_stages(session.macros_,tree,{0},lim);
+     tree=session.extensions_.expand(tree,0,lim);
+     tree=session.macros_.expand(tree,0,lim);
+     tree=session.ppx_.run(std::move(tree),1);
+     auto rewritten=session.rewriter_.run(std::move(tree));if(rewritten.stop!=firestone::rewrite::RewriteStop::NormalForm)throw std::runtime_error("document rewrite budget exceeded");
+-    Document d;d.class_name=session.default_class_;d.root=lower(rewritten.syntax,file);
++    if(rewritten.syntax==original_tree){
++        std::set<OriginKey> seen;
++        std::vector<const Syntax*> todo{&rewritten.syntax};
++        while(!todo.empty()){auto node=todo.back();todo.pop_back();OriginKey key{node->kind,node->text};
++            if(!seen.insert(key).second)reader.origins[key].reset();
++            for(auto& child:node->children)todo.push_back(&child);
++        }
++    }
++    Document d;d.class_name=session.default_class_;d.root=lower(rewritten.syntax,file,rewritten.syntax==original_tree?&reader.origins:nullptr);
+     if(d.root.kind!="document")throw std::runtime_error("document root required");
+     std::string class_options;std::vector<std::string> requested;metadata(d,d.root,class_options,requested);
+     auto clazz=session.classes_.find(d.class_name);if(clazz==session.classes_.end())throw std::runtime_error("unknown document class: "+d.class_name);
+@@ -317,7 +382,13 @@ Document Compiler::parse_document(std::string_view source,std::string file,const
+     if(paper_size!="a4"&&paper_size!="letter")throw std::runtime_error("invalid class paper size");
+     d.a4=paper_size=="a4";
+     if(!safe_name(d.language))throw std::runtime_error("invalid document language");
+-    auto root=d.dependencies.add_node(file.empty()?"<memory>":file);for(auto& p:loaded){auto id=d.dependencies.add_node("package:"+p);d.dependencies.add_edge(root,id);}
++    auto root=d.dependencies.add_node(source_id);for(auto& p:loaded){auto id=d.dependencies.add_node("package:"+p);d.dependencies.add_edge(root,id);}
++    std::map<std::string,firestone::ir::NodeId> nodes;
++    for(auto id:d.dependencies.nodes())nodes.emplace(d.dependencies.node(id),id);
++    auto node=[&](const std::string& name){auto found=nodes.find(name);if(found!=nodes.end())return found->second;
++        auto id=d.dependencies.add_node(name);nodes.emplace(name,id);return id;};
++    for(const auto& edge:tracking->include_edges){auto from=node(edge.first),to=node(edge.second);d.dependencies.add_edge(from,to);}
++    session.link_manifest_dependencies(d);
+     resolve(d);paragraphs(d.root);
+     auto errors=f::verify_ast(d.root,session.contract_);if(!errors.empty())throw std::runtime_error("document contract: "+errors.front().message);
+     (void)math_formulas(d.root);
+@@ -327,20 +398,49 @@ Result Compiler::compile(std::string_view source,const Options& opts,std::string
+     Result r;
+     try {
+         if (opts.format==Format::tex_format) {
+-            parse_document(source,file,opts,&r.bytes);
++            parse_document(source,file,opts,&r.bytes,&r);
+             return r;
+         }
+-        r.document=parse_document(source,file,opts);
++        r.document=parse_document(source,file,opts,nullptr,&r);
+         if(r.document.language=="en"&&opts.language!="en")r.document.language=opts.language;
+         if(!safe_name(r.document.language))throw std::runtime_error("invalid document language");
+         if (!plain_tex_ || !r.document.root.children.empty() ||
+             (opts.format!=Format::pdf && opts.format!=Format::postscript && opts.format!=Format::dvi))
+             r.bytes=render(r.document,opts,&r.pages);
+     } catch (const SourceError& e) {
+-        r.error=(file.empty()?"input":file)+":"+std::to_string(e.offset)+": "+e.what();
++        namespace diag=firestone::diag;
++        r.error=(e.file.empty()?(file.empty()?"input":file):e.file)+":"+std::to_string(e.offset)+": "+e.what();
++        diag::Diagnostic d("QUOIN_SOURCE",diag::Severity::Error,e.what());
++        if(e.original && !e.file.empty()){
++            diag::SourceSpan span{e.file,e.offset,e.end};
++            if(r.sources.valid(span)){
++                d.primary=span;
++                auto spelling=r.sources.slice(span);
++                if(spelling.starts_with("\\") && !e.alternatives.empty()){
++                    std::vector<std::pair<std::size_t,std::string>> ranked;
++                    for(const auto& candidate:e.alternatives){
++                        auto distance=firestone::repair::edit_distance(spelling.substr(1),candidate,4096);
++                        if(distance.distance&&*distance.distance>0&&*distance.distance<=2)
++                            ranked.emplace_back(*distance.distance,candidate);
++                    }
++                    std::sort(ranked.begin(),ranked.end());
++                    ranked.erase(std::unique(ranked.begin(),ranked.end()),ranked.end());
++                    for(std::size_t i=0;i<ranked.size()&&i<3;++i){
++                        auto fix=diag::fix("Possible command typo",{diag::make_edit(r.sources,span,"\\"+ranked[i].second)},diag::Applicability::MaybeIncorrect);
++                        if(diag::preview_fix(r.sources,fix))d.fix(std::move(fix));
++                    }
++                }
++            }
++        }
++        if(!d.primary)d.info(diag::info("Original byte mapping unavailable for this diagnostic; no automatic fix."));
++        for(const auto& edge:r.include_edges)d.origin({"resource",diag::info(edge.first+" -> "+edge.second)});
++        r.diagnostics.push_back(std::move(d));
+     } catch (const std::exception& e) {
+         r.error=(file.empty()?"input":file)+": "+e.what();
++        r.diagnostics.emplace_back("QUOIN_COMPILE",firestone::diag::Severity::Error,e.what());
++        for(const auto& edge:r.include_edges)r.diagnostics.back().origin({"resource",firestone::diag::info(edge.first+" -> "+edge.second)});
+     }
++    if(opts.diagnostic_sink)for(const auto& d:r.diagnostics)try{opts.diagnostic_sink(d);}catch(...){}
+     return r;
+ }
+ void write_atomic(const std::string& path,std::string_view bytes){
+diff --git a/quoinstone/document/layout.cpp b/quoinstone/document/layout.cpp
+index 1baa5952612d9f52b588e7ab54c20b80c87fa31e..445b758f39aab8c0b05a1b476f7b93ad4fe15c7d 100644
+--- a/quoinstone/document/layout.cpp
++++ b/quoinstone/document/layout.cpp
+@@ -103,6 +103,7 @@ struct Fonts {
+     bool scanned=false;
+     explicit Fonts(const Options& opts):o(opts){}
+     std::string path(Style s)const{
++        if(o.font_provider){auto p=o.font_provider(s.bold,s.italic,s.mono);if(p.empty())throw std::runtime_error("font provider returned empty primary path");return p;}
+         if(s.mono){auto path=o.mono_font.empty()?default_font(s.bold,s.italic,true):o.mono_font;if(path.empty())throw std::runtime_error("monospace font missing");return path;}
+         auto p=s.bold?(s.italic?o.bold_italic_font:o.bold_font):(s.italic?o.italic_font:o.font);
+         if(p.empty()){if(!o.font.empty()&&!s.bold&&!s.italic)p=o.font;else p=default_font(s.bold,s.italic);}
+@@ -117,6 +118,7 @@ struct Fonts {
+     const std::vector<std::string>& fallbacks(){
+         if(scanned)return candidates;
+         scanned=true;
++        if(o.fallback_fonts_provider){candidates=o.fallback_fonts_provider();if(candidates.size()>4096)throw std::length_error("font provider fallback limit");return candidates;}
+         std::vector<std::string> system;
+         for(auto root:{"/usr/share/fonts","/usr/local/share/fonts"}){
+             std::error_code ec;
+@@ -321,6 +323,23 @@ void adjust_line(Shaped& l,texlayout::Fit fit,double area,double margin,bool cen
+ 
+ }
+ DisplayIR layout(const Document& d,const Options& options){
++    if(options.layout_provider){
++        auto result=options.layout_provider(d,options);
++        if(result.pages.empty()||result.pages.size()>options.max_pages||result.pages.size()>4096)
++            throw std::runtime_error("layout provider page count outside limits");
++        for(const auto& page:result.pages){
++            if(!std::isfinite(page.width)||!std::isfinite(page.height)||page.width<=0||page.height<=0||page.width>14400||page.height>14400)
++                throw std::runtime_error("invalid layout provider page geometry");
++            for(const auto& line:page.lines){
++                for(const auto& run:line.runs){
++                    if(run.font_path.empty()||!std::isfinite(run.size)||run.size<=0)throw std::runtime_error("invalid layout provider font run");
++                    for(const auto& glyph:run.glyphs)if(!std::isfinite(glyph.x)||!std::isfinite(glyph.y)||!std::isfinite(glyph.advance))throw std::runtime_error("invalid layout provider glyph geometry");
++                }
++                for(const auto& rule:line.rules)if(!std::isfinite(rule.x)||!std::isfinite(rule.y)||!std::isfinite(rule.width)||!std::isfinite(rule.height)||rule.width<0||rule.height<0)throw std::runtime_error("invalid layout provider rule geometry");
++            }
++        }
++        return result;
++    }
+     Options o=options;
+     if(o.use_document_geometry&&d.a4){o.page_width=595.276;o.page_height=841.89;}
+     if(o.use_document_font_size)o.font_size=d.font_size;
+diff --git a/quoinstone/document/package_loader.cpp b/quoinstone/document/package_loader.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..58a2e8b2968292db6b9c515c5637e027b86ace23
+--- /dev/null
++++ b/quoinstone/document/package_loader.cpp
+@@ -0,0 +1,74 @@
++#include <quoinstone/document.hpp>
++#include "../packages/manifest.hpp"
++#include <algorithm>
++#include <stdexcept>
++
++namespace quoinstone::document {
++void Compiler::register_manifest_package(std::string_view text,Package loader,bool approved) {
++    if(!loader)throw std::invalid_argument("empty package loader");
++    auto manifest=packages::parse_manifest(text);
++    PackageKey key{manifest.id.name,manifest.id.version};
++    if(packages_.count(key.first)||manifest_packages_.count(key))
++        throw std::invalid_argument("duplicate package identity "+key.first+"@"+key.second);
++    if(manifest_packages_.size()>=256)throw std::length_error("manifest package limit exceeded");
++    manifest_packages_.emplace(std::move(key),ManifestPackage{std::string(text),std::move(loader),approved});
++}
++void Compiler::approve_manifest_package(std::string name,std::string version,bool approved) {
++    auto it=manifest_packages_.find({name,version});
++    if(it==manifest_packages_.end())throw std::invalid_argument("unknown manifest package");
++    it->second.approved=approved;
++}
++void Compiler::select_package_version(std::string name,std::string version) {
++    if(!manifest_packages_.count({name,version}))throw std::invalid_argument("unknown manifest package");
++    selected_packages_.insert_or_assign(std::move(name),std::move(version));
++}
++void Compiler::load_packages(const std::vector<std::string>& requested,std::set<std::string>& loaded) {
++    std::vector<packages::Manifest> catalog;
++    std::set<packages::Id> approved;
++    std::vector<packages::Id> roots;
++    std::vector<std::string> legacy;
++    for(const auto& [key,entry]:manifest_packages_){
++        catalog.push_back(packages::parse_manifest(entry.manifest));
++        if(entry.approved)approved.insert({key.first,key.second});
++    }
++    for(const auto& name:requested){
++        auto pin=selected_packages_.find(name);
++        if(pin!=selected_packages_.end()){
++            roots.push_back({name,pin->second});
++            continue;
++        }
++        auto first=manifest_packages_.lower_bound({name,{}});
++        if(first!=manifest_packages_.end()&&first->first.first==name)
++            throw std::runtime_error("package version not selected: "+name);
++        if(!packages_.count(name))throw std::runtime_error("unknown package "+name);
++        legacy.push_back(name);
++    }
++    // Resolve the complete manifest set before invoking any callback.
++    auto ordered=packages::resolve(catalog,roots,approved);
++    for(const auto& id:ordered){
++        auto pin=selected_packages_.find(id.name);
++        if(pin!=selected_packages_.end()&&pin->second!=id.version)
++            throw std::runtime_error("dependency conflicts with selected version: "+id.name);
++        if(packages_.count(id.name))throw std::runtime_error("legacy package conflicts with manifest: "+id.name);
++    }
++    // Freeze the callback plan: a loader may define commands and environments
++    // but cannot retroactively replace an already approved dependency.
++    std::vector<std::pair<std::string,Package>> plan;
++    for(const auto& id:ordered)plan.emplace_back(id.name+"@"+id.version,manifest_packages_.at({id.name,id.version}).loader);
++    for(const auto& name:legacy)plan.emplace_back(name,packages_.at(name));
++    for(auto& [label,loader]:plan)if(loaded.insert(label).second)loader(*this);
++}
++void Compiler::link_manifest_dependencies(Document& document) const {
++    std::map<std::string,firestone::ir::NodeId> nodes;
++    for(auto id:document.dependencies.nodes())nodes.emplace(document.dependencies.node(id),id);
++    for(const auto& [key,entry]:manifest_packages_){
++        auto parent=nodes.find("package:"+key.first+"@"+key.second);
++        if(parent==nodes.end())continue;
++        for(const auto& dep:packages::parse_manifest(entry.manifest).dependencies){
++            auto child=nodes.find("package:"+dep.name+"@"+dep.version);
++            if(child!=nodes.end())document.dependencies.add_edge(parent->second,child->second);
++        }
++    }
++}
++
++}
+diff --git a/quoinstone/document/render.cpp b/quoinstone/document/render.cpp
+index 6c27b5d427151cc550b2b997915959db22603c5e..58b4e56a26dd49811bdea404f441e2b11bdc8463 100644
+--- a/quoinstone/document/render.cpp
++++ b/quoinstone/document/render.cpp
+@@ -440,6 +440,13 @@ std::string plain_text(const DocumentNode& n){
+ }
+ std::string render(const Document& d,const Options& options,size_t* pages){
+     if(pages)*pages=0;
++    if(options.output_provider&&options.format!=Format::tex_format){
++        std::size_t count=0;
++        auto bytes=options.output_provider(d,options,&count);
++        if(count>options.max_pages||count>4096)throw std::runtime_error("output provider page count outside limits");
++        if(pages)*pages=count;
++        return bytes;
++    }
+     switch(options.format){
+         case Format::html:return html(d,false);case Format::xhtml:return html(d,true);case Format::epub:return epub(d);
+         case Format::text:return plain_text(d.root);case Format::markdown:return markdown(d.root);case Format::docir:return firestone::front::serialize(d.root);case Format::mathml:return postscript::math::mathml_document(math_formulas(d.root));
+diff --git a/quoinstone/document/resources_diagnostics.md b/quoinstone/document/resources_diagnostics.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..6cd2da4d9ac9ea0a1f4aa464869736cf330da789
+--- /dev/null
++++ b/quoinstone/document/resources_diagnostics.md
+@@ -0,0 +1,40 @@
++# Structured diagnostics and resource policy
++
++The semantic QuoinTeX document compiler returns the legacy error string
++and a structured `Result::diagnostics` collection. The corresponding
++`Result::sources` records immutable text snapshots; `include_edges`
++records document/loader dependencies even on an unsuccessful compile.
++Successful documents also include these relationships in their graph.
++
++Directly lexed unchanged source tokens retain original file IDs and byte
++offsets. Unknown structural commands can produce speculative alternatives
++ranked with Firestone LibRepair's bounded edit distance. LibDiag fixes are
++guarded by exact snapshot, revision and expected bytes. Preview a fix
++using `firestone::diag::preview_fix(result.sources, fix)`; this changes
++neither source files nor compiler state. Suggestions require an
++independent recompile and review. For transformed/generated tokens or
++diagnostics without a reliable original span the compiler does not invent
++a source edit. Original, unambiguous node origins are recorded where the
++structural syntax survives unchanged; other nodes have empty spans and
++unknown provenance. A diagnostic sink can receive structured errors.
++
++By default, document-directed file reads are restricted to the document
++directory, explicitly configured TeX library, and bundled library.
++Nonempty `ResourcePolicy::roots` replaces this default allowlist.
++`restrict_roots=false` with no roots is a deliberate trusted-host override.
++Canonical paths must be contained in an allowed root; symbolic links
++cannot escape it. Linux verifies the opened regular file descriptor's
++canonical path before issuing any read, and rejects path changes. On
++other systems strict built-in filesystem reads fail closed.
++Host-selected format and format-script paths can be read under the
++implicit default policy, but they do not grant directory access to
++document includes. An explicit allowlist constrains host paths too.
++Environment search paths do not grant roots outside the default list.
++
++Per-resource and total bytes, include depth, canonical recursion and
++snapshot consistency are checked. The optional trusted host
++`ResourcePolicy::read` callback receives only a canonical existing
++allowed path and its output is size checked; the host owns callback
++execution and any allocation/I/O it performs. The resource policy is
++not an operating-system sandbox for trusted Lua/Txl or host callbacks,
++nor a complete policy for every legacy C/graphics/output driver.
+diff --git a/quoinstone/document/script_job.cpp b/quoinstone/document/script_job.cpp
+index 51856422056e0101f8843da695951f55815a2885..0c2bffdef7a13005357780bc13c0b4a48966c4f7 100644
+--- a/quoinstone/document/script_job.cpp
++++ b/quoinstone/document/script_job.cpp
+@@ -8,6 +8,10 @@
+ #include <cstdlib>
+ #include <fstream>
+ #include <sstream>
++#include <fcntl.h>
++#include <unistd.h>
++#include <sys/stat.h>
++#include <cerrno>
+ 
+ namespace quoinstone::document {
+ namespace {
+@@ -36,17 +40,6 @@ std::string language_for(const fs::path& path) {
+     throw std::invalid_argument("script files must end in .qlua or .qtxl: " + path.string());
+ }
+ 
+-std::string read_source(const fs::path& path) {
+-    std::ifstream in(path, std::ios::binary | std::ios::ate);
+-    const auto size = in.tellg();
+-    if (!in || size < 0 || size > static_cast<std::streamoff>(max_source))
+-        throw std::runtime_error("cannot read script source: " + path.string());
+-    std::string text(static_cast<std::size_t>(size), '\0');
+-    in.seekg(0);
+-    if (!in.read(text.data(), size) || text.find('\0') != text.npos)
+-        throw std::runtime_error("invalid script source: " + path.string());
+-    return text;
+-}
+ 
+ int integer(std::string_view text) {
+     int number;
+@@ -106,13 +99,77 @@ void append_source(std::string& out, std::string_view value) {
+ }
+ }
+ 
+-ScriptJob::ScriptJob(const Evaluators& evaluators, const std::string& file, bool latex, const std::string& texlib)
++ScriptJob::ScriptJob(const Evaluators& evaluators, const std::string& file, bool latex, const std::string& texlib, ResourcePolicy policy, Result* tracking)
+     : evaluators_(evaluators),
+       root_(file.empty() || file == "-" ? fs::current_path() : fs::absolute(file).parent_path()),
+-      active_dir_(root_), texlib_(texlib), latex_(latex) {
++      active_dir_(root_), texlib_(texlib), latex_(latex), policy_(std::move(policy)), tracking_(tracking), root_id_(file.empty()||file=="-"?"<memory>":fs::weakly_canonical(file).string()) {
++    if(tracking_&&!tracking_->sources.contains(root_id_)&&tracking_->sources.contains("<memory>"))root_id_="<memory>";
++    for (const auto& entry:policy_.roots) {
++        auto path=fs::canonical(entry);
++        if(!fs::is_directory(path)) throw std::invalid_argument("resource root is not a directory");
++        allowed_.push_back(std::move(path));
++    }
+     if (texlib_.empty())
+         if (const char* path = std::getenv("QUOINTEX_TEXLIB")) texlib_ = path;
+     if (!texlib_.empty() && !fs::is_directory(texlib_)) throw std::runtime_error("invalid TeX library directory");
++    if(policy_.restrict_roots&&allowed_.empty()){
++        allowed_.push_back(fs::weakly_canonical(root_));
++        // Explicitly host-configured and built-in library roots are allowed,
++        // but an untrusted source cannot expand the allowlist via TEXINPUTS.
++        if(!texlib.empty())allowed_.push_back(fs::canonical(texlib_));
++        if(auto bundled=postscript::bundled_texlib();!bundled.empty()&&fs::is_directory(bundled))
++            allowed_.push_back(fs::canonical(bundled));
++    }
++}
++
++fs::path ScriptJob::approved(const fs::path& path,bool host_selected) const {
++    auto canonical=fs::canonical(path);
++    if(!fs::is_regular_file(canonical))throw std::runtime_error("resource is not a regular file: "+canonical.string());
++    if((policy_.restrict_roots || !allowed_.empty()) && !(host_selected&&policy_.roots.empty())){
++        const auto inside=[&](const fs::path& root){
++            auto relative=canonical.lexically_relative(root);
++            return !relative.empty()&&!relative.is_absolute()&&*relative.begin()!="..";
++        };
++        if(std::none_of(allowed_.begin(),allowed_.end(),inside))
++            throw std::runtime_error("resource outside allowed roots: "+canonical.string());
++    }
++    return canonical;
++}
++std::string ScriptJob::read_resource(const fs::path& path,std::string_view parent,bool binary,bool host_selected) {
++    auto canonical=approved(path,host_selected);
++    auto budget=std::min(policy_.max_resource_bytes,policy_.max_total_resource_bytes-resource_bytes_);
++    budget=std::min(budget,binary?format_io::limit:max_source);
++    std::string text;
++    if(policy_.read) text=policy_.read(canonical.string());
++    else {
++        const int fd=::open(canonical.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
++        if(fd<0)throw std::runtime_error("cannot open resource: "+canonical.string());
++        struct Close{int fd;~Close(){::close(fd);}} close{fd};
++        struct stat st{};
++        if(::fstat(fd,&st)<0||!S_ISREG(st.st_mode)||st.st_size<0||static_cast<std::uintmax_t>(st.st_size)>budget)
++            throw std::runtime_error("resource size/type limit: "+canonical.string());
++#ifdef __linux__
++        // Recheck the object actually opened, not just the pre-open pathname.
++        const auto actual=approved(fs::path("/proc/self/fd")/std::to_string(fd),host_selected);
++        if(actual!=canonical)throw std::runtime_error("resource changed during open");
++#else
++        if(policy_.restrict_roots||!allowed_.empty())throw std::runtime_error("restricted resource open requires Linux fd verification");
++#endif
++        char buffer[8192];
++        for(;;){auto n=::read(fd,buffer,sizeof(buffer));if(n==0)break;if(n<0){if(errno==EINTR)continue;throw std::runtime_error("resource read failed");}
++            if(static_cast<std::size_t>(n)>budget-text.size())throw std::runtime_error("resource bytes limit");
++            text.append(buffer,static_cast<std::size_t>(n));}
++    }
++    if(text.size()>budget||(!binary&&text.find('\0')!=text.npos))throw std::runtime_error("resource bytes limit or NUL: "+canonical.string());
++    resource_bytes_+=text.size();
++    if(tracking_){
++        auto id=canonical.string();
++        if(!binary && tracking_->sources.contains(id)){
++            if(tracking_->sources.file(id).text()!=text)throw std::runtime_error("resource changed within document: "+id);
++        }else if(!binary) tracking_->sources.add(id,text);
++        tracking_->include_edges.emplace_back(parent.empty()?root_id_:std::string(parent),id);
++    }
++    return text;
+ }
+ 
+ std::string ScriptJob::queue(Action action) {
+@@ -127,8 +184,8 @@ std::string ScriptJob::queue(Action action) {
+ std::string ScriptJob::prepare(std::string_view source, const std::string& format_script) {
+     std::string output;
+     if (!format_script.empty()) {
+-        const auto path = fs::absolute(format_script);
+-        append_source(output, queue({Kind::inline_code, language_for(path), read_source(path), {}, path}) + "\n");
++        const auto path = approved(fs::absolute(format_script),true);
++        append_source(output, queue({Kind::inline_code, language_for(path), read_resource(path,{},false,true), {}, path}) + "\n");
+     }
+     for (std::size_t i = 0; i < source.size();) {
+         const auto start = i++;
+@@ -247,11 +304,11 @@ fs::path ScriptJob::find_file(std::string_view name, bool script_only) const {
+     for (const auto& path : paths) {
+         if (!script_only) {
+             const auto input = path / name;
+-            if (fs::is_regular_file(input)) return input;
++            if (fs::is_regular_file(input)) return approved(input);
+         } else {
+             for (const auto suffix : suffixes) {
+                 const auto input = path / (std::string(name) + std::string(suffix));
+-                if (fs::is_regular_file(input)) return input;
++                if (fs::is_regular_file(input)) return approved(input);
+             }
+         }
+     }
+@@ -266,7 +323,7 @@ std::string ScriptJob::activate(std::string_view name, Kind kind, const ScriptBi
+     const auto path = find_file(name, true);
+     if (!path.empty()) {
+         const auto id = actions_.size();
+-        queue({Kind::inline_code, language_for(path), read_source(path), std::string(name), path});
++        queue({Kind::inline_code, language_for(path), read_resource(path), std::string(name), path});
+         append_source(result, execute(id, bindings).text);
+         if (kind == Kind::package && bindings.register_package) bindings.register_package(std::string(name));
+     }
+@@ -361,7 +418,7 @@ TokenMachine::ScriptOutput ScriptJob::execute(std::size_t id, const ScriptBindin
+             arity(1, 1);
+             const auto path = find_file(args[0], false);
+             if (path.empty()) throw std::runtime_error("cannot find TeX library input " + args[0]);
+-            return read_source(path);
++            return read_resource(path,action.file.empty()?root_id_:action.file.string());
+         } else {
+             throw std::invalid_argument("unknown TeX library operation " + std::string(operation));
+         }
+@@ -393,7 +450,7 @@ std::pair<std::string, std::string> ScriptJob::input(std::string_view name, std:
+     for (const auto& dir : paths) {
+         auto path = dir / file;
+         if (!fs::is_regular_file(path) && !file.has_extension()) path += ".tex";
+-        if (fs::is_regular_file(path)) return {prepare(read_source(path), {}), path.string()};
++        if (fs::is_regular_file(path)) {path=approved(path);return {prepare(read_resource(path,parent), {}), path.string()};}
+     }
+     throw std::runtime_error("cannot find TeX input " + std::string(name));
+ }
+diff --git a/quoinstone/document/script_job.hpp b/quoinstone/document/script_job.hpp
+index 47d53ce6172e627501d735ebfcf5393727d7d01a..a7536a9b1ee7671d16709a79a4ee599f548cdcf5 100644
+--- a/quoinstone/document/script_job.hpp
++++ b/quoinstone/document/script_job.hpp
+@@ -1,6 +1,6 @@
+ #pragma once
+ 
+-#include <quoinstone/script_context.hpp>
++#include <quoinstone/document.hpp>
+ #include "functions.hpp"
+ #include "token_machine.hpp"
+ #include <filesystem>
+@@ -21,10 +21,11 @@ struct ScriptBindings {
+ class ScriptJob {
+ public:
+     using Evaluators = std::map<std::string, DocumentScript>;
+-    ScriptJob(const Evaluators&, const std::string& file, bool latex, const std::string& texlib = {});
++    ScriptJob(const Evaluators&, const std::string& file, bool latex, const std::string& texlib = {}, ResourcePolicy policy = {}, Result* tracking = nullptr);
+     std::string prepare(std::string_view source, const std::string& format_script);
+     TokenMachine::ScriptOutput execute(std::size_t id, const ScriptBindings&);
+     std::pair<std::string, std::string> input(std::string_view name, std::string_view parent);
++    std::string read_format(const std::filesystem::path& path) { return read_resource(path,{},true,true); }
+     void dump(format_io::Writer&) const;
+     void load(format_io::Reader&);
+     const std::string& font_size() const noexcept { return font_size_; }
+@@ -40,11 +41,19 @@ private:
+ 
+     std::string queue(Action);
+     std::filesystem::path find_file(std::string_view name, bool script_only) const;
++    std::filesystem::path approved(const std::filesystem::path&, bool host_selected=false) const;
++    std::string read_resource(const std::filesystem::path&, std::string_view parent = {}, bool binary = false, bool host_selected = false);
+     std::string activate(std::string_view name, Kind, const ScriptBindings&);
+ 
+     const Evaluators& evaluators_;
+     std::filesystem::path root_, active_dir_, texlib_;
+     bool latex_;
++    ResourcePolicy policy_;
++    Result* tracking_;
++    std::size_t resource_bytes_ = 0;
++    std::vector<std::filesystem::path> allowed_;
++    std::string root_id_;
++
+     std::vector<Action> actions_;
+     std::map<std::string, std::string> packages_;
+     std::map<std::string, bool> loaded_;
+diff --git a/quoinstone/document/tests/resources_diagnostics_test.cpp b/quoinstone/document/tests/resources_diagnostics_test.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..485a04f9631c2665bbf4f3a825a0560ed8f53b51
+--- /dev/null
++++ b/quoinstone/document/tests/resources_diagnostics_test.cpp
+@@ -0,0 +1,71 @@
++#include <quoinstone/document.hpp>
++#include <libdiag/FixIt.hpp>
++#include <filesystem>
++#include <fstream>
++#include <iostream>
++#include <stdexcept>
++#include <unistd.h>
++namespace fs=std::filesystem;
++using namespace quoinstone::document;
++namespace d=firestone::diag;
++static void check(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
++static void write(const fs::path& path,const std::string& data){std::ofstream out(path);out<<data;if(!out)throw std::runtime_error("write fixture");}
++int main(){
++    char path[]="/tmp/quoin-resource-XXXXXX";
++    if(!mkdtemp(path))return 1;
++    struct Cleanup{fs::path p;~Cleanup(){fs::remove_all(p);}} cleanup{path};
++    const fs::path root=cleanup.p/"root",outside=cleanup.p/"outside";
++    fs::create_directory(root);fs::create_directory(outside);
++    write(root/"main.tex",R"(\input{child.tex})");
++    write(root/"child.tex","alpha");
++    write(outside/"secret.tex","outside");
++    Compiler c; c.define_node("hello","group",1);
++    Options opts;opts.format=Format::text;
++    int sinks=0;opts.diagnostic_sink=[&](const d::Diagnostic&){++sinks;};
++    auto r=c.compile(R"(\input{child.tex})",opts,(root/"main.tex").string());
++    check(bool(r),"valid input failed");
++    check(r.bytes.find("alpha")!=std::string::npos,"include output missing");
++    check(r.include_edges.size()==1&&r.include_edges[0].second==(root/"child.tex").string(),"include edge");
++    check(r.document.dependencies.edges().size()==1,"dependency graph");
++    check(r.sources.contains((root/"child.tex").string()),"source snapshot");
++    auto& leaf=r.document.root.children.at(0).children.at(0);
++    check(leaf.span.file==(root/"child.tex").string()&&leaf.span.begin==0&&leaf.span.end==5,"original leaf span");
++
++    fs::create_symlink(outside/"secret.tex",root/"link.tex");
++    r=c.compile(R"(\input{link.tex})",opts,(root/"main.tex").string());
++    check(!r&&r.error.find("outside allowed roots")!=std::string::npos,"symlink escape");
++    r=c.compile(R"(\input{../outside/secret.tex})",opts,(root/"main.tex").string());
++    check(!r,"dot-dot escape");
++    check(sinks==2,"diagnostic callback count");
++    opts.resource_policy.roots={outside.string()};
++    r=c.compile(R"(\input{../outside/secret.tex})",opts,(root/"main.tex").string());
++    check(bool(r),"explicit roots");
++    opts.resource_policy.roots={root.string()};opts.resource_policy.max_resource_bytes=2;
++    r=c.compile(R"(\input{child.tex})",opts,(root/"main.tex").string());
++    check(!r,"per-resource byte budget");
++    opts.resource_policy.max_resource_bytes=8;opts.resource_policy.max_total_resource_bytes=8;
++    r=c.compile(R"(\input{child.tex}\input{child.tex})",opts,(root/"main.tex").string());
++    check(!r,"total resource byte budget");
++    opts.resource_policy.max_resource_bytes=1024;opts.resource_policy.max_total_resource_bytes=1024;
++    opts.resource_policy.max_include_depth=0;
++    r=c.compile(R"(\input{child.tex})",opts,(root/"main.tex").string());
++    check(!r,"depth budget");
++    opts.resource_policy.max_include_depth=128;
++    write(root/"child.tex",R"(\input{child.tex})");
++    r=c.compile(R"(\input{child.tex})",opts,(root/"main.tex").string());
++    check(!r&&r.error.find("recursive")!=std::string::npos,"cycle rejection");
++
++    write(root/"child.tex",R"(\hellp{world})");
++    r=c.compile(R"(\input{child.tex})",opts,(root/"main.tex").string());
++    check(!r&&!r.diagnostics.empty(),"structured diagnostic");
++    const auto& diagnostic=r.diagnostics.front();
++    check(diagnostic.primary&&diagnostic.primary->file==(root/"child.tex").string()&&diagnostic.primary->begin==0&&diagnostic.primary->end==6,"included original diagnostic span");
++    check(!diagnostic.fixes.empty(),"guarded typo fixes");
++    auto fix=diagnostic.fixes.front();
++    auto preview=d::preview_fix(r.sources,fix);
++    check(bool(preview)&&preview.sources->file((root/"child.tex").string()).text().find("\\hello")==0,"preview correct guarded fix");
++    r.sources.replace((root/"child.tex").string(),"modified");
++    check(!d::preview_fix(r.sources,fix),"stale edits rejected");
++    check(!diagnostic.provenance.empty(),"include provenance");
++    std::cout<<"resource and diagnostic tests passed\n";
++}
+diff --git a/quoinstone/document/token_machine.cpp b/quoinstone/document/token_machine.cpp
+index c755e18c42908302d2dd05e74a277a65ebbf6f41..fd30cc0584b65b9bc759dfd2dc226d5a4bcdee57 100644
+--- a/quoinstone/document/token_machine.cpp
++++ b/quoinstone/document/token_machine.cpp
+@@ -46,17 +46,17 @@ std::optional<Token> TokenMachine::raw() {
+     while(pos_<source_.size()) {
+         auto at=pos_; auto s=scalar(pos_); auto cat=category(s);tick(at);
+         if(cat==Cat::ignored) continue;
+-        if(cat==Cat::invalid) throw SourceError(at,"invalid category-code character");
++        if(cat==Cat::invalid) throw SourceError(Token{cat,s,at,false,input_file_,pos_,original_},"invalid category-code character");
+         if(cat==Cat::comment){ while(pos_<source_.size()&&source_[pos_]!='\n'&&source_[pos_]!='\r') ++pos_; if(pos_<source_.size()&&source_[pos_++]=='\r'&&pos_<source_.size()&&source_[pos_]=='\n')++pos_; line_empty_=true;space_pending_=false;continue; }
+         if(cat==Cat::newline) {
+             if(s=="\r"&&pos_<source_.size()&&source_[pos_]=='\n')++pos_;
+-            if(line_empty_) { if(space_pending_) {space_pending_=false;return Token{Cat::control,"par",at};} continue; }
+-            line_empty_=true;space_pending_=true;return Token{Cat::space," ",at};
++            if(line_empty_) { if(space_pending_) {space_pending_=false;return Token{Cat::control,"par",at,false,input_file_,pos_,false};} continue; }
++            line_empty_=true;space_pending_=true;return Token{Cat::space," ",at,false,input_file_,pos_,original_};
+         }
+-        if(cat==Cat::space){ if(line_empty_||space_pending_)continue;space_pending_=true;return Token{Cat::space," ",at}; }
++        if(cat==Cat::space){ if(line_empty_||space_pending_)continue;space_pending_=true;return Token{Cat::space," ",at,false,input_file_,pos_,original_}; }
+         line_empty_=false;space_pending_=false;
+         if(cat==Cat::escape) {
+-            if(pos_==source_.size())throw SourceError(at,"dangling escape");
++            if(pos_==source_.size())throw SourceError(Token{Cat::escape,"\\",at,false,input_file_,pos_,original_},"dangling escape");
+             std::string name=scalar(pos_);
+             std::size_t word_end=pos_;
+             if(category(name)==Cat::letter) {
+@@ -69,15 +69,16 @@ std::optional<Token> TokenMachine::raw() {
+                     line_empty_=true;space_pending_=true;
+                 }
+             }
+-            return Token{Cat::control,std::move(name),at};
++            return Token{Cat::control,std::move(name),at,false,input_file_,word_end,original_};
+         }
+-        return Token{cat,std::move(s),at};
++        return Token{cat,std::move(s),at,false,input_file_,pos_,original_};
+     }
+         if (inputs_.empty()) return {};
+         auto parent = std::move(inputs_.back());
+         inputs_.pop_back();
+         source_ = std::move(parent.source);
+         input_file_ = std::move(parent.file);
++        original_=parent.original;
+         pos_ = parent.pos;
+         line_empty_ = parent.line_empty;
+         space_pending_ = parent.space_pending;
+@@ -107,7 +108,7 @@ Tokens TokenMachine::replacement(const Token& call,Macro m){
+     for(auto& expected:m.prefix)if(!(need("macro prefix")==expected))throw SourceError(call,"macro prefix mismatch: "+call.text);
+     std::vector<Tokens> args;for(auto& d:m.delimiters)args.push_back(delimited(d));
+     Tokens out;
+-    for(size_t i=0;i<m.replacement.size();++i){auto t=m.replacement[i];if(t.cat==Cat::parameter){if(++i==m.replacement.size())throw SourceError(call.offset,"dangling parameter");auto p=m.replacement[i];if(p.cat==Cat::parameter)out.push_back(p);else if(digit_parameter(p)&&size_t(p.text[0]-'1')<args.size()){auto& a=args[p.text[0]-'1'];if(a.size()>limits_.output_tokens-out.size())throw SourceError(call.offset,"macro replacement limit");out.insert(out.end(),a.begin(),a.end());}else throw SourceError(call.offset,"bad parameter");}else out.push_back(std::move(t));if(out.size()>limits_.output_tokens)throw SourceError(call.offset,"macro replacement limit");}
++    for(size_t i=0;i<m.replacement.size();++i){auto t=m.replacement[i];if(t.cat==Cat::parameter){if(++i==m.replacement.size())throw SourceError(call,"dangling parameter");auto p=m.replacement[i];if(p.cat==Cat::parameter)out.push_back(p);else if(digit_parameter(p)&&size_t(p.text[0]-'1')<args.size()){auto& a=args[p.text[0]-'1'];if(a.size()>limits_.output_tokens-out.size())throw SourceError(call,"macro replacement limit");out.insert(out.end(),a.begin(),a.end());}else throw SourceError(call,"bad parameter");}else {t.original=false;out.push_back(std::move(t));}if(out.size()>limits_.output_tokens)throw SourceError(call,"macro replacement limit");}
+     return out;
+ }
+ bool TokenMachine::is_control(const Token&t,std::string_view name)const{return t.cat==Cat::control&&t.text==name;}
+@@ -383,15 +384,18 @@ void TokenMachine::open_input(const Input& input) {
+         if (control(token)) throw SourceError(pos_, "expected literal input filename");
+         filename += token.text;
+     }
+-    if (inputs_.size() == limits_.groups) throw SourceError(pos_, "input nesting limit");
++    if (inputs_.size() >= std::min(limits_.groups,max_include_depth_)) throw SourceError(pos_, "input nesting limit");
+     auto [text, path] = input(filename, input_file_);
++    if(path==input_file_ || std::any_of(inputs_.begin(),inputs_.end(),[&](const auto& frame){return frame.file==path;}))
++        throw SourceError(pos_,"recursive TeX input: "+path);
+     if (text.size() > limits_.source_bytes - input_bytes_) throw SourceError(pos_, "input size limit exceeded");
+     input_bytes_ += text.size();
+     validate_utf8(text);
+-    inputs_.push_back({std::move(source_), std::move(input_file_), pos_, line_empty_, space_pending_, std::move(pending_)});
++    inputs_.push_back({std::move(source_), std::move(input_file_), pos_, line_empty_, space_pending_, std::move(pending_),original_});
+     pending_.clear();
+     source_ = std::move(text);
+     input_file_ = std::move(path);
++    original_=check_original_&&check_original_(input_file_,source_);
+     pos_ = 0;
+     line_empty_ = true;
+     space_pending_ = false;
+@@ -465,7 +469,7 @@ Tokens TokenMachine::execute(const Script& script, const Input& input, bool plai
+                 if(n=="fi"){if(conditions_.empty())throw SourceError(t,"unexpected fi");conditions_.pop_back();continue;}
+                  if(n=="begingroup"){scope_begin(t.offset,false);continue;}if(n=="endgroup"){scope_end(t.offset,false);continue;}
+                  if(n=="relax")continue;
+-                 if(n=="input" && input){open_input(input);continue;}
++                 if(n=="input" && input){if(captured_depth_)throw SourceError(t,"input inside captured box unsupported");try{open_input(input);}catch(const std::exception& e){throw SourceError(t,e.what());}continue;}
+                  if(n=="endinput" && input){pos_=source_.size();continue;}
+                  if(n=="dump" && dumping)break;
+                  if(plain && (n=="bye"||n=="end"))break;
+@@ -474,7 +478,7 @@ Tokens TokenMachine::execute(const Script& script, const Input& input, bool plai
+                  if(n=="errmessage"){
+                      std::string message;
+                      for(const auto& token : argument()) message+=token.text;
+-                     throw SourceError(t.offset,message);
++                     throw SourceError(t,message);
+                  }
+                   if(n=="noexpand"||n=="string"||n=="expandafter"||n=="csname"||n=="the"||n=="numexpr"){prepend(one(t));continue;}
+             }
+diff --git a/quoinstone/document/token_machine.hpp b/quoinstone/document/token_machine.hpp
+index a68bc30e2da202be6e9c4d27fa1d6be17bff63d0..01c758d817ce71503119869fa7bd010852e74f75 100644
+--- a/quoinstone/document/token_machine.hpp
++++ b/quoinstone/document/token_machine.hpp
+@@ -20,11 +20,20 @@ struct Token {
+     std::string text;
+     std::size_t offset = 0;
+     bool frozen = false;
++    std::string file{};
++    std::size_t end = 0;
++    bool original = false;
+     bool operator==(const Token& b) const { return cat == b.cat && text == b.text; }
+ };
+ using Tokens = std::vector<Token>;
+ struct SourceError : std::runtime_error {
+     std::size_t offset;
++    std::string file{};
++    std::size_t end=0;
++    bool original=false;
++    std::vector<std::string> alternatives{};
++    SourceError(const Token& token, const std::string& msg): std::runtime_error(msg), offset(token.offset),
++        file(token.file),end(token.end),original(token.original) {}
+     SourceError(std::size_t at, const std::string& msg): std::runtime_error(msg), offset(at) {}
+ };
+ struct TokenLimits { std::size_t source_bytes=8*1024*1024, steps=500000, output_tokens=200000, groups=128; };
+@@ -35,6 +44,10 @@ public:
+     using Input = std::function<std::pair<std::string, std::string>(std::string_view, std::string_view)>;
+     explicit TokenMachine(std::string_view input, TokenLimits limits={});
+     Tokens run(const Script& script = {}, const Input& input = {}, bool plain = false, bool dumping = false);
++    using SourceIdentity = std::function<bool(std::string_view,std::string_view)>;
++    void source_identity(std::string file,bool original, SourceIdentity check={},std::size_t max_depth=128) {
++        input_file_=std::move(file); original_=original; check_original_=std::move(check); max_include_depth_=max_depth;
++    }
+     void dump(format_io::Writer&) const;
+     void load(format_io::Reader&);
+     long long get_count(unsigned index) const { return count(index); }
+@@ -60,8 +73,12 @@ private:
+         std::size_t pos;
+         bool line_empty, space_pending;
+         std::deque<Token> pending;
++        bool original;
+     };
+     std::string input_file_;
++    bool original_=false;
++    SourceIdentity check_original_;
++    std::size_t max_include_depth_=128;
+     std::vector<InputFrame> inputs_;
+     std::size_t input_bytes_ = 0;
+     std::vector<Frame> frames_{1};
+diff --git a/quoinstone/include/quoinstone/document.hpp b/quoinstone/include/quoinstone/document.hpp
+index 486c776f0800a297b9623fb7042bf8161116fb6a..e91ceac2e8610ee3cd2ca36c0b7e0bc768c4afbd 100644
+--- a/quoinstone/include/quoinstone/document.hpp
++++ b/quoinstone/include/quoinstone/document.hpp
+@@ -9,6 +9,9 @@
+ #include <libfront/Common.hpp>
+ #include <libfront/ASTContract.hpp>
+ #include <libir/Graph.hpp>
++#include <libdiag/Diagnostic.hpp>
++#include <libdiag/SourceManager.hpp>
++#include <set>
+ #include <functional>
+ #include <map>
+ #include <string>
+@@ -26,6 +29,13 @@ struct Document {
+     bool a4=false;
+     firestone::ir::DirectedGraph<std::string> dependencies;
+ };
++struct DisplayIR;
++struct ResourcePolicy {
++    std::vector<std::string> roots;
++    bool restrict_roots=true;
++    std::size_t max_resource_bytes=8*1024*1024, max_total_resource_bytes=8*1024*1024, max_include_depth=128;
++    std::function<std::string(std::string_view)> read;
++};
+ struct Options {
+     Format format=Format::pdf;
+     std::string font, bold_font, italic_font, bold_italic_font, mono_font;
+@@ -36,6 +46,12 @@ struct Options {
+     bool semantic=false;
+     std::string texlib, tex_format;
+     std::string format_script; // Trusted .qlua or .qtxl format initializer.
++    ResourcePolicy resource_policy;
++    std::function<void(const firestone::diag::Diagnostic&)> diagnostic_sink;
++    std::function<DisplayIR(const Document&, const Options&)> layout_provider;
++    std::function<std::string(bool bold,bool italic,bool mono)> font_provider;
++    std::function<std::vector<std::string>()> fallback_fonts_provider;
++    std::function<std::string(const Document&,const Options&,std::size_t*)> output_provider;
+ };
+ struct Glyph { unsigned id; double x,y,advance; std::string logical; };
+ struct GlyphRun { std::string font_path; double size; std::vector<Glyph> glyphs; };
+@@ -48,6 +64,9 @@ struct Result {
+     Document document;
+     std::string error;
+     std::size_t pages=0;
++    firestone::diag::Diagnostics diagnostics;
++    firestone::diag::SourceManager sources;
++    std::vector<std::pair<std::string,std::string>> include_edges;
+     explicit operator bool() const noexcept { return error.empty(); }
+ };
+ class Compiler {
+@@ -70,6 +89,11 @@ public:
+     void register_script(std::string command, Script);
+     void register_document_script(std::string language, DocumentScript);
+     void register_package(std::string name, Package);
++    // Manifest registration binds trusted callbacks to exact identities;
++    // pin selection and approval are distinct from registration.
++    void register_manifest_package(std::string_view manifest, Package, bool approved=false);
++    void approve_manifest_package(std::string name,std::string version,bool approved=true);
++    void select_package_version(std::string name,std::string version);
+     void register_class(std::string name, firestone::meta::MetaClass);
+     firestone::meta::PPXPipeline& ppx() noexcept { return ppx_; }
+     firestone::meta::SyntaxRewriter& rewriter() noexcept { return rewriter_; }
+@@ -78,7 +102,9 @@ public:
+     Result compile(std::string_view source,const Options& options={},std::string file={});
+ private:
+     std::string prepare_source(std::string_view) const;
+-    Document parse_document(std::string_view, std::string, const Options&, std::string* dump = nullptr);
++    Document parse_document(std::string_view, std::string, const Options&, std::string* dump = nullptr, Result* tracking = nullptr);
++    void load_packages(const std::vector<std::string>&,std::set<std::string>&);
++    void link_manifest_dependencies(Document&) const;
+     firestone::meta::ExpansionManager macros_;
+     firestone::meta::ASTExtensions extensions_;
+     firestone::meta::PPXPipeline ppx_;
+@@ -86,6 +112,10 @@ private:
+     firestone::front::Contract contract_;
+     std::map<std::string,std::size_t> arities_, extension_arities_;
+     std::map<std::string,Package> packages_;
++    using PackageKey=std::pair<std::string,std::string>;
++    struct ManifestPackage { std::string manifest; Package loader; bool approved=false; };
++    std::map<PackageKey,ManifestPackage> manifest_packages_;
++    std::map<std::string,std::string> selected_packages_;
+     std::map<std::string,std::string> environments_;
+     bool format_declarations_=false;
+     bool plain_tex_=false;
+diff --git a/quoinstone/include/quoinstone/tex_c.h b/quoinstone/include/quoinstone/tex_c.h
+index d2375ebc636120a6a253f04dbab109001236d490..a95c9ab7ea8faf36205f827c2f724729053e1c3d 100644
+--- a/quoinstone/include/quoinstone/tex_c.h
++++ b/quoinstone/include/quoinstone/tex_c.h
+@@ -66,6 +66,36 @@ quointex_v1_status quointex_v1_options_set_max_pages(quointex_v1_options *option
+ /* Nonzero selects Quoinstone's semantic PDF/PostScript renderer. */
+ quointex_v1_status quointex_v1_options_set_semantic(quointex_v1_options *options, int enabled);
+ 
++/* Additive ABI-1 embedding callbacks. Pointer lifetimes are synchronous:
++   node/diagnostic strings and document handles are borrowed during callbacks.
++   Callback user pointers must remain alive while options are used. */
++typedef struct quointex_v1_document_view quointex_v1_document_view;
++typedef struct {
++    const char *kind, *text, *file;
++    size_t begin, end, depth, child_count;
++} quointex_v1_node;
++typedef int (*quointex_v1_node_visitor)(void *user,const quointex_v1_node *);
++typedef int (*quointex_v1_write)(void *writer,const void *bytes,size_t size);
++typedef int (*quointex_v1_output_provider)(void *user,const quointex_v1_document_view *,
++    quointex_v1_format,size_t *pages,quointex_v1_write,void *writer);
++typedef int (*quointex_v1_resource_provider)(void *user,const char *canonical_path,
++    quointex_v1_write,void *writer);
++typedef void (*quointex_v1_diagnostic_sink)(void *user,const char *code,const char *severity,const char *message);
++quointex_v1_status quointex_v1_document_visit(const quointex_v1_document_view *,
++    quointex_v1_node_visitor,void *user);
++quointex_v1_status quointex_v1_result_visit(const quointex_v1_result *,
++    quointex_v1_node_visitor,void *user);
++size_t quointex_v1_result_diagnostic_count(const quointex_v1_result *);
++quointex_v1_status quointex_v1_result_diagnostic_at(const quointex_v1_result *,size_t,
++    const char **code,const char **severity,const char **message);
++quointex_v1_status quointex_v1_options_set_output_provider(quointex_v1_options *,
++    quointex_v1_output_provider,void *user);
++quointex_v1_status quointex_v1_options_set_resource_provider(quointex_v1_options *,
++    quointex_v1_resource_provider,void *user);
++quointex_v1_status quointex_v1_options_set_diagnostic_sink(quointex_v1_options *,
++    quointex_v1_diagnostic_sink,void *user);
++quointex_v1_status quointex_v1_options_add_resource_root(quointex_v1_options *,const char *path);
++
+ /* Same ownership and source rules as quointex_v1_compile. Options must not
+    be NULL and may be destroyed after this call returns. */
+ quointex_v1_status quointex_v1_compile_with_options(quointex_v1_engine *engine,
+diff --git a/quoinstone/sdk/PROVIDERS.md b/quoinstone/sdk/PROVIDERS.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..0fb6530e8ff50dd6571909200f1b144515ee8ee1
+--- /dev/null
++++ b/quoinstone/sdk/PROVIDERS.md
+@@ -0,0 +1,37 @@
++# SDK providers and manifest packages
++
++The C++ `quoinstone::document::Options` accepts per-compilation layout,
++primary-font, fallback-font, resource-read, diagnostic and output providers.
++These trusted callbacks are optional; absent callbacks use the built-in
++pipeline. A layout callback returns a DisplayIR, subject to finite geometry,
++page-count and rule checks. An output callback receives the parsed document
++and selected options and may replace the serialization. Both callbacks
++receive Options with the provider still installed; clear the corresponding
++provider on a copy of Options before delegating to the built-in layout/render
++functions to avoid recursive dispatch. The font callback selects a path, not
++an in-memory font or a new shaper. The fallback callback supplies an ordered
++list of font paths instead of system discovery. Provider-produced resources
++must be trusted by the host; they do not enable untrusted source callbacks.
++
++Register approved manifest package identities with
++`Compiler::register_manifest_package(manifest_text, loader, approved)`, set
++a root version with `select_package_version(name, version)`, and approve or
++revoke a version explicitly with `approve_manifest_package(name, version)`.
++A native callback is copied into the session and invoked only after the
++complete dependency graph resolves. Dependencies are ordered before users.
++Conflicting pins, missing packages, cycles and unapproved identities reject
++the compilation before any callback runs. Manifest metadata is not content
++authentication, package download or a package-code sandbox. Unversioned built-in
++packages remain supported. The document dependency graph exposes loaded
++versioned identity labels. Each compilation owns a separate compiler session.
++
++The additive ABI-1 C SDK exposes a depth-first node visitor over a successful
++result, or over the borrowed document view passed to an output callback.
++Node strings and views are borrowed; visitors return zero to stop. Output
++and resource callbacks use a bounded byte writer and can emit embedded NUL
++bytes. Null callbacks clear the respective provider. A diagnostic sink
++reports codes and severity; result diagnostic accessors return borrowed
++strings valid until result destruction. C callbacks are synchronous and must
++not recursively destroy or compile using the same engine. The C ABI does not
++expose arbitrary native manifest registration or a glyph-level layout builder;
++those extensions are supported by the C++ SDK.
+diff --git a/quoinstone/sdk/tests/providers_test.cpp b/quoinstone/sdk/tests/providers_test.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..dcd94954480cf586e383852b73e7802fcacf0fb7
+--- /dev/null
++++ b/quoinstone/sdk/tests/providers_test.cpp
+@@ -0,0 +1,90 @@
++#include <quoinstone/latex.hpp>
++#include <quoinstone/tex_c.h>
++#include <cstring>
++#include <iostream>
++#include <stdexcept>
++using namespace quoinstone;
++static void check(bool b,const char* msg){if(!b)throw std::runtime_error(msg);}
++static int visit(void *user,const quointex_v1_node *n){
++    auto *seen=static_cast<int*>(user);
++    if(n->kind&&n->text&&n->file)++*seen;
++    return 1;
++}
++static void diagnostic(void *user,const char *code,const char *severity,const char *message){
++    if(code&&severity&&message)++*static_cast<int*>(user);
++}
++static int output(void *user,const quointex_v1_document_view *d,quointex_v1_format f,
++                  size_t *pages,quointex_v1_write write,void *writer){
++    if(f!=QUOINTEX_V1_TEXT||quointex_v1_document_visit(d,visit,user)!=QUOINTEX_V1_OK)return 0;
++    *pages=1;
++    return write(writer,"custom\0bytes",12);
++}
++int main(){
++    using namespace document;
++    try{
++        auto e=latex::make_engine();
++        std::string called;
++        e.register_manifest_package("package dep@1\n",[&](Compiler& c){called+="d";c.define_node("depfn","strong",1);},true);
++        e.register_manifest_package("package main@1\nrequires dep@1\n",[&](Compiler&){called+="m";},false);
++        e.select_package_version("main","1");
++        Options o;o.format=Format::text;
++        const std::string source="\\documentclass{article}\\usepackage{main}\\begin{document}\\depfn{hello}\\end{document}";
++        auto fail=e.compile(source,o);
++        check(!fail&&called.empty(),"unapproved package ran a callback");
++        e.approve_manifest_package("main","1");
++        auto ok=e.compile(source,o);
++        check(bool(ok)&&called=="dm"&&ok.bytes.find("hello")!=std::string::npos,"manifest dependency did not install before dependent");
++        bool dependency_edge=false;
++        for(auto parent:ok.document.dependencies.nodes())if(ok.document.dependencies.node(parent)=="package:main@1")
++            for(auto child:ok.document.dependencies.successors(parent))
++                dependency_edge|=ok.document.dependencies.node(child)=="package:dep@1";
++        check(dependency_edge,"manifest dependency edge missing");
++        // Package callback registration and its side effects occur in a fresh session.
++        auto repeated=e.compile(source,o);
++        check(bool(repeated)&&called=="dmdm","package session leaked");
++        e.register_manifest_package("package dep@2\n",[](Compiler&){},true);
++        e.select_package_version("dep","2");
++        auto conflict=e.compile(source,o);
++        check(!conflict&&called=="dmdm","pinned dependency conflict ran loader");
++        e.select_package_version("dep","1");
++
++        o.output_provider=[](const Document& d,const Options&,size_t* pages){*pages=2;return d.root.kind;};
++        auto custom=e.compile(source,o);
++        check(bool(custom)&&custom.pages==2&&custom.bytes=="document","output provider unused");
++        o.output_provider={};
++        o.format=Format::pdf;
++        int laid_out=0;
++        o.layout_provider=[&](const Document&,const Options&){++laid_out;return DisplayIR{{DisplayPage{612,792,{}}}};};
++        auto pdf=e.compile(source,o);
++        check(bool(pdf)&&pdf.pages==1&&laid_out==1&&pdf.bytes.rfind("%PDF",0)==0,"layout provider unused");
++        o.layout_provider=[](const Document&,const Options&){return DisplayIR{};};
++        check(!e.compile(source,o),"invalid layout provider accepted");
++        o.layout_provider={};
++        bool font_called=false;
++        o.font_provider=[&](bool,bool,bool)->std::string{font_called=true;throw std::runtime_error("test font provider");};
++        check(!e.compile(source,o)&&font_called,"font provider bypassed");
++        quointex_v1_engine* engine=nullptr;quointex_v1_options* opts=nullptr;quointex_v1_result* result=nullptr;
++        check(quointex_v1_engine_create(&engine)==QUOINTEX_V1_OK,"create engine");
++        check(quointex_v1_options_create(&opts)==QUOINTEX_V1_OK,"create options");
++        check(quointex_v1_options_set_format(opts,QUOINTEX_V1_TEXT)==QUOINTEX_V1_OK,"set text");
++        int seen=0;
++        check(quointex_v1_options_set_output_provider(opts,output,&seen)==QUOINTEX_V1_OK,"set C provider");
++        const char plain[]="Hello\\bye";
++        check(quointex_v1_compile_with_options(engine,plain,sizeof plain-1,opts,&result)==QUOINTEX_V1_OK,"C compile");
++        check(seen>0&&quointex_v1_result_pages(result)==1&&quointex_v1_result_size(result)==12&&
++              std::memcmp(quointex_v1_result_bytes(result),"custom\0bytes",12)==0,"C callback bytes");
++        int count=0;
++        check(quointex_v1_result_visit(result,visit,&count)==QUOINTEX_V1_OK&&count==seen,"C tree visitor");
++        quointex_v1_result_destroy(result);result=nullptr;
++        int diagnostics=0;
++        check(quointex_v1_options_set_diagnostic_sink(opts,diagnostic,&diagnostics)==QUOINTEX_V1_OK,"set C diagnostic sink");
++        const char broken[]="\\undefinedcommand";
++        check(quointex_v1_compile_with_options(engine,broken,sizeof broken-1,opts,&result)==QUOINTEX_V1_COMPILE_ERROR,"C invalid input");
++        check(diagnostics>0&&quointex_v1_result_diagnostic_count(result)>0,"C diagnostic sink not called");
++        const char *code,*severity,*message;
++        check(quointex_v1_result_diagnostic_at(result,0,&code,&severity,&message)==QUOINTEX_V1_OK&&code&&severity&&message,
++              "C diagnostic accessor");
++        quointex_v1_result_destroy(result);quointex_v1_options_destroy(opts);quointex_v1_engine_destroy(engine);
++        std::cout<<"manifest packages, provider dispatch and C ABI passed\n";
++    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
++}
+diff --git a/quoinstone/sdk/tex_c.cpp b/quoinstone/sdk/tex_c.cpp
+index 082a086cfba340eda811ef2814d029f5f0c1c8ce..33c2a63bfbab9e0a05a8dee91bb5a7cdefaacbcb 100644
+--- a/quoinstone/sdk/tex_c.cpp
++++ b/quoinstone/sdk/tex_c.cpp
+@@ -4,6 +4,8 @@
+ #include <memory>
+ #include <new>
+ #include <cmath>
++#include <vector>
++#include <stdexcept>
+ #include <string>
+ #include <string_view>
+ #include <utility>
+@@ -21,7 +23,25 @@ struct quointex_v1_options {
+     std::string filename;
+ };
+ 
++struct quointex_v1_document_view {
++    const quoinstone::document::Document *document;
++};
++
+ namespace {
++struct CallbackBuffer {
++    std::string bytes;
++    size_t limit;
++    bool failed=false;
++    static int write(void *opaque,const void *data,size_t size) noexcept {
++        auto& self=*static_cast<CallbackBuffer*>(opaque);
++        if(self.failed||(!data&&size)||size>self.limit-self.bytes.size())return self.failed=true,0;
++        try { if(size)self.bytes.append(static_cast<const char*>(data),size);return 1; }
++        catch(...) {self.failed=true;return 0;}
++    }
++};
++quointex_v1_format get_format(quoinstone::document::Format format) {
++    return static_cast<quointex_v1_format>(format);
++}
+ bool set_format(quoinstone::tex::Options& options, quointex_v1_format format) {
+     using F = quoinstone::tex::Format;
+     switch (format) {
+@@ -205,5 +225,83 @@ const char *quointex_v1_result_error(const quointex_v1_result *result) {
+ size_t quointex_v1_result_pages(const quointex_v1_result *result) {
+     return result ? result->result.pages : 0;
+ }
++quointex_v1_status quointex_v1_document_visit(const quointex_v1_document_view *view,
++    quointex_v1_node_visitor visitor,void *user) {
++    if(!view||!view->document||!visitor)return QUOINTEX_V1_INVALID_ARGUMENT;
++    try {
++        using N=quoinstone::document::DocumentNode;
++        std::vector<std::pair<const N*,size_t>> pending{{&view->document->root,0}};
++        while(!pending.empty()){
++            auto [node,depth]=pending.back();pending.pop_back();
++            const auto& n=*node;
++            quointex_v1_node v{n.kind.c_str(),n.text.c_str(),n.span.file.c_str(),
++                n.span.begin,n.span.end,depth,n.children.size()};
++            if(!visitor(user,&v))return QUOINTEX_V1_COMPILE_ERROR;
++            for(auto it=n.children.rbegin();it!=n.children.rend();++it)pending.emplace_back(&*it,depth+1);
++        }
++        return QUOINTEX_V1_OK;
++    } catch(const std::bad_alloc&) {return QUOINTEX_V1_OUT_OF_MEMORY;}
++      catch(...) {return QUOINTEX_V1_INTERNAL_ERROR;}
++}
++quointex_v1_status quointex_v1_result_visit(const quointex_v1_result *result,
++    quointex_v1_node_visitor visitor,void *user) {
++    if(!result||!result->result||result->result.document.root.kind.empty())return QUOINTEX_V1_INVALID_ARGUMENT;
++    const quointex_v1_document_view view{&result->result.document};
++    return quointex_v1_document_visit(&view,visitor,user);
++}
++size_t quointex_v1_result_diagnostic_count(const quointex_v1_result *r) {
++    return r?r->result.diagnostics.size():0;
++}
++quointex_v1_status quointex_v1_result_diagnostic_at(const quointex_v1_result *r,size_t i,
++    const char **code,const char **severity,const char **message) {
++    if(!r||i>=r->result.diagnostics.size()||!code||!severity||!message)return QUOINTEX_V1_INVALID_ARGUMENT;
++    const auto& d=r->result.diagnostics[i];
++    try{*code=d.code.c_str();*severity=firestone::diag::severity_name(d.severity);*message=d.message.c_str();return QUOINTEX_V1_OK;}
++    catch(...){return QUOINTEX_V1_INTERNAL_ERROR;}
++}
++quointex_v1_status quointex_v1_options_set_output_provider(quointex_v1_options *o,
++    quointex_v1_output_provider cb,void *user) {
++    if(!o)return QUOINTEX_V1_INVALID_ARGUMENT;
++    try{
++        decltype(o->options.output_provider) fn;
++        if(cb)fn=[cb,user](const auto& d,const auto& options,size_t *pages){
++            CallbackBuffer b{{},64*1024*1024};const quointex_v1_document_view view{&d};
++            if(!cb(user,&view,get_format(options.format),pages,&CallbackBuffer::write,&b)||b.failed)
++                throw std::runtime_error("output provider failed");
++            return std::move(b.bytes);
++        };
++        o->options.output_provider.swap(fn);return QUOINTEX_V1_OK;
++    }catch(const std::bad_alloc&){return QUOINTEX_V1_OUT_OF_MEMORY;}catch(...){return QUOINTEX_V1_INTERNAL_ERROR;}
++}
++quointex_v1_status quointex_v1_options_set_resource_provider(quointex_v1_options *o,
++    quointex_v1_resource_provider cb,void *user) {
++    if(!o)return QUOINTEX_V1_INVALID_ARGUMENT;
++    try{
++        decltype(o->options.resource_policy.read) fn;
++        if(cb){auto limit=o->options.resource_policy.max_resource_bytes;
++            fn=[cb,user,limit](std::string_view path){
++                CallbackBuffer b{{},limit};const std::string name(path);
++                if(!cb(user,name.c_str(),&CallbackBuffer::write,&b)||b.failed)throw std::runtime_error("resource provider failed");
++                return std::move(b.bytes);
++            };
++        }
++        o->options.resource_policy.read.swap(fn);return QUOINTEX_V1_OK;
++    }catch(const std::bad_alloc&){return QUOINTEX_V1_OUT_OF_MEMORY;}catch(...){return QUOINTEX_V1_INTERNAL_ERROR;}
++}
++quointex_v1_status quointex_v1_options_set_diagnostic_sink(quointex_v1_options *o,
++    quointex_v1_diagnostic_sink cb,void *user) {
++    if(!o)return QUOINTEX_V1_INVALID_ARGUMENT;
++    try{
++        decltype(o->options.diagnostic_sink) fn;
++        if(cb)fn=[cb,user](const auto& d){cb(user,d.code.c_str(),firestone::diag::severity_name(d.severity),d.message.c_str());};
++        o->options.diagnostic_sink.swap(fn);return QUOINTEX_V1_OK;
++    }catch(const std::bad_alloc&){return QUOINTEX_V1_OUT_OF_MEMORY;}catch(...){return QUOINTEX_V1_INTERNAL_ERROR;}
++}
++quointex_v1_status quointex_v1_options_add_resource_root(quointex_v1_options *o,const char *path) {
++    if(!o||!path||!*path)return QUOINTEX_V1_INVALID_ARGUMENT;
++    try{o->options.resource_policy.roots.emplace_back(path);o->options.resource_policy.restrict_roots=true;return QUOINTEX_V1_OK;}
++    catch(const std::bad_alloc&){return QUOINTEX_V1_OUT_OF_MEMORY;}catch(...){return QUOINTEX_V1_INTERNAL_ERROR;}
++}
++
+ void quointex_v1_result_destroy(quointex_v1_result *result) { delete result; }
+ }

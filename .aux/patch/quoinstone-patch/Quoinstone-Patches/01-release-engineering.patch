@@ -1,0 +1,350 @@
+diff --git a/.github/workflows/quoinstone.yml b/.github/workflows/quoinstone.yml
+index f4623051e89f280907722d2e8006590108114f78..cf8b889f3458355b5b8e5ebec34edf47730d3d7a 100644
+--- a/.github/workflows/quoinstone.yml
++++ b/.github/workflows/quoinstone.yml
+@@ -8,7 +8,11 @@ on:
+       - 'headstone/CCAMR/**'
+       - 'headstone/Xtl/**'
+       - 'headstone/SMTLIB2/**'
+-      - 'third_party/sheenbidi/**'
++      - 'cornerstone/Tria/**'
++      - 'leadstone/LibGLR/third_party/PCRE2/**'
++      - 'third_party/**'
++      - 'cmake/**'
++      - '.gitmodules'
+       - '.github/workflows/quoinstone.yml'
+   pull_request:
+     paths:
+@@ -18,36 +22,65 @@ on:
+       - 'headstone/CCAMR/**'
+       - 'headstone/Xtl/**'
+       - 'headstone/SMTLIB2/**'
+-      - 'third_party/sheenbidi/**'
++      - 'cornerstone/Tria/**'
++      - 'leadstone/LibGLR/third_party/PCRE2/**'
++      - 'third_party/**'
++      - 'cmake/**'
++      - '.gitmodules'
+       - '.github/workflows/quoinstone.yml'
++  workflow_dispatch:
+ permissions:
+   contents: read
+ jobs:
+-  document:
+-    runs-on: ubuntu-latest
+-    timeout-minutes: 20
++  release:
++    runs-on: ubuntu-24.04
++    timeout-minutes: 30
++    strategy:
++      fail-fast: false
++      matrix:
++        mode: [modern, postscript, make]
+     steps:
+-      - uses: actions/checkout@v4
+-        with:
+-          sparse-checkout: |
+-            quoinstone
+-            firestone
+-            millstone/kernels
+-            headstone/CCAMR
+-            headstone/Xtl
+-            headstone/SMTLIB2
+-            cornerstone/Tria
+-            leadstone/LibGLR/third_party/PCRE2
+-            third_party/freetype
+-            third_party/harfbuzz
+-            third_party/sheenbidi
+-            third_party/libtommath
+-            third_party/metatk/DSLtk
+-            third_party/metatk/third_party/PDF-Writer/Zlib
+-            third_party/utf8proc
+-      - run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core fonts-dejavu-extra libicu-dev libharfbuzz0b libfreetype6 poppler-utils ghostscript
+-      - run: make -C quoinstone -j2 test
+-      - run: cmake -S quoinstone -B /tmp/quoinstone-build -DQUOINSTONE_ENABLE_CCAMR=OFF
+-      - run: cmake --build /tmp/quoinstone-build -j2
+-      - run: ctest --test-dir /tmp/quoinstone-build --output-on-failure
+-      - run: cmake --install /tmp/quoinstone-build --prefix /tmp/quoinstone-install
++      # The repository contains unrelated historical gitlinks. Do not use a
++      # checkout helper that traverses every submodule during credential cleanup.
++      # Fetch the workflow's exact commit, with a sparse working tree and no
++      # persisted credentials. This also handles pull request merge commits.
++      - name: Check out exact workflow commit
++        env:
++          CHECKOUT_TOKEN: ${{ github.token }}
++        run: |
++          set -eu
++          git init .
++          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
++          git config remote.origin.promisor true
++          git config remote.origin.partialclonefilter blob:none
++          git sparse-checkout init --cone
++          git sparse-checkout set \
++            quoinstone cmake firestone millstone/kernels \
++            headstone/CCAMR headstone/Xtl headstone/SMTLIB2 cornerstone/Tria \
++            leadstone/LibGLR/third_party/PCRE2 third_party/freetype \
++            third_party/harfbuzz third_party/sheenbidi third_party/libtommath \
++            third_party/metatk/DSLtk third_party/metatk/third_party/PDF-Writer/Zlib \
++            third_party/utf8proc third_party/fonttools/Tests/t1Lib/data
++          # Scope the token to this server and this step, not the config file.
++          export GIT_TERMINAL_PROMPT=0
++          if [ -n "$CHECKOUT_TOKEN" ]; then
++            auth=$(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 -w0)
++            printf '::add-mask::%s\n' "$auth"
++            export GIT_CONFIG_COUNT=1
++            export GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader"
++            export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
++          fi
++          git fetch --no-tags --depth=1 --filter=blob:none origin "$GITHUB_SHA"
++          git -c submodule.recurse=false checkout --detach FETCH_HEAD
++          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
++      - name: Materialize pinned SheenBidi checkout only
++        if: matrix.mode != 'postscript'
++        run: git submodule update --init --checkout -- third_party/sheenbidi
++      - name: Install build tools and independent document validators
++        run: |
++          sudo apt-get update
++          sudo apt-get install -y cmake ninja-build g++ python3 fonts-dejavu-core fonts-dejavu-extra libicu-dev libharfbuzz0b libfreetype-dev poppler-utils ghostscript
++      - name: Build, test and verify release
++        run: sh quoinstone/scripts/check-release.sh '${{ matrix.mode }}'
++        env:
++          CMAKE_BUILD_PARALLEL_LEVEL: 2
+diff --git a/.gitmodules b/.gitmodules
+index 21500157fd1de51b0b35a7b3abbd386493a8b48e..2d39b161f82a4891fe45183579b184b31e1b000c 100644
+--- a/.gitmodules
++++ b/.gitmodules
+@@ -1,3 +1,7 @@
+ [submodule "jiterati"]
+ 	path = jiterati
+ 	url = ./jiterati
++
++[submodule "third_party/sheenbidi"]
++	path = third_party/sheenbidi
++	url = https://github.com/Tehreer/SheenBidi.git
+diff --git a/quoinstone/RELEASE.md b/quoinstone/RELEASE.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..d5af0f93a710db2a071a08669e7f9a6fa04053d0
+--- /dev/null
++++ b/quoinstone/RELEASE.md
+@@ -0,0 +1,48 @@
++# Clean checkout and release checks
++
++Use a normal Git checkout containing Quoinstone and its sibling libraries.
++Before building the modern document engine, initialize **only** the SheenBidi
++submodule:
++
++```sh
++git submodule update --init --checkout -- third_party/sheenbidi
++```
++
++The repository gitlink pins SheenBidi to commit
++`cfe430e7375a7845b679adae9d51dac6deaa8858` of Tehreer/SheenBidi at the
++release's baseline. Do not fetch a floating `master`, a version tag, or an
++unrelated replacement library. When upgrading, update the gitlink deliberately;
++`check-release.sh` verifies the checked-out revision against the actual gitlink
++in the worktree's index and rejects uncommitted source modifications. HarfBuzz,
++utf8proc, FreeType (for the bundled DVI driver), zlib (for QuoinPS), and the
++other source dependencies are tracked trees of the enclosing libstone commit,
++so an exact superproject commit pins their bytes. The build does not download
++these dependencies. Host toolchains and optional system ICU/FreeType remain platform
++dependencies; bit-for-bit cross-host binary reproducibility is not claimed.
++
++On Linux, use CMake 3.20+, a C/C++20 toolchain, Python 3, and Make. Poppler and
++Ghostscript are recommended independent PDF/PS validators. Install FreeType
++development files for the standalone Type 1 test configuration.
++
++Run the three independent release gates:
++
++```sh
++CMAKE_BUILD_PARALLEL_LEVEL=2 sh quoinstone/scripts/check-release.sh modern
++CMAKE_BUILD_PARALLEL_LEVEL=2 sh quoinstone/scripts/check-release.sh postscript
++CMAKE_BUILD_PARALLEL_LEVEL=2 sh quoinstone/scripts/check-release.sh make
++```
++
++Each gate builds in a fresh temporary directory. The modern gate tests the
++CMake build with CCAMR, Xtl and ICU enabled, relocates the installation, compiles
++an independent C/C++ package consumer, and exercises installed text/PDF CLI
++output. QuoinPS is built independently with Type 1 support and tests, relocates
++its installation, verifies a separate CMake package consumer, and checks its
++installed stack and PDF drivers. The Make gate exercises the native Makefile
++entry point and its tests. The optional historical TTyPack REPL and external QMR
++adapter are not included in this release matrix. For the REPL, supply the
++separate compatible TTyPack dependency and enable it explicitly.
++
++The CI workflow fetches the exact commit triggering the run with sparse checkout;
++it initializes only the Quoinstone-specific gitlink. It deliberately does not
++traverse unrelated historical submodules in the monorepo. The checkout token
++is scoped to the GitHub fetch step and is not saved in Git configuration.
+diff --git a/quoinstone/postscript/CMakeLists.txt b/quoinstone/postscript/CMakeLists.txt
+index 22614ee05cefa64f6da4dcae6a4fe3333036b3ac..f68c24c3f3f9d52fd3df9d50095df56afa1f1b9d 100644
+--- a/quoinstone/postscript/CMakeLists.txt
++++ b/quoinstone/postscript/CMakeLists.txt
+@@ -2,7 +2,13 @@ cmake_minimum_required(VERSION 3.20)
+ project(Postscript VERSION 0.1.0 LANGUAGES C CXX)
+ 
+ option(POSTSCRIPT_BUILD_CLI "Build the PostScript stack and PDF driver" ON)
+-option(POSTSCRIPT_BUILD_REPL "Build the TTyPack interactive PostScript REPL" "${UNIX}")
++# The historical TTyPack dependency is no longer vendored by libstone.
++# Keep the independent interpreter/driver build usable on a fresh checkout.
++option(POSTSCRIPT_BUILD_REPL "Build the optional TTyPack interactive PostScript REPL" OFF)
++if(POSTSCRIPT_BUILD_REPL AND NOT TARGET TTyPack::TTyUtils AND
++   NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/ttypack/CMakeLists.txt")
++  message(FATAL_ERROR "POSTSCRIPT_BUILD_REPL needs TTyPack::TTyUtils or a checkout at third_party/ttypack; use -DPOSTSCRIPT_BUILD_REPL=OFF for the standalone interpreter")
++endif()
+ option(POSTSCRIPT_ENABLE_TYPE1 "Enable FreeType support for host-supplied Type 1 bytes" OFF)
+ set(POSTSCRIPT_TYPE1_FONT_DIR "" CACHE PATH "Directory of URW Base35 Type 1 fonts for Standard 14 compatibility")
+ include(GNUInstallDirs)
+diff --git a/quoinstone/postscript/README.md b/quoinstone/postscript/README.md
+index 0074d5ea3fc40f9f60292c95e86c1e525a803aaa..2f9ccf2f05faf264cb0dedfb0da97fc4e240d59f 100644
+--- a/quoinstone/postscript/README.md
++++ b/quoinstone/postscript/README.md
+@@ -1,16 +1,24 @@
+ # Quoinstone PostScript
+ 
+ Quoinstone interprets PostScript using operators written in CCAMR Lua. The
+-default POSIX build uses CMake 3.20+, a C++20 compiler, and zlib.
++default POSIX build uses CMake 3.20+, a C/C++20 toolchain, and the repository's
++pinned zlib sources.
+ 
+ ```sh
+ cmake -S quoinstone/postscript -B build/ps
+ cmake --build build/ps
+ ctest --test-dir build/ps --output-on-failure
+ build/ps/quoin-ps < quoinstone/postscript/examples/stack.ps
+-build/ps/repl/quoin-ps-repl
+ ```
+ 
++The standalone interpreter/driver is the default build. The optional historical
++interactive REPL requires a compatible `TTyPack::TTyUtils` target or a TTyPack
++source checkout at `third_party/ttypack`; enable it explicitly with
++`-DPOSTSCRIPT_BUILD_REPL=ON`. The former vendored TTyPack path is not available
++in a modern clean libstone checkout. Host-supplied Type 1 bytes are an independent
++optional feature enabled with `-DPOSTSCRIPT_ENABLE_TYPE1=ON` and FreeType development
++headers/libraries.
++
+ The example prints `false 42`. The driver reads stdin and prints the operand
+ stack bottom first. Exit 1 indicates a PostScript error with byte offset.
+ Exit 2 indicates a host or CCAMR exception. To embed the library, use
+diff --git a/quoinstone/scripts/check-release.sh b/quoinstone/scripts/check-release.sh
+new file mode 100644
+index 0000000000000000000000000000000000000000..7f3c56d54f5bf9cab912008c20190a5e3261ed10
+--- /dev/null
++++ b/quoinstone/scripts/check-release.sh
+@@ -0,0 +1,117 @@
++#!/bin/sh
++# Out-of-tree clean release smoke test. No network access or source writes.
++# Usage: sh quoinstone/scripts/check-release.sh modern|postscript|make
++set -eu
++mode=${1:-modern}
++case "$mode" in modern|postscript|make) ;; *) echo 'usage: check-release.sh modern|postscript|make' >&2; exit 2;; esac
++repo=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
++q=$repo/quoinstone
++work=$(mktemp -d "${TMPDIR:-/tmp}/quoin-release.XXXXXXXX")
++trap 'rm -rf "$work"' EXIT HUP INT TERM
++jobs=${CMAKE_BUILD_PARALLEL_LEVEL:-2}
++if [ "$mode" != postscript ]; then
++    # The superproject gitlink, not a floating tag/branch, is the lock.
++    expected=$(git -C "$repo" ls-files -s -- third_party/sheenbidi | awk '$1 == "160000" {print $2}')
++    actual=$(git -C "$repo/third_party/sheenbidi" rev-parse --verify HEAD 2>/dev/null || true)
++    if [ -z "$expected" ] || [ "$actual" != "$expected" ] || [ ! -f "$repo/third_party/sheenbidi/Source/SheenBidi.c" ]; then
++        echo 'Missing or wrong pinned SheenBidi checkout; run git submodule update --init --checkout -- third_party/sheenbidi' >&2
++        exit 1
++    fi
++    if [ -n "$(git -C "$repo/third_party/sheenbidi" status --porcelain --untracked-files=normal)" ]; then
++        echo 'SheenBidi dependency has uncommitted changes' >&2; exit 1
++    fi
++fi
++if [ "$mode" = make ]; then
++    # The legacy Make entry point remains a release gate as well.
++    make -C "$q" BUILD="$work/make" -j"$jobs" test
++    exit
++fi
++build=$work/build
++prefix=$work/install
++relocated=$work/relocated
++consumer=$work/consumer
++mkdir "$consumer"
++if [ "$mode" = modern ]; then
++    cmake -S "$q" -B "$build" -DCMAKE_BUILD_TYPE=Release \
++        -DQUOINSTONE_BUILD_LEGACY=OFF -DQUOINSTONE_BUILD_POSTSCRIPT=OFF \
++        -DQUOINSTONE_ENABLE_CCAMR=ON -DQUOINSTONE_ENABLE_XTL=ON -DQUOINSTONE_ENABLE_QMR=OFF \
++        -DQUOINSTONE_ENABLE_ICU=ON -DQUOINSTONE_BUILD_TESTS=ON
++    cat > "$consumer/CMakeLists.txt" <<'CMAKE'
++cmake_minimum_required(VERSION 3.20)
++project(InstalledQuoin LANGUAGES C CXX)
++find_package(Quoinstone CONFIG REQUIRED)
++add_executable(consumer main.cpp cabi.c)
++target_link_libraries(consumer PRIVATE Quoinstone::TeX Quoinstone::LaTeX Quoinstone::PSMath)
++CMAKE
++    cat > "$consumer/main.cpp" <<'CPP'
++#include <quoinstone/tex.hpp>
++#include <quoinstone/latex.hpp>
++#include <string>
++extern "C" int check_c(void);
++int main() {
++    quoinstone::tex::Options options;
++    options.format = quoinstone::tex::Format::text;
++    auto tex = quoinstone::tex::make_engine();
++    auto latex = quoinstone::latex::make_engine();
++    auto a = tex.compile("Installed document", options);
++    auto b = latex.compile("Independent consumer", options);
++    return !a || !b || a.bytes.find("Installed document") == std::string::npos ||
++           b.bytes.find("Independent consumer") == std::string::npos || !check_c();
++}
++CPP
++    cat > "$consumer/cabi.c" <<'C'
++#include <quoinstone/tex_c.h>
++#include <string.h>
++int check_c(void) {
++    quointex_v1_engine *engine = 0;
++    quointex_v1_result *result = 0;
++    const char input[] = "C ABI smoke";
++    int ok = quointex_v1_abi_version() == QUOINSTONE_TEX_C_ABI_VERSION &&
++             quointex_v1_engine_create(&engine) == QUOINTEX_V1_OK &&
++             quointex_v1_compile(engine, input, strlen(input), QUOINTEX_V1_TEXT, &result) == QUOINTEX_V1_OK &&
++             quointex_v1_result_size(result) >= strlen(input);
++    if (result) quointex_v1_result_destroy(result);
++    if (engine) quointex_v1_engine_destroy(engine);
++    return ok;
++}
++C
++else
++    cmake -S "$q/postscript" -B "$build" -DCMAKE_BUILD_TYPE=Release \
++        -DBUILD_TESTING=ON -DPOSTSCRIPT_BUILD_CLI=ON -DPOSTSCRIPT_BUILD_REPL=OFF \
++        -DPOSTSCRIPT_ENABLE_TYPE1=ON
++    cat > "$consumer/CMakeLists.txt" <<'CMAKE'
++cmake_minimum_required(VERSION 3.20)
++project(InstalledQuoinPS LANGUAGES CXX)
++find_package(QuoinstonePostscript CONFIG REQUIRED)
++add_executable(consumer main.cpp)
++target_link_libraries(consumer PRIVATE Quoinstone::Postscript)
++CMAKE
++    cat > "$consumer/main.cpp" <<'CPP'
++#include <postscript/interpreter.hpp>
++int main() {
++    auto result = quoinstone::postscript::evaluate("6 7 mul");
++    return !result.error.empty() || result.stack != "42";
++}
++CPP
++fi
++cmake --build "$build" --parallel "$jobs"
++ctest --test-dir "$build" --output-on-failure --timeout 120
++cmake --install "$build" --prefix "$prefix"
++mv "$prefix" "$relocated"
++cmake -S "$consumer" -B "$work/consumer-build" -DCMAKE_PREFIX_PATH="$relocated" -DCMAKE_BUILD_TYPE=Release
++cmake --build "$work/consumer-build" --parallel "$jobs"
++(cd "$work" && "$work/consumer-build/consumer")
++if [ "$mode" = modern ]; then
++    printf '%s\n' 'Relocated release document.' > "$work/input.tex"
++    test -f "$relocated/share/quoinstone/texlib/cmr10.tfm"
++    (cd "$work" && "$relocated/bin/quointex" --texlib "$relocated/share/quoinstone/texlib" -f text -o output.txt input.tex)
++    grep -F 'Relocated release document.' "$work/output.txt"
++    (cd "$work" && "$relocated/bin/quointex" --texlib "$relocated/share/quoinstone/texlib" -f pdf -o output.pdf input.tex)
++    test "$(head -c 5 "$work/output.pdf")" = '%PDF-'
++else
++    test "$(printf '%s\n' '6 7 mul' | "$relocated/bin/quoin-ps")" = '42'
++    printf '%s\n' 'newpath 10 10 moveto 100 100 lineto stroke showpage' | "$relocated/bin/quoin-ps" --pdf > "$work/output.pdf"
++    test "$(head -c 5 "$work/output.pdf")" = '%PDF-'
++fi
++if command -v pdfinfo >/dev/null 2>&1; then pdfinfo "$work/output.pdf" >/dev/null; fi
++printf 'Release gate (%s) passed\n' "$mode"

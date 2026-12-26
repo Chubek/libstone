@@ -1,0 +1,615 @@
+diff --git a/quoinstone/cmake/QuoinstoneConfig.cmake.in b/quoinstone/cmake/QuoinstoneConfig.cmake.in
+index bbe84f8fd7b8a99aa5dec91a8836e3b3303089d5..248873e75ccbb4fc9561b770924fa7a8746ef3cc 100644
+--- a/quoinstone/cmake/QuoinstoneConfig.cmake.in
++++ b/quoinstone/cmake/QuoinstoneConfig.cmake.in
+@@ -1,4 +1,8 @@
+ @PACKAGE_INIT@
++if(@QUOINSTONE_CONFIG_NEEDS_ICU@)
++  include(CMakeFindDependencyMacro)
++  find_dependency(ICU COMPONENTS uc i18n)
++endif()
+ include("${CMAKE_CURRENT_LIST_DIR}/QuoinstoneTargets.cmake")
+ if(NOT TARGET Quoinstone::TeX)
+   add_library(Quoinstone::TeX ALIAS Quoinstone::Document)
+diff --git a/quoinstone/document/UNICODE-PUBLISHING.md b/quoinstone/document/UNICODE-PUBLISHING.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..9c92c41fac90cb86ff4d7f43d87f7911cf474286
+--- /dev/null
++++ b/quoinstone/document/UNICODE-PUBLISHING.md
+@@ -0,0 +1,40 @@
++# Unicode publishing pipeline
++
++Paragraph embedding levels come from the bundled SheenBidi Unicode
++Bidirectional Algorithm. Wrapped lines use the original paragraph's base
++level and resolved embedding levels; line offsets and HarfBuzz runs remain
++in UTF-8 byte coordinates. This is separate from semantic ordering in
++HTML/EPUB and PDF ActualText.
++
++When built with ICU (`QUOINSTONE_HAS_ICU`), its UTF-8 UText line iterator
++supplies Unicode line-break opportunities for the document locale. A build
++without ICU has a conservative fallback for common whitespace, hyphens,
++zero-width space and adjacent Han ideographs; that fallback is not full UAX
++#14. Both paths intersect candidates with utf8proc grapheme boundaries.
++Explicit U+00AD and loaded language hyphenation patterns yield discretionary
++hyphens. The visible mark is measured on the chosen break and is omitted from
++the logical text as an inserted mark.
++
++English Liang patterns come from the bundled Plain TeX `hyphen.tex`.
++For other languages supply a directory in `QUOINSTONE_HYPHEN_PATTERNS`
++containing files such as `de.patterns`: whitespace-separated Liang pattern
++tokens, no TeX macros. Locale tags select their primary language subtag.
++Missing language models do not invoke heuristic foreign-word breaks.
++Patterns are case-sensitive UTF-8; only ASCII case folding is performed
++since non-ASCII mappings can change encoded length. Full TeX exceptions,
++automatic morphological dictionaries and locale-specific normalization
++are not implemented here.
++
++Glyph fallback still requires HarfBuzz coverage for the whole grapheme.
++Language/script-specific family names are preferred among available fonts
++(e.g. Japanese and Korean Han fonts, Arabic and Hebrew). Explicit primary
++font paths remain authoritative when they cover a cluster. No new fonts are
++downloaded, and a missing glyph remains an error.
++
++Tagged PDF now writes a standard structure tree, per-page StructParents and
++ParentTree entries, marked content with MCIDs and logical ActualText, and
++semantic block roles for paragraphs, headings and list bodies. Wrapped
++lines of a block share a structure element across page boundaries. The
++semantic tree is not a comprehensive accessibility implementation: detailed
++inline-link annotations, alternative text, reading-order audit and PDF/UA
++conformance have not been established. No PDF/UA or PDF/A claim is made.
+diff --git a/quoinstone/document/kernels.c b/quoinstone/document/kernels.c
+index 77d7feab18cc026ce7926d579b0e3fd2f3e794b5..e783482b11f62d34bebbc0f82f5ba7defccda481 100644
+--- a/quoinstone/document/kernels.c
++++ b/quoinstone/document/kernels.c
+@@ -6,8 +6,23 @@
+ #define MULIB_IMPL_BUFFER
+ #define MULIB_IMPL_CRC32
+ #define MULIB_IMPL_DEFLATE
++#define MULIB_IMPL_HYPHEN
++#define MULIB_IMPL_ORHOCONV
++#define MULIB_IMPL_DFA
++#define MULIB_IMPL_FST
++#define MULIB_IMPL_FST_SERIALIZE
++#define MULIB_IMPL_VEC
++#define MULIB_IMPL_CACHE
++#define MULIB_IMPL_KVDB
++#define MULIB_IMPL_ENDIAN
++#define MULIB_IMPL_VARINT
++#define MULIB_IMPL_HATTRIE
++#define MULIB_IMPL_HASH
++#define MULIB_IMPL_TRIE
+ #define MULIB_IMPL_ZIP
+ #include <mulib-utf8.h>
+ #include <mulib-sfnt.h>
+ #include <mulib-pdfstructure.h>
+ #include <mulib-zip.h>
++
++#include <mulib-hyphen.h>
+diff --git a/quoinstone/document/layout.cpp b/quoinstone/document/layout.cpp
+index 00f36ef9e3056bbdeefde2dd4f22c2f5cda6d1ea..1baa5952612d9f52b588e7ab54c20b80c87fa31e 100644
+--- a/quoinstone/document/layout.cpp
++++ b/quoinstone/document/layout.cpp
+@@ -150,7 +150,7 @@ struct Fonts {
+ struct GlueMark { double end; double stretch,shrink; unsigned stretch_order,shrink_order; bool space; };
+ struct Shaped {DisplayLine line;double width=0,size=0,ascent=0,descent=0; bool rtl=false,has_math=false;std::vector<GlueMark> glues;};
+ struct FontPart {size_t a,b;std::string path;hb_script_t script;};
+-std::vector<FontPart> font_parts(Fonts& fonts,const Block& b,Span s){
++std::vector<FontPart> font_parts(Fonts& fonts,const Block& b,Span s,const std::string& lang){
+     const auto boundaries=typography::grapheme_boundaries(std::string_view(b.text).substr(s.a,s.b-s.a));
+     auto primary=fonts.path(s.style);fonts.get(primary);
+     struct Cluster {size_t a,b;hb_script_t script;std::string path;std::vector<uint32_t> required;};
+@@ -179,7 +179,12 @@ std::vector<FontPart> font_parts(Fonts& fonts,const Block& b,Span s){
+         auto covers=[&](hb_font_t* f){if(!f)return false;for(auto cp:c.required){hb_codepoint_t glyph;if(!hb_font_get_nominal_glyph(f,cp,&glyph))return false;}return true;};
+         if(covers(fonts.get(primary)))c.path=primary;
+         else {
+-            for(auto& path:fonts.fallbacks())if(path!=primary&&covers(fonts.optional(path))){c.path=path;break;}
++            auto preferred=typography::preferred_font_names(lang,c.script);
++            for(const auto& name:preferred){
++                for(auto& path:fonts.fallbacks())if(path!=primary&&path.find(name)!=std::string::npos&&covers(fonts.optional(path))){c.path=path;break;}
++                if(!c.path.empty())break;
++            }
++            if(c.path.empty())for(auto& path:fonts.fallbacks())if(path!=primary&&covers(fonts.optional(path))){c.path=path;break;}
+             if(c.path.empty())throw std::runtime_error("font lacks glyph for text near "+b.text.substr(c.a,12));
+         }
+     }
+@@ -190,10 +195,11 @@ std::vector<FontPart> font_parts(Fonts& fonts,const Block& b,Span s){
+     }
+     return result;
+ }
+-Shaped shape(Fonts& fonts,const Block& b,size_t a,size_t z,const std::string& lang){
++Shaped shape(Fonts& fonts,const Block& b,size_t a,size_t z,const std::string& lang,const typography::BidiParagraph* paragraph=nullptr){
+     Shaped out;if(a==z)return out;
+-    for(auto& sp:b.spans)if(sp.b>a&&sp.a<z){if(sp.math)out.line.logical_text+=qm::linear(sp.math->root);else out.line.logical_text+=b.text.substr(std::max(a,sp.a),std::min(z,sp.b)-std::max(a,sp.a));}
+-    const auto bidi=typography::bidi_line(std::string_view(b.text).substr(a,z-a));
++    for(auto& sp:b.spans)if(sp.b>a&&sp.a<z){if(sp.math)out.line.logical_text+=qm::linear(sp.math->root);else if(sp.glue){if(!sp.kern)out.line.logical_text+=' ';}else out.line.logical_text+=b.text.substr(std::max(a,sp.a),std::min(z,sp.b)-std::max(a,sp.a));}
++    const auto bidi=paragraph?paragraph->line(a,z-a):
++        typography::BidiParagraph(std::string_view(b.text).substr(a,z-a),a).line(a,z-a);
+     out.rtl=bidi.rtl;
+     for(const auto& part:bidi.runs){
+         size_t start=part.start,end=start+part.length;
+@@ -210,7 +216,7 @@ Shaped shape(Fonts& fonts,const Block& b,size_t a,size_t z,const std::string& la
+                 for(auto& r:box.rules)out.line.rules.push_back({out.width+r.x,r.y,r.width,r.height});
+                 out.width+=box.metrics.width;out.ascent=std::max(out.ascent,box.metrics.ascent);out.descent=std::max(out.descent,box.metrics.descent);out.size=std::max(out.size,s.style.size);out.has_math=true;continue;
+             }
+-            auto items=font_parts(fonts,b,s);if(rtl)std::reverse(items.begin(),items.end());
++            auto items=font_parts(fonts,b,s,lang);if(rtl)std::reverse(items.begin(),items.end());
+             double startx=out.width;
+             for(const auto& item:items){
+             auto path=item.path;auto font=fonts.get(path);
+diff --git a/quoinstone/document/render.cpp b/quoinstone/document/render.cpp
+index 468a0142bdedac787ef72cc17550e9334529481e..6c27b5d427151cc550b2b997915959db22603c5e 100644
+--- a/quoinstone/document/render.cpp
++++ b/quoinstone/document/render.cpp
+@@ -174,13 +174,54 @@ std::string embed_font(PDF& p,const std::string& path,FontData& d){
+     auto unicode=p.stream(std::move(cmap));p.set(d.object,"<< /Type /Font /Subtype /Type0 /BaseFont /"+name+" /Encoding /Identity-H /DescendantFonts ["+ref(descendant)+"] /ToUnicode "+ref(unicode)+" >>");return name;
+ }
+ std::string pdf(const Document& doc,const DisplayIR& display){
+-    PDF p;size_t catalog=p.add(),pages=p.add();std::map<std::string,FontData> fonts;
++    PDF p;size_t catalog=p.add(),pages=p.add(),structure=p.add(),document=p.add(),parent_tree=p.add();
++    std::map<std::string,FontData> fonts;
+     std::vector<size_t> page_ids;
++    std::string document_children,parent_nums;
++    struct StructElement{size_t object,parent;std::string role,children;};
++    std::vector<StructElement> elements;
++    std::map<size_t,size_t> semantic; // display semantic ID -> element index
++    size_t active_list=0;
++    auto create=[&](size_t parent,std::string role){
++        auto id=p.add();elements.push_back({id,parent,std::move(role),{}});
++        return elements.size()-1;
++    };
++    auto append_ref=[&](std::string& list,size_t id){list+=ref(id)+" ";};
++    auto element_for=[&](const DisplayLine& line)->size_t{
++        if(line.semantic_id)if(auto it=semantic.find(line.semantic_id);it!=semantic.end())return it->second;
++        // A conservative standard-role vocabulary. Blocks without known
++        // roles remain paragraphs, not fabricated headings or links.
++        auto role=line.semantic_role;
++        if(role!="H1"&&role!="H2"&&role!="H3"&&role!="LI"&&role!="BlockQuote"&&role!="Formula"&&role!="Note")role="P";
++        size_t index;
++        if(role=="LI"){
++            if(!active_list){
++                auto list=create(document,"L");active_list=elements[list].object;append_ref(document_children,active_list);
++            }
++            auto list_it=std::find_if(elements.begin(),elements.end(),[&](const auto& e){return e.object==active_list;});
++            auto list_index=static_cast<size_t>(list_it-elements.begin());
++            auto item=create(active_list,"LI");append_ref(elements[list_index].children,elements[item].object);
++            index=create(elements[item].object,"LBody");append_ref(elements[item].children,elements[index].object);
++        }else{
++            active_list=0;index=create(document,role);append_ref(document_children,elements[index].object);
++        }
++        if(line.semantic_id)semantic.emplace(line.semantic_id,index);
++        return index;
++    };
+     for(auto& page:display.pages){
+-        std::string content,resources;
++        std::string content,resources,parents;
+         std::map<size_t,size_t> page_fonts;
++        const size_t page_id=p.add(),page_index=page_ids.size();page_ids.push_back(page_id);
++        size_t mcid=0;
+         for(auto& l:page.lines){
+-            content+="/Span << /ActualText <"+unicode_hex(l.logical_text,true)+"> >> BDC\n";
++            auto index=element_for(l);auto& tag=elements[index];
++            tag.children+="<< /Type /MCR /Pg "+ref(page_id)+" /MCID "+std::to_string(mcid)+" >> ";
++            append_ref(parents,tag.object);
++            // The structure role lives in StructElem/ParentTree. Use a
++            // neutral inline marked-content tag for each line's ActualText:
++            // paragraph tags inside a single show sequence can make text
++            // extractors insert spaces in a contextual Arabic glyph cluster.
++            content+="/Span << /MCID "+std::to_string(mcid++)+" /ActualText <"+unicode_hex(l.logical_text,true)+"> >> BDC\n";
+             for(auto& run:l.runs){
+                 auto [it,inserted]=fonts.try_emplace(run.font_path);auto& f=it->second;if(inserted){f.resource=fonts.size();f.object=p.add();}
+                 page_fonts[f.resource]=f.object;
+@@ -188,15 +229,22 @@ std::string pdf(const Document& doc,const DisplayIR& display){
+                 for(auto&g:run.glyphs)content+="1 0 0 1 "+number(g.x)+" "+number(g.y)+" Tm <"+hex16(f.cid(g))+"> Tj\n";
+                 content+="ET\n";
+             }
+-            content+="EMC\n";for(auto& r:l.rules)content+=number(r.x)+" "+number(r.y)+" "+number(r.width)+" "+number(r.height)+" re f\n";
++            for(auto& r:l.rules)content+=number(r.x)+" "+number(r.y)+" "+number(r.width)+" "+number(r.height)+" re f\n";
++            content+="EMC\n";
+         }
++        parent_nums+=std::to_string(page_index)+" ["+parents+"] ";
+         for(auto& [resource,obj]:page_fonts)resources+=" /F"+std::to_string(resource)+" "+ref(obj);
+-        auto stream=p.stream(std::move(content));page_ids.push_back(p.add("<< /Type /Page /Parent "+ref(pages)+" /MediaBox [0 0 "+number(page.width)+" "+number(page.height)+"] /Resources << /Font <<"+resources+" >> >> /Contents "+ref(stream)+" >>"));
++        auto stream=p.stream(std::move(content));
++        p.set(page_id,"<< /Type /Page /Parent "+ref(pages)+" /StructParents "+std::to_string(page_index)+" /Tabs /S /MediaBox [0 0 "+number(page.width)+" "+number(page.height)+"] /Resources << /Font <<"+resources+" >> >> /Contents "+ref(stream)+" >>");
+     }
+     for(auto& [path,d]:fonts)embed_font(p,path,d);
++    for(const auto& e:elements)p.set(e.object,"<< /Type /StructElem /S /"+e.role+" /P "+ref(e.parent)+" /K ["+e.children+"] >>");
++    p.set(document,"<< /Type /StructElem /S /Document /P "+ref(structure)+" /K ["+document_children+"] >>");
++    p.set(parent_tree,"<< /Nums ["+parent_nums+"] >>");
++    p.set(structure,"<< /Type /StructTreeRoot /K ["+ref(document)+"] /ParentTree "+ref(parent_tree)+" /ParentTreeNextKey "+std::to_string(page_ids.size())+" >>");
+     std::string kids;for(auto id:page_ids)kids+=ref(id)+" ";
+     p.set(pages,"<< /Type /Pages /Count "+std::to_string(page_ids.size())+" /Kids ["+kids+"] >>");
+-    p.set(catalog,"<< /Type /Catalog /Pages "+ref(pages)+" /Lang <"+unicode_hex(doc.language,true)+"> >>");
++    p.set(catalog,"<< /Type /Catalog /Pages "+ref(pages)+" /StructTreeRoot "+ref(structure)+" /MarkInfo << /Marked true >> /Lang <"+unicode_hex(doc.language,true)+"> >>");
+     auto info=p.add("<< /Title <"+unicode_hex(doc.title,true)+"> /Author <"+unicode_hex(doc.author,true)+"> /Producer (Quoinstone) >>");
+     return p.finish(catalog,info);
+ }
+diff --git a/quoinstone/document/tests/semantic_output_test.py b/quoinstone/document/tests/semantic_output_test.py
+index 527b8233bfeea1e2e96e5df8cbf0e3206a8cd818..074013def7c707c5caf0726b518b6445ad165101 100644
+--- a/quoinstone/document/tests/semantic_output_test.py
++++ b/quoinstone/document/tests/semantic_output_test.py
+@@ -4,6 +4,7 @@
+ Usage: python3 semantic_output_test.py /path/to/quoinlatex
+ """
+ import pathlib
++import re
+ import shutil
+ import subprocess
+ import sys
+@@ -61,8 +62,30 @@ with tempfile.TemporaryDirectory(prefix="quoin-semantic-") as tmp:
+             ("document.xhtml", "No headings")]
+     if shutil.which("pdfinfo"):
+         info = subprocess.check_output(["pdfinfo", str(paths["pdf"])], text=True)
+-        assert any(line.startswith("Tagged:") and line.split()[-1] == "no"
++        assert any(line.startswith("Tagged:") and line.split()[-1] == "yes"
+                    for line in info.splitlines()), info
++        structure = subprocess.check_output(["pdfinfo", "-struct", str(paths["pdf"])], text=True)
++        for role in ("Document", "H1", "H2", "L", "LI", "LBody"):
++            assert role in structure, structure
++    raw_pdf = paths["pdf"].read_bytes()
++    for token in (b"/StructTreeRoot", b"/ParentTree", b"/StructParents", b"/MCID", b"/ActualText"):
++        assert token in raw_pdf, token
++    # Verify the generated number-tree indices map each page MCID to a real
++    # structure element whose MCR points back to the same page and MCID.
++    pt_ref = re.search(rb"/ParentTree (\d+) 0 R", raw_pdf).group(1)
++    def pdf_object(ref):
++        return re.search(rb"(?m)^" + ref + rb" 0 obj\r?\n(.*?)\r?\nendobj", raw_pdf, re.S).group(1)
++    entries = dict(re.findall(rb"(\d+) \[([^]]*)\]", pdf_object(pt_ref)))
++    pages = re.findall(rb"(?m)^(\d+) 0 obj\r?\n<< /Type /Page /Parent .*?/StructParents (\d+) .*?/Contents (\d+) 0 R >>", raw_pdf)
++    assert entries and len(entries) == len(pages)
++    for page_ref, parent_key, content_ref in pages:
++        parents = re.findall(rb"(\d+) 0 R", entries[parent_key])
++        content = pdf_object(content_ref)
++        mcids = [int(n) for n in re.findall(rb"/MCID (\d+) /ActualText", content)]
++        assert mcids == list(range(len(parents)))
++        for index, element in enumerate(parents):
++            mcr = rb"/Pg " + page_ref + rb" 0 R /MCID " + str(index).encode() + rb"(?:\s|>)"
++            assert re.search(mcr, pdf_object(element)), (page_ref, index, element)
+     if shutil.which("pdftotext"):
+         text = subprocess.check_output(["pdftotext", str(paths["pdf"]), "-"], text=True)
+         assert all(word in text for word in ("First", "Alpha", "Beta", "Next")), text
+diff --git a/quoinstone/document/tests/typography_test.cpp b/quoinstone/document/tests/typography_test.cpp
+index 3df9d14c714d3d163b1e5875c8eb2b30bbd1043a..bf83e945b1ae20bc132d96c351f596db227dc0c6 100644
+--- a/quoinstone/document/tests/typography_test.cpp
++++ b/quoinstone/document/tests/typography_test.cpp
+@@ -54,6 +54,32 @@ int main() try {
+     auto neutral_runs = bidi_line(neutral);
+     covers(neutral, neutral_runs);
+     check(!neutral_runs.rtl, "neutral paragraph should default to LTR");
++    namespace ty=quoinstone::document::typography;
++    // The second visual line starts with Latin text, but must inherit
++    // the paragraph's first-strong RTL base level.
++    const std::string wrapped="אבג Latin 123";
++    ty::BidiParagraph paragraph(wrapped,10);
++    auto tail=paragraph.line(10+wrapped.find("Latin"),9);
++    check(tail.rtl,"wrapped line changed paragraph direction");
++    check(tail.runs.front().start>=10+wrapped.find("Latin"),"line byte offsets not absolute");
++    check(!bidi_line("Latin 123").rtl,"standalone line sanity");
++    auto has_break=[](const auto& points,size_t byte,bool hyphen){
++        for(const auto& p:points)if(p.offset==byte&&p.hyphen==hyphen)return true;
++        return false;
++    };
++    check(has_break(ty::break_opportunities("漢字","ja"),3,false),"CJK break missing");
++    check(!has_break(ty::break_opportunities("A\xCC\x81 B","ja"),1,false),"combining mark split");
++    check(!has_break(ty::break_opportunities("A\xC2\xA0" "B","ja"),3,false),"NBSP split");
++    check(has_break(ty::break_opportunities("ab\xC2\xAD" "cd","ja"),4,true),"soft hyphen missing");
++    bool forced=false;
++    for(auto p:ty::break_opportunities("a\xE2\x80\xA8" "b","ja"))forced|=p.offset==4&&p.mandatory;
++    check(forced,"Unicode mandatory line break missing");
++    auto english=ty::break_opportunities("hyphenation","en");
++    auto other=ty::break_opportunities("hyphenation","zz");
++    bool dictionary=false;for(auto p:english)dictionary|=p.hyphen;
++    check(dictionary,"bundled English Liang patterns not applied");
++    for(auto p:other)check(!p.hyphen,"guessed foreign word hyphenation");
++    check(ty::preferred_font_names("ja",HB_SCRIPT_HAN)!=ty::preferred_font_names("ko",HB_SCRIPT_HAN),"font locale not reflected");
+     bool invalid = false;
+     try { (void)bidi_line(std::string("\xC0\x80", 2)); }
+     catch (const std::runtime_error&) { invalid = true; }
+diff --git a/quoinstone/document/typography.cpp b/quoinstone/document/typography.cpp
+index 3ded2a1a8d33312392d6858d83c8b1e543c2cbb4..d3321dfb8e518b72a101beffaa63060069ef1672 100644
+--- a/quoinstone/document/typography.cpp
++++ b/quoinstone/document/typography.cpp
+@@ -4,6 +4,19 @@
+ #include <utf8proc.h>
+ #include <limits>
+ #include <stdexcept>
++#include <algorithm>
++#include <map>
++#include <set>
++#include <fstream>
++#include <filesystem>
++#include <cstdlib>
++#include <sstream>
++#include <postscript/dvi.hpp>
++#include "../core/hyphenation.h"
++#ifdef QUOINSTONE_HAS_ICU
++#include <unicode/ubrk.h>
++#include <unicode/utext.h>
++#endif
+ 
+ namespace quoinstone::document::typography {
+ namespace {
+@@ -28,48 +41,61 @@ Font open_font(const char* path, int scale) {
+     return font;
+ }
+ 
+-BidiLine bidi_line(std::string_view text) {
+-    if (text.empty()) return {{}, false};
+-    if (text.size() > static_cast<std::size_t>(std::numeric_limits<SBInteger>::max()))
+-        throw std::length_error("bidi line is too long");
+-    // Validate UTF-8 before passing it to SheenBidi. Its UTF-8 run offsets
+-    // are already byte offsets, including for non-BMP characters.
+-    for (std::size_t offset = 0; offset < text.size();) {
+-        utf8proc_int32_t code;
+-        offset += decode(text, offset, code);
++struct BidiParagraph::Impl {
++    using Algorithm=std::unique_ptr<const _SBAlgorithm,decltype(&SBAlgorithmRelease)>;
++    using Paragraph=std::unique_ptr<const _SBParagraph,decltype(&SBParagraphRelease)>;
++    std::string text;
++    std::size_t base;
++    Algorithm algorithm{nullptr,SBAlgorithmRelease};
++    std::vector<Paragraph> paragraphs;
++    Impl(std::string_view input,std::size_t start):text(input),base(start){
++        if(text.size()>static_cast<std::size_t>(std::numeric_limits<SBInteger>::max())||
++           text.size()>std::numeric_limits<std::size_t>::max()-base)
++            throw std::length_error("bidi paragraph too long");
++        for(std::size_t i=0;i<text.size();){utf8proc_int32_t cp;i+=decode(text,i,cp);}
++        if(text.empty())return;
++        SBCodepointSequence sequence{SBStringEncodingUTF8,text.data(),text.size()};
++        algorithm.reset(SBAlgorithmCreate(&sequence));
++        if(!algorithm)throw std::runtime_error("Unicode bidi resolution failed");
++        for(std::size_t offset=0;offset<text.size();){
++            Paragraph paragraph(SBAlgorithmCreateParagraph(algorithm.get(),offset,text.size()-offset,SBLevelDefaultLTR),SBParagraphRelease);
++            if(!paragraph)throw std::runtime_error("Unicode bidi paragraph resolution failed");
++            auto length=SBParagraphGetLength(paragraph.get());
++            if(!length||length>text.size()-offset)throw std::runtime_error("invalid Unicode bidi paragraph");
++            paragraphs.push_back(std::move(paragraph));offset+=length;
++        }
+     }
+-    const SBCodepointSequence sequence{SBStringEncodingUTF8, text.data(), text.size()};
+-    std::unique_ptr<const _SBAlgorithm, decltype(&SBAlgorithmRelease)>
+-        algorithm(SBAlgorithmCreate(&sequence), SBAlgorithmRelease);
+-    if (!algorithm) throw std::runtime_error("Unicode bidi resolution failed");
+-
+-    BidiLine line{{}, false};
+-    for (std::size_t offset = 0; offset < text.size();) {
+-        std::unique_ptr<const _SBParagraph, decltype(&SBParagraphRelease)> paragraph(
+-            SBAlgorithmCreateParagraph(algorithm.get(), offset, text.size() - offset, SBLevelDefaultLTR),
+-            SBParagraphRelease);
+-        if (!paragraph) throw std::runtime_error("Unicode bidi paragraph resolution failed");
+-        const auto length = SBParagraphGetLength(paragraph.get());
+-        if (!length || length > text.size() - offset)
+-            throw std::runtime_error("invalid Unicode bidi paragraph");
+-        if (!offset) line.rtl = (SBParagraphGetBaseLevel(paragraph.get()) & 1) != 0;
+-        std::unique_ptr<const _SBLine, decltype(&SBLineRelease)> visual(
+-            SBParagraphCreateLine(paragraph.get(), offset, length), SBLineRelease);
+-        if (!visual) throw std::runtime_error("Unicode bidi line resolution failed");
+-        const auto count = SBLineGetRunCount(visual.get());
+-        const auto* runs = SBLineGetRunsPtr(visual.get());
+-        if (count && !runs) throw std::runtime_error("invalid Unicode bidi runs");
+-        for (SBUInteger i = 0; i < count; ++i) {
+-            const auto& run = runs[i];
+-            if (run.offset < offset || run.offset > offset + length ||
+-                run.length > offset + length - run.offset)
+-                throw std::runtime_error("invalid Unicode bidi run");
+-            line.runs.push_back({run.offset, run.length, (run.level & 1) != 0});
++};
++BidiParagraph::BidiParagraph(std::string_view text,std::size_t base):impl_(std::make_unique<Impl>(text,base)){}
++BidiParagraph::~BidiParagraph()=default;
++BidiLine BidiParagraph::line(std::size_t start,std::size_t length)const{
++    const auto& p=*impl_;
++    if(start<p.base||start-p.base>p.text.size()||length>p.text.size()-(start-p.base))
++        throw std::out_of_range("bidi line outside paragraph");
++    BidiLine result{{},false};
++    if(!length)return result;
++    const auto first=start-p.base,last=first+length;
++    auto boundary=[&](size_t offset){return offset==p.text.size()||(static_cast<unsigned char>(p.text[offset])&0xc0)!=0x80;};
++    if(!boundary(first)||!boundary(last))throw std::invalid_argument("bidi line splits UTF-8 scalar");
++    for(std::size_t offset=0;const auto& paragraph:p.paragraphs){
++        auto end=offset+SBParagraphGetLength(paragraph.get());
++        auto a=std::max(offset,first),z=std::min(end,last);
++        offset=end;
++        if(a>=z)continue;
++        if(result.runs.empty())result.rtl=(SBParagraphGetBaseLevel(paragraph.get())&1)!=0;
++        std::unique_ptr<const _SBLine,decltype(&SBLineRelease)> visual(SBParagraphCreateLine(paragraph.get(),a,z-a),SBLineRelease);
++        if(!visual)throw std::runtime_error("Unicode bidi line resolution failed");
++        auto count=SBLineGetRunCount(visual.get());auto runs=SBLineGetRunsPtr(visual.get());
++        if(count&&!runs)throw std::runtime_error("invalid Unicode bidi runs");
++        for(SBUInteger i=0;i<count;++i){
++            const auto& r=runs[i];
++            if(r.offset<a||r.offset>z||r.length>z-r.offset)throw std::runtime_error("invalid Unicode bidi run");
++            result.runs.push_back({p.base+r.offset,r.length,(r.level&1)!=0});
+         }
+-        offset += length;
+     }
+-    return line;
++    return result;
+ }
++BidiLine bidi_line(std::string_view text){return BidiParagraph(text).line(0,text.size());}
+ 
+ std::vector<std::size_t> grapheme_boundaries(std::string_view text) {
+     if (text.empty()) return {0};
+@@ -86,4 +112,136 @@ std::vector<std::size_t> grapheme_boundaries(std::string_view text) {
+     return result;
+ }
+ 
++namespace {
++std::string base_language(std::string_view language){
++    std::string lang;
++    for(unsigned char c:language){
++        if(c=='-'||c=='_')break;
++        if(c>='A'&&c<='Z')c+=32;
++        if(c<'a'||c>'z')return {};
++        lang+=char(c);
++    }
++    return lang;
++}
++bool alphabetic(utf8proc_int32_t c){
++    auto cat=utf8proc_category(c);
++    return cat>=UTF8PROC_CATEGORY_LU&&cat<=UTF8PROC_CATEGORY_LO;
++}
++std::string patterns(std::string_view language){
++    auto lang=base_language(language);
++    if(lang.empty())return {};
++    std::filesystem::path path;
++    bool plain=false;
++    if(const char* root=std::getenv("QUOINSTONE_HYPHEN_PATTERNS")){
++        path=std::filesystem::path(root)/(lang+".patterns");
++        if(!std::filesystem::is_regular_file(path))return {};
++    }else if(lang=="en"){
++        path=postscript::bundled_texlib()/"hyphen.tex";plain=true;
++    }else return {};
++    std::ifstream in(path,std::ios::binary|std::ios::ate);
++    if(!in)return {};
++    auto size=in.tellg();
++    if(size<0||size>4*1024*1024)throw std::runtime_error("hyphenation pattern file too large");
++    std::string data(static_cast<size_t>(size),'\0');in.seekg(0);
++    if(!in.read(data.data(),size))throw std::runtime_error("cannot read hyphenation patterns");
++    // Strip TeX comments and extract only the bundled Plain patterns group.
++    std::string clean;bool comment=false;
++    for(char c:data){if(c=='\n'){comment=false;clean+=c;}else if(c=='%'&&plain)comment=true;else if(!comment)clean+=c;}
++    if(!plain)return clean;
++    auto a=clean.find("\\patterns{");
++    if(a==std::string::npos)throw std::runtime_error("missing Plain hyphenation patterns");
++    a+=10;auto z=clean.find('}',a);
++    if(z==std::string::npos)throw std::runtime_error("unterminated Plain hyphenation patterns");
++    return clean.substr(a,z-a);
++}
++void add_hyphenation(std::string_view text,std::string_view language,std::map<size_t,bool>& breaks){
++    auto lang=base_language(language);auto data=patterns(language);
++    if(data.empty())return;
++    // Cache one exact pattern model per worker; a changed file content or
++    // language always invalidates the model, with no global mutable object.
++    struct Cached {std::string lang,data;std::unique_ptr<quotex::Hyphenator> model;};
++    static thread_local Cached current;
++    if(!current.model||current.lang!=lang||current.data!=data){
++        auto model=std::make_unique<quotex::Hyphenator>();
++        if(!model->load_patterns(lang,data))throw std::runtime_error("invalid hyphenation patterns for "+lang);
++        current={lang,std::move(data),std::move(model)};
++    }
++    for(size_t a=0,z=0;z<=text.size();){
++        utf8proc_int32_t cp=0;size_t len=z<text.size()?decode(text,z,cp):0;
++        if(len&&alphabetic(cp)){z+=len;continue;}
++        if(z>a){
++            std::string word(text.substr(a,z-a));
++            // ASCII case folding preserves byte offsets; non-ASCII is left
++            // unchanged since mappings can change encoded length.
++            for(char& c:word)if(c>='A'&&c<='Z')c=char(c+32);
++            for(auto at:current.model->hyphenate(word,lang))
++                if(at>0&&static_cast<size_t>(at)<word.size())breaks.try_emplace(a+static_cast<size_t>(at),true);
++        }
++        if(!len)break;
++        z+=len;a=z;
++    }
++}
++}
++std::vector<BreakOpportunity> break_opportunities(std::string_view text,std::string_view language){
++    const auto graphemes=grapheme_boundaries(text);
++    std::map<size_t,bool> breaks{{0,false},{text.size(),false}};
++    std::set<size_t> mandatory;
++#ifdef QUOINSTONE_HAS_ICU
++    if(text.size()>static_cast<size_t>(std::numeric_limits<int32_t>::max()))throw std::length_error("line break input too long");
++    UErrorCode status=U_ZERO_ERROR;
++    const std::string locale(language);
++    std::unique_ptr<UBreakIterator,decltype(&ubrk_close)> iterator(ubrk_open(UBRK_LINE,locale.c_str(),nullptr,0,&status),ubrk_close);
++    if(U_FAILURE(status)||!iterator)throw std::runtime_error("ICU line-boundary iterator failed");
++    UText utf8=UTEXT_INITIALIZER;
++    struct Close{UText* text;~Close(){utext_close(text);}} close{&utf8};
++    utext_openUTF8(&utf8,text.data(),static_cast<int64_t>(text.size()),&status);
++    ubrk_setUText(iterator.get(),&utf8,&status);
++    if(U_FAILURE(status))throw std::runtime_error("ICU UTF-8 line boundaries failed");
++    for(int32_t offset=ubrk_first(iterator.get());offset!=UBRK_DONE;offset=ubrk_next(iterator.get()))
++        if(offset>0&&static_cast<size_t>(offset)<text.size()){
++            auto at=static_cast<size_t>(offset);breaks.emplace(at,false);
++            if(ubrk_getRuleStatus(iterator.get())>=UBRK_LINE_HARD)mandatory.insert(at);
++        }
++#else
++    // Conservative fallback: common breakable whitespace, visible hyphens
++    // and CJK ideographic adjacency only. No UAX #14 completeness claim.
++    auto ideographic=[](int32_t c){return (c>=0x3400&&c<=0x9fff)||(c>=0x20000&&c<=0x323af);};
++    for(size_t i=0;i<text.size();){
++        utf8proc_int32_t cp,next=0;auto len=decode(text,i,cp);auto z=i+len;
++        if(z<text.size())decode(text,z,next);
++        if(cp=='\n'||cp==0x2028||cp==0x2029){breaks.try_emplace(z,false);mandatory.insert(z);}
++        if(cp==' '||cp=='\t'||cp=='-'||cp==0x200b||cp==0x2010||
++           (ideographic(cp)&&ideographic(next)))breaks.try_emplace(z,false);
++        i=z;
++    }
++#endif
++    // Explicit discretionary soft hyphens are not ordinary punctuation.
++    for(size_t i=0;i<text.size();){utf8proc_int32_t cp;auto len=decode(text,i,cp);i+=len;
++        if(cp==0xad&&i<text.size())breaks[i]=true;}
++    add_hyphenation(text,language,breaks);
++    std::vector<BreakOpportunity> result;
++    for(auto [offset,hyphen]:breaks)
++        if(std::binary_search(graphemes.begin(),graphemes.end(),offset))result.push_back({offset,hyphen&&!mandatory.contains(offset),mandatory.contains(offset)});
++    return result;
++}
++std::vector<std::string> preferred_font_names(std::string_view language,hb_script_t script){
++    const auto lang=base_language(language);
++    if(script==HB_SCRIPT_HAN){
++        if(lang=="ja")return {"CJKjp","SansJP"};
++        if(lang=="ko")return {"CJKkr","SansKR"};
++        if(lang=="zh"){
++            std::string locale(language);
++            for(char& c:locale){if(c>='A'&&c<='Z')c=char(c+32);if(c=='_')c='-';}
++            if(locale.find("-hk")!=std::string::npos)return {"CJKhk","SansHK","CJKtc","SansTC","CJKsc","SansSC"};
++            if(locale.find("-hant")!=std::string::npos||locale.find("-tw")!=std::string::npos)
++                return {"CJKtc","SansTC","CJKhk","SansHK","CJKsc","SansSC"};
++            return {"CJKsc","SansSC","CJKtc","SansTC"};
++        }
++    }
++    if(script==HB_SCRIPT_ARABIC)return {"NotoSansArabic","NotoNaskhArabic"};
++    if(script==HB_SCRIPT_HEBREW)return {"NotoSansHebrew"};
++    if(script==HB_SCRIPT_DEVANAGARI)return {"NotoSansDevanagari"};
++    return {};
++}
++
+ }
+diff --git a/quoinstone/document/typography.hpp b/quoinstone/document/typography.hpp
+index 9d5c39dd93322dceb36914a304e8c3391bcb1c7a..247e939102351f897734d8fe8b12c93ab30270a4 100644
+--- a/quoinstone/document/typography.hpp
++++ b/quoinstone/document/typography.hpp
+@@ -3,6 +3,7 @@
+ #include <hb.h>
+ #include <memory>
+ #include <string_view>
++#include <string>
+ #include <vector>
+ 
+ namespace quoinstone::document::typography {
+@@ -19,6 +20,21 @@ struct BidiLine {
+     bool rtl;
+ };
+ BidiLine bidi_line(std::string_view text);
++// Resolves paragraph embedding levels once, then applies line-specific
++// reordering to arbitrary wrapped lines. Offsets are document byte offsets.
++class BidiParagraph {
++    struct Impl;
++    std::unique_ptr<Impl> impl_;
++public:
++    explicit BidiParagraph(std::string_view text, std::size_t base=0);
++    ~BidiParagraph();
++    BidiParagraph(const BidiParagraph&)=delete;
++    BidiParagraph& operator=(const BidiParagraph&)=delete;
++    BidiLine line(std::size_t start, std::size_t length) const;
++};
++struct BreakOpportunity { std::size_t offset; bool hyphen; bool mandatory=false; };
++std::vector<BreakOpportunity> break_opportunities(std::string_view text,std::string_view language);
++std::vector<std::string> preferred_font_names(std::string_view language, hb_script_t script);
+ std::vector<std::size_t> grapheme_boundaries(std::string_view text);
+ 
+ }
+diff --git a/quoinstone/include/quoinstone/document.hpp b/quoinstone/include/quoinstone/document.hpp
+index 4b6ad7c13957696fc7b651497f657b79824bcc50..486c776f0800a297b9623fb7042bf8161116fb6a 100644
+--- a/quoinstone/include/quoinstone/document.hpp
++++ b/quoinstone/include/quoinstone/document.hpp
+@@ -40,7 +40,7 @@ struct Options {
+ struct Glyph { unsigned id; double x,y,advance; std::string logical; };
+ struct GlyphRun { std::string font_path; double size; std::vector<Glyph> glyphs; };
+ struct Rule { double x,y,width,height; };
+-struct DisplayLine { std::string logical_text; std::vector<GlyphRun> runs; std::vector<Rule> rules; };
++struct DisplayLine { std::string logical_text; std::vector<GlyphRun> runs; std::vector<Rule> rules; std::size_t semantic_id=0; std::string semantic_role="P"; };
+ struct DisplayPage { double width,height; std::vector<DisplayLine> lines; };
+ struct DisplayIR { std::vector<DisplayPage> pages; };
+ struct Result {

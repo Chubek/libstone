@@ -1,0 +1,12 @@
+# Verification report
+
+Base: `48804db66e80ecd0348db6cbc50268113c03dad8` (master).
+
+- **Modern CMake (Debug, GCC 14.2, CMake 3.31.6, ICU 76.1, CCAMR and Xtl enabled): 23/23 CTests passed.** Includes all 18 original registered tests, 4 new C++ regression executables and the newly registered semantic-output regression. Tests cover actual CLI and C++/C APIs.
+- **Standalone QuoinPS (Release, Type1 OFF): 25/25 CTests passed.** Independent PDF rendering checks passed.
+- **Standalone QuoinPS (Release, Type1 ON): 25/25 CTests passed.** Actual Type1 font fixture bytes separately tested; installation, relocated CMake consumer and CLI PDF/arithmetic checks passed. The release script was edited concurrently in an unrelated branch of its conditional while the validation ran; an EOF parse error occurred only after the script printed its final success message. The final script passes `sh -n`. GitHub Actions was not triggered remotely.
+- **POSIX Makefile entry point (GNU Make, no ICU):** all five CLI aliases/tools built; all 8 native regression executables and 5 Python CLI scripts in `make test` passed. This run reused the Xtl static library from the CMake build and used `-O0` for C++ to shorten testing. The ICU-free Unicode fallback was tested. CI specifies fresh builds.
+- **Installed SDK:** clean CMake external consumer and all installed CLI aliases passed. The modern release consumer also compiled independent mixed C/C++ sources against a relocated package prefix and generated valid text/PDF with the installed CLI; `pdfinfo` passed.
+- **Limited differential/independent conformance checks:** 8 passed, 2 skipped (`xmllint` and `qpdf` unavailable), zero failures. Reference pdfTeX and pdfLaTeX formats were constructed using the installed reference engine binaries. PDF Poppler extraction and PostScript Ghostscript rendering passed. This does not constitute visual or language-level conformance.
+- **Application:** five patches replayed sequentially against exact base blobs in a fresh temporary Git repository; every final byte and executable mode matched the edited working tree. `apply.sh --check-only` and the complete apply script both succeeded on a separately reset base-blob fixture. Patch SHA-256 values are in `SHA256SUMS` and `manifest.json`.
+- **No push or remote CI run.** The full monorepo and optional legacy DomTeX, QMR and TTyPack REPL builds were not verified. The historical TTyPack source no longer exists at its expected vendor path; explicit REPL enablement fails with an actionable diagnostic and the standalone default is OFF.
