@@ -1,0 +1,985 @@
+diff --git a/leadstone/TTyPack/docs/manual/04-terminal-emulation.md b/leadstone/TTyPack/docs/manual/04-terminal-emulation.md
+index 5e9977353172eb97ee64afa237616d604ce798ac..bd282d7e83682230fb39471e64be87d391ae4b3b 100644
+--- a/leadstone/TTyPack/docs/manual/04-terminal-emulation.md
++++ b/leadstone/TTyPack/docs/manual/04-terminal-emulation.md
+@@ -82,3 +82,51 @@ encodes text and substitutes malformed UTF-8 in each event.
+ `PuppetTools` synthesizes key and mouse input and can wait for text in its
+ print transcript. `Fuzz` generates valid and invalid escape streams for parser
+ and renderer stress tests.
++
++### Kitty keyboard protocol
++
++Include `<TTyTk/TTyTk-KittyProto.hpp>` (also exported by `TTyTk.hpp`).
++The dedicated `ttytk::kitty` namespace shares the original `input::Key` type
++and codec with `InputProto`; mouse and bracketed paste remain in InputProto.
++Image transmission remains in ImageProto.
++
++```cpp
++namespace k = ttytk::kitty;
++auto request = k::probe_request();  // write to terminal, then collect replies
++k::Probe probe;
++ttytk::Automaton parser;
++parser.on_csi = [&](std::string_view body) {
++    if (probe.observe_csi(body)) return;
++    if (auto key = k::decode_csi_body(body); key) {
++        // Dispatch key.value(); other CSI reports belong to other handlers.
++    }
++};
++// Feed reads incrementally: parser.feed(bytes);
++// Once the probe reports Supported, write:
++auto enter = k::push_flags(k::Disambiguate | k::ReportEvents | k::AllKeys);
++auto leave = k::pop_flags().value(); // write before leaving the same screen
++```
++
++The example requires Automaton's header as well. Use read/write on the
++appropriate TTY with noncanonical input and no echo. Handle timeouts,
++partial writes and cleanup in the application: these builders have no
++terminal side effects, and the probe does not consume keyboard events.
++A zero flags reply still means supported; primary device attributes
++arriving without a preceding keyboard reply mean unsupported.
++No response leaves the probe pending. Do not mix independent DA probes.
++
++The codec understands complete CSI-u reports, alternate key identities,
++associated text, legacy CSI/SS3 functional keys, and single UTF-8 scalar
++inputs. Pass `FunctionalForm::EnhancedCsi` to encode_key to emit CSI rather
++than SS3 for unmodified F1/F2/F4. It rejects malformed fields, overflowed parameters, invalid
++Unicode and control characters in associated text. The maximum accepted
++keyboard report length is 4096 bytes; the framing parser may impose a
++smaller limit. The codec is not a full terminal input policy: raw legacy
++Ctrl/Alt interpretation and incomplete ESC timeouts are left to callers.
++Flag combinations are not restricted by the builders (associated text
++requires AllKeys for specified behavior). `ModeCommand` parses app-to-terminal
++commands, while `decode_flags_reply` handles terminal-to-app replies.
++Never treat a reply as a keyboard event. Select features explicitly;
++push and pop in the same main or alternate screen.
++
++See the [Kitty keyboard protocol specification](https://sw.kovidgoyal.net/kitty/keyboard-protocol/).
+diff --git a/leadstone/TTyPack/include/TTyTk.hpp b/leadstone/TTyPack/include/TTyTk.hpp
+index 7f79539cd7ac603e4cc8ac80ee816bc4d1fca1a9..5d57562f26b76207805b10f384cb8bdfa85a7e7f 100644
+--- a/leadstone/TTyPack/include/TTyTk.hpp
++++ b/leadstone/TTyPack/include/TTyTk.hpp
+@@ -20,6 +20,7 @@
+ #include <TTyTk/TTyTk-IPCTools.hpp>
+ #include <TTyTk/TTyTk-ImageProto.hpp>
+ #include <TTyTk/TTyTk-InputProto.hpp>
++#include <TTyTk/TTyTk-KittyProto.hpp>
+ #include <TTyTk/TTyTk-JobControl.hpp>
+ #include <TTyTk/TTyTk-KeyListener.hpp>
+ #include <TTyTk/TTyTk-LineEdit.hpp>
+diff --git a/leadstone/TTyPack/include/TTyTk/TTyTk-InputProto.hpp b/leadstone/TTyPack/include/TTyTk/TTyTk-InputProto.hpp
+index df46b7a378cef998f64bffd5cda545e453aa9a17..816afc03e0bdd7dfbb55689df9b07572ab9e5382 100644
+--- a/leadstone/TTyPack/include/TTyTk/TTyTk-InputProto.hpp
++++ b/leadstone/TTyPack/include/TTyTk/TTyTk-InputProto.hpp
+@@ -2,6 +2,7 @@
+ 
+ #include <TTyTk/TTyTk-Core.hpp>
+ #include <TTyTk/TTyTk-Automaton.hpp>
++#include <TTyTk/TTyTk-KittyProto.hpp>
+ 
+ #include <array>
+ #include <charconv>
+@@ -14,17 +15,6 @@
+ 
+ namespace ttytk::input {
+ 
+-/** @brief A decoded keyboard report with Kitty modifier bits and optional alternate keys. */
+-struct Key {
+-    char32_t codepoint{};
+-    unsigned modifiers{};
+-    /** @brief 1 for press, 2 for repeat, 3 for release. */
+-    unsigned event_type{1};
+-    std::optional<char32_t> shifted{};
+-    std::optional<char32_t> base_layout{};
+-    std::u32string text{};
+-};
+-
+ struct Mouse {
+     /** @brief SGR button code without modifiers or motion (3 means no button for motion). */
+     unsigned button{};
+@@ -52,119 +42,8 @@ inline constexpr std::string_view paste_end{"\x1B[201~"};
+ inline constexpr unsigned mouse_button_mask = 3U | 64U | 128U;
+ inline constexpr unsigned mouse_modifier_mask = 4U | 8U | 16U;
+ 
+-[[nodiscard]] inline auto number(const std::string_view text, unsigned& value) -> bool {
+-    if (text.empty()) return false;
+-    const auto converted = std::from_chars(text.data(), text.data() + text.size(), value);
+-    return converted.ec == std::errc{} && converted.ptr == text.data() + text.size();
+-}
+-
+-[[nodiscard]] inline auto take(std::string_view& text, const char delimiter) -> std::string_view {
+-    const auto separator = text.find(delimiter);
+-    const auto first = text.substr(0, separator);
+-    text = separator == std::string_view::npos ? std::string_view{} : text.substr(separator + 1);
+-    return first;
+-}
+-
+-[[nodiscard]] inline auto scalar(const char32_t value) -> bool {
+-    return value <= 0x10FFFFU && !(value >= 0xD800U && value <= 0xDFFFU);
+-}
+-
+-[[nodiscard]] inline auto codepoint(const std::string_view text, char32_t& value) -> bool {
+-    unsigned parsed{};
+-    if (!number(text, parsed) || !scalar(static_cast<char32_t>(parsed))) return false;
+-    value = static_cast<char32_t>(parsed);
+-    return true;
+-}
+-
+-[[nodiscard]] inline auto text_codepoint(const char32_t value) -> bool {
+-    return scalar(value) && value >= 0x20U && !(value >= 0x7FU && value <= 0x9FU);
+-}
+-
+-struct FunctionalKey {
+-    char32_t code;
+-    unsigned parameter;
+-    char final;
+-};
+-
+-// Kitty's legacy functional wire forms. Private-use values are the normalized
+-// key identities exposed to applications regardless of the wire spelling.
+-inline constexpr std::array functional_keys{
+-    FunctionalKey{57348, 2, '~'}, FunctionalKey{57349, 3, '~'},
+-    FunctionalKey{57350, 1, 'D'}, FunctionalKey{57351, 1, 'C'},
+-    FunctionalKey{57352, 1, 'A'}, FunctionalKey{57353, 1, 'B'},
+-    FunctionalKey{57354, 5, '~'}, FunctionalKey{57355, 6, '~'},
+-    FunctionalKey{57356, 1, 'H'}, FunctionalKey{57357, 1, 'F'},
+-    FunctionalKey{57364, 1, 'P'}, FunctionalKey{57365, 1, 'Q'},
+-    FunctionalKey{57366, 13, '~'}, FunctionalKey{57367, 1, 'S'},
+-    FunctionalKey{57368, 15, '~'}, FunctionalKey{57369, 17, '~'},
+-    FunctionalKey{57370, 18, '~'}, FunctionalKey{57371, 19, '~'},
+-    FunctionalKey{57372, 20, '~'}, FunctionalKey{57373, 21, '~'},
+-    FunctionalKey{57374, 23, '~'}, FunctionalKey{57375, 24, '~'},
+-    FunctionalKey{57356, 7, '~'}, FunctionalKey{57357, 8, '~'},
+-    FunctionalKey{57364, 11, '~'}, FunctionalKey{57365, 12, '~'},
+-    FunctionalKey{57367, 14, '~'}, FunctionalKey{57363, 29, '~'}
+-};
+-
+-[[nodiscard]] inline auto decode_modifiers(std::string_view field, Key& key) -> bool {
+-    const auto has_event = field.find(':') != std::string_view::npos;
+-    unsigned encoded{};
+-    if (!number(take(field, ':'), encoded) || encoded == 0) return false;
+-    key.modifiers = encoded - 1;
+-    return !has_event ||
+-           (number(field, key.event_type) && key.event_type >= 1 && key.event_type <= 3);
+-}
+-
+-[[nodiscard]] inline auto decode_key(std::string_view parameters) -> Result<Event> {
+-    const Error invalid{2, "invalid CSI u sequence"};
+-    auto keys = take(parameters, ';');
+-    auto modifier_field = take(parameters, ';');
+-    Key key;
+-    if (keys.ends_with(':')) return invalid;
+-    if (!codepoint(take(keys, ':'), key.codepoint)) return invalid;
+-    const bool has_base_layout = keys.find(':') != std::string_view::npos;
+-    const auto shifted = take(keys, ':');
+-    char32_t code{};
+-    if (!shifted.empty()) {
+-        if (!codepoint(shifted, code)) return invalid;
+-        key.shifted = code;
+-    }
+-    if (has_base_layout) {
+-        if (!codepoint(keys, code)) return invalid;
+-        key.base_layout = code;
+-    }
+-    if (!modifier_field.empty() && !decode_modifiers(modifier_field, key)) return invalid;
+-    if (!parameters.empty()) {
+-        if (parameters.back() == ':') return invalid;
+-        do {
+-            if (!codepoint(take(parameters, ':'), code) || !text_codepoint(code)) return invalid;
+-            key.text.push_back(code);
+-        } while (!parameters.empty());
+-    }
+-    return Event{std::move(key)};
+-}
+-
+-[[nodiscard]] inline auto decode_functional(std::string_view parameters,
+-                                             const char final) -> Result<Event> {
+-    if (parameters.empty() && final == 'Z') return Event{Key{U'\t', 1}};
+-    unsigned number_field = 1;
+-    Key key;
+-    if (!parameters.empty()) {
+-        const bool has_modifiers = parameters.find(';') != std::string_view::npos;
+-        if (!number(take(parameters, ';'), number_field) ||
+-            (has_modifiers && !decode_modifiers(parameters, key))) {
+-            return Error{2, "invalid functional key sequence"};
+-        }
+-    } else if (final == '~') {
+-        return Error{2, "missing functional key number"};
+-    }
+-    for (const auto& entry : functional_keys) {
+-        if (entry.parameter == number_field && entry.final == final) {
+-            key.codepoint = entry.code;
+-            return Event{std::move(key)};
+-        }
+-    }
+-    return Error{1, "unsupported input sequence"};
+-}
++using kitty::detail::number;
++using kitty::detail::take;
+ 
+ }  // namespace detail
+ 
+@@ -173,22 +52,6 @@ inline constexpr std::array functional_keys{
+  */
+ [[nodiscard]] inline auto decode_seq(const std::string_view sequence) -> Result<Event> {
+     constexpr std::string_view csi{"\x1B["};
+-    if (sequence.size() == 1) {
+-        switch (sequence.front()) {
+-        case '\t': case '\r': case '\x1B': case '\x7F':
+-            return Event{Key{static_cast<char32_t>(sequence.front())}};
+-        case '\b': return Event{Key{U'\x7F'}};
+-        default: break;
+-        }
+-    }
+-    const auto scalar = ttytk::detail::decode_utf8_scalar(sequence, 0);
+-    if (scalar.valid && scalar.length == sequence.size() && detail::text_codepoint(scalar.value)) {
+-        return Event{Key{scalar.value}};
+-    }
+-    if (sequence.size() == 3 && sequence.starts_with("\x1BO")) {
+-        if (sequence.back() == 'R') return Event{Key{57366}};
+-        return detail::decode_functional({}, sequence.back());
+-    }
+     if (sequence.starts_with(detail::paste_start)) {
+         const auto payload = sequence.substr(detail::paste_start.size());
+         const auto end = payload.find(detail::paste_end);
+@@ -199,80 +62,35 @@ inline constexpr std::array functional_keys{
+     }
+     const auto prefix = sequence.starts_with(csi) ? csi.size() :
+                         sequence.starts_with('\x9B') ? 1U : 0U;
+-    if (prefix == 0 || sequence.size() <= prefix) {
+-        return Error{1, "unsupported input sequence"};
+-    }
+-    const auto body = sequence.substr(prefix);
+-    const auto final = body.back();
+-    auto parameters = body.substr(0, body.size() - 1);
+-    if (final == 'u') return detail::decode_key(parameters);
+-    if ((final == 'M' || final == 'm') && parameters.starts_with('<')) {
+-        parameters.remove_prefix(1);
+-        unsigned encoded{}, x{}, y{};
+-        if (!detail::number(detail::take(parameters, ';'), encoded) || encoded >= 192 ||
+-            !detail::number(detail::take(parameters, ';'), x) || x == 0 ||
+-            !detail::number(parameters, y) || y == 0) {
+-            return Error{3, "invalid SGR mouse sequence"};
+-        }
+-        const auto button = encoded & detail::mouse_button_mask;
+-        const bool motion = (encoded & 32U) != 0;
+-        if ((button == 3 && !motion) || (motion && final != 'M')) {
+-            return Error{3, "invalid SGR mouse button"};
++    if (prefix != 0 && sequence.size() > prefix) {
++        const auto body = sequence.substr(prefix);
++        const auto final = body.back();
++        auto parameters = body.substr(0, body.size() - 1);
++        if ((final == 'M' || final == 'm') && parameters.starts_with('<')) {
++            parameters.remove_prefix(1);
++            unsigned encoded{}, x{}, y{};
++            if (!detail::number(detail::take(parameters, ';'), encoded) || encoded >= 192 ||
++                !detail::number(detail::take(parameters, ';'), x) || x == 0 ||
++                !detail::number(parameters, y) || y == 0) {
++                return Error{3, "invalid SGR mouse sequence"};
++            }
++            const auto button = encoded & detail::mouse_button_mask;
++            const bool motion = (encoded & 32U) != 0;
++            if ((button == 3 && !motion) || (motion && final != 'M')) {
++                return Error{3, "invalid SGR mouse button"};
++            }
++            return Event{Mouse{button, encoded & detail::mouse_modifier_mask, x, y,
++                               final == 'M' && button != 3, motion}};
+         }
+-        return Event{Mouse{button, encoded & detail::mouse_modifier_mask, x, y,
+-                           final == 'M' && button != 3, motion}};
+     }
+-    return detail::decode_functional(parameters, final);
++    auto key = kitty::decode_key(sequence);
++    if (!key) return key.error();
++    return Event{std::move(key).value()};
+ }
+ 
+-/** @brief Encode a key report using Kitty's CSI-u or legacy functional form. */
++/** @brief Encode a keyboard report using the dedicated Kitty codec. */
+ [[nodiscard]] inline auto encode_seq(const Key& key) -> Result<std::string> {
+-    if (!detail::scalar(key.codepoint) || (key.shifted && !detail::scalar(*key.shifted)) ||
+-        (key.base_layout && !detail::scalar(*key.base_layout)) ||
+-        key.modifiers == std::numeric_limits<unsigned>::max() || key.event_type < 1 ||
+-        key.event_type > 3) {
+-        return Error{2, "invalid CSI u key"};
+-    }
+-    if (!key.shifted && !key.base_layout && key.text.empty()) {
+-        for (const auto& entry : detail::functional_keys) {
+-            if (entry.code != key.codepoint) continue;
+-            std::string result{"\x1B["};
+-            if (key.modifiers == 0 && key.event_type == 1 &&
+-                (entry.final == 'P' || entry.final == 'Q' || entry.final == 'S')) {
+-                return std::string{"\x1BO"} + entry.final;
+-            }
+-            if (entry.final == '~' || key.modifiers != 0 || key.event_type != 1) {
+-                result += std::to_string(entry.parameter);
+-                if (key.modifiers != 0 || key.event_type != 1) {
+-                    result += ';' + std::to_string(key.modifiers + 1);
+-                    if (key.event_type != 1) result += ':' + std::to_string(key.event_type);
+-                }
+-            }
+-            return result + entry.final;
+-        }
+-    }
+-    std::string result = "\x1B[" + std::to_string(static_cast<unsigned>(key.codepoint));
+-    if (key.shifted || key.base_layout) {
+-        result += ':';
+-        if (key.shifted) result += std::to_string(static_cast<unsigned>(*key.shifted));
+-        if (key.base_layout) result += ':' + std::to_string(static_cast<unsigned>(*key.base_layout));
+-    }
+-    if (key.modifiers != 0 || key.event_type != 1 || !key.text.empty()) {
+-        result += ';' + std::to_string(key.modifiers + 1);
+-        if (key.event_type != 1) result += ':' + std::to_string(key.event_type);
+-    }
+-    if (!key.text.empty()) {
+-        result += ';';
+-        bool first = true;
+-        for (const auto code : key.text) {
+-            if (!detail::text_codepoint(code)) return Error{2, "invalid CSI u text"};
+-            if (!first) result += ':';
+-            result += std::to_string(static_cast<unsigned>(code));
+-            first = false;
+-        }
+-    }
+-    result += 'u';
+-    return result;
++    return kitty::encode_key(key);
+ }
+ 
+ /** @brief Encode a mouse report in xterm's SGR (1006) format. */
+diff --git a/leadstone/TTyPack/include/TTyTk/TTyTk-KittyProto.hpp b/leadstone/TTyPack/include/TTyTk/TTyTk-KittyProto.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..c1a68bb37fd95c9230bc8c9ab8b6b022f9b37501
+--- /dev/null
++++ b/leadstone/TTyPack/include/TTyTk/TTyTk-KittyProto.hpp
+@@ -0,0 +1,471 @@
++#pragma once
++
++#include <TTyTk/TTyTk-Core.hpp>
++#include <TTyTk/TTyTk-EscapeCodes.hpp>
++
++#include <algorithm>
++#include <array>
++#include <charconv>
++#include <cstdint>
++#include <limits>
++#include <optional>
++#include <string>
++#include <string_view>
++
++namespace ttytk::input {
++
++/** @brief A decoded keyboard report with Kitty modifier bits and optional alternate keys. */
++struct Key {
++    char32_t codepoint{};
++    unsigned modifiers{};
++    /** @brief 1 for press, 2 for repeat, 3 for release. */
++    unsigned event_type{1};
++    std::optional<char32_t> shifted{};
++    std::optional<char32_t> base_layout{};
++    std::u32string text{};
++};
++
++}  // namespace ttytk::input
++
++/** Kitty keyboard protocol, distinct from Kitty image transport in ImageProto.
++ *  Reference: https://sw.kovidgoyal.net/kitty/keyboard-protocol/
++ *  Builders return wire bytes; no terminal writes, mode changes, or blocking reads.
++ */
++namespace ttytk::kitty {
++
++using Key = input::Key;
++using Flags = std::uint32_t;
++enum Enhancement : Flags {
++    Disambiguate = 1, ReportEvents = 2, AlternateKeys = 4,
++    AllKeys = 8, AssociatedText = 16
++};
++inline constexpr Flags all_enhancements = 31;
++
++enum Modifier : unsigned {
++    Shift = 1, Alt = 2, Ctrl = 4, Super = 8,
++    Hyper = 16, Meta = 32, CapsLock = 64, NumLock = 128
++};
++enum EventType : unsigned { Press = 1, Repeat = 2, Release = 3 };
++
++/** Normalized key identities including legacy functional keys. The latter
++ *  are internal identifiers, not necessarily their CSI-u wire parameters.
++ */
++enum class KeyCode : char32_t {
++    Escape = 27, Enter = 13, Tab = 9, Backspace = 127,
++    Insert = 57348, Delete, Left, Right, Up, Down, PageUp, PageDown, Home, End,
++    CapsLock = 57358, ScrollLock, NumLock, PrintScreen, Pause, Menu,
++    F1 = 57364, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
++    F13, F14, F15, F16, F17, F18, F19, F20, F21, F22, F23, F24,
++    F25, F26, F27, F28, F29, F30, F31, F32, F33, F34, F35,
++    Kp0 = 57399, Kp1, Kp2, Kp3, Kp4, Kp5, Kp6, Kp7, Kp8, Kp9,
++    KpDecimal, KpDivide, KpMultiply, KpSubtract, KpAdd, KpEnter, KpEqual,
++    KpSeparator, KpLeft, KpRight, KpUp, KpDown, KpPageUp, KpPageDown,
++    KpHome, KpEnd, KpInsert, KpDelete, KpBegin,
++    MediaPlay = 57428, MediaPause, MediaPlayPause, MediaReverse, MediaStop,
++    MediaFastForward, MediaRewind, MediaTrackNext, MediaTrackPrevious,
++    MediaRecord, LowerVolume, RaiseVolume, MuteVolume,
++    LeftShift, LeftControl, LeftAlt, LeftSuper, LeftHyper, LeftMeta,
++    RightShift, RightControl, RightAlt, RightSuper, RightHyper, RightMeta,
++    IsoLevel3Shift, IsoLevel5Shift
++};
++
++[[nodiscard]] constexpr auto key_code(const KeyCode key) noexcept -> char32_t {
++    return static_cast<char32_t>(key);
++}
++
++// Bound work on untrusted reports; callers framing with Automaton may have
++// a smaller parser limit. This is a library limit, not a wire specification.
++inline constexpr std::size_t max_sequence_size = 4096;
++
++namespace detail {
++[[nodiscard]] inline auto number(const std::string_view text, unsigned& value) -> bool {
++    if (text.empty()) return false;
++    const auto converted = std::from_chars(text.data(), text.data() + text.size(), value);
++    return converted.ec == std::errc{} && converted.ptr == text.data() + text.size();
++}
++
++[[nodiscard]] inline auto take(std::string_view& text, const char delimiter) -> std::string_view {
++    const auto separator = text.find(delimiter);
++    const auto first = text.substr(0, separator);
++    text = separator == std::string_view::npos ? std::string_view{} : text.substr(separator + 1);
++    return first;
++}
++
++[[nodiscard]] inline auto scalar(const char32_t value) -> bool {
++    return value <= 0x10FFFFU && !(value >= 0xD800U && value <= 0xDFFFU);
++}
++
++[[nodiscard]] inline auto codepoint(const std::string_view text, char32_t& value) -> bool {
++    unsigned parsed{};
++    if (!number(text, parsed) || !scalar(static_cast<char32_t>(parsed))) return false;
++    value = static_cast<char32_t>(parsed);
++    return true;
++}
++
++[[nodiscard]] inline auto text_codepoint(const char32_t value) -> bool {
++    return scalar(value) && value >= 0x20U && !(value >= 0x7FU && value <= 0x9FU);
++}
++
++struct FunctionalKey {
++    char32_t code;
++    unsigned parameter;
++    char final;
++};
++
++// Kitty's legacy functional wire forms. Private-use values are the normalized
++// key identities exposed to applications regardless of the wire spelling.
++inline constexpr std::array functional_keys{
++    FunctionalKey{57348, 2, '~'}, FunctionalKey{57349, 3, '~'},
++    FunctionalKey{57350, 1, 'D'}, FunctionalKey{57351, 1, 'C'},
++    FunctionalKey{57352, 1, 'A'}, FunctionalKey{57353, 1, 'B'},
++    FunctionalKey{57354, 5, '~'}, FunctionalKey{57355, 6, '~'},
++    FunctionalKey{57356, 1, 'H'}, FunctionalKey{57357, 1, 'F'},
++    FunctionalKey{57364, 1, 'P'}, FunctionalKey{57365, 1, 'Q'},
++    FunctionalKey{57366, 13, '~'}, FunctionalKey{57367, 1, 'S'},
++    FunctionalKey{57368, 15, '~'}, FunctionalKey{57369, 17, '~'},
++    FunctionalKey{57370, 18, '~'}, FunctionalKey{57371, 19, '~'},
++    FunctionalKey{57372, 20, '~'}, FunctionalKey{57373, 21, '~'},
++    FunctionalKey{57374, 23, '~'}, FunctionalKey{57375, 24, '~'},
++    FunctionalKey{57356, 7, '~'}, FunctionalKey{57357, 8, '~'},
++    FunctionalKey{57364, 11, '~'}, FunctionalKey{57365, 12, '~'},
++    FunctionalKey{57367, 14, '~'}, FunctionalKey{57363, 29, '~'},
++    FunctionalKey{57427, 1, 'E'}, FunctionalKey{57427, 57427, '~'}
++};
++
++[[nodiscard]] inline auto decode_modifiers(std::string_view field, Key& key) -> bool {
++    if (field.empty()) return true;
++    const auto has_event = field.find(':') != std::string_view::npos;
++    const auto modifier = take(field, ':');
++    unsigned encoded = 1;
++    if (!modifier.empty() && (!number(modifier, encoded) || encoded == 0)) return false;
++    key.modifiers = encoded - 1;
++    return !has_event ||
++           (number(field, key.event_type) && key.event_type >= 1 && key.event_type <= 3);
++}
++
++[[nodiscard]] inline auto decode_unicode(std::string_view parameters) -> Result<Key> {
++    const Error invalid{2, "invalid Kitty CSI-u sequence"};
++    const auto fields = std::count(parameters.begin(), parameters.end(), ';');
++    if (fields > 2) return invalid;
++    auto keys = take(parameters, ';');
++    const auto modifier_field = take(parameters, ';');
++    Key key;
++    if (keys.empty() || keys.ends_with(':')) return invalid;
++    if (!codepoint(take(keys, ':'), key.codepoint)) return invalid;
++    const bool has_base_layout = keys.find(':') != std::string_view::npos;
++    const auto shifted = take(keys, ':');
++    char32_t code{};
++    if (!shifted.empty()) {
++        if (!codepoint(shifted, code)) return invalid;
++        key.shifted = code;
++    }
++    if (has_base_layout) {
++        if (!codepoint(keys, code)) return invalid;
++        key.base_layout = code;
++    }
++    if (!decode_modifiers(modifier_field, key)) return invalid;
++    if (!parameters.empty()) {
++        if (parameters.back() == ':') return invalid;
++        do {
++            if (!codepoint(take(parameters, ':'), code) || !text_codepoint(code)) return invalid;
++            key.text.push_back(code);
++        } while (!parameters.empty());
++    }
++    return key;
++}
++
++[[nodiscard]] inline auto decode_functional(std::string_view parameters,
++                                             const char final) -> Result<Key> {
++    if (parameters.empty() && final == 'Z') return Key{U'\t', 1};
++    unsigned number_field = 1;
++    Key key;
++    if (!parameters.empty()) {
++        const bool has_modifiers = parameters.find(';') != std::string_view::npos;
++        const auto first = take(parameters, ';');
++        if ((!first.empty() ? !number(first, number_field) : final == '~') ||
++            (has_modifiers && !decode_modifiers(parameters, key))) {
++            return Error{2, "invalid functional key sequence"};
++        }
++    } else if (final == '~') {
++        return Error{2, "missing functional key number"};
++    }
++    for (const auto& entry : functional_keys) {
++        if (entry.parameter == number_field && entry.final == final) {
++            key.codepoint = entry.code;
++            return key;
++        }
++    }
++    return Error{1, "unsupported input sequence"};
++}
++
++}  // namespace detail
++
++/** Decode a complete keyboard CSI body as delivered by Automaton::on_csi.
++ *  Never interprets mode replies, cursor-position reports or mouse reports as keys.
++ */
++[[nodiscard]] inline auto decode_csi_body(const std::string_view body) -> Result<Key> {
++    if (body.empty() || body.size() > max_sequence_size - 2)
++        return Error{2, "invalid Kitty CSI body length"};
++    const auto parameters = body.substr(0, body.size() - 1);
++    if (body.back() == 'u') return detail::decode_unicode(parameters);
++    return detail::decode_functional(parameters, body.back());
++}
++
++/** Decode one complete keyboard report (including compatibility forms).
++ *  Raw text must be exactly one Unicode scalar. Bare ESC is accepted only
++ *  when the caller has framed it as a complete key, not as a partial CSI.
++ */
++[[nodiscard]] inline auto decode_key(const std::string_view sequence) -> Result<Key> {
++    if (sequence.size() > max_sequence_size) return Error{2, "Kitty key report too long"};
++    if (sequence.size() == 1) {
++        switch (sequence.front()) {
++        case '\t': case '\r': case '\x1B': case '\x7F':
++            return Key{static_cast<char32_t>(sequence.front())};
++        case '\b': return Key{U'\x7F'};
++        default: break;
++        }
++    }
++    const auto scalar = ttytk::detail::decode_utf8_scalar(sequence, 0);
++    if (scalar.valid && scalar.length == sequence.size() && detail::text_codepoint(scalar.value))
++        return Key{scalar.value};
++    if (sequence.size() == 3 && sequence.starts_with("\x1BO")) {
++        if (sequence.back() == 'R') return Key{key_code(KeyCode::F3)};
++        if (std::string_view{"ABCDEFHPQS"}.find(sequence.back()) == std::string_view::npos)
++            return Error{1, "unsupported SS3 key"};
++        return detail::decode_functional({}, sequence.back());
++    }
++    if (sequence.starts_with(esc::csi)) return decode_csi_body(sequence.substr(2));
++    if (sequence.starts_with('\x9B')) return decode_csi_body(sequence.substr(1));
++    return Error{1, "unsupported keyboard sequence"};
++}
++
++enum class FunctionalForm { LegacyCompatible, EnhancedCsi };
++
++/** @brief Encode a key report using CSI-u or a functional-key form.
++ *  LegacyCompatible preserves the original InputProto F1/F2/F4 SS3 spelling.
++ *  EnhancedCsi emits CSI functional forms even for unmodified key presses.
++ *  This is a report codec, not a keyboard-layout or enhancement-policy engine.
++ */
++[[nodiscard]] inline auto encode_key(const Key& key,
++                                     const FunctionalForm form = FunctionalForm::LegacyCompatible) -> Result<std::string> {
++    if (key.text.size() > max_sequence_size / 2 || !detail::scalar(key.codepoint) ||
++        (key.shifted && !detail::scalar(*key.shifted)) ||
++        (key.base_layout && !detail::scalar(*key.base_layout)) ||
++        key.modifiers == std::numeric_limits<unsigned>::max() || key.event_type < 1 ||
++        key.event_type > 3) {
++        return Error{2, "invalid CSI u key"};
++    }
++    if (!key.shifted && !key.base_layout && key.text.empty()) {
++        for (const auto& entry : detail::functional_keys) {
++            if (entry.code != key.codepoint) continue;
++            std::string result{"\x1B["};
++            if (form == FunctionalForm::LegacyCompatible && key.modifiers == 0 && key.event_type == 1 &&
++                (entry.final == 'P' || entry.final == 'Q' || entry.final == 'S')) {
++                return std::string{"\x1BO"} + entry.final;
++            }
++            if (entry.final == '~' || key.modifiers != 0 || key.event_type != 1) {
++                result += std::to_string(entry.parameter);
++                if (key.modifiers != 0 || key.event_type != 1) {
++                    result += ';' + std::to_string(key.modifiers + 1);
++                    if (key.event_type != 1) result += ':' + std::to_string(key.event_type);
++                }
++            }
++            return result + entry.final;
++        }
++    }
++    std::string result = "\x1B[" + std::to_string(static_cast<unsigned>(key.codepoint));
++    if (key.shifted || key.base_layout) {
++        result += ':';
++        if (key.shifted) result += std::to_string(static_cast<unsigned>(*key.shifted));
++        if (key.base_layout) result += ':' + std::to_string(static_cast<unsigned>(*key.base_layout));
++    }
++    if (key.modifiers != 0 || key.event_type != 1 || !key.text.empty()) {
++        result += ';' + std::to_string(key.modifiers + 1);
++        if (key.event_type != 1) result += ':' + std::to_string(key.event_type);
++    }
++    if (!key.text.empty()) {
++        result += ';';
++        bool first = true;
++        for (const auto code : key.text) {
++            if (!detail::text_codepoint(code)) return Error{2, "invalid CSI u text"};
++            if (!first) result += ':';
++            result += std::to_string(static_cast<unsigned>(code));
++            first = false;
++        }
++    }
++    result += 'u';
++    if (result.size() > max_sequence_size) return Error{2, "Kitty key report too long"};
++    return result;
++}
++
++/** Mode-control messages are application-to-terminal, replies the reverse. */
++enum class ModeOperation : unsigned { Replace = 1, Enable = 2, Disable = 3 };
++enum class CommandKind { Query, Set, Push, Pop };
++struct ModeCommand {
++    CommandKind kind{CommandKind::Query};
++    Flags flags{};
++    ModeOperation operation{ModeOperation::Replace};
++    std::uint32_t count{1};
++    friend auto operator==(const ModeCommand&, const ModeCommand&) -> bool = default;
++};
++
++namespace detail {
++[[nodiscard]] inline auto uint32(const std::string_view text, std::uint32_t& value) -> bool {
++    if (text.empty()) return false;
++    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
++    return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size();
++}
++
++[[nodiscard]] inline auto csi_body(std::string_view wire) -> std::string_view {
++    if (wire.starts_with(esc::csi)) return wire.substr(2);
++    if (wire.starts_with('\x9B')) return wire.substr(1);
++    return {};
++}
++}  // namespace detail
++
++[[nodiscard]] inline auto query_flags() noexcept -> std::string_view { return "\x1B[?u"; }
++
++/** Push a configuration onto the active screen's terminal-owned stack. */
++[[nodiscard]] inline auto push_flags(const Flags flags = 0) -> std::string {
++    return std::string{esc::csi} + '>' + std::to_string(flags) + 'u';
++}
++
++/** Pop one or more modes. Zero is rejected rather than sent. */
++[[nodiscard]] inline auto pop_flags(const std::uint32_t count = 1) -> Result<std::string> {
++    if (count == 0) return Error{2, "Kitty pop count must be positive"};
++    if (count == 1) return std::string{"\x1B[<u"};
++    return std::string{esc::csi} + '<' + std::to_string(count) + 'u';
++}
++
++/** Unknown flag bits are preserved for interoperability with future versions. */
++[[nodiscard]] inline auto set_flags(const Flags flags,
++                                    const ModeOperation op = ModeOperation::Replace)
++    -> Result<std::string> {
++    const auto mode = static_cast<unsigned>(op);
++    if (mode < 1 || mode > 3) return Error{2, "invalid Kitty mode operation"};
++    return std::string{esc::csi} + '=' + std::to_string(flags) + ';' +
++           std::to_string(mode) + 'u';
++}
++
++[[nodiscard]] inline auto encode_mode_command(const ModeCommand& command)
++    -> Result<std::string> {
++    switch (command.kind) {
++    case CommandKind::Query: return std::string{query_flags()};
++    case CommandKind::Set: return set_flags(command.flags, command.operation);
++    case CommandKind::Push: return push_flags(command.flags);
++    case CommandKind::Pop: return pop_flags(command.count);
++    }
++    return Error{2, "unknown Kitty mode command"};
++}
++
++/** Parse an application-to-terminal CSI body; empty optional fields use
++ *  documented defaults. A query reply is deliberately not a mode command.
++ */
++[[nodiscard]] inline auto decode_mode_body(std::string_view body) -> Result<ModeCommand> {
++    const Error invalid{2, "invalid Kitty mode command"};
++    if (body.size() < 2 || body.size() > max_sequence_size - 2 || body.back() != 'u')
++        return invalid;
++    body.remove_suffix(1);
++    const auto lead = body.front();
++    body.remove_prefix(1);
++    ModeCommand command;
++    switch (lead) {
++    case '?':
++        if (!body.empty()) return invalid;
++        break;
++    case '>':
++        command.kind = CommandKind::Push;
++        if (!body.empty() && !detail::uint32(body, command.flags)) return invalid;
++        break;
++    case '<':
++        command.kind = CommandKind::Pop;
++        if ((!body.empty() && !detail::uint32(body, command.count)) || !command.count)
++            return invalid;
++        break;
++    case '=': {
++        command.kind = CommandKind::Set;
++        const auto flags = detail::take(body, ';');
++        if (!detail::uint32(flags, command.flags)) return invalid;
++        std::uint32_t mode = 1;
++        if (!body.empty() && !detail::uint32(body, mode)) return invalid;
++        if (mode < 1 || mode > 3) return invalid;
++        command.operation = static_cast<ModeOperation>(mode);
++        break;
++    }
++    default: return invalid;
++    }
++    return command;
++}
++
++[[nodiscard]] inline auto decode_mode_command(const std::string_view wire) -> Result<ModeCommand> {
++    return decode_mode_body(detail::csi_body(wire));
++}
++
++[[nodiscard]] inline auto flags_reply(const Flags flags) -> std::string {
++    return std::string{esc::csi} + '?' + std::to_string(flags) + 'u';
++}
++
++[[nodiscard]] inline auto decode_flags_body(const std::string_view body) -> Result<Flags> {
++    Flags flags{};
++    if (body.size() < 3 || body.size() > max_sequence_size - 2 ||
++        body.front() != '?' || body.back() != 'u' ||
++        !detail::uint32(body.substr(1, body.size() - 2), flags))
++        return Error{2, "invalid Kitty flags reply"};
++    return flags;
++}
++
++[[nodiscard]] inline auto decode_flags_reply(const std::string_view wire) -> Result<Flags> {
++    return decode_flags_body(detail::csi_body(wire));
++}
++
++/** Send the keyboard query before primary DA to distinguish a terminal
++ *  without support from one reporting a zero enhancement mask.
++ */
++[[nodiscard]] inline auto probe_request() noexcept -> std::string_view {
++    return "\x1B[?u\x1B[c";
++}
++
++enum class Support { Pending, Supported, Unsupported };
++
++/** One-shot ordered capability probe. Feed complete CSI bodies from Automaton.
++ *  The caller owns transport, timeout and query correlation. Timeout leaves
++ *  Pending (silence is not a negative capability response). Use a new Probe
++ *  or reset() for a new query; do not interleave unrelated primary DA probes.
++ */
++class Probe {
++public:
++    [[nodiscard]] auto support() const noexcept -> Support { return support_; }
++    [[nodiscard]] auto flags() const noexcept -> std::optional<Flags> { return flags_; }
++    void reset() noexcept { support_ = Support::Pending; flags_.reset(); }
++
++    // True means a recognized reply was consumed by this probe.
++    [[nodiscard]] auto observe_csi(std::string_view body) -> bool {
++        if (support_ != Support::Pending) return false;
++        if (const auto reply = decode_flags_body(body); reply) {
++            flags_ = reply.value();
++            support_ = Support::Supported;
++            return true;
++        }
++        if (body.size() < 3 || body.size() > max_sequence_size - 2 ||
++            body.front() != '?' || body.back() != 'c') return false;
++        body.remove_prefix(1);
++        body.remove_suffix(1);
++        for (;;) {
++            std::uint32_t attribute{};
++            const bool more = body.find(';') != std::string_view::npos;
++            if (!detail::uint32(detail::take(body, ';'), attribute)) return false;
++            if (!more) break;
++        }
++        support_ = Support::Unsupported;
++        return true;
++    }
++
++    [[nodiscard]] auto observe(const std::string_view wire) -> bool {
++        return observe_csi(detail::csi_body(wire));
++    }
++private:
++    Support support_{Support::Pending};
++    std::optional<Flags> flags_{};
++};
++
++}  // namespace ttytk::kitty
+diff --git a/leadstone/TTyPack/manifests/TTyTk-Manifest.yaml b/leadstone/TTyPack/manifests/TTyTk-Manifest.yaml
+index b918a5df6604af9f70e289356972b0a7ed306630..186881532fd1f56d92d44b973dc1aaf77b0dbb71 100644
+--- a/leadstone/TTyPack/manifests/TTyTk-Manifest.yaml
++++ b/leadstone/TTyPack/manifests/TTyTk-Manifest.yaml
+@@ -173,10 +173,19 @@
+     DECRQSS, and feature-specific OSC probes.
+   examples: 'caps::query_async([](auto i){ return i.has_sixel; });'
+ 
++- name: KittyProto
++  path: "include/TTyTk/TTyTk-KittyProto.hpp"
++  exposes: [kitty::Key, kitty::KeyCode, kitty::Enhancement, kitty::Modifier, kitty::EventType, kitty::FunctionalForm, kitty::encode_key, kitty::decode_key, kitty::decode_csi_body, kitty::ModeCommand, kitty::encode_mode_command, kitty::decode_mode_command, kitty::query_flags, kitty::set_flags, kitty::push_flags, kitty::pop_flags, kitty::flags_reply, kitty::decode_flags_reply, kitty::probe_request, kitty::Probe]
++  depends_on: [Core, EscapeCodes]
++  description: >-
++    Kitty keyboard wire codec, named functional keys, progressive-enhancement
++    mode commands, flags replies, and ordered capability negotiation.
++  examples: 'auto seq = kitty::push_flags(kitty::Disambiguate);'
++
+ - name: InputProto
+   path: "include/TTyTk/TTyTk-InputProto.hpp"
+   exposes: [input::Event, input::Key, input::Mouse, input::Paste, input::decode_seq, input::encode_seq]
+-  depends_on: [Core, Automaton]
++  depends_on: [Core, Automaton, KittyProto]
+   description: >-
+     Encoder/Decoder for modern input protocols: Kitty keyboard,
+     CSI u, SGR mouse (1006), and bracketed paste.
+diff --git a/leadstone/TTyPack/tests/TTyTk-KittyProto.test.cpp b/leadstone/TTyPack/tests/TTyTk-KittyProto.test.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..98db5114f71d101ce35c382e9117d39697dc746c
+--- /dev/null
++++ b/leadstone/TTyPack/tests/TTyTk-KittyProto.test.cpp
+@@ -0,0 +1,129 @@
++#include <TTyTk/TTyTk-KittyProto.hpp>
++#include <TTyTk/TTyTk-Automaton.hpp>
++#include <TTyTk/TTyTk-InputProto.hpp>
++
++#include <cassert>
++#include <limits>
++#include <type_traits>
++
++using namespace ttytk;
++using namespace ttytk::kitty;
++
++static void same(const Key& lhs, const Key& rhs) {
++    assert(lhs.codepoint == rhs.codepoint && lhs.modifiers == rhs.modifiers);
++    assert(lhs.event_type == rhs.event_type && lhs.shifted == rhs.shifted);
++    assert(lhs.base_layout == rhs.base_layout && lhs.text == rhs.text);
++}
++
++int main() {
++    static_assert(std::is_same_v<Key, input::Key>);
++    static_assert(key_code(KeyCode::F35) == 57398);
++    static_assert(key_code(KeyCode::KpBegin) == 57427);
++    static_assert(key_code(KeyCode::LeftControl) == 57442);
++    static_assert(key_code(KeyCode::IsoLevel5Shift) == 57454);
++    static_assert(all_enhancements == (Disambiguate | ReportEvents | AlternateKeys |
++                                      AllKeys | AssociatedText));
++
++    assert(decode_key("\x1b[27u").value().codepoint == U'\x1b');
++    assert(decode_key("\x1b[91;5u").value().modifiers == Ctrl);
++    assert(decode_key("\x1b[105;5u").value().codepoint == U'i');
++    assert(encode_key(Key{U'a', Ctrl | Shift}).value() == "\x1b[97;6u");
++    assert(encode_key(Key{U'w', 0, Release}).value() == "\x1b[119;1:3u");
++    assert(encode_key(Key{key_code(KeyCode::Up), Ctrl, Repeat}).value() == "\x1b[1;5:2A");
++    assert(decode_key("\x1b[E").value().codepoint == key_code(KeyCode::KpBegin));
++    assert(decode_key("\x1b[57427~").value().codepoint == key_code(KeyCode::KpBegin));
++    assert(encode_key(Key{key_code(KeyCode::F1)}, FunctionalForm::EnhancedCsi).value() == "\x1b[P");
++    assert(!decode_key("\x1bOZ"));
++    assert(decode_key("\x1bOR").value().codepoint == key_code(KeyCode::F3));
++    assert(decode_key("\x1b[13~").value().codepoint == key_code(KeyCode::F3));
++    assert(decode_key("\x1b[Z").value().modifiers == Shift);
++    assert(decode_key("\x1b[97::113;5u").value().base_layout == U'q');
++    const auto ime = decode_key("\x1b[0;;229:769u");
++    assert(ime && ime.value().text == U"\u00e5\u0301");
++    assert(decode_key("\x1b[97:65:113;6:2;65:769u").value().shifted == U'A');
++    assert(decode_key("\xF0\x9F\x98\x80").value().codepoint == U'\U0001F600');
++    assert(decode_key("\x9b" "97;5u").value().modifiers == Ctrl);
++    assert(decode_key("\b").value().codepoint == U'\x7f');
++
++    // Exhaust all named modifiers, event types and assigned functional identities.
++    for (unsigned modifiers = 0; modifiers < 256; ++modifiers) {
++        for (unsigned event = Press; event <= Release; ++event) {
++            for (char32_t code = 57348; code <= 57454; ++code) {
++                Key original{code, modifiers, event};
++                const auto encoded = encode_key(original);
++                assert(encoded);
++                same(original, decode_key(encoded.value()).value());
++            }
++            Key original{U'a', modifiers, event, {}, U'q', U"a\u0301"};
++            if (modifiers & Shift) original.shifted = U'A';
++            same(original, decode_key(encode_key(original).value()).value());
++        }
++    }
++
++    for (const auto invalid : {"\x1b[?31u", "\x1b[>31u", "\x1b[=31;1u", "\x1b[<u",
++                               "\x1b[1;5R", "\x1b[<0;2;3M", "\x1b[97;0u",
++                               "\x1b[97;1:4u", "\x1b[97;;127u", "\x1b[97;;128u",
++                               "\x1b[97:65:113:99u", "\x1b[97::u", "\x1b[97;;65:u",
++                               "\x1b[97;;;u", "\x1b[55296u", "\x1b[1114112u", "\x1b[4294967296u",
++                               "\x1b[97;4294967296u", "\x1b[2;1;2~", "\x1b[",
++                               "\x1b[97u\x1b[98u", "\x1b[97;;55296u"}) {
++        assert(!decode_key(invalid));
++        if (std::string_view{invalid} != "\x1b[<0;2;3M")
++            assert(!input::decode_seq(invalid));
++    }
++    assert(!encode_key(Key{0xD800}));
++    assert(!encode_key(Key{U'a', std::numeric_limits<unsigned>::max()}));
++    assert(!encode_key(Key{U'a', 0, 0}));
++    assert(!encode_key(Key{U'a', 0, Press, {}, {}, U"\n"}));
++    assert(!encode_key(Key{U'a', 0, Press, {}, {}, std::u32string(4096, U'a')}));
++    assert(!decode_key("\x1b[" + std::string(4096, '9') + "u"));
++
++    assert(query_flags() == "\x1b[?u");
++    assert(probe_request() == "\x1b[?u\x1b[c");
++    assert(push_flags(31) == "\x1b[>31u");
++    assert(pop_flags().value() == "\x1b[<u");
++    assert(pop_flags(3).value() == "\x1b[<3u");
++    assert(set_flags(3, ModeOperation::Enable).value() == "\x1b[=3;2u");
++    assert(set_flags(8, ModeOperation::Disable).value() == "\x1b[=8;3u");
++    assert(!pop_flags(0));
++    assert(!set_flags(31, static_cast<ModeOperation>(0)));
++    for (Flags mask = 0; mask <= all_enhancements; ++mask) {
++        for (auto op : {ModeOperation::Replace, ModeOperation::Enable, ModeOperation::Disable}) {
++            ModeCommand cmd{CommandKind::Set, mask, op};
++            assert(decode_mode_command(encode_mode_command(cmd).value()).value() == cmd);
++        }
++        ModeCommand push{CommandKind::Push, mask};
++        assert(decode_mode_command(encode_mode_command(push).value()).value() == push);
++        assert(decode_flags_reply(flags_reply(mask)).value() == mask);
++    }
++    assert(decode_mode_command("\x1b[>u").value().flags == 0);
++    assert(decode_mode_command("\x1b[<u").value().count == 1);
++    assert(decode_mode_command("\x1b[=31u").value().operation == ModeOperation::Replace);
++    assert(decode_mode_command(query_flags()).value().kind == CommandKind::Query);
++    assert(decode_flags_reply(flags_reply(0xffffffffU)).value() == 0xffffffffU);
++    for (const auto invalid : {"\x1b[?31u", "\x1b[=u", "\x1b[=2;4u", "\x1b[=2;1;3u",
++                               "\x1b[>4294967296u", "\x1b[<0u", "\x1b[<2;3u", "\x1b[97;5u"})
++        assert(!decode_mode_command(invalid));
++    for (const auto invalid : {"\x1b[?u", "\x1b[?4294967296u", "\x1b[?1;2u", "\x1b[?+1u"})
++        assert(!decode_flags_reply(invalid));
++
++    // Exercise the real incremental CSI parser, with one-byte PTY fragments.
++    Probe probe;
++    Automaton parser;
++    unsigned keys = 0, unhandled = 0;
++    parser.on_csi = [&](const std::string_view body) {
++        if (probe.observe_csi(body)) return;
++        if (auto key = decode_csi_body(body); key) ++keys;
++        else ++unhandled;
++    };
++    for (const char c : std::string{"\x1b[97;5u\x1b[?0u\x1b[?62;4c\x1b[1;5R"})
++        parser.feed(std::string_view{&c, 1});
++    assert(probe.support() == Support::Supported && probe.flags() == 0);
++    assert(keys == 1 && unhandled == 2);
++    probe.reset();
++    assert(!probe.observe("\x1b[?62;c"));
++    assert(probe.support() == Support::Pending);
++    assert(probe.observe("\x1b[?62;4c"));
++    assert(probe.support() == Support::Unsupported && !probe.flags());
++    assert(!probe.observe("\x1b[?31u")); // late reply does not change completed probe
++}
