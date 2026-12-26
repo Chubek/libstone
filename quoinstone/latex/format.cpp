@@ -24,8 +24,9 @@ void install(tex::Engine& e){
     e.set_default_class("article");
     // The supported package subsets are deliberately small: commands whose
     // semantics cannot be represented by the public document tree remain
-    // undefined instead of silently pretending to implement them. Package
-    // options and real package files are not supported.
+    // undefined instead of silently pretending to implement them. External
+    // .sty and .cls files use the supported TeX subset, not full LaTeX;
+    // package options remain unsupported.
     e.register_package("amsmath",[](tex::Engine& session){
         // All three fraction commands produce the same semantic fraction;
         // the renderer does not distinguish display and text math styles.
@@ -43,8 +44,19 @@ void install(tex::Engine& e){
             return Syntax::atom("∅");
         });
     });
-    // href and url are part of the base format; hyperref currently adds no
-    // other commands. Unsupported hyperref commands still fail explicitly.
-    e.register_package("hyperref",[](tex::Engine&){});
+    // Reuse the shared reference table to resolve heading titles, including
+    // forward references, into the existing hyperlink node.
+    e.register_package("hyperref",[](tex::Engine& session){
+        session.define_node("nameref","nameref",1);
+    });
+    // Deliberately section-based index: page numbers require a later layout
+    // pass. Entries are collected once from expanded semantic syntax.
+    e.register_package("makeidx",[](tex::Engine& session){
+        session.define("makeindex",0,[](const Syntax&,m::ExpansionContext&)->std::optional<Syntax>{
+            return Syntax::form("group");
+        });
+        session.define_node("index","index-entry",1);
+        session.define_node("printindex","print-index",0);
+    });
 }
 }

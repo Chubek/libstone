@@ -9,6 +9,7 @@
 #include <vector>
 #include <optional>
 #include <stdexcept>
+#include "tex_layout.hpp"
 
 namespace quoinstone::document {
 namespace format_io { class Writer; class Reader; }
@@ -19,11 +20,20 @@ struct Token {
     std::string text;
     std::size_t offset = 0;
     bool frozen = false;
+    std::string file{};
+    std::size_t end = 0;
+    bool original = false;
     bool operator==(const Token& b) const { return cat == b.cat && text == b.text; }
 };
 using Tokens = std::vector<Token>;
 struct SourceError : std::runtime_error {
     std::size_t offset;
+    std::string file{};
+    std::size_t end=0;
+    bool original=false;
+    std::vector<std::string> alternatives{};
+    SourceError(const Token& token, const std::string& msg): std::runtime_error(msg), offset(token.offset),
+        file(token.file),end(token.end),original(token.original) {}
     SourceError(std::size_t at, const std::string& msg): std::runtime_error(msg), offset(at) {}
 };
 struct TokenLimits { std::size_t source_bytes=8*1024*1024, steps=500000, output_tokens=200000, groups=128; };
@@ -34,6 +44,10 @@ public:
     using Input = std::function<std::pair<std::string, std::string>(std::string_view, std::string_view)>;
     explicit TokenMachine(std::string_view input, TokenLimits limits={});
     Tokens run(const Script& script = {}, const Input& input = {}, bool plain = false, bool dumping = false);
+    using SourceIdentity = std::function<bool(std::string_view,std::string_view)>;
+    void source_identity(std::string file,bool original, SourceIdentity check={},std::size_t max_depth=128) {
+        input_file_=std::move(file); original_=original; check_original_=std::move(check); max_include_depth_=max_depth;
+    }
     void dump(format_io::Writer&) const;
     void load(format_io::Reader&);
     long long get_count(unsigned index) const { return count(index); }
@@ -46,6 +60,9 @@ private:
         std::map<std::string, Macro> macros;
         std::map<std::string, Cat> cats;
         std::map<unsigned, long long> counts;
+        std::map<unsigned, texlayout::Sp> dimens;
+        std::map<unsigned, texlayout::Glue> skips;
+        std::map<unsigned, Tokens> boxes;
     };
     std::string source_;
     std::size_t pos_=0, steps_=0;
@@ -56,13 +73,19 @@ private:
         std::size_t pos;
         bool line_empty, space_pending;
         std::deque<Token> pending;
+        bool original;
     };
     std::string input_file_;
+    bool original_=false;
+    SourceIdentity check_original_;
+    std::size_t max_include_depth_=128;
     std::vector<InputFrame> inputs_;
     std::size_t input_bytes_ = 0;
     std::vector<Frame> frames_{1};
     std::vector<bool> brace_groups_;
     std::vector<bool> conditions_;
+    unsigned captured_depth_=0;
+    Tokens execute(const Script&,const Input&,bool plain,bool dumping);
     TokenLimits limits_;
     std::optional<Token> raw();
     Token need(const char* purpose);
@@ -93,6 +116,16 @@ private:
     unsigned register_index();
     long long count(unsigned) const;
     void put_count(unsigned,long long);
+    texlayout::Sp dimen(unsigned) const;
+    texlayout::Glue skip(unsigned) const;
+    void put_dimen(unsigned,texlayout::Sp);
+    void put_skip(unsigned,texlayout::Glue);
+    Token numerical_token();
+    bool keyword(std::string_view);
+    texlayout::Sp scan_dimension(unsigned* order=nullptr);
+    texlayout::Glue scan_glue();
+    Tokens scan_drawing(Token command);
+    static Tokens layout_tokens(std::string, const std::string&, std::size_t);
     void tick(std::size_t);
     void scope_begin(std::size_t, bool);
     void scope_end(std::size_t, bool);

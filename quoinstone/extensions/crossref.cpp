@@ -2,13 +2,15 @@
 #include <algorithm>
 #include <fstream>
 #include <sstream>
+#include <unordered_map>
 
 namespace quotex {
 
 struct CrossrefExtension::Impl {
     std::string aux_file;
     std::unordered_map<std::string, std::string> labels;
-    std::vector<std::tuple<std::string, int, int>> toc;
+    std::unordered_map<std::string, std::string> titles;
+    std::vector<TocEntry> toc;
 };
 
 CrossrefExtension::CrossrefExtension() : impl_(std::make_unique<Impl>()) {}
@@ -22,6 +24,12 @@ void CrossrefExtension::end_document() {}
 void CrossrefExtension::define_label(const std::string& name, const std::string& value) {
     impl_->labels[name] = value;
 }
+void CrossrefExtension::define_title(const std::string& name, const std::string& title) {
+    impl_->titles[name] = title;
+}
+bool CrossrefExtension::contains_label(const std::string& name) const {
+    return impl_->labels.contains(name);
+}
 std::string CrossrefExtension::resolve_label(const std::string& name) const {
     auto it = impl_->labels.find(name);
     return it == impl_->labels.end() ? std::string{} : it->second;
@@ -29,11 +37,15 @@ std::string CrossrefExtension::resolve_label(const std::string& name) const {
 
 std::string CrossrefExtension::ref(const std::string& label) { return resolve_label(label); }
 std::string CrossrefExtension::pageref(const std::string& label) { return resolve_label(label); }
-std::string CrossrefExtension::nameref(const std::string& label) { return resolve_label(label); }
+std::string CrossrefExtension::nameref(const std::string& label) {
+    auto title=impl_->titles.find(label);
+    return title==impl_->titles.end()?resolve_label(label):title->second;
+}
 
 void CrossrefExtension::add_toc_entry(const std::string& title, int level, int page) {
     impl_->toc.emplace_back(title, level, page);
 }
+std::vector<CrossrefExtension::TocEntry> CrossrefExtension::toc_entries() const { return impl_->toc; }
 std::string CrossrefExtension::generate_toc() {
     std::ostringstream oss;
     for (const auto& [title, level, page] : impl_->toc) {

@@ -8,7 +8,11 @@ on:
       - 'headstone/CCAMR/**'
       - 'headstone/Xtl/**'
       - 'headstone/SMTLIB2/**'
-      - 'third_party/sheenbidi/**'
+      - 'cornerstone/Tria/**'
+      - 'leadstone/LibGLR/third_party/PCRE2/**'
+      - 'third_party/**'
+      - 'cmake/**'
+      - '.gitmodules'
       - '.github/workflows/quoinstone.yml'
   pull_request:
     paths:
@@ -18,36 +22,72 @@ on:
       - 'headstone/CCAMR/**'
       - 'headstone/Xtl/**'
       - 'headstone/SMTLIB2/**'
-      - 'third_party/sheenbidi/**'
+      - 'cornerstone/Tria/**'
+      - 'leadstone/LibGLR/third_party/PCRE2/**'
+      - 'third_party/**'
+      - 'cmake/**'
+      - '.gitmodules'
       - '.github/workflows/quoinstone.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  document:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [modern, postscript, make]
     steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: |
-            quoinstone
-            firestone
-            millstone/kernels
-            headstone/CCAMR
-            headstone/Xtl
-            headstone/SMTLIB2
-            cornerstone/Tria
-            leadstone/LibGLR/third_party/PCRE2
-            third_party/freetype
-            third_party/harfbuzz
-            third_party/sheenbidi
-            third_party/libtommath
-            third_party/metatk/DSLtk
-            third_party/metatk/third_party/PDF-Writer/Zlib
-            third_party/utf8proc
-      - run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core fonts-dejavu-extra libicu-dev libharfbuzz0b libfreetype6 poppler-utils ghostscript
-      - run: make -C quoinstone -j2 test
-      - run: cmake -S quoinstone -B /tmp/quoinstone-build -DQUOINSTONE_ENABLE_CCAMR=OFF
-      - run: cmake --build /tmp/quoinstone-build -j2
-      - run: ctest --test-dir /tmp/quoinstone-build --output-on-failure
-      - run: cmake --install /tmp/quoinstone-build --prefix /tmp/quoinstone-install
+      # The repository contains unrelated historical gitlinks. Do not use a
+      # checkout helper that traverses every submodule during credential cleanup.
+      # Fetch the workflow's exact commit, with a sparse working tree and no
+      # persisted credentials. This also handles pull request merge commits.
+      - name: Check out exact workflow commit
+        env:
+          CHECKOUT_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git init .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          git sparse-checkout init --cone
+          git sparse-checkout set \
+            quoinstone cmake firestone millstone/kernels \
+            headstone/CCAMR headstone/Xtl headstone/SMTLIB2 cornerstone/Tria \
+            leadstone/LibGLR/third_party/PCRE2 third_party/freetype \
+            third_party/harfbuzz third_party/sheenbidi third_party/libtommath \
+            third_party/metatk/DSLtk third_party/metatk/third_party/PDF-Writer/Zlib \
+            third_party/utf8proc third_party/fonttools/Tests/t1Lib/data
+          # Scope the token to this server and this step, not the config file.
+          export GIT_TERMINAL_PROMPT=0
+          if [ -n "$CHECKOUT_TOKEN" ]; then
+            auth=$(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 -w0)
+            printf '::add-mask::%s\n' "$auth"
+            export GIT_CONFIG_COUNT=1
+            export GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader"
+            export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          fi
+          git fetch --no-tags --depth=1 --filter=blob:none origin "$GITHUB_SHA"
+          git -c submodule.recurse=false checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Materialize pinned SheenBidi checkout only
+        if: matrix.mode != 'postscript'
+        run: |
+          set -eu
+          revision=$(git ls-files -s -- third_party/sheenbidi | awk '$1 == "160000" {print $2}')
+          test -n "$revision"
+          git -C third_party/sheenbidi init
+          git -C third_party/sheenbidi remote add origin https://github.com/Tehreer/SheenBidi.git
+          git -C third_party/sheenbidi fetch --depth=1 origin "$revision"
+          git -C third_party/sheenbidi checkout --detach FETCH_HEAD
+      - name: Install build tools and independent document validators
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ python3 fonts-dejavu-core fonts-dejavu-extra libicu-dev libharfbuzz0b libfreetype-dev poppler-utils ghostscript
+      - name: Build, test and verify release
+        run: sh quoinstone/scripts/check-release.sh '${{ matrix.mode }}'
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 2

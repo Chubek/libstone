@@ -1,6 +1,6 @@
 #pragma once
 
-#include <quoinstone/script_context.hpp>
+#include <quoinstone/document.hpp>
 #include "functions.hpp"
 #include "token_machine.hpp"
 #include <filesystem>
@@ -21,10 +21,11 @@ struct ScriptBindings {
 class ScriptJob {
 public:
     using Evaluators = std::map<std::string, DocumentScript>;
-    ScriptJob(const Evaluators&, const std::string& file, bool latex, const std::string& texlib = {});
+    ScriptJob(const Evaluators&, const std::string& file, bool latex, const std::string& texlib = {}, ResourcePolicy policy = {}, Result* tracking = nullptr);
     std::string prepare(std::string_view source, const std::string& format_script);
     TokenMachine::ScriptOutput execute(std::size_t id, const ScriptBindings&);
     std::pair<std::string, std::string> input(std::string_view name, std::string_view parent);
+    std::string read_format(const std::filesystem::path& path) { return read_resource(path,{},true,true); }
     void dump(format_io::Writer&) const;
     void load(format_io::Reader&);
     const std::string& font_size() const noexcept { return font_size_; }
@@ -40,11 +41,19 @@ private:
 
     std::string queue(Action);
     std::filesystem::path find_file(std::string_view name, bool script_only) const;
+    std::filesystem::path approved(const std::filesystem::path&, bool host_selected=false) const;
+    std::string read_resource(const std::filesystem::path&, std::string_view parent = {}, bool binary = false, bool host_selected = false);
     std::string activate(std::string_view name, Kind, const ScriptBindings&);
 
     const Evaluators& evaluators_;
     std::filesystem::path root_, active_dir_, texlib_;
     bool latex_;
+    ResourcePolicy policy_;
+    Result* tracking_;
+    std::size_t resource_bytes_ = 0;
+    std::vector<std::filesystem::path> allowed_;
+    std::string root_id_;
+
     std::vector<Action> actions_;
     std::map<std::string, std::string> packages_;
     std::map<std::string, bool> loaded_;

@@ -1,4 +1,5 @@
 #include <quoinstone/document.hpp>
+#include <quoinstone/graphics.hpp>
 #include <quoinstone/math.hpp>
 #include "typography.hpp"
 #include <libfront/ASTSerializer.hpp>
@@ -18,6 +19,9 @@
 #include <tuple>
 
 namespace quoinstone::document {
+std::vector<GlyphRun> shape_drawing_text(std::string_view text, double size,
+                                       std::string_view language, const Options&);
+
 namespace {
 std::string xml(std::string_view s){
     std::string r;
@@ -123,6 +127,92 @@ std::string unicode_hex(std::string_view text,bool bom){
     return encoded;
 }
 std::string number(double v){if(!std::isfinite(v)||std::abs(v)>1e8)throw std::runtime_error("display coordinate outside supported range");std::ostringstream s;s.imbue(std::locale::classic());s<<std::fixed<<std::setprecision(6)<<v;return s.str();}
+std::string point(double x,double y){return number(x)+" "+number(y)+" ";}
+
+enum class DrawingFormat { pdf, postscript };
+
+void drawing_path(std::string& out, const graphics::Path& path, bool pdf) {
+    using namespace graphics;
+    if (!pdf) out+="newpath\n";
+    for (const auto& segment : path.segments) {
+        if (const auto* move=std::get_if<MoveTo>(&segment)) {
+            out+=point(move->point.x,move->point.y)+(pdf?"m\n":"moveto\n");
+        } else if (const auto* line=std::get_if<LineTo>(&segment)) {
+            out+=point(line->point.x,line->point.y)+(pdf?"l\n":"lineto\n");
+        } else if (const auto* cubic=std::get_if<CubicTo>(&segment)) {
+            out+=point(cubic->first.x,cubic->first.y)+point(cubic->second.x,cubic->second.y)
+                +point(cubic->end.x,cubic->end.y)+(pdf?"c\n":"curveto\n");
+        } else {
+            out+=pdf?"h\n":"closepath\n";
+        }
+    }
+}
+
+std::string drawing_color(graphics::Color color) {
+    return point(color.red,color.green)+number(color.blue)+" ";
+}
+
+template<class ShowText>
+void write_drawing(std::string& out, const PlacedDrawing& placed,
+                   DrawingFormat format, const ShowText& show_text) {
+    using namespace graphics;
+    const auto& drawing=placed.drawing;
+    drawing.validate();
+    if (drawing.width==0 || drawing.height+drawing.depth==0) return;
+    const bool pdf=format==DrawingFormat::pdf;
+    const auto save=pdf?"q\n":"gsave\n";
+    const auto restore=pdf?"Q\n":"grestore\n";
+    auto clip=[&](FillRule rule) {
+        const bool even_odd=rule==FillRule::even_odd;
+        if (pdf) out+=even_odd?"W* n\n":"W n\n";
+        else out+=even_odd?"eoclip newpath\n":"clip newpath\n";
+    };
+    out+=save;
+    if (pdf) out+="1 0 0 1 "+point(placed.x,placed.y)+"cm\n";
+    else out+=point(placed.x,placed.y)+"translate\n";
+    drawing_path(out,Path::rectangle(0,-drawing.depth,drawing.width,drawing.height+drawing.depth),pdf);
+    clip(FillRule::nonzero);
+    for (const auto& operation : drawing.operations) {
+        if (const auto* paint=std::get_if<Paint>(&operation)) {
+            drawing_path(out,paint->path,pdf);
+            const bool even_odd=paint->rule==FillRule::even_odd;
+            if (pdf) {
+                if (paint->fill) out+=drawing_color(*paint->fill)+"rg\n";
+                if (paint->stroke)
+                    out+=drawing_color(paint->stroke->color)+"RG "+number(paint->stroke->width)+" w\n";
+                if (paint->fill && paint->stroke) out+=even_odd?"B*\n":"B\n";
+                else if (paint->fill) out+=even_odd?"f*\n":"f\n";
+                else out+="S\n";
+            } else {
+                if (paint->fill) {
+                    if (paint->stroke) out+=save;
+                    out+=drawing_color(*paint->fill)+"setrgbcolor ";
+                    out+=even_odd?"eofill\n":"fill\n";
+                    if (paint->stroke) out+=restore;
+                }
+                if (paint->stroke)
+                    out+=drawing_color(paint->stroke->color)+"setrgbcolor "
+                        +number(paint->stroke->width)+" setlinewidth stroke\n";
+            }
+        } else if (const auto* clipping=std::get_if<Clip>(&operation)) {
+            drawing_path(out,clipping->path,pdf);
+            clip(clipping->rule);
+        } else if (std::holds_alternative<Save>(operation)) {
+            out+=save;
+        } else if (std::holds_alternative<Restore>(operation)) {
+            out+=restore;
+        } else if (const auto* matrix=std::get_if<Transform>(&operation)) {
+            const auto coefficients=point(matrix->a,matrix->b)+point(matrix->c,matrix->d)+point(matrix->e,matrix->f);
+            out+=pdf?coefficients+"cm\n":"["+coefficients+"] concat\n";
+        } else if (const auto* label=std::get_if<Text>(&operation)) {
+            if (label->text.empty()) continue;
+            out+=drawing_color(label->color)+(pdf?"rg\n":"setrgbcolor\n");
+            show_text(*label);
+        }
+    }
+    out+=restore;
+}
+
 std::string ref(size_t n){return std::to_string(n)+" 0 R";}
 struct PDF {
     std::vector<std::string> objects;
@@ -173,30 +263,94 @@ std::string embed_font(PDF& p,const std::string& path,FontData& d){
     cmap+="endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
     auto unicode=p.stream(std::move(cmap));p.set(d.object,"<< /Type /Font /Subtype /Type0 /BaseFont /"+name+" /Encoding /Identity-H /DescendantFonts ["+ref(descendant)+"] /ToUnicode "+ref(unicode)+" >>");return name;
 }
-std::string pdf(const Document& doc,const DisplayIR& display){
-    PDF p;size_t catalog=p.add(),pages=p.add();std::map<std::string,FontData> fonts;
+std::string pdf(const Document& doc,const DisplayIR& display,const Options& options){
+    PDF p;size_t catalog=p.add(),pages=p.add(),structure=p.add(),document=p.add(),parent_tree=p.add();
+    std::map<std::string,FontData> fonts;
     std::vector<size_t> page_ids;
-    for(auto& page:display.pages){
-        std::string content,resources;
-        std::map<size_t,size_t> page_fonts;
-        for(auto& l:page.lines){
-            content+="/Span << /ActualText <"+unicode_hex(l.logical_text,true)+"> >> BDC\n";
-            for(auto& run:l.runs){
-                auto [it,inserted]=fonts.try_emplace(run.font_path);auto& f=it->second;if(inserted){f.resource=fonts.size();f.object=p.add();}
-                page_fonts[f.resource]=f.object;
-                content+="BT /F"+std::to_string(f.resource)+" "+number(run.size)+" Tf\n";
-                for(auto&g:run.glyphs)content+="1 0 0 1 "+number(g.x)+" "+number(g.y)+" Tm <"+hex16(f.cid(g))+"> Tj\n";
-                content+="ET\n";
+    std::string document_children,parent_nums;
+    struct StructElement{size_t object,parent;std::string role,children;};
+    std::vector<StructElement> elements;
+    std::map<size_t,size_t> semantic; // display semantic ID -> element index
+    size_t active_list=0;
+    auto create=[&](size_t parent,std::string role){
+        auto id=p.add();elements.push_back({id,parent,std::move(role),{}});
+        return elements.size()-1;
+    };
+    auto append_ref=[&](std::string& list,size_t id){list+=ref(id)+" ";};
+    auto element_for=[&](const DisplayLine& line)->size_t{
+        if(line.semantic_id)if(auto it=semantic.find(line.semantic_id);it!=semantic.end())return it->second;
+        // A conservative standard-role vocabulary. Blocks without known
+        // roles remain paragraphs, not fabricated headings or links.
+        auto role=line.semantic_role;
+        if(role!="H1"&&role!="H2"&&role!="H3"&&role!="LI"&&role!="BlockQuote"&&role!="Formula"&&role!="Note")role="P";
+        size_t index;
+        if(role=="LI"){
+            if(!active_list){
+                auto list=create(document,"L");active_list=elements[list].object;append_ref(document_children,active_list);
             }
-            content+="EMC\n";for(auto& r:l.rules)content+=number(r.x)+" "+number(r.y)+" "+number(r.width)+" "+number(r.height)+" re f\n";
+            auto list_it=std::find_if(elements.begin(),elements.end(),[&](const auto& e){return e.object==active_list;});
+            auto list_index=static_cast<size_t>(list_it-elements.begin());
+            auto item=create(active_list,"LI");append_ref(elements[list_index].children,elements[item].object);
+            index=create(elements[item].object,"LBody");append_ref(elements[item].children,elements[index].object);
+        }else{
+            active_list=0;index=create(document,role);append_ref(document_children,elements[index].object);
         }
+        if(line.semantic_id)semantic.emplace(line.semantic_id,index);
+        return index;
+    };
+    for(auto& page:display.pages){
+        std::string content,resources,parents;
+        std::map<size_t,size_t> page_fonts;
+        const size_t page_id=p.add(),page_index=page_ids.size();page_ids.push_back(page_id);
+        auto show_run=[&](const GlyphRun& run, double x, double y){
+            auto [it,inserted]=fonts.try_emplace(run.font_path);auto& f=it->second;if(inserted){f.resource=fonts.size();f.object=p.add();}
+            page_fonts[f.resource]=f.object;
+            content+="BT /F"+std::to_string(f.resource)+" "+number(run.size)+" Tf\n";
+            for(auto&g:run.glyphs)content+="1 0 0 1 "+point(x+g.x,y+g.y)+"Tm <"+hex16(f.cid(g))+"> Tj\n";
+            content+="ET\n";
+        };
+        auto show_label=[&](const graphics::Text& label) {
+            content+="/Span << /ActualText <"+unicode_hex(label.text,true)+"> >> BDC\n";
+            for (const auto& run : shape_drawing_text(label.text,label.size,doc.language,options))
+                show_run(run,label.origin.x,label.origin.y);
+            content+="EMC\n";
+        };
+        size_t mcid=0;
+        for(auto& l:page.lines){
+            auto index=element_for(l);auto& tag=elements[index];
+            auto marked_content=[&] {
+                const auto id=std::to_string(mcid++);
+                tag.children+="<< /Type /MCR /Pg "+ref(page_id)+" /MCID "+id+" >> ";
+                append_ref(parents,tag.object);
+                return "/Span << /MCID "+id;
+            };
+            // The structure role lives in StructElem/ParentTree. Use a
+            // neutral inline marked-content tag for each line's ActualText:
+            // paragraph tags inside a single show sequence can make text
+            // extractors insert spaces in a contextual Arabic glyph cluster.
+            content+=marked_content()+" /ActualText <"+unicode_hex(l.logical_text,true)+"> >> BDC\n";
+            for(const auto& run:l.runs)show_run(run,0,0);
+            for(auto& r:l.rules)content+=number(r.x)+" "+number(r.y)+" "+number(r.width)+" "+number(r.height)+" re f\n";
+            content+="EMC\n";
+            for (const auto& placed : l.drawings) {
+                content+=marked_content()+" >> BDC\n";
+                write_drawing(content,placed,DrawingFormat::pdf,show_label);
+                content+="EMC\n";
+            }
+        }
+        parent_nums+=std::to_string(page_index)+" ["+parents+"] ";
         for(auto& [resource,obj]:page_fonts)resources+=" /F"+std::to_string(resource)+" "+ref(obj);
-        auto stream=p.stream(std::move(content));page_ids.push_back(p.add("<< /Type /Page /Parent "+ref(pages)+" /MediaBox [0 0 "+number(page.width)+" "+number(page.height)+"] /Resources << /Font <<"+resources+" >> >> /Contents "+ref(stream)+" >>"));
+        auto stream=p.stream(std::move(content));
+        p.set(page_id,"<< /Type /Page /Parent "+ref(pages)+" /StructParents "+std::to_string(page_index)+" /Tabs /S /MediaBox [0 0 "+number(page.width)+" "+number(page.height)+"] /Resources << /Font <<"+resources+" >> >> /Contents "+ref(stream)+" >>");
     }
     for(auto& [path,d]:fonts)embed_font(p,path,d);
+    for(const auto& e:elements)p.set(e.object,"<< /Type /StructElem /S /"+e.role+" /P "+ref(e.parent)+" /K ["+e.children+"] >>");
+    p.set(document,"<< /Type /StructElem /S /Document /P "+ref(structure)+" /K ["+document_children+"] >>");
+    p.set(parent_tree,"<< /Nums ["+parent_nums+"] >>");
+    p.set(structure,"<< /Type /StructTreeRoot /K ["+ref(document)+"] /ParentTree "+ref(parent_tree)+" /ParentTreeNextKey "+std::to_string(page_ids.size())+" >>");
     std::string kids;for(auto id:page_ids)kids+=ref(id)+" ";
     p.set(pages,"<< /Type /Pages /Count "+std::to_string(page_ids.size())+" /Kids ["+kids+"] >>");
-    p.set(catalog,"<< /Type /Catalog /Pages "+ref(pages)+" /Lang <"+unicode_hex(doc.language,true)+"> >>");
+    p.set(catalog,"<< /Type /Catalog /Pages "+ref(pages)+" /StructTreeRoot "+ref(structure)+" /MarkInfo << /Marked true >> /Lang <"+unicode_hex(doc.language,true)+"> >>");
     auto info=p.add("<< /Title <"+unicode_hex(doc.title,true)+"> /Author <"+unicode_hex(doc.author,true)+"> /Producer (Quoinstone) >>");
     return p.finish(catalog,info);
 }
@@ -226,7 +380,6 @@ std::string epub(const Document& d){
     if(mulib_zip_finish(&writer)!=MULIB_ZIP_OK)throw std::runtime_error("EPUB finalization failed");
     return std::string(reinterpret_cast<const char*>(writer.bytes.data),writer.bytes.length);
 }
-std::string point(double x,double y){return number(x)+" "+number(y)+" ";}
 std::string outline(hb_font_t* font,unsigned glyph){
     static const auto draw=[] {
         using Draw=std::unique_ptr<hb_draw_funcs_t,decltype(&hb_draw_funcs_destroy)>;
@@ -254,10 +407,11 @@ std::string outline(hb_font_t* font,unsigned glyph){
     hb_font_draw_glyph(font,glyph,draw.get(),&result);
     return result;
 }
-std::string render_ps(const Document& doc,const DisplayIR& display){
+std::string render_ps(const Document& doc,const DisplayIR& display,const Options& options){
     struct Face{typography::Font font{nullptr,hb_font_destroy};unsigned units=0,number=0;std::map<unsigned,std::string> glyphs;};
     std::map<std::string,Face> faces;std::string s="%!PS-Adobe-3.0\n%%Pages: "+std::to_string(display.pages.size())+"\n"+postscript::math::encode_comments(math_formulas(doc.root));
-    for(auto& p:display.pages)for(auto& line:p.lines)for(auto& r:line.runs){
+    std::string content;
+    auto show_run=[&](const GlyphRun& r,double x,double y){
         auto [it,inserted]=faces.try_emplace(r.font_path);auto& f=it->second;if(inserted){
             f.font=typography::open_font(r.font_path.c_str(),0);
             if(!f.font)throw std::runtime_error("invalid PostScript font");
@@ -265,11 +419,34 @@ std::string render_ps(const Document& doc,const DisplayIR& display){
             if(!f.units)throw std::runtime_error("invalid PostScript font scale");
             f.number=unsigned(faces.size());
         }
-        for(auto&g:r.glyphs)if(!f.glyphs.count(g.id)){f.glyphs[g.id]="g"+std::to_string(f.number)+"_"+std::to_string(g.id);s+="/"+f.glyphs[g.id]+" { newpath\n"+outline(f.font.get(),g.id)+"fill } bind def\n";}
+        const auto scale=number(r.size/f.units);
+        for(const auto& g:r.glyphs){
+            auto [glyph,added]=f.glyphs.try_emplace(g.id);
+            if(added){
+                glyph->second="g"+std::to_string(f.number)+"_"+std::to_string(g.id);
+                s+="/"+glyph->second+" { newpath\n"+outline(f.font.get(),g.id)+"fill } bind def\n";
+            }
+            content+="gsave "+point(x+g.x,y+g.y)+"translate "+scale+" "+scale+" scale "+glyph->second+" grestore\n";
+        }
+    };
+    auto show_label=[&](const graphics::Text& label){
+        for(const auto& run:shape_drawing_text(label.text,label.size,doc.language,options))
+            show_run(run,label.origin.x,label.origin.y);
+    };
+    size_t index=0;
+    for(const auto& p:display.pages){
+        ++index;
+        content+="%%Page: "+std::to_string(index)+" "+std::to_string(index)+"\n<< /PageSize ["+number(p.width)+" "+number(p.height)+"] >> setpagedevice\n";
+        for(const auto& line:p.lines){
+            for(const auto& run:line.runs)show_run(run,0,0);
+            for(const auto& r:line.rules)
+                content+=point(r.x,r.y)+point(r.width,r.height)+"rectfill\n";
+            for(const auto& placed:line.drawings)
+                write_drawing(content,placed,DrawingFormat::postscript,show_label);
+        }
+        content+="showpage\n";
     }
-    size_t index=0;for(auto& p:display.pages){++index;s+="%%Page: "+std::to_string(index)+" "+std::to_string(index)+"\n<< /PageSize ["+number(p.width)+" "+number(p.height)+"] >> setpagedevice\n";
-        for(auto& line:p.lines){for(auto& r:line.runs){auto& f=faces.at(r.font_path);for(auto&g:r.glyphs){auto scale=number(r.size/f.units);s+="gsave "+number(g.x)+" "+number(g.y)+" translate "+scale+" "+scale+" scale "+f.glyphs.at(g.id)+" grestore\n";}}for(auto& r:line.rules)s+=number(r.x)+" "+number(r.y)+" "+number(r.width)+" "+number(r.height)+" rectfill\n";}s+="showpage\n";}
-    return s+"%%EOF\n";
+    return s+content+"%%EOF\n";
 }
 
 std::string render_dvi(const DisplayIR& display) {
@@ -328,6 +505,8 @@ std::string render_dvi(const DisplayIR& display) {
         put(paper.size());
         result += paper;
         for (const auto& line : page.lines) {
+            if (!line.drawings.empty())
+                throw std::runtime_error("DVI does not support inline drawings; use PDF or PostScript");
             for (const auto& run : line.runs) for (const auto& glyph : run.glyphs) {
                 if (glyph.logical.empty() || glyph.logical == " ") continue;
                 bool typewriter = false;
@@ -392,6 +571,13 @@ std::string plain_text(const DocumentNode& n){
 }
 std::string render(const Document& d,const Options& options,size_t* pages){
     if(pages)*pages=0;
+    if(options.output_provider&&options.format!=Format::tex_format){
+        std::size_t count=0;
+        auto bytes=options.output_provider(d,options,&count);
+        if(count>options.max_pages||count>4096)throw std::runtime_error("output provider page count outside limits");
+        if(pages)*pages=count;
+        return bytes;
+    }
     switch(options.format){
         case Format::html:return html(d,false);case Format::xhtml:return html(d,true);case Format::epub:return epub(d);
         case Format::text:return plain_text(d.root);case Format::markdown:return markdown(d.root);case Format::docir:return firestone::front::serialize(d.root);case Format::mathml:return postscript::math::mathml_document(math_formulas(d.root));
@@ -399,7 +585,7 @@ std::string render(const Document& d,const Options& options,size_t* pages){
             auto display=layout(d,options);
             if(pages)*pages=display.pages.size();
             if (options.format == Format::dvi) return render_dvi(display);
-            return options.format==Format::pdf?pdf(d,display):render_ps(d,display);
+            return options.format==Format::pdf?pdf(d,display,options):render_ps(d,display,options);
         }
         case Format::tex_format:
             throw std::invalid_argument("a format dump requires a live compilation");

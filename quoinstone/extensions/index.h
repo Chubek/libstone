@@ -27,6 +27,8 @@ public:
                    const std::string& subterm = "");
 
     // Generate the index
+    // Shared semantic entry order for document-tree consumers.
+    std::vector<std::pair<std::string,std::string>> sorted_entries() const;
     std::string generate_index();
 
     // Configuration

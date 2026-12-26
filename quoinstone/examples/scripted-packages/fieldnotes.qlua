@@ -1,0 +1,2 @@
+tex.define_class("fieldnotes", 12, "a4")
+tex.emit(tex.input("fieldnotes.cls"))

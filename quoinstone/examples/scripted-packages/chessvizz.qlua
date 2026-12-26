@@ -1,0 +1,1 @@
+tex.define_package("chessvizz", tex.input("chessvizz.sty"))

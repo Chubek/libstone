@@ -1,6 +1,7 @@
 #include <quoinstone/document.hpp>
 #include <quoinstone/math.hpp>
 #include "format_io.hpp"
+#include "consolidation.hpp"
 #include "script_job.hpp"
 #include "token_machine.hpp"
 #include <libmeta/ParametricMacros.hpp>
@@ -8,7 +9,9 @@
 #include <libmeta/StageBased.hpp>
 #include <libfront/ASTVerifier.hpp>
 #include <libfront/ASTSerializer.hpp>
+#include <librepair/EditDistance.hpp>
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cctype>
 #include <set>
@@ -18,6 +21,7 @@
 #include <unistd.h>
 #include <cerrno>
 #include <cstring>
+#include <utility>
 
 namespace quoinstone::document {
 namespace m=firestone::meta;
@@ -27,50 +31,201 @@ Syntax form(std::string n,m::SyntaxList c={}) {return Syntax::form(std::move(n),
 std::string text(const Syntax& n){if(n.kind==m::SyntaxKind::atom||n.kind==m::SyntaxKind::identifier)return n.text;std::string s;for(auto&c:n.children)s+=text(c);return s;}
 std::string trim(std::string s){auto a=s.find_first_not_of(" \r\n\t");if(a==s.npos)return {};return s.substr(a,s.find_last_not_of(" \r\n\t")-a+1);}
 bool safe_name(const std::string& s){return !s.empty()&&s.size()<=128&&std::all_of(s.begin(),s.end(),[](unsigned char c){return std::isalnum(c)||c=='-'||c=='_'||c==':'||c=='.';});}
+class DrawingSource {
+public:
+    explicit DrawingSource(std::string_view body):body_(body){}
+    void read(graphics::Drawing& drawing) {
+        using namespace graphics;
+        Path path;
+        space();
+        while (!body_.empty()) {
+            const auto operation=word();
+            if (operation=="move") {
+                const auto p=point();
+                path.move_to(p.x,p.y);
+            } else if (operation=="line") {
+                const auto p=point();
+                path.line_to(p.x,p.y);
+            } else if (operation=="cubic") {
+                const auto first=point(), second=point(), end=point();
+                path.cubic_to(first.x,first.y,second.x,second.y,end.x,end.y);
+            } else if (operation=="close") {
+                path.close();
+            } else if (operation=="rect") {
+                const auto origin=point();
+                const auto width=number(), height=number();
+                if (width<0 || height<0) throw std::invalid_argument("negative drawing rectangle extent");
+                auto rect=Path::rectangle(origin.x,origin.y,width,height);
+                path.segments.insert(path.segments.end(),rect.segments.begin(),rect.segments.end());
+            } else if (operation=="fill" || operation=="eofill") {
+                const auto rule=operation=="fill"?FillRule::nonzero:FillRule::even_odd;
+                drawing.operations.push_back(Paint{std::exchange(path,{}),color(),{},rule});
+            } else if (operation=="stroke") {
+                const auto width=number();
+                drawing.operations.push_back(Paint{std::exchange(path,{}),{},Stroke{color(),width}});
+            } else if (operation=="clip" || operation=="eoclip") {
+                const auto rule=operation=="clip"?FillRule::nonzero:FillRule::even_odd;
+                drawing.operations.push_back(Clip{std::exchange(path,{}),rule});
+            } else if (operation=="save") {
+                drawing.operations.push_back(Save{});
+            } else if (operation=="restore") {
+                drawing.operations.push_back(Restore{});
+            } else if (operation=="transform") {
+                drawing.operations.push_back(Transform{number(),number(),number(),number(),number(),number()});
+            } else if (operation=="text") {
+                const auto origin=point();
+                const auto size=number();
+                const auto ink=color();
+                drawing.operations.push_back(Text{origin,label(),size,ink});
+            } else {
+                throw std::invalid_argument("unknown drawing operation: "+std::string(operation));
+            }
+            if (drawing.operations.size()>Drawing::max_operations || path.segments.size()>Drawing::max_segments)
+                throw std::length_error("drawing operation or path segment limit");
+            space();
+            if (body_.empty()) break;
+            if (body_.front()!=';') throw std::invalid_argument("expected ';' between drawing operations");
+            body_.remove_prefix(1);
+            space();
+        }
+        if (!path.segments.empty()) throw std::invalid_argument("unpainted drawing path");
+    }
+
+private:
+    std::string_view body_;
+
+    void space() { body_.remove_prefix(std::min(body_.size(),body_.find_first_not_of(" \t\r\n"))); }
+    std::string_view word() {
+        space();
+        auto value=body_.substr(0,body_.find_first_of(" \t\r\n;{}"));
+        body_.remove_prefix(value.size());
+        return value;
+    }
+    double number() {
+        auto input=word();
+        if (input.starts_with('+')) {
+            input.remove_prefix(1);
+            if (input.starts_with('-')) throw std::invalid_argument("invalid drawing number");
+        }
+        if (input.empty()) throw std::invalid_argument("expected drawing number");
+        double value;
+        const auto result=std::from_chars(input.data(),input.data()+input.size(),value);
+        if (result.ec!=std::errc{} || result.ptr!=input.data()+input.size())
+            throw std::invalid_argument("invalid drawing number");
+        return value;
+    }
+    graphics::Point point() { return {number(),number()}; }
+    graphics::Color color() { return {number(),number(),number()}; }
+    std::string label() {
+        space();
+        if (body_.empty() || body_.front()!='{') throw std::invalid_argument("expected braced drawing label");
+        body_.remove_prefix(1);
+        std::string text;
+        size_t depth=1;
+        while (!body_.empty()) {
+            auto ch=body_.front();
+            body_.remove_prefix(1);
+            if (ch=='\\') {
+                if (body_.empty() || std::string_view("{}\\%#&_$ ").find(body_.front())==std::string_view::npos)
+                    throw std::invalid_argument("unsupported drawing label escape");
+                ch=body_.front();
+                body_.remove_prefix(1);
+            } else if (ch=='{') {
+                ++depth;
+            } else if (ch=='}' && --depth==0) {
+                return text;
+            }
+            text+=ch;
+            if (text.size()>graphics::Drawing::max_text_bytes) throw std::length_error("drawing text limit");
+        }
+        throw std::invalid_argument("unclosed drawing label");
+    }
+};
+using OriginKey=std::pair<m::SyntaxKind,std::string>;
+using OriginMap=std::map<OriginKey,std::optional<f::Span>>;
 struct Reader {
     const Tokens& ts; const std::map<std::string,size_t>& arities, ext;
     const std::map<std::string,std::string>& envs;bool declarations;
     size_t i=0,depth=0;
+    OriginMap origins{};
+    void remember(const Syntax& n,std::size_t begin,std::size_t end){
+        auto [it,inserted]=origins.emplace(OriginKey{n.kind,n.text},std::nullopt);
+        if(!inserted){it->second.reset();return;}
+        if(begin>=end||end>ts.size())return;
+        const auto& first=ts[begin];if(!first.original||first.file.empty())return;
+        std::size_t finish=first.offset;
+        for(auto j=begin;j<end;++j){
+            const auto& t=ts[j];
+            if(!t.original||t.file!=first.file||t.offset<finish||t.end<t.offset)return;
+            finish=t.end;
+        }
+        it->second=f::Span{first.file,first.offset,finish};
+    }
+
     bool is(const Token& t,std::string_view s){return t.cat==Cat::control&&t.text==s;}
     const Token& take(){if(i==ts.size())throw SourceError(ts.empty()?0:ts.back().offset,"unexpected end of document");return ts[i++];}
     void spaces(){while(i<ts.size()&&ts[i].cat==Cat::space)++i;}
-    Syntax arg(){spaces();const auto&t=take();if(t.cat==Cat::begin){auto v=seq(true,{});return form("group",std::move(v));}if(t.cat==Cat::end)throw SourceError(t.offset,"unexpected group end");--i;return item();}
-    std::string optional(){spaces();if(i==ts.size()||ts[i].text!="["||ts[i].cat!=Cat::other)return {};++i;std::string s;while(i<ts.size()&&ts[i].text!="]"){if(ts[i].cat==Cat::control)throw SourceError(ts[i].offset,"control sequence in option");s+=ts[i++].text;}if(i==ts.size())throw SourceError(ts.back().offset,"unclosed option");++i;return s;}
+    Syntax arg(){spaces();const auto&t=take();if(t.cat==Cat::begin){auto v=seq(true,{});return form("group",std::move(v));}if(t.cat==Cat::end)throw SourceError(t,"unexpected group end");--i;return item();}
+    Syntax drawing_field() {
+        const auto& begin=take();
+        if (begin.cat!=Cat::begin) throw SourceError(begin,"expected drawing field");
+        std::string value;
+        while (true) {
+            const auto& token=take();
+            if (token.cat==Cat::end) return Syntax::atom(std::move(value));
+            if (token.cat!=Cat::other) throw SourceError(token,"invalid drawing field token");
+            value+=token.text;
+        }
+    }
+    std::string optional(){spaces();if(i==ts.size()||ts[i].text!="["||ts[i].cat!=Cat::other)return {};++i;std::string s;while(i<ts.size()&&ts[i].text!="]"){if(ts[i].cat==Cat::control)throw SourceError(ts[i],"control sequence in option");s+=ts[i++].text;}if(i==ts.size())throw SourceError(ts.back().offset,"unclosed option");++i;return s;}
     m::SyntaxList seq(bool group,std::string env,std::string_view math={}){
         if(++depth>128)throw SourceError(i<ts.size()?ts[i].offset:0,"document nesting limit");
         m::SyntaxList out;
+        std::size_t run_begin=0,run_end=0;bool merged=false;
+        auto finish_run=[&]{if(merged&&!out.empty())remember(out.back(),run_begin,run_end);merged=false;};
         while(i<ts.size()){
             auto&t=ts[i];
-            if(t.cat==Cat::end){if(!group)throw SourceError(t.offset,"unmatched closing group");++i;--depth;return out;}
-            if(!math.empty()&&((math=="$"&&t.cat==Cat::math)||(math!="$"&&is(t,math)))){++i;--depth;return out;}
-            if(is(t,"end")){if(env.empty())throw SourceError(t.offset,"unexpected end environment");++i;auto n=trim(text(arg()));if(n!=env)throw SourceError(t.offset,"expected end{"+env+"}, got "+n);--depth;return out;}
-            if(!math.empty()&&(t.cat==Cat::math||is(t,")")||is(t,"]")))throw SourceError(t.offset,"mismatched math delimiter");
-            auto n=item();
-            if(n.kind==m::SyntaxKind::atom&&!out.empty()&&out.back().kind==m::SyntaxKind::atom&&math.empty())out.back().text+=n.text;else out.push_back(std::move(n));
+            if(t.cat==Cat::end){if(!group)throw SourceError(t,"unmatched closing group");finish_run();++i;--depth;return out;}
+            if(!math.empty()&&((math=="$"&&t.cat==Cat::math)||(math!="$"&&is(t,math)))){finish_run();++i;--depth;return out;}
+            if(is(t,"end")){if(env.empty())throw SourceError(t,"unexpected end environment");++i;auto n=trim(text(arg()));if(n!=env)throw SourceError(t,"expected end{"+env+"}, got "+n);finish_run();--depth;return out;}
+            if(!math.empty()&&(t.cat==Cat::math||is(t,")")||is(t,"]")))throw SourceError(t,"mismatched math delimiter");
+            auto begin=i;auto n=item();
+            if(n.kind==m::SyntaxKind::atom&&!out.empty()&&out.back().kind==m::SyntaxKind::atom&&math.empty()){
+                if(!merged)origins[{out.back().kind,out.back().text}].reset();
+                origins[{n.kind,n.text}].reset();
+                out.back().text+=n.text;run_end=i;merged=true;
+            }else{finish_run();out.push_back(std::move(n));run_begin=begin;run_end=i;}
         }
-        --depth;if(group||!env.empty()||!math.empty())throw SourceError(ts.empty()?0:ts.back().offset,"unterminated group, environment or math");return out;
+        finish_run();--depth;if(group||!env.empty()||!math.empty())throw SourceError(ts.empty()?0:ts.back().offset,"unterminated group, environment or math");return out;
     }
     std::string nonspace_delimiter(){
         spaces();auto t=take();
         static const std::map<std::string,std::string> named={{"{","{"},{"}","}"},{"langle","⟨"},{"rangle","⟩"},{"lbrace","{"},{"rbrace","}"},{"vert","|"},{"Vert","‖"},{"|","‖"}};
         if(t.cat==Cat::control){auto p=named.find(t.text);if(p!=named.end())return p->second;}
         else if(t.text=="("||t.text==")"||t.text=="["||t.text=="]"||t.text=="|"||t.text=="."||t.text=="<"||t.text==">")return t.text;
-        throw SourceError(t.offset,"unsupported math delimiter");
+        throw SourceError(t,"unsupported math delimiter");
     }
     Syntax item(){
+        auto begin=i;auto result=item_value();remember(result,begin,i);return result;
+    }
+    Syntax item_value(){
         if(++depth>128)throw SourceError(i<ts.size()?ts[i].offset:0,"document nesting limit");
         struct Guard{size_t& depth;~Guard(){--depth;}} guard{depth};
         auto t=take();
         if(t.cat==Cat::begin)return form("group",seq(true,{}));
         if(t.cat==Cat::space)return Syntax::atom(" ");
-        if(t.cat==Cat::math){bool display=i<ts.size()&&ts[i].cat==Cat::math;if(display)++i;auto v=seq(false,{},"$");if(display){if(i==ts.size()||ts[i].cat!=Cat::math)throw SourceError(t.offset,"unclosed display math");++i;}return form(display?"displaymath":"math",std::move(v));}
+        if(t.cat==Cat::math){bool display=i<ts.size()&&ts[i].cat==Cat::math;if(display)++i;auto v=seq(false,{},"$");if(display){if(i==ts.size()||ts[i].cat!=Cat::math)throw SourceError(t,"unclosed display math");++i;}return form(display?"displaymath":"math",std::move(v));}
         if(t.cat==Cat::superscript||t.cat==Cat::subscript)return form(t.cat==Cat::superscript?"sup":"sub",{arg()});
         if(t.cat==Cat::active&&t.text=="~")return Syntax::atom("\xC2\xA0");
-        if(t.cat!=Cat::control&&t.cat!=Cat::active){if(t.cat==Cat::parameter)throw SourceError(t.offset,"parameter marker outside macro");return Syntax::atom(t.text);}
+        if(t.cat!=Cat::control&&t.cat!=Cat::active){if(t.cat==Cat::parameter)throw SourceError(t,"parameter marker outside macro");return Syntax::atom(t.text);}
         auto n=t.text;
         if(n=="("||n=="[")return form(n=="("?"math":"displaymath",seq(false,{},n=="("?")":"]"));
-        if(n=="begin"){auto env=trim(text(arg()));auto e=envs.find(env);if(e==envs.end())throw SourceError(t.offset,"unsupported environment "+env);return form(e->second,seq(false,env));}
+        if(n=="begin"){auto env=trim(text(arg()));auto e=envs.find(env);if(e==envs.end())throw SourceError(t,"unsupported environment "+env);return form(e->second,seq(false,env));}
 
+        if(n=="qtexhskip"||n=="qtexvskip"||n=="qtexkern"||n=="qtexpenalty")return form(n,{arg()});
+        if(n=="qtexdrawing")return form("drawing",{drawing_field(),drawing_field(),drawing_field(),drawing_field()});
+        if(n=="qtexinsert")return form(n,{arg(),arg()});
+        if(n=="hbox"||n=="vbox"){spaces();if(i==ts.size()||ts[i].cat!=Cat::begin)throw SourceError(t.offset,"natural box requires a braced list (to/spread unsupported)");return form(n,{arg()});}
         if(n=="par")return form("parbreak");
         if(n=="newpage")return form("pagebreak");
         if(n=="\\")return form("break");
@@ -90,34 +245,61 @@ struct Reader {
         bool extension=false;size_t arity=0;
         if(auto p=arities.find(n);p!=arities.end())arity=p->second;
         else if(auto p=ext.find(n);p!=ext.end()){arity=p->second;extension=true;}
-        else throw SourceError(t.offset,"undefined or unsupported command \\"+n);
+        else {
+            SourceError e(t,"undefined or unsupported command \\"+n);
+            for(const auto& [name,arity]:arities){(void)arity;e.alternatives.push_back(name);}
+            for(const auto& [name,arity]:ext){(void)arity;e.alternatives.push_back(name);}
+            throw e;
+        }
         m::SyntaxList args;for(size_t j=0;j<arity;++j)args.push_back(arg());
         return extension?m::make_ast_extension(n,std::move(args)):form(n,std::move(args));
     }
 };
-DocumentNode lower(const Syntax& s,const std::string& file){
-    if(s.kind==m::SyntaxKind::atom)return {"text",s.text,{}, {file,0,0}};
+DocumentNode lower(const Syntax& s,const std::string& file,const OriginMap* origins=nullptr){
+    (void)file;
+    f::Span span{};
+    if(origins){auto found=origins->find({s.kind,s.text});if(found!=origins->end()&&found->second)span=*found->second;}
+    f::Tags tags{{"source-provenance",span.file.empty()?"unknown":"original"}};
+
+    if(s.kind==m::SyntaxKind::atom)return {"text",s.text,{},std::move(span),std::move(tags)};
     if(s.kind!=m::SyntaxKind::form)throw std::runtime_error("unexpanded syntax object: "+s.text);
-    std::vector<DocumentNode> c;for(auto&x:s.children)c.push_back(lower(x,file));
-    return {s.text,{},std::move(c),{file,0,0}};
+    if(s.text=="qtexhskip"||s.text=="qtexvskip"||s.text=="qtexkern"||s.text=="qtexpenalty"){
+        DocumentNode node(s.text,{}, {},span,tags);node.tags["value"]=text(s.children.at(0));return node;
+    }
+    if(s.text=="drawing"){
+        constexpr std::array fields{"width","height","depth"};
+        if(s.children.size()!=4)throw std::invalid_argument("invalid inline drawing record");
+        for(size_t i=0;i<fields.size();++i)tags[fields[i]]=text(s.children[i]);
+        DocumentNode node("drawing",text(s.children[3]),{},std::move(span),std::move(tags));
+        (void)drawing_from_node(node);
+        return node;
+    }
+    if(s.text=="qtexinsert"){
+        DocumentNode node("footnote",{}, {},span,tags);node.tags["insertion-class"]=text(s.children.at(0));node.children.push_back(lower(s.children.at(1),file,origins));return node;
+    }
+    std::vector<DocumentNode> c;for(auto&x:s.children)c.push_back(lower(x,file,origins));
+    return {s.text,{},std::move(c),std::move(span),std::move(tags)};
 }
 std::string content(const DocumentNode& n){if(n.kind=="text"||(n.kind=="ref"&&n.children.empty()))return n.text;std::string s;for(auto& c:n.children)s+=content(c);return s;}
+bool has_drawing(const DocumentNode& n){
+    return n.kind=="drawing" || std::any_of(n.children.begin(),n.children.end(),has_drawing);
+}
 void flatten_groups(std::vector<DocumentNode>& dst,DocumentNode n){
     if(n.kind=="group"){for(auto& c:n.children)flatten_groups(dst,std::move(c));}
     else dst.push_back(std::move(n));
 }
-bool block(std::string_view k){return k=="h1"||k=="h2"||k=="h3"||k=="ul"||k=="ol"||k=="blockquote"||k=="center"||k=="displaymath"||k=="pagebreak"||k=="titleblock"||k=="toc";}
+bool block(std::string_view k){return k=="h1"||k=="h2"||k=="h3"||k=="ul"||k=="ol"||k=="blockquote"||k=="center"||k=="displaymath"||k=="pagebreak"||k=="titleblock"||k=="toc"||k=="qtexvskip"||k=="vbox";}
 void paragraphs(DocumentNode& n){
     if(n.kind=="ul"||n.kind=="ol"){
         std::vector<DocumentNode> raw;for(auto& c:n.children)flatten_groups(raw,std::move(c));n.children.clear();DocumentNode* item=nullptr;
-        for(auto& c:raw){if(c.kind=="item-marker"){n.children.emplace_back("li");item=&n.children.back();}else if(item)item->children.push_back(std::move(c));else if(!trim(content(c)).empty())throw std::runtime_error("list content before first item");}
+        for(auto& c:raw){if(c.kind=="item-marker"){n.children.emplace_back("li");item=&n.children.back();}else if(item)item->children.push_back(std::move(c));else if(!trim(content(c)).empty()||has_drawing(c))throw std::runtime_error("list content before first item");}
         for(auto& c:n.children)paragraphs(c);
         return;
     }
     if(n.kind!="document"&&n.kind!="blockquote"&&n.kind!="center"&&n.kind!="li"){for(auto& c:n.children)paragraphs(c);
         return;}
     std::vector<DocumentNode> raw;for(auto& c:n.children)flatten_groups(raw,std::move(c));n.children.clear();DocumentNode p("p");
-    auto flush=[&]{if(!trim(content(p)).empty()||std::any_of(p.children.begin(),p.children.end(),[](auto&x){return x.kind=="label"||x.kind=="ref";}))n.children.push_back(std::move(p));p=DocumentNode("p");};
+    auto flush=[&]{if(!trim(content(p)).empty()||has_drawing(p)||std::any_of(p.children.begin(),p.children.end(),[](auto&x){return x.kind=="label"||x.kind=="ref"||x.kind=="qtexhskip"||x.kind=="qtexkern"||x.kind=="qtexpenalty"||x.kind=="hbox"||x.kind=="footnote";}))n.children.push_back(std::move(p));p=DocumentNode("p");};
     for(auto& c:raw){if(c.kind=="parbreak"){flush();}else if(block(c.kind)){flush();paragraphs(c);n.children.push_back(std::move(c));}else{if(c.kind=="text"&&p.children.empty()){auto first=c.text.find_first_not_of(" \r\n\t");c.text=first==c.text.npos?std::string{}:c.text.substr(first);}p.children.push_back(std::move(c));}}flush();
 }
 void metadata(Document& d,DocumentNode& n,std::string& options,std::vector<std::string>& requested){
@@ -133,28 +315,12 @@ void metadata(Document& d,DocumentNode& n,std::string& options,std::vector<std::
         else next.push_back(std::move(c));
     }n.children=std::move(next);
 }
-void resolve(Document& d){
-    std::map<std::string,std::string> labels;
-    std::vector<std::pair<std::string,std::string>> headings;
-    unsigned a=0,b=0,c=0;std::string current;
-    auto visit=[&](auto&& self,DocumentNode& n)->void{
-        if(n.kind=="h1"){++a;b=c=0;current=std::to_string(a);}
-        else if(n.kind=="h2"){++b;c=0;current=std::to_string(a)+"."+std::to_string(b);}
-        else if(n.kind=="h3"){++c;current=std::to_string(a)+"."+std::to_string(b)+"."+std::to_string(c);}
-        if(n.kind=="h1"||n.kind=="h2"||n.kind=="h3"){n.tags["number"]=current;n.tags["id"]="heading-"+current;headings.emplace_back(current,content(n));}
-        if(n.kind=="label"){auto k=trim(content(n));if(!safe_name(k)||current.empty()||!labels.emplace(k,current).second)throw std::runtime_error("invalid/duplicate label "+k);n.text=k;n.children.clear();}
-        for(auto& c:n.children)self(self,c);
-    };visit(visit,d.root);
-    auto refs=[&](auto&& self,DocumentNode& n)->void {
-        if(n.kind=="ref"){auto k=trim(content(n));auto l=labels.find(k);if(l==labels.end())throw std::runtime_error("unresolved reference: "+k);n.tags["target"]=k;n.text=l->second;n.children.clear();}
-        else if(n.kind=="toc"){for(auto& h:headings)n.children.emplace_back("tocentry",h.second,std::vector<DocumentNode>{},f::Span{},f::Tags{{"number",h.first}});}
-        else if(n.kind=="maketitle"){n.kind="titleblock";n.children={{"h1",{},{{"text",d.title}}}};if(!d.author.empty())n.children.emplace_back("p","",std::vector<DocumentNode>{{"text",d.author}});}
-        else for(auto& c:n.children)self(self,c);
-    };refs(refs,d.root);
-}
+void resolve(Document& d){ detail::resolve_extensions(d); }
 f::Contract document_contract(){
     f::Contract c;for(auto k:{"document","group","p","strong","em","mono","underline","h1","h2","h3","ul","ol","li","blockquote","center","math","displaymath","sup","sub","sqrt","titleblock","toc","href","url","footnote","cite"})c[k]={};
-    for(auto k:{"text","label","ref","tocentry","break","pagebreak","parbreak","item-marker"})c[k]={0,0};
+    for(auto k:{"text","label","ref","tocentry","break","pagebreak","parbreak","item-marker","drawing"})c[k]={0,0};
+    for(auto k:{"qtexhskip","qtexvskip","qtexkern","qtexpenalty"})c[k]={0,0};
+    c["hbox"]={1,1};c["vbox"]={1,1};
     c["frac"]={2,2};c["root"]={2,2};c["left-fence"]={1,1};c["right-fence"]={1,1};c["mathtext"]={1,1};c["over"]={0,0};c["atop"]={0,0};c["href"]={2,2};
     for(auto k:{"url","sqrt","sup","sub","strong","em","mono","underline"})c[k]={1,1};
     return c;
@@ -181,7 +347,7 @@ std::string scripts(std::string source,const std::map<std::string,Compiler::Scri
         out+=cb->second(std::string_view(source).substr(begin,pos-begin-1));if(out.size()>8*1024*1024)throw SourceError(start,"script output limit");
     }return out;
 }
-std::string load_format(std::string name) {
+std::string load_format(std::string name, ScriptJob& scripts) {
     namespace fs = std::filesystem;
     fs::path file(std::move(name));
     if (!file.has_extension()) file += ".fmt";
@@ -196,17 +362,27 @@ std::string load_format(std::string name) {
     for (const auto& dir : paths) {
         auto path = dir / file;
         if (!fs::is_regular_file(path)) continue;
-        std::ifstream input(path, std::ios::binary | std::ios::ate);
-        const auto size = input.tellg();
-        if (size < 0 || size > static_cast<std::streamoff>(format_io::limit))
-            throw std::runtime_error("invalid format size: " + path.string());
-        std::string bytes(static_cast<std::size_t>(size), '\0');
-        input.seekg(0);
-        if (!input.read(bytes.data(), size)) throw std::runtime_error("cannot read format: " + path.string());
-        return bytes;
+        return scripts.read_format(path);
     }
     throw std::runtime_error("cannot find Quoinstone format " + file.string());
 }
+}
+graphics::Drawing drawing_from_node(const DocumentNode& node) {
+    if (node.kind!="drawing" || !node.children.empty()) throw std::invalid_argument("invalid inline drawing node");
+    auto dimension=[&](const char* name) {
+        const auto i=node.tags.find(name);
+        if (i==node.tags.end()) throw std::invalid_argument(std::string("missing drawing ")+name);
+        const auto& text=i->second;
+        texlayout::Sp value;
+        const auto result=std::from_chars(text.data(),text.data()+text.size(),value);
+        if (result.ec!=std::errc{} || result.ptr!=text.data()+text.size() || value<0 || value>texlayout::max_dimen)
+            throw std::invalid_argument(std::string("invalid drawing ")+name);
+        return texlayout::bp(value);
+    };
+    graphics::Drawing drawing{dimension("width"),dimension("height"),dimension("depth"),{}};
+    DrawingSource(node.text).read(drawing);
+    drawing.validate();
+    return drawing;
 }
 Compiler::Compiler():contract_(document_contract()){
     register_class("plain",m::MetaClass(Syntax::identifier("plain"),{{Syntax::identifier("fontsize"),Syntax::atom("11")},{Syntax::identifier("papersize"),Syntax::atom("letter")}}));
@@ -243,22 +419,40 @@ std::string Compiler::prepare_source(std::string_view source) const {
 Document Compiler::parse(std::string_view source,std::string file){
     return parse_document(source,std::move(file),{});
 }
-Document Compiler::parse_document(std::string_view source,std::string file,const Options& options,std::string* dump){
+Document Compiler::parse_document(std::string_view source,std::string file,const Options& options,std::string* dump,Result* tracking){
     // Per-document copy prevents package definitions from leaking into later documents.
     Compiler session=*this;
-    ScriptJob scripts(session.document_scripts_,file,session.format_declarations_,options.texlib);
+    Result local;
+    if(!tracking)tracking=&local;
+    auto source_id=file.empty()||file=="-"?std::string("<memory>"):std::filesystem::weakly_canonical(file).string();
+    // In script-only format jobs the CLI supplies no TeX source. The host
+    // selected script is a separate resource, not the empty TeX snapshot.
+    if(source.empty()&&!options.format_script.empty()&&
+       std::filesystem::weakly_canonical(options.format_script).string()==source_id)source_id="<memory>";
+    tracking->sources.add(source_id,std::string(source));
+    ScriptJob scripts(session.document_scripts_,file,session.format_declarations_,options.texlib,options.resource_policy,tracking);
     auto format = options.tex_format;
     if (!dump && format.empty())
         if (const auto* configured = std::getenv("QUOINTEX_FORMAT")) format = configured;
     if (dump && !format.empty()) throw std::invalid_argument("a format dump starts with fresh state");
     // Restore action indices before queuing any commands from the new document.
-    auto format_bytes = format.empty() ? std::string{} : load_format(format);
+    auto format_bytes = format.empty() ? std::string{} : load_format(format,scripts);
     std::optional<format_io::Reader> snapshot;
     if (!format.empty()) {
         snapshot.emplace(format_bytes);
         scripts.load(*snapshot);
     }
-    TokenMachine machine(scripts.prepare(session.prepare_source(source),options.format_script));
+    auto prepared=scripts.prepare(session.prepare_source(source),options.format_script);
+    auto machine=[&]{
+        try{return TokenMachine(prepared);}
+        catch(SourceError& e){
+            if(prepared==source&&e.offset<source.size()){e.file=source_id;e.original=true;e.end=e.offset+1;}
+            throw;
+        }
+    }();
+    machine.source_identity(source_id,prepared==source,[&](std::string_view name,std::string_view text){
+        auto id=std::string(name);return tracking->sources.contains(id)&&tracking->sources.file(id).text()==text;
+    },options.resource_policy.max_include_depth);
     if (snapshot) {
         machine.load(*snapshot);
         if (!snapshot->done()) format_io::invalid();
@@ -296,6 +490,7 @@ Document Compiler::parse_document(std::string_view source,std::string file,const
     }
     // Locate explicit package declarations before parsing structural commands.
     std::set<std::string> loaded;
+    std::vector<std::string> declared_packages;
     for(size_t i=0;i<tokens.size();++i)if(session.format_declarations_&&tokens[i].cat==Cat::control&&tokens[i].text=="usepackage"){
         size_t j=i+1;while(j<tokens.size()&&tokens[j].cat==Cat::space)++j;
         if(j<tokens.size()&&tokens[j].text=="[")throw SourceError(tokens[j].offset,"package options are not supported");
@@ -303,17 +498,27 @@ Document Compiler::parse_document(std::string_view source,std::string file,const
         if(j==tokens.size()||tokens[j++].cat!=Cat::begin)throw SourceError(tokens[i].offset,"usepackage needs a group");
         std::string names;while(j<tokens.size()&&tokens[j].cat!=Cat::end)names+=tokens[j++].text;
         if(j==tokens.size())throw SourceError(tokens[i].offset,"unterminated package");
-        std::stringstream ss(names);std::string name;while(std::getline(ss,name,',')){name=trim(name);auto it=session.packages_.find(name);if(it==session.packages_.end())throw SourceError(tokens[i].offset,"unknown package "+name);if(loaded.insert(name).second){auto load=it->second;load(session);}}
+        std::stringstream ss(names);std::string name;while(std::getline(ss,name,',')){name=trim(name);declared_packages.push_back(name);}
     }
+    session.load_packages(declared_packages,loaded);
     Reader reader{tokens,session.arities_,session.extension_arities_,session.environments_,session.format_declarations_};
     auto tree=form("document",reader.seq(false,{}));
+    const auto original_tree=tree;
     m::ExpansionLimits lim{50000,256,500000};
     tree=m::expand_stages(session.macros_,tree,{0},lim);
     tree=session.extensions_.expand(tree,0,lim);
     tree=session.macros_.expand(tree,0,lim);
     tree=session.ppx_.run(std::move(tree),1);
     auto rewritten=session.rewriter_.run(std::move(tree));if(rewritten.stop!=firestone::rewrite::RewriteStop::NormalForm)throw std::runtime_error("document rewrite budget exceeded");
-    Document d;d.class_name=session.default_class_;d.root=lower(rewritten.syntax,file);
+    if(rewritten.syntax==original_tree){
+        std::set<OriginKey> seen;
+        std::vector<const Syntax*> todo{&rewritten.syntax};
+        while(!todo.empty()){auto node=todo.back();todo.pop_back();OriginKey key{node->kind,node->text};
+            if(!seen.insert(key).second)reader.origins[key].reset();
+            for(auto& child:node->children)todo.push_back(&child);
+        }
+    }
+    Document d;d.class_name=session.default_class_;d.root=lower(rewritten.syntax,file,rewritten.syntax==original_tree?&reader.origins:nullptr);
     if(d.root.kind!="document")throw std::runtime_error("document root required");
     std::string class_options;std::vector<std::string> requested;metadata(d,d.root,class_options,requested);
     auto clazz=session.classes_.find(d.class_name);if(clazz==session.classes_.end())throw std::runtime_error("unknown document class: "+d.class_name);
@@ -329,7 +534,13 @@ Document Compiler::parse_document(std::string_view source,std::string file,const
     if(paper_size!="a4"&&paper_size!="letter")throw std::runtime_error("invalid class paper size");
     d.a4=paper_size=="a4";
     if(!safe_name(d.language))throw std::runtime_error("invalid document language");
-    auto root=d.dependencies.add_node(file.empty()?"<memory>":file);for(auto& p:loaded){auto id=d.dependencies.add_node("package:"+p);d.dependencies.add_edge(root,id);}
+    auto root=d.dependencies.add_node(source_id);for(auto& p:loaded){auto id=d.dependencies.add_node("package:"+p);d.dependencies.add_edge(root,id);}
+    std::map<std::string,firestone::ir::NodeId> nodes;
+    for(auto id:d.dependencies.nodes())nodes.emplace(d.dependencies.node(id),id);
+    auto node=[&](const std::string& name){auto found=nodes.find(name);if(found!=nodes.end())return found->second;
+        auto id=d.dependencies.add_node(name);nodes.emplace(name,id);return id;};
+    for(const auto& edge:tracking->include_edges){auto from=node(edge.first),to=node(edge.second);d.dependencies.add_edge(from,to);}
+    session.link_manifest_dependencies(d);
     resolve(d);paragraphs(d.root);
     auto errors=f::verify_ast(d.root,session.contract_);if(!errors.empty())throw std::runtime_error("document contract: "+errors.front().message);
     (void)math_formulas(d.root);
@@ -339,20 +550,49 @@ Result Compiler::compile(std::string_view source,const Options& opts,std::string
     Result r;
     try {
         if (opts.format==Format::tex_format) {
-            parse_document(source,file,opts,&r.bytes);
+            parse_document(source,file,opts,&r.bytes,&r);
             return r;
         }
-        r.document=parse_document(source,file,opts);
+        r.document=parse_document(source,file,opts,nullptr,&r);
         if(r.document.language=="en"&&opts.language!="en")r.document.language=opts.language;
         if(!safe_name(r.document.language))throw std::runtime_error("invalid document language");
         if (!plain_tex_ || !r.document.root.children.empty() ||
             (opts.format!=Format::pdf && opts.format!=Format::postscript && opts.format!=Format::dvi))
             r.bytes=render(r.document,opts,&r.pages);
     } catch (const SourceError& e) {
-        r.error=(file.empty()?"input":file)+":"+std::to_string(e.offset)+": "+e.what();
+        namespace diag=firestone::diag;
+        r.error=(e.file.empty()?(file.empty()?"input":file):e.file)+":"+std::to_string(e.offset)+": "+e.what();
+        diag::Diagnostic d("QUOIN_SOURCE",diag::Severity::Error,e.what());
+        if(e.original && !e.file.empty()){
+            diag::SourceSpan span{e.file,e.offset,e.end};
+            if(r.sources.valid(span)){
+                d.primary=span;
+                auto spelling=r.sources.slice(span);
+                if(spelling.starts_with("\\") && !e.alternatives.empty()){
+                    std::vector<std::pair<std::size_t,std::string>> ranked;
+                    for(const auto& candidate:e.alternatives){
+                        auto distance=firestone::repair::edit_distance(spelling.substr(1),candidate,4096);
+                        if(distance.distance&&*distance.distance>0&&*distance.distance<=2)
+                            ranked.emplace_back(*distance.distance,candidate);
+                    }
+                    std::sort(ranked.begin(),ranked.end());
+                    ranked.erase(std::unique(ranked.begin(),ranked.end()),ranked.end());
+                    for(std::size_t i=0;i<ranked.size()&&i<3;++i){
+                        auto fix=diag::fix("Possible command typo",{diag::make_edit(r.sources,span,"\\"+ranked[i].second)},diag::Applicability::MaybeIncorrect);
+                        if(diag::preview_fix(r.sources,fix))d.fix(std::move(fix));
+                    }
+                }
+            }
+        }
+        if(!d.primary)d.info(diag::info("Original byte mapping unavailable for this diagnostic; no automatic fix."));
+        for(const auto& edge:r.include_edges)d.origin({"resource",diag::info(edge.first+" -> "+edge.second)});
+        r.diagnostics.push_back(std::move(d));
     } catch (const std::exception& e) {
         r.error=(file.empty()?"input":file)+": "+e.what();
+        r.diagnostics.emplace_back("QUOIN_COMPILE",firestone::diag::Severity::Error,e.what());
+        for(const auto& edge:r.include_edges)r.diagnostics.back().origin({"resource",firestone::diag::info(edge.first+" -> "+edge.second)});
     }
+    if(opts.diagnostic_sink)for(const auto& d:r.diagnostics)try{opts.diagnostic_sink(d);}catch(...){}
     return r;
 }
 void write_atomic(const std::string& path,std::string_view bytes){

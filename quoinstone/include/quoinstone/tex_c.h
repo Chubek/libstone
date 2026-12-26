@@ -66,6 +66,40 @@ quointex_v1_status quointex_v1_options_set_max_pages(quointex_v1_options *option
 /* Nonzero selects Quoinstone's semantic PDF/PostScript renderer. */
 quointex_v1_status quointex_v1_options_set_semantic(quointex_v1_options *options, int enabled);
 
+/* Additive ABI-1 embedding callbacks. Pointer lifetimes are synchronous:
+   node/diagnostic strings and document handles are borrowed during callbacks.
+   Callback user pointers must remain alive while options are used. Visitors
+   return nonzero to continue; zero stops traversal with COMPILE_ERROR.
+   Writers return nonzero on success; a failed write fails the compilation
+   even if the provider returns success. NULL provider callbacks clear them.
+   Diagnostic accessor strings are borrowed until result destruction. */
+typedef struct quointex_v1_document_view quointex_v1_document_view;
+typedef struct {
+    const char *kind, *text, *file;
+    size_t begin, end, depth, child_count;
+} quointex_v1_node;
+typedef int (*quointex_v1_node_visitor)(void *user,const quointex_v1_node *);
+typedef int (*quointex_v1_write)(void *writer,const void *bytes,size_t size);
+typedef int (*quointex_v1_output_provider)(void *user,const quointex_v1_document_view *,
+    quointex_v1_format,size_t *pages,quointex_v1_write,void *writer);
+typedef int (*quointex_v1_resource_provider)(void *user,const char *canonical_path,
+    quointex_v1_write,void *writer);
+typedef void (*quointex_v1_diagnostic_sink)(void *user,const char *code,const char *severity,const char *message);
+quointex_v1_status quointex_v1_document_visit(const quointex_v1_document_view *,
+    quointex_v1_node_visitor,void *user);
+quointex_v1_status quointex_v1_result_visit(const quointex_v1_result *,
+    quointex_v1_node_visitor,void *user);
+size_t quointex_v1_result_diagnostic_count(const quointex_v1_result *);
+quointex_v1_status quointex_v1_result_diagnostic_at(const quointex_v1_result *,size_t,
+    const char **code,const char **severity,const char **message);
+quointex_v1_status quointex_v1_options_set_output_provider(quointex_v1_options *,
+    quointex_v1_output_provider,void *user);
+quointex_v1_status quointex_v1_options_set_resource_provider(quointex_v1_options *,
+    quointex_v1_resource_provider,void *user);
+quointex_v1_status quointex_v1_options_set_diagnostic_sink(quointex_v1_options *,
+    quointex_v1_diagnostic_sink,void *user);
+quointex_v1_status quointex_v1_options_add_resource_root(quointex_v1_options *,const char *path);
+
 /* Same ownership and source rules as quointex_v1_compile. Options must not
    be NULL and may be destroyed after this call returns. */
 quointex_v1_status quointex_v1_compile_with_options(quointex_v1_engine *engine,

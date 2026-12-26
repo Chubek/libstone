@@ -24,6 +24,10 @@ public:
 
     // Label management
     void define_label(const std::string& name, const std::string& value);
+    // A semantic caller may attach the heading title without changing the
+    // legacy number/reference contract.
+    void define_title(const std::string& name, const std::string& title);
+    bool contains_label(const std::string& name) const;
     std::string resolve_label(const std::string& name) const;
 
     // Reference types
@@ -33,6 +37,8 @@ public:
 
     // Automatic table of contents
     void add_toc_entry(const std::string& title, int level, int page);
+    struct TocEntry { std::string title; int level, page; };
+    std::vector<TocEntry> toc_entries() const;
     std::string generate_toc();
 
     // List of figures/tables

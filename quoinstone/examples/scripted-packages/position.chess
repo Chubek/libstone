@@ -1,0 +1,7 @@
+# Square followed by a single FEN-style piece letter.
+e1 K
+d1 Q
+e2 P
+e8 k
+d8 q
+e7 p

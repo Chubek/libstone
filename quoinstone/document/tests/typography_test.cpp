@@ -54,6 +54,37 @@ int main() try {
     auto neutral_runs = bidi_line(neutral);
     covers(neutral, neutral_runs);
     check(!neutral_runs.rtl, "neutral paragraph should default to LTR");
+    namespace ty=quoinstone::document::typography;
+    // The second visual line starts with Latin text, but must inherit
+    // the paragraph's first-strong RTL base level.
+    const std::string wrapped="אבג Latin 123";
+    ty::BidiParagraph paragraph(wrapped,10);
+    auto tail=paragraph.line(10+wrapped.find("Latin"),9);
+    check(tail.rtl,"wrapped line changed paragraph direction");
+    check(tail.runs.front().start>=10+wrapped.find("Latin"),"line byte offsets not absolute");
+    check(!bidi_line("Latin 123").rtl,"standalone line sanity");
+    bool split=false, outside=false;
+    try { (void)paragraph.line(11,1); } catch(const std::invalid_argument&) { split=true; }
+    try { (void)paragraph.line(9,1); } catch(const std::out_of_range&) { outside=true; }
+    check(split,"bidi line accepted a split UTF-8 scalar");
+    check(outside,"bidi line accepted an out-of-range offset");
+    auto has_break=[](const auto& points,size_t byte,bool hyphen){
+        for(const auto& p:points)if(p.offset==byte&&p.hyphen==hyphen)return true;
+        return false;
+    };
+    check(has_break(ty::break_opportunities("漢字","ja"),3,false),"CJK break missing");
+    check(!has_break(ty::break_opportunities("A\xCC\x81 B","ja"),1,false),"combining mark split");
+    check(!has_break(ty::break_opportunities("A\xC2\xA0" "B","ja"),3,false),"NBSP split");
+    check(has_break(ty::break_opportunities("ab\xC2\xAD" "cd","ja"),4,true),"soft hyphen missing");
+    bool forced=false;
+    for(auto p:ty::break_opportunities("a\xE2\x80\xA8" "b","ja"))forced|=p.offset==4&&p.mandatory;
+    check(forced,"Unicode mandatory line break missing");
+    auto english=ty::break_opportunities("hyphenation","en");
+    auto other=ty::break_opportunities("hyphenation","zz");
+    bool dictionary=false;for(auto p:english)dictionary|=p.hyphen;
+    check(dictionary,"bundled English Liang patterns not applied");
+    for(auto p:other)check(!p.hyphen,"guessed foreign word hyphenation");
+    check(ty::preferred_font_names("ja",HB_SCRIPT_HAN)!=ty::preferred_font_names("ko",HB_SCRIPT_HAN),"font locale not reflected");
     bool invalid = false;
     try { (void)bidi_line(std::string("\xC0\x80", 2)); }
     catch (const std::runtime_error&) { invalid = true; }

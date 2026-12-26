@@ -1,0 +1,1 @@
+tex::define_package labels [tex::input labels.sty]

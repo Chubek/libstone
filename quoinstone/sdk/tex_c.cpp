@@ -4,6 +4,8 @@
 #include <memory>
 #include <new>
 #include <cmath>
+#include <vector>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -21,7 +23,25 @@ struct quointex_v1_options {
     std::string filename;
 };
 
+struct quointex_v1_document_view {
+    const quoinstone::document::Document *document;
+};
+
 namespace {
+struct CallbackBuffer {
+    std::string bytes;
+    size_t limit;
+    bool failed=false;
+    static int write(void *opaque,const void *data,size_t size) noexcept {
+        auto& self=*static_cast<CallbackBuffer*>(opaque);
+        if(self.failed||(!data&&size)||size>self.limit-self.bytes.size())return self.failed=true,0;
+        try { if(size)self.bytes.append(static_cast<const char*>(data),size);return 1; }
+        catch(...) {self.failed=true;return 0;}
+    }
+};
+quointex_v1_format get_format(quoinstone::document::Format format) {
+    return static_cast<quointex_v1_format>(format);
+}
 bool set_format(quoinstone::tex::Options& options, quointex_v1_format format) {
     using F = quoinstone::tex::Format;
     switch (format) {
@@ -205,5 +225,83 @@ const char *quointex_v1_result_error(const quointex_v1_result *result) {
 size_t quointex_v1_result_pages(const quointex_v1_result *result) {
     return result ? result->result.pages : 0;
 }
+quointex_v1_status quointex_v1_document_visit(const quointex_v1_document_view *view,
+    quointex_v1_node_visitor visitor,void *user) {
+    if(!view||!view->document||!visitor)return QUOINTEX_V1_INVALID_ARGUMENT;
+    try {
+        using N=quoinstone::document::DocumentNode;
+        std::vector<std::pair<const N*,size_t>> pending{{&view->document->root,0}};
+        while(!pending.empty()){
+            auto [node,depth]=pending.back();pending.pop_back();
+            const auto& n=*node;
+            quointex_v1_node v{n.kind.c_str(),n.text.c_str(),n.span.file.c_str(),
+                n.span.begin,n.span.end,depth,n.children.size()};
+            if(!visitor(user,&v))return QUOINTEX_V1_COMPILE_ERROR;
+            for(auto it=n.children.rbegin();it!=n.children.rend();++it)pending.emplace_back(&*it,depth+1);
+        }
+        return QUOINTEX_V1_OK;
+    } catch(const std::bad_alloc&) {return QUOINTEX_V1_OUT_OF_MEMORY;}
+      catch(...) {return QUOINTEX_V1_INTERNAL_ERROR;}
+}
+quointex_v1_status quointex_v1_result_visit(const quointex_v1_result *result,
+    quointex_v1_node_visitor visitor,void *user) {
+    if(!result||!result->result||result->result.document.root.kind.empty())return QUOINTEX_V1_INVALID_ARGUMENT;
+    const quointex_v1_document_view view{&result->result.document};
+    return quointex_v1_document_visit(&view,visitor,user);
+}
+size_t quointex_v1_result_diagnostic_count(const quointex_v1_result *r) {
+    return r?r->result.diagnostics.size():0;
+}
+quointex_v1_status quointex_v1_result_diagnostic_at(const quointex_v1_result *r,size_t i,
+    const char **code,const char **severity,const char **message) {
+    if(!r||i>=r->result.diagnostics.size()||!code||!severity||!message)return QUOINTEX_V1_INVALID_ARGUMENT;
+    const auto& d=r->result.diagnostics[i];
+    try{*code=d.code.c_str();*severity=firestone::diag::severity_name(d.severity);*message=d.message.c_str();return QUOINTEX_V1_OK;}
+    catch(...){return QUOINTEX_V1_INTERNAL_ERROR;}
+}
+quointex_v1_status quointex_v1_options_set_output_provider(quointex_v1_options *o,
+    quointex_v1_output_provider cb,void *user) {
+    if(!o)return QUOINTEX_V1_INVALID_ARGUMENT;
+    try{
+        decltype(o->options.output_provider) fn;
+        if(cb)fn=[cb,user](const auto& d,const auto& options,size_t *pages){
+            CallbackBuffer b{{},64*1024*1024};const quointex_v1_document_view view{&d};
+            if(!cb(user,&view,get_format(options.format),pages,&CallbackBuffer::write,&b)||b.failed)
+                throw std::runtime_error("output provider failed");
+            return std::move(b.bytes);
+        };
+        o->options.output_provider.swap(fn);return QUOINTEX_V1_OK;
+    }catch(const std::bad_alloc&){return QUOINTEX_V1_OUT_OF_MEMORY;}catch(...){return QUOINTEX_V1_INTERNAL_ERROR;}
+}
+quointex_v1_status quointex_v1_options_set_resource_provider(quointex_v1_options *o,
+    quointex_v1_resource_provider cb,void *user) {
+    if(!o)return QUOINTEX_V1_INVALID_ARGUMENT;
+    try{
+        decltype(o->options.resource_policy.read) fn;
+        if(cb){auto limit=o->options.resource_policy.max_resource_bytes;
+            fn=[cb,user,limit](std::string_view path){
+                CallbackBuffer b{{},limit};const std::string name(path);
+                if(!cb(user,name.c_str(),&CallbackBuffer::write,&b)||b.failed)throw std::runtime_error("resource provider failed");
+                return std::move(b.bytes);
+            };
+        }
+        o->options.resource_policy.read.swap(fn);return QUOINTEX_V1_OK;
+    }catch(const std::bad_alloc&){return QUOINTEX_V1_OUT_OF_MEMORY;}catch(...){return QUOINTEX_V1_INTERNAL_ERROR;}
+}
+quointex_v1_status quointex_v1_options_set_diagnostic_sink(quointex_v1_options *o,
+    quointex_v1_diagnostic_sink cb,void *user) {
+    if(!o)return QUOINTEX_V1_INVALID_ARGUMENT;
+    try{
+        decltype(o->options.diagnostic_sink) fn;
+        if(cb)fn=[cb,user](const auto& d){cb(user,d.code.c_str(),firestone::diag::severity_name(d.severity),d.message.c_str());};
+        o->options.diagnostic_sink.swap(fn);return QUOINTEX_V1_OK;
+    }catch(const std::bad_alloc&){return QUOINTEX_V1_OUT_OF_MEMORY;}catch(...){return QUOINTEX_V1_INTERNAL_ERROR;}
+}
+quointex_v1_status quointex_v1_options_add_resource_root(quointex_v1_options *o,const char *path) {
+    if(!o||!path||!*path)return QUOINTEX_V1_INVALID_ARGUMENT;
+    try{o->options.resource_policy.roots.emplace_back(path);o->options.resource_policy.restrict_roots=true;return QUOINTEX_V1_OK;}
+    catch(const std::bad_alloc&){return QUOINTEX_V1_OUT_OF_MEMORY;}catch(...){return QUOINTEX_V1_INTERNAL_ERROR;}
+}
+
 void quointex_v1_result_destroy(quointex_v1_result *result) { delete result; }
 }

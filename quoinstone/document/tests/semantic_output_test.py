@@ -4,6 +4,7 @@
 Usage: python3 semantic_output_test.py /path/to/quoinlatex
 """
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -61,8 +62,30 @@ with tempfile.TemporaryDirectory(prefix="quoin-semantic-") as tmp:
             ("document.xhtml", "No headings")]
     if shutil.which("pdfinfo"):
         info = subprocess.check_output(["pdfinfo", str(paths["pdf"])], text=True)
-        assert any(line.startswith("Tagged:") and line.split()[-1] == "no"
+        assert any(line.startswith("Tagged:") and line.split()[-1] == "yes"
                    for line in info.splitlines()), info
+        structure = subprocess.check_output(["pdfinfo", "-struct", str(paths["pdf"])], text=True)
+        for role in ("Document", "H1", "H2", "L", "LI", "LBody"):
+            assert role in structure, structure
+    raw_pdf = paths["pdf"].read_bytes()
+    for token in (b"/StructTreeRoot", b"/ParentTree", b"/StructParents", b"/MCID", b"/ActualText"):
+        assert token in raw_pdf, token
+    # Verify the generated number-tree indices map each page MCID to a real
+    # structure element whose MCR points back to the same page and MCID.
+    pt_ref = re.search(rb"/ParentTree (\d+) 0 R", raw_pdf).group(1)
+    def pdf_object(ref):
+        return re.search(rb"(?m)^" + ref + rb" 0 obj\r?\n(.*?)\r?\nendobj", raw_pdf, re.S).group(1)
+    entries = dict(re.findall(rb"(\d+) \[([^]]*)\]", pdf_object(pt_ref)))
+    pages = re.findall(rb"(?m)^(\d+) 0 obj\r?\n<< /Type /Page /Parent .*?/StructParents (\d+) .*?/Contents (\d+) 0 R >>", raw_pdf)
+    assert entries and len(entries) == len(pages)
+    for page_ref, parent_key, content_ref in pages:
+        parents = re.findall(rb"(\d+) 0 R", entries[parent_key])
+        content = pdf_object(content_ref)
+        mcids = [int(n) for n in re.findall(rb"/MCID (\d+) /ActualText", content)]
+        assert mcids == list(range(len(parents)))
+        for index, element in enumerate(parents):
+            mcr = rb"/Pg " + page_ref + rb" 0 R /MCID " + str(index).encode() + rb"(?:\s|>)"
+            assert re.search(mcr, pdf_object(element)), (page_ref, index, element)
     if shutil.which("pdftotext"):
         text = subprocess.check_output(["pdftotext", str(paths["pdf"]), "-"], text=True)
         assert all(word in text for word in ("First", "Alpha", "Beta", "Next")), text

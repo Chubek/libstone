@@ -24,9 +24,13 @@ void IndexExtension::add_entry(const std::string& term, const std::string& locat
     impl_->entries.push_back({term + (subterm.empty() ? "" : ":" + subterm), location});
 }
 
-std::string IndexExtension::generate_index() {
+std::vector<std::pair<std::string,std::string>> IndexExtension::sorted_entries() const {
     auto entries = impl_->entries;
     std::sort(entries.begin(), entries.end());
+    return entries;
+}
+std::string IndexExtension::generate_index() {
+    auto entries = sorted_entries();
     std::ostringstream oss;
     oss << impl_->heading << "\n";
     for (const auto& [term, location] : entries) oss << term << " -> " << location << "\n";

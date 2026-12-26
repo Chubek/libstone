@@ -2,7 +2,13 @@ cmake_minimum_required(VERSION 3.20)
 project(Postscript VERSION 0.1.0 LANGUAGES C CXX)
 
 option(POSTSCRIPT_BUILD_CLI "Build the PostScript stack and PDF driver" ON)
-option(POSTSCRIPT_BUILD_REPL "Build the TTyPack interactive PostScript REPL" "${UNIX}")
+# The historical TTyPack dependency is no longer vendored by libstone.
+# Keep the independent interpreter/driver build usable on a fresh checkout.
+option(POSTSCRIPT_BUILD_REPL "Build the optional TTyPack interactive PostScript REPL" OFF)
+if(POSTSCRIPT_BUILD_REPL AND NOT TARGET TTyPack::TTyUtils AND
+   NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/ttypack/CMakeLists.txt")
+  message(FATAL_ERROR "POSTSCRIPT_BUILD_REPL needs TTyPack::TTyUtils or a checkout at third_party/ttypack; use -DPOSTSCRIPT_BUILD_REPL=OFF for the standalone interpreter")
+endif()
 option(POSTSCRIPT_ENABLE_TYPE1 "Enable FreeType support for host-supplied Type 1 bytes" OFF)
 set(POSTSCRIPT_TYPE1_FONT_DIR "" CACHE PATH "Directory of URW Base35 Type 1 fonts for Standard 14 compatibility")
 include(GNUInstallDirs)

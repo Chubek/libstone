@@ -48,6 +48,10 @@ int main() {
         rejects(R"(\def\x{#1})");
         rejects(R"(\def\x#1{#2})");
         rejects(R"(\newcommand{\x}[1]{#2})");
+        rejects(R"(\iftrue\setbox0=\hbox{\fi\iftrue}\fi)");
+        rejects(R"(\iftrue\setbox0=\hbox{\else\fi\iftrue}\fi)");
+        rejects(R"(\setbox0=\hbox{\endgroup\begingroup})");
+        check(text(R"(\iftrue\setbox0=\hbox{\iftrue ok\fi}\box0\fi)") == "hboxok", "nested box conditional");
         check(text(R"(\def\x{##}\x)") == "#", "escaped parameter");
         std::cout << "token machine tests passed\n";
     } catch (const std::exception& e) {

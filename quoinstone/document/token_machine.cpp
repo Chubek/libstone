@@ -12,7 +12,7 @@ namespace {
 bool digit(const Token& t) { return t.text.size()==1 && t.text[0]>='0' && t.text[0]<='9' && (t.cat==Cat::other||t.cat==Cat::letter); }
 bool control(const Token& t) { return t.cat==Cat::control || t.cat==Cat::active; }
 bool digit_parameter(const Token& t) { return digit(t) && t.text!="0"; }
-bool conditional(const Token& t) { return t.cat==Cat::control && (t.text=="iftrue"||t.text=="iffalse"||t.text=="ifdefined"||t.text=="ifnum"); }
+bool conditional(const Token& t) { return t.cat==Cat::control && (t.text=="iftrue"||t.text=="iffalse"||t.text=="ifdefined"||t.text=="ifnum"||t.text=="ifdim"); }
 void validate_utf8(std::string_view input) {
     for(size_t i=0;i<input.size();) {
         const auto width = utf8_width(input, i);
@@ -41,24 +41,27 @@ Cat TokenMachine::category(std::string_view s) const {
 std::optional<Token> TokenMachine::raw() {
     for (;;) {
     if(!pending_.empty()){ Token t=std::move(pending_.front());pending_.pop_front();tick(t.offset);return t; }
+    if(captured_depth_)return {};
     auto scalar=[&](size_t& p){size_t a=p; unsigned char c=source_[p++]; p+=c<128?0:c<224?1:c<240?2:3;return source_.substr(a,p-a);};
     while(pos_<source_.size()) {
         auto at=pos_; auto s=scalar(pos_); auto cat=category(s);tick(at);
         if(cat==Cat::ignored) continue;
-        if(cat==Cat::invalid) throw SourceError(at,"invalid category-code character");
+        if(cat==Cat::invalid) throw SourceError(Token{cat,s,at,false,input_file_,pos_,original_},"invalid category-code character");
         if(cat==Cat::comment){ while(pos_<source_.size()&&source_[pos_]!='\n'&&source_[pos_]!='\r') ++pos_; if(pos_<source_.size()&&source_[pos_++]=='\r'&&pos_<source_.size()&&source_[pos_]=='\n')++pos_; line_empty_=true;space_pending_=false;continue; }
         if(cat==Cat::newline) {
             if(s=="\r"&&pos_<source_.size()&&source_[pos_]=='\n')++pos_;
-            if(line_empty_) { if(space_pending_) {space_pending_=false;return Token{Cat::control,"par",at};} continue; }
-            line_empty_=true;space_pending_=true;return Token{Cat::space," ",at};
+            if(line_empty_) { if(space_pending_) {space_pending_=false;return Token{Cat::control,"par",at,false,input_file_,pos_,false};} continue; }
+            line_empty_=true;space_pending_=true;return Token{Cat::space," ",at,false,input_file_,pos_,original_};
         }
-        if(cat==Cat::space){ if(line_empty_||space_pending_)continue;space_pending_=true;return Token{Cat::space," ",at}; }
+        if(cat==Cat::space){ if(line_empty_||space_pending_)continue;space_pending_=true;return Token{Cat::space," ",at,false,input_file_,pos_,original_}; }
         line_empty_=false;space_pending_=false;
         if(cat==Cat::escape) {
-            if(pos_==source_.size())throw SourceError(at,"dangling escape");
+            if(pos_==source_.size())throw SourceError(Token{Cat::escape,"\\",at,false,input_file_,pos_,original_},"dangling escape");
             std::string name=scalar(pos_);
+            std::size_t word_end=pos_;
             if(category(name)==Cat::letter) {
                 while(pos_<source_.size()){auto q=pos_;auto next=scalar(q);if(category(next)!=Cat::letter)break;name+=next;pos_=q;}
+                word_end=pos_;
                 // Control-word following horizontal spaces are ignored, as is one line ending.
                 while(pos_<source_.size()&&(source_[pos_]==' '||source_[pos_]=='\t'))++pos_;
                 if(pos_<source_.size()&&(source_[pos_]=='\n'||source_[pos_]=='\r')) {
@@ -66,15 +69,16 @@ std::optional<Token> TokenMachine::raw() {
                     line_empty_=true;space_pending_=true;
                 }
             }
-            return Token{Cat::control,std::move(name),at};
+            return Token{Cat::control,std::move(name),at,false,input_file_,word_end,original_};
         }
-        return Token{cat,std::move(s),at};
+        return Token{cat,std::move(s),at,false,input_file_,pos_,original_};
     }
         if (inputs_.empty()) return {};
         auto parent = std::move(inputs_.back());
         inputs_.pop_back();
         source_ = std::move(parent.source);
         input_file_ = std::move(parent.file);
+        original_=parent.original;
         pos_ = parent.pos;
         line_empty_ = parent.line_empty;
         space_pending_ = parent.space_pending;
@@ -88,28 +92,28 @@ void TokenMachine::prepend(const Tokens& ts){if(ts.size()>limits_.output_tokens|
 std::string TokenMachine::key(const Token& t){return t.cat==Cat::active?"@active:"+t.text:t.text;}
 const TokenMachine::Macro* TokenMachine::macro(const Token& t)const {if(!control(t))return nullptr;auto k=key(t);for(auto it=frames_.rbegin();it!=frames_.rend();++it){auto p=it->macros.find(k);if(p!=it->macros.end())return &p->second;}return nullptr;}
 void TokenMachine::assign(const std::string& k,Macro m,bool global){if(global){for(auto&f:frames_)f.macros.erase(k);frames_.front().macros[k]=std::move(m);}else frames_.back().macros[k]=std::move(m);}
-Tokens TokenMachine::group(Token begin){if(begin.cat!=Cat::begin)throw SourceError(begin.offset,"expected opening group");Tokens out;size_t d=1;while(d){auto t=need("group");if(t.cat==Cat::begin){if(++d>limits_.groups)throw SourceError(t.offset,"group limit");}if(t.cat==Cat::end&&!--d)break;out.push_back(std::move(t));if(out.size()>limits_.output_tokens)throw SourceError(begin.offset,"group token limit");}return out;}
-Tokens TokenMachine::argument(){auto t=nonspace("argument");if(t.cat==Cat::begin)return group(std::move(t));if(t.cat==Cat::end)throw SourceError(t.offset,"unexpected group end");return {std::move(t)};}
+Tokens TokenMachine::group(Token begin){if(begin.cat!=Cat::begin)throw SourceError(begin,"expected opening group");Tokens out;size_t d=1;while(d){auto t=need("group");if(t.cat==Cat::begin){if(++d>limits_.groups)throw SourceError(t,"group limit");}if(t.cat==Cat::end&&!--d)break;out.push_back(std::move(t));if(out.size()>limits_.output_tokens)throw SourceError(begin,"group token limit");}return out;}
+Tokens TokenMachine::argument(){auto t=nonspace("argument");if(t.cat==Cat::begin)return group(std::move(t));if(t.cat==Cat::end)throw SourceError(t,"unexpected group end");return {std::move(t)};}
 Tokens TokenMachine::delimited(const Tokens& delim){
     if(delim.empty())return argument();
     Tokens out;size_t depth=0;
     while(true){auto t=need("delimited argument");out.push_back(t);
         if(t.cat==Cat::begin)++depth;
-        else if(t.cat==Cat::end){if(!depth)throw SourceError(t.offset,"unexpected group end in argument");--depth;}
+        else if(t.cat==Cat::end){if(!depth)throw SourceError(t,"unexpected group end in argument");--depth;}
         if(!depth&&out.size()>=delim.size()&&std::equal(delim.rbegin(),delim.rend(),out.rbegin())){out.resize(out.size()-delim.size());return out;}
-        if(out.size()>limits_.output_tokens)throw SourceError(t.offset,"argument limit");
+        if(out.size()>limits_.output_tokens)throw SourceError(t,"argument limit");
     }
 }
 Tokens TokenMachine::replacement(const Token& call,Macro m){
-    for(auto& expected:m.prefix)if(!(need("macro prefix")==expected))throw SourceError(call.offset,"macro prefix mismatch: "+call.text);
+    for(auto& expected:m.prefix)if(!(need("macro prefix")==expected))throw SourceError(call,"macro prefix mismatch: "+call.text);
     std::vector<Tokens> args;for(auto& d:m.delimiters)args.push_back(delimited(d));
     Tokens out;
-    for(size_t i=0;i<m.replacement.size();++i){auto t=m.replacement[i];if(t.cat==Cat::parameter){if(++i==m.replacement.size())throw SourceError(call.offset,"dangling parameter");auto p=m.replacement[i];if(p.cat==Cat::parameter)out.push_back(p);else if(digit_parameter(p)&&size_t(p.text[0]-'1')<args.size()){auto& a=args[p.text[0]-'1'];if(a.size()>limits_.output_tokens-out.size())throw SourceError(call.offset,"macro replacement limit");out.insert(out.end(),a.begin(),a.end());}else throw SourceError(call.offset,"bad parameter");}else out.push_back(std::move(t));if(out.size()>limits_.output_tokens)throw SourceError(call.offset,"macro replacement limit");}
+    for(size_t i=0;i<m.replacement.size();++i){auto t=m.replacement[i];if(t.cat==Cat::parameter){if(++i==m.replacement.size())throw SourceError(call,"dangling parameter");auto p=m.replacement[i];if(p.cat==Cat::parameter)out.push_back(p);else if(digit_parameter(p)&&size_t(p.text[0]-'1')<args.size()){auto& a=args[p.text[0]-'1'];if(a.size()>limits_.output_tokens-out.size())throw SourceError(call,"macro replacement limit");out.insert(out.end(),a.begin(),a.end());}else throw SourceError(call,"bad parameter");}else {t.original=false;out.push_back(std::move(t));}if(out.size()>limits_.output_tokens)throw SourceError(call,"macro replacement limit");}
     return out;
 }
 bool TokenMachine::is_control(const Token&t,std::string_view name)const{return t.cat==Cat::control&&t.text==name;}
 Tokens TokenMachine::one(Token t,bool eager,size_t depth){
-    if(depth>=limits_.groups)throw SourceError(t.offset,"expansion nesting limit");
+    if(depth>=limits_.groups)throw SourceError(t,"expansion nesting limit");
     if(t.frozen){t.frozen=false;return {t};}
     if(auto m=macro(t);m&&!(eager&&m->protect))return replacement(t,*m);
     if(is_control(t,"noexpand")){auto n=need("noexpand");n.frozen=true;return {n};}
@@ -123,17 +127,24 @@ Tokens TokenMachine::one(Token t,bool eager,size_t depth){
             i+=c<128?0:c<224?1:c<240?2:3;
             auto s=spelling.substr(start,i-start);
             out.push_back({s==" "?Cat::space:Cat::other,std::move(s),t.offset});
-            if(out.size()>limits_.output_tokens)throw SourceError(t.offset,"string token limit");
+            if(out.size()>limits_.output_tokens)throw SourceError(t,"string token limit");
         }
         return out;
     }
     if(is_control(t,"expandafter")){auto first=need("expandafter first");auto second=need("expandafter second");auto r=one(second,eager,depth+1);r.insert(r.begin(),first);return r;}
-    if(is_control(t,"csname")){std::string name;while(true){auto n=need("csname");if(is_control(n,"endcsname"))break;if(macro(n)){prepend(one(n,eager,depth+1));continue;}if(control(n)||n.cat==Cat::begin||n.cat==Cat::end)throw SourceError(n.offset,"invalid csname");if(n.cat!=Cat::space)name+=n.text; if(name.size()>4096)throw SourceError(n.offset,"csname limit");}return {{Cat::control,name,t.offset}};}
+    if(is_control(t,"csname")){std::string name;while(true){auto n=need("csname");if(is_control(n,"endcsname"))break;if(macro(n)){prepend(one(n,eager,depth+1));continue;}if(control(n)||n.cat==Cat::begin||n.cat==Cat::end)throw SourceError(n,"invalid csname");if(n.cat!=Cat::space)name+=n.text; if(name.size()>4096)throw SourceError(n,"csname limit");}return {{Cat::control,name,t.offset}};}
     if(is_control(t,"the")){
         auto reg=nonspace("the register");
         if (is_control(reg,"numexpr")) return one(std::move(reg),eager,depth+1);
-        if(!is_control(reg,"count"))throw SourceError(reg.offset,"the expects a count register or numexpr");
-        auto v=std::to_string(count(register_index()));Tokens out;for(char c:v)out.push_back({Cat::other,std::string(1,c),t.offset});return out;
+        std::string v;
+        if(is_control(reg,"count"))v=std::to_string(count(register_index()));
+        else if(is_control(reg,"dimen"))v=texlayout::pt_string(dimen(register_index()));
+        else if(is_control(reg,"skip")){
+            auto g=skip(register_index());v=texlayout::pt_string(g.width);
+            auto component=[&](texlayout::Sp amount,unsigned order,std::string_view keyword){if(!amount)return;auto n=texlayout::pt_string(amount);if(order){n.resize(n.size()-2);n+="fi"+std::string(order,'l');}v+=" "+std::string(keyword)+" "+n;};
+            component(g.stretch,g.stretch_order,"plus");component(g.shrink,g.shrink_order,"minus");
+        }else throw SourceError(reg,"the expects a count, dimen, skip or numexpr");
+        Tokens out;for(char c:v)out.push_back({c==' '?Cat::space:Cat::other,std::string(1,c),t.offset});return out;
     }
     if(is_control(t,"numexpr")) {
         Tokens out;
@@ -151,7 +162,7 @@ Tokens TokenMachine::expand_definition(Tokens body) {
         auto r=one(t,true);
         if(!expandable&&r.size()==1&&r.front()==t&&!r.front().frozen)out.push_back(t);
         else prepend(r);
-        if(out.size()>limits_.output_tokens)throw SourceError(t.offset,"expanded definition limit");
+        if(out.size()>limits_.output_tokens)throw SourceError(t,"expanded definition limit");
     }return out;
 }
 void TokenMachine::validate_replacement(const Tokens& body,std::size_t arity) const {
@@ -195,16 +206,16 @@ long long TokenMachine::number(std::size_t depth){
         long long value;
         if (is_control(t,"count")) {
             const auto index = number(depth + 1);
-            if (index < 0 || index > 65535) throw SourceError(t.offset,"count index out of range");
+            if (index < 0 || index > 65535) throw SourceError(t,"count index out of range");
             value = count(static_cast<unsigned>(index));
         } else value = scan_numexpr(depth + 1);
         if(s.empty())return value;
-        if(value==std::numeric_limits<long long>::min())throw SourceError(t.offset,"count overflow");
+        if(value==std::numeric_limits<long long>::min())throw SourceError(t,"count overflow");
         return -value;
     }
     while(digit(t)){s+=t.text;auto next=raw();if(!next){t={Cat::invalid,"",pos_};break;}t=expand(std::move(*next));}
     if(t.cat!=Cat::space&&(t.cat!=Cat::invalid||t.text=="@edef"))unread(t);
-    long long v=0;auto r=std::from_chars(s.data(),s.data()+s.size(),v);if(r.ec!=std::errc{}||r.ptr!=s.data()+s.size())throw SourceError(t.offset,"invalid integer");return v;}
+    long long v=0;auto r=std::from_chars(s.data(),s.data()+s.size(),v);if(r.ec!=std::errc{}||r.ptr!=s.data()+s.size())throw SourceError(t,"invalid integer");return v;}
 long long TokenMachine::integer_expression(std::size_t depth, unsigned precedence) {
     if (depth >= limits_.groups) throw SourceError(pos_, "numeric nesting limit");
     auto first = nonspace("integer expression");
@@ -258,6 +269,78 @@ long long TokenMachine::scan_numexpr(std::size_t depth) {
 unsigned TokenMachine::register_index(){auto n=number();if(n<0||n>65535)throw SourceError(pos_,"count index out of range");return unsigned(n);}
 long long TokenMachine::count(unsigned i)const{for(auto f=frames_.rbegin();f!=frames_.rend();++f){auto p=f->counts.find(i);if(p!=f->counts.end())return p->second;}return 0;}
 void TokenMachine::put_count(unsigned i,long long v){if(global_){for(auto& f:frames_)f.counts.erase(i);frames_.front().counts[i]=v;}else frames_.back().counts[i]=v;}
+texlayout::Sp TokenMachine::dimen(unsigned i)const{for(auto f=frames_.rbegin();f!=frames_.rend();++f){auto p=f->dimens.find(i);if(p!=f->dimens.end())return p->second;}return 0;}
+texlayout::Glue TokenMachine::skip(unsigned i)const{for(auto f=frames_.rbegin();f!=frames_.rend();++f){auto p=f->skips.find(i);if(p!=f->skips.end())return p->second;}return {};}
+void TokenMachine::put_dimen(unsigned i,texlayout::Sp n){texlayout::checked(n);if(global_){for(auto&f:frames_)f.dimens.erase(i);frames_.front().dimens[i]=n;}else frames_.back().dimens[i]=n;}
+void TokenMachine::put_skip(unsigned i,texlayout::Glue g){if(global_){for(auto&f:frames_)f.skips.erase(i);frames_.front().skips[i]=g;}else frames_.back().skips[i]=g;}
+Token TokenMachine::numerical_token(){while(auto token=raw()){auto t=std::move(*token);if(!t.frozen&&(macro(t)||is_control(t,"the")||is_control(t,"numexpr"))){prepend(one(t));continue;}return t;}return {Cat::invalid,"",pos_};}
+bool TokenMachine::keyword(std::string_view word){
+    Tokens saved;auto t=numerical_token();while(t.cat==Cat::space){saved.push_back(t);t=numerical_token();}
+    for(size_t i=0;i<word.size();++i){if(t.cat!=Cat::invalid||!t.text.empty())saved.push_back(t);if(t.text!=word.substr(i,1)||control(t)){prepend(saved);return false;}if(i+1<word.size())t=numerical_token();}return true;
+}
+texlayout::Sp TokenMachine::scan_dimension(unsigned* order){
+    using namespace texlayout;
+    auto t=numerical_token();while(t.cat==Cat::space)t=numerical_token();bool neg=false;
+    while(t.text=="+"||t.text=="-"){if(t.text=="-")neg=!neg;t=numerical_token();while(t.cat==Cat::space)t=numerical_token();}
+    if(order)*order=0;
+    if(is_control(t,"dimen")||is_control(t,"skip")){auto n=is_control(t,"dimen")?dimen(register_index()):skip(register_index()).width;return neg?-n:n;}
+    std::string num=neg?"-":"";bool point=false;
+    while(digit(t)||(t.text=="."&&!point)){point|=t.text==".";num+=t.text;if(num.size()>32)throw SourceError(t,"dimension literal too long");t=numerical_token();}
+    if(t.cat!=Cat::invalid||!t.text.empty())unread(t);
+    std::string unit;
+    if(order){for(auto candidate:{"filll","fill","fil"})if(keyword(candidate)){unit=candidate;*order=unsigned(unit.size()-2);break;}}
+    if(unit.empty())for(auto candidate:{"sp","pt","pc","bp","in","cm","mm","dd","cc"})if(keyword(candidate)){unit=candidate;break;}
+    if(unit.empty())throw SourceError(t,"expected TeX dimension unit");
+    try{return dimension(num,unit);}catch(const std::exception&e){throw SourceError(t,e.what());}
+}
+texlayout::Glue TokenMachine::scan_glue(){
+    auto t=numerical_token();while(t.cat==Cat::space)t=numerical_token();
+    if(is_control(t,"skip"))return skip(register_index());
+    if(t.cat!=Cat::invalid||!t.text.empty())unread(t);
+    texlayout::Glue g;g.width=scan_dimension();
+    if(keyword("plus"))g.stretch=scan_dimension(&g.stretch_order);
+    if(keyword("minus"))g.shrink=scan_dimension(&g.shrink_order);
+    if(g.stretch<0||g.shrink<0)throw SourceError(pos_,"negative glue flexibility unsupported");return g;
+}
+Tokens TokenMachine::scan_drawing(Token command) {
+    Tokens out{command};
+    out.front().text="qtexdrawing";
+    auto add_field=[&](std::string value) {
+        out.push_back({Cat::begin,"{",command.offset});
+        out.push_back({Cat::other,std::move(value),command.offset});
+        out.push_back({Cat::end,"}",command.offset});
+    };
+    for (const auto* field : {"drawing width","drawing height","drawing depth"}) {
+        const auto start=nonspace(field);
+        if (start.cat!=Cat::begin) throw SourceError(start,std::string("expected braced ")+field);
+        const auto value=scan_dimension();
+        const auto end=nonspace(field);
+        if (end.cat!=Cat::end) throw SourceError(end,std::string("unexpected token in ")+field);
+        if (value<0) throw SourceError(start,std::string("negative ")+field);
+        add_field(std::to_string(value));
+    }
+
+    // The operation list is data. TeX control tokens in it must not execute.
+    const auto start=nonspace("drawing operations");
+    auto body=group(start);
+    out.push_back(start);
+    for (auto& token : body) {
+        if (token.cat==Cat::control) {
+            if (token.text.size()!=1 ||
+                std::string_view("{}\\%#&_$ ").find(token.text)==std::string_view::npos)
+                throw SourceError(token,"unsupported control sequence in drawing operations");
+            token.text.insert(0,"\\");
+        }
+        token.cat=Cat::other;
+        out.push_back(std::move(token));
+    }
+    out.push_back({Cat::end,"}",command.offset});
+    return out;
+}
+Tokens TokenMachine::layout_tokens(std::string name,const std::string& value,std::size_t at){
+    Tokens out{{Cat::control,std::move(name),at},{Cat::begin,"{",at}};
+    for(char c:value)out.push_back({Cat::other,std::string(1,c),at});out.push_back({Cat::end,"}",at});return out;
+}
 void TokenMachine::scope_begin(size_t at,bool brace){if(frames_.size()>=limits_.groups)throw SourceError(at,"scope depth limit");frames_.emplace_back();brace_groups_.push_back(brace);}
 void TokenMachine::scope_end(size_t at,bool brace){if(frames_.size()==1)throw SourceError(at,"unmatched group end");if(brace_groups_.back()!=brace)throw SourceError(at,"mismatched group end");frames_.pop_back();brace_groups_.pop_back();}
 void TokenMachine::skip_branch(bool until_else){size_t depth=0;while(true){auto t=need("conditional");if(conditional(t))++depth;else if(is_control(t,"fi")){if(!depth){conditions_.pop_back();return;}--depth;}else if(!depth&&until_else&&is_control(t,"else"))return;}}
@@ -336,21 +419,26 @@ void TokenMachine::open_input(const Input& input) {
         if (control(token)) throw SourceError(pos_, "expected literal input filename");
         filename += token.text;
     }
-    if (inputs_.size() == limits_.groups) throw SourceError(pos_, "input nesting limit");
+    if (inputs_.size() >= std::min(limits_.groups,max_include_depth_)) throw SourceError(pos_, "input nesting limit");
     auto [text, path] = input(filename, input_file_);
+    if(path==input_file_ || std::any_of(inputs_.begin(),inputs_.end(),[&](const auto& frame){return frame.file==path;}))
+        throw SourceError(pos_,"recursive TeX input: "+path);
     if (text.size() > limits_.source_bytes - input_bytes_) throw SourceError(pos_, "input size limit exceeded");
     input_bytes_ += text.size();
     validate_utf8(text);
-    inputs_.push_back({std::move(source_), std::move(input_file_), pos_, line_empty_, space_pending_, std::move(pending_)});
+    inputs_.push_back({std::move(source_), std::move(input_file_), pos_, line_empty_, space_pending_, std::move(pending_),original_});
     pending_.clear();
     source_ = std::move(text);
     input_file_ = std::move(path);
+    original_=check_original_&&check_original_(input_file_,source_);
     pos_ = 0;
     line_empty_ = true;
     space_pending_ = false;
 }
 
-Tokens TokenMachine::run(const Script& script, const Input& input, bool plain, bool dumping){
+Tokens TokenMachine::run(const Script& script, const Input& input, bool plain, bool dumping){return execute(script,input,plain,dumping);}
+Tokens TokenMachine::execute(const Script& script, const Input& input, bool plain, bool dumping){
+    const auto frame_depth=frames_.size(),condition_depth=conditions_.size();
     Tokens out;
     while(auto tok=raw()){auto t=std::move(*tok);bool frozen=t.frozen;t.frozen=false;
         if(!frozen&&control(t)){
@@ -359,55 +447,88 @@ Tokens TokenMachine::run(const Script& script, const Input& input, bool plain, b
                   auto n=t.text;
                   if (script && n=="quoinrunscript" && !global_) {
                       const auto open=nonspace("script index");
-                      if (open.cat!=Cat::begin) throw SourceError(t.offset,"expected a script index group");
+                      if (open.cat!=Cat::begin) throw SourceError(t,"expected a script index group");
                       const auto index=number();
                       if (index<0 || need("script index").cat!=Cat::end)
-                          throw SourceError(t.offset,"invalid script index");
+                          throw SourceError(t,"invalid script index");
                        const auto emitted = script(static_cast<std::size_t>(index),*this);
                        prepend(emitted.literal ? literal_tokens(emitted.text) : lex_script_tokens(emitted.text));
                       continue;
                   }
                  if(n=="global"){global_=true;continue;}
-                 if(global_&&n!="protected"&&n!="def"&&n!="gdef"&&n!="edef"&&n!="xdef"&&n!="newcommand"&&n!="renewcommand"&&n!="providecommand"&&n!="let"&&n!="catcode"&&n!="count"&&n!="advance"&&n!="multiply"&&n!="divide")
-                     throw SourceError(t.offset,"global prefix without assignment");
+                 if(global_&&n!="protected"&&n!="def"&&n!="gdef"&&n!="edef"&&n!="xdef"&&n!="newcommand"&&n!="renewcommand"&&n!="providecommand"&&n!="let"&&n!="catcode"&&n!="count"&&n!="dimen"&&n!="skip"&&n!="setbox"&&n!="advance"&&n!="multiply"&&n!="divide")
+                     throw SourceError(t,"global prefix without assignment");
                 bool protect=false;if(n=="protected"){protect=true;t=nonspace("protected definition");n=t.text;}
                 if(n=="def"||n=="gdef"||n=="edef"||n=="xdef"){define(t,global_||n=="gdef"||n=="xdef",n=="edef"||n=="xdef",protect);global_=false;continue;}
-                if(protect)throw SourceError(t.offset,"protected must precede a definition");
+                if(protect)throw SourceError(t,"protected must precede a definition");
                 if(n=="newcommand"||n=="renewcommand"||n=="providecommand"){newcommand(t,n=="renewcommand",n=="providecommand");global_=false;continue;}
                 if(n=="let"){auto a=nonspace("let name");auto b=nonspace("let value");if(b.text=="=")b=nonspace("let value");if(!control(a))throw SourceError(a.offset,"let needs control sequence");Macro m;if(auto p=macro(b))m=*p;else{b.frozen=true;m.replacement={b};}assign(key(a),std::move(m),global_);global_=false;continue;}
-                if(n=="catcode"){auto ch=nonspace("catcode character");if(ch.text=="`")ch=need("catcode character");auto eq=nonspace("catcode assignment");if(eq.text!="=")unread(eq);auto value=number();if(value<0||value>15||ch.text.empty())throw SourceError(ch.offset,"invalid catcode");if(global_){for(auto&f:frames_)f.cats.erase(ch.text);frames_.front().cats[ch.text]=Cat(value);}else frames_.back().cats[ch.text]=Cat(value);global_=false;continue;}
+                if(n=="catcode"){auto ch=nonspace("catcode character");if(ch.text=="`")ch=need("catcode character");auto eq=nonspace("catcode assignment");if(eq.text!="=")unread(eq);auto value=number();if(value<0||value>15||ch.text.empty())throw SourceError(ch,"invalid catcode");if(global_){for(auto&f:frames_)f.cats.erase(ch.text);frames_.front().cats[ch.text]=Cat(value);}else frames_.back().cats[ch.text]=Cat(value);global_=false;continue;}
                 if(n=="count"){auto i=register_index();auto eq=nonspace("count assignment");if(eq.text!="=")unread(eq);put_count(i,number());global_=false;continue;}
-                 if(n=="advance"||n=="multiply"||n=="divide"){auto r=nonspace("arithmetic register");if(!is_control(r,"count"))throw SourceError(r.offset,"arithmetic only supports count");auto i=register_index();auto b=nonspace("arithmetic value");if(b.cat==Cat::letter&&b.text=="b"){auto y=need("by");if(y.cat!=Cat::letter||y.text!="y")throw SourceError(y.offset,"expected by");}else unread(b);auto value=number(),old=count(i),result=old;
-                     if(n=="advance"){if((value>0&&old>std::numeric_limits<long long>::max()-value)||(value<0&&old<std::numeric_limits<long long>::min()-value))throw SourceError(t.offset,"count overflow");result=old+value;}
+                if(n=="setbox"){
+                    auto i=register_index();auto box=nonspace("box assignment");if(box.text=="=")box=nonspace("box constructor");
+                    if(!is_control(box,"hbox")&&!is_control(box,"vbox"))throw SourceError(box,"setbox requires hbox or vbox");
+                    auto start=nonspace("box group");if(start.cat!=Cat::begin)throw SourceError(start,"natural box requires a braced list");auto body=group(start);
+                    bool g=global_;global_=false;auto outer=std::move(pending_);pending_.clear();prepend(body);scope_begin(t.offset,false);++captured_depth_;
+                    Tokens built=execute(script,input,false,false);--captured_depth_;scope_end(t.offset,false);pending_=std::move(outer);
+                    Tokens stored{box,start};stored.insert(stored.end(),std::make_move_iterator(built.begin()),std::make_move_iterator(built.end()));stored.push_back({Cat::end,"}",t.offset});
+                    if(g){for(auto&f:frames_)f.boxes.erase(i);frames_.front().boxes[i]=std::move(stored);}else frames_.back().boxes[i]=std::move(stored);continue;
+                }
+                if(n=="box"||n=="copy"){
+                    auto i=register_index();for(auto f=frames_.rbegin();f!=frames_.rend();++f)if(auto p=f->boxes.find(i);p!=f->boxes.end()){
+                        if(p->second.size()>limits_.output_tokens-out.size())throw SourceError(t,"box output token limit");out.insert(out.end(),p->second.begin(),p->second.end());if(n=="box")p->second.clear();break;
+                    }continue;
+                }
+                 if(n=="dimen"||n=="skip"){auto i=register_index();auto eq=nonspace("register assignment");if(eq.text!="=")unread(eq);if(n=="dimen")put_dimen(i,scan_dimension());else put_skip(i,scan_glue());global_=false;continue;}
+                 if(n=="qdraw"){
+                     auto drawing=scan_drawing(t);
+                     if(drawing.size()>limits_.output_tokens-out.size())throw SourceError(t,"drawing output token limit");
+                     out.insert(out.end(),std::make_move_iterator(drawing.begin()),std::make_move_iterator(drawing.end()));
+                     continue;
+                 }
+                 if(n=="hskip"||n=="vskip"||n=="kern"||n=="hfil"||n=="hfill"||n=="hss"||n=="vfil"||n=="vfill"){
+                    texlayout::Glue g;
+                    if(n=="kern")g.width=scan_dimension();else if(n=="hskip"||n=="vskip")g=scan_glue();else {g.stretch=texlayout::unity;g.stretch_order=(n=="hfill"||n=="vfill")?2:1;if(n=="hss"){g.shrink=g.stretch;g.shrink_order=1;}}
+                    auto name=n=="kern"?"qtexkern":n.starts_with("v")?"qtexvskip":"qtexhskip";
+                    auto value=std::to_string(g.width)+","+std::to_string(g.stretch)+","+std::to_string(g.shrink)+","+std::to_string(g.stretch_order)+","+std::to_string(g.shrink_order);
+                    prepend(layout_tokens(name,value,t.offset));continue;
+                }
+                if(n=="penalty"){auto p=number();if(p<-10000)p=-10000;if(p>10000)p=10000;prepend(layout_tokens("qtexpenalty",std::to_string(p),t.offset));continue;}
+                if(n=="insert"){auto i=number();if(i<0||i>255)throw SourceError(t,"insertion class out of range");prepend(layout_tokens("qtexinsert",std::to_string(i),t.offset));continue;}
+                 if(n=="advance"||n=="multiply"||n=="divide"){auto r=nonspace("arithmetic register");if(is_control(r,"dimen")){
+                     auto i=register_index();keyword("by");auto old=dimen(i);auto value=n=="advance"?scan_dimension():number();
+                     try{if(n=="advance")put_dimen(i,texlayout::checked(old+value));else if(n=="divide"){if(!value)throw std::runtime_error("division by zero");put_dimen(i,old/value);}else{if(old&& (value>texlayout::max_dimen/std::abs(old)||value<-texlayout::max_dimen/std::abs(old)))throw std::overflow_error("TeX dimension overflow");put_dimen(i,old*value);}}catch(const std::exception&e){throw SourceError(t,e.what());}global_=false;continue;
+                 }if(!is_control(r,"count"))throw SourceError(r,"arithmetic only supports count");auto i=register_index();auto b=nonspace("arithmetic value");if(b.cat==Cat::letter&&b.text=="b"){auto y=need("by");if(y.cat!=Cat::letter||y.text!="y")throw SourceError(y.offset,"expected by");}else unread(b);auto value=number(),old=count(i),result=old;
+                     if(n=="advance"){if((value>0&&old>std::numeric_limits<long long>::max()-value)||(value<0&&old<std::numeric_limits<long long>::min()-value))throw SourceError(t,"count overflow");result=old+value;}
                      else if(n=="multiply"){const auto lo=std::numeric_limits<long long>::min(),hi=std::numeric_limits<long long>::max();
-                         if((old>0&&((value>0&&old>hi/value)||(value<0&&value<lo/old)))||(old<0&&((value>0&&old<lo/value)||(value<0&&old<hi/value))))throw SourceError(t.offset,"count overflow");
+                         if((old>0&&((value>0&&old>hi/value)||(value<0&&value<lo/old)))||(old<0&&((value>0&&old<lo/value)||(value<0&&old<hi/value))))throw SourceError(t,"count overflow");
                          result=old*value;}
-                     else {if(value==0)throw SourceError(t.offset,"division by zero");if(old==std::numeric_limits<long long>::min()&&value==-1)throw SourceError(t.offset,"count overflow");result=old/value;}
+                     else {if(value==0)throw SourceError(t,"division by zero");if(old==std::numeric_limits<long long>::min()&&value==-1)throw SourceError(t,"count overflow");result=old/value;}
                      put_count(i,result);global_=false;continue;}
-                if(conditional(t)){bool yes=n=="iftrue";if(n=="ifdefined")yes=macro(nonspace("ifdefined"))!=nullptr; if(n=="ifnum"){auto a=number();auto cmp=nonspace("comparison");auto b=number();if(cmp.text=="=")yes=a==b;else if(cmp.text=="<")yes=a<b;else if(cmp.text==">")yes=a>b;else throw SourceError(cmp.offset,"invalid numeric comparison");}conditions_.push_back(yes);if(!yes)skip_branch(true);continue;}
-                if(n=="else"){if(conditions_.empty()||!conditions_.back())throw SourceError(t.offset,"unexpected else");skip_branch(false);continue;}
-                if(n=="fi"){if(conditions_.empty())throw SourceError(t.offset,"unexpected fi");conditions_.pop_back();continue;}
-                 if(n=="begingroup"){scope_begin(t.offset,false);continue;}if(n=="endgroup"){scope_end(t.offset,false);continue;}
+                if(conditional(t)){bool yes=n=="iftrue";if(n=="ifdefined")yes=macro(nonspace("ifdefined"))!=nullptr; if(n=="ifnum"||n=="ifdim"){auto a=n=="ifdim"?scan_dimension():number();auto cmp=nonspace("comparison");auto b=n=="ifdim"?scan_dimension():number();if(cmp.text=="=")yes=a==b;else if(cmp.text=="<")yes=a<b;else if(cmp.text==">")yes=a>b;else throw SourceError(cmp,"invalid numeric comparison");}conditions_.push_back(yes);if(!yes)skip_branch(true);continue;}
+                if(n=="else"){if(conditions_.size()<=condition_depth||!conditions_.back())throw SourceError(t,"unexpected else");skip_branch(false);continue;}
+                if(n=="fi"){if(conditions_.size()<=condition_depth)throw SourceError(t,"unexpected fi");conditions_.pop_back();continue;}
+                 if(n=="begingroup"){scope_begin(t.offset,false);continue;}if(n=="endgroup"){if(frames_.size()<=frame_depth)throw SourceError(t,"unexpected endgroup");scope_end(t.offset,false);continue;}
                  if(n=="relax")continue;
-                 if(n=="input" && input){open_input(input);continue;}
+                 if(n=="input" && input){if(captured_depth_)throw SourceError(t,"input inside captured box unsupported");try{open_input(input);}catch(const std::exception& e){throw SourceError(t,e.what());}continue;}
                  if(n=="endinput" && input){pos_=source_.size();continue;}
                  if(n=="dump" && dumping)break;
                  if(plain && (n=="bye"||n=="end"))break;
-                 if(plain && (n=="nopagenumbers"||n=="vfill"))continue;
+                 if(plain && (n=="nopagenumbers"))continue;
                  if(plain && n=="eject"){prepend({{Cat::control,"newpage",t.offset}});continue;}
                  if(n=="errmessage"){
                      std::string message;
                      for(const auto& token : argument()) message+=token.text;
-                     throw SourceError(t.offset,message);
+                     throw SourceError(t,message);
                  }
                   if(n=="noexpand"||n=="string"||n=="expandafter"||n=="csname"||n=="the"||n=="numexpr"){prepend(one(t));continue;}
             }
         }
-        if(global_)throw SourceError(t.offset,"global prefix without assignment");
-         if(t.cat==Cat::begin)scope_begin(t.offset,true);else if(t.cat==Cat::end)scope_end(t.offset,true);
+        if(global_)throw SourceError(t,"global prefix without assignment");
+         if(t.cat==Cat::begin)scope_begin(t.offset,true);else if(t.cat==Cat::end){if(frames_.size()<=frame_depth)throw SourceError(t,"unexpected group end");scope_end(t.offset,true);}
         out.push_back(std::move(t));if(out.size()>limits_.output_tokens)throw SourceError(pos_,"output token limit");
     }
-    if(global_||frames_.size()!=1||!conditions_.empty())throw SourceError(pos_,"unclosed group or conditional");
+    if(global_||frames_.size()!=frame_depth||conditions_.size()!=condition_depth)throw SourceError(pos_,"unclosed group or conditional");
     return out;
 }
 
@@ -440,6 +561,9 @@ void TokenMachine::dump(format_io::Writer& out) const {
         out.number(index);
         out.integer(value);
     }
+    out.number(state.dimens.size());for(const auto&[i,n]:state.dimens){out.number(i);out.integer(n);}
+    out.number(state.skips.size());for(const auto&[i,g]:state.skips){out.number(i);out.integer(g.width);out.integer(g.stretch);out.integer(g.shrink);out.number(g.stretch_order);out.number(g.shrink_order);}
+    out.number(state.boxes.size());for(const auto&[i,b]:state.boxes){out.number(i);tokens(b);}
 }
 
 void TokenMachine::load(format_io::Reader& in) {
@@ -475,6 +599,12 @@ void TokenMachine::load(format_io::Reader& in) {
     for (auto count = in.number(65536); count; --count) {
         auto index = in.number(65535);
         if (!state.counts.emplace(index, in.integer()).second) format_io::invalid();
+    }
+    if(in.version()>=2){
+        auto dim=[&]{auto n=in.integer();if(n < -texlayout::max_dimen||n > texlayout::max_dimen)format_io::invalid();return n;};
+        for(auto count=in.number(65536);count;--count){auto i=in.number(65535);if(!state.dimens.emplace(i,dim()).second)format_io::invalid();}
+        for(auto count=in.number(65536);count;--count){auto i=in.number(65535);texlayout::Glue g{dim(),dim(),dim(),in.number(3),in.number(3)};if(g.stretch<0||g.shrink<0||!state.skips.emplace(i,g).second)format_io::invalid();}
+        for(auto count=in.number(65536);count;--count){auto i=in.number(65535);auto b=tokens();if(!b.empty()&&(b.size()<3||!control(b.front())||(b.front().text!="hbox"&&b.front().text!="vbox")||b[1].cat!=Cat::begin||b.back().cat!=Cat::end))format_io::invalid();if(!state.boxes.emplace(i,std::move(b)).second)format_io::invalid();}
     }
     frames_.front() = std::move(state);
 }

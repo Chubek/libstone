@@ -8,6 +8,10 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <cerrno>
 
 namespace quoinstone::document {
 namespace {
@@ -36,17 +40,6 @@ std::string language_for(const fs::path& path) {
     throw std::invalid_argument("script files must end in .qlua or .qtxl: " + path.string());
 }
 
-std::string read_source(const fs::path& path) {
-    std::ifstream in(path, std::ios::binary | std::ios::ate);
-    const auto size = in.tellg();
-    if (!in || size < 0 || size > static_cast<std::streamoff>(max_source))
-        throw std::runtime_error("cannot read script source: " + path.string());
-    std::string text(static_cast<std::size_t>(size), '\0');
-    in.seekg(0);
-    if (!in.read(text.data(), size) || text.find('\0') != text.npos)
-        throw std::runtime_error("invalid script source: " + path.string());
-    return text;
-}
 
 int integer(std::string_view text) {
     int number;
@@ -106,13 +99,77 @@ void append_source(std::string& out, std::string_view value) {
 }
 }
 
-ScriptJob::ScriptJob(const Evaluators& evaluators, const std::string& file, bool latex, const std::string& texlib)
+ScriptJob::ScriptJob(const Evaluators& evaluators, const std::string& file, bool latex, const std::string& texlib, ResourcePolicy policy, Result* tracking)
     : evaluators_(evaluators),
       root_(file.empty() || file == "-" ? fs::current_path() : fs::absolute(file).parent_path()),
-      active_dir_(root_), texlib_(texlib), latex_(latex) {
+      active_dir_(root_), texlib_(texlib), latex_(latex), policy_(std::move(policy)), tracking_(tracking), root_id_(file.empty()||file=="-"?"<memory>":fs::weakly_canonical(file).string()) {
+    if(tracking_&&!tracking_->sources.contains(root_id_)&&tracking_->sources.contains("<memory>"))root_id_="<memory>";
+    for (const auto& entry:policy_.roots) {
+        auto path=fs::canonical(entry);
+        if(!fs::is_directory(path)) throw std::invalid_argument("resource root is not a directory");
+        allowed_.push_back(std::move(path));
+    }
     if (texlib_.empty())
         if (const char* path = std::getenv("QUOINTEX_TEXLIB")) texlib_ = path;
     if (!texlib_.empty() && !fs::is_directory(texlib_)) throw std::runtime_error("invalid TeX library directory");
+    if(policy_.restrict_roots&&allowed_.empty()){
+        allowed_.push_back(fs::weakly_canonical(root_));
+        // Explicitly host-configured and built-in library roots are allowed,
+        // but an untrusted source cannot expand the allowlist via TEXINPUTS.
+        if(!texlib.empty())allowed_.push_back(fs::canonical(texlib_));
+        if(auto bundled=postscript::bundled_texlib();!bundled.empty()&&fs::is_directory(bundled))
+            allowed_.push_back(fs::canonical(bundled));
+    }
+}
+
+fs::path ScriptJob::approved(const fs::path& path,bool host_selected) const {
+    auto canonical=fs::canonical(path);
+    if(!fs::is_regular_file(canonical))throw std::runtime_error("resource is not a regular file: "+canonical.string());
+    if((policy_.restrict_roots || !allowed_.empty()) && !(host_selected&&policy_.roots.empty())){
+        const auto inside=[&](const fs::path& root){
+            auto relative=canonical.lexically_relative(root);
+            return !relative.empty()&&!relative.is_absolute()&&*relative.begin()!="..";
+        };
+        if(std::none_of(allowed_.begin(),allowed_.end(),inside))
+            throw std::runtime_error("resource outside allowed roots: "+canonical.string());
+    }
+    return canonical;
+}
+std::string ScriptJob::read_resource(const fs::path& path,std::string_view parent,bool binary,bool host_selected) {
+    auto canonical=approved(path,host_selected);
+    auto budget=std::min(policy_.max_resource_bytes,policy_.max_total_resource_bytes-resource_bytes_);
+    budget=std::min(budget,binary?format_io::limit:max_source);
+    std::string text;
+    if(policy_.read) text=policy_.read(canonical.string());
+    else {
+        const int fd=::open(canonical.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+        if(fd<0)throw std::runtime_error("cannot open resource: "+canonical.string());
+        struct Close{int fd;~Close(){::close(fd);}} close{fd};
+        struct stat st{};
+        if(::fstat(fd,&st)<0||!S_ISREG(st.st_mode)||st.st_size<0||static_cast<std::uintmax_t>(st.st_size)>budget)
+            throw std::runtime_error("resource size/type limit: "+canonical.string());
+#ifdef __linux__
+        // Recheck the object actually opened, not just the pre-open pathname.
+        const auto actual=approved(fs::path("/proc/self/fd")/std::to_string(fd),host_selected);
+        if(actual!=canonical)throw std::runtime_error("resource changed during open");
+#else
+        if(policy_.restrict_roots||!allowed_.empty())throw std::runtime_error("restricted resource open requires Linux fd verification");
+#endif
+        char buffer[8192];
+        for(;;){auto n=::read(fd,buffer,sizeof(buffer));if(n==0)break;if(n<0){if(errno==EINTR)continue;throw std::runtime_error("resource read failed");}
+            if(static_cast<std::size_t>(n)>budget-text.size())throw std::runtime_error("resource bytes limit");
+            text.append(buffer,static_cast<std::size_t>(n));}
+    }
+    if(text.size()>budget||(!binary&&text.find('\0')!=text.npos))throw std::runtime_error("resource bytes limit or NUL: "+canonical.string());
+    resource_bytes_+=text.size();
+    if(tracking_){
+        auto id=canonical.string();
+        if(!binary && tracking_->sources.contains(id)){
+            if(tracking_->sources.file(id).text()!=text)throw std::runtime_error("resource changed within document: "+id);
+        }else if(!binary) tracking_->sources.add(id,text);
+        tracking_->include_edges.emplace_back(parent.empty()?root_id_:std::string(parent),id);
+    }
+    return text;
 }
 
 std::string ScriptJob::queue(Action action) {
@@ -127,8 +184,8 @@ std::string ScriptJob::queue(Action action) {
 std::string ScriptJob::prepare(std::string_view source, const std::string& format_script) {
     std::string output;
     if (!format_script.empty()) {
-        const auto path = fs::absolute(format_script);
-        append_source(output, queue({Kind::inline_code, language_for(path), read_source(path), {}, path}) + "\n");
+        const auto path = approved(fs::absolute(format_script),true);
+        append_source(output, queue({Kind::inline_code, language_for(path), read_resource(path,{},false,true), {}, path}) + "\n");
     }
     for (std::size_t i = 0; i < source.size();) {
         const auto start = i++;
@@ -247,11 +304,11 @@ fs::path ScriptJob::find_file(std::string_view name, bool script_only) const {
     for (const auto& path : paths) {
         if (!script_only) {
             const auto input = path / name;
-            if (fs::is_regular_file(input)) return input;
+            if (fs::is_regular_file(input)) return approved(input);
         } else {
             for (const auto suffix : suffixes) {
                 const auto input = path / (std::string(name) + std::string(suffix));
-                if (fs::is_regular_file(input)) return input;
+                if (fs::is_regular_file(input)) return approved(input);
             }
         }
     }
@@ -266,9 +323,23 @@ std::string ScriptJob::activate(std::string_view name, Kind kind, const ScriptBi
     const auto path = find_file(name, true);
     if (!path.empty()) {
         const auto id = actions_.size();
-        queue({Kind::inline_code, language_for(path), read_source(path), std::string(name), path});
+        queue({Kind::inline_code, language_for(path), read_resource(path), std::string(name), path});
         append_source(result, execute(id, bindings).text);
         if (kind == Kind::package && bindings.register_package) bindings.register_package(std::string(name));
+    } else {
+        // A TeX library is source, not a host script. Run it through the same
+        // bounded resource reader and preprocessing as included documents.
+        const auto tex_path = find_file(std::string(name) +
+            (kind == Kind::package ? ".sty" : ".cls"), false);
+        if (!tex_path.empty()) {
+            if (kind == Kind::package && bindings.register_package)
+                bindings.register_package(std::string(name));
+            if (kind == Kind::document_class && bindings.register_class)
+                bindings.register_class(std::string(name), "11", "letter");
+            append_source(result, prepare(read_resource(tex_path), {}));
+            // Avoid joining the last control word to the document source.
+            append_source(result, "\n");
+        }
     }
     if (kind == Kind::package) {
         if (const auto package = packages_.find(std::string(name)); package != packages_.end())
@@ -361,7 +432,7 @@ TokenMachine::ScriptOutput ScriptJob::execute(std::size_t id, const ScriptBindin
             arity(1, 1);
             const auto path = find_file(args[0], false);
             if (path.empty()) throw std::runtime_error("cannot find TeX library input " + args[0]);
-            return read_source(path);
+            return read_resource(path,action.file.empty()?root_id_:action.file.string());
         } else {
             throw std::invalid_argument("unknown TeX library operation " + std::string(operation));
         }
@@ -393,7 +464,7 @@ std::pair<std::string, std::string> ScriptJob::input(std::string_view name, std:
     for (const auto& dir : paths) {
         auto path = dir / file;
         if (!fs::is_regular_file(path) && !file.has_extension()) path += ".tex";
-        if (fs::is_regular_file(path)) return {prepare(read_source(path), {}), path.string()};
+        if (fs::is_regular_file(path)) {path=approved(path);return {prepare(read_resource(path,parent), {}), path.string()};}
     }
     throw std::runtime_error("cannot find TeX input " + std::string(name));
 }

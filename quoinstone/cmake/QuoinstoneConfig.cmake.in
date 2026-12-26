@@ -1,4 +1,8 @@
 @PACKAGE_INIT@
+if(@QUOINSTONE_CONFIG_NEEDS_ICU@)
+  include(CMakeFindDependencyMacro)
+  find_dependency(ICU COMPONENTS uc i18n)
+endif()
 include("${CMAKE_CURRENT_LIST_DIR}/QuoinstoneTargets.cmake")
 if(NOT TARGET Quoinstone::TeX)
   add_library(Quoinstone::TeX ALIAS Quoinstone::Document)

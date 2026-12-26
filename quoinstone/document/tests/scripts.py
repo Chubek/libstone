@@ -55,6 +55,21 @@ with tempfile.TemporaryDirectory() as tmp:
     text = run(latex, "-f", "text", "-o", "-", "sample.tex").stdout
     assert b"A note from a scripted package." in text, text
 
+    (root / "plainstyle.cls").write_text(r"\newcommand{\classword}{class}")
+    (root / "plainwords.sty").write_text(r"\newcommand{\packageword}{package}")
+    (root / "plain.tex").write_text(
+        r"\documentclass{plainstyle}\usepackage{plainwords,plainwords}"
+        r"\classword\ and \packageword.")
+    text = run(latex, "-f", "text", "-o", "-", "plain.tex").stdout
+    assert b"class and package." in text, text
+    # Definitions belong to one compilation, not the engine's next document.
+    failed = run(latex, "-f", "text", "-", source=br"\packageword", check=False)
+    assert failed.returncode != 0, failed.stderr
+    (root / "badwords.sty").write_text(r"\unsupportedpackagecommand")
+    failed = run(latex, "-f", "text", "-",
+                 source=br"\usepackage{badwords}text", check=False)
+    assert failed.returncode != 0, failed.stderr
+
     (root / "setting.qtxl").write_text("tex::set_count 31 27")
     fmt = run(tex, "--format-script", "setting.qtxl", "-",
               source=br"\ifnum\count31=27 Format initialized.\else\badformat\fi")

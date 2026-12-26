@@ -94,6 +94,35 @@ maps. EPUB uses a stored, first-entry mimetype, OPF, navigation and XHTML.
 
 This section describes the native language shared by both frontends.
 
+### Inline vector drawings
+
+`\qdraw{width}{height}{depth}{operations}` reserves an unbreakable inline
+box. The origin is at the left edge on the text baseline. Positive
+coordinates point right and up; the box extends `height` above the baseline
+and `depth` below it. The extents are TeX dimensions; drawing coordinates,
+stroke widths, and font sizes are numbers in `bp` (1/72 inch).
+
+```tex
+Before \qdraw{32bp}{14bp}{3bp}{
+  rect 0 -3 32 17; fill 0.1 0.25 0.55;
+  text 4 2 9 1 1 1 {Label};
+} after.
+```
+
+Separate operations with semicolons. Build paths with `move x y`,
+`line x y`, `cubic x1 y1 x2 y2 x y`, `close`, and `rect x y w h`.
+Consume the current path with `fill r g b`, `eofill r g b` (even-odd),
+`stroke width r g b`, `clip`, or `eoclip`. RGB components range from 0 to 1.
+Use `save` and `restore` to scope changes, and `transform a b c d e f`
+to append an affine transform. `text x y size r g b {label}` uses the
+document font and positions the label by its baseline. The drawing is always
+clipped to its declared extents.
+
+PDF and PostScript render drawings. DVI reports them as unsupported; web
+and plain-text formats do not display them. The C++ drawing model is in
+`quoinstone/graphics.hpp`. For a package generating drawing commands, see
+[`examples/scripted-packages`](examples/scripted-packages/).
+
 ### Functions and lexical closures
 
 QuoinTeX and QuoinLaTeX also provide first-class function values, separate

@@ -1,15 +1,23 @@
 # Quoinstone PostScript
 
 Quoinstone interprets PostScript using operators written in CCAMR Lua. The
-default POSIX build uses CMake 3.20+, a C++20 compiler, and zlib.
+default POSIX build uses CMake 3.20+, a C/C++20 toolchain, and the repository's
+pinned zlib sources.
 
 ```sh
 cmake -S quoinstone/postscript -B build/ps
 cmake --build build/ps
 ctest --test-dir build/ps --output-on-failure
 build/ps/quoin-ps < quoinstone/postscript/examples/stack.ps
-build/ps/repl/quoin-ps-repl
 ```
+
+The standalone interpreter/driver is the default build. The optional historical
+interactive REPL requires a compatible `TTyPack::TTyUtils` target or a TTyPack
+source checkout at `third_party/ttypack`; enable it explicitly with
+`-DPOSTSCRIPT_BUILD_REPL=ON`. The former vendored TTyPack path is not available
+in a modern clean libstone checkout. Host-supplied Type 1 bytes are an independent
+optional feature enabled with `-DPOSTSCRIPT_ENABLE_TYPE1=ON` and FreeType development
+headers/libraries.
 
 The example prints `false 42`. The driver reads stdin and prints the operand
 stack bottom first. Exit 1 indicates a PostScript error with byte offset.

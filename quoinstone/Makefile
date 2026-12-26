@@ -7,6 +7,10 @@ CXXFLAGS = -O2 -std=c++20 -Wall -Wextra
 CPPFLAGS = -Iinclude -Ipostscript/include -I../firestone -I../millstone/kernels
 LDFLAGS =
 LDLIBS = -ldl
+# Optional ICU: make ICU_CPPFLAGS="-DQUOINSTONE_HAS_ICU=1 $(shell pkg-config --cflags icu-i18n)" ICU_LIBS="$(shell pkg-config --libs icu-i18n)"
+ICU_CPPFLAGS =
+ICU_LIBS =
+LDLIBS += $(ICU_LIBS)
 BUILD = build
 CCAMR = -DQUOINSTONE_ENABLE_CCAMR=1 -I../headstone/CCAMR/include
 XTL = -DQUOINSTONE_ENABLE_XTL=1 -I../headstone/Xtl/include
@@ -15,10 +19,10 @@ FREETYPE = ../third_party/freetype
 HARFBUZZ = ../third_party/harfbuzz
 UTF8PROC = ../third_party/utf8proc
 SHEENBIDI = ../third_party/sheenbidi
-TYPOGRAPHY_CPPFLAGS = -isystem $(HARFBUZZ)/src -isystem $(UTF8PROC) -isystem $(SHEENBIDI)/Headers
+TYPOGRAPHY_CPPFLAGS = $(ICU_CPPFLAGS) -isystem $(HARFBUZZ)/src -isystem $(UTF8PROC) -isystem $(SHEENBIDI)/Headers
 FT_SOURCES = base/ftbase base/ftinit base/ftsystem base/ftdebug type1/type1 psaux/psaux psnames/psnames
 FT_OBJECTS = $(addprefix $(BUILD)/ft/,$(addsuffix .o,$(FT_SOURCES)))
-OBJECTS = $(BUILD)/token_machine.o $(BUILD)/compiler.o $(BUILD)/script_job.o $(BUILD)/functions.o $(BUILD)/records.o $(BUILD)/layout.o $(BUILD)/render.o $(BUILD)/math.o $(BUILD)/kernels.o $(BUILD)/tex_c.o $(BUILD)/dvi.o $(BUILD)/dvi-metrics.o $(FT_OBJECTS) $(BUILD)/typography.o $(BUILD)/harfbuzz.o $(BUILD)/utf8proc.o $(BUILD)/sheenbidi.o
+OBJECTS = $(BUILD)/token_machine.o $(BUILD)/compiler.o $(BUILD)/script_job.o $(BUILD)/functions.o $(BUILD)/records.o $(BUILD)/layout.o $(BUILD)/render.o $(BUILD)/math.o $(BUILD)/kernels.o $(BUILD)/tex_c.o $(BUILD)/dvi.o $(BUILD)/dvi-metrics.o $(FT_OBJECTS) $(BUILD)/typography.o $(BUILD)/hyphenation.o $(BUILD)/manifest.o $(BUILD)/consolidation.o $(BUILD)/package_loader.o $(BUILD)/crossref.o $(BUILD)/index.o $(BUILD)/harfbuzz.o $(BUILD)/utf8proc.o $(BUILD)/sheenbidi.o
 
 all: $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/domtex $(BUILD)/domlatex $(BUILD)/quoinps
 
@@ -73,6 +77,30 @@ $(BUILD)/harfbuzz.o: $(HARFBUZZ)/src/harfbuzz.cc
 $(BUILD)/utf8proc.o: $(UTF8PROC)/utf8proc.c $(UTF8PROC)/utf8proc.h $(UTF8PROC)/utf8proc_data.c
 	mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $(UTF8PROC)/utf8proc.c -o $@
+
+$(BUILD)/hyphenation.o: core/hyphenation.cpp core/hyphenation.h
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c core/hyphenation.cpp -o $@
+
+$(BUILD)/manifest.o: packages/manifest.cpp packages/manifest.hpp
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c packages/manifest.cpp -o $@
+
+$(BUILD)/consolidation.o: document/consolidation.cpp document/consolidation.hpp extensions/crossref.h extensions/index.h
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c document/consolidation.cpp -o $@
+
+$(BUILD)/package_loader.o: document/package_loader.cpp packages/manifest.hpp include/quoinstone/document.hpp
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c document/package_loader.cpp -o $@
+
+$(BUILD)/crossref.o: extensions/crossref.cpp extensions/crossref.h
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c extensions/crossref.cpp -o $@
+
+$(BUILD)/index.o: extensions/index.cpp extensions/index.h
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c extensions/index.cpp -o $@
 
 $(BUILD)/typography.o: document/typography.cpp document/typography.hpp
 	mkdir -p $(BUILD)
@@ -153,11 +181,28 @@ $(BUILD)/records-test: document/tests/records_test.cpp $(BUILD)/records.o
 $(BUILD)/function-values-test: document/tests/function_values_test.cpp $(BUILD)/functions.o $(BUILD)/records.o
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) document/tests/function_values_test.cpp $(BUILD)/functions.o $(BUILD)/records.o -o $@
 
-test: $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/quoinps $(BUILD)/document-test $(BUILD)/typography-test $(BUILD)/records-test $(BUILD)/function-values-test
+$(BUILD)/consolidation-test: document/tests/consolidation_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a
+	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) document/tests/consolidation_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(LDLIBS) -o $@
+
+$(BUILD)/tex-layout-test: document/tests/tex_layout_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a
+	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) document/tests/tex_layout_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(LDLIBS) -o $@
+
+$(BUILD)/resources-diagnostics-test: document/tests/resources_diagnostics_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a
+	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) document/tests/resources_diagnostics_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(LDLIBS) -o $@
+
+$(BUILD)/providers-test: sdk/tests/providers_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a
+	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) sdk/tests/providers_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(LDLIBS) -o $@
+
+test: $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/quoinps $(BUILD)/document-test $(BUILD)/typography-test $(BUILD)/records-test $(BUILD)/function-values-test $(BUILD)/consolidation-test $(BUILD)/tex-layout-test $(BUILD)/resources-diagnostics-test $(BUILD)/providers-test
 	$(BUILD)/document-test
 	$(BUILD)/typography-test
 	$(BUILD)/records-test
 	$(BUILD)/function-values-test
+	$(BUILD)/consolidation-test
+	$(BUILD)/tex-layout-test
+	$(BUILD)/resources-diagnostics-test
+	$(BUILD)/providers-test
+	python3 document/tests/semantic_output_test.py $(BUILD)/quoinlatex
 	python3 document/tests/formats.py $(BUILD)/quoinlatex $(BUILD)/quointex $(BUILD)/quoinps
 	python3 document/tests/native.py $(BUILD)/quointex $(BUILD)/quoinps
 	python3 document/tests/scripts.py $(BUILD)/quointex $(BUILD)/quoinlatex
