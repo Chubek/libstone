@@ -271,6 +271,109 @@ std::string render_ps(const Document& doc,const DisplayIR& display){
         for(auto& line:p.lines){for(auto& r:line.runs){auto& f=faces.at(r.font_path);for(auto&g:r.glyphs){auto scale=number(r.size/f.units);s+="gsave "+number(g.x)+" "+number(g.y)+" translate "+scale+" "+scale+" scale "+f.glyphs.at(g.id)+" grestore\n";}}for(auto& r:line.rules)s+=number(r.x)+" "+number(r.y)+" "+number(r.width)+" "+number(r.height)+" rectfill\n";}s+="showpage\n";}
     return s+"%%EOF\n";
 }
+
+std::string render_dvi(const DisplayIR& display) {
+    if (display.pages.empty() || (display.pages.size() == 1 && display.pages.front().lines.empty())) return {};
+    constexpr unsigned numerator = 25400000, denominator = 473628672, magnification = 1000;
+    auto scaled = [](double points) { return static_cast<std::int32_t>(std::lround(points * 65536 * 72.27 / 72)); };
+    std::string result;
+    auto put = [&](std::uint32_t value, unsigned bytes = 1) {
+        while (bytes) result += static_cast<char>(value >> (8 * --bytes));
+    };
+    auto dimensions = [&] {
+        put(numerator, 4);
+        put(denominator, 4);
+        put(magnification, 4);
+    };
+    // DVI references TFM fonts by name. Use Computer Modern for the
+    // representable repertoire and place clusters at the native layout positions.
+    using Font = std::pair<std::int32_t, std::string>;
+    std::map<Font, unsigned> fonts;
+    auto font_definition = [&](const Font& font, unsigned id) {
+        put(244); // fnt_def2
+        put(id, 2);
+        put(0, 4); // no checksum restriction
+        put(font.first, 4);
+        put(10 * 65536, 4);
+        put(0);
+        put(font.second.size());
+        result += font.second;
+    };
+    put(247);
+    put(2);
+    dimensions();
+    put(0);
+    std::uint32_t previous = UINT32_MAX;
+    unsigned page_number = 0;
+    std::int32_t width = 0, height = 0;
+    auto at = [&](double x, double y) {
+        put(141); // push
+        put(146); // right4
+        put(scaled(x - 72), 4);
+        put(160); // down4
+        put(scaled(y - 72), 4);
+    };
+    for (const auto& page : display.pages) {
+        width = std::max(width, scaled(page.width));
+        height = std::max(height, scaled(page.height));
+        if (result.size() > 0x7fffffff) throw std::length_error("DVI output size limit");
+        const auto offset = result.size();
+        put(139);
+        put(++page_number, 4);
+        for (int i = 1; i < 10; ++i) put(0, 4);
+        put(previous, 4);
+        previous = offset;
+        const auto paper = "papersize=" + number(page.width) + "bp," + number(page.height) + "bp";
+        put(239);
+        put(paper.size());
+        result += paper;
+        for (const auto& line : page.lines) {
+            for (const auto& run : line.runs) for (const auto& glyph : run.glyphs) {
+                if (glyph.logical.empty() || glyph.logical == " ") continue;
+                bool typewriter = false;
+                for (const unsigned char c : glyph.logical) {
+                    if (c < 33 || c > 126) throw std::runtime_error("DVI text outside the supported ASCII repertoire; use PDF or PostScript");
+                    if (std::string_view("\"<>\\_{}|~").find(c) != std::string_view::npos) typewriter = true;
+                }
+                const Font font{scaled(run.size), typewriter ? "cmtt10" : "cmr10"};
+                const auto [entry, added] = fonts.try_emplace(font, fonts.size());
+                if (added) {
+                    if (entry->second > 65535) throw std::length_error("DVI font limit");
+                    font_definition(font, entry->second);
+                }
+                put(236); // fnt2
+                put(entry->second, 2);
+                at(glyph.x, page.height - glyph.y);
+                result += glyph.logical;
+                put(142);
+            }
+            for (const auto& rule : line.rules) {
+                at(rule.x, page.height - rule.y);
+                put(137); // put_rule
+                put(scaled(rule.height), 4);
+                put(scaled(rule.width), 4);
+                put(142);
+            }
+        }
+        put(140);
+    }
+    if (result.size() > 0x7fffffff) throw std::length_error("DVI output size limit");
+    const auto postamble = result.size();
+    put(248);
+    put(previous, 4);
+    dimensions();
+    put(height, 4);
+    put(width, 4);
+    put(1, 2); // maximum stack depth
+    put(page_number, 2);
+    for (const auto& [font, id] : fonts) font_definition(font, id);
+    put(249);
+    put(postamble, 4);
+    put(2);
+    for (int i = 0; i < 4; ++i) put(223);
+    while (result.size() % 4 != 0) put(223);
+    return result;
+}
 }
 std::string plain_text(const DocumentNode& n){
     auto k=n.kind;
@@ -292,9 +395,14 @@ std::string render(const Document& d,const Options& options,size_t* pages){
     switch(options.format){
         case Format::html:return html(d,false);case Format::xhtml:return html(d,true);case Format::epub:return epub(d);
         case Format::text:return plain_text(d.root);case Format::markdown:return markdown(d.root);case Format::docir:return firestone::front::serialize(d.root);case Format::mathml:return postscript::math::mathml_document(math_formulas(d.root));
-        case Format::pdf: case Format::postscript: {auto display=layout(d,options);if(pages)*pages=display.pages.size();return options.format==Format::pdf?pdf(d,display):render_ps(d,display);}
-        case Format::dvi: case Format::tex_format:
-            throw std::invalid_argument("DVI and format dumps require the e-TeX backend");
+        case Format::pdf: case Format::postscript: case Format::dvi: {
+            auto display=layout(d,options);
+            if(pages)*pages=display.pages.size();
+            if (options.format == Format::dvi) return render_dvi(display);
+            return options.format==Format::pdf?pdf(d,display):render_ps(d,display);
+        }
+        case Format::tex_format:
+            throw std::invalid_argument("a format dump requires a live compilation");
     }
     throw std::invalid_argument("format");
 }

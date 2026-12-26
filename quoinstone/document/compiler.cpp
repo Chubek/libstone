@@ -1,6 +1,6 @@
 #include <quoinstone/document.hpp>
 #include <quoinstone/math.hpp>
-#include "etex.hpp"
+#include "format_io.hpp"
 #include "script_job.hpp"
 #include "token_machine.hpp"
 #include <libmeta/ParametricMacros.hpp>
@@ -181,6 +181,32 @@ std::string scripts(std::string source,const std::map<std::string,Compiler::Scri
         out+=cb->second(std::string_view(source).substr(begin,pos-begin-1));if(out.size()>8*1024*1024)throw SourceError(start,"script output limit");
     }return out;
 }
+std::string load_format(std::string name) {
+    namespace fs = std::filesystem;
+    fs::path file(std::move(name));
+    if (!file.has_extension()) file += ".fmt";
+    std::vector<fs::path> paths{fs::current_path()};
+    if (!file.has_parent_path()) {
+        if (const auto* search = std::getenv("TEXFORMATS")) {
+            std::istringstream list(search);
+            for (std::string dir; std::getline(list, dir, ':');)
+                if (!dir.empty()) paths.emplace_back(dir);
+        }
+    }
+    for (const auto& dir : paths) {
+        auto path = dir / file;
+        if (!fs::is_regular_file(path)) continue;
+        std::ifstream input(path, std::ios::binary | std::ios::ate);
+        const auto size = input.tellg();
+        if (size < 0 || size > static_cast<std::streamoff>(format_io::limit))
+            throw std::runtime_error("invalid format size: " + path.string());
+        std::string bytes(static_cast<std::size_t>(size), '\0');
+        input.seekg(0);
+        if (!input.read(bytes.data(), size)) throw std::runtime_error("cannot read format: " + path.string());
+        return bytes;
+    }
+    throw std::runtime_error("cannot find Quoinstone format " + file.string());
+}
 }
 Compiler::Compiler():contract_(document_contract()){
     register_class("plain",m::MetaClass(Syntax::identifier("plain"),{{Syntax::identifier("fontsize"),Syntax::atom("11")},{Syntax::identifier("papersize"),Syntax::atom("letter")}}));
@@ -217,14 +243,28 @@ std::string Compiler::prepare_source(std::string_view source) const {
 Document Compiler::parse(std::string_view source,std::string file){
     return parse_document(source,std::move(file),{});
 }
-Document Compiler::parse_document(std::string_view source,std::string file,const std::string& format_script){
+Document Compiler::parse_document(std::string_view source,std::string file,const Options& options,std::string* dump){
     // Per-document copy prevents package definitions from leaking into later documents.
     Compiler session=*this;
-    ScriptJob scripts(session.document_scripts_,file,session.format_declarations_);
-    auto prepared=scripts.prepare(session.prepare_source(source),format_script);
-    TokenMachine machine(prepared);
+    ScriptJob scripts(session.document_scripts_,file,session.format_declarations_,options.texlib);
+    auto format = options.tex_format;
+    if (!dump && format.empty())
+        if (const auto* configured = std::getenv("QUOINTEX_FORMAT")) format = configured;
+    if (dump && !format.empty()) throw std::invalid_argument("a format dump starts with fresh state");
+    // Restore action indices before queuing any commands from the new document.
+    auto format_bytes = format.empty() ? std::string{} : load_format(format);
+    std::optional<format_io::Reader> snapshot;
+    if (!format.empty()) {
+        snapshot.emplace(format_bytes);
+        scripts.load(*snapshot);
+    }
+    TokenMachine machine(scripts.prepare(session.prepare_source(source),options.format_script));
+    if (snapshot) {
+        machine.load(*snapshot);
+        if (!snapshot->done()) format_io::invalid();
+    }
     TokenMachine::Script run_script;
-    if (!scripts.empty()) {
+    {
         ScriptBindings bindings;
         bindings.get_count=[&](unsigned index){return std::to_string(machine.get_count(index));};
         bindings.set_count=[&](unsigned index,int value){machine.set_count(index,value);};
@@ -243,7 +283,17 @@ Document Compiler::parse_document(std::string_view source,std::string file,const
             };
         run_script=[&,bindings=std::move(bindings)](std::size_t id,TokenMachine&){return scripts.execute(id,bindings);};
     }
-    auto tokens=machine.run(run_script);
+    auto tokens=machine.run(run_script, [&](std::string_view name, std::string_view parent) {
+        return scripts.input(name, parent);
+    }, plain_tex_, dump != nullptr);
+    if (dump) {
+        format_io::Writer writer;
+        writer.raw(format_io::magic);
+        scripts.dump(writer);
+        machine.dump(writer);
+        *dump = std::move(writer.bytes);
+        return {};
+    }
     // Locate explicit package declarations before parsing structural commands.
     std::set<std::string> loaded;
     for(size_t i=0;i<tokens.size();++i)if(session.format_declarations_&&tokens[i].cat==Cat::control&&tokens[i].text=="usepackage"){
@@ -265,11 +315,11 @@ Document Compiler::parse_document(std::string_view source,std::string file,const
     auto rewritten=session.rewriter_.run(std::move(tree));if(rewritten.stop!=firestone::rewrite::RewriteStop::NormalForm)throw std::runtime_error("document rewrite budget exceeded");
     Document d;d.class_name=session.default_class_;d.root=lower(rewritten.syntax,file);
     if(d.root.kind!="document")throw std::runtime_error("document root required");
-    std::string options;std::vector<std::string> requested;metadata(d,d.root,options,requested);
+    std::string class_options;std::vector<std::string> requested;metadata(d,d.root,class_options,requested);
     auto clazz=session.classes_.find(d.class_name);if(clazz==session.classes_.end())throw std::runtime_error("unknown document class: "+d.class_name);
     m::Protocol publishable(Syntax::identifier("layout"),{Syntax::identifier("fontsize"),Syntax::identifier("papersize")});
     if(!publishable.matches(clazz->second))throw std::runtime_error("document class does not satisfy layout protocol");
-    std::vector<m::MetaBinding> values;std::stringstream os(options);std::string setting;while(std::getline(os,setting,',')){setting=trim(setting);if(setting=="10pt"||setting=="11pt"||setting=="12pt")values.emplace_back(Syntax::identifier("fontsize"),Syntax::atom(setting.substr(0,2)));else if(setting=="a4paper"||setting=="letterpaper")values.emplace_back(Syntax::identifier("papersize"),Syntax::atom(setting=="a4paper"?"a4":"letter"));else if(!setting.empty())throw std::runtime_error("unsupported document class option: "+setting);}
+    std::vector<m::MetaBinding> values;std::stringstream os(class_options);std::string setting;while(std::getline(os,setting,',')){setting=trim(setting);if(setting=="10pt"||setting=="11pt"||setting=="12pt")values.emplace_back(Syntax::identifier("fontsize"),Syntax::atom(setting.substr(0,2)));else if(setting=="a4paper"||setting=="letterpaper")values.emplace_back(Syntax::identifier("papersize"),Syntax::atom(setting=="a4paper"?"a4":"letter"));else if(!setting.empty())throw std::runtime_error("unsupported document class option: "+setting);}
     m::MetaObject obj(clazz->second,std::move(values));auto fs=obj.find(Syntax::identifier("fontsize"));auto ps=obj.find(Syntax::identifier("papersize"));
     const auto& font_size=scripts.font_size().empty()?fs->text:scripts.font_size();
     std::size_t parsed=0;
@@ -288,18 +338,16 @@ Document Compiler::parse_document(std::string_view source,std::string file,const
 Result Compiler::compile(std::string_view source,const Options& opts,std::string file){
     Result r;
     try {
-        if (etex_ && etex_output(opts)) {
-            ScriptJob scripts(document_scripts_,file,false);
-            return compile_etex(scripts.prepare(prepare_source(source),opts.format_script),opts,file,scripts);
+        if (opts.format==Format::tex_format) {
+            parse_document(source,file,opts,&r.bytes);
+            return r;
         }
-        if (opts.format==Format::dvi||opts.format==Format::tex_format)
-            throw std::invalid_argument("DVI and format dumps require the e-TeX backend");
-        if (!opts.texlib.empty() || !opts.tex_format.empty())
-            throw std::invalid_argument("TeX data and formats require e-TeX paged output");
-        r.document=parse_document(source,file,opts.format_script);
+        r.document=parse_document(source,file,opts);
         if(r.document.language=="en"&&opts.language!="en")r.document.language=opts.language;
         if(!safe_name(r.document.language))throw std::runtime_error("invalid document language");
-        r.bytes=render(r.document,opts,&r.pages);
+        if (!plain_tex_ || !r.document.root.children.empty() ||
+            (opts.format!=Format::pdf && opts.format!=Format::postscript && opts.format!=Format::dvi))
+            r.bytes=render(r.document,opts,&r.pages);
     } catch (const SourceError& e) {
         r.error=(file.empty()?"input":file)+":"+std::to_string(e.offset)+": "+e.what();
     } catch (const std::exception& e) {

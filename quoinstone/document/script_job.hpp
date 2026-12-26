@@ -1,6 +1,8 @@
 #pragma once
 
 #include <quoinstone/script_context.hpp>
+#include "functions.hpp"
+#include "token_machine.hpp"
 #include <filesystem>
 #include <map>
 
@@ -19,15 +21,17 @@ struct ScriptBindings {
 class ScriptJob {
 public:
     using Evaluators = std::map<std::string, DocumentScript>;
-    ScriptJob(const Evaluators&, const std::string& file, bool latex);
+    ScriptJob(const Evaluators&, const std::string& file, bool latex, const std::string& texlib = {});
     std::string prepare(std::string_view source, const std::string& format_script);
-    std::string execute(std::size_t id, const ScriptBindings&);
-    bool empty() const noexcept { return actions_.empty(); }
+    TokenMachine::ScriptOutput execute(std::size_t id, const ScriptBindings&);
+    std::pair<std::string, std::string> input(std::string_view name, std::string_view parent);
+    void dump(format_io::Writer&) const;
+    void load(format_io::Reader&);
     const std::string& font_size() const noexcept { return font_size_; }
     const std::string& paper_size() const noexcept { return paper_size_; }
 
 private:
-    enum class Kind { inline_code, package, document_class };
+    enum class Kind { inline_code, package, document_class, function_definition, function_expression, function_statement };
     struct Action {
         Kind kind;
         std::string language, code, name;
@@ -39,13 +43,14 @@ private:
     std::string activate(std::string_view name, Kind, const ScriptBindings&);
 
     const Evaluators& evaluators_;
-    std::filesystem::path root_, active_dir_;
+    std::filesystem::path root_, active_dir_, texlib_;
     bool latex_;
     std::vector<Action> actions_;
     std::map<std::string, std::string> packages_;
     std::map<std::string, bool> loaded_;
     std::string font_size_, paper_size_;
     std::size_t remaining_ = 10000, script_bytes_ = 0, depth_ = 0;
+    Functions functions_;
 };
 
 }

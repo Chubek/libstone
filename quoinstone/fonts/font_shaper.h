@@ -37,7 +37,7 @@ public:
                      int32_t font_size,
                      const std::string& language = "en");
 
-    // Shape with BIDI support (via FriBidi)
+    // Legacy language-based direction approximation.
     ShapedText shape_bidi(const std::string& text,
                           const std::string& font_family,
                           int32_t font_size,

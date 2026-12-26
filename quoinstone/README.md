@@ -1,21 +1,19 @@
 # Quoinstone
 
 Quoinstone is a programmable document compiler for the libstone ecosystem.
-QuoinTeX runs extended Plain TeX (e-TeX) for paged output. Quoinstone also
-provides a native semantic document pipeline for web and AST output and for
-QuoinLaTeX's TeX-inspired language. The historical DomTeX, DomLaTeX,
+QuoinTeX and QuoinLaTeX use Quoinstone's native token machine, semantic
+document pipeline, and renderers for paged, web, and AST output.
+The historical DomTeX, DomLaTeX,
 DomScript, PostScript interpreter and SDK remain in the tree.
 
 ## Build and run
 
-On Linux the build needs C and C++20 compilers, GNU make, Bash, and tar
-with xz support. CMake also builds the embedded Xtl library. QuoinTeX
-builds its e-TeX engine from the bundled source snapshot and ships its
-TeX inputs and fonts. The default PDF, DVI, and PostScript paths do not
-need a system TeX distribution or a conversion executable.
+On Linux the build needs C and C++20 compilers, GNU make, and CMake for the
+embedded Xtl library. The PDF, DVI, and PostScript paths do not need a system
+TeX distribution, a vendored TeX engine, or a conversion executable.
 
 The semantic PDF and PostScript renderer likewise uses bundled HarfBuzz,
-FriBidi, utf8proc, and TrueType fonts. You can supply other fonts for
+SheenBidi, utf8proc, and TrueType fonts. You can supply other fonts for
 additional scripts or styling. Python 3 is used by the format tests;
 Poppler and Ghostscript are optional independent validators.
 
@@ -27,8 +25,7 @@ quoinstone/build/quoinlatex -f epub quoinstone/examples/document-demo.tex
 quoinstone/build/quoinlatex -f html quoinstone/examples/document-demo.tex
 ```
 
-`quointex` defaults to an e-TeX-enabled Plain format, including e-TeX
-primitives and extended registers. `quoinlatex` installs Quoinstone's
+`quointex` selects the native Plain profile. `quoinlatex` installs Quoinstone's
 semantic LaTeX profile through the public engine SDK. The aliases `domtex`
 and `domlatex` follow their corresponding modern frontend.
 
@@ -36,17 +33,13 @@ and `domlatex` follow their corresponding modern frontend.
 quoinstone/build/quointex example.tex
 quoinstone/build/quointex -f dvi example.tex
 quoinstone/build/quointex -f ps example.tex
-quoinstone/build/quointex --semantic -f pdf example.tex
 ```
 
-By default QuoinTeX bootstraps the format with `etex.ini`, `etex.src`,
-`plain.tex`, `hyphen.tex`, and the TFM metrics in [`texlib`](texlib/README.md).
-The format is built in a private job directory using the same pdfTeX
-executable that reads it. Use `--texlib DIR` or `QUOINTEX_TEXLIB` to choose
-a different data directory, and `--tex-format NAME` or `QUOINTEX_FORMAT`
-to select an existing extended format through `TEXFORMATS`. The format
-must have been created by the bundled engine version. TeX jobs can read
-files and should use trusted inputs and formats.
+Both frontends support `\input{file}` and `\input file`, looking in the
+including file's directory, the document directory, `TEXINPUTS`, and the
+data directory selected by `--texlib DIR` or `QUOINTEX_TEXLIB`. The native
+compiler implements a subset of TeX; it does not boot Plain TeX or accept
+arbitrary e-TeX/pdfTeX primitives and packages.
 
 The PostScript component converts existing DVI directly to vector PDF:
 
@@ -56,14 +49,12 @@ quoinstone/build/quoinps --dvi-pdf example.dvi > example.pdf
 
 The DVI driver handles standard TeX DVI (ID 2), with Type 1 font outlines,
 TFM advances, rules and `papersize` specials. Text in converted PDFs is
-outlined. `quointex example.tex` uses the engine's PDF output for
-searchable text and pdfTeX PDF features.
+outlined. Native DVI output uses Computer Modern and supports printable
+ASCII text and rules; use PDF or PostScript for Unicode text and full
+native font shaping. Native PDF contains searchable text.
 
-HTML, XHTML, EPUB, Markdown, text, DocIR and MathML use Quoinstone's
-semantic pipeline. `--semantic` also selects it for PDF and PostScript.
 Quoinstone layout controls such as `--font`, `--page-width`, `--language`
-and `--verify-smt` select the semantic renderer. For e-TeX layout and font
-selection, set TeX parameters and use `\font` in the input file.
+and `--verify-smt` apply directly. `--semantic` remains a compatibility option.
 
 The optional CMake build provides an installable `Quoinstone::TeX` (also `Quoinstone::Document`),
 `Quoinstone::LaTeX` and `Quoinstone::PSMath` targets. Use `-DQUOINSTONE_BUILD_LEGACY=ON` for the original engine
@@ -86,7 +77,7 @@ cmake --install quoinstone/build-cmake --prefix "$HOME/.local"
 | Firestone LibMeta | Staged structural macro expansion, parametric syntax templates, AST extensions, PPX transforms, rewrite normalization, document classes and layout protocols |
 | Firestone LibFront | Semantic document tree, executable AST contracts and serialized DocIR |
 | Firestone LibIR | Document/package dependency graph |
-| Typography and Millstone kernels | FriBidi visual ordering, utf8proc grapheme boundaries, HarfBuzz shaping and semantic glyph outlines, Type 1 outlines for DVI, SFNT metrics, PDF assembly and ZIP packaging |
+| Typography and Millstone kernels | SheenBidi visual ordering, utf8proc grapheme boundaries, HarfBuzz shaping and semantic glyph outlines, Type 1 outlines for DVI, SFNT metrics, PDF assembly and ZIP packaging |
 | Layout | Glyph-level display IR, bounded optimal line breaking, per-style runs, pages, optional SMT feasibility checking |
 | QuoinPS Math | Validated mathematical tree, box layout, MathML serialization and versioned PostScript semantic records |
 | Renderers | PDF, PostScript, HTML, XHTML, EPUB 3, Markdown, plain text, DocIR, MathML |
@@ -101,9 +92,121 @@ maps. EPUB uses a stored, first-entry mimetype, OPF, navigation and XHTML.
 
 ## Supported document language
 
-This section describes the semantic pipeline. QuoinTeX's default paged
-output uses the extended Plain TeX language, including normal `\input`
-lookup and the PDF or DVI facilities of pdfTeX.
+This section describes the native language shared by both frontends.
+
+### Functions and lexical closures
+
+QuoinTeX and QuoinLaTeX also provide first-class function values, separate
+from ordinary TeX macros. They are enabled without trusted scripting:
+
+```tex
+\qdef{makeGreeting}{\qfn{prefix}{\qfn{name}{
+  \qconcat{\qvar{prefix}}{\qvar{name}}
+}}}
+\qdef{hello}{\qcall{\qvar{makeGreeting}}{\qtext{Hello, }}}
+\qeval{\qcall{\qvar{hello}}{\qtext{world!}}}
+```
+
+`\qdef{name}{expression}` binds a value for the current document;
+`\qeval{expression}` emits a text value as TeX source, while
+`\qexec{expression}` evaluates without emitting the result. Function values can
+be bound, passed as arguments, and returned by functions, but cannot be emitted
+as text. `\qfn{parameter}{body}` creates a unary function that captures
+its surrounding local bindings; `\qcall{function}{argument}` evaluates and
+calls it. For multiple arguments, return another function, as above.
+
+Expressions are:
+
+| Expression | Meaning |
+|---|---|
+| `\qtext{literal}` | Literal text or TeX source, without expansion |
+| `\qvar{name}` | Local binding, or document-level `\qdef` binding |
+| `\qlet{name}{value}{body}` | Evaluate `body` with a lexical binding |
+| `\qfn{name}{body}`, `\qcall{function}{argument}` | Closure creation and application |
+| `\qconcat{left}{right}` | Concatenate text values |
+| `\qadd{left}{right}`, `\qmul{left}{right}` | Checked signed 64-bit integer arithmetic |
+| `\qifzero{integer}{yes}{no}` | Evaluate only the selected branch |
+
+Arguments are evaluated before a call. Locals are captured lexically;
+document-level names are looked up when used, allowing recursive functions.
+Function bindings belong to the document, not TeX groups. `\qeval` emits
+literal strings verbatim; `\qtext` emits TeX source for further expansion.
+Function expressions can be written in the main document or in `\input`
+files. They are read before TeX expansion, so they cannot interpolate TeX
+macro parameters or be expanded by `\edef` or a register scan.
+
+### Strings
+
+`(mystr)` is a string in a function expression; `()` is empty. Escape a
+closing parenthesis with `\)` and a backslash with `\\`. `\concat` returns a
+string, `\len` returns the number of Unicode code points, and `\size` returns
+the number of UTF-8 bytes. Combining marks count as separate code points.
+
+```tex
+\qdef{greeting}{\concat{(Hello, )}{(世界)}}
+\qeval{\qvar{greeting}}
+\qeval{\len{\qvar{greeting}}}
+\qeval{\size{\qvar{greeting}}}
+\concat(hello)( world)
+\len(é🙂), \size(é🙂) % 2, 6
+```
+
+### Native format files
+
+```sh
+quointex -f fmt -o library.fmt library.tex
+quoinlatex --tex-format library -f text chapter.tex
+```
+
+Both frontends can write and load the same native `.fmt` files. A dump saves
+macro definitions, category codes, count registers, and function bindings
+including captured values, shared records, and variant payloads. End the
+initializer with `\dump` or let it run to the end of the input. Loading
+restores values without replaying the initializer. Select a format by path,
+or by name in the current directory or `TEXFORMATS`, with `--tex-format`
+or `QUOINTEX_FORMAT`. TeX-distribution `.fmt` files are incompatible.
+
+### Prototype records and variants
+
+The same expression language supports prototype-based records and tagged
+variants. Records are mutable shared identities; field lookup delegates to
+their prototype, while assignment creates or updates an own field.
+
+```tex
+\qdef{base}{\qrecord{
+  {name}{\qtext{Ada}}
+  {greet}{\qfn{self}{\qfn{suffix}{
+    \qconcat{\qget{\qvar{self}}{name}}{\qvar{suffix}}
+  }}}
+}}
+\qdef{person}{\qprototype{\qrecord{}}{\qvar{base}}}
+\qexec{\qset{\qvar{person}}{name}{\qtext{Grace}}}
+\qeval{\qsend{\qvar{person}}{greet}{\qtext{!}}}
+\qeval{\qreceive{\qvar{person}}{self}{{name}{n}}{\qvar{n}}}
+
+\qdef{result}{\qvariant{Some}{{\qtext{ready}}}}
+\qeval{\qcase{\qvar{result}}{
+  {None}{}{\qtext{empty}}
+  {Some}{{value}}{\qvar{value}}
+}}
+```
+
+`\qrecord{{field}{expression}...}` creates a record;
+`\qget{record}{field}` follows its prototype chain, and `\qown` accesses
+only an own slot. `\qset{record}{field}{value}` mutates and returns the
+record. `\qprototype{record}{prototype}` sets its prototype, rejecting
+cycles; `\qclearprototype{record}` removes it. Aliases observe changes.
+`\qreceive{record}{receiver}{{field}{local}...}{body}` binds the original
+receiver and selected fields lexically. `\qsend{record}{field}{argument}`
+invokes a field holding a curried function with the original receiver as
+its first argument, including when the field is inherited.
+
+`\qvariant{Tag}{{payload}...}` makes a first-class tagged value; payload
+entries are expressions and can include records or functions.
+`\qcase{variant}{{Tag}{{binding}...}{body}...}` evaluates the matching
+branch with its payload bindings. Missing fields, unmatched variants and
+payload-arity mismatches are errors. These values can be saved in native
+format files.
 
 - `\def`, `\gdef`, `\edef`, `\xdef`, `\newcommand`, `\renewcommand`,
   `\providecommand`, `\let` (user macro snapshots and structural aliases),
@@ -132,11 +235,9 @@ lookup and the PDF or DVI facilities of pdfTeX.
 `include/quoinstone/document.hpp` provides the underlying document types.
 `postscript/include/postscript/math.hpp` is the independent QuoinPS math SDK.
 
-`tex::make_engine()` and the C ABI use e-TeX by default for paged
-compilation. e-TeX jobs return rendered bytes and a page count. Use
-`Options::semantic` (C++), `quointex_v1_options_set_semantic` (C), or a plain
-`document::Compiler` to compile with the AST and layout hooks. `parse()`
-always produces a semantic document.
+`tex::make_engine()` and the C ABI use the native token machine and renderers.
+Paged jobs return rendered bytes and a page count. The compiled document
+also exposes its semantic tree; `parse()` can produce the tree directly.
 
 ```cpp
 #include <quoinstone/latex.hpp>

@@ -1,5 +1,6 @@
 #include "script_job.hpp"
-#include "token_machine.hpp"
+#include "format_io.hpp"
+#include "string_literal.hpp"
 #include <postscript/dvi.hpp>
 
 #include <algorithm>
@@ -38,7 +39,7 @@ std::string language_for(const fs::path& path) {
 std::string read_source(const fs::path& path) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
     const auto size = in.tellg();
-    if (!in || size < 0 || size > max_source)
+    if (!in || size < 0 || size > static_cast<std::streamoff>(max_source))
         throw std::runtime_error("cannot read script source: " + path.string());
     std::string text(static_cast<std::size_t>(size), '\0');
     in.seekg(0);
@@ -91,6 +92,13 @@ std::size_t inline_end(std::string_view text, std::size_t start, bool lua) {
     throw SourceError(start, "unterminated script group");
 }
 
+std::pair<std::string, std::size_t> tex_group(std::string_view source, std::size_t pos) {
+    const auto start = source.find_first_not_of(" \t\r\n", pos);
+    if (start == source.npos || source[start] != '{') throw SourceError(pos, "expected braced function argument");
+    const auto end = expression_group_end(source, start);
+    return {std::string(source.substr(start + 1, end - start - 2)), end};
+}
+
 void append_source(std::string& out, std::string_view value) {
     if (value.size() > max_source - out.size()) throw std::length_error("script output limit exceeded");
     if (value.find('\0') != value.npos) throw std::runtime_error("NUL in generated TeX source");
@@ -98,10 +106,14 @@ void append_source(std::string& out, std::string_view value) {
 }
 }
 
-ScriptJob::ScriptJob(const Evaluators& evaluators, const std::string& file, bool latex)
+ScriptJob::ScriptJob(const Evaluators& evaluators, const std::string& file, bool latex, const std::string& texlib)
     : evaluators_(evaluators),
       root_(file.empty() || file == "-" ? fs::current_path() : fs::absolute(file).parent_path()),
-      active_dir_(root_), latex_(latex) {}
+      active_dir_(root_), texlib_(texlib), latex_(latex) {
+    if (texlib_.empty())
+        if (const char* path = std::getenv("QUOINTEX_TEXLIB")) texlib_ = path;
+    if (!texlib_.empty() && !fs::is_directory(texlib_)) throw std::runtime_error("invalid TeX library directory");
+}
 
 std::string ScriptJob::queue(Action action) {
     if (actions_.size() == 10000) throw std::length_error("too many document scripts");
@@ -113,7 +125,6 @@ std::string ScriptJob::queue(Action action) {
 }
 
 std::string ScriptJob::prepare(std::string_view source, const std::string& format_script) {
-    if (evaluators_.empty() && format_script.empty()) return std::string(source);
     std::string output;
     if (!format_script.empty()) {
         const auto path = fs::absolute(format_script);
@@ -141,6 +152,37 @@ std::string ScriptJob::prepare(std::string_view source, const std::string& forma
         while (i < source.size() && letter(source[i])) ++i;
         const auto command = source.substr(name_start, i - name_start);
         auto argument = source.find_first_not_of(" \t\n\r", i);
+        if (command == "qdef" || command == "qeval" || command == "qexec") {
+            auto [first, end] = tex_group(source, i);
+            if (command == "qdef") {
+                auto [body, after] = tex_group(source, end);
+                append_source(output, queue({Kind::function_definition, {}, std::move(body), std::move(first), {}}));
+                i = after;
+            } else {
+                const auto kind = command == "qeval" ? Kind::function_expression : Kind::function_statement;
+                append_source(output, queue({kind, {}, std::move(first), {}, {}}));
+                i = end;
+            }
+            continue;
+        }
+        const auto string_argument = [&](std::size_t at) {
+            return at != source.npos && (source[at] == '(' || source[at] == '{');
+        };
+        if ((command == "concat" || command == "len" || command == "size") && string_argument(argument)) {
+            const auto argument_end = [&](std::size_t at) {
+                return source[at] == '(' ? string_literal_end(source, at) : expression_group_end(source, at);
+            };
+            auto end = argument_end(argument);
+            if (command == "concat") {
+                const auto second = source.find_first_not_of(" \t\r\n", end);
+                if (!string_argument(second)) throw SourceError(end, "expected second string expression");
+                end = argument_end(second);
+            }
+            append_source(output, queue({Kind::function_expression, {},
+                                          std::string(source.substr(start, end - start)), {}, {}}));
+            i = end;
+            continue;
+        }
         if (evaluators_.contains(std::string(command))) {
             if (argument == source.npos || source[argument] != '{') throw SourceError(start, "script requires a braced body");
             const auto end = inline_end(source, argument + 1, command == "lua");
@@ -200,7 +242,7 @@ fs::path ScriptJob::find_file(std::string_view name, bool script_only) const {
         for (std::string entry; std::getline(list, entry, ':');)
             if (!entry.empty()) paths.emplace_back(entry);
     }
-    if (const char* path = std::getenv("QUOINTEX_TEXLIB"); path && *path) paths.emplace_back(path);
+    if (!texlib_.empty()) paths.push_back(texlib_);
     if (const auto path = postscript::bundled_texlib(); !path.empty()) paths.push_back(path);
     for (const auto& path : paths) {
         if (!script_only) {
@@ -225,7 +267,7 @@ std::string ScriptJob::activate(std::string_view name, Kind kind, const ScriptBi
     if (!path.empty()) {
         const auto id = actions_.size();
         queue({Kind::inline_code, language_for(path), read_source(path), std::string(name), path});
-        append_source(result, execute(id, bindings));
+        append_source(result, execute(id, bindings).text);
         if (kind == Kind::package && bindings.register_package) bindings.register_package(std::string(name));
     }
     if (kind == Kind::package) {
@@ -235,7 +277,7 @@ std::string ScriptJob::activate(std::string_view name, Kind kind, const ScriptBi
     return result;
 }
 
-std::string ScriptJob::execute(std::size_t id, const ScriptBindings& bindings) {
+TokenMachine::ScriptOutput ScriptJob::execute(std::size_t id, const ScriptBindings& bindings) {
     if (id >= actions_.size()) throw std::invalid_argument("unknown document script");
     if (remaining_ == 0) throw std::length_error("document script invocation limit");
     if (depth_ == 128) throw std::length_error("document script nesting limit");
@@ -246,7 +288,19 @@ std::string ScriptJob::execute(std::size_t id, const ScriptBindings& bindings) {
         ~Depth() { --depth; }
     } restore_depth{depth_};
     const auto action = actions_[id]; // Nested library loads can grow the action list.
-    if (action.kind != Kind::inline_code) return activate(action.name, action.kind, bindings);
+    if (action.kind == Kind::function_definition) {
+        functions_.define(action.name, action.code);
+        return {};
+    }
+    if (action.kind == Kind::function_expression) {
+        auto output = functions_.output(action.code);
+        return {std::move(output.text), output.literal};
+    }
+    if (action.kind == Kind::function_statement) {
+        functions_.execute(action.code);
+        return {};
+    }
+    if (action.kind != Kind::inline_code) return {activate(action.name, action.kind, bindings)};
     const auto evaluator = evaluators_.find(action.language);
     if (evaluator == evaluators_.end()) throw std::runtime_error("no embedded " + action.language + " evaluator");
     struct RestoreDirectory {
@@ -319,7 +373,68 @@ std::string ScriptJob::execute(std::size_t id, const ScriptBindings& bindings) {
         if (action.file.empty()) throw;
         throw std::runtime_error(action.file.string() + ": " + error.what());
     }
-    return generated;
+    return {std::move(generated)};
+}
+
+std::pair<std::string, std::string> ScriptJob::input(std::string_view name, std::string_view parent) {
+    const fs::path file(name);
+    if (file.empty() || name.size() > 4096 || name.find('\0') != name.npos)
+        throw std::invalid_argument("invalid TeX input filename");
+    std::vector<fs::path> paths;
+    if (!parent.empty()) paths.push_back(fs::path(parent).parent_path());
+    paths.push_back(root_);
+    if (const auto* input_paths = std::getenv("TEXINPUTS")) {
+        std::istringstream list(input_paths);
+        for (std::string dir; std::getline(list, dir, ':');)
+            if (!dir.empty()) paths.emplace_back(dir);
+    }
+    if (!texlib_.empty()) paths.push_back(texlib_);
+    if (const auto path = postscript::bundled_texlib(); !path.empty()) paths.push_back(path);
+    for (const auto& dir : paths) {
+        auto path = dir / file;
+        if (!fs::is_regular_file(path) && !file.has_extension()) path += ".tex";
+        if (fs::is_regular_file(path)) return {prepare(read_source(path), {}), path.string()};
+    }
+    throw std::runtime_error("cannot find TeX input " + std::string(name));
+}
+
+void ScriptJob::dump(format_io::Writer& out) const {
+    functions_.dump(out);
+    out.text(font_size_);
+    out.text(paper_size_);
+    out.number(actions_.size());
+    for (const auto& action : actions_) {
+        out.number(static_cast<unsigned>(action.kind));
+        out.text(action.language);
+        out.text(action.code);
+        out.text(action.name);
+        out.text(action.file.string());
+    }
+    out.number(packages_.size());
+    for (const auto& [name, source] : packages_) {
+        out.text(name);
+        out.text(source);
+    }
+}
+
+void ScriptJob::load(format_io::Reader& in) {
+    functions_.load(in);
+    font_size_ = in.text();
+    paper_size_ = in.text();
+    for (auto count = in.number(10000); count; --count) {
+        const auto kind = static_cast<Kind>(in.number(static_cast<unsigned>(Kind::function_statement)));
+        auto language = in.text();
+        auto code = in.text();
+        auto name = in.text();
+        auto file = in.text();
+        queue({kind, std::move(language), std::move(code), std::move(name), std::move(file)});
+    }
+    for (auto count = in.number(10000); count; --count) {
+        auto name = in.text();
+        auto source = in.text();
+        if (!simple_name(name) || !packages_.emplace(std::move(name), std::move(source)).second)
+            format_io::invalid();
+    }
 }
 
 }

@@ -20,6 +20,8 @@ int main(){
     try{
         Compiler c=quoinstone::latex::make_engine();
         auto plain=quoinstone::tex::make_engine();
+        check(compile(plain,R"(\qdef{saved}{\qtext{private}}\qeval{\qvar{saved}})").find("private")!=std::string::npos,"function definition");
+        rejects(plain,R"(\qeval{\qvar{saved}})");
         rejects(plain,R"(\section{unavailable})");
         check(compile(plain,R"(before $x$ after)",Format::html).find("before <math")!=std::string::npos,"inline math whitespace");
         auto mml=compile(plain,R"($a+x_1^2+{1\over 2}+\sqrt{y}$)",Format::mathml);

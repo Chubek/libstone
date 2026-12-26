@@ -51,28 +51,6 @@ if(NOT TARGET freetype)
     add_subdirectory(${THIRD_PARTY}/freetype ${CMAKE_CURRENT_BINARY_DIR}/freetype EXCLUDE_FROM_ALL)
 endif()
 
-# --- fribidi ---
-if(NOT TARGET fribidi AND EXISTS ${THIRD_PARTY}/fribidi/lib/fribidi-config.h)
-    add_library(fribidi STATIC
-        ${THIRD_PARTY}/fribidi/lib/fribidi.c
-        ${THIRD_PARTY}/fribidi/lib/fribidi-bidi.c
-        ${THIRD_PARTY}/fribidi/lib/fribidi-bidi-types.c
-        ${THIRD_PARTY}/fribidi/lib/fribidi-char-sets.c
-        ${THIRD_PARTY}/fribidi/lib/fribidi-char-sets-utf8.c
-        ${THIRD_PARTY}/fribidi/lib/fribidi-deprecated.c
-        ${THIRD_PARTY}/fribidi/lib/fribidi-joining.c
-        ${THIRD_PARTY}/fribidi/lib/fribidi-joining-types.c
-        ${THIRD_PARTY}/fribidi/lib/fribidi-mirroring.c
-        ${THIRD_PARTY}/fribidi/lib/fribidi-run.c
-        ${THIRD_PARTY}/fribidi/lib/fribidi-shape.c
-    )
-    target_include_directories(fribidi PUBLIC ${THIRD_PARTY}/fribidi/lib)
-    set_target_properties(fribidi PROPERTIES POSITION_INDEPENDENT_CODE ON)
-endif()
-if(NOT TARGET fribidi)
-    add_library(fribidi INTERFACE)
-endif()
-
 # --- libunistring ---
 if(NOT TARGET unistring AND EXISTS ${THIRD_PARTY}/libunistring/config.h)
     add_library(unistring STATIC
@@ -279,7 +257,6 @@ target_include_directories(domtex_core
         ${CMAKE_SOURCE_DIR}/domlibs
         ${CMAKE_SOURCE_DIR}/domlibs/domdsl
         ${THIRD_PARTY}/utf8proc
-        ${THIRD_PARTY}/fribidi/lib
         ${THIRD_PARTY}/libunistring/lib
         ${THIRD_PARTY}/pugixml/src
         ${THIRD_PARTY}/stb
@@ -300,7 +277,6 @@ target_link_libraries(domtex_core
     PRIVATE freetype Threads::Threads
     PUBLIC
         utf8proc
-        fribidi
         unistring
         pugixml
         libsql

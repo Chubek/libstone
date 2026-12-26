@@ -1,8 +1,7 @@
 #include "typography.hpp"
-#include <fribidi.h>
+#include <SheenBidi/SheenBidi.h>
 #include <hb-ot.h>
 #include <utf8proc.h>
-#include <algorithm>
 #include <limits>
 #include <stdexcept>
 
@@ -31,42 +30,43 @@ Font open_font(const char* path, int scale) {
 
 BidiLine bidi_line(std::string_view text) {
     if (text.empty()) return {{}, false};
-    if (text.size() > static_cast<std::size_t>(std::numeric_limits<FriBidiStrIndex>::max()))
+    if (text.size() > static_cast<std::size_t>(std::numeric_limits<SBInteger>::max()))
         throw std::length_error("bidi line is too long");
-    std::vector<FriBidiChar> codepoints;
-    std::vector<std::size_t> offsets;
+    // Validate UTF-8 before passing it to SheenBidi. Its UTF-8 run offsets
+    // are already byte offsets, including for non-BMP characters.
     for (std::size_t offset = 0; offset < text.size();) {
-        offsets.push_back(offset);
         utf8proc_int32_t code;
         offset += decode(text, offset, code);
-        codepoints.push_back(code);
     }
-    offsets.push_back(text.size());
-    const auto size = static_cast<FriBidiStrIndex>(codepoints.size());
-    std::vector<FriBidiCharType> types(size);
-    std::vector<FriBidiBracketType> brackets(size);
-    std::vector<FriBidiLevel> levels(size);
-    std::vector<FriBidiStrIndex> order(size);
-    for (FriBidiStrIndex i = 0; i < size; ++i) order[i] = i;
-    fribidi_get_bidi_types(codepoints.data(), size, types.data());
-    fribidi_get_bracket_types(codepoints.data(), size, types.data(), brackets.data());
-    FriBidiParType paragraph = FRIBIDI_PAR_ON;
-    if (!fribidi_get_par_embedding_levels_ex(types.data(), brackets.data(), size, &paragraph, levels.data()) ||
-        !fribidi_reorder_line(0, types.data(), size, 0, paragraph, levels.data(), nullptr, order.data()))
-        throw std::runtime_error("Unicode bidi resolution failed");
+    const SBCodepointSequence sequence{SBStringEncodingUTF8, text.data(), text.size()};
+    std::unique_ptr<const _SBAlgorithm, decltype(&SBAlgorithmRelease)>
+        algorithm(SBAlgorithmCreate(&sequence), SBAlgorithmRelease);
+    if (!algorithm) throw std::runtime_error("Unicode bidi resolution failed");
 
-    BidiLine line{{}, FRIBIDI_IS_RTL(paragraph) != 0};
-    for (FriBidiStrIndex i = 0; i < size;) {
-        const auto first = order[i];
-        const auto level = levels[first];
-        const bool rtl = (level & 1) != 0;
-        auto last = first;
-        ++i;
-        while (i < size && order[i] == last + (rtl ? -1 : 1) && levels[order[i]] == level)
-            last = order[i++];
-        const auto begin = offsets[std::min(first, last)];
-        const auto end = offsets[std::max(first, last) + 1];
-        line.runs.push_back({begin, end - begin, rtl});
+    BidiLine line{{}, false};
+    for (std::size_t offset = 0; offset < text.size();) {
+        std::unique_ptr<const _SBParagraph, decltype(&SBParagraphRelease)> paragraph(
+            SBAlgorithmCreateParagraph(algorithm.get(), offset, text.size() - offset, SBLevelDefaultLTR),
+            SBParagraphRelease);
+        if (!paragraph) throw std::runtime_error("Unicode bidi paragraph resolution failed");
+        const auto length = SBParagraphGetLength(paragraph.get());
+        if (!length || length > text.size() - offset)
+            throw std::runtime_error("invalid Unicode bidi paragraph");
+        if (!offset) line.rtl = (SBParagraphGetBaseLevel(paragraph.get()) & 1) != 0;
+        std::unique_ptr<const _SBLine, decltype(&SBLineRelease)> visual(
+            SBParagraphCreateLine(paragraph.get(), offset, length), SBLineRelease);
+        if (!visual) throw std::runtime_error("Unicode bidi line resolution failed");
+        const auto count = SBLineGetRunCount(visual.get());
+        const auto* runs = SBLineGetRunsPtr(visual.get());
+        if (count && !runs) throw std::runtime_error("invalid Unicode bidi runs");
+        for (SBUInteger i = 0; i < count; ++i) {
+            const auto& run = runs[i];
+            if (run.offset < offset || run.offset > offset + length ||
+                run.length > offset + length - run.offset)
+                throw std::runtime_error("invalid Unicode bidi run");
+            line.runs.push_back({run.offset, run.length, (run.level & 1) != 0});
+        }
+        offset += length;
     }
     return line;
 }

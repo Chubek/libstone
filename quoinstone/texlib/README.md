@@ -1,23 +1,13 @@
 # Bundled TeX data
 
-QuoinTeX boots in extended Plain TeX mode using `etex.ini`, `etex.src`,
-`plain.tex`, `hyphen.tex` and the Computer Modern and `manfnt` metrics
-in this directory. It also contains `etexdefs.lib`, the local TeX
-configuration, and Computer Modern Type 1 outlines and their map.
-QuoinTeX builds the e-TeX executable from the repository's source snapshot.
-The native PostScript component uses the same metrics and outlines to
-convert DVI to PostScript or PDF.
+Quoinstone uses the TrueType fonts for native layout and the Computer Modern
+metrics and Type 1 outlines for DVI conversion. CMake installs the data in
+`share/quoinstone/texlib` by default.
 
-- `--texlib DIR` or `QUOINTEX_TEXLIB=DIR` selects a different data directory.
-  CMake installs the bootstrap data in `share/quoinstone/texlib` by default.
-- `TEXINPUTS` adds macro and pattern search paths. `TFMFONTS` and `TEXFONTS`
-  add metric search paths. These paths are searched before the bundled data.
-  Document `\input` also searches the source directory. `T1FONTS` supplies
-  additional outline directories. Use `TEXMFCNF` to select a different
-  kpathsea configuration.
-- `--tex-format NAME` or `QUOINTEX_FORMAT=NAME`, with `TEXFORMATS` set to the
-  appropriate search path, loads an existing extended format instead of
-  building it. The format must be compatible with the selected pdfTeX binary.
+- Native `\input` searches the source directory, `TEXINPUTS`, and the data
+  directory selected by `--texlib DIR` or `QUOINTEX_TEXLIB`, then the bundled data.
+- `--tex-format NAME` or `QUOINTEX_FORMAT=NAME` selects a native format,
+  searched in the working directory and through `TEXFORMATS`.
 
 They were copied from the operator's TeX Live tree:
 
@@ -43,9 +33,9 @@ Contents:
 | `semantic-fonts/Liberation*.ttf` | Liberation Fonts 2 | Default sans-serif and monospace fonts; [SIL OFL 1.1](semantic-fonts/Liberation-OFL.txt) |
 | `semantic-fonts/Noto*.ttf` | Noto Fonts | Arabic, math and symbol fallback; [SIL OFL 1.1](semantic-fonts/Noto-OFL.txt) |
 
-`plain.fmt` is a historical TeX82 artifact. QuoinTeX builds a fresh e-TeX
-format or uses the configured pdfTeX format. `PlainTeX.tex` and
-`Bootstrapped.sh` are historical bootstrap inputs.
+The original `plain.fmt`, `etex.ini`, `etex.src`, `etexdefs.lib`, `PlainTeX.tex`,
+and `Bootstrapped.sh` are historical material. The native engine does not use
+them to bootstrap, and `plain.fmt` is not a native Quoinstone format.
 
 Licenses remain those of the Knuth Computer Modern fonts, plain TeX, and the
 TeX Live distribution. See the TeX Live documentation for redistribution terms.

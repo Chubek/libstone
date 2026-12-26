@@ -56,7 +56,9 @@ public:
     using Script=std::function<std::string(std::string_view)>;
     using Package=std::function<void(Compiler&)>;
     Compiler();
-    void use_etex(bool enable=true) noexcept { etex_=enable; }
+    void use_plain_tex(bool enable=true) noexcept { plain_tex_=enable; }
+    // Kept for SDK source compatibility; selects the native Plain profile.
+    void use_etex(bool enable=true) noexcept { use_plain_tex(enable); }
     void define_node(std::string name,std::string node,std::size_t arity);
     void register_environment(std::string name,std::string node);
     void enable_format_declarations() noexcept {format_declarations_=true;}
@@ -76,7 +78,7 @@ public:
     Result compile(std::string_view source,const Options& options={},std::string file={});
 private:
     std::string prepare_source(std::string_view) const;
-    Document parse_document(std::string_view, std::string, const std::string& format_script);
+    Document parse_document(std::string_view, std::string, const Options&, std::string* dump = nullptr);
     firestone::meta::ExpansionManager macros_;
     firestone::meta::ASTExtensions extensions_;
     firestone::meta::PPXPipeline ppx_;
@@ -86,7 +88,7 @@ private:
     std::map<std::string,Package> packages_;
     std::map<std::string,std::string> environments_;
     bool format_declarations_=false;
-    bool etex_=false;
+    bool plain_tex_=false;
     std::string default_class_="plain";
     std::map<std::string,firestone::meta::MetaClass> classes_;
     std::map<std::string,Script> scripts_;

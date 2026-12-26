@@ -15,25 +15,18 @@ elseif(QUOINSTONE_BUILD_POSTSCRIPT)
   add_subdirectory(postscript)
 endif()
 add_library(quoinstone_document STATIC
- document/token_machine.cpp document/compiler.cpp document/etex.cpp document/script_job.cpp document/layout.cpp document/render.cpp document/math.cpp document/kernels.c document/typography.cpp sdk/tex_c.cpp
+ document/token_machine.cpp document/compiler.cpp document/script_job.cpp document/functions.cpp document/records.cpp document/layout.cpp document/render.cpp document/math.cpp document/kernels.c document/typography.cpp sdk/tex_c.cpp
  $<TARGET_OBJECTS:quoinstone_dvi>)
 add_library(Quoinstone::Document ALIAS quoinstone_document)
 set_target_properties(quoinstone_document PROPERTIES EXPORT_NAME Document C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_compile_features(quoinstone_document PUBLIC cxx_std_20)
 set(QUOINSTONE_TEXLIB_INSTALL_DIR "${CMAKE_INSTALL_DATADIR}/quoinstone/texlib")
-set(QUOINSTONE_ETEX_DIR "${CMAKE_INSTALL_LIBEXECDIR}/quointex")
-set(QUOINSTONE_ETEX_BINARY "${CMAKE_CURRENT_BINARY_DIR}/libexec/quointex/pdftex")
-find_program(QUOINSTONE_GNU_MAKE NAMES gmake make REQUIRED)
-set(QUOINSTONE_FRIBIDI "${CMAKE_CURRENT_BINARY_DIR}/fribidi/fribidi.o")
-add_custom_command(OUTPUT "${QUOINSTONE_FRIBIDI}"
-  BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/fribidi/include/fribidi.h"
-  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build-fribidi.sh"
-    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/fribidi-1.0.16.tar.xz"
-    "${QUOINSTONE_FRIBIDI}" "${QUOINSTONE_GNU_MAKE}" "${CMAKE_C_COMPILER}"
-  DEPENDS scripts/build-fribidi.sh vendor/fribidi-1.0.16.tar.xz VERBATIM)
-set_source_files_properties("${QUOINSTONE_FRIBIDI}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
-add_custom_target(quoinstone_fribidi_runtime DEPENDS "${QUOINSTONE_FRIBIDI}")
-add_dependencies(quoinstone_document quoinstone_fribidi_runtime)
+set(QUOINSTONE_SHEENBIDI "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/sheenbidi")
+add_library(quoinstone_sheenbidi OBJECT "${QUOINSTONE_SHEENBIDI}/Source/SheenBidi.c")
+target_compile_definitions(quoinstone_sheenbidi PRIVATE SB_CONFIG_UNITY)
+target_include_directories(quoinstone_sheenbidi PRIVATE
+  "${QUOINSTONE_SHEENBIDI}/Headers" "${QUOINSTONE_SHEENBIDI}/Source")
+set_target_properties(quoinstone_sheenbidi PROPERTIES POSITION_INDEPENDENT_CODE ON)
 set(QUOINSTONE_HARFBUZZ "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/harfbuzz")
 set(QUOINSTONE_UTF8PROC "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/utf8proc")
 add_library(quoinstone_harfbuzz OBJECT "${QUOINSTONE_HARFBUZZ}/src/harfbuzz.cc")
@@ -43,22 +36,9 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(quoinstone_harfbuzz PRIVATE -O1 -g0)
 endif()
 target_sources(quoinstone_document PRIVATE "$<TARGET_OBJECTS:quoinstone_harfbuzz>"
-  "${QUOINSTONE_FRIBIDI}" "${QUOINSTONE_UTF8PROC}/utf8proc.c")
+  "$<TARGET_OBJECTS:quoinstone_sheenbidi>" "${QUOINSTONE_UTF8PROC}/utf8proc.c")
 target_include_directories(quoinstone_document SYSTEM PRIVATE
-  "${CMAKE_CURRENT_BINARY_DIR}/fribidi/include" "${QUOINSTONE_HARFBUZZ}/src" "${QUOINSTONE_UTF8PROC}")
-add_custom_command(OUTPUT "${QUOINSTONE_ETEX_BINARY}"
-  COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build-etex.sh"
-    "${CMAKE_CURRENT_SOURCE_DIR}/vendor/pdftex-77a4817.tar.xz"
-    "${QUOINSTONE_ETEX_BINARY}" "${QUOINSTONE_GNU_MAKE}" 2
-  DEPENDS scripts/build-etex.sh vendor/pdftex-77a4817.tar.xz VERBATIM)
-add_custom_target(quoinstone_etex_runtime DEPENDS "${QUOINSTONE_ETEX_BINARY}")
-add_dependencies(quoinstone_document quoinstone_etex_runtime)
-file(RELATIVE_PATH QUOINSTONE_ETEX_RELATIVE "${CMAKE_INSTALL_FULL_BINDIR}"
-     "${CMAKE_INSTALL_FULL_LIBEXECDIR}/quointex/pdftex")
-target_compile_definitions(quoinstone_document PRIVATE
-  QUOINSTONE_ETEX_BUILD="${QUOINSTONE_ETEX_BINARY}"
-  QUOINSTONE_ETEX_INSTALL="${CMAKE_INSTALL_FULL_LIBEXECDIR}/quointex/pdftex"
-  QUOINSTONE_ETEX_RELATIVE="${QUOINSTONE_ETEX_RELATIVE}")
+  "${QUOINSTONE_SHEENBIDI}/Headers" "${QUOINSTONE_HARFBUZZ}/src" "${QUOINSTONE_UTF8PROC}")
 target_include_directories(quoinstone_document PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../firestone>"
@@ -131,14 +111,15 @@ endif()
 install(TARGETS quoinstone_document quoinstone_ps_math quoinstone_latex quointex quoinlatex quoinps EXPORT QuoinstoneTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES postscript/include/postscript/math.hpp postscript/include/postscript/dvi.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/postscript)
 install(DIRECTORY include/quoinstone DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(PROGRAMS "${QUOINSTONE_ETEX_BINARY}" DESTINATION "${QUOINSTONE_ETEX_DIR}")
 install(DIRECTORY texlib/ DESTINATION "${QUOINSTONE_TEXLIB_INSTALL_DIR}"
         FILES_MATCHING PATTERN "*.tfm" PATTERN "etex.ini" PATTERN "etex.src"
         PATTERN "etexdefs.lib" PATTERN "*.pfb" PATTERN "*.map" PATTERN "texmf.cnf"
         PATTERN "*-OFL.txt" PATTERN "*.ttf" PATTERN "plain.tex" PATTERN "hyphen.tex")
 install(FILES "${QUOINSTONE_HARFBUZZ}/COPYING" "${QUOINSTONE_UTF8PROC}/LICENSE.md"
-  vendor/PdfTeX-COPYING vendor/FriBidi-COPYING ../third_party/freetype/docs/FTL.TXT
+  ../third_party/freetype/docs/FTL.TXT
   DESTINATION "${CMAKE_INSTALL_DATADIR}/quoinstone/licenses")
+install(FILES "${QUOINSTONE_SHEENBIDI}/LICENSE"
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/quoinstone/licenses" RENAME SheenBidi-LICENSE)
 if(QUOINSTONE_ENABLE_CCAMR)
   install(DIRECTORY ../headstone/CCAMR/include/ccamr DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 endif()
@@ -154,6 +135,16 @@ if(QUOINSTONE_BUILD_TESTS)
   add_executable(quoinstone_document_test document/tests/document_test.cpp)
   target_link_libraries(quoinstone_document_test PRIVATE Quoinstone::LaTeX)
   add_test(NAME quoinstone.document COMMAND quoinstone_document_test)
+  add_executable(quoinstone_typography_test document/tests/typography_test.cpp)
+  target_include_directories(quoinstone_typography_test SYSTEM PRIVATE "${QUOINSTONE_HARFBUZZ}/src")
+  target_link_libraries(quoinstone_typography_test PRIVATE Quoinstone::Document)
+  add_test(NAME quoinstone.typography COMMAND quoinstone_typography_test)
+  add_executable(quoinstone_records_test document/tests/records_test.cpp document/records.cpp)
+  target_compile_features(quoinstone_records_test PRIVATE cxx_std_20)
+  add_test(NAME quoinstone.records COMMAND quoinstone_records_test)
+  add_executable(quoinstone_function_values_test document/tests/function_values_test.cpp document/functions.cpp document/records.cpp)
+  target_compile_features(quoinstone_function_values_test PRIVATE cxx_std_20)
+  add_test(NAME quoinstone.function_values COMMAND quoinstone_function_values_test)
   add_executable(quoinstone_token_test document/tests/token_machine_test.cpp document/token_machine.cpp)
   target_compile_features(quoinstone_token_test PRIVATE cxx_std_20)
   add_test(NAME quoinstone.tokens COMMAND quoinstone_token_test)
@@ -193,7 +184,8 @@ if(QUOINSTONE_BUILD_TESTS)
   find_package(Python3 QUIET COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
      add_test(NAME quoinstone.formats COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/document/tests/formats.py" "$<TARGET_FILE:quoinlatex>" "$<TARGET_FILE:quointex>" "$<TARGET_FILE:quoinps>")
-     add_test(NAME quoinstone.etex COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/document/tests/etex.py" "$<TARGET_FILE:quointex>" "$<TARGET_FILE:quoinps>" "${QUOINSTONE_ETEX_BINARY}")
+     add_test(NAME quoinstone.native COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/document/tests/native.py" "$<TARGET_FILE:quointex>" "$<TARGET_FILE:quoinps>")
+     add_test(NAME quoinstone.functions COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/document/tests/functions.py" "$<TARGET_FILE:quointex>" "$<TARGET_FILE:quoinlatex>")
      if(QUOINSTONE_ENABLE_CCAMR AND QUOINSTONE_ENABLE_XTL)
        add_test(NAME quoinstone.scripts COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/document/tests/scripts.py" "$<TARGET_FILE:quointex>" "$<TARGET_FILE:quoinlatex>")
      endif()

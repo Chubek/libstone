@@ -11,6 +11,7 @@
 #include <stdexcept>
 
 namespace quoinstone::document {
+namespace format_io { class Writer; class Reader; }
 enum class Cat : unsigned { escape, begin, end, math, align, newline, parameter,
     superscript, subscript, ignored, space, letter, other, active, comment, invalid, control };
 struct Token {
@@ -28,9 +29,13 @@ struct SourceError : std::runtime_error {
 struct TokenLimits { std::size_t source_bytes=8*1024*1024, steps=500000, output_tokens=200000, groups=128; };
 class TokenMachine {
 public:
-    using Script = std::function<std::string(std::size_t, TokenMachine&)>;
+    struct ScriptOutput { std::string text; bool literal = false; };
+    using Script = std::function<ScriptOutput(std::size_t, TokenMachine&)>;
+    using Input = std::function<std::pair<std::string, std::string>(std::string_view, std::string_view)>;
     explicit TokenMachine(std::string_view input, TokenLimits limits={});
-    Tokens run(const Script& script = {});
+    Tokens run(const Script& script = {}, const Input& input = {}, bool plain = false, bool dumping = false);
+    void dump(format_io::Writer&) const;
+    void load(format_io::Reader&);
     long long get_count(unsigned index) const { return count(index); }
     void set_count(unsigned index, int value) { put_count(index, value); }
     std::string expand_script_tokens(std::string_view source);
@@ -46,6 +51,15 @@ private:
     std::size_t pos_=0, steps_=0;
     bool line_empty_=true, space_pending_=false, global_=false;
     std::deque<Token> pending_;
+    struct InputFrame {
+        std::string source, file;
+        std::size_t pos;
+        bool line_empty, space_pending;
+        std::deque<Token> pending;
+    };
+    std::string input_file_;
+    std::vector<InputFrame> inputs_;
+    std::size_t input_bytes_ = 0;
     std::vector<Frame> frames_{1};
     std::vector<bool> brace_groups_;
     std::vector<bool> conditions_;
@@ -65,6 +79,8 @@ private:
     Tokens replacement(const Token&, Macro);
     Tokens expand_definition(Tokens);
     Tokens lex_script_tokens(std::string_view source);
+    Tokens literal_tokens(std::string_view text);
+    void open_input(const Input&);
     void validate_replacement(const Tokens&, std::size_t) const;
     Tokens one(Token, bool eager=false, std::size_t depth=0);
     void define(const Token&, bool, bool, bool);
@@ -72,6 +88,8 @@ private:
     void skip_branch(bool);
     bool is_control(const Token&, std::string_view) const;
     long long number(std::size_t depth=0);
+    long long integer_expression(std::size_t depth, unsigned precedence = 1);
+    long long scan_numexpr(std::size_t depth);
     unsigned register_index();
     long long count(unsigned) const;
     void put_count(unsigned,long long);
