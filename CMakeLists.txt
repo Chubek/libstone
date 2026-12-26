@@ -44,6 +44,13 @@ endif()
 
 option(LIBSTONE_BUILD_CEPHYR "Build the Cephyr C11 compiler driver" OFF)
 option(LIBSTONE_BUILD_METAVECT "Build the MetaVect library and compiler" OFF)
+option(LIBSTONE_BUILD_CAPSULE "Build hermetic compilation capsules" OFF)
+if(LIBSTONE_BUILD_CAPSULE)
+  option(CAPSULE_BUILD_TESTS "Build Capsule tests" "${LIBSTONE_BUILD_TESTS}")
+  option(CAPSULE_BUILD_TOOLS "Build Capsule tools" "${LIBSTONE_BUILD_TOOLS}")
+  add_subdirectory(novostone/Capsule)
+endif()
+
 option(LIBSTONE_BUILD_SHIBA30 "Build the Shiba30 syntax processor and application host" OFF)
 if(LIBSTONE_BUILD_CEPHYR)
   option(CEPHYR_BUILD_TESTS "Build and register Cephyr tests" "${LIBSTONE_BUILD_TESTS}")

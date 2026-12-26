@@ -10,7 +10,7 @@ index 82c0a1032adad50bd0a3576214d66088c6b8cefd..dc8ebfb3ccb8e4868b7131156f8dcdab
 +if(LIBSTONE_BUILD_CAPSULE)
 +  option(CAPSULE_BUILD_TESTS "Build Capsule tests" "${LIBSTONE_BUILD_TESTS}")
 +  option(CAPSULE_BUILD_TOOLS "Build Capsule tools" "${LIBSTONE_BUILD_TOOLS}")
-+  add_subdirectory(cornerstone/Capsule)
++  add_subdirectory(novostone/Capsule)
 +endif()
 +
  option(LIBSTONE_BUILD_SHIBA30 "Build the Shiba30 syntax processor and application host" OFF)
@@ -40,8 +40,8 @@ index 8d7e817731e81f24b86ffcf43cdf68f8543170c7..81caf0d61e7e238313edd0f6f940d09a
    - qdwarf
    - qwasm
    - infobank
-+- id: cornerstone/Capsule
-+  path: cornerstone/Capsule/
++- id: novostone/Capsule
++  path: novostone/Capsule/
 +  parent: cornerstone
 +  summary: Content-addressed compilation decisions with replay, scoped validation evidence and revision-safe publication.
 +  tags:
@@ -54,8 +54,8 @@ index 8d7e817731e81f24b86ffcf43cdf68f8543170c7..81caf0d61e7e238313edd0f6f940d09a
 +    assessment: Hermetic capsule format, store, replay SDK and executable modular-arithmetic reference compiler;
 +      external untrusted native passes require an independently provided sandbox.
 +    evidence:
-+    - cornerstone/Capsule/tests/test.cpp
-+    - cornerstone/Capsule/tests/cli.py
++    - novostone/Capsule/tests/test.cpp
++    - novostone/Capsule/tests/cli.py
 +  features:
 +  - SHA-256 content addressing and canonical manifests
 +  - Declared capabilities, guards, fallback and reproducible replay
@@ -65,20 +65,20 @@ index 8d7e817731e81f24b86ffcf43cdf68f8543170c7..81caf0d61e7e238313edd0f6f940d09a
 +  - firestone
 +  - millstone
 +  docs:
-+  - cornerstone/Capsule/README.md
-+  - cornerstone/Capsule/docs/FORMAT.md
++  - novostone/Capsule/README.md
++  - novostone/Capsule/docs/FORMAT.md
 +  usages:
 +  - name: Capture and replay a decision
 +    description: Run the reference compiler with a ranked validation contract.
-+    example: capsule compile store cornerstone/Capsule/examples/affine.rpn
++    example: capsule compile store novostone/Capsule/examples/affine.rpn
  - id: cornerstone/Dynamo
    path: cornerstone/Dynamo/
    parent: cornerstone
-diff --git a/cornerstone/Capsule/.gitignore b/cornerstone/Capsule/.gitignore
+diff --git a/novostone/Capsule/.gitignore b/novostone/Capsule/.gitignore
 new file mode 100644
 index 0000000000000000000000000000000000000000..36fbf9c859fa4e46ce33397843d0e5411712c509
 --- /dev/null
-+++ b/cornerstone/Capsule/.gitignore
++++ b/novostone/Capsule/.gitignore
 @@ -0,0 +1,6 @@
 +/build/
 +/build-cmake/
@@ -86,11 +86,11 @@ index 0000000000000000000000000000000000000000..36fbf9c859fa4e46ce33397843d0e541
 +/other-store/
 +*.hcap
 +/capture.csv
-diff --git a/cornerstone/Capsule/AGENTS.md b/cornerstone/Capsule/AGENTS.md
+diff --git a/novostone/Capsule/AGENTS.md b/novostone/Capsule/AGENTS.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..7c448127f340b9daa70b998115db6342b6d3b0fa
 --- /dev/null
-+++ b/cornerstone/Capsule/AGENTS.md
++++ b/novostone/Capsule/AGENTS.md
 @@ -0,0 +1,12 @@
 +# Capsule development
 +
@@ -104,11 +104,11 @@ index 0000000000000000000000000000000000000000..7c448127f340b9daa70b998115db6342
 +  a callback registry as a sandbox for malicious native code.
 +- Run `make check`, standalone CMake/CTest, and negative integrity/authorization
 +  regression cases. Keep measurements separate from semantic validity.
-diff --git a/cornerstone/Capsule/CMakeLists.txt b/cornerstone/Capsule/CMakeLists.txt
+diff --git a/novostone/Capsule/CMakeLists.txt b/novostone/Capsule/CMakeLists.txt
 new file mode 100644
 index 0000000000000000000000000000000000000000..8b687dc3fec4dc9d2ccb4905cc1a5bf677f695e0
 --- /dev/null
-+++ b/cornerstone/Capsule/CMakeLists.txt
++++ b/novostone/Capsule/CMakeLists.txt
 @@ -0,0 +1,39 @@
 +cmake_minimum_required(VERSION 3.20)
 +project(Capsule VERSION 0.1.0 LANGUAGES C CXX)
@@ -149,11 +149,11 @@ index 0000000000000000000000000000000000000000..8b687dc3fec4dc9d2ccb4905cc1a5bf6
 +configure_package_config_file(cmake/CapsuleConfig.cmake.in ${CMAKE_CURRENT_BINARY_DIR}/CapsuleConfig.cmake INSTALL_DESTINATION ${package_dir})
 +write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/CapsuleConfigVersion.cmake VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
 +install(FILES ${CMAKE_CURRENT_BINARY_DIR}/CapsuleConfig.cmake ${CMAKE_CURRENT_BINARY_DIR}/CapsuleConfigVersion.cmake DESTINATION ${package_dir})
-diff --git a/cornerstone/Capsule/Makefile b/cornerstone/Capsule/Makefile
+diff --git a/novostone/Capsule/Makefile b/novostone/Capsule/Makefile
 new file mode 100644
 index 0000000000000000000000000000000000000000..0a850dbdc4e218088aa8f9300b2fc3a65445c2a6
 --- /dev/null
-+++ b/cornerstone/Capsule/Makefile
++++ b/novostone/Capsule/Makefile
 @@ -0,0 +1,45 @@
 +.POSIX:
 +CC = cc
@@ -200,11 +200,11 @@ index 0000000000000000000000000000000000000000..0a850dbdc4e218088aa8f9300b2fc3a6
 +	install -m 644 $(HEADERS) $(DESTDIR)$(PREFIX)/include/capsule/
 +clean:
 +	rm -rf $(BUILD)
-diff --git a/cornerstone/Capsule/README.md b/cornerstone/Capsule/README.md
+diff --git a/novostone/Capsule/README.md b/novostone/Capsule/README.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..52b4dd88aaffce34f78c5783326ff0f4b9e67597
 --- /dev/null
-+++ b/cornerstone/Capsule/README.md
++++ b/novostone/Capsule/README.md
 @@ -0,0 +1,129 @@
 +# Capsule — Hermetic Compilation Capsules
 +
@@ -222,7 +222,7 @@ index 0000000000000000000000000000000000000000..52b4dd88aaffce34f78c5783326ff0f4
 +`firestone/libir/Typed3AC.hpp` from the same checkout; no fetched dependency.
 +
 +```sh
-+cd cornerstone/Capsule
++cd novostone/Capsule
 +make -j4 check
 +# or
 +cmake -S . -B build-cmake
@@ -335,22 +335,22 @@ index 0000000000000000000000000000000000000000..52b4dd88aaffce34f78c5783326ff0f4
 +The reference adapter checks source-to-IR correspondence. Real language
 +exception, memory, floating-point, concurrency, FFI and ABI semantics must be
 +explicitly modeled before such claims are admitted. See the [SDK guide](docs/SDK.md).
-diff --git a/cornerstone/Capsule/cmake/CapsuleConfig.cmake.in b/cornerstone/Capsule/cmake/CapsuleConfig.cmake.in
+diff --git a/novostone/Capsule/cmake/CapsuleConfig.cmake.in b/novostone/Capsule/cmake/CapsuleConfig.cmake.in
 new file mode 100644
 index 0000000000000000000000000000000000000000..7f3fe2860ebb7798c950ed40743a75674fe47c7f
 --- /dev/null
-+++ b/cornerstone/Capsule/cmake/CapsuleConfig.cmake.in
++++ b/novostone/Capsule/cmake/CapsuleConfig.cmake.in
 @@ -0,0 +1,5 @@
 +@PACKAGE_INIT@
 +include(CMakeFindDependencyMacro)
 +find_dependency(Threads)
 +include("${CMAKE_CURRENT_LIST_DIR}/CapsuleTargets.cmake")
 +check_required_components(Capsule)
-diff --git a/cornerstone/Capsule/docs/FORMAT.md b/cornerstone/Capsule/docs/FORMAT.md
+diff --git a/novostone/Capsule/docs/FORMAT.md b/novostone/Capsule/docs/FORMAT.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..1096e91c3f456bda46c23152b4a2bd2794dd0083
 --- /dev/null
-+++ b/cornerstone/Capsule/docs/FORMAT.md
++++ b/novostone/Capsule/docs/FORMAT.md
 @@ -0,0 +1,81 @@
 +# Canonical format v1 and verification contract
 +
@@ -433,11 +433,11 @@ index 0000000000000000000000000000000000000000..1096e91c3f456bda46c23152b4a2bd27
 +local step/byte budget. Ambient locale, clock, filesystem and scheduling are
 +not queried by the reference adapter. Native callbacks must uphold the same
 +contract; a process sandbox is a separate concern.
-diff --git a/cornerstone/Capsule/docs/SDK.md b/cornerstone/Capsule/docs/SDK.md
+diff --git a/novostone/Capsule/docs/SDK.md b/novostone/Capsule/docs/SDK.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..a8acea48a3f98630e6cf7fd3bebee5e55075b4e2
 --- /dev/null
-+++ b/cornerstone/Capsule/docs/SDK.md
++++ b/novostone/Capsule/docs/SDK.md
 @@ -0,0 +1,85 @@
 +# Embedding Capsule
 +
@@ -524,11 +524,11 @@ index 0000000000000000000000000000000000000000..a8acea48a3f98630e6cf7fd3bebee5e5
 +or native backend. Candidate IR/output artifacts of future dialects can be
 +ordinary bytes; their legal transformations must be validated by trusted
 +model-specific adapters.
-diff --git a/cornerstone/Capsule/docs/VERIFICATION.md b/cornerstone/Capsule/docs/VERIFICATION.md
+diff --git a/novostone/Capsule/docs/VERIFICATION.md b/novostone/Capsule/docs/VERIFICATION.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..b2dc090c3503840fe5e642a3805bf1a16182edbd
 --- /dev/null
-+++ b/cornerstone/Capsule/docs/VERIFICATION.md
++++ b/novostone/Capsule/docs/VERIFICATION.md
 @@ -0,0 +1,32 @@
 +# Initial implementation verification
 +
@@ -562,11 +562,11 @@ index 0000000000000000000000000000000000000000..b2dc090c3503840fe5e642a3805bf1a1
 +security audit, cross-architecture binary reproducibility claim or language-wide
 +formal correctness proof. It establishes the documented reference profile and
 +transport/SDK contracts against actual compiled code.
-diff --git a/cornerstone/Capsule/docs/bench-results.json b/cornerstone/Capsule/docs/bench-results.json
+diff --git a/novostone/Capsule/docs/bench-results.json b/novostone/Capsule/docs/bench-results.json
 new file mode 100644
 index 0000000000000000000000000000000000000000..fa047fe37c6132fec29e163e6348c3b886b795b0
 --- /dev/null
-+++ b/cornerstone/Capsule/docs/bench-results.json
++++ b/novostone/Capsule/docs/bench-results.json
 @@ -0,0 +1,46 @@
 +{
 +  "affine/retain": {
@@ -614,29 +614,29 @@ index 0000000000000000000000000000000000000000..fa047fe37c6132fec29e163e6348c3b8
 +    "decision": "fallback \"insufficient or refuted validation; prior IR retained\""
 +  }
 +}
-diff --git a/cornerstone/Capsule/examples/affine.rpn b/cornerstone/Capsule/examples/affine.rpn
+diff --git a/novostone/Capsule/examples/affine.rpn b/novostone/Capsule/examples/affine.rpn
 new file mode 100644
 index 0000000000000000000000000000000000000000..9b1426d21617e17becdcec405fa0e9bf421500fb
 --- /dev/null
-+++ b/cornerstone/Capsule/examples/affine.rpn
++++ b/novostone/Capsule/examples/affine.rpn
 @@ -0,0 +1,3 @@
 +# x0 * (2+3) + 0, arithmetic modulo 2^32
 +rpn1 32 1
 +x0 2 3 add mul 0 add
-diff --git a/cornerstone/Capsule/examples/nonlinear.rpn b/cornerstone/Capsule/examples/nonlinear.rpn
+diff --git a/novostone/Capsule/examples/nonlinear.rpn b/novostone/Capsule/examples/nonlinear.rpn
 new file mode 100644
 index 0000000000000000000000000000000000000000..9e2b3d8de2898c72242440c9d0565c3c552b0aab
 --- /dev/null
-+++ b/cornerstone/Capsule/examples/nonlinear.rpn
++++ b/novostone/Capsule/examples/nonlinear.rpn
 @@ -0,0 +1,3 @@
 +# For a u8 signature the finite domain can be exhausted.
 +rpn1 8 1
 +x0 x0 mul 0 add
-diff --git a/cornerstone/Capsule/include/capsule/capsule.hpp b/cornerstone/Capsule/include/capsule/capsule.hpp
+diff --git a/novostone/Capsule/include/capsule/capsule.hpp b/novostone/Capsule/include/capsule/capsule.hpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..97916d1e29c4333eac7282f0a75f8a5706f8eddb
 --- /dev/null
-+++ b/cornerstone/Capsule/include/capsule/capsule.hpp
++++ b/novostone/Capsule/include/capsule/capsule.hpp
 @@ -0,0 +1,175 @@
 +#pragma once
 +#include <cstdint>
@@ -813,11 +813,11 @@ index 0000000000000000000000000000000000000000..97916d1e29c4333eac7282f0a75f8a57
 +    std::optional<Digest> find(const Store&,const Recipe&) const;
 +};
 +}
-diff --git a/cornerstone/Capsule/include/capsule/reference.hpp b/cornerstone/Capsule/include/capsule/reference.hpp
+diff --git a/novostone/Capsule/include/capsule/reference.hpp b/novostone/Capsule/include/capsule/reference.hpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..396aef7ef0f2bf53c3ad8618c989d9b8d9ca0381
 --- /dev/null
-+++ b/cornerstone/Capsule/include/capsule/reference.hpp
++++ b/novostone/Capsule/include/capsule/reference.hpp
 @@ -0,0 +1,20 @@
 +#pragma once
 +#include <capsule/capsule.hpp>
@@ -839,20 +839,20 @@ index 0000000000000000000000000000000000000000..396aef7ef0f2bf53c3ad8618c989d9b8
 +Registry registry(Store&,const Digest& executable);
 +Recipe recipe(Store&,std::string_view source,const Digest& executable,Options={});
 +}
-diff --git a/cornerstone/Capsule/src/hash.c b/cornerstone/Capsule/src/hash.c
+diff --git a/novostone/Capsule/src/hash.c b/novostone/Capsule/src/hash.c
 new file mode 100644
 index 0000000000000000000000000000000000000000..ac544251ce7598b520f08a78c3345799a8d4e3b7
 --- /dev/null
-+++ b/cornerstone/Capsule/src/hash.c
++++ b/novostone/Capsule/src/hash.c
 @@ -0,0 +1,3 @@
 +#define MULIB_IMPL_SHA
 +#define MULIB_HASH_NO_INTRINSICS
 +#include "mulib-sha.h"
-diff --git a/cornerstone/Capsule/src/manifest.cpp b/cornerstone/Capsule/src/manifest.cpp
+diff --git a/novostone/Capsule/src/manifest.cpp b/novostone/Capsule/src/manifest.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..4f74606114826b67676e8ad3e41669add5fbf11e
 --- /dev/null
-+++ b/cornerstone/Capsule/src/manifest.cpp
++++ b/novostone/Capsule/src/manifest.cpp
 @@ -0,0 +1,90 @@
 +#include <capsule/capsule.hpp>
 +#include <algorithm>
@@ -944,11 +944,11 @@ index 0000000000000000000000000000000000000000..4f74606114826b67676e8ad3e41669ad
 +    o<<"output "<<m.output<<'\n';return o.str();}
 +std::string diff(const Manifest& a,const Manifest& b){std::ostringstream o;auto report=[&](std::string_view n,bool same){if(!same)o<<n<<" changed\n";};report("source",a.recipe.source==b.recipe.source);report("IR",a.recipe.ir==b.recipe.ir);report("target",a.recipe.target==b.recipe.target);report("toolchain",a.recipe.toolchain==b.recipe.toolchain);report("semantics",a.recipe.semantics==b.recipe.semantics);report("revision",a.recipe.revision==b.recipe.revision);report("environment",a.recipe.environment==b.recipe.environment);report("inputs/profile/assumptions",a.recipe.inputs==b.recipe.inputs);{std::set<std::string> input_keys,env_keys;for(auto& [k,_]:a.recipe.inputs)input_keys.insert(k);for(auto& [k,_]:b.recipe.inputs)input_keys.insert(k);for(auto& k:input_keys){auto x=a.recipe.inputs.find(k),y=b.recipe.inputs.find(k);report("  input "+k,x!=a.recipe.inputs.end()&&y!=b.recipe.inputs.end()&&x->second==y->second);}for(auto& [k,_]:a.recipe.environment)env_keys.insert(k);for(auto& [k,_]:b.recipe.environment)env_keys.insert(k);for(auto& k:env_keys){auto x=a.recipe.environment.find(k),y=b.recipe.environment.find(k);report("  environment "+k,x!=a.recipe.environment.end()&&y!=b.recipe.environment.end()&&x->second==y->second);}}report("seed",a.recipe.seed==b.recipe.seed);report("reproducibility/validation policy",a.recipe.reproducibility==b.recipe.reproducibility&&a.recipe.allow_bounded==b.recipe.allow_bounded);report("pipeline",a.recipe.stages==b.recipe.stages);for(std::size_t i=0;i<std::max(a.steps.size(),b.steps.size());++i)report("stage "+std::to_string(i),i<a.steps.size()&&i<b.steps.size()&&a.steps[i]==b.steps[i]);report("output",a.output==b.output);auto s=o.str();return s.empty()?"identical\n":s;}
 +}
-diff --git a/cornerstone/Capsule/src/reference.cpp b/cornerstone/Capsule/src/reference.cpp
+diff --git a/novostone/Capsule/src/reference.cpp b/novostone/Capsule/src/reference.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..ffbb71a29ee3b778add5e3002833c113ef91b7bd
 --- /dev/null
-+++ b/cornerstone/Capsule/src/reference.cpp
++++ b/novostone/Capsule/src/reference.cpp
 @@ -0,0 +1,65 @@
 +#include <capsule/reference.hpp>
 +#include <libir/Typed3AC.hpp>
@@ -1015,11 +1015,11 @@ index 0000000000000000000000000000000000000000..ffbb71a29ee3b778add5e3002833c113
 +    r.inputs["profile"]={Category::Observation,s.put(o.profile),o.profile_epoch,r.target};r.inputs["wrap-model"]={Category::Assumption,s.put("unsigned-modular"),0,{}};r.environment["locale"]={true,"C"};r.environment["schedule"]={true,"serial"};r.environment["wall-clock"]={false,{}};r.environment["machine-id"]={false,{}};
 +    Stage st;st.pass=identity(s,"rpn-fold");st.validator=identity(s,"rpn-validate");st.guard="wrap-model";st.guard_checker=identity(s,"modular-guard");st.reads={"profile","wrap-model"};st.environment={"locale","schedule"};st.budget={20000000,max_blob};r.stages={std::move(st)};(void)encode(r);return r;}
 +}
-diff --git a/cornerstone/Capsule/src/runner.cpp b/cornerstone/Capsule/src/runner.cpp
+diff --git a/novostone/Capsule/src/runner.cpp b/novostone/Capsule/src/runner.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..83371caaee84e9aee1a52f2bfd7ea604aa06163c
 --- /dev/null
-+++ b/cornerstone/Capsule/src/runner.cpp
++++ b/novostone/Capsule/src/runner.cpp
 @@ -0,0 +1,62 @@
 +#include <capsule/capsule.hpp>
 +#include <algorithm>
@@ -1083,11 +1083,11 @@ index 0000000000000000000000000000000000000000..83371caaee84e9aee1a52f2bfd7ea604
 +void Cache::remember(Store& s,const Digest& d){auto m=load(s,d);auto k=recipe_id(m.recipe);std::lock_guard lock(mu_);entries_[k]=d;}
 +std::optional<Digest> Cache::find(const Store& s,const Recipe& r)const{auto k=recipe_id(r);Digest d;{std::lock_guard lock(mu_);auto p=entries_.find(k);if(p==entries_.end())return {};d=p->second;}try{auto m=load(s,d);if(m.recipe!=r)return {};return d;}catch(...){return {};}}
 +}
-diff --git a/cornerstone/Capsule/src/store.cpp b/cornerstone/Capsule/src/store.cpp
+diff --git a/novostone/Capsule/src/store.cpp b/novostone/Capsule/src/store.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..a38319ddffa50211a20a0d6c63d7f593ab1ef612
 --- /dev/null
-+++ b/cornerstone/Capsule/src/store.cpp
++++ b/novostone/Capsule/src/store.cpp
 @@ -0,0 +1,51 @@
 +#include <capsule/capsule.hpp>
 +#include "mulib-sha.h"
@@ -1140,11 +1140,11 @@ index 0000000000000000000000000000000000000000..a38319ddffa50211a20a0d6c63d7f593
 +    ::unlinkat(dir_,tmp.c_str(),0);return id;
 +}
 +}
-diff --git a/cornerstone/Capsule/tests/bench.py b/cornerstone/Capsule/tests/bench.py
+diff --git a/novostone/Capsule/tests/bench.py b/novostone/Capsule/tests/bench.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..971a43edc09cfe9165fe62eb73bbd2a38447d065
 --- /dev/null
-+++ b/cornerstone/Capsule/tests/bench.py
++++ b/novostone/Capsule/tests/bench.py
 @@ -0,0 +1,20 @@
 +#!/usr/bin/env python3
 +"""Small reproducibility experiment; elapsed CLI time includes startup + CAS.
@@ -1166,11 +1166,11 @@ index 0000000000000000000000000000000000000000..971a43edc09cfe9165fe62eb73bbd2a3
 +            capsule=ids[0];info=subprocess.check_output([exe,'inspect',w/'store',capsule],text=True);output=info.splitlines()[-1].split()[1];manifest_size=(w/'store'/'objects'/capsule).stat().st_size
 +            report[case+'/'+profile]={'runs':n,'unique_capsule_ids':len(set(ids)),'capture_ms_min':min(elapsed)/1e6,'capture_ms_median':statistics.median(elapsed)/1e6,'capture_ms_max':max(elapsed)/1e6,'compiler_stage_ms_median':statistics.median(measurements)/1e6,'manifest_bytes':manifest_size,'output_ir_bytes':(w/'store'/'objects'/output).stat().st_size,'decision':next(x.strip() for x in info.splitlines() if x.strip().startswith(('accepted','fallback','error')))}
 +    print(json.dumps(report,indent=2))
-diff --git a/cornerstone/Capsule/tests/cli.py b/cornerstone/Capsule/tests/cli.py
+diff --git a/novostone/Capsule/tests/cli.py b/novostone/Capsule/tests/cli.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..34506ed0c7e1e325ec3ae3cfbf7020b1ecca4b40
 --- /dev/null
-+++ b/cornerstone/Capsule/tests/cli.py
++++ b/novostone/Capsule/tests/cli.py
 @@ -0,0 +1,27 @@
 +#!/usr/bin/env python3
 +import os, pathlib, subprocess, sys, tempfile
@@ -1199,11 +1199,11 @@ index 0000000000000000000000000000000000000000..34506ed0c7e1e325ec3ae3cfbf7020b1
 +    j=run('compile',a,src,'--profile',2,'retain');assert j!=i and 'inputs/profile/assumptions changed' in run('diff',a,i,j)
 +    run('inspect',a,'../outside',ok=False)
 +    print('Capsule CLI determinism, metrics, bundle exchange and rejection tests passed')
-diff --git a/cornerstone/Capsule/tests/test.cpp b/cornerstone/Capsule/tests/test.cpp
+diff --git a/novostone/Capsule/tests/test.cpp b/novostone/Capsule/tests/test.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..62c75ae7ab144fbb09b2c43a04502ca1eaa0c8d2
 --- /dev/null
-+++ b/cornerstone/Capsule/tests/test.cpp
++++ b/novostone/Capsule/tests/test.cpp
 @@ -0,0 +1,38 @@
 +#include <capsule/reference.hpp>
 +#include <filesystem>
@@ -1243,11 +1243,11 @@ index 0000000000000000000000000000000000000000..62c75ae7ab144fbb09b2c43a04502ca1
 +    auto corrupt=a.put("integrity fixture");{std::ofstream f(cleanup.p/"a"/"objects"/corrupt);f<<"modified";}rejects([&]{a.get(corrupt);});rejects([&]{a.put("integrity fixture");});
 +    std::cout<<"Capsule SDK, integrity, replay, validation, budgets, cache and concurrency tests passed\n";return 0;
 +}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
-diff --git a/cornerstone/Capsule/tools/main.cpp b/cornerstone/Capsule/tools/main.cpp
+diff --git a/novostone/Capsule/tools/main.cpp b/novostone/Capsule/tools/main.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..cea2e6b32daeb04e747ab67039e3fe587ed5d3f2
 --- /dev/null
-+++ b/cornerstone/Capsule/tools/main.cpp
++++ b/novostone/Capsule/tools/main.cpp
 @@ -0,0 +1,32 @@
 +#include <capsule/reference.hpp>
 +#include <iostream>

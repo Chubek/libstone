@@ -126,6 +126,7 @@ subsystems:
   - MetaVect verified MVIR with SVG and EPS backends
   - ArchVirt machine profiles and headless virtual hardware
   - Dynamo specification of multi-level IR synthesis and four semantic facets
+  - Capsule content-addressed compiler decisions and validation evidence
   usages:
   - name: Compile an architecture description
     description: Check and compile an ISA specification, then assemble an instruction.
@@ -161,6 +162,7 @@ subsystems:
   - MetaVect
   - ArchVirt
   - Dynamo
+  - Capsule
 - id: headstone
   path: headstone/
   summary: 'Header-only foundations for the languages libstone is written in: CCAMR, a Lua-compatible
@@ -977,6 +979,37 @@ subsystems:
   - qdwarf
   - qwasm
   - infobank
+- id: novostone/Capsule
+  path: novostone/Capsule/
+  parent: cornerstone
+  summary: Content-addressed compilation decisions with replay, scoped validation evidence and revision-safe publication.
+  tags:
+    scope: component
+    status: functional
+    principle: evidence-over-intuition
+    kind: framework
+    domain: [compiler-framework, verification, measurement, intermediate-representation]
+  completion:
+    assessment: Hermetic capsule format, store, replay SDK and executable modular-arithmetic reference compiler;
+      external untrusted native passes require an independently provided sandbox.
+    evidence:
+    - novostone/Capsule/tests/test.cpp
+    - novostone/Capsule/tests/cli.py
+  features:
+  - SHA-256 content addressing and canonical manifests
+  - Declared capabilities, guards, fallback and reproducible replay
+  - Evidence scopes and revision-aware cache invalidation
+  - Portable capsule exchange and inspection
+  depends_on:
+  - firestone
+  - millstone
+  docs:
+  - novostone/Capsule/README.md
+  - novostone/Capsule/docs/FORMAT.md
+  usages:
+  - name: Capture and replay a decision
+    description: Run the reference compiler with a ranked validation contract.
+    example: capsule compile store novostone/Capsule/examples/affine.rpn
 - id: cornerstone/Dynamo
   path: cornerstone/Dynamo/
   parent: cornerstone
