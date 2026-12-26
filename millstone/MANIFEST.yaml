@@ -7,9 +7,9 @@ inspiration:
 - ctl (user-supplied)
 - klib (user-supplied)
 license: MIT
-module_count: 2540
+module_count: 2700
 implemented_module_count: 1653
-bounded_module_count: 887
+bounded_module_count: 1047
 modules:
 - name: affine
   header: kernels/mulib-affine.h
@@ -20180,6 +20180,1446 @@ modules:
   test: tests/test-binary-toolchain.c
 
 
+- name: audio-alsa
+  header: kernels/mulib-audio-alsa.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Optional ALSA interleaved float PCM provider, blocking worker-thread I/O."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-arena
+  header: kernels/mulib-audio-arena.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Aligned, bounded scratch allocations with block reset."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-automation
+  header: kernels/mulib-audio-automation.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Bounded sorted sample-frame automation lane with replace and interpolation."
+  dependencies: [audio-curve]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-autowrite
+  header: kernels/mulib-audio-autowrite.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Read/touch/latch/write automation mode state and bounded point recording."
+  dependencies: [audio-automation]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-beatdetect
+  header: kernels/mulib-audio-beatdetect.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Tempo estimation from a nonnegative onset-strength series via normalized autocorrelation."
+  dependencies: [audio-pitchdetect]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-bitcrusher
+  header: kernels/mulib-audio-bitcrusher.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Bit-depth quantization and sample hold decimation."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-block
+  header: kernels/mulib-audio-block.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Borrowed planar or interleaved audio views. Stride is measured in floats."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-bounce
+  header: kernels/mulib-audio-bounce.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Offline processor output capture into caller-backed interleaved PCM."
+  dependencies: [audio-offline]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-bus
+  header: kernels/mulib-audio-bus.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Accumulate a gain-scaled multichannel block into a matching bus."
+  dependencies: [audio-block]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-cache
+  header: kernels/mulib-audio-cache.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Caller-backed keyed PCM cache with pinning and LRU replacement."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-chorus
+  header: kernels/mulib-audio-chorus.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Multi-tap chorus with independently phased modulated delay voices."
+  dependencies: [dsp-phase, dsp-fractionaldelay]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-clap
+  header: kernels/mulib-audio-clap.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Optional CLAP host plugin instantiation, lifecycle and native process forwarding."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-comping
+  header: kernels/mulib-audio-comping.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Resolve nonoverlapping selected recording slices to their source take."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-crossfade
+  header: kernels/mulib-audio-crossfade.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Linear or equal-power crossfade between matching PCM buffers."
+  dependencies: [dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-curve
+  header: kernels/mulib-audio-curve.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Hold, linear, smoothstep and exponential interpolation."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-denormal
+  header: kernels/mulib-audio-denormal.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Portable explicit subnormal suppression (no host floating-point mode changes)."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-deviceinfo
+  header: kernels/mulib-audio-deviceinfo.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Caller-backed device capability list and exact-rate/channel negotiation."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-dither
+  header: kernels/mulib-audio-dither.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Deterministic TPDF dither with optional first-order error feedback and signed PCM quantization."
+  dependencies: [dsp-noise]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-event
+  header: kernels/mulib-audio-event.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Absolute sample event with note, MIDI or parameter payload."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-eventqueue
+  header: kernels/mulib-audio-eventqueue.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Fixed-capacity stable time-ordered event queue. Single owner."
+  dependencies: [audio-event]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-fdn
+  header: kernels/mulib-audio-fdn.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Four-line feedback-delay reverb with orthogonal Hadamard mixing."
+  dependencies: [dsp-fractionaldelay]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-feedback
+  header: kernels/mulib-audio-feedback.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Explicit feedback ring with split block read/write; delay must cover one render block."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-flanger
+  header: kernels/mulib-audio-flanger.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Modulated short feedback delay."
+  dependencies: [dsp-fractionaldelay, dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-freeze
+  header: kernels/mulib-audio-freeze.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Caller-backed frozen PCM cache keyed by track revision and render format."
+  dependencies: [audio-block]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-graph
+  header: kernels/mulib-audio-graph.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Caller-backed graph of node-indexed connections; delayed edges break instantaneous dependencies."
+  dependencies: [audio-node]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-graphswap
+  header: kernels/mulib-audio-graphswap.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Single producer/single render thread ownership exchange with deferred reclamation."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-jack
+  header: kernels/mulib-audio-jack.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Optional JACK full-duplex planar callback adapter with MIDI input ports supplied by caller."
+  dependencies: [audio-process]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-ladspa
+  header: kernels/mulib-audio-ladspa.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Optional LADSPA descriptor instance, caller-provided port buffers and lifecycle."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-limiter
+  header: kernels/mulib-audio-limiter.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Lookahead peak limiter using preallocated delay, immediate gain reduction and smooth release."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-liveness
+  header: kernels/mulib-audio-liveness.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Compute last consumers and greedy reusable slot assignment in topological order."
+  dependencies: [audio-graph]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-lufs
+  header: kernels/mulib-audio-lufs.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "BS.1770 48 kHz K weighting and gated integrated loudness from 400 ms block energies."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-lv2
+  header: kernels/mulib-audio-lv2.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Optional Lilv LV2 instantiation and port binding (caller supplies world and host features)."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-metronome
+  header: kernels/mulib-audio-metronome.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Sample-accurate beat click generation at constant tempo, accented downbeats."
+  dependencies: [dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-node
+  header: kernels/mulib-audio-node.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Processor node descriptor and typed audio/event ports."
+  dependencies: [audio-process]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-null
+  header: kernels/mulib-audio-null.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Deterministic hardware-free processing driver."
+  dependencies: [audio-offline]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-offline
+  header: kernels/mulib-audio-offline.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Deterministic block renderer and sink using a prepared processor."
+  dependencies: [audio-process]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-parallel
+  header: kernels/mulib-audio-parallel.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Dependency levels for executing independent DAG nodes; caller supplies RT worker dispatch."
+  dependencies: [audio-graph]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-param
+  header: kernels/mulib-audio-param.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Linear, logarithmic, integer, and switched parameter mapping."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-pdc
+  header: kernels/mulib-audio-pdc.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Longest-path latency propagation and per-edge compensation in instantaneous DAG."
+  dependencies: [audio-graph]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-peaks
+  header: kernels/mulib-audio-peaks.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Min/max waveform cache building and merging to coarser levels."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-phaser
+  header: kernels/mulib-audio-phaser.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Allpass cascade and dry/wet blend."
+  dependencies: [dsp-allpass]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-pipewire
+  header: kernels/mulib-audio-pipewire.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Optional native PipeWire output-stream process callback using negotiated interleaved F32 buffers."
+  dependencies: [audio-process]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-pitchdetect
+  header: kernels/mulib-audio-pitchdetect.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Normalized autocorrelation pitch estimate with local-peak selection and interpolation."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-pitchshift
+  header: kernels/mulib-audio-pitchshift.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Dual-read-head delay pitch shifter with triangular crossfades (time-domain)."
+  dependencies: [dsp-fractionaldelay, dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-plugin
+  header: kernels/mulib-audio-plugin.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Native plugin descriptor, lifecycle and processor ABI."
+  dependencies: [audio-process, audio-param]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-plugingui
+  header: kernels/mulib-audio-plugingui.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Host/provider editor lifecycle and parent window handles with API negotiation."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-pluginipc
+  header: kernels/mulib-audio-pluginipc.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Bounded shared-memory request/response transport using two SPSC channels."
+  dependencies: [audio-spsc]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-pluginparam
+  header: kernels/mulib-audio-pluginparam.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Plugin parameter lookup by stable ID and normalized conversion."
+  dependencies: [audio-plugin]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-pluginscan
+  header: kernels/mulib-audio-pluginscan.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Plugin candidate classification and isolated POSIX scan subprocess status (caller supplies scanner executable)."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-pluginstate
+  header: kernels/mulib-audio-pluginstate.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Bounded little-endian plugin state blob framing with format magic, version and length."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-pool
+  header: kernels/mulib-audio-pool.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Fixed-size caller-backed buffer leases, exclusive owner."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-portaudio
+  header: kernels/mulib-audio-portaudio.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Optional PortAudio callback adapter for noninterleaved float buffers."
+  dependencies: [audio-process]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-process
+  header: kernels/mulib-audio-process.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Versioned callback contract. Prepare/reset/destroy on control thread; process on exclusive render thread."
+  dependencies: [audio-block, audio-event, audio-arena]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-punch
+  header: kernels/mulib-audio-punch.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Intersect recording block with a configured sample-frame punch interval."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-readahead
+  header: kernels/mulib-audio-readahead.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Worker-side refill from PCM reader into a stream; preserves unqueued pending frames."
+  dependencies: [audio-reader, audio-stream]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-reader
+  header: kernels/mulib-audio-reader.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Incremental little-endian PCM16 data reader for a caller-positioned FILE stream."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-record
+  header: kernels/mulib-audio-record.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Audio-thread recording FIFO and worker-thread draining into PCM writer."
+  dependencies: [audio-stream, audio-writer]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-recovery
+  header: kernels/mulib-audio-recovery.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Recover complete PCM frames from recorded byte length; compute RIFF PCM16 header."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-region
+  header: kernels/mulib-audio-region.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Non-destructive clip region with source offset and checked split."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-ringmod
+  header: kernels/mulib-audio-ringmod.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Bipolar ring modulation."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-route
+  header: kernels/mulib-audio-route.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Apply explicit gain and channel mapping for sends and sidechain buses."
+  dependencies: [audio-block]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-saturation
+  header: kernels/mulib-audio-saturation.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Symmetric and bias-adjusted hyperbolic tangent saturator."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-schedule
+  header: kernels/mulib-audio-schedule.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Execute a precompiled processor plan with per-node processing contexts."
+  dependencies: [audio-process]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-smoothing
+  header: kernels/mulib-audio-smoothing.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Sample-count linear parameter ramps with exact endpoint."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-spectrum
+  header: kernels/mulib-audio-spectrum.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Compute one-sided amplitude and decibel spectrum from a real FFT."
+  dependencies: [dsp-stft]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-spsc
+  header: kernels/mulib-audio-spsc.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Bounded, atomic single-producer/single-consumer ring. GCC/Clang lock-free size_t atomics required."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-stream
+  header: kernels/mulib-audio-stream.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "SPSC PCM frame FIFO transferring whole interleaved frames."
+  dependencies: [audio-spsc]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-take
+  header: kernels/mulib-audio-take.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Bounded recording take registry and selected take."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-timecode
+  header: kernels/mulib-audio-timecode.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Non-drop and 29.97/59.94 drop-frame SMPTE conversion."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-toposort
+  header: kernels/mulib-audio-toposort.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Stable Kahn sorting of instantaneous dependencies; fails on cycle."
+  dependencies: [audio-graph]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-transient
+  header: kernels/mulib-audio-transient.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Energy-ratio onset detector with attack refractory period."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-transport
+  header: kernels/mulib-audio-transport.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Sample-clock transport with loop-aware contiguous spans."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-tremolo
+  header: kernels/mulib-audio-tremolo.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Bipolar modulation of gain with normalized depth."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-truepeak
+  header: kernels/mulib-audio-truepeak.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Offline oversampled peak estimation using windowed-sinc interpolation."
+  dependencies: [dsp-sinc]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-vibrato
+  header: kernels/mulib-audio-vibrato.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Wet-only modulated fractional delay."
+  dependencies: [dsp-fractionaldelay]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-vocoder
+  header: kernels/mulib-audio-vocoder.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Filter-bank envelope-transfer vocoder."
+  dependencies: [dsp-svf, dsp-follower]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-vst3
+  header: kernels/mulib-audio-vst3.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Optional C++ VST3 SDK component/processor bridge, caller owns module and component references."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-warp
+  header: kernels/mulib-audio-warp.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Strictly increasing timeline warp markers and fractional source mapping."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-waveshaper
+  header: kernels/mulib-audio-waveshaper.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Transfer table waveshaping and polynomial soft clipping."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-writer
+  header: kernels/mulib-audio-writer.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Incremental little-endian PCM16 writing, clipping finite input, frame count tracked."
+  dependencies: [audio-recovery]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: audio-xrun
+  header: kernels/mulib-audio-xrun.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Render-thread owned deadline telemetry using caller-supplied nanoseconds."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-adsr
+  header: kernels/mulib-dsp-adsr.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Sample-count ADSR with exact transitions, zero-duration stages and legato retrigger."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-allpass
+  header: kernels/mulib-dsp-allpass.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "First-order and integer-delay allpass filters (absolute gain < 1)."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-biquad-design
+  header: kernels/mulib-dsp-biquad-design.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "RBJ biquad coefficients, independently computed from filter history."
+  dependencies: [dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-blit
+  header: kernels/mulib-dsp-blit.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Normalized band-limited impulse train via Dirichlet kernel."
+  dependencies: [dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-chaos
+  header: kernels/mulib-dsp-chaos.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Logistic and Hénon chaotic maps."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-comb
+  header: kernels/mulib-dsp-comb.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Feedforward or feedback integer-delay comb filters."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-convolution
+  header: kernels/mulib-dsp-convolution.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Streaming direct FIR convolution using caller-backed circular history."
+  dependencies: [dsp-stft]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-dahdsr
+  header: kernels/mulib-dsp-dahdsr.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Delay/attack/hold/decay/sustain/release envelope."
+  dependencies: [dsp-adsr]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-dcblock
+  header: kernels/mulib-dsp-dcblock.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "First-order high-pass DC blocker."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-follower
+  header: kernels/mulib-dsp-follower.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Rectified attack/release envelope follower."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-formant
+  header: kernels/mulib-dsp-formant.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Weighted bank of state-variable band-pass filters."
+  dependencies: [dsp-svf]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-fractionaldelay
+  header: kernels/mulib-dsp-fractionaldelay.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Persistent fractional delay with linear interpolation; delay in [1,n-1]."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-hardsync
+  header: kernels/mulib-dsp-hardsync.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Hard-reset slave at master wrap; caller handles discontinuity correction for nonsine waves."
+  dependencies: [dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-ladder
+  header: kernels/mulib-dsp-ladder.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Four nonlinear one-pole stages with bounded resonance feedback (explicit discretization)."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-lfo
+  header: kernels/mulib-dsp-lfo.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Free-running or retriggerable LFO with bipolar/unipolar output."
+  dependencies: [dsp-oscillator]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-minblep
+  header: kernels/mulib-dsp-minblep.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Insert a caller-generated minimum-phase band-limited step residual into a correction ring."
+  dependencies: [dsp-stft]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-modcurve
+  header: kernels/mulib-dsp-modcurve.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Signed power, unipolar, bipolar and smoothstep modulation mapping."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-modmatrix
+  header: kernels/mulib-dsp-modmatrix.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Accumulate a bounded modulation routing matrix."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-mseg
+  header: kernels/mulib-dsp-mseg.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Caller-defined multi-segment envelope, adjustable curve and optional sustain segment."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-noise
+  header: kernels/mulib-dsp-noise.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Deterministic white, filtered pink and bounded Brownian noise."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-onepole
+  header: kernels/mulib-dsp-onepole.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Single-pole low-pass/high-pass state."
+  dependencies: [dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-oscillator
+  header: kernels/mulib-dsp-oscillator.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Persistent sine, triangle, band-limited saw and pulse oscillators."
+  dependencies: [dsp-phase, dsp-polyblep]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-oversample
+  header: kernels/mulib-dsp-oversample.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Offline integer-ratio band-limited up/downsampling. Separate input and output buffers."
+  dependencies: [dsp-sinc]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-phase
+  header: kernels/mulib-dsp-phase.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Persistent normalized phase and fractional advance, including negative frequencies."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-phasevocoder
+  header: kernels/mulib-dsp-phasevocoder.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Per-bin phase unwrapping and synthesis phase propagation for arbitrary hop ratios."
+  dependencies: [dsp-stft]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-polyblep
+  header: kernels/mulib-dsp-polyblep.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Polynomial band-limited step correction for positive phase increment < .5."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-portamento
+  header: kernels/mulib-dsp-portamento.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Pitch glide in semitones with a linear sample ramp."
+  dependencies: [audio-smoothing]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-pwm
+  header: kernels/mulib-dsp-pwm.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Pulse oscillator with per-sample duty cycle modulation."
+  dependencies: [dsp-oscillator]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-samplehold
+  header: kernels/mulib-dsp-samplehold.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Triggered sample-and-hold with rising-edge detection."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-sinc
+  header: kernels/mulib-dsp-sinc.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Windowed-sinc interpolation with caller-specified half width and cutoff."
+  dependencies: [dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-slew
+  header: kernels/mulib-dsp-slew.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Asymmetric bounded slew per sample."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-stft
+  header: kernels/mulib-dsp-stft.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Radix-2 complex FFT and real-window analysis/synthesis; caller supplies scratch."
+  dependencies: [dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-supersaw
+  header: kernels/mulib-dsp-supersaw.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Caller-backed detuned band-limited saw ensemble."
+  dependencies: [dsp-oscillator]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-svf
+  header: kernels/mulib-dsp-svf.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Topology-preserving transform state-variable filter, simultaneous LP/BP/HP."
+  dependencies: [dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-wavetable
+  header: kernels/mulib-dsp-wavetable.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Periodic linear or cubic interpolation of caller-supplied samples."
+  dependencies: [dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-wavetablebank
+  header: kernels/mulib-dsp-wavetablebank.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Additive harmonic band-limited table generation and frequency-dependent table selection."
+  dependencies: [dsp-wavetable]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: dsp-window
+  header: kernels/mulib-dsp-window.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Hann, Hamming, Blackman, Kaiser and rectangular windows."
+  dependencies: [dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: midi-alsa
+  header: kernels/mulib-midi-alsa.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Optional nonblocking ALSA sequencer input/output for short MIDI messages."
+  dependencies: [midi-message]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: midi-cc
+  header: kernels/mulib-midi-cc.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Controller bank, paired 14-bit controls and RPN/NRPN data entry."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: midi-clock
+  header: kernels/mulib-midi-clock.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "MIDI beat clock tracking with smoothed inter-pulse period and song position."
+  dependencies: [midi-message]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: midi-message
+  header: kernels/mulib-midi-message.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Fixed-size MIDI 1.0 short messages and channel voice validation."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: midi-mpe
+  header: kernels/mulib-midi-mpe.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Per-member-channel MPE expression state for pitch bend, pressure, and CC74."
+  dependencies: [midi-message]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: midi-pattern
+  header: kernels/mulib-midi-pattern.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Editable bounded tick-based MIDI notes, stable start ordering."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: midi-pianoroll
+  header: kernels/mulib-midi-pianoroll.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Note hit testing, transposition and grid snapping on a MIDI pattern."
+  dependencies: [midi-pattern, music-grid]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: midi-sequencer
+  header: kernels/mulib-midi-sequencer.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Scan sorted absolute-frame MIDI events for the next processing interval."
+  dependencies: [midi-message]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: midi-stepseq
+  header: kernels/mulib-midi-stepseq.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Step-to-note pattern expansion with per-step gate and velocity."
+  dependencies: [midi-pattern]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: midi-stream
+  header: kernels/mulib-midi-stream.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Incremental short-message parser with running status, real-time interleaving and SysEx skipping."
+  dependencies: [midi-message]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: midi-sysex
+  header: kernels/mulib-midi-sysex.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Bounded SysEx parser, excludes delimiters, preserves real-time interleaving."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: midi-ump
+  header: kernels/mulib-midi-ump.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Universal MIDI Packet word framing and MIDI 1 channel-voice conversion."
+  dependencies: [midi-message]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: music-chord
+  header: kernels/mulib-music-chord.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Construct chords from supplied intervals and rotate inversions."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: music-grid
+  header: kernels/mulib-music-grid.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Checked nearest, floor and ceiling tick snapping."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: music-groove
+  header: kernels/mulib-music-groove.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Swing and groove templates applied to normalized grid positions."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: music-interval
+  header: kernels/mulib-music-interval.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Signed semitone arithmetic, inverted pitch classes and ratio conversion."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: music-meter
+  header: kernels/mulib-music-meter.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Convert ticks to bar, beat and sub-beat for a constant meter."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: music-pitch
+  header: kernels/mulib-music-pitch.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "MIDI semitone, frequency and cents conversion."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: music-quantize
+  header: kernels/mulib-music-quantize.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Quantize to a nonempty twelve-tone pitch-class mask, lower tie wins."
+  dependencies: [music-scale]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: music-rhythm
+  header: kernels/mulib-music-rhythm.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Exact rational beat subdivisions and Euclidean rhythm distribution."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: music-scala
+  header: kernels/mulib-music-scala.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Parse Scala SCL scales (cents or ratios) and KBM integer mapping entries."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: music-scale
+  header: kernels/mulib-music-scale.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Pitch class masks, rotations and membership for twelve-tone scales."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: music-tempomap
+  header: kernels/mulib-music-tempomap.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Piecewise constant or linearly ramped BPM in tick space; integrate reciprocal tempo."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: music-time
+  header: kernels/mulib-music-time.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Integral musical ticks and frames with checked constant-tempo conversion."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: music-tuning
+  header: kernels/mulib-music-tuning.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Arbitrary periodic tunings with reference degree and period ratio."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: musynth-additive
+  header: kernels/mulib-musynth-additive.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Phase-continuous inharmonic or harmonic partial bank; skip partials at Nyquist."
+  dependencies: [dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: musynth-am
+  header: kernels/mulib-musynth-am.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Conventional amplitude modulation and suppressed-carrier modulation."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: musynth-arpeggiator
+  header: kernels/mulib-musynth-arpeggiator.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Ordered arpeggio note selection, octave cycling, up/down/up-down."
+  dependencies: [musynth-notestack]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: musynth-fm
+  header: kernels/mulib-musynth-fm.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Instantaneous-frequency modulation of a phase-continuous sine."
+  dependencies: [dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: musynth-granular
+  header: kernels/mulib-musynth-granular.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Bounded caller-backed grains with independent rate and Hann envelopes."
+  dependencies: [dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: musynth-karplus
+  header: kernels/mulib-musynth-karplus.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Karplus–Strong plucked string with caller-excited delay ring."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: musynth-modal
+  header: kernels/mulib-musynth-modal.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Damped resonator bank driven by excitation."
+  dependencies: [dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: musynth-notestack
+  header: kernels/mulib-musynth-notestack.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Bounded held-note stack and last/lowest/highest priority."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: musynth-pm
+  header: kernels/mulib-musynth-pm.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Phase modulation and feedback operator."
+  dependencies: [dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: musynth-polyphony
+  header: kernels/mulib-musynth-polyphony.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Deterministic bounded allocation, released-first/oldest/quietest/round-robin stealing."
+  dependencies: [musynth-voice]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: musynth-sampler
+  header: kernels/mulib-musynth-sampler.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Fractional mono sample playhead, forward/reverse, optional loop region."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: musynth-spectral
+  header: kernels/mulib-musynth-spectral.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Inverse real-spectrum synthesis and overlap-add using supplied bin magnitudes/phases."
+  dependencies: [dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: musynth-subtractive
+  header: kernels/mulib-musynth-subtractive.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Two oscillator subtractive voice with resonant filter and amplitude ADSR."
+  dependencies: [dsp-oscillator, dsp-svf, dsp-adsr]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: musynth-unison
+  header: kernels/mulib-musynth-unison.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Symmetric cents spread and equal-power stereo pan for unison voices."
+  dependencies: [dsp-phase]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: musynth-voice
+  header: kernels/mulib-musynth-voice.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Voice identity, gate, release and age."
+  dependencies: []
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: musynth-waveguide
+  header: kernels/mulib-musynth-waveguide.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Bidirectional digital waveguide with reflective ends and junction excitation."
+  dependencies: [dsp-fractionaldelay]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
+- name: musynth-wavetable
+  header: kernels/mulib-musynth-wavetable.h
+  manual: manual/musynth-daw.md
+  implementation: static-inline
+  purpose: "Continuous phase with morphing between adjacent periodic tables."
+  dependencies: [dsp-wavetable]
+  status: bounded
+  example: examples/mulib-musynth.c
+  test: tests/test-musynth-kernels.c
 project_files:
 - file: examples/mkinitramfs.c
   purpose: Build a reproducible initramfs from a static executable.
@@ -25277,3 +26717,13 @@ project_files:
   purpose: "Git interoperability suite for native GitKat kernels."
 - file: tests/test_gitkat_kernels.c
   purpose: "Combined native GitKat kernel contracts and fixtures."
+- file: manual/musynth-daw.md
+  purpose: "Music synthesis and DAW kernel API, ownership and optional SDK integration."
+- file: examples/mulib-musynth.c
+  purpose: "Offline subtractive synthesizer test tone example."
+- file: tests/test-musynth-kernels.c
+  purpose: "Portable music and DAW regression suite."
+- file: tests/musynth-spsc-thread.c
+  purpose: "Multithreaded SPSC ring stress regression."
+- file: tests/check-musynth.sh
+  purpose: "Standalone music kernel build and regression runner."
