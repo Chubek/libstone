@@ -1,347 +1,87 @@
 #pragma once
-
-#include "simdette/setup/config.hpp"
 #include "simdette/core/traits.hpp"
-
-#include <cstdint>
+#include <cstddef>
+#include <cstdlib>
 #include <cstring>
-#include <memory>
+#include <limits>
+#include <new>
 #include <type_traits>
+#include <utility>
+#include <algorithm>
+#include <vector>
 
 namespace simdette {
+inline constexpr std::size_t Alignment=64;
+inline constexpr std::size_t AVX512_Alignment=64;
 
-// ============================================================================
-// Alignment constants
-// ============================================================================
-
-/**
- * @brief Minimum alignment required for SIMD operations (32 bytes for AVX2).
- */
-inline constexpr std::size_t Alignment = 32;
-
-/**
- * @brief Minimum alignment required for AVX512 operations (64 bytes).
- */
-inline constexpr std::size_t AVX512_Alignment = 64;
-
-// ============================================================================
-// Aligned memory allocation utilities
-// ============================================================================
-
-/**
- * @brief Allocate aligned memory for a given type.
- * 
- * @tparam T The type to allocate memory for.
- * @tparam N Number of elements.
- * @return Pointer to aligned memory (must be freed with aligned_free).
- */
-template <typename T, std::size_t N = 1>
-[[nodiscard]]
-SIMDETTE_ALWAYS_INLINE T* aligned_alloc() noexcept {
-    using AlignType = typename std::aligned_storage<
-        sizeof(T) * N,
-        Alignment
-    >::type;
-    
-    AlignType* storage = reinterpret_cast<AlignType*>(
-        std::malloc(sizeof(AlignType))
-    );
-    
-    if (storage == nullptr) {
-        std::abort();
+template<class T,std::size_t Align=Alignment> struct aligned_allocator {
+    static_assert(Align>0 && (Align&(Align-1))==0);
+    using value_type=T;
+    using is_always_equal=std::true_type;
+    template<class U> struct rebind {using other=aligned_allocator<U,Align>;};
+    static constexpr std::size_t alignment=std::max(Align,alignof(T));
+    constexpr aligned_allocator()noexcept=default;
+    template<class U> constexpr aligned_allocator(aligned_allocator<U,Align> const&)noexcept{}
+    [[nodiscard]] T* allocate(std::size_t n) {
+        if(n>std::numeric_limits<std::size_t>::max()/sizeof(T))throw std::bad_array_new_length();
+        if(n==0)return nullptr;
+        return static_cast<T*>(::operator new(n*sizeof(T),std::align_val_t(alignment)));
     }
-    
-    return reinterpret_cast<T*>(storage);
-}
-
-/**
- * @brief Free aligned memory allocated with aligned_alloc.
- */
-template <typename T>
-SIMDETTE_ALWAYS_INLINE void aligned_free(T* ptr) noexcept {
-    std::free(ptr);
-}
-
-// ============================================================================
-// Helper functions for aligned allocation
-// ============================================================================
-
-/**
- * @brief Allocate an array of aligned elements.
- * 
- * @tparam T The element type.
- * @param count Number of elements to allocate.
- * @return Pointer to aligned memory.
- */
-template <typename T>
-[[nodiscard]]
-SIMDETTE_ALWAYS_INLINE T* make_aligned_array(std::size_t count) noexcept {
-    std::size_t bytes = sizeof(T) * count;
-    std::size_t aligned_bytes = (bytes + Alignment - 1) & ~(Alignment - 1);
-    
-    T* ptr = reinterpret_cast<T*>(
-        std::aligned_alloc(Alignment, aligned_bytes)
-    );
-    
-    if (ptr == nullptr) {
-        std::abort();
-    }
-    
-    return ptr;
-}
-
-/**
- * @brief Deallocate an array allocated with make_aligned_array.
- */
-template <typename T>
-SIMDETTE_ALWAYS_INLINE void free_aligned_array(T* ptr) noexcept {
-    std::free(ptr);
-}
-
-// ============================================================================
-// Helper functions for vectorized loads/stores
-// ============================================================================
-
-/**
- * @brief Load a single aligned value.
- */
-template <typename T>
-[[nodiscard]]
-SIMDETTE_ALWAYS_INLINE T load_aligned(T const* ptr) noexcept {
-    return *ptr;
-}
-
-/**
- * @brief Load a single unaligned value.
- */
-template <typename T>
-[[nodiscard]]
-SIMDETTE_ALWAYS_INLINE T load_unaligned(T const* ptr) noexcept {
-    return *ptr;
-}
-
-/**
- * @brief Store a single value with alignment.
- */
-template <typename T>
-SIMDETTE_ALWAYS_INLINE void store_aligned(T* ptr, T value) noexcept {
-    *ptr = value;
-}
-
-/**
- * @brief Store a single value without alignment requirement.
- */
-template <typename T>
-SIMDETTE_ALWAYS_INLINE void store_unaligned(T* ptr, T value) noexcept {
-    *ptr = value;
-}
-
-/**
- * @brief Store a single value (convenience function).
- */
-template <typename T>
-SIMDETTE_ALWAYS_INLINE void store(T* ptr, T value) noexcept {
-    store_aligned(ptr, value);
-}
-
-// ============================================================================
-// Memory utilities
-// ============================================================================
-
-/**
- * @brief Copy memory with alignment hint.
- */
-template <typename T>
-SIMDETTE_ALWAYS_INLINE void memcpy_aligned(T* dest, T const* src, std::size_t count) noexcept {
-    std::memcpy(dest, src, sizeof(T) * count);
-}
-
-/**
- * @brief Set memory to zero with alignment hint.
- */
-template <typename T>
-SIMDETTE_ALWAYS_INLINE void memset_aligned(T* ptr, std::size_t count) noexcept {
-    std::memset(ptr, 0, sizeof(T) * count);
-}
-
-/**
- * @brief Broadcast a scalar value to a memory range.
- */
-template <typename T>
-SIMDETTE_ALWAYS_INLINE void fill_aligned(T* ptr, T value, std::size_t count) noexcept {
-    for (std::size_t i = 0; i < count; ++i) {
-        ptr[i] = value;
-    }
-}
-
-// ============================================================================
-// Safe array wrapper with automatic cleanup
-// ============================================================================
-
-/**
- * @brief RAII wrapper for aligned arrays.
- * 
- * @tparam T The element type.
- */
-template <typename T>
-class aligned_array {
-public:
-    /**
-     * @brief Construct empty array.
-     */
-    aligned_array() noexcept : data_(nullptr), size_(0) {}
-
-    /**
-     * @brief Construct array with given size.
-     * @param size Number of elements.
-     */
-    explicit aligned_array(std::size_t size) noexcept : data_(nullptr), size_(0) {
-        allocate(size);
-    }
-
-    /**
-     * @brief Construct array with given size and initial value.
-     * @param size Number of elements.
-     * @param value Initial value for all elements.
-     */
-    aligned_array(std::size_t size, T value) noexcept : data_(nullptr), size_(0) {
-        allocate(size);
-        if (data_) {
-            fill_aligned(data_, value, size);
-        }
-    }
-
-    /**
-     * @brief Move constructor.
-     */
-    aligned_array(aligned_array&& other) noexcept 
-        : data_(other.data_), size_(other.size_) {
-        other.data_ = nullptr;
-        other.size_ = 0;
-    }
-
-    /**
-     * @brief Move assignment.
-     */
-    aligned_array& operator=(aligned_array&& other) noexcept {
-        if (this != &other) {
-            deallocate();
-            data_ = other.data_;
-            size_ = other.size_;
-            other.data_ = nullptr;
-            other.size_ = 0;
-        }
-        return *this;
-    }
-
-    /**
-     * @brief Destructor - frees allocated memory.
-     */
-    ~aligned_array() noexcept {
-        deallocate();
-    }
-
-    // Disable copy operations
-    aligned_array(aligned_array const&) = delete;
-    aligned_array& operator=(aligned_array const&) = delete;
-
-    /**
-     * @brief Get pointer to data.
-     */
-    [[nodiscard]]
-    T* data() noexcept {
-        return data_;
-    }
-
-    /**
-     * @brief Get pointer to const data.
-     */
-    [[nodiscard]]
-    T const* data() const noexcept {
-        return data_;
-    }
-
-    /**
-     * @brief Get size of array.
-     */
-    [[nodiscard]]
-    std::size_t size() const noexcept {
-        return size_;
-    }
-
-    /**
-     * @brief Check if array is empty.
-     */
-    [[nodiscard]]
-    bool empty() const noexcept {
-        return size_ == 0;
-    }
-
-    /**
-     * @brief Get reference to element at index.
-     */
-    [[nodiscard]]
-    T& operator[](std::size_t index) noexcept {
-        return data_[index];
-    }
-
-    /**
-     * @brief Get const reference to element at index.
-     */
-    [[nodiscard]]
-    T const& operator[](std::size_t index) const noexcept {
-        return data_[index];
-    }
-
-    /**
-     * @brief Reset array to zero.
-     */
-    void reset() noexcept {
-        deallocate();
-        allocate(size_);
-        memset_aligned(data_, size_);
-    }
-
-    /**
-     * @brief Set all elements to a value.
-     */
-    void fill(T value) noexcept {
-        fill_aligned(data_, value, size_);
-    }
-
-private:
-    void allocate(std::size_t size) noexcept {
-        size_ = size;
-        if (size > 0) {
-            data_ = make_aligned_array<T>(size);
-        }
-    }
-
-    void deallocate() noexcept {
-        if (data_) {
-            free_aligned_array(data_);
-            data_ = nullptr;
-        }
-        size_ = 0;
-    }
-
-    T* data_;
-    std::size_t size_;
+    void deallocate(T* p,std::size_t)noexcept{::operator delete(p,std::align_val_t(alignment));}
+    template<class U> constexpr bool operator==(aligned_allocator<U,Align>const&)const noexcept{return true;}
 };
+template<class T,std::size_t A=Alignment> using aligned_vector=std::vector<T,aligned_allocator<T,A>>;
 
-// ============================================================================
-// Type trait for aligned storage
-// ============================================================================
-
+template<class T> [[nodiscard]] T* make_aligned_array(std::size_t count)noexcept {
+    static_assert(std::is_trivially_copyable_v<T> && std::is_trivially_destructible_v<T>,"raw SIMD allocation requires trivial storage");
+    if(!count)return nullptr;
+    if(count>std::numeric_limits<std::size_t>::max()/sizeof(T))std::abort();
+    void* p=::operator new(sizeof(T)*count,std::align_val_t(aligned_allocator<T>::alignment),std::nothrow);
+    if(!p)std::abort();
+    return static_cast<T*>(p);
+}
+template<class T,std::size_t N=1> [[nodiscard]] T* aligned_alloc()noexcept{return make_aligned_array<T>(N);}
+template<class T> void aligned_free(T* p)noexcept{::operator delete(p,std::align_val_t(aligned_allocator<T>::alignment));}
+template<class T> void free_aligned_array(T* p)noexcept{aligned_free(p);}
+template<class T> [[nodiscard]] T load_unaligned(T const* p)noexcept{static_assert(std::is_trivially_copyable_v<T>);T v;std::memcpy(&v,p,sizeof(T));return v;}
+template<class T> [[nodiscard]] T load_aligned(T const* p)noexcept{return load_unaligned(p);}
+template<class T> void store_unaligned(T* p,T v)noexcept{static_assert(std::is_trivially_copyable_v<T>);std::memcpy(p,&v,sizeof(T));}
+template<class T> void store_aligned(T* p,T v)noexcept{store_unaligned(p,v);}
+template<class T> void store(T* p,T v)noexcept{store_aligned(p,v);}
+template<class T> void memcpy_aligned(T* dst,T const* src,std::size_t count)noexcept {
+    if(count>std::numeric_limits<std::size_t>::max()/sizeof(T))std::abort();
+    if(count)std::memcpy(dst,src,count*sizeof(T));
+}
+template<class T> void memset_aligned(T* p,std::size_t count)noexcept {
+    if(count>std::numeric_limits<std::size_t>::max()/sizeof(T))std::abort();
+    if(count)std::memset(p,0,count*sizeof(T));
+}
+template<class T> void fill_aligned(T* p,T value,std::size_t count)noexcept {
+    if(count)std::fill_n(p,count,value);
+}
+template<class T> class aligned_array {
+    T* data_{};std::size_t size_{};
+public:
+    aligned_array()noexcept=default;
+    explicit aligned_array(std::size_t n)noexcept:data_(make_aligned_array<T>(n)),size_(n){}
+    aligned_array(std::size_t n,T value)noexcept:aligned_array(n){fill(value);}
+    aligned_array(aligned_array const&)=delete;
+    aligned_array& operator=(aligned_array const&)=delete;
+    aligned_array(aligned_array&& b)noexcept:data_(std::exchange(b.data_,nullptr)),size_(std::exchange(b.size_,0)){}
+    aligned_array& operator=(aligned_array&& b)noexcept{
+        if(this!=&b){free_aligned_array(data_);data_=std::exchange(b.data_,nullptr);size_=std::exchange(b.size_,0);}return *this;
+    }
+    ~aligned_array(){free_aligned_array(data_);}
+    [[nodiscard]] T* data()noexcept{return data_;}
+    [[nodiscard]] T const* data()const noexcept{return data_;}
+    [[nodiscard]] std::size_t size()const noexcept{return size_;}
+    [[nodiscard]] bool empty()const noexcept{return !size_;}
+    [[nodiscard]] T& operator[](std::size_t i)noexcept{return data_[i];}
+    [[nodiscard]] T const& operator[](std::size_t i)const noexcept{return data_[i];}
+    void fill(T v)noexcept{fill_aligned(data_,v,size_);}
+    void reset()noexcept{fill(T{});} // preserve storage and size
+};
 namespace detail {
-
-/**
- * * @brief Get the aligned storage size for a type.
- */
-template <typename T>
-struct aligned_storage_size : std::integral_constant<std::size_t,
-    (sizeof(T) + Alignment - 1) & ~(Alignment - 1)> {};
-
-} // namespace detail
-
+template<class T>struct aligned_storage_size:std::integral_constant<std::size_t,(sizeof(T)+Alignment-1)&~(Alignment-1)>{};
+}
 } // namespace simdette

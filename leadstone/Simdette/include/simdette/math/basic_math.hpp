@@ -54,9 +54,10 @@ template <detail::arithmetic_scalar T>
 inline SIMDETTE_ALWAYS_INLINE T abs(T x) noexcept {
     if constexpr (std::is_unsigned_v<T>) {
         return x;
+    } else if constexpr (std::integral<T>) {
+        return x < 0 ? detail::sub(T(0),x) : x;
     } else {
-        using std::abs;
-        return static_cast<T>(abs(x));
+        return std::abs(x);
     }
 }
 
@@ -178,6 +179,8 @@ template <typename T, typename Arch>
 [[nodiscard]]
 inline SIMDETTE_ALWAYS_INLINE batch<T, Arch> min(batch<T, Arch> const& a,
                                                   batch<T, Arch> const& b) noexcept {
+    if constexpr(detail::native::available_type<T,Arch>){auto x=a.array(),y=b.array();typename batch<T,Arch>::array_type out{};
+        if(detail::native::binary<binary_op::min,T,Arch>(x.data(),y.data(),out.data(),a.width))return batch<T,Arch>::from_array(out);}
     return detail::map_binary<T, Arch>(a, b, [](T lhs, T rhs) noexcept { return simdette::min(lhs, rhs); });
 }
 
@@ -185,6 +188,8 @@ template <typename T, typename Arch>
 [[nodiscard]]
 inline SIMDETTE_ALWAYS_INLINE batch<T, Arch> max(batch<T, Arch> const& a,
                                                   batch<T, Arch> const& b) noexcept {
+    if constexpr(detail::native::available_type<T,Arch>){auto x=a.array(),y=b.array();typename batch<T,Arch>::array_type out{};
+        if(detail::native::binary<binary_op::max,T,Arch>(x.data(),y.data(),out.data(),a.width))return batch<T,Arch>::from_array(out);}
     return detail::map_binary<T, Arch>(a, b, [](T lhs, T rhs) noexcept { return simdette::max(lhs, rhs); });
 }
 

@@ -4,10 +4,11 @@
 
 cmake_minimum_required(VERSION 3.14)
 project(Simdette
-    VERSION 0.1.0
+    VERSION 0.2.1
     DESCRIPTION "Header-only C++20 SIMD abstraction library"
     LANGUAGES CXX
 )
+include(GNUInstallDirs)
 
 # ============================================================================
 # Options
@@ -29,20 +30,6 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Compiler-specific settings
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra")
-    set(CMAKE_CXX_FLAGS_DEBUG "-g -O0")
-    set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG")
-elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra")
-    set(CMAKE_CXX_FLAGS_DEBUG "-g -O0")
-    set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG")
-elseif(MSVC)
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /W4")
-    set(CMAKE_CXX_FLAGS_RELEASE "/O2 /DNDEBUG")
-endif()
-
 # ============================================================================
 # Library Target
 # ============================================================================
@@ -54,16 +41,21 @@ add_library(Simdette::simdette ALIAS simdette)
 # Include directories
 target_include_directories(simdette INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 
 # Compile features
 target_compile_features(simdette INTERFACE cxx_std_20)
 
-# Compiler flags for SIMD
-target_compile_options(simdette INTERFACE
-    $<$<CXX_COMPILER_ID:GNU,Clang>:-msse2;-mavx2;-mavx512f>
-)
+# ISA selection belongs to the consuming translation unit. Never export
+# -mavx512f (or any host-specific instruction flags) to every consumer.
+option(SIMDETTE_FORCE_SCALAR "Use scalar default and disable native dispatch" OFF)
+option(SIMDETTE_FORCE_PORTABLE "Disable compiler vector types and native dispatch" OFF)
+if(SIMDETTE_FORCE_SCALAR)
+    target_compile_definitions(simdette INTERFACE SIMDETTE_FORCE_SCALAR=1)
+elseif(SIMDETTE_FORCE_PORTABLE)
+    target_compile_definitions(simdette INTERFACE SIMDETTE_FORCE_PORTABLE=1)
+endif()
 
 # ============================================================================
 # Tests (optional)
@@ -74,14 +66,6 @@ if(SIMDETTE_BUILD_TESTS)
 
     add_subdirectory(tests)
 
-    # Find test executables
-    file(GLOB TEST_EXES "${CMAKE_BINARY_DIR}/tests/test_*")
-
-    # Register each test
-    foreach(TEST_EXE ${TEST_EXES})
-        get_filename_component(TEST_NAME ${TEST_EXE} NAME_WE)
-        add_test(NAME ${TEST_NAME} COMMAND ${TEST_EXE})
-    endforeach()
 endif()
 
 # ============================================================================
@@ -99,7 +83,7 @@ if(SIMDETTE_BUILD_EXAMPLES)
 
         # Copy to build directory for easy access
         set_target_properties(${EXAMPLE_NAME} PROPERTIES
-            RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/examples
+            RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/examples
         )
     endforeach()
 endif()
@@ -178,7 +162,6 @@ endif()
 # ============================================================================
 
 if(SIMDETTE_INSTALL)
-    include(GNUInstallDirs)
     include(CMakePackageConfigHelpers)
 
     # Install headers

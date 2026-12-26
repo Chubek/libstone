@@ -1,160 +1,94 @@
-# Simdette
+# Simdette 0.2.1
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg)](https://isocpp.org/)
-[![Header-Only](https://img.shields.io/badge/Type-Header--Only-green.svg)](https://github.com/topics/header-only)
+**General-purpose, header-only C++20 SIMD abstraction.** Simdette provides
+fixed-width typed vector objects, architecture traits, masks, data movement,
+integer and floating-point operations, bulk algorithms, and small reusable
+data, signal and image utilities. The original `batch<T, Arch>` template and
+`vec*` / `mat*` linear-algebra API remain available.
 
-A **header-only C++20 abstraction library for SIMD intrinsics**. Write vectorized code using familiar C++ operators without needing to know intrinsics.
-
-## Features
-
-- **Zero-intrinsic knowledge required**: Write `a + b` instead of `_mm_add_ps(a, b)`
-- **Cross-platform**: Supports x86 (SSE, AVX, AVX2, AVX-512), ARM (NEON, SVE), WebAssembly (SIMD128)
-- **Header-only**: No compilation or installation needed
-- **C++20**: Uses concepts and constraints for type safety
-- **Type-safe**: Compile-time architecture selection
-- **Linear algebra layer**: `vec*` / `mat*` with free-function operations
-
-## Quick Start
+## Start here
 
 ```cpp
-#include "simdette/simdette.hpp"
+#include <simdette/simdette.hpp>
+#include <span>
 
-using f32x4 = simdette::batch<float, simdette::default_arch>;
-
-f32x4 a{1.0f, 2.0f, 3.0f, 4.0f};
-f32x4 b{5.0f, 6.0f, 7.0f, 8.0f};
-
-f32x4 sum = a + b;          // Element-wise addition
-f32x4 prod = a * b;         // Element-wise multiplication
-f32x4 mask = a < b;         // Comparison (returns mask)
+using namespace simdette;
+using V = batch<std::uint32_t>; // default_arch, selected by compiler target
+auto a = iota<std::uint32_t>();
+auto b = a * 2u + 1u;
+auto m = greater(b, V(3));
+auto c = compress(b, m);       // stable packing, active element count
 ```
 
-## Installation
-
-Simdette is header-only. Simply add the `include/` directory to your include path:
-
-```bash
-g++ -std=c++20 -msse2 -O2 -I./include main.cpp -o main
+```cpp
+std::span<const std::uint8_t> bytes = /* caller-owned data */;
+auto n = simdette::runtime::count_byte(bytes, '\n');
+auto valid = simdette::data::validate_utf8(bytes);
 ```
 
-Or with CMake:
+Build with no dependencies beyond C++20:
 
-```cmake
-add_executable(main main.cpp)
-target_include_directories(main PRIVATE ${CMAKE_SOURCE_DIR}/include)
+```sh
+c++ -std=c++20 -O2 -Iinclude main.cpp -o main
+make check
 ```
 
-## Supported Architectures
+Or install as `Simdette::simdette` with CMake:
 
-| Architecture | Vector Width | Description |
-|--------------|--------------|-------------|
-| **SSE** | 128-bit | Basic SIMD (all x86/x86_64) |
-| **AVX** | 256-bit | Advanced SIMD |
-| **AVX2** | 256-bit | AVX + integer operations |
-| **AVX-512** | 512-bit | Wide vector processing |
-| **NEON** | 128-bit | ARM SIMD |
-| **SVE** | Variable | ARM Scalable Vector Extension |
-| **SIMD128** | 128-bit | WebAssembly SIMD |
-| **Scalar** | 1 | Pure C++ fallback |
-
-## Documentation
-
-- **[User Manual](doc/manual/)**: Complete guide to using Simdette
-- **[Doxygen Docs](doc/doxygen/html/)**: API reference (run `make doc`)
-- **[Examples](examples/)**: Working code examples
-- **[Tests](tests/)**: Test suite
-
-## Building
-
-### Using CMake
-
-```bash
-mkdir build && cd build
-cmake .. -DSIMDETTE_BUILD_TESTS=ON
-make
-ctest
+```sh
+cmake -S . -B build -DSIMDETTE_BUILD_TESTS=ON -DSIMDETTE_BUILD_DOCS=OFF
+cmake --build build
+ctest --test-dir build --output-on-failure
+cmake --install build --prefix /your/prefix
 ```
 
-### Using Makefile
+## Architecture model
 
-```bash
-make           # Build examples and tests
-make examples  # Build examples only
-make tests     # Build tests only
-make clean     # Clean build artifacts
-```
+| Family | Tags / implementation |
+|---|---|
+| x86 | SSE2, SSE3, SSSE3, SSE4.1/4.2, AVX, AVX2, AVX-512F/BW/DQ/VL; compiler-vector operations plus OS-aware multiversioned byte search/count and CRC32C |
+| ARM | AArch64 NEON; native SVE/SVE2 predicated integer/FP kernels, indexed memory and range SDK |
+| RISC-V | Native RVV m1 length-agnostic integer/FP operations, masks, compression, indexed memory and reductions |
+| WebAssembly | SIMD128 compiler-vector backend |
+| PowerPC | AltiVec / VSX compiler-vector backend |
+| MIPS | MSA compiler-vector backend |
+| LoongArch | LSX / LASX compiler-vector backend |
+| IBM Z | Vector Facility compiler-vector backend |
+| Other targets | Scalar or `fixed_bytes<N>` portable implementation |
 
-### Using Meson
+Architecture tags are always usable. GCC/Clang use compiler vector types for
+enabled fixed-width target ISAs; operations unsupported by an ISA are lowered
+or use the portable lane implementation. Other compilers and explicitly
+disabled architectures use ordinary C++ storage. This is not a claim that
+every operation has a hand-written intrinsic on every architecture.
 
-```bash
-meson setup build
-meson compile -C build
-meson test -C build
-```
+CMake exports **no forced ISA flags**. Choose `-march=native`, explicit target
+flags, `SIMDETTE_FORCE_SCALAR`, or `SIMDETTE_FORCE_PORTABLE` intentionally.
+A binary built globally with an advanced ISA is not necessarily runnable on
+older hardware. See the [architecture manual](docs/manual/architecture-support.md).
 
-## Examples
+## API families
 
-```bash
-# Build examples
-make examples
+- **Core:** all signed/unsigned fixed-width 8/16/32/64-bit integers, float and
+  double; arithmetic, bit operations, comparisons, reductions, insertion,
+  typed masks, bitsets, selection, shifts, rotations, saturating integer math.
+- **Memory:** aligned allocator/vector/array; bounded partial/masked transfers,
+  checked gather/scatter, compression and expansion.
+- **Conversions and rearrangement:** bit-wise casts, lane-preserving numeric
+  conversion, widening/narrowing, binary16/bfloat16, permute, interleave,
+  slides, rotations and byte swapping.
+- **Algorithms:** transform, binary transform, find/count/filter, prefix sums,
+  reduction, mismatch and min/max; bounded tails and stable compaction.
+- **Data processing:** byte classification, search, case conversion, UTF-8
+  checking, hex/base64, CRC32C and endian conversion.
+- **Numeric / signal / image:** FP classification and elementary functions,
+  FMA, complex batches, FIR/dot product, RGBA deinterleave/composition/luma,
+  Mandelbrot and original linear algebra.
+- **Dispatch:** explicit architecture tags, runtime x86/Linux ARM64/RISC-V feature detection,
+  generic dispatch among compiled tags, safe multiversioned byte leaves.
 
-# Run examples
-./example_basics
-./example_math
-./example_dot_product
-./example_mandelbrot
-./example_linalg_vectors
-./example_linalg_matrices
-```
+Read the [native AArch64/RVV guide](docs/manual/native-arm-rvv.md), the [API and contracts](docs/manual/general-simd.md), the
+[architecture guide](docs/manual/architecture-support.md) and
+[verification notes](docs/manual/verification.md).
 
-## Testing
-
-```bash
-# Build and run tests
-make tests
-./test_comprehensive
-
-# Using CTest
-ctest --test-dir build
-```
-
-## Performance
-
-Simdette automatically detects and uses the best available architecture at compile time. For optimal performance:
-
-```bash
-# Use native CPU optimization
-g++ -std=c++20 -march=native -O3 your_code.cpp
-```
-
-## Documentation
-
-Generate documentation:
-
-```bash
-make doc           # Generate HTML docs
-make man           # Generate manpages
-make install-doc   # Install documentation
-```
-
-## License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## Contributing
-
-Contributions are welcome! Please read the [CONTRIBUTING](CONTRIBUTING.md) file for guidelines.
-
-## Support
-
-- **Issues**: [GitHub Issues](https://github.com/your-repo/simdette/issues)
-- **Documentation**: [User Manual](doc/manual/)
-- **API Reference**: [Doxygen Docs](doc/doxygen/html/)
-
-## Acknowledgments
-
-Simdette leverages:
-- LLVM/Clang for compiler detection
-- Modern C++20 features (concepts, constraints)
-- SIMD intrinsics from x86 and ARM architectures
+License: MIT.

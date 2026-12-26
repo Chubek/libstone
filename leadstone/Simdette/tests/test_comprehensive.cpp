@@ -15,8 +15,8 @@
 // ============================================================================
 
 bool test_addition() {
-    using batch_t = simdette::batch<float, simdette::default_arch>;
-    constexpr std::size_t width = simdette::detail::batch_width_v<float, simdette::default_arch>;
+    using batch_t = simdette::batch<float, simdette::avx2>;
+    constexpr std::size_t width = simdette::detail::batch_width_v<float, simdette::avx2>;
     
     batch_t a{1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
     batch_t b{10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f, 70.0f, 80.0f};
@@ -39,8 +39,8 @@ bool test_addition() {
 }
 
 bool test_subtraction() {
-    using batch_t = simdette::batch<float, simdette::default_arch>;
-    constexpr std::size_t width = simdette::detail::batch_width_v<float, simdette::default_arch>;
+    using batch_t = simdette::batch<float, simdette::avx2>;
+    constexpr std::size_t width = simdette::detail::batch_width_v<float, simdette::avx2>;
     
     batch_t a{10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f, 70.0f, 80.0f};
     batch_t b{1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
@@ -63,8 +63,8 @@ bool test_subtraction() {
 }
 
 bool test_multiplication() {
-    using batch_t = simdette::batch<float, simdette::default_arch>;
-    constexpr std::size_t width = simdette::detail::batch_width_v<float, simdette::default_arch>;
+    using batch_t = simdette::batch<float, simdette::avx2>;
+    constexpr std::size_t width = simdette::detail::batch_width_v<float, simdette::avx2>;
     
     batch_t a{2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f};
     batch_t b{3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f};
@@ -87,8 +87,8 @@ bool test_multiplication() {
 }
 
 bool test_division() {
-    using batch_t = simdette::batch<float, simdette::default_arch>;
-    constexpr std::size_t width = simdette::detail::batch_width_v<float, simdette::default_arch>;
+    using batch_t = simdette::batch<float, simdette::avx2>;
+    constexpr std::size_t width = simdette::detail::batch_width_v<float, simdette::avx2>;
     
     batch_t a{10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f, 70.0f, 80.0f};
     batch_t b{2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f};
@@ -115,8 +115,8 @@ bool test_division() {
 // ============================================================================
 
 bool test_comparison() {
-    using batch_t = simdette::batch<float, simdette::default_arch>;
-    constexpr std::size_t width = simdette::detail::batch_width_v<float, simdette::default_arch>;
+    using batch_t = simdette::batch<float, simdette::avx2>;
+    constexpr std::size_t width = simdette::detail::batch_width_v<float, simdette::avx2>;
     
     batch_t a{1.0f, 5.0f, 3.0f, 7.0f, 2.0f, 6.0f, 4.0f, 8.0f};
     batch_t b{4.0f, 2.0f, 3.0f, 8.0f, 5.0f, 3.0f, 4.0f, 1.0f};
@@ -130,8 +130,8 @@ bool test_comparison() {
     
     // Check less-than: [1,0,1,0,1,0,0,1]
     bool lt_ok = (lt_out[0] != 0 && lt_out[1] == 0 && lt_out[2] == 0 && 
-                  lt_out[3] == 0 && lt_out[4] != 0 && lt_out[5] == 0 && 
-                  lt_out[6] == 0 && lt_out[7] != 0);
+                  lt_out[3] != 0 && lt_out[4] != 0 && lt_out[5] == 0 &&
+                  lt_out[6] == 0 && lt_out[7] == 0);
     
     if (!lt_ok) {
         std::cerr << "Less-than comparison failed\n";
@@ -146,7 +146,7 @@ bool test_comparison() {
 // ============================================================================
 
 bool test_reduce() {
-    using batch_t = simdette::batch<float, simdette::default_arch>;
+    using batch_t = simdette::batch<float, simdette::avx2>;
     
     batch_t v{1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
     
@@ -176,18 +176,18 @@ bool test_reduce() {
 // ============================================================================
 
 bool test_integer() {
-    using batch_t = simdette::batch<int32_t, simdette::default_arch>;
-    constexpr std::size_t width = simdette::detail::batch_width_v<int32_t, simdette::default_arch>;
+    using batch_t = simdette::batch<uint32_t, simdette::avx2>;
+    constexpr std::size_t width = simdette::detail::batch_width_v<uint32_t, simdette::avx2>;
     
     batch_t a{1, 2, 3, 4, 5, 6, 7, 8};
     batch_t b{10, 20, 30, 40, 50, 60, 70, 80};
     
     batch_t sum = a + b;
     
-    alignas(32) std::array<int32_t, width> out;
+    alignas(32) std::array<uint32_t, width> out;
     sum.to_array(out.data());
     
-    int32_t expected[] = {11, 22, 33, 44, 55, 66, 77, 88};
+    uint32_t expected[] = {11, 22, 33, 44, 55, 66, 77, 88};
     
     for (std::size_t i = 0; i < width; ++i) {
         if (out[i] != expected[i]) {
@@ -200,17 +200,17 @@ bool test_integer() {
 }
 
 bool test_bitwise() {
-    using batch_t = simdette::batch<int32_t, simdette::default_arch>;
-    constexpr std::size_t width = simdette::detail::batch_width_v<int32_t, simdette::default_arch>;
+    using batch_t = simdette::batch<uint32_t, simdette::avx2>;
+    constexpr std::size_t width = simdette::detail::batch_width_v<uint32_t, simdette::avx2>;
     
-    batch_t a{0xF0F0F0F0, 0x0F0F0F0F, 0xAAAAAAAA, 0x55555555};
-    batch_t b{0x0F0F0F0F, 0xF0F0F0F0, 0x55555555, 0xAAAAAAAA};
+    batch_t a{0xF0F0F0F0u, 0x0F0F0F0F, 0xAAAAAAAAu, 0x55555555};
+    batch_t b{0x0F0F0F0F, 0xF0F0F0F0u, 0x55555555, 0xAAAAAAAAu};
     
     batch_t andv = a & b;
     batch_t orv = a | b;
     batch_t xorv = a ^ b;
     
-    alignas(32) std::array<int32_t, width> and_out, or_out, xor_out;
+    alignas(32) std::array<uint32_t, width> and_out, or_out, xor_out;
     andv.to_array(and_out.data());
     orv.to_array(or_out.data());
     xorv.to_array(xor_out.data());
@@ -229,8 +229,8 @@ bool test_bitwise() {
 // ============================================================================
 
 bool test_memory() {
-    using batch_t = simdette::batch<float, simdette::default_arch>;
-    constexpr std::size_t width = simdette::detail::batch_width_v<float, simdette::default_arch>;
+    using batch_t = simdette::batch<float, simdette::avx2>;
+    constexpr std::size_t width = simdette::detail::batch_width_v<float, simdette::avx2>;
     
     alignas(32) float data[] = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
     
@@ -273,8 +273,8 @@ bool test_memory() {
 // ============================================================================
 
 bool test_math() {
-    using batch_t = simdette::batch<float, simdette::default_arch>;
-    constexpr std::size_t width = simdette::detail::batch_width_v<float, simdette::default_arch>;
+    using batch_t = simdette::batch<float, simdette::avx2>;
+    constexpr std::size_t width = simdette::detail::batch_width_v<float, simdette::avx2>;
     
     batch_t a{-3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f};
     batch_t b{1.0f, 4.0f, 9.0f, 16.0f, 25.0f, 36.0f, 49.0f, 64.0f};
@@ -311,8 +311,8 @@ bool test_math() {
 }
 
 bool test_min_max_clamp() {
-    using batch_t = simdette::batch<float, simdette::default_arch>;
-    constexpr std::size_t width = simdette::detail::batch_width_v<float, simdette::default_arch>;
+    using batch_t = simdette::batch<float, simdette::avx2>;
+    constexpr std::size_t width = simdette::detail::batch_width_v<float, simdette::avx2>;
     
     batch_t a{1.0f, 5.0f, 3.0f, 7.0f, 2.0f, 6.0f, 4.0f, 8.0f};
     batch_t b{4.0f, 2.0f, 6.0f, 1.0f, 5.0f, 3.0f, 8.0f, 0.0f};
@@ -340,7 +340,7 @@ bool test_min_max_clamp() {
 // ============================================================================
 
 bool test_predicates() {
-    using batch_t = simdette::batch<float, simdette::default_arch>;
+    using batch_t = simdette::batch<float, simdette::avx2>;
     
     batch_t v_all{1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
     batch_t v_any{1.0f, 0.0f, 3.0f, 0.0f, 5.0f, 0.0f, 7.0f, 0.0f};

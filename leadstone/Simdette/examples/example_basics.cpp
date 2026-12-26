@@ -38,7 +38,7 @@ int main() {
     std::cout << "1. Batch Creation\n";
     std::cout << "-----------------\n";
 
-    using f32x4 = simdette::batch<float, simdette::default_arch>;
+    using f32x4 = simdette::batch<float, simdette::sse>;
 
     // Default constructor (uninitialized)
     f32x4 a_default;
@@ -200,14 +200,14 @@ int main() {
     std::cout << "------------------------\n";
 
     // Double precision
-    using f64x2 = simdette::batch<double, simdette::default_arch>;
+    using f64x2 = simdette::batch<double, simdette::sse>;
     f64x2 d{1.5, 2.5};
     alignas(32) std::array<double, 2> d_data;
     d.to_array(d_data.data());
     std::cout << "Double batch: [" << d_data[0] << ", " << d_data[1] << "]\n";
 
     // Integer types
-    using i32x4 = simdette::batch<int32_t, simdette::default_arch>;
+    using i32x4 = simdette::batch<int32_t, simdette::sse>;
     i32x4 i{1, 2, 3, 4};
     alignas(32) std::array<int32_t, 4> i_data;
     i.to_array(i_data.data());

@@ -15,8 +15,8 @@ bool test_sqrt() {
         ref[i] = std::sqrt(a[i]);
     }
 
-    using batch_t = simdette::batch<float, simdette::default_arch>;
-    constexpr std::size_t width = simdette::detail::batch_width_v<float, simdette::default_arch>;
+    using batch_t = simdette::batch<float, simdette::sse>;
+    constexpr std::size_t width = simdette::detail::batch_width_v<float, simdette::sse>;
     std::size_t blocks = N / width;
 
     for (std::size_t block = 0; block < blocks; ++block) {
@@ -40,7 +40,7 @@ bool test_abs() {
     std::vector<float> a{-1.0f, 2.0f, -3.0f, 4.0f};
     std::vector<float> ref{1.0f, 2.0f, 3.0f, 4.0f};
 
-    using batch_t = simdette::batch<float, simdette::default_arch>;
+    using batch_t = simdette::batch<float, simdette::sse>;
     batch_t va(a.data());
     batch_t vr = simdette::abs(va);
     alignas(16) std::array<float, 4> res{};

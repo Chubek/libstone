@@ -1,6 +1,8 @@
 #include "simdette/math/linalg.hpp"
 
-#include "AzmaTest/AzmaFuzz.h"
+#include <random>
+#include <string_view>
+#include <vector>
 
 #include <array>
 #include <cmath>
@@ -47,7 +49,7 @@ constexpr float kTol = 2.0e-3F;
     };
 }
 
-[[nodiscard]] AzmaStatus fuzz_target(void*, const uint8_t* data, std::size_t size) {
+[[nodiscard]] bool fuzz_target( const uint8_t* data, std::size_t size) {
     const simdette::fvec3 v = load_vec3(data, size, 0);
     const simdette::fvec3 w = load_vec3(data, size, 9);
 
@@ -55,13 +57,13 @@ constexpr float kTol = 2.0e-3F;
     const float dd = simdette::dot(v, v);
 
     if (l2 < -1.0e-4F || !approx(l2, dd, 1.0e-3F)) {
-        return AZMA_STATUS_ERROR;
+        return false;
     }
 
     const simdette::fvec3 vn = simdette::normalize(v);
     if (simdette::length(v) > 1.0e-4F) {
         if (!approx(simdette::length(vn), 1.0F, 2.0e-3F)) {
-            return AZMA_STATUS_ERROR;
+            return false;
         }
     }
 
@@ -70,7 +72,7 @@ constexpr float kTol = 2.0e-3F;
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c) {
             if (!approx(tt(r, c), m(r, c), 1.0e-4F)) {
-                return AZMA_STATUS_ERROR;
+                return false;
             }
         }
     }
@@ -78,7 +80,7 @@ constexpr float kTol = 2.0e-3F;
     const simdette::fmat3 id = simdette::fmat3::identity();
     const simdette::fvec3 idv = id * w;
     if (!approx(idv.x, w.x, 1.0e-5F) || !approx(idv.y, w.y, 1.0e-5F) || !approx(idv.z, w.z, 1.0e-5F)) {
-        return AZMA_STATUS_ERROR;
+        return false;
     }
 
     const float det = simdette::determinant(m);
@@ -87,32 +89,25 @@ constexpr float kTol = 2.0e-3F;
         const simdette::fmat3 maybe_i = inv * m;
         if (!approx(maybe_i(0, 0), 1.0F, 8.0e-2F) || !approx(maybe_i(1, 1), 1.0F, 8.0e-2F)
             || !approx(maybe_i(2, 2), 1.0F, 8.0e-2F)) {
-            return AZMA_STATUS_ERROR;
+            return false;
         }
     }
 
-    return AZMA_STATUS_OK;
+    return true;
 }
 
 } // namespace
 
 int main() {
-    const std::array<AzmaFuzzInput, 4> corpus = {
-        azma_fuzz_input_from_cstr(""),
-        azma_fuzz_input_from_cstr("vector"),
-        azma_fuzz_input_from_cstr("matrix-invariant"),
-        azma_fuzz_input_from_cstr("\x00\x01\x02\x7F\xFF"),
-    };
-
-    AzmaFuzzOptions opt = azma_fuzz_options_default();
-    opt.iterations = 5000;
-    opt.max_input_size = 128;
-    opt.stop_on_failure = 1;
-
-    AzmaFuzzStats stats{};
-    const AzmaStatus st = azma_fuzz_run(&fuzz_target, nullptr, corpus.data(), corpus.size(), &opt, &stats);
-
-    azma_fuzz_print_stats(stdout, &stats);
-
-    return (st == AZMA_STATUS_OK) ? 0 : 1;
+    const std::array<std::string_view,4> corpus{"","vector","matrix-invariant",std::string_view("\x00\x01\x02\x7F\xFF",5)};
+    for(auto input:corpus)if(!fuzz_target(reinterpret_cast<const uint8_t*>(input.data()),input.size()))return 1;
+    std::mt19937 rng(0x53494d44u);
+    std::array<uint8_t,128> input{};
+    for(unsigned i=0;i<5000;++i){
+        std::size_t n=rng()%129;
+        for(std::size_t j=0;j<n;++j)input[j]=static_cast<uint8_t>(rng());
+        if(!fuzz_target(input.data(),n)){std::fprintf(stderr,"linalg invariant failed at seed iteration %u\n",i);return 1;}
+    }
+    std::puts("linalg invariants: 5004 cases passed");
+    return 0;
 }

@@ -7,7 +7,7 @@
 bool test_load_aligned() {
     alignas(32) std::vector<float> data{1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
 
-    using batch_t = simdette::batch<float, simdette::default_arch>;
+    using batch_t = simdette::batch<float, simdette::avx2>;
     batch_t v = batch_t::load_aligned(data.data());
 
     alignas(32) std::array<float, 8> out{};
@@ -26,7 +26,7 @@ bool test_load_aligned() {
 bool test_load_unaligned() {
     std::vector<float> data{1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
 
-    using batch_t = simdette::batch<float, simdette::default_arch>;
+    using batch_t = simdette::batch<float, simdette::avx2>;
     batch_t v = batch_t::load_unaligned(data.data());
 
     alignas(32) std::array<float, 8> out{};
@@ -46,7 +46,7 @@ bool test_store() {
     alignas(32) std::vector<float> src{1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
     alignas(32) std::vector<float> dst(8, 0.0f);
 
-    using batch_t = simdette::batch<float, simdette::default_arch>;
+    using batch_t = simdette::batch<float, simdette::avx2>;
     batch_t v = batch_t::load_aligned(src.data());
     v.store_aligned(dst.data());
 

@@ -41,7 +41,7 @@ void print_batch(const simdette::batch<T, Arch>& v, const char* name,
 int main() {
     std::cout << "=== Simdette Math Functions ===\n\n";
 
-    using f32x4 = simdette::batch<float, simdette::default_arch>;
+    using f32x4 = simdette::batch<float, simdette::avx2>;
 
     // ========================================================================
     // 1. Elementary Functions
@@ -212,9 +212,7 @@ int main() {
     // 8. Performance Note
     // ========================================================================
     std::cout << "=== Math Functions Complete ===\n";
-    std::cout << "\nNote: Math functions are implemented using\n";
-    std::cout << "table lookup or polynomial approximation\n";
-    std::cout << "for performance on SIMD architectures.\n";
+    std::cout << "Note: General transcendental functions use the platform libm.\n";
 
     return 0;
 }

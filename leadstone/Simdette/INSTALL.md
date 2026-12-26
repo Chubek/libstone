@@ -1,32 +1,18 @@
-# Installing Simdette
+# Installation
 
-Simdette is a **header-only** C++20 library. No installation is required.
+Include `include/` on your C++20 compiler include path, or install all headers:
 
-## Requirements
-
-- C++20-capable compiler (GCC 10+, Clang 12+, MSVC 2022+)
-- CMake 3.20+ (optional, for examples/tests)
-
-## Usage
-
-Add the `include/` directory to your include path:
-
-```bash
-g++ -std=c++20 -msse2 -O2 -I./include main.cpp -o main
+```sh
+cmake -S . -B build -DSIMDETTE_BUILD_DOCS=OFF
+cmake --install build --prefix "$HOME/.local"
 ```
 
-Or with CMake:
+An installed project can use:
 
 ```cmake
-add_executable(main main.cpp)
-target_include_directories(main PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+find_package(Simdette CONFIG REQUIRED)
+target_link_libraries(my_target PRIVATE Simdette::simdette)
 ```
 
-## Supported Architectures
-
-- x86: SSE, AVX, AVX2, AVX-512
-- ARM: NEON, SVE
-- WebAssembly: SIMD128
-- Scalar fallback (default)
-
-Select via compiler flags (e.g., `-mavx2`, `-msse2`, `-mneon`).
+The exported interface does not force any ISA. Use your own compiler flags.
+The installation automatically includes every header in the SDK.

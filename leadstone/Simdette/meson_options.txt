@@ -1,0 +1,2 @@
+option('build_tests', type: 'boolean', value: false, description: 'Build tests')
+option('install_headers', type: 'boolean', value: true, description: 'Install all Simdette headers')

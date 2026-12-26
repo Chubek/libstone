@@ -1,45 +1,33 @@
-# ============================================================================
-# Simdette Ninja Build Configuration
-# ============================================================================
-
-# Variables
-cxx = g++
-cflags = -std=c++20 -O3 -Wall -Wextra -march=native
-includes = -I./include
-
-# Rules
+# ninja -f ninja.build; use CMake or Make for complete build and installation.
+cxx = c++
+cflags = -std=c++20 -O2 -Wall -Wextra -Iinclude
 rule compile
-  command = $cxx $cflags $includes -c $in -o $out
+  command = $cxx $cflags $in -o $out
   description = CXX $out
-
-rule link
-  command = $cxx $cflags -o $out $in
-  description = LINK $out
-
-rule run_test
-  command = $out
-  description = RUNNING $out
-
-# Sources
-examples = examples/example_basics.cpp examples/example_math.cpp examples/example_dot_product.cpp examples/example_mandelbrot.cpp
-tests = tests/test_addition.cpp tests/test_math.cpp tests/test_memory_load.cpp tests/test_comprehensive.cpp tests/test_traits.cpp
-
-# Build all
-build examples: phony $(examples:.cpp=.exe)
-build tests: phony $(tests:.cpp=.exe)
-
-# Examples
-build example_basics.exe: compile examples/example_basics.cpp
-build example_math.exe: compile examples/example_math.cpp
-build example_dot_product.exe: compile examples/example_dot_product.cpp
-build example_mandelbrot.exe: compile examples/example_mandelbrot.cpp
-
-# Tests
+rule check
+  command = ./$in && touch $out
+  description = TEST $in
 build test_addition.exe: compile tests/test_addition.cpp
+build .test_addition: check test_addition.exe
 build test_math.exe: compile tests/test_math.cpp
+build .test_math: check test_math.exe
 build test_memory_load.exe: compile tests/test_memory_load.cpp
+build .test_memory_load: check test_memory_load.exe
+build test_linalg_vectors.exe: compile tests/test_linalg_vectors.cpp
+build .test_linalg_vectors: check test_linalg_vectors.exe
+build test_linalg_matrices.exe: compile tests/test_linalg_matrices.cpp
+build .test_linalg_matrices: check test_linalg_matrices.exe
+build test_linalg_fuzz.exe: compile tests/test_linalg_fuzz.cpp
+build .test_linalg_fuzz: check test_linalg_fuzz.exe
 build test_comprehensive.exe: compile tests/test_comprehensive.cpp
+build .test_comprehensive: check test_comprehensive.exe
 build test_traits.exe: compile tests/test_traits.cpp
-
-# Run tests
-build run_tests: run_test test_comprehensive.exe | examples
+build .test_traits: check test_traits.exe
+build test_portable_simd.exe: compile tests/test_portable_simd.cpp
+build .test_portable_simd: check test_portable_simd.exe
+build test_native_arm_rvv.exe: compile tests/test_native_arm_rvv.cpp
+build .test_native_arm_rvv: check test_native_arm_rvv.exe
+build test_runtime_arm_rvv.exe: compile tests/test_runtime_arm_rvv.cpp
+build .test_runtime_arm_rvv: check test_runtime_arm_rvv.exe
+build tests: phony .test_addition .test_math .test_memory_load .test_linalg_vectors .test_linalg_matrices .test_linalg_fuzz .test_comprehensive .test_traits .test_portable_simd .test_native_arm_rvv .test_runtime_arm_rvv
+default tests
