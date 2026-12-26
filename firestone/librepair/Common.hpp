@@ -35,4 +35,11 @@ inline SearchLimits provider_limits(SearchLimits limits, std::size_t remaining) 
     limits.maximum_results = std::min(limits.maximum_results, remaining);
     return limits;
 }
+namespace detail {
+inline bool concrete_fix(const diag::FixIt& fix) {
+    return !fix.explanation.empty() && !fix.edits.empty() &&
+           diag::valid_applicability(fix.applicability) &&
+           fix.applicability != diag::Applicability::HasPlaceholders;
+}
+} // namespace detail
 } // namespace firestone::repair

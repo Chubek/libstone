@@ -41,11 +41,12 @@ inline void array(std::ostream& out, const Range& items, Render render) {
     for (const auto& item : items) { if (!first) out << ','; first = false; render(item); }
     out << ']';
 }
-inline void span(std::ostream& out, const SourceManager& sources, const std::optional<SourceSpan>& location) {
+inline void span(std::ostream& out, const SourceManager& sources, const std::optional<SourceSpan>& location,
+                 bool resolve_location = true) {
     if (!location) { out << "null"; return; }
     out << "{\"file\":"; quote(out, location->file);
     out << ",\"begin\":" << location->begin << ",\"end\":" << location->end;
-    if (sources.valid(*location)) {
+    if (resolve_location && sources.valid(*location)) {
         auto loc = sources.locate(*location);
         out << ",\"line\":" << loc.line << ",\"byte_column\":" << loc.byte_column;
     }
@@ -57,10 +58,10 @@ inline void information(std::ostream& out, const SourceManager& sources, const I
 }
 inline void fixit(std::ostream& out, const SourceManager& sources, const FixIt& fix) {
     out << "{\"explanation\":"; quote(out, fix.explanation);
-    out << ",\"applicability\":"; quote(out, applicability_name(fix.applicability));
+    out << ",\"applicability\":"; quote(out, rendered_applicability(fix.applicability));
     out << ",\"edits\":";
     array(out, fix.edits, [&](const TextEdit& edit) {
-        out << "{\"span\":"; span(out, sources, edit.span);
+        out << "{\"span\":"; span(out, sources, edit.span, matches_edit_source(sources, edit));
         out << ",\"revision\":" << edit.revision << ",\"expected\":"; quote(out, edit.expected);
         out << ",\"replacement\":"; quote(out, edit.replacement); out << '}';
     });

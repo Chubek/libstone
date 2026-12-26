@@ -3,7 +3,6 @@
 
 namespace firestone::sema {
 
-using EffectSummaryMap = std::map<std::string, std::set<Effect>>;
 using FunctionBodies = std::map<std::string, std::reference_wrapper<const ir::ControlFlowGraph>>;
 
 // Includes all blocks conservatively. Internal bodies take precedence over
@@ -11,39 +10,41 @@ using FunctionBodies = std::map<std::string, std::reference_wrapper<const ir::Co
 inline EffectSummaryMap summarize_transitive_effects(const FunctionBodies& bodies,
                                                       const EffectSummaryMap& external = {}) {
     EffectSummaryMap summary = external;
-    std::map<std::string, std::set<std::string>> edges;
-    const std::set<Effect> unknown{Effect::Read, Effect::Write, Effect::Call};
+    std::map<std::string, std::set<std::string>> callers;
+    std::set<std::string> pending;
     for (const auto& item : bodies) {
-        auto& direct = summary[item.first];
+        const auto& [name, body] = item;
+        auto& direct = summary[name];
         direct.clear();
-        const auto& cfg = item.second.get();
-        for (auto b : cfg.blocks()) for (const auto& i : cfg.block(b).instructions) {
-            if (i.opcode == ir::Opcode::Load) direct.insert(Effect::Read);
-            else if (i.opcode == ir::Opcode::Store) direct.insert(Effect::Write);
-            else if (i.opcode == ir::Opcode::Call) {
-                if (bodies.count(i.annotation)) edges[item.first].insert(i.annotation);
-                else {
-                    auto ext = external.find(i.annotation);
-                    const auto& effects = ext == external.end() ? unknown : ext->second;
+        const auto& cfg = body.get();
+        for (auto block : cfg.blocks()) {
+            for (const auto& instruction : cfg.block(block).instructions) {
+                const auto& callee = instruction.annotation;
+                if (instruction.opcode == ir::Opcode::Call && !callee.empty() && bodies.count(callee)) {
+                    if (callee != name) callers[callee].insert(name);
+                } else {
+                    auto effects = detail::instruction_effects(instruction, external);
                     direct.insert(effects.begin(), effects.end());
                 }
             }
         }
+        if (!direct.empty()) pending.insert(name);
     }
-    bool changed;
-    do {
-        changed = false;
-        for (const auto& item : edges) {
-            auto& target = summary.at(item.first);
-            for (const auto& callee : item.second) {
-                const auto& source = summary.at(callee);
-                if (&target == &source) continue;
-                auto size = target.size();
-                target.insert(source.begin(), source.end());
-                changed |= size != target.size();
-            }
+
+    // Visit callers only when a callee has acquired effects to propagate.
+    while (!pending.empty()) {
+        const auto callee = *pending.begin();
+        pending.erase(pending.begin());
+        auto dependents = callers.find(callee);
+        if (dependents == callers.end()) continue;
+        const auto& source = summary.at(callee);
+        for (const auto& caller : dependents->second) {
+            auto& target = summary.at(caller);
+            auto size = target.size();
+            target.insert(source.begin(), source.end());
+            if (size != target.size()) pending.insert(caller);
         }
-    } while (changed);
+    }
     return summary;
 }
 

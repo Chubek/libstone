@@ -19,15 +19,22 @@ struct SignedRange {
     bool contains(std::int64_t value) const { return minimum <= value && value <= maximum; }
 };
 
+namespace detail {
+inline bool is_checked_integer_opcode(ir::Opcode opcode) {
+    using ir::Opcode;
+    return opcode == Opcode::Add || opcode == Opcode::Sub || opcode == Opcode::Mul ||
+           opcode == Opcode::Div || opcode == Opcode::Mod || opcode == Opcode::Neg ||
+           opcode == Opcode::Shl || opcode == Opcode::Shr;
+}
+} // namespace detail
+
 // No intermediate overflowing signed operation is evaluated. Shl rejects negative
 // inputs; Shr uses arithmetic (sign-extending) semantics independent of the host.
 inline CheckedInteger checked_integer(ir::Opcode opcode, std::int64_t a, std::int64_t b = 0, unsigned bits = 64) {
     SignedRange range(bits);
     const auto min = range.minimum, max = range.maximum;
     auto failure = [](ArithmeticError error) { return CheckedInteger{{}, error}; };
-    if (opcode != ir::Opcode::Add && opcode != ir::Opcode::Sub && opcode != ir::Opcode::Mul &&
-        opcode != ir::Opcode::Div && opcode != ir::Opcode::Mod && opcode != ir::Opcode::Neg &&
-        opcode != ir::Opcode::Shl && opcode != ir::Opcode::Shr) return failure(ArithmeticError::Unsupported);
+    if (!detail::is_checked_integer_opcode(opcode)) return failure(ArithmeticError::Unsupported);
     const bool shift = opcode == ir::Opcode::Shl || opcode == ir::Opcode::Shr;
     const bool unary = opcode == ir::Opcode::Neg;
     if (!range.contains(a) || (!shift && !unary && !range.contains(b))) return failure(ArithmeticError::Overflow);
@@ -71,16 +78,39 @@ inline ir::Diagnostics check_overflow(const ir::Instruction& instruction) {
         else if (bits > 64) ir::diagnose(result, "integer.width", "integer width above 64 is unsupported");
         else if (operand.type == ir::Type::boolean()) {
             if (operand.integer != 0 && operand.integer != 1) ir::diagnose(result, "integer.range", "boolean literal is outside zero/one");
-        } else if (bits <= 64 && !SignedRange(bits).contains(operand.integer)) ir::diagnose(result, "integer.range", "integer literal exceeds its signed width");
+        } else if (!SignedRange(bits).contains(operand.integer)) ir::diagnose(result, "integer.range", "integer literal exceeds its signed width");
     }
-    if (instruction.type.kind != ir::TypeKind::Integer || !instruction.type.bits || instruction.type.bits > 64 || instruction.operands.empty()) return result;
-    if (instruction.operands[0].kind != ir::OperandKind::Integer) return result;
-    const bool unary = instruction.opcode == ir::Opcode::Neg;
-    if (!unary && (instruction.operands.size() != 2 || instruction.operands[1].kind != ir::OperandKind::Integer)) return result;
-    auto checked = checked_integer(instruction.opcode, instruction.operands[0].integer, unary ? 0 : instruction.operands[1].integer, instruction.type.bits);
-    if (checked.error == ArithmeticError::Overflow) ir::diagnose(result, "integer.overflow", "constant arithmetic exceeds its signed width");
-    if (checked.error == ArithmeticError::DivisionByZero) ir::diagnose(result, "integer.divzero", "constant divisor is zero");
-    if (checked.error == ArithmeticError::InvalidShift) ir::diagnose(result, "integer.shift", "constant shift is invalid");
+
+    using ir::Opcode;
+    const auto opcode = instruction.opcode;
+    const auto& type = instruction.type;
+    const bool unary = opcode == Opcode::Neg;
+    if (!detail::is_checked_integer_opcode(opcode) || type.kind != ir::TypeKind::Integer ||
+        !type.bits || type.bits > 64 || type == ir::Type::boolean() ||
+        instruction.operands.size() != (unary ? 1u : 2u)) return result;
+
+    const SignedRange range(type.bits);
+    auto constant = [&](std::size_t n) -> std::optional<std::int64_t> {
+        const auto& operand = instruction.operands[n];
+        if (operand.kind == ir::OperandKind::Integer && operand.type == type && range.contains(operand.integer))
+            return operand.integer;
+        return std::nullopt;
+    };
+    const auto left = constant(0);
+    const auto right = unary ? std::optional<std::int64_t>{0} : constant(1);
+    auto error = ArithmeticError::None;
+    if (left && right) {
+        error = checked_integer(opcode, *left, *right, type.bits).error;
+    } else if ((opcode == Opcode::Div || opcode == Opcode::Mod) && right && *right == 0) {
+        error = ArithmeticError::DivisionByZero;
+    } else if ((opcode == Opcode::Shl || opcode == Opcode::Shr) &&
+               ((right && (*right < 0 || *right >= type.bits)) || (opcode == Opcode::Shl && left && *left < 0))) {
+        error = ArithmeticError::InvalidShift;
+    }
+
+    if (error == ArithmeticError::Overflow) ir::diagnose(result, "integer.overflow", "constant arithmetic exceeds its signed width");
+    if (error == ArithmeticError::DivisionByZero) ir::diagnose(result, "integer.divzero", "constant divisor is zero");
+    if (error == ArithmeticError::InvalidShift) ir::diagnose(result, "integer.shift", "constant shift operand is invalid");
     return result;
 }
 

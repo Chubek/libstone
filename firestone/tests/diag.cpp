@@ -183,6 +183,10 @@ void adapters() {
     state.source = "a";
     action.patch = LRTokenPatch{1, 1, {}};
     CHECK(from_lr(state, action, source, "example")->information.size() == 1);
+    action = {LRDiagSeverity::patch, "", LRBytePatch{1, 1, ";"}, ""};
+    CHECK(!from_lr(state, action, source, "example"));
+    action.suggestion = "insert a token";
+    CHECK(from_lr(state, action, source, "example")->fixes.size() == 1);
 }
 RepairValidator parser_validator() {
     using namespace firestone::lr;
@@ -259,6 +263,44 @@ RepairReport repairs(SourceManager& source, const Diagnostic& d) {
     CHECK(render_repair(report.candidates[0]).find("validated") != std::string::npos);
     return report;
 }
+void repair_snapshot_consistency() {
+    SourceManager source;
+    source.add("example", "a");
+    source.add("dependency", "original");
+    auto diagnostic = fixture(source);
+    auto candidate = RepairCandidate{"insert", diagnostic.fixes.front(), 1};
+    RepairEngine engine;
+    engine.add_validator("dependency", [&](const auto& before, const auto& after, const auto&, const auto&) {
+        CHECK(before.file("dependency").text() == "original");
+        CHECK(after.file("example").text() == "a;");
+        source.replace("dependency", "changed");
+        CHECK(before.file("dependency").text() == "original");
+        return ValidationEvidence{ValidationStatus::Pass, "passed on original dependency"};
+    });
+    const auto result = engine.apply_repair(source, diagnostic, candidate);
+    CHECK(!result.applied && result.evaluation.state == RepairState::Inconclusive);
+    CHECK(result.evaluation.validation.size() == 1);
+    CHECK(result.evaluation.validation.front().evidence.status == ValidationStatus::Pass);
+    CHECK(source.file("example").text() == "a");
+    CHECK(source.file("dependency").text() == "changed");
+
+    Diagnostic edit_only{"edit", Severity::Info, "edit"};
+    edit_only.fix(candidate.proposal);
+    SourceManager equivalent;
+    equivalent.add("example", "a");
+    CHECK(render_json(edit_only, equivalent).find("\"byte_column\":2") != std::string::npos);
+    equivalent.replace("example", "\na");
+    const auto stale_json = render_json(edit_only, equivalent);
+    CHECK(stale_json.find("\"begin\":1,\"end\":1") != std::string::npos);
+    CHECK(stale_json.find("\"byte_column\"") == std::string::npos);
+    CHECK(render_text(edit_only, equivalent).find("example:[bytes 1,1)") != std::string::npos);
+
+    candidate.proposal.applicability = static_cast<Applicability>(255);
+    RepairReport malformed;
+    malformed.candidates.push_back(engine.validate(source, diagnostic, candidate));
+    CHECK(malformed.candidates.front().state == RepairState::Rejected);
+    CHECK(render_json(malformed, source).find("\"applicability\":\"invalid\"") != std::string::npos);
+}
 }
 
 int main(int argc, char** argv) {
@@ -275,6 +317,7 @@ int main(int argc, char** argv) {
         source_and_edits();
         engine_and_rendering();
         adapters();
+        repair_snapshot_consistency();
         return 0;
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

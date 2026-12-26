@@ -18,8 +18,7 @@ inline MinimizationResult minimize_repair(const diag::SourceManager& sources, co
     MinimizationResult out;
     auto test = [&](const diag::RepairCandidate& current) -> diag::ValidationStatus {
         if (!consume(out.validation_calls, maximum_calls)) { out.status = SearchStatus::Limit; return diag::ValidationStatus::Unknown; }
-        if (current.id.empty() || current.proposal.explanation.empty() || current.proposal.edits.empty() ||
-            !diag::valid_applicability(current.proposal.applicability) || current.proposal.applicability == diag::Applicability::HasPlaceholders)
+        if (current.id.empty() || !detail::concrete_fix(current.proposal))
             return diag::ValidationStatus::Fail;
         auto preview = diag::preview_fix(sources, current.proposal);
         if (!preview) return diag::ValidationStatus::Fail;

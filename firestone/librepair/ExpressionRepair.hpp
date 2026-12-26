@@ -96,14 +96,13 @@ inline std::optional<Scalar> evaluate(ir::Opcode op, const Scalar& x, const Scal
     }
     }
 }
-} // namespace detail
-
 // Bottom-up, smallest-AST-first enumeration of typed, total-on-examples
 // expressions. Integer arithmetic is checked signed i64; any example trap
 // discards the expression. Observational pruning is optional; when enabled,
 // retain only the cheapest expression for each sample vector AND depth
 // (a deeper cheap expression must not hide a shallower usable one).
-inline SearchReport<Expression> synthesize_expression(const ExpressionTask& task, SearchLimits limits = {}) {
+inline SearchReport<Expression> search_expressions(const ExpressionTask& task, SearchLimits limits,
+                                                    std::string_view unchanged = {}) {
     if (task.examples.empty()) throw std::invalid_argument("expression repair needs examples");
     std::set<std::string> names;
     for (const auto& variable : task.variables)
@@ -123,12 +122,13 @@ inline SearchReport<Expression> synthesize_expression(const ExpressionTask& task
         ops.insert(op);
     }
     SearchReport<Expression> out;
-    const auto maximum_nodes = std::min({task.maximum_nodes, limits.maximum_cost, limits.maximum_work});
-    if (!maximum_nodes || !limits.maximum_depth || !limits.maximum_states || !limits.maximum_results) {
+    const auto maximum_nodes = std::min(task.maximum_nodes, limits.maximum_cost);
+    if (!limits.maximum_work || !limits.maximum_states || !limits.maximum_results) {
         out.status = SearchStatus::Limit; return out;
     }
+    if (!maximum_nodes || !limits.maximum_depth) return out;
     std::vector<std::vector<Expression>> levels(2);
-    std::set<std::tuple<ScalarType, std::size_t, std::vector<Scalar>>> observations;
+    std::set<std::tuple<ScalarType, std::size_t, std::vector<Scalar>, std::string>> observations;
     std::set<std::string> syntax;
     bool limited = false;
     auto charge = [&]() {
@@ -139,13 +139,19 @@ inline SearchReport<Expression> synthesize_expression(const ExpressionTask& task
     auto add = [&](Expression expression) {
         if (expression.depth > limits.maximum_depth) return;
         if (syntax.count(expression.text)) return;
-        if (task.prune_observationally_equivalent &&
-            observations.count({expression.type, expression.depth, expression.observations})) return;
+        if (task.prune_observationally_equivalent) {
+            // A subtree whose spelling occurs in the old source can make
+            // its parent an exact no-op. Do not let it hide a different
+            // spelling with the same observations.
+            auto source_fragment = unchanged.find(expression.text) != std::string_view::npos ?
+                                   expression.text : std::string{};
+            if (!observations.emplace(expression.type, expression.depth, expression.observations,
+                                      std::move(source_fragment)).second) return;
+        }
         if (!consume(out.states, limits.maximum_states)) { limited = true; return; }
         syntax.insert(expression.text);
-        if (task.prune_observationally_equivalent)
-            observations.emplace(expression.type, expression.depth, expression.observations);
-        const bool matches = expression.type == result_type && expression.observations == expected;
+        const bool matches = expression.text != unchanged &&
+                             expression.type == result_type && expression.observations == expected;
         if (matches) {
             if (out.results.size() >= limits.maximum_results) { limited = true; return; }
             out.results.push_back(expression);
@@ -191,6 +197,7 @@ inline SearchReport<Expression> synthesize_expression(const ExpressionTask& task
             } else if (arity == 2) {
                 for (std::size_t i = 1; i < n - 1 && !limited; ++i) {
                     if (!consume(out.work, limits.maximum_work)) { limited = true; break; }
+                    if (levels[n - 1 - i].empty()) continue;
                     for (const auto& a : levels[i]) {
                         for (const auto& b : levels[n - 1 - i]) { build(op, a, &b, nullptr, n); if (limited) break; }
                         if (limited) break;
@@ -200,6 +207,7 @@ inline SearchReport<Expression> synthesize_expression(const ExpressionTask& task
                 for (std::size_t i = 1; i < n - 2 && !limited; ++i) {
                     for (std::size_t j = 1; j < n - 1 - i && !limited; ++j) {
                         if (!consume(out.work, limits.maximum_work)) { limited = true; break; }
+                        if (levels[j].empty() || levels[n - 1 - i - j].empty()) continue;
                         for (const auto& a : levels[i]) {
                             for (const auto& b : levels[j]) {
                                 for (const auto& c : levels[n - 1 - i - j]) { build(op, a, &b, &c, n); if (limited) break; }
@@ -216,6 +224,11 @@ inline SearchReport<Expression> synthesize_expression(const ExpressionTask& task
     out.status = limited ? SearchStatus::Limit : out.results.empty() ? SearchStatus::Exhausted : SearchStatus::Found;
     return out;
 }
+} // namespace detail
+
+inline SearchReport<Expression> synthesize_expression(const ExpressionTask& task, SearchLimits limits = {}) {
+    return detail::search_expressions(task, limits);
+}
 struct ExpressionRepairTask { diag::SourceSpan span; ExpressionTask expression; };
 using ExpressionTaskFactory = std::function<std::optional<ExpressionRepairTask>(const diag::SourceManager&, const diag::Diagnostic&)>;
 inline diag::RepairProvider expression_provider(ExpressionTaskFactory factory, SearchLimits limits = {}) {
@@ -225,8 +238,8 @@ inline diag::RepairProvider expression_provider(ExpressionTaskFactory factory, S
         if (!remaining) return results;
         auto task = factory(sources, diagnostic);
         if (!task || !sources.valid(task->span)) return results;
-        auto report = synthesize_expression(task->expression, provider_limits(limits, remaining));
-        for (auto& expression : report.results) if (expression.text != sources.slice(task->span))
+        auto report = detail::search_expressions(task->expression, provider_limits(limits, remaining), sources.slice(task->span));
+        for (auto& expression : report.results)
             results.push_back(make_candidate(sources, task->span, std::move(expression.text),
                 "expression:" + std::to_string(results.size()), "example-directed expression replacement", expression.nodes));
         return results;

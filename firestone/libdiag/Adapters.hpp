@@ -27,11 +27,13 @@ inline Diagnostic from_ir(const ir::Diagnostic& diagnostic, IRSourceResolver res
 }
 // Parser recovery is not a source edit by default. Byte patches are only
 // offered against a matching source snapshot; token patches require a caller's
-// token-to-source mapping. Silent patches produce no user-visible diagnostic.
+// token-to-source mapping. Silent patches produce no user-visible diagnostic,
+// including legacy patch-only actions without a message or suggestion.
 inline std::optional<Diagnostic> from_lr(const lr::LRDiagState& state, const lr::LRDiagAction& action,
                                          const SourceManager& sources, const FileId& file) {
     using S = lr::LRDiagSeverity;
-    if (action.severity == S::silent_patch) return {};
+    if (action.severity == S::silent_patch ||
+        (action.severity == S::patch && action.message.empty() && action.suggestion.empty())) return {};
     Severity severity = action.severity == S::error ? Severity::Error :
                         action.severity == S::warning ? Severity::Warning : Severity::Info;
     const bool matching = sources.contains(file) &&

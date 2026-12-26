@@ -46,6 +46,7 @@ Pattern choice(Reader&);
 Pattern primary(Reader& r){
     Pattern p;
     if(r.eat("(")){p=choice(r);r.need(")");}
+    else if(r.eat(".")){p={Pattern::Reference,".",{}};}
     else if(r.cur().kind==Token::String){p={Pattern::Literal,r.literal(),{}};}
     else p={Pattern::Reference,r.ident(),{}};
     if(r.eat("*"))p={Pattern::ZeroMore,"",{std::move(p)}};
@@ -63,7 +64,7 @@ Pattern choice(Reader& r){
     while(r.eat("|")||r.eat("/"))p.parts.push_back(seq(r));
     return p.parts.size()==1?std::move(p.parts[0]):std::move(p);
 }
-bool builtin(const std::string& n){return n=="INT"||n=="IDENT"||n=="STRING"||n=="EOF";}
+bool builtin(const std::string& n){return n=="INT"||n=="IDENT"||n=="STRING"||n=="EOF"||n==".";}
 void references(const Pattern& p,const std::unordered_map<std::string,Pattern>& rules){
     if(p.kind==Pattern::Reference&&!builtin(p.text))ensure(rules.count(p.text),"undefined grammar rule "+p.text);
     for(auto& q:p.parts)references(q,rules);
@@ -104,6 +105,10 @@ struct Parser {
         case Pattern::Reference:
             if(builtin(p.text)){
                 if(p.text=="EOF"){ok=t[pos].kind==Token::End;}
+                else if(p.text=="."){
+                    ok=t[pos].kind!=Token::End;
+                    if(ok)++pos;
+                }
                 else {auto k=p.text=="INT"?Token::Number:p.text=="IDENT"?Token::Word:Token::String;ok=t[pos].kind==k;
                     if(ok){out.push_back({p.text,t[pos].text,{},t[pos].offset});++pos;}}
                 if(!ok)miss(p.text);
@@ -125,8 +130,9 @@ struct Parser {
 Grammar Grammar::parse(const std::string& src){
     Reader r(src); Grammar g;
     while(!r.end()){
-        if(r.eat("start")){g.start_=r.ident();r.need(";");continue;}
-        auto id=r.ident();ensure(!builtin(id),"reserved grammar rule "+id);r.need("=");
+        auto id=r.ident();
+        if(id=="start"&&!r.at("=")){g.start_=r.ident();r.need(";");continue;}
+        ensure(!builtin(id),"reserved grammar rule "+id);r.need("=");
         auto p=choice(r);r.need(";");if(g.start_.empty())g.start_=id;
         ensure(g.rules_.emplace(id,std::move(p)).second,"duplicate grammar rule "+id);
     }
@@ -146,13 +152,16 @@ Grammar Grammar::parse(const std::string& src){
     return g;
 }
 Node Grammar::parse_source(const std::string& source,std::size_t limit)const{
+    const auto entry=rules_.find(start_);
+    ensure(entry!=rules_.end(),"missing start grammar rule");
     Parser p{*this,lex(source),0,limit,0,0,{}};Node n{start_,"",{},0};
-    if(!p.match(rules_.at(start_),n.children)||p.t[p.pos].kind!=Token::End){
-        if(p.pos>p.far)p.miss("EOF");
-        std::string msg="syntax error at byte "+std::to_string(p.t[p.far].offset)+": expected";
-        for(auto& e:p.expected)msg+=" "+e;
-        throw Diagnostic(msg);
-    }return n;
+    if(p.match(entry->second,n.children)){
+        if(p.t[p.pos].kind==Token::End)return n;
+        p.miss("EOF");
+    }
+    std::string msg="syntax error at byte "+std::to_string(p.t[p.far].offset)+": expected";
+    for(auto& e:p.expected)msg+=" "+e;
+    throw Diagnostic(msg);
 }
 void print_ast(const Node& n,std::ostream& out,unsigned indent){
     out<<std::string(indent,' ')<<n.rule;if(!n.text.empty())out<<": "<<n.text;out<<'\n';

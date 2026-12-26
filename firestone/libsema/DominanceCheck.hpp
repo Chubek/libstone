@@ -9,28 +9,33 @@ inline ir::Diagnostics check_value_dominance(const ir::ControlFlowGraph& cfg,
                                              const std::set<ir::ValueId>& parameters = {}) {
     UseDefIndex index(cfg, parameters);
     auto out = index.check_unique_definitions();
-    if (cfg.blocks().empty()) return out;
-    auto dom = cfg.dominators();
+    if (index.uses().empty()) return out;
+    const auto dom = cfg.dominators();
+    std::set<std::pair<ir::BlockId, ir::BlockId>> edges;
+    for (const auto& edge : cfg.graph().edges()) {
+        if (edge.kind == ir::EdgeKind::Control) edges.emplace(edge.from, edge.to);
+    }
     for (const auto& item : index.uses()) {
         const auto& defs = index.definitions(item.first);
         for (const auto& use : item.second) {
             if (item.first == ir::invalid_id || defs.empty()) {
-                ir::diagnose(out, "ssa.undefined_use", "value has no definition", use.block, use.instruction);
+                ir::diagnose(out, "ssa.undefined_use", "value " + std::to_string(item.first) + " has no definition",
+                             use.block, use.instruction);
                 continue;
             }
             if (defs.size() != 1 || defs.front().parameter) continue;
             auto at = use.block;
             auto position = use.instruction;
             if (cfg.block(at).instructions[position].opcode == ir::Opcode::Phi) {
-                auto predecessors = cfg.predecessors(at);
-                if (!use.incoming || std::find(predecessors.begin(), predecessors.end(), *use.incoming) == predecessors.end()) continue;
+                if (!use.incoming || !edges.count({*use.incoming, at})) continue;
                 at = *use.incoming;
                 position = cfg.block(at).instructions.size();
                 if (position && ir::is_terminator(cfg.block(at).instructions.back().opcode)) --position;
             }
             const auto& d = defs.front();
             if (!dom.at(at).count(d.block) || (d.block == at && d.instruction >= position))
-                ir::diagnose(out, "ssa.use_dominance", "definition does not dominate use", use.block, use.instruction);
+                ir::diagnose(out, "ssa.use_dominance", "definition of value " + std::to_string(item.first) + " does not dominate use",
+                             use.block, use.instruction);
         }
     }
     return out;

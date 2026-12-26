@@ -19,16 +19,30 @@ inline ir::Diagnostics check_call(const ir::Instruction& instruction, const Func
                                   const std::function<ir::Type(ir::ValueId)>& resolve) {
     ir::Diagnostics result;
     if (instruction.opcode != ir::Opcode::Call) return result;
-    auto found = signatures.find(instruction.annotation);
-    if (found == signatures.end()) { ir::diagnose(result, "call.undefined", "unknown callee: " + instruction.annotation); return result; }
+    const auto found = signatures.find(instruction.annotation);
+    if (instruction.annotation.empty() || found == signatures.end()) {
+        ir::diagnose(result, "call.undefined", instruction.annotation.empty() ?
+                     "call has no callee name" : "unknown callee: " + instruction.annotation);
+        return result;
+    }
     const auto& signature = found->second;
     try { validate_signature(signature); }
     catch (const std::invalid_argument& error) { ir::diagnose(result, "call.signature", error.what()); return result; }
     if (instruction.type != signature.result) ir::diagnose(result, "call.result", "call result type differs from signature");
+    else if (instruction.result.has_value() != (signature.result != ir::Type::void_type()) ||
+             instruction.result == ir::invalid_id)
+        ir::diagnose(result, "call.result", "invalid result register for call signature");
     if (instruction.operands.size() < signature.parameters.size() || (!signature.variadic && instruction.operands.size() != signature.parameters.size()))
         ir::diagnose(result, "call.arity", "call argument count differs from signature");
-    for (std::size_t p = 0; p < std::min(instruction.operands.size(), signature.parameters.size()); ++p)
-        if (ir::operand_type(instruction.operands[p], resolve) != signature.parameters[p]) ir::diagnose(result, "call.type", "call argument type differs from signature");
+    for (std::size_t p = 0; p < instruction.operands.size(); ++p) {
+        const auto& operand = instruction.operands[p];
+        const auto type = operand.kind == ir::OperandKind::Value && operand.value == ir::invalid_id
+                        ? ir::Type{} : ir::operand_type(operand, resolve);
+        const char* error = nullptr;
+        if (!type.valid_value()) error = " has no valid value type";
+        else if (p < signature.parameters.size() && type != signature.parameters[p]) error = " type differs from signature";
+        if (error) ir::diagnose(result, "call.type", "call argument " + std::to_string(p + 1) + error);
+    }
     return result;
 }
 

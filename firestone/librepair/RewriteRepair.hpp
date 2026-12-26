@@ -44,6 +44,7 @@ inline diag::RepairProvider rewrite_provider(RewriteSites sites, std::vector<rew
     if (!sites || !print) throw std::invalid_argument("missing rewrite frontend callback");
     return [sites = std::move(sites), rules = std::move(rules), print = std::move(print), limits]
            (const auto& sources, const auto& diagnostic, std::size_t remaining) {
+        if (!remaining) return std::vector<diag::RepairCandidate>{};
         return repair_rewrites(sources, sites(sources, diagnostic), rules, print, provider_limits(limits, remaining)).results;
     };
 }

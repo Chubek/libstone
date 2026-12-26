@@ -17,6 +17,14 @@ struct TextEdit {
 };
 using TextEdits = std::vector<TextEdit>;
 
+namespace detail {
+inline bool matches_edit_source(const SourceManager& sources, const TextEdit& edit) {
+    if (!sources.valid(edit.span)) return false;
+    const auto& file = sources.file(edit.span.file);
+    return file.revision() == edit.revision && file.matches_snapshot(edit.snapshot);
+}
+} // namespace detail
+
 inline TextEdit make_edit(const SourceManager& sources, SourceSpan span, std::string replacement) {
     auto expected = std::string(sources.slice(span));
     const auto& file = sources.file(span.file);
@@ -44,8 +52,8 @@ struct EditResult {
     explicit operator bool() const { return sources.has_value(); }
 };
 
-// Validate against one unmodified input snapshot, then apply per file from
-// back to front. On failure neither source nor partial edits are returned.
+// Validate against one unmodified input snapshot, then assemble each new
+// buffer in source order. On failure no partial edits are returned.
 inline EditResult preview_edits(const SourceManager& sources, const TextEdits& edits) {
     EditResult out;
     using Code = EditError::Code;
@@ -53,14 +61,15 @@ inline EditResult preview_edits(const SourceManager& sources, const TextEdits& e
     for (std::size_t i = 0; i < edits.size(); ++i) {
         const auto& edit = edits[i];
         if (!sources.valid(edit.span)) { out.errors.push_back({Code::InvalidSpan, i, {}}); continue; }
-        if (sources.file(edit.span.file).revision() != edit.revision) {
+        const auto& file = sources.file(edit.span.file);
+        if (file.revision() != edit.revision) {
             out.errors.push_back({Code::StaleRevision, i, {}}); continue;
         }
-        if (!edit.snapshot || (edit.snapshot != sources.file(edit.span.file).snapshot() &&
-            *edit.snapshot != sources.file(edit.span.file).text())) {
+        if (!file.matches_snapshot(edit.snapshot)) {
             out.errors.push_back({Code::StaleSnapshot, i, {}}); continue;
         }
-        if (sources.slice(edit.span) != std::string_view(edit.expected)) {
+        const auto slice = std::string_view(file.text()).substr(edit.span.begin, edit.span.end - edit.span.begin);
+        if (slice != std::string_view(edit.expected)) {
             out.errors.push_back({Code::ExpectedMismatch, i, {}}); continue;
         }
         if (edit.expected == edit.replacement) {
@@ -74,9 +83,8 @@ inline EditResult preview_edits(const SourceManager& sources, const TextEdits& e
             return std::tie(edits[a].span.begin, edits[a].span.end, a) <
                    std::tie(edits[b].span.begin, edits[b].span.end, b);
         });
-        // Track the preceding edit with the greatest end offset. Reporting
-        // one witness per conflicting edit is sufficient to reject the set.
-        if (ids.empty()) continue;
+        // A preceding edit with the greatest end offset is sufficient to
+        // detect whether the transaction contains any conflict.
         auto active = ids.front();
         for (std::size_t n = 1; n < ids.size(); ++n) {
             auto current = ids[n];
@@ -88,12 +96,17 @@ inline EditResult preview_edits(const SourceManager& sources, const TextEdits& e
     if (!out.errors.empty()) return out;
     SourceManager changed = sources;
     for (const auto& group : groups) {
-        auto text = changed.file(group.first).text();
-        for (auto it = group.second.rbegin(); it != group.second.rend(); ++it) {
-            const auto& edit = edits[*it];
-            text.replace(edit.span.begin, edit.span.end - edit.span.begin, edit.replacement);
+        const auto& original = sources.file(group.first).text();
+        std::string text;
+        std::size_t offset = 0;
+        for (auto index : group.second) {
+            const auto& edit = edits[index];
+            text.append(original, offset, edit.span.begin - offset);
+            text.append(edit.replacement);
+            offset = edit.span.end;
         }
-        if (text == sources.file(group.first).text()) {
+        text.append(original, offset, original.size() - offset);
+        if (text == original) {
             out.errors.push_back({Code::NoChange, group.second.front(), {}});
             return out;
         }

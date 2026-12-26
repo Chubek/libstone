@@ -9,11 +9,13 @@ struct TokenRepairReport : SearchReport<Tokens> {
     bool minimum_cost_known = false;
 };
 
+namespace detail {
 // Breadth-first unit-cost correction over insert/delete/substitute. The
 // recognizer sees complete input, not a local success heuristic. All lower
 // layers are checked before accepting a repair. This is not CPCT+.
-inline TokenRepairReport repair_tokens(const lr::LRParser& parser, const Tokens& original, Tokens alphabet,
-                                       SearchLimits limits = {}) {
+template<class Accept>
+TokenRepairReport search_tokens(const lr::LRParser& parser, const Tokens& original, Tokens alphabet,
+                                SearchLimits limits, Accept accept) {
     TokenRepairReport report;
     const auto& grammar = parser.table().grammar();
     lr::validateInput(grammar, original); lr::validateInput(grammar, alphabet);
@@ -36,6 +38,7 @@ inline TokenRepairReport repair_tokens(const lr::LRParser& parser, const Tokens&
             }
             if (!parser.accepts(tokens)) continue;
             if (!depth) { report.status = SearchStatus::AlreadyValid; report.edit_cost = 0; report.minimum_cost_known = true; return report; }
+            if (!accept(tokens)) continue;
             report.edit_cost = depth;
             report.minimum_cost_known = true; // all strictly cheaper layers were complete
             if (report.results.size() >= limits.maximum_results) {
@@ -77,6 +80,12 @@ inline TokenRepairReport repair_tokens(const lr::LRParser& parser, const Tokens&
         layer = std::move(next);
     }
 }
+} // namespace detail
+
+inline TokenRepairReport repair_tokens(const lr::LRParser& parser, const Tokens& original, Tokens alphabet,
+                                       SearchLimits limits = {}) {
+    return detail::search_tokens(parser, original, std::move(alphabet), limits, [](const Tokens&) { return true; });
+}
 
 // The frontend owns a concrete rendering of the whole repair region. It
 // must preserve token payloads/trivia as needed; recognition of token kinds
@@ -95,12 +104,18 @@ inline diag::RepairProvider token_provider(lr::LRParser parser, TokenTaskFactory
         if (!remaining) return out;
         auto task = task_factory(sources, diagnostic);
         if (!task || !task->render || !sources.valid(task->region)) return out;
-        auto report = repair_tokens(parser, task->original, task->alphabet, provider_limits(limits, remaining));
+        auto bounded = provider_limits(limits, remaining);
+        const auto original_text = sources.slice(task->region);
         std::set<std::string> rendered;
-        for (const auto& tokens : report.results) {
+        std::vector<std::string> replacements;
+        auto report = detail::search_tokens(parser, task->original, std::move(task->alphabet), bounded, [&](const Tokens& tokens) {
             auto text = task->render(tokens);
-            if (!text || *text == sources.slice(task->region) || !rendered.insert(*text).second) continue;
-            out.push_back(make_candidate(sources, task->region, std::move(*text), "token:" + std::to_string(out.size()),
+            if (!text || *text == original_text || !rendered.insert(*text).second) return false;
+            if (replacements.size() < bounded.maximum_results) replacements.push_back(std::move(*text));
+            return true;
+        });
+        for (auto& replacement : replacements) {
+            out.push_back(make_candidate(sources, task->region, std::move(replacement), "token:" + std::to_string(out.size()),
                                          "candidate token-sequence correction", *report.edit_cost));
         }
         return out;

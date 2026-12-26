@@ -1,6 +1,8 @@
 #pragma once
 #include "OverflowCheck.hpp"
 #include "../libir/ControlFlowGraph.hpp"
+#include "../libir/CPSGraph.hpp"
+#include "../libir/Typed3AC.hpp"
 #include <cmath>
 
 namespace firestone::sema {
@@ -39,13 +41,44 @@ inline ir::Diagnostics check_literal(const ir::Operand& o, LiteralPolicy policy 
     return out;
 }
 
+inline ir::Diagnostics check_literals(const ir::Instruction& instruction, LiteralPolicy policy = {}) {
+    ir::Diagnostics out;
+    for (const auto& operand : instruction.operands)
+        ir::append_diagnostics(out, check_literal(operand, policy), ir::invalid_id, ir::invalid_id);
+    return out;
+}
+
 inline ir::Diagnostics check_literals(const ir::ControlFlowGraph& cfg, LiteralPolicy policy = {}) {
     ir::Diagnostics out;
     for (auto b : cfg.blocks()) {
         const auto& instructions = cfg.block(b).instructions;
         for (std::size_t n = 0; n < instructions.size(); ++n)
-            for (const auto& operand : instructions[n].operands)
-                ir::append_diagnostics(out, check_literal(operand, policy), b, n);
+            ir::append_diagnostics(out, check_literals(instructions[n], policy), b, n);
+    }
+    return out;
+}
+
+inline ir::Diagnostics check_literals(const ir::Typed3AC& program, LiteralPolicy policy = {}) {
+    ir::Diagnostics out;
+    const auto& instructions = program.instructions();
+    for (std::size_t n = 0; n < instructions.size(); ++n)
+        ir::append_diagnostics(out, check_literals(instructions[n], policy), ir::invalid_id, n);
+    return out;
+}
+
+inline ir::Diagnostics check_literals(const ir::CPSGraph& program, LiteralPolicy policy = {}) {
+    ir::Diagnostics out;
+    for (auto node : program.graph().nodes()) {
+        const auto& continuation = program.continuation(node);
+        for (std::size_t n = 0; n < continuation.bindings.size(); ++n)
+            ir::append_diagnostics(out, check_literals(continuation.bindings[n], policy), node, n);
+        if (!continuation.tail) continue;
+        const auto& tail = *continuation.tail;
+        if (tail.value)
+            ir::append_diagnostics(out, check_literal(*tail.value, policy), node, ir::invalid_id);
+        for (const auto& arguments : tail.arguments)
+            for (const auto& argument : arguments)
+                ir::append_diagnostics(out, check_literal(argument, policy), node, ir::invalid_id);
     }
     return out;
 }

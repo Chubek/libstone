@@ -62,6 +62,21 @@ struct Eval {
         }return true;
     }
 };
+
+void run_reference(const Machine& m,const Program& p,State& s,Word budget,const Observer& observer){
+    Eval eval{s,{}};
+    while(begin_step(s,p.code.size(),budget)){
+        const Op& op=p.code[s.pc];const auto& ins=m.instructions[op.code];
+        if(observer)observer(s,op);
+        try{
+            auto before=s.sp;start_effect(s,ins.take,ins.give);
+            eval.vars.resize(ins.locals);
+            std::copy(op.args.begin(),op.args.end(),eval.vars.begin());
+            if(eval.block(ins.body))throw Fault{Error::Internal};
+            check_effect(s,before,ins.take,ins.give);
+        }catch(const Fault& f){fail(s,f.code);}
+    }
+}
 }
 Runtime::Runtime(const Machine& m):stack_(m.stack_cap),slots_(m.slots_cap),memory_(m.memory_cap),machine_id_(m.fingerprint()){
     state_.stack=stack_.data();state_.slots=slots_.data();state_.memory=memory_.data();
@@ -79,16 +94,49 @@ std::string Runtime::describe()const{
     std::ostringstream s;s<<"status="<<status_name(state_.status)<<" result="<<signed_word(state_.result)<<" pc="<<state_.pc<<" steps="<<state_.steps<<" stack="<<state_.sp<<" error="<<error_name(state_.error);return s.str();
 }
 void interpret(const Machine& m,const Program& p,Runtime& runtime,Word budget,Observer observer){
-    verify(m,p);detail::ensure(runtime.machine_id()==m.fingerprint(),"runtime machine mismatch");auto& s=runtime.state();runtime.resume();
-    while(begin_step(s,p.code.size(),budget)){
-        const Op& op=p.code[s.pc];const auto& ins=m.instructions[op.code];
-        if(observer)observer(s,op);
-        try{
-            auto before=s.sp;start_effect(s,ins.take,ins.give);
-            Eval e{s,std::vector<Word>(ins.locals)};std::copy(op.args.begin(),op.args.end(),e.vars.begin());
-            if(e.block(ins.body))throw Fault{Error::Internal};
-            check_effect(s,before,ins.take,ins.give);
-        }catch(const Fault& f){fail(s,f.code);}
+    verify(m,p);detail::ensure(runtime.machine_id()==m.fingerprint(),"runtime machine mismatch");
+    runtime.resume();
+    run_reference(m,p,runtime.state(),budget,observer);
+}
+ExecutionReport adaptive(const Machine& m,const Program& p,Runtime& r,Word budget,Policy policy){
+    detail::ensure(policy.quantum&&policy.baseline_after<=policy.optimize_after,"invalid JIT policy");
+    detail::ensure(r.machine_id()==m.fingerprint(),"runtime machine mismatch");
+    verify(m,p);
+
+    ExecutionReport report;
+    std::unique_ptr<Jit> baseline,optimized;
+    auto& s=r.state();
+    while(budget&&(s.status==Status::Running||s.status==Status::Yielded)){
+        const Word steps=s.steps;
+        Word quantum=std::min(budget,policy.quantum);
+        Word* tier_steps;
+        if(steps>=policy.optimize_after){
+            if(!optimized){
+                auto options=policy.native;options.optimize=true;
+                optimized=std::make_unique<Jit>(m,p,options);
+            }
+            optimized->run(r,quantum);
+            tier_steps=&report.optimized_steps;
+        }else if(steps>=policy.baseline_after){
+            quantum=std::min(quantum,policy.optimize_after-steps);
+            if(!baseline){
+                auto options=policy.native;options.optimize=false;
+                baseline=std::make_unique<Jit>(m,p,options);
+            }
+            baseline->run(r,quantum);
+            tier_steps=&report.baseline_steps;
+        }else{
+            quantum=std::min(quantum,policy.baseline_after-steps);
+            r.resume();
+            run_reference(m,p,s,quantum,{});
+            tier_steps=&report.interpreted_steps;
+        }
+        const Word used=s.steps-steps;
+        *tier_steps+=used;
+        budget-=used;
+        if(!used)break;
     }
+    if(!budget&&s.status==Status::Running)s.status=Status::Yielded;
+    return report;
 }
 }

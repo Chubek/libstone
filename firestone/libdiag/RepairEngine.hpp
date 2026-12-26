@@ -38,17 +38,19 @@ public:
     }
     RepairEvaluation validate(const SourceManager& sources, const Diagnostic& diagnostic,
                               RepairCandidate candidate, RepairLimits limits = {}) const {
+        const SourceManager original = sources;
         std::size_t calls = 0;
         bool exhausted = false;
-        return evaluate(sources, diagnostic, std::move(candidate), {}, limits, calls, exhausted);
+        return evaluate(original, diagnostic, std::move(candidate), {}, limits, calls, exhausted).evaluation;
     }
     RepairReport repair(const SourceManager& sources, const Diagnostic& diagnostic, RepairLimits limits = {}) const {
+        const SourceManager original = sources;
         RepairReport out;
         for (const auto& provider : providers_) {
             if (out.candidates.size() >= limits.maximum_candidates) { out.candidate_limit_reached = true; break; }
             auto remaining = limits.maximum_candidates - out.candidates.size();
             std::vector<RepairCandidate> proposed;
-            try { proposed = provider.second(sources, diagnostic, remaining); }
+            try { proposed = provider.second(original, diagnostic, remaining); }
             catch (const std::exception& e) { out.provider_issues.push_back({provider.first, e.what()}); continue; }
             catch (...) { out.provider_issues.push_back({provider.first, "provider threw"}); continue; }
             if (proposed.size() > remaining) {
@@ -56,8 +58,8 @@ public:
                 proposed.resize(remaining);
             }
             for (auto& candidate : proposed)
-                out.candidates.push_back(evaluate(sources, diagnostic, std::move(candidate), provider.first,
-                                                  limits, out.validation_calls, out.validation_limit_reached));
+                out.candidates.push_back(evaluate(original, diagnostic, std::move(candidate), provider.first,
+                                                  limits, out.validation_calls, out.validation_limit_reached).evaluation);
         }
         if (out.candidates.size() == limits.maximum_candidates) out.candidate_limit_reached = true;
         rank_repairs(out.candidates);
@@ -66,19 +68,43 @@ public:
     // Explicit application in memory. Re-run every registered validator against
     // the CURRENT input, rather than trusting a possibly stale prior report.
     // Passing validators is evidence under caller-defined checks, not a proof
-    // of whole-program correctness. Applicability remains independent.
+    // of whole-program correctness. Commit the exact validated snapshot only
+    // if the input project has not changed during the callbacks.
     RepairApplyResult apply_repair(SourceManager& sources, const Diagnostic& diagnostic,
                                    RepairCandidate candidate, bool allow_uncertain = false,
                                    RepairLimits limits = {}) const {
-        auto evaluation = validate(sources, diagnostic, std::move(candidate), limits);
-        RepairApplyResult result{std::move(evaluation), false};
-        if (result.evaluation.state != RepairState::Validated) return result;
+        const SourceManager original = sources;
+        std::size_t calls = 0;
+        bool exhausted = false;
+        auto evaluated = evaluate(original, diagnostic, std::move(candidate), {}, limits, calls, exhausted);
+        RepairApplyResult result{std::move(evaluated.evaluation), false};
+        if (!evaluated.sources) return result;
         const auto& proposal = result.evaluation.candidate.proposal;
         if (!allow_uncertain && proposal.applicability != Applicability::MachineApplicable) return result;
-        result.applied = static_cast<bool>(apply_fix(sources, proposal, allow_uncertain));
+        if (!same_sources(original, sources)) {
+            result.evaluation.state = RepairState::Inconclusive;
+            result.evaluation.explanation = "source project changed during validation";
+            return result;
+        }
+        sources.swap(*evaluated.sources);
+        result.applied = true;
         return result;
     }
 private:
+    struct EvaluatedRepair {
+        RepairEvaluation evaluation;
+        std::optional<SourceManager> sources;
+    };
+
+    static bool same_sources(const SourceManager& original, const SourceManager& current) {
+        if (original.files().size() != current.files().size()) return false;
+        return std::equal(original.files().begin(), original.files().end(), current.files().begin(),
+                          [](const auto& a, const auto& b) {
+            return a.first == b.first && a.second.revision() == b.second.revision() &&
+                   a.second.matches_snapshot(b.second.snapshot());
+        });
+    }
+
     template<class Callback>
     static void add_named(std::vector<std::pair<std::string, Callback>>& list, std::string name, Callback callback) {
         if (name.empty() || !callback) throw std::invalid_argument("invalid repair extension");
@@ -86,10 +112,11 @@ private:
         list.emplace_back(std::move(name), std::move(callback));
     }
 
-    RepairEvaluation evaluate(const SourceManager& sources, const Diagnostic& diagnostic,
-                              RepairCandidate candidate, std::string provider, RepairLimits limits,
-                              std::size_t& calls, bool& exhausted) const {
-        RepairEvaluation out;
+    EvaluatedRepair evaluate(const SourceManager& sources, const Diagnostic& diagnostic,
+                             RepairCandidate candidate, std::string provider, RepairLimits limits,
+                             std::size_t& calls, bool& exhausted) const {
+        EvaluatedRepair result;
+        auto& out = result.evaluation;
         out.candidate = std::move(candidate);
         out.provider = std::move(provider);
         const auto& proposal = out.candidate.proposal;
@@ -97,23 +124,23 @@ private:
             (!valid_applicability(proposal.applicability) || proposal.applicability == Applicability::HasPlaceholders)) {
             out.state = RepairState::Rejected;
             out.explanation = "missing candidate identity, concrete edits, or explanation";
-            return out;
+            return result;
         }
         auto edited = preview_fix(sources, proposal);
         if (!edited) {
             out.state = RepairState::Rejected;
             out.edit_errors = std::move(edited.errors);
             out.explanation = "edit transaction failed";
-            return out;
+            return result;
         }
-        if (validators_.empty()) { out.explanation = "no validators configured"; return out; }
+        if (validators_.empty()) { out.explanation = "no validators configured"; return result; }
         bool unknown = false;
         for (const auto& validator : validators_) {
             if (calls >= limits.maximum_validation_calls) {
                 exhausted = true;
                 out.state = RepairState::Inconclusive;
                 out.explanation = "validation budget exhausted";
-                return out;
+                return result;
             }
             ++calls;
             ValidationEvidence evidence;
@@ -128,13 +155,14 @@ private:
             if (status == ValidationStatus::Fail) {
                 out.state = RepairState::Rejected;
                 out.explanation = "validator rejected candidate";
-                return out;
+                return result;
             }
             unknown |= status == ValidationStatus::Unknown;
         }
         out.state = unknown ? RepairState::Inconclusive : RepairState::Validated;
         out.explanation = unknown ? "validation incomplete" : "all configured validators passed";
-        return out;
+        if (!unknown) result.sources = std::move(edited.sources);
+        return result;
     }
 
     std::vector<std::pair<std::string, RepairProvider>> providers_;

@@ -13,7 +13,7 @@ inline SearchReport<diag::RepairCandidate> compose_repairs(const diag::SourceMan
     const std::vector<ChoiceGroup>& groups, SearchLimits limits = {}) {
     SearchReport<diag::RepairCandidate> out;
     using Changes = std::vector<std::pair<diag::FileId, std::string>>;
-    std::set<Changes> seen;
+    std::map<Changes, std::size_t> seen;
     std::set<std::string> group_ids;
     for (const auto& group : groups) {
         if (group.id.empty() || !group_ids.insert(group.id).second) throw std::invalid_argument("invalid or duplicate choice group");
@@ -36,8 +36,18 @@ inline SearchReport<diag::RepairCandidate> compose_repairs(const diag::SourceMan
             Changes changes;
             for (const auto& f : checked.sources->files())
                 if (f.second.text() != sources.file(f.first).text()) changes.emplace_back(f.first, f.second.text());
-            if (!seen.insert(std::move(changes)).second) return;
+            auto prior = seen.find(changes);
+            if (prior != seen.end()) {
+                auto& candidate = out.results[prior->second];
+                if (cost < candidate.cost) {
+                    candidate.proposal = diag::fix("combine " + std::to_string(count) + " repair alternatives",
+                                                   edits, diag::Applicability::MaybeIncorrect);
+                    candidate.cost = cost;
+                }
+                return;
+            }
             if (out.results.size() >= limits.maximum_results) { out.status = SearchStatus::Limit; return; }
+            seen.emplace(std::move(changes), out.results.size());
             out.results.push_back({"composition:" + std::to_string(out.results.size()),
                 diag::fix("combine " + std::to_string(count) + " repair alternatives", edits, diag::Applicability::MaybeIncorrect), cost});
             return;

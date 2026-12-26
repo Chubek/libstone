@@ -329,9 +329,12 @@ within the same graph.
 scope lookup. Child scopes can shadow parents. `check_symbols` validates named
 operands against declared types, optionally using a block-to-scope map.
 Function calls use a separate `FunctionSignatures` registry keyed by instruction
-annotation; `check_call`/`check_calls` check result, fixed arguments, and optional
-variadic arity. `check_types` reuses representation verifiers and can add these
-call-signature checks to SSA validation.
+annotation; `check_call`/`check_calls` check result registers, fixed argument
+types, and both arity and value types for variadic calls. `check_types` reuses
+representation verifiers and can add signature checks to SSA, typed 3AC, and
+CPS. For raw CFGs, supply a value-type resolver; instruction diagnostics carry
+block and instruction positions. Pair this overload with `check_blocks` for
+structural verification.
 
 `check_blocks` adds configurable reachability and entry-predecessor requirements
 to CFG verification. `check_returns` checks return value presence/types against
@@ -344,10 +347,11 @@ operands on predecessor edges. It supports reassigned registers; SSA dominance
 remains a separate, stronger contract. The result includes per-block states and
 positioned diagnostics. Use the optional evaluation limit (default 100,000) to
 bound solver work; exhaustion reports `assignment.limit` and leaves partial states.
+Malformed CFGs return structural diagnostics and nonconverged states.
 
-`EffectPolicy` controls reads, writes, and unsummarized calls. Unknown calls
-conservatively have all three effects. A named empty summary declares a pure
-call. `EffectPolicy::pure()` permits only operations with empty effect summaries;
+`EffectPolicy` controls reads, writes, and unsummarized calls. Unknown and
+unnamed calls conservatively have all three effects. A named empty summary declares
+a pure call. `EffectPolicy::pure()` permits only operations with empty effect summaries;
 policy checks report positioned diagnostics rather than modifying the program.
 
 ### Additional semantic checks
@@ -360,10 +364,10 @@ the input CFG; rebuild snapshots after editing it.
 | Header | Entry point and contract |
 | --- | --- |
 | `UseDefIndex.hpp` | `UseDefIndex(cfg, parameters)` records all definition and use sites, including duplicate definitions and phi edge labels. |
-| `PhiCheck.hpp` | `check_phis(cfg)` checks phi placement, shape, duplicate labels, and predecessor coverage. |
+| `PhiCheck.hpp` | `check_phis(cfg)` checks phi placement, shape, duplicate labels, and predecessor coverage. Entry blocks cannot contain phis. |
 | `DominanceCheck.hpp` | `check_value_dominance(cfg, parameters)` checks raw SSA definition uniqueness and availability at normal and edge uses. Run phi checks too. Unreachable blocks follow the IR dominator convention (self-dominance). |
 | `UnusedValueCheck.hpp` | `check_unused_values(cfg, parameters, policy)` reports values with no syntactic uses; effectful results and parameters are opt-in. It is not a liveness analysis or DCE. |
-| `LiteralCheck.hpp` | `check_literal` / `check_literals` validate represented signed integer, boolean and binary32/64 literals, including optional finite-only/exact-binary32 policies. Source literals beyond the IR storage width must be checked before lowering. |
+| `LiteralCheck.hpp` | `check_literal` / `check_literals` validate represented signed integer, boolean and binary32/64 literals in instructions, raw CFGs, typed 3AC, and CPS (including tail values and arguments). `LiteralPolicy` controls nonfinite values and exact binary32 representation. Source literals beyond the IR storage width must be checked before lowering. |
 | `ConversionCheck.hpp` | `classify_conversion` / `check_conversion` implement a conservative scalar conversion relation; signless i1 denotes boolean and other integers are signed. Explicit-only classification does not implement a runtime cast or guarantee a particular value is representable. |
 | `OverloadResolution.hpp` | `resolve_overload(candidates, argument_types)` selects nondominated applicable signatures; explicit-only conversions are not applicable. Exact outranks widening, then variadic extras; equal typed costs favor nonvariadic signatures. Incomparable or tied best candidates stay ambiguous. Candidate indices refer to input order. |
 | `MutabilityCheck.hpp` | `check_mutability` checks direct named store destinations with lexical symbol lookup. It does not infer pointer aliases or deep constness. |

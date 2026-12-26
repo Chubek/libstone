@@ -1,7 +1,9 @@
 #include <machina/machina.h>
 #include <machina/machina.hpp>
+#include <cstring>
 #include <memory>
 #include <string>
+#include <type_traits>
 using namespace machina;
 struct machina_project { Project project; };
 struct Image { Machine m; Program p; Policy policy; };
@@ -39,8 +41,19 @@ machina_execution* machina_execution_new(const machina_program* p){return protec
 void machina_execution_free(machina_execution* e){delete e;}
 int machina_execution_run(machina_execution* e,machina_tier tier,uint64_t fuel){
     return protect(-1,[&]{
-        auto& x=must(e);const auto& i=*x.image;
-        switch(tier){
+        auto& x=must(e);
+        const auto& i=*x.image;
+        // A C caller can pass any value of the enum's underlying integer type.
+        std::underlying_type_t<machina_tier> value;
+        std::memcpy(&value,&tier,sizeof value);
+        if(static_cast<unsigned>(value)>MACHINA_ADAPTIVE)throw Diagnostic("invalid tier");
+        const auto status=x.runtime.state().status;
+        if(status==Status::Halted||status==Status::Trapped)return 0;
+        if(!fuel){
+            interpret(i.m,i.p,x.runtime,fuel);
+            return 0;
+        }
+        switch(value){
         case MACHINA_REFERENCE:interpret(i.m,i.p,x.runtime,fuel);break;
         case MACHINA_BASELINE:
             if(!x.baseline){auto o=i.policy.native;o.optimize=false;x.baseline=std::make_unique<Jit>(i.m,i.p,o);}
@@ -49,7 +62,6 @@ int machina_execution_run(machina_execution* e,machina_tier tier,uint64_t fuel){
             if(!x.optimized){auto o=i.policy.native;o.optimize=true;x.optimized=std::make_unique<Jit>(i.m,i.p,o);}
             x.optimized->run(x.runtime,fuel);break;
         case MACHINA_ADAPTIVE:adaptive(i.m,i.p,x.runtime,fuel,i.policy);break;
-        default:throw Diagnostic("invalid tier");
         }return 0;
     });
 }

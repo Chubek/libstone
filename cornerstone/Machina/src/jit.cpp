@@ -7,11 +7,14 @@
 #include <system_error>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #ifndef MACHINA_INCLUDE_DIR
 #define MACHINA_INCLUDE_DIR "/usr/local/include"
 #endif
+extern char** environ;
+
 namespace machina {
 namespace {
 using detail::ensure;
@@ -72,17 +75,27 @@ void compile_native(const std::filesystem::path& dir,const JitOptions& o){
     if(compiler=="c++"){if(const char* override_path=std::getenv("MACHINA_CXX"))compiler=override_path;}
     std::vector<std::string> args={compiler,"-std=c++17","-fPIC","-shared",o.optimize?"-O2":"-O0","-I",inc,src,"-o",out};
     std::vector<char*> argv;for(auto& x:args)argv.push_back(x.data());argv.push_back(nullptr);
-    pid_t pid=fork();if(pid<0)throw Diagnostic("fork failed");
-    if(pid==0){
-        int fd=open(log.c_str(),O_WRONLY|O_CREAT|O_TRUNC,0600);
-        if(fd<0)_exit(126);
-        if(dup2(fd,STDERR_FILENO)<0||dup2(fd,STDOUT_FILENO)<0)_exit(126);
-        close(fd);execvp(argv[0],argv.data());_exit(127);
-    }
+    posix_spawn_file_actions_t actions;
+    int error=posix_spawn_file_actions_init(&actions);
+    if(error)throw Diagnostic("cannot initialize compiler redirection: "+std::generic_category().message(error));
+    error=posix_spawn_file_actions_addopen(&actions,STDERR_FILENO,log.c_str(),O_WRONLY|O_CREAT|O_TRUNC,0600);
+    if(!error)error=posix_spawn_file_actions_adddup2(&actions,STDERR_FILENO,STDOUT_FILENO);
+    pid_t pid{};
+    if(!error)error=posix_spawnp(&pid,argv[0],&actions,nullptr,argv.data(),environ);
+    posix_spawn_file_actions_destroy(&actions);
+    if(error)throw Diagnostic("cannot launch native compiler '"+compiler+"': "+std::generic_category().message(error));
+
     int status=0;pid_t got;do{got=waitpid(pid,&status,0);}while(got<0&&errno==EINTR);
-    if(got<0||!WIFEXITED(status)||WEXITSTATUS(status)!=0){
-        std::string msg;try{msg=read_file(log).substr(0,12000);}catch(...){}
-        throw Diagnostic("native compiler failed: "+msg);
+    if(got<0)throw Diagnostic("cannot wait for native compiler: "+std::generic_category().message(errno));
+    if(!WIFEXITED(status)||WEXITSTATUS(status)!=0){
+        std::ifstream diagnostics(log,std::ios::binary);
+        std::string message(12000,'\0');
+        diagnostics.read(message.data(),message.size());
+        message.resize(diagnostics.gcount());
+        std::string reason=WIFSIGNALED(status)?"signal "+std::to_string(WTERMSIG(status))
+                                             :"exit status "+std::to_string(WEXITSTATUS(status));
+        if(!message.empty())reason+=": "+message;
+        throw Diagnostic("native compiler failed: "+reason);
     }
 }
 }
@@ -110,16 +123,16 @@ std::string Jit::generate(const Machine& m,const Program& p){
     return o.str();
 }
 struct Jit::Impl {
-    using Entry=void(*)(State*,Word);
+    using Entry=void(*)(State*,Word) noexcept;
     std::filesystem::path dir;void* handle{};Entry entry{};Word machine_id{};
     ~Impl(){if(handle)dlclose(handle);if(!dir.empty()){std::error_code e;std::filesystem::remove_all(dir,e);}}
 };
 Jit::Jit(const Machine& m,const Program& p,JitOptions o):p_(std::make_unique<Impl>()){
     auto src=generate(m,p);p_->machine_id=m.fingerprint();
-    auto path=(std::filesystem::temp_directory_path()/"machina-XXXXXX").string();
-    std::vector<char> buf(path.begin(),path.end());buf.push_back(0);
-    char* result=mkdtemp(buf.data());ensure(result!=nullptr,"cannot create private JIT directory");p_->dir=result;
-    {auto f=std::ofstream(p_->dir/"module.cpp",std::ios::binary);f<<src;f.flush();ensure(bool(f),"cannot write JIT source");}
+    auto path=(std::filesystem::absolute(std::filesystem::temp_directory_path())/"machina-XXXXXX").string();
+    if(!mkdtemp(path.data()))throw Diagnostic("cannot create private JIT directory: "+std::generic_category().message(errno));
+    try{p_->dir=path;}catch(...){rmdir(path.c_str());throw;}
+    {auto f=std::ofstream(p_->dir/"module.cpp",std::ios::binary);f<<src;f.close();ensure(bool(f),"cannot write JIT source");}
     compile_native(p_->dir,o);
     p_->handle=dlopen((p_->dir/"module.so").c_str(),RTLD_NOW|RTLD_LOCAL);
     if(!p_->handle)throw Diagnostic(std::string("dlopen: ")+dlerror());
@@ -128,20 +141,4 @@ Jit::Jit(const Machine& m,const Program& p,JitOptions o):p_(std::make_unique<Imp
 }
 Jit::~Jit()=default;Jit::Jit(Jit&&) noexcept=default;Jit& Jit::operator=(Jit&&) noexcept=default;
 void Jit::run(Runtime& r,Word budget)const{ensure(p_&&p_->entry,"moved-from JIT");ensure(r.machine_id()==p_->machine_id,"runtime machine mismatch");p_->entry(&r.state(),budget);}
-ExecutionReport adaptive(const Machine& m,const Program& p,Runtime& r,Word budget,Policy policy){
-    ensure(policy.quantum&&policy.baseline_after<=policy.optimize_after,"invalid JIT policy");
-    ensure(r.machine_id()==m.fingerprint(),"runtime machine mismatch");
-    ExecutionReport report;std::unique_ptr<Jit> baseline,optimized;r.resume();
-    while(budget&&r.state().status==Status::Running){
-        auto steps=r.state().steps;Word n=std::min(budget,policy.quantum);
-        if(steps>=policy.optimize_after){if(!optimized){auto o=policy.native;o.optimize=true;optimized=std::make_unique<Jit>(m,p,o);}optimized->run(r,n);report.optimized_steps+=r.state().steps-steps;}
-        else if(steps>=policy.baseline_after){n=std::min(n,policy.optimize_after-steps);if(!baseline){auto o=policy.native;o.optimize=false;baseline=std::make_unique<Jit>(m,p,o);}baseline->run(r,n);report.baseline_steps+=r.state().steps-steps;}
-        else {n=std::min(n,policy.baseline_after-steps);interpret(m,p,r,n);report.interpreted_steps+=r.state().steps-steps;}
-        Word used=r.state().steps-steps;budget-=used;
-        if(!used)break;
-        if(budget&&r.state().status==Status::Yielded)r.resume();
-    }
-    if(!budget&&r.state().status==Status::Running)r.state().status=Status::Yielded;
-    return report;
-}
 }

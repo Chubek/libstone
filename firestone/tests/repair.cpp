@@ -1,4 +1,6 @@
+#include <libdiag/Adapters.hpp>
 #include <librepair/LibRepair.hpp>
+#include <libsema/SymCheck.hpp>
 #include <iostream>
 
 using namespace firestone;
@@ -50,6 +52,49 @@ void names_and_rules() {
     auto rule_provider = rules.provider();
     CHECK(rule_provider(source, diagnostic, 1).size() == 1);
 }
+void semantic_repair_pipeline() {
+    diag::SourceManager source;
+    source.add("main", "cot");
+    const diag::SourceSpan name{"main", 0, 3};
+    sema::SymbolTable symbols;
+    const auto integer_type = ir::Type::integer();
+    symbols.declare(0, {"cat", integer_type, false, 1});
+    symbols.declare(0, {"cut", ir::Type::floating(), false, 2});
+
+    DiagnosticAnalyzer analyze = [&](const diag::SourceManager& snapshot) -> std::optional<diag::Diagnostics> {
+        ir::Instruction use{ir::Opcode::Copy, ir::ValueId{0}, integer_type,
+                            {ir::Operand::named(std::string(snapshot.slice(name)), integer_type)}, {}, {}, {}};
+        diag::Diagnostics diagnostics;
+        for (const auto& issue : sema::check_symbols(use, symbols)) {
+            diagnostics.push_back(diag::from_ir(issue, [&](auto, auto) { return name; }));
+        }
+        return diagnostics;
+    };
+    const auto initial = analyze(source);
+    CHECK(initial && initial->size() == 1 && initial->front().code == "symbol.undefined");
+
+    RuleBank rules;
+    rules.add(literal_rule("wrong_type", "symbol.undefined", "cot", "cut", "use cut",
+                           diag::Applicability::MachineApplicable));
+    rules.add(literal_rule("matching_type", "symbol.undefined", "cot", "cat", "use cat",
+                           diag::Applicability::MachineApplicable));
+    diag::RepairEngine engine;
+    engine.add_provider("rules", rules.provider());
+    engine.add_validator("semantic diagnostics", diagnostic_regression_validator(analyze));
+
+    const auto& diagnostic = initial->front();
+    auto report = engine.repair(source, diagnostic);
+    CHECK(report.candidates.size() == 2);
+    CHECK(report.candidates[0].state == diag::RepairState::Validated);
+    CHECK(report.candidates[0].candidate.proposal.edits.front().replacement == "cat");
+    CHECK(report.candidates[1].state == diag::RepairState::Rejected);
+    CHECK(report.candidates[1].candidate.proposal.edits.front().replacement == "cut");
+    CHECK(source.file("main").text() == "cot");
+    CHECK(!engine.apply_repair(source, diagnostic, report.candidates[1].candidate).applied);
+    CHECK(source.file("main").text() == "cot");
+    CHECK(engine.apply_repair(source, diagnostic, report.candidates[0].candidate).applied);
+    CHECK(source.file("main").text() == "cat" && analyze(source)->empty());
+}
 void tokens_and_rewrites() {
     auto grammar = lr::readEBNF("statement = 'a' ';' | 'b' ';';");
     lr::LRParser parser(grammar);
@@ -86,6 +131,16 @@ void tokens_and_rewrites() {
         return diag::ValidationEvidence{parser.accepts(tokens) ? ValidationStatus::Pass : ValidationStatus::Fail, "parsed"};
     });
     CHECK(engine.repair(source, d).candidates.front().state == diag::RepairState::Validated);
+
+    auto filtered = token_provider(parser, [=](const auto&, const auto&) -> std::optional<TokenRepairTask> {
+        return TokenRepairTask{{"main", 0, 1}, {a}, {a, b, semi}, [=](const Tokens& tokens) -> std::optional<std::string> {
+            if (tokens == Tokens{b, semi}) return "b;";
+            return {};
+        }};
+    });
+    auto deeper = filtered(source, d, 1);
+    CHECK(deeper.size() == 1 && deeper.front().cost == 2);
+    CHECK(deeper.front().proposal.edits.front().replacement == "b;");
 
     source.replace("main", "a+0");
     auto term = rewrite::parse("(+ a 0)");
@@ -125,6 +180,9 @@ void localization_and_constraints() {
         return diag::ValidationEvidence{ValidationStatus::Pass, "consistent"};
     });
     CHECK(unknown.status == SearchStatus::Unknown && !unknown.minimum_proven && !unknown.results.empty());
+    auto tied = localize_constraints({{"first", 1, false}, {"second", 1, false}}, oracle,
+                                     {1, 100, 100, 3, 10});
+    CHECK(tied.status == SearchStatus::Limit && tied.minimum_proven && tied.results.size() == 1);
     CHECK(localize_constraints(constraints, oracle, {64, 1, 100, 3, 10}).status == SearchStatus::Limit);
     CHECK(localize_constraints({{"hard", 1, true}}, oracle).status == SearchStatus::Exhausted);
     CHECK(localize_constraints(constraints, [](const auto&) { return diag::ValidationEvidence{ValidationStatus::Pass, "consistent"}; }).status == SearchStatus::AlreadyValid);
@@ -135,12 +193,12 @@ void localization_and_constraints() {
     auto provider = constraint_provider([constraints, oracle](const auto& snapshot, const auto&) -> std::optional<ConstraintRepairTask> {
         auto edit = diag::make_edit(snapshot, {"source", 0, 3}, "good");
         return ConstraintRepairTask{constraints, oracle, [edit](const auto& relaxation) -> std::optional<diag::FixIt> {
-            if (relaxation.disabled != std::vector<std::string>{"cheap"}) return {};
+            if (relaxation.disabled != std::vector<std::string>{"expensive"}) return {};
             return diag::fix("repair conflicting type expression", {edit}, diag::Applicability::MachineApplicable);
         }};
     });
     auto candidates = provider(sources, d, 4);
-    CHECK(candidates.size() == 1 && candidates[0].cost == 1);
+    CHECK(candidates.size() == 1 && candidates[0].cost == 5);
     CHECK(candidates[0].proposal.applicability == diag::Applicability::MaybeIncorrect);
     CHECK(diag::preview_fix(sources, candidates[0].proposal).sources->file("source").text() == "good");
 }
@@ -171,6 +229,9 @@ void mutation_and_minimize() {
     auto limited = minimize_repair(source, d, *combined, validate, 1);
     CHECK(limited.status == SearchStatus::Limit && limited.candidate->proposal.edits.size() == 2 && !limited.single_edit_minimal);
     CHECK(source.file("main").text() == "a b");
+    const auto same_fix = diag::fix("change first byte", {diag::make_edit(source, {"main", 0, 1}, "X")});
+    auto equivalent = compose_repairs(source, {{"site", {{"expensive", same_fix, 5}, {"cheap", same_fix, 1}}, false}});
+    CHECK(equivalent.results.size() == 1 && equivalent.results.front().cost == 1);
 
     auto diagnostic_validator = diagnostic_regression_validator([](const auto& s) -> std::optional<diag::Diagnostics> {
         diag::Diagnostics out;
@@ -219,9 +280,18 @@ void expressions() {
     auto candidates = provider(source, d, 4);
     CHECK(!candidates.empty() && candidates[0].proposal.edits[0].replacement.find('+') != std::string::npos);
     CHECK(source.file("expr").text() == "x");
+
+    ExpressionTask equivalent;
+    equivalent.variables = {{"x", ScalarType::Integer}, {"y", ScalarType::Integer}};
+    equivalent.examples = {{{integer(3), integer(3)}, integer(3)}, {{integer(4), integer(4)}, integer(4)}};
+    auto alternate = expression_provider([equivalent](const auto&, const auto&) -> std::optional<ExpressionRepairTask> {
+        return ExpressionRepairTask{{"expr", 0, 1}, equivalent};
+    })(source, d, 1);
+    CHECK(alternate.size() == 1 && alternate.front().cost == 1);
+    CHECK(alternate.front().proposal.edits.front().replacement == "y");
 }
 }
 int main() {
-    try { names_and_rules(); tokens_and_rewrites(); localization_and_constraints(); mutation_and_minimize(); expressions(); return 0; }
+    try { names_and_rules(); semantic_repair_pipeline(); tokens_and_rewrites(); localization_and_constraints(); mutation_and_minimize(); expressions(); return 0; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

@@ -13,9 +13,7 @@ inline synthesis::Outcome<diag::RepairCandidate> select_with_libsynth(
     synthesis::Budget budget, diag::RepairLimits validation_limits = {}) {
     using Candidate = diag::RepairCandidate;
     auto apply = [&](const Candidate&, const Candidate& patch) -> std::optional<Candidate> {
-        if (patch.id.empty() || patch.proposal.explanation.empty() || patch.proposal.edits.empty() ||
-            !diag::valid_applicability(patch.proposal.applicability) ||
-            patch.proposal.applicability == diag::Applicability::HasPlaceholders ||
+        if (patch.id.empty() || !detail::concrete_fix(patch.proposal) ||
             !diag::preview_fix(sources, patch.proposal)) return {};
         return patch;
     };

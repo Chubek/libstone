@@ -4,18 +4,27 @@
 namespace firestone::sema {
 
 enum class Effect { Read, Write, Call };
+using EffectSummaryMap = std::map<std::string, std::set<Effect>>;
+
 struct EffectPolicy {
     bool allow_reads = true, allow_writes = true, allow_unknown_calls = true;
-    std::map<std::string, std::set<Effect>> calls;
+    EffectSummaryMap calls;
     static EffectPolicy pure() { EffectPolicy policy; policy.allow_reads = policy.allow_writes = policy.allow_unknown_calls = false; return policy; }
 };
 
-inline std::set<Effect> effects(const ir::Instruction& instruction, const EffectPolicy& policy) {
+namespace detail {
+inline std::set<Effect> instruction_effects(const ir::Instruction& instruction, const EffectSummaryMap& calls) {
     if (instruction.opcode == ir::Opcode::Load) return {Effect::Read};
     if (instruction.opcode == ir::Opcode::Store) return {Effect::Write};
     if (instruction.opcode != ir::Opcode::Call) return {};
-    auto found = policy.calls.find(instruction.annotation);
-    return found == policy.calls.end() ? std::set<Effect>{Effect::Read, Effect::Write, Effect::Call} : found->second;
+    auto found = instruction.annotation.empty() ? calls.end() : calls.find(instruction.annotation);
+    if (found != calls.end()) return found->second;
+    return {Effect::Read, Effect::Write, Effect::Call};
+}
+} // namespace detail
+
+inline std::set<Effect> effects(const ir::Instruction& instruction, const EffectPolicy& policy) {
+    return detail::instruction_effects(instruction, policy.calls);
 }
 
 inline ir::Diagnostics check_effects(const ir::ControlFlowGraph& cfg, const EffectPolicy& policy) {

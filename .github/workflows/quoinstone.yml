@@ -8,6 +8,7 @@ on:
       - 'headstone/CCAMR/**'
       - 'headstone/Xtl/**'
       - 'headstone/SMTLIB2/**'
+      - 'third_party/sheenbidi/**'
       - '.github/workflows/quoinstone.yml'
   pull_request:
     paths:
@@ -17,6 +18,7 @@ on:
       - 'headstone/CCAMR/**'
       - 'headstone/Xtl/**'
       - 'headstone/SMTLIB2/**'
+      - 'third_party/sheenbidi/**'
       - '.github/workflows/quoinstone.yml'
 permissions:
   contents: read
@@ -38,6 +40,7 @@ jobs:
             leadstone/LibGLR/third_party/PCRE2
             third_party/freetype
             third_party/harfbuzz
+            third_party/sheenbidi
             third_party/libtommath
             third_party/metatk/DSLtk
             third_party/metatk/third_party/PDF-Writer/Zlib

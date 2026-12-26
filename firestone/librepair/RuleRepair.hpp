@@ -24,7 +24,7 @@ public:
             }
             if (rule.cost > limits.maximum_cost || !rule.matches(sources, diagnostic)) continue;
             auto fix = rule.transform(sources, diagnostic);
-            if (!fix || fix->edits.empty() || fix->applicability == diag::Applicability::HasPlaceholders) continue;
+            if (!fix || !detail::concrete_fix(*fix)) continue;
             if (!diag::preview_fix(sources, *fix)) continue;
             if (report.results.size() >= limits.maximum_results) { report.status = SearchStatus::Limit; break; }
             report.results.push_back({"rule:" + rule.id, std::move(*fix), rule.cost});
@@ -35,6 +35,7 @@ public:
     }
     diag::RepairProvider provider(SearchLimits limits = {}) const {
         return [bank = *this, limits](const auto& sources, const auto& diagnostic, std::size_t remaining) {
+            if (!remaining) return std::vector<diag::RepairCandidate>{};
             return bank.propose(sources, diagnostic, provider_limits(limits, remaining)).results;
         };
     }

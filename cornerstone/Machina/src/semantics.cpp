@@ -5,6 +5,14 @@
 namespace machina {
 namespace {
 using detail::Reader;using detail::ensure;
+bool boolean_literal(const std::string& name){
+    return name=="true"||name=="false";
+}
+std::string binding_name(Reader& r){
+    auto name=r.ident();
+    ensure(!boolean_literal(name),"reserved binding name "+name);
+    return name;
+}
 int precedence(const std::string& s){
     if(s=="||")return 1;
     if(s=="&&")return 2;
@@ -21,10 +29,14 @@ int precedence(const std::string& s){
 Expr expr(Reader&,int=1);
 Expr primary(Reader& r){
     if(r.eat("(")){auto e=expr(r);r.need(")");return e;}
-    if(r.at("-")||r.at("!")||r.at("~")){auto s=r.tokens[r.pos++].text;return {Expr::Unary,0,s,{primary(r)},0};}
+    if(r.at("-")||r.at("!")||r.at("~")){
+        Expr e{Expr::Unary,0,r.tokens[r.pos++].text,{},0};
+        e.args.push_back(primary(r));
+        return e;
+    }
     if(r.cur().kind==Token::Number)return {Expr::Constant,r.num(),"",{},0};
     auto name=r.ident();
-    if(name=="true"||name=="false")return {Expr::Constant,name=="true"?Word{1}:Word{0},"",{},0};
+    if(boolean_literal(name))return {Expr::Constant,name=="true"?Word{1}:Word{0},"",{},0};
     if(r.eat("(")){
         Expr e{Expr::Call,0,name,{},0};
         if(!r.eat(")")){do{e.args.push_back(expr(r));}while(r.eat(","));r.need(")");}return e;
@@ -34,7 +46,11 @@ Expr expr(Reader& r,int min){
     auto e=primary(r);
     while(r.cur().kind==Token::Symbol&&precedence(r.cur().text)>=min){
         auto op=r.tokens[r.pos++].text;auto rhs=expr(r,precedence(op)+1);
-        e={Expr::Binary,0,op,{std::move(e),std::move(rhs)},0};
+        Expr binary{Expr::Binary,0,std::move(op),{},0};
+        binary.args.reserve(2);
+        binary.args.push_back(std::move(e));
+        binary.args.push_back(std::move(rhs));
+        e=std::move(binary);
     }return e;
 }
 std::vector<Statement> block(Reader& r){
@@ -42,7 +58,7 @@ std::vector<Statement> block(Reader& r){
     while(!r.eat("}")){
         if(r.end())r.error("unterminated transition block");
         auto key=r.ident();Statement s{};
-        if(key=="let"){s.kind=Statement::Let;s.name=r.ident();r.need("=");s.args.push_back(expr(r));}
+        if(key=="let"){s.kind=Statement::Let;s.name=binding_name(r);r.need("=");s.args.push_back(expr(r));}
         else if(key=="if"){
             s.kind=Statement::If;r.need("(");s.args.push_back(expr(r));r.need(")");s.yes=block(r);
             if(r.eat("else"))s.no=block(r);
@@ -111,7 +127,7 @@ Machine Machine::parse(const std::string& src){
         if(key=="instruction"){
             Instruction ins;ins.name=r.ident();ensure(seen.insert("ins:"+ins.name).second,"duplicate instruction "+ins.name);r.need("(");
             if(!r.eat(")")){do{
-                Operand a;a.name=r.ident();r.need(":");auto kind=r.ident();
+                Operand a;a.name=binding_name(r);r.need(":");auto kind=r.ident();
                 if(kind=="i64"||kind=="imm")a.kind=OperandKind::Immediate;else if(kind=="target")a.kind=OperandKind::Target;else if(kind=="slot")a.kind=OperandKind::Slot;else r.error("unknown operand type "+kind);
                 ins.operands.push_back(a);
             }while(r.eat(","));r.need(")");}

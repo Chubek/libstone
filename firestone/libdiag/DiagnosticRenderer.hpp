@@ -36,6 +36,13 @@ inline std::string render_location(const SourceManager& sources, const SourceSpa
     } else stream << ":[bytes " << span.begin << ',' << span.end << ')';
     return stream.str();
 }
+namespace detail {
+inline const char* rendered_applicability(Applicability value) {
+    // Rejected repair candidates can still carry malformed proposals.
+    return valid_applicability(value) ? applicability_name(value) : "invalid";
+}
+} // namespace detail
+
 inline std::string render_text(const Diagnostic& diagnostic, const SourceManager& sources) {
     std::ostringstream stream;
     if (diagnostic.primary) stream << render_location(sources, *diagnostic.primary) << ": ";
@@ -51,12 +58,17 @@ inline std::string render_text(const Diagnostic& diagnostic, const SourceManager
         stream << '\n';
     };
     auto fix_line = [&](const FixIt& fixit, std::string_view indent) {
-        stream << indent << "fix (" << applicability_name(fixit.applicability) << "): "
+        stream << indent << "fix (" << detail::rendered_applicability(fixit.applicability) << "): "
                << display_text(fixit.explanation) << '\n';
-        for (const auto& edit : fixit.edits)
-            stream << indent << "  " << render_location(sources, edit.span)
-                   << " [bytes " << edit.span.begin << ',' << edit.span.end << ") replace "
+        for (const auto& edit : fixit.edits) {
+            stream << indent << "  ";
+            if (detail::matches_edit_source(sources, edit))
+                stream << render_location(sources, edit.span) << ' ';
+            else
+                stream << display_text(edit.span.file) << ':';
+            stream << "[bytes " << edit.span.begin << ',' << edit.span.end << ") replace "
                    << display_text(edit.expected) << " with " << display_text(edit.replacement) << '\n';
+        }
     };
     for (const auto& label : diagnostic.labels) info_line("label", {label.message, label.span});
     for (const auto& info : diagnostic.information) info_line("info", info);

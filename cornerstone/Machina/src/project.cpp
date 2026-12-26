@@ -1,21 +1,56 @@
 #include "internal.hpp"
 #include <set>
 namespace machina {
-Project Project::load(const std::filesystem::path& manifest){
-    detail::Reader r(read_file(manifest));auto base=manifest.parent_path();
-    std::string machine,grammar,lower;Policy policy;std::set<std::string> seen;
+namespace {
+template<class Spec> Spec load_spec(const std::filesystem::path& path){
+    auto text=read_file(path);
+    try {
+        return Spec::parse(text);
+    }catch(const Diagnostic& error){
+        throw Diagnostic(path.string()+": "+error.what());
+    }
+}
+}
+Project Project::load(const std::filesystem::path& manifest) try {
+    detail::Reader r(read_file(manifest));
+    const auto base=manifest.parent_path();
+    std::string machine,grammar,lower;
+    Policy policy;
+    std::set<std::string> seen;
+    auto path_value=[&](const std::string& key){
+        auto value=r.literal();
+        if(value.empty()||value.find('\0')!=std::string::npos)r.error("invalid path for "+key);
+        return value;
+    };
     r.need("project");r.need("{");
     while(!r.eat("}")){
-        auto k=r.ident();detail::ensure(seen.insert(k).second,"duplicate manifest key "+k);r.need("=");
-        if(k=="machine")machine=r.literal();else if(k=="grammar")grammar=r.literal();else if(k=="lowering")lower=r.literal();
-        else if(k=="baseline_after")policy.baseline_after=r.num();else if(k=="optimize_after")policy.optimize_after=r.num();else if(k=="quantum")policy.quantum=r.num();
-        else r.error("unknown manifest key "+k);
+        const auto key=r.ident();
+        if(!seen.insert(key).second)r.error("duplicate manifest key "+key);
+        r.need("=");
+        if(key=="machine")machine=path_value(key);
+        else if(key=="grammar")grammar=path_value(key);
+        else if(key=="lowering")lower=path_value(key);
+        else if(key=="baseline_after")policy.baseline_after=r.num();
+        else if(key=="optimize_after")policy.optimize_after=r.num();
+        else if(key=="quantum")policy.quantum=r.num();
+        else r.error("unknown manifest key "+key);
         r.need(";");
     }
-    detail::ensure(r.end()&&!machine.empty()&&!grammar.empty()&&!lower.empty(),"invalid project manifest");
-    detail::ensure(policy.quantum&&policy.baseline_after<=policy.optimize_after,"invalid tiering policy");
-    Project p{Machine::parse(read_file(base/machine)),Grammar::parse(read_file(base/grammar)),Lowering::parse(read_file(base/lower)),policy};
-    p.lowering.validate(p.machine,p.grammar);return p;
+    if(!r.end())r.error("unexpected text after project manifest");
+    for(auto key:{"machine","grammar","lowering"})
+        if(!seen.count(key))r.error(std::string("missing manifest key ")+key);
+    if(!policy.quantum)r.error("quantum must be positive");
+    if(policy.baseline_after>policy.optimize_after)r.error("baseline_after must not exceed optimize_after");
+    const auto lowering_path=base/lower;
+    Project p{load_spec<Machine>(base/machine),load_spec<Grammar>(base/grammar),load_spec<Lowering>(lowering_path),policy};
+    try {
+        p.lowering.validate(p.machine,p.grammar);
+    }catch(const Diagnostic& error){
+        throw Diagnostic(lowering_path.string()+": "+error.what());
+    }
+    return p;
+}catch(const Diagnostic& error){
+    throw Diagnostic(manifest.string()+": "+error.what());
 }
 Program Project::compile(const std::string& src)const{return lowering.compile(machine,grammar.parse_source(src));}
 }

@@ -146,6 +146,40 @@ void scalar_checks() {
     choices = {{"invalid", {Type{}, {i8}, false}}};
     CHECK(has_code(resolve_overload(choices, {i8}).diagnostics, "overload.signature"));
 }
+void malformed_flow() {
+    ControlFlowGraph loop;
+    const auto header = loop.create_block();
+    loop.append(header, {Opcode::Phi, ValueId{1}, Type::integer(), {Operand::constant(9)}, {}, {header}, {}});
+    loop.jump(header, header);
+    CHECK(has_code(check_phis(loop), "phi.entry"));
+    CHECK(has_code(check_definite_assignment(loop).diagnostics, "assignment.phi_entry"));
+
+    ControlFlowGraph late;
+    const auto entry = late.create_block(), merge = late.create_block();
+    late.branch(entry, Operand::constant(1, Type::boolean()), merge, merge);
+    late.append(merge, {Opcode::Copy, ValueId{2}, Type::integer(), {Operand::ref(1)}, {}, {}, {}});
+    late.append(merge, {Opcode::Phi, ValueId{1}, Type::integer(), {Operand::constant(9)}, {}, {entry}, {}});
+    late.return_value(merge, Operand::ref(2));
+    const auto assigned = check_definite_assignment(late);
+    CHECK(assigned.states.converged);
+    CHECK(has_code(assigned.diagnostics, "assignment.phi_position"));
+    CHECK(has_code(assigned.diagnostics, "assignment.undefined"));
+    CHECK(!has_code(assigned.diagnostics, "assignment.phi"));
+    CHECK(has_code(check_value_dominance(late), "ssa.use_dominance"));
+
+    ControlFlowGraph unfinished;
+    const auto block = unfinished.create_block();
+    SemanticPipeline pipeline;
+    pipeline.add("assignment", [](const auto& cfg) { return check_definite_assignment(cfg).diagnostics; });
+    CHECK(has_code(pipeline.run(unfinished).flatten(), "terminator"));
+    CHECK(!check_definite_assignment(unfinished).states.converged);
+    unfinished.append(block, constant(invalid_id, 0));
+    unfinished.return_value(block, Operand{});
+    const auto invalid = check_definite_assignment(unfinished, {invalid_id});
+    CHECK(has_code(invalid.diagnostics, "assignment.invalid_value"));
+    CHECK(has_code(invalid.diagnostics, "assignment.undefined"));
+    CHECK(has_code(check_returns(unfinished, Type::integer(), {}), "return.value"));
+}
 void policy_checks() {
     SymbolTable symbols;
     auto i32 = Type::integer(), p32 = Type::pointer("i32");
@@ -169,6 +203,8 @@ void policy_checks() {
     wrong.operands[1] = Operand::real(1);
     CHECK(has_code(check_memory_access(wrong, memory, resolver), "memory.pointee_type"));
     wrong.operands[0] = Operand::constant(0);
+    CHECK(has_code(check_memory_access(wrong, memory, resolver), "memory.address_type"));
+    wrong.operands[0] = Operand::constant(0, p32);
     CHECK(has_code(check_memory_access(wrong, memory, resolver), "memory.address_type"));
     wrong.operands.clear();
     CHECK(has_code(check_memory_access(wrong, memory, resolver), "memory.arity"));
@@ -220,7 +256,7 @@ void interprocedural_checks() {
 
     ControlFlowGraph fa, fb, fc, fd;
     auto ba = fa.create_block(), bb = fb.create_block(), bc = fc.create_block(), bd = fd.create_block();
-    fa.append(ba, call("b")); fa.return_value(ba);
+    fa.append(ba, call("b")); fa.append(ba, call("anonymous")); fa.return_value(ba);
     fb.append(bb, call("a"));
     fb.append(bb, {Opcode::Store, {}, Type::void_type(),
                    {Operand::named("p", Type::pointer()), Operand::constant(1)}, {}, {}, {}});
@@ -228,7 +264,7 @@ void interprocedural_checks() {
     fc.append(bc, call("foreign")); fc.return_value(bc);
     fd.append(bd, call("pure")); fd.return_value(bd);
     FunctionBodies bodies{{"a", std::cref(fa)}, {"b", std::cref(fb)}, {"c", std::cref(fc)}, {"d", std::cref(fd)}};
-    EffectSummaryMap external{{"pure", {}}, {"b", {Effect::Read}}};
+    EffectSummaryMap external{{"pure", {}}, {"anonymous", {}}, {"b", {Effect::Read}}};
     auto summary = summarize_transitive_effects(bodies, external);
     CHECK(summary.at("a") == std::set<Effect>{Effect::Write});
     CHECK(summary.at("b") == std::set<Effect>{Effect::Write});
@@ -238,6 +274,17 @@ void interprocedural_checks() {
     auto errors = check_transitive_effects(bodies, policy);
     CHECK(has_code(errors, "effect.write") && has_code(errors, "effect.call"));
     for (const auto& d : errors) CHECK(d.message.find("d: ") != 0);
+
+    ControlFlowGraph anonymous;
+    auto unknown = anonymous.create_block();
+    anonymous.append(unknown, call(""));
+    anonymous.return_value(unknown);
+    bodies.emplace("anonymous", std::cref(anonymous));
+    policy.calls[""] = {};
+    summary = summarize_transitive_effects(bodies, policy.calls);
+    const std::set<Effect> conservative{Effect::Read, Effect::Write, Effect::Call};
+    CHECK(summary.at("anonymous") == conservative);
+    CHECK(summary.at("a") == conservative && summary.at("b") == conservative);
 
     ControlFlowGraph cfg;
     CHECK(has_code(check_return_paths(cfg), "return.no_entry"));
@@ -255,5 +302,5 @@ void interprocedural_checks() {
 }
 
 int main() { return test_main([] {
-    ssa_checks(); scalar_checks(); policy_checks(); interprocedural_checks();
+    ssa_checks(); scalar_checks(); malformed_flow(); policy_checks(); interprocedural_checks();
 }); }

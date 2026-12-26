@@ -1,5 +1,6 @@
 #pragma once
 #include "../libir/Common.hpp"
+#include <deque>
 
 namespace firestone::sema {
 
@@ -15,7 +16,12 @@ class SymbolTable {
 public:
     SymbolTable() { scopes_.push_back({{}, {}}); }
     ScopeId root() const { return 0; }
-    ScopeId child(ScopeId parent) { (void)scopes_.at(parent); scopes_.push_back({parent, {}}); return scopes_.size() - 1; }
+    void validate_scope(ScopeId scope) const { (void)scopes_.at(scope); }
+    ScopeId child(ScopeId parent) {
+        validate_scope(parent);
+        scopes_.push_back({parent, {}});
+        return scopes_.size() - 1;
+    }
     void declare(ScopeId scope, Symbol symbol) {
         auto& entries = scopes_.at(scope).symbols;
         if (symbol.name.empty() || !symbol.type.valid_value()) throw std::invalid_argument("invalid symbol declaration");
@@ -23,6 +29,7 @@ public:
         auto name = symbol.name;
         entries.emplace(std::move(name), std::move(symbol));
     }
+    // Lookup pointers remain valid while adding declarations and child scopes.
     const Symbol* lookup_local(ScopeId scope, const std::string& name) const {
         const auto& entries = scopes_.at(scope).symbols;
         auto found = entries.find(name); return found == entries.end() ? nullptr : &found->second;
@@ -57,7 +64,7 @@ public:
     }
 private:
     struct Scope { std::optional<ScopeId> parent; std::map<std::string, Symbol> symbols; };
-    std::vector<Scope> scopes_;
+    std::deque<Scope> scopes_;
 };
 
 } // namespace firestone::sema

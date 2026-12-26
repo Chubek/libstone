@@ -27,9 +27,9 @@ typedef struct machina_snapshot {
     uint32_t status, error;
 } machina_snapshot;
 
-/* Host API failure returns NULL or -1; VM traps are successful execution
- * results, reported by the snapshot. Error text is thread-local and is valid
- * until the next API operation in the same thread. */
+/* Fallible calls return NULL or -1 on host failure. They clear the previous
+ * thread-local error on entry. The pointer from machina_last_error() is valid
+ * until the next fallible call in the same thread. */
 unsigned machina_abi_version(void);
 const char *machina_last_error(void);
 machina_project *machina_project_open(const char *manifest);
@@ -41,6 +41,9 @@ int machina_program_save(const machina_program *,const char *file);
 void machina_program_free(machina_program *);
 machina_execution *machina_execution_new(const machina_program *);
 void machina_execution_free(machina_execution *);
+/* A return value of zero includes traps and fuel exhaustion; inspect a snapshot
+ * for the VM status. Each call may choose a new tier. Zero fuel yields a
+ * nonterminal execution without advancing it; halted and trapped states persist. */
 int machina_execution_run(machina_execution *,machina_tier,uint64_t fuel);
 int machina_execution_snapshot(const machina_execution *,machina_snapshot *);
 int machina_execution_slot(const machina_execution *,uint64_t index,uint64_t *value);

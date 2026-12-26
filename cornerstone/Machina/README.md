@@ -14,7 +14,7 @@ handwritten architecture-specific assembler.
 
 ## Build and exercise
 
-Requirements: Linux/POSIX host, C++17 compiler, C99 compiler for ABI tests, make,
+Requirements: Linux/POSIX host, C++17 compiler, C99 compiler for ABI tests, GNU Make,
 ar, dynamic loader (libdl), and a runtime C++ compiler. No packages need to be fetched.
 
 ```sh
@@ -62,7 +62,8 @@ and compiler failures are reported rather than silently switching tiers.
 | Validation | Cross-tier differential tests, invalid-spec and bytecode tests, ABI and CLI tests |
 
 See [language reference](docs/language.md), [architecture](docs/architecture.md),
-[SDK](docs/sdk.md) and [scope and limitations](docs/scope.md).
+[SDK](docs/sdk.md), [assurance and testing](docs/testing.md), and
+[scope and limitations](docs/scope.md).
 Examples include a stack-based calculator, control-flow language with slots and
 memory, and a register machine with no operand stack.
 

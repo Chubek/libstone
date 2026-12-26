@@ -39,7 +39,8 @@ engine. Soft faults are caught inside the shared object's entry point, so no
 C++ exceptions cross that entry point.
 
 The baseline compiler invokes a host C++ compiler with -O0, while the optimized
-tier uses -O2. The compiler runs without a shell in a mkdtemp directory; the host
+tier uses -O2. `posix_spawnp` launches the compiler without a shell, with
+outputs in a private `mkdtemp` directory; the host
 loads the generated shared object through dlopen/dlsym. Files and mappings are
 released by RAII. Compiler diagnostics are propagated on failure. Native
 compilation is deliberately limited to 20,000 instructions per module.

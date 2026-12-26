@@ -111,8 +111,9 @@ concrete spelling, trivia, comments, payloads, or source spans.
 
 A `TokenRepairTask` supplies explicit source region, original symbols,
 alphabet and callback to render corrected symbols. A provider offers only
-concrete changed texts; the frontend must re-lex and parse the emitted
-candidate to validate it. Rendering an entire region is intentional and is
+concrete changed texts, searching beyond cheaper sequences it cannot render.
+The frontend must re-lex and parse the emitted candidate to validate it.
+Rendering an entire region is intentional and is
 not a guarantee of trivia preservation. Use the smallest complete parsing
 region suitable for the language.
 
@@ -142,19 +143,20 @@ by cost among those actually found. Truncated DFS is not globally optimal.
 
 `localize_constraints` uses a cost-ordered priority queue of soft-constraint
 subsets. It passes disabled IDs to a host-defined consistency oracle and
-never removes hard constraints. Positive weights guarantee increasing
-cost along search edges. The oracle can wrap a SAT/SMT solver, compiler
-constraint checker, or specification checker: Pass means consistent, Fail
+never removes hard constraints. Search edges have nondecreasing cost. The
+oracle can wrap a SAT/SMT solver, compiler constraint checker, or specification
+checker: Pass means consistent, Fail
 means inconsistent, Unknown means not established. The engine returns
 minimal accepted-cost sets among explored candidates and explicitly marks
 whether the minimum is justified within the configured depth/cost domain.
-A cheaper unresolved state or truncated search prevents an optimality claim.
-Unresolved equal-cost states can leave the alternatives incomplete.
+A cheaper unresolved or omitted state prevents an optimality claim.
+Unresolved or truncated equal-cost states can leave the alternatives
+incomplete even when `minimum_proven` is true.
 
 These sets localize likely conflicting constraints. The `constraint_provider`
-adapter takes a frontend mapping from a relaxation to a concrete fix, marks
-it MaybeIncorrect, and previews it. A frontend must map
-the sets to actual source edits and recheck all original requirements; simply
+adapter takes a frontend mapping from a relaxation to a concrete fix, skips
+unrenderable or invalid proposals, and marks usable fixes MaybeIncorrect. A
+frontend must map the sets to actual source edits and recheck all original requirements; simply
 dropping a constraint is not a repair. This is not a built-in MaxSMT solver.
 
 ### Example-directed expression repair

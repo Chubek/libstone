@@ -20,10 +20,10 @@ positive; baseline_after <= optimize_after. Equal thresholds skip one tier.
 ## Grammar (.mgram)
 
 A grammar is token-oriented, with ordered PEG alternatives. A named production
-produces an AST node bearing its production name. Literal punctuation and keywords
+produces an AST node bearing its production name. Literal tokens and the `.` wildcard
 are consumed but not captured. INT, IDENT and STRING are captured as leaf nodes;
 EOF consumes no input. The first production is the default entry, or use
-`start Rule;`.
+`start Rule;`. A production can also be named `start` using `start = …;`.
 
 ```
 start Program;
@@ -43,6 +43,7 @@ Integer = INT;
 | `A?` | Optional |
 | `(A B)` | Group |
 | `"text"` | Literal lexical token |
+| `.` | Any one token other than EOF, including quoted strings |
 | `INT` | Decimal or hexadecimal token |
 | `IDENT` | ASCII-style identifier |
 | `STRING` | Quoted string token |
@@ -53,6 +54,9 @@ categories rather than user-defined regex lexical rules. Quoted strings support
 escaped characters, including newline and tab. Punctuation includes compound
 operators ->, ==, !=, <=, >=, &&, ||, <<, >>, :=. Operators without spaces are
 lexed as individual tokens when not listed above.
+
+The wildcard matches one lexer token, not one character: for example, `.` can
+consume the full token `>=`. Use `"."` to match a literal period.
 
 Numeric tokens are validated when lowered or parsed as a specification constant.
 Parsing must consume the entire input. Undefined productions, left recursion,
@@ -106,6 +110,7 @@ values are zero or one; all nonzero inputs are true.
 ### Expression forms
 
 - Integer constants, true, false, operand references, immutable lexical locals.
+  `true` and `false` are reserved and cannot name operands or locals.
 - Unary operators: -, !, ~.
 - Binary operators in increasing precedence: ||, &&, |, ^, &, == !=,
   < <= > >=, << >>, + -, * / %. Binary operators associate left.
@@ -189,10 +194,12 @@ system, lexical binding scope or missing lowering rules.
 ## Bytecode
 
 Text assembly contains one instruction per line, optional labels and decimal or
-hexadecimal operands. Target operands accept labels or absolute numeric PC.
-Slot metadata declarations `.slot name` are optional; numeric slot operands
-are checked against machine capacity. The disassembler emits round-trippable
-assembly.
+hexadecimal operands. Target operands accept labels or unsigned absolute PCs.
+Slot operands accept unsigned indices or names declared by `.slot name` or
+`.slot "quoted name"`; declarations can follow their uses. Numeric slots are
+checked against machine capacity. Defined slot names are capped at 4,096 bytes
+in both text and binary bytecode. The disassembler preserves slot metadata
+and emits round-trippable assembly.
 
 Binary files use magic MACHBC01, an eight-byte machine fingerprint, slot count,
 instruction count, length-prefixed slot names, and opcode/operand records.

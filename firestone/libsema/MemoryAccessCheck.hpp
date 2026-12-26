@@ -16,10 +16,20 @@ inline ir::Diagnostics check_memory_access(const ir::Instruction& i, const Memor
     if (i.operands.size() != (i.opcode == ir::Opcode::Load ? 1u : 2u)) {
         ir::diagnose(out, "memory.arity", "incorrect memory operand count"); return out;
     }
-    auto address = ir::operand_type(i.operands[0], resolve);
-    if (address.kind != ir::TypeKind::Pointer || !address.valid_value()) {
+    const auto type_of = [&](const ir::Operand& operand) {
+        return operand.kind == ir::OperandKind::Value && operand.value == ir::invalid_id
+               ? ir::Type{} : ir::operand_type(operand, resolve);
+    };
+    const auto& operand = i.operands[0];
+    const auto address = type_of(operand);
+    if ((operand.kind != ir::OperandKind::Value && operand.kind != ir::OperandKind::Symbol) ||
+        address.kind != ir::TypeKind::Pointer || !address.valid_value()) {
         ir::diagnose(out, "memory.address_type", "memory address must be a pointer"); return out;
     }
+    const auto value = i.opcode == ir::Opcode::Load ? i.type : type_of(i.operands[1]);
+    if (!value.valid_value())
+        ir::diagnose(out, "memory.value_type", "access value has no valid type");
+
     auto pointee = policy.pointees.find(address.name);
     if (pointee == policy.pointees.end()) {
         if (policy.require_known_pointee) ir::diagnose(out, "memory.unknown_pointee", "pointer has no known pointee type");
@@ -28,8 +38,7 @@ inline ir::Diagnostics check_memory_access(const ir::Instruction& i, const Memor
     if (!pointee->second.valid_value()) {
         ir::diagnose(out, "memory.invalid_pointee", "invalid registered pointee type"); return out;
     }
-    auto value = i.opcode == ir::Opcode::Load ? i.type : ir::operand_type(i.operands[1], resolve);
-    if (value != pointee->second)
+    if (value.valid_value() && value != pointee->second)
         ir::diagnose(out, "memory.pointee_type", "access value type differs from pointer pointee");
     return out;
 }

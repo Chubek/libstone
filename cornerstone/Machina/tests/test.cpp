@@ -1,9 +1,9 @@
 #include <machina/machina.hpp>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <random>
-#include <unistd.h>
 using namespace machina;
 static unsigned count=0;
 static void check(bool result,const std::string& msg){
@@ -12,6 +12,18 @@ static void check(bool result,const std::string& msg){
 template<class F> void rejects(F&& f,const std::string& s){
     bool failed=false;try{f();}catch(const Diagnostic&){failed=true;}check(failed,s);
 }
+struct TemporaryDirectory {
+    std::filesystem::path path;
+    TemporaryDirectory(){
+        auto name=(std::filesystem::temp_directory_path()/"machina-test-XXXXXX").string();
+        if(!mkdtemp(name.data()))throw std::runtime_error("cannot create test directory");
+        path=std::move(name);
+    }
+    ~TemporaryDirectory(){
+        std::error_code error;
+        std::filesystem::remove_all(path,error);
+    }
+};
 static void differential(const Machine& m,const Program& p,Word fuel,Status status,Word result=0,Error err=Error::None){
     Runtime a(m),b(m),c(m);interpret(m,p,a,fuel);
     JitOptions o;o.optimize=false;Jit j(m,p,o);j.run(b,fuel);
@@ -28,6 +40,23 @@ int main(){
         auto loop=Project::load("examples/while/project.mvm");
         auto p=calc.compile("2+3*4-(8/2)+-1");
         differential(calc.machine,p,100,Status::Halted,9);
+        const auto wildcard=Grammar::parse("start = . INT EOF;");
+        const auto wildcard_lowering=Lowering::parse("lower start { emit PUSH(value(0)); emit HALT(); }");
+        wildcard_lowering.validate(calc.machine,wildcard);
+        const auto parsed=wildcard.parse_source("\"tag\" 42");
+        check(parsed.rule=="start"&&parsed.children.size()==1&&parsed.children[0].rule=="INT",
+              "wildcard consumes a lexer token without producing an AST child");
+        differential(calc.machine,wildcard_lowering.compile(calc.machine,parsed),10,Status::Halted,42);
+        rejects([&]{wildcard.parse_source("");},"wildcard cannot consume EOF");
+        const auto period=Grammar::parse("Start = \".\" EOF;");
+        check(period.parse_source(".").rule=="Start","quoted period remains a literal");
+        rejects([&]{period.parse_source("anything");},"literal period does not match arbitrary tokens");
+        rejects([]{Grammar{}.parse_source("");},"uninitialized grammar raises a diagnostic");
+        std::string trailing_error;
+        try{Grammar::parse("A = INT*;").parse_source("1 x");}
+        catch(const Diagnostic& error){trailing_error=error.what();}
+        check(trailing_error.find("byte 2")!=std::string::npos&&trailing_error.find("EOF")!=std::string::npos,
+              "trailing-input diagnostic includes EOF at the farthest failure");
         differential(calc.machine,calc.compile("3/0"),100,Status::Trapped,0,Error::DivideByZero);
         differential(calc.machine,calc.compile("2+3"),0,Status::Yielded);
         differential(calc.machine,calc.compile("0x8000000000000000 / -1"),100,Status::Halted,Word{1}<<63);
@@ -56,9 +85,12 @@ int main(){
                 if(pop()==0){jump(x);}
                 next;
               }
-              instruction CHECK() stack 1 -> 0 {require(pop());next;}
-              instruction BITS() stack 2 -> 1 {let b=pop();let a=pop();push((a >> b) ^ (a << b));next;}
-              instruction END() stack 1 -> 0 {halt(pop());}
+               instruction CHECK() stack 1 -> 0 {require(pop());next;}
+               instruction BITS() stack 2 -> 1 {let b=pop();let a=pop();push((a >> b) ^ (a << b));next;}
+               instruction WRITE_THEN_READ() stack 1 -> 0 {
+                 write(0,pop()); store(0,steps()); write(1,read(2)); next;
+               }
+               instruction END() stack 1 -> 0 {halt(pop());}
               instruction FAIL() stack 0 -> 0 {trap;}
             }
         )");
@@ -68,6 +100,23 @@ int main(){
         differential(extra,assemble(extra,"P 0\nCHECK\nFAIL\n"),10,Status::Trapped,0,Error::Requirement);
         differential(extra,assemble(extra,"FAIL\n"),10,Status::Trapped,0,Error::ExplicitTrap);
         differential(extra,assemble(extra,"P 0xffffffffffffffff\nP 1\nBITS\nEND\n"),10,Status::Halted,1);
+        const auto effect_program=assemble(extra,"P 9\nWRITE_THEN_READ\nP 7\nEND\n");
+        JitOptions baseline_options;
+        baseline_options.optimize=false;
+        Jit effect_baseline(extra,effect_program,baseline_options), effect_optimized(extra,effect_program);
+        Runtime effect_reference(extra), effect_a(extra), effect_b(extra);
+        for(Word budget : {0, 1, 1, 3}){
+            interpret(extra,effect_program,effect_reference,budget);
+            effect_baseline.run(effect_a,budget);
+            effect_optimized.run(effect_b,budget);
+            check(effect_reference.equivalent(effect_a)&&effect_reference.equivalent(effect_b),
+                  "tiers agree at every yield and trap");
+        }
+        const auto& trapped=effect_reference.state();
+        check(trapped.status==Status::Trapped&&trapped.error==Error::Bounds,"fault during argument evaluation");
+        check(trapped.pc==1&&trapped.steps==2&&trapped.sp==0,"trap preserves instruction PC, step count and prior pop");
+        check(trapped.memory[0]==9&&trapped.memory[1]==0&&trapped.slots[0]==2,
+              "earlier effects survive a trap; later writes do not occur");
         // Generated random straight-line calculator program, one native module, many arithmetic cases.
         std::mt19937_64 rng(2026);Program random;
         auto emit=[&](const std::string& n,std::vector<Word> args={}){random.code.push_back({static_cast<std::uint32_t>(calc.machine.opcode(n)),std::move(args)});};
@@ -88,10 +137,17 @@ int main(){
         rejects([]{Machine::parse("machine M {instruction X() stack 0 -> 0 {if(1){push(1);}next;}}");},"inconsistent branch effect");
         rejects([]{Machine::parse("machine M {instruction X() stack 0 -> 0 {let a=bogus();next;}}");},"unknown effect primitive");
         rejects([]{Machine::parse("machine M {instruction X() stack 0 -> 0 {let a=b;next;}}");},"undefined local");
+        rejects([]{Machine::parse("machine M {instruction X(true:i64) stack 0 -> 0 {halt(true);}}");},
+                "reserved boolean operand name");
+        rejects([]{Machine::parse("machine M {instruction X() stack 0 -> 0 {let false=1;halt(false);}}");},
+                "reserved boolean local name");
         rejects([&]{assemble(calc.machine,"ADD\nHALT\n");},"bytecode underflow");
         rejects([&]{assemble(calc.machine,"PUSH 1\n");},"fall-off");
         rejects([&]{assemble(loop.machine,"JMP 99\n");},"invalid target");
         rejects([&]{assemble(loop.machine,"LOAD 999\nHALT\n");},"invalid slot");
+        rejects([&]{assemble(loop.machine,"LOAD missing\nHALT\n");},"undeclared assembly slot");
+        rejects([&]{assemble(loop.machine,".slot same\n.slot \"same\"\nPUSH 0\nHALT\n");},"duplicate quoted slot");
+        rejects([&]{assemble(loop.machine,"LOAD -18446744073709551615\nHALT\n");},"negative slot cannot wrap");
         rejects([&]{assemble(loop.machine,"PUSH 1\nJZ end\nPUSH 2\nend: PUSH 3\nHALT\n");},"join disagreement");
         rejects([&]{verify(calc.machine,Program{{Op{999,{}}},{}});},"invalid opcode");
         rejects([&]{verify(calc.machine,Program{{Op{0,{}}},{}});},"invalid arity");
@@ -99,14 +155,40 @@ int main(){
         auto peak=Machine::parse("machine P {stack=1;instruction ADD() stack 0 -> 0 {push(1);push(2);let a=pop();let b=pop();next;}instruction END() stack 0 -> 0 {halt(0);}}");
         rejects([&]{assemble(peak,"ADD\nEND\n");},"transient stack overflow");
         // Text/binary round trip and rejection of corrupt or incompatible images.
-        auto t=std::filesystem::temp_directory_path()/("machina-test-"+std::to_string(getpid())+".mbc");
+        TemporaryDirectory scratch;
+        const auto retry_program=calc.compile("1");
+        Policy retry_policy;
+        retry_policy.baseline_after=1;
+        retry_policy.native.compiler=(scratch.path/"missing-cxx").string();
+        for(bool previously_yielded : {false,true}){
+            Runtime retry(calc.machine);
+            if(previously_yielded)interpret(calc.machine,retry_program,retry,1);
+            rejects([&]{adaptive(calc.machine,retry_program,retry,2,retry_policy);},"failed adaptive compiler launch");
+            const auto& state=retry.state();
+            check(state.status==Status::Yielded&&state.error==Error::None&&state.pc==1&&state.steps==1,
+                  "compiler failure preserves the latest yield boundary");
+            interpret(calc.machine,retry_program,retry,1);
+            check(state.status==Status::Halted&&state.result==1,"reference execution can resume after compiler failure");
+        }
+        auto t=scratch.path/"roundtrip.mbc";
+        const auto named=assemble(loop.machine,
+            "PUSH 42\nSTORE \"counter value\"\nLOAD \"counter value\"\nHALT\n.slot \"counter value\"\n");
+        const auto named_text=assemble(loop.machine,disassemble(loop.machine,named));
+        check(named_text.slots==std::vector<std::string>{"counter value"},"quoted slot name survives assembly");
+        save_bytecode(loop.machine,named_text,t);
+        const auto named_binary=load_bytecode(loop.machine,t);
+        check(disassemble(loop.machine,named_binary)==disassemble(loop.machine,named),"named slot binary roundtrip");
+        differential(loop.machine,named_binary,10,Status::Halted,42);
+        auto oversized=named;
+        oversized.slots[0]=std::string(4097,'x');
+        rejects([&]{save_bytecode(loop.machine,oversized,t);},"writer rejects a slot name the loader cannot read");
+        check(load_bytecode(loop.machine,t).slots==named.slots,"rejected write preserves previous bytecode");
         save_bytecode(loop.machine,lp,t);auto reloaded=load_bytecode(loop.machine,t);
         check(disassemble(loop.machine,reloaded)==disassemble(loop.machine,lp),"bytecode roundtrip");
         auto text=assemble(loop.machine,disassemble(loop.machine,lp));check(disassemble(loop.machine,text)==disassemble(loop.machine,lp),"assembly roundtrip");
         rejects([&]{load_bytecode(calc.machine,t);},"fingerprint mismatch");
         {std::ofstream f(t,std::ios::app);f.put('x');}rejects([&]{load_bytecode(loop.machine,t);},"trailing bytecode");
         {std::ofstream f(t,std::ios::trunc);f<<"MACHBC01";}rejects([&]{load_bytecode(loop.machine,t);},"truncated bytecode");
-        std::filesystem::remove(t);
         std::cout<<"PASS "<<count<<" assertions\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

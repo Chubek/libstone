@@ -608,9 +608,9 @@ subsystems:
   - models
 - id: weighstone
   path: weighstone/
-  summary: 'CCINT, a C++20 header-only toolkit of exact integer arithmetic and conservative reasoning
-    primitives for optimizers: bit vectors, intervals, congruences, polyhedra, affine dependence analysis,
-    loop and tensor reasoning, and deterministic graphs.'
+  summary: 'CCINT, a C++20 header-only numerical reasoning toolkit for optimizers: machine semantics,
+    abstract domains, affine and lattice solving, quantified constraints, loop and schedule proofs,
+    exact binary floating point, counterexamples and certificate verification.'
   tags:
     scope: root
     status: functional
@@ -626,8 +626,9 @@ subsystems:
     - weighstone/MANIFEST.yaml
     - weighstone/examples/
     gaps:
-    - No projection or parametric scheduler
-    - Mixed domains may return unknown
+    - General quantified Presburger and external SMT/ISL backends are not integrated
+    - Automatic parametric schedule synthesis and concrete IR passes remain consumer work
+    - Bounded or inconclusive domains return explicit unknown
   features:
   - Exact BigInt arithmetic, Euclidean division, GCD, CRT and rationals
   - Arbitrary-width BitVector with checked arithmetic and known-bits facts
@@ -636,6 +637,11 @@ subsystems:
   - Integer polyhedra, affine maps and budgeted emptiness/universal proofs
   - Bounded affine memory-dependence analysis and loop interchange legality
   - Tensor shapes, broadcasting, strided layouts and index-bounds proofs
+  - Fixed-width semantic policies, abstract bitvectors and numerical strength-reduction proofs
+  - Difference bounds, integer octagons, affine equality lattice, exact and approximate integer projection
+  - Smith/Hermite normal forms, integer systems and finite/periodic Presburger decisions
+  - Symbolic dependence relations, parameter specialization and schedule legality
+  - Exact binary floating-point rounding, bounded equivalence, proof certificates and counterexamples
   usages:
   - name: Check overflow explicitly
     description: Use checked addition on a fixed-width bit vector.

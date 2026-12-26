@@ -82,8 +82,9 @@ int main() {
   `allow_uncertain=true` to apply a user-selected uncertain fix; a placeholder
   must first be resolved into concrete edits. No API writes files.
 - JSON describes edits using file, range, revision, expected and replacement;
-  it intentionally omits the retained full-source snapshot. A transport host
-  must retain its original source version, verify it against the current
+  it intentionally omits the retained full-source snapshot. Line and column
+  are omitted for edits that do not match the rendered source snapshot. A
+  transport host must retain its original source version, verify it against the current
   document, and rebind edits to that version with `make_edit`. Do not rebind
   stale suggestions blindly. Binary source is supported for byte editing;
   JSON rejects invalid UTF-8 rather than silently corrupting bytes.
@@ -163,10 +164,11 @@ engine during dispatch. New providers and validators register independently.
 
 `validate` evaluates one chosen candidate. `apply_repair` revalidates the
 candidate against the current source, requires all configured validators to
-pass and honors applicability. It returns the evidence and whether the edit
-was committed in memory. An invalid/stale or inconclusive candidate is not
-applied. Fixes do not receive a free correctness guarantee just because
-the diagnostic had high severity.
+pass and honors applicability. It commits the validated snapshot only if the
+live project still matches the input used for validation. A change during
+validation makes application inconclusive. The caller must synchronize
+concurrent source access. The result includes the evidence and whether
+the edit was committed in memory.
 
 ## Compatibility adapters
 

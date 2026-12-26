@@ -15,26 +15,27 @@ using Revision = std::uint64_t;
 
 class SourceFile {
 public:
-    SourceFile(std::string text, Revision revision) : text_(std::make_shared<const std::string>(std::move(text))), revision_(revision) {
-        starts_.push_back(0);
-        for (std::size_t i = 0; i < text_->size(); ++i)
-            if ((*text_)[i] == '\n') starts_.push_back(i + 1);
+    SourceFile(std::string text, Revision revision)
+        : text_(std::make_shared<const std::string>(std::move(text))),
+          revision_(revision), starts_(index_lines(*text_)) {}
+    bool matches_snapshot(const std::shared_ptr<const std::string>& snapshot) const {
+        return snapshot && (snapshot == text_ || *snapshot == *text_);
     }
     const std::string& text() const { return *text_; }
     std::shared_ptr<const std::string> snapshot() const { return text_; }
     Revision revision() const { return revision_; }
-    std::size_t line_count() const { return starts_.size(); }
+    std::size_t line_count() const { return starts_->size(); }
     SourceLocation locate(std::size_t offset) const {
         if (offset > text_->size()) throw std::out_of_range("source offset");
-        const auto it = std::upper_bound(starts_.begin(), starts_.end(), offset);
-        auto line = static_cast<std::size_t>(it - starts_.begin());
-        return {line, offset - starts_[line - 1] + 1};
+        const auto it = std::upper_bound(starts_->begin(), starts_->end(), offset);
+        auto line = static_cast<std::size_t>(it - starts_->begin());
+        return {line, offset - (*starts_)[line - 1] + 1};
     }
     // One-based lines; line terminators (LF or CRLF) are not returned.
     std::string_view line(std::size_t number) const {
-        if (!number || number > starts_.size()) throw std::out_of_range("source line");
-        auto begin = starts_[number - 1];
-        auto end = number < starts_.size() ? starts_[number] : text_->size();
+        if (!number || number > starts_->size()) throw std::out_of_range("source line");
+        auto begin = (*starts_)[number - 1];
+        auto end = number < starts_->size() ? (*starts_)[number] : text_->size();
         if (end > begin && (*text_)[end - 1] == '\n') {
             --end;
             if (end > begin && (*text_)[end - 1] == '\r') --end;
@@ -42,9 +43,16 @@ public:
         return std::string_view(*text_).substr(begin, end - begin);
     }
 private:
+    static std::shared_ptr<const std::vector<std::size_t>> index_lines(std::string_view text) {
+        auto starts = std::make_shared<std::vector<std::size_t>>(1, 0);
+        for (std::size_t i = 0; i < text.size(); ++i)
+            if (text[i] == '\n') starts->push_back(i + 1);
+        return starts;
+    }
+
     std::shared_ptr<const std::string> text_;
     Revision revision_;
-    std::vector<std::size_t> starts_;
+    std::shared_ptr<const std::vector<std::size_t>> starts_;
 };
 
 // In-memory buffers only. No path is opened, canonicalized or written to disk.

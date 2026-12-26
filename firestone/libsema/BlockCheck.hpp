@@ -16,15 +16,22 @@ inline ir::Diagnostics check_blocks(const ir::ControlFlowGraph& cfg, BlockPolicy
 
 inline ir::Diagnostics check_returns(const ir::ControlFlowGraph& cfg, const ir::Type& expected,
                                      const std::function<ir::Type(ir::ValueId)>& resolve) {
-    if (!expected.valid_value() && expected != ir::Type::void_type()) throw std::invalid_argument("invalid return signature");
+    const bool returns_void = expected == ir::Type::void_type();
+    if (!returns_void && !expected.valid_value()) throw std::invalid_argument("invalid return signature");
     ir::Diagnostics result;
     for (auto block : cfg.blocks()) {
         const auto& instructions = cfg.block(block).instructions;
         for (std::size_t n = 0; n < instructions.size(); ++n) if (instructions[n].opcode == ir::Opcode::Return) {
             const auto& operands = instructions[n].operands;
-            if (expected == ir::Type::void_type() ? !operands.empty() : operands.size() != 1)
+            if (operands.size() != (returns_void ? 0u : 1u)) {
                 ir::diagnose(result, "return.arity", "return value presence differs from signature", block, n);
-            else if (!operands.empty() && ir::operand_type(operands[0], resolve) != expected)
+                continue;
+            }
+            if (returns_void) continue;
+            const auto& value = operands.front();
+            if (value.kind == ir::OperandKind::Value && value.value == ir::invalid_id)
+                ir::diagnose(result, "return.value", "return uses an invalid value identifier", block, n);
+            else if (ir::operand_type(value, resolve) != expected)
                 ir::diagnose(result, "return.type", "return type differs from signature", block, n);
         }
     }
