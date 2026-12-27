@@ -131,3 +131,12 @@ External commands run once per stage. A nonzero process exit aborts the
 pipeline. stdout becomes the next stage's data. stderr is inherited.
 For a repeated or performance-sensitive operation use a native Perl
 callback. Plugins and scripts run as the invoking user.
+
+## Version 2 additions
+
+- [Linked grammar analysis and TMG-IR/1](../grammar-ir.md)
+- [Versioned artifacts and pass contracts](artifacts.md)
+- [All eight native roles and structured actions](Extensions-v2.md)
+- [Native CFG backend](native-backend.md)
+- [MLVM multi-dialect registry and backend](mlvm.md)
+- [Firestone grammar diagnostics and repair suggestions](../grammar-diagnostics.md)

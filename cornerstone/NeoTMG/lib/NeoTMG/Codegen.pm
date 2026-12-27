@@ -45,10 +45,47 @@ sub ssa_text {
         unless ref($artifact) eq 'HASH' && ($artifact->{kind}//'') eq 'ssa' && defined $artifact->{data};
     my $ir=eval { decode_json($artifact->{data}) };
     die "invalid SSA artifact: $@" if $@;
+    die "SSA artifact requires an object\n" unless ref($ir) eq 'HASH';
+    my $params=exists($ir->{params}) ? ids($ir->{params}, 'function parameters') : [];
+    my @lines=map {"param $_\n"} @$params;
+    if (exists $ir->{blocks}) {
+        die "SSA must use either blocks or ops/result, not both\n"
+            if exists($ir->{ops}) || exists($ir->{result});
+        die "SSA blocks must be a nonempty array\n" unless ref($ir->{blocks}) eq 'ARRAY' && @{$ir->{blocks}};
+        for my $block (@{$ir->{blocks}}) {
+            die "invalid SSA block\n" unless ref($block) eq 'HASH' && label($block->{label});
+            my $p=exists($block->{params}) ? ids($block->{params}, 'block parameters') : [];
+            push @lines, join(' ', 'block', $block->{label}, @$p)."\n";
+            push @lines, instructions($block->{ops});
+            my $term=$block->{term};
+            die "missing SSA terminator\n" unless ref($term) eq 'HASH' && defined($term->{op}) && !ref($term->{op});
+            if ($term->{op} eq 'return') {
+                die "invalid return operand\n" unless ssa_id($term->{value});
+                push @lines,"return $term->{value}\n";
+            } elsif ($term->{op} eq 'br') {
+                die "invalid branch target\n" unless label($term->{target});
+                push @lines,join(' ', 'br', $term->{target}, @{ids(exists($term->{args}) ? $term->{args} : [], 'branch arguments')})."\n";
+            } elsif ($term->{op} eq 'condbr') {
+                die "invalid conditional branch\n" unless ssa_id($term->{cond}) && label($term->{then}) && label($term->{else});
+                push @lines,join(' ', 'condbr', $term->{cond}, $term->{then},
+                    @{ids(exists($term->{then_args}) ? $term->{then_args} : [], 'true edge arguments')}, '|', $term->{else},
+                    @{ids(exists($term->{else_args}) ? $term->{else_args} : [], 'false edge arguments')})."\n";
+            } else {
+                die "unsupported SSA terminator $term->{op}\n";
+            }
+        }
+        return join('', @lines);
+    }
     die "SSA artifact requires an operations array and result\n"
-        unless ref($ir) eq 'HASH' && ref($ir->{ops}) eq 'ARRAY' && ssa_id($ir->{result});
+        unless ref($ir->{ops}) eq 'ARRAY' && ssa_id($ir->{result});
+    return join('', @lines, instructions($ir->{ops}), "return $ir->{result}\n");
+}
+
+sub instructions {
+    my ($ops)=@_;
+    die "SSA operations must be an array\n" unless ref($ops) eq 'ARRAY';
     my @lines;
-    for my $ins (@{$ir->{ops}}) {
+    for my $ins (@$ops) {
         die "invalid SSA instruction\n"
             unless ref($ins) eq 'HASH' && ssa_id($ins->{id}) && defined($ins->{op}) && !ref($ins->{op});
         my ($id,$op)=@{$ins}{qw(id op)};
@@ -57,19 +94,25 @@ sub ssa_text {
             die "invalid SSA constant for $id\n"
                 unless defined($value) && !ref($value) && $value=~/\A-?[0-9]+\z/;
             push @lines,"$id = const $value\n";
-        } elsif ($op=~/\A(?:add|sub|mul|sdiv)\z/) {
-            my $args=$ins->{args};
-            die "invalid SSA operands for $id\n"
-                unless ref($args) eq 'ARRAY' && @$args==2 && ssa_id($args->[0]) && ssa_id($args->[1]);
-            push @lines,"$id = $op $args->[0], $args->[1]\n";
+        } elsif ($op=~/\A(?:add|sub|mul|sdiv|udiv|srem|urem|and|or|xor|shl|lshr|ashr|eq|ne|slt|sle|sgt|sge|ult|ule|ugt|uge|copy|neg|not)\z/) {
+            my $args=ids($ins->{args}, "operands for $id");
+            my $arity=($op=~/\A(?:copy|neg|not)\z/) ? 1 : 2;
+            die "invalid SSA operand count for $id\n" unless @$args==$arity;
+            push @lines,"$id = $op ".join(', ', @$args)."\n";
         } else {
             die "unsupported SSA operation $op\n";
         }
     }
-    return join('',@lines,"return $ir->{result}\n");
+    return @lines;
 }
 
 sub ssa_id { defined($_[0]) && !ref($_[0]) && $_[0]=~/\A%[0-9]+\z/ }
+sub label { defined($_[0]) && !ref($_[0]) && $_[0]=~/\A[A-Za-z_][A-Za-z0-9_.-]*\z/ }
+sub ids {
+    my ($values,$what)=@_;
+    die "invalid SSA $what\n" unless ref($values) eq 'ARRAY' && !grep { !ssa_id($_) } @$values;
+    return $values;
+}
 
 sub assemble {
     my ($artifact)=@_;

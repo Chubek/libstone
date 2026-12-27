@@ -1,0 +1,6 @@
+module {
+  %a = calc.number() [6];
+  %b = calc.number() [7];
+  %c = calc.times(%a, %b);
+  calc.finish(%c);
+}

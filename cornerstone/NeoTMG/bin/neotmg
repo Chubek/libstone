@@ -12,8 +12,12 @@ my $usage=<<'END';
 neotmg translate GRAMMAR [INPUT] [--full --render --start NAME --trace]
 neotmg idl TARGET [SOURCE] [--plain --frontend neo|json --spec FILE]
 neotmg run FILE METHOD [N ...] [--steps N]
+neotmg run-wire FILE METHOD JSON-ARGS [--steps N]
 neotmg pipe [INPUT] --pass NAME[:ARG] ...
 neotmg list
+neotmg grammar-check GRAMMAR | grammar-ir GRAMMAR [--strict-grammar]
+MLVM: --dialect JSON --dialect-script LANG:FILE --dialect-lowering NAME=LANG:FILE; --pass mlvm|mlvm-verify|mlvm-lower|mlvm-run|mlvm-mu3ac|mlvm-assembly
+Structured script action: --action-structured NAME=LANG:FILE
 Options: --plugin FILE --native-plugin FILE --pass NAME[:ARG] --sink NAME[:ARG] -o FILE
 Custom generator: --backend NAME=LANG:FILE
 Scripted TMG action: --action NAME=LANG:FILE
@@ -22,14 +26,18 @@ Scripted assembly selector: --selector-script NAME=mull:FILE
 Script languages: lua, ccamr, xtl, txl, mull
 END
 my (@before,@plugins,@native_plugins,@parser_scripts,@selector_scripts,
-    @passes,@specs,@backends,@actions,@checks,%o,$help,$out,$sink);
+    @passes,@specs,@backends,@actions,@checks,@dialects,@dialect_scripts,@dialect_lowerings,@structured_actions,%o,$help,$out,$sink);
 GetOptions('before=s@'=>\@before,'help'=>\$help,'plugin=s@'=>\@plugins,'pass=s@'=>\@passes,
            'native-plugin=s@'=>\@native_plugins,'parser=s'=>\$o{parser},'parser-script=s@'=>\@parser_scripts,
            'selector-script=s@'=>\@selector_scripts,
            'spec=s@'=>\@specs,'backend=s@'=>\@backends,'action=s@'=>\@actions,
+           'dialect=s@'=>\@dialects,'dialect-script=s@'=>\@dialect_scripts,'dialect-lowering=s@'=>\@dialect_lowerings,'action-structured=s@'=>\@structured_actions,'typed'=>\$o{typed},
            'check=s@'=>\@checks,'sink=s'=>\$sink,'o=s'=>\$out,
            'plain'=>\$o{plain},'frontend=s'=>\$o{frontend},'start=s'=>\$o{start},
            'steps=i'=>\$o{steps},'trace'=>\$o{trace},'full'=>\$o{full},
+           'strict-grammar'=>\$o{strict_grammar},'engine=s'=>\$o{engine},
+           'max-input=i'=>\$o{max_input},'max-output=i'=>\$o{max_output},
+           'max-word=i'=>\$o{max_word},'max-scan=i'=>\$o{max_scan},'max-deliveries=i'=>\$o{max_deliveries},
            'render'=>\$o{render}) or die $usage;
 if ($help || !@ARGV) { print $usage; exit 0 }
 sub execute {
@@ -37,6 +45,24 @@ sub execute {
     $sdk->load("$sdk->{root}/plugins/IDLGen/IDLGen.pl");
     $sdk->load($_) for @plugins;
     $sdk->load_native($_) for @native_plugins;
+    $sdk->register_dialect(decode_json(NeoTMG::read_file($_))) for @dialects;
+    for my $entry (@dialect_scripts) {
+        my ($lang,$path)=$entry=~/\A(lua|ccamr|xtl|txl|mull):(.+)\z/ or die "expected LANG:FILE\n";
+        my $schema=$sdk->script($lang,$path,{kind=>'mlvm-dialect',data=>''});
+        $sdk->register_dialect(decode_json($schema));
+    }
+    for my $entry (@dialect_lowerings) {
+        my ($name,$lang,$path)=$entry=~/\A([\w.-]+)=(lua|ccamr|xtl|txl|mull):(.+)\z/ or die "expected NAME=LANG:FILE\n";
+        $sdk->register(dialect_lowering=>$name=>sub {
+            my ($artifact)=@_;
+            return {kind=>'mlvm',data=>$sdk->script($lang,$path,$artifact)};
+        });
+    }
+    for my $entry (@structured_actions) {
+        my ($name,$lang,$path)=$entry=~/\A([\w.-]+)=(lua|ccamr|xtl|txl|mull):(.+)\z/ or die "expected NAME=LANG:FILE\n";
+        require NeoTMG::Extensions;
+        $sdk->register(action=>$name=>NeoTMG::Extensions::script_action($sdk,$lang,$path,1));
+    }
     for my $entry (@parser_scripts) {
         my ($name,$path)=$entry=~/\A([\w.-]+)=mull:(.+)\z/ or die "expected NAME=mull:FILE\n";
         $sdk->register(parser=>$name=>sub {
@@ -81,10 +107,14 @@ sub execute {
     die "--parser requires translate\n" if defined $o{parser} && $cmd ne 'translate';
     my $a;
     if ($cmd eq 'list') {
-        for my $type (qw(frontend generator validator action pass sink parser selector)) {
+        for my $type (qw(frontend generator validator action pass sink parser selector dialect_lowering)) {
             print "$type\t",join(' ',sort keys %{$sdk->{$type}}),"\n";
         }
+        print "dialect\t",join(" ",@{$sdk->dialects}),"\n";
         return;
+    } elsif ($cmd eq 'grammar-check' || $cmd eq 'grammar-ir') {
+        my $compiled=$sdk->compile(NeoTMG::read_file(shift(@ARGV)//die $usage),strict_grammar=>$o{strict_grammar});
+        $a={kind=>'json',data=>NeoTMG::json($cmd eq 'grammar-check' ? $compiled->analysis : $compiled->ir)};
     } elsif ($cmd eq 'translate') {
         my $g=shift @ARGV // die $usage;
         my $src=$sdk->pipeline({kind=>'grammar',data=>NeoTMG::read_file($g)},\@before);
@@ -98,6 +128,14 @@ sub execute {
         $a=$sdk->call(generator=>'idlgen',$src->{data},\%o);
     } elsif ($cmd eq 'pipe') {
         $a={kind=>'bytes',data=>NeoTMG::read_file(shift(@ARGV)//'-')};
+    } elsif ($cmd eq 'run-wire') {
+        my $file=shift @ARGV // die $usage;
+        my $method=shift @ARGV // die $usage;
+        my $args=shift @ARGV // die $usage;
+        require NeoTMG::IDL::Wire;
+        my $model=NeoTMG::IDL::read_model(NeoTMG::read_file($file));
+        my $value=NeoTMG::IDL::Wire::invoke($model,$method,decode_json($args),$o{steps}//1_000_000);
+        $a={kind=>'json',data=>NeoTMG::json($value)};
     } elsif ($cmd eq 'run') {
         my $file=shift @ARGV // die $usage;
         my $name=shift @ARGV // die $usage;
@@ -109,6 +147,7 @@ sub execute {
         $a={kind=>'integer',data=>"$result\n"};
     } else { die $usage }
     die $usage if @ARGV;
+    $a=$sdk->typed_artifact($a) if $o{typed};
     $sdk->pipeline($a,\@passes,$sink);
 }
 eval { execute(); 1 } or do { print STDERR "neotmg: $@"; exit 1 };

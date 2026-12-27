@@ -2,6 +2,8 @@ package NeoTMG::IDLGen;
 use strict;
 use warnings;
 use NeoTMG::IDL;
+use NeoTMG::IDL::Target;
+use NeoTMG::IDL::Wire;
 use JSON::PP;
 use Scalar::Util qw(weaken);
 
@@ -14,17 +16,9 @@ sub fill {
 }
 sub generate {
     my ($spec,$m)=@_;
-    my $name=sub {
-        my ($n)=@_;
-        if (($spec->{case}//'') eq 'kebab') {
-            $n=~s/([a-z0-9])([A-Z])/$1-$2/g;
-            $n=lc $n; $n=~s/_/-/g;
-            die "invalid WIT name $n\n" unless $n=~/^[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*$/;
-            $n="%$n" if $n=~/^(record|world|type|package|interface|import|export|func|use|enum|list|option|result|variant|resource|string|bool|u32|u64)$/;
-        }
-        return $n;
-    };
-    my $type=sub { $spec->{types}{$_[0]}//$name->($_[0]) };
+    NeoTMG::IDL::Target::validate($spec,$m);
+    my $name=sub { NeoTMG::IDL::Target::target_name($spec,$_[0]) };
+    my $type=sub { NeoTMG::IDL::Target::target_type($spec,$_[0]) };
     my %vars=(module=>$name->($m->{name}),records=>'',methods=>'',requests=>'');
     my %taken;
     for my $mode (qw(records methods)) {
@@ -35,16 +29,18 @@ sub generate {
             my $is_fn=$mode eq 'methods';
             my @parts;
             my %seen;
-            for my $p (@{$d->{fields}//$d->{args}}) {
+            my $fields=$d->{fields}//$d->{args};
+            my $ids=NeoTMG::IDL::field_ids($fields);
+            for my $p (@$fields) {
                 my $field=$name->($p->{name});
                 die "target name collision $field\n" if $seen{$field}++;
                 push @parts,fill($spec->{$is_fn?'arg':'field'},
-                    {name=>$field,type=>$type->($p->{type}),index=>1+@parts});
+                    {name=>$field,type=>$type->($p->{type}),index=>$ids->[@parts],ordinal=>1+@parts,id=>$ids->[@parts]});
             }
             if ($is_fn) {
                 $v{args}=join($spec->{arg_sep}//', ',@parts);
                 $v{type}=$type->($d->{type});
-                $v{conditions}=join('',map {" requires $_->[1] != 0"} grep {$_->[0] eq 'require'} @{$d->{code}//[]});
+                $v{conditions}=join('',map {" requires $_ != 0"} @{NeoTMG::IDL::preconditions($d)});
                 if (exists $spec->{request}) {
                     for my $suffix (qw(Request Response)) {
                         die "generated message name collision\n" if $taken{$n.$suffix}++;
@@ -62,10 +58,20 @@ sub generate {
 }
 sub install_spec {
     my ($sdk,$spec)=@_;
+    die "invalid profile\n" unless ref($spec) eq 'HASH';
     for (qw(name document record field method arg types)) {
         die "missing spec key $_\n" unless exists $spec->{$_};
     }
     die "invalid types map\n" unless ref($spec->{types}) eq 'HASH';
+    for my $key (keys %{$spec->{types}}) {
+        die "invalid type mapping $key\n" unless NeoTMG::IDL::identifier($key)
+            && NeoTMG::IDL::scalar_value($spec->{types}{$key});
+    }
+    for my $key (qw(name document record field method arg request comment field_sep arg_sep case)) {
+        next unless exists $spec->{$key};
+        die "invalid profile value $key\n" unless NeoTMG::IDL::scalar_value($spec->{$key});
+    }
+    $sdk->register(validator=>"idl-$spec->{name}"=>sub { NeoTMG::IDL::Target::validate($spec,$_[0]) });
     $sdk->register(generator=>$spec->{name}=>sub {
         my ($m)=@_;
         return {kind=>$spec->{name},data=>generate($spec,$m),marker=>$spec->{comment}//'//'};
@@ -83,26 +89,50 @@ sub {
         install_spec($sdk,decode_json(NeoTMG::read_file("$dir/specs/$path")));
     }
     $sdk->register(generator=>json=>sub {
-        return {kind=>'json',data=>NeoTMG::json($_[0]),plain=>1};
+        return {kind=>'json',data=>NeoTMG::json(NeoTMG::IDL::validate($_[0])),plain=>1};
     });
     $sdk->register(pass=>'idl-ir'=>sub {
         my ($a)=@_;
-        my $m=NeoTMG::IDL::decode($a->{data});
+        my $m=NeoTMG::IDL::read_model($a->{data});
         return {kind=>'neo-ir',data=>NeoTMG::json($m),model=>$m};
     });
     $sdk->register(pass=>'idlgen'=>sub {
         my ($a,$target)=@_;
         die "expected output target\n" unless defined($target) && $target ne "idlgen";
-        my $m=NeoTMG::IDL::validate(decode_json($a->{data}));
+        my $m=NeoTMG::IDL::read_model($a->{data});
         my $out=$sdk->call(generator=>$target,$m);
         return {%$out,model=>$m};
     });
+    $sdk->register(pass=>'idl-wire'=>sub {
+        my ($a,$call)=@_;
+        my ($method,$args)=split /:/,($call//''),2;
+        die "idl-wire requires METHOD:JSON-ARGS\n" unless defined($args) && length($method);
+        my $m=NeoTMG::IDL::read_model($a->{data});
+        my $value=NeoTMG::IDL::Wire::invoke($m,$method,decode_json($args));
+        return {kind=>'json',data=>NeoTMG::json($value)};
+    });
+    $sdk->register(pass=>'idl-compat'=>sub {
+        my ($a,$old)=@_;
+        die "idl-compat requires old interface path\n" unless defined($old) && length($old);
+        my $before=NeoTMG::IDL::read_model(NeoTMG::read_file($old));
+        my $after=NeoTMG::IDL::read_model($a->{data});
+        my $issues=NeoTMG::IDL::Wire::compatibility($before,$after);
+        die "incompatible interface:\n".join("\n",@$issues)."\n" if @$issues;
+        return exists($a->{model}) ? {%$a,model=>$after} : $a;
+    });
+    if ($sdk->can('register_pass_contract')) {
+        $sdk->register_pass_contract('idl-ir',input=>['*'],output=>['neo-ir'],model=>'preserve');
+        $sdk->register_pass_contract('idlgen',input=>['*'],output=>['*'],model=>'preserve');
+        $sdk->register_pass_contract('idl-wire',input=>['*'],output=>['json']);
+        $sdk->register_pass_contract('idl-compat',input=>['*'],output=>['*'],model=>'preserve');
+    }
     $sdk->register(generator=>idlgen=>sub {
         my ($src,$opt)=@_;
         die "expected output target\n" unless defined($opt->{target}) && $opt->{target} ne "idlgen";
         my $m=$sdk->call(frontend=>$opt->{frontend}//'neo',$src);
         $sdk->call(validator=>'idl',$m);
         $_->($m) for @{$opt->{checks}//[]};
+        NeoTMG::IDL::validate($m);
         my $a=$sdk->call(generator=>$opt->{target},$m);
         $a->{model}=$m;
         if (!$opt->{plain} && !$a->{plain}) {

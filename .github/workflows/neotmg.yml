@@ -1,0 +1,45 @@
+name: NeoTMG
+on:
+  push:
+    paths:
+      - cornerstone/NeoTMG/**
+      - cornerstone/Tria/**
+      - novostone/MLVM/**
+      - firestone/**
+      - headstone/CCAMR/**
+      - .github/workflows/neotmg.yml
+  pull_request:
+    paths:
+      - cornerstone/NeoTMG/**
+      - cornerstone/Tria/**
+      - novostone/MLVM/**
+      - firestone/**
+      - headstone/CCAMR/**
+      - .github/workflows/neotmg.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            cornerstone/NeoTMG
+            cornerstone/Tria
+            novostone/MLVM
+            firestone
+            headstone/CCAMR
+            weighstone
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential perl libperl-dev lua5.4 tcl protobuf-compiler
+      - name: Build every bridge and require all integration tests
+        working-directory: cornerstone/NeoTMG
+        env:
+          NEOTMG_LUA: lua5.4
+          NEOTMG_XTL: tclsh
+          PROTOC: protoc
+        run: make check

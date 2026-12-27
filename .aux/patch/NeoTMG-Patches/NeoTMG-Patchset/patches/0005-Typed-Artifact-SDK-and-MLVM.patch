@@ -1,0 +1,1400 @@
+From 836e0d122c557e90f8e89e4e481aa6b1dd3d1209 Mon Sep 17 00:00:00 2001
+From: NeoTMG development <neotmg-patches@example.invalid>
+Date: Sun, 27 Dec 2026 01:10:24 +0200
+Subject: [PATCH 5/7] Integrate typed artifact SDK and MLVM dialect-aware
+ backend
+
+---
+ cornerstone/NeoTMG/SDK/artifacts.md           |  48 +++
+ cornerstone/NeoTMG/SDK/mlvm.md                | 116 ++++++
+ cornerstone/NeoTMG/bin/neotmg                 |  43 ++-
+ cornerstone/NeoTMG/bridges/mlvm.cpp           | 343 ++++++++++++++++++
+ .../NeoTMG/examples/dialects/calc.json        |   8 +
+ cornerstone/NeoTMG/examples/dialects/calc.lua |   4 +
+ .../NeoTMG/examples/dialects/calc.mlvm        |   6 +
+ cornerstone/NeoTMG/examples/dialects/calc.t   |   9 +
+ .../NeoTMG/examples/extensions/Tools.pl       |   2 +
+ cornerstone/NeoTMG/lib/NeoTMG.pm              | 111 +++---
+ cornerstone/NeoTMG/lib/NeoTMG/Artifact.pm     | 147 ++++++++
+ cornerstone/NeoTMG/lib/NeoTMG/MLVM.pm         | 147 ++++++++
+ cornerstone/NeoTMG/t/artifact.t               |  54 +++
+ cornerstone/NeoTMG/t/mlvm_backend.t           | 114 ++++++
+ 14 files changed, 1108 insertions(+), 44 deletions(-)
+ create mode 100644 cornerstone/NeoTMG/SDK/artifacts.md
+ create mode 100644 cornerstone/NeoTMG/SDK/mlvm.md
+ create mode 100644 cornerstone/NeoTMG/bridges/mlvm.cpp
+ create mode 100644 cornerstone/NeoTMG/examples/dialects/calc.json
+ create mode 100644 cornerstone/NeoTMG/examples/dialects/calc.lua
+ create mode 100644 cornerstone/NeoTMG/examples/dialects/calc.mlvm
+ create mode 100644 cornerstone/NeoTMG/examples/dialects/calc.t
+ create mode 100644 cornerstone/NeoTMG/lib/NeoTMG/Artifact.pm
+ create mode 100644 cornerstone/NeoTMG/lib/NeoTMG/MLVM.pm
+ create mode 100644 cornerstone/NeoTMG/t/artifact.t
+ create mode 100644 cornerstone/NeoTMG/t/mlvm_backend.t
+
+diff --git a/cornerstone/NeoTMG/SDK/artifacts.md b/cornerstone/NeoTMG/SDK/artifacts.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..018950d8faab9246e1dd63c03ae5846944b38470
+--- /dev/null
++++ b/cornerstone/NeoTMG/SDK/artifacts.md
+@@ -0,0 +1,48 @@
++# Versioned artifacts and pass contracts
++
++Existing Perl plugins retain the hash envelope `{kind => ..., data =>
++...}` with optional JSON-compatible `model`. Every pipeline validates
++initial and returned envelopes (including pipelines with zero stages).
++Registered kind validators run on both. Changing bytes or kind with the
++same model invalidates the stale model unless a declared contract
++explicitly allows preservation. Built-in byte/script transforms drop
++the prior model. Passes may provide a newly constructed model.
++
++For a checked, versioned pipeline:
++
++    $sdk->register_artifact_kind('custom', sub {
++        my ($a)=@_; die "invalid custom payload" unless ...;
++    });
++    $sdk->register(pass => convert => sub { ... });
++    $sdk->register_pass_contract('convert',
++        input=>['custom'], output=>['ssa'], model=>'invalidate');
++    my $a=$sdk->typed_artifact({kind=>'custom',data=>$payload});
++    my $out=$sdk->pipeline($a,['convert','mlvm','mlvm-run']);
++
++The strict envelope has schema `NeoTMG/artifact/1` and a provenance
++array covering source and each pass with input/output kinds, SHA-256
++byte digests, operation name and argument. Strict pipelines require
++registered kinds and declared stage contracts; `--typed` activates
++checking at the CLI. The sink still receives the payload, not the
++metadata envelope. Legacy pipelines accept existing custom kinds and
++undeclared passes while enforcing declared contracts when present.
++
++A contract uses input/output arrays of kind names (or `*` for generic
++adapters). Model policies are:
++
++- `invalidate` (default): drop an unchanged model when payload changes.
++- `preserve`: adapter declares representational transformation that can
++  keep the semantic model; its author must establish correctness.
++- `replace`: require a new model when changing an artifact.
++
++Typed schemas are validators, not complete semantics proofs. For example
++the SSA code generator and MLVM parser perform independent semantic
++verification when compiling their inputs.
++
++SDK plugin registration is transactional at the dictionary level; a
++failed Perl plugin initialization rolls back added registrations. The
++plugin's arbitrary external effects cannot be undone. Native ABI v2
++supports explicit initialization/finalization; see Extensions-v2.md.
++Process transport is bounded by environment variables documented there.
++Source reads and artifact payloads also have configurable positive limits
++`NEOTMG_MAX_INPUT_BYTES` and `NEOTMG_MAX_ARTIFACT_BYTES` (default 64 MiB).
+diff --git a/cornerstone/NeoTMG/SDK/mlvm.md b/cornerstone/NeoTMG/SDK/mlvm.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..6eeb3a720b35dfa8fd9e16b709f47d3b766867fc
+--- /dev/null
++++ b/cornerstone/NeoTMG/SDK/mlvm.md
+@@ -0,0 +1,116 @@
++# MLVM backend and dialect SDK
++
++NeoTMG builds its optional backend against the actual `novostone/MLVM`
++registry, Tria-generated flat parser, interpreter arithmetic, and MLVM's
++MuLL scalar/native pipeline. It does not duplicate MLVM's generic parser
++or reinterpret arbitrary MLVM dialects as integer arithmetic.
++
++    make mlvm
++    printf '2+3*4\n' | bin/neotmg translate examples/postfix.t \
++      --plugin examples/extensions/Tools.pl --pass postfix-ir \
++      --pass mlvm --pass mlvm-run
++    # 14
++
++`mlvm` converts parameterless straight-line `ssa` artifacts into MLVM
++text and verifies them. For text/bytes, it parses them directly.
++Values named `%0` in the old JSON SSA become `%v0` in MLVM's grammar.
++
++## Dialects are context-owned
++
++The actual MLVM registry starts with `neoint` (NeoTMG's wrapping i64
++calculator), `arith` (MLVM finite binary64 and bool), and `func` (scalar
++return). Register a new namespace with a JSON descriptor:
++
++    bin/neotmg pipe examples/dialects/calc.mlvm \
++      --dialect examples/dialects/calc.json --pass mlvm-verify \
++      --pass mlvm-lower --pass mlvm-run
++    # 42
++
++Or have a TMG grammar generate custom dialect operations directly:
++
++    printf 6x7 | bin/neotmg translate examples/dialects/calc.t --full \
++      --dialect examples/dialects/calc.json --pass mlvm --pass mlvm-run
++
++The descriptor contains a namespace and a list of operations, each with
++exact operand/result type names, region/successor counts (default zero),
++and nonempty explicit effects. `lower_to` optionally aliases an operation
++to another operation with the same signature, regions, successors, and
++effect set. Aliases are checked against the real MLVM registry, must not
++cycle, and are applied operation by operation; the transformed module is
++parsed and verified again. Authors are responsible for semantic
++equivalence beyond signature/effect equality.
++
++A dialect without a lowering can be *verified* but not necessarily run.
++For custom procedural lowering, register a Perl callback:
++
++    $sdk->register_dialect($schema);
++    $sdk->register(dialect_lowering => optimize => sub {
++        my ($a)=@_;  # a verified MLVM artifact
++        return {kind=>'mlvm',data=>my_transform($a->{data})};
++    });
++    my $after=$sdk->pipeline($artifact,['mlvm-lower-with:optimize']);
++
++The callback's output is parsed and verified independently. The same
++extension point is available via
++`--dialect-lowering NAME=LANG:FILE` for trusted Lua, CCAMR, Xtl and MuLL
++scripts returning MLVM text. Dialect schemas themselves may be produced
++by scripts returning JSON:
++
++    printf 6x7 | bin/neotmg translate examples/dialects/calc.t --full \
++      --dialect-script ccamr:examples/dialects/calc.lua --pass mlvm --pass mlvm-run
++
++Use `bin/neotmg list --dialect FILE` to see available namespaces, or
++`bin/neotmg pipe /dev/null --dialect FILE --pass mlvm-schema` to inspect
++operation descriptors from the real registry. Schemas are per SDK
++instance and must be supplied again when verifying a saved custom module
++in another process.
++
++## Backend stages
++
++| Pass | Output |
++|---|---|
++| mlvm | verified flat MLVM module, or integer SSA conversion |
++| mlvm-verify | verified canonical text and inferred exact types |
++| mlvm-schema | registered dialect/operation metadata |
++| mlvm-lower | verified alias-lowered module |
++| mlvm-lower-with:NAME | verified procedural lowering |
++| mlvm-run | scalar result via MLVM integer arithmetic or MLVM-to-MuLL execution |
++| mlvm-ssa-export | verified `neoint` module to JSON integer SSA |
++| mlvm-mull | MLVM's scalar-to-MuLL source |
++| mlvm-graph | MLVM's MuLL graph |
++| mlvm-mu3ac | MLVM's Mu3AC instructions |
++| mlvm-assembly | Linux AMD64 assembly from MLVM's MuLL backend |
++
++For integer SSA, `neoint.constant` takes one exact i64 literal;
++`add`, `sub`, `mul` wrap to 64 bits, `sdiv` and `srem` trap on
++zero or minimum divided by -1, `eq` and `lt` yield i64 0/1. All
++operations execute eagerly, including unused divisions. MLVM provides
++checked arithmetic; the NeoTMG adapter explicitly implements wrapping
++on the add/sub/mul overflow edge. The final operation must return i64.
++
++For an integer native object:
++
++    printf '2+3*4\n' | bin/neotmg translate examples/postfix.t \
++      --plugin examples/extensions/Tools.pl --pass postfix-ir --pass mlvm \
++      --pass mlvm-ssa-export --pass native -o expression.o
++
++For an MLVM floating-point or Boolean module, use the actual MLVM
++`arith`/ `func` scalar dialects and `mlvm-assembly`. The output is a
++Mu3AC program requiring Firestone's matching runtime, not the calculator's
++`neotmg_entry` ABI:
++
++    bin/neotmg pipe examples/dialects/calc.mlvm --dialect examples/dialects/calc.json \
++      --pass mlvm-assembly -o calc.s
++    c++ -std=c++20 -pthread -I../../firestone/libdsl calc.s \
++      ../../firestone/libdsl/mull/mu3ac/Runtime.cpp \
++      ../../firestone/libdsl/mull/mu3ac/Main.cpp -o calc
++    ./calc
++
++The MLVM flat textual syntax intentionally excludes CFG blocks, region
++bodies, successor edges and named attributes. NeoTMG's separately
++implemented native SSA CFG backend supports blocks and arguments;
++converting arbitrary CFG, memory, or calls to flat MLVM is rejected, not
++silently flattened. MLVM's f64 and bool backend cannot execute wrapping
++i64 with exact integer semantics. Generic dialect registration does not
++magically implement arbitrary effectful operations. Custom transformations,
++plugins and target rules are trusted code. No sandbox is implied.
+diff --git a/cornerstone/NeoTMG/bin/neotmg b/cornerstone/NeoTMG/bin/neotmg
+index 5c73039f24db1bc3850ccb05f82d538300b2251a..a12f9277865d0fa08e2aaa9e5d38bccb883bf845 100755
+--- a/cornerstone/NeoTMG/bin/neotmg
++++ b/cornerstone/NeoTMG/bin/neotmg
+@@ -12,8 +12,12 @@ my $usage=<<'END';
+ neotmg translate GRAMMAR [INPUT] [--full --render --start NAME --trace]
+ neotmg idl TARGET [SOURCE] [--plain --frontend neo|json --spec FILE]
+ neotmg run FILE METHOD [N ...] [--steps N]
++neotmg run-wire FILE METHOD JSON-ARGS [--steps N]
+ neotmg pipe [INPUT] --pass NAME[:ARG] ...
+ neotmg list
++neotmg grammar-check GRAMMAR | grammar-ir GRAMMAR [--strict-grammar]
++MLVM: --dialect JSON --dialect-script LANG:FILE --dialect-lowering NAME=LANG:FILE; --pass mlvm|mlvm-verify|mlvm-lower|mlvm-run|mlvm-mu3ac|mlvm-assembly
++Structured script action: --action-structured NAME=LANG:FILE
+ Options: --plugin FILE --native-plugin FILE --pass NAME[:ARG] --sink NAME[:ARG] -o FILE
+ Custom generator: --backend NAME=LANG:FILE
+ Scripted TMG action: --action NAME=LANG:FILE
+@@ -22,14 +26,18 @@ Scripted assembly selector: --selector-script NAME=mull:FILE
+ Script languages: lua, ccamr, xtl, txl, mull
+ END
+ my (@before,@plugins,@native_plugins,@parser_scripts,@selector_scripts,
+-    @passes,@specs,@backends,@actions,@checks,%o,$help,$out,$sink);
++    @passes,@specs,@backends,@actions,@checks,@dialects,@dialect_scripts,@dialect_lowerings,@structured_actions,%o,$help,$out,$sink);
+ GetOptions('before=s@'=>\@before,'help'=>\$help,'plugin=s@'=>\@plugins,'pass=s@'=>\@passes,
+            'native-plugin=s@'=>\@native_plugins,'parser=s'=>\$o{parser},'parser-script=s@'=>\@parser_scripts,
+            'selector-script=s@'=>\@selector_scripts,
+            'spec=s@'=>\@specs,'backend=s@'=>\@backends,'action=s@'=>\@actions,
++           'dialect=s@'=>\@dialects,'dialect-script=s@'=>\@dialect_scripts,'dialect-lowering=s@'=>\@dialect_lowerings,'action-structured=s@'=>\@structured_actions,'typed'=>\$o{typed},
+            'check=s@'=>\@checks,'sink=s'=>\$sink,'o=s'=>\$out,
+            'plain'=>\$o{plain},'frontend=s'=>\$o{frontend},'start=s'=>\$o{start},
+            'steps=i'=>\$o{steps},'trace'=>\$o{trace},'full'=>\$o{full},
++           'strict-grammar'=>\$o{strict_grammar},'engine=s'=>\$o{engine},
++           'max-input=i'=>\$o{max_input},'max-output=i'=>\$o{max_output},
++           'max-word=i'=>\$o{max_word},'max-scan=i'=>\$o{max_scan},'max-deliveries=i'=>\$o{max_deliveries},
+            'render'=>\$o{render}) or die $usage;
+ if ($help || !@ARGV) { print $usage; exit 0 }
+ sub execute {
+@@ -37,6 +45,24 @@ sub execute {
+     $sdk->load("$sdk->{root}/plugins/IDLGen/IDLGen.pl");
+     $sdk->load($_) for @plugins;
+     $sdk->load_native($_) for @native_plugins;
++    $sdk->register_dialect(decode_json(NeoTMG::read_file($_))) for @dialects;
++    for my $entry (@dialect_scripts) {
++        my ($lang,$path)=$entry=~/\A(lua|ccamr|xtl|txl|mull):(.+)\z/ or die "expected LANG:FILE\n";
++        my $schema=$sdk->script($lang,$path,{kind=>'mlvm-dialect',data=>''});
++        $sdk->register_dialect(decode_json($schema));
++    }
++    for my $entry (@dialect_lowerings) {
++        my ($name,$lang,$path)=$entry=~/\A([\w.-]+)=(lua|ccamr|xtl|txl|mull):(.+)\z/ or die "expected NAME=LANG:FILE\n";
++        $sdk->register(dialect_lowering=>$name=>sub {
++            my ($artifact)=@_;
++            return {kind=>'mlvm',data=>$sdk->script($lang,$path,$artifact)};
++        });
++    }
++    for my $entry (@structured_actions) {
++        my ($name,$lang,$path)=$entry=~/\A([\w.-]+)=(lua|ccamr|xtl|txl|mull):(.+)\z/ or die "expected NAME=LANG:FILE\n";
++        require NeoTMG::Extensions;
++        $sdk->register(action=>$name=>NeoTMG::Extensions::script_action($sdk,$lang,$path,1));
++    }
+     for my $entry (@parser_scripts) {
+         my ($name,$path)=$entry=~/\A([\w.-]+)=mull:(.+)\z/ or die "expected NAME=mull:FILE\n";
+         $sdk->register(parser=>$name=>sub {
+@@ -81,10 +107,14 @@ sub execute {
+     die "--parser requires translate\n" if defined $o{parser} && $cmd ne 'translate';
+     my $a;
+     if ($cmd eq 'list') {
+-        for my $type (qw(frontend generator validator action pass sink parser selector)) {
++        for my $type (qw(frontend generator validator action pass sink parser selector dialect_lowering)) {
+             print "$type\t",join(' ',sort keys %{$sdk->{$type}}),"\n";
+         }
++        print "dialect\t",join(" ",@{$sdk->dialects}),"\n";
+         return;
++    } elsif ($cmd eq 'grammar-check' || $cmd eq 'grammar-ir') {
++        my $compiled=$sdk->compile(NeoTMG::read_file(shift(@ARGV)//die $usage),strict_grammar=>$o{strict_grammar});
++        $a={kind=>'json',data=>NeoTMG::json($cmd eq 'grammar-check' ? $compiled->analysis : $compiled->ir)};
+     } elsif ($cmd eq 'translate') {
+         my $g=shift @ARGV // die $usage;
+         my $src=$sdk->pipeline({kind=>'grammar',data=>NeoTMG::read_file($g)},\@before);
+@@ -98,6 +128,14 @@ sub execute {
+         $a=$sdk->call(generator=>'idlgen',$src->{data},\%o);
+     } elsif ($cmd eq 'pipe') {
+         $a={kind=>'bytes',data=>NeoTMG::read_file(shift(@ARGV)//'-')};
++    } elsif ($cmd eq 'run-wire') {
++        my $file=shift @ARGV // die $usage;
++        my $method=shift @ARGV // die $usage;
++        my $args=shift @ARGV // die $usage;
++        require NeoTMG::IDL::Wire;
++        my $model=NeoTMG::IDL::read_model(NeoTMG::read_file($file));
++        my $value=NeoTMG::IDL::Wire::invoke($model,$method,decode_json($args),$o{steps}//1_000_000);
++        $a={kind=>'json',data=>NeoTMG::json($value)};
+     } elsif ($cmd eq 'run') {
+         my $file=shift @ARGV // die $usage;
+         my $name=shift @ARGV // die $usage;
+@@ -109,6 +147,7 @@ sub execute {
+         $a={kind=>'integer',data=>"$result\n"};
+     } else { die $usage }
+     die $usage if @ARGV;
++    $a=$sdk->typed_artifact($a) if $o{typed};
+     $sdk->pipeline($a,\@passes,$sink);
+ }
+ eval { execute(); 1 } or do { print STDERR "neotmg: $@"; exit 1 };
+diff --git a/cornerstone/NeoTMG/bridges/mlvm.cpp b/cornerstone/NeoTMG/bridges/mlvm.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..3fe5df9f358f4707f2af80214693a487bfeb0700
+--- /dev/null
++++ b/cornerstone/NeoTMG/bridges/mlvm.cpp
+@@ -0,0 +1,343 @@
++#include <MLVM/dialect/registry.hpp>
++#include <MLVM/syntax/module.hpp>
++#include <MLVM/backend/mull/pipeline.hpp>
++#include <MLVM/interp/execute.h>
++#include <LibDSL.hpp>
++#include <algorithm>
++#include <bit>
++#include <charconv>
++#include <cmath>
++#include <cstdint>
++#include <iomanip>
++#include <iostream>
++#include <limits>
++#include <map>
++#include <sstream>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace {
++using mlvm::dialect::Registry;
++using mlvm::dialect::OperationSchema;
++using mlvm::syntax::Module;
++using mlvm::syntax::Operation;
++namespace scalar = mlvm::backend::mull;
++
++template<class T> T integer(std::string_view text) {
++    T value{};
++    auto [end, err] = std::from_chars(text.data(), text.data()+text.size(), value);
++    if (err != std::errc{} || end != text.data()+text.size())
++        throw std::invalid_argument("invalid integer: " + std::string(text));
++    return value;
++}
++std::vector<std::string> split(std::string_view s, char sep) {
++    std::vector<std::string> parts;
++    do {
++        auto n=s.find(sep);
++        parts.emplace_back(s.substr(0,n));
++        if (n==s.npos) break;
++        s.remove_prefix(n+1);
++    } while (true);
++    return parts;
++}
++bool identifier(std::string_view s, bool qualified=false) {
++    if (s.empty()) return false;
++    bool first=true, dot=false;
++    for (const char c:s) {
++        const bool alpha=(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_';
++        if (c=='.') {
++            if (first) return false;
++            first=true; dot=true;
++            continue;
++        }
++        if (!alpha && (first||c<'0'||c>'9')) return false;
++        first=false;
++    }
++    return !first && (!qualified||dot);
++}
++std::vector<std::string> names(const std::string& field) {
++    if (field=="-") return {};
++    auto list=split(field, ',');
++    if (list.size()>256||std::ranges::any_of(list,[](const auto& n){return !identifier(n);}))
++        throw std::runtime_error("invalid schema type/effect list");
++    return list;
++}
++std::string join(const std::vector<std::string>& values, std::string_view delim) {
++    std::string s;
++    for (const auto& value:values) { if (!s.empty()) s+=delim; s+=value; }
++    return s;
++}
++std::string read_input() {
++    constexpr std::size_t limit=4*1024*1024;
++    std::string bytes(limit+1,'\0');
++    std::cin.read(bytes.data(),static_cast<std::streamsize>(bytes.size()));
++    if (std::cin.bad() || !std::cin.eof()) throw std::runtime_error("MLVM request size limit");
++    bytes.resize(static_cast<std::size_t>(std::cin.gcount()));
++    if (bytes.find('\0')!=bytes.npos) throw std::runtime_error("NUL in MLVM request");
++    return bytes;
++}
++void register_integer(Registry& r) {
++    mlvm::dialect::DialectSchema d{"neoint", {
++        {"neoint.constant", {}, {"i64"}, 0,0,{"pure"}},
++        {"neoint.return", {"i64"}, {}, 0,0,{"control"}},
++    }};
++    for (const std::string n: {"add","sub","mul","sdiv","srem","eq","lt"})
++        d.operations.push_back({"neoint."+n, {"i64","i64"},{"i64"},0,0,
++            {n=="sdiv" || n=="srem" ? "may_trap" : "pure"}});
++    r.add(d);
++}
++bool same(mlvm_dialect_names a, mlvm_dialect_names b, bool unordered=false) {
++    if (a.count != b.count) return false;
++    std::vector<std::string> x,y;
++    for (std::size_t i=0;i<a.count;++i) { x.emplace_back(a.items[i]); y.emplace_back(b.items[i]); }
++    if (unordered) { std::sort(x.begin(),x.end()); std::sort(y.begin(),y.end()); }
++    return x==y;
++}
++struct Request {
++    Registry registry;
++    std::map<std::string,std::string> aliases;
++    std::vector<std::string> dialect_names{"arith","func","neoint"};
++    std::string source;
++    explicit Request(std::string_view bytes) {
++        register_integer(registry);
++        scalar::register_scalar_dialects(registry);
++        if (!bytes.starts_with("NEOMLVM/1\n")) throw std::runtime_error("invalid NeoTMG MLVM protocol");
++        bytes.remove_prefix(10);
++        std::map<std::string,mlvm::dialect::DialectSchema> schemas;
++        bool end=false;
++        while (!bytes.empty()) {
++            auto n=bytes.find('\n');
++            if (n==bytes.npos) break;
++            auto line=bytes.substr(0,n); bytes.remove_prefix(n+1);
++            if (line=="MODULE") { end=true; break; }
++            auto fields=split(line,'\t');
++            if (fields.size()==2 && fields[0]=="D") {
++                if (!identifier(fields[1])||fields[1].find('.')!=std::string::npos) throw std::runtime_error("invalid dialect namespace");
++                if (!schemas.emplace(fields[1],mlvm::dialect::DialectSchema{fields[1],{}}).second)
++                    throw std::runtime_error("duplicate dialect");
++            } else if (fields.size()==9 && fields[0]=="O") {
++                auto i=schemas.find(fields[1]);
++                if (i==schemas.end()) throw std::runtime_error("operation without dialect");
++                if (!identifier(fields[2],true)||!fields[2].starts_with(fields[1]+".")||
++                    (fields[8]!="-"&&!identifier(fields[8],true))) throw std::runtime_error("invalid qualified operation");
++                if (i->second.operations.size()>=256) throw std::runtime_error("too many dialect operations");
++                i->second.operations.push_back({fields[2],names(fields[3]),names(fields[4]),
++                        integer<std::size_t>(fields[5]),integer<std::size_t>(fields[6]),names(fields[7])});
++                if (fields[8]!="-") {
++                    if (!aliases.emplace(fields[2],fields[8]).second)
++                        throw std::runtime_error("duplicate lowering");
++                }
++            } else throw std::runtime_error("invalid dialect declaration");
++            if (schemas.size()>64) throw std::runtime_error("too many dialects");
++        }
++        if (!end) throw std::runtime_error("missing module marker");
++        for (auto& [n,d]:schemas) { registry.add(d); dialect_names.push_back(n); }
++        // Alias lowering is deliberately conservative: precisely matching operation
++        // shape and explicit effects. Schema equality does not prove semantic
++        // equivalence; alias authors are trusted to provide a correct definition.
++        for (const auto& [from,to]:aliases) {
++            const auto* a=registry.find(from); const auto* b=registry.find(to);
++            if (!a || !b || a->regions!=b->regions || a->successors!=b->successors ||
++                !same(a->operands,b->operands) || !same(a->results,b->results) ||
++                !same(a->effects,b->effects,true))
++                throw std::runtime_error("incompatible dialect lowering: "+from+" -> "+to);
++            (void)destination(from);
++        }
++        source=bytes;
++    }
++    std::string destination(std::string op) const {
++        for (std::size_t i=0;i<=aliases.size();++i) {
++            auto it=aliases.find(op);
++            if (it==aliases.end()) return op;
++            op=it->second;
++        }
++        throw std::runtime_error("dialect lowering cycle");
++    }
++};
++std::string json_names(mlvm_dialect_names list) {
++    std::string s="[";
++    for (std::size_t i=0;i<list.count;++i) {
++        if (i) s+=',';
++        s+="\""+std::string(list.items[i])+"\"";
++    }
++    return s+"]";
++}
++std::string describe(const Request& req) {
++    std::string s="{\"format\":\"NeoTMG/MLVM-dialects/1\",\"dialects\":[";
++    bool dialect_comma=false;
++    for (const auto& name:req.dialect_names) {
++        const auto* d=req.registry.find_dialect(name);
++        if (!d) throw std::runtime_error("missing registered dialect");
++        if (dialect_comma) s+=',';
++        dialect_comma=true;
++        s+="{\"namespace\":\""+name+"\",\"operations\":[";
++        for (std::size_t i=0;i<d->operation_count;++i) {
++            if (i) s+=',';
++            const auto& op=d->operations[i];
++            s+="{\"name\":\""+std::string(op.name)+"\",\"operands\":"+json_names(op.operands)+
++                ",\"results\":"+json_names(op.results)+",\"effects\":"+json_names(op.effects)+
++                ",\"regions\":"+std::to_string(op.regions)+",\"successors\":"+std::to_string(op.successors);
++            if (const auto alias=req.aliases.find(op.name);alias!=req.aliases.end())
++                s+=",\"lower_to\":\""+alias->second+"\"";
++            s+='}';
++        }
++        s+="]}";
++    }
++    return s+"]}\n";
++}
++std::string render(const Module& m) {
++    std::string out="module {\n";
++    for (const auto& op:m.operations) {
++        out+="  ";
++        if (!op.results.empty()) out+=join(op.results,", ")+" = ";
++        out+=op.name+"("+join(op.operands,", ")+")";
++        if (!op.literals.empty()) out+=" ["+join(op.literals,", ")+"]";
++        out+=" : ("+join(op.operand_types,", ")+") -> ("+join(op.result_types,", ")+");\n";
++    }
++    return out+"}\n";
++}
++Module lower(const Request& req, Module m) {
++    for (auto& op:m.operations) op.name=req.destination(op.name);
++    return mlvm::syntax::parse(render(m),*req.registry.native_handle());
++}
++void verify_literals(const Module& m) {
++    for (const auto& op:m.operations) {
++        try {
++            if (op.name=="neoint.constant") {
++                if (op.literals.size()!=1) throw std::runtime_error("expected one i64 literal");
++                (void)integer<std::int64_t>(op.literals[0]);
++            } else if (op.name=="arith.constant") {
++                if (op.literals.size()!=1) throw std::runtime_error("expected one f64 literal");
++                const auto& text=op.literals[0]; double x{};
++                auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),x);
++                if (error!=std::errc{}||end!=text.data()+text.size()||!std::isfinite(x))
++                    throw std::runtime_error("expected finite f64");
++            } else if (op.name=="arith.constant_bool") {
++                if (op.literals.size()!=1||(op.literals[0]!="true"&&op.literals[0]!="false"))
++                    throw std::runtime_error("expected bool literal");
++            } else if ((op.name.starts_with("arith.")||op.name.starts_with("neoint.")||op.name.starts_with("func."))&&
++                       !op.literals.empty()) throw std::runtime_error("unexpected literal");
++            if ((op.name=="neoint.return"||op.name=="func.return"||op.name=="func.return_bool")&&
++                &op!=&m.operations.back()) throw std::runtime_error("return must be final");
++        } catch (const std::exception& e) { throw mlvm::syntax::ParseError(op.offset,op.name+": "+e.what()); }
++    }
++}
++std::string export_ssa(const Module& m) {
++    std::map<std::string,std::string> ids;
++    std::string out="{\"ops\":[";
++    bool comma=false;
++    for (const auto& op:m.operations) {
++        if (op.name=="neoint.return") {
++            if (&op!=&m.operations.back()) throw std::runtime_error("return must be final");
++            return out+"],\"result\":\""+ids.at(op.operands.at(0))+"\"}\n";
++        }
++        if (!op.name.starts_with("neoint.")) throw std::runtime_error("integer SSA export does not support "+op.name);
++        auto id="%"+std::to_string(ids.size());
++        if (comma) out+=',';
++        comma=true;
++        auto name=op.name.substr(7);
++        if (name=="lt") name="slt";
++        out+="{\"id\":\""+id+"\",\"op\":\""+(name=="constant"?"const":name)+"\"";
++        if (name=="constant") out+=",\"value\":\""+op.literals.at(0)+"\"";
++        else out+=",\"args\":[\""+ids.at(op.operands.at(0))+"\",\""+ids.at(op.operands.at(1))+"\"]";
++        out+='}';
++        ids.emplace(op.results.at(0),id);
++    }
++    throw std::runtime_error("missing neoint.return");
++}
++std::int64_t int_eval(const Module& m) {
++    std::map<std::string,std::int64_t> values;
++    if (m.operations.size()>4096) throw std::runtime_error("integer operation limit");
++    for (const auto& op:m.operations) {
++        try {
++            if (op.name=="neoint.return") {
++                if (&op!=&m.operations.back() || !op.literals.empty())
++                    throw std::runtime_error("expected final return without literals");
++                return values.at(op.operands.at(0));
++            }
++            if (!std::string_view(op.name).starts_with("neoint."))
++                throw std::runtime_error("no integer executor for operation");
++            std::int64_t result{};
++            if (op.name=="neoint.constant") {
++                if (op.literals.size()!=1) throw std::runtime_error("expected one i64 literal");
++                result=integer<std::int64_t>(op.literals.front());
++            } else {
++                if (!op.literals.empty()) throw std::runtime_error("unexpected literal");
++                const auto a=values.at(op.operands.at(0)), b=values.at(op.operands.at(1));
++                auto opcode=op.name.substr(7);
++                if (opcode=="sdiv") opcode="div";
++                if (opcode=="srem") opcode="mod";
++                const char* error=nullptr;
++                long long checked{};
++                // Use MLVM's native interpreter arithmetic. NeoTMG's wrapping
++                // add/sub/mul explicitly handle the overflow edge of that API.
++                if (mlvm_interp_binary(opcode.c_str(),a,b,&checked,&error)) result=checked;
++                else if (opcode=="add" || opcode=="sub" || opcode=="mul") {
++                    const auto x=static_cast<std::uint64_t>(a),y=static_cast<std::uint64_t>(b);
++                    const auto bits=opcode=="add"?x+y:opcode=="sub"?x-y:x*y;
++                    result=std::bit_cast<std::int64_t>(bits);
++                } else throw std::runtime_error(error ? error : "MLVM arithmetic failure");
++            }
++            values.emplace(op.results.at(0),result);
++        } catch (const std::exception& e) {
++            throw mlvm::syntax::ParseError(op.offset,op.name+": "+e.what());
++        }
++    }
++    throw std::runtime_error("missing neoint.return");
++}
++bool integer_module(const Module& m) {
++    return !m.operations.empty() && std::string_view(m.operations.back().name).starts_with("neoint.");
++}
++}
++int main(int argc,char** argv) {
++    try {
++        if (argc<2 || argc>4) throw std::runtime_error("usage: neo-mlvm schema|verify|lower|run|ssa-export|mull|graph|mu3ac|assembly [isa-path rules-path]");
++        const std::string mode=argv[1];
++        Request req(read_input());
++        if (mode=="schema") { std::cout<<describe(req); return std::cout?0:1; }
++        // req owns registry + text for the entire call.
++        auto m=mlvm::syntax::parse(req.source,*req.registry.native_handle());
++        if (m.operations.size()>4096) throw std::runtime_error("MLVM operation limit");
++        verify_literals(m);
++        if (mode=="verify") { if (!req.aliases.empty()) verify_literals(lower(req,m)); std::cout<<render(m); }
++        else {
++            m=lower(req,std::move(m));
++            verify_literals(m);
++            if (mode=="ssa-export") std::cout<<export_ssa(m);
++            else if (mode=="lower") std::cout<<render(m);
++            else if (mode=="run" && integer_module(m)) std::cout<<int_eval(m)<<'\n';
++            else {
++                const auto src=scalar::lower_typed_scalar_to_mull(m);
++                if (mode=="mull") std::cout<<src;
++                else if (mode=="run") {
++                    mull::Runtime vm(std::vector<std::filesystem::path>{});
++                    auto value=vm.run(src,"NeoTMG MLVM");
++                    if (value.type()=="number")
++                        std::cout<<std::setprecision(std::numeric_limits<double>::max_digits10)<<value.number()<<'\n';
++                    else if (value.type()=="bool") std::cout<<(value.truth()?"true":"false")<<'\n';
++                    else throw std::runtime_error("unexpected scalar result");
++                } else {
++                    auto stage=scalar::Stage::graph;
++                    scalar::Options opts;
++                    // Preserve source order/observable traps; no default rewriting.
++                    opts.optimize=false;
++                    if (mode=="mu3ac") stage=scalar::Stage::mu3ac;
++                    else if (mode=="assembly") {
++                        if (argc!=4) throw std::runtime_error("assembly requires ISA and rule paths");
++                        stage=scalar::Stage::assembly;
++                        opts.isa_directory=argv[2]; opts.selection_rules=argv[3];
++                        opts.print_result=true;
++                    } else if (mode!="graph") throw std::runtime_error("unknown MLVM mode");
++                    std::cout<<scalar::compile(src,stage,opts);
++                }
++            }
++        }
++        return std::cout ? 0 : 1;
++    } catch (const mlvm::syntax::ParseError& e) {
++        std::cerr<<"NeoTMG MLVM byte "<<e.offset()<<": "<<e.what()<<'\n'; return 2;
++    } catch (const std::exception& e) {
++        std::cerr<<"NeoTMG MLVM: "<<e.what()<<'\n'; return 2;
++    }
++}
+diff --git a/cornerstone/NeoTMG/examples/dialects/calc.json b/cornerstone/NeoTMG/examples/dialects/calc.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..49ac7966e55802aff9ae7e917870e2bff08b2f6f
+--- /dev/null
++++ b/cornerstone/NeoTMG/examples/dialects/calc.json
+@@ -0,0 +1,8 @@
++{
++  "namespace": "calc",
++  "operations": [
++    {"name":"calc.number","operands":[],"results":["f64"],"effects":["pure"],"lower_to":"arith.constant"},
++    {"name":"calc.times","operands":["f64","f64"],"results":["f64"],"effects":["may_trap"],"lower_to":"arith.fmul"},
++    {"name":"calc.finish","operands":["f64"],"results":[],"effects":["control"],"lower_to":"func.return"}
++  ]
++}
+diff --git a/cornerstone/NeoTMG/examples/dialects/calc.lua b/cornerstone/NeoTMG/examples/dialects/calc.lua
+new file mode 100644
+index 0000000000000000000000000000000000000000..efd94107ddf6357539a013c62595846d18f454b1
+--- /dev/null
++++ b/cornerstone/NeoTMG/examples/dialects/calc.lua
+@@ -0,0 +1,4 @@
++return [[{"namespace":"calc","operations":[
++{"name":"calc.number","operands":[],"results":["f64"],"effects":["pure"],"lower_to":"arith.constant"},
++{"name":"calc.times","operands":["f64","f64"],"results":["f64"],"effects":["may_trap"],"lower_to":"arith.fmul"},
++{"name":"calc.finish","operands":["f64"],"results":[],"effects":["control"],"lower_to":"func.return"}]}]]
+diff --git a/cornerstone/NeoTMG/examples/dialects/calc.mlvm b/cornerstone/NeoTMG/examples/dialects/calc.mlvm
+new file mode 100644
+index 0000000000000000000000000000000000000000..28fb00bf1f5ac168a4dc9f904061d93b10397f90
+--- /dev/null
++++ b/cornerstone/NeoTMG/examples/dialects/calc.mlvm
+@@ -0,0 +1,6 @@
++module {
++  %a = calc.number() [6];
++  %b = calc.number() [7];
++  %c = calc.times(%a, %b);
++  calc.finish(%c);
++}
+diff --git a/cornerstone/NeoTMG/examples/dialects/calc.t b/cornerstone/NeoTMG/examples/dialects/calc.t
+new file mode 100644
+index 0000000000000000000000000000000000000000..42416eecc577eb368c802f50d83ef83f5a932f50
+--- /dev/null
++++ b/cornerstone/NeoTMG/examples/dialects/calc.t
+@@ -0,0 +1,9 @@
++main: smark any(digit) scopy.one <x> smark any(digit) scopy.two eof = {
++<module {> *
++<  %a = calc.number() [> one <];> *
++<  %b = calc.number() [> two <];> *
++<  %c = calc.times(%a, %b);> *
++<  calc.finish(%c);> *
++<}> *
++} emit;
++digit: <<0123456789>>;
+diff --git a/cornerstone/NeoTMG/examples/extensions/Tools.pl b/cornerstone/NeoTMG/examples/extensions/Tools.pl
+index a5208aefdb048b89ecb4147d5549563e6ac6ff77..2524fc358ef27d60afa56de7ff87df17efb0d4c8 100644
+--- a/cornerstone/NeoTMG/examples/extensions/Tools.pl
++++ b/cornerstone/NeoTMG/examples/extensions/Tools.pl
+@@ -42,6 +42,8 @@ sub {
+         die "expected a single result\n" unless @stack==1;
+         return {kind=>'ssa',data=>NeoTMG::json({ops=>\@ops,result=>$stack[0]})};
+     });
++    $sdk->register_pass_contract('postfix-ir',input=>[qw(text bytes)],output=>['ssa'])
++        if $sdk->can('register_pass_contract');
+     $sdk->register(sink=>listing=>sub {
+         my ($a)=@_;
+         die "listing requires SSA\n" unless $a->{kind} eq 'ssa';
+diff --git a/cornerstone/NeoTMG/lib/NeoTMG.pm b/cornerstone/NeoTMG/lib/NeoTMG.pm
+index 1fd83cc09c7bc88b2797b7ad4f4943fa4ae3073d..daa2c67a8958c1ca95df30bdb4eb42051de20fd0 100644
+--- a/cornerstone/NeoTMG/lib/NeoTMG.pm
++++ b/cornerstone/NeoTMG/lib/NeoTMG.pm
+@@ -4,6 +4,8 @@ use warnings;
+ use TMG;
+ use NeoTMG::Grammar;
+ use NeoTMG::Codegen ();
++use NeoTMG::MLVM ();
++use NeoTMG::Artifact ();
+ use JSON::PP;
+ use File::Spec;
+ use Scalar::Util qw(weaken);
+@@ -13,10 +15,25 @@ use Cwd qw(abs_path);
+ our $VERSION='1.0';
+ sub read_file {
+     my ($path)=@_;
+-    local $/;
+-    return <STDIN>//'' if $path eq '-';
+-    open my $f,'<:raw',$path or die "$path: $!\n";
+-    return <$f>//'';
++    my $max=$ENV{NEOTMG_MAX_INPUT_BYTES}//64*1024*1024;
++    die "invalid input byte limit\n" unless $max=~/\A[1-9][0-9]*\z/ && $max<=2**31-1;
++    my $f;
++    if ($path eq '-') {
++        $f=\*STDIN;
++        binmode $f,':raw' or die "stdin: $!\n";
++    } else {
++        open $f,'<:raw',$path or die "$path: $!\n";
++    }
++    my $data='';
++    while (1) {
++        my $n=read($f,my $chunk,65536);
++        die "$path: $!\n" unless defined $n;
++        last unless $n;
++        die "$path: input byte limit exceeded\n" if length($data)+$n>$max;
++        $data.=$chunk;
++    }
++    close $f or die "$path: $!\n" if $path ne '-';
++    return $data;
+ }
+ sub json { JSON::PP->new->canonical->pretty->utf8->encode($_[0]) }
+ sub new {
+@@ -34,7 +51,7 @@ sub new {
+     });
+     $self->register(pass=>exec=>sub {
+         my ($a,$path)=@_;
+-        return {%$a,data=>command($a->{data},$path),kind=>'bytes'};
++        return {kind=>'bytes',data=>command($a->{data},$path)};
+     });
+     my $weak=$self;
+     weaken($weak);
+@@ -45,7 +62,9 @@ sub new {
+     for my $lang (qw(lua ccamr xtl txl mull)) {
+         $self->register(pass=>$lang=>sub {
+             my ($a,$path)=@_;
+-            return {%$a,data=>$weak->script($lang,$path,$a)};
++            my %result=(%$a,data=>$weak->script($lang,$path,$a));
++            delete $result{model};
++            return \%result;
+         });
+     }
+     $self->register(sink=>exec=>sub {
+@@ -53,11 +72,13 @@ sub new {
+         print command($a->{data},$path) or die "$!\n";
+     });
+     NeoTMG::Codegen::install($self);
++    NeoTMG::MLVM::install($self);
++    NeoTMG::Artifact::install($self);
+     return $self;
+ }
+ sub register {
+     my ($s,$type,$name,$fn)=@_;
+-    die "invalid SDK registration\n" unless $type =~ /\A(?:action|pass|sink|generator|frontend|validator|parser|selector)\z/ && $name =~ /\A[\w.-]+\z/ && ref($fn) eq 'CODE';
++    die "invalid SDK registration\n" unless $type =~ /\A(?:action|pass|sink|generator|frontend|validator|parser|selector|dialect_lowering)\z/ && $name =~ /\A[\w.-]+\z/ && ref($fn) eq 'CODE';
+     die "duplicate $type $name\n" if exists $s->{$type}{$name};
+     $s->{$type}{$name}=$fn;
+     return $s;
+@@ -70,55 +91,49 @@ sub call {
+ my %plugins;
+ sub load {
+     my ($s,$path)=@_;
+-    my $abs=File::Spec->rel2abs($path);
++    my $abs=abs_path($path)//die "$path: $!\n";
+     my $plugin=$plugins{$abs}//=do $abs;
+     die "$path: ".($@||$!||'expected registration callback')."\n" unless ref($plugin) eq 'CODE';
+-    $plugin->($s,dirname(File::Spec->rel2abs($path)));
++    # Roll back SDK registration dictionaries if initialization throws. A
++    # trusted plugin's own external side effects cannot be undone here.
++    my @registries=qw(action pass sink generator frontend validator parser selector dialect_lowering
++                      artifact_kinds pass_contracts mlvm_dialects);
++    my %before=map {$_=>exists($s->{$_})?{%{$s->{$_}}}:undef} @registries;
++    my $ok=eval {$plugin->($s,dirname($abs));1};
++    unless ($ok) {
++        my $error=$@;
++        for my $k (@registries) {
++            if (defined $before{$k}) {$s->{$k}=$before{$k}} else {delete $s->{$k}}
++        }
++        die $error;
++    }
+     return $s;
+ }
+ sub load_native {
+     require NeoTMG::Extensions;
+     return NeoTMG::Extensions::load_native(@_);
+ }
++sub register_dialect { return NeoTMG::MLVM::register_dialect(@_) }
++sub dialects { return NeoTMG::MLVM::dialects(@_) }
++sub register_artifact_kind { return NeoTMG::Artifact::register_kind(@_) }
++sub register_pass_contract { return NeoTMG::Artifact::register_contract(@_) }
++sub typed_artifact { return NeoTMG::Artifact::typed(@_) }
+ sub compile { return NeoTMG::Grammar->compile(@_) }
+ sub translate {
+     my ($s,$src,$input,%opt)=@_;
+     my $parser=delete $opt{parser};
+-    return $s->compile($src,parser=>$parser)->run($input,%opt);
+-}
+-sub pipeline {
+-    my ($s,$artifact,$passes,$sink)=@_;
+-    for my $spec (@$passes) {
+-        my ($name,$arg)=split /:/,$spec,2;
+-        $artifact=$s->call(pass=>$name,$artifact,$arg);
+-        die "$name returned an invalid artifact\n" unless ref($artifact) eq 'HASH' && defined $artifact->{data} && defined $artifact->{kind};
+-    }
+-    if (defined $sink) {
+-        my ($name,$arg)=split /:/,$sink,2;
+-        $s->call(sink=>$name,$artifact,$arg);
+-    }
+-    return $artifact;
++    my $strict=delete $opt{strict_grammar};
++    return $s->compile($src,parser=>$parser,strict_grammar=>$strict)->run($input,%opt);
+ }
+-# Use a seekable input file so programs may produce output before consuming
+-# input without filling a pipe. Never interpolate shell command lines.
++sub pipeline { return NeoTMG::Artifact::pipeline(@_) }
++# Shared binary-safe process transport, bounded input/output and deadline.
+ sub command {
+     my ($in,@cmd)=@_;
+-    die "missing executable\n" unless length($cmd[0]//'');
+-    my ($f)=tempfile(UNLINK=>1);
+-    binmode $f;
+-    print $f $in or die "$!\n";
+-    seek($f,0,0) or die "$!\n";
+-    my $pid=open(my $out,'-|');
+-    die "fork: $!\n" unless defined $pid;
+-    unless ($pid) {
+-        open STDIN,'<&',$f or die "$!\n";
+-        exec {$cmd[0]} @cmd or die "$cmd[0]: $!\n";
+-    }
+-    binmode $out;
+-    local $/;
+-    my $data=<$out>//'';
+-    close $out or die "$cmd[0] failed (status $?)\n";
+-    return $data;
++    require NeoTMG::Process;
++    my $r=NeoTMG::Process::run($in,\@cmd);
++    print STDERR $r->{diagnostics} if length($r->{diagnostics});
++    die "$cmd[0] failed (status $r->{status})\n" if $r->{status};
++    return $r->{data};
+ }
+ sub lua_value {
+     my ($x)=@_;
+@@ -138,6 +153,10 @@ sub script {
+     my ($f,$tmp)=tempfile(UNLINK=>1);
+     if ($lang eq 'xtl' || $lang eq 'txl') {
+         my %vars=(data=>$a->{data},kind=>$a->{kind});
++        if ($a->{kind} eq 'action-v2') {
++            require NeoTMG::ActionProtocol;
++            $vars{model_json}=NeoTMG::ActionProtocol::encode_object($a->{model});
++        }
+         if ($a->{model} && defined $a->{model}{name}) {
+             $vars{module}=$a->{model}{name};
+             $vars{methods}=join ' ',map {$_->{name}} @{$a->{model}{methods}};
+@@ -153,7 +172,15 @@ sub script {
+         return command('', $ENV{NEOTMG_XTL}//'xtlsh',$tmp);
+     }
+     die "unknown language $lang\n" unless $lang eq 'lua' || $lang eq 'ccamr';
+-    my $code=join('',map {"local $_ = ".lua_value($a->{$_})."\n"} qw(data kind model));
++    my $code;
++    if ($a->{kind} eq 'action-v2') {
++        require NeoTMG::ActionProtocol;
++        $code=join('',map {"local $_ = ".lua_value($a->{$_})."\n"} qw(data kind));
++        $code.="local model = ".NeoTMG::ActionProtocol::lua_value($a->{model})."\n";
++        $code.="local model_json = ".lua_value(NeoTMG::ActionProtocol::encode_object($a->{model}))."\n";
++    } else {
++        $code=join('',map {"local $_ = ".lua_value($a->{$_})."\n"} qw(data kind model));
++    }
+     $code.="local function transform()\n$src\nend\n";
+     if ($lang eq 'ccamr') {
+         close $f;
+diff --git a/cornerstone/NeoTMG/lib/NeoTMG/Artifact.pm b/cornerstone/NeoTMG/lib/NeoTMG/Artifact.pm
+new file mode 100644
+index 0000000000000000000000000000000000000000..eec005d8dae91b2b81637c8834d3a1f9b13350dd
+--- /dev/null
++++ b/cornerstone/NeoTMG/lib/NeoTMG/Artifact.pm
+@@ -0,0 +1,147 @@
++package NeoTMG::Artifact;
++use strict;
++use warnings;
++use Digest::SHA qw(sha256_hex);
++use JSON::PP ();
++use bytes ();
++
++my $version='NeoTMG/artifact/1';
++sub _kind { defined($_[0])&&!ref($_[0])&&$_[0]=~/\A[A-Za-z_][A-Za-z0-9_.-]*\z/ }
++sub _bytes {
++    my $s=$_[0];
++    utf8::encode($s) if utf8::is_utf8($s);
++    return $s;
++}
++sub _hash { sha256_hex(_bytes($_[0])) }
++sub _json { JSON::PP->new->canonical->utf8->allow_nonref->encode($_[0]) }
++sub register_kind {
++    my ($sdk,$kind,$validator)=@_;
++    die "invalid artifact schema\n" unless _kind($kind)&&ref($validator) eq 'CODE';
++    die "duplicate artifact schema $kind\n" if exists $sdk->{artifact_kinds}{$kind};
++    $sdk->{artifact_kinds}{$kind}=$validator;
++    return $sdk;
++}
++sub register_contract {
++    my ($sdk,$name,%spec)=@_;
++    die "invalid pass contract\n" unless _kind($name);
++    die "duplicate pass contract $name\n" if exists $sdk->{pass_contracts}{$name};
++    for my $p (qw(input output)) {
++        die "$name contract requires $p kinds\n" unless ref($spec{$p}) eq 'ARRAY'&&@{$spec{$p}};
++        die "invalid $p artifact kinds\n" if grep {$_ ne '*'&&!_kind($_)} @{$spec{$p}};
++    }
++    die "invalid model policy\n" unless ($spec{model}//'invalidate')=~/\A(?:invalidate|preserve|replace)\z/;
++    $sdk->{pass_contracts}{$name}={input=>[@{$spec{input}}],output=>[@{$spec{output}}],
++        model=>$spec{model}//'invalidate'};
++    return $sdk;
++}
++sub validate {
++    my ($sdk,$a,$strict)=@_;
++    die "invalid artifact: expected kind and byte data\n"
++        unless ref($a) eq 'HASH'&&_kind($a->{kind})&&defined($a->{data})&&!ref($a->{data});
++    die "invalid artifact schema version\n" if exists $a->{schema}&&$a->{schema} ne $version;
++    die "invalid provenance array\n" if exists $a->{provenance}&&ref($a->{provenance}) ne 'ARRAY';
++    my $max=$ENV{NEOTMG_MAX_ARTIFACT_BYTES}//64*1024*1024;
++    die "invalid artifact byte limit\n" unless $max=~/\A[1-9][0-9]*\z/&&$max<=2**31-1;
++    die "artifact byte limit\n" if bytes::length($a->{data}) > $max;
++    if ($strict&&!exists $sdk->{artifact_kinds}{$a->{kind}}) {
++        die "unregistered artifact kind $a->{kind}\n";
++    }
++    if (my $check=$sdk->{artifact_kinds}{$a->{kind}}) { $check->($a) }
++    if (exists $a->{model}) { _json($a->{model}) } # no cycles or opaque handles
++    return $a;
++}
++sub typed {
++    my ($sdk,$a)=@_;
++    validate($sdk,$a,1);
++    return {%$a,schema=>$version,provenance=>[
++        @{$a->{provenance}//[]},
++        {operation=>'source',kind=>$a->{kind},sha256=>_hash($a->{data})}
++    ]};
++}
++sub _accept {
++    my ($k,$types)=@_;
++    scalar grep {$_ eq '*' || $_ eq $k} @$types;
++}
++sub pipeline {
++    my ($sdk,$artifact,$passes,$sink)=@_;
++    die "invalid pipeline stage list\n" unless ref($passes) eq 'ARRAY';
++    my $strict=ref($artifact) eq 'HASH'&&exists($artifact->{schema});
++    validate($sdk,$artifact,$strict);
++    for my $spec (@$passes) {
++        die "invalid stage specification\n" unless defined($spec)&&!ref($spec);
++        my ($name,$arg)=split /:/,$spec,2;
++        my $contract=$sdk->{pass_contracts}{$name};
++        die "typed pipeline requires a declared contract for $name\n" if $strict&&!$contract;
++        die "$name rejects input kind $artifact->{kind}\n"
++            if $contract&&!_accept($artifact->{kind},$contract->{input});
++        my ($old_kind,$old_data)=@$artifact{qw(kind data)};
++        my $old_model=exists($artifact->{model})?_json($artifact->{model}):undef;
++        my @history=@{$artifact->{provenance}//[]};
++        # Give the pass its own top-level envelope and detached structured model.
++        my $input={%$artifact};
++        $input->{model}=JSON::PP::decode_json($old_model) if defined $old_model;
++        my $next=$sdk->call(pass=>$name,$input,$arg);
++        validate($sdk,$next,$strict);
++        die "$name returned undeclared output kind $next->{kind}\n"
++            if $contract&&!_accept($next->{kind},$contract->{output});
++        $next={%$next};
++        my $changed=$old_data ne $next->{data}||$old_kind ne $next->{kind};
++        my $policy=$contract?$contract->{model}:'invalidate';
++        if ($changed && $policy eq 'invalidate' && defined($old_model) &&
++            exists($next->{model}) && _json($next->{model}) eq $old_model) {
++            delete $next->{model};
++        }
++        if ($policy eq 'replace' && (!exists $next->{model} ||
++                ($changed&&defined($old_model)&&_json($next->{model}) eq $old_model))) {
++            die "$name failed to replace its structured model\n";
++        }
++        if ($strict) {
++            $next->{schema}=$version;
++            $next->{provenance}=[@history,{operation=>$name,argument=>$arg,
++                input_kind=>$old_kind,input_sha256=>_hash($old_data),
++                output_kind=>$next->{kind},output_sha256=>_hash($next->{data})}];
++        }
++        $artifact=$next;
++    }
++    if (defined $sink) {
++        my ($name,$arg)=split /:/,$sink,2;
++        $sdk->call(sink=>$name,$artifact,$arg);
++    }
++    return $artifact;
++}
++sub install {
++    my ($sdk)=@_;
++    my $none=sub {};
++    for my $kind (qw(bytes text source grammar assembly object integer scalar mlvm mull mull-graph mu3ac
++                    webidl wit proto3 contract typescript manifest)) {
++        register_kind($sdk,$kind,$none);
++    }
++    for my $kind (qw(json neo-ir ssa)) {
++        register_kind($sdk,$kind,sub {
++            my $j=eval { JSON::PP::decode_json($_[0]{data}) };
++            die "invalid $kind artifact JSON: $@\n" if $@;
++            die "$kind requires an object\n" if $kind ne 'json' && ref($j) ne 'HASH';
++            if ($kind eq 'ssa') {
++                die "SSA artifact requires ops or blocks\n"
++                    unless ref($j->{ops}) eq 'ARRAY'||ref($j->{blocks}) eq 'ARRAY';
++            }
++        });
++    }
++    register_contract($sdk,'exec',input=>['*'],output=>['bytes']);
++    register_contract($sdk,'tmg',input=>['*'],output=>['text']);
++    for my $lang (qw(lua ccamr xtl txl mull)) {
++        register_contract($sdk,$lang,input=>['*'],output=>['*']);
++    }
++    register_contract($sdk,'mlvm',input=>[qw(ssa bytes text mlvm)],output=>['mlvm']);
++    register_contract($sdk,'mlvm-schema',input=>['*'],output=>['json']);
++    my %outputs=(verify=>'mlvm',lower=>'mlvm',run=>'scalar',mull=>'mull',
++        graph=>'mull-graph',mu3ac=>'mu3ac',assembly=>'assembly','ssa-export'=>'ssa','lower-with'=>'mlvm');
++    for my $mode (sort keys %outputs) {
++        register_contract($sdk,"mlvm-$mode",input=>[qw(bytes text mlvm)],output=>[$outputs{$mode}]);
++    }
++    # Selectors may legitimately accept extension-defined input kinds.
++    register_contract($sdk,'select',input=>['*'],output=>['assembly']);
++    register_contract($sdk,'assemble',input=>['assembly'],output=>['object']);
++    register_contract($sdk,'native',input=>['*'],output=>['object']);
++}
++1;
+diff --git a/cornerstone/NeoTMG/lib/NeoTMG/MLVM.pm b/cornerstone/NeoTMG/lib/NeoTMG/MLVM.pm
+new file mode 100644
+index 0000000000000000000000000000000000000000..6c1012adcee23018653f2daf0db40d4d126c9bed
+--- /dev/null
++++ b/cornerstone/NeoTMG/lib/NeoTMG/MLVM.pm
+@@ -0,0 +1,147 @@
++package NeoTMG::MLVM;
++use strict;
++use warnings;
++use JSON::PP ();
++use Scalar::Util qw(weaken);
++
++my $identifier=qr/[A-Za-z_][A-Za-z_0-9]*/;
++my $qualified=qr/$identifier(?:\.$identifier)+/;
++my $type=qr/$identifier(?:\.$identifier)*/;
++my %reserved=map {$_=>1} qw(neoint arith func);
++
++sub _list {
++    my ($value,$pattern,$name)=@_;
++    die "MLVM $name must be an array\n" unless ref($value) eq 'ARRAY' && @$value<=256;
++    die "MLVM invalid $name\n" if grep {!defined($_)||ref($_)||$_!~/\A$pattern\z/} @$value;
++    [@$value];
++}
++sub register_dialect {
++    my ($sdk,$schema)=@_;
++    die "MLVM dialect descriptor must be an object\n" unless ref($schema) eq 'HASH';
++    my $name=$schema->{namespace};
++    die "MLVM invalid namespace\n" unless defined($name)&&!ref($name)&&$name=~/\A$identifier\z/;
++    die "MLVM duplicate dialect $name\n" if $reserved{$name} || exists $sdk->{mlvm_dialects}{$name};
++    die "MLVM dialect limit\n" if keys(%{$sdk->{mlvm_dialects}//{}})>=64;
++    my $ops=$schema->{operations};
++    die "MLVM operations must be a nonempty array\n" unless ref($ops) eq 'ARRAY'&&@$ops&&@$ops<=256;
++    my (%seen,@ops);
++    for my $op (@$ops) {
++        die "MLVM operation must be an object\n" unless ref($op) eq 'HASH';
++        my $n=$op->{name};
++        die "MLVM invalid operation name in $name\n" unless defined($n)&&!ref($n)&&$n=~/\A\Q$name\E\.$identifier(?:\.$identifier)*\z/;
++        die "MLVM duplicate operation $n\n" if $seen{$n}++;
++        my $effects=_list($op->{effects},$type,'effects');
++        my %effect;
++        die "MLVM effects must be explicit and unique\n" if !@$effects||grep {$effect{$_}++} @$effects;
++        die "MLVM pure cannot be combined with effects\n" if @$effects>1&&$effect{pure};
++        my %o=(name=>$n,operands=>_list($op->{operands},$type,'operands'),
++               results=>_list($op->{results},$type,'results'),effects=>$effects);
++        for my $k (qw(regions successors)) {
++            my $v=$op->{$k}//0;
++            die "MLVM invalid $k\n" if ref($v)||$v!~/\A[0-9]+\z/||$v>256;
++            $o{$k}=0+$v;
++        }
++        if (exists $op->{lower_to}) {
++            my $target=$op->{lower_to};
++            die "MLVM invalid lowering target\n" unless defined($target)&&!ref($target)&&$target=~/\A$qualified\z/;
++            $o{lower_to}=$target;
++        }
++        push @ops,\%o;
++    }
++    $sdk->{mlvm_dialects}{$name}={namespace=>$name,operations=>\@ops};
++    return $sdk;
++}
++sub dialects {
++    my ($sdk)=@_;
++    return [sort(keys(%reserved),keys(%{$sdk->{mlvm_dialects}//{}}))];
++}
++sub _wire_list { @{$_[0]} ? join(',',@{$_[0]}) : '-' }
++sub request {
++    my ($sdk,$module)=@_;
++    die "MLVM module must be text bytes\n" if !defined($module)||ref($module)||$module=~/\0/;
++    my $s="NEOMLVM/1\n";
++    for my $name (sort keys %{$sdk->{mlvm_dialects}//{}}) {
++        $s.="D\t$name\n";
++        for my $o (@{$sdk->{mlvm_dialects}{$name}{operations}}) {
++            $s.=join("\t",'O',$name,$o->{name},_wire_list($o->{operands}),_wire_list($o->{results}),
++                @$o{qw(regions successors)},_wire_list($o->{effects}),$o->{lower_to}//'-')."\n";
++        }
++    }
++    return $s."MODULE\n".$module;
++}
++sub bridge {
++    my ($sdk,$mode,$module)=@_;
++    my $exe=$ENV{NEOTMG_MLVM}//"$sdk->{root}/build/neo-mlvm";
++    my @args;
++    if ($mode eq 'assembly') {
++        my $libdsl=$ENV{NEOTMG_LIBDSL}//"$sdk->{root}/../../firestone/libdsl";
++        @args=("$libdsl/instr","$libdsl/rwbank/mull-native.sexpr");
++    }
++    return NeoTMG::command(request($sdk,$module),$exe,$mode,@args);
++}
++sub _ssa_id {
++    my ($id)=@_;
++    die "invalid SSA value name\n" unless defined($id)&&!ref($id)&&$id=~/\A%([0-9]+)\z/;
++    return "%v$1";
++}
++sub ssa_module {
++    my ($a)=@_;
++    die "MLVM lowering expects a flat SSA artifact\n" unless $a->{kind} eq 'ssa';
++    my $ir=JSON::PP::decode_json($a->{data});
++    die "MLVM requires flat parameterless SSA (CFG/parameters are not flat MLVM)\n"
++        unless ref($ir) eq 'HASH'&&ref($ir->{ops}) eq 'ARRAY'&&!exists($ir->{blocks})&&
++        (!exists($ir->{params})||ref($ir->{params}) eq 'ARRAY'&&!@{$ir->{params}});
++    die "MLVM operation limit\n" if @{$ir->{ops}}>4095;
++    my $out="module {\n";
++    for my $op (@{$ir->{ops}}) {
++        die "invalid SSA operation\n" unless ref($op) eq 'HASH';
++        my $id=_ssa_id($op->{id});
++        my $name=$op->{op}//'';
++        if ($name eq 'const') {
++            my $v=$op->{value};
++            die "invalid i64 constant\n" unless defined($v)&&!ref($v)&&$v=~/\A-?[0-9]+\z/;
++            $out.="  $id = neoint.constant() [$v];\n";
++        } elsif ($name=~/\A(?:add|sub|mul|sdiv|srem|eq|lt|slt)\z/) {
++            die "invalid binary SSA arguments\n" unless ref($op->{args}) eq 'ARRAY'&&@{$op->{args}}==2;
++            $name='lt' if $name eq 'slt';
++            $out.="  $id = neoint.$name(".join(', ',map {_ssa_id($_)} @{$op->{args}}).");\n";
++        } else { die "unsupported flat SSA operation $name\n" }
++    }
++    return $out."  neoint.return("._ssa_id($ir->{result}).");\n}\n";
++}
++sub install {
++    my ($sdk)=@_;
++    weaken($sdk);
++    $sdk->register(pass=>mlvm=>sub {
++        my ($a,$arg)=@_;
++        die "mlvm takes no argument\n" if defined $arg;
++        my $source=$a->{kind} eq 'ssa'?ssa_module($a):$a->{data};
++        return {kind=>'mlvm',data=>bridge($sdk,'verify',$source)};
++    });
++    my %kinds=(verify=>'mlvm',lower=>'mlvm',run=>'scalar',mull=>'mull',
++        graph=>'mull-graph',mu3ac=>'mu3ac',assembly=>'assembly','ssa-export'=>'ssa');
++    for my $mode (sort keys %kinds) {
++        $sdk->register(pass=>"mlvm-$mode"=>sub {
++            my ($a,$arg)=@_;
++            die "mlvm-$mode takes no argument\n" if defined $arg;
++            die "mlvm-$mode expects MLVM text\n" unless $a->{kind}=~/\A(?:bytes|text|mlvm)\z/;
++            return {kind=>$kinds{$mode},data=>bridge($sdk,$mode,$a->{data})};
++        });
++    }
++    $sdk->register(pass=>'mlvm-schema'=>sub {
++        my ($a,$arg)=@_;
++        die "mlvm-schema takes no argument\n" if defined $arg;
++        return {kind=>'json',data=>bridge($sdk,'schema','module {}')};
++    });
++    $sdk->register(pass=>'mlvm-lower-with'=>sub {
++        my ($a,$name)=@_;
++        die "mlvm-lower-with requires MLVM text and a lowering name\n"
++            unless $a->{kind}=~/\A(?:bytes|text|mlvm)\z/ && defined($name);
++        my $verified={kind=>'mlvm',data=>bridge($sdk,'verify',$a->{data})};
++        my $lowered=$sdk->call('dialect_lowering',$name,$verified);
++        die "custom MLVM lowering must return an MLVM artifact\n"
++            unless ref($lowered) eq 'HASH'&&($lowered->{kind}//'') eq 'mlvm';
++        return {kind=>'mlvm',data=>bridge($sdk,'verify',$lowered->{data})};
++    });
++}
++1;
+diff --git a/cornerstone/NeoTMG/t/artifact.t b/cornerstone/NeoTMG/t/artifact.t
+new file mode 100644
+index 0000000000000000000000000000000000000000..b1b3742600b7bf7f9ff498daf5d9b46ac6a371c8
+--- /dev/null
++++ b/cornerstone/NeoTMG/t/artifact.t
+@@ -0,0 +1,54 @@
++use strict;
++use warnings;
++use Test::More;
++use File::Temp qw(tempfile);
++use NeoTMG;
++my $sdk=NeoTMG->new;
++$sdk->register(pass=>'change'=>sub {my $a=shift; return {%$a,data=>'new'}});
++my $a={kind=>'text',data=>'old',model=>{value=>'old'}};
++my $out=$sdk->pipeline($a,['change']);
++ok(!exists $out->{model},'legacy pass stale model invalidated');
++is($a->{data},'old','source bytes unchanged');
++is($a->{model}{value},'old','source model unchanged');
++eval{$sdk->pipeline($sdk->typed_artifact($a),['change'])};
++like($@,qr/declared contract/,'typed pipeline rejects undeclared pass');
++$sdk->register_pass_contract('change',input=>['text'],output=>['text']);
++my $typed=$sdk->pipeline($sdk->typed_artifact($a),['change']);
++is($typed->{data},'new','typed bytes');
++is($typed->{schema},'NeoTMG/artifact/1','versioned envelope');
++is(scalar @{$typed->{provenance}},2,'source and stage provenance');
++like($typed->{provenance}[1]{output_sha256},qr/\A[0-9a-f]{64}\z/,'digest recorded');
++ok(!exists $typed->{model},'stale model not propagated');
++eval{$sdk->pipeline({kind=>'bytes',data=>'abc'},['change'])};
++like($@,qr/rejects input/,'contract checked even in legacy pipeline');
++$sdk->register(pass=>'wrong'=>sub{{kind=>'assembly',data=>'oops'}});
++$sdk->register_pass_contract('wrong',input=>['text'],output=>['bytes']);
++eval{$sdk->pipeline($a,['wrong'])};
++like($@,qr/undeclared output/,'wrong output rejected');
++$sdk->register(pass=>'convert'=>sub{{kind=>'text',data=>'new',model=>{value=>'new'}}});
++$sdk->register_pass_contract('convert',input=>['text'],output=>['text'],model=>'replace');
++is($sdk->pipeline($a,['convert'])->{model}{value},'new','replacement model retained');
++$sdk->register_artifact_kind('custom',sub{die "custom schema\n" unless $_[0]{data}=~/\A[0-9]+\z/});
++eval{$sdk->typed_artifact({kind=>'custom',data=>'bad'})};
++like($@,qr/custom schema/,'custom validator invoked');
++is($sdk->typed_artifact({kind=>'custom',data=>'42'})->{data},'42','valid custom kind');
++eval{$sdk->pipeline({kind=>'ssa',data=>'bad'},[])};
++like($@,qr/invalid ssa/,'initial artifact validated without passes');
++is($sdk->typed_artifact({kind=>'json',data=>'"42"'})->{data},'"42"','JSON scalar accepted');
++my ($f,$path)=tempfile(UNLINK=>1);
++print {$f} 'sub { my ($s)=@_; $s->register(pass=>rollback_probe=>sub{}); die "registration fault"; };';
++close $f;
++eval{$sdk->load($path)};
++like($@,qr/registration fault/,'plugin init failure propagated');
++ok(!exists $sdk->{pass}{rollback_probe},'failed Perl plugin registration rolled back');
++{
++    local $ENV{NEOTMG_MAX_INPUT_BYTES}=2;
++    eval{NeoTMG::read_file($path)};
++    like($@,qr/input byte limit exceeded/,'source read bounded');
++}
++{
++    local $ENV{NEOTMG_MAX_ARTIFACT_BYTES}=2;
++    eval{$sdk->pipeline({kind=>'bytes',data=>'abc'},[])};
++    like($@,qr/artifact byte limit/,'artifact bytes bounded');
++}
++done_testing;
+diff --git a/cornerstone/NeoTMG/t/mlvm_backend.t b/cornerstone/NeoTMG/t/mlvm_backend.t
+new file mode 100644
+index 0000000000000000000000000000000000000000..7eddd74fc207b5d86edd17b23314527a4004fbae
+--- /dev/null
++++ b/cornerstone/NeoTMG/t/mlvm_backend.t
+@@ -0,0 +1,114 @@
++use strict;
++use warnings;
++use Config;
++use File::Temp qw(tempdir);
++use Test::More;
++use NeoTMG;
++use JSON::PP;
++my $sdk=NeoTMG->new;
++my $bridge=$ENV{NEOTMG_MLVM}//"$sdk->{root}/build/neo-mlvm";
++plan skip_all=>'MLVM bridge unavailable (make mlvm)' unless -x $bridge;
++sub run { $sdk->pipeline({kind=>'mlvm',data=>$_[0]},['mlvm-run'])->{data} }
++sub fails {
++    my ($fn,$re,$title)=@_;
++    my $ok=eval {$fn->(); 1};
++    ok(!$ok && $@=~$re,$title) or diag($@);
++}
++my $module=NeoTMG::read_file('examples/dialects/calc.mlvm');
++my $schema=decode_json(NeoTMG::read_file('examples/dialects/calc.json'));
++is_deeply($sdk->dialects,[qw(arith func neoint)],'built-in registry');
++fails(sub{run($module)},qr/failed/,'unregistered dialect rejected by MLVM parser');
++$sdk->register_dialect($schema);
++is_deeply($sdk->dialects,[qw(arith calc func neoint)],'custom dialect registered');
++my $catalog=decode_json($sdk->pipeline({kind=>'bytes',data=>''},['mlvm-schema'])->{data});
++is($catalog->{format},'NeoTMG/MLVM-dialects/1','real registry introspection format');
++my ($calc_schema)=grep {$_->{namespace} eq 'calc'} @{$catalog->{dialects}};
++is($calc_schema->{operations}[1]{lower_to},'arith.fmul','custom operation reflected from MLVM registry');
++is(run($module),"42\n",'alias lowered through MLVM and executed by MuLL');
++my $verified=$sdk->pipeline({kind=>'text',data=>$module},['mlvm-verify']);
++like($verified->{data},qr/calc\.times.*f64, f64.*f64/,'MLVM verified and populated signatures');
++my $lower=$sdk->pipeline($verified,['mlvm-lower']);
++like($lower->{data},qr/arith\.fmul/,'checked alias lowering');
++is(run($lower->{data}),"42\n",'lowered module executable');
++like($sdk->pipeline($verified,['mlvm-mull'])->{data},qr/return _mlvm/,'real scalar lowering to MuLL');
++like($sdk->pipeline($verified,['mlvm-graph'])->{data},qr/\S/,'real MLVM MuLL graph');
++like($sdk->pipeline($verified,['mlvm-mu3ac'])->{data},qr/\(mu3ac 1/,'real MLVM Mu3AC backend');
++my $floatasm=$sdk->pipeline($verified,['mlvm-assembly']);
++like($floatasm->{data},qr/mu3ac_entry/,'MLVM native assembly');
++my $calc=$sdk->translate(NeoTMG::read_file('examples/dialects/calc.t'),'6x7',full=>1);
++is($sdk->pipeline($calc,['mlvm','mlvm-run'])->{data},"42\n",'TMG source directly generates custom MLVM dialect');
++my $cli=NeoTMG::command('6x7',$^X,'bin/neotmg','translate','examples/dialects/calc.t',
++    '--dialect','examples/dialects/calc.json','--full','--pass','mlvm','--pass','mlvm-run');
++is($cli,"42\n",'CLI dialect grammar execution');
++if (-x ($ENV{NEOTMG_CCAMR}//'bin/neo-ccamr')) {
++    is(NeoTMG::command('6x7',$^X,'bin/neotmg','translate','examples/dialects/calc.t',
++        '--dialect-script','ccamr:examples/dialects/calc.lua','--full','--pass','mlvm','--pass','mlvm-run'),
++        "42\n",'CCAMR dialect authoring');
++} else {
++    SKIP: {skip 'CCAMR bridge unavailable',1}
++}
++my $independent=NeoTMG->new;
++fails(sub{$independent->pipeline($verified,['mlvm-run'])},qr/failed/,'dialects are context-owned');
++fails(sub{$sdk->register_dialect($schema)},qr/duplicate/,'duplicate registration rejected');
++my $bad=NeoTMG->new;
++$bad->register_dialect({namespace=>'bad',operations=>[
++    {name=>'bad.op',operands=>['i64','i64'],results=>['i64'],effects=>['pure'],lower_to=>'arith.fmul'}
++]});
++fails(sub{$bad->pipeline({kind=>'text',data=>'module {}'},['mlvm-verify'])},qr/failed/,'signature-changing lowering rejected');
++$bad=NeoTMG->new;
++$bad->register_dialect({namespace=>'bad',operations=>[
++    {name=>'bad.op',operands=>['f64','f64'],results=>['f64'],effects=>['pure'],lower_to=>'arith.fmul'}
++]});
++fails(sub{$bad->pipeline({kind=>'text',data=>'module {}'},['mlvm-verify'])},qr/failed/,'effect-erasing lowering rejected');
++$bad=NeoTMG->new;
++$bad->register_dialect({namespace=>'bad',operations=>[
++    {name=>'bad.a',operands=>[],results=>[],effects=>['pure'],lower_to=>'bad.b'},
++    {name=>'bad.b',operands=>[],results=>[],effects=>['pure'],lower_to=>'bad.a'}
++]});
++fails(sub{$bad->pipeline({kind=>'text',data=>'module {}'},['mlvm-verify'])},qr/failed/,'cyclic lowering rejected');
++for my $text (
++    'module { %a = neoint.constant() [9223372036854775808]; neoint.return(%a); }',
++    'module { %a = neoint.constant() [1]; %a = neoint.constant() [2]; neoint.return(%a); }',
++    'module { neoint.return(%missing); }',
++    'module { %a = arith.constant() [1]; neoint.return(%a); }',
++    'module { %a = arith.constant() [true]; func.return(%a); }',
++    'module { %a = neoint.constant() [1]; neoint.return(%a); neoint.return(%a); }'
++) { fails(sub{$sdk->pipeline({kind=>'mlvm',data=>$text},['mlvm-verify'])},qr/failed/,'invalid MLVM rejected') }
++is(run('module { %a = neoint.constant() [9223372036854775807]; %b = neoint.constant() [1]; %c = neoint.add(%a,%b); neoint.return(%c); }'),"-9223372036854775808\n",'i64 wrapping');
++is(run('module { %a = neoint.constant() [-7]; %b = neoint.constant() [2]; %c = neoint.sdiv(%a,%b); neoint.return(%c); }'),"-3\n",'integer signed division');
++fails(sub{run('module { %a = neoint.constant() [1]; %b = neoint.constant() [0]; %c = neoint.sdiv(%a,%b); neoint.return(%a); }')},qr/failed/,'eager dead trapping division');
++is(run('module { %a = arith.constant() [2.5]; %b = arith.constant() [4]; %c = arith.fmul(%a,%b); func.return(%c); }'),"10\n",'finite f64 execution');
++fails(sub{run('module { %a = arith.constant() [1]; %b = arith.constant() [0]; %c = arith.fdiv(%a,%b); func.return(%a); }')},qr/failed/,'floating unused trap still observable');
++is(run('module { %a = arith.constant_bool() [true]; func.return_bool(%a); }'),"true\n",'bool execution');
++$sdk->load('examples/extensions/Tools.pl');
++my $artifact=$sdk->translate(NeoTMG::read_file('examples/postfix.t'),'2+3*4',full=>1);
++my $ssa=$sdk->pipeline($artifact,['postfix-ir']);
++my $result=$sdk->pipeline($ssa,['mlvm','mlvm-run']);
++is($result->{data},"14\n",'postfix -> SSA -> MLVM -> interpreter');
++my $reexport=$sdk->pipeline($ssa,['mlvm','mlvm-ssa-export']);
++is_deeply(decode_json($reexport->{data}),decode_json($ssa->{data}),'integer MLVM export preserves SSA');
++my $typed=$sdk->pipeline($sdk->typed_artifact($artifact),['postfix-ir','mlvm','mlvm-run']);
++is($typed->{data},"14\n",'typed pipeline integration');
++is(scalar @{$typed->{provenance}},4,'typed artifact history');
++$sdk->register(dialect_lowering=>'identity'=>sub{$_[0]});
++is($sdk->pipeline($verified,['mlvm-lower-with:identity','mlvm-run'])->{data},"42\n",'SDK procedural lowering verified');
++$sdk->register(dialect_lowering=>'invalid'=>sub{{kind=>'mlvm',data=>'module { nope.missing(); }'}});
++fails(sub{$sdk->pipeline($verified,['mlvm-lower-with:invalid'])},qr/failed/,'custom lowered output independently verified');
++
++SKIP: {
++    skip 'Linux x86_64 native toolchain unavailable',2 unless $^O eq 'linux'&&$Config{archname}=~/\Ax86_64/&&-x 'build/neo-codegen';
++    my $dir=tempdir(CLEANUP=>1);
++    my $obj="$dir/int.o";
++    $sdk->pipeline($ssa,['mlvm','mlvm-ssa-export','native'],"file:$obj");
++    my $cc=$ENV{NEOTMG_CC}//'cc';
++    my $c='#include <stdint.h>'."\n".'extern int64_t neotmg_entry(void); int main(void){return neotmg_entry()!=14;}'."\n";
++    NeoTMG::command($c,$cc,'-x','c','-','-x','none',$obj,'-o',"$dir/int");
++    is(NeoTMG::command('',"$dir/int"),'','real MLVM integer object linked and executed');
++    my $libdsl=$ENV{NEOTMG_LIBDSL}//'../../firestone/libdsl';
++    my $asm="$dir/float.s";
++    $sdk->pipeline($verified,['mlvm-assembly'],"file:$asm");
++    NeoTMG::command('',$ENV{CXX}//'c++','-std=c++20','-O1','-pthread',"-I$libdsl",
++        $asm,"$libdsl/mull/mu3ac/Runtime.cpp","$libdsl/mull/mu3ac/Main.cpp",'-o',"$dir/float");
++    is(NeoTMG::command('',"$dir/float"),"42\n",'real MLVM MuLL native executable');
++}
++done_testing;

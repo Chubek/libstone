@@ -3,11 +3,13 @@
 #include "XSUB.h"
 
 #include <dlfcn.h>
+#include <errno.h>
 #include "neotmg_plugin.h"
 
 struct native_handle {
     void *library;
     const struct neotmg_plugin *plugin;
+    void (*finalize)(void *context);
 };
 
 struct native_buffer {
@@ -22,10 +24,13 @@ struct native_run {
     struct native_buffer output;
     struct native_buffer error;
     int buffer_failed;
+    int limit_failed;
+    size_t max_bytes;
 };
 
 static const char *const role_names[] = {
-    NULL, "parser", "action", "pass", "selector"
+    NULL, "parser", "action", "pass", "selector",
+    "frontend", "validator", "generator", "sink"
 };
 
 static int
@@ -36,6 +41,8 @@ free_handle(pTHX_ SV *sv, MAGIC *magic)
     PERL_UNUSED_ARG(sv);
     magic->mg_ptr = NULL;
     if (handle) {
+        if (handle->finalize)
+            handle->finalize(handle->plugin->context);
         if (handle->library)
             dlclose(handle->library);
         Safefree(handle);
@@ -81,24 +88,29 @@ valid_role(uint32_t role)
 }
 
 static const char *
-validate_plugin(const struct neotmg_plugin *plugin)
+validate_plugin(const struct neotmg_plugin *plugin, uint32_t version)
 {
     size_t i, j;
     const struct neotmg_entry *entry, *earlier;
 
     if (!plugin)
         return "plugin returned no descriptor";
-    if (plugin->abi_version != NEOTMG_ABI_VERSION)
+    if (plugin->abi_version != version)
         return "unsupported native plugin ABI version";
-    if (plugin->struct_size < sizeof(*plugin))
+    if (plugin->struct_size < (version == NEOTMG_ABI_VERSION_V2 ?
+                               sizeof(struct neotmg_plugin_v2_descriptor) : sizeof(*plugin)))
         return "truncated native plugin descriptor";
     if (!!plugin->allocate != !!plugin->release)
         return "native plugin must provide both allocator hooks or neither";
+    if (plugin->entry_count > 4096)
+        return "native plugin entry count exceeds host limit";
     if (plugin->entry_count && !plugin->entries)
         return "native plugin has no entry table";
     for (i = 0; i < plugin->entry_count; ++i) {
         entry = &plugin->entries[i];
-        if (!valid_role(entry->role) || !entry->name || !*entry->name
+        if (!valid_role(entry->role) ||
+                (version == NEOTMG_ABI_VERSION && entry->role > NEOTMG_ROLE_SELECTOR) ||
+                !entry->name || !*entry->name
                 || !entry->transform)
             return "invalid native plugin entry";
         for (j = 0; j < i; ++j) {
@@ -188,7 +200,10 @@ stage_input(struct native_run *run, struct neotmg_call *call)
             return "native input is too large";
         total += size;
     }
-    run->scratch = allocate(run->plugin, total);
+    /* Allocator contract requires nonzero size (all inputs may be empty). */
+    if (total > run->max_bytes)
+        return "native plugin input exceeds host byte limit";
+    run->scratch = allocate(run->plugin, total ? total : 1);
     if (!run->scratch)
         return "native plugin allocator failed for input scratch";
     next = run->scratch;
@@ -212,6 +227,10 @@ append_buffer(struct native_run *run, struct native_buffer *buffer,
 
     if (!size)
         return NEOTMG_OK;
+    if (size > run->max_bytes - buffer->size) {
+        run->limit_failed = 1;
+        return NEOTMG_ERROR;
+    }
     if (!data || size > SIZE_MAX - buffer->size) {
         run->buffer_failed = 1;
         return NEOTMG_ERROR;
@@ -221,6 +240,8 @@ append_buffer(struct native_run *run, struct native_buffer *buffer,
         capacity = required;
         if (buffer->capacity <= SIZE_MAX / 2 && capacity < buffer->capacity * 2)
             capacity = buffer->capacity * 2;
+        if (capacity > run->max_bytes)
+            capacity = run->max_bytes;
         grown = allocate(run->plugin, capacity);
         if (!grown) {
             run->buffer_failed = 1;
@@ -265,6 +286,8 @@ _open(path)
     const char *filename;
     const char *error;
     neotmg_plugin_query query;
+    neotmg_plugin_v2_query query_v2;
+    const struct neotmg_plugin_v2_descriptor *descriptor_v2;
     void *symbol;
     SV *referent;
     SV *object;
@@ -287,22 +310,46 @@ _open(path)
     if (!handle->library)
         croak("%s: %s", filename, dlerror());
     dlerror();
-    symbol = dlsym(handle->library, NEOTMG_PLUGIN_SYMBOL);
+    symbol = dlsym(handle->library, NEOTMG_PLUGIN_SYMBOL_V2);
     error = dlerror();
-    if (error || !symbol)
-        croak("%s: missing %s: %s", filename, NEOTMG_PLUGIN_SYMBOL,
-              error ? error : "null symbol");
-    query = (neotmg_plugin_query)symbol;
-    handle->plugin = query();
-    error = validate_plugin(handle->plugin);
-    if (error)
-        croak("%s: %s", filename, error);
+    if (!error && symbol) {
+        query_v2 = (neotmg_plugin_v2_query)symbol;
+        descriptor_v2 = query_v2();
+        handle->plugin = descriptor_v2 ? &descriptor_v2->base : NULL;
+        error = validate_plugin(handle->plugin, NEOTMG_ABI_VERSION_V2);
+        if (error)
+            croak("%s: %s", filename, error);
+        if (descriptor_v2->initialize &&
+                descriptor_v2->initialize(handle->plugin->context) != NEOTMG_OK)
+            croak("%s: native plugin initialization failed", filename);
+        handle->finalize = descriptor_v2->finalize;
+    } else {
+        dlerror();
+        symbol = dlsym(handle->library, NEOTMG_PLUGIN_SYMBOL);
+        error = dlerror();
+        if (error || !symbol)
+            croak("%s: missing %s or %s: %s", filename, NEOTMG_PLUGIN_SYMBOL,
+                  NEOTMG_PLUGIN_SYMBOL_V2, error ? error : "null symbol");
+        query = (neotmg_plugin_query)symbol;
+        handle->plugin = query();
+        error = validate_plugin(handle->plugin, NEOTMG_ABI_VERSION);
+        if (error)
+            croak("%s: %s", filename, error);
+    }
     sv_bless(object, gv_stashpv("NeoTMG::Native::Handle", GV_ADD));
     RETVAL = newSVsv(object);
   OUTPUT:
     RETVAL
 
 MODULE = NeoTMG::Native  PACKAGE = NeoTMG::Native::Handle
+
+UV
+abi_version(self)
+    SV *self
+  CODE:
+    RETVAL = get_handle(aTHX_ self)->plugin->abi_version;
+  OUTPUT:
+    RETVAL
 
 bool
 has(self, role, name)
@@ -358,6 +405,9 @@ run(self, role, name, data, arg = &PL_sv_undef, kind = &PL_sv_undef)
     struct neotmg_call call;
     const char *error;
     int status;
+    const char *limit_text, *digit;
+    char *end;
+    unsigned long long parsed_limit;
   CODE:
     plugin = get_handle(aTHX_ sv_2mortal(newSVsv(self)))->plugin;
     role_bytes = byte_view(aTHX_ role);
@@ -376,6 +426,18 @@ run(self, role, name, data, arg = &PL_sv_undef, kind = &PL_sv_undef)
     Newxz(run, 1, struct native_run);
     run->plugin = plugin;
     SAVEDESTRUCTOR_X(free_run, run);
+    run->max_bytes = 64u * 1024u * 1024u;
+    limit_text = getenv("NEOTMG_MAX_NATIVE_BYTES");
+    if (limit_text) {
+        for (digit = limit_text; *digit; ++digit)
+            if (*digit < '0' || *digit > '9')
+                croak("NEOTMG_MAX_NATIVE_BYTES must be a positive integer");
+        errno = 0;
+        parsed_limit = strtoull(limit_text, &end, 10);
+        if (errno || end == limit_text || *end || !parsed_limit || parsed_limit > SIZE_MAX)
+            croak("NEOTMG_MAX_NATIVE_BYTES must be a positive integer");
+        run->max_bytes = (size_t)parsed_limit;
+    }
     error = stage_input(run, &call);
     if (error)
         croak("%s", error);
@@ -384,6 +446,8 @@ run(self, role, name, data, arg = &PL_sv_undef, kind = &PL_sv_undef)
     call.error = write_error;
     status = entry->transform(plugin->context, &call);
 
+    if (run->limit_failed)
+        croak("NeoTMG native plugin result or diagnostic exceeds host byte limit");
     if (run->buffer_failed)
         croak("NeoTMG native plugin could not store result or diagnostic bytes");
     if (status != NEOTMG_OK) {

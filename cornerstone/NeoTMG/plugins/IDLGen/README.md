@@ -11,9 +11,9 @@ From cornerstone/NeoTMG run the following.
 ## Source grammar
 
     source  = "module" name ";" {record | method}
-    record  = "record" name "{" {name ":" type ";"} "}" [";"]
-    method  = "fn" name "(" [arg {"," arg}] ")" ":" type (";" | body)
-    arg     = name ":" type
+    record  = "record" name "{" {field ";"} "}" [";"]
+    method  = "fn" name "(" [field {"," field}] ")" ":" type (";" | body)
+    field   = name ":" type ["=" decimal-field-id]
     body    = "{" {name ":" | instruction ";"} "}"
     value   = name | decimal-natural
 
@@ -77,10 +77,29 @@ and interprets the model, not the surrounding WebIDL or WIT text.
 | typescript | TypeScript interfaces, bigint for 64-bit integers |
 | json | Lossless machine-readable model |
 
-Field numbers follow declaration order. Preserve field order for wire
-compatibility. The contract renderer lists require instructions as
-conditions. Place requirements on input registers at entry when using this
-profile so their textual meaning matches execution.
+Protobuf field and argument numbers can be declared explicitly; for example
+`record Point { x:i32=17; y:i32=3; }`. Explicit numbers are stable across
+reordering. Unnumbered fields receive unused positive numbers in declaration
+order, skipping explicitly assigned IDs and protobuf's reserved interval
+19000..19999. All IDs are unique within their record or request and lie in
+1..536870911. Use explicit numbers for published interfaces. The JSON
+model preserves optional `id` members on field and argument objects.
+
+Target-specific validation checks emitted-name collisions, mapped primitive
+names, generated wrapper names, and recursive by-value records. WIT,
+WebIDL required dictionaries and the contract struct notation reject
+direct or indirect required recursion. TypeScript and protobuf can emit
+recursive schemas. Protobuf message references are qualified with a leading
+dot, so e.g. a NeoIDL record named `int32` cannot silently resolve as the
+scalar. User-defined types cannot be overwritten by a profile's primitive
+mapping. The built-in TypeScript and WebIDL profiles reject reserved
+declaration names. The model remains a restricted common IDL; native target
+toolchains should still validate generated files.
+
+The contract renderer emits only the contiguous entry prefix of `require`
+instructions referring to input arguments or natural literals, before
+any mutation or control transfer. Later checks remain executable runtime
+requirements, not claimed interface-level preconditions.
 
 ## Describe another IDL
 
@@ -94,7 +113,7 @@ Unknown placeholders fail generation.
 | --- | --- |
 | document | module, records, methods, requests |
 | record | module, name, fields |
-| field and arg | name, type, index (one-based) |
+| field and arg | name, type, index/id (effective stable number), ordinal (one-based position) |
 | method and optional request | module, name, type, args, conditions |
 
 Optional keys are comment (line prefix), field_sep, arg_sep, case
@@ -108,3 +127,61 @@ and arguments contain name and type. Each instruction is an array starting
 with an opcode, followed by its operands. For example ["dec","b",3]
 branches to instruction 3 when b is zero. The JSON frontend accepts the
 same representation the json generator writes.
+
+
+## Typed invocation and compatibility
+
+The historical `NeoTMG::IDL::run` and `bin/neotmg run` stay deliberately
+unbounded-natural counter machines. Runtime integer values can exceed a wire
+type width, and negative input is outside their domain. The separate wire
+boundary validates named record values, method arguments, and results.
+Integers are canonical decimal strings (including the full i64 and u64
+ranges); booleans are JSON boolean values, bytes are arrays of 0..255,
+strings are Unicode text, floats are finite values with f32 rounded to
+its actual precision, and records are objects with exactly the required
+members. The validator rejects cyclic host objects, excessive nesting and
+out-of-range values. A recursive protobuf/TypeScript schema can be emitted,
+but a strictly required recursive record has no finite canonical wire value.
+Optional fields and target-specific binary encodings are not implemented.
+
+```perl
+use NeoTMG::IDL;
+use NeoTMG::IDL::Wire;
+my $model = NeoTMG::IDL::read_model(NeoTMG::read_file('math.json'));
+my $args = NeoTMG::IDL::Wire::marshal_args($model,'sum',{a=>'40',b=>'2'});
+my $answer = NeoTMG::IDL::Wire::invoke($model,'sum',$args,100);
+my $result = NeoTMG::IDL::Wire::marshal_result($model,'sum',$answer);
+# For declarations with no body, marshal_args / marshal_result can be used
+# around an independent host implementation.
+```
+
+`invoke` refuses negative counter inputs explicitly even when valid on
+a signed wire. The result is checked against its declared wire type, so
+factorial(25) in the legacy VM still works, while a u64-typed checked
+invocation rejects its overflowing result instead of truncating it.
+
+CLI and pipelines:
+
+```sh
+bin/neotmg idl json examples/math.neo -o math.json
+bin/neotmg pipe math.json --pass 'idl-wire:sum:{"a":"40","b":"2"}'
+bin/neotmg pipe revised.json --pass 'idl-compat:math.json' -o checked.json
+```
+
+The `idl-wire` pass takes a method plus JSON positional array or named
+object and emits JSON. `idl-compat` passes the artifact through only when
+the new interface conservatively preserves all old declarations, method
+result types, member names, declared types and effective field IDs; new
+required members are rejected too. It is not a complete target-specific
+ABI checker. The same checker is exposed as
+`NeoTMG::IDL::Wire::compatibility($old,$new)`, returning an array of
+human-readable incompatibilities. Explicitly numbered field reordering is
+wire-compatible but may affect positional SDK clients.
+
+`idl-ir` can read either a JSON model or an encoded `@NeoIDL/1` document.
+`idl-<profile>` validators are registered alongside declarative profiles.
+The base validator checks model structure, names, references and instruction
+shapes before evaluating anything, but permits extra metadata for external
+frontends. These APIs validate canonical values, not serialized protobuf
+or WIT binaries; integration with a specific transport still needs its
+codec or generated bindings.

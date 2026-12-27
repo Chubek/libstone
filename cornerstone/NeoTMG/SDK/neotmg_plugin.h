@@ -10,6 +10,8 @@ extern "C" {
 
 #define NEOTMG_ABI_VERSION 1u
 #define NEOTMG_PLUGIN_SYMBOL "neotmg_plugin_v1"
+#define NEOTMG_ABI_VERSION_V2 2u
+#define NEOTMG_PLUGIN_SYMBOL_V2 "neotmg_plugin_v2"
 
 #if defined(__GNUC__) || defined(__clang__)
 #define NEOTMG_PLUGIN_EXPORT __attribute__((visibility("default")))
@@ -21,7 +23,12 @@ enum neotmg_role {
     NEOTMG_ROLE_PARSER = 1,
     NEOTMG_ROLE_ACTION = 2,
     NEOTMG_ROLE_PASS = 3,
-    NEOTMG_ROLE_SELECTOR = 4
+    NEOTMG_ROLE_SELECTOR = 4,
+    /* Roles below require ABI v2. */
+    NEOTMG_ROLE_FRONTEND = 5,
+    NEOTMG_ROLE_VALIDATOR = 6,
+    NEOTMG_ROLE_GENERATOR = 7,
+    NEOTMG_ROLE_SINK = 8
 };
 
 enum neotmg_status {
@@ -93,6 +100,38 @@ typedef const struct neotmg_plugin *(*neotmg_plugin_query)(void);
  * A role/name pair must be unique within the descriptor. Calls from
  * separate interpreters or handles can overlap; synchronize shared state. */
 NEOTMG_PLUGIN_EXPORT const struct neotmg_plugin *neotmg_plugin_v1(void);
+
+/* V2 uses a separate exported symbol; the base descriptor has the same
+ * layout, but abi_version must be NEOTMG_ABI_VERSION_V2 and struct_size
+ * sizeof(struct neotmg_plugin_v2_descriptor) or larger. V1 binaries continue
+ * to load unchanged. A library exporting both selects V2.
+ *
+ * V2 action: data=scanner word, arg=JSON action-v2 request object, kind=
+ * "action-v2". Output is a JSON reply object (not the v1 "fail" sentinel).
+ * See SDK/Extensions-v2.md for exact schema and byte string conventions.
+ *
+ * The parser, pass and selector roles retain the v1 contract.
+ * Additional v2 roles:
+ * Frontend:  data=source bytes, arg absent, kind="source"; JSON model out.
+ * Validator: data=JSON model, arg absent, kind="model"; no result bytes.
+ * Generator: data=JSON model, arg absent, kind="model"; JSON artifact out.
+ * Sink:      data=artifact bytes, arg=optional argument, kind=artifact kind;
+ *            no result bytes.
+ *
+ * initialize is called after descriptor validation, once per loaded handle.
+ * Return NEOTMG_OK or NEOTMG_ERROR; on failure the plugin must have cleaned up
+ * its partial initialization. finalize is called before dlclose after a
+ * successful initialization (or if no initialize callback is supplied).
+ * The loader holds the library while registered callbacks exist.
+ */
+struct neotmg_plugin_v2_descriptor {
+    struct neotmg_plugin base;
+    int (*initialize)(void *context);
+    void (*finalize)(void *context);
+};
+
+typedef const struct neotmg_plugin_v2_descriptor *(*neotmg_plugin_v2_query)(void);
+NEOTMG_PLUGIN_EXPORT const struct neotmg_plugin_v2_descriptor *neotmg_plugin_v2(void);
 
 #ifdef __cplusplus
 }

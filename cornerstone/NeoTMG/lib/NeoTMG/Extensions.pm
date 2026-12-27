@@ -3,6 +3,8 @@ use strict;
 use warnings;
 use Carp qw(croak);
 use JSON::PP qw(encode_json);
+use Scalar::Util qw(weaken);
+use NeoTMG::ActionProtocol ();
 
 sub load_native {
     my ($sdk,$path)=@_;
@@ -26,6 +28,26 @@ sub load_native {
     return $sdk;
 }
 
+# Script action factories share the request/reply codec with native ABI v2.
+# The weak SDK reference avoids a cycle through the registry.
+sub script_action {
+    my ($sdk,$lang,$path,$structured)=@_;
+    weaken($sdk);
+    return sub {
+        my ($ctx,@args)=@_;
+        die "NeoTMG SDK instance has expired\n" unless $sdk;
+        if ($structured) {
+            my $view=NeoTMG::ActionProtocol::request($ctx,@args);
+            my $wire=$sdk->script($lang,$path,{kind=>'action-v2',model=>$view,data=>$view->{word}});
+            return NeoTMG::ActionProtocol::reply($ctx,$wire);
+        }
+        my $view={word=>$ctx->{word},args=>\@args,remaining=>substr($ctx->{input},$ctx->{pos})};
+        my $result=$sdk->script($lang,$path,{kind=>'action',model=>$view,data=>$view->{word}});
+        return undef if $result eq 'fail';
+        return {text=>$result};
+    };
+}
+
 sub adapter {
     my ($plugin,$role,$name)=@_;
     if ($role eq 'parser') {
@@ -44,6 +66,12 @@ sub adapter {
     if ($role eq 'action') {
         return sub {
             my ($ctx,@args)=@_;
+            if ($plugin->abi_version >= 2) {
+                my $view=NeoTMG::ActionProtocol::request($ctx,@args);
+                my $arg=NeoTMG::ActionProtocol::encode_object($view);
+                my $wire=$plugin->run($role,$name,$view->{word},$arg,'action-v2');
+                return NeoTMG::ActionProtocol::reply($ctx,$wire);
+            }
             my $arg=encode_json({args=>\@args,remaining=>substr($ctx->{input},$ctx->{pos})});
             my $text=$plugin->run($role,$name,$ctx->{word},$arg,'action');
             return undef if $text eq 'fail';
@@ -55,6 +83,34 @@ sub adapter {
             my ($artifact,$arg)=@_;
             my $data=$plugin->run($role,$name,$artifact->{data},$arg,$artifact->{kind});
             return {kind=>'assembly',data=>$data};
+        };
+    }
+    if ($role eq 'frontend') {
+        return sub {
+            my $wire=$plugin->run($role,$name,$_[0],undef,'source');
+            return NeoTMG::ActionProtocol::decode_object($wire,'native frontend');
+        };
+    }
+    if ($role eq 'validator' || $role eq 'generator') {
+        return sub {
+            my $wire=$plugin->run($role,$name,NeoTMG::ActionProtocol::encode_object($_[0]),undef,'model');
+            if ($role eq 'validator') {
+                die "native validator returned unexpected data\n" if length $wire;
+                return $_[0];
+            }
+            my $a=NeoTMG::ActionProtocol::decode_object($wire,'native generator');
+            for my $field (qw(kind data)) {
+                $a->{$field}=NeoTMG::ActionProtocol::_string($a->{$field},$field);
+            }
+            return $a;
+        };
+    }
+    if ($role eq 'sink') {
+        return sub {
+            my ($artifact,$arg)=@_;
+            my $wire=$plugin->run($role,$name,$artifact->{data},$arg,$artifact->{kind});
+            die "native sink returned unexpected data\n" if length $wire;
+            return;
         };
     }
     return sub {

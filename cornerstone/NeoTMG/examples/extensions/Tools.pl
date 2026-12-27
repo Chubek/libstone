@@ -42,6 +42,8 @@ sub {
         die "expected a single result\n" unless @stack==1;
         return {kind=>'ssa',data=>NeoTMG::json({ops=>\@ops,result=>$stack[0]})};
     });
+    $sdk->register_pass_contract('postfix-ir',input=>[qw(text bytes)],output=>['ssa'])
+        if $sdk->can('register_pass_contract');
     $sdk->register(sink=>listing=>sub {
         my ($a)=@_;
         die "listing requires SSA\n" unless $a->{kind} eq 'ssa';

@@ -1,0 +1,1129 @@
+From 34c9cd05e4604a51eb1283d5b365f29532fb4224 Mon Sep 17 00:00:00 2001
+From: NeoTMG development <neotmg-patches@example.invalid>
+Date: Sun, 27 Dec 2026 01:10:18 +0200
+Subject: [PATCH 1/7] Repair MuLL transport and implement bounded extension ABI
+ v2
+
+---
+ cornerstone/NeoTMG/SDK/Extensions-v2.md       | 130 ++++++++++++++++++
+ cornerstone/NeoTMG/SDK/neotmg_plugin.h        |  41 +++++-
+ cornerstone/NeoTMG/bridges/native.xs          |  94 +++++++++++--
+ .../NeoTMG/examples/extensions/action-v2.lua  |   6 +
+ .../NeoTMG/examples/extensions/action-v2.mull |   6 +
+ .../NeoTMG/examples/extensions/action-v2.txl  |   7 +
+ .../NeoTMG/examples/extensions/native-v2.c    |  95 +++++++++++++
+ .../NeoTMG/lib/NeoTMG/ActionProtocol.pm       | 128 +++++++++++++++++
+ cornerstone/NeoTMG/lib/NeoTMG/Extensions.pm   |  56 ++++++++
+ cornerstone/NeoTMG/lib/NeoTMG/MuLL.pm         |  28 +---
+ cornerstone/NeoTMG/lib/NeoTMG/Process.pm      | 110 +++++++++++++++
+ cornerstone/NeoTMG/t/extensions_process.t     |  31 +++++
+ cornerstone/NeoTMG/t/extensions_v2.t          | 118 ++++++++++++++++
+ 13 files changed, 811 insertions(+), 39 deletions(-)
+ create mode 100644 cornerstone/NeoTMG/SDK/Extensions-v2.md
+ create mode 100644 cornerstone/NeoTMG/examples/extensions/action-v2.lua
+ create mode 100644 cornerstone/NeoTMG/examples/extensions/action-v2.mull
+ create mode 100644 cornerstone/NeoTMG/examples/extensions/action-v2.txl
+ create mode 100644 cornerstone/NeoTMG/examples/extensions/native-v2.c
+ create mode 100644 cornerstone/NeoTMG/lib/NeoTMG/ActionProtocol.pm
+ create mode 100644 cornerstone/NeoTMG/lib/NeoTMG/Process.pm
+ create mode 100644 cornerstone/NeoTMG/t/extensions_process.t
+ create mode 100644 cornerstone/NeoTMG/t/extensions_v2.t
+
+diff --git a/cornerstone/NeoTMG/SDK/Extensions-v2.md b/cornerstone/NeoTMG/SDK/Extensions-v2.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..2cee33375338a3495c0636223259da94f44aca5e
+--- /dev/null
++++ b/cornerstone/NeoTMG/SDK/Extensions-v2.md
+@@ -0,0 +1,130 @@
++# Structured extension protocol (v2)
++
++NeoTMG keeps the established TMG parsing semantics and v1 byte-oriented
++extension contract. In addition, the same versioned structured scanner
++action protocol is available to native ABI v2 libraries and scripts.
++
++## Scanner action
++
++Register a script from the command line:
++
++    printf x | bin/neotmg translate /path/to/grammar.t --full --render \
++        --action-structured step=mull:examples/extensions/action-v2.mull
++
++A grammar can use `main: step eof;`. Substitute `lua`, `ccamr`, or
++`xtl` with the corresponding example. Embedders use the same factory:
++
++    use NeoTMG::Extensions ();
++    $sdk->register(action => step =>
++        NeoTMG::Extensions::script_action($sdk,'mull','step.mull',1));
++
++The script receives `kind = "action-v2"`, the current scanner word as
++`data`, and the request model:
++
++    {"version":2,"word":"","remaining":"x","pos":0,"args":[],"state":{}}
++
++* `pos` is the current zero-based byte offset; `remaining` is the input
++  suffix starting there. `args` contains the resolved action arguments.
++* `state` is a detached JSON-compatible snapshot of the per-run state.
++  No mutation is applied merely because a script edited its local model.
++* MuLL receives typed records/lists (zero-based lists). Lua and CCAMR
++  receive typed tables (one-based arrays, JSON null maps to nil); they
++  additionally receive the exact canonical request JSON as `model_json`.
++  Xtl receives `model_json` as a variable. Xtl plugins may use their own
++  JSON library; this adapter does not implement a Tcl JSON parser.
++* Scanner strings and state strings use code points U+0000..U+00FF to
++  represent octets; for example `"\u00ff"` represents the single byte FF,
++  not its UTF-8 encoding. Use JSON escaping for NUL/control characters.
++  An arbitrary Unicode string must first be encoded to UTF-8 bytes.
++  Model values use portable finite numbers of magnitude at most 2^53-1,
++  booleans, null, strings, arrays and objects. Cycles, Perl objects and
++  wider Unicode strings are rejected at the boundary.
++
++Return one JSON object. A successful response may specify any subset of
++`consume`, `word`, `text`, `state` and `diagnostics`:
++
++    {"ok":true,"consume":1,"word":"x","text":"X",
++     "state":{"seen":true},"diagnostics":["recognized x"]}
++
++`consume` is an integer no greater than the remaining input length.
++`word` replaces the current scanner string and `text` delivers one
++translation (including an explicitly empty string). `state` replaces
++the state object atomically, after every field has been validated.
++`diagnostics` is a list of byte strings appended to the diagnostic
++channel. Unknown fields, malformed JSON, invalid lengths and types
++are errors, not partial matches. Requests and replies are bounded at
++16 MiB and JSON nesting is bounded at 128.
++
++Return `{"ok":false}` for ordinary backtracking failure; no state change
++or consume is permitted. `{"ok":false,"error":"explanation"}` is a fatal
++action error rather than grammar failure. A successful structured action
++can return the literal translation `"fail"` without ambiguity. Its
++accepted state and emitted diagnostic follow TMG's normal historical
++side-effect semantics on subsequent backtracking. The legacy
++`--action NAME=LANG:FILE` and v1 native actions still use their original
++translation text / exact `fail` sentinel contract.
++
++## Native plugin v2
++
++Build the loader and the example on a POSIX host:
++
++    make native
++    cc -std=c99 -fPIC -shared -ISDK examples/extensions/native-v2.c -o build/native-v2.so
++    bin/neotmg list --native-plugin build/native-v2.so
++    printf ab | bin/neotmg translate /path/to/grammar.t --full --render \
++        --native-plugin build/native-v2.so
++
++Use grammar `main: v2match v2match eof = { 2 1 };` for that example.
++It consumes each input byte, stores state after the first match, emits
++AB, and reports a diagnostic. In a real plugin, parse the JSON request
++with a proper JSON parser rather than matching the fixture's exact
++canonical snippets.
++
++The v2 symbol `neotmg_plugin_v2` returns the new
++`struct neotmg_plugin_v2_descriptor` declared in
++[`neotmg_plugin.h`](neotmg_plugin.h). Its base has the v1 layout, with
++`abi_version=NEOTMG_ABI_VERSION_V2` and `struct_size=sizeof(descriptor)`.
++Optional `initialize` and `finalize` hooks execute once per loaded handle;
++failure to initialize rejects the load. Ordinary v1 binaries still load
++without rebuilding and retain their original four extension roles.
++Compiled parsers and registry callbacks keep a strong handle reference
++until they are no longer in use.
++
++| V2 role | Request | Result |
++| --- | --- | --- |
++| action | data=word, arg=request JSON, kind=action-v2 | response JSON |
++| parser | data=grammar, arg=input, kind=run options JSON | raw text |
++| pass | data=artifact bytes, arg=argument, kind=artifact kind | raw bytes, invalidates stale model |
++| selector | as pass | assembly bytes |
++| frontend | data=source, arg=absent, kind=source | JSON model object |
++| validator | data=model JSON, arg=absent, kind=model | no bytes on success; error callback on rejection |
++| generator | data=model JSON, arg=absent, kind=model | JSON artifact with kind and data, optional plain/marker/model |
++| sink | data=artifact bytes, arg=argument, kind=artifact kind | no result bytes |
++
++The eight roles use the same SDK registry as Perl extensions.
++Output and diagnostic byte spans are copied; plugins cannot retain host
++call pointers. Both allocator hooks or neither must be supplied.
++The host bounds total copied input bytes and each copied output or
++diagnostic buffer to 64 MiB by default; change this using
++`NEOTMG_MAX_NATIVE_BYTES`. ABI descriptors have at most 4096 entries.
++This does not constrain a plugin's own allocations or execution time.
++
++## External process transport
++
++All built-in child process adapters share a binary-safe synchronous
++transport with a seekable stdin and concurrently drained stdout/stderr.
++These limits apply per invocation:
++
++| Environment variable | Default |
++| --- | --- |
++| NEOTMG_PROCESS_TIMEOUT | 30 seconds; monotonic deadline |
++| NEOTMG_MAX_PROCESS_INPUT | 64 MiB |
++| NEOTMG_MAX_PROCESS_OUTPUT | 64 MiB each of stdout and stderr |
++
++An exceeded limit terminates and reaps the process, including its ordinary
++process-group descendants. The transport does not invoke a shell and
++retains separate raw stdout/stderr and the wait status. Child output is
++buffered and diagnostics are delivered after completion.
++Trusted scripts can still consume resources outside these channels
++(e.g. files, memory or escaping the process group). This is not a
++sandbox, and in-process Perl/native plugins execute with host permissions.
+diff --git a/cornerstone/NeoTMG/SDK/neotmg_plugin.h b/cornerstone/NeoTMG/SDK/neotmg_plugin.h
+index d0bf79d18ad8465167b21a9124fbec38c3dfc05a..f0db0176045221ce1b1f2c7b3556b7484456fdf6 100644
+--- a/cornerstone/NeoTMG/SDK/neotmg_plugin.h
++++ b/cornerstone/NeoTMG/SDK/neotmg_plugin.h
+@@ -10,6 +10,8 @@ extern "C" {
+ 
+ #define NEOTMG_ABI_VERSION 1u
+ #define NEOTMG_PLUGIN_SYMBOL "neotmg_plugin_v1"
++#define NEOTMG_ABI_VERSION_V2 2u
++#define NEOTMG_PLUGIN_SYMBOL_V2 "neotmg_plugin_v2"
+ 
+ #if defined(__GNUC__) || defined(__clang__)
+ #define NEOTMG_PLUGIN_EXPORT __attribute__((visibility("default")))
+@@ -21,7 +23,12 @@ enum neotmg_role {
+     NEOTMG_ROLE_PARSER = 1,
+     NEOTMG_ROLE_ACTION = 2,
+     NEOTMG_ROLE_PASS = 3,
+-    NEOTMG_ROLE_SELECTOR = 4
++    NEOTMG_ROLE_SELECTOR = 4,
++    /* Roles below require ABI v2. */
++    NEOTMG_ROLE_FRONTEND = 5,
++    NEOTMG_ROLE_VALIDATOR = 6,
++    NEOTMG_ROLE_GENERATOR = 7,
++    NEOTMG_ROLE_SINK = 8
+ };
+ 
+ enum neotmg_status {
+@@ -94,6 +101,38 @@ typedef const struct neotmg_plugin *(*neotmg_plugin_query)(void);
+  * separate interpreters or handles can overlap; synchronize shared state. */
+ NEOTMG_PLUGIN_EXPORT const struct neotmg_plugin *neotmg_plugin_v1(void);
+ 
++/* V2 uses a separate exported symbol; the base descriptor has the same
++ * layout, but abi_version must be NEOTMG_ABI_VERSION_V2 and struct_size
++ * sizeof(struct neotmg_plugin_v2_descriptor) or larger. V1 binaries continue
++ * to load unchanged. A library exporting both selects V2.
++ *
++ * V2 action: data=scanner word, arg=JSON action-v2 request object, kind=
++ * "action-v2". Output is a JSON reply object (not the v1 "fail" sentinel).
++ * See SDK/Extensions-v2.md for exact schema and byte string conventions.
++ *
++ * The parser, pass and selector roles retain the v1 contract.
++ * Additional v2 roles:
++ * Frontend:  data=source bytes, arg absent, kind="source"; JSON model out.
++ * Validator: data=JSON model, arg absent, kind="model"; no result bytes.
++ * Generator: data=JSON model, arg absent, kind="model"; JSON artifact out.
++ * Sink:      data=artifact bytes, arg=optional argument, kind=artifact kind;
++ *            no result bytes.
++ *
++ * initialize is called after descriptor validation, once per loaded handle.
++ * Return NEOTMG_OK or NEOTMG_ERROR; on failure the plugin must have cleaned up
++ * its partial initialization. finalize is called before dlclose after a
++ * successful initialization (or if no initialize callback is supplied).
++ * The loader holds the library while registered callbacks exist.
++ */
++struct neotmg_plugin_v2_descriptor {
++    struct neotmg_plugin base;
++    int (*initialize)(void *context);
++    void (*finalize)(void *context);
++};
++
++typedef const struct neotmg_plugin_v2_descriptor *(*neotmg_plugin_v2_query)(void);
++NEOTMG_PLUGIN_EXPORT const struct neotmg_plugin_v2_descriptor *neotmg_plugin_v2(void);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/cornerstone/NeoTMG/bridges/native.xs b/cornerstone/NeoTMG/bridges/native.xs
+index 33e720d808f11fdf8b3574aed6bbd8583faadaf1..9e48d3a8b9c392c0332d0fb7905c2f995d82a0ed 100644
+--- a/cornerstone/NeoTMG/bridges/native.xs
++++ b/cornerstone/NeoTMG/bridges/native.xs
+@@ -3,11 +3,13 @@
+ #include "XSUB.h"
+ 
+ #include <dlfcn.h>
++#include <errno.h>
+ #include "neotmg_plugin.h"
+ 
+ struct native_handle {
+     void *library;
+     const struct neotmg_plugin *plugin;
++    void (*finalize)(void *context);
+ };
+ 
+ struct native_buffer {
+@@ -22,10 +24,13 @@ struct native_run {
+     struct native_buffer output;
+     struct native_buffer error;
+     int buffer_failed;
++    int limit_failed;
++    size_t max_bytes;
+ };
+ 
+ static const char *const role_names[] = {
+-    NULL, "parser", "action", "pass", "selector"
++    NULL, "parser", "action", "pass", "selector",
++    "frontend", "validator", "generator", "sink"
+ };
+ 
+ static int
+@@ -36,6 +41,8 @@ free_handle(pTHX_ SV *sv, MAGIC *magic)
+     PERL_UNUSED_ARG(sv);
+     magic->mg_ptr = NULL;
+     if (handle) {
++        if (handle->finalize)
++            handle->finalize(handle->plugin->context);
+         if (handle->library)
+             dlclose(handle->library);
+         Safefree(handle);
+@@ -81,24 +88,29 @@ valid_role(uint32_t role)
+ }
+ 
+ static const char *
+-validate_plugin(const struct neotmg_plugin *plugin)
++validate_plugin(const struct neotmg_plugin *plugin, uint32_t version)
+ {
+     size_t i, j;
+     const struct neotmg_entry *entry, *earlier;
+ 
+     if (!plugin)
+         return "plugin returned no descriptor";
+-    if (plugin->abi_version != NEOTMG_ABI_VERSION)
++    if (plugin->abi_version != version)
+         return "unsupported native plugin ABI version";
+-    if (plugin->struct_size < sizeof(*plugin))
++    if (plugin->struct_size < (version == NEOTMG_ABI_VERSION_V2 ?
++                               sizeof(struct neotmg_plugin_v2_descriptor) : sizeof(*plugin)))
+         return "truncated native plugin descriptor";
+     if (!!plugin->allocate != !!plugin->release)
+         return "native plugin must provide both allocator hooks or neither";
++    if (plugin->entry_count > 4096)
++        return "native plugin entry count exceeds host limit";
+     if (plugin->entry_count && !plugin->entries)
+         return "native plugin has no entry table";
+     for (i = 0; i < plugin->entry_count; ++i) {
+         entry = &plugin->entries[i];
+-        if (!valid_role(entry->role) || !entry->name || !*entry->name
++        if (!valid_role(entry->role) ||
++                (version == NEOTMG_ABI_VERSION && entry->role > NEOTMG_ROLE_SELECTOR) ||
++                !entry->name || !*entry->name
+                 || !entry->transform)
+             return "invalid native plugin entry";
+         for (j = 0; j < i; ++j) {
+@@ -188,7 +200,10 @@ stage_input(struct native_run *run, struct neotmg_call *call)
+             return "native input is too large";
+         total += size;
+     }
+-    run->scratch = allocate(run->plugin, total);
++    /* Allocator contract requires nonzero size (all inputs may be empty). */
++    if (total > run->max_bytes)
++        return "native plugin input exceeds host byte limit";
++    run->scratch = allocate(run->plugin, total ? total : 1);
+     if (!run->scratch)
+         return "native plugin allocator failed for input scratch";
+     next = run->scratch;
+@@ -212,6 +227,10 @@ append_buffer(struct native_run *run, struct native_buffer *buffer,
+ 
+     if (!size)
+         return NEOTMG_OK;
++    if (size > run->max_bytes - buffer->size) {
++        run->limit_failed = 1;
++        return NEOTMG_ERROR;
++    }
+     if (!data || size > SIZE_MAX - buffer->size) {
+         run->buffer_failed = 1;
+         return NEOTMG_ERROR;
+@@ -221,6 +240,8 @@ append_buffer(struct native_run *run, struct native_buffer *buffer,
+         capacity = required;
+         if (buffer->capacity <= SIZE_MAX / 2 && capacity < buffer->capacity * 2)
+             capacity = buffer->capacity * 2;
++        if (capacity > run->max_bytes)
++            capacity = run->max_bytes;
+         grown = allocate(run->plugin, capacity);
+         if (!grown) {
+             run->buffer_failed = 1;
+@@ -265,6 +286,8 @@ _open(path)
+     const char *filename;
+     const char *error;
+     neotmg_plugin_query query;
++    neotmg_plugin_v2_query query_v2;
++    const struct neotmg_plugin_v2_descriptor *descriptor_v2;
+     void *symbol;
+     SV *referent;
+     SV *object;
+@@ -287,16 +310,32 @@ _open(path)
+     if (!handle->library)
+         croak("%s: %s", filename, dlerror());
+     dlerror();
+-    symbol = dlsym(handle->library, NEOTMG_PLUGIN_SYMBOL);
++    symbol = dlsym(handle->library, NEOTMG_PLUGIN_SYMBOL_V2);
+     error = dlerror();
+-    if (error || !symbol)
+-        croak("%s: missing %s: %s", filename, NEOTMG_PLUGIN_SYMBOL,
+-              error ? error : "null symbol");
+-    query = (neotmg_plugin_query)symbol;
+-    handle->plugin = query();
+-    error = validate_plugin(handle->plugin);
+-    if (error)
+-        croak("%s: %s", filename, error);
++    if (!error && symbol) {
++        query_v2 = (neotmg_plugin_v2_query)symbol;
++        descriptor_v2 = query_v2();
++        handle->plugin = descriptor_v2 ? &descriptor_v2->base : NULL;
++        error = validate_plugin(handle->plugin, NEOTMG_ABI_VERSION_V2);
++        if (error)
++            croak("%s: %s", filename, error);
++        if (descriptor_v2->initialize &&
++                descriptor_v2->initialize(handle->plugin->context) != NEOTMG_OK)
++            croak("%s: native plugin initialization failed", filename);
++        handle->finalize = descriptor_v2->finalize;
++    } else {
++        dlerror();
++        symbol = dlsym(handle->library, NEOTMG_PLUGIN_SYMBOL);
++        error = dlerror();
++        if (error || !symbol)
++            croak("%s: missing %s or %s: %s", filename, NEOTMG_PLUGIN_SYMBOL,
++                  NEOTMG_PLUGIN_SYMBOL_V2, error ? error : "null symbol");
++        query = (neotmg_plugin_query)symbol;
++        handle->plugin = query();
++        error = validate_plugin(handle->plugin, NEOTMG_ABI_VERSION);
++        if (error)
++            croak("%s: %s", filename, error);
++    }
+     sv_bless(object, gv_stashpv("NeoTMG::Native::Handle", GV_ADD));
+     RETVAL = newSVsv(object);
+   OUTPUT:
+@@ -304,6 +343,14 @@ _open(path)
+ 
+ MODULE = NeoTMG::Native  PACKAGE = NeoTMG::Native::Handle
+ 
++UV
++abi_version(self)
++    SV *self
++  CODE:
++    RETVAL = get_handle(aTHX_ self)->plugin->abi_version;
++  OUTPUT:
++    RETVAL
++
+ bool
+ has(self, role, name)
+     SV *self
+@@ -358,6 +405,9 @@ run(self, role, name, data, arg = &PL_sv_undef, kind = &PL_sv_undef)
+     struct neotmg_call call;
+     const char *error;
+     int status;
++    const char *limit_text, *digit;
++    char *end;
++    unsigned long long parsed_limit;
+   CODE:
+     plugin = get_handle(aTHX_ sv_2mortal(newSVsv(self)))->plugin;
+     role_bytes = byte_view(aTHX_ role);
+@@ -376,6 +426,18 @@ run(self, role, name, data, arg = &PL_sv_undef, kind = &PL_sv_undef)
+     Newxz(run, 1, struct native_run);
+     run->plugin = plugin;
+     SAVEDESTRUCTOR_X(free_run, run);
++    run->max_bytes = 64u * 1024u * 1024u;
++    limit_text = getenv("NEOTMG_MAX_NATIVE_BYTES");
++    if (limit_text) {
++        for (digit = limit_text; *digit; ++digit)
++            if (*digit < '0' || *digit > '9')
++                croak("NEOTMG_MAX_NATIVE_BYTES must be a positive integer");
++        errno = 0;
++        parsed_limit = strtoull(limit_text, &end, 10);
++        if (errno || end == limit_text || *end || !parsed_limit || parsed_limit > SIZE_MAX)
++            croak("NEOTMG_MAX_NATIVE_BYTES must be a positive integer");
++        run->max_bytes = (size_t)parsed_limit;
++    }
+     error = stage_input(run, &call);
+     if (error)
+         croak("%s", error);
+@@ -384,6 +446,8 @@ run(self, role, name, data, arg = &PL_sv_undef, kind = &PL_sv_undef)
+     call.error = write_error;
+     status = entry->transform(plugin->context, &call);
+ 
++    if (run->limit_failed)
++        croak("NeoTMG native plugin result or diagnostic exceeds host byte limit");
+     if (run->buffer_failed)
+         croak("NeoTMG native plugin could not store result or diagnostic bytes");
+     if (status != NEOTMG_OK) {
+diff --git a/cornerstone/NeoTMG/examples/extensions/action-v2.lua b/cornerstone/NeoTMG/examples/extensions/action-v2.lua
+new file mode 100644
+index 0000000000000000000000000000000000000000..54b7f6bcf1de5dd1ec95b6f485836ac9c5cf9d2c
+--- /dev/null
++++ b/cornerstone/NeoTMG/examples/extensions/action-v2.lua
+@@ -0,0 +1,6 @@
++assert(kind == "action-v2")
++assert(model.version == 2)
++if model.remaining == "x" then
++    return '{"ok":true,"consume":1,"word":"x","text":"X","state":{"seen":true}}'
++end
++return '{"ok":false}'
+diff --git a/cornerstone/NeoTMG/examples/extensions/action-v2.mull b/cornerstone/NeoTMG/examples/extensions/action-v2.mull
+new file mode 100644
+index 0000000000000000000000000000000000000000..e2ad80f03f46b4ce4d8c1476ca40593acf802a1e
+--- /dev/null
++++ b/cornerstone/NeoTMG/examples/extensions/action-v2.mull
+@@ -0,0 +1,6 @@
++G:Assert(kind == "action-v2");
++G:Assert(model:version == 2);
++if model:remaining == "x" {
++    return "{\"ok\":true,\"consume\":1,\"word\":\"x\",\"text\":\"X\",\"state\":{\"seen\":true}}";
++}
++return "{\"ok\":false}";
+diff --git a/cornerstone/NeoTMG/examples/extensions/action-v2.txl b/cornerstone/NeoTMG/examples/extensions/action-v2.txl
+new file mode 100644
+index 0000000000000000000000000000000000000000..55796ded7ee05f46a57fd8bbb16ed8d2364d0b45
+--- /dev/null
++++ b/cornerstone/NeoTMG/examples/extensions/action-v2.txl
+@@ -0,0 +1,7 @@
++if {$kind ne "action-v2"} { error "wrong action protocol" }
++# A minimal fixture; a production Xtl action can parse model_json.
++if {[string first {"remaining":"x"} $model_json] >= 0} {
++    puts -nonewline {{"ok":true,"consume":1,"word":"x","text":"X","state":{"seen":true}}}
++} else {
++    puts -nonewline {{"ok":false}}
++}
+diff --git a/cornerstone/NeoTMG/examples/extensions/native-v2.c b/cornerstone/NeoTMG/examples/extensions/native-v2.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..2c5a306fd7fc84b1c09268d4871dfee3bef85acf
+--- /dev/null
++++ b/cornerstone/NeoTMG/examples/extensions/native-v2.c
+@@ -0,0 +1,95 @@
++/* Minimal structured-action and lifecycle example. The exact JSON
++ * fragments matched here are only for this fixture; production plugins
++ * should parse the request with their JSON library. */
++#include "neotmg_plugin.h"
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static int initialized;
++static void lifecycle(char event) {
++    const char *path = getenv("NEOTMG_V2_LIFECYCLE_LOG");
++    if (path) {
++        FILE *out = fopen(path, "ab");
++        if (out) { fputc(event, out); fclose(out); }
++    }
++}
++static int init(void *context) {
++    (void)context;
++    if (getenv("NEOTMG_V2_INIT_FAIL")) return NEOTMG_ERROR;
++    ++initialized; lifecycle('I'); return NEOTMG_OK;
++}
++static void finish(void *context) {
++    (void)context; --initialized; lifecycle('F');
++}
++static int has(struct neotmg_bytes value, const char *fragment) {
++    size_t i, n = strlen(fragment);
++    if (!value.data || value.size < n) return 0;
++    for (i = 0; i <= value.size-n; ++i)
++        if (!memcmp((const char *)value.data+i, fragment, n)) return 1;
++    return 0;
++}
++static int emit(const struct neotmg_call *call, const char *text) {
++    return call->write(call->host_context,text,strlen(text));
++}
++static int action(void *context,const struct neotmg_call *call) {
++    (void)context;
++    if (!initialized || !has(call->kind,"action-v2")) return NEOTMG_ERROR;
++    if (has(call->arg,"\"remaining\":\"ab\""))
++        return emit(call,"{\"ok\":true,\"consume\":1,\"word\":\"a\","
++                         "\"text\":\"A\",\"state\":{\"count\":1}}");
++    if (has(call->arg,"\"remaining\":\"b\"") &&
++        has(call->arg,"\"count\":1"))
++        return emit(call,"{\"ok\":true,\"consume\":1,\"word\":\"b\","
++                         "\"text\":\"B\",\"diagnostics\":[\"native action note\"]}");
++    return emit(call,"{\"ok\":false}");
++}
++static int frontend(void *context,const struct neotmg_call *call) {
++    (void)context;
++    return emit(call,"{\"name\":\"NativeDemo\",\"records\":[],\"methods\":[]}");
++}
++static int validator(void *context,const struct neotmg_call *call) {
++    (void)context;
++    if (has(call->data,"\"name\":\"NativeDemo\"")) return NEOTMG_OK;
++    const char *msg="expected NativeDemo model";
++    call->error(call->host_context,msg,strlen(msg));
++    return NEOTMG_ERROR;
++}
++static int generator(void *context,const struct neotmg_call *call) {
++    (void)context;
++    return emit(call,"{\"kind\":\"text\",\"data\":\"generated by native v2\",\"plain\":1}");
++}
++static int sink(void *context,const struct neotmg_call *call) {
++    (void)context;
++    return has(call->data,"generated by native v2") ? NEOTMG_OK : NEOTMG_ERROR;
++}
++static int passthrough(void *context,const struct neotmg_call *call) {
++    (void)context;
++    return call->write(call->host_context,call->data.data,call->data.size);
++}
++static int parser(void *context,const struct neotmg_call *call) {
++    (void)context;
++    return call->write(call->host_context,call->arg.data,call->arg.size);
++}
++static int selector(void *context,const struct neotmg_call *call) {
++    (void)context;
++    return emit(call,".text\n");
++}
++static const struct neotmg_entry entries[] = {
++    {NEOTMG_ROLE_ACTION,"v2match",action},
++    {NEOTMG_ROLE_FRONTEND,"v2frontend",frontend},
++    {NEOTMG_ROLE_VALIDATOR,"v2validate",validator},
++    {NEOTMG_ROLE_GENERATOR,"v2generate",generator},
++    {NEOTMG_ROLE_SINK,"v2sink",sink},
++    {NEOTMG_ROLE_PARSER,"v2parser",parser},
++    {NEOTMG_ROLE_PASS,"v2pass",passthrough},
++    {NEOTMG_ROLE_SELECTOR,"v2selector",selector}
++};
++static const struct neotmg_plugin_v2_descriptor plugin = {
++    {NEOTMG_ABI_VERSION_V2, sizeof(plugin), entries,
++     sizeof(entries)/sizeof(entries[0]), NULL, NULL, NULL},
++    init, finish
++};
++NEOTMG_PLUGIN_EXPORT const struct neotmg_plugin_v2_descriptor *neotmg_plugin_v2(void) {
++    return &plugin;
++}
+diff --git a/cornerstone/NeoTMG/lib/NeoTMG/ActionProtocol.pm b/cornerstone/NeoTMG/lib/NeoTMG/ActionProtocol.pm
+new file mode 100644
+index 0000000000000000000000000000000000000000..19f3a3ce0f3ab26ecca0f84e3ddc105f2da4eb4e
+--- /dev/null
++++ b/cornerstone/NeoTMG/lib/NeoTMG/ActionProtocol.pm
+@@ -0,0 +1,128 @@
++package NeoTMG::ActionProtocol;
++use strict;
++use warnings;
++use JSON::PP ();
++use B qw(svref_2object SVp_POK);
++use bytes ();
++use POSIX qw(isfinite);
++
++# Version 2 uses JSON objects, with strings representing octets (0..255).
++# This convention keeps scanner offsets identical on every extension bridge.
++our $VERSION = '2.0';
++my $MAX_MESSAGE = 16 * 1024 * 1024;
++my $MAX_DEPTH = 128;
++
++sub _json { JSON::PP->new->utf8->canonical->max_depth($MAX_DEPTH)->max_size($MAX_MESSAGE) }
++sub _string {
++    my ($v,$field)=@_;
++    die "action-v2: $field must be a byte string\n"
++        unless defined($v) && !ref($v) && (svref_2object(\$v)->FLAGS & SVp_POK);
++    utf8::downgrade($v,1) or die "action-v2: $field contains a non-byte character\n";
++    return $v;
++}
++sub _tree {
++    my ($v,$depth)=@_;
++    die "action-v2: state nesting limit\n" if $depth>$MAX_DEPTH;
++    return undef unless defined $v;
++    return $v if JSON::PP::is_bool($v);
++    if (ref($v) eq 'HASH') {
++        my %r;
++        for my $k (keys %$v) {
++            my $key=_string($k,'state key');
++            $r{$key}=_tree($v->{$k},$depth+1);
++        }
++        return \%r;
++    }
++    return [map { _tree($_,$depth+1) } @$v] if ref($v) eq 'ARRAY';
++    die "action-v2: unsupported state reference\n" if ref($v);
++    return _string($v,'state value') if svref_2object(\$v)->FLAGS & SVp_POK;
++    die "action-v2: nonfinite or out-of-range model number\n"
++        unless isfinite($v) && abs($v)<=9007199254740991;
++    return $v;
++}
++# Typed Lua representation for action-v2 only; legacy Lua callbacks keep
++# their originally documented string-valued model convention. JSON null
++# maps to Lua nil, so model_json is the exact transport representation.
++sub lua_value {
++    my ($v)=@_;
++    return 'nil' unless defined $v;
++    return $v?'true':'false' if JSON::PP::is_bool($v);
++    return '{'.join(',',map { lua_value($_) } @$v).'}' if ref($v) eq 'ARRAY';
++    return '{'.join(',',map {'['.lua_value($_).']='.lua_value($v->{$_})} sort keys %$v).'}'
++        if ref($v) eq 'HASH';
++    die "action-v2: unsupported Lua model reference\n" if ref($v);
++    if (!(svref_2object(\$v)->FLAGS & SVp_POK)) {
++        die "action-v2: nonfinite or out-of-range Lua number\n"
++            unless isfinite($v) && abs($v)<=9007199254740991;
++        return sprintf('%.17g',$v);
++    }
++    $v=_string($v,'Lua model string');
++    $v=~s/([^ -~]|["\\])/sprintf("\\%03d",ord($1))/ge;
++    return '"'.$v.'"';
++}
++sub decode_object {
++    my ($wire,$what)=@_;
++    die "$what: reply exceeds message limit\n" if bytes::length($wire)>$MAX_MESSAGE;
++    my $value=eval { _json()->decode($wire) };
++    die "$what: invalid JSON reply: $@" if $@;
++    die "$what: expected JSON object\n" unless ref($value) eq 'HASH';
++    return $value;
++}
++sub encode_object {
++    my ($obj)=@_;
++    my $wire=_json()->encode($obj);
++    die "action-v2: request exceeds message limit\n" if bytes::length($wire)>$MAX_MESSAGE;
++    return $wire;
++}
++sub request {
++    my ($ctx,@args)=@_;
++    my $word=_string($ctx->{word},'word');
++    my $remaining=substr($ctx->{input},$ctx->{pos});
++    # Round-trip through JSON first: this detects cycles, blessed values,
++    # non-serializable Perl state, and produces an isolated snapshot.
++    return _tree(decode_object(encode_object({
++        version=>2, word=>$word, remaining=>$remaining, pos=>0+$ctx->{pos},
++        args=>\@args, state=>$ctx->{state},
++    }),'action-v2 request'),0);
++}
++sub reply {
++    my ($ctx,$wire)=@_;
++    my $r=decode_object($wire,'action-v2');
++    my %allowed=map {$_=>1} qw(ok consume word text state diagnostics error);
++    for my $key (keys %$r) {
++        die "action-v2: unknown reply field '$key'\n" unless $allowed{$key};
++    }
++    die "action-v2: ok must be boolean\n" unless JSON::PP::is_bool($r->{ok});
++    if (!$r->{ok}) {
++        for my $key (keys %$r) {
++            die "action-v2: rejected reply cannot contain '$key'\n"
++                unless $key eq 'ok' || $key eq 'error';
++        }
++        die "action-v2: "._string($r->{error},'error')."\n" if exists $r->{error};
++        return undef;
++    }
++    die "action-v2: successful reply cannot contain error\n" if exists $r->{error};
++    my %reply;
++    if (exists $r->{consume}) {
++        my $n=$r->{consume};
++        die "action-v2: consume must be a nonnegative integer within remaining input\n"
++            unless defined($n) && !ref($n) && !(svref_2object(\$n)->FLAGS & SVp_POK)
++                && $n=~/\A[0-9]+\z/ && $n<=length($ctx->{input})-$ctx->{pos};
++        $reply{consume}=0+$n;
++    }
++    for my $key (qw(word text)) {
++        $reply{$key}=_string($r->{$key},$key) if exists $r->{$key};
++    }
++    if (exists $r->{diagnostics}) {
++        die "action-v2: diagnostics must be an array\n" unless ref($r->{diagnostics}) eq 'ARRAY';
++        $reply{diagnostics}=[map {_string($_,'diagnostic')} @{$r->{diagnostics}}];
++    }
++    # Commit only after every field has been validated.
++    if (exists $r->{state}) {
++        die "action-v2: state must be an object\n" unless ref($r->{state}) eq 'HASH';
++        my $state=_tree($r->{state},0);
++        %{$ctx->{state}}=%$state;
++    }
++    return \%reply;
++}
++1;
+diff --git a/cornerstone/NeoTMG/lib/NeoTMG/Extensions.pm b/cornerstone/NeoTMG/lib/NeoTMG/Extensions.pm
+index a52d0fb37cd3fdfb6ec78b18c54d6ba55d3488e0..b87786207017fc9a387dfe1aaf7776f02bb30072 100644
+--- a/cornerstone/NeoTMG/lib/NeoTMG/Extensions.pm
++++ b/cornerstone/NeoTMG/lib/NeoTMG/Extensions.pm
+@@ -3,6 +3,8 @@ use strict;
+ use warnings;
+ use Carp qw(croak);
+ use JSON::PP qw(encode_json);
++use Scalar::Util qw(weaken);
++use NeoTMG::ActionProtocol ();
+ 
+ sub load_native {
+     my ($sdk,$path)=@_;
+@@ -26,6 +28,26 @@ sub load_native {
+     return $sdk;
+ }
+ 
++# Script action factories share the request/reply codec with native ABI v2.
++# The weak SDK reference avoids a cycle through the registry.
++sub script_action {
++    my ($sdk,$lang,$path,$structured)=@_;
++    weaken($sdk);
++    return sub {
++        my ($ctx,@args)=@_;
++        die "NeoTMG SDK instance has expired\n" unless $sdk;
++        if ($structured) {
++            my $view=NeoTMG::ActionProtocol::request($ctx,@args);
++            my $wire=$sdk->script($lang,$path,{kind=>'action-v2',model=>$view,data=>$view->{word}});
++            return NeoTMG::ActionProtocol::reply($ctx,$wire);
++        }
++        my $view={word=>$ctx->{word},args=>\@args,remaining=>substr($ctx->{input},$ctx->{pos})};
++        my $result=$sdk->script($lang,$path,{kind=>'action',model=>$view,data=>$view->{word}});
++        return undef if $result eq 'fail';
++        return {text=>$result};
++    };
++}
++
+ sub adapter {
+     my ($plugin,$role,$name)=@_;
+     if ($role eq 'parser') {
+@@ -44,6 +66,12 @@ sub adapter {
+     if ($role eq 'action') {
+         return sub {
+             my ($ctx,@args)=@_;
++            if ($plugin->abi_version >= 2) {
++                my $view=NeoTMG::ActionProtocol::request($ctx,@args);
++                my $arg=NeoTMG::ActionProtocol::encode_object($view);
++                my $wire=$plugin->run($role,$name,$view->{word},$arg,'action-v2');
++                return NeoTMG::ActionProtocol::reply($ctx,$wire);
++            }
+             my $arg=encode_json({args=>\@args,remaining=>substr($ctx->{input},$ctx->{pos})});
+             my $text=$plugin->run($role,$name,$ctx->{word},$arg,'action');
+             return undef if $text eq 'fail';
+@@ -57,6 +85,34 @@ sub adapter {
+             return {kind=>'assembly',data=>$data};
+         };
+     }
++    if ($role eq 'frontend') {
++        return sub {
++            my $wire=$plugin->run($role,$name,$_[0],undef,'source');
++            return NeoTMG::ActionProtocol::decode_object($wire,'native frontend');
++        };
++    }
++    if ($role eq 'validator' || $role eq 'generator') {
++        return sub {
++            my $wire=$plugin->run($role,$name,NeoTMG::ActionProtocol::encode_object($_[0]),undef,'model');
++            if ($role eq 'validator') {
++                die "native validator returned unexpected data\n" if length $wire;
++                return $_[0];
++            }
++            my $a=NeoTMG::ActionProtocol::decode_object($wire,'native generator');
++            for my $field (qw(kind data)) {
++                $a->{$field}=NeoTMG::ActionProtocol::_string($a->{$field},$field);
++            }
++            return $a;
++        };
++    }
++    if ($role eq 'sink') {
++        return sub {
++            my ($artifact,$arg)=@_;
++            my $wire=$plugin->run($role,$name,$artifact->{data},$arg,$artifact->{kind});
++            die "native sink returned unexpected data\n" if length $wire;
++            return;
++        };
++    }
+     return sub {
+         my ($artifact,$arg)=@_;
+         my $data=$plugin->run($role,$name,$artifact->{data},$arg,$artifact->{kind});
+diff --git a/cornerstone/NeoTMG/lib/NeoTMG/MuLL.pm b/cornerstone/NeoTMG/lib/NeoTMG/MuLL.pm
+index 300c06009e77ecf340eff94921e7efc41fd1798a..6473d529edabb89fea41ee6e93facf99ece81478 100644
+--- a/cornerstone/NeoTMG/lib/NeoTMG/MuLL.pm
++++ b/cornerstone/NeoTMG/lib/NeoTMG/MuLL.pm
+@@ -2,8 +2,7 @@ package NeoTMG::MuLL;
+ use strict;
+ use warnings;
+ use B qw(svref_2object SVp_IOK SVp_NOK SVp_POK);
+-use File::Temp qw(tempfile);
+-use IPC::Open3 qw(open3);
++use NeoTMG::Process ();
+ use JSON::PP ();
+ 
+ sub count {
+@@ -46,28 +45,11 @@ sub script {
+         unless ref($artifact) eq 'HASH' && defined $artifact->{data} && defined $artifact->{kind}
+             && !ref($artifact->{data}) && !ref($artifact->{kind});
+     my $cmd=$ENV{NEOTMG_MULL}//"$sdk->{root}/build/neo-mull";
+-    my ($input)=tempfile(UNLINK=>1);
+-    my ($errors)=tempfile(UNLINK=>1);
+-    binmode $input,':raw' or die "MuLL input: $!\n";
+-    binmode $errors,':raw' or die "MuLL diagnostics: $!\n";
+-    print {$input} 'NTM2',field($artifact->{data}),field($artifact->{kind}),
+-        model_value($artifact->{model},0) or die "MuLL input: $!\n";
+-    seek($input,0,0) or die "MuLL input: $!\n";
+-
+-    # Seekable input and diagnostics avoid blocking while draining stdout.
+-    my $output;
+-    my $pid=eval { open3(['&',$input],$output,['&',$errors],$cmd,$path) };
++    my $input='NTM2'.field($artifact->{data}).field($artifact->{kind}).
++        model_value($artifact->{model},0);
++    my $result=eval { NeoTMG::Process::run($input,[$cmd,$path]) };
+     die "MuLL $path: $@" if $@;
+-    binmode $output,':raw' or die "MuLL output: $!\n";
+-    local $/;
+-    my $data=<$output>//'';
+-    close $output;
+-    my $done;
+-    do { $done=waitpid($pid,0) } while $done == -1 && $!{EINTR};
+-    die "MuLL $path: waitpid: $!\n" if $done == -1;
+-    my $status=$?;
+-    seek($errors,0,0) or die "MuLL diagnostics: $!\n";
+-    my $diagnostics=<$errors>//'';
++    my ($data,$diagnostics,$status)=@$result{qw(data diagnostics status)};
+     if ($status) {
+         die $diagnostics if length $diagnostics;
+         my $reason=$status & 127 ? 'signal '.($status & 127) : 'exit '.($status >> 8);
+diff --git a/cornerstone/NeoTMG/lib/NeoTMG/Process.pm b/cornerstone/NeoTMG/lib/NeoTMG/Process.pm
+new file mode 100644
+index 0000000000000000000000000000000000000000..90a85130a6badc715aab409085e2c07a1952e6ed
+--- /dev/null
++++ b/cornerstone/NeoTMG/lib/NeoTMG/Process.pm
+@@ -0,0 +1,110 @@
++package NeoTMG::Process;
++use strict;
++use warnings;
++use File::Temp qw(tempfile);
++use IO::Select ();
++use POSIX qw(WNOHANG _exit setpgid);
++use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC sleep);
++use bytes ();
++
++# Bounded synchronous command execution for trusted POSIX toolchains.
++# No shell; seekable input avoids deadlock if a child writes before reading.
++# A process group allows ordinary descendants to be stopped on a limit.
++# This is not a sandbox (a program may change process group, fork, or write
++# files itself). The limits bound host-managed transport, not child memory.
++sub _limit {
++    my ($value,$name,$default,$integer)=@_;
++    $value=$ENV{$name}//$default unless defined $value;
++    die "$name must be a positive finite ".($integer?'integer':'number')."\n"
++        unless !ref($value) && $value=~($integer?qr/\A[0-9]+\z/:qr/\A[0-9]+(?:\.[0-9]+)?\z/)
++            && $value>0 && $value<=2**31-1;
++    return 0+$value;
++}
++sub run {
++    my ($input,$cmd,%opt)=@_;
++    die "missing executable\n" unless ref($cmd) eq 'ARRAY' && @$cmd && length($cmd->[0]//'');
++    die "invalid executable argument\n" if grep {!defined($_)||ref($_)||index($_,"\0")>=0} @$cmd;
++    my $max_input=_limit($opt{max_input},'NEOTMG_MAX_PROCESS_INPUT',64*1024*1024,1);
++    my $max_output=_limit($opt{max_output},'NEOTMG_MAX_PROCESS_OUTPUT',64*1024*1024,1);
++    my $timeout=_limit($opt{timeout},'NEOTMG_PROCESS_TIMEOUT',30,0);
++    die "$cmd->[0]: process input limit exceeded\n" if bytes::length($input)>$max_input;
++    my ($in)=tempfile(UNLINK=>1);
++    binmode $in,':raw' or die "process input: $!\n";
++    print {$in} $input or die "process input: $!\n";
++    seek($in,0,0) or die "process input: $!\n";
++    pipe my $out, my $out_w or die "stdout pipe: $!\n";
++    pipe my $err, my $err_w or die "stderr pipe: $!\n";
++    binmode $_,':raw' or die "process pipe: $!\n" for ($out,$out_w,$err,$err_w);
++
++    my $pid=fork();
++    die "fork: $!\n" unless defined $pid;
++    unless ($pid) {
++        close $out; close $err;
++        # On setup errors use the pre-opened stderr pipe and bypass destructors
++        # (especially those managing parent temporary files).
++        my $fail=sub {
++            my ($message)=@_;
++            print {$err_w} "$cmd->[0]: $message\n";
++            close $err_w;
++            _exit(127);
++        };
++        defined(setpgid(0,0)) or $fail->("setpgid: $!");
++        open STDIN,'<&',$in or $fail->("stdin: $!");
++        open STDOUT,'>&',$out_w or $fail->("stdout: $!");
++        open STDERR,'>&',$err_w or $fail->("stderr: $!");
++        close $in; close $out_w; close $err_w;
++        exec {$cmd->[0]} @$cmd or do { print STDERR "$cmd->[0]: $!\n"; _exit(127) };
++    }
++    close $in; close $out_w; close $err_w;
++    # Also establish the group from the parent to close the fork/exec race.
++    setpgid($pid,$pid);
++    my $selector=IO::Select->new($out,$err);
++    my $out_fd=fileno($out);
++    my ($data,$diagnostics,$status)=('','',undef);
++    my $deadline=clock_gettime(CLOCK_MONOTONIC)+$timeout;
++    my $ok=eval {
++        while ($selector->count || !defined $status) {
++            my $remaining=$deadline-clock_gettime(CLOCK_MONOTONIC);
++            die "$cmd->[0]: process timeout exceeded\n" unless $remaining>0;
++            unless (defined $status) {
++                my $done=waitpid($pid,WNOHANG);
++                if ($done==$pid) { $status=$? }
++                elsif ($done==-1 && !$!{EINTR}) { die "$cmd->[0]: waitpid: $!\n" }
++            }
++            my $interval=$remaining<0.05?$remaining:0.05;
++            unless ($selector->count) { sleep($interval) unless defined $status; next }
++            for my $fd ($selector->can_read($interval)) {
++                my $n=sysread($fd,my $chunk,65536);
++                if (!defined $n) {
++                    next if $!{EINTR} || $!{EAGAIN};
++                    die "$cmd->[0]: read process output: $!\n";
++                }
++                if (!$n) { $selector->remove($fd); close $fd; next }
++                my $is_out=fileno($fd)==$out_fd;
++                my $dest=$is_out?\$data:\$diagnostics;
++                die "$cmd->[0]: ".($is_out?'stdout':'stderr')." output limit exceeded\n"
++                    if $n>$max_output-bytes::length($$dest);
++                $$dest.=$chunk;
++            }
++        }
++        1;
++    };
++    my $failure=$@;
++    if (!$ok) {
++        close $_ for $selector->handles;
++        # Terminate both the leader and normal descendants. A quick KILL
++        # avoids a child trapping TERM and never releasing the caller.
++        kill 'TERM',-$pid;
++        kill 'TERM',$pid unless defined $status;
++        sleep(0.03);
++        kill 'KILL',-$pid;
++        unless (defined $status) {
++            kill 'KILL',$pid;
++            my $done;
++            do { $done=waitpid($pid,0) } while $done==-1 && $!{EINTR};
++        }
++        die $failure;
++    }
++    return {data=>$data,diagnostics=>$diagnostics,status=>$status};
++}
++1;
+diff --git a/cornerstone/NeoTMG/t/extensions_process.t b/cornerstone/NeoTMG/t/extensions_process.t
+new file mode 100644
+index 0000000000000000000000000000000000000000..3558218056faa6c2532f051889376a55e4130f1e
+--- /dev/null
++++ b/cornerstone/NeoTMG/t/extensions_process.t
+@@ -0,0 +1,31 @@
++use strict;
++use warnings;
++use Test::More;
++use Time::HiRes qw(time);
++use NeoTMG::Process;
++sub run { NeoTMG::Process::run($_[0],[$^X,'-e',$_[1]],@_[2..$#_]) }
++my $data=pack('C*',0..255)x1024;
++my $r=run($data,q{binmode STDIN; binmode STDOUT; binmode STDERR;
++    print STDERR 'e' x 200000;
++    local $/; print STDOUT scalar(<STDIN>); exit 7});
++is($r->{data},$data,'binary input/output exceeds pipe buffer');
++is($r->{diagnostics},'e'x200000,'stderr drained concurrently before reading stdin');
++is($r->{status}>>8,7,'raw status retains exit code');
++$r=run('',q{exit 0});
++is_deeply($r,{data=>'',diagnostics=>'',status=>0},'empty successful output');
++eval {run('',q{print 'x' x 200000},max_output=>128)};
++like($@,qr/stdout output limit exceeded/,'stdout bound');
++eval {run('',q{print STDERR 'x' x 200000},max_output=>128)};
++like($@,qr/stderr output limit exceeded/,'stderr bound');
++eval {run('abcd',q{},max_input=>3)};
++like($@,qr/input limit exceeded/,'input bound before fork');
++my $begin=time;
++eval {run('',q{sleep 10},timeout=>0.12)};
++like($@,qr/timeout exceeded/,'timeout');
++cmp_ok(time-$begin,'<',3,'timeout interrupts and reaps child promptly');
++eval {run('',q{close STDOUT; close STDERR; sleep 10},timeout=>0.1)};
++like($@,qr/timeout exceeded/,'closing both pipes does not bypass timeout');
++$r=NeoTMG::Process::run('',["/nonexistent-neotmg-test"]);
++is($r->{status}>>8,127,'exec failure status');
++like($r->{diagnostics},qr|/nonexistent-neotmg-test|,'exec failure keeps path');
++done_testing;
+diff --git a/cornerstone/NeoTMG/t/extensions_v2.t b/cornerstone/NeoTMG/t/extensions_v2.t
+new file mode 100644
+index 0000000000000000000000000000000000000000..ea70d5a6d4447369f2480d8963b3304f92d832b6
+--- /dev/null
++++ b/cornerstone/NeoTMG/t/extensions_v2.t
+@@ -0,0 +1,118 @@
++use strict;
++use warnings;
++use Test::More;
++use Config;
++use File::Spec;
++use File::Temp qw(tempdir);
++use Text::ParseWords qw(shellwords);
++use JSON::PP ();
++use NeoTMG;
++use NeoTMG::ActionProtocol ();
++use NeoTMG::Extensions ();
++my $ctx={word=>'',input=>"a\0\xff",pos=>0,state=>{before=>1}};
++my $view=NeoTMG::ActionProtocol::request($ctx,'x');
++is($view->{remaining},"a\0\xff",'octets survive request serialization');
++$view->{state}{before}=9;
++is($ctx->{state}{before},1,'state snapshot detached');
++my $reply=NeoTMG::ActionProtocol::reply($ctx,'{"ok":true,"consume":2,"word":"\u00ff","text":"a\u0000","state":{"after":true},"diagnostics":["note"]}');
++is($reply->{consume},2,'structured consume');
++is($reply->{word},"\xff",'word preserves byte 255');
++is($reply->{text},"a\0",'translation preserves NUL');
++is_deeply($reply->{diagnostics},['note'],'structured diagnostic');
++ok($ctx->{state}{after},'state replaced on accepted match');
++ok(!exists($ctx->{state}{before}),'replacement, not merge');
++for my $invalid (
++    '[]','{"ok":1}','{"ok":true,"consume":-1}', '{"ok":true,"consume":"1"}',
++    '{"ok":true,"consume":4,"state":{"bad":1}}','{"ok":true,"word":"\u2603"}',
++    '{"ok":false,"state":{}}','{"ok":true,"diagnostics":"wrong"}',
++    '{"ok":true,"unknown":0}','{"ok":true,"state":{"x":1e999}}',
++    '{"ok":true,"state":[]}'
++) {
++    eval {NeoTMG::ActionProtocol::reply($ctx,$invalid)};
++    like($@,qr/action-v2/,"reject $invalid");
++    ok($ctx->{state}{after},'invalid reply leaves state unchanged');
++}
++ok(!defined NeoTMG::ActionProtocol::reply($ctx,'{"ok":false}'),'explicit match rejection');
++eval {NeoTMG::ActionProtocol::reply($ctx,'{"ok":false,"error":"fixture failure"}')};
++like($@,qr/fixture failure/,'structured exception');
++
++SKIP: {
++    skip 'native ABI unavailable (make native)',22
++        unless eval {require NeoTMG::Native;1};
++    my $dir=tempdir(CLEANUP=>1);
++    my $path=File::Spec->catfile($dir,"native.$Config{dlext}");
++    my @cc=shellwords($Config{cc});
++    system(@cc,'-std=c99','-Wall','-Wextra','-Werror','-shared','-fPIC','-ISDK',
++           'examples/extensions/native-v2.c','-o',$path)==0 or BAIL_OUT('could not build v2 fixture');
++    local $ENV{NEOTMG_V2_LIFECYCLE_LOG}="$dir/log";
++    {
++        my $plugin=NeoTMG::Native::open($path);
++        is($plugin->abi_version,2,'ABI v2 selected by symbol');
++        is(scalar @{$plugin->entries},8,'all roles exposed');
++        is(NeoTMG::read_file("$dir/log"),'I','initialized exactly once');
++    }
++    is(NeoTMG::read_file("$dir/log"),'IF','finalized before closing handle');
++    {
++        local $ENV{NEOTMG_V2_INIT_FAIL}=1;
++        eval {NeoTMG::Native::open($path)};
++        like($@,qr/initialization failed/,'failed init rejects native load');
++        is(NeoTMG::read_file("$dir/log"),'IF','failed init does not finalize uninitialized handle');
++    }
++    my $sdk=NeoTMG->new->load_native($path);
++    my $a=$sdk->translate('main: v2match v2match eof = { 2 1 };','ab',render=>1,full=>1);
++    is($a->{data},'AB','native consumes input and retains per-run state');
++    like($a->{diagnostic},qr/native action note/,'diagnostic propagated');
++    is($sdk->translate('main: v2match v2match eof = { 2 1 };','ab',render=>1,full=>1)->{data},'AB','fresh state each run');
++    eval {$sdk->translate('main: v2match;','wrong',render=>1,full=>1)};
++    like($@,qr/v2match/,'native rejection as ordinary grammar failure');
++    my $m=$sdk->call(frontend=>'v2frontend','input');
++    is($m->{name},'NativeDemo','native frontend');
++    is($sdk->call(validator=>'v2validate',$m),$m,'native validator');
++    eval {$sdk->call(validator=>'v2validate',{name=>'other'})};
++    like($@,qr/expected NativeDemo model/,'native validator rejects invalid model');
++    my $gen=$sdk->call(generator=>'v2generate',$m);
++    is($gen->{data},'generated by native v2','native generator JSON artifact');
++    is($sdk->pipeline($gen,[],'v2sink'),$gen,'native sink');
++    is($sdk->compile('unused',parser=>'v2parser')->run("x\0\xff")->{data},"x\0\xff",'native alternate parser binary');
++    is($sdk->pipeline({kind=>'text',data=>'copy'},['v2pass'])->{data},'copy','native pass');
++    is($sdk->pipeline({kind=>'text',data=>'copy'},['select:v2selector'])->{data},".text\n",'native selector');
++    {
++        local $ENV{NEOTMG_MAX_NATIVE_BYTES}=3;
++        eval {$sdk->pipeline({kind=>'text',data=>'copy'},['v2pass'])};
++        like($@,qr/input exceeds host byte limit/,'native copied input is bounded');
++    }
++    {
++        local $ENV{NEOTMG_MAX_NATIVE_BYTES}=12;
++        eval {$sdk->call(frontend=>'v2frontend','x')};
++        like($@,qr/result or diagnostic exceeds host byte limit/,'native copied output is bounded');
++    }
++    is($sdk->pipeline({kind=>'text',data=>'copy'},['v2pass'])->{data},'copy','native handle survives byte limit failure');
++    undef $sdk;
++    is(NeoTMG::read_file("$dir/log"),'IFIF','SDK callbacks own native handle until release');
++}
++sub have {
++    my $cmd=shift;
++    return -x $cmd if $cmd=~m{/};
++    return scalar grep {-x "$_/$cmd"} split /:/,$ENV{PATH};
++}
++for my $lang (qw(mull lua ccamr xtl)) {
++    my ($env,$default)= $lang eq 'mull'?('NEOTMG_MULL','build/neo-mull'):
++       $lang eq 'lua'?('NEOTMG_LUA','lua'):
++       $lang eq 'ccamr'?('NEOTMG_CCAMR','bin/neo-ccamr'):('NEOTMG_XTL','xtlsh');
++    SKIP: {
++        skip "$lang engine unavailable",3 unless have($ENV{$env}//$default);
++        my $file='examples/extensions/action-v2.'.($lang eq 'ccamr'?'lua':$lang eq 'xtl'?'txl':$lang);
++        my $sdk=NeoTMG->new;
++        $sdk->register(action=>structured=>NeoTMG::Extensions::script_action($sdk,$lang,$file,1));
++        is($sdk->translate('main: structured eof;','x',render=>1,full=>1)->{data},'X',"$lang structured action");
++        eval {$sdk->translate('main: structured eof;','z',render=>1,full=>1)};
++        like($@,qr/structured/,"$lang ordinary rejection");
++        my $dir=tempdir(CLEANUP=>1);
++        open my $g,'>',"$dir/action.t" or die $!;
++        print {$g} 'main: structured eof;'; close $g or die $!;
++        is(NeoTMG::command('x',$^X,'bin/neotmg','translate',"$dir/action.t",'-',
++            '--full','--render','--action-structured',"structured=$lang:$file"),'X',
++           "$lang structured CLI");
++    }
++}
++done_testing;

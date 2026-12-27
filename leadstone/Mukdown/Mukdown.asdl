@@ -1,0 +1,78 @@
+-- Pandoc AST adapted to the Perl ASDL generator:
+-- recursive products are single-constructor sums; real is the built-in float.
+module Markdown {
+    document = Pandoc(meta_entry* meta, mukdown* blocks)
+    mukdown
+        = Plain(inline* elts)
+        | Para(inline* elts)
+        | LineBlock(inline_list* lines)
+        | CodeBlock(attr attrs, string code)
+        | RawBlock(string format, string text)
+        | BlockQuote(mukdown* blocks)
+        | OrderedList(list_attrs attrs, list_item* items)
+        | BulletList(list_item* items)
+        | DefinitionList(definition_item* items)
+        | Header(int level, attr attrs, inline* elts)
+        | HorizontalRule
+        | Table(attr attrs, caption cap, colspec* columns,
+                table_head head, table_body* bodies, table_foot foot)
+        | Figure(attr attrs, caption cap, mukdown* blocks)
+        | Div(attr attrs, mukdown* blocks)
+
+    inline
+        = Str(string text)
+        | Emph(inline* elts)
+        | Underline(inline* elts)
+        | Strong(inline* elts)
+        | Strikeout(inline* elts)
+        | Superscript(inline* elts)
+        | Subscript(inline* elts)
+        | SmallCaps(inline* elts)
+        | Quoted(quote_type kind, inline* elts)
+        | Cite(citation* citations, inline* elts)
+        | Code(attr attrs, string text)
+        | Space
+        | SoftBreak
+        | LineBreak
+        | Math(math_type kind, string expression)
+        | RawInline(string format, string text)
+        | Link(attr attrs, inline* elts, target dest)
+        | Image(attr attrs, inline* alt, target src)
+        | Note(mukdown* blocks)
+        | Span(attr attrs, inline* elts)
+
+    attr = (string id, string* classes, key_value* properties)
+    key_value = (string key, string value)
+    target = (string url, string title)
+    inline_list = InlineList(inline* elts)
+    list_item = ListItem(mukdown* blocks)
+    definition_item = DefinitionItem(inline* term, list_item* definitions)
+    list_attrs = (int start, list_number_style style, list_number_delim delim)
+    list_number_style = DefaultStyle | Example | Decimal | LowerRoman
+                      | UpperRoman | LowerAlpha | UpperAlpha
+    list_number_delim = DefaultDelim | Period | OneParen | TwoParens
+    caption = Caption(inline_list? short_caption, mukdown* long_caption)
+    colspec = (alignment align, colwidth width)
+    alignment = AlignLeft | AlignRight | AlignCenter | AlignDefault
+    colwidth = ColWidth(real fraction) | ColWidthDefault
+    table_head = TableHead(attr attrs, tblrow* rows)
+    table_body = TableBody(attr attrs, int row_head_columns,
+                           tblrow* head_rows, tblrow* body_rows)
+    table_foot = TableFoot(attr attrs, tblrow* rows)
+    tblrow = Row(attr attrs, tblcell* cells)
+    tblcell = Cell(attr attrs, alignment align, int rowspan, int colspan,
+                   mukdown* blocks)
+    quote_type = SingleQuote | DoubleQuote
+    math_type = DisplayMath | InlineMath
+    citation = Citation(string id, inline* prefix, inline* suffix,
+                        citation_mode mode, int note_number, int hash)
+    citation_mode = AuthorInText | SuppressAuthor | NormalCitation
+    meta_entry = MetaEntry(string key, meta_value value)
+    meta_value = MetaMap(meta_entry* entries)
+               | MetaList(meta_value* values)
+               | MetaBool(boolean value)
+               | MetaString(string text)
+               | MetaInlines(inline* elts)
+               | MetaBlocks(mukdown* blocks)
+    boolean = False | True
+}

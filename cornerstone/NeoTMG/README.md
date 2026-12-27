@@ -12,7 +12,8 @@ extracted directory. The core requires Perl 5.20+ with core modules and
 a POSIX environment. No CPAN installation is required.
 
     cd cornerstone/NeoTMG
-    make test
+    make test             # core; optional adapters may be skipped
+    make check            # build all adapters; require every integration test
     bin/neotmg list
     printf 'x = 42\n' | bin/neotmg translate examples/assign.nt
     printf '2+3*4\n' | bin/neotmg translate examples/postfix.t \
@@ -62,6 +63,20 @@ translation returned by the entry rule, --full rejects trailing bytes,
 --trace reports rule entries and --steps bounds parser and rendering work.
 Use an explicit eof before emitting for whole-input grammars.
 
+`bin/neotmg grammar-check GRAMMAR` returns the linked analysis report;
+`grammar-ir GRAMMAR` exports the inspection form of TMG-IR/1.
+`--strict-grammar` rejects static warnings. The verified IR is the default
+runtime; `--engine reference` selects the independent historical
+interpreter. The optional `make diagnostics` bridge renders actual Firestone LibDiag
+reports and uses LibRepair for arity-compatible unknown-rule suggestions.
+See [grammar diagnostics](grammar-diagnostics.md).
+
+    bin/neotmg pipe examples/postfix.t --plugin plugins/GrammarDiagnostics/GrammarDiagnostics.pl \
+        --pass grammar-diagnostics-text:examples/postfix.t
+
+See [linked grammar IR](grammar-ir.md) for precise
+commitment semantics and execution limits.
+
 ## Pipeline extensions
 
 --before passes transform grammar source for translate or interface source
@@ -110,16 +125,33 @@ and `NEOTMG_CC` to choose the assembler's compiler driver.
     printf '2+3*4\n' | bin/neotmg translate examples/postfix.t \
         --plugin examples/extensions/Tools.pl --pass postfix-ir --pass native -o math.o
 
-The built-in selector supports signed 64-bit constants, addition,
-subtraction, multiplication, and signed division. The first three
-arithmetic operations wrap; signed division truncates toward zero and traps
-on zero or overflow.
+The native backend supports a verified single-function i64 CFG with
+System V parameters, block arguments, loops, comparisons, bit operations
+and explicit eager trapping arithmetic. The original calculator ABI
+remains `int64_t neotmg_entry(void)`. Refer to
+[the native backend SDK](SDK/native-backend.md) for the extended SSA shape
+and calling convention. `make codegen-firestone` additionally checks typed
+SSA using Firestone LibIR and resolves parallel copies using LibRegAlloc.
+
+## MLVM dialect backend
+
+`make mlvm` builds directly against MLVM's real registry, parser, interpreter
+and scalar MuLL lowering. NeoTMG can register dialect schemas from JSON
+or CCAMR/Lua/Xtl/MuLL scripts and perform verified alias or procedural
+lowering. It can turn old integer SSA into MLVM, execute it and export it
+back to native SSA, or use MLVM's finite-f64/bool MuLL, Mu3AC and assembly
+backend:
+
+    printf 6x7 | bin/neotmg translate examples/dialects/calc.t --full \
+        --dialect examples/dialects/calc.json --pass mlvm --pass mlvm-run
+
+See [MLVM SDK](SDK/mlvm.md), [typed artifacts](SDK/artifacts.md), and
+[structured extension v2](SDK/Extensions-v2.md). Native ABI v1 remains
+supported; v2 adds all eight original extension roles and lifecycle hooks.
 
 ## Optional engines
 
-The archive follows the layout of
-[libstone a4bb5b0](https://github.com/Chubek/libstone/tree/a4bb5b0a96514239b515d14e8a4b0f13e7a57177).
-It contains only NeoTMG. Build the optional C++17 CCAMR adapter in the
+NeoTMG's optional adapters use repository-relative dependency paths. Build the optional C++17 CCAMR adapter in the
 checkout with "make ccamr". Outside it, provide
 "make ccamr CCAMR=/path/to/libstone/headstone/CCAMR". Set NEOTMG_CCAMR
 to use another build of this bridge. It executes genuine CCAMR source.
@@ -154,9 +186,7 @@ See [IDLGen](plugins/IDLGen/README.md) for executable semantics and
 ## Operational limits
 
 Use trusted grammars, plugins and scripts. Plugins run with host permissions.
-Script stages launch processes. Data is buffered and there is no memory
-sandbox. Regexes, child processes and BigInt growth are outside the parser
-step budget. Test generated files with your target toolchain. The supplied
+Script stages launch processes. Data is buffered and there is no memory sandbox. Child-process input/output and elapsed time, input size, parser scans, delivery counts and render sizes are bounded. Regex internals, arbitrary trusted callbacks and BigInt growth remain outside parser fuel. Test generated files with your target toolchain. The supplied
 profiles cover the listed common types and constructs, not every feature,
 reserved name or semantic constraint of each target. See TMG.md for legacy
 machine-specific differences.

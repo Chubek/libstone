@@ -1,0 +1,6 @@
+G:Assert(kind == "action-v2");
+G:Assert(model:version == 2);
+if model:remaining == "x" {
+    return "{\"ok\":true,\"consume\":1,\"word\":\"x\",\"text\":\"X\",\"state\":{\"seen\":true}}";
+}
+return "{\"ok\":false}";

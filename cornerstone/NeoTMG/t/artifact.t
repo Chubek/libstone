@@ -1,0 +1,54 @@
+use strict;
+use warnings;
+use Test::More;
+use File::Temp qw(tempfile);
+use NeoTMG;
+my $sdk=NeoTMG->new;
+$sdk->register(pass=>'change'=>sub {my $a=shift; return {%$a,data=>'new'}});
+my $a={kind=>'text',data=>'old',model=>{value=>'old'}};
+my $out=$sdk->pipeline($a,['change']);
+ok(!exists $out->{model},'legacy pass stale model invalidated');
+is($a->{data},'old','source bytes unchanged');
+is($a->{model}{value},'old','source model unchanged');
+eval{$sdk->pipeline($sdk->typed_artifact($a),['change'])};
+like($@,qr/declared contract/,'typed pipeline rejects undeclared pass');
+$sdk->register_pass_contract('change',input=>['text'],output=>['text']);
+my $typed=$sdk->pipeline($sdk->typed_artifact($a),['change']);
+is($typed->{data},'new','typed bytes');
+is($typed->{schema},'NeoTMG/artifact/1','versioned envelope');
+is(scalar @{$typed->{provenance}},2,'source and stage provenance');
+like($typed->{provenance}[1]{output_sha256},qr/\A[0-9a-f]{64}\z/,'digest recorded');
+ok(!exists $typed->{model},'stale model not propagated');
+eval{$sdk->pipeline({kind=>'bytes',data=>'abc'},['change'])};
+like($@,qr/rejects input/,'contract checked even in legacy pipeline');
+$sdk->register(pass=>'wrong'=>sub{{kind=>'assembly',data=>'oops'}});
+$sdk->register_pass_contract('wrong',input=>['text'],output=>['bytes']);
+eval{$sdk->pipeline($a,['wrong'])};
+like($@,qr/undeclared output/,'wrong output rejected');
+$sdk->register(pass=>'convert'=>sub{{kind=>'text',data=>'new',model=>{value=>'new'}}});
+$sdk->register_pass_contract('convert',input=>['text'],output=>['text'],model=>'replace');
+is($sdk->pipeline($a,['convert'])->{model}{value},'new','replacement model retained');
+$sdk->register_artifact_kind('custom',sub{die "custom schema\n" unless $_[0]{data}=~/\A[0-9]+\z/});
+eval{$sdk->typed_artifact({kind=>'custom',data=>'bad'})};
+like($@,qr/custom schema/,'custom validator invoked');
+is($sdk->typed_artifact({kind=>'custom',data=>'42'})->{data},'42','valid custom kind');
+eval{$sdk->pipeline({kind=>'ssa',data=>'bad'},[])};
+like($@,qr/invalid ssa/,'initial artifact validated without passes');
+is($sdk->typed_artifact({kind=>'json',data=>'"42"'})->{data},'"42"','JSON scalar accepted');
+my ($f,$path)=tempfile(UNLINK=>1);
+print {$f} 'sub { my ($s)=@_; $s->register(pass=>rollback_probe=>sub{}); die "registration fault"; };';
+close $f;
+eval{$sdk->load($path)};
+like($@,qr/registration fault/,'plugin init failure propagated');
+ok(!exists $sdk->{pass}{rollback_probe},'failed Perl plugin registration rolled back');
+{
+    local $ENV{NEOTMG_MAX_INPUT_BYTES}=2;
+    eval{NeoTMG::read_file($path)};
+    like($@,qr/input byte limit exceeded/,'source read bounded');
+}
+{
+    local $ENV{NEOTMG_MAX_ARTIFACT_BYTES}=2;
+    eval{$sdk->pipeline({kind=>'bytes',data=>'abc'},[])};
+    like($@,qr/artifact byte limit/,'artifact bytes bounded');
+}
+done_testing;

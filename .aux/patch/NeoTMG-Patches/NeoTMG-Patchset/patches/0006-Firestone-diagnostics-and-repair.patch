@@ -1,0 +1,424 @@
+From 78607e7ef5c064bbeb39ffc95903472c79633602 Mon Sep 17 00:00:00 2001
+From: NeoTMG development <neotmg-patches@example.invalid>
+Date: Sun, 27 Dec 2026 01:10:26 +0200
+Subject: [PATCH 6/7] Add Firestone source diagnostics and guarded rule repair
+ suggestions
+
+---
+ cornerstone/NeoTMG/bridges/diagnostics.cpp    | 151 ++++++++++++++++++
+ cornerstone/NeoTMG/grammar-diagnostics.md     |  68 ++++++++
+ cornerstone/NeoTMG/lib/NeoTMG/Diagnostics.pm  | 103 ++++++++++++
+ .../GrammarDiagnostics/GrammarDiagnostics.pl  |   8 +
+ cornerstone/NeoTMG/t/grammar_diagnostics.t    |  45 ++++++
+ 5 files changed, 375 insertions(+)
+ create mode 100644 cornerstone/NeoTMG/bridges/diagnostics.cpp
+ create mode 100644 cornerstone/NeoTMG/grammar-diagnostics.md
+ create mode 100644 cornerstone/NeoTMG/lib/NeoTMG/Diagnostics.pm
+ create mode 100644 cornerstone/NeoTMG/plugins/GrammarDiagnostics/GrammarDiagnostics.pl
+ create mode 100644 cornerstone/NeoTMG/t/grammar_diagnostics.t
+
+diff --git a/cornerstone/NeoTMG/bridges/diagnostics.cpp b/cornerstone/NeoTMG/bridges/diagnostics.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..b0f828a29b74a9034713690eab16cf15af85d57c
+--- /dev/null
++++ b/cornerstone/NeoTMG/bridges/diagnostics.cpp
+@@ -0,0 +1,151 @@
++#include "libdiag/DiagnosticEngine.hpp"
++#include "libdiag/JsonRenderer.hpp"
++#include "librepair/TypoRepair.hpp"
++
++#include <charconv>
++#include <iostream>
++#include <sstream>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace fd = firestone::diag;
++namespace fr = firestone::repair;
++namespace fi = firestone::ir;
++
++static constexpr std::size_t max_snapshot=8*1024*1024;
++static constexpr std::size_t max_wire=32*1024*1024;
++static constexpr std::size_t max_reports=1000;
++static constexpr std::size_t max_names=4096;
++
++static std::string hex(std::string_view x) {
++    if (x.size()%2) throw std::runtime_error("odd hex field");
++    auto digit=[](char c)->unsigned {
++        if (c>='0'&&c<='9') return unsigned(c-'0');
++        if (c>='a'&&c<='f') return unsigned(c-'a'+10);
++        throw std::runtime_error("invalid hex field");
++    };
++    std::string out; out.reserve(x.size()/2);
++    for (std::size_t i=0;i<x.size();i+=2)
++        out+=static_cast<char>((digit(x[i])<<4)|digit(x[i+1]));
++    return out;
++}
++static std::size_t number(std::string_view x) {
++    std::size_t n=0; auto r=std::from_chars(x.data(),x.data()+x.size(),n);
++    if (r.ec!=std::errc{}||r.ptr!=x.data()+x.size()) throw std::runtime_error("invalid number");
++    return n;
++}
++static std::vector<std::string_view> fields(const std::string& line) {
++    std::vector<std::string_view> out;
++    std::string_view remaining=line;
++    for (;;) {
++        auto sep=remaining.find('\t');
++        out.push_back(remaining.substr(0,sep));
++        if (sep==std::string_view::npos) break;
++        remaining.remove_prefix(sep+1);
++    }
++    return out;
++}
++static std::string line(std::istream& in) {
++    std::string text;
++    if (!std::getline(in,text)) throw std::runtime_error("truncated diagnostic packet");
++    return text;
++}
++static fd::Severity severity(std::string_view s) {
++    if (s=="error") return fd::Severity::Error;
++    if (s=="warning") return fd::Severity::Warning;
++    if (s=="info") return fd::Severity::Info;
++    if (s=="note") return fd::Severity::Note;
++    throw std::runtime_error("invalid diagnostic severity");
++}
++static fi::Type signature(std::string_view arity) {
++    auto t=fi::Type::function();
++    // Model grammar signatures as named function types, so LibSema's exact
++    // conversion rule lets LibRepair enforce static parser arity.
++    t.name=arity=="-" ? "tmg.rule/dynamic" : "tmg.rule/"+std::to_string(number(arity));
++    return t;
++}
++static bool identifier(std::string_view s) {
++    auto letter=[](char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_';};
++    if (s.empty()||!letter(s.front())) return false;
++    for(char c:s) if(!letter(c)&&!(c>='0'&&c<='9')) return false;
++    return true;
++}
++int main(int argc,char** argv) {
++    try {
++        bool json=argc==1||((argc==2)&&std::string_view(argv[1])=="json");
++        if(argc>2||(!json&&std::string_view(argv[1])!="text"))
++            throw std::runtime_error("usage: neo-diagnostics [json|text]");
++        std::string wire(max_wire+1,'\0');
++        std::cin.read(wire.data(),static_cast<std::streamsize>(wire.size()));
++        if(std::cin.bad()||!std::cin.eof()) throw std::runtime_error("diagnostic packet limit");
++        wire.resize(static_cast<std::size_t>(std::cin.gcount()));
++        std::istringstream input(std::move(wire));
++        if(line(input)!="NTMG-DIAG/1") throw std::runtime_error("unknown diagnostic packet");
++        auto path=hex(line(input));
++        auto source=hex(line(input));
++        if(path.empty()||source.size()>max_snapshot) throw std::runtime_error("source snapshot limit");
++        fd::SourceManager sources; sources.add(path,std::move(source));
++        auto name_count=number(line(input));
++        if(name_count>max_names) throw std::runtime_error("rule candidate limit");
++        std::vector<fr::VisibleName> names;
++        names.reserve(name_count);
++        for(std::size_t n=0;n<name_count;++n) {
++            auto record=line(input); auto f=fields(record);
++            if(f.size()!=2) throw std::runtime_error("invalid rule entry");
++            auto name=hex(f[0]); if(!identifier(name)) throw std::runtime_error("invalid rule name");
++            names.push_back({std::move(name),signature(f[1]),0});
++        }
++        auto count=number(line(input));
++        if(count>max_reports) throw std::runtime_error("diagnostic report limit");
++        fd::DiagnosticEngine engine;
++        engine.set_policy(fd::DiagnosticPolicy{});
++        for(std::size_t n=0;n<count;++n) {
++            auto record=line(input); auto f=fields(record);
++            if(f.size()!=8) throw std::runtime_error("invalid diagnostic entry");
++            auto code=hex(f[1]), message=hex(f[2]), rule=hex(f[5]), spelling=hex(f[6]);
++            fd::SourceSpan span{path,number(f[3]),number(f[4])};
++            if(!sources.valid(span)) throw std::runtime_error("invalid diagnostic source span");
++            fd::Diagnostic diag(std::move(code),severity(f[0]),std::move(message),span);
++            if(!rule.empty()) diag.origin({"tmg.link",fd::info("parsing rule "+rule,span)});
++            if(diag.code=="undefined-rule"&&identifier(spelling)&&sources.slice(span)==spelling) {
++                fr::TypoOptions options;
++                options.maximum_distance=2; options.allow_widening=false;
++                if(f[7]!="-") options.expected_type=signature(f[7]);
++                fr::SearchLimits limits;
++                limits.maximum_results=5; limits.maximum_states=max_names;
++                limits.maximum_work=100000; limits.maximum_cost=2;
++                auto report=fr::repair_typo(sources,span,names,options,limits);
++                std::vector<fd::FixIt> fixes;
++                for(auto& c:report.results) {
++                    // LibRepair returns MaybeIncorrect suggestions. Preview
++                    // against the same immutable revision; never apply.
++                    if(fd::preview_fix(sources,c.proposal)) fixes.push_back(std::move(c.proposal));
++                }
++                if(!fixes.empty()) {
++                    diag.suggest(fd::suggest("nearby grammar names; review the intended rule before applying",std::move(fixes)));
++                    diag.info(fd::info("spelling and available static arity checked, grammar semantics not established"));
++                }
++                if(report.status==fr::SearchStatus::Limit)
++                    diag.info(fd::info("rule-name search reached its configured resource budget"));
++            }
++            engine.emit(std::move(diag));
++        }
++        if(input.peek()!=std::char_traits<char>::eof()) throw std::runtime_error("trailing diagnostic packet data");
++        if(json) std::cout << '[';
++        bool first=true;
++        for(const auto& diag:engine.diagnostics()) {
++            if(json) {
++                if(!first) std::cout << ',';
++                std::cout << fd::render_json(diag,sources);
++            } else std::cout << fd::render_text(diag,sources);
++            first=false;
++        }
++        if(json) std::cout << "]\n";
++        return std::cout?0:1;
++    } catch(const std::exception& e) {
++        std::cerr << "neo-diagnostics: " << e.what() << '\n';
++        return 2;
++    }
++}
+diff --git a/cornerstone/NeoTMG/grammar-diagnostics.md b/cornerstone/NeoTMG/grammar-diagnostics.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..5a45aceddcf464b9541d8b3ec138f10236a61ab7
+--- /dev/null
++++ b/cornerstone/NeoTMG/grammar-diagnostics.md
+@@ -0,0 +1,68 @@
++# Optional Firestone diagnostics provider
++
++The GrammarDiagnostics plugin turns the NeoTMG grammar compiler's original
++source positions and structured linker errors into actual Firestone
++LibDiag reports. It does not merely reformat the classic error message.
++
++Build the C++17 bridge (from NeoTMG):
++
++```sh
++mkdir -p build
++c++ -std=c++17 -I../../firestone bridges/diagnostics.cpp -o build/neo-diagnostics
++```
++
++Use the plugin as an ordinary typed artifact pass. The pass reads grammar
++bytes from its input artifact, not from its optional argument; that
++argument is the display-only source identity.
++
++```sh
++printf 'main: foobr; foobar: <x>;\n' |
++  bin/neotmg pipe - --plugin plugins/GrammarDiagnostics/GrammarDiagnostics.pl \
++    --pass grammar-diagnostics:example.t
++
++printf 'main: foobr; foobar: <x>;\n' |
++  bin/neotmg pipe - --plugin plugins/GrammarDiagnostics/GrammarDiagnostics.pl \
++    --pass grammar-diagnostics-text:example.t
++```
++
++The first command returns LibDiag JSON; the second uses LibDiag's text
++renderer. For both, the diagnose pass returns a successful report artifact
++even when the grammar has compiler errors. Check report severities before
++executing or deploying the grammar. Normal `translate` continues to reject
++invalid grammars. The plugin works without modifying or executing grammar
++semantic actions.
++
++## Implementation and repair limits
++
++The linked grammar compiler raises a string-compatible `TMG::LinkFailure`
++exception carrying the original diagnostic array and rule signatures.
++Syntax and directive errors without structured metadata are transported as
++point locations. Source bytes and diagnostic metadata travel through a
++bounded, hex-field protocol to the bridge. No shell is used.
++
++The C++ bridge instantiates LibDiag's immutable in-memory SourceManager,
++SourceSpan, DiagnosticEngine, diagnostic and information objects, and
++JSON/text rendering. Original half-open byte offsets become source
++locations through LibDiag, not through a duplicate renderer. For an
++undefined rule whose span unambiguously contains its misspelled identifier,
++the bridge uses LibRepair's actual `repair_typo` search. Candidate rule
++names come from the compiler's rule table. Named Firestone IR function
++types represent the known arity, enabling LibSema's exact conversion
++check to exclude incompatible signatures when call arity is known.
++
++Every proposed fix uses LibDiag's revisioned source edit and is previewed
++against the immutable source snapshot. It remains **maybe-incorrect**:
++similar spelling and matching arity do not establish the user's intent.
++No source file is modified automatically. The provider does not suggest
++replacement when the exact token span is ambiguous, nor claim semantic
++equivalence or whole-grammar completeness.
++
++This integration is optional. Override the bridge executable with
++`NEOTMG_DIAGNOSTICS`. The plugin caps the grammar source at 8 MiB,
++diagnostic report size at 1000 entries and typo candidate names at 4096;
++LibRepair search also bounds states, edit cost, DP work and result count.
++The bridge's raw transfer is capped at 32 MiB. The ordinary NeoTMG process
++limits also apply. The test suite checks real JSON and text output, source
++spans, incompatible candidate exclusion, expected/replacement edits,
++candidate relinking through NeoTMG, typed pipeline contracts and CLI
++integration.
+diff --git a/cornerstone/NeoTMG/lib/NeoTMG/Diagnostics.pm b/cornerstone/NeoTMG/lib/NeoTMG/Diagnostics.pm
+new file mode 100644
+index 0000000000000000000000000000000000000000..8cc860ac73e2cad51774ff3f1fd58f409c9a88aa
+--- /dev/null
++++ b/cornerstone/NeoTMG/lib/NeoTMG/Diagnostics.pm
+@@ -0,0 +1,103 @@
++package NeoTMG::Diagnostics;
++use strict;
++use warnings;
++use NeoTMG::Process ();
++use Scalar::Util qw(blessed weaken);
++use bytes ();
++
++sub _hex { unpack 'H*',$_[0] }
++sub _raw {
++    my ($s)=@_;
++    utf8::encode($s) if utf8::is_utf8($s);
++    return $s;
++}
++sub _offset {
++    my ($source,$row,$column)=@_;
++    return 0 unless $row>0 && $column>0;
++    my $offset=0;
++    for (1..$row-1) {
++        my $newline=index($source,"\n",$offset);
++        return length($source) if $newline<0;
++        $offset=$newline+1;
++    }
++    $offset+=$column-1;
++    return $offset<=length($source)?$offset:length($source);
++}
++sub _token_span {
++    my ($source,$diag)=@_;
++    my $begin=$diag->{offset}//0;
++    my $end=$diag->{end}//$begin;
++    $begin=length($source) if $begin>length($source);
++    $end=$begin if $end<$begin;
++    $end=length($source) if $end>length($source);
++    my $name=$diag->{name}//'';
++    # Only authorize a concrete text suggestion when the diagnostic span
++    # contains exactly one occurrence of the missing rule identifier.
++    if ($diag->{code} eq 'undefined-rule' && $name=~/\A[A-Za-z_]\w*\z/a && $end>$begin) {
++        my $region=substr($source,$begin,$end-$begin);
++        my @hits;
++        while ($region=~/(?<![A-Za-z0-9_])\Q$name\E(?![A-Za-z0-9_])/g) {
++            push @hits,[$begin+$-[0],$begin+$+[0]];
++        }
++        return (@{$hits[0]},$name) if @hits==1;
++    }
++    return ($begin,$end,'');
++}
++sub collect {
++    my ($sdk,$source)=@_;
++    my $compiler=eval {$sdk->compile($source)};
++    if ($compiler) { return $compiler->analysis }
++    my $error=$@;
++    return $error->report if blessed($error)&&$error->isa('TMG::LinkFailure');
++    # Syntax and directive errors predate the static-link report. Preserve
++    # the exact location and original message without pretending they have
++    # a repairable token span.
++    if ("$error"=~/\Agrammar (\d+):(\d+): (.*)/s) {
++        my ($row,$column,$message)=($1,$2,$3);
++        $message=~s/\n\z//;
++        my $offset=_offset($source,$row,$column);
++        return {diagnostics=>[{severity=>'error',code=>'grammar-syntax',message=>$message,
++            offset=>$offset,end=>$offset,rule=>''}],rule_arities=>{}};
++    }
++    die $error;
++}
++sub render {
++    my ($sdk,$source,$path,$format)=@_;
++    die "invalid diagnostic format\n" unless $format eq 'json'||$format eq 'text';
++    die "grammar source must be a scalar\n" unless defined($source)&&!ref($source);
++    $source=_raw($source); $path=_raw($path//'<grammar>');
++    die "grammar snapshot exceeds 8 MiB\n" if length($source)>8*1024*1024;
++    my $report=collect($sdk,$source);
++    my $names=$report->{rule_arities}//{};
++    my @names=sort keys %$names;
++    # Bound candidate search; diagnostic rendering does not invent a
++    # candidate for omitted names.
++    splice @names,4096 if @names>4096;
++    my @diagnostics=@{$report->{diagnostics}};
++    die "grammar diagnostic report exceeds 1000 entries\n" if @diagnostics>1000;
++    my $packet=join("\n",'NTMG-DIAG/1',_hex($path),_hex($source),scalar(@names))."\n";
++    for my $name (@names) { $packet.=join("\t",_hex($name),$names->{$name}//'-')."\n" }
++    $packet.=scalar(@diagnostics)."\n";
++    for my $diag (@diagnostics) {
++        my ($begin,$end,$spelling)=_token_span($source,$diag);
++        $packet.=join("\t",$diag->{severity},_hex(_raw($diag->{code})),_hex(_raw($diag->{message})),
++            $begin,$end,_hex(_raw($diag->{rule}//'')),_hex($spelling),$diag->{expected_arity}//'-')."\n";
++    }
++    my $bridge=$ENV{NEOTMG_DIAGNOSTICS}//"$sdk->{root}/build/neo-diagnostics";
++    die "Firestone diagnostic bridge unavailable; build neo-diagnostics\n" unless -x $bridge;
++    return NeoTMG::command($packet,$bridge,$format);
++}
++sub install {
++    my ($sdk)=@_;
++    my $weak=$sdk; weaken($weak);
++    for my $format (qw(json text)) {
++        my $name=$format eq 'json'?'grammar-diagnostics':'grammar-diagnostics-text';
++        $sdk->register(pass=>$name=>sub {
++            my ($artifact,$path)=@_;
++            return {kind=>$format,data=>render($weak,$artifact->{data},$path,$format)};
++        });
++        $sdk->register_pass_contract($name,input=>[qw(grammar source text bytes)],output=>[$format]);
++    }
++    return $sdk;
++}
++1;
+diff --git a/cornerstone/NeoTMG/plugins/GrammarDiagnostics/GrammarDiagnostics.pl b/cornerstone/NeoTMG/plugins/GrammarDiagnostics/GrammarDiagnostics.pl
+new file mode 100644
+index 0000000000000000000000000000000000000000..99905ee8720bf82f282486012b8917c628ea74d6
+--- /dev/null
++++ b/cornerstone/NeoTMG/plugins/GrammarDiagnostics/GrammarDiagnostics.pl
+@@ -0,0 +1,8 @@
++package NeoTMG::GrammarDiagnostics;
++use strict;
++use warnings;
++use NeoTMG::Diagnostics ();
++sub {
++    my ($sdk)=@_;
++    NeoTMG::Diagnostics::install($sdk);
++};
+diff --git a/cornerstone/NeoTMG/t/grammar_diagnostics.t b/cornerstone/NeoTMG/t/grammar_diagnostics.t
+new file mode 100644
+index 0000000000000000000000000000000000000000..fc2d93287d92996bb362ec1694701acabaeb86e7
+--- /dev/null
++++ b/cornerstone/NeoTMG/t/grammar_diagnostics.t
+@@ -0,0 +1,45 @@
++use strict;
++use warnings;
++use Test::More;
++use NeoTMG;
++use JSON::PP qw(decode_json);
++use Scalar::Util qw(blessed);
++my $sdk=NeoTMG->new;
++my $bridge=$ENV{NEOTMG_DIAGNOSTICS}//"$sdk->{root}/build/neo-diagnostics";
++plan skip_all=>"Firestone diagnostic bridge unavailable" unless -x $bridge;
++$sdk->load('plugins/GrammarDiagnostics/GrammarDiagnostics.pl');
++my $source="main: foobarz;\nfoobar: <x>;\nfoobarb: proc(x) x;\n";
++my $temp=eval {$sdk->compile($source)};
++ok(!$temp,'grammar link fails');
++ok(blessed($@)&&$@->isa('TMG::LinkFailure'),'structured failure');
++like("$@",qr/grammar 1:7: undefined rule foobarz/,'legacy error string');
++my $json=$sdk->pipeline({kind=>'grammar',data=>$source},['grammar-diagnostics:test.t']);
++my $reports=decode_json($json->{data});
++my ($d)=grep {$_->{code} eq 'undefined-rule'} @$reports;
++is($d->{severity},'error','Firestone severity');
++is_deeply($d->{primary},{file=>'test.t',line=>1,byte_column=>7,begin=>6,end=>13},'exact source span rendered by LibDiag');
++my @fix=map {@{$_->{alternatives}}} @{$d->{suggestions}};
++ok(@fix>=1,'LibRepair found compatible typo candidate');
++is_deeply([map {$_->{edits}[0]{replacement}} @fix],['foobar'],'argument arity excludes mismatched candidate');
++is($fix[0]{applicability},'maybe-incorrect','repair remains uncertain');
++is($fix[0]{edits}[0]{revision},1,'snapshot revision');
++is($fix[0]{edits}[0]{expected},'foobarz','expected snapshot spelling');
++my $repaired=$source;
++my $edit=$fix[0]{edits}[0];
++substr($repaired,$edit->{span}{begin},$edit->{span}{end}-$edit->{span}{begin},$edit->{replacement});
++ok(eval {$sdk->compile($repaired);1},'candidate relinks in actual NeoTMG');
++is($source,"main: foobarz;\nfoobar: <x>;\nfoobarb: proc(x) x;\n",'source left untouched');
++my $text=$sdk->pipeline({kind=>'grammar',data=>$source},['grammar-diagnostics-text:test.t']);
++like($text->{data},qr/test\.t:1:7: error\[undefined-rule\]/,'LibDiag text renderer');
++like($text->{data},qr/replace foobarz with foobar/,'LibDiag fix rendering');
++my $warning=decode_json($sdk->pipeline({kind=>'grammar',data=>'main: <a> | <a>;'},['grammar-diagnostics'])->{data});
++ok(grep({$_->{severity} eq 'warning'&&$_->{code} eq 'commit-prefix'}@$warning),'analysis warning transported');
++my $syntax=decode_json($sdk->pipeline({kind=>'grammar',data=>'main: <a>'},['grammar-diagnostics'])->{data});
++is($syntax->[0]{code},'grammar-syntax','legacy syntax error location transferred');
++my $typed=$sdk->typed_artifact({kind=>'grammar',data=>'main: <a>;'});
++is($sdk->pipeline($typed,['grammar-diagnostics'])->{schema},'NeoTMG/artifact/1','declared typed pass contract');
++is($sdk->pipeline($typed,['grammar-diagnostics'])->{data},"[]\n",'no diagnostics on valid grammar');
++my $cli=NeoTMG::command($source,$^X,'bin/neotmg','pipe','-','--plugin',
++  'plugins/GrammarDiagnostics/GrammarDiagnostics.pl','--pass','grammar-diagnostics:stdin.t');
++like($cli,qr/"replacement":"foobar"/,'actual CLI integration');
++done_testing;

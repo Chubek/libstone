@@ -1,0 +1,270 @@
+From 09d9ddc0d44fd85a14d32a7c3dfbc8ff4c2a9ff0 Mon Sep 17 00:00:00 2001
+From: NeoTMG development <neotmg-patches@example.invalid>
+Date: Sun, 27 Dec 2026 01:10:44 +0200
+Subject: [PATCH 7/7] Build all adapters and require full NeoTMG integration CI
+
+---
+ .github/workflows/neotmg.yml            | 45 +++++++++++++++++++++
+ cornerstone/NeoTMG/.gitignore           |  3 ++
+ cornerstone/NeoTMG/Makefile             | 27 ++++++++++++-
+ cornerstone/NeoTMG/README.md            | 52 +++++++++++++++++++------
+ cornerstone/NeoTMG/SDK/README.md        |  9 +++++
+ cornerstone/NeoTMG/scripts/check-all.sh | 47 ++++++++++++++++++++++
+ 6 files changed, 171 insertions(+), 12 deletions(-)
+ create mode 100644 .github/workflows/neotmg.yml
+ create mode 100644 cornerstone/NeoTMG/.gitignore
+ create mode 100644 cornerstone/NeoTMG/scripts/check-all.sh
+
+diff --git a/.github/workflows/neotmg.yml b/.github/workflows/neotmg.yml
+new file mode 100644
+index 0000000000000000000000000000000000000000..af3b9b552bbaf4c61af7ca7bf341779fb35d11eb
+--- /dev/null
++++ b/.github/workflows/neotmg.yml
+@@ -0,0 +1,45 @@
++name: NeoTMG
++on:
++  push:
++    paths:
++      - cornerstone/NeoTMG/**
++      - cornerstone/Tria/**
++      - novostone/MLVM/**
++      - firestone/**
++      - headstone/CCAMR/**
++      - .github/workflows/neotmg.yml
++  pull_request:
++    paths:
++      - cornerstone/NeoTMG/**
++      - cornerstone/Tria/**
++      - novostone/MLVM/**
++      - firestone/**
++      - headstone/CCAMR/**
++      - .github/workflows/neotmg.yml
++  workflow_dispatch:
++permissions:
++  contents: read
++jobs:
++  integration:
++    runs-on: ubuntu-24.04
++    timeout-minutes: 30
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          sparse-checkout: |
++            cornerstone/NeoTMG
++            cornerstone/Tria
++            novostone/MLVM
++            firestone
++            headstone/CCAMR
++            weighstone
++      - run: |
++          sudo apt-get update
++          sudo apt-get install -y build-essential perl libperl-dev lua5.4 tcl protobuf-compiler
++      - name: Build every bridge and require all integration tests
++        working-directory: cornerstone/NeoTMG
++        env:
++          NEOTMG_LUA: lua5.4
++          NEOTMG_XTL: tclsh
++          PROTOC: protoc
++        run: make check
+diff --git a/cornerstone/NeoTMG/.gitignore b/cornerstone/NeoTMG/.gitignore
+new file mode 100644
+index 0000000000000000000000000000000000000000..2eaf6b0fc653832673c6b49854128a84b59cee09
+--- /dev/null
++++ b/cornerstone/NeoTMG/.gitignore
+@@ -0,0 +1,3 @@
++/build/
++/bin/neo-ccamr
++/lib/auto/
+diff --git a/cornerstone/NeoTMG/Makefile b/cornerstone/NeoTMG/Makefile
+index 6335934c1d728b6859a3bd96fdb2f075c057acf1..e3d1ddfa8281aaf9ff424c246af19ba7ff0ba690 100644
+--- a/cornerstone/NeoTMG/Makefile
++++ b/cornerstone/NeoTMG/Makefile
+@@ -29,5 +29,30 @@ ccamr:
+ 	$(CXX) $(CXXFLAGS) -std=c++17 -I$(CCAMR)/include bridges/ccamr.cpp -o bin/neo-ccamr
+ 
+ clean:
+-	rm -f bin/neo-ccamr build/neo-codegen build/neo-mull build/neotmg-native.c \
++	rm -f bin/neo-ccamr build/neo-codegen build/neo-mull build/neo-mlvm build/neo-codegen-firestone build/neo-diagnostics build/mlvm/*.o build/mlvm/mlvm_syntax_grammar.hpp build/neotmg-native.c \
+ 		lib/auto/NeoTMG/Native/Native.`$(PERL) -MConfig -e 'print $$Config{dlext}'`
++
++MLVM = ../../novostone/MLVM
++TRIA = ../../cornerstone/Tria
++CC = cc
++mlvm:
++	mkdir -p build/mlvm
++	$(PERL) -e 'local $$/; $$g=<>; print "#pragma once\nnamespace mlvm::syntax { inline constexpr char grammar_source[] = R\"mlvm_tria(\n",$$g,")mlvm_tria\"; }\n"' "$(MLVM)/syntax/mlvm.tria" > build/mlvm/mlvm_syntax_grammar.hpp
++	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -I"$(TRIA)" -c "$(TRIA)/tria.c" -o build/mlvm/tria.o
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -I"$(MLVM)/.." -I"$(TRIA)" -Ibuild/mlvm -c "$(MLVM)/syntax/module.cpp" -o build/mlvm/syntax.o
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -I"$(MLVM)/.." -c "$(MLVM)/dialect/registry.cpp" -o build/mlvm/dialect.o
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -I"$(LIBDSL)" -c "$(MLVM)/backend/mull/pipeline.cpp" -o build/mlvm/pipeline.o
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -I"$(MLVM)/.." -c "$(MLVM)/backend/mull/scalar.cpp" -o build/mlvm/scalar.o
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -I"$(MLVM)/.." -I"$(LIBDSL)" bridges/mlvm.cpp build/mlvm/tria.o build/mlvm/syntax.o build/mlvm/dialect.o build/mlvm/pipeline.o build/mlvm/scalar.o $(LDFLAGS) -o build/neo-mlvm
++
++check: native codegen mull ccamr mlvm diagnostics codegen-firestone
++	PERL="$(PERL)" sh scripts/check-all.sh
++
++FIRESTONE = ../../firestone
++codegen-firestone:
++	mkdir -p build
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -DNEOTMG_FIRESTONE_NATIVE -I"$(FIRESTONE)" -I"$(LIBDSL)" bridges/codegen.cpp $(LDFLAGS) -o build/neo-codegen-firestone
++
++diagnostics:
++	mkdir -p build
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 -I"$(FIRESTONE)" bridges/diagnostics.cpp $(LDFLAGS) -o build/neo-diagnostics
+diff --git a/cornerstone/NeoTMG/README.md b/cornerstone/NeoTMG/README.md
+index 68a87133950dcfc9b52eedde4a2c810a17a80d60..c536de76c9d796651834c5f1429961ad530170d7 100644
+--- a/cornerstone/NeoTMG/README.md
++++ b/cornerstone/NeoTMG/README.md
+@@ -12,7 +12,8 @@ extracted directory. The core requires Perl 5.20+ with core modules and
+ a POSIX environment. No CPAN installation is required.
+ 
+     cd cornerstone/NeoTMG
+-    make test
++    make test             # core; optional adapters may be skipped
++    make check            # build all adapters; require every integration test
+     bin/neotmg list
+     printf 'x = 42\n' | bin/neotmg translate examples/assign.nt
+     printf '2+3*4\n' | bin/neotmg translate examples/postfix.t \
+@@ -62,6 +63,20 @@ translation returned by the entry rule, --full rejects trailing bytes,
+ --trace reports rule entries and --steps bounds parser and rendering work.
+ Use an explicit eof before emitting for whole-input grammars.
+ 
++`bin/neotmg grammar-check GRAMMAR` returns the linked analysis report;
++`grammar-ir GRAMMAR` exports the inspection form of TMG-IR/1.
++`--strict-grammar` rejects static warnings. The verified IR is the default
++runtime; `--engine reference` selects the independent historical
++interpreter. The optional `make diagnostics` bridge renders actual Firestone LibDiag
++reports and uses LibRepair for arity-compatible unknown-rule suggestions.
++See [grammar diagnostics](grammar-diagnostics.md).
++
++    bin/neotmg pipe examples/postfix.t --plugin plugins/GrammarDiagnostics/GrammarDiagnostics.pl \
++        --pass grammar-diagnostics-text:examples/postfix.t
++
++See [linked grammar IR](grammar-ir.md) for precise
++commitment semantics and execution limits.
++
+ ## Pipeline extensions
+ 
+ --before passes transform grammar source for translate or interface source
+@@ -110,16 +125,33 @@ and `NEOTMG_CC` to choose the assembler's compiler driver.
+     printf '2+3*4\n' | bin/neotmg translate examples/postfix.t \
+         --plugin examples/extensions/Tools.pl --pass postfix-ir --pass native -o math.o
+ 
+-The built-in selector supports signed 64-bit constants, addition,
+-subtraction, multiplication, and signed division. The first three
+-arithmetic operations wrap; signed division truncates toward zero and traps
+-on zero or overflow.
++The native backend supports a verified single-function i64 CFG with
++System V parameters, block arguments, loops, comparisons, bit operations
++and explicit eager trapping arithmetic. The original calculator ABI
++remains `int64_t neotmg_entry(void)`. Refer to
++[the native backend SDK](SDK/native-backend.md) for the extended SSA shape
++and calling convention. `make codegen-firestone` additionally checks typed
++SSA using Firestone LibIR and resolves parallel copies using LibRegAlloc.
++
++## MLVM dialect backend
++
++`make mlvm` builds directly against MLVM's real registry, parser, interpreter
++and scalar MuLL lowering. NeoTMG can register dialect schemas from JSON
++or CCAMR/Lua/Xtl/MuLL scripts and perform verified alias or procedural
++lowering. It can turn old integer SSA into MLVM, execute it and export it
++back to native SSA, or use MLVM's finite-f64/bool MuLL, Mu3AC and assembly
++backend:
++
++    printf 6x7 | bin/neotmg translate examples/dialects/calc.t --full \
++        --dialect examples/dialects/calc.json --pass mlvm --pass mlvm-run
++
++See [MLVM SDK](SDK/mlvm.md), [typed artifacts](SDK/artifacts.md), and
++[structured extension v2](SDK/Extensions-v2.md). Native ABI v1 remains
++supported; v2 adds all eight original extension roles and lifecycle hooks.
+ 
+ ## Optional engines
+ 
+-The archive follows the layout of
+-[libstone a4bb5b0](https://github.com/Chubek/libstone/tree/a4bb5b0a96514239b515d14e8a4b0f13e7a57177).
+-It contains only NeoTMG. Build the optional C++17 CCAMR adapter in the
++NeoTMG's optional adapters use repository-relative dependency paths. Build the optional C++17 CCAMR adapter in the
+ checkout with "make ccamr". Outside it, provide
+ "make ccamr CCAMR=/path/to/libstone/headstone/CCAMR". Set NEOTMG_CCAMR
+ to use another build of this bridge. It executes genuine CCAMR source.
+@@ -154,9 +186,7 @@ See [IDLGen](plugins/IDLGen/README.md) for executable semantics and
+ ## Operational limits
+ 
+ Use trusted grammars, plugins and scripts. Plugins run with host permissions.
+-Script stages launch processes. Data is buffered and there is no memory
+-sandbox. Regexes, child processes and BigInt growth are outside the parser
+-step budget. Test generated files with your target toolchain. The supplied
++Script stages launch processes. Data is buffered and there is no memory sandbox. Child-process input/output and elapsed time, input size, parser scans, delivery counts and render sizes are bounded. Regex internals, arbitrary trusted callbacks and BigInt growth remain outside parser fuel. Test generated files with your target toolchain. The supplied
+ profiles cover the listed common types and constructs, not every feature,
+ reserved name or semantic constraint of each target. See TMG.md for legacy
+ machine-specific differences.
+diff --git a/cornerstone/NeoTMG/SDK/README.md b/cornerstone/NeoTMG/SDK/README.md
+index 60e6e9708c2e9de5262051b11f6eef4a7b39e199..9b6bd1b9a6ad3bb298dee1ec0b56a57f22e1c18b 100644
+--- a/cornerstone/NeoTMG/SDK/README.md
++++ b/cornerstone/NeoTMG/SDK/README.md
+@@ -131,3 +131,12 @@ External commands run once per stage. A nonzero process exit aborts the
+ pipeline. stdout becomes the next stage's data. stderr is inherited.
+ For a repeated or performance-sensitive operation use a native Perl
+ callback. Plugins and scripts run as the invoking user.
++
++## Version 2 additions
++
++- [Linked grammar analysis and TMG-IR/1](../grammar-ir.md)
++- [Versioned artifacts and pass contracts](artifacts.md)
++- [All eight native roles and structured actions](Extensions-v2.md)
++- [Native CFG backend](native-backend.md)
++- [MLVM multi-dialect registry and backend](mlvm.md)
++- [Firestone grammar diagnostics and repair suggestions](../grammar-diagnostics.md)
+diff --git a/cornerstone/NeoTMG/scripts/check-all.sh b/cornerstone/NeoTMG/scripts/check-all.sh
+new file mode 100644
+index 0000000000000000000000000000000000000000..1ab6be68e4184b6d95a0ca7e8d10ff43aac0199f
+--- /dev/null
++++ b/cornerstone/NeoTMG/scripts/check-all.sh
+@@ -0,0 +1,47 @@
++#!/bin/sh
++# A full Linux integration run must not disguise missing engines as passing tests.
++set -eu
++cd "$(dirname "$0")/.."
++PERL=${PERL:-perl}
++if [ -z "${NEOTMG_LUA:-}" ]; then
++    for name in lua lua5.4 texlua; do
++        if command -v "$name" >/dev/null 2>&1; then NEOTMG_LUA=$name; break; fi
++    done
++fi
++if [ -z "${NEOTMG_XTL:-}" ]; then
++    if command -v xtlsh >/dev/null 2>&1; then NEOTMG_XTL=xtlsh; else NEOTMG_XTL=tclsh; fi
++fi
++PROTOC=${PROTOC:-protoc}
++export NEOTMG_LUA NEOTMG_XTL PROTOC
++for dep in "$PERL" "${NEOTMG_LUA:?Lua required}" "$NEOTMG_XTL" "$PROTOC" \
++    "${NEOTMG_CODEGEN:-build/neo-codegen}" "${NEOTMG_MULL:-build/neo-mull}" \
++    "${NEOTMG_CCAMR:-bin/neo-ccamr}" "${NEOTMG_MLVM:-build/neo-mlvm}" "${NEOTMG_DIAGNOSTICS:-build/neo-diagnostics}" build/neo-codegen-firestone; do
++    command -v "$dep" >/dev/null 2>&1 || { printf 'check: missing %s\n' "$dep" >&2; exit 1; }
++done
++"$PERL" -Ilib -MNeoTMG::Native -e 1
++printf 'Lua runtime: %s; Tcl-compatible runtime: %s; protoc: %s\n' "$NEOTMG_LUA" "$NEOTMG_XTL" "$PROTOC"
++log=$(mktemp)
++trap 'rm -f "$log"' 0 HUP INT TERM
++if "$PERL" -S prove -lv t >"$log" 2>&1; then
++    cat "$log"
++else
++    cat "$log"
++    exit 1
++fi
++if grep -Ei 'skipped:|#[[:space:]]*skip([[:space:]]|$)' "$log" >/dev/null; then
++    printf 'check: a required test was skipped\n' >&2
++    exit 1
++fi
++
++# Exercise the independent Firestone SSA verifier / parallel copy profile too.
++if NEOTMG_CODEGEN="$PWD/build/neo-codegen-firestone" NEOTMG_REQUIRE_FIRESTONE=1 \
++    "$PERL" -S prove -lv t/native_backend.t t/extensions.t t/mlvm_backend.t >"$log" 2>&1; then
++    cat "$log"
++else
++    cat "$log"
++    exit 1
++fi
++if grep -Ei 'skipped:|#[[:space:]]*skip([[:space:]]|$)' "$log" >/dev/null; then
++    printf 'check: a required Firestone-profile test was skipped\n' >&2
++    exit 1
++fi

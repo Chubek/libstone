@@ -1,0 +1,849 @@
+From 07f5828b35182b8ae09c02e8acd3b62e1457f821 Mon Sep 17 00:00:00 2001
+From: NeoTMG development <neotmg-patches@example.invalid>
+Date: Sun, 27 Dec 2026 01:10:21 +0200
+Subject: [PATCH 3/7] Validate IDL target semantics and add typed wire
+ boundaries
+
+---
+ cornerstone/NeoTMG/lib/NeoTMG/IDL.pm        | 104 ++++++++++--
+ cornerstone/NeoTMG/lib/NeoTMG/IDL/Target.pm | 109 +++++++++++++
+ cornerstone/NeoTMG/lib/NeoTMG/IDL/Wire.pm   | 165 ++++++++++++++++++++
+ cornerstone/NeoTMG/plugins/IDLGen/IDLGen.pl |  64 ++++++--
+ cornerstone/NeoTMG/plugins/IDLGen/README.md |  93 ++++++++++-
+ cornerstone/NeoTMG/t/idl_semantic.t         | 113 ++++++++++++++
+ 6 files changed, 607 insertions(+), 41 deletions(-)
+ create mode 100644 cornerstone/NeoTMG/lib/NeoTMG/IDL/Target.pm
+ create mode 100644 cornerstone/NeoTMG/lib/NeoTMG/IDL/Wire.pm
+ create mode 100644 cornerstone/NeoTMG/t/idl_semantic.t
+
+diff --git a/cornerstone/NeoTMG/lib/NeoTMG/IDL.pm b/cornerstone/NeoTMG/lib/NeoTMG/IDL.pm
+index cd20ca633648901b54f01ee0412d562dd844efba..a42c8ebab39d3e1ca7a2b7f416cebf6798c0f23f 100644
+--- a/cornerstone/NeoTMG/lib/NeoTMG/IDL.pm
++++ b/cornerstone/NeoTMG/lib/NeoTMG/IDL.pm
+@@ -12,7 +12,12 @@ sub need { die "token ".($i+1).": expected $_[0], found '".at()."'\n" unless eat
+ sub name { die "expected identifier at token ".($i+1)."\n" unless at() =~ /^$id$/; return $tok->[$i++] }
+ sub field {
+     my $n=name(); need(':'); my $t=name();
+-    return {name=>$n,type=>$t};
++    my $f={name=>$n,type=>$t};
++    if (eat('=')) {
++        die "expected field id at token ".($i+1)."\n" unless at() =~ /^[0-9]+$/;
++        $f->{id}=$tok->[$i++];
++    }
++    return $f;
+ }
+ sub operand { return at() =~ /^\d+$/ ? $tok->[$i++] : name() }
+ my %sig=(inc=>'r',dec=>'rl',goto=>'l',set=>'rv',return=>'v',require=>'v',add=>'rv',mul=>'rv');
+@@ -66,65 +71,127 @@ sub parse {
+     }
+     return $m;
+ }
++# Validate all external model shapes before dereferencing them. Metadata outside
++# the core fields is allowed for third-party frontends.
++my %primitive=map {$_=>1} qw(i32 i64 u32 u64 bool f32 f64 string bytes);
++sub scalar_value { defined($_[0]) && !ref($_[0]) }
++sub identifier { scalar_value($_[0]) && $_[0] =~ /\A$id\z/ }
++sub natural { scalar_value($_[0]) && $_[0] =~ /\A[0-9]+\z/ }
++sub primitive_types { return sort keys %primitive }
++sub is_primitive { return !!$primitive{$_[0]} }
+ sub unique {
+     my ($seen,$n)=@_;
+-    die "invalid identifier\n" unless defined $n && $n =~ /^$id\z/;
++    die "invalid identifier\n" unless identifier($n);
+     die "duplicate name $n\n" if $seen->{$n}++;
+ }
++sub field_ids {
++    my ($fields)=@_;
++    die "invalid field list\n" unless ref($fields) eq 'ARRAY';
++    my (%seen,@ids);
++    # Assign all explicit numbers first. Legacy fields get the first unused
++    # positive number, in declaration order. Explicit numbers survive reorder.
++    for my $i (0..$#$fields) {
++        my $f=$fields->[$i];
++        die "invalid field\n" unless ref($f) eq 'HASH';
++        next unless exists $f->{id};
++        my $raw=$f->{id};
++        die "invalid field id\n" unless natural($raw);
++        my $number=Math::BigInt->new($raw);
++        die "field id outside 1..536870911 or reserved range 19000..19999\n"
++            if $number<1 || $number>536870911 || $number>=19000 && $number<=19999;
++        my $n=0+$number->bstr;
++        die "duplicate field id $n\n" if $seen{$n}++;
++        $ids[$i]=$n;
++    }
++    my $next=1;
++    for my $i (0..$#$fields) {
++        next if defined $ids[$i];
++        while ($seen{$next} || $next>=19000 && $next<=19999) { ++$next }
++        die "no field ids available\n" if $next>536870911;
++        $ids[$i]=$next;
++        $seen{$next++}=1;
++    }
++    return \@ids;
++}
+ sub validate {
+     my ($m)=@_;
+     die "invalid model\n" unless ref($m) eq 'HASH' && ref($m->{records}) eq 'ARRAY' && ref($m->{methods}) eq 'ARRAY';
+-    my %types=map {$_=>1} qw(i32 i64 u32 u64 bool f32 f64 string bytes);
++    my %types=%primitive;
+     my %names;
+     unique(\%names,$m->{name});
+     for my $r (@{$m->{records}}) {
++        die "invalid record shape\n" unless ref($r) eq 'HASH'
++            && ref($r->{fields}) eq 'ARRAY' && !exists $r->{args} && !exists $r->{code};
+         unique(\%types,$r->{name}); unique(\%names,$r->{name});
+     }
++    for my $f (@{$m->{methods}}) {
++        die "invalid method shape\n" unless ref($f) eq 'HASH'
++            && ref($f->{args}) eq 'ARRAY' && !exists $f->{fields};
++        unique(\%names,$f->{name});
++        die "unknown result type ".(scalar_value($f->{type})?$f->{type}:'(invalid)')."\n"
++            unless identifier($f->{type}) && $types{$f->{type}};
++    }
+     for my $d (@{$m->{records}},@{$m->{methods}}) {
+         my %local;
+         my $fields=$d->{fields}//$d->{args};
+-        die "missing fields or arguments\n" unless ref($fields) eq 'ARRAY';
+-        if (exists $d->{args}) {
+-            unique(\%names,$d->{name});
+-            die "unknown result type $d->{type}\n" unless $types{$d->{type}};
+-        }
+         for my $f (@$fields) {
++            die "invalid field shape\n" unless ref($f) eq 'HASH';
+             unique(\%local,$f->{name});
+-            die "unknown type $f->{type}\n" unless $types{$f->{type}};
++            die "unknown type ".(scalar_value($f->{type})?$f->{type}:'(invalid)')."\n"
++                unless identifier($f->{type}) && $types{$f->{type}};
+         }
++        field_ids($fields);
+         next unless exists $d->{code};
+         die "executable methods require integer arguments and result\n"
+             if grep { $_->{type}!~/^[iu](32|64)$/ } ($d,@$fields);
+         my $code=$d->{code};
+-        die "missing return in $d->{name}\n" unless ref($code) eq 'ARRAY' && @$code && $code->[-1][0] eq 'return';
++        die "missing return in $d->{name}\n" unless ref($code) eq 'ARRAY' && @$code;
+         for my $ins (@$code) {
++            die "invalid instruction\n" unless ref($ins) eq 'ARRAY' && @$ins;
+             my ($op,@args)=@$ins;
++            die "bad opcode\n" unless scalar_value($op);
+             my $sig=$sig{$op}//die "bad opcode $op\n";
+             die "bad arity for $op\n" unless @args==length $sig;
+             for my $ch (split //,$sig) {
+                 my $a=shift @args;
+-                die "invalid operand\n" unless defined($a) && !ref($a) &&
+-                    ($ch eq 'l' ? $a=~/^\d+$/ && $a<@$code :
+-                     $a=~/^$id$/ || $ch eq 'v' && $a=~/^\d+$/);
++                die "invalid operand\n" unless scalar_value($a) &&
++                    ($ch eq 'l' ? natural($a) && Math::BigInt->new($a)<@$code :
++                     identifier($a) || $ch eq 'v' && natural($a));
+             }
+         }
++        die "missing return in $d->{name}\n" unless $code->[-1][0] eq 'return';
+     }
+     return $m;
+ }
++# Only requirements evaluated before any body effect (a contiguous entry
++# prefix) and referring to arguments/literals are safe interface predicates.
++# Others remain runtime requirements in the executable model.
++sub preconditions {
++    my ($method)=@_;
++    my %arg=map {$_->{name}=>1} @{$method->{args}};
++    my @out;
++    for my $ins (@{$method->{code}//[]}) {
++        last unless $ins->[0] eq 'require';
++        last unless $arg{$ins->[1]} || natural($ins->[1]);
++        push @out,$ins->[1];
++    }
++    return \@out;
++}
+ sub run {
+     my ($m,$name,$values,$limit)=@_;
+     validate($m);
+     my ($f)=grep { $_->{name} eq $name } @{$m->{methods}};
+     die "no implementation for $name\n" unless $f && $f->{code};
+-    die "wrong number of arguments\n" unless @$values==@{$f->{args}};
++    die "wrong number of arguments\n" unless ref($values) eq 'ARRAY' && @$values==@{$f->{args}};
++    die "invalid NeoIDL step limit\n" if defined($limit) && !natural($limit);
+     my %r;
+     for my $j (0..$#$values) {
+-        die "expected a natural number\n" unless $values->[$j]=~/^\d+\z/;
++        die "expected a natural number\n" unless natural($values->[$j]);
+         $r{$f->{args}[$j]{name}}=Math::BigInt->new($values->[$j]);
+     }
+     my $value=sub {
+         my ($x)=@_;
+-        return Math::BigInt->new($x) if $x=~/^\d+$/;
++        return Math::BigInt->new($x) if natural($x);
+         return $r{$x}//=Math::BigInt->bzero();
+     };
+     my $pc=0;
+@@ -147,6 +214,11 @@ sub encode {
+     $text.="\n" unless $text=~/\n\z/;
+     return $text.$marker.'@NeoIDL/1 '.JSON::PP->new->canonical->ascii->encode($model)."\n";
+ }
++sub read_model {
++    my ($text)=@_;
++    return validate(decode_json($text)) if $text =~ /\A\s*\{/;
++    return decode($text);
++}
+ sub decode {
+     my ($text)=@_;
+     my @models=$text=~/^[^\r\n]*?\@NeoIDL\/1 (\{[^\n]+\})\s*$/mg;
+diff --git a/cornerstone/NeoTMG/lib/NeoTMG/IDL/Target.pm b/cornerstone/NeoTMG/lib/NeoTMG/IDL/Target.pm
+new file mode 100644
+index 0000000000000000000000000000000000000000..9552fca5405aa531b12727832612fd07b75a0077
+--- /dev/null
++++ b/cornerstone/NeoTMG/lib/NeoTMG/IDL/Target.pm
+@@ -0,0 +1,109 @@
++package NeoTMG::IDL::Target;
++use strict;
++use warnings;
++use NeoTMG::IDL ();
++
++# Target naming rules govern declarations; field/argument checks are kept
++# separate because some languages allow keywords in member positions.
++my %wit_reserved=map {$_=>1} qw(as async bool borrow char enum error-context
++    export f32 f64 flags from func future import include interface list option
++    own package record resource result s8 s16 s32 s64 static stream string
++    tuple type u8 u16 u32 u64 use variant with world constructor);
++my %ts_reserved=map {$_=>1} qw(any abstract arguments as assert asserts async
++    await bigint boolean break case catch class const constructor continue
++    debugger declare default delete do else enum eval export extends false
++    finally for function get global if implements import in infer instanceof
++    interface intrinsic is keyof let module namespace never new null number
++    object of override package private protected public readonly require
++    return satisfies set static string super switch symbol this throw true
++    try type typeof undefined unique unknown var void while with yield
++    Uint8Array);
++my %webidl_reserved=map {$_=>1} qw(any attribute boolean byte callback const
++    constructor deleter dictionary double enum false float FrozenArray
++    getter implements includes inherit interface iterable legacycaller long
++    maplike mixin namespace null object observablearray octet optional
++    or partial Promise readonly record required sequence setlike setter short
++    static stringifier symbol true typedef undefined unrestricted unsigned
++    void DOMString ByteString USVString Uint8Array ArrayBuffer);
++sub target_name {
++    my ($spec,$n)=@_;
++    if (($spec->{case}//'') eq 'kebab') {
++        $n=~s/([a-z0-9])([A-Z])/$1-$2/g;
++        $n=lc $n; $n=~s/_/-/g;
++        die "invalid WIT name $n\n" unless $n=~/^[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*$/;
++        $n="%$n" if $wit_reserved{$n};
++    }
++    return $n;
++}
++sub target_type {
++    my ($spec,$type)=@_;
++    return $spec->{types}{$type} if exists $spec->{types}{$type};
++    my $name=target_name($spec,$type);
++    # Force message (rather than scalar) resolution even for records named
++    # int32, uint64, etc. NeoIDL's current proto3 profile has no package.
++    return $spec->{name} eq 'proto3' && !NeoTMG::IDL::is_primitive($type)
++        ? ".$name" : $name;
++}
++sub validate {
++    my ($spec,$m)=@_;
++    NeoTMG::IDL::validate($m);
++    my $target=$spec->{name};
++    my $name=sub { target_name($spec,$_[0]) };
++    my %declarations;
++    my %records=map {$_->{name}=>$_} @{$m->{records}};
++    my @declarations=($m->{name},map {$_->{name}} @{$m->{records}},@{$m->{methods}});
++    for my $n (@declarations) {
++        my $spelling=$name->($n);
++        die "target name collision $spelling\n" if $declarations{$spelling}++;
++    }
++    if ($target eq 'typescript' || $target eq 'webidl') {
++        my $reserved=$target eq 'typescript' ? \%ts_reserved : \%webidl_reserved;
++        for my $n ($m->{name},map {$_->{name}} @{$m->{records}}) {
++            die "reserved $target declaration name $n\n" if $reserved->{$n};
++        }
++    }
++    if ($target eq 'proto3') {
++        my %messages=map {$_=>1} ($m->{name},keys %records);
++        for my $f (@{$m->{methods}}) {
++            for my $suffix (qw(Request Response)) {
++                my $n=$f->{name}.$suffix;
++                die "generated message name collision $n\n" if $messages{$n}++;
++            }
++        }
++    }
++    # WIT values and WebIDL's required dictionary members have no finite
++    # representation for direct/indirect by-value recursion. Proto3 and TS
++    # can represent recursive schemas; their host values are checked separately.
++    if ($target eq 'wit' || $target eq 'webidl' || $target eq 'contract') {
++        my (%incoming,%parents);
++        for my $r (@{$m->{records}}) {
++            my $n=$r->{name};
++            $incoming{$n}=0;
++            for my $f (@{$r->{fields}}) {
++                next unless exists $records{$f->{type}};
++                ++$incoming{$n};
++                push @{$parents{$f->{type}}},$n;
++            }
++        }
++        my @ready=sort grep {!$incoming{$_}} keys %incoming;
++        for (my $i=0;$i<@ready;++$i) {
++            push @ready,grep {!--$incoming{$_}} @{$parents{$ready[$i]}//[]};
++        }
++        my @cycle=sort grep {$incoming{$_}} keys %incoming;
++        die "$target cannot represent recursive required records: @cycle\n" if @cycle;
++    }
++    # Do not let a custom mapping override a named record's type as a scalar.
++    for my $n (keys %records) {
++        die "target mapping shadows record $n\n" if exists $spec->{types}{$n};
++    }
++    # Detect collisions in members after spelling conversion.
++    for my $d (@{$m->{records}},@{$m->{methods}}) {
++        my %seen;
++        for my $f (@{$d->{fields}//$d->{args}}) {
++            my $n=$name->($f->{name});
++            die "target name collision $n\n" if $seen{$n}++;
++        }
++    }
++    return $m;
++}
++1;
+diff --git a/cornerstone/NeoTMG/lib/NeoTMG/IDL/Wire.pm b/cornerstone/NeoTMG/lib/NeoTMG/IDL/Wire.pm
+new file mode 100644
+index 0000000000000000000000000000000000000000..3d8d2854500d5aa97d978e35bc3b57671205df26
+--- /dev/null
++++ b/cornerstone/NeoTMG/lib/NeoTMG/IDL/Wire.pm
+@@ -0,0 +1,165 @@
++package NeoTMG::IDL::Wire;
++use strict;
++use warnings;
++use NeoTMG::IDL ();
++use Math::BigInt;
++use JSON::PP ();
++use POSIX qw(isfinite);
++use Scalar::Util qw(looks_like_number refaddr);
++
++# A typed JSON-compatible boundary, not a protobuf/CBOR binary codec.
++# Integer values are canonical decimal strings (including i64 and u64), so
++# intermediaries with IEEE double numbers cannot truncate them.
++my %ranges=(
++    i32=>['-2147483648','2147483647'], u32=>['0','4294967295'],
++    i64=>['-9223372036854775808','9223372036854775807'],
++    u64=>['0','18446744073709551615'],
++);
++sub _fail { die "wire $_[0]: $_[1]\n" }
++sub _integer {
++    my ($v,$type,$path)=@_;
++    _fail($path,"expected decimal integer for $type") unless defined($v)
++        && !ref($v) && $v=~/\A-?[0-9]+\z/;
++    my $n=Math::BigInt->new($v);
++    my ($min,$max)=@{$ranges{$type}};
++    _fail($path,"$type range exceeded") if $n<$min || $n>$max;
++    return ''.$n->bstr;
++}
++sub _canonical {
++    my ($records,$type,$v,$path,$depth,$active,$left)=@_;
++    _fail($path,"nesting limit") if $depth>128;
++    _fail($path,"value count limit") if --$$left<0;
++    return _integer($v,$type,$path) if exists $ranges{$type};
++    if ($type eq 'bool') {
++        _fail($path,"expected JSON boolean") unless JSON::PP::is_bool($v);
++        return $v ? JSON::PP::true : JSON::PP::false;
++    }
++    if ($type eq 'f32' || $type eq 'f64') {
++        _fail($path,"expected finite $type") unless defined($v) && !ref($v)
++            && looks_like_number($v) && isfinite(0+$v);
++        my $n=0+$v;
++        $n=unpack('f>',pack('f>',$n)) if $type eq 'f32';
++        _fail($path,"$type range exceeded") unless isfinite($n);
++        return $n;
++    }
++    if ($type eq 'string') {
++        _fail($path,"expected Unicode string") unless defined($v) && !ref($v)
++            && utf8::valid($v) && $v!~/[\x{D800}-\x{DFFF}\x{110000}-\x{7FFFFFFF}]/;
++        return "$v";
++    }
++    if ($type eq 'bytes') {
++        _fail($path,"expected byte array") unless ref($v) eq 'ARRAY';
++        _fail($path,"value count limit") if @$v>$$left;
++        $$left-=@$v;
++        my @bytes;
++        for my $i (0..$#$v) {
++            my $b=$v->[$i];
++            _fail("$path\[$i\]","expected byte from 0 to 255")
++                unless NeoTMG::IDL::natural($b) && length($b)<=3 && $b<=255;
++            push @bytes,0+$b;
++        }
++        return \@bytes;
++    }
++    my $r=$records->{$type} or _fail($path,"unknown record type $type");
++    _fail($path,"expected $type object") unless ref($v) eq 'HASH';
++    my $address=refaddr($v);
++    _fail($path,"cyclic host value") if $active->{$address};
++    local $active->{$address}=1;
++    my %defined=map {$_->{name}=>1} @{$r->{fields}};
++    for my $k (sort keys %$v) {
++        _fail("$path.$k","unknown record member") unless $defined{$k};
++    }
++    my %out;
++    for my $f (@{$r->{fields}}) {
++        my $n=$f->{name};
++        _fail("$path.$n","missing required record member") unless exists $v->{$n};
++        $out{$n}=_canonical($records,$f->{type},$v->{$n},"$path.$n",$depth+1,$active,$left);
++    }
++    return \%out;
++}
++sub _records { return {map {$_->{name}=>$_} @{$_[0]{records}}} }
++sub _method {
++    my ($m,$name)=@_;
++    my ($f)=grep {$_->{name} eq $name} @{$m->{methods}};
++    die "unknown wire method $name\n" unless $f;
++    return $f;
++}
++sub validate_value {
++    my ($m,$type,$value)=@_;
++    NeoTMG::IDL::validate($m);
++    my $left=100000;
++    return _canonical(_records($m),$type,$value,'value',0,{},\$left);
++}
++sub marshal_args {
++    my ($m,$name,$values)=@_;
++    NeoTMG::IDL::validate($m);
++    my $f=_method($m,$name);
++    my @input;
++    if (ref($values) eq 'ARRAY') {
++        die "wrong number of wire arguments\n" unless @$values==@{$f->{args}};
++        @input=@$values;
++    } elsif (ref($values) eq 'HASH') {
++        my %names=map {$_->{name}=>1} @{$f->{args}};
++        for my $k (keys %$values) { die "unknown wire argument $k\n" unless $names{$k} }
++        for my $a (@{$f->{args}}) {
++            die "missing wire argument $a->{name}\n" unless exists $values->{$a->{name}};
++            push @input,$values->{$a->{name}};
++        }
++    } else { die "expected wire arguments array or object\n" }
++    my $records=_records($m);
++    my $left=100000;
++    return [map { my $a=$f->{args}[$_];
++        _canonical($records,$a->{type},$input[$_],"argument.$a->{name}",0,{},\$left)
++    } 0..$#input];
++}
++sub marshal_result {
++    my ($m,$name,$value)=@_;
++    NeoTMG::IDL::validate($m);
++    my $f=_method($m,$name);
++    my $left=100000;
++    return _canonical(_records($m),$f->{type},$value,'result',0,{},\$left);
++}
++sub invoke {
++    my ($m,$name,$values,$limit)=@_;
++    my $input=marshal_args($m,$name,$values);
++    my $method=_method($m,$name);
++    die "no implementation for $name\n" unless exists $method->{code};
++    die "wire boundary: the natural-counter runtime cannot execute negative input\n"
++        if grep {/\A-/} @$input;
++    my $result=NeoTMG::IDL::run($m,$name,$input,$limit//1_000_000);
++    return marshal_result($m,$name,$result);
++}
++
++# Conservative schema compatibility: old declarations and required fields
++# remain, with the same names, types and effective field numbers. Unlike
++# protobuf parsing compatibility, this also rejects new required members.
++# Method/argument ordering changes with stable IDs are wire compatible but
++# may affect positional SDK callers.
++sub compatibility {
++    my ($old,$new)=@_;
++    NeoTMG::IDL::validate($old); NeoTMG::IDL::validate($new);
++    my @issues;
++    push @issues,"module renamed $old->{name} -> $new->{name}" if $old->{name} ne $new->{name};
++    for my $kind (qw(records methods)) {
++        my $member=$kind eq 'records' ? 'fields' : 'args';
++        my %next=map {$_->{name}=>$_} @{$new->{$kind}};
++        for my $a (@{$old->{$kind}}) {
++            my $n=$a->{name};
++            my $b=$next{$n};
++            if (!$b) { push @issues,"removed $kind declaration $n"; next }
++            push @issues,"$n result type changed" if $kind eq 'methods' && $a->{type} ne $b->{type};
++            my $aid=NeoTMG::IDL::field_ids($a->{$member});
++            my $bid=NeoTMG::IDL::field_ids($b->{$member});
++            my %prior=map {$a->{$member}[$_]{name}=>[$a->{$member}[$_],$aid->[$_]]} 0..$#$aid;
++            my %current=map {$b->{$member}[$_]{name}=>[$b->{$member}[$_],$bid->[$_]]} 0..$#$bid;
++            for my $f (sort keys %prior) {
++                if (!$current{$f}) { push @issues,"removed $n.$f"; next }
++                push @issues,"$n.$f type changed" if $prior{$f}[0]{type} ne $current{$f}[0]{type};
++                push @issues,"$n.$f field id changed" if $prior{$f}[1] != $current{$f}[1];
++            }
++            push @issues,map {"added required $n.$_"} sort grep {!exists $prior{$_}} keys %current;
++        }
++    }
++    return \@issues;
++}
++1;
+diff --git a/cornerstone/NeoTMG/plugins/IDLGen/IDLGen.pl b/cornerstone/NeoTMG/plugins/IDLGen/IDLGen.pl
+index f7774360661cdbdd2383887e80d6c32e487dd5d7..4e9a4bed6bac72a0c3e475f60ff0c7fa7c561871 100644
+--- a/cornerstone/NeoTMG/plugins/IDLGen/IDLGen.pl
++++ b/cornerstone/NeoTMG/plugins/IDLGen/IDLGen.pl
+@@ -2,6 +2,8 @@ package NeoTMG::IDLGen;
+ use strict;
+ use warnings;
+ use NeoTMG::IDL;
++use NeoTMG::IDL::Target;
++use NeoTMG::IDL::Wire;
+ use JSON::PP;
+ use Scalar::Util qw(weaken);
+ 
+@@ -14,17 +16,9 @@ sub fill {
+ }
+ sub generate {
+     my ($spec,$m)=@_;
+-    my $name=sub {
+-        my ($n)=@_;
+-        if (($spec->{case}//'') eq 'kebab') {
+-            $n=~s/([a-z0-9])([A-Z])/$1-$2/g;
+-            $n=lc $n; $n=~s/_/-/g;
+-            die "invalid WIT name $n\n" unless $n=~/^[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*$/;
+-            $n="%$n" if $n=~/^(record|world|type|package|interface|import|export|func|use|enum|list|option|result|variant|resource|string|bool|u32|u64)$/;
+-        }
+-        return $n;
+-    };
+-    my $type=sub { $spec->{types}{$_[0]}//$name->($_[0]) };
++    NeoTMG::IDL::Target::validate($spec,$m);
++    my $name=sub { NeoTMG::IDL::Target::target_name($spec,$_[0]) };
++    my $type=sub { NeoTMG::IDL::Target::target_type($spec,$_[0]) };
+     my %vars=(module=>$name->($m->{name}),records=>'',methods=>'',requests=>'');
+     my %taken;
+     for my $mode (qw(records methods)) {
+@@ -35,16 +29,18 @@ sub generate {
+             my $is_fn=$mode eq 'methods';
+             my @parts;
+             my %seen;
+-            for my $p (@{$d->{fields}//$d->{args}}) {
++            my $fields=$d->{fields}//$d->{args};
++            my $ids=NeoTMG::IDL::field_ids($fields);
++            for my $p (@$fields) {
+                 my $field=$name->($p->{name});
+                 die "target name collision $field\n" if $seen{$field}++;
+                 push @parts,fill($spec->{$is_fn?'arg':'field'},
+-                    {name=>$field,type=>$type->($p->{type}),index=>1+@parts});
++                    {name=>$field,type=>$type->($p->{type}),index=>$ids->[@parts],ordinal=>1+@parts,id=>$ids->[@parts]});
+             }
+             if ($is_fn) {
+                 $v{args}=join($spec->{arg_sep}//', ',@parts);
+                 $v{type}=$type->($d->{type});
+-                $v{conditions}=join('',map {" requires $_->[1] != 0"} grep {$_->[0] eq 'require'} @{$d->{code}//[]});
++                $v{conditions}=join('',map {" requires $_ != 0"} @{NeoTMG::IDL::preconditions($d)});
+                 if (exists $spec->{request}) {
+                     for my $suffix (qw(Request Response)) {
+                         die "generated message name collision\n" if $taken{$n.$suffix}++;
+@@ -62,10 +58,20 @@ sub generate {
+ }
+ sub install_spec {
+     my ($sdk,$spec)=@_;
++    die "invalid profile\n" unless ref($spec) eq 'HASH';
+     for (qw(name document record field method arg types)) {
+         die "missing spec key $_\n" unless exists $spec->{$_};
+     }
+     die "invalid types map\n" unless ref($spec->{types}) eq 'HASH';
++    for my $key (keys %{$spec->{types}}) {
++        die "invalid type mapping $key\n" unless NeoTMG::IDL::identifier($key)
++            && NeoTMG::IDL::scalar_value($spec->{types}{$key});
++    }
++    for my $key (qw(name document record field method arg request comment field_sep arg_sep case)) {
++        next unless exists $spec->{$key};
++        die "invalid profile value $key\n" unless NeoTMG::IDL::scalar_value($spec->{$key});
++    }
++    $sdk->register(validator=>"idl-$spec->{name}"=>sub { NeoTMG::IDL::Target::validate($spec,$_[0]) });
+     $sdk->register(generator=>$spec->{name}=>sub {
+         my ($m)=@_;
+         return {kind=>$spec->{name},data=>generate($spec,$m),marker=>$spec->{comment}//'//'};
+@@ -83,26 +89,50 @@ sub {
+         install_spec($sdk,decode_json(NeoTMG::read_file("$dir/specs/$path")));
+     }
+     $sdk->register(generator=>json=>sub {
+-        return {kind=>'json',data=>NeoTMG::json($_[0]),plain=>1};
++        return {kind=>'json',data=>NeoTMG::json(NeoTMG::IDL::validate($_[0])),plain=>1};
+     });
+     $sdk->register(pass=>'idl-ir'=>sub {
+         my ($a)=@_;
+-        my $m=NeoTMG::IDL::decode($a->{data});
++        my $m=NeoTMG::IDL::read_model($a->{data});
+         return {kind=>'neo-ir',data=>NeoTMG::json($m),model=>$m};
+     });
+     $sdk->register(pass=>'idlgen'=>sub {
+         my ($a,$target)=@_;
+         die "expected output target\n" unless defined($target) && $target ne "idlgen";
+-        my $m=NeoTMG::IDL::validate(decode_json($a->{data}));
++        my $m=NeoTMG::IDL::read_model($a->{data});
+         my $out=$sdk->call(generator=>$target,$m);
+         return {%$out,model=>$m};
+     });
++    $sdk->register(pass=>'idl-wire'=>sub {
++        my ($a,$call)=@_;
++        my ($method,$args)=split /:/,($call//''),2;
++        die "idl-wire requires METHOD:JSON-ARGS\n" unless defined($args) && length($method);
++        my $m=NeoTMG::IDL::read_model($a->{data});
++        my $value=NeoTMG::IDL::Wire::invoke($m,$method,decode_json($args));
++        return {kind=>'json',data=>NeoTMG::json($value)};
++    });
++    $sdk->register(pass=>'idl-compat'=>sub {
++        my ($a,$old)=@_;
++        die "idl-compat requires old interface path\n" unless defined($old) && length($old);
++        my $before=NeoTMG::IDL::read_model(NeoTMG::read_file($old));
++        my $after=NeoTMG::IDL::read_model($a->{data});
++        my $issues=NeoTMG::IDL::Wire::compatibility($before,$after);
++        die "incompatible interface:\n".join("\n",@$issues)."\n" if @$issues;
++        return exists($a->{model}) ? {%$a,model=>$after} : $a;
++    });
++    if ($sdk->can('register_pass_contract')) {
++        $sdk->register_pass_contract('idl-ir',input=>['*'],output=>['neo-ir'],model=>'preserve');
++        $sdk->register_pass_contract('idlgen',input=>['*'],output=>['*'],model=>'preserve');
++        $sdk->register_pass_contract('idl-wire',input=>['*'],output=>['json']);
++        $sdk->register_pass_contract('idl-compat',input=>['*'],output=>['*'],model=>'preserve');
++    }
+     $sdk->register(generator=>idlgen=>sub {
+         my ($src,$opt)=@_;
+         die "expected output target\n" unless defined($opt->{target}) && $opt->{target} ne "idlgen";
+         my $m=$sdk->call(frontend=>$opt->{frontend}//'neo',$src);
+         $sdk->call(validator=>'idl',$m);
+         $_->($m) for @{$opt->{checks}//[]};
++        NeoTMG::IDL::validate($m);
+         my $a=$sdk->call(generator=>$opt->{target},$m);
+         $a->{model}=$m;
+         if (!$opt->{plain} && !$a->{plain}) {
+diff --git a/cornerstone/NeoTMG/plugins/IDLGen/README.md b/cornerstone/NeoTMG/plugins/IDLGen/README.md
+index 9d4319eea184b568feb6abea2eba32ea16567d31..c0d63ee47c92f61def44238fbc5bb9eff14bc699 100644
+--- a/cornerstone/NeoTMG/plugins/IDLGen/README.md
++++ b/cornerstone/NeoTMG/plugins/IDLGen/README.md
+@@ -11,9 +11,9 @@ From cornerstone/NeoTMG run the following.
+ ## Source grammar
+ 
+     source  = "module" name ";" {record | method}
+-    record  = "record" name "{" {name ":" type ";"} "}" [";"]
+-    method  = "fn" name "(" [arg {"," arg}] ")" ":" type (";" | body)
+-    arg     = name ":" type
++    record  = "record" name "{" {field ";"} "}" [";"]
++    method  = "fn" name "(" [field {"," field}] ")" ":" type (";" | body)
++    field   = name ":" type ["=" decimal-field-id]
+     body    = "{" {name ":" | instruction ";"} "}"
+     value   = name | decimal-natural
+ 
+@@ -77,10 +77,29 @@ and interprets the model, not the surrounding WebIDL or WIT text.
+ | typescript | TypeScript interfaces, bigint for 64-bit integers |
+ | json | Lossless machine-readable model |
+ 
+-Field numbers follow declaration order. Preserve field order for wire
+-compatibility. The contract renderer lists require instructions as
+-conditions. Place requirements on input registers at entry when using this
+-profile so their textual meaning matches execution.
++Protobuf field and argument numbers can be declared explicitly; for example
++`record Point { x:i32=17; y:i32=3; }`. Explicit numbers are stable across
++reordering. Unnumbered fields receive unused positive numbers in declaration
++order, skipping explicitly assigned IDs and protobuf's reserved interval
++19000..19999. All IDs are unique within their record or request and lie in
++1..536870911. Use explicit numbers for published interfaces. The JSON
++model preserves optional `id` members on field and argument objects.
++
++Target-specific validation checks emitted-name collisions, mapped primitive
++names, generated wrapper names, and recursive by-value records. WIT,
++WebIDL required dictionaries and the contract struct notation reject
++direct or indirect required recursion. TypeScript and protobuf can emit
++recursive schemas. Protobuf message references are qualified with a leading
++dot, so e.g. a NeoIDL record named `int32` cannot silently resolve as the
++scalar. User-defined types cannot be overwritten by a profile's primitive
++mapping. The built-in TypeScript and WebIDL profiles reject reserved
++declaration names. The model remains a restricted common IDL; native target
++toolchains should still validate generated files.
++
++The contract renderer emits only the contiguous entry prefix of `require`
++instructions referring to input arguments or natural literals, before
++any mutation or control transfer. Later checks remain executable runtime
++requirements, not claimed interface-level preconditions.
+ 
+ ## Describe another IDL
+ 
+@@ -94,7 +113,7 @@ Unknown placeholders fail generation.
+ | --- | --- |
+ | document | module, records, methods, requests |
+ | record | module, name, fields |
+-| field and arg | name, type, index (one-based) |
++| field and arg | name, type, index/id (effective stable number), ordinal (one-based position) |
+ | method and optional request | module, name, type, args, conditions |
+ 
+ Optional keys are comment (line prefix), field_sep, arg_sep, case
+@@ -108,3 +127,61 @@ and arguments contain name and type. Each instruction is an array starting
+ with an opcode, followed by its operands. For example ["dec","b",3]
+ branches to instruction 3 when b is zero. The JSON frontend accepts the
+ same representation the json generator writes.
++
++
++## Typed invocation and compatibility
++
++The historical `NeoTMG::IDL::run` and `bin/neotmg run` stay deliberately
++unbounded-natural counter machines. Runtime integer values can exceed a wire
++type width, and negative input is outside their domain. The separate wire
++boundary validates named record values, method arguments, and results.
++Integers are canonical decimal strings (including the full i64 and u64
++ranges); booleans are JSON boolean values, bytes are arrays of 0..255,
++strings are Unicode text, floats are finite values with f32 rounded to
++its actual precision, and records are objects with exactly the required
++members. The validator rejects cyclic host objects, excessive nesting and
++out-of-range values. A recursive protobuf/TypeScript schema can be emitted,
++but a strictly required recursive record has no finite canonical wire value.
++Optional fields and target-specific binary encodings are not implemented.
++
++```perl
++use NeoTMG::IDL;
++use NeoTMG::IDL::Wire;
++my $model = NeoTMG::IDL::read_model(NeoTMG::read_file('math.json'));
++my $args = NeoTMG::IDL::Wire::marshal_args($model,'sum',{a=>'40',b=>'2'});
++my $answer = NeoTMG::IDL::Wire::invoke($model,'sum',$args,100);
++my $result = NeoTMG::IDL::Wire::marshal_result($model,'sum',$answer);
++# For declarations with no body, marshal_args / marshal_result can be used
++# around an independent host implementation.
++```
++
++`invoke` refuses negative counter inputs explicitly even when valid on
++a signed wire. The result is checked against its declared wire type, so
++factorial(25) in the legacy VM still works, while a u64-typed checked
++invocation rejects its overflowing result instead of truncating it.
++
++CLI and pipelines:
++
++```sh
++bin/neotmg idl json examples/math.neo -o math.json
++bin/neotmg pipe math.json --pass 'idl-wire:sum:{"a":"40","b":"2"}'
++bin/neotmg pipe revised.json --pass 'idl-compat:math.json' -o checked.json
++```
++
++The `idl-wire` pass takes a method plus JSON positional array or named
++object and emits JSON. `idl-compat` passes the artifact through only when
++the new interface conservatively preserves all old declarations, method
++result types, member names, declared types and effective field IDs; new
++required members are rejected too. It is not a complete target-specific
++ABI checker. The same checker is exposed as
++`NeoTMG::IDL::Wire::compatibility($old,$new)`, returning an array of
++human-readable incompatibilities. Explicitly numbered field reordering is
++wire-compatible but may affect positional SDK clients.
++
++`idl-ir` can read either a JSON model or an encoded `@NeoIDL/1` document.
++`idl-<profile>` validators are registered alongside declarative profiles.
++The base validator checks model structure, names, references and instruction
++shapes before evaluating anything, but permits extra metadata for external
++frontends. These APIs validate canonical values, not serialized protobuf
++or WIT binaries; integration with a specific transport still needs its
++codec or generated bindings.
+diff --git a/cornerstone/NeoTMG/t/idl_semantic.t b/cornerstone/NeoTMG/t/idl_semantic.t
+new file mode 100644
+index 0000000000000000000000000000000000000000..f722c584fc34e12440fadcedc3d3edde46be0565
+--- /dev/null
++++ b/cornerstone/NeoTMG/t/idl_semantic.t
+@@ -0,0 +1,113 @@
++use strict;
++use warnings;
++use Test::More;
++use NeoTMG;
++use NeoTMG::IDL;
++use NeoTMG::IDL::Wire;
++use JSON::PP;
++use File::Temp qw(tempdir);
++use Cwd qw(abs_path);
++my $sdk=NeoTMG->new->load('plugins/IDLGen/IDLGen.pl');
++sub gen {
++    my ($target,$src,%opts)=@_;
++    return $sdk->call(generator=>'idlgen',$src,{target=>$target,%opts});
++}
++sub rejects {
++    my ($f,$re,$title)=@_;
++    eval {$f->()};
++    like($@,$re,$title);
++}
++my $model_src='module M; record R { a:u32=17; b:string=3; } fn echo(x:R=12):R;';
++my $model=gen('json',$model_src)->{model};
++is_deeply(NeoTMG::IDL::field_ids($model->{records}[0]{fields}),[17,3],'explicit field ids');
++my $p=gen('proto3',$model_src,plain=>1)->{data};
++like($p,qr/uint32 a = 17;/,'protobuf preserves explicit field id');
++like($p,qr/string b = 3;/,'protobuf preserves explicit field id independent of order');
++like($p,qr/\.R x = 12;/,'named types explicitly resolved, argument id preserved');
++my $reordered=gen('json','module M; record R { b:string=3; a:u32=17; } fn echo(x:R=12):R;')->{model};
++is_deeply(NeoTMG::IDL::Wire::compatibility($model,$reordered),[],'explicit ids stable under reorder');
++my $changed=gen('json','module M; record R { a:u32=18; b:string=3; } fn echo(x:R=12):R;')->{model};
++is_deeply(NeoTMG::IDL::Wire::compatibility($model,$changed),['R.a field id changed'],'wire compatibility catches renumbering');
++my $added=gen('json','module M; record R { a:u32=17; b:string=3; c:u32=5; } fn echo(x:R=12):R;')->{model};
++is_deeply(NeoTMG::IDL::Wire::compatibility($model,$added),['added required R.c'],'required member additions are incompatible');
++my $mixed=gen('json','module M; record R { a:u32; b:u32=1; c:u32; }')->{model};
++is_deeply(NeoTMG::IDL::field_ids($mixed->{records}[0]{fields}),[2,1,3],'implicit ids skip explicit assignments');
++for my $invalid ('0','19000','19999','536870912','999999999999999999999999999999') {
++    rejects(sub {gen('json',"module M; record R { a:u32=$invalid; }")},qr/field id/i,"invalid id $invalid");
++}
++rejects(sub {gen('json','module M; record R { a:u32=1; b:u32=01; }')},qr/duplicate field id/,'canonical duplicate field ids');
++my $shape='{"name":"M","records":[{"name":"R","args":[]}],"methods":[]}';
++rejects(sub {gen('json',$shape,frontend=>'json')},qr/invalid record shape/,'record cannot masquerade as method');
++rejects(sub {gen('json','{"name":"M","records":[null],"methods":[]}',frontend=>'json')},qr/invalid record shape/,'null entry rejected');
++rejects(sub {gen('json','{"name":"M","records":[],"methods":[{"name":"f","args":[],"type":"u32","code":[null]}]}',frontend=>'json')},qr/invalid instruction/,'invalid instruction shape rejected');
++rejects(sub {gen('json','{"name":"M","records":[],"methods":[{"name":"f","args":[{"name":"x","type":[]}],"type":"u32"}]}',frontend=>'json')},qr/unknown type/,'unstructured type rejected');
++my $cycle='module M; record A { b:B; } record B { a:A; }';
++for my $target (qw(wit webidl contract)) {
++    rejects(sub {gen($target,$cycle)},qr/recursive required records/,"$target rejects impossible recursive by-value type");
++}
++like(gen('proto3',$cycle,plain=>1)->{data},qr/\.B b = 1;/,'protobuf recursive schema permitted');
++like(gen('typescript',$cycle,plain=>1)->{data},qr/b: B;/,'TS recursive schema permitted');
++rejects(sub {gen('typescript','module M; record Uint8Array { x:u32; }')},qr/reserved typescript/,'TS builtin cannot be shadowed');
++rejects(sub {gen('webidl','module M; record DOMString { x:u32; }')},qr/reserved webidl/,'WebIDL builtin cannot be shadowed');
++rejects(sub {gen('wit','module M; record Xy { x:u32; } record xy { y:u32; }')},qr/target name collision/,'WIT normalized names collision');
++rejects(sub {gen('proto3','module fRequest; fn f():u32;')},qr/generated message name collision/,'protobuf module wrapper name collision');
++
++my $contract=gen('contract','module M; fn f(n:u32):u32 { require n; set local, 1; require local; return n; }',plain=>1)->{data};
++like($contract,qr/requires n != 0/,'entry argument condition emitted');
++unlike($contract,qr/requires local/,'runtime requirement not misrepresented as precondition');
++my $post=gen('contract','module M; fn f(n:u32):u32 { inc n; require n; return n; }',plain=>1)->{data};
++unlike($post,qr/requires/,'mutated argument test is not a precondition');
++
++my $wire=gen('json','module M; record P { num:i64; flag:bool; raw:bytes; } fn identity(x:P):P; fn step(n:u32):u32 { inc n; return n; } fn signed(n:i32):i32 { return n; }')->{model};
++my $arg={num=>'-9223372036854775808',flag=>JSON::PP::true,raw=>[0,255]};
++is_deeply(NeoTMG::IDL::Wire::marshal_args($wire,'identity',{x=>$arg}),[$arg],'named structured arguments validated');
++is_deeply(NeoTMG::IDL::Wire::marshal_result($wire,'identity',$arg),$arg,'structured result validated');
++rejects(sub {NeoTMG::IDL::Wire::marshal_args($wire,'identity',[{%$arg,num=>'9223372036854775808'}])},qr/i64 range/,'overflowing signed boundary rejected');
++rejects(sub {NeoTMG::IDL::Wire::marshal_args($wire,'identity',[{%$arg,flag=>1}])},qr/boolean/,'bool requires JSON logical value');
++rejects(sub {NeoTMG::IDL::Wire::marshal_args($wire,'identity',[{%$arg,raw=>[256]}])},qr/expected byte/,'byte array bounds');
++rejects(sub {NeoTMG::IDL::Wire::marshal_args($wire,'identity',[{num=>'0',flag=>JSON::PP::false}])},qr/missing required/,'missing member');
++rejects(sub {NeoTMG::IDL::Wire::marshal_result($wire,'identity',{%$arg,extra=>1})},qr/unknown record member/,'unknown member');
++rejects(sub {NeoTMG::IDL::Wire::invoke($wire,'step',['4294967295'])},qr/u32 range exceeded/,'result overflow rejected at boundary');
++is(NeoTMG::IDL::run($wire,'step',['4294967295'],10),'4294967296','legacy unbounded natural behavior retained');
++rejects(sub {NeoTMG::IDL::Wire::invoke($wire,'signed',[-1])},qr/natural-counter.*negative/,'signed wire values are distinct from natural runtime semantics');
++is_deeply(NeoTMG::IDL::Wire::marshal_args($wire,'signed',[-1]),['-1'],'signed marshalling accepts negative independently');
++is(NeoTMG::IDL::Wire::invoke($wire,'step',{n=>'41'}),'42','checked call succeeds');
++is(NeoTMG::IDL::Wire::validate_value($wire,'u64','18446744073709551615'),'18446744073709551615','u64 max exact');
++rejects(sub {NeoTMG::IDL::Wire::validate_value($wire,'u64','18446744073709551616')},qr/range exceeded/,'u64 overflow exact');
++rejects(sub {NeoTMG::IDL::Wire::validate_value($wire,'f32','1e40')},qr/range exceeded/,'f32 overflow rejected');
++is(NeoTMG::IDL::Wire::validate_value($wire,'f32',3.5),3.5,'f32 finite marshalled');
++my $recursive=gen('json','module M; record Node { next:Node; }')->{model};
++my $cyclic_value={}; $cyclic_value->{next}=$cyclic_value;
++rejects(sub {NeoTMG::IDL::Wire::validate_value($recursive,'Node',$cyclic_value)},qr/cyclic host value/,'recursive host values bounded');
++
++my $encoded=NeoTMG::json($wire);
++my $artifact={kind=>'json',data=>$encoded};
++my $call=$sdk->pipeline($artifact,['idl-wire:step:[41]']);
++is(decode_json($call->{data}),'42','pipeline checks wire call');
++is($sdk->pipeline($artifact,['idl-ir'])->{kind},'neo-ir','IDL IR pass accepts JSON model as well as payload');
++if ($sdk->can('typed_artifact')) {
++    my $typed=$sdk->typed_artifact($artifact);
++    my $ir=$sdk->pipeline($typed,['idl-ir']);
++    is($ir->{kind},'neo-ir','typed IDL IR transition');
++    is($sdk->pipeline($ir,['idlgen:proto3'])->{kind},'proto3','typed IDL target transition');
++    is(decode_json($sdk->pipeline($typed,['idl-wire:step:[41]'])->{data}),'42','typed checked wire call');
++}
++my $dir=tempdir(CLEANUP=>1);
++open my $old,'>',"$dir/old.json" or die $!;
++print {$old} NeoTMG::json($model); close $old;
++is($sdk->pipeline({kind=>'json',data=>NeoTMG::json($reordered)},["idl-compat:$dir/old.json"])->{kind},'json','compatibility guard succeeds for stable schema');
++rejects(sub {$sdk->pipeline({kind=>'json',data=>NeoTMG::json($changed)},["idl-compat:$dir/old.json"])},qr/field id changed/,'compatibility guard rejects changed schema');
++
++# Independent descriptor verification against real protoc, not just generated text.
++my $tool=$ENV{PROTOC}//'protoc';
++SKIP: {
++    skip 'protoc unavailable',3 unless -x $tool || grep {-x "$_/$tool"} split /:/,$ENV{PATH};
++    my $badname=gen('proto3','module M; record int32 { value:u32; } fn f():int32;',plain=>1)->{data};
++    like($badname,qr/\.int32 value = 1;/,'record scalar collision qualified');
++    open my $proto,'>',"$dir/qualified.proto" or die $!;
++    print {$proto} $badname; close $proto;
++    is(system($tool,"-I$dir","--descriptor_set_out=$dir/qualified.desc","$dir/qualified.proto"),0,'protoc accepts qualified record');
++    my $desc=NeoTMG::command(NeoTMG::read_file("$dir/qualified.desc"),$tool,'--decode_raw');
++    like($desc,qr/5: 11\s+6: "\.int32"/,'descriptor resolves TYPE_MESSAGE, not TYPE_INT32');
++}
++done_testing;

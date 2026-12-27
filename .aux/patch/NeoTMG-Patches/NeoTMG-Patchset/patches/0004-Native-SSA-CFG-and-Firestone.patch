@@ -1,0 +1,1075 @@
+From 6f2eb5cc93f076403e7f1f9494b82109413cafa5 Mon Sep 17 00:00:00 2001
+From: NeoTMG development <neotmg-patches@example.invalid>
+Date: Sun, 27 Dec 2026 01:10:23 +0200
+Subject: [PATCH 4/7] Extend eager SSA native backend and Firestone typed
+ verification
+
+---
+ cornerstone/NeoTMG/SDK/native-backend.md | 156 +++++++
+ cornerstone/NeoTMG/bridges/codegen.cpp   | 541 ++++++++++++++++++-----
+ cornerstone/NeoTMG/lib/NeoTMG/Codegen.pm |  59 ++-
+ cornerstone/NeoTMG/t/native_backend.t    | 193 ++++++++
+ 4 files changed, 840 insertions(+), 109 deletions(-)
+ create mode 100644 cornerstone/NeoTMG/SDK/native-backend.md
+ create mode 100644 cornerstone/NeoTMG/t/native_backend.t
+
+diff --git a/cornerstone/NeoTMG/SDK/native-backend.md b/cornerstone/NeoTMG/SDK/native-backend.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..08ac952c34501f33350cc314f0aeedf9096748fb
+--- /dev/null
++++ b/cornerstone/NeoTMG/SDK/native-backend.md
+@@ -0,0 +1,156 @@
++# Verified native SSA backend
++
++The existing `select` / `native` stages accept a `kind: ssa` artifact whose
++data is JSON. The default `x86-64` target emits a Linux System V AMD64 callable
++symbol `neotmg_entry` returning one 64-bit integer. It is an eager, ordered SSA
++machine: every operation in each *visited* block runs in declaration order,
++even if its result is not used. This matters for trapping divisions.
++
++The legacy postfix example remains unchanged:
++
++```json
++{"ops":[{"id":"%0","op":"const","value":"42"}],"result":"%0"}
++```
++
++All value IDs are % followed by nonempty ASCII decimal digits. Function
++parameters are optional and have the same 64-bit representation as local
++values. Their declaration order is the order of the integer arguments in
++the System V ABI; the first six use registers and the rest use stack slots.
++
++```json
++{"params":["%0","%1"],
++ "ops":[{"id":"%2","op":"add","args":["%0","%1"]}],
++ "result":"%2"}
++```
++
++The example exports `int64_t neotmg_entry(int64_t, int64_t)`. The bits may also
++be interpreted as unsigned by the caller. Use signed decimal strings for
++constants (range -2^63 through 2^63-1), avoiding JSON floating-point rounding.
++
++## Control flow
++
++Instead of `ops` and `result`, an artifact may specify a nonempty `blocks`
++array. A block has a `label`, optional `params`, `ops`, and exactly one
++`term`. The first block is the entry, and it has no block parameters. A jump
++provides values matching the target block's parameter count, with **parallel**
++assignment semantics (including self-loop swaps). Block labels must start
++with an ASCII letter or underscore, then may contain ASCII letters, digits,
++underscore, dot and dash. Value IDs are unique across the function.
++
++```json
++{
++ "params":["%0"],
++ "blocks":[
++  {"label":"entry","ops":[],
++   "term":{"op":"condbr","cond":"%0","then":"one","else":"zero"}},
++  {"label":"one","ops":[{"id":"%1","op":"const","value":"1"}],
++   "term":{"op":"br","target":"exit","args":["%1"]}},
++  {"label":"zero","ops":[{"id":"%2","op":"const","value":"0"}],
++   "term":{"op":"br","target":"exit","args":["%2"]}},
++  {"label":"exit","params":["%3"],"ops":[],
++   "term":{"op":"return","value":"%3"}}
++ ]
++}
++```
++
++The three terminator forms are:
++
++- `{"op":"return","value":"%id"}`
++- `{"op":"br","target":"label","args":["%id",...]}`
++- `{"op":"condbr","cond":"%id","then":"label","then_args":[],
++     "else":"label","else_args":[]}` (nonzero means true).
++
++Argument lists may be omitted when empty. Loops use a back edge to a block,
++with updated block-argument values. The native bridge independently verifies
++unique definitions, defined labels and values, arity, reachability, and
++dominance before emitting assembly. An operation's result cannot be used
++before its definition; an edge uses values available at the **source**
++terminator, not the destination. Block parameters are definitions at the
++start of their block. Unreachable blocks are rejected, rather than silently
++discarded. The verifier caps functions at 4096 values, 256 blocks and 128
++function or block parameters, within a 256 KiB textual bridge input limit.
++
++## Arithmetic and effects
++
++| Operation | Exact behavior (64-bit) |
++| --- | --- |
++| const / copy | Signed decimal constant or bit-exact copy |
++| add / sub / mul / neg | Wrap modulo 2^64 |
++| and / or / xor / not | Bitwise |
++| shl / lshr / ashr | Left, logical right, arithmetic right; count reduced modulo 64 |
++| sdiv / srem | Signed quotient truncated toward zero / signed remainder; trap on zero divisor or MIN/-1 |
++| udiv / urem | Unsigned quotient/remainder; trap on zero divisor |
++| eq / ne | Equality/inequality, produce 0 or 1 |
++| slt / sle / sgt / sge | Signed comparisons, produce 0 or 1 |
++| ult / ule / ugt / uge | Unsigned comparisons, produce 0 or 1 |
++
++All operations except const, copy, neg, not have two operands. Division and
++remainder traps are observable synchronous CPU integer faults on Linux
++(`SIGFPE` by default), including unused results. A branch that is not taken
++does not evaluate operations in its target block. The core add/sub/mul/sdiv
++tiles still use LibDSL's instruction selector; separate single-operation
++selection and ordered emission avoid treating observable traps as dead
++expression roots. Other operations use explicit amd64 lowering.
++
++## Invoking the backend
++
++With `make codegen` completed, a Perl SDK consumer can assemble an artifact:
++
++```perl
++my $ir = {params=>['%0','%1'],ops=>[
++    {id=>'%2',op=>'mul',args=>['%0','%1']}
++],result=>'%2'};
++$sdk->pipeline({kind=>'ssa',data=>NeoTMG::json($ir)}, ['native'], 'file:math.o');
++```
++
++Use the `select` pass to examine the assembly or `native` to assemble it.
++Define and link a C prototype matching the declared parameters. The bridge
++uses ordinary stack slots and parallel-copy scratch space, so it avoids
++register-allocation or phi-clobber hazards at the cost of redundant loads.
++No calls, pointers, heap, floating-point, exception handlers, multiple
++functions, or other native targets are implemented here. For multi-dialect
++intermediate-language support, use the separate MLVM backend; this backend
++is an intentionally explicit integer SSA reference path. Generated loops
++can be nonterminating; apply the usual process limits when executing native
++objects from trusted compiler inputs.
++
++The test `t/native_backend.t` builds generated assembly into an executable
++and compares 4096 deterministic randomized input pairs across 26 operations
++against independent C unsigned/signed arithmetic. It also checks block
++arguments, loops, stack ABI, arithmetic limits and actual child-process
++faults, and verifies rejection of malformed SSA. Existing calculator CLI
++tests continue to exercise selection and object generation end-to-end.
++
++## Firestone verification and edge-copy profile
++
++In the monorepo, build and test the optional profile with:
++
++```sh
++make codegen-firestone
++NEOTMG_CODEGEN="$PWD/build/neo-codegen-firestone" \
++  NEOTMG_REQUIRE_FIRESTONE=1 prove -l t/native_backend.t t/extensions.t
++```
++
++This profile first runs the native verifier, then constructs a complete
++`firestone::ir::SimpleSSAGraph` with typed i64 declarations and independently
++calls `verify()`. Comparisons become i1 comparisons followed by an explicit
++i64 0/1 select; branch conditions become i1 nonzero tests. Each CFG edge
++receives a synthetic predecessor block, so even two arms targeting one block
++can have distinct phi operands. Opcode annotations retain the original SSA
++spelling (signed and unsigned division, comparison and shift variants).
++Firestone's abstract opcodes alone do not encode all the native overflow or
++trap semantics, so the verified graph is not used as an optimization input.
++
++At assembly emission, edge-argument assignments are resolved by
++`firestone::regalloc::ParallelCopyResolution` using nonaliasing stack
++locations and one scratch cell for cyclic moves. Acyclic moves do not need
++scratch, and self-copies are removed. This is native use of Firestone IR,
++dominance and parallel-copy infrastructure, not a Perl wrapper around an
++unrelated executable. Register *selection* remains explicit stack-based
++lowering; the profile does not claim general register allocation.
++
++The default standalone profile remains available without the additional
++Firestone headers. Both profiles have the same artifact format and eager
++execution semantics. In the Firestone test mode each selected assembly
++artifact must include the profile marker before the differential executable
++test runs.
+diff --git a/cornerstone/NeoTMG/bridges/codegen.cpp b/cornerstone/NeoTMG/bridges/codegen.cpp
+index e7fe9f90d4f5e3b751b4602c48acd29dd7f3dd0c..e0cce8ef6006a2bdc1a354a0da570ac0565d3ff3 100644
+--- a/cornerstone/NeoTMG/bridges/codegen.cpp
++++ b/cornerstone/NeoTMG/bridges/codegen.cpp
+@@ -1,5 +1,10 @@
+ #include <LibDSL.hpp>
++#ifdef NEOTMG_FIRESTONE_NATIVE
++#include <libir/SimpleSSAGraph.hpp>
++#include <libregalloc/ParallelCopyResolution.hpp>
++#endif
+ 
++#include <algorithm>
+ #include <array>
+ #include <charconv>
+ #include <cstdint>
+@@ -68,15 +73,48 @@ op sdiv {
+     return catalog;
+ }
+ 
+-struct Definition {
+-    std::string operation;
+-    std::int64_t constant = 0;
+-    std::array<std::size_t, 2> sources{};
++// Native SSA is eagerly evaluated: every operation in a dynamically visited
++// block executes in source order. A block parameter acts as a phi, and edge
++// arguments are copied in parallel. In particular a dead sdiv still traps.
++constexpr std::size_t max_blocks = 256;
++constexpr std::size_t max_parameters = 128;
++
++struct Operation {
++    std::string id, opcode;
++    std::int64_t constant{};
++    std::vector<std::string> operands;
++    std::size_t line{};
++};
++
++struct Edge {
++    std::string target;
++    std::vector<std::string> arguments;
++};
++
++struct Terminator {
++    std::string opcode, operand;
++    std::vector<Edge> edges;
++    std::size_t line{};
++};
++
++struct Block {
++    std::string label;
++    std::vector<std::string> parameters;
++    std::vector<Operation> operations;
++    Terminator terminator;
++};
++
++struct Value {
++    std::size_t slot{}, block{}, position{};
++    bool parameter{};
+ };
+ 
+ struct Program {
+-    std::vector<Definition> definitions;
+-    std::size_t result = 0;
++    std::vector<std::string> parameters;
++    std::vector<Block> blocks;
++    std::unordered_map<std::string, std::size_t> labels;
++    std::unordered_map<std::string, Value> values;
++    std::size_t outgoing_slots{};
+ };
+ 
+ template <typename Integer>
+@@ -95,122 +133,365 @@ void check_value_id(std::string_view text) {
+         throw std::runtime_error("expected SSA ID %<unsigned decimal>");
+ }
+ 
++void check_label(std::string_view text) {
++    constexpr std::string_view head = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_";
++    constexpr std::string_view tail = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789.-";
++    if (text.empty() || head.find(text.front()) == std::string_view::npos ||
++        text.find_first_not_of(tail, 1) != std::string_view::npos)
++        throw std::runtime_error("invalid block label");
++}
++
++std::size_t arity(std::string_view op) {
++    if (op == "const") return 0;
++    if (op == "copy" || op == "neg" || op == "not") return 1;
++    constexpr std::array binary{"add", "sub", "mul", "sdiv", "udiv", "srem", "urem",
++        "and", "or", "xor", "shl", "lshr", "ashr", "eq", "ne", "slt", "sle",
++        "sgt", "sge", "ult", "ule", "ugt", "uge"};
++    for (const auto* name : binary) if (op == name) return 2;
++    throw std::runtime_error("unknown operation " + std::string(op));
++}
++
++[[noreturn]] void error_at(std::size_t line, const std::string& msg) {
++    throw std::runtime_error("line " + std::to_string(line) + ": " + msg);
++}
++
+ Program parse(std::istream& input) {
+     Program program;
+-    std::unordered_map<std::string, std::size_t> values;
+-    bool returned = false;
+-    auto reference = [&](const std::string& text) {
+-        check_value_id(text);
+-        const auto found = values.find(text);
+-        if (found == values.end())
+-            throw std::runtime_error("undefined value " + text);
+-        return found->second;
++    const auto add_value = [&](const std::string& name, std::size_t block,
++                               std::size_t position, bool parameter) {
++        check_value_id(name);
++        if (program.values.size() == max_operations)
++            throw std::runtime_error("SSA value limit exceeded");
++        if (!program.values.emplace(name, Value{
++                program.values.size(), block, position, parameter}).second)
++            throw std::runtime_error("duplicate definition " + name);
++    };
++    auto add_block = [&](const std::string& label, std::vector<std::string> parameters) {
++        check_label(label);
++        if (program.blocks.size() == max_blocks)
++            throw std::runtime_error("block limit exceeded");
++        if (parameters.size() > max_parameters)
++            throw std::runtime_error("block parameter limit exceeded");
++        if (program.blocks.empty() && !parameters.empty())
++            throw std::runtime_error("entry block cannot have block parameters");
++        if (!program.labels.emplace(label, program.blocks.size()).second)
++            throw std::runtime_error("duplicate block " + label);
++        for (const auto& parameter : parameters)
++            add_value(parameter, program.blocks.size(), 0, false);
++        program.outgoing_slots = std::max(program.outgoing_slots, parameters.size());
++        program.blocks.push_back(Block{label, std::move(parameters), {}, {}});
+     };
+ 
+     std::string line;
+     std::size_t line_number = 0;
++    bool explicit_blocks = false;
+     while (std::getline(input, line)) {
+         ++line_number;
+         try {
+-            std::istringstream tokens(line);
+-            std::string id, equals, first, second, extra;
+-            if (!(tokens >> id))
++            std::istringstream stream(line);
++            std::vector<std::string> tokens;
++            std::string token;
++            while (stream >> token) tokens.push_back(std::move(token));
++            if (tokens.empty()) continue;
++            const auto& head = tokens.front();
++            if (head == "param") {
++                if (!program.blocks.empty() || tokens.size() != 2)
++                    throw std::runtime_error("function parameters must precede blocks");
++                if (program.parameters.size() == max_parameters)
++                    throw std::runtime_error("function parameter limit exceeded");
++                add_value(tokens[1], 0, 0, true);
++                program.parameters.push_back(tokens[1]);
+                 continue;
+-            if (returned)
+-                throw std::runtime_error("unexpected input after return");
+-            if (id == "return") {
+-                if (!(tokens >> first) || tokens >> extra)
+-                    throw std::runtime_error("expected return %id");
+-                program.result = reference(first);
+-                returned = true;
++            }
++            if (head == "block") {
++                if (tokens.size() < 2)
++                    throw std::runtime_error("expected block label");
++                if (!program.blocks.empty() &&
++                    (!explicit_blocks || program.blocks.back().terminator.opcode.empty()))
++                    throw std::runtime_error("missing block terminator or mixed block forms");
++                explicit_blocks = true;
++                add_block(tokens[1], {tokens.begin() + 2, tokens.end()});
+                 continue;
+             }
+-            if (program.definitions.size() == max_operations)
+-                throw std::runtime_error("operation limit exceeded");
+-
+-            Definition definition;
+-            check_value_id(id);
+-            if (!(tokens >> equals >> definition.operation >> first) || equals != "=")
++            if (program.blocks.empty()) add_block("entry", {});
++            auto& block = program.blocks.back();
++            if (!block.terminator.opcode.empty())
++                throw std::runtime_error("unexpected input after block terminator");
++            if (head == "return" || head == "br" || head == "condbr") {
++                Terminator term{head, {}, {}, line_number};
++                if (head == "return") {
++                    if (tokens.size() != 2) throw std::runtime_error("expected return %id");
++                    term.operand = tokens[1];
++                } else if (head == "br") {
++                    if (tokens.size() < 2) throw std::runtime_error("expected br label");
++                    term.edges.push_back(Edge{tokens[1], {tokens.begin() + 2, tokens.end()}});
++                } else {
++                    if (tokens.size() < 5) throw std::runtime_error("expected condbr %id true | false");
++                    const auto split = std::find(tokens.begin() + 3, tokens.end(), "|");
++                    if (split == tokens.end() || split + 1 == tokens.end())
++                        throw std::runtime_error("conditional branch requires two targets");
++                    term.operand = tokens[1];
++                    term.edges.push_back(Edge{tokens[2], {tokens.begin() + 3, split}});
++                    term.edges.push_back(Edge{*(split + 1), {split + 2, tokens.end()}});
++                }
++                block.terminator = std::move(term);
++                continue;
++            }
++            if (tokens.size() < 4 || tokens[1] != "=")
+                 throw std::runtime_error("expected %id = operation operands");
+-            if (definition.operation == "const") {
+-                definition.constant = decimal<std::int64_t>(first, "invalid signed 64-bit constant");
++            Operation instruction{head, tokens[2], 0, {}, line_number};
++            const auto n = arity(instruction.opcode);
++            if (instruction.opcode == "const") {
++                if (tokens.size() != 4) throw std::runtime_error("expected one constant");
++                instruction.constant = decimal<std::int64_t>(tokens[3], "invalid signed 64-bit constant");
+             } else {
+-                if (definition.operation != "add" && definition.operation != "sub" &&
+-                    definition.operation != "mul" && definition.operation != "sdiv")
+-                    throw std::runtime_error("unknown operation " + definition.operation);
+-                if (first.back() != ',' || !(tokens >> second))
+-                    throw std::runtime_error("expected two SSA operands separated by comma and space");
+-                first.pop_back();
+-                definition.sources = {reference(first), reference(second)};
++                if (tokens.size() != 3 + n)
++                    throw std::runtime_error("incorrect operand count");
++                if (n == 2) {
++                    if (tokens[3].back() != ',')
++                        throw std::runtime_error("expected comma between SSA operands");
++                    tokens[3].pop_back();
++                }
++                instruction.operands.assign(tokens.begin() + 3, tokens.end());
+             }
+-            if (tokens >> extra)
+-                throw std::runtime_error("unexpected extra operand");
+-            if (!values.emplace(id, program.definitions.size()).second)
+-                throw std::runtime_error("duplicate definition " + id);
+-            program.definitions.push_back(std::move(definition));
++            add_value(head, program.blocks.size() - 1, block.operations.size() + 1, false);
++            block.operations.push_back(std::move(instruction));
+         } catch (const std::runtime_error& error) {
+-            throw std::runtime_error("line " + std::to_string(line_number) + ": " + error.what());
++            error_at(line_number, error.what());
+         }
+     }
+-    if (!returned)
+-        throw std::runtime_error("missing return");
++    if (program.blocks.empty() || program.blocks.back().terminator.opcode.empty())
++        throw std::runtime_error("missing return or block terminator");
+     return program;
+ }
+ 
+-std::string value_atom(std::size_t index) {
+-    return "v" + std::to_string(index);
++void verify(const Program& program) {
++    const auto n = program.blocks.size();
++    std::vector<std::vector<std::size_t>> preds(n), successors(n);
++    for (std::size_t b = 0; b < n; ++b) {
++        const auto& term = program.blocks[b].terminator;
++        for (const auto& edge : term.edges) {
++            const auto label = program.labels.find(edge.target);
++            if (label == program.labels.end()) error_at(term.line, "undefined block " + edge.target);
++            const auto to = label->second;
++            if (edge.arguments.size() != program.blocks[to].parameters.size())
++                error_at(term.line, "edge argument count mismatch for " + edge.target);
++            preds[to].push_back(b);
++            successors[b].push_back(to);
++        }
++    }
++    // Disallow unreachable blocks; dominance computation therefore has a
++    // well-defined entry and never treats dead code as globally dominating.
++    std::vector<bool> reached(n, false);
++    std::vector<std::size_t> pending{0};
++    reached[0] = true;
++    while (!pending.empty()) {
++        const auto b = pending.back();
++        pending.pop_back();
++        for (const auto to : successors[b]) {
++            if (reached[to]) continue;
++            reached[to] = true;
++            pending.push_back(to);
++        }
++    }
++    for (std::size_t b = 0; b < n; ++b)
++        if (!reached[b]) throw std::runtime_error("unreachable block " + program.blocks[b].label);
++
++    std::vector<std::vector<bool>> dom(n, std::vector<bool>(n, true));
++    std::fill(dom[0].begin(), dom[0].end(), false);
++    dom[0][0] = true;
++    bool changed;
++    do {
++        changed = false;
++        for (std::size_t b = 1; b < n; ++b) {
++            std::vector<bool> next(n, true);
++            for (const auto p : preds[b])
++                for (std::size_t i = 0; i < n; ++i) next[i] = next[i] && dom[p][i];
++            next[b] = true;
++            if (next != dom[b]) {
++                dom[b] = std::move(next);
++                changed = true;
++            }
++        }
++    } while (changed);
++
++    const auto reference = [&](const std::string& name, std::size_t block,
++                               std::size_t position, std::size_t line) {
++        check_value_id(name);
++        const auto found = program.values.find(name);
++        if (found == program.values.end()) error_at(line, "undefined value " + name);
++        const auto& v = found->second;
++        if (v.parameter) return;
++        if ((block == v.block && v.position >= position) ||
++            (block != v.block && !dom[block][v.block]))
++            error_at(line, "value " + name + " does not dominate use");
++    };
++
++    for (std::size_t b = 0; b < n; ++b) {
++        const auto& block = program.blocks[b];
++        for (std::size_t i = 0; i < block.operations.size(); ++i)
++            for (const auto& value : block.operations[i].operands)
++                reference(value, b, i + 1, block.operations[i].line);
++        const auto& term = block.terminator;
++        const auto end = block.operations.size() + 1;
++        if (term.opcode != "br") reference(term.operand, b, end, term.line);
++        for (const auto& edge : term.edges)
++            for (const auto& value : edge.arguments)
++                reference(value, b, end, term.line);
++    }
+ }
+ 
++#ifdef NEOTMG_FIRESTONE_NATIVE
++// Construct a genuine Firestone typed SSA function for an independent
++// verifier. Keep native opcodes as annotations: Firestone's generic
++// Div/Mod/Shr/Lt etc. do not themselves distinguish signedness and trap
++// semantics. This is structural/type verification only, never a rewrite.
++void verify_firestone(const Program& program) {
++    namespace ir = firestone::ir;
++    ir::SimpleSSAGraph graph;
++    auto& cfg = graph.cfg();
++    const auto i64 = ir::Type::integer(64);
++    const auto i1 = ir::Type::boolean();
++    const auto n = program.blocks.size();
++    std::vector<ir::BlockId> blocks;
++    for (const auto& block : program.blocks) blocks.push_back(cfg.create_block(block.label));
++    std::vector<std::vector<ir::BlockId>> edges(n);
++    struct Incoming {
++        ir::BlockId predecessor;
++        const Edge* edge;
++    };
++    std::vector<std::vector<Incoming>> incoming(n);
++    // Edge splitting gives each branch arm an unambiguous phi predecessor,
++    // even when a conditional uses the same target with different arguments.
++    for (std::size_t b = 0; b < n; ++b) {
++        for (const auto& edge : program.blocks[b].terminator.edges) {
++            const auto to = program.labels.at(edge.target);
++            const auto split = cfg.create_block("$edge" + std::to_string(b) + "_" +
++                                                std::to_string(edges[b].size()));
++            edges[b].push_back(split);
++            incoming[to].push_back(Incoming{split, &edge});
++            cfg.jump(split, blocks[to]);
++        }
++    }
++
++    std::vector<bool> parameter(program.values.size(), false);
++    for (const auto& arg : program.parameters) parameter[program.values.at(arg).slot] = true;
++    std::vector<ir::ValueId> values;
++    for (bool p : parameter) values.push_back(p ? graph.parameter(i64) : graph.reserve_value(i64));
++    const auto id = [&](const std::string& value) { return values.at(program.values.at(value).slot); };
++    const auto ref = [&](const std::string& value) { return ir::Operand::ref(id(value)); };
++    const auto constant = [&](std::int64_t value) { return ir::Operand::constant(value, i64); };
++    using O = ir::Opcode;
++    const std::unordered_map<std::string, O> opcodes{
++        {"const",O::Constant},{"copy",O::Copy},{"neg",O::Neg},{"not",O::Not},
++        {"add",O::Add},{"sub",O::Sub},{"mul",O::Mul},{"sdiv",O::Div},{"udiv",O::Div},
++        {"srem",O::Mod},{"urem",O::Mod},{"and",O::And},{"or",O::Or},{"xor",O::Xor},
++        {"shl",O::Shl},{"lshr",O::Shr},{"ashr",O::Shr},{"eq",O::Eq},{"ne",O::Ne},
++        {"slt",O::Lt},{"sle",O::Le},{"sgt",O::Gt},{"sge",O::Ge},
++        {"ult",O::Lt},{"ule",O::Le},{"ugt",O::Gt},{"uge",O::Ge}
++    };
++    for (std::size_t b = 0; b < n; ++b) {
++        const auto& block = program.blocks[b];
++        for (std::size_t p = 0; p < block.parameters.size(); ++p) {
++            std::vector<ir::PhiInput> phi;
++            for (const auto& from : incoming[b])
++                phi.push_back({from.predecessor, ref(from.edge->arguments[p])});
++            graph.phi_reserved(blocks[b], id(block.parameters[p]), std::move(phi));
++        }
++        for (const auto& operation : block.operations) {
++            const auto opcode = opcodes.at(operation.opcode);
++            std::vector<ir::Operand> operands;
++            if (opcode == O::Constant) operands.push_back(constant(operation.constant));
++            else for (const auto& value : operation.operands) operands.push_back(ref(value));
++            if (ir::is_comparison(opcode)) {
++                // Firestone comparison yields i1; represent NeoTMG's
++                // numeric 0/1 result explicitly as select i1, i64 1, i64 0.
++                const auto flag = graph.define(blocks[b], opcode, i1, std::move(operands),
++                                               operation.opcode);
++                graph.define_reserved(blocks[b], id(operation.id), O::Select,
++                    {ir::Operand::ref(flag), constant(1), constant(0)}, "zero-or-one");
++            } else graph.define_reserved(blocks[b], id(operation.id), opcode,
++                                         std::move(operands), operation.opcode);
++        }
++        const auto& term = block.terminator;
++        if (term.opcode == "return") cfg.return_value(blocks[b], ref(term.operand));
++        else if (term.opcode == "br") cfg.jump(blocks[b], edges[b][0]);
++        else {
++            const auto flag = graph.define(blocks[b], O::Ne, i1, {ref(term.operand), constant(0)},
++                                           "nonzero");
++            cfg.branch(blocks[b], ir::Operand::ref(flag), edges[b][0], edges[b][1]);
++        }
++    }
++    const auto diagnostics = graph.verify();
++    if (!diagnostics.empty()) {
++        const auto& d = diagnostics.front();
++        throw std::runtime_error("Firestone typed SSA verification " + d.code + ": " + d.message);
++    }
++}
++#endif
++
+ void emit_tile(std::ostream& out, const dsl::isa::Operation& operation) {
+-    // Every tile takes its first input in %rax (also its result) and its
+-    // second in %rcx. idiv additionally clobbers the caller-saved %rdx.
++    // All LibDSL tiles use RAX for operand 1 and RCX for operand 2.
+     out << "  ";
+     for (const auto& part : operation.parts) {
+         out << part.literal;
+-        if (part.role == "suffix")
+-            out << 'q';
+-        else if (part.role == "rs2")
+-            out << "%rcx";
+-        else if (part.role == "rd")
+-            out << "%rax";
++        if (part.role == "suffix") out << 'q';
++        else if (part.role == "rs2") out << "%rcx";
++        else if (part.role == "rd") out << "%rax";
+     }
+     out << '\n';
+ }
+ 
++std::unordered_map<std::string, std::size_t> select_arithmetic(const dsl::isa::Catalog& catalog) {
++    // Select each tile independently; a whole-function e-graph could remove
++    // unused trapping instructions or merge operations across CFG edges.
++    // The effect-aware emission loop keeps the selected tiles in SSA order.
++    std::unordered_map<std::string, std::size_t> selected;
++    for (const auto* name : {"add", "sub", "mul", "sdiv"}) {
++        dsl::EGraph graph;
++        const auto a = graph.add("operand_a");
++        const auto b = graph.add("operand_b");
++        const auto root = graph.add("(" + std::string(name) + " operand_a operand_b)");
++        const auto plan = dsl::isa::selectInstructions(
++            catalog, graph, root, "l", {a,b}, arithmetic_rules);
++        if (plan.instructions.size() != 1 || catalog.operations.at(plan.instructions[0].operation).name != name)
++            throw std::runtime_error("LibDSL did not select expected arithmetic tile");
++        selected.emplace(name, plan.instructions[0].operation);
++    }
++    return selected;
++}
++
+ std::string generate(const Program& program) {
++    verify(program);
++#ifdef NEOTMG_FIRESTONE_NATIVE
++    verify_firestone(program);
++#endif
+     const auto catalog = amd64_catalog();
+-    dsl::EGraph graph;
+-    std::vector<dsl::EClassId> names, inputs;
+-    std::vector<std::pair<dsl::EClassId, dsl::EClassId>> definitions;
+-    for (std::size_t i = 0; i < program.definitions.size(); ++i) {
+-        const auto& definition = program.definitions[i];
+-        const auto name = graph.add(value_atom(i));
+-        names.push_back(name);
+-        if (definition.operation == "const") {
+-            inputs.push_back(name);
+-            continue;
+-        }
+-        const auto term = graph.add("(" + definition.operation + " " +
+-                                    value_atom(definition.sources[0]) + " " +
+-                                    value_atom(definition.sources[1]) + ")");
+-        definitions.emplace_back(name, term);
+-    }
+-    // Create all the shallow terms before merging them with their SSA names.
+-    // Rebuilding once after these merges makes uses refer to the definitions.
+-    for (const auto& [name, term] : definitions)
+-        graph.unite(name, term);
+-    const auto plan = dsl::isa::selectInstructions(
+-        catalog, graph, names[program.result], "l", inputs, arithmetic_rules);
+-
+-    std::unordered_map<dsl::EClassId, std::size_t> slots;
+-    for (std::size_t i = 0; i < names.size(); ++i)
+-        slots.try_emplace(graph.find(names[i]), i);
+-    auto slot = [&](dsl::EClassId value) {
+-        return "-" + std::to_string(8 * (slots.at(value) + 1)) + "(%rbp)";
++    const auto selection = select_arithmetic(catalog);
++    const auto slot_index = [](std::size_t i) { return "-" + std::to_string(8 * (i + 1)) + "(%rbp)"; };
++    const auto slot = [&](const std::string& value) { return slot_index(program.values.at(value).slot); };
++#ifdef NEOTMG_FIRESTONE_NATIVE
++    // Resolver uses at most one dedicated nonaliasing scratch stack cell.
++    const std::size_t scratch_cells = program.outgoing_slots ? 1 : 0;
++#else
++    const auto scratch_cells = program.outgoing_slots;
++#endif
++    const auto frame_size = ((8 * (program.values.size() + scratch_cells) + 15) / 16) * 16;
++    constexpr std::array regs{"%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"};
++    const auto block_label = [&](const std::string& target) {
++        return ".Lneo_b" + std::to_string(program.labels.at(target));
++    };
++    const std::unordered_map<std::string, std::string> comparisons{
++        {"eq","e"}, {"ne","ne"}, {"slt","l"}, {"sle","le"}, {"sgt","g"}, {"sge","ge"},
++        {"ult","b"}, {"ule","be"}, {"ugt","a"}, {"uge","ae"}
+     };
++    const std::unordered_map<std::string, std::string> bitwise{{"and","andq"}, {"or","orq"}, {"xor","xorq"}};
++    const std::unordered_map<std::string, std::string> shifts{{"shl","shlq"}, {"lshr","shrq"}, {"ashr","sarq"}};
+ 
+-    const auto frame_size = (8 * names.size() + 15) / 16 * 16;
+     std::ostringstream out;
++#ifdef NEOTMG_FIRESTONE_NATIVE
++    out << "# NeoTMG Firestone typed SSA verified; parallel-copy resolver enabled\n";
++#endif
+     out << ".text\n"
+         << ".globl neotmg_entry\n"
+         << ".type neotmg_entry, @function\n"
+@@ -218,23 +499,81 @@ std::string generate(const Program& program) {
+         << "  pushq %rbp\n"
+         << "  movq %rsp, %rbp\n"
+         << "  subq $" << frame_size << ", %rsp\n";
+-    for (std::size_t i = 0; i < names.size(); ++i) {
+-        const auto& definition = program.definitions[i];
+-        if (definition.operation == "const") {
+-            out << "  movabsq $" << definition.constant << ", %rax\n"
+-                << "  movq %rax, " << slot(graph.find(names[i])) << '\n';
+-        }
++    for (std::size_t i = 0; i < program.parameters.size(); ++i) {
++        if (i < regs.size())
++            out << "  movq " << regs[i] << ", " << slot(program.parameters[i]) << '\n';
++        else
++            out << "  movq " << 16 + 8 * (i - regs.size()) << "(%rbp), %rax\n"
++                << "  movq %rax, " << slot(program.parameters[i]) << '\n';
+     }
+-    for (const auto& instruction : plan.instructions) {
+-        out << "  movq " << slot(instruction.sources.at(0)) << ", %rax\n"
+-            << "  movq " << slot(instruction.sources.at(1)) << ", %rcx\n";
+-        emit_tile(out, catalog.operations.at(instruction.operation));
+-        out << "  movq %rax, " << slot(instruction.result) << '\n';
++
++    const auto emit_edge = [&](const Edge& edge) {
++        const auto& parameters = program.blocks[program.labels.at(edge.target)].parameters;
++#ifdef NEOTMG_FIRESTONE_NATIVE
++        namespace ra = firestone::regalloc;
++        std::vector<ra::Copy> copies;
++        for (std::size_t i = 0; i < edge.arguments.size(); ++i)
++            copies.push_back({ra::Location::stack(program.values.at(edge.arguments[i]).slot),
++                              ra::Location::stack(program.values.at(parameters[i]).slot)});
++        for (const auto& move : ra::ParallelCopyResolution{}.resolve(
++                 std::move(copies), ra::Location::stack(program.values.size())))
++            out << "  movq " << slot_index(move.from.index) << ", %rax\n"
++                << "  movq %rax, " << slot_index(move.to.index) << '\n';
++#else
++        for (std::size_t i = 0; i < edge.arguments.size(); ++i)
++            out << "  movq " << slot(edge.arguments[i]) << ", %rax\n"
++                << "  movq %rax, " << slot_index(program.values.size() + i) << '\n';
++        for (std::size_t i = 0; i < parameters.size(); ++i)
++            out << "  movq " << slot_index(program.values.size() + i) << ", %rax\n"
++                << "  movq %rax, " << slot(parameters[i]) << '\n';
++#endif
++        out << "  jmp " << block_label(edge.target) << '\n';
++    };
++    for (std::size_t b = 0; b < program.blocks.size(); ++b) {
++        const auto& block = program.blocks[b];
++        out << block_label(block.label) << ":\n";
++        for (const auto& op : block.operations) {
++            if (op.opcode == "const")
++                out << "  movabsq $" << op.constant << ", %rax\n";
++            else {
++                out << "  movq " << slot(op.operands[0]) << ", %rax\n";
++                if (op.operands.size() == 2)
++                    out << "  movq " << slot(op.operands[1]) << ", %rcx\n";
++                const auto& code = op.opcode;
++                if (const auto tile = selection.find(code); tile != selection.end())
++                    emit_tile(out, catalog.operations.at(tile->second));
++                else if (code == "srem")
++                    out << "  cqto\n  idivq %rcx\n  movq %rdx, %rax\n";
++                else if (code == "udiv" || code == "urem") {
++                    out << "  xorq %rdx, %rdx\n  divq %rcx\n";
++                    if (code == "urem") out << "  movq %rdx, %rax\n";
++                } else if (const auto cmp = comparisons.find(code); cmp != comparisons.end())
++                    out << "  cmpq %rcx, %rax\n  set" << cmp->second << " %al\n  movzbq %al, %rax\n";
++                else if (const auto bits = bitwise.find(code); bits != bitwise.end())
++                    out << "  " << bits->second << " %rcx, %rax\n";
++                else if (const auto shift = shifts.find(code); shift != shifts.end())
++                    out << "  " << shift->second << " %cl, %rax\n";
++                else if (code == "neg" || code == "not") out << "  " << code << "q %rax\n";
++                else if (code != "copy") throw std::runtime_error("unsupported operation " + code);
++            }
++            out << "  movq %rax, " << slot(op.id) << '\n';
++        }
++        const auto& term = block.terminator;
++        if (term.opcode == "return") {
++            out << "  movq " << slot(term.operand) << ", %rax\n"
++                << "  leave\n"
++                << "  ret\n";
++        } else if (term.opcode == "br") emit_edge(term.edges[0]);
++        else {
++            const auto true_label = ".Lneo_true" + std::to_string(b);
++            out << "  cmpq $0, " << slot(term.operand) << '\n'
++                << "  jne " << true_label << '\n';
++            emit_edge(term.edges[1]);
++            out << true_label << ":\n";
++            emit_edge(term.edges[0]);
++        }
+     }
+-    out << "  movq " << slot(plan.root) << ", %rax\n"
+-        << "  leave\n"
+-        << "  ret\n"
+-        << ".size neotmg_entry, .-neotmg_entry\n"
++    out << ".size neotmg_entry, .-neotmg_entry\n"
+         << ".section .note.GNU-stack,\"\",@progbits\n";
+     return out.str();
+ }
+diff --git a/cornerstone/NeoTMG/lib/NeoTMG/Codegen.pm b/cornerstone/NeoTMG/lib/NeoTMG/Codegen.pm
+index 997d7f763289137354c97ba73c4a6ad1ab477ef6..e6cb93501894171b78f0c737d89e0082dadec022 100644
+--- a/cornerstone/NeoTMG/lib/NeoTMG/Codegen.pm
++++ b/cornerstone/NeoTMG/lib/NeoTMG/Codegen.pm
+@@ -45,10 +45,47 @@ sub ssa_text {
+         unless ref($artifact) eq 'HASH' && ($artifact->{kind}//'') eq 'ssa' && defined $artifact->{data};
+     my $ir=eval { decode_json($artifact->{data}) };
+     die "invalid SSA artifact: $@" if $@;
++    die "SSA artifact requires an object\n" unless ref($ir) eq 'HASH';
++    my $params=exists($ir->{params}) ? ids($ir->{params}, 'function parameters') : [];
++    my @lines=map {"param $_\n"} @$params;
++    if (exists $ir->{blocks}) {
++        die "SSA must use either blocks or ops/result, not both\n"
++            if exists($ir->{ops}) || exists($ir->{result});
++        die "SSA blocks must be a nonempty array\n" unless ref($ir->{blocks}) eq 'ARRAY' && @{$ir->{blocks}};
++        for my $block (@{$ir->{blocks}}) {
++            die "invalid SSA block\n" unless ref($block) eq 'HASH' && label($block->{label});
++            my $p=exists($block->{params}) ? ids($block->{params}, 'block parameters') : [];
++            push @lines, join(' ', 'block', $block->{label}, @$p)."\n";
++            push @lines, instructions($block->{ops});
++            my $term=$block->{term};
++            die "missing SSA terminator\n" unless ref($term) eq 'HASH' && defined($term->{op}) && !ref($term->{op});
++            if ($term->{op} eq 'return') {
++                die "invalid return operand\n" unless ssa_id($term->{value});
++                push @lines,"return $term->{value}\n";
++            } elsif ($term->{op} eq 'br') {
++                die "invalid branch target\n" unless label($term->{target});
++                push @lines,join(' ', 'br', $term->{target}, @{ids(exists($term->{args}) ? $term->{args} : [], 'branch arguments')})."\n";
++            } elsif ($term->{op} eq 'condbr') {
++                die "invalid conditional branch\n" unless ssa_id($term->{cond}) && label($term->{then}) && label($term->{else});
++                push @lines,join(' ', 'condbr', $term->{cond}, $term->{then},
++                    @{ids(exists($term->{then_args}) ? $term->{then_args} : [], 'true edge arguments')}, '|', $term->{else},
++                    @{ids(exists($term->{else_args}) ? $term->{else_args} : [], 'false edge arguments')})."\n";
++            } else {
++                die "unsupported SSA terminator $term->{op}\n";
++            }
++        }
++        return join('', @lines);
++    }
+     die "SSA artifact requires an operations array and result\n"
+-        unless ref($ir) eq 'HASH' && ref($ir->{ops}) eq 'ARRAY' && ssa_id($ir->{result});
++        unless ref($ir->{ops}) eq 'ARRAY' && ssa_id($ir->{result});
++    return join('', @lines, instructions($ir->{ops}), "return $ir->{result}\n");
++}
++
++sub instructions {
++    my ($ops)=@_;
++    die "SSA operations must be an array\n" unless ref($ops) eq 'ARRAY';
+     my @lines;
+-    for my $ins (@{$ir->{ops}}) {
++    for my $ins (@$ops) {
+         die "invalid SSA instruction\n"
+             unless ref($ins) eq 'HASH' && ssa_id($ins->{id}) && defined($ins->{op}) && !ref($ins->{op});
+         my ($id,$op)=@{$ins}{qw(id op)};
+@@ -57,19 +94,25 @@ sub ssa_text {
+             die "invalid SSA constant for $id\n"
+                 unless defined($value) && !ref($value) && $value=~/\A-?[0-9]+\z/;
+             push @lines,"$id = const $value\n";
+-        } elsif ($op=~/\A(?:add|sub|mul|sdiv)\z/) {
+-            my $args=$ins->{args};
+-            die "invalid SSA operands for $id\n"
+-                unless ref($args) eq 'ARRAY' && @$args==2 && ssa_id($args->[0]) && ssa_id($args->[1]);
+-            push @lines,"$id = $op $args->[0], $args->[1]\n";
++        } elsif ($op=~/\A(?:add|sub|mul|sdiv|udiv|srem|urem|and|or|xor|shl|lshr|ashr|eq|ne|slt|sle|sgt|sge|ult|ule|ugt|uge|copy|neg|not)\z/) {
++            my $args=ids($ins->{args}, "operands for $id");
++            my $arity=($op=~/\A(?:copy|neg|not)\z/) ? 1 : 2;
++            die "invalid SSA operand count for $id\n" unless @$args==$arity;
++            push @lines,"$id = $op ".join(', ', @$args)."\n";
+         } else {
+             die "unsupported SSA operation $op\n";
+         }
+     }
+-    return join('',@lines,"return $ir->{result}\n");
++    return @lines;
+ }
+ 
+ sub ssa_id { defined($_[0]) && !ref($_[0]) && $_[0]=~/\A%[0-9]+\z/ }
++sub label { defined($_[0]) && !ref($_[0]) && $_[0]=~/\A[A-Za-z_][A-Za-z0-9_.-]*\z/ }
++sub ids {
++    my ($values,$what)=@_;
++    die "invalid SSA $what\n" unless ref($values) eq 'ARRAY' && !grep { !ssa_id($_) } @$values;
++    return $values;
++}
+ 
+ sub assemble {
+     my ($artifact)=@_;
+diff --git a/cornerstone/NeoTMG/t/native_backend.t b/cornerstone/NeoTMG/t/native_backend.t
+new file mode 100644
+index 0000000000000000000000000000000000000000..fb05b508fbacaacf33c3cc80407534fc57db3dd1
+--- /dev/null
++++ b/cornerstone/NeoTMG/t/native_backend.t
+@@ -0,0 +1,193 @@
++use strict;
++use warnings;
++use Config;
++use File::Spec;
++use File::Temp qw(tempdir);
++use Test::More;
++use NeoTMG;
++use NeoTMG::Codegen;
++
++my $sdk=NeoTMG->new;
++my $bridge=$ENV{NEOTMG_CODEGEN}//"$sdk->{root}/build/neo-codegen";
++my $cc=$ENV{NEOTMG_CC}//'cc';
++my $have=sub { my ($cmd)=@_; return -x $cmd if $cmd=~m{/}; return scalar grep {-x "$_/$cmd"} split /:/,$ENV{PATH} };
++plan skip_all=>'native backend bridge unavailable (make codegen)' unless $have->($bridge);
++plan skip_all=>'Linux x86-64 C toolchain unavailable' unless $^O eq 'linux' && $Config{archname}=~/\Ax86_64/ && $have->($cc);
++
++my $dir=tempdir(CLEANUP=>1);
++my $artifact=sub {{kind=>'ssa',data=>NeoTMG::json($_[0])}};
++my $operation=sub {
++    my ($id,$op,@args)=@_;
++    return $op eq 'const' ? {id=>$id,op=>$op,value=>$args[0]} : {id=>$id,op=>$op,args=>\@args};
++};
++my $block=sub {
++    my ($label,$params,$ops,$term)=@_;
++    return {label=>$label,params=>$params,ops=>$ops,term=>$term};
++};
++my $asm='';
++sub add_fn {
++    my ($name,$ir)=@_;
++    my $out=$sdk->pipeline($artifact->($ir),['select']);
++    is($out->{kind},'assembly',"$name selection");
++    my $text=$out->{data};
++    if ($ENV{NEOTMG_REQUIRE_FIRESTONE}) {
++        like($text,qr/^# NeoTMG Firestone typed SSA verified; parallel-copy resolver enabled/m,
++             "$name actual Firestone profile");
++    }
++    $text=~s/\bneotmg_entry\b/$name/g;
++    $text=~s/\.Lneo_/.L${name}_/g; # local labels must remain distinct in combined fixture
++    $asm.=$text;
++}
++my @binary=qw(add sub mul sdiv udiv srem urem and or xor shl lshr ashr
++              eq ne slt sle sgt sge ult ule ugt uge);
++for my $op (@binary) {
++    add_fn("neo_$op",{params=>['%0','%1'],ops=>[$operation->('%2',$op,'%0','%1')],result=>'%2'});
++}
++for my $op (qw(copy neg not)) {
++    add_fn("neo_$op",{params=>['%0'],ops=>[$operation->('%1',$op,'%0')],result=>'%1'});
++}
++add_fn('neo_deaddiv',{params=>['%0','%1'],ops=>[$operation->('%2','sdiv','%0','%1')],result=>'%0'});
++add_fn('neo_factorial',{params=>['%0'],blocks=>[
++    $block->('entry',[],[$operation->('%1','const','1'),$operation->('%2','const','0')],
++        {op=>'br',target=>'loop',args=>['%0','%1']}),
++    $block->('loop',['%3','%4'],[$operation->('%5','eq','%3','%2')],
++        {op=>'condbr',cond=>'%5',then=>'finished',then_args=>['%4'],else=>'body'}),
++    $block->('finished',['%6'],[],{op=>'return',value=>'%6'}),
++    $block->('body',[],[$operation->('%7','mul','%4','%3'),$operation->('%8','sub','%3','%1')],
++        {op=>'br',target=>'loop',args=>['%8','%7']}),
++]});
++add_fn('neo_swap',{params=>['%0','%1','%2'],blocks=>[
++    $block->('entry',[],[$operation->('%3','const','0'),$operation->('%4','const','1'),
++        $operation->('%5','const','100')], {op=>'br',target=>'loop',args=>['%0','%1','%2']}),
++    $block->('loop',['%6','%7','%8'],[$operation->('%9','eq','%8','%3')],
++        {op=>'condbr',cond=>'%9',then=>'finished',else=>'body'}),
++    $block->('body',[],[$operation->('%10','sub','%8','%4')],
++        {op=>'br',target=>'loop',args=>['%7','%6','%10']}),
++    $block->('finished',[],[$operation->('%11','mul','%6','%5'),$operation->('%12','add','%11','%7')],
++        {op=>'return',value=>'%12'}),
++]});
++add_fn('neo_branchtrap',{params=>['%0','%1'],blocks=>[
++    $block->('entry',[],[],{op=>'condbr',cond=>'%1',then=>'divide',else=>'safe'}),
++    $block->('divide',[],[$operation->('%2','sdiv','%0','%1')],{op=>'return',value=>'%2'}),
++    $block->('safe',[],[],{op=>'return',value=>'%0'}),
++]});
++# Both branch arms can target the same block with different phi operands.
++add_fn('neo_same_target',{params=>['%0','%1','%2'],blocks=>[
++    $block->('entry',[],[],{op=>'condbr',cond=>'%0',then=>'joined',then_args=>['%1'],
++        else=>'joined',else_args=>['%2']}),
++    $block->('joined',['%3'],[],{op=>'return',value=>'%3'}),
++]});
++add_fn('neo_stackargs' ,{params=>[map {"%$_"} 0..7],
++    ops=>[$operation->('%8','sub','%6','%7')],result=>'%8'});
++add_fn('neo_returnmin',{ops=>[$operation->('%0','const','-9223372036854775808')],result=>'%0'});
++my $afile=File::Spec->catfile($dir,'fixtures.s');
++open my $f,'>:raw',$afile or die "$afile: $!";
++print {$f} $asm; close $f or die "$afile: $!";
++
++my $runner=File::Spec->catfile($dir,'runner');
++my $c=<<'END_C';
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include <signal.h>
++#include <sys/wait.h>
++#include <sys/resource.h>
++#include <unistd.h>
++#include <stdlib.h>
++typedef uint64_t U;
++typedef int64_t S;
++#define BINARY(x) extern U neo_##x(U,U);
++BINARY(add) BINARY(sub) BINARY(mul) BINARY(sdiv) BINARY(udiv)
++BINARY(srem) BINARY(urem) BINARY(and) BINARY(or) BINARY(xor)
++BINARY(shl) BINARY(lshr) BINARY(ashr) BINARY(eq) BINARY(ne)
++BINARY(slt) BINARY(sle) BINARY(sgt) BINARY(sge) BINARY(ult)
++BINARY(ule) BINARY(ugt) BINARY(uge) BINARY(deaddiv) BINARY(branchtrap)
++extern U neo_copy(U),neo_neg(U),neo_not(U),neo_factorial(U),neo_swap(U,U,U);
++extern U neo_stackargs(U,U,U,U,U,U,U,U),neo_returnmin(void),neo_same_target(U,U,U);
++static S signed_value(U bits) { S out; memcpy(&out,&bits,sizeof(out)); return out; }
++static U seed=UINT64_C(0xbeba51f6351f2cfa);
++static U random_value(void) { seed^=seed<<13;seed^=seed>>7;seed^=seed<<17;return seed; }
++#define CHECK(got,expect) do { U actual=(got), expected=(U)(expect); if (actual!=expected) { fprintf(stderr,"line %d: %s: %llx != %llx\n",__LINE__,#got,(unsigned long long)actual,(unsigned long long)expected);return 1; } } while (0)
++static int traps(U (*fn)(U,U),U a,U b) {
++    pid_t pid=fork(); if(pid<0) return 0;
++    if(pid==0) { (void)fn(a,b); _exit(0); }
++    int status=0; if(waitpid(pid,&status,0)<0)return 0;
++    return WIFSIGNALED(status)&&WTERMSIG(status)==SIGFPE;
++}
++int main(void) {
++    struct rlimit zero={0,0}; setrlimit(RLIMIT_CORE,&zero);
++    for(unsigned i=0;i<4096;i++) {
++        const U a=random_value(),b=random_value();const unsigned n=(unsigned)(b&63);
++        const S sa=signed_value(a),sb=signed_value(b);
++        CHECK(neo_add(a,b),a+b);CHECK(neo_sub(a,b),a-b);CHECK(neo_mul(a,b),a*b);
++        if(b){CHECK(neo_udiv(a,b),a/b);CHECK(neo_urem(a,b),a%b);}
++        if(sb && !(sa==INT64_MIN && sb==-1)){CHECK(neo_sdiv(a,b),sa/sb);CHECK(neo_srem(a,b),sa%sb);}
++        CHECK(neo_and(a,b),a&b);CHECK(neo_or(a,b),a|b);CHECK(neo_xor(a,b),a^b);
++        CHECK(neo_shl(a,b),a<<n);CHECK(neo_lshr(a,b),a>>n);
++        U ashr=a>>n;
++        if(n&&(a>>63))ashr|=UINT64_MAX<<(64-n);
++        CHECK(neo_ashr(a,b),ashr);
++        CHECK(neo_eq(a,b),a==b);CHECK(neo_ne(a,b),a!=b);
++        CHECK(neo_slt(a,b),sa<sb);CHECK(neo_sle(a,b),sa<=sb);
++        CHECK(neo_sgt(a,b),sa>sb);CHECK(neo_sge(a,b),sa>=sb);
++        CHECK(neo_ult(a,b),a<b);CHECK(neo_ule(a,b),a<=b);
++        CHECK(neo_ugt(a,b),a>b);CHECK(neo_uge(a,b),a>=b);
++        CHECK(neo_copy(a),a);CHECK(neo_neg(a),0-a);CHECK(neo_not(a),~a);
++    }
++    for(U n=0,fact=1;n<30;n++){if(n)fact*=n;CHECK(neo_factorial(n),fact);}
++    CHECK(neo_swap(1,2,0),102);CHECK(neo_swap(1,2,1),201);CHECK(neo_swap(1,2,2),102);
++    CHECK(neo_swap(1,2,3),201);CHECK(neo_stackargs(0,0,0,0,0,0,99,1),98);
++    CHECK(neo_returnmin(),UINT64_C(1)<<63);
++    CHECK(neo_same_target(1,11,22),11);CHECK(neo_same_target(0,11,22),22);
++    CHECK(neo_sdiv(-9,2),-4);CHECK(neo_srem(-9,2),-1);
++    CHECK(neo_branchtrap(42,0),42);CHECK(neo_branchtrap(42,2),21);
++    CHECK(traps(neo_deaddiv,17,0),1);
++    CHECK(traps(neo_deaddiv,UINT64_C(1)<<63,UINT64_MAX),1);
++    CHECK(traps(neo_srem,UINT64_C(1)<<63,UINT64_MAX),1);
++    CHECK(traps(neo_udiv,1,0),1);CHECK(traps(neo_urem,1,0),1);
++    return 0;
++}
++END_C
++NeoTMG::command($c,$cc,'-std=c11','-O2','-x','c','-','-x','assembler',$afile,'-o',$runner);
++is(NeoTMG::command('',$runner),'','4096 differential input pairs across 26 operations; CFG, ABI, signed limits, eager traps');
++
++my $reject=sub {
++    my ($ir,$pattern,$name)=@_;
++    # The bridge's stderr is inherited by NeoTMG::command. Capture it directly
++    # in a child pipe for assertions by using a temporary output file.
++    my $wire=eval { NeoTMG::Codegen::ssa_text($artifact->($ir)) };
++    if ($@) { like($@,$pattern,$name); return }
++    my $error=File::Spec->catfile($dir,'error');
++    my $input=File::Spec->catfile($dir,'input');
++    open my $in,'>:raw',$input or die $!; print {$in} $wire; close $in or die $!;
++    my $pid=fork(); die $! unless defined $pid;
++    unless ($pid) {
++        open STDIN,'<:raw',$input or die $!;
++        open STDERR,'>:raw',$error or die $!;
++        open STDOUT,'>',File::Spec->devnull or die $!;
++        exec {$bridge} $bridge or die $!;
++    }
++    waitpid($pid,0); isnt($?,0,"$name status");
++    like(NeoTMG::read_file($error),$pattern,$name);
++};
++$reject->({ops=>[$operation->('%0','add','%1','%1'),$operation->('%1','const',0)],result=>'%0'},
++    qr/does not dominate/,'forward reference rejected');
++$reject->({ops=>[$operation->('%0','const','9223372036854775808')],result=>'%0'},
++    qr/invalid signed/,'out-of-range constant rejected');
++$reject->({params=>['%0','%0'],ops=>[],result=>'%0'},qr/duplicate definition/,'duplicate parameter rejected');
++$reject->({blocks=>[$block->('entry',[],[],{op=>'br',target=>'missing'})]},qr/undefined block/,'unknown block rejected');
++$reject->({params=>['%0'],blocks=>[
++    $block->('entry',[],[],{op=>'br',target=>'finish'}),
++    $block->('finish',['%1'],[],{op=>'return',value=>'%1'}),
++]},qr/edge argument count/,'wrong edge arity rejected');
++$reject->({params=>['%0'],blocks=>[
++    $block->('entry',[],[],{op=>'condbr',cond=>'%0',then=>'a',else=>'b'}),
++    $block->('a',[],[$operation->('%1','const',1)],{op=>'br',target=>'b'}),
++    $block->('b',[],[],{op=>'return',value=>'%1'}),
++]},qr/does not dominate/,'non-dominating branch value rejected');
++$reject->({params=>['%0'],blocks=>[
++    $block->('entry',[],[],{op=>'return',value=>'%0'}),
++    $block->('unused',[],[],{op=>'return',value=>'%0'}),
++]},qr/unreachable block/,'unreachable block rejected');
++$reject->({blocks=>[$block->("entry\n.inject",[],[],{op=>'br',target=>'entry'})]},qr/invalid SSA block/,'label injection rejected');
++done_testing;
