@@ -1,0 +1,177 @@
+From e8802baac2c146afdc3be7f07544f276f8537d9b Mon Sep 17 00:00:00 2001
+From: Jeeves <jeeves@assistant.invalid>
+Date: Sun, 27 Dec 2026 16:15:07 +0200
+Subject: [PATCH 07/12] GED: exercise all imported profiles and native
+ Sandstone consumer interfaces
+
+---
+ sandstone/ged/CMakeLists.txt      | 18 +++++++
+ sandstone/ged/tests/adapters.cpp  |  3 +-
+ sandstone/ged/tests/c_api.c       |  9 +++-
+ sandstone/ged/tests/consumers.cpp | 81 +++++++++++++++++++++++++++++++
+ 4 files changed, 109 insertions(+), 2 deletions(-)
+ create mode 100644 sandstone/ged/tests/consumers.cpp
+
+diff --git a/sandstone/ged/CMakeLists.txt b/sandstone/ged/CMakeLists.txt
+index 8ffce6b..5ee17d0 100644
+--- a/sandstone/ged/CMakeLists.txt
++++ b/sandstone/ged/CMakeLists.txt
+@@ -98,6 +98,24 @@ if(GED_BUILD_TESTS)
+     target_compile_options(ged_test_${name} PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+     add_test(NAME ged.${name} COMMAND ged_test_${name})
+   endforeach()
++  if((TARGET Sandstone::sandslab AND GED_BUILD_ADAPTERS) OR TARGET Sandstone::assembler OR TARGET Sandstone::ObjChain)
++    add_executable(ged_test_consumers tests/consumers.cpp)
++    target_link_libraries(ged_test_consumers PRIVATE Sandstone::GED)
++    target_compile_options(ged_test_consumers PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
++    if(TARGET Sandstone::sandslab AND GED_BUILD_ADAPTERS)
++      target_link_libraries(ged_test_consumers PRIVATE Sandstone::sandslab Sandstone::GEDAdapters)
++      target_compile_definitions(ged_test_consumers PRIVATE GED_TEST_SANDSLAB=1)
++    endif()
++    if(TARGET Sandstone::assembler AND TARGET Sandstone::ArchML)
++      target_link_libraries(ged_test_consumers PRIVATE Sandstone::assembler)
++      target_compile_definitions(ged_test_consumers PRIVATE GED_TEST_SANDAS=1)
++    endif()
++    if(TARGET Sandstone::ObjChain)
++      target_link_libraries(ged_test_consumers PRIVATE Sandstone::ObjChain)
++      target_compile_definitions(ged_test_consumers PRIVATE GED_TEST_OBJCHAIN=1)
++    endif()
++    add_test(NAME ged.consumers COMMAND ged_test_consumers "${CMAKE_CURRENT_SOURCE_DIR}/../archml/stdspec" "${CMAKE_CURRENT_SOURCE_DIR}/../isa")
++  endif()
+   if(GED_BUILD_ADAPTERS)
+     add_executable(ged_test_adapters tests/adapters.cpp)
+     target_link_libraries(ged_test_adapters PRIVATE Sandstone::GEDAdapters)
+diff --git a/sandstone/ged/tests/adapters.cpp b/sandstone/ged/tests/adapters.cpp
+index 990c5db..e9be864 100644
+--- a/sandstone/ged/tests/adapters.cpp
++++ b/sandstone/ged/tests/adapters.cpp
+@@ -6,13 +6,14 @@ int main(int argc,char** argv){
+     size_t count=0;
+     for(auto [kind,dir,ext]:{std::tuple{ged::Source::archml,argv[1],".am"},std::tuple{ged::Source::simple_isa,argv[2],".isa"}}){
+         for(const auto& item:std::filesystem::directory_iterator(dir)){
+-            if(item.path().extension()!=ext||item.path().filename()=="README.md.isa"||item.path().filename()=="banks.am")continue;
++            if(item.path().extension()!=ext||item.path().filename()=="README.md.isa"||item.path().filename()=="dsl.lua.isa"||item.path().filename()=="banks.am")continue;
+             auto p=ged::ImportedProfile::load(kind,item.path());
+             ged::Runtime r;ged::Context ctx;
+             if(p.metadata().profile.default_mode.empty()&&!p.metadata().profile.modes.empty())ctx.mode=p.metadata().profile.modes.front();
+             auto s=p.install(r,ctx);
+             assert(s.profile().forms.size()==p.metadata().profile.forms.size());
+             ++count;
++            std::cout<<item.path().filename()<<" "<<p.metadata().codec_count()<<" codec forms\n";
+         }
+     }
+     std::cout<<"imported "<<count<<" source profiles\n";assert(count>=46);
+diff --git a/sandstone/ged/tests/c_api.c b/sandstone/ged/tests/c_api.c
+index 2a4ee5b..40dff16 100644
+--- a/sandstone/ged/tests/c_api.c
++++ b/sandstone/ged/tests/c_api.c
+@@ -7,7 +7,8 @@ int main(void){
+     uint64_t rev=0;assert(ged_load_reference(r,"rv64-mini",0,&rev,&e)==GED_OK&&rev);
+     ged_context c;ged_context_init(&c);ged_session *s=ged_open(r,"rv64-mini",&c,&e);assert(s);
+     assert(ged_session_revision(s)==rev&&ged_session_form_count(s)>0&&ged_session_profile_json(s));
+-    ged_runtime_destroy(r);
++    ged_catalog *catalog=ged_catalog_create(r,&e);assert(ged_catalog_count(catalog)==1&&!strcmp(ged_catalog_name(catalog,0),"rv64-mini"));
++    ged_runtime_destroy(r);ged_catalog_destroy(catalog);
+     uint64_t args[]={1,2,3};ged_result *b=ged_encode(s,"rv64.add",args,3,&e);assert(b&&ged_result_status(b)==GED_OK);
+     size_t n;const uint8_t *bytes=ged_result_bytes(b,&n);assert(n==4);
+     ged_stream *st=ged_stream_create(s,100,&e);assert(st);
+@@ -18,6 +19,12 @@ int main(void){
+     const uint64_t *v=ged_result_operands(d,&n);assert(n==3&&v[2]==3);
+     assert(ged_stream_consume(st,d,&e)==GED_OK&&ged_stream_offset(st)==104);
+     ged_result *exact=ged_reencode(s,d,1,&e);assert(ged_result_status(exact)==GED_OK);
++    ged_encoder *encoder=ged_encoder_create(s,100,&e);assert(encoder);
++    ged_result *app=ged_encoder_append_decoded(encoder,d,1,&e);assert(ged_result_status(app)==GED_OK);
++    assert(ged_encoder_offset(encoder)==104&&ged_encoder_buffered(encoder)==4);
++    ged_result *taken=ged_encoder_take(encoder,&e);const uint8_t *take_bytes=ged_result_bytes(taken,&n);
++    assert(take_bytes&&n==4&&!memcmp(take_bytes,bytes,4)&&ged_encoder_buffered(encoder)==0);
++    ged_result_destroy(taken);ged_result_destroy(app);ged_encoder_destroy(encoder);
+     ged_result_destroy(exact);ged_stream_finish(st);ged_result *end=ged_stream_peek(st,&e);assert(ged_result_status(end)==GED_END);
+     ged_result_destroy(end);ged_stream_destroy(st);ged_result_destroy(b);ged_result_destroy(d);ged_session_destroy(s);
+ }
+diff --git a/sandstone/ged/tests/consumers.cpp b/sandstone/ged/tests/consumers.cpp
+new file mode 100644
+index 0000000..306503a
+--- /dev/null
++++ b/sandstone/ged/tests/consumers.cpp
+@@ -0,0 +1,81 @@
++#include <ged/GED.hpp>
++#include <cassert>
++#include <array>
++#include <filesystem>
++#include <iostream>
++#ifdef GED_TEST_SANDSLAB
++#include <ged/sandslab.hpp>
++#endif
++#ifdef GED_TEST_SANDAS
++#include <ged/sandas.hpp>
++#endif
++#ifdef GED_TEST_OBJCHAIN
++#include <ged/objchain.hpp>
++#endif
++int main(int argc,char** argv){
++    assert(argc==3);
++    const auto archml=std::filesystem::path(argv[1]);
++    const auto isa=std::filesystem::path(argv[2]);
++    ged::Runtime runtime;
++    auto p=edir::reference_profile("rv64-mini");runtime.install(p);
++    auto s=runtime.open(p.name);
++    std::array<uint64_t,3> args{1,2,3};
++    auto a=s.encode("rv64.add",args);assert(a);
++#ifdef GED_TEST_SANDSLAB
++    {
++        auto imported=std::make_shared<const ged::ImportedProfile>(
++            ged::ImportedProfile::load(ged::Source::simple_isa,isa/"riscv64.isa"));
++        auto session=imported->install(runtime);
++        auto native=sandslab::isa::load_file(isa/"riscv64.isa");
++        sandslab::Program original(native),ged_program(native);
++        ged_program.binary_encoder(ged::sandslab_encoder(imported,session));
++        for(auto* prog:{&original,&ged_program}) {
++            prog->emit("add",{{"rd","x1"},{"rs1","x2"},{"rs2","x3"}});
++            prog->emit(sandslab::Instruction{"beq",{{"rs1","x1"},{"rs2","x2"}}},
++                       {{"offset","done",sandslab::RelativeBase::instruction,0,1}});
++            prog->label("done");
++            prog->emit("add",{{"rd","x1"},{"rs1","x2"},{"rs2","x3"}});
++        }
++        auto x=original.compile(),y=ged_program.compile();
++        assert(x.bytes==y.bytes&&x.labels==y.labels&&x.assembly==y.assembly&&y.bytes.size()==12);
++        std::cout<<"SandSLAB 3 checked instructions with branch fixup\n";
++    }
++#endif
++#ifdef GED_TEST_SANDAS
++    {
++        sandstone_asm_t* raw=nullptr;char e[512]{};
++        assert(!sandstone_asm_new_archml(&raw,(archml/"riscv64.am").c_str(),e,sizeof e));
++        std::unique_ptr<sandstone_asm_t,decltype(&sandstone_asm_free)> assembly(raw,sandstone_asm_free);
++        {
++            ged::SandASDirective directive(raw,s);
++            assert(!sandstone_asm_assemble_string(raw,".text\n.ged rv64.add, 1, 2, 3\n","ged-test.s"));
++            size_t n=0;const uint8_t* bytes=nullptr;assert(!sandstone_asm_flat_image(raw,&bytes,&n));
++            assert(n==a.bytes.size()&&std::equal(a.bytes.begin(),a.bytes.end(),bytes));
++            assert(sandstone_asm_assemble_string(raw,".ged rv64.add, bogus, 2, 3\n","bad.s"));
++        }
++        assert(sandstone_asm_assemble_string(raw,".ged rv64.add, 1, 2, 3\n","unregistered.s"));
++        std::cout<<"SandAS SDK directive emission and failure cases\n";
++    }
++#endif
++#ifdef GED_TEST_OBJCHAIN
++    {
++        ObjChainError error{};auto o=objchain_object_create(EM_RISCV,0,&error);assert(o);
++        std::unique_ptr<ObjChainObject,decltype(&objchain_object_destroy)> object(o,objchain_object_destroy);
++        uint32_t section;assert(!objchain_section_create(o,".text",SHT_PROGBITS,SHF_ALLOC|SHF_EXECINSTR,4,&section,&error));
++        assert(!ged::append_instruction(o,section,s,a,&error));
++        std::vector<edir::Binding> b{uint64_t(1),uint64_t(2),edir::Symbol{"target",0}};
++        auto f=s.encode_symbolic("rv64.beq",b);assert(f&&f.fixups.size()==1);
++        assert(ged::append_instruction(o,section,s,f,&error));
++        assert(!ged::append_resolved(o,section,s,f,b,0x1004,[](auto name)->std::optional<uint64_t>{return name=="target"?std::optional<uint64_t>{0x100c}:std::nullopt;},&error));
++        ObjChainSectionInfo info{};assert(!objchain_section_get(o,section,&info)&&info.size==8);
++        assert(std::equal(a.bytes.begin(),a.bytes.end(),info.data));
++        auto branch=s.decode({info.data+4,4});assert(branch&&branch.operands[2]==8);
++        assert(!objchain_object_validate(o,&error));
++        auto path=std::filesystem::temp_directory_path()/"ged-consumer-rv64.o";
++        assert(!objchain_object_write(o,path.c_str(),&error));
++        auto read=objchain_object_read(path.c_str(),&error);assert(read);
++        objchain_object_destroy(read);std::filesystem::remove(path);
++        std::cout<<"ObjChain ELF object with resolved GED fixup\n";
++    }
++#endif
++}

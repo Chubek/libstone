@@ -1,0 +1,10 @@
+Internal ctest changing into directory: /tmp/ged-installed-examples
+Test project /tmp/ged-installed-examples
+    Start 1: embed-c
+1/2 Test #1: embed-c ..........................   Passed    0.02 sec
+    Start 2: embed-cxx
+2/2 Test #2: embed-cxx ........................   Passed    0.01 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =   0.03 sec

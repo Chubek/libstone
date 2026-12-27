@@ -18,6 +18,7 @@ struct CacheStats { std::uint64_t hits=0, misses=0, evictions=0; std::size_t ent
 struct Provider {
     virtual ~Provider()=default;
     // Explicit, trusted external codec. Implementations must be thread safe.
+    // Successful encodings and consumed decode bytes must match any fixed prefix.
     virtual EncodeResult encode(const Profile&,const Context&,const edir::Form&,
                                 std::span<const std::uint64_t>) const=0;
     virtual DecodeResult decode(const Profile&,const Context&,const edir::Form&,

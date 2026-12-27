@@ -1,0 +1,329 @@
+From 7ee062f76c08b4f1ada399e682857abcb2e07dc3 Mon Sep 17 00:00:00 2001
+From: Jeeves <jeeves@assistant.invalid>
+Date: Sun, 27 Dec 2026 16:13:19 +0200
+Subject: [PATCH 06/12] GED: direct SandAS directive, SandSLAB binary encoder
+ and checked ObjChain handoff
+
+---
+ sandstone/CMakeLists.txt               |  7 ++-
+ sandstone/ged/include/ged/objchain.hpp | 38 +++++++++++++++++
+ sandstone/ged/include/ged/sandas.hpp   | 59 ++++++++++++++++++++++++++
+ sandstone/ged/include/ged/sandslab.hpp | 43 +++++++++++++++++++
+ sandstone/ged/src/adapters.cpp         |  2 +
+ sandstone/ged/tests/adapters.cpp       |  4 +-
+ sandstone/ged/tools/ged.cpp            | 12 +++---
+ sandstone/sandslab/SandSLAB.hpp        | 16 ++++++-
+ 8 files changed, 169 insertions(+), 12 deletions(-)
+ create mode 100644 sandstone/ged/include/ged/objchain.hpp
+ create mode 100644 sandstone/ged/include/ged/sandas.hpp
+ create mode 100644 sandstone/ged/include/ged/sandslab.hpp
+
+diff --git a/sandstone/CMakeLists.txt b/sandstone/CMakeLists.txt
+index 20d9042..caddad8 100644
+--- a/sandstone/CMakeLists.txt
++++ b/sandstone/CMakeLists.txt
+@@ -49,10 +49,6 @@ if(SANDSTONE_BUILD_ARCHML AND NOT TARGET Sandstone::ArchML)
+   add_subdirectory(archml)
+ endif()
+ 
+-if(SANDSTONE_BUILD_GED)
+-  add_subdirectory(ged)
+-endif()
+-
+ # ---- core databank library ----
+ include(cmake/SandASSources.cmake)
+ add_library(sandstone STATIC ${sandstone_reader_sources})
+@@ -113,6 +109,9 @@ endif()
+ if(SANDSTONE_BUILD_ASSEMBLER)
+   add_subdirectory(assembler)
+ endif()
++if(SANDSTONE_BUILD_GED)
++  add_subdirectory(ged)
++endif()
+ install(EXPORT SandstoneTargets NAMESPACE Sandstone:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Sandstone)
+ configure_package_config_file(cmake/SandstoneConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/SandstoneConfig.cmake"
+   INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Sandstone)
+diff --git a/sandstone/ged/include/ged/objchain.hpp b/sandstone/ged/include/ged/objchain.hpp
+new file mode 100644
+index 0000000..f4bb488
+--- /dev/null
++++ b/sandstone/ged/include/ged/objchain.hpp
+@@ -0,0 +1,38 @@
++#ifndef SANDSTONE_GED_OBJCHAIN_HPP
++#define SANDSTONE_GED_OBJCHAIN_HPP
++#include <ged/runtime.hpp>
++#if __has_include(<objchain/objchain_sdk.h>)
++#include <objchain/objchain_sdk.h>
++#else
++#include <objchain_sdk.h>
++#endif
++#include <cstdio>
++namespace ged {
++// Only the verified, standalone concrete-instruction boundary is bridged.
++// ObjChain retains ownership of ELF sections, relocations and layout.
++inline int append_instruction(ObjChainObject* object,uint32_t section,const Session& session,
++                              const EncodeResult& artifact,ObjChainError* error=nullptr){
++    auto fail=[&](const char* msg){if(error)std::snprintf(error->message,sizeof(error->message),"%s",msg);return -1;};
++    if(!object||!artifact||!artifact.fixups.empty()||artifact.bytes.empty())return fail("GED requires resolved instruction");
++    ObjChainTarget target{};if(objchain_object_target(object,&target,nullptr))return fail("unknown ObjChain target");
++    auto& arch=session.profile().architecture;
++    bool match=(target.machine==EM_RISCV&&arch=="riscv64")||(target.machine==EM_AARCH64&&arch=="aarch64")||
++               (target.machine==EM_X86_64&&(arch=="x86_64"||arch=="amd64"||arch=="x86-64"));
++    if(!match||target.bits!=64||session.profile().byte_order!=edir::ByteOrder::little)
++        return fail("GED profile and ELF target differ");
++    auto d=session.decode(artifact.bytes);
++    auto* f=edir::find_form(session.profile(),artifact.form_id);
++    if(!f||!d||d.consumed!=artifact.bytes.size()||!d.lookahead.empty()||
++       d.form_id!=(f->alias_of.empty()?f->id:f->alias_of))
++        return fail("GED artifact does not decode as declared");
++    return objchain_section_append(object,section,artifact.bytes.data(),artifact.bytes.size(),error);
++}
++inline int append_resolved(ObjChainObject* object,uint32_t section,const Session& session,
++                           const EncodeResult& artifact,std::span<const Binding> bindings,
++                           uint64_t instruction_address,const edir::SymbolResolver& resolver,
++                           ObjChainError* error=nullptr) {
++    auto r=session.relocate(artifact,bindings,instruction_address,resolver);
++    return append_instruction(object,section,session,r,error);
++}
++}
++#endif
+diff --git a/sandstone/ged/include/ged/sandas.hpp b/sandstone/ged/include/ged/sandas.hpp
+new file mode 100644
+index 0000000..bacb39a
+--- /dev/null
++++ b/sandstone/ged/include/ged/sandas.hpp
+@@ -0,0 +1,59 @@
++#ifndef SANDSTONE_GED_SANDAS_HPP
++#define SANDSTONE_GED_SANDAS_HPP
++#include <ged/runtime.hpp>
++#if __has_include(<sandstone/sdk.h>)
++#include <sandstone/sdk.h>
++#else
++#include <sdk.h>
++#endif
++#include <charconv>
++#include <cstdio>
++namespace ged {
++// SandAS owns assembly and layout. The directive encodes exactly one
++// concrete EDIR form, then injects checked .byte statements via its SDK.
++// The assembler must outlive this noncopyable binding.
++class SandASDirective {
++    sandstone_asm_t* assembler_;
++    Session session_;
++    std::string name_;
++    static int invoke(void* user,const char* arguments,sandstone_source_sink emit,void* sink,char* error,size_t size) noexcept {
++        try {
++            auto& self=*static_cast<SandASDirective*>(user);
++            std::string_view input(arguments?arguments:"");
++            auto trim=[](std::string_view s){while(!s.empty()&&(s.front()==' '||s.front()=='\t'))s.remove_prefix(1);
++                while(!s.empty()&&(s.back()==' '||s.back()=='\t'))s.remove_suffix(1);return s;};
++            auto sep=input.find(',');auto form=trim(input.substr(0,sep));
++            if(form.empty())throw std::invalid_argument("GED expects form[,integer...]");
++            std::vector<uint64_t> args;
++            while(sep!=input.npos){
++                input.remove_prefix(sep+1);sep=input.find(',');auto value=trim(input.substr(0,sep));
++                bool negative=value.starts_with('-');if(negative)value.remove_prefix(1);
++                int base=10;if(value.starts_with("0x")){value.remove_prefix(2);base=16;}
++                uint64_t n=0;auto [end,ec]=std::from_chars(value.data(),value.data()+value.size(),n,base);
++                if(value.empty()||ec!=std::errc{}||end!=value.data()+value.size()||(negative&&n>uint64_t(INT64_MAX)+1))
++                    throw std::invalid_argument("GED operand is not a literal integer");
++                args.push_back(negative?uint64_t(0)-n:n);
++            }
++            auto r=self.session_.encode(form,args);
++            if(!r||!r.fixups.empty())throw std::runtime_error(r.message.empty()?"GED encode failed":r.message);
++            // Reject forms whose emitted bytes cannot stand on their own.
++            auto d=self.session_.decode(r.bytes);
++            if(!d||d.consumed!=r.bytes.size()||!d.lookahead.empty())throw std::runtime_error("GED form not standalone");
++            std::string text=".byte ";
++            for(size_t i=0;i<r.bytes.size();++i){if(i)text+=", ";text+=std::to_string(r.bytes[i]);}
++            text+='\n';return emit(sink,text.data(),text.size());
++        }catch(const std::exception& e){if(error&&size)std::snprintf(error,size,"%s",e.what());return -1;}
++        catch(...){if(error&&size)std::snprintf(error,size,"GED provider failure");return -1;}
++    }
++public:
++    SandASDirective(sandstone_asm_t* assembler,Session session,std::string name=".ged")
++        :assembler_(assembler),session_(std::move(session)),name_(std::move(name)) {
++        if(!assembler_||sandstone_asm_register_directive(assembler_,name_.c_str(),invoke,this))
++            throw std::invalid_argument("could not register GED SandAS directive");
++    }
++    SandASDirective(const SandASDirective&)=delete;
++    SandASDirective& operator=(const SandASDirective&)=delete;
++    ~SandASDirective(){if(assembler_)sandstone_asm_unregister_directive(assembler_,name_.c_str());}
++};
++}
++#endif
+diff --git a/sandstone/ged/include/ged/sandslab.hpp b/sandstone/ged/include/ged/sandslab.hpp
+new file mode 100644
+index 0000000..ca34ff3
+--- /dev/null
++++ b/sandstone/ged/include/ged/sandslab.hpp
+@@ -0,0 +1,43 @@
++#ifndef SANDSTONE_GED_SANDSLAB_HPP
++#define SANDSTONE_GED_SANDSLAB_HPP
++#include <ged/adapters.hpp>
++#if __has_include(<sandslab/SandSLAB.hpp>)
++#include <sandslab/SandSLAB.hpp>
++#else
++#include <SandSLAB.hpp>
++#endif
++namespace ged {
++// Adapt named scalar operands on a SimpleISA program. Memory addressing
++// normalization is architecture-specific; use ImportedProfile::encode with
++// explicit expanded components for such forms instead of guessing here.
++inline sandslab::Program::BinaryEncoder sandslab_encoder(
++    std::shared_ptr<const ImportedProfile> imported,Session session) {
++    if(!imported||session.profile()!=imported->metadata().profile)
++        throw std::invalid_argument("GED SandSLAB profile mismatch");
++    return [p=std::move(imported),s=std::move(session)](
++        const sandslab::isa::ISA& target,const std::string& op,const sandslab::Operands& args) {
++        if(target.name!=s.profile().architecture)throw sandslab::Error("GED architecture mismatch");
++        NamedOperands named;
++        auto& operation=target.operation(op);
++        if(operation.operands.size()!=args.size())throw sandslab::Error("GED operand count mismatch");
++        for(auto& [key,kind]:operation.operands) {
++            auto it=args.find(key);
++            if(it==args.end())throw sandslab::Error("missing GED operand: "+key);
++            auto& data=it->second.data;
++            if(kind=="mem")throw sandslab::Error("GED SandSLAB bridge requires explicit memory components");
++            if(auto text=std::get_if<std::string>(&data)){
++                if(kind=="imm"||kind=="rel")throw sandslab::Error("GED integer operand required");
++                auto& reg=target.reg(*text);
++                if(reg.regclass!=kind)throw sandslab::Error("GED register class mismatch");
++                named.emplace(key,reg.number);
++            }else if(auto signed_value=std::get_if<std::int64_t>(&data)){
++                named.emplace(key,static_cast<std::uint64_t>(*signed_value));
++            }else named.emplace(key,std::get<std::uint64_t>(data));
++        }
++        auto result=p->encode(s,operation.name,named);
++        if(!result)throw sandslab::Error("GED "+operation.name+": "+result.message);
++        return result.bytes;
++    };
++}
++}
++#endif
+diff --git a/sandstone/ged/src/adapters.cpp b/sandstone/ged/src/adapters.cpp
+index 094f122..f4dd193 100644
+--- a/sandstone/ged/src/adapters.cpp
++++ b/sandstone/ged/src/adapters.cpp
+@@ -7,6 +7,8 @@ ImportedProfile ImportedProfile::load(Source s,const std::filesystem::path& p,ed
+     return ImportedProfile(s==Source::archml?edir::adapters::import_archml(p,o):edir::adapters::import_simple_isa(p,o));
+ }
+ Session ImportedProfile::install(Runtime& r,Context c,bool replace)const{
++    std::string error;
++    if(!edir::resolve_context(import_.profile,c,&error))throw std::invalid_argument(error);
+     r.install(import_.profile,replace);return r.open(import_.profile.name,std::move(c));
+ }
+ EncodeResult ImportedProfile::encode(const Session& s,std::string_view source,const NamedOperands& named)const{
+diff --git a/sandstone/ged/tests/adapters.cpp b/sandstone/ged/tests/adapters.cpp
+index bfdcae3..990c5db 100644
+--- a/sandstone/ged/tests/adapters.cpp
++++ b/sandstone/ged/tests/adapters.cpp
+@@ -8,7 +8,9 @@ int main(int argc,char** argv){
+         for(const auto& item:std::filesystem::directory_iterator(dir)){
+             if(item.path().extension()!=ext||item.path().filename()=="README.md.isa"||item.path().filename()=="banks.am")continue;
+             auto p=ged::ImportedProfile::load(kind,item.path());
+-            ged::Runtime r;auto s=p.install(r);
++            ged::Runtime r;ged::Context ctx;
++            if(p.metadata().profile.default_mode.empty()&&!p.metadata().profile.modes.empty())ctx.mode=p.metadata().profile.modes.front();
++            auto s=p.install(r,ctx);
+             assert(s.profile().forms.size()==p.metadata().profile.forms.size());
+             ++count;
+         }
+diff --git a/sandstone/ged/tools/ged.cpp b/sandstone/ged/tools/ged.cpp
+index a8acbcf..bd127d2 100644
+--- a/sandstone/ged/tools/ged.cpp
++++ b/sandstone/ged/tools/ged.cpp
+@@ -26,7 +26,8 @@ void decoded(const ged::DecodeResult& r){
+ }
+ void encoded(const ged::EncodeResult& r){
+     if(!r)throw std::runtime_error(std::string(edir::status_name(r.status))+": "+r.message);
+-    if(!r.fixups.empty())throw std::runtime_error("unresolved fixups");hex(r.bytes);
++    if(!r.fixups.empty())throw std::runtime_error("unresolved fixups");
++    hex(r.bytes);
+ }
+ void usage(){
+     std::cerr<<"ged [--mode MODE] [--feature FEATURE] [--no-defaults] [--cache N] COMMAND PROFILE ...\n"
+@@ -55,7 +56,7 @@ int main(int argc,char** argv){
+ #ifdef GED_HAVE_ADAPTERS
+             auto kind=get();auto source=get();auto dest=get();
+             if(kind!="archml"&&kind!="isa")throw std::invalid_argument("bad import type");
+-            bool binary=i<argc&&get()=="--binary";if(i!=argc)throw std::invalid_argument("unexpected import argument");
++            bool binary=false;if(i<argc){if(get()!="--binary")throw std::invalid_argument("unknown import option");binary=true;}if(i!=argc)throw std::invalid_argument("unexpected import argument");
+             auto p=ged::ImportedProfile::load(kind=="archml"?ged::Source::archml:ged::Source::simple_isa,source);
+             auto& m=p.metadata();edir::save_profile(dest,m.profile,binary);
+             std::cerr<<m.codec_count()<<" codec, "<<m.external_count()<<" external, "<<m.metadata_count()<<" metadata forms\n";return 0;
+@@ -74,13 +75,14 @@ int main(int argc,char** argv){
+             encoded(cmd=="encode"?s.encode(id,v):s.encode_mnemonic(id,v));
+         }else if(cmd=="decode"){decoded(s.decode(unhex(get())));}
+         else if(cmd=="reencode"){
+-            auto d=s.decode(unhex(get()));auto mode=get();if(mode!="exact"&&mode!="canonical")throw std::invalid_argument("bad reencode mode");
+-            if(!d||!d.lookahead.empty())throw std::invalid_argument("not a standalone instruction");
++            auto bytes=unhex(get());auto d=s.decode(bytes);auto mode=get();if(mode!="exact"&&mode!="canonical")throw std::invalid_argument("bad reencode mode");
++            if(!d||!d.lookahead.empty()||d.consumed!=bytes.size())throw std::invalid_argument("not a standalone instruction");
+             encoded(mode=="exact"?s.exact(d):s.canonical(d));
+         }else if(cmd=="relocate"){
+             auto id=get();auto address=number(get());std::vector<edir::Binding> bindings;edir::SymbolTable symbols;
+             while(i<argc&&std::string_view(argv[i])!="--"){auto v=get();if(v.starts_with('@'))bindings.emplace_back(edir::Symbol{std::string(v.substr(1)),0});else bindings.emplace_back(number(v));}
+-            if(i<argc)++i;while(i<argc){auto v=get();auto eq=v.find('=');if(eq==v.npos||eq==0||!symbols.emplace(std::string(v.substr(0,eq)),number(v.substr(eq+1))).second)throw std::invalid_argument("bad/duplicate symbol");}
++            if(i<argc)++i;
++            while(i<argc){auto v=get();auto eq=v.find('=');if(eq==v.npos||eq==0||!symbols.emplace(std::string(v.substr(0,eq)),number(v.substr(eq+1))).second)throw std::invalid_argument("bad/duplicate symbol");}
+             auto artifact=s.encode_symbolic(id,bindings);if(!artifact)throw std::runtime_error(artifact.message);
+             encoded(s.relocate(artifact,bindings,address,[&](std::string_view key)->std::optional<uint64_t>{auto it=symbols.find(key);return it==symbols.end()?std::nullopt:std::optional<uint64_t>(it->second);}));
+         }else if(cmd=="stream"){
+diff --git a/sandstone/sandslab/SandSLAB.hpp b/sandstone/sandslab/SandSLAB.hpp
+index da6a0e0..ee43cf8 100644
+--- a/sandstone/sandslab/SandSLAB.hpp
++++ b/sandstone/sandslab/SandSLAB.hpp
+@@ -4,6 +4,7 @@
+ #include "DSLtk.hpp"
+ 
+ #include <memory>
++#include <functional>
+ 
+ namespace sandslab {
+ namespace isa = qarch::simple_isa;
+@@ -43,8 +44,16 @@ struct Code {
+ };
+ 
+ class Program : public dsl::DSL<Program, dsl::Pipeline> {
++public:
++    using BinaryEncoder = std::function<std::vector<std::uint8_t>(
++        const isa::ISA&, const std::string&, const Operands&)>;
++private:
+     std::shared_ptr<const isa::ISA> target_;
+     std::vector<Node> nodes_;
++    BinaryEncoder encoder_;
++    std::vector<std::uint8_t> encode(const std::string& operation,const Operands& operands) const {
++        return encoder_?encoder_(target(),operation,operands):target().encode(operation,operands);
++    }
+ 
+     static void check_label(const std::string &name) {
+         if (name.empty() || !(std::isalpha(static_cast<unsigned char>(name[0])) || name[0] == '_'))
+@@ -56,6 +65,9 @@ class Program : public dsl::DSL<Program, dsl::Pipeline> {
+ public:
+     explicit Program(isa::ISA target)
+         : target_(std::make_shared<const isa::ISA>(std::move(target))) {}
++    // Set before compilation; the injected engine must preserve source operand
++    // semantics and stable widths for fixups. Text rendering remains SimpleISA.
++    Program& binary_encoder(BinaryEncoder encoder) {encoder_=std::move(encoder);return *this;}
+     const isa::ISA &target() const { return *target_; }
+     const std::vector<Node> &nodes() const { return nodes_; }
+ 
+@@ -119,7 +131,7 @@ public:
+                 const auto &op = target().operation(e.instruction.operation);
+                 if (!e.fixups.empty() && target().encodings.at(op.encoding).width == isa::Width::stream)
+                     throw Error("stream fixups require relaxation and are unsupported");
+-                auto bytes = target().encode(e.instruction.operation, e.instruction.operands);
++                auto bytes = encode(e.instruction.operation, e.instruction.operands);
+                 if (bytes.size() > std::size_t(INT64_MAX) - offset)
+                     throw Error("program too large");
+                 sizes.push_back(bytes.size());
+@@ -146,7 +158,7 @@ public:
+                 if (delta % fix.unit) throw Error("unaligned fixup: " + fix.label);
+                 args.insert_or_assign(fix.operand, delta / fix.unit);
+             }
+-            auto bytes = target().encode(e.instruction.operation, args);
++            auto bytes = encode(e.instruction.operation, args);
+             if (bytes.size() != sizes[i]) throw Error("fixup changed instruction size; relaxation required");
+             out.bytes.insert(out.bytes.end(), bytes.begin(), bytes.end());
+             out.assembly += target().render(e.instruction.operation, args) + "\n";

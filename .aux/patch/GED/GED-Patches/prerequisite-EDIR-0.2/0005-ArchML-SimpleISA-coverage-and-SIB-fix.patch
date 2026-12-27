@@ -1,0 +1,957 @@
+From 22edfedda4aa25454598ea28f09a0dfbbe18f308 Mon Sep 17 00:00:00 2001
+From: Libstone EDIR <edir@example.invalid>
+Date: Sun, 27 Dec 2026 15:12:45 +0200
+Subject: [PATCH 5/8] Expand reversible Sandstone profiles and correct x86 SIB
+ address encodings
+
+---
+ novostone/EDIR/adapters/archml.cpp        |  77 +++++++
+ novostone/EDIR/adapters/import_cli.cpp    |  11 +
+ novostone/EDIR/adapters/internal.hpp      |   9 +-
+ novostone/EDIR/adapters/simple_isa.cpp    | 234 +++++++++++++++++++---
+ novostone/EDIR/docs/SANDSTONE-ADAPTERS.md |  84 ++++++--
+ novostone/EDIR/include/edir/adapters.hpp  |   6 +
+ novostone/EDIR/tests/adapters.cpp         | 138 +++++++++++--
+ novostone/EDIR/tests/gnu_x86.py           |  46 +++++
+ sandstone/isa/simple_isa.hpp              |   9 +-
+ sandstone/isa/simple_isa.py               |  12 +-
+ 10 files changed, 553 insertions(+), 73 deletions(-)
+
+diff --git a/novostone/EDIR/adapters/archml.cpp b/novostone/EDIR/adapters/archml.cpp
+index c4f1f454b8632e07d9a8d082861cfb276ab7c2c3..3a27c8aa0fc20de73db65d069e47831405b650ba 100644
+--- a/novostone/EDIR/adapters/archml.cpp
++++ b/novostone/EDIR/adapters/archml.cpp
+@@ -38,6 +38,82 @@ std::vector<std::string> references(const arch::Node& rec,std::string_view prop,
+     }
+     return out;
+ }
++// Audit the five shipped fixed NOP specializations. A general byte overlap
++// is never an architectural alias. Only the known source operation, literal
++// P-code, exact mode/feature contract and exact singleton wire witness are
++// considered. Partition the generic form by first logical operand differing
++// from that witness, not by an implicit ranking.
++void partition_nop(ImportResult& out,const arch::Document& doc){
++    struct Rule{std::string_view arch,generic,pcode;Bytes bytes;};
++    const Rule rules[]{
++        {"loongarch64","andi","(pcode (write rd (bvand 64 (read rj) (read imm))))",{0,0,0x40,3}},
++        {"mips","sll","(pcode (write rd (bvshl 32 (read rt) (read shamt))))",{0,0,0,0}},
++        {"msp430","mov","(pcode (write dst (read src)))",{3,0x43}},
++        {"ppc64","ori","(pcode (write rd (bvor 64 (read ra) (read imm))))",{0x60,0,0,0}},
++        {"sparc","sethi","(pcode (write rd (bvshl 32 (read imm) (const 32 10))))",{1,0,0,0}}
++    };
++    auto& p=out.profile;
++    for(const auto& rule:rules){
++        if(p.architecture!=rule.arch||p.name!=rule.arch)continue;
++        auto it=std::find_if(p.forms.begin(),p.forms.end(),[&](const auto& f){return f.id==rule.generic;});
++        const auto* nop=find_form(p,"nop");
++        if(it==p.forms.end()||!nop||nop->availability!=Availability::codec||
++           it->availability!=Availability::codec||nop->fixed!=rule.bytes||
++           nop->mask!=Bytes(nop->fixed.size(),255)||!nop->operands.empty()||
++           nop->fixed.size()!=it->fixed.size()||nop->effects!=std::vector<std::string>{"pure"}||
++           it->effects!=nop->effects||it->modes!=nop->modes||
++           it->requires_features!=nop->requires_features||it->excludes_features!=nop->excludes_features)
++            continue;
++        const auto* generic=doc.find("instruction",rule.generic);
++        const auto* no=doc.find("instruction","nop");
++        if(!generic||!no||!generic->property("pcode")||!no->property("pcode")||
++           arch::format(*generic->property("pcode"))!=rule.pcode||
++           arch::format(*no->property("pcode"))!="(pcode (nop))")continue;
++        // The two records must actually agree on a single encodable witness.
++        std::vector<std::uint64_t> witness;
++        bool valid=true;
++        for(std::size_t k=0;k<it->fixed.size();++k)
++            if((nop->fixed[k]&it->mask[k])!=it->fixed[k])valid=false;
++        for(const auto& operand:it->operands){
++            std::uint64_t raw=0,logical=0;
++            if(operand.encoding!=OperandEncoding::bits||operand.slices.empty()){valid=false;break;}
++            for(const auto& slice:operand.slices)for(unsigned b=0;b<slice.width;++b){
++                const auto bit=static_cast<unsigned>(slice.wire_bit)+b;
++                if(nop->fixed[bit/8]&(1u<<(bit%8)))raw|=std::uint64_t{1}<<(slice.value_bit+b);
++            }
++            if(!unpack_operand(p,operand,raw,logical)){valid=false;break;}
++            witness.push_back(logical);
++        }
++        if(!valid||witness.empty()||doc.encode(rule.generic,witness)!=rule.bytes)continue;
++        // Pin the audited architectural specializations' operands as well.
++        // MSP430 MOV #0,R3 uses register encoding 3 on both operands; the
++        // other NOP specializations have all zero operands.
++        const auto expected=std::vector<std::uint64_t>(witness.size(),rule.arch=="msp430"?3u:0u);
++        if(witness!=expected)continue;
++        const Form original=*it;
++        std::vector<Form> variants;
++        for(std::size_t k=0;k<witness.size();++k){
++            Form variant=original;
++            for(std::size_t j=0;j<k;++j)variant.operands[j].constant=witness[j];
++            auto& operand=variant.operands[k];
++            if(operand.constant)continue;
++            operand.excluded.push_back(witness[k]);
++            if(variants.empty())variant.id=original.id;
++            else variant.id=original.id+".not_nop."+std::to_string(k);
++            variant.provenance+=":source="+original.id+":not-nop:"+std::to_string(k);
++            variants.push_back(std::move(variant));
++        }
++        if(variants.empty())continue;
++        *it=std::move(variants.front());
++        for(std::size_t k=1;k<variants.size();++k){
++            out.variants.push_back({variants[k].id,original.id});
++            p.forms.push_back(std::move(variants[k]));
++        }
++        out.notes.push_back({original.id,"canonical-specialization",
++            "audited fixed NOP singleton removed from generic operand domain; nop remains canonical"});
++    }
++}
++
+ }
+ ImportResult import_archml(const std::filesystem::path& path, ImportOptions options) {
+     const auto text=detail::read(path,options);
+@@ -132,6 +208,7 @@ ImportResult import_archml(const std::filesystem::path& path, ImportOptions opti
+             detail::unavailable(out,f,"register class or instruction length requires contextual interpretation","sandstone.archml");
+         p.forms.push_back(std::move(f));
+     }
++    if(options.overlap_policy==OverlapPolicy::reject_ambiguous)partition_nop(out,doc);
+     detail::finish(out,options,"sandstone.archml",true);
+     return out;
+ }
+diff --git a/novostone/EDIR/adapters/import_cli.cpp b/novostone/EDIR/adapters/import_cli.cpp
+index 76e4fbde42ff811edf65d887e47bd63602b08f5b..93f338d70c9b1c08acf12e7a7208f0e84bb13f3c 100644
+--- a/novostone/EDIR/adapters/import_cli.cpp
++++ b/novostone/EDIR/adapters/import_cli.cpp
+@@ -1,6 +1,8 @@
+ #include <edir/adapters.hpp>
+ #include <edir/serialization.hpp>
+ #include <iostream>
++#include <map>
++#include <set>
+ 
+ int main(int argc,char** argv){
+     try{
+@@ -23,6 +25,15 @@ int main(int argc,char** argv){
+         edir::save_profile(argv[3],result.profile,binary);
+         std::cerr<<result.profile.name<<": "<<result.codec_count()<<" codec, "
+                  <<result.external_count()<<" external, "<<result.metadata_count()<<" metadata-only forms\n";
++        std::map<std::string,std::string> source_ids;
++        for(const auto& variant:result.variants)source_ids.emplace(variant.form_id,variant.source_id);
++        std::set<std::string> sources,codec_sources;
++        for(const auto& form:result.profile.forms){
++            const auto sid=source_ids.contains(form.id)?source_ids.at(form.id):form.id;
++            sources.insert(sid);
++            if(form.availability==edir::Availability::codec)codec_sources.insert(sid);
++        }
++        std::cerr<<sources.size()<<" distinct source forms, "<<codec_sources.size()<<" with executable variants\n";
+         for(const auto& note:result.notes)std::cerr<<note.code<<" "<<note.form_id<<": "<<note.message<<'\n';
+     }catch(const std::exception& e){std::cerr<<"edir-import: "<<e.what()<<'\n';return 1;}
+ }
+diff --git a/novostone/EDIR/adapters/internal.hpp b/novostone/EDIR/adapters/internal.hpp
+index b69dabc0a9c8db5cfc08ad9cd059c31a7c042e64..184ddd29c956fc33b5a644e934b18d684043a19e 100644
+--- a/novostone/EDIR/adapters/internal.hpp
++++ b/novostone/EDIR/adapters/internal.hpp
+@@ -83,10 +83,10 @@ inline void finish(ImportResult& out, const ImportOptions& opt,
+     // Demote all potentially conflicting forms in the default strict policy.
+     for(std::size_t i=0;i<p.forms.size();++i){
+         auto& a=p.forms[i];
+-        if(a.availability!=Availability::codec)continue;
++        if(a.availability!=Availability::codec||!a.alias_of.empty())continue;
+         for(std::size_t j=i+1;j<p.forms.size();++j){
+             auto& b=p.forms[j];
+-            if(b.availability!=Availability::codec)continue;
++            if(b.availability!=Availability::codec||!b.alias_of.empty())continue;
+             bool compatible=true;
+             for(std::size_t k=0;k<std::min(a.fixed.size(),b.fixed.size());++k)
+                 if(((a.fixed[k]^b.fixed[k])&a.mask[k]&b.mask[k])!=0){compatible=false;break;}
+@@ -109,6 +109,11 @@ inline void finish(ImportResult& out, const ImportOptions& opt,
+             if(conflicts[i])unavailable(out,p.forms[i],"potential overlapping wire predicates; explicit disambiguation required",
+                                       std::string(external));
+     }
++    for(auto& f:p.forms)if(!f.alias_of.empty()){
++        const auto* canonical=find_form(p,f.alias_of);
++        if(!canonical||canonical->availability!=Availability::codec)
++            unavailable(out,f,"canonical alias target has ambiguous wire predicates",std::string(external));
++    }
+     std::size_t max=1;
+     for(const auto& f:p.forms)
+         if(f.availability==Availability::codec)max=std::max(max,maximum_length(f));
+diff --git a/novostone/EDIR/adapters/simple_isa.cpp b/novostone/EDIR/adapters/simple_isa.cpp
+index 1c1216ccc4da9465e085f6f66be00ab5c0401b35..c4e72de5c960db3232679d779973c2cdd936a3a4 100644
+--- a/novostone/EDIR/adapters/simple_isa.cpp
++++ b/novostone/EDIR/adapters/simple_isa.cpp
+@@ -144,6 +144,12 @@ void stream(Form& f,const Profile& p,const si::ISA& isa,const si::Operation& op,
+             auto operand=make_op(p,isa,op,arg,found->second,bits,type=="sleb");
+             if(is_leb){
+                 seen_tail=true;operand.encoding=type=="sleb"?OperandEncoding::sleb:OperandEncoding::uleb;
++                // Wasm permits redundant groups within the declared integer
++                // width. Only explicit 32/64-bit tails get this policy;
++                // unspecified block types and arbitrary stream recipes
++                // keep their prior canonical-only source contract.
++                if(isa.name=="wasm"&&enc.directives.contains("leb_bits")&&(limit==32||limit==64))
++                    operand.leb_policy=LebPolicy::padded;
+                 tail_order.push_back(arg);
+             }else{
+                 if(seen_tail)throw std::invalid_argument("fixed field after variable stream tail");
+@@ -172,54 +178,140 @@ void stream(Form& f,const Profile& p,const si::ISA& isa,const si::Operation& op,
+     }
+     if(tail_order!=declared_tails)throw std::invalid_argument("stream tail order differs from declared operand order");
+ }
+-void x86(Form& f,const Profile& p,const si::ISA& isa,const si::Operation& op,const si::Encoding& enc){
++struct AddressShape {
++    std::string name;
++    unsigned mod=3;
++    bool base=false,index=false,sib=false,rip=false;
++    // 0=any, 1=base low bits !=5, 2=base low bits ==5.
++    unsigned base_five=0;
++    bool zero_disp=false;
++    unsigned disp_bits=0;
++};
++std::vector<AddressShape> x86_shapes(bool memory){
++    if(!memory)return {{"register"}};
++    std::vector<AddressShape> shapes;
++    const auto add=[&](std::string prefix,bool sib,bool index){
++        shapes.push_back({prefix+".d0",0,true,index,sib,false,1,true,0});
++        shapes.push_back({prefix+".d8",1,true,index,sib,false,1,false,8});
++        // Only rbp/r13 require a zero-valued displacement; base-only SIB
++        // does not use this case (rsp/r12 never have base low bits ==5).
++        if(!sib||index)
++            shapes.push_back({prefix+".d8.bp",1,true,index,sib,false,2,true,8});
++        shapes.push_back({prefix+".d32",2,true,index,sib,false,0,false,32});
++    };
++    add("base",false,false);
++    add("sib",true,false);
++    add("indexed",true,true);
++    shapes.push_back({"index.d32",0,false,true,true,false,0,false,32});
++    // RIP-relative is always a signed disp32, including zero.
++    shapes.push_back({"rip.d32",0,false,false,false,true,0,false,32});
++    return shapes;
++}
++// Each optional REX variant encodes either all-low registers without REX,
++// or the disjoint case in which its first high register is field N.
++// REX.W is mandatory and allows every high/low combination.
++std::optional<Form> x86_variant(Form f,const Profile& p,const si::ISA& isa,
++    const si::Operation& op,const si::Encoding& enc,const AddressShape& shape,
++    std::string_view mem_name,int first_high,bool rex_w) {
+     const auto modrm=si::detail::directive(enc,"modrm");
+     const auto opreg=si::detail::directive(enc,"opreg");
+-    const bool rex_w=si::detail::directive(enc,"rex_w")=="1";
+-    if(!modrm.empty()&&!opreg.empty())throw std::invalid_argument("combined opcode/register and ModR/M requires context");
++    const auto names=si::detail::split(modrm,',');
++    const bool memory=!mem_name.empty();
++    const bool rex=rex_w||first_high>=0;
+     if(auto pref=si::detail::directive(enc,"prefix");!pref.empty())
+         for(auto s:si::detail::split(pref,','))f.fixed.push_back(static_cast<std::uint8_t>(si::detail::number(s)));
+     const auto rex_at=static_cast<unsigned>(f.fixed.size())*8;
+-    if(rex_w)f.fixed.push_back(0x48);
++    if(rex)f.fixed.push_back(rex_w?0x48:0x40);
+     const auto opcode=si::detail::number(si::detail::directive(enc,"opcode"));
+-    if(!opreg.empty()&&(!rex_w||(opcode&7u)))throw std::invalid_argument("variable REX/opcode-register encoding requires context");
++    if(!opreg.empty()&&(opcode&7u))throw std::invalid_argument("unaligned opcode-register base");
+     const unsigned op_bytes=opcode>0xffffff?4:opcode>0xffff?3:opcode>255?2:1;
+     detail::append(f.fixed,opcode,op_bytes,ByteOrder::big);
+     const auto op_at=(static_cast<unsigned>(f.fixed.size())-1)*8;
+     const auto mod_at=static_cast<unsigned>(f.fixed.size())*8;
+     if(!modrm.empty()){
+-        if(!rex_w)throw std::invalid_argument("variable REX/ModR/M encoding requires context");
+-        f.fixed.push_back(0xc0);
++        const unsigned rm=memory?(shape.sib?4u:shape.rip?5u:0u):0u;
++        f.fixed.push_back(static_cast<std::uint8_t>((shape.mod<<6)|rm));
+     }
++    const auto sib_at=static_cast<unsigned>(f.fixed.size())*8;
++    if(shape.sib)f.fixed.push_back(static_cast<std::uint8_t>((shape.index?0u:4u<<3)|(shape.base?0u:5u)));
+     f.mask=Bytes(f.fixed.size(),255);
+     std::map<std::string,Operand> operands;
++    std::vector<Operand> components;
++    int reg_field=0;
++    bool empty_domain=false;
+     auto create=[&](const std::string& n,unsigned bits,bool sign){
+         if(operands.contains(n))throw std::invalid_argument("multiple wire sources for operand "+n);
+-        const auto k=si::detail::kind_of(op,n);
+-        if(k.empty())throw std::invalid_argument("unknown source operand");
+-        return make_op(p,isa,op,n,k,bits,sign);
++        return make_op(p,isa,op,n,si::detail::kind_of(op,n),bits,sign);
+     };
++    auto bind_reg=[&](Operand operand,unsigned low,unsigned high,auto constraint){
++        const int field=reg_field++;
++        std::erase_if(operand.allowed,[&](std::uint64_t value){
++            if(!constraint(value))return true;
++            if(rex_w||first_high<0)return false;
++            return field<first_high?value>=8:field==first_high?value<8:false;
++        });
++        if(operand.allowed.empty())empty_domain=true;
++        for(unsigned b=0;b<3;++b)detail::bitmaps(f,operand,low+b,b);
++        if(rex)detail::bitmaps(f,operand,rex_at+high,3);
++        return operand;
++    };
++    const auto unrestricted=[](std::uint64_t){return true;};
+     if(!opreg.empty()){
+         const auto kind=si::detail::kind_of(op,opreg);
+-        if(kind!="GPR"&&kind!="FPR")
+-            throw std::invalid_argument("opcode-register source is not a register");
+-        auto operand=create(opreg,4,false);
+-        for(unsigned b=0;b<3;++b)detail::bitmaps(f,operand,op_at+b,b);
+-        detail::bitmaps(f,operand,rex_at,3);
+-        operands.emplace(opreg,std::move(operand));
++        if(kind!="GPR"&&kind!="FPR")throw std::invalid_argument("opcode-register source is not a register");
++        operands.emplace(opreg,bind_reg(create(opreg,rex?4:3,false),op_at,0,unrestricted));
+     }
+     if(!modrm.empty()){
+-        auto names=si::detail::split(modrm,',');
+         if(names.size()!=2||names[0]==names[1])throw std::invalid_argument("repeated ModR/M source");
+         const bool selector=si::detail::kind_of(op,names[0])=="imm";
+-        auto reg=create(names[0],selector?3:4,false);
+-        if(selector)reg.kind=OperandKind::selector;
+-        auto rm=create(names[1],4,false);
+-        for(unsigned b=0;b<3;++b){detail::bitmaps(f,reg,mod_at+3+b,b);detail::bitmaps(f,rm,mod_at+b,b);}
+-        if(!selector)detail::bitmaps(f,reg,rex_at+2,3);
+-        detail::bitmaps(f,rm,rex_at,3);
+-        operands.emplace(names[0],std::move(reg));operands.emplace(names[1],std::move(rm));
++        auto reg=create(names[0],selector||!rex?3:4,false);
++        if(selector){
++            reg.kind=OperandKind::selector;
++            for(unsigned b=0;b<3;++b)detail::bitmaps(f,reg,mod_at+3+b,b);
++        }else reg=bind_reg(std::move(reg),mod_at+3,2,unrestricted);
++        operands.emplace(names[0],std::move(reg));
++        if(!memory)operands.emplace(names[1],bind_reg(create(names[1],rex?4:3,false),mod_at,0,unrestricted));
++        else {
++            auto component=[&](const std::string& suffix){
++                auto o=make_op(p,isa,op,std::string(mem_name)+"."+suffix,"GPR",rex?4:3,false);
++                o.kind=OperandKind::memory_component;return o;
++            };
++            if(shape.base){
++                auto base=bind_reg(component("base"),shape.sib?sib_at:mod_at,0,[&](auto n){
++                    const auto low=n&7;
++                    if(!shape.sib&&low==4)return false;
++                    if(shape.sib&&!shape.index&&low!=4)return false;
++                    if(shape.base_five==1&&low==5)return false;
++                    if(shape.base_five==2&&low!=5)return false;
++                    return true;
++                });
++                components.push_back(std::move(base));
++            }
++            if(shape.index){
++                auto index=bind_reg(component("index"),sib_at+3,1,[&](auto n){
++                    return n!=4;
++                });
++                components.push_back(std::move(index));
++                Operand scale;scale.name=std::string(mem_name)+".scale_log2";
++                scale.width=2;scale.kind=OperandKind::memory_component;
++                for(unsigned b=0;b<2;++b)detail::bitmaps(f,scale,sib_at+6+b,b);
++                components.push_back(std::move(scale));
++            }
++            Operand disp;disp.name=std::string(mem_name)+".disp";disp.kind=OperandKind::memory_component;
++            disp.width=static_cast<std::uint8_t>(shape.disp_bits?shape.disp_bits:1);
++            disp.is_signed=true;
++            if(!shape.disp_bits)disp.constant=0;
++            else{
++                if(shape.disp_bits==8&&!shape.zero_disp)disp.excluded.push_back(0);
++                if(shape.disp_bits==32&&shape.base)
++                    for(int n=-128;n<128;++n)disp.excluded.push_back(static_cast<std::uint64_t>(static_cast<std::int64_t>(n)));
++                emit_field(f,disp,shape.disp_bits,ByteOrder::little);
++                if(shape.rip)disp.relocation=Relocation{"x86.pc-relative-32",true,true,0};
++            }
++            components.push_back(std::move(disp));
++        }
+     }
++    if(empty_domain)return std::nullopt;
+     auto immediate=[&](const std::string& n,unsigned bits){
+         auto operand=create(n,bits,true);
+         if(operand.kind==OperandKind::relative)
+@@ -231,11 +323,63 @@ void x86(Form& f,const Profile& p,const si::ISA& isa,const si::Operation& op,con
+         if(auto size=si::detail::immediate_size(key))immediate(v,size*8);
+     if(const auto rel=si::detail::directive(enc,"rel32");!rel.empty())immediate(rel,32);
+     for(const auto& [name,unused]:op.operands){
+-        auto found=operands.find(name);
+-        if(found==operands.end())throw std::invalid_argument("unencoded x86 operand "+name);
+-        f.operands.push_back(std::move(found->second));
++        if(memory&&name==mem_name){
++            f.operands.insert(f.operands.end(),components.begin(),components.end());
++        }else{
++            auto found=operands.find(name);
++            if(found==operands.end())throw std::invalid_argument("unencoded x86 operand "+name);
++            f.operands.push_back(std::move(found->second));
++        }
+     }
++    if(memory) {
++        auto at=f.syntax.find("{"+std::string(mem_name)+"}");
++        if(at!=std::string::npos){
++            std::string addr="[";
++            if(shape.rip)addr+="rip";
++            if(shape.base)addr+="{"+std::string(mem_name)+".base}";
++            if(shape.index){
++                if(shape.base)addr+="+";
++                addr+="{"+std::string(mem_name)+".index}*2^{"+std::string(mem_name)+".scale_log2}";
++            }
++            addr+="+{"+std::string(mem_name)+".disp}]";
++            f.syntax.replace(at,mem_name.size()+2,addr);
++        }
++    }
++    return f;
+ }
++std::vector<Form> x86_variants(const Form& source,const Profile& p,const si::ISA& isa,
++                              const si::Operation& op,const si::Encoding& enc){
++    if(isa.name!="amd64")throw std::invalid_argument("variable encoding is only defined for amd64");
++    const auto modrm=si::detail::directive(enc,"modrm");
++    const auto opreg=si::detail::directive(enc,"opreg");
++    if(!modrm.empty()&&!opreg.empty())throw std::invalid_argument("combined opcode/register and ModR/M requires context");
++    const bool rex_w=si::detail::directive(enc,"rex_w")=="1";
++    const auto names=si::detail::split(modrm,',');
++    std::string memory;
++    if(!modrm.empty()&&names.size()==2&&si::detail::kind_of(op,names[1])=="mem")memory=names[1];
++    std::vector<Form> result;
++    for(const auto& shape:x86_shapes(!memory.empty())){
++        unsigned reg_count=!opreg.empty()?1u:0u;
++        if(!modrm.empty()){
++            if(names.size()!=2)throw std::invalid_argument("invalid source ModR/M");
++            if(si::detail::kind_of(op,names[0])!="imm")++reg_count;
++            if(memory.empty())++reg_count;
++            else reg_count+=static_cast<unsigned>(shape.base)+static_cast<unsigned>(shape.index);
++        }
++        for(int variant=-1;variant<(rex_w?0:static_cast<int>(reg_count));++variant){
++            auto f=x86_variant(source,p,isa,op,enc,shape,memory,variant,rex_w);
++            if(!f)continue;
++            if(!memory.empty())f->id+="."+shape.name;
++            if(!rex_w&&reg_count)f->id+=variant<0?".norex":".rex"+std::to_string(variant);
++            if(f->fixed.empty()||maximum_length(*f)>max_instruction_bytes)
++                throw std::invalid_argument("unsupported prefix or overlong instruction");
++            result.push_back(std::move(*f));
++        }
++    }
++    if(result.empty())throw std::invalid_argument("no representable AMD64 wire variant");
++    return result;
++}
++
+ }
+ ImportResult import_simple_isa(const std::filesystem::path& path,ImportOptions options){
+     ImportResult out;out.source_metadata=detail::read(path,options);
+@@ -254,7 +398,17 @@ ImportResult import_simple_isa(const std::filesystem::path& path,ImportOptions o
+         }else{
+             try{
+                 if(enc.width==si::Width::stream)stream(f,p,isa,op,enc);
+-                else if(enc.width==si::Width::variable)x86(f,p,isa,op,enc);
++                else if(enc.width==si::Width::variable){
++                    auto variants=x86_variants(f,p,isa,op,enc);
++                    for(auto& variant:variants){
++                        if(variant.id!=id){
++                            out.variants.push_back({variant.id,id});
++                            variant.provenance+=":source="+id;
++                        }
++                        p.forms.push_back(std::move(variant));
++                    }
++                    continue;
++                }
+                 else fixed(f,p,isa,op,enc);
+                 if(f.fixed.empty()||maximum_length(f)>max_instruction_bytes)
+                     throw std::invalid_argument("unsupported prefix or overlong instruction");
+@@ -274,6 +428,30 @@ ImportResult import_simple_isa(const std::filesystem::path& path,ImportOptions o
+             }
+         p.forms.push_back(std::move(f));
+     }
++    // The shipped SimpleISA catalog explicitly repeats LEA as lea_mem;
++    // recognize only exact schema equivalence (not matching bytes alone).
++    if(isa.name=="amd64")for(auto& f:p.forms){
++        if(!f.id.starts_with("lea_mem.")||f.availability!=Availability::codec)continue;
++        auto it=std::find_if(p.forms.begin(),p.forms.end(),[&](const auto& a){
++            return a.id=="lea"+f.id.substr(7) && a.availability==Availability::codec &&
++                a.mnemonic==f.mnemonic && a.syntax==f.syntax && a.effects==f.effects &&
++                a.operands==f.operands && a.fixed==f.fixed && a.mask==f.mask;
++        });
++        if(it!=p.forms.end()){f.alias_of=it->id;it->priority=1;
++            out.notes.push_back({f.id,"explicit-alias","duplicate source LEA contract; canonical "+it->id});}
++    }
++    if(isa.name=="amd64"){
++        auto cdqe=std::find_if(p.forms.begin(),p.forms.end(),[](const auto& f){return f.id=="cdqe";});
++        auto cltq=std::find_if(p.forms.begin(),p.forms.end(),[](const auto& f){return f.id=="cltq";});
++        // Intel and AT&T spellings of the same sign-extension operation.
++        if(cdqe!=p.forms.end()&&cltq!=p.forms.end()&&cdqe->availability==Availability::codec&&
++            cltq->availability==Availability::codec&&cdqe->syntax=="cdqe"&&cltq->syntax=="cltq"&&
++            cdqe->fixed==Bytes{0x48,0x98}&&cdqe->fixed==cltq->fixed&&cdqe->mask==cltq->mask&&
++            cdqe->operands.empty()&&cltq->operands.empty()&&cdqe->effects==cltq->effects){
++            cdqe->priority=1;cltq->alias_of=cdqe->id;
++            out.notes.push_back({cltq->id,"explicit-alias","AT&T spelling of CDQE"});
++        }
++    }
+     detail::finish(out,options,"sandstone.simple_isa",false);
+     return out;
+ }
+diff --git a/novostone/EDIR/docs/SANDSTONE-ADAPTERS.md b/novostone/EDIR/docs/SANDSTONE-ADAPTERS.md
+index b1ea9dbc5479069eb508a84927c0ac84979c0e7e..ded8319282a986604d275a40da672bf2648c0f6a 100644
+--- a/novostone/EDIR/docs/SANDSTONE-ADAPTERS.md
++++ b/novostone/EDIR/docs/SANDSTONE-ADAPTERS.md
+@@ -40,9 +40,11 @@ edir-import archml sandstone/archml/stdspec/amd64.am x86.json --source-order
+ - **metadata_only:** text/IR operations or records with no executable encoding.
+   No native bytes are fabricated.
+ 
+-Default import does not assign arbitrary decode priorities. When wire
+-patterns may overlap under a common mode/feature assignment, both become
+-unavailable with machine-readable notes. The original source document or
++Default import does not assign arbitrary decode priorities. It can prove
++disjointness between operand domains and another form's fixed wire bits.
++When wire patterns still may overlap under a common mode/feature assignment,
++both become unavailable with machine-readable notes unless an audited exact
++alias or singleton specialization applies. The original source document or
+ inventory is retained in `ImportResult::source_metadata`. A separate explicit
+ ArchML compatibility policy `preserve_source_order` reproduces the upstream
+ precedence by assigning distinct decode priorities to conflicting forms;
+@@ -65,6 +67,20 @@ operand, or claim to implement arbitrary ArchML metadata predicates.
+ Distinct register views in a class with indistinguishable encodings remain
+ unavailable if their backing/storage semantics cannot be represented.
+ 
++The four shipped LoongArch ANDI, MIPS SLL, PPC ORI and SPARC SETHI
++descriptions that contain a fixed NOP encoding are handled by explicitly
++audited singleton rules. The importer checks exact architecture, P-code,
++effects, features/modes, fixed NOP bytes and the native encoder witness.
++The generic form's remaining domain is partitioned by its first operand
++differing from that singleton; NOP is canonical for the singleton. No
++source ordering or arbitrary priority is used. MSP430 MOV's register
++constraint already excludes its NOP bytes and is proved disjoint. The
++first partition preserves the original form ID; further partitions have
++`<id>.not_nop.<n>` IDs. Use mnemonic encoding or the explicit variant ID
++for a generic tuple; an exact NOP tuple is represented by the NOP form.
++Compatibility mode bypasses this normalization and keeps original source
++ordering.
++
+ ### SimpleISA
+ 
+ Uses Sandstone's actual C++ parser and encodings. Fixed widths are mapped
+@@ -74,14 +90,44 @@ power-of-two alignment become EDIR slices and scale. Source register
+ restrictions are applied to the numeric encoding domain; numeric spelling
+ aliases do **not** establish semantic equivalence of architectural views.
+ Supported stream forms have fixed byte/word prefix fields followed by
+-canonical LEB128 operands in declaration order. Recipes whose maximum length
++canonical LEB128 operands in declaration order. Explicit 32/64-bit
++SimpleISA Wasm integer tails also accept specification-valid padded groups
++while encoding shortest sequences; undeclared block-type widths and fixed
++opcode/subopcode bytes are not generalized. ArchML Wasm's fixed canonical
++sleb7 descriptors remain fixed (the source explicitly excludes general LEB). Recipes whose maximum length
+ exceeds EDIR's instruction limit are retained as external. The upstream source
+ inventory is a catalog of selected forms, not a complete ISA specification
+-or module grammar. For AMD64, the model admits fixed opcode/prefix/immediate
+-forms and fixed REX.W register-direct ModR/M or opcode-plus-register forms,
+-including trailing fixed PC-relative x86 fixups. Dynamic REX presence and
+-memory ModR/M-SIB/displacement recipes are explicitly external. No inverse
+-is synthesized for arbitrary forward recipes. Other architecture relative
++or module grammar. AMD64 normalizes optional REX into disjoint forms:
++`.norex` contains only low registers; `.rexN` means the first high register
++in wire-field order is N, preceding register fields are low, and later ones
++unrestricted. Mandatory REX.W remains one fixed prefix. Register-direct
++ModR/M and opcode-register operations preserve their original ID when their
++wire layout is unchanged.
++
++Memory forms use explicit typed components instead of a string expression.
++The source memory operand `mem` expands in place to `mem.base` (when present),
++`mem.index` and `mem.scale_log2` (when indexed), and `mem.disp` (signed
++displacement, zero constant when omitted). Base/index are memory components
++with GPR register bank and numerical encodings. `.base`, `.sib`,
++`.indexed`, `.index` and `.rip` distinguish direct base, mandatory SIB
++for rsp/r12, base+index, no-base index, and RIP-relative layouts. `.d0`,
++`.d8`, `.d8.bp` and `.d32` distinguish canonical displacement widths;
++rbp/r13 require a displacement even for zero. RIP-relative disp32 carries
++an instruction-end relocation. Noncanonical padding/REX and redundant
++displacement encodings outside the canonical upstream contract are rejected;
++this is not an all-x86 decoder. To preserve the source contract, the
++Sandstone C++ and Python encoders fix SIB index high-bit leakage into scale,
++Python's zero-register sentinel bug, and invalid index/RIP combinations.
++R12 is a valid index (REX.X), RSP is not. Known duplicate LEA catalog
++entries and Intel CDQE/AT&T CLTQ spellings are explicit aliases after
++checking their exact operand/wire contract.
++
++`ImportResult::variants` maps generated IDs to source IDs; unchanged forms
++are implicit identity mappings. The persisted form provenance also records
++`source=<source-id>`. The CLI reports both expanded-form counts and distinct
++source counts; count neither generated variants nor aliases as new source
++ISA coverage. Use generated IDs and typed components for exact encoding.
++No inverse is synthesized for arbitrary forward recipes. Other architecture relative
+ operands retain their displacement kind and scaling, not guessed PC
+ bias/relocation rules.
+ 
+@@ -115,10 +161,16 @@ A separately generated real DSymspec RISC-V catalog uses the native adapter.
+ The CMake test generates this .i via the real LLSynth Perl and DSymspec Python
+ compilers when available. Coverage is explicitly reported; the test does
+ not claim exhaustive ISA conformance or that every externally marked form
+-is invertible. Strict ArchML import admits 754 concrete forms, marks ten
+-ambiguous forms unavailable, and retains 23 text/IR records. Explicit
+-ArchML compatibility admits 764 concrete descriptions, 760 representative
+-successful encodings matching upstream. SimpleISA admits 2,863 concrete
+-forms tested against its actual encoder, marks 427 unavailable and retains
+-107 text-only records. Generated RISC-V DSymspec has 1,740 forward-only
+-forms, none claimed to have a built-in EDIR inverse.
++is invertible. Strict ArchML now admits all 764 original concrete descriptions through
++771 disjoint codec forms (seven extra partitions), with zero external
++forms and 23 text/IR records. Explicit ArchML compatibility still admits
++764 concrete descriptions, 760 representative successful encodings matching
++upstream. SimpleISA now admits 3,569 expanded concrete forms from 2,948 distinct
++source operations (85 additional source operations), with 342 external
++and 107 metadata-only sources. Its 146 AMD64 source operations all have
++executable variants (767 total variants including 14 explicit aliases).
++All 3,569 representative encodings match the upstream C++ encoder.
++Fourteen exact AMD64 golden cases independently match GNU as and the
++Python SimpleISA encoder, including
++high registers, optional REX, SIB and RIP disp32. Generated RISC-V DSymspec
++has 1,740 forward-only forms, none claimed to have a built-in EDIR inverse.
+diff --git a/novostone/EDIR/include/edir/adapters.hpp b/novostone/EDIR/include/edir/adapters.hpp
+index 027bb3cbab3e51cbe2eeb4978bd2d9dca5abf0ff..052f634c8504d7558b25da248c1a0ee792fd8d96 100644
+--- a/novostone/EDIR/include/edir/adapters.hpp
++++ b/novostone/EDIR/include/edir/adapters.hpp
+@@ -20,9 +20,15 @@ struct ImportOptions {
+ struct ImportNote {
+     std::string form_id,code,message;
+ };
++struct ImportVariant {
++    std::string form_id, source_id;
++};
+ struct ImportResult {
+     Profile profile;
+     std::vector<ImportNote> notes;
++    // Expanded adapter forms preserve their source operation identity.
++    // Unlisted form IDs are the original source IDs.
++    std::vector<ImportVariant> variants;
+     // Canonical upstream document for ArchML, original source for SimpleISA,
+     // textual inventory of DSymspec declarations. Not interpreted by EDIR.
+     std::string source_metadata;
+diff --git a/novostone/EDIR/tests/adapters.cpp b/novostone/EDIR/tests/adapters.cpp
+index 1390378ea40ce662bd6535f18019061fcb6e4a1f..1d5ac23e29999eaf8af83413a90c9ccd60dc66f0 100644
+--- a/novostone/EDIR/tests/adapters.cpp
++++ b/novostone/EDIR/tests/adapters.cpp
+@@ -14,6 +14,7 @@
+ #include <limits>
+ #include <algorithm>
+ #include <filesystem>
++#include <set>
+ 
+ using namespace edir;
+ namespace a=edir::adapters;
+@@ -25,7 +26,7 @@ static std::uint64_t sample(const Profile& p,const Operand& o){
+     if(o.constant&&valid(*o.constant))return *o.constant;
+     for(auto n:o.allowed)if(valid(n))return n;
+     for(auto n:{std::uint64_t{0},o.scale,0-o.scale,std::uint64_t{1}})if(valid(n))return n;
+-    for(unsigned n=2;n<100;n++)if(n<=UINT64_MAX/o.scale&&valid(n*o.scale))return n*o.scale;
++    for(unsigned n=2;n<300;n++)if(n<=UINT64_MAX/o.scale&&valid(n*o.scale))return n*o.scale;
+     throw std::invalid_argument("could not choose sample for "+o.name);
+ }
+ static Context all_context(const Profile& p){
+@@ -48,9 +49,94 @@ static bool compare(const Codec& codec,const Form& f,const EncodeResult& encoded
+         return true;
+     }
+     auto d=codec.decode(encoded.bytes);
+-    return d&&d.form_id==f.id&&d.original==encoded.bytes&&
++    return d&&d.form_id==(f.alias_of.empty()?f.id:f.alias_of)&&d.original==encoded.bytes&&
+         codec.encode_exact(d)&&codec.encode_exact(d).bytes==encoded.bytes;
+ }
++static std::string source_id(const a::ImportResult& result,const Form& f){
++    for(const auto& v:result.variants)if(v.form_id==f.id)return v.source_id;
++    return f.id;
++}
++static std::string reg_name(const Profile& p,const Operand& o,std::uint64_t value){
++    auto r=std::find_if(p.registers.begin(),p.registers.end(),[&](const Register& r){
++        return r.bank==o.register_bank&&r.encoding==value;
++    });
++    assert(r!=p.registers.end());return r->name;
++}
++static si::Operands native_args(const Profile& p,const Form& f,const std::vector<std::uint64_t>& vals,
++                                const si::Operation& source){
++    si::Operands args;
++    for(const auto& [name,kind]:source.operands){
++        if(kind=="mem"){
++            std::string addr="[";
++            bool index=false,base=false;
++            std::uint64_t scale=0;
++            std::string idx_name;
++            std::int64_t disp=0;
++            for(std::size_t i=0;i<f.operands.size();++i){
++                const auto& o=f.operands[i];
++                if(o.name==name+".base"){addr+=reg_name(p,o,vals[i]);base=true;}
++                if(o.name==name+".index"){idx_name=reg_name(p,o,vals[i]);index=true;}
++                if(o.name==name+".scale_log2")scale=vals[i];
++                if(o.name==name+".disp")disp=std::bit_cast<std::int64_t>(vals[i]);
++            }
++            if(index){
++                if(base)addr+="+";
++                addr+=idx_name;
++                addr+="*"+std::to_string(1u<<scale);
++            }
++            if(!base&&!index)addr+="rip";
++            if(disp>=0)addr+="+";
++            addr+=std::to_string(disp)+"]";
++            args.emplace(name,addr);
++        }else{
++            auto it=std::find_if(f.operands.begin(),f.operands.end(),[&](const auto& o){return o.name==name;});
++            assert(it!=f.operands.end());
++            auto n=vals[static_cast<std::size_t>(it-f.operands.begin())];
++            if(it->kind==OperandKind::reg)args.emplace(name,reg_name(p,*it,n));
++            else if(it->is_signed)args.emplace(name,std::bit_cast<std::int64_t>(n));
++            else args.emplace(name,n);
++        }
++    }
++    return args;
++}
++static void check_x86_boundary(const a::ImportResult& result,const si::ISA& native){
++    Codec codec(result.profile);
++    auto check=[&](std::string form,std::vector<std::uint64_t> vals,Bytes golden){
++        const auto* f=find_form(result.profile,form);assert(f&&f->availability==Availability::codec);
++        const auto bytes=codec.encode(form,vals);
++        assert(bytes&&bytes.bytes==golden);
++        auto d=codec.decode(golden);assert(d&&d.operands==vals&&d.form_id==form);
++        assert(native.encode(source_id(result,*f),native_args(result.profile,*f,vals,native.operation(source_id(result,*f))))==golden);
++    };
++    check("push.norex",{7},{0x57});
++    check("push.rex0",{15},{0x41,0x57});
++    check("mov_load.base.d0",{15,9,0},{0x4d,0x8b,0x39});
++    check("mov_load.base.d8.bp",{0,13,0},{0x49,0x8b,0x45,0x00});
++    check("mov_load.sib.d0",{0,12,0},{0x49,0x8b,0x04,0x24});
++    check("mov_load.indexed.d8",{8,0,9,3,std::uint64_t{0}-128},{0x4e,0x8b,0x44,0xc8,0x80});
++    check("mov_load.indexed.d0",{0,0,12,0,0},{0x4a,0x8b,0x04,0x20});
++    check("mov_load.index.d32",{0,9,2,128},{0x4a,0x8b,0x04,0x8d,0x80,0,0,0});
++    check("mov_load.rip.d32",{0,std::uint64_t{0}-4},{0x48,0x8b,0x05,0xfc,0xff,0xff,0xff});
++    check("movss_mem.base.d32.rex1",{0,8,128},{0xf3,0x41,0x0f,0x10,0x80,0x80,0,0,0});
++    assert(!codec.encode("mov_load.base.d0",std::array<std::uint64_t,3>{0,4,0}));
++    assert(!codec.encode("mov_load.base.d32",std::array<std::uint64_t,3>{0,0,127}));
++    assert(!codec.encode("mov_load.base.d8",std::array<std::uint64_t,3>{0,0,0}));
++    // Unnecessary REX, nonminimal displacement, and invalid index contracts
++    // are not canonical SimpleISA encoder outputs.
++    assert(!codec.decode(Bytes{0x40,0x50}));
++    assert(!codec.decode(Bytes{0x48,0x8b,0x40,0}));
++    assert(!codec.encode("mov_load.indexed.d0",std::array<std::uint64_t,5>{0,0,4,1,0}));
++    check("mov_load.indexed.d0",{0,0,12,1,0},{0x4a,0x8b,0x04,0x60});
++    check("mov_load.indexed.d0",{0,0,12,2,0},{0x4a,0x8b,0x04,0xa0});
++    check("mov_load.indexed.d0",{0,0,12,3,0},{0x4a,0x8b,0x04,0xe0});
++    check("mov_load.indexed.d0",{0,1,0,1,0},{0x48,0x8b,0x04,0x41});
++    for(auto invalid:{"[rax+rsp]","[rax+rsp*2]","[rip+rax]","[rip+rip]","[rax-rbx]"}){
++        try {
++            (void)native.encode("mov_load",{{"rd","rax"},{"mem",invalid}});
++            assert(false && "invalid memory source accepted");
++        }catch(const si::ISAError&){}
++    }
++}
+ static void check_custom_sources(){
+     const auto suffix=std::chrono::steady_clock::now().time_since_epoch().count();
+     const auto dir=fs::current_path()/("edir-adapter-test-"+std::to_string(suffix));
+@@ -148,7 +234,7 @@ int main(int argc,char** argv){
+             const auto native=ar::Document::load(ent.path().string());
+             auto strict=a::import_archml(ent.path());
+             auto compatibility=a::import_archml(ent.path(),{a::OverlapPolicy::preserve_source_order});
+-            assert(strict.profile.forms.size()==native.instructions().size());
++            assert(strict.profile.forms.size()==native.instructions().size()+strict.variants.size());
+             assert(compatibility.profile.forms.size()==native.instructions().size());
+             assert(validate(strict.profile).ok()&&validate(compatibility.profile).ok());
+             strict_codec+=strict.codec_count();strict_external+=strict.external_count();
+@@ -165,47 +251,57 @@ int main(int argc,char** argv){
+                     ++arch_reference;
+                 }
+             }
++            Codec strict_codec_instance(strict.profile,all_context(strict.profile));
++            for(const auto& f:strict.profile.forms){
++                if(f.availability!=Availability::codec||!active(f,strict_codec_instance.context()))continue;
++                auto vals=sample_values(strict.profile,f);
++                auto encoded=strict_codec_instance.encode(f.id,vals);
++                if(!encoded||!compare(strict_codec_instance,f,encoded)||
++                    native.encode(source_id(strict,f),vals)!=encoded.bytes){
++                    std::cerr<<"strict ArchML mismatch "<<strict.profile.name<<" "<<f.id<<"\n";++failures;
++                }
++            }
+             ++arch_profiles;
+         }catch(const std::exception& e){std::cerr<<"ArchML "<<ent.path().filename()<<": "<<e.what()<<"\n";++failures;}
+     }
+     std::cout<<"ArchML profiles="<<arch_profiles<<" strict_codec="<<strict_codec<<" strict_external="<<strict_external
+              <<" compatibility_codec="<<arch_codec<<" compatibility_external="<<arch_external<<" metadata="<<arch_meta
+              <<" reference_encodings="<<arch_reference<<"\n";
+-    std::size_t isa_profiles=0,isa_codec=0,isa_external=0,isa_meta=0,isa_reference=0;
++    std::size_t isa_profiles=0,isa_codec=0,isa_external=0,isa_meta=0,isa_reference=0,isa_sources=0,isa_codec_sources=0;
+     for(const auto& [unused,path]:si::available(argv[2])){
+         try{
+             const auto native=si::load_file(path);
+             auto result=a::import_simple_isa(path);
+-            assert(result.profile.forms.size()==native.operations.size());
++            std::set<std::string> represented;
++            for(const auto& f:result.profile.forms)represented.insert(source_id(result,f));
++            assert(represented.size()==native.operations.size());
++            isa_sources+=represented.size();
++            represented.clear();
++            for(const auto& f:result.profile.forms)if(f.availability==Availability::codec)
++                represented.insert(source_id(result,f));
++            isa_codec_sources+=represented.size();
+             assert(validate(result.profile).ok());
+             isa_codec+=result.codec_count();isa_external+=result.external_count();isa_meta+=result.metadata_count();
+             Codec codec(result.profile);
+             for(const auto& f:codec.profile().forms){
+                 if(f.availability!=Availability::codec)continue;
+                 auto vals=sample_values(codec.profile(),f);
+-                si::Operands args;
+-                for(std::size_t i=0;i<f.operands.size();++i){
+-                    const auto& o=f.operands[i];
+-                    if(o.kind==OperandKind::reg){
+-                        auto reg=std::find_if(codec.profile().registers.begin(),codec.profile().registers.end(),
+-                            [&](const Register& r){return r.bank==o.register_bank&&r.encoding==vals[i];});
+-                        assert(reg!=codec.profile().registers.end());
+-                        args.emplace(o.name,reg->name);
+-                    }else if(o.is_signed)args.emplace(o.name,std::bit_cast<std::int64_t>(vals[i]));
+-                    else args.emplace(o.name,vals[i]);
+-                }
++                const auto sid=source_id(result,f);
++                auto args=native_args(codec.profile(),f,vals,native.operation(sid));
+                 auto encoded=codec.encode(f.id,vals);
+-                if(!compare(codec,f,encoded)){std::cerr<<"inconsistent SimpleISA "<<codec.profile().name<<" "<<f.id<<"\n";++failures;continue;}
++                if(!compare(codec,f,encoded)||(encoded&&codec.decode(encoded.bytes).operands!=vals)){std::cerr<<"inconsistent SimpleISA "<<codec.profile().name<<" "<<f.id<<"\n";++failures;continue;}
+                 if(encoded){
+-                    if(native.encode(f.id,args)!=encoded.bytes){std::cerr<<"SimpleISA bytes differ: "<<f.id<<"\n";++failures;}
++                    if(native.encode(sid,args)!=encoded.bytes){std::cerr<<"SimpleISA bytes differ: "<<f.id<<"\n";++failures;}
+                     ++isa_reference;
+                 }
+             }
++            if(native.name=="amd64")check_x86_boundary(result,native);
+             ++isa_profiles;
+         }catch(const std::exception& e){std::cerr<<"SimpleISA "<<path.filename()<<": "<<e.what()<<"\n";++failures;}
+     }
+     std::cout<<"SimpleISA profiles="<<isa_profiles<<" codec="<<isa_codec<<" external="<<isa_external
+-             <<" metadata="<<isa_meta<<" reference_encodings="<<isa_reference<<"\n";
++             <<" metadata="<<isa_meta<<" reference_encodings="<<isa_reference
++             <<" source_forms="<<isa_sources<<" codec_sources="<<isa_codec_sources<<"\n";
+     // Independent golden signed LEB128 from the real SimpleISA Wasm profile.
+     auto wasm=a::import_simple_isa(fs::path(argv[2])/"wasm.isa");
+     Codec w(wasm.profile);
+@@ -213,6 +309,10 @@ int main(int argc,char** argv){
+     assert(bytes&&bytes.bytes==Bytes({0x41,0x7e}));
+     auto d=w.decode(bytes.bytes);
+     assert(d&&d.operands==std::vector<std::uint64_t>{std::uint64_t{0}-2});
++    const Bytes padded{0x41,0xfe,0x7f};
++    const auto pd=w.decode(padded);
++    assert(pd&&pd.operands==d.operands&&w.encode_exact(pd).bytes==padded);
++    assert(w.encode(pd.form_id,pd.operands).bytes==bytes.bytes);
+ #ifdef EDIR_TEST_REAL_DSYMSPEC
+     auto ds=a::import_dsymspec(dsymspec_riscv64);
+     assert(validate(ds.profile).ok()&&ds.codec_count()==0&&ds.external_count()+ds.metadata_count()>0);
+diff --git a/novostone/EDIR/tests/gnu_x86.py b/novostone/EDIR/tests/gnu_x86.py
+index 64ec251b653e94d82f2a9e5596b34b0fc4321a9f..d3104d8f20dc724d0afff338e889c20ffafa84cc 100644
+--- a/novostone/EDIR/tests/gnu_x86.py
++++ b/novostone/EDIR/tests/gnu_x86.py
+@@ -15,3 +15,49 @@ with tempfile.TemporaryDirectory() as d:
+     actual=(p/"test.bin").read_bytes()
+     assert actual==expected,(actual.hex(),expected.hex())
+     print("GNU as/objcopy oracle matches EDIR x86 reference goldens.")
++
++# These are the adapter's independent hand-written C++ golden cases.
++# Check GNU as and, when available, the actual Python SimpleISA encoder.
++vectors = [
++    ("push rdi", "push", {"rd": "rdi"}, "57"),
++    ("push r15", "push", {"rd": "r15"}, "41 57"),
++    ("mov r15, [r9]", "mov_load", {"rd": "r15", "mem": "[r9]"}, "4d 8b 39"),
++    ("mov rax, [r13]", "mov_load", {"rd": "rax", "mem": "[r13]"}, "49 8b 45 00"),
++    ("mov rax, [r12]", "mov_load", {"rd": "rax", "mem": "[r12]"}, "49 8b 04 24"),
++    ("mov r8, [rax+r9*8-128]", "mov_load", {"rd": "r8", "mem": "[rax+r9*8-128]"}, "4e 8b 44 c8 80"),
++    ("mov rax, [rax+r12*1]", "mov_load", {"rd": "rax", "mem": "[rax+r12*1]"}, "4a 8b 04 20"),
++    ("mov rax, [rax+r12*2]", "mov_load", {"rd": "rax", "mem": "[rax+r12*2]"}, "4a 8b 04 60"),
++    ("mov rax, [rax+r12*4]", "mov_load", {"rd": "rax", "mem": "[rax+r12*4]"}, "4a 8b 04 a0"),
++    ("mov rax, [rax+r12*8]", "mov_load", {"rd": "rax", "mem": "[rax+r12*8]"}, "4a 8b 04 e0"),
++    ("mov rax, [rcx+rax*2]", "mov_load", {"rd": "rax", "mem": "[rcx+rax*2]"}, "48 8b 04 41"),
++    ("mov rax, [r9*4+128]", "mov_load", {"rd": "rax", "mem": "[r9*4+128]"}, "4a 8b 04 8d 80 00 00 00"),
++    ("mov rax, [rip-4]", "mov_load", {"rd": "rax", "mem": "[rip-4]"}, "48 8b 05 fc ff ff ff"),
++    ("movss xmm0, [r8+128]", "movss_mem", {"rd": "xmm0", "mem": "[r8+128]"}, "f3 41 0f 10 80 80 00 00 00"),
++]
++with tempfile.TemporaryDirectory() as d:
++    p = pathlib.Path(d)
++    source = p / "test.s"
++    source.write_text(".intel_syntax noprefix\n.text\n" + "\n".join(v[0] for v in vectors) + "\n")
++    subprocess.run([assembler, "--64", "-o", str(p/"test.o"), str(source)], check=True)
++    subprocess.run([objcopy,"-O","binary","-j",".text",str(p/"test.o"),str(p/"test.bin")],check=True)
++    expected=b"".join(bytes.fromhex(v[3]) for v in vectors)
++    actual=(p/"test.bin").read_bytes()
++    assert actual==expected,(actual.hex(),expected.hex())
++    print(f"GNU as/objcopy matches {len(vectors)} EDIR adapter golden vectors.")
++
++native_dir = pathlib.Path(__file__).resolve().parents[3] / "sandstone" / "isa"
++if (native_dir / "simple_isa.py").is_file():
++    sys.path.insert(0,str(native_dir))
++    import simple_isa
++    native = simple_isa.load(native_dir / "x86.isa")
++    for _, op, args, hx in vectors:
++        actual = native.encode(op, **args)
++        assert actual==bytes.fromhex(hx), (op,args,actual.hex(),hx)
++    for bad in ["[rax+rsp]", "[rax+rsp*2]", "[rip+rax]", "[rip+rip]", "[rax-rbx]"]:
++        try:
++            native.encode("mov_load", rd="rax", mem=bad)
++        except simple_isa.ISAError:
++            pass
++        else:
++            raise AssertionError(f"invalid memory source accepted: {bad}")
++    print(f"Python SimpleISA matches {len(vectors)} adapter golden vectors, rejects malformed addresses.")
+diff --git a/sandstone/isa/simple_isa.hpp b/sandstone/isa/simple_isa.hpp
+index 472b85c2b813f092f611a4a27da08a687450b072..d42c25f4f84cd885fdea50da22a1ed1ea3920837 100644
+--- a/sandstone/isa/simple_isa.hpp
++++ b/sandstone/isa/simple_isa.hpp
+@@ -298,11 +298,11 @@ inline MemRef ISA::memory(const Operation &op, const std::string &operand,
+             if (used != name.size()) fail("bad term " + term);
+             out.disp += sign * value;
+         } else if (detail::lower(name) == "rip") {
+-            if (sign < 0 || !scale_text.empty() || out.base || out.index) fail("bad rip base");
++            if (sign < 0 || !scale_text.empty() || out.base || out.index || rip) fail("bad rip base");
+             rip = true;
+         } else {
+             const auto &entry = reg(name);
+-            if (entry.regclass != "GPR" || entry.number > 15)
++            if (rip || sign < 0 || entry.regclass != "GPR" || entry.number > 15)
+                 fail("address registers must be low GPRs");
+             auto number = entry.number;
+             if (!scale_text.empty()) {
+@@ -310,13 +310,14 @@ inline MemRef ISA::memory(const Operation &op, const std::string &operand,
+                 unsigned factor = 0;
+                 try { factor = std::stoul(scale_text, &used); } catch (...) { fail("bad scale"); }
+                 if (used != scale_text.size() || (factor != 1 && factor != 2 && factor != 4 &&
+-                                                  factor != 8) || out.index || (number & 7) == 4)
++                                                  factor != 8) || out.index || number == 4)
+                     fail("the index needs a low GPR other than rsp");
+                 out.index = number;
+                 out.scale = factor;
+             } else if (!out.base) {
+                 out.base = number;
+             } else if (!out.index) {
++                if (number == 4) fail("rsp cannot be an index");
+                 out.index = number;
+                 out.scale = 1;
+             } else fail("too many address registers");
+@@ -530,7 +531,7 @@ inline std::vector<std::uint8_t> ISA::encode_x86(
+         if (mem) {
+             if (mem->sib)
+                 out.push_back(static_cast<std::uint8_t>(*mem->scale << 6 |
+-                                                        ((mem->index ? *mem->index : 4u) << 3) |
++                                                        (((mem->index ? *mem->index : 4u) & 7u) << 3) |
+                                                         ((mem->base ? *mem->base : 5u) & 7)));
+             if (mem->disp_bytes == 1) out.push_back(static_cast<std::uint8_t>(mem->disp));
+             else if (mem->disp_bytes == 4)
+diff --git a/sandstone/isa/simple_isa.py b/sandstone/isa/simple_isa.py
+index e07e506eb982a47f1379c5482b8418e2c72186a8..6c33513a9a74f5e4d48ebc965af8e4cc804f7b8b 100644
+--- a/sandstone/isa/simple_isa.py
++++ b/sandstone/isa/simple_isa.py
+@@ -246,8 +246,8 @@ class ISA:
+             out.append(mod | ((reg & 7) << 3) | (rm & 7))
+             if mem is not None:
+                 if mem["sib"]:
+-                    out.append(mem["scale"] << 6 | ((mem["index"] or 4) << 3) |
+-                               ((mem["base"] or 5) & 7))
++                    out.append(mem["scale"] << 6 | (((mem["index"] if mem["index"] is not None else 4) & 7) << 3) |
++                               ((mem["base"] if mem["base"] is not None else 5) & 7))
+                 if mem["disp_bytes"] == 1:
+                     out.append(mem["disp"] & 0xFF)
+                 elif mem["disp_bytes"] == 4:
+@@ -290,18 +290,22 @@ def _memory(isa: "ISA", op: Operation, operand: str, text: str) -> dict:
+         reg, factor, number = match.groups()
+         if reg is not None:
+             if reg.lower() == "rip":
+-                if sign < 0 or factor is not None or base is not None or index is not None:
++                if sign < 0 or factor is not None or base is not None or index is not None or rip:
+                     raise ISAError(f"{op.name}.{operand}: rip may only stand alone as the base")
+                 rip = True
+                 continue
++            if rip or sign < 0:
++                raise ISAError(f"{op.name}.{operand}: invalid address register")
+             value = _memory_register(isa, op, operand, reg)
+             if factor is not None:
+-                if index is not None or value & 7 == 4:
++                if index is not None or value == 4:
+                     raise ISAError(f"{op.name}.{operand}: the index needs a low GPR other than rsp")
+                 index, scale = value, int(factor)
+             elif base is None:
+                 base = value
+             elif index is None:
++                if value == 4:
++                    raise ISAError(f"{op.name}.{operand}: rsp cannot be an index")
+                 index, scale = value, 1
+             else:
+                 raise ISAError(f"{op.name}.{operand}: too many address registers")
+-- 
+2.56.1
+

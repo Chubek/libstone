@@ -1,0 +1,535 @@
+From 5e64aab0178c56cc5035502c586280b3dc7ed77d Mon Sep 17 00:00:00 2001
+From: Libstone EDIR <edir@example.invalid>
+Date: Sun, 27 Dec 2026 15:10:29 +0200
+Subject: [PATCH 3/8] Resolve symbolic instruction fixups with checked
+ transactional arithmetic
+
+---
+ novostone/EDIR/docs/relocation.md          |  81 +++++++++
+ novostone/EDIR/include/edir/relocation.hpp |  43 +++++
+ novostone/EDIR/src/relocation.cpp          | 167 +++++++++++++++++
+ novostone/EDIR/tests/relocation.cpp        | 200 +++++++++++++++++++++
+ 4 files changed, 491 insertions(+)
+ create mode 100644 novostone/EDIR/docs/relocation.md
+ create mode 100644 novostone/EDIR/include/edir/relocation.hpp
+ create mode 100644 novostone/EDIR/src/relocation.cpp
+ create mode 100644 novostone/EDIR/tests/relocation.cpp
+
+diff --git a/novostone/EDIR/docs/relocation.md b/novostone/EDIR/docs/relocation.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..b341924af65712d9f2303c590ac6ae3507df50d6
+--- /dev/null
++++ b/novostone/EDIR/docs/relocation.md
+@@ -0,0 +1,81 @@
++# Resolving symbolic instruction operands
++
++The EDIR codec can emit fixed-bit symbolic operands. The symbolic result is
++not executable until its fixups have been resolved. `<edir/relocation.hpp>`
++offers a checked C++20 resolver for a single instruction:
++
++```cpp
++#include <edir/reference.hpp>
++#include <edir/relocation.hpp>
++#include <array>
++
++edir::Codec codec(edir::reference_profile("x86-64-mini"));
++std::array<edir::Binding, 1> operands{edir::Symbol{"target", 0}};
++auto provisional = codec.encode_symbolic("x64.jmp.rel32", operands);
++edir::SymbolTable symbols{{"target", 0x2000}};
++auto result = edir::resolve_fixups(codec, provisional, operands, 0x1000, symbols);
++if (result) {
++    // result.bytes contains E9 FB 0F 00 00, with no pending fixups.
++}
++```
++
++The resolver takes absolute byte addresses, one instruction start address,
++and a symbol table or a callback returning `std::optional<std::uint64_t>`.
++Each distinct symbol is looked up at most once per operation; unresolved
++symbols return `Status::not_found`, callback exceptions return
++`Status::invalid`. Provide a stable snapshot of addresses throughout a call.
++Callback side effects are not rolled back; the resolver itself never mutates
++the supplied artifact or symbol table.
++
++## Arithmetic and encoding
++
++For an absolute relocation the logical operand value is `S + A`. For a
++PC-relative relocation it is `S + A - (P + L + B)`, where:
++
++- `S` is the symbol address and `A` the signed addend.
++- `P` is the address of the first instruction byte.
++- `L` is the actual encoded instruction length when
++  `use_instruction_end` is true, otherwise zero.
++- `B` is the signed PC bias specified by the validated profile.
++
++The expression is evaluated exactly using two limbs, without modular
++wraparound, even when intermediate expressions exceed 64 bits. All
++occupied instruction bytes must fit the 64-bit address space. The
++exclusive end and biased PC are mathematical coordinates, and may be
++outside that space when their difference from the target fits. Values
++outside the signed or unsigned logical 64-bit representation, misaligned
++values under the operand's scale, values outside its raw width, and
++disallowed operand values return `Status::bad_operands`. Signed logical
++values use the codec's full sign-extended two's-complement representation.
++
++The final encoding is produced by the codec using the original form ID and
++its slices, not by inserting data using untrusted fixup coordinates.
++Changes of length, alias/priority shadowing, and still-pending fixups are
++rejected. Any failure returns empty bytes and no fixups, not a partially
++resolved instruction. The input remains unchanged.
++
++## Artifact integrity and scope
++
++The overload accepting only the artifact reconstructs operands from a
++complete decode, substitutes its fixup expressions, and re-encodes the
++entire symbolic instruction. It rejects inconsistent byte patterns,
++duplicate or out-of-order fixup operands, foreign slices, widths, kinds,
++scale and PC metadata. However a different *legal* symbol name, addend,
++or non-symbolic operand may produce an internally consistent artifact.
++This overload is intended for trusted symbolic producers.
++
++The overload also taking an independent span of original bindings compares
++the exact encoded bytes and ordered fixups against that authoritative
++source; this detects altered or missing symbolic bindings and changed
++legal operand values. Neither overload authenticates a profile, source
++file, symbol table or context. The caller must select those from trusted
++inputs; for cross-boundary use bind them to independently verified
++provenance.
++
++Only the relocation expression described by EDIR's fixed-bit operand
++schema is supported. A relocation kind is a profile-defined identifier,
++not an ELF/COFF/Mach-O relocation interpreter. No object sections,
++relocation pairs, GOT/PLT, symbol binding, instruction widening, relaxation,
++or whole-program layout is performed. Variable-length LEB operands cannot
++carry symbolic fixups in the current codec; unrelated LEB operands are
++preserved, and their actual encoded length contributes to the PC base.
+diff --git a/novostone/EDIR/include/edir/relocation.hpp b/novostone/EDIR/include/edir/relocation.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f080cb5e9ddc3141f89184dfcba62e27664c6cf
+--- /dev/null
++++ b/novostone/EDIR/include/edir/relocation.hpp
+@@ -0,0 +1,43 @@
++#ifndef NOVOSTONE_EDIR_RELOCATION_HPP
++#define NOVOSTONE_EDIR_RELOCATION_HPP
++#include <edir/codec.hpp>
++#include <functional>
++#include <map>
++
++namespace edir {
++// Absolute byte addresses; nullopt means an unresolved symbol.
++using SymbolResolver=std::function<std::optional<std::uint64_t>(std::string_view)>;
++using SymbolTable=std::map<std::string,std::uint64_t,std::less<>>;
++
++// Validate and resolve every symbolic binding in one instruction. Failure
++// returns no bytes or fixups; the original artifact is never changed.
++// This overload validates structural metadata, but cannot authenticate the
++// symbol name/addend or other legal operands without an independent source.
++EncodeResult resolve_fixups(const Codec&,const EncodeResult& artifact,
++                            std::uint64_t instruction_address,const SymbolResolver&);
++
++// Use independent, authoritative original bindings when checking an
++// artifact from another producer, to detect legal-but-substituted operands.
++EncodeResult resolve_fixups(const Codec&,const EncodeResult& artifact,
++                            std::span<const Binding> original_bindings,
++                            std::uint64_t instruction_address,const SymbolResolver&);
++
++inline EncodeResult resolve_fixups(const Codec& codec,const EncodeResult& artifact,
++                                   std::uint64_t instruction_address,const SymbolTable& symbols) {
++    return resolve_fixups(codec,artifact,instruction_address,[&](std::string_view name)
++        ->std::optional<std::uint64_t>{
++        auto it=symbols.find(name);
++        return it==symbols.end()?std::nullopt:std::optional<std::uint64_t>{it->second};
++    });
++}
++inline EncodeResult resolve_fixups(const Codec& codec,const EncodeResult& artifact,
++                                   std::span<const Binding> original_bindings,
++                                   std::uint64_t instruction_address,const SymbolTable& symbols) {
++    return resolve_fixups(codec,artifact,original_bindings,instruction_address,[&](std::string_view name)
++        ->std::optional<std::uint64_t>{
++        auto it=symbols.find(name);
++        return it==symbols.end()?std::nullopt:std::optional<std::uint64_t>{it->second};
++    });
++}
++} // namespace edir
++#endif
+diff --git a/novostone/EDIR/src/relocation.cpp b/novostone/EDIR/src/relocation.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..d33eeb7b0f9eaa01b03594aae598dae58c006502
+--- /dev/null
++++ b/novostone/EDIR/src/relocation.cpp
+@@ -0,0 +1,167 @@
++#include <edir/relocation.hpp>
++#include <algorithm>
++#include <limits>
++#include <utility>
++
++namespace edir {
++namespace {
++EncodeResult fail(Status status,const EncodeResult& artifact,std::string message) {
++    EncodeResult result;
++    result.status=status;
++    result.form_id=artifact.form_id;
++    result.message=std::move(message);
++    return result;
++}
++
++bool same_fixup(const Fixup& a,const Fixup& b) {
++    return a.operand==b.operand && a.symbol==b.symbol && a.kind==b.kind &&
++        a.addend==b.addend && a.pc_bias==b.pc_bias &&
++        a.pc_relative==b.pc_relative && a.use_instruction_end==b.use_instruction_end &&
++        a.is_signed==b.is_signed && a.width==b.width && a.scale==b.scale &&
++        a.slices==b.slices;
++}
++
++bool same_artifact(const EncodeResult& a,const EncodeResult& b) {
++    return a && b && a.form_id==b.form_id && a.bytes==b.bytes &&
++        a.fixups.size()==b.fixups.size() &&
++        std::equal(a.fixups.begin(),a.fixups.end(),b.fixups.begin(),same_fixup);
++}
++
++// Exact two's-complement arithmetic with a signed high limb. The high limb
++// can only reach a small integer here (at most five 64-bit summands).
++// No compiler extension, signed overflow, or implementation-defined cast.
++struct Wide {
++    std::uint64_t low=0;
++    int high=0;
++    void add_unsigned(std::uint64_t value) noexcept {
++        const auto old=low;
++        low+=value;
++        if(low<old)++high;
++    }
++    void sub_unsigned(std::uint64_t value) noexcept {
++        const auto old=low;
++        low-=value;
++        if(old<value)--high;
++    }
++    void add_signed(std::int64_t value) noexcept {
++        add_unsigned(static_cast<std::uint64_t>(value));
++        if(value<0)--high;
++    }
++    void sub_signed(std::int64_t value) noexcept {
++        sub_unsigned(static_cast<std::uint64_t>(value));
++        if(value<0)++high;
++    }
++    bool logical(bool is_signed,std::uint64_t& value) const noexcept {
++        constexpr std::uint64_t sign=std::uint64_t{1}<<63;
++        if(is_signed) {
++            if(!((high==0 && low<sign)||(high==-1 && low>=sign)))return false;
++        } else if(high!=0)return false;
++        value=low;
++        return true;
++    }
++};
++
++EncodeResult resolve_checked(const Codec& codec,const EncodeResult& artifact,
++                             std::span<const Binding> bindings,std::uint64_t address,
++                             const SymbolResolver& resolver) {
++    // Re-encode under the same profile/context; never apply mutable slice
++    // metadata directly to bytes. This also verifies exact instruction length,
++    // legal placeholders, fixup ordering and alias/priority semantics.
++    if(!artifact)return fail(Status::invalid,artifact,"artifact must be a successful encoding");
++    const auto checked=codec.encode_symbolic(artifact.form_id,bindings);
++    if(!same_artifact(artifact,checked))
++        return fail(Status::invalid,artifact,"symbolic artifact does not match canonical encoding of original bindings");
++
++    const auto* form=find_form(codec.profile(),checked.form_id);
++    if(!form)return fail(Status::invalid,artifact,"unknown form ID");
++
++    // A real instruction must occupy consecutive addresses. The exclusive
++    // end and biased PC are mathematical coordinates, allowed to extend
++    // beyond the address space without wrap when the displacement fits.
++    if(checked.bytes.empty() ||
++       checked.bytes.size()-1>std::numeric_limits<std::uint64_t>::max()-address)
++        return fail(Status::bad_operands,artifact,"instruction address range overflows");
++    if(checked.fixups.empty())return checked;
++    if(!resolver)return fail(Status::not_found,artifact,"no symbol resolver supplied");
++
++    SymbolTable cache;
++    std::vector<std::uint64_t> values;
++    values.reserve(bindings.size());
++    for(std::size_t i=0;i<bindings.size();++i) {
++        if(auto* value=std::get_if<std::uint64_t>(&bindings[i])) {
++            values.push_back(*value);
++            continue;
++        }
++        const auto& symbol=std::get<Symbol>(bindings[i]);
++        const auto& operand=form->operands[i];
++        const auto& relocation=*operand.relocation; // checked by encode_symbolic
++        auto found=cache.find(symbol.name);
++        if(found==cache.end()) {
++            std::optional<std::uint64_t> target;
++            try {
++                target=resolver(symbol.name);
++            } catch(...) {
++                return fail(Status::invalid,artifact,"symbol resolver threw for "+symbol.name);
++            }
++            if(!target)return fail(Status::not_found,artifact,"unresolved symbol: "+symbol.name);
++            found=cache.emplace(symbol.name,*target).first;
++        }
++        Wide result;
++        result.add_unsigned(found->second);
++        result.add_signed(symbol.addend);
++        if(relocation.pc_relative) {
++            result.sub_unsigned(address);
++            if(relocation.use_instruction_end)
++                result.sub_unsigned(static_cast<std::uint64_t>(checked.bytes.size()));
++            result.sub_signed(relocation.pc_bias);
++        }
++        std::uint64_t logical=0,raw=0;
++        if(!result.logical(operand.is_signed,logical) ||
++           !pack_operand(codec.profile(),operand,logical,raw))
++            return fail(Status::bad_operands,artifact,
++                        "relocation value out of range, misaligned, or excluded for "+operand.name);
++        values.push_back(logical);
++    }
++
++    auto output=codec.encode(form->id,values);
++    if(!output)return fail(output.status,artifact,"resolved encoding rejected: "+output.message);
++    if(output.bytes.size()!=checked.bytes.size() || !output.fixups.empty())
++        return fail(Status::invalid,artifact,"resolved instruction changed length or still has fixups");
++    return output;
++}
++} // namespace
++
++EncodeResult resolve_fixups(const Codec& codec,const EncodeResult& artifact,
++                            std::span<const Binding> original_bindings,
++                            std::uint64_t address,const SymbolResolver& resolver) {
++    return resolve_checked(codec,artifact,original_bindings,address,resolver);
++}
++
++EncodeResult resolve_fixups(const Codec& codec,const EncodeResult& artifact,
++                            std::uint64_t address,const SymbolResolver& resolver) {
++    if(!artifact)return fail(Status::invalid,artifact,"artifact must be a successful encoding");
++    const auto* form=find_form(codec.profile(),artifact.form_id);
++    if(!form)return fail(Status::invalid,artifact,"unknown form ID");
++    if(artifact.bytes.size()>codec.profile().max_bytes || artifact.fixups.size()>form->operands.size())
++        return fail(Status::invalid,artifact,"artifact exceeds form limits");
++
++    auto decoded=codec.decode(artifact.bytes);
++    const auto& canonical=form->alias_of.empty()?form->id:form->alias_of;
++    if(!decoded || decoded.form_id!=canonical || decoded.consumed!=artifact.bytes.size() ||
++       decoded.operands.size()!=form->operands.size())
++        return fail(Status::invalid,artifact,"artifact does not decode to its declared form");
++
++    std::vector<Binding> bindings;
++    bindings.reserve(form->operands.size());
++    std::size_t next=0;
++    for(std::size_t i=0;i<form->operands.size();++i) {
++        if(next<artifact.fixups.size() && artifact.fixups[next].operand==form->operands[i].name) {
++            const auto& f=artifact.fixups[next++];
++            bindings.emplace_back(Symbol{f.symbol,f.addend});
++        } else bindings.emplace_back(decoded.operands[i]);
++    }
++    if(next!=artifact.fixups.size())
++        return fail(Status::invalid,artifact,"duplicate, unknown, or out-of-order fixup operands");
++    return resolve_checked(codec,artifact,bindings,address,resolver);
++}
++} // namespace edir
+diff --git a/novostone/EDIR/tests/relocation.cpp b/novostone/EDIR/tests/relocation.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..0fc3c50892302ca79c4b1dde9bf5b199d461cd70
+--- /dev/null
++++ b/novostone/EDIR/tests/relocation.cpp
+@@ -0,0 +1,200 @@
++#include <edir/relocation.hpp>
++#include <edir/reference.hpp>
++#include <array>
++#include <cstdlib>
++#include <iostream>
++#include <limits>
++#include <stdexcept>
++using namespace edir;
++namespace {
++void require(bool ok,const char* expr,int line) {
++    if(!ok) {
++        std::cerr<<"relocation test line "<<line<<": "<<expr<<"\n";
++        std::exit(1);
++    }
++}
++#define REQUIRE(expr) require(bool(expr),#expr,__LINE__)
++void rejected(const EncodeResult& result,Status status) {
++    REQUIRE(result.status==status);
++    REQUIRE(result.bytes.empty());
++    REQUIRE(result.fixups.empty());
++}
++constexpr auto u64max=std::numeric_limits<std::uint64_t>::max();
++constexpr auto i64min=std::numeric_limits<std::int64_t>::min();
++constexpr auto i64max=std::numeric_limits<std::int64_t>::max();
++
++Form wide_form(std::string id,std::uint8_t opcode,bool signed_value,Relocation r) {
++    Form f;
++    f.id=f.mnemonic=std::move(id);
++    f.fixed={opcode,0,0,0,0,0,0,0,0};
++    f.mask={255,0,0,0,0,0,0,0,0};
++    Operand value;
++    value.name="value";value.width=64;value.is_signed=signed_value;
++    value.slices={{8,64,0}};value.relocation=std::move(r);
++    f.operands={value};
++    return f;
++}
++Profile fixture() {
++    Profile p;
++    p.name=p.architecture="relocation-fixture";p.max_bytes=32;
++    Form f;
++    f.id=f.mnemonic="two";
++    f.fixed={0xa1,0,0};f.mask={255,0,0};
++    Operand abs;
++    abs.name="abs";abs.width=4;abs.slices={{8,4,0}};
++    abs.relocation=Relocation{"ABS4",false,false,0};
++    abs.excluded={7};
++    Operand rel;
++    rel.name="rel";rel.width=12;rel.is_signed=true;rel.scale=2;
++    rel.kind=OperandKind::relative;
++    rel.slices={{12,4,8},{16,8,0}};
++    rel.relocation=Relocation{"PCREL_SPLIT",true,true,4};
++    Operand tail;
++    tail.name="tail";tail.width=32;tail.encoding=OperandEncoding::uleb;
++    f.operands={abs,rel,tail};
++    p.forms.push_back(f);
++    f.id="two-alias";f.mnemonic="alias";f.alias_of="two";f.priority=-1;
++    p.forms.push_back(f);
++    p.forms.push_back(wide_form("absolute",0xa2,false,{"ABS64",false,false,0}));
++    p.forms.push_back(wide_form("signed",0xa3,true,{"ABS64S",false,false,0}));
++    p.forms.push_back(wide_form("pcrel",0xa4,true,{"PCREL64",true,true,-3}));
++    p.forms.push_back(wide_form("bias-min",0xa5,true,{"BIAS_MIN",true,false,i64min}));
++    p.forms.push_back(wide_form("bias-max",0xa6,true,{"BIAS_MAX",true,false,i64max}));
++    Form generic;
++    generic.id=generic.mnemonic="generic";
++    generic.fixed={0xa7,0};generic.mask={255,0};
++    Operand encoded;
++    encoded.name="addr";encoded.width=8;encoded.slices={{8,8,0}};
++    encoded.relocation=Relocation{"ABS8",false,false,0};
++    generic.operands={encoded};
++    p.forms.push_back(generic);
++    Form shadow;
++    shadow.id=shadow.mnemonic="shadow";
++    shadow.fixed={0xa7,0x45};shadow.mask={255,255};shadow.priority=10;
++    p.forms.push_back(shadow);
++    return p;
++}
++void reference_cases() {
++    Codec x86(reference_profile("x86-64-mini"));
++    auto branch=x86.encode_symbolic("x64.jmp.rel8",std::array<Binding,1>{Symbol{"dst",0}});
++    REQUIRE(branch);
++    REQUIRE(resolve_fixups(x86,branch,100,SymbolTable{{"dst",229}}).bytes==Bytes({0xeb,0x7f}));
++    REQUIRE(resolve_fixups(x86,branch,100,SymbolTable{{"dst",0}}).bytes==Bytes({0xeb,0x9a}));
++    rejected(resolve_fixups(x86,branch,100,SymbolTable{{"dst",230}}),Status::bad_operands);
++    rejected(resolve_fixups(x86,branch,1000,SymbolTable{{"dst",873}}),Status::bad_operands);
++    // Exclusive end is exactly 2^64, offset -1 is representable.
++    REQUIRE(resolve_fixups(x86,branch,u64max-1,SymbolTable{{"dst",u64max}}).bytes==Bytes({0xeb,0xff}));
++    rejected(resolve_fixups(x86,branch,u64max,SymbolTable{{"dst",u64max}}),Status::bad_operands);
++    Codec rv(reference_profile("rv64-mini"));
++    const std::array<Binding,3> bindings{std::uint64_t{3},std::uint64_t{5},Symbol{"loop",0}};
++    auto symbolic=rv.encode_symbolic("rv64.beq",bindings);
++    REQUIRE(symbolic);
++    auto resolved=resolve_fixups(rv,symbolic,bindings,4096,SymbolTable{{"loop",4080}});
++    REQUIRE(resolved);
++    REQUIRE(resolved.bytes==rv.encode("rv64.beq",std::array<std::uint64_t,3>{3,5,static_cast<std::uint64_t>(-16)}).bytes);
++    rejected(resolve_fixups(rv,symbolic,4096,SymbolTable{{"loop",4081}}),Status::bad_operands);
++    Codec arm(reference_profile("aarch64-mini"));
++    auto jump=arm.encode_symbolic("a64.b",std::array<Binding,1>{Symbol{"target",0}});
++    REQUIRE(resolve_fixups(arm,jump,256,SymbolTable{{"target",264}}).bytes==Bytes({2,0,0,0x14}));
++}
++void metadata_cases(const Codec& c) {
++    const std::array<Binding,3> bindings{Symbol{"x",0},Symbol{"x",98},std::uint64_t{128}};
++    auto artifact=c.encode_symbolic("two-alias",bindings);
++    REQUIRE(artifact);
++    REQUIRE(artifact.bytes==Bytes({0xa1,0,0,0x80,1}));
++    unsigned calls=0;
++    auto resolver=[&](std::string_view name)->std::optional<std::uint64_t>{
++        REQUIRE(name=="x");++calls;return 5;
++    };
++    auto resolved=resolve_fixups(c,artifact,bindings,100,resolver);
++    REQUIRE(resolved);
++    REQUIRE(calls==1);
++    REQUIRE(resolved.form_id=="two-alias");
++    REQUIRE(resolved.bytes==Bytes({0xa1,0xf5,0xfd,0x80,1})); // (5+98)-(100+5+4)=-6 -> -3 split
++    REQUIRE(artifact.bytes==Bytes({0xa1,0,0,0x80,1}));
++    REQUIRE(artifact.fixups.size()==2);
++    REQUIRE(resolve_fixups(c,artifact,100,SymbolTable{{"x",5}}).bytes==resolved.bytes);
++    rejected(resolve_fixups(c,artifact,100,SymbolTable{}),Status::not_found);
++    rejected(resolve_fixups(c,artifact,100,SymbolTable{{"x",7}}),Status::bad_operands);
++    rejected(resolve_fixups(c,artifact,100,SymbolResolver{[](std::string_view)->std::optional<std::uint64_t>{
++        throw std::runtime_error("failure");
++    }}),Status::invalid);
++
++    // Every structural fixup field is checked before invoking the resolver.
++    for(unsigned which=0;which<14;++which) {
++        auto forged=artifact;
++        auto& f=forged.fixups[1];
++        switch(which) {
++        case 0:f.operand="wrong";break;
++        case 1:f.kind="forged";break;
++        case 2:f.pc_bias++;break;
++        case 3:f.pc_relative=false;break;
++        case 4:f.use_instruction_end=false;break;
++        case 5:f.is_signed=false;break;
++        case 6:f.width=1;break;
++        case 7:f.scale=1;break;
++        case 8:f.slices[0].wire_bit=0;break;
++        case 9:forged.fixups.push_back(f);break;
++        case 10:std::swap(forged.fixups[0],forged.fixups[1]);break;
++        case 11:forged.bytes[0]=0;break;
++        case 12:forged.bytes[2]=1;break;
++        case 13:forged.bytes.push_back(0);break;
++        }
++        calls=0;
++        rejected(resolve_fixups(c,forged,100,resolver),Status::invalid);
++        REQUIRE(calls==0);
++    }
++    auto forged=artifact;
++    forged.fixups[0].symbol="y";
++    rejected(resolve_fixups(c,forged,bindings,100,SymbolTable{{"x",5},{"y",5}}),Status::invalid);
++    forged=artifact;forged.fixups[1].addend+=2;
++    rejected(resolve_fixups(c,forged,bindings,100,SymbolTable{{"x",5}}),Status::invalid);
++    forged=artifact;forged.fixups.clear();
++    rejected(resolve_fixups(c,forged,bindings,100,SymbolTable{{"x",5}}),Status::invalid);
++    forged=artifact;forged.bytes[3]=0x82;
++    rejected(resolve_fixups(c,forged,bindings,100,SymbolTable{{"x",5}}),Status::invalid);
++
++    auto two=c.encode_symbolic("two",std::array<Binding,3>{Symbol{"ok",0},Symbol{"missing",0},std::uint64_t{0}});
++    rejected(resolve_fixups(c,two,100,SymbolTable{{"ok",1}}),Status::not_found);
++    REQUIRE(two.fixups.size()==2); // first success never commits partial bytes
++    auto shadow=c.encode_symbolic("generic",std::array<Binding,1>{Symbol{"dst",0}});
++    REQUIRE(shadow);
++    rejected(resolve_fixups(c,shadow,0,SymbolTable{{"dst",0x45}}),Status::ambiguous);
++    REQUIRE(resolve_fixups(c,shadow,0,SymbolTable{{"dst",0x46}}).bytes==Bytes({0xa7,0x46}));
++    auto numeric=c.encode("two",std::array<std::uint64_t,3>{0,0,0});
++    REQUIRE(resolve_fixups(c,numeric,0,SymbolResolver{}).bytes==numeric.bytes);
++    rejected(resolve_fixups(c,numeric,u64max,SymbolResolver{}),Status::bad_operands);
++}
++void arithmetic_cases(const Codec& c) {
++    auto try_value=[&](std::string_view form,std::uint64_t at,std::uint64_t target,std::int64_t add) {
++        auto e=c.encode_symbolic(form,std::array<Binding,1>{Symbol{"x",add}});
++        REQUIRE(e);
++        return resolve_fixups(c,e,at,SymbolTable{{"x",target}});
++    };
++    REQUIRE(try_value("absolute",0,u64max,0).bytes==Bytes({0xa2,255,255,255,255,255,255,255,255}));
++    rejected(try_value("absolute",0,u64max,1),Status::bad_operands);
++    rejected(try_value("absolute",0,0,-1),Status::bad_operands);
++    REQUIRE(try_value("absolute",0,std::uint64_t{1}<<63,i64min).bytes==Bytes({0xa2,0,0,0,0,0,0,0,0}));
++    REQUIRE(try_value("signed",0,0,i64min).bytes==Bytes({0xa3,0,0,0,0,0,0,0,128}));
++    rejected(try_value("signed",0,u64max,0),Status::bad_operands);
++    rejected(try_value("signed",0,1ULL<<63,0),Status::bad_operands);
++    // An overflowing intermediate S+A cancels against PC; no wrap.
++    auto cancellation=try_value("pcrel",u64max-8,u64max,20);
++    REQUIRE(cancellation);
++    REQUIRE(c.decode(cancellation.bytes).operands==std::vector<std::uint64_t>{22});
++    auto min_bias=try_value("bias-min",1,0,0);
++    REQUIRE(min_bias);
++    REQUIRE(c.decode(min_bias.bytes).operands==std::vector<std::uint64_t>{static_cast<std::uint64_t>(i64max)});
++    rejected(try_value("bias-min",0,0,0),Status::bad_operands);
++    auto max_bias=try_value("bias-max",1,0,0);
++    REQUIRE(max_bias);
++    REQUIRE(c.decode(max_bias.bytes).operands==std::vector<std::uint64_t>{static_cast<std::uint64_t>(i64min)});
++    rejected(try_value("bias-max",2,0,0),Status::bad_operands);
++}
++}
++int main() {
++    reference_cases();
++    Codec c(fixture());
++    metadata_cases(c);
++    arithmetic_cases(c);
++}
+-- 
+2.56.1
+

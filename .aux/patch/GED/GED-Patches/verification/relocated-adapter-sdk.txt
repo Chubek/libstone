@@ -1,0 +1,1 @@
+Relocated full C import consumer passed

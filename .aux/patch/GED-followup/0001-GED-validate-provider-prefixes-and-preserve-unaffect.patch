@@ -1,0 +1,246 @@
+From c1bde444bf5d21a9e00f32a31415325534870670 Mon Sep 17 00:00:00 2001
+From: Chubak Bidpaa <chubakbidpaa@gmail.com>
+Date: Sun, 27 Dec 2026 18:30:13 +0330
+Subject: [PATCH 1/4] GED: validate provider prefixes and preserve unaffected
+ compiled sessions
+
+Check the declared masked prefix for successful external encodes and decodes. Index external forms and retire only compiled sessions affected by registry changes.
+---
+ sandstone/ged/include/ged/runtime.hpp |  1 +
+ sandstone/ged/src/runtime.cpp         | 40 +++++++++++----
+ sandstone/ged/tests/runtime.cpp       | 74 +++++++++++++++++++++++++++
+ 3 files changed, 106 insertions(+), 9 deletions(-)
+
+diff --git a/sandstone/ged/include/ged/runtime.hpp b/sandstone/ged/include/ged/runtime.hpp
+index b6ee89fe1..228b3b1d1 100644
+--- a/sandstone/ged/include/ged/runtime.hpp
++++ b/sandstone/ged/include/ged/runtime.hpp
+@@ -18,6 +18,7 @@ struct CacheStats { std::uint64_t hits=0, misses=0, evictions=0; std::size_t ent
+ struct Provider {
+     virtual ~Provider()=default;
+     // Explicit, trusted external codec. Implementations must be thread safe.
++    // Successful encodings and consumed decode bytes must match any fixed prefix.
+     virtual EncodeResult encode(const Profile&,const Context&,const edir::Form&,
+                                 std::span<const std::uint64_t>) const=0;
+     virtual DecodeResult decode(const Profile&,const Context&,const edir::Form&,
+diff --git a/sandstone/ged/src/runtime.cpp b/sandstone/ged/src/runtime.cpp
+index 1286a5d98..8b45054fc 100644
+--- a/sandstone/ged/src/runtime.cpp
++++ b/sandstone/ged/src/runtime.cpp
+@@ -24,11 +24,18 @@ bool operands_valid(const Profile& p,const edir::Form& f,std::span<const std::ui
+     }
+     return true;
+ }
++bool matches_prefix(const edir::Form& form,std::span<const std::uint8_t> bytes) {
++    if(bytes.size()<form.fixed.size())return false;
++    for(std::size_t i=0;i<form.fixed.size();++i)
++        if((bytes[i]&form.mask[i])!=form.fixed[i])return false;
++    return true;
++}
+ }
+ struct Session::State {
+     edir::Codec codec;
+     std::uint64_t revision;
+     Providers providers;
++    std::map<std::string_view,const edir::Form*> external_forms;
+     Limits limits;
+     mutable std::mutex mutex;
+     mutable std::map<Bytes,DecodeResult> cache;
+@@ -37,11 +44,17 @@ struct Session::State {
+     std::unique_ptr<std::array<DecodeResult,256>> byte_table;
+     State(Profile p,Context c,std::uint64_t r,Providers ps,Limits l)
+         :codec(std::move(p),std::move(c)),revision(r),providers(std::move(ps)),limits(l){
++        for(const auto& form:codec.profile().forms)
++            if(form.availability==edir::Availability::external)external_forms.emplace(form.id,&form);
+         if(l.byte_table){
+             byte_table=std::make_unique<std::array<DecodeResult,256>>();
+             for(unsigned i=0;i<256;++i){const auto b=static_cast<uint8_t>(i);(*byte_table)[i]=codec.decode({&b,1});}
+         }
+     }
++    const edir::Form* external_form(std::string_view id) const {
++        auto found=external_forms.find(id);
++        return found==external_forms.end()?nullptr:found->second;
++    }
+ };
+ struct Runtime::State {
+     struct Entry {Profile profile;std::uint64_t revision;};
+@@ -57,6 +70,12 @@ struct Runtime::State {
+     Providers providers;
+     mutable std::map<Key,std::shared_ptr<Session::State>> compiled;
+     explicit State(Limits l):limits(l){}
++    void forget_revision(std::uint64_t retired) {
++        std::erase_if(compiled,[retired](const auto& entry){return entry.first.rev==retired;});
++    }
++    void forget_external() {
++        std::erase_if(compiled,[](const auto& entry){return entry.first.external;});
++    }
+     std::uint64_t install(Profile p,bool replace) {
+         if(p.forms.size()>limits.max_forms)throw std::length_error("GED form limit");
+         if(edir::to_json(p).size()>limits.max_profile_bytes)throw std::length_error("GED profile byte limit");
+@@ -65,10 +84,11 @@ struct Runtime::State {
+         if(it!=profiles.end()&&!replace)throw std::invalid_argument("duplicate GED profile: "+name);
+         if(it==profiles.end() && profiles.size()>=limits.profiles)throw std::length_error("GED registry limit");
+         if(revision==UINT64_MAX)throw std::overflow_error("GED revision exhausted");
++        const auto previous=it==profiles.end()?0:it->second.revision;
+         const auto next=revision+1;
+         profiles.insert_or_assign(name,Entry{std::move(p),next});
+         revision=next;
+-        compiled.clear();
++        if(previous)forget_revision(previous);
+         return next;
+     }
+ };
+@@ -96,7 +116,7 @@ std::uint64_t Runtime::derive(std::string_view base,const edir::ProfileOverlay&
+ bool Runtime::remove(std::string_view n) {
+     std::lock_guard lock(state_->mutex);auto it=state_->profiles.find(n);
+     if(it==state_->profiles.end())return false;
+-    state_->profiles.erase(it);state_->compiled.clear();return true;
++    state_->forget_revision(it->second.revision);state_->profiles.erase(it);return true;
+ }
+ std::vector<std::string> Runtime::profiles() const {
+     std::lock_guard lock(state_->mutex);std::vector<std::string> out;
+@@ -107,13 +127,13 @@ void Runtime::register_provider(std::string n,std::shared_ptr<const Provider> p)
+     std::lock_guard lock(state_->mutex);
+     if(state_->provider_epoch==UINT64_MAX)throw std::overflow_error("GED provider epoch exhausted");
+     if(!state_->providers.emplace(std::move(n),std::move(p)).second)throw std::invalid_argument("duplicate GED provider");
+-    ++state_->provider_epoch;state_->compiled.clear();
++    ++state_->provider_epoch;state_->forget_external();
+ }
+ bool Runtime::unregister_provider(std::string_view n) {
+     std::lock_guard lock(state_->mutex);auto it=state_->providers.find(n);
+     if(it==state_->providers.end())return false;
+     if(state_->provider_epoch==UINT64_MAX)throw std::overflow_error("GED provider epoch exhausted");
+-    state_->providers.erase(it);++state_->provider_epoch;state_->compiled.clear();return true;
++    state_->providers.erase(it);++state_->provider_epoch;state_->forget_external();return true;
+ }
+ Session Runtime::open(std::string_view n,Context c,bool external) const {
+     std::lock_guard lock(state_->mutex);auto it=state_->profiles.find(n);
+@@ -133,8 +153,8 @@ const Context& Session::context() const noexcept{return codec().context();}
+ std::uint64_t Session::revision() const noexcept{return state_->revision;}
+ const edir::Codec& Session::codec() const noexcept{return state_->codec;}
+ EncodeResult Session::encode(std::string_view id,std::span<const std::uint64_t> values) const {
+-    const auto* f=edir::find_form(profile(),id);
+-    if(!f||f->availability!=edir::Availability::external)return codec().encode(id,values);
++    const auto* f=state_->external_form(id);
++    if(!f)return codec().encode(id,values);
+     if(!edir::active(*f,context()))return enc_error(Status::unsupported,"inactive external form");
+     auto provider=state_->providers.find(f->external_codec);
+     if(provider==state_->providers.end())return enc_error(Status::unsupported,"external provider unavailable");
+@@ -142,14 +162,15 @@ EncodeResult Session::encode(std::string_view id,std::span<const std::uint64_t>
+     try {
+         auto r=provider->second->encode(profile(),context(),*f,values);
+         if(!r)return enc_error(r.status,r.message);
+-        if(r.form_id!=id||r.bytes.empty()||r.bytes.size()>profile().max_bytes||!r.fixups.empty())
++        if(r.form_id!=id||r.bytes.empty()||r.bytes.size()>profile().max_bytes||!r.fixups.empty()||
++           !matches_prefix(*f,r.bytes))
+             return enc_error(Status::invalid,"external provider violated encode contract");
+         return r;
+     } catch(...) {return enc_error(Status::invalid,"external provider threw");}
+ }
+ DecodeResult Session::decode_external(std::string_view id,std::span<const std::uint8_t> input) const {
+-    const auto* f=edir::find_form(profile(),id);
+-    if(!f||f->availability!=edir::Availability::external||!edir::active(*f,context()))
++    const auto* f=state_->external_form(id);
++    if(!f||!edir::active(*f,context()))
+         return dec_error(Status::unsupported,"external form unavailable");
+     auto provider=state_->providers.find(f->external_codec);
+     if(provider==state_->providers.end())return dec_error(Status::unsupported,"external provider unavailable");
+@@ -165,6 +186,7 @@ DecodeResult Session::decode_external(std::string_view id,std::span<const std::u
+         if(r.form_id!=id||r.mnemonic!=f->mnemonic||r.consumed==0||r.consumed>bytes.size()||
+            r.original.size()!=r.consumed||!r.lookahead.empty()||
+            !std::equal(r.original.begin(),r.original.end(),bytes.begin())||
++           !matches_prefix(*f,r.original)||
+            !operands_valid(profile(),*f,r.operands))
+             return dec_error(Status::invalid,"external provider violated decode contract");
+         return r;
+diff --git a/sandstone/ged/tests/runtime.cpp b/sandstone/ged/tests/runtime.cpp
+index f36881c32..294c1d343 100644
+--- a/sandstone/ged/tests/runtime.cpp
++++ b/sandstone/ged/tests/runtime.cpp
+@@ -17,7 +17,81 @@ struct ToyProvider:Provider{
+         r.status=Status::ok;r.form_id=f.id;r.mnemonic=f.mnemonic;r.operands={in[1]};r.original={in[0],in[1]};r.consumed=bad?3:2;return r;
+     }
+ };
++
++struct PrefixProvider:Provider{
++    EncodeResult encode(const Profile&,const Context&,const edir::Form& f,std::span<const uint64_t> values) const override {
++        EncodeResult r;r.status=Status::ok;r.form_id=f.id;r.bytes={uint8_t(values[0])};return r;
++    }
++    DecodeResult decode(const Profile&,const Context&,const edir::Form& f,std::span<const uint8_t> in) const override {
++        DecodeResult r;
++        if(in.empty()){r.status=Status::need_more;r.required=1;return r;}
++        r.status=Status::ok;r.form_id=f.id;r.mnemonic=f.mnemonic;r.operands={in[0]};
++        r.consumed=in.size();r.original.assign(in.begin(),in.end());return r;
++    }
++};
++
++static void check_external_prefix(){
++    Profile p;p.name="prefix";p.architecture="toy";p.max_bytes=2;
++    edir::Form f;f.id="ext";f.mnemonic="ext";f.availability=edir::Availability::external;
++    f.external_codec="prefix";f.unavailable_reason="provider";f.fixed={0xa0};f.mask={0xf0};
++    edir::Operand op;op.name="x";op.width=8;f.operands.push_back(op);p.forms.push_back(f);
++    f.id="long";f.fixed.push_back(0x10);f.mask.push_back(0xff);p.forms.push_back(f);
++    Runtime r;r.install(p);r.register_provider("prefix",std::make_shared<PrefixProvider>());
++    auto session=r.open(p.name,{},true);
++    std::array<uint64_t,1> good{0xaf},bad{0xbf};
++    assert(session.encode("ext",good).bytes==Bytes({0xaf}));
++    assert(session.decode_external("ext",Bytes{0xaf}).operands==std::vector<uint64_t>({0xaf}));
++    assert(session.encode("ext",bad).status==Status::invalid);
++    assert(session.decode_external("ext",Bytes{0xbf}).status==Status::invalid);
++    assert(session.encode("long",good).status==Status::invalid);
++    assert(session.decode_external("long",Bytes{0xaf}).status==Status::invalid);
++    assert(session.decode_external("long",Bytes{0xaf,0x10}));
++    assert(session.decode_external("long",{}).status==Status::need_more);
++}
++
++static void check_compiled_sessions(){
++    Limits limits;limits.decode_cache_entries=2;
++    Runtime runtime(limits);
++    auto rv=edir::reference_profile("rv64-mini");
++    auto wasm=edir::reference_profile("wasm-mini");
++    runtime.install(rv);
++    auto original=runtime.open(rv.name);
++    auto bytes=original.encode("rv64.add",std::array<uint64_t,3>{1,2,3}).bytes;
++    assert(original.decode(bytes)&&original.cache_stats().entries==1);
++    runtime.install(wasm);
++    assert(runtime.open(rv.name).cache_stats().entries==1);
++    runtime.install(wasm,true);
++    assert(runtime.open(rv.name).cache_stats().entries==1);
++    assert(runtime.remove(wasm.name));
++    assert(runtime.open(rv.name).cache_stats().entries==1);
++
++    auto external=runtime.open(rv.name,{},true);
++    assert(external.decode(bytes)&&external.cache_stats().entries==1);
++    runtime.register_provider("toy",std::make_shared<ToyProvider>());
++    assert(runtime.open(rv.name).cache_stats().entries==1);
++    auto updated=runtime.open(rv.name,{},true);
++    assert(updated.cache_stats().entries==0);
++    assert(updated.decode(bytes)&&updated.cache_stats().entries==1);
++    assert(runtime.unregister_provider("toy"));
++    assert(runtime.open(rv.name).cache_stats().entries==1);
++    assert(runtime.open(rv.name,{},true).cache_stats().entries==0);
++    assert(external.cache_stats().entries==1&&updated.cache_stats().entries==1);
++
++    auto decoder=original.decoder();
++    auto encoder=original.encoder();
++    runtime.install(rv,true);
++    auto replacement=runtime.open(rv.name);
++    assert(replacement.revision()>original.revision()&&replacement.cache_stats().entries==0);
++    assert(runtime.remove(rv.name));
++    assert(encoder->append_form("rv64.add",std::array<uint64_t,3>{1,2,3}));
++    assert(decoder->feed(encoder->take())==Status::ok);
++    auto observation=decoder->peek();
++    assert(observation.result().form_id=="rv64.add"&&decoder->consume(observation)==Status::ok);
++}
++
+ int main(){
++    check_external_prefix();
++    check_compiled_sessions();
+     Limits l;l.decode_cache_entries=2;l.compiled_contexts=2;Runtime r(l);
+     auto p=edir::reference_profile("rv64-mini");auto name=p.name;auto revision=r.install(p);
+     auto session=r.open(name);auto second=r.open(name);
+
+base-commit: f657be4fade883d3411d80bf23507fb0b898cd12
+-- 
+2.56.1
+

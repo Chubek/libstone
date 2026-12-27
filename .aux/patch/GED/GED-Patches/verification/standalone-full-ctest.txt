@@ -1,0 +1,18 @@
+Internal ctest changing into directory: /tmp/ged-build
+Test project /tmp/ged-build
+    Start 1: ged.runtime
+1/6 Test #1: ged.runtime ......................   Passed    0.02 sec
+    Start 2: ged.c_api
+2/6 Test #2: ged.c_api ........................   Passed    0.01 sec
+    Start 3: ged.differential
+3/6 Test #3: ged.differential .................   Passed    0.15 sec
+    Start 4: ged.cli
+4/6 Test #4: ged.cli ..........................   Passed    0.09 sec
+    Start 5: ged.c_import
+5/6 Test #5: ged.c_import .....................   Passed    0.61 sec
+    Start 6: ged.adapters
+6/6 Test #6: ged.adapters .....................   Passed    3.18 sec
+
+100% tests passed, 0 tests failed out of 6
+
+Total Test time (real) =   4.07 sec

@@ -1,0 +1,160 @@
+From 037596d3fb8ced0097ff6b7d589d72d5bd4ad02b Mon Sep 17 00:00:00 2001
+From: Jeeves <jeeves@assistant.invalid>
+Date: Sun, 27 Dec 2026 16:20:58 +0200
+Subject: [PATCH 12/12] GED: CI matrix and enforce standalone concrete SandAS
+ form identity
+
+---
+ .github/workflows/ged.yml            | 86 ++++++++++++++++++++++++++++
+ MANIFEST.yaml                        |  2 +-
+ sandstone/ged/include/ged/sandas.hpp |  5 +-
+ sandstone/ged/src/c_api.cpp          | 10 ++++
+ 4 files changed, 101 insertions(+), 2 deletions(-)
+ create mode 100644 .github/workflows/ged.yml
+
+diff --git a/.github/workflows/ged.yml b/.github/workflows/ged.yml
+new file mode 100644
+index 0000000..57978c6
+--- /dev/null
++++ b/.github/workflows/ged.yml
+@@ -0,0 +1,86 @@
++name: GED
++on:
++  push:
++    paths:
++      - 'sandstone/**'
++      - 'novostone/EDIR/**'
++      - 'novostone/CMakeLists.txt'
++      - 'cmake/**'
++      - 'third_party/S7/**'
++      - 'third_party/lua/**'
++      - 'third_party/kaguya/**'
++      - 'third_party/metatk/DSLtk/**'
++      - 'third_party/openaipp/third_party/nlohmann-json/**'
++      - '.github/workflows/ged.yml'
++  pull_request:
++    paths:
++      - 'sandstone/**'
++      - 'novostone/EDIR/**'
++      - 'novostone/CMakeLists.txt'
++      - 'cmake/**'
++      - 'third_party/S7/**'
++      - 'third_party/lua/**'
++      - 'third_party/kaguya/**'
++      - 'third_party/metatk/DSLtk/**'
++      - 'third_party/openaipp/third_party/nlohmann-json/**'
++      - '.github/workflows/ged.yml'
++  workflow_dispatch:
++permissions:
++  contents: read
++jobs:
++  ged:
++    runs-on: ubuntu-24.04
++    timeout-minutes: 30
++    strategy:
++      fail-fast: false
++      matrix:
++        config: [consumers, lean-shared, sanitizer]
++    steps:
++      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
++        with:
++          persist-credentials: false
++          sparse-checkout: |
++            sandstone
++            novostone/EDIR
++            cmake
++            third_party/S7
++            third_party/lua
++            third_party/kaguya
++            third_party/metatk/DSLtk
++            third_party/openaipp/third_party/nlohmann-json
++          submodules: false
++      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential clang cmake python3 zlib1g-dev
++      - name: Configure GED
++        shell: bash
++        run: |
++          common=(-DGED_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS_DEBUG=-g1 -DCMAKE_CXX_FLAGS_DEBUG=-g1)
++          if [[ "${{ matrix.config }}" == consumers ]]; then
++            cmake -S sandstone -B build/ged "${common[@]}" \
++              -DSANDSTONE_BUILD_GED=ON -DSANDSTONE_BUILD_OBJCHAIN=ON -DSANDSTONE_BUILD_TESTS=OFF \
++              -DSANDSTONE_BUILD_COMPILER=OFF -DSANDSTONE_BUILD_TOOLS=OFF -DSANDSTONE_ASSEMBLER_DSYMAS=OFF \
++              -DOBJCHAIN_WITH_XTL=OFF -DOBJCHAIN_DWARF=OFF -DOBJCHAIN_BUILD_TESTS=OFF -DOBJCHAIN_BUILD_PLUGINS=OFF
++          elif [[ "${{ matrix.config }}" == sanitizer ]]; then
++            CC=clang CXX=clang++ cmake -S sandstone/ged -B build/ged "${common[@]}" \
++              -DGED_BUILD_ADAPTERS=OFF \
++              '-DCMAKE_C_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer' \
++              '-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer' \
++              '-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined'
++          else
++            cmake -S sandstone/ged -B build/ged "${common[@]}" \
++              -DGED_BUILD_ADAPTERS=OFF -DBUILD_SHARED_LIBS=ON
++          fi
++      - name: Build and verify GED
++        env:
++          UBSAN_OPTIONS: halt_on_error=1
++          ASAN_OPTIONS: detect_leaks=1
++        run: |
++          cmake --build build/ged --parallel 2
++          ctest --test-dir build/ged -R '^ged\.' --output-on-failure --no-tests=error
++      - name: Verify the relocated public SDK
++        if: ${{ matrix.config == 'lean-shared' }}
++        run: |
++          cmake --install build/ged --prefix "$PWD/build/install"
++          mv build/install build/relocated
++          cmake -S build/relocated/share/ged/examples -B build/ged-example -DCMAKE_PREFIX_PATH="$PWD/build/relocated"
++          cmake --build build/ged-example --parallel 2
++          ctest --test-dir build/ged-example --output-on-failure
+diff --git a/MANIFEST.yaml b/MANIFEST.yaml
+index 85db0af..e3bd410 100644
+--- a/MANIFEST.yaml
++++ b/MANIFEST.yaml
+@@ -1296,7 +1296,7 @@ subsystems:
+     gaps:
+     - Not exhaustive ISA conformance; non-invertible forms remain explicitly unavailable.
+     - Bounded verification returns Unknown when it cannot establish a universal property.
+-    - Not an object linker, native execution engine, or the future GED provider engine.
++    - Not an object linker or native execution engine; GED is a separate Sandstone runtime.
+   features:
+   - Profile derivation, declared feature and instruction-length rules
+   - Exact and canonical encoding, transactional streaming and checked instruction fixups
+diff --git a/sandstone/ged/include/ged/sandas.hpp b/sandstone/ged/include/ged/sandas.hpp
+index bacb39a..603718f 100644
+--- a/sandstone/ged/include/ged/sandas.hpp
++++ b/sandstone/ged/include/ged/sandas.hpp
+@@ -34,11 +34,14 @@ class SandASDirective {
+                     throw std::invalid_argument("GED operand is not a literal integer");
+                 args.push_back(negative?uint64_t(0)-n:n);
+             }
++            const auto* descriptor=edir::find_form(self.session_.profile(),form);
++            if(!descriptor||descriptor->availability!=edir::Availability::codec)
++                throw std::invalid_argument("GED directive requires a concrete EDIR form");
+             auto r=self.session_.encode(form,args);
+             if(!r||!r.fixups.empty())throw std::runtime_error(r.message.empty()?"GED encode failed":r.message);
+             // Reject forms whose emitted bytes cannot stand on their own.
+             auto d=self.session_.decode(r.bytes);
+-            if(!d||d.consumed!=r.bytes.size()||!d.lookahead.empty())throw std::runtime_error("GED form not standalone");
++            if(!d||d.consumed!=r.bytes.size()||!d.lookahead.empty()||d.form_id!=(descriptor->alias_of.empty()?descriptor->id:descriptor->alias_of))throw std::runtime_error("GED form not standalone");
+             std::string text=".byte ";
+             for(size_t i=0;i<r.bytes.size();++i){if(i)text+=", ";text+=std::to_string(r.bytes[i]);}
+             text+='\n';return emit(sink,text.data(),text.size());
+diff --git a/sandstone/ged/src/c_api.cpp b/sandstone/ged/src/c_api.cpp
+index 7b800ff..9446329 100644
+--- a/sandstone/ged/src/c_api.cpp
++++ b/sandstone/ged/src/c_api.cpp
+@@ -16,6 +16,16 @@ struct ged_result {
+     std::optional<edir::StreamPeek> peek;
+ };
+ namespace {
++static_assert(static_cast<int>(edir::Status::ok)==GED_OK &&
++    static_cast<int>(edir::Status::need_more)==GED_NEED_MORE &&
++    static_cast<int>(edir::Status::invalid)==GED_INVALID &&
++    static_cast<int>(edir::Status::unsupported)==GED_UNSUPPORTED &&
++    static_cast<int>(edir::Status::ambiguous)==GED_AMBIGUOUS &&
++    static_cast<int>(edir::Status::reserved)==GED_RESERVED &&
++    static_cast<int>(edir::Status::limit)==GED_LIMIT &&
++    static_cast<int>(edir::Status::bad_profile)==GED_BAD_PROFILE &&
++    static_cast<int>(edir::Status::bad_operands)==GED_BAD_OPERANDS &&
++    static_cast<int>(edir::Status::not_found)==GED_NOT_FOUND);
+ void error(ged_error* e,const char* s) noexcept {if(e)std::snprintf(e->message,sizeof e->message,"%s",s?s:"");}
+ void require(bool v){if(!v)throw std::invalid_argument("null or malformed GED argument");}
+ template<class F> auto pointer(ged_error* e,F&& f) noexcept -> decltype(f()){

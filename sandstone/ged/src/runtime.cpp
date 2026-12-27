@@ -24,11 +24,18 @@ bool operands_valid(const Profile& p,const edir::Form& f,std::span<const std::ui
     }
     return true;
 }
+bool matches_prefix(const edir::Form& form,std::span<const std::uint8_t> bytes) {
+    if(bytes.size()<form.fixed.size())return false;
+    for(std::size_t i=0;i<form.fixed.size();++i)
+        if((bytes[i]&form.mask[i])!=form.fixed[i])return false;
+    return true;
+}
 }
 struct Session::State {
     edir::Codec codec;
     std::uint64_t revision;
     Providers providers;
+    std::map<std::string_view,const edir::Form*> external_forms;
     Limits limits;
     mutable std::mutex mutex;
     mutable std::map<Bytes,DecodeResult> cache;
@@ -37,10 +44,16 @@ struct Session::State {
     std::unique_ptr<std::array<DecodeResult,256>> byte_table;
     State(Profile p,Context c,std::uint64_t r,Providers ps,Limits l)
         :codec(std::move(p),std::move(c)),revision(r),providers(std::move(ps)),limits(l){
+        for(const auto& form:codec.profile().forms)
+            if(form.availability==edir::Availability::external)external_forms.emplace(form.id,&form);
         if(l.byte_table){
             byte_table=std::make_unique<std::array<DecodeResult,256>>();
             for(unsigned i=0;i<256;++i){const auto b=static_cast<uint8_t>(i);(*byte_table)[i]=codec.decode({&b,1});}
         }
+    }
+    const edir::Form* external_form(std::string_view id) const {
+        auto found=external_forms.find(id);
+        return found==external_forms.end()?nullptr:found->second;
     }
 };
 struct Runtime::State {
@@ -57,6 +70,12 @@ struct Runtime::State {
     Providers providers;
     mutable std::map<Key,std::shared_ptr<Session::State>> compiled;
     explicit State(Limits l):limits(l){}
+    void forget_revision(std::uint64_t retired) {
+        std::erase_if(compiled,[retired](const auto& entry){return entry.first.rev==retired;});
+    }
+    void forget_external() {
+        std::erase_if(compiled,[](const auto& entry){return entry.first.external;});
+    }
     std::uint64_t install(Profile p,bool replace) {
         if(p.forms.size()>limits.max_forms)throw std::length_error("GED form limit");
         if(edir::to_json(p).size()>limits.max_profile_bytes)throw std::length_error("GED profile byte limit");
@@ -65,10 +84,11 @@ struct Runtime::State {
         if(it!=profiles.end()&&!replace)throw std::invalid_argument("duplicate GED profile: "+name);
         if(it==profiles.end() && profiles.size()>=limits.profiles)throw std::length_error("GED registry limit");
         if(revision==UINT64_MAX)throw std::overflow_error("GED revision exhausted");
+        const auto previous=it==profiles.end()?0:it->second.revision;
         const auto next=revision+1;
         profiles.insert_or_assign(name,Entry{std::move(p),next});
         revision=next;
-        compiled.clear();
+        if(previous)forget_revision(previous);
         return next;
     }
 };
@@ -96,7 +116,7 @@ std::uint64_t Runtime::derive(std::string_view base,const edir::ProfileOverlay& 
 bool Runtime::remove(std::string_view n) {
     std::lock_guard lock(state_->mutex);auto it=state_->profiles.find(n);
     if(it==state_->profiles.end())return false;
-    state_->profiles.erase(it);state_->compiled.clear();return true;
+    state_->forget_revision(it->second.revision);state_->profiles.erase(it);return true;
 }
 std::vector<std::string> Runtime::profiles() const {
     std::lock_guard lock(state_->mutex);std::vector<std::string> out;
@@ -107,13 +127,13 @@ void Runtime::register_provider(std::string n,std::shared_ptr<const Provider> p)
     std::lock_guard lock(state_->mutex);
     if(state_->provider_epoch==UINT64_MAX)throw std::overflow_error("GED provider epoch exhausted");
     if(!state_->providers.emplace(std::move(n),std::move(p)).second)throw std::invalid_argument("duplicate GED provider");
-    ++state_->provider_epoch;state_->compiled.clear();
+    ++state_->provider_epoch;state_->forget_external();
 }
 bool Runtime::unregister_provider(std::string_view n) {
     std::lock_guard lock(state_->mutex);auto it=state_->providers.find(n);
     if(it==state_->providers.end())return false;
     if(state_->provider_epoch==UINT64_MAX)throw std::overflow_error("GED provider epoch exhausted");
-    state_->providers.erase(it);++state_->provider_epoch;state_->compiled.clear();return true;
+    state_->providers.erase(it);++state_->provider_epoch;state_->forget_external();return true;
 }
 Session Runtime::open(std::string_view n,Context c,bool external) const {
     std::lock_guard lock(state_->mutex);auto it=state_->profiles.find(n);
@@ -133,8 +153,8 @@ const Context& Session::context() const noexcept{return codec().context();}
 std::uint64_t Session::revision() const noexcept{return state_->revision;}
 const edir::Codec& Session::codec() const noexcept{return state_->codec;}
 EncodeResult Session::encode(std::string_view id,std::span<const std::uint64_t> values) const {
-    const auto* f=edir::find_form(profile(),id);
-    if(!f||f->availability!=edir::Availability::external)return codec().encode(id,values);
+    const auto* f=state_->external_form(id);
+    if(!f)return codec().encode(id,values);
     if(!edir::active(*f,context()))return enc_error(Status::unsupported,"inactive external form");
     auto provider=state_->providers.find(f->external_codec);
     if(provider==state_->providers.end())return enc_error(Status::unsupported,"external provider unavailable");
@@ -142,14 +162,15 @@ EncodeResult Session::encode(std::string_view id,std::span<const std::uint64_t> 
     try {
         auto r=provider->second->encode(profile(),context(),*f,values);
         if(!r)return enc_error(r.status,r.message);
-        if(r.form_id!=id||r.bytes.empty()||r.bytes.size()>profile().max_bytes||!r.fixups.empty())
+        if(r.form_id!=id||r.bytes.empty()||r.bytes.size()>profile().max_bytes||!r.fixups.empty()||
+           !matches_prefix(*f,r.bytes))
             return enc_error(Status::invalid,"external provider violated encode contract");
         return r;
     } catch(...) {return enc_error(Status::invalid,"external provider threw");}
 }
 DecodeResult Session::decode_external(std::string_view id,std::span<const std::uint8_t> input) const {
-    const auto* f=edir::find_form(profile(),id);
-    if(!f||f->availability!=edir::Availability::external||!edir::active(*f,context()))
+    const auto* f=state_->external_form(id);
+    if(!f||!edir::active(*f,context()))
         return dec_error(Status::unsupported,"external form unavailable");
     auto provider=state_->providers.find(f->external_codec);
     if(provider==state_->providers.end())return dec_error(Status::unsupported,"external provider unavailable");
@@ -165,6 +186,7 @@ DecodeResult Session::decode_external(std::string_view id,std::span<const std::u
         if(r.form_id!=id||r.mnemonic!=f->mnemonic||r.consumed==0||r.consumed>bytes.size()||
            r.original.size()!=r.consumed||!r.lookahead.empty()||
            !std::equal(r.original.begin(),r.original.end(),bytes.begin())||
+           !matches_prefix(*f,r.original)||
            !operands_valid(profile(),*f,r.operands))
             return dec_error(Status::invalid,"external provider violated decode contract");
         return r;

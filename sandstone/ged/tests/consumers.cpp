@@ -40,6 +40,30 @@ int main(int argc,char** argv){
         assert(x.bytes==y.bytes&&x.labels==y.labels&&x.assembly==y.assembly&&y.bytes.size()==12);
         std::cout<<"SandSLAB 3 checked instructions with branch fixup\n";
     }
+    {
+        auto imported=std::make_shared<const ged::ImportedProfile>(
+            ged::ImportedProfile::load(ged::Source::simple_isa,isa/"x86.isa"));
+        auto session=imported->install(runtime);
+        auto native=sandslab::isa::load_file(isa/"x86.isa");
+        sandslab::Program original(native),ged_program(native);
+        auto encode=ged::sandslab_encoder(imported,session);
+        ged_program.binary_encoder(encode);
+        for(const auto* address:{"[rax]","[rsp]","[rbp]","[r13-128]","[r12+r9*8+128]",
+                                 "[r12*4+32]","[rip-16]"}) {
+            for(auto* prog:{&original,&ged_program})
+                prog->emit("mov_load",{{"rd","r10"},{"mem",address}});
+        }
+        auto x=original.compile(),y=ged_program.compile();
+        assert(!y.bytes.empty()&&x.bytes==y.bytes&&x.assembly==y.assembly);
+        for(const auto* invalid:{"[rsp*2]","[rax+9223372036854775807+1]",
+                                "[rax-9223372036854775807-2]","[rcx*4294967297]"}) {
+            bool rejected=false;
+            try { encode(native,"mov_load",{{"rd","r10"},{"mem",invalid}}); }
+            catch(const sandslab::Error&) { rejected=true; }
+            assert(rejected);
+        }
+        std::cout<<"SandSLAB AMD64 memory forms match the SimpleISA encoder\n";
+    }
 #endif
 #ifdef GED_TEST_SANDAS
     {
@@ -66,8 +90,11 @@ int main(int argc,char** argv){
         std::vector<edir::Binding> b{uint64_t(1),uint64_t(2),edir::Symbol{"target",0}};
         auto f=s.encode_symbolic("rv64.beq",b);assert(f&&f.fixups.size()==1);
         assert(ged::append_instruction(o,section,s,f,&error));
+        assert(ged::append_resolved(o,section,s,f,b,0x1004,[](auto)->std::optional<uint64_t>{return std::nullopt;},&error));
+        assert(std::string_view(error.message)=="unresolved symbol: target");
+        ObjChainSectionInfo info{};assert(!objchain_section_get(o,section,&info)&&info.size==4);
         assert(!ged::append_resolved(o,section,s,f,b,0x1004,[](auto name)->std::optional<uint64_t>{return name=="target"?std::optional<uint64_t>{0x100c}:std::nullopt;},&error));
-        ObjChainSectionInfo info{};assert(!objchain_section_get(o,section,&info)&&info.size==8);
+        assert(!objchain_section_get(o,section,&info)&&info.size==8);
         assert(std::equal(a.bytes.begin(),a.bytes.end(),info.data));
         auto branch=s.decode({info.data+4,4});assert(branch&&branch.operands[2]==8);
         assert(!objchain_object_validate(o,&error));

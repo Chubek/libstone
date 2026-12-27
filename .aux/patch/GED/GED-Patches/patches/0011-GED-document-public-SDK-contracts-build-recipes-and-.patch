@@ -1,0 +1,416 @@
+From e4b4e7584c8753ed97f173973420c40cacfc202f Mon Sep 17 00:00:00 2001
+From: Jeeves <jeeves@assistant.invalid>
+Date: Sun, 27 Dec 2026 16:19:58 +0200
+Subject: [PATCH 11/12] GED: document public SDK contracts, build recipes and
+ Libstone inventory
+
+---
+ MANIFEST.yaml               |  36 +++++++
+ sandstone/README.md         |   8 ++
+ sandstone/ged/README.md     | 105 ++++++++++++++++++-
+ sandstone/ged/SDK.md        | 196 +++++++++++++++++++++++++++++++++++-
+ sandstone/ged/src/c_api.cpp |   1 +
+ 5 files changed, 341 insertions(+), 5 deletions(-)
+
+diff --git a/MANIFEST.yaml b/MANIFEST.yaml
+index e76270d..85db0af 100644
+--- a/MANIFEST.yaml
++++ b/MANIFEST.yaml
+@@ -842,6 +842,7 @@ subsystems:
+   - ArchML .am/.aml validation and C++20 encoder/decoder generation
+   - sandstone-as CLI with target, syntax and custom-bank selection
+   - SandSLAB machine-near IR with assembly/binary emission and branch fixups
++  - GED profile-driven EDIR runtime with C and C++ embedding SDKs
+   - ArchML inline Lua, source macros and a C/C++ extension SDK
+   - SWIG 4.0 bindings and Python ISA goldens
+   usages:
+@@ -869,6 +870,7 @@ subsystems:
+   - dsymspec
+   - archml
+   - sandslab
++  - ged
+   - isa
+   - bindings
+ - id: tourchstone
+@@ -1384,6 +1386,40 @@ subsystems:
+   docs:
+   - limestone/README.md
+   - limestone/vmweave/README.md
++- id: sandstone/ged
++  path: sandstone/ged/
++  parent: sandstone
++  summary: Profile-driven Global Encoder/Decoder runtime over EDIR with immutable sessions and extension APIs.
++  tags:
++    scope: component
++    status: functional
++    principle: bytes-are-the-contract
++    kind: library
++    domain: [architecture-specification, binary-tooling]
++  completion:
++    assessment: Core runtime, public C and C++ SDK, source imports, accelerators, streams and checked consumer bridges.
++    evidence:
++    - sandstone/ged/tests/runtime.cpp
++    - sandstone/ged/tests/differential.cpp
++    - sandstone/ged/tests/consumers.cpp
++    gaps:
++    - ISA coverage is bounded by the EDIR profiles and adapter admission.
++    - External providers require explicit trusted registration; no implicit instruction boundary inference.
++    - Object relocation record emission and architecture-specific textual memory normalization remain with consumers.
++  features:
++  - Versioned profile registry, compiled sessions, checked symbolic relocation and transactional streams
++  - Opaque C11 ABI, typed C++20 SDK, provider and architecture extension interfaces
++  - Optional ArchML, SimpleISA and DSymspec import APIs
++  - SandAS, SandSLAB and ObjChain bridges
++  usages:
++  - name: Encode an instruction
++    description: Run the GED CLI against its RV64 example profile.
++    example: ged encode ref:rv64-mini rv64.add 1 2 3
++  depends_on:
++  - novostone/EDIR
++  docs:
++  - sandstone/ged/README.md
++  - sandstone/ged/SDK.md
+ - id: sandstone/archml
+   path: sandstone/archml/
+   parent: sandstone
+diff --git a/sandstone/README.md b/sandstone/README.md
+index 54d1d23..bf404ca 100644
+--- a/sandstone/README.md
++++ b/sandstone/README.md
+@@ -76,3 +76,11 @@ Build with `SANDSTONE_BUILD_ARCHML=ON` (default; uses vendored s7 Scheme).
+ ```sh
+ ./build/archml/archml --target cpp -o riscv64.hpp archml/stdspec/riscv64.am
+ ```
++
++## GED (Global Encoder/Decoder)
++
++The optional [GED runtime](ged/README.md) provides profile-driven instruction
++encoding and decoding over Novostone EDIR 0.2, a versioned C ABI, C++ SDK,
++source import adapters, streaming and verified fixup handoff to SandAS,
++SandSLAB and ObjChain. Enable with `-DSANDSTONE_BUILD_GED=ON` or build the
++standalone `sandstone/ged` CMake project.
+diff --git a/sandstone/ged/README.md b/sandstone/ged/README.md
+index 3bec65c..6f00b40 100644
+--- a/sandstone/ged/README.md
++++ b/sandstone/ged/README.md
+@@ -1,5 +1,104 @@
+ # GED — Global Encoder/Decoder
+ 
+-Profile-driven production runtime over Novostone EDIR 0.2. It embeds no
+-assembler, object linker, compiler IR, or instruction execution engine.
+-See SDK.md for the C and C++ interfaces.
++GED is Sandstone's profile-driven **instruction codec runtime**, implemented
++in C++20 with a C11 embedding ABI. EDIR 0.2 is the normalized instruction
++description and reference codec; GED compiles immutable context-specific
++sessions, owns profile and provider registries, adds bounded accelerators,
++and connects the resulting instructions to the other Sandstone components.
++
++    ArchML (.am) ─────┐
++    SimpleISA (.isa) ─┼─ EDIR model / validated adapters ── GED Runtime
++    DSymspec catalog ─┘                                      │
++                  ┌─────────────────────────────────────────┼──────────────────────┐
++                  │                                         │                      │
++               C/C++ SDK                               SandAS .ged          SandSLAB emitter
++                  │                                         │                      │
++           decode / streams                           source expansion       layout / fixups
++                  └─────────────────────────── verified bytes ────────────────────┘
++                                                        │
++                                                    ObjChain
++
++GED does not implement a second architecture grammar, compiler IR, assembler
++layout engine, object linker, or instruction simulator. The EDIR model is the
++source of truth for concrete codec forms. DSymspec forward recipes remain
++external declarations unless the embedding application supplies a trusted
++provider; GED never pretends that a source recipe has a reversible decoder.
++
++## Build and install
++
++From the repository root, after applying EDIR 0.2:
++
++```sh
++cmake -S sandstone/ged -B build-ged -DGED_BUILD_TESTS=ON
++cmake --build build-ged -j
++ctest --test-dir build-ged --output-on-failure
++cmake --install build-ged --prefix "$HOME/.local"
++```
++
++Options:
++
++| Option | Default | Effect |
++|---|---|---|
++| GED_BUILD_ADAPTERS | ON | ArchML, SimpleISA, DSymspec catalog import |
++| GED_BUILD_TOOLS | ON | `ged` command-line tool |
++| GED_BUILD_TESTS | BUILD_TESTING | Regression tests |
++| GED_USE_BUNDLED_EDIR | ON | Use checkout EDIR if an installed package is unavailable |
++| BUILD_SHARED_LIBS | OFF | Shared instead of static GED/EDIR core |
++
++To verify the real Sandstone integration without enabling the DSymspec
++generator, use a checkout with the usual Sandstone third-party dependencies:
++
++```sh
++cmake -S sandstone -B build-sandstone -DSANDSTONE_BUILD_GED=ON \
++  -DSANDSTONE_BUILD_OBJCHAIN=ON -DSANDSTONE_ASSEMBLER_DSYMAS=OFF \
++  -DGED_BUILD_TESTS=ON -DOBJCHAIN_WITH_XTL=OFF
++cmake --build build-sandstone -j
++ctest --test-dir build-sandstone -R '^ged\.' --output-on-failure
++```
++
++ObjChain currently targets Linux ELF. Other consumers are optional. A lean
++installation can build with `-DGED_BUILD_ADAPTERS=OFF -DBUILD_SHARED_LIBS=ON`.
++EDIR 0.2 is required (install it or use the bundled source); the earlier 0.1
++release does not contain the checked streaming and relocation interfaces.
++
++## CLI examples
++
++```sh
++ged references
++ged forms ref:rv64-mini
++ged encode ref:rv64-mini rv64.add 1 2 3
++# b3003100
++ged decode ref:rv64-mini b3003100
++# rv64.add 1 2 3 [4]
++ged relocate ref:rv64-mini rv64.beq 0x1000 1 2 @loop -- loop=0x1008
++# 63842000
++
++ged import isa sandstone/isa/riscv64.isa rv64.edir --binary
++ged inspect rv64.edir
++ged --cache 256 --byte-table stream ref:wasm-mini program.bin
++ged reencode ref:wasm-mini 418300 canonical
++# 4103
++ged reencode ref:wasm-mini 418300 exact
++# 418300
++```
++
++Use `--mode`, repeated `--feature`, and `--no-defaults` before the command to
++select an explicit architectural context. CLI streams use bounded reads and
++stop on the first invalid, unsupported or truncated instruction. There is no
++implicit discard, architecture guessing or external plugin execution.
++
++## Public SDK
++
++See [SDK.md](SDK.md) and [examples](examples/). The installed CMake package
++exports `Sandstone::GED` and optional `Sandstone::GEDAdapters`.
++
++## Coverage and limits
++
++The supplied EDIR reference profiles are deliberately small, independently
++specified examples. The source adapters import the 23 populated ArchML and
++23 populated SimpleISA profiles, not every instruction of every architecture.
++Unrepresentable or text-only forms remain explicit. Native callbacks are
++trusted extension code and cannot be sandboxed by GED. GED's byte table
++covers exact one-byte input and its memoization cache is opt-in. Neither
++requires CPU intrinsics or JIT; neither claims a speedup without benchmarking.
++Object relocations, layout and relaxation remain with ObjChain/SandAS.
+diff --git a/sandstone/ged/SDK.md b/sandstone/ged/SDK.md
+index 2d9c5d7..4f0b3cf 100644
+--- a/sandstone/ged/SDK.md
++++ b/sandstone/ged/SDK.md
+@@ -1,2 +1,194 @@
+-# SDK
+-See the public headers under include/ged and the examples.
++# Public GED SDK and embedding contract
++
++## Layers and ownership
++
++* `ged::Runtime` is a shared registry; copies share the same state. It accepts
++  an EDIR Profile, validated JSON/binary, filesystem path, or overlay against
++  a previously installed profile. Names are unique unless replacement is
++  explicit. Registration validates the complete profile before publication.
++* `ged::Session` owns its immutable profile, resolved feature/mode context,
++  revision, compiled EDIR codec, and opted-in provider snapshot. Replacement,
++  unregistration and Runtime destruction do not invalidate existing sessions.
++  Independent sessions are safe for concurrent encode/decode. A stream is
++  single-writer: externally synchronize its operations.
++* Configure `Limits` before creating the registry. Profiles, compiled contexts,
++  serialized profile bytes, forms, stream bytes, and exact decode-cache
++  entries have separate bounds. The compiled-context cache is keyed by
++  revision, normalized mode/feature closure, provider epoch and external
++  permission. The optional fixed 256-entry exact-byte table is precomputed
++  by EDIR, not a second instruction decoder. The optional FIFO decode cache
++  stores successful results for complete byte keys no longer than the
++  profile's instruction limit. Replacing a profile cannot reuse stale keys.
++  Open sessions are caller-owned, so keeping arbitrarily many sessions alive
++  is not covered by the registry cache bound.
++* `edir::EncodeResult` and `edir::DecodeResult` own their buffers, diagnostics,
++  operands, and relocation metadata. Status/result checks are mandatory;
++  bytes on a symbolic encode are not ready to emit until fixes are resolved.
++  The C ABI uses opaque owned handles, borrowed getters, and no library
++  allocator crossing the ABI boundary.
++
++## C++20
++
++```cpp
++#include <ged/GED.hpp>
++#include <array>
++ged::Limits limits;
++limits.decode_cache_entries = 256;
++limits.byte_table = true;
++ged::Runtime runtime(limits);
++runtime.install(edir::reference_profile("rv64-mini"));
++auto session = runtime.open("rv64-mini");
++auto encoded = session.encode("rv64.add", std::array<uint64_t,3>{1,2,3});
++if (!encoded) throw std::runtime_error(encoded.message);
++auto decoded = session.decode(encoded.bytes);
++if (!decoded) throw std::runtime_error(decoded.message);
++```
++
++Use `profile()`, `context()`, `revision()`, and the complete typed EDIR model
++for architecture authoring and reflection. `encode_mnemonic` follows EDIR's
++canonical resolution policy; explicit `encode(form_id,...)` preserves form
++selection. Logical integer operands are unsigned 64-bit bit patterns
++(sign-extended two's-complement for signed fields). No host endianness
++conversion is performed by callers.
++
++`encode_symbolic` accepts typed numeric or symbolic bindings. `relocate`
++takes an encoded artifact, independent authoritative original bindings,
++absolute instruction address, and symbol resolver. It validates every
++fixup, uses EDIR's checked arithmetic, and returns a new result atomically.
++A resolver returning nullopt leaves the original artifact untouched.
++The returned bytes are not an object file or a relaxation decision.
++
++`exact(decoded)` validates original bytes and observed lookahead against the
++current session. `canonical(decoded)` validates the observation before using
++its ordinary form encoding. If a form needs lookahead, standalone byte
++emission is insufficient: use EDIR's `append_exact_sequence` with the full
++neighboring observations. The stream encoder rejects unbound fixups and
++does not silently alter instruction lengths.
++
++```cpp
++auto decoder = session.decoder(0x1000);
++decoder->feed(encoded.bytes);
++auto observation = decoder->peek();
++if (observation.result()) decoder->consume(observation);
++decoder->finish();
++```
++
++A successful consume requires the current token from the same decoder.
++Feed, discard, context change, and consumption invalidate stale tokens.
++EOF and truncation are distinct. Explicit discard is the only recovery
++mechanism. The encoder has matching append/preview/take operations.
++Context changes are barriers, permitted only by the EDIR session rules.
++
++## C11 ABI version 1
++
++Include `<ged/ged.h>` and link the installed `Sandstone::GED` target. A
++pure-C translation unit is supported (the static implementation links the
++C++ runtime). Standard platform ABI/compiler options must agree; do not use
++short-enum ABI switches. Structs with `struct_size` must be initialized with
++their respective init functions. Handles may be shared for read-only
++operations as documented above. Destroy each owning handle exactly once.
++
++| Interface | Function family | Ownership |
++|---|---|---|
++| Registry | `ged_runtime_create`, load file/JSON/binary/reference, derive, remove | Runtime |
++| Catalog | `ged_catalog_create/count/name/destroy` | Immutable owning snapshot |
++| Session | `ged_open`, revision, name, architecture, mode, feature/form/operand reflection | Session |
++| Full reflection | `ged_session_profile_json` | Borrowed from session |
++| Encoding | `ged_encode`, `ged_encode_mnemonic`, `ged_encode_symbolic` | Owning result |
++| Decoding | `ged_decode`, explicit `ged_decode_external` | Owning result |
++| Relocations | `ged_result_fixup/slice`, `ged_relocate` | Borrowed metadata; new result |
++| Streams | `ged_stream_*`, `ged_encoder_*` | Owning mutable stream |
++| Providers | `ged_register_provider`, `ged_unregister_provider` | Shared until snapshots expire |
++| Statistics | `ged_session_cache_stats` | Copied counters |
++
++Pointer-returning operations return NULL for API errors/allocation failure;
++if a result is returned, check `ged_result_status()` for codec outcomes.
++A supplied `ged_error` receives a NUL-terminated short API diagnostic.
++All pointers returned by result, session and catalog getters are borrowed
++until their owning handle is destroyed. They do not refer to caller input.
++Bytes+length may be NULL+0 for empty buffers. Result handles outlive sessions;
++a stream result's token is still specific to the originating stream.
++`GED_END` and `ged_result_truncated()` distinguish stream termination and
++incomplete input. The resolver callback returns nonzero on success and writes
++the absolute symbol address; zero means unresolved. It must not throw.
++See `examples/embed.c` for a complete ownership-safe C consumer.
++
++## Source adapters and architecture SDK
++
++Include `<ged/adapters.hpp>` or `<ged/adapters.h>` and link
++`Sandstone::GEDAdapters`. Import literal ArchML with its actual parser,
++SimpleISA with its actual parser, or a compiled DSymspec target catalog.
++No trusted Scheme or Lua source is executed by these import functions.
++`ImportedProfile::metadata()` exposes normalized EDIR, original adapter
++notes, source provenance and expanded-form mappings. Install a profile
++into a runtime and bind it to a `SourceEncoder` to compile source operation
++IDs to their active EDIR form candidates. Supply exact named operand
++components; missing and extra operands are rejected, and an ambiguous
++equal-ranked encoding is never guessed. The C import API returns a JSON
++profile, counts, notes and variants; import handles own that storage.
++Pass its JSON to `ged_load_json` to snapshot it into the runtime.
++
++The full EDIR types are public through `ged/GED.hpp`: write new architecture
++profiles using Profile, Feature, Register, LengthRule, Form, Operand, Slice
++and Relocation. Add concrete modes/features and declared domains explicitly;
++EDIR validation rejects malformed patterns and overlaps as applicable.
++Profiles can be serialized independently with EDIR's JSON or checked binary
++container; this is the portable on-disk compiled model, not machine-native
++code.
++
++## External provider SDK
++
++Implement `ged::Provider` (C++) or populate `ged_provider_v1` (C) and register
++a unique name matching the profile's `Form::external_codec`. A concrete EDIR
++codec form cannot be overridden. Authorization is explicit in the Session
++(`Runtime::open(..., true)`, or `ged_context.allow_external=1`). The
++default is disabled. Normal decode and mnemonic resolution remain EDIR-only.
++External decoding requires an explicit external form ID, since a forward
++recipe may not establish instruction boundaries or decode precedence.
++External encoding supports concrete numeric operands only.
++
++The runtime enforces form identity, active context, operand cardinality and
++declared domains, byte bounds, input byte identity and consumed extent.
++A provider's successful output is structurally checked, not independently
++proven ISA-correct. Failed/throwing providers never fall back silently.
++C callbacks fill caller-owned fixed-capacity arrays, receive the resolved
++mode/features, and must not allocate across the ABI or retain input pointers.
++A registered provider's release callback runs exactly once after the last
++registry/session reference disappears. Failed registration retains ownership
++with the caller. Callbacks and destruction must be thread-safe and must not
++reenter the registry. No implicit dlopen, JIT, subprocess, or network access.
++
++## Sandstone consumer bridges
++
++* `ged/sandas.hpp`: `ged::SandASDirective` registers a scoped `.ged`
++  source directive using the actual SandAS extension SDK; e.g.
++  `.ged rv64.add, 1, 2, 3`. Operands are literal numeric values. GED returns
++  a standalone concrete instruction and the directive injects checked
++  `.byte` source. The assembler owns its layout and must outlive the binding.
++* `ged/sandslab.hpp`: `Program::binary_encoder` installs the
++  `ged::sandslab_encoder(imported, session)` adapter. It converts scalar
++  register/immediate/relative operands and calls the bound SourceEncoder.
++  Existing SandSLAB label and displacement calculation/length checks remain
++  authoritative. Memory syntax requires separate explicit named components;
++  the bridge intentionally rejects it instead of inventing an address.
++* `ged/objchain.hpp`: `append_instruction` verifies the declared form and
++  standalone byte identity and checks the ELF64 machine/endianness; it calls
++  the real ObjChain section SDK only after those checks. `append_resolved`
++  resolves verified numeric instruction fixups first. It does not emit ELF
++  relocation records, determine section placement or replace the linker.
++
++These bridges are header-only and require the corresponding Sandstone
++consumer SDKs at compile/link time. They do not add mandatory dependencies
++to the core GED runtime.
++
++## Installed examples
++
++```sh
++cmake -S /prefix/share/ged/examples -B build-example -DCMAKE_PREFIX_PATH=/prefix
++cmake --build build-example
++ctest --test-dir build-example --output-on-failure
++```
++
++C ABI stability is versioned independently from the C++ interface. Rebuild
++C++ consumers against the installed headers; there is no promise of stable
++C++ binary ABI across compiler or library versions.
+diff --git a/sandstone/ged/src/c_api.cpp b/sandstone/ged/src/c_api.cpp
+index 9096500..7b800ff 100644
+--- a/sandstone/ged/src/c_api.cpp
++++ b/sandstone/ged/src/c_api.cpp
+@@ -24,6 +24,7 @@ template<class F> auto pointer(ged_error* e,F&& f) noexcept -> decltype(f()){
+ template<class F> ged_status status(ged_error* e,F&& f) noexcept {
+     error(e,"");try{return f();}catch(const std::length_error& ex){error(e,ex.what());return GED_LIMIT;}
+     catch(const std::out_of_range& ex){error(e,ex.what());return GED_NOT_FOUND;}
++    catch(const edir::SerializationError& ex){error(e,ex.what());return GED_BAD_PROFILE;}
+     catch(const std::invalid_argument& ex){error(e,ex.what());return GED_INVALID;}
+     catch(const std::exception& ex){error(e,ex.what());return GED_ERROR;}
+     catch(...){error(e,"unknown GED exception");return GED_ERROR;}

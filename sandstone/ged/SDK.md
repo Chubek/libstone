@@ -15,7 +15,9 @@
   serialized profile bytes, forms, stream bytes, and exact decode-cache
   entries have separate bounds. The compiled-context cache is keyed by
   revision, normalized mode/feature closure, provider epoch and external
-  permission. The optional fixed 256-entry exact-byte table is precomputed
+  permission. Replacing or removing a profile retires only that revision's
+  entries. Provider registration changes retire provider-enabled entries.
+  The optional fixed 256-entry exact-byte table is precomputed
   by EDIR, not a second instruction decoder. The optional FIFO decode cache
   stores successful results for complete byte keys no longer than the
   profile's instruction limit. Replacing a profile cannot reuse stale keys.
@@ -109,8 +111,11 @@ until their owning handle is destroyed. They do not refer to caller input.
 Bytes+length may be NULL+0 for empty buffers. Result handles outlive sessions;
 a stream result's token is still specific to the originating stream.
 `GED_END` and `ged_result_truncated()` distinguish stream termination and
-incomplete input. The resolver callback returns nonzero on success and writes
-the absolute symbol address; zero means unresolved. It must not throw.
+incomplete input. Consuming a current EOF observation returns `GED_END`.
+The resolver callback returns nonzero on success and writes the absolute
+symbol address; zero means unresolved. It must not throw. With a NULL
+resolver, relocation still validates the artifact and reports
+`GED_NOT_FOUND` if any fixups need resolution.
 See `examples/embed.c` for a complete ownership-safe C consumer.
 
 ## Source adapters and architecture SDK
@@ -125,7 +130,8 @@ into a runtime and bind it to a `SourceEncoder` to compile source operation
 IDs to their active EDIR form candidates. Supply exact named operand
 components; missing and extra operands are rejected, and an ambiguous
 equal-ranked encoding is never guessed. The C import API returns a JSON
-profile, counts, notes and variants; import handles own that storage.
+profile, source metadata (`ged_import_source_metadata`), counts, notes and
+variants; import handles own that storage.
 Pass its JSON to `ged_load_json` to snapshot it into the runtime.
 
 The full EDIR types are public through `ged/GED.hpp`: write new architecture
@@ -148,7 +154,8 @@ recipe may not establish instruction boundaries or decode precedence.
 External encoding supports concrete numeric operands only.
 
 The runtime enforces form identity, active context, operand cardinality and
-declared domains, byte bounds, input byte identity and consumed extent.
+declared domains, byte bounds, any declared masked prefix, input byte
+identity and consumed extent.
 A provider's successful output is structurally checked, not independently
 proven ISA-correct. Failed/throwing providers never fall back silently.
 C callbacks fill caller-owned fixed-capacity arrays, receive the resolved
@@ -167,15 +174,16 @@ reenter the registry. No implicit dlopen, JIT, subprocess, or network access.
   `.byte` source. The assembler owns its layout and must outlive the binding.
 * `ged/sandslab.hpp`: `Program::binary_encoder` installs the
   `ged::sandslab_encoder(imported, session)` adapter. It converts scalar
-  register/immediate/relative operands and calls the bound SourceEncoder.
+  register/immediate/relative operands and expands AMD64 memory references
+  using the SimpleISA address parser before calling the bound SourceEncoder.
   Existing SandSLAB label and displacement calculation/length checks remain
-  authoritative. Memory syntax requires separate explicit named components;
-  the bridge intentionally rejects it instead of inventing an address.
+  authoritative.
 * `ged/objchain.hpp`: `append_instruction` verifies the declared form and
   standalone byte identity and checks the ELF64 machine/endianness; it calls
   the real ObjChain section SDK only after those checks. `append_resolved`
-  resolves verified numeric instruction fixups first. It does not emit ELF
-  relocation records, determine section placement or replace the linker.
+  resolves verified numeric instruction fixups first, reporting relocation
+  failures through `ObjChainError`. It does not emit ELF relocation records,
+  determine section placement or replace the linker.
 
 These bridges are header-only and require the corresponding Sandstone
 consumer SDKs at compile/link time. They do not add mandatory dependencies

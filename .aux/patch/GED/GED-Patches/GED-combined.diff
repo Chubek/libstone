@@ -1,0 +1,2247 @@
+diff --git a/.github/workflows/ged.yml b/.github/workflows/ged.yml
+new file mode 100644
+index 0000000..57978c6
+--- /dev/null
++++ b/.github/workflows/ged.yml
+@@ -0,0 +1,86 @@
++name: GED
++on:
++  push:
++    paths:
++      - 'sandstone/**'
++      - 'novostone/EDIR/**'
++      - 'novostone/CMakeLists.txt'
++      - 'cmake/**'
++      - 'third_party/S7/**'
++      - 'third_party/lua/**'
++      - 'third_party/kaguya/**'
++      - 'third_party/metatk/DSLtk/**'
++      - 'third_party/openaipp/third_party/nlohmann-json/**'
++      - '.github/workflows/ged.yml'
++  pull_request:
++    paths:
++      - 'sandstone/**'
++      - 'novostone/EDIR/**'
++      - 'novostone/CMakeLists.txt'
++      - 'cmake/**'
++      - 'third_party/S7/**'
++      - 'third_party/lua/**'
++      - 'third_party/kaguya/**'
++      - 'third_party/metatk/DSLtk/**'
++      - 'third_party/openaipp/third_party/nlohmann-json/**'
++      - '.github/workflows/ged.yml'
++  workflow_dispatch:
++permissions:
++  contents: read
++jobs:
++  ged:
++    runs-on: ubuntu-24.04
++    timeout-minutes: 30
++    strategy:
++      fail-fast: false
++      matrix:
++        config: [consumers, lean-shared, sanitizer]
++    steps:
++      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
++        with:
++          persist-credentials: false
++          sparse-checkout: |
++            sandstone
++            novostone/EDIR
++            cmake
++            third_party/S7
++            third_party/lua
++            third_party/kaguya
++            third_party/metatk/DSLtk
++            third_party/openaipp/third_party/nlohmann-json
++          submodules: false
++      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential clang cmake python3 zlib1g-dev
++      - name: Configure GED
++        shell: bash
++        run: |
++          common=(-DGED_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS_DEBUG=-g1 -DCMAKE_CXX_FLAGS_DEBUG=-g1)
++          if [[ "${{ matrix.config }}" == consumers ]]; then
++            cmake -S sandstone -B build/ged "${common[@]}" \
++              -DSANDSTONE_BUILD_GED=ON -DSANDSTONE_BUILD_OBJCHAIN=ON -DSANDSTONE_BUILD_TESTS=OFF \
++              -DSANDSTONE_BUILD_COMPILER=OFF -DSANDSTONE_BUILD_TOOLS=OFF -DSANDSTONE_ASSEMBLER_DSYMAS=OFF \
++              -DOBJCHAIN_WITH_XTL=OFF -DOBJCHAIN_DWARF=OFF -DOBJCHAIN_BUILD_TESTS=OFF -DOBJCHAIN_BUILD_PLUGINS=OFF
++          elif [[ "${{ matrix.config }}" == sanitizer ]]; then
++            CC=clang CXX=clang++ cmake -S sandstone/ged -B build/ged "${common[@]}" \
++              -DGED_BUILD_ADAPTERS=OFF \
++              '-DCMAKE_C_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer' \
++              '-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer' \
++              '-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined'
++          else
++            cmake -S sandstone/ged -B build/ged "${common[@]}" \
++              -DGED_BUILD_ADAPTERS=OFF -DBUILD_SHARED_LIBS=ON
++          fi
++      - name: Build and verify GED
++        env:
++          UBSAN_OPTIONS: halt_on_error=1
++          ASAN_OPTIONS: detect_leaks=1
++        run: |
++          cmake --build build/ged --parallel 2
++          ctest --test-dir build/ged -R '^ged\.' --output-on-failure --no-tests=error
++      - name: Verify the relocated public SDK
++        if: ${{ matrix.config == 'lean-shared' }}
++        run: |
++          cmake --install build/ged --prefix "$PWD/build/install"
++          mv build/install build/relocated
++          cmake -S build/relocated/share/ged/examples -B build/ged-example -DCMAKE_PREFIX_PATH="$PWD/build/relocated"
++          cmake --build build/ged-example --parallel 2
++          ctest --test-dir build/ged-example --output-on-failure
+diff --git a/MANIFEST.yaml b/MANIFEST.yaml
+index e76270d..e3bd410 100644
+--- a/MANIFEST.yaml
++++ b/MANIFEST.yaml
+@@ -842,6 +842,7 @@ subsystems:
+   - ArchML .am/.aml validation and C++20 encoder/decoder generation
+   - sandstone-as CLI with target, syntax and custom-bank selection
+   - SandSLAB machine-near IR with assembly/binary emission and branch fixups
++  - GED profile-driven EDIR runtime with C and C++ embedding SDKs
+   - ArchML inline Lua, source macros and a C/C++ extension SDK
+   - SWIG 4.0 bindings and Python ISA goldens
+   usages:
+@@ -869,6 +870,7 @@ subsystems:
+   - dsymspec
+   - archml
+   - sandslab
++  - ged
+   - isa
+   - bindings
+ - id: tourchstone
+@@ -1294,7 +1296,7 @@ subsystems:
+     gaps:
+     - Not exhaustive ISA conformance; non-invertible forms remain explicitly unavailable.
+     - Bounded verification returns Unknown when it cannot establish a universal property.
+-    - Not an object linker, native execution engine, or the future GED provider engine.
++    - Not an object linker or native execution engine; GED is a separate Sandstone runtime.
+   features:
+   - Profile derivation, declared feature and instruction-length rules
+   - Exact and canonical encoding, transactional streaming and checked instruction fixups
+@@ -1384,6 +1386,40 @@ subsystems:
+   docs:
+   - limestone/README.md
+   - limestone/vmweave/README.md
++- id: sandstone/ged
++  path: sandstone/ged/
++  parent: sandstone
++  summary: Profile-driven Global Encoder/Decoder runtime over EDIR with immutable sessions and extension APIs.
++  tags:
++    scope: component
++    status: functional
++    principle: bytes-are-the-contract
++    kind: library
++    domain: [architecture-specification, binary-tooling]
++  completion:
++    assessment: Core runtime, public C and C++ SDK, source imports, accelerators, streams and checked consumer bridges.
++    evidence:
++    - sandstone/ged/tests/runtime.cpp
++    - sandstone/ged/tests/differential.cpp
++    - sandstone/ged/tests/consumers.cpp
++    gaps:
++    - ISA coverage is bounded by the EDIR profiles and adapter admission.
++    - External providers require explicit trusted registration; no implicit instruction boundary inference.
++    - Object relocation record emission and architecture-specific textual memory normalization remain with consumers.
++  features:
++  - Versioned profile registry, compiled sessions, checked symbolic relocation and transactional streams
++  - Opaque C11 ABI, typed C++20 SDK, provider and architecture extension interfaces
++  - Optional ArchML, SimpleISA and DSymspec import APIs
++  - SandAS, SandSLAB and ObjChain bridges
++  usages:
++  - name: Encode an instruction
++    description: Run the GED CLI against its RV64 example profile.
++    example: ged encode ref:rv64-mini rv64.add 1 2 3
++  depends_on:
++  - novostone/EDIR
++  docs:
++  - sandstone/ged/README.md
++  - sandstone/ged/SDK.md
+ - id: sandstone/archml
+   path: sandstone/archml/
+   parent: sandstone
+diff --git a/novostone/CMakeLists.txt b/novostone/CMakeLists.txt
+index 7636f6f..5b26491 100644
+--- a/novostone/CMakeLists.txt
++++ b/novostone/CMakeLists.txt
+@@ -19,7 +19,9 @@ endif()
+ 
+ add_subdirectory(MLVM)
+ add_subdirectory(SequentIR)
+-add_subdirectory(EDIR)
++if(NOT TARGET Novostone::EDIR)
++  add_subdirectory(EDIR)
++endif()
+ 
+ foreach(component IN ITEMS Datalog CCDB DatabaseBasedIR QueryBasedIR SpeculativeIR CostCC PCC ActionSemantics)
+   add_library(novostone_${component} ${component}/${component}.cpp)
+diff --git a/sandstone/CMakeLists.txt b/sandstone/CMakeLists.txt
+index 8e308fe..caddad8 100644
+--- a/sandstone/CMakeLists.txt
++++ b/sandstone/CMakeLists.txt
+@@ -33,6 +33,7 @@ option(SANDSTONE_BUILD_OBJCHAIN "Build the native ELF object toolchain" OFF)
+ option(SANDSTONE_BUILD_TESTS "Build and register tests" "${LIBSTONE_BUILD_TESTS}")
+ option(SANDSTONE_BUILD_DOCS "Build documentation (needs Doxygen)" OFF)
+ option(SANDSTONE_BUILD_SANDSLAB "Build the machine-near C++ code generator and Forth example" ON)
++option(SANDSTONE_BUILD_GED "Build the profile-driven Global Encoder/Decoder" OFF)
+ option(SANDSTONE_BUILD_ARCHML "Build the ArchML architecture compiler" ON)
+ 
+ if(SANDSTONE_BUILD_TESTS)
+@@ -108,6 +109,9 @@ endif()
+ if(SANDSTONE_BUILD_ASSEMBLER)
+   add_subdirectory(assembler)
+ endif()
++if(SANDSTONE_BUILD_GED)
++  add_subdirectory(ged)
++endif()
+ install(EXPORT SandstoneTargets NAMESPACE Sandstone:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Sandstone)
+ configure_package_config_file(cmake/SandstoneConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/SandstoneConfig.cmake"
+   INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Sandstone)
+diff --git a/sandstone/README.md b/sandstone/README.md
+index 54d1d23..bf404ca 100644
+--- a/sandstone/README.md
++++ b/sandstone/README.md
+@@ -76,3 +76,11 @@ Build with `SANDSTONE_BUILD_ARCHML=ON` (default; uses vendored s7 Scheme).
+ ```sh
+ ./build/archml/archml --target cpp -o riscv64.hpp archml/stdspec/riscv64.am
+ ```
++
++## GED (Global Encoder/Decoder)
++
++The optional [GED runtime](ged/README.md) provides profile-driven instruction
++encoding and decoding over Novostone EDIR 0.2, a versioned C ABI, C++ SDK,
++source import adapters, streaming and verified fixup handoff to SandAS,
++SandSLAB and ObjChain. Enable with `-DSANDSTONE_BUILD_GED=ON` or build the
++standalone `sandstone/ged` CMake project.
+diff --git a/sandstone/ged/CMakeLists.txt b/sandstone/ged/CMakeLists.txt
+new file mode 100644
+index 0000000..5bfd44d
+--- /dev/null
++++ b/sandstone/ged/CMakeLists.txt
+@@ -0,0 +1,142 @@
++cmake_minimum_required(VERSION 3.20)
++project(GED VERSION 0.1.0 LANGUAGES C CXX)
++include(GNUInstallDirs)
++include(CMakePackageConfigHelpers)
++if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
++  include(CTest)
++endif()
++option(GED_BUILD_TESTS "Build GED regression tests" "${BUILD_TESTING}")
++option(GED_BUILD_TOOLS "Build GED CLI" ON)
++option(GED_BUILD_ADAPTERS "Build ArchML/SimpleISA profile SDK" ON)
++option(GED_USE_BUNDLED_EDIR "Use EDIR from the Libstone checkout when unavailable" ON)
++if(NOT TARGET Novostone::EDIR)
++  find_package(EDIR 0.2 CONFIG QUIET)
++endif()
++if(NOT TARGET Novostone::EDIR)
++  if(NOT GED_USE_BUNDLED_EDIR)
++    message(FATAL_ERROR "GED requires EDIR >= 0.2")
++  endif()
++  foreach(build_option TOOLS TESTS VERIFY)
++    if(NOT DEFINED EDIR_BUILD_${build_option})
++      set(EDIR_BUILD_${build_option} OFF)
++    endif()
++  endforeach()
++  if(NOT DEFINED EDIR_BUILD_ADAPTERS)
++    set(EDIR_BUILD_ADAPTERS "${GED_BUILD_ADAPTERS}")
++  endif()
++  add_subdirectory(../../novostone/EDIR edir)
++endif()
++find_package(Threads REQUIRED)
++add_library(sandstone_ged src/runtime.cpp src/c_api.cpp)
++add_library(Sandstone::GED ALIAS sandstone_ged)
++set_target_properties(sandstone_ged PROPERTIES EXPORT_NAME GED OUTPUT_NAME ged
++  VERSION "${PROJECT_VERSION}" SOVERSION 1 POSITION_INDEPENDENT_CODE ON
++  CXX_EXTENSIONS OFF WINDOWS_EXPORT_ALL_SYMBOLS ON)
++target_compile_features(sandstone_ged PUBLIC cxx_std_20)
++target_include_directories(sandstone_ged PUBLIC
++  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
++  "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
++target_link_libraries(sandstone_ged PUBLIC Novostone::EDIR Threads::Threads)
++if(GED_BUILD_ADAPTERS)
++  if(NOT TARGET Novostone::EDIRAdapters)
++    message(FATAL_ERROR "GED_BUILD_ADAPTERS requires EDIRAdapters")
++  endif()
++  add_library(sandstone_ged_adapters src/adapters.cpp src/c_adapters.cpp)
++  add_library(Sandstone::GEDAdapters ALIAS sandstone_ged_adapters)
++  target_link_libraries(sandstone_ged_adapters PUBLIC Sandstone::GED Novostone::EDIRAdapters)
++  set_target_properties(sandstone_ged_adapters PROPERTIES EXPORT_NAME GEDAdapters
++    OUTPUT_NAME ged_adapters VERSION "${PROJECT_VERSION}" SOVERSION 1
++    POSITION_INDEPENDENT_CODE ON CXX_EXTENSIONS OFF WINDOWS_EXPORT_ALL_SYMBOLS ON)
++  install(TARGETS sandstone_ged_adapters EXPORT GEDTargets)
++endif()
++if(GED_BUILD_TOOLS)
++  add_executable(ged_cli tools/ged.cpp)
++  target_link_libraries(ged_cli PRIVATE Sandstone::GED)
++  if(GED_BUILD_ADAPTERS)
++    target_link_libraries(ged_cli PRIVATE Sandstone::GEDAdapters)
++    target_compile_definitions(ged_cli PRIVATE GED_HAVE_ADAPTERS=1)
++  endif()
++  set_target_properties(ged_cli PROPERTIES OUTPUT_NAME ged)
++  install(TARGETS ged_cli RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
++endif()
++if(APPLE)
++  set(ged_origin "@loader_path")
++elseif(UNIX)
++  set(ged_origin "$ORIGIN")
++endif()
++if(DEFINED ged_origin)
++  set_target_properties(sandstone_ged PROPERTIES INSTALL_RPATH "${ged_origin}")
++  if(TARGET sandstone_ged_adapters)
++    set_target_properties(sandstone_ged_adapters PROPERTIES INSTALL_RPATH "${ged_origin}")
++  endif()
++  if(TARGET ged_cli)
++    file(RELATIVE_PATH ged_bin_to_lib "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
++    set_target_properties(ged_cli PROPERTIES INSTALL_RPATH "${ged_origin}/${ged_bin_to_lib}")
++  endif()
++endif()
++install(TARGETS sandstone_ged EXPORT GEDTargets)
++install(DIRECTORY include/ged DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
++set(ged_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/GED")
++configure_package_config_file(cmake/GEDConfig.cmake.in GEDConfig.cmake INSTALL_DESTINATION "${ged_package_dir}")
++write_basic_package_version_file(GEDConfigVersion.cmake VERSION "${PROJECT_VERSION}" COMPATIBILITY SameMinorVersion)
++install(EXPORT GEDTargets NAMESPACE Sandstone:: DESTINATION "${ged_package_dir}")
++install(FILES "${CMAKE_CURRENT_BINARY_DIR}/GEDConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/GEDConfigVersion.cmake" DESTINATION "${ged_package_dir}")
++foreach(local_target sandstone_ged sandstone_ged_adapters ged_cli)
++  if(TARGET ${local_target})
++    target_compile_options(${local_target} PRIVATE
++      $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic>
++      $<$<CXX_COMPILER_ID:MSVC>:/W4>)
++  endif()
++endforeach()
++if(GED_BUILD_TESTS)
++  enable_testing()
++  foreach(name runtime c_api differential)
++    if(name STREQUAL "c_api")
++      set(source tests/c_api.c)
++    else()
++      set(source tests/${name}.cpp)
++    endif()
++    add_executable(ged_test_${name} "${source}")
++    target_link_libraries(ged_test_${name} PRIVATE Sandstone::GED)
++    set_target_properties(ged_test_${name} PROPERTIES LINKER_LANGUAGE CXX)
++    target_compile_options(ged_test_${name} PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
++    add_test(NAME ged.${name} COMMAND ged_test_${name})
++  endforeach()
++  if(GED_BUILD_TOOLS)
++    find_package(Python3 QUIET COMPONENTS Interpreter)
++    if(Python3_Interpreter_FOUND)
++      add_test(NAME ged.cli COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.py" $<TARGET_FILE:ged_cli>)
++    endif()
++  endif()
++  if((TARGET Sandstone::sandslab AND GED_BUILD_ADAPTERS) OR TARGET Sandstone::assembler OR TARGET Sandstone::ObjChain)
++    add_executable(ged_test_consumers tests/consumers.cpp)
++    target_link_libraries(ged_test_consumers PRIVATE Sandstone::GED)
++    target_compile_options(ged_test_consumers PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
++    if(TARGET Sandstone::sandslab AND GED_BUILD_ADAPTERS)
++      target_link_libraries(ged_test_consumers PRIVATE Sandstone::sandslab Sandstone::GEDAdapters)
++      target_compile_definitions(ged_test_consumers PRIVATE GED_TEST_SANDSLAB=1)
++    endif()
++    if(TARGET Sandstone::assembler AND TARGET Sandstone::ArchML)
++      target_link_libraries(ged_test_consumers PRIVATE Sandstone::assembler)
++      target_compile_definitions(ged_test_consumers PRIVATE GED_TEST_SANDAS=1)
++    endif()
++    if(TARGET Sandstone::ObjChain)
++      target_link_libraries(ged_test_consumers PRIVATE Sandstone::ObjChain)
++      target_compile_definitions(ged_test_consumers PRIVATE GED_TEST_OBJCHAIN=1)
++    endif()
++    add_test(NAME ged.consumers COMMAND ged_test_consumers "${CMAKE_CURRENT_SOURCE_DIR}/../archml/stdspec" "${CMAKE_CURRENT_SOURCE_DIR}/../isa")
++  endif()
++  if(GED_BUILD_ADAPTERS)
++    add_executable(ged_test_adapters tests/adapters.cpp)
++    target_link_libraries(ged_test_adapters PRIVATE Sandstone::GEDAdapters)
++    target_compile_options(ged_test_adapters PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
++    add_executable(ged_test_c_import tests/c_import.c)
++    target_link_libraries(ged_test_c_import PRIVATE Sandstone::GEDAdapters)
++    set_target_properties(ged_test_c_import PROPERTIES LINKER_LANGUAGE CXX)
++    target_compile_options(ged_test_c_import PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
++    add_test(NAME ged.c_import COMMAND ged_test_c_import "${CMAKE_CURRENT_SOURCE_DIR}/../isa/riscv64.isa")
++    add_test(NAME ged.adapters COMMAND ged_test_adapters "${CMAKE_CURRENT_SOURCE_DIR}/../archml/stdspec" "${CMAKE_CURRENT_SOURCE_DIR}/../isa")
++  endif()
++endif()
++install(DIRECTORY examples/ DESTINATION "${CMAKE_INSTALL_DATADIR}/ged/examples")
++install(FILES README.md SDK.md DESTINATION "${CMAKE_INSTALL_DATADIR}/ged")
+diff --git a/sandstone/ged/README.md b/sandstone/ged/README.md
+new file mode 100644
+index 0000000..6f00b40
+--- /dev/null
++++ b/sandstone/ged/README.md
+@@ -0,0 +1,104 @@
++# GED — Global Encoder/Decoder
++
++GED is Sandstone's profile-driven **instruction codec runtime**, implemented
++in C++20 with a C11 embedding ABI. EDIR 0.2 is the normalized instruction
++description and reference codec; GED compiles immutable context-specific
++sessions, owns profile and provider registries, adds bounded accelerators,
++and connects the resulting instructions to the other Sandstone components.
++
++    ArchML (.am) ─────┐
++    SimpleISA (.isa) ─┼─ EDIR model / validated adapters ── GED Runtime
++    DSymspec catalog ─┘                                      │
++                  ┌─────────────────────────────────────────┼──────────────────────┐
++                  │                                         │                      │
++               C/C++ SDK                               SandAS .ged          SandSLAB emitter
++                  │                                         │                      │
++           decode / streams                           source expansion       layout / fixups
++                  └─────────────────────────── verified bytes ────────────────────┘
++                                                        │
++                                                    ObjChain
++
++GED does not implement a second architecture grammar, compiler IR, assembler
++layout engine, object linker, or instruction simulator. The EDIR model is the
++source of truth for concrete codec forms. DSymspec forward recipes remain
++external declarations unless the embedding application supplies a trusted
++provider; GED never pretends that a source recipe has a reversible decoder.
++
++## Build and install
++
++From the repository root, after applying EDIR 0.2:
++
++```sh
++cmake -S sandstone/ged -B build-ged -DGED_BUILD_TESTS=ON
++cmake --build build-ged -j
++ctest --test-dir build-ged --output-on-failure
++cmake --install build-ged --prefix "$HOME/.local"
++```
++
++Options:
++
++| Option | Default | Effect |
++|---|---|---|
++| GED_BUILD_ADAPTERS | ON | ArchML, SimpleISA, DSymspec catalog import |
++| GED_BUILD_TOOLS | ON | `ged` command-line tool |
++| GED_BUILD_TESTS | BUILD_TESTING | Regression tests |
++| GED_USE_BUNDLED_EDIR | ON | Use checkout EDIR if an installed package is unavailable |
++| BUILD_SHARED_LIBS | OFF | Shared instead of static GED/EDIR core |
++
++To verify the real Sandstone integration without enabling the DSymspec
++generator, use a checkout with the usual Sandstone third-party dependencies:
++
++```sh
++cmake -S sandstone -B build-sandstone -DSANDSTONE_BUILD_GED=ON \
++  -DSANDSTONE_BUILD_OBJCHAIN=ON -DSANDSTONE_ASSEMBLER_DSYMAS=OFF \
++  -DGED_BUILD_TESTS=ON -DOBJCHAIN_WITH_XTL=OFF
++cmake --build build-sandstone -j
++ctest --test-dir build-sandstone -R '^ged\.' --output-on-failure
++```
++
++ObjChain currently targets Linux ELF. Other consumers are optional. A lean
++installation can build with `-DGED_BUILD_ADAPTERS=OFF -DBUILD_SHARED_LIBS=ON`.
++EDIR 0.2 is required (install it or use the bundled source); the earlier 0.1
++release does not contain the checked streaming and relocation interfaces.
++
++## CLI examples
++
++```sh
++ged references
++ged forms ref:rv64-mini
++ged encode ref:rv64-mini rv64.add 1 2 3
++# b3003100
++ged decode ref:rv64-mini b3003100
++# rv64.add 1 2 3 [4]
++ged relocate ref:rv64-mini rv64.beq 0x1000 1 2 @loop -- loop=0x1008
++# 63842000
++
++ged import isa sandstone/isa/riscv64.isa rv64.edir --binary
++ged inspect rv64.edir
++ged --cache 256 --byte-table stream ref:wasm-mini program.bin
++ged reencode ref:wasm-mini 418300 canonical
++# 4103
++ged reencode ref:wasm-mini 418300 exact
++# 418300
++```
++
++Use `--mode`, repeated `--feature`, and `--no-defaults` before the command to
++select an explicit architectural context. CLI streams use bounded reads and
++stop on the first invalid, unsupported or truncated instruction. There is no
++implicit discard, architecture guessing or external plugin execution.
++
++## Public SDK
++
++See [SDK.md](SDK.md) and [examples](examples/). The installed CMake package
++exports `Sandstone::GED` and optional `Sandstone::GEDAdapters`.
++
++## Coverage and limits
++
++The supplied EDIR reference profiles are deliberately small, independently
++specified examples. The source adapters import the 23 populated ArchML and
++23 populated SimpleISA profiles, not every instruction of every architecture.
++Unrepresentable or text-only forms remain explicit. Native callbacks are
++trusted extension code and cannot be sandboxed by GED. GED's byte table
++covers exact one-byte input and its memoization cache is opt-in. Neither
++requires CPU intrinsics or JIT; neither claims a speedup without benchmarking.
++Object relocations, layout and relaxation remain with ObjChain/SandAS.
+diff --git a/sandstone/ged/SDK.md b/sandstone/ged/SDK.md
+new file mode 100644
+index 0000000..4f0b3cf
+--- /dev/null
++++ b/sandstone/ged/SDK.md
+@@ -0,0 +1,194 @@
++# Public GED SDK and embedding contract
++
++## Layers and ownership
++
++* `ged::Runtime` is a shared registry; copies share the same state. It accepts
++  an EDIR Profile, validated JSON/binary, filesystem path, or overlay against
++  a previously installed profile. Names are unique unless replacement is
++  explicit. Registration validates the complete profile before publication.
++* `ged::Session` owns its immutable profile, resolved feature/mode context,
++  revision, compiled EDIR codec, and opted-in provider snapshot. Replacement,
++  unregistration and Runtime destruction do not invalidate existing sessions.
++  Independent sessions are safe for concurrent encode/decode. A stream is
++  single-writer: externally synchronize its operations.
++* Configure `Limits` before creating the registry. Profiles, compiled contexts,
++  serialized profile bytes, forms, stream bytes, and exact decode-cache
++  entries have separate bounds. The compiled-context cache is keyed by
++  revision, normalized mode/feature closure, provider epoch and external
++  permission. The optional fixed 256-entry exact-byte table is precomputed
++  by EDIR, not a second instruction decoder. The optional FIFO decode cache
++  stores successful results for complete byte keys no longer than the
++  profile's instruction limit. Replacing a profile cannot reuse stale keys.
++  Open sessions are caller-owned, so keeping arbitrarily many sessions alive
++  is not covered by the registry cache bound.
++* `edir::EncodeResult` and `edir::DecodeResult` own their buffers, diagnostics,
++  operands, and relocation metadata. Status/result checks are mandatory;
++  bytes on a symbolic encode are not ready to emit until fixes are resolved.
++  The C ABI uses opaque owned handles, borrowed getters, and no library
++  allocator crossing the ABI boundary.
++
++## C++20
++
++```cpp
++#include <ged/GED.hpp>
++#include <array>
++ged::Limits limits;
++limits.decode_cache_entries = 256;
++limits.byte_table = true;
++ged::Runtime runtime(limits);
++runtime.install(edir::reference_profile("rv64-mini"));
++auto session = runtime.open("rv64-mini");
++auto encoded = session.encode("rv64.add", std::array<uint64_t,3>{1,2,3});
++if (!encoded) throw std::runtime_error(encoded.message);
++auto decoded = session.decode(encoded.bytes);
++if (!decoded) throw std::runtime_error(decoded.message);
++```
++
++Use `profile()`, `context()`, `revision()`, and the complete typed EDIR model
++for architecture authoring and reflection. `encode_mnemonic` follows EDIR's
++canonical resolution policy; explicit `encode(form_id,...)` preserves form
++selection. Logical integer operands are unsigned 64-bit bit patterns
++(sign-extended two's-complement for signed fields). No host endianness
++conversion is performed by callers.
++
++`encode_symbolic` accepts typed numeric or symbolic bindings. `relocate`
++takes an encoded artifact, independent authoritative original bindings,
++absolute instruction address, and symbol resolver. It validates every
++fixup, uses EDIR's checked arithmetic, and returns a new result atomically.
++A resolver returning nullopt leaves the original artifact untouched.
++The returned bytes are not an object file or a relaxation decision.
++
++`exact(decoded)` validates original bytes and observed lookahead against the
++current session. `canonical(decoded)` validates the observation before using
++its ordinary form encoding. If a form needs lookahead, standalone byte
++emission is insufficient: use EDIR's `append_exact_sequence` with the full
++neighboring observations. The stream encoder rejects unbound fixups and
++does not silently alter instruction lengths.
++
++```cpp
++auto decoder = session.decoder(0x1000);
++decoder->feed(encoded.bytes);
++auto observation = decoder->peek();
++if (observation.result()) decoder->consume(observation);
++decoder->finish();
++```
++
++A successful consume requires the current token from the same decoder.
++Feed, discard, context change, and consumption invalidate stale tokens.
++EOF and truncation are distinct. Explicit discard is the only recovery
++mechanism. The encoder has matching append/preview/take operations.
++Context changes are barriers, permitted only by the EDIR session rules.
++
++## C11 ABI version 1
++
++Include `<ged/ged.h>` and link the installed `Sandstone::GED` target. A
++pure-C translation unit is supported (the static implementation links the
++C++ runtime). Standard platform ABI/compiler options must agree; do not use
++short-enum ABI switches. Structs with `struct_size` must be initialized with
++their respective init functions. Handles may be shared for read-only
++operations as documented above. Destroy each owning handle exactly once.
++
++| Interface | Function family | Ownership |
++|---|---|---|
++| Registry | `ged_runtime_create`, load file/JSON/binary/reference, derive, remove | Runtime |
++| Catalog | `ged_catalog_create/count/name/destroy` | Immutable owning snapshot |
++| Session | `ged_open`, revision, name, architecture, mode, feature/form/operand reflection | Session |
++| Full reflection | `ged_session_profile_json` | Borrowed from session |
++| Encoding | `ged_encode`, `ged_encode_mnemonic`, `ged_encode_symbolic` | Owning result |
++| Decoding | `ged_decode`, explicit `ged_decode_external` | Owning result |
++| Relocations | `ged_result_fixup/slice`, `ged_relocate` | Borrowed metadata; new result |
++| Streams | `ged_stream_*`, `ged_encoder_*` | Owning mutable stream |
++| Providers | `ged_register_provider`, `ged_unregister_provider` | Shared until snapshots expire |
++| Statistics | `ged_session_cache_stats` | Copied counters |
++
++Pointer-returning operations return NULL for API errors/allocation failure;
++if a result is returned, check `ged_result_status()` for codec outcomes.
++A supplied `ged_error` receives a NUL-terminated short API diagnostic.
++All pointers returned by result, session and catalog getters are borrowed
++until their owning handle is destroyed. They do not refer to caller input.
++Bytes+length may be NULL+0 for empty buffers. Result handles outlive sessions;
++a stream result's token is still specific to the originating stream.
++`GED_END` and `ged_result_truncated()` distinguish stream termination and
++incomplete input. The resolver callback returns nonzero on success and writes
++the absolute symbol address; zero means unresolved. It must not throw.
++See `examples/embed.c` for a complete ownership-safe C consumer.
++
++## Source adapters and architecture SDK
++
++Include `<ged/adapters.hpp>` or `<ged/adapters.h>` and link
++`Sandstone::GEDAdapters`. Import literal ArchML with its actual parser,
++SimpleISA with its actual parser, or a compiled DSymspec target catalog.
++No trusted Scheme or Lua source is executed by these import functions.
++`ImportedProfile::metadata()` exposes normalized EDIR, original adapter
++notes, source provenance and expanded-form mappings. Install a profile
++into a runtime and bind it to a `SourceEncoder` to compile source operation
++IDs to their active EDIR form candidates. Supply exact named operand
++components; missing and extra operands are rejected, and an ambiguous
++equal-ranked encoding is never guessed. The C import API returns a JSON
++profile, counts, notes and variants; import handles own that storage.
++Pass its JSON to `ged_load_json` to snapshot it into the runtime.
++
++The full EDIR types are public through `ged/GED.hpp`: write new architecture
++profiles using Profile, Feature, Register, LengthRule, Form, Operand, Slice
++and Relocation. Add concrete modes/features and declared domains explicitly;
++EDIR validation rejects malformed patterns and overlaps as applicable.
++Profiles can be serialized independently with EDIR's JSON or checked binary
++container; this is the portable on-disk compiled model, not machine-native
++code.
++
++## External provider SDK
++
++Implement `ged::Provider` (C++) or populate `ged_provider_v1` (C) and register
++a unique name matching the profile's `Form::external_codec`. A concrete EDIR
++codec form cannot be overridden. Authorization is explicit in the Session
++(`Runtime::open(..., true)`, or `ged_context.allow_external=1`). The
++default is disabled. Normal decode and mnemonic resolution remain EDIR-only.
++External decoding requires an explicit external form ID, since a forward
++recipe may not establish instruction boundaries or decode precedence.
++External encoding supports concrete numeric operands only.
++
++The runtime enforces form identity, active context, operand cardinality and
++declared domains, byte bounds, input byte identity and consumed extent.
++A provider's successful output is structurally checked, not independently
++proven ISA-correct. Failed/throwing providers never fall back silently.
++C callbacks fill caller-owned fixed-capacity arrays, receive the resolved
++mode/features, and must not allocate across the ABI or retain input pointers.
++A registered provider's release callback runs exactly once after the last
++registry/session reference disappears. Failed registration retains ownership
++with the caller. Callbacks and destruction must be thread-safe and must not
++reenter the registry. No implicit dlopen, JIT, subprocess, or network access.
++
++## Sandstone consumer bridges
++
++* `ged/sandas.hpp`: `ged::SandASDirective` registers a scoped `.ged`
++  source directive using the actual SandAS extension SDK; e.g.
++  `.ged rv64.add, 1, 2, 3`. Operands are literal numeric values. GED returns
++  a standalone concrete instruction and the directive injects checked
++  `.byte` source. The assembler owns its layout and must outlive the binding.
++* `ged/sandslab.hpp`: `Program::binary_encoder` installs the
++  `ged::sandslab_encoder(imported, session)` adapter. It converts scalar
++  register/immediate/relative operands and calls the bound SourceEncoder.
++  Existing SandSLAB label and displacement calculation/length checks remain
++  authoritative. Memory syntax requires separate explicit named components;
++  the bridge intentionally rejects it instead of inventing an address.
++* `ged/objchain.hpp`: `append_instruction` verifies the declared form and
++  standalone byte identity and checks the ELF64 machine/endianness; it calls
++  the real ObjChain section SDK only after those checks. `append_resolved`
++  resolves verified numeric instruction fixups first. It does not emit ELF
++  relocation records, determine section placement or replace the linker.
++
++These bridges are header-only and require the corresponding Sandstone
++consumer SDKs at compile/link time. They do not add mandatory dependencies
++to the core GED runtime.
++
++## Installed examples
++
++```sh
++cmake -S /prefix/share/ged/examples -B build-example -DCMAKE_PREFIX_PATH=/prefix
++cmake --build build-example
++ctest --test-dir build-example --output-on-failure
++```
++
++C ABI stability is versioned independently from the C++ interface. Rebuild
++C++ consumers against the installed headers; there is no promise of stable
++C++ binary ABI across compiler or library versions.
+diff --git a/sandstone/ged/cmake/GEDConfig.cmake.in b/sandstone/ged/cmake/GEDConfig.cmake.in
+new file mode 100644
+index 0000000..7949acd
+--- /dev/null
++++ b/sandstone/ged/cmake/GEDConfig.cmake.in
+@@ -0,0 +1,6 @@
++@PACKAGE_INIT@
++include(CMakeFindDependencyMacro)
++find_dependency(EDIR 0.2 CONFIG)
++find_dependency(Threads)
++include("${CMAKE_CURRENT_LIST_DIR}/GEDTargets.cmake")
++check_required_components(GED)
+diff --git a/sandstone/ged/examples/CMakeLists.txt b/sandstone/ged/examples/CMakeLists.txt
+new file mode 100644
+index 0000000..305c92e
+--- /dev/null
++++ b/sandstone/ged/examples/CMakeLists.txt
+@@ -0,0 +1,12 @@
++cmake_minimum_required(VERSION 3.20)
++project(GEDConsumers LANGUAGES C CXX)
++find_package(GED 0.1 CONFIG REQUIRED)
++add_executable(ged-embed-c embed.c)
++target_compile_features(ged-embed-c PRIVATE c_std_11)
++target_link_libraries(ged-embed-c PRIVATE Sandstone::GED)
++set_target_properties(ged-embed-c PROPERTIES LINKER_LANGUAGE CXX)
++add_executable(ged-embed-cxx embed.cpp)
++target_link_libraries(ged-embed-cxx PRIVATE Sandstone::GED)
++enable_testing()
++add_test(NAME embed-c COMMAND ged-embed-c)
++add_test(NAME embed-cxx COMMAND ged-embed-cxx)
+diff --git a/sandstone/ged/examples/embed.c b/sandstone/ged/examples/embed.c
+new file mode 100644
+index 0000000..ddf9846
+--- /dev/null
++++ b/sandstone/ged/examples/embed.c
+@@ -0,0 +1,21 @@
++#include <ged/ged.h>
++#include <stdio.h>
++#include <string.h>
++int main(void){
++    ged_error error={0};ged_runtime* r=ged_runtime_create(NULL,&error);
++    ged_session* s=NULL;ged_result* encoded=NULL;ged_result* decoded=NULL;
++    int rc=1;
++    if(!r||ged_load_reference(r,"rv64-mini",0,NULL,&error)!=GED_OK)goto done;
++    s=ged_open(r,"rv64-mini",NULL,&error);if(!s)goto done;
++    uint64_t arguments[]={1,2,3};
++    encoded=ged_encode(s,"rv64.add",arguments,3,&error);
++    if(!encoded||ged_result_status(encoded)!=GED_OK)goto done;
++    size_t n;const uint8_t* bytes=ged_result_bytes(encoded,&n);
++    decoded=ged_decode(s,bytes,n,&error);
++    if(!decoded||ged_result_status(decoded)!=GED_OK||strcmp(ged_result_form(decoded),"rv64.add"))goto done;
++    puts(ged_result_form(decoded));rc=0;
++done:
++    if(rc)fprintf(stderr,"GED: %s\n",error.message);
++    ged_result_destroy(decoded);ged_result_destroy(encoded);ged_session_destroy(s);ged_runtime_destroy(r);
++    return rc;
++}
+diff --git a/sandstone/ged/examples/embed.cpp b/sandstone/ged/examples/embed.cpp
+new file mode 100644
+index 0000000..85324c2
+--- /dev/null
++++ b/sandstone/ged/examples/embed.cpp
+@@ -0,0 +1,15 @@
++#include <ged/GED.hpp>
++#include <array>
++#include <iostream>
++int main(){
++    ged::Limits limits;limits.decode_cache_entries=64;limits.byte_table=true;
++    ged::Runtime runtime(limits);
++    auto profile=edir::reference_profile("wasm-mini");
++    auto name=profile.name;runtime.install(std::move(profile));
++    auto session=runtime.open(name);
++    auto d=session.decode(std::array<uint8_t,3>{0x41,0x83,0});
++    if(!d)return 1;
++    auto exact=session.exact(d),canonical=session.canonical(d);
++    if(!exact||!canonical||exact.bytes.size()!=3||canonical.bytes.size()!=2)return 1;
++    std::cout<<d.form_id<<" exact="<<exact.bytes.size()<<" canonical="<<canonical.bytes.size()<<'\n';
++}
+diff --git a/sandstone/ged/include/ged/GED.hpp b/sandstone/ged/include/ged/GED.hpp
+new file mode 100644
+index 0000000..61a5d47
+--- /dev/null
++++ b/sandstone/ged/include/ged/GED.hpp
+@@ -0,0 +1,4 @@
++#ifndef SANDSTONE_GED_HPP
++#define SANDSTONE_GED_HPP
++#include <ged/runtime.hpp>
++#endif
+diff --git a/sandstone/ged/include/ged/adapters.h b/sandstone/ged/include/ged/adapters.h
+new file mode 100644
+index 0000000..2ce9015
+--- /dev/null
++++ b/sandstone/ged/include/ged/adapters.h
+@@ -0,0 +1,33 @@
++#ifndef SANDSTONE_GED_ADAPTERS_H
++#define SANDSTONE_GED_ADAPTERS_H
++#include <ged/ged.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef enum ged_source_format { GED_ARCHML=1,GED_SIMPLE_ISA=2 } ged_source_format;
++typedef struct ged_import ged_import;
++struct dsymspec_target;
++typedef struct ged_import_options {
++ size_t struct_size,max_source_bytes,max_forms;
++ int preserve_archml_source_order;
++} ged_import_options;
++void ged_import_options_init(ged_import_options *);
++ged_import *ged_import_file(ged_source_format,const char *,const ged_import_options *,ged_error *);
++ged_import *ged_import_dsymspec(const struct dsymspec_target *,const ged_import_options *,ged_error *);
++void ged_import_destroy(ged_import *);
++const char *ged_import_json(const ged_import *,size_t *);
++const char *ged_import_name(const ged_import *);
++size_t ged_import_codec_count(const ged_import *);
++size_t ged_import_external_count(const ged_import *);
++size_t ged_import_metadata_count(const ged_import *);
++size_t ged_import_note_count(const ged_import *);
++const char *ged_import_note_form(const ged_import *,size_t);
++const char *ged_import_note_code(const ged_import *,size_t);
++const char *ged_import_note_message(const ged_import *,size_t);
++size_t ged_import_variant_count(const ged_import *);
++const char *ged_import_variant_form(const ged_import *,size_t);
++const char *ged_import_variant_source(const ged_import *,size_t);
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/sandstone/ged/include/ged/adapters.hpp b/sandstone/ged/include/ged/adapters.hpp
+new file mode 100644
+index 0000000..555c6c8
+--- /dev/null
++++ b/sandstone/ged/include/ged/adapters.hpp
+@@ -0,0 +1,32 @@
++#ifndef SANDSTONE_GED_ADAPTERS_HPP
++#define SANDSTONE_GED_ADAPTERS_HPP
++#include <ged/runtime.hpp>
++#include <edir/adapters.hpp>
++#include <map>
++namespace ged {
++enum class Source { archml, simple_isa };
++using NamedOperands=std::map<std::string,std::uint64_t,std::less<>>;
++class SourceEncoder {
++    Session session_;
++    std::map<std::string,std::vector<std::size_t>,std::less<>> forms_;
++    friend class ImportedProfile;
++    SourceEncoder(Session,const edir::adapters::ImportResult&);
++public:
++    const Session& session() const noexcept{return session_;}
++    EncodeResult encode(std::string_view source_id,const NamedOperands&) const;
++};
++class ImportedProfile {
++    edir::adapters::ImportResult import_;
++public:
++    explicit ImportedProfile(edir::adapters::ImportResult);
++    static ImportedProfile dsymspec(const ::dsymspec_target&,edir::adapters::ImportOptions={});
++    static ImportedProfile load(Source,const std::filesystem::path&,edir::adapters::ImportOptions={});
++    const edir::adapters::ImportResult& metadata() const noexcept{return import_;}
++    Session install(Runtime&,Context={},bool replace=false) const;
++    // Resolve only the source operation and its expanded variants. No
++    // implicit mnemonic fallback or guess at a missing operand.
++    SourceEncoder bind(Session) const;
++    EncodeResult encode(const Session&,std::string_view source_id,const NamedOperands&) const;
++};
++}
++#endif
+diff --git a/sandstone/ged/include/ged/ged.h b/sandstone/ged/include/ged/ged.h
+new file mode 100644
+index 0000000..2c7af74
+--- /dev/null
++++ b/sandstone/ged/include/ged/ged.h
+@@ -0,0 +1,154 @@
++#ifndef SANDSTONE_GED_H
++#define SANDSTONE_GED_H
++#include <stddef.h>
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++#define GED_ABI_VERSION 1u
++typedef struct ged_runtime ged_runtime;
++typedef struct ged_session ged_session;
++typedef struct ged_result ged_result;
++typedef struct ged_stream ged_stream;
++typedef struct ged_encoder ged_encoder;
++typedef struct ged_catalog ged_catalog;
++typedef enum ged_status {
++ GED_OK=0,GED_NEED_MORE=1,GED_INVALID=2,GED_UNSUPPORTED=3,GED_AMBIGUOUS=4,
++ GED_RESERVED=5,GED_LIMIT=6,GED_BAD_PROFILE=7,GED_BAD_OPERANDS=8,GED_NOT_FOUND=9,
++ GED_END=10,GED_ERROR=11
++} ged_status;
++typedef struct ged_error { char message[512]; } ged_error;
++typedef struct ged_limits {
++ size_t struct_size, profiles, compiled_contexts, decode_cache_entries,
++        max_forms, max_profile_bytes, max_stream_bytes;
++ int byte_table;
++} ged_limits;
++typedef struct ged_context {
++ size_t struct_size;
++ const char *mode;
++ const char *const *features;
++ size_t feature_count;
++ int use_defaults, allow_external;
++} ged_context;
++typedef struct ged_binding {
++ uint64_t value; /* Used if symbol == NULL. */
++ const char *symbol;
++ int64_t addend;
++} ged_binding;
++typedef struct ged_fixup {
++ const char *operand, *symbol, *kind;
++ int64_t addend, pc_bias;
++ uint64_t scale;
++ uint8_t width, is_signed, pc_relative, use_instruction_end;
++ size_t slice_count;
++} ged_fixup;
++typedef struct ged_slice { uint16_t wire_bit; uint8_t width, value_bit; } ged_slice;
++typedef int (*ged_resolver)(void *,const char *,uint64_t *);
++typedef struct ged_provider_v1 {
++ size_t struct_size;
++ uint32_t abi_version;
++ void *user;
++ /* Callbacks are concurrent, borrowed arguments valid for the call only.
++    On encode OK set byte count. Decode fills every declared operand on OK,
++    sets consumed byte count, and sets required on NEED_MORE.
++    Do not throw, retain pointers, or mutate the registry in callbacks.
++    Native providers are trusted; this is not a sandbox. */
++ ged_status (*encode)(void *,const char *profile,const char *mode,
++      const char *const *features,size_t feature_count,const char *form,
++      const uint64_t *,size_t,uint8_t *,size_t,size_t *);
++ ged_status (*decode)(void *,const char *profile,const char *mode,
++      const char *const *features,size_t feature_count,const char *form,
++      const uint8_t *,size_t,uint64_t *,size_t,size_t *,size_t *);
++ /* Called once after all sessions release the provider, if registration
++    succeeded. Registration failure leaves ownership with the caller.
++    Release callbacks must not reenter the registry. */
++ void (*release)(void *);
++} ged_provider_v1;
++uint32_t ged_abi_version(void);
++const char *ged_status_name(ged_status);
++void ged_limits_init(ged_limits *);
++void ged_context_init(ged_context *);
++ged_runtime *ged_runtime_create(const ged_limits *,ged_error *);
++void ged_runtime_destroy(ged_runtime *);
++ged_status ged_load_file(ged_runtime *,const char *,int replace,uint64_t *,ged_error *);
++ged_status ged_load_json(ged_runtime *,const char *,size_t,int,uint64_t *,ged_error *);
++ged_status ged_load_binary(ged_runtime *,const uint8_t *,size_t,int,uint64_t *,ged_error *);
++ged_status ged_load_reference(ged_runtime *,const char *,int,uint64_t *,ged_error *);
++ged_status ged_derive_json(ged_runtime *,const char *,const char *,size_t,uint64_t *,ged_error *);
++ged_status ged_remove(ged_runtime *,const char *,ged_error *);
++ged_status ged_register_provider(ged_runtime *,const char *,const ged_provider_v1 *,ged_error *);
++ged_status ged_unregister_provider(ged_runtime *,const char *,ged_error *);
++/* Owning snapshot; names are stable until catalog destroy. */
++ged_catalog *ged_catalog_create(const ged_runtime *,ged_error *);
++void ged_catalog_destroy(ged_catalog *);
++size_t ged_catalog_count(const ged_catalog *);
++const char *ged_catalog_name(const ged_catalog *,size_t);
++ged_session *ged_open(const ged_runtime *,const char *,const ged_context *,ged_error *);
++void ged_session_destroy(ged_session *);
++uint64_t ged_session_revision(const ged_session *);
++/* Reflection: returned strings borrowed for session life. JSON follows
++   EDIR/1, includes all typed operands, feature constraints and metadata. */
++const char *ged_session_profile_json(const ged_session *);
++const char *ged_session_name(const ged_session *);
++const char *ged_session_architecture(const ged_session *);
++const char *ged_session_mode(const ged_session *);
++size_t ged_session_feature_count(const ged_session *);
++const char *ged_session_feature(const ged_session *,size_t);
++size_t ged_session_form_count(const ged_session *);
++const char *ged_session_form_id(const ged_session *,size_t);
++const char *ged_session_form_mnemonic(const ged_session *,size_t);
++size_t ged_session_operand_count(const ged_session *,size_t);
++const char *ged_session_operand_name(const ged_session *,size_t,size_t);
++int ged_session_form_active(const ged_session *,size_t);
++ged_result *ged_encode(const ged_session *,const char *,const uint64_t *,size_t,ged_error *);
++ged_result *ged_encode_mnemonic(const ged_session *,const char *,const uint64_t *,size_t,ged_error *);
++ged_result *ged_encode_symbolic(const ged_session *,const char *,const ged_binding *,size_t,ged_error *);
++ged_result *ged_decode(const ged_session *,const uint8_t *,size_t,ged_error *);
++ged_result *ged_decode_external(const ged_session *,const char *,const uint8_t *,size_t,ged_error *);
++ged_result *ged_reencode(const ged_session *,const ged_result *,int exact,ged_error *);
++ged_result *ged_relocate(const ged_session *,const ged_result *,const ged_binding *,size_t,
++                          uint64_t,ged_resolver,void *,ged_error *);
++void ged_result_destroy(ged_result *);
++ged_status ged_result_status(const ged_result *);
++const char *ged_result_message(const ged_result *);
++const char *ged_result_form(const ged_result *);
++const char *ged_result_mnemonic(const ged_result *);
++const uint8_t *ged_result_bytes(const ged_result *,size_t *);
++const uint8_t *ged_result_lookahead(const ged_result *,size_t *);
++const uint64_t *ged_result_operands(const ged_result *,size_t *);
++size_t ged_result_consumed(const ged_result *);
++size_t ged_result_required(const ged_result *);
++size_t ged_result_fixup_count(const ged_result *);
++ged_status ged_result_fixup(const ged_result *,size_t,ged_fixup *);
++ged_status ged_result_slice(const ged_result *,size_t,size_t,ged_slice *);
++ged_stream *ged_stream_create(const ged_session *,uint64_t offset,ged_error *);
++void ged_stream_destroy(ged_stream *);
++ged_status ged_stream_feed(ged_stream *,const uint8_t *,size_t,ged_error *);
++void ged_stream_finish(ged_stream *);
++ged_result *ged_stream_peek(const ged_stream *,ged_error *);
++ged_status ged_stream_consume(ged_stream *,const ged_result *,ged_error *);
++ged_status ged_stream_discard(ged_stream *,size_t,ged_error *);
++uint64_t ged_stream_offset(const ged_stream *);
++size_t ged_stream_buffered(const ged_stream *);
++int ged_result_truncated(const ged_result *);
++typedef struct ged_cache_stats { uint64_t hits,misses,evictions; size_t entries; uint64_t table_hits; } ged_cache_stats;
++ged_status ged_session_cache_stats(const ged_session *,ged_cache_stats *);
++/* Bounded encoder; append failure never changes existing bytes. Snapshot is
++   an owning result, drain is explicit and does not reset absolute offset. */
++ged_encoder *ged_encoder_create(const ged_session *,uint64_t,ged_error *);
++void ged_encoder_destroy(ged_encoder *);
++ged_result *ged_encoder_append(ged_encoder *,const char *,const uint64_t *,size_t,int mnemonic,ged_error *);
++ged_result *ged_encoder_append_decoded(ged_encoder *,const ged_result *,int exact,ged_error *);
++ged_result *ged_encoder_append_exact_sequence(ged_encoder *,const ged_result *const *,size_t,ged_error *);
++ged_result *ged_encoder_snapshot(const ged_encoder *,ged_error *);
++ged_result *ged_encoder_take(ged_encoder *,ged_error *);
++uint64_t ged_encoder_offset(const ged_encoder *);
++size_t ged_encoder_buffered(const ged_encoder *);
++void ged_encoder_finish(ged_encoder *);
++ged_status ged_stream_set_context(ged_stream *,const ged_context *,ged_error *);
++ged_status ged_encoder_set_context(ged_encoder *,const ged_context *,ged_error *);
++
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/sandstone/ged/include/ged/objchain.hpp b/sandstone/ged/include/ged/objchain.hpp
+new file mode 100644
+index 0000000..f4bb488
+--- /dev/null
++++ b/sandstone/ged/include/ged/objchain.hpp
+@@ -0,0 +1,38 @@
++#ifndef SANDSTONE_GED_OBJCHAIN_HPP
++#define SANDSTONE_GED_OBJCHAIN_HPP
++#include <ged/runtime.hpp>
++#if __has_include(<objchain/objchain_sdk.h>)
++#include <objchain/objchain_sdk.h>
++#else
++#include <objchain_sdk.h>
++#endif
++#include <cstdio>
++namespace ged {
++// Only the verified, standalone concrete-instruction boundary is bridged.
++// ObjChain retains ownership of ELF sections, relocations and layout.
++inline int append_instruction(ObjChainObject* object,uint32_t section,const Session& session,
++                              const EncodeResult& artifact,ObjChainError* error=nullptr){
++    auto fail=[&](const char* msg){if(error)std::snprintf(error->message,sizeof(error->message),"%s",msg);return -1;};
++    if(!object||!artifact||!artifact.fixups.empty()||artifact.bytes.empty())return fail("GED requires resolved instruction");
++    ObjChainTarget target{};if(objchain_object_target(object,&target,nullptr))return fail("unknown ObjChain target");
++    auto& arch=session.profile().architecture;
++    bool match=(target.machine==EM_RISCV&&arch=="riscv64")||(target.machine==EM_AARCH64&&arch=="aarch64")||
++               (target.machine==EM_X86_64&&(arch=="x86_64"||arch=="amd64"||arch=="x86-64"));
++    if(!match||target.bits!=64||session.profile().byte_order!=edir::ByteOrder::little)
++        return fail("GED profile and ELF target differ");
++    auto d=session.decode(artifact.bytes);
++    auto* f=edir::find_form(session.profile(),artifact.form_id);
++    if(!f||!d||d.consumed!=artifact.bytes.size()||!d.lookahead.empty()||
++       d.form_id!=(f->alias_of.empty()?f->id:f->alias_of))
++        return fail("GED artifact does not decode as declared");
++    return objchain_section_append(object,section,artifact.bytes.data(),artifact.bytes.size(),error);
++}
++inline int append_resolved(ObjChainObject* object,uint32_t section,const Session& session,
++                           const EncodeResult& artifact,std::span<const Binding> bindings,
++                           uint64_t instruction_address,const edir::SymbolResolver& resolver,
++                           ObjChainError* error=nullptr) {
++    auto r=session.relocate(artifact,bindings,instruction_address,resolver);
++    return append_instruction(object,section,session,r,error);
++}
++}
++#endif
+diff --git a/sandstone/ged/include/ged/runtime.hpp b/sandstone/ged/include/ged/runtime.hpp
+new file mode 100644
+index 0000000..b6ee89f
+--- /dev/null
++++ b/sandstone/ged/include/ged/runtime.hpp
+@@ -0,0 +1,72 @@
++#ifndef SANDSTONE_GED_RUNTIME_HPP
++#define SANDSTONE_GED_RUNTIME_HPP
++#include <edir/EDIR.hpp>
++#include <edir/relocation.hpp>
++#include <edir/stream.hpp>
++#include <memory>
++#include <functional>
++#include <filesystem>
++namespace ged {
++using edir::Bytes; using edir::Status; using edir::Profile; using edir::Context;
++using edir::Binding; using edir::EncodeResult; using edir::DecodeResult;
++struct Limits {
++    std::size_t profiles=64, compiled_contexts=128, decode_cache_entries=0;
++    std::size_t max_forms=16384, max_profile_bytes=8u<<20, max_stream_bytes=65536;
++    bool byte_table=false;
++};
++struct CacheStats { std::uint64_t hits=0, misses=0, evictions=0; std::size_t entries=0; std::uint64_t table_hits=0; };
++struct Provider {
++    virtual ~Provider()=default;
++    // Explicit, trusted external codec. Implementations must be thread safe.
++    virtual EncodeResult encode(const Profile&,const Context&,const edir::Form&,
++                                std::span<const std::uint64_t>) const=0;
++    virtual DecodeResult decode(const Profile&,const Context&,const edir::Form&,
++                                std::span<const std::uint8_t>) const=0;
++};
++class Session {
++    struct State;
++    std::shared_ptr<State> state_;
++    explicit Session(std::shared_ptr<State>);
++    friend class Runtime;
++public:
++    const Profile& profile() const noexcept;
++    const Context& context() const noexcept;
++    std::uint64_t revision() const noexcept;
++    const edir::Codec& codec() const noexcept;
++    EncodeResult encode(std::string_view,std::span<const std::uint64_t>) const;
++    EncodeResult encode_mnemonic(std::string_view,std::span<const std::uint64_t>) const;
++    EncodeResult encode_symbolic(std::string_view,std::span<const Binding>) const;
++    DecodeResult decode(std::span<const std::uint8_t>) const;
++    // External decoding is explicitly selected: a forward-only recipe cannot
++    // be used to guess an instruction boundary or override EDIR precedence.
++    DecodeResult decode_external(std::string_view,std::span<const std::uint8_t>) const;
++    EncodeResult exact(const DecodeResult&) const;
++    EncodeResult canonical(const DecodeResult&) const;
++    EncodeResult relocate(const EncodeResult&,std::span<const Binding>,
++                          std::uint64_t,const edir::SymbolResolver&) const;
++    std::unique_ptr<edir::StreamDecoder> decoder(std::uint64_t offset=0) const;
++    std::unique_ptr<edir::StreamEncoder> encoder(std::uint64_t offset=0) const;
++    CacheStats cache_stats() const;
++};
++class Runtime {
++    struct State;
++    std::shared_ptr<State> state_;
++public:
++    explicit Runtime(Limits={});
++    // Copies of Runtime share the registry. A Session is an owning immutable
++    // snapshot (including providers) and survives replacement or removal.
++    std::uint64_t install(Profile,bool replace=false);
++    std::uint64_t load(const std::filesystem::path&,bool replace=false);
++    std::uint64_t load_json(std::string_view,bool replace=false);
++    std::uint64_t load_binary(std::span<const std::uint8_t>,bool replace=false);
++    std::uint64_t derive(std::string_view,const edir::ProfileOverlay&);
++    bool remove(std::string_view);
++    std::vector<std::string> profiles() const;
++    void register_provider(std::string,std::shared_ptr<const Provider>);
++    bool unregister_provider(std::string_view);
++    // External code is disabled by default even if a provider is registered.
++    Session open(std::string_view,Context={},bool allow_external=false) const;
++    const Limits& limits() const noexcept;
++};
++} // namespace ged
++#endif
+diff --git a/sandstone/ged/include/ged/sandas.hpp b/sandstone/ged/include/ged/sandas.hpp
+new file mode 100644
+index 0000000..603718f
+--- /dev/null
++++ b/sandstone/ged/include/ged/sandas.hpp
+@@ -0,0 +1,62 @@
++#ifndef SANDSTONE_GED_SANDAS_HPP
++#define SANDSTONE_GED_SANDAS_HPP
++#include <ged/runtime.hpp>
++#if __has_include(<sandstone/sdk.h>)
++#include <sandstone/sdk.h>
++#else
++#include <sdk.h>
++#endif
++#include <charconv>
++#include <cstdio>
++namespace ged {
++// SandAS owns assembly and layout. The directive encodes exactly one
++// concrete EDIR form, then injects checked .byte statements via its SDK.
++// The assembler must outlive this noncopyable binding.
++class SandASDirective {
++    sandstone_asm_t* assembler_;
++    Session session_;
++    std::string name_;
++    static int invoke(void* user,const char* arguments,sandstone_source_sink emit,void* sink,char* error,size_t size) noexcept {
++        try {
++            auto& self=*static_cast<SandASDirective*>(user);
++            std::string_view input(arguments?arguments:"");
++            auto trim=[](std::string_view s){while(!s.empty()&&(s.front()==' '||s.front()=='\t'))s.remove_prefix(1);
++                while(!s.empty()&&(s.back()==' '||s.back()=='\t'))s.remove_suffix(1);return s;};
++            auto sep=input.find(',');auto form=trim(input.substr(0,sep));
++            if(form.empty())throw std::invalid_argument("GED expects form[,integer...]");
++            std::vector<uint64_t> args;
++            while(sep!=input.npos){
++                input.remove_prefix(sep+1);sep=input.find(',');auto value=trim(input.substr(0,sep));
++                bool negative=value.starts_with('-');if(negative)value.remove_prefix(1);
++                int base=10;if(value.starts_with("0x")){value.remove_prefix(2);base=16;}
++                uint64_t n=0;auto [end,ec]=std::from_chars(value.data(),value.data()+value.size(),n,base);
++                if(value.empty()||ec!=std::errc{}||end!=value.data()+value.size()||(negative&&n>uint64_t(INT64_MAX)+1))
++                    throw std::invalid_argument("GED operand is not a literal integer");
++                args.push_back(negative?uint64_t(0)-n:n);
++            }
++            const auto* descriptor=edir::find_form(self.session_.profile(),form);
++            if(!descriptor||descriptor->availability!=edir::Availability::codec)
++                throw std::invalid_argument("GED directive requires a concrete EDIR form");
++            auto r=self.session_.encode(form,args);
++            if(!r||!r.fixups.empty())throw std::runtime_error(r.message.empty()?"GED encode failed":r.message);
++            // Reject forms whose emitted bytes cannot stand on their own.
++            auto d=self.session_.decode(r.bytes);
++            if(!d||d.consumed!=r.bytes.size()||!d.lookahead.empty()||d.form_id!=(descriptor->alias_of.empty()?descriptor->id:descriptor->alias_of))throw std::runtime_error("GED form not standalone");
++            std::string text=".byte ";
++            for(size_t i=0;i<r.bytes.size();++i){if(i)text+=", ";text+=std::to_string(r.bytes[i]);}
++            text+='\n';return emit(sink,text.data(),text.size());
++        }catch(const std::exception& e){if(error&&size)std::snprintf(error,size,"%s",e.what());return -1;}
++        catch(...){if(error&&size)std::snprintf(error,size,"GED provider failure");return -1;}
++    }
++public:
++    SandASDirective(sandstone_asm_t* assembler,Session session,std::string name=".ged")
++        :assembler_(assembler),session_(std::move(session)),name_(std::move(name)) {
++        if(!assembler_||sandstone_asm_register_directive(assembler_,name_.c_str(),invoke,this))
++            throw std::invalid_argument("could not register GED SandAS directive");
++    }
++    SandASDirective(const SandASDirective&)=delete;
++    SandASDirective& operator=(const SandASDirective&)=delete;
++    ~SandASDirective(){if(assembler_)sandstone_asm_unregister_directive(assembler_,name_.c_str());}
++};
++}
++#endif
+diff --git a/sandstone/ged/include/ged/sandslab.hpp b/sandstone/ged/include/ged/sandslab.hpp
+new file mode 100644
+index 0000000..200c6d4
+--- /dev/null
++++ b/sandstone/ged/include/ged/sandslab.hpp
+@@ -0,0 +1,43 @@
++#ifndef SANDSTONE_GED_SANDSLAB_HPP
++#define SANDSTONE_GED_SANDSLAB_HPP
++#include <ged/adapters.hpp>
++#if __has_include(<sandslab/SandSLAB.hpp>)
++#include <sandslab/SandSLAB.hpp>
++#else
++#include <SandSLAB.hpp>
++#endif
++namespace ged {
++// Adapt named scalar operands on a SimpleISA program. Memory addressing
++// normalization is architecture-specific; use ImportedProfile::encode with
++// explicit expanded components for such forms instead of guessing here.
++inline sandslab::Program::BinaryEncoder sandslab_encoder(
++    std::shared_ptr<const ImportedProfile> imported,Session session) {
++    if(!imported||session.profile()!=imported->metadata().profile)
++        throw std::invalid_argument("GED SandSLAB profile mismatch");
++    return [encoder=imported->bind(std::move(session))](
++        const sandslab::isa::ISA& target,const std::string& op,const sandslab::Operands& args) {
++        if(target.name!=encoder.session().profile().architecture)throw sandslab::Error("GED architecture mismatch");
++        NamedOperands named;
++        auto& operation=target.operation(op);
++        if(operation.operands.size()!=args.size())throw sandslab::Error("GED operand count mismatch");
++        for(auto& [key,kind]:operation.operands) {
++            auto it=args.find(key);
++            if(it==args.end())throw sandslab::Error("missing GED operand: "+key);
++            auto& data=it->second.data;
++            if(kind=="mem")throw sandslab::Error("GED SandSLAB bridge requires explicit memory components");
++            if(auto text=std::get_if<std::string>(&data)){
++                if(kind=="imm"||kind=="rel")throw sandslab::Error("GED integer operand required");
++                auto& reg=target.reg(*text);
++                if(reg.regclass!=kind)throw sandslab::Error("GED register class mismatch");
++                named.emplace(key,reg.number);
++            }else if(auto signed_value=std::get_if<std::int64_t>(&data)){
++                named.emplace(key,static_cast<std::uint64_t>(*signed_value));
++            }else named.emplace(key,std::get<std::uint64_t>(data));
++        }
++        auto result=encoder.encode(operation.name,named);
++        if(!result)throw sandslab::Error("GED "+operation.name+": "+result.message);
++        return result.bytes;
++    };
++}
++}
++#endif
+diff --git a/sandstone/ged/src/adapters.cpp b/sandstone/ged/src/adapters.cpp
+new file mode 100644
+index 0000000..18641eb
+--- /dev/null
++++ b/sandstone/ged/src/adapters.cpp
+@@ -0,0 +1,51 @@
++#include <ged/adapters.hpp>
++#include <algorithm>
++#include <limits>
++namespace ged {
++ImportedProfile::ImportedProfile(edir::adapters::ImportResult r):import_(std::move(r)){}
++ImportedProfile ImportedProfile::dsymspec(const ::dsymspec_target& t,edir::adapters::ImportOptions o){return ImportedProfile(edir::adapters::import_dsymspec(t,o));}
++ImportedProfile ImportedProfile::load(Source s,const std::filesystem::path& p,edir::adapters::ImportOptions o){
++    return ImportedProfile(s==Source::archml?edir::adapters::import_archml(p,o):edir::adapters::import_simple_isa(p,o));
++}
++Session ImportedProfile::install(Runtime& r,Context c,bool replace)const{
++    std::string error;
++    if(!edir::resolve_context(import_.profile,c,&error))throw std::invalid_argument(error);
++    r.install(import_.profile,replace);return r.open(import_.profile.name,std::move(c));
++}
++SourceEncoder::SourceEncoder(Session session,const edir::adapters::ImportResult& imported):session_(std::move(session)){
++    if(session_.profile()!=imported.profile)throw std::invalid_argument("session is not this imported profile");
++    std::map<std::string,std::string,std::less<>> variants;
++    for(const auto& v:imported.variants)variants.emplace(v.form_id,v.source_id);
++    for(size_t i=0;i<imported.profile.forms.size();++i){
++        auto& f=imported.profile.forms[i];
++        if(f.availability!=edir::Availability::codec||!edir::active(f,session_.context()))continue;
++        auto it=variants.find(f.id);forms_[it==variants.end()?f.id:it->second].push_back(i);
++    }
++}
++SourceEncoder ImportedProfile::bind(Session s)const{return SourceEncoder(std::move(s),import_);}
++EncodeResult ImportedProfile::encode(const Session& s,std::string_view id,const NamedOperands& named)const{
++    if(s.profile()!=import_.profile){EncodeResult r;r.status=Status::bad_profile;r.message="session is not this imported profile";return r;}
++    return bind(s).encode(id,named);
++}
++EncodeResult SourceEncoder::encode(std::string_view source,const NamedOperands& named)const{
++    EncodeResult best;best.status=Status::not_found;best.message="no matching imported codec form";
++    auto found=forms_.find(source);if(found==forms_.end())return best;
++    std::int32_t rank=std::numeric_limits<std::int32_t>::max();bool ambiguous=false;
++    for(auto index:found->second) {
++        const auto& f=session_.profile().forms[index];
++        std::vector<std::uint64_t> args;size_t used=0;bool valid=true;
++        for(const auto& o:f.operands) {
++            auto n=named.find(o.name);
++            if(n!=named.end()){args.push_back(n->second);++used;}
++            else if(o.constant)args.push_back(*o.constant);
++            else {valid=false;break;}
++        }
++        if(!valid||used!=named.size())continue;
++        auto r=session_.encode(f.id,args);if(!r)continue;
++        if(!best||f.canonical_rank<rank||(f.canonical_rank==rank&&r.bytes.size()<best.bytes.size())){
++            rank=f.canonical_rank;best=std::move(r);ambiguous=false;
++        }else if(f.canonical_rank==rank&&r.bytes.size()==best.bytes.size()&&r.bytes!=best.bytes)ambiguous=true;
++    }
++    if(ambiguous){best={};best.status=Status::ambiguous;best.message="multiple imported encodings";}return best;
++}
++}
+diff --git a/sandstone/ged/src/c_adapters.cpp b/sandstone/ged/src/c_adapters.cpp
+new file mode 100644
+index 0000000..2bd9269
+--- /dev/null
++++ b/sandstone/ged/src/c_adapters.cpp
+@@ -0,0 +1,47 @@
++#include <ged/adapters.h>
++#include <ged/adapters.hpp>
++#include <cstdio>
++struct ged_import {edir::adapters::ImportResult value;std::string json;};
++namespace {
++edir::adapters::ImportOptions options(const ged_import_options* o){
++    edir::adapters::ImportOptions v;
++    if(o){
++        if(o->struct_size<sizeof(*o)||!o->max_forms||!o->max_source_bytes)throw std::invalid_argument("invalid import options");
++        v.max_forms=o->max_forms;v.max_source_bytes=o->max_source_bytes;
++        if(o->preserve_archml_source_order)v.overlap_policy=edir::adapters::OverlapPolicy::preserve_source_order;
++    }return v;
++}
++template<class F> ged_import* guarded(ged_error* e,F&& f) noexcept{
++    if(e)e->message[0]=0;
++    try{auto result=f();auto json=edir::to_json(result.profile);return new ged_import{std::move(result),std::move(json)};}
++    catch(const std::exception& ex){if(e)std::snprintf(e->message,sizeof(e->message),"%s",ex.what());}
++    catch(...){if(e)std::snprintf(e->message,sizeof(e->message),"import failed");}return nullptr;
++}
++}
++extern "C" {
++void ged_import_options_init(ged_import_options* o){if(o){edir::adapters::ImportOptions v;*o={sizeof(*o),v.max_source_bytes,v.max_forms,0};}}
++ged_import* ged_import_file(ged_source_format f,const char* path,const ged_import_options* o,ged_error* e){
++    return guarded(e,[&](){
++        if(!path)throw std::invalid_argument("null import path");
++        switch(f){case GED_ARCHML:return edir::adapters::import_archml(path,options(o));
++        case GED_SIMPLE_ISA:return edir::adapters::import_simple_isa(path,options(o));}
++        throw std::invalid_argument("unsupported import format");
++    });
++}
++ged_import* ged_import_dsymspec(const struct dsymspec_target* p,const ged_import_options* o,ged_error* e){
++    return guarded(e,[&](){if(!p)throw std::invalid_argument("null DSymspec target");return edir::adapters::import_dsymspec(*p,options(o));});
++}
++void ged_import_destroy(ged_import* p){delete p;}
++const char* ged_import_json(const ged_import* p,size_t* n){if(n)*n=p?p->json.size():0;return p?p->json.c_str():nullptr;}
++const char* ged_import_name(const ged_import* p){return p?p->value.profile.name.c_str():nullptr;}
++size_t ged_import_codec_count(const ged_import* p){return p?p->value.codec_count():0;}
++size_t ged_import_external_count(const ged_import* p){return p?p->value.external_count():0;}
++size_t ged_import_metadata_count(const ged_import* p){return p?p->value.metadata_count():0;}
++size_t ged_import_note_count(const ged_import* p){return p?p->value.notes.size():0;}
++const char* ged_import_note_form(const ged_import* p,size_t i){return p&&i<p->value.notes.size()?p->value.notes[i].form_id.c_str():nullptr;}
++const char* ged_import_note_code(const ged_import* p,size_t i){return p&&i<p->value.notes.size()?p->value.notes[i].code.c_str():nullptr;}
++const char* ged_import_note_message(const ged_import* p,size_t i){return p&&i<p->value.notes.size()?p->value.notes[i].message.c_str():nullptr;}
++size_t ged_import_variant_count(const ged_import* p){return p?p->value.variants.size():0;}
++const char* ged_import_variant_form(const ged_import* p,size_t i){return p&&i<p->value.variants.size()?p->value.variants[i].form_id.c_str():nullptr;}
++const char* ged_import_variant_source(const ged_import* p,size_t i){return p&&i<p->value.variants.size()?p->value.variants[i].source_id.c_str():nullptr;}
++}
+diff --git a/sandstone/ged/src/c_api.cpp b/sandstone/ged/src/c_api.cpp
+new file mode 100644
+index 0000000..9446329
+--- /dev/null
++++ b/sandstone/ged/src/c_api.cpp
+@@ -0,0 +1,185 @@
++#include <ged/ged.h>
++#include <ged/runtime.hpp>
++#include <edir/reference.hpp>
++#include <algorithm>
++#include <cstdio>
++#include <new>
++#include <stdexcept>
++#include <variant>
++struct ged_runtime {ged::Runtime value;};
++struct ged_session {ged::Session value;std::string json;};
++struct ged_stream {std::unique_ptr<edir::StreamDecoder> value;};
++struct ged_encoder {std::unique_ptr<edir::StreamEncoder> value;};
++struct ged_catalog {std::vector<std::string> names;};
++struct ged_result {
++    std::variant<edir::EncodeResult,edir::DecodeResult> value;
++    std::optional<edir::StreamPeek> peek;
++};
++namespace {
++static_assert(static_cast<int>(edir::Status::ok)==GED_OK &&
++    static_cast<int>(edir::Status::need_more)==GED_NEED_MORE &&
++    static_cast<int>(edir::Status::invalid)==GED_INVALID &&
++    static_cast<int>(edir::Status::unsupported)==GED_UNSUPPORTED &&
++    static_cast<int>(edir::Status::ambiguous)==GED_AMBIGUOUS &&
++    static_cast<int>(edir::Status::reserved)==GED_RESERVED &&
++    static_cast<int>(edir::Status::limit)==GED_LIMIT &&
++    static_cast<int>(edir::Status::bad_profile)==GED_BAD_PROFILE &&
++    static_cast<int>(edir::Status::bad_operands)==GED_BAD_OPERANDS &&
++    static_cast<int>(edir::Status::not_found)==GED_NOT_FOUND);
++void error(ged_error* e,const char* s) noexcept {if(e)std::snprintf(e->message,sizeof e->message,"%s",s?s:"");}
++void require(bool v){if(!v)throw std::invalid_argument("null or malformed GED argument");}
++template<class F> auto pointer(ged_error* e,F&& f) noexcept -> decltype(f()){
++    error(e,"");try{return f();}catch(const std::exception& ex){error(e,ex.what());}catch(...){error(e,"unknown GED exception");}return nullptr;
++}
++template<class F> ged_status status(ged_error* e,F&& f) noexcept {
++    error(e,"");try{return f();}catch(const std::length_error& ex){error(e,ex.what());return GED_LIMIT;}
++    catch(const std::out_of_range& ex){error(e,ex.what());return GED_NOT_FOUND;}
++    catch(const edir::SerializationError& ex){error(e,ex.what());return GED_BAD_PROFILE;}
++    catch(const std::invalid_argument& ex){error(e,ex.what());return GED_INVALID;}
++    catch(const std::exception& ex){error(e,ex.what());return GED_ERROR;}
++    catch(...){error(e,"unknown GED exception");return GED_ERROR;}
++}
++ged_status cv(edir::Status s) noexcept{return static_cast<ged_status>(s);}
++edir::Status reverse(ged_status s) noexcept {
++    return s>=GED_OK&&s<=GED_NOT_FOUND?static_cast<edir::Status>(s):edir::Status::invalid;
++}
++template<class T> std::span<const T> span(const T* p,size_t n){require(p||!n);return {p,n};}
++std::vector<edir::Binding> bindings(const ged_binding* b,size_t n) {
++    std::vector<edir::Binding> out;
++    for(auto& x:span(b,n))if(x.symbol)out.emplace_back(edir::Symbol{x.symbol,x.addend});else out.emplace_back(x.value);
++    return out;
++}
++ged::Context ctx(const ged_context* c){
++    ged::Context x;if(!c)return x;
++    require(c->struct_size>=sizeof(*c));if(c->mode)x.mode=c->mode;x.use_defaults=c->use_defaults!=0;
++    for(auto v:span(c->features,c->feature_count)){require(v);x.features.emplace_back(v);}return x;
++}
++const edir::Form* form(const ged_session* s,size_t i) noexcept{
++    return s&&i<s->value.profile().forms.size()?&s->value.profile().forms[i]:nullptr;
++}
++const edir::EncodeResult* enc(const ged_result* r) noexcept{return r?std::get_if<edir::EncodeResult>(&r->value):nullptr;}
++const edir::DecodeResult* dec(const ged_result* r) noexcept{return r?std::get_if<edir::DecodeResult>(&r->value):nullptr;}
++template<class T> ged_result* result(T&& r){return new ged_result{std::forward<T>(r),{}};}
++class CProvider final: public ged::Provider {
++    ged_provider_v1 v_;
++public:
++    bool owned=false;
++    explicit CProvider(ged_provider_v1 v):v_(v){}
++    ~CProvider() override{if(owned&&v_.release)v_.release(v_.user);}
++    static std::vector<const char*> features(const edir::Context& c) {
++        std::vector<const char*> f;for(auto& x:c.features)f.push_back(x.c_str());return f;
++    }
++    edir::EncodeResult encode(const edir::Profile& p,const edir::Context& c,const edir::Form& f,std::span<const uint64_t> args)const override{
++        edir::EncodeResult r;r.form_id=f.id;
++        if(!v_.encode){r.status=edir::Status::unsupported;return r;}
++        auto fs=features(c);r.bytes.resize(p.max_bytes);size_t n=0;
++        r.status=reverse(v_.encode(v_.user,p.name.c_str(),c.mode.c_str(),fs.data(),fs.size(),f.id.c_str(),args.data(),args.size(),r.bytes.data(),r.bytes.size(),&n));
++        if(n>r.bytes.size()){r.status=edir::Status::invalid;n=0;}r.bytes.resize(n);return r;
++    }
++    edir::DecodeResult decode(const edir::Profile& p,const edir::Context& c,const edir::Form& f,std::span<const uint8_t> in)const override{
++        edir::DecodeResult r;r.form_id=f.id;r.mnemonic=f.mnemonic;
++        if(!v_.decode){r.status=edir::Status::unsupported;return r;}
++        auto fs=features(c);r.operands.resize(f.operands.size());
++        size_t used=0,required=0;
++        r.status=reverse(v_.decode(v_.user,p.name.c_str(),c.mode.c_str(),fs.data(),fs.size(),f.id.c_str(),in.data(),in.size(),r.operands.data(),r.operands.size(),&used,&required));
++        if(used>in.size()){r.status=edir::Status::invalid;used=0;}
++        r.consumed=used;r.required=required;r.original.assign(in.begin(),in.begin()+used);return r;
++    }
++};
++}
++extern "C" {
++uint32_t ged_abi_version(void){return GED_ABI_VERSION;}
++const char* ged_status_name(ged_status s){
++    switch(s){case GED_END:return "end";case GED_ERROR:return "error";default:return edir::status_name(reverse(s)).data();}
++}
++void ged_limits_init(ged_limits* l){if(l){ged::Limits v;*l={sizeof(*l),v.profiles,v.compiled_contexts,v.decode_cache_entries,v.max_forms,v.max_profile_bytes,v.max_stream_bytes,int(v.byte_table)};}}
++void ged_context_init(ged_context* c){if(c)*c={sizeof(*c),nullptr,nullptr,0,1,0};}
++ged_runtime* ged_runtime_create(const ged_limits* l,ged_error* e){return pointer(e,[&](){
++    ged::Limits v;if(l){require(l->struct_size>=sizeof(*l));v={l->profiles,l->compiled_contexts,l->decode_cache_entries,l->max_forms,l->max_profile_bytes,l->max_stream_bytes,l->byte_table!=0};}return new ged_runtime{ged::Runtime(v)};});}
++void ged_runtime_destroy(ged_runtime* r){delete r;}
++ged_status ged_load_file(ged_runtime* r,const char* p,int replace,uint64_t* rev,ged_error* e){return status(e,[&](){require(r&&p);auto v=r->value.load(p,replace);if(rev)*rev=v;return GED_OK;});}
++ged_status ged_load_json(ged_runtime* r,const char* p,size_t n,int replace,uint64_t* rev,ged_error* e){return status(e,[&](){require(r&&(p||!n));auto v=r->value.load_json({p?p:"",n},replace);if(rev)*rev=v;return GED_OK;});}
++ged_status ged_load_binary(ged_runtime* r,const uint8_t* p,size_t n,int replace,uint64_t* rev,ged_error* e){return status(e,[&](){require(r);auto v=r->value.load_binary(span(p,n),replace);if(rev)*rev=v;return GED_OK;});}
++ged_status ged_load_reference(ged_runtime* r,const char* n,int replace,uint64_t* rev,ged_error* e){return status(e,[&](){require(r&&n);auto v=r->value.install(edir::reference_profile(n),replace);if(rev)*rev=v;return GED_OK;});}
++ged_status ged_derive_json(ged_runtime* r,const char* base,const char* p,size_t n,uint64_t* rev,ged_error* e){return status(e,[&](){require(r&&base&&(p||!n));edir::SerializationLimits l;l.max_bytes=r->value.limits().max_profile_bytes;auto v=r->value.derive(base,edir::overlay_from_json({p?p:"",n},l));if(rev)*rev=v;return GED_OK;});}
++ged_status ged_remove(ged_runtime* r,const char* n,ged_error* e){return status(e,[&](){require(r&&n);return r->value.remove(n)?GED_OK:GED_NOT_FOUND;});}
++ged_status ged_register_provider(ged_runtime* r,const char* n,const ged_provider_v1* v,ged_error* e){
++    return status(e,[&](){require(r&&n&&v&&v->struct_size>=sizeof(*v)&&v->abi_version==GED_ABI_VERSION&&(v->encode||v->decode));
++    auto p=std::make_shared<CProvider>(*v);r->value.register_provider(n,p);p->owned=true;return GED_OK;});}
++ged_status ged_unregister_provider(ged_runtime* r,const char* n,ged_error* e){return status(e,[&](){require(r&&n);return r->value.unregister_provider(n)?GED_OK:GED_NOT_FOUND;});}
++ged_catalog* ged_catalog_create(const ged_runtime* r,ged_error* e){return pointer(e,[&](){require(r);return new ged_catalog{r->value.profiles()};});}
++void ged_catalog_destroy(ged_catalog* c){delete c;}
++size_t ged_catalog_count(const ged_catalog* c){return c?c->names.size():0;}
++const char* ged_catalog_name(const ged_catalog* c,size_t i){return c&&i<c->names.size()?c->names[i].c_str():nullptr;}
++ged_session* ged_open(const ged_runtime* r,const char* n,const ged_context* c,ged_error* e){return pointer(e,[&](){require(r&&n);auto s=r->value.open(n,ctx(c),c&&c->allow_external);auto j=edir::to_json(s.profile());return new ged_session{std::move(s),std::move(j)};});}
++void ged_session_destroy(ged_session* s){delete s;}
++uint64_t ged_session_revision(const ged_session* s){return s?s->value.revision():0;}
++const char* ged_session_profile_json(const ged_session* s){return s?s->json.c_str():nullptr;}
++const char* ged_session_name(const ged_session* s){return s?s->value.profile().name.c_str():nullptr;}
++const char* ged_session_architecture(const ged_session* s){return s?s->value.profile().architecture.c_str():nullptr;}
++const char* ged_session_mode(const ged_session* s){return s?s->value.context().mode.c_str():nullptr;}
++size_t ged_session_feature_count(const ged_session* s){return s?s->value.context().features.size():0;}
++const char* ged_session_feature(const ged_session* s,size_t i){return s&&i<s->value.context().features.size()?s->value.context().features[i].c_str():nullptr;}
++size_t ged_session_form_count(const ged_session* s){return s?s->value.profile().forms.size():0;}
++const char* ged_session_form_id(const ged_session* s,size_t i){auto f=form(s,i);return f?f->id.c_str():nullptr;}
++const char* ged_session_form_mnemonic(const ged_session* s,size_t i){auto f=form(s,i);return f?f->mnemonic.c_str():nullptr;}
++size_t ged_session_operand_count(const ged_session* s,size_t i){auto f=form(s,i);return f?f->operands.size():0;}
++const char* ged_session_operand_name(const ged_session* s,size_t i,size_t j){auto f=form(s,i);return f&&j<f->operands.size()?f->operands[j].name.c_str():nullptr;}
++int ged_session_form_active(const ged_session* s,size_t i){auto f=form(s,i);return f&&edir::active(*f,s->value.context());}
++ged_result* ged_encode(const ged_session* s,const char* id,const uint64_t* p,size_t n,ged_error* e){return pointer(e,[&](){require(s&&id);return result(s->value.encode(id,span(p,n)));});}
++ged_result* ged_encode_mnemonic(const ged_session* s,const char* id,const uint64_t* p,size_t n,ged_error* e){return pointer(e,[&](){require(s&&id);return result(s->value.encode_mnemonic(id,span(p,n)));});}
++ged_result* ged_encode_symbolic(const ged_session* s,const char* id,const ged_binding* p,size_t n,ged_error* e){return pointer(e,[&](){require(s&&id);return result(s->value.encode_symbolic(id,bindings(p,n)));});}
++ged_result* ged_decode(const ged_session* s,const uint8_t* p,size_t n,ged_error* e){return pointer(e,[&](){require(s);return result(s->value.decode(span(p,n)));});}
++ged_result* ged_decode_external(const ged_session* s,const char* id,const uint8_t* p,size_t n,ged_error* e){return pointer(e,[&](){require(s&&id);return result(s->value.decode_external(id,span(p,n)));});}
++ged_result* ged_reencode(const ged_session* s,const ged_result* r,int exact,ged_error* e){return pointer(e,[&](){require(s&&dec(r));return result(exact?s->value.exact(*dec(r)):s->value.canonical(*dec(r)));});}
++ged_result* ged_relocate(const ged_session* s,const ged_result* r,const ged_binding* p,size_t n,uint64_t a,ged_resolver resolver,void* user,ged_error* e){
++    return pointer(e,[&](){require(s&&enc(r)&&resolver);return result(s->value.relocate(*enc(r),bindings(p,n),a,[&](std::string_view name)->std::optional<uint64_t>{uint64_t v=0;std::string key(name);return resolver(user,key.c_str(),&v)?std::optional<uint64_t>(v):std::nullopt;}));});}
++void ged_result_destroy(ged_result* r){delete r;}
++ged_status ged_result_status(const ged_result* r){if(!r)return GED_INVALID;if(r->peek&&r->peek->end_of_stream())return GED_END;return enc(r)?cv(enc(r)->status):cv(dec(r)->status);}
++const char* ged_result_message(const ged_result* r){return enc(r)?enc(r)->message.c_str():dec(r)?dec(r)->message.c_str():nullptr;}
++const char* ged_result_form(const ged_result* r){return enc(r)?enc(r)->form_id.c_str():dec(r)?dec(r)->form_id.c_str():nullptr;}
++const char* ged_result_mnemonic(const ged_result* r){return dec(r)?dec(r)->mnemonic.c_str():nullptr;}
++const uint8_t* ged_result_bytes(const ged_result* r,size_t* n){const auto* b=enc(r)?&enc(r)->bytes:dec(r)?&dec(r)->original:nullptr;if(n)*n=b?b->size():0;return b?b->data():nullptr;}
++const uint8_t* ged_result_lookahead(const ged_result* r,size_t* n){auto d=dec(r);if(n)*n=d?d->lookahead.size():0;return d?d->lookahead.data():nullptr;}
++const uint64_t* ged_result_operands(const ged_result* r,size_t* n){auto d=dec(r);if(n)*n=d?d->operands.size():0;return d?d->operands.data():nullptr;}
++size_t ged_result_consumed(const ged_result* r){return dec(r)?dec(r)->consumed:0;}
++size_t ged_result_required(const ged_result* r){return dec(r)?dec(r)->required:0;}
++size_t ged_result_fixup_count(const ged_result* r){return enc(r)?enc(r)->fixups.size():0;}
++ged_status ged_result_fixup(const ged_result* r,size_t i,ged_fixup* out){
++    auto x=enc(r);if(!x||!out||i>=x->fixups.size())return GED_INVALID;
++    auto& f=x->fixups[i];*out={f.operand.c_str(),f.symbol.c_str(),f.kind.c_str(),f.addend,f.pc_bias,f.scale,f.width,(uint8_t)f.is_signed,(uint8_t)f.pc_relative,(uint8_t)f.use_instruction_end,f.slices.size()};return GED_OK;}
++ged_status ged_result_slice(const ged_result* r,size_t i,size_t j,ged_slice* out){
++    auto x=enc(r);if(!x||!out||i>=x->fixups.size()||j>=x->fixups[i].slices.size())return GED_INVALID;
++    auto& s=x->fixups[i].slices[j];*out={s.wire_bit,s.width,s.value_bit};return GED_OK;}
++ged_stream* ged_stream_create(const ged_session* s,uint64_t a,ged_error* e){return pointer(e,[&](){require(s);return new ged_stream{s->value.decoder(a)};});}
++void ged_stream_destroy(ged_stream* s){delete s;}
++ged_status ged_stream_feed(ged_stream* s,const uint8_t* p,size_t n,ged_error* e){return status(e,[&](){require(s);return cv(s->value->feed(span(p,n)));});}
++void ged_stream_finish(ged_stream* s){if(s)s->value->finish();}
++ged_result* ged_stream_peek(const ged_stream* s,ged_error* e){return pointer(e,[&](){require(s);auto p=s->value->peek();return new ged_result{p.result(),std::move(p)};});}
++ged_status ged_stream_consume(ged_stream* s,const ged_result* r,ged_error* e){return status(e,[&](){require(s&&r&&r->peek);return cv(s->value->consume(*r->peek));});}
++ged_status ged_stream_discard(ged_stream* s,size_t n,ged_error* e){return status(e,[&](){require(s);return cv(s->value->discard(n));});}
++uint64_t ged_stream_offset(const ged_stream* s){return s?s->value->offset():0;}
++size_t ged_stream_buffered(const ged_stream* s){return s?s->value->buffered():0;}
++int ged_result_truncated(const ged_result* r){return r&&r->peek&&r->peek->truncated();}
++ged_status ged_session_cache_stats(const ged_session* s,ged_cache_stats* out){
++    return status(nullptr,[&](){require(s&&out);auto v=s->value.cache_stats();*out={v.hits,v.misses,v.evictions,v.entries,v.table_hits};return GED_OK;});}
++ged_encoder* ged_encoder_create(const ged_session* s,uint64_t a,ged_error* e){return pointer(e,[&](){require(s);return new ged_encoder{s->value.encoder(a)};});}
++void ged_encoder_destroy(ged_encoder* s){delete s;}
++ged_result* ged_encoder_append(ged_encoder* s,const char* id,const uint64_t* p,size_t n,int mnemonic,ged_error* e){
++    return pointer(e,[&](){require(s&&id);auto out=std::make_unique<ged_result>();out->value=(mnemonic?s->value->append_mnemonic(id,span(p,n)):s->value->append_form(id,span(p,n))).result;return out.release();});}
++ged_result* ged_encoder_append_decoded(ged_encoder* s,const ged_result* r,int exact,ged_error* e){
++    return pointer(e,[&](){require(s&&dec(r));auto out=std::make_unique<ged_result>();out->value=(exact?s->value->append_exact(*dec(r)):s->value->append_canonical(*dec(r))).result;return out.release();});}
++ged_result* ged_encoder_append_exact_sequence(ged_encoder* s,const ged_result*const* p,size_t n,ged_error* e){
++    return pointer(e,[&](){require(s);if(n>s->value->max_buffer())throw std::length_error("GED sequence limit");std::vector<edir::DecodeResult> seq;for(auto v:span(p,n)){require(dec(v));seq.push_back(*dec(v));}
++        auto out=std::make_unique<ged_result>();out->value=s->value->append_exact_sequence(seq).result;return out.release();});}
++ged_result* ged_encoder_snapshot(const ged_encoder* s,ged_error* e){
++    return pointer(e,[&](){require(s);edir::EncodeResult r;r.status=edir::Status::ok;r.bytes=s->value->snapshot();return result(std::move(r));});}
++ged_result* ged_encoder_take(ged_encoder* s,ged_error* e){
++    return pointer(e,[&](){require(s);auto out=std::make_unique<ged_result>();edir::EncodeResult r;r.status=edir::Status::ok;r.bytes=s->value->take();out->value=std::move(r);return out.release();});}
++uint64_t ged_encoder_offset(const ged_encoder* s){return s?s->value->offset():0;}
++size_t ged_encoder_buffered(const ged_encoder* s){return s?s->value->buffered():0;}
++void ged_encoder_finish(ged_encoder* s){if(s)s->value->finish();}
++ged_status ged_stream_set_context(ged_stream* s,const ged_context* c,ged_error* e){return status(e,[&](){require(s);return cv(s->value->set_context(ctx(c)));});}
++ged_status ged_encoder_set_context(ged_encoder* s,const ged_context* c,ged_error* e){return status(e,[&](){require(s);return cv(s->value->set_context(ctx(c)));});}
++
++}
+diff --git a/sandstone/ged/src/runtime.cpp b/sandstone/ged/src/runtime.cpp
+new file mode 100644
+index 0000000..1286a5d
+--- /dev/null
++++ b/sandstone/ged/src/runtime.cpp
+@@ -0,0 +1,205 @@
++#include <ged/runtime.hpp>
++#include <algorithm>
++#include <array>
++#include <deque>
++#include <limits>
++#include <map>
++#include <mutex>
++#include <stdexcept>
++namespace ged {
++namespace {
++using Providers=std::map<std::string,std::shared_ptr<const Provider>,std::less<>>;
++EncodeResult enc_error(Status s,std::string msg) { EncodeResult r;r.status=s;r.message=std::move(msg);return r; }
++DecodeResult dec_error(Status s,std::string msg) { DecodeResult r;r.status=s;r.message=std::move(msg);return r; }
++bool operands_valid(const Profile& p,const edir::Form& f,std::span<const std::uint64_t> v) {
++    if(v.size()!=f.operands.size())return false;
++    for(std::size_t i=0;i<v.size();++i) {
++        const auto& o=f.operands[i];
++        // External metadata may omit a wire width. Enforce all described
++        // domains where a concrete descriptor is available.
++        if(o.width) {std::uint64_t raw;if(!edir::pack_operand(p,o,v[i],raw))return false;}
++        else if((o.constant && v[i]!=*o.constant) ||
++                (!o.allowed.empty() && std::find(o.allowed.begin(),o.allowed.end(),v[i])==o.allowed.end()) ||
++                std::find(o.excluded.begin(),o.excluded.end(),v[i])!=o.excluded.end())return false;
++    }
++    return true;
++}
++}
++struct Session::State {
++    edir::Codec codec;
++    std::uint64_t revision;
++    Providers providers;
++    Limits limits;
++    mutable std::mutex mutex;
++    mutable std::map<Bytes,DecodeResult> cache;
++    mutable std::deque<Bytes> fifo;
++    mutable CacheStats stats;
++    std::unique_ptr<std::array<DecodeResult,256>> byte_table;
++    State(Profile p,Context c,std::uint64_t r,Providers ps,Limits l)
++        :codec(std::move(p),std::move(c)),revision(r),providers(std::move(ps)),limits(l){
++        if(l.byte_table){
++            byte_table=std::make_unique<std::array<DecodeResult,256>>();
++            for(unsigned i=0;i<256;++i){const auto b=static_cast<uint8_t>(i);(*byte_table)[i]=codec.decode({&b,1});}
++        }
++    }
++};
++struct Runtime::State {
++    struct Entry {Profile profile;std::uint64_t revision;};
++    struct Key {
++        std::uint64_t rev,providers;
++        std::string mode;std::vector<std::string> features;bool external;
++        auto operator<=>(const Key&) const=default;
++    };
++    Limits limits;
++    mutable std::mutex mutex;
++    std::uint64_t revision=0,provider_epoch=0;
++    std::map<std::string,Entry,std::less<>> profiles;
++    Providers providers;
++    mutable std::map<Key,std::shared_ptr<Session::State>> compiled;
++    explicit State(Limits l):limits(l){}
++    std::uint64_t install(Profile p,bool replace) {
++        if(p.forms.size()>limits.max_forms)throw std::length_error("GED form limit");
++        if(edir::to_json(p).size()>limits.max_profile_bytes)throw std::length_error("GED profile byte limit");
++        const auto name=p.name;
++        auto it=profiles.find(name);
++        if(it!=profiles.end()&&!replace)throw std::invalid_argument("duplicate GED profile: "+name);
++        if(it==profiles.end() && profiles.size()>=limits.profiles)throw std::length_error("GED registry limit");
++        if(revision==UINT64_MAX)throw std::overflow_error("GED revision exhausted");
++        const auto next=revision+1;
++        profiles.insert_or_assign(name,Entry{std::move(p),next});
++        revision=next;
++        compiled.clear();
++        return next;
++    }
++};
++Runtime::Runtime(Limits l):state_(std::make_shared<State>(l)) {
++    if(!l.profiles||!l.compiled_contexts||!l.max_forms||!l.max_profile_bytes||
++       l.max_stream_bytes<edir::max_instruction_bytes || l.decode_cache_entries>65536)
++        throw std::invalid_argument("invalid GED limits");
++}
++const Limits& Runtime::limits() const noexcept{return state_->limits;}
++std::uint64_t Runtime::install(Profile p,bool replace) {std::lock_guard lock(state_->mutex);return state_->install(std::move(p),replace);}
++std::uint64_t Runtime::load(const std::filesystem::path& p,bool replace) {
++    edir::SerializationLimits l;l.max_bytes=limits().max_profile_bytes;return install(edir::load_profile(p,l),replace);
++}
++std::uint64_t Runtime::load_json(std::string_view s,bool replace) {
++    edir::SerializationLimits l;l.max_bytes=limits().max_profile_bytes;return install(edir::from_json(s,l),replace);
++}
++std::uint64_t Runtime::load_binary(std::span<const std::uint8_t> b,bool replace) {
++    edir::SerializationLimits l;l.max_bytes=limits().max_profile_bytes;return install(edir::from_binary(b,l),replace);
++}
++std::uint64_t Runtime::derive(std::string_view base,const edir::ProfileOverlay& o) {
++    std::lock_guard lock(state_->mutex);auto it=state_->profiles.find(base);
++    if(it==state_->profiles.end())throw std::out_of_range("unknown GED base profile");
++    return state_->install(edir::derive_profile(it->second.profile,o),false);
++}
++bool Runtime::remove(std::string_view n) {
++    std::lock_guard lock(state_->mutex);auto it=state_->profiles.find(n);
++    if(it==state_->profiles.end())return false;
++    state_->profiles.erase(it);state_->compiled.clear();return true;
++}
++std::vector<std::string> Runtime::profiles() const {
++    std::lock_guard lock(state_->mutex);std::vector<std::string> out;
++    for(auto& [key,v]:state_->profiles){(void)v;out.push_back(key);}return out;
++}
++void Runtime::register_provider(std::string n,std::shared_ptr<const Provider> p) {
++    if(n.empty()||!p)throw std::invalid_argument("invalid GED provider");
++    std::lock_guard lock(state_->mutex);
++    if(state_->provider_epoch==UINT64_MAX)throw std::overflow_error("GED provider epoch exhausted");
++    if(!state_->providers.emplace(std::move(n),std::move(p)).second)throw std::invalid_argument("duplicate GED provider");
++    ++state_->provider_epoch;state_->compiled.clear();
++}
++bool Runtime::unregister_provider(std::string_view n) {
++    std::lock_guard lock(state_->mutex);auto it=state_->providers.find(n);
++    if(it==state_->providers.end())return false;
++    if(state_->provider_epoch==UINT64_MAX)throw std::overflow_error("GED provider epoch exhausted");
++    state_->providers.erase(it);++state_->provider_epoch;state_->compiled.clear();return true;
++}
++Session Runtime::open(std::string_view n,Context c,bool external) const {
++    std::lock_guard lock(state_->mutex);auto it=state_->profiles.find(n);
++    if(it==state_->profiles.end())throw std::out_of_range("unknown GED profile");
++    std::string error;auto resolved=edir::resolve_context(it->second.profile,c,&error);
++    if(!resolved)throw std::invalid_argument(error);
++    State::Key k{it->second.revision,external?state_->provider_epoch:0,resolved->mode,resolved->features,external};
++    if(auto found=state_->compiled.find(k);found!=state_->compiled.end())return Session(found->second);
++    auto session=std::make_shared<Session::State>(it->second.profile,*resolved,it->second.revision,
++                                                external?state_->providers:Providers{},limits());
++    if(state_->compiled.size()>=limits().compiled_contexts)state_->compiled.erase(state_->compiled.begin());
++    state_->compiled.emplace(std::move(k),session);return Session(std::move(session));
++}
++Session::Session(std::shared_ptr<State> s):state_(std::move(s)){}
++const Profile& Session::profile() const noexcept{return codec().profile();}
++const Context& Session::context() const noexcept{return codec().context();}
++std::uint64_t Session::revision() const noexcept{return state_->revision;}
++const edir::Codec& Session::codec() const noexcept{return state_->codec;}
++EncodeResult Session::encode(std::string_view id,std::span<const std::uint64_t> values) const {
++    const auto* f=edir::find_form(profile(),id);
++    if(!f||f->availability!=edir::Availability::external)return codec().encode(id,values);
++    if(!edir::active(*f,context()))return enc_error(Status::unsupported,"inactive external form");
++    auto provider=state_->providers.find(f->external_codec);
++    if(provider==state_->providers.end())return enc_error(Status::unsupported,"external provider unavailable");
++    if(!operands_valid(profile(),*f,values))return enc_error(Status::bad_operands,"external operand mismatch");
++    try {
++        auto r=provider->second->encode(profile(),context(),*f,values);
++        if(!r)return enc_error(r.status,r.message);
++        if(r.form_id!=id||r.bytes.empty()||r.bytes.size()>profile().max_bytes||!r.fixups.empty())
++            return enc_error(Status::invalid,"external provider violated encode contract");
++        return r;
++    } catch(...) {return enc_error(Status::invalid,"external provider threw");}
++}
++DecodeResult Session::decode_external(std::string_view id,std::span<const std::uint8_t> input) const {
++    const auto* f=edir::find_form(profile(),id);
++    if(!f||f->availability!=edir::Availability::external||!edir::active(*f,context()))
++        return dec_error(Status::unsupported,"external form unavailable");
++    auto provider=state_->providers.find(f->external_codec);
++    if(provider==state_->providers.end())return dec_error(Status::unsupported,"external provider unavailable");
++    try {
++        auto bytes=input.first(std::min(input.size(),std::size_t(profile().max_bytes)));
++        auto r=provider->second->decode(profile(),context(),*f,bytes);
++        if(!r) {
++            if(r.status==Status::need_more && r.required>bytes.size() && r.required<=profile().max_bytes) {
++                auto failure=dec_error(r.status,r.message);failure.required=r.required;return failure;
++            }
++            return dec_error(r.status==Status::need_more?Status::invalid:r.status,r.message);
++        }
++        if(r.form_id!=id||r.mnemonic!=f->mnemonic||r.consumed==0||r.consumed>bytes.size()||
++           r.original.size()!=r.consumed||!r.lookahead.empty()||
++           !std::equal(r.original.begin(),r.original.end(),bytes.begin())||
++           !operands_valid(profile(),*f,r.operands))
++            return dec_error(Status::invalid,"external provider violated decode contract");
++        return r;
++    }catch(...){return dec_error(Status::invalid,"external provider threw");}
++}
++EncodeResult Session::encode_mnemonic(std::string_view m,std::span<const std::uint64_t> v) const {return codec().encode_mnemonic(m,v);}
++EncodeResult Session::encode_symbolic(std::string_view id,std::span<const Binding> v) const {return codec().encode_symbolic(id,v);}
++DecodeResult Session::decode(std::span<const std::uint8_t> v) const {
++    if(state_->byte_table&&v.size()==1){
++        {std::lock_guard lock(state_->mutex);++state_->stats.table_hits;}
++        return (*state_->byte_table)[v[0]];
++    }
++    auto cap=state_->limits.decode_cache_entries;
++    if(!cap||v.size()>profile().max_bytes)return codec().decode(v);
++    Bytes key(v.begin(),v.end());
++    {std::lock_guard lock(state_->mutex);auto it=state_->cache.find(key);
++     if(it!=state_->cache.end()){++state_->stats.hits;return it->second;}++state_->stats.misses;}
++    auto r=codec().decode(v);
++    if(r) {
++        std::lock_guard lock(state_->mutex);
++        if(!state_->cache.contains(key)){
++            if(state_->cache.size()>=cap){state_->cache.erase(state_->fifo.front());state_->fifo.pop_front();++state_->stats.evictions;}
++            state_->fifo.push_back(key);try {state_->cache.emplace(key,r);}catch(...){state_->fifo.pop_back();throw;}
++        }
++    }
++    return r;
++}
++EncodeResult Session::exact(const DecodeResult& r) const {return codec().encode_exact(r);}
++EncodeResult Session::canonical(const DecodeResult& r) const {
++    auto checked=exact(r);if(!checked)return checked;return codec().encode(r.form_id,r.operands);
++}
++EncodeResult Session::relocate(const EncodeResult& r,std::span<const Binding> v,std::uint64_t a,const edir::SymbolResolver& resolve) const {
++    return edir::resolve_fixups(codec(),r,v,a,resolve);
++}
++std::unique_ptr<edir::StreamDecoder> Session::decoder(std::uint64_t offset) const {return std::make_unique<edir::StreamDecoder>(codec(),state_->limits.max_stream_bytes,offset);}
++std::unique_ptr<edir::StreamEncoder> Session::encoder(std::uint64_t offset) const {return std::make_unique<edir::StreamEncoder>(codec(),state_->limits.max_stream_bytes,offset);}
++CacheStats Session::cache_stats() const {std::lock_guard lock(state_->mutex);auto r=state_->stats;r.entries=state_->cache.size();return r;}
++}
+diff --git a/sandstone/ged/tests/adapters.cpp b/sandstone/ged/tests/adapters.cpp
+new file mode 100644
+index 0000000..c267fc4
+--- /dev/null
++++ b/sandstone/ged/tests/adapters.cpp
+@@ -0,0 +1,20 @@
++#include <ged/adapters.hpp>
++#include <cassert>
++#include <iostream>
++int main(int argc,char** argv){
++    assert(argc==3);
++    size_t count=0;
++    for(auto [kind,dir,ext]:{std::tuple{ged::Source::archml,argv[1],".am"},std::tuple{ged::Source::simple_isa,argv[2],".isa"}}){
++        for(const auto& item:std::filesystem::directory_iterator(dir)){
++            if(item.path().extension()!=ext||item.path().filename().string().starts_with('.')||item.path().filename()=="README.md.isa"||item.path().filename()=="dsl.lua.isa"||item.path().filename()=="banks.am")continue;
++            auto p=ged::ImportedProfile::load(kind,item.path());
++            ged::Runtime r;ged::Context ctx;
++            if(p.metadata().profile.default_mode.empty()&&!p.metadata().profile.modes.empty())ctx.mode=p.metadata().profile.modes.front();
++            auto s=p.install(r,ctx);
++            assert(s.profile().forms.size()==p.metadata().profile.forms.size());
++            ++count;
++            std::cout<<item.path().filename()<<" "<<p.metadata().codec_count()<<" codec forms\n";
++        }
++    }
++    std::cout<<"imported "<<count<<" source profiles\n";assert(count>=46);
++}
+diff --git a/sandstone/ged/tests/c_api.c b/sandstone/ged/tests/c_api.c
+new file mode 100644
+index 0000000..40dff16
+--- /dev/null
++++ b/sandstone/ged/tests/c_api.c
+@@ -0,0 +1,30 @@
++#include <ged/ged.h>
++#include <assert.h>
++#include <string.h>
++int main(void){
++    ged_error e;ged_limits l;ged_limits_init(&l);l.decode_cache_entries=4;
++    ged_runtime *r=ged_runtime_create(&l,&e);assert(r&&ged_abi_version()==1);
++    uint64_t rev=0;assert(ged_load_reference(r,"rv64-mini",0,&rev,&e)==GED_OK&&rev);
++    ged_context c;ged_context_init(&c);ged_session *s=ged_open(r,"rv64-mini",&c,&e);assert(s);
++    assert(ged_session_revision(s)==rev&&ged_session_form_count(s)>0&&ged_session_profile_json(s));
++    ged_catalog *catalog=ged_catalog_create(r,&e);assert(ged_catalog_count(catalog)==1&&!strcmp(ged_catalog_name(catalog,0),"rv64-mini"));
++    ged_runtime_destroy(r);ged_catalog_destroy(catalog);
++    uint64_t args[]={1,2,3};ged_result *b=ged_encode(s,"rv64.add",args,3,&e);assert(b&&ged_result_status(b)==GED_OK);
++    size_t n;const uint8_t *bytes=ged_result_bytes(b,&n);assert(n==4);
++    ged_stream *st=ged_stream_create(s,100,&e);assert(st);
++    assert(ged_stream_feed(st,bytes,2,&e)==GED_OK);ged_result *partial=ged_stream_peek(st,&e);assert(ged_result_status(partial)==GED_NEED_MORE);
++    assert(ged_stream_feed(st,bytes+2,2,&e)==GED_OK);assert(ged_stream_consume(st,partial,&e)!=GED_OK);
++    ged_result_destroy(partial);ged_result *d=ged_stream_peek(st,&e);
++    assert(ged_result_status(d)==GED_OK&&!strcmp(ged_result_form(d),"rv64.add"));
++    const uint64_t *v=ged_result_operands(d,&n);assert(n==3&&v[2]==3);
++    assert(ged_stream_consume(st,d,&e)==GED_OK&&ged_stream_offset(st)==104);
++    ged_result *exact=ged_reencode(s,d,1,&e);assert(ged_result_status(exact)==GED_OK);
++    ged_encoder *encoder=ged_encoder_create(s,100,&e);assert(encoder);
++    ged_result *app=ged_encoder_append_decoded(encoder,d,1,&e);assert(ged_result_status(app)==GED_OK);
++    assert(ged_encoder_offset(encoder)==104&&ged_encoder_buffered(encoder)==4);
++    ged_result *taken=ged_encoder_take(encoder,&e);const uint8_t *take_bytes=ged_result_bytes(taken,&n);
++    assert(take_bytes&&n==4&&!memcmp(take_bytes,bytes,4)&&ged_encoder_buffered(encoder)==0);
++    ged_result_destroy(taken);ged_result_destroy(app);ged_encoder_destroy(encoder);
++    ged_result_destroy(exact);ged_stream_finish(st);ged_result *end=ged_stream_peek(st,&e);assert(ged_result_status(end)==GED_END);
++    ged_result_destroy(end);ged_stream_destroy(st);ged_result_destroy(b);ged_result_destroy(d);ged_session_destroy(s);
++}
+diff --git a/sandstone/ged/tests/c_import.c b/sandstone/ged/tests/c_import.c
+new file mode 100644
+index 0000000..c38cd49
+--- /dev/null
++++ b/sandstone/ged/tests/c_import.c
+@@ -0,0 +1,16 @@
++#include <ged/adapters.h>
++#include <assert.h>
++#include <string.h>
++int main(int argc,char** argv){
++    assert(argc==2);ged_error error;
++    ged_import_options o;ged_import_options_init(&o);
++    ged_import *p=ged_import_file(GED_SIMPLE_ISA,argv[1],&o,&error);assert(p&&ged_import_codec_count(p)>0);
++    size_t n;const char *json=ged_import_json(p,&n);assert(json&&n>0);
++    ged_runtime *r=ged_runtime_create(0,&error);assert(r);
++    assert(ged_load_json(r,json,n,0,0,&error)==GED_OK);
++    ged_session *s=ged_open(r,ged_import_name(p),0,&error);assert(s);
++    ged_import_destroy(p);ged_runtime_destroy(r);
++    uint64_t args[]={1,2,3};ged_result *b=ged_encode(s,"add",args,3,&error);assert(b&&ged_result_status(b)==GED_OK);
++    const uint8_t *bytes=ged_result_bytes(b,&n);assert(n==4&&bytes[0]==0xb3);
++    ged_result_destroy(b);ged_session_destroy(s);
++}
+diff --git a/sandstone/ged/tests/cli.py b/sandstone/ged/tests/cli.py
+new file mode 100644
+index 0000000..3a3fd22
+--- /dev/null
++++ b/sandstone/ged/tests/cli.py
+@@ -0,0 +1,22 @@
++import subprocess
++import sys
++import tempfile
++from pathlib import Path
++ged = sys.argv[1]
++def run(*a, ok=True):
++    p = subprocess.run([ged, *a], text=True, capture_output=True)
++    assert (p.returncode == 0) == ok, (a, p.returncode, p.stdout, p.stderr)
++    return p.stdout.strip()
++assert run("encode", "ref:rv64-mini", "rv64.add", "1", "2", "3") == "b3003100"
++assert run("--byte-table", "decode", "ref:wasm-mini", "418300") == "wasm.i32.const 3 [3]"
++assert run("reencode", "ref:wasm-mini", "418300", "canonical") == "4103"
++assert run("reencode", "ref:wasm-mini", "418300", "exact") == "418300"
++assert run("relocate", "ref:rv64-mini", "rv64.beq", "0x1000", "1", "2", "@loop", "--", "loop=0x1008") == "63842000"
++run("relocate", "ref:rv64-mini", "rv64.beq", "0x1000", "1", "2", "@loop", "--", ok=False)
++run("reencode", "ref:wasm-mini", "41034104", "exact", ok=False)
++with tempfile.TemporaryDirectory() as d:
++    p = Path(d) / "stream.bin"
++    p.write_bytes(bytes.fromhex("41034104"))
++    assert run("stream", "ref:wasm-mini", str(p), "100") == "100: wasm.i32.const 3 [2]\n102: wasm.i32.const 4 [2]"
++    p.write_bytes(bytes.fromhex("4180"))
++    run("stream", "ref:wasm-mini", str(p), ok=False)
+diff --git a/sandstone/ged/tests/consumers.cpp b/sandstone/ged/tests/consumers.cpp
+new file mode 100644
+index 0000000..306503a
+--- /dev/null
++++ b/sandstone/ged/tests/consumers.cpp
+@@ -0,0 +1,81 @@
++#include <ged/GED.hpp>
++#include <cassert>
++#include <array>
++#include <filesystem>
++#include <iostream>
++#ifdef GED_TEST_SANDSLAB
++#include <ged/sandslab.hpp>
++#endif
++#ifdef GED_TEST_SANDAS
++#include <ged/sandas.hpp>
++#endif
++#ifdef GED_TEST_OBJCHAIN
++#include <ged/objchain.hpp>
++#endif
++int main(int argc,char** argv){
++    assert(argc==3);
++    const auto archml=std::filesystem::path(argv[1]);
++    const auto isa=std::filesystem::path(argv[2]);
++    ged::Runtime runtime;
++    auto p=edir::reference_profile("rv64-mini");runtime.install(p);
++    auto s=runtime.open(p.name);
++    std::array<uint64_t,3> args{1,2,3};
++    auto a=s.encode("rv64.add",args);assert(a);
++#ifdef GED_TEST_SANDSLAB
++    {
++        auto imported=std::make_shared<const ged::ImportedProfile>(
++            ged::ImportedProfile::load(ged::Source::simple_isa,isa/"riscv64.isa"));
++        auto session=imported->install(runtime);
++        auto native=sandslab::isa::load_file(isa/"riscv64.isa");
++        sandslab::Program original(native),ged_program(native);
++        ged_program.binary_encoder(ged::sandslab_encoder(imported,session));
++        for(auto* prog:{&original,&ged_program}) {
++            prog->emit("add",{{"rd","x1"},{"rs1","x2"},{"rs2","x3"}});
++            prog->emit(sandslab::Instruction{"beq",{{"rs1","x1"},{"rs2","x2"}}},
++                       {{"offset","done",sandslab::RelativeBase::instruction,0,1}});
++            prog->label("done");
++            prog->emit("add",{{"rd","x1"},{"rs1","x2"},{"rs2","x3"}});
++        }
++        auto x=original.compile(),y=ged_program.compile();
++        assert(x.bytes==y.bytes&&x.labels==y.labels&&x.assembly==y.assembly&&y.bytes.size()==12);
++        std::cout<<"SandSLAB 3 checked instructions with branch fixup\n";
++    }
++#endif
++#ifdef GED_TEST_SANDAS
++    {
++        sandstone_asm_t* raw=nullptr;char e[512]{};
++        assert(!sandstone_asm_new_archml(&raw,(archml/"riscv64.am").c_str(),e,sizeof e));
++        std::unique_ptr<sandstone_asm_t,decltype(&sandstone_asm_free)> assembly(raw,sandstone_asm_free);
++        {
++            ged::SandASDirective directive(raw,s);
++            assert(!sandstone_asm_assemble_string(raw,".text\n.ged rv64.add, 1, 2, 3\n","ged-test.s"));
++            size_t n=0;const uint8_t* bytes=nullptr;assert(!sandstone_asm_flat_image(raw,&bytes,&n));
++            assert(n==a.bytes.size()&&std::equal(a.bytes.begin(),a.bytes.end(),bytes));
++            assert(sandstone_asm_assemble_string(raw,".ged rv64.add, bogus, 2, 3\n","bad.s"));
++        }
++        assert(sandstone_asm_assemble_string(raw,".ged rv64.add, 1, 2, 3\n","unregistered.s"));
++        std::cout<<"SandAS SDK directive emission and failure cases\n";
++    }
++#endif
++#ifdef GED_TEST_OBJCHAIN
++    {
++        ObjChainError error{};auto o=objchain_object_create(EM_RISCV,0,&error);assert(o);
++        std::unique_ptr<ObjChainObject,decltype(&objchain_object_destroy)> object(o,objchain_object_destroy);
++        uint32_t section;assert(!objchain_section_create(o,".text",SHT_PROGBITS,SHF_ALLOC|SHF_EXECINSTR,4,&section,&error));
++        assert(!ged::append_instruction(o,section,s,a,&error));
++        std::vector<edir::Binding> b{uint64_t(1),uint64_t(2),edir::Symbol{"target",0}};
++        auto f=s.encode_symbolic("rv64.beq",b);assert(f&&f.fixups.size()==1);
++        assert(ged::append_instruction(o,section,s,f,&error));
++        assert(!ged::append_resolved(o,section,s,f,b,0x1004,[](auto name)->std::optional<uint64_t>{return name=="target"?std::optional<uint64_t>{0x100c}:std::nullopt;},&error));
++        ObjChainSectionInfo info{};assert(!objchain_section_get(o,section,&info)&&info.size==8);
++        assert(std::equal(a.bytes.begin(),a.bytes.end(),info.data));
++        auto branch=s.decode({info.data+4,4});assert(branch&&branch.operands[2]==8);
++        assert(!objchain_object_validate(o,&error));
++        auto path=std::filesystem::temp_directory_path()/"ged-consumer-rv64.o";
++        assert(!objchain_object_write(o,path.c_str(),&error));
++        auto read=objchain_object_read(path.c_str(),&error);assert(read);
++        objchain_object_destroy(read);std::filesystem::remove(path);
++        std::cout<<"ObjChain ELF object with resolved GED fixup\n";
++    }
++#endif
++}
+diff --git a/sandstone/ged/tests/differential.cpp b/sandstone/ged/tests/differential.cpp
+new file mode 100644
+index 0000000..a671a7f
+--- /dev/null
++++ b/sandstone/ged/tests/differential.cpp
+@@ -0,0 +1,59 @@
++#include <ged/GED.hpp>
++#include <ged/ged.h>
++#include <cassert>
++#include <iostream>
++#include <random>
++#include <cstring>
++static bool same(const edir::DecodeResult& a,const edir::DecodeResult& b){
++    return a.status==b.status&&a.form_id==b.form_id&&a.mnemonic==b.mnemonic&&a.message==b.message&&
++           a.operands==b.operands&&a.original==b.original&&a.lookahead==b.lookahead&&
++           a.required==b.required&&a.consumed==b.consumed;
++}
++struct User {int released=0;};
++static ged_status encode(void*,const char*,const char*,const char*const*,size_t,const char*,const uint64_t* args,size_t n,uint8_t* out,size_t cap,size_t* used){
++    if(n!=1||cap<2)return GED_BAD_OPERANDS;
++    out[0]=0xfa;out[1]=uint8_t(args[0]);*used=2;return GED_OK;
++}
++static ged_status decode(void*,const char*,const char*,const char*const*,size_t,const char*,const uint8_t* in,size_t n,uint64_t* out,size_t cap,size_t* used,size_t* required){
++    if(n<2){*required=2;return GED_NEED_MORE;}
++    if(in[0]!=0xfa||cap!=1)return GED_INVALID;
++    out[0]=in[1];*used=2;return GED_OK;
++}
++int main(){
++    std::mt19937 rng(0x474544);unsigned comparisons=0;
++    for(const auto& name:edir::reference_profiles()){
++        auto p=edir::reference_profile(name);ged::Limits l;l.decode_cache_entries=16;l.byte_table=true;
++        ged::Runtime r(l);r.install(p);auto session=r.open(p.name);
++        edir::Codec oracle(p);
++        for(unsigned b=0;b<256;b++){
++            const uint8_t x=uint8_t(b);assert(same(session.decode({&x,1}),oracle.decode({&x,1})));++comparisons;
++        }
++        assert(session.cache_stats().table_hits==256);
++        for(unsigned j=0;j<4096;j++){
++            edir::Bytes bytes(rng()%(p.max_bytes+2));for(auto& b:bytes)b=uint8_t(rng());
++            auto d=oracle.decode(bytes);assert(same(session.decode(bytes),d));assert(same(session.decode(bytes),d));comparisons+=2;
++        }
++        assert(session.cache_stats().entries<=16);
++        // JSON/binary identity and independent snapshot after registry mutation.
++        auto raw=edir::to_binary(p);assert(r.load_binary(raw,true)>session.revision());
++        auto round=r.open(p.name);assert(round.profile()==p);
++        assert(r.remove(p.name)&&session.profile()==p);
++    }
++    // C provider contract, including lifetime after runtime destruction.
++    edir::Profile q;q.name="c-provider";q.architecture="custom";q.max_bytes=2;
++    edir::Form f;f.id="external";f.mnemonic="ext";f.availability=edir::Availability::external;f.external_codec="c";f.unavailable_reason="provider";
++    edir::Operand op;op.name="x";op.width=8;f.operands.push_back(op);q.forms.push_back(f);
++    auto json=edir::to_json(q);ged_error error;auto r=ged_runtime_create(nullptr,&error);assert(r);
++    assert(ged_load_json(r,json.data(),json.size(),0,nullptr,&error)==GED_OK);
++    User user;ged_provider_v1 provider{sizeof(provider),GED_ABI_VERSION,&user,encode,decode,[](void* u){++static_cast<User*>(u)->released;}};
++    assert(ged_register_provider(r,"c",&provider,&error)==GED_OK);
++    assert(ged_register_provider(r,"c",&provider,&error)!=GED_OK&&user.released==0);
++    ged_context c;ged_context_init(&c);c.allow_external=1;
++    auto session=ged_open(r,q.name.c_str(),&c,&error);assert(session);
++    assert(ged_unregister_provider(r,"c",&error)==GED_OK&&user.released==0);ged_runtime_destroy(r);
++    uint64_t value=42;auto a=ged_encode(session,"external",&value,1,&error);assert(ged_result_status(a)==GED_OK);
++    size_t n;auto bytes=ged_result_bytes(a,&n);auto d=ged_decode_external(session,"external",bytes,n,&error);
++    assert(ged_result_status(d)==GED_OK&&ged_result_operands(d,&n)[0]==42&&n==1);
++    ged_result_destroy(a);ged_result_destroy(d);ged_session_destroy(session);assert(user.released==1);
++    std::cout<<comparisons<<" accelerated/cache results compared field-by-field with EDIR\n";
++}
+diff --git a/sandstone/ged/tests/runtime.cpp b/sandstone/ged/tests/runtime.cpp
+new file mode 100644
+index 0000000..f36881c
+--- /dev/null
++++ b/sandstone/ged/tests/runtime.cpp
+@@ -0,0 +1,58 @@
++#include <ged/GED.hpp>
++#include <cassert>
++#include <array>
++#include <thread>
++#include <atomic>
++using namespace ged;
++struct ToyProvider:Provider{
++    bool bad;
++    explicit ToyProvider(bool b=false):bad(b){}
++    EncodeResult encode(const Profile&,const Context&,const edir::Form& f,std::span<const uint64_t> values) const override {
++        EncodeResult r;r.status=Status::ok;r.form_id=f.id;r.bytes={uint8_t(0xf0),uint8_t(values[0])};if(bad)r.form_id="forged";return r;
++    }
++    DecodeResult decode(const Profile&,const Context&,const edir::Form& f,std::span<const uint8_t> in) const override {
++        DecodeResult r;
++        if(in.size()<2){r.status=Status::need_more;r.required=2;return r;}
++        if(in[0]!=0xf0)return r;
++        r.status=Status::ok;r.form_id=f.id;r.mnemonic=f.mnemonic;r.operands={in[1]};r.original={in[0],in[1]};r.consumed=bad?3:2;return r;
++    }
++};
++int main(){
++    Limits l;l.decode_cache_entries=2;l.compiled_contexts=2;Runtime r(l);
++    auto p=edir::reference_profile("rv64-mini");auto name=p.name;auto revision=r.install(p);
++    auto session=r.open(name);auto second=r.open(name);
++    std::array<uint64_t,3> args{1,2,3};auto enc=session.encode("rv64.add",args);assert(enc&&enc.bytes.size()==4);
++    auto d=session.decode(enc.bytes);assert(d&&d.operands==std::vector<uint64_t>(args.begin(),args.end()));
++    assert(second.decode(enc.bytes));assert(session.cache_stats().hits==1);
++    assert(session.exact(d).bytes==enc.bytes&&session.canonical(d).bytes==enc.bytes);
++    std::atomic<int> count=0;std::vector<std::thread> threads;
++    for(int i=0;i<8;i++)threads.emplace_back([&]{for(int j=0;j<1000;j++)if(session.decode(enc.bytes))++count;});
++    for(auto& t:threads)t.join();assert(count==8000);
++    auto a=session.decoder(4096);assert(a->feed(std::span(enc.bytes).first(2))==Status::ok);
++    auto partial=a->peek();assert(partial.result().status==Status::need_more);
++    assert(a->feed(std::span(enc.bytes).subspan(2))==Status::ok);
++    assert(a->consume(partial)!=Status::ok);auto full=a->peek();assert(full.result()&&a->consume(full)==Status::ok&&a->offset()==4100);
++    a->finish();assert(a->peek().end_of_stream());
++    auto e=session.encoder(4096);assert(e->append_form("rv64.add",args));assert(e->take()==enc.bytes);
++    std::vector<Binding> b{uint64_t(1),uint64_t(2),edir::Symbol{"loop",0}};
++    auto art=session.encode_symbolic("rv64.beq",b);assert(art&&art.fixups.size()==1);
++    auto rel=session.relocate(art,b,0x1000,[](std::string_view n)->std::optional<uint64_t>{return n=="loop"?std::optional<uint64_t>{0x1008}:std::nullopt;});
++    assert(rel&&session.decode(rel.bytes).operands[2]==8);
++    auto old=session;auto newrev=r.install(p,true);assert(newrev>revision&&old.revision()==revision);
++    assert(r.remove(name)&&old.decode(enc.bytes));
++    auto wasm=edir::reference_profile("wasm-mini");r.install(wasm);
++    auto w=r.open(wasm.name);auto wd=w.decode(Bytes{0x41,0x83,0});assert(wd&&w.exact(wd).bytes==Bytes({0x41,0x83,0}));assert(w.canonical(wd).bytes==Bytes({0x41,3}));
++    // Explicit provider policy and validation against a caller-owned external profile.
++    Profile q;q.name="toy";q.architecture="toy";q.max_bytes=2;
++    edir::Form f;f.id="toy.ext";f.mnemonic="ext";f.availability=edir::Availability::external;f.external_codec="toy";f.unavailable_reason="provider";
++    edir::Operand op;op.name="x";op.width=8;f.operands.push_back(op);q.forms.push_back(f);
++    r.install(q);r.register_provider("toy",std::make_shared<ToyProvider>());std::array<uint64_t,1> value{42};
++    assert(r.open("toy").encode("toy.ext",value).status==Status::unsupported);
++    auto x=r.open("toy",{},true);assert(x.encode("toy.ext",value).bytes==Bytes({0xf0,42}));
++    assert(x.decode_external("toy.ext",Bytes{0xf0}).status==Status::need_more);
++    assert(x.decode_external("toy.ext",Bytes{0xf0,42}).operands[0]==42);
++    assert(r.unregister_provider("toy"));r.register_provider("toy",std::make_shared<ToyProvider>(true));
++    auto bad=r.open("toy",{},true);assert(bad.encode("toy.ext",value).status==Status::invalid);
++    assert(bad.decode_external("toy.ext",Bytes{0xf0,42}).status==Status::invalid);
++    assert(x.encode("toy.ext",value));
++}
+diff --git a/sandstone/ged/tools/ged.cpp b/sandstone/ged/tools/ged.cpp
+new file mode 100644
+index 0000000..b5c2802
+--- /dev/null
++++ b/sandstone/ged/tools/ged.cpp
+@@ -0,0 +1,107 @@
++#include <ged/GED.hpp>
++#ifdef GED_HAVE_ADAPTERS
++#include <ged/adapters.hpp>
++#endif
++#include <charconv>
++#include <fstream>
++#include <iomanip>
++#include <iostream>
++#include <stdexcept>
++namespace {
++std::uint64_t number(std::string_view s){
++    bool neg=s.starts_with('-');if(neg)s.remove_prefix(1);
++    int base=10;if(s.starts_with("0x")){s.remove_prefix(2);base=16;}
++    uint64_t v=0;auto [end,ec]=std::from_chars(s.data(),s.data()+s.size(),v,base);
++    if(s.empty()||ec!=std::errc{}||end!=s.data()+s.size()||(neg&&v>uint64_t(INT64_MAX)+1))throw std::invalid_argument("invalid integer");
++    return neg?uint64_t(0)-v:v;
++}
++ged::Bytes unhex(std::string_view s){
++    if(s.size()%2)throw std::invalid_argument("odd hex length");
++    ged::Bytes v;for(size_t i=0;i<s.size();i+=2){unsigned x=0;auto [p,e]=std::from_chars(s.data()+i,s.data()+i+2,x,16);if(e!=std::errc{}||p!=s.data()+i+2)throw std::invalid_argument("bad hex");v.push_back(uint8_t(x));}return v;
++}
++void hex(const ged::Bytes& v){for(auto b:v)std::cout<<std::hex<<std::setfill('0')<<std::setw(2)<<unsigned(b);std::cout<<std::dec<<'\n';}
++void decoded(const ged::DecodeResult& r){
++    if(!r)throw std::runtime_error(std::string(edir::status_name(r.status))+": "+r.message);
++    std::cout<<r.form_id;for(auto v:r.operands)std::cout<<' '<<v;std::cout<<" ["<<r.consumed<<"]\n";
++}
++void encoded(const ged::EncodeResult& r){
++    if(!r)throw std::runtime_error(std::string(edir::status_name(r.status))+": "+r.message);
++    if(!r.fixups.empty())throw std::runtime_error("unresolved fixups");
++    hex(r.bytes);
++}
++void usage(){
++    std::cerr<<"ged [--mode MODE] [--feature FEATURE] [--no-defaults] [--cache N] [--byte-table] COMMAND PROFILE ...\n"
++      "  PROFILE: EDIR JSON/binary file or ref:rv64-mini (see references)\n"
++      "  references | inspect PROFILE | forms PROFILE\n"
++      "  encode PROFILE FORM VALUE... | mnemonic PROFILE MNEMONIC VALUE...\n"
++      "  decode PROFILE HEX | stream PROFILE FILE [OFFSET]\n"
++      "  reencode PROFILE HEX exact|canonical\n"
++      "  relocate PROFILE FORM ADDRESS BINDING... -- SYMBOL=ADDRESS...\n"
++      "  BINDING is integer or @SYMBOL (zero addend)\n"
++      "  import archml|isa SOURCE OUTPUT.edir [--binary]\n";
++}
++}
++int main(int argc,char** argv){
++    try{
++        ged::Context c;ged::Limits limits;
++        int i=1;auto get=[&]()->std::string_view{if(i>=argc)throw std::invalid_argument("missing argument");return argv[i++];};
++        while(i<argc&&std::string_view(argv[i]).starts_with("--")){
++            auto flag=get();if(flag=="--mode")c.mode=get();else if(flag=="--feature")c.features.emplace_back(get());
++            else if(flag=="--no-defaults")c.use_defaults=false;else if(flag=="--cache")limits.decode_cache_entries=number(get());else if(flag=="--byte-table")limits.byte_table=true;
++            else throw std::invalid_argument("unknown option");
++        }
++        auto cmd=get();
++        if(cmd=="references"){for(auto& n:edir::reference_profiles())std::cout<<n<<'\n';return 0;}
++        if(cmd=="import"){
++#ifdef GED_HAVE_ADAPTERS
++            auto kind=get();auto source=get();auto dest=get();
++            if(kind!="archml"&&kind!="isa")throw std::invalid_argument("bad import type");
++            bool binary=false;if(i<argc){if(get()!="--binary")throw std::invalid_argument("unknown import option");binary=true;}if(i!=argc)throw std::invalid_argument("unexpected import argument");
++            auto p=ged::ImportedProfile::load(kind=="archml"?ged::Source::archml:ged::Source::simple_isa,source);
++            auto& m=p.metadata();edir::save_profile(dest,m.profile,binary);
++            std::cerr<<m.codec_count()<<" codec, "<<m.external_count()<<" external, "<<m.metadata_count()<<" metadata forms\n";return 0;
++#else
++            throw std::runtime_error("source adapters not built");
++#endif
++        }
++        ged::Runtime runtime(limits);auto src=get();std::string name;
++        if(src.starts_with("ref:")){auto p=edir::reference_profile(src.substr(4));name=p.name;runtime.install(std::move(p));}
++        else {runtime.load(src);name=runtime.profiles().front();}
++        auto s=runtime.open(name,c);
++        if(cmd=="inspect"){std::cout<<edir::to_json(s.profile(),true)<<'\n';}
++        else if(cmd=="forms"){for(auto& f:s.profile().forms)std::cout<<f.id<<' '<<f.mnemonic<<' '<<(edir::active(f,s.context())?"active":"inactive")<<' '<<int(f.availability)<<'\n';}
++        else if(cmd=="encode"||cmd=="mnemonic"){
++            auto id=get();std::vector<uint64_t> v;while(i<argc)v.push_back(number(get()));
++            encoded(cmd=="encode"?s.encode(id,v):s.encode_mnemonic(id,v));
++        }else if(cmd=="decode"){decoded(s.decode(unhex(get())));}
++        else if(cmd=="reencode"){
++            auto bytes=unhex(get());auto d=s.decode(bytes);auto mode=get();if(mode!="exact"&&mode!="canonical")throw std::invalid_argument("bad reencode mode");
++            if(!d||!d.lookahead.empty()||d.consumed!=bytes.size())throw std::invalid_argument("not a standalone instruction");
++            encoded(mode=="exact"?s.exact(d):s.canonical(d));
++        }else if(cmd=="relocate"){
++            auto id=get();auto address=number(get());std::vector<edir::Binding> bindings;edir::SymbolTable symbols;
++            while(i<argc&&std::string_view(argv[i])!="--"){auto v=get();if(v.starts_with('@'))bindings.emplace_back(edir::Symbol{std::string(v.substr(1)),0});else bindings.emplace_back(number(v));}
++            if(i<argc)++i;
++            while(i<argc){auto v=get();auto eq=v.find('=');if(eq==v.npos||eq==0||!symbols.emplace(std::string(v.substr(0,eq)),number(v.substr(eq+1))).second)throw std::invalid_argument("bad/duplicate symbol");}
++            auto artifact=s.encode_symbolic(id,bindings);if(!artifact)throw std::runtime_error(artifact.message);
++            encoded(s.relocate(artifact,bindings,address,[&](std::string_view key)->std::optional<uint64_t>{auto it=symbols.find(key);return it==symbols.end()?std::nullopt:std::optional<uint64_t>(it->second);}));
++        }else if(cmd=="stream"){
++            auto path=get();auto offset=i<argc?number(get()):0;std::ifstream in(std::string(path),std::ios::binary);if(!in)throw std::runtime_error("cannot open stream");
++            auto d=s.decoder(offset);uint8_t buf[4096];
++            for(;;){
++                in.read(reinterpret_cast<char*>(buf),sizeof buf);auto n=in.gcount();
++                if(in.bad()||(!in.eof()&&in.fail()))throw std::runtime_error("stream read failed");
++                if(d->feed({buf,size_t(n)})!=ged::Status::ok)throw std::runtime_error("stream buffer limit");
++                if(in.eof())d->finish();
++                for(;;){auto p=d->peek();if(p.end_of_stream())return 0;
++                    if(p.truncated())throw std::runtime_error("truncated stream at "+std::to_string(p.offset()));
++                    if(p.result().status==ged::Status::need_more)break;
++                    std::cout<<p.offset()<<": ";decoded(p.result());
++                    if(d->consume(p)!=ged::Status::ok)throw std::runtime_error("stream consume failed");
++                }
++            }
++        }else throw std::invalid_argument("unknown command");
++        if(i!=argc)throw std::invalid_argument("unexpected argument");
++        return 0;
++    }catch(const std::exception& e){std::cerr<<"ged: "<<e.what()<<'\n';usage();return 1;}
++}
+diff --git a/sandstone/sandslab/SandSLAB.hpp b/sandstone/sandslab/SandSLAB.hpp
+index da6a0e0..ee43cf8 100644
+--- a/sandstone/sandslab/SandSLAB.hpp
++++ b/sandstone/sandslab/SandSLAB.hpp
+@@ -4,6 +4,7 @@
+ #include "DSLtk.hpp"
+ 
+ #include <memory>
++#include <functional>
+ 
+ namespace sandslab {
+ namespace isa = qarch::simple_isa;
+@@ -43,8 +44,16 @@ struct Code {
+ };
+ 
+ class Program : public dsl::DSL<Program, dsl::Pipeline> {
++public:
++    using BinaryEncoder = std::function<std::vector<std::uint8_t>(
++        const isa::ISA&, const std::string&, const Operands&)>;
++private:
+     std::shared_ptr<const isa::ISA> target_;
+     std::vector<Node> nodes_;
++    BinaryEncoder encoder_;
++    std::vector<std::uint8_t> encode(const std::string& operation,const Operands& operands) const {
++        return encoder_?encoder_(target(),operation,operands):target().encode(operation,operands);
++    }
+ 
+     static void check_label(const std::string &name) {
+         if (name.empty() || !(std::isalpha(static_cast<unsigned char>(name[0])) || name[0] == '_'))
+@@ -56,6 +65,9 @@ class Program : public dsl::DSL<Program, dsl::Pipeline> {
+ public:
+     explicit Program(isa::ISA target)
+         : target_(std::make_shared<const isa::ISA>(std::move(target))) {}
++    // Set before compilation; the injected engine must preserve source operand
++    // semantics and stable widths for fixups. Text rendering remains SimpleISA.
++    Program& binary_encoder(BinaryEncoder encoder) {encoder_=std::move(encoder);return *this;}
+     const isa::ISA &target() const { return *target_; }
+     const std::vector<Node> &nodes() const { return nodes_; }
+ 
+@@ -119,7 +131,7 @@ public:
+                 const auto &op = target().operation(e.instruction.operation);
+                 if (!e.fixups.empty() && target().encodings.at(op.encoding).width == isa::Width::stream)
+                     throw Error("stream fixups require relaxation and are unsupported");
+-                auto bytes = target().encode(e.instruction.operation, e.instruction.operands);
++                auto bytes = encode(e.instruction.operation, e.instruction.operands);
+                 if (bytes.size() > std::size_t(INT64_MAX) - offset)
+                     throw Error("program too large");
+                 sizes.push_back(bytes.size());
+@@ -146,7 +158,7 @@ public:
+                 if (delta % fix.unit) throw Error("unaligned fixup: " + fix.label);
+                 args.insert_or_assign(fix.operand, delta / fix.unit);
+             }
+-            auto bytes = target().encode(e.instruction.operation, args);
++            auto bytes = encode(e.instruction.operation, args);
+             if (bytes.size() != sizes[i]) throw Error("fixup changed instruction size; relaxation required");
+             out.bytes.insert(out.bytes.end(), bytes.begin(), bytes.end());
+             out.assembly += target().render(e.instruction.operation, args) + "\n";

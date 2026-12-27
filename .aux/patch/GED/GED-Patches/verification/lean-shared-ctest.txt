@@ -1,0 +1,14 @@
+Internal ctest changing into directory: /tmp/ged-lean
+Test project /tmp/ged-lean
+    Start 1: ged.runtime
+1/4 Test #1: ged.runtime ......................   Passed    0.03 sec
+    Start 2: ged.c_api
+2/4 Test #2: ged.c_api ........................   Passed    0.01 sec
+    Start 3: ged.differential
+3/4 Test #3: ged.differential .................   Passed    0.19 sec
+    Start 4: ged.cli
+4/4 Test #4: ged.cli ..........................   Passed    0.13 sec
+
+100% tests passed, 0 tests failed out of 4
+
+Total Test time (real) =   0.37 sec

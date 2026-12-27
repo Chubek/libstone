@@ -17,7 +17,81 @@ struct ToyProvider:Provider{
         r.status=Status::ok;r.form_id=f.id;r.mnemonic=f.mnemonic;r.operands={in[1]};r.original={in[0],in[1]};r.consumed=bad?3:2;return r;
     }
 };
+
+struct PrefixProvider:Provider{
+    EncodeResult encode(const Profile&,const Context&,const edir::Form& f,std::span<const uint64_t> values) const override {
+        EncodeResult r;r.status=Status::ok;r.form_id=f.id;r.bytes={uint8_t(values[0])};return r;
+    }
+    DecodeResult decode(const Profile&,const Context&,const edir::Form& f,std::span<const uint8_t> in) const override {
+        DecodeResult r;
+        if(in.empty()){r.status=Status::need_more;r.required=1;return r;}
+        r.status=Status::ok;r.form_id=f.id;r.mnemonic=f.mnemonic;r.operands={in[0]};
+        r.consumed=in.size();r.original.assign(in.begin(),in.end());return r;
+    }
+};
+
+static void check_external_prefix(){
+    Profile p;p.name="prefix";p.architecture="toy";p.max_bytes=2;
+    edir::Form f;f.id="ext";f.mnemonic="ext";f.availability=edir::Availability::external;
+    f.external_codec="prefix";f.unavailable_reason="provider";f.fixed={0xa0};f.mask={0xf0};
+    edir::Operand op;op.name="x";op.width=8;f.operands.push_back(op);p.forms.push_back(f);
+    f.id="long";f.fixed.push_back(0x10);f.mask.push_back(0xff);p.forms.push_back(f);
+    Runtime r;r.install(p);r.register_provider("prefix",std::make_shared<PrefixProvider>());
+    auto session=r.open(p.name,{},true);
+    std::array<uint64_t,1> good{0xaf},bad{0xbf};
+    assert(session.encode("ext",good).bytes==Bytes({0xaf}));
+    assert(session.decode_external("ext",Bytes{0xaf}).operands==std::vector<uint64_t>({0xaf}));
+    assert(session.encode("ext",bad).status==Status::invalid);
+    assert(session.decode_external("ext",Bytes{0xbf}).status==Status::invalid);
+    assert(session.encode("long",good).status==Status::invalid);
+    assert(session.decode_external("long",Bytes{0xaf}).status==Status::invalid);
+    assert(session.decode_external("long",Bytes{0xaf,0x10}));
+    assert(session.decode_external("long",{}).status==Status::need_more);
+}
+
+static void check_compiled_sessions(){
+    Limits limits;limits.decode_cache_entries=2;
+    Runtime runtime(limits);
+    auto rv=edir::reference_profile("rv64-mini");
+    auto wasm=edir::reference_profile("wasm-mini");
+    runtime.install(rv);
+    auto original=runtime.open(rv.name);
+    auto bytes=original.encode("rv64.add",std::array<uint64_t,3>{1,2,3}).bytes;
+    assert(original.decode(bytes)&&original.cache_stats().entries==1);
+    runtime.install(wasm);
+    assert(runtime.open(rv.name).cache_stats().entries==1);
+    runtime.install(wasm,true);
+    assert(runtime.open(rv.name).cache_stats().entries==1);
+    assert(runtime.remove(wasm.name));
+    assert(runtime.open(rv.name).cache_stats().entries==1);
+
+    auto external=runtime.open(rv.name,{},true);
+    assert(external.decode(bytes)&&external.cache_stats().entries==1);
+    runtime.register_provider("toy",std::make_shared<ToyProvider>());
+    assert(runtime.open(rv.name).cache_stats().entries==1);
+    auto updated=runtime.open(rv.name,{},true);
+    assert(updated.cache_stats().entries==0);
+    assert(updated.decode(bytes)&&updated.cache_stats().entries==1);
+    assert(runtime.unregister_provider("toy"));
+    assert(runtime.open(rv.name).cache_stats().entries==1);
+    assert(runtime.open(rv.name,{},true).cache_stats().entries==0);
+    assert(external.cache_stats().entries==1&&updated.cache_stats().entries==1);
+
+    auto decoder=original.decoder();
+    auto encoder=original.encoder();
+    runtime.install(rv,true);
+    auto replacement=runtime.open(rv.name);
+    assert(replacement.revision()>original.revision()&&replacement.cache_stats().entries==0);
+    assert(runtime.remove(rv.name));
+    assert(encoder->append_form("rv64.add",std::array<uint64_t,3>{1,2,3}));
+    assert(decoder->feed(encoder->take())==Status::ok);
+    auto observation=decoder->peek();
+    assert(observation.result().form_id=="rv64.add"&&decoder->consume(observation)==Status::ok);
+}
+
 int main(){
+    check_external_prefix();
+    check_compiled_sessions();
     Limits l;l.decode_cache_entries=2;l.compiled_contexts=2;Runtime r(l);
     auto p=edir::reference_profile("rv64-mini");auto name=p.name;auto revision=r.install(p);
     auto session=r.open(name);auto second=r.open(name);

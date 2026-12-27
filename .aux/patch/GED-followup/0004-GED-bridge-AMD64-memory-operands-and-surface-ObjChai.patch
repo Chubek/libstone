@@ -1,0 +1,262 @@
+From 2de735d253bdf74bba0f63f302414c17037166b1 Mon Sep 17 00:00:00 2001
+From: Chubak Bidpaa <chubakbidpaa@gmail.com>
+Date: Sun, 27 Dec 2026 18:30:18 +0330
+Subject: [PATCH 4/4] GED: bridge AMD64 memory operands and surface ObjChain
+ fixup errors
+
+Reuse SimpleISA address parsing for expanded AMD64 operands, guard its displacement arithmetic, and preserve relocation diagnostics in the ObjChain bridge. Update the embedding contract for the series.
+---
+ sandstone/ged/SDK.md                   | 28 ++++++++++++++++---------
+ sandstone/ged/include/ged/objchain.hpp | 26 ++++++++++++++++-------
+ sandstone/ged/include/ged/sandslab.hpp | 19 ++++++++++++-----
+ sandstone/ged/tests/consumers.cpp      | 29 +++++++++++++++++++++++++-
+ sandstone/isa/simple_isa.hpp           | 13 +++++++-----
+ 5 files changed, 87 insertions(+), 28 deletions(-)
+
+diff --git a/sandstone/ged/SDK.md b/sandstone/ged/SDK.md
+index 4f0b3cfdc..2aa2e718f 100644
+--- a/sandstone/ged/SDK.md
++++ b/sandstone/ged/SDK.md
+@@ -15,7 +15,9 @@
+   serialized profile bytes, forms, stream bytes, and exact decode-cache
+   entries have separate bounds. The compiled-context cache is keyed by
+   revision, normalized mode/feature closure, provider epoch and external
+-  permission. The optional fixed 256-entry exact-byte table is precomputed
++  permission. Replacing or removing a profile retires only that revision's
++  entries. Provider registration changes retire provider-enabled entries.
++  The optional fixed 256-entry exact-byte table is precomputed
+   by EDIR, not a second instruction decoder. The optional FIFO decode cache
+   stores successful results for complete byte keys no longer than the
+   profile's instruction limit. Replacing a profile cannot reuse stale keys.
+@@ -109,8 +111,11 @@ until their owning handle is destroyed. They do not refer to caller input.
+ Bytes+length may be NULL+0 for empty buffers. Result handles outlive sessions;
+ a stream result's token is still specific to the originating stream.
+ `GED_END` and `ged_result_truncated()` distinguish stream termination and
+-incomplete input. The resolver callback returns nonzero on success and writes
+-the absolute symbol address; zero means unresolved. It must not throw.
++incomplete input. Consuming a current EOF observation returns `GED_END`.
++The resolver callback returns nonzero on success and writes the absolute
++symbol address; zero means unresolved. It must not throw. With a NULL
++resolver, relocation still validates the artifact and reports
++`GED_NOT_FOUND` if any fixups need resolution.
+ See `examples/embed.c` for a complete ownership-safe C consumer.
+ 
+ ## Source adapters and architecture SDK
+@@ -125,7 +130,8 @@ into a runtime and bind it to a `SourceEncoder` to compile source operation
+ IDs to their active EDIR form candidates. Supply exact named operand
+ components; missing and extra operands are rejected, and an ambiguous
+ equal-ranked encoding is never guessed. The C import API returns a JSON
+-profile, counts, notes and variants; import handles own that storage.
++profile, source metadata (`ged_import_source_metadata`), counts, notes and
++variants; import handles own that storage.
+ Pass its JSON to `ged_load_json` to snapshot it into the runtime.
+ 
+ The full EDIR types are public through `ged/GED.hpp`: write new architecture
+@@ -148,7 +154,8 @@ recipe may not establish instruction boundaries or decode precedence.
+ External encoding supports concrete numeric operands only.
+ 
+ The runtime enforces form identity, active context, operand cardinality and
+-declared domains, byte bounds, input byte identity and consumed extent.
++declared domains, byte bounds, any declared masked prefix, input byte
++identity and consumed extent.
+ A provider's successful output is structurally checked, not independently
+ proven ISA-correct. Failed/throwing providers never fall back silently.
+ C callbacks fill caller-owned fixed-capacity arrays, receive the resolved
+@@ -167,15 +174,16 @@ reenter the registry. No implicit dlopen, JIT, subprocess, or network access.
+   `.byte` source. The assembler owns its layout and must outlive the binding.
+ * `ged/sandslab.hpp`: `Program::binary_encoder` installs the
+   `ged::sandslab_encoder(imported, session)` adapter. It converts scalar
+-  register/immediate/relative operands and calls the bound SourceEncoder.
++  register/immediate/relative operands and expands AMD64 memory references
++  using the SimpleISA address parser before calling the bound SourceEncoder.
+   Existing SandSLAB label and displacement calculation/length checks remain
+-  authoritative. Memory syntax requires separate explicit named components;
+-  the bridge intentionally rejects it instead of inventing an address.
++  authoritative.
+ * `ged/objchain.hpp`: `append_instruction` verifies the declared form and
+   standalone byte identity and checks the ELF64 machine/endianness; it calls
+   the real ObjChain section SDK only after those checks. `append_resolved`
+-  resolves verified numeric instruction fixups first. It does not emit ELF
+-  relocation records, determine section placement or replace the linker.
++  resolves verified numeric instruction fixups first, reporting relocation
++  failures through `ObjChainError`. It does not emit ELF relocation records,
++  determine section placement or replace the linker.
+ 
+ These bridges are header-only and require the corresponding Sandstone
+ consumer SDKs at compile/link time. They do not add mandatory dependencies
+diff --git a/sandstone/ged/include/ged/objchain.hpp b/sandstone/ged/include/ged/objchain.hpp
+index f4bb4887a..6b467230f 100644
+--- a/sandstone/ged/include/ged/objchain.hpp
++++ b/sandstone/ged/include/ged/objchain.hpp
+@@ -8,23 +8,35 @@
+ #endif
+ #include <cstdio>
+ namespace ged {
++namespace detail {
++inline int objchain_failure(ObjChainError* error,const char* message) {
++    if(error)std::snprintf(error->message,sizeof(error->message),"%s",message);
++    return -1;
++}
++}
+ // Only the verified, standalone concrete-instruction boundary is bridged.
+ // ObjChain retains ownership of ELF sections, relocations and layout.
+ inline int append_instruction(ObjChainObject* object,uint32_t section,const Session& session,
+                               const EncodeResult& artifact,ObjChainError* error=nullptr){
+-    auto fail=[&](const char* msg){if(error)std::snprintf(error->message,sizeof(error->message),"%s",msg);return -1;};
+-    if(!object||!artifact||!artifact.fixups.empty()||artifact.bytes.empty())return fail("GED requires resolved instruction");
+-    ObjChainTarget target{};if(objchain_object_target(object,&target,nullptr))return fail("unknown ObjChain target");
++    if(!artifact&&!artifact.message.empty())
++        return detail::objchain_failure(error,artifact.message.c_str());
++    if(!object||!artifact||!artifact.fixups.empty()||artifact.bytes.empty())
++        return detail::objchain_failure(error,"GED requires resolved instruction");
++    ObjChainTarget target{};
++    if(objchain_object_target(object,&target,nullptr))
++        return detail::objchain_failure(error,"unknown ObjChain target");
+     auto& arch=session.profile().architecture;
+     bool match=(target.machine==EM_RISCV&&arch=="riscv64")||(target.machine==EM_AARCH64&&arch=="aarch64")||
+                (target.machine==EM_X86_64&&(arch=="x86_64"||arch=="amd64"||arch=="x86-64"));
+     if(!match||target.bits!=64||session.profile().byte_order!=edir::ByteOrder::little)
+-        return fail("GED profile and ELF target differ");
+-    auto d=session.decode(artifact.bytes);
++        return detail::objchain_failure(error,"GED profile and ELF target differ");
+     auto* f=edir::find_form(session.profile(),artifact.form_id);
+-    if(!f||!d||d.consumed!=artifact.bytes.size()||!d.lookahead.empty()||
++    if(!f||f->availability!=edir::Availability::codec||!edir::active(*f,session.context()))
++        return detail::objchain_failure(error,"GED artifact requires an active concrete form");
++    auto d=session.decode(artifact.bytes);
++    if(!d||d.consumed!=artifact.bytes.size()||!d.lookahead.empty()||
+        d.form_id!=(f->alias_of.empty()?f->id:f->alias_of))
+-        return fail("GED artifact does not decode as declared");
++        return detail::objchain_failure(error,"GED artifact does not decode as declared");
+     return objchain_section_append(object,section,artifact.bytes.data(),artifact.bytes.size(),error);
+ }
+ inline int append_resolved(ObjChainObject* object,uint32_t section,const Session& session,
+diff --git a/sandstone/ged/include/ged/sandslab.hpp b/sandstone/ged/include/ged/sandslab.hpp
+index 200c6d47b..4cdf17473 100644
+--- a/sandstone/ged/include/ged/sandslab.hpp
++++ b/sandstone/ged/include/ged/sandslab.hpp
+@@ -7,9 +7,8 @@
+ #include <SandSLAB.hpp>
+ #endif
+ namespace ged {
+-// Adapt named scalar operands on a SimpleISA program. Memory addressing
+-// normalization is architecture-specific; use ImportedProfile::encode with
+-// explicit expanded components for such forms instead of guessing here.
++// Adapt SimpleISA operands, including AMD64 memory references supported by
++// the importer's expanded forms. Use SimpleISA's own address parser.
+ inline sandslab::Program::BinaryEncoder sandslab_encoder(
+     std::shared_ptr<const ImportedProfile> imported,Session session) {
+     if(!imported||session.profile()!=imported->metadata().profile)
+@@ -24,8 +23,18 @@ inline sandslab::Program::BinaryEncoder sandslab_encoder(
+             auto it=args.find(key);
+             if(it==args.end())throw sandslab::Error("missing GED operand: "+key);
+             auto& data=it->second.data;
+-            if(kind=="mem")throw sandslab::Error("GED SandSLAB bridge requires explicit memory components");
+-            if(auto text=std::get_if<std::string>(&data)){
++            auto text=std::get_if<std::string>(&data);
++            if(kind=="mem") {
++                if(target.name!="amd64")throw sandslab::Error("GED SandSLAB bridge supports memory references only on AMD64");
++                if(!text||text->empty()||text->front()!='[')throw sandslab::Error("GED memory reference required");
++                auto address=target.memory(operation,key,*text);
++                named.emplace(key+".disp",static_cast<std::uint64_t>(address.disp));
++                if(address.base)named.emplace(key+".base",*address.base);
++                if(address.index) {
++                    named.emplace(key+".index",*address.index);
++                    named.emplace(key+".scale_log2",*address.scale);
++                }
++            }else if(text){
+                 if(kind=="imm"||kind=="rel")throw sandslab::Error("GED integer operand required");
+                 auto& reg=target.reg(*text);
+                 if(reg.regclass!=kind)throw sandslab::Error("GED register class mismatch");
+diff --git a/sandstone/ged/tests/consumers.cpp b/sandstone/ged/tests/consumers.cpp
+index 306503a95..97e86a00a 100644
+--- a/sandstone/ged/tests/consumers.cpp
++++ b/sandstone/ged/tests/consumers.cpp
+@@ -40,6 +40,30 @@ int main(int argc,char** argv){
+         assert(x.bytes==y.bytes&&x.labels==y.labels&&x.assembly==y.assembly&&y.bytes.size()==12);
+         std::cout<<"SandSLAB 3 checked instructions with branch fixup\n";
+     }
++    {
++        auto imported=std::make_shared<const ged::ImportedProfile>(
++            ged::ImportedProfile::load(ged::Source::simple_isa,isa/"x86.isa"));
++        auto session=imported->install(runtime);
++        auto native=sandslab::isa::load_file(isa/"x86.isa");
++        sandslab::Program original(native),ged_program(native);
++        auto encode=ged::sandslab_encoder(imported,session);
++        ged_program.binary_encoder(encode);
++        for(const auto* address:{"[rax]","[rsp]","[rbp]","[r13-128]","[r12+r9*8+128]",
++                                 "[r12*4+32]","[rip-16]"}) {
++            for(auto* prog:{&original,&ged_program})
++                prog->emit("mov_load",{{"rd","r10"},{"mem",address}});
++        }
++        auto x=original.compile(),y=ged_program.compile();
++        assert(!y.bytes.empty()&&x.bytes==y.bytes&&x.assembly==y.assembly);
++        for(const auto* invalid:{"[rsp*2]","[rax+9223372036854775807+1]",
++                                "[rax-9223372036854775807-2]","[rcx*4294967297]"}) {
++            bool rejected=false;
++            try { encode(native,"mov_load",{{"rd","r10"},{"mem",invalid}}); }
++            catch(const sandslab::Error&) { rejected=true; }
++            assert(rejected);
++        }
++        std::cout<<"SandSLAB AMD64 memory forms match the SimpleISA encoder\n";
++    }
+ #endif
+ #ifdef GED_TEST_SANDAS
+     {
+@@ -66,8 +90,11 @@ int main(int argc,char** argv){
+         std::vector<edir::Binding> b{uint64_t(1),uint64_t(2),edir::Symbol{"target",0}};
+         auto f=s.encode_symbolic("rv64.beq",b);assert(f&&f.fixups.size()==1);
+         assert(ged::append_instruction(o,section,s,f,&error));
++        assert(ged::append_resolved(o,section,s,f,b,0x1004,[](auto)->std::optional<uint64_t>{return std::nullopt;},&error));
++        assert(std::string_view(error.message)=="unresolved symbol: target");
++        ObjChainSectionInfo info{};assert(!objchain_section_get(o,section,&info)&&info.size==4);
+         assert(!ged::append_resolved(o,section,s,f,b,0x1004,[](auto name)->std::optional<uint64_t>{return name=="target"?std::optional<uint64_t>{0x100c}:std::nullopt;},&error));
+-        ObjChainSectionInfo info{};assert(!objchain_section_get(o,section,&info)&&info.size==8);
++        assert(!objchain_section_get(o,section,&info)&&info.size==8);
+         assert(std::equal(a.bytes.begin(),a.bytes.end(),info.data));
+         auto branch=s.decode({info.data+4,4});assert(branch&&branch.operands[2]==8);
+         assert(!objchain_object_validate(o,&error));
+diff --git a/sandstone/isa/simple_isa.hpp b/sandstone/isa/simple_isa.hpp
+index d42c25f4f..c00fda763 100644
+--- a/sandstone/isa/simple_isa.hpp
++++ b/sandstone/isa/simple_isa.hpp
+@@ -289,14 +289,17 @@ inline MemRef ISA::memory(const Operation &op, const std::string &operand,
+         auto stars = term.find('*');
+         auto name = stars == std::string::npos ? term : term.substr(0, stars);
+         auto scale_text = stars == std::string::npos ? std::string() : term.substr(stars + 1);
+-        bool numeric = !name.empty() && (std::isdigit(static_cast<unsigned char>(name[0])) ||
+-                                         name[0] == '-');
++        bool numeric = !name.empty() && std::isdigit(static_cast<unsigned char>(name[0]));
+         if (numeric) {
+             std::size_t used = 0;
+             std::int64_t value = 0;
+             try { value = std::stoll(name, &used, 0); } catch (...) { fail("bad term " + term); }
+             if (used != name.size()) fail("bad term " + term);
+-            out.disp += sign * value;
++            auto delta = sign * value;
++            if ((delta > 0 && out.disp > std::numeric_limits<std::int64_t>::max() - delta) ||
++                (delta < 0 && out.disp < std::numeric_limits<std::int64_t>::min() - delta))
++                fail("displacement out of range");
++            out.disp += delta;
+         } else if (detail::lower(name) == "rip") {
+             if (sign < 0 || !scale_text.empty() || out.base || out.index || rip) fail("bad rip base");
+             rip = true;
+@@ -307,13 +310,13 @@ inline MemRef ISA::memory(const Operation &op, const std::string &operand,
+             auto number = entry.number;
+             if (!scale_text.empty()) {
+                 std::size_t used = 0;
+-                unsigned factor = 0;
++                unsigned long factor = 0;
+                 try { factor = std::stoul(scale_text, &used); } catch (...) { fail("bad scale"); }
+                 if (used != scale_text.size() || (factor != 1 && factor != 2 && factor != 4 &&
+                                                   factor != 8) || out.index || number == 4)
+                     fail("the index needs a low GPR other than rsp");
+                 out.index = number;
+-                out.scale = factor;
++                out.scale = static_cast<unsigned>(factor);
+             } else if (!out.base) {
+                 out.base = number;
+             } else if (!out.index) {
+-- 
+2.56.1
+

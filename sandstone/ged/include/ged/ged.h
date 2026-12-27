@@ -106,6 +106,7 @@ ged_result *ged_encode_symbolic(const ged_session *,const char *,const ged_bindi
 ged_result *ged_decode(const ged_session *,const uint8_t *,size_t,ged_error *);
 ged_result *ged_decode_external(const ged_session *,const char *,const uint8_t *,size_t,ged_error *);
 ged_result *ged_reencode(const ged_session *,const ged_result *,int exact,ged_error *);
+/* A NULL resolver is allowed; unresolved fixups return GED_NOT_FOUND. */
 ged_result *ged_relocate(const ged_session *,const ged_result *,const ged_binding *,size_t,
                           uint64_t,ged_resolver,void *,ged_error *);
 void ged_result_destroy(ged_result *);
@@ -126,6 +127,7 @@ void ged_stream_destroy(ged_stream *);
 ged_status ged_stream_feed(ged_stream *,const uint8_t *,size_t,ged_error *);
 void ged_stream_finish(ged_stream *);
 ged_result *ged_stream_peek(const ged_stream *,ged_error *);
+/* EOF returns GED_END for the current observation; stale or foreign observations return GED_NOT_FOUND. */
 ged_status ged_stream_consume(ged_stream *,const ged_result *,ged_error *);
 ged_status ged_stream_discard(ged_stream *,size_t,ged_error *);
 uint64_t ged_stream_offset(const ged_stream *);

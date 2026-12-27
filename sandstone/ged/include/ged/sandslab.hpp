@@ -7,9 +7,8 @@
 #include <SandSLAB.hpp>
 #endif
 namespace ged {
-// Adapt named scalar operands on a SimpleISA program. Memory addressing
-// normalization is architecture-specific; use ImportedProfile::encode with
-// explicit expanded components for such forms instead of guessing here.
+// Adapt SimpleISA operands, including AMD64 memory references supported by
+// the importer's expanded forms. Use SimpleISA's own address parser.
 inline sandslab::Program::BinaryEncoder sandslab_encoder(
     std::shared_ptr<const ImportedProfile> imported,Session session) {
     if(!imported||session.profile()!=imported->metadata().profile)
@@ -24,8 +23,18 @@ inline sandslab::Program::BinaryEncoder sandslab_encoder(
             auto it=args.find(key);
             if(it==args.end())throw sandslab::Error("missing GED operand: "+key);
             auto& data=it->second.data;
-            if(kind=="mem")throw sandslab::Error("GED SandSLAB bridge requires explicit memory components");
-            if(auto text=std::get_if<std::string>(&data)){
+            auto text=std::get_if<std::string>(&data);
+            if(kind=="mem") {
+                if(target.name!="amd64")throw sandslab::Error("GED SandSLAB bridge supports memory references only on AMD64");
+                if(!text||text->empty()||text->front()!='[')throw sandslab::Error("GED memory reference required");
+                auto address=target.memory(operation,key,*text);
+                named.emplace(key+".disp",static_cast<std::uint64_t>(address.disp));
+                if(address.base)named.emplace(key+".base",*address.base);
+                if(address.index) {
+                    named.emplace(key+".index",*address.index);
+                    named.emplace(key+".scale_log2",*address.scale);
+                }
+            }else if(text){
                 if(kind=="imm"||kind=="rel")throw sandslab::Error("GED integer operand required");
                 auto& reg=target.reg(*text);
                 if(reg.regclass!=kind)throw sandslab::Error("GED register class mismatch");

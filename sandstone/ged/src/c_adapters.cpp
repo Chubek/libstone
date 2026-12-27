@@ -3,12 +3,12 @@
 #include <cstdio>
 struct ged_import {edir::adapters::ImportResult value;std::string json;};
 namespace {
-edir::adapters::ImportOptions options(const ged_import_options* o){
+edir::adapters::ImportOptions options(const ged_import_options* o, bool archml=false){
     edir::adapters::ImportOptions v;
     if(o){
         if(o->struct_size<sizeof(*o)||!o->max_forms||!o->max_source_bytes)throw std::invalid_argument("invalid import options");
         v.max_forms=o->max_forms;v.max_source_bytes=o->max_source_bytes;
-        if(o->preserve_archml_source_order)v.overlap_policy=edir::adapters::OverlapPolicy::preserve_source_order;
+        if(archml&&o->preserve_archml_source_order)v.overlap_policy=edir::adapters::OverlapPolicy::preserve_source_order;
     }return v;
 }
 template<class F> ged_import* guarded(ged_error* e,F&& f) noexcept{
@@ -23,7 +23,7 @@ void ged_import_options_init(ged_import_options* o){if(o){edir::adapters::Import
 ged_import* ged_import_file(ged_source_format f,const char* path,const ged_import_options* o,ged_error* e){
     return guarded(e,[&](){
         if(!path)throw std::invalid_argument("null import path");
-        switch(f){case GED_ARCHML:return edir::adapters::import_archml(path,options(o));
+        switch(f){case GED_ARCHML:return edir::adapters::import_archml(path,options(o,true));
         case GED_SIMPLE_ISA:return edir::adapters::import_simple_isa(path,options(o));}
         throw std::invalid_argument("unsupported import format");
     });
@@ -33,6 +33,10 @@ ged_import* ged_import_dsymspec(const struct dsymspec_target* p,const ged_import
 }
 void ged_import_destroy(ged_import* p){delete p;}
 const char* ged_import_json(const ged_import* p,size_t* n){if(n)*n=p?p->json.size():0;return p?p->json.c_str():nullptr;}
+const char* ged_import_source_metadata(const ged_import* p,size_t* n){
+    if(n)*n=p?p->value.source_metadata.size():0;
+    return p?p->value.source_metadata.c_str():nullptr;
+}
 const char* ged_import_name(const ged_import* p){return p?p->value.profile.name.c_str():nullptr;}
 size_t ged_import_codec_count(const ged_import* p){return p?p->value.codec_count():0;}
 size_t ged_import_external_count(const ged_import* p){return p?p->value.external_count():0;}

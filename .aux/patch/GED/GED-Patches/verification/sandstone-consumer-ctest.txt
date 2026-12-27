@@ -1,0 +1,20 @@
+Internal ctest changing into directory: /tmp/ged-sandstone
+Test project /tmp/ged-sandstone
+    Start 1: ged.runtime
+1/7 Test #1: ged.runtime ......................   Passed    0.03 sec
+    Start 2: ged.c_api
+2/7 Test #2: ged.c_api ........................   Passed    0.01 sec
+    Start 3: ged.differential
+3/7 Test #3: ged.differential .................   Passed    0.28 sec
+    Start 4: ged.cli
+4/7 Test #4: ged.cli ..........................   Passed    0.82 sec
+    Start 5: ged.consumers
+5/7 Test #5: ged.consumers ....................   Passed    0.31 sec
+    Start 6: ged.c_import
+6/7 Test #6: ged.c_import .....................   Passed    0.62 sec
+    Start 7: ged.adapters
+7/7 Test #7: ged.adapters .....................   Passed    4.00 sec
+
+100% tests passed, 0 tests failed out of 7
+
+Total Test time (real) =   6.08 sec

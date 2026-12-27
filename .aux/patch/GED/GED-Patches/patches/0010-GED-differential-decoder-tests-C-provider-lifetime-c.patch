@@ -1,0 +1,228 @@
+From 748a933915645ff260e0adeb22b984b9bed47cce Mon Sep 17 00:00:00 2001
+From: Jeeves <jeeves@assistant.invalid>
+Date: Sun, 27 Dec 2026 16:17:42 +0200
+Subject: [PATCH 10/12] GED: differential decoder tests, C provider lifetime
+ checks, CLI and installed SDK examples
+
+---
+ sandstone/ged/CMakeLists.txt          | 14 +++++--
+ sandstone/ged/examples/CMakeLists.txt | 12 ++++++
+ sandstone/ged/examples/embed.c        | 21 ++++++++++
+ sandstone/ged/examples/embed.cpp      | 15 +++++++
+ sandstone/ged/tests/cli.py            | 22 ++++++++++
+ sandstone/ged/tests/differential.cpp  | 59 +++++++++++++++++++++++++++
+ 6 files changed, 139 insertions(+), 4 deletions(-)
+ create mode 100644 sandstone/ged/examples/CMakeLists.txt
+ create mode 100644 sandstone/ged/examples/embed.c
+ create mode 100644 sandstone/ged/examples/embed.cpp
+ create mode 100644 sandstone/ged/tests/cli.py
+ create mode 100644 sandstone/ged/tests/differential.cpp
+
+diff --git a/sandstone/ged/CMakeLists.txt b/sandstone/ged/CMakeLists.txt
+index 189bf8b..5bfd44d 100644
+--- a/sandstone/ged/CMakeLists.txt
++++ b/sandstone/ged/CMakeLists.txt
+@@ -30,7 +30,7 @@ find_package(Threads REQUIRED)
+ add_library(sandstone_ged src/runtime.cpp src/c_api.cpp)
+ add_library(Sandstone::GED ALIAS sandstone_ged)
+ set_target_properties(sandstone_ged PROPERTIES EXPORT_NAME GED OUTPUT_NAME ged
+-  VERSION "${PROJECT_VERSION}" SOVERSION 0 POSITION_INDEPENDENT_CODE ON
++  VERSION "${PROJECT_VERSION}" SOVERSION 1 POSITION_INDEPENDENT_CODE ON
+   CXX_EXTENSIONS OFF WINDOWS_EXPORT_ALL_SYMBOLS ON)
+ target_compile_features(sandstone_ged PUBLIC cxx_std_20)
+ target_include_directories(sandstone_ged PUBLIC
+@@ -45,7 +45,7 @@ if(GED_BUILD_ADAPTERS)
+   add_library(Sandstone::GEDAdapters ALIAS sandstone_ged_adapters)
+   target_link_libraries(sandstone_ged_adapters PUBLIC Sandstone::GED Novostone::EDIRAdapters)
+   set_target_properties(sandstone_ged_adapters PROPERTIES EXPORT_NAME GEDAdapters
+-    OUTPUT_NAME ged_adapters VERSION "${PROJECT_VERSION}" SOVERSION 0
++    OUTPUT_NAME ged_adapters VERSION "${PROJECT_VERSION}" SOVERSION 1
+     POSITION_INDEPENDENT_CODE ON CXX_EXTENSIONS OFF WINDOWS_EXPORT_ALL_SYMBOLS ON)
+   install(TARGETS sandstone_ged_adapters EXPORT GEDTargets)
+ endif()
+@@ -90,11 +90,11 @@ foreach(local_target sandstone_ged sandstone_ged_adapters ged_cli)
+ endforeach()
+ if(GED_BUILD_TESTS)
+   enable_testing()
+-  foreach(name runtime c_api)
++  foreach(name runtime c_api differential)
+     if(name STREQUAL "c_api")
+       set(source tests/c_api.c)
+     else()
+-      set(source tests/runtime.cpp)
++      set(source tests/${name}.cpp)
+     endif()
+     add_executable(ged_test_${name} "${source}")
+     target_link_libraries(ged_test_${name} PRIVATE Sandstone::GED)
+@@ -102,6 +102,12 @@ if(GED_BUILD_TESTS)
+     target_compile_options(ged_test_${name} PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+     add_test(NAME ged.${name} COMMAND ged_test_${name})
+   endforeach()
++  if(GED_BUILD_TOOLS)
++    find_package(Python3 QUIET COMPONENTS Interpreter)
++    if(Python3_Interpreter_FOUND)
++      add_test(NAME ged.cli COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.py" $<TARGET_FILE:ged_cli>)
++    endif()
++  endif()
+   if((TARGET Sandstone::sandslab AND GED_BUILD_ADAPTERS) OR TARGET Sandstone::assembler OR TARGET Sandstone::ObjChain)
+     add_executable(ged_test_consumers tests/consumers.cpp)
+     target_link_libraries(ged_test_consumers PRIVATE Sandstone::GED)
+diff --git a/sandstone/ged/examples/CMakeLists.txt b/sandstone/ged/examples/CMakeLists.txt
+new file mode 100644
+index 0000000..305c92e
+--- /dev/null
++++ b/sandstone/ged/examples/CMakeLists.txt
+@@ -0,0 +1,12 @@
++cmake_minimum_required(VERSION 3.20)
++project(GEDConsumers LANGUAGES C CXX)
++find_package(GED 0.1 CONFIG REQUIRED)
++add_executable(ged-embed-c embed.c)
++target_compile_features(ged-embed-c PRIVATE c_std_11)
++target_link_libraries(ged-embed-c PRIVATE Sandstone::GED)
++set_target_properties(ged-embed-c PROPERTIES LINKER_LANGUAGE CXX)
++add_executable(ged-embed-cxx embed.cpp)
++target_link_libraries(ged-embed-cxx PRIVATE Sandstone::GED)
++enable_testing()
++add_test(NAME embed-c COMMAND ged-embed-c)
++add_test(NAME embed-cxx COMMAND ged-embed-cxx)
+diff --git a/sandstone/ged/examples/embed.c b/sandstone/ged/examples/embed.c
+new file mode 100644
+index 0000000..ddf9846
+--- /dev/null
++++ b/sandstone/ged/examples/embed.c
+@@ -0,0 +1,21 @@
++#include <ged/ged.h>
++#include <stdio.h>
++#include <string.h>
++int main(void){
++    ged_error error={0};ged_runtime* r=ged_runtime_create(NULL,&error);
++    ged_session* s=NULL;ged_result* encoded=NULL;ged_result* decoded=NULL;
++    int rc=1;
++    if(!r||ged_load_reference(r,"rv64-mini",0,NULL,&error)!=GED_OK)goto done;
++    s=ged_open(r,"rv64-mini",NULL,&error);if(!s)goto done;
++    uint64_t arguments[]={1,2,3};
++    encoded=ged_encode(s,"rv64.add",arguments,3,&error);
++    if(!encoded||ged_result_status(encoded)!=GED_OK)goto done;
++    size_t n;const uint8_t* bytes=ged_result_bytes(encoded,&n);
++    decoded=ged_decode(s,bytes,n,&error);
++    if(!decoded||ged_result_status(decoded)!=GED_OK||strcmp(ged_result_form(decoded),"rv64.add"))goto done;
++    puts(ged_result_form(decoded));rc=0;
++done:
++    if(rc)fprintf(stderr,"GED: %s\n",error.message);
++    ged_result_destroy(decoded);ged_result_destroy(encoded);ged_session_destroy(s);ged_runtime_destroy(r);
++    return rc;
++}
+diff --git a/sandstone/ged/examples/embed.cpp b/sandstone/ged/examples/embed.cpp
+new file mode 100644
+index 0000000..85324c2
+--- /dev/null
++++ b/sandstone/ged/examples/embed.cpp
+@@ -0,0 +1,15 @@
++#include <ged/GED.hpp>
++#include <array>
++#include <iostream>
++int main(){
++    ged::Limits limits;limits.decode_cache_entries=64;limits.byte_table=true;
++    ged::Runtime runtime(limits);
++    auto profile=edir::reference_profile("wasm-mini");
++    auto name=profile.name;runtime.install(std::move(profile));
++    auto session=runtime.open(name);
++    auto d=session.decode(std::array<uint8_t,3>{0x41,0x83,0});
++    if(!d)return 1;
++    auto exact=session.exact(d),canonical=session.canonical(d);
++    if(!exact||!canonical||exact.bytes.size()!=3||canonical.bytes.size()!=2)return 1;
++    std::cout<<d.form_id<<" exact="<<exact.bytes.size()<<" canonical="<<canonical.bytes.size()<<'\n';
++}
+diff --git a/sandstone/ged/tests/cli.py b/sandstone/ged/tests/cli.py
+new file mode 100644
+index 0000000..3a3fd22
+--- /dev/null
++++ b/sandstone/ged/tests/cli.py
+@@ -0,0 +1,22 @@
++import subprocess
++import sys
++import tempfile
++from pathlib import Path
++ged = sys.argv[1]
++def run(*a, ok=True):
++    p = subprocess.run([ged, *a], text=True, capture_output=True)
++    assert (p.returncode == 0) == ok, (a, p.returncode, p.stdout, p.stderr)
++    return p.stdout.strip()
++assert run("encode", "ref:rv64-mini", "rv64.add", "1", "2", "3") == "b3003100"
++assert run("--byte-table", "decode", "ref:wasm-mini", "418300") == "wasm.i32.const 3 [3]"
++assert run("reencode", "ref:wasm-mini", "418300", "canonical") == "4103"
++assert run("reencode", "ref:wasm-mini", "418300", "exact") == "418300"
++assert run("relocate", "ref:rv64-mini", "rv64.beq", "0x1000", "1", "2", "@loop", "--", "loop=0x1008") == "63842000"
++run("relocate", "ref:rv64-mini", "rv64.beq", "0x1000", "1", "2", "@loop", "--", ok=False)
++run("reencode", "ref:wasm-mini", "41034104", "exact", ok=False)
++with tempfile.TemporaryDirectory() as d:
++    p = Path(d) / "stream.bin"
++    p.write_bytes(bytes.fromhex("41034104"))
++    assert run("stream", "ref:wasm-mini", str(p), "100") == "100: wasm.i32.const 3 [2]\n102: wasm.i32.const 4 [2]"
++    p.write_bytes(bytes.fromhex("4180"))
++    run("stream", "ref:wasm-mini", str(p), ok=False)
+diff --git a/sandstone/ged/tests/differential.cpp b/sandstone/ged/tests/differential.cpp
+new file mode 100644
+index 0000000..a671a7f
+--- /dev/null
++++ b/sandstone/ged/tests/differential.cpp
+@@ -0,0 +1,59 @@
++#include <ged/GED.hpp>
++#include <ged/ged.h>
++#include <cassert>
++#include <iostream>
++#include <random>
++#include <cstring>
++static bool same(const edir::DecodeResult& a,const edir::DecodeResult& b){
++    return a.status==b.status&&a.form_id==b.form_id&&a.mnemonic==b.mnemonic&&a.message==b.message&&
++           a.operands==b.operands&&a.original==b.original&&a.lookahead==b.lookahead&&
++           a.required==b.required&&a.consumed==b.consumed;
++}
++struct User {int released=0;};
++static ged_status encode(void*,const char*,const char*,const char*const*,size_t,const char*,const uint64_t* args,size_t n,uint8_t* out,size_t cap,size_t* used){
++    if(n!=1||cap<2)return GED_BAD_OPERANDS;
++    out[0]=0xfa;out[1]=uint8_t(args[0]);*used=2;return GED_OK;
++}
++static ged_status decode(void*,const char*,const char*,const char*const*,size_t,const char*,const uint8_t* in,size_t n,uint64_t* out,size_t cap,size_t* used,size_t* required){
++    if(n<2){*required=2;return GED_NEED_MORE;}
++    if(in[0]!=0xfa||cap!=1)return GED_INVALID;
++    out[0]=in[1];*used=2;return GED_OK;
++}
++int main(){
++    std::mt19937 rng(0x474544);unsigned comparisons=0;
++    for(const auto& name:edir::reference_profiles()){
++        auto p=edir::reference_profile(name);ged::Limits l;l.decode_cache_entries=16;l.byte_table=true;
++        ged::Runtime r(l);r.install(p);auto session=r.open(p.name);
++        edir::Codec oracle(p);
++        for(unsigned b=0;b<256;b++){
++            const uint8_t x=uint8_t(b);assert(same(session.decode({&x,1}),oracle.decode({&x,1})));++comparisons;
++        }
++        assert(session.cache_stats().table_hits==256);
++        for(unsigned j=0;j<4096;j++){
++            edir::Bytes bytes(rng()%(p.max_bytes+2));for(auto& b:bytes)b=uint8_t(rng());
++            auto d=oracle.decode(bytes);assert(same(session.decode(bytes),d));assert(same(session.decode(bytes),d));comparisons+=2;
++        }
++        assert(session.cache_stats().entries<=16);
++        // JSON/binary identity and independent snapshot after registry mutation.
++        auto raw=edir::to_binary(p);assert(r.load_binary(raw,true)>session.revision());
++        auto round=r.open(p.name);assert(round.profile()==p);
++        assert(r.remove(p.name)&&session.profile()==p);
++    }
++    // C provider contract, including lifetime after runtime destruction.
++    edir::Profile q;q.name="c-provider";q.architecture="custom";q.max_bytes=2;
++    edir::Form f;f.id="external";f.mnemonic="ext";f.availability=edir::Availability::external;f.external_codec="c";f.unavailable_reason="provider";
++    edir::Operand op;op.name="x";op.width=8;f.operands.push_back(op);q.forms.push_back(f);
++    auto json=edir::to_json(q);ged_error error;auto r=ged_runtime_create(nullptr,&error);assert(r);
++    assert(ged_load_json(r,json.data(),json.size(),0,nullptr,&error)==GED_OK);
++    User user;ged_provider_v1 provider{sizeof(provider),GED_ABI_VERSION,&user,encode,decode,[](void* u){++static_cast<User*>(u)->released;}};
++    assert(ged_register_provider(r,"c",&provider,&error)==GED_OK);
++    assert(ged_register_provider(r,"c",&provider,&error)!=GED_OK&&user.released==0);
++    ged_context c;ged_context_init(&c);c.allow_external=1;
++    auto session=ged_open(r,q.name.c_str(),&c,&error);assert(session);
++    assert(ged_unregister_provider(r,"c",&error)==GED_OK&&user.released==0);ged_runtime_destroy(r);
++    uint64_t value=42;auto a=ged_encode(session,"external",&value,1,&error);assert(ged_result_status(a)==GED_OK);
++    size_t n;auto bytes=ged_result_bytes(a,&n);auto d=ged_decode_external(session,"external",bytes,n,&error);
++    assert(ged_result_status(d)==GED_OK&&ged_result_operands(d,&n)[0]==42&&n==1);
++    ged_result_destroy(a);ged_result_destroy(d);ged_session_destroy(session);assert(user.released==1);
++    std::cout<<comparisons<<" accelerated/cache results compared field-by-field with EDIR\n";
++}

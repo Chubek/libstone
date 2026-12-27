@@ -1,0 +1,420 @@
+From 271c101a618eb16d8c2f61ebccdc92e4a1065dfc Mon Sep 17 00:00:00 2001
+From: Chubak Bidpaa <chubakbidpaa@gmail.com>
+Date: Sun, 27 Dec 2026 18:30:16 +0330
+Subject: [PATCH 3/4] GED: accept binary stdin and tighten CLI diagnostics
+
+Decode a raw byte stream from standard input with an optional initial address. Validate argument counts and numeric fields, and keep failing stream records off standard output.
+---
+ sandstone/ged/README.md     |  12 +-
+ sandstone/ged/tests/cli.py  |  67 ++++++++++-
+ sandstone/ged/tools/ged.cpp | 217 ++++++++++++++++++++++++++++--------
+ 3 files changed, 240 insertions(+), 56 deletions(-)
+
+diff --git a/sandstone/ged/README.md b/sandstone/ged/README.md
+index 6f00b4053..ff18c1b07 100644
+--- a/sandstone/ged/README.md
++++ b/sandstone/ged/README.md
+@@ -64,6 +64,7 @@ release does not contain the checked streaming and relocation interfaces.
+ ## CLI examples
+ 
+ ```sh
++ged --help
+ ged references
+ ged forms ref:rv64-mini
+ ged encode ref:rv64-mini rv64.add 1 2 3
+@@ -76,6 +77,7 @@ ged relocate ref:rv64-mini rv64.beq 0x1000 1 2 @loop -- loop=0x1008
+ ged import isa sandstone/isa/riscv64.isa rv64.edir --binary
+ ged inspect rv64.edir
+ ged --cache 256 --byte-table stream ref:wasm-mini program.bin
++cat program.bin | ged stream ref:wasm-mini - 0x1000
+ ged reencode ref:wasm-mini 418300 canonical
+ # 4103
+ ged reencode ref:wasm-mini 418300 exact
+@@ -83,9 +85,13 @@ ged reencode ref:wasm-mini 418300 exact
+ ```
+ 
+ Use `--mode`, repeated `--feature`, and `--no-defaults` before the command to
+-select an explicit architectural context. CLI streams use bounded reads and
+-stop on the first invalid, unsupported or truncated instruction. There is no
+-implicit discard, architecture guessing or external plugin execution.
++select an explicit architectural context. `stream` reads raw bytes from a file
++or from standard input with `-`. Its optional offset is an unsigned decimal or
++`0x` hexadecimal address for the first byte; it does not seek into the input.
++CLI streams use bounded reads and stop on the first invalid, unsupported or
++truncated instruction. Decoded instructions go to standard output, and decode
++errors report their address on standard error. There is no implicit discard,
++architecture guessing or external plugin execution.
+ 
+ ## Public SDK
+ 
+diff --git a/sandstone/ged/tests/cli.py b/sandstone/ged/tests/cli.py
+index 3a3fd22d7..c9d8dcb88 100644
+--- a/sandstone/ged/tests/cli.py
++++ b/sandstone/ged/tests/cli.py
+@@ -2,21 +2,76 @@ import subprocess
+ import sys
+ import tempfile
+ from pathlib import Path
++
+ ged = sys.argv[1]
+-def run(*a, ok=True):
+-    p = subprocess.run([ged, *a], text=True, capture_output=True)
++
++
++def invoke(*a, ok=True, data=None):
++    p = subprocess.run([ged, *a], input=data, capture_output=True)
+     assert (p.returncode == 0) == ok, (a, p.returncode, p.stdout, p.stderr)
+-    return p.stdout.strip()
++    return p
++
++
++def run(*a, **kwargs):
++    return invoke(*a, **kwargs).stdout.decode().strip()
++
++
++def fails(*a, error, data=None, output=b""):
++    p = invoke(*a, ok=False, data=data)
++    assert p.stdout.splitlines() == output.splitlines(), (a, p.stdout)
++    assert error in p.stderr, (a, p.stderr)
++    return p
++
++
++for flag in ("-h", "--help"):
++    p = invoke(flag)
++    assert b"stream PROFILE FILE|- [OFFSET]" in p.stdout and not p.stderr
++assert "rv64-mini" in run("references").splitlines()
++for arguments in (
++    ("references", "extra"),
++    ("inspect", "ref:wasm-mini", "extra"),
++    ("forms", "ref:wasm-mini", "extra"),
++    ("decode", "ref:wasm-mini", "4103", "extra"),
++    ("reencode", "ref:wasm-mini", "4103", "exact", "extra"),
++    ("stream", "ref:wasm-mini", "-", "0", "extra"),
++):
++    fails(*arguments, error=b"unexpected argument: extra", data=b"\x41\x03")
++fails("bad-command", "missing.edir", error=b"unknown command: bad-command")
++fails("--cache", "-1", "references", error=b"invalid cache entry count")
++
+ assert run("encode", "ref:rv64-mini", "rv64.add", "1", "2", "3") == "b3003100"
++assert run("encode", "ref:wasm-mini", "wasm.i32.const", "-0X2") == "417e"
+ assert run("--byte-table", "decode", "ref:wasm-mini", "418300") == "wasm.i32.const 3 [3]"
+ assert run("reencode", "ref:wasm-mini", "418300", "canonical") == "4103"
+ assert run("reencode", "ref:wasm-mini", "418300", "exact") == "418300"
+ assert run("relocate", "ref:rv64-mini", "rv64.beq", "0x1000", "1", "2", "@loop", "--", "loop=0x1008") == "63842000"
+ run("relocate", "ref:rv64-mini", "rv64.beq", "0x1000", "1", "2", "@loop", "--", ok=False)
+-run("reencode", "ref:wasm-mini", "41034104", "exact", ok=False)
++fails("relocate", "ref:rv64-mini", "rv64.beq", "-1", "1", "2", "@loop", "--",
++      "loop=8", error=b"invalid instruction address")
++fails("relocate", "ref:rv64-mini", "rv64.beq", "0", "1", "2", "@loop", "--",
++      "loop=-1", error=b"invalid symbol address")
++fails("reencode", "ref:wasm-mini", "41034104", "exact", error=b"not a standalone instruction")
++p = fails("reencode", "ref:wasm-mini", "4180", "exact", error=b"need_more:")
++assert b"COMMAND" not in p.stderr
++
+ with tempfile.TemporaryDirectory() as d:
+     p = Path(d) / "stream.bin"
+     p.write_bytes(bytes.fromhex("41034104"))
+     assert run("stream", "ref:wasm-mini", str(p), "100") == "100: wasm.i32.const 3 [2]\n102: wasm.i32.const 4 [2]"
+-    p.write_bytes(bytes.fromhex("4180"))
+-    run("stream", "ref:wasm-mini", str(p), ok=False)
++    p.write_bytes(bytes.fromhex("41034180"))
++    fails("stream", "ref:wasm-mini", str(p), "10", error=b"truncated stream at 12",
++          output=b"10: wasm.i32.const 3 [2]\n")
++
++assert run("stream", "ref:wasm-mini", "-", "0X10", data=b"\x41\x0d\x41\x1a") == (
++    "16: wasm.i32.const 13 [2]\n18: wasm.i32.const 26 [2]"
++)
++assert run("stream", "ref:wasm-mini", "-", data=b"") == ""
++fails("stream", "ref:wasm-mini", "-", "-1", error=b"invalid stream offset", data=b"")
++fails("stream", "ref:wasm-mini", "-", "10", error=b"stream at 12:",
++      data=b"\x41\x03\xff", output=b"10: wasm.i32.const 3 [2]\n")
++
++# One instruction crosses the 4096-byte stream read boundary.
++data = b"\x41\x83\x00" + b"\x41\x03" * 2046 + b"\x41\x84\x00"
++lines = run("stream", "ref:wasm-mini", "-", data=data).splitlines()
++assert len(lines) == 2048
++assert lines[-2:] == ["4093: wasm.i32.const 3 [2]", "4095: wasm.i32.const 4 [3]"]
+diff --git a/sandstone/ged/tools/ged.cpp b/sandstone/ged/tools/ged.cpp
+index b5c280245..62e4797b7 100644
+--- a/sandstone/ged/tools/ged.cpp
++++ b/sandstone/ged/tools/ged.cpp
+@@ -2,61 +2,154 @@
+ #ifdef GED_HAVE_ADAPTERS
+ #include <ged/adapters.hpp>
+ #endif
++#include <algorithm>
+ #include <charconv>
+ #include <fstream>
+ #include <iomanip>
+ #include <iostream>
++#include <limits>
+ #include <stdexcept>
++#ifdef _WIN32
++#include <cstdio>
++#include <fcntl.h>
++#include <io.h>
++#endif
++
+ namespace {
+-std::uint64_t number(std::string_view s){
+-    bool neg=s.starts_with('-');if(neg)s.remove_prefix(1);
+-    int base=10;if(s.starts_with("0x")){s.remove_prefix(2);base=16;}
+-    uint64_t v=0;auto [end,ec]=std::from_chars(s.data(),s.data()+s.size(),v,base);
+-    if(s.empty()||ec!=std::errc{}||end!=s.data()+s.size()||(neg&&v>uint64_t(INT64_MAX)+1))throw std::invalid_argument("invalid integer");
+-    return neg?uint64_t(0)-v:v;
++class UsageError : public std::invalid_argument {
++public:
++    using std::invalid_argument::invalid_argument;
++};
++
++std::uint64_t unsigned_number(std::string_view text, std::string_view label) {
++    int base = 10;
++    if (text.starts_with("0x") || text.starts_with("0X")) {
++        text.remove_prefix(2);
++        base = 16;
++    }
++    std::uint64_t value = 0;
++    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value, base);
++    if (error != std::errc{} || end != text.data() + text.size())
++        throw UsageError("invalid " + std::string(label));
++    return value;
++}
++
++std::uint64_t operand_number(std::string_view text) {
++    const bool negative = text.starts_with('-');
++    if (negative || text.starts_with('+'))
++        text.remove_prefix(1);
++    const auto value = unsigned_number(text, "integer operand");
++    if (negative && value > (std::uint64_t{1} << 63))
++        throw UsageError("negative operand outside int64");
++    return negative ? std::uint64_t{0} - value : value;
+ }
+ ged::Bytes unhex(std::string_view s){
+-    if(s.size()%2)throw std::invalid_argument("odd hex length");
+-    ged::Bytes v;for(size_t i=0;i<s.size();i+=2){unsigned x=0;auto [p,e]=std::from_chars(s.data()+i,s.data()+i+2,x,16);if(e!=std::errc{}||p!=s.data()+i+2)throw std::invalid_argument("bad hex");v.push_back(uint8_t(x));}return v;
++    if(s.size()%2)throw UsageError("odd hex length");
++    ged::Bytes v;for(size_t i=0;i<s.size();i+=2){unsigned x=0;auto [p,e]=std::from_chars(s.data()+i,s.data()+i+2,x,16);if(e!=std::errc{}||p!=s.data()+i+2)throw UsageError("bad hex");v.push_back(uint8_t(x));}return v;
+ }
+ void hex(const ged::Bytes& v){for(auto b:v)std::cout<<std::hex<<std::setfill('0')<<std::setw(2)<<unsigned(b);std::cout<<std::dec<<'\n';}
+-void decoded(const ged::DecodeResult& r){
+-    if(!r)throw std::runtime_error(std::string(edir::status_name(r.status))+": "+r.message);
++std::string status_message(ged::Status status, std::string_view message) {
++    return std::string(edir::status_name(status)) + ": " + std::string(message);
++}
++void decoded(const ged::DecodeResult& r, std::optional<std::uint64_t> offset = {}){
++    if(!r) {
++        auto message = status_message(r.status, r.message);
++        if (offset)
++            message = "stream at " + std::to_string(*offset) + ": " + message;
++        throw std::runtime_error(message);
++    }
++    if (offset)
++        std::cout << *offset << ": ";
+     std::cout<<r.form_id;for(auto v:r.operands)std::cout<<' '<<v;std::cout<<" ["<<r.consumed<<"]\n";
+ }
+ void encoded(const ged::EncodeResult& r){
+-    if(!r)throw std::runtime_error(std::string(edir::status_name(r.status))+": "+r.message);
++    if(!r)throw std::runtime_error(status_message(r.status, r.message));
+     if(!r.fixups.empty())throw std::runtime_error("unresolved fixups");
+     hex(r.bytes);
+ }
+-void usage(){
+-    std::cerr<<"ged [--mode MODE] [--feature FEATURE] [--no-defaults] [--cache N] [--byte-table] COMMAND PROFILE ...\n"
++
++void stream(std::istream& input, const ged::Session& session, std::uint64_t offset) {
++    auto decoder = session.decoder(offset);
++    std::uint8_t buffer[4096];
++    for (;;) {
++        const auto room = decoder->max_buffer() - decoder->buffered();
++        if (room == 0)
++            throw std::runtime_error("stream buffer exhausted at " + std::to_string(decoder->offset()));
++        input.read(reinterpret_cast<char*>(buffer), std::min(sizeof buffer, room));
++        if (input.bad() || (input.fail() && !input.eof()))
++            throw std::runtime_error("stream read failed");
++        const auto status = decoder->feed({buffer, static_cast<std::size_t>(input.gcount())});
++        if (status != ged::Status::ok)
++            throw std::runtime_error(status_message(status, "cannot feed stream at " +
++                std::to_string(decoder->offset()) + " (buffer or offset limit)"));
++        if (input.eof())
++            decoder->finish();
++
++        for (;;) {
++            const auto next = decoder->peek();
++            if (next.end_of_stream())
++                return;
++            if (next.truncated())
++                throw std::runtime_error("truncated stream at " + std::to_string(next.offset()));
++            if (next.result().status == ged::Status::need_more)
++                break;
++            decoded(next.result(), next.offset());
++            const auto consumed = decoder->consume(next);
++            if (consumed != ged::Status::ok)
++                throw std::runtime_error(status_message(consumed, "stream consume failed"));
++        }
++    }
++}
++
++void usage(std::ostream& out){
++    out<<"ged [--mode MODE] [--feature FEATURE] [--no-defaults] [--cache N] [--byte-table] COMMAND ...\n"
+       "  PROFILE: EDIR JSON/binary file or ref:rv64-mini (see references)\n"
+       "  references | inspect PROFILE | forms PROFILE\n"
+       "  encode PROFILE FORM VALUE... | mnemonic PROFILE MNEMONIC VALUE...\n"
+-      "  decode PROFILE HEX | stream PROFILE FILE [OFFSET]\n"
++      "  decode PROFILE HEX | stream PROFILE FILE|- [OFFSET]\n"
++      "  stream reads raw bytes; '-' selects stdin and OFFSET sets the initial address\n"
+       "  reencode PROFILE HEX exact|canonical\n"
+       "  relocate PROFILE FORM ADDRESS BINDING... -- SYMBOL=ADDRESS...\n"
+       "  BINDING is integer or @SYMBOL (zero addend)\n"
+-      "  import archml|isa SOURCE OUTPUT.edir [--binary]\n";
++      "  import archml|isa SOURCE OUTPUT.edir [--binary] (requires adapters)\n"
++      "  -h, --help\n";
+ }
+ }
+ int main(int argc,char** argv){
+     try{
++        if (argc == 2 && (std::string_view(argv[1]) == "--help" || std::string_view(argv[1]) == "-h")) {
++            usage(std::cout);
++            return 0;
++        }
+         ged::Context c;ged::Limits limits;
+-        int i=1;auto get=[&]()->std::string_view{if(i>=argc)throw std::invalid_argument("missing argument");return argv[i++];};
++        int i=1;auto get=[&]()->std::string_view{if(i>=argc)throw UsageError("missing argument");return argv[i++];};
+         while(i<argc&&std::string_view(argv[i]).starts_with("--")){
+             auto flag=get();if(flag=="--mode")c.mode=get();else if(flag=="--feature")c.features.emplace_back(get());
+-            else if(flag=="--no-defaults")c.use_defaults=false;else if(flag=="--cache")limits.decode_cache_entries=number(get());else if(flag=="--byte-table")limits.byte_table=true;
+-            else throw std::invalid_argument("unknown option");
++            else if(flag=="--no-defaults")c.use_defaults=false;
++            else if(flag=="--cache"){
++                const auto entries = unsigned_number(get(), "cache entry count");
++                if (entries > std::numeric_limits<std::size_t>::max())
++                    throw UsageError("cache entry count out of range");
++                limits.decode_cache_entries = static_cast<std::size_t>(entries);
++            }else if(flag=="--byte-table")limits.byte_table=true;
++            else throw UsageError("unknown option: " + std::string(flag));
+         }
+         auto cmd=get();
+-        if(cmd=="references"){for(auto& n:edir::reference_profiles())std::cout<<n<<'\n';return 0;}
++        auto no_extra_args = [&] {
++            if (i != argc)
++                throw UsageError("unexpected argument: " + std::string(argv[i]));
++        };
++        if(cmd=="references"){
++            no_extra_args();
++            for(auto& n:edir::reference_profiles())std::cout<<n<<'\n';
++            return 0;
++        }
+         if(cmd=="import"){
+ #ifdef GED_HAVE_ADAPTERS
+             auto kind=get();auto source=get();auto dest=get();
+-            if(kind!="archml"&&kind!="isa")throw std::invalid_argument("bad import type");
+-            bool binary=false;if(i<argc){if(get()!="--binary")throw std::invalid_argument("unknown import option");binary=true;}if(i!=argc)throw std::invalid_argument("unexpected import argument");
++            if(kind!="archml"&&kind!="isa")throw UsageError("bad import type");
++            bool binary=false;if(i<argc){if(get()!="--binary")throw UsageError("unknown import option");binary=true;}
++            no_extra_args();
+             auto p=ged::ImportedProfile::load(kind=="archml"?ged::Source::archml:ged::Source::simple_isa,source);
+             auto& m=p.metadata();edir::save_profile(dest,m.profile,binary);
+             std::cerr<<m.codec_count()<<" codec, "<<m.external_count()<<" external, "<<m.metadata_count()<<" metadata forms\n";return 0;
+@@ -64,44 +157,74 @@ int main(int argc,char** argv){
+             throw std::runtime_error("source adapters not built");
+ #endif
+         }
++        if (cmd!="inspect" && cmd!="forms" && cmd!="encode" && cmd!="mnemonic" &&
++            cmd!="decode" && cmd!="reencode" && cmd!="relocate" && cmd!="stream")
++            throw UsageError("unknown command: " + std::string(cmd));
++
+         ged::Runtime runtime(limits);auto src=get();std::string name;
+         if(src.starts_with("ref:")){auto p=edir::reference_profile(src.substr(4));name=p.name;runtime.install(std::move(p));}
+         else {runtime.load(src);name=runtime.profiles().front();}
+         auto s=runtime.open(name,c);
+-        if(cmd=="inspect"){std::cout<<edir::to_json(s.profile(),true)<<'\n';}
+-        else if(cmd=="forms"){for(auto& f:s.profile().forms)std::cout<<f.id<<' '<<f.mnemonic<<' '<<(edir::active(f,s.context())?"active":"inactive")<<' '<<int(f.availability)<<'\n';}
++        if(cmd=="inspect"){no_extra_args();std::cout<<edir::to_json(s.profile(),true)<<'\n';}
++        else if(cmd=="forms"){no_extra_args();for(auto& f:s.profile().forms)std::cout<<f.id<<' '<<f.mnemonic<<' '<<(edir::active(f,s.context())?"active":"inactive")<<' '<<int(f.availability)<<'\n';}
+         else if(cmd=="encode"||cmd=="mnemonic"){
+-            auto id=get();std::vector<uint64_t> v;while(i<argc)v.push_back(number(get()));
++            auto id=get();std::vector<uint64_t> v;while(i<argc)v.push_back(operand_number(get()));
+             encoded(cmd=="encode"?s.encode(id,v):s.encode_mnemonic(id,v));
+-        }else if(cmd=="decode"){decoded(s.decode(unhex(get())));}
++        }else if(cmd=="decode"){
++            auto bytes=get();
++            no_extra_args();
++            decoded(s.decode(unhex(bytes)));
++        }
+         else if(cmd=="reencode"){
+-            auto bytes=unhex(get());auto d=s.decode(bytes);auto mode=get();if(mode!="exact"&&mode!="canonical")throw std::invalid_argument("bad reencode mode");
+-            if(!d||!d.lookahead.empty()||d.consumed!=bytes.size())throw std::invalid_argument("not a standalone instruction");
++            auto input=get();auto mode=get();
++            no_extra_args();
++            if(mode!="exact"&&mode!="canonical")throw UsageError("bad reencode mode");
++            auto bytes=unhex(input);auto d=s.decode(bytes);
++            if(!d)throw std::runtime_error(status_message(d.status, d.message));
++            if(!d.lookahead.empty()||d.consumed!=bytes.size())throw std::runtime_error("not a standalone instruction");
+             encoded(mode=="exact"?s.exact(d):s.canonical(d));
+         }else if(cmd=="relocate"){
+-            auto id=get();auto address=number(get());std::vector<edir::Binding> bindings;edir::SymbolTable symbols;
+-            while(i<argc&&std::string_view(argv[i])!="--"){auto v=get();if(v.starts_with('@'))bindings.emplace_back(edir::Symbol{std::string(v.substr(1)),0});else bindings.emplace_back(number(v));}
++            auto id=get();auto address=unsigned_number(get(), "instruction address");std::vector<edir::Binding> bindings;edir::SymbolTable symbols;
++            while(i<argc&&std::string_view(argv[i])!="--"){
++                auto v=get();
++                if(v.starts_with('@')){
++                    if(v.size()==1)throw UsageError("empty symbol binding");
++                    bindings.emplace_back(edir::Symbol{std::string(v.substr(1)),0});
++                }else bindings.emplace_back(operand_number(v));
++            }
+             if(i<argc)++i;
+-            while(i<argc){auto v=get();auto eq=v.find('=');if(eq==v.npos||eq==0||!symbols.emplace(std::string(v.substr(0,eq)),number(v.substr(eq+1))).second)throw std::invalid_argument("bad/duplicate symbol");}
+-            auto artifact=s.encode_symbolic(id,bindings);if(!artifact)throw std::runtime_error(artifact.message);
++            while(i<argc){
++                auto v=get();auto eq=v.find('=');
++                if(eq==v.npos||eq==0)throw UsageError("expected SYMBOL=ADDRESS");
++                auto target=unsigned_number(v.substr(eq+1), "symbol address");
++                if(!symbols.emplace(std::string(v.substr(0,eq)),target).second)
++                    throw UsageError("duplicate symbol: " + std::string(v.substr(0,eq)));
++            }
++            auto artifact=s.encode_symbolic(id,bindings);
++            if(!artifact)throw std::runtime_error(status_message(artifact.status, artifact.message));
+             encoded(s.relocate(artifact,bindings,address,[&](std::string_view key)->std::optional<uint64_t>{auto it=symbols.find(key);return it==symbols.end()?std::nullopt:std::optional<uint64_t>(it->second);}));
+         }else if(cmd=="stream"){
+-            auto path=get();auto offset=i<argc?number(get()):0;std::ifstream in(std::string(path),std::ios::binary);if(!in)throw std::runtime_error("cannot open stream");
+-            auto d=s.decoder(offset);uint8_t buf[4096];
+-            for(;;){
+-                in.read(reinterpret_cast<char*>(buf),sizeof buf);auto n=in.gcount();
+-                if(in.bad()||(!in.eof()&&in.fail()))throw std::runtime_error("stream read failed");
+-                if(d->feed({buf,size_t(n)})!=ged::Status::ok)throw std::runtime_error("stream buffer limit");
+-                if(in.eof())d->finish();
+-                for(;;){auto p=d->peek();if(p.end_of_stream())return 0;
+-                    if(p.truncated())throw std::runtime_error("truncated stream at "+std::to_string(p.offset()));
+-                    if(p.result().status==ged::Status::need_more)break;
+-                    std::cout<<p.offset()<<": ";decoded(p.result());
+-                    if(d->consume(p)!=ged::Status::ok)throw std::runtime_error("stream consume failed");
+-                }
++            auto path=get();
++            auto offset=i<argc?unsigned_number(get(), "stream offset"):0;
++            no_extra_args();
++            if(path=="-"){
++#ifdef _WIN32
++                if (_setmode(_fileno(stdin), _O_BINARY) == -1)
++                    throw std::runtime_error("cannot set stdin to binary mode");
++#endif
++                stream(std::cin, s, offset);
++            }else{
++                std::ifstream in(std::string(path),std::ios::binary);
++                if(!in)throw std::runtime_error("cannot open stream: " + std::string(path));
++                stream(in, s, offset);
+             }
+-        }else throw std::invalid_argument("unknown command");
+-        if(i!=argc)throw std::invalid_argument("unexpected argument");
++        }
+         return 0;
+-    }catch(const std::exception& e){std::cerr<<"ged: "<<e.what()<<'\n';usage();return 1;}
++    }catch(const UsageError& e){
++        std::cerr<<"ged: "<<e.what()<<'\n';
++        usage(std::cerr);
++    }catch(const std::exception& e){
++        std::cerr<<"ged: "<<e.what()<<'\n';
++    }
++    return 1;
+ }
+-- 
+2.56.1
+

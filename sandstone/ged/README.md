@@ -64,6 +64,7 @@ release does not contain the checked streaming and relocation interfaces.
 ## CLI examples
 
 ```sh
+ged --help
 ged references
 ged forms ref:rv64-mini
 ged encode ref:rv64-mini rv64.add 1 2 3
@@ -76,6 +77,7 @@ ged relocate ref:rv64-mini rv64.beq 0x1000 1 2 @loop -- loop=0x1008
 ged import isa sandstone/isa/riscv64.isa rv64.edir --binary
 ged inspect rv64.edir
 ged --cache 256 --byte-table stream ref:wasm-mini program.bin
+cat program.bin | ged stream ref:wasm-mini - 0x1000
 ged reencode ref:wasm-mini 418300 canonical
 # 4103
 ged reencode ref:wasm-mini 418300 exact
@@ -83,9 +85,13 @@ ged reencode ref:wasm-mini 418300 exact
 ```
 
 Use `--mode`, repeated `--feature`, and `--no-defaults` before the command to
-select an explicit architectural context. CLI streams use bounded reads and
-stop on the first invalid, unsupported or truncated instruction. There is no
-implicit discard, architecture guessing or external plugin execution.
+select an explicit architectural context. `stream` reads raw bytes from a file
+or from standard input with `-`. Its optional offset is an unsigned decimal or
+`0x` hexadecimal address for the first byte; it does not seek into the input.
+CLI streams use bounded reads and stop on the first invalid, unsupported or
+truncated instruction. Decoded instructions go to standard output, and decode
+errors report their address on standard error. There is no implicit discard,
+architecture guessing or external plugin execution.
 
 ## Public SDK
 

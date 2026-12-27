@@ -133,7 +133,17 @@ ged_result* ged_decode(const ged_session* s,const uint8_t* p,size_t n,ged_error*
 ged_result* ged_decode_external(const ged_session* s,const char* id,const uint8_t* p,size_t n,ged_error* e){return pointer(e,[&](){require(s&&id);return result(s->value.decode_external(id,span(p,n)));});}
 ged_result* ged_reencode(const ged_session* s,const ged_result* r,int exact,ged_error* e){return pointer(e,[&](){require(s&&dec(r));return result(exact?s->value.exact(*dec(r)):s->value.canonical(*dec(r)));});}
 ged_result* ged_relocate(const ged_session* s,const ged_result* r,const ged_binding* p,size_t n,uint64_t a,ged_resolver resolver,void* user,ged_error* e){
-    return pointer(e,[&](){require(s&&enc(r)&&resolver);return result(s->value.relocate(*enc(r),bindings(p,n),a,[&](std::string_view name)->std::optional<uint64_t>{uint64_t v=0;std::string key(name);return resolver(user,key.c_str(),&v)?std::optional<uint64_t>(v):std::nullopt;}));});}
+    return pointer(e,[&](){
+        require(s&&enc(r));
+        edir::SymbolResolver resolve;
+        if(resolver)resolve=[&](std::string_view name)->std::optional<uint64_t>{
+            uint64_t value=0;
+            std::string key(name);
+            return resolver(user,key.c_str(),&value)?std::optional<uint64_t>(value):std::nullopt;
+        };
+        return result(s->value.relocate(*enc(r),bindings(p,n),a,resolve));
+    });
+}
 void ged_result_destroy(ged_result* r){delete r;}
 ged_status ged_result_status(const ged_result* r){if(!r)return GED_INVALID;if(r->peek&&r->peek->end_of_stream())return GED_END;return enc(r)?cv(enc(r)->status):cv(dec(r)->status);}
 const char* ged_result_message(const ged_result* r){return enc(r)?enc(r)->message.c_str():dec(r)?dec(r)->message.c_str():nullptr;}
@@ -156,7 +166,13 @@ void ged_stream_destroy(ged_stream* s){delete s;}
 ged_status ged_stream_feed(ged_stream* s,const uint8_t* p,size_t n,ged_error* e){return status(e,[&](){require(s);return cv(s->value->feed(span(p,n)));});}
 void ged_stream_finish(ged_stream* s){if(s)s->value->finish();}
 ged_result* ged_stream_peek(const ged_stream* s,ged_error* e){return pointer(e,[&](){require(s);auto p=s->value->peek();return new ged_result{p.result(),std::move(p)};});}
-ged_status ged_stream_consume(ged_stream* s,const ged_result* r,ged_error* e){return status(e,[&](){require(s&&r&&r->peek);return cv(s->value->consume(*r->peek));});}
+ged_status ged_stream_consume(ged_stream* s,const ged_result* r,ged_error* e){
+    return status(e,[&](){
+        require(s&&r&&r->peek);
+        auto consumed=s->value->consume(*r->peek);
+        return consumed==edir::Status::need_more&&r->peek->end_of_stream()?GED_END:cv(consumed);
+    });
+}
 ged_status ged_stream_discard(ged_stream* s,size_t n,ged_error* e){return status(e,[&](){require(s);return cv(s->value->discard(n));});}
 uint64_t ged_stream_offset(const ged_stream* s){return s?s->value->offset():0;}
 size_t ged_stream_buffered(const ged_stream* s){return s?s->value->buffered():0;}

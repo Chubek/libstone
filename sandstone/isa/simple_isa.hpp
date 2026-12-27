@@ -289,14 +289,17 @@ inline MemRef ISA::memory(const Operation &op, const std::string &operand,
         auto stars = term.find('*');
         auto name = stars == std::string::npos ? term : term.substr(0, stars);
         auto scale_text = stars == std::string::npos ? std::string() : term.substr(stars + 1);
-        bool numeric = !name.empty() && (std::isdigit(static_cast<unsigned char>(name[0])) ||
-                                         name[0] == '-');
+        bool numeric = !name.empty() && std::isdigit(static_cast<unsigned char>(name[0]));
         if (numeric) {
             std::size_t used = 0;
             std::int64_t value = 0;
             try { value = std::stoll(name, &used, 0); } catch (...) { fail("bad term " + term); }
             if (used != name.size()) fail("bad term " + term);
-            out.disp += sign * value;
+            auto delta = sign * value;
+            if ((delta > 0 && out.disp > std::numeric_limits<std::int64_t>::max() - delta) ||
+                (delta < 0 && out.disp < std::numeric_limits<std::int64_t>::min() - delta))
+                fail("displacement out of range");
+            out.disp += delta;
         } else if (detail::lower(name) == "rip") {
             if (sign < 0 || !scale_text.empty() || out.base || out.index || rip) fail("bad rip base");
             rip = true;
@@ -307,13 +310,13 @@ inline MemRef ISA::memory(const Operation &op, const std::string &operand,
             auto number = entry.number;
             if (!scale_text.empty()) {
                 std::size_t used = 0;
-                unsigned factor = 0;
+                unsigned long factor = 0;
                 try { factor = std::stoul(scale_text, &used); } catch (...) { fail("bad scale"); }
                 if (used != scale_text.size() || (factor != 1 && factor != 2 && factor != 4 &&
                                                   factor != 8) || out.index || number == 4)
                     fail("the index needs a low GPR other than rsp");
                 out.index = number;
-                out.scale = factor;
+                out.scale = static_cast<unsigned>(factor);
             } else if (!out.base) {
                 out.base = number;
             } else if (!out.index) {

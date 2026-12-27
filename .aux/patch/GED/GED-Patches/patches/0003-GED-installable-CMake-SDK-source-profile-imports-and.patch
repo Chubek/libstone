@@ -1,0 +1,245 @@
+From 44683e86aa4340990ecb3b9158daab863dfb0337 Mon Sep 17 00:00:00 2001
+From: Jeeves <jeeves@assistant.invalid>
+Date: Sun, 27 Dec 2026 16:09:57 +0200
+Subject: [PATCH 03/12] GED: installable CMake SDK, source profile imports and
+ source-form dispatch
+
+---
+ novostone/CMakeLists.txt               |   4 +-
+ sandstone/CMakeLists.txt               |   5 ++
+ sandstone/ged/CMakeLists.txt           | 102 +++++++++++++++++++++++++
+ sandstone/ged/cmake/GEDConfig.cmake.in |   6 ++
+ sandstone/ged/include/ged/adapters.hpp |  21 +++++
+ sandstone/ged/src/adapters.cpp         |  35 +++++++++
+ 6 files changed, 172 insertions(+), 1 deletion(-)
+ create mode 100644 sandstone/ged/CMakeLists.txt
+ create mode 100644 sandstone/ged/cmake/GEDConfig.cmake.in
+ create mode 100644 sandstone/ged/include/ged/adapters.hpp
+ create mode 100644 sandstone/ged/src/adapters.cpp
+
+diff --git a/novostone/CMakeLists.txt b/novostone/CMakeLists.txt
+index 7636f6f..5b26491 100644
+--- a/novostone/CMakeLists.txt
++++ b/novostone/CMakeLists.txt
+@@ -19,7 +19,9 @@ endif()
+ 
+ add_subdirectory(MLVM)
+ add_subdirectory(SequentIR)
+-add_subdirectory(EDIR)
++if(NOT TARGET Novostone::EDIR)
++  add_subdirectory(EDIR)
++endif()
+ 
+ foreach(component IN ITEMS Datalog CCDB DatabaseBasedIR QueryBasedIR SpeculativeIR CostCC PCC ActionSemantics)
+   add_library(novostone_${component} ${component}/${component}.cpp)
+diff --git a/sandstone/CMakeLists.txt b/sandstone/CMakeLists.txt
+index 8e308fe..20d9042 100644
+--- a/sandstone/CMakeLists.txt
++++ b/sandstone/CMakeLists.txt
+@@ -33,6 +33,7 @@ option(SANDSTONE_BUILD_OBJCHAIN "Build the native ELF object toolchain" OFF)
+ option(SANDSTONE_BUILD_TESTS "Build and register tests" "${LIBSTONE_BUILD_TESTS}")
+ option(SANDSTONE_BUILD_DOCS "Build documentation (needs Doxygen)" OFF)
+ option(SANDSTONE_BUILD_SANDSLAB "Build the machine-near C++ code generator and Forth example" ON)
++option(SANDSTONE_BUILD_GED "Build the profile-driven Global Encoder/Decoder" OFF)
+ option(SANDSTONE_BUILD_ARCHML "Build the ArchML architecture compiler" ON)
+ 
+ if(SANDSTONE_BUILD_TESTS)
+@@ -48,6 +49,10 @@ if(SANDSTONE_BUILD_ARCHML AND NOT TARGET Sandstone::ArchML)
+   add_subdirectory(archml)
+ endif()
+ 
++if(SANDSTONE_BUILD_GED)
++  add_subdirectory(ged)
++endif()
++
+ # ---- core databank library ----
+ include(cmake/SandASSources.cmake)
+ add_library(sandstone STATIC ${sandstone_reader_sources})
+diff --git a/sandstone/ged/CMakeLists.txt b/sandstone/ged/CMakeLists.txt
+new file mode 100644
+index 0000000..1e80292
+--- /dev/null
++++ b/sandstone/ged/CMakeLists.txt
+@@ -0,0 +1,102 @@
++cmake_minimum_required(VERSION 3.20)
++project(GED VERSION 0.1.0 LANGUAGES C CXX)
++include(GNUInstallDirs)
++include(CMakePackageConfigHelpers)
++if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
++  include(CTest)
++endif()
++option(GED_BUILD_TESTS "Build GED regression tests" "${BUILD_TESTING}")
++option(GED_BUILD_TOOLS "Build GED CLI" ON)
++option(GED_BUILD_ADAPTERS "Build ArchML/SimpleISA profile SDK" ON)
++option(GED_USE_BUNDLED_EDIR "Use EDIR from the Libstone checkout when unavailable" ON)
++if(NOT TARGET Novostone::EDIR)
++  find_package(EDIR 0.2 CONFIG QUIET)
++endif()
++if(NOT TARGET Novostone::EDIR)
++  if(NOT GED_USE_BUNDLED_EDIR)
++    message(FATAL_ERROR "GED requires EDIR >= 0.2")
++  endif()
++  set(EDIR_BUILD_TOOLS OFF)
++  set(EDIR_BUILD_TESTS OFF)
++  set(EDIR_BUILD_VERIFY OFF)
++  set(EDIR_BUILD_ADAPTERS "${GED_BUILD_ADAPTERS}")
++  add_subdirectory(../../novostone/EDIR edir)
++endif()
++find_package(Threads REQUIRED)
++add_library(sandstone_ged src/runtime.cpp src/c_api.cpp)
++add_library(Sandstone::GED ALIAS sandstone_ged)
++set_target_properties(sandstone_ged PROPERTIES EXPORT_NAME GED OUTPUT_NAME ged
++  VERSION "${PROJECT_VERSION}" SOVERSION 0 POSITION_INDEPENDENT_CODE ON
++  CXX_EXTENSIONS OFF WINDOWS_EXPORT_ALL_SYMBOLS ON)
++target_compile_features(sandstone_ged PUBLIC cxx_std_20)
++target_include_directories(sandstone_ged PUBLIC
++  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
++  "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
++target_link_libraries(sandstone_ged PUBLIC Novostone::EDIR Threads::Threads)
++if(GED_BUILD_ADAPTERS)
++  if(NOT TARGET Novostone::EDIRAdapters)
++    message(FATAL_ERROR "GED_BUILD_ADAPTERS requires EDIRAdapters")
++  endif()
++  add_library(sandstone_ged_adapters src/adapters.cpp)
++  add_library(Sandstone::GEDAdapters ALIAS sandstone_ged_adapters)
++  target_link_libraries(sandstone_ged_adapters PUBLIC Sandstone::GED Novostone::EDIRAdapters)
++  set_target_properties(sandstone_ged_adapters PROPERTIES EXPORT_NAME GEDAdapters
++    OUTPUT_NAME ged_adapters VERSION "${PROJECT_VERSION}" SOVERSION 0
++    POSITION_INDEPENDENT_CODE ON CXX_EXTENSIONS OFF WINDOWS_EXPORT_ALL_SYMBOLS ON)
++  install(TARGETS sandstone_ged_adapters EXPORT GEDTargets)
++endif()
++if(GED_BUILD_TOOLS)
++  add_executable(ged_cli tools/ged.cpp)
++  target_link_libraries(ged_cli PRIVATE Sandstone::GED)
++  if(GED_BUILD_ADAPTERS)
++    target_link_libraries(ged_cli PRIVATE Sandstone::GEDAdapters)
++    target_compile_definitions(ged_cli PRIVATE GED_HAVE_ADAPTERS=1)
++  endif()
++  set_target_properties(ged_cli PROPERTIES OUTPUT_NAME ged)
++  install(TARGETS ged_cli RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
++endif()
++if(APPLE)
++  set(ged_origin "@loader_path")
++elseif(UNIX)
++  set(ged_origin "$ORIGIN")
++endif()
++if(DEFINED ged_origin)
++  set_target_properties(sandstone_ged PROPERTIES INSTALL_RPATH "${ged_origin}")
++  if(TARGET sandstone_ged_adapters)
++    set_target_properties(sandstone_ged_adapters PROPERTIES INSTALL_RPATH "${ged_origin}")
++  endif()
++  if(TARGET ged_cli)
++    file(RELATIVE_PATH ged_bin_to_lib "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
++    set_target_properties(ged_cli PROPERTIES INSTALL_RPATH "${ged_origin}/${ged_bin_to_lib}")
++  endif()
++endif()
++install(TARGETS sandstone_ged EXPORT GEDTargets)
++install(DIRECTORY include/ged DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
++set(ged_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/GED")
++configure_package_config_file(cmake/GEDConfig.cmake.in GEDConfig.cmake INSTALL_DESTINATION "${ged_package_dir}")
++write_basic_package_version_file(GEDConfigVersion.cmake VERSION "${PROJECT_VERSION}" COMPATIBILITY SameMinorVersion)
++install(EXPORT GEDTargets NAMESPACE Sandstone:: DESTINATION "${ged_package_dir}")
++install(FILES "${CMAKE_CURRENT_BINARY_DIR}/GEDConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/GEDConfigVersion.cmake" DESTINATION "${ged_package_dir}")
++if(GED_BUILD_TESTS)
++  enable_testing()
++  foreach(name runtime c_api)
++    if(name STREQUAL "c_api")
++      set(source tests/c_api.c)
++    else()
++      set(source tests/runtime.cpp)
++    endif()
++    add_executable(ged_test_${name} "${source}")
++    target_link_libraries(ged_test_${name} PRIVATE Sandstone::GED)
++    set_target_properties(ged_test_${name} PROPERTIES LINKER_LANGUAGE CXX)
++    target_compile_options(ged_test_${name} PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
++    add_test(NAME ged.${name} COMMAND ged_test_${name})
++  endforeach()
++  if(GED_BUILD_ADAPTERS)
++    add_executable(ged_test_adapters tests/adapters.cpp)
++    target_link_libraries(ged_test_adapters PRIVATE Sandstone::GEDAdapters)
++    target_compile_options(ged_test_adapters PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
++    add_test(NAME ged.adapters COMMAND ged_test_adapters "${CMAKE_CURRENT_SOURCE_DIR}/../archml/stdspec" "${CMAKE_CURRENT_SOURCE_DIR}/../isa")
++  endif()
++endif()
++install(DIRECTORY examples/ DESTINATION "${CMAKE_INSTALL_DATADIR}/ged/examples")
++install(FILES README.md SDK.md DESTINATION "${CMAKE_INSTALL_DATADIR}/ged")
+diff --git a/sandstone/ged/cmake/GEDConfig.cmake.in b/sandstone/ged/cmake/GEDConfig.cmake.in
+new file mode 100644
+index 0000000..7949acd
+--- /dev/null
++++ b/sandstone/ged/cmake/GEDConfig.cmake.in
+@@ -0,0 +1,6 @@
++@PACKAGE_INIT@
++include(CMakeFindDependencyMacro)
++find_dependency(EDIR 0.2 CONFIG)
++find_dependency(Threads)
++include("${CMAKE_CURRENT_LIST_DIR}/GEDTargets.cmake")
++check_required_components(GED)
+diff --git a/sandstone/ged/include/ged/adapters.hpp b/sandstone/ged/include/ged/adapters.hpp
+new file mode 100644
+index 0000000..c3688b4
+--- /dev/null
++++ b/sandstone/ged/include/ged/adapters.hpp
+@@ -0,0 +1,21 @@
++#ifndef SANDSTONE_GED_ADAPTERS_HPP
++#define SANDSTONE_GED_ADAPTERS_HPP
++#include <ged/runtime.hpp>
++#include <edir/adapters.hpp>
++#include <map>
++namespace ged {
++enum class Source { archml, simple_isa };
++using NamedOperands=std::map<std::string,std::uint64_t,std::less<>>;
++class ImportedProfile {
++    edir::adapters::ImportResult import_;
++public:
++    explicit ImportedProfile(edir::adapters::ImportResult);
++    static ImportedProfile load(Source,const std::filesystem::path&,edir::adapters::ImportOptions={});
++    const edir::adapters::ImportResult& metadata() const noexcept{return import_;}
++    Session install(Runtime&,Context={},bool replace=false) const;
++    // Resolve only the source operation and its expanded variants. No
++    // implicit mnemonic fallback or guess at a missing operand.
++    EncodeResult encode(const Session&,std::string_view source_id,const NamedOperands&) const;
++};
++}
++#endif
+diff --git a/sandstone/ged/src/adapters.cpp b/sandstone/ged/src/adapters.cpp
+new file mode 100644
+index 0000000..094f122
+--- /dev/null
++++ b/sandstone/ged/src/adapters.cpp
+@@ -0,0 +1,35 @@
++#include <ged/adapters.hpp>
++#include <algorithm>
++#include <limits>
++namespace ged {
++ImportedProfile::ImportedProfile(edir::adapters::ImportResult r):import_(std::move(r)){}
++ImportedProfile ImportedProfile::load(Source s,const std::filesystem::path& p,edir::adapters::ImportOptions o){
++    return ImportedProfile(s==Source::archml?edir::adapters::import_archml(p,o):edir::adapters::import_simple_isa(p,o));
++}
++Session ImportedProfile::install(Runtime& r,Context c,bool replace)const{
++    r.install(import_.profile,replace);return r.open(import_.profile.name,std::move(c));
++}
++EncodeResult ImportedProfile::encode(const Session& s,std::string_view source,const NamedOperands& named)const{
++    EncodeResult best;best.status=Status::not_found;best.message="no matching imported codec form";
++    if(s.profile()!=import_.profile){best.status=Status::bad_profile;best.message="session is not this imported profile";return best;}
++    std::int32_t rank=std::numeric_limits<std::int32_t>::max();bool ambiguous=false;
++    for(const auto& f:import_.profile.forms) {
++        auto it=std::find_if(import_.variants.begin(),import_.variants.end(),[&](const auto& v){return v.form_id==f.id;});
++        const auto& id=it==import_.variants.end()?f.id:it->source_id;
++        if(id!=source||f.availability!=edir::Availability::codec||!edir::active(f,s.context()))continue;
++        std::vector<std::uint64_t> args;size_t used=0;bool valid=true;
++        for(const auto& o:f.operands) {
++            auto n=named.find(o.name);
++            if(n!=named.end()){args.push_back(n->second);++used;}
++            else if(o.constant)args.push_back(*o.constant);
++            else {valid=false;break;}
++        }
++        if(!valid||used!=named.size())continue;
++        auto r=s.encode(f.id,args);if(!r)continue;
++        if(!best||f.canonical_rank<rank||(f.canonical_rank==rank&&r.bytes.size()<best.bytes.size())){
++            rank=f.canonical_rank;best=std::move(r);ambiguous=false;
++        }else if(f.canonical_rank==rank&&r.bytes.size()==best.bytes.size()&&r.bytes!=best.bytes)ambiguous=true;
++    }
++    if(ambiguous){best={};best.status=Status::ambiguous;best.message="multiple imported encodings";}return best;
++}
++}
