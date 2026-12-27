@@ -1,0 +1,86 @@
+name: GED
+on:
+  push:
+    paths:
+      - 'sandstone/**'
+      - 'novostone/EDIR/**'
+      - 'novostone/CMakeLists.txt'
+      - 'cmake/**'
+      - 'third_party/S7/**'
+      - 'third_party/lua/**'
+      - 'third_party/kaguya/**'
+      - 'third_party/metatk/DSLtk/**'
+      - 'third_party/openaipp/third_party/nlohmann-json/**'
+      - '.github/workflows/ged.yml'
+  pull_request:
+    paths:
+      - 'sandstone/**'
+      - 'novostone/EDIR/**'
+      - 'novostone/CMakeLists.txt'
+      - 'cmake/**'
+      - 'third_party/S7/**'
+      - 'third_party/lua/**'
+      - 'third_party/kaguya/**'
+      - 'third_party/metatk/DSLtk/**'
+      - 'third_party/openaipp/third_party/nlohmann-json/**'
+      - '.github/workflows/ged.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ged:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [consumers, lean-shared, sanitizer]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            sandstone
+            novostone/EDIR
+            cmake
+            third_party/S7
+            third_party/lua
+            third_party/kaguya
+            third_party/metatk/DSLtk
+            third_party/openaipp/third_party/nlohmann-json
+          submodules: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential clang cmake python3 zlib1g-dev
+      - name: Configure GED
+        shell: bash
+        run: |
+          common=(-DGED_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS_DEBUG=-g1 -DCMAKE_CXX_FLAGS_DEBUG=-g1)
+          if [[ "${{ matrix.config }}" == consumers ]]; then
+            cmake -S sandstone -B build/ged "${common[@]}" \
+              -DSANDSTONE_BUILD_GED=ON -DSANDSTONE_BUILD_OBJCHAIN=ON -DSANDSTONE_BUILD_TESTS=OFF \
+              -DSANDSTONE_BUILD_COMPILER=OFF -DSANDSTONE_BUILD_TOOLS=OFF -DSANDSTONE_ASSEMBLER_DSYMAS=OFF \
+              -DOBJCHAIN_WITH_XTL=OFF -DOBJCHAIN_DWARF=OFF -DOBJCHAIN_BUILD_TESTS=OFF -DOBJCHAIN_BUILD_PLUGINS=OFF
+          elif [[ "${{ matrix.config }}" == sanitizer ]]; then
+            CC=clang CXX=clang++ cmake -S sandstone/ged -B build/ged "${common[@]}" \
+              -DGED_BUILD_ADAPTERS=OFF \
+              '-DCMAKE_C_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer' \
+              '-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer' \
+              '-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined'
+          else
+            cmake -S sandstone/ged -B build/ged "${common[@]}" \
+              -DGED_BUILD_ADAPTERS=OFF -DBUILD_SHARED_LIBS=ON
+          fi
+      - name: Build and verify GED
+        env:
+          UBSAN_OPTIONS: halt_on_error=1
+          ASAN_OPTIONS: detect_leaks=1
+        run: |
+          cmake --build build/ged --parallel 2
+          ctest --test-dir build/ged -R '^ged\.' --output-on-failure --no-tests=error
+      - name: Verify the relocated public SDK
+        if: ${{ matrix.config == 'lean-shared' }}
+        run: |
+          cmake --install build/ged --prefix "$PWD/build/install"
+          mv build/install build/relocated
+          cmake -S build/relocated/share/ged/examples -B build/ged-example -DCMAKE_PREFIX_PATH="$PWD/build/relocated"
+          cmake --build build/ged-example --parallel 2
+          ctest --test-dir build/ged-example --output-on-failure

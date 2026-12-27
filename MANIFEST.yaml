@@ -1296,7 +1296,7 @@ subsystems:
     gaps:
     - Not exhaustive ISA conformance; non-invertible forms remain explicitly unavailable.
     - Bounded verification returns Unknown when it cannot establish a universal property.
-    - Not an object linker, native execution engine, or the future GED provider engine.
+    - Not an object linker or native execution engine; GED is a separate Sandstone runtime.
   features:
   - Profile derivation, declared feature and instruction-length rules
   - Exact and canonical encoding, transactional streaming and checked instruction fixups

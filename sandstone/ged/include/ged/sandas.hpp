@@ -34,11 +34,14 @@ class SandASDirective {
                     throw std::invalid_argument("GED operand is not a literal integer");
                 args.push_back(negative?uint64_t(0)-n:n);
             }
+            const auto* descriptor=edir::find_form(self.session_.profile(),form);
+            if(!descriptor||descriptor->availability!=edir::Availability::codec)
+                throw std::invalid_argument("GED directive requires a concrete EDIR form");
             auto r=self.session_.encode(form,args);
             if(!r||!r.fixups.empty())throw std::runtime_error(r.message.empty()?"GED encode failed":r.message);
             // Reject forms whose emitted bytes cannot stand on their own.
             auto d=self.session_.decode(r.bytes);
-            if(!d||d.consumed!=r.bytes.size()||!d.lookahead.empty())throw std::runtime_error("GED form not standalone");
+            if(!d||d.consumed!=r.bytes.size()||!d.lookahead.empty()||d.form_id!=(descriptor->alias_of.empty()?descriptor->id:descriptor->alias_of))throw std::runtime_error("GED form not standalone");
             std::string text=".byte ";
             for(size_t i=0;i<r.bytes.size();++i){if(i)text+=", ";text+=std::to_string(r.bytes[i]);}
             text+='\n';return emit(sink,text.data(),text.size());

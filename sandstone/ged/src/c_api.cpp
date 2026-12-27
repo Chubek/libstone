@@ -16,6 +16,16 @@ struct ged_result {
     std::optional<edir::StreamPeek> peek;
 };
 namespace {
+static_assert(static_cast<int>(edir::Status::ok)==GED_OK &&
+    static_cast<int>(edir::Status::need_more)==GED_NEED_MORE &&
+    static_cast<int>(edir::Status::invalid)==GED_INVALID &&
+    static_cast<int>(edir::Status::unsupported)==GED_UNSUPPORTED &&
+    static_cast<int>(edir::Status::ambiguous)==GED_AMBIGUOUS &&
+    static_cast<int>(edir::Status::reserved)==GED_RESERVED &&
+    static_cast<int>(edir::Status::limit)==GED_LIMIT &&
+    static_cast<int>(edir::Status::bad_profile)==GED_BAD_PROFILE &&
+    static_cast<int>(edir::Status::bad_operands)==GED_BAD_OPERANDS &&
+    static_cast<int>(edir::Status::not_found)==GED_NOT_FOUND);
 void error(ged_error* e,const char* s) noexcept {if(e)std::snprintf(e->message,sizeof e->message,"%s",s?s:"");}
 void require(bool v){if(!v)throw std::invalid_argument("null or malformed GED argument");}
 template<class F> auto pointer(ged_error* e,F&& f) noexcept -> decltype(f()){
