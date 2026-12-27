@@ -19,6 +19,7 @@ class ImportedProfile {
     edir::adapters::ImportResult import_;
 public:
     explicit ImportedProfile(edir::adapters::ImportResult);
+    static ImportedProfile dsymspec(const ::dsymspec_target&,edir::adapters::ImportOptions={});
     static ImportedProfile load(Source,const std::filesystem::path&,edir::adapters::ImportOptions={});
     const edir::adapters::ImportResult& metadata() const noexcept{return import_;}
     Session install(Runtime&,Context={},bool replace=false) const;

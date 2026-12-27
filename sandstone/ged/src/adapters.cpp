@@ -3,6 +3,7 @@
 #include <limits>
 namespace ged {
 ImportedProfile::ImportedProfile(edir::adapters::ImportResult r):import_(std::move(r)){}
+ImportedProfile ImportedProfile::dsymspec(const ::dsymspec_target& t,edir::adapters::ImportOptions o){return ImportedProfile(edir::adapters::import_dsymspec(t,o));}
 ImportedProfile ImportedProfile::load(Source s,const std::filesystem::path& p,edir::adapters::ImportOptions o){
     return ImportedProfile(s==Source::archml?edir::adapters::import_archml(p,o):edir::adapters::import_simple_isa(p,o));
 }
