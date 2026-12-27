@@ -1,0 +1,1145 @@
+From 4fe7fb8177562ffa713b56355b05558c88aa8683 Mon Sep 17 00:00:00 2001
+From: Libstone EDIR <edir@example.invalid>
+Date: Sun, 27 Dec 2026 10:52:42 +0200
+Subject: [PATCH 6/7] Normalize real Sandstone ArchML SimpleISA and DSymspec
+ descriptions
+
+---
+ novostone/EDIR/adapters/CMakeLists.txt    |  80 +++++++
+ novostone/EDIR/adapters/archml.cpp        | 128 ++++++++++
+ novostone/EDIR/adapters/common.cpp        |  15 ++
+ novostone/EDIR/adapters/dsymspec.cpp      |  96 ++++++++
+ novostone/EDIR/adapters/import_cli.cpp    |  28 +++
+ novostone/EDIR/adapters/internal.hpp      | 123 ++++++++++
+ novostone/EDIR/adapters/simple_isa.cpp    | 275 ++++++++++++++++++++++
+ novostone/EDIR/docs/SANDSTONE-ADAPTERS.md | 122 ++++++++++
+ novostone/EDIR/include/edir/adapters.hpp  |  47 ++++
+ novostone/EDIR/tests/adapters.cpp         | 139 +++++++++++
+ 10 files changed, 1053 insertions(+)
+ create mode 100644 novostone/EDIR/adapters/CMakeLists.txt
+ create mode 100644 novostone/EDIR/adapters/archml.cpp
+ create mode 100644 novostone/EDIR/adapters/common.cpp
+ create mode 100644 novostone/EDIR/adapters/dsymspec.cpp
+ create mode 100644 novostone/EDIR/adapters/import_cli.cpp
+ create mode 100644 novostone/EDIR/adapters/internal.hpp
+ create mode 100644 novostone/EDIR/adapters/simple_isa.cpp
+ create mode 100644 novostone/EDIR/docs/SANDSTONE-ADAPTERS.md
+ create mode 100644 novostone/EDIR/include/edir/adapters.hpp
+ create mode 100644 novostone/EDIR/tests/adapters.cpp
+
+diff --git a/novostone/EDIR/adapters/CMakeLists.txt b/novostone/EDIR/adapters/CMakeLists.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..33b3b2a41f7e6d0de6c3a41d3bdf6c8e3f2711fe
+--- /dev/null
++++ b/novostone/EDIR/adapters/CMakeLists.txt
+@@ -0,0 +1,80 @@
++# The adapter library deliberately contains Sandstone implementation
++# dependencies privately. Public clients only include EDIR's own model.
++if(NOT TARGET Sandstone::ArchML)
++  function(edir_build_archml)
++    # This upstream component expects the normal Libstone helper when
++    # configured as a child project.
++    include("${edir_repo}/cmake/LibstoneBuild.cmake")
++    set(SANDSTONE_BUILD_TESTS OFF)
++    set(SANDSTONE_BUILD_TOOLS OFF)
++    add_subdirectory("${edir_repo}/sandstone/archml" imported-archml EXCLUDE_FROM_ALL)
++  endfunction()
++  edir_build_archml()
++endif()
++add_library(novostone_EDIRAdapters SHARED common.cpp archml.cpp simple_isa.cpp dsymspec.cpp)
++add_library(Novostone::EDIRAdapters ALIAS novostone_EDIRAdapters)
++target_compile_features(novostone_EDIRAdapters PUBLIC cxx_std_20)
++target_link_libraries(novostone_EDIRAdapters PUBLIC Novostone::EDIR PRIVATE Sandstone::ArchML)
++target_include_directories(novostone_EDIRAdapters SYSTEM PRIVATE
++  "${edir_repo}/sandstone/isa"
++  "${edir_repo}/sandstone/dsymspec"
++  "${edir_repo}/third_party/metatk/DSLtk")
++set_target_properties(novostone_EDIRAdapters PROPERTIES EXPORT_NAME EDIRAdapters
++  OUTPUT_NAME edir_adapters VERSION "${PROJECT_VERSION}" SOVERSION "${PROJECT_VERSION_MAJOR}"
++  POSITION_INDEPENDENT_CODE ON CXX_EXTENSIONS OFF WINDOWS_EXPORT_ALL_SYMBOLS ON)
++if(APPLE)
++  set_target_properties(novostone_EDIRAdapters PROPERTIES INSTALL_RPATH "@loader_path")
++elseif(UNIX)
++  set_target_properties(novostone_EDIRAdapters PROPERTIES INSTALL_RPATH "$ORIGIN")
++endif()
++edir_warnings(novostone_EDIRAdapters)
++install(TARGETS novostone_EDIRAdapters EXPORT EDIRTargets
++  LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
++  ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
++  RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
++if(EDIR_BUILD_TOOLS)
++  add_executable(edir_import import_cli.cpp)
++  set_target_properties(edir_import PROPERTIES OUTPUT_NAME edir-import)
++  target_link_libraries(edir_import PRIVATE Novostone::EDIRAdapters)
++  if(APPLE)
++    set_target_properties(edir_import PROPERTIES INSTALL_RPATH "@loader_path/../${CMAKE_INSTALL_LIBDIR}")
++  elseif(UNIX)
++    set_target_properties(edir_import PROPERTIES INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
++  endif()
++  install(TARGETS edir_import RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
++endif()
++if(EDIR_BUILD_TESTS)
++  # Tests independently call both Sandstone encoder implementations and
++  # compare their bytes with EDIR. The actual generated DSymspec fixture
++  # is tested when the repo's host generator dependencies are present.
++  add_executable(edir_test_adapters ../tests/adapters.cpp)
++  target_link_libraries(edir_test_adapters PRIVATE Novostone::EDIRAdapters Sandstone::ArchML)
++  target_include_directories(edir_test_adapters SYSTEM PRIVATE
++    "${edir_repo}/sandstone/isa" "${edir_repo}/sandstone/dsymspec"
++    "${edir_repo}/third_party/metatk/DSLtk")
++  target_compile_options(edir_test_adapters PRIVATE
++    $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
++  find_package(Perl QUIET)
++  find_package(Python3 QUIET COMPONENTS Interpreter)
++  set(dsym_src "${edir_repo}/sandstone/dsymspec")
++  set(llsynth "${edir_repo}/cornerstone/LLSynth/scripts/llsynth.pl")
++  if(PERL_FOUND AND Python3_Interpreter_FOUND AND EXISTS "${llsynth}")
++    set(generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
++    file(MAKE_DIRECTORY "${generated}")
++    add_custom_command(OUTPUT "${generated}/frontend.py"
++      COMMAND "${PERL_EXECUTABLE}" "${llsynth}" --mode=interpret -T python3
++        --driver-mode=library -o "${generated}/frontend.py" "${dsym_src}/DSymspec.llsynth"
++      DEPENDS "${llsynth}" "${dsym_src}/DSymspec.llsynth" VERBATIM)
++    add_custom_command(OUTPUT "${generated}/riscv64.i"
++      COMMAND "${Python3_EXECUTABLE}" -B "${dsym_src}/dsymspec.py"
++        --frontend "${generated}/frontend.py" -o "${generated}/riscv64.i"
++        "${dsym_src}/stdspec/riscv64.dsymspec"
++      DEPENDS "${generated}/frontend.py" "${dsym_src}/dsymspec.py"
++        "${dsym_src}/dsymspec_emit.py" "${dsym_src}/stdspec/riscv64.dsymspec" VERBATIM)
++    target_sources(edir_test_adapters PRIVATE "${generated}/riscv64.i")
++    target_include_directories(edir_test_adapters PRIVATE "${generated}")
++    target_compile_definitions(edir_test_adapters PRIVATE EDIR_TEST_REAL_DSYMSPEC=1)
++  endif()
++  add_test(NAME edir.adapters COMMAND edir_test_adapters
++    "${edir_repo}/sandstone/archml/stdspec" "${edir_repo}/sandstone/isa")
++endif()
+diff --git a/novostone/EDIR/adapters/archml.cpp b/novostone/EDIR/adapters/archml.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..2af96cb3c8ae5541738787faf217f66d015de7a1
+--- /dev/null
++++ b/novostone/EDIR/adapters/archml.cpp
+@@ -0,0 +1,128 @@
++#include "internal.hpp"
++#include <ArchML.hpp>
++#include <charconv>
++#include <limits>
++namespace edir::adapters {
++namespace arch=sandstone::archml;
++namespace {
++const arch::Node* value(const arch::Node& node,std::string_view property) {
++    const auto* p=node.property(property);
++    return p&&p->children.size()==2?&p->children[1]:nullptr;
++}
++std::string read_value(const arch::Node& node,std::string_view key) {
++    const auto* p=value(node,key);
++    return p?p->text:"";
++}
++std::uint64_t number(const arch::Node& node) {
++    std::string_view s=node.text;
++    int base=10;
++    if(s.starts_with("0x")||s.starts_with("0X")||s.starts_with("#x")||s.starts_with("#X")) {
++        s.remove_prefix(2);base=16;
++    }else if(s.starts_with("#b")||s.starts_with("#B")) {
++        s.remove_prefix(2);base=2;
++    }else if(s.starts_with("#o")||s.starts_with("#O")) {
++        s.remove_prefix(2);base=8;
++    }
++    std::uint64_t n{};
++    const auto [end,ec]=std::from_chars(s.data(),s.data()+s.size(),n,base);
++    if(s.empty()||ec!=std::errc{}||end!=s.data()+s.size())
++        throw std::invalid_argument("invalid validated ArchML integer "+node.text);
++    return n;
++}
++std::vector<std::string> references(const arch::Node& rec,std::string_view prop,std::string_view kind) {
++    std::vector<std::string> out;
++    if(auto* p=rec.property(prop))for(std::size_t i=1;i<p->children.size();++i){
++        const auto& ref=p->children[i];
++        if(ref.head()=="ref"&&ref.children.size()==3&&ref.children[1].text==kind)out.push_back(ref.children[2].text);
++        else throw std::invalid_argument("invalid ArchML reference in "+std::string(prop));
++    }
++    return out;
++}
++}
++ImportResult import_archml(const std::filesystem::path& path, ImportOptions options) {
++    const auto text=detail::read(path,options);
++    const auto doc=arch::Document::parse(text,path.string());
++    detail::ensure_count(doc.instructions().size(),options);
++    ImportResult out;
++    out.source_metadata=arch::format(doc.root());
++    auto& p=out.profile;p.name=doc.name();p.architecture=doc.name();
++    std::set<std::string> ambiguous_banks;
++    for(std::size_t i=3;i<doc.root().children.size();++i) {
++        const auto& rec=doc.root().children[i];if(rec.children.size()<2)continue;
++        const auto name=rec.children[1].text;
++        if(rec.head()=="target") {
++            p.architecture=name;
++            p.byte_order=read_value(rec,"endian")=="big"?ByteOrder::big:ByteOrder::little;
++            p.default_features=references(rec,"default-features","feature");
++            if(auto modes=references(rec,"default-mode","mode");!modes.empty())p.default_mode=modes.front();
++        } else if(rec.head()=="feature") {
++            p.features.push_back({name,references(rec,"requires","feature"),references(rec,"conflicts","feature")});
++        } else if(rec.head()=="mode") p.modes.push_back(name);
++        else if(rec.head()=="regclass") {
++            std::map<std::uint64_t,Register> regs;
++            for(const auto& member:references(rec,"members","register")){
++                const auto* r=doc.find("register",member);
++                if(!r||!value(*r,"encoding")||!value(*r,"bits"))continue;
++                const auto encoding=number(*value(*r,"encoding"));
++                const auto bits=number(*value(*r,"bits"));
++                if(!bits||bits>UINT16_MAX){ambiguous_banks.insert(name);continue;}
++                Register reg{member,name,encoding,static_cast<std::uint16_t>(bits),{}};
++                auto [it,ok]=regs.emplace(encoding,reg);
++                if(!ok){
++                    // Merge only actual encoding aliases of the same view. A
++                    // class that contextualizes different physical registers is
++                    // not representable by one numeric register bank.
++                    auto* prev=doc.find("register",it->second.name);
++                    if(prev&&read_value(*prev,"storage")==read_value(*r,"storage")&&
++                        read_value(*prev,"offset")==read_value(*r,"offset")&&
++                        read_value(*prev,"write")==read_value(*r,"write")&&it->second.bits==reg.bits)
++                        it->second.aliases.push_back(member);
++                    else ambiguous_banks.insert(name);
++                }
++            }
++            if(!ambiguous_banks.contains(name))for(auto& [code,reg]:regs)p.registers.push_back(std::move(reg));
++        }
++    }
++    if(p.default_mode.empty()&&p.modes.size()==1)p.default_mode=p.modes.front();
++    for(const auto& orig:doc.instructions()){
++        Form f;
++        f.id=orig.name;f.mnemonic=detail::mnemonic(orig.assembly,orig.name);f.syntax=orig.assembly;
++        f.fixed=orig.base;f.mask=Bytes(orig.base.size(),255);
++        f.modes=orig.modes;f.requires_features=orig.features;
++        const auto* rec=doc.find(orig.base.empty()?"operation":"instruction",orig.name);
++        f.provenance=path.filename().string()+(rec?":"+std::to_string(rec->location.line):"");
++        bool unrepresentable=false;
++        if(rec)if(auto effects=rec->property("effects"))
++            for(std::size_t k=1;k<effects->children.size();++k)detail::add_effect(f,effects->children[k].text);
++        for(std::size_t i=0;i<orig.operands.size();++i){
++            const auto& o=orig.operands[i];
++            Operand op;
++            op.name=o.name;op.width=static_cast<std::uint8_t>(o.bits);
++            op.is_signed=o.is_signed;op.scale=o.scale;op.excluded=o.excluded;
++            if(o.kind=="register"){
++                op.kind=OperandKind::reg;op.allowed=o.registers;
++                if(rec)if(const auto* operands=rec->property("operands"))
++                    if(i+1<operands->children.size())if(const auto* cls=value(operands->children[i+1],"class"))
++                        if(cls->head()=="ref"&&cls->children.size()==3)op.register_bank=cls->children[2].text;
++                if(op.register_bank.empty()||ambiguous_banks.contains(op.register_bank)){
++                    op.kind=OperandKind::selector;op.register_bank.clear();unrepresentable=true;
++                }
++            }
++            f.operands.push_back(std::move(op));
++        }
++        if(orig.base.size()>max_instruction_bytes)unrepresentable=true;
++        if(!unrepresentable)for(const auto& sf:orig.fields){
++            auto& op=f.operands.at(sf.operand);
++            for(unsigned bit=0;bit<sf.width;++bit)
++                detail::bitmaps(f,op,static_cast<unsigned>(sf.offset)+bit,sf.shift+bit);
++        }
++        if(orig.base.empty())
++            detail::unavailable(out,f,"ArchML text/IR operation has no byte encoding","",Availability::metadata_only);
++        else if(unrepresentable)
++            detail::unavailable(out,f,"register class or instruction length requires contextual interpretation","sandstone.archml");
++        p.forms.push_back(std::move(f));
++    }
++    detail::finish(out,options,"sandstone.archml",true);
++    return out;
++}
++}
+diff --git a/novostone/EDIR/adapters/common.cpp b/novostone/EDIR/adapters/common.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..79726d3aa8c54b30e17aa42d3129229d95677dbb
+--- /dev/null
++++ b/novostone/EDIR/adapters/common.cpp
+@@ -0,0 +1,15 @@
++#include <edir/adapters.hpp>
++#include <algorithm>
++namespace edir::adapters {
++std::size_t ImportResult::codec_count() const noexcept {
++    return static_cast<std::size_t>(std::count_if(profile.forms.begin(),profile.forms.end(),
++        [](const Form& f){return f.availability==Availability::codec;}));
++}
++std::size_t ImportResult::external_count() const noexcept {
++    return static_cast<std::size_t>(std::count_if(profile.forms.begin(),profile.forms.end(),
++        [](const Form& f){return f.availability==Availability::external;}));
++}
++std::size_t ImportResult::metadata_count() const noexcept {
++    return profile.forms.size()-codec_count()-external_count();
++}
++}
+diff --git a/novostone/EDIR/adapters/dsymspec.cpp b/novostone/EDIR/adapters/dsymspec.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..b05e13e5f4716762b925fa992bc3a8bb3a1c8c7c
+--- /dev/null
++++ b/novostone/EDIR/adapters/dsymspec.cpp
+@@ -0,0 +1,96 @@
++#include "internal.hpp"
++#include <DSymspec.h>
++namespace edir::adapters {
++ImportResult import_dsymspec(const ::dsymspec_target& target,ImportOptions options){
++    if(options.overlap_policy!=OverlapPolicy::reject_ambiguous)
++        throw std::invalid_argument("DSymspec forward recipes have no source-order decode semantics");
++    if(!target.name||!*target.name||(!target.declarations&&target.declaration_count))
++        throw std::invalid_argument("invalid generated DSymspec catalog");
++    if(target.declaration_count>262144||!options.max_source_bytes||options.max_source_bytes>(64u<<20))
++        throw std::invalid_argument("DSymspec catalog limit");
++    ImportResult out;
++    auto& p=out.profile;p.name=target.name;p.architecture=target.name;
++    // The target record can declare endian; do not infer from architecture name.
++    std::map<std::string,std::size_t> ids;
++    auto str=[](const dsymspec_value* v)->std::string{
++        if(!v||v->kind!=DSYMSPEC_VALUE_STRING||!v->string)return {};
++        if(v->count>4096)throw std::invalid_argument("DSymspec string limit");
++        return std::string(v->string,v->count);
++    };
++    auto strings=[&](const dsymspec_value* v){
++        std::vector<std::string> values;
++        if(!v)return values;
++        if(v->kind!=DSYMSPEC_VALUE_LIST||v->count>1024)return values;
++        for(std::size_t i=0;i<v->count;++i){
++            auto item=str(dsymspec_at(v,i));
++            if(!item.empty()&&std::find(values.begin(),values.end(),item)==values.end())values.push_back(std::move(item));
++        }
++        return values;
++    };
++    auto declare_feature=[&](const std::string& name){
++        if(!name.empty()&&std::none_of(p.features.begin(),p.features.end(),[&](const auto& f){return f.name==name;}))
++            p.features.push_back({name,{},{}});
++    };
++    std::map<std::pair<std::string,std::uint64_t>,Register> regs;
++    std::set<std::pair<std::string,std::string>> names;
++    std::size_t forms=0;
++    for(std::size_t i=0;i<target.declaration_count;++i){
++        const auto& d=target.declarations[i];
++        if(d.kind==DSYMSPEC_DECL_FORM)++forms;
++        if(d.kind==DSYMSPEC_DECL_TARGET){
++            auto endian=str(dsymspec_get(d.record,"byte_order"));
++            if(endian.empty())endian=str(dsymspec_get(d.record,"endian"));
++            if(endian=="big")p.byte_order=ByteOrder::big;
++            if(auto arch=str(dsymspec_get(d.record,"arch"));!arch.empty())p.architecture=arch;
++            p.default_features=strings(dsymspec_get(d.record,"features"));
++        }else if(d.kind==DSYMSPEC_DECL_FEATURE&&d.name){
++            declare_feature(d.name);
++        }else if(d.kind==DSYMSPEC_DECL_REGISTER&&d.name){
++            auto bank=str(dsymspec_get(d.record,"class"));
++            const auto* code=dsymspec_get(d.record,"enc");
++            const auto* width=dsymspec_get(d.record,"width");
++            if(bank.empty()||!code||!width||code->kind!=DSYMSPEC_VALUE_INTEGER||
++               width->kind!=DSYMSPEC_VALUE_INTEGER||code->integer<0||width->integer<=0||width->integer>UINT16_MAX)continue;
++            if(!names.emplace(bank,d.name).second)continue;
++            Register r{d.name,bank,static_cast<std::uint64_t>(code->integer),static_cast<std::uint16_t>(width->integer),{}};
++            auto [pos,ok]=regs.emplace(std::pair{bank,r.encoding},r);
++            if(!ok)pos->second.aliases.push_back(r.name);
++        }
++    }
++    for(auto& [key,reg]:regs)p.registers.push_back(std::move(reg));
++    for(const auto& feature:p.default_features)declare_feature(feature);
++    for(std::size_t i=0;i<target.declaration_count;++i){
++        const auto& d=target.declarations[i];
++        if(d.name) {
++            out.source_metadata+=std::to_string(static_cast<int>(d.kind))+" "+d.name+"\n";
++            if(out.source_metadata.size()>options.max_source_bytes)throw std::invalid_argument("DSymspec metadata limit");
++        }
++        if(forms?d.kind!=DSYMSPEC_DECL_FORM:d.kind!=DSYMSPEC_DECL_ENCODER)continue;
++        detail::ensure_count(p.forms.size()+1,options);
++        if(!d.name||!*d.name)throw std::invalid_argument("unnamed DSymspec instruction");
++        Form f;
++        f.mnemonic=d.name;f.id=f.mnemonic+"."+std::to_string(ids[f.mnemonic]++);
++        f.provenance=std::string(target.name)+":declaration:"+std::to_string(i);
++        f.syntax=str(dsymspec_get(d.record,"syntax"));
++        f.requires_features=strings(dsymspec_get(d.record,"required"));
++        for(const auto& feature:f.requires_features)declare_feature(feature);
++        if(d.encoder){
++            if(d.encoder->binding_count>256)throw std::invalid_argument("DSymspec binding limit");
++            if(d.encoder->binding_count&&!d.encoder->binding_names)throw std::invalid_argument("invalid DSymspec bindings");
++            for(std::size_t j=0;j<d.encoder->binding_count;++j){
++                if(!d.encoder->binding_names[j])continue;
++                Operand o;o.name=d.encoder->binding_names[j];o.width=64;o.kind=OperandKind::selector;
++                if(std::none_of(f.operands.begin(),f.operands.end(),[&](const auto& x){return x.name==o.name;}))
++                    f.operands.push_back(std::move(o));
++            }
++            auto reason=d.encoder->unsupported_reason?
++                std::string(d.encoder->unsupported_reason):"forward-only DSymspec recipe; explicit inverse required";
++            detail::unavailable(out,f,std::move(reason),"sandstone.dsymspec",
++                d.encoder->unsupported_reason?Availability::metadata_only:Availability::external);
++        }else detail::unavailable(out,f,"no standalone DSymspec encoder recipe","",Availability::metadata_only);
++        p.forms.push_back(std::move(f));
++    }
++    detail::finish(out,options,"sandstone.dsymspec",false);
++    return out;
++}
++}
+diff --git a/novostone/EDIR/adapters/import_cli.cpp b/novostone/EDIR/adapters/import_cli.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..76e4fbde42ff811edf65d887e47bd63602b08f5b
+--- /dev/null
++++ b/novostone/EDIR/adapters/import_cli.cpp
+@@ -0,0 +1,28 @@
++#include <edir/adapters.hpp>
++#include <edir/serialization.hpp>
++#include <iostream>
++
++int main(int argc,char** argv){
++    try{
++        if(argc<4){
++            std::cerr<<"usage: edir-import archml|isa SOURCE OUTPUT [--source-order] [--binary]\n";
++            return 2;
++        }
++        edir::adapters::ImportOptions options;
++        bool binary=false;
++        for(int i=4;i<argc;++i){
++            std::string_view flag=argv[i];
++            if(flag=="--source-order")options.overlap_policy=edir::adapters::OverlapPolicy::preserve_source_order;
++            else if(flag=="--binary")binary=true;
++            else throw std::invalid_argument("unknown option "+std::string(flag));
++        }
++        edir::adapters::ImportResult result;
++        if(std::string_view(argv[1])=="archml")result=edir::adapters::import_archml(argv[2],options);
++        else if(std::string_view(argv[1])=="isa")result=edir::adapters::import_simple_isa(argv[2],options);
++        else throw std::invalid_argument("unknown source format");
++        edir::save_profile(argv[3],result.profile,binary);
++        std::cerr<<result.profile.name<<": "<<result.codec_count()<<" codec, "
++                 <<result.external_count()<<" external, "<<result.metadata_count()<<" metadata-only forms\n";
++        for(const auto& note:result.notes)std::cerr<<note.code<<" "<<note.form_id<<": "<<note.message<<'\n';
++    }catch(const std::exception& e){std::cerr<<"edir-import: "<<e.what()<<'\n';return 1;}
++}
+diff --git a/novostone/EDIR/adapters/internal.hpp b/novostone/EDIR/adapters/internal.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..4fa131398d75d374930a8bfd65a68efdf263179c
+--- /dev/null
++++ b/novostone/EDIR/adapters/internal.hpp
+@@ -0,0 +1,123 @@
++#pragma once
++#include <edir/adapters.hpp>
++#include <algorithm>
++#include <bit>
++#include <fstream>
++#include <limits>
++#include <sstream>
++#include <stdexcept>
++#include <map>
++#include <set>
++
++namespace edir::adapters::detail {
++inline std::string read(const std::filesystem::path& path, const ImportOptions& options) {
++    if (!options.max_source_bytes || options.max_source_bytes > (64u<<20))
++        throw std::invalid_argument("invalid import source limit");
++    std::ifstream in(path,std::ios::binary);
++    if(!in) throw std::runtime_error("cannot open "+path.string());
++    std::string out;
++    char buf[64u<<10];
++    while(in.read(buf,sizeof buf)||in.gcount()){
++        const auto n=static_cast<std::size_t>(in.gcount());
++        if(n > options.max_source_bytes-out.size())
++            throw std::runtime_error("import source exceeds limit: "+path.string());
++        out.append(buf,n);
++    }
++    if(in.bad()) throw std::runtime_error("cannot read "+path.string());
++    return out;
++}
++inline void ensure_count(std::size_t n,const ImportOptions& opt) {
++    if (!opt.max_forms || opt.max_forms > 16384 || n>opt.max_forms || n>8192)
++        throw std::invalid_argument("import form limit");
++}
++inline std::uint64_t mask(unsigned n) { return n==64?UINT64_MAX:n?((std::uint64_t{1}<<n)-1):0; }
++inline std::string mnemonic(std::string_view syntax,std::string_view def){
++    const auto at=syntax.find_first_not_of(" \r\n\t");
++    if(at==std::string_view::npos)return std::string(def);
++    syntax.remove_prefix(at);
++    const auto end=syntax.find_first_of(" \r\n\t{");
++    auto first=syntax.substr(0,end);
++    return first.empty()?std::string(def):std::string(first);
++}
++inline void add_effect(Form& f,std::string effect){
++    if(std::find(f.effects.begin(),f.effects.end(),effect)==f.effects.end())
++        f.effects.push_back(std::move(effect));
++}
++inline void unavailable(ImportResult& out,Form& f,std::string reason,
++                        std::string codec,Availability avail=Availability::external) {
++    f.availability=avail;
++    f.external_codec=avail==Availability::external?std::move(codec):"";
++    f.unavailable_reason=reason;
++    // Do not register an unsupported prefix as if it were executable.
++    f.fixed.clear(); f.mask.clear(); f.alias_of.clear();
++    for(auto& operand:f.operands) {operand.slices.clear();operand.relocation.reset();}
++    out.notes.push_back({f.id,"unavailable",std::move(reason)});
++}
++inline void append(Bytes& out,std::uint64_t n,unsigned count,ByteOrder order) {
++    for(unsigned i=0;i<count;++i)
++        out.push_back(static_cast<std::uint8_t>(n>>((order==ByteOrder::big?count-i-1:i)*8)));
++}
++inline void bitmaps(Form& form,Operand& op,unsigned wire,unsigned value) {
++    if(wire>=form.mask.size()*8 || value>=64)throw std::invalid_argument("import field out of bounds");
++    const auto flag=static_cast<std::uint8_t>(1u<<(wire%8));
++    if((form.mask[wire/8]&flag)==0 || (form.fixed[wire/8]&flag)!=0)
++        throw std::invalid_argument("import field overlaps another field or fixed-one");
++    form.mask[wire/8]&=static_cast<std::uint8_t>(~flag);
++    if(!op.slices.empty()) {
++        auto& s=op.slices.back();
++        if(s.wire_bit+s.width==wire && s.value_bit+s.width==value && s.width<64) {
++            ++s.width;return;
++        }
++    }
++    op.slices.push_back({static_cast<std::uint16_t>(wire),1,static_cast<std::uint8_t>(value)});
++}
++inline void finish(ImportResult& out, const ImportOptions& opt,
++                   std::string_view external, bool source_order_available) {
++    auto& p=out.profile;
++    ensure_count(p.forms.size(),opt);
++    if(opt.overlap_policy==OverlapPolicy::preserve_source_order && !source_order_available)
++        throw std::invalid_argument("source-order compatibility is only supported for ArchML");
++    std::vector<bool> conflicts(p.forms.size(),false);
++    std::size_t pairs=0;
++    // Compare normalized wire predicates, including feature/mode conditions.
++    // Demote all potentially conflicting forms in the default strict policy.
++    for(std::size_t i=0;i<p.forms.size();++i){
++        auto& a=p.forms[i];
++        if(a.availability!=Availability::codec)continue;
++        for(std::size_t j=i+1;j<p.forms.size();++j){
++            auto& b=p.forms[j];
++            if(b.availability!=Availability::codec)continue;
++            if(++pairs>1000000)throw std::invalid_argument("import overlap-pair budget exceeded");
++            bool compatible=true;
++            for(std::size_t k=0;k<std::min(a.fixed.size(),b.fixed.size());++k)
++                if(((a.fixed[k]^b.fixed[k])&a.mask[k]&b.mask[k])!=0){compatible=false;break;}
++            if(compatible&&may_overlap(p,a,b)){
++                conflicts[i]=conflicts[j]=true;
++                if(opt.overlap_policy==OverlapPolicy::preserve_source_order)
++                    out.notes.push_back({b.id,"source-order-overlap","ArchML source precedence: "+a.id+" before "+b.id});
++                else
++                    out.notes.push_back({b.id,"ambiguous-wire","may overlap "+a.id+"; both retained as unavailable"});
++            }
++        }
++    }
++    if(opt.overlap_policy==OverlapPolicy::preserve_source_order) {
++        for(std::size_t i=0;i<p.forms.size();++i)
++            if(conflicts[i])p.forms[i].priority=static_cast<std::int32_t>(p.forms.size()-i);
++    } else {
++        for(std::size_t i=0;i<p.forms.size();++i)
++            if(conflicts[i])unavailable(out,p.forms[i],"potential overlapping wire predicates; explicit disambiguation required",
++                                      std::string(external));
++    }
++    std::size_t max=1;
++    for(const auto& f:p.forms)
++        if(f.availability==Availability::codec)max=std::max(max,maximum_length(f));
++    p.max_bytes=static_cast<std::uint16_t>(max);
++    auto diagnostics=validate(p);
++    if(!diagnostics.ok()) {
++        std::string error="imported EDIR model invalid";
++        for(const auto& d:diagnostics.diagnostics)
++            if(d.severity==Diagnostic::Severity::error)error+="\n"+d.code+" "+d.subject+": "+d.message;
++        throw std::invalid_argument(error);
++    }
++}
++} // namespace edir::adapters::detail
+diff --git a/novostone/EDIR/adapters/simple_isa.cpp b/novostone/EDIR/adapters/simple_isa.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..d170ca2ec862a37b113586a5d1c887c2b510fb7c
+--- /dev/null
++++ b/novostone/EDIR/adapters/simple_isa.cpp
+@@ -0,0 +1,275 @@
++#include "internal.hpp"
++#include <simple_isa.hpp>
++
++namespace edir::adapters {
++namespace si=qarch::simple_isa;
++namespace {
++using detail::mask;
++unsigned width(si::Width w) {
++    switch(w){
++    case si::Width::bits16:return 16;
++    case si::Width::bits32:return 32;
++    case si::Width::bits48:return 48;
++    case si::Width::bits64:return 64;
++    default:throw std::invalid_argument("not a fixed-width field encoding");
++    }
++}
++std::string bank_name(const si::ISA& isa,const si::Operation& op,std::string_view name,std::string_view kind){
++    if(isa.name=="aarch64"&&kind=="GPR")
++        return std::ranges::find(op.stack_operands,name)!=op.stack_operands.end()?"GPR.sp":"GPR.zr";
++    if(isa.name=="m68k"&&kind=="GPR" &&
++       (op.name=="move_l"||op.name=="add_l"||op.name=="sub_l"))return "GPR.data";
++    return std::string(kind);
++}
++bool in_bank(std::string_view bank,const si::Register& r){
++    if(bank=="GPR.sp")return r.regclass=="GPR"&&(r.number!=31||r.name=="sp");
++    if(bank=="GPR.zr")return r.regclass=="GPR"&&(r.number!=31||r.name!="sp");
++    if(bank=="GPR.data")return r.regclass=="GPR"&&r.name.starts_with("d");
++    return bank==r.regclass;
++}
++void banks(ImportResult& out,const si::ISA& isa){
++    std::set<std::string> names;
++    for(const auto& [unused,r]:isa.registers)names.insert(r.regclass);
++    if(isa.name=="aarch64"){names.erase("GPR");names.insert("GPR.sp");names.insert("GPR.zr");}
++    if(isa.name=="m68k")names.insert("GPR.data");
++    for(const auto& bank:names){
++        std::map<unsigned,Register> canonical;
++        for(const auto& [name,r]:isa.registers){
++            if(!in_bank(bank,r))continue;
++            if(r.width>UINT16_MAX)throw std::invalid_argument("register width exceeds EDIR");
++            auto [it,ok]=canonical.emplace(r.number,Register{name,bank,r.number,static_cast<std::uint16_t>(r.width),{}});
++            // These are numeric encoding aliases in the .isa contract,
++            // not a claim that the architectural views have equal semantics.
++            // Prefer a wider named view so A64 xN remains canonical.
++            if(!ok){
++                if(it->second.bits<r.width){it->second.aliases.push_back(it->second.name);it->second.name=name;it->second.bits=static_cast<std::uint16_t>(r.width);}
++                else it->second.aliases.push_back(name);
++            }
++            for(const auto& [alias,target]:isa.aliases)if(target==name)
++                it->second.aliases.push_back(alias);
++        }
++        for(auto& [unused,reg]:canonical){
++            std::sort(reg.aliases.begin(),reg.aliases.end());
++            reg.aliases.erase(std::unique(reg.aliases.begin(),reg.aliases.end()),reg.aliases.end());
++            out.profile.registers.push_back(std::move(reg));
++        }
++    }
++}
++Operand make_op(const Profile& p,const si::ISA& isa,const si::Operation& f,
++                const std::string& name,const std::string& kind,unsigned bits,
++                bool signedness,std::uint64_t scale=1){
++    if(!bits||bits>64)throw std::invalid_argument("invalid source operand width");
++    Operand op;
++    op.name=name;op.width=static_cast<std::uint8_t>(bits);op.is_signed=signedness;op.scale=scale;
++    if(kind=="GPR"||kind=="FPR"){
++        if(signedness||scale!=1)throw std::invalid_argument("non-identity register field");
++        op.kind=OperandKind::reg;op.register_bank=bank_name(isa,f,name,kind);
++        for(const auto& r:p.registers)if(r.bank==op.register_bank&&r.encoding<=mask(bits))op.allowed.push_back(r.encoding);
++        if(op.allowed.empty())throw std::invalid_argument("register bank has no encodable values");
++    }else if(kind=="rel")op.kind=OperandKind::relative;
++    else if(kind=="mem")throw std::invalid_argument("memory expression requires contextual codec");
++    return op;
++}
++void emit_field(Form& form,Operand& operand,unsigned nbits,ByteOrder order){
++    const auto at=static_cast<unsigned>(form.fixed.size())*8u;
++    detail::append(form.fixed,0,nbits/8,order);
++    form.mask.insert(form.mask.end(),nbits/8,255);
++    for(unsigned bit=0;bit<nbits;++bit) {
++        const auto wire=order==ByteOrder::little?bit:(nbits/8-1-bit/8)*8+bit%8;
++        detail::bitmaps(form,operand,at+wire,bit);
++    }
++}
++void fixed(Form& f,const Profile& p,const si::ISA& isa,const si::Operation& op,const si::Encoding& enc){
++    const auto bits=width(enc.width);
++    detail::append(f.fixed,enc.base,bits/8,p.byte_order);f.mask=Bytes(f.fixed.size(),255);
++    for(const auto& [name,kind]:op.operands){
++        std::uint64_t cover=0;
++        for(const auto& field:enc.fields)if(field.source==name){
++            auto raw=mask(field.bits)<<field.source_low;
++            if(cover&raw)throw std::invalid_argument("duplicate source bit");
++            cover|=raw;
++        }
++        if(!cover)throw std::invalid_argument("unencoded logical operand "+name);
++        const auto low=static_cast<unsigned>(std::countr_zero(cover));
++        const auto used=static_cast<unsigned>(64-std::countl_zero(cover))-low;
++        if((cover>>low)!=mask(used)||low>=63)throw std::invalid_argument("noncontiguous source value field");
++        const auto scale=std::uint64_t{1}<<low;
++        const auto align=si::detail::directive(enc,"alignment");
++        if(kind=="imm"||kind=="rel"){
++            const auto constraint=align.empty()?std::uint64_t{1}:si::detail::number(align);
++            if(constraint!=scale)throw std::invalid_argument("source alignment does not exactly justify omitted bits");
++        }
++        const bool sign=(kind=="imm"||kind=="rel")&&si::detail::directive(enc,"signed")=="1";
++        auto operand=make_op(p,isa,op,name,kind,used,sign,scale);
++        for(const auto& field:enc.fields)if(field.source==name)
++            for(unsigned bit=0;bit<field.bits;++bit){
++                const auto n=field.low+bit;
++                const auto wire=p.byte_order==ByteOrder::little?n:(bits/8-1-n/8)*8+n%8;
++                detail::bitmaps(f,operand,wire,field.source_low+bit-low);
++            }
++        f.operands.push_back(std::move(operand));
++    }
++}
++Bytes leb_constant(std::uint64_t n,bool sign){
++    Bytes out;
++    if(!sign)do{
++        auto b=static_cast<std::uint8_t>(n&127);n>>=7;out.push_back(static_cast<std::uint8_t>(b|(n?128:0)));
++    }while(n);else{
++        auto sn=std::bit_cast<std::int64_t>(n);
++        for(;;){
++            auto b=static_cast<std::uint8_t>(sn&127);
++            sn=sn/128-(sn<0&&sn%128!=0?1:0);
++            const bool more=!((sn==0&&!(b&64))||(sn==-1&&(b&64)));
++            out.push_back(static_cast<std::uint8_t>(b|(more?128:0)));if(!more)break;
++        }
++    }
++    return out;
++}
++void stream(Form& f,const Profile& p,const si::ISA& isa,const si::Operation& op,const si::Encoding& enc){
++    const auto seq=si::detail::directive(enc,"sequence");
++    const auto limit=si::detail::small(si::detail::directive(enc,"leb_bits","64"));
++    std::map<std::string,Operand> fixed_ops;
++    std::vector<std::string> tail_order;
++    bool seen_tail=false;
++    for(std::size_t pos=0;pos<seq.size();){
++        auto a=seq.find('(',pos),b=seq.find(')',a);
++        const auto type=seq.substr(pos,a-pos),arg=seq.substr(a+1,b-a-1);
++        pos=b+1;if(pos<seq.size())++pos;
++        auto found=std::find_if(op.operands.begin(),op.operands.end(),[&](const auto& pair){return pair.first==arg;});
++        const bool is_leb=type=="uleb"||type=="sleb";
++        const bool variable=found!=op.operands.end();
++        if(variable){
++            if(fixed_ops.contains(arg))throw std::invalid_argument("stream repeats an operand");
++            const auto bits=type=="byte"?8u:type=="word"?32u:limit;
++            auto operand=make_op(p,isa,op,arg,found->second,bits,type=="sleb");
++            if(is_leb){
++                seen_tail=true;operand.encoding=type=="sleb"?OperandEncoding::sleb:OperandEncoding::uleb;
++                tail_order.push_back(arg);
++            }else{
++                if(seen_tail)throw std::invalid_argument("fixed field after variable stream tail");
++                emit_field(f,operand,bits,p.byte_order);
++            }
++            fixed_ops.emplace(arg,std::move(operand));
++        }else{
++            if(seen_tail)throw std::invalid_argument("constant after variable stream tail");
++            const auto n=si::detail::number(arg);Bytes bytes;
++            if(is_leb){
++                si::detail::check_fit(si::Value(n),limit,type=="sleb",arg);
++                bytes=leb_constant(n,type=="sleb");
++            }else {
++                unsigned size=type=="byte"?1:4;
++                si::detail::check_fit(si::Value(n),size*8,false,arg);detail::append(bytes,n,size,p.byte_order);
++            }
++            f.fixed.insert(f.fixed.end(),bytes.begin(),bytes.end());f.mask.insert(f.mask.end(),bytes.size(),255);
++        }
++    }
++    std::vector<std::string> declared_tails;
++    for(const auto& [name,kind]:op.operands){
++        auto found=fixed_ops.find(name);
++        if(found==fixed_ops.end())throw std::invalid_argument("unencoded stream operand "+name);
++        if(found->second.encoding!=OperandEncoding::bits)declared_tails.push_back(name);
++        f.operands.push_back(std::move(found->second));
++    }
++    if(tail_order!=declared_tails)throw std::invalid_argument("stream tail order differs from declared operand order");
++}
++void x86(Form& f,const Profile& p,const si::ISA& isa,const si::Operation& op,const si::Encoding& enc){
++    const auto modrm=si::detail::directive(enc,"modrm");
++    const auto opreg=si::detail::directive(enc,"opreg");
++    const bool rex_w=si::detail::directive(enc,"rex_w")=="1";
++    if(!modrm.empty()&&!opreg.empty())throw std::invalid_argument("combined opcode/register and ModR/M requires context");
++    if(auto pref=si::detail::directive(enc,"prefix");!pref.empty())
++        for(auto s:si::detail::split(pref,','))f.fixed.push_back(static_cast<std::uint8_t>(si::detail::number(s)));
++    const auto rex_at=static_cast<unsigned>(f.fixed.size())*8;
++    if(rex_w)f.fixed.push_back(0x48);
++    const auto opcode=si::detail::number(si::detail::directive(enc,"opcode"));
++    if(!opreg.empty()&&(!rex_w||(opcode&7u)))throw std::invalid_argument("variable REX/opcode-register encoding requires context");
++    const unsigned op_bytes=opcode>0xffffff?4:opcode>0xffff?3:opcode>255?2:1;
++    detail::append(f.fixed,opcode,op_bytes,ByteOrder::big);
++    const auto op_at=(static_cast<unsigned>(f.fixed.size())-1)*8;
++    const auto mod_at=static_cast<unsigned>(f.fixed.size())*8;
++    if(!modrm.empty()){
++        if(!rex_w)throw std::invalid_argument("variable REX/ModR/M encoding requires context");
++        f.fixed.push_back(0xc0);
++    }
++    f.mask=Bytes(f.fixed.size(),255);
++    std::map<std::string,Operand> operands;
++    auto create=[&](const std::string& n,unsigned bits,bool sign){
++        if(operands.contains(n))throw std::invalid_argument("multiple wire sources for operand "+n);
++        const auto k=si::detail::kind_of(op,n);
++        if(k.empty())throw std::invalid_argument("unknown source operand");
++        return make_op(p,isa,op,n,k,bits,sign);
++    };
++    if(!opreg.empty()){
++        auto operand=create(opreg,4,false);
++        for(unsigned b=0;b<3;++b)detail::bitmaps(f,operand,op_at+b,b);
++        detail::bitmaps(f,operand,rex_at,3);
++        operands.emplace(opreg,std::move(operand));
++    }
++    if(!modrm.empty()){
++        auto names=si::detail::split(modrm,',');
++        if(names.size()!=2||names[0]==names[1])throw std::invalid_argument("repeated ModR/M source");
++        const bool selector=si::detail::kind_of(op,names[0])=="imm";
++        auto reg=create(names[0],selector?3:4,false);
++        if(selector)reg.kind=OperandKind::selector;
++        auto rm=create(names[1],4,false);
++        for(unsigned b=0;b<3;++b){detail::bitmaps(f,reg,mod_at+3+b,b);detail::bitmaps(f,rm,mod_at+b,b);}
++        if(!selector)detail::bitmaps(f,reg,rex_at+2,3);
++        detail::bitmaps(f,rm,rex_at,3);
++        operands.emplace(names[0],std::move(reg));operands.emplace(names[1],std::move(rm));
++    }
++    auto immediate=[&](const std::string& n,unsigned bits){
++        auto operand=create(n,bits,true);
++        if(operand.kind==OperandKind::relative)
++            operand.relocation=Relocation{"x86.pc-relative-"+std::to_string(bits),true,true,0};
++        emit_field(f,operand,bits,ByteOrder::little);
++        operands.emplace(n,std::move(operand));
++    };
++    for(const auto& [key,v]:enc.directives)
++        if(auto size=si::detail::immediate_size(key))immediate(v,size*8);
++    if(const auto rel=si::detail::directive(enc,"rel32");!rel.empty())immediate(rel,32);
++    for(const auto& [name,unused]:op.operands){
++        auto found=operands.find(name);
++        if(found==operands.end())throw std::invalid_argument("unencoded x86 operand "+name);
++        f.operands.push_back(std::move(found->second));
++    }
++}
++}
++ImportResult import_simple_isa(const std::filesystem::path& path,ImportOptions options){
++    ImportResult out;out.source_metadata=detail::read(path,options);
++    const auto isa=si::parse(out.source_metadata);
++    detail::ensure_count(isa.operations.size(),options);
++    auto& p=out.profile;p.name=isa.name;p.architecture=isa.name;
++    p.byte_order=isa.endian=="big"?ByteOrder::big:ByteOrder::little;
++    banks(out,isa);
++    for(const auto& [id,op]:isa.operations){
++        const auto& enc=isa.encodings.at(op.encoding);
++        Form f;f.id=id;f.mnemonic=detail::mnemonic(op.syntax,id);f.syntax=op.syntax;
++        f.provenance=path.filename().string()+":"+enc.name;
++        if(!op.category.empty())detail::add_effect(f,"category."+op.category);
++        if(enc.width==si::Width::text){
++            detail::unavailable(out,f,"SimpleISA text-only operation","",Availability::metadata_only);
++        }else{
++            try{
++                if(enc.width==si::Width::stream)stream(f,p,isa,op,enc);
++                else if(enc.width==si::Width::variable)x86(f,p,isa,op,enc);
++                else fixed(f,p,isa,op,enc);
++                if(f.fixed.empty()||f.fixed.size()>max_instruction_bytes)
++                    throw std::invalid_argument("unsupported or overlong fixed prefix");
++            }catch(const std::exception& e){
++                f.operands.clear();detail::unavailable(out,f,e.what(),"sandstone.simple_isa");
++            }
++        }
++        // Unavailable records still preserve the source operand inventory,
++        // with widths marked as unknown (generic 64-bit metadata placeholders).
++        if(f.availability!=Availability::codec&&f.operands.empty())
++            for(const auto& [name,kind]:op.operands){
++                Operand o;o.name=name;o.width=64;
++                o.kind=kind=="rel"?OperandKind::relative:kind=="mem"?OperandKind::memory_component:OperandKind::selector;
++                f.operands.push_back(std::move(o));
++            }
++        p.forms.push_back(std::move(f));
++    }
++    detail::finish(out,options,"sandstone.simple_isa",false);
++    return out;
++}
++}
+diff --git a/novostone/EDIR/docs/SANDSTONE-ADAPTERS.md b/novostone/EDIR/docs/SANDSTONE-ADAPTERS.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..d95018005c8ac1c131e827c5efdfd7b7de2fc060
+--- /dev/null
++++ b/novostone/EDIR/docs/SANDSTONE-ADAPTERS.md
+@@ -0,0 +1,122 @@
++# Sandstone profile adapters
++
++The optional `Novostone::EDIRAdapters` library imports actual validated
++Sandstone ArchML and SimpleISA profiles. Public code includes
++`<edir/adapters.hpp>`; the Sandstone Scheme and DSLtk implementation
++dependencies remain private to the adapter library. A generated DSymspec C
++catalog can also be inspected. None of the adapters writes machine code for an
++unsupported form or silently substitutes an unrelated architecture.
++
++```cpp
++#include <edir/adapters.hpp>
++#include <edir/codec.hpp>
++#include <edir/serialization.hpp>
++#include <array>
++using namespace edir;
++auto imported = adapters::import_archml("sandstone/archml/stdspec/riscv64.am");
++// This source declares multiple modes. Choose user explicitly.
++Context ctx; ctx.mode = "user";
++Codec codec(imported.profile, ctx);
++auto result = codec.encode("add", std::array<std::uint64_t,3>{1,2,3});
++save_profile("riscv64.edir.json", imported.profile);
++```
++
++The optional executable uses the same API:
++
++```sh
++edir-import archml sandstone/archml/stdspec/riscv64.am rv64.json
++edir-import isa sandstone/isa/wasm.isa wasm.edir --binary
++edir-import archml sandstone/archml/stdspec/amd64.am x86.json --source-order
++```
++
++## Availability and ambiguity
++
++- **codec:** exact declarative EDIR wire mapping, subject to operand, feature
++  and mode constraints and the codec's round-trip admission policy.
++- **external:** the upstream representation may have forward encoding, but
++  it needs an explicit inverse/contextual provider or ambiguity resolution.
++  Provider identifiers `sandstone.archml`, `sandstone.simple_isa`, and
++  `sandstone.dsymspec` are descriptive, not dynamically loaded plugins.
++- **metadata_only:** text/IR operations or records with no executable encoding.
++  No native bytes are fabricated.
++
++Default import does not assign arbitrary decode priorities. When wire
++patterns may overlap under a common mode/feature assignment, both become
++unavailable with machine-readable notes. The original source document or
++inventory is retained in `ImportResult::source_metadata`. A separate explicit
++ArchML compatibility policy `preserve_source_order` reproduces the upstream
++precedence by assigning distinct decode priorities to conflicting forms;
++this is compatibility, not proof that the forms are architectural aliases.
++Mnemonic encoding still rejects unresolved equally ranked choices. SimpleISA
++has no upstream decode-order contract, so this policy is rejected there.
++
++### ArchML
++
++Sandstone's actual `Document::parse` with literal validated Scheme data is
++used. No arbitrary `parse_scheme` evaluation is invoked. Concrete forms
++retain exact zero/mask and bit slices, signedness/scaling, register class
++encoding constraints and excludes, feature dependency closure, modes,
++default features, effects, assembly syntax and source provenance. The
++complete upstream ArchML document (including nonencoding semantic/ABI
++metadata) remains a separate string in the import result. EDIR does not
++execute P-code, infer relocation formulas that were not declared per
++operand, or claim to implement arbitrary ArchML metadata predicates.
++Distinct register views in a class with indistinguishable encodings remain
++unavailable if their backing/storage semantics cannot be represented.
++
++### SimpleISA
++
++Uses Sandstone's actual C++ parser and encodings. Fixed widths are mapped
++into wire coordinates, including reversed byte ordering on big-endian
++profiles. Source bit permutations and low-zero gaps with exact matching
++power-of-two alignment become EDIR slices and scale. Source register
++restrictions are applied to the numeric encoding domain; numeric spelling
++aliases do **not** establish semantic equivalence of architectural views.
++Supported stream forms have fixed byte/word prefix fields followed by
++canonical LEB128 operands in declaration order. The upstream source
++inventory is a catalog of selected forms, not a complete ISA specification
++or module grammar. For AMD64, the model admits fixed opcode/prefix/immediate
++forms and fixed REX.W register-direct ModR/M or opcode-register forms,
++including trailing fixed PC-relative x86 fixups. Dynamic REX presence and
++memory ModR/M-SIB/displacement recipes are explicitly external. No inverse
++is synthesized for arbitrary forward recipes. Other architecture relative
++operands retain their displacement kind and scaling, not guessed PC
++bias/relocation rules.
++
++### DSymspec
++
++Include Sandstone's generated C catalog (.i) with `DSymspec.h`:
++
++```cpp
++#include <edir/adapters.hpp>
++#include "riscv64.i"
++auto inventory = edir::adapters::import_dsymspec(dsymspec_riscv64);
++```
++
++The descriptor must be a trusted valid native object. The adapter retains
++individual form IDs (including overloads), mnemonic and source declaration
++identity, declared features and required feature names, register catalog
++encoding aliases and forward recipe binding names where available. The
++catalog is not executed. The current generated standard library consists
++of forward recipes, not validated inverses, and all those forms remain
++external (or metadata-only when the recipe is absent/unsupported).
++The source_metadata field contains a declaration inventory. No executable
++forward recipe is misrepresented as a bidirectional codec.
++
++## Verification
++
++The native integration test imports all 23 shipped ArchML and all 23
++SimpleISA architecture profiles, constructs real EDIR codecs, and compares
++representative successful encodings byte-for-byte against the corresponding
++actual Sandstone implementations, with exact EDIR decode/re-encode checks.
++A separately generated real DSymspec RISC-V catalog uses the native adapter.
++The CMake test generates this .i via the real LLSynth Perl and DSymspec Python
++compilers when available. Coverage is explicitly reported; the test does
++not claim exhaustive ISA conformance or that every externally marked form
++is invertible. Strict ArchML import admits 754 concrete forms, marks ten
++ambiguous forms unavailable, and retains 23 text/IR records. Explicit
++ArchML compatibility admits 764 concrete descriptions, 760 representative
++successful encodings matching upstream. SimpleISA admits 2,863 concrete
++forms tested against its actual encoder, marks 427 unavailable and retains
++107 text-only records. Generated RISC-V DSymspec has 1,740 forward-only
++forms, none claimed to have a built-in EDIR inverse.
+diff --git a/novostone/EDIR/include/edir/adapters.hpp b/novostone/EDIR/include/edir/adapters.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..027bb3cbab3e51cbe2eeb4978bd2d9dca5abf0ff
+--- /dev/null
++++ b/novostone/EDIR/include/edir/adapters.hpp
+@@ -0,0 +1,47 @@
++#ifndef NOVOSTONE_EDIR_ADAPTERS_HPP
++#define NOVOSTONE_EDIR_ADAPTERS_HPP
++#include <edir/model.hpp>
++#include <filesystem>
++
++// This is the actual C struct tag in Sandstone's DSymspec.h. Consumers using
++// this adapter supply an existing generated catalog; no Lua is executed here.
++struct dsymspec_target;
++
++namespace edir::adapters {
++enum class OverlapPolicy {
++    reject_ambiguous,       // retain conflicting forms as unavailable records
++    preserve_source_order   // explicit ArchML compatibility, not an ISA proof
++};
++struct ImportOptions {
++    OverlapPolicy overlap_policy=OverlapPolicy::reject_ambiguous;
++    std::size_t max_source_bytes=16u*1024u*1024u;
++    std::size_t max_forms=16384;
++};
++struct ImportNote {
++    std::string form_id,code,message;
++};
++struct ImportResult {
++    Profile profile;
++    std::vector<ImportNote> notes;
++    // Canonical upstream document for ArchML, original source for SimpleISA,
++    // textual inventory of DSymspec declarations. Not interpreted by EDIR.
++    std::string source_metadata;
++    std::size_t codec_count() const noexcept;
++    std::size_t external_count() const noexcept;
++    std::size_t metadata_count() const noexcept;
++};
++
++// Loads a literal ArchML document with Sandstone's actual validated parser.
++// Never evaluates trusted-Scheme expansion code. Numeric bit coordinates,
++// width, signedness, scale, class/fixed restrictions and mode features
++// retain their upstream meaning. No claim of full architectural coverage.
++ImportResult import_archml(const std::filesystem::path&, ImportOptions={});
++// Uses the actual SimpleISA parser. Fixed fields and representable
++// canonical streams are admitted; non-invertible recipes are catalogued.
++ImportResult import_simple_isa(const std::filesystem::path&, ImportOptions={});
++// Imports declared forms (or the encoder catalog if no forms were declared)
++// as explicit external/metadata-only records. A forward recipe is not a
++// bidirectional decoding rule. The caller owns the generated descriptor.
++ImportResult import_dsymspec(const ::dsymspec_target&, ImportOptions={});
++} // namespace edir::adapters
++#endif
+diff --git a/novostone/EDIR/tests/adapters.cpp b/novostone/EDIR/tests/adapters.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..8c88197ab34e75a12a550c890cf5c17bc5e5ccad
+--- /dev/null
++++ b/novostone/EDIR/tests/adapters.cpp
+@@ -0,0 +1,139 @@
++#include <edir/adapters.hpp>
++#include <edir/codec.hpp>
++#include <ArchML.hpp>
++#include <simple_isa.hpp>
++#include <DSymspec.h>
++#ifdef EDIR_TEST_REAL_DSYMSPEC
++#include "riscv64.i"
++#endif
++#include <cassert>
++#include <bit>
++#include <iostream>
++#include <algorithm>
++#include <filesystem>
++
++using namespace edir;
++namespace a=edir::adapters;
++namespace si=qarch::simple_isa;
++namespace ar=sandstone::archml;
++namespace fs=std::filesystem;
++static std::uint64_t sample(const Profile& p,const Operand& o){
++    auto valid=[&](std::uint64_t v){std::uint64_t raw{};return pack_operand(p,o,v,raw);};
++    if(o.constant&&valid(*o.constant))return *o.constant;
++    for(auto n:o.allowed)if(valid(n))return n;
++    for(auto n:{std::uint64_t{0},o.scale,0-o.scale,std::uint64_t{1}})if(valid(n))return n;
++    for(unsigned n=2;n<100;n++)if(n<=UINT64_MAX/o.scale&&valid(n*o.scale))return n*o.scale;
++    throw std::invalid_argument("could not choose sample for "+o.name);
++}
++static Context all_context(const Profile& p){
++    Context c;c.use_defaults=false;
++    if(!p.modes.empty())c.mode=p.modes.front();
++    for(const auto& f:p.features)c.features.push_back(f.name);
++    return c;
++}
++static std::vector<std::uint64_t> sample_values(const Profile& p,const Form& f){
++    std::vector<std::uint64_t> values;for(const auto& o:f.operands)values.push_back(sample(p,o));return values;
++}
++static bool compare(const Codec& codec,const Form& f,const EncodeResult& encoded){
++    if(!encoded){
++        // The core can reject a shorter/alias/shadowed form when the bytes
++        // cannot decode uniquely. The import must never claim a false match.
++        if(encoded.status!=Status::ambiguous&&encoded.status!=Status::reserved&&encoded.status!=Status::unsupported&&encoded.status!=Status::need_more){
++            std::cerr<<f.id<<": encode status "<<status_name(encoded.status)<<" "<<encoded.message<<"\n";
++            return false;
++        }
++        return true;
++    }
++    auto d=codec.decode(encoded.bytes);
++    return d&&d.form_id==f.id&&d.original==encoded.bytes&&
++        codec.encode_exact(d)&&codec.encode_exact(d).bytes==encoded.bytes;
++}
++int main(int argc,char** argv){
++    if(argc!=3)return 2;
++    std::size_t arch_profiles=0,arch_codec=0,arch_external=0,arch_meta=0,arch_reference=0;
++    std::size_t strict_codec=0, strict_external=0;
++    int failures=0;
++    for(const auto& ent:fs::directory_iterator(argv[1])){
++        if(ent.path().extension()!=".am"||ent.path().stem()=="banks")continue;
++        try{
++            const auto native=ar::Document::load(ent.path().string());
++            auto strict=a::import_archml(ent.path());
++            auto compatibility=a::import_archml(ent.path(),{a::OverlapPolicy::preserve_source_order});
++            assert(strict.profile.forms.size()==native.instructions().size());
++            assert(compatibility.profile.forms.size()==native.instructions().size());
++            assert(validate(strict.profile).ok()&&validate(compatibility.profile).ok());
++            strict_codec+=strict.codec_count();strict_external+=strict.external_count();
++            arch_codec+=compatibility.codec_count();arch_external+=compatibility.external_count();arch_meta+=compatibility.metadata_count();
++            const auto ctx=all_context(compatibility.profile);
++            Codec codec(compatibility.profile,ctx);
++            for(const auto& f:codec.profile().forms){
++                if(f.availability!=Availability::codec||!active(f,codec.context()))continue;
++                auto vals=sample_values(codec.profile(),f);
++                auto encoded=codec.encode(f.id,vals);
++                if(!compare(codec,f,encoded)){std::cerr<<"inconsistent ArchML "<<codec.profile().name<<" "<<f.id<<"\n";++failures;continue;}
++                if(encoded){
++                    if(native.encode(f.id,vals)!=encoded.bytes){std::cerr<<"ArchML bytes differ: "<<f.id<<"\n";++failures;}
++                    ++arch_reference;
++                }
++            }
++            ++arch_profiles;
++        }catch(const std::exception& e){std::cerr<<"ArchML "<<ent.path().filename()<<": "<<e.what()<<"\n";++failures;}
++    }
++    std::cout<<"ArchML profiles="<<arch_profiles<<" strict_codec="<<strict_codec<<" strict_external="<<strict_external
++             <<" compatibility_codec="<<arch_codec<<" compatibility_external="<<arch_external<<" metadata="<<arch_meta
++             <<" reference_encodings="<<arch_reference<<"\n";
++    std::size_t isa_profiles=0,isa_codec=0,isa_external=0,isa_meta=0,isa_reference=0;
++    for(const auto& [unused,path]:si::available(argv[2])){
++        try{
++            const auto native=si::load_file(path);
++            auto result=a::import_simple_isa(path);
++            assert(result.profile.forms.size()==native.operations.size());
++            assert(validate(result.profile).ok());
++            isa_codec+=result.codec_count();isa_external+=result.external_count();isa_meta+=result.metadata_count();
++            Codec codec(result.profile);
++            for(const auto& f:codec.profile().forms){
++                if(f.availability!=Availability::codec)continue;
++                auto vals=sample_values(codec.profile(),f);
++                si::Operands args;
++                for(std::size_t i=0;i<f.operands.size();++i){
++                    const auto& o=f.operands[i];
++                    if(o.kind==OperandKind::reg){
++                        auto reg=std::find_if(codec.profile().registers.begin(),codec.profile().registers.end(),
++                            [&](const Register& r){return r.bank==o.register_bank&&r.encoding==vals[i];});
++                        assert(reg!=codec.profile().registers.end());
++                        args.emplace(o.name,reg->name);
++                    }else if(o.is_signed)args.emplace(o.name,std::bit_cast<std::int64_t>(vals[i]));
++                    else args.emplace(o.name,vals[i]);
++                }
++                auto encoded=codec.encode(f.id,vals);
++                if(!compare(codec,f,encoded)){std::cerr<<"inconsistent SimpleISA "<<codec.profile().name<<" "<<f.id<<"\n";++failures;continue;}
++                if(encoded){
++                    if(native.encode(f.id,args)!=encoded.bytes){std::cerr<<"SimpleISA bytes differ: "<<f.id<<"\n";++failures;}
++                    ++isa_reference;
++                }
++            }
++            ++isa_profiles;
++        }catch(const std::exception& e){std::cerr<<"SimpleISA "<<path.filename()<<": "<<e.what()<<"\n";++failures;}
++    }
++    std::cout<<"SimpleISA profiles="<<isa_profiles<<" codec="<<isa_codec<<" external="<<isa_external
++             <<" metadata="<<isa_meta<<" reference_encodings="<<isa_reference<<"\n";
++    // Independent golden signed LEB128 from the real SimpleISA Wasm profile.
++    auto wasm=a::import_simple_isa(fs::path(argv[2])/"wasm.isa");
++    Codec w(wasm.profile);
++    auto bytes=w.encode("i32_const",std::array<std::uint64_t,1>{std::uint64_t{0}-2});
++    assert(bytes&&bytes.bytes==Bytes({0x41,0x7e}));
++    auto d=w.decode(bytes.bytes);
++    assert(d&&d.operands==std::vector<std::uint64_t>{std::uint64_t{0}-2});
++#ifdef EDIR_TEST_REAL_DSYMSPEC
++    auto ds=a::import_dsymspec(dsymspec_riscv64);
++    assert(validate(ds.profile).ok()&&ds.codec_count()==0&&ds.external_count()+ds.metadata_count()>0);
++    std::cout<<"DSymspec generated riscv64 catalog: external="<<ds.external_count()
++             <<" metadata="<<ds.metadata_count()<<"\n";
++#else
++    dsymspec_decl decl{DSYMSPEC_DECL_FORM,"example",nullptr,nullptr};
++    dsymspec_target ds{"test",1,&decl};auto imported=a::import_dsymspec(ds);
++    assert(imported.metadata_count()==1&&imported.codec_count()==0);
++#endif
++    if(arch_profiles!=23||isa_profiles!=23||arch_reference<400||isa_reference<500)++failures;
++    if(failures){std::cerr<<failures<<" adapter regression failures\n";return 1;}
++}
+-- 
+2.56.1
+

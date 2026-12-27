@@ -659,7 +659,8 @@ public:
             std::uint64_t occupied = enc.base;
             for (const auto &f : enc.fields) {
                 if (!f.bits || f.bits > 64 || f.source_low > 63 || f.source_low + f.bits > 64 ||
-                    f.low + f.bits > width) throw ISAError(name + ": field exceeds width");
+                    f.low >= width || f.bits > width - f.low)
+                    throw ISAError(name + ": field exceeds width");
                 auto mask = detail::mask(f.bits) << f.low;
                 if (occupied & mask) throw ISAError(name + ": overlapping fields");
                 occupied |= mask;

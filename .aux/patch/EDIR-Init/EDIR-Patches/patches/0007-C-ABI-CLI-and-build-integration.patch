@@ -1,0 +1,1879 @@
+From e7d6d0504cbeeb289a249cf343edb75dff6f1ec0 Mon Sep 17 00:00:00 2001
+From: Libstone EDIR <edir@example.invalid>
+Date: Sun, 27 Dec 2026 10:52:43 +0200
+Subject: [PATCH 7/7] Integrate C11 ABI CLI tools installed SDK and Novostone
+ build
+
+---
+ novostone/CMakeLists.txt                      |   3 +
+ novostone/EDIR/CMakeLists.txt                 | 149 ++++++++
+ novostone/EDIR/README.md                      | 183 ++++++++++
+ novostone/EDIR/cmake/EDIRConfig.cmake.in      |   6 +
+ novostone/EDIR/docs/sdk.md                    | 169 +++++++++
+ .../installed-consumer/CMakeLists.txt         |  17 +
+ .../EDIR/examples/installed-consumer/main.c   |  27 ++
+ .../EDIR/examples/installed-consumer/main.cpp |  30 ++
+ novostone/EDIR/include/edir/EDIR.hpp          |   8 +
+ novostone/EDIR/include/edir/edir.h            | 186 ++++++++++
+ novostone/EDIR/src/c_api.cpp                  | 337 ++++++++++++++++++
+ novostone/EDIR/tests/c_api.c                  | 147 ++++++++
+ novostone/EDIR/tests/cli.py                   | 103 ++++++
+ novostone/EDIR/tools/edir.cpp                 | 329 +++++++++++++++++
+ novostone/README.md                           |  15 +-
+ novostone/cmake/NovostoneConfig.cmake.in      |   1 +
+ 16 files changed, 1707 insertions(+), 3 deletions(-)
+ create mode 100644 novostone/EDIR/CMakeLists.txt
+ create mode 100644 novostone/EDIR/README.md
+ create mode 100644 novostone/EDIR/cmake/EDIRConfig.cmake.in
+ create mode 100644 novostone/EDIR/docs/sdk.md
+ create mode 100644 novostone/EDIR/examples/installed-consumer/CMakeLists.txt
+ create mode 100644 novostone/EDIR/examples/installed-consumer/main.c
+ create mode 100644 novostone/EDIR/examples/installed-consumer/main.cpp
+ create mode 100644 novostone/EDIR/include/edir/EDIR.hpp
+ create mode 100644 novostone/EDIR/include/edir/edir.h
+ create mode 100644 novostone/EDIR/src/c_api.cpp
+ create mode 100644 novostone/EDIR/tests/c_api.c
+ create mode 100644 novostone/EDIR/tests/cli.py
+ create mode 100644 novostone/EDIR/tools/edir.cpp
+
+diff --git a/novostone/CMakeLists.txt b/novostone/CMakeLists.txt
+index 3d901111fb4acdde7c73e4e43c063fcf836dfaca..44beb49b348d485b9d47104fbf29dd79afac5313 100644
+--- a/novostone/CMakeLists.txt
++++ b/novostone/CMakeLists.txt
+@@ -19,6 +19,9 @@ endif()
+ 
+ add_subdirectory(MLVM)
+ add_subdirectory(SequentIR)
++set(EDIR_BUILD_TESTS "${NOVOSTONE_BUILD_TESTS}")
++set(EDIR_BUILD_TOOLS "${NOVOSTONE_BUILD_TOOLS}")
++add_subdirectory(EDIR)
+ 
+ foreach(component IN ITEMS Datalog CCDB DatabaseBasedIR QueryBasedIR SpeculativeIR CostCC PCC ActionSemantics)
+   add_library(novostone_${component} ${component}/${component}.cpp)
+diff --git a/novostone/EDIR/CMakeLists.txt b/novostone/EDIR/CMakeLists.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..2c9e47d82840273484dfb824fc4295869ea580fe
+--- /dev/null
++++ b/novostone/EDIR/CMakeLists.txt
+@@ -0,0 +1,149 @@
++cmake_minimum_required(VERSION 3.20)
++project(EDIR VERSION 0.1.0 LANGUAGES C CXX)
++include(GNUInstallDirs)
++include(CMakePackageConfigHelpers)
++if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
++  include(CTest)
++endif()
++option(EDIR_BUILD_TESTS "Build EDIR regression tests" "${BUILD_TESTING}")
++option(EDIR_BUILD_TOOLS "Build EDIR CLI and reference profile tool" ON)
++option(EDIR_BUILD_VERIFY "Build bounded Weighstone verification SDK" ON)
++option(EDIR_BUILD_ADAPTERS "Build adapters for Sandstone architecture descriptions" ON)
++if(EDIR_BUILD_TESTS)
++  enable_testing()
++endif()
++get_filename_component(edir_repo "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
++function(edir_warnings target)
++  target_compile_options(${target} PRIVATE
++    $<$<COMPILE_LANG_AND_ID:C,MSVC>:/W4>
++    $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/W4>
++    $<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic>
++    $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic>)
++endfunction()
++function(edir_test name source)
++  add_executable(edir_test_${name} ${source})
++  target_link_libraries(edir_test_${name} PRIVATE Novostone::EDIR)
++  set_target_properties(edir_test_${name} PROPERTIES LINKER_LANGUAGE CXX)
++  target_compile_options(edir_test_${name} PRIVATE
++    $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
++  add_test(NAME edir.${name} COMMAND edir_test_${name})
++endfunction()
++
++add_library(novostone_EDIR src/model.cpp src/codec.cpp src/serialization.cpp
++  src/profile.cpp src/reference.cpp src/c_api.cpp)
++add_library(Novostone::EDIR ALIAS novostone_EDIR)
++set_target_properties(novostone_EDIR PROPERTIES
++  OUTPUT_NAME edir EXPORT_NAME EDIR VERSION "${PROJECT_VERSION}"
++  SOVERSION "${PROJECT_VERSION_MAJOR}" POSITION_INDEPENDENT_CODE ON
++  CXX_EXTENSIONS OFF WINDOWS_EXPORT_ALL_SYMBOLS ON)
++if(APPLE)
++  set_target_properties(novostone_EDIR PROPERTIES INSTALL_RPATH "@loader_path")
++elseif(UNIX)
++  set_target_properties(novostone_EDIR PROPERTIES INSTALL_RPATH "$ORIGIN")
++endif()
++target_compile_features(novostone_EDIR PUBLIC cxx_std_20)
++target_include_directories(novostone_EDIR PUBLIC
++  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
++  "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
++find_path(EDIR_JSON_INCLUDE nlohmann/json.hpp HINTS
++  "${edir_repo}/third_party/openaipp/third_party/nlohmann-json/single_include" REQUIRED)
++target_include_directories(novostone_EDIR SYSTEM PRIVATE "${EDIR_JSON_INCLUDE}")
++edir_warnings(novostone_EDIR)
++install(TARGETS novostone_EDIR EXPORT EDIRTargets
++  LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
++  ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
++  RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
++install(DIRECTORY include/edir DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
++
++if(EDIR_BUILD_VERIFY)
++  add_library(novostone_EDIRVerify src/verify.cpp)
++  add_library(Novostone::EDIRVerify ALIAS novostone_EDIRVerify)
++  set_target_properties(novostone_EDIRVerify PROPERTIES OUTPUT_NAME edir_verify
++    EXPORT_NAME EDIRVerify POSITION_INDEPENDENT_CODE ON CXX_EXTENSIONS OFF
++    WINDOWS_EXPORT_ALL_SYMBOLS ON)
++  if(APPLE)
++    set_target_properties(novostone_EDIRVerify PROPERTIES INSTALL_RPATH "@loader_path")
++  elseif(UNIX)
++    set_target_properties(novostone_EDIRVerify PROPERTIES INSTALL_RPATH "$ORIGIN")
++  endif()
++  target_link_libraries(novostone_EDIRVerify PUBLIC Novostone::EDIR)
++  target_include_directories(novostone_EDIRVerify SYSTEM PRIVATE
++    "${edir_repo}/weighstone/include" "${edir_repo}/third_party/boost/include")
++  edir_warnings(novostone_EDIRVerify)
++  install(TARGETS novostone_EDIRVerify EXPORT EDIRTargets
++    LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
++    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
++    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
++endif()
++if(EDIR_BUILD_ADAPTERS)
++  add_subdirectory(adapters)
++endif()
++
++if(EDIR_BUILD_TOOLS)
++  add_executable(edir_cli tools/edir.cpp)
++  target_link_libraries(edir_cli PRIVATE Novostone::EDIR)
++  set_target_properties(edir_cli PROPERTIES OUTPUT_NAME edir)
++  add_executable(edir_reference tools/edir_reference.cpp)
++  target_link_libraries(edir_reference PRIVATE Novostone::EDIR)
++  set_target_properties(edir_reference PROPERTIES OUTPUT_NAME edir-reference)
++  if(APPLE)
++    set_target_properties(edir_cli edir_reference PROPERTIES INSTALL_RPATH "@loader_path/../${CMAKE_INSTALL_LIBDIR}")
++  elseif(UNIX)
++    set_target_properties(edir_cli edir_reference PROPERTIES INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
++  endif()
++  install(TARGETS edir_cli edir_reference RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
++  if(EDIR_BUILD_VERIFY)
++    add_executable(edir_verify_cli tools/edir_verify.cpp)
++    target_link_libraries(edir_verify_cli PRIVATE Novostone::EDIRVerify)
++    set_target_properties(edir_verify_cli PROPERTIES OUTPUT_NAME edir-verify)
++    if(APPLE)
++      set_target_properties(edir_verify_cli PROPERTIES INSTALL_RPATH "@loader_path/../${CMAKE_INSTALL_LIBDIR}")
++    elseif(UNIX)
++      set_target_properties(edir_verify_cli PROPERTIES INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
++    endif()
++    install(TARGETS edir_verify_cli RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
++  endif()
++endif()
++if(EDIR_BUILD_TESTS)
++  enable_testing()
++  edir_test(model tests/model.cpp)
++  edir_test(codec tests/codec.cpp)
++  edir_test(serialization tests/serialization.cpp)
++  edir_test(reference tests/reference.cpp)
++  target_compile_definitions(edir_test_reference PRIVATE
++    EDIR_REFERENCE_PROFILE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/profiles")
++  edir_test(c_api tests/c_api.c)
++  target_compile_features(edir_test_c_api PRIVATE c_std_11)
++  if(EDIR_BUILD_VERIFY)
++    edir_test(verify tests/verify.cpp)
++    target_link_libraries(edir_test_verify PRIVATE Novostone::EDIRVerify)
++    if(EDIR_BUILD_TOOLS)
++      add_test(NAME edir.verify-cli COMMAND edir_verify_cli
++        "${CMAKE_CURRENT_SOURCE_DIR}/profiles/rv64-mini.edir.json" --form rv64.c.nop)
++      set_tests_properties(edir.verify-cli PROPERTIES PASS_REGULAR_EXPRESSION "verified")
++    endif()
++  endif()
++  if(EDIR_BUILD_TOOLS)
++    find_package(Python3 REQUIRED COMPONENTS Interpreter)
++    find_program(EDIR_GNU_AS as)
++    find_program(EDIR_GNU_OBJCOPY objcopy)
++    if(EDIR_GNU_AS AND EDIR_GNU_OBJCOPY AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
++      add_test(NAME edir.gnu-x86-goldens COMMAND Python3::Interpreter
++        "${CMAKE_CURRENT_SOURCE_DIR}/tests/gnu_x86.py" "${EDIR_GNU_AS}" "${EDIR_GNU_OBJCOPY}")
++    endif()
++    add_test(NAME edir.cli COMMAND Python3::Interpreter
++      "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.py" $<TARGET_FILE:edir_cli>)
++  endif()
++endif()
++install(DIRECTORY profiles/ DESTINATION "${CMAKE_INSTALL_DATADIR}/edir/profiles")
++install(DIRECTORY docs/ DESTINATION "${CMAKE_INSTALL_DATADIR}/edir/docs")
++install(DIRECTORY examples/ DESTINATION "${CMAKE_INSTALL_DATADIR}/edir/examples")
++install(FILES README.md DESTINATION "${CMAKE_INSTALL_DATADIR}/edir")
++set(edir_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/EDIR")
++configure_package_config_file(cmake/EDIRConfig.cmake.in EDIRConfig.cmake
++  INSTALL_DESTINATION "${edir_package_dir}")
++write_basic_package_version_file(EDIRConfigVersion.cmake
++  VERSION "${PROJECT_VERSION}" COMPATIBILITY SameMajorVersion)
++install(EXPORT EDIRTargets NAMESPACE Novostone:: DESTINATION "${edir_package_dir}")
++install(FILES "${CMAKE_CURRENT_BINARY_DIR}/EDIRConfig.cmake"
++  "${CMAKE_CURRENT_BINARY_DIR}/EDIRConfigVersion.cmake" DESTINATION "${edir_package_dir}")
+diff --git a/novostone/EDIR/README.md b/novostone/EDIR/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..030c142a4102bc10886276ec5ebb414b2c8fe1e9
+--- /dev/null
++++ b/novostone/EDIR/README.md
+@@ -0,0 +1,183 @@
++# EDIR — Encoding Description Intermediate Representation
++
++EDIR is a versioned, target-independent instruction-description IR intended
++as the normalized contract between Libstone architecture descriptions and
++machine-instruction codecs. It is not a compiler backend, assembler, linker,
++emulator, binary lifter, or the future GED provider engine. Its reference
++interpreter is useful for validating descriptors and consumers before
++integrating them into GED, SandAS, SandSLAB and ObjChain.
++
++## Architecture
++
++```text
++ArchML / Simple ISA / DSymspec / custom profile
++                  |
++           validated EDIR model
++                  |
++     profile overlay + machine context
++                  |
++             compiled codec
++       +----------+-----------+
++       |                      |
++  typed operands         wire bytes
++       |                      |
++     encode   <------->      decode
++       |                      |
++   bytes + fixups     form, operands, origin
++```
++
++The same declarative slices are used both ways. EDIR never attempts to
++invert arbitrary imperative encoding recipes. Imports retain explicitly
++unrepresentable forms as external or metadata-only records with a reason.
++
++## Build and installation
++
++```sh
++cmake -S novostone/EDIR -B build/edir -DEDIR_BUILD_TESTS=ON
++cmake --build build/edir
++ctest --test-dir build/edir --output-on-failure
++cmake --install build/edir --prefix /path/to/prefix
++```
++
++CMake 3.20+, a C11/C++20 compiler and the vendored nlohmann JSON header
++are needed. The optional Sandstone adapters use existing repository
++libraries/headers; the verification SDK uses Weighstone. For the leanest
++build, set `EDIR_BUILD_ADAPTERS=OFF` and `EDIR_BUILD_VERIFY=OFF`.
++`BUILD_SHARED_LIBS` selects static or shared core.
++
++Installed CMake clients:
++
++```cmake
++find_package(EDIR CONFIG REQUIRED)
++target_link_libraries(app PRIVATE Novostone::EDIR)
++# Optional: Novostone::EDIRVerify and Novostone::EDIRAdapters.
++```
++
++The aggregate Novostone project also adds the EDIR subdirectory. Full
++Novostone builds require its other independent components and dependencies.
++
++## C++ usage
++
++```cpp
++#include <edir/EDIR.hpp>
++#include <array>
++#include <cassert>
++
++int main() {
++    edir::Codec instruction_set(edir::reference_profile("rv64-mini"));
++    const std::array<std::uint64_t,3> operands{1, 2, 3};
++    auto encoded = instruction_set.encode("rv64.add", operands);
++    assert(encoded && encoded.bytes == edir::Bytes({0xb3,0x00,0x31,0x00}));
++    auto decoded = instruction_set.decode(encoded.bytes);
++    assert(decoded && decoded.consumed == 4);
++    assert(decoded.form_id == "rv64.add");
++    assert(instruction_set.encode_exact(decoded).bytes == encoded.bytes);
++}
++```
++
++The model, codec, serialization and composition APIs are independent and
++the C ABI uses opaque owning handles. See `include/edir/edir.h`,
++`include/edir/model.hpp`, and the SDK documentation under `docs/`.
++The `edir-reference` tool can materialize portable sample profiles:
++
++```sh
++build/edir/edir-reference --list
++build/edir/edir-reference rv64-mini my-rv64.edir.json
++build/edir/edir check my-rv64.edir.json
++```
++
++## Encoding semantics
++
++A profile is architecture plus explicit mode and feature configuration.
++Finite features imply/conflict with named features. Inheritance is a
++validated overlay that explicitly adds, removes or replaces records;
++it never silently inherits duplicate form IDs. The source schema version
++is separate from native-library version.
++
++Each codec form has a nonempty prefix of fixed and mask bytes. The fixed
++bits must match the mask; every other prefix bit must belong to exactly
++one operand slice. Slices map raw operand bits to wire bits, whose
++coordinate zero is the LSB of **the first byte**, independent of CPU
++endianness. Noncontiguous and big-endian fields can be split into slices.
++
++Operands describe a raw width, signedness and exact positive scale; their
++logical values are represented by uint64 bit patterns (negative values
++are sign-extended two's-complement). Register classes, constant operands,
++allowed and excluded exact values restrict the domain. ULEB128 and
++SLEB128 tails are concatenated in declaration order and must use the
++canonical minimal representation. Symbolic bitfield operands produce
++fixups with relocation kind, source expression, PC basis/bias, signedness,
++width, scale and wire slices. They do not execute or apply the relocation.
++
++A matching prefix is not sufficient for successful decoding: mode,
++feature, raw wire length and operand restrictions must also match.
++Ambiguous unranked forms are rejected during validation; explicit
++priorities can resolve overlapping patterns without depending on source
++order. Alias payloads must agree with the canonical form.
++
++The codec reports disjoint outcomes such as success, incomplete input
++(need_more with a required-length bound), invalid/reserved bytes,
++unsupported form, ambiguity, invalid operands and resource limit.
++It consumes precisely one instruction and preserves original bytes.
++When an explicit priority requires looking past that instruction to
++exclude a longer candidate, bounded lookahead is retained separately.
++Exact re-encoding verifies the original bytes and lookahead against the
++decoded claim and returns only consumed bytes. Re-decoding those bytes
++in isolation can still require the same lookahead. Canonical encoding is
++a distinct policy.
++
++## Scope
++
++The six miniature reference profiles exercise x86-64 register and
++immediate forms, RV64/C mixed-width and scattered displacement fields,
++AArch64, big-endian PowerPC, canonical Wasm LEB tails and split eBPF
++immediates. They are intentionally documented subsets, not architecture
++conformance claims. The importer coverage table reflects only forms
++that can be represented and checked. General dynamic x86 addressing,
++architecture-specific packet issue constraints, noncanonical preserved
++prefixes and arbitrary extension codecs require explicit additional
++descriptors/providers; unavailable forms are never given fabricated
++machine bytes.
++
++Structural validation and bounded proofs describe encoding constraints,
++not instruction behavior or correctness of emitted programs. The core
++does not execute bytes, load a native module, apply relocations, or
++perform architecture-specific simulation. See documentation for the
++precise verification verdicts and proof scope.
++
++## SDK examples and inspection
++
++The installed consumer example under `examples/installed-consumer`
++links only imported package targets, and builds both C11 and C++20
++clients. Try it with the installed profile data directory.
++
++The CLI supports `check`, `dump`, `convert`, `derive`, `encode`, `decode`,
++`stream` and `reencode`. The latter preserves exact instruction
++encodings rather than selecting a different canonical mnemonic form:
++
++```sh
++edir encode profiles/rv64-mini.edir.json rv64.add 1 2 3
++# b3003100
++edir decode profiles/rv64-mini.edir.json b3003100
++edir stream profiles/rv64-mini.edir.json b30031000100
++edir convert profiles/rv64-mini.edir.json /tmp/rv64.edir --to binary
++```
++
++With Sandstone adapters enabled, use `edir-import archml|isa INPUT OUTPUT`
++for real repository profiles. Explicit compatibility with ArchML source
++order is opt-in. A full description is in the adapter documentation;
++forward-only DSymspec catalogs are imported via the SDK as explicit
++external records rather than pretending to be inverse decoders.
++
++The optional verification executable exposes bounded round-trip and
++pairwise-overlap checking without requiring custom host code:
++
++```sh
++edir-verify profiles/rv64-mini.edir.json --form rv64.c.nop
++edir-verify profiles/x86-64-mini.edir.json --cases 128
++edir-verify profiles/rv64-mini.edir.json --overlap
++```
++
++Exit codes distinguish verified (0), refuted (1), unknown (2) and
++operational error (3). An exhausted sample budget does not establish
++a universally quantified property.
+diff --git a/novostone/EDIR/cmake/EDIRConfig.cmake.in b/novostone/EDIR/cmake/EDIRConfig.cmake.in
+new file mode 100644
+index 0000000000000000000000000000000000000000..204f493a198868811f99f7633588959b271c1a86
+--- /dev/null
++++ b/novostone/EDIR/cmake/EDIRConfig.cmake.in
+@@ -0,0 +1,6 @@
++@PACKAGE_INIT@
++include("${CMAKE_CURRENT_LIST_DIR}/EDIRTargets.cmake")
++set(EDIR_core_FOUND TRUE)
++set(EDIR_verify_FOUND @EDIR_BUILD_VERIFY@)
++set(EDIR_adapters_FOUND @EDIR_BUILD_ADAPTERS@)
++check_required_components(EDIR)
+diff --git a/novostone/EDIR/docs/sdk.md b/novostone/EDIR/docs/sdk.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..e79c4399483d39ca9d4f5d407654909536ec65e4
+--- /dev/null
++++ b/novostone/EDIR/docs/sdk.md
+@@ -0,0 +1,169 @@
++# Stable EDIR C ABI and command-line SDK
++
++The C API is declared in `<edir/edir.h>` (C11 or C++). Library consumers
++use the EDIR CMake target; the C declarations do not expose C++ classes,
++STL types, exceptions, JSON-library types or implementation storage. ABI
++version 1 is returned by `edir_abi_version()`. Status codes are fixed
++numeric values and can be formatted with `edir_status_string()`.
++
++## Lifetimes and error contracts
++
++* `edir_profile_load` parses a complete in-memory JSON or EDIR binary
++  profile, validates it and publishes an immutable profile handle on success.
++  AUTO detects the EDIR binary magic and otherwise attempts JSON. Loading
++  neither executes profile text nor implicitly loads external providers.
++* `edir_profile_derive` applies a versioned JSON profile overlay and returns
++  a separate validated immutable profile without modifying its base.
++* `edir_codec_create` copies that profile and resolves the requested
++  mode and feature closure. Its lifetime is independent of the original
++  profile. Pass a null mode to select the profile's default (if defined)
++  and choose whether default features are included.
++* `edir_decode` returns an owned decoded-instruction handle; it records
++  the exact consumed encoding, any bounded disambiguating lookahead and
++  normalized logical operands. It **does
++  not** consume a caller-owned input stream: use its `consumed` to advance.
++* `edir_encode`, `edir_encode_mnemonic`, `edir_encode_symbolic`, and
++  `edir_encode_exact` publish owned encoding handles. The former chooses a
++  form explicitly by its stable ID; mnemonic selection follows canonical
++  ranking. Exact encoding revalidates the original decoded claims against
++  the target codec. Symbolic bindings produce explicit fixup records, not
++  applied relocations.
++* Every owning handle has a matching `*_free` function, accepting null.
++  Create/encode/decode functions leave output handles unchanged on failure.
++  Returned strings and prefix arrays are borrowed until the owning handle
++  is destroyed. Fixed-width numeric values and C structures are copied.
++  Immutable handles may be queried concurrently; callers synchronize release.
++* Optional `edir_error` receives the status and NUL-terminated diagnostic
++  text. The 512-byte inline buffer may truncate long messages. Exception
++  propagation is caught at ABI boundaries. Invalid input pointers are not
++  recoverable memory faults: pointer/length arguments must describe valid,
++  accessible storage, C strings must be NUL-terminated, and caller output
++  locations must not overlap the handle storage or each other.
++* Buffer-copy functions take capacity, a mandatory `required` pointer and
++  optional error. A `NULL,0` query reports exact required bytes with
++  `EDIR_LIMIT` for nonempty output. Insufficient capacity leaves buffer
++  contents unchanged. A successful copy writes exactly `required` bytes;
++  no trailing NUL is appended. `edir_decode` additionally reports a lower
++  bound through its optional `required` argument only for `EDIR_NEED_MORE`.
++* Enumeration functions distinguish invalid arguments from an out-of-range
++  index (`EDIR_NOT_FOUND`). All forms, including external and metadata-only
++  records, can be inspected. Executable status is established by the actual
++  codec and resolved context, not merely a mnemonic match.
++
++The following fragment assumes `profile_bytes` contains a known profile
++and `profile_size` is its length (a profile with a one-byte `a` form and
++one 4-bit immediate would encode operand 7 as `a7`):
++
++```c
++#include <edir/edir.h>
++#include <stdio.h>
++#include <stdlib.h>
++
++int example(const void *profile_bytes, size_t profile_size) {
++    edir_profile *profile = NULL;
++    edir_codec *codec = NULL;
++    edir_encoding *encoding = NULL;
++    edir_error error;
++    uint64_t operands[] = {7};
++    unsigned char *output = NULL;
++    size_t size = 0;
++    int success = 0;
++
++    if (edir_profile_load(profile_bytes, profile_size, EDIR_FORMAT_AUTO,
++                          &profile, &error) != EDIR_OK)
++        goto done;
++    if (edir_codec_create(profile, NULL, NULL, 0, 1, &codec, &error) != EDIR_OK)
++        goto done;
++    if (edir_encode(codec, "a", operands, 1, &encoding, &error) != EDIR_OK)
++        goto done;
++    if (edir_encoding_bytes(encoding, NULL, 0, &size, &error) != EDIR_LIMIT)
++        goto done;
++    output = malloc(size);
++    if (!output) goto done;
++    if (edir_encoding_bytes(encoding, output, size, &size, &error) != EDIR_OK)
++        goto done;
++    printf("%02x\n", output[0]);
++    success = 1;
++
++done:
++    if (!success) fprintf(stderr, "EDIR failed\n");
++    free(output);
++    edir_encoding_free(encoding);
++    edir_codec_free(codec);
++    edir_profile_free(profile);
++    return success ? 0 : 1;
++}
++```
++
++All logical values are unsigned 64-bit bit patterns. A signed operand
++uses the sign-extended two's-complement representation, e.g.
++`(uint64_t)(int64_t)-2`. Scaling and domain checks are performed by the same
++validated codec used by C++ consumers. The ABI has no native code
++execution, object-file writes or architecture-guessing behavior.
++
++## CLI
++
++```text
++edir check profile.json
++edir dump profile.edir --pretty
++edir convert profile.json profile.edir --to binary
++edir convert profile.edir - --to json
++edir derive profile.edir overlay.json derived.edir --to binary
++edir encode profile.json FORM 7 -2 0x80
++edir encode profile.json MNEMONIC 7 --mnemonic
++edir encode profile.json FORM @target:-4 --symbolic
++edir decode profile.json a7
++edir stream profile.json 'a7 b08001'
++edir stream profile.json instructions.bin --file
++edir reencode profile.json a7
++```
++
++A profile or raw-input path of `-` reads stdin; convert output `-` writes
++stdout. Binary transport is preserved without Windows text translation.
++Hex input accepts whitespace, underscores and colons **between bytes**.
++Context flags are `--mode NAME`, repeated `--feature NAME`, and
++`--no-default-features`. A `--` separator ends option parsing if an operand
++name would otherwise look like an option.
++
++Encode and reencode print compact lowercase hexadecimal. Decode prints one
++JSON object describing the first instruction and its consumed length; stream
++prints such objects as newline-delimited JSON while advancing input.
++Reencode requires exactly one decoded instruction plus, if needed, its
++bounded disambiguating lookahead (rejects unrelated trailing input) and
++checks exact re-encoding. Decode output keeps `original` and `lookahead`
++separate. Only the original instruction bytes are emitted on re-encoding. An explicit stream error terminates decoding
++instead of guesses or skipping unknown bytes. Decode/stream operands and
++64-bit fixup addends/scales are emitted as **decimal strings**, preserving
++values for consumers with a 53-bit JSON number precision limit. For
++symbolic encoding, JSON contains output bytes and every fixup bit slice,
++scale, signedness and PC adjustment; fixups remain unapplied.
++
++Exit status:
++
++| Status | Meaning |
++|---:|---|
++| 0 | success |
++| 2 | command-line syntax or integer/hex parse error |
++| 3 | bad profile, context, serialization or I/O error |
++| 4 | need more bytes |
++| 5 | invalid instruction/input |
++| 6 | unsupported or inactive form |
++| 7 | ambiguous |
++| 8 | reserved encoding |
++| 9 | limit |
++| 10 | bad operands |
++| 11 | requested form/mnemonic not found |
++
++Output file conversion validates and generates the complete serialized
++profile before opening its destination. An operating-system failure during
++the write is not transactional. CLI stream input is bounded to 64 MiB.
++Serialization and codec limits remain enforced independently.
++
++## Tests
++
++`tests/c_api.c` exercises the C11 ABI against real profiles, exact encoding,
++feature implications, symbolic fields, binary integrity and buffer/handle
++preservation. `tests/cli.py` invokes the built command-line executable on
++temporary JSON/binary profiles, checking encoding, decode, stream,
++conversion, derivation, exact re-encoding, priority-prefix lookahead,
++inactive features and corrupt input.
+diff --git a/novostone/EDIR/examples/installed-consumer/CMakeLists.txt b/novostone/EDIR/examples/installed-consumer/CMakeLists.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..d95980678dcb28bb48fd3b7997998f5477b1bb6c
+--- /dev/null
++++ b/novostone/EDIR/examples/installed-consumer/CMakeLists.txt
+@@ -0,0 +1,17 @@
++cmake_minimum_required(VERSION 3.20)
++project(EDIRConsumer LANGUAGES C CXX)
++find_package(EDIR CONFIG REQUIRED COMPONENTS core)
++add_executable(cpp_consumer main.cpp)
++target_link_libraries(cpp_consumer PRIVATE Novostone::EDIR)
++if(TARGET Novostone::EDIRVerify)
++  target_link_libraries(cpp_consumer PRIVATE Novostone::EDIRVerify)
++  target_compile_definitions(cpp_consumer PRIVATE HAVE_EDIR_VERIFY=1)
++endif()
++if(TARGET Novostone::EDIRAdapters)
++  target_link_libraries(cpp_consumer PRIVATE Novostone::EDIRAdapters)
++  target_compile_definitions(cpp_consumer PRIVATE HAVE_EDIR_ADAPTERS=1)
++endif()
++add_executable(c_consumer main.c)
++set_target_properties(c_consumer PROPERTIES LINKER_LANGUAGE CXX)
++target_compile_features(c_consumer PRIVATE c_std_11)
++target_link_libraries(c_consumer PRIVATE Novostone::EDIR)
+diff --git a/novostone/EDIR/examples/installed-consumer/main.c b/novostone/EDIR/examples/installed-consumer/main.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..4198b025083292a5010a4980d73a19f4ddda92a3
+--- /dev/null
++++ b/novostone/EDIR/examples/installed-consumer/main.c
+@@ -0,0 +1,27 @@
++#include <edir/edir.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++int main(int argc,char**argv){
++    if(argc!=2) {fprintf(stderr,"usage: c_consumer PROFILE\n");return 2;}
++    FILE* file=fopen(argv[1],"rb");if(!file)return 3;
++    unsigned char* text=malloc(65536);
++    if(!text){fclose(file);return 3;}
++    size_t n=fread(text,1,65536,file);
++    int bad=ferror(file)||(!feof(file)&&n==65536);
++    fclose(file);
++    if(bad){free(text);return 3;}
++    edir_profile* profile=NULL;edir_codec* codec=NULL;edir_encoding* encoding=NULL;
++    edir_error error;const uint64_t operands[]={1,2,3};const uint8_t expected[]={0xb3,0,0x31,0};
++    uint8_t bytes[4];size_t required=0;int result=1;
++    if(edir_profile_load(text,n,EDIR_FORMAT_AUTO,&profile,&error)!=EDIR_OK)goto fail;
++    if(edir_codec_create(profile,NULL,NULL,0,1,&codec,&error)!=EDIR_OK)goto fail;
++    if(edir_encode(codec,"rv64.add",operands,3,&encoding,&error)!=EDIR_OK)goto fail;
++    if(edir_encoding_bytes(encoding,bytes,sizeof bytes,&required,&error)!=EDIR_OK)goto fail;
++    if(required!=sizeof expected||memcmp(bytes,expected,sizeof expected))goto cleanup;
++    puts("installed EDIR C11 consumer passed");result=0;goto cleanup;
++fail:
++    fprintf(stderr,"%s\n",error.message);
++cleanup:
++    edir_encoding_free(encoding);edir_codec_free(codec);edir_profile_free(profile);free(text);return result;
++}
+diff --git a/novostone/EDIR/examples/installed-consumer/main.cpp b/novostone/EDIR/examples/installed-consumer/main.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..e0b9a6f2247779a68ae3705a15634ca8164b9439
+--- /dev/null
++++ b/novostone/EDIR/examples/installed-consumer/main.cpp
+@@ -0,0 +1,30 @@
++#include <edir/EDIR.hpp>
++#if HAVE_EDIR_VERIFY
++#include <edir/verify.hpp>
++#endif
++#if HAVE_EDIR_ADAPTERS
++#include <edir/adapters.hpp>
++#endif
++#include <array>
++#include <iostream>
++int main(int argc,char** argv){
++    using namespace edir;
++    Codec c(reference_profile("rv64-mini"));
++    const std::array<std::uint64_t,3> values{1,2,3};
++    auto encoded=c.encode("rv64.add",values);
++    if(!encoded||encoded.bytes!=Bytes{0xb3,0,0x31,0})return 1;
++    auto d=c.decode(encoded.bytes);if(!d||!c.encode_exact(d))return 2;
++#if HAVE_EDIR_VERIFY
++    if(verify_form(c,"rv64.c.nop").verdict!=Verdict::verified)return 3;
++#endif
++#if HAVE_EDIR_ADAPTERS
++    if(argc>1){
++        auto imported=adapters::import_archml(argv[1]);
++        if(!validate(imported.profile).ok()||imported.codec_count()==0)return 4;
++        std::cout<<"imported "<<imported.codec_count()<<" codec forms\n";
++    }
++#else
++    (void)argc;(void)argv;
++#endif
++    std::cout<<"installed EDIR C++ consumer passed\n";
++}
+diff --git a/novostone/EDIR/include/edir/EDIR.hpp b/novostone/EDIR/include/edir/EDIR.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..fbd6f75a4be6713f7419235ddc888f60607029e0
+--- /dev/null
++++ b/novostone/EDIR/include/edir/EDIR.hpp
+@@ -0,0 +1,8 @@
++#ifndef NOVOSTONE_EDIR_HPP
++#define NOVOSTONE_EDIR_HPP
++#include <edir/model.hpp>
++#include <edir/codec.hpp>
++#include <edir/serialization.hpp>
++#include <edir/profile.hpp>
++#include <edir/reference.hpp>
++#endif
+diff --git a/novostone/EDIR/include/edir/edir.h b/novostone/EDIR/include/edir/edir.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..76068178da3b80adc0311e256512cf489ab193b4
+--- /dev/null
++++ b/novostone/EDIR/include/edir/edir.h
+@@ -0,0 +1,186 @@
++#ifndef NOVOSTONE_EDIR_C_API_H
++#define NOVOSTONE_EDIR_C_API_H
++
++/* Stable C11 interface. Handles are immutable and may be used concurrently
++ * (except destruction); each release must be synchronized by the caller.
++ * A codec owns its own copy of its profile and context. */
++#include <stddef.h>
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define EDIR_ABI_VERSION 1u
++/* ABI constants are explicit and independent of C++ enum representation. */
++typedef enum edir_status {
++    EDIR_OK=0, EDIR_NEED_MORE=1, EDIR_INVALID=2, EDIR_UNSUPPORTED=3,
++    EDIR_AMBIGUOUS=4, EDIR_RESERVED=5, EDIR_LIMIT=6,
++    EDIR_BAD_PROFILE=7, EDIR_BAD_OPERANDS=8, EDIR_NOT_FOUND=9
++} edir_status;
++typedef enum edir_format { EDIR_FORMAT_AUTO=0, EDIR_FORMAT_JSON=1, EDIR_FORMAT_BINARY=2 } edir_format;
++typedef enum edir_byte_order { EDIR_LITTLE_ENDIAN=0, EDIR_BIG_ENDIAN=1 } edir_byte_order;
++typedef enum edir_operand_kind { EDIR_REGISTER=0, EDIR_IMMEDIATE=1, EDIR_RELATIVE=2,
++    EDIR_MEMORY_COMPONENT=3, EDIR_SELECTOR=4 } edir_operand_kind;
++typedef enum edir_operand_encoding { EDIR_BITS=0, EDIR_ULEB=1, EDIR_SLEB=2 } edir_operand_encoding;
++typedef enum edir_availability { EDIR_CODEC=0, EDIR_EXTERNAL=1, EDIR_METADATA_ONLY=2 } edir_availability;
++
++typedef struct edir_error {
++    edir_status code;
++    char message[512]; /* UTF-8 bytes, NUL-terminated (may be truncated). */
++} edir_error;
++
++typedef struct edir_profile edir_profile;
++typedef struct edir_codec edir_codec;
++typedef struct edir_instruction edir_instruction;
++typedef struct edir_encoding edir_encoding;
++
++typedef struct edir_profile_info {
++    const char *name, *architecture, *default_mode;
++    uint32_t version;
++    edir_byte_order byte_order;
++    uint16_t max_bytes;
++    size_t mode_count, feature_count, default_feature_count, register_count, form_count;
++} edir_profile_info;
++typedef struct edir_feature_info {
++    const char *name;
++    size_t implies_count, conflicts_count;
++} edir_feature_info;
++typedef struct edir_register_info {
++    const char *name, *bank;
++    uint64_t encoding;
++    uint16_t bits;
++    size_t alias_count;
++} edir_register_info;
++typedef struct edir_form_info {
++    const char *id, *mnemonic, *alias_of, *syntax, *provenance;
++    const char *external_codec, *unavailable_reason;
++    edir_availability availability;
++    int32_t priority, canonical_rank;
++    size_t prefix_size, maximum_size, operand_count;
++    size_t mode_count, requires_feature_count, excludes_feature_count, effect_count;
++} edir_form_info;
++typedef struct edir_operand_info {
++    const char *name, *register_bank, *relocation_kind;
++    edir_operand_kind kind;
++    edir_operand_encoding encoding;
++    uint8_t width;
++    int is_signed, has_constant;
++    uint64_t scale, constant;
++    size_t slice_count, allowed_count, excluded_count;
++    int has_relocation, pc_relative, use_instruction_end;
++    int64_t pc_bias;
++} edir_operand_info;
++typedef struct edir_slice {
++    uint16_t wire_bit;
++    uint8_t width, value_bit;
++} edir_slice;
++
++typedef enum edir_binding_kind { EDIR_VALUE=0, EDIR_SYMBOL=1 } edir_binding_kind;
++typedef struct edir_binding {
++    edir_binding_kind kind;
++    uint64_t value; /* EDIR_VALUE: logical value, signed as a sign-extended bit pattern. */
++    const char *symbol; /* EDIR_SYMBOL: nonempty name, copied during the call. */
++    int64_t addend;
++} edir_binding;
++typedef struct edir_fixup_info {
++    const char *operand, *symbol, *kind;
++    int64_t addend, pc_bias;
++    int pc_relative, use_instruction_end, is_signed;
++    uint8_t width;
++    uint64_t scale;
++    size_t slice_count;
++} edir_fixup_info;
++typedef struct edir_instruction_info {
++    const char *form_id, *mnemonic;
++    size_t operand_count, consumed, lookahead_size;
++} edir_instruction_info;
++
++uint32_t edir_abi_version(void);
++const char *edir_status_string(edir_status);
++
++/* Create publishes *out only on success. All inputs are copied. NULL error is allowed.
++ * AUTO detects the binary magic or parses JSON. NULL data is valid only at length 0.
++ * A successful query returns borrowed strings/arrays valid until its handle is freed.
++ * Destruction accepts NULL. */
++edir_status edir_profile_load(const void *data, size_t length, edir_format,
++                              edir_profile **out, edir_error *);
++/* Derive an immutable profile from a versioned JSON overlay. Neither the
++ * base nor *out are modified on failure. */
++edir_status edir_profile_derive(const edir_profile *base, const void *overlay_json,
++                                size_t length, edir_profile **out, edir_error *);
++void edir_profile_free(edir_profile *);
++edir_status edir_profile_get_info(const edir_profile *, edir_profile_info *);
++const char *edir_profile_mode(const edir_profile *, size_t index);
++const char *edir_profile_default_feature(const edir_profile *, size_t index);
++edir_status edir_profile_feature(const edir_profile *, size_t index, edir_feature_info *);
++const char *edir_profile_feature_implies(const edir_profile *, size_t feature, size_t index);
++const char *edir_profile_feature_conflict(const edir_profile *, size_t feature, size_t index);
++edir_status edir_profile_register(const edir_profile *, size_t index, edir_register_info *);
++const char *edir_profile_register_alias(const edir_profile *, size_t reg, size_t index);
++edir_status edir_profile_form(const edir_profile *, size_t index, edir_form_info *);
++edir_status edir_profile_form_prefix(const edir_profile *, size_t form,
++                                      const uint8_t **fixed, const uint8_t **mask, size_t *length);
++const char *edir_profile_form_mode(const edir_profile *, size_t form, size_t index);
++const char *edir_profile_form_requires_feature(const edir_profile *, size_t form, size_t index);
++const char *edir_profile_form_excludes_feature(const edir_profile *, size_t form, size_t index);
++const char *edir_profile_form_effect(const edir_profile *, size_t form, size_t index);
++edir_status edir_profile_operand(const edir_profile *, size_t form, size_t operand, edir_operand_info *);
++edir_status edir_profile_operand_slice(const edir_profile *, size_t form, size_t operand,
++                                       size_t index, edir_slice *);
++edir_status edir_profile_operand_allowed(const edir_profile *, size_t form, size_t operand,
++                                         size_t index, uint64_t *);
++edir_status edir_profile_operand_excluded(const edir_profile *, size_t form, size_t operand,
++                                          size_t index, uint64_t *);
++
++/* Buffer queries: required is mandatory and reports exact byte count on
++ * success or EDIR_LIMIT due to insufficient capacity. Query with NULL/0 to
++ * obtain the size; a nonempty output then returns EDIR_LIMIT. The byte buffer
++ * is not modified on failure. JSON serialization returns bytes, no extra NUL. */
++edir_status edir_profile_save(const edir_profile *, edir_format, void *buffer, size_t capacity,
++                              size_t *required, edir_error *);
++
++edir_status edir_codec_create(const edir_profile *, const char *mode,
++                              const char *const *features, size_t feature_count,
++                              int use_defaults, edir_codec **out, edir_error *);
++void edir_codec_free(edir_codec *);
++const char *edir_codec_mode(const edir_codec *);
++size_t edir_codec_feature_count(const edir_codec *);
++const char *edir_codec_feature(const edir_codec *, size_t index);
++
++/* Encode handles own their output bytes and symbolic fixups. Explicit forms
++ * use stable IDs; mnemonic encoding uses validated canonical rankings. */
++edir_status edir_encode(const edir_codec *, const char *form_id, const uint64_t *operands,
++                        size_t count, edir_encoding **out, edir_error *);
++edir_status edir_encode_mnemonic(const edir_codec *, const char *mnemonic,
++                        const uint64_t *operands, size_t count, edir_encoding **out, edir_error *);
++edir_status edir_encode_symbolic(const edir_codec *, const char *form_id,
++                        const edir_binding *operands, size_t count, edir_encoding **out, edir_error *);
++edir_status edir_encode_exact(const edir_codec *, const edir_instruction *,
++                        edir_encoding **out, edir_error *);
++void edir_encoding_free(edir_encoding *);
++const char *edir_encoding_form_id(const edir_encoding *);
++edir_status edir_encoding_bytes(const edir_encoding *, void *buffer, size_t capacity,
++                                size_t *required, edir_error *);
++size_t edir_encoding_fixup_count(const edir_encoding *);
++edir_status edir_encoding_fixup(const edir_encoding *, size_t index, edir_fixup_info *);
++edir_status edir_encoding_fixup_slice(const edir_encoding *, size_t fixup, size_t index, edir_slice *);
++
++/* Decode one instruction at the beginning of input. The output handle
++ * is published only on success. On EDIR_NEED_MORE, *required (optional)
++ * reports the lower bound of bytes needed; otherwise it is unchanged.
++ * On success the owned record includes exactly the consumed input bytes
++ * and, separately, any bounded lookahead needed to disambiguate its form. */
++edir_status edir_decode(const edir_codec *, const void *input, size_t length,
++                        edir_instruction **out, size_t *required, edir_error *);
++void edir_instruction_free(edir_instruction *);
++edir_status edir_instruction_get_info(const edir_instruction *, edir_instruction_info *);
++edir_status edir_instruction_operand(const edir_instruction *, size_t index, uint64_t *);
++edir_status edir_instruction_bytes(const edir_instruction *, void *buffer, size_t capacity,
++                                   size_t *required, edir_error *);
++edir_status edir_instruction_lookahead(const edir_instruction *, void *buffer, size_t capacity,
++                                       size_t *required, edir_error *);
++
++#ifdef __cplusplus
++} /* extern "C" */
++#endif
++#endif
+diff --git a/novostone/EDIR/src/c_api.cpp b/novostone/EDIR/src/c_api.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..4a2af358568a995d76b725527e69b77e78d03105
+--- /dev/null
++++ b/novostone/EDIR/src/c_api.cpp
+@@ -0,0 +1,337 @@
++#include <edir/edir.h>
++#include <edir/codec.hpp>
++#include <edir/serialization.hpp>
++#include <edir/profile.hpp>
++#include <algorithm>
++#include <cstring>
++#include <exception>
++#include <memory>
++#include <new>
++#include <stdexcept>
++#include <utility>
++
++struct edir_profile { edir::Profile value; };
++struct edir_codec { edir::Codec value; };
++struct edir_instruction { edir::DecodeResult value; };
++struct edir_encoding { edir::EncodeResult value; };
++
++namespace {
++constexpr std::size_t max_c_arguments=65536;
++edir_status status(edir::Status value) noexcept {
++    switch (value) {
++        case edir::Status::ok:return EDIR_OK;
++        case edir::Status::need_more:return EDIR_NEED_MORE;
++        case edir::Status::invalid:return EDIR_INVALID;
++        case edir::Status::unsupported:return EDIR_UNSUPPORTED;
++        case edir::Status::ambiguous:return EDIR_AMBIGUOUS;
++        case edir::Status::reserved:return EDIR_RESERVED;
++        case edir::Status::limit:return EDIR_LIMIT;
++        case edir::Status::bad_profile:return EDIR_BAD_PROFILE;
++        case edir::Status::bad_operands:return EDIR_BAD_OPERANDS;
++        case edir::Status::not_found:return EDIR_NOT_FOUND;
++    }
++    return EDIR_INVALID;
++}
++edir_operand_kind abi_kind(edir::OperandKind value) noexcept {
++    switch(value) {
++        case edir::OperandKind::reg:return EDIR_REGISTER;
++        case edir::OperandKind::immediate:return EDIR_IMMEDIATE;
++        case edir::OperandKind::relative:return EDIR_RELATIVE;
++        case edir::OperandKind::memory_component:return EDIR_MEMORY_COMPONENT;
++        case edir::OperandKind::selector:return EDIR_SELECTOR;
++    }
++    return EDIR_IMMEDIATE; // Unreachable for validated immutable profiles.
++}
++edir_operand_encoding abi_encoding(edir::OperandEncoding value) noexcept {
++    switch(value) {
++        case edir::OperandEncoding::bits:return EDIR_BITS;
++        case edir::OperandEncoding::uleb:return EDIR_ULEB;
++        case edir::OperandEncoding::sleb:return EDIR_SLEB;
++    }
++    return EDIR_BITS;
++}
++edir_availability abi_availability(edir::Availability value) noexcept {
++    switch(value) {
++        case edir::Availability::codec:return EDIR_CODEC;
++        case edir::Availability::external:return EDIR_EXTERNAL;
++        case edir::Availability::metadata_only:return EDIR_METADATA_ONLY;
++    }
++    return EDIR_METADATA_ONLY;
++}
++edir_status result(edir_error *err, edir_status code, std::string_view message={}) noexcept {
++    if (err) {
++        err->code=code;
++        auto n=std::min(message.size(),sizeof err->message-1);
++        if(n)std::memcpy(err->message,message.data(),n);
++        err->message[n]='\0';
++    }
++    return code;
++}
++template<class F> edir_status boundary(edir_error *err,F&& f,edir_status exception_status=EDIR_INVALID) noexcept {
++    try {return f();}
++    catch(const std::bad_alloc&) {return result(err,EDIR_LIMIT,"allocation limit");}
++    catch(const std::length_error& e) {return result(err,EDIR_LIMIT,e.what());}
++    catch(const std::exception& e){return result(err,exception_status,e.what());}
++    catch(...) {return result(err,exception_status,"unknown C++ exception");}
++}
++template<class T> const T *at(const std::vector<T>& vec,size_t index) noexcept {
++    return index<vec.size()?&vec[index]:nullptr;
++}
++const char* text_at(const std::vector<std::string>& vec,size_t index) noexcept {
++    auto p=at(vec,index);return p?p->c_str():nullptr;
++}
++const edir::Form* form_at(const edir_profile* p,size_t form) noexcept {
++    return p?at(p->value.forms,form):nullptr;
++}
++const edir::Operand* operand_at(const edir_profile* p,size_t form,size_t operand) noexcept {
++    auto f=form_at(p,form);return f?at(f->operands,operand):nullptr;
++}
++edir_slice slice(const edir::Slice& s) noexcept {return {s.wire_bit,s.width,s.value_bit};}
++edir_status copy_bytes(const void* src,size_t size,void* out,size_t cap,size_t* required,edir_error* err) noexcept {
++    if(!required||(!out&&cap))return result(err,EDIR_INVALID,"invalid buffer arguments");
++    *required=size;
++    if(cap<size)return result(err,EDIR_LIMIT,"insufficient output capacity");
++    if(size)std::memmove(out,src,size);
++    return result(err,EDIR_OK);
++}
++bool valid_values(const uint64_t* values,size_t count) noexcept {
++    return (values||!count)&&count<=max_c_arguments;
++}
++edir_status publish(edir::EncodeResult r,edir_encoding** out,edir_error* err) {
++    if(!r)return result(err,status(r.status),r.message);
++    auto h=std::make_unique<edir_encoding>(edir_encoding{std::move(r)});
++    *out=h.release();return result(err,EDIR_OK);
++}
++std::span<const uint8_t> as_bytes(const void* p,size_t n) noexcept {
++    return n?std::span<const uint8_t>(static_cast<const uint8_t*>(p),n):std::span<const uint8_t>();
++}
++}
++extern "C" {
++uint32_t edir_abi_version(void){return EDIR_ABI_VERSION;}
++const char* edir_status_string(edir_status s) {
++    switch(s) {
++        case EDIR_OK:return "ok";
++        case EDIR_NEED_MORE:return "need_more";
++        case EDIR_INVALID:return "invalid";
++        case EDIR_UNSUPPORTED:return "unsupported";
++        case EDIR_AMBIGUOUS:return "ambiguous";
++        case EDIR_RESERVED:return "reserved";
++        case EDIR_LIMIT:return "limit";
++        case EDIR_BAD_PROFILE:return "bad_profile";
++        case EDIR_BAD_OPERANDS:return "bad_operands";
++        case EDIR_NOT_FOUND:return "not_found";
++    }
++    return "unknown_status";
++}
++edir_status edir_profile_load(const void* data,size_t n,edir_format format,edir_profile** out,edir_error* err) {
++    return boundary(err,[&]{
++        if(!out||(!data&&n))return result(err,EDIR_INVALID,"invalid profile input");
++        if(format!=EDIR_FORMAT_AUTO&&format!=EDIR_FORMAT_JSON&&format!=EDIR_FORMAT_BINARY)
++            return result(err,EDIR_INVALID,"unknown input format");
++        constexpr char magic[]="EDIR\r\n\x1a\n";
++        if(format==EDIR_FORMAT_AUTO)format=n>=8&&!std::memcmp(data,magic,8)?EDIR_FORMAT_BINARY:EDIR_FORMAT_JSON;
++        auto p=format==EDIR_FORMAT_BINARY?edir::from_binary(as_bytes(data,n)):
++            edir::from_json(n?std::string_view(static_cast<const char*>(data),n):std::string_view{});
++        auto h=std::make_unique<edir_profile>(edir_profile{std::move(p)});
++        *out=h.release();return result(err,EDIR_OK);
++    },EDIR_BAD_PROFILE);
++}
++edir_status edir_profile_derive(const edir_profile* base,const void* bytes,size_t n,edir_profile** out,edir_error* err) {
++    return boundary(err,[&]{
++        if(!base||!out||(!bytes&&n))return result(err,EDIR_INVALID,"invalid profile overlay arguments");
++        auto overlay=edir::overlay_from_json(n?std::string_view(static_cast<const char*>(bytes),n):std::string_view{});
++        auto profile=edir::derive_profile(base->value,overlay);
++        auto h=std::make_unique<edir_profile>(edir_profile{std::move(profile)});
++        *out=h.release();return result(err,EDIR_OK);
++    },EDIR_BAD_PROFILE);
++}
++void edir_profile_free(edir_profile* p){delete p;}
++edir_status edir_profile_get_info(const edir_profile* h,edir_profile_info* out) {
++    if(!h||!out)return EDIR_INVALID;
++    const auto& p=h->value;
++    *out={p.name.c_str(),p.architecture.c_str(),p.default_mode.c_str(),p.version,
++        p.byte_order==edir::ByteOrder::little?EDIR_LITTLE_ENDIAN:EDIR_BIG_ENDIAN,p.max_bytes,
++        p.modes.size(),p.features.size(),p.default_features.size(),p.registers.size(),p.forms.size()};
++    return EDIR_OK;
++}
++const char* edir_profile_mode(const edir_profile* p,size_t i) {return p?text_at(p->value.modes,i):nullptr;}
++const char* edir_profile_default_feature(const edir_profile* p,size_t i) {return p?text_at(p->value.default_features,i):nullptr;}
++edir_status edir_profile_feature(const edir_profile* p,size_t i,edir_feature_info* out) {
++    if(!p||!out)return EDIR_INVALID;
++    auto f=at(p->value.features,i);if(!f)return EDIR_NOT_FOUND;
++    *out={f->name.c_str(),f->implies.size(),f->conflicts.size()};return EDIR_OK;
++}
++const char* edir_profile_feature_implies(const edir_profile* p,size_t f,size_t i) {
++    auto q=p?at(p->value.features,f):nullptr;return q?text_at(q->implies,i):nullptr;
++}
++const char* edir_profile_feature_conflict(const edir_profile* p,size_t f,size_t i) {
++    auto q=p?at(p->value.features,f):nullptr;return q?text_at(q->conflicts,i):nullptr;
++}
++edir_status edir_profile_register(const edir_profile* p,size_t i,edir_register_info* out) {
++    if(!p||!out)return EDIR_INVALID;
++    auto r=at(p->value.registers,i);if(!r)return EDIR_NOT_FOUND;
++    *out={r->name.c_str(),r->bank.c_str(),r->encoding,r->bits,r->aliases.size()};return EDIR_OK;
++}
++const char* edir_profile_register_alias(const edir_profile* p,size_t r,size_t i) {
++    auto q=p?at(p->value.registers,r):nullptr;return q?text_at(q->aliases,i):nullptr;
++}
++edir_status edir_profile_form(const edir_profile* p,size_t i,edir_form_info* out) {
++    if(!p||!out)return EDIR_INVALID;
++    auto f=form_at(p,i);if(!f)return EDIR_NOT_FOUND;
++    *out={f->id.c_str(),f->mnemonic.c_str(),f->alias_of.c_str(),f->syntax.c_str(),f->provenance.c_str(),
++        f->external_codec.c_str(),f->unavailable_reason.c_str(),abi_availability(f->availability),
++        f->priority,f->canonical_rank,f->fixed.size(),edir::maximum_length(*f),f->operands.size(),
++        f->modes.size(),f->requires_features.size(),f->excludes_features.size(),f->effects.size()};
++    return EDIR_OK;
++}
++edir_status edir_profile_form_prefix(const edir_profile* p,size_t i,const uint8_t** fixed,const uint8_t** mask,size_t* size) {
++    if(!p||!fixed||!mask||!size)return EDIR_INVALID;
++    auto f=form_at(p,i);if(!f)return EDIR_NOT_FOUND;
++    *fixed=f->fixed.data();*mask=f->mask.data();*size=f->fixed.size();return EDIR_OK;
++}
++const char* edir_profile_form_mode(const edir_profile* p,size_t f,size_t i) {
++    auto q=form_at(p,f);return q?text_at(q->modes,i):nullptr;
++}
++const char* edir_profile_form_requires_feature(const edir_profile* p,size_t f,size_t i) {
++    auto q=form_at(p,f);return q?text_at(q->requires_features,i):nullptr;
++}
++const char* edir_profile_form_excludes_feature(const edir_profile* p,size_t f,size_t i) {
++    auto q=form_at(p,f);return q?text_at(q->excludes_features,i):nullptr;
++}
++const char* edir_profile_form_effect(const edir_profile* p,size_t f,size_t i) {
++    auto q=form_at(p,f);return q?text_at(q->effects,i):nullptr;
++}
++edir_status edir_profile_operand(const edir_profile* p,size_t f,size_t o,edir_operand_info* out) {
++    if(!p||!out)return EDIR_INVALID;
++    auto q=operand_at(p,f,o);if(!q)return EDIR_NOT_FOUND;
++    const auto& r=q->relocation;
++    *out={q->name.c_str(),q->register_bank.c_str(),r?r->kind.c_str():nullptr,
++        abi_kind(q->kind),abi_encoding(q->encoding),q->width,
++        q->is_signed,q->constant.has_value(),q->scale,q->constant.value_or(0),
++        q->slices.size(),q->allowed.size(),q->excluded.size(),r.has_value(),r&&r->pc_relative,
++        r&&r->use_instruction_end,r?r->pc_bias:0};
++    return EDIR_OK;
++}
++edir_status edir_profile_operand_slice(const edir_profile* p,size_t f,size_t o,size_t i,edir_slice* out) {
++    if(!p||!out)return EDIR_INVALID;
++    auto q=operand_at(p,f,o);auto s=q?at(q->slices,i):nullptr;if(!s)return EDIR_NOT_FOUND;
++    *out=slice(*s);return EDIR_OK;
++}
++edir_status edir_profile_operand_allowed(const edir_profile* p,size_t f,size_t o,size_t i,uint64_t* out) {
++    if(!p||!out)return EDIR_INVALID;
++    auto q=operand_at(p,f,o);auto s=q?at(q->allowed,i):nullptr;if(!s)return EDIR_NOT_FOUND;
++    *out=*s;return EDIR_OK;
++}
++edir_status edir_profile_operand_excluded(const edir_profile* p,size_t f,size_t o,size_t i,uint64_t* out) {
++    if(!p||!out)return EDIR_INVALID;
++    auto q=operand_at(p,f,o);auto s=q?at(q->excluded,i):nullptr;if(!s)return EDIR_NOT_FOUND;
++    *out=*s;return EDIR_OK;
++}
++edir_status edir_profile_save(const edir_profile* p,edir_format format,void* buffer,size_t cap,size_t* required,edir_error* err) {
++    return boundary(err,[&]{
++        if(!p||!required||(!buffer&&cap))return result(err,EDIR_INVALID,"invalid serialization arguments");
++        if(format==EDIR_FORMAT_JSON) {
++            auto bytes=edir::to_json(p->value);return copy_bytes(bytes.data(),bytes.size(),buffer,cap,required,err);
++        }
++        if(format==EDIR_FORMAT_BINARY) {
++            auto bytes=edir::to_binary(p->value);return copy_bytes(bytes.data(),bytes.size(),buffer,cap,required,err);
++        }
++        return result(err,EDIR_INVALID,"output format must be JSON or binary");
++    },EDIR_BAD_PROFILE);
++}
++edir_status edir_codec_create(const edir_profile* p,const char* mode,const char*const* features,size_t n,int defaults,edir_codec** out,edir_error* err) {
++    return boundary(err,[&]{
++        if(!p||!out||(!features&&n)||(defaults!=0&&defaults!=1))return result(err,EDIR_INVALID,"invalid codec arguments");
++        if(n>max_c_arguments)return result(err,EDIR_LIMIT,"feature count limit");
++        edir::Context c;c.mode=mode?mode:"";c.use_defaults=defaults!=0;
++        c.features.reserve(n);
++        for(size_t i=0;i<n;++i){if(!features[i])return result(err,EDIR_INVALID,"null feature name");c.features.emplace_back(features[i]);}
++        auto h=std::make_unique<edir_codec>(edir_codec{edir::Codec(p->value,std::move(c))});
++        *out=h.release();return result(err,EDIR_OK);
++    },EDIR_BAD_PROFILE);
++}
++void edir_codec_free(edir_codec* h){delete h;}
++const char* edir_codec_mode(const edir_codec* h){return h?h->value.context().mode.c_str():nullptr;}
++size_t edir_codec_feature_count(const edir_codec* h){return h?h->value.context().features.size():0;}
++const char* edir_codec_feature(const edir_codec* h,size_t i){return h?text_at(h->value.context().features,i):nullptr;}
++edir_status edir_encode(const edir_codec* c,const char* f,const uint64_t* v,size_t n,edir_encoding** out,edir_error* err) {
++    return boundary(err,[&] {
++        if(!c||!f||!out||!valid_values(v,n))return result(err,EDIR_BAD_OPERANDS,"invalid encoding arguments");
++        return publish(c->value.encode(f,n?std::span<const uint64_t>(v,n):std::span<const uint64_t>()),out,err);
++    },EDIR_BAD_OPERANDS);
++}
++edir_status edir_encode_mnemonic(const edir_codec* c,const char* f,const uint64_t* v,size_t n,edir_encoding** out,edir_error* err) {
++    return boundary(err,[&] {
++        if(!c||!f||!out||!valid_values(v,n))return result(err,EDIR_BAD_OPERANDS,"invalid encoding arguments");
++        return publish(c->value.encode_mnemonic(f,n?std::span<const uint64_t>(v,n):std::span<const uint64_t>()),out,err);
++    },EDIR_BAD_OPERANDS);
++}
++edir_status edir_encode_symbolic(const edir_codec* c,const char* f,const edir_binding* v,size_t n,edir_encoding** out,edir_error* err) {
++    return boundary(err,[&]{
++        if(!c||!f||!out||(!v&&n)||n>max_c_arguments)return result(err,EDIR_BAD_OPERANDS,"invalid symbolic encoding arguments");
++        std::vector<edir::Binding> bindings;bindings.reserve(n);
++        for(size_t i=0;i<n;++i) {
++            if(v[i].kind==EDIR_VALUE)bindings.emplace_back(v[i].value);
++            else if(v[i].kind==EDIR_SYMBOL&&v[i].symbol&&*v[i].symbol)
++                bindings.emplace_back(edir::Symbol{v[i].symbol,v[i].addend});
++            else return result(err,EDIR_BAD_OPERANDS,"invalid operand binding");
++        }
++        return publish(c->value.encode_symbolic(f,bindings),out,err);
++    },EDIR_BAD_OPERANDS);
++}
++edir_status edir_encode_exact(const edir_codec* c,const edir_instruction* ins,edir_encoding** out,edir_error* err) {
++    return boundary(err,[&]{
++        if(!c||!ins||!out)return result(err,EDIR_INVALID,"invalid exact encoding arguments");
++        return publish(c->value.encode_exact(ins->value),out,err);
++    });
++}
++void edir_encoding_free(edir_encoding* e){delete e;}
++const char* edir_encoding_form_id(const edir_encoding* e){return e?e->value.form_id.c_str():nullptr;}
++edir_status edir_encoding_bytes(const edir_encoding* e,void* out,size_t capacity,size_t* required,edir_error* err) {
++    if(!e)return result(err,EDIR_INVALID,"null encoding");
++    return copy_bytes(e->value.bytes.data(),e->value.bytes.size(),out,capacity,required,err);
++}
++size_t edir_encoding_fixup_count(const edir_encoding* e){return e?e->value.fixups.size():0;}
++edir_status edir_encoding_fixup(const edir_encoding* e,size_t i,edir_fixup_info* out) {
++    if(!e||!out)return EDIR_INVALID;
++    auto f=at(e->value.fixups,i);if(!f)return EDIR_NOT_FOUND;
++    *out={f->operand.c_str(),f->symbol.c_str(),f->kind.c_str(),f->addend,f->pc_bias,f->pc_relative,
++          f->use_instruction_end,f->is_signed,f->width,f->scale,f->slices.size()};
++    return EDIR_OK;
++}
++edir_status edir_encoding_fixup_slice(const edir_encoding* e,size_t f,size_t i,edir_slice* out) {
++    if(!e||!out)return EDIR_INVALID;
++    auto q=at(e->value.fixups,f);auto s=q?at(q->slices,i):nullptr;if(!s)return EDIR_NOT_FOUND;
++    *out=slice(*s);return EDIR_OK;
++}
++edir_status edir_decode(const edir_codec* c,const void* bytes,size_t n,edir_instruction** out,size_t* required,edir_error* err) {
++    return boundary(err,[&]{
++        if(!c||!out||(!bytes&&n))return result(err,EDIR_INVALID,"invalid decoding arguments");
++        auto decoded=c->value.decode(as_bytes(bytes,n));
++        if(!decoded){
++            if(decoded.status==edir::Status::need_more&&required)*required=decoded.required;
++            return result(err,status(decoded.status),decoded.message);
++        }
++        auto h=std::make_unique<edir_instruction>(edir_instruction{std::move(decoded)});
++        *out=h.release();return result(err,EDIR_OK);
++    });
++}
++void edir_instruction_free(edir_instruction* i){delete i;}
++edir_status edir_instruction_get_info(const edir_instruction* i,edir_instruction_info* out) {
++    if(!i||!out)return EDIR_INVALID;
++    const auto& v=i->value;*out={v.form_id.c_str(),v.mnemonic.c_str(),v.operands.size(),v.consumed,v.lookahead.size()};return EDIR_OK;
++}
++edir_status edir_instruction_operand(const edir_instruction* i,size_t o,uint64_t* out) {
++    if(!i||!out)return EDIR_INVALID;
++    auto q=at(i->value.operands,o);if(!q)return EDIR_NOT_FOUND;
++    *out=*q;return EDIR_OK;
++}
++edir_status edir_instruction_bytes(const edir_instruction* i,void* out,size_t cap,size_t* required,edir_error* err) {
++    if(!i)return result(err,EDIR_INVALID,"null instruction");
++    return copy_bytes(i->value.original.data(),i->value.original.size(),out,cap,required,err);
++}
++edir_status edir_instruction_lookahead(const edir_instruction* i,void* out,size_t cap,size_t* required,edir_error* err) {
++    if(!i)return result(err,EDIR_INVALID,"null instruction");
++    return copy_bytes(i->value.lookahead.data(),i->value.lookahead.size(),out,cap,required,err);
++}
++} // extern "C"
+diff --git a/novostone/EDIR/tests/c_api.c b/novostone/EDIR/tests/c_api.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..730dc7d073ae331be62a3ff506c7dcf0ba23c003
+--- /dev/null
++++ b/novostone/EDIR/tests/c_api.c
+@@ -0,0 +1,147 @@
++#include <edir/edir.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define CHECK(x) do { if(!(x)) {fprintf(stderr,"EDIR C ABI check failed at %d: %s\n",__LINE__,#x);return 1;} } while(0)
++
++static const char fixture[]=
++"{\"version\":1,\"name\":\"fixture\",\"architecture\":\"test\",\"byte_order\":\"little\",\"max_bytes\":16,"
++"\"modes\":[\"default\"],\"default_mode\":\"default\","
++"\"features\":[{\"name\":\"feature_x\"},{\"name\":\"feature_y\",\"implies\":[\"feature_x\"]}],"
++"\"default_features\":[\"feature_y\"],"
++"\"registers\":[{\"name\":\"r0\",\"bank\":\"gpr\",\"encoding\":\"0\",\"bits\":8,\"aliases\":[\"zero\"]}],"
++"\"forms\":["
++"{\"id\":\"a\",\"mnemonic\":\"a\",\"fixed\":\"a0\",\"mask\":\"f0\",\"requires_features\":[\"feature_x\"],"
++"\"operands\":[{\"name\":\"x\",\"kind\":\"immediate\",\"encoding\":\"bits\",\"width\":4,\"excluded\":[\"15\"],\"slices\":[{\"wire_bit\":0,\"width\":4,\"value_bit\":0}]}]},"
++"{\"id\":\"b\",\"mnemonic\":\"b\",\"fixed\":\"b0\",\"mask\":\"ff\","
++"\"operands\":[{\"name\":\"x\",\"kind\":\"immediate\",\"encoding\":\"uleb\",\"width\":64}]},"
++"{\"id\":\"branch\",\"mnemonic\":\"branch\",\"fixed\":\"d0\",\"mask\":\"f0\","
++"\"operands\":[{\"name\":\"offset\",\"kind\":\"relative\",\"encoding\":\"bits\",\"width\":4,\"is_signed\":true,\"scale\":\"2\","
++"\"slices\":[{\"wire_bit\":0,\"width\":4,\"value_bit\":0}],"
++"\"relocation\":{\"kind\":\"test_rel\",\"pc_relative\":true,\"use_instruction_end\":true,\"pc_bias\":0}}]},"
++"{\"id\":\"short\",\"mnemonic\":\"short\",\"fixed\":\"c0\",\"mask\":\"ff\"},"
++"{\"id\":\"long\",\"mnemonic\":\"long\",\"fixed\":\"c0c1\",\"mask\":\"ffff\",\"priority\":1}"
++"]}";
++
++int main(void) {
++    edir_profile *profile=NULL,*copy=NULL,*preserved=NULL,*derived=NULL;
++    edir_codec *codec=NULL,*disabled=NULL,*bad_codec=NULL;
++    edir_encoding *enc=NULL,*other=NULL,*symbolic=NULL;
++    edir_instruction *ins=NULL,*tail=NULL,*look=NULL;
++    edir_error error;
++    edir_profile_info pi;
++    edir_feature_info fi;
++    edir_register_info ri;
++    edir_form_info form;
++    edir_operand_info op;
++    edir_slice slice;
++    edir_instruction_info ii;
++    edir_fixup_info fix;
++    uint8_t bytes[8]={0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55};
++    size_t required=0;
++    uint64_t value=7,decoded=0;
++    const uint8_t *fixed=NULL,*mask=NULL;
++    const uint8_t partial[]={0xb0,0x80};
++    const uint8_t complete[]={0xb0,0x80,0x01,0xa1};
++    const edir_binding symbol={EDIR_SYMBOL,0,"target",-2};
++    const uint8_t short_bytes[]={0xc0,0x00};
++    const char overlay[]="{\"version\":1,\"name\":\"derived\",\"remove_forms\":[\"a\"]}";
++
++    CHECK(edir_abi_version()==EDIR_ABI_VERSION);
++    CHECK(strcmp(edir_status_string(EDIR_NEED_MORE),"need_more")==0);
++    CHECK(edir_profile_load(fixture,sizeof fixture-1,EDIR_FORMAT_AUTO,&profile,&error)==EDIR_OK);
++    CHECK(profile&&error.code==EDIR_OK);
++    CHECK(edir_profile_get_info(profile,&pi)==EDIR_OK);
++    CHECK(pi.version==1&&pi.form_count==5&&pi.feature_count==2&&pi.register_count==1);
++    CHECK(!strcmp(pi.name,"fixture")&&!strcmp(edir_profile_mode(profile,0),"default"));
++    CHECK(!strcmp(edir_profile_default_feature(profile,0),"feature_y"));
++    CHECK(edir_profile_feature(profile,1,&fi)==EDIR_OK&&fi.implies_count==1);
++    CHECK(!strcmp(edir_profile_feature_implies(profile,1,0),"feature_x"));
++    CHECK(edir_profile_register(profile,0,&ri)==EDIR_OK&&ri.encoding==0);
++    CHECK(!strcmp(edir_profile_register_alias(profile,0,0),"zero"));
++    CHECK(edir_profile_form(profile,0,&form)==EDIR_OK&&form.prefix_size==1&&form.operand_count==1);
++    CHECK(!strcmp(edir_profile_form_requires_feature(profile,0,0),"feature_x"));
++    CHECK(edir_profile_form_prefix(profile,0,&fixed,&mask,&required)==EDIR_OK);
++    CHECK(required==1&&fixed[0]==0xa0&&mask[0]==0xf0);
++    CHECK(edir_profile_operand(profile,0,0,&op)==EDIR_OK&&op.width==4&&op.excluded_count==1);
++    CHECK(edir_profile_operand_excluded(profile,0,0,0,&decoded)==EDIR_OK&&decoded==15);
++    CHECK(edir_profile_operand_slice(profile,0,0,0,&slice)==EDIR_OK&&slice.width==4&&slice.wire_bit==0);
++    CHECK(edir_profile_form(profile,100,&form)==EDIR_NOT_FOUND);
++    CHECK(edir_profile_derive(profile,overlay,sizeof overlay-1,&derived,&error)==EDIR_OK);
++    CHECK(edir_profile_get_info(derived,&pi)==EDIR_OK&&pi.form_count==4&&!strcmp(pi.name,"derived"));
++    edir_profile_free(derived);derived=NULL;
++
++    preserved=profile;
++    CHECK(edir_profile_load("not JSON",8,EDIR_FORMAT_JSON,&preserved,&error)==EDIR_BAD_PROFILE);
++    CHECK(preserved==profile&&error.code==EDIR_BAD_PROFILE&&error.message[0]);
++    CHECK(edir_profile_save(profile,EDIR_FORMAT_BINARY,NULL,0,&required,&error)==EDIR_LIMIT&&required>8);
++    {
++        uint8_t *serialized=(uint8_t*)malloc(required);size_t actual=0;
++        CHECK(serialized!=NULL);
++        memset(serialized,0x55,required);
++        CHECK(edir_profile_save(profile,EDIR_FORMAT_BINARY,serialized,required-1,&actual,&error)==EDIR_LIMIT);
++        CHECK(actual==required&&serialized[0]==0x55);
++        CHECK(edir_profile_save(profile,EDIR_FORMAT_BINARY,serialized,required,&actual,&error)==EDIR_OK);
++        CHECK(actual==required&&!memcmp(serialized,"EDIR\r\n\x1a\n",8));
++        CHECK(edir_profile_load(serialized,actual,EDIR_FORMAT_AUTO,&copy,&error)==EDIR_OK);
++        serialized[actual-1]^=1;
++        CHECK(edir_profile_load(serialized,actual,EDIR_FORMAT_BINARY,&preserved,&error)==EDIR_BAD_PROFILE);
++        CHECK(preserved==profile);
++        free(serialized);
++    }
++    CHECK(edir_codec_create(profile,NULL,NULL,0,1,&codec,&error)==EDIR_OK);
++    CHECK(!strcmp(edir_codec_mode(codec),"default")&&edir_codec_feature_count(codec)==2);
++    CHECK(edir_codec_create(copy,NULL,NULL,0,0,&disabled,&error)==EDIR_OK);
++    CHECK(edir_codec_create(profile,"not-a-mode",NULL,0,1,&bad_codec,&error)==EDIR_BAD_PROFILE&&bad_codec==NULL);
++    edir_profile_free(profile);profile=NULL;edir_profile_free(copy);copy=NULL;
++
++    CHECK(edir_encode(codec,"a",&value,1,&enc,&error)==EDIR_OK);
++    CHECK(edir_encoding_bytes(enc,NULL,0,&required,&error)==EDIR_LIMIT&&required==1);
++    CHECK(edir_encoding_bytes(enc,bytes,0,&required,&error)==EDIR_LIMIT&&bytes[0]==0x55);
++    CHECK(edir_encoding_bytes(enc,bytes,sizeof bytes,&required,&error)==EDIR_OK);
++    CHECK(required==1&&bytes[0]==0xa7&&bytes[1]==0x55);
++    CHECK(!strcmp(edir_encoding_form_id(enc),"a")&&edir_encoding_fixup_count(enc)==0);
++    other=enc;value=15;
++    CHECK(edir_encode(codec,"a",&value,1,&other,&error)!=EDIR_OK&&other==enc);
++    value=7;
++    CHECK(edir_encode(disabled,"a",&value,1,&other,&error)==EDIR_UNSUPPORTED&&other==enc);
++    CHECK(edir_decode(codec,bytes,1,&ins,&required,&error)==EDIR_OK);
++    CHECK(edir_instruction_get_info(ins,&ii)==EDIR_OK&&ii.consumed==1&&ii.operand_count==1);
++    CHECK(!strcmp(ii.form_id,"a")&&edir_instruction_operand(ins,0,&decoded)==EDIR_OK&&decoded==7);
++    CHECK(edir_instruction_bytes(ins,bytes+1,0,&required,&error)==EDIR_LIMIT&&bytes[1]==0x55);
++    other=NULL;
++    CHECK(edir_encode_exact(codec,ins,&other,&error)==EDIR_OK);
++    CHECK(edir_encoding_bytes(other,bytes+1,1,&required,&error)==EDIR_OK&&bytes[1]==0xa7);
++    edir_encoding_free(other);other=NULL;
++    CHECK(edir_encode_exact(disabled,ins,&other,&error)!=EDIR_OK&&other==NULL);
++    other=NULL;
++    CHECK(edir_encode_mnemonic(codec,"a",&value,1,&other,&error)==EDIR_OK);
++    edir_encoding_free(other);other=NULL;
++
++    tail=ins;required=0;
++    CHECK(edir_decode(codec,partial,sizeof partial,&tail,&required,&error)==EDIR_NEED_MORE);
++    CHECK(tail==ins&&required>=3);
++    tail=NULL;CHECK(edir_decode(codec,complete,sizeof complete,&tail,NULL,&error)==EDIR_OK);
++    CHECK(edir_instruction_get_info(tail,&ii)==EDIR_OK&&ii.consumed==3);
++    CHECK(edir_instruction_operand(tail,0,&decoded)==EDIR_OK&&decoded==128);
++    CHECK(edir_decode(codec,short_bytes,1,&look,&required,&error)==EDIR_NEED_MORE&&look==NULL);
++    CHECK(edir_decode(codec,short_bytes,2,&look,&required,&error)==EDIR_OK);
++    CHECK(edir_instruction_get_info(look,&ii)==EDIR_OK&&ii.consumed==1&&ii.lookahead_size==1);
++    CHECK(!strcmp(ii.form_id,"short"));
++    CHECK(edir_instruction_lookahead(look,bytes+2,1,&required,&error)==EDIR_OK&&required==1&&bytes[2]==0);
++    CHECK(edir_encode_exact(codec,look,&other,&error)==EDIR_OK);
++    CHECK(edir_encoding_bytes(other,bytes+3,1,&required,&error)==EDIR_OK&&required==1&&bytes[3]==0xc0);
++    edir_encoding_free(other);other=NULL;
++    edir_instruction_free(look);look=NULL;
++    CHECK(edir_encode_symbolic(codec,"branch",&symbol,1,&symbolic,&error)==EDIR_OK);
++    CHECK(edir_encoding_fixup_count(symbolic)==1);
++    CHECK(edir_encoding_fixup(symbolic,0,&fix)==EDIR_OK);
++    CHECK(!strcmp(fix.symbol,"target")&&!strcmp(fix.kind,"test_rel")&&fix.addend==-2&&fix.pc_relative&&fix.scale==2);
++    CHECK(edir_encoding_fixup_slice(symbolic,0,0,&slice)==EDIR_OK&&slice.width==4);
++
++    edir_instruction_free(ins);edir_instruction_free(tail);edir_encoding_free(enc);
++    edir_encoding_free(symbolic);edir_codec_free(codec);edir_codec_free(disabled);
++    edir_profile_free(NULL);edir_codec_free(NULL);edir_encoding_free(NULL);edir_instruction_free(NULL);
++    puts("EDIR C ABI regression passed");return 0;
++}
+diff --git a/novostone/EDIR/tests/cli.py b/novostone/EDIR/tests/cli.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..90b1a1b7084fc483df7855317049cdc7de086a53
+--- /dev/null
++++ b/novostone/EDIR/tests/cli.py
+@@ -0,0 +1,103 @@
++#!/usr/bin/env python3
++"""Exercise the actual EDIR CLI without optional tools or external fixtures."""
++import json
++import pathlib
++import subprocess
++import sys
++import tempfile
++
++exe = pathlib.Path(sys.argv[1]).resolve()
++
++def run(*args, expected=0, input_bytes=None):
++    cmd = [str(exe), *map(str, args)]
++    proc = subprocess.run(cmd, input=input_bytes, capture_output=True, timeout=15)
++    assert proc.returncode == expected, (cmd, proc.returncode, proc.stdout, proc.stderr)
++    return proc.stdout
++
++fixture = {
++    "version": 1, "name": "cli_test", "architecture": "test", "byte_order": "little",
++    "max_bytes": 16, "modes": ["default"], "default_mode": "default",
++    "features": [{"name": "ext"}], "default_features": ["ext"],
++    "forms": [
++        {"id": "a", "mnemonic": "a", "fixed": "a0", "mask": "f0",
++         "requires_features": ["ext"],
++         "operands": [{"name": "x", "kind": "immediate", "encoding": "bits",
++                       "width": 4, "slices": [{"wire_bit": 0, "width": 4, "value_bit": 0}]}]},
++        {"id": "b", "mnemonic": "b", "fixed": "b0", "mask": "ff",
++         "operands": [{"name": "x", "kind": "immediate", "encoding": "uleb", "width": 64}]},
++        {"id": "branch", "mnemonic": "branch", "fixed": "d0", "mask": "f0",
++         "operands": [{"name": "offset", "kind": "relative", "encoding": "bits", "width": 4,
++                       "is_signed": True, "scale": "2",
++                       "slices": [{"wire_bit": 0, "width": 4, "value_bit": 0}],
++                       "relocation": {"kind": "test_rel", "pc_relative": True,
++                                       "use_instruction_end": True, "pc_bias": 0}}]},
++        {"id":"short","mnemonic":"short","fixed":"c0","mask":"ff"},
++        {"id":"long","mnemonic":"long","fixed":"c0c1","mask":"ffff","priority":1}
++    ]
++}
++with tempfile.TemporaryDirectory() as td:
++    root = pathlib.Path(td)
++    profile = root / "test.json"
++    profile.write_text(json.dumps(fixture), encoding="utf-8")
++    binary = root / "test.edir"
++    json_copy = root / "copy.json"
++
++    assert b"usage:" in run("--help").lower()
++    assert b"EDIR schema 1" in run("--version")
++    assert b"ok: cli_test" in run("check", profile)
++    run("check", profile, "--mode", "wrong", expected=3)
++    assert run("encode", profile, "a", "7") == b"a7\n"
++    assert run("encode", profile, "a", "0x0f", "--mnemonic") == b"af\n"
++    run("encode", profile, "a", "16", expected=10)
++    run("encode", profile, "a", "7", "--no-default-features", expected=6)
++    assert run("encode", profile, "a", "7", "--no-default-features", "--feature", "ext") == b"a7\n"
++    assert run("encode", profile, "branch", "-2") == b"df\n"
++    fix = json.loads(run("encode", profile, "branch", "@target:-2", "--symbolic"))
++    assert fix["fixups"][0]["symbol"] == "target" and fix["fixups"][0]["addend"] == "-2"
++    assert fix["fixups"][0]["scale"] == "2"
++    assert run("encode", profile, "b", str(2**64-1)).startswith(b"b0")
++    item = json.loads(run("decode", profile, "a7"))
++    assert item["form_id"] == "a" and item["original"] == "a7" and item["operands"] == ["7"]
++    item = json.loads(run("decode", profile, "df"))
++    assert item["operands"] == [str(2**64-2)]
++    run("decode", profile, "b080", expected=4)
++    run("decode", profile, "b08000", expected=8)
++    run("decode", profile, "a", expected=2)
++    assert run("reencode", profile, "b08001") == b"b08001\n"
++    run("decode", profile, "c0", expected=4)
++    item = json.loads(run("decode", profile, "c000"))
++    assert item["form_id"] == "short" and item["original"] == "c0" and item["lookahead"] == "00"
++    assert run("reencode", profile, "c000") == b"c0\n"
++    run("reencode", profile, "a7a7", expected=5)
++    items = [json.loads(line) for line in run("stream", profile, "a7 b08001 df").splitlines()]
++    assert [i["offset"] for i in items] == [0, 1, 4]
++    assert [i["form_id"] for i in items] == ["a", "b", "branch"]
++    machine = root / "machine.bin"
++    machine.write_bytes(bytes.fromhex("a7b08001df"))
++    assert run("stream", profile, machine, "--file") == run("stream", profile, "a7b08001df")
++    assert json.loads(run("decode", profile, "-", "--file", input_bytes=b"\xa7"))["operands"] == ["7"]
++
++    run("convert", profile, binary, "--to", "binary")
++    assert binary.read_bytes().startswith(b"EDIR\r\n\x1a\n")
++    run("convert", binary, json_copy, "--to", "json")
++    assert json.loads(json_copy.read_text()) == json.loads(run("dump", binary))
++    assert json.loads(run("dump", profile, "--pretty")) == json.loads(run("dump", binary))
++    assert run("encode", binary, "a", "7") == b"a7\n"
++    overlay = root / "overlay.json"
++    overlay.write_text(json.dumps({"version": 1, "name": "derived", "remove_forms": ["a"]}), encoding="utf-8")
++    derived = root / "derived.edir"
++    run("derive", binary, overlay, derived, "--to", "binary")
++    assert json.loads(run("dump", derived))["name"] == "derived"
++    run("encode", derived, "a", "7", expected=11)
++    assert run("encode", derived, "b", "7") == b"b007\n"
++    assert b"ok: cli_test" in run("check", "-", input_bytes=binary.read_bytes())
++    # Duplicate keys and invalid context/configuration are visible failures.
++    bad = root / "bad.json"
++    bad.write_text('{"version":1,"version":1}', encoding="utf-8")
++    run("check", bad, expected=3)
++    run("convert", profile, json_copy, "--to", "unknown", expected=2)
++    corrupted = root / "corrupted.edir"
++    payload = bytearray(binary.read_bytes()); payload[-1] ^= 1
++    corrupted.write_bytes(payload)
++    run("check", corrupted, expected=3)
++print("EDIR CLI regression passed")
+diff --git a/novostone/EDIR/tools/edir.cpp b/novostone/EDIR/tools/edir.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..46409139ec553b1e0bd2e4e6446bfc9f09304059
+--- /dev/null
++++ b/novostone/EDIR/tools/edir.cpp
+@@ -0,0 +1,329 @@
++#include <edir/codec.hpp>
++#include <edir/serialization.hpp>
++#include <edir/profile.hpp>
++#include <array>
++#include <charconv>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++#include <iostream>
++#include <limits>
++#include <stdexcept>
++#include <string_view>
++#include <system_error>
++#ifdef _WIN32
++#include <cstdio>
++#include <fcntl.h>
++#include <io.h>
++#endif
++
++namespace {
++constexpr std::size_t stream_limit=64u<<20;
++struct Usage : std::runtime_error {using std::runtime_error::runtime_error;};
++void help(std::ostream& out) {
++    out << "Usage:\n"
++           "  edir check PROFILE [context options]\n"
++           "  edir dump PROFILE [--pretty]\n"
++           "  edir convert PROFILE OUTPUT --to json|binary\n"
++           "  edir derive BASE OVERLAY OUTPUT [--to json|binary] [--pretty]\n"
++           "  edir encode PROFILE FORM OPERAND... [--mnemonic|--symbolic] [context options]\n"
++           "  edir decode PROFILE HEX|PATH [--file] [context options]\n"
++           "  edir stream PROFILE HEX|PATH [--file] [context options]\n"
++           "  edir reencode PROFILE HEX|PATH [--file] [context options]\n"
++           "\n"
++           "PROFILE is JSON, EDIR binary container, or '-' for stdin.\n"
++           "With --file, decode/stream/reencode read raw bytes (PATH '-' reads stdin).\n"
++           "Context options: --mode NAME, --feature NAME (repeatable), --no-default-features.\n"
++           "Operands: decimal/0x hexadecimal; negative signed values are sign-extended.\n"
++           "With --symbolic an operand may be @symbol or @symbol:signed-addend.\n"
++           "Encode/reencode print hexadecimal bytes; decode/stream print JSON lines.\n"
++           "Symbolic encoding prints JSON including fixup metadata.\n";
++}
++struct Args {
++    std::string command,profile,to;
++    edir::Context context;
++    bool file=false,pretty=false,mnemonic=false,symbolic=false,context_option=false;
++    std::vector<std::string> positional;
++};
++Args parse(int argc,char** argv) {
++    if(argc<3)throw Usage("command and profile required");
++    Args a;a.command=argv[1];a.profile=argv[2];bool positional=false;
++    auto value=[&](int& i){if(++i>=argc)throw Usage("missing option value");return std::string(argv[i]);};
++    for(int i=3;i<argc;++i) {
++        std::string v=argv[i];
++        if(!positional&&v=="--"){positional=true;continue;}
++        if(!positional&&v=="--mode"){if(!a.context.mode.empty())throw Usage("duplicate --mode");a.context.mode=value(i);if(a.context.mode.empty())throw Usage("empty mode");a.context_option=true;}
++        else if(!positional&&v=="--feature"){auto f=value(i);if(f.empty())throw Usage("empty feature");a.context.features.push_back(std::move(f));a.context_option=true;}
++        else if(!positional&&v=="--no-default-features"){a.context.use_defaults=false;a.context_option=true;}
++        else if(!positional&&v=="--to"){if(!a.to.empty())throw Usage("duplicate --to");a.to=value(i);}
++        else if(!positional&&v=="--file")a.file=true;
++        else if(!positional&&v=="--pretty")a.pretty=true;
++        else if(!positional&&v=="--mnemonic")a.mnemonic=true;
++        else if(!positional&&v=="--symbolic")a.symbolic=true;
++        else if(!positional&&v.starts_with("--"))throw Usage("unknown option: "+v);
++        else a.positional.push_back(std::move(v));
++    }
++    const bool check=a.command=="check",dump=a.command=="dump",convert=a.command=="convert",derive=a.command=="derive",encoding=a.command=="encode";
++    const bool decode=a.command=="decode"||a.command=="stream"||a.command=="reencode";
++    if(!(check||dump||convert||derive||encoding||decode))throw Usage("unknown command: "+a.command);
++    if((check||dump)&&!a.positional.empty())throw Usage("unexpected positional argument");
++    if((convert||decode)&&a.positional.size()!=1)throw Usage("exactly one output or input argument is required");
++    if(derive&&a.positional.size()!=2)throw Usage("derive requires an overlay and output path");
++    if(encoding&&a.positional.empty())throw Usage("missing form or mnemonic");
++    if(!a.to.empty()&&!convert&&!derive)throw Usage("--to only applies to convert or derive");
++    if(derive&&a.to.empty())a.to="json";
++    if((convert||derive)&&a.to!="json"&&a.to!="binary")throw Usage("--to must specify json or binary");
++    if(a.file&&!decode)throw Usage("--file only applies to decode, stream or reencode");
++    if(a.pretty&&!dump&&!convert&&!derive)throw Usage("--pretty only applies to dump/convert/derive");
++    if((convert||derive)&&a.pretty&&a.to=="binary")throw Usage("--pretty requires JSON output");
++    if((a.mnemonic||a.symbolic)&&!encoding)throw Usage("encoding options only apply to encode");
++    if(a.mnemonic&&a.symbolic)throw Usage("symbolic encoding requires an explicit form ID");
++    if((dump||convert||derive)&&a.context_option)throw Usage("context options do not apply to serialization");
++    if(a.profile=="-"&&(a.file||derive)&&a.positional[0]=="-")throw Usage("profile and input cannot both use stdin");
++    return a;
++}
++edir::Bytes read_stream(std::istream& in,std::size_t limit) {
++    edir::Bytes result;std::array<char,4096> buf{};
++    while(in) {
++        in.read(buf.data(),static_cast<std::streamsize>(buf.size()));
++        auto n=in.gcount();
++        if(n<0||static_cast<std::size_t>(n)>limit-result.size())throw std::runtime_error("input size limit exceeded");
++        auto p=reinterpret_cast<const uint8_t*>(buf.data());result.insert(result.end(),p,p+n);
++    }
++    if(!in.eof())throw std::runtime_error("input read failure");
++    return result;
++}
++edir::Bytes read_path(const std::string& path,std::size_t limit) {
++    if(path=="-")return read_stream(std::cin,limit);
++    std::ifstream in(path,std::ios::binary);
++    if(!in)throw std::runtime_error("cannot open input: "+path);
++    return read_stream(in,limit);
++}
++edir::Profile load(const std::string& path) {
++    if(path!="-")return edir::load_profile(path);
++    auto bytes=read_stream(std::cin,edir::SerializationLimits{}.max_bytes+64);
++    constexpr char magic[]="EDIR\r\n\x1a\n";
++    if(bytes.size()>=8&&!std::memcmp(bytes.data(),magic,8))return edir::from_binary(bytes);
++    return edir::from_json(bytes.empty()?std::string_view{}:
++        std::string_view(reinterpret_cast<const char*>(bytes.data()),bytes.size()));
++}
++uint64_t unsigned_number(std::string_view t) {
++    int base=10;
++    if(t.starts_with("0x")||t.starts_with("0X")){base=16;t.remove_prefix(2);}
++    if(t.empty())throw Usage("invalid integer operand");
++    uint64_t value=0;
++    auto r=std::from_chars(t.data(),t.data()+t.size(),value,base);
++    if(r.ec!=std::errc{}||r.ptr!=t.data()+t.size())throw Usage("invalid integer operand");
++    return value;
++}
++uint64_t number(std::string_view t) {
++    bool negative=t.starts_with("-");
++    if(negative||t.starts_with("+"))t.remove_prefix(1);
++    auto n=unsigned_number(t);
++    if(negative) {
++        if(n>(uint64_t{1}<<63))throw Usage("negative value outside int64");
++        return uint64_t{0}-n;
++    }
++    return n;
++}
++int64_t signed_number(std::string_view t) {
++    bool negative=t.starts_with("-");
++    if(negative||t.starts_with("+"))t.remove_prefix(1);
++    auto n=unsigned_number(t);
++    if(negative) {
++        if(n>(uint64_t{1}<<63))throw Usage("negative addend outside int64");
++        if(n==(uint64_t{1}<<63))return std::numeric_limits<int64_t>::min();
++        return -static_cast<int64_t>(n);
++    }
++    if(n>static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))throw Usage("addend outside int64");
++    return static_cast<int64_t>(n);
++}
++edir::Binding binding(std::string_view t) {
++    if(!t.starts_with("@"))return number(t);
++    t.remove_prefix(1);auto i=t.find(':');
++    auto name=t.substr(0,i);
++    if(name.empty()||name.size()>1024)throw Usage("invalid symbol");
++    return edir::Symbol{std::string(name),i==t.npos?0:signed_number(t.substr(i+1))};
++}
++int hex_digit(unsigned char c) noexcept {
++    if(c>='0'&&c<='9')return c-'0';
++    if(c>='a'&&c<='f')return c-'a'+10;
++    if(c>='A'&&c<='F')return c-'A'+10;
++    return -1;
++}
++edir::Bytes unhex(std::string_view s) {
++    if(s.starts_with("0x")||s.starts_with("0X"))s.remove_prefix(2);
++    edir::Bytes bytes;int high=-1;
++    for(unsigned char c:s) {
++        if(c==' '||c=='\t'||c=='\n'||c=='\r'||c==':'||c=='_') {
++            if(high>=0)throw Usage("separator between hexadecimal nibbles");
++            continue;
++        }
++        auto d=hex_digit(c);if(d<0)throw Usage("invalid hexadecimal input");
++        if(high<0)high=d;
++        else {
++            if(bytes.size()>=stream_limit)throw Usage("byte input exceeds limit");
++            bytes.push_back(static_cast<uint8_t>((high<<4)|d));high=-1;
++        }
++    }
++    if(high>=0)throw Usage("odd number of hexadecimal digits");
++    return bytes;
++}
++std::string hex(std::span<const uint8_t> bytes) {
++    static constexpr char digits[]="0123456789abcdef";
++    std::string s;s.reserve(bytes.size()*2);
++    for(auto byte:bytes){s.push_back(digits[byte>>4]);s.push_back(digits[byte&15]);}
++    return s;
++}
++std::string quote(std::string_view text) {
++    static constexpr char digits[]="0123456789abcdef";
++    std::string s; s.push_back('"');
++    for(unsigned char c:text) {
++        if(c=='"'||c=='\\'){s.push_back('\\');s.push_back(static_cast<char>(c));}
++        else if(c<32){s+="\\u00";s.push_back(digits[c>>4]);s.push_back(digits[c&15]);}
++        else s.push_back(static_cast<char>(c));
++    }
++    return s+'"';
++}
++void print_decoded(const edir::DecodeResult& r,size_t offset) {
++    std::cout<<"{\"offset\":"<<offset<<",\"form_id\":"<<quote(r.form_id)
++             <<",\"mnemonic\":"<<quote(r.mnemonic)<<",\"consumed\":"<<r.consumed
++             <<",\"original\":"<<quote(hex(r.original))<<",\"lookahead\":"<<quote(hex(r.lookahead))<<",\"operands\":[";
++    bool first=true;for(auto v:r.operands){if(!first)std::cout<<',';first=false;std::cout<<quote(std::to_string(v));}
++    std::cout<<"]}\n";
++}
++void print_encoding(const edir::EncodeResult& r) {
++    std::cout<<"{\"form_id\":"<<quote(r.form_id)<<",\"bytes\":"<<quote(hex(r.bytes))<<",\"fixups\":[";
++    bool first=true;
++    for(const auto& f:r.fixups) {
++        if(!first)std::cout<<',';
++        first=false;
++        std::cout<<"{\"operand\":"<<quote(f.operand)<<",\"symbol\":"<<quote(f.symbol)<<",\"kind\":"<<quote(f.kind)
++                 <<",\"addend\":"<<quote(std::to_string(f.addend))<<",\"pc_bias\":"<<quote(std::to_string(f.pc_bias))
++                 <<",\"pc_relative\":"<<(f.pc_relative?"true":"false")
++                 <<",\"use_instruction_end\":"<<(f.use_instruction_end?"true":"false")
++                 <<",\"is_signed\":"<<(f.is_signed?"true":"false")<<",\"width\":"<<unsigned(f.width)
++                 <<",\"scale\":"<<quote(std::to_string(f.scale))<<",\"slices\":[";
++        bool slice_first=true;
++        for(const auto& s:f.slices) {
++            if(!slice_first)std::cout<<',';
++            slice_first=false;
++            std::cout<<"{\"wire_bit\":"<<s.wire_bit<<",\"width\":"<<unsigned(s.width)
++                     <<",\"value_bit\":"<<unsigned(s.value_bit)<<'}';
++        }
++        std::cout<<"]}";
++    }
++    std::cout<<"]}\n";
++}
++int exit_status(edir::Status status) {
++    switch(status){
++        case edir::Status::ok:return 0;
++        case edir::Status::bad_profile:return 3;
++        case edir::Status::need_more:return 4;
++        case edir::Status::invalid:return 5;
++        case edir::Status::unsupported:return 6;
++        case edir::Status::ambiguous:return 7;
++        case edir::Status::reserved:return 8;
++        case edir::Status::limit:return 9;
++        case edir::Status::bad_operands:return 10;
++        case edir::Status::not_found:return 11;
++    }
++    return 3;
++}
++int failure(edir::Status s,std::string_view message,std::size_t offset=0,std::size_t required=0) {
++    std::cerr<<"edir: "<<edir::status_name(s)<<" at byte "<<offset;
++    if(!message.empty())std::cerr<<": "<<message;
++    if(required)std::cerr<<" (need at least "<<required<<" bytes)";
++    std::cerr<<'\n';return exit_status(s);
++}
++int run(const Args& a) {
++    auto p=load(a.profile);
++    if(a.command=="check") {
++        auto validation=edir::validate(p);
++        for(const auto& d:validation.diagnostics)std::cerr<<(d.severity==edir::Diagnostic::Severity::error?"error":"warning")<<" ["<<d.code<<"] "<<d.subject<<": "<<d.message<<'\n';
++        if(!validation.ok())return 3;
++        if(a.context_option) {
++            std::string e;
++            if(!edir::resolve_context(p,a.context,&e))return failure(edir::Status::bad_profile,e);
++        }
++        std::cout<<"ok: "<<p.name<<" ("<<p.forms.size()<<" forms)\n";return 0;
++    }
++    if(a.command=="dump"){std::cout<<edir::to_json(p,a.pretty)<<'\n';return 0;}
++    if(a.command=="convert"||a.command=="derive") {
++        std::string destination=a.positional.back();
++        if(a.command=="derive") {
++            auto bytes=read_path(a.positional[0],edir::SerializationLimits{}.max_bytes);
++            auto overlay=edir::overlay_from_json(bytes.empty()?std::string_view{}:
++                std::string_view(reinterpret_cast<const char*>(bytes.data()),bytes.size()));
++            p=edir::derive_profile(p,overlay);
++        }
++        auto binary=a.to=="binary";
++        if(destination!="-") {
++            if(a.pretty) {
++                // Canonical output is default. Pretty JSON to a file is generated
++                // before opening output; save_profile otherwise owns publication.
++                auto contents=edir::to_json(p,true);
++                std::ofstream out(destination,std::ios::binary|std::ios::trunc);
++                if(!out)throw std::runtime_error("cannot open output");
++                out.write(contents.data(),static_cast<std::streamsize>(contents.size()));
++                if(!out)throw std::runtime_error("output write failure");
++            } else edir::save_profile(destination,p,binary);
++        } else if(binary) {
++            auto bytes=edir::to_binary(p);
++            std::cout.write(reinterpret_cast<const char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
++        } else std::cout<<edir::to_json(p,a.pretty)<<'\n';
++        return 0;
++    }
++    edir::Codec codec(std::move(p),a.context);
++    if(a.command=="encode") {
++        const auto& id=a.positional.front();
++        if(a.symbolic) {
++            std::vector<edir::Binding> values;
++            for(std::size_t i=1;i<a.positional.size();++i)values.push_back(binding(a.positional[i]));
++            auto encoded=codec.encode_symbolic(id,values);
++            if(!encoded)return failure(encoded.status,encoded.message);
++            print_encoding(encoded);return 0;
++        }
++        std::vector<uint64_t> values;
++        for(std::size_t i=1;i<a.positional.size();++i)values.push_back(number(a.positional[i]));
++        auto encoded=a.mnemonic?codec.encode_mnemonic(id,values):codec.encode(id,values);
++        if(!encoded)return failure(encoded.status,encoded.message);
++        std::cout<<hex(encoded.bytes)<<'\n';return 0;
++    }
++    auto bytes=a.file?read_path(a.positional[0],stream_limit):unhex(a.positional[0]);
++    if(a.command=="stream") {
++        for(std::size_t offset=0;offset<bytes.size();) {
++            auto d=codec.decode(std::span<const uint8_t>(bytes).subspan(offset));
++            if(!d)return failure(d.status,d.message,offset,d.required);
++            if(!d.consumed||d.consumed>bytes.size()-offset)throw std::runtime_error("invalid decoder progress");
++            print_decoded(d,offset);offset+=d.consumed;
++        }
++        return 0;
++    }
++    auto d=codec.decode(bytes);
++    if(!d)return failure(d.status,d.message,0,d.required);
++    if(a.command=="reencode") {
++        if(d.consumed>bytes.size()||d.lookahead.size()!=bytes.size()-d.consumed)
++            return failure(edir::Status::invalid,"trailing input; reencode accepts only one instruction and required lookahead",d.consumed);
++        auto r=codec.encode_exact(d);
++        if(!r)return failure(r.status,r.message);
++        std::cout<<hex(r.bytes)<<'\n';return 0;
++    }
++    print_decoded(d,0);return 0;
++}
++} // namespace
++int main(int argc,char** argv) {
++    try {
++#ifdef _WIN32
++        // Text translation would corrupt raw instruction bytes and EDIR magic.
++        if(_setmode(_fileno(stdin),_O_BINARY)<0||_setmode(_fileno(stdout),_O_BINARY)<0)
++            throw std::runtime_error("cannot switch standard streams to binary mode");
++#endif
++        if(argc==2&&(std::string_view(argv[1])=="--help"||std::string_view(argv[1])=="-h")){help(std::cout);return 0;}
++        if(argc==2&&std::string_view(argv[1])=="--version"){std::cout<<"EDIR schema "<<edir::schema_version<<'\n';return 0;}
++        auto result=run(parse(argc,argv));
++        if(!std::cout){std::cerr<<"edir: output write failure\n";return 3;}
++        return result;
++    } catch(const Usage& e) {std::cerr<<"edir: "<<e.what()<<'\n';help(std::cerr);return 2;}
++      catch(const std::exception& e){std::cerr<<"edir: "<<e.what()<<'\n';return 3;}
++}
+diff --git a/novostone/README.md b/novostone/README.md
+index b4f9ea57119e9545b6a612d64f38cb13f9f8cc41..deb71efa90b2b1cf91ecd226c6c23b36bd3089e4 100644
+--- a/novostone/README.md
++++ b/novostone/README.md
+@@ -12,6 +12,12 @@ uses Mosses and Watt's Action Semantics framework. Its Aurocks/ASDL frontend
+ translates `.acsem` syntax and semantic equations to standalone C, Python, Rust,
+ or Pascal interpreters and LaTeX documents.
+ 
++The independent [EDIR](EDIR/README.md) component provides the normalized
++Encoding Description IR for target instruction forms, profile composition,
++bidirectional encoding/decoding, exact re-encoding and symbolic fixups.
++It can import existing Sandstone descriptions, and is suitable as the
++instruction-description contract for a future global encoder/decoder.
++
+ ## Components and dependencies
+ 
+ | CMake target / directory | Implementation | Dossier basis |
+@@ -26,6 +32,7 @@ or Pascal interpreters and LaTeX documents.
+ | `Novostone::PCCPackage` / `PCC` (optional) | Signed source-level packages, independent proof replay, and a verifier for OpenSSH forced-command deployment | Authenticated proof distribution |
+ | `Novostone::ActionSemantics` / `ActionSemantics` | `.acsem` parser, generated AST/visitor, validated action equations, five synthesis targets | Mosses and Watt's Action Semantics |
+ | `Novostone::SequentIR` / [SequentIR](SequentIR/README.md) | Typed normalized cuts, linear/affine contexts, target scheduling, C89/Python generation and native scripting APIs | Sequent-calculus compiler IR |
++| `Novostone::EDIR` / [EDIR](EDIR/README.md) | Validated ISA codec descriptions, portable JSON/binary profiles, exact wire transforms, C/C++ SDK, optional verification and Sandstone adapters | Encoding-description IR |
+ 
+ Dependency order:
+ 
+@@ -35,12 +42,14 @@ Datalog -> CCDB -> DatabaseBasedIR -> QueryBasedIR -> CostCC
+                                  -> PCC
+ ```
+ 
+-All IR libraries use the same CCDB/Datalog implementation. No external database,
++The seven compiler-method libraries share the same CCDB/Datalog substrate. No external database,
+ package download, solver, or machine-learning runtime is required for the core
+ libraries. PCC optionally uses the separately compiled vendored Satie SMT-LIB2
+ frontend; without it, obligations are emitted with `Unknown` discharge status.
+-Public headers live at `novostone/<component>/<component>.hpp` in namespace
+-`novostone`.
++Public headers of the compiler-method libraries live at
++`novostone/<component>/<component>.hpp` in namespace `novostone`. EDIR
++uses its independent installed `<edir/EDIR.hpp>` and C11 `<edir/edir.h>`
++interfaces and also provides a standalone `find_package(EDIR CONFIG)`.
+ 
+ ## Build, test, and run
+ 
+diff --git a/novostone/cmake/NovostoneConfig.cmake.in b/novostone/cmake/NovostoneConfig.cmake.in
+index 59ac86c183c3d4bfce58c8aaec8010721b50d2d2..bfa507235a9bc623843ecf40b9ce2afca53f1ef1 100644
+--- a/novostone/cmake/NovostoneConfig.cmake.in
++++ b/novostone/cmake/NovostoneConfig.cmake.in
+@@ -1,6 +1,7 @@
+ @PACKAGE_INIT@
+ include(CMakeFindDependencyMacro)
+ find_dependency(Threads)
++find_dependency(EDIR CONFIG)
+ if(@NOVOSTONE_PCC_PACKAGE_REQUIRES_SATIE@)
+   find_dependency(Satie 0.1 CONFIG)
+ endif()
+-- 
+2.56.1
+

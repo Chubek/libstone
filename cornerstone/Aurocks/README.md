@@ -27,6 +27,8 @@ python3 cornerstone/Aurocks/tests/integration.py build/aurocks/aurocks cc
 ```
 
 To build in-tree, enable `LIBSTONE_BUILD_AUROCKS` in the root CMake project.
+The build uses the LibChomsky3 and LibGLR sources under `leadstone` and
+the shared Lua, klib, and CTL sources under `third_party`.
 
 ## CLI
 

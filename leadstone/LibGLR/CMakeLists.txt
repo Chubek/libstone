@@ -96,6 +96,20 @@ install(DIRECTORY third_party/sfsexp/src/
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/libglr/third_party/sfsexp
     FILES_MATCHING PATTERN "*.h")
 
+if(NOT DEFINED GLR_KLIB_DIR)
+    set(GLR_KLIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/klib")
+    if(NOT EXISTS "${GLR_KLIB_DIR}/kalloc.c")
+        get_filename_component(GLR_KLIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/klib" ABSOLUTE)
+    endif()
+endif()
+if(NOT DEFINED GLR_CTL_DIR)
+    set(GLR_CTL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ctl")
+    if(NOT EXISTS "${GLR_CTL_DIR}/ctl/vec.h")
+        get_filename_component(GLR_CTL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/ctl" ABSOLUTE)
+    endif()
+endif()
+get_filename_component(GLR_KLIB_PARENT "${GLR_KLIB_DIR}" DIRECTORY)
+
 # Library sources
 #
 # The incremental-support sources that do not require libmdbx
@@ -134,11 +148,11 @@ set(GLR_SOURCES
     src/glr/thread.c
     src/glr/atn.c
     src/glr/atn_lookahead.c
-    third_party/klib/kalloc.c
-    third_party/klib/kthread.c
+    "${GLR_KLIB_DIR}/kalloc.c"
+    "${GLR_KLIB_DIR}/kthread.c"
 )
 
-set_source_files_properties(third_party/klib/kalloc.c third_party/klib/kthread.c
+set_source_files_properties("${GLR_KLIB_DIR}/kalloc.c" "${GLR_KLIB_DIR}/kthread.c"
     PROPERTIES COMPILE_OPTIONS "-w")
 
 # Add cache sources if LMDB is available
@@ -172,11 +186,12 @@ target_include_directories(${PROJECT_NAME}
         $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
     PRIVATE
+        "${GLR_KLIB_PARENT}"
         ${CMAKE_CURRENT_SOURCE_DIR}/third_party
 )
 target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ctl
-    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ctl/ctl)
+    "${GLR_CTL_DIR}"
+    "${GLR_CTL_DIR}/ctl")
 target_link_libraries(${PROJECT_NAME} PUBLIC sfsexp Threads::Threads)
 
 # Optional third-party regex backends for the lexer adapters. The adapters
@@ -373,7 +388,7 @@ configure_package_config_file(cmake/libglr-config.cmake.in
     INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/libglr)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/libglr-config.cmake"
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/libglr)
-install(FILES third_party/klib/LICENSE.txt third_party/ctl/LICENSE
+install(FILES "${GLR_KLIB_DIR}/LICENSE.txt" "${GLR_CTL_DIR}/LICENSE"
     DESTINATION share/doc/libglr/licenses)
 
 set(GLR_PC_PRIVATE_LIBS "-lsfsexp -pthread")

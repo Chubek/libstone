@@ -1,0 +1,7 @@
+10b3829e840fc7808fcbc17975e8e831c2322d3c Define EDIR v1 normalized instruction model and validate architectural constraints
+15191b6424759165a8ae319037e58d9cf02c385a Implement bidirectional reference codec priority decoding and exact symbolic fixups
+bb9559391e1b463d46eed887cda9c5e7fceeb3b0 Add canonical JSON binary interchange and validated profile derivation
+d3a191e1f8c8255f1027734e8f3fc0f9c86de647 Ship six reference ISA profiles and independent native encoding goldens
+4a4e861599abc070b466e4ceda09301a52252df3 Add independent bounded CCINT verification and overlap certificates
+4fe7fb8177562ffa713b56355b05558c88aa8683 Normalize real Sandstone ArchML SimpleISA and DSymspec descriptions
+e7d6d0504cbeeb289a249cf343edb75dff6f1ec0 Integrate C11 ABI CLI tools installed SDK and Novostone build

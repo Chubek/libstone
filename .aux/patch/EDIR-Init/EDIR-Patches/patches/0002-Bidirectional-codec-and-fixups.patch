@@ -1,0 +1,1073 @@
+From 15191b6424759165a8ae319037e58d9cf02c385a Mon Sep 17 00:00:00 2001
+From: Libstone EDIR <edir@example.invalid>
+Date: Sun, 27 Dec 2026 10:51:24 +0200
+Subject: [PATCH 2/7] Implement bidirectional reference codec priority decoding
+ and exact symbolic fixups
+
+---
+ novostone/EDIR/docs/codec.md          | 122 +++++++
+ novostone/EDIR/include/edir/codec.hpp |  57 +++
+ novostone/EDIR/src/codec.cpp          | 483 ++++++++++++++++++++++++++
+ novostone/EDIR/tests/codec.cpp        | 367 +++++++++++++++++++
+ 4 files changed, 1029 insertions(+)
+ create mode 100644 novostone/EDIR/docs/codec.md
+ create mode 100644 novostone/EDIR/include/edir/codec.hpp
+ create mode 100644 novostone/EDIR/src/codec.cpp
+ create mode 100644 novostone/EDIR/tests/codec.cpp
+
+diff --git a/novostone/EDIR/docs/codec.md b/novostone/EDIR/docs/codec.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..496e0b8a8fe830d73f311483e9186f5fa2b6f5eb
+--- /dev/null
++++ b/novostone/EDIR/docs/codec.md
+@@ -0,0 +1,122 @@
++# The reference bidirectional codec
++
++`edir::Codec` moves in a profile, validates it, resolves the machine context,
++and constructs an immutable shared implementation. Copies share the validated
++profile and index; operations never mutate the index or model. The context
++contains a resolved mode and feature closure. Construction throws
++`std::invalid_argument` for invalid model/context data; individual codec calls
++return a structured `Status`. Resource exhaustion can still raise a standard
++C++ allocation exception.
++
++## Wire layout
++
++A form consists of fixed prefix bytes and a byte-for-byte mask. Bit indices in
++slices are always wire coordinates: bit zero is the least-significant bit of
++the **first byte**. Endianness affects how the profile author maps architecture
++fields onto those coordinates, not how the codec interprets an already mapped
++slice. For example, an immediate stored as a big-endian 16-bit field in the
++third and fourth instruction bytes maps raw bits 8..15 to wire bits 16..23 and
++raw bits 0..7 to wire bits 24..31.
++
++Each declared operand occupies one position in the binding/result vector,
++including implicit constants. A successful `pack_operand` maps an admissible
++logical value to a raw unsigned bit pattern; signed logical values use
++sign-extended two's-complement `uint64_t` representation. Scaling is exact.
++The inverse validates the same domain constraints, register bank and exclusions.
++Implicit constant operands have no slices and consume no bytes.
++
++After the masked prefix, ULEB128 and SLEB128 operands, if any, are written/read
++in declaration order. The width-dependent byte maximum is ceil(width/7), not an
++unbounded terminator search. The decoder compares the received representation
++with its canonical re-encoding, rejecting overlong, overflowing and
++noncanonical encodings as reserved. All signed/unsigned shifts operate on
++unsigned bit patterns, including 64-bit extrema. Fixed fields are validated
++before tails so a known-invalid field does not cause a spurious request for
++more input.
++
++## Selection and streaming
++
++The decoder uses a mask-keyed first-byte index. Each form contributes to
++one (mask, fixed-first-byte) leaf; only matching leaves are searched. Within
++those leaves candidates are evaluated by explicit priority (largest first).
++Declaration order is never precedence. Direct aliases are not separate
++decode candidates; their model-validated equivalent canonical target is
++returned instead.
++
++A fully matching active form succeeds if there is no competing complete form
++or still-viable partial form at the same or higher priority. A partially
++matched competing form returns `need_more`, even if a lower-priority shorter
++form is complete. A rejected fixed field or LEB operand falls through to the
++next candidate. A matching active opaque/external form blocks lower-priority
++forms because the codec cannot determine its unknown operand constraints or
++semantics. Inactive modes/features do not block active forms.
++
++Errors never consume bytes. The statuses distinguish:
++
++- `need_more`: more stream input is necessary; `required` is a lower bound
++  (at least the next byte), not a promise that that much input is sufficient.
++- `reserved`: a known active prefix matched but operand restrictions or
++  canonical wire representation were violated.
++- `unsupported`: a recognized form is unavailable (opaque/external or
++  inactive architecture configuration). A non-wire-described metadata form
++  cannot claim arbitrary bytes.
++- `invalid`: no matching form.
++- `ambiguous`: multiple valid form identities remain, or an explicit encoding
++  is shadowed/incomplete and cannot re-decode to its requested identity.
++- `bad_operands` / `not_found`: invalid arguments or unknown form/mnemonic.
++
++A successful decode records the canonical form ID, mnemonic, typed logical
++operand values, exact consumed bytes and length. It may also record bounded,
++unconsumed `lookahead`: bytes actually examined beyond the selected
++instruction while ruling out higher/equal-priority competitors. Advance a
++stream by `consumed`, not by the size of `original + lookahead`.
++
++## Exact and canonical encoding
++
++`encode(form_id, operands)` requests a specific form. `encode_mnemonic`
++searches executable forms at the lowest successful canonical rank and rejects
++ties between different form identities. An equivalent alias/canonical pair
++can be coalesced because the model validates equivalent wire and operand
++contracts. Literal encoding performs a defensive decode check: the result
++must be one complete instruction with matching canonical identity and
++logical operands. Bytes that are shadowed by a higher-priority form are not
++presented as successful encodings of a different form.
++
++A decoded short form can require stream lookahead to establish its length.
++`encode_exact(decoded)` revalidates the consumed bytes **with the retained
++lookahead**, checking form, mnemonic, operands, consumed length and reproduced
++lookahead. It returns only the original consumed bytes, not the following
++bytes. Altered evidence that changes the decoded identity or adds unexamined
++bytes is rejected; this is consistency checking, not authentication.
++Re-decoding the returned short instruction in isolation may need more bytes.
++The ordinary standalone `encode` API will reject a short form whose isolated
++bytes cannot select its identity.
++
++## Symbolic relocation records
++
++`encode_symbolic` accepts numeric operands or `Symbol{name, addend}`.
++Only an explicitly declared relocation on nonconstant fixed-field bits
++can accept a symbol. LEB tails are intentionally not relocatable by this
++reference codec. A symbolic operand must have an admissible zero logical
++placeholder. The output contains that placeholder, not a truncated addend,
++and a separate fixup record with:
++
++- operand/symbol/relocation names and signed addend;
++- raw width, signedness, scale and exact wire slices;
++- PC-relative flag, start/end-relative base selection and signed PC bias.
++
++The consumer owns symbol resolution and relocation evaluation. Once applied,
++resolved bytes must still satisfy their selected form and decode identity;
++a zero-placeholder check does not prove that every possible relocated value
++is valid. No object writer, relocation applier, or execution engine is
++embedded in the reference codec.
++
++## Coverage boundaries
++
++The normalized executable kernel handles fixed/mixed prefixes, arbitrary
++discontiguous bit slices, signed/unsigned scaled domains and canonical
++ULEB/SLEB tails. A profile may describe other encodings as explicit opaque
++external/metadata-only forms. This is not a full x86 prefix/ModR/M/SIB,
++packetized execution, or GPU decoder, nor does it implement ISA semantics or
++assembly parsing. Such forms need a separately verified codec provider or a
++future normalized IR extension, not a guessed inverse encoding.
+diff --git a/novostone/EDIR/include/edir/codec.hpp b/novostone/EDIR/include/edir/codec.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..7ec98506d97af720a88798a1335f59a6095b26d6
+--- /dev/null
++++ b/novostone/EDIR/include/edir/codec.hpp
+@@ -0,0 +1,57 @@
++#ifndef NOVOSTONE_EDIR_CODEC_HPP
++#define NOVOSTONE_EDIR_CODEC_HPP
++#include <edir/model.hpp>
++#include <variant>
++#include <memory>
++namespace edir {
++struct Symbol {
++    std::string name;
++    std::int64_t addend=0;
++};
++using Binding=std::variant<std::uint64_t,Symbol>;
++struct Fixup {
++    std::string operand, symbol, kind;
++    std::int64_t addend=0,pc_bias=0;
++    bool pc_relative=false,use_instruction_end=false,is_signed=false;
++    std::uint8_t width=0;
++    std::uint64_t scale=1;
++    std::vector<Slice> slices;
++};
++struct EncodeResult {
++    Status status=Status::invalid;
++    Bytes bytes;
++    std::string form_id,message;
++    std::vector<Fixup> fixups;
++    explicit operator bool() const noexcept{return status==Status::ok;}
++};
++struct DecodeResult {
++    Status status=Status::invalid;
++    std::string form_id,mnemonic,message;
++    std::vector<std::uint64_t> operands;
++    Bytes original;
++    std::size_t consumed=0;
++    std::size_t required=0; // lower bound when need_more
++    // Additional bytes actually examined to disambiguate a shorter form
++    // from higher/equal-priority competitors. Not consumed instruction bytes.
++    Bytes lookahead;
++    explicit operator bool() const noexcept{return status==Status::ok;}
++};
++class Codec {
++    struct Impl;
++    std::shared_ptr<const Impl> impl_;
++public:
++    // Throws std::invalid_argument on invalid profiles or invalid context.
++    explicit Codec(Profile profile,Context context={});
++    const Profile& profile() const noexcept;
++    const Context& context() const noexcept;
++    EncodeResult encode(std::string_view form_id,std::span<const std::uint64_t>) const;
++    EncodeResult encode_symbolic(std::string_view form_id,std::span<const Binding>) const;
++    EncodeResult encode_mnemonic(std::string_view mnemonic,std::span<const std::uint64_t>) const;
++    DecodeResult decode(std::span<const std::uint8_t>) const;
++    // Verify original bytes plus any bounded lookahead still decode to
++    // the supplied form and values; return consumed bytes only if all
++    // claims match. Some shorter encodings require stream lookahead.
++    EncodeResult encode_exact(const DecodeResult&) const;
++};
++} // namespace edir
++#endif
+diff --git a/novostone/EDIR/src/codec.cpp b/novostone/EDIR/src/codec.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ad0c5f7fc5050027a9d33036464e48701e292e00
+--- /dev/null
++++ b/novostone/EDIR/src/codec.cpp
+@@ -0,0 +1,483 @@
++#include <edir/codec.hpp>
++
++#include <algorithm>
++#include <array>
++#include <limits>
++#include <map>
++#include <stdexcept>
++#include <utility>
++
++namespace edir {
++namespace {
++
++constexpr std::uint64_t low_mask(unsigned bits) noexcept {
++    return bits >= 64 ? std::numeric_limits<std::uint64_t>::max()
++                      : (std::uint64_t{1} << bits) - 1;
++}
++
++// Do not rely on implementation-specific unsigned->signed conversion or
++// signed shifts. These functions operate solely on unsigned bit patterns.
++std::uint64_t sign_extend(std::uint64_t raw,unsigned width) noexcept {
++    raw &= low_mask(width);
++    if(width < 64 && (raw & (std::uint64_t{1} << (width-1))))
++        raw |= ~low_mask(width);
++    return raw;
++}
++std::size_t put_leb(std::array<std::uint8_t,10>& out,
++                    const Operand& op,std::uint64_t raw) noexcept {
++    std::size_t n=0;
++    raw &= low_mask(op.width);
++    if(op.encoding==OperandEncoding::uleb) {
++        do {
++            auto byte=static_cast<std::uint8_t>(raw & 0x7f);
++            raw >>= 7;
++            if(raw)byte|=0x80;
++            out[n++]=byte;
++        } while(raw);
++    } else {
++        raw=sign_extend(raw,op.width);
++        bool done;
++        do {
++            auto byte=static_cast<std::uint8_t>(raw & 0x7f);
++            auto next=raw >> 7;
++            if(raw & (std::uint64_t{1} << 63))next |= ~low_mask(57);
++            done=(next==0 && !(byte&0x40)) ||
++                 (next==std::numeric_limits<std::uint64_t>::max() && (byte&0x40));
++            if(!done)byte|=0x80;
++            out[n++]=byte;
++            raw=next;
++        } while(!done);
++    }
++    return n;
++}
++struct LEB {
++    Status status=Status::invalid;
++    std::uint64_t raw=0;
++    std::size_t end=0;
++    std::size_t required=0;
++};
++LEB get_leb(std::span<const std::uint8_t> in,std::size_t start,
++            const Operand& op) noexcept {
++    std::uint64_t raw=0;
++    const auto bound=(static_cast<unsigned>(op.width)+6)/7;
++    for(unsigned i=0;i<bound;++i) {
++        const auto pos=start+i;
++        if(pos>=in.size())return {Status::need_more,0,pos,pos+1};
++        const auto byte=in[pos];
++        const unsigned shift=i*7;
++        const unsigned take=std::min<unsigned>(7,op.width-shift);
++        // Final byte may contain fewer than 7 raw bits. Its unused
++        // payload bits are verified by canonical re-encoding below.
++        raw |= (static_cast<std::uint64_t>(byte & 0x7f) & low_mask(take)) << shift;
++        if(!(byte & 0x80)) {
++            const unsigned total=shift+take;
++            if(op.encoding==OperandEncoding::sleb && (byte & 0x40) && total<op.width)
++                raw |= low_mask(op.width) ^ low_mask(total);
++            std::array<std::uint8_t,10> canonical{};
++            const auto count=put_leb(canonical,op,raw);
++            if(count!=i+1 || !std::equal(canonical.begin(),canonical.begin()+count,in.begin()+start))
++                return {Status::reserved,0,pos+1,0};
++            return {Status::ok,raw,pos+1,0};
++        }
++    }
++    // A continuation bit at the width-dependent maximum cannot become
++    // valid by reading more input.
++    return {Status::reserved,0,start+bound,0};
++}
++void insert_bits(Bytes& bytes,const Operand& op,std::uint64_t raw) noexcept {
++    for(const auto& slice:op.slices)
++        for(unsigned j=0;j<slice.width;++j) {
++            const unsigned wire=slice.wire_bit+j;
++            const auto bit=static_cast<std::uint8_t>(1u << (wire%8));
++            if((raw >> (slice.value_bit+j)) & 1)
++                bytes[wire/8] |= bit;
++            else
++                bytes[wire/8] &= static_cast<std::uint8_t>(~bit);
++        }
++}
++std::uint64_t extract_bits(std::span<const std::uint8_t> bytes,
++                           const Operand& op) noexcept {
++    std::uint64_t raw=0;
++    for(const auto& slice:op.slices)
++        for(unsigned j=0;j<slice.width;++j) {
++            const unsigned wire=slice.wire_bit+j;
++            if((bytes[wire/8] >> (wire%8)) & 1)
++                raw |= std::uint64_t{1} << (slice.value_bit+j);
++        }
++    return raw;
++}
++bool prefix_matches(const Form& form,std::span<const std::uint8_t> bytes,
++                    std::size_t& inspected) noexcept {
++    const auto count=std::min(form.fixed.size(),bytes.size());
++    inspected=0;
++    for(std::size_t i=0;i<count;++i) {
++        inspected=i+1;
++        if((bytes[i] & form.mask[i])!=form.fixed[i])return false;
++    }
++    return true;
++}
++bool valid_symbol(std::string_view name) noexcept {
++    return !name.empty() && name.size()<=4096 &&
++           name.find('\0')==std::string_view::npos;
++}
++std::string_view canonical_id(const Form& form) noexcept {
++    return form.alias_of.empty() ? std::string_view(form.id) : std::string_view(form.alias_of);
++}
++EncodeResult encode_failure(Status status,std::string_view form,std::string message) {
++    EncodeResult out;
++    out.status=status;
++    out.form_id=form;
++    out.message=std::move(message);
++    return out;
++}
++DecodeResult decode_failure(Status status,std::string message,std::size_t required=0) {
++    DecodeResult out;
++    out.status=status;
++    out.message=std::move(message);
++    out.required=required;
++    return out;
++}
++DecodeResult decode_form(const Profile& profile,const Form& form,
++                         std::span<const std::uint8_t> bytes,std::size_t& inspected) {
++    if(!prefix_matches(form,bytes,inspected))return decode_failure(Status::invalid,"fixed bits do not match");
++    if(bytes.size()<form.fixed.size())
++        return decode_failure(Status::need_more,"incomplete fixed prefix",bytes.size()+1);
++    std::vector<std::uint64_t> values(form.operands.size());
++    // Resolve all fixed-field restrictions before attempting tails. A
++    // rejected fixed field must not cause a spurious need_more result.
++    for(std::size_t i=0;i<form.operands.size();++i) {
++        const auto& op=form.operands[i];
++        if(op.encoding!=OperandEncoding::bits)continue;
++        if(op.slices.empty()) {
++            if(!op.constant)return decode_failure(Status::bad_profile,"missing implicit operand");
++            values[i]=*op.constant;
++        } else if(!unpack_operand(profile,op,extract_bits(bytes,op),values[i]))
++            return decode_failure(Status::reserved,"reserved value for operand "+op.name);
++    }
++    std::size_t pos=form.fixed.size();
++    for(std::size_t i=0;i<form.operands.size();++i) {
++        const auto& op=form.operands[i];
++        if(op.encoding==OperandEncoding::bits)continue;
++        const auto leb=get_leb(bytes,pos,op);
++        inspected=std::max(inspected,leb.end);
++        if(leb.status==Status::need_more) {
++            if(leb.required>profile.max_bytes)
++                return decode_failure(Status::reserved,"instruction tail exceeds profile limit");
++            return decode_failure(Status::need_more,"incomplete LEB operand "+op.name,leb.required);
++        }
++        if(leb.status!=Status::ok)
++            return decode_failure(Status::reserved,"noncanonical or overflowing LEB operand "+op.name);
++        if(!unpack_operand(profile,op,leb.raw,values[i]))
++            return decode_failure(Status::reserved,"reserved LEB value for operand "+op.name);
++        pos=leb.end;
++    }
++    if(pos>profile.max_bytes)return decode_failure(Status::limit,"instruction exceeds profile limit");
++    DecodeResult out;
++    out.status=Status::ok;
++    out.form_id=form.id;
++    out.mnemonic=form.mnemonic;
++    out.operands=std::move(values);
++    out.original.assign(bytes.begin(),bytes.begin()+pos);
++    out.consumed=pos;
++    return out;
++}
++} // namespace
++
++struct Codec::Impl {
++    Profile profile;
++    Context context;
++    // A mask-keyed first-byte decision index stores each form once. A
++    // byte may satisfy several masks; each corresponding leaf is merged
++    // by explicit priority, never by declaration order.
++    std::vector<std::uint8_t> masks;
++    std::map<unsigned,std::vector<std::size_t>> leaves;
++    std::map<std::string,std::size_t,std::less<>> identifiers;
++    std::map<std::string,std::vector<std::size_t>,std::less<>> mnemonics;
++    std::vector<std::size_t> unselected_prefixes;
++
++    explicit Impl(Profile p,Context c) : profile(std::move(p)) {
++        auto check=validate(profile);
++        if(!check.ok()) {
++            std::string message="invalid EDIR profile";
++            for(const auto& d:check.diagnostics)
++                if(d.severity==Diagnostic::Severity::error) {
++                    message+=": "+d.code+" "+d.subject+": "+d.message;
++                    break;
++                }
++            throw std::invalid_argument(message);
++        }
++        std::string error;
++        auto resolved=resolve_context(profile,c,&error);
++        if(!resolved)throw std::invalid_argument("invalid EDIR context: "+error);
++        context=std::move(*resolved);
++        for(std::size_t i=0;i<profile.forms.size();++i) {
++            const auto& form=profile.forms[i];
++            identifiers.emplace(form.id,i);
++            mnemonics[form.mnemonic].push_back(i);
++            // Aliases have identical wire interpretation and a direct
++            // canonical target; validation establishes this invariant.
++            if(!form.alias_of.empty() || form.fixed.empty())continue;
++            const auto mask=form.mask.front();
++            masks.push_back(mask);
++            leaves[(unsigned(mask)<<8)|form.fixed.front()].push_back(i);
++            unselected_prefixes.push_back(i);
++        }
++        std::sort(masks.begin(),masks.end());
++        masks.erase(std::unique(masks.begin(),masks.end()),masks.end());
++        for(auto& [key,forms]:mnemonics) {
++            (void)key;
++            std::sort(forms.begin(),forms.end(),[&](std::size_t a,std::size_t b){
++                const auto& x=profile.forms[a];
++                const auto& y=profile.forms[b];
++                if(x.canonical_rank!=y.canonical_rank)return x.canonical_rank<y.canonical_rank;
++                return x.id<y.id;
++            });
++        }
++    }
++    std::vector<std::size_t> candidates(std::uint8_t byte) const {
++        std::vector<std::size_t> result;
++        for(auto mask:masks) {
++            auto it=leaves.find((unsigned(mask)<<8)|(byte&mask));
++            if(it!=leaves.end())result.insert(result.end(),it->second.begin(),it->second.end());
++        }
++        std::sort(result.begin(),result.end(),[&](std::size_t a,std::size_t b){
++            const auto& x=profile.forms[a];
++            const auto& y=profile.forms[b];
++            if(x.priority!=y.priority)return x.priority>y.priority;
++            return x.id<y.id;
++        });
++        return result;
++    }
++};
++
++Codec::Codec(Profile profile,Context context)
++    : impl_(std::make_shared<const Impl>(std::move(profile),std::move(context))) {}
++const Profile& Codec::profile() const noexcept {return impl_->profile;}
++const Context& Codec::context() const noexcept {return impl_->context;}
++
++DecodeResult Codec::decode(std::span<const std::uint8_t> bytes) const {
++    const auto& p=profile();
++    if(bytes.empty()) {
++        if(!impl_->unselected_prefixes.empty())
++            return decode_failure(Status::need_more,"at least one opcode byte required",1);
++        return decode_failure(Status::unsupported,"profile has no wire-described forms");
++    }
++    auto candidates=impl_->candidates(bytes.front());
++    std::string reserved_message,unsupported_message;
++    std::size_t unsupported_required=0,decision_extent=0;
++
++    // Evaluate complete priority groups. A viable partial match at this
++    // priority must block a lower-priority complete form; at the same
++    // priority more bytes are needed before uniqueness can be determined.
++    for(std::size_t first=0;first<candidates.size();) {
++        const auto priority=p.forms[candidates[first]].priority;
++        std::size_t last=first;
++        while(last<candidates.size() && p.forms[candidates[last]].priority==priority)++last;
++        std::optional<DecodeResult> complete;
++        std::size_t pending=0;
++        bool ambiguity=false;
++        std::string opaque_message;
++        for(auto i=first;i<last;++i) {
++            const auto& form=p.forms[candidates[i]];
++            std::size_t inspected=0;
++            const bool applicable=active(form,context());
++            const bool matching=prefix_matches(form,bytes,inspected);
++            if(applicable)decision_extent=std::max(decision_extent,inspected);
++            if(!matching)continue;
++            if(!applicable) {
++                // Inactive modes/features cannot shadow a valid active
++                // interpretation, even at a numerically higher priority.
++                if(bytes.size()<form.fixed.size()) {
++                    const auto n=bytes.size()+1;
++                    if(!unsupported_required || n<unsupported_required)unsupported_required=n;
++                } else if(unsupported_message.empty()) {
++                    unsupported_message="wire prefix belongs to inactive form "+form.id;
++                    if(!form.unavailable_reason.empty())unsupported_message+=": "+form.unavailable_reason;
++                }
++                continue;
++            }
++            if(form.availability!=Availability::codec) {
++                // An explicitly prioritized active opaque form is not
++                // permission to guess a lower-priority decoded spelling.
++                if(bytes.size()<form.fixed.size()) {
++                    const auto n=bytes.size()+1;
++                    if(!pending || n<pending)pending=n;
++                } else if(opaque_message.empty()) {
++                    opaque_message="wire prefix belongs to unavailable form "+form.id;
++                    if(!form.unavailable_reason.empty())opaque_message+=": "+form.unavailable_reason;
++                }
++                continue;
++            }
++            auto decoded=decode_form(p,form,bytes,inspected);
++            decision_extent=std::max(decision_extent,inspected);
++            switch(decoded.status) {
++            case Status::ok:
++                if(complete)ambiguity=true;
++                else complete=std::move(decoded);
++                break;
++            case Status::need_more:
++                if(!pending || decoded.required<pending)pending=decoded.required;
++                break;
++            case Status::reserved:
++                if(reserved_message.empty())reserved_message=std::move(decoded.message);
++                break;
++            case Status::invalid:
++                break;
++            default:
++                return decoded; // invariant or resource failure
++            }
++        }
++        if(pending)
++            return decode_failure(Status::need_more,"higher or equal priority form is incomplete",pending);
++        if(ambiguity || (complete && !opaque_message.empty()))
++            return decode_failure(Status::ambiguous,"multiple active forms at the same decode priority");
++        if(!opaque_message.empty())return decode_failure(Status::unsupported,std::move(opaque_message));
++        if(complete) {
++            if(decision_extent>complete->consumed) {
++                if(decision_extent>p.max_bytes || decision_extent>bytes.size())
++                    return decode_failure(Status::limit,"decoder lookahead exceeded profile limit");
++                complete->lookahead.assign(bytes.begin()+complete->consumed,bytes.begin()+decision_extent);
++            }
++            return std::move(*complete);
++        }
++        first=last;
++    }
++    if(!reserved_message.empty())return decode_failure(Status::reserved,std::move(reserved_message));
++    if(!unsupported_message.empty())return decode_failure(Status::unsupported,std::move(unsupported_message));
++    if(unsupported_required)
++        return decode_failure(Status::need_more,"incomplete unavailable form prefix",unsupported_required);
++    return decode_failure(Status::invalid,"no matching instruction");
++}
++
++EncodeResult Codec::encode(std::string_view form_id,std::span<const std::uint64_t> values) const {
++    std::vector<Binding> bindings;
++    // Avoid allocating an arbitrary-length array for a malformed request.
++    auto it=impl_->identifiers.find(form_id);
++    if(it==impl_->identifiers.end())return encode_failure(Status::not_found,form_id,"unknown form ID");
++    const auto& form=profile().forms[it->second];
++    if(form.availability!=Availability::codec || !active(form,context()))
++        return encode_failure(Status::unsupported,form.id,"instruction form unavailable in selected context");
++    if(values.size()!=form.operands.size())
++        return encode_failure(Status::bad_operands,form_id,"operand count mismatch");
++    bindings.reserve(values.size());
++    for(auto raw:values)bindings.emplace_back(raw);
++    return encode_symbolic(form_id,bindings);
++}
++EncodeResult Codec::encode_symbolic(std::string_view form_id,std::span<const Binding> bindings) const {
++    auto it=impl_->identifiers.find(form_id);
++    if(it==impl_->identifiers.end())return encode_failure(Status::not_found,form_id,"unknown form ID");
++    const auto& form=profile().forms[it->second];
++    if(form.availability!=Availability::codec || !active(form,context()))
++        return encode_failure(Status::unsupported,form.id,"instruction form unavailable in selected context");
++    if(bindings.size()!=form.operands.size())
++        return encode_failure(Status::bad_operands,form.id,"operand count mismatch");
++
++    EncodeResult out;
++    out.status=Status::ok;
++    out.form_id=form.id;
++    out.bytes=form.fixed;
++    std::vector<std::uint64_t> expected;
++    expected.reserve(bindings.size());
++    for(std::size_t i=0;i<bindings.size();++i) {
++        const auto& op=form.operands[i];
++        std::uint64_t logical=0,raw=0;
++        if(const auto* value=std::get_if<std::uint64_t>(&bindings[i])) {
++            logical=*value;
++        } else if(const auto* symbol=std::get_if<Symbol>(&bindings[i])) {
++            if(!valid_symbol(symbol->name) || !op.relocation ||
++               op.encoding!=OperandEncoding::bits || op.slices.empty() || op.constant)
++                return encode_failure(Status::bad_operands,form.id,"operand "+op.name+" cannot carry a symbolic fixup");
++            const auto& r=*op.relocation;
++            // Do not write unresolved addends into potentially scaled,
++            // signed, or PC-relative slices. The fixup owner applies the
++            // complete expression; this stream contains a legal zero.
++            out.fixups.push_back({op.name,symbol->name,r.kind,symbol->addend,r.pc_bias,
++                                  r.pc_relative,r.use_instruction_end,op.is_signed,op.width,
++                                  op.scale,op.slices});
++        } else {
++            return encode_failure(Status::bad_operands,form.id,"invalid operand binding");
++        }
++        if(!pack_operand(profile(),op,logical,raw))
++            return encode_failure(Status::bad_operands,form.id,"operand "+op.name+" outside encoded domain (or no legal zero placeholder)");
++        expected.push_back(logical);
++        if(op.encoding==OperandEncoding::bits) {
++            insert_bits(out.bytes,op,raw);
++        } else {
++            std::array<std::uint8_t,10> tail{};
++            const auto n=put_leb(tail,op,raw);
++            if(out.bytes.size()+n>profile().max_bytes)
++                return encode_failure(Status::limit,form.id,"instruction exceeds profile limit");
++            out.bytes.insert(out.bytes.end(),tail.begin(),tail.begin()+n);
++        }
++    }
++    if(out.bytes.size()>profile().max_bytes)
++        return encode_failure(Status::limit,form.id,"instruction exceeds profile limit");
++
++    // Explicit priorities permit overlapping descriptions. Never emit a
++    // shadowed spelling as if it were the requested form: it must decode
++    // in the same context to the requested form (or direct canonical
++    // alias target), with identical logical operand values and boundaries.
++    auto decoded=decode(out.bytes);
++    if(!decoded || decoded.form_id!=canonical_id(form) ||
++       decoded.consumed!=out.bytes.size() || decoded.operands!=expected)
++        return encode_failure(Status::ambiguous,form.id,"encoding is shadowed, incomplete, or not uniquely decodable");
++    return out;
++}
++EncodeResult Codec::encode_mnemonic(std::string_view mnemonic,std::span<const std::uint64_t> values) const {
++    auto it=impl_->mnemonics.find(mnemonic);
++    if(it==impl_->mnemonics.end())return encode_failure(Status::not_found,{},"unknown mnemonic");
++    std::optional<EncodeResult> best;
++    std::optional<std::int32_t> rank;
++    std::string best_canonical;
++    bool any_active=false,shadowed=false,same_rank_ambiguous=false;
++    for(auto i:it->second) {
++        const auto& form=profile().forms[i];
++        if(rank && form.canonical_rank>*rank)break;
++        if(form.availability!=Availability::codec || !active(form,context()))continue;
++        any_active=true;
++        auto candidate=encode(form.id,values);
++        if(!candidate) {
++            shadowed|=candidate.status==Status::ambiguous;
++            if(candidate.status==Status::limit)return candidate;
++            continue;
++        }
++        if(!best) {
++            rank=form.canonical_rank;
++            best_canonical=canonical_id(form);
++            best=std::move(candidate);
++        } else if(best_canonical!=canonical_id(form) || best->bytes!=candidate.bytes) {
++            same_rank_ambiguous=true;
++        } else if(form.alias_of.empty()) {
++            // Equivalent canonical and alias spellings: return canonical
++            // if it is among equally ranked mnemonic candidates.
++            best=std::move(candidate);
++        }
++    }
++    if(same_rank_ambiguous)
++        return encode_failure(Status::ambiguous,{},"multiple encodable forms at the same canonical rank");
++    if(best)return std::move(*best);
++    if(shadowed)
++        return encode_failure(Status::ambiguous,{},"matching mnemonic encodings are shadowed or incomplete");
++    if(!any_active)
++        return encode_failure(Status::unsupported,{},"no active executable form for mnemonic");
++    return encode_failure(Status::bad_operands,{},"operands rejected by all active forms for mnemonic");
++}
++EncodeResult Codec::encode_exact(const DecodeResult& original) const {
++    if(!original || original.original.empty() || original.original.size()!=original.consumed ||
++       original.consumed>profile().max_bytes || original.required!=0 ||
++       original.lookahead.size()>profile().max_bytes-original.consumed)
++        return encode_failure(Status::bad_operands,original.form_id,"invalid original decode result");
++    auto stream=original.original;
++    stream.insert(stream.end(),original.lookahead.begin(),original.lookahead.end());
++    auto verified=decode(stream);
++    if(!verified || verified.form_id!=original.form_id || verified.mnemonic!=original.mnemonic ||
++       verified.operands!=original.operands || verified.consumed!=original.consumed ||
++       verified.original!=original.original || verified.lookahead!=original.lookahead)
++        return encode_failure(Status::bad_operands,original.form_id,"original bytes and decoded identity do not agree");
++    EncodeResult out;
++    out.status=Status::ok;
++    out.bytes=original.original;
++    out.form_id=original.form_id;
++    return out;
++}
++} // namespace edir
+diff --git a/novostone/EDIR/tests/codec.cpp b/novostone/EDIR/tests/codec.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..0adea4a1fa1f8f9e4018dc362cf13700a6b946fc
+--- /dev/null
++++ b/novostone/EDIR/tests/codec.cpp
+@@ -0,0 +1,367 @@
++#include <edir/codec.hpp>
++
++#include <array>
++#include <cstdlib>
++#include <iostream>
++#include <limits>
++#include <random>
++#include <stdexcept>
++#include <string>
++#include <vector>
++
++using namespace edir;
++namespace {
++void require(bool ok,const char* expression,int line) {
++    if(!ok) {
++        std::cerr << "EDIR codec regression failed at line "<<line<<": "<<expression<<"\n";
++        std::exit(1);
++    }
++}
++#define REQUIRE(expr) require(bool(expr),#expr,__LINE__)
++
++std::uint64_t signed_bits(std::int64_t n) {
++    return static_cast<std::uint64_t>(n);
++}
++Profile basic(std::string name) {
++    Profile p;
++    p.name=std::move(name);
++    p.architecture=p.name;
++    p.max_bytes=32;
++    p.modes={"base"};
++    p.default_mode="base";
++    return p;
++}
++Form fixed(std::string id,Bytes prefix,std::string mnemonic={}) {
++    Form f;
++    f.id=std::move(id);
++    f.mnemonic=mnemonic.empty()?f.id:std::move(mnemonic);
++    f.fixed=std::move(prefix);
++    f.mask=Bytes(f.fixed.size(),0xff);
++    return f;
++}
++Operand bits(std::string name,unsigned width,bool sign,std::vector<Slice> slices) {
++    Operand op;
++    op.name=std::move(name);
++    op.kind=OperandKind::immediate;
++    op.width=static_cast<std::uint8_t>(width);
++    op.is_signed=sign;
++    op.slices=std::move(slices);
++    return op;
++}
++Operand leb(std::string name,unsigned width,bool sign) {
++    auto op=bits(std::move(name),width,sign,{});
++    op.encoding=sign?OperandEncoding::sleb:OperandEncoding::uleb;
++    return op;
++}
++void checked_profile(const Profile& p) {
++    auto v=validate(p);
++    if(!v.ok()) {
++        for(const auto& d:v.diagnostics)
++            std::cerr<<d.code<<" "<<d.subject<<": "<<d.message<<"\n";
++        std::exit(1);
++    }
++}
++void roundtrip(const Codec& c,std::string_view form,std::vector<std::uint64_t> operands,
++               Bytes expected={},std::string_view canonical={}) {
++    auto e=c.encode(form,operands);
++    if(!e)std::cerr<<"encode failed for "<<form<<": "<<e.message<<"\n";
++    REQUIRE(e.status==Status::ok);
++    REQUIRE(e.form_id==form);
++    REQUIRE(e.fixups.empty());
++    if(!expected.empty())REQUIRE(e.bytes==expected);
++    auto extended=e.bytes;
++    extended.insert(extended.end(),{0x80,0xff,0x55});
++    auto d=c.decode(extended);
++    REQUIRE(d.status==Status::ok);
++    REQUIRE(d.form_id==(canonical.empty()?form:canonical));
++    REQUIRE(d.consumed==e.bytes.size());
++    REQUIRE(d.original==e.bytes);
++    REQUIRE(d.operands==operands);
++    auto exact=c.encode_exact(d);
++    REQUIRE(exact.status==Status::ok);
++    REQUIRE(exact.bytes==e.bytes);
++}
++
++void fixed_fields() {
++    auto p=basic("rv64-demo");
++    for(unsigned i=0;i<32;++i) {
++        Register r;
++        r.name="x"+std::to_string(i);r.bank="GPR";r.encoding=i;r.bits=64;
++        p.registers.push_back(std::move(r));
++    }
++    // addi x1,x2,3 => 0x00310093, little-endian wire bytes.
++    auto addi=fixed("addi",{0x13,0x00,0x00,0x00});
++    addi.mask={0x7f,0x70,0x00,0x00};
++    auto rd=bits("rd",5,false,{{7,5,0}});
++    auto rs=bits("rs1",5,false,{{15,5,0}});
++    rd.kind=rs.kind=OperandKind::reg;
++    rd.register_bank=rs.register_bank="GPR";
++    addi.operands={rd,rs,bits("imm",12,true,{{20,12,0}})};
++    p.forms.push_back(addi);
++    auto alias=addi;
++    alias.id="addi-alias";alias.mnemonic="add-imm";alias.alias_of="addi";alias.priority=-1;
++    p.forms.push_back(alias);
++
++    // Independent endian metadata: wire coordinates still describe bytes
++    // directly. Split source bits permit discontiguous encodings.
++    auto split=fixed("split",{0x66,0x00,0x00});
++    split.mask={0xff,0x00,0x00};
++    auto displacement=bits("target",12,true,{{8,4,8},{16,8,0}});
++    displacement.kind=OperandKind::relative;
++    displacement.scale=2;
++    displacement.relocation=Relocation{"PCREL_SPLIT",true,true,4};
++    auto selector=bits("selector",4,false,{{12,4,0}});
++    selector.constant=10;
++    auto implicit=bits("implicit",2,false,{});
++    implicit.constant=3;
++    split.operands={displacement,selector,implicit};
++    p.forms.push_back(split);
++
++    auto simple=fixed("domain",{0x44,0});
++    simple.mask={0xff,0xf0};
++    auto domain=bits("restricted",4,false,{{8,4,0}});
++    domain.allowed={0,3,7};domain.excluded={3};
++    simple.operands.push_back(domain);
++    p.forms.push_back(simple);
++    auto no_zero=simple;
++    no_zero.id=no_zero.mnemonic="nonzero-fixup";
++    no_zero.fixed[0]=0x45;
++    no_zero.operands[0].allowed={7};
++    no_zero.operands[0].excluded.clear();
++    no_zero.operands[0].relocation=Relocation{"ABS4",false,false,0};
++    p.forms.push_back(no_zero);
++
++    auto big_field=fixed("u64field",{0x6a,0,0,0,0,0,0,0,0});
++    big_field.mask={0xff,0,0,0,0,0,0,0,0};
++    big_field.operands={bits("value",64,false,{{8,64,0}})};
++    p.forms.push_back(big_field);
++    auto scaled_field=fixed("scaled63",{0x6b,0,0,0,0,0,0,0,0});
++    scaled_field.mask={0xff,0,0,0,0,0,0,0,0x80};
++    auto scaled=bits("value",63,true,{{8,63,0}});
++    scaled.scale=2;
++    scaled_field.operands={scaled};
++    p.forms.push_back(scaled_field);
++
++    checked_profile(p);
++    Codec c(p);
++    roundtrip(c,"addi",{1,2,3},{0x93,0x00,0x31,0x00});
++    roundtrip(c,"addi-alias",{1,2,3},{0x93,0x00,0x31,0x00},"addi");
++    roundtrip(c,"addi",{31,0,signed_bits(-2048)},{0x93,0x0f,0x00,0x80});
++    roundtrip(c,"split",{signed_bits(-2),10,3},{0x66,0xaf,0xff});
++    roundtrip(c,"domain",{7},{0x44,7});
++    REQUIRE(c.decode(Bytes{0x44,3}).status==Status::reserved);
++    REQUIRE(c.decode(Bytes{0x44,9}).status==Status::reserved);
++    REQUIRE(c.decode(Bytes{0x46}).status==Status::invalid);
++    REQUIRE(c.decode(Bytes{0x45,0}).status==Status::reserved);
++    REQUIRE(c.decode(Bytes{0x13}).status==Status::need_more);
++    REQUIRE(c.decode(Bytes{0x13}).required>1);
++    REQUIRE(c.decode(Bytes{}).status==Status::need_more);
++    REQUIRE(c.encode("addi",std::array<std::uint64_t,3>{32,2,3}).status==Status::bad_operands);
++    REQUIRE(c.encode("addi",std::array<std::uint64_t,3>{1,2,2048}).status==Status::bad_operands);
++    REQUIRE(c.encode("addi",std::array<std::uint64_t,3>{1,2,0xfff}).status==Status::bad_operands);
++    REQUIRE(c.encode("split",std::array<std::uint64_t,3>{1,10,3}).status==Status::bad_operands);
++    REQUIRE(c.encode("split",std::array<std::uint64_t,3>{2,9,3}).status==Status::bad_operands);
++    REQUIRE(c.encode("split",std::array<std::uint64_t,3>{2,10,1}).status==Status::bad_operands);
++    REQUIRE(c.encode("split",std::array<std::uint64_t,1>{2}).status==Status::bad_operands);
++    REQUIRE(c.encode("unknown",{}).status==Status::not_found);
++    roundtrip(c,"u64field",{UINT64_MAX},{0x6a,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff});
++    roundtrip(c,"scaled63",{signed_bits(std::numeric_limits<std::int64_t>::min())},
++              {0x6b,0,0,0,0,0,0,0,0x40});
++    REQUIRE(c.encode("scaled63",std::array<std::uint64_t,1>{1}).status==Status::bad_operands);
++
++    auto d=c.decode(Bytes{0x93,0x00,0x31,0x00});
++    REQUIRE(d);
++    d.operands[2]=4;
++    REQUIRE(c.encode_exact(d).status==Status::bad_operands);
++    d=c.decode(Bytes{0x93,0x00,0x31,0x00});
++    d.original[2]=0x41;
++    REQUIRE(c.encode_exact(d).status==Status::bad_operands);
++    d=c.decode(Bytes{0x93,0x00,0x31,0x00});
++    d.original.push_back(0);
++    REQUIRE(c.encode_exact(d).status==Status::bad_operands);
++    d=c.decode(Bytes{0x93,0x00,0x31,0x00});
++    d.form_id="addi-alias";
++    REQUIRE(c.encode_exact(d).status==Status::bad_operands);
++
++    std::array<Binding,3> bindings={Symbol{"target",17},std::uint64_t{10},std::uint64_t{3}};
++    auto e=c.encode_symbolic("split",bindings);
++    REQUIRE(e.status==Status::ok);
++    REQUIRE(e.bytes==Bytes({0x66,0xa0,0x00}));
++    REQUIRE(e.fixups.size()==1);
++    auto& fix=e.fixups.front();
++    REQUIRE(fix.symbol=="target");
++    REQUIRE(fix.addend==17 && fix.pc_bias==4 && fix.pc_relative && fix.use_instruction_end);
++    REQUIRE(fix.kind=="PCREL_SPLIT" && fix.operand=="target");
++    REQUIRE(fix.width==12 && fix.is_signed && fix.scale==2 && fix.slices==displacement.slices);
++    bindings[0]=Symbol{"",0};
++    REQUIRE(c.encode_symbolic("split",bindings).status==Status::bad_operands);
++    bindings[0]=std::uint64_t{2};bindings[1]=Symbol{"impossible",0};
++    REQUIRE(c.encode_symbolic("split",bindings).status==Status::bad_operands);
++    auto zero_rejected=c.encode_symbolic("nonzero-fixup",std::array<Binding,1>{Symbol{"foo",0}});
++    REQUIRE(zero_rejected.status==Status::bad_operands);
++    REQUIRE(zero_rejected.bytes.empty() && zero_rejected.fixups.empty());
++
++    auto big=p;
++    big.byte_order=ByteOrder::big;
++    Codec c_big(big);
++    roundtrip(c_big,"split",{signed_bits(-2),10,3},{0x66,0xaf,0xff});
++
++    auto ppc=basic("powerpc-demo");
++    ppc.byte_order=ByteOrder::big;
++    auto ppc_addi=fixed("ppc.addi",{0x38,0,0,0},"addi");
++    ppc_addi.mask={0xfc,0,0,0};
++    ppc_addi.operands={bits("rt",5,false,{{0,2,3},{13,3,0}}),
++                       bits("ra",5,false,{{8,5,0}}),
++                       bits("imm",16,true,{{16,8,8},{24,8,0}})};
++    ppc.forms.push_back(ppc_addi);
++    Codec ppc_codec(ppc);
++    // Big endian 0x3864ffff, with RT split across the first two bytes.
++    roundtrip(ppc_codec,"ppc.addi",{3,4,signed_bits(-1)},{0x38,0x64,0xff,0xff});
++}
++void tail_fields() {
++    auto p=basic("tails");
++    for(unsigned i:{1u,7u,8u,16u,32u,63u,64u}) {
++        auto u=fixed("u"+std::to_string(i),{0xf0,static_cast<std::uint8_t>(i)});
++        u.operands.push_back(leb("uimm",i,false));
++        p.forms.push_back(u);
++        auto s=fixed("s"+std::to_string(i),{0xf1,static_cast<std::uint8_t>(i)});
++        s.operands.push_back(leb("simm",i,true));
++        p.forms.push_back(s);
++    }
++    auto pair=fixed("pair",{0xf2,0x00});
++    pair.mask={0xff,0xf0};
++    pair.operands={leb("first",64,false),bits("small",4,false,{{8,4,0}}),leb("last",64,true)};
++    pair.operands[1].allowed={3};
++    p.forms.push_back(pair);
++    checked_profile(p);
++    Codec c(p);
++    roundtrip(c,"u64",{std::numeric_limits<std::uint64_t>::max()},
++              {0xf0,64,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0x01});
++    roundtrip(c,"s64",{signed_bits(std::numeric_limits<std::int64_t>::min())},
++              {0xf1,64,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x7f});
++    roundtrip(c,"s64",{signed_bits(std::numeric_limits<std::int64_t>::max())},
++              {0xf1,64,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0x00});
++    roundtrip(c,"s1",{signed_bits(-1)},{0xf1,1,0x7f});
++    roundtrip(c,"s1",{0},{0xf1,1,0});
++    roundtrip(c,"s8",{signed_bits(-128)},{0xf1,8,0x80,0x7f});
++    roundtrip(c,"s8",{127},{0xf1,8,0xff,0});
++    roundtrip(c,"u8",{255},{0xf0,8,0xff,1});
++    roundtrip(c,"pair",{128,3,signed_bits(-129)},{0xf2,3,0x80,1,0xff,0x7e});
++    REQUIRE(c.decode(Bytes{0xf2,4}).status==Status::reserved); // reject fixed field before missing tail
++    REQUIRE(c.decode(Bytes{0xf0,8,0x80}).status==Status::need_more);
++    REQUIRE(c.decode(Bytes{0xf0,8,0x80}).required==4);
++    REQUIRE(c.decode(Bytes{0xf0,8,0x80,0}).status==Status::reserved);
++    REQUIRE(c.decode(Bytes{0xf0,8,0xff,0x02}).status==Status::reserved);
++    REQUIRE(c.decode(Bytes{0xf0,8,0x80,0x80}).status==Status::reserved);
++    REQUIRE(c.decode(Bytes{0xf1,8,0xff,0x7f}).status==Status::reserved);
++    REQUIRE(c.decode(Bytes{0xf1,8,0x80,0x01}).status==Status::reserved);
++    REQUIRE(c.decode(Bytes{0xf1,1,0x01}).status==Status::reserved);
++    REQUIRE(c.decode(Bytes{0xf0,1,0x02}).status==Status::reserved);
++    REQUIRE(c.decode(Bytes{0xf0,64,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0x02}).status==Status::reserved);
++    REQUIRE(c.decode(Bytes{0xf1,64,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x01}).status==Status::reserved);
++    std::mt19937_64 random(0xbadc0ffeeULL);
++    for(unsigned width:{1u,7u,8u,16u,32u,63u,64u}) {
++        const auto mask=width==64 ? UINT64_MAX : (std::uint64_t{1}<<width)-1;
++        for(unsigned n=0;n<1000;++n) {
++            auto raw=random()&mask;
++            roundtrip(c,"u"+std::to_string(width),{raw});
++            auto signed_value=raw;
++            if(width<64 && ((raw>>(width-1))&1))signed_value|=~mask;
++            roundtrip(c,"s"+std::to_string(width),{signed_value});
++        }
++    }
++}
++
++void contexts_and_priorities() {
++    auto p=basic("priority");
++    p.features={{"long",{},{}},{"optional",{},{}},{"feature",{"optional"},{}}};
++    auto short_form=fixed("short",{0x77});
++    p.forms.push_back(short_form);
++    auto long_form=fixed("long",{0x77,0x01});
++    long_form.priority=1;
++    long_form.requires_features={"long"};
++    p.forms.push_back(long_form);
++    auto opaque=fixed("opaque",{0x77,0x02});
++    opaque.priority=2;
++    opaque.requires_features={"optional"};
++    opaque.availability=Availability::external;
++    opaque.external_codec="vendor";
++    opaque.unavailable_reason="provider required";
++    p.forms.push_back(opaque);
++    auto unavailable=fixed("unavailable",{0x78});
++    unavailable.availability=Availability::metadata_only;
++    unavailable.unavailable_reason="not implemented";
++    p.forms.push_back(unavailable);
++    auto gated=fixed("gated",{0x79});
++    gated.requires_features={"optional"};
++    p.forms.push_back(gated);
++
++    auto rank0=fixed("rank0",{0x71},"ranked");
++    rank0.canonical_rank=0;
++    auto rank1=fixed("rank1",{0x72},"ranked");
++    rank1.canonical_rank=1;
++    p.forms.push_back(rank1); // deliberately reversed source order
++    p.forms.push_back(rank0);
++    auto tie0=fixed("tie0",{0x73},"tied");
++    auto tie1=fixed("tie1",{0x74},"tied");
++    p.forms.push_back(tie0);p.forms.push_back(tie1);
++
++    checked_profile(p);
++    Codec base(p);
++    roundtrip(base,"short",{},Bytes{0x77});
++    REQUIRE(base.decode(Bytes{0x77,1}).form_id=="short");
++    REQUIRE(base.decode(Bytes{0x78}).status==Status::unsupported);
++    REQUIRE(base.decode(Bytes{0x79}).status==Status::unsupported);
++    REQUIRE(base.encode("gated",{}).status==Status::unsupported);
++    REQUIRE(base.encode_mnemonic("ranked",{}).form_id=="rank0");
++    REQUIRE(base.encode_mnemonic("tied",{}).status==Status::ambiguous);
++    REQUIRE(base.encode_mnemonic("absent",{}).status==Status::not_found);
++
++    Context cfg;cfg.features={"long","feature"};
++    Codec active(p,cfg);
++    REQUIRE(active.decode(Bytes{0x77}).status==Status::need_more);
++    REQUIRE(active.decode(Bytes{0x77,1}).form_id=="long");
++    REQUIRE(active.decode(Bytes{0x77,2}).status==Status::unsupported);
++    auto short_decoded=active.decode(Bytes{0x77,3,4});
++    REQUIRE(short_decoded.form_id=="short");
++    REQUIRE(short_decoded.consumed==1 && short_decoded.original==Bytes({0x77}));
++    REQUIRE(short_decoded.lookahead==Bytes({3})); // byte 4 was not inspected
++    REQUIRE(active.encode_exact(short_decoded).bytes==Bytes({0x77}));
++    auto no_lookahead=short_decoded;
++    no_lookahead.lookahead.clear();
++    REQUIRE(active.encode_exact(no_lookahead).status==Status::bad_operands);
++    auto tampered=short_decoded;
++    tampered.lookahead[0]=1; // now selects the higher-priority long form
++    REQUIRE(active.encode_exact(tampered).status==Status::bad_operands);
++    tampered=short_decoded;
++    tampered.lookahead.push_back(4); // extraneous, unexamined evidence
++    REQUIRE(active.encode_exact(tampered).status==Status::bad_operands);
++    tampered=short_decoded;
++    tampered.lookahead.resize(p.max_bytes,0);
++    REQUIRE(active.encode_exact(tampered).status==Status::bad_operands);
++    REQUIRE(base.decode(Bytes{0x77,3,4}).lookahead.empty());
++    REQUIRE(active.encode("short",{}).status==Status::ambiguous);
++    roundtrip(active,"long",{},Bytes{0x77,1});
++    roundtrip(active,"gated",{},Bytes{0x79});
++    REQUIRE(active.encode("opaque",{}).status==Status::unsupported);
++
++    // Validate overlap and context restrictions at construction, not
++    // after untrusted malformed data has reached the codec.
++    auto bad=p;
++    bad.forms.push_back(fixed("collision",{0x71}));
++    bool threw=false;
++    try{Codec reject(bad);(void)reject;}catch(const std::invalid_argument&){threw=true;}
++    REQUIRE(threw);
++    threw=false;
++    try{Context invalid;invalid.features={"unlisted"};Codec reject(p,invalid);(void)reject;}
++    catch(const std::invalid_argument&){threw=true;}
++    REQUIRE(threw);
++}
++} // namespace
++
++int main() {
++    fixed_fields();
++    tail_fields();
++    contexts_and_priorities();
++    std::cout << "EDIR codec regression: fixed/mixed fields, signed and unsigned 64-bit LEB, aliases, priority, opaque forms, and symbolic fixups passed\n";
++}
+-- 
+2.56.1
+

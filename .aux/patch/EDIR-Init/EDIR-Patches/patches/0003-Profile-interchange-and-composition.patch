@@ -1,0 +1,1142 @@
+From bb9559391e1b463d46eed887cda9c5e7fceeb3b0 Mon Sep 17 00:00:00 2001
+From: Libstone EDIR <edir@example.invalid>
+Date: Sun, 27 Dec 2026 10:51:26 +0200
+Subject: [PATCH 3/7] Add canonical JSON binary interchange and validated
+ profile derivation
+
+---
+ novostone/EDIR/docs/serialization.md          | 213 ++++++++
+ novostone/EDIR/include/edir/profile.hpp       |  45 ++
+ novostone/EDIR/include/edir/serialization.hpp |  35 ++
+ novostone/EDIR/src/profile.cpp                |  95 ++++
+ novostone/EDIR/src/serialization.cpp          | 500 ++++++++++++++++++
+ novostone/EDIR/tests/serialization.cpp        | 194 +++++++
+ 6 files changed, 1082 insertions(+)
+ create mode 100644 novostone/EDIR/docs/serialization.md
+ create mode 100644 novostone/EDIR/include/edir/profile.hpp
+ create mode 100644 novostone/EDIR/include/edir/serialization.hpp
+ create mode 100644 novostone/EDIR/src/profile.cpp
+ create mode 100644 novostone/EDIR/src/serialization.cpp
+ create mode 100644 novostone/EDIR/tests/serialization.cpp
+
+diff --git a/novostone/EDIR/docs/serialization.md b/novostone/EDIR/docs/serialization.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..b1af347dcd8ba552a01704235a90693a23382334
+--- /dev/null
++++ b/novostone/EDIR/docs/serialization.md
+@@ -0,0 +1,213 @@
++# EDIR/1 profile interchange and composition
++
++The serialization API lives in `<edir/serialization.hpp>`; profile overlays
++and registries in `<edir/profile.hpp>`. Both headers depend only on EDIR's
++model API and the C++ standard library. The implementation uses vendored
++nlohmann/json privately.
++
++## JSON schema (version 1)
++
++A profile is a single strict UTF-8 JSON object, not executable configuration.
++Unknown fields at any level, duplicate keys (including nested keys), trailing
++documents, comments, raw NUL and NUL in model strings are rejected. Numeric
++fields consume only exact decimal integers (JSON integer tokens or decimal
++strings where indicated); never a floating-point conversion. Bit masks and
++fixed wire bytes are even-length hexadecimal strings without a prefix.
++
++For example, the following profile encodes one nibble instruction and one
++variable-length ULEB128 instruction. It is an artificial example, not a
++claim about an external ISA.
++
++```json
++{
++  "version": 1,
++  "name": "demo",
++  "architecture": "demo",
++  "byte_order": "little",
++  "max_bytes": 16,
++  "modes": ["default"],
++  "default_mode": "default",
++  "forms": [
++    {
++      "id": "nibble.u4",
++      "mnemonic": "nibble",
++      "fixed": "a0",
++      "mask": "f0",
++      "operands": [
++        {
++          "name": "value",
++          "kind": "immediate",
++          "encoding": "bits",
++          "width": 4,
++          "slices": [{"wire_bit": 0, "width": 4, "value_bit": 0}]
++        }
++      ]
++    },
++    {
++      "id": "leb.u64",
++      "mnemonic": "leb",
++      "fixed": "b0",
++      "mask": "ff",
++      "operands": [
++        {"name": "value", "kind": "immediate", "encoding": "uleb", "width": 64}
++      ]
++    }
++  ]
++}
++```
++
++Required fields are marked **R**; all other fields may be omitted and then
++receive the C++ model defaults. Canonical serialization emits every field of
++a profile even when default-valued. It preserves array/declaration order and
++sorts object keys lexicographically.
++
++| Profile fields | Type / default |
++|---|---|
++| version **R** | integer, exactly 1 |
++| name **R**, architecture **R** | strings |
++| byte_order | little or big, default little |
++| max_bytes | uint16, default 16; model caps at 256 |
++| modes | string array (empty = no machine-mode discriminator) |
++| default_mode | string, empty |
++| features | Feature object array |
++| default_features | feature-name array |
++| registers | Register object array |
++| forms **R** | Form object array |
++
++| Feature / Register fields | Type |
++|---|---|
++| Feature.name **R** | string |
++| Feature.implies, conflicts | feature-name arrays |
++| Register.name **R**, bank **R** | strings |
++| Register.encoding **R** | uint64 decimal string or integer |
++| Register.bits **R** | uint16 |
++| Register.aliases | string array |
++
++| Form fields | Type / default |
++|---|---|
++| id **R**, mnemonic **R** | strings |
++| availability | codec, external, metadata_only; default codec |
++| fixed, mask | hex string, both **R** for executable codec forms; otherwise empty |
++| operands | Operand array |
++| modes, requires_features, excludes_features | string arrays |
++| priority, canonical_rank | int32, default 0 |
++| alias_of, syntax, provenance | strings |
++| effects | string array |
++| external_codec, unavailable_reason | strings; model requires reason for unavailable form, named provider for external form |
++
++| Operand fields | Type / default |
++|---|---|
++| name **R** | string |
++| kind | reg, immediate, relative, memory_component, selector; default immediate |
++| encoding | bits, uleb, sleb; default bits |
++| width **R** | uint8, model requires 1..64 |
++| is_signed | Boolean, default false |
++| scale | uint64 decimal string or integer, default 1 |
++| slices | Slice array |
++| constant | uint64 decimal string or integer, or null |
++| allowed, excluded | uint64 decimal strings or integers (arrays) |
++| register_bank | string |
++| relocation | Relocation object or null |
++
++Slice fields are all required: `wire_bit` (uint16), `width` and
++`value_bit` (uint8). The coordinate convention is **wire bit 0 = least
++significant bit of the first byte**, even for big-endian architectures.
++
++Relocation fields: `kind` required string, `pc_relative` Boolean
++(default false), `use_instruction_end` Boolean (false), `pc_bias` int64
++decimal string or integer (0).
++
++The reader accepts decimal strings for *all* integer fields; canonical output
++uses decimal strings specifically for full-width unsigned encodings, operand
++scales, constant/allowed/excluded values and signed 64-bit relocation biases,
++avoiding loss through JSON consumers whose number type is IEEE binary64.
++Negative logical operand values are passed as their sign-extended two's
++complement uint64 values, respecting the model API. For example, signed
++logical -1 appears as `"18446744073709551615"`. No negative JSON token is
++accepted in a uint64 field. The model validator enforces physical bit coverage,
++register domains, semantic constraints, feature predicates and all cross-field
++relationships after schema conversion. Warnings are permitted; any error
++rejects the whole profile before publication.
++
++## Binary container
++
++EDIR/1 is deliberately portable rather than a dump of executable structures
++or pointers. The 24-byte header is:
++
++| Offset | Bytes | Meaning |
++|---:|---:|---|
++| 0 | 8 | `45 44 49 52 0d 0a 1a 0a` (EDIR magic) |
++| 8 | 4 | version, unsigned little-endian, currently 1 |
++| 12 | 8 | payload length, unsigned little-endian |
++| 20 | 4 | CRC-32C / Castagnoli of the payload, little-endian |
++| 24 | length | exact compact canonical profile JSON UTF-8 |
++
++There is no padding, host byte order dependency, trailing data, implicit code
++execution, or feature/provider activation. CRC-32C detects accidental
++corruption, **not authenticity**. The reflected polynomial is 0x82f63b78,
++initial/final XOR 0xffffffff. The check vector `123456789` yields
++0xe3069283. A decoder rejects unsupported versions, incomplete headers,
++length/CRC mismatch, noncanonical payloads, and invalid embedded profiles.
++Canonical binary reserialization is byte-identical.
++
++```cpp
++auto p = edir::load_profile("demo.json");
++auto bytes = edir::to_binary(p);
++auto again = edir::from_binary(bytes);
++edir::save_profile("demo.edir", again, true);
++```
++
++`load_profile` detects the binary magic or reads JSON. The default parser
++limits are 8 MiB input, depth 64, 500,000 parse events (including keys and
++container events); adjustable ceilings are 64 MiB, depth 256 and 2,000,000
++events. The binary limit includes its header. Strings are bounded at 65,536
++bytes before model-level stricter field limits. The serializer has a 64 MiB
++hard output cap; a caller reading a larger-than-default document must raise
++the parser limits explicitly. `save_profile` validates and generates the full
++output before opening the destination; operating-system write errors are not
++claimed to be transactional.
++
++## Profile overlays and registry
++
++Profiles are materialized immutable values in a registry. A derived profile
++inherits architecture, byte order, modes, features, defaults, registers and
++forms. Its own distinct name is required. The overlay contains explicit
++changes, not implicit shadowing. Identity is case-sensitive and exact:
++
++- mode and feature name;
++- register pair (bank, name);
++- form ID (not mnemonic).
++
++Supported overlay fields: version (required, 1), name (required), optional
++max_bytes/default_mode/default_features, add_modes/remove_modes, add_features/
++replace_features/remove_features, add_registers/replace_registers/
++remove_registers, add_forms/replace_forms/remove_forms. Removing a register
++takes `{"bank":"gpr","name":"x1"}`; other removals are identity strings. Added
++and replaced records use the full corresponding profile record schema.
++Replacement preserves its original order, removal preserves order of
++retained records, and addition appends in listed order. An omitted default
++inherits; an explicit empty array clears default features. Multiple edits to
++the same identity, addition of an existing identity, and replacement/removal
++of a nonexisting identity fail. Changes must be consistent as a complete
++derived profile (e.g. references to removed features must disappear).
++
++```cpp
++edir::ProfileRegistry registry;
++registry.add(edir::load_profile("demo.json"));
++auto changes = edir::overlay_from_json(R"({
++  "version":1,"name":"demo.plus",
++  "add_features":[{"name":"plus"}],
++  "default_features":["plus"],
++  "add_forms":[{"id":"nop","mnemonic":"nop","fixed":"ff","mask":"ff",
++                "requires_features":["plus"]}]
++})");
++registry.add_derived("demo", changes);
++auto derived = registry.at("demo.plus");
++```
++
++The overlay reader checks its schema; its semantic validity necessarily depends
++on the selected base. Both direct derivation and registry insertion validate
++before publishing. An unsuccessful edit leaves the prior registry untouched.
++Only existing bases can be referenced, so there is no unresolved inheritance
++or cycle. No base-profile file lookup, automatic import, foreign provider
++execution or script evaluation is performed.
+diff --git a/novostone/EDIR/include/edir/profile.hpp b/novostone/EDIR/include/edir/profile.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..67cfdb9aaa0e226c71105829af2a962429b5a5e9
+--- /dev/null
++++ b/novostone/EDIR/include/edir/profile.hpp
+@@ -0,0 +1,45 @@
++#ifndef NOVOSTONE_EDIR_PROFILE_HPP
++#define NOVOSTONE_EDIR_PROFILE_HPP
++#include <edir/model.hpp>
++#include <edir/serialization.hpp>
++#include <map>
++
++namespace edir {
++// Identities never change during replacement: form ID, feature name, or
++// (register bank, register name). Renaming requires explicit remove and add.
++struct RegisterKey {
++    std::string bank,name;
++    bool operator==(const RegisterKey&) const=default;
++};
++struct ProfileOverlay {
++    std::uint32_t version=schema_version;
++    std::string name;
++    std::optional<std::uint16_t> max_bytes;
++    std::optional<std::string> default_mode;
++    std::optional<std::vector<std::string>> default_features;
++    std::vector<std::string> add_modes,remove_modes;
++    std::vector<Feature> add_features,replace_features;
++    std::vector<std::string> remove_features;
++    std::vector<Register> add_registers,replace_registers;
++    std::vector<RegisterKey> remove_registers;
++    std::vector<Form> add_forms,replace_forms;
++    std::vector<std::string> remove_forms;
++    bool operator==(const ProfileOverlay&) const=default;
++};
++Profile derive_profile(const Profile& base,const ProfileOverlay& patch);
++std::string overlay_to_json(const ProfileOverlay&,bool pretty=false);
++ProfileOverlay overlay_from_json(std::string_view,SerializationLimits={});
++
++class ProfileRegistry {
++    // Materialized validated profiles. Derivation can refer only to a
++    // previously registered profile; no unresolved inheritance or cycles.
++    std::map<std::string,Profile,std::less<>> profiles_;
++public:
++    void add(Profile);
++    void add_derived(std::string_view base,const ProfileOverlay&);
++    const Profile& at(std::string_view name) const;
++    bool contains(std::string_view name) const noexcept;
++    std::vector<std::string> names() const;
++};
++} // namespace edir
++#endif
+diff --git a/novostone/EDIR/include/edir/serialization.hpp b/novostone/EDIR/include/edir/serialization.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ff980d9d21d4f59b4a04515fe88413cbb85d3168
+--- /dev/null
++++ b/novostone/EDIR/include/edir/serialization.hpp
+@@ -0,0 +1,35 @@
++#ifndef NOVOSTONE_EDIR_SERIALIZATION_HPP
++#define NOVOSTONE_EDIR_SERIALIZATION_HPP
++#include <edir/model.hpp>
++#include <filesystem>
++#include <stdexcept>
++
++namespace edir {
++// These bounds are imposed before schema conversion. Callers may lower or
++// raise them within the implementation's hard ceilings.
++struct SerializationLimits {
++    std::size_t max_bytes=8u<<20;
++    std::size_t max_depth=64;
++    std::size_t max_nodes=500000;
++};
++class SerializationError : public std::invalid_argument {
++public:
++    using std::invalid_argument::invalid_argument;
++};
++
++// Both serializers and readers validate the complete profile. The JSON
++// serialization is deterministic, uses exact decimal strings for uint64_t
++// fields, and emits hex strings for wire bytes. A pretty serialization is
++// presentation only; the EDIR/1 binary always contains compact canonical JSON.
++std::string to_json(const Profile&, bool pretty=false);
++Profile from_json(std::string_view, SerializationLimits={});
++Bytes to_binary(const Profile&);
++Profile from_binary(std::span<const std::uint8_t>, SerializationLimits={});
++// Detects the binary container by magic, otherwise parses as JSON. No script
++// execution, extension loading, or implicit path resolution takes place.
++Profile load_profile(const std::filesystem::path&, SerializationLimits={});
++// Validates and produces all output before opening the destination. An
++// operating-system write failure itself is not transactional.
++void save_profile(const std::filesystem::path&,const Profile&,bool binary=false);
++} // namespace edir
++#endif
+diff --git a/novostone/EDIR/src/profile.cpp b/novostone/EDIR/src/profile.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..d3120fcbda0481536928cea1dd796e6c4f1d933d
+--- /dev/null
++++ b/novostone/EDIR/src/profile.cpp
+@@ -0,0 +1,95 @@
++#include <edir/profile.hpp>
++#include <algorithm>
++#include <set>
++#include <type_traits>
++#include <utility>
++namespace edir {
++namespace {
++[[noreturn]] void reject(const std::string& msg) {
++    throw std::invalid_argument("profile overlay: "+msg);
++}
++void checked(const Profile& p) {
++    auto report=validate(p);
++    if(!report.ok()) {
++        for(const auto& d:report.diagnostics)
++            if(d.severity==Diagnostic::Severity::error)
++                reject("invalid profile '"+p.name+"': "+d.code+" ["+d.subject+"]: "+d.message);
++        reject("invalid profile '"+p.name+"'");
++    }
++}
++// KeyOf for records and RemoveKey for removal specifications may be
++// distinct. Both return owning comparable keys.
++template<class Record,class Removal,class KeyOf,class RemoveKey>
++void edit(std::vector<Record>& dst,const std::vector<Record>& adds,
++          const std::vector<Record>& replacements,const std::vector<Removal>& removals,
++          KeyOf key,RemoveKey rkey,std::string_view label) {
++    using Key=std::decay_t<decltype(key(std::declval<const Record&>()))>;
++    std::map<Key,std::size_t> original;
++    for(std::size_t i=0;i<dst.size();++i)
++        if(!original.emplace(key(dst[i]),i).second)reject(std::string(label)+" base has duplicate identity");
++    std::set<Key> changed, deleted;
++    for(const auto& r:removals) {
++        auto k=rkey(r);
++        if(!changed.insert(k).second)reject(std::string(label)+" has conflicting overlay edits");
++        if(!original.contains(k))reject(std::string(label)+" removal does not exist in base");
++        deleted.insert(std::move(k));
++    }
++    for(const auto& r:replacements) {
++        auto k=key(r);
++        if(!changed.insert(k).second)reject(std::string(label)+" has conflicting overlay edits");
++        auto i=original.find(k);
++        if(i==original.end())reject(std::string(label)+" replacement does not exist in base");
++        dst[i->second]=r;
++    }
++    for(const auto& r:adds) {
++        auto k=key(r);
++        if(!changed.insert(k).second)reject(std::string(label)+" has conflicting overlay edits");
++        if(original.contains(k))reject(std::string(label)+" addition already exists in base");
++    }
++    std::erase_if(dst,[&](const auto& r){return deleted.contains(key(r));});
++    dst.insert(dst.end(),adds.begin(),adds.end());
++}
++}
++Profile derive_profile(const Profile& base,const ProfileOverlay& patch) {
++    checked(base);
++    if(patch.version!=schema_version)reject("unsupported schema version");
++    if(patch.name.empty() || patch.name==base.name)reject("derived profile requires a distinct name");
++    Profile result=base;
++    result.name=patch.name;
++    if(patch.max_bytes)result.max_bytes=*patch.max_bytes;
++    if(patch.default_mode)result.default_mode=*patch.default_mode;
++    if(patch.default_features)result.default_features=*patch.default_features;
++    auto str=[](const std::string& r){return r;};
++    edit(result.modes,patch.add_modes,{},patch.remove_modes,str,str,"mode");
++    edit(result.features,patch.add_features,patch.replace_features,patch.remove_features,
++         [](const Feature& f){return f.name;},str,"feature");
++    edit(result.registers,patch.add_registers,patch.replace_registers,patch.remove_registers,
++         [](const Register& r){return std::pair{r.bank,r.name};},
++         [](const RegisterKey& r){return std::pair{r.bank,r.name};},"register");
++    edit(result.forms,patch.add_forms,patch.replace_forms,patch.remove_forms,
++         [](const Form& f){return f.id;},str,"form");
++    checked(result);
++    return result;
++}
++void ProfileRegistry::add(Profile p) {
++    checked(p);
++    auto name=p.name;
++    if(!profiles_.emplace(std::move(name),std::move(p)).second)
++        reject("profile already registered");
++}
++void ProfileRegistry::add_derived(std::string_view base,const ProfileOverlay& patch) {
++    add(derive_profile(at(base),patch));
++}
++const Profile& ProfileRegistry::at(std::string_view name) const {
++    auto i=profiles_.find(name);
++    if(i==profiles_.end())throw std::out_of_range("unknown profile: "+std::string(name));
++    return i->second;
++}
++bool ProfileRegistry::contains(std::string_view name) const noexcept {return profiles_.contains(name);}
++std::vector<std::string> ProfileRegistry::names() const {
++    std::vector<std::string> result;
++    result.reserve(profiles_.size());
++    for(const auto& [name,_]:profiles_)result.push_back(name);
++    return result;
++}
++} // namespace edir
+diff --git a/novostone/EDIR/src/serialization.cpp b/novostone/EDIR/src/serialization.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..c914917430fb223263cb3cac91daa2cd7b4db4cb
+--- /dev/null
++++ b/novostone/EDIR/src/serialization.cpp
+@@ -0,0 +1,500 @@
++#include <edir/serialization.hpp>
++#include <edir/profile.hpp>
++#include <nlohmann/json.hpp>
++#include <algorithm>
++#include <array>
++#include <charconv>
++#include <fstream>
++#include <limits>
++#include <set>
++#include <type_traits>
++#include <utility>
++
++namespace edir {
++namespace {
++using J=nlohmann::json;
++constexpr std::size_t hard_bytes=64u<<20, hard_depth=256, hard_nodes=2000000;
++constexpr std::size_t binary_header=24;
++constexpr std::array<std::uint8_t,8> magic={'E','D','I','R','\r','\n',0x1a,'\n'};
++[[noreturn]] void error(std::string_view path,std::string_view msg) {
++    throw SerializationError(std::string(path)+": "+std::string(msg));
++}
++std::string path_of(std::string_view p,std::string_view k) {
++    return std::string(p)+"."+std::string(k);
++}
++std::string index_path(std::string_view p,std::size_t i) {
++    return std::string(p)+"["+std::to_string(i)+"]";
++}
++void check_limits(const SerializationLimits& l) {
++    if(!l.max_bytes||l.max_bytes>hard_bytes||!l.max_depth||l.max_depth>hard_depth||
++       !l.max_nodes||l.max_nodes>hard_nodes)error("limits","outside supported nonzero ceilings");
++}
++J parse(std::string_view src,SerializationLimits l) {
++    check_limits(l);
++    if(src.size()>l.max_bytes)error("json","input byte limit exceeded");
++    // A raw NUL cannot legally occur in a JSON document. Explicitly reject
++    // it so a tokenizer that treats NUL as EOF cannot ignore trailing data.
++    if(src.find('\0')!=src.npos)error("json","raw NUL byte");
++    std::vector<std::set<std::string,std::less<>>> objects;
++    std::size_t nodes=0;
++    try {
++        return J::parse(src.begin(),src.end(),
++            [&](int d,J::parse_event_t event,J& v) {
++                if(d<0||std::size_t(d)>l.max_depth)error("json","nesting depth limit exceeded");
++                if(++nodes>l.max_nodes)error("json","node limit exceeded");
++                switch(event) {
++                case J::parse_event_t::object_start: objects.emplace_back();break;
++                case J::parse_event_t::key:
++                    if(objects.empty())error("json","unexpected object key");
++                    if(!objects.back().insert(v.get<std::string>()).second)
++                        error("json","duplicate object key");
++                    break;
++                case J::parse_event_t::object_end:
++                    if(objects.empty())error("json","unexpected object end");
++                    objects.pop_back();break;
++                default:break;
++                }
++                return true;
++            },true,false); // strict JSON; comments not accepted
++    } catch(const SerializationError&) {throw;}
++      catch(const J::exception& e){error("json",e.what());}
++}
++std::string text(const J& v,std::string_view p) {
++    if(!v.is_string())error(p,"expected string");
++    const auto& s=v.get_ref<const std::string&>();
++    if(s.size()>65536)error(p,"string length limit exceeded");
++    if(s.find('\0')!=s.npos)error(p,"NUL not allowed in text");
++    return s;
++}
++void keys(const J& j,std::string_view p,std::initializer_list<std::string_view> allowed) {
++    if(!j.is_object())error(p,"expected object");
++    for(auto i=j.begin();i!=j.end();++i)
++        if(std::find(allowed.begin(),allowed.end(),i.key())==allowed.end())
++            error(path_of(p,i.key()),"unknown field");
++}
++const J& required(const J& j,std::string_view p,const char* key) {
++    auto i=j.find(key);
++    if(i==j.end())error(path_of(p,key),"missing field");
++    return *i;
++}
++bool flag(const J& j,std::string_view p) {
++    if(!j.is_boolean())error(p,"expected Boolean");
++    return j.get<bool>();
++}
++template<class T> T integer_string(const std::string& s,std::string_view p) {
++    // Decimal integer spelling is unambiguous. No '+', leading zeros, or
++    // negative zero. Unsigned fields reject minus including '-0'.
++    if(s.empty() || s[0]=='+' || (s.size()>1&&s[0]=='0') ||
++       (s[0]=='-'&&(s.size()<2||s[1]=='0'||std::is_unsigned_v<T>)))
++        error(p,"invalid decimal integer spelling");
++    T out{};
++    auto [e,ec]=std::from_chars(s.data(),s.data()+s.size(),out,10);
++    if(ec!=std::errc{}||e!=s.data()+s.size())error(p,"invalid or overflowing decimal integer");
++    return out;
++}
++std::uint64_t unsigned_number(const J& j,std::string_view p) {
++    if(j.is_string())return integer_string<std::uint64_t>(text(j,p),p);
++    if(j.is_number_unsigned())return j.get<std::uint64_t>();
++    if(j.is_number_integer()) {
++        auto n=j.get<std::int64_t>();if(n>=0)return static_cast<std::uint64_t>(n);
++    }
++    error(p,"expected exact unsigned integer");
++}
++std::int64_t signed_number(const J& j,std::string_view p) {
++    if(j.is_string())return integer_string<std::int64_t>(text(j,p),p);
++    if(j.is_number_unsigned()) {
++        auto n=j.get<std::uint64_t>();
++        if(n<=std::uint64_t(std::numeric_limits<std::int64_t>::max()))return static_cast<std::int64_t>(n);
++    } else if(j.is_number_integer())return j.get<std::int64_t>();
++    error(p,"expected exact signed integer");
++}
++template<class T> T small_unsigned(const J& j,std::string_view p) {
++    auto n=unsigned_number(j,p);
++    if(n>std::numeric_limits<T>::max())error(p,"unsigned integer outside field width");
++    return static_cast<T>(n);
++}
++template<class T> T small_signed(const J& j,std::string_view p) {
++    auto n=signed_number(j,p);
++    if(n<std::numeric_limits<T>::min()||n>std::numeric_limits<T>::max())
++        error(p,"signed integer outside field width");
++    return static_cast<T>(n);
++}
++template<class T,class F> std::vector<T> array(const J& j,std::string_view p,F convert) {
++    if(!j.is_array())error(p,"expected array");
++    std::vector<T> out;out.reserve(j.size());
++    std::size_t i=0;
++    for(const auto& item:j)out.push_back(convert(item,index_path(p,i++)));
++    return out;
++}
++template<class T,class F> std::vector<T> array_or(const J& j,std::string_view p,const char* key,F f) {
++    auto i=j.find(key);
++    return i==j.end()?std::vector<T>{}:array<T>(*i,path_of(p,key),f);
++}
++template<class T,class F> T value_or(const J& j,std::string_view p,const char* key,T fallback,F f) {
++    auto i=j.find(key);
++    return i==j.end()?std::move(fallback):f(*i,path_of(p,key));
++}
++template<class T,class F> std::optional<T> optional_value(const J& j,std::string_view p,const char* key,F f) {
++    auto i=j.find(key);
++    if(i==j.end())return std::nullopt;
++    return f(*i,path_of(p,key));
++}
++template<class T,class F> J write_array(const std::vector<T>& src,F f) {
++    J result=J::array();
++    for(const auto& x:src)result.push_back(f(x));
++    return result;
++}
++J wide(std::uint64_t x){return J(std::to_string(x));}
++J wide_signed(std::int64_t x){return J(std::to_string(x));}
++template<class T> T string_enum(const J& j,std::string_view p,
++                                 std::initializer_list<std::pair<std::string_view,T>> choices) {
++    auto s=text(j,p);
++    for(const auto& [n,v]:choices)if(s==n)return v;
++    error(p,"unknown enum value");
++}
++ByteOrder byte_order(const J& j,std::string_view p) {
++    return string_enum<ByteOrder>(j,p,{{"little",ByteOrder::little},{"big",ByteOrder::big}});
++}
++const char* byte_order_name(ByteOrder v) {
++    switch(v){case ByteOrder::little:return "little";case ByteOrder::big:return "big";}
++    error("byte_order","unknown enum value");
++}
++OperandKind operand_kind(const J& j,std::string_view p) {
++    return string_enum<OperandKind>(j,p,{{"reg",OperandKind::reg},{"immediate",OperandKind::immediate},
++        {"relative",OperandKind::relative},{"memory_component",OperandKind::memory_component},
++        {"selector",OperandKind::selector}});
++}
++const char* kind_name(OperandKind v) {
++    switch(v){case OperandKind::reg:return "reg";case OperandKind::immediate:return "immediate";
++    case OperandKind::relative:return "relative";case OperandKind::memory_component:return "memory_component";
++    case OperandKind::selector:return "selector";}
++    error("operand.kind","unknown enum value");
++}
++OperandEncoding operand_encoding(const J& j,std::string_view p) {
++    return string_enum<OperandEncoding>(j,p,{{"bits",OperandEncoding::bits},
++       {"uleb",OperandEncoding::uleb},{"sleb",OperandEncoding::sleb}});
++}
++const char* encoding_name(OperandEncoding v) {
++    switch(v){case OperandEncoding::bits:return "bits";case OperandEncoding::uleb:return "uleb";
++        case OperandEncoding::sleb:return "sleb";}
++    error("operand.encoding","unknown enum value");
++}
++Availability availability(const J& j,std::string_view p) {
++    return string_enum<Availability>(j,p,{{"codec",Availability::codec},{"external",Availability::external},
++        {"metadata_only",Availability::metadata_only}});
++}
++const char* availability_name(Availability v) {
++    switch(v){case Availability::codec:return "codec";case Availability::external:return "external";
++        case Availability::metadata_only:return "metadata_only";}
++    error("form.availability","unknown enum value");
++}
++std::string hex(const Bytes& b) {
++    constexpr char digits[]="0123456789abcdef";
++    std::string s;s.reserve(b.size()*2);
++    for(auto x:b){s+=digits[x>>4];s+=digits[x&15];}
++    return s;
++}
++unsigned nibble(char c,std::string_view p) {
++    if(c>='0'&&c<='9')return unsigned(c-'0');
++    if(c>='a'&&c<='f')return unsigned(c-'a'+10);
++    if(c>='A'&&c<='F')return unsigned(c-'A'+10);
++    error(p,"invalid hexadecimal digit");
++}
++Bytes bytes(const J& j,std::string_view p) {
++    auto s=text(j,p);
++    if(s.size()%2||s.size()/2>max_instruction_bytes)error(p,"invalid hex byte string length");
++    Bytes out;out.reserve(s.size()/2);
++    for(std::size_t i=0;i<s.size();i+=2)
++        out.push_back(static_cast<std::uint8_t>((nibble(s[i],p)<<4)|nibble(s[i+1],p)));
++    return out;
++}
++
++Slice read_slice(const J& j,std::string_view p) {
++    keys(j,p,{"wire_bit","width","value_bit"});
++    return {small_unsigned<std::uint16_t>(required(j,p,"wire_bit"),path_of(p,"wire_bit")),
++      small_unsigned<std::uint8_t>(required(j,p,"width"),path_of(p,"width")),
++      small_unsigned<std::uint8_t>(required(j,p,"value_bit"),path_of(p,"value_bit"))};
++}
++J write_slice(const Slice& v) {
++    return {{"wire_bit",v.wire_bit},{"width",v.width},{"value_bit",v.value_bit}};
++}
++Feature read_feature(const J& j,std::string_view p) {
++    keys(j,p,{"name","implies","conflicts"});
++    return {text(required(j,p,"name"),path_of(p,"name")),
++        array_or<std::string>(j,p,"implies",text),array_or<std::string>(j,p,"conflicts",text)};
++}
++J write_feature(const Feature& v){return {{"name",v.name},{"implies",v.implies},{"conflicts",v.conflicts}};}
++Register read_register(const J& j,std::string_view p) {
++    keys(j,p,{"name","bank","encoding","bits","aliases"});
++    return {text(required(j,p,"name"),path_of(p,"name")),text(required(j,p,"bank"),path_of(p,"bank")),
++        unsigned_number(required(j,p,"encoding"),path_of(p,"encoding")),
++        small_unsigned<std::uint16_t>(required(j,p,"bits"),path_of(p,"bits")),
++        array_or<std::string>(j,p,"aliases",text)};
++}
++J write_register(const Register& v) {
++    return {{"name",v.name},{"bank",v.bank},{"encoding",wide(v.encoding)},{"bits",v.bits},{"aliases",v.aliases}};
++}
++RegisterKey read_register_key(const J& j,std::string_view p) {
++    keys(j,p,{"bank","name"});
++    return {text(required(j,p,"bank"),path_of(p,"bank")),text(required(j,p,"name"),path_of(p,"name"))};
++}
++J write_register_key(const RegisterKey& v){return {{"bank",v.bank},{"name",v.name}};}
++Relocation read_relocation(const J& j,std::string_view p) {
++    keys(j,p,{"kind","pc_relative","use_instruction_end","pc_bias"});
++    return {text(required(j,p,"kind"),path_of(p,"kind")),
++        value_or(j,p,"pc_relative",false,flag),value_or(j,p,"use_instruction_end",false,flag),
++        value_or(j,p,"pc_bias",std::int64_t{0},signed_number)};
++}
++J write_relocation(const Relocation& v) {
++    return {{"kind",v.kind},{"pc_relative",v.pc_relative},{"use_instruction_end",v.use_instruction_end},
++        {"pc_bias",wide_signed(v.pc_bias)}};
++}
++Operand read_operand(const J& j,std::string_view p) {
++    keys(j,p,{"name","kind","encoding","width","is_signed","scale","slices","constant",
++        "allowed","excluded","register_bank","relocation"});
++    Operand o;
++    o.name=text(required(j,p,"name"),path_of(p,"name"));
++    o.kind=value_or(j,p,"kind",o.kind,operand_kind);
++    o.encoding=value_or(j,p,"encoding",o.encoding,operand_encoding);
++    o.width=small_unsigned<std::uint8_t>(required(j,p,"width"),path_of(p,"width"));
++    o.is_signed=value_or(j,p,"is_signed",o.is_signed,flag);
++    o.scale=value_or(j,p,"scale",o.scale,unsigned_number);
++    o.slices=array_or<Slice>(j,p,"slices",read_slice);
++    if(j.contains("constant")&&!j.at("constant").is_null())
++        o.constant=unsigned_number(j.at("constant"),path_of(p,"constant"));
++    o.allowed=array_or<std::uint64_t>(j,p,"allowed",unsigned_number);
++    o.excluded=array_or<std::uint64_t>(j,p,"excluded",unsigned_number);
++    o.register_bank=value_or(j,p,"register_bank",std::string{},text);
++    if(j.contains("relocation")&&!j.at("relocation").is_null())
++        o.relocation=read_relocation(j.at("relocation"),path_of(p,"relocation"));
++    return o;
++}
++J write_operand(const Operand& o) {
++    return {{"name",o.name},{"kind",kind_name(o.kind)},{"encoding",encoding_name(o.encoding)},
++        {"width",o.width},{"is_signed",o.is_signed},{"scale",wide(o.scale)},
++        {"slices",write_array(o.slices,write_slice)},{"constant",o.constant?wide(*o.constant):J(nullptr)},
++        {"allowed",write_array(o.allowed,wide)},{"excluded",write_array(o.excluded,wide)},
++        {"register_bank",o.register_bank},{"relocation",o.relocation?write_relocation(*o.relocation):J(nullptr)}};
++}
++Form read_form(const J& j,std::string_view p) {
++    keys(j,p,{"id","mnemonic","fixed","mask","operands","modes","requires_features","excludes_features",
++        "priority","canonical_rank","alias_of","syntax","effects","provenance","availability","external_codec","unavailable_reason"});
++    Form f;
++    f.id=text(required(j,p,"id"),path_of(p,"id"));
++    f.mnemonic=text(required(j,p,"mnemonic"),path_of(p,"mnemonic"));
++    f.availability=value_or(j,p,"availability",f.availability,availability);
++    if(f.availability==Availability::codec) {
++        f.fixed=bytes(required(j,p,"fixed"),path_of(p,"fixed"));
++        f.mask=bytes(required(j,p,"mask"),path_of(p,"mask"));
++    } else {
++        f.fixed=value_or(j,p,"fixed",Bytes{},bytes);
++        f.mask=value_or(j,p,"mask",Bytes{},bytes);
++    }
++    f.operands=array_or<Operand>(j,p,"operands",read_operand);
++    f.modes=array_or<std::string>(j,p,"modes",text);
++    f.requires_features=array_or<std::string>(j,p,"requires_features",text);
++    f.excludes_features=array_or<std::string>(j,p,"excludes_features",text);
++    f.priority=value_or(j,p,"priority",f.priority,small_signed<std::int32_t>);
++    f.canonical_rank=value_or(j,p,"canonical_rank",f.canonical_rank,small_signed<std::int32_t>);
++    f.alias_of=value_or(j,p,"alias_of",std::string{},text);
++    f.syntax=value_or(j,p,"syntax",std::string{},text);
++    f.effects=array_or<std::string>(j,p,"effects",text);
++    f.provenance=value_or(j,p,"provenance",std::string{},text);
++    f.external_codec=value_or(j,p,"external_codec",std::string{},text);
++    f.unavailable_reason=value_or(j,p,"unavailable_reason",std::string{},text);
++    return f;
++}
++J write_form(const Form& f) {
++    return {{"id",f.id},{"mnemonic",f.mnemonic},{"fixed",hex(f.fixed)},{"mask",hex(f.mask)},
++        {"operands",write_array(f.operands,write_operand)},{"modes",f.modes},
++        {"requires_features",f.requires_features},{"excludes_features",f.excludes_features},
++        {"priority",f.priority},{"canonical_rank",f.canonical_rank},{"alias_of",f.alias_of},
++        {"syntax",f.syntax},{"effects",f.effects},{"provenance",f.provenance},
++        {"availability",availability_name(f.availability)},{"external_codec",f.external_codec},
++        {"unavailable_reason",f.unavailable_reason}};
++}
++Profile read_profile(const J& j) {
++    constexpr std::string_view p="profile";
++    keys(j,p,{"version","name","architecture","byte_order","max_bytes","modes","default_mode",
++        "features","default_features","registers","forms"});
++    Profile v;
++    v.version=small_unsigned<std::uint32_t>(required(j,p,"version"),"profile.version");
++    if(v.version!=schema_version)error("profile.version","unsupported schema version");
++    v.name=text(required(j,p,"name"),"profile.name");
++    v.architecture=text(required(j,p,"architecture"),"profile.architecture");
++    v.byte_order=value_or(j,p,"byte_order",v.byte_order,byte_order);
++    v.max_bytes=value_or(j,p,"max_bytes",v.max_bytes,small_unsigned<std::uint16_t>);
++    v.modes=array_or<std::string>(j,p,"modes",text);
++    v.default_mode=value_or(j,p,"default_mode",std::string{},text);
++    v.features=array_or<Feature>(j,p,"features",read_feature);
++    v.default_features=array_or<std::string>(j,p,"default_features",text);
++    v.registers=array_or<Register>(j,p,"registers",read_register);
++    v.forms=array<Form>(required(j,p,"forms"),"profile.forms",read_form);
++    return v;
++}
++J write_profile(const Profile& v) {
++    return {{"version",v.version},{"name",v.name},{"architecture",v.architecture},
++        {"byte_order",byte_order_name(v.byte_order)},{"max_bytes",v.max_bytes},{"modes",v.modes},
++        {"default_mode",v.default_mode},{"features",write_array(v.features,write_feature)},
++        {"default_features",v.default_features},{"registers",write_array(v.registers,write_register)},
++        {"forms",write_array(v.forms,write_form)}};
++}
++void validated(const Profile& p) {
++    auto v=validate(p);
++    if(!v.ok()) {
++        for(const auto& d:v.diagnostics)
++            if(d.severity==Diagnostic::Severity::error)
++                error("profile",d.code+" ["+d.subject+"]: "+d.message);
++        error("profile","model validation failed");
++    }
++}
++std::string dump(const J& j,bool pretty) {
++    try {
++        auto s=j.dump(pretty?2:-1);
++        if(s.size()>hard_bytes)error("json","serialized output exceeds hard byte limit");
++        return s;
++    } catch(const SerializationError&) {throw;}
++      catch(const J::exception& e) {error("json",e.what());}
++}
++
++ProfileOverlay read_overlay(const J& j) {
++    constexpr std::string_view p="overlay";
++    keys(j,p,{"version","name","max_bytes","default_mode","default_features","add_modes","remove_modes",
++       "add_features","replace_features","remove_features","add_registers","replace_registers","remove_registers",
++       "add_forms","replace_forms","remove_forms"});
++    ProfileOverlay o;
++    o.version=small_unsigned<std::uint32_t>(required(j,p,"version"),"overlay.version");
++    if(o.version!=schema_version)error("overlay.version","unsupported schema version");
++    o.name=text(required(j,p,"name"),"overlay.name");
++    if(o.name.empty())error("overlay.name","empty derived profile name");
++    o.max_bytes=optional_value<std::uint16_t>(j,p,"max_bytes",small_unsigned<std::uint16_t>);
++    o.default_mode=optional_value<std::string>(j,p,"default_mode",text);
++    if(j.contains("default_features"))
++        o.default_features=array<std::string>(j.at("default_features"),"overlay.default_features",text);
++    o.add_modes=array_or<std::string>(j,p,"add_modes",text);
++    o.remove_modes=array_or<std::string>(j,p,"remove_modes",text);
++    o.add_features=array_or<Feature>(j,p,"add_features",read_feature);
++    o.replace_features=array_or<Feature>(j,p,"replace_features",read_feature);
++    o.remove_features=array_or<std::string>(j,p,"remove_features",text);
++    o.add_registers=array_or<Register>(j,p,"add_registers",read_register);
++    o.replace_registers=array_or<Register>(j,p,"replace_registers",read_register);
++    o.remove_registers=array_or<RegisterKey>(j,p,"remove_registers",read_register_key);
++    o.add_forms=array_or<Form>(j,p,"add_forms",read_form);
++    o.replace_forms=array_or<Form>(j,p,"replace_forms",read_form);
++    o.remove_forms=array_or<std::string>(j,p,"remove_forms",text);
++    return o;
++}
++J write_overlay(const ProfileOverlay& o) {
++    if(o.version!=schema_version)error("overlay.version","unsupported schema version");
++    if(o.name.empty())error("overlay.name","empty derived profile name");
++    J j={{"version",o.version},{"name",o.name},{"add_modes",o.add_modes},{"remove_modes",o.remove_modes},
++        {"add_features",write_array(o.add_features,write_feature)},
++        {"replace_features",write_array(o.replace_features,write_feature)},{"remove_features",o.remove_features},
++        {"add_registers",write_array(o.add_registers,write_register)},
++        {"replace_registers",write_array(o.replace_registers,write_register)},
++        {"remove_registers",write_array(o.remove_registers,write_register_key)},
++        {"add_forms",write_array(o.add_forms,write_form)},
++        {"replace_forms",write_array(o.replace_forms,write_form)},{"remove_forms",o.remove_forms}};
++    if(o.max_bytes)j["max_bytes"]=*o.max_bytes;
++    if(o.default_mode)j["default_mode"]=*o.default_mode;
++    if(o.default_features)j["default_features"]=*o.default_features;
++    return j;
++}
++std::uint32_t crc32c(std::span<const std::uint8_t> b) {
++    // Castagnoli reflected polynomial. Integrity check, not authentication.
++    std::uint32_t crc=0xffffffffu;
++    for(auto x:b){
++        crc^=x;
++        for(unsigned i=0;i<8;i++)crc=(crc>>1)^(0x82f63b78u & (0u-(crc&1u)));
++    }
++    return ~crc;
++}
++void put_le(Bytes& out,std::uint64_t n,unsigned count) {
++    for(unsigned i=0;i<count;++i)out.push_back(static_cast<std::uint8_t>(n>>(i*8)));
++}
++std::uint64_t get_le(std::span<const std::uint8_t> in,std::size_t off,unsigned count) {
++    std::uint64_t n=0;
++    for(unsigned i=0;i<count;++i)n|=std::uint64_t(in[off+i])<<(i*8);
++    return n;
++}
++bool binary_magic(std::span<const std::uint8_t> in) {
++    return in.size()>=magic.size()&&std::equal(magic.begin(),magic.end(),in.begin());
++}
++std::string_view byte_text(std::span<const std::uint8_t> b) {
++    if(b.empty())return {};
++    return {reinterpret_cast<const char*>(b.data()),b.size()};
++}
++}
++std::string to_json(const Profile& p,bool pretty) {
++    validated(p);
++    auto j=write_profile(p);
++    // Constructing a JSON object in memory does not detect raw NUL or a
++    // text longer than the reader bound. Reuse schema checks before output.
++    (void)read_profile(j);
++    return dump(j,pretty);
++}
++Profile from_json(std::string_view src,SerializationLimits limits) {
++    auto p=read_profile(parse(src,limits));validated(p);return p;
++}
++Bytes to_binary(const Profile& p) {
++    auto str=to_json(p,false);
++    if(str.size()>hard_bytes-binary_header)error("binary","payload exceeds hard byte limit");
++    auto payload=std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(str.data()),str.size());
++    Bytes out;out.reserve(binary_header+str.size());
++    out.insert(out.end(),magic.begin(),magic.end());
++    put_le(out,schema_version,4);
++    put_le(out,payload.size(),8);
++    put_le(out,crc32c(payload),4);
++    out.insert(out.end(),payload.begin(),payload.end());
++    return out;
++}
++Profile from_binary(std::span<const std::uint8_t> in,SerializationLimits limits) {
++    check_limits(limits);
++    if(in.size()>limits.max_bytes)error("binary","input byte limit exceeded");
++    if(in.size()<binary_header||!binary_magic(in))error("binary","invalid or truncated header");
++    if(get_le(in,8,4)!=schema_version)error("binary.version","unsupported version");
++    if(get_le(in,12,8)!=in.size()-binary_header)error("binary","payload length mismatch");
++    auto payload=in.subspan(binary_header);
++    if(get_le(in,20,4)!=crc32c(payload))error("binary","payload CRC32C mismatch");
++    auto p=from_json(byte_text(payload),limits);
++    if(to_json(p,false)!=byte_text(payload))error("binary","payload is not canonical EDIR JSON");
++    return p;
++}
++Profile load_profile(const std::filesystem::path& path,SerializationLimits limits) {
++    check_limits(limits);
++    std::ifstream in(path,std::ios::binary);
++    if(!in)error("file","unable to open profile");
++    Bytes contents;
++    std::array<char,4096> buf{};
++    while(in) {
++        in.read(buf.data(),std::streamsize(buf.size()));
++        auto n=in.gcount();
++        if(std::size_t(n)>limits.max_bytes-contents.size())error("file","input byte limit exceeded");
++        auto data=reinterpret_cast<const std::uint8_t*>(buf.data());
++        contents.insert(contents.end(),data,data+n);
++    }
++    if(in.bad()||!in.eof())error("file","unable to read profile");
++    return binary_magic(contents)?from_binary(contents,limits):from_json(byte_text(contents),limits);
++}
++void save_profile(const std::filesystem::path& path,const Profile& p,bool binary) {
++    std::string text_buffer;
++    Bytes data;
++    if(binary)data=to_binary(p);else text_buffer=to_json(p,true);
++    auto source=binary?byte_text(data):std::string_view(text_buffer);
++    if(source.size()>std::size_t(std::numeric_limits<std::streamsize>::max()))
++        error("file","output exceeds stream size");
++    std::ofstream out(path,std::ios::binary|std::ios::trunc);
++    if(!out)error("file","unable to open destination");
++    out.write(source.data(),static_cast<std::streamsize>(source.size()));
++    out.close();
++    if(!out)error("file","unable to write profile");
++}
++std::string overlay_to_json(const ProfileOverlay& o,bool pretty) {
++    auto j=write_overlay(o);
++    (void)read_overlay(j);
++    return dump(j,pretty);
++}
++ProfileOverlay overlay_from_json(std::string_view src,SerializationLimits limits) {
++    return read_overlay(parse(src,limits));
++}
++} // namespace edir
+diff --git a/novostone/EDIR/tests/serialization.cpp b/novostone/EDIR/tests/serialization.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..b6e2cb7a9f4f6426e532da113fc07b7953a0f288
+--- /dev/null
++++ b/novostone/EDIR/tests/serialization.cpp
+@@ -0,0 +1,194 @@
++#include <edir/serialization.hpp>
++#include <edir/profile.hpp>
++#include <algorithm>
++#include <chrono>
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++#include <iostream>
++#include <limits>
++#include <sstream>
++#include <stdexcept>
++using namespace edir;
++namespace {
++void require(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
++template<class F> void rejects(F run,const char* why) {
++    try{run();}catch(const std::invalid_argument&){return;}catch(const std::out_of_range&){return;}
++    throw std::runtime_error(std::string("expected rejection: ")+why);
++}
++Form opcode(std::string id,std::uint8_t b) {
++    Form f;f.id=id;f.mnemonic=id;f.fixed={b};f.mask={0xff};return f;
++}
++Profile fixture() {
++    Profile p;p.name="base";p.architecture="test";p.max_bytes=32;
++    p.modes={"default","special"};p.default_mode="default";
++    p.features={{"base",{},{}},{"ext",{"base"},{}}};
++    p.default_features={"base","ext"};
++    p.registers={{"r1","gpr",1,64,{"one"}},{"r2","gpr",2,64,{}}};
++    auto a=opcode("nibble",0xa0);a.mask={0xf0};
++    Operand small;small.name="n";small.width=4;small.slices={{0,4,0}};
++    small.allowed={0,1,2,15};small.excluded={1};a.operands={small};
++    a.syntax="nibble {n}";a.effects={"write"};a.provenance="test vector";
++    auto w=opcode("wide",0xb0);w.fixed.resize(9,0);w.mask.resize(9,0);
++    Operand wide;wide.name="u";wide.width=64;wide.slices={{8,64,0}};
++    wide.allowed={0,0x8000000000000000ULL,UINT64_MAX};w.operands={wide};
++    w.requires_features={"ext"};
++    auto r=opcode("reg",0xc0);r.mask={0xf0};
++    Operand reg;reg.name="r";reg.kind=OperandKind::reg;reg.width=4;reg.slices={{0,4,0}};
++    reg.register_bank="gpr";r.operands={reg};
++    auto s=opcode("scaled",0xd0);s.mask={0xf0};s.fixed.resize(1);
++    Operand scaled;scaled.name="delta";scaled.kind=OperandKind::relative;scaled.width=4;scaled.is_signed=true;
++    scaled.scale=2;scaled.slices={{0,4,0}};
++    scaled.allowed={0,2,UINT64_MAX-1};scaled.relocation=Relocation{"relative",true,true,-4};s.operands={scaled};
++    auto l=opcode("leb",0xe0);Operand leb;leb.name="u";leb.width=64;leb.encoding=OperandEncoding::uleb;
++    l.operands={leb};l.provenance="LEB fixture";
++    auto m=opcode("metadata",0xf0);m.fixed.clear();m.mask.clear();
++    m.availability=Availability::metadata_only;m.unavailable_reason="text-only";
++    p.forms={a,w,r,s,l,m};
++    return p;
++}
++void verify_model(const Profile& p) {
++    auto result=validate(p);
++    for(const auto& d:result.diagnostics)if(d.severity==Diagnostic::Severity::error)
++        std::cerr<<d.code<<" "<<d.subject<<": "<<d.message<<"\n";
++    require(result.ok(),"test profile invalid");
++}
++void mutate(std::string& str,std::string_view from,std::string_view to) {
++    auto n=str.find(from);require(n!=std::string::npos,"test replacement marker absent");
++    str.replace(n,from.size(),to);
++}
++std::uint32_t crc32c(std::string_view s) {
++    std::uint32_t crc=0xffffffff;
++    for(unsigned char c:s){crc^=c;for(int i=0;i<8;i++)crc=(crc>>1)^(crc&1?0x82f63b78u:0);}
++    return ~crc;
++}
++void put(Bytes& b,std::size_t offset,std::uint64_t n,unsigned count) {
++    for(unsigned i=0;i<count;++i)b[offset+i]=std::uint8_t(n>>(8*i));
++}
++std::string read_file(const std::filesystem::path& path) {
++    std::ifstream in(path,std::ios::binary);return {std::istreambuf_iterator<char>(in),{}};
++}
++}
++int main() try {
++    auto p=fixture();
++    verify_model(p);
++    auto json=to_json(p,false), pretty=to_json(p,true);
++    require(from_json(json)==p,"compact JSON roundtrip");
++    require(from_json(pretty)==p,"formatted JSON roundtrip");
++    require(to_json(from_json(pretty))==json,"canonical deterministic profile JSON");
++    require(json.find("\"18446744073709551615\"")!=json.npos,"u64 max must be quoted exactly");
++    auto numeric=json;
++    mutate(numeric,"\"18446744073709551615\"","18446744073709551615");
++    require(from_json(numeric)==p,"exact unquoted u64 support");
++    auto malformed=numeric;
++    mutate(malformed,"18446744073709551615","18446744073709551616");
++    rejects([&]{(void)from_json(malformed);},"overflowing numeric u64");
++    malformed=json;mutate(malformed,"\"18446744073709551615\"","\"18446744073709551616\"");
++    rejects([&]{(void)from_json(malformed);},"overflowing quoted u64");
++    malformed=json;mutate(malformed,"\"18446744073709551615\"","-1");
++    rejects([&]{(void)from_json(malformed);},"negative unsigned number");
++    malformed=json;mutate(malformed,"\"18446744073709551615\"","1.0");
++    rejects([&]{(void)from_json(malformed);},"floating integer");
++    malformed=json;mutate(malformed,"\"18446744073709551615\"","\"01\"");
++    rejects([&]{(void)from_json(malformed);},"noncanonical decimal string");
++    malformed=json;mutate(malformed,"\"width\":4","\"width\":256");
++    rejects([&]{(void)from_json(malformed);},"width outside field integer range");
++    malformed=json;mutate(malformed,"\"width\":4","\"width\":4,\"width\":4");
++    rejects([&]{(void)from_json(malformed);},"duplicate nested key");
++    malformed=json;mutate(malformed,"\"width\":4","\"width\":4,\"unknown\":0");
++    rejects([&]{(void)from_json(malformed);},"unknown nested key");
++    rejects([&]{(void)from_json("{\"version\":1,\"version\":1}");},"duplicate root key");
++    malformed=json;mutate(malformed,"\"test vector\"","\"test\\u0000vector\"");
++    rejects([&]{(void)from_json(malformed);},"NUL in string");
++    malformed=json;malformed.push_back('\0');malformed+="{}";
++    rejects([&]{(void)from_json(malformed);},"raw NUL before trailing JSON");
++    malformed=json+" {}";
++    rejects([&]{(void)from_json(malformed);},"trailing document");
++    malformed=json;mutate(malformed,"\"version\":1","\"version\":2");
++    rejects([&]{(void)from_json(malformed);},"unknown schema version");
++    malformed=json;mutate(malformed,"\"fixed\":\"a0\"","\"fixed\":\"a\"");
++    rejects([&]{(void)from_json(malformed);},"odd hex length");
++    malformed=json;mutate(malformed,"\"fixed\":\"a0\"","\"fixed\":\"gg\"");
++    rejects([&]{(void)from_json(malformed);},"invalid hex digit");
++    SerializationLimits small;small.max_bytes=json.size()-1;
++    rejects([&]{(void)from_json(json,small);},"total byte ceiling");
++    small={};small.max_depth=1;
++    rejects([&]{(void)from_json(json,small);},"nesting ceiling");
++    small={};small.max_nodes=1;
++    rejects([&]{(void)from_json(json,small);},"node ceiling");
++    small={};small.max_depth=std::numeric_limits<std::size_t>::max();
++    rejects([&]{(void)from_json(json,small);},"hard limit");
++
++    auto binary=to_binary(p);
++    require(from_binary(binary)==p,"binary roundtrip");
++    require(to_binary(from_binary(binary))==binary,"canonical binary");
++    require(crc32c("123456789")==0xe3069283u,"CRC-32C golden");
++    require(binary.size()==24+json.size(),"binary fixed header");
++    require(std::equal(json.begin(),json.end(),binary.begin()+24),"binary canonical payload");
++    for(std::size_t i=0;i<24;i++)
++        rejects([&]{(void)from_binary(std::span<const std::uint8_t>(binary).first(i));},"truncated binary header");
++    auto broken=binary;broken.back()^=1;
++    rejects([&]{(void)from_binary(broken);},"corrupt CRC payload");
++    broken=binary;broken[8]=2;
++    rejects([&]{(void)from_binary(broken);},"unsupported binary version");
++    broken=binary;broken[12]^=1;
++    rejects([&]{(void)from_binary(broken);},"corrupt binary length");
++    broken=binary;broken.push_back(0);
++    rejects([&]{(void)from_binary(broken);},"trailing binary data");
++    broken=binary;broken.resize(24);broken.insert(broken.end(),pretty.begin(),pretty.end());
++    put(broken,12,pretty.size(),8);put(broken,20,crc32c(pretty),4);
++    rejects([&]{(void)from_binary(broken);},"valid CRC but noncanonical binary payload");
++
++    ProfileOverlay patch;
++    patch.name="derived";
++    patch.max_bytes=64;
++    patch.add_modes={"third"};
++    patch.default_mode="third";
++    patch.add_features={{"third_feature",{"base"},{}}};
++    patch.default_features=std::vector<std::string>{"third_feature"};
++    patch.replace_features={{"ext",{"base","third_feature"},{}}};
++    patch.replace_registers={p.registers[0]};patch.replace_registers[0].aliases.push_back("first");
++    patch.add_registers={{"r3","gpr",3,64,{}}};
++    patch.remove_forms={"nibble"};
++    patch.replace_forms={p.forms[1]};patch.replace_forms[0].provenance="derived";
++    patch.add_forms={opcode("nop",0xf1)};
++    auto overlay_json=overlay_to_json(patch);
++    require(overlay_from_json(overlay_json)==patch,"overlay JSON roundtrip");
++    require(overlay_to_json(overlay_from_json(overlay_json))==overlay_json,"canonical overlay JSON");
++    auto d=derive_profile(p,patch);verify_model(d);
++    require(d.name=="derived"&&d.architecture==p.architecture&&d.byte_order==p.byte_order,"inherit architecture");
++    require(d.default_mode=="third"&&d.max_bytes==64,"replace profile settings");
++    require(!find_form(d,"nibble")&&find_form(d,"nop")&&find_form(d,"wide")->provenance=="derived","explicit form edits");
++    require(d.forms.front().id=="wide"&&d.forms.back().id=="nop","stable record order");
++    require(find_register(d,"gpr","first")!=nullptr,"register replacement");
++    auto ctx=resolve_context(d,{"third",{"ext"},true});
++    require(ctx&&std::find(ctx->features.begin(),ctx->features.end(),"base")!=ctx->features.end(),"inherited feature closure");
++    require(find_form(p,"nibble")&&!find_form(p,"nop"),"base unchanged");
++    ProfileRegistry registry;registry.add(p);registry.add_derived("base",patch);
++    require(registry.names()==std::vector<std::string>{"base","derived"},"registry order");
++    require(registry.at("derived")==d,"registry materialization");
++    auto bad=patch;bad.name="bad";bad.remove_features={"base"};
++    rejects([&]{registry.add_derived("base",bad);},"broken feature dependency transaction");
++    require(!registry.contains("bad")&&registry.at("base")==p,"failed registry transaction leaves profiles unchanged");
++    rejects([&]{registry.add(p);},"duplicate registration");
++    rejects([&]{registry.add_derived("missing",patch);},"missing base");
++    bad=patch;bad.remove_forms={"missing"};rejects([&]{(void)derive_profile(p,bad);},"unknown remove");
++    bad=patch;bad.add_forms={p.forms[0]};rejects([&]{(void)derive_profile(p,bad);},"remove/add collision");
++    bad=patch;bad.replace_forms[0].id="missing";rejects([&]{(void)derive_profile(p,bad);},"unknown replace");
++    rejects([&]{(void)overlay_from_json("{\"version\":1,\"name\":\"new\",\"architecture\":\"other\"}");},"overlay cannot change architecture");
++
++    namespace fs=std::filesystem;
++    auto dir=fs::temp_directory_path()/("edir-serialization-"+std::to_string(
++        std::chrono::steady_clock::now().time_since_epoch().count()));
++    require(fs::create_directory(dir),"temporary test directory creation");
++    struct Cleanup{fs::path p;~Cleanup(){std::error_code e;fs::remove_all(p,e);}} cleanup{dir};
++    save_profile(dir/"plain.json",p);
++    save_profile(dir/"binary.edir",p,true);
++    require(load_profile(dir/"plain.json")==p&&load_profile(dir/"binary.edir")==p,"file load autodetection");
++    auto old=read_file(dir/"plain.json");
++    auto wrong=p;wrong.version=0;
++    rejects([&]{save_profile(dir/"plain.json",wrong);},"validate before opening destination");
++    require(read_file(dir/"plain.json")==old,"invalid model did not truncate destination");
++    std::cout<<"EDIR canonical JSON/binary, strict rejection, overlays and registry passed\n";
++    return 0;
++} catch(const std::exception& e) {std::cerr<<e.what()<<"\n";return 1;}
+-- 
+2.56.1
+
