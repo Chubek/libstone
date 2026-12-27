@@ -26,7 +26,8 @@ void decoded(const ged::DecodeResult& r){
 }
 void encoded(const ged::EncodeResult& r){
     if(!r)throw std::runtime_error(std::string(edir::status_name(r.status))+": "+r.message);
-    if(!r.fixups.empty())throw std::runtime_error("unresolved fixups");hex(r.bytes);
+    if(!r.fixups.empty())throw std::runtime_error("unresolved fixups");
+    hex(r.bytes);
 }
 void usage(){
     std::cerr<<"ged [--mode MODE] [--feature FEATURE] [--no-defaults] [--cache N] COMMAND PROFILE ...\n"
@@ -55,7 +56,7 @@ int main(int argc,char** argv){
 #ifdef GED_HAVE_ADAPTERS
             auto kind=get();auto source=get();auto dest=get();
             if(kind!="archml"&&kind!="isa")throw std::invalid_argument("bad import type");
-            bool binary=i<argc&&get()=="--binary";if(i!=argc)throw std::invalid_argument("unexpected import argument");
+            bool binary=false;if(i<argc){if(get()!="--binary")throw std::invalid_argument("unknown import option");binary=true;}if(i!=argc)throw std::invalid_argument("unexpected import argument");
             auto p=ged::ImportedProfile::load(kind=="archml"?ged::Source::archml:ged::Source::simple_isa,source);
             auto& m=p.metadata();edir::save_profile(dest,m.profile,binary);
             std::cerr<<m.codec_count()<<" codec, "<<m.external_count()<<" external, "<<m.metadata_count()<<" metadata forms\n";return 0;
@@ -74,13 +75,14 @@ int main(int argc,char** argv){
             encoded(cmd=="encode"?s.encode(id,v):s.encode_mnemonic(id,v));
         }else if(cmd=="decode"){decoded(s.decode(unhex(get())));}
         else if(cmd=="reencode"){
-            auto d=s.decode(unhex(get()));auto mode=get();if(mode!="exact"&&mode!="canonical")throw std::invalid_argument("bad reencode mode");
-            if(!d||!d.lookahead.empty())throw std::invalid_argument("not a standalone instruction");
+            auto bytes=unhex(get());auto d=s.decode(bytes);auto mode=get();if(mode!="exact"&&mode!="canonical")throw std::invalid_argument("bad reencode mode");
+            if(!d||!d.lookahead.empty()||d.consumed!=bytes.size())throw std::invalid_argument("not a standalone instruction");
             encoded(mode=="exact"?s.exact(d):s.canonical(d));
         }else if(cmd=="relocate"){
             auto id=get();auto address=number(get());std::vector<edir::Binding> bindings;edir::SymbolTable symbols;
             while(i<argc&&std::string_view(argv[i])!="--"){auto v=get();if(v.starts_with('@'))bindings.emplace_back(edir::Symbol{std::string(v.substr(1)),0});else bindings.emplace_back(number(v));}
-            if(i<argc)++i;while(i<argc){auto v=get();auto eq=v.find('=');if(eq==v.npos||eq==0||!symbols.emplace(std::string(v.substr(0,eq)),number(v.substr(eq+1))).second)throw std::invalid_argument("bad/duplicate symbol");}
+            if(i<argc)++i;
+            while(i<argc){auto v=get();auto eq=v.find('=');if(eq==v.npos||eq==0||!symbols.emplace(std::string(v.substr(0,eq)),number(v.substr(eq+1))).second)throw std::invalid_argument("bad/duplicate symbol");}
             auto artifact=s.encode_symbolic(id,bindings);if(!artifact)throw std::runtime_error(artifact.message);
             encoded(s.relocate(artifact,bindings,address,[&](std::string_view key)->std::optional<uint64_t>{auto it=symbols.find(key);return it==symbols.end()?std::nullopt:std::optional<uint64_t>(it->second);}));
         }else if(cmd=="stream"){

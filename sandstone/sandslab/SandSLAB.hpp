@@ -4,6 +4,7 @@
 #include "DSLtk.hpp"
 
 #include <memory>
+#include <functional>
 
 namespace sandslab {
 namespace isa = qarch::simple_isa;
@@ -43,8 +44,16 @@ struct Code {
 };
 
 class Program : public dsl::DSL<Program, dsl::Pipeline> {
+public:
+    using BinaryEncoder = std::function<std::vector<std::uint8_t>(
+        const isa::ISA&, const std::string&, const Operands&)>;
+private:
     std::shared_ptr<const isa::ISA> target_;
     std::vector<Node> nodes_;
+    BinaryEncoder encoder_;
+    std::vector<std::uint8_t> encode(const std::string& operation,const Operands& operands) const {
+        return encoder_?encoder_(target(),operation,operands):target().encode(operation,operands);
+    }
 
     static void check_label(const std::string &name) {
         if (name.empty() || !(std::isalpha(static_cast<unsigned char>(name[0])) || name[0] == '_'))
@@ -56,6 +65,9 @@ class Program : public dsl::DSL<Program, dsl::Pipeline> {
 public:
     explicit Program(isa::ISA target)
         : target_(std::make_shared<const isa::ISA>(std::move(target))) {}
+    // Set before compilation; the injected engine must preserve source operand
+    // semantics and stable widths for fixups. Text rendering remains SimpleISA.
+    Program& binary_encoder(BinaryEncoder encoder) {encoder_=std::move(encoder);return *this;}
     const isa::ISA &target() const { return *target_; }
     const std::vector<Node> &nodes() const { return nodes_; }
 
@@ -119,7 +131,7 @@ public:
                 const auto &op = target().operation(e.instruction.operation);
                 if (!e.fixups.empty() && target().encodings.at(op.encoding).width == isa::Width::stream)
                     throw Error("stream fixups require relaxation and are unsupported");
-                auto bytes = target().encode(e.instruction.operation, e.instruction.operands);
+                auto bytes = encode(e.instruction.operation, e.instruction.operands);
                 if (bytes.size() > std::size_t(INT64_MAX) - offset)
                     throw Error("program too large");
                 sizes.push_back(bytes.size());
@@ -146,7 +158,7 @@ public:
                 if (delta % fix.unit) throw Error("unaligned fixup: " + fix.label);
                 args.insert_or_assign(fix.operand, delta / fix.unit);
             }
-            auto bytes = target().encode(e.instruction.operation, args);
+            auto bytes = encode(e.instruction.operation, args);
             if (bytes.size() != sizes[i]) throw Error("fixup changed instruction size; relaxation required");
             out.bytes.insert(out.bytes.end(), bytes.begin(), bytes.end());
             out.assembly += target().render(e.instruction.operation, args) + "\n";

@@ -8,7 +8,9 @@ int main(int argc,char** argv){
         for(const auto& item:std::filesystem::directory_iterator(dir)){
             if(item.path().extension()!=ext||item.path().filename()=="README.md.isa"||item.path().filename()=="banks.am")continue;
             auto p=ged::ImportedProfile::load(kind,item.path());
-            ged::Runtime r;auto s=p.install(r);
+            ged::Runtime r;ged::Context ctx;
+            if(p.metadata().profile.default_mode.empty()&&!p.metadata().profile.modes.empty())ctx.mode=p.metadata().profile.modes.front();
+            auto s=p.install(r,ctx);
             assert(s.profile().forms.size()==p.metadata().profile.forms.size());
             ++count;
         }

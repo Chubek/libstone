@@ -7,6 +7,8 @@ ImportedProfile ImportedProfile::load(Source s,const std::filesystem::path& p,ed
     return ImportedProfile(s==Source::archml?edir::adapters::import_archml(p,o):edir::adapters::import_simple_isa(p,o));
 }
 Session ImportedProfile::install(Runtime& r,Context c,bool replace)const{
+    std::string error;
+    if(!edir::resolve_context(import_.profile,c,&error))throw std::invalid_argument(error);
     r.install(import_.profile,replace);return r.open(import_.profile.name,std::move(c));
 }
 EncodeResult ImportedProfile::encode(const Session& s,std::string_view source,const NamedOperands& named)const{

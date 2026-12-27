@@ -49,10 +49,6 @@ if(SANDSTONE_BUILD_ARCHML AND NOT TARGET Sandstone::ArchML)
   add_subdirectory(archml)
 endif()
 
-if(SANDSTONE_BUILD_GED)
-  add_subdirectory(ged)
-endif()
-
 # ---- core databank library ----
 include(cmake/SandASSources.cmake)
 add_library(sandstone STATIC ${sandstone_reader_sources})
@@ -112,6 +108,9 @@ endif()
 
 if(SANDSTONE_BUILD_ASSEMBLER)
   add_subdirectory(assembler)
+endif()
+if(SANDSTONE_BUILD_GED)
+  add_subdirectory(ged)
 endif()
 install(EXPORT SandstoneTargets NAMESPACE Sandstone:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Sandstone)
 configure_package_config_file(cmake/SandstoneConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/SandstoneConfig.cmake"
