@@ -544,6 +544,10 @@ class Control : private IntegerModel {
                 } else {
                     value.reset();
                 }
+                if (value) {
+                    bool neg = negative(*value);
+                    facts.enumeratorValues[child] = {neg ? uint64_t(0) - extended(*value) : value->bits, neg};
+                }
                 names.push_back(identifier_key(part.text));
                 scopes.back()[names.back()] = {value ? underlying : Type::extendedInteger,
                                               true, value, false};

@@ -3,6 +3,7 @@
 // Optional, language-neutral export SDK. This header requires Firestone and
 // the MLVM dialect/syntax libraries; neither exports native machine code.
 #include <shiba30/sdk.hpp>
+#include <shiba30_ir.h>
 #include <libfront/ASTVerifier.hpp>
 #include <libfront/ASTSerializer.hpp>
 #include <libir/SimpleSSAGraph.hpp>
@@ -28,12 +29,30 @@ namespace shiba30::frontend_ir {
 namespace front = ::firestone::front;
 namespace fir = ::firestone::ir;
 
+// Structural validation is not a language-semantic proof. Consumers may
+// inspect explicitly unchecked products but a checked lowering requires the
+// current semantic provider to report CHECKED.
+enum class export_policy { structural_only, require_checked, checked=require_checked };
+inline void enforce(export_policy policy, sh_semantic_state state) {
+    if (policy == export_policy::require_checked && state != SH_SEMANTIC_CHECKED)
+        throw error(std::string("frontend IR requires checked semantics; current status is ") +
+                    sh_semantic_state_name(state));
+    if (policy != export_policy::require_checked && policy != export_policy::structural_only)
+        throw error("invalid frontend IR export policy");
+}
+struct physical_interval { size_t begin=0, end=0;
+    friend bool operator==(const physical_interval&,const physical_interval&) = default; };
+
+
 struct source_span {
     sh_id node = SH_NONE;
     std::string prepared_file;
     size_t begin = 0, end = 0;
     std::string logical_file;
     size_t logical_line = 0;
+    // Exact interval in the original input to sh_compile, when available.
+    // Not a location in an included file and not a guessed source edit.
+    std::optional<physical_interval> original;
     friend bool operator==(const source_span&, const source_span&) = default;
 };
 
@@ -60,6 +79,7 @@ struct provenance {
 class source_snapshot {
     const sh_context* context_ = nullptr; // identity only; never dereferenced
     uint64_t revision_ = 0;
+    sh_semantic_state status_ = SH_SEMANTIC_NOT_RUN;
     std::string prepared_;
     std::map<sh_id, source_span> spans_;
     source_snapshot() = default;
@@ -68,6 +88,9 @@ class source_snapshot {
 public:
     const std::string& prepared() const noexcept { return prepared_; }
     uint64_t revision() const noexcept { return revision_; }
+    sh_semantic_state semantic_status() const noexcept { return status_; }
+    bool semantics_checked() const noexcept { return status_ == SH_SEMANTIC_CHECKED; }
+    void require(export_policy policy) const { enforce(policy,status_); }
     const std::map<sh_id, source_span>& spans() const noexcept { return spans_; }
     provenance resolve(origin from) const {
         if (from.node == SH_NONE) {
@@ -83,7 +106,8 @@ public:
     // back requires that the originating context remain alive, with the
     // same translation revision.
     bool current(const sh_context* c) const {
-        if (!c || c != context_ || sh_semantic_revision(c) != revision_) return false;
+        if (!c || c != context_ || sh_semantic_revision(c) != revision_ ||
+            sh_semantic_status(c) != status_) return false;
         size_t length = 0;
         const char* text = sh_source(c, &length);
         if ((!text && length) || length != prepared_.size()) return false;
@@ -116,6 +140,7 @@ public:
         checked_ast out;
         out.source_.context_ = c;
         out.source_.revision_ = sh_semantic_revision(c);
+        out.source_.status_ = sh_semantic_status(c);
         size_t size = 0;
         const char* input = sh_source(c, &size);
         if ((!input && size) || size > 64u * 1024u * 1024u)
@@ -141,13 +166,22 @@ public:
                              (n.text ? std::char_traits<char>::length(n.text) : 0);
             if (payload_bytes > 64u * 1024u * 1024u)
                 throw error("AST export payload budget exceeded");
-            source_span span{id, prepared_file, n.begin, n.end, {}, 0};
+            source_span span{id, prepared_file, n.begin, n.end, {}, 0, std::nullopt};
+            size_t original_begin=0,original_end=0;
+            if (sh_source_span(c,n.begin,n.end,&original_begin,&original_end))
+                span.original=physical_interval{original_begin,original_end};
             const char* logical = nullptr; size_t line = 0;
             if (sh_location(c, n.begin, &logical, &line) && logical) {
                 span.logical_file = logical; span.logical_line = line;
             }
             out.source_.spans_.emplace(id, span);
-            front::Tags tags{{"shiba30.id", std::to_string(id)}};
+            front::Tags tags{{"shiba30.id", std::to_string(id)},
+                            {"shiba30.semantic_status", sh_semantic_state_name(out.source_.status_)},
+                            {"shiba30.semantic_revision", std::to_string(out.source_.revision_)}};
+            if (span.original) {
+                tags["shiba30.original_begin"]=std::to_string(span.original->begin);
+                tags["shiba30.original_end"]=std::to_string(span.original->end);
+            }
             if (!span.logical_file.empty()) {
                 tags["shiba30.logical_file"] = span.logical_file;
                 tags["shiba30.logical_line"] = std::to_string(span.logical_line);
@@ -318,8 +352,10 @@ struct operation {
 
 class verified_module;
 inline verified_module verify_mlvm_text(const dialect_registry&, std::string, source_snapshot,
-                                        const std::vector<origin>&);
-inline verified_module export_mlvm(const dialect_registry&, const std::vector<operation>&, source_snapshot);
+                                        const std::vector<origin>&,
+                                        export_policy=export_policy::structural_only);
+inline verified_module export_mlvm(const dialect_registry&, const std::vector<operation>&, source_snapshot,
+                                   export_policy=export_policy::structural_only);
 
 struct operation_record {
     mlvm::syntax::Operation ir;
@@ -333,15 +369,19 @@ class verified_module {
     verified_module(std::string t,source_snapshot s,std::vector<operation_record> ops)
         : text_(std::move(t)),source_(std::move(s)),operations_(std::move(ops)) {}
     friend verified_module verify_mlvm_text(const dialect_registry&, std::string, source_snapshot,
-                                            const std::vector<origin>&);
+                                            const std::vector<origin>&, export_policy);
 public:
     const std::string& text() const noexcept {return text_;}
     const source_snapshot& source() const noexcept {return source_;}
     const std::vector<operation_record>& operations() const noexcept {return operations_;}
+    sh_semantic_state semantic_status() const noexcept {return source_.semantic_status();}
+    bool semantics_checked() const noexcept {return source_.semantics_checked();}
 };
 
 inline verified_module verify_mlvm_text(const dialect_registry& registry, std::string text,
-                                        source_snapshot source, const std::vector<origin>& origins) {
+                                        source_snapshot source, const std::vector<origin>& origins,
+                                        export_policy policy) {
+    source.require(policy);
     constexpr size_t max_text=2*1024*1024;
     if (text.size()>max_text || origins.size()>4096 || text.find('\0')!=std::string::npos)
         throw error("MLVM export size limit");
@@ -366,7 +406,8 @@ inline verified_module verify_mlvm_text(const dialect_registry& registry, std::s
 }
 
 inline verified_module export_mlvm(const dialect_registry& registry, const std::vector<operation>& ops,
-                                   source_snapshot source) {
+                                   source_snapshot source, export_policy policy) {
+    source.require(policy);
     using namespace ir_detail;
     if (ops.size()>4096) throw error("MLVM operation limit");
     std::string text="module {\n";
@@ -393,7 +434,7 @@ inline verified_module export_mlvm(const dialect_registry& registry, const std::
     text+="}\n";
     // Independently parse actual emitted MLVM text using Tria and MLVM,
     // including explicit type signatures, unique SSA definitions and uses.
-    return verify_mlvm_text(registry,std::move(text),std::move(source),origins);
+    return verify_mlvm_text(registry,std::move(text),std::move(source),origins,policy);
 }
 
 struct firestone_export {
@@ -409,7 +450,9 @@ struct firestone_export {
 // A separately verified scalar HIR->LibIR export. Unknown custom operations,
 // regions, calls, parameters and memory are deliberately rejected. Use a
 // separate dialect-specific adapter for them instead of inventing semantics.
-inline firestone_export export_firestone(const verified_module& input) {
+inline firestone_export export_firestone(const verified_module& input,
+                                         export_policy policy=export_policy::structural_only) {
+    input.source().require(policy);
     firestone_export out{{},{},{},input.source()};
     auto block=out.graph.cfg().create_block("entry");
     std::map<std::string,fir::ValueId> defs;
@@ -463,7 +506,9 @@ inline firestone_export export_firestone(const verified_module& input) {
 // Instruction text includes the typed operation plus an effects comment.
 // Edges go from operation to defining operand operation (as existing SH_ADAPT).
 // The independently usable, canonical MLVM module is available as text().
-inline void publish_graph(sh_context* ctx, const verified_module& module) {
+inline void publish_graph(sh_context* ctx, const verified_module& module,
+                          export_policy policy=export_policy::structural_only) {
+    module.source().require(policy);
     if (!module.source().current(ctx)) throw error("stale or foreign MLVM export");
     struct instruction {std::string name,text;sh_id origin;};
     std::vector<instruction> instructions;
@@ -492,6 +537,19 @@ inline void publish_graph(sh_context* ctx, const verified_module& module) {
             sh_edge n{e.from,e.to,e.name.c_str()};
             if (!sh_connect(ctx,&n)) throw error("IR edge emission failed");
         }
+        // Copy metadata through the native ABI, not by guessing from text.
+        // Reserve stable storage for all borrowed pointers before the call.
+        std::vector<std::vector<const char*>> effect_names(module.operations().size());
+        std::vector<sh_ir_annotation> annotations;
+        annotations.reserve(module.operations().size());
+        for (size_t j=0;j<module.operations().size();++j) {
+            const auto& row=module.operations()[j];
+            for (const auto& effect:row.effects) effect_names[j].push_back(effect.c_str());
+            annotations.push_back({effect_names[j].data(),effect_names[j].size(),
+                row.source.source.node==SH_NONE?row.source.source.reason.c_str():nullptr});
+        }
+        if (!sh_ir_mark_verified(ctx,"mlvm-flat-ssa",annotations.data(),annotations.size()))
+            throw error("IR verification metadata publication failed");
     } catch (...) {
         sh_clear_ir(ctx); throw;
     }
@@ -502,15 +560,20 @@ inline void publish_graph(sh_context* ctx, const verified_module& module) {
 // the registered context can compile. No implicit C type policy is assumed.
 class graph_adapter {
     std::function<verified_module(const sh_context*)> lower_;
+    export_policy policy_;
     static int invoke(sh_context* ctx,void* opaque) noexcept {
         return shiba30::detail::protect(ctx,[&]{
             const auto& self=*static_cast<const graph_adapter*>(opaque);
-            publish_graph(ctx,self.lower_(ctx));
+            // Fail before executing user lowering if semantic checking was
+            // skipped or incomplete, unless inspection was explicitly selected.
+            enforce(self.policy_,sh_semantic_status(ctx));
+            publish_graph(ctx,self.lower_(ctx),self.policy_);
         });
     }
 public:
     using lowering = std::function<verified_module(const sh_context*)>;
-    explicit graph_adapter(lowering f):lower_(std::move(f)) {
+    explicit graph_adapter(lowering f, export_policy policy=export_policy::require_checked)
+        :lower_(std::move(f)),policy_(policy) {
         if (!lower_) throw error("empty MLVM lowering service");
     }
     graph_adapter(const graph_adapter&)=delete;

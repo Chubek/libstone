@@ -1,0 +1,1460 @@
+From d1a5f304092575e2f18a05a08d5a22eba504dad1 Mon Sep 17 00:00:00 2001
+From: Shiba30 SDK <shiba30@example.invalid>
+Date: Sun, 27 Dec 2026 08:54:24 +0200
+Subject: [PATCH 10/10] Integrate Tourchstone interoperable foreign modules and
+ pipeline stages
+
+---
+ cornerstone/Shiba30/CMakeLists.txt            |   3 +
+ cornerstone/Shiba30/Core/ADVANCED-PROFILES.md |  38 ++
+ cornerstone/Shiba30/Core/manifest.cpp         |  74 ++-
+ cornerstone/Shiba30/Interop/CMakeLists.txt    | 101 ++++
+ cornerstone/Shiba30/Interop/README.md         | 163 ++++++
+ .../Shiba30/Interop/examples/foreign.rs       |  10 +
+ .../installed-consumer/CMakeLists.txt         |   8 +
+ .../Shiba30/Interop/examples/use_scalar.cpp   |  15 +
+ cornerstone/Shiba30/Interop/interop.cpp       | 502 ++++++++++++++++++
+ cornerstone/Shiba30/Interop/tests/fixture.c   |  51 ++
+ cornerstone/Shiba30/Interop/tests/fixture.h   |  16 +
+ cornerstone/Shiba30/Interop/tests/idl.cmake   |  17 +
+ cornerstone/Shiba30/Interop/tests/test.cpp    | 159 ++++++
+ cornerstone/Shiba30/Interop/tests/xbind.lua   |  12 +
+ cornerstone/Shiba30/README.md                 |   8 +-
+ .../Shiba30/SDK/include/shiba30/interop.hpp   | 109 ++++
+ 16 files changed, 1283 insertions(+), 3 deletions(-)
+ create mode 100644 cornerstone/Shiba30/Interop/CMakeLists.txt
+ create mode 100644 cornerstone/Shiba30/Interop/README.md
+ create mode 100644 cornerstone/Shiba30/Interop/examples/foreign.rs
+ create mode 100644 cornerstone/Shiba30/Interop/examples/installed-consumer/CMakeLists.txt
+ create mode 100644 cornerstone/Shiba30/Interop/examples/use_scalar.cpp
+ create mode 100644 cornerstone/Shiba30/Interop/interop.cpp
+ create mode 100644 cornerstone/Shiba30/Interop/tests/fixture.c
+ create mode 100644 cornerstone/Shiba30/Interop/tests/fixture.h
+ create mode 100644 cornerstone/Shiba30/Interop/tests/idl.cmake
+ create mode 100644 cornerstone/Shiba30/Interop/tests/test.cpp
+ create mode 100644 cornerstone/Shiba30/Interop/tests/xbind.lua
+ create mode 100644 cornerstone/Shiba30/SDK/include/shiba30/interop.hpp
+
+diff --git a/cornerstone/Shiba30/CMakeLists.txt b/cornerstone/Shiba30/CMakeLists.txt
+index 131fdf6c33c2466d8f2bc8b3f94cc01ef6b0b7f6..295a0a64a74e0bb3a985c743d632d53438484809 100644
+--- a/cornerstone/Shiba30/CMakeLists.txt
++++ b/cornerstone/Shiba30/CMakeLists.txt
+@@ -255,6 +255,9 @@ function(shiba30_add_frontend_components)
+   add_subdirectory(Providers)
+   add_subdirectory(Adapters)
+   add_subdirectory(Extensions)
++  if(SHIBA30_ENABLE_NATIVE_PLUGINS)
++    add_subdirectory(Interop)
++  endif()
+   add_subdirectory(Core)
+ endfunction()
+ shiba30_add_frontend_components()
+diff --git a/cornerstone/Shiba30/Core/ADVANCED-PROFILES.md b/cornerstone/Shiba30/Core/ADVANCED-PROFILES.md
+index e1a5a578d9cf08d86f69a834059340714dff1ef4..be88e7fd74018b2ff9a7860a9c621a636c32b5fa 100644
+--- a/cornerstone/Shiba30/Core/ADVANCED-PROFILES.md
++++ b/cornerstone/Shiba30/Core/ADVANCED-PROFILES.md
+@@ -123,3 +123,41 @@ it does not prove equivalence of the lowering. For explicitly syntax-only
+ or incomplete experiments, set `verification: structural`. Graph output
+ then carries the actual semantic status rather than falsely implying that
+ language constraints were established.
++
++## Interoperability services
++
++In a build with Tourchstone interoperability enabled, a profile can declare
++a trusted native library implementing Shiba's fixed public C callback ABI,
++regardless of the implementation language:
++
++```yaml
++interop:
++  modules:
++    - name: custom
++      language: C
++      library: libcustom.so
++      allow_execution: true
++      exports:
++        - symbol: parse_custom
++          kind: handler
++  services:
++    - name: custom.parser
++      kind: handler
++      module: custom
++      symbol: parse_custom
++      hook: language
++      hook_name: custom
++```
++
++A library declaration does not execute it. Installation of its service is
++subject to native policy and explicit allow_execution. The declared symbol
++must implement the existing sh_handler ABI. Pass and semantic exports use
++their own fixed C ABI; scalar exports use explicitly declared signatures
++and the programmatic Tourchstone invocation API. Do not infer native
++signatures from symbol names.
++
++For a native first-class pipeline stage, declare a pass export and a service
++with kind: stage, stage (its name), artifact (required/preserved artifact
++level), anchor (existing stage), and after (Boolean, default true). Explicit
++dependencies can require a previous installer. The native module remains
++owned by the translation until the stage and any handoff complete.
+diff --git a/cornerstone/Shiba30/Core/manifest.cpp b/cornerstone/Shiba30/Core/manifest.cpp
+index 5bd6cecba6b3c5b4da41eeddf3fd33a5e183cc02..9a8f35728c491963943bfde86652e28f8c44d91e 100644
+--- a/cornerstone/Shiba30/Core/manifest.cpp
++++ b/cornerstone/Shiba30/Core/manifest.cpp
+@@ -11,6 +11,9 @@
+ #include <shiba30_lua.h>
+ #include <shiba30_features.h>
+ #include <shiba30_policy.h>
++#if SHIBA30_HAS_INTEROP
++#include <shiba30/interop.hpp>
++#endif
+ #include <nlohmann/json.hpp>
+ #include <yaml.h>
+ #include <fstream>
+@@ -333,7 +336,7 @@ registry standard_registry() {
+ }
+ std::string load_manifest(registry& r,const fs::path& file) try {
+     auto j=yaml(read_profile_file(file,1u<<20));
+-    keys(j,{"version","schema_version","requires","provider_abi","policy","language","extends","abstract","preprocessing","semantic","services","syntax","extensions","frontend_ir","pipeline"});
++    keys(j,{"version","schema_version","requires","provider_abi","policy","language","extends","abstract","preprocessing","semantic","services","syntax","extensions","frontend_ir","pipeline","interop"});
+     if(j.contains("version")&&j.contains("schema_version"))bad("select one manifest version spelling");
+     for(auto key:{"version","schema_version"})if(j.contains(key)&&integer(j.at(key))!=1)bad("unsupported frontend manifest version");
+     if(j.contains("provider_abi")&&integer(j.at("provider_abi"))!=sh_provider_abi_version())bad("frontend provider ABI mismatch");
+@@ -393,6 +396,75 @@ std::string load_manifest(registry& r,const fs::path& file) try {
+         if(spec.contains("relinquish_after"))plan.relinquish_after(required(spec,"relinquish_after"));
+         p.pipeline=std::move(plan);
+     }
++    if(j.contains("interop")) {
++#if SHIBA30_HAS_INTEROP
++        namespace io=shiba30::interop;
++        require_capability("native.plugins");
++        const auto& spec=j.at("interop");keys(spec,{"modules","services"});
++        io::registry modules;
++        array(spec.at("modules"));
++        for(const auto& item:spec.at("modules")) {
++            keys(item,{"name","language","library","allow_execution","exports"});
++            io::module_spec module{required(item,"name"),required(item,"language"),
++                local_path(base,required(item,"library")),
++                item.contains("allow_execution")&&boolean(item.at("allow_execution")),{}};
++            array(item.at("exports"));
++            for(const auto& e:item.at("exports")) {
++                keys(e,{"symbol","kind","result","parameters","abi"});
++                auto kind=required(e,"kind");
++                io::export_spec ex;ex.symbol=required(e,"symbol");
++                if(kind=="scalar") {
++                    ex.kind=io::export_kind::scalar;
++                    ex.scalar_signature.result=io::parse_type(required(e,"result"));
++                    for(const auto& parameter:strings(e.at("parameters")))
++                        ex.scalar_signature.parameters.push_back(io::parse_type(parameter));
++                    ex.scalar_signature.abi=get(e,"abi","host");
++                } else {
++                    if(e.contains("result")||e.contains("parameters")||e.contains("abi"))
++                        bad("native frontend callbacks use fixed C ABI signatures");
++                    if(kind=="handler")ex.kind=io::export_kind::handler;
++                    else if(kind=="pass")ex.kind=io::export_kind::pass;
++                    else if(kind=="semantic")ex.kind=io::export_kind::semantic;
++                    else bad("unknown interoperability export kind "+kind);
++                }
++                module.exports.push_back(std::move(ex));
++            }
++            modules.trust_module(std::move(module));
++        }
++        array(spec.at("services"));
++        for(const auto& item:spec.at("services")) {
++            keys(item,{"name","kind","module","symbol","hook","hook_name","phase","model","dependencies","stage","artifact","anchor","after"});
++            auto name=required(item,"name"),kind=required(item,"kind"),module=required(item,"module"),symbol=required(item,"symbol");
++            auto deps=item.contains("dependencies")?strings(item.at("dependencies")):std::vector<std::string>{};
++            service s;
++            if(kind=="semantic") {
++                s=modules.semantic_service(name,module,symbol,required(item,"model"),deps);
++                if(!p.semantic_default.has_value())p.semantic_default=true;
++            } else if(kind=="pass")s=modules.pass_service(name,module,symbol,lua_phase(required(item,"phase")),deps);
++            else if(kind=="stage")s=modules.stage_service(name,module,symbol,required(item,"stage"),
++                parse_artifact_level(required(item,"artifact")),required(item,"anchor"),
++                !item.contains("after")||boolean(item.at("after")),deps);
++            else if(kind=="handler") {
++                auto k=required(item,"hook");sh_hook hook;
++                if(k=="language")hook=SH_LANGUAGE;
++                else if(k=="prepare")hook=SH_PREPARE;
++                else if(k=="lexer")hook=SH_LEXER;
++                else if(k=="directive")hook=SH_DIRECTIVE;
++                else if(k=="block")hook=SH_BLOCK;
++                else if(k=="pragma")hook=SH_PRAGMA;
++                else if(k=="format")hook=SH_FORMAT;
++                else if(k=="sink")hook=SH_SINK;
++                else bad("unknown native frontend hook "+k);
++                s=modules.hook_service(name,module,symbol,hook,required(item,"hook_name"),deps);
++            } else bad("unknown interoperability service kind "+kind);
++            if(s.kind==role::parser||s.kind==role::preprocessor||s.kind==role::lexer||
++               s.kind==role::semantic||s.kind==role::lowering)bind(std::move(s));
++            else extend(std::move(s));
++        }
++#else
++        bad("Tourchstone interoperability not available in this build");
++#endif
++    }
+     if(j.contains("services")) {
+         auto& m=j.at("services");if(!m.is_object())bad("services must be a mapping");
+         for(auto it=m.begin();it!=m.end();++it)p.services[parse_role(it.key())]=scalar(it.value());
+diff --git a/cornerstone/Shiba30/Interop/CMakeLists.txt b/cornerstone/Shiba30/Interop/CMakeLists.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..a3de29854f9f9bdc6cd20784e4ccfa65da3ef398
+--- /dev/null
++++ b/cornerstone/Shiba30/Interop/CMakeLists.txt
+@@ -0,0 +1,101 @@
++# Optional host interoperability, never a native-code generator. The shared
++# wrapper keeps Tourchstone's implementation/backend dependencies private.
++if(NOT TARGET Tourchstone::dynload)
++  message(FATAL_ERROR "Shiba30 interoperability requires Tourchstone::dynload")
++endif()
++if(NOT TARGET Tourchstone::dyninvoke)
++  function(shiba30_add_dyninvoke)
++    set(BUILD_TESTING OFF)
++    set(BUILD_SHARED_LIBS OFF)
++    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
++    set(LIBSTONE_BUILD_TESTS OFF)
++    set(LIBSTONE_BUILD_TOOLS OFF)
++    set(DYNINVOKE_BUILD_TOOLS OFF)
++    set(DYNINVOKE_BUILD_TESTS OFF)
++    add_subdirectory("${shiba30_repo}/tourchstone/dyninvoke" dyninvoke EXCLUDE_FROM_ALL)
++  endfunction()
++  shiba30_add_dyninvoke()
++endif()
++
++add_library(shiba30_interop SHARED interop.cpp)
++add_library(Shiba30::interop ALIAS shiba30_interop)
++set_target_properties(shiba30_interop PROPERTIES EXPORT_NAME interop
++  VERSION "${PROJECT_VERSION}" SOVERSION "${PROJECT_VERSION_MAJOR}"
++  POSITION_INDEPENDENT_CODE ON CXX_EXTENSIONS OFF WINDOWS_EXPORT_ALL_SYMBOLS ON)
++target_compile_features(shiba30_interop PUBLIC cxx_std_20)
++target_link_libraries(shiba30_interop PUBLIC Shiba30::sdk
++  PRIVATE Tourchstone::dynload Tourchstone::dyninvoke)
++if(DEFINED shiba30_loader_dir)
++  set_target_properties(shiba30_interop PROPERTIES INSTALL_RPATH "${shiba30_loader_dir}")
++endif()
++install(TARGETS shiba30_interop EXPORT Shiba30Targets
++  LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
++  ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
++  RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
++if(SHIBA30_BUILD_TESTS)
++  add_library(shiba30_interop_fixture SHARED tests/fixture.c)
++  set_target_properties(shiba30_interop_fixture PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
++  target_compile_features(shiba30_interop_fixture PRIVATE c_std_11)
++  target_link_libraries(shiba30_interop_fixture PRIVATE Shiba30::shiba30)
++  add_executable(shiba30_interop_test tests/test.cpp)
++  target_link_libraries(shiba30_interop_test PRIVATE Shiba30::interop)
++  file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
++  configure_file(tests/fixture.h "${CMAKE_CURRENT_BINARY_DIR}/fixtures/fixture.h" COPYONLY)
++  add_test(NAME shiba.frontend.interop COMMAND shiba30_interop_test
++    $<TARGET_FILE:shiba30_interop_fixture> "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
++  set_tests_properties(shiba.frontend.interop PROPERTIES SKIP_RETURN_CODE 77)
++
++  find_package(Perl QUIET)
++  if(PERL_FOUND)
++    add_test(NAME shiba.frontend.interop.dynidl COMMAND "${CMAKE_COMMAND}"
++      "-DPERL=${PERL_EXECUTABLE}"
++      "-DGENERATOR=${shiba30_repo}/tourchstone/dynidl/generate.pl"
++      "-DINPUT=${CMAKE_CURRENT_BINARY_DIR}/fixtures/fixture.neo"
++      "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/fixtures/idl"
++      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/idl.cmake")
++    set_tests_properties(shiba.frontend.interop.dynidl PROPERTIES DEPENDS shiba.frontend.interop)
++  endif()
++  # Validate the actual generated binding spec with the upstream pure Lua
++  # constructors even when the optional QaMRpp XBind CLI is not built.
++  if(EXISTS "${shiba30_repo}/third_party/lua/onelua.c" AND UNIX)
++    add_executable(shiba30_interop_xbind_lua "${shiba30_repo}/third_party/lua/onelua.c")
++    target_link_libraries(shiba30_interop_xbind_lua PRIVATE m)
++    add_test(NAME shiba.frontend.interop.xbind-spec
++      COMMAND shiba30_interop_xbind_lua "${CMAKE_CURRENT_SOURCE_DIR}/tests/xbind.lua"
++      "${shiba30_repo}/tourchstone/xbind/lxbind"
++      "${CMAKE_CURRENT_BINARY_DIR}/fixtures/fixture.xbind")
++    set_tests_properties(shiba.frontend.interop.xbind-spec PROPERTIES DEPENDS shiba.frontend.interop)
++  endif()
++  if(TARGET xbind_cli)
++    add_test(NAME shiba.frontend.interop.xbind COMMAND $<TARGET_FILE:xbind_cli>
++      --dump-ir "${CMAKE_CURRENT_BINARY_DIR}/fixtures/fixture.xbind")
++    set_tests_properties(shiba.frontend.interop.xbind PROPERTIES DEPENDS shiba.frontend.interop)
++  endif()
++
++  # Optional true foreign-language fixture; the native C ABI suite above
++  # runs without installing Rust or invoking any tool outside the checkout.
++  find_program(SHIBA30_RUSTC rustc)
++  if(SHIBA30_RUSTC AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
++      AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
++    set(rust_fixture "${CMAKE_CURRENT_BINARY_DIR}/libforeign_rust.so")
++    add_custom_command(OUTPUT "${rust_fixture}"
++      COMMAND "${SHIBA30_RUSTC}" --edition 2021 --crate-type cdylib
++        "${CMAKE_CURRENT_SOURCE_DIR}/examples/foreign.rs" -o "${rust_fixture}"
++      DEPENDS examples/foreign.rs VERBATIM)
++    add_custom_target(shiba30_interop_rust_fixture DEPENDS "${rust_fixture}")
++    add_executable(shiba30_interop_rust_test examples/use_scalar.cpp)
++    target_link_libraries(shiba30_interop_rust_test PRIVATE Shiba30::interop)
++    add_dependencies(shiba30_interop_rust_test shiba30_interop_rust_fixture)
++    add_test(NAME shiba.frontend.interop.rust COMMAND shiba30_interop_rust_test "${rust_fixture}")
++  endif()
++endif()
++install(DIRECTORY examples/ DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30/interop")
++# The current scalar SDK uses built-in ABI layouts; install the ISA tables
++# as well for direct Tourchstone ISA inspection in a relocated SDK.
++if(NOT TARGET Sandstone::sandstone)
++  install(FILES "${shiba30_repo}/sandstone/isa/x86.isa"
++    "${shiba30_repo}/sandstone/isa/aarch64.isa"
++    "${shiba30_repo}/sandstone/isa/riscv32.isa"
++    "${shiba30_repo}/sandstone/isa/riscv64.isa"
++    DESTINATION "${CMAKE_INSTALL_DATADIR}/sandstone/isa")
++endif()
+diff --git a/cornerstone/Shiba30/Interop/README.md b/cornerstone/Shiba30/Interop/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..c18d91489c7cb88d2c39173bd5b1f55da2f060ed
+--- /dev/null
++++ b/cornerstone/Shiba30/Interop/README.md
+@@ -0,0 +1,163 @@
++# Shiba30 Interoperability API
++
++Shiba30 is a frontend engine, not a native-code compiler. Link the optional
++`Shiba30::interop` SDK target and include `<shiba30/interop.hpp>` to use
++other languages' existing compiled libraries and frontend providers
++through Tourchstone.
++
++| Layer | Actual Tourchstone tool | Boundary |
++|---|---|---|
++| Offline inspection | dynload + qBFD | Verify a defined dynamic function export and identify the image; no loading, pointer lookup, or prototype inference |
++| Native invocation | dynload + dyninvoke | Exact fixed C ABI declarations and typed owning scalar values |
++| Frontend provider | dynload | Shiba30's versioned handler, pass, and semantic callback ABI |
++| Outbound binding descriptions | XBind | Emit scalar binding spec for real headers/selected target generators |
++| Portable declarations | dynidl + NeoTMG | Emit NeoIDL declarations for WebIDL, WIT, Proto3, TypeScript, or core Wasm types |
++
++## Native scalar values and policy
++
++```cpp
++namespace si=shiba30::interop;
++using K=si::value_kind;
++si::registry foreign;
++foreign.trust_module({
++    "math", "Rust", "/absolute/trusted/libmath.so", true,
++    {{"add",si::export_kind::scalar,{K::i32,{K::i32,K::i32}}}}
++});
++auto inventory=foreign.inspect("math");        // offline, no constructors
++auto add=foreign.bind("math","add");           // explicit native load
++auto result=std::get<int32_t>(add.invoke({int32_t(20),int32_t(22)}));
++```
++
++The module is never searched by bare name. Registration accepts an existing
++absolute canonical regular-file path and explicit, unique declared C
++symbol names. `allow_execution` defaults to false. Registration,
++inspection and constructing a service descriptor do not execute the
++library; the host's explicit `bind` call or a translation-scoped provider
++installer may do so only when allowed. The loader checks an unambiguous
++defined nonhidden dynamic function export and native image compatibility;
++the call ABI must also match the inspected object and host. The returned
++function owns the live module and Tourchstone call interface. It checks
++argument count and exact value variant types, performs no coercions, and
++has an owning return value (including monostate for void). Host ABI layout
++queries are also available offline:
++
++```cpp
++auto layout=si::inspect_layout({K::i32,{K::i32,K::i32},"sysv_amd64"});
++// layout.arguments describes actual dyninvoke carrier/stack locations.
++```
++
++Supported scalar kinds: void (return only), bool, i8/u8, i16/u16, i32/u32,
++i64/u64, f32/f64. Native execution is limited to ABIs supported by
++Tourchstone dyninvoke (currently Linux SysV AMD64); layout availability
++does not imply execution availability. The API does not expose unchecked
++raw addresses, pointer-valued arguments, variadics, records by value,
++foreign heap ownership, closures, or a foreign-language runtime.
++
++**Trust boundary.** An export match and ABI inspection do not prove a
++function's actual prototype; declarations are explicit trust assertions
++by the host, to be checked against the library's real C header. A native
++module may execute constructors, call its dependencies, access resources,
++and have arbitrary side effects. Keep its file and search/dependency paths
++under trusted control; offline inspection cannot eliminate concurrent
++path replacement races. Native execution is not an OS sandbox, and
++foreign code must not unwind through the C ABI. Callers must also respect
++the library's own threading requirements.
++
++## Native frontend providers
++
++A foreign language capable of exporting the stable C ABI (e.g. Rust,
++Pascal, Go with cgo, C/C++) can implement existing frontend hooks:
++
++- `si::export_kind::handler` exports the exact `sh_handler` signature.
++  `hook_service(..., SH_LANGUAGE, "my.parser")` registers/selects a
++  parser; SH_PREPARE registers/selects a preparer; SH_LEXER supplies a
++  named lexer. Directive/block/pragma/format/sink hooks are also supported.
++- `si::export_kind::semantic` exports the exact `sh_semantic_provider`
++  signature. `semantic_service(..., "my.model")` registers and selects it.
++- `si::export_kind::pass` exports the exact `sh_pass` signature.
++  `pass_service(..., SH_ANALYZE|SH_DESUGAR|SH_TRANSFORM|SH_ADAPT)` registers
++  the corresponding frontend pass. To define a first-class named pipeline
++  stage, use the same pass signature with
++  `stage_service("service", "module", "export", "stage",
++  frontend::artifact_level::parsed, "parse", true)`.
++  This interleaves it after the named anchor, with the pipeline's normal
++  artifact-mutability checks. Use an existing built-in or an earlier
++  service-registered anchor. A foreign stage may publish a stage payload
++  or participate in relinquishment through the Pipeline API.
++
++Factories return ordinary versioned `frontend::service` objects. For
++example, after registering a module with a handler export:
++
++```cpp
++auto profiles=shiba30::frontend::language_neutral_registry();
++profiles.add_service(foreign.hook_service("rust.parser","my_module",
++    "parse_source",SH_LANGUAGE,"rust.parser"));
++// Bind role::parser in a derived profile as with any other service.
++```
++
++Every native service declares `SH_ALLOW_NATIVE` and the
++`native.plugins` capability; resolution and translation enforce policy
++before installation, then wrappers check it before invocation. Modules
++are retained through translation destruction. Callback pointers and
++request/tree/writer objects are borrowed only for the duration specified
++by the Shiba30 ABI; the provider receives NULL for its user pointer.
++Separate stateful providers can use the existing shard ABI or host-owned
++scoped callback adapters instead.
++
++## Use XBind and dynidl from the same declarations
++
++`xbind_spec(module, {"api.h"}, {"Rust","Python","Pascal"})` emits a real
++Tourchstone XBind spec; save it beside the supplied real header(s) and run
++the upstream tool. For example:
++
++```sh
++xbind --dump-ir api.xbind
++xbind --emit-check api.xbind > check.cpp
++c++ -std=c++20 -fsyntax-only check.cpp
++xbind --emit-rust api.xbind > api.rs
++xbind --emit-pascal api.xbind > api.pas
++```
++
++`dynidl_spec(module)` emits the NeoIDL scalar interface subset accepted by
++the actual Tourchstone dynidl driver:
++
++```sh
++perl tourchstone/dynidl/generate.pl api.neo out wit proto3 typescript
++```
++
++No external generator is executed automatically by the SDK. It emits
++trusted declarations for those tools, which are independently configurable.
++XBind backend-specific validation still determines whether each selected
++target supports an exact C type. DynIDL currently cannot represent 8/16-bit
++integers or void exactly and those declarations are rejected rather than
++silently widened. Core Wasm types impose additional constraints (e.g. no
++Boolean). Native callback signatures are not advertised as scalar IDL
++methods; these are a distinct, borrowed-context C ABI.
++
++## Verification
++
++The native fixture exercises offline inspection without constructor
++execution, policy denial, exact scalar calls via the real dyninvoke and
++dynload libraries, wrong type/count/ABI rejection, and a complete
++foreign-language profile with an external parser, semantic model,
++transform and independently interleaved first-class stage. Its generated NeoIDL is passed to the actual Tourchstone
++dynidl CLI. A Rust cdylib example is tested when rustc is available; for
++manual use compile `examples/foreign.rs` with `rustc --edition 2021
++--crate-type cdylib foreign.rs -o libforeign.so` and link
++`examples/use_scalar.cpp` to `Shiba30::interop`. The result is 42.
++
++The installed shared interoperability target links the bundled dynload and
++dyninvoke implementation privately when built standalone, and installs the
++four Sandstone ISA data files under `share/sandstone/isa` when Sandstone does
++not already provide them. The scalar SDK layout queries and native calls do
++not require ISA files (the upstream `dinv_isa_regcounts` query does); for
++relocated direct Tourchstone ISA queries set `DINV_ISA_DIR` to that installed
++directory. An independent CMake consumer is provided under
++`examples/installed-consumer`; configure it using `CMAKE_PREFIX_PATH` with
++the installed Shiba30 SDK.
++
++The generated XBind manifest is also validated using Tourchstone's actual
++pure-Lua `lxbind.validate_library` contract (with the bundled Lua interpreter).
++If the QaMRpp XBind CLI is built in the same project, a second test invokes
++its `--dump-ir`. These checks validate declaration structure, not every
++foreign target compiler or the implementation's signature.
+diff --git a/cornerstone/Shiba30/Interop/examples/foreign.rs b/cornerstone/Shiba30/Interop/examples/foreign.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d0f526dac0f22e7771401576ffb6c9f6fc9c2f76
+--- /dev/null
++++ b/cornerstone/Shiba30/Interop/examples/foreign.rs
+@@ -0,0 +1,10 @@
++// Rust cdylib implementing the same portable C ABI used in the SDK example.
++// rustc --edition 2021 --crate-type cdylib foreign.rs -o libforeign.so
++#[no_mangle]
++pub extern "C" fn fixture_add(x: i32, y: i32) -> i32 { x.wrapping_add(y) }
++
++#[no_mangle]
++pub extern "C" fn fixture_scale(x: f64, y: f64) -> f64 { x*y }
++
++#[no_mangle]
++pub extern "C" fn fixture_echo(x: u64) -> u64 { x }
+diff --git a/cornerstone/Shiba30/Interop/examples/installed-consumer/CMakeLists.txt b/cornerstone/Shiba30/Interop/examples/installed-consumer/CMakeLists.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..3c7a2aa45d8a801d62b710c86101ea31c5ac92da
+--- /dev/null
++++ b/cornerstone/Shiba30/Interop/examples/installed-consumer/CMakeLists.txt
+@@ -0,0 +1,8 @@
++cmake_minimum_required(VERSION 3.20)
++project(ShibaInteropConsumer LANGUAGES CXX)
++find_package(Shiba30 CONFIG REQUIRED)
++if(NOT TARGET Shiba30::interop)
++  message(FATAL_ERROR "Installed Shiba30 does not include native interoperability")
++endif()
++add_executable(consumer ../use_scalar.cpp)
++target_link_libraries(consumer PRIVATE Shiba30::interop)
+diff --git a/cornerstone/Shiba30/Interop/examples/use_scalar.cpp b/cornerstone/Shiba30/Interop/examples/use_scalar.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..f37e9a898d444753d52b30e30b8507dd9fe110b4
+--- /dev/null
++++ b/cornerstone/Shiba30/Interop/examples/use_scalar.cpp
+@@ -0,0 +1,15 @@
++#include <shiba30/interop.hpp>
++#include <filesystem>
++#include <iostream>
++int main(int argc,char** argv) {
++    if(argc!=2)return 2;
++    namespace si=shiba30::interop;
++    using K=si::value_kind;
++    si::registry r;
++    r.trust_module({"foreign","Rust",std::filesystem::absolute(argv[1]),true,
++        {{"fixture_add",si::export_kind::scalar,{K::i32,{K::i32,K::i32}}}}});
++    auto add=r.bind("foreign","fixture_add");
++    auto result=std::get<int32_t>(add.invoke({int32_t(20),int32_t(22)}));
++    std::cout<<result<<'\n';
++    return result==42?0:1;
++}
+diff --git a/cornerstone/Shiba30/Interop/interop.cpp b/cornerstone/Shiba30/Interop/interop.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..9b6e35b124204cab4dedbc390f632d812b090d13
+--- /dev/null
++++ b/cornerstone/Shiba30/Interop/interop.cpp
+@@ -0,0 +1,502 @@
++#include <shiba30/interop.hpp>
++#include <shiba30_policy.h>
++#include <dynload.hpp>
++#include <dyninvoke.hpp>
++
++#include <array>
++#include <cstring>
++#include <set>
++#include <sstream>
++
++namespace shiba30::interop {
++namespace {
++using tourchstone::dynload::Library;
++using tourchstone::dyninvoke::Signature;
++
++bool ident(std::string_view s) {
++    auto alpha=[](char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_';};
++    return !s.empty() && s.size()<=256 && alpha(s.front()) &&
++           std::all_of(s.begin()+1,s.end(),[&](char c){return alpha(c)||(c>='0'&&c<='9');});
++}
++[[noreturn]] void reject(std::string message) {throw interop_error(std::move(message));}
++std::string checked_text(std::string_view s,size_t limit=4096) {
++    if (s.empty() || s.size()>limit || s.find('\0')!=s.npos) reject("invalid interoperability text");
++    return std::string(s);
++}
++const dinv_type_t* native_type(value_kind k) {
++    switch(k) {
++    case value_kind::void_: return &dinv_type_void;
++    case value_kind::boolean: return &dinv_type_bool;
++    case value_kind::i8: return &dinv_type_i8;
++    case value_kind::u8: return &dinv_type_u8;
++    case value_kind::i16: return &dinv_type_i16;
++    case value_kind::u16: return &dinv_type_u16;
++    case value_kind::i32: return &dinv_type_i32;
++    case value_kind::u32: return &dinv_type_u32;
++    case value_kind::i64: return &dinv_type_i64;
++    case value_kind::u64: return &dinv_type_u64;
++    case value_kind::f32: return &dinv_type_f32;
++    case value_kind::f64: return &dinv_type_f64;
++    }
++    reject("invalid interoperability scalar type");
++}
++dinv_abi_t resolve_abi(const std::string& n) {
++    if (n=="host" || n=="auto") {
++        auto abi=dinv_abi_host();
++        if (abi==DINV_ABI_AUTO) reject("unsupported host ABI");
++        return abi;
++    }
++    checked_text(n,128);
++    dinv_abi_t abi=DINV_ABI_AUTO;
++    tourchstone::dyninvoke::check(dinv_abi_for_name(n.c_str(),&abi));
++    if (abi==DINV_ABI_AUTO) reject("unknown ABI");
++    return abi;
++}
++std::vector<const dinv_type_t*> native_arguments(const signature& s) {
++    if (s.parameters.size()>64) reject("foreign function parameter limit");
++    std::vector<const dinv_type_t*> a;
++    for (auto v:s.parameters) {
++        if (v==value_kind::void_) reject("void parameter in foreign signature");
++        a.push_back(native_type(v));
++    }
++    (void)native_type(s.result);
++    return a;
++}
++void validate_signature(const signature& s) {
++    (void)native_arguments(s);
++    // Inspect-only configuration must be usable on hosts whose ABI has no
++    // execution trampoline. Host resolution occurs only at layout/call.
++    checked_text(s.abi,128);
++    if (s.abi!="host" && s.abi!="auto") (void)resolve_abi(s.abi);
++}
++void validate_declarations(const module_spec& s) {
++    if (!ident(s.name) || s.exports.size()>4096 || s.exports.empty())
++        reject("invalid or oversized module declaration");
++    checked_text(s.language,128);
++    std::set<std::string> names;
++    for (const auto& spec:s.exports) {
++        if (!ident(spec.symbol) || !names.insert(spec.symbol).second)
++            reject("invalid or duplicate foreign symbol declaration");
++        switch(spec.kind) {
++            case export_kind::scalar:validate_signature(spec.scalar_signature);break;
++            case export_kind::handler:case export_kind::pass:case export_kind::semantic:
++                if (spec.scalar_signature.result!=value_kind::void_ ||
++                    !spec.scalar_signature.parameters.empty() ||
++                    spec.scalar_signature.abi!="host")
++                    reject("native frontend callbacks use their fixed Shiba30 C ABI, not scalar signatures");
++                break;
++            default:reject("unknown foreign export kind");
++        }
++    }
++}
++const export_spec& declaration(const module_spec& s,std::string_view name,export_kind kind) {
++    auto it=std::find_if(s.exports.begin(),s.exports.end(),
++                         [&](const auto& e){return e.symbol==name;});
++    if (it==s.exports.end() || it->kind!=kind)
++        reject("foreign symbol not declared with requested ABI: "+std::string(name));
++    return *it;
++}
++void check_path(const module_spec& s) {
++    std::error_code ec;
++    auto real=std::filesystem::canonical(s.library,ec);
++    if (ec || real!=s.library || !std::filesystem::is_regular_file(real,ec) || ec)
++        reject("foreign library is no longer the declared canonical file");
++}
++bool defined_function(const Library& lib,const std::string& symbol) {
++    // Refuse ambiguous raw symbol names, hidden/data/undefined entries,
++    // aliases in dependencies, and resolver/indirect symbols.
++    size_t matches=0;
++    for (const auto& n:lib.symbols(TDYN_SYMBOL_TABLE_DYNAMIC)) {
++        if (n.name && symbol==n.name && !n.undefined && n.exported && !n.hidden &&
++            n.kind==TDYN_SYMBOL_FUNCTION) ++matches;
++    }
++    return matches==1;
++}
++module_inspection inspect_module(const module_spec& s) {
++    check_path(s);
++    const auto path=s.library.string();
++    auto lib=Library::open(path,TDYN_OPEN_LOCAL|TDYN_OPEN_INSPECT_ONLY|TDYN_OPEN_REQUIRE_INSPECT);
++    if (!lib.inspected() || lib.nativeLoaded()) reject("expected inspect-only Tourchstone handle");
++    auto str=[](const char* p){return p?std::string(p):std::string();};
++    module_inspection out;
++    out.path=path;out.format=str(tdyn_library_format_name(lib.get()));
++    out.architecture=str(tdyn_library_arch_name(lib.get()));
++    out.abi=str(tdyn_library_abi_name(lib.get()));
++    out.native_compatible=lib.nativeCompatibility()==TDYN_NATIVE_COMPAT_COMPATIBLE;
++    for (const auto& spec:s.exports)
++        out.function_matches[spec.symbol]=defined_function(lib,spec.symbol);
++    return out;
++}
++struct loaded_symbol {
++    Library library;
++    void* address=nullptr;
++};
++loaded_symbol load_symbol(const module_spec& s,const export_spec& spec,bool scalar) {
++    if (!s.allow_execution) reject("native execution not opted in for module "+s.name);
++    auto info=inspect_module(s);
++    if (!info.native_compatible || !info.function_matches.at(spec.symbol))
++        reject("foreign module incompatible or symbol not a defined export: "+spec.symbol);
++    auto path=s.library.string();
++    dinv_abi_t object=DINV_ABI_AUTO;
++    tourchstone::dyninvoke::check(dinv_abi_for_object(path.c_str(),&object));
++    const auto host=resolve_abi("host");
++    if (host!=object) reject("foreign image ABI does not match the host");
++    if (scalar) {
++        if (resolve_abi(spec.scalar_signature.abi)!=object)
++            reject("declared call ABI does not match the image ABI");
++        if (!dinv_abi_can_execute(object)) reject("dyninvoke has no execution trampoline for this ABI");
++    }
++    check_path(s);
++    // This is the first point at which constructors/dependencies may run.
++    // The host explicitly trusted this module and controls its filesystem.
++    auto lib=Library::open(path,TDYN_OPEN_NOW|TDYN_OPEN_LOCAL|TDYN_OPEN_REQUIRE_INSPECT);
++    if (!lib.nativeLoaded() || !defined_function(lib,spec.symbol))
++        reject("foreign symbol changed before load");
++    void* address=lib.symbolRaw(spec.symbol);
++    if (!address) reject("foreign symbol has no callable address");
++    return {std::move(lib),address};
++}
++abi_slot copy_slot(const dinv_slot_t& slot) {
++    const char* loc="void";
++    switch (slot.where) {
++    case DINV_LOC_GPR:loc="gpr";break;
++    case DINV_LOC_FPR:loc="fpr";break;
++    case DINV_LOC_STACK:loc="stack";break;
++    default:break;
++    }
++    return {loc,slot.reg,slot.stack_offset,slot.size,slot.field_offset};
++}
++call_layout layout_of(dinv_cif_t* cif) {
++    call_layout out;
++    const auto abi=dinv_cif_abi(cif);
++    out.abi=dinv_abi_name(abi);
++    out.native_execution=dinv_abi_can_execute(abi)!=0;
++    out.stack_bytes=dinv_cif_stack_bytes(cif);out.gpr_used=dinv_cif_gpr_used(cif);
++    out.fpr_used=dinv_cif_fpr_used(cif);
++    auto collect=[](auto query) {
++        size_t n=0;
++        tourchstone::dyninvoke::check(query(static_cast<dinv_slot_t*>(nullptr),&n));
++        if (n>1024) reject("foreign ABI layout slot limit");
++        std::vector<dinv_slot_t> raw(n);
++        if(n)tourchstone::dyninvoke::check(query(raw.data(),&n));
++        std::vector<abi_slot> slots;
++        for(size_t j=0;j<n;++j)slots.push_back(copy_slot(raw[j]));
++        return slots;
++    };
++    for(size_t i=0;i<dinv_cif_nargs(cif);++i)
++        out.arguments.push_back(collect([&](auto* p,auto* n){return dinv_cif_arg_slots(cif,i,p,n);}));
++    out.result=collect([&](auto* p,auto* n){return dinv_cif_return_slots(cif,p,n);});
++    return out;
++}
++struct alignas(8) bytes {std::array<unsigned char,8> data{};};
++template<class T> void write_bytes(bytes& b,T v) {
++    static_assert(sizeof(T)<=8);
++    std::memcpy(b.data.data(),&v,sizeof v);
++}
++template<class T> T read_bytes(const bytes& b) {
++    static_assert(sizeof(T)<=8);
++    T v{};
++    std::memcpy(&v,b.data.data(),sizeof v);return v;
++}
++value read_value(value_kind k,const bytes& b) {
++    switch(k) {
++    case value_kind::void_:return std::monostate{};
++    case value_kind::boolean: {
++        auto raw=read_bytes<uint8_t>(b);
++        if (raw>1) reject("invalid foreign Boolean result");
++        return raw!=0;
++    }
++    case value_kind::i8:return read_bytes<int8_t>(b);
++    case value_kind::u8:return read_bytes<uint8_t>(b);
++    case value_kind::i16:return read_bytes<int16_t>(b);
++    case value_kind::u16:return read_bytes<uint16_t>(b);
++    case value_kind::i32:return read_bytes<int32_t>(b);
++    case value_kind::u32:return read_bytes<uint32_t>(b);
++    case value_kind::i64:return read_bytes<int64_t>(b);
++    case value_kind::u64:return read_bytes<uint64_t>(b);
++    case value_kind::f32:return read_bytes<float>(b);
++    case value_kind::f64:return read_bytes<double>(b);
++    }
++    reject("invalid return type");
++}
++bool allowed(sh_context* ctx) {return sh_policy_allows(ctx,SH_ALLOW_NATIVE)!=0;}
++struct callback_state {loaded_symbol symbol;};
++int foreign_hook(sh_context* c,const sh_request* r,void* raw) noexcept {
++    try {
++        if(!allowed(c))return sh_fail(c,"native interoperability denied by frontend policy");
++        auto fn=reinterpret_cast<sh_handler>(static_cast<callback_state*>(raw)->symbol.address);
++        return fn(c,r,nullptr)==1;
++    } catch (const std::exception& e){return sh_fail(c,e.what());}
++    catch(...){return sh_fail(c,"foreign handler raised an exception");}
++}
++int foreign_pass(sh_context* c,void* raw) noexcept {
++    try {
++        if(!allowed(c))return sh_fail(c,"native interoperability denied by frontend policy");
++        auto fn=reinterpret_cast<sh_pass>(static_cast<callback_state*>(raw)->symbol.address);
++        return fn(c,nullptr)==1;
++    } catch (const std::exception& e){return sh_fail(c,e.what());}
++    catch(...){return sh_fail(c,"foreign pass raised an exception");}
++}
++sh_semantic_state foreign_semantic(sh_context* c,void* raw) noexcept {
++    try {
++        if (!allowed(c)) {sh_fail(c,"native interoperability denied by frontend policy");return SH_SEMANTIC_INVALID;}
++        auto fn=reinterpret_cast<sh_semantic_provider>(static_cast<callback_state*>(raw)->symbol.address);
++        return fn(c,nullptr);
++    } catch(const std::exception& e){sh_fail(c,e.what());}
++    catch(...){sh_fail(c,"foreign semantic provider raised an exception");}
++    return SH_SEMANTIC_INVALID;
++}
++const char* c_type(value_kind kind) {
++    switch(kind) {
++    case value_kind::void_:return "void";
++    case value_kind::boolean:return "bool";
++    case value_kind::i8:return "int8_t";
++    case value_kind::u8:return "uint8_t";
++    case value_kind::i16:return "int16_t";
++    case value_kind::u16:return "uint16_t";
++    case value_kind::i32:return "int32_t";
++    case value_kind::u32:return "uint32_t";
++    case value_kind::i64:return "int64_t";
++    case value_kind::u64:return "uint64_t";
++    case value_kind::f32:return "float";
++    case value_kind::f64:return "double";
++    }
++    reject("invalid C type");
++}
++const char* idl_type(value_kind k) {
++    switch(k) {
++    case value_kind::boolean:return "bool";
++    case value_kind::i32:case value_kind::u32:case value_kind::i64:case value_kind::u64:
++    case value_kind::f32:case value_kind::f64:return type_name(k);
++    default:reject("Tourchstone dynidl subset cannot represent this scalar type exactly");
++    }
++}
++} // namespace
++
++value_kind type_of(const value& v) noexcept {return static_cast<value_kind>(v.index());}
++const char* type_name(value_kind k) {
++    switch(k) {
++    case value_kind::void_:return "void";
++    case value_kind::boolean:return "bool";
++    case value_kind::i8:return "i8";
++    case value_kind::u8:return "u8";
++    case value_kind::i16:return "i16";
++    case value_kind::u16:return "u16";
++    case value_kind::i32:return "i32";
++    case value_kind::u32:return "u32";
++    case value_kind::i64:return "i64";
++    case value_kind::u64:return "u64";
++    case value_kind::f32:return "f32";
++    case value_kind::f64:return "f64";
++    }
++    reject("invalid interoperability type");
++}
++value_kind parse_type(std::string_view name) {
++    for(int i=0;i<=static_cast<int>(value_kind::f64);++i)
++        if(name==type_name(static_cast<value_kind>(i)))return static_cast<value_kind>(i);
++    reject("unsupported interoperability type: "+std::string(name));
++}
++call_layout inspect_layout(const signature& sig) {
++    Signature s(resolve_abi(sig.abi),native_type(sig.result),native_arguments(sig));
++    return layout_of(s.get());
++}
++struct foreign_function::impl {
++    signature sig;
++    loaded_symbol symbol;
++    Signature cif;
++    impl(signature s,loaded_symbol loaded):sig(std::move(s)),symbol(std::move(loaded)),
++        cif(resolve_abi(sig.abi),native_type(sig.result),native_arguments(sig)) {}
++};
++const signature& foreign_function::declaration() const {
++    if (!data_) reject("moved-from foreign function");
++    return data_->sig;
++}
++call_layout foreign_function::layout() const {
++    if (!data_) reject("moved-from foreign function");
++    return layout_of(data_->cif.get());
++}
++value foreign_function::invoke(const std::vector<value>& args) const {
++    const auto& sig=declaration();
++    if (args.size()!=sig.parameters.size())reject("foreign argument count mismatch");
++    std::vector<bytes> storage(args.size());
++    std::vector<void*> raw;
++    raw.reserve(args.size());
++    for(size_t i=0;i<args.size();++i) {
++        if (type_of(args[i])!=sig.parameters[i])reject("foreign argument type mismatch");
++        std::visit([&](auto v){
++            using T=decltype(v);
++            if constexpr(std::is_same_v<T,bool>)write_bytes(storage[i],uint8_t(v));
++            else if constexpr(!std::is_same_v<T,std::monostate>)write_bytes(storage[i],v);
++        },args[i]);
++        raw.push_back(storage[i].data.data());
++    }
++    bytes result;
++    data_->cif.call(data_->symbol.address,
++        sig.result==value_kind::void_?nullptr:result.data.data(),std::move(raw));
++    return read_value(sig.result,result);
++}
++std::shared_ptr<const module_spec> registry::find(std::string_view name) const {
++    auto it=modules_.find(std::string(name));
++    if (it==modules_.end())reject("unknown foreign module: "+std::string(name));
++    return it->second;
++}
++void registry::trust_module(module_spec s) {
++    validate_declarations(s);
++    checked_text(s.library.string());
++    std::error_code ec;
++    if (!s.library.is_absolute())reject("foreign library path must be absolute");
++    auto real=std::filesystem::canonical(s.library,ec);
++    if (ec || !std::filesystem::is_regular_file(real,ec) || ec)
++        reject("foreign library path is not a regular file");
++    s.library=std::move(real);
++    auto name=s.name;
++    if (modules_.size()>=1024 || modules_.contains(name))
++        reject("duplicate module or module registry limit");
++    modules_.emplace(std::move(name),std::make_shared<const module_spec>(std::move(s)));
++}
++module_inspection registry::inspect(std::string_view module) const {return inspect_module(*find(module));}
++foreign_function registry::bind(std::string_view module,std::string_view symbol) const {
++    auto s=find(module);
++    auto& spec=declaration(*s,symbol,export_kind::scalar);
++    // Validate CIF before native load so malformed/unavailable call layouts
++    // do not execute constructors.
++    auto layout=inspect_layout(spec.scalar_signature);
++    if(!layout.native_execution)reject("native scalar calls unavailable for declared ABI");
++    return foreign_function(std::make_shared<foreign_function::impl>(
++        spec.scalar_signature,load_symbol(*s,spec,true)));
++}
++frontend::service registry::hook_service(std::string name,std::string_view module,
++        std::string_view symbol,sh_hook hook,std::string hook_name,
++        std::vector<std::string> deps) const {
++    auto s=find(module);
++    auto spec=declaration(*s,symbol,export_kind::handler);
++    checked_text(hook_name,256);
++    frontend::role role;
++    switch(hook) {
++    case SH_LANGUAGE:role=frontend::role::parser;break;
++    case SH_PREPARE:role=frontend::role::preprocessor;break;
++    case SH_LEXER:role=frontend::role::lexer;break;
++    case SH_DIRECTIVE:case SH_BLOCK:case SH_PRAGMA:case SH_FORMAT:case SH_SINK:
++        role=frontend::role::extension;break;
++    default:reject("unknown foreign hook ABI");
++    }
++    frontend::service service{std::move(name),role,std::move(deps)};
++    service.required_capabilities={"native.plugins"};
++    service.required_permissions=SH_ALLOW_NATIVE;
++    service.install_scoped=[s,spec,hook,hook_name=std::move(hook_name)](sh_context* c,frontend::lifetime& life) {
++        if (!allowed(c))return sh_fail(c,"native interoperability denied by frontend policy");
++        auto* state=life.make<callback_state>(callback_state{load_symbol(*s,spec,false)});
++        if (!sh_register(c,hook,hook_name.c_str(),foreign_hook,state))return 0;
++        if (hook==SH_LANGUAGE)return sh_set_language(c,hook_name.c_str());
++        if (hook==SH_PREPARE)return sh_set_preparer(c,hook_name.c_str());
++        return 1;
++    };
++    return service;
++}
++frontend::service registry::pass_service(std::string name,std::string_view module,
++        std::string_view symbol,sh_phase phase,std::vector<std::string> deps) const {
++    auto s=find(module);auto spec=declaration(*s,symbol,export_kind::pass);
++    frontend::role role;
++    switch(phase) {
++    case SH_ANALYZE:role=frontend::role::analyze;break;
++    case SH_TRANSFORM:role=frontend::role::transform;break;
++    case SH_DESUGAR:role=frontend::role::ppx;break;
++    case SH_ADAPT:role=frontend::role::lowering;break;
++    default:reject("unknown foreign pass phase");
++    }
++    frontend::service service{std::move(name),role,std::move(deps)};
++    service.required_capabilities={"native.plugins"};
++    service.required_permissions=SH_ALLOW_NATIVE;
++    service.install_scoped=[s,spec,phase](sh_context* c,frontend::lifetime& life){
++        if(!allowed(c))return sh_fail(c,"native interoperability denied by frontend policy");
++        auto* state=life.make<callback_state>(callback_state{load_symbol(*s,spec,false)});
++        return sh_add_pass(c,phase,foreign_pass,state);
++    };
++    return service;
++}
++frontend::service registry::semantic_service(std::string name,std::string_view module,
++        std::string_view symbol,std::string model,std::vector<std::string> deps) const {
++    auto s=find(module);auto spec=declaration(*s,symbol,export_kind::semantic);
++    checked_text(model,256);
++    frontend::service service{std::move(name),frontend::role::semantic,std::move(deps)};
++    service.required_capabilities={"native.plugins"};
++    service.required_permissions=SH_ALLOW_NATIVE;
++    service.install_scoped=[s,spec,model=std::move(model)](sh_context* c,frontend::lifetime& life) -> int {
++        if (!allowed(c))return sh_fail(c,"native interoperability denied by frontend policy");
++        auto* state=life.make<callback_state>(callback_state{load_symbol(*s,spec,false)});
++        return sh_semantic_register(c,model.c_str(),foreign_semantic,state)&&
++               sh_semantic_select(c,model.c_str());
++    };
++    return service;
++}
++frontend::service registry::stage_service(std::string name,std::string_view module,
++        std::string_view symbol,std::string stage_name,frontend::artifact_level level,
++        std::string anchor,bool after,std::vector<std::string> deps) const {
++    auto s=find(module);auto spec=declaration(*s,symbol,export_kind::pass);
++    if (!frontend::pipeline_name_ok(stage_name) || !frontend::pipeline_name_ok(anchor) ||
++        frontend::artifact_name(level).empty())
++        reject("invalid foreign pipeline stage declaration");
++    frontend::service service{std::move(name),frontend::role::extension,std::move(deps)};
++    service.required_capabilities={"native.plugins"};
++    service.required_permissions=SH_ALLOW_NATIVE;
++    service.install_scoped=[s,spec,stage_name=std::move(stage_name),level,
++                            anchor=std::move(anchor),after](sh_context* c,frontend::lifetime& life) {
++        if (!allowed(c))return sh_fail(c,"native interoperability denied by frontend policy");
++        auto* state=life.make<callback_state>(callback_state{load_symbol(*s,spec,false)});
++        sh_pipeline_stage stage{stage_name.c_str(), static_cast<sh_artifact_level>(level),foreign_pass,state};
++        if (!sh_pipeline_add_stage(c,&stage))return 0;
++        return sh_pipeline_place(c,anchor.c_str(),stage_name.c_str(),after?1:0);
++    };
++    return service;
++}
++std::string xbind_spec(const module_spec& m,std::vector<std::string> headers,
++                       std::vector<std::string> targets) {
++    validate_declarations(m);
++    if(headers.empty()||headers.size()>64||targets.empty()||targets.size()>13)
++        reject("XBind requires explicit headers and targets");
++    std::ostringstream s;
++    s<<"local xbind = require(\"lxbind\")\nreturn xbind.library {\n"
++      <<"  name = \""<<m.name<<"\",\n  version = \"1.0.0\",\n"
++      <<"  features = { \"c-signatures\", \"explicit-ownership\" },\n  headers = { ";
++    for(size_t i=0;i<headers.size();++i) {
++        const auto& h=headers[i];
++        if (h.empty() || h.size()>4096 || !std::all_of(h.begin(),h.end(),[](char c){
++                return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||
++                       c=='/'||c=='_'||c=='.'||c=='-';
++            }))reject("unsupported XBind header spelling");
++        if(i)s<<", ";
++        s<<'"'<<h<<'"';
++    }
++    s<<" },\n  stdlib = { \"typedef\", \"sexp\", \"json\" },\n  targets = {\n";
++    std::set<std::string> seen;
++    const std::set<std::string> known{"D","Go","Java","Lua","NodeJS","OCaml","Python","Ruby","Rust","SMLNJ","Crystal","Pascal","Tcl"};
++    for (const auto& t:targets) {
++        if(!known.contains(t)||!seen.insert(t).second)reject("unknown or duplicate XBind target");
++        s<<"    xbind.target(\""<<t<<"\", {}),\n";
++    }
++    s<<"  },\n  functions = {\n";
++    for (const auto& e:m.exports) {
++        if(e.kind!=export_kind::scalar)reject("XBind scalar export cannot represent native frontend callbacks");
++        s<<"    xbind.func(\""<<e.symbol<<"\", { returns = \""<<c_type(e.scalar_signature.result)<<"\", params = {\n";
++        size_t i=0;
++        for(auto t:e.scalar_signature.parameters)
++            s<<"      xbind.param(\"arg"<<i++<<"\", \""<<c_type(t)<<"\"),\n";
++        s<<"    }}),\n";
++    }
++    s<<"  }\n}\n";return s.str();
++}
++std::string dynidl_spec(const module_spec& m) {
++    validate_declarations(m);
++    std::ostringstream s;s<<"module "<<m.name<<";\n\n";
++    for(const auto& e:m.exports) {
++        if(e.kind!=export_kind::scalar)reject("dynidl cannot represent native frontend callbacks");
++        s<<"fn "<<e.symbol<<"(";
++        for(size_t i=0;i<e.scalar_signature.parameters.size();++i) {
++            if(i)s<<", ";
++            s<<"arg"<<i<<": "<<idl_type(e.scalar_signature.parameters[i]);
++        }
++        s<<"): "<<idl_type(e.scalar_signature.result)<<";\n";
++    }
++    return s.str();
++}
++} // namespace shiba30::interop
+diff --git a/cornerstone/Shiba30/Interop/tests/fixture.c b/cornerstone/Shiba30/Interop/tests/fixture.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..f6c412e8fefb49966b9f0f8e0bdc1fb33dfe2dec
+--- /dev/null
++++ b/cornerstone/Shiba30/Interop/tests/fixture.c
+@@ -0,0 +1,51 @@
++#include "fixture.h"
++#include <shiba30.h>
++#include <shiba30_semantic.h>
++#include <stdio.h>
++#include <stdlib.h>
++
++int32_t fixture_add(int32_t x,int32_t y){return x+y;}
++double fixture_scale(double x,double y){return x*y;}
++uint64_t fixture_echo(uint64_t x){return x;}
++int8_t fixture_narrow(int8_t x){return x;}
++bool fixture_flip(bool x){return !x;}
++int fixture_data = 123;
++
++#if defined(__GNUC__) && !defined(_WIN32)
++/* Sole purpose: prove that inspection and denied binding do not load this
++ * trusted test module. The marker is scoped to the test process. */
++__attribute__((constructor))
++static void mark_load(void) {
++    const char* path=getenv("SHIBA30_INTEROP_TEST_MARKER");
++    if(path) {
++        FILE* f=fopen(path,"a");
++        if(f) {fputs("loaded\n",f);fclose(f);}
++    }
++}
++#endif
++int fixture_parse(sh_context* c,const sh_request* req,void* unused) {
++    (void)unused;
++    if(req->size!=1 || !req->data ||
++       *(const char*)req->data<'0' || *(const char*)req->data>'9')
++        return sh_fail(c,"foreign parser expects a decimal digit");
++    char text[2]={*(const char*)req->data,0};
++    sh_node node={"foreign.digit",text,0,1,NULL,0};
++    sh_id id=sh_add(c,SH_AST,&node);
++    return id!=SH_NONE&&sh_set_root(c,SH_AST,id);
++}
++sh_semantic_state fixture_semantic(sh_context* c,void* unused) {
++    (void)unused;
++    sh_id root=sh_root(c,SH_AST);
++    sh_semantic_type type={"foreign.integer",0,0,0,0,0};
++    return sh_semantic_publish_type(c,root,&type)?SH_SEMANTIC_CHECKED:SH_SEMANTIC_INVALID;
++}
++int fixture_pass(sh_context* c,void* unused) {
++    (void)unused;
++    return sh_rewrite(c,sh_root(c,SH_AST),"foreign.digit","rewritten-by-foreign-pass");
++}
++
++int fixture_stage(sh_context* c,void* unused) {
++    (void)unused;
++    static const char payload[]="foreign-stage";
++    return sh_pipeline_write(c,payload,sizeof(payload)-1);
++}
+diff --git a/cornerstone/Shiba30/Interop/tests/fixture.h b/cornerstone/Shiba30/Interop/tests/fixture.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..57f1b7cabacff2b390a8baa6e9332c92598eb93b
+--- /dev/null
++++ b/cornerstone/Shiba30/Interop/tests/fixture.h
+@@ -0,0 +1,16 @@
++#ifndef SHIBA30_INTEROP_FIXTURE_H
++#define SHIBA30_INTEROP_FIXTURE_H
++#include <stdint.h>
++#include <stdbool.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++int32_t fixture_add(int32_t, int32_t);
++double fixture_scale(double, double);
++uint64_t fixture_echo(uint64_t);
++int8_t fixture_narrow(int8_t);
++bool fixture_flip(bool);
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/cornerstone/Shiba30/Interop/tests/idl.cmake b/cornerstone/Shiba30/Interop/tests/idl.cmake
+new file mode 100644
+index 0000000000000000000000000000000000000000..2b1f1a8b55a2ac8868840f33f06dd2c808f86c44
+--- /dev/null
++++ b/cornerstone/Shiba30/Interop/tests/idl.cmake
+@@ -0,0 +1,17 @@
++if(NOT EXISTS "${INPUT}")
++  message(FATAL_ERROR "missing generated NeoIDL fixture")
++endif()
++execute_process(COMMAND "${PERL}" "${GENERATOR}" "${INPUT}" "${OUTPUT}" wit proto3 typescript wasm-types
++                RESULT_VARIABLE status ERROR_VARIABLE errors)
++if(NOT status EQUAL 0)
++  message(FATAL_ERROR "Tourchstone dynidl generation failed: ${errors}")
++endif()
++foreach(ext IN ITEMS wit proto d.ts wat)
++  if(NOT EXISTS "${OUTPUT}/fixture.${ext}")
++    message(FATAL_ERROR "missing generated ${ext}")
++  endif()
++endforeach()
++file(READ "${OUTPUT}/fixture.wat" wat)
++if(NOT wat MATCHES "fixture_add")
++  message(FATAL_ERROR "missing fixture_add in generated core Wasm types")
++endif()
+diff --git a/cornerstone/Shiba30/Interop/tests/test.cpp b/cornerstone/Shiba30/Interop/tests/test.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..e0bf90dada9755befb2af0afc7edc0ed48e84790
+--- /dev/null
++++ b/cornerstone/Shiba30/Interop/tests/test.cpp
+@@ -0,0 +1,159 @@
++#include <shiba30/interop.hpp>
++#include <shiba30_policy.h>
++#include <fstream>
++#include <iostream>
++#include <limits>
++#include <stdexcept>
++#include <cstdlib>
++
++namespace si=shiba30::interop;
++namespace fe=shiba30::frontend;
++#define CHECK(x) do {if (!(x)) throw std::runtime_error("interop check: " #x);}while(false)
++
++template<class F> void reject(F&& f) {
++    bool rejected=false;
++    try{f();}catch(const std::exception&){rejected=true;}
++    CHECK(rejected);
++}
++static si::module_spec scalar_spec(std::filesystem::path lib,bool allow) {
++    using K=si::value_kind;
++    using E=si::export_kind;
++    return {"scalar_fixture","C ABI",std::move(lib),allow,{
++        {"fixture_add",E::scalar,{K::i32,{K::i32,K::i32}}},
++        {"fixture_scale",E::scalar,{K::f64,{K::f64,K::f64}}},
++        {"fixture_echo",E::scalar,{K::u64,{K::u64}}},
++    }};
++}
++int main(int argc,char** argv) {
++    try {
++        CHECK(argc==3);
++        auto lib=std::filesystem::canonical(argv[1]);
++        auto work=std::filesystem::absolute(argv[2]);
++        std::filesystem::create_directories(work);
++        auto marker=work/"loaded.marker";
++        std::filesystem::remove(marker);
++#if !defined(_WIN32)
++        CHECK(setenv("SHIBA30_INTEROP_TEST_MARKER",marker.c_str(),1)==0);
++#endif
++        using K=si::value_kind;using E=si::export_kind;
++        si::registry reg;
++        auto inspect_only=scalar_spec(lib,false);
++        reg.trust_module(inspect_only);
++        auto inspection=reg.inspect("scalar_fixture");
++        CHECK(inspection.function_matches.at("fixture_add"));
++        CHECK(inspection.function_matches.at("fixture_echo"));
++        CHECK(!std::filesystem::exists(marker));
++        reject([&]{reg.bind("scalar_fixture","fixture_add");});
++        CHECK(!std::filesystem::exists(marker));
++
++        auto scalar=scalar_spec(lib,true);
++        // Emit actual declarations for Tourchstone tools. dynidl integration
++        // is independently exercised by the CTest script after execution.
++        auto xbind=si::xbind_spec(scalar,{"fixture.h"},{"Rust","Python","Pascal"});
++        auto idl=si::dynidl_spec(scalar);
++        std::ofstream(work/"fixture.xbind")<<xbind;
++        std::ofstream(work/"fixture.neo")<<idl;
++        CHECK(xbind.find("xbind.func(\"fixture_add\"")!=std::string::npos);
++        CHECK(idl.find("fn fixture_add(arg0: i32, arg1: i32): i32;")!=std::string::npos);
++        reject([&]{si::xbind_spec(scalar,{"bad\"header"},{"Python"});});
++
++        auto layout=si::inspect_layout({K::i32,{K::i32,K::i32},"sysv_amd64"});
++        CHECK(layout.arguments.size()==2);
++        if (!inspection.native_compatible || !layout.native_execution) {
++            std::cout<<"Foreign ABI layout/declaration checks passed; native execution unavailable\n";
++            return 77;
++        }
++        // Native callback services are named declarations and perform no load
++        // during registry construction or validation.
++        si::module_spec plugin{"frontend_fixture","C ABI",lib,true,{
++            {"fixture_parse",E::handler,{}},{"fixture_semantic",E::semantic,{}},
++            {"fixture_pass",E::pass,{}},{"fixture_stage",E::pass,{}}
++        }};
++        reg.trust_module(plugin);
++        reject([&]{si::dynidl_spec(plugin);});
++        auto profiles=fe::language_neutral_registry();
++        profiles.add_service(reg.hook_service("foreign.parser","frontend_fixture","fixture_parse",
++                                             SH_LANGUAGE,"foreign"));
++        profiles.add_service(reg.semantic_service("foreign.semantic","frontend_fixture",
++                                                   "fixture_semantic","foreign"));
++        profiles.add_service(reg.pass_service("foreign.transform","frontend_fixture","fixture_pass",
++                                               SH_TRANSFORM,{"foreign.parser"}));
++        fe::profile p;
++        p.name="foreign";p.base="ShibaCore";
++        p.services={{fe::role::parser,"foreign.parser"},{fe::role::semantic,"foreign.semantic"},
++                    {fe::role::transform,"foreign.transform"}};
++        p.semantic_default=true;p.preprocess=fe::preprocessing::none;
++        profiles.add_profile(std::move(p));profiles.validate();
++        CHECK(!std::filesystem::exists(marker));
++        fe::options denied;denied.policy=sh_restricted_policy();
++        try {
++            auto result=profiles.compile("foreign","4","foreign.src",denied);
++            CHECK(!result.ok());
++        } catch(const fe::profile_error&) {}
++        CHECK(!std::filesystem::exists(marker));
++
++        auto result=profiles.compile("foreign","4","foreign.src");
++        if (!result.ok())throw std::runtime_error(result.error());
++        CHECK(result.semantic_status()==SH_SEMANTIC_CHECKED);
++        sh_node node{};auto root=sh_root(result.native(),SH_AST);
++        CHECK(sh_get(result.native(),SH_AST,root,&node));
++        CHECK(std::string(node.text)=="rewritten-by-foreign-pass");
++#if defined(__GNUC__) && !defined(_WIN32)
++        CHECK(std::filesystem::exists(marker));
++#endif
++        sh_semantic_type type{};
++        CHECK(sh_semantic_type_at(result.native(),root,&type));
++        CHECK(std::string(type.spelling)=="foreign.integer");
++        CHECK(!profiles.compile("foreign","oops","foreign.src").ok());
++        profiles.add_service(reg.stage_service("foreign.stage","frontend_fixture","fixture_stage",
++            "foreign.extra",fe::artifact_level::parsed,"parse",true,{"foreign.parser"}));
++        fe::profile stage_profile;
++        stage_profile.name="foreign.custom";stage_profile.base="foreign";
++        stage_profile.extensions={"foreign.stage"};
++        profiles.add_profile(std::move(stage_profile));
++        auto staged=profiles.compile("foreign.custom","4","foreign.src");
++        if (!staged.ok())throw std::runtime_error(staged.error());
++        CHECK(fe::stage_payload(staged.native(),"foreign.extra")=="foreign-stage");
++        auto trace=fe::pipeline_trace(staged.native());
++        size_t parse_stage=trace.size(),foreign_stage=trace.size(),analyze_stage=trace.size();
++        for(size_t n=0;n<trace.size();++n) {
++            if(trace[n].name=="parse")parse_stage=n;
++            if(trace[n].name=="foreign.extra")foreign_stage=n;
++            if(trace[n].name=="analyze")analyze_stage=n;
++        }
++        CHECK(parse_stage<foreign_stage && foreign_stage<analyze_stage);
++
++
++        scalar.name="native_scalar";
++        scalar.exports.push_back({"fixture_narrow",E::scalar,{K::i8,{K::i8}}});
++        scalar.exports.push_back({"fixture_flip",E::scalar,{K::boolean,{K::boolean}}});
++        scalar.exports.push_back({"fixture_data",E::scalar,{K::i32,{}}});
++        scalar.exports.push_back({"fixture_missing",E::scalar,{K::i32,{}}});
++        reg.trust_module(scalar);
++        CHECK(!reg.inspect("native_scalar").function_matches.at("fixture_data"));
++        reject([&]{reg.bind("native_scalar","fixture_data");});
++        reject([&]{reg.bind("native_scalar","fixture_missing");});
++        reject([&]{reg.bind("frontend_fixture","fixture_parse");});
++        auto wrong=scalar_spec(lib,true);
++        wrong.name="wrong_abi";wrong.exports[0].scalar_signature.abi="win64";
++        reg.trust_module(wrong);
++        reject([&]{reg.bind("wrong_abi","fixture_add");});
++        auto add=reg.bind("native_scalar","fixture_add");
++        CHECK(std::get<int32_t>(add.invoke({int32_t(40),int32_t(2)}))==42);
++        reject([&]{add.invoke({int64_t(40),int32_t(2)});});
++        reject([&]{add.invoke({int32_t(40)});});
++        auto scale=reg.bind("native_scalar","fixture_scale");
++        CHECK(std::get<double>(scale.invoke({1.5,2.0}))==3.0);
++        auto echo=reg.bind("native_scalar","fixture_echo");
++        CHECK(std::get<uint64_t>(echo.invoke({std::numeric_limits<uint64_t>::max()}))==std::numeric_limits<uint64_t>::max());
++        auto narrow=reg.bind("native_scalar","fixture_narrow");
++        CHECK(std::get<int8_t>(narrow.invoke({int8_t(-128)}))==-128);
++        auto flip=reg.bind("native_scalar","fixture_flip");
++        CHECK(std::get<bool>(flip.invoke({false})));
++        // A callable owns its module and can survive the registry.
++        auto keep=[&]{si::registry temporary;temporary.trust_module(scalar);return temporary.bind("native_scalar","fixture_add");}();
++        CHECK(std::get<int32_t>(keep.invoke({int32_t(20),int32_t(22)}))==42);
++        std::cout<<"Tourchstone interoperability checks passed\n";
++        return 0;
++    } catch (const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
++}
+diff --git a/cornerstone/Shiba30/Interop/tests/xbind.lua b/cornerstone/Shiba30/Interop/tests/xbind.lua
+new file mode 100644
+index 0000000000000000000000000000000000000000..acc59862c098ad4d0c375377ad141f0960521d77
+--- /dev/null
++++ b/cornerstone/Shiba30/Interop/tests/xbind.lua
+@@ -0,0 +1,12 @@
++-- Validate the actual generated spec against Tourchstone's stock-Lua XBind
++-- contract, independently of the C++ manifest and any native library load.
++package.path = arg[1] .. "/?.lua;" .. package.path
++local xbind = require("lxbind")
++local m = dofile(arg[2])
++xbind.validate_library(m)
++assert(m.name=="scalar_fixture")
++assert(#m.targets==3 and #m.functions==3)
++assert(m.functions[1].name=="fixture_add")
++assert(m.functions[1].returns=="int32_t")
++assert(m.functions[1].params[1].c=="int32_t")
++print("Generated XBind spec validated")
+diff --git a/cornerstone/Shiba30/README.md b/cornerstone/Shiba30/README.md
+index 8713810347583f792c578385f05453f8cf19324a..6402a38cb87184463b7241ddb381896cca82d7a2 100644
+--- a/cornerstone/Shiba30/README.md
++++ b/cornerstone/Shiba30/README.md
+@@ -34,6 +34,9 @@ lifetimes and separates syntax, type/binding services, AST contracts,
+ diagnostics, repair, macro expansion and frontend IR adapters.
+ 
+ - [Frontend profile SDK, manifests and lifecycle](Core/README.md)
++- [Advanced profiles, first-class stage handoff, typed ASDL and interoperability](Core/ADVANCED-PROFILES.md)
++- [Pipeline API](Core/PIPELINE.md), [optional core provider features](CORE-FEATURES.md), [provider trust policy](PROVIDER-POLICY.md)
++- [Semantic model SDK](Semantic/README.md), [Tourchstone interoperability](Interop/README.md)
+ - [C23](Languages/C23/README.md), [Pascal](Languages/Pascal/README.md),
+   [Scheme](Languages/Scheme/README.md), [LanguageX](Languages/LanguageX/README.md)
+ - [Parser providers](Providers/README.md) and [ASDL AST contracts](Adapters/ASDL/README.md)
+@@ -411,8 +414,9 @@ writer and signals failure by returning zero.
+ Run `shiba --analyze --sink memory input.c` to check a translation unit without
+ printing its AST. Without `--sink memory`, the normal output is produced if the
+ checks pass. The C SDK enables the same checks with
+-`sh_set_semantic_analysis(ctx, 1)`. Analysis runs immediately after parsing,
+-before custom analysis or transform passes, and rechecks after AST mutations.
++`sh_set_semantic_analysis(ctx, 1)`. Analysis runs in the Analyze stage after parsing, before custom analysis or
++transformation callbacks, and rechecks after AST mutations. Relinquishing at
++Parse intentionally skips semantic analysis.
+ The default model needs the built-in C23 parser; a replacement provider can be
+ registered and selected through `shiba30_semantic.h`. See
+ [Frontend services](FRONTEND-SERVICES.md) for semantic-provider, diagnostic,
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/interop.hpp b/cornerstone/Shiba30/SDK/include/shiba30/interop.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..425488b374797ae07dd35ca2439aa77d0590a61b
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/include/shiba30/interop.hpp
+@@ -0,0 +1,109 @@
++#pragma once
++
++// Tourchstone interoperability, as an optional Shiba30 frontend SDK.
++// Export signatures are explicitly declared by trusted host code, never
++// inferred from ELF/PE names or addresses.
++#include <shiba30/frontend_core.hpp>
++#include <filesystem>
++#include <variant>
++
++namespace shiba30::interop {
++struct interop_error : shiba30::error { using shiba30::error::error; };
++
++enum class value_kind { void_, boolean, i8, u8, i16, u16, i32, u32, i64, u64, f32, f64 };
++using value = std::variant<std::monostate,bool,int8_t,uint8_t,int16_t,uint16_t,
++                           int32_t,uint32_t,int64_t,uint64_t,float,double>;
++value_kind type_of(const value&) noexcept;
++const char* type_name(value_kind);
++value_kind parse_type(std::string_view);
++
++struct signature {
++    value_kind result=value_kind::void_;
++    std::vector<value_kind> parameters;
++    std::string abi="host"; // explicit Tourchstone ABI name, or host
++};
++
++enum class export_kind { scalar, handler, pass, semantic };
++struct export_spec {
++    std::string symbol;
++    export_kind kind=export_kind::scalar;
++    signature scalar_signature{};
++};
++struct module_spec {
++    std::string name, language;
++    std::filesystem::path library;
++    bool allow_execution=false; // offline-only unless explicitly opted in
++    std::vector<export_spec> exports;
++};
++struct module_inspection {
++    std::string path, format, architecture, abi;
++    bool native_compatible=false;
++    // A symbol match checks a defined, exported dynamic function only;
++    // it does not establish that the C signature is actually implemented.
++    std::map<std::string,bool> function_matches;
++};
++struct abi_slot {
++    std::string location; // gpr, fpr, stack, void
++    int reg=-1;
++    size_t stack_offset=0,size=0,field_offset=0;
++};
++struct call_layout {
++    std::string abi;
++    bool native_execution=false;
++    size_t stack_bytes=0;
++    int gpr_used=0,fpr_used=0;
++    std::vector<std::vector<abi_slot>> arguments;
++    std::vector<abi_slot> result;
++};
++call_layout inspect_layout(const signature&);
++
++// The foreign_function keeps its module and fixed-signature invocation
++// interface alive. Calls take/return owning scalar values. No unchecked
++// conversions, pointers, heap ownership or varargs cross this boundary.
++class foreign_function {
++    struct impl;
++    std::shared_ptr<impl> data_;
++    explicit foreign_function(std::shared_ptr<impl> d):data_(std::move(d)){}
++    friend class registry;
++public:
++    const signature& declaration() const;
++    call_layout layout() const;
++    value invoke(const std::vector<value>&) const;
++};
++
++// Configuration only: trust_module declares an exact canonical file,
++// explicit exports and policy, and does NOT load it. inspect is offline.
++// bind is the explicit host-side scalar invocation access point. Services
++// are immutable declarations; they load/retain modules only during their
++// translation-scoped installer and obey the native context policy.
++class registry {
++    std::map<std::string,std::shared_ptr<const module_spec>> modules_;
++    std::shared_ptr<const module_spec> find(std::string_view) const;
++public:
++    void trust_module(module_spec);
++    module_inspection inspect(std::string_view module) const;
++    foreign_function bind(std::string_view module,std::string_view symbol) const;
++    frontend::service hook_service(std::string service_name,std::string_view module,
++        std::string_view symbol,sh_hook hook,std::string hook_name,
++        std::vector<std::string> dependencies={}) const;
++    frontend::service pass_service(std::string service_name,std::string_view module,
++        std::string_view symbol,sh_phase phase,std::vector<std::string> dependencies={}) const;
++    frontend::service semantic_service(std::string service_name,std::string_view module,
++        std::string_view symbol,std::string model_name,
++        std::vector<std::string> dependencies={}) const;
++    // A native pass may also define a named first-class pipeline stage, with
++    // an explicit artifact contract and placement. Anchor must be builtin or
++    // registered by an earlier service, not an as-yet-uninstalled plan.
++    frontend::service stage_service(std::string service_name,std::string_view module,
++        std::string_view symbol,std::string stage_name,frontend::artifact_level level,
++        std::string anchor,bool after,std::vector<std::string> dependencies={}) const;
++};
++
++// Export declarations for the actual Tourchstone XBind and dynidl tools.
++// Scalar-only: unsupported declarations fail explicitly; opaque native
++// frontend callbacks are never disguised as scalar IDL methods.
++// The caller supplies real header(s) and target names for XBind.
++std::string xbind_spec(const module_spec&,std::vector<std::string> headers,
++                       std::vector<std::string> targets);
++std::string dynidl_spec(const module_spec&);
++} // namespace shiba30::interop
+-- 
+2.56.1
+

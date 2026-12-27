@@ -1,11 +1,19 @@
 #include <shiba30/frontend_manifest.hpp>
+#include <shiba30/pipeline.hpp>
 #include <shiba30/frontend_providers.hpp>
+#include <shiba30/frontend_typed_asdl.hpp>
+#include <shiba30/frontend_grammar.hpp>
 #include <shiba30/frontend_macros.hpp>
 #include <shiba30/frontend_lexer.hpp>
 #include <shiba30/frontend_ir.hpp>
 #include <shiba30/pascal.hpp>
 #include <shiba30/scheme.hpp>
 #include <shiba30_lua.h>
+#include <shiba30_features.h>
+#include <shiba30_policy.h>
+#if SHIBA30_HAS_INTEROP
+#include <shiba30/interop.hpp>
+#endif
 #include <nlohmann/json.hpp>
 #include <yaml.h>
 #include <fstream>
@@ -45,21 +53,25 @@ long long integer(const J& value) {
     if(ec!=std::errc{}||p!=s.data()+s.size())bad("expected integer manifest scalar");
     return n;
 }
-J convert(yaml_document_t& doc,int index,std::set<int>& active,std::size_t depth,std::size_t& count) {
+J convert(yaml_document_t& doc,int index,std::set<int>& active,std::size_t depth,std::size_t& count,std::size_t& remaining_bytes) {
     if(depth>64||++count>100000||!active.insert(index).second)bad("YAML graph limit or cycle");
     struct erase{std::set<int>&a;int i;~erase(){a.erase(i);}} guard{active,index};
     auto* n=yaml_document_get_node(&doc,index);if(!n)bad("invalid YAML node");
-    if(n->type==YAML_SCALAR_NODE)return std::string(reinterpret_cast<const char*>(n->data.scalar.value),n->data.scalar.length);
+    if(n->type==YAML_SCALAR_NODE) {
+        if(n->data.scalar.length>remaining_bytes)bad("expanded YAML scalar budget exceeded");
+        remaining_bytes-=n->data.scalar.length;
+        return std::string(reinterpret_cast<const char*>(n->data.scalar.value),n->data.scalar.length);
+    }
     if(n->type==YAML_SEQUENCE_NODE) {
         J a=J::array();for(auto p=n->data.sequence.items.start;p!=n->data.sequence.items.top;++p)
-            a.push_back(convert(doc,*p,active,depth+1,count));return a;
+            a.push_back(convert(doc,*p,active,depth+1,count,remaining_bytes));return a;
     }
     if(n->type==YAML_MAPPING_NODE) {
         J o=J::object();
         for(auto p=n->data.mapping.pairs.start;p!=n->data.mapping.pairs.top;++p) {
-            auto k=scalar(convert(doc,p->key,active,depth+1,count));
+            auto k=scalar(convert(doc,p->key,active,depth+1,count,remaining_bytes));
             if(o.contains(k))bad("duplicate YAML key: "+k);
-            o[k]=convert(doc,p->value,active,depth+1,count);
+            o[k]=convert(doc,p->value,active,depth+1,count,remaining_bytes);
         }
         return o;
     }
@@ -74,7 +86,7 @@ J yaml(std::string_view bytes) {
     if(!yaml_parser_load(&parser,&doc))bad(std::string("YAML: ")+(parser.problem?parser.problem:"parse error"));
     struct dcleanup{yaml_document_t *p;~dcleanup(){yaml_document_delete(p);}} dguard{&doc};
     if(!yaml_document_get_root_node(&doc))bad("empty manifest");
-    std::set<int> active;std::size_t count=0;auto result=convert(doc,1,active,0,count);
+    std::set<int> active;std::size_t count=0,remaining=8u<<20;auto result=convert(doc,1,active,0,count,remaining);
     yaml_document_t extra;
     if(!yaml_parser_load(&parser,&extra))bad("invalid trailing YAML");
     dcleanup eguard{&extra};
@@ -100,6 +112,25 @@ sh_phase lua_phase(std::string_view s) {
     bad("unknown Lua phase: "+std::string(s));
 }
 void array(const J& j) {if(!j.is_array())bad("expected manifest sequence");}
+J strict_json(std::string_view bytes) {
+    std::vector<std::set<std::string>> objects;
+    return J::parse(bytes,[&](int depth,J::parse_event_t event,J& item){
+        if(depth>128)bad("JSON graph depth exceeded");
+        if(event==J::parse_event_t::object_start)objects.emplace_back();
+        else if(event==J::parse_event_t::object_end)objects.pop_back();
+        else if(event==J::parse_event_t::key && !objects.back().insert(item.get<std::string>()).second)
+            bad("duplicate JSON key: "+item.get<std::string>());
+        return true;
+    });
+}
+void require_capability(const char* cap) {
+    if(!sh_has_capability(cap))bad(std::string("frontend capability not available: ")+cap);
+}
+void require_script_engine(const std::string& engine) {
+    if(engine=="lua")require_capability("script.lua");
+    else if(engine=="tcl")require_capability("script.tcl");
+    else bad("unsupported script engine "+engine);
+}
 void json_keys(const J& j,std::initializer_list<std::string_view> fields) {
     keys(j,fields);
 }
@@ -141,7 +172,7 @@ struct ScriptModel {
             std::string result;char error[1024]{};
             auto invoke=s.engine=="lua"?sh_lua:sh_tcl;
             if(!invoke(s.script.c_str(),&data,append,&result,error,sizeof error))bad(error[0]?error:"semantic script failed");
-            auto model=J::parse(result);
+            auto model=strict_json(result);
             json_keys(model,{"status","types","declarations","visible","diagnostics"});
             auto status=text(model.at("status"));
             sh_semantic_state state=status=="checked"?SH_SEMANTIC_CHECKED:status=="incomplete"?SH_SEMANTIC_INCOMPLETE:status=="invalid"?SH_SEMANTIC_INVALID:SH_SEMANTIC_NOT_RUN;
@@ -191,10 +222,23 @@ ir::literal_kind literal(std::string_view k) {
     if(k=="finite64")return ir::literal_kind::finite64;
     bad("unknown IR literal kind");
 }
+asdl_typed_options asdl_options(const J& config,const fs::path& base) {
+    require_capability("parser.external");
+    asdl_typed_options result;
+    result.executable=local_path(base,required(config,"executable")).string();
+    result.schema_path=local_path(base,required(config,"schema")).string();
+    result.root_type=required(config,"root_type");
+    result.script=script_source(config,base);
+    if(config.contains("stdlib"))result.stdlib=local_path(base,required(config,"stdlib")).string();
+    return result;
+}
 service lowering_service(const std::string& profile_name,const J& config,const fs::path& base) {
-    keys(config,{"engine","file","source","dialects","ast_contract"});
+    keys(config,{"engine","file","source","dialects","ast_contract","verification"});
+    auto mode=get(config,"verification","checked");
+    if(mode!="checked"&&mode!="structural")bad("invalid IR verification policy");
+    auto policy=mode=="checked"?ir::export_policy::require_checked:ir::export_policy::structural_only;
     auto engine=get(config,"engine","lua");
-    if(engine!="lua"&&engine!="tcl")bad("unsupported IR script engine");
+    require_script_engine(engine);
     auto script=script_source(config,base);
     auto filename=config.contains("file")?local_path(base,required(config,"file")).string():"<"+profile_name+".ir>";
     auto catalog=std::make_shared<ir::dialect_registry>();
@@ -225,7 +269,8 @@ service lowering_service(const std::string& profile_name,const J& config,const f
             it.value().contains("named")?boolean(it.value().at("named")):false});
     }
     service s;s.name=profile_name+".lowering";s.kind=role::lowering;
-    s.install_scoped=[catalog,contract,engine,script,filename,profile_name](sh_context*c,lifetime&l) {
+    s.required_permissions=SH_ALLOW_SCRIPTS;s.required_capabilities={engine=="lua"?"script.lua":"script.tcl"};
+    s.install_scoped=[catalog,contract,engine,script,filename,profile_name,policy](sh_context*c,lifetime&l) {
         auto* adapter=l.make<ir::graph_adapter>([=](const sh_context* original) {
             if(!sh_scripts_allowed(original))bad("script lowering disabled by policy");
             auto snapshot=ir::export_ast(original,contract,profile_name+".prepared");
@@ -235,7 +280,7 @@ service lowering_service(const std::string& profile_name,const J& config,const f
             auto invoke=engine=="lua"?sh_lua:sh_tcl;
             if(!invoke(script.c_str(),&data,ScriptModel::append,&result,error,sizeof error))
                 bad(error[0]?error:"IR script failed");
-            auto parsed=J::parse(result);
+            auto parsed=strict_json(result);
             json_keys(parsed,{"operations"});
             auto& list=parsed.at("operations");array(list);if(list.size()>4096)bad("IR operation limit");
             std::vector<ir::operation> operations;
@@ -248,7 +293,7 @@ service lowering_service(const std::string& profile_name,const J& config,const f
                     op.contains("literals")?strings(op.at("literals")):std::vector<std::string>{},std::move(origin)});
             }
             return ir::export_mlvm(*catalog,operations,snapshot.source());
-        });
+        },policy);
         return adapter->install(c);
     };
     return s;
@@ -266,11 +311,12 @@ std::string read_profile_file(const fs::path& path,std::size_t limit) {
     return out;
 }
 service script_semantic(std::string name,std::string engine,std::string script,std::string file) {
-    if(engine!="lua"&&engine!="tcl")bad("unsupported semantic script engine");
+    require_script_engine(engine);
     if(script.size()>(8u<<20)||script.find('\0')!=script.npos)bad("invalid semantic script");
     auto model=std::make_shared<ScriptModel>(ScriptModel{std::move(engine),std::move(script),std::move(file),name});
     service s;
     s.name=std::move(name);s.kind=role::semantic;
+    s.required_permissions=SH_ALLOW_SCRIPTS;s.required_capabilities={model->engine=="lua"?"script.lua":"script.tcl"};
     s.install_scoped=[model](sh_context*c,lifetime&l){
         auto*p=l.hold(std::make_shared<ScriptModel>(*model));
         return sh_semantic_register(c,p->name.c_str(),ScriptModel::run,p)&&sh_semantic_select(c,p->name.c_str());
@@ -278,7 +324,8 @@ service script_semantic(std::string name,std::string engine,std::string script,s
     return s;
 }
 registry standard_registry() {
-    auto r=core_registry();
+    auto r=language_neutral_registry();
+    if(sh_has_capability("language.c23"))install_c23(r);
     r.add_service({"pascal.frontend",role::parser,{},[](sh_context*c){return install_pascal(c)?1:0;}});
     r.add_service({"scheme.frontend",role::parser,{},[](sh_context*c){return install_scheme(c)?1:0;}});
     for(auto name:{"pascal","scheme"}) {
@@ -289,13 +336,31 @@ registry standard_registry() {
 }
 std::string load_manifest(registry& r,const fs::path& file) try {
     auto j=yaml(read_profile_file(file,1u<<20));
-    keys(j,{"language","extends","abstract","preprocessing","semantic","services","syntax","extensions","frontend_ir"});
+    keys(j,{"version","schema_version","requires","provider_abi","policy","language","extends","abstract","preprocessing","semantic","services","syntax","extensions","frontend_ir","pipeline","interop"});
+    if(j.contains("version")&&j.contains("schema_version"))bad("select one manifest version spelling");
+    for(auto key:{"version","schema_version"})if(j.contains(key)&&integer(j.at(key))!=1)bad("unsupported frontend manifest version");
+    if(j.contains("provider_abi")&&integer(j.at("provider_abi"))!=sh_provider_abi_version())bad("frontend provider ABI mismatch");
+    if(j.contains("requires"))for(const auto& capability:strings(j.at("requires")))require_capability(capability.c_str());
     profile p;p.name=required(j,"language");p.base=get(j,"extends","ShibaCore");
     if(j.contains("abstract"))p.abstract=boolean(j.at("abstract"));
+    if(j.contains("policy")) {
+        const auto& spec=j.at("policy");
+        keys(spec,{"scripts","native","external","imports","input_bytes","tree_nodes","output_bytes"});
+        auto policy=sh_default_policy();
+        for(auto pair:{std::pair{"scripts",SH_ALLOW_SCRIPTS},std::pair{"native",SH_ALLOW_NATIVE},
+                       std::pair{"external",SH_ALLOW_EXTERNAL},std::pair{"imports",SH_ALLOW_IMPORTS}}) {
+            if(spec.contains(pair.first)&&!boolean(spec.at(pair.first)))policy.permissions&=~static_cast<std::uint32_t>(pair.second);
+        }
+        auto budget=[&](const char* key,std::size_t& out) {
+            if(spec.contains(key)){auto n=integer(spec.at(key));if(n<=0||static_cast<unsigned long long>(n)>SIZE_MAX)bad("invalid resource limit "+std::string(key));out=static_cast<std::size_t>(n);}
+        };
+        budget("input_bytes",policy.input_bytes);budget("tree_nodes",policy.tree_nodes);budget("output_bytes",policy.output_bytes);
+        p.policy=policy;
+    }
     if(j.contains("preprocessing")) {
         auto prep=scalar(j.at("preprocessing"));
         if(prep=="none")p.preprocess=preprocessing::none;
-        else if(prep=="c23")p.preprocess=preprocessing::c23;
+        else if(prep=="c23"){require_capability("language.c23");p.preprocess=preprocessing::c23;}
         else if(prep=="custom")p.preprocess=preprocessing::custom;
         else bad("unknown preprocessing policy");
     }
@@ -307,13 +372,106 @@ std::string load_manifest(registry& r,const fs::path& file) try {
         trial.add_service(std::move(s));p.services[kind]=std::move(name);
     };
     auto extend=[&](service s){p.extensions.push_back(s.name);trial.add_service(std::move(s));};
+    if(j.contains("pipeline")) {
+        const auto& spec=j.at("pipeline");
+        keys(spec,{"mull","mull_file","stages","relinquish_after"});
+        auto plan=trial.resolve(p.base).pipeline;
+        if(spec.contains("mull")&&spec.contains("mull_file"))bad("select one MuLL pipeline source");
+        if(spec.contains("mull"))plan.mull(scalar(spec.at("mull")));
+        if(spec.contains("mull_file"))plan.mull(read_profile_file(local_path(base,required(spec,"mull_file")),8u<<20));
+        if(spec.contains("stages")) {
+            array(spec.at("stages"));
+            if(spec.at("stages").size()>256)bad("pipeline stage limit");
+            for(const auto& item:spec.at("stages")) {
+                keys(item,{"name","artifact","engine","file","source","before","after"});
+                auto name=required(item,"name"),engine=get(item,"engine","lua");
+                if(engine!="mull")require_script_engine(engine);
+                if(item.contains("before")==item.contains("after"))bad("select exactly one pipeline insertion anchor");
+                plan.add_script(name,parse_artifact_level(required(item,"artifact")),engine,
+                    script_source(item,base),item.contains("file")?local_path(base,required(item,"file")).string():"<"+name+">");
+                if(item.contains("before"))plan.before(required(item,"before"),name);
+                else plan.after(required(item,"after"),name);
+            }
+        }
+        if(spec.contains("relinquish_after"))plan.relinquish_after(required(spec,"relinquish_after"));
+        p.pipeline=std::move(plan);
+    }
+    if(j.contains("interop")) {
+#if SHIBA30_HAS_INTEROP
+        namespace io=shiba30::interop;
+        require_capability("native.plugins");
+        const auto& spec=j.at("interop");keys(spec,{"modules","services"});
+        io::registry modules;
+        array(spec.at("modules"));
+        for(const auto& item:spec.at("modules")) {
+            keys(item,{"name","language","library","allow_execution","exports"});
+            io::module_spec module{required(item,"name"),required(item,"language"),
+                local_path(base,required(item,"library")),
+                item.contains("allow_execution")&&boolean(item.at("allow_execution")),{}};
+            array(item.at("exports"));
+            for(const auto& e:item.at("exports")) {
+                keys(e,{"symbol","kind","result","parameters","abi"});
+                auto kind=required(e,"kind");
+                io::export_spec ex;ex.symbol=required(e,"symbol");
+                if(kind=="scalar") {
+                    ex.kind=io::export_kind::scalar;
+                    ex.scalar_signature.result=io::parse_type(required(e,"result"));
+                    for(const auto& parameter:strings(e.at("parameters")))
+                        ex.scalar_signature.parameters.push_back(io::parse_type(parameter));
+                    ex.scalar_signature.abi=get(e,"abi","host");
+                } else {
+                    if(e.contains("result")||e.contains("parameters")||e.contains("abi"))
+                        bad("native frontend callbacks use fixed C ABI signatures");
+                    if(kind=="handler")ex.kind=io::export_kind::handler;
+                    else if(kind=="pass")ex.kind=io::export_kind::pass;
+                    else if(kind=="semantic")ex.kind=io::export_kind::semantic;
+                    else bad("unknown interoperability export kind "+kind);
+                }
+                module.exports.push_back(std::move(ex));
+            }
+            modules.trust_module(std::move(module));
+        }
+        array(spec.at("services"));
+        for(const auto& item:spec.at("services")) {
+            keys(item,{"name","kind","module","symbol","hook","hook_name","phase","model","dependencies","stage","artifact","anchor","after"});
+            auto name=required(item,"name"),kind=required(item,"kind"),module=required(item,"module"),symbol=required(item,"symbol");
+            auto deps=item.contains("dependencies")?strings(item.at("dependencies")):std::vector<std::string>{};
+            service s;
+            if(kind=="semantic") {
+                s=modules.semantic_service(name,module,symbol,required(item,"model"),deps);
+                if(!p.semantic_default.has_value())p.semantic_default=true;
+            } else if(kind=="pass")s=modules.pass_service(name,module,symbol,lua_phase(required(item,"phase")),deps);
+            else if(kind=="stage")s=modules.stage_service(name,module,symbol,required(item,"stage"),
+                parse_artifact_level(required(item,"artifact")),required(item,"anchor"),
+                !item.contains("after")||boolean(item.at("after")),deps);
+            else if(kind=="handler") {
+                auto k=required(item,"hook");sh_hook hook;
+                if(k=="language")hook=SH_LANGUAGE;
+                else if(k=="prepare")hook=SH_PREPARE;
+                else if(k=="lexer")hook=SH_LEXER;
+                else if(k=="directive")hook=SH_DIRECTIVE;
+                else if(k=="block")hook=SH_BLOCK;
+                else if(k=="pragma")hook=SH_PRAGMA;
+                else if(k=="format")hook=SH_FORMAT;
+                else if(k=="sink")hook=SH_SINK;
+                else bad("unknown native frontend hook "+k);
+                s=modules.hook_service(name,module,symbol,hook,required(item,"hook_name"),deps);
+            } else bad("unknown interoperability service kind "+kind);
+            if(s.kind==role::parser||s.kind==role::preprocessor||s.kind==role::lexer||
+               s.kind==role::semantic||s.kind==role::lowering)bind(std::move(s));
+            else extend(std::move(s));
+        }
+#else
+        bad("Tourchstone interoperability not available in this build");
+#endif
+    }
     if(j.contains("services")) {
         auto& m=j.at("services");if(!m.is_object())bad("services must be a mapping");
         for(auto it=m.begin();it!=m.end();++it)p.services[parse_role(it.key())]=scalar(it.value());
     }
     if(j.contains("syntax")) {
         auto& syntax=j.at("syntax");
-        keys(syntax,{"lexer","parser","grammar","start","executable","plugin","ast","root_type"});
+        keys(syntax,{"lexer","parser","grammar","grammar_modules","grammar_root","start","executable","plugin","ast","root_type"});
         if(syntax.contains("lexer")){
             auto rules=syntax.at("lexer");
             if(rules.is_string())rules=yaml(read_profile_file(local_path(base,scalar(rules)),1u<<20));
@@ -331,15 +489,35 @@ std::string load_manifest(registry& r,const fs::path& file) try {
         }
         if(syntax.contains("parser")) {
             auto name=p.name+".parser";auto engine=required(syntax,"parser");provider_install install;
+            if(engine!="tria"&&(syntax.contains("grammar_modules")||syntax.contains("grammar_root")))
+                bad("grammar modules require Tria parser");
             if(engine=="tokens")install=[name](sh_context*c){
                 return sh_register(c,SH_LANGUAGE,name.c_str(),token_tree_parser,nullptr)&&sh_set_language(c,name.c_str());};
-            else if(engine=="tria")install=tria_parser(name,read_profile_file(local_path(base,required(syntax,"grammar")),8u<<20),get(syntax,"start"));
-            else if(engine=="aurocks")install=aurocks_parser(name,local_path(base,required(syntax,"executable")).string());
-            else if(engine=="neotmg")install=neotmg_parser(name,local_path(base,required(syntax,"executable")).string(),
+            else if(engine=="tria") {
+                if(syntax.contains("grammar_modules")) {
+                    if(syntax.contains("grammar"))bad("select grammar or grammar_modules, not both");
+                    tria_grammar_registry modules;
+                    array(syntax.at("grammar_modules"));
+                    for(const auto& m:syntax.at("grammar_modules")) {
+                        keys(m,{"name","file","source","imports","overrides"});
+                        modules.add({required(m,"name"),script_source(m,base),
+                            m.contains("imports")?strings(m.at("imports")):std::vector<std::string>{},
+                            m.contains("overrides")?strings(m.at("overrides")):std::vector<std::string>{}});
+                    }
+                    install=modules.parser(name,required(syntax,"grammar_root"),get(syntax,"start"));
+                } else {
+                    if(syntax.contains("grammar_root"))bad("grammar_root requires grammar_modules");
+                    install=tria_parser(name,read_profile_file(local_path(base,required(syntax,"grammar")),8u<<20),get(syntax,"start"));
+                }
+            }
+            else if(engine=="aurocks"){require_capability("parser.external");install=aurocks_parser(name,local_path(base,required(syntax,"executable")).string());}
+            else if(engine=="neotmg"){require_capability("parser.external");install=neotmg_parser(name,local_path(base,required(syntax,"executable")).string(),
                 local_path(base,required(syntax,"grammar")).string(),
-                syntax.contains("plugin")?local_path(base,required(syntax,"plugin")).string():std::string{});
+                syntax.contains("plugin")?local_path(base,required(syntax,"plugin")).string():std::string{});}
             else bad("unknown parser provider "+engine);
-            bind({name,role::parser,{},std::move(install)});
+            service parser{name,role::parser,{},std::move(install)};
+            if(engine=="aurocks"||engine=="neotmg"){parser.required_permissions=SH_ALLOW_EXTERNAL;parser.required_capabilities={"parser.external"};}
+            bind(std::move(parser));
         }
         if(syntax.contains("ast")) {
             auto name=p.name+".ast";
@@ -350,20 +528,39 @@ std::string load_manifest(registry& r,const fs::path& file) try {
         auto& sem=j.at("semantic");
         if(sem.is_string())p.semantic_default=boolean(sem);
         else {
-            keys(sem,{"engine","file","source","enabled"});
-            auto name=p.name+".semantic";
-            bind(script_semantic(name,get(sem,"engine","lua"),script_source(sem,base),
-                sem.contains("file")?local_path(base,required(sem,"file")).string():"<"+name+">"));
+            auto name=p.name+".semantic",engine=get(sem,"engine","lua");
+            if(engine=="asdl") {
+                keys(sem,{"engine","file","source","enabled","executable","schema","root_type","stdlib"});
+                service typed{name,role::semantic,{},asdl_typed_model(name,asdl_options(sem,base))};
+                typed.required_permissions=SH_ALLOW_EXTERNAL|SH_ALLOW_SCRIPTS;typed.required_capabilities={"parser.external"};
+                bind(std::move(typed));
+            } else {
+                keys(sem,{"engine","file","source","enabled"});
+                bind(script_semantic(name,engine,script_source(sem,base),
+                    sem.contains("file")?local_path(base,required(sem,"file")).string():"<"+name+">"));
+            }
             p.semantic_default=sem.contains("enabled")?boolean(sem.at("enabled")):true;
         }
     }
     if(j.contains("frontend_ir"))bind(lowering_service(p.name,j.at("frontend_ir"),base));
     if(j.contains("extensions")) {
         const auto& ext=j.at("extensions");
-        keys(ext,{"atx","lua_stages","token_macros","services","remove"});
+        keys(ext,{"atx","lua_stages","token_macros","services","remove","asdl_transforms"});
+        if(ext.contains("asdl_transforms")) {
+            array(ext.at("asdl_transforms"));std::size_t n=0;
+            for(const auto& item:ext.at("asdl_transforms")) {
+                keys(item,{"executable","schema","root_type","file","source","stdlib","phase"});
+                auto phase=lua_phase(get(item,"phase","transform"));
+                if(phase!=SH_DESUGAR&&phase!=SH_TRANSFORM)bad("ASDL transformation must be desugar or transform");
+                service typed{p.name+".asdl_transform."+std::to_string(++n),role::extension,{},asdl_transform(asdl_options(item,base),phase)};
+                typed.required_permissions=SH_ALLOW_EXTERNAL|SH_ALLOW_SCRIPTS;typed.required_capabilities={"parser.external"};
+                extend(std::move(typed));
+            }
+        }
         if(ext.contains("services")) {array(ext.at("services"));for(auto&s:ext.at("services"))p.extensions.push_back(scalar(s));}
         if(ext.contains("remove")) {array(ext.at("remove"));for(auto&s:ext.at("remove"))p.remove_extensions.push_back(scalar(s));}
         if(ext.contains("atx")) {
+            require_capability("language.c23");
             array(ext.at("atx"));std::size_t n=0;
             for(auto& a:ext.at("atx")) {
                 keys(a,{"slot","label","keyword","file","source","priority","max_tokens"});
@@ -378,11 +575,14 @@ std::string load_manifest(registry& r,const fs::path& file) try {
             }
         }
         if(ext.contains("lua_stages")) {
+            require_capability("script.lua");
             array(ext.at("lua_stages"));std::size_t n=0;
             for(auto& stage:ext.at("lua_stages")) {
                 keys(stage,{"phase","file","source"});
                 auto phase=lua_phase(required(stage,"phase"));auto script=script_source(stage,base);
-                extend({p.name+".lua."+std::to_string(++n),role::extension,{},[phase,script](sh_context*c){return sh_lua_stage(c,phase,script.c_str());}});
+                service lua{p.name+".lua."+std::to_string(++n),role::extension,{},[phase,script](sh_context*c){return sh_lua_stage(c,phase,script.c_str());}};
+                lua.required_permissions=SH_ALLOW_SCRIPTS;lua.required_capabilities={"script.lua"};
+                extend(std::move(lua));
             }
         }
         if(ext.contains("token_macros")) {
@@ -416,7 +616,8 @@ std::string load_manifest(registry& r,const fs::path& file) try {
         }
     }
     auto name=p.name;trial.add_profile(std::move(p));(void)trial.resolve(name);r=std::move(trial);return name;
-} catch(const J::exception& e) {
+} catch(const profile_error&) { throw; }
+  catch(const std::exception& e) {
     bad(std::string("invalid manifest: ")+e.what());
 }
 }

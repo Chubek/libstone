@@ -1,0 +1,934 @@
+From 3e2b0c860458739029c5e3a6bc746e2bd0358a6c Mon Sep 17 00:00:00 2001
+From: Shiba30 SDK <shiba30@example.invalid>
+Date: Sun, 27 Dec 2026 08:52:41 +0200
+Subject: [PATCH 06/10] Verify frontend HIR CFG SSA and distinguish structural
+ from semantic IR
+
+---
+ .../Shiba30/Adapters/Firestone/README.md      |   7 +
+ cornerstone/Shiba30/Adapters/MLVM/README.md   |  54 +++++
+ cornerstone/Shiba30/CMakeLists.txt            |   2 +-
+ .../SDK/include/shiba30/frontend_cfg.hpp      | 215 ++++++++++++++++++
+ .../SDK/include/shiba30/frontend_ir.hpp       |  89 ++++++--
+ cornerstone/Shiba30/include/shiba30_ir.h      |  33 +++
+ cornerstone/Shiba30/src/core.cpp              |   3 +
+ cornerstone/Shiba30/src/internal.hpp          |  12 +
+ cornerstone/Shiba30/src/render.cpp            |  96 +++++++-
+ cornerstone/Shiba30/src/semantic.cpp          |   1 +
+ cornerstone/Shiba30/tests/frontend_ir.cpp     | 103 ++++++++-
+ 11 files changed, 597 insertions(+), 18 deletions(-)
+ create mode 100644 cornerstone/Shiba30/SDK/include/shiba30/frontend_cfg.hpp
+ create mode 100644 cornerstone/Shiba30/include/shiba30_ir.h
+
+diff --git a/cornerstone/Shiba30/Adapters/Firestone/README.md b/cornerstone/Shiba30/Adapters/Firestone/README.md
+index 9c939e223b01a3cb09226e9c02347ed080712fb0..730cbd3ee3fa44d54f8a5d13ac95f55f6acb063c 100644
+--- a/cornerstone/Shiba30/Adapters/Firestone/README.md
++++ b/cornerstone/Shiba30/Adapters/Firestone/README.md
+@@ -28,3 +28,10 @@ generation, runtime execution, or whole-program equivalence proof.
+ 
+ See the MLVM adapter README for complete profile-service composition, and
+ `tests/frontend_ir.cpp` for executable examples.
++
++For language-neutral typed HIR, structural CFG and verified SSA products,
++include `<shiba30/frontend_cfg.hpp>` and link `Shiba30::frontend_ir`. CFG and
++SSA use the actual Firestone LibIR types and verifier, with complete
++per-instruction effects and source origin contracts. The new API defaults
++to CHECKED semantic admission, but supports explicitly structural-only
++inspection. See [MLVM and frontend IR verification](../MLVM/README.md).
+diff --git a/cornerstone/Shiba30/Adapters/MLVM/README.md b/cornerstone/Shiba30/Adapters/MLVM/README.md
+index dbeabf2013de7690e1b44a313355af937d18d4be..90a7301df34a34b716b9a483f570a23a310c0017 100644
+--- a/cornerstone/Shiba30/Adapters/MLVM/README.md
++++ b/cornerstone/Shiba30/Adapters/MLVM/README.md
+@@ -94,3 +94,57 @@ closures, memory, or foreign calls. Custom flat operation schemas support
+ such extensions only as explicit typed operation declarations, with no claim
+ of executable semantics. Verification establishes declared structural
+ contracts, not whole-program semantic equivalence.
++
++## Verification and admission policy
++
++A structurally verified MLVM module is **not** a proof that a source
++language's semantic rules all hold. The owning source snapshot carries the
++actual `sh_semantic_state` and translation revision observed at export.
++`verified_module::semantics_checked()` means that the selected model
++reported CHECKED, and is limited to that model's coverage. INCOMPLETE,
++NOT_RUN, INVALID and STALE are not CHECKED.
++
++By default, the profile `graph_adapter` rejects any status other than
++CHECKED **before invoking the lowerer**. For an inspection-only product,
++register the adapter with `export_policy::structural_only` explicitly. The
++standalone `export_mlvm`, `verify_mlvm_text`, `export_firestone` and
++`publish_graph` APIs retain structural-only compatibility and also accept a
++final `export_policy::checked` argument. Direct embedders requesting
++semantically admitted IR must use the checked policy. The manifest
++`frontend_ir.verification` defaults to `checked`; set `structural` only for
++intentionally unchecked inspection.
++
++Graph/linear serialization includes `semantic_status`, a decimal string
++`semantic_revision`, and `ir_verification` with `structural`, `contract`
++and `semantic_checked`. The real MLVM adapter annotates its operations with
++structured effects and provenance; a synthetically generated operation
++includes its explicit reason. A source operation includes its prepared
++byte range, logical location, and exact original-input interval when the
++source map supports one. There is no guessed edit location. Generic AST
++projection graphs have no asserted structural verification contract.
++Native IR or AST edits invalidate the verification mark; unverified graphs
++do not inherit the MLVM contract or stale effect metadata. The
++`shiba30_ir.h` C ABI is a trusted-adapter annotation surface: it is not itself
++an independent IR verifier.
++
++## Multi-block frontend IR without a backend
++
++The sibling header `<shiba30/frontend_cfg.hpp>` adds three separate contracts:
++
++- `verify_hir` validates ordered typed operations against explicit declared
++  signatures, value references, payload validators and effects. Each
++  operation retains source provenance.
++- `verify_cfg` verifies actual Firestone LibIR basic blocks and terminators
++  plus complete per-instruction effect/origin annotations. This is structural
++  CFG verification, not typed SSA verification.
++- `verify_ssa` runs Firestone's actual typed SSA verifier, including
++  definition uniqueness, predecessor/phi coverage and value dominance.
++  These artifacts support multiple blocks, branches, loops, and phi nodes;
++  they do not depend on unsupported MLVM region syntax. The current MLVM
++  exporter remains flat and rejects regions and successors.
++
++These new APIs default to CHECKED admission; all allow explicit
++`structural_only` inspection. They return immutable graph/provenance
++artifacts and require a language-specific lowering from an AST or earlier
++HIR. They do not prove that the lowering preserves all program behavior,
++invent type rules, execute the operations, or emit machine code.
+diff --git a/cornerstone/Shiba30/CMakeLists.txt b/cornerstone/Shiba30/CMakeLists.txt
+index daf21a01a1e8eed5fd97064e907809f2368c85d4..e57b9809bd9221c2eceee41e821e23651b4d230e 100644
+--- a/cornerstone/Shiba30/CMakeLists.txt
++++ b/cornerstone/Shiba30/CMakeLists.txt
+@@ -236,7 +236,7 @@ install(TARGETS shiba30_lua shiba30_tcl ARCHIVE DESTINATION "${CMAKE_INSTALL_LIB
+ install(FILES include/shiba30.h include/shiba30_app.h include/shiba30_lua.h
+   include/shiba30_pp.h include/shiba30_plugin.h include/shiba30_shard.h
+   include/shiba30_semantic.h include/shiba30_diag.h include/shiba30_repair.h
+-  include/shiba30_features.h
++  include/shiba30_features.h include/shiba30_ir.h
+   DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+ install(FILES "${shiba30_pipeline}" DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30")
+ install(DIRECTORY examples/contracts DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30/examples")
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/frontend_cfg.hpp b/cornerstone/Shiba30/SDK/include/shiba30/frontend_cfg.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..d7aea65f203beb185508dee4196ddc8b7041633e
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/include/shiba30/frontend_cfg.hpp
+@@ -0,0 +1,215 @@
++#pragma once
++
++// Language-neutral HIR and control-flow/SSA contracts. A language provider
++// supplies lowering and declarations; Firestone independently checks graph
++// structure, typed SSA and dominance. These products are not executable code.
++#include <shiba30/frontend_ir.hpp>
++
++namespace shiba30::frontend_ir {
++
++namespace ir_detail {
++inline void validate_effects(const std::vector<std::string>& effects) {
++    if (effects.empty() || effects.size()>64)
++        throw error("frontend IR requires explicit effects");
++    std::set<std::string> seen;
++    for (const auto& effect:effects)
++        if (!qualified(effect) || !seen.insert(effect).second)
++            throw error("invalid or duplicate frontend IR effect");
++    if (seen.contains("pure") && seen.size()!=1)
++        throw error("pure must be the sole frontend IR effect");
++}
++inline bool has_effect(const std::vector<std::string>& e, std::string_view name) {
++    return std::find(e.begin(),e.end(),name)!=e.end();
++}
++} // namespace ir_detail
++
++// An ordered HIR operation sequence. It is intentionally distinct from
++// LibIR CFG/SSA and from MLVM: IDs are HIR operations, not native registers or
++// MLVM value names. An operation may produce one typed result or no result.
++struct hir_signature {
++    std::string name;
++    std::vector<std::string> operands;
++    std::optional<std::string> result;
++    std::vector<std::string> effects;
++};
++struct hir_operation {
++    std::string name;
++    std::vector<size_t> inputs;
++    // Language-defined payload (e.g. literal spelling, field selector).
++    // If it has meaning the provider's payload validator must check it.
++    std::string payload;
++    origin source;
++};
++struct hir_contract {
++    hir_signature signature;
++    std::function<bool(std::string_view)> validate_payload;
++};
++struct hir_record {
++    hir_operation operation;
++    hir_signature signature;
++    provenance source;
++};
++
++class hir_artifact {
++    source_snapshot source_;
++    std::vector<hir_record> records_;
++    hir_artifact(source_snapshot source,std::vector<hir_record> records)
++        :source_(std::move(source)),records_(std::move(records)) {}
++    friend hir_artifact verify_hir(source_snapshot,const std::vector<hir_contract>&,
++                                   const std::vector<hir_operation>&,export_policy);
++public:
++    const source_snapshot& source() const noexcept {return source_;}
++    const std::vector<hir_record>& records() const noexcept {return records_;}
++    sh_semantic_state semantic_status() const noexcept {return source_.semantic_status();}
++};
++
++inline hir_artifact verify_hir(source_snapshot source,
++                               const std::vector<hir_contract>& contracts,
++                               const std::vector<hir_operation>& ops,
++                               export_policy policy=export_policy::checked) {
++    source.require(policy);
++    if (contracts.size()>4096 || ops.size()>32768)
++        throw error("frontend HIR size limit");
++    std::map<std::string,const hir_contract*> index;
++    for (const auto& c:contracts) {
++        const auto& s=c.signature;
++        ir_detail::validate_effects(s.effects);
++        if (!ir_detail::qualified(s.name) || s.operands.size()>64 ||
++            !std::all_of(s.operands.begin(),s.operands.end(),
++                         [](auto const& t){return ir_detail::qualified(t);}) ||
++            (s.result && !ir_detail::qualified(*s.result)) ||
++            !index.emplace(s.name,&c).second)
++            throw error("invalid or duplicate HIR signature");
++    }
++    std::vector<hir_record> out;
++    out.reserve(ops.size());
++    size_t bytes=0;
++    for (const auto& op:ops) {
++        auto it=index.find(op.name);
++        if (it==index.end()) throw error("unknown HIR operation: "+op.name);
++        const auto& c=*it->second;
++        if (op.inputs.size()!=c.signature.operands.size())
++            throw error("HIR operand arity mismatch");
++        for (size_t i=0;i<op.inputs.size();++i) {
++            if (op.inputs[i]>=out.size())
++                throw error("HIR operand is not an earlier definition");
++            const auto& ty=out[op.inputs[i]].signature.result;
++            if (!ty || *ty!=c.signature.operands[i])
++                throw error("HIR operand type mismatch");
++        }
++        if (op.payload.size()>(64u<<10) || op.payload.find('\0')!=op.payload.npos ||
++            op.payload.size()>(8u<<20)-bytes)
++            throw error("HIR payload size or encoding limit");
++        bytes+=op.payload.size();
++        if (c.validate_payload ? !c.validate_payload(op.payload) : !op.payload.empty())
++            throw error("HIR payload rejected by declared contract");
++        out.push_back({op,c.signature,source.resolve(op.source)});
++    }
++    return hir_artifact(std::move(source),std::move(out));
++}
++
++// Each CFG instruction, including parameters materialized by an instruction,
++// branch/jump, phi and return, has one annotation. Entry parameters that are
++// declared in SimpleSSAGraph::parameter() have no instruction and no row.
++using instruction_position=std::pair<fir::BlockId,size_t>;
++struct instruction_contract {
++    origin source;
++    std::vector<std::string> effects;
++};
++using cfg_contracts=std::map<instruction_position,instruction_contract>;
++struct cfg_record {
++    provenance source;
++    std::vector<std::string> effects;
++};
++using cfg_records=std::map<instruction_position,cfg_record>;
++
++namespace ir_detail {
++inline cfg_records verify_cfg_metadata(const fir::ControlFlowGraph& cfg,
++                                     const source_snapshot& source,
++                                     const cfg_contracts& contracts) {
++    if (cfg.blocks().empty() || cfg.blocks().size()>512 || contracts.size()>32768)
++        throw error("frontend CFG size limit or missing entry");
++    size_t count=0, operands=0;
++    cfg_records out;
++    for (auto block:cfg.blocks()) {
++        const auto& body=cfg.block(block).instructions;
++        if (body.size()>32768-count) throw error("frontend CFG instruction limit");
++        count+=body.size();
++        for (size_t i=0;i<body.size();++i) {
++            const auto& ins=body[i];
++            if (ins.operands.size()>131072-operands) throw error("frontend CFG operand limit");
++            operands+=ins.operands.size();
++            auto it=contracts.find({block,i});
++            if (it==contracts.end()) throw error("missing CFG instruction annotation");
++            const auto& e=it->second.effects;
++            validate_effects(e);
++            if (fir::is_terminator(ins.opcode) && !has_effect(e,"control"))
++                throw error("CFG terminator requires control effect");
++            if (ins.opcode==fir::Opcode::Store && !has_effect(e,"write"))
++                throw error("CFG store requires write effect");
++            if (ins.opcode==fir::Opcode::Load && !has_effect(e,"read"))
++                throw error("CFG load requires read effect");
++            out.emplace(it->first,cfg_record{source.resolve(it->second.source),e});
++        }
++    }
++    if (contracts.size()!=count) throw error("extraneous CFG instruction annotation");
++    return out;
++}
++inline void require_graph(const fir::Diagnostics& diagnostics) {
++    if (!diagnostics.empty()) throw error("LibIR graph verification: "+diagnostics.front().message);
++}
++} // namespace ir_detail
++
++// Immutable owning artifacts. In contrast to the full SSA verifier, CFG
++// verification checks terminators, branches and instruction structure but not
++// typed def-use/dominance; callers choose the contract they need.
++class cfg_artifact {
++    source_snapshot source_;
++    fir::ControlFlowGraph graph_;
++    cfg_records records_;
++    cfg_artifact(source_snapshot s,fir::ControlFlowGraph g,cfg_records r)
++        :source_(std::move(s)),graph_(std::move(g)),records_(std::move(r)) {}
++    friend cfg_artifact verify_cfg(source_snapshot,fir::ControlFlowGraph,const cfg_contracts&,export_policy);
++public:
++    const fir::ControlFlowGraph& graph() const noexcept {return graph_;}
++    const source_snapshot& source() const noexcept {return source_;}
++    const cfg_records& records() const noexcept {return records_;}
++    sh_semantic_state semantic_status() const noexcept {return source_.semantic_status();}
++};
++
++inline cfg_artifact verify_cfg(source_snapshot source,fir::ControlFlowGraph cfg,
++                               const cfg_contracts& contracts,
++                               export_policy policy=export_policy::checked) {
++    source.require(policy);
++    auto records=ir_detail::verify_cfg_metadata(cfg,source,contracts);
++    ir_detail::require_graph(cfg.verify());
++    return cfg_artifact(std::move(source),std::move(cfg),std::move(records));
++}
++
++class ssa_artifact {
++    source_snapshot source_;
++    fir::SimpleSSAGraph graph_;
++    cfg_records records_;
++    ssa_artifact(source_snapshot s,fir::SimpleSSAGraph g,cfg_records r)
++        :source_(std::move(s)),graph_(std::move(g)),records_(std::move(r)) {}
++    friend ssa_artifact verify_ssa(source_snapshot,fir::SimpleSSAGraph,const cfg_contracts&,export_policy);
++public:
++    const fir::SimpleSSAGraph& graph() const noexcept {return graph_;}
++    const source_snapshot& source() const noexcept {return source_;}
++    const cfg_records& records() const noexcept {return records_;}
++    sh_semantic_state semantic_status() const noexcept {return source_.semantic_status();}
++};
++
++// Unlike MLVM's current flat text subset, this interface can represent
++// control flow, phis and dominance using the actual Firestone LibIR verifier.
++// No native machine code generation and no invented MLVM region syntax.
++inline ssa_artifact verify_ssa(source_snapshot source,fir::SimpleSSAGraph ssa,
++                               const cfg_contracts& contracts,
++                               export_policy policy=export_policy::checked) {
++    source.require(policy);
++    if (ssa.value_count()>32768) throw error("frontend SSA value limit");
++    auto records=ir_detail::verify_cfg_metadata(ssa.cfg(),source,contracts);
++    ir_detail::require_graph(ssa.verify());
++    return ssa_artifact(std::move(source),std::move(ssa),std::move(records));
++}
++} // namespace shiba30::frontend_ir
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/frontend_ir.hpp b/cornerstone/Shiba30/SDK/include/shiba30/frontend_ir.hpp
+index 8540a2f9f246d5be916b44583fa524a97c9c21a9..58786fb18e988c3eb3b76cb5b255246895d2924b 100644
+--- a/cornerstone/Shiba30/SDK/include/shiba30/frontend_ir.hpp
++++ b/cornerstone/Shiba30/SDK/include/shiba30/frontend_ir.hpp
+@@ -3,6 +3,7 @@
+ // Optional, language-neutral export SDK. This header requires Firestone and
+ // the MLVM dialect/syntax libraries; neither exports native machine code.
+ #include <shiba30/sdk.hpp>
++#include <shiba30_ir.h>
+ #include <libfront/ASTVerifier.hpp>
+ #include <libfront/ASTSerializer.hpp>
+ #include <libir/SimpleSSAGraph.hpp>
+@@ -28,12 +29,30 @@ namespace shiba30::frontend_ir {
+ namespace front = ::firestone::front;
+ namespace fir = ::firestone::ir;
+ 
++// Structural validation is not a language-semantic proof. Consumers may
++// inspect explicitly unchecked products but a checked lowering requires the
++// current semantic provider to report CHECKED.
++enum class export_policy { structural_only, require_checked, checked=require_checked };
++inline void enforce(export_policy policy, sh_semantic_state state) {
++    if (policy == export_policy::require_checked && state != SH_SEMANTIC_CHECKED)
++        throw error(std::string("frontend IR requires checked semantics; current status is ") +
++                    sh_semantic_state_name(state));
++    if (policy != export_policy::require_checked && policy != export_policy::structural_only)
++        throw error("invalid frontend IR export policy");
++}
++struct physical_interval { size_t begin=0, end=0;
++    friend bool operator==(const physical_interval&,const physical_interval&) = default; };
++
++
+ struct source_span {
+     sh_id node = SH_NONE;
+     std::string prepared_file;
+     size_t begin = 0, end = 0;
+     std::string logical_file;
+     size_t logical_line = 0;
++    // Exact interval in the original input to sh_compile, when available.
++    // Not a location in an included file and not a guessed source edit.
++    std::optional<physical_interval> original;
+     friend bool operator==(const source_span&, const source_span&) = default;
+ };
+ 
+@@ -60,6 +79,7 @@ struct provenance {
+ class source_snapshot {
+     const sh_context* context_ = nullptr; // identity only; never dereferenced
+     uint64_t revision_ = 0;
++    sh_semantic_state status_ = SH_SEMANTIC_NOT_RUN;
+     std::string prepared_;
+     std::map<sh_id, source_span> spans_;
+     source_snapshot() = default;
+@@ -68,6 +88,9 @@ class source_snapshot {
+ public:
+     const std::string& prepared() const noexcept { return prepared_; }
+     uint64_t revision() const noexcept { return revision_; }
++    sh_semantic_state semantic_status() const noexcept { return status_; }
++    bool semantics_checked() const noexcept { return status_ == SH_SEMANTIC_CHECKED; }
++    void require(export_policy policy) const { enforce(policy,status_); }
+     const std::map<sh_id, source_span>& spans() const noexcept { return spans_; }
+     provenance resolve(origin from) const {
+         if (from.node == SH_NONE) {
+@@ -83,7 +106,8 @@ public:
+     // back requires that the originating context remain alive, with the
+     // same translation revision.
+     bool current(const sh_context* c) const {
+-        if (!c || c != context_ || sh_semantic_revision(c) != revision_) return false;
++        if (!c || c != context_ || sh_semantic_revision(c) != revision_ ||
++            sh_semantic_status(c) != status_) return false;
+         size_t length = 0;
+         const char* text = sh_source(c, &length);
+         if ((!text && length) || length != prepared_.size()) return false;
+@@ -116,6 +140,7 @@ public:
+         checked_ast out;
+         out.source_.context_ = c;
+         out.source_.revision_ = sh_semantic_revision(c);
++        out.source_.status_ = sh_semantic_status(c);
+         size_t size = 0;
+         const char* input = sh_source(c, &size);
+         if ((!input && size) || size > 64u * 1024u * 1024u)
+@@ -141,13 +166,22 @@ public:
+                              (n.text ? std::char_traits<char>::length(n.text) : 0);
+             if (payload_bytes > 64u * 1024u * 1024u)
+                 throw error("AST export payload budget exceeded");
+-            source_span span{id, prepared_file, n.begin, n.end, {}, 0};
++            source_span span{id, prepared_file, n.begin, n.end, {}, 0, std::nullopt};
++            size_t original_begin=0,original_end=0;
++            if (sh_source_span(c,n.begin,n.end,&original_begin,&original_end))
++                span.original=physical_interval{original_begin,original_end};
+             const char* logical = nullptr; size_t line = 0;
+             if (sh_location(c, n.begin, &logical, &line) && logical) {
+                 span.logical_file = logical; span.logical_line = line;
+             }
+             out.source_.spans_.emplace(id, span);
+-            front::Tags tags{{"shiba30.id", std::to_string(id)}};
++            front::Tags tags{{"shiba30.id", std::to_string(id)},
++                            {"shiba30.semantic_status", sh_semantic_state_name(out.source_.status_)},
++                            {"shiba30.semantic_revision", std::to_string(out.source_.revision_)}};
++            if (span.original) {
++                tags["shiba30.original_begin"]=std::to_string(span.original->begin);
++                tags["shiba30.original_end"]=std::to_string(span.original->end);
++            }
+             if (!span.logical_file.empty()) {
+                 tags["shiba30.logical_file"] = span.logical_file;
+                 tags["shiba30.logical_line"] = std::to_string(span.logical_line);
+@@ -318,8 +352,10 @@ struct operation {
+ 
+ class verified_module;
+ inline verified_module verify_mlvm_text(const dialect_registry&, std::string, source_snapshot,
+-                                        const std::vector<origin>&);
+-inline verified_module export_mlvm(const dialect_registry&, const std::vector<operation>&, source_snapshot);
++                                        const std::vector<origin>&,
++                                        export_policy=export_policy::structural_only);
++inline verified_module export_mlvm(const dialect_registry&, const std::vector<operation>&, source_snapshot,
++                                   export_policy=export_policy::structural_only);
+ 
+ struct operation_record {
+     mlvm::syntax::Operation ir;
+@@ -333,15 +369,19 @@ class verified_module {
+     verified_module(std::string t,source_snapshot s,std::vector<operation_record> ops)
+         : text_(std::move(t)),source_(std::move(s)),operations_(std::move(ops)) {}
+     friend verified_module verify_mlvm_text(const dialect_registry&, std::string, source_snapshot,
+-                                            const std::vector<origin>&);
++                                            const std::vector<origin>&, export_policy);
+ public:
+     const std::string& text() const noexcept {return text_;}
+     const source_snapshot& source() const noexcept {return source_;}
+     const std::vector<operation_record>& operations() const noexcept {return operations_;}
++    sh_semantic_state semantic_status() const noexcept {return source_.semantic_status();}
++    bool semantics_checked() const noexcept {return source_.semantics_checked();}
+ };
+ 
+ inline verified_module verify_mlvm_text(const dialect_registry& registry, std::string text,
+-                                        source_snapshot source, const std::vector<origin>& origins) {
++                                        source_snapshot source, const std::vector<origin>& origins,
++                                        export_policy policy) {
++    source.require(policy);
+     constexpr size_t max_text=2*1024*1024;
+     if (text.size()>max_text || origins.size()>4096 || text.find('\0')!=std::string::npos)
+         throw error("MLVM export size limit");
+@@ -366,7 +406,8 @@ inline verified_module verify_mlvm_text(const dialect_registry& registry, std::s
+ }
+ 
+ inline verified_module export_mlvm(const dialect_registry& registry, const std::vector<operation>& ops,
+-                                   source_snapshot source) {
++                                   source_snapshot source, export_policy policy) {
++    source.require(policy);
+     using namespace ir_detail;
+     if (ops.size()>4096) throw error("MLVM operation limit");
+     std::string text="module {\n";
+@@ -393,7 +434,7 @@ inline verified_module export_mlvm(const dialect_registry& registry, const std::
+     text+="}\n";
+     // Independently parse actual emitted MLVM text using Tria and MLVM,
+     // including explicit type signatures, unique SSA definitions and uses.
+-    return verify_mlvm_text(registry,std::move(text),std::move(source),origins);
++    return verify_mlvm_text(registry,std::move(text),std::move(source),origins,policy);
+ }
+ 
+ struct firestone_export {
+@@ -409,7 +450,9 @@ struct firestone_export {
+ // A separately verified scalar HIR->LibIR export. Unknown custom operations,
+ // regions, calls, parameters and memory are deliberately rejected. Use a
+ // separate dialect-specific adapter for them instead of inventing semantics.
+-inline firestone_export export_firestone(const verified_module& input) {
++inline firestone_export export_firestone(const verified_module& input,
++                                         export_policy policy=export_policy::structural_only) {
++    input.source().require(policy);
+     firestone_export out{{},{},{},input.source()};
+     auto block=out.graph.cfg().create_block("entry");
+     std::map<std::string,fir::ValueId> defs;
+@@ -463,7 +506,9 @@ inline firestone_export export_firestone(const verified_module& input) {
+ // Instruction text includes the typed operation plus an effects comment.
+ // Edges go from operation to defining operand operation (as existing SH_ADAPT).
+ // The independently usable, canonical MLVM module is available as text().
+-inline void publish_graph(sh_context* ctx, const verified_module& module) {
++inline void publish_graph(sh_context* ctx, const verified_module& module,
++                          export_policy policy=export_policy::structural_only) {
++    module.source().require(policy);
+     if (!module.source().current(ctx)) throw error("stale or foreign MLVM export");
+     struct instruction {std::string name,text;sh_id origin;};
+     std::vector<instruction> instructions;
+@@ -492,6 +537,19 @@ inline void publish_graph(sh_context* ctx, const verified_module& module) {
+             sh_edge n{e.from,e.to,e.name.c_str()};
+             if (!sh_connect(ctx,&n)) throw error("IR edge emission failed");
+         }
++        // Copy metadata through the native ABI, not by guessing from text.
++        // Reserve stable storage for all borrowed pointers before the call.
++        std::vector<std::vector<const char*>> effect_names(module.operations().size());
++        std::vector<sh_ir_annotation> annotations;
++        annotations.reserve(module.operations().size());
++        for (size_t j=0;j<module.operations().size();++j) {
++            const auto& row=module.operations()[j];
++            for (const auto& effect:row.effects) effect_names[j].push_back(effect.c_str());
++            annotations.push_back({effect_names[j].data(),effect_names[j].size(),
++                row.source.source.node==SH_NONE?row.source.source.reason.c_str():nullptr});
++        }
++        if (!sh_ir_mark_verified(ctx,"mlvm-flat-ssa",annotations.data(),annotations.size()))
++            throw error("IR verification metadata publication failed");
+     } catch (...) {
+         sh_clear_ir(ctx); throw;
+     }
+@@ -502,15 +560,20 @@ inline void publish_graph(sh_context* ctx, const verified_module& module) {
+ // the registered context can compile. No implicit C type policy is assumed.
+ class graph_adapter {
+     std::function<verified_module(const sh_context*)> lower_;
++    export_policy policy_;
+     static int invoke(sh_context* ctx,void* opaque) noexcept {
+         return shiba30::detail::protect(ctx,[&]{
+             const auto& self=*static_cast<const graph_adapter*>(opaque);
+-            publish_graph(ctx,self.lower_(ctx));
++            // Fail before executing user lowering if semantic checking was
++            // skipped or incomplete, unless inspection was explicitly selected.
++            enforce(self.policy_,sh_semantic_status(ctx));
++            publish_graph(ctx,self.lower_(ctx),self.policy_);
+         });
+     }
+ public:
+     using lowering = std::function<verified_module(const sh_context*)>;
+-    explicit graph_adapter(lowering f):lower_(std::move(f)) {
++    explicit graph_adapter(lowering f, export_policy policy=export_policy::require_checked)
++        :lower_(std::move(f)),policy_(policy) {
+         if (!lower_) throw error("empty MLVM lowering service");
+     }
+     graph_adapter(const graph_adapter&)=delete;
+diff --git a/cornerstone/Shiba30/include/shiba30_ir.h b/cornerstone/Shiba30/include/shiba30_ir.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..0760c3a575c5bcca237e97d84cf3db6b78a95ffd
+--- /dev/null
++++ b/cornerstone/Shiba30/include/shiba30_ir.h
+@@ -0,0 +1,33 @@
++#ifndef SHIBA30_IR_H
++#define SHIBA30_IR_H
++#include "shiba30.h"
++#include "shiba30_semantic.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* A trusted IR adapter attaches annotations after it has structurally
++ * verified all emitted instructions and edges. These are assertions by that
++ * adapter, not proofs supplied or checked by the C ABI itself. The Shiba30
++ * MLVM adapter, for example, independently parses and verifies MLVM before
++ * calling this function. Ordinary sh_emit/sh_connect/AST edits invalidate
++ * this mark. Copies are owned by the context until the next mutation/reset.
++ * The semantic state is captured independently of the verification mark. */
++typedef struct {
++    const char *const *effects; /* explicit nonempty effect set */
++    size_t effect_count;
++    const char *synthetic_reason; /* required iff origin == SH_NONE */
++} sh_ir_annotation;
++
++int sh_ir_mark_verified(sh_context *, const char *contract,
++                        const sh_ir_annotation *, size_t count);
++/* NULL means no current structural verification assertion. */
++const char *sh_ir_verification(const sh_context *);
++/* Stable names for semantic states in serialized frontend products. */
++const char *sh_semantic_state_name(sh_semantic_state);
++
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/cornerstone/Shiba30/src/core.cpp b/cornerstone/Shiba30/src/core.cpp
+index 065c8fc8d1d4f11b2da68619384db7d5ea39eb42..bc5a3b7e2d3b186c245b025709898017b6048221 100644
+--- a/cornerstone/Shiba30/src/core.cpp
++++ b/cornerstone/Shiba30/src/core.cpp
+@@ -502,6 +502,7 @@ int sh_clear_ir(sh_context *c) {
+     if (!c) return 0;
+     c->ir.clear();
+     c->edges.clear();
++    c->invalidateIRVerification();
+     return 1;
+ }
+ sh_id sh_emit(sh_context *c, const sh_instruction *p) {
+@@ -513,6 +514,7 @@ sh_id sh_emit(sh_context *c, const sh_instruction *p) {
+                         c->ir.size() < 2000000,
+                     "invalid instruction");
+             c->ir.push_back({p->op, p->text ? p->text : "", p->origin});
++            c->invalidateIRVerification();
+             id = c->ir.size() - 1;
+         });
+     return id;
+@@ -522,6 +524,7 @@ int sh_connect(sh_context *c, const sh_edge *p) {
+         require(p && p->from < c->ir.size() && p->to < c->ir.size() && p->relation && *p->relation,
+                 "invalid IR edge");
+         c->edges.push_back({p->from, p->to, p->relation});
++        c->invalidateIRVerification();
+     });
+ }
+ size_t sh_instruction_count(const sh_context *c) {
+diff --git a/cornerstone/Shiba30/src/internal.hpp b/cornerstone/Shiba30/src/internal.hpp
+index c4a6172cf5e381cba0e11395bebfc2c3117bb763..d223273498c1b46fda8d9eaadcba0741c69596cc 100644
+--- a/cornerstone/Shiba30/src/internal.hpp
++++ b/cornerstone/Shiba30/src/internal.hpp
+@@ -93,6 +93,7 @@ struct sh_context {
+     ShibaDiagnostics diagnostics;
+     std::shared_ptr<ShibaRepairState> repairState;
+     void invalidateSemantics() noexcept {
++        invalidateIRVerification();
+         ++semanticRevision;
+         if (semanticState != SH_SEMANTIC_NOT_RUN) semanticState = SH_SEMANTIC_STALE;
+     }
+@@ -117,6 +118,17 @@ struct sh_context {
+     Tree trees[2];
+     std::map<sh_id, std::pair<sh_slot, string>> extensionNodes;
+     std::deque<Insn> ir;
++    // Trusted adapter annotation; invalidated by every native IR/AST edit.
++    string irVerification;
++    uint64_t irVerificationRevision = 0;
++    sh_semantic_state irVerificationStatus = SH_SEMANTIC_NOT_RUN;
++    vector<vector<string>> irEffects;
++    vector<string> irSyntheticOrigins;
++    void invalidateIRVerification() noexcept {
++        irVerification.clear();
++        irEffects.clear();
++        irSyntheticOrigins.clear();
++    }
+     std::deque<Edge> edges;
+     std::deque<Pragma> pragmas;
+     struct Origin {
+diff --git a/cornerstone/Shiba30/src/render.cpp b/cornerstone/Shiba30/src/render.cpp
+index 91c8bf79817d9256b371e41dd03e41b47770621a..3865bd0bed41567f59298507437f355d3cb5379e 100644
+--- a/cornerstone/Shiba30/src/render.cpp
++++ b/cornerstone/Shiba30/src/render.cpp
+@@ -1,4 +1,5 @@
+ #include "internal.hpp"
++#include "shiba30_ir.h"
+ #include "mulib-xml.h"
+ #include "mulib-utf8.h"
+ #include <nlohmann/json.hpp>
+@@ -241,6 +242,69 @@ int stream_xml(const char *xml, size_t size, sh_event emit, void *user) {
+     return stream_xtas(xml, size, EventCallback::send, &callback);
+ }
+ 
++extern "C" const char *sh_semantic_state_name(sh_semantic_state status) {
++    switch (status) {
++    case SH_SEMANTIC_NOT_RUN: return "not-run";
++    case SH_SEMANTIC_CHECKED: return "checked";
++    case SH_SEMANTIC_INVALID: return "invalid";
++    case SH_SEMANTIC_INCOMPLETE: return "incomplete";
++    case SH_SEMANTIC_STALE: return "stale";
++    }
++    return "unknown";
++}
++
++extern "C" const char *sh_ir_verification(const sh_context *c) {
++    return c && !c->irVerification.empty() &&
++           c->irVerificationRevision == c->semanticRevision &&
++           c->irVerificationStatus == c->semanticState &&
++           c->irEffects.size() == c->ir.size() &&
++           c->irSyntheticOrigins.size() == c->ir.size()
++        ? c->irVerification.c_str() : nullptr;
++}
++
++extern "C" int sh_ir_mark_verified(sh_context *c, const char *contract,
++                                    const sh_ir_annotation *rows, size_t count) {
++    return c && c->protect([&]{
++        require(contract && (string_view(contract) == "mlvm-flat-ssa" ||
++                            string_view(contract) == "firestone-ssa"),
++                "unsupported IR verification contract");
++        require(count == c->ir.size() && count <= 4096 && (count == 0 || rows),
++                "IR verification metadata count mismatch");
++        vector<vector<string>> effects;
++        vector<string> synthetic;
++        effects.reserve(count);
++        synthetic.reserve(count);
++        for (size_t i=0;i<count;++i) {
++            const auto& row=rows[i];
++            require(row.effects && row.effect_count && row.effect_count <= 64,
++                    "IR verification requires explicit effects");
++            vector<string> es;
++            for (size_t j=0;j<row.effect_count;++j) {
++                require(row.effects[j] && *row.effects[j] && std::strlen(row.effects[j]) <= 1024,
++                        "invalid IR effect metadata");
++                string e=row.effects[j];
++                require(std::find(es.begin(),es.end(),e)==es.end(), "duplicate IR effect");
++                es.push_back(std::move(e));
++            }
++            require(es.size()==1 || std::find(es.begin(),es.end(),"pure")==es.end(),
++                    "pure must be the sole IR effect");
++            effects.push_back(std::move(es));
++            const string why=row.synthetic_reason?row.synthetic_reason:"";
++            require(why.size()<=4096 &&
++                    (c->ir[i].origin==SH_NONE ? !why.empty() : why.empty()),
++                    "invalid IR provenance reason");
++            synthetic.push_back(why);
++        }
++        // Transactional commit: a failed annotation leaves the old one intact.
++        string label=contract;
++        c->irEffects.swap(effects);
++        c->irSyntheticOrigins.swap(synthetic);
++        c->irVerification.swap(label);
++        c->irVerificationRevision=c->semanticRevision;
++        c->irVerificationStatus=c->semanticState;
++    });
++}
++
+ void sh_context::render() {
+     Json doc = {{"target", target}, {"file", file}, {"pragmas", Json::array()}};
+     for (auto &p : pragmas)
+@@ -266,9 +330,37 @@ void sh_context::render() {
+                              {"end", n.end},
+                              {"children", n.children}});
+     } else if (target == "linear" || target == "graph") {
++        const char* contract=sh_ir_verification(this);
++        doc["semantic_status"]=sh_semantic_state_name(semanticState);
++        // Keep uint64 revision exact across BSON/JSON consumers.
++        doc["semantic_revision"]=std::to_string(semanticRevision);
++        doc["ir_verification"]={{"structural",contract!=nullptr},
++                                {"contract",contract?Json(contract):Json(nullptr)},
++                                {"semantic_checked",semanticState==SH_SEMANTIC_CHECKED}};
+         auto &instructions = doc["instructions"] = Json::array();
+-        for (auto &n : ir)
+-            instructions.push_back({{"op", n.op}, {"text", n.text}, {"origin", n.origin}});
++        for (size_t index=0;index<ir.size();++index) {
++            const auto& n=ir[index];
++            Json record={{"op",n.op},{"text",n.text},{"origin",n.origin}};
++            if (contract) record["effects"]=irEffects[index];
++            if (n.origin==SH_NONE) {
++                record["provenance"]={{"kind","synthetic-or-unspecified"}};
++                if (contract) record["provenance"]={{"kind","synthetic"},
++                                                   {"reason",irSyntheticOrigins[index]}};
++            } else if (n.origin<tree.nodes.size()) {
++                const auto& node=tree.nodes[n.origin];
++                Json p={{"kind","ast-node"},{"node",n.origin},{"prepared_file",file},
++                        {"begin",node.begin},{"end",node.end}};
++                const char* logical=nullptr; size_t line=0,begin=0,end=0;
++                if (sh_location(this,node.begin,&logical,&line) && logical) {
++                    p["logical_file"]=logical; p["logical_line"]=line;
++                }
++                if (sh_source_span(this,node.begin,node.end,&begin,&end)) {
++                    p["original_input_begin"]=begin; p["original_input_end"]=end;
++                }
++                record["provenance"]=std::move(p);
++            } else record["provenance"]={{"kind","unavailable"}};
++            instructions.push_back(std::move(record));
++        }
+         if (target == "graph") {
+             auto &relations = doc["edges"] = Json::array();
+             for (auto &e : edges)
+diff --git a/cornerstone/Shiba30/src/semantic.cpp b/cornerstone/Shiba30/src/semantic.cpp
+index 27d09e8321d1d23d36f10691c4cee2b4830e4cb6..b34d646cb39c832dfbcea9755402657653a9537e 100644
+--- a/cornerstone/Shiba30/src/semantic.cpp
++++ b/cornerstone/Shiba30/src/semantic.cpp
+@@ -28,6 +28,7 @@ bool valid_state(sh_semantic_state v) {
+ }
+ 
+ void sh_context::resetSemantics() {
++    invalidateIRVerification();
+     auto alignmentPolicy = semanticFacts.abiAlignments;
+     semanticFacts = {};
+     semanticFacts.target = semanticTarget;
+diff --git a/cornerstone/Shiba30/tests/frontend_ir.cpp b/cornerstone/Shiba30/tests/frontend_ir.cpp
+index 1e04a8368cd1605f6061125c842adaf5e186f173..52ff40987bf95a5c163e6a1925770a4112b2d93a 100644
+--- a/cornerstone/Shiba30/tests/frontend_ir.cpp
++++ b/cornerstone/Shiba30/tests/frontend_ir.cpp
+@@ -1,4 +1,5 @@
+ #include <shiba30/frontend_ir.hpp>
++#include <shiba30/frontend_cfg.hpp>
+ #include <shiba30/frontend.hpp>
+ #include <libfront/ASTDeserializer.hpp>
+ 
+@@ -71,13 +72,23 @@ int main() {
+         CHECK(sh_register(context.get(),SH_LANGUAGE,"product",parse_product,nullptr));
+         CHECK(sh_set_language(context.get(),"product"));
+         CHECK(sh_set_semantic_analysis(context.get(),0));
+-        si::graph_adapter adapter(lower);
++        si::graph_adapter adapter(lower,si::export_policy::structural_only);
+         CHECK(adapter.install(context.get()));
+         sh_options opt{};
+         opt.target="graph";opt.format="json";opt.sink="memory";opt.no_preprocess=1;opt.no_scripts=1;
+         if (!sh_compile(context.get(),"6x7",3,"sample.product",&opt)) throw std::runtime_error(sh_error(context.get()));
+         CHECK(sh_instruction_count(context.get())==4);
+         CHECK(sh_edge_count(context.get())==3);
++        CHECK(std::string(sh_ir_verification(context.get()))=="mlvm-flat-ssa");
++        size_t graph_size=0;
++        auto graph_bytes=static_cast<const char*>(sh_output(context.get(),&graph_size));
++        std::string graph_json(graph_bytes,graph_size);
++        CHECK(graph_json.find("\"semantic_status\":\"not-run\"")!=std::string::npos);
++        CHECK(graph_json.find("\"semantic_checked\":false")!=std::string::npos);
++        CHECK(graph_json.find("\"contract\":\"mlvm-flat-ssa\"")!=std::string::npos);
++        CHECK(graph_json.find("\"effects\":[\"pure\"]")!=std::string::npos);
++        CHECK(graph_json.find("\"reason\":\"frontend result\"")!=std::string::npos);
++
+         sh_instruction i{};
+         CHECK(sh_instruction_at(context.get(),2,&i));
+         CHECK(std::string(i.op)=="shiba.i64_mul_wrap");
+@@ -90,6 +101,10 @@ int main() {
+         CHECK(tree.source().prepared()=="6x7");
+         CHECK(tree.source().spans().size()==3);
+         CHECK(tree.source().current(context.get()));
++        CHECK(tree.source().semantic_status()==SH_SEMANTIC_NOT_RUN);
++        CHECK(!tree.source().semantics_checked());
++        reject([&]{tree.source().require(si::export_policy::checked);});
++
+         // Actual LibFront LF1 round trip, preserving tags, kinds and spans.
+         const auto serialized=tree.serialize();
+         CHECK(serialized.starts_with("LF1:"));
+@@ -200,7 +215,7 @@ int main() {
+         }});
+         sfp::service adapter_service{"product.mlvm",sfp::role::lowering,{"product.parser"}};
+         adapter_service.install_scoped=[](sh_context* c,sfp::lifetime& owner){
+-            return owner.make<si::graph_adapter>(lower)->install(c);
++            return owner.make<si::graph_adapter>(lower,si::export_policy::structural_only)->install(c);
+         };
+         profiles.add_service(std::move(adapter_service));
+         sfp::profile product;
+@@ -218,6 +233,90 @@ int main() {
+         CHECK(profile_tree.source().prepared()=="3x4");
+         CHECK(!profiles.compile("product","invalid","bad.product",graph));
+ 
++        // A strict graph service refuses both disabled and incomplete
++        // language semantics before calling the language lowering function.
++        holder strict(sh_new(),sh_free);
++        CHECK(sh_register(strict.get(),SH_LANGUAGE,"product",parse_product,nullptr));
++        CHECK(sh_set_language(strict.get(),"product"));
++        sh_semantic_state status=SH_SEMANTIC_INCOMPLETE;
++        CHECK(sh_semantic_register(strict.get(),"model",[](sh_context*,void* user){
++            return *static_cast<sh_semantic_state*>(user);
++        },&status));
++        CHECK(sh_semantic_select(strict.get(),"model"));
++        bool called=false;
++        si::graph_adapter checked_adapter([&](const sh_context* c){
++            called=true; return lower(c);
++        });
++        CHECK(checked_adapter.install(strict.get()));
++        CHECK(!sh_compile(strict.get(),"1x2",3,"incomplete", &opt));
++        CHECK(!called);
++        CHECK(sh_set_semantic_analysis(strict.get(),0));
++        CHECK(!sh_compile(strict.get(),"1x2",3,"not-run",&opt));
++        CHECK(!called);
++        CHECK(sh_set_semantic_analysis(strict.get(),1));
++        status=SH_SEMANTIC_CHECKED;
++        CHECK(sh_compile(strict.get(),"1x2",3,"checked",&opt));
++        CHECK(called);
++        CHECK(sh_semantic_status(strict.get())==SH_SEMANTIC_CHECKED);
++        CHECK(std::string(sh_ir_verification(strict.get()))=="mlvm-flat-ssa");
++        auto checked_source=si::export_ast(strict.get(),product_contract()).source();
++        CHECK(checked_source.semantics_checked());
++        CHECK(si::export_mlvm(registry, {
++            {"shiba.i64_const",{"%x"},{},{"3"},synthetic}
++        },checked_source,si::export_policy::checked).semantics_checked());
++
++        // Independent, language-defined HIR type/effect/payload contracts.
++        std::vector<si::hir_contract> hschema{
++            {{"test.const",{},"test.i64",{"pure"}},[](std::string_view t){return t=="3";}},
++            {{"test.write",{"test.i64"},std::nullopt,{"write"}},{}}
++        };
++        std::vector<si::hir_operation> hops{
++            {"test.const",{},"3",synthetic},
++            {"test.write",{0},"",synthetic}
++        };
++        auto hir=si::verify_hir(checked_source,hschema,hops);
++        CHECK(hir.records()[0].signature.result=="test.i64");
++        CHECK(!hir.records()[1].signature.result);
++        CHECK(hir.semantic_status()==SH_SEMANTIC_CHECKED);
++        reject([&]{auto bad=hops;bad[1].inputs={1};si::verify_hir(checked_source,hschema,bad);});
++        reject([&]{auto bad=hops;bad[0].payload="oops";si::verify_hir(checked_source,hschema,bad);});
++        reject([&]{auto bad=hschema;bad[1].signature.operands={"test.bool"};si::verify_hir(checked_source,bad,hops);});
++
++        // True multi-block SSA product, independent of MLVM flat text.
++        si::fir::SimpleSSAGraph cfg;
++        auto entry=cfg.cfg().create_block("entry"), left=cfg.cfg().create_block("left");
++        auto right=cfg.cfg().create_block("right"), merge=cfg.cfg().create_block("merge");
++        auto cond=cfg.parameter(si::fir::Type::boolean());
++        auto ty=si::fir::Type::integer(64);
++        cfg.cfg().branch(entry,si::fir::Operand::ref(cond),left,right);
++        auto x=cfg.define(left,si::fir::Opcode::Constant,ty,{si::fir::Operand::constant(7,ty)});
++        cfg.cfg().jump(left,merge);
++        auto y=cfg.define(right,si::fir::Opcode::Constant,ty,{si::fir::Operand::constant(9,ty)});
++        cfg.cfg().jump(right,merge);
++        auto phi=cfg.phi(merge,ty,{{left,si::fir::Operand::ref(x)},{right,si::fir::Operand::ref(y)}});
++        cfg.cfg().return_value(merge,si::fir::Operand::ref(phi));
++        si::cfg_contracts contracts;
++        for(auto block:cfg.cfg().blocks()){
++            const auto& ins=cfg.cfg().block(block).instructions;
++            for(size_t n=0;n<ins.size();++n)
++                contracts.emplace(si::instruction_position{block,n},
++                    si::instruction_contract{synthetic,{si::fir::is_terminator(ins[n].opcode)?"control":"pure"}});
++        }
++        auto cfg_art=si::verify_cfg(checked_source,cfg.cfg(),contracts);
++        CHECK(cfg_art.graph().successors(entry).size()==2);
++        auto ssa_art=si::verify_ssa(checked_source,cfg,contracts);
++        CHECK(ssa_art.graph().verify().empty());
++        CHECK(ssa_art.records().size()==7);
++        reject([&]{auto missing=contracts;missing.erase({entry,0});si::verify_ssa(checked_source,cfg,missing);});
++        reject([&]{auto bad=contracts;bad[{entry,0}].effects={"pure"};si::verify_ssa(checked_source,cfg,bad);});
++        reject([&]{auto bad=cfg;bad.reserve_value(ty);si::verify_ssa(checked_source,bad,contracts);});
++
++        // Mutations invalidate a previous MLVM structural assertion.
++        sh_instruction extra{"foreign","edited",SH_NONE};
++        CHECK(sh_emit(strict.get(),&extra)!=SH_NONE);
++        CHECK(!sh_ir_verification(strict.get()));
++        CHECK(sh_set_semantic_analysis(strict.get(),0));
++        CHECK(!checked_source.current(strict.get()));
+         std::cout<<"Shiba30 verified frontend IR adapters passed\n";
+         return 0;
+     } catch (const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
+-- 
+2.56.1
+

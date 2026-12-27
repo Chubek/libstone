@@ -35,6 +35,18 @@ typedef struct {
 
 int sh_semantic_set_target(sh_context *, const sh_semantic_target *);
 int sh_semantic_get_target(const sh_context *, sh_semantic_target *);
+/* Optional ABI alignment values in target C bytes. Zero means unknown. A
+ * fresh host context starts with its actual host ABI values. Setting a
+ * target width profile clears the alignment policy; use this call afterwards
+ * to supply that target's alignments explicitly. Existing ABI is unchanged. */
+typedef struct {
+    size_t bool_alignment, short_alignment, int_alignment, long_alignment,
+           long_long_alignment, data_pointer_alignment, function_pointer_alignment,
+           float_alignment, double_alignment, long_double_alignment;
+} sh_semantic_alignments;
+int sh_semantic_set_alignments(sh_context *, const sh_semantic_alignments *);
+int sh_semantic_get_alignments(const sh_context *, sh_semantic_alignments *);
+
 /* Register named model and select it; "c23" is built in and reserved.
  * Registration and selection are context configuration; user pointers are
  * borrowed for as long as registered. A selected model enables analysis. */

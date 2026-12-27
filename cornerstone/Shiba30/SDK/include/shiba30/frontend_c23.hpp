@@ -8,6 +8,8 @@ namespace shiba30::frontend {
 // semantics into a second implementation. The combined native bind/types slot
 // is intentionally presented as a single service; replacing it is explicit.
 inline void install_c23(registry& r) {
+    if (!sh_has_capability("language.c23"))
+        throw profile_error("C23 frontend unavailable in this build");
     r.add_service({"c23.preprocessor", role::preprocessor, {},
         [](sh_context* c) { return sh_set_preparer(c, "c23"); }});
     r.add_service({"c23.parser", role::parser, {},

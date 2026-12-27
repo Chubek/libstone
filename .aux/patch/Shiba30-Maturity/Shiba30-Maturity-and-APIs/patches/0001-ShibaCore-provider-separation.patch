@@ -1,0 +1,1076 @@
+From 1b028669d642d817407152bdf9ccce387d41319f Mon Sep 17 00:00:00 2001
+From: Shiba30 SDK <shiba30@example.invalid>
+Date: Sun, 27 Dec 2026 08:52:11 +0200
+Subject: [PATCH 01/10] Separate ShibaCore from optional C23 and runtime
+ providers
+
+---
+ cornerstone/Shiba30/CMakeLists.txt            | 136 ++++++++++++++----
+ cornerstone/Shiba30/CORE-FEATURES.md          |  40 ++++++
+ cornerstone/Shiba30/Providers/CMakeLists.txt  |   9 +-
+ .../Providers/Process/process_disabled.cpp    |   8 ++
+ .../Shiba30/SDK/include/shiba30/frontend.hpp  |   2 +-
+ .../SDK/include/shiba30/frontend_c23.hpp      |   2 +
+ .../SDK/include/shiba30/frontend_core.hpp     |  11 +-
+ .../Shiba30/cmake/Shiba30Config.cmake.in      |   7 +
+ .../Shiba30/include/shiba30_features.h        |  25 ++++
+ cornerstone/Shiba30/src/attribute.cpp         |  10 ++
+ cornerstone/Shiba30/src/c23_disabled.cpp      |  18 +++
+ cornerstone/Shiba30/src/core.cpp              |  40 +++++-
+ cornerstone/Shiba30/src/features.cpp          |  27 ++++
+ cornerstone/Shiba30/src/lua_disabled.cpp      |   7 +
+ .../Shiba30/src/lua_library_disabled.cpp      |  20 +++
+ .../Shiba30/src/lua_stage_disabled.cpp        |   5 +
+ cornerstone/Shiba30/src/preprocess.cpp        |  95 +-----------
+ cornerstone/Shiba30/src/semantic.cpp          |  11 +-
+ cornerstone/Shiba30/src/source.cpp            | 103 +++++++++++++
+ cornerstone/Shiba30/src/tcl_disabled.cpp      |   7 +
+ cornerstone/Shiba30/tests/core_features.cpp   |  77 ++++++++++
+ 21 files changed, 525 insertions(+), 135 deletions(-)
+ create mode 100644 cornerstone/Shiba30/CORE-FEATURES.md
+ create mode 100644 cornerstone/Shiba30/Providers/Process/process_disabled.cpp
+ create mode 100644 cornerstone/Shiba30/include/shiba30_features.h
+ create mode 100644 cornerstone/Shiba30/src/c23_disabled.cpp
+ create mode 100644 cornerstone/Shiba30/src/features.cpp
+ create mode 100644 cornerstone/Shiba30/src/lua_disabled.cpp
+ create mode 100644 cornerstone/Shiba30/src/lua_library_disabled.cpp
+ create mode 100644 cornerstone/Shiba30/src/lua_stage_disabled.cpp
+ create mode 100644 cornerstone/Shiba30/src/source.cpp
+ create mode 100644 cornerstone/Shiba30/src/tcl_disabled.cpp
+ create mode 100644 cornerstone/Shiba30/tests/core_features.cpp
+
+diff --git a/cornerstone/Shiba30/CMakeLists.txt b/cornerstone/Shiba30/CMakeLists.txt
+index 0fbcf30d438223f8a06bc55567d41bf712878997..68347ea7655be9ad210c7428be5544e07f7f9e61 100644
+--- a/cornerstone/Shiba30/CMakeLists.txt
++++ b/cornerstone/Shiba30/CMakeLists.txt
+@@ -17,6 +17,22 @@ if(DEFINED LIBSTONE_BUILD_TESTS)
+ endif()
+ option(SHIBA30_BUILD_CLI "Build the shiba command-line tool" "${shiba30_cli_default}")
+ option(SHIBA30_BUILD_TESTS "Build and register Shiba30 tests" "${shiba30_tests_default}")
++option(SHIBA30_ENABLE_C23 "Compile the native C23 parser, preprocessing, and semantic provider" ON)
++option(SHIBA30_ENABLE_LUA "Enable CCAMR Lua scripting" ON)
++option(SHIBA30_ENABLE_TCL "Enable Xtl/Tcl scripting" ON)
++option(SHIBA30_ENABLE_NATIVE_PLUGINS "Enable dynamic native plugins and shards" ON)
++option(SHIBA30_ENABLE_EXTERNAL_PARSERS "Enable external parser process providers" ${UNIX})
++if(SHIBA30_ENABLE_EXTERNAL_PARSERS AND NOT UNIX)
++  message(FATAL_ERROR "External parser providers require POSIX process APIs")
++endif()
++# The original regression programs exercise the full provider configuration.
++# Reduced builds run capability and independent-language smoke tests instead.
++set(shiba30_full_provider_suite ON)
++foreach(feature IN ITEMS C23 LUA TCL NATIVE_PLUGINS EXTERNAL_PARSERS)
++  if(NOT SHIBA30_ENABLE_${feature})
++    set(shiba30_full_provider_suite OFF)
++  endif()
++endforeach()
+ 
+ get_filename_component(shiba30_repo "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+ 
+@@ -27,13 +43,15 @@ function(shiba30_add_xtl)
+   endforeach()
+   add_subdirectory("${shiba30_repo}/headstone/Xtl" xtl EXCLUDE_FROM_ALL)
+ endfunction()
+-if(NOT TARGET Xtl::xtl AND NOT TARGET xtl)
+-  shiba30_add_xtl()
+-endif()
+-if(TARGET Xtl::xtl)
+-  set(shiba30_xtl Xtl::xtl)
+-else()
+-  set(shiba30_xtl xtl)
++if(SHIBA30_ENABLE_TCL)
++  if(NOT TARGET Xtl::xtl AND NOT TARGET xtl)
++    shiba30_add_xtl()
++  endif()
++  if(TARGET Xtl::xtl)
++    set(shiba30_xtl Xtl::xtl)
++  else()
++    set(shiba30_xtl xtl)
++  endif()
+ endif()
+ 
+ function(shiba30_add_dynload)
+@@ -63,17 +81,25 @@ function(shiba30_add_dynload)
+   endif()
+   add_subdirectory("${shiba30_repo}/tourchstone/dynload" dynload EXCLUDE_FROM_ALL)
+ endfunction()
+-if(NOT TARGET Tourchstone::dynload)
++if(SHIBA30_ENABLE_NATIVE_PLUGINS AND NOT TARGET Tourchstone::dynload)
+   shiba30_add_dynload()
+ endif()
+ 
+-add_library(shiba30_lua STATIC src/lua.cpp)
+-add_library(shiba30_tcl STATIC src/tcl.cpp)
++if(SHIBA30_ENABLE_LUA)
++  add_library(shiba30_lua STATIC src/lua.cpp)
++else()
++  add_library(shiba30_lua STATIC src/lua_disabled.cpp)
++endif()
++if(SHIBA30_ENABLE_TCL)
++  add_library(shiba30_tcl STATIC src/tcl.cpp)
++  target_link_libraries(shiba30_tcl PRIVATE ${shiba30_xtl})
++else()
++  add_library(shiba30_tcl STATIC src/tcl_disabled.cpp)
++endif()
+ foreach(adapter IN ITEMS shiba30_lua shiba30_tcl)
+   set_target_properties(${adapter} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+   target_include_directories(${adapter} PRIVATE include)
+ endforeach()
+-target_link_libraries(shiba30_tcl PRIVATE ${shiba30_xtl})
+ 
+ set(shiba30_pipeline "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline.mull")
+ file(READ "${shiba30_pipeline}" PIPELINE)
+@@ -81,27 +107,61 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shiba30_pipeli
+ configure_file(src/config.hpp.in config.hpp @ONLY)
+ 
+ add_library(shiba30 SHARED
+-  src/core.cpp src/parser.cpp src/preprocess.cpp src/tokens.cpp src/pipeline.cpp src/attribute.cpp
+-  src/semantic.cpp src/semantic_types.cpp src/semantic_control.cpp src/semantic_constants.cpp
+-  src/semantic_flow.cpp src/diagnostics.cpp src/repair.cpp
+-  src/render.cpp src/events.c src/lshiba30.cpp src/lshiba30pp.cpp src/lua_library.cpp)
++  src/features.cpp src/core.cpp src/source.cpp src/tokens.cpp src/pipeline.cpp src/attribute.cpp
++  src/semantic.cpp src/diagnostics.cpp src/repair.cpp src/render.cpp src/events.c)
++# C23 is a selectable native implementation, not a required part of the
++# language-neutral context. The compatibility stubs only provide unavailable
++# errors; they never pretend to parse or check a program.
++if(SHIBA30_ENABLE_C23)
++  add_library(shiba30_c23 OBJECT src/parser.cpp src/preprocess.cpp
++    src/semantic_types.cpp src/semantic_control.cpp src/semantic_constants.cpp src/semantic_flow.cpp)
++  set_target_properties(shiba30_c23 PROPERTIES POSITION_INDEPENDENT_CODE ON
++    CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
++  target_include_directories(shiba30_c23 PRIVATE include "${CMAKE_CURRENT_BINARY_DIR}")
++  target_include_directories(shiba30_c23 SYSTEM PRIVATE
++    "${shiba30_repo}" "${shiba30_repo}/firestone"
++    "${shiba30_repo}/weighstone/include" "${shiba30_repo}/third_party/boost/include")
++  target_sources(shiba30 PRIVATE $<TARGET_OBJECTS:shiba30_c23>)
++else()
++  target_sources(shiba30 PRIVATE src/c23_disabled.cpp)
++endif()
++if(SHIBA30_ENABLE_LUA)
++  target_sources(shiba30 PRIVATE src/lshiba30.cpp src/lshiba30pp.cpp)
++  if(SHIBA30_ENABLE_NATIVE_PLUGINS)
++    target_sources(shiba30 PRIVATE src/lua_library.cpp)
++  else()
++    target_sources(shiba30 PRIVATE src/lua_library_disabled.cpp)
++  endif()
++else()
++  target_sources(shiba30 PRIVATE src/lua_stage_disabled.cpp)
++endif()
++foreach(feature IN ITEMS C23 LUA TCL NATIVE_PLUGINS EXTERNAL_PARSERS)
++  target_compile_definitions(shiba30 PRIVATE SHIBA30_ENABLE_${feature}=$<BOOL:${SHIBA30_ENABLE_${feature}}>)
++endforeach()
+ add_library(Shiba30::shiba30 ALIAS shiba30)
+ set_target_properties(shiba30 PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+ target_include_directories(shiba30 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" SDK/include)
+ # The analyzer consumes Wetstone's header-only CFG algorithms.
+ target_include_directories(shiba30 SYSTEM PRIVATE "${shiba30_repo}"
+   "${shiba30_repo}/weighstone/include" "${shiba30_repo}/third_party/boost/include")
+-target_link_libraries(shiba30 PRIVATE shiba30_lua shiba30_tcl Tourchstone::dynload)
+-
+-foreach(target IN ITEMS shiba30_lua shiba30)
+-  if(TARGET Headstone::CCAMR)
+-    target_link_libraries(${target} PRIVATE Headstone::CCAMR)
+-  else()
+-    target_include_directories(${target} SYSTEM PRIVATE "${shiba30_repo}/headstone/CCAMR/include")
+-  endif()
+-endforeach()
++target_link_libraries(shiba30 PRIVATE shiba30_lua shiba30_tcl)
++if(SHIBA30_ENABLE_NATIVE_PLUGINS)
++  target_link_libraries(shiba30 PRIVATE Tourchstone::dynload)
++endif()
++if(SHIBA30_ENABLE_LUA)
++  foreach(target IN ITEMS shiba30_lua shiba30)
++    if(TARGET Headstone::CCAMR)
++      target_link_libraries(${target} PRIVATE Headstone::CCAMR)
++    else()
++      target_include_directories(${target} SYSTEM PRIVATE "${shiba30_repo}/headstone/CCAMR/include")
++    endif()
++  endforeach()
++endif()
+ if(TARGET Firestone::lr AND TARGET Firestone::dsl)
+   target_link_libraries(shiba30 PRIVATE Firestone::lr Firestone::dsl)
++  if(TARGET shiba30_c23)
++    target_link_libraries(shiba30_c23 PRIVATE Firestone::lr)
++  endif()
+ else()
+   target_include_directories(shiba30 SYSTEM PRIVATE "${shiba30_repo}/firestone")
+ endif()
+@@ -176,17 +236,26 @@ install(TARGETS shiba30_lua shiba30_tcl ARCHIVE DESTINATION "${CMAKE_INSTALL_LIB
+ install(FILES include/shiba30.h include/shiba30_app.h include/shiba30_lua.h
+   include/shiba30_pp.h include/shiba30_plugin.h include/shiba30_shard.h
+   include/shiba30_semantic.h include/shiba30_diag.h include/shiba30_repair.h
++  include/shiba30_features.h
+   DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+ install(FILES "${shiba30_pipeline}" DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30")
+ install(DIRECTORY examples/contracts DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30/examples")
+ install(DIRECTORY stages formats sinks directives pragmas DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30"
+   FILES_MATCHING PATTERN "*.lua" PATTERN "README.md")
+ 
+-add_subdirectory(SDK)
+-add_subdirectory(Providers)
+-add_subdirectory(Adapters)
+-add_subdirectory(Extensions)
+-add_subdirectory(Core)
++# Scope the full-suite feature condition while configuring existing targets.
++# Their library interfaces remain available even in a reduced build.
++function(shiba30_add_frontend_components)
++  if(NOT shiba30_full_provider_suite)
++    set(SHIBA30_BUILD_TESTS OFF)
++  endif()
++  add_subdirectory(SDK)
++  add_subdirectory(Providers)
++  add_subdirectory(Adapters)
++  add_subdirectory(Extensions)
++  add_subdirectory(Core)
++endfunction()
++shiba30_add_frontend_components()
+ 
+ set(shiba30_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/Shiba30")
+ configure_package_config_file(cmake/Shiba30Config.cmake.in Shiba30Config.cmake
+@@ -201,6 +270,15 @@ install(FILES
+ 
+ if(SHIBA30_BUILD_TESTS)
+   enable_testing()
++  add_executable(shiba30_feature_test tests/core_features.cpp)
++  target_link_libraries(shiba30_feature_test PRIVATE Shiba30::frontend)
++  target_compile_options(shiba30_feature_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
++  foreach(feature IN ITEMS C23 LUA TCL NATIVE_PLUGINS EXTERNAL_PARSERS)
++    target_compile_definitions(shiba30_feature_test PRIVATE SHIBA30_ENABLE_${feature}=$<BOOL:${SHIBA30_ENABLE_${feature}}>)
++  endforeach()
++  add_test(NAME shiba.core.features COMMAND shiba30_feature_test)
++endif()
++if(SHIBA30_BUILD_TESTS AND shiba30_full_provider_suite)
+   foreach(unit IN ITEMS c23_firestone diagnostics repair scripts_semantic semantic_providers advanced_repair firestone_front legacy_prepare_locations)
+     if(unit STREQUAL "scripts_semantic")
+       add_executable(shiba_${unit}_test tests/${unit}.c)
+diff --git a/cornerstone/Shiba30/CORE-FEATURES.md b/cornerstone/Shiba30/CORE-FEATURES.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..1c5b3b5614d1eebd5245d78acc2ac69a2e088dbb
+--- /dev/null
++++ b/cornerstone/Shiba30/CORE-FEATURES.md
+@@ -0,0 +1,40 @@
++# Optional C23 and integration providers
++
++sh_new_core() (include shiba30_features.h) creates a language-neutral native
++context with identity preparation, no parser, and no selected semantic model.
++A client must explicitly select a parser; compilation cannot silently fall back
++to C23. New profile translations use this constructor. Legacy sh_new() keeps
++C23 defaults when the provider is available. sh_provider_abi_version() and
++sh_has_capability(name) report the compiled provider interface and services
++independently of the translation's semantic status.
++
++The language-neutral registry contains no C23 services. core_registry() and
++standard_registry() add C23 only if available. SHIBA30_ENABLE_C23=OFF excludes
++the C23 parser, preprocessor and analyzers from the binary. The historical ABI
++functions are retained and fail explicitly if invoked without a required
++provider. The shared core still contains compatibility fact projections and
++C-style token helpers for diagnostics. Source preparation and snapshot management
++are implemented outside the C23 provider.
++
++Enable or disable features at configuration, for example:
++
++    cmake -S cornerstone/Shiba30 -B build/core-only \
++          -DSHIBA30_ENABLE_C23=OFF -DSHIBA30_ENABLE_LUA=OFF \
++          -DSHIBA30_ENABLE_TCL=OFF -DSHIBA30_ENABLE_NATIVE_PLUGINS=OFF \
++          -DSHIBA30_ENABLE_EXTERNAL_PARSERS=OFF
++    cmake --build build/core-only
++    ctest --test-dir build/core-only --output-on-failure
++
++Reduced builds retain the profile composition SDK, Pascal/Scheme reference
++profiles, Tria, the ASDL structural adapter, and the native callback interface.
++Lua and Tcl are separately selectable, and the native plugin loader is not
++linked when disabled. External providers use POSIX process APIs only when
++enabled. Stub APIs report unavailability; capability discovery should be used
++before attempting registration. CMake consumers can require components:
++
++    find_package(Shiba30 REQUIRED COMPONENTS core c23 lua)
++
++Valid optional component names are c23, lua, tcl, native_plugins, and
++external_parsers. The usual imported target names and C ABI remain unchanged.
++The full regression suite requires all features. Reduced configurations run
++the independent-language and capability contract smoke test.
+diff --git a/cornerstone/Shiba30/Providers/CMakeLists.txt b/cornerstone/Shiba30/Providers/CMakeLists.txt
+index ccae2fcd3bad48305769a823f56f0169b05f8742..3f8e3b04ea939bbb2fc7f524f0f82fff2e44f655 100644
+--- a/cornerstone/Shiba30/Providers/CMakeLists.txt
++++ b/cornerstone/Shiba30/Providers/CMakeLists.txt
+@@ -1,10 +1,17 @@
+ # The Tria and ASDL parser/schema implementations are compiled privately;
+ # consumers need only Shiba30's installed C++ SDK header and this library.
+ add_library(shiba30_providers STATIC
+-  Tria/tria_provider.cpp Process/process_provider.cpp Aurocks/aurocks_provider.cpp
++  Tria/tria_provider.cpp Aurocks/aurocks_provider.cpp
+   NeoTMG/neotmg_provider.cpp ../Adapters/ASDL/asdl_contract.cpp
+   ../../Tria/tria.c ../../ASDL/src/parser.cpp ../../ASDL/src/schema.cpp
+   ../../ASDL/src/resolver.cpp)
++if(SHIBA30_ENABLE_EXTERNAL_PARSERS)
++  target_sources(shiba30_providers PRIVATE Process/process_provider.cpp)
++else()
++  target_sources(shiba30_providers PRIVATE Process/process_disabled.cpp)
++endif()
++target_compile_definitions(shiba30_providers PRIVATE
++  SHIBA30_ENABLE_EXTERNAL_PARSERS=$<BOOL:${SHIBA30_ENABLE_EXTERNAL_PARSERS}>)
+ add_library(Shiba30::providers ALIAS shiba30_providers)
+ set_target_properties(shiba30_providers PROPERTIES EXPORT_NAME providers
+   POSITION_INDEPENDENT_CODE ON)
+diff --git a/cornerstone/Shiba30/Providers/Process/process_disabled.cpp b/cornerstone/Shiba30/Providers/Process/process_disabled.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..64d39850e73ee4f4b690cbb544d3784da617a0de
+--- /dev/null
++++ b/cornerstone/Shiba30/Providers/Process/process_disabled.cpp
+@@ -0,0 +1,8 @@
++#include <shiba30/frontend_providers.hpp>
++#include <stdexcept>
++
++namespace shiba30::frontend {
++provider_install process_parser(std::string, std::vector<std::string>, provider_limits) {
++    throw std::runtime_error("external parser processes unavailable in this build");
++}
++}
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/frontend.hpp b/cornerstone/Shiba30/SDK/include/shiba30/frontend.hpp
+index 74945b33ba1d0a78987f5f734b54b8a9b6865bd7..7eda22d7d32849f4be5eb0895b96e898eba4e21b 100644
+--- a/cornerstone/Shiba30/SDK/include/shiba30/frontend.hpp
++++ b/cornerstone/Shiba30/SDK/include/shiba30/frontend.hpp
+@@ -7,7 +7,7 @@ namespace shiba30::frontend {
+ 
+ inline registry core_registry() {
+     auto r = language_neutral_registry();
+-    install_c23(r);
++    if (sh_has_capability("language.c23")) install_c23(r);
+     return r;
+ }
+ 
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/frontend_c23.hpp b/cornerstone/Shiba30/SDK/include/shiba30/frontend_c23.hpp
+index ab9e13283bdf56350e6cad7d0714dc2de163fa7b..954da7ff428c3a5f1afc414e61c8d6ece1005c46 100644
+--- a/cornerstone/Shiba30/SDK/include/shiba30/frontend_c23.hpp
++++ b/cornerstone/Shiba30/SDK/include/shiba30/frontend_c23.hpp
+@@ -8,6 +8,8 @@ namespace shiba30::frontend {
+ // semantics into a second implementation. The combined native bind/types slot
+ // is intentionally presented as a single service; replacing it is explicit.
+ inline void install_c23(registry& r) {
++    if (!sh_has_capability("language.c23"))
++        throw profile_error("C23 frontend unavailable in this build");
+     r.add_service({"c23.preprocessor", role::preprocessor, {},
+         [](sh_context* c) { return sh_set_preparer(c, "c23"); }});
+     r.add_service({"c23.parser", role::parser, {},
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/frontend_core.hpp b/cornerstone/Shiba30/SDK/include/shiba30/frontend_core.hpp
+index 4c981f4a82cd891f55f653eed8f425e4cb87dad9..e28d5dd8a7025f0f4a8d39edaa060970ee5cc361 100644
+--- a/cornerstone/Shiba30/SDK/include/shiba30/frontend_core.hpp
++++ b/cornerstone/Shiba30/SDK/include/shiba30/frontend_core.hpp
+@@ -2,6 +2,7 @@
+ 
+ // Language-neutral profile composition on the version-1 Shiba30 C ABI.
+ #include <shiba30/sdk.hpp>
++#include <shiba30_features.h>
+ #include <shiba30/diagnostic_engine.hpp>
+ #include <shiba30/repair_engine.hpp>
+ #include <algorithm>
+@@ -199,7 +200,7 @@ class translation {
+         bool success = false;
+         streams captured;
+         lifetime owned;
+-        std::unique_ptr<sh_context, decltype(&sh_free)> ctx{sh_new(), sh_free};
++        std::unique_ptr<sh_context, decltype(&sh_free)> ctx{sh_new_core(), sh_free};
+         explicit state(resolved_profile p) : profile(std::move(p)) {
+             if (!ctx) throw std::bad_alloc();
+         }
+@@ -519,7 +520,8 @@ public:
+                     detail::check(sh_set_preparer(c, hook), c, "custom preparation provider");
+                 }
+                 const auto* selected = sh_preparer_selected(c);
+-                if (!selected || std::string_view(selected) == "c23")
++                if (!selected || std::string_view(selected) == "c23" ||
++                        std::string_view(selected) == "identity")
+                     throw profile_error("custom preparation service did not select a native hook");
+             }
+             // Source-only runs have no AST to analyze.
+@@ -529,8 +531,9 @@ public:
+             // in a combined parser/model installer (legacy provider SDKs).
+             // No model means syntax-only, never accidental C23 checking.
+             const auto* model = sh_semantic_selected(c);
+-            const bool has_model = d.profile.services.contains(role::semantic) ||
+-                                   (model && *model && std::string_view(model) != "c23");
++            const bool has_model = model && *model && std::string_view(model) != "none";
++            if (d.profile.services.contains(role::semantic) && !has_model)
++                throw profile_error("semantic service did not select a native model");
+             if (!has_model) {
+                 if (semantic.value_or(false))
+                     throw profile_error("semantic checking requires an explicitly selected semantic model");
+diff --git a/cornerstone/Shiba30/cmake/Shiba30Config.cmake.in b/cornerstone/Shiba30/cmake/Shiba30Config.cmake.in
+index 86ef74e54c93744f301c746b2b676282a6e6183a..7cfec436cb34a1e7282fea8f2b89c93fbabfda5d 100644
+--- a/cornerstone/Shiba30/cmake/Shiba30Config.cmake.in
++++ b/cornerstone/Shiba30/cmake/Shiba30Config.cmake.in
+@@ -1,4 +1,11 @@
+ @PACKAGE_INIT@
+ 
+ include("${CMAKE_CURRENT_LIST_DIR}/Shiba30Targets.cmake")
++# CMake and runtime discovery describe the same compiled capabilities.
++set(Shiba30_core_FOUND TRUE)
++set(Shiba30_c23_FOUND @SHIBA30_ENABLE_C23@)
++set(Shiba30_lua_FOUND @SHIBA30_ENABLE_LUA@)
++set(Shiba30_tcl_FOUND @SHIBA30_ENABLE_TCL@)
++set(Shiba30_native_plugins_FOUND @SHIBA30_ENABLE_NATIVE_PLUGINS@)
++set(Shiba30_external_parsers_FOUND @SHIBA30_ENABLE_EXTERNAL_PARSERS@)
+ check_required_components(Shiba30)
+diff --git a/cornerstone/Shiba30/include/shiba30_features.h b/cornerstone/Shiba30/include/shiba30_features.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..0157c755c98756660f50bfa51675a864fe11210f
+--- /dev/null
++++ b/cornerstone/Shiba30/include/shiba30_features.h
+@@ -0,0 +1,25 @@
++#ifndef SHIBA30_FEATURES_H
++#define SHIBA30_FEATURES_H
++#include "shiba30.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define SH_PROVIDER_ABI_VERSION 1u
++
++/* Independent provider and build capability negotiation. Unknown names
++ * return zero. Current names: core, language.c23, script.lua, script.tcl,
++ * native.plugins, parser.external, parser.tria, ast.asdl. A compiled
++ * capability is not authorization to run an untrusted provider. */
++unsigned sh_provider_abi_version(void);
++int sh_has_capability(const char *name);
++
++/* Creates a context with identity preparation, no parser, no semantic model.
++ * This is the preferred constructor for a language-neutral host. The old
++ * sh_new() keeps its historical C23 defaults when that provider is compiled. */
++sh_context *sh_new_core(void);
++
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/cornerstone/Shiba30/src/attribute.cpp b/cornerstone/Shiba30/src/attribute.cpp
+index ff081e031fba7469ad06f8839d162f852083453a..0e344a9c508dd3374864ac2219a2c510b98e53e9 100644
+--- a/cornerstone/Shiba30/src/attribute.cpp
++++ b/cornerstone/Shiba30/src/attribute.cpp
+@@ -1,6 +1,9 @@
+ #include <shiba30/attribute.hpp>
+ #include "internal.hpp"
++#include "shiba30_features.h"
++#if SHIBA30_ENABLE_NATIVE_PLUGINS
+ #include <dynload.hpp>
++#endif
+ #include <liblr/PEG.hpp>
+ 
+ #include <algorithm>
+@@ -279,15 +282,18 @@ registry& registry::on(syntax style, std::string_view qualified_name, handler se
+ }
+ 
+ registry& registry::on_ccamr(syntax style, std::string_view name, std::string script) {
++    if (!sh_has_capability("script.lua")) throw std::runtime_error("Lua adapter unavailable in this build");
+     return on_script(style, name, std::move(script), sh_lua);
+ }
+ 
+ registry& registry::on_xtl(syntax style, std::string_view name, std::string script) {
++    if (!sh_has_capability("script.tcl")) throw std::runtime_error("Tcl adapter unavailable in this build");
+     return on_script(style, name, std::move(script), sh_tcl);
+ }
+ 
+ registry& registry::on_library(syntax style, std::string_view name, std::string_view path,
+                                std::string_view symbol) {
++#if SHIBA30_ENABLE_NATIVE_PLUGINS
+     if (name.empty()) throw std::invalid_argument("invalid Shiba30 attribute handler");
+     if (path.empty() || symbol.empty() || path.find('\0') != path.npos ||
+         symbol.find('\0') != symbol.npos)
+@@ -313,6 +319,10 @@ registry& registry::on_library(syntax style, std::string_view name, std::string_
+         }
+         return out.text;
+     });
++#else
++    (void)style; (void)name; (void)path; (void)symbol;
++    throw std::runtime_error("native plugins unavailable in this build");
++#endif
+ }
+ 
+ std::optional<std::string> registry::invoke(const attribute& value, sh_context* context) const {
+diff --git a/cornerstone/Shiba30/src/c23_disabled.cpp b/cornerstone/Shiba30/src/c23_disabled.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..1b08a6679fb200eca7f5b6304dd2bc649d5fa93a
+--- /dev/null
++++ b/cornerstone/Shiba30/src/c23_disabled.cpp
+@@ -0,0 +1,18 @@
++// Retain the C ABI for consumers built against a full feature build, while
++// removing the C23 parser, preprocessing engine and analyzer from the binary.
++#include "semantic.hpp"
++
++namespace {
++[[noreturn]] void unavailable() {
++    throw std::runtime_error("C23 frontend unavailable in this build");
++}
++}
++void parse_c(sh_context &) { unavailable(); }
++void register_atx(sh_context &, const sh_atx_spec &) { unavailable(); }
++int sh_atx_at(const sh_context *, size_t, sh_atx_spec *) { return 0; }
++void preprocess_c23(sh_context &, sh_preprocess_options) { unavailable(); }
++void sh_semantic_types(const Tree &, const SemanticReport &, const SemanticReport &,
++                       SemanticFacts &) { unavailable(); }
++void sh_semantic_control(const Tree &, const SemanticReport &, SemanticFacts &) { unavailable(); }
++void sh_semantic_constants(const Tree &, const SemanticReport &, SemanticFacts &) { unavailable(); }
++void sh_semantic_flow(const Tree &, const SemanticReport &, const SemanticFacts &) { unavailable(); }
+diff --git a/cornerstone/Shiba30/src/core.cpp b/cornerstone/Shiba30/src/core.cpp
+index f46f7b65fd92f16c8032ad5b99f3b0e453020ccd..065c8fc8d1d4f11b2da68619384db7d5ea39eb42 100644
+--- a/cornerstone/Shiba30/src/core.cpp
++++ b/cornerstone/Shiba30/src/core.cpp
+@@ -1,17 +1,23 @@
+ #include "internal.hpp"
++#include "shiba30_features.h"
+ #include "shiba30_plugin.h"
+ #include "shiba30_shard.h"
+ #include <cstring>
+ #include <charconv>
++#if SHIBA30_ENABLE_NATIVE_PLUGINS
+ #include <dynload.hpp>
++#endif
+ #include <type_traits>
+ 
++#if SHIBA30_ENABLE_NATIVE_PLUGINS
+ struct Shard {
+     tdyn::Library library;
+     vector<sh_shard_pass_v1> passes;
+ };
++#endif
+ 
+ namespace {
++#if SHIBA30_ENABLE_NATIVE_PLUGINS
+ constexpr sh_shard_host_v1 shardHost{
+     SH_SHARD_ABI_VERSION, sizeof(sh_shard_host_v1), sh_fail, sh_source, sh_location,
+     sh_pragma_count, sh_pragma_at, sh_count, sh_root, sh_get, sh_walk, sh_add,
+@@ -23,6 +29,7 @@ int runShardPass(sh_context *c, void *data) {
+     auto &pass = *static_cast<const sh_shard_pass_v1 *>(data);
+     return pass.run(c, &shardHost) == 1;
+ }
++#endif
+ 
+ // C callers can pass values outside a C++ enum's range.
+ template <class E> bool inRange(const E &value, E first, E last) {
+@@ -118,8 +125,15 @@ template <class F> void traverse(const Tree &tree, F fn, bool post = false) {
+ sh_context *sh_new() {
+     try {
+         auto c = std::make_unique<sh_context>();
+-        c->hooks[{SH_BLOCK, "Lua"}] = {nullptr, nullptr, "lua", ""};
+-        c->hooks[{SH_BLOCK, "Tcl"}] = {nullptr, nullptr, "tcl", ""};
++        if (!sh_has_capability("language.c23")) {
++            c->language = "none";
++            c->preparer = "identity";
++            c->semanticProvider = "none";
++        }
++        if (sh_has_capability("script.lua"))
++            c->hooks[{SH_BLOCK, "Lua"}] = {nullptr, nullptr, "lua", ""};
++        if (sh_has_capability("script.tcl"))
++            c->hooks[{SH_BLOCK, "Tcl"}] = {nullptr, nullptr, "tcl", ""};
+         return c.release();
+     } catch (...) {
+         return nullptr;
+@@ -155,6 +169,7 @@ int sh_register(sh_context *c, sh_hook hook, const char *name, sh_handler fn, vo
+     });
+ }
+ int sh_load_pragma(sh_context *c, const char *name, const char *path) {
++#if SHIBA30_ENABLE_NATIVE_PLUGINS
+     return configure(c, [&] {
+         require(name && *name && path && *path, "missing pragma name or library path");
+         CallbackScope locked(*c);
+@@ -164,6 +179,10 @@ int sh_load_pragma(sh_context *c, const char *name, const char *path) {
+         c->hooks.insert_or_assign({SH_PRAGMA, name},
+                                   Handler{handler, nullptr, {}, {}, std::move(library)});
+     });
++#else
++    (void)name; (void)path;
++    return sh_fail(c, "native plugins unavailable in this build");
++#endif
+ }
+ int sh_script_hook(sh_context *c, sh_hook hook, const char *name, const char *engine,
+                    const char *script) {
+@@ -171,12 +190,16 @@ int sh_script_hook(sh_context *c, sh_hook hook, const char *name, const char *en
+         require((inRange(hook, SH_DIRECTIVE, SH_SINK) || hook == SH_PREPARE || hook == SH_LEXER) && name && *name && engine && script &&
+                     (string_view(engine) == "lua" || string_view(engine) == "tcl"),
+                 "invalid script hook");
++        require(sh_has_capability(string_view(engine) == "lua" ? "script.lua" : "script.tcl"),
++                "script engine unavailable in this build");
+         CallbackScope locked(*c);
+         c->hooks[{hook, name}] = {nullptr, nullptr, engine, script};
+     });
+ }
+ int sh_lua_plugin(sh_context *c, const char *name, const char *path) {
+     return configure(c, [&] {
++        require(sh_has_capability("native.plugins") && sh_has_capability("script.lua"),
++                "Lua native plugins unavailable in this build");
+         require(name && *name && path && *path, "invalid Lua plugin");
+         c->luaPlugins.insert_or_assign(name, path);
+     });
+@@ -188,6 +211,7 @@ int sh_add_pass(sh_context *c, sh_phase phase, sh_pass pass, void *user) {
+     });
+ }
+ int sh_load_shard(sh_context *c, const char *path) {
++#if SHIBA30_ENABLE_NATIVE_PLUGINS
+     return configure(c, [&] {
+         require(path && *path, "missing shard library path");
+         CallbackScope locked(*c);
+@@ -217,6 +241,10 @@ int sh_load_shard(sh_context *c, const char *path) {
+         c->shards.emplace(std::move(name), std::move(shard));
+         c->passes.swap(passes);
+     });
++#else
++    (void)path;
++    return sh_fail(c, "native plugins unavailable in this build");
++#endif
+ }
+ int sh_set_pipeline(sh_context *c, const char *s) {
+     return configure(c, [&] { c->pipeline = s ? s : ""; });
+@@ -224,6 +252,8 @@ int sh_set_pipeline(sh_context *c, const char *s) {
+ int sh_set_language(sh_context *c, const char *s) {
+     return configure(c, [&] {
+         require(s && *s, "missing language");
++        require(string_view(s) != "c23" || sh_has_capability("language.c23"),
++                "C23 frontend unavailable in this build");
+         c->language = s; c->invalidateSemantics();
+     });
+ }
+@@ -231,8 +261,10 @@ const char *sh_language_selected(const sh_context *c) { return c ? c->language.c
+ int sh_set_preparer(sh_context *c, const char *name) {
+     return configure(c, [&] {
+         require(name && *name, "missing preparation provider");
+-        require(string_view(name) == "c23" || c->hooks.contains({SH_PREPARE, name}),
+-                "unknown preparation provider");
++        require(string_view(name) != "c23" || sh_has_capability("language.c23"),
++                "C23 preprocessor unavailable in this build");
++        require(string_view(name) == "identity" || string_view(name) == "c23" ||
++                c->hooks.contains({SH_PREPARE, name}), "unknown preparation provider");
+         c->preparer = name;
+     });
+ }
+diff --git a/cornerstone/Shiba30/src/features.cpp b/cornerstone/Shiba30/src/features.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..a99f09028ba7cf9561f3117867e2fffdffe654f3
+--- /dev/null
++++ b/cornerstone/Shiba30/src/features.cpp
+@@ -0,0 +1,27 @@
++#include "internal.hpp"
++#include "shiba30_features.h"
++
++unsigned sh_provider_abi_version(void) { return SH_PROVIDER_ABI_VERSION; }
++int sh_has_capability(const char *name) {
++    if (!name) return 0;
++    const string_view n(name);
++    if (n == "core" || n == "parser.tria" || n == "ast.asdl") return 1;
++    if (n == "language.c23") return SHIBA30_ENABLE_C23;
++    if (n == "script.lua") return SHIBA30_ENABLE_LUA;
++    if (n == "script.tcl") return SHIBA30_ENABLE_TCL;
++    if (n == "native.plugins") return SHIBA30_ENABLE_NATIVE_PLUGINS;
++    if (n == "parser.external") return SHIBA30_ENABLE_EXTERNAL_PARSERS;
++    return 0;
++}
++sh_context *sh_new_core(void) {
++    auto* c = sh_new();
++    if (!c) return nullptr;
++    if (c->protect([&]{
++        c->language = "none";
++        c->preparer = "identity";
++        c->semanticProvider = "none";
++        c->semanticAnalysis = false;
++    })) return c;
++    sh_free(c);
++    return nullptr;
++}
+diff --git a/cornerstone/Shiba30/src/lua_disabled.cpp b/cornerstone/Shiba30/src/lua_disabled.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..aa367006d32b22e472f1c84fef509dbd9fc6f154
+--- /dev/null
++++ b/cornerstone/Shiba30/src/lua_disabled.cpp
+@@ -0,0 +1,7 @@
++#include "shiba30_lua.h"
++#include <cstdio>
++
++int sh_lua(const char *, const sh_script_data *, sh_write, void *, char *error, size_t n) {
++    if (error && n) std::snprintf(error, n, "%s", "Lua adapter unavailable in this build");
++    return 0;
++}
+diff --git a/cornerstone/Shiba30/src/lua_library_disabled.cpp b/cornerstone/Shiba30/src/lua_library_disabled.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ee5ad5e6afa4781219ab4d47c92085222d7acf8e
+--- /dev/null
++++ b/cornerstone/Shiba30/src/lua_library_disabled.cpp
+@@ -0,0 +1,20 @@
++#include "lua_library.hpp"
++#include "internal.hpp"
++#include <ccamr/vm.hpp>
++
++namespace shiba_lua {
++struct Libraries::Impl {
++    static ccamr::Value reject(ccamr::State &, std::span<const ccamr::Value>, ccamr::Span where) {
++        throw ccamr::Error(where, "native plugins unavailable in this build");
++    }
++};
++Libraries::Libraries(const sh_context *) : impl(std::make_unique<Impl>()) {}
++Libraries::~Libraries() = default;
++void Libraries::bind(ccamr::State &state, const char *table) {
++    const string prefix = string(table) + ".";
++    require(state.register_function(prefix + "load_library", &Impl::reject) &&
++            state.register_function(prefix + "load_plugin", &Impl::reject) &&
++            state.register_function(prefix + "call", &Impl::reject),
++            "could not initialize disabled Lua native library bindings");
++}
++}
+diff --git a/cornerstone/Shiba30/src/lua_stage_disabled.cpp b/cornerstone/Shiba30/src/lua_stage_disabled.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..1657e0231ba12a9072d368a60ccad8a85eb61c37
+--- /dev/null
++++ b/cornerstone/Shiba30/src/lua_stage_disabled.cpp
+@@ -0,0 +1,5 @@
++#include "shiba30_lua.h"
++
++int sh_lua_stage(sh_context *c, sh_phase, const char *) {
++    return sh_fail(c, "Lua adapter unavailable in this build");
++}
+diff --git a/cornerstone/Shiba30/src/preprocess.cpp b/cornerstone/Shiba30/src/preprocess.cpp
+index 086e5332a61b08f94b6294a40cffe6eae30d5f88..9dd8ed10f32192630376c21fa550f60383016f95 100644
+--- a/cornerstone/Shiba30/src/preprocess.cpp
++++ b/cornerstone/Shiba30/src/preprocess.cpp
+@@ -526,97 +526,6 @@ class Preprocessor : public Macros {
+     }
+ };
+ } // namespace pp
+-void sh_context::preprocess() {
+-    if (preparer == "c23") {
+-        pp::Preprocessor(*this).run();
+-        return;
+-    }
+-    customPrepared = true;
+-    generatedFile = file + " (prepared)";
+-    preparing = true;
+-    struct Guard { bool &running; ~Guard() { running = false; } } guard{preparing};
+-    source = invoke(SH_PREPARE, preparer, file, original, 1);
+-    // Mappings are claims by the provider: admit only exact byte identity.
+-    vector<PreparedMapping> merged;
+-    for (const auto &m : preparedMappings) {
+-        require(m.end <= source.size() &&
+-                string_view(source).substr(m.begin,m.end-m.begin) ==
+-                string_view(original).substr(m.original,m.end-m.begin),
+-                "preparation mapping does not identify copied original bytes");
+-        if (!merged.empty() && merged.back().end == m.begin &&
+-                merged.back().original + merged.back().end - merged.back().begin == m.original) {
+-            merged.back().end = m.end;
+-        } else merged.push_back(m);
+-    }
+-    preparedMappings.swap(merged);
+-}
+-std::optional<ShibaDiagnostics::Span> sh_context::preparedSpan(size_t begin, size_t end) const {
+-    if (begin > end || end > source.size()) return {};
+-    if (source == original) return std::pair{begin,end};
+-    auto it = std::upper_bound(preparedMappings.begin(),preparedMappings.end(),begin,
+-        [](size_t off,const auto &m) { return off < m.begin; });
+-    if (it == preparedMappings.begin()) return {};
+-    --it;
+-    // At a generated boundary, do not claim a physical insertion point.
+-    if (begin < it->begin || end > it->end ||
+-            (begin == end && ((begin == it->end && begin != source.size()) ||
+-                            (begin == it->begin && begin != 0)))) return {};
+-    return std::pair{it->original + begin-it->begin,it->original + end-it->begin};
+-}
+-
+-void sh_context::resetTranslation() noexcept {
+-    stage = idle;
+-    file.clear();
+-    original.clear();
+-    source.clear();
+-    output.clear();
+-    payload.clear();
+-    target.clear();
+-    format.clear();
+-    sink.clear();
+-    path.clear();
+-    for (auto &tree : trees) {
+-        tree.nodes.clear();
+-        tree.root = SH_NONE;
+-    }
+-    extensionNodes.clear();
+-    ir.clear();
+-    edges.clear();
+-    pragmas.clear();
+-    origins.clear();
+-    filenames.clear();
+-    logicalFile.clear();
+-    generatedFile.clear();
+-    preparedMappings.clear();
+-    customPrepared = preparing = false;
+-}
+-void sh_context::setInput(const void *data, size_t size, const char *filename) {
+-    require((data || !size) && size <= limit, "invalid input or exceeds 64 MiB");
+-    // Both arguments may refer to a previous result.
+-    string inputBytes(size ? static_cast<const char *>(data) : "", size);
+-    string inputFile = filename ? filename : "<input>";
+-    resetTranslation();
+-    error.clear();
+-    stage = input;
+-    original = std::move(inputBytes);
+-    file = std::move(inputFile);
+-    repairRawMode = false;
+-    resetSemantics();
+-    diagnostics.reset(file, original);
+-    sh_repair_clear_results(this);
+-    require(original.find('\0') == string::npos, "NUL in source");
+-}
+-int sh_preprocess(sh_context *c, const void *data, size_t size, const char *filename,
+-                  const sh_preprocess_options *options) {
+-    return c && c->withTranslation([&] {
+-        auto opt = options ? *options : sh_preprocess_options{};
+-        c->setInput(data, size, filename);
+-        c->no_pp = false;
+-        c->imports = opt.allow_import;
+-        c->no_system = opt.no_system_includes;
+-        c->no_scripts = opt.no_scripts;
+-        pp::Preprocessor(*c, opt).run();
+-        c->output = c->source;
+-        c->stage = sh_context::done;
+-    });
++void preprocess_c23(sh_context &c, sh_preprocess_options opt) {
++    pp::Preprocessor(c, opt).run();
+ }
+diff --git a/cornerstone/Shiba30/src/semantic.cpp b/cornerstone/Shiba30/src/semantic.cpp
+index 5054989b21ece34b3c95c284b9c099f9ac28afd4..46321720b72578705ff390f08f2ed4dfe2474762 100644
+--- a/cornerstone/Shiba30/src/semantic.cpp
++++ b/cornerstone/Shiba30/src/semantic.cpp
+@@ -1,4 +1,5 @@
+ #include "semantic.hpp"
++#include "shiba30_features.h"
+ #include "tokens.hpp"
+ #include <cstdio>
+ 
+@@ -122,6 +123,8 @@ void sh_context::analyzeC23() {
+     service(SH_SEMANTIC_FLOW,[&]{sh_semantic_flow(tree,warning,semanticFacts);});
+ }
+ void sh_context::analyzeSelected() {
++    require(semanticProvider != "none", "no semantic model selected");
++    require(semanticProvider != "c23" || sh_has_capability("language.c23"), "C23 semantic model unavailable");
+     if (semanticState == SH_SEMANTIC_CHECKED || semanticState == SH_SEMANTIC_INCOMPLETE) {
+         if (semanticHardError || diagnostics.has_errors()) {
+             semanticState=SH_SEMANTIC_INVALID;
+@@ -200,14 +203,16 @@ int sh_semantic_get_target(const sh_context *c,sh_semantic_target *t) {
+ }
+ int sh_semantic_register(sh_context *c,const char *name,sh_semantic_provider fn,void *user) {
+     return configureSemantic(c,[&]{
+-        require(name && *name && string_view(name)!="c23" && fn,"invalid semantic model");
++        require(name && *name && string_view(name)!="c23" && string_view(name)!="none" && fn,"invalid semantic model");
+         require(c->semanticProviders.emplace(name,SemRegistration{fn,user}).second,"duplicate semantic model");
+     });
+ }
+ int sh_semantic_select(sh_context *c,const char *name) {
+     return configureSemantic(c,[&]{
+-        require(name && (string_view(name)=="c23" || c->semanticProviders.contains(name)),"unknown semantic model");
+-        c->semanticProvider=name; c->semanticAnalysis=true;
++        require(name && (string_view(name)=="c23" || string_view(name)=="none" ||
++                         c->semanticProviders.contains(name)),"unknown semantic model");
++        require(string_view(name)!="c23" || sh_has_capability("language.c23"),"C23 semantic model unavailable");
++        c->semanticProvider=name; c->semanticAnalysis=string_view(name)!="none";
+     });
+ }
+ const char *sh_semantic_selected(const sh_context *c) {return c?c->semanticProvider.c_str():nullptr;}
+diff --git a/cornerstone/Shiba30/src/source.cpp b/cornerstone/Shiba30/src/source.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..558c52e40852d33eafbbf29ee9d558fc3fdbd227
+--- /dev/null
++++ b/cornerstone/Shiba30/src/source.cpp
+@@ -0,0 +1,103 @@
++#include "internal.hpp"
++#include "shiba30_repair.h"
++
++void preprocess_c23(sh_context &, sh_preprocess_options);
++
++void sh_context::preprocess() {
++    if (preparer == "identity") {
++        source = original;
++        return;
++    }
++    if (preparer == "c23") {
++        preprocess_c23(*this, {});
++        return;
++    }
++    customPrepared = true;
++    generatedFile = file + " (prepared)";
++    preparing = true;
++    struct Guard { bool &running; ~Guard() { running = false; } } guard{preparing};
++    source = invoke(SH_PREPARE, preparer, file, original, 1);
++    // Mappings are claims by the provider: admit only exact byte identity.
++    vector<PreparedMapping> merged;
++    for (const auto &m : preparedMappings) {
++        require(m.end <= source.size() &&
++                string_view(source).substr(m.begin,m.end-m.begin) ==
++                string_view(original).substr(m.original,m.end-m.begin),
++                "preparation mapping does not identify copied original bytes");
++        if (!merged.empty() && merged.back().end == m.begin &&
++                merged.back().original + merged.back().end - merged.back().begin == m.original) {
++            merged.back().end = m.end;
++        } else merged.push_back(m);
++    }
++    preparedMappings.swap(merged);
++}
++std::optional<ShibaDiagnostics::Span> sh_context::preparedSpan(size_t begin, size_t end) const {
++    if (begin > end || end > source.size()) return {};
++    if (source == original) return std::pair{begin,end};
++    auto it = std::upper_bound(preparedMappings.begin(),preparedMappings.end(),begin,
++        [](size_t off,const auto &m) { return off < m.begin; });
++    if (it == preparedMappings.begin()) return {};
++    --it;
++    // At a generated boundary, do not claim a physical insertion point.
++    if (begin < it->begin || end > it->end ||
++            (begin == end && ((begin == it->end && begin != source.size()) ||
++                            (begin == it->begin && begin != 0)))) return {};
++    return std::pair{it->original + begin-it->begin,it->original + end-it->begin};
++}
++
++void sh_context::resetTranslation() noexcept {
++    stage = idle;
++    file.clear();
++    original.clear();
++    source.clear();
++    output.clear();
++    payload.clear();
++    target.clear();
++    format.clear();
++    sink.clear();
++    path.clear();
++    for (auto &tree : trees) {
++        tree.nodes.clear();
++        tree.root = SH_NONE;
++    }
++    extensionNodes.clear();
++    ir.clear();
++    edges.clear();
++    pragmas.clear();
++    origins.clear();
++    filenames.clear();
++    logicalFile.clear();
++    generatedFile.clear();
++    preparedMappings.clear();
++    customPrepared = preparing = false;
++}
++void sh_context::setInput(const void *data, size_t size, const char *filename) {
++    require((data || !size) && size <= limit, "invalid input or exceeds 64 MiB");
++    // Both arguments may refer to a previous result.
++    string inputBytes(size ? static_cast<const char *>(data) : "", size);
++    string inputFile = filename ? filename : "<input>";
++    resetTranslation();
++    error.clear();
++    stage = input;
++    original = std::move(inputBytes);
++    file = std::move(inputFile);
++    repairRawMode = false;
++    resetSemantics();
++    diagnostics.reset(file, original);
++    sh_repair_clear_results(this);
++    require(original.find('\0') == string::npos, "NUL in source");
++}
++int sh_preprocess(sh_context *c, const void *data, size_t size, const char *filename,
++                  const sh_preprocess_options *options) {
++    return c && c->withTranslation([&] {
++        auto opt = options ? *options : sh_preprocess_options{};
++        c->setInput(data, size, filename);
++        c->no_pp = false;
++        c->imports = opt.allow_import;
++        c->no_system = opt.no_system_includes;
++        c->no_scripts = opt.no_scripts;
++        preprocess_c23(*c, opt);
++        c->output = c->source;
++        c->stage = sh_context::done;
++    });
++}
+diff --git a/cornerstone/Shiba30/src/tcl_disabled.cpp b/cornerstone/Shiba30/src/tcl_disabled.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..a0430f6dc1ed76072becbcdd60686e39a38a14c3
+--- /dev/null
++++ b/cornerstone/Shiba30/src/tcl_disabled.cpp
+@@ -0,0 +1,7 @@
++#include "shiba30.h"
++#include <cstdio>
++
++int sh_tcl(const char *, const sh_script_data *, sh_write, void *, char *error, size_t n) {
++    if (error && n) std::snprintf(error, n, "%s", "Tcl adapter unavailable in this build");
++    return 0;
++}
+diff --git a/cornerstone/Shiba30/tests/core_features.cpp b/cornerstone/Shiba30/tests/core_features.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..0304054b5bb7e17902e24b98f1f616daff1ca200
+--- /dev/null
++++ b/cornerstone/Shiba30/tests/core_features.cpp
+@@ -0,0 +1,77 @@
++#include <shiba30/frontend_manifest.hpp>
++#include <shiba30/frontend_providers.hpp>
++#include <shiba30_features.h>
++#include <shiba30_lua.h>
++#include <shiba30_semantic.h>
++#include <cassert>
++#include <cstring>
++#include <memory>
++#include <string>
++using namespace shiba30::frontend;
++
++static int word(sh_context* c, const sh_request* r, void*) {
++    const std::string text(static_cast<const char*>(r->data), r->size);
++    sh_node node{"word", text.c_str(), 0, r->size, nullptr, 0};
++    auto id = sh_add(c, SH_AST, &node);
++    return id != SH_NONE && sh_set_root(c, SH_AST, id);
++}
++static int discard(void*, const void*, size_t) { return 1; }
++
++int main() {
++    assert(sh_provider_abi_version() == SH_PROVIDER_ABI_VERSION);
++    assert(sh_has_capability("core") && sh_has_capability("parser.tria"));
++    assert(sh_has_capability("language.c23") == SHIBA30_ENABLE_C23);
++    assert(sh_has_capability("script.lua") == SHIBA30_ENABLE_LUA);
++    assert(sh_has_capability("script.tcl") == SHIBA30_ENABLE_TCL);
++    assert(sh_has_capability("native.plugins") == SHIBA30_ENABLE_NATIVE_PLUGINS);
++    assert(sh_has_capability("parser.external") == SHIBA30_ENABLE_EXTERNAL_PARSERS);
++    assert(!sh_has_capability(nullptr) && !sh_has_capability("unknown"));
++    const auto release = &sh_free;
++    std::unique_ptr<sh_context, decltype(release)> c(sh_new_core(), release);
++    assert(c && std::string(sh_language_selected(c.get())) == "none");
++    assert(std::string(sh_preparer_selected(c.get())) == "identity");
++    assert(std::string(sh_semantic_selected(c.get())) == "none");
++    assert(sh_register(c.get(), SH_LANGUAGE, "word", word, nullptr));
++    assert(sh_set_language(c.get(), "word"));
++    sh_options raw{};
++    const char* text="word";
++    assert(sh_compile(c.get(), text, std::strlen(text), "input.word", &raw));
++    assert(sh_semantic_status(c.get()) == SH_SEMANTIC_NOT_RUN);
++    if (!SHIBA30_ENABLE_C23) {
++        assert(!sh_set_language(c.get(), "c23"));
++        assert(!sh_set_preparer(c.get(), "c23"));
++        assert(!sh_parse_c(c.get(), text, std::strlen(text), "input.c"));
++    }
++    char err[128]{};
++    const sh_script_data script{"test", "", "", 1, nullptr, "", 0};
++    if (!SHIBA30_ENABLE_LUA) {
++        assert(!sh_lua("print('x')", &script, discard, nullptr, err, sizeof err));
++        assert(std::string(err).find("unavailable") != std::string::npos);
++        assert(!sh_lua_stage(c.get(), SH_ANALYZE, ""));
++    }
++    if (!SHIBA30_ENABLE_TCL) {
++        assert(!sh_tcl("puts x", &script, discard, nullptr, err, sizeof err));
++        assert(std::string(err).find("unavailable") != std::string::npos);
++    }
++    if (!SHIBA30_ENABLE_NATIVE_PLUGINS)
++        assert(!sh_load_shard(c.get(), "nonexistent"));
++    // The full profile registry is independently usable without the C23 native
++    // implementation or either interpreter.
++    auto r = standard_registry();
++    assert(r.compile("pascal", "program Test; var x: integer; begin x:=2 end.").ok());
++    assert(r.compile("scheme", "(define x 1) (+ x 2)").ok());
++    auto bare = language_neutral_registry();
++    bare.add_service({"word.parser", role::parser, {}, [](sh_context* x) {
++        return sh_register(x, SH_LANGUAGE, "word", word, nullptr) && sh_set_language(x, "word");
++    }});
++    profile p; p.name = "word"; p.base = "ShibaCore"; p.services[role::parser] = "word.parser";
++    bare.add_profile(p);
++    auto result = bare.compile("word", "non-C syntax");
++    assert(result.ok() && result.semantic_status() == SH_SEMANTIC_NOT_RUN);
++    if (SHIBA30_ENABLE_C23) assert(r.compile("c23", "int x;").ok());
++    else {
++        bool fail=false;
++        try { (void)r.resolve("c23"); } catch (const profile_error&) { fail=true; }
++        assert(fail);
++    }
++}
+-- 
+2.56.1
+

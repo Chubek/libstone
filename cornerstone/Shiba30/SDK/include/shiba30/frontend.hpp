@@ -7,7 +7,7 @@ namespace shiba30::frontend {
 
 inline registry core_registry() {
     auto r = language_neutral_registry();
-    install_c23(r);
+    if (sh_has_capability("language.c23")) install_c23(r);
     return r;
 }
 

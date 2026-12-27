@@ -1,0 +1,1241 @@
+From f9cca09e142087be2c69662b5b440622a1b4ba22 Mon Sep 17 00:00:00 2001
+From: Shiba30 SDK <shiba30@example.invalid>
+Date: Sun, 27 Dec 2026 08:52:58 +0200
+Subject: [PATCH 07/10] Add versioned provider authority policies resource
+ budgets and hardening tests
+
+---
+ .github/workflows/shiba30.yml                 |  98 ++++++++++++++++
+ cornerstone/Shiba30/CMakeLists.txt            |  23 +++-
+ cornerstone/Shiba30/Core/manifest.cpp         |  78 ++++++++++---
+ cornerstone/Shiba30/PROVIDER-POLICY.md        |  52 +++++++++
+ .../Providers/Process/process_provider.cpp    |   6 +-
+ .../Shiba30/Providers/provider_internal.hpp   |  37 ++++--
+ .../SDK/include/shiba30/frontend_core.hpp     |  53 ++++++++-
+ cornerstone/Shiba30/include/shiba30_policy.h  |  37 ++++++
+ cornerstone/Shiba30/src/attribute.cpp         |   2 +
+ cornerstone/Shiba30/src/core.cpp              |  19 +++-
+ cornerstone/Shiba30/src/internal.hpp          |   5 +-
+ cornerstone/Shiba30/src/lshiba30.cpp          |   1 +
+ cornerstone/Shiba30/src/lua.cpp               |   5 +
+ cornerstone/Shiba30/src/lua_library.cpp       |   2 +
+ cornerstone/Shiba30/src/policy.cpp            |  39 +++++++
+ cornerstone/Shiba30/src/preprocess.cpp        |   9 +-
+ cornerstone/Shiba30/src/render.cpp            |   1 +
+ cornerstone/Shiba30/src/source.cpp            |  10 +-
+ cornerstone/Shiba30/src/tcl.cpp               |   5 +
+ cornerstone/Shiba30/tests/core_policy.cpp     | 106 ++++++++++++++++++
+ cornerstone/Shiba30/tests/fuzz_frontend.cpp   |  63 +++++++++++
+ 21 files changed, 610 insertions(+), 41 deletions(-)
+ create mode 100644 .github/workflows/shiba30.yml
+ create mode 100644 cornerstone/Shiba30/PROVIDER-POLICY.md
+ create mode 100644 cornerstone/Shiba30/include/shiba30_policy.h
+ create mode 100644 cornerstone/Shiba30/src/policy.cpp
+ create mode 100644 cornerstone/Shiba30/tests/core_policy.cpp
+ create mode 100644 cornerstone/Shiba30/tests/fuzz_frontend.cpp
+
+diff --git a/.github/workflows/shiba30.yml b/.github/workflows/shiba30.yml
+new file mode 100644
+index 0000000000000000000000000000000000000000..7876cbb5389ce5d08bc0108052978b8bf2b06354
+--- /dev/null
++++ b/.github/workflows/shiba30.yml
+@@ -0,0 +1,98 @@
++name: Shiba30 provider configurations
++on:
++  push:
++    paths:
++      - 'cornerstone/Shiba30/**'
++      - 'cornerstone/ASDL/**'
++      - 'cornerstone/Tria/**'
++      - 'cornerstone/Aurocks/**'
++      - 'cornerstone/NeoTMG/**'
++      - 'firestone/**'
++      - 'weighstone/**'
++      - 'wetstone/**'
++      - 'headstone/CCAMR/**'
++      - 'headstone/Xtl/**'
++      - 'tourchstone/**'
++      - 'novostone/MLVM/**'
++      - '.github/workflows/shiba30.yml'
++  pull_request:
++    paths:
++      - 'cornerstone/Shiba30/**'
++      - 'cornerstone/ASDL/**'
++      - 'cornerstone/Tria/**'
++      - 'cornerstone/Aurocks/**'
++      - 'cornerstone/NeoTMG/**'
++      - 'firestone/**'
++      - 'weighstone/**'
++      - 'wetstone/**'
++      - 'headstone/CCAMR/**'
++      - 'headstone/Xtl/**'
++      - 'tourchstone/**'
++      - 'novostone/MLVM/**'
++      - '.github/workflows/shiba30.yml'
++  workflow_dispatch:
++permissions:
++  contents: read
++jobs:
++  provider-matrix:
++    strategy:
++      fail-fast: false
++      matrix:
++        profile: [full, reduced, fuzz]
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          sparse-checkout: |
++            cornerstone/Shiba30
++            cornerstone/ASDL
++            cornerstone/Tria
++            cornerstone/Aurocks
++            cornerstone/NeoTMG
++            firestone
++            weighstone
++            wetstone
++            novostone/MLVM
++            headstone/CCAMR
++            headstone/Xtl
++            tourchstone
++            cmake
++            .aux/decomissioned/yellowstone2/common
++            .aux/decomissioned/yellowstone2/qbfd
++            third_party/metatk
++            third_party/lua
++            third_party/libucpp
++            third_party/openaipp/third_party/nlohmann-json
++            third_party/boost
++            third_party/libtommath
++            third_party/utf8proc
++            leadstone/LibGLR/third_party/PCRE2
++            millstone/kernels
++      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build clang g++ perl python3 pkg-config libyaml-dev libffi-dev
++      - name: Configure
++        shell: bash
++        run: |
++          args=(-DSHIBA30_BUILD_TESTS=ON -DXTL_USE_INTERNAL_UTF8PROC=ON -DCMAKE_BUILD_TYPE=Debug)
++          if [[ "${{ matrix.profile }}" != full ]]; then
++            args+=(-DSHIBA30_ENABLE_LUA=OFF -DSHIBA30_ENABLE_TCL=OFF
++                   -DSHIBA30_ENABLE_NATIVE_PLUGINS=OFF -DSHIBA30_ENABLE_EXTERNAL_PARSERS=OFF)
++          fi
++          if [[ "${{ matrix.profile }}" == reduced ]]; then args+=(-DSHIBA30_ENABLE_C23=OFF); fi
++          if [[ "${{ matrix.profile }}" == fuzz ]]; then
++            export CC=clang CXX=clang++
++            args+=(-DSHIBA30_BUILD_TESTS=OFF -DSHIBA30_BUILD_FUZZERS=ON
++             -DCMAKE_C_FLAGS=-fsanitize=address,undefined -DCMAKE_CXX_FLAGS=-fsanitize=address,undefined)
++          fi
++          cmake -S cornerstone/Shiba30 -B build/shiba -G Ninja "${args[@]}"
++      - name: Build and verify frontend
++        shell: bash
++        run: |
++          if [[ "${{ matrix.profile }}" == fuzz ]]; then
++            cmake --build build/shiba --target shiba30_fuzz_frontend -j2
++            build/shiba/shiba30_fuzz_frontend -runs=3000 -max_len=512
++          else
++            cmake --build build/shiba -j2
++            ctest --test-dir build/shiba --output-on-failure
++            cmake --install build/shiba --prefix "$PWD/build/installed"
++            build/installed/bin/shiba-front --list-profiles
++          fi
+diff --git a/cornerstone/Shiba30/CMakeLists.txt b/cornerstone/Shiba30/CMakeLists.txt
+index e57b9809bd9221c2eceee41e821e23651b4d230e..131fdf6c33c2466d8f2bc8b3f94cc01ef6b0b7f6 100644
+--- a/cornerstone/Shiba30/CMakeLists.txt
++++ b/cornerstone/Shiba30/CMakeLists.txt
+@@ -17,6 +17,7 @@ if(DEFINED LIBSTONE_BUILD_TESTS)
+ endif()
+ option(SHIBA30_BUILD_CLI "Build the shiba command-line tool" "${shiba30_cli_default}")
+ option(SHIBA30_BUILD_TESTS "Build and register Shiba30 tests" "${shiba30_tests_default}")
++option(SHIBA30_BUILD_FUZZERS "Build the Clang libFuzzer frontend harness" OFF)
+ option(SHIBA30_ENABLE_C23 "Compile the native C23 parser, preprocessing, and semantic provider" ON)
+ option(SHIBA30_ENABLE_LUA "Enable CCAMR Lua scripting" ON)
+ option(SHIBA30_ENABLE_TCL "Enable Xtl/Tcl scripting" ON)
+@@ -107,7 +108,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shiba30_pipeli
+ configure_file(src/config.hpp.in config.hpp @ONLY)
+ 
+ add_library(shiba30 SHARED
+-  src/features.cpp src/core.cpp src/source.cpp src/tokens.cpp src/pipeline.cpp src/attribute.cpp
++  src/features.cpp src/policy.cpp src/core.cpp src/source.cpp src/tokens.cpp src/pipeline.cpp src/attribute.cpp
+   src/semantic.cpp src/diagnostics.cpp src/repair.cpp src/render.cpp src/events.c)
+ # C23 is a selectable native implementation, not a required part of the
+ # language-neutral context. The compatibility stubs only provide unavailable
+@@ -236,7 +237,7 @@ install(TARGETS shiba30_lua shiba30_tcl ARCHIVE DESTINATION "${CMAKE_INSTALL_LIB
+ install(FILES include/shiba30.h include/shiba30_app.h include/shiba30_lua.h
+   include/shiba30_pp.h include/shiba30_plugin.h include/shiba30_shard.h
+   include/shiba30_semantic.h include/shiba30_diag.h include/shiba30_repair.h
+-  include/shiba30_features.h include/shiba30_ir.h
++  include/shiba30_features.h include/shiba30_policy.h include/shiba30_ir.h
+   DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+ install(FILES "${shiba30_pipeline}" DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30")
+ install(DIRECTORY examples/contracts DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30/examples")
+@@ -278,6 +279,14 @@ if(SHIBA30_BUILD_TESTS)
+     target_compile_definitions(shiba30_feature_test PRIVATE SHIBA30_ENABLE_${feature}=$<BOOL:${SHIBA30_ENABLE_${feature}}>)
+   endforeach()
+   add_test(NAME shiba.core.features COMMAND shiba30_feature_test)
++  add_executable(shiba30_policy_test tests/core_policy.cpp)
++  target_link_libraries(shiba30_policy_test PRIVATE Shiba30::frontend Shiba30::providers)
++  target_compile_options(shiba30_policy_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
++  add_test(NAME shiba.core.policy COMMAND shiba30_policy_test)
++  add_executable(shiba30_fuzz_smoke tests/fuzz_frontend.cpp)
++  target_compile_definitions(shiba30_fuzz_smoke PRIVATE SHIBA30_FUZZ_SMOKE_MAIN=1)
++  target_link_libraries(shiba30_fuzz_smoke PRIVATE Shiba30::providers)
++  add_test(NAME shiba.core.fuzz_smoke COMMAND shiba30_fuzz_smoke)
+ endif()
+ if(SHIBA30_BUILD_TESTS AND shiba30_full_provider_suite)
+   foreach(unit IN ITEMS c23_firestone diagnostics repair scripts_semantic semantic_providers advanced_repair firestone_front legacy_prepare_locations)
+@@ -361,3 +370,13 @@ if(SHIBA30_BUILD_TESTS AND shiba30_full_provider_suite)
+     endforeach()
+   endif()
+ endif()
++
++if(SHIBA30_BUILD_FUZZERS)
++  if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
++    message(FATAL_ERROR "SHIBA30_BUILD_FUZZERS requires Clang libFuzzer")
++  endif()
++  add_executable(shiba30_fuzz_frontend tests/fuzz_frontend.cpp)
++  target_link_libraries(shiba30_fuzz_frontend PRIVATE Shiba30::providers)
++  target_compile_options(shiba30_fuzz_frontend PRIVATE -fsanitize=fuzzer,address,undefined)
++  target_link_options(shiba30_fuzz_frontend PRIVATE -fsanitize=fuzzer,address,undefined)
++endif()
+diff --git a/cornerstone/Shiba30/Core/manifest.cpp b/cornerstone/Shiba30/Core/manifest.cpp
+index 915572a7b0beffe6600a5a401acc9f0cfc2876ca..1a8c923a2bdb883ca358f8e367ecdaeb5e10c35b 100644
+--- a/cornerstone/Shiba30/Core/manifest.cpp
++++ b/cornerstone/Shiba30/Core/manifest.cpp
+@@ -6,6 +6,8 @@
+ #include <shiba30/pascal.hpp>
+ #include <shiba30/scheme.hpp>
+ #include <shiba30_lua.h>
++#include <shiba30_features.h>
++#include <shiba30_policy.h>
+ #include <nlohmann/json.hpp>
+ #include <yaml.h>
+ #include <fstream>
+@@ -45,21 +47,25 @@ long long integer(const J& value) {
+     if(ec!=std::errc{}||p!=s.data()+s.size())bad("expected integer manifest scalar");
+     return n;
+ }
+-J convert(yaml_document_t& doc,int index,std::set<int>& active,std::size_t depth,std::size_t& count) {
++J convert(yaml_document_t& doc,int index,std::set<int>& active,std::size_t depth,std::size_t& count,std::size_t& remaining_bytes) {
+     if(depth>64||++count>100000||!active.insert(index).second)bad("YAML graph limit or cycle");
+     struct erase{std::set<int>&a;int i;~erase(){a.erase(i);}} guard{active,index};
+     auto* n=yaml_document_get_node(&doc,index);if(!n)bad("invalid YAML node");
+-    if(n->type==YAML_SCALAR_NODE)return std::string(reinterpret_cast<const char*>(n->data.scalar.value),n->data.scalar.length);
++    if(n->type==YAML_SCALAR_NODE) {
++        if(n->data.scalar.length>remaining_bytes)bad("expanded YAML scalar budget exceeded");
++        remaining_bytes-=n->data.scalar.length;
++        return std::string(reinterpret_cast<const char*>(n->data.scalar.value),n->data.scalar.length);
++    }
+     if(n->type==YAML_SEQUENCE_NODE) {
+         J a=J::array();for(auto p=n->data.sequence.items.start;p!=n->data.sequence.items.top;++p)
+-            a.push_back(convert(doc,*p,active,depth+1,count));return a;
++            a.push_back(convert(doc,*p,active,depth+1,count,remaining_bytes));return a;
+     }
+     if(n->type==YAML_MAPPING_NODE) {
+         J o=J::object();
+         for(auto p=n->data.mapping.pairs.start;p!=n->data.mapping.pairs.top;++p) {
+-            auto k=scalar(convert(doc,p->key,active,depth+1,count));
++            auto k=scalar(convert(doc,p->key,active,depth+1,count,remaining_bytes));
+             if(o.contains(k))bad("duplicate YAML key: "+k);
+-            o[k]=convert(doc,p->value,active,depth+1,count);
++            o[k]=convert(doc,p->value,active,depth+1,count,remaining_bytes);
+         }
+         return o;
+     }
+@@ -74,7 +80,7 @@ J yaml(std::string_view bytes) {
+     if(!yaml_parser_load(&parser,&doc))bad(std::string("YAML: ")+(parser.problem?parser.problem:"parse error"));
+     struct dcleanup{yaml_document_t *p;~dcleanup(){yaml_document_delete(p);}} dguard{&doc};
+     if(!yaml_document_get_root_node(&doc))bad("empty manifest");
+-    std::set<int> active;std::size_t count=0;auto result=convert(doc,1,active,0,count);
++    std::set<int> active;std::size_t count=0,remaining=8u<<20;auto result=convert(doc,1,active,0,count,remaining);
+     yaml_document_t extra;
+     if(!yaml_parser_load(&parser,&extra))bad("invalid trailing YAML");
+     dcleanup eguard{&extra};
+@@ -100,6 +106,25 @@ sh_phase lua_phase(std::string_view s) {
+     bad("unknown Lua phase: "+std::string(s));
+ }
+ void array(const J& j) {if(!j.is_array())bad("expected manifest sequence");}
++J strict_json(std::string_view bytes) {
++    std::vector<std::set<std::string>> objects;
++    return J::parse(bytes,[&](int depth,J::parse_event_t event,J& item){
++        if(depth>128)bad("JSON graph depth exceeded");
++        if(event==J::parse_event_t::object_start)objects.emplace_back();
++        else if(event==J::parse_event_t::object_end)objects.pop_back();
++        else if(event==J::parse_event_t::key && !objects.back().insert(item.get<std::string>()).second)
++            bad("duplicate JSON key: "+item.get<std::string>());
++        return true;
++    });
++}
++void require_capability(const char* cap) {
++    if(!sh_has_capability(cap))bad(std::string("frontend capability not available: ")+cap);
++}
++void require_script_engine(const std::string& engine) {
++    if(engine=="lua")require_capability("script.lua");
++    else if(engine=="tcl")require_capability("script.tcl");
++    else bad("unsupported script engine "+engine);
++}
+ void json_keys(const J& j,std::initializer_list<std::string_view> fields) {
+     keys(j,fields);
+ }
+@@ -141,7 +166,7 @@ struct ScriptModel {
+             std::string result;char error[1024]{};
+             auto invoke=s.engine=="lua"?sh_lua:sh_tcl;
+             if(!invoke(s.script.c_str(),&data,append,&result,error,sizeof error))bad(error[0]?error:"semantic script failed");
+-            auto model=J::parse(result);
++            auto model=strict_json(result);
+             json_keys(model,{"status","types","declarations","visible","diagnostics"});
+             auto status=text(model.at("status"));
+             sh_semantic_state state=status=="checked"?SH_SEMANTIC_CHECKED:status=="incomplete"?SH_SEMANTIC_INCOMPLETE:status=="invalid"?SH_SEMANTIC_INVALID:SH_SEMANTIC_NOT_RUN;
+@@ -194,7 +219,7 @@ ir::literal_kind literal(std::string_view k) {
+ service lowering_service(const std::string& profile_name,const J& config,const fs::path& base) {
+     keys(config,{"engine","file","source","dialects","ast_contract"});
+     auto engine=get(config,"engine","lua");
+-    if(engine!="lua"&&engine!="tcl")bad("unsupported IR script engine");
++    require_script_engine(engine);
+     auto script=script_source(config,base);
+     auto filename=config.contains("file")?local_path(base,required(config,"file")).string():"<"+profile_name+".ir>";
+     auto catalog=std::make_shared<ir::dialect_registry>();
+@@ -235,7 +260,7 @@ service lowering_service(const std::string& profile_name,const J& config,const f
+             auto invoke=engine=="lua"?sh_lua:sh_tcl;
+             if(!invoke(script.c_str(),&data,ScriptModel::append,&result,error,sizeof error))
+                 bad(error[0]?error:"IR script failed");
+-            auto parsed=J::parse(result);
++            auto parsed=strict_json(result);
+             json_keys(parsed,{"operations"});
+             auto& list=parsed.at("operations");array(list);if(list.size()>4096)bad("IR operation limit");
+             std::vector<ir::operation> operations;
+@@ -266,7 +291,7 @@ std::string read_profile_file(const fs::path& path,std::size_t limit) {
+     return out;
+ }
+ service script_semantic(std::string name,std::string engine,std::string script,std::string file) {
+-    if(engine!="lua"&&engine!="tcl")bad("unsupported semantic script engine");
++    require_script_engine(engine);
+     if(script.size()>(8u<<20)||script.find('\0')!=script.npos)bad("invalid semantic script");
+     auto model=std::make_shared<ScriptModel>(ScriptModel{std::move(engine),std::move(script),std::move(file),name});
+     service s;
+@@ -278,7 +303,8 @@ service script_semantic(std::string name,std::string engine,std::string script,s
+     return s;
+ }
+ registry standard_registry() {
+-    auto r=core_registry();
++    auto r=language_neutral_registry();
++    if(sh_has_capability("language.c23"))install_c23(r);
+     r.add_service({"pascal.frontend",role::parser,{},[](sh_context*c){return install_pascal(c)?1:0;}});
+     r.add_service({"scheme.frontend",role::parser,{},[](sh_context*c){return install_scheme(c)?1:0;}});
+     for(auto name:{"pascal","scheme"}) {
+@@ -289,13 +315,31 @@ registry standard_registry() {
+ }
+ std::string load_manifest(registry& r,const fs::path& file) try {
+     auto j=yaml(read_profile_file(file,1u<<20));
+-    keys(j,{"language","extends","abstract","preprocessing","semantic","services","syntax","extensions","frontend_ir"});
++    keys(j,{"version","schema_version","requires","provider_abi","policy","language","extends","abstract","preprocessing","semantic","services","syntax","extensions","frontend_ir"});
++    if(j.contains("version")&&j.contains("schema_version"))bad("select one manifest version spelling");
++    for(auto key:{"version","schema_version"})if(j.contains(key)&&integer(j.at(key))!=1)bad("unsupported frontend manifest version");
++    if(j.contains("provider_abi")&&integer(j.at("provider_abi"))!=sh_provider_abi_version())bad("frontend provider ABI mismatch");
++    if(j.contains("requires"))for(const auto& capability:strings(j.at("requires")))require_capability(capability.c_str());
+     profile p;p.name=required(j,"language");p.base=get(j,"extends","ShibaCore");
+     if(j.contains("abstract"))p.abstract=boolean(j.at("abstract"));
++    if(j.contains("policy")) {
++        const auto& spec=j.at("policy");
++        keys(spec,{"scripts","native","external","imports","input_bytes","tree_nodes","output_bytes"});
++        auto policy=sh_default_policy();
++        for(auto pair:{std::pair{"scripts",SH_ALLOW_SCRIPTS},std::pair{"native",SH_ALLOW_NATIVE},
++                       std::pair{"external",SH_ALLOW_EXTERNAL},std::pair{"imports",SH_ALLOW_IMPORTS}}) {
++            if(spec.contains(pair.first)&&!boolean(spec.at(pair.first)))policy.permissions&=~static_cast<std::uint32_t>(pair.second);
++        }
++        auto budget=[&](const char* key,std::size_t& out) {
++            if(spec.contains(key)){auto n=integer(spec.at(key));if(n<=0||static_cast<unsigned long long>(n)>SIZE_MAX)bad("invalid resource limit "+std::string(key));out=static_cast<std::size_t>(n);}
++        };
++        budget("input_bytes",policy.input_bytes);budget("tree_nodes",policy.tree_nodes);budget("output_bytes",policy.output_bytes);
++        p.policy=policy;
++    }
+     if(j.contains("preprocessing")) {
+         auto prep=scalar(j.at("preprocessing"));
+         if(prep=="none")p.preprocess=preprocessing::none;
+-        else if(prep=="c23")p.preprocess=preprocessing::c23;
++        else if(prep=="c23"){require_capability("language.c23");p.preprocess=preprocessing::c23;}
+         else if(prep=="custom")p.preprocess=preprocessing::custom;
+         else bad("unknown preprocessing policy");
+     }
+@@ -334,10 +378,10 @@ std::string load_manifest(registry& r,const fs::path& file) try {
+             if(engine=="tokens")install=[name](sh_context*c){
+                 return sh_register(c,SH_LANGUAGE,name.c_str(),token_tree_parser,nullptr)&&sh_set_language(c,name.c_str());};
+             else if(engine=="tria")install=tria_parser(name,read_profile_file(local_path(base,required(syntax,"grammar")),8u<<20),get(syntax,"start"));
+-            else if(engine=="aurocks")install=aurocks_parser(name,local_path(base,required(syntax,"executable")).string());
+-            else if(engine=="neotmg")install=neotmg_parser(name,local_path(base,required(syntax,"executable")).string(),
++            else if(engine=="aurocks"){require_capability("parser.external");install=aurocks_parser(name,local_path(base,required(syntax,"executable")).string());}
++            else if(engine=="neotmg"){require_capability("parser.external");install=neotmg_parser(name,local_path(base,required(syntax,"executable")).string(),
+                 local_path(base,required(syntax,"grammar")).string(),
+-                syntax.contains("plugin")?local_path(base,required(syntax,"plugin")).string():std::string{});
++                syntax.contains("plugin")?local_path(base,required(syntax,"plugin")).string():std::string{});}
+             else bad("unknown parser provider "+engine);
+             bind({name,role::parser,{},std::move(install)});
+         }
+@@ -364,6 +408,7 @@ std::string load_manifest(registry& r,const fs::path& file) try {
+         if(ext.contains("services")) {array(ext.at("services"));for(auto&s:ext.at("services"))p.extensions.push_back(scalar(s));}
+         if(ext.contains("remove")) {array(ext.at("remove"));for(auto&s:ext.at("remove"))p.remove_extensions.push_back(scalar(s));}
+         if(ext.contains("atx")) {
++            require_capability("language.c23");
+             array(ext.at("atx"));std::size_t n=0;
+             for(auto& a:ext.at("atx")) {
+                 keys(a,{"slot","label","keyword","file","source","priority","max_tokens"});
+@@ -378,6 +423,7 @@ std::string load_manifest(registry& r,const fs::path& file) try {
+             }
+         }
+         if(ext.contains("lua_stages")) {
++            require_capability("script.lua");
+             array(ext.at("lua_stages"));std::size_t n=0;
+             for(auto& stage:ext.at("lua_stages")) {
+                 keys(stage,{"phase","file","source"});
+diff --git a/cornerstone/Shiba30/PROVIDER-POLICY.md b/cornerstone/Shiba30/PROVIDER-POLICY.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..d170811fd51fb214d0e7f075f3b01707214a663b
+--- /dev/null
++++ b/cornerstone/Shiba30/PROVIDER-POLICY.md
+@@ -0,0 +1,52 @@
++# Versioned providers and trust policy
++
++Provider descriptors carry a version (currently SH_PROVIDER_ABI_VERSION),
++required build capabilities, and required permission mask. Registering an
++incompatible provider fails before installation. Profile resolution checks
++required capabilities and the profile's inherited permissions. The invocation's
++policy also narrows that plan before any service installer runs.
++
++The native API is in shiba30_policy.h. A trusted context preserves the legacy
++defaults, but sh_restricted_policy() disables script execution, dynamic native
++plugins, external parser transport, and filesystem imports. The model's
++input_bytes, tree_nodes and output_bytes fields are positive ceilings capped
++by the core defaults; each tree has its own node budget. Set policy before
++installing any provider.
++
++    auto p = sh_restricted_policy();
++    p.input_bytes = 16384;
++    p.tree_nodes = 1024;
++    p.output_bytes = 65536;
++    sh_set_policy(ctx, &p);
++
++C ABI policy changes can narrow a context's permissions and resource ceilings,
++not widen them. A C++ profile may declare a policy; inherited policies intersect
++rather than allowing a child to expand authority. An invocation's options
++intersect the profile policy again. The manifest supports schema version and
++provider capability declarations so compatibility failures are explicit.
++
++Resource and policy checks protect core-owned source snapshots, node
++publication, callback writes, serialized output and external parser transport.
++Native C23 preprocessing disallows filesystem lookup under restricted policy;
++explicitly installed host resource callbacks remain trusted. Scripts,
++external processes and loaded native libraries may have independent effects.
++None of these checks make untrusted native code, arbitrary installers, custom
++callbacks, or subprocesses safe to execute in-process. Use OS isolation for
++untrusted extensions. The policy does not constrain a host application writing
++a file via an explicitly selected sink; do not allow untrusted input to choose
++host paths.
++
++The regular regression suite includes a deterministic parser mutation smoke
++test. For instrumented coverage-guided fuzzing:
++
++    CC=clang CXX=clang++ cmake -S cornerstone/Shiba30 -B build/shiba-fuzz \
++      -DSHIBA30_BUILD_FUZZERS=ON -DSHIBA30_BUILD_TESTS=OFF \
++      -DSHIBA30_ENABLE_LUA=OFF -DSHIBA30_ENABLE_TCL=OFF \
++      -DSHIBA30_ENABLE_NATIVE_PLUGINS=OFF -DSHIBA30_ENABLE_EXTERNAL_PARSERS=OFF \
++      -DCMAKE_C_FLAGS=-fsanitize=address,undefined \
++      -DCMAKE_CXX_FLAGS=-fsanitize=address,undefined
++    cmake --build build/shiba-fuzz --target shiba30_fuzz_frontend
++    build/shiba-fuzz/shiba30_fuzz_frontend -runs=10000 -max_len=4096
++
++Only the fuzz executable receives the libFuzzer driver; sanitizer flags on
++the C/C++ compilation instrumentation above cover the engine and adapters.
+diff --git a/cornerstone/Shiba30/Providers/Process/process_provider.cpp b/cornerstone/Shiba30/Providers/Process/process_provider.cpp
+index e146ebe38442d048e1c307169a83e7f5d2ef794c..e48bd9c29c057a853668c1832f57bdee16b74ffc 100644
+--- a/cornerstone/Shiba30/Providers/Process/process_provider.cpp
++++ b/cornerstone/Shiba30/Providers/Process/process_provider.cpp
+@@ -231,8 +231,8 @@ provider_install process_parser(std::string name,std::vector<std::string> argv,
+     require(!argv.empty()&&argv.size()<=128&&!argv.front().empty(),"parser executable required");
+     for(const auto &s:argv)require(s.size()<=4096&&!detail::has_nul(s),"invalid parser argv");
+     return detail::installer(std::move(name),limits,
+-        [argv=std::move(argv),limits](std::string_view input){
+-            return decode(run_process(argv,input,limits),limits);
+-        });
++        [argv=std::move(argv)](std::string_view input,const provider_limits& actual_limits){
++            return decode(run_process(argv,input,actual_limits),actual_limits);
++        }, SH_ALLOW_EXTERNAL);
+ }
+ }
+diff --git a/cornerstone/Shiba30/Providers/provider_internal.hpp b/cornerstone/Shiba30/Providers/provider_internal.hpp
+index 5e184e622f427ab1e13c7db19836e5fc70254ac3..257064e258c09a8063ae40a02bdc1a3b7c77c6c9 100644
+--- a/cornerstone/Shiba30/Providers/provider_internal.hpp
++++ b/cornerstone/Shiba30/Providers/provider_internal.hpp
+@@ -2,6 +2,7 @@
+ #define SHIBA30_PROVIDER_INTERNAL_HPP
+ #include <shiba30/frontend_providers.hpp>
+ #include <shiba30_diag.h>
++#include <shiba30_policy.h>
+ #include <algorithm>
+ #include <charconv>
+ #include <cstdint>
+@@ -118,18 +119,26 @@ inline int report(sh_context *ctx, const char *code, const std::string &message,
+ struct language_provider {
+     std::string name;
+     provider_limits limits;
+-    std::function<parsed_trees(std::string_view)> parse;
++    std::function<parsed_trees(std::string_view,const provider_limits&)> parse;
++    uint32_t permissions = 0;
+     static int invoke(sh_context *ctx,const sh_request *request,void *user) noexcept {
+         auto &self=*static_cast<language_provider*>(user);
+         try {
++            require(sh_policy_allows(ctx,self.permissions), "parser provider denied by trust policy");
+             require(request && (request->data || !request->size),"invalid parser input");
+-            require(request->size <= self.limits.input_bytes,"parser input limit exceeded");
++            auto limits = self.limits;
++            sh_policy policy{};
++            require(sh_get_policy(ctx, &policy), "parser context policy unavailable");
++            limits.input_bytes = std::min(limits.input_bytes, policy.input_bytes);
++            limits.output_bytes = std::min(limits.output_bytes, policy.output_bytes);
++            limits.nodes = std::min(limits.nodes, policy.tree_nodes);
++            require(request->size <= limits.input_bytes,"parser input limit exceeded");
+             std::string_view input(request->data ? static_cast<const char*>(request->data) : "",
+                                    request->size);
+             require(!has_nul(input),"NUL byte in parser input");
+-            auto trees=self.parse(input);
+-            validate_tree(trees.ast,input.size(),self.limits);
+-            if (!trees.cst.empty()) validate_tree(trees.cst,input.size(),self.limits);
++            auto trees=self.parse(input,limits);
++            validate_tree(trees.ast,input.size(),limits);
++            if (!trees.cst.empty()) validate_tree(trees.cst,input.size(),limits);
+             // Validate both snapshots before changing the Shiba context.
+             if (!publish_tree(ctx,SH_AST,trees.ast) ||
+                 !publish_tree(ctx,SH_CST,trees.cst.empty()?trees.ast:trees.cst))
+@@ -147,11 +156,14 @@ struct language_provider {
+     }
+ };
+ inline provider_install installer(std::string name,provider_limits limits,
+-                         std::function<parsed_trees(std::string_view)> parse) {
++                         std::function<parsed_trees(std::string_view,const provider_limits&)> parse,
++                         uint32_t permissions = 0) {
+     check_name(name);check_limits(limits);
+     auto self=std::make_shared<language_provider>(language_provider{
+-        std::move(name),limits,std::move(parse)});
++        std::move(name),limits,std::move(parse),permissions});
+     return [self](sh_context *ctx) -> int {
++        if (!sh_policy_allows(ctx,self->permissions))
++            return sh_fail(ctx,"parser provider denied by trust policy");
+         const sh_diag_descriptor bad{"shiba.provider.invalid","Invalid provider output","parser",nullptr,SH_DIAG_ERROR};
+         const sh_diag_descriptor err{"shiba.provider.parse","Parser rejected input","parser",nullptr,SH_DIAG_ERROR};
+         sh_diag_descriptor found{};
+@@ -161,5 +173,16 @@ inline provider_install installer(std::string name,provider_limits limits,
+                sh_set_language(ctx,self->name.c_str());
+     };
+ }
++// Source-compatible adapter for in-process parsers whose own grammar
++// budgets were fixed at registration. Publication still observes the
++// context's tighter limits. External transports receive the actual limits.
++inline provider_install installer(std::string name,provider_limits limits,
++                         std::function<parsed_trees(std::string_view)> parse,
++                         uint32_t permissions = 0) {
++    return installer(std::move(name),limits,
++        [parse=std::move(parse)](std::string_view source,const provider_limits&) {
++            return parse(source);
++        }, permissions);
++}
+ } // namespace shiba30::frontend::detail
+ #endif
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/frontend_core.hpp b/cornerstone/Shiba30/SDK/include/shiba30/frontend_core.hpp
+index e28d5dd8a7025f0f4a8d39edaa060970ee5cc361..920a725eb387937d81ca484619a7cbd29f276469 100644
+--- a/cornerstone/Shiba30/SDK/include/shiba30/frontend_core.hpp
++++ b/cornerstone/Shiba30/SDK/include/shiba30/frontend_core.hpp
+@@ -3,6 +3,7 @@
+ // Language-neutral profile composition on the version-1 Shiba30 C ABI.
+ #include <shiba30/sdk.hpp>
+ #include <shiba30_features.h>
++#include <shiba30_policy.h>
+ #include <shiba30/diagnostic_engine.hpp>
+ #include <shiba30/repair_engine.hpp>
+ #include <algorithm>
+@@ -100,6 +101,10 @@ struct service {
+     std::function<std::string(std::string_view, std::string_view)> prepare{};
+     // Optional additional installer for explicitly per-translation state.
+     std::function<int(sh_context*, lifetime&)> install_scoped{};
++    // Version and authority metadata are checked before any installer runs.
++    unsigned provider_version = SH_PROVIDER_ABI_VERSION;
++    uint32_t required_permissions = 0;
++    std::vector<std::string> required_capabilities;
+ };
+ 
+ struct profile {
+@@ -114,6 +119,7 @@ struct profile {
+     // Absence preserves installed model's setting. C23 is legacy parse-only.
+     std::optional<bool> semantic_default;
+     bool abstract = false;
++    std::optional<sh_policy> policy; // inherited restrictions intersect
+ };
+ 
+ struct options {
+@@ -123,6 +129,7 @@ struct options {
+     std::optional<bool> semantic;
+     // Native shiba30 also independently bounds source and output to 64 MiB.
+     std::size_t input_limit = 64u << 20;
++    std::optional<sh_policy> policy; // cannot broaden inherited policy
+ };
+ 
+ struct resolved_profile {
+@@ -135,9 +142,31 @@ struct resolved_profile {
+     bool abstract = false;
+     // Immutable descriptors retained by registry, plans and translations.
+     std::vector<std::shared_ptr<const service>> installation_order;
++    std::optional<sh_policy> policy;
+ };
+ 
+ namespace detail {
++inline bool valid_policy(const sh_policy& p) {
++    const auto d = sh_default_policy();
++    return p.version == SH_POLICY_VERSION && p.size >= sizeof(sh_policy) &&
++        !(p.permissions & ~SH_POLICY_ALL) &&
++        p.input_bytes && p.input_bytes <= d.input_bytes &&
++        p.tree_nodes && p.tree_nodes <= d.tree_nodes &&
++        p.output_bytes && p.output_bytes <= d.output_bytes;
++}
++inline sh_policy restrict_policy(const sh_policy& a, const sh_policy& b) {
++    if (!valid_policy(a) || !valid_policy(b)) throw profile_error("invalid frontend trust policy");
++    return {SH_POLICY_VERSION,sizeof(sh_policy),a.permissions & b.permissions,
++        std::min(a.input_bytes,b.input_bytes),std::min(a.tree_nodes,b.tree_nodes),
++        std::min(a.output_bytes,b.output_bytes)};
++}
++inline void check_authority(const service& s, const sh_policy& p) {
++    if ((s.required_permissions & p.permissions) != s.required_permissions)
++        throw profile_error("service denied by trust policy: " + s.name);
++    for (const auto& feature : s.required_capabilities)
++        if (!sh_has_capability(feature.c_str()))
++            throw profile_error("required provider capability unavailable: " + feature + " (" + s.name + ")");
++}
+ inline bool name_ok(std::string_view s) {
+     if (s.empty()) return false;
+     for (const unsigned char c : s) {
+@@ -269,6 +298,8 @@ class registry {
+         result.result.abstract = p.abstract;
+         if (p.preprocess) result.result.preprocess = *p.preprocess;
+         if (p.semantic_default.has_value()) result.result.semantic_default = p.semantic_default;
++        if (p.policy) result.result.policy =
++            detail::restrict_policy(result.result.policy.value_or(sh_default_policy()), *p.policy);
+         for (const auto& [kind, binding] : p.services) {
+             if (binding.empty()) {
+                 result.result.services.erase(kind);
+@@ -328,6 +359,13 @@ public:
+             throw profile_error("invalid service name or role");
+         if (!s.install && !s.install_scoped && !s.prepare)
+             throw profile_error("service has no implementation: " + s.name);
++        if (s.provider_version != sh_provider_abi_version() ||
++                (s.required_permissions & ~SH_POLICY_ALL))
++            throw profile_error("incompatible service provider version or permission mask: " + s.name);
++        std::set<std::string> capabilities;
++        for (const auto& feature : s.required_capabilities)
++            if (!detail::name_ok(feature) || !capabilities.insert(feature).second)
++                throw profile_error("invalid or duplicate required capability: " + s.name);
+         if (s.prepare && !detail::source_stage(s.kind))
+             throw profile_error("source preparation callback on non-source service: " + s.name);
+         std::set<std::string> deps;
+@@ -343,6 +381,8 @@ public:
+         if (!detail::name_ok(p.name) || (!p.base.empty() && !detail::name_ok(p.base)))
+             throw profile_error("invalid profile name or base");
+         if (profiles_.contains(p.name)) throw profile_error("duplicate profile: " + p.name);
++        if (p.policy && !detail::valid_policy(*p.policy))
++            throw profile_error("invalid frontend trust policy: " + p.name);
+         if (p.preprocess && *p.preprocess != preprocessing::none &&
+             *p.preprocess != preprocessing::c23 && *p.preprocess != preprocessing::custom)
+             throw profile_error("invalid preprocessing policy");
+@@ -421,6 +461,8 @@ public:
+             };
+         for (const auto& [kind, n] : r.services) visit(n, 0);
+         for (const auto& n : r.extensions) visit(n, 0);
++        const auto policy = r.policy.value_or(sh_default_policy());
++        for (const auto& s : r.installation_order) detail::check_authority(*s,policy);
+         // Include implicitly required exclusive services in effective bindings.
+         for (const auto& [kind, n] : singular_bindings) r.services.try_emplace(kind, n);
+         if (!r.abstract && !r.services.contains(role::parser))
+@@ -462,8 +504,12 @@ public:
+         if (plan.abstract) throw profile_error("cannot compile abstract profile " + plan.name);
+         if (opts.input_limit > (64u << 20))
+             throw profile_error("profile input limit exceeds native source limit");
+-        if (code.size() > opts.input_limit)
++        auto policy = plan.policy.value_or(sh_default_policy());
++        if (opts.policy) policy = detail::restrict_policy(policy, *opts.policy);
++        if (code.size() > std::min(opts.input_limit,policy.input_bytes))
+             throw profile_error("profile input exceeds configured limit");
++        policy.input_bytes = std::min(policy.input_bytes,std::max(std::size_t{1},opts.input_limit));
++        for (const auto& s : plan.installation_order) detail::check_authority(*s,policy);
+         for (const auto* text : {&file, &opts.target, &opts.format, &opts.sink, &opts.path})
+             if (detail::contains_nul(*text))
+                 throw profile_error("invalid NUL in filename or output options");
+@@ -476,6 +522,7 @@ public:
+         d.effective_file = file;
+         try {
+             auto* c = d.ctx.get();
++            detail::check(sh_set_policy(c, &policy), c, "frontend trust policy");
+             // Legacy bare contexts default to C23, but a derived profile may
+             // never inherit that parser accidentally. Every parser slot must
+             // select its own language, even for syntax-only translations.
+@@ -501,7 +548,7 @@ public:
+                 for (const auto& service : d.profile.installation_order) {
+                     if (service->kind != stage || !service->prepare) continue;
+                     auto next = service->prepare(d.prepared, d.effective_file);
+-                    if (next.size() > opts.input_limit)
++                    if (next.size() > std::min(opts.input_limit,policy.input_bytes))
+                         throw profile_error("source preparation exceeds limit: " + service->name);
+                     d.prepared = std::move(next);
+                     d.effective_file = d.prepared == d.original ? d.file :
+@@ -513,7 +560,7 @@ public:
+             } else if (d.profile.preprocess == preprocessing::custom && !opts.no_preprocess) {
+                 const auto& provider = require_service(d.profile.services.at(role::preprocessor));
+                 if (provider->prepare) {
+-                    auto* state = d.owned.make<prepare_state>(prepare_state{provider.get(), opts.input_limit});
++                    auto* state = d.owned.make<prepare_state>(prepare_state{provider.get(), std::min(opts.input_limit,policy.input_bytes)});
+                     constexpr auto hook = "shiba.frontend.prepare.v1";
+                     detail::check(sh_register(c, SH_PREPARE, hook, prepare_state::invoke, state),
+                                   c, "custom preparation hook");
+diff --git a/cornerstone/Shiba30/include/shiba30_policy.h b/cornerstone/Shiba30/include/shiba30_policy.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..0a81bc46498969c87dcfce5bdfbaf9c2bfda8832
+--- /dev/null
++++ b/cornerstone/Shiba30/include/shiba30_policy.h
+@@ -0,0 +1,37 @@
++#ifndef SHIBA30_POLICY_H
++#define SHIBA30_POLICY_H
++#include "shiba30.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define SH_POLICY_VERSION 1u
++enum {
++    SH_ALLOW_SCRIPTS  = 1u << 0,
++    SH_ALLOW_NATIVE   = 1u << 1,
++    SH_ALLOW_EXTERNAL = 1u << 2,
++    SH_ALLOW_IMPORTS  = 1u << 3,
++    SH_POLICY_ALL     = 15u
++};
++typedef struct {
++    uint32_t version;
++    size_t size;
++    uint32_t permissions;
++    size_t input_bytes, tree_nodes, output_bytes;
++} sh_policy;
++/* Defaults preserve trusted historical embedding behavior. Restricted
++ * disables all four optional authorities. Neither is an OS sandbox. */
++sh_policy sh_default_policy(void);
++sh_policy sh_restricted_policy(void);
++/* Set on an idle context before provider installation. Policy changes may
++ * only narrow permissions and ceilings; use a fresh context to restore them.
++ * Limits bound both AST and CST separately, source snapshots, callback
++ * output, and serialized output. Callbacks themselves remain trusted code. */
++int sh_set_policy(sh_context *, const sh_policy *);
++int sh_get_policy(const sh_context *, sh_policy *);
++int sh_policy_allows(const sh_context *, uint32_t permissions);
++
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/cornerstone/Shiba30/src/attribute.cpp b/cornerstone/Shiba30/src/attribute.cpp
+index 0e344a9c508dd3374864ac2219a2c510b98e53e9..e613b8f9ed7251d04c51c5215b09aa6691c1fa97 100644
+--- a/cornerstone/Shiba30/src/attribute.cpp
++++ b/cornerstone/Shiba30/src/attribute.cpp
+@@ -303,6 +303,8 @@ registry& registry::on_library(syntax style, std::string_view name, std::string_
+     if (!entry) throw std::runtime_error("null Shiba30 attribute library entry point");
+     return on(style, name, [library = std::move(library), entry](const attribute& value,
+                                                                 sh_context* context) {
++        if (context && !sh_policy_allows(context, SH_ALLOW_NATIVE))
++            throw std::runtime_error("native plugins denied by trust policy");
+         const library_request_v1 request{
+             static_cast<std::uint32_t>(value.style), value.scope.c_str(), value.name.c_str(),
+             value.arguments ? value.arguments->data() : nullptr,
+diff --git a/cornerstone/Shiba30/src/core.cpp b/cornerstone/Shiba30/src/core.cpp
+index bc5a3b7e2d3b186c245b025709898017b6048221..e53d2b9f24a7db2ccb43145b9ff886f00096eb6a 100644
+--- a/cornerstone/Shiba30/src/core.cpp
++++ b/cornerstone/Shiba30/src/core.cpp
+@@ -57,10 +57,11 @@ template <class F> int configure(sh_context *c, F f) {
+ struct Buffer {
+     string data;
+     bool ok = true;
++    size_t cap = limit;
+     static int write(void *opaque, const void *p, size_t n) noexcept {
+         if (!opaque) return 0;
+         auto &b = *static_cast<Buffer *>(opaque);
+-        if (!b.ok || (!p && n) || n > limit - b.data.size()) return b.ok = false;
++        if (!b.ok || (!p && n) || b.data.size() > b.cap || n > b.cap - b.data.size()) return b.ok = false;
+         try {
+             if (n) b.data.append(static_cast<const char *>(p), n);
+             return 1;
+@@ -171,6 +172,7 @@ int sh_register(sh_context *c, sh_hook hook, const char *name, sh_handler fn, vo
+ int sh_load_pragma(sh_context *c, const char *name, const char *path) {
+ #if SHIBA30_ENABLE_NATIVE_PLUGINS
+     return configure(c, [&] {
++        require(sh_policy_allows(c, SH_ALLOW_NATIVE), "native plugins denied by trust policy");
+         require(name && *name && path && *path, "missing pragma name or library path");
+         CallbackScope locked(*c);
+         auto library = std::make_shared<tdyn::Library>(tdyn::Library::open(path));
+@@ -190,6 +192,7 @@ int sh_script_hook(sh_context *c, sh_hook hook, const char *name, const char *en
+         require((inRange(hook, SH_DIRECTIVE, SH_SINK) || hook == SH_PREPARE || hook == SH_LEXER) && name && *name && engine && script &&
+                     (string_view(engine) == "lua" || string_view(engine) == "tcl"),
+                 "invalid script hook");
++        require(sh_policy_allows(c, SH_ALLOW_SCRIPTS), "scripts denied by trust policy");
+         require(sh_has_capability(string_view(engine) == "lua" ? "script.lua" : "script.tcl"),
+                 "script engine unavailable in this build");
+         CallbackScope locked(*c);
+@@ -198,6 +201,7 @@ int sh_script_hook(sh_context *c, sh_hook hook, const char *name, const char *en
+ }
+ int sh_lua_plugin(sh_context *c, const char *name, const char *path) {
+     return configure(c, [&] {
++        require(sh_policy_allows(c, SH_ALLOW_NATIVE | SH_ALLOW_SCRIPTS), "Lua native plugins denied by trust policy");
+         require(sh_has_capability("native.plugins") && sh_has_capability("script.lua"),
+                 "Lua native plugins unavailable in this build");
+         require(name && *name && path && *path, "invalid Lua plugin");
+@@ -213,6 +217,7 @@ int sh_add_pass(sh_context *c, sh_phase phase, sh_pass pass, void *user) {
+ int sh_load_shard(sh_context *c, const char *path) {
+ #if SHIBA30_ENABLE_NATIVE_PLUGINS
+     return configure(c, [&] {
++        require(sh_policy_allows(c, SH_ALLOW_NATIVE), "native plugins denied by trust policy");
+         require(path && *path, "missing shard library path");
+         CallbackScope locked(*c);
+         auto library = tdyn::Library::open(path);
+@@ -373,9 +378,9 @@ int sh_compile(sh_context *c, const void *data, size_t size, const char *file,
+         c->path = std::move(path);
+         c->repairRawMode = false;
+         c->no_pp = opt.no_preprocess;
+-        c->imports = opt.allow_import;
+-        c->no_system = opt.no_system_includes;
+-        c->no_scripts = opt.no_scripts;
++        c->imports = opt.allow_import && sh_policy_allows(c, SH_ALLOW_IMPORTS);
++        c->no_system = opt.no_system_includes || !sh_policy_allows(c, SH_ALLOW_IMPORTS);
++        c->no_scripts = opt.no_scripts || !sh_policy_allows(c, SH_ALLOW_SCRIPTS);
+         c->run();
+     });
+ }
+@@ -575,7 +580,9 @@ string sh_context::script(const string &engine, const string &program, const str
+                      this,
+                      data.data(),
+                      data.size()};
++    require(sh_policy_allows(this, SH_ALLOW_SCRIPTS), "scripts denied by trust policy");
+     Buffer buf;
++    buf.cap = policy.output_bytes;
+     char msg[1024] = {};
+     auto fn = engine == "lua" ? sh_lua : sh_tcl;
+     int ok = fn(program.c_str(), &d, Buffer::write, &buf, msg, sizeof msg);
+@@ -592,7 +599,10 @@ string sh_context::invoke(sh_hook hook, const string &name, const string &arg, s
+         return script(h.language, h.script.empty() && hook == SH_BLOCK ? string(bytes) : h.script,
+                       arg, line, bytes);
+     }
++    require(!h.library || sh_policy_allows(this, SH_ALLOW_NATIVE),
++            "native plugins denied by trust policy");
+     Buffer b;
++    b.cap = policy.output_bytes;
+     sh_request req{name.c_str(), arg.c_str(), bytes.data(), bytes.size(), line, Buffer::write, &b};
+     check(h.fn(this, &req, h.user) && b.ok, "extension failed: " + name);
+     return std::move(b.data);
+@@ -683,6 +693,7 @@ void sh_context::parse() {
+     validate();
+ }
+ void sh_context::passesFor(sh_phase phase) {
++    require(shards.empty() || sh_policy_allows(this, SH_ALLOW_NATIVE), "native shards denied by trust policy");
+     for (auto [fn, user] : passes[phase]) {
+         check(fn(this, user), "pipeline pass failed");
+         validate();
+diff --git a/cornerstone/Shiba30/src/internal.hpp b/cornerstone/Shiba30/src/internal.hpp
+index d223273498c1b46fda8d9eaadcba0741c69596cc..8f7e496b30c1fd23263dbcc9e3e0d68ed9edbb9a 100644
+--- a/cornerstone/Shiba30/src/internal.hpp
++++ b/cornerstone/Shiba30/src/internal.hpp
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include "shiba30.h"
++#include "shiba30_policy.h"
+ #include "semantic_facts.hpp"
+ #include "diagnostics.hpp"
+ #include <algorithm>
+@@ -36,8 +37,9 @@ struct Node {
+ struct Tree {
+     std::deque<Node> nodes;
+     sh_id root = SH_NONE;
++    size_t max_nodes = 2000000u;
+     sh_id add(Node n) {
+-        require(nodes.size() < 2000000, "tree exceeds node limit");
++        require(nodes.size() < max_nodes, "tree exceeds node policy limit");
+         nodes.push_back(std::move(n));
+         return sh_id(nodes.size() - 1);
+     }
+@@ -77,6 +79,7 @@ struct Handler {
+     std::shared_ptr<tourchstone::dynload::Library> library{};
+ };
+ struct sh_context {
++    sh_policy policy = sh_default_policy();
+     string error, file, original, source, output, payload;
+     string pipeline, language = "c23", preparer = "c23", target, format, sink, path;
+     bool no_pp = false, imports = false, no_system = false, no_scripts = false, running = false;
+diff --git a/cornerstone/Shiba30/src/lshiba30.cpp b/cornerstone/Shiba30/src/lshiba30.cpp
+index 6732d6553c8c64b18acaa2e714164ba595d6ec80..930b4c04ce99a39dcfa9cc19705a82e44d422b5f 100644
+--- a/cornerstone/Shiba30/src/lshiba30.cpp
++++ b/cornerstone/Shiba30/src/lshiba30.cpp
+@@ -375,6 +375,7 @@ int sh_lua_stage(sh_context *ctx, sh_phase phase, const char *script) {
+                                      &runStage<SH_ADAPT>, &runStage<SH_DESUGAR>};
+     if (!ctx->protect([&] {
+             require(!ctx->running, "configuration locked during compilation or callbacks");
++            require(sh_policy_allows(ctx, SH_ALLOW_SCRIPTS), "scripts denied by trust policy");
+             require(rawPhase >= SH_ANALYZE && rawPhase <= SH_DESUGAR && script, "invalid Lua stage");
+             ctx->luaStages.emplace_back(script);
+         }))
+diff --git a/cornerstone/Shiba30/src/lua.cpp b/cornerstone/Shiba30/src/lua.cpp
+index 6d63ce3bfd0594b32d17cdc868112dbc65695d9c..d38bc42433289848f14a31ef1368c66353b11ecd 100644
+--- a/cornerstone/Shiba30/src/lua.cpp
++++ b/cornerstone/Shiba30/src/lua.cpp
+@@ -2,6 +2,7 @@
+ #include "lshiba30pp.hpp"
+ #include "lua_library.hpp"
+ #include "shiba30.h"
++#include "shiba30_policy.h"
+ #include <ccamr/vm.hpp>
+ #include <cstdio>
+ #include <iterator>
+@@ -59,6 +60,10 @@ int sh_lua(const char *script, const sh_script_data *d, sh_write write, void *us
+         report(error, n, "invalid Lua adapter arguments");
+         return 0;
+     }
++    if (d->context && !sh_policy_allows(d->context, SH_ALLOW_SCRIPTS)) {
++        report(error, n, "scripts denied by trust policy");
++        return 0;
++    }
+     if (d->line > std::numeric_limits<std::int64_t>::max()) {
+         report(error, n, "Lua source line exceeds the integer range");
+         return 0;
+diff --git a/cornerstone/Shiba30/src/lua_library.cpp b/cornerstone/Shiba30/src/lua_library.cpp
+index 0b059f0982493df233049576f0e22fad402e30d4..6047e623723058e01480d5dded4c611b17d9985a 100644
+--- a/cornerstone/Shiba30/src/lua_library.cpp
++++ b/cornerstone/Shiba30/src/lua_library.cpp
+@@ -48,6 +48,8 @@ struct Libraries::Impl {
+     }
+ 
+     Value open(const string &path, Span where) {
++        if (context && !sh_policy_allows(context, SH_ALLOW_NATIVE))
++            throw Error(where, "native plugins denied by trust policy");
+         for (size_t i = 0; i < entries.size(); ++i)
+             if (entries[i].path == path) return Value(int64_t(i + 1));
+         if (entries.size() >= 64) throw Error(where, "Lua native library limit exceeded");
+diff --git a/cornerstone/Shiba30/src/policy.cpp b/cornerstone/Shiba30/src/policy.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..1fbbdd3922702bcf87cfc09e6becf1f4e9b15f3c
+--- /dev/null
++++ b/cornerstone/Shiba30/src/policy.cpp
+@@ -0,0 +1,39 @@
++#include "internal.hpp"
++#include "shiba30_policy.h"
++
++sh_policy sh_default_policy(void) {
++    return {SH_POLICY_VERSION, sizeof(sh_policy), SH_POLICY_ALL,
++            64u << 20, 2000000u, 64u << 20};
++}
++sh_policy sh_restricted_policy(void) {
++    auto p = sh_default_policy();
++    p.permissions = 0;
++    return p;
++}
++int sh_set_policy(sh_context *c, const sh_policy *p) {
++    return c && c->protect([&]{
++        require(!c->running && !c->diagnostics.notifying(), "policy configuration locked");
++        c->error.clear();
++        require(p && p->version == SH_POLICY_VERSION && p->size >= sizeof(sh_policy),
++                "incompatible provider trust policy");
++        require((p->permissions & ~c->policy.permissions) == 0 &&
++                p->input_bytes && p->input_bytes <= c->policy.input_bytes &&
++                p->tree_nodes && p->tree_nodes <= c->policy.tree_nodes &&
++                p->output_bytes && p->output_bytes <= c->policy.output_bytes,
++                "policy must narrow permissions and positive limits");
++        c->policy = *p;
++        // Report the size of the accepted structure, not the caller's possibly
++        // larger forward-compatible tail.
++        c->policy.size = sizeof(sh_policy);
++        for (auto& tree : c->trees) tree.max_nodes = p->tree_nodes;
++    });
++}
++int sh_get_policy(const sh_context *c, sh_policy *p) {
++    if (!c || !p) return 0;
++    *p = c->policy;
++    return 1;
++}
++int sh_policy_allows(const sh_context *c, uint32_t permissions) {
++    return c && !(permissions & ~SH_POLICY_ALL) &&
++           (c->policy.permissions & permissions) == permissions;
++}
+diff --git a/cornerstone/Shiba30/src/preprocess.cpp b/cornerstone/Shiba30/src/preprocess.cpp
+index 9dd8ed10f32192630376c21fa550f60383016f95..669abda887c89c9276edbc6a69526aa6e1f637f2 100644
+--- a/cornerstone/Shiba30/src/preprocess.cpp
++++ b/cornerstone/Shiba30/src/preprocess.cpp
+@@ -65,7 +65,8 @@ class Preprocessor : public Macros {
+         c.origins.push_back({c.source.size(), line, filename});
+     }
+     void append(string_view s) {
+-        require(s.size() <= limit - c.source.size(), "preprocessed output too large");
++        require(c.source.size() <= c.policy.input_bytes &&
++                s.size() <= c.policy.input_bytes - c.source.size(), "preprocessed output exceeds policy limit");
+         c.source += s;
+     }
+     Resource locate(Tokens args, bool embed, bool probe = false, bool next = false) {
+@@ -527,5 +528,11 @@ class Preprocessor : public Macros {
+ };
+ } // namespace pp
+ void preprocess_c23(sh_context &c, sh_preprocess_options opt) {
++    if (!sh_policy_allows(&c, SH_ALLOW_IMPORTS)) {
++        opt.no_filesystem = 1;
++        opt.allow_import = 0;
++        opt.no_system_includes = 1;
++    }
++    if (!sh_policy_allows(&c, SH_ALLOW_SCRIPTS)) opt.no_scripts = 1;
+     pp::Preprocessor(c, opt).run();
+ }
+diff --git a/cornerstone/Shiba30/src/render.cpp b/cornerstone/Shiba30/src/render.cpp
+index 3865bd0bed41567f59298507437f355d3cb5379e..e556978617c4790a30e78b96beb654f9e3983952 100644
+--- a/cornerstone/Shiba30/src/render.cpp
++++ b/cornerstone/Shiba30/src/render.cpp
+@@ -395,6 +395,7 @@ void sh_context::render() {
+         payload = invoke(SH_FORMAT, format, target, doc.dump());
+ }
+ void sh_context::deliver() {
++    require(payload.size() <= policy.output_bytes, "serialized output exceeds policy limit");
+     if (sink == "memory")
+         output = std::move(payload);
+     else if (sink == "stdout") {
+diff --git a/cornerstone/Shiba30/src/source.cpp b/cornerstone/Shiba30/src/source.cpp
+index 558c52e40852d33eafbbf29ee9d558fc3fdbd227..fb9dd414805a96bdf0f6de9aa668c58b06c630ec 100644
+--- a/cornerstone/Shiba30/src/source.cpp
++++ b/cornerstone/Shiba30/src/source.cpp
+@@ -17,6 +17,7 @@ void sh_context::preprocess() {
+     preparing = true;
+     struct Guard { bool &running; ~Guard() { running = false; } } guard{preparing};
+     source = invoke(SH_PREPARE, preparer, file, original, 1);
++    require(source.size() <= policy.input_bytes, "prepared input exceeds policy limit");
+     // Mappings are claims by the provider: admit only exact byte identity.
+     vector<PreparedMapping> merged;
+     for (const auto &m : preparedMappings) {
+@@ -72,7 +73,7 @@ void sh_context::resetTranslation() noexcept {
+     customPrepared = preparing = false;
+ }
+ void sh_context::setInput(const void *data, size_t size, const char *filename) {
+-    require((data || !size) && size <= limit, "invalid input or exceeds 64 MiB");
++    require((data || !size) && size <= policy.input_bytes, "invalid input or exceeds policy byte limit");
+     // Both arguments may refer to a previous result.
+     string inputBytes(size ? static_cast<const char *>(data) : "", size);
+     string inputFile = filename ? filename : "<input>";
+@@ -93,10 +94,11 @@ int sh_preprocess(sh_context *c, const void *data, size_t size, const char *file
+         auto opt = options ? *options : sh_preprocess_options{};
+         c->setInput(data, size, filename);
+         c->no_pp = false;
+-        c->imports = opt.allow_import;
+-        c->no_system = opt.no_system_includes;
+-        c->no_scripts = opt.no_scripts;
++        c->imports = opt.allow_import && sh_policy_allows(c, SH_ALLOW_IMPORTS);
++        c->no_system = opt.no_system_includes || !sh_policy_allows(c, SH_ALLOW_IMPORTS);
++        c->no_scripts = opt.no_scripts || !sh_policy_allows(c, SH_ALLOW_SCRIPTS);
+         preprocess_c23(*c, opt);
++        require(c->source.size() <= c->policy.output_bytes, "preprocessor output exceeds policy limit");
+         c->output = c->source;
+         c->stage = sh_context::done;
+     });
+diff --git a/cornerstone/Shiba30/src/tcl.cpp b/cornerstone/Shiba30/src/tcl.cpp
+index 4a8e12e568a84846315385fbf5fd1f3c1685d2e3..bbf45aedd8cb69a2413ceb283c2561a523cf346b 100644
+--- a/cornerstone/Shiba30/src/tcl.cpp
++++ b/cornerstone/Shiba30/src/tcl.cpp
+@@ -1,4 +1,5 @@
+ #include "shiba30.h"
++#include "shiba30_policy.h"
+ #include "shiba30_semantic.h"
+ #include "shiba30_diag.h"
+ #include <tcl.h>
+@@ -215,6 +216,10 @@ int sh_tcl(const char *script, const sh_script_data *d, sh_write write, void *us
+         report(error, n, "invalid Tcl adapter arguments");
+         return 0;
+     }
++    if (d->context && !sh_policy_allows(d->context, SH_ALLOW_SCRIPTS)) {
++        if (error && n) std::snprintf(error, n, "%s", "scripts denied by trust policy");
++        return 0;
++    }
+     if (d->size > std::numeric_limits<int>::max()) {
+         report(error, n, "Tcl script data exceeds Xtl's maximum string size");
+         return 0;
+diff --git a/cornerstone/Shiba30/tests/core_policy.cpp b/cornerstone/Shiba30/tests/core_policy.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..c70a9080e3542030f8311bffe8b46b13d8f0d5c3
+--- /dev/null
++++ b/cornerstone/Shiba30/tests/core_policy.cpp
+@@ -0,0 +1,106 @@
++#include <shiba30/frontend_manifest.hpp>
++#include <shiba30/frontend_providers.hpp>
++#include <shiba30_policy.h>
++#include <shiba30_features.h>
++#include <shiba30_lua.h>
++#include <cassert>
++#include <cstring>
++#include <memory>
++#include <string>
++using namespace shiba30::frontend;
++
++static int word(sh_context* c, const sh_request* r, void*) {
++    const std::string text(static_cast<const char*>(r->data),r->size);
++    sh_node node{"word",text.c_str(),0,r->size,nullptr,0};
++    auto id=sh_add(c,SH_AST,&node);
++    return id!=SH_NONE && sh_set_root(c,SH_AST,id);
++}
++static int too_many(sh_context* c, const sh_request* r, void*) {
++    sh_node node{"word","",0,r->size,nullptr,0};
++    auto first=sh_add(c,SH_AST,&node);
++    auto second=sh_add(c,SH_AST,&node);
++    return first!=SH_NONE && second!=SH_NONE && sh_set_root(c,SH_AST,second);
++}
++static int count_write(void* opaque,const void*,size_t) {
++    ++*static_cast<int*>(opaque);return 1;
++}
++using context=std::unique_ptr<sh_context,decltype(&sh_free)>;
++context neutral() { return context(sh_new_core(),sh_free); }
++
++int main() {
++    context c=neutral();
++    const auto trusted=sh_default_policy();
++    auto restricted=sh_restricted_policy();
++    assert(sh_policy_allows(c.get(),SH_POLICY_ALL));
++    restricted.input_bytes=4;
++    restricted.tree_nodes=1;
++    restricted.output_bytes=16;
++    assert(sh_set_policy(c.get(),&restricted));
++    sh_policy p{};assert(sh_get_policy(c.get(),&p));
++    assert(!p.permissions && p.input_bytes==4 && p.tree_nodes==1 && p.output_bytes==16);
++    assert(!sh_policy_allows(c.get(),SH_ALLOW_SCRIPTS));
++    assert(!sh_policy_allows(c.get(),SH_ALLOW_NATIVE));
++    assert(!sh_set_policy(c.get(),&trusted));
++    assert(!sh_load_shard(c.get(),"/not/a/native/shard"));
++    assert(!sh_lua_stage(c.get(),SH_ANALYZE,"return 1"));
++    assert(!sh_register(c.get(),SH_LANGUAGE,"bad",nullptr,nullptr));
++    assert(sh_register(c.get(),SH_LANGUAGE,"word",word,nullptr));
++    assert(sh_set_language(c.get(),"word"));
++    sh_options raw{};
++    assert(!sh_compile(c.get(),"hello",5,"word",&raw));
++    assert(std::string(sh_error(c.get())).find("policy")!=std::string::npos);
++    raw.sink="stdout";
++    int writes=0;assert(sh_set_streams(c.get(),count_write,&writes,nullptr,nullptr));
++    assert(!sh_compile(c.get(),"hi",2,"word",&raw));
++    assert(writes==0); // Nothing reaches the sink on output-limit rejection.
++    assert(sh_register(c.get(),SH_LANGUAGE,"many",too_many,nullptr));
++    assert(sh_set_language(c.get(),"many"));
++    raw.sink="memory";
++    assert(!sh_compile(c.get(),"hi",2,"word",&raw));
++    assert(std::string(sh_error(c.get())).find("policy")!=std::string::npos);
++
++    if (sh_has_capability("parser.external")) {
++        auto external=process_parser("external",{"not-executed"});
++        auto denied=neutral();auto policy=sh_restricted_policy();
++        assert(sh_set_policy(denied.get(),&policy));
++        assert(!external(denied.get()));
++        assert(std::string(sh_error(denied.get())).find("policy")!=std::string::npos);
++        // Installing then narrowing cannot bypass the runtime gate.
++        auto installed=neutral();assert(external(installed.get()));
++        assert(sh_set_policy(installed.get(),&policy));
++        assert(!sh_compile(installed.get(),"hi",2,"x",nullptr));
++    }
++    if (sh_has_capability("language.c23")) {
++        context legacy(sh_new(),sh_free);auto denied=sh_restricted_policy();
++        assert(sh_set_policy(legacy.get(),&denied));
++        const char* text="#include \"does-not-exist.h\"\nint x;";
++        assert(!sh_preprocess(legacy.get(),text,std::strlen(text),"policy.c",nullptr));
++    }
++
++    auto r=standard_registry();
++    profile b;b.base="ShibaCore";b.name="bounded";b.abstract=true;
++    b.policy=sh_restricted_policy();
++    b.services[role::parser]="scheme.frontend";
++    r.add_profile(std::move(b));
++    profile d;d.base="bounded";d.name="safe_scheme";d.policy=trusted;
++    r.add_profile(std::move(d));
++    const auto resolved=r.resolve("safe_scheme");
++    assert(resolved.policy && !resolved.policy->permissions);
++    assert(r.compile("safe_scheme","(+ 1 2)").ok());
++
++    // Provider metadata enforces preflight authority/version before installation.
++    auto z=language_neutral_registry(); int installs=0;
++    service dangerous{"test.external",role::parser,{},[&](sh_context*) {++installs;return 0;}};
++    dangerous.required_permissions=SH_ALLOW_EXTERNAL;
++    z.add_service(std::move(dangerous));
++    profile lang;lang.base="ShibaCore";lang.name="test";lang.services[role::parser]="test.external";
++    z.add_profile(std::move(lang));
++    options opt;opt.policy=sh_restricted_policy();
++    bool blocked=false;
++    try {(void)z.compile("test","x","x",opt);}catch(const profile_error&){blocked=true;}
++    assert(blocked && installs==0);
++    service bad;bad.name="bad.version";bad.install=[](sh_context*){return 1;};
++    bad.provider_version=SH_PROVIDER_ABI_VERSION+1;
++    blocked=false;try {z.add_service(std::move(bad));}catch(const profile_error&){blocked=true;}
++    assert(blocked);
++}
+diff --git a/cornerstone/Shiba30/tests/fuzz_frontend.cpp b/cornerstone/Shiba30/tests/fuzz_frontend.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..58534e8888938ecb16c2a7ae423089e4af102094
+--- /dev/null
++++ b/cornerstone/Shiba30/tests/fuzz_frontend.cpp
+@@ -0,0 +1,63 @@
++#include <shiba30/frontend_providers.hpp>
++#include <shiba30_features.h>
++#include <shiba30_policy.h>
++#include <algorithm>
++#include <array>
++#include <cstddef>
++#include <cstdint>
++#include <cstdlib>
++#include <memory>
++#include <string_view>
++#include <vector>
++
++using context = std::unique_ptr<sh_context,decltype(&sh_free)>;
++static void check(bool result) { if (!result) std::abort(); }
++
++extern "C" int LLVMFuzzerTestOneInput(const uint8_t* bytes, size_t size) {
++    // All engines are deprived of script, native library, external process,
++    // and filesystem include permission. The harness is still ordinary trusted
++    // test code, not an isolation boundary.
++    if (size>4096) return 0;
++    auto policy=sh_restricted_policy();
++    policy.input_bytes=4096;policy.tree_nodes=512;policy.output_bytes=65536;
++    if (sh_has_capability("language.c23")) {
++        context c(sh_new(),sh_free);check(bool(c));
++        check(sh_set_policy(c.get(),&policy)==1);
++        // Exercise both expression/type analysis and parser-only contracts.
++        if (size && (bytes[0]&1)) check(sh_set_semantic_analysis(c.get(),1)==1);
++        if (sh_parse_c(c.get(),bytes,size,"fuzz.c")) {
++            check(sh_root(c.get(),SH_AST)!=SH_NONE);
++            check(sh_validate(c.get())==1);
++        }
++    }
++    {
++        static auto install=shiba30::frontend::tria_parser(
++            "fuzz.words", "root = word (' ' word)*; word = [a-z]+;", "root");
++        context c(sh_new_core(),sh_free);check(bool(c));
++        check(sh_set_policy(c.get(),&policy)==1);
++        check(install(c.get())==1);
++        if (sh_compile(c.get(),bytes,size,"fuzz.words",nullptr)) {
++            check(sh_root(c.get(),SH_AST)!=SH_NONE);
++            check(sh_validate(c.get())==1);
++        }
++    }
++    return 0;
++}
++#ifdef SHIBA30_FUZZ_SMOKE_MAIN
++int main() {
++    constexpr std::array seeds{
++        std::string_view("int f(void){return 1;}"), std::string_view("struct S { int x; int x; };"),
++        std::string_view("alpha beta gamma"), std::string_view("int x = ;"),
++        std::string_view("(((())))"), std::string_view("a"), std::string_view("")
++    };
++    for (auto seed:seeds)
++        LLVMFuzzerTestOneInput(reinterpret_cast<const uint8_t*>(seed.data()),seed.size());
++    uint32_t state=0x9e3779b9u;
++    auto next=[&](){state^=state<<13;state^=state>>17;state^=state<<5;return state;};
++    for (unsigned i=0;i<256;++i) {
++        std::vector<uint8_t> data(next()%256);
++        for (auto& ch:data) ch=static_cast<uint8_t>(next()&255);
++        LLVMFuzzerTestOneInput(data.data(),data.size());
++    }
++}
++#endif
+-- 
+2.56.1
+

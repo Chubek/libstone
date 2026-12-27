@@ -46,3 +46,62 @@ after AST surgery. The schema must be valid; an invalid schema raises an
 exception rather than silently accepting a language. Unsupported type
 semantics are not claimed. A generated ASDL C/C++ AST must be projected into
 this representation by the language's parser or adapter.
+
+## Typed ASTs and transformation tools
+
+Link `Shiba30::providers`, include `<shiba30/frontend_typed_asdl.hpp>`, and
+build the actual `cornerstone/ASDL` runtime tool (`asdl-run`). This adapter is
+available on builds with external parser support; it uses the same bounded
+POSIX process transport and requires script and external execution permission.
+The supplied schema is read and validated once, then its private snapshot is
+used for each ASDL run.
+
+```cpp
+using namespace shiba30::frontend;
+asdl_typed_options options;
+options.executable = "/path/to/asdl-run";
+options.schema_path = "/path/to/Expr.asdl";
+options.root_type = "expr";
+options.script = model_and_pass_descriptor; // trusted Lua source
+// options.stdlib = "/path/to/ASDL/stdlib";  // optional runtime library root
+
+auto model = asdl_typed_model("expr.types", options);
+auto rewrite = asdl_transform(options, SH_TRANSFORM);
+// Register model in role::semantic and rewrite as an additive transform
+// service in a language profile; the registry retains installer lifetimes.
+```
+
+The parser's AST must use the existing ASDL wrapper representation, with empty
+text on constructors and wrappers. The descriptor script returns a table
+`{model=<std.typed_ast Model>, transform=function(root, checked) ... end}`.
+A pure model needs only the `model` field. See
+[`cornerstone/ASDL/examples/TypedAST`](../../../ASDL/examples/TypedAST/README.md)
+for a schema and model/transform that use native typed reflection and
+`std.rewrite` to fold integer additions. The typed plugin allows parameterized
+semantic type constructors and explicit language rules. The model adapter
+publishes the canonical type spelling for every constructed ASDL node on the
+existing Shiba semantic API. Primitive fields and field wrappers are
+structural representation, not separate semantic expressions.
+
+The transform adapter executes `std.typed_ast.Transform`, checks its result
+with the same model, and requires preservation of the root's structural and
+semantic types. Every reachable resulting native node is checked before its
+projection; C++ independently validates the output protocol, structural ASDL
+shape, source boundaries, primitive encodings and origin IDs before setting the
+Shiba AST root. The frontend CST is unchanged. Generated ASDL nodes must use an
+input node (e.g. `asdl.make("expr","Number",{value=42},old)`) as location origin.
+Preserved primitive spellings and wrappers retain their old spans; generated
+nodes/fields are anchored at an explicit original node. Spans widen if
+children are relocated. An optional synchronous `options.on_transformed`
+callback receives the old-to-new arena identity mapping for every published
+node (including wrapper/primitive leaves). These are prepared source spans,
+not an assertion that generated text exists in the physical input.
+
+The ASDL runtime's integer representation is signed 64-bit, including
+nonnegative `uint` and `usize` inputs. Real values are finite binary64.
+The adapter accepts the same named, nongeneric, nonexecutable structural schemas
+as the original wrapper validator. Script or transform failure aborts the
+translation; no native code is generated. The extension's transport is
+bounded but is **not an OS sandbox**: only choose trusted schema, executable,
+library and model/pass scripts. Structural type checks and preservation of one
+declared semantic root type do not prove behavioral equivalence.

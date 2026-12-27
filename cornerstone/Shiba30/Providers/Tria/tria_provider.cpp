@@ -15,7 +15,7 @@ provider_install tria_parser(std::string name,std::string grammar,std::string st
         throw std::invalid_argument("Tria grammar "+std::to_string(e.line)+":"+
             std::to_string(e.column)+": "+e.message);
     return detail::installer(std::move(name),limits,
-        [compiled,start=std::move(start),limits](std::string_view input) {
+        [compiled,start=std::move(start)](std::string_view input,const provider_limits& limits) {
             tr_error error{};
             std::unique_ptr<tr_document,decltype(&tr_document_free)> doc(
                 tr_document_parse(compiled.get(),start.empty()?nullptr:start.c_str(),
@@ -58,7 +58,38 @@ provider_install tria_parser(std::string name,std::string grammar,std::string st
                 frames.pop_back();
                 if (!frames.empty()) frames.back().children.push_back(id);
             }
-            return detail::parsed_trees{std::move(t),{}};
+            // Preserve every prepared source byte. Tria captures named rules,
+            // not unnamed literals, trivia or punctuation; insert explicit raw
+            // gap leaves between captures without changing the AST.
+            detail::tree cst;
+            std::vector<std::size_t> ids(t.size());
+            std::size_t cst_bytes=0;
+            auto append=[&](detail::node n){
+                detail::require(cst.size()<limits.nodes,"Tria CST node limit exceeded");
+                detail::require(n.text.size()<=limits.output_bytes-cst_bytes,"Tria CST text limit exceeded");
+                cst_bytes+=n.text.size();auto id=cst.size();cst.push_back(std::move(n));return id;
+            };
+            auto raw_leaf=[&](std::size_t begin,std::size_t end){
+                return append({"tria.raw",std::string(input.substr(begin,end-begin)),begin,end,{}});
+            };
+            for(std::size_t i=0;i<t.size();++i){
+                const auto& n=t[i];
+                detail::node concrete{n.kind,n.children.empty()?n.text:std::string{},n.begin,n.end,{}};
+                if(!n.children.empty()){
+                    auto p=n.begin;
+                    for(auto child:n.children){
+                        const auto& c=t[child];
+                        detail::require(p<=c.begin&&c.end<=n.end,"overlapping Tria captures");
+                        if(p<c.begin)concrete.children.push_back(raw_leaf(p,c.begin));
+                        concrete.children.push_back(ids[child]);p=c.end;
+                    }
+                    if(p<n.end)concrete.children.push_back(raw_leaf(p,n.end));
+                }
+                ids[i]=append(std::move(concrete));
+            }
+            detail::require(cst.back().begin==0&&cst.back().end==input.size(),
+                            "Tria root must cover the entire prepared input");
+            return detail::parsed_trees{std::move(t),std::move(cst)};
         });
 }
 }

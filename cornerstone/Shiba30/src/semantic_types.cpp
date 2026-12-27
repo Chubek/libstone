@@ -25,6 +25,7 @@ struct Type {
     unsigned qualifiers = 0;
     std::optional<uint64_t> size; // Literal array bound or _BitInt width, when known.
     bool bounded = false;
+    sh_id arrayBound = SH_NONE;
     vector<Ty> parameters;
     bool variadic = false;
 
@@ -35,16 +36,20 @@ struct Type {
 struct Member {
     Ty type;
     bool bitField;
+    sh_id width = SH_NONE;
+    string name;
 };
 
 struct Record {
     std::map<string, Member> members;
+    std::set<string> memberNames; // includes promoted anonymous-record members
     vector<string> memberOrder;
     bool complete = false;
     bool opaqueMembers = false;
     bool constMember = false;
     vector<sh_id> flexibleMembers;
     vector<sh_id> memberIds;
+    vector<Member> orderedMembers;
 };
 
 const Type unknown{Form::unknown}, integer{Form::integer}, floating{Form::floating},
@@ -190,6 +195,7 @@ struct Symbol {
     bool threadLocal = false;
     bool constantExpression = false;
     sh_id declarationId = SH_NONE;
+    Ty enumeration = nullptr;
 };
 struct Scope {
     std::map<string, Symbol> symbols;
@@ -233,6 +239,11 @@ class Types {
     std::deque<Record> records;
     vector<Scope> scopes{{}};
     std::map<string, std::array<std::optional<Symbol>, 2>> linked;
+    struct EnumDefinition {
+        Ty underlying = nullptr;
+        std::map<string, sh_id> members;
+    };
+    std::map<Ty, EnumDefinition> enums;
     Ty returnType = &unknown;
     size_t depth = 0;
 
@@ -395,8 +406,9 @@ Ty commonArithmetic(Ty left, Ty right) {
         auto [found, inserted] = scopes.back().symbols.try_emplace(key, symbol);
         if (!inserted) {
             auto &previous = found->second;
-            if (previous.kind == SymbolKind::enumerator && symbol.kind == SymbolKind::enumerator)
-                return; // Compatible enum redeclarations can redeclare an enumerator.
+            if (previous.kind == SymbolKind::enumerator && symbol.kind == SymbolKind::enumerator &&
+                previous.enumeration && previous.enumeration == symbol.enumeration)
+                return; // Same enum: the repeated definition is checked separately.
             if (previous.kind != symbol.kind || previous.local || symbol.local ||
                 (previous.definition && symbol.definition)) {
                 report(id, "conflicting declaration of identifier");
@@ -426,7 +438,7 @@ Ty commonArithmetic(Ty left, Ty right) {
         }
     }
 
-    Ty aggregateType(const Node &spec, bool declaresHere) {
+    Ty aggregateType(sh_id id, const Node &spec, bool declaresHere) {
         auto form = spec.kind == "enum" ? Form::enumeration : Form::record;
         string_view kind = form == Form::record ? string_view(spec.kind) : string_view{};
         auto tag = identifier_key(spec.text);
@@ -434,7 +446,11 @@ Ty commonArithmetic(Ty left, Ty right) {
             for (auto scope = scopes.rbegin(); scope != scopes.rend(); ++scope) {
                 if (auto found = scope->tags.find(tag); found != scope->tags.end()) {
                     Ty visible = found->second;
-                    return visible->form == form && visible->name == kind ? visible : &unknown;
+                    if (visible->form != form || visible->name != kind) {
+                        report(id, "tag previously declared as a different kind");
+                        return &unknown;
+                    }
+                    return visible;
                 }
                 if (declaresHere) break;
             }
@@ -443,7 +459,7 @@ Ty commonArithmetic(Ty left, Ty right) {
         type.tag = std::move(tag);
         if (form == Form::record) type.record = &records.emplace_back();
         Ty result = save(std::move(type));
-        if (!result->tag.empty() && (form == Form::record || declaresHere))
+        if (!result->tag.empty())
             scopes.back().tags.emplace(result->tag, result);
         return result;
     }
@@ -457,17 +473,28 @@ Ty commonArithmetic(Ty left, Ty right) {
             return node(part).kind != "attribute";
         });
         const bool enumeration = spec.kind == "enum";
-        Ty type = aggregateType(spec, hasContent || (tagOnly && !enumeration));
+        Ty type = aggregateType(id, spec, hasContent || (tagOnly && !enumeration));
         Record definition;
         definition.opaqueMembers = implementationAttribute(id);
+        std::map<string, sh_id> enumMembers;
+        Ty underlyingType = nullptr;
         for (auto part : spec.children) {
             const auto &kind = node(part).kind;
             if (enumeration && kind == "specifiers") {
                 Ty underlying = specifiers(part).type;
+                underlyingType = underlying;
                 if (underlying->form != Form::unknown &&
                     (underlying->form != Form::integer || underlying->size ||
                      one(underlying->name, {"_BitInt", "unsigned _BitInt"})))
                     report(part, "enum underlying type must be a non-bit-precise integer type");
+            } else if (enumeration && kind == "enumerator") {
+                auto name = identifier_key(node(part).text);
+                if (!enumMembers.emplace(name, part).second)
+                    report(part, "duplicate enumerator '" + node(part).text + "'");
+                for (auto operand : node(part).children) visit(operand);
+                Symbol symbol{&unknown, SymbolKind::enumerator, true};
+                symbol.enumeration = type->form == Form::enumeration ? type : nullptr;
+                bind(part, symbol);
             } else if (!enumeration && kind == "declaration") {
                 declaration(part, &definition);
             } else {
@@ -484,12 +511,61 @@ Ty commonArithmetic(Ty left, Ty right) {
                     report(member, "flexible array member requires a structure with another named member and must be last");
             }
         }
-        // The tag is visible within its definition, but its members become
-        // available only after the closing brace. Keep the first definition
-        // if C23 repeats it: any valid repetition must describe the same type.
-        if (type->record && hasContent && !type->record->complete) {
-            definition.complete = true;
-            *type->record = std::move(definition);
+        // The tag is visible within its definition. C23 permits a repeated
+        // complete definition only when it describes the same type. Compare
+        // ordered fields and bit-field widths rather than silently accepting
+        // a second, incompatible body.
+        if (type->record && hasContent) {
+            if (!type->record->complete) {
+                definition.complete = true;
+                *type->record = std::move(definition);
+            } else {
+                const auto& prior = *type->record;
+                if (prior.opaqueMembers || definition.opaqueMembers) {
+                    facts.incomplete = true;
+                } else if (prior.memberOrder != definition.memberOrder ||
+                           prior.orderedMembers.size() != definition.orderedMembers.size()) {
+                    report(id, "incompatible redefinition of structure or union tag");
+                } else {
+                    for (size_t i = 0; i < definition.orderedMembers.size(); ++i) {
+                        auto a = prior.orderedMembers[i], b = definition.orderedMembers[i];
+                        if (a.name != b.name || a.bitField != b.bitField || incompatible(a.type, b.type) ||
+                            (a.type->form == Form::record && b.type->form == Form::record &&
+                             a.type->tag.empty() && b.type->tag.empty() && a.type->record != b.type->record)) {
+                            report(id, "incompatible redefinition of structure or union tag");
+                        } else if (a.type->form == Form::unknown || b.type->form == Form::unknown ||
+                                   (a.type->form == Form::record && b.type->form == Form::record &&
+                                    a.type->record != b.type->record)) {
+                            facts.incomplete = true;
+                        } else if (a.bitField) {
+                            if (a.width != SH_NONE && b.width != SH_NONE)
+                                facts.repeatedBitfieldWidths.emplace_back(a.width, b.width);
+                            else facts.incomplete = true;
+                        }
+                    }
+                }
+            }
+        }
+        if (enumeration && type->form == Form::enumeration) {
+            auto& previous = enums[type];
+            if (underlyingType && previous.underlying &&
+                incompatible(underlyingType, previous.underlying))
+                report(id, "incompatible enum underlying type in redeclaration");
+            if ((underlyingType && !previous.underlying && !previous.members.empty()) ||
+                (!underlyingType && previous.underlying && !enumMembers.empty()))
+                report(id, "enum redeclaration disagrees on fixed underlying type");
+            if (underlyingType) previous.underlying = underlyingType;
+            if (!enumMembers.empty()) {
+                if (!previous.members.empty()) {
+                    if (previous.members.size() != enumMembers.size())
+                        report(id, "incompatible enum redefinition");
+                    for (const auto& [name, member] : enumMembers) {
+                        auto old = previous.members.find(name);
+                        if (old == previous.members.end()) report(member, "incompatible enum redefinition");
+                        else facts.repeatedEnumeratorValues.emplace_back(old->second, member);
+                    }
+                } else previous.members = std::move(enumMembers);
+            }
         }
         return type;
     }
@@ -648,11 +724,13 @@ Ty commonArithmetic(Ty left, Ty right) {
                 continue;
             }
             if (node(part).kind != "parameter") continue;
-            auto spec = specifiers(child(part, "specifiers"));
+            auto specs = child(part, "specifiers");
+            auto spec = specifiers(specs);
             if (spec.storage & ~reg) report(part, "only register is permitted on a parameter");
             auto decl = child(part, "declarator");
             Ty type = declarator(decl, spec.type, !bodyScope);
             if (implementationAttribute(part)) type = &unknown;
+            alignment(part, specs, type, true);
             if (type->form == Form::noValue) {
                 if (count == 1 && decl == SH_NONE && !spec.storage && !type->qualifiers) {
                     recordType(part, type);
@@ -705,6 +783,7 @@ Ty commonArithmetic(Ty left, Ty right) {
             const auto &kind = node(bound).kind;
             if (kind == "qualifier" || kind == "attribute") continue;
             array.bounded = true;
+            array.arrayBound = bound;
             if (kind == "vla") {
                 if (!allowStar) report(bound, "[*] requires a function prototype parameter");
                 continue;
@@ -967,6 +1046,47 @@ Ty commonArithmetic(Ty left, Ty right) {
         return {};
     }
 
+    std::optional<size_t> naturalAlignment(Ty t) const {
+        if (t->form == Form::array) return naturalAlignment(t->inner);
+        if (t->qualifiers & atomic) return {};
+        if (t->form == Form::integer && one(t->name, {"char", "signed char", "unsigned char"})) return 1;
+        const auto& a = facts.abiAlignments;
+        auto known=[](size_t value)->std::optional<size_t>{
+            if (value) return value;
+            return {};
+        };
+        if (t->form == Form::pointer)
+            return known(t->inner->form == Form::function ? a.function_pointer_alignment : a.data_pointer_alignment);
+        if (t->form == Form::integer) {
+            if (t->name == "bool") return known(a.bool_alignment);
+            if (one(t->name, {"short", "unsigned short"})) return known(a.short_alignment);
+            if (one(t->name, {"int", "unsigned int"})) return known(a.int_alignment);
+            if (one(t->name, {"long", "unsigned long"})) return known(a.long_alignment);
+            if (one(t->name, {"long long", "unsigned long long"})) return known(a.long_long_alignment);
+        }
+        if (t->form == Form::floating) {
+            if (t->name == "float") return known(a.float_alignment);
+            if (t->name == "double") return known(a.double_alignment);
+            if (t->name == "long double") return known(a.long_double_alignment);
+        }
+        return {};
+    }
+
+    void alignment(sh_id binding, sh_id specs, Ty type, bool forbidden) {
+        if (specs == SH_NONE) return;
+        Ids requests;
+        for (auto part : node(specs).children) {
+            const auto& s = node(part);
+            if (s.kind == "specifier" && one(s.text, {"alignas", "_Alignas"}) &&
+                s.children.size() == 1) requests.push_back(s.children[0]);
+        }
+        if (requests.empty()) return;
+        if (forbidden || type->form == Form::function)
+            report(binding, "alignment specifier is not allowed on this declaration");
+        else
+            facts.alignments.push_back({binding, std::move(requests), naturalAlignment(type)});
+    }
+
     void declaration(sh_id id, Record *record = nullptr) {
         const auto &decl = node(id);
         auto specId = child(id, "specifiers");
@@ -999,19 +1119,27 @@ Ty commonArithmetic(Ty left, Ty right) {
             bool opaque = implementationAttribute(id) || implementationAttribute(binding);
             if (opaque) type = &unknown;
             if (b.kind == "member") {
+                sh_id width = SH_NONE;
+                for (auto part : b.children)
+                    if (part != declId && node(part).kind != "attribute") width = part;
+                bool bitField = width != SH_NONE;
+                alignment(binding, specId, type, bitField);
+                if (bitField && type->form != Form::unknown && !integerType(type))
+                    report(binding, "bit-field must have an integer or enumeration type");
                 if (type->form == Form::noValue || type->form == Form::function)
                     report(binding, "member cannot have void or function type");
                 if (record) {
                     record->memberIds.push_back(binding);
+                    record->orderedMembers.push_back({type, bitField, width, identifier_key(b.text)});
                     if (type->form == Form::array && !type->bounded) record->flexibleMembers.push_back(binding);
                 }
                 if (record && !b.text.empty()) {
-                    bool bitField = std::any_of(b.children.begin(), b.children.end(), [&](sh_id part) {
-                        return part != declId && node(part).kind != "attribute";
-                    });
+                    auto name = identifier_key(b.text);
+                    if (!record->memberNames.insert(name).second)
+                        report(binding, "duplicate member '" + b.text + "' in structure or union");
                     auto [field, inserted] = record->members.try_emplace(
-                        identifier_key(b.text), Member{type, bitField});
-                    if (!inserted) field->second = {&unknown, false};
+                        name, Member{type, bitField, width, name});
+                    if (!inserted) report(binding, "duplicate member '" + b.text + "' in structure or union");
                     else record->memberOrder.push_back(field->first);
                     record->constMember |= constObject(type);
                 }
@@ -1032,6 +1160,12 @@ Ty commonArithmetic(Ty left, Ty right) {
                 type = expressionType(*initialValue);
                 checkQualifiers(type, spec.qualifiers, id);
                 type = qualified(type, qualifications(type) | spec.qualifiers);
+            }
+            alignment(binding, specId, type, isAlias || (spec.storage & reg));
+            if (!isAlias && (global || (spec.storage & (internal | thread | external)))) {
+                for (auto t = type; t->form == Form::array; t = t->inner)
+                    if (t->arrayBound != SH_NONE)
+                        facts.staticArrayBounds.push_back(t->arrayBound);
             }
             if (!isAlias && type->form == Form::noValue &&
                 (spec.inferred || !(spec.storage & external)))
@@ -1075,7 +1209,15 @@ Ty commonArithmetic(Ty left, Ty right) {
         }
         // A declarator-less member may introduce promoted names; unsupported
         // anonymous or extended members make a failed lookup inconclusive.
-        if (record && !hasBinding) record->opaqueMembers = true;
+        if (record && !hasBinding) {
+            if (spec.type->form == Form::record && spec.type->tag.empty() && spec.type->record &&
+                spec.type->record->complete) {
+                for (const auto& name : spec.type->record->memberNames)
+                    if (!record->memberNames.insert(name).second)
+                        report(id, "duplicate promoted member '" + name + "' in structure or union");
+            }
+            record->opaqueMembers = true;
+        }
         if (!record && !hasBinding && !declaresTag && specId != SH_NONE && !implementationAttribute(id) &&
             !implementationAttribute(specId) && spec.type->form != Form::unknown)
             report(id, "declaration does not declare an identifier, tag, or enumerator");
@@ -1089,6 +1231,7 @@ Ty commonArithmetic(Ty left, Ty right) {
         auto body = child(id, "compound");
         Scope parameters;
         Ty type = declarator(decl, spec.type, false, firstDerived(decl), &parameters);
+        alignment(id, child(id, "specifiers"), type, true);
         if (implementationAttribute(id)) type = &unknown;
         // Even an implementation attribute that obscures the function type
         // does not change ordinary storage-class linkage.
@@ -1153,6 +1296,52 @@ Ty commonArithmetic(Ty left, Ty right) {
             !(arithmetic(type) && !type->name.ends_with("_Complex")) &&
             type->form != Form::pointer)
             report(id, "increment or decrement requires real or pointer type");
+    }
+
+    void compareOperands(sh_id id, string_view op, Value lhs, Value rhs) {
+        Ty a = expressionType(lhs), b = expressionType(rhs);
+        if (a->form == Form::unknown || b->form == Form::unknown) return;
+        bool equality = op == "==" || op == "!=";
+        if (arithmetic(a) && arithmetic(b)) {
+            if (!equality && (a->name.ends_with("_Complex") || b->name.ends_with("_Complex")))
+                report(id, "ordered comparison requires real operands");
+            return;
+        }
+        if (a->form == Form::pointer && b->form == Form::pointer) {
+            if (a->inner->form == Form::unknown || b->inner->form == Form::unknown) {
+                facts.incomplete = true; return;
+            }
+            if (equality && ((a->inner->form == Form::noValue && b->inner->form != Form::function) ||
+                             (b->inner->form == Form::noValue && a->inner->form != Form::function))) return;
+            if (!equality && (a->inner->form == Form::function || b->inner->form == Form::function ||
+                              a->inner->form == Form::noValue || b->inner->form == Form::noValue))
+                report(id, "ordered pointer comparison requires compatible object types");
+            else if (incompatible(a->inner, b->inner, true) &&
+                     !(equality && (lhs.null == Null::yes || rhs.null == Null::yes)))
+                report(id, "comparison of pointers to incompatible types");
+            return;
+        }
+        if (equality && ((a->form == Form::pointer && integerType(b)) ||
+                         (b->form == Form::pointer && integerType(a)))) {
+            auto integerValue = a->form == Form::pointer ? rhs : lhs;
+            auto integerNode = node(id).children[a->form == Form::pointer ? 1 : 0];
+            if (integerValue.null == Null::no)
+                report(integerNode, "pointer comparison requires a null pointer constant");
+            else if (integerValue.null == Null::maybe)
+                facts.pointerNullComparands.push_back(integerNode);
+            return;
+        }
+        if (equality && (a->form == Form::nullptrType || b->form == Form::nullptrType)) {
+            auto other = a->form == Form::nullptrType ? b : a;
+            auto value = a->form == Form::nullptrType ? rhs : lhs;
+            auto otherNode = node(id).children[a->form == Form::nullptrType ? 1 : 0];
+            if (other->form == Form::pointer || other->form == Form::nullptrType) return;
+            if (integerType(other) && value.null != Null::no) {
+                if (value.null == Null::maybe) facts.pointerNullComparands.push_back(otherNode);
+                return;
+            }
+        }
+        report(id, "invalid operands to comparison");
     }
 
     Ty binaryType(sh_id id, string_view op, Ty left, Ty right) {
@@ -1256,6 +1445,8 @@ Ty commonArithmetic(Ty left, Ty right) {
         }
         if (n.kind == "binary" && parts.size() == 2) {
             auto right = visit(parts[1]);
+            if (one(n.text, {"==", "!=", "<", "<=", ">", ">="}))
+                compareOperands(id, n.text, left, right);
             auto type = n.text == "," ? expressionType(right)
                                       : binaryType(id, n.text, expressionType(left), expressionType(right));
             return {type, n.text == "," ? Null::no : Null::maybe, Lvalue::no};
@@ -1459,6 +1650,7 @@ Ty commonArithmetic(Ty left, Ty right) {
         } else if (n.kind == "type") {
             auto spec = specifiers(child(id, "specifiers"));
             auto type = declarator(child(id, "declarator"), spec.type);
+            if (auto a = naturalAlignment(type)) facts.typeAlignments[id] = *a;
             // Only a compound literal type operand can carry constexpr.
             if (spec.storage & compileTime)
                 return {qualified(type, qualifications(type) | constant), Null::maybe};
@@ -1515,6 +1707,7 @@ Ty commonArithmetic(Ty left, Ty right) {
             if (tree.root != SH_NONE) visit(tree.root);
         } catch (const NestingLimit &) {
             // Stop the pass rather than continuing with an incomplete scope.
+            facts.incomplete = true;
         }
     }
 };

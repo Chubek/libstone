@@ -1,0 +1,2208 @@
+From 6a10a43ae35dc38e46ddce22a11b8846c7d10f60 Mon Sep 17 00:00:00 2001
+From: Shiba30 SDK <shiba30@example.invalid>
+Date: Sun, 27 Dec 2026 08:54:02 +0200
+Subject: [PATCH 09/10] Add first-class pipeline stages interleaving and true
+ relinquishment
+
+---
+ cornerstone/Shiba30/Core/ADVANCED-PROFILES.md | 125 +++++
+ cornerstone/Shiba30/Core/CMakeLists.txt       |  46 +-
+ cornerstone/Shiba30/Core/PIPELINE.md          | 221 ++++++++
+ cornerstone/Shiba30/Core/main.cpp             | 100 +++-
+ cornerstone/Shiba30/Core/manifest.cpp         |  72 ++-
+ .../SDK/include/shiba30/frontend_core.hpp     |  22 +
+ .../Shiba30/SDK/include/shiba30/pipeline.hpp  | 212 ++++++++
+ cornerstone/Shiba30/include/shiba30.h         |  56 ++
+ cornerstone/Shiba30/src/core.cpp              |   6 +
+ cornerstone/Shiba30/src/internal.hpp          |  33 ++
+ cornerstone/Shiba30/src/pipeline.cpp          | 487 ++++++++++++++++--
+ cornerstone/Shiba30/src/render.cpp            |   1 +
+ cornerstone/Shiba30/src/repair.cpp            |   5 +-
+ cornerstone/Shiba30/src/source.cpp            |   1 +
+ .../Shiba30/tests/frontend_pipeline.cpp       | 201 ++++++++
+ .../Shiba30/tests/frontend_products_cli.py    | 155 ++++++
+ 16 files changed, 1690 insertions(+), 53 deletions(-)
+ create mode 100644 cornerstone/Shiba30/Core/ADVANCED-PROFILES.md
+ create mode 100644 cornerstone/Shiba30/Core/PIPELINE.md
+ create mode 100644 cornerstone/Shiba30/SDK/include/shiba30/pipeline.hpp
+ create mode 100644 cornerstone/Shiba30/tests/frontend_pipeline.cpp
+ create mode 100644 cornerstone/Shiba30/tests/frontend_products_cli.py
+
+diff --git a/cornerstone/Shiba30/Core/ADVANCED-PROFILES.md b/cornerstone/Shiba30/Core/ADVANCED-PROFILES.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..e1a5a578d9cf08d86f69a834059340714dff1ef4
+--- /dev/null
++++ b/cornerstone/Shiba30/Core/ADVANCED-PROFILES.md
+@@ -0,0 +1,125 @@
++# Advanced profiles, pipeline handoff, typed ASTs, and interoperability
++
++The new services are opt-in. The C ABI and the old shiba driver remain
++available; neither ShibaCore nor its adapters are native code generators.
++
++## Capability and resource policy
++
++A versioned manifest can require particular providers:
++
++```yaml
++schema_version: 1
++provider_abi: 1
++requires: [parser.tria, script.lua]
++language: Example
++extends: ShibaCore
++policy:
++  imports: false
++  native: false
++  external: false
++  input_bytes: 1048576
++  tree_nodes: 100000
++  output_bytes: 8388608
++syntax:
++  parser: tria
++  grammar: Example.tria
++```
++
++Omitting schema_version preserves the previous v1 manifest. Unknown versions
++and provider capabilities are rejected. `shiba-front --capabilities` lists the
++compiled features. `--restricted` disables the profile's script, import,
++native and external-process permissions; this is a capability policy, **not an
++OS sandbox**. Use trusted configuration and sandbox external code separately.
++Resource policies can narrow inherited permissions and limits.
++
++## Grammar composition
++
++Tria modules can import named grammar modules and explicitly override rules.
++For example:
++
++```yaml
++syntax:
++  parser: tria
++  grammar_root: more
++  start: program
++  grammar_modules:
++    - name: base
++      source: "number = [0-9]+; expr = number;"
++    - name: more
++      imports: [base]
++      overrides: [expr]
++      source: "expr = number ('+' number)*; program = expr ';';"
++```
++
++Replace source by file to load a path relative to the manifest. Implicit
++rule collisions, missing imports, cycles and invalid overrides fail.
++
++## First-class stages
++
++A derived profile may retain the inherited plan and interleave stages on
++its named artifact boundaries:
++
++```yaml
++pipeline:
++  stages:
++    - name: audit
++      artifact: analyzed
++      engine: lua
++      source: 'lshiba30.write("checked")'
++      after: analyze
++  relinquish_after: audit
++```
++
++The plan may also specify mull (inline source) or mull_file (a path). A
++custom stage chooses exactly one before/after anchor and a required artifact
++level. A programmatic stage can use callbacks through the Pipeline API
++without scripts. The CLI switch `--relinquish-after parse` is a per-invocation
++handoff: no later Shiba processing runs. Handoff and pipeline products are
++frontend artifacts; consumers own subsequent decisions.
++
++## ASDL typed ASTs
++
++The native ASDL structural schema service remains available as syntax.ast.
++A typed-model plugin uses the actual ASDL runtime and its std.typed_ast
++library. The model describes the rules of the language, not an implicit
++type system provided by Shiba:
++
++```yaml
++semantic:
++  engine: asdl
++  executable: /path/to/asdl-run
++  schema: Expr.asdl
++  root_type: expr
++  file: model.lua
++  stdlib: /path/to/ASDL/stdlib
++extensions:
++  asdl_transforms:
++    - executable: /path/to/asdl-run
++      schema: Expr.asdl
++      root_type: expr
++      file: transform.lua
++      stdlib: /path/to/ASDL/stdlib
++      phase: transform
++```
++
++Use the ASDL TypedAST example as the reference format. The typed ASDL
++provider requires the external-process capability, even if CCAMR Lua in
++ShibaCore is disabled.
++
++## Diagnostics and semantic status
++
++`--diagnostics json` outputs one structured diagnostic report to stderr;
++`--diagnostics lsp` outputs LSP-oriented diagnostics/code-action information.
++`--repairs` additionally gathers bounded preview/evidence records;
++`--repair-index N` restricts generation to one diagnostic. These flags never
++apply edits to files. `--semantic-status` reports the status in text mode.
++`--require-checked` fails if the model did not report complete checking; use
++the memory output path and handle the process exit code before consuming
++the artifact.
++
++MLVM profile lowering defaults to `frontend_ir.verification: checked`.
++This requires a checked language semantic model and structural verification;
++it does not prove equivalence of the lowering. For explicitly syntax-only
++or incomplete experiments, set `verification: structural`. Graph output
++then carries the actual semantic status rather than falsely implying that
++language constraints were established.
+diff --git a/cornerstone/Shiba30/Core/CMakeLists.txt b/cornerstone/Shiba30/Core/CMakeLists.txt
+index 8ca977062932648aa96fdaed4531a4a175f7c730..442d35a69f42853841ac5d93bd3c7fca7cd40abc 100644
+--- a/cornerstone/Shiba30/Core/CMakeLists.txt
++++ b/cornerstone/Shiba30/Core/CMakeLists.txt
+@@ -7,6 +7,12 @@ set_target_properties(shiba30_frontend PROPERTIES EXPORT_NAME frontend
+ target_compile_features(shiba30_frontend PUBLIC cxx_std_20)
+ target_link_libraries(shiba30_frontend PUBLIC Shiba30::sdk
+   PRIVATE Shiba30::providers Shiba30::extensions Shiba30::frontend_ir PkgConfig::SHIBA30_YAML)
++if(TARGET Shiba30::interop)
++  target_link_libraries(shiba30_frontend PRIVATE Shiba30::interop)
++  target_compile_definitions(shiba30_frontend PRIVATE SHIBA30_HAS_INTEROP=1)
++else()
++  target_compile_definitions(shiba30_frontend PRIVATE SHIBA30_HAS_INTEROP=0)
++endif()
+ if(TARGET nlohmann_json::nlohmann_json)
+   target_link_libraries(shiba30_frontend PRIVATE nlohmann_json::nlohmann_json)
+ else()
+@@ -34,7 +40,45 @@ if(SHIBA30_BUILD_TESTS)
+     target_compile_options(shiba30_frontend_${name}_test PRIVATE -UNDEBUG)
+     add_test(NAME shiba.frontend.${name} COMMAND shiba30_frontend_${name}_test)
+   endforeach()
++  add_executable(shiba30_frontend_grammar_test ../tests/frontend_grammar.cpp)
++  target_link_libraries(shiba30_frontend_grammar_test PRIVATE Shiba30::frontend Shiba30::providers)
++  target_compile_options(shiba30_frontend_grammar_test PRIVATE -UNDEBUG)
++  add_test(NAME shiba.frontend.grammar COMMAND shiba30_frontend_grammar_test)
++  find_package(Threads REQUIRED)
++  foreach(name IN ITEMS project diagnostics_products frontend_pipeline)
++    add_executable(shiba30_frontend_${name}_test "../tests/${name}.cpp")
++    target_link_libraries(shiba30_frontend_${name}_test PRIVATE Shiba30::frontend Threads::Threads)
++    target_compile_options(shiba30_frontend_${name}_test PRIVATE -UNDEBUG)
++    add_test(NAME shiba.frontend.${name} COMMAND shiba30_frontend_${name}_test)
++  endforeach()
++  if(SHIBA30_ENABLE_EXTERNAL_PARSERS)
++    set(SHIBA30_ASDL_RUN "" CACHE FILEPATH "Actual asdl-run executable for typed AST integration tests")
++    add_executable(shiba30_frontend_typed_asdl_test ../tests/frontend_typed_asdl.cpp)
++    target_link_libraries(shiba30_frontend_typed_asdl_test PRIVATE Shiba30::providers)
++    target_compile_options(shiba30_frontend_typed_asdl_test PRIVATE -UNDEBUG)
++    if(TARGET asdl-run)
++      set(shiba_asdl_run "$<TARGET_FILE:asdl-run>")
++    elseif(SHIBA30_ASDL_RUN)
++      set(shiba_asdl_run "${SHIBA30_ASDL_RUN}")
++    endif()
++    if(shiba_asdl_run)
++      add_test(NAME shiba.frontend.typed_asdl COMMAND shiba30_frontend_typed_asdl_test
++        "${shiba_asdl_run}" "${shiba30_repo}/cornerstone/ASDL/examples/TypedAST/Expr.asdl"
++        "${shiba30_repo}/cornerstone/ASDL/examples/TypedAST/model.lua"
++        "${shiba30_repo}/cornerstone/ASDL/stdlib")
++    endif()
++  endif()
+   if(SHIBA30_BUILD_CLI)
++    if(SHIBA30_ENABLE_C23 AND SHIBA30_ENABLE_LUA)
++      find_package(Python3 REQUIRED COMPONENTS Interpreter)
++      set(shiba_cli_fixture)
++      if(TARGET shiba30_interop_fixture)
++        list(APPEND shiba_cli_fixture "$<TARGET_FILE:shiba30_interop_fixture>")
++      endif()
++      add_test(NAME shiba.frontend.cli.products COMMAND Python3::Interpreter
++        "${CMAKE_CURRENT_SOURCE_DIR}/../tests/frontend_products_cli.py"
++        $<TARGET_FILE:shiba-front> "${CMAKE_CURRENT_SOURCE_DIR}/../Languages/LanguageX" ${shiba_cli_fixture})
++    endif()
+     add_test(NAME shiba.frontend.cli.language_x COMMAND shiba-front --manifest
+       "${CMAKE_CURRENT_SOURCE_DIR}/../Languages/LanguageX/LanguageX.yaml"
+       "${CMAKE_CURRENT_SOURCE_DIR}/../Languages/LanguageX/example.txt")
+@@ -57,4 +101,4 @@ if(SHIBA30_BUILD_TESTS)
+ endif()
+ install(DIRECTORY ../Languages/ DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30/languages"
+   FILES_MATCHING PATTERN "*.md" PATTERN "*.pas" PATTERN "*.scm" PATTERN "*.yaml"
+-                 PATTERN "*.tria" PATTERN "*.lua" PATTERN "*.txt")
++                 PATTERN "*.tria" PATTERN "*.lua" PATTERN "*.txt" PATTERN "*.g" PATTERN "*.yaml.example")
+diff --git a/cornerstone/Shiba30/Core/PIPELINE.md b/cornerstone/Shiba30/Core/PIPELINE.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e59cb4b974eab4ecd38b7274d26243325152024
+--- /dev/null
++++ b/cornerstone/Shiba30/Core/PIPELINE.md
+@@ -0,0 +1,221 @@
++# First-class frontend pipelines
++
++Shiba30's pipeline is a frontend orchestration contract, not a native-code
++backend. A **stage** has a unique name, a declared input artifact level, an
++implementation and an observed completion record. The built-in stages also
++produce a new artifact level. By default the real MuLL program in
++`src/pipeline.mull` selects when to execute the built-in stages.
++
++| Built-in stage name | Artifact at completion | Remarks |
++| --- | --- | --- |
++| `input` | `input` | Native input bytes; no native preparation yet |
++| `prepare` | `prepared` | Profile preparation policy (or identity) |
++| `parse` | `parsed` | Validated AST and provider CST |
++| `analyze` | `analyzed` | Semantic services when enabled; analysis passes |
++| `transform` | `transformed` | AST transformation passes and revalidation |
++| `adapt` | `adapted` | Frontend graph/linear IR, only for IR targets |
++| `serialize` | `serialized` | Exact requested encoding, not delivered |
++| `deliver` | `delivered` | The requested sink has run |
++
++Source-only targets skip parse through adapt. AST/CST targets skip adapt.
++Profile installation and host-side reader/early token-macro callbacks precede
++the native input stage. Consequently its bytes can be the profile's effective
++prepared-input snapshot, not an original physical file; use the owning
++translation's original_source()/original_filename() to retrieve that file.
++Artifacts describe the pipeline position, not a proof of semantic correctness.
++Parse produces a validated, untyped syntax artifact; relinquishing after it
++does not run the semantic model. Analyze invokes the selected semantic model
++before analysis callbacks when enabled. A custom MuLL program that omits
++Analyze still checks semantics before any Transform callback. Analyze may be
++revisited after Transform; the artifact remains transformed in that case.
++The direct compatibility API sh_parse_c retains its immediate checking
++behavior. Custom AST changes
++invalidate semantic facts. After analyzed/transformed custom stages the active
++model is rechecked when enabled. Use the independent semantic status to
++distinguish checked, incomplete, invalid, stale and not-run states.
++
++## Native C++ SDK
++
++A profile may define or inherit a `pipeline_plan`. A derived profile can copy
++and interleave its parent's plan without modifying that parent. An invocation
++can replace the plan or override its relinquishment stage.
++
++```cpp
++#include <shiba30/frontend_core.hpp>
++using namespace shiba30::frontend;
++
++void install_project_pipeline(registry& r) {
++    profile p;
++    p.name = "scheme-audited";
++    p.base = "scheme"; // already installed in r
++    p.pipeline = r.resolve(p.base).pipeline;
++    p.pipeline->add({"ast-audit", artifact_level::parsed, [](sh_context* c) {
++        write_stage_payload(c, "AST root: " + std::to_string(sh_root(c,SH_AST)));
++        return 1;
++    }});
++    p.pipeline->after("parse","ast-audit");
++    p.pipeline->add({"consumer-ready", artifact_level::adapted, [](sh_context* c) {
++        return sh_instruction_count(c)>0 ? 1 : sh_fail(c,"missing frontend IR");
++    }});
++    p.pipeline->after("adapt","consumer-ready");
++    p.pipeline->relinquish_after("consumer-ready",
++        [](const sh_context* result,std::string_view stage,artifact_level artifact) {
++            // Hand the borrowed graph to a trusted external IR consumer.
++            // Do not store pointers into result from inside this callback.
++            return stage=="consumer-ready" && artifact==artifact_level::adapted &&
++                   sh_instruction_count(result)>0;
++        });
++    r.add_profile(std::move(p));
++}
++
++// The caller owns the returned translation, including its context and the
++// native callbacks that belong to it, until moved or destroyed.
++auto check_and_handoff(const registry& r,std::string_view code) {
++    options o;
++    o.target="graph";
++    auto t=r.compile("scheme-audited",code,"program.scm",o);
++    if(!t.ok())throw std::runtime_error(t.error());
++    if(!t.relinquished())throw std::runtime_error("expected frontend handoff");
++    return t;
++}
++```
++
++A successful relinquishment is a genuine control transfer: the dispatcher
++records the selected stage, invokes the optional handoff callback, unwinds
++the MuLL program and never advances to another stage. This is not a failure
++and does not clear native results. The `translation` still owns its native
++context, graph/AST, original input, semantic facts, diagnostics and stage
++payloads. `handoff_stage()`, `artifact()`, `pipeline_trace()` and
++`stage_payload(name)` identify what was transferred. A requested stop that
++the target or custom MuLL program skips is an error before delivery.
++
++`handoff_bytes_available()` distinguishes unavailable bounded snapshots from
++valid empty input. `handoff_bytes()` gives raw bytes at input/prepared,
++a bounded JSON inspection snapshot at parsed/analyzed/transformed/adapted,
++or the exact serialized payload after serialize. A graph snapshot includes
++semantic state, current structural verification label/effects/provenance if
++available; it is not an implicit executable MLVM module. The snapshot is
++taken at handoff and remains an inspection product even if the caller edits
++the retained context afterwards. If JSON encoding fails or exceeds the
++policy's output limit, the owning context and callback still retain the
++artifact. After deliver, the sink has already run; its effect is not undone.
++Choose serialize or an earlier stage when the external consumer alone should
++deliver.
++
++Custom stages preserve their declared artifact level. Native callbacks can
++change ASTs at parsed/analyzed/transformed and graphs at adapted, while the
++host enforces appropriate structural checks and invalidates obsolete IR
++verification. Input/prepared and serialized/delivered artifact stages are
++read-only except for their independent output payload. The callbacks may call
++`sh_pipeline_write` / `write_stage_payload` to produce binary-safe output for
++inspection and subsequent stages, but these bytes never replace the normal
++final target or go to its sink. New phase transitions require a host stage;
++a custom stage cannot simply claim a new artifact without the host doing the
++work.
++
++Placement can anchor on any built-in stage or custom stage. Each custom stage
++is placed once and may execute at most once per translation; collisions,
++cycles, depth overflow and artifact mismatches fail. Multiple stages at the
++same anchor execute in registration order. A custom stage is run immediately
++before or after the named anchor, provided the target actually runs that
++anchor. Relinquishment after an anchor is **before** its after-stages.
++A stage not placed automatically can be invoked explicitly by MuLL.
++Native callback state retained by a user is trusted and must synchronize any
++shared mutable captures across translations.
++
++## Manifest and CLI
++
++This derived Scheme profile declares two stages with different toolchains,
++inherits the standard MuLL program and relinquishes before serialization:
++
++```yaml
++language: SchemeAudited
++extends: scheme
++pipeline:
++  stages:
++    - name: root-report
++      artifact: parsed
++      engine: mull
++      after: parse
++      source: |
++        val S <- FS:Shiba;
++        val n <- S:Node(S:Root());
++        S:Write(n:kind);
++    - name: graph-report
++      artifact: adapted
++      engine: lua
++      after: adapt
++      source: |
++        lshiba30.write(shiba.data)
++  relinquish_after: graph-report
++```
++
++`engine` may be `mull`, `lua` (CCAMR) or `tcl` (Xtl) when enabled in the
++build. `source` or `file` supplies exactly one script; `before` or `after`
++supplies exactly one insertion anchor. Names must refer to an already
++registered stage; built-ins need no registration. An optional `pipeline.mull`
++or `pipeline.mull_file` replaces the orchestration program. Stage script
++engines run fresh and read the declared artifact, while their output is
++captured as a named stage payload. In Lua and Tcl, the normal `shiba.source` /
++`shiba_source` contains source bytes while `shiba.data` / `shiba_data`
++contains the stage artifact: source bytes, bounded AST or graph JSON, or
++serialized bytes, according to level. Existing read-only AST and semantic
++queries remain available. Native stages support mutation; script stages
++are intentionally read-only, with their own outputs.
++
++```sh
++shiba-front --manifest SchemeAudited.yaml --target graph --trace-pipeline program.scm
++shiba-front --profile scheme --relinquish-after parse --trace-pipeline program.scm
++```
++
++The standard driver records the trace and sends the relinquished artifact to
++stdout without running the usual later stages. Supply a graph/linear target
++when relinquishing at adapt. The manifest is trusted project configuration;
++an explicit restricted policy denies new script stages and custom MuLL
++orchestration. The built-in MuLL control program is part of the trusted host
++and remains available under that policy. Arbitrary native callback execution
++is not an OS sandbox.
++
++## Explicit MuLL orchestration
++
++The stage catalog is exposed through the native C and C++ APIs. In the
++orchestration program use `FS:Shiba:Stage(name)` for manually placed stages
++and `FS:Shiba:StagePayload(name)` for previous output. A program may transfer
++control at runtime via `FS:Shiba:Relinquish()`, which returns the latest
++completed stage artifact and immediately stops the script. Existing MuLL
++programs calling the original built-ins continue to function.
++
++```mull
++val S <- FS:Shiba;
++if S:Preprocessing() { S:Preprocess(); } else { S:UseInput(); }
++S:Parse();
++S:Stage("my-manual-stage");
++S:Relinquish();
++# This next operation is never reached.
++S:Transform();
++```
++
++A script stage using MuLL has a **read-only** smaller FS:Shiba interface:
++Source, Artifact, StageName, Count, Root, Node, SemanticStatus,
++InstructionCount, Instruction, EdgeCount, Edge, StagePayload, Write.
++The host's orchestrator, not the script stage, controls pipeline transitions.
++Both script output and stage payloads are subject to the active policy limits.
++
++## C embedding
++
++The ABI additions are in `shiba30.h`. Register a `sh_pipeline_stage` with
++`sh_pipeline_add_stage`, or a script stage with `sh_pipeline_add_script`;
++place it using `sh_pipeline_place`. Configure a borrowed callback using
++`sh_pipeline_relinquish_after`. Query the catalog with
++`sh_pipeline_stage_count/at`, completion records with
++`sh_pipeline_trace_count/at`, and the transferred context with
++`sh_pipeline_relinquished`, `sh_pipeline_artifact`,
++`sh_pipeline_handoff_bytes` and the established tree/graph/semantic APIs.
++Callbacks receive borrowed pointers only until the callback returns.
++The C caller keeps ownership of its context throughout and decides when to
++free it. `sh_pipeline_reset` clears the configured custom stages, placements,
++stop and custom MuLL source; each new compilation clears the previous result.
++The direct compatibility APIs `sh_parse_c` and `sh_preprocess` bypass the
++first-class compilation pipeline as before.
++
++See `tests/frontend_pipeline.cpp` for executable C ABI and C++ SDK examples.
+diff --git a/cornerstone/Shiba30/Core/main.cpp b/cornerstone/Shiba30/Core/main.cpp
+index 282e159e9ecad1714dc63006ea11d57ee82f680a..5a3d0aeb663accdac59d64efbb4d8b0796364de8 100644
+--- a/cornerstone/Shiba30/Core/main.cpp
++++ b/cornerstone/Shiba30/Core/main.cpp
+@@ -1,5 +1,11 @@
+ #include <shiba30/frontend_manifest.hpp>
++#include <shiba30/diagnostic_products.hpp>
++#include <charconv>
+ #include <shiba30_diag.h>
++#include <shiba30_features.h>
++#include <shiba30_policy.h>
++#include <shiba30_repair.h>
++#include <shiba30_semantic.h>
+ #include <iostream>
+ #include <string>
+ #include <vector>
+@@ -10,6 +16,15 @@ int writer(void* stream,const void* bytes,std::size_t n) noexcept {
+     try{auto& out=*static_cast<std::ostream*>(stream);out.write(static_cast<const char*>(bytes),static_cast<std::streamsize>(n));return out?1:0;}
+     catch(...){return 0;}
+ }
++const char* semantic_name(sh_semantic_state status) {
++    switch(status) {
++      case SH_SEMANTIC_CHECKED:return "checked";
++      case SH_SEMANTIC_INVALID:return "invalid";
++      case SH_SEMANTIC_INCOMPLETE:return "incomplete";
++      case SH_SEMANTIC_STALE:return "stale";
++      default:return "not-run";
++    }
++}
+ std::string stdin_bytes() {
+     std::string s;char b[65536];
+     while(std::cin.read(b,sizeof b)||std::cin.gcount()) {
+@@ -22,10 +37,12 @@ std::string stdin_bytes() {
+ }
+ }
+ int main(int argc,char**argv){
++    std::string diagnostic_format="text";bool repairs=false;
+     try {
+         auto r=standard_registry();
+         options opt;std::string selected,input,describe;
+-        bool list=false,end_options=false;std::vector<std::string> loaded;
++        bool list=false,end_options=false,report_status=false,require_checked=false,capabilities=false,trace_pipeline=false;
++        std::optional<std::size_t> repair_index;std::vector<std::string> loaded;
+         for(int i=1;i<argc;++i) {
+             std::string arg=argv[i];
+             auto next=[&](){if(++i>=argc)throw profile_error("missing argument for "+arg);return std::string(argv[i]);};
+@@ -35,6 +52,9 @@ int main(int argc,char**argv){
+                 std::cout<<"shiba-front --profile NAME [--manifest FILE] [input|-]\n"
+                     "  --list-profiles  --describe NAME  --manifest FILE (repeatable)\n"
+                     "  --analyze | --syntax-only  --no-preprocess  --no-scripts\n"
++                    "  --diagnostics text|json|lsp --repairs [--repair-index N]\n"
++                    "  --semantic-status --require-checked\n"
++                    "  --capabilities --restricted --relinquish-after STAGE --trace-pipeline\n"
+                     "  --target ast|cst|source|graph|linear|xml|lua|tcl|xtas\n"
+                     "  --format json|sexpr|bson|yaml|raw  -o FILE\n"
+                     "  --  end options (for input filenames beginning with -)\n";
+@@ -47,6 +67,19 @@ int main(int argc,char**argv){
+             else if(arg=="--format")opt.format=next();
+             else if(arg=="--analyze")opt.semantic=true;
+             else if(arg=="--syntax-only")opt.semantic=false;
++            else if(arg=="--semantic-status")report_status=true;
++            else if(arg=="--capabilities")capabilities=true;
++            else if(arg=="--restricted")opt.policy=sh_restricted_policy();
++            else if(arg=="--trace-pipeline")trace_pipeline=true;
++            else if(arg=="--relinquish-after")opt.relinquish_after=next();
++            else if(arg=="--require-checked"){opt.semantic=true;require_checked=true;}
++            else if(arg=="--diagnostics"){diagnostic_format=next();if(diagnostic_format!="json"&&diagnostic_format!="text"&&diagnostic_format!="lsp")throw profile_error("unknown diagnostic format");}
++            else if(arg=="--repairs")repairs=true;
++            else if(arg=="--repair-index"){
++                auto value=next();std::size_t index{};auto [end,ec]=std::from_chars(value.data(),value.data()+value.size(),index);
++                if(ec!=std::errc{}||end!=value.data()+value.size())throw profile_error("invalid repair diagnostic index");
++                repairs=true;repair_index=index;
++            }
+             else if(arg=="--no-preprocess")opt.no_preprocess=true;
+             else if(arg=="--no-scripts")opt.no_scripts=true;
+             else if(arg=="--no-system-includes")opt.no_system_includes=true;
+@@ -54,6 +87,12 @@ int main(int argc,char**argv){
+             else if(arg=="-"||!arg.starts_with('-')){if(!input.empty())throw profile_error("multiple input files");input=arg;}
+             else throw profile_error("unknown option: "+arg);
+         }
++        if(capabilities) {
++            std::cout<<"provider-abi "<<sh_provider_abi_version()<<'\n';
++            for(const auto* capability:{"core","language.c23","script.lua","script.tcl","native.plugins","parser.external","parser.tria","ast.asdl"})
++                std::cout<<capability<<": "<<(sh_has_capability(capability)?"yes":"no")<<'\n';
++            return 0;
++        }
+         if(list){for(auto& n:r.profile_names())std::cout<<n<<(r.resolve(n).abstract?" (abstract)":"")<<'\n';return 0;}
+         if(!describe.empty()){
+             auto p=r.resolve(describe);std::cout<<"profile "<<p.name<<"\nlineage:";
+@@ -64,19 +103,58 @@ int main(int argc,char**argv){
+             std::cout<<"\ninstallation order:";for(auto&s:p.installation_order)std::cout<<' '<<s->name;std::cout<<'\n';
+             return 0;
+         }
+-        if(selected.empty())selected=loaded.empty()?"c23":loaded.back();
++        if(selected.empty()) {
++            if(!loaded.empty())selected=loaded.back();
++            else if(sh_has_capability("language.c23"))selected="c23";
++            else throw profile_error("select a profile; built-in C23 is unavailable");
++        }
+         if(input.empty())input="-";
+         auto source=input=="-"?stdin_bytes():read_profile_file(input);
++        if(require_checked && opt.sink!="memory")throw profile_error("--require-checked currently requires memory delivery; redirect stdout after checking exit status");
++        if(require_checked && opt.semantic==false)throw profile_error("--require-checked conflicts with --syntax-only");
++        if(trace_pipeline&&(diagnostic_format!="text"||repairs))throw profile_error("--trace-pipeline requires text diagnostic mode");
++        if(opt.relinquish_after&&opt.sink!="memory")throw profile_error("--relinquish-after transfers the artifact to stdout; omit -o");
+         auto result=r.compile(selected,source,input=="-"?"<stdin>":input,opt);
+         if(!result.stdout_text().empty())std::cout<<result.stdout_text();
+-        // Native warning streams often contain a textual copy. Render the
+-        // structured catalog exactly once whenever records are available.
+-        if(sh_diag_count(result.native())) {
+-            for(std::size_t i=0;i<sh_diag_count(result.native());++i)
+-                if(!sh_diag_render(result.native(),i,SH_DIAG_TEXT,writer,&std::cerr))throw profile_error("diagnostic render failed");
+-        }else if(!result.stderr_text().empty())std::cerr<<result.stderr_text();
+-        if(!result.ok()){std::cerr<<"shiba-front: "<<result.error()<<'\n';return 1;}
+-        if(opt.sink=="memory"){auto output=result.output();std::cout.write(output.data(),output.size());}
++        // A structured mode is a single JSON document, never mixed with native
++        // text diagnostics or a separate host error on the same stream.
++        const bool structured=diagnostic_format!="text"||repairs;
++        if(structured) {
++            auto report=shiba30::products::capture(result,repairs,repair_index);
++            if(require_checked && report.ok && report.semantics!=SH_SEMANTIC_CHECKED) {
++                report.ok=false;
++                report.error="complete semantic checking required; got "+std::string(semantic_name(report.semantics));
++            }
++            std::cerr<<(diagnostic_format=="lsp"?shiba30::products::render_lsp(report):shiba30::products::render_json(report))<<'\n';
++        } else {
++            if(sh_diag_count(result.native())) {
++                for(std::size_t i=0;i<sh_diag_count(result.native());++i)
++                    if(!sh_diag_render(result.native(),i,SH_DIAG_TEXT,writer,&std::cerr))throw profile_error("diagnostic render failed");
++            }else if(!result.stderr_text().empty())std::cerr<<result.stderr_text();
++            if(report_status)std::cerr<<"semantic-status: "<<semantic_name(result.semantic_status())<<'\n';
++            if(trace_pipeline)for(const auto& record:result.pipeline_trace())
++                std::cerr<<"stage "<<record.name<<" ("<<artifact_name(record.level)<<", "<<(record.builtin?"builtin":"custom")<<")\n";
++            if(trace_pipeline&&result.relinquished())std::cerr<<"relinquished after "<<result.handoff_stage()<<'\n';
++        }
++        if(!result.ok()){if(!structured)std::cerr<<"shiba-front: "<<result.error()<<'\n';return 1;}
++        if(require_checked && result.semantic_status()!=SH_SEMANTIC_CHECKED) {
++            if(!structured)std::cerr<<"shiba-front: complete semantic checking required; got "<<semantic_name(result.semantic_status())<<'\n';
++            return 1;
++        }
++        if(result.relinquished()) {
++            if(!result.handoff_bytes_available()) {
++                if(!structured)std::cerr<<"shiba-front: relinquished artifact is not available as a bounded byte snapshot\n";
++                return 1;
++            }
++            auto bytes=result.handoff_bytes();
++            std::cout.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));
++        } else if(opt.sink=="memory"){auto output=result.output();std::cout.write(output.data(),output.size());}
+         return std::cout?0:1;
+-    } catch(const std::exception&e){std::cerr<<"shiba-front: "<<e.what()<<'\n';return 2;}
++    } catch(const std::exception&e){
++        if(diagnostic_format!="text"||repairs){
++            shiba30::products::report report;report.error=e.what();
++            std::cerr<<(diagnostic_format=="lsp"?shiba30::products::render_lsp(report):shiba30::products::render_json(report))<<'\n';
++        }else std::cerr<<"shiba-front: "<<e.what()<<'\n';
++        return 2;
++    }
+ }
+diff --git a/cornerstone/Shiba30/Core/manifest.cpp b/cornerstone/Shiba30/Core/manifest.cpp
+index f1fdbd341f7dd47a674d7066e75ad4dba3e3b9c1..5bd6cecba6b3c5b4da41eeddf3fd33a5e183cc02 100644
+--- a/cornerstone/Shiba30/Core/manifest.cpp
++++ b/cornerstone/Shiba30/Core/manifest.cpp
+@@ -1,6 +1,8 @@
+ #include <shiba30/frontend_manifest.hpp>
++#include <shiba30/pipeline.hpp>
+ #include <shiba30/frontend_providers.hpp>
+ #include <shiba30/frontend_typed_asdl.hpp>
++#include <shiba30/frontend_grammar.hpp>
+ #include <shiba30/frontend_macros.hpp>
+ #include <shiba30/frontend_lexer.hpp>
+ #include <shiba30/frontend_ir.hpp>
+@@ -228,7 +230,10 @@ asdl_typed_options asdl_options(const J& config,const fs::path& base) {
+     return result;
+ }
+ service lowering_service(const std::string& profile_name,const J& config,const fs::path& base) {
+-    keys(config,{"engine","file","source","dialects","ast_contract"});
++    keys(config,{"engine","file","source","dialects","ast_contract","verification"});
++    auto mode=get(config,"verification","checked");
++    if(mode!="checked"&&mode!="structural")bad("invalid IR verification policy");
++    auto policy=mode=="checked"?ir::export_policy::require_checked:ir::export_policy::structural_only;
+     auto engine=get(config,"engine","lua");
+     require_script_engine(engine);
+     auto script=script_source(config,base);
+@@ -261,7 +266,8 @@ service lowering_service(const std::string& profile_name,const J& config,const f
+             it.value().contains("named")?boolean(it.value().at("named")):false});
+     }
+     service s;s.name=profile_name+".lowering";s.kind=role::lowering;
+-    s.install_scoped=[catalog,contract,engine,script,filename,profile_name](sh_context*c,lifetime&l) {
++    s.required_permissions=SH_ALLOW_SCRIPTS;s.required_capabilities={engine=="lua"?"script.lua":"script.tcl"};
++    s.install_scoped=[catalog,contract,engine,script,filename,profile_name,policy](sh_context*c,lifetime&l) {
+         auto* adapter=l.make<ir::graph_adapter>([=](const sh_context* original) {
+             if(!sh_scripts_allowed(original))bad("script lowering disabled by policy");
+             auto snapshot=ir::export_ast(original,contract,profile_name+".prepared");
+@@ -284,7 +290,7 @@ service lowering_service(const std::string& profile_name,const J& config,const f
+                     op.contains("literals")?strings(op.at("literals")):std::vector<std::string>{},std::move(origin)});
+             }
+             return ir::export_mlvm(*catalog,operations,snapshot.source());
+-        });
++        },policy);
+         return adapter->install(c);
+     };
+     return s;
+@@ -307,6 +313,7 @@ service script_semantic(std::string name,std::string engine,std::string script,s
+     auto model=std::make_shared<ScriptModel>(ScriptModel{std::move(engine),std::move(script),std::move(file),name});
+     service s;
+     s.name=std::move(name);s.kind=role::semantic;
++    s.required_permissions=SH_ALLOW_SCRIPTS;s.required_capabilities={model->engine=="lua"?"script.lua":"script.tcl"};
+     s.install_scoped=[model](sh_context*c,lifetime&l){
+         auto*p=l.hold(std::make_shared<ScriptModel>(*model));
+         return sh_semantic_register(c,p->name.c_str(),ScriptModel::run,p)&&sh_semantic_select(c,p->name.c_str());
+@@ -326,7 +333,7 @@ registry standard_registry() {
+ }
+ std::string load_manifest(registry& r,const fs::path& file) try {
+     auto j=yaml(read_profile_file(file,1u<<20));
+-    keys(j,{"version","schema_version","requires","provider_abi","policy","language","extends","abstract","preprocessing","semantic","services","syntax","extensions","frontend_ir"});
++    keys(j,{"version","schema_version","requires","provider_abi","policy","language","extends","abstract","preprocessing","semantic","services","syntax","extensions","frontend_ir","pipeline"});
+     if(j.contains("version")&&j.contains("schema_version"))bad("select one manifest version spelling");
+     for(auto key:{"version","schema_version"})if(j.contains(key)&&integer(j.at(key))!=1)bad("unsupported frontend manifest version");
+     if(j.contains("provider_abi")&&integer(j.at("provider_abi"))!=sh_provider_abi_version())bad("frontend provider ABI mismatch");
+@@ -362,13 +369,37 @@ std::string load_manifest(registry& r,const fs::path& file) try {
+         trial.add_service(std::move(s));p.services[kind]=std::move(name);
+     };
+     auto extend=[&](service s){p.extensions.push_back(s.name);trial.add_service(std::move(s));};
++    if(j.contains("pipeline")) {
++        const auto& spec=j.at("pipeline");
++        keys(spec,{"mull","mull_file","stages","relinquish_after"});
++        auto plan=trial.resolve(p.base).pipeline;
++        if(spec.contains("mull")&&spec.contains("mull_file"))bad("select one MuLL pipeline source");
++        if(spec.contains("mull"))plan.mull(scalar(spec.at("mull")));
++        if(spec.contains("mull_file"))plan.mull(read_profile_file(local_path(base,required(spec,"mull_file")),8u<<20));
++        if(spec.contains("stages")) {
++            array(spec.at("stages"));
++            if(spec.at("stages").size()>256)bad("pipeline stage limit");
++            for(const auto& item:spec.at("stages")) {
++                keys(item,{"name","artifact","engine","file","source","before","after"});
++                auto name=required(item,"name"),engine=get(item,"engine","lua");
++                if(engine!="mull")require_script_engine(engine);
++                if(item.contains("before")==item.contains("after"))bad("select exactly one pipeline insertion anchor");
++                plan.add_script(name,parse_artifact_level(required(item,"artifact")),engine,
++                    script_source(item,base),item.contains("file")?local_path(base,required(item,"file")).string():"<"+name+">");
++                if(item.contains("before"))plan.before(required(item,"before"),name);
++                else plan.after(required(item,"after"),name);
++            }
++        }
++        if(spec.contains("relinquish_after"))plan.relinquish_after(required(spec,"relinquish_after"));
++        p.pipeline=std::move(plan);
++    }
+     if(j.contains("services")) {
+         auto& m=j.at("services");if(!m.is_object())bad("services must be a mapping");
+         for(auto it=m.begin();it!=m.end();++it)p.services[parse_role(it.key())]=scalar(it.value());
+     }
+     if(j.contains("syntax")) {
+         auto& syntax=j.at("syntax");
+-        keys(syntax,{"lexer","parser","grammar","start","executable","plugin","ast","root_type"});
++        keys(syntax,{"lexer","parser","grammar","grammar_modules","grammar_root","start","executable","plugin","ast","root_type"});
+         if(syntax.contains("lexer")){
+             auto rules=syntax.at("lexer");
+             if(rules.is_string())rules=yaml(read_profile_file(local_path(base,scalar(rules)),1u<<20));
+@@ -386,15 +417,35 @@ std::string load_manifest(registry& r,const fs::path& file) try {
+         }
+         if(syntax.contains("parser")) {
+             auto name=p.name+".parser";auto engine=required(syntax,"parser");provider_install install;
++            if(engine!="tria"&&(syntax.contains("grammar_modules")||syntax.contains("grammar_root")))
++                bad("grammar modules require Tria parser");
+             if(engine=="tokens")install=[name](sh_context*c){
+                 return sh_register(c,SH_LANGUAGE,name.c_str(),token_tree_parser,nullptr)&&sh_set_language(c,name.c_str());};
+-            else if(engine=="tria")install=tria_parser(name,read_profile_file(local_path(base,required(syntax,"grammar")),8u<<20),get(syntax,"start"));
++            else if(engine=="tria") {
++                if(syntax.contains("grammar_modules")) {
++                    if(syntax.contains("grammar"))bad("select grammar or grammar_modules, not both");
++                    tria_grammar_registry modules;
++                    array(syntax.at("grammar_modules"));
++                    for(const auto& m:syntax.at("grammar_modules")) {
++                        keys(m,{"name","file","source","imports","overrides"});
++                        modules.add({required(m,"name"),script_source(m,base),
++                            m.contains("imports")?strings(m.at("imports")):std::vector<std::string>{},
++                            m.contains("overrides")?strings(m.at("overrides")):std::vector<std::string>{}});
++                    }
++                    install=modules.parser(name,required(syntax,"grammar_root"),get(syntax,"start"));
++                } else {
++                    if(syntax.contains("grammar_root"))bad("grammar_root requires grammar_modules");
++                    install=tria_parser(name,read_profile_file(local_path(base,required(syntax,"grammar")),8u<<20),get(syntax,"start"));
++                }
++            }
+             else if(engine=="aurocks"){require_capability("parser.external");install=aurocks_parser(name,local_path(base,required(syntax,"executable")).string());}
+             else if(engine=="neotmg"){require_capability("parser.external");install=neotmg_parser(name,local_path(base,required(syntax,"executable")).string(),
+                 local_path(base,required(syntax,"grammar")).string(),
+                 syntax.contains("plugin")?local_path(base,required(syntax,"plugin")).string():std::string{});}
+             else bad("unknown parser provider "+engine);
+-            bind({name,role::parser,{},std::move(install)});
++            service parser{name,role::parser,{},std::move(install)};
++            if(engine=="aurocks"||engine=="neotmg"){parser.required_permissions=SH_ALLOW_EXTERNAL;parser.required_capabilities={"parser.external"};}
++            bind(std::move(parser));
+         }
+         if(syntax.contains("ast")) {
+             auto name=p.name+".ast";
+@@ -457,7 +508,9 @@ std::string load_manifest(registry& r,const fs::path& file) try {
+             for(auto& stage:ext.at("lua_stages")) {
+                 keys(stage,{"phase","file","source"});
+                 auto phase=lua_phase(required(stage,"phase"));auto script=script_source(stage,base);
+-                extend({p.name+".lua."+std::to_string(++n),role::extension,{},[phase,script](sh_context*c){return sh_lua_stage(c,phase,script.c_str());}});
++                service lua{p.name+".lua."+std::to_string(++n),role::extension,{},[phase,script](sh_context*c){return sh_lua_stage(c,phase,script.c_str());}};
++                lua.required_permissions=SH_ALLOW_SCRIPTS;lua.required_capabilities={"script.lua"};
++                extend(std::move(lua));
+             }
+         }
+         if(ext.contains("token_macros")) {
+@@ -491,7 +544,8 @@ std::string load_manifest(registry& r,const fs::path& file) try {
+         }
+     }
+     auto name=p.name;trial.add_profile(std::move(p));(void)trial.resolve(name);r=std::move(trial);return name;
+-} catch(const J::exception& e) {
++} catch(const profile_error&) { throw; }
++  catch(const std::exception& e) {
+     bad(std::string("invalid manifest: ")+e.what());
+ }
+ }
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/frontend_core.hpp b/cornerstone/Shiba30/SDK/include/shiba30/frontend_core.hpp
+index 920a725eb387937d81ca484619a7cbd29f276469..cd7ac5b8737e159b2edd64d8b3cb87ea2c425e42 100644
+--- a/cornerstone/Shiba30/SDK/include/shiba30/frontend_core.hpp
++++ b/cornerstone/Shiba30/SDK/include/shiba30/frontend_core.hpp
+@@ -2,6 +2,7 @@
+ 
+ // Language-neutral profile composition on the version-1 Shiba30 C ABI.
+ #include <shiba30/sdk.hpp>
++#include <shiba30/pipeline.hpp>
+ #include <shiba30_features.h>
+ #include <shiba30_policy.h>
+ #include <shiba30/diagnostic_engine.hpp>
+@@ -120,6 +121,7 @@ struct profile {
+     std::optional<bool> semantic_default;
+     bool abstract = false;
+     std::optional<sh_policy> policy; // inherited restrictions intersect
++    std::optional<pipeline_plan> pipeline; // inherited when absent
+ };
+ 
+ struct options {
+@@ -130,6 +132,8 @@ struct options {
+     // Native shiba30 also independently bounds source and output to 64 MiB.
+     std::size_t input_limit = 64u << 20;
+     std::optional<sh_policy> policy; // cannot broaden inherited policy
++    std::optional<pipeline_plan> pipeline; // per invocation replacement
++    std::optional<std::string> relinquish_after; // per invocation stop override
+ };
+ 
+ struct resolved_profile {
+@@ -143,6 +147,7 @@ struct resolved_profile {
+     // Immutable descriptors retained by registry, plans and translations.
+     std::vector<std::shared_ptr<const service>> installation_order;
+     std::optional<sh_policy> policy;
++    pipeline_plan pipeline = pipeline_plan::standard();
+ };
+ 
+ namespace detail {
+@@ -268,6 +273,19 @@ public:
+     bool input_is_original() const { return get().prepared == get().original; }
+     shiba30::translation tree() const { return shiba30::translation(native()); }
+     sh_semantic_state semantic_status() const { return sh_semantic_status(native()); }
++    bool relinquished() const noexcept { return sh_pipeline_relinquished(native())!=nullptr; }
++    std::string handoff_stage() const {
++        auto stage=sh_pipeline_relinquished(native());return stage?stage:"";
++    }
++    artifact_level artifact() const noexcept {return static_cast<artifact_level>(sh_pipeline_artifact(native()));}
++    bool handoff_bytes_available() const noexcept {return sh_pipeline_handoff_bytes(native(),nullptr)!=nullptr;}
++    std::string handoff_bytes() const {
++        size_t n{};auto p=static_cast<const char*>(sh_pipeline_handoff_bytes(native(),&n));
++        return p?std::string(p,n):std::string{};
++    }
++    std::vector<stage_record> pipeline_trace() const {return frontend::pipeline_trace(native());}
++    std::string stage_payload(const std::string& stage) const {return frontend::stage_payload(native(),stage);}
++
+     diagnostic_engine diagnostics() const { return diagnostic_engine(native()); }
+     repair_engine repairs() const { return repair_engine(native()); }
+     const std::string& stdout_text() const { return get().captured.out; }
+@@ -300,6 +318,7 @@ class registry {
+         if (p.semantic_default.has_value()) result.result.semantic_default = p.semantic_default;
+         if (p.policy) result.result.policy =
+             detail::restrict_policy(result.result.policy.value_or(sh_default_policy()), *p.policy);
++        if (p.pipeline) result.result.pipeline = *p.pipeline;
+         for (const auto& [kind, binding] : p.services) {
+             if (binding.empty()) {
+                 result.result.services.erase(kind);
+@@ -588,6 +607,9 @@ public:
+             } else if (semantic.has_value()) {
+                 detail::check(sh_set_semantic_analysis(c, *semantic), c, "semantic configuration");
+             }
++            auto effective_pipeline = opts.pipeline.value_or(d.profile.pipeline);
++            if (opts.relinquish_after) effective_pipeline.relinquish_after(*opts.relinquish_after);
++            effective_pipeline.install(c,d.owned);
+             sh_options raw{opts.target.c_str(), opts.format.c_str(), opts.sink.c_str(),
+                 opts.path.c_str(), opts.no_preprocess || d.profile.preprocess == preprocessing::none,
+                 opts.allow_import, opts.no_system_includes, opts.no_scripts};
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/pipeline.hpp b/cornerstone/Shiba30/SDK/include/shiba30/pipeline.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..49a0cf65687103a9fe00218a16492200b6ea577c
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/include/shiba30/pipeline.hpp
+@@ -0,0 +1,212 @@
++#pragma once
++#include <shiba30.h>
++#include <algorithm>
++#include <array>
++#include <functional>
++#include <map>
++#include <memory>
++#include <optional>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++namespace shiba30::frontend {
++
++enum class artifact_level : int {
++    input = SH_ARTIFACT_INPUT, prepared = SH_ARTIFACT_PREPARED,
++    parsed = SH_ARTIFACT_PARSED, analyzed = SH_ARTIFACT_ANALYZED,
++    transformed = SH_ARTIFACT_TRANSFORMED, adapted = SH_ARTIFACT_ADAPTED,
++    serialized = SH_ARTIFACT_SERIALIZED, delivered = SH_ARTIFACT_DELIVERED
++};
++inline constexpr std::string_view artifact_name(artifact_level level) noexcept {
++    switch(level) {
++    case artifact_level::input: return "input";
++    case artifact_level::prepared: return "prepared";
++    case artifact_level::parsed: return "parsed";
++    case artifact_level::analyzed: return "analyzed";
++    case artifact_level::transformed: return "transformed";
++    case artifact_level::adapted: return "adapted";
++    case artifact_level::serialized: return "serialized";
++    case artifact_level::delivered: return "delivered";
++    }
++    return {};
++}
++inline artifact_level parse_artifact_level(std::string_view name) {
++    for(auto level:{artifact_level::input,artifact_level::prepared,artifact_level::parsed,
++                    artifact_level::analyzed,artifact_level::transformed,artifact_level::adapted,
++                    artifact_level::serialized,artifact_level::delivered})
++        if(artifact_name(level)==name)return level;
++    throw std::invalid_argument("unknown pipeline artifact level: "+std::string(name));
++}
++struct stage_record {
++    std::string name;
++    artifact_level level;
++    bool builtin;
++};
++struct stage_definition {
++    std::string name;
++    artifact_level level;
++    std::function<int(sh_context*)> run;
++    // A native stage receives a borrowed context. Input/prepared and
++    // serialized/delivered artifacts are read-only; AST stages can transform
++    // the tree, adapted stages can transform the graph, never the old AST.
++};
++struct script_stage {
++    std::string name;
++    artifact_level level;
++    std::string engine, source, filename;
++};
++struct stage_placement {
++    std::string anchor, name;
++    bool after;
++};
++using handoff_callback = std::function<int(const sh_context*,std::string_view,artifact_level)>;
++
++inline void check_pipeline(int ok,const sh_context* c,std::string_view operation) {
++    if(ok==1)return;
++    const auto* error=sh_error(c);
++    throw std::runtime_error(std::string(operation)+": "+(error&&*error?error:"pipeline failed"));
++}
++inline bool pipeline_name_ok(std::string_view n) {
++    if(n.empty()||n.size()>128)return false;
++    for(unsigned char ch:n)
++        if(!((ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')||
++             ch=='_'||ch=='-'||ch=='.'||ch==':'))return false;
++    return true;
++}
++inline void write_stage_payload(sh_context* c,std::string_view data) {
++    check_pipeline(sh_pipeline_write(c,data.data(),data.size()),c,"stage output");
++}
++inline std::string stage_payload(const sh_context* c,const std::string& stage) {
++    size_t n{};auto p=static_cast<const char*>(sh_pipeline_payload(c,stage.c_str(),&n));
++    return p?std::string(p,n):std::string{};
++}
++inline std::vector<stage_record> pipeline_trace(const sh_context* c) {
++    std::vector<stage_record> result;
++    for(size_t i=0;i<sh_pipeline_trace_count(c);++i){
++        sh_stage_record record{};
++        check_pipeline(sh_pipeline_trace_at(c,i,&record),c,"stage trace");
++        result.push_back({record.name,static_cast<artifact_level>(record.level),record.builtin!=0});
++    }
++    return result;
++}
++inline std::vector<stage_record> pipeline_stages(const sh_context* c) {
++    std::vector<stage_record> result;
++    for(size_t i=0;i<sh_pipeline_stage_count(c);++i){
++        sh_stage_record record{};
++        check_pipeline(sh_pipeline_stage_at(c,i,&record),c,"stage catalog");
++        result.push_back({record.name,static_cast<artifact_level>(record.level),record.builtin!=0});
++    }
++    return result;
++}
++
++// A value-like plan. Copies can derive a profile's standard pipeline without
++// mutating its parent. Bind to a fresh context with a keeper that retains
++// per-translation native callback objects (frontend::lifetime).
++class pipeline_plan {
++    std::vector<stage_definition> native_;
++    std::vector<script_stage> scripts_;
++    std::vector<stage_placement> placements_;
++    std::optional<std::string> mull_;
++    std::optional<std::string> stop_;
++    handoff_callback handoff_;
++    static constexpr std::array<std::string_view,8> builtins_{
++        "input","prepare","parse","analyze","transform","adapt","serialize","deliver"};
++    bool builtin(std::string_view name)const{
++        return std::find(builtins_.begin(),builtins_.end(),name)!=builtins_.end();
++    }
++    bool custom(std::string_view name)const{
++        return std::any_of(native_.begin(),native_.end(),[&](const auto& s){return s.name==name;})||
++               std::any_of(scripts_.begin(),scripts_.end(),[&](const auto& s){return s.name==name;});
++    }
++    void add_check(std::string_view name,artifact_level level)const{
++        if(!pipeline_name_ok(name)||artifact_name(level).empty()||builtin(name)||custom(name)||
++           native_.size()+scripts_.size()>=1024)
++            throw std::invalid_argument("invalid, duplicate or excessive pipeline stage: "+std::string(name));
++    }
++    pipeline_plan& place(std::string anchor,std::string name,bool after){
++        if(!contains(anchor)||!custom(name))
++            throw std::invalid_argument("unknown pipeline anchor or stage");
++        if(std::any_of(placements_.begin(),placements_.end(),[&](const auto& p){return p.name==name;}))
++            throw std::invalid_argument("pipeline stage already placed");
++        auto parent=anchor;
++        size_t depth=0;
++        for(;;){
++            if(parent==name||depth++>=128)throw std::invalid_argument("pipeline placement cycle or depth limit");
++            auto it=std::find_if(placements_.begin(),placements_.end(),[&](const auto& p){return p.name==parent;});
++            if(it==placements_.end())break;
++            parent=it->anchor;
++        }
++        placements_.push_back({std::move(anchor),std::move(name),after});return *this;
++    }
++    static int invoke(sh_context* c,void* raw) noexcept {
++        try {
++            return (*static_cast<const std::function<int(sh_context*)>*>(raw))(c);
++        }catch(const std::exception& e){return sh_fail(c,e.what());}
++        catch(...){return sh_fail(c,"native pipeline stage threw");}
++    }
++    static int invoke_handoff(const sh_context* c,const char* stage,sh_artifact_level level,void* raw) noexcept {
++        try {
++            return (*static_cast<const handoff_callback*>(raw))(c,stage,static_cast<artifact_level>(level));
++        }catch(const std::exception& e){return sh_fail(const_cast<sh_context*>(c),e.what());}
++        catch(...){return sh_fail(const_cast<sh_context*>(c),"pipeline handoff callback threw");}
++    }
++public:
++    static pipeline_plan standard(){return {};}
++    bool contains(std::string_view name)const{return builtin(name)||custom(name);}
++    const auto& native_stages()const noexcept{return native_;}
++    const auto& script_stages()const noexcept{return scripts_;}
++    const auto& placements()const noexcept{return placements_;}
++    const auto& mull_source()const noexcept{return mull_;}
++    const auto& stop_stage()const noexcept{return stop_;}
++    pipeline_plan& add(stage_definition stage){
++        add_check(stage.name,stage.level);
++        if(!stage.run)throw std::invalid_argument("missing native pipeline stage callback");
++        native_.push_back(std::move(stage));return *this;
++    }
++    pipeline_plan& add_script(std::string name,artifact_level level,std::string engine,
++                              std::string source,std::string filename={}){
++        add_check(name,level);
++        if(engine!="lua"&&engine!="tcl"&&engine!="mull")
++            throw std::invalid_argument("unknown pipeline script engine");
++        if(source.size()>4u*1024u*1024u||source.find('\0')!=source.npos||filename.find('\0')!=filename.npos)
++            throw std::invalid_argument("invalid pipeline script source or filename");
++        scripts_.push_back({std::move(name),level,std::move(engine),std::move(source),std::move(filename)});
++        return *this;
++    }
++    pipeline_plan& before(std::string anchor,std::string name){return place(std::move(anchor),std::move(name),false);}
++    pipeline_plan& after(std::string anchor,std::string name){return place(std::move(anchor),std::move(name),true);}
++    // Passing an empty source restores the host's default MuLL program.
++    pipeline_plan& mull(std::string source){
++        if(source.size()>4u*1024u*1024u||source.find('\0')!=source.npos)
++            throw std::invalid_argument("invalid MuLL pipeline program");
++        mull_=std::move(source);return *this;
++    }
++    // Passing an empty name clears an inherited stop. Configured callbacks
++    // run after the selected stage and before any after-stages.
++    pipeline_plan& relinquish_after(std::string name,handoff_callback callback={}){
++        if(!name.empty()&&!contains(name))throw std::invalid_argument("unknown pipeline relinquishment stage: "+name);
++        stop_=std::move(name);handoff_=std::move(callback);return *this;
++    }
++    template<class Keeper> void install(sh_context* c,Keeper& keeper)const{
++        if(mull_)check_pipeline(sh_set_pipeline(c,mull_->c_str()),c,"MuLL pipeline");
++        for(const auto& stage:native_){
++            auto run=keeper.hold(std::make_shared<std::function<int(sh_context*)>>(stage.run));
++            sh_pipeline_stage raw{stage.name.c_str(),static_cast<sh_artifact_level>(stage.level),invoke,run};
++            check_pipeline(sh_pipeline_add_stage(c,&raw),c,stage.name);
++        }
++        for(const auto& stage:scripts_)
++            check_pipeline(sh_pipeline_add_script(c,stage.name.c_str(),static_cast<sh_artifact_level>(stage.level),
++                            stage.engine.c_str(),stage.source.c_str(),stage.filename.c_str()),c,stage.name);
++        for(const auto& place:placements_)
++            check_pipeline(sh_pipeline_place(c,place.anchor.c_str(),place.name.c_str(),place.after?1:0),c,place.name);
++        if(stop_){
++            auto callback=handoff_&&!stop_->empty()?keeper.hold(std::make_shared<handoff_callback>(handoff_)):nullptr;
++            check_pipeline(sh_pipeline_relinquish_after(c,stop_->c_str(),callback?invoke_handoff:nullptr,callback),
++                           c,"pipeline handoff");
++        }
++    }
++};
++} // namespace shiba30::frontend
+diff --git a/cornerstone/Shiba30/include/shiba30.h b/cornerstone/Shiba30/include/shiba30.h
+index 2130f13a692186ac96a9357f1594313ee49a1c10..c9d5bfaa5c663f4e0d6f63cb63a046bd7d83300d 100644
+--- a/cornerstone/Shiba30/include/shiba30.h
++++ b/cornerstone/Shiba30/include/shiba30.h
+@@ -71,6 +71,62 @@ int shiba30_pragma_v1(sh_context *, const sh_request *, void *);
+ int sh_load_pragma(sh_context *, const char *name, const char *path);
+ int sh_add_pass(sh_context *, sh_phase, sh_pass, void *);
+ int sh_set_pipeline(sh_context *, const char *mull_source);
++
++/* First-class pipeline stages. Built-in stage names, in normal order:
++ * input, prepare, parse, analyze, transform, adapt, serialize, deliver.
++ * Source targets skip parse through adapt; non-IR targets skip adapt.
++ * Custom stages consume and preserve one artifact level. The dispatcher
++ * enforces the contract before calling a stage and validates AST changes.
++ * Names, engine, and script are copied; callback user state is borrowed. */
++typedef enum {
++    SH_ARTIFACT_INPUT, SH_ARTIFACT_PREPARED, SH_ARTIFACT_PARSED,
++    SH_ARTIFACT_ANALYZED, SH_ARTIFACT_TRANSFORMED, SH_ARTIFACT_ADAPTED,
++    SH_ARTIFACT_SERIALIZED, SH_ARTIFACT_DELIVERED
++} sh_artifact_level;
++typedef struct {
++    const char *name;
++    sh_artifact_level level;
++    sh_pass run;
++    void *user;
++} sh_pipeline_stage;
++typedef int (*sh_pipeline_handoff)(const sh_context *, const char *stage,
++                                  sh_artifact_level, void *user);
++typedef struct {
++    const char *name;
++    sh_artifact_level level;
++    int builtin;
++} sh_stage_record;
++int sh_pipeline_add_stage(sh_context *, const sh_pipeline_stage *);
++int sh_pipeline_add_script(sh_context *, const char *name, sh_artifact_level,
++                           const char *engine, const char *source, const char *filename);
++/* A custom stage may be placed once, before or after a built-in or another
++ * custom stage. Unplaced stages can be invoked via FS:Shiba:Stage(name).
++ * Names must be unique; cycles and uncertain duplicate execution fail. */
++int sh_pipeline_place(sh_context *, const char *anchor, const char *name, int after);
++/* Relinquish immediately after the named stage, before its after-stages.
++ * Do not run any later stages or sinks. NULL/empty name clears the stop.
++ * The callback borrows the completed artifact; successful sh_compile retains
++ * it in the caller-owned context. No implicit delivery occurs. */
++int sh_pipeline_relinquish_after(sh_context *, const char *name,
++                                 sh_pipeline_handoff, void *user);
++int sh_pipeline_reset(sh_context *);
++const char *sh_pipeline_relinquished(const sh_context *); /* NULL unless successful handoff */
++sh_artifact_level sh_pipeline_artifact(const sh_context *);
++const char *sh_pipeline_original(const sh_context *, size_t *);
++/* Raw input/prepared bytes, bounded JSON snapshot for AST/graph artifacts, or
++ * exact serialized bytes. NULL if no handoff or a snapshot cannot be encoded
++ * within policy. The native context still owns the artifact in that case. */
++const void *sh_pipeline_handoff_bytes(const sh_context *, size_t *);
++size_t sh_pipeline_trace_count(const sh_context *);
++int sh_pipeline_trace_at(const sh_context *, size_t, sh_stage_record *);
++size_t sh_pipeline_stage_count(const sh_context *);
++int sh_pipeline_stage_at(const sh_context *, size_t, sh_stage_record *);
++/* Output from a custom stage (including script stages) is an independent,
++ * byte-preserving product. It never writes to the final delivery sink.
++ * Append only while executing a custom stage. */
++int sh_pipeline_write(sh_context *, const void *, size_t);
++const void *sh_pipeline_payload(const sh_context *, const char *stage, size_t *);
++
+ int sh_set_language(sh_context *, const char *name);
+ const char *sh_language_selected(const sh_context *);
+ /* Language-neutral preparation: a registered SH_PREPARE handler receives
+diff --git a/cornerstone/Shiba30/src/core.cpp b/cornerstone/Shiba30/src/core.cpp
+index e53d2b9f24a7db2ccb43145b9ff886f00096eb6a..5010c38dd31505821353b60aaf61068918e37c26 100644
+--- a/cornerstone/Shiba30/src/core.cpp
++++ b/cornerstone/Shiba30/src/core.cpp
+@@ -472,6 +472,7 @@ sh_id sh_add(sh_context *c, sh_tree t, const sh_node *n) {
+     sh_id id = SH_NONE;
+     if (c)
+         c->protect([&] {
++            require(c->pipelineAllowsAstMutation(), "pipeline artifact is not mutable AST");
+             require(!c->semanticPublishing && !c->diagnostics.notifying(), "semantic/diagnostic callback cannot mutate AST");
+             auto node = copyNode(*c, t, n);
+             id = c->trees[t].add(std::move(node));
+@@ -481,6 +482,7 @@ sh_id sh_add(sh_context *c, sh_tree t, const sh_node *n) {
+ }
+ int sh_set_root(sh_context *c, sh_tree t, sh_id id) {
+     return c && c->protect([&] {
++        require(c->pipelineAllowsAstMutation(), "pipeline artifact is not mutable AST");
+         require(!c->semanticPublishing && !c->diagnostics.notifying(), "semantic/diagnostic callback cannot mutate AST");
+         require(valid(t) && id < c->trees[t].nodes.size(), "invalid root");
+         c->trees[t].root = id;
+@@ -489,6 +491,7 @@ int sh_set_root(sh_context *c, sh_tree t, sh_id id) {
+ }
+ int sh_replace(sh_context *c, sh_id id, const sh_node *n) {
+     return c && c->protect([&] {
++        require(c->pipelineAllowsAstMutation(), "pipeline artifact is not mutable AST");
+         require(!c->semanticPublishing && !c->diagnostics.notifying(), "semantic/diagnostic callback cannot mutate AST");
+         require(id < sh_count(c, SH_AST), "invalid rewrite id");
+         auto updated = copyNode(*c, SH_AST, n);
+@@ -505,6 +508,7 @@ int sh_rewrite(sh_context *c, sh_id id, const char *kind, const char *text) {
+ }
+ int sh_clear_ir(sh_context *c) {
+     if (!c) return 0;
++    if (!c->pipelineAllowsIrMutation()) return sh_fail(c, "pipeline artifact is not mutable IR");
+     c->ir.clear();
+     c->edges.clear();
+     c->invalidateIRVerification();
+@@ -514,6 +518,7 @@ sh_id sh_emit(sh_context *c, const sh_instruction *p) {
+     sh_id id = SH_NONE;
+     if (c)
+         c->protect([&] {
++            require(c->pipelineAllowsIrMutation(), "pipeline artifact is not mutable IR");
+             require(p && p->op && *p->op &&
+                         (p->origin == SH_NONE || p->origin < sh_count(c, SH_AST)) &&
+                         c->ir.size() < 2000000,
+@@ -526,6 +531,7 @@ sh_id sh_emit(sh_context *c, const sh_instruction *p) {
+ }
+ int sh_connect(sh_context *c, const sh_edge *p) {
+     return c && c->protect([&] {
++        require(c->pipelineAllowsIrMutation(), "pipeline artifact is not mutable IR");
+         require(p && p->from < c->ir.size() && p->to < c->ir.size() && p->relation && *p->relation,
+                 "invalid IR edge");
+         c->edges.push_back({p->from, p->to, p->relation});
+diff --git a/cornerstone/Shiba30/src/internal.hpp b/cornerstone/Shiba30/src/internal.hpp
+index 8f7e496b30c1fd23263dbcc9e3e0d68ed9edbb9a..90108549178625f5746bea16ca4bb844be51ab4a 100644
+--- a/cornerstone/Shiba30/src/internal.hpp
++++ b/cornerstone/Shiba30/src/internal.hpp
+@@ -146,6 +146,39 @@ struct sh_context {
+     bool preparing = false, customPrepared = false;
+     std::optional<ShibaDiagnostics::Span> preparedSpan(size_t begin, size_t end) const;
+     enum Stage { idle, input, prepared, parsed, transformed, adapted, rendered, done } stage = idle;
++    struct PipelineStage {
++        string name;
++        sh_artifact_level level;
++        sh_pass callback = nullptr;
++        void *user = nullptr;
++        string engine, source, filename; // set for script stages
++    };
++    struct PipelineTrace {
++        string name;
++        sh_artifact_level level;
++        bool builtin;
++    };
++    std::map<string, PipelineStage> pipelineStages;
++    std::map<string, vector<string>> pipelineBefore, pipelineAfter;
++    std::map<string, string> pipelineAnchors;
++    vector<PipelineTrace> pipelineTrace;
++    std::map<string, string> pipelinePayloads;
++    std::set<string> pipelineExecuted;
++    string pipelineStop, pipelineHandoff, pipelineActive, pipelineSnapshot;
++    sh_pipeline_handoff pipelineHandoffFn = nullptr;
++    void *pipelineHandoffUser = nullptr;
++    sh_artifact_level pipelineArtifact = SH_ARTIFACT_INPUT;
++    size_t pipelinePayloadBytes = 0;
++    bool pipelineCallback = false, pipelineHandoffRunning = false;
++    bool pipelineAllowsAstMutation() const noexcept {
++        return !pipelineHandoffRunning && (!pipelineCallback ||
++            (pipelineArtifact >= SH_ARTIFACT_PARSED && pipelineArtifact <= SH_ARTIFACT_TRANSFORMED));
++    }
++    bool pipelineAllowsIrMutation() const noexcept {
++        return !pipelineHandoffRunning && (!pipelineCallback || pipelineArtifact == SH_ARTIFACT_ADAPTED);
++    }
++    void resetPipelineResult() noexcept;
++
+     void check(bool result, const string &msg) const {
+         require(result && error.empty(), error.empty() ? msg : error);
+     }
+diff --git a/cornerstone/Shiba30/src/pipeline.cpp b/cornerstone/Shiba30/src/pipeline.cpp
+index fc306eb166407a31bd52d2a3e7b6bde21c376411..7c26c7f64b7798ab39b79dea91eadc8f358ea6e6 100644
+--- a/cornerstone/Shiba30/src/pipeline.cpp
++++ b/cornerstone/Shiba30/src/pipeline.cpp
+@@ -1,6 +1,12 @@
+ #include "internal.hpp"
+ #include "config.hpp"
++#include "shiba30_features.h"
++#include "shiba30_ir.h"
+ #include <cmath>
++#include <cstdio>
++#include <cstring>
++#include <type_traits>
++#include <nlohmann/json.hpp>
+ #define LIBDSL_FIRESTONE 1
+ #include "libdsl/LibDSL.hpp"
+ 
+@@ -18,15 +24,321 @@ const char *stageName(sh_context::Stage stage) {
+     }
+     return "unknown";
+ }
++constexpr std::array builtinStages{
++    sh_stage_record{"input",SH_ARTIFACT_INPUT,1},
++    sh_stage_record{"prepare",SH_ARTIFACT_PREPARED,1},
++    sh_stage_record{"parse",SH_ARTIFACT_PARSED,1},
++    sh_stage_record{"analyze",SH_ARTIFACT_ANALYZED,1},
++    sh_stage_record{"transform",SH_ARTIFACT_TRANSFORMED,1},
++    sh_stage_record{"adapt",SH_ARTIFACT_ADAPTED,1},
++    sh_stage_record{"serialize",SH_ARTIFACT_SERIALIZED,1},
++    sh_stage_record{"deliver",SH_ARTIFACT_DELIVERED,1}
++};
++constexpr size_t stageLimit = 1024;
++bool validLevel(sh_artifact_level level) {
++    std::underlying_type_t<sh_artifact_level> raw;
++    std::memcpy(&raw, &level, sizeof raw);
++    return raw >= SH_ARTIFACT_INPUT && raw <= SH_ARTIFACT_DELIVERED;
++}
++bool validName(string_view name) {
++    return !name.empty() && name.size() <= 128 &&
++           std::all_of(name.begin(),name.end(),[](unsigned char ch) {
++               return (ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||
++                      (ch>='0'&&ch<='9')||ch=='_'||ch=='-'||ch=='.'||ch==':';
++           });
++}
++bool builtin(string_view name) {
++    return std::any_of(builtinStages.begin(),builtinStages.end(),
++                       [&](const auto& s){return name==s.name;});
++}
++bool known(const sh_context& c, const string& name) {
++    return builtin(name)||c.pipelineStages.contains(name);
++}
++template<class F> int configurePipeline(sh_context* c,F f) {
++    return c&&c->protect([&]{
++        require(!c->running && !c->diagnostics.notifying(),"pipeline configuration locked");
++        c->error.clear();
++        f();
++    });
++}
++void appendBounded(string& s,string_view part,size_t cap) {
++    require(s.size()<=cap&&part.size()<=cap-s.size(),"handoff snapshot exceeds policy output limit");
++    s.append(part);
++}
++// A bounded, side-effect-free inspector's representation. This is not a
++// serialization stage; do not invoke format, sink or other provider callbacks.
++string snapshot(const sh_context& c,const string& name) {
++    using J=nlohmann::json;
++    auto header=J{{"stage",name},{"artifact",c.pipelineArtifact==SH_ARTIFACT_ADAPTED?"graph":"ast"},
++                  {"semantic_status",sh_semantic_state_name(c.semanticState)},{"file",c.file}};
++    const char* contract=sh_ir_verification(&c);
++    if(c.pipelineArtifact!=SH_ARTIFACT_ADAPTED) header["root"]=c.trees[SH_AST].root;
++    else header["ir_verification"]={{"structural",contract!=nullptr},
++        {"contract",contract?J(contract):J(nullptr)},{"semantic_checked",c.semanticState==SH_SEMANTIC_CHECKED}};
++    header["semantic_revision"]=std::to_string(c.semanticRevision);
++    string out=header.dump();out.pop_back();
++    const auto cap=c.policy.output_bytes;
++    auto append=[&](string_view bytes){appendBounded(out,bytes,cap);};
++    auto seq=[&](const char* key,const auto& values,auto convert) {
++        append(",\"");append(key);append("\":[");
++        bool first=true;size_t id=0;
++        for(const auto& item:values) {
++            if(!first)append(",");
++            append(convert(item,id++).dump());first=false;
++        }
++        append("]");
++    };
++    if(c.pipelineArtifact==SH_ARTIFACT_ADAPTED) {
++        seq("instructions",c.ir,[&](const Insn& n,size_t i) {
++            J row{{"id",i},{"op",n.op},{"text",n.text},{"origin",n.origin}};
++            if(contract)row["effects"]=c.irEffects[i];
++            if(n.origin==SH_NONE) {
++                row["provenance"]={{"kind","synthetic-or-unspecified"}};
++                if(contract)row["provenance"]={{"kind","synthetic"},{"reason",c.irSyntheticOrigins[i]}};
++            } else if(n.origin<c.trees[SH_AST].nodes.size()) {
++                const auto& node=c.trees[SH_AST].nodes[n.origin];
++                J provenance={{"kind","ast-node"},{"node",n.origin},{"prepared_file",c.file},
++                              {"begin",node.begin},{"end",node.end}};
++                const char* logical=nullptr;size_t line=0,begin=0,end=0;
++                if(sh_location(&c,node.begin,&logical,&line)&&logical) {
++                    provenance["logical_file"]=logical;provenance["logical_line"]=line;
++                }
++                if(sh_source_span(&c,node.begin,node.end,&begin,&end)) {
++                    provenance["original_input_begin"]=begin;provenance["original_input_end"]=end;
++                }
++                row["provenance"]=std::move(provenance);
++            }
++            return row;
++        });
++        seq("edges",c.edges,[](const Edge& e,size_t) {
++            return J{{"from",e.from},{"to",e.to},{"relation",e.relation}};
++        });
++    } else {
++        seq("nodes",c.trees[SH_AST].nodes,[](const Node& n,size_t i) {
++            return J{{"id",i},{"kind",n.kind},{"text",n.text},{"begin",n.begin},{"end",n.end},{"children",n.children}};
++        });
++    }
++    append("}\n");return out;
++}
++// Deliberately not derived from std::exception: MuLL annotates ordinary errors,
++// but a successful relinquishment is a control transfer, not a program error.
++struct Relinquished {};
++struct CallbackGuard {
++    sh_context& c;
++    explicit CallbackGuard(sh_context& ctx,const string& name):c(ctx) {
++        c.pipelineActive=name;c.pipelineCallback=true;
++    }
++    ~CallbackGuard(){c.pipelineActive.clear();c.pipelineCallback=false;}
++};
++struct HandoffGuard {
++    sh_context& c;
++    explicit HandoffGuard(sh_context& ctx):c(ctx){c.pipelineHandoffRunning=true;}
++    ~HandoffGuard(){c.pipelineHandoffRunning=false;}
++};
++
++int stageWriter(void* target,const void* bytes,size_t size) noexcept {
++    return sh_pipeline_write(static_cast<sh_context*>(target),bytes,size);
++}
++
++void scriptStage(sh_context& c,const sh_context::PipelineStage& s) {
++    require(!c.no_scripts&&sh_policy_allows(&c,SH_ALLOW_SCRIPTS),"pipeline script stages disabled");
++    const auto& input = c.pipelineArtifact==SH_ARTIFACT_INPUT ? c.original : c.source;
++    auto artifact=[&]() -> string {
++        if(c.pipelineArtifact<=SH_ARTIFACT_PREPARED)return input;
++        if(c.pipelineArtifact<=SH_ARTIFACT_ADAPTED)return snapshot(c,s.name);
++        if(c.pipelineArtifact==SH_ARTIFACT_DELIVERED&&c.sink=="memory")return c.output;
++        return c.payload;
++    };
++    if(s.engine=="mull") {
++        using V=mull::Value;
++        mull::Runtime vm(vector<std::filesystem::path>{});
++        vm.stdoutSink=[&](string_view bytes){
++            c.check(sh_pipeline_write(&c,bytes.data(),bytes.size()),"stage output failed");
++        };
++        V::Object api;
++        auto bind=[&](const string& key,size_t count,auto fn) {
++            api[key]=V(V::Native([count,fn](const V::List& args){
++                mull::arity(args,count);return fn(args);
++            }));
++        };
++        bind("Source",0,[&](const auto&){return V(input);});
++        bind("StageName",0,[&](const auto&){return V(s.name);});
++        bind("Artifact",0,[&](const auto&){auto bytes=artifact();require(bytes.size()<=c.policy.output_bytes,"stage artifact snapshot exceeds policy limit");return V(std::move(bytes));});
++        bind("StagePayload",1,[&](const V::List& args){
++            auto it=c.pipelinePayloads.find(args[0].string());
++            require(it!=c.pipelinePayloads.end(),"no payload from stage");
++            return V(it->second);
++        });
++        bind("InstructionCount",0,[&](const auto&){return V(double(c.ir.size()));});
++        bind("Instruction",1,[&](const V::List& args){
++            auto index=args[0].number();
++            require(index>=0&&index<c.ir.size()&&std::floor(index)==index,"invalid instruction ID");
++            const auto& n=c.ir[static_cast<size_t>(index)];
++            return V(V::Object{{"op",n.op},{"text",n.text},{"origin",double(n.origin)}});
++        });
++        bind("EdgeCount",0,[&](const auto&){return V(double(c.edges.size()));});
++        bind("Edge",1,[&](const V::List& args){
++            auto index=args[0].number();
++            require(index>=0&&index<c.edges.size()&&std::floor(index)==index,"invalid edge index");
++            const auto& e=c.edges[static_cast<size_t>(index)];
++            return V(V::Object{{"from",double(e.from)},{"to",double(e.to)},{"relation",e.relation}});
++        });
++        bind("Count",0,[&](const auto&){return V(double(c.trees[SH_AST].nodes.size()));});
++        bind("Root",0,[&](const auto&){
++            require(c.trees[SH_AST].root!=SH_NONE,"no AST at this stage");
++            return V(double(c.trees[SH_AST].root));
++        });
++        bind("Node",1,[&](const V::List& args){
++            auto index=args[0].number();
++            require(index>=0&&index<c.trees[SH_AST].nodes.size()&&std::floor(index)==index,"invalid AST node ID");
++            const auto& n=c.trees[SH_AST].nodes[static_cast<size_t>(index)];
++            V::List children;for(auto id:n.children)children.emplace_back(double(id));
++            return V(V::Object{{"kind",n.kind},{"text",n.text},{"begin",double(n.begin)},
++                               {"end",double(n.end)},{"children",std::move(children)}});
++        });
++        bind("Write",1,[&](const V::List& args) {
++            const auto& data=args[0].string();
++            c.check(sh_pipeline_write(&c,data.data(),data.size()),"stage output failed");return V{};
++        });
++        bind("SemanticStatus",0,[&](const auto&){return V(string(sh_semantic_state_name(c.semanticState)));});
++        vm.extendFirestone({{"Shiba", std::move(api)}});
++        vm.run(s.source,s.filename);return;
++    }
++    auto bytes=artifact();
++    require(bytes.size()<=c.policy.output_bytes,"stage artifact snapshot exceeds policy limit");
++    sh_script_data data{s.filename.c_str(),input.c_str(),s.name.c_str(),1,&c,bytes.data(),bytes.size()};
++    char error[1024]{};
++    auto fn=s.engine=="lua"?sh_lua:sh_tcl;
++    c.check(fn(s.source.c_str(),&data,stageWriter,&c,error,sizeof error),
++            s.engine+" pipeline stage failed: "+error);
++}
+ } // namespace
+ 
++int sh_pipeline_add_stage(sh_context* c,const sh_pipeline_stage* stage) {
++    return configurePipeline(c,[&]{
++        require(stage&&stage->name&&validName(stage->name)&&stage->run&&validLevel(stage->level),"invalid pipeline stage");
++        require(!known(*c,stage->name)&&c->pipelineStages.size()<stageLimit,"duplicate pipeline stage or stage limit exceeded");
++        c->pipelineStages.emplace(stage->name,sh_context::PipelineStage{stage->name,stage->level,stage->run,stage->user,{},{},{}});
++    });
++}
++int sh_pipeline_add_script(sh_context* c,const char* name,sh_artifact_level level,
++                           const char* engine,const char* source,const char* filename) {
++    return configurePipeline(c,[&]{
++        require(name&&validName(name)&&validLevel(level)&&engine&&source,"invalid pipeline script stage");
++        require(sh_policy_allows(c,SH_ALLOW_SCRIPTS),"pipeline script stages denied by trust policy");
++        require(string_view(engine)=="lua"||string_view(engine)=="tcl"||string_view(engine)=="mull","unknown pipeline script engine");
++        require(string_view(engine)=="mull"||sh_has_capability(string_view(engine)=="lua"?"script.lua":"script.tcl"),"pipeline script engine unavailable");
++        require(string_view(source).size()<=4u*1024u*1024u,"pipeline script exceeds 4 MiB");
++        require(!known(*c,name)&&c->pipelineStages.size()<stageLimit,"duplicate pipeline stage or stage limit exceeded");
++        c->pipelineStages.emplace(name,sh_context::PipelineStage{name,level,nullptr,nullptr,engine,source,filename&&*filename?filename:name});
++    });
++}
++int sh_pipeline_place(sh_context* c,const char* anchor,const char* name,int after) {
++    return configurePipeline(c,[&]{
++        require(anchor&&name&&known(*c,anchor)&&c->pipelineStages.contains(name),"unknown pipeline anchor or stage");
++        require(!c->pipelineAnchors.contains(name),"pipeline stage already placed");
++        string parent=anchor;
++        size_t depth=0;
++        for(;;) {
++            require(parent!=name,"pipeline placement cycle");
++            require(depth++<128,"pipeline placement depth exceeds 128");
++            auto it=c->pipelineAnchors.find(parent);
++            if(it==c->pipelineAnchors.end())break;
++            parent=it->second;
++        }
++        // Copy both maps before publishing so allocation failures preserve plan.
++        auto placements=after?c->pipelineAfter:c->pipelineBefore;
++        auto anchors=c->pipelineAnchors;
++        placements[anchor].emplace_back(name);anchors.emplace(name,anchor);
++        if(after)c->pipelineAfter.swap(placements);
++        else c->pipelineBefore.swap(placements);
++        c->pipelineAnchors.swap(anchors);
++    });
++}
++int sh_pipeline_relinquish_after(sh_context* c,const char* name,sh_pipeline_handoff fn,void* user) {
++    return configurePipeline(c,[&]{
++        require(!name||!*name||known(*c,name),"unknown pipeline relinquishment stage");
++        c->pipelineStop=name?name:"";c->pipelineHandoffFn=fn;c->pipelineHandoffUser=user;
++        if(c->pipelineStop.empty()){c->pipelineHandoffFn=nullptr;c->pipelineHandoffUser=nullptr;}
++    });
++}
++int sh_pipeline_reset(sh_context* c) {
++    return configurePipeline(c,[&]{
++        c->pipeline.clear();c->pipelineStages.clear();c->pipelineBefore.clear();c->pipelineAfter.clear();
++        c->pipelineAnchors.clear();c->pipelineStop.clear();c->pipelineHandoffFn=nullptr;c->pipelineHandoffUser=nullptr;
++    });
++}
++void sh_context::resetPipelineResult() noexcept {
++    pipelineTrace.clear();pipelinePayloads.clear();pipelineExecuted.clear();pipelineHandoff.clear();
++    pipelineSnapshot.clear();pipelineActive.clear();pipelineArtifact=SH_ARTIFACT_INPUT;
++    pipelinePayloadBytes=0;pipelineCallback=false;pipelineHandoffRunning=false;
++}
++const char* sh_pipeline_relinquished(const sh_context* c) {
++    return c&&!c->pipelineHandoff.empty()?c->pipelineHandoff.c_str():nullptr;
++}
++sh_artifact_level sh_pipeline_artifact(const sh_context* c) {return c?c->pipelineArtifact:SH_ARTIFACT_INPUT;}
++const char* sh_pipeline_original(const sh_context* c,size_t* n) {
++    if(n)*n=c?c->original.size():0;
++    return c?c->original.data():nullptr;
++}
++const void* sh_pipeline_handoff_bytes(const sh_context* c,size_t* n) {
++    if(n)*n=0;
++    if(!c||c->pipelineHandoff.empty())return nullptr;
++    const string* bytes=nullptr;
++    switch(c->pipelineArtifact) {
++        case SH_ARTIFACT_INPUT:bytes=&c->original;break;
++        case SH_ARTIFACT_PREPARED:bytes=&c->source;break;
++        case SH_ARTIFACT_SERIALIZED:bytes=&c->payload;break;
++        case SH_ARTIFACT_DELIVERED:bytes=c->sink=="memory"?&c->output:&c->payload;break;
++        default:if(!c->pipelineSnapshot.empty())bytes=&c->pipelineSnapshot;break;
++    }
++    if(!bytes||bytes->size()>c->policy.output_bytes)return nullptr;
++    if(n)*n=bytes->size();return bytes->data();
++}
++size_t sh_pipeline_trace_count(const sh_context* c){return c?c->pipelineTrace.size():0;}
++int sh_pipeline_trace_at(const sh_context* c,size_t i,sh_stage_record* out) {
++    if(!c||!out||i>=c->pipelineTrace.size())return 0;
++    const auto& s=c->pipelineTrace[i];*out={s.name.c_str(),s.level,s.builtin?1:0};return 1;
++}
++size_t sh_pipeline_stage_count(const sh_context* c) {return c?builtinStages.size()+c->pipelineStages.size():0;}
++int sh_pipeline_stage_at(const sh_context* c,size_t i,sh_stage_record* out) {
++    if(!c||!out||i>=sh_pipeline_stage_count(c))return 0;
++    if(i<builtinStages.size())*out=builtinStages[i];
++    else{
++        auto it=c->pipelineStages.begin();std::advance(it,i-builtinStages.size());
++        *out={it->first.c_str(),it->second.level,0};
++    }
++    return 1;
++}
++int sh_pipeline_write(sh_context* c,const void* data,size_t n) {
++    return c&&c->protect([&]{
++        require(c->pipelineCallback&&!c->pipelineActive.empty(),"pipeline output outside custom stage");
++        require((data||!n)&&c->pipelinePayloadBytes<=c->policy.output_bytes&&n<=c->policy.output_bytes-c->pipelinePayloadBytes,"pipeline output exceeds policy limit");
++        auto& payload=c->pipelinePayloads[c->pipelineActive];
++        if(n)payload.append(static_cast<const char*>(data),n);
++        c->pipelinePayloadBytes+=n;
++    });
++}
++const void* sh_pipeline_payload(const sh_context* c,const char* name,size_t* n) {
++    if(n)*n=0;
++    if(!c||!name)return nullptr;
++    try {
++        auto it=c->pipelinePayloads.find(name);if(it==c->pipelinePayloads.end())return nullptr;
++        if(n)*n=it->second.size();return it->second.data();
++    }catch(...){return nullptr;}
++}
++
+ void sh_context::run() {
+     using V = mull::Value;
+     mull::Runtime vm(vector<std::filesystem::path>{});
+-    if (stdoutWriter)
+-        vm.stdoutSink = [&](string_view text) {
+-            check(stdoutWriter(stdoutUser, text.data(), text.size()), "stdout write failed");
+-        };
++    size_t mullOutputBytes=0;
++    vm.stdoutSink = [&](string_view text) {
++        require(mullOutputBytes<=policy.output_bytes&&text.size()<=policy.output_bytes-mullOutputBytes,
++                "MuLL output exceeds policy limit");
++        if(stdoutWriter)check(stdoutWriter(stdoutUser,text.data(),text.size()),"stdout write failed");
++        else require(std::fwrite(text.data(),1,text.size(),stdout)==text.size(),"stdout write failed");
++        mullOutputBytes+=text.size();
++    };
+     V::Object api;
+     auto bindArgs = [&](const string &name, size_t arity, auto fn) {
+         api[name] = V(V::Native([name, arity, fn](const V::List &args) {
+@@ -46,6 +358,85 @@ void sh_context::run() {
+             throw mull::Error(string(prerequisite) + " (current stage: " + stageName(stage) + ")");
+     };
+     const auto &ast = trees[SH_AST];
++    auto handoff = [&](const string& name,bool configured) {
++        require(!diagnostics.has_errors(),diagnostics.last_error());
++        // Explicit MuLL Rewrite may have occurred since the last trace
++        // record. Refuse an invalid syntax artifact without running a later
++        // semantic stage: stale semantic facts remain marked stale.
++        if(pipelineArtifact>=SH_ARTIFACT_PARSED&&pipelineArtifact<=SH_ARTIFACT_TRANSFORMED)validate();
++        pipelineHandoff=name;
++        if(pipelineArtifact>=SH_ARTIFACT_PARSED&&pipelineArtifact<=SH_ARTIFACT_ADAPTED) {
++            // Materializing an inspection snapshot is optional; the owning
++            // context and callback still retain the entire artifact if a
++            // byte encoding cannot fit the bounded export or invalid UTF-8.
++            try { pipelineSnapshot=snapshot(*this,name); }
++            catch(...) { pipelineSnapshot.clear(); }
++        }
++        if(configured&&pipelineHandoffFn) {
++            HandoffGuard guard(*this);
++            check(pipelineHandoffFn(this,name.c_str(),pipelineArtifact,pipelineHandoffUser)==1,
++                  "pipeline handoff callback failed");
++            require(!diagnostics.has_errors(),diagnostics.last_error());
++        }
++        throw Relinquished{};
++    };
++    auto complete = [&](const string& name,bool standard) {
++        check(true,"pipeline stage failed");
++        require(!diagnostics.has_errors(),diagnostics.last_error());
++        require(pipelineTrace.size()<4096,"pipeline trace exceeds stage execution limit");
++        pipelineTrace.push_back({name,pipelineArtifact,standard});
++        if(pipelineStop==name)handoff(name,true);
++    };
++    std::function<void(const string&,size_t)> custom;
++    auto placed = [&](const string& anchor,bool after,size_t depth) {
++        const auto& placements=after?pipelineAfter:pipelineBefore;
++        auto it=placements.find(anchor);
++        if(it!=placements.end())for(const auto& name:it->second)custom(name,depth+1);
++    };
++    custom = [&](const string& name,size_t depth) {
++        require(depth<=128,"pipeline placement depth exceeds 128");
++        auto it=pipelineStages.find(name);
++        require(it!=pipelineStages.end(),"unknown pipeline stage: "+name);
++        const auto& entry=it->second;
++        require(!pipelineExecuted.contains(name),"custom pipeline stage executed more than once: "+name);
++        require(entry.level==pipelineArtifact,"pipeline artifact contract mismatch: "+name);
++        placed(name,false,depth);
++        require(pipelineExecuted.insert(name).second,"pipeline stage executed more than once: "+name);
++        {
++            CallbackGuard guard(*this,name);
++            if(entry.callback)check(entry.callback(this,entry.user)==1,"pipeline stage failed: "+name);
++            else scriptStage(*this,entry);
++        }
++        if(pipelineArtifact>=SH_ARTIFACT_PARSED&&pipelineArtifact<=SH_ARTIFACT_TRANSFORMED) {
++            validate();
++            if(pipelineArtifact>=SH_ARTIFACT_ANALYZED&&semanticAnalysis)analyzeSelected();
++        }
++        complete(name,false);
++        placed(name,true,depth);
++    };
++    auto execute = [&](const string& name,sh_artifact_level artifact,auto fn) {
++        placed(name,false,0);
++        fn();
++        pipelineArtifact=artifact;
++        complete(name,true);
++        placed(name,true,0);
++    };
++    bindArgs("Stage",1,[&](const V::List& args){
++        needStage(stage!=done,"call Stage before Deliver");
++        custom(args[0].string(),0);return V{};
++    });
++    bindArgs("StagePayload",1,[&](const V::List& args){
++        auto it=pipelinePayloads.find(args[0].string());
++        require(it!=pipelinePayloads.end(),"no payload from stage");
++        return V(it->second);
++    });
++    bind("Relinquish",[&]{
++        needStage(stage!=done,"call Relinquish before Deliver");
++        require(!pipelineTrace.empty(),"no completed pipeline stage");
++        require(pipelineStop.empty(),"explicit MuLL handoff conflicts with configured relinquishment stage");
++        handoff(pipelineTrace.back().name,false);return V{};
++    });
++    bind("ArtifactLevel",[&]{return V(double(pipelineArtifact));});
+     bind("Preprocessing", [&] { return V(!no_pp); });
+     bind("Target", [&] { return V(target); });
+     bind("Source", [&] { return V(stage == input ? original : source); });
+@@ -103,47 +494,53 @@ void sh_context::run() {
+     bind("Preprocess", [&] {
+         needStage(stage == input, "call before input preparation");
+         require(!no_pp, "preprocessing is disabled; call UseInput");
+-        preprocess();
+-        stage = prepared;
++        execute("prepare",SH_ARTIFACT_PREPARED,[&]{preprocess();require(source.size()<=policy.input_bytes,"prepared source exceeds policy input limit");stage=prepared;});
+         return V{};
+     });
+     bind("UseInput", [&] {
+         needStage(stage == input, "call before input preparation");
+         require(no_pp, "preprocessing is enabled; call Preprocess");
+-        source = original;
+-        stage = prepared;
++        execute("prepare",SH_ARTIFACT_PREPARED,[&]{source=original;stage=prepared;});
+         return V{};
+     });
+     bind("Parse", [&] {
+         needStage(stage == prepared, "call after Preprocess or UseInput");
+-        parse();
+-        stage = parsed;
+-        if (semanticAnalysis) analyzeSelected();
++        execute("parse",SH_ARTIFACT_PARSED,[&]{
++            // Parsing produces a validated syntax artifact, not semantic facts.
++            // A handoff here must not execute a selected semantic provider.
++            parse();stage=parsed;
++        });
+         return V{};
+     });
+     bind("Analyze", [&] {
+         needStage(stage == parsed || stage == transformed,
+                   "call after Parse or Transform, before Adapt or Serialize");
+-        // MuLL may have changed node kinds after Parse validated the tree.
+-        validate();
+-        if (semanticAnalysis) analyzeSelected();
+-        passesFor(SH_ANALYZE);
+-        if (semanticAnalysis) analyzeSelected();
++        execute("analyze",stage==transformed?SH_ARTIFACT_TRANSFORMED:SH_ARTIFACT_ANALYZED,[&]{
++            // MuLL may have changed node kinds after Parse validated the tree.
++            validate();
++            if(semanticAnalysis)analyzeSelected();
++            passesFor(SH_ANALYZE);
++            if(semanticAnalysis)analyzeSelected();
++        });
+         return V{};
+     });
+     bind("Transform", [&] {
+         needStage(stage == parsed, "call after Parse and before Adapt or Serialize");
+-        validate();
+-        passesFor(SH_TRANSFORM);
+-        if (semanticAnalysis) analyzeSelected();
+-        stage = transformed;
++        execute("transform",SH_ARTIFACT_TRANSFORMED,[&]{
++            validate();
++            if(semanticAnalysis)analyzeSelected();
++            passesFor(SH_TRANSFORM);
++            if(semanticAnalysis)analyzeSelected();
++            stage=transformed;
++        });
+         return V{};
+     });
+     bind("Adapt", [&] {
+         needStage(stage == transformed, "call after Transform and before Serialize");
+-        if (semanticAnalysis) analyzeSelected();
+-        adapt();
+-        stage = adapted;
++        execute("adapt",SH_ARTIFACT_ADAPTED,[&]{
++            if(semanticAnalysis)analyzeSelected();
++            adapt();stage=adapted;
++        });
+         return V{};
+     });
+     bind("Serialize", [&] {
+@@ -154,21 +551,49 @@ void sh_context::run() {
+             needStage(stage == adapted, "graph and linear targets require Adapt");
+         else
+             needStage(stage == transformed, "syntax targets require Transform, without Adapt");
+-        if (semanticAnalysis && target != "source") analyzeSelected();
+-        render();
+-        stage = rendered;
++        execute("serialize",SH_ARTIFACT_SERIALIZED,[&]{
++            if(semanticAnalysis&&target!="source")analyzeSelected();
++            render();stage=rendered;
++        });
+         return V{};
+     });
+     // Call the selected sink only after the entire MuLL program succeeds.
+     bind("Deliver", [&] {
+         needStage(stage == rendered, "call once after Serialize");
++        placed("deliver",false,0);
+         stage = done;
+         return V{};
+     });
+     vm.extendFirestone({{"Shiba", std::move(api)}});
+-    vm.run(pipeline.empty() ? string_view(shiba_pipeline) : string_view(pipeline), "pipeline.mull");
+-    check(stage == done, string("pipeline.mull: program finished at stage '") + stageName(stage) +
+-                             "' without calling FS:Shiba:Deliver()");
+-    require(!diagnostics.has_errors(),diagnostics.last_error());
+-    deliver();
++    try {
++        execute("input",SH_ARTIFACT_INPUT,[]{});
++        require(pipeline.empty()||(!no_scripts&&sh_policy_allows(this,SH_ALLOW_SCRIPTS)),"custom MuLL pipeline disabled");
++        vm.run(pipeline.empty()?string_view(shiba_pipeline):string_view(pipeline),"pipeline.mull");
++        check(stage==done,string("pipeline.mull: program finished at stage '")+stageName(stage)+
++                 "' without calling FS:Shiba:Deliver()");
++        require(!diagnostics.has_errors(),diagnostics.last_error());
++        // A requested stop that this target/script skipped is an error, not
++        // silent successful delivery. Stops after the delivery stage itself
++        // may only happen after its documented sink side effect.
++        if(!pipelineStop.empty()&&pipelineStop!="deliver") {
++            string ancestor=pipelineStop;
++            auto next=pipelineAnchors.find(ancestor);
++            while(next!=pipelineAnchors.end()&&next->second!="deliver") {
++                ancestor=next->second;next=pipelineAnchors.find(ancestor);
++            }
++            auto post=pipelineAfter.find("deliver");
++            require(next!=pipelineAnchors.end()&&post!=pipelineAfter.end()&&
++                    std::find(post->second.begin(),post->second.end(),ancestor)!=post->second.end(),
++                    "requested pipeline relinquishment stage was not reached: "+pipelineStop);
++        }
++        deliver();
++        pipelineArtifact=SH_ARTIFACT_DELIVERED;
++        complete("deliver",true);
++        placed("deliver",true,0);
++        require(pipelineStop.empty(),"requested pipeline relinquishment stage was not reached: "+pipelineStop);
++    } catch(const Relinquished&) {
++        require(!pipelineHandoff.empty(),"invalid relinquishment");
++        require(!diagnostics.has_errors(),diagnostics.last_error());
++        return;
++    }
+ }
+diff --git a/cornerstone/Shiba30/src/render.cpp b/cornerstone/Shiba30/src/render.cpp
+index e556978617c4790a30e78b96beb654f9e3983952..9cf7d09fda0778e8dff16c35dd6b26144b426619 100644
+--- a/cornerstone/Shiba30/src/render.cpp
++++ b/cornerstone/Shiba30/src/render.cpp
+@@ -265,6 +265,7 @@ extern "C" const char *sh_ir_verification(const sh_context *c) {
+ extern "C" int sh_ir_mark_verified(sh_context *c, const char *contract,
+                                     const sh_ir_annotation *rows, size_t count) {
+     return c && c->protect([&]{
++        require(c->pipelineAllowsIrMutation(), "pipeline artifact is not mutable IR");
+         require(contract && (string_view(contract) == "mlvm-flat-ssa" ||
+                             string_view(contract) == "firestone-ssa"),
+                 "unsupported IR verification contract");
+diff --git a/cornerstone/Shiba30/src/repair.cpp b/cornerstone/Shiba30/src/repair.cpp
+index 32f4813bf1058f5d80da717dc6a0a2a2bd653943..f6c1c1ab2e5a60806323f67011922ad3265bc2e8 100644
+--- a/cornerstone/Shiba30/src/repair.cpp
++++ b/cornerstone/Shiba30/src/repair.cpp
+@@ -151,7 +151,8 @@ dg::ValidationEvidence validate_frontend(const sh_context &c,const dg::SourceMan
+     const bool customPass=std::any_of(c.passes.begin(),c.passes.end(),[](const auto &entry){
+         return !entry.second.empty();
+     });
+-    if(c.language!="c23" || !c.pipeline.empty() || customHook || customPass ||
++    if(c.language!="c23" || !c.pipeline.empty() || !c.pipelineStages.empty() ||
++       !c.pipelineStop.empty() || (c.preparer!="c23"&&!c.no_pp&&!c.repairRawMode) || customHook || customPass ||
+        !c.shards.empty() || !c.luaStages.empty() || !c.luaPlugins.empty() || !c.atx.empty() ||
+        c.semanticProvider!="c23" || !c.semanticRules.empty() || !c.semanticStages.empty())
+         return {dg::ValidationStatus::Unknown,"custom frontend configuration cannot be faithfully replayed without callbacks"};
+@@ -164,6 +165,8 @@ dg::ValidationEvidence validate_frontend(const sh_context &c,const dg::SourceMan
+     fresh->language=c.language; fresh->semanticAnalysis=c.semanticAnalysis;
+     fresh->semanticTarget=c.semanticTarget;
+     fresh->semanticFacts.abiAlignments=c.semanticFacts.abiAlignments;
++    if(!sh_set_policy(fresh.get(),&c.policy))
++        return {dg::ValidationStatus::Unknown,"fresh frontend cannot reproduce resource policy"};
+     fresh->includes=c.includes;fresh->defines=c.defines;
+     fresh->contracts=c.contracts;fresh->childContracts=c.childContracts;
+     sh_set_streams(fresh.get(),discard,nullptr,discard,nullptr);
+diff --git a/cornerstone/Shiba30/src/source.cpp b/cornerstone/Shiba30/src/source.cpp
+index fb9dd414805a96bdf0f6de9aa668c58b06c630ec..ae122e9dbfc55f56dd539abb5d5f3b8c0335db38 100644
+--- a/cornerstone/Shiba30/src/source.cpp
++++ b/cornerstone/Shiba30/src/source.cpp
+@@ -48,6 +48,7 @@ std::optional<ShibaDiagnostics::Span> sh_context::preparedSpan(size_t begin, siz
+ 
+ void sh_context::resetTranslation() noexcept {
+     stage = idle;
++    resetPipelineResult();
+     file.clear();
+     original.clear();
+     source.clear();
+diff --git a/cornerstone/Shiba30/tests/frontend_pipeline.cpp b/cornerstone/Shiba30/tests/frontend_pipeline.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..6133746a4343016d5d3d722ff4e7fbcf17763156
+--- /dev/null
++++ b/cornerstone/Shiba30/tests/frontend_pipeline.cpp
+@@ -0,0 +1,201 @@
++#include <shiba30/frontend_core.hpp>
++#include <shiba30_features.h>
++#include <cassert>
++#include <iostream>
++#include <memory>
++#include <string>
++#include <vector>
++
++using namespace shiba30::frontend;
++namespace {
++int parse(sh_context* c,const sh_request* r,void*) {
++    const std::string text(static_cast<const char*>(r->data),r->size);
++    sh_node leaf{"pipeline.leaf",text.c_str(),0,r->size,nullptr,0};
++    auto id=sh_add(c,SH_AST,&leaf);if(id==SH_NONE)return 0;
++    return sh_set_root(c,SH_AST,id);
++}
++registry make_registry() {
++    auto r=language_neutral_registry();
++    r.add_service({"pipeline.parser",role::parser,{},[](sh_context* c){
++        return sh_register(c,SH_LANGUAGE,"pipeline-lang",parse,nullptr)&&
++               sh_set_language(c,"pipeline-lang");
++    }});
++    return r;
++}
++profile language(std::string name,std::string base="ShibaCore") {
++    profile p;p.name=std::move(name);p.base=std::move(base);
++    p.services={{role::parser,"pipeline.parser"}};return p;
++}
++std::vector<std::string> names(const translation& t) {
++    std::vector<std::string> result;
++    for(const auto& record:t.pipeline_trace())result.push_back(record.name);
++    return result;
++}
++void profile_plan() {
++    auto r=make_registry();
++    auto base=language("pipeline-base");
++    int first=0,after=0,stop=0,never=0;
++    pipeline_plan plan;
++    plan.add({"capture",artifact_level::input,[&](sh_context* c){
++        ++first;size_t n{};auto p=sh_pipeline_original(c,&n);
++        assert(std::string(p,n)=="hello");
++        write_stage_payload(c,std::string_view("A\0B",3));return 1;
++    }});
++    plan.add({"rewrite",artifact_level::parsed,[&](sh_context* c){
++        assert(sh_rewrite(c,sh_root(c,SH_AST),"pipeline.leaf","updated"));
++        return 1;
++    }});
++    plan.add({"later",artifact_level::analyzed,[&](sh_context*){
++        ++after;return 1;
++    }});
++    plan.before("prepare","capture").after("parse","rewrite").after("analyze","later");
++    base.pipeline=plan;r.add_profile(base);
++    auto derived=language("pipeline-child","pipeline-base");
++    derived.pipeline=r.resolve("pipeline-base").pipeline;
++    derived.pipeline->add({"graph-pass",artifact_level::adapted,[](sh_context* c) {
++        const auto count=sh_instruction_count(c);assert(count==1);
++        sh_instruction extra{"extra","generated",SH_NONE};
++        auto id=sh_emit(c,&extra);assert(id==1);
++        sh_edge edge{0,id,"test-edge"};return sh_connect(c,&edge);
++    }});
++    derived.pipeline->add({"never",artifact_level::adapted,[&](sh_context*){++never;return 1;}});
++    derived.pipeline->after("adapt","graph-pass").after("graph-pass","never");
++    derived.pipeline->relinquish_after("graph-pass",[&](const sh_context* c,std::string_view stage,artifact_level level){
++        ++stop;assert(stage=="graph-pass"&&level==artifact_level::adapted);
++        assert(sh_instruction_count(c)==2&&sh_edge_count(c)==1);
++        assert(sh_pipeline_relinquished(c));
++        assert(stage_payload(c,"capture")==std::string("A\0B",3));return 1;
++    });
++    r.add_profile(std::move(derived));r.validate();
++    options opts;opts.target="graph";
++    auto t=r.compile("pipeline-child","hello","hello.pipeline",opts);
++    if(!t.ok())std::cerr<<t.error()<<'\n';
++    assert(t.ok()&&t.relinquished()&&t.handoff_stage()=="graph-pass");
++    assert(t.artifact()==artifact_level::adapted&&t.output().empty());
++    assert(t.handoff_bytes().find("test-edge")!=std::string::npos);
++    assert(t.handoff_bytes().find("\"semantic_status\":\"not-run\"")!=std::string::npos);
++    assert(names(t)==(std::vector<std::string>{"input","capture","prepare","parse","rewrite",
++            "analyze","later","transform","adapt","graph-pass"}));
++    assert(first==1&&after==1&&stop==1&&never==0);
++    // Owning translation survives the registry and callback objects associated
++    // with regular services; a move retains the relinquished native context.
++    auto moved=std::move(t);assert(!t.ok()&&sh_instruction_count(moved.native())==2);
++    assert(moved.stage_payload("capture")==std::string("A\0B",3));
++    auto normal=r.compile("pipeline-base","hello","hello.pipeline");
++    assert(normal.ok()&&!normal.relinquished()&&normal.artifact()==artifact_level::delivered);
++    assert(normal.output().find("updated")!=std::string::npos&&first==2&&after==2);
++    options early;early.relinquish_after="prepare";
++    auto prepared=r.compile("pipeline-child","hello","hello.pipeline",early);
++    assert(prepared.ok()&&prepared.relinquished()&&prepared.handoff_bytes()=="hello");
++    assert(sh_root(prepared.native(),SH_AST)==SH_NONE&&stop==1);
++    options serialized;serialized.relinquish_after="serialize";
++    auto payload=r.compile("pipeline-base","hello","hello.pipeline",serialized);
++    assert(payload.ok()&&payload.relinquished()&&payload.output().empty());
++    assert(payload.handoff_bytes().find("updated")!=std::string::npos);
++}
++void contracts_and_scripts() {
++    auto r=make_registry();auto p=language("pipeline-scripts");
++    pipeline_plan q;
++    q.add_script("mull-report",artifact_level::parsed,"mull",
++        "val S <- FS:Shiba; val n <- S:Node(S:Root()); S:Write(n:text);");
++    q.after("parse","mull-report");
++    if(sh_has_capability("script.lua")){
++        q.add_script("lua-report",artifact_level::analyzed,"lua",
++                     "lshiba30.write('lua:' .. shiba.source)");
++        q.after("analyze","lua-report");
++        q.add_script("lua-artifact",artifact_level::analyzed,"lua","lshiba30.write(shiba.data)");
++        q.after("lua-report","lua-artifact");
++    }
++    if(sh_has_capability("script.tcl")){
++        q.add_script("tcl-report",artifact_level::transformed,"tcl","puts -nonewline \"tcl:$shiba_source\"");
++        q.after("transform","tcl-report");
++    }
++    p.pipeline=q;r.add_profile(p);
++    auto t=r.compile("pipeline-scripts","hello");
++    if(!t.ok())std::cerr<<t.error()<<'\n';
++    assert(t.ok()&&t.stage_payload("mull-report")=="hello");
++    if(sh_has_capability("script.lua")){assert(t.stage_payload("lua-report")=="lua:hello");assert(t.stage_payload("lua-artifact").find("pipeline.leaf")!=std::string::npos);}
++    if(sh_has_capability("script.tcl"))assert(t.stage_payload("tcl-report")=="tcl:hello");
++    options off;off.no_scripts=true;
++    auto disabled=r.compile("pipeline-scripts","hello","x",off);
++    assert(!disabled.ok()&&disabled.error().find("disabled")!=std::string::npos);
++    pipeline_plan bad;
++    bad.add({"wrong",artifact_level::adapted,[](sh_context*){assert(false);return 1;}})
++       .after("parse","wrong");
++    options mismatch;mismatch.pipeline=bad;
++    auto wrong=r.compile("pipeline-scripts","abc","x",mismatch);
++    assert(!wrong.ok()&&wrong.error().find("contract mismatch")!=std::string::npos);
++    pipeline_plan immutable;
++    immutable.add({"after-graph",artifact_level::adapted,[](sh_context* c){
++        assert(!sh_rewrite(c,sh_root(c,SH_AST),"new-kind","invalid"));return 1;
++    }}).after("adapt","after-graph");
++    options graph;graph.target="graph";graph.pipeline=immutable;
++    auto violation=r.compile("pipeline-scripts","abc","x",graph);
++    assert(!violation.ok()&&violation.error().find("not mutable AST")!=std::string::npos);
++    pipeline_plan cycle;
++    cycle.add({"a",artifact_level::input,[](sh_context*){return 1;}})
++         .add({"b",artifact_level::input,[](sh_context*){return 1;}})
++         .after("a","b");
++    bool rejected=false;try {cycle.after("b","a");}catch(const std::invalid_argument&){rejected=true;}
++    assert(rejected);
++}
++sh_semantic_state model(sh_context*,void* raw) {
++    ++*static_cast<int*>(raw);return SH_SEMANTIC_CHECKED;
++}
++void semantic_handoff() {
++    auto r=make_registry();auto p=language("pipeline-model");
++    int calls=0;
++    r.add_service({"pipeline.model",role::semantic,{"pipeline.parser"},[&](sh_context* c){
++        return sh_semantic_register(c,"pipeline-model",model,&calls)&&sh_semantic_select(c,"pipeline-model");
++    }});
++    p.services.emplace(role::semantic,"pipeline.model");p.semantic_default=true;
++    pipeline_plan plan;
++    plan.add({"syntax-consumer",artifact_level::parsed,[&](sh_context* c){
++        assert(calls==0&&sh_semantic_status(c)==SH_SEMANTIC_NOT_RUN);return 1;
++    }}).after("parse","syntax-consumer").relinquish_after("syntax-consumer");
++    p.pipeline=plan;r.add_profile(std::move(p));
++    auto syntax=r.compile("pipeline-model","hello");
++    assert(syntax.ok()&&syntax.relinquished()&&syntax.semantic_status()==SH_SEMANTIC_NOT_RUN&&calls==0);
++    options checked;checked.relinquish_after="analyze";
++    auto typed=r.compile("pipeline-model","hello","x",checked);
++    assert(typed.ok()&&typed.relinquished()&&typed.semantic_status()==SH_SEMANTIC_CHECKED&&calls==1);
++}
++int reject_handoff(const sh_context*,const char*,sh_artifact_level,void*) { return 0; }
++int sink(sh_context*,const sh_request*,void* raw){++*static_cast<int*>(raw);return 1;}
++int custom(sh_context* c,void* raw){++*static_cast<int*>(raw);return sh_pipeline_write(c,"ok",2);}
++void c_api() {
++    std::unique_ptr<sh_context,decltype(&sh_free)> c(sh_new_core(),sh_free);assert(c);
++    assert(sh_register(c.get(),SH_LANGUAGE,"pipeline-lang",parse,nullptr));
++    assert(sh_set_language(c.get(),"pipeline-lang"));
++    int delivered=0,called=0;
++    assert(sh_register(c.get(),SH_SINK,"test-sink",sink,&delivered));
++    sh_pipeline_stage stage{"manual",SH_ARTIFACT_PARSED,custom,&called};
++    assert(sh_pipeline_add_stage(c.get(),&stage));
++    assert(sh_pipeline_stage_count(c.get())==9);
++    assert(!sh_pipeline_add_stage(c.get(),&stage));
++    assert(sh_set_pipeline(c.get(),"val S <- FS:Shiba; S:UseInput(); S:Parse(); S:Stage(\"manual\");"
++                                 " S:Relinquish(); S:Transform(); S:Serialize(); S:Deliver();"));
++    sh_options o{};o.no_preprocess=1;o.sink="test-sink";
++    assert(sh_compile(c.get(),"hi",2,"test",&o));
++    assert(std::string(sh_pipeline_relinquished(c.get()))=="manual");
++    assert(delivered==0&&called==1&&stage_payload(c.get(),"manual")=="ok");
++    size_t n{};auto bytes=static_cast<const char*>(sh_pipeline_handoff_bytes(c.get(),&n));
++    assert(bytes&&std::string(bytes,n).find("pipeline.leaf")!=std::string::npos);
++    assert(sh_pipeline_reset(c.get()));
++    assert(sh_pipeline_relinquish_after(c.get(),"adapt",nullptr,nullptr));
++    // AST target skips Adapt. Requested stop must fail, with no sink effect.
++    assert(!sh_compile(c.get(),"hi",2,"test",&o)&&delivered==0);
++    assert(!sh_pipeline_relinquished(c.get()));
++    assert(sh_pipeline_relinquish_after(c.get(),"serialize",nullptr,nullptr));
++    assert(sh_compile(c.get(),"hi",2,"test",&o)&&delivered==0);
++    assert(sh_pipeline_relinquish_after(c.get(),"serialize",reject_handoff,nullptr));
++    assert(!sh_compile(c.get(),"hi",2,"test",&o)&&delivered==0&&!sh_pipeline_relinquished(c.get()));
++    assert(sh_pipeline_relinquish_after(c.get(),nullptr,nullptr,nullptr));
++    assert(sh_compile(c.get(),"hi",2,"test",&o)&&delivered==1);
++    assert(!sh_pipeline_relinquished(c.get()));
++}
++}
++int main() {
++    profile_plan();contracts_and_scripts();semantic_handoff();c_api();
++    std::cout<<"pipeline ownership, interleaving, contracts, scripts and relinquishment passed\n";
++}
+diff --git a/cornerstone/Shiba30/tests/frontend_products_cli.py b/cornerstone/Shiba30/tests/frontend_products_cli.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..79ade21d9195a3bd8340cb05614800409db39504
+--- /dev/null
++++ b/cornerstone/Shiba30/tests/frontend_products_cli.py
+@@ -0,0 +1,155 @@
++"""Integration regressions for the universal frontend command line."""
++import json
++import pathlib
++import shutil
++import subprocess
++import sys
++import tempfile
++
++exe, language_x, *interop = sys.argv[1:]
++def run(*args, source="", want=0):
++    p = subprocess.run([exe, *args], input=source, text=True, capture_output=True, timeout=30)
++    assert (p.returncode == 0) == (want == 0), (args, p.returncode, p.stdout, p.stderr)
++    return p
++
++caps = run("--capabilities").stdout
++assert "language.c23: yes" in caps and "script.lua: yes" in caps
++checked = run("--profile", "c23", "--require-checked", "--semantic-status", source="int f(void){return 1;}")
++assert "semantic-status: checked" in checked.stderr
++bad = run("--profile", "c23", "--analyze", "--diagnostics", "json", "--repairs",
++          source="int f(void){return undeclared;}", want=1)
++assert json.loads(bad.stderr)
++ls = run("--profile","c23","--analyze","--diagnostics","lsp",
++         source="int f(void){return undeclared;}",want=1)
++assert json.loads(ls.stderr)
++assert run("--profile","scheme","--restricted",source="(+ 1 2)").stdout
++
++with tempfile.TemporaryDirectory() as path:
++    root = pathlib.Path(path)
++    def write(name, data):
++        file = root/name
++        file.write_text(data)
++        return str(file)
++
++    manifest = write("grammar.yaml", """schema_version: 1
++provider_abi: 1
++requires: [parser.tria]
++language: test_grammar
++syntax:
++  parser: tria
++  grammar_root: ext
++  start: program
++  grammar_modules:
++    - name: base
++      source: "number = [0-9]+; expr = number;"
++    - name: ext
++      imports: [base]
++      overrides: [expr]
++      source: "expr = number ('+' number)*; program = ' ' expr ' ';"
++semantic: false
++""")
++    out = run("--manifest",manifest,"--target","cst",source=" 1+2 ").stdout
++    assert "number" in out
++    wrong = write("missing.yaml","language: missing\nrequires: [unavailable.capability]\n")
++    assert "capability" in run("--manifest",wrong, "--list-profiles",want=1).stderr
++    wrong = write("version.yaml","language: bad\nschema_version: 999\n")
++    assert "version" in run("--manifest",wrong,"--list-profiles",want=1).stderr
++
++    target = root/"LanguageX"
++    shutil.copytree(language_x,target)
++    lang = str(target/"LanguageX.yaml")
++    src = str(target/"example.txt")
++    normal = json.loads(run("--manifest",lang,"--target","graph",src).stdout)
++    assert normal["semantic_status"] == "checked", normal
++    model = target/"model.lua"
++    original = model.read_text()
++    model.write_text(original.replace('"checked"','"incomplete"'))
++    fail = run("--manifest",lang,"--target","graph",src,want=1)
++    assert "semantic" in fail.stderr.lower(), fail.stderr
++    # Structural output remains possible when explicitly requested.
++    config = target/"LanguageX.yaml"
++    config.write_text(config.read_text().replace("frontend_ir:\n","frontend_ir:\n  verification: structural\n"))
++    graph = json.loads(run("--manifest",lang,"--target","graph",src).stdout)
++    assert graph["semantic_status"] == "incomplete", graph
++    syntax = json.loads(run("--manifest",lang,"--target","graph","--syntax-only",src).stdout)
++    assert syntax["semantic_status"] in ("not-run","not_run"), syntax
++    fail = run("--manifest",lang,"--restricted",src,want=1)
++    assert "policy" in fail.stderr.lower() or "disabled" in fail.stderr.lower(), fail.stderr
++    model.write_text("lshiba30.write('{\"status\":\"invalid\",\"status\":\"checked\"}')")
++    fail = run("--manifest",lang,src,want=1)
++    assert "duplicate JSON key" in fail.stderr, fail.stderr
++    # Pipeline CLI must stop before an invalid semantic model is ever invoked.
++    model.write_text("error('must not run')")
++    stop = run("--manifest",lang,"--relinquish-after","parse","--trace-pipeline",src)
++    assert stop.returncode == 0
++    assert "relinquished after parse" in stop.stderr
++    assert "stage analyze" not in stop.stderr
++    # The normal parse-only handoff is an owning artifact, not a later graph.
++    assert "language_x.assign" not in stop.stdout
++    # Inherited manifest interleave uses the actual Lua stage provider.
++    stage = write("stage.yaml", """language: staged
++extends: test_grammar
++pipeline:
++  stages:
++    - name: audit
++      artifact: parsed
++      engine: lua
++      source: 'lshiba30.write("audit")'
++      after: parse
++  relinquish_after: audit
++""")
++    staged = run("--manifest",manifest,"--manifest",stage,"--trace-pipeline",source=" 1+2 ")
++    assert "stage audit" in staged.stderr and "relinquished after audit" in staged.stderr
++    assert "stage analyze" not in staged.stderr
++    if interop:
++        native = write("native.yaml", """language: native
++preprocessing: none
++interop:
++  modules:
++    - name: fixture
++      language: C
++      library: """+json.dumps(interop[0])+"""
++      allow_execution: true
++      exports:
++        - symbol: fixture_parse
++          kind: handler
++        - symbol: fixture_semantic
++          kind: semantic
++        - symbol: fixture_pass
++          kind: pass
++  services:
++    - name: fixture.parser
++      kind: handler
++      module: fixture
++      symbol: fixture_parse
++      hook: language
++      hook_name: foreign
++    - name: fixture.semantic
++      kind: semantic
++      module: fixture
++      symbol: fixture_semantic
++      model: foreign
++    - name: fixture.transform
++      kind: pass
++      module: fixture
++      symbol: fixture_pass
++      phase: transform
++    - name: fixture.stage
++      kind: stage
++      module: fixture
++      symbol: fixture_pass
++      stage: foreign-stage
++      artifact: transformed
++      anchor: transform
++      after: true
++      dependencies: [fixture.transform]
++""")
++        out = run("--manifest",native,"--semantic-status","--trace-pipeline",source="4")
++        assert "semantic-status: checked" in out.stderr
++        assert "rewritten-by-foreign-pass" in out.stdout
++        assert "stage foreign-stage" in out.stderr
++        deny = run("--manifest",native,"--restricted",source="4",want=1)
++        assert "policy" in deny.stderr.lower()
++
++
++print("grammar, semantic export contracts, policy, diagnostics and pipeline CLI passed")
+-- 
+2.56.1
+

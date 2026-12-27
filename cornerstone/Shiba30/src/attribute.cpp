@@ -1,6 +1,9 @@
 #include <shiba30/attribute.hpp>
 #include "internal.hpp"
+#include "shiba30_features.h"
+#if SHIBA30_ENABLE_NATIVE_PLUGINS
 #include <dynload.hpp>
+#endif
 #include <liblr/PEG.hpp>
 
 #include <algorithm>
@@ -279,15 +282,18 @@ registry& registry::on(syntax style, std::string_view qualified_name, handler se
 }
 
 registry& registry::on_ccamr(syntax style, std::string_view name, std::string script) {
+    if (!sh_has_capability("script.lua")) throw std::runtime_error("Lua adapter unavailable in this build");
     return on_script(style, name, std::move(script), sh_lua);
 }
 
 registry& registry::on_xtl(syntax style, std::string_view name, std::string script) {
+    if (!sh_has_capability("script.tcl")) throw std::runtime_error("Tcl adapter unavailable in this build");
     return on_script(style, name, std::move(script), sh_tcl);
 }
 
 registry& registry::on_library(syntax style, std::string_view name, std::string_view path,
                                std::string_view symbol) {
+#if SHIBA30_ENABLE_NATIVE_PLUGINS
     if (name.empty()) throw std::invalid_argument("invalid Shiba30 attribute handler");
     if (path.empty() || symbol.empty() || path.find('\0') != path.npos ||
         symbol.find('\0') != symbol.npos)
@@ -297,6 +303,8 @@ registry& registry::on_library(syntax style, std::string_view name, std::string_
     if (!entry) throw std::runtime_error("null Shiba30 attribute library entry point");
     return on(style, name, [library = std::move(library), entry](const attribute& value,
                                                                 sh_context* context) {
+        if (context && !sh_policy_allows(context, SH_ALLOW_NATIVE))
+            throw std::runtime_error("native plugins denied by trust policy");
         const library_request_v1 request{
             static_cast<std::uint32_t>(value.style), value.scope.c_str(), value.name.c_str(),
             value.arguments ? value.arguments->data() : nullptr,
@@ -313,6 +321,10 @@ registry& registry::on_library(syntax style, std::string_view name, std::string_
         }
         return out.text;
     });
+#else
+    (void)style; (void)name; (void)path; (void)symbol;
+    throw std::runtime_error("native plugins unavailable in this build");
+#endif
 }
 
 std::optional<std::string> registry::invoke(const attribute& value, sh_context* context) const {

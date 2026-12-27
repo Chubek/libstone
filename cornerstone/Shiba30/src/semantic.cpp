@@ -1,4 +1,5 @@
 #include "semantic.hpp"
+#include "shiba30_features.h"
 #include "tokens.hpp"
 #include <cstdio>
 
@@ -27,8 +28,11 @@ bool valid_state(sh_semantic_state v) {
 }
 
 void sh_context::resetSemantics() {
+    invalidateIRVerification();
+    auto alignmentPolicy = semanticFacts.abiAlignments;
     semanticFacts = {};
     semanticFacts.target = semanticTarget;
+    semanticFacts.abiAlignments = alignmentPolicy;
     semanticState = SH_SEMANTIC_NOT_RUN;
     semanticHardError = semanticPublishing = semanticDesugared = false;
     ++semanticRevision;
@@ -122,6 +126,8 @@ void sh_context::analyzeC23() {
     service(SH_SEMANTIC_FLOW,[&]{sh_semantic_flow(tree,warning,semanticFacts);});
 }
 void sh_context::analyzeSelected() {
+    require(semanticProvider != "none", "no semantic model selected");
+    require(semanticProvider != "c23" || sh_has_capability("language.c23"), "C23 semantic model unavailable");
     if (semanticState == SH_SEMANTIC_CHECKED || semanticState == SH_SEMANTIC_INCOMPLETE) {
         if (semanticHardError || diagnostics.has_errors()) {
             semanticState=SH_SEMANTIC_INVALID;
@@ -143,8 +149,10 @@ void sh_context::analyzeSelected() {
         semanticDesugared=true;
     }
     validate();
+    auto alignmentPolicy = semanticFacts.abiAlignments;
     semanticFacts = {};
     semanticFacts.target = semanticTarget;
+    semanticFacts.abiAlignments = alignmentPolicy;
     for (sh_id i=0; i<trees[SH_AST].nodes.size(); ++i) {
         const auto& n = trees[SH_AST].nodes[i];
         semanticFacts.ranges.emplace(i,std::pair{n.begin,n.end});
@@ -193,21 +201,37 @@ int sh_semantic_set_target(sh_context *c,const sh_semantic_target *t) {
                 t->long_bits%t->char_bits==0 && t->long_long_bits%t->char_bits==0 &&
                 t->pointer_bits%t->char_bits==0,"invalid semantic target profile");
         c->semanticTarget=*t;
+        c->semanticFacts.abiAlignments={};
     });
 }
 int sh_semantic_get_target(const sh_context *c,sh_semantic_target *t) {
     if(!c||!t)return 0; *t=c->semanticTarget;return 1;
 }
+int sh_semantic_set_alignments(sh_context *c,const sh_semantic_alignments *a) {
+    return configureSemantic(c,[&]{
+        require(a,"missing semantic alignment policy");
+        const size_t values[]={a->bool_alignment,a->short_alignment,a->int_alignment,
+            a->long_alignment,a->long_long_alignment,a->data_pointer_alignment,
+            a->function_pointer_alignment,a->float_alignment,a->double_alignment,a->long_double_alignment};
+        for(auto n:values) require(!n || (n&(n-1))==0,"alignment must be zero or a power of two");
+        c->semanticFacts.abiAlignments=*a;
+    });
+}
+int sh_semantic_get_alignments(const sh_context *c,sh_semantic_alignments *a) {
+    if(!c||!a)return 0; *a=c->semanticFacts.abiAlignments;return 1;
+}
 int sh_semantic_register(sh_context *c,const char *name,sh_semantic_provider fn,void *user) {
     return configureSemantic(c,[&]{
-        require(name && *name && string_view(name)!="c23" && fn,"invalid semantic model");
+        require(name && *name && string_view(name)!="c23" && string_view(name)!="none" && fn,"invalid semantic model");
         require(c->semanticProviders.emplace(name,SemRegistration{fn,user}).second,"duplicate semantic model");
     });
 }
 int sh_semantic_select(sh_context *c,const char *name) {
     return configureSemantic(c,[&]{
-        require(name && (string_view(name)=="c23" || c->semanticProviders.contains(name)),"unknown semantic model");
-        c->semanticProvider=name; c->semanticAnalysis=true;
+        require(name && (string_view(name)=="c23" || string_view(name)=="none" ||
+                         c->semanticProviders.contains(name)),"unknown semantic model");
+        require(string_view(name)!="c23" || sh_has_capability("language.c23"),"C23 semantic model unavailable");
+        c->semanticProvider=name; c->semanticAnalysis=string_view(name)!="none";
     });
 }
 const char *sh_semantic_selected(const sh_context *c) {return c?c->semanticProvider.c_str():nullptr;}

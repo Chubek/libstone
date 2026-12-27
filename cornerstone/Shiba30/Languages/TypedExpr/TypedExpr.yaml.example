@@ -1,0 +1,23 @@
+language: TypedExpr
+extends: ShibaCore
+preprocessing: none
+syntax:
+  parser: aurocks
+  executable: ./typed-expr-parser
+  ast: ../../../ASDL/examples/TypedAST/Expr.asdl
+  root_type: expr
+semantic:
+  engine: asdl
+  executable: ./asdl-run
+  schema: ../../../ASDL/examples/TypedAST/Expr.asdl
+  root_type: expr
+  file: ../../../ASDL/examples/TypedAST/model.lua
+  stdlib: ../../../ASDL/stdlib
+extensions:
+  asdl_transforms:
+    - executable: ./asdl-run
+      schema: ../../../ASDL/examples/TypedAST/Expr.asdl
+      root_type: expr
+      file: ../../../ASDL/examples/TypedAST/model.lua
+      stdlib: ../../../ASDL/stdlib
+      phase: transform

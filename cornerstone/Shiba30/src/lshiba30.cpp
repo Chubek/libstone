@@ -375,6 +375,7 @@ int sh_lua_stage(sh_context *ctx, sh_phase phase, const char *script) {
                                      &runStage<SH_ADAPT>, &runStage<SH_DESUGAR>};
     if (!ctx->protect([&] {
             require(!ctx->running, "configuration locked during compilation or callbacks");
+            require(sh_policy_allows(ctx, SH_ALLOW_SCRIPTS), "scripts denied by trust policy");
             require(rawPhase >= SH_ANALYZE && rawPhase <= SH_DESUGAR && script, "invalid Lua stage");
             ctx->luaStages.emplace_back(script);
         }))

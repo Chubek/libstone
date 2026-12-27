@@ -28,3 +28,10 @@ generation, runtime execution, or whole-program equivalence proof.
 
 See the MLVM adapter README for complete profile-service composition, and
 `tests/frontend_ir.cpp` for executable examples.
+
+For language-neutral typed HIR, structural CFG and verified SSA products,
+include `<shiba30/frontend_cfg.hpp>` and link `Shiba30::frontend_ir`. CFG and
+SSA use the actual Firestone LibIR types and verifier, with complete
+per-instruction effects and source origin contracts. The new API defaults
+to CHECKED semantic admission, but supports explicitly structural-only
+inspection. See [MLVM and frontend IR verification](../MLVM/README.md).

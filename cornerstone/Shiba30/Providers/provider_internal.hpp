@@ -2,6 +2,7 @@
 #define SHIBA30_PROVIDER_INTERNAL_HPP
 #include <shiba30/frontend_providers.hpp>
 #include <shiba30_diag.h>
+#include <shiba30_policy.h>
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
@@ -19,6 +20,10 @@ struct node {
 };
 using tree = std::vector<node>;
 struct parsed_trees { tree ast, cst; };
+// Internal transport also used by the typed ASDL runtime adapter.
+std::string run_provider_process(const std::vector<std::string>& argv,std::string_view input,
+                                 const provider_limits&);
+parsed_trees decode_provider_tree(std::string_view bytes,const provider_limits&);
 struct parse_error : std::runtime_error {
     std::size_t offset;
     parse_error(std::string message, std::size_t position)
@@ -118,18 +123,26 @@ inline int report(sh_context *ctx, const char *code, const std::string &message,
 struct language_provider {
     std::string name;
     provider_limits limits;
-    std::function<parsed_trees(std::string_view)> parse;
+    std::function<parsed_trees(std::string_view,const provider_limits&)> parse;
+    uint32_t permissions = 0;
     static int invoke(sh_context *ctx,const sh_request *request,void *user) noexcept {
         auto &self=*static_cast<language_provider*>(user);
         try {
+            require(sh_policy_allows(ctx,self.permissions), "parser provider denied by trust policy");
             require(request && (request->data || !request->size),"invalid parser input");
-            require(request->size <= self.limits.input_bytes,"parser input limit exceeded");
+            auto limits = self.limits;
+            sh_policy policy{};
+            require(sh_get_policy(ctx, &policy), "parser context policy unavailable");
+            limits.input_bytes = std::min(limits.input_bytes, policy.input_bytes);
+            limits.output_bytes = std::min(limits.output_bytes, policy.output_bytes);
+            limits.nodes = std::min(limits.nodes, policy.tree_nodes);
+            require(request->size <= limits.input_bytes,"parser input limit exceeded");
             std::string_view input(request->data ? static_cast<const char*>(request->data) : "",
                                    request->size);
             require(!has_nul(input),"NUL byte in parser input");
-            auto trees=self.parse(input);
-            validate_tree(trees.ast,input.size(),self.limits);
-            if (!trees.cst.empty()) validate_tree(trees.cst,input.size(),self.limits);
+            auto trees=self.parse(input,limits);
+            validate_tree(trees.ast,input.size(),limits);
+            if (!trees.cst.empty()) validate_tree(trees.cst,input.size(),limits);
             // Validate both snapshots before changing the Shiba context.
             if (!publish_tree(ctx,SH_AST,trees.ast) ||
                 !publish_tree(ctx,SH_CST,trees.cst.empty()?trees.ast:trees.cst))
@@ -147,11 +160,14 @@ struct language_provider {
     }
 };
 inline provider_install installer(std::string name,provider_limits limits,
-                         std::function<parsed_trees(std::string_view)> parse) {
+                         std::function<parsed_trees(std::string_view,const provider_limits&)> parse,
+                         uint32_t permissions = 0) {
     check_name(name);check_limits(limits);
     auto self=std::make_shared<language_provider>(language_provider{
-        std::move(name),limits,std::move(parse)});
+        std::move(name),limits,std::move(parse),permissions});
     return [self](sh_context *ctx) -> int {
+        if (!sh_policy_allows(ctx,self->permissions))
+            return sh_fail(ctx,"parser provider denied by trust policy");
         const sh_diag_descriptor bad{"shiba.provider.invalid","Invalid provider output","parser",nullptr,SH_DIAG_ERROR};
         const sh_diag_descriptor err{"shiba.provider.parse","Parser rejected input","parser",nullptr,SH_DIAG_ERROR};
         sh_diag_descriptor found{};
@@ -160,6 +176,17 @@ inline provider_install installer(std::string name,provider_limits limits,
         return sh_register(ctx,SH_LANGUAGE,self->name.c_str(),language_provider::invoke,self.get()) &&
                sh_set_language(ctx,self->name.c_str());
     };
+}
+// Source-compatible adapter for in-process parsers whose own grammar
+// budgets were fixed at registration. Publication still observes the
+// context's tighter limits. External transports receive the actual limits.
+inline provider_install installer(std::string name,provider_limits limits,
+                         std::function<parsed_trees(std::string_view)> parse,
+                         uint32_t permissions = 0) {
+    return installer(std::move(name),limits,
+        [parse=std::move(parse)](std::string_view source,const provider_limits&) {
+            return parse(source);
+        }, permissions);
 }
 } // namespace shiba30::frontend::detail
 #endif

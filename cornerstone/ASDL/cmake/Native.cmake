@@ -147,6 +147,10 @@ if(ASDL_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
       --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/stdlib"
       "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/tests/native.asdl"
       "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/tests/native.lua")
+    add_test(NAME asdl.typed-ast COMMAND asdl-run
+      --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/stdlib"
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/TypedAST/Expr.asdl"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/typed_ast.lua")
     foreach(example IN ITEMS Mini MiniML MiniRuby)
       add_test(NAME "asdl.logistics-${example}"
         COMMAND "${CMAKE_COMMAND}" -E env "LIBSTONE_ASDL_PATH=${CMAKE_CURRENT_SOURCE_DIR}/examples"

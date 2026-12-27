@@ -1,6 +1,7 @@
 #include <shiba30/frontend_providers.hpp>
 #include <shiba30/frontend.hpp>
 #include <shiba30_diag.h>
+#include <shiba30_policy.h>
 #include <cassert>
 #include <cstring>
 #include <fstream>
@@ -24,16 +25,21 @@ bool compile(sh_context *ctx,const std::string &text){
     sh_options o{};o.target="ast";o.format="json";o.sink="memory";o.no_preprocess=1;o.no_scripts=1;
     return sh_compile(ctx,text.data(),text.size(),"pair.txt",&o);
 }
-void pair_test(const provider_install &install){
+void pair_test(const provider_install &install,bool lossless=false){
     auto ctx=fresh(install);
     if(!compile(ctx.get(),source)){std::cerr<<sh_error(ctx.get())<<"\n";assert(false);}
     for(auto which:{SH_AST,SH_CST}){
         sh_node root{},word{};
         assert(sh_get(ctx.get(),which,sh_root(ctx.get(),which),&root));
-        assert(std::string(root.kind)=="pair"&&root.count==2&&root.begin==0&&root.end==7);
+        const bool gaps=lossless&&which==SH_CST;
+        assert(std::string(root.kind)=="pair"&&root.count==(gaps?3u:2u)&&root.begin==0&&root.end==7);
         assert(sh_get(ctx.get(),which,root.children[0],&word));
         assert(std::string(word.kind)=="word"&&std::string(word.text)=="foo"&&word.begin==0&&word.end==3);
-        assert(sh_get(ctx.get(),which,root.children[1],&word));
+        if(gaps){
+            assert(sh_get(ctx.get(),which,root.children[1],&word));
+            assert(std::string(word.kind)=="tria.raw"&&std::string(word.text)==":"&&word.begin==3&&word.end==4);
+        }
+        assert(sh_get(ctx.get(),which,root.children[gaps?2:1],&word));
         assert(std::string(word.text)=="bar"&&word.begin==4&&word.end==7);
     }
     assert(!compile(ctx.get(),"foo:"));
@@ -96,7 +102,29 @@ int main(int argc,char **argv){
         auto rejected=register_pair().compile("pair","foo:","pair.txt");
         assert(!rejected.ok()&&rejected.diagnostics().has_errors());
     }
-    pair_test(tria_parser("tria.test","pair = word ':' word; word = [a-z]+;"));
+    pair_test(tria_parser("tria.test","pair = word ':' word; word = [a-z]+;"),true);
+    {
+        auto parser=tria_parser("tria.policy","pair = word ':' word; word = [a-z]+;");
+        context ctx(sh_new(),sh_free);
+        auto policy=sh_default_policy();
+        policy.tree_nodes=2;
+        assert(ctx && sh_set_policy(ctx.get(),&policy) && parser(ctx.get()));
+        assert(sh_set_semantic_analysis(ctx.get(),0));
+        assert(!compile(ctx.get(),source));
+        assert(std::strstr(sh_error(ctx.get()),"Tria tree node limit exceeded"));
+        assert(sh_root(ctx.get(),SH_AST)==SH_NONE && sh_root(ctx.get(),SH_CST)==SH_NONE);
+    }
+    {
+        auto parser=tria_parser("tria.policy.text","pair = word ':' word; word = [a-z]+;");
+        context ctx(sh_new(),sh_free);
+        auto policy=sh_default_policy();
+        policy.output_bytes=5;
+        assert(ctx && sh_set_policy(ctx.get(),&policy) && parser(ctx.get()));
+        assert(sh_set_semantic_analysis(ctx.get(),0));
+        assert(!compile(ctx.get(),source));
+        assert(std::strstr(sh_error(ctx.get()),"Tria text limit exceeded"));
+        assert(sh_root(ctx.get(),SH_AST)==SH_NONE && sh_root(ctx.get(),SH_CST)==SH_NONE);
+    }
     pair_test(aurocks_parser("aurocks.test",argv[1]));
     pair_test(neotmg_parser("neotmg.test",argv[2],argv[3],argv[4]));
     bool invalid=false;

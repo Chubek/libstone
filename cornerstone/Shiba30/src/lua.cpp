@@ -2,6 +2,7 @@
 #include "lshiba30pp.hpp"
 #include "lua_library.hpp"
 #include "shiba30.h"
+#include "shiba30_policy.h"
 #include <ccamr/vm.hpp>
 #include <cstdio>
 #include <iterator>
@@ -57,6 +58,10 @@ int sh_lua(const char *script, const sh_script_data *d, sh_write write, void *us
     if (error && n) *error = '\0';
     if (!script || !d || !write || (!d->data && d->size)) {
         report(error, n, "invalid Lua adapter arguments");
+        return 0;
+    }
+    if (d->context && !sh_policy_allows(d->context, SH_ALLOW_SCRIPTS)) {
+        report(error, n, "scripts denied by trust policy");
         return 0;
     }
     if (d->line > std::numeric_limits<std::int64_t>::max()) {

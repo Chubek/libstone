@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "shiba30_ir.h"
 #include "mulib-xml.h"
 #include "mulib-utf8.h"
 #include <nlohmann/json.hpp>
@@ -241,6 +242,70 @@ int stream_xml(const char *xml, size_t size, sh_event emit, void *user) {
     return stream_xtas(xml, size, EventCallback::send, &callback);
 }
 
+extern "C" const char *sh_semantic_state_name(sh_semantic_state status) {
+    switch (status) {
+    case SH_SEMANTIC_NOT_RUN: return "not-run";
+    case SH_SEMANTIC_CHECKED: return "checked";
+    case SH_SEMANTIC_INVALID: return "invalid";
+    case SH_SEMANTIC_INCOMPLETE: return "incomplete";
+    case SH_SEMANTIC_STALE: return "stale";
+    }
+    return "unknown";
+}
+
+extern "C" const char *sh_ir_verification(const sh_context *c) {
+    return c && !c->irVerification.empty() &&
+           c->irVerificationRevision == c->semanticRevision &&
+           c->irVerificationStatus == c->semanticState &&
+           c->irEffects.size() == c->ir.size() &&
+           c->irSyntheticOrigins.size() == c->ir.size()
+        ? c->irVerification.c_str() : nullptr;
+}
+
+extern "C" int sh_ir_mark_verified(sh_context *c, const char *contract,
+                                    const sh_ir_annotation *rows, size_t count) {
+    return c && c->protect([&]{
+        require(c->pipelineAllowsIrMutation(), "pipeline artifact is not mutable IR");
+        require(contract && (string_view(contract) == "mlvm-flat-ssa" ||
+                            string_view(contract) == "firestone-ssa"),
+                "unsupported IR verification contract");
+        require(count == c->ir.size() && count <= 4096 && (count == 0 || rows),
+                "IR verification metadata count mismatch");
+        vector<vector<string>> effects;
+        vector<string> synthetic;
+        effects.reserve(count);
+        synthetic.reserve(count);
+        for (size_t i=0;i<count;++i) {
+            const auto& row=rows[i];
+            require(row.effects && row.effect_count && row.effect_count <= 64,
+                    "IR verification requires explicit effects");
+            vector<string> es;
+            for (size_t j=0;j<row.effect_count;++j) {
+                require(row.effects[j] && *row.effects[j] && std::strlen(row.effects[j]) <= 1024,
+                        "invalid IR effect metadata");
+                string e=row.effects[j];
+                require(std::find(es.begin(),es.end(),e)==es.end(), "duplicate IR effect");
+                es.push_back(std::move(e));
+            }
+            require(es.size()==1 || std::find(es.begin(),es.end(),"pure")==es.end(),
+                    "pure must be the sole IR effect");
+            effects.push_back(std::move(es));
+            const string why=row.synthetic_reason?row.synthetic_reason:"";
+            require(why.size()<=4096 &&
+                    (c->ir[i].origin==SH_NONE ? !why.empty() : why.empty()),
+                    "invalid IR provenance reason");
+            synthetic.push_back(why);
+        }
+        // Transactional commit: a failed annotation leaves the old one intact.
+        string label=contract;
+        c->irEffects.swap(effects);
+        c->irSyntheticOrigins.swap(synthetic);
+        c->irVerification.swap(label);
+        c->irVerificationRevision=c->semanticRevision;
+        c->irVerificationStatus=c->semanticState;
+    });
+}
+
 void sh_context::render() {
     Json doc = {{"target", target}, {"file", file}, {"pragmas", Json::array()}};
     for (auto &p : pragmas)
@@ -266,9 +331,37 @@ void sh_context::render() {
                              {"end", n.end},
                              {"children", n.children}});
     } else if (target == "linear" || target == "graph") {
+        const char* contract=sh_ir_verification(this);
+        doc["semantic_status"]=sh_semantic_state_name(semanticState);
+        // Keep uint64 revision exact across BSON/JSON consumers.
+        doc["semantic_revision"]=std::to_string(semanticRevision);
+        doc["ir_verification"]={{"structural",contract!=nullptr},
+                                {"contract",contract?Json(contract):Json(nullptr)},
+                                {"semantic_checked",semanticState==SH_SEMANTIC_CHECKED}};
         auto &instructions = doc["instructions"] = Json::array();
-        for (auto &n : ir)
-            instructions.push_back({{"op", n.op}, {"text", n.text}, {"origin", n.origin}});
+        for (size_t index=0;index<ir.size();++index) {
+            const auto& n=ir[index];
+            Json record={{"op",n.op},{"text",n.text},{"origin",n.origin}};
+            if (contract) record["effects"]=irEffects[index];
+            if (n.origin==SH_NONE) {
+                record["provenance"]={{"kind","synthetic-or-unspecified"}};
+                if (contract) record["provenance"]={{"kind","synthetic"},
+                                                   {"reason",irSyntheticOrigins[index]}};
+            } else if (n.origin<tree.nodes.size()) {
+                const auto& node=tree.nodes[n.origin];
+                Json p={{"kind","ast-node"},{"node",n.origin},{"prepared_file",file},
+                        {"begin",node.begin},{"end",node.end}};
+                const char* logical=nullptr; size_t line=0,begin=0,end=0;
+                if (sh_location(this,node.begin,&logical,&line) && logical) {
+                    p["logical_file"]=logical; p["logical_line"]=line;
+                }
+                if (sh_source_span(this,node.begin,node.end,&begin,&end)) {
+                    p["original_input_begin"]=begin; p["original_input_end"]=end;
+                }
+                record["provenance"]=std::move(p);
+            } else record["provenance"]={{"kind","unavailable"}};
+            instructions.push_back(std::move(record));
+        }
         if (target == "graph") {
             auto &relations = doc["edges"] = Json::array();
             for (auto &e : edges)
@@ -303,6 +396,7 @@ void sh_context::render() {
         payload = invoke(SH_FORMAT, format, target, doc.dump());
 }
 void sh_context::deliver() {
+    require(payload.size() <= policy.output_bytes, "serialized output exceeds policy limit");
     if (sink == "memory")
         output = std::move(payload);
     else if (sink == "stdout") {

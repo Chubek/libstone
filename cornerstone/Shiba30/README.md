@@ -34,6 +34,9 @@ lifetimes and separates syntax, type/binding services, AST contracts,
 diagnostics, repair, macro expansion and frontend IR adapters.
 
 - [Frontend profile SDK, manifests and lifecycle](Core/README.md)
+- [Advanced profiles, first-class stage handoff, typed ASDL and interoperability](Core/ADVANCED-PROFILES.md)
+- [Pipeline API](Core/PIPELINE.md), [optional core provider features](CORE-FEATURES.md), [provider trust policy](PROVIDER-POLICY.md)
+- [Semantic model SDK](Semantic/README.md), [Tourchstone interoperability](Interop/README.md)
 - [C23](Languages/C23/README.md), [Pascal](Languages/Pascal/README.md),
   [Scheme](Languages/Scheme/README.md), [LanguageX](Languages/LanguageX/README.md)
 - [Parser providers](Providers/README.md) and [ASDL AST contracts](Adapters/ASDL/README.md)
@@ -411,8 +414,9 @@ writer and signals failure by returning zero.
 Run `shiba --analyze --sink memory input.c` to check a translation unit without
 printing its AST. Without `--sink memory`, the normal output is produced if the
 checks pass. The C SDK enables the same checks with
-`sh_set_semantic_analysis(ctx, 1)`. Analysis runs immediately after parsing,
-before custom analysis or transform passes, and rechecks after AST mutations.
+`sh_set_semantic_analysis(ctx, 1)`. Analysis runs in the Analyze stage after parsing, before custom analysis or
+transformation callbacks, and rechecks after AST mutations. Relinquishing at
+Parse intentionally skips semantic analysis.
 The default model needs the built-in C23 parser; a replacement provider can be
 registered and selected through `shiba30_semantic.h`. See
 [Frontend services](FRONTEND-SERVICES.md) for semantic-provider, diagnostic,

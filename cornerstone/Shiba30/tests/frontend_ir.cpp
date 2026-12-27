@@ -1,4 +1,5 @@
 #include <shiba30/frontend_ir.hpp>
+#include <shiba30/frontend_cfg.hpp>
 #include <shiba30/frontend.hpp>
 #include <libfront/ASTDeserializer.hpp>
 
@@ -71,13 +72,23 @@ int main() {
         CHECK(sh_register(context.get(),SH_LANGUAGE,"product",parse_product,nullptr));
         CHECK(sh_set_language(context.get(),"product"));
         CHECK(sh_set_semantic_analysis(context.get(),0));
-        si::graph_adapter adapter(lower);
+        si::graph_adapter adapter(lower,si::export_policy::structural_only);
         CHECK(adapter.install(context.get()));
         sh_options opt{};
         opt.target="graph";opt.format="json";opt.sink="memory";opt.no_preprocess=1;opt.no_scripts=1;
         if (!sh_compile(context.get(),"6x7",3,"sample.product",&opt)) throw std::runtime_error(sh_error(context.get()));
         CHECK(sh_instruction_count(context.get())==4);
         CHECK(sh_edge_count(context.get())==3);
+        CHECK(std::string(sh_ir_verification(context.get()))=="mlvm-flat-ssa");
+        size_t graph_size=0;
+        auto graph_bytes=static_cast<const char*>(sh_output(context.get(),&graph_size));
+        std::string graph_json(graph_bytes,graph_size);
+        CHECK(graph_json.find("\"semantic_status\":\"not-run\"")!=std::string::npos);
+        CHECK(graph_json.find("\"semantic_checked\":false")!=std::string::npos);
+        CHECK(graph_json.find("\"contract\":\"mlvm-flat-ssa\"")!=std::string::npos);
+        CHECK(graph_json.find("\"effects\":[\"pure\"]")!=std::string::npos);
+        CHECK(graph_json.find("\"reason\":\"frontend result\"")!=std::string::npos);
+
         sh_instruction i{};
         CHECK(sh_instruction_at(context.get(),2,&i));
         CHECK(std::string(i.op)=="shiba.i64_mul_wrap");
@@ -90,6 +101,10 @@ int main() {
         CHECK(tree.source().prepared()=="6x7");
         CHECK(tree.source().spans().size()==3);
         CHECK(tree.source().current(context.get()));
+        CHECK(tree.source().semantic_status()==SH_SEMANTIC_NOT_RUN);
+        CHECK(!tree.source().semantics_checked());
+        reject([&]{tree.source().require(si::export_policy::checked);});
+
         // Actual LibFront LF1 round trip, preserving tags, kinds and spans.
         const auto serialized=tree.serialize();
         CHECK(serialized.starts_with("LF1:"));
@@ -200,7 +215,7 @@ int main() {
         }});
         sfp::service adapter_service{"product.mlvm",sfp::role::lowering,{"product.parser"}};
         adapter_service.install_scoped=[](sh_context* c,sfp::lifetime& owner){
-            return owner.make<si::graph_adapter>(lower)->install(c);
+            return owner.make<si::graph_adapter>(lower,si::export_policy::structural_only)->install(c);
         };
         profiles.add_service(std::move(adapter_service));
         sfp::profile product;
@@ -218,6 +233,90 @@ int main() {
         CHECK(profile_tree.source().prepared()=="3x4");
         CHECK(!profiles.compile("product","invalid","bad.product",graph));
 
+        // A strict graph service refuses both disabled and incomplete
+        // language semantics before calling the language lowering function.
+        holder strict(sh_new(),sh_free);
+        CHECK(sh_register(strict.get(),SH_LANGUAGE,"product",parse_product,nullptr));
+        CHECK(sh_set_language(strict.get(),"product"));
+        sh_semantic_state status=SH_SEMANTIC_INCOMPLETE;
+        CHECK(sh_semantic_register(strict.get(),"model",[](sh_context*,void* user){
+            return *static_cast<sh_semantic_state*>(user);
+        },&status));
+        CHECK(sh_semantic_select(strict.get(),"model"));
+        bool called=false;
+        si::graph_adapter checked_adapter([&](const sh_context* c){
+            called=true; return lower(c);
+        });
+        CHECK(checked_adapter.install(strict.get()));
+        CHECK(!sh_compile(strict.get(),"1x2",3,"incomplete", &opt));
+        CHECK(!called);
+        CHECK(sh_set_semantic_analysis(strict.get(),0));
+        CHECK(!sh_compile(strict.get(),"1x2",3,"not-run",&opt));
+        CHECK(!called);
+        CHECK(sh_set_semantic_analysis(strict.get(),1));
+        status=SH_SEMANTIC_CHECKED;
+        CHECK(sh_compile(strict.get(),"1x2",3,"checked",&opt));
+        CHECK(called);
+        CHECK(sh_semantic_status(strict.get())==SH_SEMANTIC_CHECKED);
+        CHECK(std::string(sh_ir_verification(strict.get()))=="mlvm-flat-ssa");
+        auto checked_source=si::export_ast(strict.get(),product_contract()).source();
+        CHECK(checked_source.semantics_checked());
+        CHECK(si::export_mlvm(registry, {
+            {"shiba.i64_const",{"%x"},{},{"3"},synthetic}
+        },checked_source,si::export_policy::checked).semantics_checked());
+
+        // Independent, language-defined HIR type/effect/payload contracts.
+        std::vector<si::hir_contract> hschema{
+            {{"test.const",{},"test.i64",{"pure"}},[](std::string_view t){return t=="3";}},
+            {{"test.write",{"test.i64"},std::nullopt,{"write"}},{}}
+        };
+        std::vector<si::hir_operation> hops{
+            {"test.const",{},"3",synthetic},
+            {"test.write",{0},"",synthetic}
+        };
+        auto hir=si::verify_hir(checked_source,hschema,hops);
+        CHECK(hir.records()[0].signature.result=="test.i64");
+        CHECK(!hir.records()[1].signature.result);
+        CHECK(hir.semantic_status()==SH_SEMANTIC_CHECKED);
+        reject([&]{auto bad=hops;bad[1].inputs={1};si::verify_hir(checked_source,hschema,bad);});
+        reject([&]{auto bad=hops;bad[0].payload="oops";si::verify_hir(checked_source,hschema,bad);});
+        reject([&]{auto bad=hschema;bad[1].signature.operands={"test.bool"};si::verify_hir(checked_source,bad,hops);});
+
+        // True multi-block SSA product, independent of MLVM flat text.
+        si::fir::SimpleSSAGraph cfg;
+        auto entry=cfg.cfg().create_block("entry"), left=cfg.cfg().create_block("left");
+        auto right=cfg.cfg().create_block("right"), merge=cfg.cfg().create_block("merge");
+        auto cond=cfg.parameter(si::fir::Type::boolean());
+        auto ty=si::fir::Type::integer(64);
+        cfg.cfg().branch(entry,si::fir::Operand::ref(cond),left,right);
+        auto x=cfg.define(left,si::fir::Opcode::Constant,ty,{si::fir::Operand::constant(7,ty)});
+        cfg.cfg().jump(left,merge);
+        auto y=cfg.define(right,si::fir::Opcode::Constant,ty,{si::fir::Operand::constant(9,ty)});
+        cfg.cfg().jump(right,merge);
+        auto phi=cfg.phi(merge,ty,{{left,si::fir::Operand::ref(x)},{right,si::fir::Operand::ref(y)}});
+        cfg.cfg().return_value(merge,si::fir::Operand::ref(phi));
+        si::cfg_contracts contracts;
+        for(auto block:cfg.cfg().blocks()){
+            const auto& ins=cfg.cfg().block(block).instructions;
+            for(size_t n=0;n<ins.size();++n)
+                contracts.emplace(si::instruction_position{block,n},
+                    si::instruction_contract{synthetic,{si::fir::is_terminator(ins[n].opcode)?"control":"pure"}});
+        }
+        auto cfg_art=si::verify_cfg(checked_source,cfg.cfg(),contracts);
+        CHECK(cfg_art.graph().successors(entry).size()==2);
+        auto ssa_art=si::verify_ssa(checked_source,cfg,contracts);
+        CHECK(ssa_art.graph().verify().empty());
+        CHECK(ssa_art.records().size()==7);
+        reject([&]{auto missing=contracts;missing.erase({entry,0});si::verify_ssa(checked_source,cfg,missing);});
+        reject([&]{auto bad=contracts;bad[{entry,0}].effects={"pure"};si::verify_ssa(checked_source,cfg,bad);});
+        reject([&]{auto bad=cfg;bad.reserve_value(ty);si::verify_ssa(checked_source,bad,contracts);});
+
+        // Mutations invalidate a previous MLVM structural assertion.
+        sh_instruction extra{"foreign","edited",SH_NONE};
+        CHECK(sh_emit(strict.get(),&extra)!=SH_NONE);
+        CHECK(!sh_ir_verification(strict.get()));
+        CHECK(sh_set_semantic_analysis(strict.get(),0));
+        CHECK(!checked_source.current(strict.get()));
         std::cout<<"Shiba30 verified frontend IR adapters passed\n";
         return 0;
     } catch (const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

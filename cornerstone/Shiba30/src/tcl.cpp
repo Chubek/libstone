@@ -1,4 +1,5 @@
 #include "shiba30.h"
+#include "shiba30_policy.h"
 #include "shiba30_semantic.h"
 #include "shiba30_diag.h"
 #include <tcl.h>
@@ -213,6 +214,10 @@ int sh_tcl(const char *script, const sh_script_data *d, sh_write write, void *us
     if (error && n) *error = '\0';
     if (!script || !d || !write || (!d->data && d->size)) {
         report(error, n, "invalid Tcl adapter arguments");
+        return 0;
+    }
+    if (d->context && !sh_policy_allows(d->context, SH_ALLOW_SCRIPTS)) {
+        if (error && n) std::snprintf(error, n, "%s", "scripts denied by trust policy");
         return 0;
     }
     if (d->size > std::numeric_limits<int>::max()) {

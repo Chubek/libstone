@@ -1,0 +1,10 @@
+1b028669d642d817407152bdf9ccce387d41319f Separate ShibaCore from optional C23 and runtime providers
+4d2f9bce12ea1cd86301bb82a6c014e5e7e32ce8 Correct C23 constraints and add a language-neutral semantic model SDK
+a85431b71e540e9b6ce102f489bc1f188ab96418 Compose named grammar modules and preserve concrete syntax and binding identities
+3a33661f3f20bd7dc2238ad53958094609e1e752 Add project snapshots incremental queries and guarded multi-file transactions
+103023c3c2aa0f755b13d4e4aadfea1a6850932b Expose structured diagnostic and repair products for editors
+3e2b0c860458739029c5e3a6bc746e2bd0358a6c Verify frontend HIR CFG SSA and distinguish structural from semantic IR
+f9cca09e142087be2c69662b5b440622a1b4ba22 Add versioned provider authority policies resource budgets and hardening tests
+7f044566387cb3ed98faa9b66901294e72a08fc9 Add ASDL typed AST plugin checked transformations and native frontend adapters
+6a10a43ae35dc38e46ddce22a11b8846c7d10f60 Add first-class pipeline stages interleaving and true relinquishment
+d1a5f304092575e2f18a05a08d5a22eba504dad1 Integrate Tourchstone interoperable foreign modules and pipeline stages

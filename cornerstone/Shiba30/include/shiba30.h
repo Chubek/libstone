@@ -71,6 +71,62 @@ int shiba30_pragma_v1(sh_context *, const sh_request *, void *);
 int sh_load_pragma(sh_context *, const char *name, const char *path);
 int sh_add_pass(sh_context *, sh_phase, sh_pass, void *);
 int sh_set_pipeline(sh_context *, const char *mull_source);
+
+/* First-class pipeline stages. Built-in stage names, in normal order:
+ * input, prepare, parse, analyze, transform, adapt, serialize, deliver.
+ * Source targets skip parse through adapt; non-IR targets skip adapt.
+ * Custom stages consume and preserve one artifact level. The dispatcher
+ * enforces the contract before calling a stage and validates AST changes.
+ * Names, engine, and script are copied; callback user state is borrowed. */
+typedef enum {
+    SH_ARTIFACT_INPUT, SH_ARTIFACT_PREPARED, SH_ARTIFACT_PARSED,
+    SH_ARTIFACT_ANALYZED, SH_ARTIFACT_TRANSFORMED, SH_ARTIFACT_ADAPTED,
+    SH_ARTIFACT_SERIALIZED, SH_ARTIFACT_DELIVERED
+} sh_artifact_level;
+typedef struct {
+    const char *name;
+    sh_artifact_level level;
+    sh_pass run;
+    void *user;
+} sh_pipeline_stage;
+typedef int (*sh_pipeline_handoff)(const sh_context *, const char *stage,
+                                  sh_artifact_level, void *user);
+typedef struct {
+    const char *name;
+    sh_artifact_level level;
+    int builtin;
+} sh_stage_record;
+int sh_pipeline_add_stage(sh_context *, const sh_pipeline_stage *);
+int sh_pipeline_add_script(sh_context *, const char *name, sh_artifact_level,
+                           const char *engine, const char *source, const char *filename);
+/* A custom stage may be placed once, before or after a built-in or another
+ * custom stage. Unplaced stages can be invoked via FS:Shiba:Stage(name).
+ * Names must be unique; cycles and uncertain duplicate execution fail. */
+int sh_pipeline_place(sh_context *, const char *anchor, const char *name, int after);
+/* Relinquish immediately after the named stage, before its after-stages.
+ * Do not run any later stages or sinks. NULL/empty name clears the stop.
+ * The callback borrows the completed artifact; successful sh_compile retains
+ * it in the caller-owned context. No implicit delivery occurs. */
+int sh_pipeline_relinquish_after(sh_context *, const char *name,
+                                 sh_pipeline_handoff, void *user);
+int sh_pipeline_reset(sh_context *);
+const char *sh_pipeline_relinquished(const sh_context *); /* NULL unless successful handoff */
+sh_artifact_level sh_pipeline_artifact(const sh_context *);
+const char *sh_pipeline_original(const sh_context *, size_t *);
+/* Raw input/prepared bytes, bounded JSON snapshot for AST/graph artifacts, or
+ * exact serialized bytes. NULL if no handoff or a snapshot cannot be encoded
+ * within policy. The native context still owns the artifact in that case. */
+const void *sh_pipeline_handoff_bytes(const sh_context *, size_t *);
+size_t sh_pipeline_trace_count(const sh_context *);
+int sh_pipeline_trace_at(const sh_context *, size_t, sh_stage_record *);
+size_t sh_pipeline_stage_count(const sh_context *);
+int sh_pipeline_stage_at(const sh_context *, size_t, sh_stage_record *);
+/* Output from a custom stage (including script stages) is an independent,
+ * byte-preserving product. It never writes to the final delivery sink.
+ * Append only while executing a custom stage. */
+int sh_pipeline_write(sh_context *, const void *, size_t);
+const void *sh_pipeline_payload(const sh_context *, const char *stage, size_t *);
+
 int sh_set_language(sh_context *, const char *name);
 const char *sh_language_selected(const sh_context *);
 /* Language-neutral preparation: a registered SH_PREPARE handler receives

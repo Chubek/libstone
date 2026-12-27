@@ -223,7 +223,19 @@ detail::parsed_trees decode(std::string_view bytes,const provider_limits &limits
     require(bytes.empty(),"trailing bytes in parser protocol");
     return result;
 }
-} // namespace
+ } // namespace
+
+std::string detail::run_provider_process(const std::vector<std::string>& argv,std::string_view input,
+                                         const provider_limits& limits) {
+    detail::check_limits(limits);
+    require(!argv.empty()&&argv.size()<=128&&!argv.front().empty(),"provider executable required");
+    for(const auto& arg:argv)require(arg.size()<=4096&&!detail::has_nul(arg),"invalid provider argv");
+    require(input.size()<=limits.input_bytes,"provider input limit exceeded");
+    return run_process(argv,input,limits);
+}
+detail::parsed_trees detail::decode_provider_tree(std::string_view bytes,const provider_limits& limits){
+    return decode(bytes,limits);
+}
 
 provider_install process_parser(std::string name,std::vector<std::string> argv,
                                 provider_limits limits) {
@@ -231,8 +243,8 @@ provider_install process_parser(std::string name,std::vector<std::string> argv,
     require(!argv.empty()&&argv.size()<=128&&!argv.front().empty(),"parser executable required");
     for(const auto &s:argv)require(s.size()<=4096&&!detail::has_nul(s),"invalid parser argv");
     return detail::installer(std::move(name),limits,
-        [argv=std::move(argv),limits](std::string_view input){
-            return decode(run_process(argv,input,limits),limits);
-        });
+        [argv=std::move(argv)](std::string_view input,const provider_limits& actual_limits){
+            return decode(run_process(argv,input,actual_limits),actual_limits);
+        }, SH_ALLOW_EXTERNAL);
 }
 }

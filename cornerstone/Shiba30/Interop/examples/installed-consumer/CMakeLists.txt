@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(ShibaInteropConsumer LANGUAGES CXX)
+find_package(Shiba30 CONFIG REQUIRED)
+if(NOT TARGET Shiba30::interop)
+  message(FATAL_ERROR "Installed Shiba30 does not include native interoperability")
+endif()
+add_executable(consumer ../use_scalar.cpp)
+target_link_libraries(consumer PRIVATE Shiba30::interop)

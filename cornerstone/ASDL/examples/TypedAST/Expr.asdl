@@ -1,0 +1,6 @@
+module Expr {
+    expr = Number(int value)
+         | Flag(bool value)
+         | Add(expr left, expr right)
+         | Pair(expr first, expr second)
+}

@@ -63,3 +63,29 @@ Expansion, rounds, AST allocation, traversal work, recursion and LibRewrite
 budgets limit SDK work. Native callbacks themselves are not sandboxed. The
 normal frontend pipeline validates transformed ASTs and checks semantics using
 the selected model. Shiba30 remains frontend-only.
+
+## Verify semantic hygiene
+
+Fresh spellings prevent incidental lexical collision but do not by themselves
+prove preservation of a resolved binding. For a transform that starts with
+checked semantics, use `<shiba30/frontend_hygiene.hpp>`:
+
+```cpp
+shiba30::frontend::binding_hygiene guard(ctx);
+// Transform the tree, declaring any changed identity explicitly:
+// guard.replace_identity(old_reference, cloned_reference);
+// guard.replace_identity(old_binder, cloned_binder);
+// guard.introduce(generated_reference, intended_binder);
+// guard.drop_reference(removed_reference);
+// Rerun the selected semantic model, then:
+guard.verify(ctx);
+```
+
+The guard snapshots every published reference-to-declaration identity in the
+reachable AST and checks the graph after a semantic rerun. Unexpected
+bindings, changed declaration targets, missing surviving identities and
+incomplete semantics fail closed. It does not derive language-specific binding
+rules; it verifies the facts published by the selected model. Use it within one
+translation (e.g. analyze → transform → checked stage), not across reparses or
+as a substitute for a language's macro expander. It cannot certify references
+that the selected model never publishes.

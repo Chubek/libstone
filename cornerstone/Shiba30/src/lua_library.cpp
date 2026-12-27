@@ -48,6 +48,8 @@ struct Libraries::Impl {
     }
 
     Value open(const string &path, Span where) {
+        if (context && !sh_policy_allows(context, SH_ALLOW_NATIVE))
+            throw Error(where, "native plugins denied by trust policy");
         for (size_t i = 0; i < entries.size(); ++i)
             if (entries[i].path == path) return Value(int64_t(i + 1));
         if (entries.size() >= 64) throw Error(where, "Lua native library limit exceeded");

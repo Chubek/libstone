@@ -1,10 +1,18 @@
 # The Tria and ASDL parser/schema implementations are compiled privately;
 # consumers need only Shiba30's installed C++ SDK header and this library.
 add_library(shiba30_providers STATIC
-  Tria/tria_provider.cpp Process/process_provider.cpp Aurocks/aurocks_provider.cpp
+  Tria/tria_provider.cpp Aurocks/aurocks_provider.cpp
   NeoTMG/neotmg_provider.cpp ../Adapters/ASDL/asdl_contract.cpp
+  ../Adapters/ASDL/typed_asdl.cpp
   ../../Tria/tria.c ../../ASDL/src/parser.cpp ../../ASDL/src/schema.cpp
   ../../ASDL/src/resolver.cpp)
+if(SHIBA30_ENABLE_EXTERNAL_PARSERS)
+  target_sources(shiba30_providers PRIVATE Process/process_provider.cpp)
+else()
+  target_sources(shiba30_providers PRIVATE Process/process_disabled.cpp)
+endif()
+target_compile_definitions(shiba30_providers PRIVATE
+  SHIBA30_ENABLE_EXTERNAL_PARSERS=$<BOOL:${SHIBA30_ENABLE_EXTERNAL_PARSERS}>)
 add_library(Shiba30::providers ALIAS shiba30_providers)
 set_target_properties(shiba30_providers PROPERTIES EXPORT_NAME providers
   POSITION_INDEPENDENT_CODE ON)

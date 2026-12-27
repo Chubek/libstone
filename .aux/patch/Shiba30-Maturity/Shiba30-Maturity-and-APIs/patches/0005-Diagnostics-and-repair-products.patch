@@ -1,0 +1,738 @@
+From 103023c3c2aa0f755b13d4e4aadfea1a6850932b Mon Sep 17 00:00:00 2001
+From: Shiba30 SDK <shiba30@example.invalid>
+Date: Sun, 27 Dec 2026 08:52:25 +0200
+Subject: [PATCH 05/10] Expose structured diagnostic and repair products for
+ editors
+
+---
+ .../Shiba30/Core/DIAGNOSTIC-PRODUCTS.md       |  98 ++++
+ .../include/shiba30/diagnostic_products.hpp   | 482 ++++++++++++++++++
+ .../Shiba30/tests/diagnostics_products.cpp    | 122 +++++
+ 3 files changed, 702 insertions(+)
+ create mode 100644 cornerstone/Shiba30/Core/DIAGNOSTIC-PRODUCTS.md
+ create mode 100644 cornerstone/Shiba30/SDK/include/shiba30/diagnostic_products.hpp
+ create mode 100644 cornerstone/Shiba30/tests/diagnostics_products.cpp
+
+diff --git a/cornerstone/Shiba30/Core/DIAGNOSTIC-PRODUCTS.md b/cornerstone/Shiba30/Core/DIAGNOSTIC-PRODUCTS.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..eaafde62e2922e83c81820db585c99618f381179
+--- /dev/null
++++ b/cornerstone/Shiba30/Core/DIAGNOSTIC-PRODUCTS.md
+@@ -0,0 +1,98 @@
++# Diagnostic and repair products
++
++`<shiba30/diagnostic_products.hpp>` builds owning products from the existing
++LibDiag and LibRepair native APIs. It does not replace the message catalog,
++diagnostic provider, or candidate validation interfaces. Use the existing
++`diagnostic_engine` to register localized messages and descriptors; use
++`repair_engine` to install independent candidate generators and validators,
++including the existing LibSynth and LibProof bridges.
++
++```cpp
++auto result = registry.compile("c23", user_text, "project.c", options);
++auto diagnostics = shiba30::products::capture(result, true);
++// capture(result, true, 0) generates only for the first diagnostic.
++std::cout << shiba30::products::render_json(diagnostics);
++std::cout << shiba30::products::render_lsp(diagnostics, editor_document_version);
++```
++
++The `shiba.frontend.diagnostics/1` format includes the exact semantic status,
++translation error/status, native LibDiag information, labels, suggestions and
++fix-it alternatives, repair previews and their independent validation evidence.
++Capture performs no edits. Repair generation is globally bounded to 32
++diagnostics and 256 candidates (32 per diagnostic) with 128 native validation
++calls per diagnostic and at most 64 MiB total retained preview bytes; native
++provider issues and exhausted budgets are reported. Generated/synthetic reader
++snapshots are identified, original physical locations and edit guards are
++removed, and native detail objects are retained as contextual information about
++that effective snapshot only. Guarded edit bytes include exact hexadecimal
++forms so malformed UTF-8 cannot be accidentally transformed by JSON rendering.
++
++`render_lsp` emits a versioned transport envelope containing standard
++PublishDiagnosticsParams and CodeAction objects (not raw JSON-RPC framing).
++A language-server client can forward those members directly. The envelope also
++preserves unlocated reports, since LSP diagnostic ranges are mandatory and
++Shiba30 does not invent a location. A validated, machine-applicable candidate
++receives a versioned WorkspaceEdit only if:
++
++- its diagnostic and edits refer to the unchanged original physical snapshot,
++- an editor document version is explicitly provided,
++- every range maps to valid UTF-16 code-unit positions and replacement UTF-8,
++- source guards and edit conflict checks succeed.
++
++Otherwise the code action is disabled and remains an explicit preview with
++evidence. The transport handles supplementary Unicode scalars, CRLF and LF
++without treating UTF-8 bytes as UTF-16 units. A byte offset in the middle of
++a scalar or CRLF is not representable and receives no arbitrary nearby range.
++Clients supplying a document version assert that it identifies the same bytes
++they passed to Shiba30; it is not Shiba30's internal source revision.
++
++## Project-wide code repair
++
++Independent project providers use `project_repair_engine::provider` to offer
++`project_proposal` transactions across source IDs and exact revision/byte guards.
++A proposal names a diagnostic target (source, code, message, optional span)
++and one or more edits. The engine first reproduces the original diagnostic
++against the immutable unchanged project. It validates every affected module
++and reverse import dependent in a preview using the project's actual compiler,
++and requires complete checked semantics with no remaining errors or target
++diagnostic. Changed import discovery, unchecked/incomplete semantics,
++superseded source/configuration and unknown validators yield inconclusive
++evidence. Conflicts and rejected frontends yield rejected evidence. Custom
++`project_validator` callbacks may supply independent proof, testing or other
++checks; their results cannot override a failing or unknown check.
++
++```cpp
++namespace products = shiba30::products;
++products::project_repair_engine engine;
++auto proposal = /* guarded multi-document candidate */;
++auto target = /* source ID and diagnostic code */;
++auto evaluated = engine.evaluate(workspace, proposal, target);
++std::cout << products::render_json(evaluated);
++if (explicit_user_approval && evaluated.state() == SH_REPAIR_VALIDATED)
++    evaluated.commit(workspace); // atomic in-memory compare-and-swap only
++```
++
++A successful result establishes frontend acceptance relative to the selected
++semantic providers, not program behavior, user intention, or standards
++conformance. Validation never changes state. The explicit commit checks both
++project revision and compiler generation again. A client can use
++`lsp_workspace_edit(snapshot, guarded_edits, client_versions)` to derive a
++versioned multi-document edit, but the client must separately use revision and
++expected-byte guards when applying that edit and decide whether evidence is
++sufficient.
++
++## Recovery
++
++Profiles can implement tolerant readers/parsers and report multiple independent
++diagnostics through LibDiag. `recover_fragments` is an additional conservative
++recovery-probe API: a profile supplies only syntactically independent original
++source fragments and an owning compiler callback. At most 128 fragments/2048
++reports are collected; exact physical positions are remapped, and synthetic
++locations remain unlocated. Reports are marked with `recovery.` codes. Such
++secondary probes never turn a failed whole-file parse into semantic success.
++The native C23 parser still stops on its first hard error; arbitrary C23
++panic-mode recovery is not inferred by splitting source at punctuation.
++
++See `tests/diagnostics_products.cpp` for native frontend diagnostics, generated
++reader provenance, UTF-16 range and versioned LSP edit assertions, guarded
++cross-file repair, rejection and inconclusive evidence.
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/diagnostic_products.hpp b/cornerstone/Shiba30/SDK/include/shiba30/diagnostic_products.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..0d1e0c9a7cf7e9d9bfc7481b0981f8f780f7f86a
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/include/shiba30/diagnostic_products.hpp
+@@ -0,0 +1,482 @@
++#pragma once
++#include <shiba30/project.hpp>
++#include <filesystem>
++#include <sstream>
++
++namespace shiba30::products {
++namespace detail {
++struct rune { unsigned code; size_t bytes; };
++inline rune decode(string_view s,size_t at) {
++    if(at>=s.size())throw error("UTF-8 position outside source");
++    auto c=static_cast<unsigned char>(s[at]);
++    if(c<128)return {c,1};
++    size_t n=c>=0xc2&&c<=0xdf?2:c>=0xe0&&c<=0xef?3:c>=0xf0&&c<=0xf4?4:0;
++    if(!n||n>s.size()-at)throw error("invalid UTF-8");
++    unsigned value=c&((1u<<(7-n))-1);
++    for(size_t i=1;i<n;++i){
++        auto x=static_cast<unsigned char>(s[at+i]);
++        if((x&0xc0)!=0x80)throw error("invalid UTF-8");
++        value=(value<<6)|(x&63);
++    }
++    if((n==2&&value<0x80)||(n==3&&value<0x800)||(n==4&&value<0x10000)||
++       (value>=0xd800&&value<=0xdfff)||value>0x10ffff)throw error("invalid UTF-8 scalar");
++    return {value,n};
++}
++inline string quote(string_view s,bool strict=false) {
++    constexpr char hex[]="0123456789abcdef";
++    string out="\"";
++    for(size_t i=0;i<s.size();){
++        auto c=static_cast<unsigned char>(s[i]);
++        if(c<128){
++            if(c=='"'||c=='\\'){out+='\\';out+=char(c);}
++            else if(c<32){out+="\\u00";out+=hex[c>>4];out+=hex[c&15];}
++            else out+=char(c);
++            ++i;continue;
++        }
++        try {auto u=decode(s,i);out.append(s.substr(i,u.bytes));i+=u.bytes;}
++        catch(const error&){if(strict)throw;out+="\\ufffd";++i;}
++    }
++    return out+'"';
++}
++template<class Range,class Render> string array(const Range& values,Render render) {
++    string out="[";bool first=true;
++    for(auto& value:values){if(!first)out+=',';first=false;out+=render(value);}
++    return out+"]";
++}
++inline string boolean(bool b){return b?"true":"false";}
++inline string state(sh_semantic_state v){
++    switch(v){case SH_SEMANTIC_CHECKED:return "checked";case SH_SEMANTIC_INVALID:return "invalid";
++    case SH_SEMANTIC_INCOMPLETE:return "incomplete";case SH_SEMANTIC_STALE:return "stale";
++    default:return "not-run";}
++}
++inline string severity(sh_diag_severity v){
++    switch(v){case SH_DIAG_FATAL:return "fatal";case SH_DIAG_ERROR:return "error";
++    case SH_DIAG_WARNING:return "warning";case SH_DIAG_NOTE:return "note";default:return "info";}
++}
++inline string state(sh_repair_state v) {
++    switch(v){case SH_REPAIR_VALIDATED:return "validated";case SH_REPAIR_REJECTED:return "rejected";
++    case SH_REPAIR_INCONCLUSIVE:return "inconclusive";default:return "unverified";}
++}
++inline string applicability(sh_repair_applicability v) {
++    switch(v){case SH_REPAIR_MACHINE_APPLICABLE:return "machine-applicable";
++    case SH_REPAIR_PLACEHOLDERS:return "placeholders";case SH_REPAIR_MAYBE_INCORRECT:return "maybe-incorrect";
++    default:return "unspecified";}
++}
++inline string verdict(sh_repair_verdict v){return v==SH_REPAIR_PASS?"pass":v==SH_REPAIR_FAIL?"fail":"unknown";}
++inline string number(size_t x){return std::to_string(x);}
++inline string span(const diagnostic_record& d) {
++    if(!d.span)return "null";
++    return "{\"file\":"+quote(d.file)+",\"begin\":"+number(d.span->first)+",\"end\":"+number(d.span->second)+
++        ",\"line\":"+number(d.line)+",\"byteColumn\":"+number(d.byte_column)+"}";
++}
++inline string record(const diagnostic_record& d) {
++    return "{\"code\":"+quote(d.code)+",\"message\":"+quote(d.message)+",\"severity\":"+quote(severity(d.level))+
++        ",\"physical\":"+span(d)+",\"logicalFile\":"+quote(d.logical_file)+",\"logicalLine\":"+number(d.logical_line)+"}";
++}
++inline string guarded(const project::guarded_edit& e) {
++    // All byte guards are also available as hex, so invalid UTF-8 cannot be
++    // silently round-tripped into a different edit.
++    auto hex=[](string_view s){constexpr char digits[]="0123456789abcdef";string out;out.reserve(s.size()*2);
++        for(unsigned char c:s){out+=digits[c>>4];out+=digits[c&15];}return out;};
++    return "{\"source\":"+std::to_string(e.source.value)+",\"revision\":"+std::to_string(e.revision)+
++        ",\"begin\":"+number(e.begin)+",\"end\":"+number(e.end)+",\"expected\":"+quote(e.expected)+
++        ",\"replacement\":"+quote(e.replacement)+",\"expectedHex\":"+quote(hex(e.expected))+
++        ",\"replacementHex\":"+quote(hex(e.replacement))+"}";
++}
++inline string evidence(const repair_evidence& e){
++    return "{\"validator\":"+quote(e.name)+",\"explanation\":"+quote(e.explanation)+",\"verdict\":"+quote(verdict(e.verdict))+"}";
++}
++} // namespace detail
++
++struct lsp_position {size_t line,character;}; // zero-based UTF-16 code units
++struct lsp_range {lsp_position start,end;};
++class utf16_index {
++    struct checkpoint {size_t offset,line,units;};
++    string_view source_;
++    std::vector<checkpoint> starts_{{0,0,0}};
++public:
++    // The source snapshot must outlive the index.
++    explicit utf16_index(string_view source):source_(source) {
++        size_t line=0,units=0;
++        for(size_t at=0;at<source_.size();){
++            auto u=detail::decode(source_,at);
++            if(u.code=='\r'||u.code=='\n'){
++                if(u.code=='\r'&&at+1<source_.size()&&source_[at+1]=='\n')++at;
++                ++line;units=0;++at;
++            }else{
++                at+=u.bytes;units+=u.code>0xffff?2:1;
++            }
++            if(at-starts_.back().offset>=256)starts_.push_back({at,line,units});
++        }
++    }
++    lsp_position locate(size_t offset) const {
++        if(offset>source_.size())throw error("LSP offset outside snapshot");
++        auto p=std::upper_bound(starts_.begin(),starts_.end(),offset,[](auto x,auto& y){return x<y.offset;});
++        const auto& base=*std::prev(p);size_t units=base.units,line=base.line;
++        for(size_t at=base.offset;at<offset;){
++            auto u=detail::decode(source_,at);
++            if(u.code=='\r'||u.code=='\n'){
++                auto n=(u.code=='\r'&&at+1<source_.size()&&source_[at+1]=='\n')?2u:1u;
++                if(n>offset-at)throw error("LSP offset splits CRLF");
++                at+=n;++line;units=0;
++            }else{
++                if(u.bytes>offset-at)throw error("LSP offset splits UTF-8 scalar");
++                at+=u.bytes;units+=u.code>0xffff?2:1;
++            }
++        }
++        return {line,units};
++    }
++    lsp_range range(size_t begin,size_t end)const{
++        if(begin>end)throw error("reversed LSP range");
++        return {locate(begin),locate(end)};
++    }
++};
++inline string render(lsp_position p) {
++    return "{\"line\":"+detail::number(p.line)+",\"character\":"+detail::number(p.character)+"}";
++}
++inline string render(lsp_range r){
++    return "{\"start\":"+render(r.start)+",\"end\":"+render(r.end)+"}";
++}
++inline string file_uri(string_view path) {
++    if(path.empty()||path.front()=='<'||path.find('\0')!=string_view::npos)return {};
++    // Project paths are physical filenames. Clients using non-file URI schemes
++    // should use their own URI mapper rather than converting arbitrary schemes.
++    auto absolute=std::filesystem::absolute(std::filesystem::path(path)).lexically_normal().generic_string();
++    string result="file://";constexpr char hex[]="0123456789ABCDEF";
++    if(absolute.empty()||absolute.front()!='/')result+='/';
++    for(unsigned char c:absolute){
++        if((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='/'||c=='-'||c=='_'||c=='.'||c=='~'||c==':')
++            result+=char(c);
++        else{result+='%';result+=hex[c>>4];result+=hex[c&15];}
++    }
++    return result;
++}
++struct action {
++    repair_candidate candidate;
++    size_t diagnostic=0;
++    std::vector<project::guarded_edit> edits;
++    std::optional<string> preview;
++    // False for generated/synthetic preparation or unverifiable source spans.
++    bool guarded=false;
++};
++struct report {
++    bool ok=false,physical_snapshot=false;
++    sh_semantic_state semantics=SH_SEMANTIC_NOT_RUN;
++    string file,source,error;
++    project::source_id id{1};
++    project::revision_t revision=1;
++    std::vector<diagnostic_record> diagnostics;
++    std::vector<string> native_json; // native LibDiag detail objects, or empty
++    std::vector<action> actions;
++    std::vector<std::pair<string,string>> issues;
++    bool candidate_limit_reached=false,validation_limit_reached=false;
++};
++// Captures owning products while the native context is still alive. Optional
++// repair_index restricts generation to one native diagnostic; preview never
++// commits. Global limits prevent multiplying a per-diagnostic native budget.
++inline report capture(const frontend::translation& t,bool repairs=false,
++                      std::optional<size_t> repair_index={},
++                      project::source_id id={1},project::revision_t revision=1) {
++    report r;r.ok=t.ok();r.semantics=t.semantic_status();r.file=t.original_filename();
++    r.source=t.original_source();r.error=t.error();r.physical_snapshot=t.input_is_original();
++    r.id=id;r.revision=revision;
++    auto d=t.diagnostics();r.diagnostics=d.records();
++    if(!r.physical_snapshot)for(auto& x:r.diagnostics){
++        if(x.logical_file.empty())x.logical_file=x.file;
++        if(!x.logical_line)x.logical_line=x.line;
++        x.file.clear();x.span.reset();x.line=x.byte_column=0;
++    }
++    for(size_t i=0;i<d.size();++i){
++        try{r.native_json.push_back(d.render(i,SH_DIAG_JSON));}
++        catch(const std::exception& e){r.native_json.emplace_back();r.issues.emplace_back("libdiag-json",e.what());}
++    }
++    if(!repairs&&!repair_index)return r;
++    if(repair_index&&*repair_index>=d.size())throw error("repair diagnostic index outside report");
++    auto first=repair_index.value_or(0),last=repair_index?first+1:d.size();
++    sh_repair_limits limits{32,128};
++    size_t attempts=0,preview_bytes=0;constexpr size_t preview_limit=64u<<20;
++    for(size_t i=first;i<last;++i){
++        if(++attempts>32||r.actions.size()>=256){r.candidate_limit_reached=true;break;}
++        limits.max_candidates=std::min<size_t>(32,256-r.actions.size());
++        try {
++            auto engine=t.repairs();auto result=engine.generate(i,&limits);
++            r.candidate_limit_reached|=result.summary.candidate_limit_reached;
++            r.validation_limit_reached|=result.summary.validation_limit_reached;
++            r.issues.insert(r.issues.end(),result.provider_issues.begin(),result.provider_issues.end());
++            for(size_t j=0;j<result.candidates.size();++j){
++                action a;a.candidate=std::move(result.candidates[j]);a.diagnostic=i;
++                a.guarded=r.physical_snapshot&&r.diagnostics[i].span&&r.diagnostics[i].file==r.file;
++                for(auto& e:a.candidate.edits){
++                    if(e.begin>e.end||e.end>r.source.size()){a.guarded=false;break;}
++                    a.edits.push_back({id,revision,e.begin,e.end,r.source.substr(e.begin,e.end-e.begin),e.replacement});
++                }
++                if(!a.guarded)a.edits.clear();
++                try{
++                    auto value=engine.preview(j);
++                    if(value.size()<=preview_limit-preview_bytes){preview_bytes+=value.size();a.preview=std::move(value);}
++                    else r.issues.emplace_back("repair-preview","aggregate preview byte limit");
++                }catch(const std::exception& e){r.issues.emplace_back("repair-preview",e.what());}
++                r.actions.push_back(std::move(a));
++            }
++        }catch(const std::exception& e){r.issues.emplace_back("repair-engine",e.what());}
++    }
++    return r;
++}
++inline string render_json(const action& a) {
++    using namespace detail;
++    return "{\"diagnostic\":"+number(a.diagnostic)+",\"id\":"+quote(a.candidate.id)+
++        ",\"provider\":"+quote(a.candidate.provider)+",\"explanation\":"+quote(a.candidate.explanation)+
++        ",\"state\":"+quote(state(a.candidate.state))+",\"applicability\":"+quote(applicability(a.candidate.applicability))+
++        ",\"cost\":"+number(a.candidate.cost)+",\"originalSourceGuarded\":"+boolean(a.guarded)+
++        ",\"edits\":"+array(a.edits,guarded)+",\"evidence\":"+array(a.candidate.evidence,evidence)+
++        ",\"preview\":"+(a.preview?quote(*a.preview):"null")+"}";
++}
++inline string render_json(const report& r) {
++    using namespace detail;
++    string diagnostics="[";
++    for(size_t i=0;i<r.diagnostics.size();++i){
++        if(i)diagnostics+=',';
++        diagnostics+="{\"record\":"+record(r.diagnostics[i])+",\"native\":"+
++            (i<r.native_json.size()&&!r.native_json[i].empty()?r.native_json[i]:"null")+"}";
++    }
++    diagnostics+=']';
++    return "{\"schema\":\"shiba.frontend.diagnostics/1\",\"file\":"+quote(r.file)+
++        ",\"ok\":"+boolean(r.ok)+",\"semanticStatus\":"+quote(state(r.semantics))+
++        ",\"error\":"+quote(r.error)+",\"physicalSnapshot\":"+boolean(r.physical_snapshot)+
++        ",\"revision\":"+std::to_string(r.revision)+",\"diagnostics\":"+diagnostics+
++        ",\"actions\":"+array(r.actions,[](auto& a){return render_json(a);})+
++        ",\"candidateLimitReached\":"+boolean(r.candidate_limit_reached)+
++        ",\"validationLimitReached\":"+boolean(r.validation_limit_reached)+
++        ",\"issues\":"+array(r.issues,[](auto& issue){return "{\"provider\":"+quote(issue.first)+",\"message\":"+quote(issue.second)+"}";})+"}";
++}
++// Versioned LSP documentChanges. All ranges and replacement UTF-8 are checked
++// against the same immutable snapshot and edit guards. No file write occurs.
++inline string lsp_workspace_edit(const project::snapshot& snapshot,const std::vector<project::guarded_edit>& edits,
++                                 const std::map<project::source_id,std::int64_t>& client_versions) {
++    using namespace detail;
++    (void)project::prepare(snapshot,edits);
++    std::map<project::source_id,std::vector<project::guarded_edit>> by_source;
++    for(auto& e:edits)by_source[e.source].push_back(e);
++    string result="{\"documentChanges\":[";bool first=true;
++    for(auto& [id,items]:by_source){
++        auto found=client_versions.find(id);
++        if(found==client_versions.end()||found->second<0||found->second>2147483647)
++            throw error("LSP edit requires matching client document version");
++        const auto& s=snapshot.get(id);auto uri=file_uri(s.path);
++        if(uri.empty())throw error("LSP edit requires physical file URI");
++        utf16_index index(s.bytes);
++        if(!first)result+=',';
++        first=false;
++        result+="{\"textDocument\":{\"uri\":"+quote(uri)+",\"version\":"+std::to_string(found->second)+"},\"edits\":"+
++            array(items,[&](auto& e){return "{\"range\":"+render(index.range(e.begin,e.end))+
++                ",\"newText\":"+quote(e.replacement,true)+"}";})+"}";
++    }
++    return result+"]}";
++}
++inline string render_lsp(const report& r,std::optional<std::int64_t> client_version={}) {
++    using namespace detail;
++    auto uri=file_uri(r.file);
++    std::optional<utf16_index> index;
++    if(r.physical_snapshot&&!uri.empty())try{index.emplace(r.source);}catch(const error&){}
++    string diagnostics="[",unlocated="[";bool first=true,other=true;
++    for(auto& d:r.diagnostics){
++        bool located=false;
++        if(index&&d.span&&d.file==r.file)try{
++            auto range=index->range(d.span->first,d.span->second);
++            auto value="{\"range\":"+render(range)+",\"severity\":"+
++                std::to_string(d.level>=SH_DIAG_ERROR?1:d.level==SH_DIAG_WARNING?2:d.level==SH_DIAG_NOTE?3:4)+
++                ",\"source\":\"Shiba30\",\"code\":"+quote(d.code)+",\"message\":"+quote(d.message)+"}";
++            if(!first) diagnostics+=',';
++            first=false;diagnostics+=value;located=true;
++        }catch(const error&){}
++        if(!located){if(!other)unlocated+=',';other=false;unlocated+=record(d);}
++    }
++    diagnostics+=']';unlocated+=']';
++    string actions=array(r.actions,[&](auto& a){
++        string out="{\"title\":"+quote(a.candidate.explanation.empty()?a.candidate.id:a.candidate.explanation)+
++            ",\"kind\":\"quickfix\",\"data\":"+render_json(a);
++        // Only a validated, machine-applicable, revision-guarded fix appears
++        // as an automatic edit. Everything else remains a disabled preview.
++        if(index&&client_version&&a.guarded&&a.candidate.state==SH_REPAIR_VALIDATED&&
++           a.candidate.applicability==SH_REPAIR_MACHINE_APPLICABLE){
++            try{
++                project::snapshot s;s.revision=r.revision;s.next_source=r.id.value+1;
++                s.sources.emplace(r.id,std::make_shared<project::source>(project::source{r.id,r.revision,r.file,"document","",r.source,{}}));
++                s.paths.emplace(r.file,r.id);s.modules.emplace("document",r.id);
++                out+=",\"edit\":"+lsp_workspace_edit(s,a.edits,{{r.id,*client_version}});
++                return out+"}";
++            }catch(const std::exception&){}
++        }
++        return out+",\"disabled\":{\"reason\":\"Preview only: unverified applicability or missing client document version\"}}";
++    });
++    // Envelope with actual PublishDiagnosticsParams and CodeAction[] members,
++    // plus unlocated reports (LSP Diagnostic mandates a truthful range).
++    string publish=uri.empty()?"null":"{\"uri\":"+quote(uri)+",\"diagnostics\":"+diagnostics+
++        (client_version&&*client_version>=0&&*client_version<=2147483647?",\"version\":"+std::to_string(*client_version):"")+"}";
++    return "{\"schema\":\"shiba.frontend.lsp/1\",\"positionEncoding\":\"utf-16\",\"semanticStatus\":"+
++        quote(state(r.semantics))+",\"ok\":"+boolean(r.ok)+",\"error\":"+quote(r.error)+
++        ",\"publishDiagnostics\":"+publish+",\"unlocated\":"+unlocated+",\"codeActions\":"+actions+
++        ",\"candidateLimitReached\":"+boolean(r.candidate_limit_reached)+",\"validationLimitReached\":"+
++        boolean(r.validation_limit_reached)+",\"issues\":"+array(r.issues,[](auto& issue){
++            return "{\"provider\":"+quote(issue.first)+",\"message\":"+quote(issue.second)+"}";})+"}";
++}
++
++// Cross-file repair engine: providers propose guarded transactions; validators
++// see immutable snapshots. Built-in validation checks every affected frontend,
++// including import dependents, and requires complete semantics before admission.
++struct repair_target {
++    project::source_id unit;
++    string code,message;
++    std::optional<std::pair<size_t,size_t>> span;
++};
++struct project_proposal {
++    string id,explanation;
++    std::vector<project::guarded_edit> edits;
++    size_t cost=0;
++    sh_repair_applicability applicability=SH_REPAIR_UNSPECIFIED;
++};
++using project_validator=std::function<repair_evidence(const project::preview&,std::stop_token)>;
++using project_provider=std::function<std::vector<project_proposal>(const project::snapshot&,const repair_target&,size_t,std::stop_token)>;
++class evaluated_repair {
++    std::optional<project::preview> preview_;
++    std::uint64_t generation_=0;
++    std::vector<repair_evidence> evidence_;
++    sh_repair_state state_=SH_REPAIR_UNVERIFIED;
++    friend class project_repair_engine;
++public:
++    sh_repair_state state()const{return state_;}
++    const auto& evidence()const{return evidence_;}
++    const auto& preview()const{return preview_;}
++    // A validated frontend is evidence of acceptance, not behavior equivalence
++    // or intent. Only explicit caller action can commit an in-memory edit.
++    bool commit(project::workspace& owner)const{
++        return state_==SH_REPAIR_VALIDATED&&preview_&&owner.commit(*preview_,generation_);
++    }
++};
++class project_repair_engine {
++    std::map<string,project_provider> providers_;
++    std::map<string,project_validator> validators_;
++    static bool matches(const diagnostic_record& d,const repair_target& t,bool use_span){
++        return d.code==t.code&&(t.message.empty()||d.message==t.message)&&(!use_span||!t.span||d.span==t.span);
++    }
++public:
++    void provider(string name,project_provider fn){
++        if(name.empty()||!fn||!providers_.emplace(std::move(name),std::move(fn)).second)throw error("invalid or duplicate project repair provider");
++    }
++    void validator(string name,project_validator fn){
++        if(name.empty()||!fn||!validators_.emplace(std::move(name),std::move(fn)).second)throw error("invalid or duplicate project repair validator");
++    }
++    std::vector<project_proposal> generate(const project::snapshot& s,const repair_target& t,size_t maximum=32,
++                                            std::stop_token stop={})const{
++        (void)s.get(t.unit);maximum=std::min<size_t>(maximum,256);
++        std::vector<project_proposal> out;
++        for(auto& [name,provider]:providers_){
++            project::checkpoint(stop);if(out.size()>=maximum)break;
++            auto proposed=provider(s,t,maximum-out.size(),stop);
++            for(auto& p:proposed){
++                if(out.size()>=maximum)break;
++                if(!p.id.empty()) {p.id=name+":"+p.id;out.push_back(std::move(p));}
++            }
++        }
++        return out;
++    }
++    evaluated_repair evaluate(project::workspace& owner,const project_proposal& proposal,
++                               const repair_target& target,size_t max_units=128,std::stop_token stop={})const{
++        using namespace project;
++        evaluated_repair r;r.generation_=owner.generation();
++        auto snapshot=owner.view();
++        auto finish=[&]{
++            bool fail=false,unknown=false;
++            for(auto& e:r.evidence_){fail|=e.verdict==SH_REPAIR_FAIL;unknown|=e.verdict==SH_REPAIR_UNKNOWN;}
++            if(owner.generation()!=r.generation_||owner.view().revision!=snapshot.revision)
++                r.evidence_.push_back({"snapshot","project or compiler configuration changed",SH_REPAIR_UNKNOWN}),unknown=true;
++            checkpoint(stop);r.state_=fail?SH_REPAIR_REJECTED:unknown?SH_REPAIR_INCONCLUSIVE:SH_REPAIR_VALIDATED;
++        };
++        try{
++            checkpoint(stop);
++            if(target.code.empty()||!max_units)throw error("missing repair target or validation budget");
++            r.preview_=prepare(snapshot,proposal.edits);
++            auto& p=*r.preview_;auto affected=snapshot.affected(p.changed);
++            affected.insert(target.unit);
++            if(affected.size()>std::min<size_t>(max_units,1024)){
++                r.evidence_.push_back({"project-budget","affected module count exceeds validation limit",SH_REPAIR_UNKNOWN});finish();return r;
++            }
++            auto baseline=owner.check(snapshot,target.unit,stop);
++            if(baseline.discovered_imports&&*baseline.discovered_imports!=snapshot.get(target.unit).imports){
++                r.evidence_.push_back({"baseline","import discovery is not reconciled",SH_REPAIR_UNKNOWN});finish();return r;
++            }
++            if(std::none_of(baseline.diagnostics.begin(),baseline.diagnostics.end(),[&](auto& d){return matches(d,target,true);})){
++                r.evidence_.push_back({"baseline","target diagnostic not reproduced",SH_REPAIR_UNKNOWN});finish();return r;
++            }
++            r.evidence_.push_back({"baseline","target diagnostic reproduced on unchanged project",SH_REPAIR_PASS});
++            for(auto id:affected){
++                checkpoint(stop);auto after=owner.check(p.after,id,stop);auto name=p.after.get(id).module;
++                bool persists=id==target.unit&&std::any_of(after.diagnostics.begin(),after.diagnostics.end(),[&](auto& d){return matches(d,target,false);});
++                if(persists||!after.ok||after.semantics==SH_SEMANTIC_INVALID||
++                   std::any_of(after.diagnostics.begin(),after.diagnostics.end(),[](auto& d){return d.level>=SH_DIAG_ERROR;}))
++                    r.evidence_.push_back({"frontend:"+name,"diagnostic remains or frontend rejected edited module",SH_REPAIR_FAIL});
++                else if(after.semantics!=SH_SEMANTIC_CHECKED||
++                        (after.discovered_imports&&*after.discovered_imports!=p.after.get(id).imports))
++                    r.evidence_.push_back({"frontend:"+name,"semantic checking incomplete or imports changed",SH_REPAIR_UNKNOWN});
++                else r.evidence_.push_back({"frontend:"+name,"frontend accepted checked edited snapshot; not behavior proof",SH_REPAIR_PASS});
++            }
++            for(auto& [name,validate]:validators_){
++                checkpoint(stop);
++                try{auto evidence=validate(p,stop);evidence.name=name;
++                    if(evidence.verdict!=SH_REPAIR_PASS&&evidence.verdict!=SH_REPAIR_FAIL&&evidence.verdict!=SH_REPAIR_UNKNOWN)
++                        evidence.verdict=SH_REPAIR_UNKNOWN;
++                    r.evidence_.push_back(std::move(evidence));
++                }catch(const cancelled&){throw;}
++                catch(const std::exception& e){r.evidence_.push_back({name,e.what(),SH_REPAIR_UNKNOWN});}
++            }
++        }catch(const cancelled&){throw;}
++        catch(const std::exception& e){
++            r.evidence_.push_back({r.preview_?"validation":"edit-guards",e.what(),r.preview_?SH_REPAIR_UNKNOWN:SH_REPAIR_FAIL});
++        }
++        finish();return r;
++    }
++};
++
++inline string render_json(const evaluated_repair& r) {
++    using namespace detail;
++    string transaction="null";
++    if(r.preview()){
++        auto& p=*r.preview();
++        transaction="{\"beforeRevision\":"+std::to_string(p.before.revision)+",\"afterRevision\":"+
++            std::to_string(p.after.revision)+",\"changed\":"+array(p.changed,[&](auto id){
++                auto& s=p.after.get(id);
++                return "{\"source\":"+std::to_string(id.value)+",\"path\":"+quote(s.path)+",\"module\":"+quote(s.module)+"}";
++            })+"}";
++    }
++    return "{\"schema\":\"shiba.project.repair/1\",\"state\":"+quote(state(r.state()))+
++        ",\"transaction\":"+transaction+",\"evidence\":"+array(r.evidence(),evidence)+"}";
++}
++
++// Error-recovery probe API. The profile supplies only syntactically independent
++// fragments and compiles those using the same snapshot. Secondary diagnostics are
++// remapped to original byte spans; unknown/synthetic locations remain unlocated.
++// Fragment success NEVER establishes whole-file success or checked semantics.
++struct fragment {size_t begin,end;};
++using fragment_compiler=std::function<project::frontend_result(string_view,std::stop_token)>;
++inline std::vector<diagnostic_record> recover_fragments(string_view bytes,const std::vector<fragment>& fragments,
++                                                       const fragment_compiler& compile,string file,
++                                                       std::stop_token stop={}) {
++    if(!compile||fragments.size()>128)throw error("invalid recovery provider or budget");
++    size_t previous=0;
++    for(auto f:fragments){if(f.begin<previous||f.begin>=f.end||f.end>bytes.size())throw error("invalid recovery fragment boundaries");previous=f.end;}
++    std::vector<diagnostic_record> out;project::byte_positions positions(bytes);
++    for(auto f:fragments){
++        project::checkpoint(stop);auto r=compile(bytes.substr(f.begin,f.end-f.begin),stop);
++        for(auto d:r.diagnostics){
++            if(r.physical_snapshot&&r.original_source==bytes.substr(f.begin,f.end-f.begin)&&
++               d.file==r.original_file&&d.span&&d.span->second<=f.end-f.begin&&d.span->first<=d.span->second){
++                d.span={{f.begin+d.span->first,f.begin+d.span->second}};
++                d.file=file;std::tie(d.line,d.byte_column)=positions.locate(d.span->first);
++            }else{d.span.reset();d.file.clear();d.line=d.byte_column=0;}
++            d.code="recovery."+d.code;out.push_back(std::move(d));
++            if(out.size()>=2048)return out;
++        }
++    }
++    return out;
++}
++} // namespace shiba30::products
+diff --git a/cornerstone/Shiba30/tests/diagnostics_products.cpp b/cornerstone/Shiba30/tests/diagnostics_products.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..37fd465140d571c54477889b67224943123945ae
+--- /dev/null
++++ b/cornerstone/Shiba30/tests/diagnostics_products.cpp
+@@ -0,0 +1,122 @@
++#include <shiba30/diagnostic_products.hpp>
++#include <shiba30/frontend.hpp>
++#include <cassert>
++#include <iostream>
++
++using namespace shiba30;
++namespace pr=shiba30::project;
++namespace prod=shiba30::products;
++template<class F> void rejects(F&& f){bool rejected=false;try{f();}catch(const shiba30::error&){rejected=true;}assert(rejected);}
++
++int main(){
++    // UTF-16 counts a non-BMP character as two code units; UTF-8 byte
++    // offsets within that scalar or within a CRLF terminator are rejected.
++    string unicode="a\xF0\x9F\x98\x80" "b\r\n" "\xC3\xA9" "z";
++    prod::utf16_index index(unicode);
++    assert(index.locate(5).line==0&&index.locate(5).character==3);
++    assert(index.locate(6).character==4&&index.locate(8).line==1&&index.locate(8).character==0);
++    assert(index.locate(10).character==1);
++    rejects([&]{(void)index.locate(3);});rejects([&]{(void)index.locate(7);});
++    rejects([&]{prod::utf16_index invalid("\xC0\xAF");});
++    prod::utf16_index long_index{string_view(unicode)}; // immutable owning string retained
++    assert(long_index.locate(unicode.size()).character==2);
++    string large(1024,'x');large+="\r\ny";
++    prod::utf16_index checkpoints(large);assert(checkpoints.locate(1025-1).character==1024);
++    assert(checkpoints.locate(1026).line==1&&checkpoints.locate(1027).character==1);
++    assert(prod::file_uri("/tmp/a b#c").find("a%20b%23c")!=string::npos);
++
++    pr::source_id primary{},dependency{},dependent{};
++    pr::compiler compiler=[&](const pr::snapshot& s,pr::source_id id,std::stop_token stop){
++        pr::checkpoint(stop);auto& unit=s.get(id);
++        pr::frontend_result r;r.ok=true;r.semantics=SH_SEMANTIC_CHECKED;
++        r.prepared_source=unit.bytes;r.original_source=unit.bytes;r.original_file=unit.path;r.physical_snapshot=true;
++        if((id==primary&&(unit.bytes!="ok"||s.get(dependency).bytes!="fixed"))||
++           (id==dependent&&s.get(dependency).bytes=="broken")){
++            r.ok=false;r.semantics=SH_SEMANTIC_INVALID;
++            r.diagnostics.push_back({"demo.error","bad input",unit.path,"",SH_DIAG_ERROR,{{0,1}},1,1,0});
++        }
++        return r;
++    };
++    pr::workspace ws(compiler);
++    primary=ws.put("/tmp/main.fake","main","fake","no");
++    dependency=ws.put("/tmp/dep.fake","dep","fake","bad");
++    dependent=ws.put("/tmp/other.fake","other","fake","x");
++    ws.set_imports(primary,{"dep"});ws.set_imports(dependent,{"dep"});
++    auto base=ws.view();
++    prod::repair_target target{primary,"demo.error","bad input",{{0,1}}};
++    prod::project_proposal p{"repair","edit both",
++        {{primary,base.get(primary).revision,0,2,"no","ok"},
++         {dependency,base.get(dependency).revision,0,3,"bad","fixed"}},
++        2,SH_REPAIR_MACHINE_APPLICABLE};
++    auto lsp=prod::lsp_workspace_edit(base,p.edits,{{primary,7},{dependency,8}});
++    assert(lsp.find("documentChanges")!=string::npos&&lsp.find("\"version\":7")!=string::npos&&
++           lsp.find("\"version\":8")!=string::npos);
++    rejects([&]{(void)prod::lsp_workspace_edit(base,p.edits,{{primary,7}});});
++    prod::project_repair_engine engine;
++    engine.provider("cross",[p](auto&,auto&,size_t,auto){return std::vector{p};});
++    assert(engine.generate(base,target).size()==1);
++    engine.validator("custom",[](const pr::preview& result,std::stop_token){
++        assert(result.changed.size()==2);return repair_evidence{"","validated custom constraints",SH_REPAIR_PASS};
++    });
++    auto accepted=engine.evaluate(ws,p,target);
++    assert(accepted.state()==SH_REPAIR_VALIDATED&&accepted.preview()&&accepted.evidence().size()==5);
++    assert(prod::render_json(accepted).find("frontend:other")!=string::npos);
++    assert(ws.view().get(primary).bytes=="no");
++    auto bad=p;bad.edits[1].replacement="broken";
++    auto rejected=engine.evaluate(ws,bad,target);
++    assert(rejected.state()==SH_REPAIR_REJECTED&&!rejected.commit(ws));
++    prod::project_repair_engine uncertain;
++    uncertain.validator("proof-unavailable",[](const pr::preview&,std::stop_token){
++        return repair_evidence{"","not established",SH_REPAIR_UNKNOWN};
++    });
++    auto inconclusive=uncertain.evaluate(ws,p,target);
++    assert(inconclusive.state()==SH_REPAIR_INCONCLUSIVE&&!inconclusive.commit(ws));
++    auto stale=p;stale.edits[0].revision=0;
++    assert(engine.evaluate(ws,stale,target).state()==SH_REPAIR_REJECTED);
++    assert(accepted.commit(ws)&&ws.view().get(primary).bytes=="ok"&&ws.view().get(dependency).bytes=="fixed");
++    assert(!accepted.commit(ws)); // guarded project transaction cannot replay
++
++    prod::report report;report.file="/tmp/emoji.c";report.source=unicode;report.physical_snapshot=true;
++    report.diagnostics.push_back({"unicode","physical span",report.file,"",SH_DIAG_WARNING,{{1,5}},1,2,0});
++    report.diagnostics.push_back({"unknown","logical only","","macro",SH_DIAG_ERROR,{},0,0,12});
++    prod::action action;action.candidate.id="emoji.fix";action.candidate.explanation="replace emoji";
++    action.candidate.state=SH_REPAIR_VALIDATED;action.candidate.applicability=SH_REPAIR_MACHINE_APPLICABLE;
++    action.guarded=true;action.edits={{report.id,report.revision,1,5,unicode.substr(1,4),"z"}};
++    report.actions.push_back(action);
++    auto transport=prod::render_lsp(report,3);
++    assert(transport.find("\"edit\":{\"documentChanges\"")!=string::npos);
++    assert(prod::render_lsp(report).find("\"disabled\":{")!=string::npos);
++    assert(transport.find("\"character\":3")!=string::npos&&transport.find("\"unlocated\":[{")!=string::npos);
++    report.physical_snapshot=false;transport=prod::render_lsp(report);
++    assert(transport.find("\"diagnostics\":[]")!=string::npos);
++    assert(prod::render_json(report).find("\"semanticStatus\":\"not-run\"")!=string::npos);
++
++    // Independent recovery fragments accumulate distinct diagnostics; failures
++    // or incompleteness from those probes cannot change the whole-file verdict.
++    string bad_text="xx\nyy";
++    auto recover=prod::recover_fragments(bad_text,{{0,2},{3,5}},[](string_view fragment,std::stop_token){
++        pr::frontend_result r;r.original_source=fragment;r.original_file="fragment";r.physical_snapshot=true;
++        r.diagnostics.push_back({"parser","expected token","fragment","",SH_DIAG_ERROR,{{0,1}},1,1,0});return r;
++    },"full");
++    assert(recover.size()==2&&recover[1].span->first==3&&recover[1].line==2);
++
++#ifndef SHIBA30_PROJECT_STANDALONE_TEST
++    auto registry=frontend::core_registry();frontend::options options;options.semantic=true;
++    auto checked=registry.compile("c23","int f(void){return missing;}","/tmp/demo.c",options);
++    auto captured=prod::capture(checked,true);
++    assert(!captured.ok&&!captured.diagnostics.empty()&&captured.physical_snapshot);
++    assert(prod::render_json(captured).find("shiba.frontend.diagnostics/1")!=string::npos);
++    // A reader-generated source is a distinct snapshot: even if its native
++    // diagnostic is located, no LSP edit/range may be claimed on user bytes.
++    registry.add_service({"test.reader",frontend::role::reader,{}, {},[](auto,auto){return string("int f(void){return missing;}");}});
++    frontend::profile synthetic;synthetic.name="synthetic";synthetic.base="c23";
++    synthetic.services[frontend::role::reader]="test.reader";registry.add_profile(synthetic);
++    auto changed=registry.compile("synthetic","not the generated program","/tmp/original.c",options);
++    auto generated=prod::capture(changed,true);
++    assert(!generated.physical_snapshot&&!generated.diagnostics.empty());
++    for(auto& action:generated.actions)assert(!action.guarded);
++    for(auto& d:generated.diagnostics)assert(!d.span);
++    assert(prod::render_lsp(generated).find("\"diagnostics\":[]")!=string::npos);
++#endif
++    std::cout<<"Diagnostic products, UTF16, guarded project repair and evidence passed\n";
++}
+-- 
+2.56.1
+

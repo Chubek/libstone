@@ -1,5 +1,6 @@
 #pragma once
 #include "shiba30.h"
+#include "shiba30_policy.h"
 #include "semantic_facts.hpp"
 #include "diagnostics.hpp"
 #include <algorithm>
@@ -36,8 +37,9 @@ struct Node {
 struct Tree {
     std::deque<Node> nodes;
     sh_id root = SH_NONE;
+    size_t max_nodes = 2000000u;
     sh_id add(Node n) {
-        require(nodes.size() < 2000000, "tree exceeds node limit");
+        require(nodes.size() < max_nodes, "tree exceeds node policy limit");
         nodes.push_back(std::move(n));
         return sh_id(nodes.size() - 1);
     }
@@ -77,6 +79,7 @@ struct Handler {
     std::shared_ptr<tourchstone::dynload::Library> library{};
 };
 struct sh_context {
+    sh_policy policy = sh_default_policy();
     string error, file, original, source, output, payload;
     string pipeline, language = "c23", preparer = "c23", target, format, sink, path;
     bool no_pp = false, imports = false, no_system = false, no_scripts = false, running = false;
@@ -93,6 +96,7 @@ struct sh_context {
     ShibaDiagnostics diagnostics;
     std::shared_ptr<ShibaRepairState> repairState;
     void invalidateSemantics() noexcept {
+        invalidateIRVerification();
         ++semanticRevision;
         if (semanticState != SH_SEMANTIC_NOT_RUN) semanticState = SH_SEMANTIC_STALE;
     }
@@ -117,6 +121,17 @@ struct sh_context {
     Tree trees[2];
     std::map<sh_id, std::pair<sh_slot, string>> extensionNodes;
     std::deque<Insn> ir;
+    // Trusted adapter annotation; invalidated by every native IR/AST edit.
+    string irVerification;
+    uint64_t irVerificationRevision = 0;
+    sh_semantic_state irVerificationStatus = SH_SEMANTIC_NOT_RUN;
+    vector<vector<string>> irEffects;
+    vector<string> irSyntheticOrigins;
+    void invalidateIRVerification() noexcept {
+        irVerification.clear();
+        irEffects.clear();
+        irSyntheticOrigins.clear();
+    }
     std::deque<Edge> edges;
     std::deque<Pragma> pragmas;
     struct Origin {
@@ -131,6 +146,39 @@ struct sh_context {
     bool preparing = false, customPrepared = false;
     std::optional<ShibaDiagnostics::Span> preparedSpan(size_t begin, size_t end) const;
     enum Stage { idle, input, prepared, parsed, transformed, adapted, rendered, done } stage = idle;
+    struct PipelineStage {
+        string name;
+        sh_artifact_level level;
+        sh_pass callback = nullptr;
+        void *user = nullptr;
+        string engine, source, filename; // set for script stages
+    };
+    struct PipelineTrace {
+        string name;
+        sh_artifact_level level;
+        bool builtin;
+    };
+    std::map<string, PipelineStage> pipelineStages;
+    std::map<string, vector<string>> pipelineBefore, pipelineAfter;
+    std::map<string, string> pipelineAnchors;
+    vector<PipelineTrace> pipelineTrace;
+    std::map<string, string> pipelinePayloads;
+    std::set<string> pipelineExecuted;
+    string pipelineStop, pipelineHandoff, pipelineActive, pipelineSnapshot;
+    sh_pipeline_handoff pipelineHandoffFn = nullptr;
+    void *pipelineHandoffUser = nullptr;
+    sh_artifact_level pipelineArtifact = SH_ARTIFACT_INPUT;
+    size_t pipelinePayloadBytes = 0;
+    bool pipelineCallback = false, pipelineHandoffRunning = false;
+    bool pipelineAllowsAstMutation() const noexcept {
+        return !pipelineHandoffRunning && (!pipelineCallback ||
+            (pipelineArtifact >= SH_ARTIFACT_PARSED && pipelineArtifact <= SH_ARTIFACT_TRANSFORMED));
+    }
+    bool pipelineAllowsIrMutation() const noexcept {
+        return !pipelineHandoffRunning && (!pipelineCallback || pipelineArtifact == SH_ARTIFACT_ADAPTED);
+    }
+    void resetPipelineResult() noexcept;
+
     void check(bool result, const string &msg) const {
         require(result && error.empty(), error.empty() ? msg : error);
     }

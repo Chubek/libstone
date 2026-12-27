@@ -364,6 +364,9 @@ class Constants {
         auto child = node.children.front();
         if (op == "sizeof" || op == "alignof" || op == "_Alignof") {
             auto type = typeName(child, depth);
+            if (op != "sizeof")
+                if (auto found = facts.typeAlignments.find(child); found != facts.typeAlignments.end())
+                    return integer({}, Integer(found->second));
             if (type.rank == Rank::character || type.rank == Rank::plainChar)
                 return integer({}, Integer(1));
             if (op == "sizeof") {
@@ -680,7 +683,57 @@ class Constants {
             for (auto child = children.rbegin(); child != children.rend(); ++child)
                 pending.emplace_back(*child, id);
         }
+        // These constraints depend on binding/type facts and exact values.
+        // Unknown ABI alignment, constant-expression or enum information is
+        // explicitly incomplete rather than a checked assertion.
+        for (auto id : facts.pointerNullComparands) {
+            auto result = eval(id);
+            if (result.form == Form::invalid || result.form == Form::noninteger ||
+                (result.value && result.value->magnitude))
+                report(id, "pointer comparison requires a null pointer constant");
+            else if (!result.value) facts.incomplete = true;
+        }
+        for (auto id : facts.staticArrayBounds) {
+            auto result = eval(id);
+            if (nodeKind(id, "vla") || result.form == Form::invalid || result.form == Form::noninteger)
+                report(id, "object of static storage duration cannot have variable length array type");
+            else if (!result.value) facts.incomplete = true;
+        }
+        for (auto [old, replacement] : facts.repeatedEnumeratorValues) {
+            auto a = facts.enumeratorValues.find(old), b = facts.enumeratorValues.find(replacement);
+            if (a == facts.enumeratorValues.end() || b == facts.enumeratorValues.end())
+                facts.incomplete = true;
+            else if (a->second != b->second)
+                report(replacement, "conflicting value in enum redefinition");
+        }
+        for (auto [old, replacement] : facts.repeatedBitfieldWidths) {
+            auto a = eval(old), b = eval(replacement);
+            if (!a.value || !b.value) facts.incomplete = true;
+            else if (a.value->bits() != b.value->bits())
+                report(replacement, "conflicting bit-field width in tag redefinition");
+        }
+        for (const auto& check : facts.alignments) {
+            BigInt strongest = 0;
+            bool unknown = false;
+            for (auto id : check.requests) {
+                if (nodeKind(id, "type")) {
+                    auto found = facts.typeAlignments.find(id);
+                    if (found == facts.typeAlignments.end()) unknown = true;
+                    else strongest = std::max(strongest, BigInt(found->second));
+                } else {
+                    auto result = eval(id);
+                    if (!result.value) unknown = true;
+                    else if (!result.value->negative)
+                        strongest = std::max(strongest, result.value->magnitude);
+                }
+            }
+            if (unknown || (strongest != 0 && !check.required)) facts.incomplete = true;
+            if (!unknown && strongest != 0 && check.required && strongest < *check.required)
+                report(check.declaration, "alignment specifier weakens the object's natural alignment");
+        }
     }
+  private:
+    bool nodeKind(sh_id id, string_view kind) const { return tree.nodes[id].kind == kind; }
 };
 } // namespace
 

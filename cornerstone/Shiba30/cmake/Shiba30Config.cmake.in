@@ -1,4 +1,11 @@
 @PACKAGE_INIT@
 
 include("${CMAKE_CURRENT_LIST_DIR}/Shiba30Targets.cmake")
+# CMake and runtime discovery describe the same compiled capabilities.
+set(Shiba30_core_FOUND TRUE)
+set(Shiba30_c23_FOUND @SHIBA30_ENABLE_C23@)
+set(Shiba30_lua_FOUND @SHIBA30_ENABLE_LUA@)
+set(Shiba30_tcl_FOUND @SHIBA30_ENABLE_TCL@)
+set(Shiba30_native_plugins_FOUND @SHIBA30_ENABLE_NATIVE_PLUGINS@)
+set(Shiba30_external_parsers_FOUND @SHIBA30_ENABLE_EXTERNAL_PARSERS@)
 check_required_components(Shiba30)

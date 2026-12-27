@@ -1,0 +1,98 @@
+name: Shiba30 provider configurations
+on:
+  push:
+    paths:
+      - 'cornerstone/Shiba30/**'
+      - 'cornerstone/ASDL/**'
+      - 'cornerstone/Tria/**'
+      - 'cornerstone/Aurocks/**'
+      - 'cornerstone/NeoTMG/**'
+      - 'firestone/**'
+      - 'weighstone/**'
+      - 'wetstone/**'
+      - 'headstone/CCAMR/**'
+      - 'headstone/Xtl/**'
+      - 'tourchstone/**'
+      - 'novostone/MLVM/**'
+      - '.github/workflows/shiba30.yml'
+  pull_request:
+    paths:
+      - 'cornerstone/Shiba30/**'
+      - 'cornerstone/ASDL/**'
+      - 'cornerstone/Tria/**'
+      - 'cornerstone/Aurocks/**'
+      - 'cornerstone/NeoTMG/**'
+      - 'firestone/**'
+      - 'weighstone/**'
+      - 'wetstone/**'
+      - 'headstone/CCAMR/**'
+      - 'headstone/Xtl/**'
+      - 'tourchstone/**'
+      - 'novostone/MLVM/**'
+      - '.github/workflows/shiba30.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  provider-matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [full, reduced, fuzz]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            cornerstone/Shiba30
+            cornerstone/ASDL
+            cornerstone/Tria
+            cornerstone/Aurocks
+            cornerstone/NeoTMG
+            firestone
+            weighstone
+            wetstone
+            novostone/MLVM
+            headstone/CCAMR
+            headstone/Xtl
+            tourchstone
+            cmake
+            .aux/decomissioned/yellowstone2/common
+            .aux/decomissioned/yellowstone2/qbfd
+            third_party/metatk
+            third_party/lua
+            third_party/libucpp
+            third_party/openaipp/third_party/nlohmann-json
+            third_party/boost
+            third_party/libtommath
+            third_party/utf8proc
+            leadstone/LibGLR/third_party/PCRE2
+            millstone/kernels
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build clang g++ perl python3 pkg-config libyaml-dev libffi-dev
+      - name: Configure
+        shell: bash
+        run: |
+          args=(-DSHIBA30_BUILD_TESTS=ON -DXTL_USE_INTERNAL_UTF8PROC=ON -DCMAKE_BUILD_TYPE=Debug)
+          if [[ "${{ matrix.profile }}" != full ]]; then
+            args+=(-DSHIBA30_ENABLE_LUA=OFF -DSHIBA30_ENABLE_TCL=OFF
+                   -DSHIBA30_ENABLE_NATIVE_PLUGINS=OFF -DSHIBA30_ENABLE_EXTERNAL_PARSERS=OFF)
+          fi
+          if [[ "${{ matrix.profile }}" == reduced ]]; then args+=(-DSHIBA30_ENABLE_C23=OFF); fi
+          if [[ "${{ matrix.profile }}" == fuzz ]]; then
+            export CC=clang CXX=clang++
+            args+=(-DSHIBA30_BUILD_TESTS=OFF -DSHIBA30_BUILD_FUZZERS=ON
+             -DCMAKE_C_FLAGS=-fsanitize=address,undefined -DCMAKE_CXX_FLAGS=-fsanitize=address,undefined)
+          fi
+          cmake -S cornerstone/Shiba30 -B build/shiba -G Ninja "${args[@]}"
+      - name: Build and verify frontend
+        shell: bash
+        run: |
+          if [[ "${{ matrix.profile }}" == fuzz ]]; then
+            cmake --build build/shiba --target shiba30_fuzz_frontend -j2
+            build/shiba/shiba30_fuzz_frontend -runs=3000 -max_len=512
+          else
+            cmake --build build/shiba -j2
+            ctest --test-dir build/shiba --output-on-failure
+            cmake --install build/shiba --prefix "$PWD/build/installed"
+            build/installed/bin/shiba-front --list-profiles
+          fi

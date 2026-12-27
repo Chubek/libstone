@@ -1,0 +1,1335 @@
+From 7f044566387cb3ed98faa9b66901294e72a08fc9 Mon Sep 17 00:00:00 2001
+From: Shiba30 SDK <shiba30@example.invalid>
+Date: Sun, 27 Dec 2026 08:53:24 +0200
+Subject: [PATCH 08/10] Add ASDL typed AST plugin checked transformations and
+ native frontend adapters
+
+---
+ cornerstone/ASDL/cmake/Native.cmake           |   4 +
+ cornerstone/ASDL/examples/TypedAST/Expr.asdl  |   6 +
+ cornerstone/ASDL/examples/TypedAST/README.md  |  49 ++
+ cornerstone/ASDL/examples/TypedAST/model.lua  |  33 ++
+ cornerstone/ASDL/stdlib/API.md                |  20 +
+ cornerstone/ASDL/stdlib/std/typed_ast.lua     | 194 ++++++++
+ cornerstone/ASDL/tests/typed_ast.lua          |  39 ++
+ cornerstone/Shiba30/Adapters/ASDL/README.md   |  59 +++
+ .../Shiba30/Adapters/ASDL/typed_asdl.cpp      | 453 ++++++++++++++++++
+ cornerstone/Shiba30/Core/manifest.cpp         |  39 +-
+ .../Shiba30/Languages/TypedExpr/README.md     |  25 +
+ .../Shiba30/Languages/TypedExpr/TypedExpr.g   |  31 ++
+ .../TypedExpr/TypedExpr.yaml.example          |  23 +
+ cornerstone/Shiba30/Providers/CMakeLists.txt  |   1 +
+ .../Providers/Process/process_provider.cpp    |  14 +-
+ .../Shiba30/Providers/provider_internal.hpp   |   4 +
+ .../include/shiba30/frontend_typed_asdl.hpp   |  32 ++
+ .../Shiba30/tests/frontend_typed_asdl.cpp     | 112 +++++
+ 18 files changed, 1132 insertions(+), 6 deletions(-)
+ create mode 100644 cornerstone/ASDL/examples/TypedAST/Expr.asdl
+ create mode 100644 cornerstone/ASDL/examples/TypedAST/README.md
+ create mode 100644 cornerstone/ASDL/examples/TypedAST/model.lua
+ create mode 100644 cornerstone/ASDL/stdlib/std/typed_ast.lua
+ create mode 100644 cornerstone/ASDL/tests/typed_ast.lua
+ create mode 100644 cornerstone/Shiba30/Adapters/ASDL/typed_asdl.cpp
+ create mode 100644 cornerstone/Shiba30/Languages/TypedExpr/README.md
+ create mode 100644 cornerstone/Shiba30/Languages/TypedExpr/TypedExpr.g
+ create mode 100644 cornerstone/Shiba30/Languages/TypedExpr/TypedExpr.yaml.example
+ create mode 100644 cornerstone/Shiba30/SDK/include/shiba30/frontend_typed_asdl.hpp
+ create mode 100644 cornerstone/Shiba30/tests/frontend_typed_asdl.cpp
+
+diff --git a/cornerstone/ASDL/cmake/Native.cmake b/cornerstone/ASDL/cmake/Native.cmake
+index b586cc51597489df49e89f4dd2442884236bae3c..b0fee90df9511893ee0bc8fe234ba4d060c1c25a 100644
+--- a/cornerstone/ASDL/cmake/Native.cmake
++++ b/cornerstone/ASDL/cmake/Native.cmake
+@@ -147,6 +147,10 @@ if(ASDL_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
+       --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/stdlib"
+       "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/tests/native.asdl"
+       "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/tests/native.lua")
++    add_test(NAME asdl.typed-ast COMMAND asdl-run
++      --stdlib "${CMAKE_CURRENT_SOURCE_DIR}/stdlib"
++      "${CMAKE_CURRENT_SOURCE_DIR}/examples/TypedAST/Expr.asdl"
++      "${CMAKE_CURRENT_SOURCE_DIR}/tests/typed_ast.lua")
+     foreach(example IN ITEMS Mini MiniML MiniRuby)
+       add_test(NAME "asdl.logistics-${example}"
+         COMMAND "${CMAKE_COMMAND}" -E env "LIBSTONE_ASDL_PATH=${CMAKE_CURRENT_SOURCE_DIR}/examples"
+diff --git a/cornerstone/ASDL/examples/TypedAST/Expr.asdl b/cornerstone/ASDL/examples/TypedAST/Expr.asdl
+new file mode 100644
+index 0000000000000000000000000000000000000000..31454db2e4f31538e1547003f1a55d8f8f5d47aa
+--- /dev/null
++++ b/cornerstone/ASDL/examples/TypedAST/Expr.asdl
+@@ -0,0 +1,6 @@
++module Expr {
++    expr = Number(int value)
++         | Flag(bool value)
++         | Add(expr left, expr right)
++         | Pair(expr first, expr second)
++}
+diff --git a/cornerstone/ASDL/examples/TypedAST/README.md b/cornerstone/ASDL/examples/TypedAST/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..531b22a75a8afa75fd0023662ef5b85f51a12fa7
+--- /dev/null
++++ b/cornerstone/ASDL/examples/TypedAST/README.md
+@@ -0,0 +1,49 @@
++# Typed AST plugin
++
++ASDL's native runtime already enforces structural schema types. The optional
++`std.typed_ast` plugin layers an explicit **language semantic type model** over
++that structural tree. A model declares named type constructors and their arities
++and supplies one synthesis rule per ASDL type/constructor (products use
++`@product`). A model can close over earlier binding analysis, a constraint
++solution, or data from other ASDL tools; the checker itself is bottom-up and
++does not invent language semantics or global type inference.
++
++```lua
++local T = asdl.lib.require("std.typed_ast")
++local M = T.Model {
++    types = { integer = 0, pair = 2 },
++    rules = { expr = {
++        Number = function(_, c) return c.type("integer") end,
++        Pair = function(n, c)
++            return c.type("pair", c.type_of(asdl.get(n,"first")),
++                         c.type_of(asdl.get(n,"second")))
++        end
++    }}
++}
++local a = asdl.make("expr", "Number", {value=42})
++local checked = M:check(a)
++assert(T.Spelling(checked:root_type()) == "integer")
++```
++
++All reachable nodes must have a type supplied by an applicable rule. Types
++are model-local interned constructor applications; cross-model types and
++wrong arities fail closed. `M:check` freezes the structural graph and yields
++read-only typed facts (use `type_of(node)`, `root()`, `root_type()`, or
++`entries()`). The facts are tied to the checked graph, not mutable node
++annotations. Use `asdl.make` / `asdl.map_children` / `asdl.clone` to construct a
++replacement instead of mutating the checked input.
++
++`T.Transform(checked, fn)` accepts a trusted pass using actual ASDL transformation
++tools; it checks the replacement tree and requires the same structural *and*
++semantic root type. `T.Rewrite(checked, rule, order?)` delegates to
++`std.rewrite.Rewrite` with a `std.sourcemap` and returns a checked replacement
++and provenance map. New nodes must receive new rule-based facts. This proves
++only the declared type checks, not preservation of program behavior; write
++rules and transforms according to the source language. Use the existing
++`std.types.hm`, `std.semantics`, `std.transform`, and `std.passes` tools where
++appropriate in those callbacks.
++
++This directory's `model.lua` implements a simple integer/boolean/product
++language and folds checked constant additions. Shiba30's typed ASDL adapter
++accepts this same model/transform descriptor, publishes checked type spellings
++and projects source-provenanced ASTs.
+diff --git a/cornerstone/ASDL/examples/TypedAST/model.lua b/cornerstone/ASDL/examples/TypedAST/model.lua
+new file mode 100644
+index 0000000000000000000000000000000000000000..76a170f9d8fc94af47f2f1f8fe67730edf7271b9
+--- /dev/null
++++ b/cornerstone/ASDL/examples/TypedAST/model.lua
+@@ -0,0 +1,33 @@
++local T=asdl.lib.require("std.typed_ast")
++local R=asdl.lib.require("std.rewrite").Rewrite
++local model=T.Model{
++    types={integer=0,boolean=0,pair=2},
++    rules={expr={
++        Number=function(_,c) return c.type("integer") end,
++        Flag=function(_,c) return c.type("boolean") end,
++        Add=function(n,c)
++            local a=c.type_of(asdl.get(n,"left"))
++            local b=c.type_of(asdl.get(n,"right"))
++            c.require_same(a,c.type("integer"),"left of Add must be integer")
++            return c.require_same(a,b,"right of Add must be integer")
++        end,
++        Pair=function(n,c)
++            return c.type("pair",c.type_of(asdl.get(n,"first")),c.type_of(asdl.get(n,"second")))
++        end
++    }}
++}
++-- This actual ASDL rewrite folds only a checked Add of literal integer
++-- operands, preserving Lua/native ASDL's signed integer representation.
++local function transform(root)
++    return R.bottom_up(root,function(n)
++        if asdl.tag(n)~="Add" then return nil end
++        local l,r=asdl.get(n,"left"),asdl.get(n,"right")
++        if asdl.tag(l)=="Number" and asdl.tag(r)=="Number" then
++            local a,b=asdl.get(l,"value"),asdl.get(r,"value")
++            if (b>0 and a>math.maxinteger-b) or
++               (b<0 and a<math.mininteger-b) then return nil end
++            return asdl.make("expr","Number",{value=a+b},n)
++        end
++    end)
++end
++return {model=model,transform=transform}
+diff --git a/cornerstone/ASDL/stdlib/API.md b/cornerstone/ASDL/stdlib/API.md
+index 777e7d97d6d9f1992c44f630e9554416f516e703..c213a89fe306bd3de9d26f801b7507a03cc06ed3 100644
+--- a/cornerstone/ASDL/stdlib/API.md
++++ b/cornerstone/ASDL/stdlib/API.md
+@@ -404,3 +404,23 @@ Chop(graph, sources, sinks) intersects forward and backward slices.
+ Dependencies(part, name) follows variable dependencies backward.
+ For batched queries pass graphAnalysis={queries={{name="entry",graph="pdg",
+ seeds={1},direction="forward"}}} and read report.slices[1].
++
++## Typed ASTs (optional plugin)
++
++`std.typed_ast.Model{types={name=arity,...}, rules={structural_type={tag=fn,...}}}`
++declares a language-specific bottom-up semantic type model. Product rule keys
++are `@product`; rule callbacks receive the frozen ASDL node and a context with
++`type(name,...)`, `type_of(child)`, `same(a,b)`, `require_same(a,b,message?)`.
++The model interns semantic constructor applications and rejects missing rules,
++wrong arities, cross-model types and exhausted limits. `M:check(root)` returns
++a checked immutable tree snapshot with `root()`, `root_type()`, `type_of(node)`,
++and `entries()`. `Spelling(type)` and `Describe(type)` expose types without
++mutating interned state. The checker freezes structure, not arbitrary
++annotations; facts live in a separate snapshot.
++
++`Transform(checked,fn)` runs a trusted pass, checks every resulting node and
++requires preservation of structural and semantic root types.
++`Rewrite(checked,rule,order?)` delegates to `std.rewrite` and gives the checked
++replacement and `std.sourcemap`. These are extensions over native ASDL
++schema types, not an implicit programming-language type system or behavioral
++equivalence checker. See [TypedAST](../examples/TypedAST/README.md).
+diff --git a/cornerstone/ASDL/stdlib/std/typed_ast.lua b/cornerstone/ASDL/stdlib/std/typed_ast.lua
+new file mode 100644
+index 0000000000000000000000000000000000000000..9b351efe9c351cdfa77f258f9499f5a06cafa7ac
+--- /dev/null
++++ b/cornerstone/ASDL/stdlib/std/typed_ast.lua
+@@ -0,0 +1,194 @@
++-- Optional semantic types for schema-checked ASDL ASTs. No language rule or
++-- type equivalence is inferred from constructor spelling.
++LIB = asdl.lib.new "std.typed_ast"
++
++local model_data = setmetatable({}, {__mode="k"})
++local result_data = setmetatable({}, {__mode="k"})
++local type_data = setmetatable({}, {__mode="k"})
++local model_methods, result_methods = {}, {}
++local function immutable()
++    error("typed AST handle is immutable", 2)
++end
++local model_mt = {__index=model_methods, __newindex=immutable, __metatable=false}
++local result_mt = {__index=result_methods, __newindex=immutable, __metatable=false}
++local type_mt = {__newindex=immutable, __metatable=false,
++    __tostring=function(t)
++        local d=assert(type_data[t],"invalid semantic type")
++        return d.spelling
++    end}
++local function integer(x,lo,hi,label)
++    assert(math.type(x)=="integer" and x>=lo and x<=hi,label)
++    return x
++end
++local function model(m)
++    return (assert(model_data[m],"expected a typed AST model"))
++end
++local function checked(r)
++    return (assert(result_data[r],"expected a checked typed AST"))
++end
++local function for_model(d,t)
++    local data=type_data[t]
++    assert(data and data.owner==d,"foreign or invalid semantic type")
++    return data
++end
++local function valid_name(n)
++    return type(n)=="string" and #n<=256 and n:match("^[a-zA-Z_][a-zA-Z_0-9%.%-]*$")
++end
++
++-- spec.types maps type constructors to arities. spec.rules maps every
++-- structural ASDL type to a table of tag -> synthesis function; product
++-- nodes use '@product'. Rules receive the frozen node and the typed context.
++function LIB.Model(spec)
++    assert(type(spec)=="table" and type(spec.types)=="table" and type(spec.rules)=="table",
++        "expected typed AST model with types and rules")
++    local d={types={},rules={},intern={},count=0,
++        max_nodes=integer(spec.max_nodes or 100000,1,1000000,"invalid typed AST node budget"),
++        max_depth=integer(spec.max_depth or 128,1,256,"invalid typed AST depth budget")}
++    local n=0
++    for name,arity in pairs(spec.types) do
++        assert(valid_name(name),"invalid semantic type constructor")
++        n=n+1;assert(n<=1024,"semantic type constructor limit")
++        d.types[name]=integer(arity,0,64,"invalid semantic type constructor arity")
++    end
++    assert(n>0,"empty semantic type model")
++    n=0
++    for ty,tags in pairs(spec.rules) do
++        assert(type(ty)=="string" and type(tags)=="table","invalid semantic rule group")
++        local group={}
++        for tag,fn in pairs(tags) do
++            n=n+1;assert(n<=65536,"semantic rule limit")
++            assert(type(tag)=="string" and type(fn)=="function","invalid semantic rule")
++            group[tag]=fn
++        end
++        d.rules[ty]=group
++    end
++    local m=setmetatable({},model_mt)
++    model_data[m]=d
++    return m
++end
++
++function model_methods:type(name,...)
++    local d=model(self)
++    local arity=d.types[name]
++    assert(arity~=nil,"unknown semantic type constructor")
++    assert(select('#',...)==arity,"semantic type constructor arity mismatch: "..name)
++    local args={...}
++    local spelling=name
++    local depth=1
++    if arity>0 then
++        local pieces={}
++        for i=1,arity do
++            local arg=for_model(d,args[i])
++            pieces[i]=arg.spelling
++            depth=math.max(depth,arg.depth+1)
++        end
++        spelling=spelling.."<"..table.concat(pieces,",")..">"
++    end
++    assert(#spelling<=4096 and depth<=64,"semantic type complexity limit")
++    if not d.intern[spelling] then
++        d.count=d.count+1;assert(d.count<=100000,"interned semantic type limit")
++        local token=setmetatable({},type_mt)
++        type_data[token]={owner=d,name=name,args=args,spelling=spelling,depth=depth}
++        d.intern[spelling]=token
++    end
++    return d.intern[spelling]
++end
++function LIB.Spelling(t)
++    return assert(type_data[t],"invalid semantic type").spelling
++end
++function LIB.Describe(t)
++    local d=assert(type_data[t],"invalid semantic type")
++    return {constructor=d.name,arguments={table.unpack(d.args)},spelling=d.spelling}
++end
++function model_methods:equal(a,b)
++    local d=model(self)
++    for_model(d,a);for_model(d,b)
++    return a==b
++end
++
++-- Checks all reachable structural nodes. Synthesis is bottom-up; explicit
++-- rules can close over a prior binding/scope analysis. Immutable structural
++-- input prevents stale typing from an in-place mutation after validation.
++function model_methods:check(root)
++    local d=model(self)
++    assert(asdl.isnode(root) and asdl.validate(root),"invalid ASDL tree")
++    asdl.freeze(root)
++    local facts, ordered, active={}, {}, {}
++    local visited=0
++    local ctx={
++        type=function(name,...) return model_methods.type(self,name,...) end,
++        type_of=function(node)
++            return (assert(facts[node],"semantic child not yet typed"))
++        end,
++        same=function(a,b) return model_methods.equal(self,a,b) end,
++        require_same=function(a,b,message)
++            assert(model_methods.equal(self,a,b),message or "semantic type mismatch")
++            return a
++        end,
++    }
++    local function visit(node,depth)
++        assert(depth<=d.max_depth and not active[node],"typed AST cycle/depth limit")
++        if facts[node] then return facts[node] end
++        visited=visited+1;assert(visited<=d.max_nodes,"typed AST node limit")
++        active[node]=true
++        for _,child in ipairs(asdl.children(node)) do visit(child,depth+1) end
++        local ty,tag=asdl.type(node),asdl.tag(node) or "@product"
++        local rule=d.rules[ty] and d.rules[ty][tag]
++        assert(rule,"missing semantic type rule for "..ty.."."..tag)
++        local t=rule(node,ctx)
++        for_model(d,t)
++        active[node]=nil;facts[node]=t
++        ordered[#ordered+1]=node
++        return t
++    end
++    visit(root,1)
++    local result=setmetatable({},result_mt)
++    result_data[result]={model=self,root=root,facts=facts,order=ordered}
++    return result
++end
++function result_methods:type_of(node)
++    return (assert(checked(self).facts[node],"node not reachable in this checked tree"))
++end
++function result_methods:root()
++    return checked(self).root
++end
++function result_methods:entries()
++    local d=checked(self)
++    local out={}
++    for i,node in ipairs(d.order) do
++        out[i]={node=node,type=d.facts[node]}
++    end
++    return out
++end
++function result_methods:root_type()
++    local d=checked(self)
++    return d.facts[d.root]
++end
++
++-- The transform receives the root and checked input. It may use any native
++-- ASDL transformation tools; root structural type and semantic type must be
++-- preserved. Every new node is rechecked, not validated using stale facts.
++-- This is type preservation, NOT proof of behavioral equivalence.
++function LIB.Transform(before,fn)
++    local old=checked(before)
++    assert(type(fn)=="function","expected a typed transform callback")
++    local next_root=assert(fn(old.root,before),"typed transform returned nil")
++    assert(asdl.isnode(next_root) and asdl.type(next_root)==asdl.type(old.root),
++           "typed transform changed structural root type")
++    local after=model_methods.check(old.model,next_root)
++    assert(model_methods.equal(old.model,result_methods.root_type(before),
++                               result_methods.root_type(after)),
++           "typed transform changed semantic root type")
++    return after
++end
++function LIB.Rewrite(before,rule,order)
++    local R=asdl.lib.require("std.rewrite").Rewrite
++    local S=asdl.lib.require("std.sourcemap")
++    local origin=S.New()
++    assert(order==nil or order=="bottom_up" or order=="top_down","invalid rewrite order")
++    local fn=order=="top_down" and R.top_down or R.bottom_up
++    return LIB.Transform(before,function(root) return fn(root,rule,origin) end), origin
++end
++
++asdl.signlib(LIB)
++return LIB
+diff --git a/cornerstone/ASDL/tests/typed_ast.lua b/cornerstone/ASDL/tests/typed_ast.lua
+new file mode 100644
+index 0000000000000000000000000000000000000000..b7672c44cd79759996757b34963e97d885c4fc2c
+--- /dev/null
++++ b/cornerstone/ASDL/tests/typed_ast.lua
+@@ -0,0 +1,39 @@
++local T=asdl.lib.require("std.typed_ast")
++local M=T.Model{types={integer=0,boolean=0,pair=2},rules={expr={
++    Number=function(_,c) return c.type("integer") end,
++    Flag=function(_,c) return c.type("boolean") end,
++    Add=function(n,c)
++        local a=c.type_of(asdl.get(n,"left"))
++        c.require_same(a,c.type("integer"))
++        return c.require_same(a,c.type_of(asdl.get(n,"right")))
++    end,
++    Pair=function(n,c)
++        return c.type("pair",c.type_of(asdl.get(n,"first")),c.type_of(asdl.get(n,"second")))
++    end
++}}}
++local function number(v,origin) return asdl.make("expr","Number",{value=v},origin) end
++local function flag(v) return asdl.make("expr","Flag",{value=v}) end
++local one,two=number(1),number(2)
++local root=asdl.make("expr","Add",{left=one,right=two},{begin=0,finish=3,origin=7})
++local checked=M:check(root)
++assert(T.Spelling(checked:root_type())=="integer")
++assert(#checked:entries()==3 and checked:type_of(one)==M:type("integer"))
++assert(not pcall(asdl.set,one,"value",3))
++assert(not pcall(M.check,M,asdl.make("expr","Add",{left=flag(true),right=two})))
++local pair=asdl.make("expr","Pair",{first=one,second=flag(true)})
++assert(T.Spelling(M:check(pair):root_type())=="pair<integer,boolean>")
++assert(not pcall(M.type,M,"pair",M:type("integer")))
++local other=T.Model{types={integer=0},rules={}}
++assert(not pcall(M.type,M,"pair",other:type("integer"),M:type("integer")))
++assert(not pcall(checked.type_of,checked,pair))
++local folded,origins=T.Rewrite(checked,function(n)
++    if asdl.tag(n)=="Add" then
++        return number(asdl.get(asdl.get(n,"left"),"value")+asdl.get(asdl.get(n,"right"),"value"),n)
++    end
++end)
++assert(asdl.tag(folded:root())=="Number" and asdl.get(folded:root(),"value")==3)
++assert(asdl.location(folded:root()).origin==7)
++assert(asdl.lib.require("std.sourcemap").Trace(origins,folded:root())==root)
++assert(not pcall(T.Transform,checked,function() return flag(true) end))
++assert(asdl.tag(checked:root())=="Add")
++print("typed ASDL checks and real ASDL rewrites passed")
+diff --git a/cornerstone/Shiba30/Adapters/ASDL/README.md b/cornerstone/Shiba30/Adapters/ASDL/README.md
+index 3abd8e76ee2b0f0ccba28456d761e1df8b35e94c..0292693e4c98eeba28c85235e090b8e5a51578eb 100644
+--- a/cornerstone/Shiba30/Adapters/ASDL/README.md
++++ b/cornerstone/Shiba30/Adapters/ASDL/README.md
+@@ -46,3 +46,62 @@ after AST surgery. The schema must be valid; an invalid schema raises an
+ exception rather than silently accepting a language. Unsupported type
+ semantics are not claimed. A generated ASDL C/C++ AST must be projected into
+ this representation by the language's parser or adapter.
++
++## Typed ASTs and transformation tools
++
++Link `Shiba30::providers`, include `<shiba30/frontend_typed_asdl.hpp>`, and
++build the actual `cornerstone/ASDL` runtime tool (`asdl-run`). This adapter is
++available on builds with external parser support; it uses the same bounded
++POSIX process transport and requires script and external execution permission.
++The supplied schema is read and validated once, then its private snapshot is
++used for each ASDL run.
++
++```cpp
++using namespace shiba30::frontend;
++asdl_typed_options options;
++options.executable = "/path/to/asdl-run";
++options.schema_path = "/path/to/Expr.asdl";
++options.root_type = "expr";
++options.script = model_and_pass_descriptor; // trusted Lua source
++// options.stdlib = "/path/to/ASDL/stdlib";  // optional runtime library root
++
++auto model = asdl_typed_model("expr.types", options);
++auto rewrite = asdl_transform(options, SH_TRANSFORM);
++// Register model in role::semantic and rewrite as an additive transform
++// service in a language profile; the registry retains installer lifetimes.
++```
++
++The parser's AST must use the existing ASDL wrapper representation, with empty
++text on constructors and wrappers. The descriptor script returns a table
++`{model=<std.typed_ast Model>, transform=function(root, checked) ... end}`.
++A pure model needs only the `model` field. See
++[`cornerstone/ASDL/examples/TypedAST`](../../../ASDL/examples/TypedAST/README.md)
++for a schema and model/transform that use native typed reflection and
++`std.rewrite` to fold integer additions. The typed plugin allows parameterized
++semantic type constructors and explicit language rules. The model adapter
++publishes the canonical type spelling for every constructed ASDL node on the
++existing Shiba semantic API. Primitive fields and field wrappers are
++structural representation, not separate semantic expressions.
++
++The transform adapter executes `std.typed_ast.Transform`, checks its result
++with the same model, and requires preservation of the root's structural and
++semantic types. Every reachable resulting native node is checked before its
++projection; C++ independently validates the output protocol, structural ASDL
++shape, source boundaries, primitive encodings and origin IDs before setting the
++Shiba AST root. The frontend CST is unchanged. Generated ASDL nodes must use an
++input node (e.g. `asdl.make("expr","Number",{value=42},old)`) as location origin.
++Preserved primitive spellings and wrappers retain their old spans; generated
++nodes/fields are anchored at an explicit original node. Spans widen if
++children are relocated. An optional synchronous `options.on_transformed`
++callback receives the old-to-new arena identity mapping for every published
++node (including wrapper/primitive leaves). These are prepared source spans,
++not an assertion that generated text exists in the physical input.
++
++The ASDL runtime's integer representation is signed 64-bit, including
++nonnegative `uint` and `usize` inputs. Real values are finite binary64.
++The adapter accepts the same named, nongeneric, nonexecutable structural schemas
++as the original wrapper validator. Script or transform failure aborts the
++translation; no native code is generated. The extension's transport is
++bounded but is **not an OS sandbox**: only choose trusted schema, executable,
++library and model/pass scripts. Structural type checks and preservation of one
++declared semantic root type do not prove behavioral equivalence.
+diff --git a/cornerstone/Shiba30/Adapters/ASDL/typed_asdl.cpp b/cornerstone/Shiba30/Adapters/ASDL/typed_asdl.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..53e7de13600f1640acffc58effd066b91f94351c
+--- /dev/null
++++ b/cornerstone/Shiba30/Adapters/ASDL/typed_asdl.cpp
+@@ -0,0 +1,453 @@
++#include <shiba30/frontend_typed_asdl.hpp>
++#if !defined(SHIBA30_ENABLE_EXTERNAL_PARSERS) || SHIBA30_ENABLE_EXTERNAL_PARSERS
++#include "../../Providers/provider_internal.hpp"
++#include <shiba30_semantic.h>
++#include <shiba30_policy.h>
++#include <asdl/schema.hpp>
++#include <cerrno>
++#include <cmath>
++#include <filesystem>
++#include <fstream>
++#include <map>
++#include <set>
++#include <unistd.h>
++
++namespace shiba30::frontend {
++namespace {
++using detail::require;
++struct field {
++    std::string name,type;
++    char qualifier{};
++};
++struct shape {
++    std::string type,tag;
++    std::vector<field> fields;
++};
++const std::set<std::string> primitives{"string","identifier","int","uint","bool","real","size","usize"};
++bool sequence(const field& f){return f.qualifier=='*'||f.qualifier=='+';}
++bool cardinality(const field& f,std::size_t n){
++    if(f.qualifier=='?')return n<=1;
++    if(f.qualifier=='*')return true;
++    if(f.qualifier=='+')return n>0;
++    return n==1;
++}
++std::string wrapper(std::string_view kind,std::string_view field_name){
++    return "field."+std::string(kind)+"."+std::string(field_name);
++}
++std::string read_schema(const std::string& path){
++    require(!path.empty()&&!detail::has_nul(path),"invalid ASDL schema path");
++    std::ifstream in(path,std::ios::binary);
++    require(static_cast<bool>(in),"could not open ASDL schema");
++    std::string out;char buffer[4096];
++    while(in.read(buffer,sizeof buffer)||in.gcount()){
++        auto n=static_cast<std::size_t>(in.gcount());
++        require(n<=(1u<<20)-out.size(),"ASDL schema size limit");out.append(buffer,n);
++    }
++    require(!in.bad()&&!detail::has_nul(out),"invalid ASDL schema bytes");
++    return out;
++}
++/* Immutable snapshot of the validated schema. The temporary file is private
++   and unlinked on completion; actual asdl-run sees exactly those bytes. */
++class schema_file {
++    std::string path_;
++public:
++    explicit schema_file(std::string_view source){
++        std::string pattern=(std::filesystem::temp_directory_path()/"shiba-asdl-XXXXXX").string();
++        std::vector<char> bytes(pattern.begin(),pattern.end());bytes.push_back('\0');
++        const auto fd=mkstemp(bytes.data());
++        if(fd<0)throw std::runtime_error("could not create private ASDL schema");
++        path_=bytes.data();
++        bool success=true;
++        while(!source.empty()){
++            auto n=write(fd,source.data(),source.size());
++            if(n<0&&errno==EINTR)continue;
++            if(n<=0){success=false;break;}
++            source.remove_prefix(static_cast<std::size_t>(n));
++        }
++        if(close(fd)!=0)success=false;
++        if(!success){unlink(path_.c_str());throw std::runtime_error("could not write ASDL schema");}
++    }
++    ~schema_file(){unlink(path_.c_str());}
++    schema_file(const schema_file&)=delete;
++    schema_file& operator=(const schema_file&)=delete;
++    const std::string& path()const{return path_;}
++};
++/* No raw source bytes are interpolated as Lua syntax. Decimal escapes are
++   always three digits, so subsequent bytes cannot change escape meaning. */
++std::string quote(std::string_view input){
++    std::string out="\"";
++    for(unsigned char c:input){
++        out+='\\';out+=char('0'+c/100);out+=char('0'+(c/10)%10);out+=char('0'+c%10);
++    }
++    out+='"';return out;
++}
++template<class T> T numeric(std::string_view text){
++    T value{};
++    auto [p,e]=std::from_chars(text.data(),text.data()+text.size(),value);
++    require(!text.empty()&&e==std::errc{}&&p==text.data()+text.size(),"invalid ASDL primitive value");
++    if constexpr(std::is_floating_point_v<T>)require(std::isfinite(value),"nonfinite ASDL real");
++    return value;
++}
++std::string lua_primitive(std::string_view kind,std::string_view text){
++    if(kind=="string"){require(detail::valid_utf8(text),"invalid ASDL string");return quote(text);}
++    if(kind=="identifier"){
++        require(!text.empty()&&(detail::ascii_letter(text.front())||text.front()=='_')&&
++                std::all_of(text.begin(),text.end(),[](char c){return detail::ascii_letter(c)||
++                    detail::ascii_digit(c)||c=='_';}),"invalid ASDL identifier");
++        return quote(text);
++    }
++    if(kind=="bool"){require(text=="true"||text=="false","invalid ASDL bool");return std::string(text);}
++    if(kind=="int"||kind=="size"||kind=="uint"||kind=="usize"){
++        // The ASDL native Lua runtime uses signed lua_Integer even for uint.
++        const auto value=numeric<std::int64_t>(text);
++        if(kind=="uint"||kind=="usize")require(value>=0,"unsigned ASDL primitive is negative");
++        if(value==std::numeric_limits<std::int64_t>::min())return "(-9223372036854775807-1)";
++        return std::to_string(value);
++    }
++    if(kind=="real"){
++        // Real values in the actual ASDL runtime have binary64 semantics.
++        const auto value=numeric<double>(text);
++        char buffer[128];
++        const auto [p,e]=std::to_chars(buffer,buffer+sizeof buffer,value,
++            std::chars_format::general,std::numeric_limits<double>::max_digits10);
++        require(e==std::errc{},"could not represent ASDL real");
++        std::string out(buffer,p);
++        if(out.find_first_of(".eE")==out.npos)out+=".0";
++        return out;
++    }
++    throw std::invalid_argument("unsupported ASDL primitive");
++}
++std::size_t number(std::string_view text){return numeric<std::size_t>(text);}
++int hex_digit(char c){
++    if(c>='0'&&c<='9')return c-'0';
++    if(c>='a'&&c<='f')return c-'a'+10;
++    if(c>='A'&&c<='F')return c-'A'+10;
++    return -1;
++}
++std::string hex_text(std::string_view s){
++    require(!s.empty()&&s.size()%2==0,"invalid ASDL type encoding");
++    std::string out;out.reserve(s.size()/2);
++    for(std::size_t i=0;i<s.size();i+=2){
++        auto a=hex_digit(s[i]),b=hex_digit(s[i+1]);
++        require(a>=0&&b>=0,"invalid ASDL type hex");out+=char((a<<4)|b);
++    }
++    require(!detail::has_nul(out)&&detail::valid_utf8(out),"invalid ASDL type text");
++    return out;
++}
++std::string_view line(std::string_view& bytes){
++    const auto n=bytes.find('\n');require(n!=bytes.npos,"unterminated ASDL response");
++    auto result=bytes.substr(0,n);bytes.remove_prefix(n+1);return result;
++}
++struct snapshot {
++    std::map<sh_id,detail::node> all;
++    std::set<sh_id> structural;
++    std::string program;
++};
++struct adapter {
++    asdl_typed_options options;
++    std::string schema_text;
++    std::map<std::string,shape> shapes;
++    adapter(asdl_typed_options opt):options(std::move(opt)),schema_text(read_schema(options.schema_path)){
++        detail::check_limits(options.limits);
++        require(!options.executable.empty()&&!detail::has_nul(options.executable)&&
++                !detail::has_nul(options.stdlib)&&!options.script.empty()&&
++                !detail::has_nul(options.script)&&options.script.size()<=options.limits.input_bytes,
++                "invalid typed ASDL provider options");
++        auto schema=asdl::parse(schema_text,"<typed-asdl>");
++        require(schema.imports.empty()&&schema.generics.empty()&&schema.logistics.empty()&&
++                !schema.prologue&&!schema.epilogue,
++                "typed ASDL adapter requires a self-contained, nonexecutable schema");
++        asdl::validate(schema);
++        require(schema.types.count(options.root_type),"typed ASDL root must be a defined type");
++        for(const auto& d:schema.definitions){
++            auto add=[&](std::string kind,std::string tag,const std::vector<asdl::Field>& fs){
++                shape s{d.name,std::move(tag),{}};
++                require(detail::kind_name(kind)&&!primitives.count(kind),"invalid ASDL node kind");
++                auto field_from=[&](const asdl::Field& f){
++                    require(!f.unnamed&&f.refinement.empty()&&!f.executable_refinement&&
++                            (primitives.count(f.type)||schema.types.count(f.type)),
++                            "unsupported typed ASDL field "+f.name);
++                    require(detail::kind_name(wrapper(kind,f.name)),"invalid ASDL wrapper name");
++                    s.fields.push_back({f.name,f.type,f.qualifier});
++                };
++                for(const auto& f:fs)field_from(f);
++                for(const auto& f:d.attributes)field_from(f);
++                require(shapes.emplace(std::move(kind),std::move(s)).second,"ASDL node kind collision");
++            };
++            if(d.kind==asdl::DefinitionKind::product)add(d.name,"",d.fields);
++            else for(const auto& c:d.constructors)add(c.name,c.name,c.fields);
++        }
++    }
++    snapshot capture(const sh_context* c)const{
++        require(sh_scripts_allowed(c)&&sh_policy_allows(c,SH_ALLOW_EXTERNAL),
++                "typed ASDL script or external provider disabled by policy");
++        std::string error;
++        if(!validate_asdl(c,schema_text,options.root_type,error))throw std::runtime_error(error);
++        std::size_t source_size{};
++        (void)sh_source(c,&source_size);
++        require(source_size<=options.limits.input_bytes,"ASDL source exceeds input limit");
++        snapshot snap;
++        snap.program="local _nodes, _original = {}, {}\n";
++        // Construct data after child nodes, never with an unbounded generated
++        // nesting of Lua source. The program itself is byte-limited.
++        auto append=[&](std::string text){
++            require(text.size()<=options.limits.input_bytes-snap.program.size(),"ASDL driver input limit");
++            snap.program+=text;
++        };
++        auto get=[&](sh_id id){
++            sh_node node{};
++            require(sh_get(c,SH_AST,id,&node)&&node.kind&&node.text,"invalid ASDL input node");
++            detail::node n{node.kind,node.text,node.begin,node.end,{}};
++            if(node.count)n.children.assign(node.children,node.children+node.count);
++            require(snap.all.size()<options.limits.nodes&&snap.all.emplace(id,n).second,
++                    "ASDL input node or sharing limit");
++            return n;
++        };
++        auto loc=[](sh_id id,const detail::node& n){
++            return "{origin="+std::to_string(id)+",b="+std::to_string(n.begin)+",e="+std::to_string(n.end)+"}";
++        };
++        std::function<std::string(sh_id,const std::string&,std::size_t)> visit;
++        visit=[&](sh_id id,const std::string& expected,std::size_t depth)->std::string{
++            require(depth<=options.limits.depth,"ASDL input depth limit");
++            auto n=get(id);
++            if(primitives.count(expected))return lua_primitive(expected,n.text);
++            const auto& shape=shapes.at(n.kind);
++            require(shape.type==expected&&n.text.empty(),"ASDL structural nodes must have empty text");
++            snap.structural.insert(id);
++            std::string constructor="{",metadata="{";
++            for(std::size_t i=0;i<shape.fields.size();++i){
++                const auto& field=shape.fields[i];const auto wrapper_id=n.children[i];auto w=get(wrapper_id);
++                require(w.text.empty(),"ASDL field wrappers must have empty text");
++                auto key="["+quote(field.name)+"]=";
++                constructor+=key;
++                metadata+=key+"{id="+std::to_string(wrapper_id)+",b="+std::to_string(w.begin)+
++                          ",e="+std::to_string(w.end)+",items={";
++                if(sequence(field))constructor+="{";
++                for(std::size_t j=0;j<w.children.size();++j){
++                    auto child=static_cast<sh_id>(w.children[j]);
++                    auto expr=visit(child,field.type,depth+1);
++                    constructor+=expr;
++                    const auto& child_node=snap.all.at(child);
++                    metadata+="{id="+std::to_string(child)+",b="+std::to_string(child_node.begin)+
++                              ",e="+std::to_string(child_node.end);
++                    if(primitives.count(field.type))
++                        metadata+=",value="+expr+",text="+quote(child_node.text);
++                    metadata+="},";
++                    if(sequence(field))constructor+=",";
++                }
++                if(sequence(field))constructor+="}";
++                else if(w.children.empty())constructor+="nil";
++                constructor+=",";
++                metadata+="}},";
++                require(constructor.size()<=options.limits.input_bytes&&
++                        metadata.size()<=options.limits.input_bytes,"ASDL driver field limit");
++            }
++            constructor+="}";metadata+="}";
++            auto target="_nodes["+std::to_string(id+1)+"]";
++            append(target+"=asdl.make("+quote(shape.type)+","+
++                   (shape.tag.empty()?"nil":quote(shape.tag))+","+constructor+","+loc(id,n)+")\n");
++            append("_original["+std::to_string(id)+"]={kind="+quote(n.kind)+
++                   ",b="+std::to_string(n.begin)+",e="+std::to_string(n.end)+",fields="+metadata+"}\n");
++            return target;
++        };
++        auto root=visit(sh_root(c,SH_AST),options.root_type,1);
++        append("local _root="+root+"\n");
++        append("local _config=(function()\n"+options.script+
++            "\nend)()\nlocal _T=asdl.lib.require('std.typed_ast')\n"
++            "local _checked=assert(_config.model):check(_root)\n"
++            "local function _hex(x) return (x:gsub('.',function(c) return string.format('%02x',c:byte()) end)) end\n");
++        return snap;
++    }
++    std::string run(std::string_view script)const{
++        schema_file file(schema_text);
++        std::vector<std::string> argv{options.executable};
++        if(!options.stdlib.empty()){argv.push_back("--stdlib");argv.push_back(options.stdlib);}
++        argv.push_back("--");argv.push_back(file.path());argv.push_back("-");
++        return detail::run_provider_process(argv,script,options.limits);
++    }
++    void append(snapshot& s,std::string_view code)const{
++        require(code.size()<=options.limits.input_bytes-s.program.size(),"ASDL driver input limit");
++        s.program.append(code);
++    }
++    sh_semantic_state analyze(sh_context* ctx)const{
++        auto input=capture(ctx);
++        append(input,R"lua(
++print("SHIBA30-ASDL-TYPES/1")
++for _,entry in ipairs(_checked:entries()) do
++  local location=assert(asdl.location(entry.node))
++  print(location.origin .. "\t" .. _hex(_T.Spelling(entry.type)))
++end
++)lua");
++        auto response=run(input.program);
++        std::string_view bytes=response;
++        require(line(bytes)=="SHIBA30-ASDL-TYPES/1","unknown ASDL semantic response");
++        std::map<sh_id,std::string> types;
++        while(!bytes.empty()){
++            auto entry=line(bytes);auto tab=entry.find('\t');require(tab!=entry.npos,"invalid ASDL type record");
++            auto id=number(entry.substr(0,tab));
++            require(id<SH_NONE&&input.structural.count(static_cast<sh_id>(id)),"ASDL type references unknown node");
++            auto spelling=hex_text(entry.substr(tab+1));require(spelling.size()<=4096,"ASDL type length limit");
++            require(types.emplace(static_cast<sh_id>(id),std::move(spelling)).second,"duplicate ASDL type record");
++        }
++        require(types.size()==input.structural.size(),"ASDL semantic provider missing type facts");
++        for(const auto& [id,spelling]:types){
++            sh_semantic_type type{spelling.c_str(),0,0,0,0,0};
++            require(sh_semantic_publish_type(ctx,id,&type)!=0,"could not publish ASDL semantic type");
++        }
++        return SH_SEMANTIC_CHECKED;
++    }
++    void check_projected(const detail::tree& t)const{
++        struct expected {std::size_t id;std::string type;};
++        std::vector<expected> work{{t.size()-1,options.root_type}};
++        while(!work.empty()){
++            auto v=std::move(work.back());work.pop_back();
++            const auto& n=t.at(v.id);
++            if(primitives.count(v.type)){
++                require(n.kind==v.type&&n.children.empty(),"ASDL projected primitive kind mismatch");
++                (void)lua_primitive(v.type,n.text);
++                continue;
++            }
++            auto s=shapes.find(n.kind);
++            require(s!=shapes.end()&&s->second.type==v.type&&n.text.empty()&&
++                    n.children.size()==s->second.fields.size(),"ASDL projected structural shape mismatch");
++            for(std::size_t i=0;i<n.children.size();++i){
++                const auto& f=s->second.fields[i];const auto& w=t.at(n.children[i]);
++                require(w.kind==wrapper(n.kind,f.name)&&w.text.empty()&&
++                        cardinality(f,w.children.size()),"ASDL projected field mismatch");
++                for(auto child:w.children)work.push_back({child,f.type});
++            }
++        }
++    }
++    void transform(sh_context* ctx)const{
++        auto input=capture(ctx);
++        append(input,R"lua(
++local _after=_T.Transform(_checked,assert(_config.transform,"ASDL transform callback required"))
++local _records, _origins = {}, {}
++local function _record(kind,b,e,text,children,origin)
++  local ids={}
++  for i,c in ipairs(children) do ids[i]=c end
++  local id=#_records
++  local encoded=text=='' and '-' or _hex(text)
++  _records[id+1]={'N',kind,b,e,encoded,#ids==0 and '-' or table.concat(ids,',')}
++  _origins[id+1]=origin
++  return id,b,e
++end
++local function _project(n,depth)
++  assert(depth<=256,"ASDL projection depth exceeded")
++  local l=assert(asdl.location(n),"generated ASDL node requires an input origin")
++  local original=assert(_original[l.origin],"unknown ASDL node origin")
++  assert(l.b==original.b and l.e==original.e,"modified ASDL origin span")
++  local kind=asdl.tag(n) or asdl.type(n)
++  local children={}
++  local b,e=l.b,l.e
++  for _,f in ipairs(asdl.fields(n)) do
++    local old=original.kind==kind and original.fields[f.name] or nil
++    local values={}
++    if f.cardinality=='*' or f.cardinality=='+' then values=f.value
++    elseif f.value~=nil then values={f.value} end
++    local kids={}
++    local wb,we,wo
++    if old then wb,we,wo=old.b,old.e,old.id
++    else wb,we,wo=l.b,l.e,l.origin end
++    for i,value in ipairs(values) do
++      local child,cb,ce
++      if asdl.isnode(value) then child,cb,ce=_project(value,depth+1)
++      else
++        local prior=old and old.items[i]
++        local spelling=tostring(value)
++        if f.type=='real' then spelling=string.format('%.17g',value) end
++        local pb,pe,po=l.b,l.e,l.origin
++        if prior and prior.text~=nil and prior.value==value then
++          spelling=prior.text;pb,pe,po=prior.b,prior.e,prior.id
++        end
++        child,cb,ce=_record(f.type,pb,pe,spelling,{},po)
++      end
++      kids[#kids+1]=child;wb=math.min(wb,cb);we=math.max(we,ce)
++    end
++    local wid;wid,wb,we=_record('field.'..kind..'.'..f.name,wb,we,'',kids,wo)
++    children[#children+1]=wid;b=math.min(b,wb);e=math.max(e,we)
++  end
++  return _record(kind,b,e,'',children,l.origin)
++end
++local _root_id=_project(_after:root(),1)
++print("SHIBA30-TREE/1")
++print("AST")
++for _,r in ipairs(_records) do print(table.concat(r,"\t")) end
++print("R\t".._root_id)
++print("ORIGINS")
++for _,id in ipairs(_origins) do print(id) end
++)lua");
++        auto response=run(input.program);
++        auto delimiter=response.find("\nORIGINS\n");
++        require(delimiter!=response.npos,"ASDL transform omitted origins");
++        auto parsed=detail::decode_provider_tree(std::string_view(response).substr(0,delimiter+1),options.limits);
++        require(parsed.cst.empty(),"ASDL transform must not replace the CST");
++        std::size_t source_size=0;(void)sh_source(ctx,&source_size);
++        detail::validate_tree(parsed.ast,source_size,options.limits);
++        check_projected(parsed.ast);
++        std::string_view origins(response);origins.remove_prefix(delimiter+9);
++        std::vector<sh_id> origin_ids;
++        while(!origins.empty()){
++            auto id=number(line(origins));require(id<SH_NONE&&input.all.count(static_cast<sh_id>(id)),
++                    "unknown ASDL transformed origin");
++            require(origin_ids.size()<parsed.ast.size(),"too many ASDL origin records");
++            const auto& old=input.all.at(static_cast<sh_id>(id));const auto& n=parsed.ast[origin_ids.size()];
++            require(n.begin<=old.begin&&old.end<=n.end,"ASDL projection lost origin span");
++            origin_ids.push_back(static_cast<sh_id>(id));
++        }
++        require(origin_ids.size()==parsed.ast.size(),"ASDL origin count mismatch");
++        std::vector<asdl_origin> map;map.reserve(parsed.ast.size());
++        for(std::size_t i=0;i<parsed.ast.size();++i){
++            const auto& n=parsed.ast[i];std::vector<sh_id> children;
++            for(auto child:n.children)children.push_back(map[child].new_id);
++            sh_node node{n.kind.c_str(),n.text.c_str(),n.begin,n.end,children.data(),children.size()};
++            auto id=sh_add(ctx,SH_AST,&node);require(id!=SH_NONE,"could not publish transformed ASDL node");
++            map.push_back({id,origin_ids[i]});
++        }
++        require(sh_set_root(ctx,SH_AST,map.back().new_id)!=0,"could not publish transformed ASDL root");
++        if(options.on_transformed)options.on_transformed(map);
++    }
++    static sh_semantic_state semantic_callback(sh_context* c,void* user)noexcept{
++        try{return static_cast<const adapter*>(user)->analyze(c);}
++        catch(const std::exception& e){
++            (void)sh_semantic_emit(c,sh_root(c,SH_AST),"shiba.asdl.typed",e.what(),0);return SH_SEMANTIC_INVALID;
++        }catch(...){(void)sh_fail(c,"typed ASDL semantic provider failed");return SH_SEMANTIC_INVALID;}
++    }
++    static int transform_callback(sh_context* c,void* user)noexcept{
++        try{static_cast<const adapter*>(user)->transform(c);return 1;}
++        catch(const std::exception& e){return sh_fail(c,e.what());}
++        catch(...){return sh_fail(c,"typed ASDL transform failed");}
++    }
++};
++}
++provider_install asdl_typed_model(std::string name,asdl_typed_options options){
++    detail::check_name(name);
++    auto self=std::make_shared<adapter>(std::move(options));
++    return [self,name=std::move(name)](sh_context* c)->int{
++        if(!sh_policy_allows(c,SH_ALLOW_EXTERNAL|SH_ALLOW_SCRIPTS))
++            return sh_fail(c,"typed ASDL external provider disabled by policy");
++        return sh_semantic_register(c,name.c_str(),adapter::semantic_callback,self.get())&&
++               sh_semantic_select(c,name.c_str());
++    };
++}
++provider_install asdl_transform(asdl_typed_options options,sh_phase phase){
++    require(phase==SH_DESUGAR||phase==SH_TRANSFORM,"ASDL transforms require a desugar or transform stage");
++    auto self=std::make_shared<adapter>(std::move(options));
++    return [self,phase](sh_context* c){
++        if(!sh_policy_allows(c,SH_ALLOW_EXTERNAL|SH_ALLOW_SCRIPTS))
++            return sh_fail(c,"typed ASDL external provider disabled by policy");
++        return sh_add_pass(c,phase,adapter::transform_callback,self.get());
++    };
++}
++}
++#else
++#include <stdexcept>
++namespace shiba30::frontend {
++provider_install asdl_typed_model(std::string,asdl_typed_options){
++    throw std::runtime_error("typed ASDL requires SHIBA30_ENABLE_EXTERNAL_PARSERS");
++}
++provider_install asdl_transform(asdl_typed_options,sh_phase){
++    throw std::runtime_error("typed ASDL requires SHIBA30_ENABLE_EXTERNAL_PARSERS");
++}
++}
++#endif
+diff --git a/cornerstone/Shiba30/Core/manifest.cpp b/cornerstone/Shiba30/Core/manifest.cpp
+index 1a8c923a2bdb883ca358f8e367ecdaeb5e10c35b..f1fdbd341f7dd47a674d7066e75ad4dba3e3b9c1 100644
+--- a/cornerstone/Shiba30/Core/manifest.cpp
++++ b/cornerstone/Shiba30/Core/manifest.cpp
+@@ -1,5 +1,6 @@
+ #include <shiba30/frontend_manifest.hpp>
+ #include <shiba30/frontend_providers.hpp>
++#include <shiba30/frontend_typed_asdl.hpp>
+ #include <shiba30/frontend_macros.hpp>
+ #include <shiba30/frontend_lexer.hpp>
+ #include <shiba30/frontend_ir.hpp>
+@@ -216,6 +217,16 @@ ir::literal_kind literal(std::string_view k) {
+     if(k=="finite64")return ir::literal_kind::finite64;
+     bad("unknown IR literal kind");
+ }
++asdl_typed_options asdl_options(const J& config,const fs::path& base) {
++    require_capability("parser.external");
++    asdl_typed_options result;
++    result.executable=local_path(base,required(config,"executable")).string();
++    result.schema_path=local_path(base,required(config,"schema")).string();
++    result.root_type=required(config,"root_type");
++    result.script=script_source(config,base);
++    if(config.contains("stdlib"))result.stdlib=local_path(base,required(config,"stdlib")).string();
++    return result;
++}
+ service lowering_service(const std::string& profile_name,const J& config,const fs::path& base) {
+     keys(config,{"engine","file","source","dialects","ast_contract"});
+     auto engine=get(config,"engine","lua");
+@@ -394,17 +405,35 @@ std::string load_manifest(registry& r,const fs::path& file) try {
+         auto& sem=j.at("semantic");
+         if(sem.is_string())p.semantic_default=boolean(sem);
+         else {
+-            keys(sem,{"engine","file","source","enabled"});
+-            auto name=p.name+".semantic";
+-            bind(script_semantic(name,get(sem,"engine","lua"),script_source(sem,base),
+-                sem.contains("file")?local_path(base,required(sem,"file")).string():"<"+name+">"));
++            auto name=p.name+".semantic",engine=get(sem,"engine","lua");
++            if(engine=="asdl") {
++                keys(sem,{"engine","file","source","enabled","executable","schema","root_type","stdlib"});
++                service typed{name,role::semantic,{},asdl_typed_model(name,asdl_options(sem,base))};
++                typed.required_permissions=SH_ALLOW_EXTERNAL|SH_ALLOW_SCRIPTS;typed.required_capabilities={"parser.external"};
++                bind(std::move(typed));
++            } else {
++                keys(sem,{"engine","file","source","enabled"});
++                bind(script_semantic(name,engine,script_source(sem,base),
++                    sem.contains("file")?local_path(base,required(sem,"file")).string():"<"+name+">"));
++            }
+             p.semantic_default=sem.contains("enabled")?boolean(sem.at("enabled")):true;
+         }
+     }
+     if(j.contains("frontend_ir"))bind(lowering_service(p.name,j.at("frontend_ir"),base));
+     if(j.contains("extensions")) {
+         const auto& ext=j.at("extensions");
+-        keys(ext,{"atx","lua_stages","token_macros","services","remove"});
++        keys(ext,{"atx","lua_stages","token_macros","services","remove","asdl_transforms"});
++        if(ext.contains("asdl_transforms")) {
++            array(ext.at("asdl_transforms"));std::size_t n=0;
++            for(const auto& item:ext.at("asdl_transforms")) {
++                keys(item,{"executable","schema","root_type","file","source","stdlib","phase"});
++                auto phase=lua_phase(get(item,"phase","transform"));
++                if(phase!=SH_DESUGAR&&phase!=SH_TRANSFORM)bad("ASDL transformation must be desugar or transform");
++                service typed{p.name+".asdl_transform."+std::to_string(++n),role::extension,{},asdl_transform(asdl_options(item,base),phase)};
++                typed.required_permissions=SH_ALLOW_EXTERNAL|SH_ALLOW_SCRIPTS;typed.required_capabilities={"parser.external"};
++                extend(std::move(typed));
++            }
++        }
+         if(ext.contains("services")) {array(ext.at("services"));for(auto&s:ext.at("services"))p.extensions.push_back(scalar(s));}
+         if(ext.contains("remove")) {array(ext.at("remove"));for(auto&s:ext.at("remove"))p.remove_extensions.push_back(scalar(s));}
+         if(ext.contains("atx")) {
+diff --git a/cornerstone/Shiba30/Languages/TypedExpr/README.md b/cornerstone/Shiba30/Languages/TypedExpr/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..b4733873af1920de232f8492e69226f7d57493cf
+--- /dev/null
++++ b/cornerstone/Shiba30/Languages/TypedExpr/README.md
+@@ -0,0 +1,25 @@
++# TypedExpr: actual Aurocks + typed ASDL + Shiba30
++
++The example accepts a decimal integer addition without whitespace. It uses
++an Aurocks-generated parser to produce the wrapper-based `Expr.asdl` AST.
++The model is ASDL's actual `std.typed_ast` plugin; the transformation uses
++ASDL's actual `std.rewrite` and checks the replacement again. Both are loaded
++from the same ASDL model script. The resulting AST of `1+2` contains a
++`Number` expression with value 3, with its original source span (0,3).
++
++From this directory in the source checkout:
++
++```sh
++perl ../../../Aurocks/scripts/aurocks.pl --no-strpool TypedExpr.g > typed-expr-parser.c
++cc -std=c99 -D_POSIX_C_SOURCE=200809L typed-expr-parser.c -o typed-expr-parser
++cp TypedExpr.yaml.example TypedExpr.yaml
++# Update both ./asdl-run paths in TypedExpr.yaml to your built asdl-run,
++# or create a local symlink to the executable:
++ln -s /absolute/path/to/asdl-run ./asdl-run
++printf '1+2' | /absolute/path/to/shiba-front --manifest TypedExpr.yaml
++```
++
++The example requires external parser/script permission and an external-parser
++enabled Shiba30 build. The generated parser, native ASDL tool and standard
++library must be trusted. No native code is generated from the expression;
++only its typed and transformed frontend AST is emitted.
+diff --git a/cornerstone/Shiba30/Languages/TypedExpr/TypedExpr.g b/cornerstone/Shiba30/Languages/TypedExpr/TypedExpr.g
+new file mode 100644
+index 0000000000000000000000000000000000000000..c8da07720f1ac810072b4ab21009f7f97331bcbe
+--- /dev/null
++++ b/cornerstone/Shiba30/Languages/TypedExpr/TypedExpr.g
+@@ -0,0 +1,31 @@
++%{
++#include <stdlib.h>
++#include <stdio.h>
++#include <string.h>
++static struct { char *left, *right; } expression;
++%}
++%start expression
++expression: number '+' number { expression.left=$1; expression.right=$3; $$=&expression; };
++number: /[0-9]+/ { $$=$TOKEN; };
++%%
++static void hex(const char *s) {
++    for (;*s;s++) printf("%02x",(unsigned char)*s);
++}
++int main(void) {
++    char input[4096];
++    size_t n=fread(input,1,sizeof input-1,stdin);
++    if(ferror(stdin)||!feof(stdin)||memchr(input,0,n))return 1;
++    input[n]=0;
++    if(!yyparse(input))return 2;
++    size_t a=strlen(expression.left),b=strlen(expression.right);
++    if(a+b+1!=n)return 3;
++    printf("SHIBA30-TREE/1\nAST\nN\tint\t0\t%zu\t",a);hex(expression.left);
++    printf("\t-\nN\tfield.Number.value\t0\t%zu\t-\t0\nN\tNumber\t0\t%zu\t-\t1\n",a,a);
++    printf("N\tint\t%zu\t%zu\t",a+1,n);hex(expression.right);
++    printf("\t-\nN\tfield.Number.value\t%zu\t%zu\t-\t3\nN\tNumber\t%zu\t%zu\t-\t4\n",a+1,n,a+1,n);
++    printf("N\tfield.Add.left\t0\t%zu\t-\t2\nN\tfield.Add.right\t%zu\t%zu\t-\t5\n",a,a+1,n);
++    printf("N\tAdd\t0\t%zu\t-\t6,7\nR\t8\nCST\nN\toriginal\t0\t%zu\t",n,n);
++    hex(input);printf("\t-\nR\t0\n");
++    free(expression.left);free(expression.right);
++    return 0;
++}
+diff --git a/cornerstone/Shiba30/Languages/TypedExpr/TypedExpr.yaml.example b/cornerstone/Shiba30/Languages/TypedExpr/TypedExpr.yaml.example
+new file mode 100644
+index 0000000000000000000000000000000000000000..b7ef314feec6dde54ccb71192ea4d33f67aceb34
+--- /dev/null
++++ b/cornerstone/Shiba30/Languages/TypedExpr/TypedExpr.yaml.example
+@@ -0,0 +1,23 @@
++language: TypedExpr
++extends: ShibaCore
++preprocessing: none
++syntax:
++  parser: aurocks
++  executable: ./typed-expr-parser
++  ast: ../../../ASDL/examples/TypedAST/Expr.asdl
++  root_type: expr
++semantic:
++  engine: asdl
++  executable: ./asdl-run
++  schema: ../../../ASDL/examples/TypedAST/Expr.asdl
++  root_type: expr
++  file: ../../../ASDL/examples/TypedAST/model.lua
++  stdlib: ../../../ASDL/stdlib
++extensions:
++  asdl_transforms:
++    - executable: ./asdl-run
++      schema: ../../../ASDL/examples/TypedAST/Expr.asdl
++      root_type: expr
++      file: ../../../ASDL/examples/TypedAST/model.lua
++      stdlib: ../../../ASDL/stdlib
++      phase: transform
+diff --git a/cornerstone/Shiba30/Providers/CMakeLists.txt b/cornerstone/Shiba30/Providers/CMakeLists.txt
+index 3f8e3b04ea939bbb2fc7f524f0f82fff2e44f655..c0773a86258ed517f9c382f453d5ced8ad84144a 100644
+--- a/cornerstone/Shiba30/Providers/CMakeLists.txt
++++ b/cornerstone/Shiba30/Providers/CMakeLists.txt
+@@ -3,6 +3,7 @@
+ add_library(shiba30_providers STATIC
+   Tria/tria_provider.cpp Aurocks/aurocks_provider.cpp
+   NeoTMG/neotmg_provider.cpp ../Adapters/ASDL/asdl_contract.cpp
++  ../Adapters/ASDL/typed_asdl.cpp
+   ../../Tria/tria.c ../../ASDL/src/parser.cpp ../../ASDL/src/schema.cpp
+   ../../ASDL/src/resolver.cpp)
+ if(SHIBA30_ENABLE_EXTERNAL_PARSERS)
+diff --git a/cornerstone/Shiba30/Providers/Process/process_provider.cpp b/cornerstone/Shiba30/Providers/Process/process_provider.cpp
+index e48bd9c29c057a853668c1832f57bdee16b74ffc..ddd744fcefc33c84dc4e6d87c4813264de548d24 100644
+--- a/cornerstone/Shiba30/Providers/Process/process_provider.cpp
++++ b/cornerstone/Shiba30/Providers/Process/process_provider.cpp
+@@ -223,7 +223,19 @@ detail::parsed_trees decode(std::string_view bytes,const provider_limits &limits
+     require(bytes.empty(),"trailing bytes in parser protocol");
+     return result;
+ }
+-} // namespace
++ } // namespace
++
++std::string detail::run_provider_process(const std::vector<std::string>& argv,std::string_view input,
++                                         const provider_limits& limits) {
++    detail::check_limits(limits);
++    require(!argv.empty()&&argv.size()<=128&&!argv.front().empty(),"provider executable required");
++    for(const auto& arg:argv)require(arg.size()<=4096&&!detail::has_nul(arg),"invalid provider argv");
++    require(input.size()<=limits.input_bytes,"provider input limit exceeded");
++    return run_process(argv,input,limits);
++}
++detail::parsed_trees detail::decode_provider_tree(std::string_view bytes,const provider_limits& limits){
++    return decode(bytes,limits);
++}
+ 
+ provider_install process_parser(std::string name,std::vector<std::string> argv,
+                                 provider_limits limits) {
+diff --git a/cornerstone/Shiba30/Providers/provider_internal.hpp b/cornerstone/Shiba30/Providers/provider_internal.hpp
+index 257064e258c09a8063ae40a02bdc1a3b7c77c6c9..341870859bc13d212899b9159f7d514dcb835955 100644
+--- a/cornerstone/Shiba30/Providers/provider_internal.hpp
++++ b/cornerstone/Shiba30/Providers/provider_internal.hpp
+@@ -20,6 +20,10 @@ struct node {
+ };
+ using tree = std::vector<node>;
+ struct parsed_trees { tree ast, cst; };
++// Internal transport also used by the typed ASDL runtime adapter.
++std::string run_provider_process(const std::vector<std::string>& argv,std::string_view input,
++                                 const provider_limits&);
++parsed_trees decode_provider_tree(std::string_view bytes,const provider_limits&);
+ struct parse_error : std::runtime_error {
+     std::size_t offset;
+     parse_error(std::string message, std::size_t position)
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/frontend_typed_asdl.hpp b/cornerstone/Shiba30/SDK/include/shiba30/frontend_typed_asdl.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..db2e12ae9dac892daa4647ee642008f37398c959
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/include/shiba30/frontend_typed_asdl.hpp
+@@ -0,0 +1,32 @@
++#ifndef SHIBA30_FRONTEND_TYPED_ASDL_HPP
++#define SHIBA30_FRONTEND_TYPED_ASDL_HPP
++#include <shiba30/frontend_providers.hpp>
++namespace shiba30::frontend {
++/* Each old_id is the originating prepared AST node, including original field
++   wrappers or primitive leaves when retained. It is an old arena identity,
++   NOT a physical file offset. The destination node may have widened spans
++   enclosing relocated children; origin identities remain available here. */
++struct asdl_origin {
++    sh_id new_id, old_id;
++};
++struct asdl_typed_options {
++    std::string executable, schema_path, root_type, script, stdlib;
++    provider_limits limits{};
++    /* Called synchronously after a successfully published replacement tree.
++       Use a separate capture per translation or synchronize externally. */
++    std::function<void(const std::vector<asdl_origin>&)> on_transformed;
++};
++/* script is trusted Lua source returning {model=TypedAST.Model(...),
++   transform=function(root, checked) ... end}. Run the actual ASDL
++   runtime via a bounded external process. A self-contained, unrefined
++   ASDL schema describes the native wrapper-based AST representation.
++   The model publishes semantic type spellings for all structural nodes
++   and has no implicit C semantics. Both APIs reject --no-scripts.
++   Retain the installers, as with other provider factories. */
++provider_install asdl_typed_model(std::string name, asdl_typed_options options);
++/* Run a type-preserving ASDL transform with fresh checks on its result.
++   SH_TRANSFORM and SH_DESUGAR are supported. The CST remains unchanged;
++   the caller's semantic model is re-run by the frontend when enabled. */
++provider_install asdl_transform(asdl_typed_options options, sh_phase phase=SH_TRANSFORM);
++}
++#endif
+diff --git a/cornerstone/Shiba30/tests/frontend_typed_asdl.cpp b/cornerstone/Shiba30/tests/frontend_typed_asdl.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..34130061be66d37480d44d12559d3344bd6bea27
+--- /dev/null
++++ b/cornerstone/Shiba30/tests/frontend_typed_asdl.cpp
+@@ -0,0 +1,112 @@
++#include <shiba30/frontend_typed_asdl.hpp>
++#include <shiba30_semantic.h>
++#include <shiba30_policy.h>
++#include <cassert>
++#include <fstream>
++#include <iostream>
++#include <iterator>
++#include <memory>
++#include <string>
++using namespace shiba30::frontend;
++namespace {
++sh_id add(sh_context* c,sh_tree which,const char* kind,const char* text,
++          std::size_t begin,std::size_t end,std::initializer_list<sh_id> children={}){
++    sh_node n{kind,text,begin,end,children.begin(),children.size()};
++    auto id=sh_add(c,which,&n);assert(id!=SH_NONE);return id;
++}
++int parser(sh_context* c,const sh_request* r,void*){
++    std::string source(static_cast<const char*>(r->data),r->size);
++    if(source!="1+2"&&source!="1+t")return sh_fail(c,"test expects 1+2 or 1+t");
++    auto left=add(c,SH_AST,"int","1",0,1);
++    auto lf=add(c,SH_AST,"field.Number.value","",0,1,{left});
++    left=add(c,SH_AST,"Number","",0,1,{lf});
++    if(source.back()=='2'){
++        auto right=add(c,SH_AST,"int","2",2,3);
++        auto rf=add(c,SH_AST,"field.Number.value","",2,3,{right});
++        auto rn=add(c,SH_AST,"Number","",2,3,{rf});
++        auto a=add(c,SH_AST,"field.Add.left","",0,1,{left});
++        auto b=add(c,SH_AST,"field.Add.right","",2,3,{rn});
++        assert(sh_set_root(c,SH_AST,add(c,SH_AST,"Add","",0,3,{a,b})));
++    }else{
++        auto right=add(c,SH_AST,"bool","true",2,3);
++        auto rf=add(c,SH_AST,"field.Flag.value","",2,3,{right});
++        auto rn=add(c,SH_AST,"Flag","",2,3,{rf});
++        auto a=add(c,SH_AST,"field.Add.left","",0,1,{left});
++        auto b=add(c,SH_AST,"field.Add.right","",2,3,{rn});
++        assert(sh_set_root(c,SH_AST,add(c,SH_AST,"Add","",0,3,{a,b})));
++    }
++    assert(sh_set_root(c,SH_CST,add(c,SH_CST,"original",source.c_str(),0,3)));
++    return 1;
++}
++auto context(){
++    std::unique_ptr<sh_context,decltype(&sh_free)> c(sh_new(),sh_free);assert(c);
++    assert(sh_register(c.get(),SH_LANGUAGE,"expr",parser,nullptr));
++    assert(sh_set_language(c.get(),"expr"));
++    return c;
++}
++sh_options opts(bool no_scripts=false){
++    sh_options o{};o.target="ast";o.format="json";o.sink="memory";o.no_preprocess=1;o.no_scripts=no_scripts;
++    return o;
++}
++std::string compile_error(sh_context* c){const auto* e=sh_error(c);return e?e:"";}
++}
++int main(int argc,char** argv){
++    assert(argc==5);
++    std::ifstream script(argv[3],std::ios::binary);
++    assert(script);
++    asdl_typed_options options;
++    options.executable=argv[1];options.schema_path=argv[2];options.root_type="expr";
++    options.script.assign(std::istreambuf_iterator<char>(script),{});options.stdlib=argv[4];
++    auto model=asdl_typed_model("typed.expr",options);
++    {
++        auto c=context();assert(model(c.get()));
++        auto o=opts();if(!sh_compile(c.get(),"1+2",3,"expr.txt",&o)){
++            std::cerr<<compile_error(c.get())<<'\n';return 1;
++        }
++        assert(sh_semantic_status(c.get())==SH_SEMANTIC_CHECKED);
++        sh_semantic_type type{};
++        assert(sh_semantic_type_at(c.get(),sh_root(c.get(),SH_AST),&type));
++        assert(std::string(type.spelling)=="integer");
++        assert(!sh_compile(c.get(),"1+t",3,"bad.txt",&o));
++        assert(sh_semantic_status(c.get())==SH_SEMANTIC_INVALID);
++    }
++    std::vector<asdl_origin> map;
++    options.on_transformed=[&](const auto& origins){map=origins;};
++    auto transform=asdl_transform(options);
++    {
++        auto c=context();assert(model(c.get())&&transform(c.get()));
++        auto o=opts();if(!sh_compile(c.get(),"1+2",3,"expr.txt",&o)){
++            std::cerr<<compile_error(c.get())<<'\n';return 1;
++        }
++        sh_node n{};auto root=sh_root(c.get(),SH_AST);
++        assert(sh_get(c.get(),SH_AST,root,&n));
++        assert(std::string(n.kind)=="Number"&&n.begin==0&&n.end==3&&n.count==1);
++        auto wrapper=n.children[0];assert(sh_get(c.get(),SH_AST,wrapper,&n));
++        auto leaf=n.children[0];assert(sh_get(c.get(),SH_AST,leaf,&n));
++        assert(std::string(n.text)=="3"&&n.begin==0&&n.end==3);
++        assert(map.size()==3&&map.back().new_id==root&&map.back().old_id!=root);
++        assert(sh_get(c.get(),SH_AST,map.back().old_id,&n)&&std::string(n.kind)=="Add");
++        assert(sh_get(c.get(),SH_CST,sh_root(c.get(),SH_CST),&n)&&std::string(n.text)=="1+2");
++        assert(sh_semantic_status(c.get())==SH_SEMANTIC_CHECKED);
++        sh_semantic_type t{};assert(sh_semantic_type_at(c.get(),root,&t)&&std::string(t.spelling)=="integer");
++    }
++    {
++        auto c=context();assert(model(c.get()));
++        auto o=opts(true);assert(!sh_compile(c.get(),"1+2",3,"disabled.txt",&o));
++    }
++    {
++        auto c=context();auto p=sh_restricted_policy();assert(sh_set_policy(c.get(),&p));
++        assert(!model(c.get()));
++        assert(!transform(c.get()));
++    }
++    // A type-changing rewrite must fail before publishing an AST replacement.
++    {
++        options.script=options.script.substr(0,options.script.rfind("return {model="))+
++            "return {model=model,transform=function(n) return asdl.make('expr','Flag',{value=true},n) end}";
++        options.on_transformed={};auto bad=asdl_transform(options);
++        auto c=context();assert(model(c.get())&&bad(c.get()));
++        auto o=opts();assert(!sh_compile(c.get(),"1+2",3,"bad-transform.txt",&o));
++        assert(compile_error(c.get()).find("typed transform changed semantic root type")!=std::string::npos);
++    }
++    std::cout<<"Shiba30 native typed ASDL model and actual ASDL rewrite passed\n";
++}
+-- 
+2.56.1
+

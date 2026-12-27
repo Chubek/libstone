@@ -151,7 +151,8 @@ dg::ValidationEvidence validate_frontend(const sh_context &c,const dg::SourceMan
     const bool customPass=std::any_of(c.passes.begin(),c.passes.end(),[](const auto &entry){
         return !entry.second.empty();
     });
-    if(c.language!="c23" || !c.pipeline.empty() || customHook || customPass ||
+    if(c.language!="c23" || !c.pipeline.empty() || !c.pipelineStages.empty() ||
+       !c.pipelineStop.empty() || (c.preparer!="c23"&&!c.no_pp&&!c.repairRawMode) || customHook || customPass ||
        !c.shards.empty() || !c.luaStages.empty() || !c.luaPlugins.empty() || !c.atx.empty() ||
        c.semanticProvider!="c23" || !c.semanticRules.empty() || !c.semanticStages.empty())
         return {dg::ValidationStatus::Unknown,"custom frontend configuration cannot be faithfully replayed without callbacks"};
@@ -163,6 +164,9 @@ dg::ValidationEvidence validate_frontend(const sh_context &c,const dg::SourceMan
     if(!fresh) return {dg::ValidationStatus::Unknown,"fresh frontend unavailable"};
     fresh->language=c.language; fresh->semanticAnalysis=c.semanticAnalysis;
     fresh->semanticTarget=c.semanticTarget;
+    fresh->semanticFacts.abiAlignments=c.semanticFacts.abiAlignments;
+    if(!sh_set_policy(fresh.get(),&c.policy))
+        return {dg::ValidationStatus::Unknown,"fresh frontend cannot reproduce resource policy"};
     fresh->includes=c.includes;fresh->defines=c.defines;
     fresh->contracts=c.contracts;fresh->childContracts=c.childContracts;
     sh_set_streams(fresh.get(),discard,nullptr,discard,nullptr);

@@ -404,3 +404,23 @@ Chop(graph, sources, sinks) intersects forward and backward slices.
 Dependencies(part, name) follows variable dependencies backward.
 For batched queries pass graphAnalysis={queries={{name="entry",graph="pdg",
 seeds={1},direction="forward"}}} and read report.slices[1].
+
+## Typed ASTs (optional plugin)
+
+`std.typed_ast.Model{types={name=arity,...}, rules={structural_type={tag=fn,...}}}`
+declares a language-specific bottom-up semantic type model. Product rule keys
+are `@product`; rule callbacks receive the frozen ASDL node and a context with
+`type(name,...)`, `type_of(child)`, `same(a,b)`, `require_same(a,b,message?)`.
+The model interns semantic constructor applications and rejects missing rules,
+wrong arities, cross-model types and exhausted limits. `M:check(root)` returns
+a checked immutable tree snapshot with `root()`, `root_type()`, `type_of(node)`,
+and `entries()`. `Spelling(type)` and `Describe(type)` expose types without
+mutating interned state. The checker freezes structure, not arbitrary
+annotations; facts live in a separate snapshot.
+
+`Transform(checked,fn)` runs a trusted pass, checks every resulting node and
+requires preservation of structural and semantic root types.
+`Rewrite(checked,rule,order?)` delegates to `std.rewrite` and gives the checked
+replacement and `std.sourcemap`. These are extensions over native ASDL
+schema types, not an implicit programming-language type system or behavioral
+equivalence checker. See [TypedAST](../examples/TypedAST/README.md).

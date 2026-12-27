@@ -1,17 +1,23 @@
 #include "internal.hpp"
+#include "shiba30_features.h"
 #include "shiba30_plugin.h"
 #include "shiba30_shard.h"
 #include <cstring>
 #include <charconv>
+#if SHIBA30_ENABLE_NATIVE_PLUGINS
 #include <dynload.hpp>
+#endif
 #include <type_traits>
 
+#if SHIBA30_ENABLE_NATIVE_PLUGINS
 struct Shard {
     tdyn::Library library;
     vector<sh_shard_pass_v1> passes;
 };
+#endif
 
 namespace {
+#if SHIBA30_ENABLE_NATIVE_PLUGINS
 constexpr sh_shard_host_v1 shardHost{
     SH_SHARD_ABI_VERSION, sizeof(sh_shard_host_v1), sh_fail, sh_source, sh_location,
     sh_pragma_count, sh_pragma_at, sh_count, sh_root, sh_get, sh_walk, sh_add,
@@ -23,6 +29,7 @@ int runShardPass(sh_context *c, void *data) {
     auto &pass = *static_cast<const sh_shard_pass_v1 *>(data);
     return pass.run(c, &shardHost) == 1;
 }
+#endif
 
 // C callers can pass values outside a C++ enum's range.
 template <class E> bool inRange(const E &value, E first, E last) {
@@ -50,10 +57,11 @@ template <class F> int configure(sh_context *c, F f) {
 struct Buffer {
     string data;
     bool ok = true;
+    size_t cap = limit;
     static int write(void *opaque, const void *p, size_t n) noexcept {
         if (!opaque) return 0;
         auto &b = *static_cast<Buffer *>(opaque);
-        if (!b.ok || (!p && n) || n > limit - b.data.size()) return b.ok = false;
+        if (!b.ok || (!p && n) || b.data.size() > b.cap || n > b.cap - b.data.size()) return b.ok = false;
         try {
             if (n) b.data.append(static_cast<const char *>(p), n);
             return 1;
@@ -118,8 +126,15 @@ template <class F> void traverse(const Tree &tree, F fn, bool post = false) {
 sh_context *sh_new() {
     try {
         auto c = std::make_unique<sh_context>();
-        c->hooks[{SH_BLOCK, "Lua"}] = {nullptr, nullptr, "lua", ""};
-        c->hooks[{SH_BLOCK, "Tcl"}] = {nullptr, nullptr, "tcl", ""};
+        if (!sh_has_capability("language.c23")) {
+            c->language = "none";
+            c->preparer = "identity";
+            c->semanticProvider = "none";
+        }
+        if (sh_has_capability("script.lua"))
+            c->hooks[{SH_BLOCK, "Lua"}] = {nullptr, nullptr, "lua", ""};
+        if (sh_has_capability("script.tcl"))
+            c->hooks[{SH_BLOCK, "Tcl"}] = {nullptr, nullptr, "tcl", ""};
         return c.release();
     } catch (...) {
         return nullptr;
@@ -155,7 +170,9 @@ int sh_register(sh_context *c, sh_hook hook, const char *name, sh_handler fn, vo
     });
 }
 int sh_load_pragma(sh_context *c, const char *name, const char *path) {
+#if SHIBA30_ENABLE_NATIVE_PLUGINS
     return configure(c, [&] {
+        require(sh_policy_allows(c, SH_ALLOW_NATIVE), "native plugins denied by trust policy");
         require(name && *name && path && *path, "missing pragma name or library path");
         CallbackScope locked(*c);
         auto library = std::make_shared<tdyn::Library>(tdyn::Library::open(path));
@@ -164,6 +181,10 @@ int sh_load_pragma(sh_context *c, const char *name, const char *path) {
         c->hooks.insert_or_assign({SH_PRAGMA, name},
                                   Handler{handler, nullptr, {}, {}, std::move(library)});
     });
+#else
+    (void)name; (void)path;
+    return sh_fail(c, "native plugins unavailable in this build");
+#endif
 }
 int sh_script_hook(sh_context *c, sh_hook hook, const char *name, const char *engine,
                    const char *script) {
@@ -171,12 +192,18 @@ int sh_script_hook(sh_context *c, sh_hook hook, const char *name, const char *en
         require((inRange(hook, SH_DIRECTIVE, SH_SINK) || hook == SH_PREPARE || hook == SH_LEXER) && name && *name && engine && script &&
                     (string_view(engine) == "lua" || string_view(engine) == "tcl"),
                 "invalid script hook");
+        require(sh_policy_allows(c, SH_ALLOW_SCRIPTS), "scripts denied by trust policy");
+        require(sh_has_capability(string_view(engine) == "lua" ? "script.lua" : "script.tcl"),
+                "script engine unavailable in this build");
         CallbackScope locked(*c);
         c->hooks[{hook, name}] = {nullptr, nullptr, engine, script};
     });
 }
 int sh_lua_plugin(sh_context *c, const char *name, const char *path) {
     return configure(c, [&] {
+        require(sh_policy_allows(c, SH_ALLOW_NATIVE | SH_ALLOW_SCRIPTS), "Lua native plugins denied by trust policy");
+        require(sh_has_capability("native.plugins") && sh_has_capability("script.lua"),
+                "Lua native plugins unavailable in this build");
         require(name && *name && path && *path, "invalid Lua plugin");
         c->luaPlugins.insert_or_assign(name, path);
     });
@@ -188,7 +215,9 @@ int sh_add_pass(sh_context *c, sh_phase phase, sh_pass pass, void *user) {
     });
 }
 int sh_load_shard(sh_context *c, const char *path) {
+#if SHIBA30_ENABLE_NATIVE_PLUGINS
     return configure(c, [&] {
+        require(sh_policy_allows(c, SH_ALLOW_NATIVE), "native plugins denied by trust policy");
         require(path && *path, "missing shard library path");
         CallbackScope locked(*c);
         auto library = tdyn::Library::open(path);
@@ -217,6 +246,10 @@ int sh_load_shard(sh_context *c, const char *path) {
         c->shards.emplace(std::move(name), std::move(shard));
         c->passes.swap(passes);
     });
+#else
+    (void)path;
+    return sh_fail(c, "native plugins unavailable in this build");
+#endif
 }
 int sh_set_pipeline(sh_context *c, const char *s) {
     return configure(c, [&] { c->pipeline = s ? s : ""; });
@@ -224,6 +257,8 @@ int sh_set_pipeline(sh_context *c, const char *s) {
 int sh_set_language(sh_context *c, const char *s) {
     return configure(c, [&] {
         require(s && *s, "missing language");
+        require(string_view(s) != "c23" || sh_has_capability("language.c23"),
+                "C23 frontend unavailable in this build");
         c->language = s; c->invalidateSemantics();
     });
 }
@@ -231,8 +266,10 @@ const char *sh_language_selected(const sh_context *c) { return c ? c->language.c
 int sh_set_preparer(sh_context *c, const char *name) {
     return configure(c, [&] {
         require(name && *name, "missing preparation provider");
-        require(string_view(name) == "c23" || c->hooks.contains({SH_PREPARE, name}),
-                "unknown preparation provider");
+        require(string_view(name) != "c23" || sh_has_capability("language.c23"),
+                "C23 preprocessor unavailable in this build");
+        require(string_view(name) == "identity" || string_view(name) == "c23" ||
+                c->hooks.contains({SH_PREPARE, name}), "unknown preparation provider");
         c->preparer = name;
     });
 }
@@ -341,9 +378,9 @@ int sh_compile(sh_context *c, const void *data, size_t size, const char *file,
         c->path = std::move(path);
         c->repairRawMode = false;
         c->no_pp = opt.no_preprocess;
-        c->imports = opt.allow_import;
-        c->no_system = opt.no_system_includes;
-        c->no_scripts = opt.no_scripts;
+        c->imports = opt.allow_import && sh_policy_allows(c, SH_ALLOW_IMPORTS);
+        c->no_system = opt.no_system_includes || !sh_policy_allows(c, SH_ALLOW_IMPORTS);
+        c->no_scripts = opt.no_scripts || !sh_policy_allows(c, SH_ALLOW_SCRIPTS);
         c->run();
     });
 }
@@ -435,6 +472,7 @@ sh_id sh_add(sh_context *c, sh_tree t, const sh_node *n) {
     sh_id id = SH_NONE;
     if (c)
         c->protect([&] {
+            require(c->pipelineAllowsAstMutation(), "pipeline artifact is not mutable AST");
             require(!c->semanticPublishing && !c->diagnostics.notifying(), "semantic/diagnostic callback cannot mutate AST");
             auto node = copyNode(*c, t, n);
             id = c->trees[t].add(std::move(node));
@@ -444,6 +482,7 @@ sh_id sh_add(sh_context *c, sh_tree t, const sh_node *n) {
 }
 int sh_set_root(sh_context *c, sh_tree t, sh_id id) {
     return c && c->protect([&] {
+        require(c->pipelineAllowsAstMutation(), "pipeline artifact is not mutable AST");
         require(!c->semanticPublishing && !c->diagnostics.notifying(), "semantic/diagnostic callback cannot mutate AST");
         require(valid(t) && id < c->trees[t].nodes.size(), "invalid root");
         c->trees[t].root = id;
@@ -452,6 +491,7 @@ int sh_set_root(sh_context *c, sh_tree t, sh_id id) {
 }
 int sh_replace(sh_context *c, sh_id id, const sh_node *n) {
     return c && c->protect([&] {
+        require(c->pipelineAllowsAstMutation(), "pipeline artifact is not mutable AST");
         require(!c->semanticPublishing && !c->diagnostics.notifying(), "semantic/diagnostic callback cannot mutate AST");
         require(id < sh_count(c, SH_AST), "invalid rewrite id");
         auto updated = copyNode(*c, SH_AST, n);
@@ -468,28 +508,34 @@ int sh_rewrite(sh_context *c, sh_id id, const char *kind, const char *text) {
 }
 int sh_clear_ir(sh_context *c) {
     if (!c) return 0;
+    if (!c->pipelineAllowsIrMutation()) return sh_fail(c, "pipeline artifact is not mutable IR");
     c->ir.clear();
     c->edges.clear();
+    c->invalidateIRVerification();
     return 1;
 }
 sh_id sh_emit(sh_context *c, const sh_instruction *p) {
     sh_id id = SH_NONE;
     if (c)
         c->protect([&] {
+            require(c->pipelineAllowsIrMutation(), "pipeline artifact is not mutable IR");
             require(p && p->op && *p->op &&
                         (p->origin == SH_NONE || p->origin < sh_count(c, SH_AST)) &&
                         c->ir.size() < 2000000,
                     "invalid instruction");
             c->ir.push_back({p->op, p->text ? p->text : "", p->origin});
+            c->invalidateIRVerification();
             id = c->ir.size() - 1;
         });
     return id;
 }
 int sh_connect(sh_context *c, const sh_edge *p) {
     return c && c->protect([&] {
+        require(c->pipelineAllowsIrMutation(), "pipeline artifact is not mutable IR");
         require(p && p->from < c->ir.size() && p->to < c->ir.size() && p->relation && *p->relation,
                 "invalid IR edge");
         c->edges.push_back({p->from, p->to, p->relation});
+        c->invalidateIRVerification();
     });
 }
 size_t sh_instruction_count(const sh_context *c) {
@@ -540,7 +586,9 @@ string sh_context::script(const string &engine, const string &program, const str
                      this,
                      data.data(),
                      data.size()};
+    require(sh_policy_allows(this, SH_ALLOW_SCRIPTS), "scripts denied by trust policy");
     Buffer buf;
+    buf.cap = policy.output_bytes;
     char msg[1024] = {};
     auto fn = engine == "lua" ? sh_lua : sh_tcl;
     int ok = fn(program.c_str(), &d, Buffer::write, &buf, msg, sizeof msg);
@@ -557,7 +605,10 @@ string sh_context::invoke(sh_hook hook, const string &name, const string &arg, s
         return script(h.language, h.script.empty() && hook == SH_BLOCK ? string(bytes) : h.script,
                       arg, line, bytes);
     }
+    require(!h.library || sh_policy_allows(this, SH_ALLOW_NATIVE),
+            "native plugins denied by trust policy");
     Buffer b;
+    b.cap = policy.output_bytes;
     sh_request req{name.c_str(), arg.c_str(), bytes.data(), bytes.size(), line, Buffer::write, &b};
     check(h.fn(this, &req, h.user) && b.ok, "extension failed: " + name);
     return std::move(b.data);
@@ -648,6 +699,7 @@ void sh_context::parse() {
     validate();
 }
 void sh_context::passesFor(sh_phase phase) {
+    require(shards.empty() || sh_policy_allows(this, SH_ALLOW_NATIVE), "native shards denied by trust policy");
     for (auto [fn, user] : passes[phase]) {
         check(fn(this, user), "pipeline pass failed");
         validate();

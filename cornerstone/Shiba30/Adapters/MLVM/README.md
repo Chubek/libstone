@@ -94,3 +94,57 @@ closures, memory, or foreign calls. Custom flat operation schemas support
 such extensions only as explicit typed operation declarations, with no claim
 of executable semantics. Verification establishes declared structural
 contracts, not whole-program semantic equivalence.
+
+## Verification and admission policy
+
+A structurally verified MLVM module is **not** a proof that a source
+language's semantic rules all hold. The owning source snapshot carries the
+actual `sh_semantic_state` and translation revision observed at export.
+`verified_module::semantics_checked()` means that the selected model
+reported CHECKED, and is limited to that model's coverage. INCOMPLETE,
+NOT_RUN, INVALID and STALE are not CHECKED.
+
+By default, the profile `graph_adapter` rejects any status other than
+CHECKED **before invoking the lowerer**. For an inspection-only product,
+register the adapter with `export_policy::structural_only` explicitly. The
+standalone `export_mlvm`, `verify_mlvm_text`, `export_firestone` and
+`publish_graph` APIs retain structural-only compatibility and also accept a
+final `export_policy::checked` argument. Direct embedders requesting
+semantically admitted IR must use the checked policy. The manifest
+`frontend_ir.verification` defaults to `checked`; set `structural` only for
+intentionally unchecked inspection.
+
+Graph/linear serialization includes `semantic_status`, a decimal string
+`semantic_revision`, and `ir_verification` with `structural`, `contract`
+and `semantic_checked`. The real MLVM adapter annotates its operations with
+structured effects and provenance; a synthetically generated operation
+includes its explicit reason. A source operation includes its prepared
+byte range, logical location, and exact original-input interval when the
+source map supports one. There is no guessed edit location. Generic AST
+projection graphs have no asserted structural verification contract.
+Native IR or AST edits invalidate the verification mark; unverified graphs
+do not inherit the MLVM contract or stale effect metadata. The
+`shiba30_ir.h` C ABI is a trusted-adapter annotation surface: it is not itself
+an independent IR verifier.
+
+## Multi-block frontend IR without a backend
+
+The sibling header `<shiba30/frontend_cfg.hpp>` adds three separate contracts:
+
+- `verify_hir` validates ordered typed operations against explicit declared
+  signatures, value references, payload validators and effects. Each
+  operation retains source provenance.
+- `verify_cfg` verifies actual Firestone LibIR basic blocks and terminators
+  plus complete per-instruction effect/origin annotations. This is structural
+  CFG verification, not typed SSA verification.
+- `verify_ssa` runs Firestone's actual typed SSA verifier, including
+  definition uniqueness, predecessor/phi coverage and value dominance.
+  These artifacts support multiple blocks, branches, loops, and phi nodes;
+  they do not depend on unsupported MLVM region syntax. The current MLVM
+  exporter remains flat and rejects regions and successors.
+
+These new APIs default to CHECKED admission; all allow explicit
+`structural_only` inspection. They return immutable graph/provenance
+artifacts and require a language-specific lowering from an AST or earlier
+HIR. They do not prove that the lowering preserves all program behavior,
+invent type rules, execute the operations, or emit machine code.

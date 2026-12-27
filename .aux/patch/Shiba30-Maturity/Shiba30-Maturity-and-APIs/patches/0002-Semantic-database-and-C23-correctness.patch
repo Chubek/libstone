@@ -1,0 +1,1780 @@
+From 4d2f9bce12ea1cd86301bb82a6c014e5e7e32ce8 Mon Sep 17 00:00:00 2001
+From: Shiba30 SDK <shiba30@example.invalid>
+Date: Sun, 27 Dec 2026 08:52:14 +0200
+Subject: [PATCH 02/10] Correct C23 constraints and add a language-neutral
+ semantic model SDK
+
+---
+ cornerstone/Shiba30/CMakeLists.txt            |   1 +
+ .../SDK/include/shiba30/semantic_database.hpp | 664 ++++++++++++++++++
+ cornerstone/Shiba30/Semantic/CMakeLists.txt   |  38 +
+ cornerstone/Shiba30/Semantic/README.md        | 130 ++++
+ .../Shiba30/include/shiba30_semantic.h        |  12 +
+ cornerstone/Shiba30/src/repair.cpp            |   1 +
+ cornerstone/Shiba30/src/semantic.cpp          |  18 +
+ .../Shiba30/src/semantic_constants.cpp        |  53 ++
+ cornerstone/Shiba30/src/semantic_control.cpp  |   4 +
+ cornerstone/Shiba30/src/semantic_facts.hpp    |  14 +
+ cornerstone/Shiba30/src/semantic_types.cpp    | 231 +++++-
+ cornerstone/Shiba30/tests/c23_differential.py |  27 +
+ cornerstone/Shiba30/tests/c23_firestone.cpp   |  38 +
+ .../Shiba30/tests/semantic_database.cpp       | 169 +++++
+ 14 files changed, 1381 insertions(+), 19 deletions(-)
+ create mode 100644 cornerstone/Shiba30/SDK/include/shiba30/semantic_database.hpp
+ create mode 100644 cornerstone/Shiba30/Semantic/CMakeLists.txt
+ create mode 100644 cornerstone/Shiba30/Semantic/README.md
+ create mode 100644 cornerstone/Shiba30/tests/semantic_database.cpp
+
+diff --git a/cornerstone/Shiba30/CMakeLists.txt b/cornerstone/Shiba30/CMakeLists.txt
+index 68347ea7655be9ad210c7428be5544e07f7f9e61..daf21a01a1e8eed5fd97064e907809f2368c85d4 100644
+--- a/cornerstone/Shiba30/CMakeLists.txt
++++ b/cornerstone/Shiba30/CMakeLists.txt
+@@ -250,6 +250,7 @@ function(shiba30_add_frontend_components)
+     set(SHIBA30_BUILD_TESTS OFF)
+   endif()
+   add_subdirectory(SDK)
++  add_subdirectory(Semantic)
+   add_subdirectory(Providers)
+   add_subdirectory(Adapters)
+   add_subdirectory(Extensions)
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/semantic_database.hpp b/cornerstone/Shiba30/SDK/include/shiba30/semantic_database.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..2efd68daca41643ef97d0cf1dfb9a0e53602005d
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/include/shiba30/semantic_database.hpp
+@@ -0,0 +1,664 @@
++#pragma once
++#include <shiba30.h>
++#include <shiba30_semantic.h>
++#include <libsema/ConversionCheck.hpp>
++#include <libsema/SymbolTable.hpp>
++#include <libtype/TypeUniverse.hpp>
++#include <libtype/Unification.hpp>
++#include <cstdint>
++#include <Weighstone/CCINT/IntegerSemantics.hpp>
++#include <algorithm>
++#include <functional>
++#include <map>
++#include <memory>
++#include <optional>
++#include <set>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++// The generic database is a provider SDK, not a second language standard.
++// Profile authors define their own constructors, conversions, effects and
++// ownership rules. Only explicit obligations and registered stages can
++// justify a CHECKED status.
++namespace shiba30::semantics {
++namespace fs = firestone;
++namespace cc = weighstone::ccint;
++using type_id = std::size_t;
++using symbol_id = std::size_t;
++using scope_id = fs::sema::ScopeId;
++using obligation_id = std::size_t;
++inline constexpr std::size_t none = fs::ir::invalid_id;
++
++enum class verdict { satisfied, violated, unknown };
++struct evidence {
++    verdict result = verdict::unknown;
++    std::string explanation;
++};
++enum class ownership { unknown, value, owned, shared, borrowed, moved };
++
++struct limits {
++    std::size_t nodes = 200000, types = 4096, symbols = 100000, scopes = 100000;
++    std::size_t obligations = 100000, constructors = 1024, conversions = 65536;
++    std::size_t overloads_per_name = 1024, visible_per_node = 256;
++    std::size_t max_stage_count = 128, visible_total = 1000000;
++};
++
++struct ast_node {
++    std::string kind, text;
++    std::size_t begin, end;
++    std::vector<sh_id> children;
++};
++
++// Constructor identity, arguments, and attributes are language-semantic
++// information. A LibType projection, when present, is only a structural
++// representation. Signless projections never erase distinct nominal types.
++struct type_descriptor {
++    std::string constructor, spelling;
++    std::vector<type_id> arguments;
++    std::map<std::string,std::string> attributes;
++    std::optional<fs::type::Type> structural;
++    std::optional<cc::IntegerSemantics> integer;
++    // The profile explicitly opts in to LibSema scalar conversion policy for
++    // this type. Distinct descriptors with equal scalar projections do not
++    // become implicitly convertible by virtue of that projection.
++    bool scalar_conversions = false;
++    friend bool operator==(const type_descriptor&, const type_descriptor&) = default;
++};
++struct type_constructor {
++    std::string name;
++    std::size_t minimum_arguments = 0, maximum_arguments = 0;
++    std::function<void(const type_descriptor&)> validate;
++};
++struct type_record {
++    type_descriptor descriptor;
++    std::optional<fs::type::TypeId> structural_id;
++};
++
++struct callable {
++    std::vector<type_id> parameters;
++    bool variadic = false;
++    friend bool operator==(const callable&, const callable&) = default;
++};
++struct symbol_descriptor {
++    std::string name_space, name;
++    type_id type = none;
++    sh_id declaration = SH_NONE;
++    bool mutable_value = false;
++    std::optional<callable> signature;
++    std::set<std::string> effects;
++    ownership lifetime = ownership::unknown;
++};
++struct symbol_record {
++    scope_id scope;
++    symbol_descriptor descriptor;
++};
++enum class overload_status { no_match, unique, ambiguous };
++struct overload_result {
++    overload_status status = overload_status::no_match;
++    std::optional<symbol_id> selected;
++    std::vector<symbol_id> best;
++};
++struct shape_unification {
++    evidence conclusion;
++    std::optional<fs::type::TypeSubstitution> substitution;
++};
++
++struct obligation {
++    sh_id origin;
++    std::string code, message;
++    evidence proof;
++    bool resolved = false;
++};
++struct stage_report {
++    std::string name;
++    evidence conclusion;
++};
++
++class database {
++    std::map<sh_id, ast_node> ast_;
++    sh_id root_;
++    std::uint64_t revision_;
++    limits limits_;
++    fs::type::TypeUniverse universe_;
++    std::map<std::string, type_constructor, std::less<>> constructors_;
++    std::vector<type_record> types_;
++    // LibSema resolves lexical scope and hiding. Its entry points identify
++    // an overload group; the group's richer semantic records live here.
++    fs::sema::SymbolTable names_;
++    std::size_t scope_count_ = 1;
++    struct group { scope_id scope; std::vector<symbol_id> symbols; };
++    std::vector<group> groups_;
++    std::vector<symbol_record> symbols_;
++    struct conversion_rule { unsigned cost; bool explicit_only; };
++    std::map<std::pair<type_id,type_id>,conversion_rule> conversions_;
++    std::map<sh_id, type_id> typing_;
++    std::map<sh_id, symbol_id> binding_;
++    std::map<sh_id, scope_id> node_scopes_;
++    std::map<sh_id, std::set<std::string>> visible_;
++    std::map<sh_id, std::set<std::string>> effects_;
++    std::map<sh_id, ownership> ownership_;
++    std::vector<obligation> obligations_;
++    std::vector<stage_report> stages_;
++    bool truncated_visibility_ = false;
++    std::size_t visible_count_ = 0;
++    const sh_context* original_context_;
++    static void check(bool valid, const char* message) {
++        if (!valid) throw std::invalid_argument(message);
++    }
++    static void room(std::size_t size, std::size_t cap, const char* message) {
++        if (size >= cap) throw std::length_error(message);
++    }
++    static void text(std::string_view value, bool empty = false) {
++        check((empty || !value.empty()) && value.size() <= 65536 &&
++              value.find('\0') == value.npos, "invalid semantic text");
++    }
++    static std::string key(std::string_view ns, std::string_view name) {
++        text(ns, true); text(name);
++        return std::to_string(ns.size()) + ":" + std::string(ns) + std::string(name);
++    }
++    void require_node(sh_id node) const {
++        check(ast_.contains(node), "semantic fact refers to an unreachable AST node");
++    }
++    static void valid_evidence(const evidence& proof) {
++        check(proof.result == verdict::satisfied || proof.result == verdict::violated ||
++              proof.result == verdict::unknown, "invalid semantic verdict");
++        text(proof.explanation);
++    }
++    void valid_type(type_id id) const { check(id < types_.size(), "unknown semantic type"); }
++    void valid_scope(scope_id id) const { check(id < scope_count_, "unknown lexical scope"); }
++    static void structural_limits(const fs::type::Type& type) {
++        std::vector<std::pair<const fs::type::Type*,unsigned>> work{{&type,1}};
++        std::size_t count=0;
++        while(!work.empty()){
++            auto [node,depth]=work.back();work.pop_back();
++            check(++count<=4096 && depth<=64,"semantic structural type limit");
++            check(node->parts.size()<=4096-count && work.size()<=4096-count-node->parts.size(),
++                  "semantic structural type limit");
++            for(const auto& part:node->parts) work.emplace_back(&part,depth+1);
++        }
++    }
++    static std::optional<fs::ir::Type> scalar(const type_descriptor& t) {
++        if (!t.scalar_conversions || !t.structural || t.structural->kind != fs::type::Kind::Atomic)
++            return {};
++        return t.structural->scalar;
++    }
++
++  public:
++    explicit database(const sh_context* ctx, limits caps = {})
++        : root_(ctx ? sh_root(ctx,SH_AST) : SH_NONE),
++          revision_(ctx ? sh_semantic_revision(ctx) : 0), limits_(caps), original_context_(ctx) {
++        check(ctx && root_ != SH_NONE, "semantic DB requires a rooted AST");
++        check(caps.nodes && caps.types && caps.symbols && caps.scopes && caps.obligations &&
++              caps.constructors && caps.conversions && caps.overloads_per_name && caps.visible_per_node &&
++              caps.max_stage_count && caps.visible_total, "semantic limits must be positive");
++        std::size_t source_size = 0;
++        sh_source(ctx, &source_size);
++        std::vector<sh_id> pending{root_};
++        while (!pending.empty()) {
++            auto id = pending.back();
++            pending.pop_back();
++            room(ast_.size(), caps.nodes, "semantic AST node limit");
++            check(!ast_.contains(id), "semantic AST cannot be shared or cyclic");
++            sh_node node{};
++            check(sh_get(ctx, SH_AST, id, &node) && node.kind && node.text &&
++                  node.begin <= node.end && node.end <= source_size &&
++                  (!node.count || node.children), "malformed semantic AST node");
++            check(node.count <= caps.nodes - ast_.size() &&
++                  pending.size() <= caps.nodes - ast_.size() - node.count,
++                  "semantic AST child limit");
++            ast_node owned{node.kind,node.text,node.begin,node.end,{}};
++            if (node.count) {
++                owned.children.assign(node.children, node.children + node.count);
++                pending.insert(pending.end(), owned.children.rbegin(),owned.children.rend());
++            }
++            ast_.emplace(id,std::move(owned));
++        }
++    }
++
++    sh_id root() const noexcept { return root_; }
++    std::uint64_t revision() const noexcept { return revision_; }
++    const auto& nodes() const noexcept { return ast_; }
++    const ast_node& node(sh_id id) const { return ast_.at(id); }
++    const auto& type_universe() const noexcept { return universe_; }
++    const type_record& type(type_id id) const { return types_.at(id); }
++    const symbol_record& symbol(symbol_id id) const { return symbols_.at(id); }
++    const auto& obligations() const noexcept { return obligations_; }
++    const auto& stages() const noexcept { return stages_; }
++
++    void register_constructor(type_constructor schema) {
++        text(schema.name);
++        check(schema.minimum_arguments <= schema.maximum_arguments &&
++              schema.maximum_arguments <= 1024, "invalid semantic constructor arity");
++        room(constructors_.size(), limits_.constructors, "semantic constructor limit");
++        auto name = schema.name;
++        check(constructors_.emplace(std::move(name),std::move(schema)).second,
++              "duplicate semantic constructor");
++    }
++    type_id intern(type_descriptor descriptor) {
++        text(descriptor.constructor); text(descriptor.spelling);
++        auto schema = constructors_.find(descriptor.constructor);
++        check(schema != constructors_.end(), "unregistered semantic type constructor");
++        check(descriptor.arguments.size() >= schema->second.minimum_arguments &&
++              descriptor.arguments.size() <= schema->second.maximum_arguments,
++              "wrong semantic constructor arity");
++        for (auto arg : descriptor.arguments) valid_type(arg);
++        check(descriptor.attributes.size() <= 128, "semantic type attribute limit");
++        for (const auto& [name,value] : descriptor.attributes) { text(name); text(value,true); }
++        if (descriptor.integer) {
++            check(descriptor.integer->width && descriptor.integer->width <= 4096,
++                  "semantic integer width limit");
++            check(descriptor.integer->signedness==cc::Signedness::signed_integer ||
++                  descriptor.integer->signedness==cc::Signedness::unsigned_integer,
++                  "invalid semantic integer signedness");
++            check(descriptor.integer->overflow>=cc::OverflowMode::wrapping &&
++                  descriptor.integer->overflow<=cc::OverflowMode::poison &&
++                  descriptor.integer->exceptional>=cc::ExceptionalMode::trapping &&
++                  descriptor.integer->exceptional<=cc::ExceptionalMode::poison &&
++                  descriptor.integer->shifts>=cc::ShiftMode::invalid &&
++                  descriptor.integer->shifts<=cc::ShiftMode::modulo_width,
++                  "invalid semantic integer policies");
++            if (descriptor.structural) {
++                check(descriptor.structural->kind == fs::type::Kind::Atomic &&
++                      descriptor.structural->scalar.kind == fs::ir::TypeKind::Integer &&
++                      descriptor.structural->scalar.bits == descriptor.integer->width,
++                      "integer policy disagrees with structural type");
++            }
++        }
++        if (descriptor.scalar_conversions)
++            check(scalar(descriptor).has_value(), "scalar conversion policy requires atomic representation");
++        if (descriptor.structural) {
++            structural_limits(*descriptor.structural);
++            fs::type::validate(*descriptor.structural,true);
++        }
++        if (schema->second.validate) schema->second.validate(descriptor);
++        for (type_id i = 0; i < types_.size(); ++i)
++            if (types_[i].descriptor == descriptor) return i;
++        room(types_.size(),limits_.types,"semantic type limit");
++        std::optional<fs::type::TypeId> shape;
++        if (descriptor.structural) shape = universe_.intern(*descriptor.structural);
++        types_.push_back({std::move(descriptor),shape});
++        return types_.size()-1;
++    }
++
++    scope_id root_scope() const noexcept { return names_.root(); }
++    scope_id new_scope(scope_id parent) {
++        valid_scope(parent);
++        room(scope_count_, limits_.scopes,"semantic scope limit");
++        auto id = names_.child(parent);
++        ++scope_count_;
++        return id;
++    }
++    symbol_id declare(scope_id scope, symbol_descriptor descriptor) {
++        valid_scope(scope); valid_type(descriptor.type); require_node(descriptor.declaration);
++        if (descriptor.signature) {
++            check(descriptor.signature->parameters.size() <= 1024, "callable parameter limit");
++            for (auto type : descriptor.signature->parameters) valid_type(type);
++        }
++        for (const auto& effect : descriptor.effects) text(effect);
++        room(symbols_.size(),limits_.symbols,"semantic symbol limit");
++        auto index = key(descriptor.name_space,descriptor.name);
++        auto local = names_.lookup_local(scope,index);
++        std::size_t group_id;
++        if (local) {
++            group_id = local->declaration;
++            auto& g = groups_.at(group_id);
++            room(g.symbols.size(),limits_.overloads_per_name,"semantic overload limit");
++            check(descriptor.signature.has_value(),"duplicate non-callable symbol");
++            for (auto id : g.symbols) {
++                const auto& other = symbols_.at(id).descriptor;
++                check(other.signature.has_value(),"callable conflicts with ordinary symbol");
++                check(other.signature != descriptor.signature,"duplicate overload signature");
++                check(other.declaration != descriptor.declaration,"duplicate overload declaration");
++            }
++        } else {
++            // The LibSema entry is an index, not the symbol's representation.
++            group_id = groups_.size();
++            groups_.push_back({scope,{}});
++            names_.declare(scope, {index, fs::ir::Type::pointer("shiba.semantic.group"), false, group_id});
++        }
++        auto id = symbols_.size();
++        symbols_.push_back({scope,std::move(descriptor)});
++        groups_.at(group_id).symbols.push_back(id);
++        return id;
++    }
++
++    std::vector<symbol_id> lookup(scope_id scope,std::string_view name_space,std::string_view name) const {
++        valid_scope(scope);
++        if (auto* entry = names_.lookup(scope,key(name_space,name)))
++            return groups_.at(entry->declaration).symbols;
++        return {};
++    }
++    void set_scope(sh_id node,scope_id scope) {
++        require_node(node); valid_scope(scope);
++        auto [it,inserted]=node_scopes_.emplace(node,scope);
++        check(inserted || it->second==scope,"conflicting semantic scope facts");
++    }
++    std::optional<scope_id> scope_of(sh_id node) const {
++        require_node(node); auto it=node_scopes_.find(node);
++        return it==node_scopes_.end()?std::optional<scope_id>{}:it->second;
++    }
++    void assign_type(sh_id node,type_id id) {
++        require_node(node); valid_type(id);
++        auto [it,inserted]=typing_.emplace(node,id);
++        check(inserted || it->second==id,"conflicting semantic type facts");
++    }
++    std::optional<type_id> type_of(sh_id node) const {
++        require_node(node); auto it=typing_.find(node);
++        return it==typing_.end()?std::optional<type_id>{}:it->second;
++    }
++    void bind(sh_id reference,symbol_id id) {
++        require_node(reference); (void)symbols_.at(id);
++        auto [it,inserted]=binding_.emplace(reference,id);
++        check(inserted || it->second==id,"conflicting semantic binding");
++    }
++    std::optional<symbol_id> binding(sh_id reference) const {
++        require_node(reference); auto it=binding_.find(reference);
++        return it==binding_.end()?std::optional<symbol_id>{}:it->second;
++    }
++    void expose_visible(sh_id node,scope_id scope,std::string_view name_space) {
++        require_node(node); valid_scope(scope); text(name_space,true);
++        auto& visible = visible_[node];
++        if (visible_count_ == limits_.visible_total) { truncated_visibility_=true; return; }
++        for (const auto& entry : names_.visible(scope)) {
++            const auto& group = groups_.at(entry.declaration);
++            const auto& descriptor = symbols_.at(group.symbols.front()).descriptor;
++            if (descriptor.name_space != name_space || visible.contains(descriptor.name)) continue;
++            if (visible.size() == limits_.visible_per_node || visible_count_ == limits_.visible_total) {
++                truncated_visibility_=true; break;
++            }
++            visible.insert(descriptor.name); ++visible_count_;
++        }
++    }
++
++    // Conversions are directional, direct, and ranked by profile policy;
++    // no transitive closure is presumed (chaining can change language meaning).
++    void add_conversion(type_id from,type_id to,unsigned cost = 1,bool explicit_only = false) {
++        valid_type(from); valid_type(to);
++        check(from != to && cost && cost < 1000000, "invalid semantic conversion cost");
++        room(conversions_.size(),limits_.conversions,"semantic conversion limit");
++        check(conversions_.emplace(std::pair{from,to},conversion_rule{cost,explicit_only}).second,
++              "duplicate semantic conversion");
++    }
++    std::optional<unsigned> conversion(type_id from,type_id to,bool explicit_conversion=false) const {
++        valid_type(from); valid_type(to);
++        if (from==to) return 0u;
++        if (auto it=conversions_.find({from,to}); it!=conversions_.end()) {
++            if (it->second.explicit_only && !explicit_conversion) return {};
++            return it->second.cost;
++        }
++        const auto& a=type(from).descriptor;
++        const auto& b=type(to).descriptor;
++        auto sa=scalar(a), sb=scalar(b);
++        if (!sa || !sb || *sa==*sb) return {}; // distinct nominal identities
++        if (bool(a.integer)!=bool(b.integer) ||
++            (a.integer && a.integer->signedness!=b.integer->signedness)) return {};
++        auto rank=fs::sema::classify_conversion(*sa,*sb);
++        if (!fs::sema::conversion_allowed(rank,explicit_conversion)) return {};
++        return rank==fs::sema::ConversionRank::Widening?1u:2u;
++    }
++    // A structural equation is explicitly separate from the language's
++    // nominal type equality. Return the actual LibType substitution; the
++    // profile decides whether a structural solution is sufficient evidence.
++    shape_unification unify_shapes(type_id lhs,type_id rhs) const {
++        valid_type(lhs); valid_type(rhs);
++        const auto& a=type(lhs).descriptor.structural;
++        const auto& b=type(rhs).descriptor.structural;
++        if(!a || !b) return {{verdict::unknown,"type has no structural projection"},{}};
++        auto solution=fs::type::unify(*a,*b);
++        if(!solution) return {{verdict::violated,"LibType structural equation has no solution"},{}};
++        return {{verdict::satisfied,"LibType structural equation solved"},std::move(solution)};
++    }
++    overload_result resolve_overload(scope_id scope,std::string_view name_space,std::string_view name,
++                                     const std::vector<type_id>& arguments) const {
++        check(arguments.size()<=1024,"overload argument limit");
++        for (auto type:arguments) valid_type(type);
++        struct match { symbol_id id; std::vector<unsigned> costs; bool variadic; };
++        std::vector<match> matches;
++        for (auto id : lookup(scope,name_space,name)) {
++            const auto& sig=symbol(id).descriptor.signature;
++            if (!sig || arguments.size()<sig->parameters.size() ||
++                (!sig->variadic && arguments.size()!=sig->parameters.size())) continue;
++            match m{id,{},sig->variadic};
++            bool valid=true;
++            for (std::size_t i=0;i<arguments.size();++i) {
++                if (i>=sig->parameters.size()) m.costs.push_back(1000000);
++                else if (auto cost=conversion(arguments[i],sig->parameters[i])) m.costs.push_back(*cost);
++                else { valid=false; break; }
++            }
++            if (valid) matches.push_back(std::move(m));
++        }
++        auto better=[](const match& a,const match& b) {
++            bool strict=false;
++            for (std::size_t i=0;i<a.costs.size();++i) {
++                if (a.costs[i]>b.costs[i]) return false;
++                strict |= a.costs[i]<b.costs[i];
++            }
++            return strict || (!a.variadic && b.variadic);
++        };
++        overload_result out;
++        for (const auto& m : matches) {
++            if (std::none_of(matches.begin(),matches.end(),[&](const auto& n){
++                return n.id!=m.id && better(n,m);
++            })) out.best.push_back(m.id);
++        }
++        if (out.best.size()==1) { out.status=overload_status::unique; out.selected=out.best[0]; }
++        else if (!out.best.empty()) out.status=overload_status::ambiguous;
++        return out;
++    }
++
++    void assign_effects(sh_id node,std::set<std::string> effects) {
++        require_node(node); check(effects.size()<=1024,"semantic effect limit");
++        for (const auto& effect : effects) text(effect);
++        auto it=effects_.find(node);
++        check(it==effects_.end() || it->second==effects,"conflicting effect facts");
++        effects_.insert_or_assign(node,std::move(effects));
++    }
++    std::optional<std::set<std::string>> effects_of(sh_id node) const {
++        require_node(node);
++        if (auto it=effects_.find(node);it!=effects_.end()) return it->second;
++        return {};
++    }
++    void assign_ownership(sh_id node,ownership value) {
++        require_node(node);
++        check(value>=ownership::unknown && value<=ownership::moved,"invalid ownership status");
++        auto [it,inserted]=ownership_.emplace(node,value);
++        check(inserted || it->second==value,"conflicting ownership facts");
++    }
++    ownership ownership_of(sh_id node) const {
++        require_node(node); auto it=ownership_.find(node);
++        return it==ownership_.end()?ownership::unknown:it->second;
++    }
++
++    obligation_id require(sh_id origin,std::string code,std::string message) {
++        if (origin!=SH_NONE) require_node(origin);
++        text(code); text(message);
++        room(obligations_.size(),limits_.obligations,"semantic obligation limit");
++        obligations_.push_back({origin,std::move(code),std::move(message),{},false});
++        return obligations_.size()-1;
++    }
++    void discharge(obligation_id id,evidence proof) {
++        valid_evidence(proof);
++        auto& obligation=obligations_.at(id);
++        check(!obligation.resolved,"obligation was already resolved");
++        obligation.proof=std::move(proof); obligation.resolved=true;
++    }
++    evidence conversion_evidence(type_id from,type_id to,bool explicit_conversion=false) const {
++        if (conversion(from,to,explicit_conversion)) return {verdict::satisfied,"registered or permitted scalar conversion"};
++        return {verdict::violated,"no conversion under selected semantic conversion policy"};
++    }
++    evidence effect_evidence(sh_id node,const std::set<std::string>& allowed) const {
++        auto actual=effects_of(node);
++        if (!actual) return {verdict::unknown,"effects not published"};
++        if (std::includes(allowed.begin(),allowed.end(),actual->begin(),actual->end()))
++            return {verdict::satisfied,"all explicit effects are permitted"};
++        return {verdict::violated,"effect set exceeds declared capability"};
++    }
++    evidence ownership_evidence(sh_id node,const std::set<ownership>& allowed) const {
++        auto actual=ownership_of(node);
++        if (actual==ownership::unknown) return {verdict::unknown,"ownership not established"};
++        if (allowed.contains(actual)) return {verdict::satisfied,"ownership state permitted by rule"};
++        return {verdict::violated,"ownership state forbidden by rule"};
++    }
++
++    cc::IntegerResult evaluate_integer(type_id id,cc::IntOp op,const cc::BigInt& a,
++                                       const std::optional<cc::BigInt>& b={}) const {
++        const auto& policy=type(id).descriptor.integer;
++        if (!policy) return {}; // no integer semantics supplied for this type
++        // Never silently truncate a literal before the checked operation.
++        check(policy->fits(a) && (!b || policy->fits(*b)),"integer operand outside declared domain");
++        if (b && (op==cc::IntOp::shl || op==cc::IntOp::lshr || op==cc::IntOp::ashr))
++            return cc::integer_shift(*policy,op,cc::BitVector(policy->width,a),*b);
++        std::optional<cc::BitVector> rhs;
++        if (b) rhs.emplace(policy->width,*b);
++        return cc::evaluate_integer(*policy,op,cc::BitVector(policy->width,a),rhs);
++    }
++    static evidence integer_evidence(const cc::IntegerResult& result) {
++        if (result.defined()) return {verdict::satisfied,"Weighstone integer operation is defined under selected model"};
++        if (result.status==cc::IntStatus::unknown) return {verdict::unknown,"integer model unavailable"};
++        return {verdict::violated,"Weighstone integer operation is exceptional under selected model"};
++    }
++
++    void record_stage(std::string name,evidence result) {
++        text(name); valid_evidence(result);
++        room(stages_.size(),limits_.max_stage_count,"semantic stage limit");
++        check(std::none_of(stages_.begin(),stages_.end(),[&](const auto& s){return s.name==name;}),
++              "duplicate semantic stage result");
++        stages_.push_back({std::move(name),std::move(result)});
++    }
++    sh_semantic_state status() const {
++        bool incomplete = stages_.empty() || truncated_visibility_;
++        for (const auto& s : stages_) {
++            if (s.conclusion.result==verdict::violated) return SH_SEMANTIC_INVALID;
++            incomplete |= s.conclusion.result==verdict::unknown;
++        }
++        for (const auto& o : obligations_) {
++            if (o.resolved && o.proof.result==verdict::violated) return SH_SEMANTIC_INVALID;
++            incomplete |= !o.resolved || o.proof.result==verdict::unknown;
++        }
++        return incomplete?SH_SEMANTIC_INCOMPLETE:SH_SEMANTIC_CHECKED;
++    }
++    // Project the richer DB to the existing C ABI. Full semantic facts and
++    // proof/evidence remain in the provider's immutable retained DB. No IR
++    // shape is advertised as the language's type identity.
++    void publish(sh_context* ctx) const {
++        check(ctx==original_context_ && sh_semantic_revision(ctx)==revision_,
++              "semantic DB belongs to a different or stale translation");
++        for (const auto& [node,id]:typing_) {
++            const auto& t=type(id).descriptor;
++            sh_semantic_type projection{t.spelling.c_str(),0,0,0,0,0};
++            if (t.integer) projection.is_unsigned=t.integer->signedness==cc::Signedness::unsigned_integer;
++            check(sh_semantic_publish_type(ctx,node,&projection),"semantic type publication failed");
++        }
++        for (const auto& [node,id]:binding_)
++            check(sh_semantic_publish_declaration(ctx,node,symbol(id).descriptor.declaration),
++                  "semantic binding publication failed");
++        for (const auto& [node,names]:visible_)
++            for (const auto& name:names)
++                check(sh_semantic_publish_visible(ctx,node,name.c_str()),"semantic visibility publication failed");
++        for (const auto& stage:stages_)
++            if (stage.conclusion.result==verdict::violated)
++                check(sh_semantic_emit(ctx,SH_NONE,"shiba.semantic.stage",
++                      (stage.name+": "+stage.conclusion.explanation).c_str(),0),"semantic stage diagnostic failed");
++        for (const auto& o:obligations_)
++            if (o.resolved && o.proof.result==verdict::violated)
++                check(sh_semantic_emit(ctx,o.origin,o.code.c_str(),
++                      (o.message+": "+o.proof.explanation).c_str(),0),"semantic obligation diagnostic failed");
++    }
++};
++
++// Own one provider per context. Dependency-ordered, programmable, first-class
++// semantic passes build a fresh database for each semantic revision. An unknown
++// prerequisite makes a dependent stage unknown instead of allowing an
++// unchecked downstream assertion. A violated prerequisite likewise skips it.
++class model {
++  public:
++    using run_stage = std::function<evidence(database&)>;
++    struct stage { std::string name; std::vector<std::string> requires_stages; run_stage run; };
++  private:
++    std::string name_;
++    limits caps_;
++    std::vector<stage> stages_;
++    std::vector<std::size_t> order_;
++    std::unique_ptr<database> latest_;
++    sh_context* installed_ = nullptr;
++    void resolve() {
++        if (stages_.empty()) throw std::invalid_argument("semantic model has no stages");
++        order_.clear();
++        std::map<std::string,std::size_t,std::less<>> names;
++        for (std::size_t i=0;i<stages_.size();++i) names.emplace(stages_[i].name,i);
++        std::vector<unsigned> marks(stages_.size(),0);
++        auto visit=[&](auto&& self,std::size_t i)->void {
++            if (marks[i]==1) throw std::invalid_argument("semantic stage dependency cycle");
++            if (marks[i]==2) return;
++            marks[i]=1;
++            for (const auto& dep:stages_[i].requires_stages) {
++                auto p=names.find(dep);
++                if (p==names.end()) throw std::invalid_argument("unknown semantic stage dependency: "+dep);
++                self(self,p->second);
++            }
++            marks[i]=2; order_.push_back(i);
++        };
++        for (std::size_t i=0;i<stages_.size();++i) visit(visit,i);
++    }
++    static sh_semantic_state invoke(sh_context* ctx,void* raw) noexcept {
++        auto& self=*static_cast<model*>(raw);
++        self.latest_.reset();
++        try {
++            auto db=std::make_unique<database>(ctx,self.caps_);
++            std::map<std::string,verdict,std::less<>> results;
++            for (auto i:self.order_) {
++                const auto& s=self.stages_[i];
++                bool ready=std::all_of(s.requires_stages.begin(),s.requires_stages.end(),
++                    [&](const auto& dep){return results.at(dep)==verdict::satisfied;});
++                auto conclusion=ready?s.run(*db):evidence{verdict::unknown,"prerequisite stage not satisfied"};
++                results.emplace(s.name,conclusion.result);
++                db->record_stage(s.name,std::move(conclusion));
++            }
++            db->publish(ctx);
++            auto status=db->status();
++            self.latest_=std::move(db);
++            return status;
++        } catch (const std::exception& e) { sh_fail(ctx,e.what()); }
++        catch (...) { sh_fail(ctx,"semantic model stage failed"); }
++        return SH_SEMANTIC_INVALID;
++    }
++  public:
++    explicit model(std::string name,limits caps={}) : name_(std::move(name)),caps_(caps) {
++        if (name_.empty() || name_.size()>256 || name_.find('\0')!=name_.npos)
++            throw std::invalid_argument("invalid semantic model name");
++        if (!caps_.max_stage_count || caps_.max_stage_count>1024)
++            throw std::invalid_argument("semantic model stage count outside 1..1024");
++    }
++    model(const model&)=delete;
++    model& operator=(const model&)=delete;
++    model(model&&)=delete;
++    model& operator=(model&&)=delete;
++    void add_stage(stage s) {
++        if (installed_ || s.name.empty() || !s.run || s.name.find('\0')!=s.name.npos ||
++            stages_.size()>=caps_.max_stage_count ||
++            std::any_of(stages_.begin(),stages_.end(),[&](const auto& other){return other.name==s.name;}))
++            throw std::invalid_argument("invalid or duplicate semantic model stage");
++        std::set<std::string> dependencies;
++        for (const auto& dep:s.requires_stages)
++            if (dep.empty() || dep.size()>256 || dep.find('\0')!=dep.npos || !dependencies.insert(dep).second)
++                throw std::invalid_argument("invalid or duplicate semantic model stage dependency");
++        if (s.name.size()>256 || dependencies.size()>caps_.max_stage_count)
++            throw std::invalid_argument("semantic model stage descriptor limit");
++        stages_.push_back(std::move(s));
++    }
++    bool install(sh_context* ctx) {
++        if (!ctx || installed_) return false;
++        resolve();
++        if (!sh_semantic_register(ctx,name_.c_str(),invoke,this)) return false;
++        installed_=ctx; // even a failed selection leaves a registered borrowed callback
++        return sh_semantic_select(ctx,name_.c_str())!=0;
++    }
++    const database* last_result(const sh_context* ctx) const noexcept {
++        return ctx && ctx==installed_ && latest_ && latest_->revision()==sh_semantic_revision(ctx) ?
++            latest_.get():nullptr;
++    }
++};
++} // namespace shiba30::semantics
+diff --git a/cornerstone/Shiba30/Semantic/CMakeLists.txt b/cornerstone/Shiba30/Semantic/CMakeLists.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..b260245c40e5186668ecb5c24810da6c1d18fc6a
+--- /dev/null
++++ b/cornerstone/Shiba30/Semantic/CMakeLists.txt
+@@ -0,0 +1,38 @@
++# Optional C++20 higher-level semantic model provider. Bundled dependencies
++# are isolated from the core C ABI and other optional Shiba SDK include roots.
++add_library(shiba30_semantic_model INTERFACE)
++add_library(Shiba30::semantic_model ALIAS shiba30_semantic_model)
++set_target_properties(shiba30_semantic_model PROPERTIES EXPORT_NAME semantic_model)
++target_compile_features(shiba30_semantic_model INTERFACE cxx_std_20)
++target_link_libraries(shiba30_semantic_model INTERFACE Shiba30::sdk)
++set(semantic_deps "${CMAKE_INSTALL_INCLUDEDIR}/shiba30/semantic_dependencies")
++target_include_directories(shiba30_semantic_model INTERFACE
++  "$<BUILD_INTERFACE:${shiba30_repo}/firestone>"
++  "$<BUILD_INTERFACE:${shiba30_repo}/weighstone/include>"
++  "$<BUILD_INTERFACE:${shiba30_repo}/third_party/boost/include>"
++  "$<INSTALL_INTERFACE:${semantic_deps}>")
++install(TARGETS shiba30_semantic_model EXPORT Shiba30Targets)
++install(FILES "${shiba30_repo}/firestone/libir/Common.hpp"
++  DESTINATION "${semantic_deps}/libir")
++install(FILES "${shiba30_repo}/firestone/libtype/Atomic.hpp"
++              "${shiba30_repo}/firestone/libtype/Imperative.hpp"
++              "${shiba30_repo}/firestone/libtype/TypeUniverse.hpp"
++              "${shiba30_repo}/firestone/libtype/Unification.hpp"
++  DESTINATION "${semantic_deps}/libtype")
++install(FILES "${shiba30_repo}/firestone/libsema/ConversionCheck.hpp"
++              "${shiba30_repo}/firestone/libsema/SymbolTable.hpp"
++  DESTINATION "${semantic_deps}/libsema")
++foreach(header IN ITEMS BigInt.hpp BitVector.hpp IntegerSemantics.hpp)
++  install(FILES "${shiba30_repo}/weighstone/include/Weighstone/CCINT/${header}"
++    DESTINATION "${semantic_deps}/Weighstone/CCINT")
++endforeach()
++install(DIRECTORY "${shiba30_repo}/third_party/boost/include/boost"
++  DESTINATION "${semantic_deps}" FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h" PATTERN "*.ipp")
++install(FILES "${shiba30_repo}/third_party/boost/LICENSE_1_0.txt"
++  DESTINATION "${semantic_deps}/boost")
++if(SHIBA30_BUILD_TESTS)
++  add_executable(shiba30_semantic_database_test ../tests/semantic_database.cpp)
++  target_link_libraries(shiba30_semantic_database_test PRIVATE Shiba30::semantic_model)
++  add_test(NAME shiba.frontend.semantic_database COMMAND shiba30_semantic_database_test)
++endif()
++install(FILES README.md DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30/semantic_model")
+diff --git a/cornerstone/Shiba30/Semantic/README.md b/cornerstone/Shiba30/Semantic/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..a22a498f6987310bb8196b71e1e8fcc7a70374d6
+--- /dev/null
++++ b/cornerstone/Shiba30/Semantic/README.md
+@@ -0,0 +1,130 @@
++# A language-neutral semantic model SDK
++
++Use `#include <shiba30/semantic_database.hpp>` with
++`target_link_libraries(app PRIVATE Shiba30::semantic_model)`. This optional
++C++20 dependency is separate from the C ABI, and uses the actual Firestone
++LibType TypeUniverse, LibSema lexical SymbolTable and scalar conversion policy,
++and Weighstone CCINT integer semantics. It is not a C23 type checker in disguise.
++
++The database owns a snapshot of the reachable prepared AST, its native
++semantic revision, and language-specific facts. It contains:
++
++- a registry of named type constructors with arity and optional profile
++  validation, their arguments/attributes, and optional structural LibType
++  and exact integer-semantic projections;
++- lexical scopes, separate language namespaces, symbol identity, ordered
++  overload groups, mutable-value, declared effect and ownership information;
++- per-node scopes, type assignments, resolved symbol bindings, visible
++  names, effects and ownership facts;
++- directional exact/ranked/explicit conversions, with conservative Firestone
++  scalar conversion classification available **only when a profile opts in**;
++- overload matching using each argument's conversion rank rather than a
++  total cost that would hide incomparable choices;
++- obligations with node origin, code, message, and explicit satisfied,
++  violated, or unknown evidence, plus per-stage conclusions.
++
++The `database::type_universe()` is a shape registry. Two nominal types with
++identical shapes are still different semantic type IDs. Opaque/application
++types need not have structural projections. The optional shape is not a
++claim of layout, equivalence, or representability in a native ABI. Conversion
++rules are deliberately direct rather than transitively closed. A profile
++may register its own conversion policy and emit obligations implementing
++language-specific subtyping, dependent type rules, or proofs.
++`unify_shapes` calls LibType's actual structural unifier and returns its
++substitution and evidence; absent projections report unknown. A shape
++equation is never automatically treated as equality of nominal language types.
++
++For exact integer domains, set the descriptor's `integer` to an explicit
++`weighstone::ccint::IntegerSemantics`: bit width, signedness, overflow and
++exceptional behavior. `evaluate_integer` rejects input outside that domain
++before constructing bitvectors, evaluates using the actual CCINT library,
++and `integer_evidence` describes defined or exceptional operations. This is
++a fact about that concrete operation under the selected semantics, not an
++unbounded proof of program behavior.
++
++## Provider integration
++
++A model is a custom whole-model native semantic provider with named,
++dependency-ordered stages. Each invocation gets a fresh database and the
++profile selects the stage graph. Dependencies are resolved before installing
++the provider; cycles, unknown prerequisites and duplicate names are rejected.
++A stage which returns `unknown` or `violated` prevents its dependents from
++running, while unrelated stages can still contribute independently. Open
++obligations can be produced by early stages and discharged by a later solver
++stage (the stage return communicates whether that stage completed its own
++job; the final DB state also considers all obligations). Stages publish
++facts through the database rather than mutating the AST.
++
++A complete simple model can use:
++
++```cpp
++namespace sem = shiba30::semantics;
++auto m = std::make_unique<sem::model>("tiny.model");
++m->add_stage({"types", {}, [](sem::database& db) {
++    db.register_constructor({"integer", 0, 0});
++    const auto type = db.intern({
++        "integer", "Tiny.Int32", {}, {},
++        sem::fs::type::Type::atomic(sem::fs::ir::Type::integer(32)),
++        sem::cc::IntegerSemantics{32, sem::cc::Signedness::signed_integer,
++                                 sem::cc::OverflowMode::trapping}
++    });
++    // For this tiny demonstration, this profile knows its AST's root is
++    // an integer expression. A real language checks each syntax case.
++    db.assign_type(db.root(), type);
++    return sem::evidence{sem::verdict::satisfied, "root typing established"};
++}});
++if (!m->install(context)) throw std::runtime_error(sh_error(context));
++// Existing sh_compile and sh_semantic_* calls work as before.
++```
++
++Keep the model alive until its context is destroyed. In a derived frontend
++profile, allocate the model in a scoped native installer using
++`frontend::lifetime::make<sem::model>()`; it is valid for one context only.
++Trusted callbacks may communicate their richer results via a separately held
++sink. `model::last_result(context)` is an immutable borrowed richer database
++valid through the current semantic revision, next analysis, or destruction;
++do not query with an invalid context pointer. Native fact and diagnostic
++APIs continue to publish spelling, declaration identity, and visible names.
++The richer type constructors, effect, ownership and evidence records stay
++in the C++ database rather than pretending the legacy ABI fully represents
++all possible type systems.
++
++A violation produces ordinary structured Shiba30 diagnostics (including each
++violated obligation's originating node). Unknown or undischarged obligations,
++an unknown stage, or truncated visibility publication take the status to
++INCOMPLETE, not CHECKED. CHECKED refers only to the registered model's rules:
++Shiba30 cannot establish that the model implements a complete language
++standard. The callbacks are trusted code. The database bounds structural
++data and overload candidates; it does not sandbox arbitrary callbacks,
++prove language semantics, implement a universal borrow checker, or infer
++language-specific effects without rules.
++
++## C23 constraint repairs and ABI layout
++
++The C23 provider additionally rejects duplicate members/enumerators,
++incompatible same-scope repeated tag definitions, non-integer bit-field
++types, static-storage VLA objects (including through typedefs), non-null
++integer pointer comparisons, and explicit alignment weaker than known
++natural alignment. Valid C23 identical tag/enum repetitions, nested tag
++shadowing, pointer/null constant comparisons, fixed-size arrays of pointers
++to VLA and block-scope static pointers to VLA are preserved.
++
++Some conditions require constants known only after type/control analysis.
++Those checks are deferred to the exact/conservative CCINT-backed constants
++stage. Unknown repeated-definition values or layout facts are incomplete,
++rather than successful verification. Full record layout, implementation
++attributes and all compound constant expressions remain outside the checked
++subset.
++
++The C ABI adds `sh_semantic_set_alignments` and
++`sh_semantic_get_alignments`: scalar ABI alignments in target C bytes, zero
++when unknown. A fresh context uses host alignment values; explicitly
++configuring target widths clears them so widths alone never imply an ABI.
++Provide the target layout afterwards if known. This is additive; prior
++`sh_semantic_target` is unchanged.
++
++Run `ctest -R 'shiba.frontend.semantic_database|shiba.c23.semantic|shiba.c23_firestone'`
++after building. The new native test exercises type identity, namespace/scoping,
++overload selection, conversion policy, integer overflow and literal domain,
++effects/ownership, proof evidence, publication, stage dependency resolution,
++unknown propagation, bad stage graphs, and stale-revision invalidation.
+diff --git a/cornerstone/Shiba30/include/shiba30_semantic.h b/cornerstone/Shiba30/include/shiba30_semantic.h
+index 92621ed7b27fea40d8d69f8b3ed77c4156a90089..4f6a9fd77da6c69083e7d35de97be1dab7b33819 100644
+--- a/cornerstone/Shiba30/include/shiba30_semantic.h
++++ b/cornerstone/Shiba30/include/shiba30_semantic.h
+@@ -35,6 +35,18 @@ typedef struct {
+ 
+ int sh_semantic_set_target(sh_context *, const sh_semantic_target *);
+ int sh_semantic_get_target(const sh_context *, sh_semantic_target *);
++/* Optional ABI alignment values in target C bytes. Zero means unknown. A
++ * fresh host context starts with its actual host ABI values. Setting a
++ * target width profile clears the alignment policy; use this call afterwards
++ * to supply that target's alignments explicitly. Existing ABI is unchanged. */
++typedef struct {
++    size_t bool_alignment, short_alignment, int_alignment, long_alignment,
++           long_long_alignment, data_pointer_alignment, function_pointer_alignment,
++           float_alignment, double_alignment, long_double_alignment;
++} sh_semantic_alignments;
++int sh_semantic_set_alignments(sh_context *, const sh_semantic_alignments *);
++int sh_semantic_get_alignments(const sh_context *, sh_semantic_alignments *);
++
+ /* Register named model and select it; "c23" is built in and reserved.
+  * Registration and selection are context configuration; user pointers are
+  * borrowed for as long as registered. A selected model enables analysis. */
+diff --git a/cornerstone/Shiba30/src/repair.cpp b/cornerstone/Shiba30/src/repair.cpp
+index 87cec9db2aae85524b1b4f6b171cd15ab15d9c3f..32f4813bf1058f5d80da717dc6a0a2a2bd653943 100644
+--- a/cornerstone/Shiba30/src/repair.cpp
++++ b/cornerstone/Shiba30/src/repair.cpp
+@@ -163,6 +163,7 @@ dg::ValidationEvidence validate_frontend(const sh_context &c,const dg::SourceMan
+     if(!fresh) return {dg::ValidationStatus::Unknown,"fresh frontend unavailable"};
+     fresh->language=c.language; fresh->semanticAnalysis=c.semanticAnalysis;
+     fresh->semanticTarget=c.semanticTarget;
++    fresh->semanticFacts.abiAlignments=c.semanticFacts.abiAlignments;
+     fresh->includes=c.includes;fresh->defines=c.defines;
+     fresh->contracts=c.contracts;fresh->childContracts=c.childContracts;
+     sh_set_streams(fresh.get(),discard,nullptr,discard,nullptr);
+diff --git a/cornerstone/Shiba30/src/semantic.cpp b/cornerstone/Shiba30/src/semantic.cpp
+index 46321720b72578705ff390f08f2ed4dfe2474762..27d09e8321d1d23d36f10691c4cee2b4830e4cb6 100644
+--- a/cornerstone/Shiba30/src/semantic.cpp
++++ b/cornerstone/Shiba30/src/semantic.cpp
+@@ -28,8 +28,10 @@ bool valid_state(sh_semantic_state v) {
+ }
+ 
+ void sh_context::resetSemantics() {
++    auto alignmentPolicy = semanticFacts.abiAlignments;
+     semanticFacts = {};
+     semanticFacts.target = semanticTarget;
++    semanticFacts.abiAlignments = alignmentPolicy;
+     semanticState = SH_SEMANTIC_NOT_RUN;
+     semanticHardError = semanticPublishing = semanticDesugared = false;
+     ++semanticRevision;
+@@ -146,8 +148,10 @@ void sh_context::analyzeSelected() {
+         semanticDesugared=true;
+     }
+     validate();
++    auto alignmentPolicy = semanticFacts.abiAlignments;
+     semanticFacts = {};
+     semanticFacts.target = semanticTarget;
++    semanticFacts.abiAlignments = alignmentPolicy;
+     for (sh_id i=0; i<trees[SH_AST].nodes.size(); ++i) {
+         const auto& n = trees[SH_AST].nodes[i];
+         semanticFacts.ranges.emplace(i,std::pair{n.begin,n.end});
+@@ -196,11 +200,25 @@ int sh_semantic_set_target(sh_context *c,const sh_semantic_target *t) {
+                 t->long_bits%t->char_bits==0 && t->long_long_bits%t->char_bits==0 &&
+                 t->pointer_bits%t->char_bits==0,"invalid semantic target profile");
+         c->semanticTarget=*t;
++        c->semanticFacts.abiAlignments={};
+     });
+ }
+ int sh_semantic_get_target(const sh_context *c,sh_semantic_target *t) {
+     if(!c||!t)return 0; *t=c->semanticTarget;return 1;
+ }
++int sh_semantic_set_alignments(sh_context *c,const sh_semantic_alignments *a) {
++    return configureSemantic(c,[&]{
++        require(a,"missing semantic alignment policy");
++        const size_t values[]={a->bool_alignment,a->short_alignment,a->int_alignment,
++            a->long_alignment,a->long_long_alignment,a->data_pointer_alignment,
++            a->function_pointer_alignment,a->float_alignment,a->double_alignment,a->long_double_alignment};
++        for(auto n:values) require(!n || (n&(n-1))==0,"alignment must be zero or a power of two");
++        c->semanticFacts.abiAlignments=*a;
++    });
++}
++int sh_semantic_get_alignments(const sh_context *c,sh_semantic_alignments *a) {
++    if(!c||!a)return 0; *a=c->semanticFacts.abiAlignments;return 1;
++}
+ int sh_semantic_register(sh_context *c,const char *name,sh_semantic_provider fn,void *user) {
+     return configureSemantic(c,[&]{
+         require(name && *name && string_view(name)!="c23" && string_view(name)!="none" && fn,"invalid semantic model");
+diff --git a/cornerstone/Shiba30/src/semantic_constants.cpp b/cornerstone/Shiba30/src/semantic_constants.cpp
+index 0540f8b632a7f58646280186d03bbb55077e3cca..513c7a6f02cf2cb9b690722735a3a9d0b166244d 100644
+--- a/cornerstone/Shiba30/src/semantic_constants.cpp
++++ b/cornerstone/Shiba30/src/semantic_constants.cpp
+@@ -364,6 +364,9 @@ class Constants {
+         auto child = node.children.front();
+         if (op == "sizeof" || op == "alignof" || op == "_Alignof") {
+             auto type = typeName(child, depth);
++            if (op != "sizeof")
++                if (auto found = facts.typeAlignments.find(child); found != facts.typeAlignments.end())
++                    return integer({}, Integer(found->second));
+             if (type.rank == Rank::character || type.rank == Rank::plainChar)
+                 return integer({}, Integer(1));
+             if (op == "sizeof") {
+@@ -680,7 +683,57 @@ class Constants {
+             for (auto child = children.rbegin(); child != children.rend(); ++child)
+                 pending.emplace_back(*child, id);
+         }
++        // These constraints depend on binding/type facts and exact values.
++        // Unknown ABI alignment, constant-expression or enum information is
++        // explicitly incomplete rather than a checked assertion.
++        for (auto id : facts.pointerNullComparands) {
++            auto result = eval(id);
++            if (result.form == Form::invalid || result.form == Form::noninteger ||
++                (result.value && result.value->magnitude))
++                report(id, "pointer comparison requires a null pointer constant");
++            else if (!result.value) facts.incomplete = true;
++        }
++        for (auto id : facts.staticArrayBounds) {
++            auto result = eval(id);
++            if (nodeKind(id, "vla") || result.form == Form::invalid || result.form == Form::noninteger)
++                report(id, "object of static storage duration cannot have variable length array type");
++            else if (!result.value) facts.incomplete = true;
++        }
++        for (auto [old, replacement] : facts.repeatedEnumeratorValues) {
++            auto a = facts.enumeratorValues.find(old), b = facts.enumeratorValues.find(replacement);
++            if (a == facts.enumeratorValues.end() || b == facts.enumeratorValues.end())
++                facts.incomplete = true;
++            else if (a->second != b->second)
++                report(replacement, "conflicting value in enum redefinition");
++        }
++        for (auto [old, replacement] : facts.repeatedBitfieldWidths) {
++            auto a = eval(old), b = eval(replacement);
++            if (!a.value || !b.value) facts.incomplete = true;
++            else if (a.value->bits() != b.value->bits())
++                report(replacement, "conflicting bit-field width in tag redefinition");
++        }
++        for (const auto& check : facts.alignments) {
++            BigInt strongest = 0;
++            bool unknown = false;
++            for (auto id : check.requests) {
++                if (nodeKind(id, "type")) {
++                    auto found = facts.typeAlignments.find(id);
++                    if (found == facts.typeAlignments.end()) unknown = true;
++                    else strongest = std::max(strongest, BigInt(found->second));
++                } else {
++                    auto result = eval(id);
++                    if (!result.value) unknown = true;
++                    else if (!result.value->negative)
++                        strongest = std::max(strongest, result.value->magnitude);
++                }
++            }
++            if (unknown || (strongest != 0 && !check.required)) facts.incomplete = true;
++            if (!unknown && strongest != 0 && check.required && strongest < *check.required)
++                report(check.declaration, "alignment specifier weakens the object's natural alignment");
++        }
+     }
++  private:
++    bool nodeKind(sh_id id, string_view kind) const { return tree.nodes[id].kind == kind; }
+ };
+ } // namespace
+ 
+diff --git a/cornerstone/Shiba30/src/semantic_control.cpp b/cornerstone/Shiba30/src/semantic_control.cpp
+index 26032284fb159d03ffd3c8a63a5f43e9b8dc2298..4e5bffa96806ec79b2074cb52c3d7bdfa9dff07a 100644
+--- a/cornerstone/Shiba30/src/semantic_control.cpp
++++ b/cornerstone/Shiba30/src/semantic_control.cpp
+@@ -544,6 +544,10 @@ class Control : private IntegerModel {
+                 } else {
+                     value.reset();
+                 }
++                if (value) {
++                    bool neg = negative(*value);
++                    facts.enumeratorValues[child] = {neg ? uint64_t(0) - extended(*value) : value->bits, neg};
++                }
+                 names.push_back(identifier_key(part.text));
+                 scopes.back()[names.back()] = {value ? underlying : Type::extendedInteger,
+                                               true, value, false};
+diff --git a/cornerstone/Shiba30/src/semantic_facts.hpp b/cornerstone/Shiba30/src/semantic_facts.hpp
+index a326af9b1ee140f04e1ddcee1c4219c125952d6b..a2b8eb8bb1f57ae7dcac6584628d6481b226f6c9 100644
+--- a/cornerstone/Shiba30/src/semantic_facts.hpp
++++ b/cornerstone/Shiba30/src/semantic_facts.hpp
+@@ -13,9 +13,20 @@ struct SemanticTypeFact {
+     bool isUnsigned = false, readOnly = false;
+     std::optional<size_t> extent;
+ };
++struct SemanticAlignmentCheck {
++    sh_id declaration;
++    std::vector<sh_id> requests;
++    std::optional<size_t> required;
++};
+ struct SemanticFacts {
+     bool incomplete = false;
+     std::set<sh_id> valueReturning;
++    // Deferred checks that depend on the constants/control pass.
++    std::vector<sh_id> pointerNullComparands, staticArrayBounds;
++    std::vector<std::pair<sh_id, sh_id>> repeatedEnumeratorValues, repeatedBitfieldWidths;
++    std::map<sh_id, std::pair<uint64_t,bool>> enumeratorValues;
++    std::map<sh_id, size_t> typeAlignments;
++    std::vector<SemanticAlignmentCheck> alignments;
+     std::map<sh_id, sh_id> switchTargets;
+     std::map<sh_id, SemanticTypeFact> types;
+     std::map<sh_id, sh_id> declarations;
+@@ -26,5 +37,8 @@ struct SemanticFacts {
+     std::map<sh_id, std::pair<size_t,size_t>> ranges;
+     sh_semantic_target target{CHAR_BIT, sizeof(short)*CHAR_BIT, sizeof(int)*CHAR_BIT,
+         sizeof(long)*CHAR_BIT, sizeof(long long)*CHAR_BIT, sizeof(void*)*CHAR_BIT, CHAR_MIN < 0};
++    sh_semantic_alignments abiAlignments{alignof(bool), alignof(short), alignof(int), alignof(long),
++        alignof(long long), alignof(void*), alignof(void(*)()), alignof(float), alignof(double), alignof(long double)};
++
+ };
+ struct SemRegistration { sh_semantic_provider fn; void *user; };
+diff --git a/cornerstone/Shiba30/src/semantic_types.cpp b/cornerstone/Shiba30/src/semantic_types.cpp
+index b110df1ed23e8fe52eafef6ecb1e95b30882db23..345d563fcd373c1ff0aa5dcc29cb596f2d7c9839 100644
+--- a/cornerstone/Shiba30/src/semantic_types.cpp
++++ b/cornerstone/Shiba30/src/semantic_types.cpp
+@@ -25,6 +25,7 @@ struct Type {
+     unsigned qualifiers = 0;
+     std::optional<uint64_t> size; // Literal array bound or _BitInt width, when known.
+     bool bounded = false;
++    sh_id arrayBound = SH_NONE;
+     vector<Ty> parameters;
+     bool variadic = false;
+ 
+@@ -35,16 +36,20 @@ struct Type {
+ struct Member {
+     Ty type;
+     bool bitField;
++    sh_id width = SH_NONE;
++    string name;
+ };
+ 
+ struct Record {
+     std::map<string, Member> members;
++    std::set<string> memberNames; // includes promoted anonymous-record members
+     vector<string> memberOrder;
+     bool complete = false;
+     bool opaqueMembers = false;
+     bool constMember = false;
+     vector<sh_id> flexibleMembers;
+     vector<sh_id> memberIds;
++    vector<Member> orderedMembers;
+ };
+ 
+ const Type unknown{Form::unknown}, integer{Form::integer}, floating{Form::floating},
+@@ -190,6 +195,7 @@ struct Symbol {
+     bool threadLocal = false;
+     bool constantExpression = false;
+     sh_id declarationId = SH_NONE;
++    Ty enumeration = nullptr;
+ };
+ struct Scope {
+     std::map<string, Symbol> symbols;
+@@ -233,6 +239,11 @@ class Types {
+     std::deque<Record> records;
+     vector<Scope> scopes{{}};
+     std::map<string, std::array<std::optional<Symbol>, 2>> linked;
++    struct EnumDefinition {
++        Ty underlying = nullptr;
++        std::map<string, sh_id> members;
++    };
++    std::map<Ty, EnumDefinition> enums;
+     Ty returnType = &unknown;
+     size_t depth = 0;
+ 
+@@ -395,8 +406,9 @@ Ty commonArithmetic(Ty left, Ty right) {
+         auto [found, inserted] = scopes.back().symbols.try_emplace(key, symbol);
+         if (!inserted) {
+             auto &previous = found->second;
+-            if (previous.kind == SymbolKind::enumerator && symbol.kind == SymbolKind::enumerator)
+-                return; // Compatible enum redeclarations can redeclare an enumerator.
++            if (previous.kind == SymbolKind::enumerator && symbol.kind == SymbolKind::enumerator &&
++                previous.enumeration && previous.enumeration == symbol.enumeration)
++                return; // Same enum: the repeated definition is checked separately.
+             if (previous.kind != symbol.kind || previous.local || symbol.local ||
+                 (previous.definition && symbol.definition)) {
+                 report(id, "conflicting declaration of identifier");
+@@ -426,7 +438,7 @@ Ty commonArithmetic(Ty left, Ty right) {
+         }
+     }
+ 
+-    Ty aggregateType(const Node &spec, bool declaresHere) {
++    Ty aggregateType(sh_id id, const Node &spec, bool declaresHere) {
+         auto form = spec.kind == "enum" ? Form::enumeration : Form::record;
+         string_view kind = form == Form::record ? string_view(spec.kind) : string_view{};
+         auto tag = identifier_key(spec.text);
+@@ -434,7 +446,11 @@ Ty commonArithmetic(Ty left, Ty right) {
+             for (auto scope = scopes.rbegin(); scope != scopes.rend(); ++scope) {
+                 if (auto found = scope->tags.find(tag); found != scope->tags.end()) {
+                     Ty visible = found->second;
+-                    return visible->form == form && visible->name == kind ? visible : &unknown;
++                    if (visible->form != form || visible->name != kind) {
++                        report(id, "tag previously declared as a different kind");
++                        return &unknown;
++                    }
++                    return visible;
+                 }
+                 if (declaresHere) break;
+             }
+@@ -443,7 +459,7 @@ Ty commonArithmetic(Ty left, Ty right) {
+         type.tag = std::move(tag);
+         if (form == Form::record) type.record = &records.emplace_back();
+         Ty result = save(std::move(type));
+-        if (!result->tag.empty() && (form == Form::record || declaresHere))
++        if (!result->tag.empty())
+             scopes.back().tags.emplace(result->tag, result);
+         return result;
+     }
+@@ -457,17 +473,28 @@ Ty commonArithmetic(Ty left, Ty right) {
+             return node(part).kind != "attribute";
+         });
+         const bool enumeration = spec.kind == "enum";
+-        Ty type = aggregateType(spec, hasContent || (tagOnly && !enumeration));
++        Ty type = aggregateType(id, spec, hasContent || (tagOnly && !enumeration));
+         Record definition;
+         definition.opaqueMembers = implementationAttribute(id);
++        std::map<string, sh_id> enumMembers;
++        Ty underlyingType = nullptr;
+         for (auto part : spec.children) {
+             const auto &kind = node(part).kind;
+             if (enumeration && kind == "specifiers") {
+                 Ty underlying = specifiers(part).type;
++                underlyingType = underlying;
+                 if (underlying->form != Form::unknown &&
+                     (underlying->form != Form::integer || underlying->size ||
+                      one(underlying->name, {"_BitInt", "unsigned _BitInt"})))
+                     report(part, "enum underlying type must be a non-bit-precise integer type");
++            } else if (enumeration && kind == "enumerator") {
++                auto name = identifier_key(node(part).text);
++                if (!enumMembers.emplace(name, part).second)
++                    report(part, "duplicate enumerator '" + node(part).text + "'");
++                for (auto operand : node(part).children) visit(operand);
++                Symbol symbol{&unknown, SymbolKind::enumerator, true};
++                symbol.enumeration = type->form == Form::enumeration ? type : nullptr;
++                bind(part, symbol);
+             } else if (!enumeration && kind == "declaration") {
+                 declaration(part, &definition);
+             } else {
+@@ -484,12 +511,61 @@ Ty commonArithmetic(Ty left, Ty right) {
+                     report(member, "flexible array member requires a structure with another named member and must be last");
+             }
+         }
+-        // The tag is visible within its definition, but its members become
+-        // available only after the closing brace. Keep the first definition
+-        // if C23 repeats it: any valid repetition must describe the same type.
+-        if (type->record && hasContent && !type->record->complete) {
+-            definition.complete = true;
+-            *type->record = std::move(definition);
++        // The tag is visible within its definition. C23 permits a repeated
++        // complete definition only when it describes the same type. Compare
++        // ordered fields and bit-field widths rather than silently accepting
++        // a second, incompatible body.
++        if (type->record && hasContent) {
++            if (!type->record->complete) {
++                definition.complete = true;
++                *type->record = std::move(definition);
++            } else {
++                const auto& prior = *type->record;
++                if (prior.opaqueMembers || definition.opaqueMembers) {
++                    facts.incomplete = true;
++                } else if (prior.memberOrder != definition.memberOrder ||
++                           prior.orderedMembers.size() != definition.orderedMembers.size()) {
++                    report(id, "incompatible redefinition of structure or union tag");
++                } else {
++                    for (size_t i = 0; i < definition.orderedMembers.size(); ++i) {
++                        auto a = prior.orderedMembers[i], b = definition.orderedMembers[i];
++                        if (a.name != b.name || a.bitField != b.bitField || incompatible(a.type, b.type) ||
++                            (a.type->form == Form::record && b.type->form == Form::record &&
++                             a.type->tag.empty() && b.type->tag.empty() && a.type->record != b.type->record)) {
++                            report(id, "incompatible redefinition of structure or union tag");
++                        } else if (a.type->form == Form::unknown || b.type->form == Form::unknown ||
++                                   (a.type->form == Form::record && b.type->form == Form::record &&
++                                    a.type->record != b.type->record)) {
++                            facts.incomplete = true;
++                        } else if (a.bitField) {
++                            if (a.width != SH_NONE && b.width != SH_NONE)
++                                facts.repeatedBitfieldWidths.emplace_back(a.width, b.width);
++                            else facts.incomplete = true;
++                        }
++                    }
++                }
++            }
++        }
++        if (enumeration && type->form == Form::enumeration) {
++            auto& previous = enums[type];
++            if (underlyingType && previous.underlying &&
++                incompatible(underlyingType, previous.underlying))
++                report(id, "incompatible enum underlying type in redeclaration");
++            if ((underlyingType && !previous.underlying && !previous.members.empty()) ||
++                (!underlyingType && previous.underlying && !enumMembers.empty()))
++                report(id, "enum redeclaration disagrees on fixed underlying type");
++            if (underlyingType) previous.underlying = underlyingType;
++            if (!enumMembers.empty()) {
++                if (!previous.members.empty()) {
++                    if (previous.members.size() != enumMembers.size())
++                        report(id, "incompatible enum redefinition");
++                    for (const auto& [name, member] : enumMembers) {
++                        auto old = previous.members.find(name);
++                        if (old == previous.members.end()) report(member, "incompatible enum redefinition");
++                        else facts.repeatedEnumeratorValues.emplace_back(old->second, member);
++                    }
++                } else previous.members = std::move(enumMembers);
++            }
+         }
+         return type;
+     }
+@@ -648,11 +724,13 @@ Ty commonArithmetic(Ty left, Ty right) {
+                 continue;
+             }
+             if (node(part).kind != "parameter") continue;
+-            auto spec = specifiers(child(part, "specifiers"));
++            auto specs = child(part, "specifiers");
++            auto spec = specifiers(specs);
+             if (spec.storage & ~reg) report(part, "only register is permitted on a parameter");
+             auto decl = child(part, "declarator");
+             Ty type = declarator(decl, spec.type, !bodyScope);
+             if (implementationAttribute(part)) type = &unknown;
++            alignment(part, specs, type, true);
+             if (type->form == Form::noValue) {
+                 if (count == 1 && decl == SH_NONE && !spec.storage && !type->qualifiers) {
+                     recordType(part, type);
+@@ -705,6 +783,7 @@ Ty commonArithmetic(Ty left, Ty right) {
+             const auto &kind = node(bound).kind;
+             if (kind == "qualifier" || kind == "attribute") continue;
+             array.bounded = true;
++            array.arrayBound = bound;
+             if (kind == "vla") {
+                 if (!allowStar) report(bound, "[*] requires a function prototype parameter");
+                 continue;
+@@ -967,6 +1046,47 @@ Ty commonArithmetic(Ty left, Ty right) {
+         return {};
+     }
+ 
++    std::optional<size_t> naturalAlignment(Ty t) const {
++        if (t->form == Form::array) return naturalAlignment(t->inner);
++        if (t->qualifiers & atomic) return {};
++        if (t->form == Form::integer && one(t->name, {"char", "signed char", "unsigned char"})) return 1;
++        const auto& a = facts.abiAlignments;
++        auto known=[](size_t value)->std::optional<size_t>{
++            if (value) return value;
++            return {};
++        };
++        if (t->form == Form::pointer)
++            return known(t->inner->form == Form::function ? a.function_pointer_alignment : a.data_pointer_alignment);
++        if (t->form == Form::integer) {
++            if (t->name == "bool") return known(a.bool_alignment);
++            if (one(t->name, {"short", "unsigned short"})) return known(a.short_alignment);
++            if (one(t->name, {"int", "unsigned int"})) return known(a.int_alignment);
++            if (one(t->name, {"long", "unsigned long"})) return known(a.long_alignment);
++            if (one(t->name, {"long long", "unsigned long long"})) return known(a.long_long_alignment);
++        }
++        if (t->form == Form::floating) {
++            if (t->name == "float") return known(a.float_alignment);
++            if (t->name == "double") return known(a.double_alignment);
++            if (t->name == "long double") return known(a.long_double_alignment);
++        }
++        return {};
++    }
++
++    void alignment(sh_id binding, sh_id specs, Ty type, bool forbidden) {
++        if (specs == SH_NONE) return;
++        Ids requests;
++        for (auto part : node(specs).children) {
++            const auto& s = node(part);
++            if (s.kind == "specifier" && one(s.text, {"alignas", "_Alignas"}) &&
++                s.children.size() == 1) requests.push_back(s.children[0]);
++        }
++        if (requests.empty()) return;
++        if (forbidden || type->form == Form::function)
++            report(binding, "alignment specifier is not allowed on this declaration");
++        else
++            facts.alignments.push_back({binding, std::move(requests), naturalAlignment(type)});
++    }
++
+     void declaration(sh_id id, Record *record = nullptr) {
+         const auto &decl = node(id);
+         auto specId = child(id, "specifiers");
+@@ -999,19 +1119,27 @@ Ty commonArithmetic(Ty left, Ty right) {
+             bool opaque = implementationAttribute(id) || implementationAttribute(binding);
+             if (opaque) type = &unknown;
+             if (b.kind == "member") {
++                sh_id width = SH_NONE;
++                for (auto part : b.children)
++                    if (part != declId && node(part).kind != "attribute") width = part;
++                bool bitField = width != SH_NONE;
++                alignment(binding, specId, type, bitField);
++                if (bitField && type->form != Form::unknown && !integerType(type))
++                    report(binding, "bit-field must have an integer or enumeration type");
+                 if (type->form == Form::noValue || type->form == Form::function)
+                     report(binding, "member cannot have void or function type");
+                 if (record) {
+                     record->memberIds.push_back(binding);
++                    record->orderedMembers.push_back({type, bitField, width, identifier_key(b.text)});
+                     if (type->form == Form::array && !type->bounded) record->flexibleMembers.push_back(binding);
+                 }
+                 if (record && !b.text.empty()) {
+-                    bool bitField = std::any_of(b.children.begin(), b.children.end(), [&](sh_id part) {
+-                        return part != declId && node(part).kind != "attribute";
+-                    });
++                    auto name = identifier_key(b.text);
++                    if (!record->memberNames.insert(name).second)
++                        report(binding, "duplicate member '" + b.text + "' in structure or union");
+                     auto [field, inserted] = record->members.try_emplace(
+-                        identifier_key(b.text), Member{type, bitField});
+-                    if (!inserted) field->second = {&unknown, false};
++                        name, Member{type, bitField, width, name});
++                    if (!inserted) report(binding, "duplicate member '" + b.text + "' in structure or union");
+                     else record->memberOrder.push_back(field->first);
+                     record->constMember |= constObject(type);
+                 }
+@@ -1033,6 +1161,12 @@ Ty commonArithmetic(Ty left, Ty right) {
+                 checkQualifiers(type, spec.qualifiers, id);
+                 type = qualified(type, qualifications(type) | spec.qualifiers);
+             }
++            alignment(binding, specId, type, isAlias || (spec.storage & reg));
++            if (!isAlias && (global || (spec.storage & (internal | thread | external)))) {
++                for (auto t = type; t->form == Form::array; t = t->inner)
++                    if (t->arrayBound != SH_NONE)
++                        facts.staticArrayBounds.push_back(t->arrayBound);
++            }
+             if (!isAlias && type->form == Form::noValue &&
+                 (spec.inferred || !(spec.storage & external)))
+                 report(binding, "object cannot be declared with void type");
+@@ -1075,7 +1209,15 @@ Ty commonArithmetic(Ty left, Ty right) {
+         }
+         // A declarator-less member may introduce promoted names; unsupported
+         // anonymous or extended members make a failed lookup inconclusive.
+-        if (record && !hasBinding) record->opaqueMembers = true;
++        if (record && !hasBinding) {
++            if (spec.type->form == Form::record && spec.type->tag.empty() && spec.type->record &&
++                spec.type->record->complete) {
++                for (const auto& name : spec.type->record->memberNames)
++                    if (!record->memberNames.insert(name).second)
++                        report(id, "duplicate promoted member '" + name + "' in structure or union");
++            }
++            record->opaqueMembers = true;
++        }
+         if (!record && !hasBinding && !declaresTag && specId != SH_NONE && !implementationAttribute(id) &&
+             !implementationAttribute(specId) && spec.type->form != Form::unknown)
+             report(id, "declaration does not declare an identifier, tag, or enumerator");
+@@ -1089,6 +1231,7 @@ Ty commonArithmetic(Ty left, Ty right) {
+         auto body = child(id, "compound");
+         Scope parameters;
+         Ty type = declarator(decl, spec.type, false, firstDerived(decl), &parameters);
++        alignment(id, child(id, "specifiers"), type, true);
+         if (implementationAttribute(id)) type = &unknown;
+         // Even an implementation attribute that obscures the function type
+         // does not change ordinary storage-class linkage.
+@@ -1155,6 +1298,52 @@ Ty commonArithmetic(Ty left, Ty right) {
+             report(id, "increment or decrement requires real or pointer type");
+     }
+ 
++    void compareOperands(sh_id id, string_view op, Value lhs, Value rhs) {
++        Ty a = expressionType(lhs), b = expressionType(rhs);
++        if (a->form == Form::unknown || b->form == Form::unknown) return;
++        bool equality = op == "==" || op == "!=";
++        if (arithmetic(a) && arithmetic(b)) {
++            if (!equality && (a->name.ends_with("_Complex") || b->name.ends_with("_Complex")))
++                report(id, "ordered comparison requires real operands");
++            return;
++        }
++        if (a->form == Form::pointer && b->form == Form::pointer) {
++            if (a->inner->form == Form::unknown || b->inner->form == Form::unknown) {
++                facts.incomplete = true; return;
++            }
++            if (equality && ((a->inner->form == Form::noValue && b->inner->form != Form::function) ||
++                             (b->inner->form == Form::noValue && a->inner->form != Form::function))) return;
++            if (!equality && (a->inner->form == Form::function || b->inner->form == Form::function ||
++                              a->inner->form == Form::noValue || b->inner->form == Form::noValue))
++                report(id, "ordered pointer comparison requires compatible object types");
++            else if (incompatible(a->inner, b->inner, true) &&
++                     !(equality && (lhs.null == Null::yes || rhs.null == Null::yes)))
++                report(id, "comparison of pointers to incompatible types");
++            return;
++        }
++        if (equality && ((a->form == Form::pointer && integerType(b)) ||
++                         (b->form == Form::pointer && integerType(a)))) {
++            auto integerValue = a->form == Form::pointer ? rhs : lhs;
++            auto integerNode = node(id).children[a->form == Form::pointer ? 1 : 0];
++            if (integerValue.null == Null::no)
++                report(integerNode, "pointer comparison requires a null pointer constant");
++            else if (integerValue.null == Null::maybe)
++                facts.pointerNullComparands.push_back(integerNode);
++            return;
++        }
++        if (equality && (a->form == Form::nullptrType || b->form == Form::nullptrType)) {
++            auto other = a->form == Form::nullptrType ? b : a;
++            auto value = a->form == Form::nullptrType ? rhs : lhs;
++            auto otherNode = node(id).children[a->form == Form::nullptrType ? 1 : 0];
++            if (other->form == Form::pointer || other->form == Form::nullptrType) return;
++            if (integerType(other) && value.null != Null::no) {
++                if (value.null == Null::maybe) facts.pointerNullComparands.push_back(otherNode);
++                return;
++            }
++        }
++        report(id, "invalid operands to comparison");
++    }
++
+     Ty binaryType(sh_id id, string_view op, Ty left, Ty right) {
+         if (left->form == Form::unknown || right->form == Form::unknown) return &unknown;
+         if (one(op, {"&&", "||"})) {
+@@ -1256,6 +1445,8 @@ Ty commonArithmetic(Ty left, Ty right) {
+         }
+         if (n.kind == "binary" && parts.size() == 2) {
+             auto right = visit(parts[1]);
++            if (one(n.text, {"==", "!=", "<", "<=", ">", ">="}))
++                compareOperands(id, n.text, left, right);
+             auto type = n.text == "," ? expressionType(right)
+                                       : binaryType(id, n.text, expressionType(left), expressionType(right));
+             return {type, n.text == "," ? Null::no : Null::maybe, Lvalue::no};
+@@ -1459,6 +1650,7 @@ Ty commonArithmetic(Ty left, Ty right) {
+         } else if (n.kind == "type") {
+             auto spec = specifiers(child(id, "specifiers"));
+             auto type = declarator(child(id, "declarator"), spec.type);
++            if (auto a = naturalAlignment(type)) facts.typeAlignments[id] = *a;
+             // Only a compound literal type operand can carry constexpr.
+             if (spec.storage & compileTime)
+                 return {qualified(type, qualifications(type) | constant), Null::maybe};
+@@ -1515,6 +1707,7 @@ Ty commonArithmetic(Ty left, Ty right) {
+             if (tree.root != SH_NONE) visit(tree.root);
+         } catch (const NestingLimit &) {
+             // Stop the pass rather than continuing with an incomplete scope.
++            facts.incomplete = true;
+         }
+     }
+ };
+diff --git a/cornerstone/Shiba30/tests/c23_differential.py b/cornerstone/Shiba30/tests/c23_differential.py
+index 227941c03fc6e06d72cf33bf6158e05f4ea4221d..3a32392bd2f71511ec0bfb01e8fe7e300396ea47 100644
+--- a/cornerstone/Shiba30/tests/c23_differential.py
++++ b/cornerstone/Shiba30/tests/c23_differential.py
+@@ -162,6 +162,33 @@ CONSTRAINTS = {
+     "inferred-const-qualification": (
+         False, "void f(void) { const auto n = 1; n = 2; }",
+     ),
++    "duplicate-record-member": (False, "struct S { int x; int x; };"),
++    "duplicate-enumerator": (False, "enum E { A=1, A=2 };"),
++    "enumerator-conflicts-across-enums": (False, "enum E { A }; enum F { A };"),
++    "incompatible-tag-redefinition": (False, "struct S { int a; }; struct S { int b; };"),
++    "incompatible-record-member-type": (False, "struct S { int a; }; struct S { char a; };"),
++    "conflicting-enum-redefinition": (False, "enum E { A=0 }; enum E { A=1 };"),
++    "compatible-tag-redefinition": (True, "struct S { int a; }; struct S { int a; };"),
++    "compatible-enum-redefinition": (True, "enum E { A=0,B=1 }; enum E { B=1,A=0 };"),
++    "nested-tag-shadowing": (True, "struct S { int a; }; void f(void){struct S{int b;};}"),
++    "weakened-alignment": (False, "_Alignas(1) int x;"),
++    "maximum-alignment-specifier": (True, "_Alignas(1) _Alignas(16) int x;"),
++    "pointer-int-comparison": (False, "int f(int *p){return p==42;}"),
++    "pointer-forbidden-arithmetic-comparison": (False, "int f(int *p){return p==1+1;}"),
++    "pointer-null-constant-comparison": (True, "int f(int *p){return p==1-1;}"),
++    "pointer-nullptr-comparison": (True, "int f(int *p){return p==nullptr;}"),
++    "static-vla": (False, "void f(int n){static int a[n];}"),
++    "static-vla-through-typedef": (False, "void f(int n){typedef int A[n]; static A a;}"),
++    "static-pointer-to-vla": (True, "void f(int n){static int (*p)[n];}"),
++    "static-array-of-pointers-to-vla": (True, "void f(int n){static int (*p[3])[n];}"),
++    "floating-bitfield": (False, "struct S{float x:3;};"),
++    "duplicate-promoted-member": (False, "struct S{struct {int x;};int x;};"),
++    "duplicate-promoted-member-reverse": (False, "struct S{int x;struct {int x;};};"),
++    "reordered-unnamed-bitfield-redefinition": (False, "struct S{int a:3; int:3;}; struct S{int:3; int a:3;};"),
++    "conflicting-bitfield-width-redefinition": (False, "struct S{int a:3;}; struct S{int a:4;};"),
++    "mixed-fixed-enum": (False, "enum E : unsigned int; enum E { A };"),
++    "valid-promoted-member": (True, "struct S{struct {int x;};int y;};"),
++
+     "invalid-alignment": (False, "alignas(3) int value;"),
+     "assignment-to-rvalue": (False, "void f(void) { (1 + 2) = 4; }"),
+     "update-through-pointer-to-const": (False, "void f(const int *p) { (*p)++; }"),
+diff --git a/cornerstone/Shiba30/tests/c23_firestone.cpp b/cornerstone/Shiba30/tests/c23_firestone.cpp
+index 468ba139e93852dedf4764484989db074d0f1738..5c40e1a07fcbdc9e8557e9eed54935485771d080 100644
+--- a/cornerstone/Shiba30/tests/c23_firestone.cpp
++++ b/cornerstone/Shiba30/tests/c23_firestone.cpp
+@@ -28,10 +28,48 @@ int main() {
+         CHECK(!compile(context,"int scalar = {1,2};"));
+         CHECK(!compile(context,"enum E { Negative=-1 }; int array[Negative];"));
+         CHECK(!compile(context,"int n; alignas(n) int object;"));
++        const char* invalid[] = {
++            "struct S { int x; int x; };",
++            "enum E { A=1, A=2 };",
++            "struct S { int a; }; struct S { int b; };",
++            "_Alignas(1) int x;",
++            "int f(int *p){return p==42;}",
++            "void f(int n){static int a[n];}",
++            "struct S{float x:3;};",
++            "int f(int *p){return p==1+1;}",
++            "enum E { A=0 }; enum E { A=1 };",
++            "void f(int n){typedef int A[n]; static A a;}"
++        };
++        for (auto source : invalid) {
++            CHECK(!compile(context, source));
++            CHECK(sh_semantic_status(context) == SH_SEMANTIC_INVALID);
++        }
++        const char* valid[] = {
++            "struct S { int a; }; struct S { int a; };",
++            "enum E { A=0,B=1 }; enum E { B=1,A=0 };",
++            "_Alignas(1) _Alignas(16) int x;",
++            "int f(int *p){return p==1-1;}",
++            "void f(int n){static int (*p)[n];}",
++            "void f(int n){static int (*p[3])[n];}"
++        };
++        for (auto source : valid) {
++            CHECK(compile(context, source));
++            CHECK(sh_semantic_status(context) == SH_SEMANTIC_CHECKED);
++        }
+         sh_semantic_target profile{8,16,16,32,64,32,1};
+         CHECK(sh_semantic_set_target(context,&profile));
+         CHECK(compile(context,"static_assert(sizeof(int)==2); static_assert(sizeof(long)==4);"));
+         CHECK(!compile(context,"static_assert(sizeof(int)==4);"));
++        CHECK(compile(context,"alignas(1) int x;"));
++        CHECK(sh_semantic_status(context) == SH_SEMANTIC_INCOMPLETE);
++        sh_semantic_alignments alignments{};
++        alignments.int_alignment = 2;
++        CHECK(sh_semantic_set_alignments(context,&alignments));
++        CHECK(!compile(context,"alignas(1) int x;"));
++        CHECK(compile(context,"alignas(2) int x;"));
++        CHECK(sh_semantic_status(context)==SH_SEMANTIC_CHECKED);
++        CHECK(sh_semantic_get_alignments(context,&alignments) && alignments.int_alignment==2);
++
+         CHECK(!compile(context,"enum E { A=1 }; void f(void) { int A=1; static_assert(A); }"));
+         sh_free(context);
+     } catch (const std::exception &error) {std::cerr << error.what() << ": " << (context ? sh_error(context) : "no context") << '\n'; if(context) sh_free(context); return 1;}
+diff --git a/cornerstone/Shiba30/tests/semantic_database.cpp b/cornerstone/Shiba30/tests/semantic_database.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ad5bdffff808c0888f4cd61387c8508e2fb85325
+--- /dev/null
++++ b/cornerstone/Shiba30/tests/semantic_database.cpp
+@@ -0,0 +1,169 @@
++#include <shiba30/semantic_database.hpp>
++#include <shiba30_diag.h>
++#include <cstring>
++#include <iostream>
++#include <memory>
++#include <stdexcept>
++using namespace shiba30::semantics;
++#define TEST(x) do { if (!(x)) throw std::runtime_error(std::string("semantic_database line ")+std::to_string(__LINE__)+": " #x); } while(false)
++
++static int parser(sh_context* ctx,const sh_request* req,void*) {
++    std::string source(static_cast<const char*>(req->data),req->size);
++    auto space=source.find(' ');
++    if (space==std::string::npos) return sh_fail(ctx,"expected name and number");
++    auto add=[&](const char* kind,const std::string& value,size_t begin,size_t end) {
++        sh_node n{kind,value.c_str(),begin,end,nullptr,0};
++        return sh_add(ctx,SH_AST,&n);
++    };
++    sh_id children[]={
++        add("mini.name",source.substr(0,space),0,space),
++        add("mini.literal",source.substr(space+1),space+1,source.size()),
++        add("mini.decl","add",0,space),
++        add("mini.decl","add",0,space),
++        add("mini.decl","shadow",0,space)
++    };
++    for(auto id:children) if(id==SH_NONE) return 0;
++    sh_node root{"mini.program","",0,source.size(),children,5};
++    auto id=sh_add(ctx,SH_AST,&root);
++    return id!=SH_NONE && sh_set_root(ctx,SH_AST,id);
++}
++static bool compile(sh_context* ctx,const char* source) {
++    sh_options o{};o.target="ast";o.format="json";o.sink="memory";o.no_preprocess=1;
++    return sh_compile(ctx,source,std::strlen(source),"mini", &o)==1;
++}
++static std::unique_ptr<sh_context,decltype(&sh_free)> fresh() {
++    std::unique_ptr<sh_context,decltype(&sh_free)> c(sh_new(),sh_free);
++    TEST(c && sh_register(c.get(),SH_LANGUAGE,"mini",parser,nullptr) && sh_set_language(c.get(),"mini"));
++    return c;
++}
++template<class F> void rejected(F&& f) {
++    bool found=false; try{f();}catch(const std::invalid_argument&){found=true;}
++    TEST(found);
++}
++static type_descriptor scalar(const std::string& spelling,unsigned bits,
++                              cc::Signedness sign=cc::Signedness::signed_integer) {
++    return {"scalar",spelling,{}, {},fs::type::Type::atomic(fs::ir::Type::integer(bits)),
++        cc::IntegerSemantics{bits,sign,cc::OverflowMode::trapping,cc::ExceptionalMode::trapping},true};
++}
++int main() try {
++    model frontend("mini.semantic");
++    // Install dependent stages out of order; the model resolves dependencies
++    // and executes each exactly once in a fresh database.
++    frontend.add_stage({"check",{"bind"},[](database& db) {
++        const auto& nodes=db.node(db.root()).children;
++        auto number=nodes[1];
++        auto type=db.type_of(number).value();
++        auto value=cc::BigInt(db.node(number).text);
++        auto obligation=db.require(number,"mini.integer-domain","literal outside signed eight-bit domain");
++        if (!db.type(type).descriptor.integer->fits(value)) {
++            db.discharge(obligation,{verdict::violated,"literal not representable"});
++        } else {
++            db.discharge(obligation,{verdict::satisfied,"literal representable"});
++            auto operation=db.evaluate_integer(type,cc::IntOp::add,value,cc::BigInt(1));
++            db.discharge(db.require(number,"mini.integer-add","addition is exceptional"),
++                         db.integer_evidence(operation));
++        }
++        db.assign_effects(number,{"read"});
++        db.discharge(db.require(number,"mini.effect","invalid effect"),db.effect_evidence(number,{"read","io"}));
++        db.assign_ownership(number,ownership::borrowed);
++        db.discharge(db.require(number,"mini.ownership","invalid ownership"),db.ownership_evidence(number,{ownership::borrowed}));
++        return evidence{verdict::satisfied,"checked all required operations"};
++    }});
++    frontend.add_stage({"bind",{"types"},[](database& db) {
++        auto& children=db.node(db.root()).children;
++        auto global=db.root_scope(), local=db.new_scope(global);
++        auto i8=db.intern(scalar("i8",8)), i16=db.intern(scalar("i16",16));
++        auto first=db.declare(global,{"value","add",i8,children[2],false,callable{{i8},false}});
++        auto second=db.declare(global,{"value","add",i16,children[3],false,callable{{i16},false}});
++        TEST(first!=second);
++        TEST(db.lookup(local,"value","add").size()==2);
++        // Both overload ambiguity and lexical hiding are explicit.
++        rejected([&]{ db.declare(global,{"value","add",i8,children[4],false,callable{{i8},false}}); });
++        auto ov=db.resolve_overload(local,"value","add",{i8});
++        TEST(ov.status==overload_status::unique && ov.selected==first);
++        auto wider=db.resolve_overload(local,"value","add",{i16});
++        TEST(wider.selected==second);
++        auto left=db.declare(global,{"value","mix",i8,children[2],false,callable{{i8,i16},false}});
++        auto right=db.declare(global,{"value","mix",i16,children[3],false,callable{{i16,i8},false}});
++        auto ambiguous=db.resolve_overload(local,"value","mix",{i8,i8});
++        TEST(ambiguous.status==overload_status::ambiguous && !ambiguous.selected &&
++             ambiguous.best==std::vector<symbol_id>({left,right}));
++        auto shadow=db.declare(local,{"value","add",i8,children[4]});
++        TEST(db.lookup(local,"value","add")==std::vector<symbol_id>{shadow});
++        TEST(db.lookup(local,"type","add").empty());
++        auto ref=children[0], number=children[1];
++        db.assign_type(number,i8); db.assign_type(ref,i8);
++        db.set_scope(ref,local); db.bind(ref,shadow); db.expose_visible(ref,local,"value");
++        TEST(db.binding(ref)==shadow && db.scope_of(ref)==local);
++        rejected([&]{ db.assign_type(ref,i16); });
++        rejected([&]{ db.assign_type(SH_NONE,i8); });
++        auto box=db.intern({"box","Box<i8>",{i8},{{"ownership","owned"}}});
++        TEST(db.type(box).descriptor.arguments==std::vector<type_id>{i8});
++        db.add_conversion(box,i8,2,true);
++        TEST(!db.conversion(box,i8) && db.conversion(box,i8,true)==2u);
++        TEST(db.conversion(i8,i16)==1u && !db.conversion(i16,i8));
++        auto nominal=db.intern(scalar("AnotherI8",8));
++        TEST(nominal!=i8 && !db.conversion(nominal,i8));
++        TEST(db.type(i8).structural_id==db.type(nominal).structural_id);
++        auto generic=db.intern({"box","T",{i8},{},fs::type::Type::variable("T")});
++        auto sol=db.unify_shapes(generic,i8);
++        TEST(sol.conclusion.result==verdict::satisfied && sol.substitution &&
++             sol.substitution->at("T")==fs::type::Type::atomic(fs::ir::Type::integer(8)));
++        TEST(db.unify_shapes(box,i8).conclusion.result==verdict::unknown);
++        rejected([&]{ db.intern({"box","bad box",{}, {}}); });
++        return evidence{verdict::satisfied,"lexical binding complete"};
++    }});
++    frontend.add_stage({"types",{},[](database& db) {
++        db.register_constructor({"scalar",0,0});
++        db.register_constructor({"box",1,1});
++        rejected([&]{db.intern({"unknown","?",{}});});
++        auto a=db.intern(scalar("i8",8)), b=db.intern(scalar("i16",16));
++        TEST(a!=b && db.intern(scalar("i8",8))==a);
++        TEST(db.type_universe().size()==2);
++        return evidence{verdict::satisfied,"type constructors declared"};
++    }});
++    auto context=fresh();
++    TEST(frontend.install(context.get()));
++    TEST(compile(context.get(),"x 12"));
++    TEST(sh_semantic_status(context.get())==SH_SEMANTIC_CHECKED);
++    auto db=frontend.last_result(context.get());
++    TEST(db && db->stages().size()==3 && db->stages()[0].name=="types" &&
++         db->stages()[1].name=="bind" && db->stages()[2].name=="check");
++    auto children=db->node(db->root()).children;
++    sh_semantic_type published{};
++    TEST(sh_semantic_type_at(context.get(),children[1],&published) &&
++         std::string(published.spelling)=="i8");
++    TEST(sh_semantic_declaration(context.get(),children[0])==children[4]);
++    TEST(sh_semantic_visible_count(context.get(),children[0])==2 &&
++         std::string(sh_semantic_visible_at(context.get(),children[0],0))=="add");
++    TEST(!compile(context.get(),"x 127")); // arithmetic overflows signed i8
++    TEST(sh_semantic_status(context.get())==SH_SEMANTIC_INVALID && sh_diag_count(context.get()));
++    TEST(frontend.last_result(context.get()) && frontend.last_result(context.get())->status()==SH_SEMANTIC_INVALID);
++    TEST(!compile(context.get(),"x 200")); // literal itself is outside signed i8
++    TEST(sh_semantic_status(context.get())==SH_SEMANTIC_INVALID);
++    TEST(compile(context.get(),"x 2")); // new translation, no old evidence
++    TEST(sh_semantic_status(context.get())==SH_SEMANTIC_CHECKED);
++    sh_semantic_target profile{8,16,16,32,64,32,1};
++    TEST(sh_semantic_set_target(context.get(),&profile));
++    TEST(!frontend.last_result(context.get())); // stale revision
++
++    model incomplete("mini.incomplete");
++    bool executed=false;
++    incomplete.add_stage({"unverified",{},[](database& db){
++        db.require(db.root(),"mini.pending","pending constraint");
++        return evidence{verdict::unknown,"insufficient facts"};
++    }});
++    incomplete.add_stage({"dependent",{"unverified"},[&](database&){
++        executed=true;return evidence{verdict::satisfied,"unexpected"};
++    }});
++    auto other=fresh();
++    TEST(incomplete.install(other.get()) && compile(other.get(),"x 0"));
++    TEST(sh_semantic_status(other.get())==SH_SEMANTIC_INCOMPLETE && !executed);
++    TEST(incomplete.last_result(other.get())->stages()[1].conclusion.result==verdict::unknown);
++    model cycle("mini.cycle");
++    cycle.add_stage({"a",{"b"},[](database&){return evidence{verdict::satisfied,"a"};}});
++    cycle.add_stage({"b",{"a"},[](database&){return evidence{verdict::satisfied,"b"};}});
++    auto third=fresh();
++    rejected([&]{cycle.install(third.get());});
++    return 0;
++} catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+-- 
+2.56.1
+
