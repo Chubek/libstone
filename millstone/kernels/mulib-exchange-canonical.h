@@ -13,7 +13,7 @@ extern "C" {
 typedef int (*mulib_ex_canonical_sink)(void *user,const unsigned char *bytes,size_t n);
 static inline void mulib_ex_canonical_u64_(unsigned char *p,uint64_t v)
 { unsigned j;for(j=0;j<8;++j)p[j]=(unsigned char)(v>>(56-8*j)); }
-/* Length-prefixed domain marker, count, then type+child count+payload length+
+/* NUL-terminated domain marker, count, then type+child count+payload length+
  * numeric members+payload. Ordered representations preserve map duplicates,
  * graph reference IDs, float bit patterns, and exact decimal spelling. */
 static inline mulib_ex_status mulib_ex_canonical_emit(mulib_ex_view v,const mulib_ex_limits *l,
