@@ -33,6 +33,7 @@ option(SANDSTONE_BUILD_OBJCHAIN "Build the native ELF object toolchain" OFF)
 option(SANDSTONE_BUILD_TESTS "Build and register tests" "${LIBSTONE_BUILD_TESTS}")
 option(SANDSTONE_BUILD_DOCS "Build documentation (needs Doxygen)" OFF)
 option(SANDSTONE_BUILD_SANDSLAB "Build the machine-near C++ code generator and Forth example" ON)
+option(SANDSTONE_BUILD_GED "Build the profile-driven Global Encoder/Decoder" OFF)
 option(SANDSTONE_BUILD_ARCHML "Build the ArchML architecture compiler" ON)
 
 if(SANDSTONE_BUILD_TESTS)
@@ -46,6 +47,10 @@ if(SANDSTONE_BUILD_SANDSLAB)
 endif()
 if(SANDSTONE_BUILD_ARCHML AND NOT TARGET Sandstone::ArchML)
   add_subdirectory(archml)
+endif()
+
+if(SANDSTONE_BUILD_GED)
+  add_subdirectory(ged)
 endif()
 
 # ---- core databank library ----

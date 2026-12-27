@@ -19,7 +19,9 @@ endif()
 
 add_subdirectory(MLVM)
 add_subdirectory(SequentIR)
-add_subdirectory(EDIR)
+if(NOT TARGET Novostone::EDIR)
+  add_subdirectory(EDIR)
+endif()
 
 foreach(component IN ITEMS Datalog CCDB DatabaseBasedIR QueryBasedIR SpeculativeIR CostCC PCC ActionSemantics)
   add_library(novostone_${component} ${component}/${component}.cpp)
