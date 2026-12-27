@@ -2,6 +2,7 @@
 #include "shiba30_plugin.h"
 #include "shiba30_shard.h"
 #include <cstring>
+#include <charconv>
 #include <dynload.hpp>
 #include <type_traits>
 
@@ -148,7 +149,7 @@ int sh_define(sh_context *c, const char *d) {
 }
 int sh_register(sh_context *c, sh_hook hook, const char *name, sh_handler fn, void *user) {
     return configure(c, [&] {
-        require(inRange(hook, SH_DIRECTIVE, SH_LANGUAGE) && name && *name && fn, "invalid hook");
+        require(inRange(hook, SH_DIRECTIVE, SH_LEXER) && name && *name && fn, "invalid hook");
         CallbackScope locked(*c);
         c->hooks[{hook, name}] = {fn, user, {}, {}};
     });
@@ -167,7 +168,7 @@ int sh_load_pragma(sh_context *c, const char *name, const char *path) {
 int sh_script_hook(sh_context *c, sh_hook hook, const char *name, const char *engine,
                    const char *script) {
     return configure(c, [&] {
-        require(inRange(hook, SH_DIRECTIVE, SH_SINK) && name && *name && engine && script &&
+        require((inRange(hook, SH_DIRECTIVE, SH_SINK) || hook == SH_PREPARE || hook == SH_LEXER) && name && *name && engine && script &&
                     (string_view(engine) == "lua" || string_view(engine) == "tcl"),
                 "invalid script hook");
         CallbackScope locked(*c);
@@ -224,6 +225,28 @@ int sh_set_language(sh_context *c, const char *s) {
     return configure(c, [&] {
         require(s && *s, "missing language");
         c->language = s; c->invalidateSemantics();
+    });
+}
+const char *sh_language_selected(const sh_context *c) { return c ? c->language.c_str() : nullptr; }
+int sh_set_preparer(sh_context *c, const char *name) {
+    return configure(c, [&] {
+        require(name && *name, "missing preparation provider");
+        require(string_view(name) == "c23" || c->hooks.contains({SH_PREPARE, name}),
+                "unknown preparation provider");
+        c->preparer = name;
+    });
+}
+const char *sh_preparer_selected(const sh_context *c) { return c ? c->preparer.c_str() : nullptr; }
+int sh_scripts_allowed(const sh_context *c) { return c && !c->no_scripts; }
+int sh_prepare_map(sh_context *c, size_t begin, size_t end, size_t original) {
+    return c && c->protect([&] {
+        require(c->preparing, "preparation map must be published during a preparing callback");
+        require(begin < end && end <= limit && original <= c->original.size() &&
+                    end - begin <= c->original.size() - original, "invalid preparation mapping bounds");
+        require(c->preparedMappings.empty() || begin >= c->preparedMappings.back().end,
+                "preparation mappings must be ordered and nonoverlapping");
+        require(c->preparedMappings.size() < 2000000, "preparation mapping limit exceeded");
+        c->preparedMappings.push_back({begin,end,original});
     });
 }
 int sh_set_semantic_analysis(sh_context *c, int enabled) {
@@ -308,7 +331,7 @@ int sh_compile(sh_context *c, const void *data, size_t size, const char *file,
         string path(opt.path ? opt.path : "");
         c->setInput(data, size, file);
         if (c->semanticAnalysis) {
-            require(target != "source", "C23 semantic analysis needs a parsed target");
+            require(target != "source", "semantic analysis needs a parsed target");
             require(c->semanticProvider != "c23" || c->language == "c23",
                     "C23 semantic analysis requires the built-in C23 parser");
         }
@@ -334,6 +357,16 @@ const char *sh_source(const sh_context *c, size_t *len) {
 }
 int sh_location(const sh_context *c, size_t offset, const char **file, size_t *line) {
     if (!c || c->stage == sh_context::idle || !file || !line || offset > c->source.size()) return 0;
+    if (c->customPrepared) {
+        if (auto physical = c->preparedSpan(offset, offset < c->source.size() ? offset+1 : offset)) {
+            *file = c->file.c_str();
+            *line = 1 + std::count(c->original.begin(), c->original.begin() + physical->first, '\n');
+        } else {
+            *file = c->generatedFile.c_str();
+            *line = 1 + std::count(c->source.begin(), c->source.begin() + offset, '\n');
+        }
+        return 1;
+    }
     auto it = std::upper_bound(c->origins.begin(), c->origins.end(), offset,
                                [](size_t off, const auto &loc) { return off < loc.offset; });
     if (it == c->origins.begin()) {
@@ -345,6 +378,14 @@ int sh_location(const sh_context *c, size_t offset, const char **file, size_t *l
         *line = it->line;
     }
     return 1;
+}
+int sh_source_span(const sh_context *c, size_t begin, size_t end, size_t *original_begin, size_t *original_end) {
+    if (!c || !original_begin || !original_end || c->stage == sh_context::idle) return 0;
+    try {
+        auto span = c->originalSpan(begin,end);
+        if (!span) return 0;
+        *original_begin=span->first; *original_end=span->second; return 1;
+    } catch (...) { return 0; }
 }
 size_t sh_pragma_count(const sh_context *c) {
     return c ? c->pragmas.size() : 0;
@@ -520,6 +561,53 @@ string sh_context::invoke(sh_hook hook, const string &name, const string &arg, s
     sh_request req{name.c_str(), arg.c_str(), bytes.data(), bytes.size(), line, Buffer::write, &b};
     check(h.fn(this, &req, h.user) && b.ok, "extension failed: " + name);
     return std::move(b.data);
+}
+int sh_lex(sh_context *c,const char *name,sh_lex_visit visit,void *user) {
+    return c && c->protect([&]{
+        require(name&&*name&&visit&&c->stage>=sh_context::prepared,
+                "lexer requires prepared input, name and visitor");
+        // Prevent re-entry/translation invalidation while callbacks borrow
+        // source text. A lexer itself must not call another lexer on this context.
+        static thread_local std::vector<const sh_context*> lexing;
+        require(std::find(lexing.begin(),lexing.end(),c)==lexing.end(),
+                "recursive lexical provider call");
+        CallbackScope locked(*c);
+        lexing.push_back(c);
+        struct Pop { std::vector<const sh_context*>& v; ~Pop(){v.pop_back();} } pop{lexing};
+        // Do not admit an invalid provider result partially.
+        auto wire=c->invoke(SH_LEXER,name,c->file,c->source,1);
+        string_view remaining(wire);
+        require(remaining.starts_with("SHIBA30-LEX/1\n"),"invalid lexer response header");
+        remaining.remove_prefix(14);
+        struct Record { string kind; size_t begin,end; };
+        vector<Record> records;
+        size_t previous=0;
+        auto number=[](string_view text) {
+            size_t value{};auto [end,ec]=std::from_chars(text.data(),text.data()+text.size(),value);
+            require(ec==std::errc{}&&end==text.data()+text.size(),"invalid lexer offset");
+            return value;
+        };
+        while(!remaining.empty()) {
+            auto line_end=remaining.find('\n');
+            require(line_end!=string_view::npos,"unterminated lexer record");
+            auto line=remaining.substr(0,line_end);remaining.remove_prefix(line_end+1);
+            auto first=line.find('\t'),last=line.rfind('\t');
+            require(first!=string_view::npos&&last!=first,"malformed lexer record");
+            auto kind=line.substr(0,first);
+            require(!kind.empty()&&kind.size()<=256&&std::all_of(kind.begin(),kind.end(),[](unsigned char ch) {
+                return (ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')||ch=='_'||ch=='.'||ch=='-';
+            }),"invalid lexer token kind");
+            auto begin=number(line.substr(first+1,last-first-1)),end=number(line.substr(last+1));
+            require(begin>=previous&&begin<end&&end<=c->source.size(),"invalid lexer token span");
+            require(records.size()<2000000,"lexer token limit");
+            records.push_back({string(kind),begin,end});previous=end;
+        }
+        for(const auto& token:records) {
+            sh_lexeme value{token.kind.c_str(),c->source.data()+token.begin,
+                token.end-token.begin,token.begin,token.end};
+            c->check(visit(user,&value)==1,"lexer visitor rejected token");
+        }
+    });
 }
 void sh_context::validate() {
     auto &a = trees[SH_AST];

@@ -290,3 +290,25 @@ int main() {
 
 Run the integrated tests with `ctest -R shiba.sdk.analysis_modules` from the
 Shiba30 build directory.
+
+
+## Language-neutral frontend profiles
+
+Include `<shiba30/frontend.hpp>` for the extensible profile registry
+and C23 reference profile. Link `Shiba30::frontend` and include
+`<shiba30/frontend_manifest.hpp>` to obtain the standard C23/Pascal/Scheme
+registry or load YAML language manifests. The [core manual](../Core/README.md)
+describes explicit service roles, inheritance, scoped ownership, diagnostics
+and script-defined semantic models.
+
+Separate build targets expose reusable providers and extensions:
+
+- `Shiba30::providers`: Tria, Aurocks, NeoTMG, ASDL contracts.
+- `Shiba30::extensions`: Firestone LibMeta/LibRewrite PPX, LibLR DFA lexer,
+  typed AST builders and compositional C23 ATX.
+- `Shiba30::frontend_ir`: real Firestone LibFront/LibIR and verified MLVM
+  dialect exports (no code generation).
+
+Each independent language owns its actual grammar, semantic model and
+language-specific IR. These services are composable; they do not impose
+C23 scoping, type, or AST conventions on other languages.

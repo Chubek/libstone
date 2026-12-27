@@ -1,0 +1,1027 @@
+From 5115d3739b0aab2e62fbb8316f74f2f53924aa31 Mon Sep 17 00:00:00 2001
+From: Shiba30 development <shiba30-patches@example.invalid>
+Date: Sun, 27 Dec 2026 05:59:47 +0200
+Subject: [PATCH 9/9] Expose YAML profiles scripted semantics and IR with
+ installed frontend CLI
+
+---
+ cornerstone/Shiba30/CMakeLists.txt            |   4 +
+ cornerstone/Shiba30/Core/CMakeLists.txt       |  54 +++
+ .../installed-consumer/CMakeLists.txt         |   5 +
+ .../examples/installed-consumer/README.md     |  13 +
+ .../Core/examples/installed-consumer/main.cpp |  27 ++
+ cornerstone/Shiba30/Core/main.cpp             |  79 ++++
+ cornerstone/Shiba30/Core/manifest.cpp         | 418 ++++++++++++++++++
+ cornerstone/Shiba30/Extensions/CMakeLists.txt |  18 +
+ .../Languages/LanguageX/LanguageX.tria        |   3 +
+ .../Languages/LanguageX/LanguageX.yaml        |  29 ++
+ .../Shiba30/Languages/LanguageX/README.md     |  17 +
+ .../Shiba30/Languages/LanguageX/example.txt   |   1 +
+ .../Shiba30/Languages/LanguageX/lower.lua     |  10 +
+ .../Shiba30/Languages/LanguageX/model.lua     |   8 +
+ cornerstone/Shiba30/README.md                 |  41 ++
+ cornerstone/Shiba30/SDK/README.md             |  22 +
+ .../SDK/include/shiba30/frontend_manifest.hpp |  18 +
+ cornerstone/Shiba30/SDK/tests/rust_memory.cpp |   4 +-
+ .../Shiba30/tests/frontend_manifest.cpp       |  60 +++
+ 19 files changed, 830 insertions(+), 1 deletion(-)
+ create mode 100644 cornerstone/Shiba30/Core/CMakeLists.txt
+ create mode 100644 cornerstone/Shiba30/Core/examples/installed-consumer/CMakeLists.txt
+ create mode 100644 cornerstone/Shiba30/Core/examples/installed-consumer/README.md
+ create mode 100644 cornerstone/Shiba30/Core/examples/installed-consumer/main.cpp
+ create mode 100644 cornerstone/Shiba30/Core/main.cpp
+ create mode 100644 cornerstone/Shiba30/Core/manifest.cpp
+ create mode 100644 cornerstone/Shiba30/Extensions/CMakeLists.txt
+ create mode 100644 cornerstone/Shiba30/Languages/LanguageX/LanguageX.tria
+ create mode 100644 cornerstone/Shiba30/Languages/LanguageX/LanguageX.yaml
+ create mode 100644 cornerstone/Shiba30/Languages/LanguageX/README.md
+ create mode 100644 cornerstone/Shiba30/Languages/LanguageX/example.txt
+ create mode 100644 cornerstone/Shiba30/Languages/LanguageX/lower.lua
+ create mode 100644 cornerstone/Shiba30/Languages/LanguageX/model.lua
+ create mode 100644 cornerstone/Shiba30/SDK/include/shiba30/frontend_manifest.hpp
+ create mode 100644 cornerstone/Shiba30/tests/frontend_manifest.cpp
+
+diff --git a/cornerstone/Shiba30/CMakeLists.txt b/cornerstone/Shiba30/CMakeLists.txt
+index 83b9059699a1710e4652dea5603379434eab6013..7d9e642dea5cf0a87d94f3aa63b199769ad6c105 100644
+--- a/cornerstone/Shiba30/CMakeLists.txt
++++ b/cornerstone/Shiba30/CMakeLists.txt
+@@ -183,6 +183,10 @@ install(DIRECTORY stages formats sinks directives pragmas DESTINATION "${CMAKE_I
+   FILES_MATCHING PATTERN "*.lua" PATTERN "README.md")
+ 
+ add_subdirectory(SDK)
++add_subdirectory(Providers)
++add_subdirectory(Adapters)
++add_subdirectory(Extensions)
++add_subdirectory(Core)
+ 
+ set(shiba30_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/Shiba30")
+ configure_package_config_file(cmake/Shiba30Config.cmake.in Shiba30Config.cmake
+diff --git a/cornerstone/Shiba30/Core/CMakeLists.txt b/cornerstone/Shiba30/Core/CMakeLists.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ca3f024c3189e35af2400ab75a9b7d55bf638bc
+--- /dev/null
++++ b/cornerstone/Shiba30/Core/CMakeLists.txt
+@@ -0,0 +1,54 @@
++# The language-neutral profile library uses the established Shiba30 ABI.
++add_library(shiba30_frontend SHARED manifest.cpp)
++add_library(Shiba30::frontend ALIAS shiba30_frontend)
++set_target_properties(shiba30_frontend PROPERTIES EXPORT_NAME frontend
++  VERSION "${PROJECT_VERSION}" SOVERSION "${PROJECT_VERSION_MAJOR}"
++  POSITION_INDEPENDENT_CODE ON CXX_EXTENSIONS OFF)
++target_compile_features(shiba30_frontend PUBLIC cxx_std_20)
++target_link_libraries(shiba30_frontend PUBLIC Shiba30::sdk
++  PRIVATE Shiba30::providers Shiba30::extensions Shiba30::frontend_ir PkgConfig::SHIBA30_YAML)
++if(TARGET nlohmann_json::nlohmann_json)
++  target_link_libraries(shiba30_frontend PRIVATE nlohmann_json::nlohmann_json)
++else()
++  target_include_directories(shiba30_frontend SYSTEM PRIVATE "${JSON_PATH}")
++endif()
++if(DEFINED shiba30_loader_dir)
++  set_target_properties(shiba30_frontend PROPERTIES INSTALL_RPATH "${shiba30_loader_dir}")
++endif()
++install(TARGETS shiba30_frontend EXPORT Shiba30Targets
++  LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
++  ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
++  RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
++if(SHIBA30_BUILD_CLI)
++  add_executable(shiba-front main.cpp)
++  target_link_libraries(shiba-front PRIVATE Shiba30::frontend)
++  if(DEFINED shiba30_loader_dir)
++    set_target_properties(shiba-front PROPERTIES INSTALL_RPATH "${shiba30_cli_rpath}")
++  endif()
++  install(TARGETS shiba-front RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
++endif()
++if(SHIBA30_BUILD_TESTS)
++  foreach(name IN ITEMS core pascal scheme macros manifest lexer)
++    add_executable(shiba30_frontend_${name}_test "../tests/frontend_${name}.cpp")
++    target_link_libraries(shiba30_frontend_${name}_test PRIVATE Shiba30::frontend Shiba30::extensions)
++    target_compile_options(shiba30_frontend_${name}_test PRIVATE -UNDEBUG)
++    add_test(NAME shiba.frontend.${name} COMMAND shiba30_frontend_${name}_test)
++  endforeach()
++  if(SHIBA30_BUILD_CLI)
++    add_test(NAME shiba.frontend.cli.language_x COMMAND shiba-front --manifest
++      "${CMAKE_CURRENT_SOURCE_DIR}/../Languages/LanguageX/LanguageX.yaml"
++      "${CMAKE_CURRENT_SOURCE_DIR}/../Languages/LanguageX/example.txt")
++    set_tests_properties(shiba.frontend.cli.language_x PROPERTIES PASS_REGULAR_EXPRESSION "assignment")
++    add_test(NAME shiba.frontend.cli.language_x_ir COMMAND shiba-front --manifest
++      "${CMAKE_CURRENT_SOURCE_DIR}/../Languages/LanguageX/LanguageX.yaml"
++      --target graph "${CMAKE_CURRENT_SOURCE_DIR}/../Languages/LanguageX/example.txt")
++    set_tests_properties(shiba.frontend.cli.language_x_ir PROPERTIES PASS_REGULAR_EXPRESSION "language_x.assign")
++    add_test(NAME shiba.frontend.cli.pascal COMMAND shiba-front --profile pascal
++      "${CMAKE_CURRENT_SOURCE_DIR}/../Languages/Pascal/statistics.pas")
++    add_test(NAME shiba.frontend.cli.scheme COMMAND shiba-front --profile scheme
++      "${CMAKE_CURRENT_SOURCE_DIR}/../Languages/Scheme/example.scm")
++  endif()
++endif()
++install(DIRECTORY ../Languages/ DESTINATION "${CMAKE_INSTALL_DATADIR}/shiba30/languages"
++  FILES_MATCHING PATTERN "*.md" PATTERN "*.pas" PATTERN "*.scm" PATTERN "*.yaml"
++                 PATTERN "*.tria" PATTERN "*.lua" PATTERN "*.txt")
+diff --git a/cornerstone/Shiba30/Core/examples/installed-consumer/CMakeLists.txt b/cornerstone/Shiba30/Core/examples/installed-consumer/CMakeLists.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..d751af092a933a8911de45744f6c2e1067e6f350
+--- /dev/null
++++ b/cornerstone/Shiba30/Core/examples/installed-consumer/CMakeLists.txt
+@@ -0,0 +1,5 @@
++cmake_minimum_required(VERSION 3.20)
++project(InstalledFrontend LANGUAGES CXX)
++find_package(Shiba30 CONFIG REQUIRED)
++add_executable(consumer main.cpp)
++target_link_libraries(consumer PRIVATE Shiba30::frontend Shiba30::providers Shiba30::extensions Shiba30::frontend_ir)
+diff --git a/cornerstone/Shiba30/Core/examples/installed-consumer/README.md b/cornerstone/Shiba30/Core/examples/installed-consumer/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..ff77d56f1ee65c89a10f4cffe1ca4fbc1f39c7bd
+--- /dev/null
++++ b/cornerstone/Shiba30/Core/examples/installed-consumer/README.md
+@@ -0,0 +1,13 @@
++# Installed SDK consumer
++
++After installing Shiba30 into a prefix, run:
++
++    cmake -S . -B build -DCMAKE_PREFIX_PATH=/absolute/path/to/prefix
++    cmake --build build
++    ./build/consumer
++
++This consumer has no source-checkout dependency. It uses the independent
++Pascal and Scheme profiles, a registered Tria provider, LibFront AST
++verification, real MLVM scalar dialect export, and the LibLR lexer SDK.
++The installed runtime needs the same LibYAML shared library used at build
++time; use your platform's package manager or configure its library path.
+diff --git a/cornerstone/Shiba30/Core/examples/installed-consumer/main.cpp b/cornerstone/Shiba30/Core/examples/installed-consumer/main.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..b0810789a99525c8e9fe60a50631db37af843c7d
+--- /dev/null
++++ b/cornerstone/Shiba30/Core/examples/installed-consumer/main.cpp
+@@ -0,0 +1,27 @@
++#include <shiba30/frontend_manifest.hpp>
++#include <shiba30/frontend_providers.hpp>
++#include <shiba30/frontend_extensions.hpp>
++#include <shiba30/frontend_lexer.hpp>
++#include <shiba30/frontend_ir.hpp>
++#include <cassert>
++int main() {
++    using namespace shiba30::frontend;
++    auto registry=standard_registry();
++    auto pas=registry.compile("pascal","program Test; var x:integer; begin x:=2 end.","test.pas");
++    if(!pas.ok() || pas.semantic_status()!=SH_SEMANTIC_CHECKED)return 1;
++    auto scheme=registry.compile("scheme","(+ 1 2)","test.scm");
++    if(!scheme.ok())return 2;
++    registry.add_service({"pair.parser",role::parser,{},tria_parser("pair","pair = word ':' word; word = [a-z]+;")});
++    profile p;p.name="pair";p.base="ShibaCore";p.services[role::parser]="pair.parser";p.semantic_default=false;registry.add_profile(p);
++    auto pair=registry.compile("pair","foo:bar","pair");if(!pair.ok())return 3;
++    shiba30::frontend_ir::front::Contract contract{{"pair",{2,2}},{"word",{0,0}}};
++    auto tree=shiba30::frontend_ir::export_ast(pair.native(),contract,"pair.prepared");
++    if(tree.root().kind!="pair")return 4;
++    shiba30::frontend_ir::dialect_registry dialects;
++    auto module=shiba30::frontend_ir::export_mlvm(dialects,
++        {{"shiba.i64_const",{"%x"},{},{"2"},shiba30::frontend_ir::origin::from(sh_root(pair.native(),SH_AST))},
++         {"shiba.ret_i64",{},{"%x"},{},shiba30::frontend_ir::origin::synthetic("return")}},tree.source());
++    if(module.operations().size()!=2)return 5;
++    dfa_lexer lexer({{"integer","[0-9]+"}});
++    return 0;
++}
+diff --git a/cornerstone/Shiba30/Core/main.cpp b/cornerstone/Shiba30/Core/main.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..5186c12904913fa903870a85ec92b59ea5cddc9d
+--- /dev/null
++++ b/cornerstone/Shiba30/Core/main.cpp
+@@ -0,0 +1,79 @@
++#include <shiba30/frontend_manifest.hpp>
++#include <shiba30_diag.h>
++#include <iostream>
++#include <string>
++#include <vector>
++
++using namespace shiba30::frontend;
++namespace {
++int writer(void* stream,const void* bytes,std::size_t n) noexcept {
++    try{auto& out=*static_cast<std::ostream*>(stream);out.write(static_cast<const char*>(bytes),static_cast<std::streamsize>(n));return out?1:0;}
++    catch(...){return 0;}
++}
++std::string stdin_bytes() {
++    std::string s;char b[65536];
++    while(std::cin.read(b,sizeof b)||std::cin.gcount()) {
++        auto n=static_cast<std::size_t>(std::cin.gcount());
++        if(n>(64u<<20)-s.size())throw profile_error("input exceeds 64 MiB");
++        s.append(b,n);
++    }
++    if(std::cin.bad())throw profile_error("stdin read failed");
++    return s;
++}
++}
++int main(int argc,char**argv){
++    try {
++        auto r=standard_registry();
++        options opt;std::string selected,input,describe;
++        bool list=false;std::vector<std::string> loaded;
++        for(int i=1;i<argc;++i) {
++            std::string arg=argv[i];
++            auto next=[&](){if(++i>=argc)throw profile_error("missing argument for "+arg);return std::string(argv[i]);};
++            if(arg=="--help"||arg=="-h") {
++                std::cout<<"shiba-front --profile NAME [--manifest FILE] [input|-]\n"
++                    "  --list-profiles  --describe NAME  --manifest FILE (repeatable)\n"
++                    "  --analyze | --syntax-only  --no-preprocess  --no-scripts\n"
++                    "  --target ast|cst|source|graph|linear|xml|lua|tcl|xtas\n"
++                    "  --format json|sexpr|bson|yaml|raw  -o FILE\n";
++                return 0;
++            }else if(arg=="--manifest")loaded.push_back(load_manifest(r,next()));
++            else if(arg=="--profile")selected=next();
++            else if(arg=="--list-profiles")list=true;
++            else if(arg=="--describe")describe=next();
++            else if(arg=="--target")opt.target=next();
++            else if(arg=="--format")opt.format=next();
++            else if(arg=="--analyze")opt.semantic=true;
++            else if(arg=="--syntax-only")opt.semantic=false;
++            else if(arg=="--no-preprocess")opt.no_preprocess=true;
++            else if(arg=="--no-scripts")opt.no_scripts=true;
++            else if(arg=="--no-system-includes")opt.no_system_includes=true;
++            else if(arg=="-o"){opt.path=next();opt.sink=opt.path=="-"?"memory":"file";}
++            else if(arg=="-"||!arg.starts_with('-')){if(!input.empty())throw profile_error("multiple input files");input=arg;}
++            else throw profile_error("unknown option: "+arg);
++        }
++        if(list){for(auto& n:r.profile_names())std::cout<<n<<(r.resolve(n).abstract?" (abstract)":"")<<'\n';return 0;}
++        if(!describe.empty()){
++            auto p=r.resolve(describe);std::cout<<"profile "<<p.name<<"\nlineage:";
++            for(auto&n:p.lineage)std::cout<<' '<<n;
++            std::cout<<"\npreprocessing: "<<(p.preprocess==preprocessing::c23?"c23":p.preprocess==preprocessing::none?"none":"custom")<<'\n';
++            for(auto&[role,service]:p.services)std::cout<<role_name(role)<<": "<<service<<'\n';
++            std::cout<<"extensions:";for(auto&n:p.extensions)std::cout<<' '<<n;
++            std::cout<<"\ninstallation order:";for(auto&s:p.installation_order)std::cout<<' '<<s->name;std::cout<<'\n';
++            return 0;
++        }
++        if(selected.empty())selected=loaded.empty()?"c23":loaded.back();
++        if(input.empty())input="-";
++        auto source=input=="-"?stdin_bytes():read_profile_file(input);
++        auto result=r.compile(selected,source,input=="-"?"<stdin>":input,opt);
++        if(!result.stdout_text().empty())std::cout<<result.stdout_text();
++        // Native warning streams often contain a textual copy. Render the
++        // structured catalog exactly once whenever records are available.
++        if(sh_diag_count(result.native())) {
++            for(std::size_t i=0;i<sh_diag_count(result.native());++i)
++                if(!sh_diag_render(result.native(),i,SH_DIAG_TEXT,writer,&std::cerr))throw profile_error("diagnostic render failed");
++        }else if(!result.stderr_text().empty())std::cerr<<result.stderr_text();
++        if(!result.ok()){std::cerr<<"shiba-front: "<<result.error()<<'\n';return 1;}
++        if(opt.sink=="memory"){auto output=result.output();std::cout.write(output.data(),output.size());}
++        return std::cout?0:1;
++    } catch(const std::exception&e){std::cerr<<"shiba-front: "<<e.what()<<'\n';return 2;}
++}
+diff --git a/cornerstone/Shiba30/Core/manifest.cpp b/cornerstone/Shiba30/Core/manifest.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..6ed060cc7f5248c38358f79f2f47a4a5cbff3d54
+--- /dev/null
++++ b/cornerstone/Shiba30/Core/manifest.cpp
+@@ -0,0 +1,418 @@
++#include <shiba30/frontend_manifest.hpp>
++#include <shiba30/frontend_providers.hpp>
++#include <shiba30/frontend_macros.hpp>
++#include <shiba30/frontend_lexer.hpp>
++#include <shiba30/frontend_ir.hpp>
++#include <shiba30/pascal.hpp>
++#include <shiba30/scheme.hpp>
++#include <shiba30_lua.h>
++#include <nlohmann/json.hpp>
++#include <yaml.h>
++#include <fstream>
++#include <charconv>
++#include <climits>
++#include <limits>
++#include <set>
++#include <system_error>
++
++namespace shiba30::frontend {
++using J=nlohmann::json;
++namespace fs=std::filesystem;
++namespace {
++[[noreturn]] void bad(std::string message) { throw profile_error(std::move(message)); }
++void keys(const J& value,std::initializer_list<std::string_view> allowed) {
++    if(!value.is_object())bad("expected a manifest mapping");
++    for(auto it=value.begin();it!=value.end();++it)
++        if(std::find(allowed.begin(),allowed.end(),it.key())==allowed.end())bad("unknown manifest key: "+it.key());
++}
++std::string scalar(const J& j) {
++    if(!j.is_string())bad("expected a manifest scalar");
++    auto s=j.get<std::string>();
++    if(s.find('\0')!=s.npos)bad("NUL in manifest scalar");
++    return s;
++}
++std::string get(const J& j,const char*k,std::string def={}) {
++    return j.contains(k)?scalar(j.at(k)):def;
++}
++std::string required(const J& j,const char*k) {
++    auto s=get(j,k);if(s.empty())bad(std::string("missing manifest key: ")+k);return s;
++}
++bool boolean(const J& j) {
++    auto s=scalar(j);if(s=="true")return true;if(s=="false")return false;bad("expected true or false");
++}
++long long integer(const J& value) {
++    auto s=scalar(value);long long n{};auto [p,ec]=std::from_chars(s.data(),s.data()+s.size(),n);
++    if(ec!=std::errc{}||p!=s.data()+s.size())bad("expected integer manifest scalar");
++    return n;
++}
++J convert(yaml_document_t& doc,int index,std::set<int>& active,std::size_t depth,std::size_t& count) {
++    if(depth>64||++count>100000||!active.insert(index).second)bad("YAML graph limit or cycle");
++    struct erase{std::set<int>&a;int i;~erase(){a.erase(i);}} guard{active,index};
++    auto* n=yaml_document_get_node(&doc,index);if(!n)bad("invalid YAML node");
++    if(n->type==YAML_SCALAR_NODE)return std::string(reinterpret_cast<const char*>(n->data.scalar.value),n->data.scalar.length);
++    if(n->type==YAML_SEQUENCE_NODE) {
++        J a=J::array();for(auto p=n->data.sequence.items.start;p!=n->data.sequence.items.top;++p)
++            a.push_back(convert(doc,*p,active,depth+1,count));return a;
++    }
++    if(n->type==YAML_MAPPING_NODE) {
++        J o=J::object();
++        for(auto p=n->data.mapping.pairs.start;p!=n->data.mapping.pairs.top;++p) {
++            auto k=scalar(convert(doc,p->key,active,depth+1,count));
++            if(o.contains(k))bad("duplicate YAML key: "+k);
++            o[k]=convert(doc,p->value,active,depth+1,count);
++        }
++        return o;
++    }
++    bad("unsupported YAML node");
++}
++J yaml(std::string_view bytes) {
++    yaml_parser_t parser;
++    if(!yaml_parser_initialize(&parser))bad("cannot initialize YAML parser");
++    struct cleanup{yaml_parser_t *p;~cleanup(){yaml_parser_delete(p);}} pguard{&parser};
++    yaml_parser_set_input_string(&parser,reinterpret_cast<const unsigned char*>(bytes.data()),bytes.size());
++    yaml_document_t doc;
++    if(!yaml_parser_load(&parser,&doc))bad(std::string("YAML: ")+(parser.problem?parser.problem:"parse error"));
++    struct dcleanup{yaml_document_t *p;~dcleanup(){yaml_document_delete(p);}} dguard{&doc};
++    if(!yaml_document_get_root_node(&doc))bad("empty manifest");
++    std::set<int> active;std::size_t count=0;auto result=convert(doc,1,active,0,count);
++    yaml_document_t extra;
++    if(!yaml_parser_load(&parser,&extra))bad("invalid trailing YAML");
++    dcleanup eguard{&extra};
++    if(yaml_document_get_root_node(&extra))bad("only one YAML manifest document is allowed");
++    return result;
++}
++fs::path local_path(const fs::path& base,const std::string& path) {
++    if(path.empty())bad("empty provider path");
++    fs::path p(path);if(p.is_relative())p=base/p;return p.lexically_normal();
++}
++std::string script_source(const J& j,const fs::path& base) {
++    if(j.contains("file")==j.contains("source"))bad("select exactly one of file or source");
++    return j.contains("file")?read_profile_file(local_path(base,required(j,"file")),8u<<20):scalar(j.at("source"));
++}
++sh_slot atx_slot(std::string_view s) {
++    if(s=="declaration")return SH_DECLARATION;if(s=="statement")return SH_STATEMENT;if(s=="primary")return SH_PRIMARY;
++    bad("unknown ATX slot: "+std::string(s));
++}
++sh_phase lua_phase(std::string_view s) {
++    if(s=="desugar")return SH_DESUGAR;if(s=="analyze")return SH_ANALYZE;if(s=="transform")return SH_TRANSFORM;if(s=="adapt")return SH_ADAPT;
++    bad("unknown Lua phase: "+std::string(s));
++}
++void array(const J& j) {if(!j.is_array())bad("expected manifest sequence");}
++void json_keys(const J& j,std::initializer_list<std::string_view> fields) {
++    keys(j,fields);
++}
++sh_id id(const J& j,const sh_context*c) {
++    if(!j.is_number_unsigned()&&!j.is_number_integer())bad("non-integer semantic node ID");
++    if(j.is_number_integer()&&j.get<std::int64_t>()<0)bad("negative semantic node ID");
++    auto v=j.get<std::uint64_t>();if(v>=SH_NONE||v>=sh_count(c,SH_AST))bad("invalid semantic node ID");return static_cast<sh_id>(v);
++}
++std::string text(const J& j) {
++    if(!j.is_string())bad("semantic field must be a string");
++    return scalar(j);
++}
++bool flag(const J& j,const char*k) {
++    if(!j.contains(k))return false;
++    if(!j.at(k).is_boolean())bad("semantic flag must be Boolean");
++    return j.at(k).get<bool>();
++}
++std::uint64_t natural(const J& j,const char*k) {
++    if(!j.contains(k))return 0;
++    auto& x=j.at(k);if(!x.is_number_unsigned()&&!(x.is_number_integer()&&x.get<std::int64_t>()>=0))bad("semantic integer must be nonnegative");
++    return x.get<std::uint64_t>();
++}
++struct ScriptModel {
++    std::string engine,script,file,name;
++    static int append(void* user,const void*p,std::size_t n) noexcept {
++        try {
++            auto&s=*static_cast<std::string*>(user);
++            if((!p&&n)||n>(8u<<20)-s.size())return 0;
++            if(n)s.append(static_cast<const char*>(p),n);
++            return 1;
++        }catch(...){return 0;}
++    }
++    static sh_semantic_state run(sh_context*c,void*u) noexcept {
++        try {
++            auto&s=*static_cast<ScriptModel*>(u);
++            if(!sh_scripts_allowed(c))bad("script semantic model disabled by policy");
++            std::size_t size{};auto*source=sh_source(c,&size);
++            sh_script_data data{s.file.c_str(),source,s.name.c_str(),1,c,source,size};
++            std::string result;char error[1024]{};
++            auto invoke=s.engine=="lua"?sh_lua:sh_tcl;
++            if(!invoke(s.script.c_str(),&data,append,&result,error,sizeof error))bad(error[0]?error:"semantic script failed");
++            auto model=J::parse(result);
++            json_keys(model,{"status","types","declarations","visible","diagnostics"});
++            auto status=text(model.at("status"));
++            sh_semantic_state state=status=="checked"?SH_SEMANTIC_CHECKED:status=="incomplete"?SH_SEMANTIC_INCOMPLETE:status=="invalid"?SH_SEMANTIC_INVALID:SH_SEMANTIC_NOT_RUN;
++            if(state==SH_SEMANTIC_NOT_RUN)bad("unknown semantic model status");
++            for(const auto*k:{"types","declarations","visible","diagnostics"})
++                if(model.contains(k)&&(!model.at(k).is_array()||model.at(k).size()>200000))bad("invalid or oversized semantic records");
++            std::set<sh_id> typed,declared;
++            for(const auto& record:model.value("types",J::array())) {
++                json_keys(record,{"node","spelling","pointers","is_unsigned","read_only","has_extent","extent"});
++                auto node=id(record.at("node"),c);auto spelling=text(record.at("spelling"));
++                auto pointers=natural(record,"pointers"),extent=natural(record,"extent");
++                if(!typed.insert(node).second||spelling.empty()||pointers>std::numeric_limits<unsigned>::max()||extent>SIZE_MAX)bad("invalid or duplicate semantic type");
++                sh_semantic_type type{spelling.c_str(),static_cast<unsigned>(pointers),flag(record,"is_unsigned"),flag(record,"read_only"),
++                    flag(record,"has_extent"),static_cast<std::size_t>(extent)};
++                if(!sh_semantic_publish_type(c,node,&type))bad(sh_error(c));
++            }
++            for(const auto& record:model.value("declarations",J::array())) {
++                json_keys(record,{"node","declaration"});auto node=id(record.at("node"),c);
++                if(!declared.insert(node).second||!sh_semantic_publish_declaration(c,node,id(record.at("declaration"),c)))bad("invalid declaration binding");
++            }
++            for(const auto& record:model.value("visible",J::array())) {
++                json_keys(record,{"node","name"});auto name=text(record.at("name"));
++                if(name.empty()||!sh_semantic_publish_visible(c,id(record.at("node"),c),name.c_str()))bad("invalid visible name");
++            }
++            for(const auto& record:model.value("diagnostics",J::array())) {
++                json_keys(record,{"node","code","message","warning"});
++                auto code=text(record.at("code")),message=text(record.at("message"));
++                auto node=record.contains("node")&&!record.at("node").is_null()?id(record.at("node"),c):SH_NONE;
++                if(code.empty()||message.empty()||!sh_semantic_emit(c,node,code.c_str(),message.c_str(),flag(record,"warning")))bad("invalid semantic diagnostic");
++            }
++            return state;
++        }catch(const std::exception&e){sh_fail(c,e.what());return SH_SEMANTIC_INVALID;}
++        catch(...){sh_fail(c,"script semantic provider failed");return SH_SEMANTIC_INVALID;}
++    }
++};
++namespace ir=shiba30::frontend_ir;
++std::vector<std::string> strings(const J& j) {
++    array(j);std::vector<std::string> out;
++    if(j.size()>1024)bad("IR string sequence limit");
++    for(auto& x:j)out.push_back(text(x));
++    return out;
++}
++ir::literal_kind literal(std::string_view k) {
++    if(k=="signed64")return ir::literal_kind::signed64;
++    if(k=="unsigned64")return ir::literal_kind::unsigned64;
++    if(k=="boolean")return ir::literal_kind::boolean;
++    if(k=="finite64")return ir::literal_kind::finite64;
++    bad("unknown IR literal kind");
++}
++service lowering_service(const std::string& profile_name,const J& config,const fs::path& base) {
++    keys(config,{"engine","file","source","dialects","ast_contract"});
++    auto engine=get(config,"engine","lua");
++    if(engine!="lua"&&engine!="tcl")bad("unsupported IR script engine");
++    auto script=script_source(config,base);
++    auto filename=config.contains("file")?local_path(base,required(config,"file")).string():"<"+profile_name+".ir>";
++    auto catalog=std::make_shared<ir::dialect_registry>();
++    if(config.contains("dialects")){
++        array(config.at("dialects"));
++        for(const auto& item:config.at("dialects")) {
++            keys(item,{"namespace","operations"});
++            ir::dialect_schema dialect{required(item,"namespace"),{}};
++            array(item.at("operations"));
++            for(const auto& op:item.at("operations")){
++                keys(op,{"name","operands","results","effects","literals"});
++                ir::operation_schema spec{{required(op,"name"),strings(op.at("operands")),strings(op.at("results")),
++                    0,0,strings(op.at("effects"))},{}};
++                if(op.contains("literals"))for(const auto& k:strings(op.at("literals")))spec.literals.push_back(literal(k));
++                dialect.operations.push_back(std::move(spec));
++            }
++            catalog->add(dialect);
++        }
++    }
++    ir::front::Contract contract;
++    auto& kinds=config.at("ast_contract");
++    if(!kinds.is_object()||kinds.empty())bad("lowering requires explicit AST contracts");
++    for(auto it=kinds.begin();it!=kinds.end();++it) {
++        keys(it.value(),{"min","max","named"});
++        auto min=integer(it.value().at("min")),max=integer(it.value().at("max"));
++        if(min<0||max<min||max>1000000)bad("invalid IR AST arity contract");
++        contract.emplace(it.key(),ir::front::Rule{static_cast<ir::front::Id>(min),static_cast<ir::front::Id>(max),
++            it.value().contains("named")?boolean(it.value().at("named")):false});
++    }
++    service s;s.name=profile_name+".lowering";s.kind=role::lowering;
++    s.install_scoped=[catalog,contract,engine,script,filename,profile_name](sh_context*c,lifetime&l) {
++        auto* adapter=l.make<ir::graph_adapter>([=](const sh_context* original) {
++            if(!sh_scripts_allowed(original))bad("script lowering disabled by policy");
++            auto snapshot=ir::export_ast(original,contract,profile_name+".prepared");
++            auto& prepared=snapshot.source().prepared();
++            sh_script_data data{filename.c_str(),prepared.c_str(),profile_name.c_str(),1,original,prepared.data(),prepared.size()};
++            std::string result;char error[1024]{};
++            auto invoke=engine=="lua"?sh_lua:sh_tcl;
++            if(!invoke(script.c_str(),&data,ScriptModel::append,&result,error,sizeof error))
++                bad(error[0]?error:"IR script failed");
++            auto parsed=J::parse(result);
++            json_keys(parsed,{"operations"});
++            auto& list=parsed.at("operations");array(list);if(list.size()>4096)bad("IR operation limit");
++            std::vector<ir::operation> operations;
++            for(const auto& op:list) {
++                json_keys(op,{"name","results","operands","literals","node","synthetic"});
++                if(op.contains("node")==op.contains("synthetic"))bad("IR operation requires exactly one origin");
++                ir::origin origin=op.contains("node")?ir::origin::from(id(op.at("node"),original)):
++                    ir::origin::synthetic(text(op.at("synthetic")));
++                operations.push_back({text(op.at("name")),strings(op.at("results")),strings(op.at("operands")),
++                    op.contains("literals")?strings(op.at("literals")):std::vector<std::string>{},std::move(origin)});
++            }
++            return ir::export_mlvm(*catalog,operations,snapshot.source());
++        });
++        return adapter->install(c);
++    };
++    return s;
++}
++}
++std::string read_profile_file(const fs::path& path,std::size_t limit) {
++    std::ifstream in(path,std::ios::binary);
++    if(!in)bad("cannot open "+path.string());
++    std::string out;char buffer[65536];
++    while(in.read(buffer,sizeof buffer)||in.gcount()) {
++        auto n=static_cast<std::size_t>(in.gcount());if(n>limit-out.size())bad("profile file exceeds limit: "+path.string());
++        out.append(buffer,n);
++    }
++    if(in.bad())bad("cannot read "+path.string());
++    return out;
++}
++service script_semantic(std::string name,std::string engine,std::string script,std::string file) {
++    if(engine!="lua"&&engine!="tcl")bad("unsupported semantic script engine");
++    if(script.size()>(8u<<20)||script.find('\0')!=script.npos)bad("invalid semantic script");
++    auto model=std::make_shared<ScriptModel>(ScriptModel{std::move(engine),std::move(script),std::move(file),name});
++    service s;
++    s.name=std::move(name);s.kind=role::semantic;
++    s.install_scoped=[model](sh_context*c,lifetime&l){
++        auto*p=l.hold(std::make_shared<ScriptModel>(*model));
++        return sh_semantic_register(c,p->name.c_str(),ScriptModel::run,p)&&sh_semantic_select(c,p->name.c_str());
++    };
++    return s;
++}
++registry standard_registry() {
++    auto r=core_registry();
++    r.add_service({"pascal.frontend",role::parser,{},[](sh_context*c){return install_pascal(c)?1:0;}});
++    r.add_service({"scheme.frontend",role::parser,{},[](sh_context*c){return install_scheme(c)?1:0;}});
++    for(auto name:{"pascal","scheme"}) {
++        profile p;p.name=name;p.base="ShibaCore";p.preprocess=preprocessing::none;
++        p.services[role::parser]=p.name+".frontend";p.semantic_default=true;r.add_profile(std::move(p));
++    }
++    return r;
++}
++std::string load_manifest(registry& r,const fs::path& file) {
++    auto j=yaml(read_profile_file(file,1u<<20));
++    keys(j,{"language","extends","abstract","preprocessing","semantic","services","syntax","extensions","frontend_ir"});
++    profile p;p.name=required(j,"language");p.base=get(j,"extends","ShibaCore");
++    if(j.contains("abstract"))p.abstract=boolean(j.at("abstract"));
++    if(j.contains("preprocessing")) {
++        auto prep=scalar(j.at("preprocessing"));
++        if(prep=="none")p.preprocess=preprocessing::none;
++        else if(prep=="c23")p.preprocess=preprocessing::c23;
++        else if(prep=="custom")p.preprocess=preprocessing::custom;
++        else bad("unknown preprocessing policy");
++    }
++    auto base=fs::absolute(file).parent_path();
++    registry trial=r;
++    auto bind=[&](service s){
++        auto kind=s.kind;auto name=s.name;
++        if(p.services.contains(kind))bad("duplicate primary service role: "+std::string(role_name(kind)));
++        trial.add_service(std::move(s));p.services[kind]=std::move(name);
++    };
++    auto extend=[&](service s){p.extensions.push_back(s.name);trial.add_service(std::move(s));};
++    if(j.contains("services")) {
++        auto& m=j.at("services");if(!m.is_object())bad("services must be a mapping");
++        for(auto it=m.begin();it!=m.end();++it)p.services[parse_role(it.key())]=scalar(it.value());
++    }
++    if(j.contains("syntax")) {
++        auto& syntax=j.at("syntax");
++        keys(syntax,{"lexer","parser","grammar","start","executable","plugin","ast","root_type"});
++        if(syntax.contains("lexer")){
++            auto rules=syntax.at("lexer");
++            if(rules.is_string())rules=yaml(read_profile_file(local_path(base,scalar(rules)),1u<<20));
++            array(rules);std::vector<lexer_rule> schema;
++            for(const auto& item:rules){
++                keys(item,{"kind","pattern","skip","literal"});
++                schema.push_back({required(item,"kind"),required(item,"pattern"),
++                    item.contains("skip")?boolean(item.at("skip")):false,
++                    item.contains("literal")?boolean(item.at("literal")):false});
++            }
++            auto dfa=std::make_shared<dfa_lexer>(schema);
++            service s;s.name=p.name+".lexer";s.kind=role::lexer;
++            s.install_scoped=[dfa](sh_context*c,lifetime&l){return l.hold(std::make_shared<dfa_lexer>(*dfa))->install(c)?1:0;};
++            bind(std::move(s));
++        }
++        if(syntax.contains("parser")) {
++            auto name=p.name+".parser";auto engine=required(syntax,"parser");provider_install install;
++            if(engine=="tokens")install=[name](sh_context*c){
++                return sh_register(c,SH_LANGUAGE,name.c_str(),token_tree_parser,nullptr)&&sh_set_language(c,name.c_str());};
++            else if(engine=="tria")install=tria_parser(name,read_profile_file(local_path(base,required(syntax,"grammar")),8u<<20),get(syntax,"start"));
++            else if(engine=="aurocks")install=aurocks_parser(name,local_path(base,required(syntax,"executable")).string());
++            else if(engine=="neotmg")install=neotmg_parser(name,local_path(base,required(syntax,"executable")).string(),
++                local_path(base,required(syntax,"grammar")).string(),
++                syntax.contains("plugin")?local_path(base,required(syntax,"plugin")).string():std::string{});
++            else bad("unknown parser provider "+engine);
++            bind({name,role::parser,{},std::move(install)});
++        }
++        if(syntax.contains("ast")) {
++            auto name=p.name+".ast";
++            bind({name,role::ast,{},asdl_contract(read_profile_file(local_path(base,required(syntax,"ast")),8u<<20),required(syntax,"root_type"))});
++        }
++    }
++    if(j.contains("semantic")) {
++        auto& sem=j.at("semantic");
++        if(sem.is_string())p.semantic_default=boolean(sem);
++        else {
++            keys(sem,{"engine","file","source","enabled"});
++            auto name=p.name+".semantic";
++            bind(script_semantic(name,get(sem,"engine","lua"),script_source(sem,base),
++                sem.contains("file")?local_path(base,required(sem,"file")).string():"<"+name+">"));
++            p.semantic_default=sem.contains("enabled")?boolean(sem.at("enabled")):true;
++        }
++    }
++    if(j.contains("frontend_ir"))bind(lowering_service(p.name,j.at("frontend_ir"),base));
++    if(j.contains("extensions")) {
++        const auto& ext=j.at("extensions");
++        keys(ext,{"atx","lua_stages","token_macros","services","remove"});
++        if(ext.contains("services")) {array(ext.at("services"));for(auto&s:ext.at("services"))p.extensions.push_back(scalar(s));}
++        if(ext.contains("remove")) {array(ext.at("remove"));for(auto&s:ext.at("remove"))p.remove_extensions.push_back(scalar(s));}
++        if(ext.contains("atx")) {
++            array(ext.at("atx"));std::size_t n=0;
++            for(auto& a:ext.at("atx")) {
++                keys(a,{"slot","label","keyword","file","source","priority","max_tokens"});
++                auto slot=atx_slot(required(a,"slot"));auto label=required(a,"label"),keyword=get(a,"keyword"),grammar=script_source(a,base);
++                auto priority=a.contains("priority")?integer(a.at("priority")):0;
++                auto max=a.contains("max_tokens")?integer(a.at("max_tokens")):0;
++                if(priority<INT_MIN||priority>INT_MAX||max<0||max>512)bad("ATX priority or token count out of range");
++                extend({p.name+".atx."+std::to_string(++n),role::extension,{},[=](sh_context*c){
++                    sh_atx_spec spec{slot,label.c_str(),grammar.c_str(),keyword.empty()?nullptr:keyword.c_str(),static_cast<int>(priority),static_cast<std::size_t>(max)};
++                    return sh_atx_register(c,&spec);
++                }});
++            }
++        }
++        if(ext.contains("lua_stages")) {
++            array(ext.at("lua_stages"));std::size_t n=0;
++            for(auto& stage:ext.at("lua_stages")) {
++                keys(stage,{"phase","file","source"});
++                auto phase=lua_phase(required(stage,"phase"));auto script=script_source(stage,base);
++                extend({p.name+".lua."+std::to_string(++n),role::extension,{},[phase,script](sh_context*c){return sh_lua_stage(c,phase,script.c_str());}});
++            }
++        }
++        if(ext.contains("token_macros")) {
++            array(ext.at("token_macros"));
++            auto macros=std::make_shared<token_macros>();
++            for(auto& m:ext.at("token_macros")) {
++                keys(m,{"name","template"});
++                auto name=required(m,"name"),templ=required(m,"template");
++                macros->add(name,[templ](const token_invocation& inv,token_macro_context& ctx){
++                    std::string result;std::optional<std::string> fresh;
++                    for(std::size_t at=0;at<templ.size();) {
++                        if(std::string_view(templ).substr(at).starts_with("{{body}}")){result+=inv.body;at+=8;}
++                        else if(std::string_view(templ).substr(at).starts_with("{{gensym}}")){
++                            if(!fresh)fresh=ctx.gensym();result+=*fresh;at+=10;
++                        }else result+=templ[at++];
++                        if(result.size()>(8u<<20))bad("macro template exceeds limit");
++                    }
++                    return result;
++                });
++            }
++            auto chosen=p.preprocess.value_or(trial.resolve(p.base).preprocess);
++            service s;s.name=p.name+".macros";
++            if(chosen==preprocessing::c23) {
++                s.kind=role::token_macro;
++                s.prepare=[macros](std::string_view code,std::string_view){return macros->prepare(code).text;};
++            }else {
++                s.kind=role::preprocessor;p.preprocess=preprocessing::custom;
++                s.install_scoped=[macros](sh_context*c,lifetime& l){auto*m=l.hold(std::make_shared<token_macros>(*macros));return m->install(c)?1:0;};
++            }
++            bind(std::move(s));
++        }
++    }
++    auto name=p.name;trial.add_profile(std::move(p));(void)trial.resolve(name);r=std::move(trial);return name;
++}
++}
+diff --git a/cornerstone/Shiba30/Extensions/CMakeLists.txt b/cornerstone/Shiba30/Extensions/CMakeLists.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..4cf493eb4f80b313b58eb21270e76b6277002633
+--- /dev/null
++++ b/cornerstone/Shiba30/Extensions/CMakeLists.txt
+@@ -0,0 +1,18 @@
++add_library(shiba30_extensions INTERFACE)
++add_library(Shiba30::extensions ALIAS shiba30_extensions)
++set_target_properties(shiba30_extensions PROPERTIES EXPORT_NAME extensions)
++target_link_libraries(shiba30_extensions INTERFACE Shiba30::sdk)
++target_compile_features(shiba30_extensions INTERFACE cxx_std_20)
++target_include_directories(shiba30_extensions INTERFACE
++  "$<BUILD_INTERFACE:${shiba30_repo}/firestone>"
++  "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/shiba30/extension_dependencies>")
++install(TARGETS shiba30_extensions EXPORT Shiba30Targets)
++install(DIRECTORY "${shiba30_repo}/firestone/libmeta" "${shiba30_repo}/firestone/librewrite" "${shiba30_repo}/firestone/liblr"
++  DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/shiba30/extension_dependencies"
++  FILES_MATCHING PATTERN "*.hpp")
++if(SHIBA30_BUILD_TESTS)
++  add_executable(shiba30_frontend_extensions_test ../tests/frontend_extensions.cpp)
++  target_link_libraries(shiba30_frontend_extensions_test PRIVATE Shiba30::extensions)
++  target_compile_options(shiba30_frontend_extensions_test PRIVATE -UNDEBUG)
++  add_test(NAME shiba.frontend.extensions COMMAND shiba30_frontend_extensions_test)
++endif()
+diff --git a/cornerstone/Shiba30/Languages/LanguageX/LanguageX.tria b/cornerstone/Shiba30/Languages/LanguageX/LanguageX.tria
+new file mode 100644
+index 0000000000000000000000000000000000000000..30eae269722ccf5528bdae12d283cb761107c88c
+--- /dev/null
++++ b/cornerstone/Shiba30/Languages/LanguageX/LanguageX.tria
+@@ -0,0 +1,3 @@
++assignment = name ' ' '=' ' ' number;
++name = [a-z]+;
++number = [0-9]+;
+diff --git a/cornerstone/Shiba30/Languages/LanguageX/LanguageX.yaml b/cornerstone/Shiba30/Languages/LanguageX/LanguageX.yaml
+new file mode 100644
+index 0000000000000000000000000000000000000000..b6cf1b6ca67a96662e42c9fe74405b7801fb9c5c
+--- /dev/null
++++ b/cornerstone/Shiba30/Languages/LanguageX/LanguageX.yaml
+@@ -0,0 +1,29 @@
++language: LanguageX
++extends: ShibaCore
++preprocessing: none
++syntax:
++  parser: tria
++  grammar: LanguageX.tria
++  start: assignment
++semantic:
++  engine: lua
++  file: model.lua
++frontend_ir:
++  engine: lua
++  file: lower.lua
++  ast_contract:
++    assignment: {min: 2, max: 2}
++    name: {min: 0, max: 0}
++    number: {min: 0, max: 0}
++  dialects:
++    - namespace: language_x
++      operations:
++        - name: language_x.constant
++          operands: []
++          results: [i64]
++          effects: [pure]
++          literals: [signed64]
++        - name: language_x.assign
++          operands: [i64]
++          results: []
++          effects: [write]
+diff --git a/cornerstone/Shiba30/Languages/LanguageX/README.md b/cornerstone/Shiba30/Languages/LanguageX/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..1971757e105d850600e4bf547b84c8ba5f75aa94
+--- /dev/null
++++ b/cornerstone/Shiba30/Languages/LanguageX/README.md
+@@ -0,0 +1,17 @@
++# LanguageX example profile
++
++This deliberately tiny language demonstrates that a new frontend can be
++defined without C++ parser code, using the real Tria grammar provider
++and an actual CCAMR Lua semantic model which publishes typed facts.
++
++    shiba-front --manifest LanguageX.yaml example.txt
++    shiba-front --manifest LanguageX.yaml --describe LanguageX
++
++Its grammar accepts one assignment and the semantic model publishes
++an integer type for number nodes. It is not a general-purpose language.
++
++Request `--target graph` to run `lower.lua`, which returns a typed
++operation list for the registered `language_x` MLVM dialect. The
++adapter independently verifies SSA definitions, signatures, literal
++range and effects and attaches source origins. It does not execute
++assignment or generate code.
+diff --git a/cornerstone/Shiba30/Languages/LanguageX/example.txt b/cornerstone/Shiba30/Languages/LanguageX/example.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..c911063b025a52fbc83cd69e00175623a79571eb
+--- /dev/null
++++ b/cornerstone/Shiba30/Languages/LanguageX/example.txt
+@@ -0,0 +1 @@
++value = 42
+\ No newline at end of file
+diff --git a/cornerstone/Shiba30/Languages/LanguageX/lower.lua b/cornerstone/Shiba30/Languages/LanguageX/lower.lua
+new file mode 100644
+index 0000000000000000000000000000000000000000..536b40d74edd7543619cdda0f4747b45c3a53225
+--- /dev/null
++++ b/cornerstone/Shiba30/Languages/LanguageX/lower.lua
+@@ -0,0 +1,10 @@
++local number, name, value = nil, nil, nil
++for i = 0, lshiba30.count() - 1 do
++  local n = lshiba30.node(i)
++  if n.kind == "number" then number = i; value = n.text end
++  if n.kind == "name" then name = i end
++end
++-- number is a grammar-checked decimal lexeme; the native MLVM verifier
++-- independently checks signed i64 literal range and SSA operands.
++lshiba30.write('{"operations":[{"name":"language_x.constant","results":["%v"],"operands":[],"literals":["' ..
++  value .. '"],"node":' .. number .. '},{"name":"language_x.assign","results":[],"operands":["%v"],"node":' .. name .. '}]}')
+diff --git a/cornerstone/Shiba30/Languages/LanguageX/model.lua b/cornerstone/Shiba30/Languages/LanguageX/model.lua
+new file mode 100644
+index 0000000000000000000000000000000000000000..8fdc7026c89846b18dd66f525dcf3d70b5b75de6
+--- /dev/null
++++ b/cornerstone/Shiba30/Languages/LanguageX/model.lua
+@@ -0,0 +1,8 @@
++local types = {}
++for i = 0, lshiba30.count() - 1 do
++  local n = lshiba30.node(i)
++  if n.kind == "number" then
++    types[#types + 1] = '{"node":' .. i .. ',"spelling":"LanguageX.Integer"}'
++  end
++end
++lshiba30.write('{"status":"checked","types":[' .. table.concat(types,",") .. ']}')
+diff --git a/cornerstone/Shiba30/README.md b/cornerstone/Shiba30/README.md
+index d3c2fd17306f7f38b5522076655a20e207ec6bf3..8713810347583f792c578385f05453f8cf19324a 100644
+--- a/cornerstone/Shiba30/README.md
++++ b/cornerstone/Shiba30/README.md
+@@ -10,6 +10,47 @@ and embedded resources, and parses the resulting tokens in process. There is
+ no external preprocessing or parsing step. Firestone LibLR provides the lexer
+ DFA, recursive descent cursor and LALR tables for syntax extensions.
+ 
++
++## Universal language frontend SDK
++
++Shiba30 also ships a profile-driven, language-neutral frontend framework.
++The existing C23 frontend remains the reference provider and the original
++`shiba` executable / C ABI continue to work. A separate `shiba-front`
++driver builds independent language frontends from named services, manifests
++and profile inheritance rather than translating them into C.
++
++```sh
++shiba-front --list-profiles
++shiba-front --profile pascal Languages/Pascal/statistics.pas --target graph
++shiba-front --profile scheme Languages/Scheme/example.scm
++shiba-front --manifest Languages/LanguageX/LanguageX.yaml Languages/LanguageX/example.txt
++```
++
++The shipped profiles include C23, Pascal (documented scalar subset), and
++Scheme (documented lexically scoped subset). The LanguageX example uses
++the actual Tria parser and CCAMR Lua semantic-provider SDK. The
++language-neutral profile registry owns each native context's provider
++lifetimes and separates syntax, type/binding services, AST contracts,
++diagnostics, repair, macro expansion and frontend IR adapters.
++
++- [Frontend profile SDK, manifests and lifecycle](Core/README.md)
++- [C23](Languages/C23/README.md), [Pascal](Languages/Pascal/README.md),
++  [Scheme](Languages/Scheme/README.md), [LanguageX](Languages/LanguageX/README.md)
++- [Parser providers](Providers/README.md) and [ASDL AST contracts](Adapters/ASDL/README.md)
++- [Token macros](Extensions/Macro/README.md), [named DFA lexers](Extensions/Reader/Lexer.md),
++  [compositional ATX](Extensions/ATX/README.md), [PPX](Extensions/PPX/README.md)
++- [Firestone frontend IR](Adapters/Firestone/README.md), [MLVM dialect IR](Adapters/MLVM/README.md)
++
++CMake consumers may link `Shiba30::frontend` for standard profiles and
++YAML manifests, `Shiba30::sdk` for the core header SDK,
++`Shiba30::providers`, `Shiba30::extensions` or
++`Shiba30::frontend_ir` for the relevant optional SDK. The
++framework is a frontend engine; none of these adapters generate native
++machine code. MLVM's current flat SSA syntax does not model arbitrary
++regions or CFGs. Source-changing preparation explicitly distinguishes
++synthetic input from mapped original bytes; repairs remain speculative.
++
++
+ ## Build and run
+ 
+ From the repository root on Linux, use CMake 3.20+, a C and C++20 toolchain,
+diff --git a/cornerstone/Shiba30/SDK/README.md b/cornerstone/Shiba30/SDK/README.md
+index a525b7cb59942a7c9565ab02d8bbfd08cbc33862..e60097f11a56c1de0a30c4ee9736611f1d0cbc30 100644
+--- a/cornerstone/Shiba30/SDK/README.md
++++ b/cornerstone/Shiba30/SDK/README.md
+@@ -290,3 +290,25 @@ int main() {
+ 
+ Run the integrated tests with `ctest -R shiba.sdk.analysis_modules` from the
+ Shiba30 build directory.
++
++
++## Language-neutral frontend profiles
++
++Include `<shiba30/frontend.hpp>` for the extensible profile registry
++and C23 reference profile. Link `Shiba30::frontend` and include
++`<shiba30/frontend_manifest.hpp>` to obtain the standard C23/Pascal/Scheme
++registry or load YAML language manifests. The [core manual](../Core/README.md)
++describes explicit service roles, inheritance, scoped ownership, diagnostics
++and script-defined semantic models.
++
++Separate build targets expose reusable providers and extensions:
++
++- `Shiba30::providers`: Tria, Aurocks, NeoTMG, ASDL contracts.
++- `Shiba30::extensions`: Firestone LibMeta/LibRewrite PPX, LibLR DFA lexer,
++  typed AST builders and compositional C23 ATX.
++- `Shiba30::frontend_ir`: real Firestone LibFront/LibIR and verified MLVM
++  dialect exports (no code generation).
++
++Each independent language owns its actual grammar, semantic model and
++language-specific IR. These services are composable; they do not impose
++C23 scoping, type, or AST conventions on other languages.
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/frontend_manifest.hpp b/cornerstone/Shiba30/SDK/include/shiba30/frontend_manifest.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..7793096b15a1edb0d33c1f183fa656d38bf26335
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/include/shiba30/frontend_manifest.hpp
+@@ -0,0 +1,18 @@
++#pragma once
++#include <shiba30/frontend.hpp>
++#include <filesystem>
++namespace shiba30::frontend {
++/* Core + C23 + independent shipped Pascal and Scheme profiles. */
++registry standard_registry();
++/* Parse a strict YAML manifest into a trial registry, resolving the resulting
++ * profile before publishing it. Relative paths resolve against the manifest.
++ * Providers and scripts are trusted project code; no shell is invoked.
++ * Returns the newly registered language name. */
++std::string load_manifest(registry&, const std::filesystem::path&);
++/* A complete semantic provider, not a post-analysis lint script. The script
++ * receives the read-only AST and must produce the JSON result contract in
++ * Core/README.md. Each callback uses a fresh language interpreter. */
++service script_semantic(std::string name, std::string engine, std::string script,
++                        std::string filename="<semantic-model>");
++std::string read_profile_file(const std::filesystem::path&, std::size_t limit=64u<<20);
++}
+diff --git a/cornerstone/Shiba30/SDK/tests/rust_memory.cpp b/cornerstone/Shiba30/SDK/tests/rust_memory.cpp
+index a5ce5d7c5a2a18e104be82e4632cafd87dc39ea9..c61b390c7ef7aaa69452107a6abf109533cc4cc5 100644
+--- a/cornerstone/Shiba30/SDK/tests/rust_memory.cpp
++++ b/cornerstone/Shiba30/SDK/tests/rust_memory.cpp
+@@ -5,7 +5,6 @@
+ #include <cassert>
+ 
+ using namespace shiba30::rust_memory;
+-using enum operation;
+ 
+ static bool reported(const std::vector<issue> &issues, id block, id event, error code,
+                      id target, id loan = none) {
+@@ -13,6 +12,7 @@ static bool reported(const std::vector<issue> &issues, id block, id event, error
+ }
+ 
+ static void ownership() {
++    using enum operation;
+     body fields{
+         {{.writable = true}, {.parent = 0, .writable = true},
+          {.parent = 0, .copyable = true, .writable = true}},
+@@ -46,6 +46,7 @@ static void ownership() {
+ }
+ 
+ static void borrows() {
++    using enum operation;
+     body ir{
+         {{.writable = true}, {.parent = 0, .writable = true}, {.parent = 0, .writable = true}},
+         {{1}, {2}, {1, 0}},
+@@ -81,6 +82,7 @@ static void borrows() {
+ }
+ 
+ static void escaping_and_validation() {
++    using enum operation;
+     body ir{{{.writable = true}}, {{0}, {0, 0}},
+             {{{{borrow_mut, 0, 0}, {borrow_shared, 0, 1}, {escape, none, 1}}, {}}}, {0}};
+     auto issues = analyze(ir);
+diff --git a/cornerstone/Shiba30/tests/frontend_manifest.cpp b/cornerstone/Shiba30/tests/frontend_manifest.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..d9139c2e04219e674903044258f505752e3d04ef
+--- /dev/null
++++ b/cornerstone/Shiba30/tests/frontend_manifest.cpp
+@@ -0,0 +1,60 @@
++#include <shiba30/frontend_manifest.hpp>
++#include <shiba30_semantic.h>
++#include <shiba30_diag.h>
++#include <cassert>
++#include <filesystem>
++#include <fstream>
++#include <algorithm>
++#include <unistd.h>
++using namespace shiba30::frontend;
++namespace fs=std::filesystem;
++static void write(const fs::path&p,const std::string&s){std::ofstream f(p,std::ios::binary);f<<s;assert(f);}
++int main(){
++    auto r=standard_registry();
++    assert(r.resolve("c23").preprocess==preprocessing::c23);
++    assert(r.resolve("pascal").preprocess==preprocessing::none);
++    assert(r.resolve("scheme").preprocess==preprocessing::none);
++    auto c=r.compile("c23","int f(void){return 1;}","a.c");assert(c.ok());
++    auto pas=r.compile("pascal","program Test; var x: integer; begin x := 3 end.","a.pas");
++    assert(pas.ok()&&pas.semantic_status()==SH_SEMANTIC_CHECKED);
++    auto scheme=r.compile("scheme","(let ((x 1)) (+ x 2))","a.scm");assert(scheme.ok());
++    char temp[]="/tmp/shiba-profile-XXXXXX";
++    auto* directory=mkdtemp(temp);assert(directory);
++    fs::path dir(directory);
++    struct cleanup{fs::path d;~cleanup(){std::error_code e;fs::remove_all(d,e);}} guard{dir};
++    write(dir/"pair.tria","pair = word ':' word; word = [a-z]+;");
++    write(dir/"model.lua",
++        R"lua(local facts={}
++for i=0,lshiba30.count()-1 do
++ local n=lshiba30.node(i)
++ if n.kind=="word" then facts[#facts+1]='{"node":'..i..',"spelling":"word"}' end
++end
++lshiba30.write('{"status":"checked","types":['..table.concat(facts,",")..']}')
++)lua");
++    write(dir/"X.yaml","language: X\nextends: ShibaCore\npreprocessing: none\nsyntax:\n  parser: tria\n  grammar: pair.tria\nsemantic:\n  file: model.lua\n");
++    assert(load_manifest(r,dir/"X.yaml")=="X");
++    auto x=r.compile("X","red:blue","x");assert(x.ok()&&x.semantic_status()==SH_SEMANTIC_CHECKED);
++    bool has_type=false;for(sh_id i=0;i<sh_count(x.native(),SH_AST);++i){sh_semantic_type ty{};if(sh_semantic_type_at(x.native(),i,&ty)&&std::string(ty.spelling)=="word")has_type=true;}
++    assert(has_type);
++    options no;no.no_scripts=true;assert(!r.compile("X","red:blue","x",no).ok());
++    auto bad_parse=r.compile("X","RED:blue","x");assert(!bad_parse.ok()&&sh_diag_has_errors(bad_parse.native()));
++    write(dir/"Derived.yaml", "language: Derived\nextends: c23\nextensions:\n  atx:\n    - slot: statement\n      label: ret\n      keyword: return42\n      source: \"R = 'return42' ';';\"\n");
++    assert(load_manifest(r,dir/"Derived.yaml")=="Derived");
++    auto derived=r.compile("Derived","int f(void){return42;}","d.c");assert(derived.ok()&&derived.output().find("ret")!=std::string::npos);
++    write(dir/"M.yaml","language: M\nextends: c23\nextensions:\n  token_macros:\n    - name: twice\n      template: '(({{body}})+({{body}}))'\n");
++    assert(load_manifest(r,dir/"M.yaml")=="M");
++    auto m=r.compile("M","int f(void){return twice!(2);}","m.c");assert(m.ok());
++    assert(!m.input_is_original()); // host macros before native C preprocessing
++    write(dir/"Tokens.yaml","language: Tokens\nextends: ShibaCore\nsyntax:\n  lexer:\n    - kind: integer\n      pattern: '[0-9]+'\n    - kind: plus\n      pattern: '+'\n      literal: true\n    - kind: whitespace\n      pattern: '[ ]+'\n      skip: true\n  parser: tokens\nsemantic: false\n");
++    assert(load_manifest(r,dir/"Tokens.yaml")=="Tokens");
++    auto tokens=r.compile("Tokens","12 + 34","tokens.x");
++    assert(tokens.ok()&&tokens.output().find("integer")!=std::string::npos);
++    assert(!r.compile("Tokens","12 @ 34","tokens.x").ok());
++    auto old=r.profile_names();
++    write(dir/"bad.yaml","language: Bad\nlanguage: Duplicate\nextends: c23\n");
++    try{load_manifest(r,dir/"bad.yaml");assert(false);}catch(const profile_error&){}
++    assert(r.profile_names()==old);
++    write(dir/"bad.yaml","language: Bad\nextends: Unknown\n");
++    try{load_manifest(r,dir/"bad.yaml");assert(false);}catch(const profile_error&){}
++    assert(r.profile_names()==old);
++}

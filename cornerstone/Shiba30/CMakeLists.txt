@@ -183,6 +183,10 @@ install(DIRECTORY stages formats sinks directives pragmas DESTINATION "${CMAKE_I
   FILES_MATCHING PATTERN "*.lua" PATTERN "README.md")
 
 add_subdirectory(SDK)
+add_subdirectory(Providers)
+add_subdirectory(Adapters)
+add_subdirectory(Extensions)
+add_subdirectory(Core)
 
 set(shiba30_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/Shiba30")
 configure_package_config_file(cmake/Shiba30Config.cmake.in Shiba30Config.cmake
@@ -197,7 +201,7 @@ install(FILES
 
 if(SHIBA30_BUILD_TESTS)
   enable_testing()
-  foreach(unit IN ITEMS c23_firestone diagnostics repair scripts_semantic semantic_providers advanced_repair firestone_front)
+  foreach(unit IN ITEMS c23_firestone diagnostics repair scripts_semantic semantic_providers advanced_repair firestone_front legacy_prepare_locations)
     if(unit STREQUAL "scripts_semantic")
       add_executable(shiba_${unit}_test tests/${unit}.c)
       target_compile_features(shiba_${unit}_test PRIVATE c_std_11)

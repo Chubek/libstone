@@ -49,6 +49,8 @@ void sh_context::reportFailure() noexcept {
 std::optional<ShibaDiagnostics::Span> sh_context::originalSpan(size_t begin,size_t end) const {
     if(begin>end || end>source.size())return {};
     if(source==original)return std::pair{begin,end};
+    if(customPrepared)return preparedSpan(begin,end);
+    if(language!="c23")return {};
     if(!defines.empty() || original.find('#')!=string::npos ||
        original.find('\\')!=string::npos)return {};
     try {
@@ -134,6 +136,11 @@ void sh_context::analyzeSelected() {
         // after a transformation checks the resulting tree, not the hooks again.
         if (!semanticDesugared) { desugar(); semanticDesugared=true; }
         else checkDesugared();
+    } else if (!semanticDesugared) {
+        // Non-C providers also participate in the language-neutral desugar
+        // phase, but must not be checked against C23 node conventions.
+        passesFor(SH_DESUGAR);
+        semanticDesugared=true;
     }
     validate();
     semanticFacts = {};

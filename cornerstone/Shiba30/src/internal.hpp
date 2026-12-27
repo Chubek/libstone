@@ -78,7 +78,7 @@ struct Handler {
 };
 struct sh_context {
     string error, file, original, source, output, payload;
-    string pipeline, language = "c23", target, format, sink, path;
+    string pipeline, language = "c23", preparer = "c23", target, format, sink, path;
     bool no_pp = false, imports = false, no_system = false, no_scripts = false, running = false;
     bool semanticAnalysis = false, repairRawMode = false;
     bool semanticPublishing = false, semanticHardError = false, semanticDesugared = false;
@@ -125,7 +125,11 @@ struct sh_context {
     };
     std::set<string> filenames;
     vector<Origin> origins;
-    string logicalFile;
+    string logicalFile, generatedFile;
+    struct PreparedMapping { size_t begin, end, original; };
+    vector<PreparedMapping> preparedMappings;
+    bool preparing = false, customPrepared = false;
+    std::optional<ShibaDiagnostics::Span> preparedSpan(size_t begin, size_t end) const;
     enum Stage { idle, input, prepared, parsed, transformed, adapted, rendered, done } stage = idle;
     void check(bool result, const string &msg) const {
         require(result && error.empty(), error.empty() ? msg : error);

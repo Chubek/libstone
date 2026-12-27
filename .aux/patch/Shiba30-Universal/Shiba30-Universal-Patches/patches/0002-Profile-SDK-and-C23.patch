@@ -1,0 +1,1288 @@
+From 2fed0a5ab0c467be4bb08842628a2d90ad97eab0 Mon Sep 17 00:00:00 2001
+From: Shiba30 development <shiba30-patches@example.invalid>
+Date: Sun, 27 Dec 2026 05:59:39 +0200
+Subject: [PATCH 2/9] Introduce language profile composition SDK and C23
+ reference profile
+
+---
+ cornerstone/Shiba30/Core/README.md            | 266 +++++++++
+ cornerstone/Shiba30/Languages/C23/README.md   |  35 ++
+ cornerstone/Shiba30/Languages/C23/example.cpp |  22 +
+ .../Shiba30/SDK/include/shiba30/frontend.hpp  |  14 +
+ .../SDK/include/shiba30/frontend_c23.hpp      |  36 ++
+ .../SDK/include/shiba30/frontend_core.hpp     | 565 ++++++++++++++++++
+ cornerstone/Shiba30/tests/frontend_core.cpp   | 285 +++++++++
+ 7 files changed, 1223 insertions(+)
+ create mode 100644 cornerstone/Shiba30/Core/README.md
+ create mode 100644 cornerstone/Shiba30/Languages/C23/README.md
+ create mode 100644 cornerstone/Shiba30/Languages/C23/example.cpp
+ create mode 100644 cornerstone/Shiba30/SDK/include/shiba30/frontend.hpp
+ create mode 100644 cornerstone/Shiba30/SDK/include/shiba30/frontend_c23.hpp
+ create mode 100644 cornerstone/Shiba30/SDK/include/shiba30/frontend_core.hpp
+ create mode 100644 cornerstone/Shiba30/tests/frontend_core.cpp
+
+diff --git a/cornerstone/Shiba30/Core/README.md b/cornerstone/Shiba30/Core/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..a9d3822c9741144a50b77c74f72a425de862e5e9
+--- /dev/null
++++ b/cornerstone/Shiba30/Core/README.md
+@@ -0,0 +1,266 @@
++# ShibaCore: language-neutral frontend composition
++
++ShibaCore is a C++20 orchestration layer over Shiba30's existing version-1 C ABI.
++It does not contain a second parser or a native code generator. It composes
++named, independently implemented frontend services, using a fresh `sh_context`
++for each translation. The old C API, C23 parser and CLI defaults remain
++available without selecting a profile.
++
++## SDK and ownership
++
++- `<shiba30/frontend_core.hpp>` defines the profile registry and its
++  language-neutral `language_neutral_registry()` factory. That factory installs
++  the abstract `ShibaCore` profile, diagnostics and repair infrastructure, but
++  **no concrete language**.
++- `<shiba30/frontend_c23.hpp>` defines `install_c23(registry&)` and installs the
++  shipped C23 reference profile into any registry containing `ShibaCore`.
++- `<shiba30/frontend.hpp>` is the convenience facade;
++  `core_registry()` returns the core and its C23 reference profile.
++
++A registry is a catalog of **immutable service descriptors** and profile
++specifications. Registration/validation can be separate from translation.
++The resolved plan and translation retain the descriptors by shared ownership;
++callbacks captured by a descriptor live through native context destruction,
++even if the registry is already gone. Use `service::install_scoped` and
++`lifetime::make<T>` or `lifetime::hold(shared_ptr<T>)` for mutable state that
++must belong to a single translation. Callbacks sharing state across
++translations must provide their own synchronization. Do not retain borrowed
++source, AST, callback-request, or writer pointers beyond their documented
++native lifetime. Native installers are trusted application code, not a
++sandbox.
++
++The `translation` result is move-only and owns the native context. Its views
++(`tree()`, `diagnostics()`, `repairs()`, `native()`) are borrowed; copy their
++records for longer retention. `ok()` and `error()` report host/native stage
++success or failure, and `semantic_status()` distinguishes checked, invalid,
++incomplete and not-run results. A failed parse may have diagnostics but no
++retained AST. Registry configuration errors detected before translation are
++`profile_error` exceptions, while installer/runtime failures produce an
++unsuccessful `translation`.
++
++## Define a language
++
++A complete language can supply a parser with the existing `SH_LANGUAGE` hook;
++the hook reads prepared source (`sh_request::data`/`size`), interns its own
++AST nodes with `sh_add`, and calls `sh_set_root`. No C23 AST names or syntax
++are required. The callback also owns the lexing strategy used by that parser.
++An AST service can enforce its own node/child contracts. A model service can
++register and select a semantic provider, publish language-specific types and
++bindings, and emit diagnostics. A parser-only language is explicitly
++syntax-only; checking requires an explicitly selected model. Prefer a named
++semantic slot; existing combined parser/model installers may explicitly select
++a non-C23 model, preserving their compatibility.
++
++```cpp
++#include <shiba30/frontend.hpp>
++using namespace shiba30::frontend;
++
++// Your complete parser implementation uses the native sh_handler contract.
++int parse_my_language(sh_context*, const sh_request*, void*);
++
++registry make_language() {
++    auto r = language_neutral_registry();
++    r.add_service({"my.parser", role::parser, {}, [](sh_context* c) {
++        return sh_register(c, SH_LANGUAGE, "my", parse_my_language, nullptr)
++            && sh_set_language(c, "my");
++    }});
++    profile p;
++    p.name = "my";
++    p.base = "ShibaCore";
++    p.services[role::parser] = "my.parser";
++    p.preprocess = preprocessing::none;
++    r.add_profile(std::move(p));
++    r.validate();
++    return r;
++}
++```
++
++A service descriptor has a stable name, role, named installation dependencies,
++and a native installer (`std::function<int(sh_context*)>`). An additional
++scoped installer accepts `lifetime&`; optional source callbacks are explained
++below. Semantic services typically register a whole-model callback using
++`sh_semantic_register`/`sh_semantic_select`. The `binder`, `type_system`,
++`control`, `constants`, and `flow` roles identify independently composable
++services. The native C23 model uses its four shipped stages, including combined
++binding/type checking; a new language's whole-model callback is responsible for
++invoking the language-specific stages it defines. Source lexing is similarly
++an interface between a parser provider and its lexer, not a global C token ABI.
++
++## Derive a profile
++
++`profile.base` names one base profile. An abstract base is not compilable;
++a derived profile is concrete unless it declares itself abstract. The
++inheritance chain is resolved oldest first:
++
++1. A slot binding replaces the inherited primary service for the same role.
++   An empty service name removes/explicitly disables the inherited slot.
++2. `remove_extensions` removes named inherited additive services;
++   `extensions` appends named additive services, preserving declared order.
++3. An explicit preprocessing policy and semantic default replace the
++   inherited value; absent values inherit it.
++4. All named transitively required services are installed in stable
++   dependency-first order. An implicit exclusive dependency cannot select a
++   different parser/model/other exclusive slot from the profile's choice,
++   or resurrect an explicitly disabled slot.
++
++`resolve(name)` returns the actual lineage, slot map, additive extension
++names, effective policies and dependency-ordered immutable descriptors.
++`validate()` rejects cycles (including unused service dependencies), unknown
++names, role mismatches, missing concrete parser slots, contradictory
++exclusive-service dependencies and invalid custom preprocessing configuration.
++Names are case-sensitive ASCII identifiers (`A-Z`, `a-z`, `0-9`, `_`, `.`,
++`-`, `:`). Dependencies describe service **installation** order, not a
++license to reorder frontend phases arbitrarily.
++
++A native installer configures the context via its existing hook/pass,
++semantic, diagnostic, repair, and AST APIs. For example, `role::ppx` uses
++`SH_DESUGAR`; `role::analyze`, `role::transform`, and `role::lowering` can
++install passes using `SH_ANALYZE`, `SH_TRANSFORM`, and `SH_ADAPT` respectively.
++`role::semantic_rule` installs an immutable-tree semantic rule;
++`role::diagnostics` and `role::repair` can contribute message catalogs,
++consumers, advice, suggestions, repair candidates and validators. Several
++additive services can share these roles. IR adapters publish/serialize a
++frontend IR or a dialect; an external backend remains a separate consumer.
++
++## Preparation and source provenance
++
++`preprocessing::none` disables the native preprocessor. Use it for independent
++parsers whose input must not undergo C-specific directive handling.
++`preprocessing::c23` selects the native C preprocessor. `preprocessing::custom`
++requires a `role::preprocessor` service; it invokes the native `SH_PREPARE`
++hook on original input bytes and filename before parsing. A custom service
++can supply a string-to-string `prepare(input, filename)` callback, or install
++and select a named native `SH_PREPARE` handler (which may additionally use
++`sh_prepare_map` to report copied, byte-identical physical spans).
++Shiba30 independently validates ordered, non-overlapping maps against original
++and returned bytes before parsing. Generated/unmapped text has no physical
++fix-it location. Native identity preparation preserves the entire physical
++source mapping; a nonidentity convenience callback supplies no implicit map.
++
++Host-side `role::reader` and early `role::token_macro` services can alternatively
++supply textual source callbacks. They run in that phase order, before native
++input is set; all their output is treated as a distinctly named snapshot if
++it differs from user input. The synthetic filename preserves the original
++directory for quoted include lookup. `prepared_input()` and
++`effective_filename()` identify this exact native input, while
++`original_source()` and `original_filename()` identify the user-provided
++snapshot. Native AST positions then refer to `tree().source()`; native
++diagnostics and repairs refer to the effective input, **not automatically**
++the user's pre-reader source bytes. Never apply a repair for a synthetic
++snapshot directly to the original file.
++
++For user-source edits across token-tree expansions, prefer a custom native
++preparation handler with exact mapping. C23 native preprocessing and a
++custom native prep handler are mutually exclusive policies; an arbitrary
++composition of two preprocessors would require an explicit map-composing
++service rather than translating coordinates by guesswork. `options.no_preprocess`
++bypasses native preprocessing and early token macros, but not the selected
++reader. Source sizes are bounded (native 64 MiB ceiling and an optional
++smaller `options.input_limit` for host transformations/convenience callbacks).
++
++## Verification
++
++`tests/frontend_core.cpp` exercises independent custom-language parsing,
++contracts, semantic type facts and rule diagnostics, checked-vs-syntax-only
++translation, C23 extension inheritance/isolation, invalid profile graphs,
++reader/early macro provenance, real custom-native preparation with exact
++span maps, rejection of false mappings, and repair provider lifetime after
++registry destruction. It links the normal `libshiba30` shared library;
++there are no stand-ins for the native frontend in these tests.
++
++## Language manifests and shipped profiles
++
++Link `Shiba30::frontend` and include
++`<shiba30/frontend_manifest.hpp>` for `standard_registry()` (C23,
++Pascal, Scheme, plus abstract ShibaCore) and `load_manifest()`. The
++`shiba-front` command is the profile-aware frontend driver; the original
++`shiba` and `sh_app_run` remain the C23-compatible API and CLI.
++
++```sh
++shiba-front --list-profiles
++shiba-front --describe pascal
++shiba-front --profile pascal program.pas --target graph
++shiba-front --profile scheme program.scm
++shiba-front --manifest LanguageX.yaml input.txt
++```
++
++Manifest paths resolve relative to the YAML file. Multiple manifests may be
++loaded in order; an explicitly defined base must already exist. YAML
++duplicates, unknown keys, cycles, bad paths, and invalid effective profiles
++are rejected before the new registry is published. Profiles are intended
++to be trusted project configuration; the external executable provider is
++not a sandbox. The supported schema includes:
++
++- `language`, `extends`, optional `abstract`, `preprocessing` (none,
++  c23, custom), and `semantic` (Boolean or script mapping).
++- `services`: role to previously registered service name (empty string
++  removes an inherited service). All of the core's roles can be bound.
++- `syntax`: optional `lexer` (inline sequence or path to YAML rule list),
++  `parser` (tria, aurocks, neotmg, tokens), `grammar`, `start`,
++  `executable`, `plugin`, `ast` (ASDL schema path), `root_type`.
++  Scannerless parsers own lexical convention. The token-only parser
++  uses the selected default DFA lexer; custom native parsers can consume
++  the verified stream via the SDK.
++- `extensions`: `atx` entries (slot, label, keyword, exactly one of
++  file/source, optional signed priority and max_tokens); `lua_stages`
++  entries (phase, exactly one of file/source); `token_macros` entries
++  (name, template); ordered service additions/removals (services, remove).
++
++Token macro templates recognize `{{body}}` and `{{gensym}}`.
++The latter uses one fresh generated spelling per invocation. When combined
++with native C23 preprocessing the macro transform is an early source stage
++and has a clearly marked synthetic snapshot. Otherwise it selects the
++native custom preparation service and retains exact physical mappings for
++unchanged slices. A copying preparation provider can use
++`sh_prepare_map` for the same effect. Generated bytes deliberately lack
++original edit spans. `sh_source_span` exposes the conservative mapping
++to independent parsers (including Pascal and Scheme).
++
++### Script-defined semantic models
++
++Unlike a Lua analysis-stage script, `semantic: {engine: lua, file: model.lua}`
++selects a whole model. The same service is available programmatically as
++`script_semantic(name, engine, source, filename)`. Lua/CCAMR and Xtl/Tcl
++receive the read-only native AST and must write a single JSON object using
++the existing output interface, with mandatory status:
++
++```json
++{
++  "status": "checked",
++  "types": [{"node": 0, "spelling": "LanguageX.Integer"}],
++  "declarations": [{"node": 3, "declaration": 1}],
++  "visible": [{"node": 3, "name": "value"}],
++  "diagnostics": [
++    {"node": 3, "code": "language.rule", "message": "example", "warning": true}
++  ]
++}
++```
++
++Status is checked, incomplete or invalid; all other fields are optional.
++Node IDs, record fields, type pointer/extent values and duplicate types
++or declaration identities are validated before admission. Script result
++size is bounded. An invalid provider result rejects translation rather
++than masquerading as checked semantics. `--no-scripts` rejects a
++script-dependent semantic model. Type spelling is a published frontend
++fact, not a proof of language rules; the model implements those rules.
++
++The provided LanguageX example uses Tria and native CCAMR Lua. Rich
++semantic/type systems and IR lowerings can be supplied as registered
++native services independently of any manifest-specific DSL. See the
++separate verified Firestone and MLVM IR adapter documentation. They are
++frontend output, not native-code generation.
++
++### Scripted dialect IR lowering
++
++A profile may add `frontend_ir` selecting a Lua or Tcl lowerer by
++file/source, explicit `ast_contract` (kind -> min/max/optional named),
++and `dialects` (namespace and operations with operand/result type lists,
++explicit effects, optional literal kinds signed64/unsigned64/boolean/finite64).
++The script returns JSON `{"operations":[...]}` where each operation has
++`name`, `results`, `operands`, optional `literals` (lexical strings),
++and exactly one reachable AST `node` origin or explicit `synthetic`
++reason. Actual LibFront checks the AST contract; the adapter verifies
++actual MLVM syntax, typed SSA, literal domain and effects before replacing
++the frontend graph. Scripts describe operations rather than running
++them. The LanguageX example includes a real custom `language_x` dialect
++and lowering script. Use `--target graph` or `linear` to invoke it.
+diff --git a/cornerstone/Shiba30/Languages/C23/README.md b/cornerstone/Shiba30/Languages/C23/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7b0263062fa4a5f0e68c39dadc1f424506e0764
+--- /dev/null
++++ b/cornerstone/Shiba30/Languages/C23/README.md
+@@ -0,0 +1,35 @@
++# C23 reference language profile
++
++The `c23` profile is the shipped reference derivation of `ShibaCore`. It
++reuses the existing Shiba30 implementation directly (its lexer/parser,
++preprocessor, Firestone-backed semantic model, diagnostic catalog, repair
++engine and native AST representation) instead of duplicating C semantics.
++`<shiba30/frontend_c23.hpp>` contains the profile's registration code;
++`<shiba30/frontend.hpp>` installs it by default via `core_registry()`.
++
++| Role | Service |
++|---|---|
++| Reader | Default input bytes |
++| Preprocessor | `c23.preprocessor` |
++| Parser | `c23.parser` (native C lexer/parser) |
++| Semantic model | `c23.semantic` |
++| Combined binding/types | `c23.binding-types` |
++| Control | `c23.control` |
++| Constants | `c23.constants` |
++| Flow | `c23.flow` |
++| Diagnostics | inherited `core.diagnostics` |
++| Repair | inherited `core.repair` |
++
++As with the legacy ABI, the default is parse-only. Set `options.semantic`
++to `true` for the shipped constraint checks, or derive a checked profile by
++setting `profile.semantic_default = true`. Native C23 completeness and
++analysis limitations are unchanged by profile composition; a checked result
++means the selected model completed its checks, not a proof of all C23
++conformance. Replacing a model, parser or semantic stage is explicit; a
++replacement parser cannot silently inherit incompatible C23 semantic-stage
++dependencies. A concrete non-C frontend should generally derive from
++`ShibaCore`, not from `c23`.
++
++`example.cpp` demonstrates installation and a checked derivative without any
++native code generation. AST, diagnostics, optional graph/linear IR and
++external IR adapters are frontend exports only.
+diff --git a/cornerstone/Shiba30/Languages/C23/example.cpp b/cornerstone/Shiba30/Languages/C23/example.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..2dfa4d272a9bf78b08fe8cce76ede04651d53614
+--- /dev/null
++++ b/cornerstone/Shiba30/Languages/C23/example.cpp
+@@ -0,0 +1,22 @@
++#include <shiba30/frontend.hpp>
++#include <iostream>
++
++int main() {
++    using namespace shiba30::frontend;
++    auto r = core_registry();
++    profile strict;
++    strict.name = "c23.checked";
++    strict.base = "c23";
++    strict.semantic_default = true;
++    r.add_profile(std::move(strict));
++    r.validate();
++    auto t = r.compile("c23.checked", "int answer(void) { return 42; }", "answer.c");
++    if (!t.ok()) {
++        for (const auto& d : t.diagnostics().records())
++            std::cerr << d.code << ": " << d.message << '\n';
++        std::cerr << t.error() << '\n';
++        return 1;
++    }
++    std::cout << t.output() << '\n';
++    return t.semantic_status() == SH_SEMANTIC_CHECKED ? 0 : 1;
++}
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/frontend.hpp b/cornerstone/Shiba30/SDK/include/shiba30/frontend.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..74945b33ba1d0a78987f5f734b54b8a9b6865bd7
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/include/shiba30/frontend.hpp
+@@ -0,0 +1,14 @@
++#pragma once
++// Convenience facade: language-neutral core plus shipped C23 reference profile.
++#include <shiba30/frontend_core.hpp>
++#include <shiba30/frontend_c23.hpp>
++
++namespace shiba30::frontend {
++
++inline registry core_registry() {
++    auto r = language_neutral_registry();
++    install_c23(r);
++    return r;
++}
++
++} // namespace shiba30::frontend
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/frontend_c23.hpp b/cornerstone/Shiba30/SDK/include/shiba30/frontend_c23.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ab9e13283bdf56350e6cad7d0714dc2de163fa7b
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/include/shiba30/frontend_c23.hpp
+@@ -0,0 +1,36 @@
++#pragma once
++#include <shiba30/frontend_core.hpp>
++
++namespace shiba30::frontend {
++
++// Reference language profile: use the shipped native parser, preprocessor,
++// semantic services and all existing ABI operations rather than copying C23
++// semantics into a second implementation. The combined native bind/types slot
++// is intentionally presented as a single service; replacing it is explicit.
++inline void install_c23(registry& r) {
++    r.add_service({"c23.preprocessor", role::preprocessor, {},
++        [](sh_context* c) { return sh_set_preparer(c, "c23"); }});
++    r.add_service({"c23.parser", role::parser, {},
++        [](sh_context* c) { return sh_set_language(c, "c23"); }});
++    r.add_service({"c23.semantic", role::semantic, {"c23.parser"},
++        [](sh_context* c) { return sh_semantic_select(c, "c23"); }});
++    r.add_service({"c23.binding-types", role::binder, {"c23.semantic"},
++        [](sh_context* c) { return sh_semantic_set_stage(c, SH_SEMANTIC_BIND_TYPES, nullptr, nullptr); }});
++    r.add_service({"c23.control", role::control, {"c23.semantic"},
++        [](sh_context* c) { return sh_semantic_set_stage(c, SH_SEMANTIC_CONTROL, nullptr, nullptr); }});
++    r.add_service({"c23.constants", role::constants, {"c23.semantic"},
++        [](sh_context* c) { return sh_semantic_set_stage(c, SH_SEMANTIC_CONSTANTS, nullptr, nullptr); }});
++    r.add_service({"c23.flow", role::flow, {"c23.semantic"},
++        [](sh_context* c) { return sh_semantic_set_stage(c, SH_SEMANTIC_FLOW, nullptr, nullptr); }});
++    profile p;
++    p.name = "c23"; p.base = "ShibaCore";
++    p.preprocess = preprocessing::c23;
++    p.semantic_default = false; // legacy default
++    p.services = {{role::preprocessor, "c23.preprocessor"},
++                  {role::parser, "c23.parser"}, {role::semantic, "c23.semantic"},
++                  {role::binder, "c23.binding-types"}, {role::control, "c23.control"},
++                  {role::constants, "c23.constants"}, {role::flow, "c23.flow"}};
++    r.add_profile(std::move(p));
++}
++
++} // namespace shiba30::frontend
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/frontend_core.hpp b/cornerstone/Shiba30/SDK/include/shiba30/frontend_core.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..4941ed11694b70b5a8c1f447d0366536be6f8c66
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/include/shiba30/frontend_core.hpp
+@@ -0,0 +1,565 @@
++#pragma once
++
++// Language-neutral profile composition on the version-1 Shiba30 C ABI.
++#include <shiba30/sdk.hpp>
++#include <shiba30/diagnostic_engine.hpp>
++#include <shiba30/repair_engine.hpp>
++#include <algorithm>
++#include <cstddef>
++#include <functional>
++#include <map>
++#include <memory>
++#include <optional>
++#include <set>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++namespace shiba30::frontend {
++
++struct profile_error : shiba30::error {
++    using shiba30::error::error;
++};
++
++enum class role {
++    reader, preprocessor, token_macro, lexer, parser, ast, ppx, binder,
++    type_system, semantic, control, constants, flow, semantic_rule,
++    diagnostics, repair, analyze, transform, lowering, extension
++};
++
++inline constexpr std::string_view role_name(role r) noexcept {
++    switch (r) {
++    case role::reader: return "reader";
++    case role::preprocessor: return "preprocessor";
++    case role::token_macro: return "token_macro";
++    case role::lexer: return "lexer";
++    case role::parser: return "parser";
++    case role::ast: return "ast";
++    case role::ppx: return "ppx";
++    case role::binder: return "binder";
++    case role::type_system: return "type_system";
++    case role::semantic: return "semantic";
++    case role::control: return "control";
++    case role::constants: return "constants";
++    case role::flow: return "flow";
++    case role::semantic_rule: return "semantic_rule";
++    case role::diagnostics: return "diagnostics";
++    case role::repair: return "repair";
++    case role::analyze: return "analyze";
++    case role::transform: return "transform";
++    case role::lowering: return "lowering";
++    case role::extension: return "extension";
++    }
++    return {};
++}
++
++inline role parse_role(std::string_view text) {
++    for (auto r : {role::reader, role::preprocessor, role::token_macro,
++                   role::lexer, role::parser, role::ast, role::ppx, role::binder,
++                   role::type_system, role::semantic, role::control, role::constants,
++                   role::flow, role::semantic_rule, role::diagnostics, role::repair,
++                   role::analyze, role::transform, role::lowering, role::extension})
++        if (role_name(r) == text) return r;
++    throw profile_error("unknown service role: " + std::string(text));
++}
++
++enum class preprocessing { none, c23, custom };
++
++// A service can allocate per-translation callback state; all held values
++// outlive the native context. Do not retain references to this object itself.
++class lifetime {
++    std::vector<std::shared_ptr<void>> values_;
++public:
++    lifetime() = default;
++    lifetime(const lifetime&) = delete;
++    lifetime& operator=(const lifetime&) = delete;
++    template<class T> T* hold(std::shared_ptr<T> value) {
++        if (!value) throw profile_error("null per-translation service state");
++        auto* raw = value.get();
++        values_.emplace_back(std::move(value));
++        return raw;
++    }
++    template<class T, class... Args> T* make(Args&&... args) {
++        return hold(std::make_shared<T>(std::forward<Args>(args)...));
++    }
++};
++
++struct service {
++    std::string name;
++    role kind = role::extension;
++    // Exact names of prerequisites (may refer to services registered later).
++    std::vector<std::string> dependencies;
++    // Configure the fresh native context. Return 1 on success, 0 on failure.
++    std::function<int(sh_context*)> install{};
++    // Reader/token-macro callbacks run before native input and use a distinct
++    // effective snapshot on rewrite. A preprocessor callback runs as SH_PREPARE.
++    // Use install_scoped for native custom preparers with exact source maps.
++    std::function<std::string(std::string_view, std::string_view)> prepare{};
++    // Optional additional installer for explicitly per-translation state.
++    std::function<int(sh_context*, lifetime&)> install_scoped{};
++};
++
++struct profile {
++    std::string name;
++    std::string base;
++    // One primary service per slot. An empty value removes an inherited slot.
++    std::map<role, std::string> services;
++    // Ordered additive services. Use remove_extensions to remove inherited ones.
++    std::vector<std::string> extensions;
++    std::vector<std::string> remove_extensions;
++    std::optional<preprocessing> preprocess;
++    // Absence preserves installed model's setting. C23 is legacy parse-only.
++    std::optional<bool> semantic_default;
++    bool abstract = false;
++};
++
++struct options {
++    std::string target = "ast", format = "json", sink = "memory", path;
++    bool no_preprocess = false, allow_import = false, no_system_includes = false,
++         no_scripts = false;
++    std::optional<bool> semantic;
++    // Native shiba30 also independently bounds source and output to 64 MiB.
++    std::size_t input_limit = 64u << 20;
++};
++
++struct resolved_profile {
++    std::string name;
++    std::vector<std::string> lineage; // oldest base through selected profile
++    std::map<role, std::string> services;
++    std::vector<std::string> extensions;
++    preprocessing preprocess = preprocessing::none;
++    std::optional<bool> semantic_default;
++    bool abstract = false;
++    // Immutable descriptors retained by registry, plans and translations.
++    std::vector<std::shared_ptr<const service>> installation_order;
++};
++
++namespace detail {
++inline bool name_ok(std::string_view s) {
++    if (s.empty()) return false;
++    for (const unsigned char c : s) {
++        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
++              (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-' || c == ':'))
++            return false;
++    }
++    return true;
++}
++inline bool source_stage(role r) {
++    return r == role::reader || r == role::preprocessor || r == role::token_macro;
++}
++inline bool singular(role r) {
++    return r == role::reader || r == role::preprocessor || r == role::lexer ||
++           r == role::parser || r == role::binder || r == role::type_system ||
++           r == role::semantic || r == role::control || r == role::constants ||
++           r == role::flow || r == role::lowering;
++}
++inline void check(int ok, sh_context* c, std::string_view phase) {
++    if (ok == 1) return;
++    const auto* message = sh_error(c);
++    throw profile_error(std::string(phase) + ": " +
++                        (message && *message ? message : "installer failed"));
++}
++inline bool contains_nul(std::string_view s) {
++    return s.find('\0') != std::string_view::npos;
++}
++inline std::string synthetic_name(std::string_view original, std::string_view name) {
++    // Preserve the directory so C's quoted-include lookup remains meaningful,
++    // but diagnostics clearly refer to a generated input snapshot.
++    auto slash = original.find_last_of('/');
++    return (slash == std::string_view::npos ? std::string{} :
++            std::string(original.substr(0, slash + 1))) +
++           "<shiba:" + std::string(name) + ":prepared>";
++}
++} // namespace detail
++
++class registry;
++
++// Move-only owning result. On a rejected translation the native ABI retains
++// diagnostics even if the tree is cleared; keep both source snapshots.
++class translation {
++    struct streams {
++        std::string out, err;
++        static int append(void* target, const void* p, std::size_t n) noexcept {
++            try {
++                auto& s = *static_cast<std::string*>(target);
++                constexpr std::size_t cap = 64u << 20;
++                if ((!p && n) || n > cap - s.size()) return 0;
++                if (n) s.append(static_cast<const char*>(p), n);
++                return 1;
++            } catch (...) { return 0; }
++        }
++    };
++    // These lifetimes intentionally precede the context in member order.
++    // The native context is destroyed first (reverse member order).
++    struct state {
++        resolved_profile profile;
++        std::string original, prepared, file, effective_file, host_error;
++        bool success = false;
++        streams captured;
++        lifetime owned;
++        std::unique_ptr<sh_context, decltype(&sh_free)> ctx{sh_new(), sh_free};
++        explicit state(resolved_profile p) : profile(std::move(p)) {
++            if (!ctx) throw std::bad_alloc();
++        }
++    };
++    std::unique_ptr<state> data_;
++    explicit translation(resolved_profile p) : data_(std::make_unique<state>(std::move(p))) {}
++    friend class registry;
++    const state& get() const {
++        if (!data_) throw profile_error("moved-from translation");
++        return *data_;
++    }
++public:
++    translation(translation&&) noexcept = default;
++    translation& operator=(translation&&) noexcept = default;
++    translation(const translation&) = delete;
++    translation& operator=(const translation&) = delete;
++    bool ok() const noexcept { return data_ && data_->success; }
++    explicit operator bool() const noexcept { return ok(); }
++    sh_context* native() const noexcept { return data_ ? data_->ctx.get() : nullptr; }
++    const resolved_profile& selected_profile() const { return get().profile; }
++    std::string error() const {
++        const auto& d = get();
++        if (!d.host_error.empty()) return d.host_error;
++        auto p = sh_error(native()); return p ? std::string(p) : std::string{};
++    }
++    std::string output() const {
++        std::size_t len = 0;
++        auto p = static_cast<const char*>(sh_output(native(), &len));
++        return len ? std::string(p, len) : std::string{};
++    }
++    const std::string& original_source() const { return get().original; }
++    const std::string& original_filename() const { return get().file; }
++    const std::string& prepared_input() const { return get().prepared; }
++    const std::string& effective_filename() const { return get().effective_file; }
++    bool input_is_original() const { return get().prepared == get().original; }
++    shiba30::translation tree() const { return shiba30::translation(native()); }
++    sh_semantic_state semantic_status() const { return sh_semantic_status(native()); }
++    diagnostic_engine diagnostics() const { return diagnostic_engine(native()); }
++    repair_engine repairs() const { return repair_engine(native()); }
++    const std::string& stdout_text() const { return get().captured.out; }
++    const std::string& stderr_text() const { return get().captured.err; }
++};
++
++class registry {
++    std::map<std::string, std::shared_ptr<const service>, std::less<>> services_;
++    std::map<std::string, profile, std::less<>> profiles_;
++
++    struct inherited {
++        resolved_profile result;
++        std::set<role> disabled;
++    };
++    inherited inherit(std::string_view name, std::set<std::string>& active,
++                      std::size_t depth) const {
++        if (depth > 256) throw profile_error("profile inheritance depth limit exceeded");
++        auto it = profiles_.find(name);
++        if (it == profiles_.end()) throw profile_error("unknown profile: " + std::string(name));
++        const auto& p = it->second;
++        if (!active.insert(p.name).second)
++            throw profile_error("profile inheritance cycle at " + p.name);
++        inherited result;
++        if (!p.base.empty()) result = inherit(p.base, active, depth + 1);
++        active.erase(p.name);
++        result.result.name = p.name;
++        result.result.lineage.push_back(p.name);
++        result.result.abstract = p.abstract;
++        if (p.preprocess) result.result.preprocess = *p.preprocess;
++        if (p.semantic_default.has_value()) result.result.semantic_default = p.semantic_default;
++        for (const auto& [kind, binding] : p.services) {
++            if (binding.empty()) {
++                result.result.services.erase(kind);
++                result.disabled.insert(kind);
++            } else {
++                result.result.services.insert_or_assign(kind, binding);
++                result.disabled.erase(kind);
++            }
++        }
++        for (const auto& n : p.remove_extensions) {
++            auto k = std::find(result.result.extensions.begin(), result.result.extensions.end(), n);
++            if (k == result.result.extensions.end())
++                throw profile_error("profile " + p.name + " removes unavailable extension " + n);
++            result.result.extensions.erase(k);
++        }
++        for (const auto& n : p.extensions) {
++            if (std::find(result.result.extensions.begin(), result.result.extensions.end(), n) !=
++                result.result.extensions.end())
++                throw profile_error("duplicate inherited extension " + n + " in " + p.name);
++            result.result.extensions.push_back(n);
++        }
++        return result;
++    }
++
++    struct prepare_state {
++        const service* provider;
++        std::size_t limit;
++        static int invoke(sh_context* ctx, const sh_request* request, void* opaque) noexcept {
++            try {
++                if (!request || !opaque || (!request->data && request->size))
++                    return sh_fail(ctx, "invalid preparation callback input");
++                auto& state = *static_cast<const prepare_state*>(opaque);
++                std::string_view input = request->size
++                    ? std::string_view(static_cast<const char*>(request->data), request->size)
++                    : std::string_view{};
++                auto output = state.provider->prepare(input, request->argument ? request->argument : "");
++                if (output.size() > state.limit)
++                    return sh_fail(ctx, "custom preparation exceeds configured input limit");
++                // The native preparer automatically recognizes exact identity.
++                // For transformed bytes, no physical mapping is inferred.
++                if (output.empty()) return 1;
++                return request->write && request->write(request->writer, output.data(), output.size());
++            } catch (const std::exception& e) { return sh_fail(ctx, e.what()); }
++            catch (...) { return sh_fail(ctx, "unknown custom preparation exception"); }
++        }
++    };
++
++    std::shared_ptr<const service> require_service(std::string_view name) const {
++        auto it = services_.find(name);
++        if (it == services_.end()) throw profile_error("unknown service: " + std::string(name));
++        return it->second;
++    }
++
++public:
++    void add_service(service s) {
++        if (!detail::name_ok(s.name) || role_name(s.kind).empty())
++            throw profile_error("invalid service name or role");
++        if (!s.install && !s.install_scoped && !s.prepare)
++            throw profile_error("service has no implementation: " + s.name);
++        if (s.prepare && !detail::source_stage(s.kind))
++            throw profile_error("source preparation callback on non-source service: " + s.name);
++        std::set<std::string> deps;
++        for (const auto& d : s.dependencies)
++            if (!detail::name_ok(d) || !deps.insert(d).second)
++                throw profile_error("invalid or duplicate dependency of " + s.name);
++        const auto name = s.name;
++        if (services_.contains(name)) throw profile_error("duplicate service: " + name);
++        services_.emplace(name, std::make_shared<const service>(std::move(s)));
++    }
++
++    void add_profile(profile p) {
++        if (!detail::name_ok(p.name) || (!p.base.empty() && !detail::name_ok(p.base)))
++            throw profile_error("invalid profile name or base");
++        if (profiles_.contains(p.name)) throw profile_error("duplicate profile: " + p.name);
++        if (p.preprocess && *p.preprocess != preprocessing::none &&
++            *p.preprocess != preprocessing::c23 && *p.preprocess != preprocessing::custom)
++            throw profile_error("invalid preprocessing policy");
++        for (const auto& [kind, n] : p.services)
++            if (role_name(kind).empty() || (!n.empty() && !detail::name_ok(n)))
++                throw profile_error("invalid service binding in " + p.name);
++        for (const auto* collection : {&p.extensions, &p.remove_extensions}) {
++            std::set<std::string> names;
++            for (const auto& n : *collection)
++                if (!detail::name_ok(n) || !names.insert(n).second)
++                    throw profile_error("invalid or duplicate extension in " + p.name);
++        }
++        const auto name = p.name;
++        profiles_.emplace(name, std::move(p));
++    }
++
++    bool has_profile(std::string_view name) const noexcept {
++        return profiles_.find(name) != profiles_.end();
++    }
++    bool has_service(std::string_view name) const noexcept {
++        return services_.find(name) != services_.end();
++    }
++    std::vector<std::string> profile_names() const {
++        std::vector<std::string> names;
++        for (const auto& [name, _] : profiles_) names.push_back(name);
++        return names;
++    }
++    std::vector<std::string> service_names() const {
++        std::vector<std::string> names;
++        for (const auto& [name, _] : services_) names.push_back(name);
++        return names;
++    }
++
++    resolved_profile resolve(std::string_view name) const {
++        std::set<std::string> active;
++        auto result = inherit(name, active, 0);
++        auto& r = result.result;
++        // Seed all explicit slots first. A dependency cannot silently replace
++        // a different selected service or resurrect a disabled slot.
++        std::map<role,std::string> singular_bindings;
++        for (const auto& [kind, n] : r.services) {
++            auto s = require_service(n);
++            if (s->kind != kind)
++                throw profile_error("profile " + r.name + " binds " + n + " to incompatible role " +
++                                    std::string(role_name(kind)));
++            if (detail::singular(kind)) singular_bindings.emplace(kind, n);
++        }
++        for (const auto& n : r.extensions) {
++            auto s = require_service(n);
++            if (detail::singular(s->kind))
++                throw profile_error("exclusive service must be bound to a slot, not extension: " + n);
++            for (const auto& [kind, bound] : r.services)
++                if (bound == n) throw profile_error("service also listed as extension: " + n);
++        }
++        std::set<std::string> completed;
++        std::function<void(const std::string&,std::size_t)> visit =
++            [&](const std::string& n, std::size_t depth) {
++                if (completed.contains(n)) return;
++                if (depth > 256) throw profile_error("service dependency depth limit exceeded");
++                if (!active.insert(n).second)
++                    throw profile_error("service dependency cycle at " + n);
++                auto s = require_service(n);
++                if (detail::singular(s->kind) && result.disabled.contains(s->kind))
++                    throw profile_error("service dependency requires disabled slot " +
++                                        std::string(role_name(s->kind)) + ": " + n);
++                if (detail::singular(s->kind)) {
++                    const auto [it, inserted] = singular_bindings.emplace(s->kind, n);
++                    if (!inserted && it->second != n)
++                        throw profile_error("service dependency conflicts with selected slot " +
++                            std::string(role_name(s->kind)) + ": " + it->second + " versus " + n);
++                }
++                for (const auto& d : s->dependencies) visit(d, depth + 1);
++                active.erase(n);
++                completed.insert(n);
++                r.installation_order.push_back(std::move(s));
++            };
++        for (const auto& [kind, n] : r.services) visit(n, 0);
++        for (const auto& n : r.extensions) visit(n, 0);
++        // Include implicitly required exclusive services in effective bindings.
++        for (const auto& [kind, n] : singular_bindings) r.services.try_emplace(kind, n);
++        if (!r.abstract && !r.services.contains(role::parser))
++            throw profile_error("concrete profile has no parser: " + r.name);
++        if (r.preprocess == preprocessing::custom) {
++            auto it = r.services.find(role::preprocessor);
++            if (it == r.services.end())
++                throw profile_error("custom preprocessing requires a preparation service");
++        }
++        if (r.preprocess == preprocessing::c23) {
++            // A custom preprocessor must not also silently run the native C one.
++            auto it = r.services.find(role::preprocessor);
++            if (it != r.services.end() && require_service(it->second)->prepare)
++                throw profile_error("custom and C preprocessing cannot be selected together");
++        }
++        return std::move(r);
++    }
++
++    void validate() const {
++        // Check unused service graphs too, without requiring them to be bound.
++        std::set<std::string> active, complete;
++        std::function<void(const std::string&,std::size_t)> visit =
++            [&](const std::string& name, std::size_t depth) {
++                if (complete.contains(name)) return;
++                if (depth > 256) throw profile_error("service dependency depth limit exceeded");
++                if (!active.insert(name).second)
++                    throw profile_error("service dependency cycle at " + name);
++                for (const auto& d : require_service(name)->dependencies) visit(d, depth + 1);
++                active.erase(name);
++                complete.insert(name);
++            };
++        for (const auto& [n, _] : services_) visit(n, 0);
++        for (const auto& [name, _] : profiles_) (void)resolve(name);
++    }
++
++    translation compile(std::string_view name, std::string_view code,
++                        const std::string& file = "<input>", const options& opts = {}) const {
++        auto plan = resolve(name);
++        if (plan.abstract) throw profile_error("cannot compile abstract profile " + plan.name);
++        if (opts.input_limit > (64u << 20))
++            throw profile_error("profile input limit exceeds native source limit");
++        if (code.size() > opts.input_limit)
++            throw profile_error("profile input exceeds configured limit");
++        for (const auto* text : {&file, &opts.target, &opts.format, &opts.sink, &opts.path})
++            if (detail::contains_nul(*text))
++                throw profile_error("invalid NUL in filename or output options");
++        if (file.empty()) throw profile_error("missing source filename");
++        translation t(std::move(plan));
++        auto& d = *t.data_;
++        d.original.assign(code);
++        d.prepared = d.original;
++        d.file = file;
++        d.effective_file = file;
++        try {
++            auto* c = d.ctx.get();
++            // Legacy bare contexts default to C23, but a derived profile may
++            // never inherit that parser accidentally. Every parser slot must
++            // select its own language, even for syntax-only translations.
++            constexpr auto unselected = "shiba.frontend.unselected.v1";
++            detail::check(sh_set_language(c, unselected), c, "frontend parser initialization");
++            detail::check(sh_set_streams(c, translation::streams::append, &d.captured.out,
++                                         translation::streams::append, &d.captured.err),
++                          c, "frontend stream setup");
++            for (const auto& service : d.profile.installation_order) {
++                if (service->install)
++                    detail::check(service->install(c), c, service->name);
++                if (service->install_scoped)
++                    detail::check(service->install_scoped(c, d.owned), c, service->name);
++            }
++            const auto* language = sh_language_selected(c);
++            if (!language || std::string_view(language) == unselected)
++                throw profile_error("parser service did not select a native language");
++            // Reader and early token macros run before the native preparation
++            // stage. The latter runs through the actual SH_PREPARE hook when
++            // custom, preserving native source mapping and pipeline ordering.
++            for (auto stage : {role::reader, role::token_macro}) {
++                if (stage == role::token_macro && opts.no_preprocess) continue;
++                for (const auto& service : d.profile.installation_order) {
++                    if (service->kind != stage || !service->prepare) continue;
++                    auto next = service->prepare(d.prepared, d.effective_file);
++                    if (next.size() > opts.input_limit)
++                        throw profile_error("source preparation exceeds limit: " + service->name);
++                    d.prepared = std::move(next);
++                    d.effective_file = d.prepared == d.original ? d.file :
++                        detail::synthetic_name(d.file, d.profile.name);
++                }
++            }
++            if (d.profile.preprocess == preprocessing::c23) {
++                detail::check(sh_set_preparer(c, "c23"), c, "C preparation provider");
++            } else if (d.profile.preprocess == preprocessing::custom && !opts.no_preprocess) {
++                const auto& provider = require_service(d.profile.services.at(role::preprocessor));
++                if (provider->prepare) {
++                    auto* state = d.owned.make<prepare_state>(prepare_state{provider.get(), opts.input_limit});
++                    constexpr auto hook = "shiba.frontend.prepare.v1";
++                    detail::check(sh_register(c, SH_PREPARE, hook, prepare_state::invoke, state),
++                                  c, "custom preparation hook");
++                    detail::check(sh_set_preparer(c, hook), c, "custom preparation provider");
++                }
++                const auto* selected = sh_preparer_selected(c);
++                if (!selected || std::string_view(selected) == "c23")
++                    throw profile_error("custom preparation service did not select a native hook");
++            }
++            // Source-only runs have no AST to analyze.
++            const auto semantic = opts.target == "source" ? std::optional<bool>{false} :
++                                  opts.semantic.has_value() ? opts.semantic : d.profile.semantic_default;
++            // Explicit selection of an independent model is also permitted
++            // in a combined parser/model installer (legacy provider SDKs).
++            // No model means syntax-only, never accidental C23 checking.
++            const auto* model = sh_semantic_selected(c);
++            const bool has_model = d.profile.services.contains(role::semantic) ||
++                                   (model && *model && std::string_view(model) != "c23");
++            if (!has_model) {
++                if (semantic.value_or(false))
++                    throw profile_error("semantic checking requires an explicitly selected semantic model");
++                detail::check(sh_set_semantic_analysis(c, 0), c, "syntax-only profile");
++            } else if (semantic.has_value()) {
++                detail::check(sh_set_semantic_analysis(c, *semantic), c, "semantic configuration");
++            }
++            sh_options raw{opts.target.c_str(), opts.format.c_str(), opts.sink.c_str(),
++                opts.path.c_str(), opts.no_preprocess || d.profile.preprocess == preprocessing::none,
++                opts.allow_import, opts.no_system_includes, opts.no_scripts};
++            d.success = sh_compile(c, d.prepared.data(), d.prepared.size(),
++                                   d.effective_file.c_str(), &raw) == 1;
++        } catch (const std::exception& e) { d.host_error = e.what(); }
++        catch (...) { d.host_error = "unknown frontend service exception"; }
++        return t;
++    }
++};
++
++inline registry language_neutral_registry() {
++    registry r;
++    r.add_service({"core.diagnostics", role::diagnostics, {},
++        [](sh_context* c) { return sh_diag_set_locale(c, "en"); }});
++    r.add_service({"core.repair", role::repair, {"core.diagnostics"},
++        [](sh_context* c) { sh_repair_clear_results(c); return 1; }});
++    profile base;
++    base.name = "ShibaCore"; base.abstract = true;
++    base.preprocess = preprocessing::none;
++    base.services = {{role::diagnostics, "core.diagnostics"}, {role::repair, "core.repair"}};
++    r.add_profile(std::move(base));
++    return r;
++}
++
++} // namespace shiba30::frontend
+diff --git a/cornerstone/Shiba30/tests/frontend_core.cpp b/cornerstone/Shiba30/tests/frontend_core.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..5c2ed1525f2a673deb07662f2df846ef76b0b6e9
+--- /dev/null
++++ b/cornerstone/Shiba30/tests/frontend_core.cpp
+@@ -0,0 +1,285 @@
++#include <shiba30/frontend.hpp>
++#include <cassert>
++#include <cstdlib>
++#include <iostream>
++#include <memory>
++#include <optional>
++#include <string>
++#include <utility>
++#include <vector>
++
++using namespace shiba30::frontend;
++namespace {
++template<class Fn> void throws(Fn&& f, std::string_view message) {
++    try { f(); }
++    catch (const profile_error& e) { assert(std::string_view(e.what()).find(message) != std::string_view::npos); return; }
++    assert(!"expected profile_error");
++}
++int mini_parser(sh_context* c, const sh_request* r, void* raw) {
++    auto* calls = static_cast<int*>(raw);
++    if (++*calls != 1) return sh_fail(c, "parser service did not get fresh state");
++    if (r->size == 0) return sh_fail(c, "expected number");
++    std::string value(static_cast<const char*>(r->data), r->size);
++    for (char ch : value) {
++        if (ch >= '0' && ch <= '9') continue;
++        if (!sh_diag_report(c, "mini.expected-number", "expected decimal digits", 1,
++                            0, r->size, nullptr, 0)) return 0;
++        return sh_fail(c, "expected number");
++    }
++    sh_node atom{"mini.literal", value.c_str(), 0, r->size, nullptr, 0};
++    auto child = sh_add(c, SH_AST, &atom);
++    if (child == SH_NONE) return 0;
++    sh_node root{"mini.program", "", 0, r->size, &child, 1};
++    auto id = sh_add(c, SH_AST, &root);
++    return id != SH_NONE && sh_set_root(c, SH_AST, id);
++}
++sh_semantic_state mini_model(sh_context* c, void*) {
++    sh_node root{};
++    if (!sh_get(c, SH_AST, sh_root(c, SH_AST), &root) || root.count != 1)
++        return SH_SEMANTIC_INVALID;
++    sh_node literal{};
++    if (!sh_get(c, SH_AST, root.children[0], &literal)) return SH_SEMANTIC_INVALID;
++    if (std::string_view(literal.text) == "999") {
++        sh_semantic_emit(c, root.children[0], "mini.range", "literal out of range", 0);
++        return SH_SEMANTIC_INVALID;
++    }
++    sh_semantic_type type{"mini.integer", 0, 0, 0, 0, 0};
++    return sh_semantic_publish_type(c, root.children[0], &type)
++           ? SH_SEMANTIC_CHECKED : SH_SEMANTIC_INVALID;
++}
++
++int repair_provider(void* raw, const sh_repair_request* r, std::size_t remaining,
++                    sh_repair_emit emit, void* target) {
++    if (!remaining) return 1;
++    const auto& replacement = *static_cast<const std::string*>(raw);
++    sh_repair_edit edit{r->begin, r->end, replacement.data(), replacement.size()};
++    sh_repair_proposal proposal{"mini-digits","replace with digits",&edit,1,1,
++                                  SH_REPAIR_MAYBE_INCORRECT};
++    return emit(target, &proposal);
++}
++
++registry make_registry() {
++    auto r = core_registry();
++    service parser{"mini.parser", role::parser, {}, {}};
++    parser.install_scoped = [](sh_context* c, lifetime& owner) {
++        auto calls = owner.make<int>(0);
++        return sh_register(c, SH_LANGUAGE, "mini", mini_parser, calls) &&
++               sh_set_language(c, "mini");
++    };
++    r.add_service(std::move(parser));
++    r.add_service({"mini.ast", role::ast, {"mini.parser"}, [](sh_context* c) {
++        return sh_contract(c, "mini.program", 1, 1) &&
++               sh_contract(c, "mini.literal", 0, 0) &&
++               sh_contract_child(c, "mini.program", 0, "mini.literal", nullptr);
++    }});
++    r.add_service({"mini.model", role::semantic, {"mini.parser"}, [](sh_context* c) {
++        return sh_semantic_register(c, "mini", mini_model, nullptr) &&
++               sh_semantic_select(c, "mini");
++    }});
++    r.add_service({"mini.messages", role::diagnostics, {"core.diagnostics"}, [](sh_context* c) {
++        sh_diag_descriptor desc{"mini.expected-number", "Expected decimal digits", "syntax", "", SH_DIAG_ERROR};
++        return sh_diag_register(c, &desc);
++    }});
++    service repair{"mini.repair", role::repair, {"mini.messages"}, {}};
++    repair.install_scoped = [](sh_context* c, lifetime& owner) {
++        return sh_repair_add_provider(c, "mini.replace", repair_provider,
++                                      owner.make<std::string>("42"));
++    };
++    r.add_service(std::move(repair));
++
++    profile p;
++    p.name = "mini";
++    p.base = "ShibaCore";
++    p.services = {{role::parser, "mini.parser"}, {role::ast, "mini.ast"},
++                  {role::semantic, "mini.model"}};
++    p.extensions = {"mini.messages","mini.repair"};
++    r.add_profile(std::move(p));
++    r.validate();
++    return r;
++}
++
++void c23() {
++    auto r = core_registry();
++    r.validate();
++    auto plan = r.resolve("c23");
++    assert(plan.preprocess == preprocessing::c23);
++    assert(plan.lineage == (std::vector<std::string>{"ShibaCore", "c23"}));
++    assert(plan.services.at(role::parser) == "c23.parser");
++    assert(plan.services.at(role::preprocessor) == "c23.preprocessor");
++    auto syntax = r.compile("c23", "int f(void) { return 1; }");
++    assert(syntax.ok() && syntax.semantic_status() == SH_SEMANTIC_NOT_RUN);
++    options checked;
++    checked.semantic = true;
++    auto valid = r.compile("c23", "int f(void) { return 1; }", "valid.c", checked);
++    assert(valid.ok() && valid.semantic_status() == SH_SEMANTIC_CHECKED);
++    auto invalid = r.compile("c23", "void f(void) { return 1; }", "invalid.c", checked);
++    assert(!invalid.ok() && invalid.diagnostics().has_errors());
++    options pp;
++    pp.target = "source"; pp.format = "raw";
++    auto prepared = r.compile("c23", "#define A 3\nA\n", "input.c", pp);
++    assert(prepared.ok() && prepared.output().find("3") != std::string::npos);
++
++    profile derived;
++    derived.name = "c23.double";
++    derived.base = "c23";
++    r.add_service({"double.atx", role::extension, {"c23.parser"}, [](sh_context* c) {
++        return sh_atx(c, SH_STATEMENT, "double_st", "Double = 'twice' '@number' ';';");
++    }});
++    derived.extensions = {"double.atx"};
++    r.add_profile(std::move(derived));
++    auto extended = r.compile("c23.double", "void f(void) { twice 7; }");
++    assert(extended.ok() && extended.tree().find("double_st").size() == 1);
++    auto unextended = r.compile("c23", "void f(void) { twice 7; }");
++    assert(!unextended.ok()); // extension is profile-local
++}
++
++void derivation() {
++    auto r = make_registry();
++    auto t = r.compile("mini","42","answer.mini");
++    assert(t.ok() && t.semantic_status() == SH_SEMANTIC_CHECKED);
++    assert(t.tree().get(t.tree().root()).kind == "mini.program");
++    auto lit = t.tree().find("mini.literal").at(0);
++    sh_semantic_type type{};
++    assert(sh_semantic_type_at(t.native(), lit, &type));
++    assert(std::string_view(type.spelling) == "mini.integer");
++    options graph; graph.target = "graph";
++    auto t2 = r.compile("mini","123","again.mini",graph);
++    assert(t2.ok() && t2.tree().instructions().size() == 2);
++    assert(t.native() != t2.native()); // fresh context; no cross-translation state
++    auto bad = r.compile("mini", "999");
++    assert(!bad.ok() && bad.diagnostics().has_errors() && bad.diagnostics().at(0).code == "mini.range");
++
++    options syntax_only; syntax_only.semantic = false;
++    auto p = r.compile("mini","999","syntax.mini",syntax_only);
++    assert(p.ok() && p.semantic_status() == SH_SEMANTIC_NOT_RUN);
++
++    // Registry destruction cannot invalidate registered repair callback user data.
++    auto rejected = make_registry().compile("mini", "oops", "bad.mini");
++    assert(!rejected.ok() && rejected.diagnostics().has_errors());
++    auto repairs = rejected.repairs().generate(0);
++    assert(!repairs.candidates.empty());
++    bool found = false;
++    for (const auto& candidate : repairs.candidates)
++        if (candidate.id == "mini-digits" || candidate.provider == "mini.replace") {
++            assert(!candidate.edits.empty());
++            assert(candidate.edits[0].replacement == "42");
++            found = true;
++        }
++    assert(found);
++
++    r.add_service({"mini.reader",role::reader,{}, {}, [](std::string_view s, std::string_view) {
++        if (s.starts_with("read ")) return std::string(s.substr(5));
++        return std::string(s);
++    }});
++    r.add_service({"mini.macro",role::token_macro,{}, {}, [](std::string_view s, std::string_view) {
++        return s == "answer" ? std::string("42") : std::string(s);
++    }});
++    profile macro; macro.name="mini.macro-profile"; macro.base="mini";
++    macro.services[role::reader] = "mini.reader";
++    macro.extensions = {"mini.macro"};
++    r.add_profile(std::move(macro));
++    auto changed = r.compile("mini.macro-profile", "read answer", "/sample/file.mini");
++    assert(changed.ok());
++    assert(!changed.input_is_original() && changed.original_source() == "read answer");
++    assert(changed.prepared_input() == "42");
++    assert(changed.effective_filename() == "/sample/<shiba:mini.macro-profile:prepared>");
++    assert(changed.tree().get(changed.tree().find("mini.literal")[0]).text == "42");
++
++    r.add_service({"mini.prepare",role::preprocessor,{}, {}, [](std::string_view s, std::string_view) {
++        return s == "magic" ? std::string("7") : std::string(s);
++    }});
++    profile custom; custom.name="mini.prepared"; custom.base="mini";
++    custom.preprocess=preprocessing::custom;
++    custom.services[role::preprocessor]="mini.prepare";
++    r.add_profile(std::move(custom));
++    auto prepped = r.compile("mini.prepared", "magic");
++    assert(prepped.ok() && prepped.input_is_original()); // native input still original
++    assert(prepped.prepared_input() == "magic" && prepped.tree().source() == "7");
++    auto raw = r.compile("mini.prepared", "magic", "<input>",
++                         [] { options o; o.no_preprocess=true; return o; }());
++    assert(!raw.ok());
++
++    // Low-level preparers can retain exact copied-source mappings rather than
++    // claiming a physical position for arbitrary generated bytes.
++    r.add_service({"mini.mapped", role::preprocessor, {}, [](sh_context* c) {
++        return sh_register(c, SH_PREPARE, "mini.mapped", [](sh_context* c,
++                const sh_request* req, void*) -> int {
++            std::string_view input(static_cast<const char*>(req->data), req->size);
++            if (!input.starts_with("prefix ")) return sh_fail(c, "missing prefix");
++            auto tail = input.substr(7);
++            if (!tail.empty() && !sh_prepare_map(c, 0, tail.size(), 7)) return 0;
++            return req->write(req->writer, tail.data(), tail.size());
++        }, nullptr) && sh_set_preparer(c, "mini.mapped");
++    }});
++    profile mapped; mapped.name="mini.mapped-profile"; mapped.base="mini.prepared";
++    mapped.services[role::preprocessor]="mini.mapped";
++    r.add_profile(std::move(mapped));
++    auto located = r.compile("mini.mapped-profile", "prefix 999", "mapped.mini");
++    assert(!located.ok());
++    auto report = located.diagnostics().at(0);
++    assert(report.code=="mini.range" && report.file=="mapped.mini" && report.span);
++    assert(report.span->first == 7 && report.span->second == 10);
++
++    r.add_service({"mini.bad-map", role::preprocessor, {}, [](sh_context* c) {
++        return sh_register(c, SH_PREPARE, "mini.bad-map", [](sh_context* c,
++                const sh_request* req, void*) -> int {
++            return sh_prepare_map(c, 0, 3, 0) && req->write(req->writer, "999", 3);
++        }, nullptr) && sh_set_preparer(c, "mini.bad-map");
++    }});
++    profile invalid; invalid.name="mini.bad-map-profile"; invalid.base="mini.prepared";
++    invalid.services[role::preprocessor]="mini.bad-map";
++    r.add_profile(std::move(invalid));
++    auto unmapped = r.compile("mini.bad-map-profile", "123");
++    assert(!unmapped.ok() && unmapped.error().find("mapping") != std::string::npos);
++
++    r.add_service({"mini.unselected",role::preprocessor,{},[](sh_context*) { return 1; }});
++    profile unselected; unselected.name="mini.unselected-profile"; unselected.base="mini.prepared";
++    unselected.services[role::preprocessor]="mini.unselected";
++    r.add_profile(std::move(unselected));
++    auto forgotten = r.compile("mini.unselected-profile", "42");
++    assert(!forgotten.ok() && forgotten.error().find("did not select") != std::string::npos);
++}
++
++void bad_profiles() {
++    auto r = core_registry();
++    throws([&]{ r.compile("ShibaCore", ""); }, "abstract");
++    profile x; x.name="missing"; x.base="not-found";
++    r.add_profile(x); throws([&]{ r.resolve("missing"); }, "unknown profile");
++    profile a; a.name="a"; a.base="b";
++    profile b; b.name="b"; b.base="a";
++    r.add_profile(a); r.add_profile(b);
++    throws([&]{r.resolve("a");}, "cycle");
++    profile no; no.name="no-parser"; no.base="ShibaCore";
++    r.add_profile(no); throws([&]{ r.resolve(no.name); }, "no parser");
++    profile wrong; wrong.name="wrong"; wrong.base="c23";
++    wrong.services[role::parser]="core.repair";
++    r.add_profile(wrong); throws([&]{r.resolve(wrong.name);}, "incompatible");
++    auto install=[](sh_context*) { return 1; };
++    r.add_service({"forgot.parser",role::parser,{},install});
++    profile forgot; forgot.name="forgot"; forgot.base="ShibaCore";
++    forgot.services[role::parser]="forgot.parser";r.add_profile(forgot);
++    auto t = r.compile("forgot", "int valid_c23;");
++    assert(!t.ok() && t.error().find("did not select") != std::string::npos);
++    auto independent = make_registry();
++    profile syntax; syntax.name="syntax"; syntax.base="mini";
++    syntax.services[role::semantic]=""; independent.add_profile(syntax);
++    assert(independent.compile("syntax", "42").ok());
++    options checking; checking.semantic=true;
++    auto no_model = independent.compile("syntax", "42", "syntax.mini", checking);
++    assert(!no_model.ok() && no_model.error().find("semantic model") != std::string::npos);
++    r.add_service({"other.parser",role::parser,{},install});
++    profile conflict; conflict.name="conflict"; conflict.base="c23";
++    conflict.services[role::parser]="other.parser";
++    r.add_profile(conflict); throws([&]{r.resolve(conflict.name);}, "conflicts");
++    r.add_service({"cycle.one",role::extension,{"cycle.two"},install});
++    r.add_service({"cycle.two",role::extension,{"cycle.one"},install});
++    profile cs; cs.name="service-cycle"; cs.base="c23"; cs.extensions={"cycle.one"};
++    r.add_profile(cs); throws([&]{r.resolve(cs.name);},"dependency cycle");
++    profile dp;dp.name="dropped";dp.base="c23";dp.services[role::semantic]="";
++    r.add_profile(dp); throws([&]{r.resolve(dp.name);},"disabled slot");
++}
++}
++int main() {
++    c23(); derivation(); bad_profiles();
++    std::cout << "frontend core profiles, dependencies, semantic/repair lifetime and source policies passed\n";
++}

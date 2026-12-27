@@ -2,13 +2,26 @@
 #include <liblr/LALR.hpp>
 #include <liblr/RecursiveDescent.hpp>
 #include <numeric>
+#include <limits>
 
 namespace lr = firestone::lr;
+namespace {
+constexpr std::array<string_view, 4> compositional_symbols{
+    "@expression", "@statement", "@declaration", "@type"};
+bool compositional_symbol(string_view s) {
+    return std::find(compositional_symbols.begin(), compositional_symbols.end(), s) !=
+           compositional_symbols.end();
+}
+struct CompositionLimit : std::runtime_error {
+    CompositionLimit() : std::runtime_error("compositional ATX work limit exceeded") {}
+};
+}
 struct Atx {
     sh_slot slot;
     string name, ebnf, keyword;
     int priority;
     size_t maxTokens;
+    bool composed;
     lr::LRParser parser;
 };
 void register_atx(sh_context &c, const sh_atx_spec &spec) {
@@ -26,9 +39,19 @@ void register_atx(sh_context &c, const sh_atx_spec &spec) {
                     "reserved keyword must be a literal first terminal");
         }
         require(!parser.accepts({}), "nullable ATX grammar cannot consume a construct");
+        bool composed = false;
+        for (auto spelling : compositional_symbols)
+            if (auto symbol = grammar.findTerminal(spelling)) {
+                composed = true;
+                // Embedded parsers may themselves encounter ATX extensions.
+                // Requiring positive lexical progress before a call prevents
+                // left recursion through the same insertion point.
+                require(parser.table().actions(0, *symbol).empty(),
+                        "compositional ATX requires lexical prefix before " + string(spelling));
+            }
         c.atx.push_back(std::make_shared<Atx>(Atx{
             spec.slot, spec.label, spec.ebnf, spec.keyword ? spec.keyword : "",
-            spec.priority, spec.max_tokens ? spec.max_tokens : 512, std::move(parser)}));
+            spec.priority, spec.max_tokens ? spec.max_tokens : 512, composed, std::move(parser)}));
     } catch (const std::exception &e) {
         throw std::runtime_error(string("ATX ") + spec.label + ": " + e.what());
     }
@@ -155,13 +178,21 @@ class Parser {
     vector<std::map<string, bool>> scopes{{}};
     std::map<sh_id, std::map<string, bool>> parameterScopes;
     int depth = 0;
+    int speculative = 0;
+    size_t compositionEnd = std::numeric_limits<size_t>::max();
+    size_t compositionWork = 0;
 
     size_t pos() const { return cursor.position(); }
     const Token &peek(size_t offset = 0) const {
         static const Token eof{"", other, 0, 0, 1, false, {}};
+        if (offset >= remaining()) return eof;
         auto id = cursor.peek(offset);
         return id ? ts[*id] : eof;
     }
+    size_t remaining() const {
+        return std::min(cursor.remaining(), compositionEnd > pos() ? compositionEnd - pos() : 0);
+    }
+    bool atEnd() const { return remaining() == 0; }
     const string &word(size_t n = 0) const { return peek(n).s; }
     bool is(string_view s) const { return word() == s; }
     bool eat(string_view s) {
@@ -170,22 +201,22 @@ class Parser {
         return true;
     }
     [[noreturn]] void error(string message) const {
-        size_t line = cursor.atEnd() ? (ts.empty() ? 1 : ts.back().line) : peek().line;
+        size_t line = atEnd() ? (ts.empty() ? 1 : ts.back().line) : peek().line;
         const char *where = c.file.c_str();
-        if (!c.origins.empty())
-            sh_location(&c, cursor.atEnd() ? c.source.size() : peek().begin, &where, &line);
-        auto text = message + (cursor.atEnd() ? " at end of input" : " near '" + word() + "'");
-        auto begin = cursor.atEnd() ? c.source.size() : peek().begin;
-        auto end = cursor.atEnd() ? begin : peek().end;
+        if (c.customPrepared || !c.origins.empty())
+            sh_location(&c, atEnd() ? c.source.size() : peek().begin, &where, &line);
+        auto text = message + (atEnd() ? " at end of input" : " near '" + word() + "'");
+        auto begin = atEnd() ? c.source.size() : peek().begin;
+        auto end = atEnd() ? begin : peek().end;
         auto span = c.originalSpan(begin,end);
-        c.diagnostics.report("shiba.parser", SH_DIAG_ERROR, text, span, where, line);
+        if (!speculative) c.diagnostics.report("shiba.parser", SH_DIAG_ERROR, text, span, where, line);
         throw std::runtime_error(string(where) + ":" + std::to_string(line) + ": " + text);
     }
     void need(string_view s) {
         if (!eat(s)) error("expected '" + string(s) + "'");
     }
     string take() {
-        if (cursor.atEnd()) error("unexpected end");
+        if (atEnd()) error("unexpected end");
         return ts[*cursor.take()].s;
     }
     bool id() const { return peek().kind == ident && !keyword(word()); }
@@ -218,10 +249,148 @@ class Parser {
         return typeStart() || storage(word()) || modifier(word()) ||
                one(word(), {"static_assert", "_Static_assert"});
     }
+    // A speculative composed rule may parse ordinary C declarations, nested
+    // extensions and parameter scopes. Restore *all* mutable parser state,
+    // not only the token cursor. Only the winning terminal path is replayed.
+    struct Checkpoint {
+        Parser &p;
+        size_t position = p.pos(), count = p.ast.nodes.size(), end = p.compositionEnd;
+        int depth = p.depth, speculative = p.speculative;
+        decltype(scopes) savedScopes = p.scopes;
+        decltype(parameterScopes) savedParameters = p.parameterScopes;
+        decltype(sh_context::extensionNodes) savedExtensions = p.c.extensionNodes;
+        bool commit = false;
+        ~Checkpoint() {
+            if (commit) return;
+            p.cursor.restore(position);
+            p.ast.nodes.resize(count);
+            p.scopes.swap(savedScopes);
+            p.parameterScopes.swap(savedParameters);
+            p.c.extensionNodes.swap(savedExtensions);
+            p.depth = depth;
+            p.speculative = speculative;
+            p.compositionEnd = end;
+        }
+    };
+    void compositionTick() {
+        if (++compositionWork > 100000) throw CompositionLimit();
+    }
+    // Advance one LR lookahead through deterministic reductions and a shift,
+    // or check EOF acceptance. State is published only on success.
+    bool lrAdvance(const lr::LRTable &table, vector<lr::LRState> &stack,
+                   lr::Symbol token, bool eof = false) {
+        auto next = stack;
+        for (;;) {
+            compositionTick();
+            const auto &actions = table.actions(next.back(), token);
+            if (actions.empty()) return false;
+            const auto action = actions.front();
+            if (action.kind == lr::LRActionKind::accept) return eof;
+            if (action.kind == lr::LRActionKind::shift) {
+                if (eof) return false;
+                next.push_back(action.target);
+                stack.swap(next);
+                return true;
+            }
+            const auto &prod = table.grammar().productions().at(action.target);
+            require(prod.rhs.size() < next.size(), "invalid compositional LR state");
+            next.resize(next.size() - prod.rhs.size());
+            next.push_back(table.goTo(next.back(), prod.lhs).value());
+        }
+    }
+    sh_id embedded(string_view symbol) {
+        if (symbol == "@expression") return expr(2); // comma-free, like a C call argument
+        if (symbol == "@statement") return scopedStatement();
+        if (symbol == "@declaration") return declaration();
+        if (symbol == "@type") return typeExpr();
+        throw std::logic_error("unknown compositional ATX symbol");
+    }
+    std::optional<lr::Symbol> tokenSymbol(const lr::Grammar &g) const {
+        auto s = g.findTerminal(word());
+        if (!s) s = g.findTerminal("@" + category(peek().kind));
+        if (!s && peek().kind == ident) s = g.findTerminal("@id");
+        return s;
+    }
+    struct Match {
+        size_t tokens = 0;
+        vector<lr::Symbol> path;
+    };
+    Match composedMatch(const Atx &rule) {
+        Checkpoint whole{*this};
+        ++speculative;
+        const auto start = pos();
+        compositionEnd = std::min(compositionEnd, start + rule.maxTokens);
+        const auto &table = rule.parser.table();
+        const auto &grammar = table.grammar();
+        vector<lr::LRState> states{0};
+        vector<lr::Symbol> path;
+        Match best;
+        while (!atEnd()) {
+            compositionTick();
+            bool consumed = false;
+            // Literal/token categories first, then embedded parser slots.
+            if (auto symbol = tokenSymbol(grammar); symbol &&
+                lrAdvance(table, states, *symbol)) {
+                leaf(category(peek().kind));
+                path.push_back(*symbol);
+                consumed = true;
+            } else {
+                for (auto spelling : compositional_symbols) {
+                    auto symbol = grammar.findTerminal(spelling);
+                    if (!symbol) continue;
+                    auto candidate = states;
+                    if (!lrAdvance(table, candidate, *symbol)) continue;
+                    Checkpoint component{*this};
+                    const auto before = pos();
+                    try {
+                        embedded(spelling);
+                        if (pos() <= before || pos() > compositionEnd) continue;
+                    } catch (const CompositionLimit &) {
+                        throw;
+                    } catch (const std::runtime_error &) {
+                        continue;
+                    }
+                    component.commit = true;
+                    states.swap(candidate);
+                    path.push_back(*symbol);
+                    consumed = true;
+                    break;
+                }
+            }
+            if (!consumed) break;
+            auto check = states;
+            if (lrAdvance(table, check, grammar.eof(), true))
+                best = {pos() - start, path};
+        }
+        return best;
+    }
+    Ids replayComposed(const Atx &rule, const Match &match) {
+        const auto start = pos();
+        const auto previous = compositionEnd;
+        compositionEnd = std::min(compositionEnd, start + rule.maxTokens);
+        struct Restore { size_t &target, original; ~Restore() { target = original; } }
+            restore{compositionEnd, previous};
+        Ids children;
+        const auto &grammar = rule.parser.table().grammar();
+        for (auto symbol : match.path) {
+            compositionTick();
+            const auto &name = grammar.symbols().at(symbol).name;
+            if (compositional_symbol(name))
+                children.push_back(embedded(name));
+            else {
+                require(!atEnd() && tokenSymbol(grammar) == symbol,
+                        "compositional ATX replay mismatch");
+                children.push_back(leaf(category(peek().kind)));
+            }
+        }
+        require(pos() - start == match.tokens, "compositional ATX replay span mismatch");
+        return children;
+    }
     sh_id extension(sh_slot slot) {
         size_t n = 0;
-        if (cursor.atEnd() || c.atx.empty()) return SH_NONE;
+        if (atEnd() || c.atx.empty()) return SH_NONE;
         const Atx *winner = nullptr;
+        Match winnerMatch;
         bool reserved = std::any_of(c.atx.begin(), c.atx.end(), [&](const auto &x) {
             return x->slot == slot && x->keyword == word();
         });
@@ -234,8 +403,22 @@ class Parser {
                 expected += x->name;
             }
             const auto &g = x->parser.table().grammar();
+            // Cheap initial-terminal filter avoids copying parser state for
+            // unrelated composed rules at every ordinary C expression.
+            if (x->composed) {
+                auto first = tokenSymbol(g);
+                if (!first || x->parser.table().actions(0, *first).empty()) continue;
+                auto match = composedMatch(*x);
+                if (match.tokens && (match.tokens > n ||
+                    (match.tokens == n && winner && x->priority > winner->priority))) {
+                    n = match.tokens;
+                    winner = x.get();
+                    winnerMatch = std::move(match);
+                }
+                continue;
+            }
             vector<lr::Symbol> input;
-            while (input.size() < x->maxTokens && input.size() < cursor.remaining()) {
+            while (input.size() < x->maxTokens && input.size() < remaining()) {
                 auto &t = peek(input.size());
                 auto s = g.findTerminal(t.s);
                 if (!s) s = g.findTerminal("@" + category(t.kind));
@@ -250,6 +433,7 @@ class Parser {
                 if (x->parser.accepts(input)) {
                     n = input.size();
                     winner = x.get();
+                    winnerMatch = {};
                     break;
                 }
                 input.pop_back();
@@ -259,7 +443,8 @@ class Parser {
         if (!winner) return SH_NONE;
         auto start = pos();
         Ids ch;
-        for (size_t j = 0; j < n; ++j)
+        if (winner->composed) ch = replayComposed(*winner, winnerMatch);
+        else for (size_t j = 0; j < n; ++j)
             ch.push_back(leaf(category(peek().kind)));
         auto id = node(start, winner->name, std::move(ch));
         c.extensionNodes.emplace(id, std::make_pair(slot, winner->name));
@@ -735,7 +920,7 @@ class Parser {
         if (params != SH_NONE) scopes.back() = parameterScopes.at(params);
         Ids ch;
         while (!eat("}")) {
-            if (cursor.atEnd()) error("missing '}'");
+            if (atEnd()) error("missing '}'");
             auto checkpoint = pos();
             size_t mark = ast.nodes.size();
             if (attr()) attributes();
@@ -893,7 +1078,7 @@ class Parser {
     }
     void parse() {
         Ids units;
-        while (!cursor.atEnd())
+        while (!atEnd())
             units.push_back(declaration(true));
         ast.root = ast.add({"translation-unit", "", 0, c.source.size(), std::move(units)});
         size_t index = 0;

@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(InstalledFrontend LANGUAGES CXX)
+find_package(Shiba30 CONFIG REQUIRED)
+add_executable(consumer main.cpp)
+target_link_libraries(consumer PRIVATE Shiba30::frontend Shiba30::providers Shiba30::extensions Shiba30::frontend_ir)

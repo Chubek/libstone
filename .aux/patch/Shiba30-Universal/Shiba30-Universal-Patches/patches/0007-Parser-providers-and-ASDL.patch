@@ -1,0 +1,1278 @@
+From ac1708984bd2be359848ece4b0cf03b280628951 Mon Sep 17 00:00:00 2001
+From: Shiba30 development <shiba30-patches@example.invalid>
+Date: Sun, 27 Dec 2026 05:59:45 +0200
+Subject: [PATCH 7/9] Integrate Tria Aurocks NeoTMG providers and ASDL
+ contracts
+
+---
+ cornerstone/Shiba30/Adapters/ASDL/README.md   |  48 ++++
+ .../Shiba30/Adapters/ASDL/asdl_contract.cpp   | 164 ++++++++++++
+ .../Shiba30/Adapters/ASDL/examples/Pair.asdl  |   1 +
+ .../Shiba30/Providers/Aurocks/README.md       |  22 ++
+ .../Providers/Aurocks/aurocks_provider.cpp    |   6 +
+ .../Shiba30/Providers/Aurocks/examples/Pair.g |  29 +++
+ cornerstone/Shiba30/Providers/CMakeLists.txt  |  38 +++
+ .../Shiba30/Providers/NeoTMG/README.md        |  22 ++
+ .../Shiba30/Providers/NeoTMG/examples/Pair.nt |   2 +
+ .../Shiba30/Providers/NeoTMG/examples/Pair.pl |  18 ++
+ .../Providers/NeoTMG/neotmg_provider.cpp      |  15 ++
+ .../Providers/Process/process_provider.cpp    | 238 ++++++++++++++++++
+ cornerstone/Shiba30/Providers/README.md       |  55 ++++
+ cornerstone/Shiba30/Providers/Tria/README.md  |  13 +
+ .../Shiba30/Providers/Tria/examples/Pair.tria |   1 +
+ .../Shiba30/Providers/Tria/tria_provider.cpp  |  63 +++++
+ .../Shiba30/Providers/generate_aurocks.cmake  |   6 +
+ .../Shiba30/Providers/provider_internal.hpp   | 165 ++++++++++++
+ .../include/shiba30/frontend_providers.hpp    |  62 +++++
+ .../Shiba30/tests/frontend_providers.cpp      | 141 +++++++++++
+ 20 files changed, 1109 insertions(+)
+ create mode 100644 cornerstone/Shiba30/Adapters/ASDL/README.md
+ create mode 100644 cornerstone/Shiba30/Adapters/ASDL/asdl_contract.cpp
+ create mode 100644 cornerstone/Shiba30/Adapters/ASDL/examples/Pair.asdl
+ create mode 100644 cornerstone/Shiba30/Providers/Aurocks/README.md
+ create mode 100644 cornerstone/Shiba30/Providers/Aurocks/aurocks_provider.cpp
+ create mode 100644 cornerstone/Shiba30/Providers/Aurocks/examples/Pair.g
+ create mode 100644 cornerstone/Shiba30/Providers/CMakeLists.txt
+ create mode 100644 cornerstone/Shiba30/Providers/NeoTMG/README.md
+ create mode 100644 cornerstone/Shiba30/Providers/NeoTMG/examples/Pair.nt
+ create mode 100644 cornerstone/Shiba30/Providers/NeoTMG/examples/Pair.pl
+ create mode 100644 cornerstone/Shiba30/Providers/NeoTMG/neotmg_provider.cpp
+ create mode 100644 cornerstone/Shiba30/Providers/Process/process_provider.cpp
+ create mode 100644 cornerstone/Shiba30/Providers/README.md
+ create mode 100644 cornerstone/Shiba30/Providers/Tria/README.md
+ create mode 100644 cornerstone/Shiba30/Providers/Tria/examples/Pair.tria
+ create mode 100644 cornerstone/Shiba30/Providers/Tria/tria_provider.cpp
+ create mode 100644 cornerstone/Shiba30/Providers/generate_aurocks.cmake
+ create mode 100644 cornerstone/Shiba30/Providers/provider_internal.hpp
+ create mode 100644 cornerstone/Shiba30/SDK/include/shiba30/frontend_providers.hpp
+ create mode 100644 cornerstone/Shiba30/tests/frontend_providers.cpp
+
+diff --git a/cornerstone/Shiba30/Adapters/ASDL/README.md b/cornerstone/Shiba30/Adapters/ASDL/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..3abd8e76ee2b0f0ccba28456d761e1df8b35e94c
+--- /dev/null
++++ b/cornerstone/Shiba30/Adapters/ASDL/README.md
+@@ -0,0 +1,48 @@
++# ASDL structural contracts
++
++This adapter parses and validates an ASDL schema using
++`cornerstone/ASDL`'s parser and schema model, then installs Shiba's immediate
++node/child contracts plus rooted-tree validation passes. It does not execute
++generated code, ASDL logistics or arbitrary refinement predicates.
++
++```cpp
++auto install = shiba30::frontend::asdl_contract(
++  "module Pair { pair = Pair(identifier left, identifier right) }", "pair");
++```
++
++Representation:
++* A product node kind is its declared type; a sum node kind is its selected
++  constructor name. Constructors must map unambiguously to node kinds.
++* The ordered child of each named field is a wrapper node of kind
++  `field.<ProductOrConstructor>.<field-name>`. A missing optional field has
++  an empty wrapper, a required field has exactly one value, and a sequence
++  wrapper has zero or more values (`+` sequences require one or more). Attributes follow ordinary fields, with
++  the same wrapper representation; this preserves the ordering of optional
++  fields without ambiguity.
++* A primitive leaf has the primitive name as kind, no children, and a textual
++  value. Supported primitives: UTF-8 `string`, ASCII `identifier`, checked
++  host-width `int`, `uint`, `size`, `usize`, finite `real`, `bool` (`true`
++  or `false`). Other ASDL builtin types, generics, imports, unnamed fields,
++  prologues/epilogues, logistics and refinements are rejected explicitly.
++* Ranges must remain nested, rooted nodes cannot be shared or cyclic; dead
++  arena storage from tree replacements is ignored.
++
++For the example above:
++```text
++Pair
++  field.Pair.left
++    identifier "foo"
++  field.Pair.right
++    identifier "bar"
++```
++
++Immediate arity and field-kind constraints are registered with Shiba;
++complete checks (including recursive types and literal values) run in analysis,
++transform and adaptation passes. Register the validator after any custom
++mutating passes in the corresponding stage. The analysis pass follows the
++selected semantic model; choose no semantics if validating an untyped AST.
++Embedding clients can call `validate_asdl(ctx,schema,root,error)` separately
++after AST surgery. The schema must be valid; an invalid schema raises an
++exception rather than silently accepting a language. Unsupported type
++semantics are not claimed. A generated ASDL C/C++ AST must be projected into
++this representation by the language's parser or adapter.
+diff --git a/cornerstone/Shiba30/Adapters/ASDL/asdl_contract.cpp b/cornerstone/Shiba30/Adapters/ASDL/asdl_contract.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..f7f2d85fc86d89b2d6d9c7e6d7298a687fedfad7
+--- /dev/null
++++ b/cornerstone/Shiba30/Adapters/ASDL/asdl_contract.cpp
+@@ -0,0 +1,164 @@
++#include "../../Providers/provider_internal.hpp"
++#include <asdl/schema.hpp>
++#include <cmath>
++#include <map>
++#include <set>
++
++namespace shiba30::frontend {
++namespace {
++using detail::require;
++struct shape_field {
++    std::string kind,type;
++    std::size_t min,max;
++};
++struct shape {
++    std::string type;
++    std::vector<shape_field> fields;
++};
++const std::set<std::string> primitives{"string","identifier","int","uint","bool","real","size","usize"};
++template<class T> bool numeric(std::string_view s) {
++    if(s.empty())return false;
++    T v{};
++    auto [p,e]=std::from_chars(s.data(),s.data()+s.size(),v);
++    if(p!=s.data()+s.size()||e!=std::errc{})return false;
++    if constexpr(std::is_floating_point_v<T>)return std::isfinite(v);
++    return true;
++}
++bool primitive(std::string_view kind,std::string_view value) {
++    if(kind=="string")return detail::valid_utf8(value);
++    if(kind=="identifier")return !value.empty()&&
++        (detail::ascii_letter(value.front())||value.front()=='_')&&
++        std::all_of(value.begin(),value.end(),[](unsigned char c){
++            return detail::ascii_letter(c)||detail::ascii_digit(c)||c=='_';
++        });
++    if(kind=="bool")return value=="true"||value=="false";
++    if(kind=="int")return numeric<std::intmax_t>(value);
++    if(kind=="uint")return numeric<std::uintmax_t>(value);
++    if(kind=="size")return numeric<std::ptrdiff_t>(value);
++    if(kind=="usize")return numeric<std::size_t>(value);
++    if(kind=="real")return numeric<long double>(value);
++    return false;
++}
++struct contract {
++    std::string root;
++    std::map<std::string,shape> shapes;
++    std::map<std::string,std::pair<std::size_t,std::size_t>> wrappers;
++    contract(std::string_view source,std::string_view root_type):root(root_type) {
++        require(source.size() <= (1u<<20)&&!detail::has_nul(source),"invalid ASDL input size");
++        auto schema=asdl::parse(source,"<shiba30-asdl>");
++        require(schema.imports.empty()&&schema.generics.empty()&&schema.logistics.empty()&&
++                !schema.prologue&&!schema.epilogue,
++                "ASDL adapter requires a self-contained, nonexecutable schema");
++        asdl::validate(schema);
++        require(schema.types.count(root)||primitives.count(root),"unknown ASDL root type");
++        for(const auto &def:schema.definitions) {
++            auto add=[&](const std::string &kind,const std::vector<asdl::Field> &fs) {
++                require(detail::kind_name(kind)&&!primitives.count(kind),"invalid ASDL constructor kind");
++                shape s{def.name,{}};
++                auto field=[&](const asdl::Field &f){
++                    require(!f.unnamed&&f.refinement.empty()&&!f.executable_refinement,
++                            "ASDL adapter requires named, unrefined fields");
++                    require(schema.types.count(f.type)||primitives.count(f.type),
++                            "unsupported ASDL field type: "+f.type);
++                    auto name="field."+kind+"."+f.name;
++                    require(detail::kind_name(name),"invalid ASDL wrapper name");
++                    auto minimum=f.qualifier=='?'||f.qualifier=='*'?0u:1u;
++                    auto maximum=f.qualifier=='*'||f.qualifier=='+'?std::numeric_limits<std::size_t>::max():1u;
++                    require(wrappers.emplace(name,std::make_pair(minimum,maximum)).second,
++                        "duplicate ASDL field: "+name);
++                    s.fields.push_back({std::move(name),f.type,minimum,maximum});
++                };
++                for(const auto &f:fs)field(f);
++                for(const auto &f:def.attributes)field(f);
++                require(shapes.emplace(kind,std::move(s)).second,"duplicate ASDL node kind: "+kind);
++            };
++            if(def.kind==asdl::DefinitionKind::product)add(def.name,def.fields);
++            else for(const auto &c:def.constructors)add(c.name,c.fields);
++        }
++        for(const auto &[kind,s]:shapes)
++            require(!wrappers.count(kind),"ASDL wrapper and node kind collision: "+kind);
++    }
++    void check(const sh_context *ctx) const {
++        require(ctx,"null ASDL context");
++        const auto count=sh_count(ctx,SH_AST);
++        std::size_t source_size=0;
++        sh_source(ctx,&source_size);
++        require(count<=1000000,"ASDL tree node limit exceeded");
++        std::vector<bool> visited(count);
++        auto get=[&](sh_id id,std::size_t lo,std::size_t hi) {
++            sh_node n{};
++            if(id>=count||visited[id]||!sh_get(ctx,SH_AST,id,&n)||!n.kind||!n.text)
++                throw detail::parse_error("ASDL invalid/shared node",lo);
++            visited[id]=true;
++            if(n.begin<lo||n.begin>n.end||n.end>hi)
++                throw detail::parse_error("ASDL node outside enclosing span",lo);
++            return n;
++        };
++        struct work {sh_id id;std::string type;std::size_t lo,hi;};
++        std::vector<work> todo{{sh_root(ctx,SH_AST),root,0,source_size}};
++        while(!todo.empty()){
++            const auto t=std::move(todo.back());todo.pop_back();
++            const auto n=get(t.id,t.lo,t.hi);
++            auto fail=[&](std::string msg){throw detail::parse_error(std::move(msg),n.begin);};
++            if(primitives.count(t.type)){
++                if(n.kind!=t.type||n.count!=0||!primitive(t.type,n.text))
++                    fail("ASDL expected literal "+t.type);
++                continue;
++            }
++            auto it=shapes.find(n.kind);
++            if(it==shapes.end()||it->second.type!=t.type)
++                fail("ASDL expected "+t.type+", got "+n.kind);
++            const auto &fs=it->second.fields;
++            if(n.count!=fs.size())fail("ASDL wrong field count for "+std::string(n.kind));
++            for(std::size_t i=0;i<fs.size();++i){
++                const auto &f=fs[i];
++                auto child=get(n.children[i],n.begin,n.end);
++                if(f.kind!=child.kind||child.count<f.min||child.count>f.max)
++                    fail("ASDL expected field "+f.kind);
++                for(std::size_t j=0;j<child.count;++j)
++                    todo.push_back({child.children[j],f.type,child.begin,child.end});
++            }
++        }
++        // Shiba retains replaced/unreachable nodes. Validate the rooted tree,
++        // not dead storage; children shared inside the root are rejected.
++    }
++    static int invoke(sh_context *ctx,void *user) noexcept {
++        try {
++            static_cast<const contract*>(user)->check(ctx);
++            return 1;
++        }catch(const detail::parse_error &e){
++            try{return detail::report(ctx,"shiba.provider.asdl",e.what(),e.offset);}
++            catch(...){return sh_fail(ctx,"ASDL diagnostic failure");}
++        }catch(const std::exception &e){
++            try{return detail::report(ctx,"shiba.provider.asdl",e.what(),0);}
++            catch(...){return sh_fail(ctx,"ASDL diagnostic failure");}
++        }catch(...){return sh_fail(ctx,"ASDL validation failed");}
++    }
++};
++}
++provider_install asdl_contract(std::string schema_text,std::string root_type) {
++    auto schema=std::make_shared<contract>(schema_text,root_type);
++    return [schema](sh_context *ctx)->int{
++        const sh_diag_descriptor bad{"shiba.provider.asdl","ASDL structural validation failed","schema",nullptr,SH_DIAG_ERROR};
++        sh_diag_descriptor found{};
++        if(!sh_diag_catalog_find(ctx,bad.code,&found)&&!sh_diag_register(ctx,&bad))return 0;
++        for(const auto &kind:primitives)if(!sh_contract(ctx,kind.c_str(),0,0))return 0;
++        for(const auto &[kind,bounds]:schema->wrappers)
++            if(!sh_contract(ctx,kind.c_str(),bounds.first,bounds.second))return 0;
++        for(const auto &[kind,s]:schema->shapes){
++            if(!sh_contract(ctx,kind.c_str(),s.fields.size(),s.fields.size()))return 0;
++            for(std::size_t i=0;i<s.fields.size();++i)
++                if(!sh_contract_child(ctx,kind.c_str(),i,s.fields[i].kind.c_str(),nullptr))return 0;
++        }
++        return sh_add_pass(ctx,SH_ANALYZE,contract::invoke,schema.get())&&
++               sh_add_pass(ctx,SH_TRANSFORM,contract::invoke,schema.get())&&
++               sh_add_pass(ctx,SH_ADAPT,contract::invoke,schema.get());
++    };
++}
++bool validate_asdl(const sh_context *ctx,std::string_view schema_text,
++                   std::string_view root_type,std::string &error){
++    const contract schema(schema_text,root_type);
++    try{schema.check(ctx);error.clear();return true;}
++    catch(const std::exception &e){error=e.what();return false;}
++}
++}
+diff --git a/cornerstone/Shiba30/Adapters/ASDL/examples/Pair.asdl b/cornerstone/Shiba30/Adapters/ASDL/examples/Pair.asdl
+new file mode 100644
+index 0000000000000000000000000000000000000000..8519022ec8e327d4aac8c5109e679e416521f5ad
+--- /dev/null
++++ b/cornerstone/Shiba30/Adapters/ASDL/examples/Pair.asdl
+@@ -0,0 +1 @@
++module Pair { pair = Pair(identifier left, identifier right) }
+diff --git a/cornerstone/Shiba30/Providers/Aurocks/README.md b/cornerstone/Shiba30/Providers/Aurocks/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..89979197618845c9cc45219b05da2b6f20b07d27
+--- /dev/null
++++ b/cornerstone/Shiba30/Providers/Aurocks/README.md
+@@ -0,0 +1,22 @@
++# Aurocks
++Build a native parser using Aurocks' grammar compiler and normal C toolchain.
++Its semantic actions construct trees and its host executable reads source
++from stdin and emits [SHIBA30-TREE/1](../README.md).
++
++```sh
++# from cornerstone/Shiba30
++perl ../Aurocks/scripts/aurocks.pl --no-strpool Providers/Aurocks/examples/Pair.g > Pair.c
++cc -std=c99 Pair.c -o Pair
++printf 'foo:bar' | ./Pair
++```
++
++```cpp
++auto install = shiba30::frontend::aurocks_parser("pair", "./Pair");
++```
++
++The example uses Aurocks' scannerless parser and C semantic actions, not a
++handwritten replacement parser. The pair's offsets follow directly from the
++exact grammar; more complex grammars must preserve scanner/parser source
++locations in their semantic values. The grammar and its C actions are
++trusted application code. Shiba never compiles or executes source programs;
++it invokes the configured parser executable only.
+diff --git a/cornerstone/Shiba30/Providers/Aurocks/aurocks_provider.cpp b/cornerstone/Shiba30/Providers/Aurocks/aurocks_provider.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..2167a465a8d938438746c9ac8c41ef94bbef4256
+--- /dev/null
++++ b/cornerstone/Shiba30/Providers/Aurocks/aurocks_provider.cpp
+@@ -0,0 +1,6 @@
++#include <shiba30/frontend_providers.hpp>
++namespace shiba30::frontend {
++provider_install aurocks_parser(std::string name,std::string executable,provider_limits limits) {
++    return process_parser(std::move(name),{std::move(executable)},limits);
++}
++}
+diff --git a/cornerstone/Shiba30/Providers/Aurocks/examples/Pair.g b/cornerstone/Shiba30/Providers/Aurocks/examples/Pair.g
+new file mode 100644
+index 0000000000000000000000000000000000000000..bc2608631562a9fbd79e08286d0b523ea895c353
+--- /dev/null
++++ b/cornerstone/Shiba30/Providers/Aurocks/examples/Pair.g
+@@ -0,0 +1,29 @@
++%{
++#include <stdlib.h>
++#include <stdio.h>
++#include <string.h>
++static struct { char *left, *right; } pair_data;
++%}
++%start pair
++pair: word ':' word { pair_data.left=$1; pair_data.right=$3; $$=&pair_data; };
++word: /[a-z]+/ { $$=$TOKEN; };
++%%
++static void hex(const char *s) {
++    for (;*s;s++) printf("%02x",(unsigned char)*s);
++}
++int main(void) {
++    char input[4096];
++    size_t n=fread(input,1,sizeof input-1,stdin);
++    if(ferror(stdin)||!feof(stdin)||memchr(input,0,n))return 1;
++    input[n]=0;
++    if(!yyparse(input))return 2;
++    size_t a=strlen(pair_data.left),b=strlen(pair_data.right);
++    if(a+b+1!=n)return 3;
++    printf("SHIBA30-TREE/1\nAST\nN\tword\t0\t%zu\t",a);
++    hex(pair_data.left);
++    printf("\t-\nN\tword\t%zu\t%zu\t",a+1,n);
++    hex(pair_data.right);
++    printf("\t-\nN\tpair\t0\t%zu\t-\t0,1\nR\t2\n",n);
++    free(pair_data.left);free(pair_data.right);
++    return 0;
++}
+diff --git a/cornerstone/Shiba30/Providers/CMakeLists.txt b/cornerstone/Shiba30/Providers/CMakeLists.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..ccae2fcd3bad48305769a823f56f0169b05f8742
+--- /dev/null
++++ b/cornerstone/Shiba30/Providers/CMakeLists.txt
+@@ -0,0 +1,38 @@
++# The Tria and ASDL parser/schema implementations are compiled privately;
++# consumers need only Shiba30's installed C++ SDK header and this library.
++add_library(shiba30_providers STATIC
++  Tria/tria_provider.cpp Process/process_provider.cpp Aurocks/aurocks_provider.cpp
++  NeoTMG/neotmg_provider.cpp ../Adapters/ASDL/asdl_contract.cpp
++  ../../Tria/tria.c ../../ASDL/src/parser.cpp ../../ASDL/src/schema.cpp
++  ../../ASDL/src/resolver.cpp)
++add_library(Shiba30::providers ALIAS shiba30_providers)
++set_target_properties(shiba30_providers PROPERTIES EXPORT_NAME providers
++  POSITION_INDEPENDENT_CODE ON)
++target_compile_features(shiba30_providers PUBLIC cxx_std_20 PRIVATE c_std_99)
++target_link_libraries(shiba30_providers PUBLIC Shiba30::sdk)
++target_include_directories(shiba30_providers PRIVATE ../../Tria ../../ASDL/include)
++install(TARGETS shiba30_providers EXPORT Shiba30Targets
++  ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
++if(SHIBA30_BUILD_TESTS)
++  find_package(Perl REQUIRED)
++  set(pair_c "${CMAKE_CURRENT_BINARY_DIR}/Pair.c")
++  add_custom_command(OUTPUT "${pair_c}"
++    COMMAND "${CMAKE_COMMAND}"
++      "-DPERL=${PERL_EXECUTABLE}"
++      "-DGENERATOR=${CMAKE_CURRENT_SOURCE_DIR}/../../Aurocks/scripts/aurocks.pl"
++      "-DGRAMMAR=${CMAKE_CURRENT_SOURCE_DIR}/Aurocks/examples/Pair.g"
++      "-DOUTPUT=${pair_c}" -P "${CMAKE_CURRENT_SOURCE_DIR}/generate_aurocks.cmake"
++    DEPENDS ../../Aurocks/scripts/aurocks.pl Aurocks/examples/Pair.g generate_aurocks.cmake
++    VERBATIM)
++  add_executable(shiba30_provider_aurocks_fixture "${pair_c}")
++  target_compile_features(shiba30_provider_aurocks_fixture PRIVATE c_std_99)
++  add_executable(shiba30_frontend_providers_test ../tests/frontend_providers.cpp)
++  target_link_libraries(shiba30_frontend_providers_test PRIVATE Shiba30::providers)
++  target_compile_options(shiba30_frontend_providers_test PRIVATE -UNDEBUG)
++  add_dependencies(shiba30_frontend_providers_test shiba30_provider_aurocks_fixture)
++  add_test(NAME shiba.frontend.providers COMMAND shiba30_frontend_providers_test
++    $<TARGET_FILE:shiba30_provider_aurocks_fixture>
++    "${CMAKE_CURRENT_SOURCE_DIR}/../../NeoTMG/bin/neotmg"
++    "${CMAKE_CURRENT_SOURCE_DIR}/NeoTMG/examples/Pair.nt"
++    "${CMAKE_CURRENT_SOURCE_DIR}/NeoTMG/examples/Pair.pl")
++endif()
+diff --git a/cornerstone/Shiba30/Providers/NeoTMG/README.md b/cornerstone/Shiba30/Providers/NeoTMG/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..4cf0145cd4ff41c6006fed7514650c5b58203aa7
+--- /dev/null
++++ b/cornerstone/Shiba30/Providers/NeoTMG/README.md
+@@ -0,0 +1,22 @@
++# NeoTMG
++The adapter runs the real NeoTMG CLI with `translate GRAMMAR - --full --render`
++and an optional registered-plugin file. Its grammar emits
++[SHIBA30-TREE/1](../README.md), for example using semantic actions.
++
++```sh
++# from cornerstone/Shiba30
++printf 'foo:bar' | ../NeoTMG/bin/neotmg translate Providers/NeoTMG/examples/Pair.nt - --full --render --plugin Providers/NeoTMG/examples/Pair.pl
++```
++
++```cpp
++auto install = shiba30::frontend::neotmg_parser(
++    "pair", "../NeoTMG/bin/neotmg", "Providers/NeoTMG/examples/Pair.nt",
++    "Providers/NeoTMG/examples/Pair.pl");
++```
++
++The example registers two actions on NeoTMG's SDK to capture exact source
++positions, encode terminal values, and emit the root. It does not handparse
++the entire language or emit machine code. A language designer supplies the
++grammar and actions, which may leverage NeoTMG's own translation facilities.
++Grammar and plugin paths are trusted configuration; no source-derived option
++is passed on the command line.
+diff --git a/cornerstone/Shiba30/Providers/NeoTMG/examples/Pair.nt b/cornerstone/Shiba30/Providers/NeoTMG/examples/Pair.nt
+new file mode 100644
+index 0000000000000000000000000000000000000000..81a13dd7f1a662ad0eb95ff0156fbe819955fd20
+--- /dev/null
++++ b/cornerstone/Shiba30/Providers/NeoTMG/examples/Pair.nt
+@@ -0,0 +1,2 @@
++%start main
++main: word_node.left <:> word_node.right eof root_node.root = { <SHIBA30-TREE/1> * <AST> * left right root };
+diff --git a/cornerstone/Shiba30/Providers/NeoTMG/examples/Pair.pl b/cornerstone/Shiba30/Providers/NeoTMG/examples/Pair.pl
+new file mode 100644
+index 0000000000000000000000000000000000000000..c899879391f733fc00ed7edbbd4709538a362e06
+--- /dev/null
++++ b/cornerstone/Shiba30/Providers/NeoTMG/examples/Pair.pl
+@@ -0,0 +1,18 @@
++use strict;
++use warnings;
++sub {
++    my ($sdk)=@_;
++    $sdk->register(action=>word_node=>sub {
++        my ($ctx)=@_;
++        my $begin=$ctx->{pos};
++        my $source=substr($ctx->{input},$begin);
++        return undef unless $source =~ /\A([a-z]+)/;
++        my $word=$1;
++        my $end=$begin+length($word);
++        return {consume=>length($word),text=>"N\tword\t$begin\t$end\t".unpack("H*",$word)."\t-\n"};
++    });
++    $sdk->register(action=>root_node=>sub {
++        my ($ctx)=@_;
++        return {consume=>0,text=>"N\tpair\t0\t$ctx->{pos}\t-\t0,1\nR\t2\n"};
++    });
++};
+diff --git a/cornerstone/Shiba30/Providers/NeoTMG/neotmg_provider.cpp b/cornerstone/Shiba30/Providers/NeoTMG/neotmg_provider.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..df3bdff4501191ce37bfb1e341524ece7f130247
+--- /dev/null
++++ b/cornerstone/Shiba30/Providers/NeoTMG/neotmg_provider.cpp
+@@ -0,0 +1,15 @@
++#include <shiba30/frontend_providers.hpp>
++namespace shiba30::frontend {
++provider_install neotmg_parser(std::string name,std::string executable,std::string grammar_path,
++                               std::string plugin_path,provider_limits limits) {
++    std::vector<std::string> argv{std::move(executable),"--full","--render",
++                                  "--max-input",std::to_string(limits.input_bytes),
++                                  "--max-output",std::to_string(limits.output_bytes)};
++    if(!plugin_path.empty()){argv.emplace_back("--plugin");argv.push_back(std::move(plugin_path));}
++    argv.emplace_back("--");
++    argv.emplace_back("translate");
++    argv.push_back(std::move(grammar_path));
++    argv.emplace_back("-");
++    return process_parser(std::move(name),std::move(argv),limits);
++}
++}
+diff --git a/cornerstone/Shiba30/Providers/Process/process_provider.cpp b/cornerstone/Shiba30/Providers/Process/process_provider.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..e146ebe38442d048e1c307169a83e7f5d2ef794c
+--- /dev/null
++++ b/cornerstone/Shiba30/Providers/Process/process_provider.cpp
+@@ -0,0 +1,238 @@
++#include "../provider_internal.hpp"
++
++#include <cerrno>
++#include <csignal>
++#include <cstdio>
++#include <cstring>
++#include <fcntl.h>
++#include <poll.h>
++#include <spawn.h>
++#include <sys/wait.h>
++#include <unistd.h>
++
++extern char **environ;
++
++namespace shiba30::frontend {
++namespace {
++using detail::require;
++struct fd {
++    int value=-1;
++    fd()=default;
++    explicit fd(int x):value(x){}
++    fd(const fd&)=delete; fd&operator=(const fd&)=delete;
++    fd(fd&& x) noexcept:value(std::exchange(x.value,-1)){}
++    fd&operator=(fd&& x) noexcept {if(this!=&x){reset();value=std::exchange(x.value,-1);}return *this;}
++    ~fd(){reset();}
++    void reset(){if(value>=0){close(value);value=-1;}}
++};
++void check_system(int code,const char *op) {
++    if(code)throw std::runtime_error(std::string(op)+": "+std::strerror(code));
++}
++fd safe_fd(int d) {
++    if(d<0)check_system(errno,"open descriptor");
++    fd original(d);
++    // Keep stdio descriptors distinct even if the embedding host closed one.
++    fd out(fcntl(original.value,F_DUPFD_CLOEXEC,3));
++    if(out.value<0)check_system(errno,"duplicate descriptor");
++    return out;
++}
++struct pipe_pair {fd read,write;};
++pipe_pair make_pipe() {
++    int p[2];
++    if(pipe(p)<0)check_system(errno,"pipe");
++    // RAII both original ends before first possible division failure.
++    fd first(p[0]),second(p[1]);
++    return {safe_fd(std::exchange(first.value,-1)),safe_fd(std::exchange(second.value,-1))};
++}
++void nonblocking(int d) {
++    int flags=fcntl(d,F_GETFL);
++    if(flags<0 || fcntl(d,F_SETFL,flags|O_NONBLOCK)<0)check_system(errno,"nonblocking pipe");
++}
++struct actions {
++    posix_spawn_file_actions_t value{};
++    actions(){check_system(posix_spawn_file_actions_init(&value),"spawn actions");}
++    ~actions(){posix_spawn_file_actions_destroy(&value);}
++    void dup(int from,int to){check_system(posix_spawn_file_actions_adddup2(&value,from,to),"spawn dup2");}
++};
++struct attributes {
++    posix_spawnattr_t value{};
++    attributes(){
++        check_system(posix_spawnattr_init(&value),"spawn attributes");
++        try {
++            check_system(posix_spawnattr_setpgroup(&value,0),"spawn group");
++            check_system(posix_spawnattr_setflags(&value,POSIX_SPAWN_SETPGROUP),"spawn flags");
++        } catch(...) {posix_spawnattr_destroy(&value);throw;}
++    }
++    ~attributes(){posix_spawnattr_destroy(&value);}
++};
++struct child {
++    pid_t pid=-1;
++    ~child(){
++        if(pid<=0)return;
++        // The group belongs to the unreaped child; descendants sharing it
++        // are terminated too. Trusted executables may escape this group.
++        kill(-pid,SIGKILL);
++        kill(pid,SIGKILL);
++        while(waitpid(pid,nullptr,0)<0&&errno==EINTR){}
++    }
++};
++std::string safe_message(std::string_view s) {
++    // Limit error payload and neutralize NUL/non-UTF8/control bytes.
++    std::string out;
++    for(unsigned char c:s.substr(0,2048)) {
++        if(c>=32&&c<=126)out+=static_cast<char>(c);
++        else if(c=='\n'||c=='\t')out+=' ';
++        else out+='?';
++    }
++    return out;
++}
++std::string run_process(const std::vector<std::string>& argv,std::string_view source,
++                        const provider_limits &limits) {
++    auto close_file=[](FILE *f){if(f)fclose(f);};
++    std::unique_ptr<FILE,decltype(close_file)> input(tmpfile(),close_file);
++    if(!input)check_system(errno,"temporary parser input");
++    if((!source.empty()&&fwrite(source.data(),1,source.size(),input.get())!=source.size())||
++       fflush(input.get())!=0||fseek(input.get(),0,SEEK_SET)!=0)
++        throw std::runtime_error("could not write parser input");
++    // Duplicate existing file, do not transfer the FILE's ownership.
++    fd in(fcntl(fileno(input.get()),F_DUPFD_CLOEXEC,3));
++    if(in.value<0)check_system(errno,"duplicate parser input");
++    auto out=make_pipe(),err=make_pipe();
++    nonblocking(out.read.value);nonblocking(err.read.value);
++    actions f;f.dup(in.value,STDIN_FILENO);f.dup(out.write.value,STDOUT_FILENO);
++    f.dup(err.write.value,STDERR_FILENO);
++    // All pipe ends and duplicated input have close-on-exec. tmpfile's
++    // own descriptor must not survive either.
++    if(fileno(input.get())>2)check_system(posix_spawn_file_actions_addclose(&f.value,fileno(input.get())),
++                              "spawn close input");
++    attributes a;
++    std::vector<char*> args;args.reserve(argv.size()+1);
++    for(const auto &s:argv)args.push_back(const_cast<char*>(s.c_str()));
++    args.push_back(nullptr);
++    child process;
++    pid_t spawned=-1;
++    check_system(posix_spawnp(&spawned,args.front(),&f.value,&a.value,args.data(),environ),"launch parser");
++    process.pid=spawned;
++    out.write.reset();err.write.reset();in.reset();input.reset();
++    std::string bytes,diagnostics;
++    const auto deadline=std::chrono::steady_clock::now()+limits.timeout;
++    auto time_left=[&]() {
++        return std::chrono::duration_cast<std::chrono::milliseconds>(
++            deadline-std::chrono::steady_clock::now()).count();
++    };
++    auto drain=[&](fd &read,std::string &dest,std::size_t cap) {
++        char buffer[8192];
++        while(read.value>=0) {
++            if(time_left()<=0)throw std::runtime_error("parser timed out");
++            const auto n=::read(read.value,buffer,sizeof buffer);
++            if(n>0) {
++                if(static_cast<std::size_t>(n)>cap-dest.size())
++                    throw std::runtime_error("parser output limit exceeded");
++                dest.append(buffer,static_cast<std::size_t>(n));
++            } else if(n==0){read.reset();return;}
++            else if(errno==EAGAIN||errno==EWOULDBLOCK)return;
++            else if(errno!=EINTR)check_system(errno,"read parser pipe");
++        }
++    };
++    int status=0;
++    for(;;) {
++        auto left=time_left();
++        if(left<=0)throw std::runtime_error("parser timed out");
++        if(out.read.value<0&&err.read.value<0) {
++            const auto waited=waitpid(process.pid,&status,WNOHANG);
++            if(waited==process.pid){process.pid=-1;break;}
++            if(waited<0&&errno!=EINTR){const int e=errno;if(e==ECHILD)process.pid=-1;check_system(e,"wait for parser");}
++        }
++        pollfd descriptors[2]{{out.read.value,POLLIN|POLLHUP|POLLERR,0},
++                              {err.read.value,POLLIN|POLLHUP|POLLERR,0}};
++        int n=poll(descriptors,2,static_cast<int>(std::min<long long>(left,50)));
++        if(n<0){if(errno==EINTR)continue;check_system(errno,"poll parser pipes");}
++        if(descriptors[0].revents)drain(out.read,bytes,limits.output_bytes);
++        if(descriptors[1].revents)drain(err.read,diagnostics,std::min<std::size_t>(limits.output_bytes,1u<<20));
++    }
++    if(!WIFEXITED(status)||WEXITSTATUS(status)!=0) {
++        const auto result=WIFEXITED(status)?"status "+std::to_string(WEXITSTATUS(status)):
++            WIFSIGNALED(status)?"signal "+std::to_string(WTERMSIG(status)):"unknown status";
++        throw detail::parse_error("parser failed ("+result+")"+
++            (diagnostics.empty()?"":": "+safe_message(diagnostics)),0);
++    }
++    return bytes;
++}
++std::vector<std::string_view> split(std::string_view s,char delimiter,std::size_t limit) {
++    std::vector<std::string_view> fields;
++    for(;;) {
++        auto off=s.find(delimiter);
++        require(fields.size()<limit,"wire field count exceeds limit");
++        fields.push_back(s.substr(0,off));
++        if(off==s.npos)return fields;
++        s.remove_prefix(off+1);
++    }
++}
++std::size_t number(std::string_view s) {
++    std::size_t n{};
++    auto [end,error]=std::from_chars(s.data(),s.data()+s.size(),n);
++    require(!s.empty()&&error==std::errc{}&&end==s.data()+s.size(),"invalid wire integer");
++    return n;
++}
++int digit(char c) {
++    if(c>='0'&&c<='9')return c-'0';
++    if(c>='a'&&c<='f')return c-'a'+10;
++    if(c>='A'&&c<='F')return c-'A'+10;
++    return -1;
++}
++std::string decode_hex(std::string_view s) {
++    if(s=="-")return {};
++    require(!s.empty()&&s.size()%2==0,"invalid wire text encoding");
++    std::string out;out.reserve(s.size()/2);
++    for(std::size_t i=0;i<s.size();i+=2) {
++        auto a=digit(s[i]),b=digit(s[i+1]);
++        require(a>=0&&b>=0,"invalid wire hexadecimal digit");
++        out+=static_cast<char>((a<<4)|b);
++    }
++    return out;
++}
++detail::parsed_trees decode(std::string_view bytes,const provider_limits &limits) {
++    detail::parsed_trees result;
++    auto line=[&](){
++        const auto n=bytes.find('\n');
++        require(n!=bytes.npos,"unterminated SHIBA30-TREE/1 record");
++        auto s=bytes.substr(0,n);bytes.remove_prefix(n+1);return s;
++    };
++    require(line()=="SHIBA30-TREE/1","unknown parser output protocol");
++    auto decode_section=[&](std::string_view name,detail::tree &tree){
++        require(line()==name,"missing tree section");
++        while(true){
++            auto fields=split(line(),'\t',6);
++            if(fields.size()==2&&fields[0]=="R"){
++                require(!tree.empty()&&number(fields[1])==tree.size()-1,"invalid root index");
++                break;
++            }
++            require(fields.size()==6&&fields[0]=="N","malformed node record");
++            require(tree.size()<limits.nodes,"parser node limit exceeded");
++            detail::node n{std::string(fields[1]),decode_hex(fields[4]),number(fields[2]),number(fields[3]),{}};
++            if(fields[5]!="-") {
++                auto children=split(fields[5],',',tree.size());
++                require(children.size()<=tree.size(),"too many children in node");
++                for(auto child:children)n.children.push_back(number(child));
++            }
++            tree.push_back(std::move(n));
++        }
++    };
++    decode_section("AST",result.ast);
++    if(!bytes.empty())decode_section("CST",result.cst);
++    require(bytes.empty(),"trailing bytes in parser protocol");
++    return result;
++}
++} // namespace
++
++provider_install process_parser(std::string name,std::vector<std::string> argv,
++                                provider_limits limits) {
++    detail::check_limits(limits);
++    require(!argv.empty()&&argv.size()<=128&&!argv.front().empty(),"parser executable required");
++    for(const auto &s:argv)require(s.size()<=4096&&!detail::has_nul(s),"invalid parser argv");
++    return detail::installer(std::move(name),limits,
++        [argv=std::move(argv),limits](std::string_view input){
++            return decode(run_process(argv,input,limits),limits);
++        });
++}
++}
+diff --git a/cornerstone/Shiba30/Providers/README.md b/cornerstone/Shiba30/Providers/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..3d21d5a255f9f8a04381e5e1793578e54acb537c
+--- /dev/null
++++ b/cornerstone/Shiba30/Providers/README.md
+@@ -0,0 +1,55 @@
++# Parser provider SDK
++`#include <shiba30/frontend_providers.hpp>`; link `Shiba30::providers`.
++Factories return copyable installers. Keep an installer alive until every
++installed context is destroyed (the frontend profile registry retains them).
++Names identify the registered language hook. A matching profile must select
++the desired parser and appropriate preprocessing and semantic services; the
++providers themselves do not implicitly enable C23 semantics.
++
++* [Tria](Tria/README.md): actual in-process PEG grammar compilation and parsing.
++* [Aurocks](Aurocks/README.md): actual generated parser executables.
++* [NeoTMG](NeoTMG/README.md): actual NeoTMG translation with semantic actions.
++* [ASDL](../Adapters/ASDL/README.md): actual ASDL schema validation.
++* `process_parser(name, argv, limits)`: any compatible parser executable.
++
++## External provider protocol (version 1)
++The parser reads the entire prepared, NUL-free source from standard input.
++On success it exits zero and writes ONLY this wire format to standard output;
++a nonzero exit reports a parse failure, with up to 2048 sanitized diagnostic
++characters from stderr. All offsets are zero-based, half-open prepared byte
++ranges, not original file offsets. Wire text is ASCII with UTF-8 bytes encoded
++in lowercase or uppercase hexadecimal, or `-` for empty text. The record
++separator is LF (no CR). Fields in N and R records are tab-separated.
++Example for `foo:bar`:
++
++```text
++SHIBA30-TREE/1
++AST
++N	word	0	3	666f6f	-
++N	word	4	7	626172	-
++N	pair	0	7	-	0,1
++R	2
++```
++
++N fields: literal N, kind, begin, end, hex text, child IDs (comma-separated
++decimal indices or `-`). IDs are implicit zero-based record positions.
++Children must precede parents and belong to exactly one parent, except the
++last node, which is the root. Kind starts with an ASCII letter or underscore,
++and then ASCII letters, digits, underscore, hyphen, period or colon (maximum
++256 bytes). Parent spans must contain child spans; empty spans are accepted.
++The optional `CST` section has the same structure as AST. If absent, the AST
++is copied to CST; this does not pretend to be a token-preserving concrete
++syntax tree. All nodes and both sections are validated before publication.
++The protocol has no arbitrary executable commands or deserialization hooks.
++
++The process driver is POSIX-specific. It uses explicit argv, not shell evaluation,
++an unlinked temporary input file, bounded stdout and stderr, a new process
++group and a timeout. **Use trusted locally configured executables, paths,
++grammars, and plugins**; this transport is not an OS sandbox. The process
++inherits its caller's environment, working directory and non-close-on-exec
++descriptors. For untrusted code, run providers inside a separate OS sandbox
++with no secrets, unnecessary descriptors or network. A hostile descendant
++could leave its process group, and output/resource limits cannot prevent
++arbitrary executable side effects. Default limits: 8 MiB input, 16 MiB output,
++100,000 nodes, depth 256 and 30 seconds; Tria also has its own internal work
++and recursion limits. Increase these limits deliberately.
+diff --git a/cornerstone/Shiba30/Providers/Tria/README.md b/cornerstone/Shiba30/Providers/Tria/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..a1ece9b0e2eaf7e4728ee2e00ce57cf7496412e2
+--- /dev/null
++++ b/cornerstone/Shiba30/Providers/Tria/README.md
+@@ -0,0 +1,13 @@
++# Tria
++```cpp
++auto install = shiba30::frontend::tria_parser(
++    "pair", "pair = word ':' word; word = [a-z]+;", "pair");
++```
++This compiles a real Tria grammar once and uses `tr_document_parse` on each
++translation. Each successful named rule becomes a node with its exact
++prepared byte range. Leaf text is the matched source; internal text is empty.
++Tria skips unnamed literal/class nodes in its named-rule tree. Consequently
++AST and CST are copies of this tree, not a fully tokenized CST; callers can
++retain lexemes by introducing named rules. Semantic lowering and richer AST
++construction are separate profile services. The default start rule is the
++first grammar definition. See [Pair.tria](examples/Pair.tria).
+diff --git a/cornerstone/Shiba30/Providers/Tria/examples/Pair.tria b/cornerstone/Shiba30/Providers/Tria/examples/Pair.tria
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f1f79f7b151db735e4e025060a75b17461beec8
+--- /dev/null
++++ b/cornerstone/Shiba30/Providers/Tria/examples/Pair.tria
+@@ -0,0 +1 @@
++pair = word ':' word; word = [a-z]+;
+diff --git a/cornerstone/Shiba30/Providers/Tria/tria_provider.cpp b/cornerstone/Shiba30/Providers/Tria/tria_provider.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..bcc8b430a734fdcf9ecce0b0a2ac5fe47f88bca5
+--- /dev/null
++++ b/cornerstone/Shiba30/Providers/Tria/tria_provider.cpp
+@@ -0,0 +1,63 @@
++#include "../provider_internal.hpp"
++#include <tria_embed.h>
++#include <memory>
++
++namespace shiba30::frontend {
++provider_install tria_parser(std::string name,std::string grammar,std::string start,
++                             provider_limits limits) {
++    detail::check_limits(limits);
++    detail::require(!detail::has_nul(grammar) && !detail::has_nul(start) &&
++                    grammar.size() <= limits.input_bytes,"invalid Tria grammar source");
++    tr_error e{};
++    auto compiled=std::shared_ptr<tr_grammar>(tr_compile(grammar.c_str(),&e),tr_free);
++    if (!compiled)
++        throw std::invalid_argument("Tria grammar "+std::to_string(e.line)+":"+
++            std::to_string(e.column)+": "+e.message);
++    return detail::installer(std::move(name),limits,
++        [compiled,start=std::move(start),limits](std::string_view input) {
++            tr_error error{};
++            std::unique_ptr<tr_document,decltype(&tr_document_free)> doc(
++                tr_document_parse(compiled.get(),start.empty()?nullptr:start.c_str(),
++                                  input.data(),input.size(),&error),tr_document_free);
++            if (!doc)
++                throw detail::parse_error("Tria: "+std::string(error.message)+
++                    " (prepared byte "+std::to_string(error.offset)+")",error.offset);
++            const auto *raw=tr_document_tree(doc.get());
++            detail::require(raw && raw->nodes && raw->count && raw->count<=limits.nodes,
++                            "Tria tree node limit exceeded");
++            detail::require(raw->nodes[0].next==raw->count,"invalid Tria root");
++            detail::tree t;
++            t.reserve(raw->count);
++            // Preorder -> postorder (children before parent). Iterative frames
++            // retain source sibling order, not reversed preorder order.
++            struct frame { std::size_t index,next; std::vector<std::size_t> children; };
++            std::vector<frame> frames{{0,1,{}}};
++            std::size_t text_total=0;
++            while (!frames.empty()) {
++                auto &f=frames.back(); const auto &n=raw->nodes[f.index];
++                detail::require(n.name && n.begin<=n.end && n.end<=input.size() &&
++                    n.next>f.index && n.next<=raw->count,"invalid Tria node");
++                detail::require(frames.size()<=limits.depth,"Tria projection depth exceeded");
++                if (f.next<n.next) {
++                    const auto child=f.next;
++                    const auto &c=raw->nodes[child];
++                    detail::require(c.next>child && c.next<=n.next,"invalid Tria subtree");
++                    f.next=c.next;
++                    frames.push_back({child,child+1,{}});
++                    continue;
++                }
++                std::string value;
++                if (f.children.empty()) {
++                    auto part=input.substr(n.begin,n.end-n.begin);
++                    detail::require(part.size()<=limits.output_bytes-text_total,"Tria text limit exceeded");
++                    text_total+=part.size();value=part;
++                }
++                auto id=t.size();
++                t.push_back({n.name,std::move(value),n.begin,n.end,std::move(f.children)});
++                frames.pop_back();
++                if (!frames.empty()) frames.back().children.push_back(id);
++            }
++            return detail::parsed_trees{std::move(t),{}};
++        });
++}
++}
+diff --git a/cornerstone/Shiba30/Providers/generate_aurocks.cmake b/cornerstone/Shiba30/Providers/generate_aurocks.cmake
+new file mode 100644
+index 0000000000000000000000000000000000000000..90d59e53eda1e0b118f05086078d4802fa83c3ce
+--- /dev/null
++++ b/cornerstone/Shiba30/Providers/generate_aurocks.cmake
+@@ -0,0 +1,6 @@
++execute_process(COMMAND "${PERL}" "${GENERATOR}" --no-strpool "${GRAMMAR}"
++  OUTPUT_FILE "${OUTPUT}" RESULT_VARIABLE status)
++if(NOT status STREQUAL "0")
++  file(REMOVE "${OUTPUT}")
++  message(FATAL_ERROR "Aurocks failed: ${status}")
++endif()
+diff --git a/cornerstone/Shiba30/Providers/provider_internal.hpp b/cornerstone/Shiba30/Providers/provider_internal.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..5e184e622f427ab1e13c7db19836e5fc70254ac3
+--- /dev/null
++++ b/cornerstone/Shiba30/Providers/provider_internal.hpp
+@@ -0,0 +1,165 @@
++#ifndef SHIBA30_PROVIDER_INTERNAL_HPP
++#define SHIBA30_PROVIDER_INTERNAL_HPP
++#include <shiba30/frontend_providers.hpp>
++#include <shiba30_diag.h>
++#include <algorithm>
++#include <charconv>
++#include <cstdint>
++#include <limits>
++#include <stdexcept>
++#include <utility>
++#include <memory>
++
++namespace shiba30::frontend::detail {
++
++struct node {
++    std::string kind, text;
++    std::size_t begin{}, end{};
++    std::vector<std::size_t> children;
++};
++using tree = std::vector<node>;
++struct parsed_trees { tree ast, cst; };
++struct parse_error : std::runtime_error {
++    std::size_t offset;
++    parse_error(std::string message, std::size_t position)
++        : std::runtime_error(std::move(message)), offset(position) {}
++};
++
++inline void require(bool test, const std::string &message) {
++    if (!test) throw std::invalid_argument(message);
++}
++inline bool ascii_letter(unsigned char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
++inline bool ascii_digit(unsigned char c) { return c >= '0' && c <= '9'; }
++inline bool kind_name(std::string_view s) {
++    if (s.empty() || !(ascii_letter(s.front()) || s.front() == '_') || s.size() > 256)
++        return false;
++    return std::all_of(s.begin(), s.end(), [](unsigned char c) {
++        return ascii_letter(c) || ascii_digit(c) || c == '_' || c == '-' || c == '.' || c == ':';
++    });
++}
++inline bool has_nul(std::string_view s) { return s.find('\0') != s.npos; }
++inline bool valid_utf8(std::string_view s) {
++    for (std::size_t i = 0; i < s.size();) {
++        auto c = static_cast<unsigned char>(s[i++]);
++        if (c < 0x80) continue;
++        unsigned n; std::uint32_t code, minimum;
++        if (c >= 0xc2 && c <= 0xdf) { n=1; code=c&0x1f; minimum=0x80; }
++        else if (c >= 0xe0 && c <= 0xef) { n=2; code=c&0x0f; minimum=0x800; }
++        else if (c >= 0xf0 && c <= 0xf4) { n=3; code=c&0x07; minimum=0x10000; }
++        else return false;
++        if (n > s.size()-i) return false;
++        while (n--) {
++            auto d = static_cast<unsigned char>(s[i++]);
++            if ((d&0xc0) != 0x80) return false;
++            code=(code<<6)|(d&0x3f);
++        }
++        if (code<minimum || code>0x10ffff || (code>=0xd800 && code<=0xdfff)) return false;
++    }
++    return true;
++}
++inline void check_limits(const provider_limits &l) {
++    require(l.input_bytes && l.input_bytes <= (64u<<20) &&
++            l.output_bytes && l.output_bytes <= (64u<<20) &&
++            l.nodes && l.nodes <= 1000000 && l.depth && l.depth <= 1024 &&
++            l.timeout.count() > 0 && l.timeout <= std::chrono::minutes(10),
++            "invalid parser provider limits");
++}
++inline void check_name(const std::string &name) {
++    require(kind_name(name) && name != "c23", "invalid or reserved language provider name");
++}
++inline void validate_tree(const tree &t, std::size_t source_size, const provider_limits &l) {
++    require(!t.empty() && t.size() <= l.nodes, "empty tree or tree node limit exceeded");
++    std::vector<unsigned char> parents(t.size(), 0);
++    std::vector<std::size_t> depths(t.size(), 1);
++    std::size_t text_total=0;
++    for (std::size_t id=0; id<t.size(); ++id) {
++        auto &n=t[id];
++        require(kind_name(n.kind), "invalid node kind");
++        require(!has_nul(n.text) && valid_utf8(n.text), "node text must be NUL-free UTF-8");
++        require(n.begin <= n.end && n.end <= source_size, "node outside source");
++        require(n.text.size() <= l.output_bytes-text_total, "tree text size limit exceeded");
++        text_total += n.text.size();
++        for (auto child : n.children) {
++            require(child < id, "child must precede parent");
++            require(!parents[child]++, "node has multiple parents");
++            const auto &c=t[child];
++            require(n.begin <= c.begin && c.end <= n.end, "child outside parent span");
++            depths[id]=std::max(depths[id],depths[child]+1);
++        }
++        require(depths[id] <= l.depth, "tree depth limit exceeded");
++    }
++    require(parents.back() == 0 &&
++            std::all_of(parents.begin(),parents.end()-1,[](auto x){ return x==1; }),
++            "unreachable or duplicated tree nodes");
++}
++inline bool publish_tree(sh_context *ctx, sh_tree which, const tree &t) {
++    std::vector<sh_id> ids(t.size(),SH_NONE);
++    for (std::size_t i=0;i<t.size();++i) {
++        const auto &n=t[i];
++        std::vector<sh_id> children;
++        children.reserve(n.children.size());
++        for (auto child : n.children) children.push_back(ids[child]);
++        sh_node v{n.kind.c_str(),n.text.c_str(),n.begin,n.end,children.data(),children.size()};
++        ids[i]=sh_add(ctx,which,&v);
++        if (ids[i]==SH_NONE) return false;
++    }
++    return sh_set_root(ctx,which,ids.back()) != 0;
++}
++inline int report(sh_context *ctx, const char *code, const std::string &message,
++                  std::size_t offset) {
++    const char *file=nullptr;
++    std::size_t line=0;
++    sh_location(ctx,offset,&file,&line);
++    // Offsets are prepared bytes, potentially preprocessed. Do not invent
++    // an original-source primary span. The logical location is retained.
++    (void)sh_diag_report(ctx,code,message.c_str(),0,0,0,file,line);
++    return sh_fail(ctx,message.c_str());
++}
++struct language_provider {
++    std::string name;
++    provider_limits limits;
++    std::function<parsed_trees(std::string_view)> parse;
++    static int invoke(sh_context *ctx,const sh_request *request,void *user) noexcept {
++        auto &self=*static_cast<language_provider*>(user);
++        try {
++            require(request && (request->data || !request->size),"invalid parser input");
++            require(request->size <= self.limits.input_bytes,"parser input limit exceeded");
++            std::string_view input(request->data ? static_cast<const char*>(request->data) : "",
++                                   request->size);
++            require(!has_nul(input),"NUL byte in parser input");
++            auto trees=self.parse(input);
++            validate_tree(trees.ast,input.size(),self.limits);
++            if (!trees.cst.empty()) validate_tree(trees.cst,input.size(),self.limits);
++            // Validate both snapshots before changing the Shiba context.
++            if (!publish_tree(ctx,SH_AST,trees.ast) ||
++                !publish_tree(ctx,SH_CST,trees.cst.empty()?trees.ast:trees.cst))
++                return sh_fail(ctx,"could not publish parser tree");
++            return 1;
++        } catch (const parse_error &e) {
++            try { return report(ctx,"shiba.provider.parse",e.what(),e.offset); }
++            catch (...) { return sh_fail(ctx,"parser diagnostic failure"); }
++        } catch (const std::exception &e) {
++            try { return report(ctx,"shiba.provider.invalid",e.what(),0); }
++            catch (...) { return sh_fail(ctx,"parser diagnostic failure"); }
++        } catch (...) {
++            return sh_fail(ctx,"parser provider failed");
++        }
++    }
++};
++inline provider_install installer(std::string name,provider_limits limits,
++                         std::function<parsed_trees(std::string_view)> parse) {
++    check_name(name);check_limits(limits);
++    auto self=std::make_shared<language_provider>(language_provider{
++        std::move(name),limits,std::move(parse)});
++    return [self](sh_context *ctx) -> int {
++        const sh_diag_descriptor bad{"shiba.provider.invalid","Invalid provider output","parser",nullptr,SH_DIAG_ERROR};
++        const sh_diag_descriptor err{"shiba.provider.parse","Parser rejected input","parser",nullptr,SH_DIAG_ERROR};
++        sh_diag_descriptor found{};
++        if ((!sh_diag_catalog_find(ctx,bad.code,&found) && !sh_diag_register(ctx,&bad)) ||
++            (!sh_diag_catalog_find(ctx,err.code,&found) && !sh_diag_register(ctx,&err))) return 0;
++        return sh_register(ctx,SH_LANGUAGE,self->name.c_str(),language_provider::invoke,self.get()) &&
++               sh_set_language(ctx,self->name.c_str());
++    };
++}
++} // namespace shiba30::frontend::detail
++#endif
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/frontend_providers.hpp b/cornerstone/Shiba30/SDK/include/shiba30/frontend_providers.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..3c99a300fe64b9981b84166a7d526449490e5371
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/include/shiba30/frontend_providers.hpp
+@@ -0,0 +1,62 @@
++#ifndef SHIBA30_FRONTEND_PROVIDERS_HPP
++#define SHIBA30_FRONTEND_PROVIDERS_HPP
++
++#include <shiba30.h>
++#include <chrono>
++#include <cstddef>
++#include <functional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace shiba30::frontend {
++
++/* Link Shiba30::providers. Installers own their configuration; retain the
++   installer (or a copy thereof) until the last bound context is destroyed.
++   The frontend registry does this automatically. Use a fresh context and
++   preprocessing::none for languages whose syntax is not C. */
++using provider_install = std::function<int(sh_context *)>;
++
++struct provider_limits {
++    std::size_t input_bytes = 8u << 20;
++    std::size_t output_bytes = 16u << 20;
++    std::size_t nodes = 100000;
++    std::size_t depth = 256;
++    std::chrono::milliseconds timeout{30000};
++};
++
++/* Compile the actual Tria PEG grammar once, parse the named start rule
++   (empty means the first), and project owned named-rule trees to AST/CST.
++   Invalid grammars throw std::invalid_argument. Parse errors become Shiba
++   diagnostics; no partial parser tree is admitted. */
++provider_install tria_parser(std::string name, std::string grammar,
++                             std::string start = {}, provider_limits limits = {});
++
++/* Execute an explicitly configured, trusted parser using argv, not a shell.
++   Standard input is prepared source; stdout is SHIBA30-TREE/1; stderr is
++   captured for failure diagnostics. POSIX process group and I/O budgets
++   bound the transport, NOT arbitrary executable side effects. */
++provider_install process_parser(std::string name, std::vector<std::string> argv,
++                                provider_limits limits = {});
++provider_install aurocks_parser(std::string name, std::string executable,
++                                provider_limits limits = {});
++provider_install neotmg_parser(std::string name, std::string executable,
++                               std::string grammar_path, std::string plugin_path = {},
++                               provider_limits limits = {});
++
++/* Parse and validate a self-contained schema using the actual ASDL schema
++   model. Install immediate node/child cardinality contracts and structural
++   validation passes. Nodes use constructor names (products: type names),
++   ordered field wrapper kinds "field.<nodekind>.<fieldname>", and typed
++   primitive leaves. See Adapters/ASDL/README.md. No execution of ASDL
++   logistics, refinement expressions or foreign type semantics is implied. */
++provider_install asdl_contract(std::string schema_text, std::string root_type);
++
++/* Direct validator for embedding clients, e.g. after manually replacing
++   nodes or after custom passes in their own pipeline. Throws on an invalid
++   schema; returns false and sets error for a tree violating the schema. */
++bool validate_asdl(const sh_context *, std::string_view schema_text,
++                   std::string_view root_type, std::string &error);
++
++} // namespace shiba30::frontend
++#endif
+diff --git a/cornerstone/Shiba30/tests/frontend_providers.cpp b/cornerstone/Shiba30/tests/frontend_providers.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..5d7c36d198c8eb5ffbd40ca7cc003dc4e37764e2
+--- /dev/null
++++ b/cornerstone/Shiba30/tests/frontend_providers.cpp
+@@ -0,0 +1,141 @@
++#include <shiba30/frontend_providers.hpp>
++#include <shiba30/frontend.hpp>
++#include <shiba30_diag.h>
++#include <cassert>
++#include <cstring>
++#include <fstream>
++#include <iostream>
++#include <memory>
++#include <thread>
++using namespace shiba30::frontend;
++namespace {
++const std::string source="foo:bar";
++const std::string schema="module Pair { pair = Pair(identifier left, identifier right) }";
++const char *good_wire="SHIBA30-TREE/1\nAST\nN\tword\t0\t3\t666f6f\t-\nN\tword\t4\t7\t626172\t-\nN\tpair\t0\t7\t-\t0,1\nR\t2\n";
++const char *schema_wire="SHIBA30-TREE/1\nAST\nN\tidentifier\t0\t3\t666f6f\t-\nN\tfield.Pair.left\t0\t3\t-\t0\nN\tidentifier\t4\t7\t626172\t-\nN\tfield.Pair.right\t4\t7\t-\t2\nN\tPair\t0\t7\t-\t1,3\nR\t4\n";
++using context=std::unique_ptr<sh_context,decltype(&sh_free)>;
++context fresh(const provider_install &install) {
++    context ctx(sh_new(),sh_free);
++    assert(ctx&&install(ctx.get()));
++    assert(sh_set_semantic_analysis(ctx.get(),0));
++    return ctx;
++}
++bool compile(sh_context *ctx,const std::string &text){
++    sh_options o{};o.target="ast";o.format="json";o.sink="memory";o.no_preprocess=1;o.no_scripts=1;
++    return sh_compile(ctx,text.data(),text.size(),"pair.txt",&o);
++}
++void pair_test(const provider_install &install){
++    auto ctx=fresh(install);
++    if(!compile(ctx.get(),source)){std::cerr<<sh_error(ctx.get())<<"\n";assert(false);}
++    for(auto which:{SH_AST,SH_CST}){
++        sh_node root{},word{};
++        assert(sh_get(ctx.get(),which,sh_root(ctx.get(),which),&root));
++        assert(std::string(root.kind)=="pair"&&root.count==2&&root.begin==0&&root.end==7);
++        assert(sh_get(ctx.get(),which,root.children[0],&word));
++        assert(std::string(word.kind)=="word"&&std::string(word.text)=="foo"&&word.begin==0&&word.end==3);
++        assert(sh_get(ctx.get(),which,root.children[1],&word));
++        assert(std::string(word.text)=="bar"&&word.begin==4&&word.end==7);
++    }
++    assert(!compile(ctx.get(),"foo:"));
++    assert(sh_root(ctx.get(),SH_AST)==SH_NONE);
++    assert(compile(ctx.get(),source));
++}
++void fail_test(const provider_install &install){
++    auto ctx=fresh(install);
++    assert(!compile(ctx.get(),source));
++    assert(sh_root(ctx.get(),SH_AST)==SH_NONE);
++    assert(sh_error(ctx.get())&&std::strlen(sh_error(ctx.get())));
++}
++int wire_mode(const std::string &mode){
++    if(mode=="--sharing")std::cout<<"SHIBA30-TREE/1\nAST\nN\tword\t0\t3\t666f6f\t-\nN\tpair\t0\t7\t-\t0,0\nR\t1\n";
++    else if(mode=="--span")std::cout<<"SHIBA30-TREE/1\nAST\nN\tword\t0\t8\t-\t-\nR\t0\n";
++    else if(mode=="--schema")std::cout<<schema_wire;
++    else if(mode=="--seq")std::cout<<"SHIBA30-TREE/1\nAST\nN\tfield.Entry.label\t0\t0\t-\t-\n"
++        "N\tidentifier\t0\t3\t666f6f\t-\nN\tidentifier\t4\t7\t626172\t-\n"
++        "N\tfield.Entry.names\t0\t7\t-\t1,2\nN\tuint\t0\t0\t32\t-\n"
++        "N\tfield.Entry.count\t0\t0\t-\t4\nN\tEntry\t0\t7\t-\t0,3,5\nR\t6\n";
++
++    else if(mode=="--schema-bad"){
++        std::string s=schema_wire;
++        s.replace(s.find("666f6f"),6,"313233");std::cout<<s;
++    }else if(mode=="--cst")std::cout<<good_wire<<"CST\nN\tspan\t0\t7\t-\t-\nR\t0\n";
++    else if(mode=="--flood")std::cout<<std::string(65536,'x');
++    else if(mode=="--timeout")std::this_thread::sleep_for(std::chrono::seconds(3));
++    else if(mode=="--error"){std::cerr<<"test parser rejection";return 7;}
++    else if(mode=="--bad")std::cout<<"{junk}";
++    else return 99;
++    return 0;
++}
++}
++int main(int argc,char **argv){
++    if(argc==2)return wire_mode(argv[1]);
++    assert(argc==5);
++    {
++        auto register_pair = []{
++            auto r=core_registry();
++            r.add_service({"pair.parser",role::parser,{},
++                tria_parser("pair.profile","pair = word ':' word; word = [a-z]+;")});
++            profile p;p.name="pair";p.base="ShibaCore";
++            p.services[role::parser]="pair.parser";
++            p.preprocess=preprocessing::none;p.semantic_default=false;
++            r.add_profile(std::move(p));r.validate();
++            return r;
++        };
++        auto result=register_pair().compile("pair",source,"pair.txt");
++        assert(result.ok()&&result.semantic_status()==SH_SEMANTIC_NOT_RUN);
++        assert(result.tree().find("word").size()==2);
++        // Translation retains the parser's captured grammar even after the
++        // short-lived registry is gone. Re-run the native context.
++        assert(compile(result.native(),source));
++        auto rejected=register_pair().compile("pair","foo:","pair.txt");
++        assert(!rejected.ok()&&rejected.diagnostics().has_errors());
++    }
++    pair_test(tria_parser("tria.test","pair = word ':' word; word = [a-z]+;"));
++    pair_test(aurocks_parser("aurocks.test",argv[1]));
++    pair_test(neotmg_parser("neotmg.test",argv[2],argv[3],argv[4]));
++    bool invalid=false;
++    try{(void)tria_parser("bad","bad =");}catch(const std::invalid_argument &){invalid=true;}
++    assert(invalid);
++    for(const char *arg:{"--sharing","--span","--bad","--error"}){
++        fail_test(process_parser("process",{argv[0],arg}));
++    }
++    provider_limits limits;limits.timeout=std::chrono::milliseconds(80);
++    auto start=std::chrono::steady_clock::now();
++    fail_test(process_parser("process",{argv[0],"--timeout"},limits));
++    assert(std::chrono::steady_clock::now()-start<std::chrono::seconds(2));
++    limits.output_bytes=512;
++    fail_test(process_parser("process",{argv[0],"--flood"},limits));
++    {
++        auto parser=process_parser("process",{argv[0],"--cst"});
++        auto ctx=fresh(parser);assert(compile(ctx.get(),source));
++        sh_node root{};
++        assert(sh_get(ctx.get(),SH_CST,sh_root(ctx.get(),SH_CST),&root));
++        assert(std::string(root.kind)=="span"&&root.count==0);
++    }
++    auto validate=asdl_contract(schema,"pair");
++    {
++        auto parser=process_parser("schema",{argv[0],"--schema"});
++        auto ctx=fresh(parser);assert(validate(ctx.get()));
++        if(!compile(ctx.get(),source)){std::cerr<<sh_error(ctx.get())<<"\n";assert(false);}
++        std::string error;assert(validate_asdl(ctx.get(),schema,"pair",error)&&error.empty());
++        assert(sh_rewrite(ctx.get(),0,"identifier","123"));
++        assert(!validate_asdl(ctx.get(),schema,"pair",error)&&!error.empty());
++    }
++    {
++        auto parser=process_parser("schema",{argv[0],"--schema-bad"});
++        auto ctx=fresh(parser);assert(validate(ctx.get()));
++        assert(!compile(ctx.get(),source));
++    }
++    {
++        const std::string sequence_schema="module Seq { entry = Entry(identifier? label, identifier+ names) attributes (uint count) }";
++        auto parser=process_parser("schema",{argv[0],"--seq"});
++        auto sequence=asdl_contract(sequence_schema,"entry");
++        auto ctx=fresh(parser);assert(sequence(ctx.get()));
++        assert(compile(ctx.get(),source));
++        std::string error;assert(validate_asdl(ctx.get(),sequence_schema,"entry",error));
++    }
++    invalid=false;
++    try{(void)asdl_contract("module M { x = X(port p) }","x");}catch(const std::exception &){invalid=true;}
++    assert(invalid);
++    std::cout<<"Tria, Aurocks, NeoTMG, process protocol and ASDL tests passed\n";
++}

@@ -527,7 +527,41 @@ class Preprocessor : public Macros {
 };
 } // namespace pp
 void sh_context::preprocess() {
-    pp::Preprocessor(*this).run();
+    if (preparer == "c23") {
+        pp::Preprocessor(*this).run();
+        return;
+    }
+    customPrepared = true;
+    generatedFile = file + " (prepared)";
+    preparing = true;
+    struct Guard { bool &running; ~Guard() { running = false; } } guard{preparing};
+    source = invoke(SH_PREPARE, preparer, file, original, 1);
+    // Mappings are claims by the provider: admit only exact byte identity.
+    vector<PreparedMapping> merged;
+    for (const auto &m : preparedMappings) {
+        require(m.end <= source.size() &&
+                string_view(source).substr(m.begin,m.end-m.begin) ==
+                string_view(original).substr(m.original,m.end-m.begin),
+                "preparation mapping does not identify copied original bytes");
+        if (!merged.empty() && merged.back().end == m.begin &&
+                merged.back().original + merged.back().end - merged.back().begin == m.original) {
+            merged.back().end = m.end;
+        } else merged.push_back(m);
+    }
+    preparedMappings.swap(merged);
+}
+std::optional<ShibaDiagnostics::Span> sh_context::preparedSpan(size_t begin, size_t end) const {
+    if (begin > end || end > source.size()) return {};
+    if (source == original) return std::pair{begin,end};
+    auto it = std::upper_bound(preparedMappings.begin(),preparedMappings.end(),begin,
+        [](size_t off,const auto &m) { return off < m.begin; });
+    if (it == preparedMappings.begin()) return {};
+    --it;
+    // At a generated boundary, do not claim a physical insertion point.
+    if (begin < it->begin || end > it->end ||
+            (begin == end && ((begin == it->end && begin != source.size()) ||
+                            (begin == it->begin && begin != 0)))) return {};
+    return std::pair{it->original + begin-it->begin,it->original + end-it->begin};
 }
 
 void sh_context::resetTranslation() noexcept {
@@ -552,6 +586,9 @@ void sh_context::resetTranslation() noexcept {
     origins.clear();
     filenames.clear();
     logicalFile.clear();
+    generatedFile.clear();
+    preparedMappings.clear();
+    customPrepared = preparing = false;
 }
 void sh_context::setInput(const void *data, size_t size, const char *filename) {
     require((data || !size) && size <= limit, "invalid input or exceeds 64 MiB");

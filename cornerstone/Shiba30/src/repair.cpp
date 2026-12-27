@@ -231,8 +231,12 @@ int sh_repair_generate(sh_context *c,size_t index,const sh_repair_limits *limits
             };
         };
         engine.add_provider("builtin-fix",main_file_only(dg::diagnostic_fix_provider()));
-        engine.add_provider("builtin-punctuation",main_file_only(punctuation_provider()));
-        engine.add_provider("builtin-typo",main_file_only(typo_provider(*c)));
+        // These guesses depend on C syntax and names. Other profiles attach
+        // their own source edits and providers to the common repair engine.
+        if (c->language == "c23") {
+            engine.add_provider("builtin-punctuation",main_file_only(punctuation_provider()));
+            engine.add_provider("builtin-typo",main_file_only(typo_provider(*c)));
+        }
         for(auto [name,provider]:s.providers)engine.add_provider("custom:"+name,
             [provider,&s](const auto &sources,const auto &d,size_t remaining){
                 auto req=request(sources,s.file,d);Emitter emitter{sources,s.file,remaining,{},false};
@@ -240,9 +244,18 @@ int sh_repair_generate(sh_context *c,size_t index,const sh_repair_limits *limits
                     throw std::runtime_error("repair provider failed or emitted malformed proposal");
                 return std::move(emitter.results);
             });
-        engine.add_validator("native-frontend",[&](const auto &before,const auto &after,const auto &d,const auto&){
-            return validate_frontend(*c,before,after,d,s.file);
+        const bool extra_passes=std::any_of(c->passes.begin(),c->passes.end(),[](const auto& entry) {
+            return entry.first!=SH_ADAPT && !entry.second.empty();
         });
+        // An explicitly registered language reference validator may validate
+        // raw non-C input. For additional preparation/analysis/rewrites keep
+        // conservative unknown native replay evidence.
+        if(c->language=="c23" || s.validators.empty() || !c->no_pp ||
+           !c->pipeline.empty() || extra_passes || !c->semanticRules.empty() ||
+           !c->shards.empty() || !c->luaStages.empty() || !c->luaPlugins.empty())
+            engine.add_validator("native-frontend",[&](const auto &before,const auto &after,const auto &d,const auto&){
+                return validate_frontend(*c,before,after,d,s.file);
+            });
         for(auto [name,validator]:s.validators)engine.add_validator("custom:"+name,
             [validator,&s](const auto &before,const auto &after,const auto &d,const auto&){
                 auto req=request(before,s.file,d);const auto &text=after.file(s.file).text();

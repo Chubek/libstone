@@ -1,0 +1,3 @@
+assignment = name ' ' '=' ' ' number;
+name = [a-z]+;
+number = [0-9]+;

@@ -11,7 +11,7 @@ extern "C" {
 typedef uint32_t sh_id;
 typedef struct sh_context sh_context;
 typedef enum { SH_AST, SH_CST } sh_tree;
-typedef enum { SH_DIRECTIVE, SH_BLOCK, SH_PRAGMA, SH_FORMAT, SH_SINK, SH_LANGUAGE } sh_hook;
+typedef enum { SH_DIRECTIVE, SH_BLOCK, SH_PRAGMA, SH_FORMAT, SH_SINK, SH_LANGUAGE, SH_PREPARE, SH_LEXER } sh_hook;
 typedef enum { SH_DECLARATION, SH_STATEMENT, SH_PRIMARY } sh_slot;
 typedef enum { SH_ANALYZE, SH_TRANSFORM, SH_ADAPT, SH_DESUGAR } sh_phase;
 typedef struct {
@@ -72,8 +72,33 @@ int sh_load_pragma(sh_context *, const char *name, const char *path);
 int sh_add_pass(sh_context *, sh_phase, sh_pass, void *);
 int sh_set_pipeline(sh_context *, const char *mull_source);
 int sh_set_language(sh_context *, const char *name);
-/* Enable optional C23 constraint checks and static-analysis warnings for future
- * compilations on this context. Requires the built-in C23 parser. ATX nodes
+const char *sh_language_selected(const sh_context *);
+/* Language-neutral preparation: a registered SH_PREPARE handler receives
+ * the original bytes and filename, and writes prepared bytes. Select it
+ * by name (c23 restores the built-in preprocessor). sh_options.no_preprocess
+ * bypasses preparation. The legacy sh_preprocess entry remains C-specific.
+ * During a native preparation callback only, copied byte-identical spans
+ * may be mapped to original bytes. Maps must be ordered and nonoverlapping;
+ * they are independently validated against the returned prepared source.
+ * Generated spans have no physical edit mapping. */
+int sh_set_preparer(sh_context *, const char *name);
+const char *sh_preparer_selected(const sh_context *);
+/* A lexer provider returning SHIBA30-LEX/1 followed by LF-terminated
+ * kind TAB begin TAB end records. Offsets are verified against the prepared
+ * source; visitor text is borrowed, length-aware and never supplied by the
+ * lexer. A parser can consume any named lexer without changing its grammar. */
+typedef struct {
+    const char *kind, *text;
+    size_t size, begin, end;
+} sh_lexeme;
+typedef int (*sh_lex_visit)(void *, const sh_lexeme *);
+int sh_lex(sh_context *, const char *lexer, sh_lex_visit, void *user);
+/* Current translation policy, for trusted provider callbacks. */
+int sh_scripts_allowed(const sh_context *);
+int sh_prepare_map(sh_context *, size_t prepared_begin, size_t prepared_end,
+                   size_t original_begin);
+/* Enable optional semantic analysis for future compilations on this context.
+ * The default C23 provider requires the built-in C23 parser. Its ATX nodes
  * must be lowered to ordinary C AST nodes by SH_DESUGAR passes before checking.
  * Constraint errors fail sh_compile or sh_parse_c and are available
  * via sh_error. Preprocess-only sh_preprocess calls do not run the analysis. */
@@ -155,6 +180,10 @@ const void *sh_output(const sh_context *, size_t *);
 const char *sh_source(const sh_context *, size_t *);
 /* Maps a prepared-source byte offset back to its logical file and line. */
 int sh_location(const sh_context *, size_t offset, const char **file, size_t *line);
+/* Map a prepared-source interval to verified original physical bytes. Zero
+ * means no exact mapping is available: never use prepared offsets as edits. */
+int sh_source_span(const sh_context *, size_t begin, size_t end,
+                   size_t *original_begin, size_t *original_end);
 size_t sh_pragma_count(const sh_context *);
 int sh_pragma_at(const sh_context *, size_t, sh_pragma *);
 size_t sh_count(const sh_context *, sh_tree);

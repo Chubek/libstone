@@ -10,6 +10,47 @@ and embedded resources, and parses the resulting tokens in process. There is
 no external preprocessing or parsing step. Firestone LibLR provides the lexer
 DFA, recursive descent cursor and LALR tables for syntax extensions.
 
+
+## Universal language frontend SDK
+
+Shiba30 also ships a profile-driven, language-neutral frontend framework.
+The existing C23 frontend remains the reference provider and the original
+`shiba` executable / C ABI continue to work. A separate `shiba-front`
+driver builds independent language frontends from named services, manifests
+and profile inheritance rather than translating them into C.
+
+```sh
+shiba-front --list-profiles
+shiba-front --profile pascal Languages/Pascal/statistics.pas --target graph
+shiba-front --profile scheme Languages/Scheme/example.scm
+shiba-front --manifest Languages/LanguageX/LanguageX.yaml Languages/LanguageX/example.txt
+```
+
+The shipped profiles include C23, Pascal (documented scalar subset), and
+Scheme (documented lexically scoped subset). The LanguageX example uses
+the actual Tria parser and CCAMR Lua semantic-provider SDK. The
+language-neutral profile registry owns each native context's provider
+lifetimes and separates syntax, type/binding services, AST contracts,
+diagnostics, repair, macro expansion and frontend IR adapters.
+
+- [Frontend profile SDK, manifests and lifecycle](Core/README.md)
+- [C23](Languages/C23/README.md), [Pascal](Languages/Pascal/README.md),
+  [Scheme](Languages/Scheme/README.md), [LanguageX](Languages/LanguageX/README.md)
+- [Parser providers](Providers/README.md) and [ASDL AST contracts](Adapters/ASDL/README.md)
+- [Token macros](Extensions/Macro/README.md), [named DFA lexers](Extensions/Reader/Lexer.md),
+  [compositional ATX](Extensions/ATX/README.md), [PPX](Extensions/PPX/README.md)
+- [Firestone frontend IR](Adapters/Firestone/README.md), [MLVM dialect IR](Adapters/MLVM/README.md)
+
+CMake consumers may link `Shiba30::frontend` for standard profiles and
+YAML manifests, `Shiba30::sdk` for the core header SDK,
+`Shiba30::providers`, `Shiba30::extensions` or
+`Shiba30::frontend_ir` for the relevant optional SDK. The
+framework is a frontend engine; none of these adapters generate native
+machine code. MLVM's current flat SSA syntax does not model arbitrary
+regions or CFGs. Source-changing preparation explicitly distinguishes
+synthetic input from mapped original bytes; repairs remain speculative.
+
+
 ## Build and run
 
 From the repository root on Linux, use CMake 3.20+, a C and C++20 toolchain,

@@ -1,0 +1,29 @@
+language: LanguageX
+extends: ShibaCore
+preprocessing: none
+syntax:
+  parser: tria
+  grammar: LanguageX.tria
+  start: assignment
+semantic:
+  engine: lua
+  file: model.lua
+frontend_ir:
+  engine: lua
+  file: lower.lua
+  ast_contract:
+    assignment: {min: 2, max: 2}
+    name: {min: 0, max: 0}
+    number: {min: 0, max: 0}
+  dialects:
+    - namespace: language_x
+      operations:
+        - name: language_x.constant
+          operands: []
+          results: [i64]
+          effects: [pure]
+          literals: [signed64]
+        - name: language_x.assign
+          operands: [i64]
+          results: []
+          effects: [write]

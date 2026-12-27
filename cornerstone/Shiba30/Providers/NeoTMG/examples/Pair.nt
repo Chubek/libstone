@@ -1,0 +1,2 @@
+%start main
+main: word_node.left <:> word_node.right eof root_node.root = { <SHIBA30-TREE/1> * <AST> * left right root };

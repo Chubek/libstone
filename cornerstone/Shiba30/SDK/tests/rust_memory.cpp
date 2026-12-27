@@ -5,7 +5,6 @@
 #include <cassert>
 
 using namespace shiba30::rust_memory;
-using enum operation;
 
 static bool reported(const std::vector<issue> &issues, id block, id event, error code,
                      id target, id loan = none) {
@@ -13,6 +12,7 @@ static bool reported(const std::vector<issue> &issues, id block, id event, error
 }
 
 static void ownership() {
+    using enum operation;
     body fields{
         {{.writable = true}, {.parent = 0, .writable = true},
          {.parent = 0, .copyable = true, .writable = true}},
@@ -46,6 +46,7 @@ static void ownership() {
 }
 
 static void borrows() {
+    using enum operation;
     body ir{
         {{.writable = true}, {.parent = 0, .writable = true}, {.parent = 0, .writable = true}},
         {{1}, {2}, {1, 0}},
@@ -81,6 +82,7 @@ static void borrows() {
 }
 
 static void escaping_and_validation() {
+    using enum operation;
     body ir{{{.writable = true}}, {{0}, {0, 0}},
             {{{{borrow_mut, 0, 0}, {borrow_shared, 0, 1}, {escape, none, 1}}, {}}}, {0}};
     auto issues = analyze(ir);

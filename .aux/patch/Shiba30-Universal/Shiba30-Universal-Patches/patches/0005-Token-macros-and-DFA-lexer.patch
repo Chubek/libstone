@@ -1,0 +1,496 @@
+From 162c7e52d3514960910792e3a3c4e1f879ae94a6 Mon Sep 17 00:00:00 2001
+From: Shiba30 development <shiba30-patches@example.invalid>
+Date: Sun, 27 Dec 2026 05:59:43 +0200
+Subject: [PATCH 5/9] Implement bounded token-tree macros and named LibLR DFA
+ lexers
+
+---
+ .../Shiba30/Extensions/Macro/README.md        |  24 +++
+ .../Shiba30/Extensions/Reader/Lexer.md        |  40 +++++
+ .../Shiba30/Extensions/Reader/README.md       |  17 ++
+ .../SDK/include/shiba30/frontend_lexer.hpp    |  84 +++++++++
+ .../SDK/include/shiba30/frontend_macros.hpp   | 167 ++++++++++++++++++
+ cornerstone/Shiba30/tests/frontend_lexer.cpp  |  31 ++++
+ cornerstone/Shiba30/tests/frontend_macros.cpp |  68 +++++++
+ 7 files changed, 431 insertions(+)
+ create mode 100644 cornerstone/Shiba30/Extensions/Macro/README.md
+ create mode 100644 cornerstone/Shiba30/Extensions/Reader/Lexer.md
+ create mode 100644 cornerstone/Shiba30/Extensions/Reader/README.md
+ create mode 100644 cornerstone/Shiba30/SDK/include/shiba30/frontend_lexer.hpp
+ create mode 100644 cornerstone/Shiba30/SDK/include/shiba30/frontend_macros.hpp
+ create mode 100644 cornerstone/Shiba30/tests/frontend_lexer.cpp
+ create mode 100644 cornerstone/Shiba30/tests/frontend_macros.cpp
+
+diff --git a/cornerstone/Shiba30/Extensions/Macro/README.md b/cornerstone/Shiba30/Extensions/Macro/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..14a73cd4244c40459d96b06f590a464cd545a3b8
+--- /dev/null
++++ b/cornerstone/Shiba30/Extensions/Macro/README.md
+@@ -0,0 +1,24 @@
++# Token-tree preparation service
++
++A profile can use the native, language-neutral SH_PREPARE hook instead of
++the C preprocessor. `<shiba30/frontend_macros.hpp>` implements bounded
++C-like token-tree expansion. Register a callback by name, then select the
++service with `token_macros::install`. A callback receives the balanced
++(), [] or {} body, delimiter, offsets and a per-translation gensym context.
++The provider recognizes only registered `name!(...)`, `name![...]` and
++`name!{...}` invocations, leaving comments and quoted tokens alone. Macro
++replacements are recursively expanded under depth, count and byte limits.
++Generated names use a reserved prefix and are distinct from source names.
++
++This is not a full Rust macro matcher or expansion hygiene algorithm
++for arbitrary injected identifiers. Different lexical conventions can
++provide their own SH_PREPARE handler. Original byte slices are mapped
++to their original physical source; generated replacement bytes deliberately
++have no physical edit span. The handler may implement a delimited DSL using
++a trusted parser and return equivalent source; for typed AST DSL expansion,
++use the parser provider or PPX extension API instead.
++
++A profile should retain the macro registry through its context lifetime,
++e.g. via `service::install_scoped` with `lifetime::hold`; its callbacks are
++trusted. Existing C preprocessing remains unchanged if this service is
++not selected.
+diff --git a/cornerstone/Shiba30/Extensions/Reader/Lexer.md b/cornerstone/Shiba30/Extensions/Reader/Lexer.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..f54ed833faedd586aed4e1c113d5b18419a2c555
+--- /dev/null
++++ b/cornerstone/Shiba30/Extensions/Reader/Lexer.md
+@@ -0,0 +1,40 @@
++# Named lexical providers
++
++The additive SH_LEXER hook allows a language parser to consume a separately
++registered lexer. It receives the prepared source, and returns a bounded
++text protocol beginning with `SHIBA30-LEX/1\n`, followed by
++`kind TAB begin TAB end LF` records. The engine verifies every token's
++ordering, bounds and spelling of its kind, and derives text from source
++itself. There is no way for a lexer to fabricate token text independently
++of its span. The visitor is called only after the entire result is valid.
++
++`<shiba30/frontend_lexer.hpp>` offers a real Firestone LibLR longest-match
++DFA provider (bounded DFA construction, literal and regex rules, skipping).
++A custom parser can invoke `tokenize_with(ctx, "default")` and construct
++language-specific AST nodes. The token-only reference parser is designed
++for lexical tools, not arbitrary grammar syntax. Scannerless providers
++e.g. Tria own their lexical convention and do not consume this token
++stream unless an explicit adapter does so.
++
++Example manifest:
++
++```yaml
++language: Tokens
++extends: ShibaCore
++syntax:
++  lexer:
++    - kind: integer
++      pattern: '[0-9]+'
++    - kind: plus
++      pattern: '+'
++      literal: true
++    - kind: whitespace
++      pattern: '[ ]+'
++      skip: true
++  parser: tokens
++semantic: false
++```
++
++The lexer object must live through the native context; profile-scoped
++callback ownership handles that automatically. Patterns and providers
++are trusted definitions, with bounded DFA states and result counts.
+diff --git a/cornerstone/Shiba30/Extensions/Reader/README.md b/cornerstone/Shiba30/Extensions/Reader/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..f9f909a978c36e3f35692c2d9fcd6a17b78d0944
+--- /dev/null
++++ b/cornerstone/Shiba30/Extensions/Reader/README.md
+@@ -0,0 +1,17 @@
++# Language readers and embedded DSLs
++
++Shiba30's profile SDK separates reading/preparation from syntax parsing.
++A language may supply byte-preserving validation, a named preparation
++provider via SH_PREPARE, or a full SH_LANGUAGE callback.
++
++Preparation providers receive original source and file name and may
++publish only independently checked byte-identical physical mappings.
++A source-changing reader without a physical map must use a separate
++prepared snapshot rather than fabricate edit offsets. A parser consumes
++prepared bytes, builds language-defined AST/CST nodes with prepared spans,
++and returns a tree for the selected semantic service.
++
++A delimited embedded DSL may be handled by the token-tree preparation
++provider (source expansion), an ATX grammar with a typed AST builder,
++or a parser service calling Tria/ASDL or an external NeoTMG/Aurocks
++provider. The chosen adapter owns its syntax and semantics.
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/frontend_lexer.hpp b/cornerstone/Shiba30/SDK/include/shiba30/frontend_lexer.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..1b49e085e1d969b6b71e98dbf43998ace7463e7d
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/include/shiba30/frontend_lexer.hpp
+@@ -0,0 +1,84 @@
++#pragma once
++#include <shiba30.h>
++#include <liblr/LexerGenerator.hpp>
++#include <memory>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <vector>
++namespace shiba30::frontend {
++struct lexer_rule { std::string kind,pattern; bool skip=false,literal=false; };
++struct lexeme { std::string kind,text; std::size_t begin,end; };
++class dfa_lexer {
++    firestone::lr::Lexer lexer_;
++    std::vector<std::string> kinds_;
++    static int invoke(sh_context*c,const sh_request*r,void*u) noexcept {
++        try {
++            auto&s=*static_cast<const dfa_lexer*>(u);
++            auto bytes=std::string_view(static_cast<const char*>(r->data),r->size);
++            if(!r->write(r->writer,"SHIBA30-LEX/1\n",14))return 0;
++            std::size_t offset=0,count=0;
++            while(offset<bytes.size()) {
++                auto token=s.lexer_.next(bytes,offset);
++                if(token.status==firestone::lr::LexStatus::End)break;
++                if(token.status!=firestone::lr::LexStatus::Token)
++                    throw std::runtime_error("unrecognized lexical byte at "+std::to_string(token.offset));
++                if(++count>2000000)throw std::runtime_error("lexer token limit");
++                auto line=s.kinds_.at(token.token)+"\t"+std::to_string(token.offset)+"\t"+
++                          std::to_string(token.offset+token.length)+"\n";
++                if(!r->write(r->writer,line.data(),line.size()))return 0;
++            }
++            return 1;
++        }catch(const std::exception&e){return sh_fail(c,e.what());}
++        catch(...){return sh_fail(c,"lexer failure");}
++    }
++public:
++    explicit dfa_lexer(const std::vector<lexer_rule>& rules,std::size_t states=4096) {
++        if(rules.empty()||rules.size()>256||states==0||states>65536)
++            throw std::invalid_argument("invalid lexer limits");
++        std::vector<firestone::lr::LexerRule> native;
++        for(const auto&r:rules) {
++            if(r.kind.empty()||r.kind.size()>256||r.pattern.empty()||r.pattern.size()>4096||
++               r.kind.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")!=std::string::npos)
++                throw std::invalid_argument("invalid lexer rule");
++            auto id=kinds_.size();kinds_.push_back(r.kind);
++            if(r.literal)native.push_back(firestone::lr::LexerRule::literal(r.pattern,id,r.skip));
++            else native.emplace_back(r.pattern,id,r.skip);
++        }
++        lexer_=firestone::lr::make_lexer_bounded(native,states);
++    }
++    // Borrowed callback object; hold shared instance for the context lifetime.
++    bool install(sh_context*c,const char*name="default"){
++        return sh_register(c,SH_LEXER,name,invoke,this)!=0;
++    }
++};
++inline std::vector<lexeme> tokenize_with(sh_context*c,const char*name="default") {
++    std::vector<lexeme> result;
++    auto visit=[](void*u,const sh_lexeme*t)->int {
++        try{static_cast<std::vector<lexeme>*>(u)->push_back({t->kind,std::string(t->text,t->size),t->begin,t->end});return 1;}
++        catch(...){return 0;}
++    };
++    if(!sh_lex(c,name,visit,&result))throw std::runtime_error(sh_error(c));
++    return result;
++}
++// Reference token-only parser: useful for lexical tools and smoke tests.
++// Real language grammars consume tokenize_with() and build their own tree.
++inline int token_tree_parser(sh_context*c,const sh_request*,void*) noexcept {
++    try {
++        auto tokens=tokenize_with(c);
++        std::size_t size{};sh_source(c,&size);
++        for(auto kind:{SH_AST,SH_CST}) {
++            std::vector<sh_id> children;
++            for(auto& t:tokens) {
++                if(t.text.find('\0')!=t.text.npos)throw std::runtime_error("AST token text contains NUL");
++                sh_node n{t.kind.c_str(),t.text.c_str(),t.begin,t.end,nullptr,0};
++                auto id=sh_add(c,kind,&n);if(id==SH_NONE)return 0;children.push_back(id);
++            }
++            sh_node root{"tokens","",0,size,children.data(),children.size()};
++            if(!sh_set_root(c,kind,sh_add(c,kind,&root)))return 0;
++        }
++        return 1;
++    }catch(const std::exception&e){return sh_fail(c,e.what());}
++    catch(...){return sh_fail(c,"token parser failure");}
++}
++}
+diff --git a/cornerstone/Shiba30/SDK/include/shiba30/frontend_macros.hpp b/cornerstone/Shiba30/SDK/include/shiba30/frontend_macros.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..3642012f9618e9304390a06d29fae3e2c9d36728
+--- /dev/null
++++ b/cornerstone/Shiba30/SDK/include/shiba30/frontend_macros.hpp
+@@ -0,0 +1,167 @@
++#pragma once
++#include <shiba30.h>
++#include <algorithm>
++#include <cstddef>
++#include <functional>
++#include <map>
++#include <memory>
++#include <set>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace shiba30::frontend {
++struct token_macro_limits {
++    std::size_t depth=32, calls=10000, output=8u*1024u*1024u;
++};
++struct token_invocation {
++    std::string_view name, body;
++    char opener{};
++    // Offsets are relative to the input of this expansion pass. For generated
++    // nested input, has_original is false.
++    std::size_t begin{}, end{};
++    bool has_original{};
++};
++class token_macro_context {
++    std::set<std::string> used_;
++    std::size_t next_{};
++public:
++    void reserve(std::string name) { used_.insert(std::move(name)); }
++    std::string gensym(std::string_view prefix="tmp") {
++        std::string clean;
++        for(unsigned char c:prefix)
++            clean += ((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_')?char(c):'_';
++        if(clean.empty())clean="tmp";
++        for(;;) {
++            auto name="__shiba_"+clean+"_"+std::to_string(next_++);
++            if(used_.insert(name).second)return name;
++        }
++    }
++};
++class token_macros {
++public:
++    using expansion=std::function<std::string(const token_invocation&,token_macro_context&)>;
++    struct mapping { std::size_t begin,end,original; };
++    struct prepared { std::string text; std::vector<mapping> maps; };
++private:
++    std::map<std::string,expansion,std::less<>> handlers_;
++    token_macro_limits limits_;
++    static bool first(char c) {
++        return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_';
++    }
++    static bool rest(char c) { return first(c)||(c>='0'&&c<='9'); }
++    static bool ws(char c) {return c==' '||c=='\t'||c=='\r'||c=='\n'||c=='\f'||c=='\v';}
++    static char closing(char c) {return c=='('?')':c=='['?']':c=='{'?'}':0;}
++    // C-like quoted tokens and comments are opaque to macro recognition.
++    static std::size_t opaque(std::string_view s,std::size_t i) {
++        if(s[i]=='"'||s[i]=='\'') {
++            char q=s[i++];
++            while(i<s.size()) {
++                char c=s[i++];
++                if(c=='\\') {if(i<s.size())++i;}
++                else if(c==q)return i;
++            }
++            throw std::runtime_error("unterminated quoted token in macro input");
++        }
++        if(s.substr(i,2)=="//") {auto p=s.find('\n',i+2);return p==s.npos?s.size():p;}
++        if(s.substr(i,2)=="/*") {auto p=s.find("*/",i+2);if(p==s.npos)throw std::runtime_error("unterminated macro comment");return p+2;}
++        return i;
++    }
++    std::size_t group(std::string_view s,std::size_t i) const {
++        std::vector<char> stack{closing(s[i])};
++        for(++i;i<s.size();) {
++            auto after=opaque(s,i);
++            if(after!=i){i=after;continue;}
++            if(char c=closing(s[i])) {
++                stack.push_back(c);
++                if(stack.size()>limits_.depth*8)throw std::runtime_error("token tree nesting limit");
++            } else if(s[i]==')'||s[i]==']'||s[i]=='}') {
++                if(stack.empty()||stack.back()!=s[i])throw std::runtime_error("mismatched token-tree delimiter");
++                stack.pop_back();
++                if(stack.empty())return i;
++            }
++            ++i;
++        }
++        throw std::runtime_error("unterminated macro token tree");
++    }
++    void append(prepared &out,std::string_view bytes,bool original,std::size_t from)const {
++        if(bytes.size()>limits_.output-out.text.size())throw std::runtime_error("macro expansion byte limit");
++        if(bytes.empty())return;
++        auto at=out.text.size();out.text.append(bytes);
++        if(original) {
++            if(!out.maps.empty()&&out.maps.back().end==at&&
++               out.maps.back().original+at-out.maps.back().begin==from)out.maps.back().end=out.text.size();
++            else out.maps.push_back({at,out.text.size(),from});
++        }
++    }
++    void scan(std::string_view s,prepared &out,token_macro_context& ctx,std::size_t depth,
++              std::size_t &calls,bool original)const {
++        if(depth>limits_.depth)throw std::runtime_error("macro expansion depth limit");
++        std::size_t i=0,copy=0;
++        while(i<s.size()) {
++            auto after=opaque(s,i);
++            if(after!=i){i=after;continue;}
++            if(!first(s[i])){++i;continue;}
++            auto begin=i++;
++            while(i<s.size()&&rest(s[i]))++i;
++            auto name=s.substr(begin,i-begin);
++            auto it=handlers_.find(name);
++            if(it==handlers_.end())continue;
++            std::size_t bang=i;
++            while(bang<s.size()&&ws(s[bang]))++bang;
++            if(bang==s.size()||s[bang]!='!')continue;
++            std::size_t open=bang+1;
++            while(open<s.size()&&ws(s[open]))++open;
++            if(open==s.size()||!closing(s[open]))throw std::runtime_error("macro "+std::string(name)+" requires a delimited token tree");
++            auto end=group(s,open);
++            append(out,s.substr(copy,begin-copy),original,copy);
++            if(++calls>limits_.calls)throw std::runtime_error("macro expansion call limit");
++            auto result=it->second({name,s.substr(open+1,end-open-1),s[open],begin,end+1,original},ctx);
++            if(result.size()>limits_.output)throw std::runtime_error("macro replacement byte limit");
++            scan(result,out,ctx,depth+1,calls,false);
++            i=end+1;copy=i;
++        }
++        append(out,s.substr(copy),original,copy);
++    }
++    static int trampoline(sh_context *c,const sh_request *req,void *user) noexcept {
++        try {
++            auto &macros=*static_cast<const token_macros*>(user);
++            auto output=macros.prepare(std::string_view(static_cast<const char*>(req->data),req->size));
++            for(auto &m:output.maps)
++                if(!sh_prepare_map(c,m.begin,m.end,m.original))return 0;
++            return req->write(req->writer,output.text.data(),output.text.size());
++        }catch(const std::exception&e){return sh_fail(c,e.what());}
++        catch(...){return sh_fail(c,"token macro callback failed");}
++    }
++public:
++    explicit token_macros(token_macro_limits lim={}):limits_(lim) {
++        if(!limits_.depth||limits_.depth>128||!limits_.calls||limits_.calls>1000000||
++           !limits_.output||limits_.output>(64u<<20))throw std::invalid_argument("invalid macro limits");
++    }
++    void add(std::string name,expansion fn) {
++        if(name.empty()||!first(name[0])||!std::all_of(name.begin(),name.end(),rest)||!fn)
++            throw std::invalid_argument("invalid token macro");
++        if(!handlers_.emplace(std::move(name),std::move(fn)).second)throw std::invalid_argument("duplicate token macro");
++    }
++    // This object must outlive the context. A profile registers a shared
++    // instance using service::install_scoped and lifetime::hold.
++    bool install(sh_context *c,const char *name="token-macros") {
++        return sh_register(c,SH_PREPARE,name,trampoline,this)&&sh_set_preparer(c,name);
++    }
++    prepared prepare(std::string_view s)const {
++        token_macro_context ctx;
++        // Reserve all original ASCII identifiers, even in comments/literals:
++        // conservative collision avoidance for generated names.
++        for(std::size_t i=0;i<s.size();) {
++            if(!first(s[i])){++i;continue;}
++            auto begin=i++;
++            while(i<s.size()&&rest(s[i]))++i;
++            ctx.reserve(std::string(s.substr(begin,i-begin)));
++        }
++        prepared out;std::size_t calls=0;
++        scan(s,out,ctx,0,calls,true);
++        return out;
++    }
++};
++} // namespace shiba30::frontend
+diff --git a/cornerstone/Shiba30/tests/frontend_lexer.cpp b/cornerstone/Shiba30/tests/frontend_lexer.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..9463c5bcffe1e9f10824eaa7008ff9093c490b91
+--- /dev/null
++++ b/cornerstone/Shiba30/tests/frontend_lexer.cpp
+@@ -0,0 +1,31 @@
++#include <shiba30/frontend_lexer.hpp>
++#include <cassert>
++#include <memory>
++#include <string_view>
++using namespace shiba30::frontend;
++static unsigned visits;
++static int visit(void*,const sh_lexeme*){++visits;return 1;}
++static int invalid(sh_context*,const sh_request*r,void*) {
++    constexpr std::string_view wire="SHIBA30-LEX/1\nfirst\t0\t1\nsecond\t0\t1\n";
++    return r->write(r->writer,wire.data(),wire.size());
++}
++static int bad_parser(sh_context*c,const sh_request*,void*) {return sh_lex(c,"bad",visit,nullptr);}
++int main(){
++    dfa_lexer lexer({{"integer","[0-9]+"},{"plus","+",false,true},{"space","[ ]+",true}});
++    std::unique_ptr<sh_context,decltype(&sh_free)> c(sh_new(),sh_free);
++    assert(lexer.install(c.get()));
++    assert(sh_register(c.get(),SH_LANGUAGE,"tokens",token_tree_parser,nullptr));
++    assert(sh_set_language(c.get(),"tokens"));
++    sh_options o{};o.no_preprocess=1;o.sink="memory";
++    assert(sh_compile(c.get(),"12 + 34",7,"input",&o));
++    auto tokens=tokenize_with(c.get());
++    assert(tokens.size()==3&&tokens[0].kind=="integer"&&tokens[0].text=="12"&&tokens[0].begin==0&&tokens[0].end==2);
++    assert(tokens[1].kind=="plus"&&tokens[1].begin==3&&tokens[2].text=="34");
++    assert(!sh_compile(c.get(),"12 @ 34",7,"input",&o));
++    assert(sh_register(c.get(),SH_LEXER,"bad",invalid,nullptr));
++    assert(sh_register(c.get(),SH_LANGUAGE,"bad-parser",bad_parser,nullptr));
++    assert(sh_set_language(c.get(),"bad-parser"));
++    visits=0;assert(!sh_compile(c.get(),"x",1,"input",&o)&&visits==0);
++    bool threw=false;
++    try{dfa_lexer nullable({{"nil","a*"}});}catch(...){threw=true;}assert(threw);
++}
+diff --git a/cornerstone/Shiba30/tests/frontend_macros.cpp b/cornerstone/Shiba30/tests/frontend_macros.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..3cc01084e4d647e7b0cc185f777a0777cbf72d5d
+--- /dev/null
++++ b/cornerstone/Shiba30/tests/frontend_macros.cpp
+@@ -0,0 +1,68 @@
++#include <shiba30/frontend_macros.hpp>
++#include <shiba30_diag.h>
++#include <shiba30_semantic.h>
++#include <cassert>
++#include <memory>
++#include <string>
++using namespace shiba30::frontend;
++static int parser(sh_context*c,const sh_request*r,void*) {
++    // All non-whitespace bytes become nodes to demonstrate mapped offsets.
++    std::vector<sh_id> children;
++    auto s=std::string_view(static_cast<const char*>(r->data),r->size);
++    for(std::size_t i=0;i<s.size();++i) if(s[i]!='\n'&&s[i]!=' ') {
++        char text[2]{s[i],0}; sh_node n{"token",text,i,i+1,nullptr,0};
++        auto id=sh_add(c,SH_AST,&n);if(id==SH_NONE)return 0;children.push_back(id);
++    }
++    sh_node root{"unit","",0,s.size(),children.data(),children.size()};
++    return sh_set_root(c,SH_AST,sh_add(c,SH_AST,&root));
++}
++static sh_semantic_state semantics(sh_context*c,void*) {
++    for(sh_id i=0;i<sh_count(c,SH_AST);++i) {
++        sh_node n{};if(!sh_get(c,SH_AST,i,&n))return SH_SEMANTIC_INVALID;
++        if(std::string_view(n.kind)=="token" && (std::string_view(n.text)=="a" || std::string_view(n.text)=="b")) {
++            if(!sh_semantic_emit(c,i,"test.mapped",n.text,1))return SH_SEMANTIC_INVALID;
++        }
++    }
++    return SH_SEMANTIC_CHECKED;
++}
++static int fake_map(sh_context*c,const sh_request*r,void*) {
++    if(!sh_prepare_map(c,0,1,0))return 0;
++    return r->write(r->writer,"z",1);
++}
++int main() {
++    token_macros m;
++    m.add("dup",[](const token_invocation &r,token_macro_context&){return std::string(r.body)+std::string(r.body);});
++    m.add("unique",[](const token_invocation&,token_macro_context&ctx){return ctx.gensym("v");});
++    m.add("loop",[](const token_invocation&,token_macro_context&){return std::string("loop!()");});
++    auto map=m.prepare("a dup!(b)");
++    assert(map.text=="a bb"&&map.maps.size()==1&&map.maps[0].end==2);
++    assert(m.prepare("\"dup!(x)\" /* dup!(q) */ // dup!(q)\ndup!(z)").text==
++           "\"dup!(x)\" /* dup!(q) */ // dup!(q)\nzz");
++    assert(m.prepare("dup!(dup!(x))").text=="xxxx");
++    auto names=m.prepare("__shiba_v_0 unique!() unique!()").text;
++    assert(names=="__shiba_v_0 __shiba_v_1 __shiba_v_2");
++    for(auto invalid:{"dup!([)]","dup!(x","loop!()"}) {
++        bool threw=false;try{m.prepare(invalid);}catch(...){threw=true;}assert(threw);
++    }
++    auto c=std::unique_ptr<sh_context,decltype(&sh_free)>(sh_new(),sh_free);
++    assert(sh_register(c.get(),SH_LANGUAGE,"tokens",parser,nullptr));
++    assert(sh_set_language(c.get(),"tokens"));
++    assert(sh_semantic_register(c.get(),"tokens",semantics,nullptr));
++    assert(sh_semantic_select(c.get(),"tokens"));
++    assert(m.install(c.get()));
++    sh_diag_policy policy{}; assert(sh_diag_get_policy(c.get(),&policy)); policy.deduplicate=0; assert(sh_diag_set_policy(c.get(),&policy));
++    sh_options o{};o.sink="memory";
++    std::string original="a dup!(b)";
++    assert(sh_compile(c.get(),original.data(),original.size(),"original.txt",&o));
++    assert(sh_diag_count(c.get())==3);
++    sh_diag_record d{};
++    assert(sh_diag_at(c.get(),0,&d)&&d.has_span&&d.begin==0&&d.end==1);
++    assert(sh_diag_at(c.get(),1,&d)&&!d.has_span);
++    assert(sh_diag_at(c.get(),2,&d)&&!d.has_span);
++    assert(sh_register(c.get(),SH_PREPARE,"bad",fake_map,nullptr));
++    assert(sh_set_preparer(c.get(),"bad"));
++    assert(!sh_compile(c.get(),"x",1,"original.txt",&o));
++    assert(sh_diag_has_errors(c.get()));
++    assert(!sh_prepare_map(c.get(),0,1,0));
++    assert(sh_set_preparer(c.get(),"c23"));
++}
