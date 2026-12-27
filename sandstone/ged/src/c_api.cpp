@@ -9,6 +9,8 @@
 struct ged_runtime {ged::Runtime value;};
 struct ged_session {ged::Session value;std::string json;};
 struct ged_stream {std::unique_ptr<edir::StreamDecoder> value;};
+struct ged_encoder {std::unique_ptr<edir::StreamEncoder> value;};
+struct ged_catalog {std::vector<std::string> names;};
 struct ged_result {
     std::variant<edir::EncodeResult,edir::DecodeResult> value;
     std::optional<edir::StreamPeek> peek;
@@ -94,6 +96,10 @@ ged_status ged_register_provider(ged_runtime* r,const char* n,const ged_provider
     return status(e,[&](){require(r&&n&&v&&v->struct_size>=sizeof(*v)&&v->abi_version==GED_ABI_VERSION&&(v->encode||v->decode));
     auto p=std::make_shared<CProvider>(*v);r->value.register_provider(n,p);p->owned=true;return GED_OK;});}
 ged_status ged_unregister_provider(ged_runtime* r,const char* n,ged_error* e){return status(e,[&](){require(r&&n);return r->value.unregister_provider(n)?GED_OK:GED_NOT_FOUND;});}
+ged_catalog* ged_catalog_create(const ged_runtime* r,ged_error* e){return pointer(e,[&](){require(r);return new ged_catalog{r->value.profiles()};});}
+void ged_catalog_destroy(ged_catalog* c){delete c;}
+size_t ged_catalog_count(const ged_catalog* c){return c?c->names.size():0;}
+const char* ged_catalog_name(const ged_catalog* c,size_t i){return c&&i<c->names.size()?c->names[i].c_str():nullptr;}
 ged_session* ged_open(const ged_runtime* r,const char* n,const ged_context* c,ged_error* e){return pointer(e,[&](){require(r&&n);auto s=r->value.open(n,ctx(c),c&&c->allow_external);auto j=edir::to_json(s.profile());return new ged_session{std::move(s),std::move(j)};});}
 void ged_session_destroy(ged_session* s){delete s;}
 uint64_t ged_session_revision(const ged_session* s){return s?s->value.revision():0;}
@@ -144,4 +150,25 @@ ged_status ged_stream_discard(ged_stream* s,size_t n,ged_error* e){return status
 uint64_t ged_stream_offset(const ged_stream* s){return s?s->value->offset():0;}
 size_t ged_stream_buffered(const ged_stream* s){return s?s->value->buffered():0;}
 int ged_result_truncated(const ged_result* r){return r&&r->peek&&r->peek->truncated();}
+ged_status ged_session_cache_stats(const ged_session* s,ged_cache_stats* out){
+    return status(nullptr,[&](){require(s&&out);auto v=s->value.cache_stats();*out={v.hits,v.misses,v.evictions,v.entries};return GED_OK;});}
+ged_encoder* ged_encoder_create(const ged_session* s,uint64_t a,ged_error* e){return pointer(e,[&](){require(s);return new ged_encoder{s->value.encoder(a)};});}
+void ged_encoder_destroy(ged_encoder* s){delete s;}
+ged_result* ged_encoder_append(ged_encoder* s,const char* id,const uint64_t* p,size_t n,int mnemonic,ged_error* e){
+    return pointer(e,[&](){require(s&&id);auto out=std::make_unique<ged_result>();out->value=(mnemonic?s->value->append_mnemonic(id,span(p,n)):s->value->append_form(id,span(p,n))).result;return out.release();});}
+ged_result* ged_encoder_append_decoded(ged_encoder* s,const ged_result* r,int exact,ged_error* e){
+    return pointer(e,[&](){require(s&&dec(r));auto out=std::make_unique<ged_result>();out->value=(exact?s->value->append_exact(*dec(r)):s->value->append_canonical(*dec(r))).result;return out.release();});}
+ged_result* ged_encoder_append_exact_sequence(ged_encoder* s,const ged_result*const* p,size_t n,ged_error* e){
+    return pointer(e,[&](){require(s);std::vector<edir::DecodeResult> seq;for(auto v:span(p,n)){require(dec(v));seq.push_back(*dec(v));}
+        auto out=std::make_unique<ged_result>();out->value=s->value->append_exact_sequence(seq).result;return out.release();});}
+ged_result* ged_encoder_snapshot(const ged_encoder* s,ged_error* e){
+    return pointer(e,[&](){require(s);edir::EncodeResult r;r.status=edir::Status::ok;r.bytes=s->value->snapshot();return result(std::move(r));});}
+ged_result* ged_encoder_take(ged_encoder* s,ged_error* e){
+    return pointer(e,[&](){require(s);auto out=std::make_unique<ged_result>();edir::EncodeResult r;r.status=edir::Status::ok;r.bytes=s->value->take();out->value=std::move(r);return out.release();});}
+uint64_t ged_encoder_offset(const ged_encoder* s){return s?s->value->offset():0;}
+size_t ged_encoder_buffered(const ged_encoder* s){return s?s->value->buffered():0;}
+void ged_encoder_finish(ged_encoder* s){if(s)s->value->finish();}
+ged_status ged_stream_set_context(ged_stream* s,const ged_context* c,ged_error* e){return status(e,[&](){require(s);return cv(s->value->set_context(ctx(c)));});}
+ged_status ged_encoder_set_context(ged_encoder* s,const ged_context* c,ged_error* e){return status(e,[&](){require(s);return cv(s->value->set_context(ctx(c)));});}
+
 }

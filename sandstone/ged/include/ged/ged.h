@@ -10,6 +10,8 @@ typedef struct ged_runtime ged_runtime;
 typedef struct ged_session ged_session;
 typedef struct ged_result ged_result;
 typedef struct ged_stream ged_stream;
+typedef struct ged_encoder ged_encoder;
+typedef struct ged_catalog ged_catalog;
 typedef enum ged_status {
  GED_OK=0,GED_NEED_MORE=1,GED_INVALID=2,GED_UNSUPPORTED=3,GED_AMBIGUOUS=4,
  GED_RESERVED=5,GED_LIMIT=6,GED_BAD_PROFILE=7,GED_BAD_OPERANDS=8,GED_NOT_FOUND=9,
@@ -73,6 +75,11 @@ ged_status ged_derive_json(ged_runtime *,const char *,const char *,size_t,uint64
 ged_status ged_remove(ged_runtime *,const char *,ged_error *);
 ged_status ged_register_provider(ged_runtime *,const char *,const ged_provider_v1 *,ged_error *);
 ged_status ged_unregister_provider(ged_runtime *,const char *,ged_error *);
+/* Owning snapshot; names are stable until catalog destroy. */
+ged_catalog *ged_catalog_create(const ged_runtime *,ged_error *);
+void ged_catalog_destroy(ged_catalog *);
+size_t ged_catalog_count(const ged_catalog *);
+const char *ged_catalog_name(const ged_catalog *,size_t);
 ged_session *ged_open(const ged_runtime *,const char *,const ged_context *,ged_error *);
 void ged_session_destroy(ged_session *);
 uint64_t ged_session_revision(const ged_session *);
@@ -121,6 +128,23 @@ ged_status ged_stream_discard(ged_stream *,size_t,ged_error *);
 uint64_t ged_stream_offset(const ged_stream *);
 size_t ged_stream_buffered(const ged_stream *);
 int ged_result_truncated(const ged_result *);
+typedef struct ged_cache_stats { uint64_t hits,misses,evictions; size_t entries; } ged_cache_stats;
+ged_status ged_session_cache_stats(const ged_session *,ged_cache_stats *);
+/* Bounded encoder; append failure never changes existing bytes. Snapshot is
+   an owning result, drain is explicit and does not reset absolute offset. */
+ged_encoder *ged_encoder_create(const ged_session *,uint64_t,ged_error *);
+void ged_encoder_destroy(ged_encoder *);
+ged_result *ged_encoder_append(ged_encoder *,const char *,const uint64_t *,size_t,int mnemonic,ged_error *);
+ged_result *ged_encoder_append_decoded(ged_encoder *,const ged_result *,int exact,ged_error *);
+ged_result *ged_encoder_append_exact_sequence(ged_encoder *,const ged_result *const *,size_t,ged_error *);
+ged_result *ged_encoder_snapshot(const ged_encoder *,ged_error *);
+ged_result *ged_encoder_take(ged_encoder *,ged_error *);
+uint64_t ged_encoder_offset(const ged_encoder *);
+size_t ged_encoder_buffered(const ged_encoder *);
+void ged_encoder_finish(ged_encoder *);
+ged_status ged_stream_set_context(ged_stream *,const ged_context *,ged_error *);
+ged_status ged_encoder_set_context(ged_encoder *,const ged_context *,ged_error *);
+
 #ifdef __cplusplus
 }
 #endif

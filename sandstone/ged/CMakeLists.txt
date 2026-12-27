@@ -77,6 +77,13 @@ configure_package_config_file(cmake/GEDConfig.cmake.in GEDConfig.cmake INSTALL_D
 write_basic_package_version_file(GEDConfigVersion.cmake VERSION "${PROJECT_VERSION}" COMPATIBILITY SameMinorVersion)
 install(EXPORT GEDTargets NAMESPACE Sandstone:: DESTINATION "${ged_package_dir}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/GEDConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/GEDConfigVersion.cmake" DESTINATION "${ged_package_dir}")
+foreach(local_target sandstone_ged sandstone_ged_adapters ged_cli)
+  if(TARGET ${local_target})
+    target_compile_options(${local_target} PRIVATE
+      $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic>
+      $<$<CXX_COMPILER_ID:MSVC>:/W4>)
+  endif()
+endforeach()
 if(GED_BUILD_TESTS)
   enable_testing()
   foreach(name runtime c_api)
