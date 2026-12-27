@@ -1,0 +1,14 @@
+version: 1
+requires: [language.c23]
+language: c23
+extends: ShibaCore
+preprocessing: c23
+semantic: false
+services:
+  preprocessor: c23.preprocessor
+  parser: c23.parser
+  semantic: c23.semantic
+  binder: c23.binding-types
+  control: c23.control
+  constants: c23.constants
+  flow: c23.flow

@@ -36,7 +36,7 @@ Run the standalone regression from the repository root:
 
 ```sh
 c++ -std=c++20 -Ifirestone -Icornerstone/Shiba30/include \
-  -Icornerstone/Shiba30/SDK/include cornerstone/Shiba30/tests/firestone_front.cpp \
+  -Icornerstone/Shiba30/sdk/include cornerstone/Shiba30/tests/firestone_front.cpp \
   -Lbuild/shiba30 -lshiba30 -Wl,-rpath,build/shiba30 -o /tmp/shiba-front
 /tmp/shiba-front
 ```

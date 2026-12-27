@@ -14,6 +14,14 @@ int parse(sh_context* c,const sh_request* r,void*) {
     auto id=sh_add(c,SH_AST,&leaf);if(id==SH_NONE)return 0;
     return sh_set_root(c,SH_AST,id);
 }
+int parse_expression(sh_context* c,const sh_request*,void*) {
+    sh_node number{"number","7",1,2,nullptr,0};
+    auto value=sh_add(c,SH_AST,&number);
+    if(value==SH_NONE)return 0;
+    sh_node group{"group","",0,3,&value,1};
+    auto expression=sh_add(c,SH_AST,&group);
+    return expression!=SH_NONE&&sh_set_root(c,SH_AST,expression);
+}
 registry make_registry() {
     auto r=language_neutral_registry();
     r.add_service({"pipeline.parser",role::parser,{},[](sh_context* c){
@@ -160,6 +168,60 @@ void semantic_handoff() {
     auto typed=r.compile("pipeline-model","hello","x",checked);
     assert(typed.ok()&&typed.relinquished()&&typed.semantic_status()==SH_SEMANTIC_CHECKED&&calls==1);
 }
+void eqsat_rewrite() {
+    auto r=make_registry();
+    r.add_service({"eqsat.parser",role::parser,{},[](sh_context* c){
+        return sh_register(c,SH_LANGUAGE,"eqsat-lang",parse_expression,nullptr)&&
+               sh_set_language(c,"eqsat-lang");
+    }});
+    auto p=language("pipeline-eqsat");
+    p.services[role::parser]="eqsat.parser";
+    r.add_profile(p);
+    auto original=r.compile(p.name,"(7)");
+    assert(original.ok()&&original.output().find("group")!=std::string::npos);
+    assert(names(original)==(std::vector<std::string>{"input","prepare","parse","analyze",
+                                                     "transform","serialize","deliver"}));
+
+    // The first equality introduces a larger equivalent; the second can
+    // match only that new term. Extraction chooses the smaller number.
+    auto x=rewrite_term::var("x");
+    auto group=rewrite_term::node("group","",{x});
+    auto expanded=rewrite_term::node("alias","",{rewrite_term::node("forward","",{x})});
+    auto rewrite=Stage::eqsat({{group,expanded},{expanded,x}});
+    auto inspect=Stage::script("rewritten-kind",artifact_level::parsed,"mull",
+        "val S <- FS:Shiba; val n <- S:Node(S:Root()); S:Write(n:kind);");
+    pipeline_plan plan;
+    plan.add(rewrite).add(inspect).after("parse",rewrite).after(rewrite,inspect);
+    options opts;opts.pipeline=plan;opts.relinquish_after=inspect.name();
+    auto result=r.compile(p.name,"(7)","example",opts);
+    if(!result.ok())std::cerr<<result.error()<<'\n';
+    assert(result.ok()&&result.relinquished()&&result.artifact()==artifact_level::parsed);
+    assert(names(result)==(std::vector<std::string>{"input","prepare","parse","eqsat-rewrite","rewritten-kind"}));
+    assert(result.stage_payload(inspect.name())=="number");
+    sh_node root{};
+    assert(sh_get(result.native(),SH_AST,sh_root(result.native(),SH_AST),&root));
+    assert(std::string_view(root.kind)=="number"&&std::string_view(root.text)=="7"&&root.count==0);
+    assert(root.begin==0&&root.end==3);
+    assert(original.output().find("group")!=std::string::npos);
+
+    opts.relinquish_after.reset();
+    opts.target="graph";
+    auto delivered=r.compile(p.name,"(7)","example",opts);
+    assert(delivered.ok()&&!delivered.relinquished()&&delivered.artifact()==artifact_level::delivered);
+    assert(sh_instruction_count(delivered.native())==1);
+    sh_instruction instruction{};
+    assert(sh_instruction_at(delivered.native(),0,&instruction));
+    assert(std::string_view(instruction.op)=="number"&&std::string_view(instruction.text)=="7");
+    opts.target="ast";
+
+    pipeline_plan no_improvement;
+    no_improvement.add(Stage::eqsat({{group,expanded}})).after("parse","eqsat-rewrite");
+    opts.pipeline=no_improvement;opts.relinquish_after="eqsat-rewrite";
+    auto unchanged=r.compile(p.name,"(7)","example",opts);
+    assert(unchanged.ok()&&unchanged.relinquished()&&sh_count(unchanged.native(),SH_AST)==2);
+    assert(sh_get(unchanged.native(),SH_AST,sh_root(unchanged.native(),SH_AST),&root));
+    assert(std::string_view(root.kind)=="group");
+}
 int reject_handoff(const sh_context*,const char*,sh_artifact_level,void*) { return 0; }
 int sink(sh_context*,const sh_request*,void* raw){++*static_cast<int*>(raw);return 1;}
 int custom(sh_context* c,void* raw){++*static_cast<int*>(raw);return sh_pipeline_write(c,"ok",2);}
@@ -194,8 +256,42 @@ void c_api() {
     assert(sh_compile(c.get(),"hi",2,"test",&o)&&delivered==1);
     assert(!sh_pipeline_relinquished(c.get()));
 }
+void c_eqsat() {
+    std::unique_ptr<sh_context,decltype(&sh_free)> c(sh_new_core(),sh_free);assert(c);
+    assert(sh_register(c.get(),SH_LANGUAGE,"eqsat-lang",parse_expression,nullptr));
+    assert(sh_set_language(c.get(),"eqsat-lang"));
+    sh_eqsat_term x{nullptr,nullptr,"x",nullptr,0};
+    sh_eqsat_term unbound{nullptr,nullptr,"other",nullptr,0};
+    char kind[]="group";
+    sh_eqsat_rule rule{{kind,nullptr,nullptr,&x,1},unbound};
+    assert(!sh_pipeline_add_eqsat(c.get(),nullptr,SH_ARTIFACT_PARSED,&rule,1));
+    assert(std::string_view(sh_error(c.get())).find("unbound Eqsat variable")!=std::string_view::npos);
+    rule.right=x;
+    assert(!sh_pipeline_add_eqsat(c.get(),nullptr,SH_ARTIFACT_ADAPTED,&rule,1));
+    assert(sh_pipeline_add_eqsat(c.get(),nullptr,SH_ARTIFACT_PARSED,&rule,1));
+    kind[0]='X'; // Registration owns the original rule data.
+    assert(sh_pipeline_place(c.get(),"parse","eqsat-rewrite",1));
+    assert(sh_pipeline_relinquish_after(c.get(),"eqsat-rewrite",nullptr,nullptr));
+    sh_options o{};o.no_preprocess=1;o.no_scripts=1;
+    assert(sh_compile(c.get(),"(7)",3,"example",&o));
+    sh_node root{};
+    assert(sh_get(c.get(),SH_AST,sh_root(c.get(),SH_AST),&root));
+    assert(std::string_view(root.kind)=="number");
+
+    assert(sh_pipeline_reset(c.get()));
+    assert(!sh_pipeline_relinquish_after(c.get(),"eqsat-rewrite",nullptr,nullptr));
+    kind[0]='g';
+    rule.right={"bad",nullptr,nullptr,nullptr,0};
+    assert(sh_contract(c.get(),"bad",1,1));
+    assert(sh_pipeline_add_eqsat(c.get(),nullptr,SH_ARTIFACT_PARSED,&rule,1));
+    assert(sh_pipeline_place(c.get(),"parse","eqsat-rewrite",1));
+    assert(sh_pipeline_relinquish_after(c.get(),"eqsat-rewrite",nullptr,nullptr));
+    assert(!sh_compile(c.get(),"(7)",3,"example",&o));
+    assert(!sh_pipeline_relinquished(c.get()));
+    assert(std::string_view(sh_error(c.get())).find("contract failed")!=std::string_view::npos);
+}
 }
 int main() {
-    profile_plan();contracts_and_scripts();semantic_handoff();c_api();
-    std::cout<<"pipeline ownership, interleaving, contracts, scripts and relinquishment passed\n";
+    profile_plan();contracts_and_scripts();semantic_handoff();eqsat_rewrite();c_api();c_eqsat();
+    std::cout<<"pipeline ownership, interleaving, contracts, scripts, Eqsat and relinquishment passed\n";
 }

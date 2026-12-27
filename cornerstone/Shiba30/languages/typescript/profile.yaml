@@ -1,0 +1,6 @@
+version: 1
+language: typescript
+extends: ShibaCore
+preprocessing: none
+syntax: {parser: process, executable: parser.cjs}
+semantic: {engine: process, executable: checker.cjs, enabled: false}

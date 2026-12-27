@@ -24,6 +24,23 @@ ls = run("--profile","c23","--analyze","--diagnostics","lsp",
 assert json.loads(ls.stderr)
 assert run("--profile","scheme","--restricted",source="(+ 1 2)").stdout
 
+if "parser.external: yes" in caps:
+    profiles = set(run("--list-profiles").stdout.splitlines())
+    assert {"c23", "python", "typescript", "lua", "standardml"} <= profiles, profiles
+    if sys.version_info >= (3, 12):
+        python = ("--profile", "python")
+        checked = run(*python, "--require-checked", "--semantic-status",
+                      source='match "é":\n    case "é":\n        raise RuntimeError("never executed")\n')
+        assert "Match" in checked.stdout and "semantic-status: checked" in checked.stderr
+        parse_error = run(*python, "--diagnostics", "json", source="x =\n", want=1)
+        diagnostic = json.loads(parse_error.stderr)["diagnostics"][0]["record"]
+        assert diagnostic["code"] == "shiba.provider.parse" and diagnostic["physical"]["begin"] == 3
+        assert run(*python, "--syntax-only", source="break\n").stdout
+        check_error = run(*python, "--diagnostics", "json", source="break\n", want=1)
+        assert json.loads(check_error.stderr)["diagnostics"][0]["record"]["code"] == "shiba.provider.check"
+        restricted = run(*python, "--restricted", source="pass\n", want=1)
+        assert "policy" in restricted.stderr.lower()
+
 with tempfile.TemporaryDirectory() as path:
     root = pathlib.Path(path)
     def write(name, data):

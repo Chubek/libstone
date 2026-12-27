@@ -30,7 +30,9 @@ profiles, Tria, the ASDL structural adapter, and the native callback interface.
 Lua and Tcl are separately selectable, and the native plugin loader is not
 linked when disabled. External providers use POSIX process APIs only when
 enabled. Stub APIs report unavailability; capability discovery should be used
-before attempting registration. CMake consumers can require components:
+before attempting registration. The shipped Python, TypeScript, Lua and
+Standard ML profiles use the external process capability and are independent
+of the embedded Lua scripting option. CMake consumers can require components:
 
     find_package(Shiba30 REQUIRED COMPONENTS core c23 lua)
 

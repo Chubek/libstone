@@ -1,0 +1,11 @@
+version: 1
+language: standardml
+extends: ShibaCore
+preprocessing: none
+syntax:
+  parser: process
+  executable: parser.sh
+semantic:
+  engine: process
+  executable: checker.py
+  enabled: false

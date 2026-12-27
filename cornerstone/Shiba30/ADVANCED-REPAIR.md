@@ -49,7 +49,7 @@ For a direct regression (from the checkout root):
 
 ```sh
 c++ -std=c++20 -Wall -Wextra -Wpedantic \
-    -I cornerstone/Shiba30/SDK/include -I cornerstone/Shiba30/include \
+    -I cornerstone/Shiba30/sdk/include -I cornerstone/Shiba30/include \
     -I firestone -isystem third_party/boost/include \
     cornerstone/Shiba30/tests/advanced_repair.cpp -o /tmp/shiba-advanced-repair
 /tmp/shiba-advanced-repair

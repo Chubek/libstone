@@ -1,0 +1,13 @@
+{
+  "grammars": [
+    {
+      "name": "sml",
+      "scope": "source.sml",
+      "file-types": ["sml", "sig", "fun"]
+    }
+  ],
+  "metadata": {
+    "version": "0.25.0",
+    "license": "MIT"
+  }
+}

@@ -1,0 +1,7 @@
+version: 1
+language: pascal
+extends: ShibaCore
+preprocessing: none
+semantic: true
+services:
+  parser: pascal.frontend

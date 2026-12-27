@@ -99,6 +99,23 @@ typedef struct {
 int sh_pipeline_add_stage(sh_context *, const sh_pipeline_stage *);
 int sh_pipeline_add_script(sh_context *, const char *name, sh_artifact_level,
                            const char *engine, const char *source, const char *filename);
+/* An exact AST pattern (kind, text and ordered children), or a named
+ * variable standing for a subtree. Variables must be bound on the left.
+ * A NULL text matches/produces empty text, not a wildcard. */
+typedef struct sh_eqsat_term {
+    const char *kind, *text, *variable;
+    const struct sh_eqsat_term *children;
+    size_t child_count;
+} sh_eqsat_term;
+typedef struct {
+    sh_eqsat_term left, right;
+} sh_eqsat_rule;
+/* Register the native EquinoxNG rewrite stage at an AST artifact level.
+ * The rules are copied; the caller asserts they are valid AST equalities.
+ * Pass NULL/empty name for "eqsat-rewrite". Zero rules gives an identity
+ * stage. Place or invoke the registered stage like any other custom stage. */
+int sh_pipeline_add_eqsat(sh_context *, const char *name, sh_artifact_level,
+                          const sh_eqsat_rule *rules, size_t count);
 /* A custom stage may be placed once, before or after a built-in or another
  * custom stage. Unplaced stages can be invoked via FS:Shiba:Stage(name).
  * Names must be unique; cycles and uncertain duplicate execution fail. */

@@ -22,6 +22,26 @@ int main(){
     auto* directory=mkdtemp(temp);assert(directory);
     fs::path dir(directory);
     struct cleanup{fs::path d;~cleanup(){std::error_code e;fs::remove_all(d,e);}} guard{dir};
+    write(dir/"Eqsat.yaml",R"yaml(language: SchemeEqsat
+extends: scheme-eqsat
+pipeline:
+  stages:
+    - name: report
+      artifact: parsed
+      engine: mull
+      after: eqsat-rewrite
+      source: |
+        val S <- FS:Shiba;
+        S:Write("rewritten");
+  relinquish_after: report
+)yaml");
+    assert(load_manifest(r,dir/"Eqsat.yaml")=="SchemeEqsat");
+    auto rewritten=r.compile("SchemeEqsat","(and (or 7))","example.scm");
+    assert(rewritten.ok()&&rewritten.relinquished()&&rewritten.stage_payload("report")=="rewritten");
+    sh_node program{}, first{};
+    assert(sh_get(rewritten.native(),SH_AST,sh_root(rewritten.native(),SH_AST),&program)&&program.count==1);
+    assert(sh_get(rewritten.native(),SH_AST,program.children[0],&first));
+    assert(std::string_view(first.kind)=="scheme.integer"&&std::string_view(first.text)=="7");
     write(dir/"pair.tria","pair = word ':' word; word = [a-z]+;");
     write(dir/"model.lua",
         R"lua(local facts={}
@@ -51,6 +71,11 @@ lshiba30.write('{"status":"checked","types":['..table.concat(facts,",")..']}')
     assert(tokens.ok()&&tokens.output().find("integer")!=std::string::npos);
     assert(!r.compile("Tokens","12 @ 34","tokens.x").ok());
     auto old=r.profile_names();
+    write(dir/"bad.yaml","language: Bad\nextends: scheme\npipeline:\n  stages:\n"
+        "    - engine: eqsat\n      after: parse\n      rules:\n"
+        "        - left: {kind: scheme.integer}\n          right: {var: unbound}\n");
+    try{load_manifest(r,dir/"bad.yaml");assert(false);}catch(const profile_error&){}
+    assert(r.profile_names()==old);
     write(dir/"bad.yaml","language: Bad\nlanguage: Duplicate\nextends: c23\n");
     try{load_manifest(r,dir/"bad.yaml");assert(false);}catch(const profile_error&){}
     assert(r.profile_names()==old);

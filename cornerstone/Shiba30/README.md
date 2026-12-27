@@ -3,7 +3,7 @@
 Shiba30 is a MuLL-driven C23 syntax front end. [The default MuLL program](src/pipeline.mull)
 selects preprocessing, parsing, analysis, transformation, IR construction,
 serialization and delivery. The host exposes these operations as `FS:Shiba`.
-[The C ABI](include/shiba30.h) is also available through the [C++20 SDK](SDK/README.md).
+[The C ABI](include/shiba30.h) is also available through the [C++20 SDK](sdk/README.md).
 
 Shiba30 scans, expands macros, evaluates conditional expressions, reads includes
 and embedded resources, and parses the resulting tokens in process. There is
@@ -21,9 +21,10 @@ and profile inheritance rather than translating them into C.
 
 ```sh
 shiba-front --list-profiles
-shiba-front --profile pascal Languages/Pascal/statistics.pas --target graph
-shiba-front --profile scheme Languages/Scheme/example.scm
-shiba-front --manifest Languages/LanguageX/LanguageX.yaml Languages/LanguageX/example.txt
+shiba-front --profile pascal languages/pascal/statistics.pas --target graph
+shiba-front --profile scheme languages/scheme/example.scm
+shiba-front --profile python --require-checked program.py
+shiba-front --manifest languages/languagex/LanguageX.yaml languages/languagex/example.txt
 ```
 
 The shipped profiles include C23, Pascal (documented scalar subset), and
@@ -33,16 +34,19 @@ language-neutral profile registry owns each native context's provider
 lifetimes and separates syntax, type/binding services, AST contracts,
 diagnostics, repair, macro expansion and frontend IR adapters.
 
-- [Frontend profile SDK, manifests and lifecycle](Core/README.md)
-- [Advanced profiles, first-class stage handoff, typed ASDL and interoperability](Core/ADVANCED-PROFILES.md)
-- [Pipeline API](Core/PIPELINE.md), [optional core provider features](CORE-FEATURES.md), [provider trust policy](PROVIDER-POLICY.md)
-- [Semantic model SDK](Semantic/README.md), [Tourchstone interoperability](Interop/README.md)
-- [C23](Languages/C23/README.md), [Pascal](Languages/Pascal/README.md),
-  [Scheme](Languages/Scheme/README.md), [LanguageX](Languages/LanguageX/README.md)
-- [Parser providers](Providers/README.md) and [ASDL AST contracts](Adapters/ASDL/README.md)
-- [Token macros](Extensions/Macro/README.md), [named DFA lexers](Extensions/Reader/Lexer.md),
-  [compositional ATX](Extensions/ATX/README.md), [PPX](Extensions/PPX/README.md)
-- [Firestone frontend IR](Adapters/Firestone/README.md), [MLVM dialect IR](Adapters/MLVM/README.md)
+- [Frontend profile SDK, manifests and lifecycle](core/README.md)
+- [Advanced profiles, first-class stage handoff, typed ASDL and interoperability](core/ADVANCED-PROFILES.md)
+- [Pipeline API](core/PIPELINE.md), [optional core provider features](CORE-FEATURES.md), [provider trust policy](PROVIDER-POLICY.md)
+- [Semantic model SDK](semantic/README.md), [Tourchstone interoperability](interop/README.md)
+- [C23](languages/c23/README.md), [Python](languages/python/README.md),
+  [TypeScript](languages/typescript/README.md), [Lua](languages/lua/README.md),
+  [Standard ML](languages/standardml/README.md)
+- [Pascal](languages/pascal/README.md), [Scheme](languages/scheme/README.md),
+  [LanguageX](languages/languagex/README.md)
+- [Parser providers](providers/README.md) and [ASDL AST contracts](adapters/asdl/README.md)
+- [Token macros](extensions/macro/README.md), [named DFA lexers](extensions/reader/Lexer.md),
+  [compositional ATX](extensions/atx/README.md), [PPX](extensions/ppx/README.md)
+- [Firestone frontend IR](adapters/firestone/README.md), [MLVM dialect IR](adapters/mlvm/README.md)
 
 CMake consumers may link `Shiba30::frontend` for standard profiles and
 YAML manifests, `Shiba30::sdk` for the core header SDK,

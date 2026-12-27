@@ -152,6 +152,7 @@ struct sh_context {
         sh_pass callback = nullptr;
         void *user = nullptr;
         string engine, source, filename; // set for script stages
+        std::shared_ptr<void> owner; // set for owned native stages
     };
     struct PipelineTrace {
         string name;

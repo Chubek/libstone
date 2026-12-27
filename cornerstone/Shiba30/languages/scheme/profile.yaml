@@ -1,0 +1,7 @@
+version: 1
+language: scheme
+extends: ShibaCore
+preprocessing: none
+semantic: true
+services:
+  parser: scheme.frontend

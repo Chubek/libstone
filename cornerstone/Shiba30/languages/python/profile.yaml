@@ -1,0 +1,11 @@
+version: 1
+language: python
+extends: ShibaCore
+preprocessing: none
+syntax:
+  parser: process
+  executable: parser.py
+semantic:
+  engine: process
+  executable: checker.py
+  enabled: true

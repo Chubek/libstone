@@ -2,6 +2,7 @@
 #include "config.hpp"
 #include "shiba30_features.h"
 #include "shiba30_ir.h"
+#include "pipeline_eqsat.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -231,6 +232,17 @@ int sh_pipeline_add_script(sh_context* c,const char* name,sh_artifact_level leve
         require(string_view(source).size()<=4u*1024u*1024u,"pipeline script exceeds 4 MiB");
         require(!known(*c,name)&&c->pipelineStages.size()<stageLimit,"duplicate pipeline stage or stage limit exceeded");
         c->pipelineStages.emplace(name,sh_context::PipelineStage{name,level,nullptr,nullptr,engine,source,filename&&*filename?filename:name});
+    });
+}
+int sh_pipeline_add_eqsat(sh_context* c,const char* name,sh_artifact_level level,
+                          const sh_eqsat_rule* rules,size_t count) {
+    return configurePipeline(c,[&]{
+        if(!name||!*name)name="eqsat-rewrite";
+        require(validName(name)&&validLevel(level)&&level>=SH_ARTIFACT_PARSED&&level<=SH_ARTIFACT_TRANSFORMED,
+                "Eqsat pipeline stage requires a parsed, analyzed or transformed AST");
+        require(!known(*c,name)&&c->pipelineStages.size()<stageLimit,"duplicate pipeline stage or stage limit exceeded");
+        auto owned=std::make_shared<shiba_eqsat::Rules>(shiba_eqsat::copyRules(rules,count));
+        c->pipelineStages.emplace(name,sh_context::PipelineStage{name,level,shiba_eqsat::run,owned.get(),{},{},{},owned});
     });
 }
 int sh_pipeline_place(sh_context* c,const char* anchor,const char* name,int after) {

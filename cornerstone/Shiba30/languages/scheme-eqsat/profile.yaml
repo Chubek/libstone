@@ -1,0 +1,12 @@
+version: 1
+language: scheme-eqsat
+extends: scheme
+pipeline:
+  stages:
+    - engine: eqsat
+      after: parse
+      rules:
+        - left: {kind: scheme.and, children: [{var: expression}]}
+          right: {var: expression}
+        - left: {kind: scheme.or, children: [{var: expression}]}
+          right: {var: expression}
