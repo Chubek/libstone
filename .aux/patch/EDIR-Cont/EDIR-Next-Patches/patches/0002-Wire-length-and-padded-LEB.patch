@@ -1,0 +1,978 @@
+From 4b29d3f4c1ab62a009e0ab7b575f68b8cb94af8b Mon Sep 17 00:00:00 2001
+From: Libstone EDIR <edir@example.invalid>
+Date: Sun, 27 Dec 2026 15:10:27 +0200
+Subject: [PATCH 2/8] Classify instruction lengths and admit spec-valid padded
+ LEB with exact wire identity
+
+---
+ novostone/EDIR/docs/codec.md                  | 25 ++++-
+ novostone/EDIR/docs/model.md                  | 17 ++++
+ novostone/EDIR/docs/serialization.md          |  9 ++
+ novostone/EDIR/include/edir/model.hpp         | 16 +++-
+ novostone/EDIR/include/edir/profile.hpp       |  1 +
+ novostone/EDIR/profiles/README.md             | 10 +-
+ .../EDIR/profiles/aarch64-mini.edir.json      |  7 ++
+ novostone/EDIR/profiles/ebpf-mini.edir.json   | 47 ++++++++++
+ .../EDIR/profiles/ppc64be-mini.edir.json      |  7 ++
+ novostone/EDIR/profiles/rv64-mini.edir.json   | 67 +++++++++++++
+ novostone/EDIR/profiles/wasm-mini.edir.json   |  4 +
+ novostone/EDIR/src/codec.cpp                  | 40 +++++++-
+ novostone/EDIR/src/model.cpp                  | 90 ++++++++++++++++++
+ novostone/EDIR/src/profile.cpp                |  1 +
+ novostone/EDIR/src/reference.cpp              | 23 ++++-
+ novostone/EDIR/src/serialization.cpp          | 31 +++++-
+ novostone/EDIR/tests/codec.cpp                | 94 ++++++++++++++++++-
+ novostone/EDIR/tests/serialization.cpp        | 23 +++++
+ 18 files changed, 489 insertions(+), 23 deletions(-)
+
+diff --git a/novostone/EDIR/docs/codec.md b/novostone/EDIR/docs/codec.md
+index 496e0b8a8fe830d73f311483e9186f5fa2b6f5eb..97ab6f46d99503520fd9ce20f4ab9aa7ba59e2df 100644
+--- a/novostone/EDIR/docs/codec.md
++++ b/novostone/EDIR/docs/codec.md
+@@ -27,9 +27,14 @@ Implicit constant operands have no slices and consume no bytes.
+ 
+ After the masked prefix, ULEB128 and SLEB128 operands, if any, are written/read
+ in declaration order. The width-dependent byte maximum is ceil(width/7), not an
+-unbounded terminator search. The decoder compares the received representation
+-with its canonical re-encoding, rejecting overlong, overflowing and
+-noncanonical encodings as reserved. All signed/unsigned shifts operate on
++unbounded terminator search. The decoder rejects overflowing and overlong
++values, including nonzero unused unsigned terminal bits or unused signed
++terminal bits inconsistent with sign extension. By default it also compares
++the received bytes with their canonical re-encoding and rejects non-minimal
++representations. Operands marked `LebPolicy::padded` accept legal redundant
++groups (e.g. WebAssembly's `83 00` for unsigned 3); normal encoding still
++emits the shortest sequence. `encode_exact` reproduces the validated padded
++representation. All signed/unsigned shifts operate on
+ unsigned bit patterns, including 64-bit extrema. Fixed fields are validated
+ before tails so a known-invalid field does not cause a spurious request for
+ more input.
+@@ -51,14 +56,24 @@ next candidate. A matching active opaque/external form blocks lower-priority
+ forms because the codec cannot determine its unknown operand constraints or
+ semantics. Inactive modes/features do not block active forms.
+ 
++If the profile declares length classifiers, the decoder first examines their
++common prefix, reports that prefix length when incomplete, then reports the
++exact recognized instruction length when input is truncated. Once complete,
++the form search sees only the declared instruction bytes, not subsequent
++instructions. A recognized unsupported length or unmodeled opcode produces
++`unsupported`; an unmatched classifier produces `invalid`. This is not
++automatic resynchronization: the caller must explicitly decide what to do on
++failure.
++
+ Errors never consume bytes. The statuses distinguish:
+ 
+ - `need_more`: more stream input is necessary; `required` is a lower bound
+   (at least the next byte), not a promise that that much input is sufficient.
+ - `reserved`: a known active prefix matched but operand restrictions or
+-  canonical wire representation were violated.
++  selected wire representation policy were violated.
+ - `unsupported`: a recognized form is unavailable (opaque/external or
+-  inactive architecture configuration). A non-wire-described metadata form
++  inactive architecture configuration), or a declared length has no
++  executable coverage. A non-wire-described metadata form
+   cannot claim arbitrary bytes.
+ - `invalid`: no matching form.
+ - `ambiguous`: multiple valid form identities remain, or an explicit encoding
+diff --git a/novostone/EDIR/docs/model.md b/novostone/EDIR/docs/model.md
+index 4a8f9d72ff53be0873861ffac68a91a55324e5d6..f7f0bd3afd5078e8932d07c5b408c368e9d8a556 100644
+--- a/novostone/EDIR/docs/model.md
++++ b/novostone/EDIR/docs/model.md
+@@ -29,6 +29,10 @@ For a concrete form:
+ * LEB operands have no slices. ULEB is unsigned and SLEB is signed; tails
+   follow the fixed prefix in the declared operand order. The conservative
+   maximum length includes `ceil(width/7)` bytes for each LEB operand.
++  The default `LebPolicy::canonical` rejects non-minimal representations;
++  `LebPolicy::padded` admits legal redundant groups within that width
++  (for example WebAssembly), while preserving exact terminal-bit checks.
++  A non-LEB operand cannot request padding.
+ * Relocations must refer to a nonconstant fixed-bit operand. Their PC-base
+   metadata distinguishes instruction-start and instruction-end computation.
+   EDIR does not by itself resolve or apply linker relocations.
+@@ -39,6 +43,19 @@ retain a known wire prefix (for unsupported recognition) or omit it
+ entirely. In the latter case the form cannot claim any input bytes. Neither
+ is admitted to the built-in encoder.
+ 
++### Declared instruction lengths
++
++A profile may declare up to 256 mutually exclusive `LengthRule` patterns,
++each containing fixed/mask bytes and an instruction length in bytes. Classifiers
++use the same bit coordinates as forms, inspect one common nonempty prefix,
++and require no byte-order-specific host manipulation. A positive length
++cannot be smaller than the classifier prefix. A zero length or a positive
++length exceeding `max_bytes` explicitly recognizes an unsupported family.
++Executable forms must have no variable-length tails and their fixed bits must
++imply a classifier of the exact form length. This prevents a form from
++claiming bytes outside the declared boundary. Classifiers are optional;
++profiles with none retain legacy prefix-driven interpretation.
++
+ ## Raw and logical data
+ 
+ Raw widths are 1–64 bits. Logical values use `uint64_t` as a bit-preserving
+diff --git a/novostone/EDIR/docs/serialization.md b/novostone/EDIR/docs/serialization.md
+index b1af347dcd8ba552a01704235a90693a23382334..b1262d2ca00acb7452220205b953c64b643ede24 100644
+--- a/novostone/EDIR/docs/serialization.md
++++ b/novostone/EDIR/docs/serialization.md
+@@ -73,6 +73,7 @@ sorts object keys lexicographically.
+ | default_features | feature-name array |
+ | registers | Register object array |
+ | forms **R** | Form object array |
++| length_rules | LengthRule array; default empty |
+ 
+ | Feature / Register fields | Type |
+ |---|---|
+@@ -100,6 +101,7 @@ sorts object keys lexicographically.
+ | name **R** | string |
+ | kind | reg, immediate, relative, memory_component, selector; default immediate |
+ | encoding | bits, uleb, sleb; default bits |
++| leb_policy | canonical, padded; default canonical (LEB only) |
+ | width **R** | uint8, model requires 1..64 |
+ | is_signed | Boolean, default false |
+ | scale | uint64 decimal string or integer, default 1 |
+@@ -109,6 +111,13 @@ sorts object keys lexicographically.
+ | register_bank | string |
+ | relocation | Relocation object or null |
+ 
++LengthRule fields are all required: `fixed` and `mask` hexadecimal strings,
++and `length` (uint16, zero declares unsupported). Rules are optional; the
++canonical writer omits an empty `length_rules` array and default
++`leb_policy: canonical` to preserve byte-for-byte legacy interchange.
++A profile overlay may replace the whole classifier array with `length_rules`;
++absence inherits its base, and an explicitly empty array removes the rules.
++
+ Slice fields are all required: `wire_bit` (uint16), `width` and
+ `value_bit` (uint8). The coordinate convention is **wire bit 0 = least
+ significant bit of the first byte**, even for big-endian architectures.
+diff --git a/novostone/EDIR/include/edir/model.hpp b/novostone/EDIR/include/edir/model.hpp
+index c42b4f273dadade1c278aab8d11d192c32b1a8d0..5831bbabeef3ea7ed8357e3a9bc47a73cfc05da1 100644
+--- a/novostone/EDIR/include/edir/model.hpp
++++ b/novostone/EDIR/include/edir/model.hpp
+@@ -15,6 +15,7 @@ inline constexpr std::size_t max_instruction_bytes=256;
+ enum class ByteOrder { little, big };
+ enum class OperandKind { reg, immediate, relative, memory_component, selector };
+ enum class OperandEncoding { bits, uleb, sleb };
++enum class LebPolicy { canonical, padded };
+ enum class Availability { codec, external, metadata_only };
+ enum class Status { ok, need_more, invalid, unsupported, ambiguous, reserved, limit, bad_profile, bad_operands, not_found };
+ std::string_view status_name(Status) noexcept;
+@@ -61,6 +62,9 @@ struct Operand {
+     std::vector<std::uint64_t> allowed, excluded;
+     std::string register_bank;
+     std::optional<Relocation> relocation;
++    // Padded LEB accepts redundant groups within the declared width.
++    // Canonical encoding always emits the shortest representation.
++    LebPolicy leb_policy=LebPolicy::canonical;
+     bool operator==(const Operand&) const=default;
+ };
+ struct Form {
+@@ -70,7 +74,7 @@ struct Form {
+     Bytes fixed, mask;
+     std::vector<Operand> operands;
+     // LEB operands have no slices; append after the fixed prefix in the
+-    // order they appear in operands. Noncanonical LEB is reserved.
++    // order they appear in operands. Each LEB policy controls decoding.
+     std::vector<std::string> modes, requires_features, excludes_features;
+     std::int32_t priority=0; // explicit decode precedence, larger first
+     std::int32_t canonical_rank=0; // smaller chosen first for mnemonic encode
+@@ -81,6 +85,15 @@ struct Form {
+     std::string external_codec, unavailable_reason;
+     bool operator==(const Form&) const=default;
+ };
++// Optional profile-wide, mutually exclusive wire-prefix classifiers.
++// All rules must inspect the same nonzero number of bytes. A zero length
++// declares an unsupported encoding family; positive lengths greater than
++// the profile's max_bytes are recognized but unsupported.
++struct LengthRule {
++    Bytes fixed, mask;
++    std::uint16_t length=0;
++    bool operator==(const LengthRule&) const=default;
++};
+ struct Profile {
+     std::uint32_t version=schema_version;
+     std::string name, architecture;
+@@ -92,6 +105,7 @@ struct Profile {
+     std::vector<std::string> default_features;
+     std::vector<Register> registers;
+     std::vector<Form> forms;
++    std::vector<LengthRule> length_rules;
+     bool operator==(const Profile&) const=default;
+ };
+ struct Context {
+diff --git a/novostone/EDIR/include/edir/profile.hpp b/novostone/EDIR/include/edir/profile.hpp
+index 67cfdb9aaa0e226c71105829af2a962429b5a5e9..e7cb229df8e90908821057718a8a606cdd7a3ba2 100644
+--- a/novostone/EDIR/include/edir/profile.hpp
++++ b/novostone/EDIR/include/edir/profile.hpp
+@@ -24,6 +24,7 @@ struct ProfileOverlay {
+     std::vector<RegisterKey> remove_registers;
+     std::vector<Form> add_forms,replace_forms;
+     std::vector<std::string> remove_forms;
++    std::optional<std::vector<LengthRule>> length_rules;
+     bool operator==(const ProfileOverlay&) const=default;
+ };
+ Profile derive_profile(const Profile& base,const ProfileOverlay& patch);
+diff --git a/novostone/EDIR/profiles/README.md b/novostone/EDIR/profiles/README.md
+index 58623643da692c3754bdab859f8ab59fbb4ffec7..3cf630c2754e2cf7e7f4e7512218025019ca0852 100644
+--- a/novostone/EDIR/profiles/README.md
++++ b/novostone/EDIR/profiles/README.md
+@@ -5,12 +5,12 @@ These JSON profiles are generated from the C++ builders in
+ examples for consumers; the runtime does not special-case these profile
+ names. Use `edir-reference --list` to enumerate them.
+ 
+-- `rv64-mini`: fixed RV64I add/sub/addi/beq plus C.NOP/C.ADDI; scattered signed branch field.
+-- `aarch64-mini`: add shifted-register with shift amount zero, B, RET, NOP.
++- `rv64-mini`: fixed RV64I add/sub/addi/beq plus C.NOP/C.ADDI; scattered signed branch field and explicit standard parcel length classification.
++- `aarch64-mini`: add shifted-register with shift amount zero, B, RET, NOP; fixed four-byte classification.
+ - `x86-64-mini`: register-only REX.W ADD, MOVABS integer immediate, short and near jump, NOP, RET.
+-- `wasm-mini`: signed integer constants, ULEB indices/branch depths, ADD and END instruction fragments.
+-- `ebpf-mini`: register ADD64, two-slot LDDW and EXIT.
+-- `ppc64be-mini`: big-endian ADDI and BLR.
++- `wasm-mini`: signed integer constants, ULEB indices/branch depths, ADD and END; accepts spec-valid LEB padding while emitting minimal canonical bytes.
++- `ebpf-mini`: register ADD64, two-slot LDDW and EXIT; classify single-slot and two-slot instructions.
++- `ppc64be-mini`: big-endian ADDI and BLR; fixed four-byte classification.
+ 
+ A profile lists only the concrete instruction forms that it specifies.
+ The Wasm profile does not construct or validate an entire Wasm module.
+diff --git a/novostone/EDIR/profiles/aarch64-mini.edir.json b/novostone/EDIR/profiles/aarch64-mini.edir.json
+index 148f8030e195d8a60ed8888ca22060218e97f790..3aea1b83caba390aa3b47f368f0736f1806bc900 100644
+--- a/novostone/EDIR/profiles/aarch64-mini.edir.json
++++ b/novostone/EDIR/profiles/aarch64-mini.edir.json
+@@ -196,6 +196,13 @@
+       "unavailable_reason": ""
+     }
+   ],
++  "length_rules": [
++    {
++      "fixed": "00",
++      "length": 4,
++      "mask": "00"
++    }
++  ],
+   "max_bytes": 4,
+   "modes": [
+     "a64"
+diff --git a/novostone/EDIR/profiles/ebpf-mini.edir.json b/novostone/EDIR/profiles/ebpf-mini.edir.json
+index 5c86706b1548c95618ea6f780582cb3a8cff4962..1a564ab325534f99812aa2f76658889cecd84023 100644
+--- a/novostone/EDIR/profiles/ebpf-mini.edir.json
++++ b/novostone/EDIR/profiles/ebpf-mini.edir.json
+@@ -156,6 +156,53 @@
+       "unavailable_reason": ""
+     }
+   ],
++  "length_rules": [
++    {
++      "fixed": "18",
++      "length": 16,
++      "mask": "ff"
++    },
++    {
++      "fixed": "19",
++      "length": 8,
++      "mask": "ff"
++    },
++    {
++      "fixed": "1a",
++      "length": 8,
++      "mask": "fe"
++    },
++    {
++      "fixed": "1c",
++      "length": 8,
++      "mask": "fc"
++    },
++    {
++      "fixed": "10",
++      "length": 8,
++      "mask": "f8"
++    },
++    {
++      "fixed": "00",
++      "length": 8,
++      "mask": "f0"
++    },
++    {
++      "fixed": "20",
++      "length": 8,
++      "mask": "e0"
++    },
++    {
++      "fixed": "40",
++      "length": 8,
++      "mask": "c0"
++    },
++    {
++      "fixed": "80",
++      "length": 8,
++      "mask": "80"
++    }
++  ],
+   "max_bytes": 16,
+   "modes": [
+     "little"
+diff --git a/novostone/EDIR/profiles/ppc64be-mini.edir.json b/novostone/EDIR/profiles/ppc64be-mini.edir.json
+index 6da74fb8c37fd5044aefc4ac3ddb287bcf02835f..5e10ac72bdf0e7f943282eeb65d93ada79a59f62 100644
+--- a/novostone/EDIR/profiles/ppc64be-mini.edir.json
++++ b/novostone/EDIR/profiles/ppc64be-mini.edir.json
+@@ -115,6 +115,13 @@
+       "unavailable_reason": ""
+     }
+   ],
++  "length_rules": [
++    {
++      "fixed": "00",
++      "length": 4,
++      "mask": "00"
++    }
++  ],
+   "max_bytes": 4,
+   "modes": [
+     "ppc64"
+diff --git a/novostone/EDIR/profiles/rv64-mini.edir.json b/novostone/EDIR/profiles/rv64-mini.edir.json
+index 09e76e6ad2307bb72f2606161f55605f0dace85c..e0484e2ee8de3e20fc7fd2ad5bf47943236f7271 100644
+--- a/novostone/EDIR/profiles/rv64-mini.edir.json
++++ b/novostone/EDIR/profiles/rv64-mini.edir.json
+@@ -470,6 +470,73 @@
+       "unavailable_reason": ""
+     }
+   ],
++  "length_rules": [
++    {
++      "fixed": "0000",
++      "length": 2,
++      "mask": "0300"
++    },
++    {
++      "fixed": "0100",
++      "length": 2,
++      "mask": "0300"
++    },
++    {
++      "fixed": "0200",
++      "length": 2,
++      "mask": "0300"
++    },
++    {
++      "fixed": "0300",
++      "length": 4,
++      "mask": "1f00"
++    },
++    {
++      "fixed": "0700",
++      "length": 4,
++      "mask": "1f00"
++    },
++    {
++      "fixed": "0b00",
++      "length": 4,
++      "mask": "1f00"
++    },
++    {
++      "fixed": "0f00",
++      "length": 4,
++      "mask": "1f00"
++    },
++    {
++      "fixed": "1300",
++      "length": 4,
++      "mask": "1f00"
++    },
++    {
++      "fixed": "1700",
++      "length": 4,
++      "mask": "1f00"
++    },
++    {
++      "fixed": "1b00",
++      "length": 4,
++      "mask": "1f00"
++    },
++    {
++      "fixed": "1f00",
++      "length": 6,
++      "mask": "3f00"
++    },
++    {
++      "fixed": "3f00",
++      "length": 8,
++      "mask": "7f00"
++    },
++    {
++      "fixed": "7f00",
++      "length": 0,
++      "mask": "7f00"
++    }
++  ],
+   "max_bytes": 4,
+   "modes": [
+     "rv64"
+diff --git a/novostone/EDIR/profiles/wasm-mini.edir.json b/novostone/EDIR/profiles/wasm-mini.edir.json
+index 396b2b4de7543f0e8d50b5399737387c2a04dae3..6da000a7931bd364178640b2ef8f169b8b0432e6 100644
+--- a/novostone/EDIR/profiles/wasm-mini.edir.json
++++ b/novostone/EDIR/profiles/wasm-mini.edir.json
+@@ -25,6 +25,7 @@
+           "excluded": [],
+           "is_signed": true,
+           "kind": "immediate",
++          "leb_policy": "padded",
+           "name": "value",
+           "register_bank": "",
+           "relocation": null,
+@@ -59,6 +60,7 @@
+           "excluded": [],
+           "is_signed": true,
+           "kind": "immediate",
++          "leb_policy": "padded",
+           "name": "value",
+           "register_bank": "",
+           "relocation": null,
+@@ -93,6 +95,7 @@
+           "excluded": [],
+           "is_signed": false,
+           "kind": "immediate",
++          "leb_policy": "padded",
+           "name": "index",
+           "register_bank": "",
+           "relocation": null,
+@@ -127,6 +130,7 @@
+           "excluded": [],
+           "is_signed": false,
+           "kind": "immediate",
++          "leb_policy": "padded",
+           "name": "depth",
+           "register_bank": "",
+           "relocation": null,
+diff --git a/novostone/EDIR/src/codec.cpp b/novostone/EDIR/src/codec.cpp
+index 11f42c5bc24ba3c979e33e567488a294084aecfe..1c9002fb53476101c527a0064ab72283a7b6b546 100644
+--- a/novostone/EDIR/src/codec.cpp
++++ b/novostone/EDIR/src/codec.cpp
+@@ -66,16 +66,24 @@ LEB get_leb(std::span<const std::uint8_t> in,std::size_t start,
+         const auto byte=in[pos];
+         const unsigned shift=i*7;
+         const unsigned take=std::min<unsigned>(7,op.width-shift);
+-        // Final byte may contain fewer than 7 raw bits. Its unused
+-        // payload bits are verified by canonical re-encoding below.
++        // At the width-limited final group, unused payload bits must
++        // be zero for ULEB or the sign extension of the last value bit
++        // for SLEB, even when padded encodings are permitted.
+         raw |= (static_cast<std::uint64_t>(byte & 0x7f) & low_mask(take)) << shift;
+         if(!(byte & 0x80)) {
++            const auto payload=static_cast<unsigned>(byte&0x7f);
++            const auto unused=static_cast<unsigned>(0x7f & ~low_mask(take));
++            const bool negative=op.encoding==OperandEncoding::sleb &&
++                                (payload&(1u<<(take-1)));
++            if((payload&unused)!=(negative?unused:0u))
++                return {Status::reserved,0,pos+1,0};
+             const unsigned total=shift+take;
+             if(op.encoding==OperandEncoding::sleb && (byte & 0x40) && total<op.width)
+                 raw |= low_mask(op.width) ^ low_mask(total);
+             std::array<std::uint8_t,10> canonical{};
+             const auto count=put_leb(canonical,op,raw);
+-            if(count!=i+1 || !std::equal(canonical.begin(),canonical.begin()+count,in.begin()+start))
++            if(op.leb_policy==LebPolicy::canonical &&
++               (count!=i+1 || !std::equal(canonical.begin(),canonical.begin()+count,in.begin()+start)))
+                 return {Status::reserved,0,pos+1,0};
+             return {Status::ok,raw,pos+1,0};
+         }
+@@ -264,6 +272,27 @@ const Context& Codec::context() const noexcept {return impl_->context;}
+ 
+ DecodeResult Codec::decode(std::span<const std::uint8_t> bytes) const {
+     const auto& p=profile();
++    bool classified=false;
++    if(!p.length_rules.empty()) {
++        const auto prefix=p.length_rules.front().fixed.size();
++        const LengthRule* matched=nullptr;
++        for(const auto& rule:p.length_rules) {
++            bool matches=true;
++            for(std::size_t i=0;i<std::min(prefix,bytes.size());++i)
++                if((bytes[i]&rule.mask[i])!=rule.fixed[i]){matches=false;break;}
++            if(matches){matched=&rule;break;}
++        }
++        if(!matched)
++            return decode_failure(Status::invalid,"unclassified instruction prefix");
++        if(bytes.size()<prefix)
++            return decode_failure(Status::need_more,"incomplete instruction length prefix",prefix);
++        if(!matched->length || matched->length>p.max_bytes)
++            return decode_failure(Status::unsupported,"recognized unsupported instruction length");
++        if(bytes.size()<matched->length)
++            return decode_failure(Status::need_more,"incomplete classified instruction",matched->length);
++        bytes=bytes.first(matched->length);
++        classified=true;
++    }
+     if(bytes.empty()) {
+         if(!impl_->unselected_prefixes.empty())
+             return decode_failure(Status::need_more,"at least one opcode byte required",1);
+@@ -286,6 +315,9 @@ DecodeResult Codec::decode(std::span<const std::uint8_t> bytes) const {
+         std::string opaque_message;
+         for(auto i=first;i<last;++i) {
+             const auto& form=p.forms[candidates[i]];
++            // The profile defines the complete instruction boundary;
++            // unrelated longer opaque patterns cannot borrow following bytes.
++            if(classified && form.fixed.size()>bytes.size())continue;
+             std::size_t inspected=0;
+             const bool applicable=active(form,context());
+             const bool matching=prefix_matches(form,bytes,inspected);
+@@ -353,6 +385,8 @@ DecodeResult Codec::decode(std::span<const std::uint8_t> bytes) const {
+     if(!unsupported_message.empty())return decode_failure(Status::unsupported,std::move(unsupported_message));
+     if(unsupported_required)
+         return decode_failure(Status::need_more,"incomplete unavailable form prefix",unsupported_required);
++    if(classified)
++        return decode_failure(Status::unsupported,"recognized instruction length but no matching form");
+     return decode_failure(Status::invalid,"no matching instruction");
+ }
+ 
+diff --git a/novostone/EDIR/src/model.cpp b/novostone/EDIR/src/model.cpp
+index 91b6ff94cff120bec8e97ed617f3d2d3a5754c33..06d95cb9193b10e07af7ae273880adafe6d9a08e 100644
+--- a/novostone/EDIR/src/model.cpp
++++ b/novostone/EDIR/src/model.cpp
+@@ -88,6 +88,10 @@ bool valid_availability(Availability availability) noexcept {
+ bool operand_shape(const Operand& op) noexcept {
+     if (!valid_kind(op.kind) || !valid_encoding(op.encoding) ||
+         op.width == 0 || op.width > 64 || op.scale == 0) return false;
++    if (op.leb_policy!=LebPolicy::canonical && op.leb_policy!=LebPolicy::padded)
++        return false;
++    if (op.encoding==OperandEncoding::bits && op.leb_policy!=LebPolicy::canonical)
++        return false;
+     if ((op.encoding == OperandEncoding::uleb && op.is_signed) ||
+         (op.encoding == OperandEncoding::sleb && !op.is_signed)) return false;
+     if (op.kind == OperandKind::reg && op.register_bank.empty()) return false;
+@@ -327,6 +331,40 @@ bool finite_domain_disjoint(const Profile& p, const Operand& a,
+     return false;
+ }
+ 
++// Project another form's fixed wire bits into this operand's raw value.
++// A finite allowed domain (or a fully fixed raw value) can prove that no
++// admissible operand matches those bits even when the slice layouts differ.
++bool fixed_domain_disjoint(const Profile& p,const Operand& op,const Form& other) noexcept {
++    if(op.encoding!=OperandEncoding::bits || op.width==0 || op.width>64 ||
++       op.slices.empty() || other.fixed.size()!=other.mask.size())return false;
++    std::uint64_t raw_mask=0,raw_fixed=0;
++    for(const auto& slice:op.slices){
++        if(!slice.width || slice.value_bit+slice.width>op.width)return false;
++        for(unsigned bit=0;bit<slice.width;++bit){
++            const auto wire=static_cast<unsigned>(slice.wire_bit)+bit;
++            if(wire/8>=other.mask.size())continue;
++            const auto flag=1u<<(wire%8);
++            if(!(other.mask[wire/8]&flag))continue;
++            const auto raw_flag=std::uint64_t{1}<<(slice.value_bit+bit);
++            raw_mask|=raw_flag;
++            if(other.fixed[wire/8]&flag)raw_fixed|=raw_flag;
++        }
++    }
++    if(!raw_mask)return false;
++    if(raw_mask==low_mask(op.width)){
++        std::uint64_t logical{};
++        return !unpack_operand(p,op,raw_fixed,logical);
++    }
++    auto matches=[&](std::uint64_t logical){
++        std::uint64_t raw{};
++        return pack_operand(p,op,logical,raw) && (raw&raw_mask)==raw_fixed;
++    };
++    if(op.constant)return !matches(*op.constant);
++    if(!op.allowed.empty() && op.allowed.size()<=256)
++        return std::none_of(op.allowed.begin(),op.allowed.end(),matches);
++    return false;
++}
++
+ bool context_disjoint(const Profile& profile,const Form& a,const Form& b,
+                       const FeatureGraph* graph=nullptr) {
+     if (!a.modes.empty() && !b.modes.empty() &&
+@@ -493,6 +531,8 @@ bool overlap_impl(const Profile& p,const Form& a,const Form& b,
+         if(a.availability==Availability::codec && b.availability==Availability::codec &&
+            a.operands.size()<=operands_per_form && b.operands.size()<=operands_per_form &&
+            a.operands.size()*b.operands.size()<=1024) {
++            for(const auto& ao:a.operands)if(fixed_domain_disjoint(p,ao,b))return false;
++            for(const auto& bo:b.operands)if(fixed_domain_disjoint(p,bo,a))return false;
+             for(const auto& ao:a.operands) for(const auto& bo:b.operands) {
+                 if(finite_domain_disjoint(p,ao,bo) || finite_domain_disjoint(p,bo,ao))
+                     return false;
+@@ -525,6 +565,41 @@ Validation validate(const Profile& p) {
+         return v.finish();
+     }
+ 
++    // Rules are kept deliberately bounded: validation compares each rule
++    // pair and each fixed form against these portable prefix predicates.
++    if(p.length_rules.size()>256) {
++        v.add("model.limit","profile","too many instruction length classifiers");
++        return v.finish();
++    }
++    const auto rule_width=p.length_rules.empty()?0:p.length_rules.front().fixed.size();
++    bool rules_valid=true;
++    for(std::size_t i=0;i<p.length_rules.size();++i) {
++        const auto& r=p.length_rules[i];
++        if(!rule_width || rule_width>p.max_bytes || r.fixed.size()!=rule_width ||
++           r.mask.size()!=rule_width || (r.length && r.length<rule_width)) {
++            v.add("length.pattern","profile","length classifier has inconsistent prefix or length");
++            rules_valid=false;
++            continue;
++        }
++        for(std::size_t k=0;k<rule_width;++k)
++            if(r.fixed[k]&~r.mask[k]) {
++                v.add("length.pattern","profile","classifier fixed bits outside mask");
++                rules_valid=false;
++                break;
++            }
++        for(std::size_t j=0;j<i;++j) {
++            const auto& q=p.length_rules[j];
++            if(q.fixed.size()!=rule_width || q.mask.size()!=rule_width)continue;
++            bool overlaps=true;
++            for(std::size_t k=0;k<rule_width;++k)
++                if((q.fixed[k]^r.fixed[k])&q.mask[k]&r.mask[k])overlaps=false;
++            if(overlaps) {
++                v.add("length.overlap","profile","instruction length classifiers overlap");
++                rules_valid=false;
++            }
++        }
++    }
++
+     std::set<std::string_view,std::less<>> modes, features;
+     for(const auto& m:p.modes)
+         v.check(token(m)&&modes.emplace(m).second,"mode.name",m,"invalid or duplicate machine mode");
+@@ -625,6 +700,21 @@ Validation validate(const Profile& p) {
+                         "fixed bits outside mask");
+         }
+ 
++        if(codec && shape_ok && rules_valid && !p.length_rules.empty()) {
++            bool classified=false;
++            if(f.fixed.size()>=rule_width && maximum_length(f)==f.fixed.size())
++                for(const auto& r:p.length_rules) {
++                    if(r.length!=f.fixed.size())continue;
++                    bool implies=true;
++                    for(std::size_t k=0;k<rule_width;++k)
++                        if((f.mask[k]&r.mask[k])!=r.mask[k] ||
++                           (f.fixed[k]&r.mask[k])!=r.fixed[k])implies=false;
++                    if(implies)classified=true;
++                }
++            v.check(classified,"form.length_rule",f.id,
++                    "executable form must imply a classifier of its exact fixed length");
++        }
++
+         if(f.modes.size()>mode_limit || f.requires_features.size()>feature_limit ||
+            f.excludes_features.size()>feature_limit || f.effects.size()>domain_budget-values_seen) {
+             v.add("model.limit",f.id,"form metadata exceeds model limits");
+diff --git a/novostone/EDIR/src/profile.cpp b/novostone/EDIR/src/profile.cpp
+index d3120fcbda0481536928cea1dd796e6c4f1d933d..acc7275c3ab46fb5d5308c67eed9216ebbb2e014 100644
+--- a/novostone/EDIR/src/profile.cpp
++++ b/novostone/EDIR/src/profile.cpp
+@@ -59,6 +59,7 @@ Profile derive_profile(const Profile& base,const ProfileOverlay& patch) {
+     if(patch.max_bytes)result.max_bytes=*patch.max_bytes;
+     if(patch.default_mode)result.default_mode=*patch.default_mode;
+     if(patch.default_features)result.default_features=*patch.default_features;
++    if(patch.length_rules)result.length_rules=*patch.length_rules;
+     auto str=[](const std::string& r){return r;};
+     edit(result.modes,patch.add_modes,{},patch.remove_modes,str,str,"mode");
+     edit(result.features,patch.add_features,patch.replace_features,patch.remove_features,
+diff --git a/novostone/EDIR/src/reference.cpp b/novostone/EDIR/src/reference.cpp
+index d2163092d9dd4dafcd1661f96e785b0de2b6cd5d..86c61e61bb07e0eb6305e2822e9880f6c504e5c6 100644
+--- a/novostone/EDIR/src/reference.cpp
++++ b/novostone/EDIR/src/reference.cpp
+@@ -41,6 +41,13 @@ void regs(Profile& p,unsigned count,unsigned bits,std::string prefix,std::string
+ Profile rv(){
+     auto p=base("rv64-mini","riscv64","rv64",4);regs(p,32,64,"x");
+     p.features={{"i",{},{}},{"c",{"i"},{}}};p.default_features={"i","c"};
++    // RISC-V parcel length is independent of instruction availability.
++    // 48/64-bit and >=80-bit families are recognized but not implemented.
++    for(std::uint8_t v:{0,1,2})p.length_rules.push_back({{v,0},{3,0},2});
++    for(std::uint8_t v:{3,7,11,15,19,23,27})p.length_rules.push_back({{v,0},{0x1f,0},4});
++    p.length_rules.push_back({{0x1f,0},{0x3f,0},6});
++    p.length_rules.push_back({{0x3f,0},{0x7f,0},8});
++    p.length_rules.push_back({{0x7f,0},{0x7f,0},0});
+     for(auto op:{"add","sub"}){
+         auto rd=reg("rd",5),rs1=reg("rs1",5),rs2=reg("rs2",5);
+         slice(rd,7,5);slice(rs1,15,5);slice(rs2,20,5);
+@@ -60,6 +67,7 @@ Profile rv(){
+ }
+ Profile a64(){
+     auto p=base("aarch64-mini","aarch64","a64",4);regs(p,31,64,"x");
++    p.length_rules.push_back({{0},{0},4});
+     p.registers.push_back({"xzr","gpr",31,64,{}});
+     auto d=reg("rd",5),n=reg("rn",5),m=reg("rm",5);slice(d,0,5);slice(n,5,5);slice(m,16,5);
+     auto add=word_form("a64.add.x","add",0x8b000000,0xffe0fc00,4,p.byte_order,{d,n,m});add.syntax="add {rd}, {rn}, {rm}";add.effects={"register-write"};p.forms.push_back(std::move(add));
+@@ -91,19 +99,27 @@ Profile x86(){
+ Profile wasm(){
+     auto p=base("wasm-mini","wasm","wasm",16);
+     for(auto [code,bits]:std::vector<std::pair<unsigned,unsigned>>{{0x41,32},{0x42,64}}){
+-        auto val=imm("value",bits,true);val.encoding=OperandEncoding::sleb;
++        auto val=imm("value",bits,true);val.encoding=OperandEncoding::sleb;val.leb_policy=LebPolicy::padded;
+         auto nm=bits==32?"i32.const":"i64.const";
+         p.forms.push_back(form(std::string("wasm.")+nm,nm,{static_cast<uint8_t>(code)},{0xff},{val}));
+     }
+-    auto local=imm("index",32);local.encoding=OperandEncoding::uleb;
++    auto local=imm("index",32);local.encoding=OperandEncoding::uleb;local.leb_policy=LebPolicy::padded;
+     p.forms.push_back(form("wasm.local.get","local.get",{0x20},{0xff},{local}));
+-    auto label=imm("depth",32);label.encoding=OperandEncoding::uleb;
++    auto label=imm("depth",32);label.encoding=OperandEncoding::uleb;label.leb_policy=LebPolicy::padded;
+     p.forms.push_back(form("wasm.br","br",{0x0c},{0xff},{label}));
+     p.forms.push_back(form("wasm.i32.add","i32.add",{0x6a},{0xff}));
+     p.forms.push_back(form("wasm.end","end",{0x0b},{0xff}));return p;
+ }
+ Profile bpf(){
+     auto p=base("ebpf-mini","ebpf","little",16);regs(p,11,64,"r");
++    // LDDW has two fixed-size instruction slots. All other first-byte
++    // patterns are disjointly partitioned into the single-slot family.
++    p.length_rules.push_back({{0x18},{0xff},16});
++    for(unsigned bit=0;bit<8;++bit){
++        const auto mask=static_cast<uint8_t>(0xffu<<bit);
++        const auto value=static_cast<uint8_t>((0x18u^(1u<<bit))&mask);
++        p.length_rules.push_back({{value},{mask},8});
++    }
+     auto d=reg("dst",4),s=reg("src",4);d.excluded={10};slice(d,8,4);slice(s,12,4);
+     p.forms.push_back(form("bpf.add64.x","add64",{0x0f,0,0,0,0,0,0,0},{0xff,0,0xff,0xff,0xff,0xff,0xff,0xff},{d,s}));
+     auto r=reg("dst",4);r.excluded={10};slice(r,8,4);auto value=imm("imm64",64);slice(value,32,32);slice(value,96,32,32);
+@@ -115,6 +131,7 @@ Profile bpf(){
+ }
+ Profile ppc(){
+     auto p=base("ppc64be-mini","powerpc64","ppc64",4,ByteOrder::big);regs(p,32,64,"r");
++    p.length_rules.push_back({{0},{0},4});
+     auto d=reg("rt",5),a=reg("ra",5),i=imm("imm",16,true);
+     field(d,21,5,0,4,p.byte_order);field(a,16,5,0,4,p.byte_order);field(i,0,16,0,4,p.byte_order);
+     p.forms.push_back(word_form("ppc.addi","addi",0x38000000,0xfc000000,4,p.byte_order,{d,a,i}));
+diff --git a/novostone/EDIR/src/serialization.cpp b/novostone/EDIR/src/serialization.cpp
+index 594836e2a3443d63ea78a9f5135c1e04ddac4190..23ebc69665f066664bc8c8ee944e7f739495e9f7 100644
+--- a/novostone/EDIR/src/serialization.cpp
++++ b/novostone/EDIR/src/serialization.cpp
+@@ -250,11 +250,14 @@ J write_relocation(const Relocation& v) {
+ }
+ Operand read_operand(const J& j,std::string_view p) {
+     keys(j,p,{"name","kind","encoding","width","is_signed","scale","slices","constant",
+-        "allowed","excluded","register_bank","relocation"});
++        "allowed","excluded","register_bank","relocation","leb_policy"});
+     Operand o;
+     o.name=text(required(j,p,"name"),path_of(p,"name"));
+     o.kind=value_or(j,p,"kind",o.kind,operand_kind);
+     o.encoding=value_or(j,p,"encoding",o.encoding,operand_encoding);
++    if(j.contains("leb_policy"))
++        o.leb_policy=string_enum<LebPolicy>(j.at("leb_policy"),path_of(p,"leb_policy"),
++                    {{"canonical",LebPolicy::canonical},{"padded",LebPolicy::padded}});
+     o.width=small_unsigned<std::uint8_t>(required(j,p,"width"),path_of(p,"width"));
+     o.is_signed=value_or(j,p,"is_signed",o.is_signed,flag);
+     o.scale=value_or(j,p,"scale",o.scale,unsigned_number);
+@@ -269,11 +272,14 @@ Operand read_operand(const J& j,std::string_view p) {
+     return o;
+ }
+ J write_operand(const Operand& o) {
+-    return {{"name",o.name},{"kind",kind_name(o.kind)},{"encoding",encoding_name(o.encoding)},
++    J j= {{"name",o.name},{"kind",kind_name(o.kind)},{"encoding",encoding_name(o.encoding)},
+         {"width",o.width},{"is_signed",o.is_signed},{"scale",wide(o.scale)},
+         {"slices",write_array(o.slices,write_slice)},{"constant",o.constant?wide(*o.constant):J(nullptr)},
+         {"allowed",write_array(o.allowed,wide)},{"excluded",write_array(o.excluded,wide)},
+         {"register_bank",o.register_bank},{"relocation",o.relocation?write_relocation(*o.relocation):J(nullptr)}};
++    if(o.leb_policy==LebPolicy::padded)j["leb_policy"]="padded";
++    else if(o.leb_policy!=LebPolicy::canonical)error("operand.leb_policy","unknown enum value");
++    return j;
+ }
+ Form read_form(const J& j,std::string_view p) {
+     keys(j,p,{"id","mnemonic","fixed","mask","operands","modes","requires_features","excludes_features",
+@@ -312,10 +318,19 @@ J write_form(const Form& f) {
+         {"availability",availability_name(f.availability)},{"external_codec",f.external_codec},
+         {"unavailable_reason",f.unavailable_reason}};
+ }
++LengthRule read_length_rule(const J& j,std::string_view p) {
++    keys(j,p,{"fixed","mask","length"});
++    return {bytes(required(j,p,"fixed"),path_of(p,"fixed")),
++            bytes(required(j,p,"mask"),path_of(p,"mask")),
++            small_unsigned<std::uint16_t>(required(j,p,"length"),path_of(p,"length"))};
++}
++J write_length_rule(const LengthRule& r) {
++    return {{"fixed",hex(r.fixed)},{"mask",hex(r.mask)},{"length",r.length}};
++}
+ Profile read_profile(const J& j) {
+     constexpr std::string_view p="profile";
+     keys(j,p,{"version","name","architecture","byte_order","max_bytes","modes","default_mode",
+-        "features","default_features","registers","forms"});
++        "features","default_features","registers","forms","length_rules"});
+     Profile v;
+     v.version=small_unsigned<std::uint32_t>(required(j,p,"version"),"profile.version");
+     if(v.version!=schema_version)error("profile.version","unsupported schema version");
+@@ -329,14 +344,17 @@ Profile read_profile(const J& j) {
+     v.default_features=array_or<std::string>(j,p,"default_features",text);
+     v.registers=array_or<Register>(j,p,"registers",read_register);
+     v.forms=array<Form>(required(j,p,"forms"),"profile.forms",read_form);
++    v.length_rules=array_or<LengthRule>(j,p,"length_rules",read_length_rule);
+     return v;
+ }
+ J write_profile(const Profile& v) {
+-    return {{"version",v.version},{"name",v.name},{"architecture",v.architecture},
++    J j= {{"version",v.version},{"name",v.name},{"architecture",v.architecture},
+         {"byte_order",byte_order_name(v.byte_order)},{"max_bytes",v.max_bytes},{"modes",v.modes},
+         {"default_mode",v.default_mode},{"features",write_array(v.features,write_feature)},
+         {"default_features",v.default_features},{"registers",write_array(v.registers,write_register)},
+         {"forms",write_array(v.forms,write_form)}};
++    if(!v.length_rules.empty())j["length_rules"]=write_array(v.length_rules,write_length_rule);
++    return j;
+ }
+ void validated(const Profile& p) {
+     auto v=validate(p);
+@@ -360,7 +378,7 @@ ProfileOverlay read_overlay(const J& j) {
+     constexpr std::string_view p="overlay";
+     keys(j,p,{"version","name","max_bytes","default_mode","default_features","add_modes","remove_modes",
+        "add_features","replace_features","remove_features","add_registers","replace_registers","remove_registers",
+-       "add_forms","replace_forms","remove_forms"});
++       "add_forms","replace_forms","remove_forms","length_rules"});
+     ProfileOverlay o;
+     o.version=small_unsigned<std::uint32_t>(required(j,p,"version"),"overlay.version");
+     if(o.version!=schema_version)error("overlay.version","unsupported schema version");
+@@ -381,6 +399,8 @@ ProfileOverlay read_overlay(const J& j) {
+     o.add_forms=array_or<Form>(j,p,"add_forms",read_form);
+     o.replace_forms=array_or<Form>(j,p,"replace_forms",read_form);
+     o.remove_forms=array_or<std::string>(j,p,"remove_forms",text);
++    if(j.contains("length_rules"))
++        o.length_rules=array<LengthRule>(j.at("length_rules"),"overlay.length_rules",read_length_rule);
+     return o;
+ }
+ J write_overlay(const ProfileOverlay& o) {
+@@ -397,6 +417,7 @@ J write_overlay(const ProfileOverlay& o) {
+     if(o.max_bytes)j["max_bytes"]=*o.max_bytes;
+     if(o.default_mode)j["default_mode"]=*o.default_mode;
+     if(o.default_features)j["default_features"]=*o.default_features;
++    if(o.length_rules)j["length_rules"]=write_array(*o.length_rules,write_length_rule);
+     return j;
+ }
+ std::uint32_t crc32c(std::span<const std::uint8_t> b) {
+diff --git a/novostone/EDIR/tests/codec.cpp b/novostone/EDIR/tests/codec.cpp
+index 6cce33f47195ebe01c4d0e6cf471b07496af107d..b6198c402a9c06130645729a61d8db351d6b04ac 100644
+--- a/novostone/EDIR/tests/codec.cpp
++++ b/novostone/EDIR/tests/codec.cpp
+@@ -272,6 +272,96 @@ void tail_fields() {
+     }
+ }
+ 
++void padded_tail_fields() {
++    auto p=basic("padded");
++    for(unsigned width=1;width<=64;++width) {
++        for(bool sign:{false,true}) {
++            auto f=fixed(std::string(sign?"s":"u")+std::to_string(width),
++                         {static_cast<std::uint8_t>(width),static_cast<std::uint8_t>(sign)});
++            auto op=leb("value",width,sign);
++            op.leb_policy=LebPolicy::padded; f.operands={op};
++            p.forms.push_back(f);
++        }
++    }
++    Codec codec(p);
++    std::mt19937_64 random(0xfabc1245);
++    for(const auto& f:p.forms) {
++        auto width=f.operands[0].width;
++        auto sign=f.operands[0].is_signed;
++        auto mask=width==64 ? UINT64_MAX : (std::uint64_t{1}<<width)-1;
++        for(unsigned n=0;n<128;++n) {
++            auto raw=(n<4?std::array<std::uint64_t,4>{0,1,mask,mask>>1}[n]:random())&mask;
++            auto logical=sign && (raw>>(width-1)) ? raw|~mask : raw;
++            auto canonical=codec.encode(f.id,std::array{logical});
++            REQUIRE(canonical);
++            auto wire=canonical.bytes;
++            auto padding=sign && (logical>>63) ? 0x7f : 0;
++            while(wire.size()<=2+(width+6u)/7u) {
++                auto source=wire;
++                source.insert(source.end(),{0xff,0xff});
++                auto d=codec.decode(source);
++                REQUIRE(d && d.operands==std::vector<std::uint64_t>{logical});
++                REQUIRE(d.original==wire && d.consumed==wire.size() && d.lookahead.empty());
++                REQUIRE(codec.encode_exact(d).bytes==wire);
++                REQUIRE(codec.encode(f.id,d.operands).bytes==canonical.bytes);
++                auto truncated=wire; truncated.pop_back();
++                REQUIRE(codec.decode(truncated).status==Status::need_more);
++                wire.back()|=0x80;
++                wire.push_back(static_cast<std::uint8_t>(padding));
++            }
++            auto d=codec.decode(wire);
++            REQUIRE(d.status==Status::reserved && d.consumed==0 && d.original.empty());
++        }
++    }
++    // Every two-byte u8/s8 terminal payload: only valid extension bits
++    // are accepted, independently of whether the value is shortest.
++    for(unsigned terminal=0;terminal<256;++terminal) {
++        for(unsigned first=128;first<256;++first) {
++            Bytes u{8,0,static_cast<std::uint8_t>(first),static_cast<std::uint8_t>(terminal)};
++            Bytes s=u;s[1]=1;
++            const auto ud=codec.decode(u),sd=codec.decode(s);
++            REQUIRE(ud.status==(terminal<=1?Status::ok:Status::reserved));
++            REQUIRE(sd.status==((terminal==0 || terminal==127)?Status::ok:Status::reserved));
++            if(ud)REQUIRE(ud.operands.front()==((first&127)|(terminal<<7)));
++            if(sd)REQUIRE(sd.operands.front()==(terminal?((std::uint64_t(first&127)|128)|~std::uint64_t(255)):first&127));
++        }
++    }
++}
++
++void classified_lengths() {
++    auto p=basic("lengths");
++    p.max_bytes=4;
++    p.features={{"compressed",{},{}}};
++    p.length_rules={{{0,0},{3,0},2},{{1,0},{3,0},2},{{2,0},{3,0},2},
++                    {{3,0},{31,0},4},{{31,0},{127,0},6},{{127,0},{127,0},0}};
++    auto short_form=fixed("short",{1,0});
++    short_form.requires_features={"compressed"};
++    auto long_form=fixed("long",{3,0,0,0});
++    p.forms={short_form,long_form};
++    Codec base(p);
++    REQUIRE(base.decode(Bytes{}).required==2);
++    REQUIRE(base.decode(Bytes{3}).required==2);
++    auto incomplete=base.decode(Bytes{3,5});
++    REQUIRE(incomplete.status==Status::need_more && incomplete.required==4 && !incomplete.consumed);
++    REQUIRE(base.decode(Bytes{3,0,0}).required==4);
++    REQUIRE(base.decode(Bytes{3,5,0,0}).status==Status::unsupported);
++    REQUIRE(base.decode(Bytes{31,0}).status==Status::unsupported);
++    REQUIRE(base.decode(Bytes{127,0}).status==Status::unsupported);
++    REQUIRE(base.decode(Bytes{7,0}).status==Status::invalid);
++    REQUIRE(base.decode(Bytes{1}).status==Status::need_more);
++    REQUIRE(base.decode(Bytes{1,0,3,0,0,0}).status==Status::unsupported);
++    roundtrip(base,"long",{},{3,0,0,0});
++    Context cfg; cfg.features={"compressed"};
++    Codec active(p,cfg);
++    roundtrip(active,"short",{},{1,0});
++    auto bad=p; bad.length_rules.push_back(bad.length_rules.front());
++    REQUIRE(!validate(bad).ok());
++    bad=p;bad.length_rules[0].mask.pop_back(); REQUIRE(!validate(bad).ok());
++    bad=p;bad.length_rules[1].length=3; REQUIRE(!validate(bad).ok());
++    bad=p;bad.forms[0].operands={leb("tail",8,false)}; REQUIRE(!validate(bad).ok());
++    bad=p;bad.forms[0].fixed[0]=7; REQUIRE(!validate(bad).ok());
++}
++
+ void contexts_and_priorities() {
+     auto p=basic("priority");
+     p.features={{"long",{},{}},{"optional",{},{}},{"feature",{"optional"},{}}};
+@@ -400,7 +490,9 @@ void disjoint_streaming_forms() {
+ int main() {
+     fixed_fields();
+     tail_fields();
++    padded_tail_fields();
++    classified_lengths();
+     contexts_and_priorities();
+     disjoint_streaming_forms();
+-    std::cout << "EDIR codec regression: fixed/mixed fields, signed and unsigned 64-bit LEB, aliases, priority, opaque forms, and symbolic fixups passed\n";
++    std::cout << "EDIR codec regression: fixed/mixed fields, canonical and padded 64-bit LEB, length classifiers, aliases, priority, opaque forms, and symbolic fixups passed\n";
+ }
+diff --git a/novostone/EDIR/tests/serialization.cpp b/novostone/EDIR/tests/serialization.cpp
+index da40ed65767975e0e31aa36e2f3f1869c216fa38..d538d7306ba14035b09a84add26c8e08f97fc5bd 100644
+--- a/novostone/EDIR/tests/serialization.cpp
++++ b/novostone/EDIR/tests/serialization.cpp
+@@ -73,6 +73,29 @@ int main() try {
+     auto p=fixture();
+     verify_model(p);
+     auto json=to_json(p,false), pretty=to_json(p,true);
++    require(json.find("leb_policy")==std::string::npos && json.find("length_rules")==std::string::npos,
++            "legacy defaults preserve compact interchange");
++    auto padded=p; padded.forms[4].operands[0].leb_policy=LebPolicy::padded;
++    const auto padded_json=to_json(padded);
++    require(from_json(padded_json)==padded && from_binary(to_binary(padded))==padded,
++            "padded LEB policy JSON/binary roundtrip");
++    auto unknown=padded_json; mutate(unknown,"\"padded\"","\"unknown\"");
++    rejects([&]{(void)from_json(unknown);},"unknown LEB policy");
++    auto classified=p;
++    classified.forms.erase(classified.forms.begin()+4); // no variable tails
++    classified.length_rules={{{0xa0},{0xf0},1},{{0xb0},{0xff},9},
++        {{0xc0},{0xf0},1},{{0xd0},{0xf0},1},{{0xe0},{0xff},0}};
++    require(from_json(to_json(classified))==classified &&
++            from_binary(to_binary(classified))==classified,"length rules JSON/binary roundtrip");
++    ProfileOverlay length_overlay; length_overlay.name="classified";
++    length_overlay.length_rules=classified.length_rules;
++    require(overlay_from_json(overlay_to_json(length_overlay))==length_overlay,
++            "length rule override JSON roundtrip");
++    auto inherited=derive_profile(classified,length_overlay);
++    require(inherited.length_rules==classified.length_rules,"classifier inheritance/override");
++    length_overlay.length_rules=std::vector<LengthRule>{};
++    require(derive_profile(classified,length_overlay).length_rules.empty(),"explicit empty length override");
++
+     require(from_json(json)==p,"compact JSON roundtrip");
+     require(from_json(pretty)==p,"formatted JSON roundtrip");
+     require(to_json(from_json(pretty))==json,"canonical deterministic profile JSON");
+-- 
+2.56.1
+

@@ -1,0 +1,6 @@
+[submodule ".aux/sources-of-truth/infobank/ASMtk"]
+	path = .aux/sources-of-truth/infobank/ASMtk
+	url = https://github.com/asmjit/asmtk.git
+[submodule "third_party/sheenbidi"]
+	path = third_party/sheenbidi
+	url = https://github.com/Tehreer/SheenBidi.git

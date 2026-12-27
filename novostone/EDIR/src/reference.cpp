@@ -41,6 +41,13 @@ void regs(Profile& p,unsigned count,unsigned bits,std::string prefix,std::string
 Profile rv(){
     auto p=base("rv64-mini","riscv64","rv64",4);regs(p,32,64,"x");
     p.features={{"i",{},{}},{"c",{"i"},{}}};p.default_features={"i","c"};
+    // RISC-V parcel length is independent of instruction availability.
+    // 48/64-bit and >=80-bit families are recognized but not implemented.
+    for(std::uint8_t v:{0,1,2})p.length_rules.push_back({{v,0},{3,0},2});
+    for(std::uint8_t v:{3,7,11,15,19,23,27})p.length_rules.push_back({{v,0},{0x1f,0},4});
+    p.length_rules.push_back({{0x1f,0},{0x3f,0},6});
+    p.length_rules.push_back({{0x3f,0},{0x7f,0},8});
+    p.length_rules.push_back({{0x7f,0},{0x7f,0},0});
     for(auto op:{"add","sub"}){
         auto rd=reg("rd",5),rs1=reg("rs1",5),rs2=reg("rs2",5);
         slice(rd,7,5);slice(rs1,15,5);slice(rs2,20,5);
@@ -60,6 +67,7 @@ Profile rv(){
 }
 Profile a64(){
     auto p=base("aarch64-mini","aarch64","a64",4);regs(p,31,64,"x");
+    p.length_rules.push_back({{0},{0},4});
     p.registers.push_back({"xzr","gpr",31,64,{}});
     auto d=reg("rd",5),n=reg("rn",5),m=reg("rm",5);slice(d,0,5);slice(n,5,5);slice(m,16,5);
     auto add=word_form("a64.add.x","add",0x8b000000,0xffe0fc00,4,p.byte_order,{d,n,m});add.syntax="add {rd}, {rn}, {rm}";add.effects={"register-write"};p.forms.push_back(std::move(add));
@@ -91,19 +99,27 @@ Profile x86(){
 Profile wasm(){
     auto p=base("wasm-mini","wasm","wasm",16);
     for(auto [code,bits]:std::vector<std::pair<unsigned,unsigned>>{{0x41,32},{0x42,64}}){
-        auto val=imm("value",bits,true);val.encoding=OperandEncoding::sleb;
+        auto val=imm("value",bits,true);val.encoding=OperandEncoding::sleb;val.leb_policy=LebPolicy::padded;
         auto nm=bits==32?"i32.const":"i64.const";
         p.forms.push_back(form(std::string("wasm.")+nm,nm,{static_cast<uint8_t>(code)},{0xff},{val}));
     }
-    auto local=imm("index",32);local.encoding=OperandEncoding::uleb;
+    auto local=imm("index",32);local.encoding=OperandEncoding::uleb;local.leb_policy=LebPolicy::padded;
     p.forms.push_back(form("wasm.local.get","local.get",{0x20},{0xff},{local}));
-    auto label=imm("depth",32);label.encoding=OperandEncoding::uleb;
+    auto label=imm("depth",32);label.encoding=OperandEncoding::uleb;label.leb_policy=LebPolicy::padded;
     p.forms.push_back(form("wasm.br","br",{0x0c},{0xff},{label}));
     p.forms.push_back(form("wasm.i32.add","i32.add",{0x6a},{0xff}));
     p.forms.push_back(form("wasm.end","end",{0x0b},{0xff}));return p;
 }
 Profile bpf(){
     auto p=base("ebpf-mini","ebpf","little",16);regs(p,11,64,"r");
+    // LDDW has two fixed-size instruction slots. All other first-byte
+    // patterns are disjointly partitioned into the single-slot family.
+    p.length_rules.push_back({{0x18},{0xff},16});
+    for(unsigned bit=0;bit<8;++bit){
+        const auto mask=static_cast<uint8_t>(0xffu<<bit);
+        const auto value=static_cast<uint8_t>((0x18u^(1u<<bit))&mask);
+        p.length_rules.push_back({{value},{mask},8});
+    }
     auto d=reg("dst",4),s=reg("src",4);d.excluded={10};slice(d,8,4);slice(s,12,4);
     p.forms.push_back(form("bpf.add64.x","add64",{0x0f,0,0,0,0,0,0,0},{0xff,0,0xff,0xff,0xff,0xff,0xff,0xff},{d,s}));
     auto r=reg("dst",4);r.excluded={10};slice(r,8,4);auto value=imm("imm64",64);slice(value,32,32);slice(value,96,32,32);
@@ -115,6 +131,7 @@ Profile bpf(){
 }
 Profile ppc(){
     auto p=base("ppc64be-mini","powerpc64","ppc64",4,ByteOrder::big);regs(p,32,64,"r");
+    p.length_rules.push_back({{0},{0},4});
     auto d=reg("rt",5),a=reg("ra",5),i=imm("imm",16,true);
     field(d,21,5,0,4,p.byte_order);field(a,16,5,0,4,p.byte_order);field(i,0,16,0,4,p.byte_order);
     p.forms.push_back(word_form("ppc.addi","addi",0x38000000,0xfc000000,4,p.byte_order,{d,a,i}));

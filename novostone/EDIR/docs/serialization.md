@@ -73,6 +73,7 @@ sorts object keys lexicographically.
 | default_features | feature-name array |
 | registers | Register object array |
 | forms **R** | Form object array |
+| length_rules | LengthRule array; default empty |
 
 | Feature / Register fields | Type |
 |---|---|
@@ -100,6 +101,7 @@ sorts object keys lexicographically.
 | name **R** | string |
 | kind | reg, immediate, relative, memory_component, selector; default immediate |
 | encoding | bits, uleb, sleb; default bits |
+| leb_policy | canonical, padded; default canonical (LEB only) |
 | width **R** | uint8, model requires 1..64 |
 | is_signed | Boolean, default false |
 | scale | uint64 decimal string or integer, default 1 |
@@ -108,6 +110,13 @@ sorts object keys lexicographically.
 | allowed, excluded | uint64 decimal strings or integers (arrays) |
 | register_bank | string |
 | relocation | Relocation object or null |
+
+LengthRule fields are all required: `fixed` and `mask` hexadecimal strings,
+and `length` (uint16, zero declares unsupported). Rules are optional; the
+canonical writer omits an empty `length_rules` array and default
+`leb_policy: canonical` to preserve byte-for-byte legacy interchange.
+A profile overlay may replace the whole classifier array with `length_rules`;
+absence inherits its base, and an explicitly empty array removes the rules.
 
 Slice fields are all required: `wire_bit` (uint16), `width` and
 `value_bit` (uint8). The coordinate convention is **wire bit 0 = least

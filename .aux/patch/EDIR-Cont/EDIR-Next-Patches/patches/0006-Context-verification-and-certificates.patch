@@ -1,0 +1,613 @@
+From 3ecc754a60da2931154320dcd89916a309eb0b57 Mon Sep 17 00:00:00 2001
+From: Libstone EDIR <edir@example.invalid>
+Date: Sun, 27 Dec 2026 15:12:47 +0200
+Subject: [PATCH 6/8] Verify all bounded profile contexts and replay
+ independent overlap certificates
+
+---
+ novostone/EDIR/docs/verification.md    |  37 +++-
+ novostone/EDIR/include/edir/verify.hpp |  22 ++-
+ novostone/EDIR/src/verify.cpp          | 245 ++++++++++++++++++++++++-
+ novostone/EDIR/tests/verify.cpp        |  46 ++++-
+ novostone/EDIR/tools/edir_verify.cpp   |  22 ++-
+ 5 files changed, 348 insertions(+), 24 deletions(-)
+
+diff --git a/novostone/EDIR/docs/verification.md b/novostone/EDIR/docs/verification.md
+index 71452a66ca623257eb18987a5a2752e10dd8fe1a..8c20e68cd8363e273bcacb2a36deb9be203a01a2 100644
+--- a/novostone/EDIR/docs/verification.md
++++ b/novostone/EDIR/docs/verification.md
+@@ -15,7 +15,8 @@ execution. Public `edir/verify.hpp` has no Weighstone/Boost types in the ABI.
+ |---|---|---|
+ | `verify_form(codec, form, budget)` | Active codec form has a nonempty operand domain, and every valid tuple round-trips exactly (alias to explicit canonical form) | Entire independently bounded Cartesian domain was enumerated; independently computed bytes, decoder result and exact re-encoding all agreed. |
+ | `verify_roundtrip(codec, budget)` | Same for all active forms in the supplied resolved architecture context | Every active form verified. Inactive forms are out of scope, active external/metadata-only forms leave the result unknown. |
+-| `verify_overlap(profile,a,b,budget)` | The two forms are disjoint in all allowed contexts and input streams | A conflicting fixed mask bit, an impossible common mode/feature context, or complete exhaustion of compatible fixed-layout wire patterns establishes disjointness. |
++| `verify_profile(profile,budget)` | Round-trip claim in every valid mode/feature context | All explicit subsets considered and all unique resolved contexts verified. |
++| `verify_overlap(profile,a,b,budget)` | The two forms are disjoint in all allowed contexts and input streams | A conflicting fixed mask bit, an impossible common mode/feature context, or complete exhaustion of compatible fixed-layout wire patterns or both finite variable wire domains establishes disjointness. |
+ | `verify_overlaps(profile,budget)` | All unordered pairs are disjoint | Every pair checked and verified; reports intended overlaps rather than silently discarding them. |
+ | `verify_goldens(codec,cases,budget)` | Encoder, decoder and exact re-encoding match independent supplied byte examples | Every supplied finite case passed; does not establish a universal claim. |
+ 
+@@ -30,7 +31,7 @@ raw bits; the reason explicitly labels the operation. For overlap witnesses
+ 
+ A sampled test is **never** sufficient for a verified universal result.
+ Budget exhaustion, large products, unknown dependent interpretations, and
+-unsupported variable-tail intersections stay unknown even if samples pass.
++nonexhausted variable-tail intersections stay unknown even if samples pass.
+ The report carries reasons, actual cases checked, exhaustion flags and
+ candidate/operand-check counts. A lower-priority form which is completely
+ shadowed is not treated as a successful round trip. Intentional aliases and
+@@ -70,8 +71,32 @@ by `recheck_mask_conflict(a,b,bit)` using the original form metadata. Compatible
+ prefixes are then tested for feasible modes and feature implications/conflicts.
+ For two fully covered fixed bit layouts, the remaining free wire bits can be
+ enumerated. Every witness is checked using independent field extraction and
+-CCINT domains for both forms. Variable-tail intersections without a mask or
+-context disjointness proof remain explicitly unknown.
++CCINT domains for both forms. For variable tails the verifier independently interprets LEB payloads as
++CCINT integers, enforces terminal sign extension, width, canonical/padded
++policy and logical domains, then enumerates both forms' valid wire prefixes.
++This is sufficient for a finite proof because the longer of two consumed
++prefixes must itself be a valid wire encoding in one of the enumerations.
++Padded LEB variants are enumerated up to their width-derived maximum; bounded
++sampling finds some common streams, but only full two-sided exhaustion proves
++absence. `recheck_overlap_witness` independently validates both assignments
++against the original bytes and resolved common mode/features, without
++calling the native encoder or decoder. Separately, `recheck_overlap_proof` checks
++recorded fixed-bit or context contradictions directly and recomputes finite
++exhaustion in reversed form order, ignoring the original candidate count.
++An insufficient replay budget or changed premise rejects the proof claim.
++It rejects forged operands, contexts,
++truncated/overflowing LEB tails and strict-policy noncanonical strings.
++This evidence establishes a common form-local decode, not the global priority
++winner.
++
++`verify_profile` traverses mode/explicit-feature subsets, resolves implication
++closure, excludes conflicts, deduplicates equal resolved contexts and shares
++global tuple/check budgets. A declaration hidden by a feature or alternate
++mode is therefore tested as well as default-context forms. Context attempt and
++unique-context budgets are separate; an incomplete traversal cannot establish
++a universal verdict. `edir-verify PROFILE --all-contexts --contexts 128
++--context-attempts 1024` exposes the same report. Feature traversal is
++exponential in the worst case, and the budget is an essential bound.
+ 
+ ## Example
+ 
+@@ -105,7 +130,7 @@ This is independent finite-domain validation and exact bitvector contradiction
+ checking, not a HOL proof of the C++ implementation, not cross-ISA semantic
+ verification or complete instruction-set coverage. It does not infer a
+ functional inverse for opaque/native providers, apply relocations, or certify
+-arbitrary variable-tail overlap; use independent external goldens and profile
++unbounded variable-tail overlap; use independent external goldens and profile
+ specific analysis for those. No untested architecture is marked correct.
+ 
+ `tests/verify.cpp` exercises constrained fixed fields, implicit operands,
+@@ -113,5 +138,5 @@ canonical alias decoding, signed and unsigned 64-bit LEB extrema, scaled
+ signed overflow, above-64-bit wire mask certificates and certificate rejection,
+ mode and implied feature disjointness, legal mixed-length overlap witnesses,
+ operand-domain disjointness, truncation and sampled unknown outcomes,
+-a shadowed form counterexample, active metadata-only unknown, and independent
++a shadowed form counterexample in default and non-default contexts, finite canonical and padded variable-tail overlap proofs, forged-wire witness rejection, active metadata-only unknown, and independent
+ expected-byte goldens (including a deliberately incorrect golden).
+diff --git a/novostone/EDIR/include/edir/verify.hpp b/novostone/EDIR/include/edir/verify.hpp
+index 77a351cc000bc99918505d83c5a4498b9ba0da6f..b2fe22a8373bf80dfa31a7d79535fda6395610e5 100644
+--- a/novostone/EDIR/include/edir/verify.hpp
++++ b/novostone/EDIR/include/edir/verify.hpp
+@@ -22,6 +22,8 @@ struct VerificationBudget {
+     std::size_t max_pairs=8192;
+     std::size_t max_overlap_candidates_per_pair=256;
+     std::size_t max_overlap_candidates=200000;
++    std::size_t max_context_attempts=4096;
++    std::size_t max_contexts=256;
+     std::uint64_t seed=0x454449522d5631ull;
+ };
+ struct Counterexample {
+@@ -50,15 +52,26 @@ struct RoundtripReport {
+     std::size_t cases=0, operand_checks=0;
+ };
+ RoundtripReport verify_roundtrip(const Codec&,const VerificationBudget& = {});
++// All explicit feature subsets and modes (including implied-feature closure).
++// Duplicate resolved contexts and inconsistent subsets are not checked twice.
++struct ProfileVerificationReport {
++    Verdict verdict=Verdict::unknown;
++    std::vector<RoundtripReport> contexts;
++    std::size_t attempts=0, cases=0, operand_checks=0;
++    bool exhaustive=false;
++};
++ProfileVerificationReport verify_profile(const Profile&,const VerificationBudget& = {});
+ FormFinding verify_form(const Codec&,std::string_view form_id,const VerificationBudget& = {});
+ 
++enum class OverlapProof { none, fixed_bit, incompatible_context, finite_wires };
+ struct OverlapFinding {
+     // Claim: no common stream can match both forms in any allowed context.
+-    // Refuted includes a concrete witness for two fixed-layout forms.
++    // Refuted includes a concrete common-input witness.
+     // An intentional alias or distinct priority does NOT mean disjointness.
+     std::string form_id, other_form_id, reason;
+     Verdict verdict=Verdict::unknown;
+     bool declared_alias=false, distinct_priority=false;
++    OverlapProof proof=OverlapProof::none;
+     std::optional<std::size_t> conflicting_wire_bit;
+     std::optional<Counterexample> counterexample;
+     std::size_t candidates=0;
+@@ -73,7 +86,14 @@ struct OverlapReport {
+ // Recheck a CCINT fixed-mask contradiction certificate against the original
+ // form metadata, without invoking either encoder or decoder.
+ bool recheck_mask_conflict(const Form&,const Form&,std::size_t wire_bit) noexcept;
++// Revalidate concrete overlap evidence independently of the native codec.
++// Checks the named forms, resolved common context, bytes and both operands;
++// false means the evidence is invalid (not that the forms are disjoint).
++bool recheck_overlap_witness(const Profile&,const Form&,const Form&,const Counterexample&);
+ OverlapFinding verify_overlap(const Profile&,const Form&,const Form&,const VerificationBudget& = {});
++// Replay a disjointness claim against current metadata under caller-supplied
++// budgets. A truncated replay or a changed proof premise returns false.
++bool recheck_overlap_proof(const Profile&,const Form&,const Form&,const OverlapFinding&,const VerificationBudget& = {});
+ OverlapReport verify_overlaps(const Profile&,const VerificationBudget& = {});
+ 
+ struct GoldenCase {
+diff --git a/novostone/EDIR/src/verify.cpp b/novostone/EDIR/src/verify.cpp
+index 8107c5f5913e461d67454eda5154f2a253587519..bb98ba640e5eb6d46d54d58b6e3e3c57dd73dee3 100644
+--- a/novostone/EDIR/src/verify.cpp
++++ b/novostone/EDIR/src/verify.cpp
+@@ -24,6 +24,8 @@ VerificationBudget bounded(VerificationBudget b) {
+     b.max_pairs=std::min(b.max_pairs,absolute_pairs);
+     b.max_overlap_candidates_per_pair=std::min(b.max_overlap_candidates_per_pair,absolute_cases);
+     b.max_overlap_candidates=std::min(b.max_overlap_candidates,absolute_cases);
++    b.max_context_attempts=std::min(b.max_context_attempts,absolute_cases);
++    b.max_contexts=std::min(b.max_contexts,absolute_pairs);
+     return b;
+ }
+ std::uint64_t random_word(std::uint64_t& state) noexcept {
+@@ -157,7 +159,7 @@ Domain domain_of(const Profile& p,const Form& f,const Operand& o,const Verificat
+     d.values.erase(std::unique(d.values.begin(),d.values.end()),d.values.end());
+     return d;
+ }
+-std::optional<Bytes> reference_bytes(const Profile& p,const Form& f,std::span<const std::uint64_t> operands) {
++std::optional<Bytes> reference_bytes(const Profile& p,const Form& f,std::span<const std::uint64_t> operands,std::span<const unsigned> minimum_lengths={}) {
+     if(operands.size()!=f.operands.size()||f.fixed.size()!=f.mask.size())return {};
+     Bytes out=f.fixed;
+     for(std::size_t i=0;i<f.operands.size();++i) {
+@@ -173,10 +175,12 @@ std::optional<Bytes> reference_bytes(const Profile& p,const Form& f,std::span<co
+             BitVector v(o.width,BigInt(*raw));
+             BigInt n=o.encoding==OperandEncoding::sleb?v.signed_value():v.unsigned_value();
+             if(o.encoding==OperandEncoding::uleb && n<0)return {};
++            unsigned length=0;
+             for(;;){
+                 auto byte=euclidean_mod(n,128).convert_to<std::uint8_t>();
+                 n=floor_div(n,128);
+                 bool done=o.encoding==OperandEncoding::uleb?n==0:((n==0&&!(byte&64))||(n==-1&&(byte&64)));
++                if(++length< (minimum_lengths.empty()?0:minimum_lengths[i]))done=false;
+                 if(out.size()>=p.max_bytes||out.size()>=max_instruction_bytes)return {};
+                 out.push_back(std::uint8_t(byte|(done?0:128)));
+                 if(done)break;
+@@ -270,11 +274,32 @@ bool valid_pattern(const Profile& p,const Form& f) {
+     return true;
+ }
+ bool fixed_shape(const Profile& p,const Form& f) {
+-    if(!valid_pattern(p,f)||f.fixed.empty())return false;
++    if(!valid_pattern(p,f)||f.fixed.empty()||maximum_length(f)>p.max_bytes)return false;
++    if(!p.length_rules.empty()){
++        // Classified languages admit only fixed-length executable forms;
++        // every form must independently imply one exact classifier.
++        if(maximum_length(f)!=f.fixed.size())return false;
++        std::size_t match_count=0;
++        for(const auto& rule:p.length_rules){
++            if(rule.fixed.empty()||rule.fixed.size()!=rule.mask.size()||rule.fixed.size()!=p.length_rules.front().fixed.size())return false;
++            if(rule.fixed.size()>f.fixed.size()||rule.length!=f.fixed.size())continue;
++            bool implies=true;
++            for(std::size_t i=0;i<rule.fixed.size();++i)
++                if((f.mask[i]&rule.mask[i])!=rule.mask[i]||(f.fixed[i]&rule.mask[i])!=rule.fixed[i]){implies=false;break;}
++            if(implies)++match_count;
++        }
++        if(match_count!=1)return false;
++    }
+     std::vector<bool> used(f.fixed.size()*8);
+     for(std::size_t i=0;i<used.size();++i)used[i]=(f.mask[i/8]&(1u<<(i%8)))!=0;
+     for(const auto& o:f.operands){
+-        if(o.encoding!=OperandEncoding::bits||o.width==0||o.width>64||o.scale==0)return false;
++        if(o.width==0||o.width>64||o.scale==0)return false;
++        if(o.encoding!=OperandEncoding::bits){
++            if(o.encoding!=OperandEncoding::uleb && o.encoding!=OperandEncoding::sleb)return false;
++            if(o.leb_policy!=LebPolicy::canonical && o.leb_policy!=LebPolicy::padded)return false;
++            if(!o.slices.empty() || (o.encoding==OperandEncoding::sleb)!=o.is_signed)return false;
++            continue;
++        }
+         if(o.kind==OperandKind::reg && (o.register_bank.empty()||o.is_signed||o.scale!=1))return false;
+         if(!o.register_bank.empty() && std::none_of(p.registers.begin(),p.registers.end(),[&](const Register& r){return r.bank==o.register_bank;}))return false;
+         if(o.constant && o.slices.empty())continue;
+@@ -292,13 +317,35 @@ bool fixed_shape(const Profile& p,const Form& f) {
+     }
+     return std::all_of(used.begin(),used.end(),[](bool v){return v;});
+ }
+-std::optional<std::vector<std::uint64_t>> decode_fixed_reference(const Profile& p,const Form& f,std::span<const std::uint8_t> bytes) {
++std::optional<std::vector<std::uint64_t>> decode_wire_reference(const Profile& p,const Form& f,std::span<const std::uint8_t> bytes) {
+     if(bytes.size()<f.fixed.size())return {};
+     for(std::size_t i=0;i<f.fixed.size();++i)if((bytes[i]&f.mask[i])!=f.fixed[i])return {};
+     std::vector<std::uint64_t> out;out.reserve(f.operands.size());
++    std::size_t pos=f.fixed.size();
+     for(const auto& o:f.operands){
+         std::uint64_t raw=0;
+-        if(o.constant&&o.slices.empty()){
++        if(o.encoding!=OperandEncoding::bits){
++            BigInt n=0; bool terminated=false;
++            const auto start=pos;
++            for(unsigned k=0;k<(unsigned(o.width)+6)/7 && pos<bytes.size() && pos<p.max_bytes;++k){
++                const auto byte=bytes[pos++];
++                n+=BigInt(byte&127)*power_of_two(7*k);
++                if(byte&128)continue;
++                if(o.encoding==OperandEncoding::sleb && (byte&64))n-=power_of_two(7*(k+1));
++                const BigInt min=o.is_signed?-power_of_two(o.width-1):BigInt(0);
++                const BigInt max=o.is_signed?power_of_two(o.width-1)-1:power_of_two(o.width)-1;
++                if(n<min||n>max)return {};
++                raw=BitVector(o.width,n).unsigned_value().convert_to<std::uint64_t>();
++                if(o.leb_policy==LebPolicy::canonical && pos-start>1){
++                    const auto prev=bytes[pos-2];
++                    // Redundant final sign-extension or zero-extension group.
++                    if(o.encoding==OperandEncoding::uleb ? byte==0 :
++                        ((byte==0 && !(prev&64)) || (byte==127 && (prev&64))))return {};
++                }
++                terminated=true;break;
++            }
++            if(!terminated)return {};
++        }else if(o.constant&&o.slices.empty()){
+             auto c=raw_of(p,o,*o.constant);if(!c)return {};raw=*c;
+         }else for(const auto& s:o.slices)for(unsigned b=0;b<s.width;++b){
+             auto wire=std::size_t(s.wire_bit)+b;
+@@ -359,6 +406,99 @@ ContextWitness common_context(const Profile& p,const Form& a,const Form& b) {
+     r.context=std::move(*actual);
+     return r;
+ }
++// Enumerate independently representable wire streams. For any common
++// stream, at least one of the two decodes consumes a longest prefix. That
++// prefix must occur in one of these two enumerations, including legal padding.
++struct WireDomain {
++    std::vector<std::uint64_t> values;
++    bool exhaustive=false;
++};
++WireDomain wire_domain(const Profile& p,const Operand& o,std::size_t cap,std::uint64_t& seed) {
++    WireDomain result;
++    if(!cap)return result;
++    auto logical=[&](std::uint64_t v){if(raw_of(p,o,v))result.values.push_back(v);};
++    auto raw=[&](std::uint64_t v){if(auto l=logical_of(p,o,v))result.values.push_back(*l);};
++    if(o.constant){logical(*o.constant);result.exhaustive=true;}
++    else if(!o.allowed.empty()){
++        result.exhaustive=o.allowed.size()<=cap;
++        for(std::size_t i=0;i<std::min(cap,o.allowed.size());++i)logical(o.allowed[i]);
++    } else if(!o.register_bank.empty()){
++        std::size_t seen=0;result.exhaustive=true;
++        for(const auto& r:p.registers)if(r.bank==o.register_bank){
++            if(seen++==cap){result.exhaustive=false;break;}logical(r.encoding);
++        }
++    } else if(o.width<64 && (std::uint64_t{1}<<o.width)<=cap){
++        result.exhaustive=true;
++        for(std::uint64_t i=0;i<(std::uint64_t{1}<<o.width);++i)raw(i);
++    } else {
++        const auto mask=width_mask(o.width);
++        for(std::size_t i=0;i<cap;++i)
++            raw(i==0?0:i==1?mask:i==2?1:i==3?(mask>>1):random_word(seed)&mask);
++    }
++    std::sort(result.values.begin(),result.values.end());
++    result.values.erase(std::unique(result.values.begin(),result.values.end()),result.values.end());
++    return result;
++}
++bool variable_candidates(const Profile& p,const Form& source,const Form& other,const Context& context,
++                         const VerificationBudget& budget,std::size_t cap,OverlapFinding& result,
++                         bool reversed) {
++    if(!cap)return false;
++    bool exhaustive=true;std::size_t product=1;bool overflow=false;
++    std::uint64_t seed=budget.seed^hash_text(source.id);
++    std::vector<WireDomain> domains;
++    auto domain_cap=std::min({cap,budget.max_values_per_operand,
++        budget.max_operand_checks_per_form/std::max<std::size_t>(source.operands.size(),1)});
++    for(const auto& operand:source.operands){
++        auto d=wire_domain(p,operand,domain_cap,seed);
++        if(d.values.empty())return d.exhaustive;
++        exhaustive&=d.exhaustive;
++        if(product>cap/d.values.size())overflow=true;
++        else if(!overflow)product*=d.values.size();
++        domains.push_back(std::move(d));
++    }
++    std::vector<std::uint64_t> values(domains.size());
++    const auto count=overflow?cap:product;
++    std::vector<unsigned> lengths(domains.size());
++    const auto initial=result.candidates;
++    for(std::size_t k=0;k<count;++k){
++        auto index=k;
++        for(std::size_t i=0;i<domains.size();++i){
++            const auto n=domains[i].values.size();
++            values[i]=domains[i].values[overflow?(k==0?0:k==1?n-1:random_word(seed)%n):index%n];
++            index/=n;
++            lengths[i]=0;
++        }
++        bool done=false;
++        while(!done){
++            if(result.candidates-initial>=cap)return false;
++            ++result.candidates;
++            auto bytes=reference_bytes(p,source,values,lengths);
++            if(!bytes){exhaustive=false;}
++            else {
++                auto a=decode_wire_reference(p,source,*bytes),b=decode_wire_reference(p,other,*bytes);
++                if(a&&b){
++                    Counterexample c;c.form_id=result.form_id;c.other_form_id=result.other_form_id;c.bytes=std::move(*bytes);
++                    c.operands=reversed?*b:*a;c.decoded_operands=reversed?*a:*b;
++                    c.context=context;c.observed=Status::ok;c.reason="two independently legal decodes of one concrete stream prefix";
++                    result.counterexample=std::move(c);result.verdict=Verdict::refuted;result.reason=result.counterexample->reason;
++                    return false;
++                }
++            }
++            // Enumerate each minimum LEB length up to the field's legal width.
++            // Smaller-than-canonical requests simply repeat the canonical value.
++            std::size_t i=0;
++            while(i<lengths.size()){
++                const auto& op=source.operands[i];
++                const auto max=op.encoding!=OperandEncoding::bits&&op.leb_policy==LebPolicy::padded?
++                    (unsigned(op.width)+6)/7:0;
++                if(lengths[i]<max){++lengths[i];break;}
++                lengths[i++]=0;
++            }
++            done=i==lengths.size();
++        }
++    }
++    return exhaustive&&!overflow;
++}
+ OverlapFinding pair(const Profile& p,const Form& a,const Form& b,const VerificationBudget& budget,std::size_t remaining) {
+     OverlapFinding r;r.form_id=a.id;r.other_form_id=b.id;
+     r.declared_alias=a.id!=b.id&&canonical_id(a)==canonical_id(b);
+@@ -379,15 +519,30 @@ OverlapFinding pair(const Profile& p,const Form& a,const Form& b,const Verificat
+                 r.verdict=Verdict::unknown;r.exhaustive=false;r.conflicting_wire_bit.reset();
+                 r.reason="mask conflict certificate failed independent bit recheck";return r;
+             }
++            r.proof=OverlapProof::fixed_bit;
+             r.reason="CCINT mask contradiction: one common wire bit is required to be both zero and one";
+             return r;
+         }
+     }
+     const auto ctx=common_context(p,a,b);
+-    if(ctx.impossible){r.verdict=Verdict::verified;r.exhaustive=true;r.reason=ctx.reason;return r;}
++    if(ctx.impossible){r.verdict=Verdict::verified;r.exhaustive=true;r.proof=OverlapProof::incompatible_context;r.reason=ctx.reason;return r;}
+     if(ctx.malformed){r.reason=ctx.reason;return r;}
+     if(!fixed_shape(p,a)||!fixed_shape(p,b)){
+-        r.reason="compatible fixed prefixes, but variable tails or unsupported/malformed field geometry require further analysis";return r;
++        r.reason="unsupported or malformed field geometry";return r;
++    }
++    if(maximum_length(a)!=a.fixed.size()||maximum_length(b)!=b.fixed.size()){
++        const auto cap=std::min({budget.max_overlap_candidates_per_pair,budget.max_overlap_candidates,remaining});
++        // Reserve half for each direction when possible; reassign unused first-half work.
++        const bool first=variable_candidates(p,a,b,ctx.context,budget,(cap+1)/2,r,false);
++        if(r.counterexample)return r;
++        const bool second=variable_candidates(p,b,a,ctx.context,budget,cap-r.candidates,r,true);
++        if(r.counterexample)return r;
++        r.exhaustive=first&&second;
++        if(r.exhaustive)r.proof=OverlapProof::finite_wires;
++        r.verdict=r.exhaustive?Verdict::verified:Verdict::unknown;
++        r.reason=r.exhaustive?"both finite wire domains exhausted without common decode":
++            "no common decode found within bounded wire-domain samples";
++        return r;
+     }
+     // Solve the remaining finite mask intersection. For each free wire bit
+     // enumerate when budget permits; otherwise try deterministic samples.
+@@ -409,7 +564,7 @@ OverlapFinding pair(const Profile& p,const Form& a,const Form& b,const Verificat
+             if(set)candidate[free[i]/8]|=std::uint8_t(1u<<(free[i]%8));
+         }
+         ++r.candidates;
+-        auto va=decode_fixed_reference(p,a,candidate),vb=decode_fixed_reference(p,b,candidate);
++        auto va=decode_wire_reference(p,a,candidate),vb=decode_wire_reference(p,b,candidate);
+         if(va&&vb){
+             Counterexample c;c.form_id=a.id;c.other_form_id=b.id;c.bytes=std::move(candidate);c.operands=std::move(*va);c.decoded_operands=std::move(*vb);
+             c.context=ctx.context;c.observed=Status::ok;c.reason="two legal fixed-layout decodes of one concrete stream prefix";
+@@ -417,6 +572,7 @@ OverlapFinding pair(const Profile& p,const Form& a,const Form& b,const Verificat
+         }
+     }
+     r.exhaustive=exhaustive;
++    if(exhaustive)r.proof=OverlapProof::finite_wires;
+     r.verdict=exhaustive?Verdict::verified:Verdict::unknown;
+     r.reason=exhaustive?"all streams satisfying both fixed masks were excluded by at least one operand domain":"samples found no common legal decode; fixed-mask overlap remains unresolved";
+     return r;
+@@ -455,14 +611,83 @@ bool recheck_mask_conflict(const Form& a,const Form& b,std::size_t wire_bit) noe
+     const auto bit=std::uint8_t(1u<<(wire_bit%8));
+     return (a.mask[byte]&bit)&&(b.mask[byte]&bit)&&((a.fixed[byte]^b.fixed[byte])&bit);
+ }
++bool recheck_overlap_witness(const Profile& p,const Form& a,const Form& b,const Counterexample& c) {
++    if(c.form_id!=a.id||c.other_form_id!=b.id||!c.context||
++       a.availability!=Availability::codec||b.availability!=Availability::codec||
++       !fixed_shape(p,a)||!fixed_shape(p,b)||c.bytes.size()>p.max_bytes)return false;
++    auto context=resolve_context(p,*c.context);
++    if(!context||context->mode!=c.context->mode||context->features!=c.context->features||
++       !active(a,*context)||!active(b,*context))return false;
++    auto av=decode_wire_reference(p,a,c.bytes),bv=decode_wire_reference(p,b,c.bytes);
++    return av&&bv&&*av==c.operands&&*bv==c.decoded_operands;
++}
++ProfileVerificationReport verify_profile(const Profile& p,const VerificationBudget& budget) {
++    ProfileVerificationReport report;
++    auto b=bounded(budget);
++    if(!validate(p).ok())return report;
++    report.verdict=Verdict::verified;
++    std::set<std::pair<std::string,std::vector<std::string>>> seen;
++    auto modes=p.modes;if(modes.empty())modes.emplace_back();
++    // Binary counter without machine-word feature limit.
++    std::vector<bool> bits(p.features.size());
++    bool complete=false;
++    while(!complete){
++        for(const auto& mode:modes){
++            if(report.attempts>=b.max_context_attempts){
++                report.verdict=merge_verdict(report.verdict,Verdict::unknown);return report;
++            }
++            ++report.attempts;
++            Context candidate;candidate.mode=mode;candidate.use_defaults=false;
++            for(std::size_t i=0;i<bits.size();++i)if(bits[i])candidate.features.push_back(p.features[i].name);
++            auto actual=resolve_context(p,candidate);
++            if(!actual)continue;
++            if(!seen.emplace(actual->mode,actual->features).second)continue;
++            if(report.contexts.size()>=b.max_contexts){
++                report.verdict=merge_verdict(report.verdict,Verdict::unknown);return report;
++            }
++            VerificationBudget limited=b;limited.max_total_cases-=report.cases;limited.max_total_operand_checks-=report.operand_checks;
++            auto checked=verify_roundtrip(Codec(p,*actual),limited);
++            report.cases+=checked.cases;report.operand_checks+=checked.operand_checks;
++            report.verdict=merge_verdict(report.verdict,checked.verdict);
++            report.contexts.push_back(std::move(checked));
++        }
++        std::size_t i=0;while(i<bits.size()&&bits[i]){bits[i]=false;++i;}
++        if(i==bits.size())complete=true;else bits[i]=true;
++    }
++    report.exhaustive=true;
++    if(report.contexts.empty())report.verdict=Verdict::unknown;
++    return report;
++}
+ OverlapFinding verify_overlap(const Profile& p,const Form& a,const Form& b,const VerificationBudget& budget) {
+-    auto bounded_budget=bounded(budget);return pair(p,a,b,bounded_budget,bounded_budget.max_overlap_candidates);
++    auto bounded_budget=bounded(budget);
++    auto result=pair(p,a,b,bounded_budget,bounded_budget.max_overlap_candidates);
++    if(result.counterexample&&!recheck_overlap_witness(p,a,b,*result.counterexample)){
++        result.verdict=Verdict::unknown;result.counterexample.reset();result.reason="common stream evidence failed independent revalidation";
++    }
++    return result;
++}
++bool recheck_overlap_proof(const Profile& p,const Form& a,const Form& b,const OverlapFinding& claim,const VerificationBudget& budget) {
++    if(claim.verdict!=Verdict::verified||!claim.exhaustive||claim.form_id!=a.id||claim.other_form_id!=b.id||
++        a.availability!=Availability::codec||b.availability!=Availability::codec||!valid_pattern(p,a)||!valid_pattern(p,b))return false;
++    switch(claim.proof){
++        case OverlapProof::fixed_bit:return claim.conflicting_wire_bit&&recheck_mask_conflict(a,b,*claim.conflicting_wire_bit);
++        case OverlapProof::incompatible_context:{auto c=common_context(p,a,b);return c.impossible&&!c.malformed;}
++        case OverlapProof::finite_wires:{
++            // Replay independently of recorded program output and candidate
++            // counts, with reversed form order and freshly computed domains.
++            auto limit=bounded(budget);auto replay=pair(p,b,a,limit,limit.max_overlap_candidates);
++            return replay.verdict==Verdict::verified&&replay.exhaustive&&replay.proof==OverlapProof::finite_wires;
++        }
++        case OverlapProof::none:return false;
++    }
++    return false;
+ }
+ OverlapReport verify_overlaps(const Profile& p,const VerificationBudget& budget) {
+     auto b=bounded(budget);OverlapReport r;r.verdict=Verdict::verified;
+     for(std::size_t i=0;i<p.forms.size();++i)for(std::size_t j=i+1;j<p.forms.size();++j){
+         if(r.pairs.size()>=b.max_pairs){r.truncated=true;r.verdict=merge_verdict(r.verdict,Verdict::unknown);return r;}
+-        auto report=pair(p,p.forms[i],p.forms[j],b,b.max_overlap_candidates-r.candidates);
++        auto pair_budget=b;pair_budget.max_overlap_candidates-=r.candidates;
++        auto report=verify_overlap(p,p.forms[i],p.forms[j],pair_budget);
+         r.candidates+=report.candidates;r.verdict=merge_verdict(r.verdict,report.verdict);r.pairs.push_back(std::move(report));
+     }
+     return r;
+diff --git a/novostone/EDIR/tests/verify.cpp b/novostone/EDIR/tests/verify.cpp
+index e00bb1d11e1344cc3612d77216978ec6f26104e5..fcf202ee7c588b5f73c90c1490847c6231bf4766 100644
+--- a/novostone/EDIR/tests/verify.cpp
++++ b/novostone/EDIR/tests/verify.cpp
+@@ -82,10 +82,10 @@ void overlaps(){
+     auto b=a;b.id="b";b.mnemonic="b";b.operands[0].allowed={2};
+     VerificationBudget budget;budget.max_overlap_candidates_per_pair=16;
+     auto disjoint=verify_overlap(p,a,b,budget);
+-    check(disjoint.verdict==Verdict::verified&&disjoint.exhaustive&&disjoint.candidates==16,"disjoint by operand constraints");
++    check(disjoint.verdict==Verdict::verified&&disjoint.exhaustive&&disjoint.candidates==16&&recheck_overlap_proof(p,a,b,disjoint,budget),"disjoint by operand constraints");
+     auto small_budget=budget;small_budget.max_overlap_candidates_per_pair=1;
+-    check(verify_overlap(p,a,b,small_budget).verdict==Verdict::unknown,"compatible masks not proven by a sample");
+-    b.operands[0].allowed={1};auto collision=verify_overlap(p,a,b,budget);
++    check(!recheck_overlap_proof(p,a,b,disjoint,small_budget)&&verify_overlap(p,a,b,small_budget).verdict==Verdict::unknown,"compatible masks not proven by a sample");
++    b.operands[0].allowed={1};check(!recheck_overlap_proof(p,a,b,disjoint,budget),"changed proof premise rejected");auto collision=verify_overlap(p,a,b,budget);
+     check(collision.verdict==Verdict::refuted&&collision.counterexample&&collision.counterexample->bytes==Bytes{0xc1},"concrete legal overlap witness");
+     b.fixed={0xd0};auto mask=verify_overlap(p,a,b,budget);
+     check(mask.verdict==Verdict::verified&&mask.conflicting_wire_bit==4&&recheck_mask_conflict(a,b,*mask.conflicting_wire_bit),"mask proof certificate bit");
+@@ -100,10 +100,46 @@ void overlaps(){
+     auto multi=instruction("multibyte",Bytes(12,0),Bytes(12,0xff));auto multi2=multi;multi2.id="other";multi2.fixed[8]=0x80;
+     auto large_mask=verify_overlap(p,multi,multi2,budget);check(large_mask.verdict==Verdict::verified&&large_mask.conflicting_wire_bit==71,"CCINT masks beyond 64 bits");
+     auto leb=prefix;leb.id="leb";Operand tail;tail.name="tail";tail.width=8;tail.encoding=OperandEncoding::uleb;leb.operands={tail};
+-    check(verify_overlap(p,leb,prefix,budget).verdict==Verdict::unknown,"compatible variable tail is unresolved");
++    auto variable=verify_overlap(p,leb,prefix,budget);
++    check(variable.verdict==Verdict::refuted&&variable.counterexample&&recheck_overlap_witness(p,leb,prefix,*variable.counterexample),"variable common stream independently replayed");
++    auto forged=*variable.counterexample;forged.bytes.back()=0x80;
++    check(!recheck_overlap_witness(p,leb,prefix,forged),"truncated LEB evidence rejected");
++    auto reserved=longer;reserved.fixed={0x90,0x04};leb.operands[0].allowed={5};
++    auto separate=verify_overlap(p,leb,reserved,budget);
++    check(separate.verdict==Verdict::verified&&separate.exhaustive&&recheck_overlap_proof(p,leb,reserved,separate,budget),"finite variable wire domains prove disjointness");
++    auto padded=longer;padded.fixed={0x90,0x85,0};padded.mask={0xff,0xff,0xff};
++    check(verify_overlap(p,leb,padded,budget).verdict==Verdict::verified,"strict LEB rejects padded-only intersection");
++    leb.operands[0].leb_policy=LebPolicy::padded;
++    auto padding=verify_overlap(p,leb,padded,budget);
++    check(padding.verdict==Verdict::refuted&&padding.counterexample&&recheck_overlap_witness(p,leb,padded,*padding.counterexample),"padded LEB common stream found");
++    auto edited=*padding.counterexample;edited.operands={6};check(!recheck_overlap_witness(p,leb,padded,edited),"forged operands rejected");
++    auto split=instruction("split",{0x10,0x40},{0xfc,0xfc});
++    auto split_op=field("split",4,0);split_op.slices={{0,2,2},{8,2,0}};
++    split_op.allowed={9};split.operands={split_op};
++    auto full=instruction("full",{0x12,0x41},{0xff,0xff});
++    auto split_match=verify_overlap(p,split,full,budget);
++    check(split_match.verdict==Verdict::refuted&&split_match.counterexample&&split_match.counterexample->operands==std::vector<std::uint64_t>{9},"split slices independently extracted");
++    full.fixed[1]=0x42;
++    auto split_no=verify_overlap(p,split,full,budget);
++    check(split_no.verdict==Verdict::verified&&recheck_overlap_proof(p,split,full,split_no,budget),"split field disjointness replay");
+     p.forms={a,b,prefix,longer};budget.max_pairs=1;
+     check(verify_overlaps(p,budget).truncated,"pair budget enforced");
+ }
++void profile_coverage(){
++    auto p=base_profile();
++    auto common=instruction("common",{0x40},{0xff});
++    auto shadow=common;shadow.id="shadow";shadow.mnemonic="shadow";shadow.priority=1;shadow.modes={"alt"};shadow.requires_features={"Z"};
++    p.forms={common,shadow};
++    VerificationBudget b;
++    auto all=verify_profile(p,b);
++    // Valid resolved feature sets: {}, X, Y, X+Z; two modes.
++    check(all.exhaustive&&all.attempts==16&&all.contexts.size()==8,"all resolved contexts checked once");
++    check(all.verdict==Verdict::refuted,"feature-gated shadow caught outside default context");
++    check(verify_roundtrip(Codec(p),b).verdict==Verdict::verified,"default context alone cannot find gated shadow");
++    b.max_context_attempts=1;
++    auto short_run=verify_profile(p,b);
++    check(!short_run.exhaustive&&short_run.verdict==Verdict::unknown,"bounded context check cannot prove universal coverage");
++}
+ void shadow_and_metadata(){
+     auto p=base_profile();auto high=instruction("high",{0x70},{0xff});auto low=high;low.id="low";low.mnemonic="low";low.priority=-1;
+     p.forms={high,low};Codec c(p);
+@@ -112,4 +148,4 @@ void shadow_and_metadata(){
+     p.forms={high,absent};Codec metadata(p);check(verify_roundtrip(metadata).verdict==Verdict::unknown,"active metadata is not proven");
+ }
+ }
+-int main(){try{roundtrips();overlaps();shadow_and_metadata();std::cout<<"EDIR independent CCINT verification, counterexamples and goldens passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
++int main(){try{roundtrips();overlaps();profile_coverage();shadow_and_metadata();std::cout<<"EDIR independent CCINT verification, counterexamples and goldens passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+diff --git a/novostone/EDIR/tools/edir_verify.cpp b/novostone/EDIR/tools/edir_verify.cpp
+index cc3446142cf8f337618a741133166631fe3c6198..6e2373b284d833dcaa9b8981ee06ceea44a12525 100644
+--- a/novostone/EDIR/tools/edir_verify.cpp
++++ b/novostone/EDIR/tools/edir_verify.cpp
+@@ -35,18 +35,21 @@ void finding(const edir::FormFinding& f) {
+ int main(int argc,char** argv){
+     try{
+         if(argc<2||std::string_view(argv[1])=="--help"){
+-            std::cout<<"usage: edir-verify PROFILE [--form ID|--overlap] [--cases N] [--pairs N]\n"
++            std::cout<<"usage: edir-verify PROFILE [--form ID|--overlap|--all-contexts] [--cases N] [--pairs N] [--contexts N] [--context-attempts N]\n"
+                      <<"       [--mode NAME] [--feature NAME] [--no-default-features]\n"
+                      <<"exit: 0=verified, 1=refuted, 2=unknown, 3=error\n";
+             return argc<2?3:0;
+         }
+         auto p=edir::load_profile(argv[1]);edir::Context context;edir::VerificationBudget budget;
+-        bool overlap=false;std::string form;
++        bool overlap=false,all_contexts=false;std::string form;
+         for(int i=2;i<argc;++i){
+             std::string_view arg=argv[i];
+             auto next=[&](){if(++i>=argc)throw std::invalid_argument("missing option argument");return std::string(argv[i]);};
+             if(arg=="--form")form=next();
+             else if(arg=="--overlap")overlap=true;
++            else if(arg=="--all-contexts")all_contexts=true;
++            else if(arg=="--contexts")budget.max_contexts=positive(next());
++            else if(arg=="--context-attempts")budget.max_context_attempts=positive(next());
+             else if(arg=="--cases"){budget.max_cases_per_form=positive(next());budget.max_total_cases=budget.max_cases_per_form;}
+             else if(arg=="--pairs")budget.max_pairs=positive(next());
+             else if(arg=="--mode")context.mode=next();
+@@ -54,6 +57,21 @@ int main(int argc,char** argv){
+             else if(arg=="--no-default-features")context.use_defaults=false;
+             else throw std::invalid_argument("unknown option: "+std::string(arg));
+         }
++        if(all_contexts){
++            if(overlap||!form.empty()||!context.mode.empty()||!context.features.empty()||!context.use_defaults)
++                throw std::invalid_argument("all-contexts does not take form, overlap or context filters");
++            auto report=edir::verify_profile(p,budget);
++            for(const auto& r:report.contexts){
++                std::cout<<"context mode="<<r.context.mode<<" features=";
++                for(const auto& feature:r.context.features)std::cout<<feature<<',';
++                std::cout<<" "<<edir::verdict_name(r.verdict)<<'\n';
++                for(const auto& f:r.forms)if(f.active)finding(f);
++            }
++            std::cout<<"all-context roundtrip: "<<edir::verdict_name(report.verdict)<<" ("<<report.contexts.size()
++                     <<" contexts, "<<report.attempts<<" subset/mode attempts, "<<report.cases<<" cases; "
++                     <<(report.exhaustive?"exhaustive context coverage":"bounded context coverage")<<")\n";
++            return code(report.verdict);
++        }
+         if(overlap){
+             if(!form.empty()||!context.mode.empty()||!context.features.empty()||!context.use_defaults)
+                 throw std::invalid_argument("profile-wide overlap checks do not take form or context filters");
+-- 
+2.56.1
+

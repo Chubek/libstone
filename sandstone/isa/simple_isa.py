@@ -246,8 +246,8 @@ class ISA:
             out.append(mod | ((reg & 7) << 3) | (rm & 7))
             if mem is not None:
                 if mem["sib"]:
-                    out.append(mem["scale"] << 6 | ((mem["index"] or 4) << 3) |
-                               ((mem["base"] or 5) & 7))
+                    out.append(mem["scale"] << 6 | (((mem["index"] if mem["index"] is not None else 4) & 7) << 3) |
+                               ((mem["base"] if mem["base"] is not None else 5) & 7))
                 if mem["disp_bytes"] == 1:
                     out.append(mem["disp"] & 0xFF)
                 elif mem["disp_bytes"] == 4:
@@ -290,18 +290,22 @@ def _memory(isa: "ISA", op: Operation, operand: str, text: str) -> dict:
         reg, factor, number = match.groups()
         if reg is not None:
             if reg.lower() == "rip":
-                if sign < 0 or factor is not None or base is not None or index is not None:
+                if sign < 0 or factor is not None or base is not None or index is not None or rip:
                     raise ISAError(f"{op.name}.{operand}: rip may only stand alone as the base")
                 rip = True
                 continue
+            if rip or sign < 0:
+                raise ISAError(f"{op.name}.{operand}: invalid address register")
             value = _memory_register(isa, op, operand, reg)
             if factor is not None:
-                if index is not None or value & 7 == 4:
+                if index is not None or value == 4:
                     raise ISAError(f"{op.name}.{operand}: the index needs a low GPR other than rsp")
                 index, scale = value, int(factor)
             elif base is None:
                 base = value
             elif index is None:
+                if value == 4:
+                    raise ISAError(f"{op.name}.{operand}: rsp cannot be an index")
                 index, scale = value, 1
             else:
                 raise ISAError(f"{op.name}.{operand}: too many address registers")

@@ -298,11 +298,11 @@ inline MemRef ISA::memory(const Operation &op, const std::string &operand,
             if (used != name.size()) fail("bad term " + term);
             out.disp += sign * value;
         } else if (detail::lower(name) == "rip") {
-            if (sign < 0 || !scale_text.empty() || out.base || out.index) fail("bad rip base");
+            if (sign < 0 || !scale_text.empty() || out.base || out.index || rip) fail("bad rip base");
             rip = true;
         } else {
             const auto &entry = reg(name);
-            if (entry.regclass != "GPR" || entry.number > 15)
+            if (rip || sign < 0 || entry.regclass != "GPR" || entry.number > 15)
                 fail("address registers must be low GPRs");
             auto number = entry.number;
             if (!scale_text.empty()) {
@@ -310,13 +310,14 @@ inline MemRef ISA::memory(const Operation &op, const std::string &operand,
                 unsigned factor = 0;
                 try { factor = std::stoul(scale_text, &used); } catch (...) { fail("bad scale"); }
                 if (used != scale_text.size() || (factor != 1 && factor != 2 && factor != 4 &&
-                                                  factor != 8) || out.index || (number & 7) == 4)
+                                                  factor != 8) || out.index || number == 4)
                     fail("the index needs a low GPR other than rsp");
                 out.index = number;
                 out.scale = factor;
             } else if (!out.base) {
                 out.base = number;
             } else if (!out.index) {
+                if (number == 4) fail("rsp cannot be an index");
                 out.index = number;
                 out.scale = 1;
             } else fail("too many address registers");
@@ -530,7 +531,7 @@ inline std::vector<std::uint8_t> ISA::encode_x86(
         if (mem) {
             if (mem->sib)
                 out.push_back(static_cast<std::uint8_t>(*mem->scale << 6 |
-                                                        ((mem->index ? *mem->index : 4u) << 3) |
+                                                        (((mem->index ? *mem->index : 4u) & 7u) << 3) |
                                                         ((mem->base ? *mem->base : 5u) & 7)));
             if (mem->disp_bytes == 1) out.push_back(static_cast<std::uint8_t>(mem->disp));
             else if (mem->disp_bytes == 4)

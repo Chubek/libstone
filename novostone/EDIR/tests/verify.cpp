@@ -82,10 +82,10 @@ void overlaps(){
     auto b=a;b.id="b";b.mnemonic="b";b.operands[0].allowed={2};
     VerificationBudget budget;budget.max_overlap_candidates_per_pair=16;
     auto disjoint=verify_overlap(p,a,b,budget);
-    check(disjoint.verdict==Verdict::verified&&disjoint.exhaustive&&disjoint.candidates==16,"disjoint by operand constraints");
+    check(disjoint.verdict==Verdict::verified&&disjoint.exhaustive&&disjoint.candidates==16&&recheck_overlap_proof(p,a,b,disjoint,budget),"disjoint by operand constraints");
     auto small_budget=budget;small_budget.max_overlap_candidates_per_pair=1;
-    check(verify_overlap(p,a,b,small_budget).verdict==Verdict::unknown,"compatible masks not proven by a sample");
-    b.operands[0].allowed={1};auto collision=verify_overlap(p,a,b,budget);
+    check(!recheck_overlap_proof(p,a,b,disjoint,small_budget)&&verify_overlap(p,a,b,small_budget).verdict==Verdict::unknown,"compatible masks not proven by a sample");
+    b.operands[0].allowed={1};check(!recheck_overlap_proof(p,a,b,disjoint,budget),"changed proof premise rejected");auto collision=verify_overlap(p,a,b,budget);
     check(collision.verdict==Verdict::refuted&&collision.counterexample&&collision.counterexample->bytes==Bytes{0xc1},"concrete legal overlap witness");
     b.fixed={0xd0};auto mask=verify_overlap(p,a,b,budget);
     check(mask.verdict==Verdict::verified&&mask.conflicting_wire_bit==4&&recheck_mask_conflict(a,b,*mask.conflicting_wire_bit),"mask proof certificate bit");
@@ -100,9 +100,45 @@ void overlaps(){
     auto multi=instruction("multibyte",Bytes(12,0),Bytes(12,0xff));auto multi2=multi;multi2.id="other";multi2.fixed[8]=0x80;
     auto large_mask=verify_overlap(p,multi,multi2,budget);check(large_mask.verdict==Verdict::verified&&large_mask.conflicting_wire_bit==71,"CCINT masks beyond 64 bits");
     auto leb=prefix;leb.id="leb";Operand tail;tail.name="tail";tail.width=8;tail.encoding=OperandEncoding::uleb;leb.operands={tail};
-    check(verify_overlap(p,leb,prefix,budget).verdict==Verdict::unknown,"compatible variable tail is unresolved");
+    auto variable=verify_overlap(p,leb,prefix,budget);
+    check(variable.verdict==Verdict::refuted&&variable.counterexample&&recheck_overlap_witness(p,leb,prefix,*variable.counterexample),"variable common stream independently replayed");
+    auto forged=*variable.counterexample;forged.bytes.back()=0x80;
+    check(!recheck_overlap_witness(p,leb,prefix,forged),"truncated LEB evidence rejected");
+    auto reserved=longer;reserved.fixed={0x90,0x04};leb.operands[0].allowed={5};
+    auto separate=verify_overlap(p,leb,reserved,budget);
+    check(separate.verdict==Verdict::verified&&separate.exhaustive&&recheck_overlap_proof(p,leb,reserved,separate,budget),"finite variable wire domains prove disjointness");
+    auto padded=longer;padded.fixed={0x90,0x85,0};padded.mask={0xff,0xff,0xff};
+    check(verify_overlap(p,leb,padded,budget).verdict==Verdict::verified,"strict LEB rejects padded-only intersection");
+    leb.operands[0].leb_policy=LebPolicy::padded;
+    auto padding=verify_overlap(p,leb,padded,budget);
+    check(padding.verdict==Verdict::refuted&&padding.counterexample&&recheck_overlap_witness(p,leb,padded,*padding.counterexample),"padded LEB common stream found");
+    auto edited=*padding.counterexample;edited.operands={6};check(!recheck_overlap_witness(p,leb,padded,edited),"forged operands rejected");
+    auto split=instruction("split",{0x10,0x40},{0xfc,0xfc});
+    auto split_op=field("split",4,0);split_op.slices={{0,2,2},{8,2,0}};
+    split_op.allowed={9};split.operands={split_op};
+    auto full=instruction("full",{0x12,0x41},{0xff,0xff});
+    auto split_match=verify_overlap(p,split,full,budget);
+    check(split_match.verdict==Verdict::refuted&&split_match.counterexample&&split_match.counterexample->operands==std::vector<std::uint64_t>{9},"split slices independently extracted");
+    full.fixed[1]=0x42;
+    auto split_no=verify_overlap(p,split,full,budget);
+    check(split_no.verdict==Verdict::verified&&recheck_overlap_proof(p,split,full,split_no,budget),"split field disjointness replay");
     p.forms={a,b,prefix,longer};budget.max_pairs=1;
     check(verify_overlaps(p,budget).truncated,"pair budget enforced");
+}
+void profile_coverage(){
+    auto p=base_profile();
+    auto common=instruction("common",{0x40},{0xff});
+    auto shadow=common;shadow.id="shadow";shadow.mnemonic="shadow";shadow.priority=1;shadow.modes={"alt"};shadow.requires_features={"Z"};
+    p.forms={common,shadow};
+    VerificationBudget b;
+    auto all=verify_profile(p,b);
+    // Valid resolved feature sets: {}, X, Y, X+Z; two modes.
+    check(all.exhaustive&&all.attempts==16&&all.contexts.size()==8,"all resolved contexts checked once");
+    check(all.verdict==Verdict::refuted,"feature-gated shadow caught outside default context");
+    check(verify_roundtrip(Codec(p),b).verdict==Verdict::verified,"default context alone cannot find gated shadow");
+    b.max_context_attempts=1;
+    auto short_run=verify_profile(p,b);
+    check(!short_run.exhaustive&&short_run.verdict==Verdict::unknown,"bounded context check cannot prove universal coverage");
 }
 void shadow_and_metadata(){
     auto p=base_profile();auto high=instruction("high",{0x70},{0xff});auto low=high;low.id="low";low.mnemonic="low";low.priority=-1;
@@ -112,4 +148,4 @@ void shadow_and_metadata(){
     p.forms={high,absent};Codec metadata(p);check(verify_roundtrip(metadata).verdict==Verdict::unknown,"active metadata is not proven");
 }
 }
-int main(){try{roundtrips();overlaps();shadow_and_metadata();std::cout<<"EDIR independent CCINT verification, counterexamples and goldens passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(){try{roundtrips();overlaps();profile_coverage();shadow_and_metadata();std::cout<<"EDIR independent CCINT verification, counterexamples and goldens passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

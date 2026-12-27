@@ -73,6 +73,29 @@ int main() try {
     auto p=fixture();
     verify_model(p);
     auto json=to_json(p,false), pretty=to_json(p,true);
+    require(json.find("leb_policy")==std::string::npos && json.find("length_rules")==std::string::npos,
+            "legacy defaults preserve compact interchange");
+    auto padded=p; padded.forms[4].operands[0].leb_policy=LebPolicy::padded;
+    const auto padded_json=to_json(padded);
+    require(from_json(padded_json)==padded && from_binary(to_binary(padded))==padded,
+            "padded LEB policy JSON/binary roundtrip");
+    auto unknown=padded_json; mutate(unknown,"\"padded\"","\"unknown\"");
+    rejects([&]{(void)from_json(unknown);},"unknown LEB policy");
+    auto classified=p;
+    classified.forms.erase(classified.forms.begin()+4); // no variable tails
+    classified.length_rules={{{0xa0},{0xf0},1},{{0xb0},{0xff},9},
+        {{0xc0},{0xf0},1},{{0xd0},{0xf0},1},{{0xe0},{0xff},0}};
+    require(from_json(to_json(classified))==classified &&
+            from_binary(to_binary(classified))==classified,"length rules JSON/binary roundtrip");
+    ProfileOverlay length_overlay; length_overlay.name="classified";
+    length_overlay.length_rules=classified.length_rules;
+    require(overlay_from_json(overlay_to_json(length_overlay))==length_overlay,
+            "length rule override JSON roundtrip");
+    auto inherited=derive_profile(classified,length_overlay);
+    require(inherited.length_rules==classified.length_rules,"classifier inheritance/override");
+    length_overlay.length_rules=std::vector<LengthRule>{};
+    require(derive_profile(classified,length_overlay).length_rules.empty(),"explicit empty length override");
+
     require(from_json(json)==p,"compact JSON roundtrip");
     require(from_json(pretty)==p,"formatted JSON roundtrip");
     require(to_json(from_json(pretty))==json,"canonical deterministic profile JSON");

@@ -15,7 +15,8 @@ execution. Public `edir/verify.hpp` has no Weighstone/Boost types in the ABI.
 |---|---|---|
 | `verify_form(codec, form, budget)` | Active codec form has a nonempty operand domain, and every valid tuple round-trips exactly (alias to explicit canonical form) | Entire independently bounded Cartesian domain was enumerated; independently computed bytes, decoder result and exact re-encoding all agreed. |
 | `verify_roundtrip(codec, budget)` | Same for all active forms in the supplied resolved architecture context | Every active form verified. Inactive forms are out of scope, active external/metadata-only forms leave the result unknown. |
-| `verify_overlap(profile,a,b,budget)` | The two forms are disjoint in all allowed contexts and input streams | A conflicting fixed mask bit, an impossible common mode/feature context, or complete exhaustion of compatible fixed-layout wire patterns establishes disjointness. |
+| `verify_profile(profile,budget)` | Round-trip claim in every valid mode/feature context | All explicit subsets considered and all unique resolved contexts verified. |
+| `verify_overlap(profile,a,b,budget)` | The two forms are disjoint in all allowed contexts and input streams | A conflicting fixed mask bit, an impossible common mode/feature context, or complete exhaustion of compatible fixed-layout wire patterns or both finite variable wire domains establishes disjointness. |
 | `verify_overlaps(profile,budget)` | All unordered pairs are disjoint | Every pair checked and verified; reports intended overlaps rather than silently discarding them. |
 | `verify_goldens(codec,cases,budget)` | Encoder, decoder and exact re-encoding match independent supplied byte examples | Every supplied finite case passed; does not establish a universal claim. |
 
@@ -30,7 +31,7 @@ raw bits; the reason explicitly labels the operation. For overlap witnesses
 
 A sampled test is **never** sufficient for a verified universal result.
 Budget exhaustion, large products, unknown dependent interpretations, and
-unsupported variable-tail intersections stay unknown even if samples pass.
+nonexhausted variable-tail intersections stay unknown even if samples pass.
 The report carries reasons, actual cases checked, exhaustion flags and
 candidate/operand-check counts. A lower-priority form which is completely
 shadowed is not treated as a successful round trip. Intentional aliases and
@@ -70,8 +71,32 @@ by `recheck_mask_conflict(a,b,bit)` using the original form metadata. Compatible
 prefixes are then tested for feasible modes and feature implications/conflicts.
 For two fully covered fixed bit layouts, the remaining free wire bits can be
 enumerated. Every witness is checked using independent field extraction and
-CCINT domains for both forms. Variable-tail intersections without a mask or
-context disjointness proof remain explicitly unknown.
+CCINT domains for both forms. For variable tails the verifier independently interprets LEB payloads as
+CCINT integers, enforces terminal sign extension, width, canonical/padded
+policy and logical domains, then enumerates both forms' valid wire prefixes.
+This is sufficient for a finite proof because the longer of two consumed
+prefixes must itself be a valid wire encoding in one of the enumerations.
+Padded LEB variants are enumerated up to their width-derived maximum; bounded
+sampling finds some common streams, but only full two-sided exhaustion proves
+absence. `recheck_overlap_witness` independently validates both assignments
+against the original bytes and resolved common mode/features, without
+calling the native encoder or decoder. Separately, `recheck_overlap_proof` checks
+recorded fixed-bit or context contradictions directly and recomputes finite
+exhaustion in reversed form order, ignoring the original candidate count.
+An insufficient replay budget or changed premise rejects the proof claim.
+It rejects forged operands, contexts,
+truncated/overflowing LEB tails and strict-policy noncanonical strings.
+This evidence establishes a common form-local decode, not the global priority
+winner.
+
+`verify_profile` traverses mode/explicit-feature subsets, resolves implication
+closure, excludes conflicts, deduplicates equal resolved contexts and shares
+global tuple/check budgets. A declaration hidden by a feature or alternate
+mode is therefore tested as well as default-context forms. Context attempt and
+unique-context budgets are separate; an incomplete traversal cannot establish
+a universal verdict. `edir-verify PROFILE --all-contexts --contexts 128
+--context-attempts 1024` exposes the same report. Feature traversal is
+exponential in the worst case, and the budget is an essential bound.
 
 ## Example
 
@@ -105,7 +130,7 @@ This is independent finite-domain validation and exact bitvector contradiction
 checking, not a HOL proof of the C++ implementation, not cross-ISA semantic
 verification or complete instruction-set coverage. It does not infer a
 functional inverse for opaque/native providers, apply relocations, or certify
-arbitrary variable-tail overlap; use independent external goldens and profile
+unbounded variable-tail overlap; use independent external goldens and profile
 specific analysis for those. No untested architecture is marked correct.
 
 `tests/verify.cpp` exercises constrained fixed fields, implicit operands,
@@ -113,5 +138,5 @@ canonical alias decoding, signed and unsigned 64-bit LEB extrema, scaled
 signed overflow, above-64-bit wire mask certificates and certificate rejection,
 mode and implied feature disjointness, legal mixed-length overlap witnesses,
 operand-domain disjointness, truncation and sampled unknown outcomes,
-a shadowed form counterexample, active metadata-only unknown, and independent
+a shadowed form counterexample in default and non-default contexts, finite canonical and padded variable-tail overlap proofs, forged-wire witness rejection, active metadata-only unknown, and independent
 expected-byte goldens (including a deliberately incorrect golden).

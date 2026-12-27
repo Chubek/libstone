@@ -144,6 +144,12 @@ void stream(Form& f,const Profile& p,const si::ISA& isa,const si::Operation& op,
             auto operand=make_op(p,isa,op,arg,found->second,bits,type=="sleb");
             if(is_leb){
                 seen_tail=true;operand.encoding=type=="sleb"?OperandEncoding::sleb:OperandEncoding::uleb;
+                // Wasm permits redundant groups within the declared integer
+                // width. Only explicit 32/64-bit tails get this policy;
+                // unspecified block types and arbitrary stream recipes
+                // keep their prior canonical-only source contract.
+                if(isa.name=="wasm"&&enc.directives.contains("leb_bits")&&(limit==32||limit==64))
+                    operand.leb_policy=LebPolicy::padded;
                 tail_order.push_back(arg);
             }else{
                 if(seen_tail)throw std::invalid_argument("fixed field after variable stream tail");
@@ -172,54 +178,140 @@ void stream(Form& f,const Profile& p,const si::ISA& isa,const si::Operation& op,
     }
     if(tail_order!=declared_tails)throw std::invalid_argument("stream tail order differs from declared operand order");
 }
-void x86(Form& f,const Profile& p,const si::ISA& isa,const si::Operation& op,const si::Encoding& enc){
+struct AddressShape {
+    std::string name;
+    unsigned mod=3;
+    bool base=false,index=false,sib=false,rip=false;
+    // 0=any, 1=base low bits !=5, 2=base low bits ==5.
+    unsigned base_five=0;
+    bool zero_disp=false;
+    unsigned disp_bits=0;
+};
+std::vector<AddressShape> x86_shapes(bool memory){
+    if(!memory)return {{"register"}};
+    std::vector<AddressShape> shapes;
+    const auto add=[&](std::string prefix,bool sib,bool index){
+        shapes.push_back({prefix+".d0",0,true,index,sib,false,1,true,0});
+        shapes.push_back({prefix+".d8",1,true,index,sib,false,1,false,8});
+        // Only rbp/r13 require a zero-valued displacement; base-only SIB
+        // does not use this case (rsp/r12 never have base low bits ==5).
+        if(!sib||index)
+            shapes.push_back({prefix+".d8.bp",1,true,index,sib,false,2,true,8});
+        shapes.push_back({prefix+".d32",2,true,index,sib,false,0,false,32});
+    };
+    add("base",false,false);
+    add("sib",true,false);
+    add("indexed",true,true);
+    shapes.push_back({"index.d32",0,false,true,true,false,0,false,32});
+    // RIP-relative is always a signed disp32, including zero.
+    shapes.push_back({"rip.d32",0,false,false,false,true,0,false,32});
+    return shapes;
+}
+// Each optional REX variant encodes either all-low registers without REX,
+// or the disjoint case in which its first high register is field N.
+// REX.W is mandatory and allows every high/low combination.
+std::optional<Form> x86_variant(Form f,const Profile& p,const si::ISA& isa,
+    const si::Operation& op,const si::Encoding& enc,const AddressShape& shape,
+    std::string_view mem_name,int first_high,bool rex_w) {
     const auto modrm=si::detail::directive(enc,"modrm");
     const auto opreg=si::detail::directive(enc,"opreg");
-    const bool rex_w=si::detail::directive(enc,"rex_w")=="1";
-    if(!modrm.empty()&&!opreg.empty())throw std::invalid_argument("combined opcode/register and ModR/M requires context");
+    const auto names=si::detail::split(modrm,',');
+    const bool memory=!mem_name.empty();
+    const bool rex=rex_w||first_high>=0;
     if(auto pref=si::detail::directive(enc,"prefix");!pref.empty())
         for(auto s:si::detail::split(pref,','))f.fixed.push_back(static_cast<std::uint8_t>(si::detail::number(s)));
     const auto rex_at=static_cast<unsigned>(f.fixed.size())*8;
-    if(rex_w)f.fixed.push_back(0x48);
+    if(rex)f.fixed.push_back(rex_w?0x48:0x40);
     const auto opcode=si::detail::number(si::detail::directive(enc,"opcode"));
-    if(!opreg.empty()&&(!rex_w||(opcode&7u)))throw std::invalid_argument("variable REX/opcode-register encoding requires context");
+    if(!opreg.empty()&&(opcode&7u))throw std::invalid_argument("unaligned opcode-register base");
     const unsigned op_bytes=opcode>0xffffff?4:opcode>0xffff?3:opcode>255?2:1;
     detail::append(f.fixed,opcode,op_bytes,ByteOrder::big);
     const auto op_at=(static_cast<unsigned>(f.fixed.size())-1)*8;
     const auto mod_at=static_cast<unsigned>(f.fixed.size())*8;
     if(!modrm.empty()){
-        if(!rex_w)throw std::invalid_argument("variable REX/ModR/M encoding requires context");
-        f.fixed.push_back(0xc0);
+        const unsigned rm=memory?(shape.sib?4u:shape.rip?5u:0u):0u;
+        f.fixed.push_back(static_cast<std::uint8_t>((shape.mod<<6)|rm));
     }
+    const auto sib_at=static_cast<unsigned>(f.fixed.size())*8;
+    if(shape.sib)f.fixed.push_back(static_cast<std::uint8_t>((shape.index?0u:4u<<3)|(shape.base?0u:5u)));
     f.mask=Bytes(f.fixed.size(),255);
     std::map<std::string,Operand> operands;
+    std::vector<Operand> components;
+    int reg_field=0;
+    bool empty_domain=false;
     auto create=[&](const std::string& n,unsigned bits,bool sign){
         if(operands.contains(n))throw std::invalid_argument("multiple wire sources for operand "+n);
-        const auto k=si::detail::kind_of(op,n);
-        if(k.empty())throw std::invalid_argument("unknown source operand");
-        return make_op(p,isa,op,n,k,bits,sign);
+        return make_op(p,isa,op,n,si::detail::kind_of(op,n),bits,sign);
     };
+    auto bind_reg=[&](Operand operand,unsigned low,unsigned high,auto constraint){
+        const int field=reg_field++;
+        std::erase_if(operand.allowed,[&](std::uint64_t value){
+            if(!constraint(value))return true;
+            if(rex_w||first_high<0)return false;
+            return field<first_high?value>=8:field==first_high?value<8:false;
+        });
+        if(operand.allowed.empty())empty_domain=true;
+        for(unsigned b=0;b<3;++b)detail::bitmaps(f,operand,low+b,b);
+        if(rex)detail::bitmaps(f,operand,rex_at+high,3);
+        return operand;
+    };
+    const auto unrestricted=[](std::uint64_t){return true;};
     if(!opreg.empty()){
         const auto kind=si::detail::kind_of(op,opreg);
-        if(kind!="GPR"&&kind!="FPR")
-            throw std::invalid_argument("opcode-register source is not a register");
-        auto operand=create(opreg,4,false);
-        for(unsigned b=0;b<3;++b)detail::bitmaps(f,operand,op_at+b,b);
-        detail::bitmaps(f,operand,rex_at,3);
-        operands.emplace(opreg,std::move(operand));
+        if(kind!="GPR"&&kind!="FPR")throw std::invalid_argument("opcode-register source is not a register");
+        operands.emplace(opreg,bind_reg(create(opreg,rex?4:3,false),op_at,0,unrestricted));
     }
     if(!modrm.empty()){
-        auto names=si::detail::split(modrm,',');
         if(names.size()!=2||names[0]==names[1])throw std::invalid_argument("repeated ModR/M source");
         const bool selector=si::detail::kind_of(op,names[0])=="imm";
-        auto reg=create(names[0],selector?3:4,false);
-        if(selector)reg.kind=OperandKind::selector;
-        auto rm=create(names[1],4,false);
-        for(unsigned b=0;b<3;++b){detail::bitmaps(f,reg,mod_at+3+b,b);detail::bitmaps(f,rm,mod_at+b,b);}
-        if(!selector)detail::bitmaps(f,reg,rex_at+2,3);
-        detail::bitmaps(f,rm,rex_at,3);
-        operands.emplace(names[0],std::move(reg));operands.emplace(names[1],std::move(rm));
+        auto reg=create(names[0],selector||!rex?3:4,false);
+        if(selector){
+            reg.kind=OperandKind::selector;
+            for(unsigned b=0;b<3;++b)detail::bitmaps(f,reg,mod_at+3+b,b);
+        }else reg=bind_reg(std::move(reg),mod_at+3,2,unrestricted);
+        operands.emplace(names[0],std::move(reg));
+        if(!memory)operands.emplace(names[1],bind_reg(create(names[1],rex?4:3,false),mod_at,0,unrestricted));
+        else {
+            auto component=[&](const std::string& suffix){
+                auto o=make_op(p,isa,op,std::string(mem_name)+"."+suffix,"GPR",rex?4:3,false);
+                o.kind=OperandKind::memory_component;return o;
+            };
+            if(shape.base){
+                auto base=bind_reg(component("base"),shape.sib?sib_at:mod_at,0,[&](auto n){
+                    const auto low=n&7;
+                    if(!shape.sib&&low==4)return false;
+                    if(shape.sib&&!shape.index&&low!=4)return false;
+                    if(shape.base_five==1&&low==5)return false;
+                    if(shape.base_five==2&&low!=5)return false;
+                    return true;
+                });
+                components.push_back(std::move(base));
+            }
+            if(shape.index){
+                auto index=bind_reg(component("index"),sib_at+3,1,[&](auto n){
+                    return n!=4;
+                });
+                components.push_back(std::move(index));
+                Operand scale;scale.name=std::string(mem_name)+".scale_log2";
+                scale.width=2;scale.kind=OperandKind::memory_component;
+                for(unsigned b=0;b<2;++b)detail::bitmaps(f,scale,sib_at+6+b,b);
+                components.push_back(std::move(scale));
+            }
+            Operand disp;disp.name=std::string(mem_name)+".disp";disp.kind=OperandKind::memory_component;
+            disp.width=static_cast<std::uint8_t>(shape.disp_bits?shape.disp_bits:1);
+            disp.is_signed=true;
+            if(!shape.disp_bits)disp.constant=0;
+            else{
+                if(shape.disp_bits==8&&!shape.zero_disp)disp.excluded.push_back(0);
+                if(shape.disp_bits==32&&shape.base)
+                    for(int n=-128;n<128;++n)disp.excluded.push_back(static_cast<std::uint64_t>(static_cast<std::int64_t>(n)));
+                emit_field(f,disp,shape.disp_bits,ByteOrder::little);
+                if(shape.rip)disp.relocation=Relocation{"x86.pc-relative-32",true,true,0};
+            }
+            components.push_back(std::move(disp));
+        }
     }
+    if(empty_domain)return std::nullopt;
     auto immediate=[&](const std::string& n,unsigned bits){
         auto operand=create(n,bits,true);
         if(operand.kind==OperandKind::relative)
@@ -231,11 +323,63 @@ void x86(Form& f,const Profile& p,const si::ISA& isa,const si::Operation& op,con
         if(auto size=si::detail::immediate_size(key))immediate(v,size*8);
     if(const auto rel=si::detail::directive(enc,"rel32");!rel.empty())immediate(rel,32);
     for(const auto& [name,unused]:op.operands){
-        auto found=operands.find(name);
-        if(found==operands.end())throw std::invalid_argument("unencoded x86 operand "+name);
-        f.operands.push_back(std::move(found->second));
+        if(memory&&name==mem_name){
+            f.operands.insert(f.operands.end(),components.begin(),components.end());
+        }else{
+            auto found=operands.find(name);
+            if(found==operands.end())throw std::invalid_argument("unencoded x86 operand "+name);
+            f.operands.push_back(std::move(found->second));
+        }
     }
+    if(memory) {
+        auto at=f.syntax.find("{"+std::string(mem_name)+"}");
+        if(at!=std::string::npos){
+            std::string addr="[";
+            if(shape.rip)addr+="rip";
+            if(shape.base)addr+="{"+std::string(mem_name)+".base}";
+            if(shape.index){
+                if(shape.base)addr+="+";
+                addr+="{"+std::string(mem_name)+".index}*2^{"+std::string(mem_name)+".scale_log2}";
+            }
+            addr+="+{"+std::string(mem_name)+".disp}]";
+            f.syntax.replace(at,mem_name.size()+2,addr);
+        }
+    }
+    return f;
 }
+std::vector<Form> x86_variants(const Form& source,const Profile& p,const si::ISA& isa,
+                              const si::Operation& op,const si::Encoding& enc){
+    if(isa.name!="amd64")throw std::invalid_argument("variable encoding is only defined for amd64");
+    const auto modrm=si::detail::directive(enc,"modrm");
+    const auto opreg=si::detail::directive(enc,"opreg");
+    if(!modrm.empty()&&!opreg.empty())throw std::invalid_argument("combined opcode/register and ModR/M requires context");
+    const bool rex_w=si::detail::directive(enc,"rex_w")=="1";
+    const auto names=si::detail::split(modrm,',');
+    std::string memory;
+    if(!modrm.empty()&&names.size()==2&&si::detail::kind_of(op,names[1])=="mem")memory=names[1];
+    std::vector<Form> result;
+    for(const auto& shape:x86_shapes(!memory.empty())){
+        unsigned reg_count=!opreg.empty()?1u:0u;
+        if(!modrm.empty()){
+            if(names.size()!=2)throw std::invalid_argument("invalid source ModR/M");
+            if(si::detail::kind_of(op,names[0])!="imm")++reg_count;
+            if(memory.empty())++reg_count;
+            else reg_count+=static_cast<unsigned>(shape.base)+static_cast<unsigned>(shape.index);
+        }
+        for(int variant=-1;variant<(rex_w?0:static_cast<int>(reg_count));++variant){
+            auto f=x86_variant(source,p,isa,op,enc,shape,memory,variant,rex_w);
+            if(!f)continue;
+            if(!memory.empty())f->id+="."+shape.name;
+            if(!rex_w&&reg_count)f->id+=variant<0?".norex":".rex"+std::to_string(variant);
+            if(f->fixed.empty()||maximum_length(*f)>max_instruction_bytes)
+                throw std::invalid_argument("unsupported prefix or overlong instruction");
+            result.push_back(std::move(*f));
+        }
+    }
+    if(result.empty())throw std::invalid_argument("no representable AMD64 wire variant");
+    return result;
+}
+
 }
 ImportResult import_simple_isa(const std::filesystem::path& path,ImportOptions options){
     ImportResult out;out.source_metadata=detail::read(path,options);
@@ -254,7 +398,17 @@ ImportResult import_simple_isa(const std::filesystem::path& path,ImportOptions o
         }else{
             try{
                 if(enc.width==si::Width::stream)stream(f,p,isa,op,enc);
-                else if(enc.width==si::Width::variable)x86(f,p,isa,op,enc);
+                else if(enc.width==si::Width::variable){
+                    auto variants=x86_variants(f,p,isa,op,enc);
+                    for(auto& variant:variants){
+                        if(variant.id!=id){
+                            out.variants.push_back({variant.id,id});
+                            variant.provenance+=":source="+id;
+                        }
+                        p.forms.push_back(std::move(variant));
+                    }
+                    continue;
+                }
                 else fixed(f,p,isa,op,enc);
                 if(f.fixed.empty()||maximum_length(f)>max_instruction_bytes)
                     throw std::invalid_argument("unsupported prefix or overlong instruction");
@@ -273,6 +427,30 @@ ImportResult import_simple_isa(const std::filesystem::path& path,ImportOptions o
                 f.operands.push_back(std::move(o));
             }
         p.forms.push_back(std::move(f));
+    }
+    // The shipped SimpleISA catalog explicitly repeats LEA as lea_mem;
+    // recognize only exact schema equivalence (not matching bytes alone).
+    if(isa.name=="amd64")for(auto& f:p.forms){
+        if(!f.id.starts_with("lea_mem.")||f.availability!=Availability::codec)continue;
+        auto it=std::find_if(p.forms.begin(),p.forms.end(),[&](const auto& a){
+            return a.id=="lea"+f.id.substr(7) && a.availability==Availability::codec &&
+                a.mnemonic==f.mnemonic && a.syntax==f.syntax && a.effects==f.effects &&
+                a.operands==f.operands && a.fixed==f.fixed && a.mask==f.mask;
+        });
+        if(it!=p.forms.end()){f.alias_of=it->id;it->priority=1;
+            out.notes.push_back({f.id,"explicit-alias","duplicate source LEA contract; canonical "+it->id});}
+    }
+    if(isa.name=="amd64"){
+        auto cdqe=std::find_if(p.forms.begin(),p.forms.end(),[](const auto& f){return f.id=="cdqe";});
+        auto cltq=std::find_if(p.forms.begin(),p.forms.end(),[](const auto& f){return f.id=="cltq";});
+        // Intel and AT&T spellings of the same sign-extension operation.
+        if(cdqe!=p.forms.end()&&cltq!=p.forms.end()&&cdqe->availability==Availability::codec&&
+            cltq->availability==Availability::codec&&cdqe->syntax=="cdqe"&&cltq->syntax=="cltq"&&
+            cdqe->fixed==Bytes{0x48,0x98}&&cdqe->fixed==cltq->fixed&&cdqe->mask==cltq->mask&&
+            cdqe->operands.empty()&&cltq->operands.empty()&&cdqe->effects==cltq->effects){
+            cdqe->priority=1;cltq->alias_of=cdqe->id;
+            out.notes.push_back({cltq->id,"explicit-alias","AT&T spelling of CDQE"});
+        }
     }
     detail::finish(out,options,"sandstone.simple_isa",false);
     return out;

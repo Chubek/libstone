@@ -24,6 +24,7 @@ struct ProfileOverlay {
     std::vector<RegisterKey> remove_registers;
     std::vector<Form> add_forms,replace_forms;
     std::vector<std::string> remove_forms;
+    std::optional<std::vector<LengthRule>> length_rules;
     bool operator==(const ProfileOverlay&) const=default;
 };
 Profile derive_profile(const Profile& base,const ProfileOverlay& patch);

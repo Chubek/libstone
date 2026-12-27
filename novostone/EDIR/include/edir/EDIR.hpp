@@ -5,4 +5,6 @@
 #include <edir/serialization.hpp>
 #include <edir/profile.hpp>
 #include <edir/reference.hpp>
+#include <edir/relocation.hpp>
+#include <edir/stream.hpp>
 #endif

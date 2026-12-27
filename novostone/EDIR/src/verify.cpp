@@ -24,6 +24,8 @@ VerificationBudget bounded(VerificationBudget b) {
     b.max_pairs=std::min(b.max_pairs,absolute_pairs);
     b.max_overlap_candidates_per_pair=std::min(b.max_overlap_candidates_per_pair,absolute_cases);
     b.max_overlap_candidates=std::min(b.max_overlap_candidates,absolute_cases);
+    b.max_context_attempts=std::min(b.max_context_attempts,absolute_cases);
+    b.max_contexts=std::min(b.max_contexts,absolute_pairs);
     return b;
 }
 std::uint64_t random_word(std::uint64_t& state) noexcept {
@@ -157,7 +159,7 @@ Domain domain_of(const Profile& p,const Form& f,const Operand& o,const Verificat
     d.values.erase(std::unique(d.values.begin(),d.values.end()),d.values.end());
     return d;
 }
-std::optional<Bytes> reference_bytes(const Profile& p,const Form& f,std::span<const std::uint64_t> operands) {
+std::optional<Bytes> reference_bytes(const Profile& p,const Form& f,std::span<const std::uint64_t> operands,std::span<const unsigned> minimum_lengths={}) {
     if(operands.size()!=f.operands.size()||f.fixed.size()!=f.mask.size())return {};
     Bytes out=f.fixed;
     for(std::size_t i=0;i<f.operands.size();++i) {
@@ -173,10 +175,12 @@ std::optional<Bytes> reference_bytes(const Profile& p,const Form& f,std::span<co
             BitVector v(o.width,BigInt(*raw));
             BigInt n=o.encoding==OperandEncoding::sleb?v.signed_value():v.unsigned_value();
             if(o.encoding==OperandEncoding::uleb && n<0)return {};
+            unsigned length=0;
             for(;;){
                 auto byte=euclidean_mod(n,128).convert_to<std::uint8_t>();
                 n=floor_div(n,128);
                 bool done=o.encoding==OperandEncoding::uleb?n==0:((n==0&&!(byte&64))||(n==-1&&(byte&64)));
+                if(++length< (minimum_lengths.empty()?0:minimum_lengths[i]))done=false;
                 if(out.size()>=p.max_bytes||out.size()>=max_instruction_bytes)return {};
                 out.push_back(std::uint8_t(byte|(done?0:128)));
                 if(done)break;
@@ -270,11 +274,32 @@ bool valid_pattern(const Profile& p,const Form& f) {
     return true;
 }
 bool fixed_shape(const Profile& p,const Form& f) {
-    if(!valid_pattern(p,f)||f.fixed.empty())return false;
+    if(!valid_pattern(p,f)||f.fixed.empty()||maximum_length(f)>p.max_bytes)return false;
+    if(!p.length_rules.empty()){
+        // Classified languages admit only fixed-length executable forms;
+        // every form must independently imply one exact classifier.
+        if(maximum_length(f)!=f.fixed.size())return false;
+        std::size_t match_count=0;
+        for(const auto& rule:p.length_rules){
+            if(rule.fixed.empty()||rule.fixed.size()!=rule.mask.size()||rule.fixed.size()!=p.length_rules.front().fixed.size())return false;
+            if(rule.fixed.size()>f.fixed.size()||rule.length!=f.fixed.size())continue;
+            bool implies=true;
+            for(std::size_t i=0;i<rule.fixed.size();++i)
+                if((f.mask[i]&rule.mask[i])!=rule.mask[i]||(f.fixed[i]&rule.mask[i])!=rule.fixed[i]){implies=false;break;}
+            if(implies)++match_count;
+        }
+        if(match_count!=1)return false;
+    }
     std::vector<bool> used(f.fixed.size()*8);
     for(std::size_t i=0;i<used.size();++i)used[i]=(f.mask[i/8]&(1u<<(i%8)))!=0;
     for(const auto& o:f.operands){
-        if(o.encoding!=OperandEncoding::bits||o.width==0||o.width>64||o.scale==0)return false;
+        if(o.width==0||o.width>64||o.scale==0)return false;
+        if(o.encoding!=OperandEncoding::bits){
+            if(o.encoding!=OperandEncoding::uleb && o.encoding!=OperandEncoding::sleb)return false;
+            if(o.leb_policy!=LebPolicy::canonical && o.leb_policy!=LebPolicy::padded)return false;
+            if(!o.slices.empty() || (o.encoding==OperandEncoding::sleb)!=o.is_signed)return false;
+            continue;
+        }
         if(o.kind==OperandKind::reg && (o.register_bank.empty()||o.is_signed||o.scale!=1))return false;
         if(!o.register_bank.empty() && std::none_of(p.registers.begin(),p.registers.end(),[&](const Register& r){return r.bank==o.register_bank;}))return false;
         if(o.constant && o.slices.empty())continue;
@@ -292,13 +317,35 @@ bool fixed_shape(const Profile& p,const Form& f) {
     }
     return std::all_of(used.begin(),used.end(),[](bool v){return v;});
 }
-std::optional<std::vector<std::uint64_t>> decode_fixed_reference(const Profile& p,const Form& f,std::span<const std::uint8_t> bytes) {
+std::optional<std::vector<std::uint64_t>> decode_wire_reference(const Profile& p,const Form& f,std::span<const std::uint8_t> bytes) {
     if(bytes.size()<f.fixed.size())return {};
     for(std::size_t i=0;i<f.fixed.size();++i)if((bytes[i]&f.mask[i])!=f.fixed[i])return {};
     std::vector<std::uint64_t> out;out.reserve(f.operands.size());
+    std::size_t pos=f.fixed.size();
     for(const auto& o:f.operands){
         std::uint64_t raw=0;
-        if(o.constant&&o.slices.empty()){
+        if(o.encoding!=OperandEncoding::bits){
+            BigInt n=0; bool terminated=false;
+            const auto start=pos;
+            for(unsigned k=0;k<(unsigned(o.width)+6)/7 && pos<bytes.size() && pos<p.max_bytes;++k){
+                const auto byte=bytes[pos++];
+                n+=BigInt(byte&127)*power_of_two(7*k);
+                if(byte&128)continue;
+                if(o.encoding==OperandEncoding::sleb && (byte&64))n-=power_of_two(7*(k+1));
+                const BigInt min=o.is_signed?-power_of_two(o.width-1):BigInt(0);
+                const BigInt max=o.is_signed?power_of_two(o.width-1)-1:power_of_two(o.width)-1;
+                if(n<min||n>max)return {};
+                raw=BitVector(o.width,n).unsigned_value().convert_to<std::uint64_t>();
+                if(o.leb_policy==LebPolicy::canonical && pos-start>1){
+                    const auto prev=bytes[pos-2];
+                    // Redundant final sign-extension or zero-extension group.
+                    if(o.encoding==OperandEncoding::uleb ? byte==0 :
+                        ((byte==0 && !(prev&64)) || (byte==127 && (prev&64))))return {};
+                }
+                terminated=true;break;
+            }
+            if(!terminated)return {};
+        }else if(o.constant&&o.slices.empty()){
             auto c=raw_of(p,o,*o.constant);if(!c)return {};raw=*c;
         }else for(const auto& s:o.slices)for(unsigned b=0;b<s.width;++b){
             auto wire=std::size_t(s.wire_bit)+b;
@@ -359,6 +406,99 @@ ContextWitness common_context(const Profile& p,const Form& a,const Form& b) {
     r.context=std::move(*actual);
     return r;
 }
+// Enumerate independently representable wire streams. For any common
+// stream, at least one of the two decodes consumes a longest prefix. That
+// prefix must occur in one of these two enumerations, including legal padding.
+struct WireDomain {
+    std::vector<std::uint64_t> values;
+    bool exhaustive=false;
+};
+WireDomain wire_domain(const Profile& p,const Operand& o,std::size_t cap,std::uint64_t& seed) {
+    WireDomain result;
+    if(!cap)return result;
+    auto logical=[&](std::uint64_t v){if(raw_of(p,o,v))result.values.push_back(v);};
+    auto raw=[&](std::uint64_t v){if(auto l=logical_of(p,o,v))result.values.push_back(*l);};
+    if(o.constant){logical(*o.constant);result.exhaustive=true;}
+    else if(!o.allowed.empty()){
+        result.exhaustive=o.allowed.size()<=cap;
+        for(std::size_t i=0;i<std::min(cap,o.allowed.size());++i)logical(o.allowed[i]);
+    } else if(!o.register_bank.empty()){
+        std::size_t seen=0;result.exhaustive=true;
+        for(const auto& r:p.registers)if(r.bank==o.register_bank){
+            if(seen++==cap){result.exhaustive=false;break;}logical(r.encoding);
+        }
+    } else if(o.width<64 && (std::uint64_t{1}<<o.width)<=cap){
+        result.exhaustive=true;
+        for(std::uint64_t i=0;i<(std::uint64_t{1}<<o.width);++i)raw(i);
+    } else {
+        const auto mask=width_mask(o.width);
+        for(std::size_t i=0;i<cap;++i)
+            raw(i==0?0:i==1?mask:i==2?1:i==3?(mask>>1):random_word(seed)&mask);
+    }
+    std::sort(result.values.begin(),result.values.end());
+    result.values.erase(std::unique(result.values.begin(),result.values.end()),result.values.end());
+    return result;
+}
+bool variable_candidates(const Profile& p,const Form& source,const Form& other,const Context& context,
+                         const VerificationBudget& budget,std::size_t cap,OverlapFinding& result,
+                         bool reversed) {
+    if(!cap)return false;
+    bool exhaustive=true;std::size_t product=1;bool overflow=false;
+    std::uint64_t seed=budget.seed^hash_text(source.id);
+    std::vector<WireDomain> domains;
+    auto domain_cap=std::min({cap,budget.max_values_per_operand,
+        budget.max_operand_checks_per_form/std::max<std::size_t>(source.operands.size(),1)});
+    for(const auto& operand:source.operands){
+        auto d=wire_domain(p,operand,domain_cap,seed);
+        if(d.values.empty())return d.exhaustive;
+        exhaustive&=d.exhaustive;
+        if(product>cap/d.values.size())overflow=true;
+        else if(!overflow)product*=d.values.size();
+        domains.push_back(std::move(d));
+    }
+    std::vector<std::uint64_t> values(domains.size());
+    const auto count=overflow?cap:product;
+    std::vector<unsigned> lengths(domains.size());
+    const auto initial=result.candidates;
+    for(std::size_t k=0;k<count;++k){
+        auto index=k;
+        for(std::size_t i=0;i<domains.size();++i){
+            const auto n=domains[i].values.size();
+            values[i]=domains[i].values[overflow?(k==0?0:k==1?n-1:random_word(seed)%n):index%n];
+            index/=n;
+            lengths[i]=0;
+        }
+        bool done=false;
+        while(!done){
+            if(result.candidates-initial>=cap)return false;
+            ++result.candidates;
+            auto bytes=reference_bytes(p,source,values,lengths);
+            if(!bytes){exhaustive=false;}
+            else {
+                auto a=decode_wire_reference(p,source,*bytes),b=decode_wire_reference(p,other,*bytes);
+                if(a&&b){
+                    Counterexample c;c.form_id=result.form_id;c.other_form_id=result.other_form_id;c.bytes=std::move(*bytes);
+                    c.operands=reversed?*b:*a;c.decoded_operands=reversed?*a:*b;
+                    c.context=context;c.observed=Status::ok;c.reason="two independently legal decodes of one concrete stream prefix";
+                    result.counterexample=std::move(c);result.verdict=Verdict::refuted;result.reason=result.counterexample->reason;
+                    return false;
+                }
+            }
+            // Enumerate each minimum LEB length up to the field's legal width.
+            // Smaller-than-canonical requests simply repeat the canonical value.
+            std::size_t i=0;
+            while(i<lengths.size()){
+                const auto& op=source.operands[i];
+                const auto max=op.encoding!=OperandEncoding::bits&&op.leb_policy==LebPolicy::padded?
+                    (unsigned(op.width)+6)/7:0;
+                if(lengths[i]<max){++lengths[i];break;}
+                lengths[i++]=0;
+            }
+            done=i==lengths.size();
+        }
+    }
+    return exhaustive&&!overflow;
+}
 OverlapFinding pair(const Profile& p,const Form& a,const Form& b,const VerificationBudget& budget,std::size_t remaining) {
     OverlapFinding r;r.form_id=a.id;r.other_form_id=b.id;
     r.declared_alias=a.id!=b.id&&canonical_id(a)==canonical_id(b);
@@ -379,15 +519,30 @@ OverlapFinding pair(const Profile& p,const Form& a,const Form& b,const Verificat
                 r.verdict=Verdict::unknown;r.exhaustive=false;r.conflicting_wire_bit.reset();
                 r.reason="mask conflict certificate failed independent bit recheck";return r;
             }
+            r.proof=OverlapProof::fixed_bit;
             r.reason="CCINT mask contradiction: one common wire bit is required to be both zero and one";
             return r;
         }
     }
     const auto ctx=common_context(p,a,b);
-    if(ctx.impossible){r.verdict=Verdict::verified;r.exhaustive=true;r.reason=ctx.reason;return r;}
+    if(ctx.impossible){r.verdict=Verdict::verified;r.exhaustive=true;r.proof=OverlapProof::incompatible_context;r.reason=ctx.reason;return r;}
     if(ctx.malformed){r.reason=ctx.reason;return r;}
     if(!fixed_shape(p,a)||!fixed_shape(p,b)){
-        r.reason="compatible fixed prefixes, but variable tails or unsupported/malformed field geometry require further analysis";return r;
+        r.reason="unsupported or malformed field geometry";return r;
+    }
+    if(maximum_length(a)!=a.fixed.size()||maximum_length(b)!=b.fixed.size()){
+        const auto cap=std::min({budget.max_overlap_candidates_per_pair,budget.max_overlap_candidates,remaining});
+        // Reserve half for each direction when possible; reassign unused first-half work.
+        const bool first=variable_candidates(p,a,b,ctx.context,budget,(cap+1)/2,r,false);
+        if(r.counterexample)return r;
+        const bool second=variable_candidates(p,b,a,ctx.context,budget,cap-r.candidates,r,true);
+        if(r.counterexample)return r;
+        r.exhaustive=first&&second;
+        if(r.exhaustive)r.proof=OverlapProof::finite_wires;
+        r.verdict=r.exhaustive?Verdict::verified:Verdict::unknown;
+        r.reason=r.exhaustive?"both finite wire domains exhausted without common decode":
+            "no common decode found within bounded wire-domain samples";
+        return r;
     }
     // Solve the remaining finite mask intersection. For each free wire bit
     // enumerate when budget permits; otherwise try deterministic samples.
@@ -409,7 +564,7 @@ OverlapFinding pair(const Profile& p,const Form& a,const Form& b,const Verificat
             if(set)candidate[free[i]/8]|=std::uint8_t(1u<<(free[i]%8));
         }
         ++r.candidates;
-        auto va=decode_fixed_reference(p,a,candidate),vb=decode_fixed_reference(p,b,candidate);
+        auto va=decode_wire_reference(p,a,candidate),vb=decode_wire_reference(p,b,candidate);
         if(va&&vb){
             Counterexample c;c.form_id=a.id;c.other_form_id=b.id;c.bytes=std::move(candidate);c.operands=std::move(*va);c.decoded_operands=std::move(*vb);
             c.context=ctx.context;c.observed=Status::ok;c.reason="two legal fixed-layout decodes of one concrete stream prefix";
@@ -417,6 +572,7 @@ OverlapFinding pair(const Profile& p,const Form& a,const Form& b,const Verificat
         }
     }
     r.exhaustive=exhaustive;
+    if(exhaustive)r.proof=OverlapProof::finite_wires;
     r.verdict=exhaustive?Verdict::verified:Verdict::unknown;
     r.reason=exhaustive?"all streams satisfying both fixed masks were excluded by at least one operand domain":"samples found no common legal decode; fixed-mask overlap remains unresolved";
     return r;
@@ -455,14 +611,83 @@ bool recheck_mask_conflict(const Form& a,const Form& b,std::size_t wire_bit) noe
     const auto bit=std::uint8_t(1u<<(wire_bit%8));
     return (a.mask[byte]&bit)&&(b.mask[byte]&bit)&&((a.fixed[byte]^b.fixed[byte])&bit);
 }
+bool recheck_overlap_witness(const Profile& p,const Form& a,const Form& b,const Counterexample& c) {
+    if(c.form_id!=a.id||c.other_form_id!=b.id||!c.context||
+       a.availability!=Availability::codec||b.availability!=Availability::codec||
+       !fixed_shape(p,a)||!fixed_shape(p,b)||c.bytes.size()>p.max_bytes)return false;
+    auto context=resolve_context(p,*c.context);
+    if(!context||context->mode!=c.context->mode||context->features!=c.context->features||
+       !active(a,*context)||!active(b,*context))return false;
+    auto av=decode_wire_reference(p,a,c.bytes),bv=decode_wire_reference(p,b,c.bytes);
+    return av&&bv&&*av==c.operands&&*bv==c.decoded_operands;
+}
+ProfileVerificationReport verify_profile(const Profile& p,const VerificationBudget& budget) {
+    ProfileVerificationReport report;
+    auto b=bounded(budget);
+    if(!validate(p).ok())return report;
+    report.verdict=Verdict::verified;
+    std::set<std::pair<std::string,std::vector<std::string>>> seen;
+    auto modes=p.modes;if(modes.empty())modes.emplace_back();
+    // Binary counter without machine-word feature limit.
+    std::vector<bool> bits(p.features.size());
+    bool complete=false;
+    while(!complete){
+        for(const auto& mode:modes){
+            if(report.attempts>=b.max_context_attempts){
+                report.verdict=merge_verdict(report.verdict,Verdict::unknown);return report;
+            }
+            ++report.attempts;
+            Context candidate;candidate.mode=mode;candidate.use_defaults=false;
+            for(std::size_t i=0;i<bits.size();++i)if(bits[i])candidate.features.push_back(p.features[i].name);
+            auto actual=resolve_context(p,candidate);
+            if(!actual)continue;
+            if(!seen.emplace(actual->mode,actual->features).second)continue;
+            if(report.contexts.size()>=b.max_contexts){
+                report.verdict=merge_verdict(report.verdict,Verdict::unknown);return report;
+            }
+            VerificationBudget limited=b;limited.max_total_cases-=report.cases;limited.max_total_operand_checks-=report.operand_checks;
+            auto checked=verify_roundtrip(Codec(p,*actual),limited);
+            report.cases+=checked.cases;report.operand_checks+=checked.operand_checks;
+            report.verdict=merge_verdict(report.verdict,checked.verdict);
+            report.contexts.push_back(std::move(checked));
+        }
+        std::size_t i=0;while(i<bits.size()&&bits[i]){bits[i]=false;++i;}
+        if(i==bits.size())complete=true;else bits[i]=true;
+    }
+    report.exhaustive=true;
+    if(report.contexts.empty())report.verdict=Verdict::unknown;
+    return report;
+}
 OverlapFinding verify_overlap(const Profile& p,const Form& a,const Form& b,const VerificationBudget& budget) {
-    auto bounded_budget=bounded(budget);return pair(p,a,b,bounded_budget,bounded_budget.max_overlap_candidates);
+    auto bounded_budget=bounded(budget);
+    auto result=pair(p,a,b,bounded_budget,bounded_budget.max_overlap_candidates);
+    if(result.counterexample&&!recheck_overlap_witness(p,a,b,*result.counterexample)){
+        result.verdict=Verdict::unknown;result.counterexample.reset();result.reason="common stream evidence failed independent revalidation";
+    }
+    return result;
+}
+bool recheck_overlap_proof(const Profile& p,const Form& a,const Form& b,const OverlapFinding& claim,const VerificationBudget& budget) {
+    if(claim.verdict!=Verdict::verified||!claim.exhaustive||claim.form_id!=a.id||claim.other_form_id!=b.id||
+        a.availability!=Availability::codec||b.availability!=Availability::codec||!valid_pattern(p,a)||!valid_pattern(p,b))return false;
+    switch(claim.proof){
+        case OverlapProof::fixed_bit:return claim.conflicting_wire_bit&&recheck_mask_conflict(a,b,*claim.conflicting_wire_bit);
+        case OverlapProof::incompatible_context:{auto c=common_context(p,a,b);return c.impossible&&!c.malformed;}
+        case OverlapProof::finite_wires:{
+            // Replay independently of recorded program output and candidate
+            // counts, with reversed form order and freshly computed domains.
+            auto limit=bounded(budget);auto replay=pair(p,b,a,limit,limit.max_overlap_candidates);
+            return replay.verdict==Verdict::verified&&replay.exhaustive&&replay.proof==OverlapProof::finite_wires;
+        }
+        case OverlapProof::none:return false;
+    }
+    return false;
 }
 OverlapReport verify_overlaps(const Profile& p,const VerificationBudget& budget) {
     auto b=bounded(budget);OverlapReport r;r.verdict=Verdict::verified;
     for(std::size_t i=0;i<p.forms.size();++i)for(std::size_t j=i+1;j<p.forms.size();++j){
         if(r.pairs.size()>=b.max_pairs){r.truncated=true;r.verdict=merge_verdict(r.verdict,Verdict::unknown);return r;}
-        auto report=pair(p,p.forms[i],p.forms[j],b,b.max_overlap_candidates-r.candidates);
+        auto pair_budget=b;pair_budget.max_overlap_candidates-=r.candidates;
+        auto report=verify_overlap(p,p.forms[i],p.forms[j],pair_budget);
         r.candidates+=report.candidates;r.verdict=merge_verdict(r.verdict,report.verdict);r.pairs.push_back(std::move(report));
     }
     return r;

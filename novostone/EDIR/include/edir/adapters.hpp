@@ -20,9 +20,15 @@ struct ImportOptions {
 struct ImportNote {
     std::string form_id,code,message;
 };
+struct ImportVariant {
+    std::string form_id, source_id;
+};
 struct ImportResult {
     Profile profile;
     std::vector<ImportNote> notes;
+    // Expanded adapter forms preserve their source operation identity.
+    // Unlisted form IDs are the original source IDs.
+    std::vector<ImportVariant> variants;
     // Canonical upstream document for ArchML, original source for SimpleISA,
     // textual inventory of DSymspec declarations. Not interpreted by EDIR.
     std::string source_metadata;

@@ -15,6 +15,7 @@ inline constexpr std::size_t max_instruction_bytes=256;
 enum class ByteOrder { little, big };
 enum class OperandKind { reg, immediate, relative, memory_component, selector };
 enum class OperandEncoding { bits, uleb, sleb };
+enum class LebPolicy { canonical, padded };
 enum class Availability { codec, external, metadata_only };
 enum class Status { ok, need_more, invalid, unsupported, ambiguous, reserved, limit, bad_profile, bad_operands, not_found };
 std::string_view status_name(Status) noexcept;
@@ -61,6 +62,9 @@ struct Operand {
     std::vector<std::uint64_t> allowed, excluded;
     std::string register_bank;
     std::optional<Relocation> relocation;
+    // Padded LEB accepts redundant groups within the declared width.
+    // Canonical encoding always emits the shortest representation.
+    LebPolicy leb_policy=LebPolicy::canonical;
     bool operator==(const Operand&) const=default;
 };
 struct Form {
@@ -70,7 +74,7 @@ struct Form {
     Bytes fixed, mask;
     std::vector<Operand> operands;
     // LEB operands have no slices; append after the fixed prefix in the
-    // order they appear in operands. Noncanonical LEB is reserved.
+    // order they appear in operands. Each LEB policy controls decoding.
     std::vector<std::string> modes, requires_features, excludes_features;
     std::int32_t priority=0; // explicit decode precedence, larger first
     std::int32_t canonical_rank=0; // smaller chosen first for mnemonic encode
@@ -80,6 +84,15 @@ struct Form {
     Availability availability=Availability::codec;
     std::string external_codec, unavailable_reason;
     bool operator==(const Form&) const=default;
+};
+// Optional profile-wide, mutually exclusive wire-prefix classifiers.
+// All rules must inspect the same nonzero number of bytes. A zero length
+// declares an unsupported encoding family; positive lengths greater than
+// the profile's max_bytes are recognized but unsupported.
+struct LengthRule {
+    Bytes fixed, mask;
+    std::uint16_t length=0;
+    bool operator==(const LengthRule&) const=default;
 };
 struct Profile {
     std::uint32_t version=schema_version;
@@ -92,6 +105,7 @@ struct Profile {
     std::vector<std::string> default_features;
     std::vector<Register> registers;
     std::vector<Form> forms;
+    std::vector<LengthRule> length_rules;
     bool operator==(const Profile&) const=default;
 };
 struct Context {

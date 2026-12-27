@@ -1,0 +1,614 @@
+From 72df045fc01bc0d4c539fe68267e5e74941ce4da Mon Sep 17 00:00:00 2001
+From: Libstone EDIR <edir@example.invalid>
+Date: Sun, 27 Dec 2026 15:10:30 +0200
+Subject: [PATCH 4/8] Provide bounded transactional instruction stream sessions
+
+---
+ novostone/EDIR/docs/stream.md          | 107 ++++++++++++++
+ novostone/EDIR/include/edir/stream.hpp |  99 +++++++++++++
+ novostone/EDIR/src/stream.cpp          | 172 ++++++++++++++++++++++
+ novostone/EDIR/tests/stream.cpp        | 193 +++++++++++++++++++++++++
+ 4 files changed, 571 insertions(+)
+ create mode 100644 novostone/EDIR/docs/stream.md
+ create mode 100644 novostone/EDIR/include/edir/stream.hpp
+ create mode 100644 novostone/EDIR/src/stream.cpp
+ create mode 100644 novostone/EDIR/tests/stream.cpp
+
+diff --git a/novostone/EDIR/docs/stream.md b/novostone/EDIR/docs/stream.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..febf31ff351210f05169338f63ee429a9f9a2e3e
+--- /dev/null
++++ b/novostone/EDIR/docs/stream.md
+@@ -0,0 +1,107 @@
++# Incremental sessions
++
++The C++20 runtime exposes `<edir/stream.hpp>`: a bounded decoder and a
++concrete-byte encoder over a regular immutable `Codec`. These APIs do not
++provide ISA coverage beyond the selected EDIR profile. Neither session is
++internally synchronized; a caller must serialize all access to a session.
++
++## Decoder
++
++Construct `StreamDecoder(codec, max_buffer, initial_offset)` with a
++buffer capacity at least the profile's advertised maximum instruction size.
++The default capacity is 64 KiB. An unconsumed byte always has an absolute
++offset relative to the supplied 64-bit starting offset. The representable
++exclusive end offset must not exceed UINT64_MAX; no wrapping is allowed.
++
++```cpp
++edir::StreamDecoder reader(codec, 4096, 0x1000);
++for (const auto& chunk : input_chunks) {
++    // All or nothing: if the returned status is limit, drain outstanding
++    // complete records and/or offer a smaller chunk before retrying.
++    if (reader.feed(chunk) != edir::Status::ok)
++        throw std::runtime_error("feed failed");
++    for (;;) {
++        const auto candidate = reader.peek();
++        if (candidate.result().status == edir::Status::need_more)
++            break;
++        if (!candidate.result())
++            throw std::runtime_error(candidate.result().message);
++        process(candidate.offset(), candidate.result());
++        if (reader.consume(candidate) != edir::Status::ok)
++            throw std::runtime_error("observation no longer current");
++    }
++}
++reader.finish();
++const auto end = reader.peek();
++if (!end.end_of_stream()) {
++    // A truncated final instruction is still need_more; do not silently
++    // reinterpret it as a shorter encoding or discard its bytes.
++    throw std::runtime_error(end.result().message);
++}
++```
++
++- `feed` accepts arbitrary chunk boundaries, including empty chunks. It
++  does not alter the decoder's current absolute offset; nonempty successful
++  feed invalidates observations and failed feed leaves them current.
++- `peek` returns an owning copy of the decode result, including original
++  instruction bytes and any examined lookahead. It never advances the input.
++- `consume` advances exactly the decoded instruction's length only for a
++  successful, still-current observation. Old and foreign observations return
++  `not_found`; failed observations return their original status unchanged.
++  The observation's private identity cannot be forged via public members.
++- `discard(n)` provides explicit recovery of exactly n buffered bytes.
++  Discarding more than the buffered size returns `bad_operands`. No
++  automatic byte swallowing or resynchronization happens on invalid,
++  unsupported, ambiguous, reserved or incomplete records.
++- `finish()` declares EOF, seals input and invalidates pre-EOF observations.
++  A subsequent `peek()` with no bytes reports `end_of_stream()` (the
++  embedded status is `need_more`, required=0; EOF is not an instruction).
++  With nonempty bytes and `need_more`, `truncated()` becomes true.
++  Otherwise diagnostics are preserved. Finish is idempotent and complete
++  buffered instructions may still be consumed.
++- `set_context` is transactional and only permitted before EOF with no input
++  pending. End the old session or explicitly consume/discard outstanding bytes
++  before changing mode or feature configuration. A bad context returns
++  `bad_profile` and leaves the old codec intact.
++- `snapshot()` returns an owning copy of unread bytes; no memory references
++  into the movable queue are exposed.
++
++## Encoder
++
++`StreamEncoder(codec, max_buffer, initial_offset)` maintains a bounded
++pending output queue and an absolute next-write offset. The output result
++includes the original starting offset, status, message and the emitted bytes.
++Output is never appended on failure. `take()` transfers queued bytes to the
++caller without resetting the absolute offset. `snapshot()` copies them.
++A finished session rejects new writes; draining remains permitted.
++Context changes require an empty queue and an unsealed session.
++
++`append_form(id, operands)` and `append_mnemonic(mnemonic, operands)` use
++ordinary codec encoding (canonical operands; mnemonic selection follows
++profile rank). `append_canonical(decoded)` independently validates an
++original record and re-encodes its exact form ID; for a different ranked
++mnemonic spelling, call `append_mnemonic` explicitly.
++
++`append_exact(decoded)` reproduces the original wire bytes. For a record
++that depended on lookahead, however, standalone output might decode as a
++different instruction or as a truncated prefix. The encoder deliberately
++rejects this case. Use `append_exact_sequence(records)` for a complete group
++of decoded records: it verifies each original record, then independently
++decodes the concatenated output to verify instruction identities,
++boundaries, operand values and actual lookahead. The whole sequence is
++appended atomically or not at all. The sequence must include any subsequent
++records that supply needed lookahead; the method does not invent filler or
++borrow unrelated bytes from another stream. Unknown/raw bytes are not silently
++emitted. Use the relocation SDK to resolve symbolic records before concrete
++output; unresolved fixups are not accepted here.
++
++Memory allocation errors propagate as C++ exceptions; policy and codec
++failures return statuses. A construction-time invalid capacity throws
++`std::invalid_argument`. Buffer limits include pending bytes, not prior
++committed input/output or caller-owned observation copies.
++
++The existing `edir stream` command is a separate whole-buffer interface:
++it reads a bounded file (or hexadecimal literal), decodes sequentially,
++prints each successful instruction and stops on the first failure with its
++offset. The incremental SDK permits callers to control chunking, recovery
++and context transitions without changing that CLI behavior.
+diff --git a/novostone/EDIR/include/edir/stream.hpp b/novostone/EDIR/include/edir/stream.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..d8f91175247a882e7a7f7ca15530395b5747d88b
+--- /dev/null
++++ b/novostone/EDIR/include/edir/stream.hpp
+@@ -0,0 +1,99 @@
++#ifndef NOVOSTONE_EDIR_STREAM_HPP
++#define NOVOSTONE_EDIR_STREAM_HPP
++#include <edir/codec.hpp>
++
++namespace edir {
++// Owning observation. Only its originating decoder can consume it, and
++// only while that decoder's input, context and position are unchanged.
++class StreamPeek {
++    friend class StreamDecoder;
++    DecodeResult result_;
++    std::shared_ptr<const unsigned char> token_;
++    std::uint64_t offset_=0;
++    bool finished_=false,end_=false,truncated_=false;
++public:
++    const DecodeResult& result() const noexcept {return result_;}
++    std::uint64_t offset() const noexcept {return offset_;}
++    bool end_of_stream() const noexcept {return end_;}
++    bool truncated() const noexcept {return truncated_;}
++};
++
++// Single-writer session: externally synchronize concurrent operations.
++// Feed is all-or-nothing. The pending-byte limit is independent of the
++// profile's individual instruction length limit.
++class StreamDecoder {
++    Codec codec_;
++    Bytes pending_;
++    std::size_t head_=0,max_buffer_;
++    std::uint64_t offset_;
++    bool finished_=false;
++    std::shared_ptr<const unsigned char> token_=std::make_shared<const unsigned char>(0);
++public:
++    explicit StreamDecoder(Codec codec,std::size_t max_buffer=65536,
++                           std::uint64_t initial_offset=0);
++    StreamDecoder(const StreamDecoder&)=delete;
++    StreamDecoder& operator=(const StreamDecoder&)=delete;
++    StreamDecoder(StreamDecoder&&)=delete;
++    StreamDecoder& operator=(StreamDecoder&&)=delete;
++
++    Status feed(std::span<const std::uint8_t>);
++    void finish() noexcept {finished_=true;}
++    StreamPeek peek() const;
++    Status consume(const StreamPeek&);
++    // Explicit recovery: discard exactly n bytes without decoding them.
++    Status discard(std::size_t n);
++    // A context change is permitted only with no buffered input, before EOF.
++    Status set_context(Context);
++
++    const Codec& codec() const noexcept {return codec_;}
++    std::uint64_t offset() const noexcept {return offset_;}
++    std::size_t buffered() const noexcept {return pending_.size()-head_;}
++    std::size_t max_buffer() const noexcept {return max_buffer_;}
++    bool finished() const noexcept {return finished_;}
++    Bytes snapshot() const {return Bytes(pending_.begin()+head_,pending_.end());}
++};
++
++struct StreamAppend {
++    EncodeResult result;
++    std::uint64_t offset=0;
++    explicit operator bool() const noexcept {return bool(result);}
++};
++
++// Concrete byte output only; symbolic fixups must be resolved separately.
++// All failed appends leave the queue, context and absolute offset unchanged.
++class StreamEncoder {
++    Codec codec_;
++    Bytes pending_;
++    std::size_t max_buffer_;
++    std::uint64_t offset_;
++    bool finished_=false;
++    StreamAppend commit(EncodeResult);
++public:
++    explicit StreamEncoder(Codec codec,std::size_t max_buffer=65536,
++                           std::uint64_t initial_offset=0);
++    StreamEncoder(const StreamEncoder&)=delete;
++    StreamEncoder& operator=(const StreamEncoder&)=delete;
++    StreamEncoder(StreamEncoder&&)=delete;
++    StreamEncoder& operator=(StreamEncoder&&)=delete;
++
++    StreamAppend append_form(std::string_view,std::span<const std::uint64_t>);
++    StreamAppend append_mnemonic(std::string_view,std::span<const std::uint64_t>);
++    // Preserve form identity but use its ordinary canonical encoding.
++    StreamAppend append_canonical(const DecodeResult&);
++    StreamAppend append_exact(const DecodeResult&);
++    // A short form requiring lookahead can only be emitted in a complete
++    // sequence whose subsequent records supply precisely that evidence.
++    StreamAppend append_exact_sequence(std::span<const DecodeResult>);
++    void finish() noexcept {finished_=true;}
++    Status set_context(Context);
++
++    const Codec& codec() const noexcept {return codec_;}
++    std::uint64_t offset() const noexcept {return offset_;}
++    std::size_t buffered() const noexcept {return pending_.size();}
++    std::size_t max_buffer() const noexcept {return max_buffer_;}
++    bool finished() const noexcept {return finished_;}
++    Bytes snapshot() const {return pending_;}
++    Bytes take() noexcept;
++};
++} // namespace edir
++#endif
+diff --git a/novostone/EDIR/src/stream.cpp b/novostone/EDIR/src/stream.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..3cde311f5402e7aba0c184e0019e4e565df1738d
+--- /dev/null
++++ b/novostone/EDIR/src/stream.cpp
+@@ -0,0 +1,172 @@
++#include <edir/stream.hpp>
++
++#include <limits>
++#include <stdexcept>
++#include <utility>
++
++namespace edir {
++namespace {
++bool fits_offset(std::uint64_t start,std::size_t n) noexcept {
++    return n<=std::numeric_limits<std::uint64_t>::max()-start;
++}
++void check_capacity(const Codec& codec,std::size_t capacity) {
++    if(capacity<codec.profile().max_bytes || capacity>Bytes{}.max_size())
++        throw std::invalid_argument("stream buffer must hold one maximum-size instruction");
++}
++StreamAppend failure(Status status,std::uint64_t offset,std::string message) {
++    StreamAppend out;
++    out.offset=offset;out.result.status=status;out.result.message=std::move(message);
++    return out;
++}
++Status replace_context(Codec& codec,Context context) {
++    // Rebuild transactionally; a bad context leaves the existing codec intact.
++    try {
++        Codec next(codec.profile(),std::move(context));
++        codec=std::move(next);
++        return Status::ok;
++    } catch(const std::invalid_argument&) {
++        return Status::bad_profile;
++    }
++}
++}
++StreamDecoder::StreamDecoder(Codec codec,std::size_t max_buffer,std::uint64_t initial_offset)
++    :codec_(std::move(codec)),max_buffer_(max_buffer),offset_(initial_offset) {
++    check_capacity(codec_,max_buffer_);
++}
++Status StreamDecoder::feed(std::span<const std::uint8_t> bytes) {
++    if(finished_)return Status::invalid;
++    if(bytes.size()>max_buffer_-buffered() ||
++       !fits_offset(offset_,buffered()+bytes.size()))return Status::limit;
++    if(bytes.empty())return Status::ok;
++    auto token=std::make_shared<const unsigned char>(0);
++    if(bytes.size()>max_buffer_-pending_.size()) {
++        // Compact consumed bytes without exposing aliases into the queue.
++        // Build a replacement first so allocation failure cannot alter state.
++        Bytes next(pending_.begin()+head_,pending_.end());
++        next.insert(next.end(),bytes.begin(),bytes.end());
++        pending_.swap(next);head_=0;
++    } else {
++        pending_.insert(pending_.end(),bytes.begin(),bytes.end());
++    }
++    token_=std::move(token);
++    return Status::ok;
++}
++StreamPeek StreamDecoder::peek() const {
++    StreamPeek out;
++    out.token_=token_;out.offset_=offset_;out.finished_=finished_;
++    if(!buffered()) {
++        out.end_=finished_;
++        out.result_.status=Status::need_more;
++        out.result_.required=finished_?0:1;
++        out.result_.message=finished_?"end of stream":"no buffered input";
++        return out;
++    }
++    out.result_=codec_.decode(std::span<const std::uint8_t>(pending_).subspan(head_));
++    out.truncated_=finished_ && out.result_.status==Status::need_more;
++    return out;
++}
++Status StreamDecoder::consume(const StreamPeek& observation) {
++    if(observation.token_!=token_ || observation.finished_!=finished_ ||
++       observation.offset_!=offset_)return Status::not_found;
++    if(!observation.result_)return observation.result_.status;
++    const auto n=observation.result_.consumed;
++    if(!n || n>buffered())return Status::invalid;
++    return discard(n);
++}
++Status StreamDecoder::discard(std::size_t n) {
++    if(n>buffered())return Status::bad_operands;
++    if(!n)return Status::ok;
++    if(!fits_offset(offset_,n))return Status::limit;
++    auto token=std::make_shared<const unsigned char>(0);
++    head_+=n;offset_+=n;
++    if(head_==pending_.size()) {pending_.clear();head_=0;}
++    token_=std::move(token);
++    return Status::ok;
++}
++Status StreamDecoder::set_context(Context context) {
++    if(finished_ || buffered())return Status::invalid;
++    auto token=std::make_shared<const unsigned char>(0);
++    auto status=replace_context(codec_,std::move(context));
++    if(status==Status::ok)token_=std::move(token);
++    return status;
++}
++StreamEncoder::StreamEncoder(Codec codec,std::size_t max_buffer,std::uint64_t initial_offset)
++    :codec_(std::move(codec)),max_buffer_(max_buffer),offset_(initial_offset) {
++    check_capacity(codec_,max_buffer_);
++}
++StreamAppend StreamEncoder::commit(EncodeResult encoded) {
++    if(finished_)return failure(Status::invalid,offset_,"output stream is finished");
++    if(!encoded)return {std::move(encoded),offset_};
++    if(encoded.bytes.empty() || !encoded.fixups.empty())
++        return failure(Status::bad_operands,offset_,"output requires concrete nonempty bytes");
++    if(encoded.bytes.size()>max_buffer_-pending_.size() ||
++       !fits_offset(offset_,encoded.bytes.size()))
++        return failure(Status::limit,offset_,"output exceeds stream buffer or offset limit");
++    auto start=offset_;
++    pending_.insert(pending_.end(),encoded.bytes.begin(),encoded.bytes.end());
++    offset_+=encoded.bytes.size();
++    return {std::move(encoded),start};
++}
++StreamAppend StreamEncoder::append_form(std::string_view id,std::span<const std::uint64_t> operands) {
++    if(finished_)return failure(Status::invalid,offset_,"output stream is finished");
++    return commit(codec_.encode(id,operands));
++}
++StreamAppend StreamEncoder::append_mnemonic(std::string_view mnemonic,std::span<const std::uint64_t> operands) {
++    if(finished_)return failure(Status::invalid,offset_,"output stream is finished");
++    return commit(codec_.encode_mnemonic(mnemonic,operands));
++}
++StreamAppend StreamEncoder::append_canonical(const DecodeResult& decoded) {
++    if(finished_)return failure(Status::invalid,offset_,"output stream is finished");
++    auto checked=codec_.encode_exact(decoded);
++    if(!checked)return {std::move(checked),offset_};
++    return commit(codec_.encode(decoded.form_id,decoded.operands));
++}
++StreamAppend StreamEncoder::append_exact(const DecodeResult& decoded) {
++    return append_exact_sequence(std::span<const DecodeResult>(&decoded,1));
++}
++StreamAppend StreamEncoder::append_exact_sequence(std::span<const DecodeResult> decoded) {
++    if(finished_)return failure(Status::invalid,offset_,"output stream is finished");
++    if(decoded.empty())return failure(Status::bad_operands,offset_,"empty instruction sequence");
++    EncodeResult result;
++    result.status=Status::ok;
++    if(decoded.size()==1)result.form_id=decoded.front().form_id;
++    // Limit both aggregate bytes and work before allocating the output.
++    std::size_t total=0;
++    const auto capacity=max_buffer_-pending_.size();
++    for(const auto& record:decoded) {
++        if(record.original.empty())return failure(Status::bad_operands,offset_,"empty instruction record");
++        if(record.original.size()>capacity-total)
++            return failure(Status::limit,offset_,"sequence exceeds output capacity");
++        total+=record.original.size();
++    }
++    if(!fits_offset(offset_,total))
++        return failure(Status::limit,offset_,"sequence exceeds absolute offset limit");
++    result.bytes.reserve(total);
++    for(const auto& record:decoded) {
++        auto checked=codec_.encode_exact(record);
++        if(!checked)return {std::move(checked),offset_};
++        result.bytes.insert(result.bytes.end(),checked.bytes.begin(),checked.bytes.end());
++    }
++    // Replay the actual output sequence; evidence from a separate input
++    // stream cannot authorize an encoding without matching future bytes.
++    std::size_t cursor=0;
++    for(const auto& record:decoded) {
++        auto actual=codec_.decode(std::span<const std::uint8_t>(result.bytes).subspan(cursor));
++        if(!actual || actual.form_id!=record.form_id ||
++           actual.operands!=record.operands || actual.original!=record.original ||
++           actual.lookahead!=record.lookahead || actual.consumed!=record.consumed)
++            return failure(Status::bad_operands,offset_,"exact sequence does not reproduce recorded decode boundaries");
++        cursor+=actual.consumed;
++    }
++    return commit(std::move(result));
++}
++Status StreamEncoder::set_context(Context context) {
++    if(finished_ || buffered())return Status::invalid;
++    return replace_context(codec_,std::move(context));
++}
++Bytes StreamEncoder::take() noexcept {
++    Bytes out;
++    out.swap(pending_);
++    return out;
++}
++} // namespace edir
+diff --git a/novostone/EDIR/tests/stream.cpp b/novostone/EDIR/tests/stream.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..3aeffa561cfa54b8cec24d5f76b89d764c2b6a2e
+--- /dev/null
++++ b/novostone/EDIR/tests/stream.cpp
+@@ -0,0 +1,193 @@
++#include <edir/stream.hpp>
++
++#include <array>
++#include <cstdlib>
++#include <iostream>
++#include <limits>
++#include <stdexcept>
++
++using namespace edir;
++namespace {
++void require(bool ok,const char* expression,int line) {
++    if(!ok){std::cerr<<"EDIR stream regression failed at "<<line<<": "<<expression<<"\n";std::exit(1);}
++}
++#define REQUIRE(expr) require(bool(expr),#expr,__LINE__)
++Form fixed(std::string id,Bytes prefix) {
++    Form f;
++    f.mnemonic=f.id=std::move(id);
++    f.fixed=std::move(prefix);f.mask=Bytes(f.fixed.size(),255);
++    return f;
++}
++Profile sample() {
++    Profile p;
++    p.name=p.architecture="stream-fixture";
++    p.max_bytes=3;p.modes={"base","alternate"};p.default_mode="base";
++    p.features={{"long",{},{}}};
++    auto longer=fixed("long",{0x77,1});longer.priority=1;longer.requires_features={"long"};
++    auto reserved=fixed("restricted",{0x44,0});
++    reserved.mask={255,0xf0};
++    Operand operand;
++    operand.name="field";operand.width=4;operand.slices={{8,4,0}};operand.allowed={0,7};
++    reserved.operands={operand};
++    auto opaque=fixed("opaque",{0x78});opaque.availability=Availability::metadata_only;
++    opaque.unavailable_reason="test unmodeled opcode";
++    auto alternate=fixed("alternate",{5});alternate.modes={"alternate"};
++    p.forms={fixed("short",{0x77}),longer,fixed("next",{3}),
++             fixed("tail",{4,5,6}),reserved,opaque,alternate};
++    return p;
++}
++Context enabled() {Context c;c.features={"long"};return c;}
++void splits() {
++    const Bytes wire{0x77,3,4,5,6,0x77,1};
++    for(std::size_t split=0;split<=wire.size();++split) {
++        StreamDecoder d(Codec(sample(),enabled()),16,1000);
++        std::vector<DecodeResult> decoded;
++        const auto pump=[&] {
++            while(true) {
++                auto p=d.peek();
++                if(!p.result())break;
++                REQUIRE(p.offset()==d.offset());
++                decoded.push_back(p.result());
++                REQUIRE(d.consume(p)==Status::ok);
++                REQUIRE(d.consume(p)==Status::not_found);
++            }
++        };
++        REQUIRE(d.feed(std::span<const std::uint8_t>(wire).first(split))==Status::ok);
++        pump();
++        REQUIRE(d.feed(std::span<const std::uint8_t>(wire).subspan(split))==Status::ok);
++        pump();d.finish();
++        REQUIRE(d.peek().end_of_stream());
++        REQUIRE(!d.peek().truncated());
++        REQUIRE(d.offset()==1000+wire.size());
++        REQUIRE(decoded.size()==4);
++        REQUIRE(decoded[0].lookahead==Bytes({3}));
++        REQUIRE(decoded[0].form_id=="short");
++        REQUIRE(decoded[1].form_id=="next");
++        REQUIRE(decoded[2].form_id=="tail");
++        REQUIRE(decoded[3].form_id=="long");
++        StreamEncoder e(Codec(sample(),enabled()),16,1000);
++        REQUIRE(e.append_exact(decoded[0]).result.status==Status::bad_operands);
++        REQUIRE(e.offset()==1000 && !e.buffered());
++        REQUIRE(e.append_exact_sequence(decoded));
++        REQUIRE(e.take()==wire);
++        REQUIRE(e.offset()==1000+wire.size());
++    }
++}
++void transactions() {
++    StreamDecoder d(Codec(sample(),enabled()),3,10),other(Codec(sample(),enabled()));
++    REQUIRE(d.feed(Bytes{0x77})==Status::ok);
++    const auto first=d.peek();
++    REQUIRE(first.result().status==Status::need_more && first.result().required==2);
++    REQUIRE(!first.truncated() && !first.end_of_stream());
++    REQUIRE(d.consume(first)==Status::need_more && d.offset()==10);
++    REQUIRE(d.feed(Bytes{3,4,5})==Status::limit);
++    REQUIRE(d.consume(first)==Status::need_more);
++    REQUIRE(d.feed(Bytes{3,4})==Status::ok);
++    const auto complete=d.peek();
++    REQUIRE(complete.result() && complete.result().form_id=="short");
++    REQUIRE(other.consume(complete)==Status::not_found);
++    REQUIRE(d.consume(first)==Status::not_found);
++    REQUIRE(d.set_context({})==Status::invalid);
++    REQUIRE(d.consume(complete)==Status::ok);
++    REQUIRE(complete.result().original==Bytes({0x77}));
++    REQUIRE(d.consume(d.peek())==Status::ok);
++    REQUIRE(d.feed(Bytes{5,6})==Status::ok); // queue compaction
++    REQUIRE(d.snapshot()==Bytes({4,5,6}));
++    REQUIRE(d.consume(d.peek())==Status::ok);
++    REQUIRE(d.offset()==15);
++    Context invalid;invalid.mode="missing";
++    const auto empty=d.peek();
++    REQUIRE(d.set_context(invalid)==Status::bad_profile);
++    REQUIRE(d.consume(empty)==Status::need_more);
++    Context alt;alt.mode="alternate";
++    REQUIRE(d.set_context(alt)==Status::ok);
++    REQUIRE(d.consume(empty)==Status::not_found);
++    REQUIRE(d.feed(Bytes{5})==Status::ok);
++    REQUIRE(d.peek().result().form_id=="alternate");
++    auto pre_finish=d.peek();
++    d.finish();d.finish();
++    REQUIRE(d.consume(pre_finish)==Status::not_found);
++    REQUIRE(d.consume(d.peek())==Status::ok);
++    REQUIRE(d.peek().end_of_stream());
++    REQUIRE(d.feed({})==Status::invalid);
++    REQUIRE(d.set_context({})==Status::invalid);
++}
++void recovery() {
++    StreamDecoder d(Codec(sample()),8);
++    REQUIRE(d.feed(Bytes{0x44,3,0x78,0xff,4,5})==Status::ok);
++    REQUIRE(d.peek().result().status==Status::reserved);
++    REQUIRE(d.consume(d.peek())==Status::reserved && d.offset()==0);
++    REQUIRE(d.discard(9)==Status::bad_operands);
++    REQUIRE(d.discard(2)==Status::ok);
++    REQUIRE(d.peek().result().status==Status::unsupported);
++    REQUIRE(d.consume(d.peek())==Status::unsupported && d.offset()==2);
++    REQUIRE(d.discard(1)==Status::ok);
++    REQUIRE(d.peek().result().status==Status::invalid);
++    REQUIRE(d.consume(d.peek())==Status::invalid && d.offset()==3);
++    REQUIRE(d.discard(1)==Status::ok);
++    d.finish();
++    REQUIRE(d.peek().truncated() && d.peek().result().status==Status::need_more);
++    REQUIRE(!d.peek().end_of_stream() && d.buffered()==2);
++    REQUIRE(d.discard(2)==Status::ok);
++    REQUIRE(d.peek().end_of_stream());
++    REQUIRE(d.offset()==6);
++}
++void output_bounds() {
++    constexpr auto top=std::numeric_limits<std::uint64_t>::max();
++    StreamDecoder d(Codec(sample()),3,top-1);
++    REQUIRE(d.feed(Bytes{3,3})==Status::limit);
++    REQUIRE(d.feed(Bytes{3})==Status::ok);
++    REQUIRE(d.consume(d.peek())==Status::ok);
++    REQUIRE(d.offset()==top);
++    REQUIRE(d.feed(Bytes{3})==Status::limit);
++
++    const Codec codec(sample());
++    StreamEncoder e(codec,3,100);
++    auto a=e.append_form("tail",{});
++    REQUIRE(a && a.offset==100 && a.result.bytes==Bytes({4,5,6}));
++    REQUIRE(e.append_mnemonic("next",{}).result.status==Status::limit);
++    REQUIRE(e.offset()==103 && e.snapshot()==Bytes({4,5,6}));
++    REQUIRE(e.set_context(enabled())==Status::invalid);
++    REQUIRE(e.take()==Bytes({4,5,6}));
++    REQUIRE(e.set_context(enabled())==Status::ok);
++    REQUIRE(e.append_form("short",{}).result.status==Status::ambiguous);
++    REQUIRE(e.offset()==103 && !e.buffered());
++    const auto decoded=e.codec().decode(Bytes{0x77,1});
++    REQUIRE(e.append_canonical(decoded));
++    REQUIRE(e.append_mnemonic("next",{}));
++    e.finish();e.finish();
++    REQUIRE(e.append_exact(decoded).result.status==Status::invalid);
++    REQUIRE(e.take()==Bytes({0x77,1,3}));
++    REQUIRE(e.offset()==106 && e.set_context({})==Status::invalid);
++    StreamEncoder end(codec,3,top-1);
++    REQUIRE(end.append_form("tail",{}).result.status==Status::limit);
++    REQUIRE(end.append_form("next",{}));
++    REQUIRE(end.offset()==top);
++    REQUIRE(end.append_form("next",{}).result.status==Status::limit);
++    REQUIRE(end.take()==Bytes({3}));
++    bool bad_capacity=false;
++    try{StreamEncoder rejected(codec,2);(void)rejected;}
++    catch(const std::invalid_argument&){bad_capacity=true;}
++    REQUIRE(bad_capacity);
++}
++void mismatched_evidence() {
++    Codec codec(sample(),enabled());
++    StreamEncoder e(codec,8);
++    auto first=codec.decode(Bytes{0x77,3});
++    auto second=codec.decode(Bytes{4,5,6});
++    REQUIRE(first && second);
++    std::array<DecodeResult,2> sequence{first,second};
++    REQUIRE(e.append_exact_sequence(sequence).result.status==Status::bad_operands);
++    REQUIRE(e.offset()==0 && e.snapshot().empty());
++    sequence[1]=codec.decode(Bytes{3});
++    REQUIRE(e.append_exact_sequence(sequence));
++    REQUIRE(e.take()==Bytes({0x77,3}));
++    sequence[0].operands.push_back(8);
++    REQUIRE(e.append_exact_sequence(sequence).result.status==Status::bad_operands);
++    REQUIRE(e.offset()==2);
++}
++}
++int main() {
++    splits();transactions();recovery();output_bounds();mismatched_evidence();
++    std::cout<<"EDIR stream regression passed\n";
++}
+-- 
+2.56.1
+

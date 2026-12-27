@@ -29,6 +29,10 @@ For a concrete form:
 * LEB operands have no slices. ULEB is unsigned and SLEB is signed; tails
   follow the fixed prefix in the declared operand order. The conservative
   maximum length includes `ceil(width/7)` bytes for each LEB operand.
+  The default `LebPolicy::canonical` rejects non-minimal representations;
+  `LebPolicy::padded` admits legal redundant groups within that width
+  (for example WebAssembly), while preserving exact terminal-bit checks.
+  A non-LEB operand cannot request padding.
 * Relocations must refer to a nonconstant fixed-bit operand. Their PC-base
   metadata distinguishes instruction-start and instruction-end computation.
   EDIR does not by itself resolve or apply linker relocations.
@@ -38,6 +42,19 @@ executable provider; external forms also name the external codec. Either can
 retain a known wire prefix (for unsupported recognition) or omit it
 entirely. In the latter case the form cannot claim any input bytes. Neither
 is admitted to the built-in encoder.
+
+### Declared instruction lengths
+
+A profile may declare up to 256 mutually exclusive `LengthRule` patterns,
+each containing fixed/mask bytes and an instruction length in bytes. Classifiers
+use the same bit coordinates as forms, inspect one common nonempty prefix,
+and require no byte-order-specific host manipulation. A positive length
+cannot be smaller than the classifier prefix. A zero length or a positive
+length exceeding `max_bytes` explicitly recognizes an unsupported family.
+Executable forms must have no variable-length tails and their fixed bits must
+imply a classifier of the exact form length. This prevents a form from
+claiming bytes outside the declared boundary. Classifiers are optional;
+profiles with none retain legacy prefix-driven interpretation.
 
 ## Raw and logical data
 

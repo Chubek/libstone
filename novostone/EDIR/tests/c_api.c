@@ -24,6 +24,15 @@ static const char fixture[]=
 "{\"id\":\"long\",\"mnemonic\":\"long\",\"fixed\":\"c0c1\",\"mask\":\"ffff\",\"priority\":1}"
 "]}";
 
+static const char padded_fixture[]=
+"{\"version\":1,\"name\":\"padded\",\"architecture\":\"test\",\"max_bytes\":8,"
+"\"forms\":[{\"id\":\"b\",\"mnemonic\":\"b\",\"fixed\":\"b0\",\"mask\":\"ff\","
+"\"operands\":[{\"name\":\"x\",\"encoding\":\"uleb\",\"width\":32,\"leb_policy\":\"padded\"}]}]}";
+static const char classified_fixture[]=
+"{\"version\":1,\"name\":\"classified\",\"architecture\":\"test\",\"max_bytes\":8,"
+"\"length_rules\":[{\"fixed\":\"a0\",\"mask\":\"ff\",\"length\":1},{\"fixed\":\"b0\",\"mask\":\"ff\",\"length\":0}],"
+"\"forms\":[{\"id\":\"fixed\",\"mnemonic\":\"fixed\",\"fixed\":\"a0\",\"mask\":\"ff\"}]}";
+
 int main(void) {
     edir_profile *profile=NULL,*copy=NULL,*preserved=NULL,*derived=NULL;
     edir_codec *codec=NULL,*disabled=NULL,*bad_codec=NULL;
@@ -150,6 +159,80 @@ int main(void) {
     CHECK(!strcmp(fix.symbol,"target")&&!strcmp(fix.kind,"test_rel")&&fix.addend==-2&&fix.pc_relative&&fix.scale==2);
     CHECK(edir_encoding_fixup_slice(symbolic,0,0,&slice)==EDIR_OK&&slice.width==4);
 
+    {
+        const edir_symbol_address symbols[]={{"target",105}};
+        const edir_symbol_address duplicates[]={{"target",105},{"target",107}};
+        const edir_symbol_address bad_address[]={{"target",106}};
+        edir_encoding *resolved=NULL;
+        CHECK(edir_resolve_fixups(codec,symbolic,100,symbols,1,&resolved,&error)==EDIR_OK);
+        CHECK(edir_encoding_fixup_count(resolved)==0);
+        CHECK(edir_encoding_bytes(resolved,bytes,sizeof bytes,&required,&error)==EDIR_OK);
+        /* S+A-(PC+length) = 105-2-101 = 2 => raw=1. */
+        CHECK(required==1&&bytes[0]==0xd1);
+        CHECK(edir_resolve_fixups(codec,symbolic,100,NULL,0,&resolved,&error)==EDIR_NOT_FOUND);
+        CHECK(edir_resolve_fixups(codec,symbolic,100,duplicates,2,&resolved,&error)==EDIR_BAD_OPERANDS);
+        CHECK(edir_resolve_fixups(codec,symbolic,100,bad_address,1,&resolved,&error)==EDIR_BAD_OPERANDS);
+        CHECK(edir_encoding_fixup_count(resolved)==0&&edir_encoding_fixup_count(symbolic)==1);
+        edir_encoding_free(resolved);
+    }
+    {
+        edir_stream_decoder *stream=NULL;
+        edir_instruction *item=NULL;
+        uint64_t offset=0;
+        int truncated=-1;
+        CHECK(edir_stream_decoder_create(codec,15,100,&stream,&error)==EDIR_INVALID&&stream==NULL);
+        CHECK(edir_stream_decoder_create(codec,16,100,&stream,&error)==EDIR_OK);
+        CHECK(edir_stream_decoder_feed(stream,partial,sizeof partial,&error)==EDIR_OK);
+        CHECK(edir_stream_decoder_take(stream,&item,&offset,&required,&truncated,&error)==EDIR_NEED_MORE);
+        CHECK(item==NULL&&offset==0&&required>=3&&truncated==0);
+        CHECK(edir_stream_decoder_set_context(stream,NULL,NULL,0,1,&error)==EDIR_INVALID);
+        CHECK(edir_stream_decoder_feed(stream,complete+2,2,&error)==EDIR_OK);
+        CHECK(edir_stream_decoder_take(stream,&item,&offset,&required,&truncated,&error)==EDIR_OK&&offset==100);
+        CHECK(edir_instruction_get_info(item,&ii)==EDIR_OK&&ii.consumed==3);
+        CHECK(edir_stream_decoder_offset(stream)==103&&edir_stream_decoder_buffered(stream)==1);
+        CHECK(edir_stream_decoder_discard(stream,2,&error)==EDIR_BAD_OPERANDS);
+        CHECK(edir_stream_decoder_discard(stream,1,&error)==EDIR_OK);
+        CHECK(edir_stream_decoder_set_context(stream,NULL,NULL,0,1,&error)==EDIR_OK);
+        CHECK(edir_stream_decoder_feed(stream,partial,sizeof partial,&error)==EDIR_OK);
+        edir_stream_decoder_finish(stream);
+        CHECK(edir_stream_decoder_feed(stream,NULL,0,&error)==EDIR_INVALID);
+        CHECK(edir_stream_decoder_take(stream,&item,&offset,&required,&truncated,&error)==EDIR_NEED_MORE);
+        CHECK(item!=NULL&&truncated==1&&edir_stream_decoder_offset(stream)==104);
+        CHECK(edir_stream_decoder_discard(stream,2,&error)==EDIR_OK);
+        CHECK(edir_stream_decoder_take(stream,&item,&offset,&required,&truncated,&error)==EDIR_NOT_FOUND);
+        edir_stream_decoder_free(stream);
+        CHECK(edir_instruction_get_info(item,&ii)==EDIR_OK&&ii.consumed==3);
+        edir_instruction_free(item);
+    }
+    {
+        edir_profile *special=NULL;
+        edir_codec *padded=NULL;
+        edir_instruction *item=NULL;
+        edir_encoding *padded_encoding=NULL,*canonical_encoding=NULL;
+        edir_leb_policy policy=EDIR_LEB_CANONICAL;
+        uint16_t length=0;
+        const uint8_t padded_bytes[]={0xb0,0x83,0x00};
+        CHECK(edir_profile_load(padded_fixture,sizeof padded_fixture-1,EDIR_FORMAT_JSON,&special,&error)==EDIR_OK);
+        CHECK(edir_profile_operand_leb_policy(special,0,0,&policy)==EDIR_OK&&policy==EDIR_LEB_PADDED);
+        CHECK(edir_profile_length_rule_count(special)==0);
+        CHECK(edir_codec_create(special,NULL,NULL,0,1,&padded,&error)==EDIR_OK);
+        edir_profile_free(special);special=NULL;
+        CHECK(edir_decode(padded,padded_bytes,sizeof padded_bytes,&item,NULL,&error)==EDIR_OK);
+        CHECK(edir_encode_exact(padded,item,&padded_encoding,&error)==EDIR_OK);
+        CHECK(edir_encoding_bytes(padded_encoding,bytes,sizeof bytes,&required,&error)==EDIR_OK&&required==3);
+        CHECK(memcmp(bytes,padded_bytes,3)==0);
+        CHECK(edir_encode_canonical(padded,item,&canonical_encoding,&error)==EDIR_OK);
+        CHECK(edir_encoding_bytes(canonical_encoding,bytes,sizeof bytes,&required,&error)==EDIR_OK&&required==2);
+        CHECK(bytes[0]==0xb0&&bytes[1]==3);
+        edir_instruction_free(item);edir_encoding_free(padded_encoding);edir_encoding_free(canonical_encoding);edir_codec_free(padded);
+        CHECK(edir_profile_load(classified_fixture,sizeof classified_fixture-1,EDIR_FORMAT_JSON,&special,&error)==EDIR_OK);
+        CHECK(edir_profile_length_rule_count(special)==2);
+        CHECK(edir_profile_length_rule(special,0,&fixed,&mask,&required,&length)==EDIR_OK);
+        CHECK(required==1&&fixed[0]==0xa0&&mask[0]==0xff&&length==1);
+        CHECK(edir_profile_length_rule(special,1,&fixed,&mask,&required,&length)==EDIR_OK&&length==0);
+        CHECK(edir_profile_length_rule(special,2,&fixed,&mask,&required,&length)==EDIR_NOT_FOUND&&length==0);
+        edir_profile_free(special);
+    }
     edir_instruction_free(ins);edir_instruction_free(tail);edir_encoding_free(enc);
     edir_encoding_free(symbolic);edir_codec_free(codec);edir_codec_free(disabled);
     edir_profile_free(NULL);edir_codec_free(NULL);edir_encoding_free(NULL);edir_instruction_free(NULL);

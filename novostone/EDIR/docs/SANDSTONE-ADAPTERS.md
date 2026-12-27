@@ -40,9 +40,11 @@ edir-import archml sandstone/archml/stdspec/amd64.am x86.json --source-order
 - **metadata_only:** text/IR operations or records with no executable encoding.
   No native bytes are fabricated.
 
-Default import does not assign arbitrary decode priorities. When wire
-patterns may overlap under a common mode/feature assignment, both become
-unavailable with machine-readable notes. The original source document or
+Default import does not assign arbitrary decode priorities. It can prove
+disjointness between operand domains and another form's fixed wire bits.
+When wire patterns still may overlap under a common mode/feature assignment,
+both become unavailable with machine-readable notes unless an audited exact
+alias or singleton specialization applies. The original source document or
 inventory is retained in `ImportResult::source_metadata`. A separate explicit
 ArchML compatibility policy `preserve_source_order` reproduces the upstream
 precedence by assigning distinct decode priorities to conflicting forms;
@@ -65,6 +67,20 @@ operand, or claim to implement arbitrary ArchML metadata predicates.
 Distinct register views in a class with indistinguishable encodings remain
 unavailable if their backing/storage semantics cannot be represented.
 
+The four shipped LoongArch ANDI, MIPS SLL, PPC ORI and SPARC SETHI
+descriptions that contain a fixed NOP encoding are handled by explicitly
+audited singleton rules. The importer checks exact architecture, P-code,
+effects, features/modes, fixed NOP bytes and the native encoder witness.
+The generic form's remaining domain is partitioned by its first operand
+differing from that singleton; NOP is canonical for the singleton. No
+source ordering or arbitrary priority is used. MSP430 MOV's register
+constraint already excludes its NOP bytes and is proved disjoint. The
+first partition preserves the original form ID; further partitions have
+`<id>.not_nop.<n>` IDs. Use mnemonic encoding or the explicit variant ID
+for a generic tuple; an exact NOP tuple is represented by the NOP form.
+Compatibility mode bypasses this normalization and keeps original source
+ordering.
+
 ### SimpleISA
 
 Uses Sandstone's actual C++ parser and encodings. Fixed widths are mapped
@@ -74,14 +90,44 @@ power-of-two alignment become EDIR slices and scale. Source register
 restrictions are applied to the numeric encoding domain; numeric spelling
 aliases do **not** establish semantic equivalence of architectural views.
 Supported stream forms have fixed byte/word prefix fields followed by
-canonical LEB128 operands in declaration order. Recipes whose maximum length
+canonical LEB128 operands in declaration order. Explicit 32/64-bit
+SimpleISA Wasm integer tails also accept specification-valid padded groups
+while encoding shortest sequences; undeclared block-type widths and fixed
+opcode/subopcode bytes are not generalized. ArchML Wasm's fixed canonical
+sleb7 descriptors remain fixed (the source explicitly excludes general LEB). Recipes whose maximum length
 exceeds EDIR's instruction limit are retained as external. The upstream source
 inventory is a catalog of selected forms, not a complete ISA specification
-or module grammar. For AMD64, the model admits fixed opcode/prefix/immediate
-forms and fixed REX.W register-direct ModR/M or opcode-plus-register forms,
-including trailing fixed PC-relative x86 fixups. Dynamic REX presence and
-memory ModR/M-SIB/displacement recipes are explicitly external. No inverse
-is synthesized for arbitrary forward recipes. Other architecture relative
+or module grammar. AMD64 normalizes optional REX into disjoint forms:
+`.norex` contains only low registers; `.rexN` means the first high register
+in wire-field order is N, preceding register fields are low, and later ones
+unrestricted. Mandatory REX.W remains one fixed prefix. Register-direct
+ModR/M and opcode-register operations preserve their original ID when their
+wire layout is unchanged.
+
+Memory forms use explicit typed components instead of a string expression.
+The source memory operand `mem` expands in place to `mem.base` (when present),
+`mem.index` and `mem.scale_log2` (when indexed), and `mem.disp` (signed
+displacement, zero constant when omitted). Base/index are memory components
+with GPR register bank and numerical encodings. `.base`, `.sib`,
+`.indexed`, `.index` and `.rip` distinguish direct base, mandatory SIB
+for rsp/r12, base+index, no-base index, and RIP-relative layouts. `.d0`,
+`.d8`, `.d8.bp` and `.d32` distinguish canonical displacement widths;
+rbp/r13 require a displacement even for zero. RIP-relative disp32 carries
+an instruction-end relocation. Noncanonical padding/REX and redundant
+displacement encodings outside the canonical upstream contract are rejected;
+this is not an all-x86 decoder. To preserve the source contract, the
+Sandstone C++ and Python encoders fix SIB index high-bit leakage into scale,
+Python's zero-register sentinel bug, and invalid index/RIP combinations.
+R12 is a valid index (REX.X), RSP is not. Known duplicate LEA catalog
+entries and Intel CDQE/AT&T CLTQ spellings are explicit aliases after
+checking their exact operand/wire contract.
+
+`ImportResult::variants` maps generated IDs to source IDs; unchanged forms
+are implicit identity mappings. The persisted form provenance also records
+`source=<source-id>`. The CLI reports both expanded-form counts and distinct
+source counts; count neither generated variants nor aliases as new source
+ISA coverage. Use generated IDs and typed components for exact encoding.
+No inverse is synthesized for arbitrary forward recipes. Other architecture relative
 operands retain their displacement kind and scaling, not guessed PC
 bias/relocation rules.
 
@@ -115,10 +161,16 @@ A separately generated real DSymspec RISC-V catalog uses the native adapter.
 The CMake test generates this .i via the real LLSynth Perl and DSymspec Python
 compilers when available. Coverage is explicitly reported; the test does
 not claim exhaustive ISA conformance or that every externally marked form
-is invertible. Strict ArchML import admits 754 concrete forms, marks ten
-ambiguous forms unavailable, and retains 23 text/IR records. Explicit
-ArchML compatibility admits 764 concrete descriptions, 760 representative
-successful encodings matching upstream. SimpleISA admits 2,863 concrete
-forms tested against its actual encoder, marks 427 unavailable and retains
-107 text-only records. Generated RISC-V DSymspec has 1,740 forward-only
-forms, none claimed to have a built-in EDIR inverse.
+is invertible. Strict ArchML now admits all 764 original concrete descriptions through
+771 disjoint codec forms (seven extra partitions), with zero external
+forms and 23 text/IR records. Explicit ArchML compatibility still admits
+764 concrete descriptions, 760 representative successful encodings matching
+upstream. SimpleISA now admits 3,569 expanded concrete forms from 2,948 distinct
+source operations (85 additional source operations), with 342 external
+and 107 metadata-only sources. Its 146 AMD64 source operations all have
+executable variants (767 total variants including 14 explicit aliases).
+All 3,569 representative encodings match the upstream C++ encoder.
+Fourteen exact AMD64 golden cases independently match GNU as and the
+Python SimpleISA encoder, including
+high registers, optional REX, SIB and RIP disp32. Generated RISC-V DSymspec
+has 1,740 forward-only forms, none claimed to have a built-in EDIR inverse.

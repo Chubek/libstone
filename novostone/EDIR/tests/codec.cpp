@@ -272,6 +272,96 @@ void tail_fields() {
     }
 }
 
+void padded_tail_fields() {
+    auto p=basic("padded");
+    for(unsigned width=1;width<=64;++width) {
+        for(bool sign:{false,true}) {
+            auto f=fixed(std::string(sign?"s":"u")+std::to_string(width),
+                         {static_cast<std::uint8_t>(width),static_cast<std::uint8_t>(sign)});
+            auto op=leb("value",width,sign);
+            op.leb_policy=LebPolicy::padded; f.operands={op};
+            p.forms.push_back(f);
+        }
+    }
+    Codec codec(p);
+    std::mt19937_64 random(0xfabc1245);
+    for(const auto& f:p.forms) {
+        auto width=f.operands[0].width;
+        auto sign=f.operands[0].is_signed;
+        auto mask=width==64 ? UINT64_MAX : (std::uint64_t{1}<<width)-1;
+        for(unsigned n=0;n<128;++n) {
+            auto raw=(n<4?std::array<std::uint64_t,4>{0,1,mask,mask>>1}[n]:random())&mask;
+            auto logical=sign && (raw>>(width-1)) ? raw|~mask : raw;
+            auto canonical=codec.encode(f.id,std::array{logical});
+            REQUIRE(canonical);
+            auto wire=canonical.bytes;
+            auto padding=sign && (logical>>63) ? 0x7f : 0;
+            while(wire.size()<=2+(width+6u)/7u) {
+                auto source=wire;
+                source.insert(source.end(),{0xff,0xff});
+                auto d=codec.decode(source);
+                REQUIRE(d && d.operands==std::vector<std::uint64_t>{logical});
+                REQUIRE(d.original==wire && d.consumed==wire.size() && d.lookahead.empty());
+                REQUIRE(codec.encode_exact(d).bytes==wire);
+                REQUIRE(codec.encode(f.id,d.operands).bytes==canonical.bytes);
+                auto truncated=wire; truncated.pop_back();
+                REQUIRE(codec.decode(truncated).status==Status::need_more);
+                wire.back()|=0x80;
+                wire.push_back(static_cast<std::uint8_t>(padding));
+            }
+            auto d=codec.decode(wire);
+            REQUIRE(d.status==Status::reserved && d.consumed==0 && d.original.empty());
+        }
+    }
+    // Every two-byte u8/s8 terminal payload: only valid extension bits
+    // are accepted, independently of whether the value is shortest.
+    for(unsigned terminal=0;terminal<256;++terminal) {
+        for(unsigned first=128;first<256;++first) {
+            Bytes u{8,0,static_cast<std::uint8_t>(first),static_cast<std::uint8_t>(terminal)};
+            Bytes s=u;s[1]=1;
+            const auto ud=codec.decode(u),sd=codec.decode(s);
+            REQUIRE(ud.status==(terminal<=1?Status::ok:Status::reserved));
+            REQUIRE(sd.status==((terminal==0 || terminal==127)?Status::ok:Status::reserved));
+            if(ud)REQUIRE(ud.operands.front()==((first&127)|(terminal<<7)));
+            if(sd)REQUIRE(sd.operands.front()==(terminal?((std::uint64_t(first&127)|128)|~std::uint64_t(255)):first&127));
+        }
+    }
+}
+
+void classified_lengths() {
+    auto p=basic("lengths");
+    p.max_bytes=4;
+    p.features={{"compressed",{},{}}};
+    p.length_rules={{{0,0},{3,0},2},{{1,0},{3,0},2},{{2,0},{3,0},2},
+                    {{3,0},{31,0},4},{{31,0},{127,0},6},{{127,0},{127,0},0}};
+    auto short_form=fixed("short",{1,0});
+    short_form.requires_features={"compressed"};
+    auto long_form=fixed("long",{3,0,0,0});
+    p.forms={short_form,long_form};
+    Codec base(p);
+    REQUIRE(base.decode(Bytes{}).required==2);
+    REQUIRE(base.decode(Bytes{3}).required==2);
+    auto incomplete=base.decode(Bytes{3,5});
+    REQUIRE(incomplete.status==Status::need_more && incomplete.required==4 && !incomplete.consumed);
+    REQUIRE(base.decode(Bytes{3,0,0}).required==4);
+    REQUIRE(base.decode(Bytes{3,5,0,0}).status==Status::unsupported);
+    REQUIRE(base.decode(Bytes{31,0}).status==Status::unsupported);
+    REQUIRE(base.decode(Bytes{127,0}).status==Status::unsupported);
+    REQUIRE(base.decode(Bytes{7,0}).status==Status::invalid);
+    REQUIRE(base.decode(Bytes{1}).status==Status::need_more);
+    REQUIRE(base.decode(Bytes{1,0,3,0,0,0}).status==Status::unsupported);
+    roundtrip(base,"long",{},{3,0,0,0});
+    Context cfg; cfg.features={"compressed"};
+    Codec active(p,cfg);
+    roundtrip(active,"short",{},{1,0});
+    auto bad=p; bad.length_rules.push_back(bad.length_rules.front());
+    REQUIRE(!validate(bad).ok());
+    bad=p;bad.length_rules[0].mask.pop_back(); REQUIRE(!validate(bad).ok());
+    bad=p;bad.length_rules[1].length=3; REQUIRE(!validate(bad).ok());
+    bad=p;bad.forms[0].operands={leb("tail",8,false)}; REQUIRE(!validate(bad).ok());
+    bad=p;bad.forms[0].fixed[0]=7; REQUIRE(!validate(bad).ok());
+}
+
 void contexts_and_priorities() {
     auto p=basic("priority");
     p.features={{"long",{},{}},{"optional",{},{}},{"feature",{"optional"},{}}};
@@ -400,7 +490,9 @@ void disjoint_streaming_forms() {
 int main() {
     fixed_fields();
     tail_fields();
+    padded_tail_fields();
+    classified_lengths();
     contexts_and_priorities();
     disjoint_streaming_forms();
-    std::cout << "EDIR codec regression: fixed/mixed fields, signed and unsigned 64-bit LEB, aliases, priority, opaque forms, and symbolic fixups passed\n";
+    std::cout << "EDIR codec regression: fixed/mixed fields, canonical and padded 64-bit LEB, length classifiers, aliases, priority, opaque forms, and symbolic fixups passed\n";
 }

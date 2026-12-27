@@ -27,9 +27,14 @@ Implicit constant operands have no slices and consume no bytes.
 
 After the masked prefix, ULEB128 and SLEB128 operands, if any, are written/read
 in declaration order. The width-dependent byte maximum is ceil(width/7), not an
-unbounded terminator search. The decoder compares the received representation
-with its canonical re-encoding, rejecting overlong, overflowing and
-noncanonical encodings as reserved. All signed/unsigned shifts operate on
+unbounded terminator search. The decoder rejects overflowing and overlong
+values, including nonzero unused unsigned terminal bits or unused signed
+terminal bits inconsistent with sign extension. By default it also compares
+the received bytes with their canonical re-encoding and rejects non-minimal
+representations. Operands marked `LebPolicy::padded` accept legal redundant
+groups (e.g. WebAssembly's `83 00` for unsigned 3); normal encoding still
+emits the shortest sequence. `encode_exact` reproduces the validated padded
+representation. All signed/unsigned shifts operate on
 unsigned bit patterns, including 64-bit extrema. Fixed fields are validated
 before tails so a known-invalid field does not cause a spurious request for
 more input.
@@ -51,14 +56,24 @@ next candidate. A matching active opaque/external form blocks lower-priority
 forms because the codec cannot determine its unknown operand constraints or
 semantics. Inactive modes/features do not block active forms.
 
+If the profile declares length classifiers, the decoder first examines their
+common prefix, reports that prefix length when incomplete, then reports the
+exact recognized instruction length when input is truncated. Once complete,
+the form search sees only the declared instruction bytes, not subsequent
+instructions. A recognized unsupported length or unmodeled opcode produces
+`unsupported`; an unmatched classifier produces `invalid`. This is not
+automatic resynchronization: the caller must explicitly decide what to do on
+failure.
+
 Errors never consume bytes. The statuses distinguish:
 
 - `need_more`: more stream input is necessary; `required` is a lower bound
   (at least the next byte), not a promise that that much input is sufficient.
 - `reserved`: a known active prefix matched but operand restrictions or
-  canonical wire representation were violated.
+  selected wire representation policy were violated.
 - `unsupported`: a recognized form is unavailable (opaque/external or
-  inactive architecture configuration). A non-wire-described metadata form
+  inactive architecture configuration), or a declared length has no
+  executable coverage. A non-wire-described metadata form
   cannot claim arbitrary bytes.
 - `invalid`: no matching form.
 - `ambiguous`: multiple valid form identities remain, or an explicit encoding

@@ -66,16 +66,24 @@ LEB get_leb(std::span<const std::uint8_t> in,std::size_t start,
         const auto byte=in[pos];
         const unsigned shift=i*7;
         const unsigned take=std::min<unsigned>(7,op.width-shift);
-        // Final byte may contain fewer than 7 raw bits. Its unused
-        // payload bits are verified by canonical re-encoding below.
+        // At the width-limited final group, unused payload bits must
+        // be zero for ULEB or the sign extension of the last value bit
+        // for SLEB, even when padded encodings are permitted.
         raw |= (static_cast<std::uint64_t>(byte & 0x7f) & low_mask(take)) << shift;
         if(!(byte & 0x80)) {
+            const auto payload=static_cast<unsigned>(byte&0x7f);
+            const auto unused=static_cast<unsigned>(0x7f & ~low_mask(take));
+            const bool negative=op.encoding==OperandEncoding::sleb &&
+                                (payload&(1u<<(take-1)));
+            if((payload&unused)!=(negative?unused:0u))
+                return {Status::reserved,0,pos+1,0};
             const unsigned total=shift+take;
             if(op.encoding==OperandEncoding::sleb && (byte & 0x40) && total<op.width)
                 raw |= low_mask(op.width) ^ low_mask(total);
             std::array<std::uint8_t,10> canonical{};
             const auto count=put_leb(canonical,op,raw);
-            if(count!=i+1 || !std::equal(canonical.begin(),canonical.begin()+count,in.begin()+start))
+            if(op.leb_policy==LebPolicy::canonical &&
+               (count!=i+1 || !std::equal(canonical.begin(),canonical.begin()+count,in.begin()+start)))
                 return {Status::reserved,0,pos+1,0};
             return {Status::ok,raw,pos+1,0};
         }
@@ -264,6 +272,27 @@ const Context& Codec::context() const noexcept {return impl_->context;}
 
 DecodeResult Codec::decode(std::span<const std::uint8_t> bytes) const {
     const auto& p=profile();
+    bool classified=false;
+    if(!p.length_rules.empty()) {
+        const auto prefix=p.length_rules.front().fixed.size();
+        const LengthRule* matched=nullptr;
+        for(const auto& rule:p.length_rules) {
+            bool matches=true;
+            for(std::size_t i=0;i<std::min(prefix,bytes.size());++i)
+                if((bytes[i]&rule.mask[i])!=rule.fixed[i]){matches=false;break;}
+            if(matches){matched=&rule;break;}
+        }
+        if(!matched)
+            return decode_failure(Status::invalid,"unclassified instruction prefix");
+        if(bytes.size()<prefix)
+            return decode_failure(Status::need_more,"incomplete instruction length prefix",prefix);
+        if(!matched->length || matched->length>p.max_bytes)
+            return decode_failure(Status::unsupported,"recognized unsupported instruction length");
+        if(bytes.size()<matched->length)
+            return decode_failure(Status::need_more,"incomplete classified instruction",matched->length);
+        bytes=bytes.first(matched->length);
+        classified=true;
+    }
     if(bytes.empty()) {
         if(!impl_->unselected_prefixes.empty())
             return decode_failure(Status::need_more,"at least one opcode byte required",1);
@@ -286,6 +315,9 @@ DecodeResult Codec::decode(std::span<const std::uint8_t> bytes) const {
         std::string opaque_message;
         for(auto i=first;i<last;++i) {
             const auto& form=p.forms[candidates[i]];
+            // The profile defines the complete instruction boundary;
+            // unrelated longer opaque patterns cannot borrow following bytes.
+            if(classified && form.fixed.size()>bytes.size())continue;
             std::size_t inspected=0;
             const bool applicable=active(form,context());
             const bool matching=prefix_matches(form,bytes,inspected);
@@ -353,6 +385,8 @@ DecodeResult Codec::decode(std::span<const std::uint8_t> bytes) const {
     if(!unsupported_message.empty())return decode_failure(Status::unsupported,std::move(unsupported_message));
     if(unsupported_required)
         return decode_failure(Status::need_more,"incomplete unavailable form prefix",unsupported_required);
+    if(classified)
+        return decode_failure(Status::unsupported,"recognized instruction length but no matching form");
     return decode_failure(Status::invalid,"no matching instruction");
 }
 

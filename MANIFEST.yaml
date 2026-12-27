@@ -513,6 +513,7 @@ subsystems:
   - 'CostCC: ridge regression, calibration, drift quarantine and ranking'
   - 'PCC: deterministic rewrite artifacts, SMT-LIB2 obligations, independent replay'
   - 'ActionSemantics: .acsem parser and five synthesis targets'
+  - 'EDIR: validated bidirectional instruction description IR and codecs'
   usages:
   - name: Run an IR program
     description: Execute a sample loop program through the novostone CLI.
@@ -545,6 +546,7 @@ subsystems:
   - CostCC
   - PCC
   - ActionSemantics
+  - EDIR
 - id: wetstone
   path: wetstone/
   summary: 'A C++20 static-analysis layer: abstract interpretation domains and fixpoint solvers, dataflow,
@@ -1271,6 +1273,40 @@ subsystems:
   docs:
   - novostone/PCC/README.md
   - novostone/PCC/SMTProof.hpp
+- id: novostone/EDIR
+  path: novostone/EDIR/
+  parent: novostone
+  summary: Versioned encoding-description IR with validated profiles, bidirectional reference codecs and SDKs.
+  tags:
+    scope: component
+    status: functional
+    principle: representation-independence
+    kind: library
+    domain: [architecture-specification, intermediate-representation, binary-tooling, verification]
+  completion:
+    assessment: Standalone library, C ABI, CLI, stream and fixup SDKs, profile interchange,
+      optional Sandstone adapters and independent bounded verification implemented.
+    evidence:
+    - novostone/EDIR/tests/reference.cpp
+    - novostone/EDIR/tests/codec.cpp
+    - novostone/EDIR/tests/adapters.cpp
+    - novostone/EDIR/tests/verify.cpp
+    gaps:
+    - Not exhaustive ISA conformance; non-invertible forms remain explicitly unavailable.
+    - Bounded verification returns Unknown when it cannot establish a universal property.
+    - Not an object linker, native execution engine, or the future GED provider engine.
+  features:
+  - Profile derivation, declared feature and instruction-length rules
+  - Exact and canonical encoding, transactional streaming and checked instruction fixups
+  - C11 and C++20 SDKs, JSON and binary transport, installed CMake targets
+  - Optional ArchML, SimpleISA and DSymspec adapters; Weighstone verification
+  usages:
+  - name: Encode an instruction
+    description: Use the standalone reference RISC-V profile.
+    example: build/edir/edir encode novostone/EDIR/profiles/rv64-mini.edir.json rv64.add 1 2 3
+  docs:
+  - novostone/EDIR/README.md
+  - novostone/EDIR/docs/FOLLOWUP-ASSESSMENT.md
 - id: novostone/CostCC
   path: novostone/CostCC/
   parent: novostone

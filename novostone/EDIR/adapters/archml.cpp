@@ -38,6 +38,82 @@ std::vector<std::string> references(const arch::Node& rec,std::string_view prop,
     }
     return out;
 }
+// Audit the five shipped fixed NOP specializations. A general byte overlap
+// is never an architectural alias. Only the known source operation, literal
+// P-code, exact mode/feature contract and exact singleton wire witness are
+// considered. Partition the generic form by first logical operand differing
+// from that witness, not by an implicit ranking.
+void partition_nop(ImportResult& out,const arch::Document& doc){
+    struct Rule{std::string_view arch,generic,pcode;Bytes bytes;};
+    const Rule rules[]{
+        {"loongarch64","andi","(pcode (write rd (bvand 64 (read rj) (read imm))))",{0,0,0x40,3}},
+        {"mips","sll","(pcode (write rd (bvshl 32 (read rt) (read shamt))))",{0,0,0,0}},
+        {"msp430","mov","(pcode (write dst (read src)))",{3,0x43}},
+        {"ppc64","ori","(pcode (write rd (bvor 64 (read ra) (read imm))))",{0x60,0,0,0}},
+        {"sparc","sethi","(pcode (write rd (bvshl 32 (read imm) (const 32 10))))",{1,0,0,0}}
+    };
+    auto& p=out.profile;
+    for(const auto& rule:rules){
+        if(p.architecture!=rule.arch||p.name!=rule.arch)continue;
+        auto it=std::find_if(p.forms.begin(),p.forms.end(),[&](const auto& f){return f.id==rule.generic;});
+        const auto* nop=find_form(p,"nop");
+        if(it==p.forms.end()||!nop||nop->availability!=Availability::codec||
+           it->availability!=Availability::codec||nop->fixed!=rule.bytes||
+           nop->mask!=Bytes(nop->fixed.size(),255)||!nop->operands.empty()||
+           nop->fixed.size()!=it->fixed.size()||nop->effects!=std::vector<std::string>{"pure"}||
+           it->effects!=nop->effects||it->modes!=nop->modes||
+           it->requires_features!=nop->requires_features||it->excludes_features!=nop->excludes_features)
+            continue;
+        const auto* generic=doc.find("instruction",rule.generic);
+        const auto* no=doc.find("instruction","nop");
+        if(!generic||!no||!generic->property("pcode")||!no->property("pcode")||
+           arch::format(*generic->property("pcode"))!=rule.pcode||
+           arch::format(*no->property("pcode"))!="(pcode (nop))")continue;
+        // The two records must actually agree on a single encodable witness.
+        std::vector<std::uint64_t> witness;
+        bool valid=true;
+        for(std::size_t k=0;k<it->fixed.size();++k)
+            if((nop->fixed[k]&it->mask[k])!=it->fixed[k])valid=false;
+        for(const auto& operand:it->operands){
+            std::uint64_t raw=0,logical=0;
+            if(operand.encoding!=OperandEncoding::bits||operand.slices.empty()){valid=false;break;}
+            for(const auto& slice:operand.slices)for(unsigned b=0;b<slice.width;++b){
+                const auto bit=static_cast<unsigned>(slice.wire_bit)+b;
+                if(nop->fixed[bit/8]&(1u<<(bit%8)))raw|=std::uint64_t{1}<<(slice.value_bit+b);
+            }
+            if(!unpack_operand(p,operand,raw,logical)){valid=false;break;}
+            witness.push_back(logical);
+        }
+        if(!valid||witness.empty()||doc.encode(rule.generic,witness)!=rule.bytes)continue;
+        // Pin the audited architectural specializations' operands as well.
+        // MSP430 MOV #0,R3 uses register encoding 3 on both operands; the
+        // other NOP specializations have all zero operands.
+        const auto expected=std::vector<std::uint64_t>(witness.size(),rule.arch=="msp430"?3u:0u);
+        if(witness!=expected)continue;
+        const Form original=*it;
+        std::vector<Form> variants;
+        for(std::size_t k=0;k<witness.size();++k){
+            Form variant=original;
+            for(std::size_t j=0;j<k;++j)variant.operands[j].constant=witness[j];
+            auto& operand=variant.operands[k];
+            if(operand.constant)continue;
+            operand.excluded.push_back(witness[k]);
+            if(variants.empty())variant.id=original.id;
+            else variant.id=original.id+".not_nop."+std::to_string(k);
+            variant.provenance+=":source="+original.id+":not-nop:"+std::to_string(k);
+            variants.push_back(std::move(variant));
+        }
+        if(variants.empty())continue;
+        *it=std::move(variants.front());
+        for(std::size_t k=1;k<variants.size();++k){
+            out.variants.push_back({variants[k].id,original.id});
+            p.forms.push_back(std::move(variants[k]));
+        }
+        out.notes.push_back({original.id,"canonical-specialization",
+            "audited fixed NOP singleton removed from generic operand domain; nop remains canonical"});
+    }
+}
+
 }
 ImportResult import_archml(const std::filesystem::path& path, ImportOptions options) {
     const auto text=detail::read(path,options);
@@ -132,6 +208,7 @@ ImportResult import_archml(const std::filesystem::path& path, ImportOptions opti
             detail::unavailable(out,f,"register class or instruction length requires contextual interpretation","sandstone.archml");
         p.forms.push_back(std::move(f));
     }
+    if(options.overlap_policy==OverlapPolicy::reject_ambiguous)partition_nop(out,doc);
     detail::finish(out,options,"sandstone.archml",true);
     return out;
 }

@@ -83,10 +83,10 @@ inline void finish(ImportResult& out, const ImportOptions& opt,
     // Demote all potentially conflicting forms in the default strict policy.
     for(std::size_t i=0;i<p.forms.size();++i){
         auto& a=p.forms[i];
-        if(a.availability!=Availability::codec)continue;
+        if(a.availability!=Availability::codec||!a.alias_of.empty())continue;
         for(std::size_t j=i+1;j<p.forms.size();++j){
             auto& b=p.forms[j];
-            if(b.availability!=Availability::codec)continue;
+            if(b.availability!=Availability::codec||!b.alias_of.empty())continue;
             bool compatible=true;
             for(std::size_t k=0;k<std::min(a.fixed.size(),b.fixed.size());++k)
                 if(((a.fixed[k]^b.fixed[k])&a.mask[k]&b.mask[k])!=0){compatible=false;break;}
@@ -108,6 +108,11 @@ inline void finish(ImportResult& out, const ImportOptions& opt,
         for(std::size_t i=0;i<p.forms.size();++i)
             if(conflicts[i])unavailable(out,p.forms[i],"potential overlapping wire predicates; explicit disambiguation required",
                                       std::string(external));
+    }
+    for(auto& f:p.forms)if(!f.alias_of.empty()){
+        const auto* canonical=find_form(p,f.alias_of);
+        if(!canonical||canonical->availability!=Availability::codec)
+            unavailable(out,f,"canonical alias target has ambiguous wire predicates",std::string(external));
     }
     std::size_t max=1;
     for(const auto& f:p.forms)

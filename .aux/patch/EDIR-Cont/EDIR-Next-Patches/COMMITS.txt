@@ -1,0 +1,8 @@
+4c9b1379d8985fa08ff6127125ece1f4db20eb65 Register existing pinned submodule mappings for clean CI checkout
+4b29d3f4c1ab62a009e0ab7b575f68b8cb94af8b Classify instruction lengths and admit spec-valid padded LEB with exact wire identity
+5e64aab0178c56cc5035502c586280b3dc7ed77d Resolve symbolic instruction fixups with checked transactional arithmetic
+72df045fc01bc0d4c539fe68267e5e74941ce4da Provide bounded transactional instruction stream sessions
+22edfedda4aa25454598ea28f09a0dfbbe18f308 Expand reversible Sandstone profiles and correct x86 SIB address encodings
+3ecc754a60da2931154320dcd89916a309eb0b57 Verify all bounded profile contexts and replay independent overlap certificates
+4a925ad9c6f1739bdb959f2811390cafd25fbaa8 Expose additive ABI1 stream relocation and canonicalization APIs
+455e767f47fc4d963be403b5a09e334d0ef4b00b Integrate EDIR 0.2 with fuzz regressions installed SDK and CI matrix

@@ -7,6 +7,12 @@ emulator, binary lifter, or the future GED provider engine. Its reference
 interpreter is useful for validating descriptors and consumers before
 integrating them into GED, SandAS, SandSLAB and ObjChain.
 
+## 0.2 follow-up
+
+The merged baseline was audited before this revision. See
+[`docs/FOLLOWUP-ASSESSMENT.md`](docs/FOLLOWUP-ASSESSMENT.md) for the
+reproduced gaps and scope. The native C ABI remains version 1.
+
 ## Architecture
 
 ```text
@@ -104,13 +110,19 @@ Operands describe a raw width, signedness and exact positive scale; their
 logical values are represented by uint64 bit patterns (negative values
 are sign-extended two's-complement). Register classes, constant operands,
 allowed and excluded exact values restrict the domain. ULEB128 and
-SLEB128 tails are concatenated in declaration order and must use the
-canonical minimal representation. Symbolic bitfield operands produce
+SLEB128 tails are concatenated in declaration order. The default strict
+policy requires minimal encoding; a declared padded policy admits valid
+redundant groups within the width and terminal-bit limits. Canonical encoding
+always emits the shortest representation. Symbolic bitfield operands produce
 fixups with relocation kind, source expression, PC basis/bias, signedness,
-width, scale and wire slices. They do not execute or apply the relocation.
+width, scale and wire slices. The checked resolver can resolve these fields
+transactionally from explicit symbol addresses; it is not an object linker.
 
 A matching prefix is not sufficient for successful decoding: mode,
-feature, raw wire length and operand restrictions must also match.
+feature, raw wire length and operand restrictions must also match. Optional
+mutually exclusive profile length classifiers establish instruction
+boundaries before matching individual forms and identify unsupported
+instruction families without consuming input.
 Ambiguous unranked forms are rejected during validation; explicit
 priorities can resolve overlapping patterns without depending on source
 order. Alias payloads must agree with the canonical form.
@@ -130,19 +142,19 @@ a distinct policy.
 
 The six miniature reference profiles exercise x86-64 register and
 immediate forms, RV64/C mixed-width and scattered displacement fields,
-AArch64, big-endian PowerPC, canonical Wasm LEB tails and split eBPF
+AArch64, big-endian PowerPC, canonical and spec-valid padded Wasm LEB tails and split eBPF
 immediates. They are intentionally documented subsets, not architecture
 conformance claims. The importer coverage table reflects only forms
-that can be represented and checked. General dynamic x86 addressing,
-architecture-specific packet issue constraints, noncanonical preserved
-prefixes and arbitrary extension codecs require explicit additional
-descriptors/providers; unavailable forms are never given fabricated
+that can be represented and checked. Unchecked dynamic x86 addressing,
+architecture-specific packet issue constraints, redundant prefixes and
+arbitrary extension codecs require explicit additional descriptors/providers; unavailable forms are never given fabricated
 machine bytes.
 
 Structural validation and bounded proofs describe encoding constraints,
 not instruction behavior or correctness of emitted programs. The core
-does not execute bytes, load a native module, apply relocations, or
-perform architecture-specific simulation. See documentation for the
+does not execute bytes, load a native module, lay out sections, link an object,
+or perform architecture-specific simulation. The fixup resolver only resolves
+one validated instruction's declared operand relocations. See documentation for the
 precise verification verdicts and proof scope.
 
 ## SDK examples and inspection
@@ -152,7 +164,7 @@ links only imported package targets, and builds both C11 and C++20
 clients. Try it with the installed profile data directory.
 
 The CLI supports `check`, `dump`, `convert`, `derive`, `encode`, `decode`,
-`stream` and `reencode`. The latter preserves exact instruction
+`stream`, `relocate` and `reencode`. The latter preserves exact instruction
 encodings rather than selecting a different canonical mnemonic form:
 
 ```sh
@@ -181,3 +193,25 @@ edir-verify profiles/rv64-mini.edir.json --overlap
 Exit codes distinguish verified (0), refuted (1), unknown (2) and
 operational error (3). An exhausted sample budget does not establish
 a universally quantified property.
+
+## Incremental sessions and fixups
+
+Use [`StreamDecoder` and `StreamEncoder`](docs/stream.md) for bounded,
+transactional stream processing. A failed peek never consumes bytes; an
+explicit recovery policy may discard bytes, and exact sequence encoding
+validates recorded lookahead against the complete emitted sequence.
+
+Use [`resolve_fixups`](docs/relocation.md) with a codec, symbolic encoding,
+instruction address and trusted symbol table. It returns an owning result
+or a failure with no partially edited bytes.
+
+```sh
+edir decode profiles/wasm-mini.edir.json 418300
+edir reencode profiles/wasm-mini.edir.json 418300
+# 418300 (exact)
+edir reencode profiles/wasm-mini.edir.json 418300 --canonical
+# 4103
+edir relocate profiles/rv64-mini.edir.json rv64.beq 1 2 @loop --address 0x1000 --define loop=0x1008
+edir stream profiles/wasm-mini.edir.json instructions.bin --file
+edir-verify profiles/rv64-mini.edir.json --all-contexts --cases 128
+```

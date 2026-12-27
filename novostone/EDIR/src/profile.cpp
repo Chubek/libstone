@@ -59,6 +59,7 @@ Profile derive_profile(const Profile& base,const ProfileOverlay& patch) {
     if(patch.max_bytes)result.max_bytes=*patch.max_bytes;
     if(patch.default_mode)result.default_mode=*patch.default_mode;
     if(patch.default_features)result.default_features=*patch.default_features;
+    if(patch.length_rules)result.length_rules=*patch.length_rules;
     auto str=[](const std::string& r){return r;};
     edit(result.modes,patch.add_modes,{},patch.remove_modes,str,str,"mode");
     edit(result.features,patch.add_features,patch.replace_features,patch.remove_features,

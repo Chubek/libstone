@@ -88,6 +88,10 @@ bool valid_availability(Availability availability) noexcept {
 bool operand_shape(const Operand& op) noexcept {
     if (!valid_kind(op.kind) || !valid_encoding(op.encoding) ||
         op.width == 0 || op.width > 64 || op.scale == 0) return false;
+    if (op.leb_policy!=LebPolicy::canonical && op.leb_policy!=LebPolicy::padded)
+        return false;
+    if (op.encoding==OperandEncoding::bits && op.leb_policy!=LebPolicy::canonical)
+        return false;
     if ((op.encoding == OperandEncoding::uleb && op.is_signed) ||
         (op.encoding == OperandEncoding::sleb && !op.is_signed)) return false;
     if (op.kind == OperandKind::reg && op.register_bank.empty()) return false;
@@ -327,6 +331,40 @@ bool finite_domain_disjoint(const Profile& p, const Operand& a,
     return false;
 }
 
+// Project another form's fixed wire bits into this operand's raw value.
+// A finite allowed domain (or a fully fixed raw value) can prove that no
+// admissible operand matches those bits even when the slice layouts differ.
+bool fixed_domain_disjoint(const Profile& p,const Operand& op,const Form& other) noexcept {
+    if(op.encoding!=OperandEncoding::bits || op.width==0 || op.width>64 ||
+       op.slices.empty() || other.fixed.size()!=other.mask.size())return false;
+    std::uint64_t raw_mask=0,raw_fixed=0;
+    for(const auto& slice:op.slices){
+        if(!slice.width || slice.value_bit+slice.width>op.width)return false;
+        for(unsigned bit=0;bit<slice.width;++bit){
+            const auto wire=static_cast<unsigned>(slice.wire_bit)+bit;
+            if(wire/8>=other.mask.size())continue;
+            const auto flag=1u<<(wire%8);
+            if(!(other.mask[wire/8]&flag))continue;
+            const auto raw_flag=std::uint64_t{1}<<(slice.value_bit+bit);
+            raw_mask|=raw_flag;
+            if(other.fixed[wire/8]&flag)raw_fixed|=raw_flag;
+        }
+    }
+    if(!raw_mask)return false;
+    if(raw_mask==low_mask(op.width)){
+        std::uint64_t logical{};
+        return !unpack_operand(p,op,raw_fixed,logical);
+    }
+    auto matches=[&](std::uint64_t logical){
+        std::uint64_t raw{};
+        return pack_operand(p,op,logical,raw) && (raw&raw_mask)==raw_fixed;
+    };
+    if(op.constant)return !matches(*op.constant);
+    if(!op.allowed.empty() && op.allowed.size()<=256)
+        return std::none_of(op.allowed.begin(),op.allowed.end(),matches);
+    return false;
+}
+
 bool context_disjoint(const Profile& profile,const Form& a,const Form& b,
                       const FeatureGraph* graph=nullptr) {
     if (!a.modes.empty() && !b.modes.empty() &&
@@ -493,6 +531,8 @@ bool overlap_impl(const Profile& p,const Form& a,const Form& b,
         if(a.availability==Availability::codec && b.availability==Availability::codec &&
            a.operands.size()<=operands_per_form && b.operands.size()<=operands_per_form &&
            a.operands.size()*b.operands.size()<=1024) {
+            for(const auto& ao:a.operands)if(fixed_domain_disjoint(p,ao,b))return false;
+            for(const auto& bo:b.operands)if(fixed_domain_disjoint(p,bo,a))return false;
             for(const auto& ao:a.operands) for(const auto& bo:b.operands) {
                 if(finite_domain_disjoint(p,ao,bo) || finite_domain_disjoint(p,bo,ao))
                     return false;
@@ -523,6 +563,41 @@ Validation validate(const Profile& p) {
        p.default_features.size()>feature_limit) {
         v.add("model.limit","profile","profile exceeds model count limits");
         return v.finish();
+    }
+
+    // Rules are kept deliberately bounded: validation compares each rule
+    // pair and each fixed form against these portable prefix predicates.
+    if(p.length_rules.size()>256) {
+        v.add("model.limit","profile","too many instruction length classifiers");
+        return v.finish();
+    }
+    const auto rule_width=p.length_rules.empty()?0:p.length_rules.front().fixed.size();
+    bool rules_valid=true;
+    for(std::size_t i=0;i<p.length_rules.size();++i) {
+        const auto& r=p.length_rules[i];
+        if(!rule_width || rule_width>p.max_bytes || r.fixed.size()!=rule_width ||
+           r.mask.size()!=rule_width || (r.length && r.length<rule_width)) {
+            v.add("length.pattern","profile","length classifier has inconsistent prefix or length");
+            rules_valid=false;
+            continue;
+        }
+        for(std::size_t k=0;k<rule_width;++k)
+            if(r.fixed[k]&~r.mask[k]) {
+                v.add("length.pattern","profile","classifier fixed bits outside mask");
+                rules_valid=false;
+                break;
+            }
+        for(std::size_t j=0;j<i;++j) {
+            const auto& q=p.length_rules[j];
+            if(q.fixed.size()!=rule_width || q.mask.size()!=rule_width)continue;
+            bool overlaps=true;
+            for(std::size_t k=0;k<rule_width;++k)
+                if((q.fixed[k]^r.fixed[k])&q.mask[k]&r.mask[k])overlaps=false;
+            if(overlaps) {
+                v.add("length.overlap","profile","instruction length classifiers overlap");
+                rules_valid=false;
+            }
+        }
     }
 
     std::set<std::string_view,std::less<>> modes, features;
@@ -623,6 +698,21 @@ Validation validate(const Profile& p) {
             for(std::size_t i=0;i<f.fixed.size();++i)
                 v.check((f.fixed[i]&~f.mask[i])==0,"form.pattern",f.id,
                         "fixed bits outside mask");
+        }
+
+        if(codec && shape_ok && rules_valid && !p.length_rules.empty()) {
+            bool classified=false;
+            if(f.fixed.size()>=rule_width && maximum_length(f)==f.fixed.size())
+                for(const auto& r:p.length_rules) {
+                    if(r.length!=f.fixed.size())continue;
+                    bool implies=true;
+                    for(std::size_t k=0;k<rule_width;++k)
+                        if((f.mask[k]&r.mask[k])!=r.mask[k] ||
+                           (f.fixed[k]&r.mask[k])!=r.fixed[k])implies=false;
+                    if(implies)classified=true;
+                }
+            v.check(classified,"form.length_rule",f.id,
+                    "executable form must imply a classifier of its exact fixed length");
         }
 
         if(f.modes.size()>mode_limit || f.requires_features.size()>feature_limit ||

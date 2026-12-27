@@ -156,6 +156,53 @@
       "unavailable_reason": ""
     }
   ],
+  "length_rules": [
+    {
+      "fixed": "18",
+      "length": 16,
+      "mask": "ff"
+    },
+    {
+      "fixed": "19",
+      "length": 8,
+      "mask": "ff"
+    },
+    {
+      "fixed": "1a",
+      "length": 8,
+      "mask": "fe"
+    },
+    {
+      "fixed": "1c",
+      "length": 8,
+      "mask": "fc"
+    },
+    {
+      "fixed": "10",
+      "length": 8,
+      "mask": "f8"
+    },
+    {
+      "fixed": "00",
+      "length": 8,
+      "mask": "f0"
+    },
+    {
+      "fixed": "20",
+      "length": 8,
+      "mask": "e0"
+    },
+    {
+      "fixed": "40",
+      "length": 8,
+      "mask": "c0"
+    },
+    {
+      "fixed": "80",
+      "length": 8,
+      "mask": "80"
+    }
+  ],
   "max_bytes": 16,
   "modes": [
     "little"

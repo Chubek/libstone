@@ -1,7 +1,8 @@
 #ifndef NOVOSTONE_EDIR_C_API_H
 #define NOVOSTONE_EDIR_C_API_H
 
-/* Stable C11 interface. Handles are immutable and may be used concurrently
+/* Stable C11 interface. Unless explicitly documented mutable, handles are
+ * immutable and may be used concurrently
  * (except destruction); each release must be synchronized by the caller.
  * A codec owns its own copy of its profile and context. */
 #include <stddef.h>
@@ -22,6 +23,7 @@ typedef enum edir_byte_order { EDIR_LITTLE_ENDIAN=0, EDIR_BIG_ENDIAN=1 } edir_by
 typedef enum edir_operand_kind { EDIR_REGISTER=0, EDIR_IMMEDIATE=1, EDIR_RELATIVE=2,
     EDIR_MEMORY_COMPONENT=3, EDIR_SELECTOR=4 } edir_operand_kind;
 typedef enum edir_operand_encoding { EDIR_BITS=0, EDIR_ULEB=1, EDIR_SLEB=2 } edir_operand_encoding;
+typedef enum edir_leb_policy { EDIR_LEB_CANONICAL=0, EDIR_LEB_PADDED=1 } edir_leb_policy;
 typedef enum edir_availability { EDIR_CODEC=0, EDIR_EXTERNAL=1, EDIR_METADATA_ONLY=2 } edir_availability;
 
 typedef struct edir_error {
@@ -33,6 +35,7 @@ typedef struct edir_profile edir_profile;
 typedef struct edir_codec edir_codec;
 typedef struct edir_instruction edir_instruction;
 typedef struct edir_encoding edir_encoding;
+typedef struct edir_stream_decoder edir_stream_decoder;
 
 typedef struct edir_profile_info {
     const char *name, *architecture, *default_mode;
@@ -82,6 +85,10 @@ typedef struct edir_binding {
     const char *symbol; /* EDIR_SYMBOL: nonempty name, copied during the call. */
     int64_t addend;
 } edir_binding;
+typedef struct edir_symbol_address {
+    const char *name;
+    uint64_t address;
+} edir_symbol_address;
 typedef struct edir_fixup_info {
     const char *operand, *symbol, *kind;
     int64_t addend, pc_bias;
@@ -132,6 +139,17 @@ edir_status edir_profile_operand_allowed(const edir_profile *, size_t form, size
 edir_status edir_profile_operand_excluded(const edir_profile *, size_t form, size_t operand,
                                           size_t index, uint64_t *);
 
+/* Additive ABI 1 reflection: existing info structures are unchanged.
+ * Length rules classify a prefix as a complete instruction length; zero
+ * indicates a recognized unsupported length class. A nonzero length
+ * above profile.max_bytes is likewise unsupported. Prefix arrays borrowed. */
+edir_status edir_profile_operand_leb_policy(const edir_profile *, size_t form, size_t operand,
+                                            edir_leb_policy *);
+size_t edir_profile_length_rule_count(const edir_profile *);
+edir_status edir_profile_length_rule(const edir_profile *, size_t index,
+                                     const uint8_t **fixed, const uint8_t **mask,
+                                     size_t *prefix_length, uint16_t *instruction_length);
+
 /* Buffer queries: required is mandatory and reports exact byte count on
  * success or EDIR_LIMIT due to insufficient capacity. Query with NULL/0 to
  * obtain the size; a nonempty output then returns EDIR_LIMIT. The byte buffer
@@ -157,6 +175,18 @@ edir_status edir_encode_symbolic(const edir_codec *, const char *form_id,
                         const edir_binding *operands, size_t count, edir_encoding **out, edir_error *);
 edir_status edir_encode_exact(const edir_codec *, const edir_instruction *,
                         edir_encoding **out, edir_error *);
+/* Verify original identity exactly before re-encoding the same form/values
+ * without preserving padding. This is not mnemonic alias selection and
+ * may fail if the form has no independently decodable canonical encoding. */
+edir_status edir_encode_canonical(const edir_codec *, const edir_instruction *,
+                        edir_encoding **out, edir_error *);
+/* Resolve all fixups in a trusted ABI-owned encoding, at an absolute
+ * instruction address. Names must be unique and nonempty. The input
+ * remains unchanged; only fully resolved encodings are published. */
+edir_status edir_resolve_fixups(const edir_codec *, const edir_encoding *,
+                                uint64_t instruction_address,
+                                const edir_symbol_address *symbols, size_t count,
+                                edir_encoding **out, edir_error *);
 void edir_encoding_free(edir_encoding *);
 const char *edir_encoding_form_id(const edir_encoding *);
 edir_status edir_encoding_bytes(const edir_encoding *, void *buffer, size_t capacity,
@@ -179,6 +209,35 @@ edir_status edir_instruction_bytes(const edir_instruction *, void *buffer, size_
                                    size_t *required, edir_error *);
 edir_status edir_instruction_lookahead(const edir_instruction *, void *buffer, size_t capacity,
                                        size_t *required, edir_error *);
+
+/* Mutable decoder sessions own their codec and bounded byte buffer.
+ * Unlike other handles, synchronize ALL operations on a session.
+ * The maximum buffer must be at least codec profile.max_bytes.
+ * Feed copies all bytes or none. Finish is irreversible. Context changes
+ * and manual discards retain explicit stream offsets. */
+edir_status edir_stream_decoder_create(const edir_codec *, size_t max_buffer,
+                                       uint64_t initial_offset,
+                                       edir_stream_decoder **out, edir_error *);
+void edir_stream_decoder_free(edir_stream_decoder *);
+edir_status edir_stream_decoder_feed(edir_stream_decoder *, const void *input,
+                                     size_t length, edir_error *);
+void edir_stream_decoder_finish(edir_stream_decoder *);
+uint64_t edir_stream_decoder_offset(const edir_stream_decoder *);
+size_t edir_stream_decoder_buffered(const edir_stream_decoder *);
+/* Take decodes and atomically consumes a successful instruction only.
+ * Reports absolute offset via optional offset only on success, and the
+ * required lower bound on NEED_MORE. At clean finished EOF return NOT_FOUND. A truncated
+ * instruction returns NEED_MORE even after finish, with truncated set.
+ * Optional truncated is set only for NEED_MORE; other errors consume none. */
+edir_status edir_stream_decoder_take(edir_stream_decoder *, edir_instruction **out,
+                                     uint64_t *offset, size_t *required,
+                                     int *truncated, edir_error *);
+edir_status edir_stream_decoder_discard(edir_stream_decoder *, size_t count,
+                                        edir_error *);
+edir_status edir_stream_decoder_set_context(edir_stream_decoder *, const char *mode,
+                                           const char *const *features,
+                                           size_t feature_count, int use_defaults,
+                                           edir_error *);
 
 #ifdef __cplusplus
 } /* extern "C" */

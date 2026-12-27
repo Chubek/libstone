@@ -2,6 +2,8 @@
 #include <edir/codec.hpp>
 #include <edir/serialization.hpp>
 #include <edir/profile.hpp>
+#include <edir/stream.hpp>
+#include <edir/relocation.hpp>
 #include <algorithm>
 #include <cstring>
 #include <exception>
@@ -15,6 +17,10 @@ struct edir_profile { edir::Profile value; };
 struct edir_codec { edir::Codec value; };
 struct edir_instruction { edir::DecodeResult value; };
 struct edir_encoding { edir::EncodeResult value; };
+struct edir_stream_decoder {
+    edir::StreamDecoder value;
+    edir_stream_decoder(const edir::Codec& c,size_t max,uint64_t offset):value(c,max,offset){}
+};
 
 namespace {
 constexpr std::size_t max_c_arguments=65536;
@@ -237,6 +243,20 @@ edir_status edir_profile_operand_excluded(const edir_profile* p,size_t f,size_t 
     auto q=operand_at(p,f,o);auto s=q?at(q->excluded,i):nullptr;if(!s)return EDIR_NOT_FOUND;
     *out=*s;return EDIR_OK;
 }
+edir_status edir_profile_operand_leb_policy(const edir_profile* p,size_t f,size_t o,edir_leb_policy* out) {
+    if(!p||!out)return EDIR_INVALID;
+    auto q=operand_at(p,f,o);if(!q)return EDIR_NOT_FOUND;
+    *out=q->leb_policy==edir::LebPolicy::padded?EDIR_LEB_PADDED:EDIR_LEB_CANONICAL;
+    return EDIR_OK;
+}
+size_t edir_profile_length_rule_count(const edir_profile* p){return p?p->value.length_rules.size():0;}
+edir_status edir_profile_length_rule(const edir_profile* p,size_t i,const uint8_t** fixed,
+                                    const uint8_t** mask,size_t* prefix,uint16_t* length) {
+    if(!p||!fixed||!mask||!prefix||!length)return EDIR_INVALID;
+    auto q=at(p->value.length_rules,i);if(!q)return EDIR_NOT_FOUND;
+    *fixed=q->fixed.data();*mask=q->mask.data();*prefix=q->fixed.size();*length=q->length;
+    return EDIR_OK;
+}
 edir_status edir_profile_save(const edir_profile* p,edir_format format,void* buffer,size_t cap,size_t* required,edir_error* err) {
     return boundary(err,[&]{
         if(!p||!required||(!buffer&&cap))return result(err,EDIR_INVALID,"invalid serialization arguments");
@@ -297,6 +317,27 @@ edir_status edir_encode_exact(const edir_codec* c,const edir_instruction* ins,ed
         return publish(c->value.encode_exact(ins->value),out,err);
     });
 }
+edir_status edir_encode_canonical(const edir_codec* c,const edir_instruction* ins,edir_encoding** out,edir_error* err) {
+    return boundary(err,[&]{
+        if(!c||!ins||!out)return result(err,EDIR_INVALID,"invalid canonical encoding arguments");
+        auto exact=c->value.encode_exact(ins->value);
+        if(!exact)return result(err,status(exact.status),exact.message);
+        return publish(c->value.encode(ins->value.form_id,ins->value.operands),out,err);
+    });
+}
+edir_status edir_resolve_fixups(const edir_codec* c,const edir_encoding* e,uint64_t address,
+                                const edir_symbol_address* symbols,size_t n,edir_encoding** out,edir_error* err) {
+    return boundary(err,[&]{
+        if(!c||!e||!out||(!symbols&&n))return result(err,EDIR_INVALID,"invalid relocation arguments");
+        if(n>max_c_arguments)return result(err,EDIR_LIMIT,"symbol count limit");
+        edir::SymbolTable table;
+        for(size_t i=0;i<n;++i){
+            if(!symbols[i].name||!*symbols[i].name||!table.emplace(symbols[i].name,symbols[i].address).second)
+                return result(err,EDIR_BAD_OPERANDS,"empty or duplicate symbol");
+        }
+        return publish(edir::resolve_fixups(c->value,e->value,address,table),out,err);
+    },EDIR_BAD_OPERANDS);
+}
 void edir_encoding_free(edir_encoding* e){delete e;}
 const char* edir_encoding_form_id(const edir_encoding* e){return e?e->value.form_id.c_str():nullptr;}
 edir_status edir_encoding_bytes(const edir_encoding* e,void* out,size_t capacity,size_t* required,edir_error* err) {
@@ -345,5 +386,69 @@ edir_status edir_instruction_bytes(const edir_instruction* i,void* out,size_t ca
 edir_status edir_instruction_lookahead(const edir_instruction* i,void* out,size_t cap,size_t* required,edir_error* err) {
     if(!i)return result(err,EDIR_INVALID,"null instruction");
     return copy_bytes(i->value.lookahead.data(),i->value.lookahead.size(),out,cap,required,err);
+}
+edir_status edir_stream_decoder_create(const edir_codec* c,size_t max_buffer,uint64_t offset,
+                                      edir_stream_decoder** out,edir_error* err) {
+    return boundary(err,[&]{
+        if(!c||!out||max_buffer<c->value.profile().max_bytes)
+            return result(err,EDIR_INVALID,"invalid decoder session arguments");
+        auto h=std::make_unique<edir_stream_decoder>(c->value,max_buffer,offset);
+        *out=h.release();return result(err,EDIR_OK);
+    });
+}
+void edir_stream_decoder_free(edir_stream_decoder* d){delete d;}
+edir_status edir_stream_decoder_feed(edir_stream_decoder* d,const void* bytes,size_t n,edir_error* err) {
+    return boundary(err,[&]{
+        if(!d||(!bytes&&n))return result(err,EDIR_INVALID,"invalid decoder feed arguments");
+        auto s=status(d->value.feed(as_bytes(bytes,n)));
+        return result(err,s,s==EDIR_OK?"":"decoder feed rejected");
+    });
+}
+void edir_stream_decoder_finish(edir_stream_decoder* d){if(d)d->value.finish();}
+uint64_t edir_stream_decoder_offset(const edir_stream_decoder* d){return d?d->value.offset():0;}
+size_t edir_stream_decoder_buffered(const edir_stream_decoder* d){return d?d->value.buffered():0;}
+edir_status edir_stream_decoder_take(edir_stream_decoder* d,edir_instruction** out,uint64_t* offset,
+                                    size_t* required,int* truncated,edir_error* err) {
+    return boundary(err,[&]{
+        if(!d||!out)return result(err,EDIR_INVALID,"invalid decoder take arguments");
+        auto peek=d->value.peek();
+        const auto& decoded=peek.result();
+        if(peek.end_of_stream())return result(err,EDIR_NOT_FOUND,"end of stream");
+        if(!decoded){
+            if(decoded.status==edir::Status::need_more){
+                if(required)*required=decoded.required;
+                if(truncated)*truncated=peek.truncated()?1:0;
+            }
+            return result(err,status(decoded.status),decoded.message);
+        }
+        // Allocate before consuming: an allocation failure cannot lose input.
+        auto h=std::make_unique<edir_instruction>(edir_instruction{decoded});
+        auto s=status(d->value.consume(peek));
+        if(s!=EDIR_OK)return result(err,s,"decoder consume rejected");
+        if(offset)*offset=peek.offset();
+        *out=h.release();return result(err,EDIR_OK);
+    });
+}
+edir_status edir_stream_decoder_discard(edir_stream_decoder* d,size_t n,edir_error* err) {
+    return boundary(err,[&]{
+        if(!d)return result(err,EDIR_INVALID,"invalid decoder");
+        auto s=status(d->value.discard(n));
+        return result(err,s,s==EDIR_OK?"":"decoder discard rejected");
+    });
+}
+edir_status edir_stream_decoder_set_context(edir_stream_decoder* d,const char* mode,const char*const* features,
+                                          size_t n,int defaults,edir_error* err) {
+    return boundary(err,[&]{
+        if(!d||(!features&&n)||(defaults!=0&&defaults!=1))
+            return result(err,EDIR_INVALID,"invalid decoder context arguments");
+        if(n>max_c_arguments)return result(err,EDIR_LIMIT,"feature count limit");
+        edir::Context c;c.mode=mode?mode:"";c.use_defaults=defaults!=0;c.features.reserve(n);
+        for(size_t i=0;i<n;++i){
+            if(!features[i])return result(err,EDIR_INVALID,"null feature name");
+            c.features.emplace_back(features[i]);
+        }
+        auto s=status(d->value.set_context(std::move(c)));
+        return result(err,s,s==EDIR_OK?"":"decoder context rejected");
+    });
 }
 } // extern "C"

@@ -55,6 +55,10 @@ with tempfile.TemporaryDirectory() as td:
     fix = json.loads(run("encode", profile, "branch", "@target:-2", "--symbolic"))
     assert fix["fixups"][0]["symbol"] == "target" and fix["fixups"][0]["addend"] == "-2"
     assert fix["fixups"][0]["scale"] == "2"
+    assert run("relocate", profile, "branch", "@target:-2", "--address", "100", "--define", "target=105") == b"d1\n"
+    run("relocate", profile, "branch", "@target:-2", "--address", "100", expected=11)
+    run("relocate", profile, "branch", "@target:-2", "--address", "100", "--define", "target=106", expected=10)
+    run("relocate", profile, "branch", "@target:-2", "--address", "100", "--define", "target=105", "--define", "target=105", expected=2)
     assert run("encode", profile, "b", str(2**64-1)).startswith(b"b0")
     item = json.loads(run("decode", profile, "a7"))
     assert item["form_id"] == "a" and item["original"] == "a7" and item["operands"] == ["7"]
@@ -64,6 +68,14 @@ with tempfile.TemporaryDirectory() as td:
     run("decode", profile, "b08000", expected=8)
     run("decode", profile, "a", expected=2)
     assert run("reencode", profile, "b08001") == b"b08001\n"
+    assert run("reencode", profile, "b08001", "--canonical") == b"b08001\n"
+    padded = root / "padded.json"
+    padded_fixture = json.loads(json.dumps(fixture))
+    padded_fixture["forms"][1]["operands"][0]["leb_policy"] = "padded"
+    padded.write_text(json.dumps(padded_fixture), encoding="utf-8")
+    assert run("reencode", padded, "b08300") == b"b08300\n"
+    assert run("reencode", padded, "b08300", "--canonical") == b"b003\n"
+    run("reencode", padded, "b08300a7", "--canonical", expected=5)
     run("decode", profile, "c0", expected=4)
     item = json.loads(run("decode", profile, "c000"))
     assert item["form_id"] == "short" and item["original"] == "c0" and item["lookahead"] == "00"
@@ -75,12 +87,21 @@ with tempfile.TemporaryDirectory() as td:
     machine = root / "machine.bin"
     machine.write_bytes(bytes.fromhex("a7b08001df"))
     assert run("stream", profile, machine, "--file") == run("stream", profile, "a7b08001df")
+    # Cross the actual 4096-byte CLI read boundary in a multibyte operand.
+    machine.write_bytes(bytes.fromhex("a7") * 4095 + bytes.fromhex("b08001"))
+    items = [json.loads(line) for line in run("stream", profile, machine, "--file").splitlines()]
+    assert len(items) == 4096 and items[-1]["offset"] == 4095 and items[-1]["consumed"] == 3
+    machine.write_bytes(bytes.fromhex("a7") * 4095 + bytes.fromhex("b080"))
+    proc = subprocess.run([exe, "stream", profile, machine, "--file"], capture_output=True, timeout=15)
+    assert proc.returncode == 4 and b"at byte 4095" in proc.stderr
     assert json.loads(run("decode", profile, "-", "--file", input_bytes=b"\xa7"))["operands"] == ["7"]
 
     run("convert", profile, binary, "--to", "binary")
     assert binary.read_bytes().startswith(b"EDIR\r\n\x1a\n")
     run("convert", binary, json_copy, "--to", "json")
-    assert json.loads(json_copy.read_text()) == json.loads(run("dump", binary))
+    assert json_copy.read_bytes() == run("dump", binary)
+    run("convert", binary, json_copy, "--to", "json", "--pretty")
+    assert json_copy.read_bytes() == run("dump", binary, "--pretty")
     assert json.loads(run("dump", profile, "--pretty")) == json.loads(run("dump", binary))
     assert run("encode", binary, "a", "7") == b"a7\n"
     overlay = root / "overlay.json"

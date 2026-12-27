@@ -27,7 +27,16 @@ numeric values and can be formatted with `edir_status_string()`.
   form explicitly by its stable ID; mnemonic selection follows canonical
   ranking. Exact encoding revalidates the original decoded claims against
   the target codec. Symbolic bindings produce explicit fixup records, not
-  applied relocations.
+  applied relocations. `edir_encode_canonical` verifies original identity
+  before emitting the same form with normalized operand encodings;
+  it does not choose a different mnemonic alias.
+* `edir_resolve_fixups` takes a trusted ABI-owned encoding, an absolute byte
+  address for the instruction, and a table of unique nonempty symbol
+  names and absolute byte addresses. It publishes only a fully resolved
+  encoding, with no remaining fixups, after all domain/range/scale checks.
+  Missing symbols, invalid addresses or encoding failures preserve the
+  original and output handle. An address or symbol name supplied by the
+  consumer is not independently authenticated by EDIR.
 * Every owning handle has a matching `*_free` function, accepting null.
   Create/encode/decode functions leave output handles unchanged on failure.
   Returned strings and prefix arrays are borrowed until the owning handle
@@ -49,6 +58,14 @@ numeric values and can be formatted with `edir_status_string()`.
   index (`EDIR_NOT_FOUND`). All forms, including external and metadata-only
   records, can be inspected. Executable status is established by the actual
   codec and resolved context, not merely a mnemonic match.
+* ABI 1 now provides additive reflection for a profile's length rules and
+  operand LEB policy. Existing C structures retain their layout. The
+  separate `edir_profile_operand_leb_policy` accessor distinguishes
+  canonical-only LEB from width-bounded padded LEB; `edir_profile_length_rule`
+  returns a borrowed fixed/mask prefix and classified instruction length
+  (zero denotes a recognized unsupported class). Existing binaries can
+  continue to use the original ABI; new callers must link against a build
+  exporting the new functions.
 
 The following fragment assumes `profile_bytes` contains a known profile
 and `profile_size` is its length (a profile with a one-byte `a` form and
@@ -101,6 +118,50 @@ uses the sign-extended two's-complement representation, e.g.
 validated codec used by C++ consumers. The ABI has no native code
 execution, object-file writes or architecture-guessing behavior.
 
+## Bounded decoder sessions
+
+The mutable `edir_stream_decoder` handle owns a copy of the codec and a
+bounded queue. Synchronize **all** operations on the same mutable session.
+Creation takes a maximum buffer size (at least the profile's maximum
+instruction length) and an initial absolute byte offset. Feed copies all
+supplied bytes, or none if the buffer/offset bound would be exceeded.
+The caller can break input at arbitrary byte boundaries.
+
+```c
+edir_stream_decoder *stream = NULL;
+edir_instruction *item = NULL;
+edir_error e;
+size_t required = 0;
+uint64_t offset = 0;
+int truncated = 0;
+if (edir_stream_decoder_create(codec, 65536, 0, &stream, &e) == EDIR_OK) {
+    if (edir_stream_decoder_feed(stream, input, input_size, &e) == EDIR_OK) {
+        edir_stream_decoder_finish(stream);
+        for (;;) {
+            edir_status s = edir_stream_decoder_take(stream, &item, &offset,
+                                                      &required, &truncated, &e);
+            if (s == EDIR_NOT_FOUND) break; /* clean finished EOF */
+            if (s != EDIR_OK) break; /* report failure/truncation */
+            /* Process the owned item at offset. */
+            edir_instruction_free(item);
+            item = NULL;
+        }
+    }
+    edir_stream_decoder_free(stream);
+}
+```
+
+A successful take allocates the decoded result before advancing the stream,
+retaining only the undecoded queue; the instruction's original bytes and
+lookahead are independently owned. A failed take never drops bytes.
+NEED_MORE reports a lower bound and whether finish has declared a
+truncated instruction. Clean EOF is NOT_FOUND; explicit discards are the
+only recovery operation for malformed/incomplete bytes. The absolute
+offset includes discards; changing the context requires an empty queue
+before finish. A caller can inspect buffered length and absolute offset
+without copying buffered bytes. A separate C++ StreamEncoder SDK supports
+transactional output sessions (see its public header).
+
 ## CLI
 
 ```text
@@ -112,10 +173,12 @@ edir derive profile.edir overlay.json derived.edir --to binary
 edir encode profile.json FORM 7 -2 0x80
 edir encode profile.json MNEMONIC 7 --mnemonic
 edir encode profile.json FORM @target:-4 --symbolic
+edir relocate profile.json FORM @target:-4 --address 0x1000 --define target=0x1020
 edir decode profile.json a7
 edir stream profile.json 'a7 b08001'
 edir stream profile.json instructions.bin --file
 edir reencode profile.json a7
+edir reencode profile.json b08300 --canonical
 ```
 
 A profile or raw-input path of `-` reads stdin; convert output `-` writes
@@ -130,13 +193,21 @@ JSON object describing the first instruction and its consumed length; stream
 prints such objects as newline-delimited JSON while advancing input.
 Reencode requires exactly one decoded instruction plus, if needed, its
 bounded disambiguating lookahead (rejects unrelated trailing input) and
-checks exact re-encoding. Decode output keeps `original` and `lookahead`
-separate. Only the original instruction bytes are emitted on re-encoding. An explicit stream error terminates decoding
+checks exact re-encoding by default. With `--canonical`, the original
+decode is still verified first, then the same form is ordinarily
+encoded. A profile accepting padded LEB may produce a shorter encoding;
+a form which cannot be encoded independently returns an explicit failure.
+Decode output keeps `original` and `lookahead` separate. Only the original instruction bytes are emitted on re-encoding. An explicit stream error terminates decoding
 instead of guesses or skipping unknown bytes. Decode/stream operands and
 64-bit fixup addends/scales are emitted as **decimal strings**, preserving
 values for consumers with a 53-bit JSON number precision limit. For
 symbolic encoding, JSON contains output bytes and every fixup bit slice,
-scale, signedness and PC adjustment; fixups remain unapplied.
+scale, signedness and PC adjustment; fixups remain unapplied. The
+`relocate` subcommand instead encodes symbolic operands, resolves them
+using an explicit instruction address and repeated `--define NAME=ADDRESS`
+options, and prints fully checked hexadecimal bytes. It does not read or
+write object files. Duplicate names are rejected and missing names return
+NOT_FOUND.
 
 Exit status:
 
@@ -156,8 +227,12 @@ Exit status:
 
 Output file conversion validates and generates the complete serialized
 profile before opening its destination. An operating-system failure during
-the write is not transactional. CLI stream input is bounded to 64 MiB.
-Serialization and codec limits remain enforced independently.
+the write is not transactional. CLI stream input is bounded to 64 MiB in total. Raw file/stdin streams
+are drained incrementally in 4096-byte blocks; only a bounded decode
+queue is retained, and earlier JSON lines may have been written when a
+later read/decode error occurs. Converted JSON has identical compact
+formatting on stdout and files by default (or consistent pretty output
+when requested). Serialization and codec limits remain enforced independently.
 
 ## Tests
 
@@ -166,4 +241,5 @@ feature implications, symbolic fields, binary integrity and buffer/handle
 preservation. `tests/cli.py` invokes the built command-line executable on
 temporary JSON/binary profiles, checking encoding, decode, stream,
 conversion, derivation, exact re-encoding, priority-prefix lookahead,
-inactive features and corrupt input.
+inactive features, padded/normalized LEB, checked relocation,
+incremental stream chunk boundaries and corrupt input.

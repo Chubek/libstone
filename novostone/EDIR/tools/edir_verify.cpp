@@ -35,24 +35,42 @@ void finding(const edir::FormFinding& f) {
 int main(int argc,char** argv){
     try{
         if(argc<2||std::string_view(argv[1])=="--help"){
-            std::cout<<"usage: edir-verify PROFILE [--form ID|--overlap] [--cases N] [--pairs N]\n"
+            std::cout<<"usage: edir-verify PROFILE [--form ID|--overlap|--all-contexts] [--cases N] [--pairs N] [--contexts N] [--context-attempts N]\n"
                      <<"       [--mode NAME] [--feature NAME] [--no-default-features]\n"
                      <<"exit: 0=verified, 1=refuted, 2=unknown, 3=error\n";
             return argc<2?3:0;
         }
         auto p=edir::load_profile(argv[1]);edir::Context context;edir::VerificationBudget budget;
-        bool overlap=false;std::string form;
+        bool overlap=false,all_contexts=false;std::string form;
         for(int i=2;i<argc;++i){
             std::string_view arg=argv[i];
             auto next=[&](){if(++i>=argc)throw std::invalid_argument("missing option argument");return std::string(argv[i]);};
             if(arg=="--form")form=next();
             else if(arg=="--overlap")overlap=true;
+            else if(arg=="--all-contexts")all_contexts=true;
+            else if(arg=="--contexts")budget.max_contexts=positive(next());
+            else if(arg=="--context-attempts")budget.max_context_attempts=positive(next());
             else if(arg=="--cases"){budget.max_cases_per_form=positive(next());budget.max_total_cases=budget.max_cases_per_form;}
             else if(arg=="--pairs")budget.max_pairs=positive(next());
             else if(arg=="--mode")context.mode=next();
             else if(arg=="--feature")context.features.push_back(next());
             else if(arg=="--no-default-features")context.use_defaults=false;
             else throw std::invalid_argument("unknown option: "+std::string(arg));
+        }
+        if(all_contexts){
+            if(overlap||!form.empty()||!context.mode.empty()||!context.features.empty()||!context.use_defaults)
+                throw std::invalid_argument("all-contexts does not take form, overlap or context filters");
+            auto report=edir::verify_profile(p,budget);
+            for(const auto& r:report.contexts){
+                std::cout<<"context mode="<<r.context.mode<<" features=";
+                for(const auto& feature:r.context.features)std::cout<<feature<<',';
+                std::cout<<" "<<edir::verdict_name(r.verdict)<<'\n';
+                for(const auto& f:r.forms)if(f.active)finding(f);
+            }
+            std::cout<<"all-context roundtrip: "<<edir::verdict_name(report.verdict)<<" ("<<report.contexts.size()
+                     <<" contexts, "<<report.attempts<<" subset/mode attempts, "<<report.cases<<" cases; "
+                     <<(report.exhaustive?"exhaustive context coverage":"bounded context coverage")<<")\n";
+            return code(report.verdict);
         }
         if(overlap){
             if(!form.empty()||!context.mode.empty()||!context.features.empty()||!context.use_defaults)

@@ -470,6 +470,73 @@
       "unavailable_reason": ""
     }
   ],
+  "length_rules": [
+    {
+      "fixed": "0000",
+      "length": 2,
+      "mask": "0300"
+    },
+    {
+      "fixed": "0100",
+      "length": 2,
+      "mask": "0300"
+    },
+    {
+      "fixed": "0200",
+      "length": 2,
+      "mask": "0300"
+    },
+    {
+      "fixed": "0300",
+      "length": 4,
+      "mask": "1f00"
+    },
+    {
+      "fixed": "0700",
+      "length": 4,
+      "mask": "1f00"
+    },
+    {
+      "fixed": "0b00",
+      "length": 4,
+      "mask": "1f00"
+    },
+    {
+      "fixed": "0f00",
+      "length": 4,
+      "mask": "1f00"
+    },
+    {
+      "fixed": "1300",
+      "length": 4,
+      "mask": "1f00"
+    },
+    {
+      "fixed": "1700",
+      "length": 4,
+      "mask": "1f00"
+    },
+    {
+      "fixed": "1b00",
+      "length": 4,
+      "mask": "1f00"
+    },
+    {
+      "fixed": "1f00",
+      "length": 6,
+      "mask": "3f00"
+    },
+    {
+      "fixed": "3f00",
+      "length": 8,
+      "mask": "7f00"
+    },
+    {
+      "fixed": "7f00",
+      "length": 0,
+      "mask": "7f00"
+    }
+  ],
   "max_bytes": 4,
   "modes": [
     "rv64"

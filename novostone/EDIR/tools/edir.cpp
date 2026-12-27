@@ -1,6 +1,9 @@
 #include <edir/codec.hpp>
 #include <edir/serialization.hpp>
 #include <edir/profile.hpp>
+#include <edir/relocation.hpp>
+#include <edir/stream.hpp>
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstring>
@@ -27,9 +30,10 @@ void help(std::ostream& out) {
            "  edir convert PROFILE OUTPUT --to json|binary\n"
            "  edir derive BASE OVERLAY OUTPUT [--to json|binary] [--pretty]\n"
            "  edir encode PROFILE FORM OPERAND... [--mnemonic|--symbolic] [context options]\n"
+           "  edir relocate PROFILE FORM OPERAND... --address N [--define NAME=ADDRESS]... [context options]\n"
            "  edir decode PROFILE HEX|PATH [--file] [context options]\n"
            "  edir stream PROFILE HEX|PATH [--file] [context options]\n"
-           "  edir reencode PROFILE HEX|PATH [--file] [context options]\n"
+           "  edir reencode PROFILE HEX|PATH [--canonical] [--file] [context options]\n"
            "\n"
            "PROFILE is JSON, EDIR binary container, or '-' for stdin.\n"
            "With --file, decode/stream/reencode read raw bytes (PATH '-' reads stdin).\n"
@@ -37,12 +41,16 @@ void help(std::ostream& out) {
            "Operands: decimal/0x hexadecimal; negative signed values are sign-extended.\n"
            "With --symbolic an operand may be @symbol or @symbol:signed-addend.\n"
            "Encode/reencode print hexadecimal bytes; decode/stream print JSON lines.\n"
-           "Symbolic encoding prints JSON including fixup metadata.\n";
+           "Symbolic encoding prints JSON including fixup metadata.\n"
+           "Relocate resolves symbolic operands using explicit absolute addresses.\n"
+           "Reencode preserves bytes by default; --canonical emits the same form without padding.\n";
 }
 struct Args {
     std::string command,profile,to;
     edir::Context context;
-    bool file=false,pretty=false,mnemonic=false,symbolic=false,context_option=false;
+    bool file=false,pretty=false,mnemonic=false,symbolic=false,context_option=false,canonical=false;
+    std::string address;
+    std::vector<std::string> definitions;
     std::vector<std::string> positional;
 };
 Args parse(int argc,char** argv) {
@@ -60,16 +68,20 @@ Args parse(int argc,char** argv) {
         else if(!positional&&v=="--pretty")a.pretty=true;
         else if(!positional&&v=="--mnemonic")a.mnemonic=true;
         else if(!positional&&v=="--symbolic")a.symbolic=true;
+        else if(!positional&&v=="--canonical")a.canonical=true;
+        else if(!positional&&v=="--address"){if(!a.address.empty())throw Usage("duplicate --address");a.address=value(i);if(a.address.empty())throw Usage("empty address");}
+        else if(!positional&&v=="--define"){auto d=value(i);if(d.empty())throw Usage("empty definition");a.definitions.push_back(std::move(d));}
         else if(!positional&&v.starts_with("--"))throw Usage("unknown option: "+v);
         else a.positional.push_back(std::move(v));
     }
     const bool check=a.command=="check",dump=a.command=="dump",convert=a.command=="convert",derive=a.command=="derive",encoding=a.command=="encode";
     const bool decode=a.command=="decode"||a.command=="stream"||a.command=="reencode";
-    if(!(check||dump||convert||derive||encoding||decode))throw Usage("unknown command: "+a.command);
+    const bool relocate=a.command=="relocate";
+    if(!(check||dump||convert||derive||encoding||decode||relocate))throw Usage("unknown command: "+a.command);
     if((check||dump)&&!a.positional.empty())throw Usage("unexpected positional argument");
     if((convert||decode)&&a.positional.size()!=1)throw Usage("exactly one output or input argument is required");
     if(derive&&a.positional.size()!=2)throw Usage("derive requires an overlay and output path");
-    if(encoding&&a.positional.empty())throw Usage("missing form or mnemonic");
+    if((encoding||relocate)&&a.positional.empty())throw Usage("missing form or mnemonic");
     if(!a.to.empty()&&!convert&&!derive)throw Usage("--to only applies to convert or derive");
     if(derive&&a.to.empty())a.to="json";
     if((convert||derive)&&a.to!="json"&&a.to!="binary")throw Usage("--to must specify json or binary");
@@ -77,6 +89,9 @@ Args parse(int argc,char** argv) {
     if(a.pretty&&!dump&&!convert&&!derive)throw Usage("--pretty only applies to dump/convert/derive");
     if((convert||derive)&&a.pretty&&a.to=="binary")throw Usage("--pretty requires JSON output");
     if((a.mnemonic||a.symbolic)&&!encoding)throw Usage("encoding options only apply to encode");
+    if(a.canonical&&a.command!="reencode")throw Usage("--canonical applies only to reencode");
+    if(relocate&&a.address.empty())throw Usage("relocate requires an instruction --address");
+    if(!relocate&&(!a.address.empty()||!a.definitions.empty()))throw Usage("address/definitions apply only to relocate");
     if(a.mnemonic&&a.symbolic)throw Usage("symbolic encoding requires an explicit form ID");
     if((dump||convert||derive)&&a.context_option)throw Usage("context options do not apply to serialization");
     if(a.profile=="-"&&(a.file||derive)&&a.positional[0]=="-")throw Usage("profile and input cannot both use stdin");
@@ -101,7 +116,7 @@ edir::Bytes read_path(const std::string& path,std::size_t limit) {
 }
 edir::Profile load(const std::string& path) {
     if(path!="-")return edir::load_profile(path);
-    auto bytes=read_stream(std::cin,edir::SerializationLimits{}.max_bytes+64);
+    auto bytes=read_stream(std::cin,edir::SerializationLimits{}.max_bytes);
     constexpr char magic[]="EDIR\r\n\x1a\n";
     if(bytes.size()>=8&&!std::memcmp(bytes.data(),magic,8))return edir::from_binary(bytes);
     return edir::from_json(bytes.empty()?std::string_view{}:
@@ -259,10 +274,10 @@ int run(const Args& a) {
         }
         auto binary=a.to=="binary";
         if(destination!="-") {
-            if(a.pretty) {
-                // Canonical output is default. Pretty JSON to a file is generated
-                // before opening output; save_profile otherwise owns publication.
-                auto contents=edir::to_json(p,true);
+            if(!binary) {
+                // Match stdout formatting exactly: compact by default,
+                // pretty only when requested. Generate before opening.
+                auto contents=edir::to_json(p,a.pretty)+'\n';
                 std::ofstream out(destination,std::ios::binary|std::ios::trunc);
                 if(!out)throw std::runtime_error("cannot open output");
                 out.write(contents.data(),static_cast<std::streamsize>(contents.size()));
@@ -276,6 +291,22 @@ int run(const Args& a) {
         return 0;
     }
     edir::Codec codec(std::move(p),a.context);
+    if(a.command=="relocate") {
+        edir::SymbolTable table;
+        for(const auto& def:a.definitions) {
+            auto pos=def.find('=');
+            if(!pos||pos==def.npos||pos+1==def.size())throw Usage("symbol definition must be NAME=ADDRESS");
+            auto address=unsigned_number(std::string_view(def).substr(pos+1));
+            if(!table.emplace(def.substr(0,pos),address).second)throw Usage("duplicate symbol definition");
+        }
+        std::vector<edir::Binding> values;
+        for(std::size_t i=1;i<a.positional.size();++i)values.push_back(binding(a.positional[i]));
+        auto encoded=codec.encode_symbolic(a.positional.front(),values);
+        if(!encoded)return failure(encoded.status,encoded.message);
+        auto resolved=edir::resolve_fixups(codec,encoded,values,unsigned_number(a.address),table);
+        if(!resolved)return failure(resolved.status,resolved.message);
+        std::cout<<hex(resolved.bytes)<<'\n';return 0;
+    }
     if(a.command=="encode") {
         const auto& id=a.positional.front();
         if(a.symbolic) {
@@ -291,16 +322,57 @@ int run(const Args& a) {
         if(!encoded)return failure(encoded.status,encoded.message);
         std::cout<<hex(encoded.bytes)<<'\n';return 0;
     }
-    auto bytes=a.file?read_path(a.positional[0],stream_limit):unhex(a.positional[0]);
     if(a.command=="stream") {
-        for(std::size_t offset=0;offset<bytes.size();) {
-            auto d=codec.decode(std::span<const uint8_t>(bytes).subspan(offset));
-            if(!d)return failure(d.status,d.message,offset,d.required);
-            if(!d.consumed||d.consumed>bytes.size()-offset)throw std::runtime_error("invalid decoder progress");
-            print_decoded(d,offset);offset+=d.consumed;
+        constexpr std::size_t chunk_size=4096;
+        edir::StreamDecoder stream(codec,chunk_size+codec.profile().max_bytes);
+        auto drain=[&] {
+            while(true) {
+                auto p=stream.peek();
+                if(p.end_of_stream())return 0;
+                const auto& d=p.result();
+                if(d.status==edir::Status::need_more&&!stream.finished())return 0;
+                if(!d)return failure(d.status,d.message,p.offset(),d.required);
+                auto consumed=stream.consume(p);
+                if(consumed!=edir::Status::ok)return failure(consumed,"decoder could not consume observation",p.offset());
+                print_decoded(d,p.offset());
+            }
+        };
+        auto feed=[&](std::span<const uint8_t> in) {
+            auto s=stream.feed(in);
+            if(s!=edir::Status::ok)return failure(s,"decoder feed failed",stream.offset());
+            return drain();
+        };
+        if(a.file) {
+            std::ifstream file;
+            std::istream* in=&std::cin;
+            const auto& path=a.positional[0];
+            if(path!="-"){
+                file.open(path,std::ios::binary);
+                if(!file)throw std::runtime_error("cannot open input: "+path);
+                in=&file;
+            }
+            std::array<char,chunk_size> buf{};
+            std::size_t total=0;
+            while(*in) {
+                in->read(buf.data(),static_cast<std::streamsize>(buf.size()));
+                auto n=static_cast<std::size_t>(in->gcount());
+                if(n>stream_limit-total)return failure(edir::Status::limit,"input size limit exceeded",total);
+                total+=n;
+                if(n)if(auto rc=feed({reinterpret_cast<const uint8_t*>(buf.data()),n});rc)return rc;
+            }
+            if(in->bad()||!in->eof())throw std::runtime_error("input read failure");
+        } else {
+            auto bytes=unhex(a.positional[0]);
+            for(std::size_t i=0;i<bytes.size();) {
+                auto n=std::min(chunk_size,bytes.size()-i);
+                if(auto rc=feed(std::span<const uint8_t>(bytes).subspan(i,n));rc)return rc;
+                i+=n;
+            }
         }
-        return 0;
+        stream.finish();
+        return drain();
     }
+    auto bytes=a.file?read_path(a.positional[0],stream_limit):unhex(a.positional[0]);
     auto d=codec.decode(bytes);
     if(!d)return failure(d.status,d.message,0,d.required);
     if(a.command=="reencode") {
@@ -308,6 +380,10 @@ int run(const Args& a) {
             return failure(edir::Status::invalid,"trailing input; reencode accepts only one instruction and required lookahead",d.consumed);
         auto r=codec.encode_exact(d);
         if(!r)return failure(r.status,r.message);
+        if(a.canonical) {
+            r=codec.encode(d.form_id,d.operands);
+            if(!r)return failure(r.status,r.message);
+        }
         std::cout<<hex(r.bytes)<<'\n';return 0;
     }
     print_decoded(d,0);return 0;

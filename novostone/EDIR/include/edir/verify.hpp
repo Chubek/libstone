@@ -22,6 +22,8 @@ struct VerificationBudget {
     std::size_t max_pairs=8192;
     std::size_t max_overlap_candidates_per_pair=256;
     std::size_t max_overlap_candidates=200000;
+    std::size_t max_context_attempts=4096;
+    std::size_t max_contexts=256;
     std::uint64_t seed=0x454449522d5631ull;
 };
 struct Counterexample {
@@ -50,15 +52,26 @@ struct RoundtripReport {
     std::size_t cases=0, operand_checks=0;
 };
 RoundtripReport verify_roundtrip(const Codec&,const VerificationBudget& = {});
+// All explicit feature subsets and modes (including implied-feature closure).
+// Duplicate resolved contexts and inconsistent subsets are not checked twice.
+struct ProfileVerificationReport {
+    Verdict verdict=Verdict::unknown;
+    std::vector<RoundtripReport> contexts;
+    std::size_t attempts=0, cases=0, operand_checks=0;
+    bool exhaustive=false;
+};
+ProfileVerificationReport verify_profile(const Profile&,const VerificationBudget& = {});
 FormFinding verify_form(const Codec&,std::string_view form_id,const VerificationBudget& = {});
 
+enum class OverlapProof { none, fixed_bit, incompatible_context, finite_wires };
 struct OverlapFinding {
     // Claim: no common stream can match both forms in any allowed context.
-    // Refuted includes a concrete witness for two fixed-layout forms.
+    // Refuted includes a concrete common-input witness.
     // An intentional alias or distinct priority does NOT mean disjointness.
     std::string form_id, other_form_id, reason;
     Verdict verdict=Verdict::unknown;
     bool declared_alias=false, distinct_priority=false;
+    OverlapProof proof=OverlapProof::none;
     std::optional<std::size_t> conflicting_wire_bit;
     std::optional<Counterexample> counterexample;
     std::size_t candidates=0;
@@ -73,7 +86,14 @@ struct OverlapReport {
 // Recheck a CCINT fixed-mask contradiction certificate against the original
 // form metadata, without invoking either encoder or decoder.
 bool recheck_mask_conflict(const Form&,const Form&,std::size_t wire_bit) noexcept;
+// Revalidate concrete overlap evidence independently of the native codec.
+// Checks the named forms, resolved common context, bytes and both operands;
+// false means the evidence is invalid (not that the forms are disjoint).
+bool recheck_overlap_witness(const Profile&,const Form&,const Form&,const Counterexample&);
 OverlapFinding verify_overlap(const Profile&,const Form&,const Form&,const VerificationBudget& = {});
+// Replay a disjointness claim against current metadata under caller-supplied
+// budgets. A truncated replay or a changed proof premise returns false.
+bool recheck_overlap_proof(const Profile&,const Form&,const Form&,const OverlapFinding&,const VerificationBudget& = {});
 OverlapReport verify_overlaps(const Profile&,const VerificationBudget& = {});
 
 struct GoldenCase {

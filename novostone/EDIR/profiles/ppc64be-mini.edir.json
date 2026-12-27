@@ -115,6 +115,13 @@
       "unavailable_reason": ""
     }
   ],
+  "length_rules": [
+    {
+      "fixed": "00",
+      "length": 4,
+      "mask": "00"
+    }
+  ],
   "max_bytes": 4,
   "modes": [
     "ppc64"

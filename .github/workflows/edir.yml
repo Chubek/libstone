@@ -1,0 +1,127 @@
+name: EDIR
+on:
+  push:
+    paths:
+      - 'novostone/EDIR/**'
+      - 'novostone/CMakeLists.txt'
+      - 'novostone/cmake/**'
+      - 'sandstone/archml/**'
+      - 'sandstone/isa/**'
+      - 'sandstone/dsymspec/**'
+      - 'cornerstone/LLSynth/scripts/**'
+      - 'weighstone/**'
+      - 'third_party/S7/**'
+      - 'third_party/metatk/DSLtk/**'
+      - 'third_party/boost/**'
+      - 'third_party/openaipp/third_party/nlohmann-json/**'
+      - 'cmake/**'
+      - '.gitmodules'
+      - '.github/workflows/edir.yml'
+  pull_request:
+    paths:
+      - 'novostone/EDIR/**'
+      - 'novostone/CMakeLists.txt'
+      - 'novostone/cmake/**'
+      - 'sandstone/archml/**'
+      - 'sandstone/isa/**'
+      - 'sandstone/dsymspec/**'
+      - 'cornerstone/LLSynth/scripts/**'
+      - 'weighstone/**'
+      - 'third_party/S7/**'
+      - 'third_party/metatk/DSLtk/**'
+      - 'third_party/boost/**'
+      - 'third_party/openaipp/third_party/nlohmann-json/**'
+      - 'cmake/**'
+      - '.gitmodules'
+      - '.github/workflows/edir.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  edir:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: full
+            cc: gcc
+            cxx: g++
+          - name: lean-shared
+            cc: clang
+            cxx: clang++
+          - name: sanitizer
+            cc: clang
+            cxx: clang++
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            novostone/EDIR
+            sandstone/archml
+            sandstone/isa
+            sandstone/dsymspec
+            cornerstone/LLSynth/scripts
+            weighstone
+            third_party/S7
+            third_party/boost
+            third_party/metatk/DSLtk
+            third_party/openaipp/third_party/nlohmann-json
+            cmake
+          submodules: false
+      - name: Verify repository gitlink mappings
+        run: |
+          python3 - <<'PY'
+          import subprocess
+          gitlinks = {
+              row.split(b'\t', 1)[1]
+              for row in subprocess.check_output(['git', 'ls-tree', '-r', '-z', 'HEAD']).split(b'\0')
+              if row.startswith(b'160000 ')
+          }
+          records = subprocess.check_output(['git', 'config', '-z', '--file', '.gitmodules', '--get-regexp', r'^submodule\..*\.path$']).split(b'\0')
+          entries = [row.split(b'\n',1) for row in records if row]
+          mapped = {path for _,path in entries}
+          assert len(mapped) == len(entries), "duplicate gitlink mapping"
+          assert gitlinks == mapped, (gitlinks, mapped)
+          for key,path in entries:
+              url_key = key[:-len(b'.path')]+b'.url'
+              url = subprocess.check_output(['git', 'config', '--file', '.gitmodules', '--get', url_key.decode()]).strip()
+              assert url, (path, "missing submodule URL")
+          PY
+          git submodule foreach --recursive 'true'
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential clang cmake perl python3 binutils
+      - name: Configure
+        shell: bash
+        run: |
+          args=(-DEDIR_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS_DEBUG=-g1 -DCMAKE_CXX_FLAGS_DEBUG=-g1)
+          if [[ "${{ matrix.name }}" != full ]]; then
+            args+=(-DEDIR_BUILD_ADAPTERS=OFF -DEDIR_BUILD_VERIFY=OFF -DBUILD_SHARED_LIBS=ON)
+          fi
+          if [[ "${{ matrix.name }}" == sanitizer ]]; then
+            args+=('-DCMAKE_C_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer'
+                  '-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer'
+                  '-DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=address,undefined'
+                  '-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined')
+          fi
+          cmake -S novostone/EDIR -B build/edir "${args[@]}"
+      - name: Build and verify EDIR
+        env:
+          UBSAN_OPTIONS: halt_on_error=1
+          ASAN_OPTIONS: detect_leaks=1
+        run: |
+          cmake --build build/edir --parallel 2
+          ctest --test-dir build/edir --output-on-failure --no-tests=error
+      - name: Exercise installed SDK
+        if: ${{ matrix.name != 'sanitizer' }}
+        run: |
+          cmake --install build/edir --prefix "$PWD/build/edir-install"
+          cmake -S novostone/EDIR/examples/installed-consumer -B build/edir-consumer -DCMAKE_PREFIX_PATH="$PWD/build/edir-install"
+          cmake --build build/edir-consumer --parallel 2
+          build/edir-consumer/cpp_consumer sandstone/archml/stdspec/riscv64.am
+          build/edir-consumer/c_consumer build/edir-install/share/edir/profiles/rv64-mini.edir.json

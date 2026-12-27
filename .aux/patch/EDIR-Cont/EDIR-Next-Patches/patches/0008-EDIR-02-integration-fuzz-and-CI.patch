@@ -1,0 +1,638 @@
+From 455e767f47fc4d963be403b5a09e334d0ef4b00b Mon Sep 17 00:00:00 2001
+From: Libstone EDIR <edir@example.invalid>
+Date: Sun, 27 Dec 2026 15:12:51 +0200
+Subject: [PATCH 8/8] Integrate EDIR 0.2 with fuzz regressions installed SDK
+ and CI matrix
+
+---
+ .github/workflows/edir.yml                    | 127 ++++++++++++++++++
+ MANIFEST.yaml                                 |  36 +++++
+ novostone/EDIR/CMakeLists.txt                 |   7 +-
+ novostone/EDIR/README.md                      |  58 ++++++--
+ novostone/EDIR/docs/FOLLOWUP-ASSESSMENT.md    |  81 +++++++++++
+ .../EDIR/examples/installed-consumer/main.c   |   9 ++
+ .../EDIR/examples/installed-consumer/main.cpp |  10 ++
+ novostone/EDIR/include/edir/EDIR.hpp          |   2 +
+ novostone/EDIR/tests/fuzz_smoke.cpp           |  63 +++++++++
+ novostone/EDIR/tests/reference.cpp            |  48 ++++++-
+ 10 files changed, 425 insertions(+), 16 deletions(-)
+ create mode 100644 .github/workflows/edir.yml
+ create mode 100644 novostone/EDIR/docs/FOLLOWUP-ASSESSMENT.md
+ create mode 100644 novostone/EDIR/tests/fuzz_smoke.cpp
+
+diff --git a/.github/workflows/edir.yml b/.github/workflows/edir.yml
+new file mode 100644
+index 0000000000000000000000000000000000000000..bc3e53176fb7edc7a17dbddf4c90b1a4e6d2b9f5
+--- /dev/null
++++ b/.github/workflows/edir.yml
+@@ -0,0 +1,127 @@
++name: EDIR
++on:
++  push:
++    paths:
++      - 'novostone/EDIR/**'
++      - 'novostone/CMakeLists.txt'
++      - 'novostone/cmake/**'
++      - 'sandstone/archml/**'
++      - 'sandstone/isa/**'
++      - 'sandstone/dsymspec/**'
++      - 'cornerstone/LLSynth/scripts/**'
++      - 'weighstone/**'
++      - 'third_party/S7/**'
++      - 'third_party/metatk/DSLtk/**'
++      - 'third_party/boost/**'
++      - 'third_party/openaipp/third_party/nlohmann-json/**'
++      - 'cmake/**'
++      - '.gitmodules'
++      - '.github/workflows/edir.yml'
++  pull_request:
++    paths:
++      - 'novostone/EDIR/**'
++      - 'novostone/CMakeLists.txt'
++      - 'novostone/cmake/**'
++      - 'sandstone/archml/**'
++      - 'sandstone/isa/**'
++      - 'sandstone/dsymspec/**'
++      - 'cornerstone/LLSynth/scripts/**'
++      - 'weighstone/**'
++      - 'third_party/S7/**'
++      - 'third_party/metatk/DSLtk/**'
++      - 'third_party/boost/**'
++      - 'third_party/openaipp/third_party/nlohmann-json/**'
++      - 'cmake/**'
++      - '.gitmodules'
++      - '.github/workflows/edir.yml'
++  workflow_dispatch:
++permissions:
++  contents: read
++jobs:
++  edir:
++    runs-on: ubuntu-24.04
++    timeout-minutes: 45
++    strategy:
++      fail-fast: false
++      matrix:
++        include:
++          - name: full
++            cc: gcc
++            cxx: g++
++          - name: lean-shared
++            cc: clang
++            cxx: clang++
++          - name: sanitizer
++            cc: clang
++            cxx: clang++
++    env:
++      CC: ${{ matrix.cc }}
++      CXX: ${{ matrix.cxx }}
++    steps:
++      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
++        with:
++          persist-credentials: false
++          sparse-checkout: |
++            novostone/EDIR
++            sandstone/archml
++            sandstone/isa
++            sandstone/dsymspec
++            cornerstone/LLSynth/scripts
++            weighstone
++            third_party/S7
++            third_party/boost
++            third_party/metatk/DSLtk
++            third_party/openaipp/third_party/nlohmann-json
++            cmake
++          submodules: false
++      - name: Verify repository gitlink mappings
++        run: |
++          python3 - <<'PY'
++          import subprocess
++          gitlinks = {
++              row.split(b'\t', 1)[1]
++              for row in subprocess.check_output(['git', 'ls-tree', '-r', '-z', 'HEAD']).split(b'\0')
++              if row.startswith(b'160000 ')
++          }
++          records = subprocess.check_output(['git', 'config', '-z', '--file', '.gitmodules', '--get-regexp', r'^submodule\..*\.path$']).split(b'\0')
++          entries = [row.split(b'\n',1) for row in records if row]
++          mapped = {path for _,path in entries}
++          assert len(mapped) == len(entries), "duplicate gitlink mapping"
++          assert gitlinks == mapped, (gitlinks, mapped)
++          for key,path in entries:
++              url_key = key[:-len(b'.path')]+b'.url'
++              url = subprocess.check_output(['git', 'config', '--file', '.gitmodules', '--get', url_key.decode()]).strip()
++              assert url, (path, "missing submodule URL")
++          PY
++          git submodule foreach --recursive 'true'
++      - name: Install build dependencies
++        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential clang cmake perl python3 binutils
++      - name: Configure
++        shell: bash
++        run: |
++          args=(-DEDIR_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS_DEBUG=-g1 -DCMAKE_CXX_FLAGS_DEBUG=-g1)
++          if [[ "${{ matrix.name }}" != full ]]; then
++            args+=(-DEDIR_BUILD_ADAPTERS=OFF -DEDIR_BUILD_VERIFY=OFF -DBUILD_SHARED_LIBS=ON)
++          fi
++          if [[ "${{ matrix.name }}" == sanitizer ]]; then
++            args+=('-DCMAKE_C_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer'
++                  '-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer'
++                  '-DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=address,undefined'
++                  '-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined')
++          fi
++          cmake -S novostone/EDIR -B build/edir "${args[@]}"
++      - name: Build and verify EDIR
++        env:
++          UBSAN_OPTIONS: halt_on_error=1
++          ASAN_OPTIONS: detect_leaks=1
++        run: |
++          cmake --build build/edir --parallel 2
++          ctest --test-dir build/edir --output-on-failure --no-tests=error
++      - name: Exercise installed SDK
++        if: ${{ matrix.name != 'sanitizer' }}
++        run: |
++          cmake --install build/edir --prefix "$PWD/build/edir-install"
++          cmake -S novostone/EDIR/examples/installed-consumer -B build/edir-consumer -DCMAKE_PREFIX_PATH="$PWD/build/edir-install"
++          cmake --build build/edir-consumer --parallel 2
++          build/edir-consumer/cpp_consumer sandstone/archml/stdspec/riscv64.am
++          build/edir-consumer/c_consumer build/edir-install/share/edir/profiles/rv64-mini.edir.json
+diff --git a/MANIFEST.yaml b/MANIFEST.yaml
+index 18d5c07a62087fc438e87d5488ec19d00f8b376c..e76270d8b20885c339d9c2c31f420146925d38de 100644
+--- a/MANIFEST.yaml
++++ b/MANIFEST.yaml
+@@ -513,6 +513,7 @@ subsystems:
+   - 'CostCC: ridge regression, calibration, drift quarantine and ranking'
+   - 'PCC: deterministic rewrite artifacts, SMT-LIB2 obligations, independent replay'
+   - 'ActionSemantics: .acsem parser and five synthesis targets'
++  - 'EDIR: validated bidirectional instruction description IR and codecs'
+   usages:
+   - name: Run an IR program
+     description: Execute a sample loop program through the novostone CLI.
+@@ -545,6 +546,7 @@ subsystems:
+   - CostCC
+   - PCC
+   - ActionSemantics
++  - EDIR
+ - id: wetstone
+   path: wetstone/
+   summary: 'A C++20 static-analysis layer: abstract interpretation domains and fixpoint solvers, dataflow,
+@@ -1271,6 +1273,40 @@ subsystems:
+   docs:
+   - novostone/PCC/README.md
+   - novostone/PCC/SMTProof.hpp
++- id: novostone/EDIR
++  path: novostone/EDIR/
++  parent: novostone
++  summary: Versioned encoding-description IR with validated profiles, bidirectional reference codecs and SDKs.
++  tags:
++    scope: component
++    status: functional
++    principle: representation-independence
++    kind: library
++    domain: [architecture-specification, intermediate-representation, binary-tooling, verification]
++  completion:
++    assessment: Standalone library, C ABI, CLI, stream and fixup SDKs, profile interchange,
++      optional Sandstone adapters and independent bounded verification implemented.
++    evidence:
++    - novostone/EDIR/tests/reference.cpp
++    - novostone/EDIR/tests/codec.cpp
++    - novostone/EDIR/tests/adapters.cpp
++    - novostone/EDIR/tests/verify.cpp
++    gaps:
++    - Not exhaustive ISA conformance; non-invertible forms remain explicitly unavailable.
++    - Bounded verification returns Unknown when it cannot establish a universal property.
++    - Not an object linker, native execution engine, or the future GED provider engine.
++  features:
++  - Profile derivation, declared feature and instruction-length rules
++  - Exact and canonical encoding, transactional streaming and checked instruction fixups
++  - C11 and C++20 SDKs, JSON and binary transport, installed CMake targets
++  - Optional ArchML, SimpleISA and DSymspec adapters; Weighstone verification
++  usages:
++  - name: Encode an instruction
++    description: Use the standalone reference RISC-V profile.
++    example: build/edir/edir encode novostone/EDIR/profiles/rv64-mini.edir.json rv64.add 1 2 3
++  docs:
++  - novostone/EDIR/README.md
++  - novostone/EDIR/docs/FOLLOWUP-ASSESSMENT.md
+ - id: novostone/CostCC
+   path: novostone/CostCC/
+   parent: novostone
+diff --git a/novostone/EDIR/CMakeLists.txt b/novostone/EDIR/CMakeLists.txt
+index 05b611aebe8caccdff2b13bf655057958e64af65..12a7ec69365339746ec60694791575704f812a68 100644
+--- a/novostone/EDIR/CMakeLists.txt
++++ b/novostone/EDIR/CMakeLists.txt
+@@ -1,5 +1,5 @@
+ cmake_minimum_required(VERSION 3.20)
+-project(EDIR VERSION 0.1.0 LANGUAGES C CXX)
++project(EDIR VERSION 0.2.0 LANGUAGES C CXX)
+ include(GNUInstallDirs)
+ include(CMakePackageConfigHelpers)
+ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+@@ -47,7 +47,7 @@ function(edir_install_tool target)
+ endfunction()
+ 
+ add_library(novostone_EDIR src/model.cpp src/codec.cpp src/serialization.cpp
+-  src/profile.cpp src/reference.cpp src/c_api.cpp)
++  src/profile.cpp src/reference.cpp src/relocation.cpp src/stream.cpp src/c_api.cpp)
+ add_library(Novostone::EDIR ALIAS novostone_EDIR)
+ set_target_properties(novostone_EDIR PROPERTIES
+   OUTPUT_NAME edir EXPORT_NAME EDIR VERSION "${PROJECT_VERSION}"
+@@ -115,6 +115,9 @@ endif()
+ if(EDIR_BUILD_TESTS)
+   edir_test(model tests/model.cpp)
+   edir_test(codec tests/codec.cpp)
++  edir_test(relocation tests/relocation.cpp)
++  edir_test(stream tests/stream.cpp)
++  edir_test(fuzz_smoke tests/fuzz_smoke.cpp)
+   edir_test(serialization tests/serialization.cpp)
+   edir_test(reference tests/reference.cpp)
+   target_compile_definitions(edir_test_reference PRIVATE
+diff --git a/novostone/EDIR/README.md b/novostone/EDIR/README.md
+index 030c142a4102bc10886276ec5ebb414b2c8fe1e9..bd58fd35871320426f2925b72ac828980e4033e2 100644
+--- a/novostone/EDIR/README.md
++++ b/novostone/EDIR/README.md
+@@ -7,6 +7,12 @@ emulator, binary lifter, or the future GED provider engine. Its reference
+ interpreter is useful for validating descriptors and consumers before
+ integrating them into GED, SandAS, SandSLAB and ObjChain.
+ 
++## 0.2 follow-up
++
++The merged baseline was audited before this revision. See
++[`docs/FOLLOWUP-ASSESSMENT.md`](docs/FOLLOWUP-ASSESSMENT.md) for the
++reproduced gaps and scope. The native C ABI remains version 1.
++
+ ## Architecture
+ 
+ ```text
+@@ -104,13 +110,19 @@ Operands describe a raw width, signedness and exact positive scale; their
+ logical values are represented by uint64 bit patterns (negative values
+ are sign-extended two's-complement). Register classes, constant operands,
+ allowed and excluded exact values restrict the domain. ULEB128 and
+-SLEB128 tails are concatenated in declaration order and must use the
+-canonical minimal representation. Symbolic bitfield operands produce
++SLEB128 tails are concatenated in declaration order. The default strict
++policy requires minimal encoding; a declared padded policy admits valid
++redundant groups within the width and terminal-bit limits. Canonical encoding
++always emits the shortest representation. Symbolic bitfield operands produce
+ fixups with relocation kind, source expression, PC basis/bias, signedness,
+-width, scale and wire slices. They do not execute or apply the relocation.
++width, scale and wire slices. The checked resolver can resolve these fields
++transactionally from explicit symbol addresses; it is not an object linker.
+ 
+ A matching prefix is not sufficient for successful decoding: mode,
+-feature, raw wire length and operand restrictions must also match.
++feature, raw wire length and operand restrictions must also match. Optional
++mutually exclusive profile length classifiers establish instruction
++boundaries before matching individual forms and identify unsupported
++instruction families without consuming input.
+ Ambiguous unranked forms are rejected during validation; explicit
+ priorities can resolve overlapping patterns without depending on source
+ order. Alias payloads must agree with the canonical form.
+@@ -130,19 +142,19 @@ a distinct policy.
+ 
+ The six miniature reference profiles exercise x86-64 register and
+ immediate forms, RV64/C mixed-width and scattered displacement fields,
+-AArch64, big-endian PowerPC, canonical Wasm LEB tails and split eBPF
++AArch64, big-endian PowerPC, canonical and spec-valid padded Wasm LEB tails and split eBPF
+ immediates. They are intentionally documented subsets, not architecture
+ conformance claims. The importer coverage table reflects only forms
+-that can be represented and checked. General dynamic x86 addressing,
+-architecture-specific packet issue constraints, noncanonical preserved
+-prefixes and arbitrary extension codecs require explicit additional
+-descriptors/providers; unavailable forms are never given fabricated
++that can be represented and checked. Unchecked dynamic x86 addressing,
++architecture-specific packet issue constraints, redundant prefixes and
++arbitrary extension codecs require explicit additional descriptors/providers; unavailable forms are never given fabricated
+ machine bytes.
+ 
+ Structural validation and bounded proofs describe encoding constraints,
+ not instruction behavior or correctness of emitted programs. The core
+-does not execute bytes, load a native module, apply relocations, or
+-perform architecture-specific simulation. See documentation for the
++does not execute bytes, load a native module, lay out sections, link an object,
++or perform architecture-specific simulation. The fixup resolver only resolves
++one validated instruction's declared operand relocations. See documentation for the
+ precise verification verdicts and proof scope.
+ 
+ ## SDK examples and inspection
+@@ -152,7 +164,7 @@ links only imported package targets, and builds both C11 and C++20
+ clients. Try it with the installed profile data directory.
+ 
+ The CLI supports `check`, `dump`, `convert`, `derive`, `encode`, `decode`,
+-`stream` and `reencode`. The latter preserves exact instruction
++`stream`, `relocate` and `reencode`. The latter preserves exact instruction
+ encodings rather than selecting a different canonical mnemonic form:
+ 
+ ```sh
+@@ -181,3 +193,25 @@ edir-verify profiles/rv64-mini.edir.json --overlap
+ Exit codes distinguish verified (0), refuted (1), unknown (2) and
+ operational error (3). An exhausted sample budget does not establish
+ a universally quantified property.
++
++## Incremental sessions and fixups
++
++Use [`StreamDecoder` and `StreamEncoder`](docs/stream.md) for bounded,
++transactional stream processing. A failed peek never consumes bytes; an
++explicit recovery policy may discard bytes, and exact sequence encoding
++validates recorded lookahead against the complete emitted sequence.
++
++Use [`resolve_fixups`](docs/relocation.md) with a codec, symbolic encoding,
++instruction address and trusted symbol table. It returns an owning result
++or a failure with no partially edited bytes.
++
++```sh
++edir decode profiles/wasm-mini.edir.json 418300
++edir reencode profiles/wasm-mini.edir.json 418300
++# 418300 (exact)
++edir reencode profiles/wasm-mini.edir.json 418300 --canonical
++# 4103
++edir relocate profiles/rv64-mini.edir.json rv64.beq 1 2 @loop --address 0x1000 --define loop=0x1008
++edir stream profiles/wasm-mini.edir.json instructions.bin --file
++edir-verify profiles/rv64-mini.edir.json --all-contexts --cases 128
++```
+diff --git a/novostone/EDIR/docs/FOLLOWUP-ASSESSMENT.md b/novostone/EDIR/docs/FOLLOWUP-ASSESSMENT.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..bc0c1eb182551afb704d63e616ba744a48d3d65b
+--- /dev/null
++++ b/novostone/EDIR/docs/FOLLOWUP-ASSESSMENT.md
+@@ -0,0 +1,81 @@
++# EDIR 0.2 follow-up assessment
++
++Audited the merged libstone at commit
++`0f5a2b6568f332831d0c77dd667c26f12c897951`. The original standalone
++EDIR suite rebuilt cleanly and all 10 baseline CTests passed. The IR,
++codec, adapters and ABI are a working foundation, not a complete global
++instruction engine. This follow-up addresses the boundary cases most
++likely to affect an eventual Sandstone GED integration.
++
++## Reproduced baseline gaps
++
++1. **Legal nonminimal variable encodings.** The previous canonical-only
++   Wasm example rejects `41 83 00` (i32.const 3), `41 ff 7f`
++   (i32.const -1) and `20 80 00` (local.get 0) as RESERVED. This is
++   documented behavior, but the
++   [WebAssembly integer binary format](https://webassembly.github.io/spec/core/binary/values.html#integers)
++   permits redundant LEB groups within the value-width and terminal-bit
++   constraints. For Wasm-like profiles, exact decoding must preserve
++   those original bytes while canonical encoding uses minimal bytes.
++
++2. **Instruction boundaries before opcode lookup.** In the RV64/C
++   example, a known partial instruction produces NEED_MORE, but unknown
++   32-bit and longer parcel prefixes were indistinguishable from invalid
++   opcodes. The [RISC-V parcel convention](https://docs.riscv.org/reference/isa/v20240411/unpriv/intro.html)
++   gives independent length discriminators. A codec should classify a
++   truncated known-length instruction even when the profile's opcode
++   catalog is incomplete; it must not consume unknown or disabled forms.
++
++3. **Symbolic fixups are descriptions only.** The original encode call
++   emits a placeholder and metadata. A consumer must resolve the symbol,
++   addend, PC basis, operand scale, width and split-field restrictions
++   consistently with the codec, or reject it without a partial edit.
++
++4. **Whole-buffer stream driver.** The original CLI correctly stopped
++   on a failing instruction rather than skipping it, but it required a
++   bounded whole-file read; embedders had no first-class incremental,
++   recoverable, context-aware session. The new SDK separates feed,
++   observe, commit and explicit discard. Exact versus canonical encoding
++   of a stream must also preserve instruction selection at boundaries.
++
++5. **Architecture adapters.** The baseline test admitted 754 strict
++   ArchML forms (ten overlapping forms withheld) and 2,863 SimpleISA
++   forms. Some overlaps are exact no-op specializations that can be
++   proved or given explicit canonical handling; many x86 memory and
++   prefix recipes require explicit fixed variants rather than a guessed
++   inverse. Keep forward-only DSymspec records explicitly unavailable
++   until they have an actual decode contract.
++
++6. **Verification scope.** The previous verifier covered a chosen
++   resolved feature/mode context and recognized fixed-field disjointness
++   evidence. Future consumers need bounded context coverage, replayable
++   certificates, and exact versus canonical variable-encoding evidence
++   without confusing finite testing with a universal proof.
++
++7. **Repository checkout metadata.** The published root has two mode
++   160000 gitlinks but no root .gitmodules. Earlier hosted checkout jobs
++   failed before reaching build. The separate metadata patch registers
++   the existing pinned upstream ASMtk/SheenBidi URLs without updating
++   pins or changing checkout credentials. The EDIR workflow uses the
++   standalone build, a reduced shared library and a sanitizer lane.
++   Local gitlink inventory and submodule-status checks verify the
++   mapping; hosted CI itself must run once the user applies/pushes it.
++   The existing global manifest also has four unrelated schema/reference
++   errors (three unlisted Cornerstone component references and an undeclared
++   LibProof domain). The EDIR inventory entry introduces no additional
++   errors or missing EDIR paths; unrelated manifest corrections are not
++   included in this EDIR-specific batch.
++
++## Admission policy
++
++The JSON/binary EDIR/1 interoperability schema remains version 1.
++New optional fields (including LEB acceptance and length classifiers)
++are omitted when defaulted, so legacy profile descriptions remain
++readable with their previous canonical-only behavior. As with other
++schema additions, old strict readers may reject new fields; upgrade
++the consumer when using those profiles. Native C ABI 1 is preserved with
++additive API functions. Rebuild C++ clients after updating their headers.
++
++No claim of exhaustive ISA support, arbitrary native code execution,
++object linking, or whole-program semantics is made. EDIR remains the
++normalized representation plus reference codec, not GED itself.
+diff --git a/novostone/EDIR/examples/installed-consumer/main.c b/novostone/EDIR/examples/installed-consumer/main.c
+index 4198b025083292a5010a4980d73a19f4ddda92a3..eb1e0980f42c7ee0992b632432ffe8324a7f48e3 100644
+--- a/novostone/EDIR/examples/installed-consumer/main.c
++++ b/novostone/EDIR/examples/installed-consumer/main.c
+@@ -12,6 +12,7 @@ int main(int argc,char**argv){
+     fclose(file);
+     if(bad){free(text);return 3;}
+     edir_profile* profile=NULL;edir_codec* codec=NULL;edir_encoding* encoding=NULL;
++    edir_stream_decoder* stream=NULL;edir_instruction* instruction=NULL;
+     edir_error error;const uint64_t operands[]={1,2,3};const uint8_t expected[]={0xb3,0,0x31,0};
+     uint8_t bytes[4];size_t required=0;int result=1;
+     if(edir_profile_load(text,n,EDIR_FORMAT_AUTO,&profile,&error)!=EDIR_OK)goto fail;
+@@ -19,9 +20,17 @@ int main(int argc,char**argv){
+     if(edir_encode(codec,"rv64.add",operands,3,&encoding,&error)!=EDIR_OK)goto fail;
+     if(edir_encoding_bytes(encoding,bytes,sizeof bytes,&required,&error)!=EDIR_OK)goto fail;
+     if(required!=sizeof expected||memcmp(bytes,expected,sizeof expected))goto cleanup;
++    if(edir_stream_decoder_create(codec,32,0,&stream,&error)!=EDIR_OK)goto fail;
++    if(edir_stream_decoder_feed(stream,bytes,2,&error)!=EDIR_OK)goto fail;
++    if(edir_stream_decoder_take(stream,&instruction,NULL,&required,NULL,&error)!=EDIR_NEED_MORE)goto cleanup;
++    if(instruction||edir_stream_decoder_offset(stream)!=0||required!=4)goto cleanup;
++    if(edir_stream_decoder_feed(stream,bytes+2,2,&error)!=EDIR_OK)goto fail;
++    if(edir_stream_decoder_take(stream,&instruction,NULL,NULL,NULL,&error)!=EDIR_OK)goto fail;
++    if(edir_stream_decoder_offset(stream)!=4)goto cleanup;
+     puts("installed EDIR C11 consumer passed");result=0;goto cleanup;
+ fail:
+     fprintf(stderr,"%s\n",error.message);
+ cleanup:
++    edir_instruction_free(instruction);edir_stream_decoder_free(stream);
+     edir_encoding_free(encoding);edir_codec_free(codec);edir_profile_free(profile);free(text);return result;
+ }
+diff --git a/novostone/EDIR/examples/installed-consumer/main.cpp b/novostone/EDIR/examples/installed-consumer/main.cpp
+index e0b9a6f2247779a68ae3705a15634ca8164b9439..f5dcbacc809a4b6cccc62b89cfb9e0b23b4d22a0 100644
+--- a/novostone/EDIR/examples/installed-consumer/main.cpp
++++ b/novostone/EDIR/examples/installed-consumer/main.cpp
+@@ -14,6 +14,16 @@ int main(int argc,char** argv){
+     auto encoded=c.encode("rv64.add",values);
+     if(!encoded||encoded.bytes!=Bytes{0xb3,0,0x31,0})return 1;
+     auto d=c.decode(encoded.bytes);if(!d||!c.encode_exact(d))return 2;
++    StreamDecoder stream(c,32);
++    if(stream.feed(encoded.bytes)!=Status::ok)return 5;
++    auto observed=stream.peek();
++    if(!observed.result()||stream.consume(observed)!=Status::ok||stream.offset()!=4)return 5;
++    const std::array<Binding,3> bindings{uint64_t(1),uint64_t(2),Symbol{"loop",0}};
++    auto symbolic=c.encode_symbolic("rv64.beq",bindings);
++    auto relocated=resolve_fixups(c,symbolic,0x1000,SymbolTable{{"loop",0x1008}});
++    if(!relocated||!relocated.fixups.empty())return 6;
++    auto branch=c.decode(relocated.bytes);
++    if(!branch||branch.operands.size()!=3||branch.operands[2]!=8)return 6;
+ #if HAVE_EDIR_VERIFY
+     if(verify_form(c,"rv64.c.nop").verdict!=Verdict::verified)return 3;
+ #endif
+diff --git a/novostone/EDIR/include/edir/EDIR.hpp b/novostone/EDIR/include/edir/EDIR.hpp
+index fbd6f75a4be6713f7419235ddc888f60607029e0..e5dee7ae819b6cf8764eb7c6dcf437e1e4688f44 100644
+--- a/novostone/EDIR/include/edir/EDIR.hpp
++++ b/novostone/EDIR/include/edir/EDIR.hpp
+@@ -5,4 +5,6 @@
+ #include <edir/serialization.hpp>
+ #include <edir/profile.hpp>
+ #include <edir/reference.hpp>
++#include <edir/relocation.hpp>
++#include <edir/stream.hpp>
+ #endif
+diff --git a/novostone/EDIR/tests/fuzz_smoke.cpp b/novostone/EDIR/tests/fuzz_smoke.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ddb9c044ee521230093d278d06ae2db83befaa1d
+--- /dev/null
++++ b/novostone/EDIR/tests/fuzz_smoke.cpp
+@@ -0,0 +1,63 @@
++#include <edir/EDIR.hpp>
++#include <algorithm>
++#include <iostream>
++#include <random>
++#include <stdexcept>
++namespace {
++void require(bool condition,const char* message){if(!condition)throw std::runtime_error(message);}
++void check_decode(const edir::Codec& c,const edir::Bytes& bytes){
++    const auto decoded=c.decode(bytes);
++    if(!decoded){
++        require(decoded.consumed==0,"failure silently consumed stream input");
++        if(decoded.status==edir::Status::need_more)
++            require(decoded.required>bytes.size(),"need_more did not ask for more input");
++        return;
++    }
++    require(decoded.consumed>0&&decoded.consumed<=bytes.size(),"decode consumed outside input");
++    require(decoded.original.size()==decoded.consumed&&std::equal(decoded.original.begin(),
++        decoded.original.end(),bytes.begin()),"decoded bytes differ from input");
++    auto exact=c.encode_exact(decoded);
++    require(bool(exact)&&exact.bytes==decoded.original,"exact roundtrip failed");
++}
++}
++int main(){
++    std::mt19937_64 rng(0x454449522d763132ull);std::size_t trials=0,mutations=0,constructed=0;
++    for(const auto& name:edir::reference_profiles()){
++        auto profile=edir::reference_profile(name);edir::Codec codec(profile);
++        for(unsigned n=0;n<1024;++n){
++            edir::Bytes bytes(static_cast<std::size_t>(rng()%33));
++            for(auto& b:bytes)b=static_cast<uint8_t>(rng());
++            check_decode(codec,bytes);++trials;
++        }
++        // Valid-domain operand construction plus single-bit wire mutation.
++        for(const auto& form:profile.forms)for(unsigned n=0;n<128;++n){
++            std::vector<uint64_t> operands;bool valid=true;
++            for(const auto& op:form.operands){
++                uint64_t raw=rng();
++                if(op.width<64)raw&=(uint64_t(1)<<op.width)-1;
++                uint64_t logical=0;
++                if(op.constant)logical=*op.constant;
++                else if(!edir::unpack_operand(profile,op,raw,logical)){valid=false;break;}
++                operands.push_back(logical);
++            }
++            if(!valid)continue;
++            auto encoded=codec.encode(form.id,operands);
++            if(!encoded)continue;
++            check_decode(codec,encoded.bytes);++constructed;
++            auto mutated=encoded.bytes;
++            auto offset=static_cast<size_t>(rng()%mutated.size());
++            mutated[offset]^=static_cast<uint8_t>(1u<<(rng()%8));
++            check_decode(codec,mutated);++mutations;
++        }
++        auto binary=edir::to_binary(profile);
++        // CRC32C must reject every single-bit mutation in header/payload.
++        for(unsigned i=0;i<64;++i){
++            auto mutated=binary;mutated[rng()%mutated.size()]^=static_cast<uint8_t>(1u<<(rng()%8));
++            bool rejected=false;
++            try{(void)edir::from_binary(mutated);}catch(const edir::SerializationError&){rejected=true;}
++            require(rejected,"single-bit transport mutation was accepted");
++        }
++    }
++    std::cout<<"EDIR deterministic decoder fuzz: "<<trials<<" random, "<<constructed
++             <<" constructed, "<<mutations<<" corrupted instructions, 384 container mutations passed\n";
++}
+diff --git a/novostone/EDIR/tests/reference.cpp b/novostone/EDIR/tests/reference.cpp
+index 250d8a55c82f9e88dee9bcf96466583c309578d4..b0846ad3a9fade50c1445b7266b0b215455bd358 100644
+--- a/novostone/EDIR/tests/reference.cpp
++++ b/novostone/EDIR/tests/reference.cpp
+@@ -44,9 +44,19 @@ int main(){
+     require(!rv.encode("rv64.beq",std::vector<uint64_t>{1,2,3}),"unaligned branch displacement");
+     Codec no_compressed(reference_profile("rv64-mini"),Context{"rv64",{"i"},false});
+     require(!no_compressed.encode("rv64.c.nop",{}),"C disabled");
+-    auto unsupported=no_compressed.decode(Bytes{1,0});require(!unsupported,"disabled instruction was decoded");
++    auto unsupported=no_compressed.decode(Bytes{1,0});require(unsupported.status==Status::unsupported&&unsupported.consumed==0,"disabled instruction was decoded");
++    auto partial_unknown=rv.decode(Bytes{0x0b,0x00});
++    require(partial_unknown.status==Status::need_more&&partial_unknown.required==4&&partial_unknown.consumed==0,
++        "unknown 32-bit instruction length recognized before opcode lookup");
++    require(rv.decode(Bytes{0x0b,0,0,0}).status==Status::unsupported,"full unknown 32-bit instruction");
++    require(rv.decode(Bytes{0x1f,0}).status==Status::unsupported,"48-bit family recognized");
++    require(rv.decode(Bytes{0x3f,0}).status==Status::unsupported,"64-bit family recognized");
++    require(rv.decode(Bytes{0x7f,0}).status==Status::unsupported,"longer parcel family recognized");
+     auto symbolic=rv.encode_symbolic("rv64.beq",std::vector<Binding>{uint64_t(1),uint64_t(2),Symbol{"loop",4}});
+     require(bool(symbolic)&&symbolic.fixups.size()==1&&symbolic.fixups[0].kind=="R_RISCV_BRANCH"&&symbolic.fixups[0].addend==4,"branch symbolic fixup");
++    auto resolved=resolve_fixups(rv,symbolic,0x1000,SymbolTable{{"loop",0x1008}});
++    require(bool(resolved)&&resolved.bytes==Bytes({0x63,0x86,0x20,0})&&resolved.fixups.empty(),
++        "RISC-V split relocation PC, addend and scale");
+     Codec a64(reference_profile("aarch64-mini"));
+     golden(a64,"a64.add.x",{1,2,3},{0x41,0x00,0x03,0x8b});
+     golden(a64,"a64.b",{neg(-4)},{0xff,0xff,0xff,0x17});
+@@ -65,7 +75,41 @@ int main(){
+     golden(wasm,"wasm.i32.const",{neg(-2)},{0x41,0x7e});
+     golden(wasm,"wasm.i64.const",{UINT64_C(0x8000000000000000)},{0x42,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x7f});
+     golden(wasm,"wasm.local.get",{128},{0x20,0x80,0x01});
+-    require(!wasm.decode(Bytes{0x20,0x80,0}),"noncanonical ULEB is not admitted");
++    for(const auto& item:std::vector<std::pair<Bytes,Bytes>>{
++        {{0x20,0x80,0},{0x20,0}},
++        {{0x41,0x83,0},{0x41,3}},
++        {{0x41,0xff,0x7f},{0x41,0x7f}},
++        {{0x41,0x80,0x80,0x80,0x80,0},{0x41,0}},
++        {{0x20,0xff,0xff,0xff,0xff,0x0f},{0x20,0xff,0xff,0xff,0xff,0x0f}}}){
++        auto decoded=wasm.decode(item.first);
++        require(bool(decoded)&&decoded.consumed==item.first.size(),"Wasm legal padding");
++        auto exact=wasm.encode_exact(decoded),canonical=wasm.encode(decoded.form_id,decoded.operands);
++        require(bool(exact)&&exact.bytes==item.first,"exact padded Wasm roundtrip");
++        require(bool(canonical)&&canonical.bytes==item.second,"canonical Wasm roundtrip");
++    }
++    require(!wasm.decode(Bytes{0x20,0x80,0x80,0x80,0x80,0x10}),"ULEB invalid terminal bits");
++    require(!wasm.decode(Bytes{0x41,0x80,0x80,0x80,0x80,0x08}),"SLEB invalid terminal sign bits");
++    auto strict_wasm=reference_profile("wasm-mini");
++    for(auto& f:strict_wasm.forms)for(auto& o:f.operands)o.leb_policy=LebPolicy::canonical;
++    require(!Codec(strict_wasm).decode(Bytes{0x20,0x80,0}),"canonical policy remains available");
++    StreamDecoder session(wasm,32,100);
++    require(session.feed(Bytes{0x41,0x83})==Status::ok,"feed partial padded immediate");
++    auto incomplete=session.peek();
++    require(incomplete.result().status==Status::need_more&&session.offset()==100&&
++        session.consume(incomplete)==Status::need_more&&session.offset()==100,"incomplete stream stays uncommitted");
++    require(session.feed(Bytes{0,0x0b})==Status::ok,"feed padded immediate completion");
++    require(session.consume(incomplete)==Status::not_found,"stale peek cannot commit later input");
++    auto padded=session.peek();
++    require(bool(padded.result())&&padded.result().original==Bytes({0x41,0x83,0})&&
++        session.consume(padded)==Status::ok&&session.offset()==103,"exact padded consume");
++    auto end=session.peek();
++    require(bool(end.result())&&session.consume(end)==Status::ok&&session.offset()==104,"next stream opcode");
++    session.finish();require(session.peek().end_of_stream(),"clean EOF");
++    StreamEncoder exact_stream(wasm,32),canonical_stream(wasm,32);
++    require(bool(exact_stream.append_exact(padded.result()))&&bool(canonical_stream.append_canonical(padded.result())),
++        "exact versus canonical stream output");
++    require(exact_stream.take()==Bytes({0x41,0x83,0})&&canonical_stream.take()==Bytes({0x41,3}),
++        "stream preserves exact padding only when requested");
+     Codec bpf(reference_profile("ebpf-mini"));
+     golden(bpf,"bpf.add64.x",{1,2},{0x0f,0x21,0,0,0,0,0,0});
+     golden(bpf,"bpf.lddw",{1,UINT64_C(0x1122334455667788)},{0x18,0x01,0,0,0x88,0x77,0x66,0x55,0,0,0,0,0x44,0x33,0x22,0x11});
+-- 
+2.56.1
+

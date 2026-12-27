@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(EDIR VERSION 0.1.0 LANGUAGES C CXX)
+project(EDIR VERSION 0.2.0 LANGUAGES C CXX)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
@@ -47,7 +47,7 @@ function(edir_install_tool target)
 endfunction()
 
 add_library(novostone_EDIR src/model.cpp src/codec.cpp src/serialization.cpp
-  src/profile.cpp src/reference.cpp src/c_api.cpp)
+  src/profile.cpp src/reference.cpp src/relocation.cpp src/stream.cpp src/c_api.cpp)
 add_library(Novostone::EDIR ALIAS novostone_EDIR)
 set_target_properties(novostone_EDIR PROPERTIES
   OUTPUT_NAME edir EXPORT_NAME EDIR VERSION "${PROJECT_VERSION}"
@@ -115,6 +115,9 @@ endif()
 if(EDIR_BUILD_TESTS)
   edir_test(model tests/model.cpp)
   edir_test(codec tests/codec.cpp)
+  edir_test(relocation tests/relocation.cpp)
+  edir_test(stream tests/stream.cpp)
+  edir_test(fuzz_smoke tests/fuzz_smoke.cpp)
   edir_test(serialization tests/serialization.cpp)
   edir_test(reference tests/reference.cpp)
   target_compile_definitions(edir_test_reference PRIVATE

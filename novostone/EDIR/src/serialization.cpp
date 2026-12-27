@@ -250,11 +250,14 @@ J write_relocation(const Relocation& v) {
 }
 Operand read_operand(const J& j,std::string_view p) {
     keys(j,p,{"name","kind","encoding","width","is_signed","scale","slices","constant",
-        "allowed","excluded","register_bank","relocation"});
+        "allowed","excluded","register_bank","relocation","leb_policy"});
     Operand o;
     o.name=text(required(j,p,"name"),path_of(p,"name"));
     o.kind=value_or(j,p,"kind",o.kind,operand_kind);
     o.encoding=value_or(j,p,"encoding",o.encoding,operand_encoding);
+    if(j.contains("leb_policy"))
+        o.leb_policy=string_enum<LebPolicy>(j.at("leb_policy"),path_of(p,"leb_policy"),
+                    {{"canonical",LebPolicy::canonical},{"padded",LebPolicy::padded}});
     o.width=small_unsigned<std::uint8_t>(required(j,p,"width"),path_of(p,"width"));
     o.is_signed=value_or(j,p,"is_signed",o.is_signed,flag);
     o.scale=value_or(j,p,"scale",o.scale,unsigned_number);
@@ -269,11 +272,14 @@ Operand read_operand(const J& j,std::string_view p) {
     return o;
 }
 J write_operand(const Operand& o) {
-    return {{"name",o.name},{"kind",kind_name(o.kind)},{"encoding",encoding_name(o.encoding)},
+    J j= {{"name",o.name},{"kind",kind_name(o.kind)},{"encoding",encoding_name(o.encoding)},
         {"width",o.width},{"is_signed",o.is_signed},{"scale",wide(o.scale)},
         {"slices",write_array(o.slices,write_slice)},{"constant",o.constant?wide(*o.constant):J(nullptr)},
         {"allowed",write_array(o.allowed,wide)},{"excluded",write_array(o.excluded,wide)},
         {"register_bank",o.register_bank},{"relocation",o.relocation?write_relocation(*o.relocation):J(nullptr)}};
+    if(o.leb_policy==LebPolicy::padded)j["leb_policy"]="padded";
+    else if(o.leb_policy!=LebPolicy::canonical)error("operand.leb_policy","unknown enum value");
+    return j;
 }
 Form read_form(const J& j,std::string_view p) {
     keys(j,p,{"id","mnemonic","fixed","mask","operands","modes","requires_features","excludes_features",
@@ -312,10 +318,19 @@ J write_form(const Form& f) {
         {"availability",availability_name(f.availability)},{"external_codec",f.external_codec},
         {"unavailable_reason",f.unavailable_reason}};
 }
+LengthRule read_length_rule(const J& j,std::string_view p) {
+    keys(j,p,{"fixed","mask","length"});
+    return {bytes(required(j,p,"fixed"),path_of(p,"fixed")),
+            bytes(required(j,p,"mask"),path_of(p,"mask")),
+            small_unsigned<std::uint16_t>(required(j,p,"length"),path_of(p,"length"))};
+}
+J write_length_rule(const LengthRule& r) {
+    return {{"fixed",hex(r.fixed)},{"mask",hex(r.mask)},{"length",r.length}};
+}
 Profile read_profile(const J& j) {
     constexpr std::string_view p="profile";
     keys(j,p,{"version","name","architecture","byte_order","max_bytes","modes","default_mode",
-        "features","default_features","registers","forms"});
+        "features","default_features","registers","forms","length_rules"});
     Profile v;
     v.version=small_unsigned<std::uint32_t>(required(j,p,"version"),"profile.version");
     if(v.version!=schema_version)error("profile.version","unsupported schema version");
@@ -329,14 +344,17 @@ Profile read_profile(const J& j) {
     v.default_features=array_or<std::string>(j,p,"default_features",text);
     v.registers=array_or<Register>(j,p,"registers",read_register);
     v.forms=array<Form>(required(j,p,"forms"),"profile.forms",read_form);
+    v.length_rules=array_or<LengthRule>(j,p,"length_rules",read_length_rule);
     return v;
 }
 J write_profile(const Profile& v) {
-    return {{"version",v.version},{"name",v.name},{"architecture",v.architecture},
+    J j= {{"version",v.version},{"name",v.name},{"architecture",v.architecture},
         {"byte_order",byte_order_name(v.byte_order)},{"max_bytes",v.max_bytes},{"modes",v.modes},
         {"default_mode",v.default_mode},{"features",write_array(v.features,write_feature)},
         {"default_features",v.default_features},{"registers",write_array(v.registers,write_register)},
         {"forms",write_array(v.forms,write_form)}};
+    if(!v.length_rules.empty())j["length_rules"]=write_array(v.length_rules,write_length_rule);
+    return j;
 }
 void validated(const Profile& p) {
     auto v=validate(p);
@@ -360,7 +378,7 @@ ProfileOverlay read_overlay(const J& j) {
     constexpr std::string_view p="overlay";
     keys(j,p,{"version","name","max_bytes","default_mode","default_features","add_modes","remove_modes",
        "add_features","replace_features","remove_features","add_registers","replace_registers","remove_registers",
-       "add_forms","replace_forms","remove_forms"});
+       "add_forms","replace_forms","remove_forms","length_rules"});
     ProfileOverlay o;
     o.version=small_unsigned<std::uint32_t>(required(j,p,"version"),"overlay.version");
     if(o.version!=schema_version)error("overlay.version","unsupported schema version");
@@ -381,6 +399,8 @@ ProfileOverlay read_overlay(const J& j) {
     o.add_forms=array_or<Form>(j,p,"add_forms",read_form);
     o.replace_forms=array_or<Form>(j,p,"replace_forms",read_form);
     o.remove_forms=array_or<std::string>(j,p,"remove_forms",text);
+    if(j.contains("length_rules"))
+        o.length_rules=array<LengthRule>(j.at("length_rules"),"overlay.length_rules",read_length_rule);
     return o;
 }
 J write_overlay(const ProfileOverlay& o) {
@@ -397,6 +417,7 @@ J write_overlay(const ProfileOverlay& o) {
     if(o.max_bytes)j["max_bytes"]=*o.max_bytes;
     if(o.default_mode)j["default_mode"]=*o.default_mode;
     if(o.default_features)j["default_features"]=*o.default_features;
+    if(o.length_rules)j["length_rules"]=write_array(*o.length_rules,write_length_rule);
     return j;
 }
 std::uint32_t crc32c(std::span<const std::uint8_t> b) {

@@ -44,9 +44,19 @@ int main(){
     require(!rv.encode("rv64.beq",std::vector<uint64_t>{1,2,3}),"unaligned branch displacement");
     Codec no_compressed(reference_profile("rv64-mini"),Context{"rv64",{"i"},false});
     require(!no_compressed.encode("rv64.c.nop",{}),"C disabled");
-    auto unsupported=no_compressed.decode(Bytes{1,0});require(!unsupported,"disabled instruction was decoded");
+    auto unsupported=no_compressed.decode(Bytes{1,0});require(unsupported.status==Status::unsupported&&unsupported.consumed==0,"disabled instruction was decoded");
+    auto partial_unknown=rv.decode(Bytes{0x0b,0x00});
+    require(partial_unknown.status==Status::need_more&&partial_unknown.required==4&&partial_unknown.consumed==0,
+        "unknown 32-bit instruction length recognized before opcode lookup");
+    require(rv.decode(Bytes{0x0b,0,0,0}).status==Status::unsupported,"full unknown 32-bit instruction");
+    require(rv.decode(Bytes{0x1f,0}).status==Status::unsupported,"48-bit family recognized");
+    require(rv.decode(Bytes{0x3f,0}).status==Status::unsupported,"64-bit family recognized");
+    require(rv.decode(Bytes{0x7f,0}).status==Status::unsupported,"longer parcel family recognized");
     auto symbolic=rv.encode_symbolic("rv64.beq",std::vector<Binding>{uint64_t(1),uint64_t(2),Symbol{"loop",4}});
     require(bool(symbolic)&&symbolic.fixups.size()==1&&symbolic.fixups[0].kind=="R_RISCV_BRANCH"&&symbolic.fixups[0].addend==4,"branch symbolic fixup");
+    auto resolved=resolve_fixups(rv,symbolic,0x1000,SymbolTable{{"loop",0x1008}});
+    require(bool(resolved)&&resolved.bytes==Bytes({0x63,0x86,0x20,0})&&resolved.fixups.empty(),
+        "RISC-V split relocation PC, addend and scale");
     Codec a64(reference_profile("aarch64-mini"));
     golden(a64,"a64.add.x",{1,2,3},{0x41,0x00,0x03,0x8b});
     golden(a64,"a64.b",{neg(-4)},{0xff,0xff,0xff,0x17});
@@ -65,7 +75,41 @@ int main(){
     golden(wasm,"wasm.i32.const",{neg(-2)},{0x41,0x7e});
     golden(wasm,"wasm.i64.const",{UINT64_C(0x8000000000000000)},{0x42,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x7f});
     golden(wasm,"wasm.local.get",{128},{0x20,0x80,0x01});
-    require(!wasm.decode(Bytes{0x20,0x80,0}),"noncanonical ULEB is not admitted");
+    for(const auto& item:std::vector<std::pair<Bytes,Bytes>>{
+        {{0x20,0x80,0},{0x20,0}},
+        {{0x41,0x83,0},{0x41,3}},
+        {{0x41,0xff,0x7f},{0x41,0x7f}},
+        {{0x41,0x80,0x80,0x80,0x80,0},{0x41,0}},
+        {{0x20,0xff,0xff,0xff,0xff,0x0f},{0x20,0xff,0xff,0xff,0xff,0x0f}}}){
+        auto decoded=wasm.decode(item.first);
+        require(bool(decoded)&&decoded.consumed==item.first.size(),"Wasm legal padding");
+        auto exact=wasm.encode_exact(decoded),canonical=wasm.encode(decoded.form_id,decoded.operands);
+        require(bool(exact)&&exact.bytes==item.first,"exact padded Wasm roundtrip");
+        require(bool(canonical)&&canonical.bytes==item.second,"canonical Wasm roundtrip");
+    }
+    require(!wasm.decode(Bytes{0x20,0x80,0x80,0x80,0x80,0x10}),"ULEB invalid terminal bits");
+    require(!wasm.decode(Bytes{0x41,0x80,0x80,0x80,0x80,0x08}),"SLEB invalid terminal sign bits");
+    auto strict_wasm=reference_profile("wasm-mini");
+    for(auto& f:strict_wasm.forms)for(auto& o:f.operands)o.leb_policy=LebPolicy::canonical;
+    require(!Codec(strict_wasm).decode(Bytes{0x20,0x80,0}),"canonical policy remains available");
+    StreamDecoder session(wasm,32,100);
+    require(session.feed(Bytes{0x41,0x83})==Status::ok,"feed partial padded immediate");
+    auto incomplete=session.peek();
+    require(incomplete.result().status==Status::need_more&&session.offset()==100&&
+        session.consume(incomplete)==Status::need_more&&session.offset()==100,"incomplete stream stays uncommitted");
+    require(session.feed(Bytes{0,0x0b})==Status::ok,"feed padded immediate completion");
+    require(session.consume(incomplete)==Status::not_found,"stale peek cannot commit later input");
+    auto padded=session.peek();
+    require(bool(padded.result())&&padded.result().original==Bytes({0x41,0x83,0})&&
+        session.consume(padded)==Status::ok&&session.offset()==103,"exact padded consume");
+    auto end=session.peek();
+    require(bool(end.result())&&session.consume(end)==Status::ok&&session.offset()==104,"next stream opcode");
+    session.finish();require(session.peek().end_of_stream(),"clean EOF");
+    StreamEncoder exact_stream(wasm,32),canonical_stream(wasm,32);
+    require(bool(exact_stream.append_exact(padded.result()))&&bool(canonical_stream.append_canonical(padded.result())),
+        "exact versus canonical stream output");
+    require(exact_stream.take()==Bytes({0x41,0x83,0})&&canonical_stream.take()==Bytes({0x41,3}),
+        "stream preserves exact padding only when requested");
     Codec bpf(reference_profile("ebpf-mini"));
     golden(bpf,"bpf.add64.x",{1,2},{0x0f,0x21,0,0,0,0,0,0});
     golden(bpf,"bpf.lddw",{1,UINT64_C(0x1122334455667788)},{0x18,0x01,0,0,0x88,0x77,0x66,0x55,0,0,0,0,0x44,0x33,0x22,0x11});
