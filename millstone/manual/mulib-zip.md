@@ -10,7 +10,7 @@ translation unit. No link libraries. [Complete example](../examples/modules/zip.
 
 The reader supports single-disk ZIP32 with stored (0) or DEFLATE (8) entries,
 UTF-8 names, optional data descriptors with/without signature, comments, and
-ordinary extra fields. It rejects ZIP64, encryption, other compression methods,
+ordinary extra fields. It also accepts a local-only ZIP64 size pair (as written by NumPy savez) when the central directory uses ZIP32 sizes, the version is 45, and both sizes exactly match. Full ZIP64 directories and descriptors remain unsupported. It rejects encryption, other compression methods,
 split disks, unsupported flags/versions, duplicate paths, overlapping local
 records, bad directory offsets, inconsistent local/central names and sizes,
 and unsafe names. Central-directory order may differ from physical-file order.

@@ -174,6 +174,38 @@ mulib_zip_extra_ (const unsigned char *p, size_t n)
     }
   return 0;
 }
+/* Some writers (notably NumPy savez) reserve ZIP64 sizes in the local
+   header while using ordinary 32-bit sizes and offsets in the central
+   directory. Accept only the exact 16-byte pair, no ZIP64 descriptors. */
+static int
+mulib_zip_local_extra_ (const unsigned char *p, size_t n,
+                        const mulib_zip_entry_t *e, int *zip64)
+{
+  *zip64 = 0;
+  while (n)
+    {
+      unsigned id, len;
+      if (n < 4)
+        return MULIB_ZIP_EFORMAT;
+      id = mulib_zip_u16_ (p);
+      len = mulib_zip_u16_ (p + 2);
+      if (len > n - 4)
+        return MULIB_ZIP_EFORMAT;
+      if (id == 1)
+        {
+          if (*zip64 || len != 16 || (e->flags & 8)
+              || mulib_zip_u32_ (p + 4) != e->size
+              || mulib_zip_u32_ (p + 8)
+              || mulib_zip_u32_ (p + 12) != e->compressed_size
+              || mulib_zip_u32_ (p + 16))
+            return MULIB_ZIP_EUNSUPPORTED;
+          *zip64 = 1;
+        }
+      p += 4 + len;
+      n -= 4 + len;
+    }
+  return 0;
+}
 int
 mulib_zip_open_limited (mulib_zip_reader_t *r, const void *data, size_t size,
                         size_t max_entries, size_t max_uncompressed)
@@ -233,6 +265,7 @@ mulib_zip_open_limited (mulib_zip_reader_t *r, const void *data, size_t size,
   for (i = 0; i < tmp.count; ++i)
     {
       mulib_zip_entry_t *e = &tmp.entries[i];
+      int local_zip64;
       if (end - pos < 46 || mulib_zip_u32_ (p + pos) != UINT32_C (0x02014b50))
         goto fail;
       c = p + pos;
@@ -249,7 +282,7 @@ mulib_zip_open_limited (mulib_zip_reader_t *r, const void *data, size_t size,
       e->method = mulib_zip_u16_ (c + 10);
       if ((e->flags & ~0x080eu) || (e->method != 0 && e->method != 8)
           || (e->method == 0 && (e->flags & 6)) || mulib_zip_u16_ (c + 34)
-          || mulib_zip_u16_ (c + 6) > 20)
+          || (mulib_zip_u16_ (c + 6) > 20 && mulib_zip_u16_ (c + 6) != 45))
         {
           result = MULIB_ZIP_EUNSUPPORTED;
           goto fail;
@@ -291,10 +324,14 @@ mulib_zip_open_limited (mulib_zip_reader_t *r, const void *data, size_t size,
       extra = mulib_zip_u16_ (h + 28);
       if (n + extra > cd - off - 30 || memcmp (h + 30, e->name, n))
         goto fail;
-      result = mulib_zip_extra_ (h + 30 + n, extra);
+      result = mulib_zip_local_extra_ (h + 30 + n, extra, e, &local_zip64);
       if (result)
         goto fail;
       result = MULIB_ZIP_EFORMAT;
+      if ((mulib_zip_u16_ (c + 6) == 45) != local_zip64
+          || (local_zip64 && (mulib_zip_u32_ (h + 18) != UINT32_MAX
+                              || mulib_zip_u32_ (h + 22) != UINT32_MAX)))
+        goto fail;
       payload = off + 30 + n + extra;
       e->data_offset = payload;
       if (e->compressed_size > cd - payload)
@@ -305,8 +342,8 @@ mulib_zip_open_limited (mulib_zip_reader_t *r, const void *data, size_t size,
       if (!(e->flags & 8))
         {
           if (mulib_zip_u32_ (h + 14) != e->crc
-              || mulib_zip_u32_ (h + 18) != e->compressed_size
-              || mulib_zip_u32_ (h + 22) != e->size)
+              || (!local_zip64 && (mulib_zip_u32_ (h + 18) != e->compressed_size
+                                   || mulib_zip_u32_ (h + 22) != e->size)))
             goto fail;
         }
       else
