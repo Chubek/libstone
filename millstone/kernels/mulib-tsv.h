@@ -17,6 +17,9 @@ extern "C"
   } mulib_tsv_t;
   void mulib_tsv_init (mulib_tsv_t *t, const char *row, size_t length);
   int mulib_tsv_next (mulib_tsv_t *t, const char **field, size_t *field_length);
+  /** Allocate one raw TSV row without a line ending. Fields must not contain
+   * tabs, newlines or NULs. Caller frees result. */
+  char *mulib_tsv_write_row (const char *const *fields, size_t count);
 #ifdef __cplusplus
 }
 #endif
@@ -56,6 +59,19 @@ extern "C"
     else
       t->done = 1;
     return 1;
+  }
+  char *
+  mulib_tsv_write_row (const char *const *fields, size_t count)
+  {
+    size_t i,n=1,len;char *out,*p;
+    if(!fields||!count)return NULL;
+    for(i=0;i<count;++i){
+      if(!fields[i]||strpbrk(fields[i],"\t\r\n"))return NULL;
+      len=strlen(fields[i]);if(len>=SIZE_MAX-n)return NULL;n+=len+1;
+    }
+    out=(char *)malloc(n);if(!out)return NULL;p=out;
+    for(i=0;i<count;++i){if(i)*p++='\t';len=strlen(fields[i]);memcpy(p,fields[i],len);p+=len;}
+    *p=0;return out;
   }
 #ifdef __cplusplus
 }

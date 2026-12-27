@@ -125,3 +125,9 @@ Compile the example from the repository root on Linux:
 cc -std=c11 -Wall -Wextra -Wpedantic -Werror -UNDEBUG -Ikernels examples/modules/ini.c -pthread -lm -ldl -o mulib-example
 ```
 <!-- /manual-reference -->
+
+`mulib_ini_write_entry(section, key, value)` returns a malloc-owned independent
+entry and section heading (including `[]` for the default section). It rejects
+ambiguous keys, section closing brackets, CR/LF and boundary whitespace that the
+reader would trim. All arguments are NUL-terminated strings. Concatenate the
+returned records to serialize a simple file.

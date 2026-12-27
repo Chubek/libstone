@@ -43,6 +43,12 @@ extern "C"
   int mulib_ini_parse (const char *source, mulib_ini_callback callback,
                        void *user);
 
+  /** Serialize one independent entry (including section heading). Rejects
+   * line breaks, trimmed boundary whitespace, and ambiguous section/key.
+   * Caller frees result. Empty section writes an explicit [] heading. */
+  char *mulib_ini_write_entry (const char *section, const char *key,
+                              const char *value);
+
 #ifdef __cplusplus
 }
 #endif
@@ -123,6 +129,22 @@ extern "C"
     free (section);
     free (buf);
     return ok;
+  }
+  char *
+  mulib_ini_write_entry (const char *section,const char *key,const char *value)
+  {
+    size_t a,b,c; char *out,*p;
+    if(!section||!key||!value||!*key||strpbrk(section,"]\r\n")||
+       strpbrk(key,"=\r\n")||strpbrk(value,"\r\n")||
+       key[0]=='['||key[0]=='#'||key[0]==';')return NULL;
+    a=strlen(section);b=strlen(key);c=strlen(value);
+    if((a&&(isspace((unsigned char)section[0])||isspace((unsigned char)section[a-1])))||
+       isspace((unsigned char)key[0])||isspace((unsigned char)key[b-1])||
+       (c&&(isspace((unsigned char)value[0])||isspace((unsigned char)value[c-1]))))return NULL;
+    if(a>SIZE_MAX-6||b>SIZE_MAX-6-a||c>SIZE_MAX-6-a-b)return NULL;
+    out=(char *)malloc(a+b+c+6);if(!out)return NULL;p=out;
+    *p++='[';memcpy(p,section,a);p+=a;*p++=']';*p++='\n';
+    memcpy(p,key,b);p+=b;*p++='=';memcpy(p,value,c);p+=c;*p++='\n';*p=0;return out;
   }
 #ifdef __cplusplus
 }

@@ -71,3 +71,7 @@ Compile the example from the repository root on Linux:
 cc -std=c11 -Wall -Wextra -Wpedantic -Werror -UNDEBUG -Ikernels examples/modules/tsv.c -pthread -lm -ldl -o mulib-example
 ```
 <!-- /manual-reference -->
+
+`mulib_tsv_write_row(fields, count)` returns a malloc-owned raw row without
+line ending. Nonzero count and non-NULL C strings without tabs/CR/LF are
+required; leading/consecutive/trailing empty fields are preserved.

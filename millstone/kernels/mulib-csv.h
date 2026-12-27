@@ -43,6 +43,10 @@ extern "C"
   int mulib_csv_parse (const char *source, mulib_csv_row_callback callback,
                        void *user);
 
+  /** Allocate one RFC-style CSV row (CRLF-terminated); fields must be NUL
+   * terminated and non-NULL. Caller frees returned string. */
+  char *mulib_csv_write_row (const char *const *fields, size_t count);
+
 #ifdef __cplusplus
 }
 #endif
@@ -168,6 +172,28 @@ extern "C"
       free (fields[i]);
     free (fields);
     return ok;
+  }
+  char *
+  mulib_csv_write_row (const char *const *fields, size_t count)
+  {
+    size_t i, n=3; char *out, *p; const char *q;
+    if (!fields || !count) return NULL;
+    for (i=0;i<count;++i)
+      {
+        if (!fields[i] || n>SIZE_MAX-3) return NULL;
+        n+=3;
+        for (q=fields[i];*q;++q)
+          { size_t a=*q=='"'?2u:1u; if(n>SIZE_MAX-a)return NULL; n+=a; }
+      }
+    out=(char *)malloc(n);if(!out)return NULL;p=out;
+    for(i=0;i<count;++i)
+      {
+        if(i)*p++=',';
+        *p++='"';
+        for(q=fields[i];*q;++q){ if(*q=='"')*p++='"'; *p++=*q; }
+        *p++='"';
+      }
+    *p++='\r';*p++='\n';*p=0;return out;
   }
 #ifdef __cplusplus
 }

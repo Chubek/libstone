@@ -122,3 +122,7 @@ Compile the example from the repository root on Linux:
 cc -std=c11 -Wall -Wextra -Wpedantic -Werror -UNDEBUG -Ikernels examples/modules/csv.c -pthread -lm -ldl -o mulib-example
 ```
 <!-- /manual-reference -->
+
+`mulib_csv_write_row(fields, count)` returns a malloc-owned CRLF-terminated
+row, quoting all fields and doubling embedded quotes. Nonzero count and
+non-NULL NUL-terminated field strings are required. No embedded NUL support.
