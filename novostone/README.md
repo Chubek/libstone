@@ -12,6 +12,12 @@ uses Mosses and Watt's Action Semantics framework. Its Aurocks/ASDL frontend
 translates `.acsem` syntax and semantic equations to standalone C, Python, Rust,
 or Pascal interpreters and LaTeX documents.
 
+The independent [EDIR](EDIR/README.md) component provides the normalized
+Encoding Description IR for target instruction forms, profile composition,
+bidirectional encoding/decoding, exact re-encoding and symbolic fixups.
+It can import existing Sandstone descriptions, and is suitable as the
+instruction-description contract for a future global encoder/decoder.
+
 ## Components and dependencies
 
 | CMake target / directory | Implementation | Dossier basis |
@@ -26,6 +32,7 @@ or Pascal interpreters and LaTeX documents.
 | `Novostone::PCCPackage` / `PCC` (optional) | Signed source-level packages, independent proof replay, and a verifier for OpenSSH forced-command deployment | Authenticated proof distribution |
 | `Novostone::ActionSemantics` / `ActionSemantics` | `.acsem` parser, generated AST/visitor, validated action equations, five synthesis targets | Mosses and Watt's Action Semantics |
 | `Novostone::SequentIR` / [SequentIR](SequentIR/README.md) | Typed normalized cuts, linear/affine contexts, target scheduling, C89/Python generation and native scripting APIs | Sequent-calculus compiler IR |
+| `Novostone::EDIR` / [EDIR](EDIR/README.md) | Validated ISA codec descriptions, portable JSON/binary profiles, exact wire transforms, C/C++ SDK, optional verification and Sandstone adapters | Encoding-description IR |
 
 Dependency order:
 
@@ -35,12 +42,14 @@ Datalog -> CCDB -> DatabaseBasedIR -> QueryBasedIR -> CostCC
                                  -> PCC
 ```
 
-All IR libraries use the same CCDB/Datalog implementation. No external database,
+The seven compiler-method libraries share the same CCDB/Datalog substrate. No external database,
 package download, solver, or machine-learning runtime is required for the core
 libraries. PCC optionally uses the separately compiled vendored Satie SMT-LIB2
 frontend; without it, obligations are emitted with `Unknown` discharge status.
-Public headers live at `novostone/<component>/<component>.hpp` in namespace
-`novostone`.
+Public headers of the compiler-method libraries live at
+`novostone/<component>/<component>.hpp` in namespace `novostone`. EDIR
+uses its independent installed `<edir/EDIR.hpp>` and C11 `<edir/edir.h>`
+interfaces and also provides a standalone `find_package(EDIR CONFIG)`.
 
 ## Build, test, and run
 
@@ -66,7 +75,9 @@ cc -std=c11 expressions.c -o expressions
 
 The aggregate build enables Novostone through `LIBSTONE_BUILD_NOVOSTONE`.
 Standalone options are `NOVOSTONE_BUILD_TESTS` and `NOVOSTONE_BUILD_TOOLS`,
-defaulting to the shared Libstone options. C11, C++20, CMake 3.20 and Perl 5.14+
+defaulting to the shared Libstone options. `EDIR_BUILD_TESTS` and
+`EDIR_BUILD_TOOLS` inherit those defaults and can be set independently.
+C11, C++20, CMake 3.20 and Perl 5.14+
 are required to build. Native Aurocks generates the parser from
 `Datalog/Datalog.g`; `scripts/asdl.pl` generates its owned syntax tree from
 `Datalog/Datalog.asdl`. Generated files live in the build directory. Installed

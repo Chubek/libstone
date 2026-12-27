@@ -19,6 +19,7 @@ endif()
 
 add_subdirectory(MLVM)
 add_subdirectory(SequentIR)
+add_subdirectory(EDIR)
 
 foreach(component IN ITEMS Datalog CCDB DatabaseBasedIR QueryBasedIR SpeculativeIR CostCC PCC ActionSemantics)
   add_library(novostone_${component} ${component}/${component}.cpp)
@@ -61,8 +62,8 @@ target_sources(novostone_Datalog PRIVATE Datalog/Parse.cpp
   "${novostone_generated}/DatalogAST.h" "${novostone_generated}/DatalogAST.c" "${novostone_generated}/DatalogParser.c")
 # Use the in-tree parser snapshots. Keep their headers and build options
 # private and embed YAML objects so installed consumers need no extra targets.
-set(dl_yaml "${LIBSTONE_THIRD_PARTY_DIR}/libchomsky3/third_party/qamrpp/third_party/Klyspec/third_party/yaml-cpp")
-set(dl_json "${LIBSTONE_THIRD_PARTY_DIR}/libglr/third_party/libshell/third_party/taskflow/3rd-party")
+set(dl_yaml "${LIBSTONE_THIRD_PARTY_DIR}/qamrpp/third_party/Klyspec/third_party/yaml-cpp")
+set(dl_json "${LIBSTONE_THIRD_PARTY_DIR}/libshell/third_party/taskflow/3rd-party")
 file(GLOB dl_yaml_sources CONFIGURE_DEPENDS "${dl_yaml}/src/*.cpp")
 add_library(novostone_data_yaml OBJECT ${dl_yaml_sources})
 set_target_properties(novostone_data_yaml PROPERTIES POSITION_INDEPENDENT_CODE ON

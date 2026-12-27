@@ -1,0 +1,431 @@
+{
+  "architecture": "aarch64",
+  "byte_order": "little",
+  "default_features": [],
+  "default_mode": "a64",
+  "features": [],
+  "forms": [
+    {
+      "alias_of": "",
+      "availability": "codec",
+      "canonical_rank": 0,
+      "effects": [
+        "register-write"
+      ],
+      "excludes_features": [],
+      "external_codec": "",
+      "fixed": "0000008b",
+      "id": "a64.add.x",
+      "mask": "00fce0ff",
+      "mnemonic": "add",
+      "modes": [],
+      "operands": [
+        {
+          "allowed": [],
+          "constant": null,
+          "encoding": "bits",
+          "excluded": [],
+          "is_signed": false,
+          "kind": "reg",
+          "name": "rd",
+          "register_bank": "gpr",
+          "relocation": null,
+          "scale": "1",
+          "slices": [
+            {
+              "value_bit": 0,
+              "width": 5,
+              "wire_bit": 0
+            }
+          ],
+          "width": 5
+        },
+        {
+          "allowed": [],
+          "constant": null,
+          "encoding": "bits",
+          "excluded": [],
+          "is_signed": false,
+          "kind": "reg",
+          "name": "rn",
+          "register_bank": "gpr",
+          "relocation": null,
+          "scale": "1",
+          "slices": [
+            {
+              "value_bit": 0,
+              "width": 5,
+              "wire_bit": 5
+            }
+          ],
+          "width": 5
+        },
+        {
+          "allowed": [],
+          "constant": null,
+          "encoding": "bits",
+          "excluded": [],
+          "is_signed": false,
+          "kind": "reg",
+          "name": "rm",
+          "register_bank": "gpr",
+          "relocation": null,
+          "scale": "1",
+          "slices": [
+            {
+              "value_bit": 0,
+              "width": 5,
+              "wire_bit": 16
+            }
+          ],
+          "width": 5
+        }
+      ],
+      "priority": 0,
+      "provenance": "EDIR reference miniature; official instruction encoding layout",
+      "requires_features": [],
+      "syntax": "add {rd}, {rn}, {rm}",
+      "unavailable_reason": ""
+    },
+    {
+      "alias_of": "",
+      "availability": "codec",
+      "canonical_rank": 0,
+      "effects": [
+        "control-flow"
+      ],
+      "excludes_features": [],
+      "external_codec": "",
+      "fixed": "00000014",
+      "id": "a64.b",
+      "mask": "000000fc",
+      "mnemonic": "b",
+      "modes": [],
+      "operands": [
+        {
+          "allowed": [],
+          "constant": null,
+          "encoding": "bits",
+          "excluded": [],
+          "is_signed": true,
+          "kind": "relative",
+          "name": "offset",
+          "register_bank": "",
+          "relocation": {
+            "kind": "R_AARCH64_JUMP26",
+            "pc_bias": "0",
+            "pc_relative": true,
+            "use_instruction_end": false
+          },
+          "scale": "4",
+          "slices": [
+            {
+              "value_bit": 0,
+              "width": 26,
+              "wire_bit": 0
+            }
+          ],
+          "width": 26
+        }
+      ],
+      "priority": 0,
+      "provenance": "EDIR reference miniature; official instruction encoding layout",
+      "requires_features": [],
+      "syntax": "b {offset}",
+      "unavailable_reason": ""
+    },
+    {
+      "alias_of": "",
+      "availability": "codec",
+      "canonical_rank": 0,
+      "effects": [],
+      "excludes_features": [],
+      "external_codec": "",
+      "fixed": "00005fd6",
+      "id": "a64.ret",
+      "mask": "1ffcffff",
+      "mnemonic": "ret",
+      "modes": [],
+      "operands": [
+        {
+          "allowed": [],
+          "constant": null,
+          "encoding": "bits",
+          "excluded": [
+            "31"
+          ],
+          "is_signed": false,
+          "kind": "reg",
+          "name": "rn",
+          "register_bank": "gpr",
+          "relocation": null,
+          "scale": "1",
+          "slices": [
+            {
+              "value_bit": 0,
+              "width": 5,
+              "wire_bit": 5
+            }
+          ],
+          "width": 5
+        }
+      ],
+      "priority": 0,
+      "provenance": "EDIR reference miniature; official instruction encoding layout",
+      "requires_features": [],
+      "syntax": "",
+      "unavailable_reason": ""
+    },
+    {
+      "alias_of": "",
+      "availability": "codec",
+      "canonical_rank": 0,
+      "effects": [],
+      "excludes_features": [],
+      "external_codec": "",
+      "fixed": "1f2003d5",
+      "id": "a64.nop",
+      "mask": "ffffffff",
+      "mnemonic": "nop",
+      "modes": [],
+      "operands": [],
+      "priority": 0,
+      "provenance": "EDIR reference miniature; official instruction encoding layout",
+      "requires_features": [],
+      "syntax": "",
+      "unavailable_reason": ""
+    }
+  ],
+  "max_bytes": 4,
+  "modes": [
+    "a64"
+  ],
+  "name": "aarch64-mini",
+  "registers": [
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "0",
+      "name": "x0"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "1",
+      "name": "x1"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "2",
+      "name": "x2"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "3",
+      "name": "x3"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "4",
+      "name": "x4"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "5",
+      "name": "x5"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "6",
+      "name": "x6"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "7",
+      "name": "x7"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "8",
+      "name": "x8"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "9",
+      "name": "x9"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "10",
+      "name": "x10"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "11",
+      "name": "x11"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "12",
+      "name": "x12"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "13",
+      "name": "x13"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "14",
+      "name": "x14"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "15",
+      "name": "x15"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "16",
+      "name": "x16"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "17",
+      "name": "x17"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "18",
+      "name": "x18"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "19",
+      "name": "x19"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "20",
+      "name": "x20"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "21",
+      "name": "x21"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "22",
+      "name": "x22"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "23",
+      "name": "x23"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "24",
+      "name": "x24"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "25",
+      "name": "x25"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "26",
+      "name": "x26"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "27",
+      "name": "x27"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "28",
+      "name": "x28"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "29",
+      "name": "x29"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "30",
+      "name": "x30"
+    },
+    {
+      "aliases": [],
+      "bank": "gpr",
+      "bits": 64,
+      "encoding": "31",
+      "name": "xzr"
+    }
+  ],
+  "version": 1
+}

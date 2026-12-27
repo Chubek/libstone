@@ -1,0 +1,6 @@
+@PACKAGE_INIT@
+include("${CMAKE_CURRENT_LIST_DIR}/EDIRTargets.cmake")
+set(EDIR_core_FOUND TRUE)
+set(EDIR_verify_FOUND @EDIR_BUILD_VERIFY@)
+set(EDIR_adapters_FOUND @EDIR_BUILD_ADAPTERS@)
+check_required_components(EDIR)
