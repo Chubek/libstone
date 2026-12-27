@@ -14,9 +14,9 @@ inline sandslab::Program::BinaryEncoder sandslab_encoder(
     std::shared_ptr<const ImportedProfile> imported,Session session) {
     if(!imported||session.profile()!=imported->metadata().profile)
         throw std::invalid_argument("GED SandSLAB profile mismatch");
-    return [p=std::move(imported),s=std::move(session)](
+    return [encoder=imported->bind(std::move(session))](
         const sandslab::isa::ISA& target,const std::string& op,const sandslab::Operands& args) {
-        if(target.name!=s.profile().architecture)throw sandslab::Error("GED architecture mismatch");
+        if(target.name!=encoder.session().profile().architecture)throw sandslab::Error("GED architecture mismatch");
         NamedOperands named;
         auto& operation=target.operation(op);
         if(operation.operands.size()!=args.size())throw sandslab::Error("GED operand count mismatch");
@@ -34,7 +34,7 @@ inline sandslab::Program::BinaryEncoder sandslab_encoder(
                 named.emplace(key,static_cast<std::uint64_t>(*signed_value));
             }else named.emplace(key,std::get<std::uint64_t>(data));
         }
-        auto result=p->encode(s,operation.name,named);
+        auto result=encoder.encode(operation.name,named);
         if(!result)throw sandslab::Error("GED "+operation.name+": "+result.message);
         return result.bytes;
     };

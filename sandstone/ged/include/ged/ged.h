@@ -21,6 +21,7 @@ typedef struct ged_error { char message[512]; } ged_error;
 typedef struct ged_limits {
  size_t struct_size, profiles, compiled_contexts, decode_cache_entries,
         max_forms, max_profile_bytes, max_stream_bytes;
+ int byte_table;
 } ged_limits;
 typedef struct ged_context {
  size_t struct_size;
@@ -48,7 +49,8 @@ typedef struct ged_provider_v1 {
  uint32_t abi_version;
  void *user;
  /* Callbacks are concurrent, borrowed arguments valid for the call only.
-    On OK set output count. Decode sets required on NEED_MORE.
+    On encode OK set byte count. Decode fills every declared operand on OK,
+    sets consumed byte count, and sets required on NEED_MORE.
     Do not throw, retain pointers, or mutate the registry in callbacks.
     Native providers are trusted; this is not a sandbox. */
  ged_status (*encode)(void *,const char *profile,const char *mode,
@@ -58,7 +60,8 @@ typedef struct ged_provider_v1 {
       const char *const *features,size_t feature_count,const char *form,
       const uint8_t *,size_t,uint64_t *,size_t,size_t *,size_t *);
  /* Called once after all sessions release the provider, if registration
-    succeeded. Registration failure leaves ownership with the caller. */
+    succeeded. Registration failure leaves ownership with the caller.
+    Release callbacks must not reenter the registry. */
  void (*release)(void *);
 } ged_provider_v1;
 uint32_t ged_abi_version(void);
@@ -128,7 +131,7 @@ ged_status ged_stream_discard(ged_stream *,size_t,ged_error *);
 uint64_t ged_stream_offset(const ged_stream *);
 size_t ged_stream_buffered(const ged_stream *);
 int ged_result_truncated(const ged_result *);
-typedef struct ged_cache_stats { uint64_t hits,misses,evictions; size_t entries; } ged_cache_stats;
+typedef struct ged_cache_stats { uint64_t hits,misses,evictions; size_t entries; uint64_t table_hits; } ged_cache_stats;
 ged_status ged_session_cache_stats(const ged_session *,ged_cache_stats *);
 /* Bounded encoder; append failure never changes existing bytes. Snapshot is
    an owning result, drain is explicit and does not reset absolute offset. */

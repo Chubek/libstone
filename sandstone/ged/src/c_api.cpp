@@ -81,10 +81,10 @@ uint32_t ged_abi_version(void){return GED_ABI_VERSION;}
 const char* ged_status_name(ged_status s){
     switch(s){case GED_END:return "end";case GED_ERROR:return "error";default:return edir::status_name(reverse(s)).data();}
 }
-void ged_limits_init(ged_limits* l){if(l){ged::Limits v;*l={sizeof(*l),v.profiles,v.compiled_contexts,v.decode_cache_entries,v.max_forms,v.max_profile_bytes,v.max_stream_bytes};}}
+void ged_limits_init(ged_limits* l){if(l){ged::Limits v;*l={sizeof(*l),v.profiles,v.compiled_contexts,v.decode_cache_entries,v.max_forms,v.max_profile_bytes,v.max_stream_bytes,int(v.byte_table)};}}
 void ged_context_init(ged_context* c){if(c)*c={sizeof(*c),nullptr,nullptr,0,1,0};}
 ged_runtime* ged_runtime_create(const ged_limits* l,ged_error* e){return pointer(e,[&](){
-    ged::Limits v;if(l){require(l->struct_size>=sizeof(*l));v={l->profiles,l->compiled_contexts,l->decode_cache_entries,l->max_forms,l->max_profile_bytes,l->max_stream_bytes};}return new ged_runtime{ged::Runtime(v)};});}
+    ged::Limits v;if(l){require(l->struct_size>=sizeof(*l));v={l->profiles,l->compiled_contexts,l->decode_cache_entries,l->max_forms,l->max_profile_bytes,l->max_stream_bytes,l->byte_table!=0};}return new ged_runtime{ged::Runtime(v)};});}
 void ged_runtime_destroy(ged_runtime* r){delete r;}
 ged_status ged_load_file(ged_runtime* r,const char* p,int replace,uint64_t* rev,ged_error* e){return status(e,[&](){require(r&&p);auto v=r->value.load(p,replace);if(rev)*rev=v;return GED_OK;});}
 ged_status ged_load_json(ged_runtime* r,const char* p,size_t n,int replace,uint64_t* rev,ged_error* e){return status(e,[&](){require(r&&(p||!n));auto v=r->value.load_json({p?p:"",n},replace);if(rev)*rev=v;return GED_OK;});}
@@ -151,7 +151,7 @@ uint64_t ged_stream_offset(const ged_stream* s){return s?s->value->offset():0;}
 size_t ged_stream_buffered(const ged_stream* s){return s?s->value->buffered():0;}
 int ged_result_truncated(const ged_result* r){return r&&r->peek&&r->peek->truncated();}
 ged_status ged_session_cache_stats(const ged_session* s,ged_cache_stats* out){
-    return status(nullptr,[&](){require(s&&out);auto v=s->value.cache_stats();*out={v.hits,v.misses,v.evictions,v.entries};return GED_OK;});}
+    return status(nullptr,[&](){require(s&&out);auto v=s->value.cache_stats();*out={v.hits,v.misses,v.evictions,v.entries,v.table_hits};return GED_OK;});}
 ged_encoder* ged_encoder_create(const ged_session* s,uint64_t a,ged_error* e){return pointer(e,[&](){require(s);return new ged_encoder{s->value.encoder(a)};});}
 void ged_encoder_destroy(ged_encoder* s){delete s;}
 ged_result* ged_encoder_append(ged_encoder* s,const char* id,const uint64_t* p,size_t n,int mnemonic,ged_error* e){
@@ -159,7 +159,7 @@ ged_result* ged_encoder_append(ged_encoder* s,const char* id,const uint64_t* p,s
 ged_result* ged_encoder_append_decoded(ged_encoder* s,const ged_result* r,int exact,ged_error* e){
     return pointer(e,[&](){require(s&&dec(r));auto out=std::make_unique<ged_result>();out->value=(exact?s->value->append_exact(*dec(r)):s->value->append_canonical(*dec(r))).result;return out.release();});}
 ged_result* ged_encoder_append_exact_sequence(ged_encoder* s,const ged_result*const* p,size_t n,ged_error* e){
-    return pointer(e,[&](){require(s);std::vector<edir::DecodeResult> seq;for(auto v:span(p,n)){require(dec(v));seq.push_back(*dec(v));}
+    return pointer(e,[&](){require(s);if(n>s->value->max_buffer())throw std::length_error("GED sequence limit");std::vector<edir::DecodeResult> seq;for(auto v:span(p,n)){require(dec(v));seq.push_back(*dec(v));}
         auto out=std::make_unique<ged_result>();out->value=s->value->append_exact_sequence(seq).result;return out.release();});}
 ged_result* ged_encoder_snapshot(const ged_encoder* s,ged_error* e){
     return pointer(e,[&](){require(s);edir::EncodeResult r;r.status=edir::Status::ok;r.bytes=s->value->snapshot();return result(std::move(r));});}

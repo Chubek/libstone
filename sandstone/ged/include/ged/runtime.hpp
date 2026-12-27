@@ -12,8 +12,9 @@ using edir::Binding; using edir::EncodeResult; using edir::DecodeResult;
 struct Limits {
     std::size_t profiles=64, compiled_contexts=128, decode_cache_entries=0;
     std::size_t max_forms=16384, max_profile_bytes=8u<<20, max_stream_bytes=65536;
+    bool byte_table=false;
 };
-struct CacheStats { std::uint64_t hits=0, misses=0, evictions=0; std::size_t entries=0; };
+struct CacheStats { std::uint64_t hits=0, misses=0, evictions=0; std::size_t entries=0; std::uint64_t table_hits=0; };
 struct Provider {
     virtual ~Provider()=default;
     // Explicit, trusted external codec. Implementations must be thread safe.

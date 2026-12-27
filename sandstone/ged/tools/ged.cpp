@@ -30,7 +30,7 @@ void encoded(const ged::EncodeResult& r){
     hex(r.bytes);
 }
 void usage(){
-    std::cerr<<"ged [--mode MODE] [--feature FEATURE] [--no-defaults] [--cache N] COMMAND PROFILE ...\n"
+    std::cerr<<"ged [--mode MODE] [--feature FEATURE] [--no-defaults] [--cache N] [--byte-table] COMMAND PROFILE ...\n"
       "  PROFILE: EDIR JSON/binary file or ref:rv64-mini (see references)\n"
       "  references | inspect PROFILE | forms PROFILE\n"
       "  encode PROFILE FORM VALUE... | mnemonic PROFILE MNEMONIC VALUE...\n"
@@ -47,7 +47,7 @@ int main(int argc,char** argv){
         int i=1;auto get=[&]()->std::string_view{if(i>=argc)throw std::invalid_argument("missing argument");return argv[i++];};
         while(i<argc&&std::string_view(argv[i]).starts_with("--")){
             auto flag=get();if(flag=="--mode")c.mode=get();else if(flag=="--feature")c.features.emplace_back(get());
-            else if(flag=="--no-defaults")c.use_defaults=false;else if(flag=="--cache")limits.decode_cache_entries=number(get());
+            else if(flag=="--no-defaults")c.use_defaults=false;else if(flag=="--cache")limits.decode_cache_entries=number(get());else if(flag=="--byte-table")limits.byte_table=true;
             else throw std::invalid_argument("unknown option");
         }
         auto cmd=get();

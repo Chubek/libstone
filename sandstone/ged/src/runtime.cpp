@@ -1,5 +1,6 @@
 #include <ged/runtime.hpp>
 #include <algorithm>
+#include <array>
 #include <deque>
 #include <limits>
 #include <map>
@@ -33,8 +34,14 @@ struct Session::State {
     mutable std::map<Bytes,DecodeResult> cache;
     mutable std::deque<Bytes> fifo;
     mutable CacheStats stats;
+    std::unique_ptr<std::array<DecodeResult,256>> byte_table;
     State(Profile p,Context c,std::uint64_t r,Providers ps,Limits l)
-        :codec(std::move(p),std::move(c)),revision(r),providers(std::move(ps)),limits(l){}
+        :codec(std::move(p),std::move(c)),revision(r),providers(std::move(ps)),limits(l){
+        if(l.byte_table){
+            byte_table=std::make_unique<std::array<DecodeResult,256>>();
+            for(unsigned i=0;i<256;++i){const auto b=static_cast<uint8_t>(i);(*byte_table)[i]=codec.decode({&b,1});}
+        }
+    }
 };
 struct Runtime::State {
     struct Entry {Profile profile;std::uint64_t revision;};
@@ -166,6 +173,10 @@ DecodeResult Session::decode_external(std::string_view id,std::span<const std::u
 EncodeResult Session::encode_mnemonic(std::string_view m,std::span<const std::uint64_t> v) const {return codec().encode_mnemonic(m,v);}
 EncodeResult Session::encode_symbolic(std::string_view id,std::span<const Binding> v) const {return codec().encode_symbolic(id,v);}
 DecodeResult Session::decode(std::span<const std::uint8_t> v) const {
+    if(state_->byte_table&&v.size()==1){
+        {std::lock_guard lock(state_->mutex);++state_->stats.table_hits;}
+        return (*state_->byte_table)[v[0]];
+    }
     auto cap=state_->limits.decode_cache_entries;
     if(!cap||v.size()>profile().max_bytes)return codec().decode(v);
     Bytes key(v.begin(),v.end());
