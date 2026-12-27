@@ -93,3 +93,22 @@ Compile the example from the repository root on Linux:
 cc -std=c11 -Wall -Wextra -Wpedantic -Werror -UNDEBUG -Ikernels examples/modules/flatbuffers.c -pthread -lm -ldl -o mulib-example
 ```
 <!-- /manual-reference -->
+
+
+## Additional table APIs
+
+`mulib_flatbuffers_root_ex` verifies an optional four-byte file identifier
+and can consume a size-prefixed buffer (prefix must exactly equal the
+remaining input length). `mulib_flatbuffers_child` follows a nested table
+uoffset and `mulib_flatbuffers_vector` returns the borrowed fixed-width vector
+payload and element count after checking multiplication and bounds.
+
+`mulib_flatbuffers_build_scalars` builds a root table consisting only of
+scalar fields supplied in strictly increasing field ID order. Width may be
+1, 2, 4 or 8, bits must fit that width, and optional identifier is four bytes.
+Missing slots remain zero in the vtable (generated reader uses its own
+schema defaults). The builder does not create referenced strings, vectors,
+unions or nested records. No full schema verification is claimed.
+
+See https://flatbuffers.dev/internals/ and the test in
+`millstone/tests/test-exchange-schema-wire.c`.

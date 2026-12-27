@@ -1,11 +1,13 @@
 /** @file mulib-flatbuffers.h
- * @brief Bounds-checked FlatBuffers table/scalar/string views, not a schema
+ * @brief Bounds-checked FlatBuffers table/scalar/string/vector views and scalar
+ * root table building, not a schema
  * compiler. Define MULIB_IMPL_FLATBUFFERS and MULIB_IMPL_BYCUTILS once.
  * Borrowed, immutable bytes. */
 #ifndef MULIB_FLATBUFFERS_H
 #define MULIB_FLATBUFFERS_H
 #include "mulib-binfile.h"
 #include <stdint.h>
+#include <string.h>
 #ifdef __cplusplus
 extern "C"
 {
@@ -32,6 +34,31 @@ extern "C"
    * terminator. */
   int mulib_flatbuffers_string (const mulib_flatbuffers_table_t *table,
                                 unsigned field, mulib_binfile_t *out);
+  /** Open an optionally size-prefixed root and check optional 4-byte ID.
+   * For size-prefix mode the declared length must equal size minus four. */
+  int mulib_flatbuffers_root_ex (const void *, size_t, int size_prefix,
+                                 const unsigned char identifier[4],
+                                 mulib_flatbuffers_table_t *);
+  /** Resolve nested table field. */
+  int mulib_flatbuffers_child (const mulib_flatbuffers_table_t *, unsigned,
+                               mulib_flatbuffers_table_t *);
+  /** Borrow fixed-width scalar/vector bytes. Element alignment and
+   * element semantic domains remain schema-dependent. */
+  int mulib_flatbuffers_vector (const mulib_flatbuffers_table_t *, unsigned,
+                                size_t element_width, mulib_binfile_t *, size_t *);
+  /** Build a single scalar-only root table (widths 1,2,4,8).
+   * Field IDs strictly increasing; missing slots use schema defaults.
+   * No references/pointers.
+   * Optional identifier is exactly four bytes. Caller owns output bytes.
+   * No overlapping fields input or identifier with writable destination. */
+  typedef struct mulib_flatbuffers_scalar_field
+  {
+    unsigned id, width;
+    uint64_t value;
+  } mulib_flatbuffers_scalar_field_t;
+  int mulib_flatbuffers_build_scalars (void *, size_t,
+      const unsigned char identifier[4], const mulib_flatbuffers_scalar_field_t *,
+      size_t field_count, size_t *written);
 #ifdef __cplusplus
 }
 #endif
@@ -130,6 +157,105 @@ mulib_flatbuffers_string (const mulib_flatbuffers_table_t *t, unsigned f,
     return 0;
   out->data = t->file.data + start;
   out->size = (size_t)n;
+  return 1;
+}
+int
+mulib_flatbuffers_root_ex (const void *p, size_t n, int prefix,
+                            const unsigned char id[4], mulib_flatbuffers_table_t *out)
+{
+  const unsigned char *s = (const unsigned char *)p;
+  uint64_t z;
+  if (!s || !out)
+    return 0;
+  if (prefix)
+    {
+      if (!mulib_bycutils_load (s, n, 0, 4, &z) || z != n - 4)
+        return 0;
+      s += 4; n -= 4;
+    }
+  if (id && (n < 8 || memcmp (s + 4, id, 4)))
+    return 0;
+  return mulib_flatbuffers_root (s, n, out);
+}
+static int
+mulib_flatbuffers_ref_ (const mulib_flatbuffers_table_t *t, unsigned f, size_t *out)
+{
+  size_t o; uint64_t rel;
+  if (!mulib_flatbuffers_field_ (t, f, 4, &o)
+      || !mulib_bycutils_load (t->file.data, t->file.size, o, 4, &rel)
+      || rel < 4 || rel > t->file.size - o)
+    return 0;
+  *out = o + (size_t)rel;
+  return 1;
+}
+int
+mulib_flatbuffers_child (const mulib_flatbuffers_table_t *t, unsigned f,
+                          mulib_flatbuffers_table_t *out)
+{
+  size_t start;
+  return mulib_flatbuffers_ref_ (t, f, &start)
+    && mulib_flatbuffers_table (t->file.data, t->file.size, start, out);
+}
+int
+mulib_flatbuffers_vector (const mulib_flatbuffers_table_t *t, unsigned f,
+                           size_t w, mulib_binfile_t *out, size_t *count)
+{
+  size_t start; uint64_t n;
+  if (!out || !count || !w || !mulib_flatbuffers_ref_ (t, f, &start)
+      || !mulib_bycutils_load (t->file.data, t->file.size, start, 4, &n))
+    return 0;
+  start += 4;
+  if (n > (t->file.size - start) / w)
+    return 0;
+  out->data = t->file.data + start; out->size = (size_t)n * w;
+  *count = (size_t)n;
+  return 1;
+}
+int
+mulib_flatbuffers_build_scalars (void *buf, size_t capacity,
+    const unsigned char id[4], const mulib_flatbuffers_scalar_field_t *fields,
+    size_t count, size_t *written)
+{
+  unsigned max_id = 0, alignment = 4;
+  size_t object = 4, vt = id ? 8 : 4, vtsize, table, total;
+  if (!buf || !written || (!fields && count) || count > 32765)
+    return 0;
+  /* Disallow duplicate and unsorted IDs to keep this O(n). */
+  for (size_t i = 0; i < count; i++)
+    {
+      unsigned f = fields[i].id, w = fields[i].width;
+      if (f > 32764 || (i && f <= fields[i-1].id)
+          || (w != 1 && w != 2 && w != 4 && w != 8)
+          || (w < 8 && (fields[i].value >> (w * 8)))
+          || !mulib_bycutils_align (object, w, &object)
+          || object > UINT16_MAX - w)
+        return 0;
+      object += w; max_id = f;
+      if (w > alignment) alignment = w;
+    }
+  vtsize = count ? 4 + 2 * ((size_t)max_id + 1) : 4;
+  if (vtsize > UINT16_MAX || !mulib_bycutils_align (object, alignment, &object)
+      || object > UINT16_MAX || !mulib_bycutils_align (vt+vtsize, alignment, &table)
+      || !mulib_bycutils_align (table+object, alignment, &total) || total > capacity
+      || table - vt > INT32_MAX || table > UINT32_MAX)
+    return 0;
+  unsigned char *b = (unsigned char *)buf;
+  memset (b, 0, total);
+  mulib_bycutils_store (b, total, 0, 4, table);
+  if (id) memcpy (b + 4, id, 4);
+  mulib_bycutils_store (b, total, vt, 2, vtsize);
+  mulib_bycutils_store (b, total, vt+2, 2, object);
+  mulib_bycutils_store (b, total, table, 4, table-vt);
+  object = 4;
+  for (size_t i = 0; i < count; i++)
+    {
+      unsigned w = fields[i].width;
+      mulib_bycutils_align (object, w, &object);
+      mulib_bycutils_store (b, total, vt+4+2*(size_t)fields[i].id, 2, object);
+      mulib_bycutils_store (b, total, table+object, w, fields[i].value);
+      object += w;
+    }
+  *written = total;
   return 1;
 }
 #endif

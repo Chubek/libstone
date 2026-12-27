@@ -78,3 +78,19 @@ Compile the example from the repository root on Linux:
 cc -std=c11 -Wall -Wextra -Wpedantic -Werror -UNDEBUG -Ikernels examples/modules/protobuf.c -pthread -lm -ldl -o mulib-example
 ```
 <!-- /manual-reference -->
+
+
+## Group-aware scanning and packed scalars
+
+The original field reader/writer retains its behavior and rejects legacy group
+wire types. The additive `mulib_protobuf_next` API scans a borrowed schemawire
+reader, returns complete encoded spans, and accepts properly matched groups
+within a maximum depth (<=64) and field budget. Group payload excludes the
+end tag, encoded span includes both tags. `mulib_protobuf_write_group` checks
+the body and appends start/body/end atomically. `mulib_protobuf_packed_next`
+iterates packed wire types 0, 1 or 5; it does not infer a scalar schema.
+Noncanonical varints remain accepted as in the original API. These tools do
+not check schema-defined enum membership, ranges, or UTF-8 semantics.
+
+See https://protobuf.dev/programming-guides/encoding/ and the test in
+`millstone/tests/test-exchange-schema-wire.c`.
