@@ -1,5 +1,7 @@
 # MuLIB manuals
 
+The [data exchange kernel guide](data-exchange.md) indexes codecs, schemas, framing, envelopes, containers and the typed registry.
+
 The [Linux proxy manual](proxy.md) covers SOCKS, CONNECT, relays, TUN and transparent routing.
 
 Start with the [complete module index](index.md),

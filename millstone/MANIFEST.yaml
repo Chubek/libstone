@@ -7,9 +7,9 @@ inspiration:
 - ctl (user-supplied)
 - klib (user-supplied)
 license: MIT
-module_count: 2700
-implemented_module_count: 1653
-bounded_module_count: 1047
+module_count: 2783
+implemented_module_count: 1698
+bounded_module_count: 1085
 modules:
 - name: affine
   header: kernels/mulib-affine.h
@@ -1116,14 +1116,14 @@ modules:
   header: kernels/mulib-ini.h
   manual: manual/mulib-ini.md
   macro: MULIB_IMPL_INI
-  purpose: Callback-based INI section and key-value line parser.
+  purpose: "Callback-based INI section and entry parser and writer."
   dependencies: []
   status: implemented
 - name: csv
   header: kernels/mulib-csv.h
   manual: manual/mulib-csv.md
   macro: MULIB_IMPL_CSV
-  purpose: Streaming CSV row parser for quoted comma-separated fields.
+  purpose: "Streaming CSV row parser and quoted row writer."
   dependencies: []
   status: implemented
 - name: bloom
@@ -2364,7 +2364,7 @@ modules:
   header: kernels/mulib-flatbuffers.h
   manual: manual/mulib-flatbuffers.md
   macro: MULIB_IMPL_FLATBUFFERS
-  purpose: "Bounds-checked FlatBuffers table/scalar/string views, not a schema compiler."
+  purpose: "Bounds-checked FlatBuffers tables, vectors, strings and scalar root builder, not a schema compiler."
   dependencies: [binfile, bycutils]
   status: implemented
 - name: heaptable
@@ -3253,8 +3253,8 @@ modules:
   header: kernels/mulib-protobuf.h
   manual: manual/mulib-protobuf.md
   macro: MULIB_IMPL_PROTOBUF
-  purpose: Schema-free Protobuf varint fixed64 bytes and fixed32 wire fields.
-  dependencies: [varint, buffer]
+  purpose: "Schema-free Protobuf fields, group-aware scans and packed scalar primitives."
+  dependencies: [varint, buffer, schemawire]
   status: implemented
 - name: dbschema
   header: kernels/mulib-dbschema.h
@@ -4863,7 +4863,7 @@ modules:
   header: kernels/mulib-zip.h
   manual: manual/mulib-zip.md
   macro: MULIB_IMPL_ZIP
-  purpose: "Checked memory ZIP32 archives with stored and DEFLATE entries."
+  purpose: "Checked memory ZIP32 archives with stored/DEFLATE entries and local-only ZIP64 size-pair compatibility."
   dependencies: [crc32, deflate, utf8]
   status: implemented
 - name: linebreak
@@ -8434,7 +8434,7 @@ modules:
   header: kernels/mulib-tsv.h
   manual: manual/mulib-tsv.md
   macro: MULIB_IMPL_TSV
-  purpose: Borrowed tab-separated field iterator preserving empty fields
+  purpose: "Borrowed tab-separated field iterator and raw row writer."
   dependencies: []
   status: implemented
 - name: vectorindex
@@ -21620,6 +21620,796 @@ modules:
   status: bounded
   example: examples/mulib-musynth.c
   test: tests/test-musynth-kernels.c
+- name: arraycontainer
+  header: kernels/mulib-arraycontainer.h
+  manual: manual/mulib-arraycontainer.md
+  macro: MULIB_IMPL_ARRAYCONTAINER
+  purpose: Dense array dtype, shape, size and logical indexing.
+  dependencies: []
+  status: implemented
+  test: tests/exchange/containers.c
+- name: arrowipc
+  header: kernels/mulib-arrowipc.h
+  manual: manual/mulib-arrowipc.md
+  macro: MULIB_IMPL_ARROWIPC
+  purpose: Arrow IPC stream/file framing, record-batch buffers and flat primitive columns.
+  dependencies:
+  - bycutils
+  - flatbuffers
+  - utf8
+  status: implemented
+  test: tests/exchange/containers.c
+- name: asn1-oer
+  header: kernels/mulib-asn1-oer.h
+  manual: manual/mulib-asn1-oer.md
+  implementation: static-inline
+  purpose: ASN.1 OER/COER scalar, integer and length primitives.
+  dependencies:
+  - ber
+  status: bounded
+  test: tests/test-exchange-schema-wire.c
+- name: asn1-per
+  header: kernels/mulib-asn1-per.h
+  manual: manual/mulib-asn1-per.md
+  implementation: static-inline
+  purpose: ASN.1 unaligned PER bit, constrained integer and length primitives.
+  dependencies:
+  - schemawire
+  status: bounded
+  test: tests/test-exchange-schema-wire.c
+- name: asn1-schema
+  header: kernels/mulib-asn1-schema.h
+  manual: manual/mulib-asn1-schema.md
+  implementation: static-inline
+  purpose: ASN.1 flat SEQUENCE declaration parser.
+  dependencies:
+  - record-idl
+  status: bounded
+  test: tests/test-exchange-idl-record-schemas.c
+- name: asn1-xer
+  header: kernels/mulib-asn1-xer.h
+  manual: manual/mulib-asn1-xer.md
+  implementation: static-inline
+  purpose: ASN.1 basic XER primitive element codecs.
+  dependencies:
+  - schemawire
+  status: bounded
+  test: tests/test-exchange-schema-wire.c
+- name: avro-ocf
+  header: kernels/mulib-avro-ocf.h
+  manual: manual/mulib-avro-ocf.md
+  macro: MULIB_IMPL_AVRO_OCF
+  purpose: Avro Object Container File metadata and block framing with null/raw deflate codecs.
+  dependencies:
+  - buffer
+  - deflate
+  - json
+  - utf8
+  - varint
+  status: implemented
+  test: tests/exchange/containers.c
+- name: avro-schema
+  header: kernels/mulib-avro-schema.h
+  manual: manual/mulib-avro-schema.md
+  macro: MULIB_IMPL_AVRO_SCHEMA
+  purpose: Avro flat record schema parsing, default checks and reader/writer resolution.
+  dependencies:
+  - json
+  - record-idl
+  status: implemented
+  test: tests/test-exchange-idl-record-schemas.c
+- name: avro
+  header: kernels/mulib-avro.h
+  manual: manual/mulib-avro.md
+  implementation: static-inline
+  purpose: Avro binary scalars, union/enum indices and array/map block headers.
+  dependencies:
+  - schemawire
+  status: bounded
+  test: tests/test-exchange-schema-wire.c
+- name: bare
+  header: kernels/mulib-bare.h
+  manual: manual/mulib-bare.md
+  implementation: static-inline
+  purpose: BARE schema-directed bounded scalar and length primitives.
+  dependencies:
+  - binary-item
+  status: bounded
+  test: tests/test-exchange-binary-formats.c
+- name: bencode
+  header: kernels/mulib-bencode.h
+  manual: manual/mulib-bencode.md
+  implementation: static-inline
+  purpose: Canonical Bencode item and dictionary wire codec.
+  dependencies:
+  - binary-item
+  status: bounded
+  test: tests/test-exchange-binary-formats.c
+- name: ber
+  header: kernels/mulib-ber.h
+  manual: manual/mulib-ber.md
+  implementation: static-inline
+  purpose: ASN.1 BER/DER/CER bounded TLV framing and selected canonical primitive checks.
+  dependencies:
+  - schemawire
+  status: bounded
+  test: tests/test-exchange-schema-wire.c
+- name: binary-item
+  header: kernels/mulib-binary-item.h
+  manual: manual/mulib-binary-item.md
+  implementation: static-inline
+  purpose: Borrowed binary wire cursors, typed item views, and checked scalar helpers.
+  dependencies:
+  - buffer
+  - utf8
+  status: bounded
+  test: tests/test-exchange-binary-formats.c
+- name: binn
+  header: kernels/mulib-binn.h
+  manual: manual/mulib-binn.md
+  implementation: static-inline
+  purpose: Binn v3 standard containers and compressed-key wire profile.
+  dependencies:
+  - binary-item
+  status: bounded
+  test: tests/test-exchange-binary-formats.c
+- name: bjdata
+  header: kernels/mulib-bjdata.h
+  manual: manual/mulib-bjdata.md
+  implementation: static-inline
+  purpose: BJData little-endian flat typed/count container and scalar profile.
+  dependencies:
+  - ubjson
+  status: bounded
+  test: tests/test-exchange-binary-formats.c
+- name: bond
+  header: kernels/mulib-bond.h
+  manual: manual/mulib-bond.md
+  implementation: static-inline
+  purpose: Bond Compact Binary protocol v1/v2 field and container primitives.
+  dependencies:
+  - schemawire
+  status: bounded
+  test: tests/test-exchange-schema-wire.c
+- name: bson-native
+  header: kernels/mulib-bson-native.h
+  manual: manual/mulib-bson-native.md
+  implementation: static-inline
+  purpose: Typed BSON wire element validation and document/array builder.
+  dependencies:
+  - binary-item
+  status: bounded
+  test: tests/test-exchange-binary-formats.c
+- name: capnproto
+  header: kernels/mulib-capnproto.h
+  manual: manual/mulib-capnproto.md
+  implementation: static-inline
+  purpose: Cap’n Proto unpacked segment framing, near pointers and checked struct/list views.
+  dependencies:
+  - schemawire
+  status: bounded
+  test: tests/test-exchange-schema-wire.c
+- name: cbor-native
+  header: kernels/mulib-cbor-native.h
+  manual: manual/mulib-cbor-native.md
+  implementation: static-inline
+  purpose: Native CBOR item scanner and typed writers, including indefinite framing and tags.
+  dependencies:
+  - binary-item
+  status: bounded
+  test: tests/test-exchange-binary-formats.c
+- name: cbor-seq
+  header: kernels/mulib-cbor-seq.h
+  manual: manual/mulib-cbor-seq.md
+  macro: MULIB_IMPL_CBOR_SEQ
+  purpose: RFC 8742 CBOR sequence iteration and byte-exact item append.
+  dependencies:
+  - cbor-native
+  status: implemented
+  test: tests/test-data-exchange-envelopes.c
+- name: cddl
+  header: kernels/mulib-cddl.h
+  manual: manual/mulib-cddl.md
+  macro: MULIB_IMPL_CDDL
+  purpose: CDDL fixed-map schema parsing and JSON-projection validation.
+  dependencies:
+  - json
+  - record-idl
+  status: implemented
+  test: tests/test-exchange-idl-record-schemas.c
+- name: cdr
+  header: kernels/mulib-cdr.h
+  manual: manual/mulib-cdr.md
+  implementation: static-inline
+  purpose: DDS Plain CDR/XCDR1 encapsulation, alignment and bounded scalars/strings.
+  dependencies:
+  - schemawire
+  status: bounded
+  test: tests/test-exchange-schema-wire.c
+- name: cloudevents
+  header: kernels/mulib-cloudevents.h
+  manual: manual/mulib-cloudevents.md
+  macro: MULIB_IMPL_CLOUDEVENTS
+  purpose: CloudEvents structured JSON envelope validation and serialization profile.
+  dependencies:
+  - base64
+  - json
+  - uri
+  status: implemented
+  test: tests/test-data-exchange-envelopes.c
+- name: cobs
+  header: kernels/mulib-cobs.h
+  manual: manual/mulib-cobs.md
+  macro: MULIB_IMPL_COBS
+  purpose: Consistent Overhead Byte Stuffing and zero-delimited frames.
+  dependencies: []
+  status: implemented
+  test: tests/test-data-exchange-envelopes.c
+- name: cose
+  header: kernels/mulib-cose.h
+  manual: manual/mulib-cose.md
+  macro: MULIB_IMPL_COSE
+  purpose: COSE Mac0/Encrypt0 and Sign1 callback profiles with explicit cryptographic policy.
+  dependencies:
+  - cbor-native
+  - secret-crypto
+  status: implemented
+  test: tests/test-data-exchange-envelopes.c
+- name: cue
+  header: kernels/mulib-cue.h
+  manual: manual/mulib-cue.md
+  macro: MULIB_IMPL_CUE
+  purpose: CUE bounded literal profile parser and writer, without constraint evaluation.
+  dependencies:
+  - data-literal
+  status: implemented
+  test: tests/test-data-literal.c
+- name: data-envelope
+  header: kernels/mulib-data-envelope.h
+  manual: manual/mulib-data-envelope.md
+  macro: MULIB_IMPL_DATA_ENVELOPE
+  purpose: Logical envelope metadata, content encoding callback, length and integrity contracts.
+  dependencies:
+  - buffer
+  - crc32
+  - sha
+  - utf8
+  status: implemented
+  test: tests/test-data-exchange-envelopes.c
+- name: data-literal
+  header: kernels/mulib-data-literal.h
+  manual: manual/mulib-data-literal.md
+  macro: MULIB_IMPL_DATA_LITERAL
+  purpose: Bounded JSON-compatible literal parser and writer dispatch for eight textual exchange formats.
+  dependencies:
+  - json
+  - strbuf
+  status: implemented
+  test: tests/test-data-literal.c
+- name: datawire
+  header: kernels/mulib-datawire.h
+  manual: manual/data-exchange-core.md
+  implementation: static-inline
+  purpose: Checked wire cursors, endian integers, ULEB128, ZigZag, generic TLV, offsets and validity bits.
+  dependencies: []
+  status: bounded
+  test: tests/test-exchange-core.c
+- name: edn
+  header: kernels/mulib-edn.h
+  manual: manual/mulib-edn.md
+  macro: MULIB_IMPL_EDN
+  purpose: EDN bounded data-literal profile parser and writer.
+  dependencies:
+  - data-literal
+  status: implemented
+  test: tests/test-data-literal.c
+- name: etch
+  header: kernels/mulib-etch.h
+  manual: manual/mulib-etch.md
+  implementation: static-inline
+  purpose: Apache Etch binary protocol v3 frame, tag and scalar primitives.
+  dependencies:
+  - schemawire
+  status: bounded
+  test: tests/test-exchange-schema-wire.c
+- name: exchange-binary
+  header: kernels/mulib-exchange-binary.h
+  manual: manual/data-exchange-core.md
+  implementation: static-inline
+  purpose: Native CBOR and MessagePack adapters for the typed exchange registry with explicit conversion policy.
+  dependencies:
+  - cbor-native
+  - exchange-registry
+  - messagepack-native
+  status: bounded
+  test: tests/test-exchange-binary.c
+  example: examples/mulib-data-exchange.c
+- name: exchange-canonical
+  header: kernels/mulib-exchange-canonical.h
+  manual: manual/data-exchange-core.md
+  implementation: static-inline
+  purpose: Deterministic ordered typed structural identity byte stream and SHA-256 fingerprint.
+  dependencies:
+  - exchange-value
+  - sha
+  status: bounded
+  test: tests/test-exchange-core.c
+- name: exchange-events
+  header: kernels/mulib-exchange-events.h
+  manual: manual/data-exchange-core.md
+  implementation: static-inline
+  purpose: Pull begin/scalar/end events over a validated immutable exchange tape.
+  dependencies:
+  - exchange-value
+  status: bounded
+  test: tests/test-exchange-core.c
+- name: exchange-json
+  header: kernels/mulib-exchange-json.h
+  manual: manual/data-exchange-core.md
+  implementation: static-inline
+  purpose: Strict typed JSON codec preserving number lexemes and ordered duplicate members.
+  dependencies:
+  - exchange-registry
+  status: bounded
+  test: tests/test-exchange-core.c
+  example: examples/mulib-data-exchange.c
+- name: exchange-registry
+  header: kernels/mulib-exchange-registry.h
+  manual: manual/data-exchange-core.md
+  implementation: static-inline
+  purpose: Versioned codec registration and policy-checked transcode with explicit loss reports.
+  dependencies:
+  - exchange-value
+  status: bounded
+  test: tests/test-exchange-core.c
+  example: examples/mulib-data-exchange.c
+- name: exchange-value
+  header: kernels/mulib-exchange-value.h
+  manual: manual/data-exchange-core.md
+  implementation: static-inline
+  purpose: Typed preorder values, ordered maps, records, markup, tables, symbolic graph references and bounded structure validation.
+  dependencies:
+  - utf8
+  status: bounded
+  test: tests/test-exchange-core.c
+- name: feather
+  header: kernels/mulib-feather.h
+  manual: manual/mulib-feather.md
+  macro: MULIB_IMPL_FEATHER
+  purpose: Feather v2 Arrow IPC file reader.
+  dependencies:
+  - arrowipc
+  status: implemented
+  test: tests/exchange/containers.c
+- name: flexbuffers
+  header: kernels/mulib-flexbuffers.h
+  manual: manual/mulib-flexbuffers.md
+  implementation: static-inline
+  purpose: FlexBuffers checked map/vector and reference views, plus root value builders.
+  dependencies:
+  - binary-item
+  status: bounded
+  test: tests/test-exchange-binary-formats.c
+- name: gguf
+  header: kernels/mulib-gguf.h
+  manual: manual/mulib-gguf.md
+  macro: MULIB_IMPL_GGUF
+  purpose: GGUF v2/v3 model-weight container and typed metadata views.
+  dependencies:
+  - buffer
+  - utf8
+  status: implemented
+  test: tests/exchange/containers.c
+- name: hdf5
+  header: kernels/mulib-hdf5.h
+  manual: manual/mulib-hdf5.md
+  macro: MULIB_IMPL_HDF5
+  purpose: HDF5 superblock inspection and optional native numeric dataset adapter.
+  dependencies:
+  - arraycontainer
+  status: implemented
+  test: tests/exchange/containers.c
+  optional_dependency: HDF5 C library (MULIB_HDF5_NATIVE)
+- name: hocon
+  header: kernels/mulib-hocon.h
+  manual: manual/mulib-hocon.md
+  macro: MULIB_IMPL_HOCON
+  purpose: HOCON bounded literal profile parser and writer, without evaluation.
+  dependencies:
+  - data-literal
+  status: implemented
+  test: tests/test-data-literal.c
+- name: ion-binary
+  header: kernels/mulib-ion-binary.h
+  manual: manual/mulib-ion-binary.md
+  implementation: static-inline
+  purpose: Amazon Ion 1.0 structural binary items, annotations and typed nulls.
+  dependencies:
+  - binary-item
+  status: bounded
+  test: tests/test-exchange-binary-formats.c
+- name: ion-text
+  header: kernels/mulib-ion-text.h
+  manual: manual/mulib-ion-text.md
+  macro: MULIB_IMPL_ION_TEXT
+  purpose: Amazon Ion textual data-literal profile parser and writer.
+  dependencies:
+  - data-literal
+  status: implemented
+  test: tests/test-data-literal.c
+- name: jose
+  header: kernels/mulib-jose.h
+  manual: manual/mulib-jose.md
+  macro: MULIB_IMPL_JOSE
+  purpose: JOSE compact JWS HMAC and direct AES-GCM JWE profiles.
+  dependencies:
+  - buffer
+  - json
+  - secret-codec
+  - secret-crypto
+  status: implemented
+  test: tests/test-data-exchange-envelopes.c
+- name: json-schema
+  header: kernels/mulib-json-schema.h
+  manual: manual/mulib-json-schema.md
+  macro: MULIB_IMPL_JSON_SCHEMA
+  purpose: Bounded JSON Schema structural validation, local references and combinators.
+  dependencies:
+  - json
+  status: implemented
+  test: tests/test-exchange-idl-json-schema.c
+- name: json-seq
+  header: kernels/mulib-json-seq.h
+  manual: manual/mulib-json-seq.md
+  macro: MULIB_IMPL_JSON_SEQ
+  purpose: Strict RFC 7464 JSON text sequence and NDJSON framing.
+  dependencies:
+  - buffer
+  - json
+  status: implemented
+  test: tests/test-data-exchange-envelopes.c
+- name: json5
+  header: kernels/mulib-json5.h
+  manual: manual/mulib-json5.md
+  macro: MULIB_IMPL_JSON5
+  purpose: JSON5 bounded literal profile parser and writer.
+  dependencies:
+  - data-literal
+  status: implemented
+  test: tests/test-data-literal.c
+- name: jsonc
+  header: kernels/mulib-jsonc.h
+  manual: manual/mulib-jsonc.md
+  macro: MULIB_IMPL_JSONC
+  purpose: JSON-with-comments bounded literal profile parser and writer.
+  dependencies:
+  - data-literal
+  status: implemented
+  test: tests/test-data-literal.c
+- name: jsonld
+  header: kernels/mulib-jsonld.h
+  manual: manual/mulib-jsonld.md
+  macro: MULIB_IMPL_JSONLD
+  purpose: JSON-LD offline local-context expansion profile.
+  dependencies:
+  - json
+  status: implemented
+  test: tests/test-data-exchange-text.c
+- name: jsonrpc-envelope
+  header: kernels/mulib-jsonrpc-envelope.h
+  manual: manual/mulib-jsonrpc-envelope.md
+  macro: MULIB_IMPL_JSONRPC_ENVELOPE
+  purpose: JSON-RPC 2.0 structured request, response and batch envelope helpers.
+  dependencies:
+  - json
+  status: implemented
+  test: tests/test-data-exchange-envelopes.c
+- name: kdl
+  header: kernels/mulib-kdl.h
+  manual: manual/mulib-kdl.md
+  macro: MULIB_IMPL_KDL
+  purpose: KDL v2 bounded node, argument, property and child profile.
+  dependencies:
+  - json
+  - strbuf
+  status: implemented
+  test: tests/test-data-exchange-text.c
+- name: ldif
+  header: kernels/mulib-ldif.h
+  manual: manual/mulib-ldif.md
+  macro: MULIB_IMPL_LDIF
+  purpose: LDAP LDIF content records and base64 value handling.
+  dependencies:
+  - base64
+  - strbuf
+  status: implemented
+  test: tests/test-data-exchange-text.c
+- name: messagepack-native
+  header: kernels/mulib-messagepack-native.h
+  manual: manual/mulib-messagepack-native.md
+  implementation: static-inline
+  purpose: Native MessagePack item scanner and typed writers including extension payloads.
+  dependencies:
+  - binary-item
+  status: bounded
+  test: tests/test-exchange-binary-formats.c
+- name: mime-multipart
+  header: kernels/mulib-mime-multipart.h
+  manual: manual/mulib-mime-multipart.md
+  macro: MULIB_IMPL_MIME_MULTIPART
+  purpose: RFC 2046 CRLF multipart boundary and header/body framing profile.
+  dependencies:
+  - buffer
+  status: implemented
+  test: tests/test-data-exchange-envelopes.c
+- name: netcdf
+  header: kernels/mulib-netcdf.h
+  manual: manual/mulib-netcdf.md
+  macro: MULIB_IMPL_NETCDF
+  purpose: NetCDF classic CDF-1/CDF-2 index and optional native array adapter.
+  dependencies:
+  - arraycontainer
+  - binfile
+  - utf8
+  status: implemented
+  test: tests/exchange/containers.c
+  optional_dependency: NetCDF C library (MULIB_NETCDF_NATIVE)
+- name: netstrings
+  header: kernels/mulib-netstrings.h
+  manual: manual/mulib-netstrings.md
+  macro: MULIB_IMPL_NETSTRINGS
+  purpose: Bounded binary-safe Netstring framing and serialization.
+  dependencies: []
+  status: implemented
+  test: tests/test-data-exchange-envelopes.c
+- name: nix
+  header: kernels/mulib-nix.h
+  manual: manual/mulib-nix.md
+  macro: MULIB_IMPL_NIX
+  purpose: Nix bounded data-literal profile parser and writer, without evaluation.
+  dependencies:
+  - data-literal
+  status: implemented
+  test: tests/test-data-literal.c
+- name: npy
+  header: kernels/mulib-npy.h
+  manual: manual/mulib-npy.md
+  macro: MULIB_IMPL_NPY
+  purpose: NumPy NPY scalar dense array reader and writer.
+  dependencies:
+  - arraycontainer
+  - buffer
+  status: implemented
+  test: tests/exchange/containers.c
+- name: npz
+  header: kernels/mulib-npz.h
+  manual: manual/mulib-npz.md
+  macro: MULIB_IMPL_NPZ
+  purpose: NumPy NPZ ZIP-backed array index, extraction and writer.
+  dependencies:
+  - npy
+  - zip
+  status: implemented
+  test: tests/exchange/containers.c
+- name: nquads
+  header: kernels/mulib-nquads.h
+  manual: manual/mulib-nquads.md
+  macro: MULIB_IMPL_NQUADS
+  purpose: N-Quads bounded lexical statement profile.
+  dependencies:
+  - rdf-text
+  status: implemented
+  test: tests/test-data-exchange-text.c
+- name: ntriples
+  header: kernels/mulib-ntriples.h
+  manual: manual/mulib-ntriples.md
+  macro: MULIB_IMPL_NTRIPLES
+  purpose: N-Triples bounded lexical statement profile.
+  dependencies:
+  - rdf-text
+  status: implemented
+  test: tests/test-data-exchange-text.c
+- name: orc
+  header: kernels/mulib-orc.h
+  manual: manual/mulib-orc.md
+  macro: MULIB_IMPL_ORC
+  purpose: ORC file-tail/stripe metadata, bounded compression and RLEv1 primitives.
+  dependencies:
+  - binfile
+  - buffer
+  - deflate
+  - protobuf
+  - varint
+  status: implemented
+  test: tests/exchange/containers.c
+- name: parquet
+  header: kernels/mulib-parquet.h
+  manual: manual/mulib-parquet.md
+  macro: MULIB_IMPL_PARQUET
+  purpose: Parquet plaintext footer/row-group/column/page metadata and PLAIN required-column profile.
+  dependencies:
+  - binfile
+  - crc32
+  - varint
+  status: implemented
+  test: tests/exchange/containers.c
+- name: proto3-schema
+  header: kernels/mulib-proto3-schema.h
+  manual: manual/mulib-proto3-schema.md
+  implementation: static-inline
+  purpose: Proto3 flat message and reserved field declaration parser.
+  dependencies:
+  - record-idl
+  status: bounded
+  test: tests/test-exchange-idl-record-schemas.c
+- name: rdf-text
+  header: kernels/mulib-rdf-text.h
+  manual: manual/mulib-rdf-text.md
+  macro: MULIB_IMPL_RDF_TEXT
+  purpose: RDF bounded lexical statement reader and writer.
+  dependencies:
+  - strbuf
+  - utf8
+  status: implemented
+  test: tests/test-data-exchange-text.c
+- name: record-idl
+  header: kernels/mulib-record-idl.h
+  manual: manual/mulib-record-idl.md
+  macro: MULIB_IMPL_RECORD_IDL
+  purpose: Native bounded record IDL parser, descriptor validation and directional schema compatibility.
+  dependencies: []
+  status: implemented
+  test: tests/test-exchange-idl-record-schemas.c
+- name: rlp
+  header: kernels/mulib-rlp.h
+  manual: manual/mulib-rlp.md
+  implementation: static-inline
+  purpose: Canonical Recursive Length Prefix item/list wire codec.
+  dependencies:
+  - binary-item
+  status: bounded
+  test: tests/test-exchange-binary-formats.c
+- name: ron
+  header: kernels/mulib-ron.h
+  manual: manual/mulib-ron.md
+  macro: MULIB_IMPL_RON
+  purpose: RON bounded data-literal profile parser and writer.
+  dependencies:
+  - data-literal
+  status: implemented
+  test: tests/test-data-literal.c
+- name: safetensors
+  header: kernels/mulib-safetensors.h
+  manual: manual/mulib-safetensors.md
+  macro: MULIB_IMPL_SAFETENSORS
+  purpose: SafeTensors metadata, bounded tensor views and dense file writer.
+  dependencies:
+  - arraycontainer
+  - buffer
+  - json
+  - utf8
+  status: implemented
+  test: tests/exchange/containers.c
+- name: sbe
+  header: kernels/mulib-sbe.h
+  manual: manual/mulib-sbe.md
+  implementation: static-inline
+  purpose: FIX SBE header, fixed fields, group dimensions and variable-data primitives.
+  dependencies:
+  - schemawire
+  status: bounded
+  test: tests/test-exchange-schema-wire.c
+- name: schemawire
+  header: kernels/mulib-schemawire.h
+  manual: manual/mulib-schemawire.md
+  implementation: static-inline
+  purpose: Checked schema-directed signed/unsigned byte and varint helpers over DataWire.
+  dependencies:
+  - datawire
+  status: bounded
+  test: tests/test-exchange-schema-wire.c
+- name: smile
+  header: kernels/mulib-smile.h
+  manual: manual/mulib-smile.md
+  implementation: static-inline
+  purpose: Smile nonsharing wire profile scanner and writers.
+  dependencies:
+  - binary-item
+  status: bounded
+  test: tests/test-exchange-binary-formats.c
+- name: ssz
+  header: kernels/mulib-ssz.h
+  manual: manual/mulib-ssz.md
+  implementation: static-inline
+  purpose: SSZ bounded scalar, bitlist and variable-offset primitives.
+  dependencies:
+  - binary-item
+  status: bounded
+  test: tests/test-exchange-binary-formats.c
+- name: sylk
+  header: kernels/mulib-sylk.h
+  manual: manual/mulib-sylk.md
+  macro: MULIB_IMPL_SYLK
+  purpose: SYLK bounded sparse cell reader and writer.
+  dependencies:
+  - strbuf
+  status: implemented
+  test: tests/test-data-exchange-text.c
+- name: thrift-idl
+  header: kernels/mulib-thrift-idl.h
+  manual: manual/mulib-thrift-idl.md
+  implementation: static-inline
+  purpose: Thrift flat struct declaration parser.
+  dependencies:
+  - record-idl
+  status: bounded
+  test: tests/test-exchange-idl-record-schemas.c
+- name: thrift-wire
+  header: kernels/mulib-thrift-wire.h
+  manual: manual/mulib-thrift-wire.md
+  implementation: static-inline
+  purpose: Thrift Binary and Compact wire message, field and container primitives.
+  dependencies:
+  - schemawire
+  status: bounded
+  test: tests/test-exchange-schema-wire.c
+- name: turtle
+  header: kernels/mulib-turtle.h
+  manual: manual/mulib-turtle.md
+  macro: MULIB_IMPL_TURTLE
+  purpose: Turtle line-oriented statement and prefix profile.
+  dependencies:
+  - rdf-text
+  status: implemented
+  test: tests/test-data-exchange-text.c
+- name: ubjson
+  header: kernels/mulib-ubjson.h
+  manual: manual/mulib-ubjson.md
+  implementation: static-inline
+  purpose: UBJSON typed wire item profile with flat container optimization.
+  dependencies:
+  - binary-item
+  status: bounded
+  test: tests/test-exchange-binary-formats.c
+- name: wit-schema
+  header: kernels/mulib-wit-schema.h
+  manual: manual/mulib-wit-schema.md
+  implementation: static-inline
+  purpose: WIT flat record declaration parser.
+  dependencies:
+  - record-idl
+  status: bounded
+  test: tests/test-exchange-idl-record-schemas.c
+- name: xdr
+  header: kernels/mulib-xdr.h
+  manual: manual/mulib-xdr.md
+  implementation: static-inline
+  purpose: XDR fixed-width, opaque data, string and alignment primitives.
+  dependencies:
+  - binary-item
+  status: bounded
+  test: tests/test-exchange-binary-formats.c
+- name: xml-schema
+  header: kernels/mulib-xml-schema.h
+  manual: manual/mulib-xml-schema.md
+  macro: MULIB_IMPL_XML_SCHEMA
+  purpose: Optional native libxml2 XSD, RELAX NG and restricted Schematron validation.
+  dependencies: []
+  status: implemented
+  test: tests/exchange-xmlschema-native-test.c
+  optional_dependency: libxml2
+- name: zarr
+  header: kernels/mulib-zarr.h
+  manual: manual/mulib-zarr.md
+  macro: MULIB_IMPL_ZARR
+  purpose: Zarr v2 uncompressed unfiltered dense arrays, independent of store.
+  dependencies:
+  - arraycontainer
+  - buffer
+  - json
+  - utf8
+  status: implemented
+  test: tests/exchange/containers.c
 project_files:
 - file: examples/mkinitramfs.c
   purpose: Build a reproducible initramfs from a static executable.
@@ -26729,3 +27519,217 @@ project_files:
   purpose: "Standalone music kernel build and regression runner."
 - file: tests/musynth-ipc-process.c
   purpose: "Relocatable cross-process shared queue regression."
+- file: examples/mulib-data-exchange.c
+  purpose: Runnable typed-registry exchange conversion example.
+- file: kernels/detail/mulib-container-json.h
+  purpose: Private checked data-container implementation helpers.
+- file: kernels/detail/mulib-container-util.h
+  purpose: Private checked data-container implementation helpers.
+- file: manual/data-exchange-containers.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/data-exchange-core.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/data-exchange-envelopes.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/data-exchange-text-formats.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/data-exchange.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/exchange-idl.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-arraycontainer.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-arrowipc.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-asn1-oer.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-asn1-per.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-asn1-schema.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-asn1-xer.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-avro-ocf.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-avro-schema.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-avro.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-bare.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-bencode.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-ber.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-binary-item.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-binn.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-bjdata.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-bond.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-bson-native.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-capnproto.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-cbor-native.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-cbor-seq.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-cddl.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-cdr.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-cloudevents.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-cobs.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-cose.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-cue.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-data-envelope.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-data-literal.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-edn.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-etch.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-feather.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-flexbuffers.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-gguf.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-hdf5.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-hocon.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-ion-binary.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-ion-text.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-jose.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-json-schema.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-json-seq.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-json5.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-jsonc.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-jsonld.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-jsonrpc-envelope.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-kdl.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-ldif.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-messagepack-native.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-mime-multipart.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-netcdf.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-netstrings.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-nix.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-npy.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-npz.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-nquads.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-ntriples.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-orc.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-parquet.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-proto3-schema.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-rdf-text.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-record-idl.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-rlp.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-ron.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-safetensors.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-sbe.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-schemawire.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-smile.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-ssz.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-sylk.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-thrift-idl.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-thrift-wire.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-turtle.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-ubjson.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-wit-schema.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-xdr.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-xml-schema.md
+  purpose: Data exchange format contract and integration documentation.
+- file: manual/mulib-zarr.md
+  purpose: Data exchange format contract and integration documentation.
+- file: tests/check-binary-exchange-interop.py
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/check-exchange-transcode.py
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/check-schema-directed-wire.py
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/exchange-cxx-consumer.cpp
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/exchange-cxx-implementation.c
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/exchange-headers.c
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/exchange-xmlschema-native-test.c
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/exchange/containers-native.c
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/exchange/containers-oracles.py
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/exchange/containers.c
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/exchange/fixtures-containers.h
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/exchange/run-containers-native.cmake
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/test-data-exchange-envelopes.c
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/test-data-exchange-text.c
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/test-data-literal.c
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/test-exchange-binary-formats.c
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/test-exchange-binary.c
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/test-exchange-core.c
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/test-exchange-idl-fuzz.c
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/test-exchange-idl-json-schema.c
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/test-exchange-idl-record-schemas.c
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.
+- file: tests/test-exchange-schema-wire.c
+  purpose: Focused data exchange regression, compatibility or independent interoperability fixture.

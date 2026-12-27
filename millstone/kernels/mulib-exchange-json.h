@@ -163,10 +163,14 @@ static inline mulib_ex_status mulib_ex_json_write_node_(mulib_ex_json_out_ *w,mu
     case MULIB_EX_BOOL:return mulib_ex_json_emit_(w,node->u?"true":"false",node->u?4:5);
     case MULIB_EX_NUMBER:return mulib_ex_json_emit_(w,node->data,node->size);
     case MULIB_EX_TEXT:return mulib_ex_json_quote_(w,node->data,node->size);
-    case MULIB_EX_I64:case MULIB_EX_U64:case MULIB_EX_DECIMAL:
+    case MULIB_EX_I64:case MULIB_EX_U64:case MULIB_EX_NEGINT:case MULIB_EX_DECIMAL:
         w->loss|=MULIB_EX_LOSS_TYPE;
         if(node->kind==MULIB_EX_I64)len=snprintf(num,sizeof num,"%" PRId64,node->i);
         else if(node->kind==MULIB_EX_U64)len=snprintf(num,sizeof num,"%" PRIu64,node->u);
+        else if(node->kind==MULIB_EX_NEGINT) {
+            if(node->u==UINT64_MAX) return mulib_ex_json_emit_(w,"-18446744073709551616",21);
+            len=snprintf(num,sizeof num,"-%" PRIu64,node->u+1);
+        }
         else len=snprintf(num,sizeof num,"%" PRId64 "e%" PRId32,node->i,node->aux);
         if(len<0||(size_t)len>=sizeof num)return MULIB_EX_PROVIDER;
         return mulib_ex_json_emit_(w,num,(size_t)len);

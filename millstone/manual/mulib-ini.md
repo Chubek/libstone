@@ -93,6 +93,12 @@ extern "C"
   int mulib_ini_parse (const char *source, mulib_ini_callback callback,
                        void *user);
 
+  /** Serialize one independent entry (including section heading). Rejects
+   * line breaks, trimmed boundary whitespace, and ambiguous section/key.
+   * Caller frees result. Empty section writes an explicit [] heading. */
+  char *mulib_ini_write_entry (const char *section, const char *key,
+                              const char *value);
+
 #ifdef __cplusplus
 }
 #endif

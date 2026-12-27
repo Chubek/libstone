@@ -305,3 +305,31 @@ check-proxy-live: build/proxy-live
 check-binary-toolchain: build/test-binary-toolchain build/mulib-binary-toolchain
 	./build/test-binary-toolchain
 	./build/mulib-binary-toolchain
+
+# Focused exchange-format gate; independent of the full monorepo build.
+EXCHANGE_TESTS = build/test-exchange-core build/test-exchange-binary \
+  build/test-exchange-binary-formats build/test-exchange-schema-wire \
+  build/test-exchange-idl-json-schema build/test-exchange-idl-record-schemas \
+  build/test-exchange-idl-fuzz build/test-data-literal \
+  build/test-data-exchange-text build/test-data-exchange-envelopes build/exchange-containers
+.PHONY: check-exchange check-exchange-xml check-exchange-openssl check-exchange-containers-native
+check-exchange: $(EXCHANGE_TESTS) build/mulib-data-exchange build/exchange-cxx-consumer
+	@set -eu; for t in $^; do ./$$t; done
+	$(CC) $(CPPFLAGS) $(CFLAGS) -fsyntax-only tests/exchange-headers.c
+	$(CXX) $(CPPFLAGS) -std=c++17 -Wall -Wextra -Wpedantic -Werror -x c++ -fsyntax-only tests/exchange-headers.c
+build/exchange-containers: tests/exchange/containers.c $(HEADERS) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LDLIBS) -o $@
+build/exchange-cxx-implementation.o: tests/exchange-cxx-implementation.c $(HEADERS) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+build/exchange-cxx-consumer: tests/exchange-cxx-consumer.cpp build/exchange-cxx-implementation.o $(HEADERS) | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 -Wall -Wextra -Wpedantic -Werror $(filter %.cpp %.o,$^) $(LDLIBS) -o $@
+check-exchange-xml: | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $$(pkg-config --cflags libxml-2.0) tests/exchange-xmlschema-native-test.c $$(pkg-config --libs libxml-2.0) -o build/exchange-xmlschema-native-test
+	./build/exchange-xmlschema-native-test
+check-exchange-openssl: | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DMULIB_TEST_COSE_OPENSSL $$(pkg-config --cflags openssl) tests/test-data-exchange-envelopes.c $$(pkg-config --libs openssl) $(LDLIBS) -o build/exchange-envelope-openssl
+	./build/exchange-envelope-openssl
+EXCHANGE_HDF5_PC ?= $(shell pkg-config --exists hdf5 && echo hdf5 || echo hdf5-serial)
+check-exchange-containers-native: | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $$(pkg-config --cflags $(EXCHANGE_HDF5_PC) netcdf) tests/exchange/containers-native.c $$(pkg-config --libs $(EXCHANGE_HDF5_PC) netcdf) $(LDLIBS) -o build/exchange-containers-native
+	@set -eu; d=$$(mktemp -d); trap 'rm -rf "$$d"' EXIT HUP INT TERM; ./build/exchange-containers-native "$$d"

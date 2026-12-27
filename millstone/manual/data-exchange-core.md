@@ -105,7 +105,7 @@ layers.
 
 | ID | Input/model | Output limits |
 |---|---|---|
-| json-exact | Strict UTF-8 JSON, exact numbers, duplicate ordered keys, decoded Unicode escapes incl. surrogate pairs | Null, bool, text, NUMBER, arrays and text-key maps; I64/U64/DECIMAL convertible without rounding only with TYPE loss allowed. Nonfinite, binary floats, bytes, refs, extensions, records and nontext keys explicitly unsupported. |
+| json-exact | Strict UTF-8 JSON, exact numbers, duplicate ordered keys, decoded Unicode escapes incl. surrogate pairs | Null, bool, text, NUMBER, arrays and text-key maps; I64/U64/NEGINT/DECIMAL convertible without rounding only with TYPE loss allowed. Nonfinite, binary floats, bytes, refs, extensions, records and nontext keys explicitly unsupported. |
 | cbor-native | Definite/indefinite strings/collections, all unsigned/negative ranges, tags, simple codes, raw half/single/double bits; uses native RFC 8949 reader | Definite/minimal heads, ordered maps, same float bits, exact integral NUMBER conversion subject to TYPE loss; CBOR tags preserved. Node kinds not naturally expressible are rejected. |
 | messagepack-native | Native bytes/text, arrays/maps, full wire integer range, raw float32/64, extension byte+payload | Minimal-sized integer/container heads, opaque extension payloads; tags, half floats, negative integers below INT64_MIN and nonintegral NUMBER unsupported. |
 

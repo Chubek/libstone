@@ -76,6 +76,10 @@ set(MULIB_EVDEV_LIVE_DEVICE "" CACHE STRING "Opt-in /dev-relative input device f
 option(MULIB_STRICT_WARNINGS "Treat warnings in MuLIB tests/examples as errors" ON)
 option(MULIB_SANITIZERS "Run MuLIB tests/examples with address and UB sanitizers" OFF)
 option(MULIB_BUILD_FUZZER "Build the Clang libFuzzer hostile-input target" OFF)
+option(MULIB_BUILD_EXCHANGE_XML_TESTS "Build native libxml2 exchange-schema tests" OFF)
+option(MULIB_BUILD_EXCHANGE_OPENSSL_TESTS "Test COSE signed messages with OpenSSL Ed25519" OFF)
+option(MULIB_BUILD_EXCHANGE_CONTAINER_NATIVE_TESTS "Test optional HDF5 and NetCDF C adapters" OFF)
+
 
 # Flags belong to our executables, not to downstream users of the INTERFACE target.
 function(mulib_test_executable target)
@@ -470,6 +474,39 @@ if(MULIB_BUILD_TESTS)
   mulib_test_executable(mulib_mcp_broadcast_example)
   mulib_register_test(mulib_mcp_broadcast_example)
 
+  # Optional standards backends never become dependencies of default kernels.
+  if(MULIB_BUILD_EXCHANGE_XML_TESTS)
+    find_package(LibXml2 REQUIRED)
+    add_executable(mulib_exchange_xmlschema_native tests/exchange-xmlschema-native-test.c)
+    mulib_test_executable(mulib_exchange_xmlschema_native)
+    target_link_libraries(mulib_exchange_xmlschema_native PRIVATE LibXml2::LibXml2)
+    mulib_register_test(mulib_exchange_xmlschema_native)
+  endif()
+  if(MULIB_BUILD_EXCHANGE_OPENSSL_TESTS)
+    find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+  endif()
+  if(MULIB_BUILD_EXCHANGE_CONTAINER_NATIVE_TESTS)
+    find_package(PkgConfig REQUIRED)
+    pkg_search_module(MULIB_EXCHANGE_HDF5 REQUIRED IMPORTED_TARGET hdf5 hdf5-serial)
+    pkg_check_modules(MULIB_EXCHANGE_NETCDF REQUIRED IMPORTED_TARGET netcdf)
+    add_executable(mulib_exchange_containers_native tests/exchange/containers-native.c)
+    mulib_test_executable(mulib_exchange_containers_native)
+    target_link_libraries(mulib_exchange_containers_native PRIVATE PkgConfig::MULIB_EXCHANGE_HDF5 PkgConfig::MULIB_EXCHANGE_NETCDF)
+    add_test(NAME mulib_exchange_containers_native COMMAND ${CMAKE_COMMAND}
+      "-DEXE=$<TARGET_FILE:mulib_exchange_containers_native>"
+      "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/test-work/mulib_exchange_containers_native"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/exchange/run-containers-native.cmake")
+  endif()
+
+  add_executable(mulib_data_exchange_example examples/mulib-data-exchange.c)
+  mulib_test_executable(mulib_data_exchange_example)
+  mulib_register_test(mulib_data_exchange_example)
+  add_executable(mulib_exchange_containers tests/exchange/containers.c)
+  mulib_test_executable(mulib_exchange_containers)
+  mulib_register_test(mulib_exchange_containers)
+  add_executable(mulib_exchange_headers tests/exchange-headers.c)
+  mulib_test_executable(mulib_exchange_headers)
+  mulib_register_test(mulib_exchange_headers)
   file(GLOB focused_tests CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/media-*-test.c")
@@ -519,6 +556,10 @@ if(MULIB_BUILD_TESTS)
     endif()
     add_executable("mulib_${test_name}" "${source_file}")
     mulib_test_executable("mulib_${test_name}")
+    if(test_name STREQUAL "test-data-exchange-envelopes" AND MULIB_BUILD_EXCHANGE_OPENSSL_TESTS)
+      target_compile_definitions("mulib_${test_name}" PRIVATE MULIB_TEST_COSE_OPENSSL)
+      target_link_libraries("mulib_${test_name}" PRIVATE OpenSSL::Crypto)
+    endif()
     if(test_name STREQUAL "test-elvi-script")
       add_dependencies("mulib_${test_name}" mulib_elvi_script_receiver)
     endif()
@@ -606,6 +647,10 @@ if(MULIB_BUILD_TESTS)
   check_language(CXX)
   if(CMAKE_CXX_COMPILER)
     enable_language(CXX)
+    add_executable(mulib_exchange_cpp tests/exchange-cxx-implementation.c tests/exchange-cxx-consumer.cpp)
+    set_target_properties(mulib_exchange_cpp PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+    mulib_test_executable(mulib_exchange_cpp)
+    mulib_register_test(mulib_exchange_cpp)
     add_executable(mulib_device_kernels_cpp tests/device-kernels/implementation.c
       tests/device-kernels/consumer.cpp)
     set_target_properties(mulib_device_kernels_cpp PROPERTIES

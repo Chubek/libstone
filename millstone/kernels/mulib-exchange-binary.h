@@ -147,6 +147,10 @@ static inline mulib_ex_status mulib_ex_bin_write_node_(mulib_ex_bin_out_ *w,muli
     case MULIB_EX_NULL:return mulib_ex_bin_head_(w,w->mp?0xc0:0xf6,0,0);
     case MULIB_EX_BOOL:return mulib_ex_bin_head_(w,(w->mp?0xc2:0xf4)+(unsigned)u,0,0);
     case MULIB_EX_NUMBER:
+        if(!w->mp&&n->size==21&&!memcmp(n->data,"-18446744073709551616",21)) {
+            w->loss|=MULIB_EX_LOSS_TYPE;
+            return mulib_ex_bin_cbor_head_(w,1,UINT64_MAX);
+        }
         if(!mulib_ex_bin_lexint_(n,&neg,&u))return MULIB_EX_UNSUPPORTED;
         w->loss|=MULIB_EX_LOSS_TYPE;
         if(w->mp) {

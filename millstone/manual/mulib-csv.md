@@ -90,6 +90,10 @@ extern "C"
   int mulib_csv_parse (const char *source, mulib_csv_row_callback callback,
                        void *user);
 
+  /** Allocate one RFC-style CSV row (CRLF-terminated); fields must be NUL
+   * terminated and non-NULL. Caller frees returned string. */
+  char *mulib_csv_write_row (const char *const *fields, size_t count);
+
 #ifdef __cplusplus
 }
 #endif

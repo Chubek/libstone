@@ -46,6 +46,12 @@ int main(void)
     assert(!loss&&len==sizeof mp1&&!memcmp(out,mp1,len));
     assert(!mulib_ex_transcode(msg,json,mp1,sizeof mp1,&o,&o,&a,scratch,sizeof scratch,out,sizeof out,&len,&loss));
     assert(loss==MULIB_EX_LOSS_TYPE&&len==sizeof txt-1&&!memcmp(out,txt,len));
+    {static const unsigned char extreme[]={0x3b,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff};
+     static const char lexeme[]="-18446744073709551616";
+     assert(!mulib_ex_transcode(json,cbor,(const unsigned char *)lexeme,sizeof lexeme-1,&o,&o,&a,scratch,sizeof scratch,out,sizeof out,&len,&loss));
+     assert(loss==MULIB_EX_LOSS_TYPE&&len==sizeof extreme&&!memcmp(out,extreme,len));
+     assert(!mulib_ex_transcode(cbor,json,extreme,sizeof extreme,&o,&o,&a,scratch,sizeof scratch,out,sizeof out,&len,&loss));
+     assert(loss==MULIB_EX_LOSS_TYPE&&len==sizeof lexeme-1&&!memcmp(out,lexeme,len));}
     for(i=0;i<sizeof cb;++i)assert(mulib_ex_decode(cbor,cb,i,&o,&a,&v,&loss)!=0);
     for(i=0;i<sizeof mp;++i)assert(mulib_ex_decode(msg,mp,i,&o,&a,&v,&loss)!=0);
     assert(a.node_count==0&&a.byte_count==0);
