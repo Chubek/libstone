@@ -149,7 +149,19 @@ int sh_define(sh_context *c, const char *d) {
 int sh_register(sh_context *c, sh_hook hook, const char *name, sh_handler fn, void *user) {
     return configure(c, [&] {
         require(inRange(hook, SH_DIRECTIVE, SH_LANGUAGE) && name && *name && fn, "invalid hook");
+        CallbackScope locked(*c);
         c->hooks[{hook, name}] = {fn, user, {}, {}};
+    });
+}
+int sh_load_pragma(sh_context *c, const char *name, const char *path) {
+    return configure(c, [&] {
+        require(name && *name && path && *path, "missing pragma name or library path");
+        CallbackScope locked(*c);
+        auto library = std::make_shared<tdyn::Library>(tdyn::Library::open(path));
+        auto handler = library->symbol<sh_handler>(SH_PRAGMA_SYMBOL);
+        require(handler != nullptr, "null pragma entry point");
+        c->hooks.insert_or_assign({SH_PRAGMA, name},
+                                  Handler{handler, nullptr, {}, {}, std::move(library)});
     });
 }
 int sh_script_hook(sh_context *c, sh_hook hook, const char *name, const char *engine,
@@ -158,6 +170,7 @@ int sh_script_hook(sh_context *c, sh_hook hook, const char *name, const char *en
         require(inRange(hook, SH_DIRECTIVE, SH_SINK) && name && *name && engine && script &&
                     (string_view(engine) == "lua" || string_view(engine) == "tcl"),
                 "invalid script hook");
+        CallbackScope locked(*c);
         c->hooks[{hook, name}] = {nullptr, nullptr, engine, script};
     });
 }

@@ -62,6 +62,13 @@ int sh_fail(sh_context *, const char *);
 int sh_include(sh_context *, const char *directory);
 int sh_define(sh_context *, const char *name_and_value);
 int sh_register(sh_context *, sh_hook, const char *name, sh_handler, void *);
+/* Register a pragma handler from a trusted native library. Export
+ * shiba30_pragma_v1 with the sh_handler signature; its user argument is NULL.
+ * The library remains loaded while its hook is registered. On failure the
+ * existing registration is preserved. */
+#define SH_PRAGMA_SYMBOL "shiba30_pragma_v1"
+int shiba30_pragma_v1(sh_context *, const sh_request *, void *);
+int sh_load_pragma(sh_context *, const char *name, const char *path);
 int sh_add_pass(sh_context *, sh_phase, sh_pass, void *);
 int sh_set_pipeline(sh_context *, const char *mull_source);
 int sh_set_language(sh_context *, const char *name);
@@ -184,6 +191,29 @@ int sh_lua(const char *, const sh_script_data *, sh_write, void *, char *, size_
 int sh_tcl(const char *, const sh_script_data *, sh_write, void *, char *, size_t);
 int sh_script_hook(sh_context *, sh_hook, const char *name, const char *language,
                    const char *script);
+
+/* Callback ABI for shared attribute handlers loaded by the SDK. Arguments
+ * exclude the surrounding parentheses and are NULL when no clause is present.
+ * The spans are half-open byte ranges in the prepared translation or parsed
+ * slice, including its origin. All pointers are borrowed during the callback.
+ * Return one on success, or zero with a NUL-terminated error in the buffer. */
+#define SH_ATTRIBUTE_SYMBOL "shiba30_attribute_v1"
+enum {
+    SH_ATTRIBUTE_STANDARD = 0,
+    SH_ATTRIBUTE_GNU = 1,
+    SH_ATTRIBUTE_MSVC = 2
+};
+typedef struct {
+    uint32_t style;
+    const char *scope, *name, *arguments;
+    size_t arguments_size, begin, end;
+    sh_id node, owner;
+    int pack_expansion;
+} sh_attribute_request_v1;
+typedef int (*sh_attribute_handler_v1)(sh_context *, const sh_attribute_request_v1 *,
+                                      sh_write, void *, char *, size_t);
+int shiba30_attribute_v1(sh_context *, const sh_attribute_request_v1 *,
+                        sh_write, void *, char *, size_t);
 #ifdef __cplusplus
 }
 #endif

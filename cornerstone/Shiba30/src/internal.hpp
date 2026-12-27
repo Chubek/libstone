@@ -60,6 +60,9 @@ inline const char *atx_slot_name(sh_slot slot) {
 struct Atx;
 struct Shard;
 struct ShibaRepairState;
+namespace tourchstone::dynload {
+class Library;
+}
 struct ChildContract {
     string kind, text;
     bool checkText;
@@ -71,6 +74,7 @@ struct Handler {
     sh_handler fn = nullptr;
     void *user = nullptr;
     string language, script;
+    std::shared_ptr<tourchstone::dynload::Library> library{};
 };
 struct sh_context {
     string error, file, original, source, output, payload;

@@ -47,8 +47,8 @@ function(shiba30_add_dynload)
   set(QBFD_BUILD_TESTS OFF)
   set(ARCHBFD_BUILD_TESTS OFF)
   set(ARCHBFD_BUILD_EXAMPLES OFF)
-  if(NOT TARGET qbfd::qbfd AND NOT EXISTS "${shiba30_repo}/yellowstone/qbfd/CMakeLists.txt")
-    # Dynload still uses the header-only qBFD API from before Yellowstone was retired.
+  if(NOT TARGET qbfd::qbfd)
+    # Dynload uses the image and link-symbol API in the archived qBFD headers.
     set(qbfd_headers "${shiba30_repo}/.aux/decomissioned/yellowstone2/qbfd")
     if(NOT EXISTS "${qbfd_headers}/qBFD.hpp")
       message(FATAL_ERROR "Shiba30 needs the bundled qBFD headers or a qbfd::qbfd target")
@@ -81,13 +81,13 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shiba30_pipeli
 configure_file(src/config.hpp.in config.hpp @ONLY)
 
 add_library(shiba30 SHARED
-  src/core.cpp src/parser.cpp src/preprocess.cpp src/tokens.cpp src/pipeline.cpp
+  src/core.cpp src/parser.cpp src/preprocess.cpp src/tokens.cpp src/pipeline.cpp src/attribute.cpp
   src/semantic.cpp src/semantic_types.cpp src/semantic_control.cpp src/semantic_constants.cpp
   src/semantic_flow.cpp src/diagnostics.cpp src/repair.cpp
   src/render.cpp src/events.c src/lshiba30.cpp src/lshiba30pp.cpp src/lua_library.cpp)
 add_library(Shiba30::shiba30 ALIAS shiba30)
 set_target_properties(shiba30 PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-target_include_directories(shiba30 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(shiba30 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" SDK/include)
 # The analyzer consumes Wetstone's header-only CFG algorithms.
 target_include_directories(shiba30 SYSTEM PRIVATE "${shiba30_repo}"
   "${shiba30_repo}/weighstone/include" "${shiba30_repo}/third_party/boost/include")
