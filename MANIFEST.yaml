@@ -842,6 +842,7 @@ subsystems:
   - ArchML .am/.aml validation and C++20 encoder/decoder generation
   - sandstone-as CLI with target, syntax and custom-bank selection
   - SandSLAB machine-near IR with assembly/binary emission and branch fixups
+  - GED profile-driven EDIR runtime with C and C++ embedding SDKs
   - ArchML inline Lua, source macros and a C/C++ extension SDK
   - SWIG 4.0 bindings and Python ISA goldens
   usages:
@@ -869,6 +870,7 @@ subsystems:
   - dsymspec
   - archml
   - sandslab
+  - ged
   - isa
   - bindings
 - id: tourchstone
@@ -1384,6 +1386,40 @@ subsystems:
   docs:
   - limestone/README.md
   - limestone/vmweave/README.md
+- id: sandstone/ged
+  path: sandstone/ged/
+  parent: sandstone
+  summary: Profile-driven Global Encoder/Decoder runtime over EDIR with immutable sessions and extension APIs.
+  tags:
+    scope: component
+    status: functional
+    principle: bytes-are-the-contract
+    kind: library
+    domain: [architecture-specification, binary-tooling]
+  completion:
+    assessment: Core runtime, public C and C++ SDK, source imports, accelerators, streams and checked consumer bridges.
+    evidence:
+    - sandstone/ged/tests/runtime.cpp
+    - sandstone/ged/tests/differential.cpp
+    - sandstone/ged/tests/consumers.cpp
+    gaps:
+    - ISA coverage is bounded by the EDIR profiles and adapter admission.
+    - External providers require explicit trusted registration; no implicit instruction boundary inference.
+    - Object relocation record emission and architecture-specific textual memory normalization remain with consumers.
+  features:
+  - Versioned profile registry, compiled sessions, checked symbolic relocation and transactional streams
+  - Opaque C11 ABI, typed C++20 SDK, provider and architecture extension interfaces
+  - Optional ArchML, SimpleISA and DSymspec import APIs
+  - SandAS, SandSLAB and ObjChain bridges
+  usages:
+  - name: Encode an instruction
+    description: Run the GED CLI against its RV64 example profile.
+    example: ged encode ref:rv64-mini rv64.add 1 2 3
+  depends_on:
+  - novostone/EDIR
+  docs:
+  - sandstone/ged/README.md
+  - sandstone/ged/SDK.md
 - id: sandstone/archml
   path: sandstone/archml/
   parent: sandstone

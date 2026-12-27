@@ -76,3 +76,11 @@ Build with `SANDSTONE_BUILD_ARCHML=ON` (default; uses vendored s7 Scheme).
 ```sh
 ./build/archml/archml --target cpp -o riscv64.hpp archml/stdspec/riscv64.am
 ```
+
+## GED (Global Encoder/Decoder)
+
+The optional [GED runtime](ged/README.md) provides profile-driven instruction
+encoding and decoding over Novostone EDIR 0.2, a versioned C ABI, C++ SDK,
+source import adapters, streaming and verified fixup handoff to SandAS,
+SandSLAB and ObjChain. Enable with `-DSANDSTONE_BUILD_GED=ON` or build the
+standalone `sandstone/ged` CMake project.

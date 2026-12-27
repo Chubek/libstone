@@ -24,6 +24,7 @@ template<class F> auto pointer(ged_error* e,F&& f) noexcept -> decltype(f()){
 template<class F> ged_status status(ged_error* e,F&& f) noexcept {
     error(e,"");try{return f();}catch(const std::length_error& ex){error(e,ex.what());return GED_LIMIT;}
     catch(const std::out_of_range& ex){error(e,ex.what());return GED_NOT_FOUND;}
+    catch(const edir::SerializationError& ex){error(e,ex.what());return GED_BAD_PROFILE;}
     catch(const std::invalid_argument& ex){error(e,ex.what());return GED_INVALID;}
     catch(const std::exception& ex){error(e,ex.what());return GED_ERROR;}
     catch(...){error(e,"unknown GED exception");return GED_ERROR;}
