@@ -1,0 +1,1193 @@
+From 5920828ad30565827188879b8c298a7cc51ca77f Mon Sep 17 00:00:00 2001
+From: Libstone Contributor <libstone-contributor@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 20:05:30 +0200
+Subject: [PATCH 1/9] Add bounded typed exchange model, wire cursors and exact
+ JSON registry
+
+---
+ millstone/kernels/mulib-datawire.h           | 159 ++++++++++++++
+ millstone/kernels/mulib-exchange-canonical.h |  60 ++++++
+ millstone/kernels/mulib-exchange-events.h    |  54 +++++
+ millstone/kernels/mulib-exchange-json.h      | 210 +++++++++++++++++++
+ millstone/kernels/mulib-exchange-registry.h  | 145 +++++++++++++
+ millstone/kernels/mulib-exchange-value.h     | 208 ++++++++++++++++++
+ millstone/manual/data-exchange-core.md       | 178 ++++++++++++++++
+ millstone/tests/test-exchange-core.c         | 103 +++++++++
+ 8 files changed, 1117 insertions(+)
+ create mode 100644 millstone/kernels/mulib-datawire.h
+ create mode 100644 millstone/kernels/mulib-exchange-canonical.h
+ create mode 100644 millstone/kernels/mulib-exchange-events.h
+ create mode 100644 millstone/kernels/mulib-exchange-json.h
+ create mode 100644 millstone/kernels/mulib-exchange-registry.h
+ create mode 100644 millstone/kernels/mulib-exchange-value.h
+ create mode 100644 millstone/manual/data-exchange-core.md
+ create mode 100644 millstone/tests/test-exchange-core.c
+
+diff --git a/millstone/kernels/mulib-datawire.h b/millstone/kernels/mulib-datawire.h
+new file mode 100644
+index 00000000..c70866b9
+--- /dev/null
++++ b/millstone/kernels/mulib-datawire.h
+@@ -0,0 +1,159 @@
++/** @file mulib-datawire.h
++ * @brief Allocation-free, checked exchange-wire cursor, integer, TLV and layout primitives.
++ * C11/C++17; static inline, no implementation switches.
++ */
++#ifndef MULIB_DATAWIRE_H
++#define MULIB_DATAWIRE_H
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++typedef enum mulib_dw_status {
++    MULIB_DW_OK = 0, MULIB_DW_INVALID = -1, MULIB_DW_TRUNCATED = -2,
++    MULIB_DW_OVERFLOW = -3, MULIB_DW_NONCANONICAL = -4,
++    MULIB_DW_SPACE = -5
++} mulib_dw_status;
++typedef struct mulib_dw_slice { const unsigned char *data; size_t size; } mulib_dw_slice;
++typedef struct mulib_dw_reader { const unsigned char *data; size_t size, pos; } mulib_dw_reader;
++typedef struct mulib_dw_writer { unsigned char *data; size_t size, pos; } mulib_dw_writer;
++
++static inline int mulib_dw_reader_valid(const mulib_dw_reader *r)
++{ return r && r->pos <= r->size && (r->data || !r->size); }
++static inline int mulib_dw_writer_valid(const mulib_dw_writer *w)
++{ return w && w->pos <= w->size && (w->data || !w->size); }
++static inline mulib_dw_status mulib_dw_take(mulib_dw_reader *r, size_t n, mulib_dw_slice *out)
++{
++    if (!mulib_dw_reader_valid(r) || !out) return MULIB_DW_INVALID;
++    if (n > r->size-r->pos) return MULIB_DW_TRUNCATED;
++    out->data = r->data ? r->data+r->pos : NULL;
++    out->size = n; r->pos += n; return MULIB_DW_OK;
++}
++static inline mulib_dw_status mulib_dw_put(mulib_dw_writer *w, const void *data, size_t n)
++{
++    if (!mulib_dw_writer_valid(w) || (!data && n)) return MULIB_DW_INVALID;
++    if (n > w->size-w->pos) return MULIB_DW_SPACE;
++    if (n) memmove(w->data+w->pos, data, n);
++    w->pos += n; return MULIB_DW_OK;
++}
++/* Width 1..8, explicit byte order (big_endian=0 for little endian). */
++static inline mulib_dw_status mulib_dw_uint(mulib_dw_reader *r, unsigned width, int big_endian, uint64_t *out)
++{
++    mulib_dw_slice s; uint64_t v=0; unsigned i; mulib_dw_status st;
++    if (!out || !width || width>8) return MULIB_DW_INVALID;
++    st=mulib_dw_take(r,width,&s); if (st) return st;
++    for (i=0;i<width;++i) v |= (uint64_t)s.data[i] << (8*(big_endian?width-1-i:i));
++    *out=v; return MULIB_DW_OK;
++}
++static inline mulib_dw_status mulib_dw_write_uint(mulib_dw_writer *w, unsigned width, int big_endian, uint64_t v)
++{
++    unsigned char b[8]; unsigned i;
++    if (!width || width>8) return MULIB_DW_INVALID;
++    if (width<8 && v>>(8*width)) return MULIB_DW_OVERFLOW;
++    for (i=0;i<width;++i) b[i]=(unsigned char)(v>>(8*(big_endian?width-1-i:i)));
++    return mulib_dw_put(w,b,width);
++}
++static inline size_t mulib_dw_uleb_size(uint64_t v)
++{ size_t n=1; while (v>=128) {v>>=7; ++n;} return n; }
++/* Transactional; minimal=1 rejects padded encodings. */
++static inline mulib_dw_status mulib_dw_uleb(mulib_dw_reader *r, int minimal, uint64_t *out)
++{
++    uint64_t v=0; unsigned i; size_t p; unsigned char c;
++    if (!mulib_dw_reader_valid(r) || !out) return MULIB_DW_INVALID;
++    p=r->pos;
++    for (i=0;i<10;++i) {
++        if (p==r->size) return MULIB_DW_TRUNCATED;
++        c=r->data[p++];
++        if (i==9 && c>1) return MULIB_DW_OVERFLOW;
++        v |= (uint64_t)(c&127) << (7*i);
++        if (!(c&128)) {
++            if (minimal && mulib_dw_uleb_size(v)!=p-r->pos) return MULIB_DW_NONCANONICAL;
++            r->pos=p; *out=v; return MULIB_DW_OK;
++        }
++    }
++    return MULIB_DW_OVERFLOW;
++}
++static inline mulib_dw_status mulib_dw_write_uleb(mulib_dw_writer *w, uint64_t v)
++{
++    unsigned char b[10]; size_t n=0;
++    do { b[n++]=(unsigned char)((v&127)|(v>=128?128:0)); v>>=7; } while(v);
++    return mulib_dw_put(w,b,n);
++}
++static inline uint64_t mulib_dw_zigzag(int64_t v)
++{ return v>=0 ? (uint64_t)v*2 : (uint64_t)(-(v+1))*2+1; }
++static inline int64_t mulib_dw_unzigzag(uint64_t v)
++{ return v&1 ? -(int64_t)(v>>1)-1 : (int64_t)(v>>1); }
++/* Padding relative to cursor start; verify zero bytes when requested. */
++static inline mulib_dw_status mulib_dw_align(mulib_dw_reader *r, size_t alignment, int zero)
++{
++    mulib_dw_reader t; mulib_dw_slice b; mulib_dw_status st; size_t n,i;
++    if (!mulib_dw_reader_valid(r) || !alignment || (alignment&(alignment-1))) return MULIB_DW_INVALID;
++    n=(alignment-(r->pos&(alignment-1)))&(alignment-1); t=*r;
++    st=mulib_dw_take(&t,n,&b); if (st) return st;
++    if (zero) for(i=0;i<n;++i) if(b.data[i]) return MULIB_DW_NONCANONICAL;
++    *r=t; return MULIB_DW_OK;
++}
++static inline mulib_dw_status mulib_dw_write_align(mulib_dw_writer *w, size_t alignment)
++{
++    size_t n;
++    if (!mulib_dw_writer_valid(w) || !alignment || (alignment&(alignment-1))) return MULIB_DW_INVALID;
++    n=(alignment-(w->pos&(alignment-1)))&(alignment-1);
++    if(n>w->size-w->pos) return MULIB_DW_SPACE;
++    if(n) memset(w->data+w->pos,0,n);
++    w->pos+=n; return MULIB_DW_OK;
++}
++/* Generic TLV profile: unsigned LEB128 tag, unsigned LEB128 length, payload.
++ * This is a building block, not ASN.1 BER/Protobuf/etc. */
++typedef struct mulib_dw_tlv { uint64_t tag; mulib_dw_slice value; } mulib_dw_tlv;
++static inline mulib_dw_status mulib_dw_read_tlv(mulib_dw_reader *r, int minimal, size_t max_value, mulib_dw_tlv *out)
++{
++    mulib_dw_reader t; mulib_dw_tlv x; uint64_t length; mulib_dw_status st;
++    if (!mulib_dw_reader_valid(r) || !out) return MULIB_DW_INVALID;
++    t=*r; st=mulib_dw_uleb(&t,minimal,&x.tag); if(st) return st;
++    st=mulib_dw_uleb(&t,minimal,&length); if(st) return st;
++    if(length>max_value || length>SIZE_MAX) return MULIB_DW_OVERFLOW;
++    st=mulib_dw_take(&t,(size_t)length,&x.value); if(st) return st;
++    *out=x; *r=t; return MULIB_DW_OK;
++}
++static inline mulib_dw_status mulib_dw_write_tlv(mulib_dw_writer *w, uint64_t tag, mulib_dw_slice s)
++{
++    size_t hn;
++    if(!mulib_dw_writer_valid(w) || (!s.data && s.size)) return MULIB_DW_INVALID;
++    hn=mulib_dw_uleb_size(tag)+mulib_dw_uleb_size((uint64_t)s.size);
++    if(hn>w->size-w->pos || s.size>w->size-w->pos-hn) return MULIB_DW_SPACE;
++    /* Move payload first, so an input overlapping the output is valid. */
++    if(s.size) memmove(w->data+w->pos+hn,s.data,s.size);
++    (void)mulib_dw_write_uleb(w,tag);
++    (void)mulib_dw_write_uleb(w,(uint64_t)s.size);
++    w->pos+=s.size; return MULIB_DW_OK;
++}
++/* Offset table: n+1 monotonic offsets into a bounded payload. */
++static inline mulib_dw_status mulib_dw_offsets(const uint64_t *offsets, size_t count, size_t bytes, int full)
++{
++    size_t i;
++    if(!offsets || !count) return MULIB_DW_INVALID;
++    if(full && (offsets[0]!=0 || offsets[count-1]!=bytes)) return MULIB_DW_NONCANONICAL;
++    for(i=0;i<count;++i) if(offsets[i]>bytes || (i && offsets[i]<offsets[i-1])) return MULIB_DW_INVALID;
++    return MULIB_DW_OK;
++}
++/* Arrow-style bit numbering (LSB first); a NULL bitmap is not implicit validity. */
++static inline mulib_dw_status mulib_dw_bit(const unsigned char *b, size_t length, size_t index, int *out)
++{
++    if (!out || (!b && length)) return MULIB_DW_INVALID;
++    if (index/8>=length) return MULIB_DW_TRUNCATED;
++    *out=(b[index/8]>>(index%8))&1; return MULIB_DW_OK;
++}
++static inline mulib_dw_status mulib_dw_set_bit(unsigned char *b, size_t length, size_t index, int value)
++{
++    unsigned char mask;
++    if ((!b && length) || (value!=0 && value!=1)) return MULIB_DW_INVALID;
++    if (index/8>=length) return MULIB_DW_SPACE;
++    mask=(unsigned char)(1u<<(index%8));
++    b[index/8]=(unsigned char)(value ? (b[index/8]|mask):(b[index/8]&~mask)); return MULIB_DW_OK;
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-exchange-canonical.h b/millstone/kernels/mulib-exchange-canonical.h
+new file mode 100644
+index 00000000..5309c08c
+--- /dev/null
++++ b/millstone/kernels/mulib-exchange-canonical.h
+@@ -0,0 +1,60 @@
++/** @file mulib-exchange-canonical.h
++ * @brief Deterministic ordered typed-tape fingerprint and canonical byte emitter.
++ * Internal identity profile, not RFC 8785, ASN.1 DER, or deterministic CBOR.
++ * Static inline C11/C++17; SHA-256 needs MULIB_IMPL_SHA; validation needs MULIB_IMPL_UTF8.
++ */
++#ifndef MULIB_EXCHANGE_CANONICAL_H
++#define MULIB_EXCHANGE_CANONICAL_H
++#include "mulib-exchange-value.h"
++#include "mulib-sha.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef int (*mulib_ex_canonical_sink)(void *user,const unsigned char *bytes,size_t n);
++static inline void mulib_ex_canonical_u64_(unsigned char *p,uint64_t v)
++{ unsigned j;for(j=0;j<8;++j)p[j]=(unsigned char)(v>>(56-8*j)); }
++/* Length-prefixed domain marker, count, then type+child count+payload length+
++ * numeric members+payload. Ordered representations preserve map duplicates,
++ * graph reference IDs, float bit patterns, and exact decimal spelling. */
++static inline mulib_ex_status mulib_ex_canonical_emit(mulib_ex_view v,const mulib_ex_limits *l,
++    mulib_ex_canonical_sink sink,void *user)
++{
++    static const unsigned char marker[]="MuLIB/Exchange/Ordered/1";
++    unsigned char b[37]; size_t j,total=sizeof marker+8; mulib_ex_status st;
++    if(!sink)return MULIB_EX_INVALID;
++    st=mulib_ex_validate(v,l,NULL);if(st)return st;
++    if(total>l->max_wire)return MULIB_EX_LIMIT;
++    for(j=0;j<v.count;++j) {
++        if(sizeof b>l->max_wire-total||v.nodes[j].size>l->max_wire-total-sizeof b)return MULIB_EX_LIMIT;
++        total+=sizeof b+v.nodes[j].size;
++    }
++    if(!sink(user,marker,sizeof marker))return MULIB_EX_PROVIDER;
++    mulib_ex_canonical_u64_(b,(uint64_t)v.count);if(!sink(user,b,8))return MULIB_EX_PROVIDER;
++    for(j=0;j<v.count;++j) {
++        const mulib_ex_node *n=v.nodes+j;unsigned k;
++        b[0]=(unsigned char)n->kind;
++        mulib_ex_canonical_u64_(b+1,(uint64_t)n->children);
++        mulib_ex_canonical_u64_(b+9,(uint64_t)n->size);
++        mulib_ex_canonical_u64_(b+17,n->u);
++        mulib_ex_canonical_u64_(b+25,(uint64_t)n->i);
++        for(k=0;k<4;++k)b[33+k]=(unsigned char)((uint32_t)n->aux>>(24-8*k));
++        if(!sink(user,b,sizeof b)||(n->size&&!sink(user,n->data,n->size)))return MULIB_EX_PROVIDER;
++    }
++    return MULIB_EX_OK;
++}
++static inline int mulib_ex_canonical_hash_sink_(void *u,const unsigned char *p,size_t n)
++{ return mulib_sha_update((mulib_sha_ctx *)u,p,n); }
++/* Hash is an identity/integrity primitive, not authentication. */
++static inline mulib_ex_status mulib_ex_fingerprint(mulib_ex_view v,const mulib_ex_limits *l,unsigned char out[32])
++{
++    mulib_sha_ctx sha;unsigned char result[32];mulib_ex_status st;
++    if(!out)return MULIB_EX_INVALID;
++    if(!mulib_sha_init(&sha,MULIB_SHA256))return MULIB_EX_PROVIDER;
++    st=mulib_ex_canonical_emit(v,l,mulib_ex_canonical_hash_sink_,&sha);if(st)return st;
++    if(!mulib_sha_final(&sha,result,sizeof result))return MULIB_EX_PROVIDER;
++    memcpy(out,result,sizeof result);return MULIB_EX_OK;
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-exchange-events.h b/millstone/kernels/mulib-exchange-events.h
+new file mode 100644
+index 00000000..36ecb256
+--- /dev/null
++++ b/millstone/kernels/mulib-exchange-events.h
+@@ -0,0 +1,54 @@
++/** @file mulib-exchange-events.h
++ * @brief Allocation-free pull events over a validated exchange tape, including empty containers.
++ */
++#ifndef MULIB_EXCHANGE_EVENTS_H
++#define MULIB_EXCHANGE_EVENTS_H
++#include "mulib-exchange-value.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef enum mulib_ex_event_kind { MULIB_EX_BEGIN, MULIB_EX_SCALAR, MULIB_EX_END } mulib_ex_event_kind;
++typedef struct mulib_ex_event {
++    mulib_ex_event_kind kind; const mulib_ex_node *node; size_t index, depth;
++} mulib_ex_event;
++typedef struct mulib_ex_events {
++    mulib_ex_view input; size_t pos,depth;
++    struct { size_t index,left; } stack[MULIB_EX_MAX_DEPTH];
++} mulib_ex_events;
++static inline int mulib_ex_container_kind(mulib_ex_kind k)
++{
++    return k==MULIB_EX_ARRAY||k==MULIB_EX_MAP||k==MULIB_EX_RECORD||k==MULIB_EX_FIELD||
++        k==MULIB_EX_TAG||k==MULIB_EX_ANCHOR||k==MULIB_EX_ELEMENT||k==MULIB_EX_ATTRIBUTE||
++        k==MULIB_EX_TABLE||k==MULIB_EX_ROW;
++}
++static inline mulib_ex_status mulib_ex_events_init(mulib_ex_events *r,mulib_ex_view v,const mulib_ex_limits *l)
++{
++    mulib_ex_status st;
++    if(!r)return MULIB_EX_INVALID;
++    st=mulib_ex_validate(v,l,NULL);if(st)return st;
++    r->input=v;r->pos=r->depth=0;return MULIB_EX_OK;
++}
++/* 1 event, 0 end, -1 invalid state. Tape must be immutable for the iterator lifetime. */
++static inline int mulib_ex_events_next(mulib_ex_events *r,mulib_ex_event *e)
++{
++    size_t i;
++    if(!r||!e||!r->input.nodes||r->pos>r->input.count||r->depth>MULIB_EX_MAX_DEPTH) return -1;
++    if(r->depth && !r->stack[r->depth-1].left) {
++        i=r->stack[r->depth-1].index;
++        if(i>=r->input.count)return -1;
++        --r->depth;e->kind=MULIB_EX_END;e->index=i;e->node=r->input.nodes+i;e->depth=r->depth;return 1;
++    }
++    if(r->pos==r->input.count) return r->depth?-1:0;
++    i=r->pos;
++    if(mulib_ex_container_kind(r->input.nodes[i].kind)&&r->depth==MULIB_EX_MAX_DEPTH)return -1;
++    if(r->depth)--r->stack[r->depth-1].left;
++    ++r->pos;e->index=i;e->node=r->input.nodes+i;e->depth=r->depth;
++    if(mulib_ex_container_kind(e->node->kind)) {
++        e->kind=MULIB_EX_BEGIN;r->stack[r->depth].index=i;r->stack[r->depth].left=e->node->children;++r->depth;
++    } else e->kind=MULIB_EX_SCALAR;
++    return 1;
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-exchange-json.h b/millstone/kernels/mulib-exchange-json.h
+new file mode 100644
+index 00000000..1473d4af
+--- /dev/null
++++ b/millstone/kernels/mulib-exchange-json.h
+@@ -0,0 +1,210 @@
++/** @file mulib-exchange-json.h
++ * @brief Strict, ordered JSON codec preserving number lexemes and duplicate members.
++ * Unlike a double-only DOM, no decimal precision or key order is discarded.
++ * C11/C++17; static inline plus MULIB_IMPL_UTF8 in one translation unit.
++ */
++#ifndef MULIB_EXCHANGE_JSON_H
++#define MULIB_EXCHANGE_JSON_H
++#include <inttypes.h>
++#include <stdio.h>
++#include "mulib-exchange-registry.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef struct mulib_ex_json_parser_ {
++    const unsigned char *p; size_t n,pos,base_nodes,base_bytes;
++    const mulib_ex_options *o;
++    mulib_ex_arena *a;
++} mulib_ex_json_parser_;
++static inline void mulib_ex_json_ws_(mulib_ex_json_parser_ *p)
++{
++    while(p->pos<p->n) {
++        unsigned char c=p->p[p->pos];
++        if(c!=' '&&c!='\t'&&c!='\r'&&c!='\n') break;
++        ++p->pos;
++    }
++}
++static inline int mulib_ex_json_ch_(mulib_ex_json_parser_ *p,unsigned char c)
++{ mulib_ex_json_ws_(p); if(p->pos==p->n||p->p[p->pos]!=c) return 0; ++p->pos; return 1; }
++static inline mulib_ex_status mulib_ex_json_push_(mulib_ex_json_parser_ *p,mulib_ex_node n)
++{
++    if(p->a->node_count-p->base_nodes>=p->o->limits.max_nodes ||
++       n.size>p->o->limits.max_bytes-(p->a->byte_count-p->base_bytes)) return MULIB_EX_LIMIT;
++    return mulib_ex_push(p->a,n);
++}
++static inline int mulib_ex_json_u4_(mulib_ex_json_parser_ *p,uint32_t *out)
++{
++    uint32_t v=0; unsigned j,c;
++    if(p->n-p->pos<4) return 0;
++    for(j=0;j<4;++j) {
++        c=p->p[p->pos++];
++        if(c>='0'&&c<='9') c-='0';
++        else if(c>='a'&&c<='f') c=c-'a'+10;
++        else if(c>='A'&&c<='F') c=c-'A'+10;
++        else return 0;
++        v=(v<<4)|c;
++    }
++    *out=v; return 1;
++}
++static inline mulib_ex_status mulib_ex_json_string_(mulib_ex_json_parser_ *p)
++{
++    mulib_ex_node node; size_t begin=p->a->byte_count,used=0,n; unsigned char c,b[4]; uint32_t cp,lo;
++    memset(&node,0,sizeof node); node.kind=MULIB_EX_TEXT;
++    if(!mulib_ex_json_ch_(p,'"')) return MULIB_EX_SYNTAX;
++    while(p->pos<p->n) {
++        c=p->p[p->pos++]; n=1; b[0]=c;
++        if(c=='"') {
++            node.data=used?p->a->bytes+begin:NULL; node.size=used;
++            if(used&&!mulib_utf8_validate(node.data,used)) return MULIB_EX_SYNTAX;
++            return mulib_ex_json_push_(p,node);
++        }
++        if(c<32) return MULIB_EX_SYNTAX;
++        if(c=='\\') {
++            if(p->pos==p->n) return MULIB_EX_SYNTAX;
++            c=p->p[p->pos++];
++            switch(c) {
++            case '"':case '\\':case '/': b[0]=c;break;
++            case 'b':b[0]='\b';break; case 'f':b[0]='\f';break;
++            case 'n':b[0]='\n';break; case 'r':b[0]='\r';break; case 't':b[0]='\t';break;
++            case 'u':
++                if(!mulib_ex_json_u4_(p,&cp)) return MULIB_EX_SYNTAX;
++                if(cp>=0xd800&&cp<=0xdbff) {
++                    if(p->n-p->pos<2||p->p[p->pos]!='\\'||p->p[p->pos+1]!='u') return MULIB_EX_SYNTAX;
++                    p->pos+=2;
++                    if(!mulib_ex_json_u4_(p,&lo)||lo<0xdc00||lo>0xdfff) return MULIB_EX_SYNTAX;
++                    cp=0x10000+((cp-0xd800)<<10)+(lo-0xdc00);
++                } else if(cp>=0xdc00&&cp<=0xdfff) return MULIB_EX_SYNTAX;
++                n=mulib_utf8_encode(cp,b,sizeof b); if(!n) return MULIB_EX_SYNTAX; break;
++            default:return MULIB_EX_SYNTAX;
++            }
++        }
++        if(n>p->a->byte_cap-begin-used||n>p->o->limits.max_bytes-(begin-p->base_bytes)-used) return MULIB_EX_LIMIT;
++        memcpy(p->a->bytes+begin+used,b,n); used+=n;
++    }
++    return MULIB_EX_SYNTAX;
++}
++static inline mulib_ex_status mulib_ex_json_value_(mulib_ex_json_parser_ *p,size_t depth)
++{
++    mulib_ex_node node; mulib_ex_status st; size_t index,start,children=0; unsigned char c,end;
++    if(depth>=p->o->limits.max_depth) return MULIB_EX_LIMIT;
++    mulib_ex_json_ws_(p); if(p->pos==p->n) return MULIB_EX_SYNTAX;
++    c=p->p[p->pos]; memset(&node,0,sizeof node);
++    if(c=='"') return mulib_ex_json_string_(p);
++    if(c=='['||c=='{') {
++        end=(unsigned char)(c=='['?']':'}'); ++p->pos; index=p->a->node_count;
++        node.kind=c=='['?MULIB_EX_ARRAY:MULIB_EX_MAP;
++        st=mulib_ex_json_push_(p,node); if(st) return st;
++        if(!mulib_ex_json_ch_(p,end)) for(;;) {
++            if(c=='{') {
++                if(depth+1>=p->o->limits.max_depth) return MULIB_EX_LIMIT;
++                st=mulib_ex_json_string_(p);if(st) return st;++children;
++                if(!mulib_ex_json_ch_(p,':')) return MULIB_EX_SYNTAX;
++            }
++            st=mulib_ex_json_value_(p,depth+1);if(st) return st;++children;
++            if(mulib_ex_json_ch_(p,end)) break;
++            if(!mulib_ex_json_ch_(p,',')) return MULIB_EX_SYNTAX;
++        }
++        p->a->nodes[index].children=children; return MULIB_EX_OK;
++    }
++    if(c=='n'||c=='t'||c=='f') {
++        const char *s=c=='n'?"null":c=='t'?"true":"false"; size_t len=strlen(s);
++        if(len>p->n-p->pos||memcmp(p->p+p->pos,s,len)) return MULIB_EX_SYNTAX;
++        p->pos+=len; node.kind=c=='n'?MULIB_EX_NULL:MULIB_EX_BOOL; node.u=(c=='t');
++    } else {
++        start=p->pos;
++        while(p->pos<p->n) {
++            unsigned char x=p->p[p->pos];
++            if(!mulib_ex_digit(x)&&x!='.'&&x!='-'&&x!='+'&&x!='e'&&x!='E') break;
++            ++p->pos;
++        }
++        node.kind=MULIB_EX_NUMBER; node.data=p->p+start;node.size=p->pos-start;
++        if(!mulib_ex_number_valid(node.data,node.size)) return MULIB_EX_SYNTAX;
++    }
++    return mulib_ex_json_push_(p,node);
++}
++static inline mulib_ex_status mulib_ex_json_read(void *user,const unsigned char *p,size_t n,
++    const mulib_ex_options *o,mulib_ex_arena *a,unsigned *loss)
++{
++    mulib_ex_arena t; mulib_ex_view v; mulib_ex_json_parser_ parser; mulib_ex_status st; (void)user;
++    if(!mulib_ex_arena_valid(a)||!mulib_ex_options_valid(o)||(!p&&n)||!loss) return MULIB_EX_INVALID;
++    if(n>o->limits.max_wire||n>o->limits.max_work) return MULIB_EX_LIMIT;
++    t=*a; parser.p=p;parser.n=n;parser.pos=0;parser.base_nodes=t.node_count;parser.base_bytes=t.byte_count;parser.o=o;parser.a=&t;
++    st=mulib_ex_json_value_(&parser,0);if(st) return st;
++    mulib_ex_json_ws_(&parser);if(parser.pos!=n) return MULIB_EX_SYNTAX;
++    v.nodes=t.nodes+a->node_count;v.count=t.node_count-a->node_count;
++    st=mulib_ex_validate(v,&o->limits,NULL);if(st)return st;
++    *a=t; *loss=0; return MULIB_EX_OK;
++}
++typedef struct mulib_ex_json_out_ { unsigned char *p; size_t pos,cap; unsigned loss; } mulib_ex_json_out_;
++static inline mulib_ex_status mulib_ex_json_emit_(mulib_ex_json_out_ *w,const void *p,size_t n)
++{
++    if(n>w->cap-w->pos) return MULIB_EX_LIMIT;
++    if(w->p&&n) memcpy(w->p+w->pos,p,n);
++    w->pos+=n;return MULIB_EX_OK;
++}
++static inline mulib_ex_status mulib_ex_json_quote_(mulib_ex_json_out_ *w,const unsigned char *p,size_t n)
++{
++    size_t j; mulib_ex_status st; static const char hex[]="0123456789abcdef";
++    st=mulib_ex_json_emit_(w,"\"",1);if(st)return st;
++    for(j=0;j<n;++j) {
++        unsigned char c=p[j]; char b[6];
++        if(c=='"'||c=='\\') {b[0]='\\';b[1]=(char)c;st=mulib_ex_json_emit_(w,b,2);}
++        else if(c<32) {b[0]='\\';b[1]='u';b[2]='0';b[3]='0';b[4]=hex[c>>4];b[5]=hex[c&15];st=mulib_ex_json_emit_(w,b,6);}
++        else st=mulib_ex_json_emit_(w,p+j,1);
++        if(st)return st;
++    }
++    return mulib_ex_json_emit_(w,"\"",1);
++}
++static inline mulib_ex_status mulib_ex_json_write_node_(mulib_ex_json_out_ *w,mulib_ex_view v,size_t *index)
++{
++    const mulib_ex_node *node=v.nodes+(*index)++; size_t j; int len; char num[64]; mulib_ex_status st;
++    switch(node->kind) {
++    case MULIB_EX_NULL:return mulib_ex_json_emit_(w,"null",4);
++    case MULIB_EX_BOOL:return mulib_ex_json_emit_(w,node->u?"true":"false",node->u?4:5);
++    case MULIB_EX_NUMBER:return mulib_ex_json_emit_(w,node->data,node->size);
++    case MULIB_EX_TEXT:return mulib_ex_json_quote_(w,node->data,node->size);
++    case MULIB_EX_I64:case MULIB_EX_U64:case MULIB_EX_DECIMAL:
++        w->loss|=MULIB_EX_LOSS_TYPE;
++        if(node->kind==MULIB_EX_I64)len=snprintf(num,sizeof num,"%" PRId64,node->i);
++        else if(node->kind==MULIB_EX_U64)len=snprintf(num,sizeof num,"%" PRIu64,node->u);
++        else len=snprintf(num,sizeof num,"%" PRId64 "e%" PRId32,node->i,node->aux);
++        if(len<0||(size_t)len>=sizeof num)return MULIB_EX_PROVIDER;
++        return mulib_ex_json_emit_(w,num,(size_t)len);
++    case MULIB_EX_ARRAY:case MULIB_EX_MAP:
++        st=mulib_ex_json_emit_(w,node->kind==MULIB_EX_MAP?"{":"[",1);if(st)return st;
++        for(j=0;j<node->children;++j) {
++            if(j) {
++                st=mulib_ex_json_emit_(w,node->kind==MULIB_EX_MAP&&j%2?":":",",1);if(st)return st;
++            }
++            if(node->kind==MULIB_EX_MAP&&!(j%2)&&v.nodes[*index].kind!=MULIB_EX_TEXT) return MULIB_EX_UNSUPPORTED;
++            st=mulib_ex_json_write_node_(w,v,index);if(st)return st;
++        }
++        return mulib_ex_json_emit_(w,node->kind==MULIB_EX_MAP?"}":"]",1);
++    default:return MULIB_EX_UNSUPPORTED;
++    }
++}
++/* Preflight then write. Output may not overlap the tape or its slices.
++ * Output is compact and deterministic, NOT JCS/RFC8785 canonical JSON. */
++static inline mulib_ex_status mulib_ex_json_write(void *user,mulib_ex_view v,const mulib_ex_options *o,
++    unsigned char *dst,size_t cap,size_t *written,unsigned *loss)
++{
++    mulib_ex_json_out_ w; size_t index=0; mulib_ex_status st; (void)user;
++    if(!mulib_ex_options_valid(o)||(!dst&&cap)||!written||!loss) return MULIB_EX_INVALID;
++    st=mulib_ex_validate(v,&o->limits,NULL);if(st)return st;
++    w.p=NULL;w.pos=0;w.cap=cap<o->limits.max_wire?cap:o->limits.max_wire;w.loss=0;
++    st=mulib_ex_json_write_node_(&w,v,&index);if(st)return st;
++    if(w.loss&~o->allowed_loss)return MULIB_EX_LOSS;
++    w.p=dst;w.pos=0;index=0;st=mulib_ex_json_write_node_(&w,v,&index);if(st)return st;
++    *written=w.pos;*loss=w.loss;return MULIB_EX_OK;
++}
++static inline const mulib_ex_codec *mulib_ex_json_codec(void)
++{
++    static const mulib_ex_codec c={MULIB_EX_CODEC_ABI,
++        MULIB_EX_CAP_TEXT|MULIB_EX_CAP_DECODE|MULIB_EX_CAP_ENCODE|MULIB_EX_CAP_ORDERED,
++        "json-exact","RFC8259","application/json",NULL,mulib_ex_json_read,mulib_ex_json_write};
++    return &c;
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-exchange-registry.h b/millstone/kernels/mulib-exchange-registry.h
+new file mode 100644
+index 00000000..56d46842
+--- /dev/null
++++ b/millstone/kernels/mulib-exchange-registry.h
+@@ -0,0 +1,145 @@
++/** @file mulib-exchange-registry.h
++ * @brief Versioned codec registry and policy-checked transcode API.
++ * C11/C++17; static inline; trusted caller-registered providers only.
++ */
++#ifndef MULIB_EXCHANGE_REGISTRY_H
++#define MULIB_EXCHANGE_REGISTRY_H
++#include "mulib-exchange-value.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++#define MULIB_EX_CODEC_ABI 1u
++enum {
++    MULIB_EX_CAP_TEXT=1u, MULIB_EX_CAP_BINARY=2u, MULIB_EX_CAP_DECODE=4u,
++    MULIB_EX_CAP_ENCODE=8u, MULIB_EX_CAP_SCHEMA=16u, MULIB_EX_CAP_ORDERED=32u
++};
++enum {
++    MULIB_EX_LOSS_TYPE=1u, MULIB_EX_LOSS_PRECISION=2u, MULIB_EX_LOSS_ORDER=4u,
++    MULIB_EX_LOSS_METADATA=8u, MULIB_EX_LOSS_UNKNOWN=16u, MULIB_EX_LOSS_GRAPH=32u,
++    MULIB_EX_LOSS_LEXICAL=64u, MULIB_EX_LOSS_ALL=127u
++};
++typedef struct mulib_ex_options {
++    mulib_ex_limits limits;
++    unsigned allowed_loss;
++    const void *schema;  /* provider-defined immutable schema; NULL means none */
++} mulib_ex_options;
++static inline mulib_ex_options mulib_ex_default_options(void)
++{
++    mulib_ex_options o; o.limits=mulib_ex_default_limits(); o.allowed_loss=0; o.schema=NULL; return o;
++}
++typedef mulib_ex_status (*mulib_ex_decode_fn)(void *user, const unsigned char *p, size_t n,
++    const mulib_ex_options *o, mulib_ex_arena *a, unsigned *loss);
++typedef mulib_ex_status (*mulib_ex_encode_fn)(void *user, mulib_ex_view v, const mulib_ex_options *o,
++    unsigned char *dst, size_t cap, size_t *written, unsigned *loss);
++typedef struct mulib_ex_codec {
++    unsigned abi, capabilities;
++    const char *id, *version, *media_type;
++    void *user;
++    mulib_ex_decode_fn decode;
++    mulib_ex_encode_fn encode;
++} mulib_ex_codec;
++typedef struct mulib_ex_registry {
++    const mulib_ex_codec **entries;
++    size_t count,capacity;
++} mulib_ex_registry;
++static inline int mulib_ex_codec_valid(const mulib_ex_codec *c)
++{
++    const unsigned known=MULIB_EX_CAP_TEXT|MULIB_EX_CAP_BINARY|MULIB_EX_CAP_DECODE|MULIB_EX_CAP_ENCODE|
++                         MULIB_EX_CAP_SCHEMA|MULIB_EX_CAP_ORDERED;
++    return c && c->abi==MULIB_EX_CODEC_ABI && c->id && *c->id && c->version && *c->version &&
++        c->media_type && *c->media_type && !(c->capabilities&~known) &&
++        ((c->capabilities&MULIB_EX_CAP_TEXT)!=0 || (c->capabilities&MULIB_EX_CAP_BINARY)!=0) &&
++        (c->decode!=NULL)==((c->capabilities&MULIB_EX_CAP_DECODE)!=0) &&
++        (c->encode!=NULL)==((c->capabilities&MULIB_EX_CAP_ENCODE)!=0) && (c->decode||c->encode);
++}
++static inline int mulib_ex_registry_valid(const mulib_ex_registry *r)
++{ return r && r->count<=r->capacity && (r->entries || !r->capacity); }
++static inline const mulib_ex_codec *mulib_ex_find(const mulib_ex_registry *r,const char *id)
++{
++    size_t i;
++    if(!mulib_ex_registry_valid(r)||!id) return NULL;
++    for(i=0;i<r->count;++i) if(!strcmp(r->entries[i]->id,id)) return r->entries[i];
++    return NULL;
++}
++static inline mulib_ex_status mulib_ex_register(mulib_ex_registry *r,const mulib_ex_codec *c)
++{
++    if(!mulib_ex_registry_valid(r)||!mulib_ex_codec_valid(c)||mulib_ex_find(r,c->id)) return MULIB_EX_INVALID;
++    if(r->count==r->capacity) return MULIB_EX_LIMIT;
++    r->entries[r->count++]=c; return MULIB_EX_OK;
++}
++static inline mulib_ex_status mulib_ex_unregister(mulib_ex_registry *r,const char *id)
++{
++    size_t i;
++    if(!mulib_ex_registry_valid(r)||!id) return MULIB_EX_INVALID;
++    for(i=0;i<r->count;++i) if(!strcmp(r->entries[i]->id,id)) {
++        memmove(r->entries+i,r->entries+i+1,(r->count-i-1)*sizeof(*r->entries)); --r->count;
++        return MULIB_EX_OK;
++    }
++    return MULIB_EX_NOT_FOUND;
++}
++static inline int mulib_ex_options_valid(const mulib_ex_options *o)
++{ return o && mulib_ex_limits_valid(&o->limits) && !(o->allowed_loss&~MULIB_EX_LOSS_ALL); }
++/* Validate provider-owned result before publishing. Providers must place all
++ * nonempty node slices within the appended region of the caller arena. */
++static inline mulib_ex_status mulib_ex_decode(const mulib_ex_codec *c,const unsigned char *p,size_t n,
++    const mulib_ex_options *o,mulib_ex_arena *a,mulib_ex_view *out,unsigned *loss)
++{
++    mulib_ex_arena t; mulib_ex_view v; unsigned f=0; size_t j;
++    uintptr_t base,ptr; mulib_ex_status st;
++    if(!mulib_ex_codec_valid(c)||!mulib_ex_options_valid(o)||!mulib_ex_arena_valid(a)||!out||(!p&&n)) return MULIB_EX_INVALID;
++    if(!c->decode || ((c->capabilities&MULIB_EX_CAP_SCHEMA) && !o->schema)) return MULIB_EX_UNSUPPORTED;
++    if(n>o->limits.max_wire) return MULIB_EX_LIMIT;
++    t=*a; st=c->decode(c->user,p,n,o,&t,&f); if(st) return st;
++    if(!mulib_ex_arena_valid(&t)||t.nodes!=a->nodes||t.bytes!=a->bytes||
++       t.node_cap!=a->node_cap||t.byte_cap!=a->byte_cap||t.node_count<=a->node_count||t.byte_count<a->byte_count||
++       t.node_count-a->node_count>o->limits.max_nodes || t.byte_count-a->byte_count>o->limits.max_bytes)
++        return MULIB_EX_PROVIDER;
++    if(f&~MULIB_EX_LOSS_ALL) return MULIB_EX_PROVIDER;
++    if(f&~o->allowed_loss) return MULIB_EX_LOSS;
++    v.nodes=t.nodes+a->node_count; v.count=t.node_count-a->node_count;
++    base=(uintptr_t)t.bytes;
++    for(j=0;j<v.count;++j) if(v.nodes[j].size) {
++        ptr=(uintptr_t)v.nodes[j].data;
++        if(!t.bytes||ptr<base||ptr-base<a->byte_count||ptr-base>t.byte_count||
++           v.nodes[j].size>t.byte_count-(size_t)(ptr-base)) return MULIB_EX_PROVIDER;
++    }
++    st=mulib_ex_validate(v,&o->limits,NULL); if(st) return st;
++    *a=t; *out=v; if(loss) *loss=f; return MULIB_EX_OK;
++}
++/* Generic encoder receives a scratch destination. Failed providers may alter
++ * scratch bytes but must not publish a count. No user-visible destination
++ * writes occur until transcode completes. Direct users must stage if needed. */
++static inline mulib_ex_status mulib_ex_encode(const mulib_ex_codec *c,mulib_ex_view v,
++    const mulib_ex_options *o,unsigned char *dst,size_t cap,size_t *written,unsigned *loss)
++{
++    unsigned f=0; size_t n=0; mulib_ex_status st;
++    if(!mulib_ex_codec_valid(c)||!mulib_ex_options_valid(o)||!written||(!dst&&cap)) return MULIB_EX_INVALID;
++    if(!c->encode||((c->capabilities&MULIB_EX_CAP_SCHEMA)&&!o->schema)) return MULIB_EX_UNSUPPORTED;
++    st=mulib_ex_validate(v,&o->limits,NULL); if(st) return st;
++    if(cap>o->limits.max_wire) cap=o->limits.max_wire;
++    st=c->encode(c->user,v,o,dst,cap,&n,&f); if(st) return st;
++    if(n>cap || (f&~MULIB_EX_LOSS_ALL)) return MULIB_EX_PROVIDER;
++    if(f&~o->allowed_loss) return MULIB_EX_LOSS;
++    *written=n; if(loss) *loss=f; return MULIB_EX_OK;
++}
++/* Cross-format transaction: scratch and arena storage must not overlap input
++ * or final output. Caller arena counts remain unchanged on either outcome
++ * (temporary decoded view is not returned), output and report commit together. */
++static inline mulib_ex_status mulib_ex_transcode(const mulib_ex_codec *source,const mulib_ex_codec *target,
++    const unsigned char *p,size_t n,const mulib_ex_options *read_opts,const mulib_ex_options *write_opts,
++    const mulib_ex_arena *workspace,unsigned char *scratch,size_t scratch_cap,
++    unsigned char *dst,size_t cap,size_t *written,unsigned *loss)
++{
++    mulib_ex_arena a; mulib_ex_view v; unsigned fl=0,fr=0; size_t len; mulib_ex_status st;
++    if(!mulib_ex_arena_valid(workspace)||!written||(!scratch&&scratch_cap)||(!dst&&cap)) return MULIB_EX_INVALID;
++    a=*workspace;
++    st=mulib_ex_decode(source,p,n,read_opts,&a,&v,&fl); if(st) return st;
++    st=mulib_ex_encode(target,v,write_opts,scratch,scratch_cap,&len,&fr); if(st) return st;
++    if(len>cap) return MULIB_EX_LIMIT;
++    if(len) memmove(dst,scratch,len);
++    *written=len; if(loss) *loss=fl|fr; return MULIB_EX_OK;
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-exchange-value.h b/millstone/kernels/mulib-exchange-value.h
+new file mode 100644
+index 00000000..e67f626a
+--- /dev/null
++++ b/millstone/kernels/mulib-exchange-value.h
+@@ -0,0 +1,208 @@
++/** @file mulib-exchange-value.h
++ * @brief Typed, bounded, ordered data exchange event tape. No JSON-shaped restrictions.
++ * Static inline C11/C++17. UTF-8 validation needs MULIB_IMPL_UTF8 in one TU.
++ */
++#ifndef MULIB_EXCHANGE_VALUE_H
++#define MULIB_EXCHANGE_VALUE_H
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++#include "mulib-utf8.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef enum mulib_ex_status {
++    MULIB_EX_OK=0, MULIB_EX_INVALID=-1, MULIB_EX_SYNTAX=-2, MULIB_EX_LIMIT=-3,
++    MULIB_EX_UNSUPPORTED=-4, MULIB_EX_LOSS=-5, MULIB_EX_PROVIDER=-6,
++    MULIB_EX_NOT_FOUND=-7
++} mulib_ex_status;
++typedef enum mulib_ex_kind {
++    MULIB_EX_NULL=0, MULIB_EX_MISSING, MULIB_EX_BOOL, MULIB_EX_I64, MULIB_EX_U64,
++    MULIB_EX_F64_BITS, MULIB_EX_NUMBER, MULIB_EX_TEXT, MULIB_EX_BYTES,
++    MULIB_EX_DECIMAL, MULIB_EX_TIMESTAMP, MULIB_EX_UUID,
++    MULIB_EX_ARRAY, MULIB_EX_MAP, MULIB_EX_RECORD, MULIB_EX_FIELD,
++    MULIB_EX_TAG, MULIB_EX_ANCHOR, MULIB_EX_REFERENCE,
++    MULIB_EX_ELEMENT, MULIB_EX_ATTRIBUTE, MULIB_EX_TABLE, MULIB_EX_ROW,
++    MULIB_EX_F16_BITS, MULIB_EX_F32_BITS, MULIB_EX_NEGINT, MULIB_EX_SIMPLE, MULIB_EX_EXTENSION
++} mulib_ex_kind;
++typedef struct mulib_ex_node {
++    mulib_ex_kind kind;
++    size_t children;                 /* immediate children in preorder */
++    const unsigned char *data;        /* length-delimited string, number, name, or bytes */
++    size_t size;
++    uint64_t u;                      /* bool, unsigned, IEEE bits, tag/id, table width */
++    int64_t i;                       /* signed integer, coefficient, Unix seconds */
++    int32_t aux;                      /* decimal exponent or nanoseconds */
++} mulib_ex_node;
++typedef struct mulib_ex_view { const mulib_ex_node *nodes; size_t count; } mulib_ex_view;
++typedef struct mulib_ex_limits {
++    size_t max_nodes, max_bytes, max_depth, max_work, max_wire;
++} mulib_ex_limits;
++#define MULIB_EX_MAX_DEPTH 128u
++static inline mulib_ex_limits mulib_ex_default_limits(void)
++{
++    mulib_ex_limits lim;
++    lim.max_nodes=65536; lim.max_bytes=16u*1024u*1024u; lim.max_depth=64;
++    lim.max_work=4u*1024u*1024u; lim.max_wire=32u*1024u*1024u; return lim;
++}
++static inline int mulib_ex_limits_valid(const mulib_ex_limits *l)
++{ return l && l->max_nodes && l->max_depth && l->max_depth<=MULIB_EX_MAX_DEPTH && l->max_work; }
++static inline int mulib_ex_digit(unsigned char c) { return c>='0' && c<='9'; }
++/* JSON/RFC 8259 numeric lexeme; preserves arbitrary precision, exponent spelling and -0. */
++static inline int mulib_ex_number_valid(const unsigned char *p, size_t n)
++{
++    size_t i=0;
++    if(!p || !n) return 0;
++    if(p[i]=='-') {if(++i==n) return 0;}
++    if(p[i]=='0') ++i;
++    else {
++        if(p[i]<'1' || p[i]>'9') return 0;
++        do {++i;} while(i<n && mulib_ex_digit(p[i]));
++    }
++    if(i<n && p[i]=='.') {
++        if(++i==n || !mulib_ex_digit(p[i])) return 0;
++        do {++i;} while(i<n && mulib_ex_digit(p[i]));
++    }
++    if(i<n && (p[i]=='e'||p[i]=='E')) {
++        if(++i==n) return 0;
++        if(p[i]=='+'||p[i]=='-') {if(++i==n) return 0;}
++        if(!mulib_ex_digit(p[i])) return 0;
++        do {++i;} while(i<n && mulib_ex_digit(p[i]));
++    }
++    return i==n;
++}
++static inline int mulib_ex_text_kind(mulib_ex_kind k)
++{
++    return k==MULIB_EX_TEXT || k==MULIB_EX_FIELD || k==MULIB_EX_ELEMENT || k==MULIB_EX_ATTRIBUTE;
++}
++static inline int mulib_ex_meta_kind(mulib_ex_kind k)
++{ return k==MULIB_EX_FIELD || k==MULIB_EX_ATTRIBUTE || k==MULIB_EX_ROW; }
++/* Shape and payload checks. Unused payload fields must be zero; prevents ambiguous hashing. */
++static inline int mulib_ex_node_valid(const mulib_ex_node *n)
++{
++    int bytes=0, uses_u=0, uses_i=0, uses_aux=0, container=0;
++    if(!n || (!n->data && n->size)) return 0;
++    switch(n->kind) {
++    case MULIB_EX_NULL: case MULIB_EX_MISSING: break;
++    case MULIB_EX_BOOL: if(n->u>1) return 0; uses_u=1; break;
++    case MULIB_EX_F64_BITS: case MULIB_EX_U64: uses_u=1; break;
++    case MULIB_EX_F16_BITS: if(n->u>UINT16_MAX) return 0; uses_u=1; break;
++    case MULIB_EX_F32_BITS: if(n->u>UINT32_MAX) return 0; uses_u=1; break;
++    case MULIB_EX_NEGINT: if(n->u<=INT64_MAX) return 0; uses_u=1; break; /* mathematical -1-u */
++    case MULIB_EX_SIMPLE: if(n->u>255 || (n->u>=20 && n->u<=22) || (n->u>=24 && n->u<32)) return 0; uses_u=1; break;
++    case MULIB_EX_EXTENSION: if(n->u>255) return 0; uses_u=bytes=1; break;
++    case MULIB_EX_I64: uses_i=1; break;
++    case MULIB_EX_NUMBER: if(!mulib_ex_number_valid(n->data,n->size)) return 0; bytes=1; break;
++    case MULIB_EX_TEXT: case MULIB_EX_BYTES: bytes=1; break;
++    case MULIB_EX_UUID: if(n->size!=16) return 0; bytes=1; break;
++    case MULIB_EX_DECIMAL: uses_i=uses_aux=1; break;
++    case MULIB_EX_TIMESTAMP: if(n->aux<0 || n->aux>=1000000000) return 0; uses_i=uses_aux=1; break;
++    case MULIB_EX_ARRAY: case MULIB_EX_RECORD: case MULIB_EX_ROW: container=1; break;
++    case MULIB_EX_MAP: if(n->children%2) return 0; container=1; break;
++    case MULIB_EX_FIELD: if(n->children!=1 || (!n->u && !n->size)) return 0; container=bytes=uses_u=1; break;
++    case MULIB_EX_TAG: case MULIB_EX_ANCHOR:
++        if(n->children!=1 || (n->kind==MULIB_EX_ANCHOR && !n->u)) return 0;
++        container=uses_u=1; break;
++    case MULIB_EX_REFERENCE: if(!n->u) return 0; uses_u=1; break;
++    case MULIB_EX_ELEMENT: if(!n->size) return 0; container=bytes=1; break;
++    case MULIB_EX_ATTRIBUTE: if(!n->size || n->children!=1) return 0; container=bytes=1; break;
++    case MULIB_EX_TABLE: uses_u=container=1; break;
++    default: return 0;
++    }
++    if((!bytes && (n->size || n->data)) || (!uses_u && n->u) || (!uses_i && n->i) ||
++       (!uses_aux && n->aux) || (!container && n->children)) return 0;
++    return !mulib_ex_text_kind(n->kind) || !n->size || mulib_utf8_validate(n->data,n->size);
++}
++/* Ordered tape validation, including symbolic references and bounded graph work.
++ * Does not enforce semantic schema, NCName, uniqueness of map keys, or HTML rules. */
++static inline mulib_ex_status mulib_ex_validate(mulib_ex_view v, const mulib_ex_limits *l, size_t *bad)
++{
++    struct frame { const mulib_ex_node *parent; size_t left; int contents; } st[MULIB_EX_MAX_DEPTH];
++    size_t depth=0,bytes=0,work=0,j,k; const mulib_ex_node *n;
++    if(!mulib_ex_limits_valid(l) || !v.nodes || !v.count) return MULIB_EX_INVALID;
++    if(v.count>l->max_nodes) return MULIB_EX_LIMIT;
++    for(j=0;j<v.count;++j) {
++        n=v.nodes+j;
++        while(depth && !st[depth-1].left) --depth;
++        if((j && !depth) || (!j && mulib_ex_meta_kind(n->kind))) goto invalid;
++        if(depth>=l->max_depth || n->size>l->max_bytes-bytes ||
++           work==l->max_work || n->size>l->max_work-work-1) goto limit;
++        bytes+=n->size; work+=n->size+1;
++        if(!mulib_ex_node_valid(n) || n->children>v.count-j-1) goto invalid;
++        if(depth) {
++            struct frame *f=&st[depth-1];
++            switch(f->parent->kind) {
++            case MULIB_EX_RECORD: if(n->kind!=MULIB_EX_FIELD) goto invalid; break;
++            case MULIB_EX_TABLE: if(n->kind!=MULIB_EX_ROW || n->children!=f->parent->u) goto invalid; break;
++            case MULIB_EX_ELEMENT:
++                if(n->kind==MULIB_EX_ATTRIBUTE) {if(f->contents) goto invalid;}
++                else {if(mulib_ex_meta_kind(n->kind)) goto invalid; f->contents=1;}
++                break;
++            case MULIB_EX_ATTRIBUTE: if(n->kind!=MULIB_EX_TEXT) goto invalid; break;
++            default: if(mulib_ex_meta_kind(n->kind)) goto invalid; break;
++            }
++            --f->left;
++        }
++        if(n->children) {
++            if(depth==MULIB_EX_MAX_DEPTH) goto limit;
++            st[depth].parent=n; st[depth].left=n->children; st[depth].contents=0; ++depth;
++        }
++        if(n->kind==MULIB_EX_ANCHOR || n->kind==MULIB_EX_REFERENCE) {
++            int found=0;
++            for(k=0;k<v.count;++k) {
++                if(work==l->max_work) goto limit;
++                ++work;
++                if(v.nodes[k].kind==MULIB_EX_ANCHOR && v.nodes[k].u==n->u) {
++                    if(found) goto invalid;
++                    found=1;
++                }
++            }
++            if(!found) goto invalid;
++        }
++    }
++    while(depth && !st[depth-1].left) --depth;
++    if(depth) goto invalid;
++    return MULIB_EX_OK;
++invalid:
++    if(bad) *bad=j;
++    return MULIB_EX_INVALID;
++limit:
++    if(bad) *bad=j;
++    return MULIB_EX_LIMIT;
++}
++/* Return the exclusive end of the subtree at index; no unbounded recursion.
++ * Use after document validation. Failure leaves out unchanged. */
++static inline mulib_ex_status mulib_ex_subtree(mulib_ex_view v,size_t index,size_t *out)
++{
++    size_t left=1,j;
++    if(!v.nodes || index>=v.count || !out) return MULIB_EX_INVALID;
++    for(j=index;j<v.count;++j) {
++        --left;
++        if(left>v.count-j-1 || v.nodes[j].children>v.count-j-1-left) return MULIB_EX_INVALID;
++        left+=v.nodes[j].children;
++        if(!left) {*out=j+1; return MULIB_EX_OK;}
++    }
++    return MULIB_EX_INVALID;
++}
++/* Caller-owned arena; pointers remain stable. All counts committed only on success. */
++typedef struct mulib_ex_arena {
++    mulib_ex_node *nodes; size_t node_cap,node_count;
++    unsigned char *bytes; size_t byte_cap,byte_count;
++} mulib_ex_arena;
++static inline int mulib_ex_arena_valid(const mulib_ex_arena *a)
++{
++    return a && a->node_count<=a->node_cap && a->byte_count<=a->byte_cap &&
++           (a->nodes || !a->node_cap) && (a->bytes || !a->byte_cap);
++}
++static inline mulib_ex_status mulib_ex_push(mulib_ex_arena *a, mulib_ex_node n)
++{
++    if(!mulib_ex_arena_valid(a) || (!n.data && n.size)) return MULIB_EX_INVALID;
++    if(a->node_count==a->node_cap || n.size>a->byte_cap-a->byte_count) return MULIB_EX_LIMIT;
++    if(n.size) {memmove(a->bytes+a->byte_count,n.data,n.size); n.data=a->bytes+a->byte_count;}
++    else n.data=NULL;
++    a->nodes[a->node_count++]=n; a->byte_count+=n.size; return MULIB_EX_OK;
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/manual/data-exchange-core.md b/millstone/manual/data-exchange-core.md
+new file mode 100644
+index 00000000..7d0f30f9
+--- /dev/null
++++ b/millstone/manual/data-exchange-core.md
+@@ -0,0 +1,178 @@
++# Data exchange core
++
++[Manuals](README.md) · [Data exchange format families](data-exchange.md)
++
++These are independent header-only C11 kernels. All interfaces here are
++static inline; define **MULIB_IMPL_UTF8** in one translation unit for typed
++values, JSON and binary readers. Define **MULIB_IMPL_BUFFER** for the native
++CBOR/MessagePack item writers used by stand-alone consumers, and
++**MULIB_IMPL_SHA** for the SHA-256 fingerprint. The native item readers and
++the exchange binary adapters themselves do not allocate. The dependencies
++are normal headers; no process-global registries, dynamic library loading,
++network, filesystem, or code execution is implicit.
++
++| Header | Responsibility |
++|---|---|
++| `mulib-datawire.h` | Checked wire reader/writer, 1–8 byte unsigned integers, ULEB128 and ZigZag, alignment, generic length-tag-value, offset tables and bitmaps |
++| `mulib-exchange-value.h` | Rich ordered typed tape, arena, shape and graph validation |
++| `mulib-exchange-events.h` | Begin/scalar/end pull iterator over validated immutable tape |
++| `mulib-exchange-registry.h` | Caller-owned versioned codec descriptors and explicit transcode loss policy |
++| `mulib-exchange-json.h` | Strict RFC 8259 JSON preserving arbitrary-precision number lexemes and duplicate member order |
++| `mulib-exchange-binary.h` | Typed RFC 8949 CBOR and MessagePack adapters using the native item readers |
++| `mulib-exchange-canonical.h` | Ordered structural identity byte stream and SHA-256 |
++
++## Model
++
++A document is a single rooted, contiguous preorder array of
++`mulib_ex_node`. The child count refers to immediate children, not
++descendant count. `mulib_ex_subtree` computes an exclusive subtree end.
++An array's children are values; a map's children alternate arbitrary
++keys and values. Duplicate keys and insertion order are preserved by design.
++A record contains FIELD nodes with a name and/or numeric field ID; each field
++contains one value. A TAG or ANCHOR has one child and an unsigned ID.
++REFERENCE is a leaf whose ID must resolve to exactly one ANCHOR in the
++document; forward references and symbolic cycles are legal and never
++expanded. An ELEMENT has a length-delimited UTF-8 name; ATTRIBUTE nodes
++precede its other children and have exactly one TEXT child. A TABLE
++specifies its column count in `u` and contains ROWs with that many
++immediate children. These are structural contracts, not XML name validation,
++graph isomorphism, a record schema or SQL type checking.
++
++A scalar may be NULL, MISSING, Boolean, signed/unsigned 64-bit integer,
++a negative integer `-1-u` beyond signed 64-bit range, exact NUMBER
++lexeme, raw IEEE floating-point bits (16/32/64), TEXT, BYTES, UUID (16 bytes),
++DECIMAL (signed coefficient in `i` and decimal exponent in `aux`),
++TIMESTAMP (Unix seconds in `i` plus 0..999999999 nanoseconds in `aux`),
++SIMPLE (non-Boolean/null CBOR simple code), or EXTENSION (MessagePack type
++byte in `u` plus opaque payload bytes). Unused payload fields must be zero.
++All slices are length-delimited; embedded NUL is legitimate. Integer/decimal
++identity and missing/null are not collapsed to floating-point or a JSON tree.
++The tape does not pretend to contain every schema or format's semantics:
++native schema-directed codecs may use their own representations.
++
++`mulib_ex_validate` checks shape, UTF-8, numeric grammar, typed payloads,
++all child counts, graph reference resolution and uniqueness, and a hard
++node count, byte count, nesting and work budget. It rejects trailing roots.
++The graph check costs at most the configured work budget, no graph expansion.
++The maximum supported nesting is 128 (default 64); default 65,536 nodes,
++16 MiB data, 32 MiB wire, 4 MiB work units. Bytes and work are independently
++bounded: the effective maximum is the tighter limit. `bad` reports a
++zero-based node index for structural or work-limit failures, not an input
++byte offset. No canonical sort or duplicate-key normalization occurs.
++
++A fresh arena has caller-provided arrays and zero counts. `mulib_ex_push`
++copies nonempty slices, does not allocate or validate the entire tape;
++`mulib_ex_validate` must succeed before use. On success decoded node
++pointers refer to stable arena storage until it is reused. Decode copies
++input values to the appended arena region, and commits counts/output only
++on success; unused scratch bytes/nodes may be modified. The input, node
++array, byte arena and output buffers must be distinct except the documented
++overlap-safe datawire operations. Caller-owned arrays must actually contain
++the advertised capacities.
++
++## Registry and conversion policy
++
++Create a registry from an array of descriptor pointers and zero count.
++Descriptors are ABI 1, contain stable format ID/version/media-type strings,
++capabilities, provider state and decode/encode functions. Registering a
++duplicate ID fails; unregister by ID does not free descriptor or state.
++The registry borrows these objects; they must outlive registration/active
++calls. Configure once, then use from concurrent readers only if provider
++state is also safe. There is no automatic negotiation or dynamic code
++loading; callers choose formats and schemas. CAP_SCHEMA means the provider
++requires an explicit provider-specific immutable schema. Codecs are
++trusted C callbacks, not a sandbox.
++
++The typed API returns `MULIB_EX_OK` (0) or negative status:
++INVALID, SYNTAX, LIMIT, UNSUPPORTED, LOSS, PROVIDER, NOT_FOUND.
++`mulib_ex_options.allowed_loss` defaults to zero. A conversion that reports
++a loss outside the caller's allowlist returns LOSS. Report flags separately
++describe type collapse, precision, order, metadata, unknown values, graph
++identity, and loss of value lexical form. An unsupported representation is
++not silently dropped even when some loss flags are allowed. The generic
++registry validates provider-produced bounds/tapes and output lengths, but
++cannot prove the behavior of an arbitrary native provider.
++
++`mulib_ex_transcode` uses caller scratch and a temporary copy of arena
++counts. Neither the final byte buffer, written count nor loss flags are
++changed on failure, and arena counts are not committed. Direct generic
++encode may touch its scratch destination before detecting callback failure;
++the included JSON/CBOR/MessagePack writers preflight size and policy first.
++Transport, framing, envelope signing and schema registration are separate
++layers.
++
++## Included adapters
++
++| ID | Input/model | Output limits |
++|---|---|---|
++| json-exact | Strict UTF-8 JSON, exact numbers, duplicate ordered keys, decoded Unicode escapes incl. surrogate pairs | Null, bool, text, NUMBER, arrays and text-key maps; I64/U64/DECIMAL convertible without rounding only with TYPE loss allowed. Nonfinite, binary floats, bytes, refs, extensions, records and nontext keys explicitly unsupported. |
++| cbor-native | Definite/indefinite strings/collections, all unsigned/negative ranges, tags, simple codes, raw half/single/double bits; uses native RFC 8949 reader | Definite/minimal heads, ordered maps, same float bits, exact integral NUMBER conversion subject to TYPE loss; CBOR tags preserved. Node kinds not naturally expressible are rejected. |
++| messagepack-native | Native bytes/text, arrays/maps, full wire integer range, raw float32/64, extension byte+payload | Minimal-sized integer/container heads, opaque extension payloads; tags, half floats, negative integers below INT64_MIN and nonintegral NUMBER unsupported. |
++
++JSON lexemes `42` and `-2` can become native integers only with explicit
++TYPE loss. JSON decimal fractions and exponent spellings, `-0`, and integer
++magnitudes outside the supported destination range are rejected rather than
++rounded. Positive signed native integers become unsigned wire values with
++TYPE loss. JSON whitespace and escape spelling and binary wire chunking
++are syntax, not typed data: byte-for-byte reconstruction is not promised.
++CBOR/MessagePack native parsers enforce their own maximum nesting and may
++rescan subtrees. Adapter work is charged for wire spans at each step.
++Native emitters do not sort map keys or perform preferred float shortening.
++
++## Structural identity and events
++
++The event iterator validates once and yields BEGIN, SCALAR, END with
++zero-based indexes/depth; an empty container yields BEGIN and END too.
++Borrowed nodes must remain immutable. The iterator is pull-streaming over
++an already materialized tape, not a parser for partial network input.
++
++The ordered canonical emitter validates and checks the whole encoded
++length before calling a sink. Its private identity profile starts with
++the NUL-terminated domain "MuLIB/Exchange/Ordered/1", a big-endian
++u64 node count, then for each node: u8 kind, u64 child count, u64 slice
++length, u64 unsigned payload, u64 signed payload modulo 2^64, u32 auxiliary
++payload modulo 2^32, and slice bytes. No native struct padding is hashed.
++Sink cancellation stops traversal; side effects from earlier sink calls
++cannot be rolled back. Fingerprinting streams it through SHA-256. It
++preserves ordered keys, float bits and anchor IDs, so is not a map-order
++normalizer, graph-isomorphism digest, JCS (RFC 8785), or deterministic CBOR.
++A digest is not a signature, MAC or authenticated envelope.
++
++## Wire layout
++
++Datawire operates with borrowed slices and fixed caller buffers.
++`mulib_dw_take` and `put` use byte counts, never infer lengths.
++Multi-byte operations have explicit endian selection. ULEB128 accepts
++up to 10 bytes, detects overflow/truncation, and can require minimal
++encoding. ZigZag is total across signed 64-bit range. Alignment must be
++a nonzero power of two; read can require zero pad bytes. Generic TLV
++is ULEB128(tag), ULEB128(size), payload, not a claim that BER or Protobuf
++uses that wire record. TLV and cursor error paths leave the position and
++result unchanged. Offsets must be monotone and within payload; optional
++full coverage requires first offset 0 and last offset payload length.
++Validity bitmap functions use least significant bit first, check indexes,
++and do not treat NULL as all-valid. For other transformations reuse
++`mulib-bitpack.h`, `mulib-deltacodec.h`, `mulib-rle.h`,
++`mulib-endian.h`, `mulib-varint.h`, `mulib-base64.h` and the existing
++compression and hash kernels.
++
++## Demonstration and evidence
++
++From the Millstone directory:
++
++```sh
++make build/mulib-data-exchange
++./build/mulib-data-exchange
++# a1 61 78 18 2a
++# loss flags = 0x1
++make build/test-exchange-core build/test-exchange-binary
++./build/test-exchange-core
++./build/test-exchange-binary
++```
++
++The two tests cover transactional cursor failures and overflow, graph
++validation, symbolic cycles, structural fingerprints, pull events, exact
++large JSON numbers, UTF-8 and Unicode escapes, malformed and truncated
++input, policy-denied conversion, integer/bytes/tags/extension/NaN
++round-trips, and known CBOR/MessagePack vectors. No broad format standards
++certification is implied.
+diff --git a/millstone/tests/test-exchange-core.c b/millstone/tests/test-exchange-core.c
+new file mode 100644
+index 00000000..142c74c4
+--- /dev/null
++++ b/millstone/tests/test-exchange-core.c
+@@ -0,0 +1,103 @@
++#define MULIB_IMPL_UTF8
++#define MULIB_IMPL_SHA
++#include "mulib-datawire.h"
++#include "mulib-exchange-events.h"
++#include "mulib-exchange-json.h"
++#include "mulib-exchange-canonical.h"
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++
++static void wire(void)
++{
++    unsigned char b[64]={0};mulib_dw_writer w={b,sizeof b,0};mulib_dw_reader r;
++    uint64_t x=0;mulib_dw_slice s;mulib_dw_tlv t;size_t p;int bit;
++    assert(mulib_dw_write_uint(&w,3,1,0x123456)==0);
++    assert(mulib_dw_write_uint(&w,2,0,0x9abc)==0);
++    assert(mulib_dw_write_uleb(&w,UINT64_MAX)==0);
++    assert(mulib_dw_write_align(&w,16)==0);
++    s.data=(const unsigned char *)"abc";s.size=3;
++    assert(mulib_dw_write_tlv(&w,128,s)==0);
++    r.data=b;r.size=w.pos;r.pos=0;
++    assert(mulib_dw_uint(&r,3,1,&x)==0 && x==0x123456);
++    assert(mulib_dw_uint(&r,2,0,&x)==0 && x==0x9abc);
++    assert(mulib_dw_uleb(&r,1,&x)==0 && x==UINT64_MAX);
++    assert(mulib_dw_align(&r,16,1)==0);
++    assert(mulib_dw_read_tlv(&r,1,3,&t)==0 && t.tag==128 && t.value.size==3 && !memcmp(t.value.data,"abc",3));
++    assert(r.pos==r.size);p=r.pos;
++    assert(mulib_dw_take(&r,1,&s)==MULIB_DW_TRUNCATED&&r.pos==p);
++    b[0]=0x80;b[1]=0;r.pos=0;r.size=2;x=19;
++    assert(mulib_dw_uleb(&r,1,&x)==MULIB_DW_NONCANONICAL&&r.pos==0&&x==19);
++    assert(mulib_dw_uleb(&r,0,&x)==0&&x==0&&r.pos==2);
++    memset(b,0xff,10);r.pos=0;r.size=10;
++    assert(mulib_dw_uleb(&r,0,&x)==MULIB_DW_OVERFLOW&&r.pos==0);
++    assert(mulib_dw_unzigzag(mulib_dw_zigzag(INT64_MIN))==INT64_MIN);
++    assert(mulib_dw_unzigzag(mulib_dw_zigzag(INT64_MAX))==INT64_MAX);
++    b[0]=0;assert(mulib_dw_set_bit(b,1,7,1)==0&&b[0]==128);
++    assert(mulib_dw_bit(b,1,7,&bit)==0&&bit==1);
++    {uint64_t offsets[]={0,0,5,7};assert(!mulib_dw_offsets(offsets,4,7,1));offsets[2]=8;assert(mulib_dw_offsets(offsets,4,7,0));}
++    /* overlapping TLV emission, preflight failure keeps writer and bytes unchanged */
++    memcpy(b,"abc",3);w.pos=0;w.size=5;s.data=b;s.size=3;
++    assert(!mulib_dw_write_tlv(&w,1,s)&&w.pos==5&&!memcmp(b+2,"abc",3));
++    assert(mulib_dw_write_tlv(&w,1,s)==MULIB_DW_SPACE&&w.pos==5);
++}
++static void typed(void)
++{
++    mulib_ex_node nodes[5]={{0}};mulib_ex_view v={nodes,5};mulib_ex_limits l=mulib_ex_default_limits();
++    unsigned char a[32],b[32];mulib_ex_events it;mulib_ex_event event;int count=0,end_count=0;
++    nodes[0].kind=MULIB_EX_ARRAY;nodes[0].children=2;
++    nodes[1].kind=MULIB_EX_ANCHOR;nodes[1].u=7;nodes[1].children=1;
++    nodes[2].kind=MULIB_EX_REFERENCE;nodes[2].u=7;
++    nodes[3].kind=MULIB_EX_TAG;nodes[3].children=1;nodes[3].u=24;
++    nodes[4].kind=MULIB_EX_BYTES;nodes[4].data=(const unsigned char *)"\0\xff";nodes[4].size=2;
++    assert(mulib_ex_validate(v,&l,NULL)==0);
++    assert(mulib_ex_events_init(&it,v,&l)==0);
++    while(mulib_ex_events_next(&it,&event)==1){++count;if(event.kind==MULIB_EX_END)++end_count;}
++    assert(count==8&&end_count==3);
++    assert(mulib_ex_fingerprint(v,&l,a)==0);
++    nodes[3].u=25;assert(mulib_ex_fingerprint(v,&l,b)==0&&memcmp(a,b,32));
++    nodes[2].u=8;assert(mulib_ex_validate(v,&l,NULL)==MULIB_EX_INVALID);
++    nodes[2].u=7;l.max_work=5;assert(mulib_ex_validate(v,&l,NULL)==MULIB_EX_LIMIT);
++    l=mulib_ex_default_limits();l.max_depth=2;assert(mulib_ex_validate(v,&l,NULL)==MULIB_EX_LIMIT);
++    {size_t pos=0;assert(mulib_ex_subtree(v,1,&pos)==0&&pos==3);}
++    nodes[0].children=SIZE_MAX;{size_t pos=0;assert(mulib_ex_subtree(v,0,&pos)==MULIB_EX_INVALID);}
++}
++static void json(void)
++{
++    static const char in[]=" { \"x\":123456789012345678901234567890, \"x\": -0, \"s\":\"\\ud83d\\ude00\\u0000\",\"a\":[{},[]] } ";
++    static const char expected[]="{\"x\":123456789012345678901234567890,\"x\":-0,\"s\":\"\xf0\x9f\x98\x80\\u0000\",\"a\":[{},[]]}";
++    const mulib_ex_codec *codecs[2];mulib_ex_registry registry={codecs,0,2};
++    const mulib_ex_codec *json_codec=mulib_ex_json_codec();
++    mulib_ex_node nodes[64]={{0}};unsigned char arena_bytes[1024],output[256],scratch[256];
++    mulib_ex_arena a={nodes,64,0,arena_bytes,sizeof arena_bytes,0};mulib_ex_view v;
++    mulib_ex_options o=mulib_ex_default_options(); size_t n,i,previous; unsigned loss=99;
++    assert(!mulib_ex_register(&registry,json_codec)&&mulib_ex_find(&registry,"json-exact")==json_codec);
++    assert(mulib_ex_register(&registry,json_codec)==MULIB_EX_INVALID);
++    assert(!mulib_ex_decode(json_codec,(const unsigned char *)in,strlen(in),&o,&a,&v,&loss)&&!loss);
++    assert(v.nodes[0].kind==MULIB_EX_MAP&&v.nodes[0].children==8&&v.nodes[2].size==30);
++    assert(!mulib_ex_encode(json_codec,v,&o,output,sizeof output,&n,&loss)&&n==sizeof expected-1&&!memcmp(output,expected,n));
++    previous=a.node_count;
++    assert(!mulib_ex_transcode(json_codec,json_codec,(const unsigned char *)in,strlen(in),&o,&o,&a,scratch,sizeof scratch,output,sizeof output,&n,&loss));
++    assert(a.node_count==previous&&n==sizeof expected-1);
++    memset(output,0x42,sizeof output);n=999;
++    assert(mulib_ex_transcode(json_codec,json_codec,(const unsigned char *)in,strlen(in),&o,&o,&a,scratch,sizeof scratch,output,1,&n,&loss)==MULIB_EX_LIMIT);
++    assert(n==999&&output[0]==0x42);
++    {const char *bad[]={"[]x","[1,]","{\"x\":}","01","1e","-","\"\\ud800\"","\"\xc0\x80\"","\"a\n\"","true false",""};
++      for(i=0;i<sizeof bad/sizeof bad[0];++i) {
++        assert(mulib_ex_decode(json_codec,(const unsigned char *)bad[i],strlen(bad[i]),&o,&a,&v,&loss)==MULIB_EX_SYNTAX);
++        assert(a.node_count==previous);
++      }}
++    {mulib_ex_node number={0};mulib_ex_view typed_v={&number,1};number.kind=MULIB_EX_U64;number.u=UINT64_MAX;
++      assert(mulib_ex_encode(json_codec,typed_v,&o,output,sizeof output,&n,&loss)==MULIB_EX_LOSS);
++      o.allowed_loss=MULIB_EX_LOSS_TYPE;
++      assert(!mulib_ex_encode(json_codec,typed_v,&o,output,sizeof output,&n,&loss)&&loss==MULIB_EX_LOSS_TYPE);
++      assert(n==20&&!memcmp(output,"18446744073709551615",20));
++      number.kind=MULIB_EX_F64_BITS;assert(mulib_ex_encode(json_codec,typed_v,&o,output,sizeof output,&n,&loss)==MULIB_EX_UNSUPPORTED);}
++    for(i=0;i<strlen(in);++i) {
++        /* prefixes are invalid until the closing brace (trailing whitespace optional). */
++        size_t old=a.node_count,oldbytes=a.byte_count;mulib_ex_status r=mulib_ex_decode(json_codec,(const unsigned char *)in,i,&o,&a,&v,&loss);
++        assert(r!=0||i>=strlen(in)-1); a.node_count=old;a.byte_count=oldbytes; /* discard scratch */
++    }
++    assert(!mulib_ex_unregister(&registry,"json-exact")&&!mulib_ex_find(&registry,"json-exact"));
++}
++int main(void){wire();typed();json();puts("exchange core: ok");return 0;}
+-- 
+2.56.1
+

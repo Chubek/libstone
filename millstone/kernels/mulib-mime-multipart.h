@@ -166,6 +166,18 @@ static int mulib_mime_mp_append_(mulib_buffer_t *b,const void *p,size_t n,size_t
 {
     return b->length <= limit && n <= limit-b->length && mulib_buffer_append(b,p,n);
 }
+/* The writer supplies a CRLF after the body, so end-of-body also terminates
+ * a potential delimiter line. A mere boundary prefix is not a delimiter. */
+static int mulib_mime_mp_collision_(const unsigned char *p,size_t n,size_t i,
+    const char *b,size_t bn)
+{
+    if (n-i < bn+2 || p[i] != '-' || p[i+1] != '-' ||
+        memcmp(p+i+2,b,bn)) return 0;
+    i += bn+2;
+    if (n-i >= 2 && p[i] == '-' && p[i+1] == '-') i += 2;
+    while (i < n && (p[i] == ' ' || p[i] == '\t')) ++i;
+    return i == n || (n-i >= 2 && p[i] == '\r' && p[i+1] == '\n');
+}
 int mulib_mime_multipart_write(mulib_buffer_t *out,const char *bound,
     const mulib_mime_multipart_part *parts,size_t count,size_t limit)
 {
@@ -180,11 +192,10 @@ int mulib_mime_multipart_write(mulib_buffer_t *out,const char *bound,
         size_t n = part->body_length;
         if ((!p && n) || n > limit || part->header_length > limit ||
             !mulib_mime_mp_headers_(part->headers,part->header_length)) { ok = 0; break; }
-        /* Reject all prefixed boundary lines, including end-of-payload lines
-         * which gain their CRLF from serialization. */
+        /* Reject delimiter lines, including those completed by the CRLF
+         * appended after the payload. */
         for (size_t j = 0; j < n;) {
-            if (n-j >= bn+2 && p[j] == '-' && p[j+1] == '-' &&
-                !memcmp(p+j+2,bound,bn)) { ok = 0; break; }
+            if (mulib_mime_mp_collision_(p,n,j,bound,bn)) { ok = 0; break; }
             size_t e = mulib_mime_mp_eol_(p,n,j);
             if (e == n) break;
             j = e+2;

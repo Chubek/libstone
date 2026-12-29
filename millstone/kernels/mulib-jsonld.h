@@ -25,20 +25,42 @@ char *mulib_jsonld_write_expanded(const mulib_json_t *value,int pretty);
 extern "C" {
 #endif
 static int mulib_jsonld_eq_(const char *s,size_t n,const char *t){return n==strlen(t)&&!memcmp(s,t,n);}
-static int mulib_jsonld_uri_(const char *s,size_t n){size_t i;int colon=0;if(!s||!n)return 0;for(i=0;i<n;++i){unsigned char c=(unsigned char)s[i];if(c<=32||c=='<'||c=='>'||c=='"'||c=='\\')return 0;if(c==':')colon=1;}return colon;}
-static char *mulib_jsonld_join_(const char *a,size_t an,const char *b,size_t bn){char *s;if(an>16u*1024u*1024u||bn>16u*1024u*1024u||an+bn>16u*1024u*1024u)return NULL;s=(char *)malloc(an+bn+1);if(s){memcpy(s,a,an);memcpy(s+an,b,bn);s[an+bn]=0;}return s;}
+static int mulib_jsonld_alpha_(unsigned char c){return(c>='A'&&c<='Z')||(c>='a'&&c<='z');}
+static int mulib_jsonld_digit_(unsigned char c){return c>='0'&&c<='9';}
+static int mulib_jsonld_iri_chars_(const char *s,size_t n){
+    size_t i;
+    for(i=0;i<n;++i){
+        unsigned char c=(unsigned char)s[i];
+        if(c<=32||c==127||c=='<'||c=='>'||c=='"'||c=='\\'||c=='{'||c=='}'||c=='|'||c=='^'||c=='`')return 0;
+    }
+    return 1;
+}
+static int mulib_jsonld_uri_(const char *s,size_t n){
+    size_t i;
+    if(!s||!n||!mulib_jsonld_alpha_((unsigned char)s[0]))return 0;
+    for(i=1;i<n;++i){
+        unsigned char c=(unsigned char)s[i];
+        if(c==':')return mulib_jsonld_iri_chars_(s+i+1,n-i-1);
+        if(!mulib_jsonld_alpha_(c)&&!mulib_jsonld_digit_(c)&&c!='+'&&c!='-'&&c!='.')return 0;
+    }
+    return 0;
+}
+static char *mulib_jsonld_join_(const char *a,size_t an,const char *b,size_t bn){char *s;if(an>16u*1024u*1024u||bn>16u*1024u*1024u||an+bn>16u*1024u*1024u||!mulib_jsonld_iri_chars_(b,bn))return NULL;s=(char *)malloc(an+bn+1);if(s){memcpy(s,a,an);memcpy(s+an,b,bn);s[an+bn]=0;}return s;}
 static int mulib_jsonld_context_(const mulib_json_t *ctx){size_t i,n,len;const char *k,*s;if(!ctx)return 1;if(mulib_json_typeof(ctx)!=MULIB_JSON_OBJECT)return 0;for(i=0;i<mulib_json_size(ctx);++i){k=mulib_json_key(ctx,i,&n);s=mulib_json_text(mulib_json_at(ctx,i),&len);if(!k||!n||memchr(k,0,n)||(k[0]=='@'&&!mulib_jsonld_eq_(k,n,"@vocab"))||!s||!mulib_jsonld_uri_(s,len)||memchr(s,0,len))return 0;}return 1;}
 static char *mulib_jsonld_expand_iri_(const mulib_json_t *ctx,const char *s,size_t n,int vocab){
-    const char *colon,*v;size_t len;mulib_json_t *mapped;
+    const char *colon,*suffix,*v;size_t len,suffix_len;mulib_json_t *mapped;
     if(!s||!n||memchr(s,0,n)||s[0]=='@')return NULL;
     if(vocab&&ctx){mapped=mulib_json_get_n(ctx,s,n);v=mulib_json_text(mapped,&len);if(v)return mulib_jsonld_join_(v,len,"",0);}
     colon=(const char *)memchr(s,':',n);
     if(colon){
-        if(ctx&&s[0]!='_'){
+        suffix=colon+1;suffix_len=n-(size_t)(suffix-s);
+        if(colon==s+1&&s[0]=='_')return suffix_len?mulib_jsonld_join_("_:",2,suffix,suffix_len):NULL;
+        /* An existing scheme:// IRI must not be rewritten by a context prefix. */
+        if(ctx&&!(suffix_len>=2&&suffix[0]=='/'&&suffix[1]=='/')){
             mapped=mulib_json_get_n(ctx,s,(size_t)(colon-s));v=mulib_json_text(mapped,&len);
             /* This profile follows simple term prefix definitions only when
              * their mapped IRI ends in a delimiter. */
-            if(v&&len&&(v[len-1]=='/'||v[len-1]=='#'||v[len-1]==':'))return mulib_jsonld_join_(v,len,colon+1,n-(size_t)(colon-s)-1);
+            if(v&&len&&(v[len-1]=='/'||v[len-1]=='#'||v[len-1]==':'))return mulib_jsonld_join_(v,len,suffix,suffix_len);
         }
         if(mulib_jsonld_uri_(s,n))return mulib_jsonld_join_(s,n,"",0);
         return NULL;
@@ -49,7 +71,19 @@ static char *mulib_jsonld_expand_iri_(const mulib_json_t *ctx,const char *s,size
 static mulib_json_t *mulib_jsonld_copy_(const mulib_json_t *v){const char *s;size_t n;switch(mulib_json_typeof(v)){case MULIB_JSON_STRING:s=mulib_json_text(v,&n);return mulib_json_string_n(s,n);case MULIB_JSON_NUMBER:return mulib_json_number(mulib_json_numeric(v));case MULIB_JSON_BOOL:return mulib_json_bool(mulib_json_boolean(v));default:return NULL;}}
 static int mulib_jsonld_put_(mulib_json_t *o,const char *key,mulib_json_t *v){if(!v)return 0;if(!mulib_json_set(o,key,v)){mulib_json_destroy(v);return 0;}return 1;}
 static mulib_json_t *mulib_jsonld_id_(const mulib_json_t *v,const mulib_json_t *ctx,int vocab){size_t n;const char *s=mulib_json_text(v,&n);char *x=mulib_jsonld_expand_iri_(ctx,s,s?n:0,vocab);mulib_json_t *out;if(!x)return NULL;out=mulib_json_string(x);free(x);return out;}
-static int mulib_jsonld_lang_(const char *s,size_t n){size_t i;int start=1;if(!n)return 0;for(i=0;i<n;++i){char c=s[i];if(c=='-'){if(start)return 0;start=1;}else if((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(!start&&c>='0'&&c<='9'))start=0;else return 0;}return !start;}
+static int mulib_jsonld_lang_(const char *s,size_t n){
+    size_t i=0;
+    while(i<n&&mulib_jsonld_alpha_((unsigned char)s[i]))++i;
+    if(!i)return 0;
+    while(i<n){
+        size_t start;
+        if(s[i++]!='-')return 0;
+        start=i;
+        while(i<n&&(mulib_jsonld_alpha_((unsigned char)s[i])||mulib_jsonld_digit_((unsigned char)s[i])))++i;
+        if(i==start)return 0;
+    }
+    return 1;
+}
 static mulib_json_t *mulib_jsonld_value_(const mulib_json_t *v,const mulib_json_t *ctx){
     mulib_json_t *o=mulib_json_new(MULIB_JSON_OBJECT),*id,*value,*lang,*type;size_t n;const char *s;
     if(!o)return NULL;
@@ -97,7 +131,24 @@ static mulib_json_t *mulib_jsonld_expand_tree_(const mulib_json_t *v){
     return out;
 }
 mulib_json_t *mulib_jsonld_expand(const char *s,size_t n,mulib_json_error_t *e){mulib_json_t *v,*out;if(!s||n>16u*1024u*1024u){if(e){e->offset=0;e->line=e->column=1;e->message="invalid input or byte limit";}return NULL;}v=mulib_json_parse(s,n,e);if(!v)return NULL;out=mulib_jsonld_expand_tree_(v);mulib_json_destroy(v);if(!out&&e){e->offset=0;e->line=e->column=1;e->message="unsupported JSON-LD context or node form";}return out;}
-char *mulib_jsonld_write_expanded(const mulib_json_t *v,int pretty){mulib_json_t *out=mulib_jsonld_expand_tree_(v);char *s;if(!out)return NULL;s=mulib_json_stringify(out,pretty);mulib_json_destroy(out);return s;}
+char *mulib_jsonld_write_expanded(const mulib_json_t *v,int pretty){
+    mulib_json_t *out;
+    char *original,*normalized,*result=NULL;
+    /* A supported expanded document is already the expansion fixed point.
+     * Comparing compact serializations also rejects contexts, scalar property
+     * values and node objects that expansion would silently transform. */
+    if(mulib_json_typeof(v)!=MULIB_JSON_ARRAY)return NULL;
+    out=mulib_jsonld_expand_tree_(v);
+    if(!out)return NULL;
+    original=mulib_json_stringify(v,0);
+    normalized=mulib_json_stringify(out,0);
+    if(original&&normalized&&!strcmp(original,normalized))
+        result=pretty?mulib_json_stringify(v,1):original;
+    if(result!=original)free(original);
+    free(normalized);
+    mulib_json_destroy(out);
+    return result;
+}
 #ifdef __cplusplus
 }
 #endif

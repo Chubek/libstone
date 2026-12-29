@@ -179,6 +179,9 @@ static inline mulib_ex_status mulib_ex_bin_write_node_(mulib_ex_bin_out_ *w,muli
         } else {
             if(n->size>UINT32_MAX)return MULIB_EX_UNSUPPORTED;
             if(n->kind==MULIB_EX_TEXT && n->size<32)st=mulib_ex_bin_head_(w,0xa0|(unsigned)n->size,0,0);
+            else if(n->kind==MULIB_EX_EXTENSION &&
+                    (tag=mulib_messagepack_native_fixext_(n->size))!=0)
+                st=mulib_ex_bin_head_(w,tag,u,1);
             else {
                 tag=n->kind==MULIB_EX_TEXT?0xd9:n->kind==MULIB_EX_BYTES?0xc4:0xc7;
                 width=n->size<=UINT8_MAX?1:n->size<=UINT16_MAX?2:4;

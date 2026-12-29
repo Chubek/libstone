@@ -43,7 +43,9 @@ static inline int mulib_asn1_oer_bytes_write(mulib_schemawire_writer_t *w,const 
 {
     size_t h=mulib_asn1_oer_length_size(n);
     if ((!p && n) || n>SIZE_MAX-h || !mulib_schemawire_can_write(w,n+h)) return 0;
-    return mulib_asn1_oer_length_write(w,n) && mulib_schemawire_put(w,p,n);
+    if (n) memmove(w->data+w->offset+h,p,n);
+    if (!mulib_asn1_oer_length_write(w,n)) return 0;
+    w->offset+=n; return 1;
 }
 static inline int mulib_asn1_oer_integer_read(mulib_schemawire_reader_t *r,int64_t *out)
 {

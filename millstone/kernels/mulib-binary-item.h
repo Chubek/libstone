@@ -63,10 +63,11 @@ mulib_bin_remaining (const mulib_bin_cursor *c)
 static inline int
 mulib_bin_take (mulib_bin_cursor *c, uint64_t n, mulib_bin_slice *s)
 {
-  if (!c || !s || !c->input.data || c->offset > c->input.length
+  if (!c || !s || (!c->input.data && c->input.length)
+      || c->offset > c->input.length
       || n > mulib_bin_remaining (c))
     return 0;
-  s->data = c->input.data + c->offset;
+  s->data = c->input.data ? c->input.data + c->offset : NULL;
   s->length = (size_t)n;
   c->offset += (size_t)n;
   return 1;
@@ -105,7 +106,7 @@ mulib_bin_put_uint (mulib_buffer_t *b, uint64_t v, unsigned n, int little)
 static inline int
 mulib_bin_exact (mulib_bin_cursor c)
 {
-  return c.input.data && c.offset == c.input.length;
+  return (c.input.data || !c.input.length) && c.offset == c.input.length;
 }
 /* Appends a header and payload transactionally, including aliased input. */
 static inline int

@@ -55,6 +55,8 @@ static inline int mulib_sbe_vardata_write(mulib_schemawire_writer_t *w,unsigned 
 {
     if((!p&&n)||(len_width!=1&&len_width!=2&&len_width!=4)||((uint64_t)n>>(8*len_width))||
        n>SIZE_MAX-len_width||!mulib_schemawire_can_write(w,n+len_width)) return 0;
-    return mulib_schemawire_uint_write(w,len_width,big,n)&&mulib_schemawire_put(w,p,n);
+    if (n) memmove(w->data+w->offset+len_width,p,n);
+    if (!mulib_schemawire_uint_write(w,len_width,big,n)) return 0;
+    w->offset+=n; return 1;
 }
 #endif

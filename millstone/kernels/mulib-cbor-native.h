@@ -11,23 +11,24 @@ mulib_cbor_native_head (mulib_bin_cursor *c, unsigned *major, unsigned *ai,
                         uint64_t *v)
 {
   unsigned x;
-  if (!mulib_bin_octet (c, &x))
+  uint64_t value = 0;
+  if (!c || !major || !ai || !v)
+    return 0;
+  mulib_bin_cursor p = *c;
+  if (!mulib_bin_octet (&p, &x))
+    return 0;
+  unsigned additional = x & 31;
+  if (additional < 24)
+    value = additional;
+  else if (additional != 31
+           && (additional > 27
+               || !mulib_bin_uint (&p, 1u << (additional - 24), 0, &value)))
     return 0;
   *major = x >> 5;
-  *ai = x & 31;
-  if (*ai < 24)
-    {
-      *v = *ai;
-      return 1;
-    }
-  if (*ai == 31)
-    {
-      *v = 0;
-      return 1;
-    }
-  if (*ai > 27)
-    return 0;
-  return mulib_bin_uint (c, 1u << (*ai - 24), 0, v);
+  *ai = additional;
+  *v = value;
+  *c = p;
+  return 1;
 }
 static inline int
 mulib_cbor_native_scan_ (mulib_bin_cursor *c, mulib_bin_item *out,

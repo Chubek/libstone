@@ -13,11 +13,13 @@ typedef enum mulib_data_literal_format {
     MULIB_LITERAL_RON, MULIB_LITERAL_HOCON, MULIB_LITERAL_CUE,
     MULIB_LITERAL_NIX, MULIB_LITERAL_ION
 } mulib_data_literal_format;
-/* On error returns NULL and an optional byte-position diagnostic. Input is
- * never modified. Duplicate keys and unsupported semantic constructs fail. */
+/* Input is UTF-8 and never modified. JSON5 supports ECMAScript whitespace
+ * and line continuations and ASCII identifier keys (including \u escapes).
+ * Duplicate keys and unsupported constructs fail with an optional diagnostic. */
 mulib_json_t *mulib_data_literal_parse(mulib_data_literal_format format,
     const char *input, size_t length, mulib_json_error_t *error);
-/* malloc-owned NUL-terminated literal; NULL if not representable. */
+/* malloc-owned NUL-terminated literal; NULL if outside the profile or its
+ * byte, depth, or value-count limits. */
 char *mulib_data_literal_write(mulib_data_literal_format format,
                               const mulib_json_t *value);
 #ifdef __cplusplus
@@ -27,6 +29,7 @@ char *mulib_data_literal_write(mulib_data_literal_format format,
 #if defined(MULIB_IMPL_DATA_LITERAL) && !defined(MULIB_DATA_LITERAL_IMPLEMENTED)
 #define MULIB_DATA_LITERAL_IMPLEMENTED
 #include "mulib-strbuf.h"
+#include "mulib-utf8.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -68,21 +71,45 @@ static int mulib_literal_hex_(int c) {
     if (c>='A'&&c<='F') return c-'A'+10;
     return -1;
 }
+/* ECMAScript line terminators and space separators used by JSON5. */
+static size_t mulib_literal_newline_(const mulib_literal_parser_ *p) {
+    int c=mulib_literal_peek_(p);
+    if(c=='\r')return p->n-p->p>=2&&p->s[p->p+1]=='\n'?2u:1u;
+    if(c=='\n')return 1;
+    if(p->f==MULIB_LITERAL_JSON5&&p->n-p->p>=3&&c==0xe2&&
+       (unsigned char)p->s[p->p+1]==0x80&&
+       ((unsigned char)p->s[p->p+2]==0xa8||(unsigned char)p->s[p->p+2]==0xa9))return 3;
+    return 0;
+}
+static size_t mulib_literal_json5_space_(const mulib_literal_parser_ *p) {
+    uint32_t c;size_t used;
+    if(mulib_literal_peek_(p)==11||mulib_literal_peek_(p)==12)return 1;
+    if(mulib_literal_peek_(p)<128||
+       !mulib_utf8_decode((const unsigned char *)p->s+p->p,p->n-p->p,&c,&used))return 0;
+    if(c==0xa0||c==0x1680||(c>=0x2000&&c<=0x200a)||
+       c==0x202f||c==0x205f||c==0x3000||c==0xfeff)return used;
+    return 0;
+}
 static int mulib_literal_skip_(mulib_literal_parser_ *p, int *newline) {
-    int c; if(newline)*newline=0;
+    int c;size_t width;if(newline)*newline=0;
     while((c=mulib_literal_peek_(p))>=0) {
-        if (mulib_literal_ws_(c)||(p->f==MULIB_LITERAL_JSON5&&(c==11||c==12))||
+        width=mulib_literal_newline_(p);
+        if(width) {
+            if(newline)*newline=1;
+            p->p+=width;
+        } else if (mulib_literal_ws_(c)||
             (p->f==MULIB_LITERAL_EDN&&c==',')) {
-            if(newline&&(c=='\n'||c=='\r')) *newline=1;
             ++p->p;
+        } else if(p->f==MULIB_LITERAL_JSON5&&(width=mulib_literal_json5_space_(p))!=0) {
+            p->p+=width;
         } else if ((p->f==MULIB_LITERAL_EDN&&c==';') ||
             ((p->f==MULIB_LITERAL_HOCON||p->f==MULIB_LITERAL_NIX)&&c=='#') ||
             (p->f!=MULIB_LITERAL_EDN&&p->f!=MULIB_LITERAL_NIX&&c=='/'&&p->p+1<p->n&&p->s[p->p+1]=='/')) {
-            while ((c=mulib_literal_peek_(p))>=0&&c!='\n'&&c!='\r') ++p->p;
+            while (p->p<p->n&&!mulib_literal_newline_(p)) ++p->p;
         } else if (p->f!=MULIB_LITERAL_EDN&&p->f!=MULIB_LITERAL_HOCON&&p->f!=MULIB_LITERAL_CUE&&c=='/'&&p->p+1<p->n&&p->s[p->p+1]=='*') {
             p->p+=2;
             while(p->p+1<p->n&&(p->s[p->p]!='*'||p->s[p->p+1]!='/')) {
-                if(newline&&(p->s[p->p]=='\n'||p->s[p->p]=='\r')) *newline=1;
+                if(newline&&mulib_literal_newline_(p)) *newline=1;
                 ++p->p;
             }
             if(p->p+1>=p->n) return mulib_literal_bad_(p,"unterminated block comment");
@@ -99,7 +126,7 @@ static int mulib_literal_emit_hex_(mulib_strbuf_t *b, unsigned c) {
 /* Normalize supported escapes to JSON; the existing JSON decoder validates UTF-8
  * and surrogate pairing. Single quoted values are JSON5 strings only. */
 static mulib_json_t *mulib_literal_string_(mulib_literal_parser_ *p) {
-    int quote=mulib_literal_peek_(p),c,e,i,h; unsigned x; mulib_json_t *v=NULL;
+    int quote=mulib_literal_peek_(p),c,e,i,h; unsigned x;size_t width;mulib_json_t *v=NULL;
     mulib_strbuf_t b; mulib_strbuf_init(&b);
     if(quote!='"'&&(quote!='\''||p->f!=MULIB_LITERAL_JSON5)) {
         mulib_literal_bad_(p,"expected quoted string"); return NULL;
@@ -125,9 +152,12 @@ static mulib_json_t *mulib_literal_string_(mulib_literal_parser_ *p) {
         }
         e=mulib_literal_peek_(p);
         if(e<0) break;
+        if(p->f==MULIB_LITERAL_JSON5&&(width=mulib_literal_newline_(p))!=0) {
+            p->p+=width;
+            continue;
+        }
         ++p->p;
         if(p->f==MULIB_LITERAL_JSON5) {
-            if(e=='\r'||e=='\n') { if(e=='\r')mulib_literal_take_(p,'\n'); continue; }
             if(e=='\'') { if(!mulib_strbuf_putc(&b,'\''))goto oom; continue; }
             if(e=='v'||e=='0'||e=='x') {
                 x=e=='v'?11u:0u;
@@ -141,11 +171,12 @@ static mulib_json_t *mulib_literal_string_(mulib_literal_parser_ *p) {
                 continue;
             }
             if(e!='u'&&e!='"'&&e!='\\'&&e!='/'&&e!='b'&&e!='f'&&e!='n'&&e!='r'&&e!='t') {
-                if(e<32||e>=128||mulib_literal_digit_(e)){mulib_literal_bad_(p,"unsupported escape");goto out;}
+                if(e<32||mulib_literal_digit_(e)){mulib_literal_bad_(p,"unsupported escape");goto out;}
                 if(!mulib_strbuf_putc(&b,(char)e))goto oom;
                 continue;
             }
         }
+        if(p->f==MULIB_LITERAL_EDN&&e=='/') {mulib_literal_bad_(p,"unsupported EDN escape");goto out;}
         if(p->f==MULIB_LITERAL_RON&&e!='\"'&&e!='\\'&&e!='n'&&e!='r'&&e!='t') {mulib_literal_bad_(p,"unsupported RON escape");goto out;}
         if(p->f==MULIB_LITERAL_NIX&&e!='$'&&e!='"'&&e!='\\'&&e!='n'&&e!='r'&&e!='t') {
             mulib_literal_bad_(p,"unsupported Nix escape");goto out;
@@ -237,14 +268,49 @@ static mulib_json_t *mulib_literal_array_(mulib_literal_parser_ *p,unsigned dept
     return v;
 fail:mulib_json_destroy(v);return NULL;
 }
+/* The profile accepts ASCII IdentifierName characters, including their
+ * escaped spellings. Decode before checking for duplicate object keys. */
+static mulib_json_t *mulib_literal_json5_key_(mulib_literal_parser_ *p) {
+    mulib_strbuf_t b;mulib_json_t *v=NULL;int c,i,h;
+    mulib_strbuf_init(&b);
+    while((c=mulib_literal_peek_(p))>=0) {
+        int escaped=c=='\\';
+        if(escaped) {
+            ++p->p;
+            if(!mulib_literal_take_(p,'u'))goto invalid;
+            c=0;
+            for(i=0;i<4;++i) {
+                h=mulib_literal_hex_(mulib_literal_peek_(p));
+                if(h<0)goto invalid;
+                ++p->p;c=c*16+h;
+            }
+        }
+        if(!mulib_literal_alpha_(c)&&c!='$'&&!(b.length&&mulib_literal_digit_(c))) {
+            if(escaped)goto invalid;
+            break;
+        }
+        if(!escaped)++p->p;
+        if(!mulib_strbuf_putc(&b,(char)c))goto oom;
+    }
+    if(b.length) {
+        v=mulib_json_string_n(b.data,b.length);
+        if(!v)goto oom;
+    }
+    goto out;
+invalid:mulib_literal_bad_(p,"invalid escape in JSON5 identifier");
+    goto out;
+oom:mulib_literal_bad_(p,"out of memory");
+out:mulib_strbuf_free(&b);return v;
+}
 static mulib_json_t *mulib_literal_key_(mulib_literal_parser_ *p) {
     size_t start;int c=mulib_literal_peek_(p);
     if(c=='"'||(p->f==MULIB_LITERAL_JSON5&&c=='\''))return mulib_literal_string_(p);
     if(p->f==MULIB_LITERAL_JSONC||p->f==MULIB_LITERAL_EDN)return NULL;
+    if(p->f==MULIB_LITERAL_JSON5)return mulib_literal_json5_key_(p);
     start=p->p;
-    if(!mulib_literal_alpha_(c)&&!(p->f==MULIB_LITERAL_JSON5&&c=='$'))return NULL;
+    if(!mulib_literal_alpha_(c))return NULL;
     do { ++p->p;c=mulib_literal_peek_(p); }
-    while(mulib_literal_alpha_(c)||mulib_literal_digit_(c)||(p->f==MULIB_LITERAL_JSON5&&c=='$')||
+    while(mulib_literal_alpha_(c)||mulib_literal_digit_(c)||
           ((p->f==MULIB_LITERAL_HOCON||p->f==MULIB_LITERAL_NIX)&&c=='-'));
     return mulib_json_string_n(p->s+start,p->p-start);
 }
@@ -303,11 +369,22 @@ static mulib_json_t *mulib_literal_value_(mulib_literal_parser_ *p,unsigned dept
     if(!v)mulib_literal_bad_(p,"unsupported literal or out of memory");
     return v;
 }
+static int mulib_literal_validate_text_(mulib_literal_parser_ *p) {
+    while(p->p<p->n) {
+        uint32_t c;size_t used;
+        if(!mulib_utf8_decode((const unsigned char *)p->s+p->p,p->n-p->p,&c,&used))
+            return mulib_literal_bad_(p,"invalid UTF-8");
+        if(!c)return mulib_literal_bad_(p,"NUL in source");
+        p->p+=used;
+    }
+    p->p=0;
+    return 1;
+}
 mulib_json_t *mulib_data_literal_parse(mulib_data_literal_format f,const char *s,size_t n,mulib_json_error_t *err) {
     mulib_literal_parser_ p={s,n,0,0,f,NULL,0};mulib_json_t *v=NULL;
     if(err){err->offset=0;err->line=1;err->column=1;err->message=NULL;}
     if(!s||n>MULIB_LITERAL_MAX_BYTES||f<MULIB_LITERAL_JSONC||f>MULIB_LITERAL_ION)mulib_literal_bad_(&p,"invalid argument or byte limit");
-    else if(mulib_literal_skip_(&p,NULL)) {
+    else if(mulib_literal_validate_text_(&p)&&mulib_literal_skip_(&p,NULL)) {
         int c=mulib_literal_peek_(&p);
         /* HOCON and CUE allow an unwrapped root configuration object. */
         if((f==MULIB_LITERAL_HOCON||f==MULIB_LITERAL_CUE)&&c!='{'&&c!='['&&c!='-'&&!mulib_literal_digit_(c)) {
@@ -319,18 +396,21 @@ mulib_json_t *mulib_data_literal_parse(mulib_data_literal_format f,const char *s
         if(v&&(!mulib_literal_skip_(&p,NULL)||p.p!=p.n)){mulib_literal_bad_(&p,"trailing bytes");mulib_json_destroy(v);v=NULL;}
     }
     if(!v&&err) {
-        size_t i;err->offset=p.at;err->message=p.why?p.why:"invalid literal";
-        if(s&&n<=MULIB_LITERAL_MAX_BYTES)for(i=0;i<p.at&&i<n;++i) {
-            if(s[i]=='\n'){++err->line;err->column=1;}else ++err->column;
+        err->offset=p.at;err->message=p.why?p.why:"invalid literal";
+        for(p.p=0;p.p<p.at;) {
+            size_t width=mulib_literal_newline_(&p);
+            if(width){++err->line;err->column=1;p.p+=width;}
+            else {++err->column;++p.p;}
         }
     }
     return v;
 }
-static int mulib_literal_write_(mulib_data_literal_format f,const mulib_json_t *v,mulib_strbuf_t *b,unsigned depth);
 static int mulib_literal_qwrite_(mulib_data_literal_format f,const char *s,size_t n,mulib_strbuf_t *b) {
     size_t i; int c;
+    if(b->length>MULIB_LITERAL_MAX_BYTES||n>MULIB_LITERAL_MAX_BYTES-b->length)return 0;
     if(!mulib_strbuf_putc(b,'"'))return 0;
     for(i=0;i<n;++i) {
+        if(b->length>=MULIB_LITERAL_MAX_BYTES)return 0;
         c=(unsigned char)s[i];
         if(c=='"'||c=='\\'||(f==MULIB_LITERAL_NIX&&c=='$'&&i+1<n&&s[i+1]=='{')) { if(!mulib_strbuf_putc(b,'\\')||!mulib_strbuf_putc(b,(char)c))return 0; }
         else if(c=='\n'||c=='\r'||c=='\t') { if(!mulib_strbuf_putc(b,'\\')||!mulib_strbuf_putc(b,c=='\n'?'n':c=='\r'?'r':'t'))return 0; }
@@ -341,9 +421,9 @@ static int mulib_literal_qwrite_(mulib_data_literal_format f,const char *s,size_
     }
     return mulib_strbuf_putc(b,'"');
 }
-static int mulib_literal_write_(mulib_data_literal_format f,const mulib_json_t *v,mulib_strbuf_t *b,unsigned depth) {
+static int mulib_literal_write_(mulib_data_literal_format f,const mulib_json_t *v,mulib_strbuf_t *b,unsigned depth,size_t *count) {
     mulib_json_type t=mulib_json_typeof(v);size_t i,n,len;const char *s;char *raw;int ok;
-    if(depth>MULIB_LITERAL_MAX_DEPTH)return 0;
+    if(depth>MULIB_LITERAL_MAX_DEPTH||++*count>MULIB_LITERAL_MAX_VALUES||b->length>=MULIB_LITERAL_MAX_BYTES)return 0;
     if(t==MULIB_JSON_NULL) return mulib_strbuf_append(b,f==MULIB_LITERAL_EDN?"nil":f==MULIB_LITERAL_RON?"None":"null");
     if(t==MULIB_JSON_STRING) { s=mulib_json_text(v,&len);return mulib_literal_qwrite_(f,s,len,b); }
     if(t==MULIB_JSON_ARRAY||t==MULIB_JSON_OBJECT) {
@@ -354,7 +434,7 @@ static int mulib_literal_write_(mulib_data_literal_format f,const mulib_json_t *
                 s=mulib_json_key(v,i,&len);if(!mulib_literal_qwrite_(f,s,len,b))return 0;
                 if(!mulib_strbuf_putc(b,f==MULIB_LITERAL_EDN?' ':f==MULIB_LITERAL_NIX?'=':':'))return 0;
             }
-            if(!mulib_literal_write_(f,mulib_json_at(v,i),b,depth+1))return 0;
+            if(!mulib_literal_write_(f,mulib_json_at(v,i),b,depth+1,count))return 0;
             if(t==MULIB_JSON_OBJECT&&f==MULIB_LITERAL_NIX&&!mulib_strbuf_putc(b,';'))return 0;
         }
         return mulib_strbuf_putc(b,t==MULIB_JSON_ARRAY?']':'}');
@@ -363,8 +443,8 @@ static int mulib_literal_write_(mulib_data_literal_format f,const mulib_json_t *
     ok=mulib_strbuf_append(b,raw);free(raw);return ok;
 }
 char *mulib_data_literal_write(mulib_data_literal_format f,const mulib_json_t *v) {
-    mulib_strbuf_t b;mulib_strbuf_init(&b);
-    if(f<MULIB_LITERAL_JSONC||f>MULIB_LITERAL_ION||!mulib_literal_write_(f,v,&b,0)||b.length>MULIB_LITERAL_MAX_BYTES){mulib_strbuf_free(&b);return NULL;}
+    mulib_strbuf_t b;size_t count=0;mulib_strbuf_init(&b);
+    if(!v||f<MULIB_LITERAL_JSONC||f>MULIB_LITERAL_ION||!mulib_literal_write_(f,v,&b,0,&count)||b.length>MULIB_LITERAL_MAX_BYTES){mulib_strbuf_free(&b);return NULL;}
     return b.data;
 }
 #ifdef __cplusplus

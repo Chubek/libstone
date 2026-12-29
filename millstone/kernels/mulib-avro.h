@@ -46,8 +46,10 @@ static inline int mulib_avro_write_bytes(mulib_schemawire_writer_t *w,const void
     if ((!p && n) || n>INT64_MAX || (string && !mulib_schemawire_utf8(p,n))) return 0;
     size_t h=mulib_schemawire_varsize((uint64_t)n<<1);
     if (n>SIZE_MAX-h || !mulib_schemawire_can_write(w,h+n)) return 0;
-    /* Input must not overlap the destination region of the prefix. */
-    return mulib_avro_write_long(w,(int64_t)n) && mulib_schemawire_put(w,p,n);
+    /* Move first: the prefix may overlap the original input. */
+    if (n) memmove(w->data+w->offset+h,p,n);
+    if (!mulib_avro_write_long(w,(int64_t)n)) return 0;
+    w->offset+=n; return 1;
 }
 /** Union branch index or enum ordinal (0 <= i < count). */
 static inline int mulib_avro_read_index(mulib_schemawire_reader_t *r,uint64_t count,uint64_t *out)

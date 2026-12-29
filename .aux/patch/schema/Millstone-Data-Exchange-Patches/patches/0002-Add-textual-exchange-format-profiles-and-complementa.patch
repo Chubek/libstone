@@ -1,0 +1,2182 @@
+From c724550ff1672d5f2dff0a84fcf371689156e6b1 Mon Sep 17 00:00:00 2001
+From: Libstone Contributor <libstone-contributor@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 20:05:33 +0200
+Subject: [PATCH 2/9] Add textual exchange format profiles and complementary
+ writers
+
+---
+ millstone/kernels/mulib-csv.h                 |  26 ++
+ millstone/kernels/mulib-cue.h                 |  31 ++
+ millstone/kernels/mulib-data-literal.h        | 373 ++++++++++++++++++
+ millstone/kernels/mulib-edn.h                 |  31 ++
+ millstone/kernels/mulib-hocon.h               |  31 ++
+ millstone/kernels/mulib-ini.h                 |  22 ++
+ millstone/kernels/mulib-ion-text.h            |  31 ++
+ millstone/kernels/mulib-json5.h               |  31 ++
+ millstone/kernels/mulib-jsonc.h               |  31 ++
+ millstone/kernels/mulib-jsonld.h              | 104 +++++
+ millstone/kernels/mulib-kdl.h                 | 144 +++++++
+ millstone/kernels/mulib-ldif.h                | 109 +++++
+ millstone/kernels/mulib-nix.h                 |  31 ++
+ millstone/kernels/mulib-nquads.h              |  24 ++
+ millstone/kernels/mulib-ntriples.h            |  24 ++
+ millstone/kernels/mulib-rdf-text.h            | 155 ++++++++
+ millstone/kernels/mulib-ron.h                 |  31 ++
+ millstone/kernels/mulib-sylk.h                | 106 +++++
+ millstone/kernels/mulib-tsv.h                 |  16 +
+ millstone/kernels/mulib-turtle.h              |  24 ++
+ .../manual/data-exchange-text-formats.md      |  28 ++
+ millstone/manual/mulib-csv.md                 |   4 +
+ millstone/manual/mulib-cue.md                 |   7 +
+ millstone/manual/mulib-data-literal.md        |  73 ++++
+ millstone/manual/mulib-edn.md                 |   7 +
+ millstone/manual/mulib-hocon.md               |   7 +
+ millstone/manual/mulib-ini.md                 |   6 +
+ millstone/manual/mulib-ion-text.md            |   7 +
+ millstone/manual/mulib-json5.md               |   7 +
+ millstone/manual/mulib-jsonc.md               |   7 +
+ millstone/manual/mulib-jsonld.md              |  21 +
+ millstone/manual/mulib-kdl.md                 |  15 +
+ millstone/manual/mulib-ldif.md                |  14 +
+ millstone/manual/mulib-nix.md                 |   7 +
+ millstone/manual/mulib-nquads.md              |   3 +
+ millstone/manual/mulib-ntriples.md            |   3 +
+ millstone/manual/mulib-rdf-text.md            |  25 ++
+ millstone/manual/mulib-ron.md                 |   7 +
+ millstone/manual/mulib-sylk.md                |  13 +
+ millstone/manual/mulib-tsv.md                 |   4 +
+ millstone/manual/mulib-turtle.md              |   3 +
+ millstone/tests/test-data-exchange-text.c     |  72 ++++
+ millstone/tests/test-data-literal.c           |  75 ++++
+ 43 files changed, 1790 insertions(+)
+ create mode 100644 millstone/kernels/mulib-cue.h
+ create mode 100644 millstone/kernels/mulib-data-literal.h
+ create mode 100644 millstone/kernels/mulib-edn.h
+ create mode 100644 millstone/kernels/mulib-hocon.h
+ create mode 100644 millstone/kernels/mulib-ion-text.h
+ create mode 100644 millstone/kernels/mulib-json5.h
+ create mode 100644 millstone/kernels/mulib-jsonc.h
+ create mode 100644 millstone/kernels/mulib-jsonld.h
+ create mode 100644 millstone/kernels/mulib-kdl.h
+ create mode 100644 millstone/kernels/mulib-ldif.h
+ create mode 100644 millstone/kernels/mulib-nix.h
+ create mode 100644 millstone/kernels/mulib-nquads.h
+ create mode 100644 millstone/kernels/mulib-ntriples.h
+ create mode 100644 millstone/kernels/mulib-rdf-text.h
+ create mode 100644 millstone/kernels/mulib-ron.h
+ create mode 100644 millstone/kernels/mulib-sylk.h
+ create mode 100644 millstone/kernels/mulib-turtle.h
+ create mode 100644 millstone/manual/data-exchange-text-formats.md
+ create mode 100644 millstone/manual/mulib-cue.md
+ create mode 100644 millstone/manual/mulib-data-literal.md
+ create mode 100644 millstone/manual/mulib-edn.md
+ create mode 100644 millstone/manual/mulib-hocon.md
+ create mode 100644 millstone/manual/mulib-ion-text.md
+ create mode 100644 millstone/manual/mulib-json5.md
+ create mode 100644 millstone/manual/mulib-jsonc.md
+ create mode 100644 millstone/manual/mulib-jsonld.md
+ create mode 100644 millstone/manual/mulib-kdl.md
+ create mode 100644 millstone/manual/mulib-ldif.md
+ create mode 100644 millstone/manual/mulib-nix.md
+ create mode 100644 millstone/manual/mulib-nquads.md
+ create mode 100644 millstone/manual/mulib-ntriples.md
+ create mode 100644 millstone/manual/mulib-rdf-text.md
+ create mode 100644 millstone/manual/mulib-ron.md
+ create mode 100644 millstone/manual/mulib-sylk.md
+ create mode 100644 millstone/manual/mulib-turtle.md
+ create mode 100644 millstone/tests/test-data-exchange-text.c
+ create mode 100644 millstone/tests/test-data-literal.c
+
+diff --git a/millstone/kernels/mulib-csv.h b/millstone/kernels/mulib-csv.h
+index b8a0034c..e4cea40b 100644
+--- a/millstone/kernels/mulib-csv.h
++++ b/millstone/kernels/mulib-csv.h
+@@ -43,6 +43,10 @@ extern "C"
+   int mulib_csv_parse (const char *source, mulib_csv_row_callback callback,
+                        void *user);
+ 
++  /** Allocate one RFC-style CSV row (CRLF-terminated); fields must be NUL
++   * terminated and non-NULL. Caller frees returned string. */
++  char *mulib_csv_write_row (const char *const *fields, size_t count);
++
+ #ifdef __cplusplus
+ }
+ #endif
+@@ -169,6 +173,28 @@ extern "C"
+     free (fields);
+     return ok;
+   }
++  char *
++  mulib_csv_write_row (const char *const *fields, size_t count)
++  {
++    size_t i, n=3; char *out, *p; const char *q;
++    if (!fields || !count) return NULL;
++    for (i=0;i<count;++i)
++      {
++        if (!fields[i] || n>SIZE_MAX-3) return NULL;
++        n+=3;
++        for (q=fields[i];*q;++q)
++          { size_t a=*q=='"'?2u:1u; if(n>SIZE_MAX-a)return NULL; n+=a; }
++      }
++    out=(char *)malloc(n);if(!out)return NULL;p=out;
++    for(i=0;i<count;++i)
++      {
++        if(i)*p++=',';
++        *p++='"';
++        for(q=fields[i];*q;++q){ if(*q=='"')*p++='"'; *p++=*q; }
++        *p++='"';
++      }
++    *p++='\r';*p++='\n';*p=0;return out;
++  }
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/millstone/kernels/mulib-cue.h b/millstone/kernels/mulib-cue.h
+new file mode 100644
+index 00000000..9d8d1073
+--- /dev/null
++++ b/millstone/kernels/mulib-cue.h
+@@ -0,0 +1,31 @@
++/** @file mulib-cue.h
++ * CUE literal configuration profile. Define MULIB_IMPL_CUE in one translation unit.
++ * See mulib-data-literal.h and manual/mulib-data-literal.md for limits.
++ */
++#ifndef MULIB_CUE_H
++#define MULIB_CUE_H
++#include "mulib-data-literal.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++mulib_json_t *mulib_cue_parse(const char *text, size_t length, mulib_json_error_t *error);
++char *mulib_cue_write(const mulib_json_t *value);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_CUE) && !defined(MULIB_CUE_IMPLEMENTED)
++#define MULIB_CUE_IMPLEMENTED
++#ifdef __cplusplus
++extern "C" {
++#endif
++mulib_json_t *mulib_cue_parse(const char *text, size_t length, mulib_json_error_t *error) {
++    return mulib_data_literal_parse(MULIB_LITERAL_CUE, text, length, error);
++}
++char *mulib_cue_write(const mulib_json_t *value) {
++    return mulib_data_literal_write(MULIB_LITERAL_CUE, value);
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-data-literal.h b/millstone/kernels/mulib-data-literal.h
+new file mode 100644
+index 00000000..039356e1
+--- /dev/null
++++ b/millstone/kernels/mulib-data-literal.h
+@@ -0,0 +1,373 @@
++/** @file mulib-data-literal.h
++ * Bounded, explicitly JSON-compatible textual exchange profiles.
++ * Define MULIB_IMPL_DATA_LITERAL in one C11 TU. See manual/mulib-data-literal.md.
++ */
++#ifndef MULIB_DATA_LITERAL_H
++#define MULIB_DATA_LITERAL_H
++#include "mulib-json.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef enum mulib_data_literal_format {
++    MULIB_LITERAL_JSONC, MULIB_LITERAL_JSON5, MULIB_LITERAL_EDN,
++    MULIB_LITERAL_RON, MULIB_LITERAL_HOCON, MULIB_LITERAL_CUE,
++    MULIB_LITERAL_NIX, MULIB_LITERAL_ION
++} mulib_data_literal_format;
++/* On error returns NULL and an optional byte-position diagnostic. Input is
++ * never modified. Duplicate keys and unsupported semantic constructs fail. */
++mulib_json_t *mulib_data_literal_parse(mulib_data_literal_format format,
++    const char *input, size_t length, mulib_json_error_t *error);
++/* malloc-owned NUL-terminated literal; NULL if not representable. */
++char *mulib_data_literal_write(mulib_data_literal_format format,
++                              const mulib_json_t *value);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_DATA_LITERAL) && !defined(MULIB_DATA_LITERAL_IMPLEMENTED)
++#define MULIB_DATA_LITERAL_IMPLEMENTED
++#include "mulib-strbuf.h"
++#include <stdlib.h>
++#include <string.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <math.h>
++#ifndef MULIB_LITERAL_MAX_DEPTH
++#define MULIB_LITERAL_MAX_DEPTH 64u
++#endif
++#ifndef MULIB_LITERAL_MAX_BYTES
++#define MULIB_LITERAL_MAX_BYTES (16u * 1024u * 1024u)
++#endif
++#ifndef MULIB_LITERAL_MAX_VALUES
++#define MULIB_LITERAL_MAX_VALUES 100000u
++#endif
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef struct mulib_literal_parser_ {
++    const char *s; size_t n, p, count;
++    mulib_data_literal_format f;
++    const char *why; size_t at;
++} mulib_literal_parser_;
++static int mulib_literal_bad_(mulib_literal_parser_ *p, const char *why) {
++    if (!p->why) { p->why=why; p->at=p->p; } return 0;
++}
++static int mulib_literal_peek_(const mulib_literal_parser_ *p) {
++    return p->p<p->n ? (unsigned char)p->s[p->p] : -1;
++}
++static int mulib_literal_take_(mulib_literal_parser_ *p,int c) {
++    if (mulib_literal_peek_(p)!=c) return 0;
++    ++p->p; return 1;
++}
++static int mulib_literal_ws_(int c) { return c==' ' || c=='\t' || c=='\n' || c=='\r'; }
++static int mulib_literal_alpha_(int c) { return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_'; }
++static int mulib_literal_digit_(int c) { return c>='0'&&c<='9'; }
++static int mulib_literal_hex_(int c) {
++    if (mulib_literal_digit_(c)) return c-'0';
++    if (c>='a'&&c<='f') return c-'a'+10;
++    if (c>='A'&&c<='F') return c-'A'+10;
++    return -1;
++}
++static int mulib_literal_skip_(mulib_literal_parser_ *p, int *newline) {
++    int c; if(newline)*newline=0;
++    while((c=mulib_literal_peek_(p))>=0) {
++        if (mulib_literal_ws_(c)||(p->f==MULIB_LITERAL_JSON5&&(c==11||c==12))||
++            (p->f==MULIB_LITERAL_EDN&&c==',')) {
++            if(newline&&(c=='\n'||c=='\r')) *newline=1;
++            ++p->p;
++        } else if ((p->f==MULIB_LITERAL_EDN&&c==';') ||
++            ((p->f==MULIB_LITERAL_HOCON||p->f==MULIB_LITERAL_NIX)&&c=='#') ||
++            (p->f!=MULIB_LITERAL_EDN&&p->f!=MULIB_LITERAL_NIX&&c=='/'&&p->p+1<p->n&&p->s[p->p+1]=='/')) {
++            while ((c=mulib_literal_peek_(p))>=0&&c!='\n'&&c!='\r') ++p->p;
++        } else if (p->f!=MULIB_LITERAL_EDN&&p->f!=MULIB_LITERAL_HOCON&&p->f!=MULIB_LITERAL_CUE&&c=='/'&&p->p+1<p->n&&p->s[p->p+1]=='*') {
++            p->p+=2;
++            while(p->p+1<p->n&&(p->s[p->p]!='*'||p->s[p->p+1]!='/')) {
++                if(newline&&(p->s[p->p]=='\n'||p->s[p->p]=='\r')) *newline=1;
++                ++p->p;
++            }
++            if(p->p+1>=p->n) return mulib_literal_bad_(p,"unterminated block comment");
++            p->p+=2;
++        } else break;
++    }
++    return !p->why;
++}
++static int mulib_literal_emit_hex_(mulib_strbuf_t *b, unsigned c) {
++    static const char digits[]="0123456789abcdef";
++    char seq[6]={'\\','u','0','0',digits[(c>>4)&15],digits[c&15]};
++    return mulib_strbuf_append_n(b,seq,6);
++}
++/* Normalize supported escapes to JSON; the existing JSON decoder validates UTF-8
++ * and surrogate pairing. Single quoted values are JSON5 strings only. */
++static mulib_json_t *mulib_literal_string_(mulib_literal_parser_ *p) {
++    int quote=mulib_literal_peek_(p),c,e,i,h; unsigned x; mulib_json_t *v=NULL;
++    mulib_strbuf_t b; mulib_strbuf_init(&b);
++    if(quote!='"'&&(quote!='\''||p->f!=MULIB_LITERAL_JSON5)) {
++        mulib_literal_bad_(p,"expected quoted string"); return NULL;
++    }
++    ++p->p;
++    if(!mulib_strbuf_putc(&b,'"')) goto oom;
++    while((c=mulib_literal_peek_(p))>=0) {
++        ++p->p;
++        if(c==quote) {
++            if(!mulib_strbuf_putc(&b,'"')) goto oom;
++            v=mulib_json_parse(b.data,b.length,NULL);
++            if(!v) mulib_literal_bad_(p,"invalid Unicode or string escape");
++            goto out;
++        }
++        if(c<32) { mulib_literal_bad_(p,"control in string"); goto out; }
++        if(p->f==MULIB_LITERAL_NIX&&c=='$'&&mulib_literal_peek_(p)=='{') {
++            mulib_literal_bad_(p,"Nix interpolation is not literal data"); goto out;
++        }
++        if(c!='\\') {
++            if(c=='"'&&!mulib_strbuf_putc(&b,'\\')) goto oom;
++            if(!mulib_strbuf_putc(&b,(char)c)) goto oom;
++            continue;
++        }
++        e=mulib_literal_peek_(p);
++        if(e<0) break;
++        ++p->p;
++        if(p->f==MULIB_LITERAL_JSON5) {
++            if(e=='\r'||e=='\n') { if(e=='\r')mulib_literal_take_(p,'\n'); continue; }
++            if(e=='\'') { if(!mulib_strbuf_putc(&b,'\''))goto oom; continue; }
++            if(e=='v'||e=='0'||e=='x') {
++                x=e=='v'?11u:0u;
++                if(e=='0'&&mulib_literal_digit_(mulib_literal_peek_(p))) { mulib_literal_bad_(p,"invalid zero escape");goto out; }
++                if(e=='x') for(i=0;i<2;++i) {
++                    h=mulib_literal_hex_(mulib_literal_peek_(p));
++                    if(h<0){mulib_literal_bad_(p,"invalid hex escape");goto out;}
++                    ++p->p;x=x*16u+(unsigned)h;
++                }
++                if(!mulib_literal_emit_hex_(&b,x))goto oom;
++                continue;
++            }
++            if(e!='u'&&e!='"'&&e!='\\'&&e!='/'&&e!='b'&&e!='f'&&e!='n'&&e!='r'&&e!='t') {
++                if(e<32||e>=128||mulib_literal_digit_(e)){mulib_literal_bad_(p,"unsupported escape");goto out;}
++                if(!mulib_strbuf_putc(&b,(char)e))goto oom;
++                continue;
++            }
++        }
++        if(p->f==MULIB_LITERAL_RON&&e!='\"'&&e!='\\'&&e!='n'&&e!='r'&&e!='t') {mulib_literal_bad_(p,"unsupported RON escape");goto out;}
++        if(p->f==MULIB_LITERAL_NIX&&e!='$'&&e!='"'&&e!='\\'&&e!='n'&&e!='r'&&e!='t') {
++            mulib_literal_bad_(p,"unsupported Nix escape");goto out;
++        }
++        if(p->f==MULIB_LITERAL_NIX&&e=='$') { if(!mulib_strbuf_putc(&b,'$'))goto oom;continue; }
++        if(!mulib_strbuf_putc(&b,'\\')||!mulib_strbuf_putc(&b,(char)e))goto oom;
++        if(e=='u') for(i=0;i<4;++i) {
++            c=mulib_literal_peek_(p); if(mulib_literal_hex_(c)<0){mulib_literal_bad_(p,"invalid Unicode escape");goto out;}
++            ++p->p;if(!mulib_strbuf_putc(&b,(char)c))goto oom;
++        }
++    }
++    mulib_literal_bad_(p,"unterminated string");goto out;
++oom: mulib_literal_bad_(p,"out of memory");
++out: mulib_strbuf_free(&b);return v;
++}
++static mulib_json_t *mulib_literal_num_(mulib_literal_parser_ *p) {
++    size_t start=p->p, digits, end; int c,neg=0,h;
++    mulib_strbuf_t b; mulib_json_t *v=NULL; uint64_t x=0;
++    mulib_strbuf_init(&b);
++    if(mulib_literal_take_(p,'-'))neg=1;
++    else if(p->f==MULIB_LITERAL_JSON5||p->f==MULIB_LITERAL_EDN)mulib_literal_take_(p,'+');
++    if(neg&&!mulib_strbuf_putc(&b,'-'))goto oom;
++    if(p->f==MULIB_LITERAL_JSON5&&p->p+1<p->n&&p->s[p->p]=='0'&&(p->s[p->p+1]=='x'||p->s[p->p+1]=='X')) {
++        p->p+=2; digits=p->p;
++        while((h=mulib_literal_hex_(mulib_literal_peek_(p)))>=0) {
++            if(x>(UINT64_C(9007199254740991)-(unsigned)h)/16u){mulib_literal_bad_(p,"hex integer exceeds exact JSON projection");goto out;}
++            x=x*16u+(unsigned)h;++p->p;
++        }
++        if(p->p==digits){mulib_literal_bad_(p,"empty hex integer");goto out;}
++        v=mulib_json_number(neg?-(double)x:(double)x); goto out;
++    }
++    digits=p->p;
++    while(mulib_literal_digit_(mulib_literal_peek_(p))) ++p->p;
++    end=p->p;
++    if(end-digits>1&&p->s[digits]=='0'){mulib_literal_bad_(p,"leading zero");goto out;}
++    if(end>digits) { if(!mulib_strbuf_append_n(&b,p->s+digits,end-digits))goto oom; }
++    else if(p->f==MULIB_LITERAL_JSON5&&mulib_literal_peek_(p)=='.') { if(!mulib_strbuf_putc(&b,'0'))goto oom; }
++    else { mulib_literal_bad_(p,"expected numeric value");goto out; }
++    if(mulib_literal_take_(p,'.')) {
++        if(!mulib_strbuf_putc(&b,'.'))goto oom;
++        digits=p->p;
++        while(mulib_literal_digit_(mulib_literal_peek_(p)))++p->p;
++        if(p->p>digits) { if(!mulib_strbuf_append_n(&b,p->s+digits,p->p-digits))goto oom; }
++        else if(p->f==MULIB_LITERAL_JSON5&&end>start&&mulib_literal_digit_(p->s[end-1])) { if(!mulib_strbuf_putc(&b,'0'))goto oom; }
++        else { mulib_literal_bad_(p,"empty fractional part");goto out; }
++    }
++    c=mulib_literal_peek_(p);
++    if(c=='e'||c=='E') {
++        digits=p->p++; c=mulib_literal_peek_(p); if(c=='+'||c=='-')++p->p;
++        end=p->p;while(mulib_literal_digit_(mulib_literal_peek_(p)))++p->p;
++        if(end==p->p){mulib_literal_bad_(p,"empty exponent");goto out;}
++        if(!mulib_strbuf_append_n(&b,p->s+digits,p->p-digits))goto oom;
++    }
++    v=mulib_json_parse(b.data,b.length,NULL);
++    if(!v)mulib_literal_bad_(p,"number not representable in JSON projection");
++    goto out;
++oom:mulib_literal_bad_(p,"out of memory");
++out:mulib_strbuf_free(&b);return v;
++}
++static mulib_json_t *mulib_literal_value_(mulib_literal_parser_ *,unsigned);
++static int mulib_literal_sep_(mulib_literal_parser_ *p,int close,int object) {
++    int nl=0; size_t before=p->p;
++    if(!mulib_literal_skip_(p,&nl))return 0;
++    if(mulib_literal_peek_(p)==close)return 1;
++    if(p->f==MULIB_LITERAL_NIX) {
++        if(!object&&p->p>before)return 1;
++        return mulib_literal_bad_(p,"expected Nix list whitespace or closing delimiter");
++    }
++    if(p->f==MULIB_LITERAL_EDN) {
++        if(p->p>before)return 1;
++    } else if(mulib_literal_take_(p,',')) {
++        if(!mulib_literal_skip_(p,NULL))return 0;
++        if(p->f==MULIB_LITERAL_JSONC&&mulib_literal_peek_(p)==close)return mulib_literal_bad_(p,"trailing comma is not JSONC profile");
++        return 1;
++    } else if(nl&&(p->f==MULIB_LITERAL_HOCON||p->f==MULIB_LITERAL_CUE))return 1;
++    return mulib_literal_bad_(p,"expected separator");
++}
++static mulib_json_t *mulib_literal_array_(mulib_literal_parser_ *p,unsigned depth) {
++    mulib_json_t *v=mulib_json_new(MULIB_JSON_ARRAY),*a;
++    if(!v){mulib_literal_bad_(p,"out of memory");return NULL;}
++    ++p->p;
++    if(!mulib_literal_skip_(p,NULL))goto fail;
++    while(!mulib_literal_take_(p,']')) {
++        a=mulib_literal_value_(p,depth+1);
++        if(!a)goto fail;
++        if(!mulib_json_append(v,a)){mulib_json_destroy(a);mulib_literal_bad_(p,"out of memory");goto fail;}
++        if(!mulib_literal_sep_(p,']',0))goto fail;
++    }
++    return v;
++fail:mulib_json_destroy(v);return NULL;
++}
++static mulib_json_t *mulib_literal_key_(mulib_literal_parser_ *p) {
++    size_t start;int c=mulib_literal_peek_(p);
++    if(c=='"'||(p->f==MULIB_LITERAL_JSON5&&c=='\''))return mulib_literal_string_(p);
++    if(p->f==MULIB_LITERAL_JSONC||p->f==MULIB_LITERAL_EDN)return NULL;
++    start=p->p;
++    if(!mulib_literal_alpha_(c)&&!(p->f==MULIB_LITERAL_JSON5&&c=='$'))return NULL;
++    do { ++p->p;c=mulib_literal_peek_(p); }
++    while(mulib_literal_alpha_(c)||mulib_literal_digit_(c)||(p->f==MULIB_LITERAL_JSON5&&c=='$')||
++          ((p->f==MULIB_LITERAL_HOCON||p->f==MULIB_LITERAL_NIX)&&c=='-'));
++    return mulib_json_string_n(p->s+start,p->p-start);
++}
++static mulib_json_t *mulib_literal_object_(mulib_literal_parser_ *p,unsigned depth,int close,int wrapped) {
++    mulib_json_t *v=mulib_json_new(MULIB_JSON_OBJECT),*k=NULL,*a=NULL;
++    const char *key; size_t keyn,before; int c,nl=0;
++    if(!v){mulib_literal_bad_(p,"out of memory");return NULL;}
++    if(wrapped) ++p->p;
++    if(!mulib_literal_skip_(p,NULL))goto fail;
++    for(;;) {
++        if(wrapped&&mulib_literal_take_(p,close))break;
++        if(!wrapped&&mulib_literal_peek_(p)<0)break;
++        k=mulib_literal_key_(p);
++        if(!k){mulib_literal_bad_(p,"expected supported object key");goto fail;}
++        key=mulib_json_text(k,&keyn);
++        if(mulib_json_get_n(v,key,keyn)){mulib_literal_bad_(p,"duplicate key");goto fail;}
++        before=p->p;
++        if(!mulib_literal_skip_(p,NULL))goto fail;
++        c=mulib_literal_peek_(p);
++        if(p->f==MULIB_LITERAL_EDN) {
++            if(p->p==before){mulib_literal_bad_(p,"EDN map requires separator");goto fail;}
++        } else if(p->f==MULIB_LITERAL_NIX) {
++            if(!mulib_literal_take_(p,'=')){mulib_literal_bad_(p,"expected assignment");goto fail;}
++        } else if(c==':'||(p->f==MULIB_LITERAL_HOCON&&c=='='))++p->p;
++        else {mulib_literal_bad_(p,"expected field separator");goto fail;}
++        a=mulib_literal_value_(p,depth+1);if(!a)goto fail;
++        if(!mulib_json_set_n(v,key,keyn,a)){mulib_literal_bad_(p,"out of memory");goto fail;}
++        a=NULL;mulib_json_destroy(k);k=NULL;
++        if(p->f==MULIB_LITERAL_NIX) {
++            if(!mulib_literal_skip_(p,NULL)||!mulib_literal_take_(p,';')||!mulib_literal_skip_(p,NULL)){mulib_literal_bad_(p,"expected semicolon");goto fail;}
++        } else if(!wrapped) {
++            if(!mulib_literal_skip_(p,&nl))goto fail;
++            if(mulib_literal_peek_(p)<0)break;
++            if(mulib_literal_take_(p,',')){if(!mulib_literal_skip_(p,NULL))goto fail;}
++            else if(!nl){mulib_literal_bad_(p,"expected newline or comma");goto fail;}
++        } else if(!mulib_literal_sep_(p,close,1))goto fail;
++    }
++    return v;
++fail:mulib_json_destroy(k);mulib_json_destroy(a);mulib_json_destroy(v);return NULL;
++}
++static mulib_json_t *mulib_literal_value_(mulib_literal_parser_ *p,unsigned depth) {
++    int c;size_t start; mulib_json_t *v=NULL;
++    if(depth>MULIB_LITERAL_MAX_DEPTH||++p->count>MULIB_LITERAL_MAX_VALUES){mulib_literal_bad_(p,"literal work limit");return NULL;}
++    if(!mulib_literal_skip_(p,NULL))return NULL;
++    c=mulib_literal_peek_(p);
++    if(c=='{'||(c=='('&&p->f==MULIB_LITERAL_RON))return mulib_literal_object_(p,depth,c=='{'?'}':')',1);
++    if(c=='[')return mulib_literal_array_(p,depth);
++    if(c=='"'||(c=='\''&&p->f==MULIB_LITERAL_JSON5))return mulib_literal_string_(p);
++    if(c=='-'||c=='+'||c=='.'||mulib_literal_digit_(c))return mulib_literal_num_(p);
++    start=p->p;while(mulib_literal_alpha_(mulib_literal_peek_(p)))++p->p;
++    if(p->p-start==4&&!memcmp(p->s+start,"true",4))v=mulib_json_bool(1);
++    else if(p->p-start==5&&!memcmp(p->s+start,"false",5))v=mulib_json_bool(0);
++    else if(p->p-start==4&&p->f!=MULIB_LITERAL_EDN&&p->f!=MULIB_LITERAL_RON&&!memcmp(p->s+start,"null",4))v=mulib_json_new(MULIB_JSON_NULL);
++    else if(p->p-start==3&&p->f==MULIB_LITERAL_EDN&&!memcmp(p->s+start,"nil",3))v=mulib_json_new(MULIB_JSON_NULL);
++    else if(p->p-start==4&&p->f==MULIB_LITERAL_RON&&!memcmp(p->s+start,"None",4))v=mulib_json_new(MULIB_JSON_NULL);
++    if(!v)mulib_literal_bad_(p,"unsupported literal or out of memory");
++    return v;
++}
++mulib_json_t *mulib_data_literal_parse(mulib_data_literal_format f,const char *s,size_t n,mulib_json_error_t *err) {
++    mulib_literal_parser_ p={s,n,0,0,f,NULL,0};mulib_json_t *v=NULL;
++    if(err){err->offset=0;err->line=1;err->column=1;err->message=NULL;}
++    if(!s||n>MULIB_LITERAL_MAX_BYTES||f<MULIB_LITERAL_JSONC||f>MULIB_LITERAL_ION)mulib_literal_bad_(&p,"invalid argument or byte limit");
++    else if(mulib_literal_skip_(&p,NULL)) {
++        int c=mulib_literal_peek_(&p);
++        /* HOCON and CUE allow an unwrapped root configuration object. */
++        if((f==MULIB_LITERAL_HOCON||f==MULIB_LITERAL_CUE)&&c!='{'&&c!='['&&c!='-'&&!mulib_literal_digit_(c)) {
++            mulib_literal_parser_ probe=p;mulib_json_t *k=mulib_literal_key_(&probe);
++            if(k&&mulib_literal_skip_(&probe,NULL)&&(mulib_literal_peek_(&probe)==':'||(f==MULIB_LITERAL_HOCON&&mulib_literal_peek_(&probe)=='=')))v=mulib_literal_object_(&p,0,-1,0);
++            else v=mulib_literal_value_(&p,0);
++            mulib_json_destroy(k);
++        } else v=mulib_literal_value_(&p,0);
++        if(v&&(!mulib_literal_skip_(&p,NULL)||p.p!=p.n)){mulib_literal_bad_(&p,"trailing bytes");mulib_json_destroy(v);v=NULL;}
++    }
++    if(!v&&err) {
++        size_t i;err->offset=p.at;err->message=p.why?p.why:"invalid literal";
++        if(s&&n<=MULIB_LITERAL_MAX_BYTES)for(i=0;i<p.at&&i<n;++i) {
++            if(s[i]=='\n'){++err->line;err->column=1;}else ++err->column;
++        }
++    }
++    return v;
++}
++static int mulib_literal_write_(mulib_data_literal_format f,const mulib_json_t *v,mulib_strbuf_t *b,unsigned depth);
++static int mulib_literal_qwrite_(mulib_data_literal_format f,const char *s,size_t n,mulib_strbuf_t *b) {
++    size_t i; int c;
++    if(!mulib_strbuf_putc(b,'"'))return 0;
++    for(i=0;i<n;++i) {
++        c=(unsigned char)s[i];
++        if(c=='"'||c=='\\'||(f==MULIB_LITERAL_NIX&&c=='$'&&i+1<n&&s[i+1]=='{')) { if(!mulib_strbuf_putc(b,'\\')||!mulib_strbuf_putc(b,(char)c))return 0; }
++        else if(c=='\n'||c=='\r'||c=='\t') { if(!mulib_strbuf_putc(b,'\\')||!mulib_strbuf_putc(b,c=='\n'?'n':c=='\r'?'r':'t'))return 0; }
++        else if(c<32) {
++            if(f==MULIB_LITERAL_NIX||f==MULIB_LITERAL_RON)return 0;
++            if(!mulib_literal_emit_hex_(b,(unsigned)c))return 0;
++        } else if(!mulib_strbuf_putc(b,(char)c))return 0;
++    }
++    return mulib_strbuf_putc(b,'"');
++}
++static int mulib_literal_write_(mulib_data_literal_format f,const mulib_json_t *v,mulib_strbuf_t *b,unsigned depth) {
++    mulib_json_type t=mulib_json_typeof(v);size_t i,n,len;const char *s;char *raw;int ok;
++    if(depth>MULIB_LITERAL_MAX_DEPTH)return 0;
++    if(t==MULIB_JSON_NULL) return mulib_strbuf_append(b,f==MULIB_LITERAL_EDN?"nil":f==MULIB_LITERAL_RON?"None":"null");
++    if(t==MULIB_JSON_STRING) { s=mulib_json_text(v,&len);return mulib_literal_qwrite_(f,s,len,b); }
++    if(t==MULIB_JSON_ARRAY||t==MULIB_JSON_OBJECT) {
++        n=mulib_json_size(v);if(!mulib_strbuf_putc(b,t==MULIB_JSON_ARRAY?'[':'{'))return 0;
++        for(i=0;i<n;++i) {
++            if(i&&!mulib_strbuf_putc(b,(f==MULIB_LITERAL_EDN||f==MULIB_LITERAL_NIX)?' ':','))return 0;
++            if(t==MULIB_JSON_OBJECT) {
++                s=mulib_json_key(v,i,&len);if(!mulib_literal_qwrite_(f,s,len,b))return 0;
++                if(!mulib_strbuf_putc(b,f==MULIB_LITERAL_EDN?' ':f==MULIB_LITERAL_NIX?'=':':'))return 0;
++            }
++            if(!mulib_literal_write_(f,mulib_json_at(v,i),b,depth+1))return 0;
++            if(t==MULIB_JSON_OBJECT&&f==MULIB_LITERAL_NIX&&!mulib_strbuf_putc(b,';'))return 0;
++        }
++        return mulib_strbuf_putc(b,t==MULIB_JSON_ARRAY?']':'}');
++    }
++    raw=mulib_json_stringify(v,0);if(!raw)return 0;
++    ok=mulib_strbuf_append(b,raw);free(raw);return ok;
++}
++char *mulib_data_literal_write(mulib_data_literal_format f,const mulib_json_t *v) {
++    mulib_strbuf_t b;mulib_strbuf_init(&b);
++    if(f<MULIB_LITERAL_JSONC||f>MULIB_LITERAL_ION||!mulib_literal_write_(f,v,&b,0)||b.length>MULIB_LITERAL_MAX_BYTES){mulib_strbuf_free(&b);return NULL;}
++    return b.data;
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-edn.h b/millstone/kernels/mulib-edn.h
+new file mode 100644
+index 00000000..42c16042
+--- /dev/null
++++ b/millstone/kernels/mulib-edn.h
+@@ -0,0 +1,31 @@
++/** @file mulib-edn.h
++ * EDN JSON-compatible literal profile. Define MULIB_IMPL_EDN in one translation unit.
++ * See mulib-data-literal.h and manual/mulib-data-literal.md for limits.
++ */
++#ifndef MULIB_EDN_H
++#define MULIB_EDN_H
++#include "mulib-data-literal.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++mulib_json_t *mulib_edn_parse(const char *text, size_t length, mulib_json_error_t *error);
++char *mulib_edn_write(const mulib_json_t *value);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_EDN) && !defined(MULIB_EDN_IMPLEMENTED)
++#define MULIB_EDN_IMPLEMENTED
++#ifdef __cplusplus
++extern "C" {
++#endif
++mulib_json_t *mulib_edn_parse(const char *text, size_t length, mulib_json_error_t *error) {
++    return mulib_data_literal_parse(MULIB_LITERAL_EDN, text, length, error);
++}
++char *mulib_edn_write(const mulib_json_t *value) {
++    return mulib_data_literal_write(MULIB_LITERAL_EDN, value);
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-hocon.h b/millstone/kernels/mulib-hocon.h
+new file mode 100644
+index 00000000..d5eea468
+--- /dev/null
++++ b/millstone/kernels/mulib-hocon.h
+@@ -0,0 +1,31 @@
++/** @file mulib-hocon.h
++ * HOCON literal configuration profile. Define MULIB_IMPL_HOCON in one translation unit.
++ * See mulib-data-literal.h and manual/mulib-data-literal.md for limits.
++ */
++#ifndef MULIB_HOCON_H
++#define MULIB_HOCON_H
++#include "mulib-data-literal.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++mulib_json_t *mulib_hocon_parse(const char *text, size_t length, mulib_json_error_t *error);
++char *mulib_hocon_write(const mulib_json_t *value);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_HOCON) && !defined(MULIB_HOCON_IMPLEMENTED)
++#define MULIB_HOCON_IMPLEMENTED
++#ifdef __cplusplus
++extern "C" {
++#endif
++mulib_json_t *mulib_hocon_parse(const char *text, size_t length, mulib_json_error_t *error) {
++    return mulib_data_literal_parse(MULIB_LITERAL_HOCON, text, length, error);
++}
++char *mulib_hocon_write(const mulib_json_t *value) {
++    return mulib_data_literal_write(MULIB_LITERAL_HOCON, value);
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-ini.h b/millstone/kernels/mulib-ini.h
+index abbca63b..e6a8b384 100644
+--- a/millstone/kernels/mulib-ini.h
++++ b/millstone/kernels/mulib-ini.h
+@@ -43,6 +43,12 @@ extern "C"
+   int mulib_ini_parse (const char *source, mulib_ini_callback callback,
+                        void *user);
+ 
++  /** Serialize one independent entry (including section heading). Rejects
++   * line breaks, trimmed boundary whitespace, and ambiguous section/key.
++   * Caller frees result. Empty section writes an explicit [] heading. */
++  char *mulib_ini_write_entry (const char *section, const char *key,
++                              const char *value);
++
+ #ifdef __cplusplus
+ }
+ #endif
+@@ -124,6 +130,22 @@ extern "C"
+     free (buf);
+     return ok;
+   }
++  char *
++  mulib_ini_write_entry (const char *section,const char *key,const char *value)
++  {
++    size_t a,b,c; char *out,*p;
++    if(!section||!key||!value||!*key||strpbrk(section,"]\r\n")||
++       strpbrk(key,"=\r\n")||strpbrk(value,"\r\n")||
++       key[0]=='['||key[0]=='#'||key[0]==';')return NULL;
++    a=strlen(section);b=strlen(key);c=strlen(value);
++    if((a&&(isspace((unsigned char)section[0])||isspace((unsigned char)section[a-1])))||
++       isspace((unsigned char)key[0])||isspace((unsigned char)key[b-1])||
++       (c&&(isspace((unsigned char)value[0])||isspace((unsigned char)value[c-1]))))return NULL;
++    if(a>SIZE_MAX-6||b>SIZE_MAX-6-a||c>SIZE_MAX-6-a-b)return NULL;
++    out=(char *)malloc(a+b+c+6);if(!out)return NULL;p=out;
++    *p++='[';memcpy(p,section,a);p+=a;*p++=']';*p++='\n';
++    memcpy(p,key,b);p+=b;*p++='=';memcpy(p,value,c);p+=c;*p++='\n';*p=0;return out;
++  }
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/millstone/kernels/mulib-ion-text.h b/millstone/kernels/mulib-ion-text.h
+new file mode 100644
+index 00000000..14746f42
+--- /dev/null
++++ b/millstone/kernels/mulib-ion-text.h
+@@ -0,0 +1,31 @@
++/** @file mulib-ion-text.h
++ * Ion text JSON-compatible profile. Define MULIB_IMPL_ION_TEXT in one translation unit.
++ * See mulib-data-literal.h and manual/mulib-data-literal.md for limits.
++ */
++#ifndef MULIB_ION_TEXT_H
++#define MULIB_ION_TEXT_H
++#include "mulib-data-literal.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++mulib_json_t *mulib_ion_text_parse(const char *text, size_t length, mulib_json_error_t *error);
++char *mulib_ion_text_write(const mulib_json_t *value);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_ION_TEXT) && !defined(MULIB_ION_TEXT_IMPLEMENTED)
++#define MULIB_ION_TEXT_IMPLEMENTED
++#ifdef __cplusplus
++extern "C" {
++#endif
++mulib_json_t *mulib_ion_text_parse(const char *text, size_t length, mulib_json_error_t *error) {
++    return mulib_data_literal_parse(MULIB_LITERAL_ION, text, length, error);
++}
++char *mulib_ion_text_write(const mulib_json_t *value) {
++    return mulib_data_literal_write(MULIB_LITERAL_ION, value);
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-json5.h b/millstone/kernels/mulib-json5.h
+new file mode 100644
+index 00000000..bc0bc1fe
+--- /dev/null
++++ b/millstone/kernels/mulib-json5.h
+@@ -0,0 +1,31 @@
++/** @file mulib-json5.h
++ * JSON5 finite-value profile. Define MULIB_IMPL_JSON5 in one translation unit.
++ * See mulib-data-literal.h and manual/mulib-data-literal.md for limits.
++ */
++#ifndef MULIB_JSON5_H
++#define MULIB_JSON5_H
++#include "mulib-data-literal.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++mulib_json_t *mulib_json5_parse(const char *text, size_t length, mulib_json_error_t *error);
++char *mulib_json5_write(const mulib_json_t *value);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_JSON5) && !defined(MULIB_JSON5_IMPLEMENTED)
++#define MULIB_JSON5_IMPLEMENTED
++#ifdef __cplusplus
++extern "C" {
++#endif
++mulib_json_t *mulib_json5_parse(const char *text, size_t length, mulib_json_error_t *error) {
++    return mulib_data_literal_parse(MULIB_LITERAL_JSON5, text, length, error);
++}
++char *mulib_json5_write(const mulib_json_t *value) {
++    return mulib_data_literal_write(MULIB_LITERAL_JSON5, value);
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-jsonc.h b/millstone/kernels/mulib-jsonc.h
+new file mode 100644
+index 00000000..8165ae83
+--- /dev/null
++++ b/millstone/kernels/mulib-jsonc.h
+@@ -0,0 +1,31 @@
++/** @file mulib-jsonc.h
++ * JSON with comments. Define MULIB_IMPL_JSONC in one translation unit.
++ * See mulib-data-literal.h and manual/mulib-data-literal.md for limits.
++ */
++#ifndef MULIB_JSONC_H
++#define MULIB_JSONC_H
++#include "mulib-data-literal.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++mulib_json_t *mulib_jsonc_parse(const char *text, size_t length, mulib_json_error_t *error);
++char *mulib_jsonc_write(const mulib_json_t *value);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_JSONC) && !defined(MULIB_JSONC_IMPLEMENTED)
++#define MULIB_JSONC_IMPLEMENTED
++#ifdef __cplusplus
++extern "C" {
++#endif
++mulib_json_t *mulib_jsonc_parse(const char *text, size_t length, mulib_json_error_t *error) {
++    return mulib_data_literal_parse(MULIB_LITERAL_JSONC, text, length, error);
++}
++char *mulib_jsonc_write(const mulib_json_t *value) {
++    return mulib_data_literal_write(MULIB_LITERAL_JSONC, value);
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-jsonld.h b/millstone/kernels/mulib-jsonld.h
+new file mode 100644
+index 00000000..c4f504d4
+--- /dev/null
++++ b/millstone/kernels/mulib-jsonld.h
+@@ -0,0 +1,104 @@
++/** @file mulib-jsonld.h Local-context JSON-LD expansion profile, no network. */
++#ifndef MULIB_JSONLD_H
++#define MULIB_JSONLD_H
++#include "mulib-json.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++/* Expand explicit local term and prefix mappings, @id, @type, and property
++ * scalar/reference/value arrays into an owned expanded-node array. No remote
++ * contexts, arbitrary context directives, lists, reverse properties or nested
++ * blank-node generation. Unsupported semantics fail explicitly. */
++mulib_json_t *mulib_jsonld_expand(const char *text,size_t length,mulib_json_error_t *error);
++/* Serialize expanded JSON-LD as ordinary JSON. Input is validated against the
++ * supported expanded profile. Returns malloc-owned text. */
++char *mulib_jsonld_write_expanded(const mulib_json_t *value,int pretty);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_JSONLD) && !defined(MULIB_JSONLD_IMPLEMENTED)
++#define MULIB_JSONLD_IMPLEMENTED
++#include <stdlib.h>
++#include <string.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++static int mulib_jsonld_eq_(const char *s,size_t n,const char *t){return n==strlen(t)&&!memcmp(s,t,n);}
++static int mulib_jsonld_uri_(const char *s,size_t n){size_t i;int colon=0;if(!s||!n)return 0;for(i=0;i<n;++i){unsigned char c=(unsigned char)s[i];if(c<=32||c=='<'||c=='>'||c=='"'||c=='\\')return 0;if(c==':')colon=1;}return colon;}
++static char *mulib_jsonld_join_(const char *a,size_t an,const char *b,size_t bn){char *s;if(an>16u*1024u*1024u||bn>16u*1024u*1024u||an+bn>16u*1024u*1024u)return NULL;s=(char *)malloc(an+bn+1);if(s){memcpy(s,a,an);memcpy(s+an,b,bn);s[an+bn]=0;}return s;}
++static int mulib_jsonld_context_(const mulib_json_t *ctx){size_t i,n,len;const char *k,*s;if(!ctx)return 1;if(mulib_json_typeof(ctx)!=MULIB_JSON_OBJECT)return 0;for(i=0;i<mulib_json_size(ctx);++i){k=mulib_json_key(ctx,i,&n);s=mulib_json_text(mulib_json_at(ctx,i),&len);if(!k||!n||memchr(k,0,n)||(k[0]=='@'&&!mulib_jsonld_eq_(k,n,"@vocab"))||!s||!mulib_jsonld_uri_(s,len)||memchr(s,0,len))return 0;}return 1;}
++static char *mulib_jsonld_expand_iri_(const mulib_json_t *ctx,const char *s,size_t n,int vocab){
++    const char *colon,*v;size_t len;mulib_json_t *mapped;
++    if(!s||!n||memchr(s,0,n)||s[0]=='@')return NULL;
++    if(vocab&&ctx){mapped=mulib_json_get_n(ctx,s,n);v=mulib_json_text(mapped,&len);if(v)return mulib_jsonld_join_(v,len,"",0);}
++    colon=(const char *)memchr(s,':',n);
++    if(colon){
++        if(ctx&&s[0]!='_'){
++            mapped=mulib_json_get_n(ctx,s,(size_t)(colon-s));v=mulib_json_text(mapped,&len);
++            /* This profile follows simple term prefix definitions only when
++             * their mapped IRI ends in a delimiter. */
++            if(v&&len&&(v[len-1]=='/'||v[len-1]=='#'||v[len-1]==':'))return mulib_jsonld_join_(v,len,colon+1,n-(size_t)(colon-s)-1);
++        }
++        if(mulib_jsonld_uri_(s,n))return mulib_jsonld_join_(s,n,"",0);
++        return NULL;
++    }
++    if(vocab&&ctx){v=mulib_json_text(mulib_json_get(ctx,"@vocab"),&len);if(v)return mulib_jsonld_join_(v,len,s,n);}
++    return NULL;
++}
++static mulib_json_t *mulib_jsonld_copy_(const mulib_json_t *v){const char *s;size_t n;switch(mulib_json_typeof(v)){case MULIB_JSON_STRING:s=mulib_json_text(v,&n);return mulib_json_string_n(s,n);case MULIB_JSON_NUMBER:return mulib_json_number(mulib_json_numeric(v));case MULIB_JSON_BOOL:return mulib_json_bool(mulib_json_boolean(v));default:return NULL;}}
++static int mulib_jsonld_put_(mulib_json_t *o,const char *key,mulib_json_t *v){if(!v)return 0;if(!mulib_json_set(o,key,v)){mulib_json_destroy(v);return 0;}return 1;}
++static mulib_json_t *mulib_jsonld_id_(const mulib_json_t *v,const mulib_json_t *ctx,int vocab){size_t n;const char *s=mulib_json_text(v,&n);char *x=mulib_jsonld_expand_iri_(ctx,s,s?n:0,vocab);mulib_json_t *out;if(!x)return NULL;out=mulib_json_string(x);free(x);return out;}
++static int mulib_jsonld_lang_(const char *s,size_t n){size_t i;int start=1;if(!n)return 0;for(i=0;i<n;++i){char c=s[i];if(c=='-'){if(start)return 0;start=1;}else if((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(!start&&c>='0'&&c<='9'))start=0;else return 0;}return !start;}
++static mulib_json_t *mulib_jsonld_value_(const mulib_json_t *v,const mulib_json_t *ctx){
++    mulib_json_t *o=mulib_json_new(MULIB_JSON_OBJECT),*id,*value,*lang,*type;size_t n;const char *s;
++    if(!o)return NULL;
++    if(mulib_json_typeof(v)==MULIB_JSON_OBJECT){
++        id=mulib_json_get(v,"@id");value=mulib_json_get(v,"@value");lang=mulib_json_get(v,"@language");type=mulib_json_get(v,"@type");
++        if(id&&mulib_json_size(v)==1){if(!mulib_jsonld_put_(o,"@id",mulib_jsonld_id_(id,ctx,0)))goto fail;}
++        else if(value&&!(lang&&type)&&mulib_json_size(v)==1u+(lang||type)){
++            if(!mulib_jsonld_put_(o,"@value",mulib_jsonld_copy_(value)))goto fail;
++            if(lang){s=mulib_json_text(lang,&n);if(mulib_json_typeof(value)!=MULIB_JSON_STRING||!s||!mulib_jsonld_lang_(s,n)||!mulib_jsonld_put_(o,"@language",mulib_jsonld_copy_(lang)))goto fail;}
++            if(type&&!mulib_jsonld_put_(o,"@type",mulib_jsonld_id_(type,ctx,1)))goto fail;
++        }else goto fail;
++    }else if(!mulib_jsonld_put_(o,"@value",mulib_jsonld_copy_(v)))goto fail;
++    return o;
++fail:mulib_json_destroy(o);return NULL;
++}
++static mulib_json_t *mulib_jsonld_values_(const mulib_json_t *v,const mulib_json_t *ctx,int types){
++    int array=mulib_json_typeof(v)==MULIB_JSON_ARRAY;size_t i,n=array?mulib_json_size(v):1;mulib_json_t *out=mulib_json_new(MULIB_JSON_ARRAY),*w;
++    if(!out)return NULL;
++    for(i=0;i<n;++i){const mulib_json_t *x=array?mulib_json_at(v,i):v;w=types?mulib_jsonld_id_(x,ctx,1):mulib_jsonld_value_(x,ctx);if(!w||!mulib_json_append(out,w)){mulib_json_destroy(w);mulib_json_destroy(out);return NULL;}}
++    return out;
++}
++static mulib_json_t *mulib_jsonld_node_(const mulib_json_t *v,const mulib_json_t *inherited){
++    const mulib_json_t *ctx=mulib_json_get(v,"@context");mulib_json_t *o,*x,*w;size_t i,n;const char *key;char *expanded;
++    if(mulib_json_typeof(v)!=MULIB_JSON_OBJECT)return NULL;
++    if(ctx&&inherited)return NULL; /* no silent context override */
++    if(!ctx)ctx=inherited;
++    if(!mulib_jsonld_context_(ctx))return NULL;
++    o=mulib_json_new(MULIB_JSON_OBJECT);if(!o)return NULL;
++    for(i=0;i<mulib_json_size(v);++i){key=mulib_json_key(v,i,&n);x=mulib_json_at(v,i);if(!n||memchr(key,0,n))goto fail;
++        if(mulib_jsonld_eq_(key,n,"@context"))continue;
++        if(mulib_jsonld_eq_(key,n,"@id")){if(!mulib_jsonld_put_(o,"@id",mulib_jsonld_id_(x,ctx,0)))goto fail;continue;}
++        if(mulib_jsonld_eq_(key,n,"@type")){if(!mulib_jsonld_put_(o,"@type",mulib_jsonld_values_(x,ctx,1)))goto fail;continue;}
++        expanded=mulib_jsonld_expand_iri_(ctx,key,n,1);if(!expanded)goto fail;
++        if(mulib_json_get(o,expanded)){free(expanded);goto fail;}
++        w=mulib_jsonld_values_(x,ctx,0);if(!mulib_jsonld_put_(o,expanded,w)){free(expanded);goto fail;}free(expanded);
++    }
++    return o;
++fail:mulib_json_destroy(o);return NULL;
++}
++static mulib_json_t *mulib_jsonld_expand_tree_(const mulib_json_t *v){
++    const mulib_json_t *ctx=NULL,*g=mulib_json_get(v,"@graph"),*src=v,*node;mulib_json_t *out,*w;size_t i,n;int array;
++    if(g){ctx=mulib_json_get(v,"@context");if(mulib_json_size(v)!=1u+(ctx!=NULL)||!mulib_jsonld_context_(ctx))return NULL;src=g;}
++    array=mulib_json_typeof(src)==MULIB_JSON_ARRAY;n=array?mulib_json_size(src):1;out=mulib_json_new(MULIB_JSON_ARRAY);if(!out)return NULL;
++    for(i=0;i<n;++i){node=array?mulib_json_at(src,i):src;w=mulib_jsonld_node_(node,ctx);if(!w||!mulib_json_append(out,w)){mulib_json_destroy(w);mulib_json_destroy(out);return NULL;}}
++    return out;
++}
++mulib_json_t *mulib_jsonld_expand(const char *s,size_t n,mulib_json_error_t *e){mulib_json_t *v,*out;if(!s||n>16u*1024u*1024u){if(e){e->offset=0;e->line=e->column=1;e->message="invalid input or byte limit";}return NULL;}v=mulib_json_parse(s,n,e);if(!v)return NULL;out=mulib_jsonld_expand_tree_(v);mulib_json_destroy(v);if(!out&&e){e->offset=0;e->line=e->column=1;e->message="unsupported JSON-LD context or node form";}return out;}
++char *mulib_jsonld_write_expanded(const mulib_json_t *v,int pretty){mulib_json_t *out=mulib_jsonld_expand_tree_(v);char *s;if(!out)return NULL;s=mulib_json_stringify(out,pretty);mulib_json_destroy(out);return s;}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-kdl.h b/millstone/kernels/mulib-kdl.h
+new file mode 100644
+index 00000000..eee20006
+--- /dev/null
++++ b/millstone/kernels/mulib-kdl.h
+@@ -0,0 +1,144 @@
++/** @file mulib-kdl.h KDL v2 line/semicolon node document profile. */
++#ifndef MULIB_KDL_H
++#define MULIB_KDL_H
++#include "mulib-json.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++/* Document: array of nodes, each an object with name, arguments, properties,
++ * and children. Values are finite JSON primitives. Returns owned tree. */
++mulib_json_t *mulib_kdl_parse(const char *text,size_t length,mulib_json_error_t *error);
++/* Serialize the document profile with quoted names and strings. */
++char *mulib_kdl_write(const mulib_json_t *document);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_KDL) && !defined(MULIB_KDL_IMPLEMENTED)
++#define MULIB_KDL_IMPLEMENTED
++#include "mulib-strbuf.h"
++#include <stdlib.h>
++#include <string.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef struct mulib_kdl_scan_ {const char *s;size_t p,n,count;} mulib_kdl_scan_;
++static int mulib_kdl_peek_(const mulib_kdl_scan_ *a){return a->p<a->n?(unsigned char)a->s[a->p]:-1;}
++static int mulib_kdl_hspace_(mulib_kdl_scan_ *a){size_t p=a->p;while(mulib_kdl_peek_(a)==' '||mulib_kdl_peek_(a)=='\t')++a->p;return p!=a->p;}
++static int mulib_kdl_comment_(mulib_kdl_scan_ *a){if(a->n-a->p>=2&&a->s[a->p]=='/'&&a->s[a->p+1]=='/') {while(a->p<a->n&&a->s[a->p]!='\r'&&a->s[a->p]!='\n')++a->p;return 1;}return 0;}
++static void mulib_kdl_space_(mulib_kdl_scan_ *a){int c;for(;;){mulib_kdl_hspace_(a);if(mulib_kdl_comment_(a))continue;c=mulib_kdl_peek_(a);if(c=='\r'||c=='\n'||c==';')++a->p;else break;}}
++static int mulib_kdl_ident_(int c){return(c>='A'&&c<='Z')||(c>='a'&&c<='z')||c=='_'||(c>='0'&&c<='9')||c=='-';}
++static int mulib_kdl_alpha_(int c){return(c>='A'&&c<='Z')||(c>='a'&&c<='z')||c=='_';}
++static int mulib_kdl_eq_(const char *s,size_t n,const char *t){return n==strlen(t)&&!memcmp(s,t,n);}
++static mulib_json_t *mulib_kdl_atom_(mulib_kdl_scan_ *a,int name){
++    size_t p=a->p,n;int c=mulib_kdl_peek_(a);mulib_json_t *v;
++    if(c=='"'){
++        ++a->p;
++        while((c=mulib_kdl_peek_(a))>=0&&c!='"'){
++            ++a->p;if(c=='\\'){c=mulib_kdl_peek_(a);if(c!='"'&&c!='\\'&&c!='n'&&c!='r'&&c!='t'&&c!='b'&&c!='f')return NULL;++a->p;}else if(c<32)return NULL;
++        }
++        if(c!='"')return NULL;
++        ++a->p;return mulib_json_parse(a->s+p,a->p-p,NULL);
++    }
++    while((c=mulib_kdl_peek_(a))>=0&&c!=' '&&c!='\t'&&c!='\n'&&c!='\r'&&c!=';'&&c!='{'&&c!='}'&&c!='='&&c!='/')++a->p;
++    n=a->p-p;if(!n)return NULL;
++    if(!name){
++        if(mulib_kdl_eq_(a->s+p,n,"#true"))return mulib_json_bool(1);
++        if(mulib_kdl_eq_(a->s+p,n,"#false"))return mulib_json_bool(0);
++        if(mulib_kdl_eq_(a->s+p,n,"#null"))return mulib_json_new(MULIB_JSON_NULL);
++        if((a->s[p]>='0'&&a->s[p]<='9')||a->s[p]=='-'){
++            v=mulib_json_parse(a->s+p,n,NULL);if(v&&mulib_json_typeof(v)==MULIB_JSON_NUMBER)return v;mulib_json_destroy(v);return NULL;
++        }
++    }
++    if(!mulib_kdl_alpha_((unsigned char)a->s[p])||mulib_kdl_eq_(a->s+p,n,"true")||mulib_kdl_eq_(a->s+p,n,"false")||mulib_kdl_eq_(a->s+p,n,"null")||mulib_kdl_eq_(a->s+p,n,"inf")||mulib_kdl_eq_(a->s+p,n,"nan"))return NULL;
++    for(size_t i=0;i<n;++i)if(!mulib_kdl_ident_((unsigned char)a->s[p+i]))return NULL;
++    return mulib_json_string_n(a->s+p,n);
++}
++static mulib_json_t *mulib_kdl_doc_(mulib_kdl_scan_ *,unsigned,int);
++static mulib_json_t *mulib_kdl_node_(mulib_kdl_scan_ *a,unsigned depth){
++    mulib_json_t *node=NULL,*name=NULL,*args=NULL,*props=NULL,*children=NULL,*atom=NULL,*val=NULL;
++    int c,space;size_t before,kn;const char *k;int child=0;
++    if(++a->count>100000u)return NULL;
++    node=mulib_json_new(MULIB_JSON_OBJECT);name=mulib_kdl_atom_(a,1);args=mulib_json_new(MULIB_JSON_ARRAY);props=mulib_json_new(MULIB_JSON_OBJECT);
++    if(!node||!name||!args||!props)goto fail;
++    for(;;){
++        space=mulib_kdl_hspace_(a);c=mulib_kdl_peek_(a);
++        if(c<0||c=='\n'||c=='\r'||c==';'||c=='}'||mulib_kdl_comment_(a))break;
++        if(child)goto fail;
++        if(c=='{'){
++            ++a->p;children=mulib_kdl_doc_(a,depth+1,1);if(!children)goto fail;child=1;continue;
++        }
++        if(!space)goto fail;
++        atom=mulib_kdl_atom_(a,0);if(!atom)goto fail;
++        before=a->p;mulib_kdl_hspace_(a);
++        if(mulib_kdl_peek_(a)=='='){
++            ++a->p;mulib_kdl_hspace_(a);k=mulib_json_text(atom,&kn);
++            if(!k||mulib_json_get_n(props,k,kn))goto fail;
++            val=mulib_kdl_atom_(a,0);if(!val||!mulib_json_set_n(props,k,kn,val))goto fail;
++            val=NULL;mulib_json_destroy(atom);atom=NULL;
++        }else{
++            a->p=before;if(!mulib_json_append(args,atom))goto fail;atom=NULL;
++        }
++    }
++    if(!children)children=mulib_json_new(MULIB_JSON_ARRAY);
++    if(!children||!mulib_json_set(node,"name",name))goto fail;
++    name=NULL;if(!mulib_json_set(node,"arguments",args))goto fail;
++    args=NULL;if(!mulib_json_set(node,"properties",props))goto fail;
++    props=NULL;if(!mulib_json_set(node,"children",children))goto fail;
++    return node;
++fail:mulib_json_destroy(node);mulib_json_destroy(name);mulib_json_destroy(args);mulib_json_destroy(props);mulib_json_destroy(children);mulib_json_destroy(atom);mulib_json_destroy(val);return NULL;
++}
++static mulib_json_t *mulib_kdl_doc_(mulib_kdl_scan_ *a,unsigned depth,int nested){
++    mulib_json_t *doc,*v;int c;
++    if(depth>64u)return NULL;
++    doc=mulib_json_new(MULIB_JSON_ARRAY);if(!doc)return NULL;
++    for(;;){
++        mulib_kdl_space_(a);c=mulib_kdl_peek_(a);
++        if(c=='}'&&nested){++a->p;return doc;}
++        if(c<0&&!nested)return doc;
++        if(c<0||c=='}')break;
++        v=mulib_kdl_node_(a,depth);if(!v)break;
++        if(!mulib_json_append(doc,v)){mulib_json_destroy(v);break;}
++    }
++    mulib_json_destroy(doc);return NULL;
++}
++mulib_json_t *mulib_kdl_parse(const char *s,size_t n,mulib_json_error_t *e){
++    mulib_kdl_scan_ a={s,0,n,0};mulib_json_t *doc=NULL;size_t i;
++    if(s&&n<=16u*1024u*1024u)doc=mulib_kdl_doc_(&a,0,0);
++    if(e){e->offset=a.p;e->line=1;e->column=1;e->message=doc?NULL:"invalid or unsupported KDL node profile";for(i=0;i<a.p;++i){if(s[i]=='\n'){++e->line;e->column=1;}else ++e->column;}}
++    return doc;
++}
++static int mulib_kdl_write_atom_(mulib_strbuf_t *b,const mulib_json_t *v){
++    mulib_json_type t=mulib_json_typeof(v);char *s;int ok;
++    if(t==MULIB_JSON_NULL)return mulib_strbuf_append(b,"#null");
++    if(t==MULIB_JSON_BOOL)return mulib_strbuf_append(b,mulib_json_boolean(v)?"#true":"#false");
++    if(t!=MULIB_JSON_NUMBER&&t!=MULIB_JSON_STRING)return 0;
++    s=mulib_json_stringify(v,0);if(!s)return 0;
++    /* JSON's control Unicode escapes differ from KDL v2. Reject these. */
++    if(t==MULIB_JSON_STRING){size_t len;const char *p=mulib_json_text(v,&len);for(size_t i=0;i<len;++i)if((unsigned char)p[i]<32&&p[i]!='\t'&&p[i]!='\n'&&p[i]!='\r'&&p[i]!='\b'&&p[i]!='\f'){free(s);return 0;}}
++    ok=mulib_strbuf_append(b,s);free(s);return ok;
++}
++static int mulib_kdl_emit_(mulib_strbuf_t *b,const mulib_json_t *doc,unsigned d){
++    size_t i,j,n;const char *key;mulib_json_t *node,*name,*args,*props,*children,*k;int ok;
++    if(d>64u||mulib_json_typeof(doc)!=MULIB_JSON_ARRAY)return 0;
++    for(i=0;i<mulib_json_size(doc);++i){
++        node=mulib_json_at(doc,i);name=mulib_json_get(node,"name");args=mulib_json_get(node,"arguments");props=mulib_json_get(node,"properties");children=mulib_json_get(node,"children");
++        if(mulib_json_typeof(node)!=MULIB_JSON_OBJECT||mulib_json_size(node)!=4||mulib_json_typeof(name)!=MULIB_JSON_STRING||mulib_json_typeof(args)!=MULIB_JSON_ARRAY||mulib_json_typeof(props)!=MULIB_JSON_OBJECT||mulib_json_typeof(children)!=MULIB_JSON_ARRAY)return 0;
++        for(j=0;j<d;++j)if(!mulib_strbuf_append(b,"  "))return 0;
++        if(!mulib_kdl_write_atom_(b,name))return 0;
++        for(j=0;j<mulib_json_size(args);++j)if(!mulib_strbuf_putc(b,' ')||!mulib_kdl_write_atom_(b,mulib_json_at(args,j)))return 0;
++        for(j=0;j<mulib_json_size(props);++j){key=mulib_json_key(props,j,&n);k=mulib_json_string_n(key,n);if(!k)return 0;ok=mulib_strbuf_putc(b,' ')&&mulib_kdl_write_atom_(b,k)&&mulib_strbuf_putc(b,'=')&&mulib_kdl_write_atom_(b,mulib_json_at(props,j));mulib_json_destroy(k);if(!ok)return 0;}
++        if(mulib_json_size(children)){
++            if(!mulib_strbuf_append(b," {\n")||!mulib_kdl_emit_(b,children,d+1))return 0;
++            for(j=0;j<d;++j)if(!mulib_strbuf_append(b,"  "))return 0;
++            if(!mulib_strbuf_putc(b,'}'))return 0;
++        }
++        if(!mulib_strbuf_putc(b,'\n'))return 0;
++    }
++    return 1;
++}
++char *mulib_kdl_write(const mulib_json_t *doc){mulib_strbuf_t b;mulib_strbuf_init(&b);if(!mulib_strbuf_append(&b,"")||!mulib_kdl_emit_(&b,doc,0)||b.length>16u*1024u*1024u){mulib_strbuf_free(&b);return NULL;}if(!b.data){b.data=(char *)malloc(1);if(b.data)*b.data=0;}return b.data;}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-ldif.h b/millstone/kernels/mulib-ldif.h
+new file mode 100644
+index 00000000..7a7dad14
+--- /dev/null
++++ b/millstone/kernels/mulib-ldif.h
+@@ -0,0 +1,109 @@
++/** @file mulib-ldif.h RFC 2849 content-record profile; no URL fetching or changerecords. */
++#ifndef MULIB_LDIF_H
++#define MULIB_LDIF_H
++#include <stddef.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++/* record indexes start at zero. Borrowed attribute and binary value valid
++ * only during callback. A callback returning zero stops with failure. */
++typedef int (*mulib_ldif_field_fn)(void *user,size_t record,const char *attribute,size_t attribute_length,const unsigned char *value,size_t value_length);
++int mulib_ldif_parse(const char *text,size_t length,mulib_ldif_field_fn field,void *user,size_t *error_offset);
++/* malloc-owned NUL-terminated physical line, base64 if required. */
++char *mulib_ldif_write_field(const char *attribute,const void *value,size_t length);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_LDIF) && !defined(MULIB_LDIF_IMPLEMENTED)
++#define MULIB_LDIF_IMPLEMENTED
++#include "mulib-base64.h"
++#include "mulib-strbuf.h"
++#include <stdlib.h>
++#include <string.h>
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++static int mulib_ldif_name_(const char *s,size_t n) {
++    size_t i; int start=1;
++    if(!n)return 0;
++    for(i=0;i<n;++i) {
++        unsigned char c=(unsigned char)s[i];int al=(c>='a'&&c<='z')||(c>='A'&&c<='Z'); int digit=c>='0'&&c<='9';
++        if(start) {if(!al&&!digit)return 0;start=0;}
++        else if(c==';')start=1;
++        else if(!al&&!digit&&c!='-'&&c!='.')return 0;
++    }return !start;
++}
++static int mulib_ldif_eq_(const char *s,size_t n,const char *t) {
++    size_t i;if(n!=strlen(t))return 0;
++    for(i=0;i<n;++i){char c=s[i];if(c>='A'&&c<='Z')c=(char)(c-'A'+'a');if(c!=t[i])return 0;}return 1;
++}
++static int mulib_ldif_plain_(const unsigned char *s,size_t n) {
++    size_t i;if(n&&(s[0]==' '||s[0]==':'||s[0]=='<'||s[n-1]==' '))return 0;
++    for(i=0;i<n;++i)if(!s[i]||s[i]=='\r'||s[i]=='\n'||s[i]>=128)return 0;
++    return 1;
++}
++int mulib_ldif_parse(const char *s,size_t n,mulib_ldif_field_fn cb,void *u,size_t *err) {
++    size_t p=0,record=0,begin=0,fields=0;int version=0;mulib_strbuf_t b;
++    if(err)*err=0;
++    if(!s||!cb||n>16u*1024u*1024u)return 0;
++    mulib_strbuf_init(&b);
++    while(p<n) {
++        size_t e,a,i,decoded=0;unsigned char *v=NULL;const unsigned char *raw;size_t len;int base64=0;
++        begin=p;
++        b.length=0;if(b.data)b.data[0]=0;
++        do {
++            e=p;while(e<n&&s[e]!='\r'&&s[e]!='\n')++e;
++            if(!mulib_strbuf_append_n(&b,s+p,e-p))goto fail;
++            p=e;
++            if(p<n&&s[p]=='\r'){++p;if(p>=n||s[p]!='\n')goto fail;}
++            if(p<n&&s[p]=='\n')++p;
++            if(p<n&&s[p]==' '){if(!b.length)goto fail;++p;}else break;
++        }while(p<=n);
++        if(!b.length){if(fields){++record;fields=0;}continue;}
++        if(b.data[0]=='#')continue;
++        for(a=0;a<b.length&&b.data[a]!=':';++a){}
++        if(a==b.length||!mulib_ldif_name_(b.data,a))goto fail;
++        i=a+1;
++        if(i<b.length&&b.data[i]==':'){base64=1;++i;}
++        else if(i<b.length&&b.data[i]=='<')goto fail;
++        while(i<b.length&&b.data[i]==' ')++i;
++        raw=(const unsigned char *)b.data+i;len=b.length-i;
++        if(!record&&!fields&&!version&&mulib_ldif_eq_(b.data,a,"version")) {
++            if(base64||len!=1||*raw!='1')goto fail;
++            version=1;continue;
++        }
++        if(mulib_ldif_eq_(b.data,a,"changetype")||mulib_ldif_eq_(b.data,a,"control"))goto fail;
++        if(!fields&&!mulib_ldif_eq_(b.data,a,"dn"))goto fail;
++        if(fields&&mulib_ldif_eq_(b.data,a,"dn"))goto fail;
++        if(base64) {
++            v=(unsigned char *)malloc(len?len:1);if(!v)goto fail;
++            if(!mulib_base64_decode((const char *)raw,len,v,len,&decoded)){free(v);goto fail;}
++            raw=v;len=decoded;
++        } else if(!mulib_ldif_plain_(raw,len))goto fail;
++        if(!cb(u,record,b.data,a,raw,len)){free(v);goto fail;}
++        free(v);++fields;
++    }
++    mulib_strbuf_free(&b);return 1;
++fail: if(err)*err=begin;mulib_strbuf_free(&b);return 0;
++}
++char *mulib_ldif_write_field(const char *a,const void *p,size_t n) {
++    const unsigned char *v=(const unsigned char *)p;mulib_strbuf_t b;char *enc=NULL;size_t cap;
++    if(!a||!mulib_ldif_name_(a,strlen(a))||(!v&&n)||n>16u*1024u*1024u)return NULL;
++    mulib_strbuf_init(&b);
++    if(!mulib_strbuf_append(&b,a))goto fail;
++    if(mulib_ldif_plain_(v,n)) {
++        if(!mulib_strbuf_append(&b,": ")||!mulib_strbuf_append_n(&b,n?(const char *)v:"",n))goto fail;
++    }else{
++        cap=4*((n+2)/3)+1;enc=(char *)malloc(cap);if(!enc)goto fail;
++        if(!mulib_base64_encode(v,n,enc,cap)||!mulib_strbuf_append(&b,":: ")||!mulib_strbuf_append(&b,enc))goto fail;
++    }
++    if(!mulib_strbuf_putc(&b,'\n'))goto fail;
++    free(enc);return b.data;
++fail:free(enc);mulib_strbuf_free(&b);return NULL;
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-nix.h b/millstone/kernels/mulib-nix.h
+new file mode 100644
+index 00000000..a97eb002
+--- /dev/null
++++ b/millstone/kernels/mulib-nix.h
+@@ -0,0 +1,31 @@
++/** @file mulib-nix.h
++ * Nix literal data subset. Define MULIB_IMPL_NIX in one translation unit.
++ * See mulib-data-literal.h and manual/mulib-data-literal.md for limits.
++ */
++#ifndef MULIB_NIX_H
++#define MULIB_NIX_H
++#include "mulib-data-literal.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++mulib_json_t *mulib_nix_parse(const char *text, size_t length, mulib_json_error_t *error);
++char *mulib_nix_write(const mulib_json_t *value);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_NIX) && !defined(MULIB_NIX_IMPLEMENTED)
++#define MULIB_NIX_IMPLEMENTED
++#ifdef __cplusplus
++extern "C" {
++#endif
++mulib_json_t *mulib_nix_parse(const char *text, size_t length, mulib_json_error_t *error) {
++    return mulib_data_literal_parse(MULIB_LITERAL_NIX, text, length, error);
++}
++char *mulib_nix_write(const mulib_json_t *value) {
++    return mulib_data_literal_write(MULIB_LITERAL_NIX, value);
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-nquads.h b/millstone/kernels/mulib-nquads.h
+new file mode 100644
+index 00000000..fd8de6bd
+--- /dev/null
++++ b/millstone/kernels/mulib-nquads.h
+@@ -0,0 +1,24 @@
++/** @file mulib-nquads.h Convenience API for the RDF text profile. */
++#ifndef MULIB_NQUADS_H
++#define MULIB_NQUADS_H
++#include "mulib-rdf-text.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++int mulib_nquads_parse(const char *text,size_t length,mulib_rdf_statement_fn statement,mulib_rdf_prefix_fn prefix,void *user,size_t *error_offset);
++char *mulib_nquads_write(const mulib_rdf_statement *statement);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_NQUADS) && !defined(MULIB_NQUADS_IMPLEMENTED)
++#define MULIB_NQUADS_IMPLEMENTED
++#ifdef __cplusplus
++extern "C" {
++#endif
++int mulib_nquads_parse(const char *t,size_t n,mulib_rdf_statement_fn s,mulib_rdf_prefix_fn p,void *u,size_t *e){return mulib_rdf_text_parse(MULIB_RDF_NQUADS,t,n,s,p,u,e);}
++char *mulib_nquads_write(const mulib_rdf_statement *s){return mulib_rdf_text_write(MULIB_RDF_NQUADS,s);}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-ntriples.h b/millstone/kernels/mulib-ntriples.h
+new file mode 100644
+index 00000000..75fceeca
+--- /dev/null
++++ b/millstone/kernels/mulib-ntriples.h
+@@ -0,0 +1,24 @@
++/** @file mulib-ntriples.h Convenience API for the RDF text profile. */
++#ifndef MULIB_NTRIPLES_H
++#define MULIB_NTRIPLES_H
++#include "mulib-rdf-text.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++int mulib_ntriples_parse(const char *text,size_t length,mulib_rdf_statement_fn statement,mulib_rdf_prefix_fn prefix,void *user,size_t *error_offset);
++char *mulib_ntriples_write(const mulib_rdf_statement *statement);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_NTRIPLES) && !defined(MULIB_NTRIPLES_IMPLEMENTED)
++#define MULIB_NTRIPLES_IMPLEMENTED
++#ifdef __cplusplus
++extern "C" {
++#endif
++int mulib_ntriples_parse(const char *t,size_t n,mulib_rdf_statement_fn s,mulib_rdf_prefix_fn p,void *u,size_t *e){return mulib_rdf_text_parse(MULIB_RDF_NTRIPLES,t,n,s,p,u,e);}
++char *mulib_ntriples_write(const mulib_rdf_statement *s){return mulib_rdf_text_write(MULIB_RDF_NTRIPLES,s);}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-rdf-text.h b/millstone/kernels/mulib-rdf-text.h
+new file mode 100644
+index 00000000..c74909fd
+--- /dev/null
++++ b/millstone/kernels/mulib-rdf-text.h
+@@ -0,0 +1,155 @@
++/** @file mulib-rdf-text.h N-Triples, N-Quads and line-oriented Turtle profile. */
++#ifndef MULIB_RDF_TEXT_H
++#define MULIB_RDF_TEXT_H
++#include <stddef.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef enum mulib_rdf_text_format { MULIB_RDF_NTRIPLES, MULIB_RDF_NQUADS, MULIB_RDF_TURTLE } mulib_rdf_text_format;
++typedef enum mulib_rdf_term_kind { MULIB_RDF_IRI, MULIB_RDF_BNODE, MULIB_RDF_LITERAL, MULIB_RDF_PREFIXED } mulib_rdf_term_kind;
++/* Lexical terms are borrowed, including delimiters, escape spelling, and
++ * literal suffix. Source must remain alive; no implicit URI resolution. */
++typedef struct mulib_rdf_term { const char *text; size_t length; mulib_rdf_term_kind kind; } mulib_rdf_term;
++typedef struct mulib_rdf_statement { mulib_rdf_term subject,predicate,object,graph; int has_graph; } mulib_rdf_statement;
++typedef int (*mulib_rdf_statement_fn)(void *,const mulib_rdf_statement *);
++typedef int (*mulib_rdf_prefix_fn)(void *,const char *prefix,size_t length,const mulib_rdf_term *iri);
++int mulib_rdf_text_parse(mulib_rdf_text_format format,const char *text,size_t length,mulib_rdf_statement_fn statement,mulib_rdf_prefix_fn prefix,void *user,size_t *error_offset);
++/* Serialize an N-Triples/N-Quads statement or an unprefixed Turtle triple.
++ * Revalidates lexical tokens and returns malloc-owned NUL-terminated text. */
++char *mulib_rdf_text_write(mulib_rdf_text_format format,const mulib_rdf_statement *statement);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_RDF_TEXT) && !defined(MULIB_RDF_TEXT_IMPLEMENTED)
++#define MULIB_RDF_TEXT_IMPLEMENTED
++#include "mulib-utf8.h"
++#include "mulib-strbuf.h"
++#include <stdlib.h>
++#include <string.h>
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef struct mulib_rdf_scan_ {const char *s;size_t p,n;mulib_rdf_text_format f;} mulib_rdf_scan_;
++static int mulib_rdf_peek_(const mulib_rdf_scan_ *a){return a->p<a->n?(unsigned char)a->s[a->p]:-1;}
++static int mulib_rdf_get_(mulib_rdf_scan_ *a,int c){if(mulib_rdf_peek_(a)!=c)return 0;++a->p;return 1;}
++static int mulib_rdf_space_(mulib_rdf_scan_ *a){size_t p=a->p;while(mulib_rdf_peek_(a)==' '||mulib_rdf_peek_(a)=='\t')++a->p;return p!=a->p;}
++static int mulib_rdf_alpha_(int c){return(c>='A'&&c<='Z')||(c>='a'&&c<='z');}
++static int mulib_rdf_digit_(int c){return c>='0'&&c<='9';}
++static int mulib_rdf_name_(int c){return mulib_rdf_alpha_(c)||mulib_rdf_digit_(c)||c=='_'||c=='-';}
++static int mulib_rdf_uchar_(mulib_rdf_scan_ *a,int c){
++    int i,k;uint32_t x=0;int len=c=='u'?4:c=='U'?8:0;
++    if(!len)return 0;
++    for(i=0;i<len;++i){k=mulib_rdf_peek_(a);if(k>='0'&&k<='9')k-='0';else if(k>='a'&&k<='f')k=k-'a'+10;else if(k>='A'&&k<='F')k=k-'A'+10;else return 0;++a->p;x=x*16u+(uint32_t)k;}
++    return x<=0x10ffffu&&!(x>=0xd800u&&x<=0xdfffu);
++}
++static int mulib_rdf_iri_(mulib_rdf_scan_ *a) {
++    int c,colon=0;
++    if(!mulib_rdf_get_(a,'<'))return 0;
++    while((c=mulib_rdf_peek_(a))>=0&&c!='>'){
++        ++a->p;if(c==':')colon=1;
++        if(c=='\\'){c=mulib_rdf_peek_(a);if(c<0)return 0;++a->p;if(!mulib_rdf_uchar_(a,c))return 0;}
++        else if(c<=32||c=='<'||c=='"'||c=='{'||c=='}'||c=='|'||c=='^'||c=='`')return 0;
++    }
++    /* Relative URI references allowed for Turtle only. No base resolution. */
++    return mulib_rdf_get_(a,'>')&&(a->f==MULIB_RDF_TURTLE||colon);
++}
++static int mulib_rdf_pref_(mulib_rdf_scan_ *a){
++    if(mulib_rdf_alpha_(mulib_rdf_peek_(a))) {++a->p;while(mulib_rdf_name_(mulib_rdf_peek_(a)))++a->p;}
++    if(!mulib_rdf_get_(a,':'))return 0;
++    while(mulib_rdf_name_(mulib_rdf_peek_(a)))++a->p;
++    return 1;
++}
++static int mulib_rdf_term_(mulib_rdf_scan_ *a,mulib_rdf_term *t,int role){
++    size_t s=a->p;int c=mulib_rdf_peek_(a);
++    if(c=='<'){if(!mulib_rdf_iri_(a))return 0;t->kind=MULIB_RDF_IRI;}
++    else if(c=='_'&&role!=1){
++        ++a->p;if(!mulib_rdf_get_(a,':')||!(mulib_rdf_alpha_(mulib_rdf_peek_(a))||mulib_rdf_digit_(mulib_rdf_peek_(a))||mulib_rdf_peek_(a)=='_'))return 0;
++        ++a->p;while(mulib_rdf_name_(mulib_rdf_peek_(a))||(mulib_rdf_peek_(a)=='.'&&a->p+1<a->n&&mulib_rdf_name_((unsigned char)a->s[a->p+1])))++a->p;
++        t->kind=MULIB_RDF_BNODE;
++    }else if(c=='"'&&role==2){
++        ++a->p;
++        while((c=mulib_rdf_peek_(a))>=0&&c!='"'){
++            ++a->p;
++            if(c=='\\'){
++                c=mulib_rdf_peek_(a);if(c<0)return 0;++a->p;
++                if(c=='u'||c=='U'){if(!mulib_rdf_uchar_(a,c))return 0;}
++                else if(c!='t'&&c!='b'&&c!='n'&&c!='r'&&c!='f'&&c!='"'&&c!='\''&&c!='\\')return 0;
++            }else if(c<32)return 0;
++        }
++        if(!mulib_rdf_get_(a,'"'))return 0;
++        if(mulib_rdf_get_(a,'@')){
++            if(!mulib_rdf_alpha_(mulib_rdf_peek_(a)))return 0;
++            while(mulib_rdf_alpha_(mulib_rdf_peek_(a)))++a->p;
++            while(mulib_rdf_get_(a,'-')){
++                if(!mulib_rdf_alpha_(mulib_rdf_peek_(a))&&!mulib_rdf_digit_(mulib_rdf_peek_(a)))return 0;
++                while(mulib_rdf_alpha_(mulib_rdf_peek_(a))||mulib_rdf_digit_(mulib_rdf_peek_(a)))++a->p;
++            }
++        }else if(mulib_rdf_get_(a,'^')){
++            if(!mulib_rdf_get_(a,'^'))return 0;
++            if(mulib_rdf_peek_(a)=='<'){if(!mulib_rdf_iri_(a))return 0;}
++            else if(a->f!=MULIB_RDF_TURTLE||!mulib_rdf_pref_(a))return 0;
++        }
++        t->kind=MULIB_RDF_LITERAL;
++    }else if(a->f==MULIB_RDF_TURTLE){
++        if(role==1&&c=='a'&&(a->p+1==a->n||a->s[a->p+1]==' '||a->s[a->p+1]=='\t'))++a->p;
++        else if(!mulib_rdf_pref_(a))return 0;
++        t->kind=MULIB_RDF_PREFIXED;
++    }else return 0;
++    t->text=a->s+s;t->length=a->p-s;return 1;
++}
++int mulib_rdf_text_parse(mulib_rdf_text_format f,const char *s,size_t n,mulib_rdf_statement_fn cb,mulib_rdf_prefix_fn prefix,void *u,size_t *err){
++    size_t p=0;mulib_rdf_scan_ a={s,0,0,f};
++    if(err)*err=0;
++    if(!s||!cb||f<MULIB_RDF_NTRIPLES||f>MULIB_RDF_TURTLE||n>16u*1024u*1024u||!mulib_utf8_validate((const unsigned char *)s,n))return 0;
++    while(p<n){
++        mulib_rdf_statement st;mulib_rdf_term iri;size_t pref,len;int is_prefix=0;
++        memset(&st,0,sizeof st);a.p=p;while(p<n&&s[p]!='\n'&&s[p]!='\r')++p;a.n=p;
++        if(p<n&&s[p]=='\r')++p;
++        if(p<n&&s[p]=='\n')++p;
++        mulib_rdf_space_(&a);
++        if(a.p==a.n||mulib_rdf_peek_(&a)=='#')continue;
++        if(f==MULIB_RDF_TURTLE&&a.n-a.p>=7&&!memcmp(s+a.p,"@prefix",7)) {
++            is_prefix=1;a.p+=7;if(!mulib_rdf_space_(&a))goto fail;
++            pref=a.p;if(mulib_rdf_alpha_(mulib_rdf_peek_(&a))){++a.p;while(mulib_rdf_name_(mulib_rdf_peek_(&a)))++a.p;}
++            len=a.p-pref;
++            if(!mulib_rdf_get_(&a,':')||!mulib_rdf_space_(&a))goto fail;
++            iri.text=s+a.p;if(!mulib_rdf_iri_(&a))goto fail;iri.length=(size_t)(s+a.p-iri.text);iri.kind=MULIB_RDF_IRI;
++        }else{
++            if(!mulib_rdf_term_(&a,&st.subject,0)||!mulib_rdf_space_(&a)||!mulib_rdf_term_(&a,&st.predicate,1)||!mulib_rdf_space_(&a)||!mulib_rdf_term_(&a,&st.object,2))goto fail;
++            if(mulib_rdf_space_(&a)&&f==MULIB_RDF_NQUADS&&mulib_rdf_peek_(&a)!='.'){
++                if(!mulib_rdf_term_(&a,&st.graph,3))goto fail;
++                st.has_graph=1;
++            }
++        }
++        mulib_rdf_space_(&a);if(!mulib_rdf_get_(&a,'.'))goto fail;
++        mulib_rdf_space_(&a);if(a.p<a.n&&mulib_rdf_peek_(&a)!='#')goto fail;
++        if(is_prefix){if(!prefix||!prefix(u,s+pref,len,&iri))goto fail;}
++        else if(!cb(u,&st))goto fail;
++    }
++    return 1;
++fail:if(err)*err=a.p;return 0;
++}
++static int mulib_rdf_count_(void *u,const mulib_rdf_statement *st){size_t *n=(size_t *)u;(void)st;++*n;return 1;}
++char *mulib_rdf_text_write(mulib_rdf_text_format f,const mulib_rdf_statement *st){
++    mulib_strbuf_t b;const mulib_rdf_term *ts[4];size_t i,n=0;mulib_rdf_scan_ scan;
++    if(!st||(st->has_graph&&f!=MULIB_RDF_NQUADS))return NULL;
++    ts[0]=&st->subject;ts[1]=&st->predicate;ts[2]=&st->object;ts[3]=&st->graph;
++    mulib_strbuf_init(&b);
++    for(i=0;i<(st->has_graph?4u:3u);++i){
++        mulib_rdf_term parsed;
++        if(!ts[i]->text||ts[i]->length>16u*1024u*1024u)goto fail;
++        scan.s=ts[i]->text;scan.p=0;scan.n=ts[i]->length;scan.f=f;
++        if(!mulib_rdf_term_(&scan,&parsed,(int)i)||scan.p!=scan.n||parsed.kind!=ts[i]->kind||parsed.kind==MULIB_RDF_PREFIXED)goto fail;
++        if(i&&!mulib_strbuf_putc(&b,' '))goto fail;
++        if(!mulib_strbuf_append_n(&b,ts[i]->text,ts[i]->length))goto fail;
++    }
++    if(!mulib_strbuf_append(&b," .\n")||!mulib_rdf_text_parse(f,b.data,b.length,mulib_rdf_count_,NULL,&n,NULL)||n!=1)goto fail;
++    return b.data;
++fail:mulib_strbuf_free(&b);return NULL;
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-ron.h b/millstone/kernels/mulib-ron.h
+new file mode 100644
+index 00000000..2068bd17
+--- /dev/null
++++ b/millstone/kernels/mulib-ron.h
+@@ -0,0 +1,31 @@
++/** @file mulib-ron.h
++ * RON JSON-compatible literal profile. Define MULIB_IMPL_RON in one translation unit.
++ * See mulib-data-literal.h and manual/mulib-data-literal.md for limits.
++ */
++#ifndef MULIB_RON_H
++#define MULIB_RON_H
++#include "mulib-data-literal.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++mulib_json_t *mulib_ron_parse(const char *text, size_t length, mulib_json_error_t *error);
++char *mulib_ron_write(const mulib_json_t *value);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_RON) && !defined(MULIB_RON_IMPLEMENTED)
++#define MULIB_RON_IMPLEMENTED
++#ifdef __cplusplus
++extern "C" {
++#endif
++mulib_json_t *mulib_ron_parse(const char *text, size_t length, mulib_json_error_t *error) {
++    return mulib_data_literal_parse(MULIB_LITERAL_RON, text, length, error);
++}
++char *mulib_ron_write(const mulib_json_t *value) {
++    return mulib_data_literal_write(MULIB_LITERAL_RON, value);
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-sylk.h b/millstone/kernels/mulib-sylk.h
+new file mode 100644
+index 00000000..a6dfb1e5
+--- /dev/null
++++ b/millstone/kernels/mulib-sylk.h
+@@ -0,0 +1,106 @@
++/** @file mulib-sylk.h SYLK sparse-cell interchange profile, no spreadsheet formulas. */
++#ifndef MULIB_SYLK_H
++#define MULIB_SYLK_H
++#include <stddef.h>
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef int (*mulib_sylk_cell_fn)(void *user,uint32_t row,uint32_t column,int is_text,const char *value,size_t length);
++/* Accepts ID, C (X,Y,K fields), E records. Coordinates are one-based; omitted
++ * coordinates reuse previous values. Callback values are transient. */
++int mulib_sylk_parse(const char *text,size_t length,mulib_sylk_cell_fn cell,void *user,size_t *error_offset);
++/* Append one ID, cell, or E record to caller-owned data using the returned
++ * malloc-owned text. Cell writer rejects unsupported characters/numbers. */
++char *mulib_sylk_write_cell(uint32_t row,uint32_t column,int is_text,const char *value,size_t length);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_SYLK) && !defined(MULIB_SYLK_IMPLEMENTED)
++#define MULIB_SYLK_IMPLEMENTED
++#include "mulib-strbuf.h"
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++static int mulib_sylk_num_(const char *s,size_t n) {
++    size_t i=0,d=0;if(!n)return 0;
++    if(s[i]=='+'||s[i]=='-')++i;
++    while(i<n&&s[i]>='0'&&s[i]<='9'){++i;++d;}
++    if(i<n&&s[i]=='.'){++i;while(i<n&&s[i]>='0'&&s[i]<='9'){++i;++d;}}
++    if(!d)return 0;
++    if(i<n&&(s[i]=='e'||s[i]=='E')){++i;if(i<n&&(s[i]=='+'||s[i]=='-'))++i;d=0;while(i<n&&s[i]>='0'&&s[i]<='9'){++i;++d;}if(!d)return 0;}
++    return i==n;
++}
++static int mulib_sylk_coord_(const char *s,size_t n,uint32_t *v) {
++    uint32_t a=0,d;size_t i; if(!n)return 0;
++    for(i=0;i<n;++i){if(s[i]<'0'||s[i]>'9')return 0;d=(uint32_t)(s[i]-'0');if(a>(UINT32_MAX-d)/10u)return 0;a=a*10u+d;}
++    if(!a)return 0;
++    *v=a;return 1;
++}
++int mulib_sylk_parse(const char *s,size_t n,mulib_sylk_cell_fn cb,void *u,size_t *err) {
++    size_t p=0,begin=0,end;uint32_t x=1,y=1;int header=0,done=0;mulib_strbuf_t val;
++    if(err)*err=0;
++    if(!s||!cb||n>16u*1024u*1024u)return 0;
++    mulib_strbuf_init(&val);
++    while(p<n) {
++        int seen_x=0,seen_y=0,seen_k=0,istxt=0;
++        begin=p;end=p;while(end<n&&s[end]!='\n'&&s[end]!='\r')++end;
++        if(end==p){if(!done)goto fail;}
++        else if(!header){
++            if(end-p<2||s[p]!='I'||s[p+1]!='D'||(end-p>2&&s[p+2]!=';'))goto fail;
++            header=1;
++            p=end;
++        }else if(done)goto fail;
++        else if(end-p==1&&s[p]=='E'){done=1;p=end;}
++        else if(s[p]=='C'&&p+1<end&&s[p+1]==';') {
++            ++p;val.length=0;if(val.data)val.data[0]=0;
++            while(p<end) {
++                char kind;size_t a;
++                if(s[p++]!=';'||p>=end)goto fail;
++                kind=s[p++];a=p;
++                if(kind=='K'&&p<end&&s[p]=='"') {
++                    if(seen_k)goto fail;
++                    seen_k=1;istxt=1;++p;
++                    for(;;) {
++                        char c;if(p>=end)goto fail;c=s[p++];
++                        if(c=='"'){if(p<end&&s[p]=='"')++p;else break;}
++                        if(c==';'){if(p>=end||s[p++]!=';')goto fail;}
++                        if((unsigned char)c<32||!mulib_strbuf_putc(&val,c))goto fail;
++                    }
++                }else {
++                    while(p<end&&s[p]!=';')++p;
++                    if(kind=='X'&&!seen_x){seen_x=1;if(!mulib_sylk_coord_(s+a,p-a,&x))goto fail;}
++                    else if(kind=='Y'&&!seen_y){seen_y=1;if(!mulib_sylk_coord_(s+a,p-a,&y))goto fail;}
++                    else if(kind=='K'&&!seen_k){seen_k=1;if(!mulib_sylk_num_(s+a,p-a)||!mulib_strbuf_append_n(&val,s+a,p-a))goto fail;}
++                    else goto fail;
++                }
++            }
++            if(!seen_k||!cb(u,y,x,istxt,val.data?val.data:"",val.length))goto fail;
++        }else goto fail;
++        p=end;if(p<n&&s[p]=='\r')++p;if(p<n&&s[p]=='\n')++p;
++    }
++    mulib_strbuf_free(&val);return header&&done;
++fail:if(err)*err=begin;mulib_strbuf_free(&val);return 0;
++}
++char *mulib_sylk_write_cell(uint32_t y,uint32_t x,int istxt,const char *s,size_t n) {
++    mulib_strbuf_t b;char head[80];size_t i;int z;
++    if(!s||!x||!y||n>16u*1024u*1024u||(!istxt&&!mulib_sylk_num_(s,n)))return NULL;
++    mulib_strbuf_init(&b);z=snprintf(head,sizeof head,"C;Y%lu;X%lu;K",(unsigned long)y,(unsigned long)x);
++    if(z<0||(size_t)z>=sizeof head||!mulib_strbuf_append_n(&b,head,(size_t)z))goto fail;
++    if(istxt) {
++        if(!mulib_strbuf_putc(&b,'"'))goto fail;
++        for(i=0;i<n;++i){if((unsigned char)s[i]<32||(unsigned char)s[i]>=127)goto fail;if((s[i]==';'||s[i]=='"')&&!mulib_strbuf_putc(&b,s[i]))goto fail;if(!mulib_strbuf_putc(&b,s[i]))goto fail;}
++        if(!mulib_strbuf_putc(&b,'"'))goto fail;
++    }else if(!mulib_strbuf_append_n(&b,s,n))goto fail;
++    if(!mulib_strbuf_putc(&b,'\n'))goto fail;
++    return b.data;
++fail:mulib_strbuf_free(&b);return NULL;
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-tsv.h b/millstone/kernels/mulib-tsv.h
+index 09718bde..27e5c383 100644
+--- a/millstone/kernels/mulib-tsv.h
++++ b/millstone/kernels/mulib-tsv.h
+@@ -17,6 +17,9 @@ extern "C"
+   } mulib_tsv_t;
+   void mulib_tsv_init (mulib_tsv_t *t, const char *row, size_t length);
+   int mulib_tsv_next (mulib_tsv_t *t, const char **field, size_t *field_length);
++  /** Allocate one raw TSV row without a line ending. Fields must not contain
++   * tabs, newlines or NULs. Caller frees result. */
++  char *mulib_tsv_write_row (const char *const *fields, size_t count);
+ #ifdef __cplusplus
+ }
+ #endif
+@@ -57,6 +60,19 @@ extern "C"
+       t->done = 1;
+     return 1;
+   }
++  char *
++  mulib_tsv_write_row (const char *const *fields, size_t count)
++  {
++    size_t i,n=1,len;char *out,*p;
++    if(!fields||!count)return NULL;
++    for(i=0;i<count;++i){
++      if(!fields[i]||strpbrk(fields[i],"\t\r\n"))return NULL;
++      len=strlen(fields[i]);if(len>=SIZE_MAX-n)return NULL;n+=len+1;
++    }
++    out=(char *)malloc(n);if(!out)return NULL;p=out;
++    for(i=0;i<count;++i){if(i)*p++='\t';len=strlen(fields[i]);memcpy(p,fields[i],len);p+=len;}
++    *p=0;return out;
++  }
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/millstone/kernels/mulib-turtle.h b/millstone/kernels/mulib-turtle.h
+new file mode 100644
+index 00000000..3e1a5b5b
+--- /dev/null
++++ b/millstone/kernels/mulib-turtle.h
+@@ -0,0 +1,24 @@
++/** @file mulib-turtle.h Convenience API for the RDF text profile. */
++#ifndef MULIB_TURTLE_H
++#define MULIB_TURTLE_H
++#include "mulib-rdf-text.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++int mulib_turtle_parse(const char *text,size_t length,mulib_rdf_statement_fn statement,mulib_rdf_prefix_fn prefix,void *user,size_t *error_offset);
++char *mulib_turtle_write(const mulib_rdf_statement *statement);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_TURTLE) && !defined(MULIB_TURTLE_IMPLEMENTED)
++#define MULIB_TURTLE_IMPLEMENTED
++#ifdef __cplusplus
++extern "C" {
++#endif
++int mulib_turtle_parse(const char *t,size_t n,mulib_rdf_statement_fn s,mulib_rdf_prefix_fn p,void *u,size_t *e){return mulib_rdf_text_parse(MULIB_RDF_TURTLE,t,n,s,p,u,e);}
++char *mulib_turtle_write(const mulib_rdf_statement *s){return mulib_rdf_text_write(MULIB_RDF_TURTLE,s);}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/manual/data-exchange-text-formats.md b/millstone/manual/data-exchange-text-formats.md
+new file mode 100644
+index 00000000..59448f4c
+--- /dev/null
++++ b/millstone/manual/data-exchange-text-formats.md
+@@ -0,0 +1,28 @@
++# Text exchange format support ledger
++
++The data exchange family combines existing independent Millstone kernels and
++new literal/profile-specific kernels. No new representation is imposed on
++existing JSON, XML, or S-expression consumers.
++
++| Format | Header | Actual scope |
++|---|---|---|
++| JSON | `mulib-json.h` | Existing owned UTF-8 RFC8259 syntax reader/writer, finite binary64 DOM |
++| YAML | `mulib-yaml.h` | Existing YAML 1.2-style configuration subset and writer; not full YAML |
++| TOML | `mulib-toml.h` | Existing TOML 1.0-style configuration subset and writer; not full TOML |
++| XML | `mulib-xml.h` | Existing owned UTF-8 DOM reader/writer; ASCII names, no namespace resolution or external entities |
++| S-expression | `mulib-sexpr.h` | Existing list/atom owned tree, rendering; reads one expression with consumed position |
++| INI | `mulib-ini.h` | Existing callback parser plus individual entry writer; trimmed values, no multiline/escape/interpolation |
++| CSV | `mulib-csv.h` | Existing callback row reader plus CRLF quoted row writer |
++| TSV | `mulib-tsv.h` | Existing raw field iterator plus raw row writer; no quoting or escaping |
++| JSONC, JSON5, EDN, RON, HOCON, CUE, Nix, Ion text | Distinct wrappers over `mulib-data-literal.h` | [Literal profiles and boundaries](mulib-data-literal.md); not full language grammars |
++| KDL | `mulib-kdl.h` | [KDL v2 node profile](mulib-kdl.md) preserving children, args and properties |
++| SYLK | `mulib-sylk.h` | [Sparse cell profile](mulib-sylk.md), not a spreadsheet-formula engine |
++| LDIF | `mulib-ldif.h` | [Content records and strict base64](mulib-ldif.md), no network |
++| N-Triples, N-Quads, Turtle | `mulib-rdf-text.h`, distinct format wrappers | [Lexical statement profiles](mulib-rdf-text.md), Turtle line subset and prefix events |
++| JSON-LD | `mulib-jsonld.h` | [Local inline-context expansion](mulib-jsonld.md), no network or full JSON-LD algorithms |
++
++The counterpart to each parser is a writer for its documented representable
++subset; source spelling, type distinctions and comments may be lost. Callback
++readers may have emitted earlier records before encountering a later malformed
++record; callers needing transactional semantics should stage callback results.
++This ledger does not claim complete conformance to each source specification.
+diff --git a/millstone/manual/mulib-csv.md b/millstone/manual/mulib-csv.md
+index e846bd7d..65cc6dc5 100644
+--- a/millstone/manual/mulib-csv.md
++++ b/millstone/manual/mulib-csv.md
+@@ -122,3 +122,7 @@ Compile the example from the repository root on Linux:
+ cc -std=c11 -Wall -Wextra -Wpedantic -Werror -UNDEBUG -Ikernels examples/modules/csv.c -pthread -lm -ldl -o mulib-example
+ ```
+ <!-- /manual-reference -->
++
++`mulib_csv_write_row(fields, count)` returns a malloc-owned CRLF-terminated
++row, quoting all fields and doubling embedded quotes. Nonzero count and
++non-NULL NUL-terminated field strings are required. No embedded NUL support.
+diff --git a/millstone/manual/mulib-cue.md b/millstone/manual/mulib-cue.md
+new file mode 100644
+index 00000000..f6ffe8f6
+--- /dev/null
++++ b/millstone/manual/mulib-cue.md
+@@ -0,0 +1,7 @@
++# cue — CUE literal configuration profile
++
++Define `MULIB_IMPL_CUE` in one C11 translation unit. Requires `data-literal` and its dependencies.
++
++`mulib_cue_parse(text, length, error)` returns an owned JSON projection or NULL; destroy it with `mulib_json_destroy`. `mulib_cue_write(value)` returns malloc-owned text or NULL.
++
++This is an explicitly limited literal-data profile, not a complete language implementation. See [supported syntax, test configuration and boundaries](mulib-data-literal.md).
+diff --git a/millstone/manual/mulib-data-literal.md b/millstone/manual/mulib-data-literal.md
+new file mode 100644
+index 00000000..b7e17cde
+--- /dev/null
++++ b/millstone/manual/mulib-data-literal.md
+@@ -0,0 +1,73 @@
++# data-literal: finite textual exchange profiles
++
++These kernels are deliberately **literal-data projections onto MuLIB's existing
++owned JSON DOM**, not complete implementations of the source languages. They
++are primarily useful for application configuration and exchange of finite data.
++Applications requiring arbitrary precision, original lexical forms, rich types,
++references, or language evaluation must use a richer model/processor. No
++filesystem/network lookup, evaluation, or external subprocess is performed.
++
++## Integration
++
++In one C11 implementation TU define `MULIB_IMPL_PARSEC`, `MULIB_IMPL_STRBUF`,
++`MULIB_IMPL_UTF8`, `MULIB_IMPL_JSON`, `MULIB_IMPL_DATA_LITERAL`; optionally
++`MULIB_IMPL_JSONC`, `MULIB_IMPL_JSON5`, `MULIB_IMPL_EDN`, `MULIB_IMPL_RON`,
++`MULIB_IMPL_HOCON`, `MULIB_IMPL_CUE`, `MULIB_IMPL_NIX`, `MULIB_IMPL_ION_TEXT`.
++Include the selected header. No switches are enabled implicitly. The JSON
++parser's existing dependencies and numeric semantics apply. C++ consumers
++include declarations without implementation macros. Result trees are owned;
++release with `mulib_json_destroy`. Writers return malloc-owned strings. The
++error object reports byte offset, line and column (one-based line/column).
++Duplicate object keys are rejected, including equal decoded keys.
++
++## Profiles
++
++| Header | Supported literal syntax | Deliberate limitations |
++|---|---|---|
++| `mulib-jsonc.h` | JSON values plus `//` and `/* */` comments | Trailing comma not accepted; normal JSON escapes only; not a syntax-preserving CST |
++| `mulib-json5.h` | Comments, ASCII identifier keys (`_`, `$`, ASCII letters/digits), single/double quoted strings, trailing commas, finite signed/hex/leading/trailing-point numbers, `\\xNN`, `\\v`, `\\0` and ASCII line continuation | Nonfinite values and large hex integers (>2^53−1) rejected; Unicode identifier properties/escapes, broad ECMAScript whitespace, Unicode line continuations and arbitrary-precision numbers not implemented |
++| `mulib-edn.h` | String-key maps, vectors, finite numbers, booleans, `nil`, semicolon comments, whitespace/comma separators | Keywords/symbols, non-string keys, lists, sets, ratios, tagged values, arbitrary precision not implemented |
++| `mulib-ron.h` | String-key maps, named-field tuples with ASCII keys, arrays, numbers, booleans, `None` | Tuples are projected as objects; options other than `None`, enum variants, named structs, extensions, raw strings, Unicode-brace escapes, typed/suffixed numbers and nested comments not implemented |
++| `mulib-hocon.h` | Braced or unwrapped root object, quoted/simple identifier keys, `:` or `=`, comma/newline separators, arrays, finite JSON literals, `#`/`//` comments | No substitutions, unquoted string values, string concatenation, dotted paths, merge, includes, durations or multiline strings |
++| `mulib-cue.h` | Braced or unwrapped root object, quoted/simple identifier labels, JSON-compatible scalar/array values, comma/newline separators, `//` comments | No constraints, unification, references, definitions, comprehensions, optional fields, interpolation, packages, imports or evaluation |
++| `mulib-nix.h` | Braced attribute sets, simple key or quoted key, `=` assignment and terminal `;`, whitespace-separated lists, finite scalar literals, `#`/block comments, restricted double-quoted strings | No expressions, interpolation (literal escaped `\\${` supported), path/URI literals, functions, recursive attribute sets, `let`, `inherit`, evaluation or imports |
++| `mulib-ion-text.h` | Structs with quoted/ASCII identifier keys, list literals, finite JSON-style numbers, booleans, untyped null, JSON-style strings, comments | No symbol values/tables, typed nulls, S-expressions, LOBs, annotations, decimal fidelity, timestamps, long strings or duplicate struct fields |
++
++Numbers use the existing JSON binary64 representation. Decimal values and large
++integers may round; exact source spelling and distinctions between numeric source
++kinds are not retained. RON struct-vs-map distinctions are not retained. The
++writers emit the corresponding literal subset, not original syntax. EDN writes
++`nil`, whitespace-separated string-key maps/vector entries; RON writes `None`
++and string-key maps; Nix writes braced `key=value;` attribute entries and lists.
++The writer rejects unrepresentable controls in Nix/RON strings. All parse inputs
++are length-delimited; the default maximum source size is 16 MiB, depth 64 and
++value count 100000. These macros can be defined before the implementation include.
++The JSON parser also has its own bounds. The serializer limits recursion and
++rejects output exceeding 16 MiB. Output is not a canonical signature encoding.
++
++## Example and verification
++
++```c
++#define MULIB_IMPL_PARSEC
++#define MULIB_IMPL_STRBUF
++#define MULIB_IMPL_UTF8
++#define MULIB_IMPL_JSON
++#define MULIB_IMPL_DATA_LITERAL
++#define MULIB_IMPL_JSON5
++#include "mulib-json5.h"
++#include <assert.h>
++#include <stdlib.h>
++#include <string.h>
++int main(void) {
++    const char *s = "{version:0x2a, title:'Example',}";
++    mulib_json_t *v = mulib_json5_parse(s, strlen(s), NULL);
++    assert(v && mulib_json_numeric(mulib_json_get(v,"version")) == 42);
++    char *wire = mulib_json5_write(v);
++    assert(wire); free(wire); mulib_json_destroy(v);
++}
++```
++
++Run `make build/test-data-literal && ./build/test-data-literal` from `millstone/`
++or `cc -std=c11 -Wall -Wextra -Wpedantic -Werror -Ikernels tests/test-data-literal.c -lm -o /tmp/test-data-literal`.
++Tests include one round-trip per profile, lexical extensions and explicit
++rejections for unsupported values, duplicate keys, invalid escapes and syntax.
+diff --git a/millstone/manual/mulib-edn.md b/millstone/manual/mulib-edn.md
+new file mode 100644
+index 00000000..2732b820
+--- /dev/null
++++ b/millstone/manual/mulib-edn.md
+@@ -0,0 +1,7 @@
++# edn — EDN JSON-compatible literal profile
++
++Define `MULIB_IMPL_EDN` in one C11 translation unit. Requires `data-literal` and its dependencies.
++
++`mulib_edn_parse(text, length, error)` returns an owned JSON projection or NULL; destroy it with `mulib_json_destroy`. `mulib_edn_write(value)` returns malloc-owned text or NULL.
++
++This is an explicitly limited literal-data profile, not a complete language implementation. See [supported syntax, test configuration and boundaries](mulib-data-literal.md).
+diff --git a/millstone/manual/mulib-hocon.md b/millstone/manual/mulib-hocon.md
+new file mode 100644
+index 00000000..5a3d0378
+--- /dev/null
++++ b/millstone/manual/mulib-hocon.md
+@@ -0,0 +1,7 @@
++# hocon — HOCON literal configuration profile
++
++Define `MULIB_IMPL_HOCON` in one C11 translation unit. Requires `data-literal` and its dependencies.
++
++`mulib_hocon_parse(text, length, error)` returns an owned JSON projection or NULL; destroy it with `mulib_json_destroy`. `mulib_hocon_write(value)` returns malloc-owned text or NULL.
++
++This is an explicitly limited literal-data profile, not a complete language implementation. See [supported syntax, test configuration and boundaries](mulib-data-literal.md).
+diff --git a/millstone/manual/mulib-ini.md b/millstone/manual/mulib-ini.md
+index 1755dea6..220134bb 100644
+--- a/millstone/manual/mulib-ini.md
++++ b/millstone/manual/mulib-ini.md
+@@ -125,3 +125,9 @@ Compile the example from the repository root on Linux:
+ cc -std=c11 -Wall -Wextra -Wpedantic -Werror -UNDEBUG -Ikernels examples/modules/ini.c -pthread -lm -ldl -o mulib-example
+ ```
+ <!-- /manual-reference -->
++
++`mulib_ini_write_entry(section, key, value)` returns a malloc-owned independent
++entry and section heading (including `[]` for the default section). It rejects
++ambiguous keys, section closing brackets, CR/LF and boundary whitespace that the
++reader would trim. All arguments are NUL-terminated strings. Concatenate the
++returned records to serialize a simple file.
+diff --git a/millstone/manual/mulib-ion-text.md b/millstone/manual/mulib-ion-text.md
+new file mode 100644
+index 00000000..180b6ce0
+--- /dev/null
++++ b/millstone/manual/mulib-ion-text.md
+@@ -0,0 +1,7 @@
++# ion-text — Ion text JSON-compatible profile
++
++Define `MULIB_IMPL_ION_TEXT` in one C11 translation unit. Requires `data-literal` and its dependencies.
++
++`mulib_ion_text_parse(text, length, error)` returns an owned JSON projection or NULL; destroy it with `mulib_json_destroy`. `mulib_ion_text_write(value)` returns malloc-owned text or NULL.
++
++This is an explicitly limited literal-data profile, not a complete language implementation. See [supported syntax, test configuration and boundaries](mulib-data-literal.md).
+diff --git a/millstone/manual/mulib-json5.md b/millstone/manual/mulib-json5.md
+new file mode 100644
+index 00000000..c28dc09b
+--- /dev/null
++++ b/millstone/manual/mulib-json5.md
+@@ -0,0 +1,7 @@
++# json5 — JSON5 finite-value profile
++
++Define `MULIB_IMPL_JSON5` in one C11 translation unit. Requires `data-literal` and its dependencies.
++
++`mulib_json5_parse(text, length, error)` returns an owned JSON projection or NULL; destroy it with `mulib_json_destroy`. `mulib_json5_write(value)` returns malloc-owned text or NULL.
++
++This is an explicitly limited literal-data profile, not a complete language implementation. See [supported syntax, test configuration and boundaries](mulib-data-literal.md).
+diff --git a/millstone/manual/mulib-jsonc.md b/millstone/manual/mulib-jsonc.md
+new file mode 100644
+index 00000000..dce5c170
+--- /dev/null
++++ b/millstone/manual/mulib-jsonc.md
+@@ -0,0 +1,7 @@
++# jsonc — JSON with comments
++
++Define `MULIB_IMPL_JSONC` in one C11 translation unit. Requires `data-literal` and its dependencies.
++
++`mulib_jsonc_parse(text, length, error)` returns an owned JSON projection or NULL; destroy it with `mulib_json_destroy`. `mulib_jsonc_write(value)` returns malloc-owned text or NULL.
++
++This is an explicitly limited literal-data profile, not a complete language implementation. See [supported syntax, test configuration and boundaries](mulib-data-literal.md).
+diff --git a/millstone/manual/mulib-jsonld.md b/millstone/manual/mulib-jsonld.md
+new file mode 100644
+index 00000000..1645fad9
+--- /dev/null
++++ b/millstone/manual/mulib-jsonld.md
+@@ -0,0 +1,21 @@
++# jsonld — offline local-context JSON-LD expansion profile
++
++Define `MULIB_IMPL_JSONLD` and `json` dependencies. `mulib_jsonld_expand` reads
++JSON then expands supported node objects into an owned JSON array of expanded
++nodes. Supports one inline local context containing string term-to-IRI mappings,
++`@vocab`, simple prefixes whose IRI ends in `/`, `#`, or `:`, explicit `@id`,
++`@type`, scalar values, explicit `@value` with optional `@language`/`@type`, ID
++references and property arrays. Top-level `@graph` may be combined with inline
++context. Collisions between expanded properties are rejected. Duplicate raw
++JSON keys follow the existing JSON parser's documented semantics. All lexical
++number values use its binary64 representation. The write function validates and
++normalizes this same node profile before emitting malloc-owned JSON.
++
++This is not a full JSON-LD 1.1 expansion, framing or RDF dataset conversion
++algorithm: remote contexts, context recursion/overrides, arbitrary term
++configuration, containers, maps, list/set semantics, keyword aliases, reverse
++properties, nested node generation, null projection, language normalization,
++blank-node canonicalization, complete URI validation and compaction are not
++implemented. No network/filesystem I/O, and input is bounded to 16 MiB.
++`tests/test-data-exchange-text.c` checks local expansion and rejected remote
++contexts.
+diff --git a/millstone/manual/mulib-kdl.md b/millstone/manual/mulib-kdl.md
+new file mode 100644
+index 00000000..83828a57
+--- /dev/null
++++ b/millstone/manual/mulib-kdl.md
+@@ -0,0 +1,15 @@
++# kdl — KDL v2 literal node profile
++
++`MULIB_IMPL_KDL` requires `json` and `strbuf` and their dependencies. The parser
++returns an owned array of nodes; each node has four fields: `name` (string),
++`arguments` (array), `properties` (object), `children` (node array). Supports
++ASCII identifiers/bare strings, double-quoted JSON-compatible restricted escape
++strings, finite JSON numbers, KDL v2 `#true`, `#false`, `#null`, duplicate-free
++properties, brace-delimited children, semicolon/newline terminators, and line
++comments. No KDL v1 compatibility, typed/tagged values, raw/multiline strings,
++Unicode-brace escapes, arbitrary-precision numeric forms, slash-dash comments,
++block comments, arbitrary Unicode identifiers or syntax-preserving AST. Finite
++numeric data is projected to binary64. `mulib_kdl_write` validates the four-field
++node model, emits quoted names, arguments, properties and nested children, and
++returns malloc-owned text. Empty documents are supported. Input bound 16 MiB,
++node count 100000, depth 64. Test `tests/test-data-exchange-text.c`.
+diff --git a/millstone/manual/mulib-ldif.md b/millstone/manual/mulib-ldif.md
+new file mode 100644
+index 00000000..f8c9bf01
+--- /dev/null
++++ b/millstone/manual/mulib-ldif.md
+@@ -0,0 +1,14 @@
++# ldif — LDAP Data Interchange Format content records
++
++`MULIB_IMPL_LDIF`, with `MULIB_IMPL_BASE64` and `MULIB_IMPL_STRBUF`, provides a
++length-delimited RFC 2849 content-record profile. Accepts optional `version: 1`,
++blank-separated records with `dn` first, plain ASCII values, folded physical
++lines (continuation starts with one space), comments, CRLF/LF, strict padded
++base64 and repeated attributes. Record indexes start at zero. Attribute names
++and binary values are borrowed only during callbacks. Callback failure aborts;
++prior events are not rolled back. Input size capped at 16 MiB. No URL fetches,
++LDAP change/control records, external network interactions, attribute schema,
++DN normalization or LDAP transaction semantics. `mulib_ldif_write_field`
++produces one malloc-owned line, using base64 when bytes cannot safely be emitted
++as plain text. The caller supplies `dn` fields, record separators and optional
++version header. Test: `tests/test-data-exchange-text.c`.
+diff --git a/millstone/manual/mulib-nix.md b/millstone/manual/mulib-nix.md
+new file mode 100644
+index 00000000..f9a6cb0e
+--- /dev/null
++++ b/millstone/manual/mulib-nix.md
+@@ -0,0 +1,7 @@
++# nix — Nix literal data subset
++
++Define `MULIB_IMPL_NIX` in one C11 translation unit. Requires `data-literal` and its dependencies.
++
++`mulib_nix_parse(text, length, error)` returns an owned JSON projection or NULL; destroy it with `mulib_json_destroy`. `mulib_nix_write(value)` returns malloc-owned text or NULL.
++
++This is an explicitly limited literal-data profile, not a complete language implementation. See [supported syntax, test configuration and boundaries](mulib-data-literal.md).
+diff --git a/millstone/manual/mulib-nquads.md b/millstone/manual/mulib-nquads.md
+new file mode 100644
+index 00000000..2998c608
+--- /dev/null
++++ b/millstone/manual/mulib-nquads.md
+@@ -0,0 +1,3 @@
++# nquads
++
++Define `MULIB_IMPL_NQUADS` and the `rdf-text` kernel and its dependencies. See [RDF text profile](mulib-rdf-text.md) for precise support and examples.
+diff --git a/millstone/manual/mulib-ntriples.md b/millstone/manual/mulib-ntriples.md
+new file mode 100644
+index 00000000..d786c894
+--- /dev/null
++++ b/millstone/manual/mulib-ntriples.md
+@@ -0,0 +1,3 @@
++# ntriples
++
++Define `MULIB_IMPL_NTRIPLES` and the `rdf-text` kernel and its dependencies. See [RDF text profile](mulib-rdf-text.md) for precise support and examples.
+diff --git a/millstone/manual/mulib-rdf-text.md b/millstone/manual/mulib-rdf-text.md
+new file mode 100644
+index 00000000..4dae9812
+--- /dev/null
++++ b/millstone/manual/mulib-rdf-text.md
+@@ -0,0 +1,25 @@
++# rdf-text — RDF lexical statement codecs
++
++Define `MULIB_IMPL_RDF_TEXT`, `MULIB_IMPL_UTF8`, and `MULIB_IMPL_STRBUF`. Optional
++named wrappers: `MULIB_IMPL_NTRIPLES`, `MULIB_IMPL_NQUADS`, `MULIB_IMPL_TURTLE`.
++The parser emits borrowed lexical terms, preserving delimiters and escape
++spellings. It validates UTF-8 globally, Unicode escape scalar ranges, IRI token
++forbidden characters, literal escape sequences, language-tag lexical syntax,
++datatype suffixes, and term position (predicate IRI, subject/graph IRI or blank
++node). N-Quads accepts both triples and explicit graph terms. Absolute IRI
++syntax is checked at lexical level (colon required) but full RFC3987 IRI
++validation is not performed. Blank-node labels are an ASCII subset. No RDF
++inference, URI normalization, datatype semantics, graph canonicalization,
++blank-node isomorphism or Unicode PN_CHARS grammar.
++
++The Turtle reader is a deliberately line-oriented subset: one triple or
++`@prefix ex: <IRI> .` declaration per physical line, explicit IRIREFs, ASCII
++prefixed names, `a` predicate abbreviation, blank-node labels and simple quoted
++literals with optional language/datatype. Prefix events are delivered to the
++caller for name resolution; it is responsible for scope/undefined prefixes and
++relative IRI resolution. No `@base`, numeric/boolean literals, predicate/object
++lists, collections, bracketed blank nodes, nested RDF-star, multiline syntax or
++long strings. The writer validates each token against its declared kind and
++serializes a single statement; it rejects prefixed terms (supply expanded
++IRIREFs). Output is owned by the caller. Callback effects are not rolled back on
++later syntax failure. Max input 16 MiB. Test: `tests/test-data-exchange-text.c`.
+diff --git a/millstone/manual/mulib-ron.md b/millstone/manual/mulib-ron.md
+new file mode 100644
+index 00000000..8bb9d1b5
+--- /dev/null
++++ b/millstone/manual/mulib-ron.md
+@@ -0,0 +1,7 @@
++# ron — RON JSON-compatible literal profile
++
++Define `MULIB_IMPL_RON` in one C11 translation unit. Requires `data-literal` and its dependencies.
++
++`mulib_ron_parse(text, length, error)` returns an owned JSON projection or NULL; destroy it with `mulib_json_destroy`. `mulib_ron_write(value)` returns malloc-owned text or NULL.
++
++This is an explicitly limited literal-data profile, not a complete language implementation. See [supported syntax, test configuration and boundaries](mulib-data-literal.md).
+diff --git a/millstone/manual/mulib-sylk.md b/millstone/manual/mulib-sylk.md
+new file mode 100644
+index 00000000..6f2505fb
+--- /dev/null
++++ b/millstone/manual/mulib-sylk.md
+@@ -0,0 +1,13 @@
++# sylk — sparse cells in SYLK exchange text
++
++Define `MULIB_IMPL_SYLK` and dependency `MULIB_IMPL_STRBUF`. This deliberately
++restricts SYLK to a content exchange profile: an `ID` record, `C` records with
++one-based `Y`/`X` coordinates and one `K` cell per record, and terminal `E`.
++Coordinates omitted in a `C` record retain the previous value (initial 1).
++Numeric data is delivered as an exact decimal/exponent lexical slice; quoted
++strings decode doubled semicolons and quotes. No formula execution, references,
++formatting, sheet dimension/metadata records, macros, or spreadsheet application
++semantics. The writer emits one malloc-owned `C` record and rejects unsupported
++ASCII control/non-ASCII text. Callback data is borrowed transiently; previous
++callbacks can have occurred before failure. The input bound is 16 MiB. Test:
++`tests/test-data-exchange-text.c`.
+diff --git a/millstone/manual/mulib-tsv.md b/millstone/manual/mulib-tsv.md
+index e57db9e2..af426753 100644
+--- a/millstone/manual/mulib-tsv.md
++++ b/millstone/manual/mulib-tsv.md
+@@ -71,3 +71,7 @@ Compile the example from the repository root on Linux:
+ cc -std=c11 -Wall -Wextra -Wpedantic -Werror -UNDEBUG -Ikernels examples/modules/tsv.c -pthread -lm -ldl -o mulib-example
+ ```
+ <!-- /manual-reference -->
++
++`mulib_tsv_write_row(fields, count)` returns a malloc-owned raw row without
++line ending. Nonzero count and non-NULL C strings without tabs/CR/LF are
++required; leading/consecutive/trailing empty fields are preserved.
+diff --git a/millstone/manual/mulib-turtle.md b/millstone/manual/mulib-turtle.md
+new file mode 100644
+index 00000000..f1303b9d
+--- /dev/null
++++ b/millstone/manual/mulib-turtle.md
+@@ -0,0 +1,3 @@
++# turtle
++
++Define `MULIB_IMPL_TURTLE` and the `rdf-text` kernel and its dependencies. See [RDF text profile](mulib-rdf-text.md) for precise support and examples.
+diff --git a/millstone/tests/test-data-exchange-text.c b/millstone/tests/test-data-exchange-text.c
+new file mode 100644
+index 00000000..a9a969cd
+--- /dev/null
++++ b/millstone/tests/test-data-exchange-text.c
+@@ -0,0 +1,72 @@
++#define MULIB_IMPL_CSV
++#define MULIB_IMPL_TSV
++#define MULIB_IMPL_INI
++#define MULIB_IMPL_AST
++#define MULIB_IMPL_PARSEC
++#define MULIB_IMPL_STRBUF
++#define MULIB_IMPL_UTF8
++#define MULIB_IMPL_JSON
++#define MULIB_IMPL_BASE64
++#define MULIB_IMPL_LDIF
++#define MULIB_IMPL_SYLK
++#define MULIB_IMPL_RDF_TEXT
++#define MULIB_IMPL_NTRIPLES
++#define MULIB_IMPL_NQUADS
++#define MULIB_IMPL_TURTLE
++#define MULIB_IMPL_KDL
++#define MULIB_IMPL_JSONLD
++#include "mulib-csv.h"
++#include "mulib-tsv.h"
++#include "mulib-ini.h"
++#include "mulib-ldif.h"
++#include "mulib-sylk.h"
++#include "mulib-ntriples.h"
++#include "mulib-nquads.h"
++#include "mulib-turtle.h"
++#include "mulib-kdl.h"
++#include "mulib-jsonld.h"
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++static int csv_row(void *u,const char *const *f,size_t n){int *calls=(int *)u;assert(n==3&&!strcmp(f[0],"a")&&!strcmp(f[1],"b\"c")&&!strcmp(f[2],""));++*calls;return 1;}
++static int ini_entry(void *u,const char *section,const char *key,const char *value){int *calls=(int *)u;assert(!strcmp(section,"main")&&!strcmp(key,"name")&&!strcmp(value,"value"));++*calls;return 1;}
++static void test_writers(void){const char *f[]={"a", "b\"c", ""};const char *p;size_t n;mulib_tsv_t row;int calls=0;char *s=mulib_csv_write_row(f,3);assert(s&&mulib_csv_parse(s,csv_row,&calls)&&calls==1);free(s);s=mulib_tsv_write_row(f,3);assert(s&&!strcmp(s,"a\tb\"c\t"));mulib_tsv_init(&row,s,strlen(s));assert(mulib_tsv_next(&row,&p,&n)&&n==1&&*p=='a');assert(mulib_tsv_next(&row,&p,&n)&&n==3&&!memcmp(p,"b\"c",3));assert(mulib_tsv_next(&row,&p,&n)&&n==0);assert(!mulib_tsv_next(&row,&p,&n));free(s);s=mulib_ini_write_entry("main","name","value");assert(s&&mulib_ini_parse(s,ini_entry,&calls)&&calls==2);free(s);assert(!mulib_ini_write_entry("main"," name","value"));}
++static int ldif(void *u,size_t record,const char *a,size_t an,const unsigned char *v,size_t n){size_t *i=(size_t *)u;assert(record==0);if(*i==0){assert(an==2&&!memcmp(a,"dn",2)&&n==4&&!memcmp(v,"cn=x",4));}else if(*i==1){assert(an==2&&!memcmp(a,"cn",2)&&n==3&&!memcmp(v,"foo",3));}else{assert(an==5&&!memcmp(a,"photo",5)&&n==3&&v[0]==0&&v[1]==1&&v[2]==255);}++*i;return 1;}
++static int sylk(void *u,uint32_t y,uint32_t x,int text,const char *v,size_t n){size_t *i=(size_t *)u;assert(y==2);if(*i==0){assert(x==3&&text&&n==4&&!memcmp(v,"a;\"b",4));}else{assert(x==4&&!text&&n==2&&!memcmp(v,"42",2));}++*i;return 1;}
++static int quad(void *u,const mulib_rdf_statement *s){size_t *n=(size_t *)u;char *t;assert(s->has_graph&&s->object.kind==MULIB_RDF_LITERAL);t=mulib_nquads_write(s);assert(t);free(t);++*n;return 1;}
++static int triple(void *u,const mulib_rdf_statement *s){size_t *n=(size_t *)u;assert(!s->has_graph);++*n;return 1;}
++static int prefix(void *u,const char *p,size_t n,const mulib_rdf_term *iri){size_t *count=(size_t *)u;assert(n==2&&!memcmp(p,"ex",2)&&iri->kind==MULIB_RDF_IRI);++*count;return 1;}
++static int any_ldif(void *u,size_t r,const char *a,size_t an,const unsigned char *v,size_t n){(void)u;(void)r;(void)a;(void)an;(void)v;(void)n;return 1;}
++static int any_cell(void *u,uint32_t y,uint32_t x,int t,const char *v,size_t n){(void)u;(void)y;(void)x;(void)t;(void)v;(void)n;return 1;}
++static int any_rdf(void *u,const mulib_rdf_statement *st){(void)u;(void)st;return 1;}
++static int any_prefix(void *u,const char *p,size_t n,const mulib_rdf_term *iri){(void)u;(void)p;(void)n;(void)iri;return 1;}
++static void fuzz(void){unsigned seed=54321u;char b[80];size_t i,j,n;for(i=0;i<512;++i){
++ seed=seed*1664525u+1013904223u;n=(size_t)(seed%sizeof b);
++ for(j=0;j<n;++j){seed=seed*1664525u+1013904223u;b[j]=(char)(seed>>24);}
++ (void)mulib_ldif_parse(b,n,any_ldif,NULL,NULL);(void)mulib_sylk_parse(b,n,any_cell,NULL,NULL);
++ for(int f=MULIB_RDF_NTRIPLES;f<=MULIB_RDF_TURTLE;++f)(void)mulib_rdf_text_parse((mulib_rdf_text_format)f,b,n,any_rdf,any_prefix,NULL,NULL);
++ mulib_json_destroy(mulib_kdl_parse(b,n,NULL));mulib_json_destroy(mulib_jsonld_expand(b,n,NULL));
++}}
++int main(void){
++    const char *s="version: 1\r\ndn: cn=x\r\ncn: f\r\n oo\r\nphoto:: AAH/\r\n";size_t i=0,err=0;char *t,*a,*b;mulib_json_t *v,*w;
++    assert(mulib_ldif_parse(s,strlen(s),ldif,&i,&err)&&i==3);
++    t=mulib_ldif_write_field("photo","\0\1\xff",3);assert(t&&!strcmp(t,"photo:: AAH/\n"));free(t);
++    s="dn: cn=x\nphoto:< https://example.com";i=0;assert(!mulib_ldif_parse(s,strlen(s),ldif,&i,&err));
++    s="ID;Ptest\nC;Y2;X3;K\"a;;\"\"b\"\nC;X4;K42\nE\n";i=0;assert(mulib_sylk_parse(s,strlen(s),sylk,&i,&err)&&i==2);
++    t=mulib_sylk_write_cell(2,3,1,"a;\"b",4);assert(t&&!strcmp(t,"C;Y2;X3;K\"a;;\"\"b\"\n"));free(t);
++    s="ID\nC;Y1;X1;E=1+2\nE\n";assert(!mulib_sylk_parse(s,strlen(s),sylk,&i,&err));
++    s="<http://ex/s> <http://ex/p> \"hi\\n\"@en-US <http://ex/g> . # comment\n";i=0;assert(mulib_nquads_parse(s,strlen(s),quad,NULL,&i,&err)&&i==1);
++    s="_:x <urn:p> <urn:o> .\n";i=0;assert(mulib_ntriples_parse(s,strlen(s),triple,NULL,&i,&err)&&i==1);
++    s="@prefix ex: <http://ex/> .\nex:s a ex:T .\n";i=0;assert(mulib_turtle_parse(s,strlen(s),triple,prefix,&i,&err)&&i==2);
++    s="<urn:s> <urn:p> \"\\uD800\" .";assert(!mulib_ntriples_parse(s,strlen(s),triple,NULL,&i,&err));
++    s="server localhost port=42 enabled=#true {\n child \"hi\" #null;\n}\n";
++    v=mulib_kdl_parse(s,strlen(s),NULL);assert(v);a=mulib_json_stringify(v,0);t=mulib_kdl_write(v);assert(t);w=mulib_kdl_parse(t,strlen(t),NULL);assert(w);b=mulib_json_stringify(w,0);assert(a&&b&&!strcmp(a,b));free(a);free(b);free(t);mulib_json_destroy(v);mulib_json_destroy(w);
++    s="node duplicate=1 duplicate=2";assert(!mulib_kdl_parse(s,strlen(s),NULL));
++    s="{\"@context\":{\"ex\":\"https://example.com/\",\"name\":\"https://example.com/name\"},\"@id\":\"ex:s\",\"@type\":\"ex:Person\",\"name\":\"Ada\"}";
++    v=mulib_jsonld_expand(s,strlen(s),NULL);assert(v);a=mulib_json_stringify(v,0);assert(a&&!strcmp(a,"[{\"@id\":\"https://example.com/s\",\"@type\":[\"https://example.com/Person\"],\"https://example.com/name\":[{\"@value\":\"Ada\"}]}]"));
++    t=mulib_jsonld_write_expanded(v,0);assert(t&&!strcmp(t,a));free(t);free(a);mulib_json_destroy(v);
++    s="{\"@context\":\"https://remote/context\",\"x\":1}";assert(!mulib_jsonld_expand(s,strlen(s),NULL));
++    test_writers();fuzz();
++    puts("text exchange profiles passed");return 0;
++}
+diff --git a/millstone/tests/test-data-literal.c b/millstone/tests/test-data-literal.c
+new file mode 100644
+index 00000000..ef95113e
+--- /dev/null
++++ b/millstone/tests/test-data-literal.c
+@@ -0,0 +1,75 @@
++#define MULIB_IMPL_AST
++#define MULIB_IMPL_PARSEC
++#define MULIB_IMPL_STRBUF
++#define MULIB_IMPL_UTF8
++#define MULIB_IMPL_JSON
++#define MULIB_IMPL_DATA_LITERAL
++#define MULIB_IMPL_JSONC
++#define MULIB_IMPL_JSON5
++#define MULIB_IMPL_EDN
++#define MULIB_IMPL_RON
++#define MULIB_IMPL_HOCON
++#define MULIB_IMPL_CUE
++#define MULIB_IMPL_NIX
++#define MULIB_IMPL_ION_TEXT
++#include "mulib-jsonc.h"
++#include "mulib-json5.h"
++#include "mulib-edn.h"
++#include "mulib-ron.h"
++#include "mulib-hocon.h"
++#include "mulib-cue.h"
++#include "mulib-nix.h"
++#include "mulib-ion-text.h"
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++static void roundtrip(mulib_data_literal_format f,const char *src,const char *expected) {
++    mulib_json_error_t err;
++    mulib_json_t *v=mulib_data_literal_parse(f,src,strlen(src),&err),*w;
++    char *a,*b,*out;
++    if(!v)fprintf(stderr,"parse %d: %s at %zu: %s\n",(int)f,err.message,err.offset,src);
++    assert(v);
++    a=mulib_json_stringify(v,0); assert(a&&strcmp(a,expected)==0);
++    out=mulib_data_literal_write(f,v); assert(out);
++    w=mulib_data_literal_parse(f,out,strlen(out),&err);
++    if(!w)fprintf(stderr,"round-trip %d: %s at %zu: %s\n",(int)f,err.message,err.offset,out);
++    assert(w);
++    b=mulib_json_stringify(w,0); assert(b&&strcmp(a,b)==0);
++    free(a);free(b);free(out);mulib_json_destroy(w);mulib_json_destroy(v);
++}
++static void invalid(mulib_data_literal_format f,const char *s) {
++    mulib_json_error_t err;
++    mulib_json_t *v=mulib_data_literal_parse(f,s,strlen(s),&err);
++    if(v)fprintf(stderr,"unexpected acceptance %d: %s\n",(int)f,s);
++    assert(!v&&err.message&&err.offset<=strlen(s));
++}
++/* Deterministic malformed-byte smoke fuzz; successes must be safely writable. */
++static void fuzz(void) {
++    unsigned seed=1234567u; char data[80]; size_t i,n,j; int f;
++    for(i=0;i<512;++i){
++        seed=seed*1664525u+1013904223u;n=(size_t)(seed%sizeof data);
++        for(j=0;j<n;++j){seed=seed*1664525u+1013904223u;data[j]=(char)(seed>>24);}
++        for(f=MULIB_LITERAL_JSONC;f<=MULIB_LITERAL_ION;++f){mulib_json_t *v=mulib_data_literal_parse((mulib_data_literal_format)f,data,n,NULL);if(v){char *out=mulib_data_literal_write((mulib_data_literal_format)f,v);free(out);mulib_json_destroy(v);}}
++    }
++}
++int main(void) {
++    roundtrip(MULIB_LITERAL_JSONC,"{/*comment*/\"x\": 42}","{\"x\":42}");
++    roundtrip(MULIB_LITERAL_JSON5,"{x:0x2a, s:'a\\x62\\v', n:+.5, q:1.,}","{\"x\":42,\"s\":\"ab\\u000b\",\"n\":0.5,\"q\":1}");
++    roundtrip(MULIB_LITERAL_EDN,"{\"x\" [42, true nil]}","{\"x\":[42,true,null]}");
++    roundtrip(MULIB_LITERAL_RON,"(x: [42, true, None])","{\"x\":[42,true,null]}");
++    roundtrip(MULIB_LITERAL_HOCON,"x = 42\ny: true # ok\n","{\"x\":42,\"y\":true}");
++    roundtrip(MULIB_LITERAL_CUE,"x: 42\ny: [true, null]","{\"x\":42,\"y\":[true,null]}");
++    roundtrip(MULIB_LITERAL_NIX,"{ x = [42 true null]; s = \"literal \\${not}\"; }","{\"x\":[42,true,null],\"s\":\"literal ${not}\"}");
++    roundtrip(MULIB_LITERAL_ION,"{x:42,y:null}","{\"x\":42,\"y\":null}");
++    invalid(MULIB_LITERAL_JSONC,"[1,]");invalid(MULIB_LITERAL_JSON5,"{x: Infinity}");
++    invalid(MULIB_LITERAL_JSON5,"{x: .}");invalid(MULIB_LITERAL_JSON5,"{x: -0x20000000000000}");
++    invalid(MULIB_LITERAL_JSON5,"{x: 42,x:43}");invalid(MULIB_LITERAL_EDN,"{:x 1}");
++    invalid(MULIB_LITERAL_RON,"Some(1)"); invalid(MULIB_LITERAL_HOCON,"x = ${other}");
++    invalid(MULIB_LITERAL_CUE,"x: int & >0");invalid(MULIB_LITERAL_NIX,"{x = \"${x}\";}");
++    invalid(MULIB_LITERAL_ION,"a::42");invalid(MULIB_LITERAL_JSON5,"/* unfinished");
++    invalid(MULIB_LITERAL_JSON5,"[true false]");invalid(MULIB_LITERAL_JSON5,"[01]");
++    invalid(MULIB_LITERAL_JSON5,"['\\uD800']");invalid(MULIB_LITERAL_NIX,"{x=1}");
++    fuzz();
++    puts("data-literal profiles passed");return 0;
++}
+-- 
+2.56.1
+

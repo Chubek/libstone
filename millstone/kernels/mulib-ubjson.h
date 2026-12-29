@@ -1,11 +1,12 @@
 /** @file mulib-ubjson.h
  * @brief UBJSON Draft 12 scalar, array, object, count and fixed-type
- * containers. Native numeric bits and borrowed text/encoded payload spans. No
- * high-precision H values in this profile. See mulib-bjdata.h for LE variant.
+ * containers. Native numeric bits and borrowed text/encoded payload spans.
+ * See mulib-bjdata.h for the little-endian variant.
  */
 #ifndef MULIB_UBJSON_H
 #define MULIB_UBJSON_H
 #include "mulib-binary-item.h"
+#include "mulib-exchange-value.h"
 static inline int
 mulib_ubjson_int_width_ (unsigned t, int bj, int *sgn)
 {
@@ -54,14 +55,20 @@ mulib_ubjson_length_ (mulib_bin_cursor *c, int bj, uint64_t *n)
   return !sg || !(*n >> (w * 8 - 1));
 }
 static inline int
-mulib_ubjson_fixed_ (unsigned t, int bj)
+mulib_ubjson_optimized_type_ (unsigned t, int bj)
 {
   int sg;
   if (mulib_ubjson_int_width_ (t, bj, &sg))
     return 1;
   if (t == 'C' || t == 'd' || t == 'D' || (bj && (t == 'h' || t == 'B')))
     return 1;
-  return !bj && (t == 'Z' || t == 'T' || t == 'F' || t == 'S');
+  return !bj && (t == 'Z' || t == 'T' || t == 'F' || t == 'N' || t == 'S'
+                 || t == 'H' || t == '[' || t == '{');
+}
+static inline int
+mulib_ubjson_marker_only_ (unsigned t)
+{
+  return t == 'Z' || t == 'T' || t == 'F' || t == 'N';
 }
 static inline int
 mulib_ubjson_scan_ (mulib_bin_cursor *c, mulib_bin_item *o, unsigned depth,
@@ -98,6 +105,9 @@ mulib_ubjson_scan_ (mulib_bin_cursor *c, mulib_bin_item *o, unsigned depth,
       case 'Z':
         i.kind = MULIB_BIN_NULL;
         break;
+      case 'N': /* An implicit no-op in a strongly typed container. */
+        i.kind = MULIB_BIN_SIMPLE;
+        break;
       case 'T':
       case 'F':
         i.kind = MULIB_BIN_BOOL;
@@ -128,11 +138,22 @@ mulib_ubjson_scan_ (mulib_bin_cursor *c, mulib_bin_item *o, unsigned depth,
         i.number = 1;
         break;
       case 'S':
-        i.kind = MULIB_BIN_TEXT;
+      case 'H':
         if (!mulib_ubjson_length_ (c, bj, &n)
-            || !mulib_bin_take (c, n, &i.payload)
-            || !mulib_utf8_validate (i.payload.data, i.payload.length))
+            || !mulib_bin_take (c, n, &i.payload))
           return 0;
+        if (t == 'H')
+          {
+            if (!mulib_ex_number_valid (i.payload.data, i.payload.length))
+              return 0;
+            i.kind = MULIB_BIN_EXT; /* number lexeme, without rounding */
+          }
+        else
+          {
+            if (!mulib_utf8_validate (i.payload.data, i.payload.length))
+              return 0;
+            i.kind = MULIB_BIN_TEXT;
+          }
         i.number = n;
         break;
       case '[':
@@ -147,7 +168,8 @@ mulib_ubjson_scan_ (mulib_bin_cursor *c, mulib_bin_item *o, unsigned depth,
           if (mulib_bin_remaining (c) && c->input.data[c->offset] == '$')
             {
               ++c->offset;
-              if (!mulib_bin_octet (c, &it) || !mulib_ubjson_fixed_ (it, bj))
+              if (!mulib_bin_octet (c, &it)
+                  || !mulib_ubjson_optimized_type_ (it, bj))
                 return 0;
               if (!mulib_bin_remaining (c) || c->input.data[c->offset] != '#')
                 return 0;
@@ -161,8 +183,10 @@ mulib_ubjson_scan_ (mulib_bin_cursor *c, mulib_bin_item *o, unsigned depth,
             }
           body = c->offset;
           i.tag = it; /* a nonzero tag means implicit element marker */
-          if (counted && t == '[' && (it == 'Z' || it == 'T' || it == 'F'))
+          if (counted && t == '[' && mulib_ubjson_marker_only_ (it))
             {
+              if (count && depth == MULIB_BIN_MAX_DEPTH)
+                return 0;
               i.number = count;
               i.payload.data = c->input.data + body;
               break;
@@ -292,6 +316,25 @@ mulib_ubjson_put_text (mulib_buffer_t *b, int key, const void *p, size_t n)
   return mulib_ubjson_put_text_ (b, 0, key, p, n);
 }
 static inline int
+mulib_ubjson_put_number_ (mulib_buffer_t *b, int bj, const char *p, size_t n)
+{
+  mulib_buffer_t h = { NULL, 0, 0 };
+  if (n > (uint64_t)INT64_MAX
+      || !mulib_ex_number_valid ((const unsigned char *)p, n))
+    return 0;
+  int ok = mulib_buffer_append (&h, "H", 1)
+           && mulib_ubjson_put_int_ (&h, bj, (int64_t)n)
+           && mulib_bin_join (b, h.data, h.length, p, n);
+  mulib_buffer_free (&h);
+  return ok;
+}
+/* Emit an exact high-precision number from a JSON numeric lexeme. */
+static inline int
+mulib_ubjson_put_number (mulib_buffer_t *b, const char *p, size_t n)
+{
+  return mulib_ubjson_put_number_ (b, 0, p, n);
+}
+static inline int
 mulib_ubjson_put_container_ (mulib_buffer_t *b, int bj, int object,
                              unsigned type, uint64_t count, const void *p,
                              size_t n)
@@ -301,7 +344,8 @@ mulib_ubjson_put_container_ (mulib_buffer_t *b, int bj, int object,
       = { (unsigned char)(object ? '{' : '['), '$', (unsigned char)type, '#' };
   mulib_bin_cursor c;
   mulib_bin_item i;
-  if (count > (uint64_t)INT64_MAX || (type && !mulib_ubjson_fixed_ (type, bj)))
+  if (count > (uint64_t)INT64_MAX
+      || (type && !mulib_ubjson_optimized_type_ (type, bj)))
     return 0;
   int ok = mulib_buffer_append (&tmp, h, 1)
            && (!type || mulib_buffer_append (&tmp, h + 1, 2))

@@ -55,7 +55,7 @@ int mulib_json_seq_next(mulib_json_seq_t *s, mulib_json_t **out, mulib_json_erro
     if (!s || !out || (!s->data && s->length) || s->offset > s->length ||
         !s->max_record || (s->format != MULIB_JSON_SEQ_RS && s->format != MULIB_JSON_SEQ_NDJSON)) return -1;
     if (s->offset == s->length) return 0;
-    size_t start = s->offset, end;
+    size_t start = s->offset, end, n;
     const unsigned char *p = s->data;
     if (s->format == MULIB_JSON_SEQ_RS) {
         if (p[start++] != 0x1e) return -1;
@@ -64,20 +64,23 @@ int mulib_json_seq_next(mulib_json_seq_t *s, mulib_json_t **out, mulib_json_erro
             if (end - start > s->max_record) return -2;
             ++end;
         }
-        if (end == start || p[end - 1] != '\n') return -1;
+        if (end == start) return -1;
+        n = end - start - (p[end - 1] == '\n');
+        if (n > s->max_record) return -2;
+        if (p[end - 1] != '\n') return -1;
     } else {
         end = start;
         while (end < s->length && p[end] != '\n') {
             if (end - start > s->max_record) return -2;
             ++end;
         }
-        if (end == s->length) return -1;
+        n = end - start;
+        if (end == s->length) return n > s->max_record ? -2 : -1;
+        if (n && p[end - 1] == '\r') --n;
+        if (n > s->max_record) return -2;
+        if (memchr(p + start, '\r', n)) return -1;
         ++end;
     }
-    size_t n = end - start - 1;
-    if (s->format == MULIB_JSON_SEQ_NDJSON && n && p[start + n - 1] == '\r') --n;
-    if (n > s->max_record) return -2;
-    if (s->format == MULIB_JSON_SEQ_NDJSON && memchr(p + start, '\r', n)) return -1;
     mulib_json_t *v = mulib_json_parse((const char *)p + start, n, err);
     if (!v) return -1;
     *out = v; s->offset = end;

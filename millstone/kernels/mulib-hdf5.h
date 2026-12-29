@@ -315,6 +315,8 @@ mulib_hdf5_native_write (const mulib_hdf5_native_file_t *f, const char *p,
   size_t want;
   int ok = 0;
   if (!f || f->handle < 0 || !p || !dt || !s || s->fortran_order || (!data && n)
+      || (dt->width == 1 && dt->byteorder != '|' && dt->byteorder != '='
+          && dt->byteorder != '<' && dt->byteorder != '>')
       || (dt->width > 1 && dt->byteorder != mulib_hdf5_host_order_ () && dt->byteorder != '=')
       || !mulib_hdf5_types_ (dt, &mem, &file)
       || !mulib_arraycontainer_size (s, dt->width, &want) || want != n) return 0;

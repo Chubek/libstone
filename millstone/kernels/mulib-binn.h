@@ -171,6 +171,7 @@ mulib_binn_scan_ (mulib_bin_cursor *c, mulib_bin_item *o, unsigned depth)
           else if ((t & 15) == 2 && w >= 4)
             {
               i.kind = MULIB_BIN_FLOAT;
+              i.tag = w * 8;
             }
         }
     }

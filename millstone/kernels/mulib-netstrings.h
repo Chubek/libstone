@@ -12,8 +12,10 @@ extern "C" {
  * stay unchanged; consumed counts the complete netstring when successful. */
 int mulib_netstrings_read(const void *src, size_t length, size_t limit,
     const unsigned char **payload, size_t *payload_length, size_t *consumed);
+/* Exact frame size, including the length and delimiters. 0 on overflow. */
+size_t mulib_netstrings_size(size_t payload_length);
 /* Encode to caller storage (no terminating NUL). Source and destination
- * ranges must be disjoint. 1 success, -1 invalid, -2 insufficient capacity
+ * may overlap. 1 success, -1 invalid, -2 insufficient capacity
  * or arithmetic overflow. No output modifications on error. */
 int mulib_netstrings_write(const void *payload, size_t length,
     void *dst, size_t capacity, size_t *written);
@@ -51,19 +53,28 @@ int mulib_netstrings_read(const void *src, size_t n, size_t limit,
     *payload = p + i; *length = v; *consumed = i + v + 1;
     return 1;
 }
+size_t mulib_netstrings_size(size_t n)
+{
+    size_t overhead = 3;
+    for (size_t v = n; v >= 10; v /= 10) ++overhead;
+    return n <= SIZE_MAX - overhead ? n + overhead : 0;
+}
 int mulib_netstrings_write(const void *src, size_t n, void *dst,
     size_t cap, size_t *written)
 {
-    unsigned char digits[3 * sizeof(size_t)], *p = (unsigned char *)dst;
-    size_t k = 0, v = n;
+    unsigned char *p = (unsigned char *)dst;
     if ((!src && n) || !p || !written) return -1;
-    do { digits[k++] = (unsigned char)('0' + v % 10); v /= 10; } while (v);
-    if (k + 2 > cap || n > cap - k - 2) return -2;
-    for (size_t i = 0; i < k; ++i) p[i] = digits[k - 1 - i];
-    p[k] = ':';
-    if (n) memcpy(p + k + 1, src, n);
-    p[k + 1 + n] = ',';
-    *written = k + 2 + n;
+    size_t size = mulib_netstrings_size(n);
+    if (!size || size > cap) return -2;
+    size_t colon = size - n - 2;
+    if (n) memmove(p + colon + 1, src, n);
+    p[colon] = ':';
+    for (size_t i = colon, v = n; i;) {
+        p[--i] = (unsigned char)('0' + v % 10);
+        v /= 10;
+    }
+    p[size - 1] = ',';
+    *written = size;
     return 1;
 }
 #ifdef __cplusplus

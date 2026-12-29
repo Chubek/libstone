@@ -40,9 +40,12 @@ static inline int mulib_ber_parse_(mulib_schemawire_reader_t *r,int mode,unsigne
         x.indefinite=1;
     } else if (v&128) {
         unsigned count=(unsigned)(v&127);
-        if (!count || count>sizeof(size_t) || !mulib_schemawire_can_read(r,count) ||
+        if (count==127 || !mulib_schemawire_can_read(r,count) ||
             (mode!=MULIB_BER && !r->data[r->offset])) return 0;
-        for (unsigned i=0;i<count;i++) n=(n<<8)|r->data[r->offset++];
+        for (unsigned i=0;i<count;i++) {
+            if (n>(UINT64_MAX>>8)) return 0;
+            n=(n<<8)|r->data[r->offset++];
+        }
         if (mode!=MULIB_BER && n<128) return 0;
     } else n=v;
     if (mode==MULIB_BER_CER && x.constructed && !x.indefinite) return 0;
@@ -70,23 +73,24 @@ static inline int mulib_ber_parse_(mulib_schemawire_reader_t *r,int mode,unsigne
     }
     x.contents.data=r->data+body; x.contents.length=end-body;
     x.encoded.data=r->data+start; x.encoded.length=r->offset-start;
-    if (!x.tag_class && mode!=MULIB_BER) {
+    if (!x.tag_class) {
         /* Universal BOOLEAN, INTEGER/ENUMERATED, NULL, BIT STRING.
          * Further schema-dependent canonical constraints left to caller. */
         const unsigned char *p=x.contents.data; size_t z=x.contents.length;
-        if (tag==1 && (x.constructed || z!=1 || (p[0]!=0 && p[0]!=255))) return 0;
+        if (tag==1 && (x.constructed || z!=1 ||
+            (mode!=MULIB_BER && p[0]!=0 && p[0]!=255))) return 0;
         if ((tag==2 || tag==10) && (x.constructed || !z ||
             (z>1 && ((p[0]==0 && !(p[1]&128)) || (p[0]==255 && (p[1]&128)))))) return 0;
         if (tag==5 && (x.constructed || z)) return 0;
         if ((tag==16 || tag==17) && !x.constructed) return 0;
         if (tag==3 && !x.constructed) {
             if (!z || p[0]>7 || (z==1 && p[0]) ||
-                (z>1 && (p[z-1]&((1u<<p[0])-1)))) return 0;
+                (mode!=MULIB_BER && z>1 && (p[z-1]&((1u<<p[0])-1)))) return 0;
         }
-        if (mode==MULIB_BER_DER && x.constructed && (tag==3 || tag==4 || tag==12 ||
-            (tag>=18 && tag<=22) || (tag>=25 && tag<=30))) return 0;
-        if (mode==MULIB_BER_CER && !x.constructed && (tag==3 || tag==4 || tag==12 ||
-            (tag>=18 && tag<=22) || (tag>=25 && tag<=30)) && z>1000) return 0;
+        int string=tag==3 || tag==4 || tag==7 || tag==12 || (tag>=18 && tag<=22) ||
+                   (tag>=25 && tag<=28) || tag==30;
+        if (mode==MULIB_BER_DER && x.constructed && string) return 0;
+        if (mode==MULIB_BER_CER && !x.constructed && string && z>1000) return 0;
     }
     *out=x; return 1;
 }

@@ -15,7 +15,8 @@ int mulib_cobs_write(const void *src, size_t length, void *dst,
     size_t capacity, size_t *written);
 /* Prefix decode, requiring trailing zero: 1 complete, 0 incomplete,
  * -1 malformed, -2 size/capacity limit. Output and counts unchanged on
- * error. A zero limit selects 16 MiB of decoded data. */
+ * error. A zero limit selects 16 MiB of decoded data. For in-place decoding
+ * dst may equal src; otherwise the ranges must not overlap. */
 int mulib_cobs_read(const void *src, size_t length, size_t limit,
     void *dst, size_t capacity, size_t *written, size_t *consumed);
 #ifdef __cplusplus
@@ -93,7 +94,7 @@ int mulib_cobs_read(const void *src, size_t n, size_t limit, void *dst,
     for (size_t i = 0, o = 0; i < end;) {
         unsigned code = p[i++];
         size_t k = code - 1u;
-        if (k) memcpy(q + o, p + i, k);
+        if (k) memmove(q + o, p + i, k);
         i += k; o += k;
         if (code != 255 && i < end) q[o++] = 0;
     }

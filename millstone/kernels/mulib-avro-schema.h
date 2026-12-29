@@ -13,9 +13,9 @@ extern "C" {
  * dependencies rather than silently erasing them. */
 int mulib_avro_schema_parse(const char *source,size_t length,
  mulib_record_schema_t *out,mulib_record_idl_error_t *error);
-/* Writer and reader must designate exact same named record. The common
- * evolution checker is conservative; this function additionally supports
- * primitive Avro promotions for fields present in both records. */
+/* Writer and reader must designate the same named record. Supports Avro
+ * primitive promotions, also within arrays and across nullable unions.
+ * Compatibility requires a reader match for every possible writer branch. */
 mulib_record_compat_t mulib_avro_schema_resolve(const mulib_record_schema_t *writer,
  const mulib_record_schema_t *reader,mulib_record_compat_error_t *error);
 #ifdef __cplusplus
@@ -54,23 +54,29 @@ static int mulib_avros_keys_(const mulib_json_t*v,const char*const*keys){
  }return 1;
 }
 static int mulib_avros_primitive_(const mulib_json_t*v,char*out,size_t cap){
- static const char*const types[]={"null","boolean","int","long","float","double","bytes","string",NULL};
- for(size_t i=0;types[i];i++)if(mulib_avros_text_(v,types[i])){
-   if(strlen(types[i])>=cap)return 0;
-   strcpy(out,types[i]);return 1;
- }return 0;
+  static const char*const primitive_keys[]={"type",NULL};
+  static const char*const types[]={"null","boolean","int","long","float","double","bytes","string",NULL};
+  if(mulib_json_typeof(v)==MULIB_JSON_OBJECT){
+    if(!mulib_avros_keys_(v,primitive_keys))return 0;
+    v=mulib_json_get(v,"type");
+  }
+  for(size_t i=0;types[i];i++){
+    if(!mulib_avros_text_(v,types[i]))continue;
+    if(strlen(types[i])>=cap)return 0;
+    strcpy(out,types[i]);return 1;
+  }
+  return 0;
 }
 static int mulib_avros_type_(const mulib_json_t*v,mulib_record_field_t*f){
  f->flags=MULIB_RECORD_REQUIRED;
  if(mulib_avros_primitive_(v,f->type,sizeof(f->type)))return 1;
  if(mulib_json_typeof(v)==MULIB_JSON_ARRAY&&mulib_json_size(v)==2){
    const mulib_json_t*a=mulib_json_at(v,0),*b=mulib_json_at(v,1);
-   char other[32];
-   if(mulib_avros_text_(a,"null")&&!mulib_avros_text_(b,"null")&&mulib_avros_primitive_(b,other,sizeof(other))){
-     strcpy(f->type,"null|");strcat(f->type,other);
-   }else if(mulib_avros_text_(b,"null")&&!mulib_avros_text_(a,"null")&&mulib_avros_primitive_(a,other,sizeof(other))){
-     strcpy(f->type,other);strcat(f->type,"|null");
-   }else return 0;
+    char first[32],second[32];
+    if(!mulib_avros_primitive_(a,first,sizeof(first))||!mulib_avros_primitive_(b,second,sizeof(second)))return 0;
+    int first_null=!strcmp(first,"null"),second_null=!strcmp(second,"null");
+    if(first_null==second_null)return 0;
+    strcpy(f->type,first);strcat(f->type,"|");strcat(f->type,second);
    f->flags|=MULIB_RECORD_NULLABLE;return 1;
  }
  static const char*const keys[]={"type","items",NULL};
@@ -125,24 +131,26 @@ int mulib_avro_schema_parse(const char*src,size_t n,mulib_record_schema_t*out,mu
  if(!root){if(e){e->offset=je.offset;e->message="invalid JSON schema source";}return 0;}
  mulib_record_schema_t*s=(mulib_record_schema_t*)calloc(1,sizeof(*s));int ok=0;
  static const char*const record_keys[]={"type","name","namespace","doc","fields",NULL};
- static const char*const field_keys[]={"name","type","doc","default",NULL};
+  static const char*const field_keys[]={"name","type","doc","default","order",NULL};
  if(!s)goto done;
  s->dialect=MULIB_RECORD_AVRO;
  if(!mulib_avros_keys_(root,record_keys)||!mulib_avros_text_(mulib_json_get(root,"type"),"record")||
     !mulib_avros_copy_(mulib_json_get(root,"name"),s->name,sizeof(s->name))||!mulib_avros_name_(s->name,1,0))goto done;
  {
-   const mulib_json_t*ns=mulib_json_get(root,"namespace"),*doc=mulib_json_get(root,"doc");
-   if(ns&&(!mulib_avros_copy_(ns,s->scope,sizeof(s->scope))||!mulib_avros_name_(s->scope,1,1)))goto done;
-   if(doc&&mulib_json_typeof(doc)!=MULIB_JSON_STRING)goto done;
-   char*p=strrchr(s->name,'.');
-   if(p){*p++=0;strcpy(s->scope,s->name);memmove(s->name,p,strlen(p)+1);}
+    const mulib_json_t*ns=mulib_json_get(root,"namespace"),*doc=mulib_json_get(root,"doc");
+    if((doc&&mulib_json_typeof(doc)!=MULIB_JSON_STRING)||(ns&&mulib_json_typeof(ns)!=MULIB_JSON_STRING))goto done;
+    char*p=strrchr(s->name,'.');
+    if(p){*p++=0;strcpy(s->scope,s->name);memmove(s->name,p,strlen(p)+1);}
+    else if(ns&&(!mulib_avros_copy_(ns,s->scope,sizeof(s->scope))||!mulib_avros_name_(s->scope,1,1)))goto done;
    const mulib_json_t*fs=mulib_json_get(root,"fields");
    if(!fs||mulib_json_typeof(fs)!=MULIB_JSON_ARRAY||mulib_json_size(fs)>MULIB_RECORD_IDL_MAX_FIELDS)goto done;
    for(size_t i=0;i<mulib_json_size(fs);i++){
-     const mulib_json_t*v=mulib_json_at(fs,i);mulib_record_field_t*f=&s->fields[s->field_count++];
-     doc=mulib_json_get(v,"doc");
-     if(!mulib_avros_keys_(v,field_keys)||!mulib_avros_copy_(mulib_json_get(v,"name"),f->name,sizeof(f->name))||
-       !mulib_avros_name_(f->name,0,0)||(doc&&mulib_json_typeof(doc)!=MULIB_JSON_STRING)||
+      const mulib_json_t*v=mulib_json_at(fs,i);mulib_record_field_t*f=&s->fields[s->field_count++];
+      const mulib_json_t*order=mulib_json_get(v,"order");
+      doc=mulib_json_get(v,"doc");
+      if(!mulib_avros_keys_(v,field_keys)||!mulib_avros_copy_(mulib_json_get(v,"name"),f->name,sizeof(f->name))||
+        !mulib_avros_name_(f->name,0,0)||(doc&&mulib_json_typeof(doc)!=MULIB_JSON_STRING)||
+        (order&&!mulib_avros_text_(order,"ascending")&&!mulib_avros_text_(order,"descending")&&!mulib_avros_text_(order,"ignore"))||
        !mulib_avros_type_(mulib_json_get(v,"type"),f)||!mulib_avros_default_(f,mulib_json_get(v,"default")))goto done;
    }
  }
@@ -160,6 +168,16 @@ static int mulib_avros_promote_(const char*w,const char*r){
  if(!strcmp(w,"float"))return !strcmp(r,"double");
  return (!strcmp(w,"string")&&!strcmp(r,"bytes"))||(!strcmp(w,"bytes")&&!strcmp(r,"string"));
 }
+static int mulib_avros_types_match_(const mulib_record_field_t*w,const mulib_record_field_t*r){
+  if((w->flags^r->flags)&MULIB_RECORD_REPEATED)return 0;
+  char writer[MULIB_RECORD_IDL_NAME],reader[MULIB_RECORD_IDL_NAME];
+  strcpy(writer,w->type);strcpy(reader,r->type);
+  char *w2=strchr(writer,'|'),*r2=strchr(reader,'|');
+  if(w2)*w2++=0;
+  if(r2)*r2++=0;
+  return (mulib_avros_promote_(writer,reader)||(r2&&mulib_avros_promote_(writer,r2)))&&
+         (!w2||mulib_avros_promote_(w2,reader)||(r2&&mulib_avros_promote_(w2,r2)));
+}
 static mulib_record_compat_t mulib_avros_report_(mulib_record_compat_error_t*e,mulib_record_compat_t c,size_t w,size_t r){
  if(e){e->code=c;e->writer_index=w;e->reader_index=r;}return c;
 }
@@ -175,9 +193,7 @@ mulib_record_compat_t mulib_avro_schema_resolve(const mulib_record_schema_t*w,co
      continue;
    }
    const mulib_record_field_t*f=&w->fields[i];
-   if((f->flags^g->flags)&(MULIB_RECORD_REPEATED|MULIB_RECORD_NULLABLE))return mulib_avros_report_(e,MULIB_RECORD_CHANGED_TYPE,i,j);
-   /* Nullable unions conservatively require exact same ordered branches. */
-   if(!mulib_avros_promote_(f->type,g->type))return mulib_avros_report_(e,MULIB_RECORD_CHANGED_TYPE,i,j);
+    if(!mulib_avros_types_match_(f,g))return mulib_avros_report_(e,MULIB_RECORD_CHANGED_TYPE,i,j);
  }
  return mulib_avros_report_(e,MULIB_RECORD_COMPATIBLE,SIZE_MAX,SIZE_MAX);
 }

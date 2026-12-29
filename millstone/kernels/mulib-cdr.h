@@ -79,7 +79,9 @@ static inline int mulib_cdr_bytes_write(mulib_cdr_writer_t *w,const void *p,size
     if (!w||(!p&&n)||n>UINT32_MAX-tail||n>SIZE_MAX-tail-7||(string&&n&&memchr(p,0,n))) return 0;
     size_t h=4+mulib_cdr_padding_(w->body.offset,4);
     if (!mulib_schemawire_can_write(&w->body,h+n+tail)) return 0;
-    return mulib_cdr_uint_write(w,4,n+tail)&&mulib_schemawire_put(&w->body,p,n)
-        &&(!tail||mulib_schemawire_uint_write(&w->body,1,1,0));
+    if (n) memmove(w->body.data+w->body.offset+h,p,n);
+    if (!mulib_cdr_uint_write(w,4,n+tail)) return 0;
+    w->body.offset+=n;
+    return !tail||mulib_schemawire_uint_write(&w->body,1,1,0);
 }
 #endif

@@ -231,6 +231,61 @@ mulib_messagepack_native_put_container (mulib_buffer_t *b, int map,
              ? mulib_messagepack_native_tag_ (b, map ? 0xde : 0xdc, count, 2)
              : mulib_messagepack_native_tag_ (b, map ? 0xdf : 0xdd, count, 4);
 }
+/* Interpret the registered timestamp extension without changing generic
+ * extension handling. Outputs are assigned only on success. */
+static inline int
+mulib_messagepack_native_timestamp (mulib_bin_item i, int64_t *seconds,
+                                    uint32_t *nanoseconds)
+{
+  uint64_t sec, ns = 0;
+  if (!seconds || !nanoseconds || i.kind != MULIB_BIN_EXT || i.tag != 0xff)
+    return 0;
+  mulib_bin_cursor c = mulib_bin_cursor_make (i.payload.data, i.payload.length);
+  switch (i.payload.length)
+    {
+    case 4:
+      if (!mulib_bin_uint (&c, 4, 0, &sec))
+        return 0;
+      break;
+    case 8:
+      if (!mulib_bin_uint (&c, 8, 0, &sec))
+        return 0;
+      ns = sec >> 34;
+      sec &= (UINT64_C (1) << 34) - 1;
+      break;
+    case 12:
+      if (!mulib_bin_uint (&c, 4, 0, &ns) || !mulib_bin_uint (&c, 8, 0, &sec))
+        return 0;
+      break;
+    default:
+      return 0;
+    }
+  if (ns >= UINT32_C (1000000000))
+    return 0;
+  *seconds = sec <= INT64_MAX ? (int64_t)sec : -1 - (int64_t)(UINT64_MAX - sec);
+  *nanoseconds = (uint32_t)ns;
+  return 1;
+}
+/* Returns the fixed extension marker; zero means use a variable-length form. */
+static inline unsigned
+mulib_messagepack_native_fixext_ (size_t n)
+{
+  switch (n)
+    {
+    case 1:
+      return 0xd4;
+    case 2:
+      return 0xd5;
+    case 4:
+      return 0xd6;
+    case 8:
+      return 0xd7;
+    case 16:
+      return 0xd8;
+    default:
+      return 0;
+    }
+}
 static inline int
 mulib_messagepack_native_put_payload (mulib_buffer_t *b, mulib_bin_kind k,
                                       unsigned ext, const void *data, size_t n)
@@ -256,21 +311,43 @@ mulib_messagepack_native_put_payload (mulib_buffer_t *b, mulib_bin_kind k,
     }
   else if (k == MULIB_BIN_BYTES || k == MULIB_BIN_EXT)
     {
+      unsigned fixed
+          = k == MULIB_BIN_EXT ? mulib_messagepack_native_fixext_ (n) : 0;
       unsigned base = k == MULIB_BIN_BYTES ? 0xc4 : 0xc7;
-      ok = mulib_messagepack_native_tag_ (&h,
-                                          base
-                                              + (n <= 255     ? 0
-                                                 : n <= 65535 ? 1
-                                                              : 2),
-                                          n,
-                                          n <= 255     ? 1
-                                          : n <= 65535 ? 2
-                                                       : 4);
+      unsigned width = n <= UINT8_MAX ? 1 : n <= UINT16_MAX ? 2 : 4;
+      ok = fixed ? mulib_messagepack_native_tag_ (&h, fixed, 0, 0)
+                 : mulib_messagepack_native_tag_ (
+                     &h, base + (width == 1 ? 0 : width == 2 ? 1 : 2), n, width);
       if (k == MULIB_BIN_EXT)
         ok = ok && ext <= 255 && mulib_bin_put_uint (&h, ext, 1, 0);
     }
   ok = ok && mulib_bin_join (b, h.data, h.length, data, n);
   mulib_buffer_free (&h);
   return ok;
+}
+/* Emits the shortest timestamp extension representation, relative to UTC. */
+static inline int
+mulib_messagepack_native_put_timestamp (mulib_buffer_t *b, int64_t seconds,
+                                        uint32_t nanoseconds)
+{
+  unsigned char payload[12];
+  uint64_t sec = (uint64_t)seconds;
+  if (nanoseconds >= UINT32_C (1000000000))
+    return 0;
+  unsigned n = 8, start = 0;
+  if (!nanoseconds && sec <= UINT32_MAX)
+    n = 4;
+  else if (sec < (UINT64_C (1) << 34))
+    sec |= (uint64_t)nanoseconds << 34;
+  else
+    {
+      for (unsigned j = 0; j < 4; ++j)
+        payload[j] = (unsigned char)(nanoseconds >> (8 * (3 - j)));
+      start = 4;
+    }
+  for (unsigned j = 0; j < n; ++j)
+    payload[start + j] = (unsigned char)(sec >> (8 * (n - 1 - j)));
+  return mulib_messagepack_native_put_payload (b, MULIB_BIN_EXT, 0xff,
+                                               payload, start + n);
 }
 #endif

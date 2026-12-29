@@ -1,0 +1,25 @@
+# Skemata: Data Exchange Format Logistics
+
+Skemata is a framework that offers an API and several DSLs for handing Data Exchange Formats (DXFs). It is a very extensible software with a proper public SDK, an the capability to implement extensions using CCAMR and Xtl - each offering their own library for extension scripts. 
+
+There are two *archtypical* differentiation of DXFs. Textual DXFs, and binary DXFs. Each of these could be *schema-based* or *schema-free*, or *schema-optinal*.
+
+To get the semantics of DXFs in place, we break down their verbiage into several layers:
+
+- Data Model: whether it represents the data as lists, maps, graphs, product types, sum types, scalars, etc.
+- Schema: the *description* and *definition* of Data Model fields. Range, length, characterset, pattern, type, etc.
+- Serialization/Marshaling: how to convert the DXF into a format that the *Recipient* (for example, a language reading a JSON config file) can understand.
+- Deserialization/Unmarshaling: synthesizing, generating or manually writing the data into a *Sink* in its proper format.
+- Codec: a "Serde", a serializer/deserializer pair.
+- Validator: an external tool that *Validates* the serialized data against an *Wire Format*.
+- Wire Format: when the DXF is exchanged between two hosts, this defines the proper, *byte-level representation* -- the "Schema Key".
+- Payload: the data being carried.
+- Envelope: a logical wrapper containing the payload and metadata associated with it.
+- Frame: a boundd physical unit in transport (e.g. a Datagram or a Segment).
+- Protocol: the rules governing exchange of data.
+- Container: a storage of many frames being transported.
+- IDL: an *Interface Definition Language* describing types, messages or interfaces independent of their encoding.
+- Binding: a mapping between those abstract types and the encoding.
+
+
+

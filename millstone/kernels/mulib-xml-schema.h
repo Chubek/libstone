@@ -108,9 +108,11 @@ static int mulib_xschema_scan_(xmlNodePtr n,int schema,mulib_xml_schema_kind_t k
    if(++*count>100000)return 0;
    if(n->type==XML_ENTITY_REF_NODE||n->type==XML_DTD_NODE)return 0;
    if(schema&&n->type==XML_ELEMENT_NODE){
-     if(mulib_xschema_local_(n,"include")||mulib_xschema_local_(n,"import")||
-        mulib_xschema_local_(n,"redefine")||mulib_xschema_local_(n,"override")||
-        mulib_xschema_local_(n,"externalRef"))return 0;
+      if(kind==MULIB_XML_XSD&&mulib_xschema_ns_(n,"http://www.w3.org/2001/XMLSchema")&&
+         (mulib_xschema_local_(n,"include")||mulib_xschema_local_(n,"import")||
+          mulib_xschema_local_(n,"redefine")||mulib_xschema_local_(n,"override")))return 0;
+      if(kind==MULIB_XML_RELAXNG&&mulib_xschema_ns_(n,"http://relaxng.org/ns/structure/1.0")&&
+         (mulib_xschema_local_(n,"include")||mulib_xschema_local_(n,"externalRef")))return 0;
      if(kind==MULIB_XML_SCHEMATRON){
        if(!mulib_xschema_ns_(n,"http://purl.oclc.org/dsdl/schematron"))return 0;
        /* Restrict to implemented XPath 1.0 assertions, reports, and ns.

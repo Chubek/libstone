@@ -291,25 +291,13 @@ mulib_gguf_open (const void *bytes, size_t n, size_t header_limit,
   qsort (g.tensors, g.n_tensors, sizeof *g.tensors, mulib_gguf_offcmp_);
   if (!mulib_gguf_align_ (c.pos, g.alignment, &g.data_offset)
       || g.data_offset > n || g.data_offset > header_limit) goto fail;
-  for (size_t i = c.pos; i < g.data_offset; ++i)
-    if (c.p[i]) goto fail;
   for (size_t i = 0; i < g.n_tensors; ++i)
     {
       mulib_gguf_tensor_t *t = g.tensors + i;
-      size_t aligned;
-      if (!mulib_gguf_align_ (end, g.alignment, &aligned) || t->offset != aligned
+      if (t->offset < end
           || t->offset > n - g.data_offset || t->size > n - g.data_offset - t->offset) goto fail;
-      for (size_t p = end; p < t->offset; ++p)
-        if (c.p[g.data_offset + p]) goto fail;
       t->data = c.p + g.data_offset + t->offset;
       end = t->offset + t->size;
-    }
-  if (end != n - g.data_offset)
-    {
-      size_t aligned;
-      if (!mulib_gguf_align_ (end, g.alignment, &aligned) || aligned != n - g.data_offset) goto fail;
-      for (size_t i = end; i < aligned; ++i)
-        if (c.p[g.data_offset + i]) goto fail;
     }
   *out = g;
   return 1;

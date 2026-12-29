@@ -26,14 +26,36 @@ char *mulib_ldif_write_field(const char *attribute,const void *value,size_t leng
 extern "C" {
 #endif
 static int mulib_ldif_name_(const char *s,size_t n) {
-    size_t i; int start=1;
+    size_t i=0;
     if(!n)return 0;
-    for(i=0;i<n;++i) {
-        unsigned char c=(unsigned char)s[i];int al=(c>='a'&&c<='z')||(c>='A'&&c<='Z'); int digit=c>='0'&&c<='9';
-        if(start) {if(!al&&!digit)return 0;start=0;}
-        else if(c==';')start=1;
-        else if(!al&&!digit&&c!='-'&&c!='.')return 0;
-    }return !start;
+    if((s[0]>='a'&&s[0]<='z')||(s[0]>='A'&&s[0]<='Z')) {
+        while(i<n&&s[i]!=';') {
+            unsigned char c=(unsigned char)s[i++];
+            if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||
+                 (c>='0'&&c<='9')||c=='-'))return 0;
+        }
+    } else {
+        int dots=0;
+        do {
+            size_t start=i;
+            while(i<n&&s[i]>='0'&&s[i]<='9')++i;
+            if(i==start||(i-start>1&&s[start]=='0'))return 0;
+            if(i==n||s[i]==';')break;
+            if(s[i++]!='.')return 0;
+            ++dots;
+        } while(1);
+        if(!dots)return 0;
+    }
+    while(i<n) {
+        size_t start=++i; /* skip semicolon */
+        while(i<n&&s[i]!=';') {
+            unsigned char c=(unsigned char)s[i++];
+            if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||
+                 (c>='0'&&c<='9')||c=='-'))return 0;
+        }
+        if(i==start)return 0;
+    }
+    return 1;
 }
 static int mulib_ldif_eq_(const char *s,size_t n,const char *t) {
     size_t i;if(n!=strlen(t))return 0;

@@ -1,5 +1,5 @@
 /** @file mulib-netcdf.h
- * @brief NetCDF classic CDF-1/CDF-2 in-memory index and native C adapter.
+ * @brief NetCDF classic CDF-1/CDF-2/CDF-5 in-memory index and native C adapter.
  * Define MULIB_IMPL_NETCDF and UTF8 once for portable reader.
  * Define MULIB_NETCDF_NATIVE in all native-adapter translation units,
  * include NetCDF C development headers and link libnetcdf for CDF-1/2/5
@@ -46,7 +46,7 @@ typedef struct mulib_netcdf
 } mulib_netcdf_t;
 /** Width in bytes for built-in NetCDF atomic numeric/char types. */
 size_t mulib_netcdf_width (mulib_netcdf_type);
-/** Open complete CDF-1/2 image. Validate header, dimensions/attributes,
+/** Open complete CDF-1/2/5 image. Validate header, dimensions/attributes,
  * fixed data and interleaved record geometry. Not streaming numrecs.
  * max_entries bounds dimensions, variables and all attributes. */
 int mulib_netcdf_open (const void *bytes, size_t length, size_t max_header,
@@ -109,26 +109,26 @@ static int
 mulib_nc_pad_ (size_t n, size_t *padded)
 { return mulib_ct_add_ (n, (4 - n % 4) % 4, padded); }
 static int
-mulib_nc_u32_ (mulib_ct_cursor_ *c, size_t *v)
+mulib_nc_size_ (mulib_ct_cursor_ *c, unsigned width, size_t *v)
 {
   uint64_t raw;
-  if (!mulib_ct_uint_ (c, 4, 1, &raw) || raw > SIZE_MAX) return 0;
+  if (!mulib_ct_uint_ (c, width, 1, &raw) || raw > SIZE_MAX) return 0;
   *v = (size_t)raw;
   return 1;
 }
 static int
-mulib_nc_list_ (mulib_ct_cursor_ *c, size_t expected, size_t *count)
+mulib_nc_list_ (mulib_ct_cursor_ *c, unsigned width, size_t expected, size_t *count)
 {
   size_t tag;
-  return mulib_nc_u32_ (c, &tag) && mulib_nc_u32_ (c, count)
+  return mulib_nc_size_ (c, 4, &tag) && mulib_nc_size_ (c, width, count)
       && ((tag == 0 && !*count) || (tag == expected && *count));
 }
 static int
-mulib_nc_name_ (mulib_ct_cursor_ *c, mulib_binfile_t *name)
+mulib_nc_name_ (mulib_ct_cursor_ *c, unsigned width, mulib_binfile_t *name)
 {
   size_t n, padded;
   const unsigned char *p;
-  if (!mulib_nc_u32_ (c, &n) || !n || !mulib_nc_pad_ (n, &padded)
+  if (!mulib_nc_size_ (c, width, &n) || !n || !mulib_nc_pad_ (n, &padded)
       || !mulib_ct_take_ (c, padded, &p) || !mulib_utf8_validate (p, n)
       || p[n - 1] == ' ') return 0;
   for (size_t i = 0; i < n; ++i)
@@ -139,17 +139,19 @@ mulib_nc_name_ (mulib_ct_cursor_ *c, mulib_binfile_t *name)
   return 1;
 }
 static int
-mulib_nc_attr_ (mulib_ct_cursor_ *c, size_t *budget, mulib_binfile_t *span)
+mulib_nc_attr_ (mulib_ct_cursor_ *c, unsigned width, size_t max_type,
+                size_t *budget, mulib_binfile_t *span)
 {
   size_t start = c->pos, count, ty, length, bytes, padded;
   mulib_binfile_t name;
   const unsigned char *data;
-  if (!mulib_nc_list_ (c, 12, &count) || count > *budget || count > (c->n - c->pos) / 12) return 0;
+  if (!mulib_nc_list_ (c, width, 12, &count) || count > *budget
+      || count > (c->n - c->pos) / (2 * width + 8)) return 0;
   *budget -= count;
   for (size_t i = 0; i < count; ++i)
     {
-      if (!mulib_nc_name_ (c, &name) || !mulib_nc_u32_ (c, &ty) || !ty || ty > 6
-          || !mulib_nc_u32_ (c, &length)
+      if (!mulib_nc_name_ (c, width, &name) || !mulib_nc_size_ (c, 4, &ty)
+          || !ty || ty > max_type || !mulib_nc_size_ (c, width, &length)
           || !mulib_ct_mul_ (length, mulib_netcdf_width ((mulib_netcdf_type)ty), &bytes)
           || !mulib_nc_pad_ (bytes, &padded) || !mulib_ct_take_ (c, padded, &data)) return 0;
       for (size_t j = bytes; j < padded; ++j) if (data[j]) return 0;
@@ -178,23 +180,33 @@ mulib_netcdf_open (const void *bytes, size_t n, size_t max_header,
   mulib_ct_cursor_ c;
   const unsigned char *p = (const unsigned char *)bytes;
   const mulib_netcdf_variable_t **ranges = NULL;
-  size_t unlimited = SIZE_MAX, end, nrecvars = 0, first_record = 0;
+  size_t unlimited = SIZE_MAX, end, nrecvars = 0, first_record = 0, max_type;
+  unsigned width, offset_width;
+  uint64_t records;
   memset (&r, 0, sizeof r);
   if (!p || !out || out->image.data || out->dimensions || out->variables
       || n < 8 || max_header < 8 || memcmp (p, "CDF", 3)
-      || (p[3] != 1 && p[3] != 2)) return 0;
+      || (p[3] != 1 && p[3] != 2 && p[3] != 5)) return 0;
   r.image.data = p; r.image.size = n; r.version = p[3];
+  /* CDF-5 widens sizes and counts, while tags and atomic type IDs stay 32-bit. */
+  width = r.version == 5 ? 8 : 4;
+  offset_width = r.version == 1 ? 4 : 8;
+  max_type = r.version == 5 ? MULIB_NETCDF_U64 : MULIB_NETCDF_F64;
   c.p = p; c.n = n < max_header ? n : max_header; c.pos = 4;
-  if (!mulib_nc_u32_ (&c, &r.num_records) || r.num_records == UINT32_MAX
-      || !mulib_nc_list_ (&c, 10, &r.n_dimensions) || r.n_dimensions > max_entries
-      || r.n_dimensions > (c.n - c.pos) / 8 || r.n_dimensions > SIZE_MAX / sizeof *r.dimensions) goto fail;
+  if (!mulib_ct_uint_ (&c, width, 1, &records) || records > SIZE_MAX
+      || records == (width == 8 ? UINT64_MAX : UINT32_MAX)
+      || !mulib_nc_list_ (&c, width, 10, &r.n_dimensions) || r.n_dimensions > max_entries
+      || r.n_dimensions > (c.n - c.pos) / (2 * width + 4)
+      || r.n_dimensions > SIZE_MAX / sizeof *r.dimensions) goto fail;
+  r.num_records = (size_t)records;
   max_entries -= r.n_dimensions;
   r.dimensions = (mulib_netcdf_dimension_t *)calloc (r.n_dimensions ? r.n_dimensions : 1, sizeof *r.dimensions);
   if (!r.dimensions) goto fail;
   for (size_t i = 0; i < r.n_dimensions; ++i)
     {
       mulib_netcdf_dimension_t *d = r.dimensions + i;
-      if (!mulib_nc_name_ (&c, &d->name) || !mulib_nc_u32_ (&c, &d->length)) goto fail;
+      if (!mulib_nc_name_ (&c, width, &d->name)
+          || !mulib_nc_size_ (&c, width, &d->length)) goto fail;
       if (!d->length)
         {
           if (unlimited != SIZE_MAX) goto fail;
@@ -202,9 +214,9 @@ mulib_netcdf_open (const void *bytes, size_t n, size_t max_header,
         }
     }
   if (unlimited == SIZE_MAX && r.num_records) goto fail;
-  if (!mulib_nc_attr_ (&c, &max_entries, &r.attributes)
-      || !mulib_nc_list_ (&c, 11, &r.n_variables) || r.n_variables > max_entries
-      || r.n_variables > (c.n - c.pos) / 20
+  if (!mulib_nc_attr_ (&c, width, max_type, &max_entries, &r.attributes)
+      || !mulib_nc_list_ (&c, width, 11, &r.n_variables) || r.n_variables > max_entries
+      || r.n_variables > (c.n - c.pos) / (4 * width + offset_width + 12)
       || r.n_variables > SIZE_MAX / sizeof *r.variables) goto fail;
   max_entries -= r.n_variables;
   r.variables = (mulib_netcdf_variable_t *)calloc (r.n_variables ? r.n_variables : 1, sizeof *r.variables);
@@ -213,14 +225,15 @@ mulib_netcdf_open (const void *bytes, size_t n, size_t max_header,
   for (size_t i = 0; i < r.n_variables; ++i)
     {
       mulib_netcdf_variable_t *v = r.variables + i;
-      size_t ty, vsize, product = 1;
-      uint64_t begin;
-      if (!mulib_nc_name_ (&c, &v->name) || !mulib_nc_u32_ (&c, &v->rank)
+      size_t ty, product = 1;
+      uint64_t vsize;
+      if (!mulib_nc_name_ (&c, width, &v->name)
+          || !mulib_nc_size_ (&c, width, &v->rank)
           || v->rank > MULIB_ARRAYCONTAINER_MAX_RANK) goto fail;
       for (size_t j = 0; j < v->rank; ++j)
         {
           size_t id;
-          if (!mulib_nc_u32_ (&c, &id) || id >= r.n_dimensions) goto fail;
+          if (!mulib_nc_size_ (&c, width, &id) || id >= r.n_dimensions) goto fail;
           v->dimids[j] = id;
           if (id == unlimited)
             {
@@ -229,13 +242,15 @@ mulib_netcdf_open (const void *bytes, size_t n, size_t max_header,
             }
           else if (!mulib_ct_mul_ (product, r.dimensions[id].length, &product)) goto fail;
         }
-      if (!mulib_nc_attr_ (&c, &max_entries, &v->attributes)
-          || !mulib_nc_u32_ (&c, &ty) || !ty || ty > 6
+      if (!mulib_nc_attr_ (&c, width, max_type, &max_entries, &v->attributes)
+          || !mulib_nc_size_ (&c, 4, &ty) || !ty || ty > max_type
           || !mulib_ct_mul_ (product, mulib_netcdf_width ((mulib_netcdf_type)ty), &v->slab_bytes)
-          || !mulib_nc_pad_ (v->slab_bytes, &v->padded_bytes) || !mulib_nc_u32_ (&c, &vsize)
-          || !mulib_ct_uint_ (&c, r.version == 1 ? 4 : 8, 1, &begin) || begin > SIZE_MAX
-          || (v->padded_bytes > UINT32_MAX - 3 ? vsize != UINT32_MAX : vsize != v->padded_bytes)) goto fail;
-      v->type = (mulib_netcdf_type)ty; v->begin = (size_t)begin;
+          || !mulib_nc_pad_ (v->slab_bytes, &v->padded_bytes)
+          || !mulib_ct_uint_ (&c, width, 1, &vsize)
+          || !mulib_nc_size_ (&c, offset_width, &v->begin)
+          || vsize != (width == 4 && v->padded_bytes > UINT32_MAX - 3
+                       ? UINT32_MAX : v->padded_bytes)) goto fail;
+      v->type = (mulib_netcdf_type)ty;
       ranges[i] = v;
     }
   r.header_size = c.pos; end = r.header_size;
@@ -254,7 +269,8 @@ mulib_netcdf_open (const void *bytes, size_t n, size_t max_header,
           if (!r.record_size)
             {
               first_record = v->begin;
-              if (first_record > n) goto fail;
+              /* The first record may be beyond EOF before any record is written. */
+              if (r.num_records && first_record > n) goto fail;
             }
           else if (v->begin - first_record != r.record_size) goto fail;
           if (!mulib_ct_add_ (r.record_size, nrecvars == 1 ? v->slab_bytes : v->padded_bytes,
@@ -262,13 +278,12 @@ mulib_netcdf_open (const void *bytes, size_t n, size_t max_header,
           if (!mulib_ct_add_ (first_record, r.record_size, &end)) goto fail;
         }
     }
-  if (r.record_size)
+  if (r.num_records)
     {
       size_t bytes_needed;
-      if (!mulib_ct_mul_ (r.record_size, r.num_records, &bytes_needed)
+      if (!r.record_size || !mulib_ct_mul_ (r.record_size, r.num_records, &bytes_needed)
           || bytes_needed > n - first_record) goto fail;
     }
-  else if (r.num_records) goto fail;
   free (ranges); *out = r;
   return 1;
 fail:

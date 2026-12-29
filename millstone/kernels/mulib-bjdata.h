@@ -44,6 +44,11 @@ mulib_bjdata_put_text (mulib_buffer_t *b, int key, const void *p, size_t n)
   return mulib_ubjson_put_text_ (b, 1, key, p, n);
 }
 static inline int
+mulib_bjdata_put_number (mulib_buffer_t *b, const char *p, size_t n)
+{
+  return mulib_ubjson_put_number_ (b, 1, p, n);
+}
+static inline int
 mulib_bjdata_put_container (mulib_buffer_t *b, int object, unsigned type,
                             uint64_t count, const void *p, size_t n)
 {

@@ -149,7 +149,7 @@ static inline int mulib_thrift_compact_field_write(mulib_schemawire_writer_t *w,
 {
     if (t>12) return 0;
     if (!t) return mulib_schemawire_uint_write(w,1,0,0);
-    int delta=(int)id-(int)previous;
+    int32_t delta=(int32_t)id-(int32_t)previous;
     if (delta>0 && delta<16) return mulib_schemawire_uint_write(w,1,0,((unsigned)delta<<4)|t);
     if (!mulib_schemawire_can_write(w,1+mulib_schemawire_varsize(mulib_schemawire_zigzag(id)))) return 0;
     return mulib_schemawire_uint_write(w,1,0,t) && mulib_schemawire_zig_write(w,id);
@@ -198,6 +198,59 @@ static inline int mulib_thrift_compact_bytes_write(mulib_schemawire_writer_t *w,
     size_t h=mulib_schemawire_varsize(n);
     if (n>SIZE_MAX-h || !mulib_schemawire_can_write(w,h+n)) return 0;
     return mulib_schemawire_var_write(w,n) && mulib_schemawire_put(w,p,n);
+}
+static inline int mulib_thrift_compact_skip_(mulib_schemawire_reader_t *r,unsigned t,int field,
+    unsigned depth,size_t *budget)
+{
+    uint64_t raw;
+    mulib_schemawire_span_t span;
+    mulib_thrift_collection_t collection;
+    if (!depth || !*budget) return 0;
+    --*budget;
+    switch(t) {
+    case MULIB_THRIFT_C_TRUE: case MULIB_THRIFT_C_FALSE:
+        return field || (mulib_schemawire_uint_read(r,1,0,&raw) &&
+            (raw==MULIB_THRIFT_C_TRUE || raw==MULIB_THRIFT_C_FALSE));
+    case MULIB_THRIFT_C_BYTE: return mulib_schemawire_uint_read(r,1,0,&raw);
+    case MULIB_THRIFT_C_I16: return mulib_schemawire_var_read(r,&raw,1) && raw<=UINT16_MAX;
+    case MULIB_THRIFT_C_I32: return mulib_schemawire_var_read(r,&raw,1) && raw<=UINT32_MAX;
+    case MULIB_THRIFT_C_I64: return mulib_schemawire_var_read(r,&raw,1);
+    case MULIB_THRIFT_C_DOUBLE: return mulib_schemawire_uint_read(r,8,0,&raw);
+    case MULIB_THRIFT_C_BINARY: return mulib_thrift_compact_bytes_read(r,&span);
+    case MULIB_THRIFT_C_STRUCT: {
+        int16_t previous=0;
+        for (;;) {
+            mulib_thrift_field_t member;
+            if (!mulib_thrift_compact_field_read(r,previous,&member)) return 0;
+            if (!member.type) return 1;
+            if (!mulib_thrift_compact_skip_(r,member.type,1,depth-1,budget)) return 0;
+            previous=member.id;
+        }
+    }
+    case MULIB_THRIFT_C_LIST: case MULIB_THRIFT_C_SET: case MULIB_THRIFT_C_MAP:
+        if (!mulib_thrift_compact_collection_read(r,t==MULIB_THRIFT_C_MAP,UINT32_MAX,&collection) ||
+            collection.count>*budget/(t==MULIB_THRIFT_C_MAP?2:1)) return 0;
+        for (uint32_t i=0;i<collection.count;i++) {
+            if (collection.key_type &&
+                !mulib_thrift_compact_skip_(r,collection.key_type,0,depth-1,budget)) return 0;
+            if (!mulib_thrift_compact_skip_(r,collection.value_type,0,depth-1,budget)) return 0;
+        }
+        return 1;
+    default: return 0;
+    }
+}
+/** Skip a Compact value using Compact type nibbles. Set field nonzero when
+ * the field header has already been consumed (booleans are in that header).
+ * A collection boolean instead consumes one byte. Like Binary skip, each
+ * value costs one budget unit and reader/budget are unchanged on failure. */
+static inline int mulib_thrift_compact_skip(mulib_schemawire_reader_t *r,unsigned t,int field,
+    unsigned depth,size_t *budget)
+{
+    if (!mulib_schemawire_can_read(r,0) || !budget || depth>64) return 0;
+    mulib_schemawire_reader_t c=*r;
+    size_t b=*budget;
+    if (!mulib_thrift_compact_skip_(&c,t,field,depth,&b)) return 0;
+    *r=c; *budget=b; return 1;
 }
 static inline int mulib_thrift_compact_message_read(mulib_schemawire_reader_t *r,mulib_thrift_message_t *out)
 {

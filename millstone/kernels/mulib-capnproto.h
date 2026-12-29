@@ -98,6 +98,13 @@ static inline int mulib_capnproto_struct_uint(const mulib_capnproto_struct_t *s,
     mulib_schemawire_reader_t r={s->segment.data,s->segment.words*8,s->word*8+offset};
     return mulib_schemawire_uint_read(&r,width,0,out);
 }
+/** Read the stored bit at a data-section bit offset (before default XOR). */
+static inline int mulib_capnproto_struct_bit(const mulib_capnproto_struct_t *s,size_t offset,int *out)
+{
+    uint64_t byte;
+    if(!out||!mulib_capnproto_struct_uint(s,offset/8,1,&byte)) return 0;
+    *out=(int)((byte>>(offset%8))&1); return 1;
+}
 /** Return pointer word address; absent field is signaled as failure.
  * Schema defaults XOR'ed by caller. */
 static inline int mulib_capnproto_struct_pointer(const mulib_capnproto_struct_t *s,unsigned field,size_t *word)
@@ -128,7 +135,8 @@ static inline int mulib_capnproto_list_read(mulib_capnproto_segment_t s,size_t p
         words=n; n=(size_t)((tag>>2)&UINT64_C(0x3fffffff));
         d=(uint16_t)(tag>>32); p=(uint16_t)(tag>>48);
         size_t stride=(size_t)d+(size_t)p;
-        if(stride ? n>words/stride||n*stride!=words : words!=0) return 0;
+        /* Noncanonical encoders can reserve more words than the elements use. */
+        if(stride && n>words/stride) return 0;
         break;
     }
     default: return 0;
@@ -151,6 +159,13 @@ static inline int mulib_capnproto_list_uint(const mulib_capnproto_list_t *l,size
     if(index>(SIZE_MAX-start)/width) return 0;
     mulib_schemawire_reader_t r={l->segment.data,l->segment.words*8,start+index*width};
     return mulib_schemawire_uint_read(&r,width,0,out);
+}
+/** Return the address (word index) of an element of a pointer list. */
+static inline int mulib_capnproto_list_pointer(const mulib_capnproto_list_t *l,size_t index,size_t *word)
+{
+    if(!l||!word||l->element_size!=6||index>=l->element_count||l->word>l->segment.words||
+       index>=l->segment.words-l->word) return 0;
+    *word=l->word+index; return 1;
 }
 static inline int mulib_capnproto_list_struct(const mulib_capnproto_list_t *l,size_t index,mulib_capnproto_struct_t *out)
 {
@@ -184,5 +199,13 @@ static inline int mulib_capnproto_list_pointer_word(int32_t relative,unsigned el
 {
     if(!out||relative<-(INT32_C(1)<<29)||relative>((INT32_C(1)<<29)-1)||element_size>7||count>0x1fffffffu) return 0;
     *out=1|((uint64_t)((uint32_t)relative&0x3fffffffu)<<2)|((uint64_t)element_size<<32)|((uint64_t)count<<35); return 1;
+}
+/** Tag immediately preceding inline-composite elements. Count here is
+ * the number of elements, unlike the word count in their list pointer. */
+static inline int mulib_capnproto_composite_tag_word(uint32_t count,uint16_t data_words,uint16_t pointer_words,uint64_t *out)
+{
+    if(!out||count>0x3fffffffu) return 0;
+    *out=((uint64_t)count<<2)|((uint64_t)data_words<<32)|((uint64_t)pointer_words<<48);
+    return 1;
 }
 #endif

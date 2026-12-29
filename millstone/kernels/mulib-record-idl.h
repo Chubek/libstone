@@ -82,6 +82,10 @@ static int mulib_ridl_ident_(mulib_ridl_parser_*p,unsigned c){
  return mulib_ridl_alpha_(c)||mulib_ridl_digit_(c)||
  ((p->dialect==MULIB_RECORD_WIT||p->dialect==MULIB_RECORD_CDDL||p->dialect==MULIB_RECORD_ASN1)&&c=='-');
 }
+static int mulib_ridl_ident_at_(mulib_ridl_parser_*p,size_t i){
+ return i<p->n&&mulib_ridl_ident_(p,(unsigned char)p->p[i])&&
+        !(p->dialect==MULIB_RECORD_ASN1&&p->p[i]=='-'&&i+1<p->n&&p->p[i+1]=='-');
+}
 static int mulib_ridl_skip_(mulib_ridl_parser_*p){
  if(p->failed)return 0;
  for(;;){
@@ -109,7 +113,7 @@ static int mulib_ridl_take_(mulib_ridl_parser_*p,const char*s){
  if(!mulib_ridl_skip_(p))return 0;
  size_t n=strlen(s);
  if(n>p->n-p->at||memcmp(p->p+p->at,s,n))return 0;
- if(n&&mulib_ridl_alpha_((unsigned char)s[n-1])&&p->at+n<p->n&&mulib_ridl_ident_(p,(unsigned char)p->p[p->at+n]))return 0;
+  if(n&&mulib_ridl_alpha_((unsigned char)s[n-1])&&mulib_ridl_ident_at_(p,p->at+n))return 0;
  p->at+=n;return 1;
 }
 static int mulib_ridl_need_(mulib_ridl_parser_*p,const char*s){return mulib_ridl_take_(p,s)||mulib_ridl_bad_(p,s);}
@@ -119,7 +123,7 @@ static int mulib_ridl_name_(mulib_ridl_parser_*p,char*out,size_t cap){
  size_t i=p->at;
  if(i==p->n||!mulib_ridl_alpha_((unsigned char)p->p[i]))return mulib_ridl_bad_(p,"identifier expected");
  p->at++;
- while(p->at<p->n&&mulib_ridl_ident_(p,(unsigned char)p->p[p->at]))p->at++;
+  while(mulib_ridl_ident_at_(p,p->at))p->at++;
  size_t n=p->at-i;
  if(n>=cap)return mulib_ridl_bad_(p,"identifier too long");
  if(p->dialect==MULIB_RECORD_WIT){
@@ -134,8 +138,8 @@ static int mulib_ridl_name_(mulib_ridl_parser_*p,char*out,size_t cap){
  }
  if(p->dialect==MULIB_RECORD_ASN1){
    if(p->p[i]=='_'||p->p[i+n-1]=='-')return mulib_ridl_bad_(p,"invalid ASN.1 identifier");
-   for(size_t j=0;j<n;j++)
-     if(p->p[i+j]=='_'||(j&&p->p[i+j]=='-'&&p->p[i+j-1]=='-'))
+    for(size_t j=0;j<n;j++)
+      if(p->p[i+j]=='_')
        return mulib_ridl_bad_(p,"invalid ASN.1 identifier");
  }
  memcpy(out,p->p+i,n);out[n]=0;return 1;

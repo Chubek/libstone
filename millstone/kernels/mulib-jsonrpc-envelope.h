@@ -18,7 +18,8 @@ typedef struct {
 } mulib_jsonrpc_message;
 /* Borrow nodes from one validated object; strict method names are nonempty
  * (reserved rpc.* allowed for system methods), params must be structured.
- * Error object code must be a finite integer. Outputs untouched on failure. */
+ * Numeric IDs must be finite; error object code must be a finite integer.
+ * Outputs untouched on failure. */
 int mulib_jsonrpc_message_inspect(const mulib_json_t *obj,mulib_jsonrpc_message *out);
 /* Accept single message or a nonempty bounded batch. request_side specifies
  * whether requests/notifications (nonzero) or results/errors (zero) are expected. */
@@ -42,7 +43,8 @@ static int mulib_jsonrpc_public_id_(const mulib_json_t *v)
 {
     if(!v)return 0;
     mulib_json_type t=mulib_json_typeof(v);
-    return t==MULIB_JSON_NULL||t==MULIB_JSON_STRING||t==MULIB_JSON_NUMBER;
+    return t==MULIB_JSON_NULL||t==MULIB_JSON_STRING||
+        (t==MULIB_JSON_NUMBER&&isfinite(mulib_json_numeric(v)));
 }
 int mulib_jsonrpc_message_inspect(const mulib_json_t *v,mulib_jsonrpc_message *out)
 {

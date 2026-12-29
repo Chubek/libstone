@@ -1,0 +1,2236 @@
+From bb0e871a093faef4276d9b8df394cdc7bd7a6834 Mon Sep 17 00:00:00 2001
+From: Libstone Contributor <libstone-contributor@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 20:08:16 +0200
+Subject: [PATCH 3/9] Add schema and IDL reflection, validation and evolution
+ kernels
+
+---
+ millstone/kernels/mulib-asn1-schema.h         |  11 +
+ millstone/kernels/mulib-avro-schema.h         | 184 ++++++++
+ millstone/kernels/mulib-cddl.h                |  63 +++
+ millstone/kernels/mulib-json-schema.h         | 301 +++++++++++++
+ millstone/kernels/mulib-proto3-schema.h       |  11 +
+ millstone/kernels/mulib-record-idl.h          | 407 ++++++++++++++++++
+ millstone/kernels/mulib-thrift-idl.h          |  11 +
+ millstone/kernels/mulib-wit-schema.h          |  11 +
+ millstone/kernels/mulib-xml-schema.h          | 229 ++++++++++
+ millstone/manual/exchange-idl.md              | 219 ++++++++++
+ millstone/manual/mulib-asn1-schema.md         |  31 ++
+ millstone/manual/mulib-avro-schema.md         |  44 ++
+ millstone/manual/mulib-cddl.md                |  43 ++
+ millstone/manual/mulib-json-schema.md         |  49 +++
+ millstone/manual/mulib-proto3-schema.md       |  31 ++
+ millstone/manual/mulib-record-idl.md          |  87 ++++
+ millstone/manual/mulib-thrift-idl.md          |  31 ++
+ millstone/manual/mulib-wit-schema.md          |  31 ++
+ millstone/manual/mulib-xml-schema.md          |  53 +++
+ .../tests/exchange-xmlschema-native-test.c    |  28 ++
+ millstone/tests/test-exchange-idl-fuzz.c      |  22 +
+ .../tests/test-exchange-idl-json-schema.c     |  48 +++
+ .../tests/test-exchange-idl-record-schemas.c  |  95 ++++
+ 23 files changed, 2040 insertions(+)
+ create mode 100644 millstone/kernels/mulib-asn1-schema.h
+ create mode 100644 millstone/kernels/mulib-avro-schema.h
+ create mode 100644 millstone/kernels/mulib-cddl.h
+ create mode 100644 millstone/kernels/mulib-json-schema.h
+ create mode 100644 millstone/kernels/mulib-proto3-schema.h
+ create mode 100644 millstone/kernels/mulib-record-idl.h
+ create mode 100644 millstone/kernels/mulib-thrift-idl.h
+ create mode 100644 millstone/kernels/mulib-wit-schema.h
+ create mode 100644 millstone/kernels/mulib-xml-schema.h
+ create mode 100644 millstone/manual/exchange-idl.md
+ create mode 100644 millstone/manual/mulib-asn1-schema.md
+ create mode 100644 millstone/manual/mulib-avro-schema.md
+ create mode 100644 millstone/manual/mulib-cddl.md
+ create mode 100644 millstone/manual/mulib-json-schema.md
+ create mode 100644 millstone/manual/mulib-proto3-schema.md
+ create mode 100644 millstone/manual/mulib-record-idl.md
+ create mode 100644 millstone/manual/mulib-thrift-idl.md
+ create mode 100644 millstone/manual/mulib-wit-schema.md
+ create mode 100644 millstone/manual/mulib-xml-schema.md
+ create mode 100644 millstone/tests/exchange-xmlschema-native-test.c
+ create mode 100644 millstone/tests/test-exchange-idl-fuzz.c
+ create mode 100644 millstone/tests/test-exchange-idl-json-schema.c
+ create mode 100644 millstone/tests/test-exchange-idl-record-schemas.c
+
+diff --git a/millstone/kernels/mulib-asn1-schema.h b/millstone/kernels/mulib-asn1-schema.h
+new file mode 100644
+index 00000000..96609f50
+--- /dev/null
++++ b/millstone/kernels/mulib-asn1-schema.h
+@@ -0,0 +1,11 @@
++/** @file mulib-asn1-schema.h
++ * @brief ASN.1 module containing one SEQUENCE schema. Define MULIB_IMPL_RECORD_IDL.
++ * See mulib-record-idl.h for ownership, limits and compatibility checks. */
++#ifndef MULIB_ASN1_SCHEMA_H
++#define MULIB_ASN1_SCHEMA_H
++#include "mulib-record-idl.h"
++static inline int mulib_asn1_schema_parse(const char *source,size_t size,
++ mulib_record_schema_t*out,mulib_record_idl_error_t*error){
++ return mulib_record_idl_parse(MULIB_RECORD_ASN1,source,size,out,error);
++}
++#endif
+diff --git a/millstone/kernels/mulib-avro-schema.h b/millstone/kernels/mulib-avro-schema.h
+new file mode 100644
+index 00000000..d8efe064
+--- /dev/null
++++ b/millstone/kernels/mulib-avro-schema.h
+@@ -0,0 +1,184 @@
++/** @file mulib-avro-schema.h
++ * @brief Reflect a standalone flat Avro record schema (primitive fields,
++ * arrays of primitives, two-way nullable unions and checked defaults).
++ * Define MULIB_IMPL_AVRO_SCHEMA, MULIB_IMPL_RECORD_IDL, JSON dependencies. */
++#ifndef MULIB_AVRO_SCHEMA_H
++#define MULIB_AVRO_SCHEMA_H
++#include "mulib-record-idl.h"
++#include "mulib-json.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++/* Fails atomically, rejects unsupported aliases, logical types and named
++ * dependencies rather than silently erasing them. */
++int mulib_avro_schema_parse(const char *source,size_t length,
++ mulib_record_schema_t *out,mulib_record_idl_error_t *error);
++/* Writer and reader must designate exact same named record. The common
++ * evolution checker is conservative; this function additionally supports
++ * primitive Avro promotions for fields present in both records. */
++mulib_record_compat_t mulib_avro_schema_resolve(const mulib_record_schema_t *writer,
++ const mulib_record_schema_t *reader,mulib_record_compat_error_t *error);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_AVRO_SCHEMA) && !defined(MULIB_AVRO_SCHEMA_IMPLEMENTED)
++#define MULIB_AVRO_SCHEMA_IMPLEMENTED
++#include <stdlib.h>
++#include <string.h>
++#include <math.h>
++#include <float.h>
++static int mulib_avros_text_(const mulib_json_t*v,const char*s){
++ size_t n;const char*p=mulib_json_text(v,&n);return p&&n==strlen(s)&&!memcmp(p,s,n);
++}
++static int mulib_avros_copy_(const mulib_json_t*v,char*out,size_t cap){
++ size_t n;const char*p=mulib_json_text(v,&n);if(!p||n>=cap||memchr(p,0,n))return 0;
++ memcpy(out,p,n);out[n]=0;return 1;
++}
++static int mulib_avros_name_(const char*s,int dotted,int empty){
++ if(!*s)return empty;
++ int first=1;
++ for(;*s;s++){
++   unsigned char c=(unsigned char)*s;
++   if(dotted&&c=='.'&&!first){first=1;continue;}
++   if((c>='A'&&c<='Z')||(c>='a'&&c<='z')||c=='_'||(!first&&c>='0'&&c<='9')){first=0;continue;}
++   return 0;
++ }return !first;
++}
++static int mulib_avros_keys_(const mulib_json_t*v,const char*const*keys){
++ if(mulib_json_typeof(v)!=MULIB_JSON_OBJECT)return 0;
++ for(size_t i=0;i<mulib_json_size(v);i++){
++   size_t n;const char*p=mulib_json_key(v,i,&n);int known=0;
++   for(size_t j=0;keys[j];j++)if(n==strlen(keys[j])&&!memcmp(p,keys[j],n)){known=1;break;}
++   if(!known)return 0;
++ }return 1;
++}
++static int mulib_avros_primitive_(const mulib_json_t*v,char*out,size_t cap){
++ static const char*const types[]={"null","boolean","int","long","float","double","bytes","string",NULL};
++ for(size_t i=0;types[i];i++)if(mulib_avros_text_(v,types[i])){
++   if(strlen(types[i])>=cap)return 0;
++   strcpy(out,types[i]);return 1;
++ }return 0;
++}
++static int mulib_avros_type_(const mulib_json_t*v,mulib_record_field_t*f){
++ f->flags=MULIB_RECORD_REQUIRED;
++ if(mulib_avros_primitive_(v,f->type,sizeof(f->type)))return 1;
++ if(mulib_json_typeof(v)==MULIB_JSON_ARRAY&&mulib_json_size(v)==2){
++   const mulib_json_t*a=mulib_json_at(v,0),*b=mulib_json_at(v,1);
++   char other[32];
++   if(mulib_avros_text_(a,"null")&&!mulib_avros_text_(b,"null")&&mulib_avros_primitive_(b,other,sizeof(other))){
++     strcpy(f->type,"null|");strcat(f->type,other);
++   }else if(mulib_avros_text_(b,"null")&&!mulib_avros_text_(a,"null")&&mulib_avros_primitive_(a,other,sizeof(other))){
++     strcpy(f->type,other);strcat(f->type,"|null");
++   }else return 0;
++   f->flags|=MULIB_RECORD_NULLABLE;return 1;
++ }
++ static const char*const keys[]={"type","items",NULL};
++ if(mulib_avros_keys_(v,keys)&&mulib_avros_text_(mulib_json_get(v,"type"),"array")&&
++    mulib_avros_primitive_(mulib_json_get(v,"items"),f->type,sizeof(f->type))){
++   f->flags|=MULIB_RECORD_REPEATED;return 1;
++ }return 0;
++}
++static int mulib_avros_scalar_default_(const char*type,const mulib_json_t*v){
++ mulib_json_type ty=mulib_json_typeof(v);
++ if(!strcmp(type,"null"))return ty==MULIB_JSON_NULL;
++ if(!strcmp(type,"boolean"))return ty==MULIB_JSON_BOOL;
++ if(!strcmp(type,"string"))return ty==MULIB_JSON_STRING;
++ if(!strcmp(type,"bytes")){
++   size_t n;const unsigned char*p=(const unsigned char*)mulib_json_text(v,&n);if(!p)return 0;
++   /* Avro JSON bytes defaults map code points 0..255 to bytes. */
++   for(size_t i=0;i<n;i++){
++     if(p[i]<128)continue;
++     if((p[i]!=0xc2&&p[i]!=0xc3)||i+1>=n||(p[i+1]&0xc0)!=0x80)return 0;
++     ++i;
++   }return 1;
++ }
++ if(ty!=MULIB_JSON_NUMBER)return 0;
++ double x=mulib_json_numeric(v);
++ if(!isfinite(x))return 0;
++ if(!strcmp(type,"int"))return floor(x)==x&&x>=-2147483648.0&&x<=2147483647.0;
++ /* JSON uses a double value model. Refuse values beyond exact safe-integer
++  * range to avoid turning an integer default into a different number. */
++ if(!strcmp(type,"long"))return floor(x)==x&&fabs(x)<=9007199254740991.0;
++ if(!strcmp(type,"float"))return fabs(x)<=FLT_MAX;
++ return !strcmp(type,"double");
++}
++static int mulib_avros_default_(mulib_record_field_t*f,const mulib_json_t*v){
++ if(!v)return 1;
++ if(f->flags&MULIB_RECORD_REPEATED){
++   if(mulib_json_typeof(v)!=MULIB_JSON_ARRAY)return 0;
++   for(size_t i=0;i<mulib_json_size(v);i++)if(!mulib_avros_scalar_default_(f->type,mulib_json_at(v,i)))return 0;
++ }else if(f->flags&MULIB_RECORD_NULLABLE){
++   /* Avro 1.12: default must match a branch. Retain union order. */
++   char types[128];strcpy(types,f->type);char*p=strchr(types,'|');if(!p)return 0;*p++=0;
++   if(!mulib_avros_scalar_default_(types,v)&&!mulib_avros_scalar_default_(p,v))return 0;
++ }else if(!mulib_avros_scalar_default_(f->type,v))return 0;
++ char*text=mulib_json_stringify(v,0);if(!text)return 0;
++ size_t n=strlen(text);
++ if(n>=sizeof(f->default_value)){free(text);return 0;}
++ memcpy(f->default_value,text,n+1);free(text);f->flags|=MULIB_RECORD_HAS_DEFAULT;return 1;
++}
++int mulib_avro_schema_parse(const char*src,size_t n,mulib_record_schema_t*out,mulib_record_idl_error_t*e){
++ if(e){e->offset=0;e->message=NULL;}
++ if(!src||!out||n>1048576){if(e)e->message="invalid argument or schema size limit";return 0;}
++ mulib_json_error_t je;mulib_json_t*root=mulib_json_parse(src,n,&je);
++ if(!root){if(e){e->offset=je.offset;e->message="invalid JSON schema source";}return 0;}
++ mulib_record_schema_t*s=(mulib_record_schema_t*)calloc(1,sizeof(*s));int ok=0;
++ static const char*const record_keys[]={"type","name","namespace","doc","fields",NULL};
++ static const char*const field_keys[]={"name","type","doc","default",NULL};
++ if(!s)goto done;
++ s->dialect=MULIB_RECORD_AVRO;
++ if(!mulib_avros_keys_(root,record_keys)||!mulib_avros_text_(mulib_json_get(root,"type"),"record")||
++    !mulib_avros_copy_(mulib_json_get(root,"name"),s->name,sizeof(s->name))||!mulib_avros_name_(s->name,1,0))goto done;
++ {
++   const mulib_json_t*ns=mulib_json_get(root,"namespace"),*doc=mulib_json_get(root,"doc");
++   if(ns&&(!mulib_avros_copy_(ns,s->scope,sizeof(s->scope))||!mulib_avros_name_(s->scope,1,1)))goto done;
++   if(doc&&mulib_json_typeof(doc)!=MULIB_JSON_STRING)goto done;
++   char*p=strrchr(s->name,'.');
++   if(p){*p++=0;strcpy(s->scope,s->name);memmove(s->name,p,strlen(p)+1);}
++   const mulib_json_t*fs=mulib_json_get(root,"fields");
++   if(!fs||mulib_json_typeof(fs)!=MULIB_JSON_ARRAY||mulib_json_size(fs)>MULIB_RECORD_IDL_MAX_FIELDS)goto done;
++   for(size_t i=0;i<mulib_json_size(fs);i++){
++     const mulib_json_t*v=mulib_json_at(fs,i);mulib_record_field_t*f=&s->fields[s->field_count++];
++     doc=mulib_json_get(v,"doc");
++     if(!mulib_avros_keys_(v,field_keys)||!mulib_avros_copy_(mulib_json_get(v,"name"),f->name,sizeof(f->name))||
++       !mulib_avros_name_(f->name,0,0)||(doc&&mulib_json_typeof(doc)!=MULIB_JSON_STRING)||
++       !mulib_avros_type_(mulib_json_get(v,"type"),f)||!mulib_avros_default_(f,mulib_json_get(v,"default")))goto done;
++   }
++ }
++ ok=mulib_record_schema_check(s);
++ if(ok)*out=*s;
++done:
++ free(s);mulib_json_destroy(root);
++ if(!ok&&e)e->message="invalid, unsupported, or oversized Avro record schema";
++ return ok;
++}
++static int mulib_avros_promote_(const char*w,const char*r){
++ if(!strcmp(w,r))return 1;
++ if(!strcmp(w,"int"))return !strcmp(r,"long")||!strcmp(r,"float")||!strcmp(r,"double");
++ if(!strcmp(w,"long"))return !strcmp(r,"float")||!strcmp(r,"double");
++ if(!strcmp(w,"float"))return !strcmp(r,"double");
++ return (!strcmp(w,"string")&&!strcmp(r,"bytes"))||(!strcmp(w,"bytes")&&!strcmp(r,"string"));
++}
++static mulib_record_compat_t mulib_avros_report_(mulib_record_compat_error_t*e,mulib_record_compat_t c,size_t w,size_t r){
++ if(e){e->code=c;e->writer_index=w;e->reader_index=r;}return c;
++}
++mulib_record_compat_t mulib_avro_schema_resolve(const mulib_record_schema_t*w,const mulib_record_schema_t*r,mulib_record_compat_error_t*e){
++ if(!mulib_record_schema_check(w)||!mulib_record_schema_check(r)||w->dialect!=MULIB_RECORD_AVRO||r->dialect!=MULIB_RECORD_AVRO)
++   return mulib_avros_report_(e,MULIB_RECORD_BAD_SCHEMA,SIZE_MAX,SIZE_MAX);
++ if(strcmp(w->name,r->name)||strcmp(w->scope,r->scope))return mulib_avros_report_(e,MULIB_RECORD_CHANGED_IDENTITY,SIZE_MAX,SIZE_MAX);
++ for(size_t j=0;j<r->field_count;j++){
++   const mulib_record_field_t*g=&r->fields[j];size_t i;
++   for(i=0;i<w->field_count&&strcmp(w->fields[i].name,g->name);i++){}
++   if(i==w->field_count){
++     if(!(g->flags&MULIB_RECORD_HAS_DEFAULT))return mulib_avros_report_(e,MULIB_RECORD_REQUIRED_ADDITION,SIZE_MAX,j);
++     continue;
++   }
++   const mulib_record_field_t*f=&w->fields[i];
++   if((f->flags^g->flags)&(MULIB_RECORD_REPEATED|MULIB_RECORD_NULLABLE))return mulib_avros_report_(e,MULIB_RECORD_CHANGED_TYPE,i,j);
++   /* Nullable unions conservatively require exact same ordered branches. */
++   if(!mulib_avros_promote_(f->type,g->type))return mulib_avros_report_(e,MULIB_RECORD_CHANGED_TYPE,i,j);
++ }
++ return mulib_avros_report_(e,MULIB_RECORD_COMPATIBLE,SIZE_MAX,SIZE_MAX);
++}
++#endif
+diff --git a/millstone/kernels/mulib-cddl.h b/millstone/kernels/mulib-cddl.h
+new file mode 100644
+index 00000000..ff16b4c7
+--- /dev/null
++++ b/millstone/kernels/mulib-cddl.h
+@@ -0,0 +1,63 @@
++/** @file mulib-cddl.h
++ * @brief A CDDL fixed-map subset: scalar entries, optional fields, and
++ * validation of the JSON projection. Define MULIB_IMPL_RECORD_IDL;
++ * for validation also MULIB_IMPL_CDDL and the JSON dependencies. */
++#ifndef MULIB_CDDL_H
++#define MULIB_CDDL_H
++#include "mulib-record-idl.h"
++#include "mulib-json.h"
++static inline int mulib_cddl_parse(const char *source,size_t size,
++ mulib_record_schema_t*out,mulib_record_idl_error_t*error){
++ return mulib_record_idl_parse(MULIB_RECORD_CDDL,source,size,out,error);
++}
++#ifdef __cplusplus
++extern "C" {
++#endif
++/* 1 matches; 0 doesn't; -1 invalid record or unsupported projection
++ * (bytes, explicit float formats, numbers outside exact integer range).
++ * Missing/extra names must obey fixed map membership. */
++int mulib_cddl_validate_json(const mulib_record_schema_t *schema,const mulib_json_t *value);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_CDDL) && !defined(MULIB_CDDL_IMPLEMENTED)
++#define MULIB_CDDL_IMPLEMENTED
++#include <string.h>
++#include <math.h>
++static int mulib_cddl_primitive_(const char*t,const mulib_json_t*v){
++ if(!strcmp(t,"any"))return 1;
++ mulib_json_type ty=mulib_json_typeof(v);
++ if(!strcmp(t,"tstr")||!strcmp(t,"text"))return ty==MULIB_JSON_STRING;
++ if(!strcmp(t,"bool"))return ty==MULIB_JSON_BOOL;
++ if(!strcmp(t,"null")||!strcmp(t,"nil"))return ty==MULIB_JSON_NULL;
++ if(ty!=MULIB_JSON_NUMBER)return 0;
++ double x=mulib_json_numeric(v);
++ if(!strcmp(t,"number"))return isfinite(x);
++ if(!isfinite(x)||floor(x)!=x)return 0;
++ if(fabs(x)>9007199254740991.0)return -1;
++ if(!strcmp(t,"int"))return 1;
++ if(!strcmp(t,"uint"))return x>=0;
++ return x<0; /* nint only, enforced before evaluation */
++}
++int mulib_cddl_validate_json(const mulib_record_schema_t*s,const mulib_json_t*v){
++ if(!v||!mulib_record_schema_check(s)||s->dialect!=MULIB_RECORD_CDDL)return -1;
++ static const char*const types[]={"any","bool","null","nil","tstr","text","number","int","uint","nint",NULL};
++ for(size_t i=0;i<s->field_count;i++){
++   const mulib_record_field_t*f=&s->fields[i];int known=0;
++   for(size_t j=0;types[j];j++)if(!strcmp(types[j],f->type))known=1;
++   if(!known||(f->flags!=MULIB_RECORD_REQUIRED&&f->flags!=MULIB_RECORD_OPTIONAL))return -1;
++ }
++ if(mulib_json_typeof(v)!=MULIB_JSON_OBJECT)return 0;
++ for(size_t i=0;i<s->field_count;i++){
++   const mulib_record_field_t*f=&s->fields[i];const mulib_json_t*x=mulib_json_get(v,f->name);
++   if(!x){if(f->flags&MULIB_RECORD_REQUIRED)return 0;continue;}
++   int rc=mulib_cddl_primitive_(f->type,x);if(rc!=1)return rc;
++ }
++ for(size_t i=0;i<mulib_json_size(v);i++){
++   size_t n;const char*k=mulib_json_key(v,i,&n);int known=0;
++   for(size_t j=0;j<s->field_count;j++)if(strlen(s->fields[j].name)==n&&!memcmp(k,s->fields[j].name,n))known=1;
++   if(!known)return 0;
++ }return 1;
++}
++#endif
+diff --git a/millstone/kernels/mulib-json-schema.h b/millstone/kernels/mulib-json-schema.h
+new file mode 100644
+index 00000000..fd36028b
+--- /dev/null
++++ b/millstone/kernels/mulib-json-schema.h
+@@ -0,0 +1,301 @@
++/** @file mulib-json-schema.h
++ * @brief Bounded, fail-closed JSON Schema 2020-12 structural subset.
++ * Define MULIB_IMPL_JSON_SCHEMA plus the JSON dependencies. */
++#ifndef MULIB_JSON_SCHEMA_H
++#define MULIB_JSON_SCHEMA_H
++#include "mulib-json.h"
++#include <stddef.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef enum mulib_jschema_result {
++  MULIB_JSCHEMA_VALID=1, MULIB_JSCHEMA_INVALID=0,
++  MULIB_JSCHEMA_SCHEMA_ERROR=-1, MULIB_JSCHEMA_LIMIT=-2
++} mulib_jschema_result_t;
++typedef struct mulib_jschema_limits {
++  size_t depth; /* 0: 64 */
++  size_t steps; /* 0: 1000000 */
++} mulib_jschema_limits_t;
++typedef struct mulib_jschema_error {
++  const char *keyword; /* static string; NULL on success */
++  size_t depth;
++} mulib_jschema_error_t;
++mulib_jschema_result_t mulib_jschema_validate(const mulib_json_t *schema,
++    const mulib_json_t *instance, const mulib_jschema_limits_t *limits,
++    mulib_jschema_error_t *error);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_JSON_SCHEMA) && !defined(MULIB_JSON_SCHEMA_IMPLEMENTED)
++#define MULIB_JSON_SCHEMA_IMPLEMENTED
++#include <math.h>
++#include <string.h>
++#include <stdlib.h>
++#include <stdint.h>
++typedef struct mulib_jschema_context_ {
++  const mulib_json_t *root;
++  size_t depth, steps;
++  mulib_jschema_error_t *error;
++} mulib_jschema_context_;
++static int mulib_jschema_fail_(mulib_jschema_context_ *c,int code,const char *k,size_t d) {
++  if(c->error){c->error->keyword=k;c->error->depth=d;} return code;
++}
++static int mulib_jschema_tick_(mulib_jschema_context_ *c,size_t d){
++  if(d>c->depth || !c->steps) return mulib_jschema_fail_(c,-2,"budget",d);
++  --c->steps; return 1;
++}
++static int mulib_jschema_text_(const mulib_json_t *v,const char *s){
++  size_t n; const char *p=mulib_json_text(v,&n);
++  return p && n==strlen(s) && !memcmp(p,s,n);
++}
++static int mulib_jschema_type_(const mulib_json_t *t,const mulib_json_t *v){
++  mulib_json_type ty=mulib_json_typeof(v);
++  if(mulib_jschema_text_(t,"integer")) {
++    if(!v || ty!=MULIB_JSON_NUMBER)return 0;
++    double x=mulib_json_numeric(v); return isfinite(x)&& floor(x)==x;
++  }
++  static const char *const names[]={"null","boolean","number","string","array","object"};
++  for(int i=0;i<6;i++) if(mulib_jschema_text_(t,names[i])) return v && ty==(mulib_json_type)i;
++  return -1;
++}
++static int mulib_jschema_count_(const mulib_json_t *v){
++  if(!v || mulib_json_typeof(v)!=MULIB_JSON_NUMBER)return 0;
++  double n=mulib_json_numeric(v);return isfinite(n)&&n>=0&&floor(n)==n;
++}
++static const mulib_json_t *mulib_jschema_ref_(mulib_jschema_context_ *c,const mulib_json_t *s) {
++  size_t len;const char *p=mulib_json_text(s,&len);
++  if(!p||!len||p[0]!='#'||(len>1&&p[1]!='/')||memchr(p,0,len)||memchr(p,'%',len))return NULL;
++  const mulib_json_t *v=c->root;size_t i=1;
++  char *key=(char*)malloc(len);if(!key)return NULL;
++  while(i<len && v){
++    if(p[i++]!='/'){v=NULL;break;}
++    size_t n=0;
++    while(i<len&&p[i]!='/'){
++      if(p[i]=='~'){
++        if(++i>=len||(p[i]!='0'&&p[i]!='1')){free(key);return NULL;}
++        key[n++]=p[i++]=='0'?'~':'/';
++      }else key[n++]=p[i++];
++    }
++    if(mulib_json_typeof(v)==MULIB_JSON_OBJECT)v=mulib_json_get_n(v,key,n);
++    else if(mulib_json_typeof(v)==MULIB_JSON_ARRAY){
++      size_t k=0;
++      if(!n||(n>1&&key[0]=='0')){v=NULL;break;}
++      for(size_t j=0;j<n;j++){
++        unsigned digit=(unsigned)(key[j]-'0');
++        if(digit>9||k>(SIZE_MAX-digit)/10){free(key);return NULL;}
++        k=k*10+digit;
++      }
++      v=mulib_json_at(v,k);
++    }else v=NULL;
++  }
++  free(key);return v;
++}
++/* Returns 1 equal, 0 unequal, -2 exhausted. */
++static int mulib_jschema_eq_(mulib_jschema_context_ *c,const mulib_json_t *a,const mulib_json_t *b,size_t d){
++  if(mulib_jschema_tick_(c,d)<0)return -2;
++  if(!a||!b || mulib_json_typeof(a)!=mulib_json_typeof(b))return 0;
++  switch(mulib_json_typeof(a)){
++    case MULIB_JSON_NULL:return 1;
++    case MULIB_JSON_BOOL:return mulib_json_boolean(a)==mulib_json_boolean(b);
++    case MULIB_JSON_NUMBER:return mulib_json_numeric(a)==mulib_json_numeric(b);
++    case MULIB_JSON_STRING:{
++      size_t n,m;const char *x=mulib_json_text(a,&n),*y=mulib_json_text(b,&m);
++      return n==m&&!memcmp(x,y,n);}
++    case MULIB_JSON_ARRAY:
++    case MULIB_JSON_OBJECT:{
++      size_t n=mulib_json_size(a);if(n!=mulib_json_size(b))return 0;
++      for(size_t i=0;i<n;i++){
++        const mulib_json_t *x,*y;
++        if(mulib_json_typeof(a)==MULIB_JSON_ARRAY){x=mulib_json_at(a,i);y=mulib_json_at(b,i);}
++        else{size_t l;const char*k=mulib_json_key(a,i,&l);x=mulib_json_get_n(a,k,l);y=mulib_json_get_n(b,k,l);}
++        int r=mulib_jschema_eq_(c,x,y,d+1);if(r!=1)return r;
++      }return 1;}
++    default:return 0;
++  }
++}
++static const char *mulib_jschema_kw_(const char *p,size_t n){
++  static const char *const ks[]={
++    "$schema","$defs","$ref","title","description","$comment","default","examples",
++    "deprecated","readOnly","writeOnly","type","enum","const","minimum","maximum",
++    "exclusiveMinimum","exclusiveMaximum","multipleOf","minLength","maxLength","minItems","maxItems",
++    "minProperties","maxProperties","uniqueItems","properties","required","additionalProperties",
++    "items","prefixItems","allOf","anyOf","oneOf","not","if","then","else","contains",
++    "minContains","maxContains","dependentRequired","dependentSchemas","propertyNames"
++  };
++  for(size_t i=0;i<sizeof(ks)/sizeof(*ks);i++) if(strlen(ks[i])==n&&!memcmp(ks[i],p,n))return ks[i];
++  return NULL;
++}
++static int mulib_jschema_names_(mulib_jschema_context_ *c,const mulib_json_t *v,size_t d) {
++  if(mulib_json_typeof(v)!=MULIB_JSON_ARRAY)return 0;
++  for(size_t i=0;i<mulib_json_size(v);i++){
++    if(mulib_json_typeof(mulib_json_at(v,i))!=MULIB_JSON_STRING)return 0;
++    for(size_t j=0;j<i;j++){
++      int r=mulib_jschema_eq_(c,mulib_json_at(v,j),mulib_json_at(v,i),d);
++      if(r<0)return r;
++      if(r)return 0;
++    }
++  } return 1;
++}
++/* Validate every schema branch before evaluation. No unsupported assertion
++ * silently disappears on an unused branch. */
++static int mulib_jschema_check_(mulib_jschema_context_ *c,const mulib_json_t *s,size_t d){
++  if(mulib_jschema_tick_(c,d)<0)return -2;
++  if(s&&mulib_json_typeof(s)==MULIB_JSON_BOOL)return 1;
++  if(!s||mulib_json_typeof(s)!=MULIB_JSON_OBJECT)return mulib_jschema_fail_(c,-1,"schema",d);
++  for(size_t i=0;i<mulib_json_size(s);i++){
++    size_t n;const char *p=mulib_json_key(s,i,&n),*k=mulib_jschema_kw_(p,n);
++    const mulib_json_t *v=mulib_json_at(s,i); int good=1;
++    if(!k)return mulib_jschema_fail_(c,-1,"unsupported keyword",d);
++    mulib_json_type ty=mulib_json_typeof(v);
++#define MJS_K(X) (!strcmp(k,(X)))
++    if(MJS_K("$schema"))good=d==0&&mulib_jschema_text_(v,"https://json-schema.org/draft/2020-12/schema");
++    else if(MJS_K("$ref")){
++      const mulib_json_t *t=mulib_jschema_ref_(c,v);
++      good=t&&(mulib_json_typeof(t)==MULIB_JSON_OBJECT||mulib_json_typeof(t)==MULIB_JSON_BOOL);
++      /* Only root, or paths beneath root $defs, are supported. These targets
++       * are all structurally preflighted. Arbitrary instance values cannot
++       * become unvalidated schemas through references. */
++      size_t l;const char*q=mulib_json_text(v,&l);
++      good=good&&q&&(l==1||(l>8&&!memcmp(q,"#/$defs/",8)&&!memchr(q+8,'/',l-8)));
++    }
++    else if(MJS_K("type")){
++      if(ty==MULIB_JSON_ARRAY){
++        good=mulib_json_size(v)>0?mulib_jschema_names_(c,v,d):0;
++        if(good<0)return good;
++        for(size_t j=0;good&&j<mulib_json_size(v);j++)good=mulib_jschema_type_(mulib_json_at(v,j),NULL)>=0;
++      }else good=mulib_jschema_type_(v,NULL)>=0;
++    }
++    else if(MJS_K("properties")||MJS_K("$defs")||MJS_K("dependentSchemas")){
++      good=ty==MULIB_JSON_OBJECT;
++      for(size_t j=0;good&&j<mulib_json_size(v);j++){
++        int r=mulib_jschema_check_(c,mulib_json_at(v,j),d+1);if(r!=1)return r;
++      }
++    }
++    else if(MJS_K("required")){good=mulib_jschema_names_(c,v,d);if(good<0)return good;}
++    else if(MJS_K("dependentRequired")){
++      good=ty==MULIB_JSON_OBJECT;
++      for(size_t j=0;good&&j<mulib_json_size(v);j++){good=mulib_jschema_names_(c,mulib_json_at(v,j),d);if(good<0)return good;}
++    }
++    else if(MJS_K("allOf")||MJS_K("anyOf")||MJS_K("oneOf")||MJS_K("prefixItems")){
++      good=ty==MULIB_JSON_ARRAY&&mulib_json_size(v)>0;
++      for(size_t j=0;good&&j<mulib_json_size(v);j++){int r=mulib_jschema_check_(c,mulib_json_at(v,j),d+1);if(r!=1)return r;}
++    }
++    else if(MJS_K("not")||MJS_K("if")||MJS_K("then")||MJS_K("else")||MJS_K("contains")||
++            MJS_K("items")||MJS_K("additionalProperties")||MJS_K("propertyNames")){
++      int r=mulib_jschema_check_(c,v,d+1);if(r!=1)return r;
++    }
++    else if(MJS_K("minimum")||MJS_K("maximum")||MJS_K("exclusiveMinimum")||MJS_K("exclusiveMaximum"))
++      good=ty==MULIB_JSON_NUMBER&&isfinite(mulib_json_numeric(v));
++    else if(MJS_K("multipleOf"))good=mulib_jschema_count_(v)&&mulib_json_numeric(v)>0&&mulib_json_numeric(v)<=9007199254740991.0;
++    else if(MJS_K("uniqueItems")||MJS_K("deprecated")||MJS_K("readOnly")||MJS_K("writeOnly"))good=ty==MULIB_JSON_BOOL;
++    else if(MJS_K("title")||MJS_K("description")||MJS_K("$comment"))good=ty==MULIB_JSON_STRING;
++    else if(MJS_K("enum"))good=ty==MULIB_JSON_ARRAY&&mulib_json_size(v)>0;
++    else if(MJS_K("examples"))good=ty==MULIB_JSON_ARRAY;
++    else if(MJS_K("default")||MJS_K("const"))good=1;
++    else good=mulib_jschema_count_(v);
++    if(!good)return mulib_jschema_fail_(c,-1,k,d);
++#undef MJS_K
++  }return 1;
++}
++static int mulib_jschema_eval_(mulib_jschema_context_ *c,const mulib_json_t *s,const mulib_json_t *v,size_t d){
++  if(mulib_jschema_tick_(c,d)<0)return -2;
++  if(mulib_json_typeof(s)==MULIB_JSON_BOOL)return mulib_json_boolean(s)?1:mulib_jschema_fail_(c,0,"false schema",d);
++  const mulib_json_t *r=mulib_json_get(s,"$ref");
++#define MJS_SUB(S,V) do{int z=mulib_jschema_eval_(c,(S),(V),d+1);if(z!=1)return z;}while(0)
++#define MJS_BAD(K) return mulib_jschema_fail_(c,0,(K),d)
++  if(r){const mulib_json_t*t=mulib_jschema_ref_(c,r);if(!t)return -1;MJS_SUB(t,v);}
++  const mulib_json_t *t=mulib_json_get(s,"type");
++  if(t){
++    if(mulib_json_typeof(t)==MULIB_JSON_ARRAY){
++      int found=0;for(size_t i=0;i<mulib_json_size(t);i++)if(mulib_jschema_type_(mulib_json_at(t,i),v)==1)found=1;
++      if(!found){MJS_BAD("type");}
++    }else if(mulib_jschema_type_(t,v)!=1){MJS_BAD("type");}
++  }
++  const mulib_json_t *a=mulib_json_get(s,"const");
++  if(a){int z=mulib_jschema_eq_(c,a,v,d);if(z<0)return z;if(!z){MJS_BAD("const");}}
++  a=mulib_json_get(s,"enum");
++  if(a){
++    int found=0;for(size_t i=0;i<mulib_json_size(a);i++){int z=mulib_jschema_eq_(c,mulib_json_at(a,i),v,d);if(z<0)return z;if(z)found=1;}
++    if(!found){MJS_BAD("enum");}
++  }
++  static const char *const combos[]={"allOf","anyOf","oneOf"};
++  for(size_t i=0;i<3;i++)if((a=mulib_json_get(s,combos[i]))){
++    size_t passed=0,n=mulib_json_size(a);
++    for(size_t j=0;j<n;j++){int z=mulib_jschema_eval_(c,mulib_json_at(a,j),v,d+1);if(z<0)return z;if(z)passed++;}
++    if((i==0&&passed!=n)||(i==1&&!passed)||(i==2&&passed!=1)){MJS_BAD(combos[i]);}
++  }
++  if((a=mulib_json_get(s,"not"))){int z=mulib_jschema_eval_(c,a,v,d+1);if(z<0)return z;if(z){MJS_BAD("not");}}
++  if((a=mulib_json_get(s,"if"))){int z=mulib_jschema_eval_(c,a,v,d+1);if(z<0)return z;const mulib_json_t*b=mulib_json_get(s,z?"then":"else");if(b)MJS_SUB(b,v);}
++  mulib_json_type ty=mulib_json_typeof(v);
++#define MJS_BOUND(K,COND) do{const mulib_json_t *b=mulib_json_get(s,(K));if(b&&(COND)){MJS_BAD(K);}}while(0)
++  if(ty==MULIB_JSON_NUMBER){
++    double x=mulib_json_numeric(v);
++    MJS_BOUND("minimum",x<mulib_json_numeric(b));MJS_BOUND("maximum",x>mulib_json_numeric(b));
++    MJS_BOUND("exclusiveMinimum",x<=mulib_json_numeric(b));MJS_BOUND("exclusiveMaximum",x>=mulib_json_numeric(b));
++    MJS_BOUND("multipleOf",fmod(x,mulib_json_numeric(b))!=0.0);
++  }else if(ty==MULIB_JSON_STRING){
++    size_t n,l=0;const char*p=mulib_json_text(v,&n);
++    for(size_t i=0;i<n;i++)if(((unsigned char)p[i]&0xc0)!=0x80)l++;
++    MJS_BOUND("minLength",(double)l<mulib_json_numeric(b));MJS_BOUND("maxLength",(double)l>mulib_json_numeric(b));
++  }else if(ty==MULIB_JSON_ARRAY){
++    size_t n=mulib_json_size(v);
++    MJS_BOUND("minItems",(double)n<mulib_json_numeric(b));MJS_BOUND("maxItems",(double)n>mulib_json_numeric(b));
++    if((a=mulib_json_get(s,"uniqueItems"))&&mulib_json_boolean(a)){
++      for(size_t i=0;i<n;i++)for(size_t j=0;j<i;j++){int z=mulib_jschema_eq_(c,mulib_json_at(v,i),mulib_json_at(v,j),d);if(z<0)return z;if(z){MJS_BAD("uniqueItems");}}
++    }
++    const mulib_json_t*prefix=mulib_json_get(s,"prefixItems"),*items=mulib_json_get(s,"items");
++    size_t pn=mulib_json_size(prefix);
++    for(size_t i=0;i<n;i++){
++      const mulib_json_t *sub=i<pn?mulib_json_at(prefix,i):items;if(sub)MJS_SUB(sub,mulib_json_at(v,i));
++    }
++    if((a=mulib_json_get(s,"contains"))){
++      size_t found=0;for(size_t i=0;i<n;i++){int z=mulib_jschema_eval_(c,a,mulib_json_at(v,i),d+1);if(z<0)return z;if(z)found++;}
++      const mulib_json_t *min=mulib_json_get(s,"minContains"),*max=mulib_json_get(s,"maxContains");
++      if((double)found<(min?mulib_json_numeric(min):1.0)||(max&&(double)found>mulib_json_numeric(max))){MJS_BAD("contains");}
++    }
++  }else if(ty==MULIB_JSON_OBJECT){
++    size_t n=mulib_json_size(v);
++    MJS_BOUND("minProperties",(double)n<mulib_json_numeric(b));MJS_BOUND("maxProperties",(double)n>mulib_json_numeric(b));
++    if((a=mulib_json_get(s,"required")))for(size_t i=0;i<mulib_json_size(a);i++){
++      size_t l;const char*k=mulib_json_text(mulib_json_at(a,i),&l);if(!mulib_json_get_n(v,k,l)){MJS_BAD("required");}
++    }
++    const mulib_json_t *props=mulib_json_get(s,"properties"),*additional=mulib_json_get(s,"additionalProperties"),*names=mulib_json_get(s,"propertyNames");
++    for(size_t i=0;i<n;i++){
++      size_t l;const char*k=mulib_json_key(v,i,&l);
++      const mulib_json_t*p=mulib_json_get_n(props,k,l);
++      if(p)MJS_SUB(p,mulib_json_at(v,i));else if(additional)MJS_SUB(additional,mulib_json_at(v,i));
++      if(names){
++        mulib_json_t *name=mulib_json_string_n(k,l);if(!name)return -2;
++        int z=mulib_jschema_eval_(c,names,name,d+1);mulib_json_destroy(name);if(z!=1)return z;
++      }
++    }
++    const mulib_json_t*ds=mulib_json_get(s,"dependentSchemas"),*dr=mulib_json_get(s,"dependentRequired");
++    for(size_t i=0;i<mulib_json_size(ds);i++){
++      size_t l;const char*k=mulib_json_key(ds,i,&l);if(mulib_json_get_n(v,k,l))MJS_SUB(mulib_json_at(ds,i),v);
++    }
++    for(size_t i=0;i<mulib_json_size(dr);i++){
++      size_t l;const char*k=mulib_json_key(dr,i,&l);if(!mulib_json_get_n(v,k,l))continue;
++      const mulib_json_t*list=mulib_json_at(dr,i);
++      for(size_t j=0;j<mulib_json_size(list);j++){
++        k=mulib_json_text(mulib_json_at(list,j),&l);if(!mulib_json_get_n(v,k,l)){MJS_BAD("dependentRequired");}
++      }
++    }
++  }
++#undef MJS_BOUND
++#undef MJS_BAD
++#undef MJS_SUB
++  return 1;
++}
++mulib_jschema_result_t mulib_jschema_validate(const mulib_json_t *s,const mulib_json_t *v,
++ const mulib_jschema_limits_t *l,mulib_jschema_error_t *e){
++  if(e){e->keyword=NULL;e->depth=0;}
++  mulib_jschema_context_ c={s,l&&l->depth?l->depth:64,l&&l->steps?l->steps:1000000,e};
++  if(c.depth>128)c.depth=128;
++  if(!v||!s)return (mulib_jschema_result_t)mulib_jschema_fail_(&c,-1,"null argument",0);
++  int r=mulib_jschema_check_(&c,s,0);
++  if(r==1)r=mulib_jschema_eval_(&c,s,v,0);
++  if(r==1&&e){e->keyword=NULL;e->depth=0;}
++  return (mulib_jschema_result_t)r;
++}
++#endif
+diff --git a/millstone/kernels/mulib-proto3-schema.h b/millstone/kernels/mulib-proto3-schema.h
+new file mode 100644
+index 00000000..3fde1cef
+--- /dev/null
++++ b/millstone/kernels/mulib-proto3-schema.h
+@@ -0,0 +1,11 @@
++/** @file mulib-proto3-schema.h
++ * @brief Proto3 single-message scalar field and reservation parser. Define MULIB_IMPL_RECORD_IDL.
++ * See mulib-record-idl.h for ownership, limits and compatibility checks. */
++#ifndef MULIB_PROTO3_SCHEMA_H
++#define MULIB_PROTO3_SCHEMA_H
++#include "mulib-record-idl.h"
++static inline int mulib_proto3_schema_parse(const char *source,size_t size,
++ mulib_record_schema_t*out,mulib_record_idl_error_t*error){
++ return mulib_record_idl_parse(MULIB_RECORD_PROTO3,source,size,out,error);
++}
++#endif
+diff --git a/millstone/kernels/mulib-record-idl.h b/millstone/kernels/mulib-record-idl.h
+new file mode 100644
+index 00000000..4bb9da83
+--- /dev/null
++++ b/millstone/kernels/mulib-record-idl.h
+@@ -0,0 +1,407 @@
++/** @file mulib-record-idl.h
++ * @brief Fixed-capacity flat-record reflection for selected IDL dialects.
++ * This intentionally retains dialect-specific types and field identity rules;
++ * it is not a universal lossy JSON type model. Define MULIB_IMPL_RECORD_IDL. */
++#ifndef MULIB_RECORD_IDL_H
++#define MULIB_RECORD_IDL_H
++#include <stddef.h>
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++#define MULIB_RECORD_IDL_MAX_FIELDS 128
++#define MULIB_RECORD_IDL_MAX_RESERVED 128
++#define MULIB_RECORD_IDL_NAME 128
++typedef enum mulib_record_idl_dialect {
++  MULIB_RECORD_PROTO3=1,MULIB_RECORD_THRIFT,MULIB_RECORD_ASN1,
++  MULIB_RECORD_WIT,MULIB_RECORD_CDDL,MULIB_RECORD_AVRO
++} mulib_record_idl_dialect_t;
++enum { MULIB_RECORD_OPTIONAL=1, MULIB_RECORD_REPEATED=2, MULIB_RECORD_IMPLICIT=4,
++       MULIB_RECORD_HAS_DEFAULT=8, MULIB_RECORD_NULLABLE=16, MULIB_RECORD_REQUIRED=32 };
++typedef struct mulib_record_field {
++  char name[MULIB_RECORD_IDL_NAME];
++  char type[MULIB_RECORD_IDL_NAME];
++  int32_t number; /* 0 if the dialect has no explicit field number */
++  unsigned flags;
++  char default_value[256]; /* exact lexical default; used only when HAS_DEFAULT */
++} mulib_record_field_t;
++typedef struct mulib_record_reserved {
++  int32_t first,last; /* inclusive IDs; both 0 for a reserved name */
++  char name[MULIB_RECORD_IDL_NAME];
++} mulib_record_reserved_t;
++typedef struct mulib_record_schema {
++  mulib_record_idl_dialect_t dialect;
++  char name[MULIB_RECORD_IDL_NAME],scope[MULIB_RECORD_IDL_NAME];
++  size_t field_count,reserved_count;
++  mulib_record_field_t fields[MULIB_RECORD_IDL_MAX_FIELDS];
++  mulib_record_reserved_t reserved[MULIB_RECORD_IDL_MAX_RESERVED];
++} mulib_record_schema_t;
++typedef struct mulib_record_idl_error {
++  size_t offset;
++  const char *message;
++} mulib_record_idl_error_t;
++/* On failure *out is unchanged. Byte spans need no terminator. */
++int mulib_record_idl_parse(mulib_record_idl_dialect_t dialect,const char *source,
++ size_t length,mulib_record_schema_t *out,mulib_record_idl_error_t *error);
++/* Verify fixed-array ABI invariants, unique identities, reserved conflicts.
++ * Does not certify a manually constructed record against the source grammar. */
++int mulib_record_schema_check(const mulib_record_schema_t *schema);
++/* Compare writer to reader. SAME_ID_TYPE=0 means no modeled field mismatch,
++ * not general wire compatibility across arbitrary schemas. */
++typedef enum mulib_record_compat {
++ MULIB_RECORD_COMPATIBLE=0, MULIB_RECORD_BAD_SCHEMA, MULIB_RECORD_CHANGED_IDENTITY,
++ MULIB_RECORD_CHANGED_TYPE, MULIB_RECORD_REQUIRED_ADDITION,
++ MULIB_RECORD_REMOVED_FIELD, MULIB_RECORD_REUSED_NUMBER, MULIB_RECORD_CHANGED_DEFAULT,
++ MULIB_RECORD_ORDER_CHANGED
++} mulib_record_compat_t;
++enum { MULIB_RECORD_READER_IGNORES_UNKNOWN=1, MULIB_RECORD_REQUIRE_RESERVED_REMOVALS=2 };
++typedef struct mulib_record_compat_error {
++ mulib_record_compat_t code;
++ size_t writer_index, reader_index; /* SIZE_MAX if absent */
++} mulib_record_compat_error_t;
++mulib_record_compat_t mulib_record_schema_compatible(const mulib_record_schema_t *writer,
++ const mulib_record_schema_t *reader,unsigned policy,mulib_record_compat_error_t *error);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_RECORD_IDL) && !defined(MULIB_RECORD_IDL_IMPLEMENTED)
++#define MULIB_RECORD_IDL_IMPLEMENTED
++#include <stdlib.h>
++#include <string.h>
++#include <limits.h>
++typedef struct mulib_ridl_parser_ {
++ const char *p;size_t n,at;mulib_record_idl_dialect_t dialect;mulib_record_idl_error_t *e;int failed;
++} mulib_ridl_parser_;
++static int mulib_ridl_bad_(mulib_ridl_parser_*p,const char*msg){
++ p->failed=1;if(p->e&&!p->e->message){p->e->offset=p->at;p->e->message=msg;}return 0;
++}
++static int mulib_ridl_alpha_(unsigned c){return(c>='A'&&c<='Z')||(c>='a'&&c<='z')||c=='_';}
++static int mulib_ridl_digit_(unsigned c){return c>='0'&&c<='9';}
++static int mulib_ridl_ident_(mulib_ridl_parser_*p,unsigned c){
++ return mulib_ridl_alpha_(c)||mulib_ridl_digit_(c)||
++ ((p->dialect==MULIB_RECORD_WIT||p->dialect==MULIB_RECORD_CDDL||p->dialect==MULIB_RECORD_ASN1)&&c=='-');
++}
++static int mulib_ridl_skip_(mulib_ridl_parser_*p){
++ if(p->failed)return 0;
++ for(;;){
++   while(p->at<p->n&&(p->p[p->at]==' '||p->p[p->at]=='\t'||p->p[p->at]=='\r'||p->p[p->at]=='\n'))p->at++;
++   if(p->at==p->n)return 1;
++   char c=p->p[p->at],next=p->at+1<p->n?p->p[p->at+1]:0;
++   if((p->dialect==MULIB_RECORD_CDDL&&c==';')||(p->dialect==MULIB_RECORD_THRIFT&&c=='#')||
++      (c=='/'&&next=='/'&&(p->dialect==MULIB_RECORD_WIT||p->dialect==MULIB_RECORD_THRIFT||p->dialect==MULIB_RECORD_PROTO3))){
++     while(p->at<p->n&&p->p[p->at]!='\n')p->at++;
++   }else if(c=='/'&&next=='*'&&(p->dialect==MULIB_RECORD_PROTO3||p->dialect==MULIB_RECORD_THRIFT||p->dialect==MULIB_RECORD_WIT)){
++     p->at+=2;size_t depth=1;
++     while(p->at+1<p->n){
++       if(p->p[p->at]=='*'&&p->p[p->at+1]=='/'){p->at+=2;if(--depth==0)break;}
++       else if(p->dialect==MULIB_RECORD_WIT&&p->p[p->at]=='/'&&p->p[p->at+1]=='*'){p->at+=2;if(++depth>128)return mulib_ridl_bad_(p,"comment depth");}
++       else ++p->at;
++     }if(depth)return mulib_ridl_bad_(p,"unterminated comment");
++   }else if(p->dialect==MULIB_RECORD_ASN1&&c=='-'&&next=='-'){
++     p->at+=2;while(p->at<p->n&&p->p[p->at]!='\n'){
++       if(p->at+1<p->n&&p->p[p->at]=='-'&&p->p[p->at+1]=='-'){p->at+=2;break;}p->at++;
++     }
++   }else return 1;
++ }
++}
++static int mulib_ridl_take_(mulib_ridl_parser_*p,const char*s){
++ if(!mulib_ridl_skip_(p))return 0;
++ size_t n=strlen(s);
++ if(n>p->n-p->at||memcmp(p->p+p->at,s,n))return 0;
++ if(n&&mulib_ridl_alpha_((unsigned char)s[n-1])&&p->at+n<p->n&&mulib_ridl_ident_(p,(unsigned char)p->p[p->at+n]))return 0;
++ p->at+=n;return 1;
++}
++static int mulib_ridl_need_(mulib_ridl_parser_*p,const char*s){return mulib_ridl_take_(p,s)||mulib_ridl_bad_(p,s);}
++static int mulib_ridl_name_(mulib_ridl_parser_*p,char*out,size_t cap){
++ if(!mulib_ridl_skip_(p))return 0;
++ if(p->dialect==MULIB_RECORD_WIT&&p->at<p->n&&p->p[p->at]=='%')p->at++;
++ size_t i=p->at;
++ if(i==p->n||!mulib_ridl_alpha_((unsigned char)p->p[i]))return mulib_ridl_bad_(p,"identifier expected");
++ p->at++;
++ while(p->at<p->n&&mulib_ridl_ident_(p,(unsigned char)p->p[p->at]))p->at++;
++ size_t n=p->at-i;
++ if(n>=cap)return mulib_ridl_bad_(p,"identifier too long");
++ if(p->dialect==MULIB_RECORD_WIT){
++   /* WIT kebab-case lower identifier segments. */
++   int first=1;
++   for(size_t j=0;j<n;j++){
++     unsigned char c=(unsigned char)p->p[i+j];
++     if(c=='-'&&!first){first=1;continue;}
++     if((c>='a'&&c<='z')||(!first&&mulib_ridl_digit_(c))){first=0;continue;}
++     return mulib_ridl_bad_(p,"unsupported WIT identifier");
++   }if(first)return mulib_ridl_bad_(p,"invalid WIT identifier");
++ }
++ if(p->dialect==MULIB_RECORD_ASN1){
++   if(p->p[i]=='_'||p->p[i+n-1]=='-')return mulib_ridl_bad_(p,"invalid ASN.1 identifier");
++   for(size_t j=0;j<n;j++)
++     if(p->p[i+j]=='_'||(j&&p->p[i+j]=='-'&&p->p[i+j-1]=='-'))
++       return mulib_ridl_bad_(p,"invalid ASN.1 identifier");
++ }
++ memcpy(out,p->p+i,n);out[n]=0;return 1;
++}
++static int mulib_ridl_num_(mulib_ridl_parser_*p,int32_t*out){
++ if(!mulib_ridl_skip_(p))return 0;
++ uint32_t x=0;
++ if(p->at==p->n||!mulib_ridl_digit_((unsigned char)p->p[p->at]))return mulib_ridl_bad_(p,"positive decimal field id expected");
++ if(p->p[p->at]=='0')return mulib_ridl_bad_(p,"zero or leading-zero field id");
++ while(p->at<p->n&&mulib_ridl_digit_((unsigned char)p->p[p->at])){
++   unsigned u=(unsigned)(p->p[p->at++]-'0');
++   if(x>((uint32_t)INT32_MAX-u)/10)return mulib_ridl_bad_(p,"field id overflow");
++   x=x*10+u;
++ }*out=(int32_t)x;return 1;
++}
++static int mulib_ridl_quoted_(mulib_ridl_parser_*p,char*out,size_t cap){
++ if(!mulib_ridl_need_(p,"\""))return 0;
++ size_t i=p->at;
++ while(p->at<p->n&&p->p[p->at]!='"'){
++   unsigned char x=(unsigned char)p->p[p->at++];
++   if(x<32||x=='\\'||x>126)return mulib_ridl_bad_(p,"only simple ASCII string literals supported");
++ }size_t n=p->at-i;
++ if(n>=cap||p->at==p->n)return mulib_ridl_bad_(p,"invalid string literal");
++ memcpy(out,p->p+i,n);out[n]=0;p->at++;return 1;
++}
++static int mulib_ridl_in_(const char*s,const char*const*v){
++ for(size_t i=0;v[i];i++)if(!strcmp(s,v[i]))return 1;
++ return 0;
++}
++static int mulib_ridl_declname_(mulib_ridl_parser_*p,char*out,size_t cap){
++ if(!mulib_ridl_skip_(p))return 0;
++ int escaped=p->at<p->n&&p->p[p->at]=='%';
++ if(!mulib_ridl_name_(p,out,cap))return 0;
++ if(p->dialect==MULIB_RECORD_WIT&&!escaped){
++   static const char *const keywords[]={
++     "use","type","resource","func","record","enum","flags","variant","tuple",
++     "list","option","result","own","borrow","future","stream","bool","string",
++     "char","u8","s8","u16","s16","u32","s32","u64","s64","f32","f64",
++     "interface","world","package","include","import","export","as","with",
++     "static","constructor","map",NULL
++   };
++   if(mulib_ridl_in_(out,keywords))return mulib_ridl_bad_(p,"WIT keyword needs percent escape");
++ }
++ return 1;
++}
++static int mulib_ridl_type_name_(mulib_ridl_parser_*p,char*out,size_t cap){
++ if(!mulib_ridl_skip_(p))return 0;
++ if(p->dialect==MULIB_RECORD_WIT&&p->at<p->n&&p->p[p->at]=='%')return mulib_ridl_bad_(p,"named WIT types unsupported");
++ return mulib_ridl_name_(p,out,cap);
++}
++static int mulib_ridl_type_(mulib_ridl_parser_*p,mulib_record_field_t*f) {
++ static const char *const proto[]={"double","float","int32","int64","uint32","uint64","sint32","sint64","fixed32","fixed64","sfixed32","sfixed64","bool","string","bytes",NULL};
++ static const char *const thrift[]={"bool","byte","i8","i16","i32","i64","double","string","binary",NULL};
++ static const char *const wit[]={"bool","u8","s8","u16","s16","u32","s32","u64","s64","f32","f64","char","string",NULL};
++ static const char *const cddl[]={"int","uint","nint","number","float","float16","float32","float64","tstr","text","bstr","bytes","bool","null","nil","any",NULL};
++ static const char *const asn[]={"INTEGER","BOOLEAN","NULL","REAL","UTF8String","IA5String","PrintableString","NumericString","VisibleString","GeneralizedTime","UTCTime","OCTET STRING","BIT STRING",NULL};
++ if(!mulib_ridl_type_name_(p,f->type,sizeof(f->type)))return 0;
++ if(p->dialect==MULIB_RECORD_PROTO3)return mulib_ridl_in_(f->type,proto)||mulib_ridl_bad_(p,"unsupported protobuf scalar");
++ if(p->dialect==MULIB_RECORD_THRIFT){
++   if(!strcmp(f->type,"list")){
++     f->flags|=MULIB_RECORD_REPEATED;
++     if(!mulib_ridl_need_(p,"<")||!mulib_ridl_type_name_(p,f->type,sizeof(f->type))||!mulib_ridl_need_(p,">"))return 0;
++   }return mulib_ridl_in_(f->type,thrift)||mulib_ridl_bad_(p,"unsupported Thrift scalar");
++ }
++ if(p->dialect==MULIB_RECORD_WIT){
++   int opt=0,list=0;
++   if(!strcmp(f->type,"option")){
++     opt=1;f->flags|=MULIB_RECORD_NULLABLE;
++     if(!mulib_ridl_need_(p,"<")||!mulib_ridl_type_name_(p,f->type,sizeof(f->type)))return 0;
++   }
++   if(!strcmp(f->type,"list")){
++     list=1;f->flags|=MULIB_RECORD_REPEATED;
++     if(!mulib_ridl_need_(p,"<")||!mulib_ridl_type_name_(p,f->type,sizeof(f->type)))return 0;
++   }
++   return (mulib_ridl_in_(f->type,wit)&&(!list||mulib_ridl_need_(p,">"))&&(!opt||mulib_ridl_need_(p,">")))||mulib_ridl_bad_(p,"unsupported WIT type");
++ }
++ if(p->dialect==MULIB_RECORD_CDDL)return mulib_ridl_in_(f->type,cddl)||mulib_ridl_bad_(p,"unsupported CDDL type");
++ if(p->dialect==MULIB_RECORD_ASN1){
++   if(!strcmp(f->type,"OCTET")||!strcmp(f->type,"BIT")){
++     if(!mulib_ridl_need_(p,"STRING"))return 0;
++     strcat(f->type," STRING");
++   }return mulib_ridl_in_(f->type,asn)||mulib_ridl_bad_(p,"unsupported ASN.1 type");
++ }return 0;
++}
++static int mulib_ridl_reserved_(mulib_ridl_parser_*p,mulib_record_schema_t*s){
++ if(!mulib_ridl_skip_(p))return 0;
++ int strings=p->at<p->n&&p->p[p->at]=='"';
++ do{
++   if(s->reserved_count==MULIB_RECORD_IDL_MAX_RESERVED)return mulib_ridl_bad_(p,"reserve count limit");
++   mulib_record_reserved_t *r=&s->reserved[s->reserved_count++];
++   if(strings){if(!mulib_ridl_quoted_(p,r->name,sizeof(r->name))||!r->name[0])return 0;}
++   else{
++     if(!mulib_ridl_num_(p,&r->first))return 0;
++     r->last=r->first;
++     if(mulib_ridl_take_(p,"to")){
++       if(mulib_ridl_take_(p,"max"))r->last=536870911;
++       else if(!mulib_ridl_num_(p,&r->last))return 0;
++     }
++   }
++ }while(mulib_ridl_take_(p,","));
++ return mulib_ridl_need_(p,";");
++}
++static int mulib_ridl_proto_(mulib_ridl_parser_*p,mulib_record_schema_t*s){
++ char version[32];
++ if(!mulib_ridl_need_(p,"syntax")||!mulib_ridl_need_(p,"=")||!mulib_ridl_quoted_(p,version,sizeof(version))||
++    strcmp(version,"proto3")||!mulib_ridl_need_(p,";"))return mulib_ridl_bad_(p,"explicit proto3 syntax required");
++ if(mulib_ridl_take_(p,"package")){
++   if(!mulib_ridl_name_(p,s->scope,sizeof(s->scope)))return 0;
++   while(mulib_ridl_take_(p,".")){
++     size_t n=strlen(s->scope);if(n+2>=sizeof(s->scope))return mulib_ridl_bad_(p,"package too long");
++     s->scope[n]='.';if(!mulib_ridl_name_(p,s->scope+n+1,sizeof(s->scope)-n-1))return 0;
++   }if(!mulib_ridl_need_(p,";"))return 0;
++ }
++ if(!mulib_ridl_need_(p,"message")||!mulib_ridl_declname_(p,s->name,sizeof(s->name))||!mulib_ridl_need_(p,"{"))return 0;
++ while(!mulib_ridl_take_(p,"}")){
++   if(mulib_ridl_take_(p,"reserved")){if(!mulib_ridl_reserved_(p,s))return 0;continue;}
++   if(mulib_ridl_take_(p,";"))continue;
++   if(s->field_count==MULIB_RECORD_IDL_MAX_FIELDS)return mulib_ridl_bad_(p,"field count limit");
++   mulib_record_field_t *f=&s->fields[s->field_count++];
++   if(mulib_ridl_take_(p,"optional"))f->flags=MULIB_RECORD_OPTIONAL;
++   else if(mulib_ridl_take_(p,"repeated"))f->flags=MULIB_RECORD_REPEATED;
++   else f->flags=MULIB_RECORD_IMPLICIT;
++   if(!mulib_ridl_type_(p,f)||!mulib_ridl_declname_(p,f->name,sizeof(f->name))||!mulib_ridl_need_(p,"=")||
++      !mulib_ridl_num_(p,&f->number)||!mulib_ridl_need_(p,";"))return 0;
++ }(void)mulib_ridl_take_(p,";");return 1;
++}
++static int mulib_ridl_record_(mulib_ridl_parser_*p,mulib_record_schema_t*s){
++ if(p->dialect==MULIB_RECORD_THRIFT){if(!mulib_ridl_need_(p,"struct")||!mulib_ridl_declname_(p,s->name,sizeof(s->name)))return 0;}
++ else if(p->dialect==MULIB_RECORD_WIT){if(!mulib_ridl_need_(p,"record")||!mulib_ridl_declname_(p,s->name,sizeof(s->name)))return 0;}
++ else if(p->dialect==MULIB_RECORD_CDDL){if(!mulib_ridl_declname_(p,s->name,sizeof(s->name))||!mulib_ridl_need_(p,"="))return 0;}
++ else if(p->dialect==MULIB_RECORD_ASN1){
++   if(!mulib_ridl_name_(p,s->scope,sizeof(s->scope))||!mulib_ridl_need_(p,"DEFINITIONS")||
++      !mulib_ridl_need_(p,"::=")||!mulib_ridl_need_(p,"BEGIN")||
++      !mulib_ridl_declname_(p,s->name,sizeof(s->name))||!mulib_ridl_need_(p,"::=")||!mulib_ridl_need_(p,"SEQUENCE"))return 0;
++   if(!(s->scope[0]>='A'&&s->scope[0]<='Z'&&s->name[0]>='A'&&s->name[0]<='Z'))return mulib_ridl_bad_(p,"ASN.1 module/type names must begin uppercase");
++ }
++ if(!mulib_ridl_need_(p,"{"))return 0;
++ while(!mulib_ridl_take_(p,"}")){
++   if(s->field_count==MULIB_RECORD_IDL_MAX_FIELDS)return mulib_ridl_bad_(p,"field count limit");
++   mulib_record_field_t*f=&s->fields[s->field_count++];f->flags=MULIB_RECORD_REQUIRED;
++   if(p->dialect==MULIB_RECORD_THRIFT){
++     if(!mulib_ridl_num_(p,&f->number)||!mulib_ridl_need_(p,":"))return 0;
++     if(mulib_ridl_take_(p,"optional"))f->flags=MULIB_RECORD_OPTIONAL;
++     else if(!mulib_ridl_need_(p,"required"))return 0;
++     if(!mulib_ridl_type_(p,f)||!mulib_ridl_declname_(p,f->name,sizeof(f->name)))return 0;
++   }else if(p->dialect==MULIB_RECORD_ASN1){
++     if(!mulib_ridl_declname_(p,f->name,sizeof(f->name))||!(f->name[0]>='a'&&f->name[0]<='z')||!mulib_ridl_type_(p,f))return mulib_ridl_bad_(p,"invalid sequence member");
++     if(mulib_ridl_take_(p,"OPTIONAL"))f->flags=MULIB_RECORD_OPTIONAL;
++   }else{
++     if(p->dialect==MULIB_RECORD_CDDL&&mulib_ridl_take_(p,"?"))f->flags=MULIB_RECORD_OPTIONAL;
++     if(!mulib_ridl_declname_(p,f->name,sizeof(f->name))||!mulib_ridl_need_(p,":")||!mulib_ridl_type_(p,f))return 0;
++   }
++   if(mulib_ridl_take_(p,"}"))break;
++   if(!mulib_ridl_take_(p,",")&&!(p->dialect==MULIB_RECORD_THRIFT&&mulib_ridl_take_(p,";")))return mulib_ridl_bad_(p,"field separator expected");
++   if(p->dialect==MULIB_RECORD_ASN1){
++     if(!mulib_ridl_skip_(p))return 0;
++     if(p->at<p->n&&p->p[p->at]=='}')return mulib_ridl_bad_(p,"trailing comma in SEQUENCE");
++   }
++ }
++ if(p->dialect==MULIB_RECORD_ASN1&&!mulib_ridl_need_(p,"END"))return 0;
++ return 1;
++}
++static int mulib_ridl_z_(const char*s,size_t n){return memchr(s,0,n)!=NULL;}
++static int mulib_ridl_numbered_(mulib_record_idl_dialect_t d){return d==MULIB_RECORD_PROTO3||d==MULIB_RECORD_THRIFT;}
++int mulib_record_schema_check(const mulib_record_schema_t*s){
++ if(!s||s->dialect<MULIB_RECORD_PROTO3||s->dialect>MULIB_RECORD_AVRO||!s->name[0]||
++    !mulib_ridl_z_(s->name,sizeof(s->name))||!mulib_ridl_z_(s->scope,sizeof(s->scope))||
++    s->field_count>MULIB_RECORD_IDL_MAX_FIELDS||s->reserved_count>MULIB_RECORD_IDL_MAX_RESERVED||
++    (s->reserved_count&&s->dialect!=MULIB_RECORD_PROTO3))return 0;
++ for(size_t i=0;i<s->reserved_count;i++){
++   const mulib_record_reserved_t*r=&s->reserved[i];
++   if(!mulib_ridl_z_(r->name,sizeof(r->name)))return 0;
++   if(r->name[0]){if(r->first||r->last)return 0;}
++   else if(r->first<=0||r->last<r->first||r->last>536870911)return 0;
++   for(size_t j=0;j<i;j++){
++     const mulib_record_reserved_t*q=&s->reserved[j];
++     if((r->name[0]&&q->name[0]&&!strcmp(r->name,q->name))||
++       (!r->name[0]&&!q->name[0]&&r->first<=q->last&&q->first<=r->last))return 0;
++   }
++ }
++ for(size_t i=0;i<s->field_count;i++){
++   const mulib_record_field_t*f=&s->fields[i];unsigned presence=f->flags&(MULIB_RECORD_REQUIRED|MULIB_RECORD_OPTIONAL|MULIB_RECORD_IMPLICIT);
++   if(!f->name[0]||!f->type[0]||!mulib_ridl_z_(f->name,sizeof(f->name))||!mulib_ridl_z_(f->type,sizeof(f->type))||
++      !mulib_ridl_z_(f->default_value,sizeof(f->default_value))||
++      (f->flags&~63u)||(presence&&(presence&(presence-1)))||
++      (!presence&&!(f->flags&MULIB_RECORD_REPEATED))||
++      (!(f->flags&MULIB_RECORD_HAS_DEFAULT)&&f->default_value[0]))return 0;
++   if(s->dialect==MULIB_RECORD_PROTO3&&
++      (f->number<=0||f->number>536870911||(f->number>=19000&&f->number<=19999)))return 0;
++   if(s->dialect==MULIB_RECORD_THRIFT&&(f->number<=0||f->number>32767))return 0;
++   if(!mulib_ridl_numbered_(s->dialect)&&f->number)return 0;
++   for(size_t j=0;j<i;j++)if(!strcmp(f->name,s->fields[j].name)||(f->number&&f->number==s->fields[j].number))return 0;
++   if(s->dialect==MULIB_RECORD_ASN1&&(f->flags&MULIB_RECORD_OPTIONAL)){
++     for(size_t j=i+1;j<s->field_count;j++){
++       if(!mulib_ridl_z_(s->fields[j].type,sizeof(s->fields[j].type)))return 0;
++       if(!strcmp(f->type,s->fields[j].type))return 0;
++       if(!(s->fields[j].flags&MULIB_RECORD_OPTIONAL))break;
++     }
++   }
++   for(size_t j=0;j<s->reserved_count;j++){const mulib_record_reserved_t*r=&s->reserved[j];
++     if((r->name[0]&&!strcmp(f->name,r->name))||(!r->name[0]&&f->number>=r->first&&f->number<=r->last))return 0;
++   }
++ }return 1;
++}
++int mulib_record_idl_parse(mulib_record_idl_dialect_t dialect,const char*src,size_t n,mulib_record_schema_t*out,mulib_record_idl_error_t*e){
++ if(e){e->offset=0;e->message=NULL;}
++ mulib_ridl_parser_ p={src,n,0,dialect,e,0};
++ if(!out||!src||n>1048576||memchr(src,0,n)||dialect<MULIB_RECORD_PROTO3||dialect>MULIB_RECORD_CDDL)return mulib_ridl_bad_(&p,"bad argument or input limit");
++ mulib_record_schema_t*s=(mulib_record_schema_t*)calloc(1,sizeof(*s));if(!s)return mulib_ridl_bad_(&p,"allocation failure");
++ s->dialect=dialect;
++ int ok=dialect==MULIB_RECORD_PROTO3?mulib_ridl_proto_(&p,s):mulib_ridl_record_(&p,s);
++ if(ok)ok=mulib_ridl_skip_(&p)&&p.at==n;
++ if(ok)ok=mulib_record_schema_check(s);
++ if(ok)*out=*s;else mulib_ridl_bad_(&p,"invalid, conflicting, or unsupported declaration");
++ free(s);return ok;
++}
++static mulib_record_compat_t mulib_ridl_diff_(mulib_record_compat_error_t*e,mulib_record_compat_t c,size_t w,size_t r){
++ if(e){e->code=c;e->writer_index=w;e->reader_index=r;}return c;
++}
++static size_t mulib_ridl_find_(const mulib_record_schema_t*s,const mulib_record_field_t*f){
++ for(size_t i=0;i<s->field_count;i++)
++   if(f->number?f->number==s->fields[i].number:!strcmp(f->name,s->fields[i].name))return i;
++ return SIZE_MAX;
++}
++mulib_record_compat_t mulib_record_schema_compatible(const mulib_record_schema_t*w,const mulib_record_schema_t*r,unsigned policy,mulib_record_compat_error_t*e){
++ if(!mulib_record_schema_check(w)||!mulib_record_schema_check(r)||(policy&~3u))return mulib_ridl_diff_(e,MULIB_RECORD_BAD_SCHEMA,SIZE_MAX,SIZE_MAX);
++ if(w->dialect!=r->dialect||strcmp(w->name,r->name)||strcmp(w->scope,r->scope))return mulib_ridl_diff_(e,MULIB_RECORD_CHANGED_IDENTITY,SIZE_MAX,SIZE_MAX);
++ if(w->dialect==MULIB_RECORD_ASN1||w->dialect==MULIB_RECORD_WIT){
++   /* Positional/changing ABI layouts cannot be certified by name matching. */
++   if(w->field_count!=r->field_count)return mulib_ridl_diff_(e,MULIB_RECORD_ORDER_CHANGED,SIZE_MAX,SIZE_MAX);
++ }
++ for(size_t i=0;i<w->field_count;i++){
++   const mulib_record_field_t*f=&w->fields[i];size_t j=mulib_ridl_find_(r,f);
++   if(j==SIZE_MAX){
++     /* Avro readers ignore writer-only fields; map-based IDLs require explicit policy. */
++     if(!(policy&MULIB_RECORD_READER_IGNORES_UNKNOWN)&&w->dialect!=MULIB_RECORD_AVRO)
++       return mulib_ridl_diff_(e,MULIB_RECORD_REMOVED_FIELD,i,j);
++     if((policy&MULIB_RECORD_REQUIRE_RESERVED_REMOVALS)&&w->dialect==MULIB_RECORD_PROTO3){
++       int reserved=0;for(size_t k=0;k<r->reserved_count;k++){const mulib_record_reserved_t*x=&r->reserved[k];if(!x->name[0]&&f->number>=x->first&&f->number<=x->last)reserved=1;}
++       if(!reserved)return mulib_ridl_diff_(e,MULIB_RECORD_REMOVED_FIELD,i,j);
++     }
++     continue;
++   }
++   const mulib_record_field_t*g=&r->fields[j];
++   if((w->dialect==MULIB_RECORD_ASN1||w->dialect==MULIB_RECORD_WIT)&&i!=j)return mulib_ridl_diff_(e,MULIB_RECORD_ORDER_CHANGED,i,j);
++   /* Deliberately conservative: names and IDs must remain stable. */
++   if(strcmp(f->name,g->name))return mulib_ridl_diff_(e,MULIB_RECORD_REUSED_NUMBER,i,j);
++   if(strcmp(f->type,g->type)||((f->flags^g->flags)&(MULIB_RECORD_REPEATED|MULIB_RECORD_NULLABLE|MULIB_RECORD_IMPLICIT)))
++     return mulib_ridl_diff_(e,MULIB_RECORD_CHANGED_TYPE,i,j);
++   if(w->dialect==MULIB_RECORD_ASN1&&((f->flags^g->flags)&(MULIB_RECORD_OPTIONAL|MULIB_RECORD_REQUIRED)))
++     return mulib_ridl_diff_(e,MULIB_RECORD_CHANGED_TYPE,i,j);
++   if(!(f->flags&MULIB_RECORD_REQUIRED)&&(g->flags&MULIB_RECORD_REQUIRED)&&!(g->flags&MULIB_RECORD_HAS_DEFAULT))
++     return mulib_ridl_diff_(e,MULIB_RECORD_REQUIRED_ADDITION,i,j);
++   if(((f->flags^g->flags)&MULIB_RECORD_HAS_DEFAULT)||strcmp(f->default_value,g->default_value))
++     return mulib_ridl_diff_(e,MULIB_RECORD_CHANGED_DEFAULT,i,j);
++ }
++ for(size_t j=0;j<r->field_count;j++){
++   const mulib_record_field_t*g=&r->fields[j];size_t i=mulib_ridl_find_(w,g);
++   if(i!=SIZE_MAX)continue;
++   if(g->number)for(size_t k=0;k<w->field_count;k++)if(!strcmp(w->fields[k].name,g->name))return mulib_ridl_diff_(e,MULIB_RECORD_CHANGED_IDENTITY,k,j);
++   if(w->dialect==MULIB_RECORD_PROTO3)for(size_t k=0;k<w->reserved_count;k++){
++     const mulib_record_reserved_t*x=&w->reserved[k];
++     if((x->name[0]&&!strcmp(g->name,x->name))||(!x->name[0]&&g->number>=x->first&&g->number<=x->last))return mulib_ridl_diff_(e,MULIB_RECORD_REUSED_NUMBER,i,j);
++   }
++   if((g->flags&MULIB_RECORD_REQUIRED)&&!(g->flags&MULIB_RECORD_HAS_DEFAULT))return mulib_ridl_diff_(e,MULIB_RECORD_REQUIRED_ADDITION,i,j);
++ }
++ return mulib_ridl_diff_(e,MULIB_RECORD_COMPATIBLE,SIZE_MAX,SIZE_MAX);
++}
++#endif
+diff --git a/millstone/kernels/mulib-thrift-idl.h b/millstone/kernels/mulib-thrift-idl.h
+new file mode 100644
+index 00000000..7c7a49a5
+--- /dev/null
++++ b/millstone/kernels/mulib-thrift-idl.h
+@@ -0,0 +1,11 @@
++/** @file mulib-thrift-idl.h
++ * @brief Thrift struct field parser. Define MULIB_IMPL_RECORD_IDL.
++ * See mulib-record-idl.h for ownership, limits and compatibility checks. */
++#ifndef MULIB_THRIFT_IDL_H
++#define MULIB_THRIFT_IDL_H
++#include "mulib-record-idl.h"
++static inline int mulib_thrift_idl_parse(const char *source,size_t size,
++ mulib_record_schema_t*out,mulib_record_idl_error_t*error){
++ return mulib_record_idl_parse(MULIB_RECORD_THRIFT,source,size,out,error);
++}
++#endif
+diff --git a/millstone/kernels/mulib-wit-schema.h b/millstone/kernels/mulib-wit-schema.h
+new file mode 100644
+index 00000000..8b7c0531
+--- /dev/null
++++ b/millstone/kernels/mulib-wit-schema.h
+@@ -0,0 +1,11 @@
++/** @file mulib-wit-schema.h
++ * @brief WIT flat record parser. Define MULIB_IMPL_RECORD_IDL.
++ * See mulib-record-idl.h for ownership, limits and compatibility checks. */
++#ifndef MULIB_WIT_SCHEMA_H
++#define MULIB_WIT_SCHEMA_H
++#include "mulib-record-idl.h"
++static inline int mulib_wit_schema_parse(const char *source,size_t size,
++ mulib_record_schema_t*out,mulib_record_idl_error_t*error){
++ return mulib_record_idl_parse(MULIB_RECORD_WIT,source,size,out,error);
++}
++#endif
+diff --git a/millstone/kernels/mulib-xml-schema.h b/millstone/kernels/mulib-xml-schema.h
+new file mode 100644
+index 00000000..617f8d90
+--- /dev/null
++++ b/millstone/kernels/mulib-xml-schema.h
+@@ -0,0 +1,229 @@
++/** @file mulib-xml-schema.h
++ * @brief Optional libxml2 XSD 1.0, Relax NG XML syntax and restricted
++ * Schematron validator. In-memory UTF-8, no DTD/import/include processing.
++ * Define MULIB_IMPL_XML_SCHEMA and compile with libxml2 flags. */
++#ifndef MULIB_XML_SCHEMA_H
++#define MULIB_XML_SCHEMA_H
++#include <stddef.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef enum mulib_xml_schema_kind {
++ MULIB_XML_XSD=1,MULIB_XML_RELAXNG,MULIB_XML_SCHEMATRON
++} mulib_xml_schema_kind_t;
++typedef enum mulib_xml_schema_result {
++ MULIB_XML_SCHEMA_VALID=1,MULIB_XML_SCHEMA_INVALID=0,
++ MULIB_XML_SCHEMA_ERROR=-1,MULIB_XML_SCHEMA_DOCUMENT_ERROR=-2,
++ MULIB_XML_SCHEMA_LIMIT=-3,MULIB_XML_SCHEMA_BACKEND_ERROR=-4
++} mulib_xml_schema_result_t;
++typedef struct mulib_xml_schema mulib_xml_schema_t;
++typedef struct mulib_xml_schema_error {
++ mulib_xml_schema_result_t code;
++ const char *message; /* static string */
++} mulib_xml_schema_error_t;
++/* Compile a standalone schema. No network/filesystem I/O requested. */
++mulib_xml_schema_t *mulib_xml_schema_compile(mulib_xml_schema_kind_t kind,
++ const char *src,size_t length,mulib_xml_schema_error_t *error);
++mulib_xml_schema_result_t mulib_xml_schema_validate(const mulib_xml_schema_t *schema,
++ const char *xml,size_t length,mulib_xml_schema_error_t *error);
++void mulib_xml_schema_destroy(mulib_xml_schema_t *);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_XML_SCHEMA) && !defined(MULIB_XML_SCHEMA_IMPLEMENTED)
++#define MULIB_XML_SCHEMA_IMPLEMENTED
++#include <libxml/parser.h>
++#include <libxml/tree.h>
++#include <libxml/xmlschemas.h>
++#include <libxml/relaxng.h>
++#include <libxml/schematron.h>
++#include <libxml/xmlversion.h>
++#include <stdlib.h>
++#include <string.h>
++struct mulib_xml_schema {
++ mulib_xml_schema_kind_t kind;
++ xmlDocPtr doc;
++ union {
++#ifdef LIBXML_SCHEMAS_ENABLED
++  xmlSchemaPtr xsd;
++  xmlRelaxNGPtr rng;
++#endif
++#ifdef LIBXML_SCHEMATRON_ENABLED
++  xmlSchematronPtr sch;
++#endif
++  void *dummy;
++ } impl;
++};
++static mulib_xml_schema_result_t mulib_xschema_bad_(mulib_xml_schema_error_t*e,mulib_xml_schema_result_t c,const char*m){
++ if(e){e->code=c;e->message=m;}return c;
++}
++/* Do not install or alter libxml2 global callbacks. Reject markup declaring
++ * DTDs even in comments (conservative), and reject non-UTF-8/NUL input. No
++ * LOADDTD, NOENT, DTDVALID, XINCLUDE, HUGE, or RECOVER parser options. */
++static xmlDocPtr mulib_xschema_xml_(const char*s,size_t n,mulib_xml_schema_error_t*e,mulib_xml_schema_result_t bad){
++ if(n>4u*1024u*1024u){mulib_xschema_bad_(e,MULIB_XML_SCHEMA_LIMIT,"4 MiB XML limit");return NULL;}
++ if(!s||!n||memchr(s,0,n)){mulib_xschema_bad_(e,bad,"invalid UTF-8 XML span");return NULL;}
++ for(size_t i=0;n>=9&&i<=n-9;i++)if(!memcmp(s+i,"<!DOCTYPE",9)){
++   mulib_xschema_bad_(e,bad,"DOCTYPE prohibited");return NULL;
++ }
++ xmlDocPtr d=xmlReadMemory(s,(int)n,NULL,"UTF-8",XML_PARSE_NONET|XML_PARSE_NOERROR|XML_PARSE_NOWARNING);
++ if(!d||d->intSubset||d->extSubset||!xmlDocGetRootElement(d)){
++   if(d)xmlFreeDoc(d);
++   mulib_xschema_bad_(e,bad,"malformed XML or prohibited DTD");return NULL;
++ }return d;
++}
++static int mulib_xschema_local_(xmlNodePtr n,const char*s){return xmlStrEqual(n->name,BAD_CAST s);}
++static int mulib_xschema_ns_(xmlNodePtr n,const char*s){return n->ns&&xmlStrEqual(n->ns->href,BAD_CAST s);}
++static int mulib_xschema_hasattr_(xmlNodePtr n,const char*s){
++ xmlChar*v=xmlGetNoNsProp(n,BAD_CAST s);
++ int ok=v&&v[0];if(v)xmlFree(v);return ok;
++}
++static int mulib_xschema_child_(xmlNodePtr n,const char*s){
++ for(xmlNodePtr c=n->children;c;c=c->next)
++   if(c->type==XML_ELEMENT_NODE&&mulib_xschema_local_(c,s))return 1;
++ return 0;
++}
++static int mulib_xschema_sch_shape_(xmlNodePtr n){
++ xmlNodePtr p=n->parent;
++ if(mulib_xschema_local_(n,"schema"))
++   return p&&p->type==XML_DOCUMENT_NODE&&mulib_xschema_child_(n,"pattern");
++ if(!p||p->type!=XML_ELEMENT_NODE)return 0;
++ if(mulib_xschema_local_(n,"pattern"))
++   return mulib_xschema_local_(p,"schema")&&(mulib_xschema_hasattr_(n,"id")||mulib_xschema_hasattr_(n,"name"))&&mulib_xschema_child_(n,"rule");
++ if(mulib_xschema_local_(n,"rule"))
++   return mulib_xschema_local_(p,"pattern")&&mulib_xschema_hasattr_(n,"context")&&
++      (mulib_xschema_child_(n,"assert")||mulib_xschema_child_(n,"report"));
++ if(mulib_xschema_local_(n,"assert")||mulib_xschema_local_(n,"report"))
++   return mulib_xschema_local_(p,"rule")&&mulib_xschema_hasattr_(n,"test");
++ if(mulib_xschema_local_(n,"ns"))
++   return mulib_xschema_local_(p,"schema")&&mulib_xschema_hasattr_(n,"prefix")&&mulib_xschema_hasattr_(n,"uri");
++ if(mulib_xschema_local_(n,"title"))
++   return mulib_xschema_local_(p,"schema")||mulib_xschema_local_(p,"pattern");
++ return 0;
++}
++static int mulib_xschema_scan_(xmlNodePtr n,int schema,mulib_xml_schema_kind_t kind,size_t d,size_t*count){
++ if(d>128)return 0;
++ for(;n;n=n->next){
++   if(++*count>100000)return 0;
++   if(n->type==XML_ENTITY_REF_NODE||n->type==XML_DTD_NODE)return 0;
++   if(schema&&n->type==XML_ELEMENT_NODE){
++     if(mulib_xschema_local_(n,"include")||mulib_xschema_local_(n,"import")||
++        mulib_xschema_local_(n,"redefine")||mulib_xschema_local_(n,"override")||
++        mulib_xschema_local_(n,"externalRef"))return 0;
++     if(kind==MULIB_XML_SCHEMATRON){
++       if(!mulib_xschema_ns_(n,"http://purl.oclc.org/dsdl/schematron"))return 0;
++       /* Restrict to implemented XPath 1.0 assertions, reports, and ns.
++        * No abstract patterns, phases, XSLT extensions or rule inclusion. */
++       int allowed=mulib_xschema_local_(n,"schema")||mulib_xschema_local_(n,"pattern")||
++         mulib_xschema_local_(n,"rule")||mulib_xschema_local_(n,"assert")||
++         mulib_xschema_local_(n,"report")||mulib_xschema_local_(n,"ns")||mulib_xschema_local_(n,"title");
++       if(!allowed||!mulib_xschema_sch_shape_(n))return 0;
++       for(xmlAttrPtr a=n->properties;a;a=a->next){
++         if(a->ns)return 0;
++         const char *k=(const char*)a->name;
++         if(mulib_xschema_local_(n,"schema")&&!strcmp(k,"queryBinding")){
++           xmlChar *v=xmlNodeListGetString(n->doc,a->children,1);
++           int ok=v&&xmlStrEqual(v,BAD_CAST "xslt");if(v)xmlFree(v);if(!ok)return 0;
++         }else if(!strcmp(k,"id"))continue;
++         else if(mulib_xschema_local_(n,"rule")&&!strcmp(k,"context"))continue;
++         else if((mulib_xschema_local_(n,"assert")||mulib_xschema_local_(n,"report"))&&!strcmp(k,"test"))continue;
++         else if(mulib_xschema_local_(n,"ns")&&(!strcmp(k,"prefix")||!strcmp(k,"uri")))continue;
++         else if(mulib_xschema_local_(n,"pattern")&&!strcmp(k,"name"))continue;
++         else return 0;
++       }
++     }
++   }
++   if(n->children&&!mulib_xschema_scan_(n->children,schema,kind,d+1,count))return 0;
++ }return 1;
++}
++#if defined(LIBXML_SCHEMAS_ENABLED)
++static void mulib_xschema_quiet_(void*data,const char*fmt,...){(void)data;(void)fmt;}
++#endif
++#if defined(LIBXML_SCHEMATRON_ENABLED)
++/* xmlStructuredErrorFunc changed const qualification in libxml2 2.12. */
++#if LIBXML_VERSION >= 21200
++static void mulib_xschema_quiet_struct_(void*data,const xmlError*error)
++#else
++static void mulib_xschema_quiet_struct_(void*data,xmlErrorPtr error)
++#endif
++{(void)data;(void)error;}
++#endif
++mulib_xml_schema_t *mulib_xml_schema_compile(mulib_xml_schema_kind_t kind,const char*src,size_t n,mulib_xml_schema_error_t*e){
++ if(kind<MULIB_XML_XSD||kind>MULIB_XML_SCHEMATRON){mulib_xschema_bad_(e,MULIB_XML_SCHEMA_ERROR,"unknown schema language");return NULL;}
++ xmlDocPtr d=mulib_xschema_xml_(src,n,e,MULIB_XML_SCHEMA_ERROR);if(!d)return NULL;
++ xmlNodePtr root=xmlDocGetRootElement(d);size_t count=0;
++ int root_ok=kind==MULIB_XML_XSD?(mulib_xschema_ns_(root,"http://www.w3.org/2001/XMLSchema")&&mulib_xschema_local_(root,"schema")):
++      kind==MULIB_XML_RELAXNG?mulib_xschema_ns_(root,"http://relaxng.org/ns/structure/1.0"):
++      (mulib_xschema_ns_(root,"http://purl.oclc.org/dsdl/schematron")&&mulib_xschema_local_(root,"schema"));
++ if(!root_ok||!mulib_xschema_scan_(root,1,kind,0,&count)){
++   xmlFreeDoc(d);mulib_xschema_bad_(e,MULIB_XML_SCHEMA_ERROR,"unsupported schema root, feature, or structural limit");return NULL;
++ }
++ mulib_xml_schema_t*s=(mulib_xml_schema_t*)calloc(1,sizeof(*s));
++ if(!s){xmlFreeDoc(d);mulib_xschema_bad_(e,MULIB_XML_SCHEMA_BACKEND_ERROR,"allocation failure");return NULL;}
++ s->kind=kind;s->doc=d;int ok=0,supported=0;
++#ifdef LIBXML_SCHEMAS_ENABLED
++ if(kind==MULIB_XML_XSD){
++   supported=1;xmlSchemaParserCtxtPtr p=xmlSchemaNewDocParserCtxt(d);
++   if(p){xmlSchemaSetParserErrors(p,mulib_xschema_quiet_,mulib_xschema_quiet_,NULL);
++     s->impl.xsd=xmlSchemaParse(p);xmlSchemaFreeParserCtxt(p);ok=s->impl.xsd!=NULL;}
++ }else if(kind==MULIB_XML_RELAXNG){
++   supported=1;xmlRelaxNGParserCtxtPtr p=xmlRelaxNGNewDocParserCtxt(d);
++   if(p){xmlRelaxNGSetParserErrors(p,mulib_xschema_quiet_,mulib_xschema_quiet_,NULL);
++     s->impl.rng=xmlRelaxNGParse(p);xmlRelaxNGFreeParserCtxt(p);ok=s->impl.rng!=NULL;}
++ }
++#endif
++#ifdef LIBXML_SCHEMATRON_ENABLED
++ if(kind==MULIB_XML_SCHEMATRON){
++   supported=1;xmlSchematronParserCtxtPtr p=xmlSchematronNewDocParserCtxt(d);
++   if(p){s->impl.sch=xmlSchematronParse(p);xmlSchematronFreeParserCtxt(p);ok=s->impl.sch!=NULL;}
++ }
++#endif
++ if(!ok){mulib_xml_schema_destroy(s);mulib_xschema_bad_(e,supported?MULIB_XML_SCHEMA_ERROR:MULIB_XML_SCHEMA_BACKEND_ERROR,
++      supported?"schema compilation failed":"libxml2 feature disabled");return NULL;}
++ mulib_xschema_bad_(e,MULIB_XML_SCHEMA_VALID,NULL);return s;
++}
++mulib_xml_schema_result_t mulib_xml_schema_validate(const mulib_xml_schema_t*s,const char*src,size_t n,mulib_xml_schema_error_t*e){
++ if(!s)return mulib_xschema_bad_(e,MULIB_XML_SCHEMA_ERROR,"NULL schema");
++ mulib_xml_schema_error_t temp;
++ xmlDocPtr d=mulib_xschema_xml_(src,n,&temp,MULIB_XML_SCHEMA_DOCUMENT_ERROR);
++ if(!d)return mulib_xschema_bad_(e,temp.code,temp.message);
++ size_t count=0;
++ if(!mulib_xschema_scan_(xmlDocGetRootElement(d),0,s->kind,0,&count)){
++   xmlFreeDoc(d);return mulib_xschema_bad_(e,MULIB_XML_SCHEMA_LIMIT,"XML tree limit");
++ }
++ int rc=-1;
++#ifdef LIBXML_SCHEMAS_ENABLED
++ if(s->kind==MULIB_XML_XSD){
++   xmlSchemaValidCtxtPtr v=xmlSchemaNewValidCtxt(s->impl.xsd);
++   if(v){xmlSchemaSetValidErrors(v,mulib_xschema_quiet_,mulib_xschema_quiet_,NULL);
++     rc=xmlSchemaValidateDoc(v,d);xmlSchemaFreeValidCtxt(v);}
++ }else if(s->kind==MULIB_XML_RELAXNG){
++   xmlRelaxNGValidCtxtPtr v=xmlRelaxNGNewValidCtxt(s->impl.rng);
++   if(v){xmlRelaxNGSetValidErrors(v,mulib_xschema_quiet_,mulib_xschema_quiet_,NULL);
++     rc=xmlRelaxNGValidateDoc(v,d);xmlRelaxNGFreeValidCtxt(v);}
++ }
++#endif
++#ifdef LIBXML_SCHEMATRON_ENABLED
++ if(s->kind==MULIB_XML_SCHEMATRON){
++   xmlSchematronValidCtxtPtr v=xmlSchematronNewValidCtxt(s->impl.sch,XML_SCHEMATRON_OUT_ERROR);
++   if(v){xmlSchematronSetValidStructuredErrors(v,mulib_xschema_quiet_struct_,NULL);
++     rc=xmlSchematronValidateDoc(v,d);xmlSchematronFreeValidCtxt(v);}
++ }
++#endif
++ xmlFreeDoc(d);
++ if(rc<0)return mulib_xschema_bad_(e,MULIB_XML_SCHEMA_BACKEND_ERROR,"validation backend error");
++ return mulib_xschema_bad_(e,rc?MULIB_XML_SCHEMA_INVALID:MULIB_XML_SCHEMA_VALID,rc?"instance does not conform":NULL);
++}
++void mulib_xml_schema_destroy(mulib_xml_schema_t*s){
++ if(!s)return;
++#ifdef LIBXML_SCHEMAS_ENABLED
++ if(s->kind==MULIB_XML_XSD&&s->impl.xsd)xmlSchemaFree(s->impl.xsd);
++ if(s->kind==MULIB_XML_RELAXNG&&s->impl.rng)xmlRelaxNGFree(s->impl.rng);
++#endif
++#ifdef LIBXML_SCHEMATRON_ENABLED
++ if(s->kind==MULIB_XML_SCHEMATRON&&s->impl.sch)xmlSchematronFree(s->impl.sch);
++#endif
++ xmlFreeDoc(s->doc);free(s);
++}
++#endif
+diff --git a/millstone/manual/exchange-idl.md b/millstone/manual/exchange-idl.md
+new file mode 100644
+index 00000000..ca1726ff
+--- /dev/null
++++ b/millstone/manual/exchange-idl.md
+@@ -0,0 +1,219 @@
++# Data exchange schemas and interface descriptions
++
++Millstone already ships source compilers for ASDL and WebIDL and a WIT flat
++record generator. The schema kernels introduced here keep those tools, add
++standalone parsers and reflection for several other dialects, and provide
++validation and evolution APIs. They are **bounded subsets**, not universal
++implementations of every respective specification.
++
++## Native APIs and integration
++
++| Header | Implementation switch | Direct includes | Operation |
++|---|---|---|---|
++| `mulib-record-idl.h` | `MULIB_IMPL_RECORD_IDL` | standard C | Fixed-capacity flat record descriptors; dialect parser, schema checks and compatibility |
++| `mulib-proto3-schema.h` | inline + RECORD_IDL | record-idl | Proto3 message and reservation declarations |
++| `mulib-thrift-idl.h` | inline + RECORD_IDL | record-idl | Thrift explicit-requiredness struct declaration |
++| `mulib-asn1-schema.h` | inline + RECORD_IDL | record-idl | ASN.1 single SEQUENCE in a module |
++| `mulib-wit-schema.h` | inline + RECORD_IDL | record-idl | WIT record declaration fragment |
++| `mulib-cddl.h` | `MULIB_IMPL_CDDL` (validation) + RECORD_IDL | record-idl, json | CDDL fixed-map schema, JSON projection validator |
++| `mulib-avro-schema.h` | `MULIB_IMPL_AVRO_SCHEMA` | record-idl, json | Avro flat record schema and reader/writer resolution |
++| `mulib-json-schema.h` | `MULIB_IMPL_JSON_SCHEMA` | json | JSON Schema structural validation |
++| `mulib-xml-schema.h` | `MULIB_IMPL_XML_SCHEMA` | optional libxml2 | XSD 1.0, Relax NG XML syntax, restricted Schematron |
++
++For JSON-dependent kernels also define `MULIB_IMPL_JSON`,
++`MULIB_IMPL_PARSEC`, `MULIB_IMPL_ARENA`, `MULIB_IMPL_STRBUF`, and
++`MULIB_IMPL_UTF8` in the chosen implementation translation unit; link `-lm`.
++Record schemas contain their own fixed-size strings and descriptors, with no
++retained allocations or input references. The parser accepts byte spans, needs
++no NUL, limits input to 1 MiB, and limits fields and reservations to 128 each.
++It parses into temporary storage and only commits on success. Error messages
++are static; offset is a byte offset. Keep large schema values on the heap if
++stack space is tight. The check API verifies structural invariants, not
++arbitrary user-edited descriptor grammar or full semantic equivalence.
++
++### Textual IDLs
++
++* Proto3: explicit syntax declaration; optional dotted package; one
++  top-level message; scalar fields with implicit, optional or repeated
++  presence. Explicit tag numbers in 1..536870911, excluding 19000..19999.
++  Reserved names and nonoverlapping ranges (including `to max`); duplicate
++  fields or conflicting reservations are rejected. No imports, nested
++  messages, enum, map, oneof, groups, custom options, services, proto2,
++  editions, or codegen. Existing `mulib-protobuf.h` is the independent wire
++  field codec; descriptor parsing alone does not encode or decode messages.
++* Thrift: one struct, explicit decimal IDs 1..32767, explicit required or
++  optional, scalar or one-level list of scalars. No implicit default
++  requiredness, consts/default expressions, negative/automatic IDs, typedefs,
++  maps/sets, includes, services, exceptions, or recursive structs.
++* ASN.1: `Example DEFINITIONS ::= BEGIN Person ::= SEQUENCE { age INTEGER,
++  name UTF8String OPTIONAL } END`. One sequence, scalar types BOOLEAN, NULL,
++  INTEGER, REAL, UTF8String, IA5String, PrintableString, NumericString,
++  VisibleString, GeneralizedTime, UTCTime, OCTET STRING, BIT STRING.
++  Ambiguous optional members sharing a possible next universal tag are rejected.
++  No tags, constraints, extension markers, defaults, module imports,
++  choices, sets, sequence-of, or encoding rules. BER/DER/PER belong to
++  separate wire codecs.
++* WIT: record fragment (not a whole package). Scalar bool/u8/s8/u16/s16/
++  u32/s32/u64/s64/f32/f64/char/string, list<T>, option<T>, option<list<T>>.
++  Kebab-case lowercase IDs optionally beginning with WIT percent escape.
++  No world/interface/package declarations, handles, resources, functions,
++  custom/recursive types, nested containers other than the listed shape,
++  or component-model ABI lowering. Existing `mulib-wit.h` generates record
++  fragments; it is unaffected.
++* CDDL: one root fixed text-key map with mandatory entries or `?`
++  optional entries, simple identifiers, comma separators, scalar prelude
++  names int/uint/nint/number/float/float16/float32/float64/tstr/text/bstr/
++  bytes/bool/null/nil/any. `mulib_cddl_validate_json` checks the JSON-visible
++  subset (int, uint, nint, number, tstr, text, bool, null, nil, any) and
++  rejects extra keys. Byte strings and float-width-specific CDDL types
++  cannot be validated from a JSON tree: return -1 rather than guess.
++  Integers outside +/- (2^53-1) are also unsupported in the JSON projection.
++  No alternation, controls, tags, reusable rules, arrays, generic parameters,
++  or group expressions.
++
++### Avro
++
++`mulib_avro_schema_parse` uses the owned Millstone JSON DOM and supports a
++single record with primitive fields, one-level arrays of primitives, two-way
++nullable unions with preserved branch order, namespace and fullname rules,
++documentation metadata, and checked default values. A field default is a
++**reader evolution default**, not permission to omit a field from the writer
++encoding. It remains a required writer field. Numeric defaults for Avro long
++are conservatively limited to the exact safe JSON integer range, and
++normalized JSON defaults must fit the descriptor's 256-byte array. For Avro
++bytes defaults, Unicode code points outside 0..255 are rejected. This model
++uses Avro 1.12's default matching against a union branch. Extra schema
++properties, aliases, logical types, named type references, recursive/nested
++records, fixed, enum, map, nonnullable/multiway unions, and custom metadata
++are rejected rather than discarded. The source JSON parser has its existing
++binary64 number model and last-wins duplicate-key behavior; no source-level
++duplicate-key certification is claimed.
++
++`mulib_avro_schema_resolve` is a reader/writer schema-level checker for the
++supported flat subset. It supports the primitive promotions int->long/
++float/double, long->float/double, float->double, bytes/string, array element
++promotion, reader-only fields with defaults, and writer-only fields ignored
++by the reader. Union branches are conservatively required to match exactly
++including order. The bytes->string promotion is type-level; a wire decoder
++still has to check individual strings' UTF-8. This does not read Avro binary
++or perform runtime default insertion.
++
++### Schema evolution
++
++`mulib_record_schema_compatible(writer, reader, policy, error)` is
++directional and conservative. It compares exact declared types, field
++cardinality/presence/nullability, IDs and names. New mandatory reader fields
++without defaults are rejected. Number reuse or renaming numbered fields is
++rejected even where a wire format permits renaming. With
++`MULIB_RECORD_READER_IGNORES_UNKNOWN` the caller explicitly states that a
++reader accepts removed unknown fields; Avro naturally ignores writer-only
++fields. `MULIB_RECORD_REQUIRE_RESERVED_REMOVALS` additionally requires
++removal of Protobuf numbered fields to reserve the removed ID in the new
++message. A previous reservation cannot be reused. For WIT and ASN.1,
++positional record shape/order must remain the same (and ASN.1 member optionality cannot change); a result of compatible
++is not a universal proof of ABI or transfer syntax compatibility.
++
++The checker does not advertise preservation of unknown wire bytes: that
++belongs to the wire/message codec, not declaration compatibility. It does
++not infer transitive migrations, aliases, or default application.
++
++## JSON Schema 2020-12 structural subset
++
++`mulib_jschema_validate(schema, instance, limits, error)` accepts owned
++JSON DOM values as borrowed inputs. Result 1 means valid, 0 invalid, -1
++schema error/unsupported keyword, and -2 budget exhaustion. It preflights
++every schema branch before evaluation, so unsupported assertions cannot
++silently disappear just because an instance does not select that branch.
++
++Supported assertions:
++
++* Boolean schemas; type (including integer and type arrays), const, enum.
++* minimum/maximum/exclusiveMinimum/exclusiveMaximum; multipleOf only with
++  positive integer divisor representable as a safe binary64 integer.
++* minLength/maxLength in Unicode code points, minItems/maxItems,
++  uniqueItems, prefixItems and items, contains/minContains/maxContains.
++* properties, required, additionalProperties, minProperties/maxProperties,
++  propertyNames, dependentRequired/dependentSchemas.
++* allOf/anyOf/oneOf/not/if/then/else; root `$defs`, local `$ref` to root
++  or a single direct root definition using RFC 6901 tilde escapes (no
++  percent-encoded pointers or arbitrary nested paths).
++* Optional exact 2020-12 `$schema`; title, description, $comment, default,
++  examples, deprecated, readOnly, writeOnly are annotations. Defaults are
++  **not** inserted during validation.
++
++Unknown keywords are errors, including common unsupported validators
++pattern, patternProperties, format, unevaluatedItems/Properties, and
++dynamic references. Fractional multipleOf is unsupported because the JSON
++DOM uses binary64 instead of exact decimal lexical numbers. Numeric
++semantics are those of the DOM; full arbitrary-precision JSON numeric
++validation is not claimed. A depth limit (default 64, capped 128) and step
++budget (default 1,000,000) bound recursive evaluation, equality comparisons
++and invalid recursive refs. No remote retrieval.
++
++## Optional native XML validators
++
++Use `mulib-xml-schema.h` with libxml2 development files and a libxml2 build
++with XSD, RELAX NG and/or Schematron enabled. The adapter exposes reusable
++compiled schema handles, with a separate per-call validation context.
++XSD means libxml2's XML Schema 1.0 implementation; Relax NG means XML syntax,
++not compact syntax. Schematron is restricted to standalone patterns with a
++nonempty id/name, rules with context, assertions and reports with a test,
++namespace declarations and titles; XPath 1.0, no phases, abstracts, rules
++from other sources, XSLT extensions or unsupported element/attribute forms.
++Schematron reports count as violations in the libxml2 backend.
++
++All accepted inputs are memory spans, max 4 MiB each, forced UTF-8, no
++NULs, DTDs or entity expansion. External imports/includes/override/
++redefine/externalRef are rejected before schema compilation. Parsing uses
++NONET and no XInclude/DTD loading/HUGE/recovery options. Element-tree depth
++and node count are capped at 128 and 100000. The adapter does not install
++global resource loaders, and does not sandbox libxml2 or impose CPU/time
++budgets on its native validation internals. Use a resource-limited process
++for adversarial schemas (regular-expression or XPath complexity, for
++example). Existing process-global libxml2 diagnostics can receive compiler
++errors for Schematron; no global callbacks are changed by this adapter.
++
++Validation outcomes distinguish valid, nonconforming instance, malformed
++schema/document, explicit structural limits, and backend error. Link via:
++
++```sh
++cc -std=c11 -O2 -Wall -Wextra -Werror -Ikernels \
++    $(pkg-config --cflags libxml-2.0) tests/exchange-xmlschema-native-test.c \
++    $(pkg-config --libs libxml-2.0) -o /tmp/test-xmlschema
++/tmp/test-xmlschema
++```
++
++## Existing ASDL and WebIDL
++
++Use existing [ASDL](mulib-asdl.md) for Zephyr modules, sums/products and
++attributes, source reflection, S-expression/YANTLR/C99 generation; and
++[WebIDL](mulib-webidl.md) for the existing source compiler and AST/CST,
++CodeYAML/C99/MicroJS bindings. They already parse considerably more than a
++flat record. Their existing grammar and output limitations remain. The
++new record model intentionally does not erase their constructors or
++interface semantics by forcing them into a common record.
++
++## Verification and references
++
++```sh
++cc -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror -Ikernels \
++    tests/test-exchange-idl-json-schema.c -lm -o /tmp/test-jschema
++/tmp/test-jschema
++cc -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror -Ikernels \
++    tests/test-exchange-idl-record-schemas.c -lm -o /tmp/test-record-idl
++/tmp/test-record-idl
++cc -std=c11 -O1 -g -fsanitize=address,undefined -Ikernels \
++    tests/test-exchange-idl-fuzz.c -o /tmp/test-idl-fuzz
++ASAN_OPTIONS=detect_leaks=0 /tmp/test-idl-fuzz
++```
++
++Primary format specifications:
++
++- [JSON Schema 2020-12 Core](https://json-schema.org/draft/2020-12/json-schema-core)
++  and [Validation](https://json-schema.org/draft/2020-12/json-schema-validation)
++- [CDDL RFC 8610](https://www.rfc-editor.org/rfc/rfc8610)
++- [Protobuf Proto3 specification](https://protobuf.dev/reference/protobuf/proto3-spec/)
++- [Thrift IDL](https://thrift.apache.org/docs/idl)
++- [Avro 1.12 specification](https://avro.apache.org/docs/1.12.0/specification/)
++- [WIT design](https://github.com/WebAssembly/component-model/blob/main/design/mvp/WIT.md)
++- [libxml2 API](https://gnome.pages.gitlab.gnome.org/libxml2/html/)
+diff --git a/millstone/manual/mulib-asn1-schema.md b/millstone/manual/mulib-asn1-schema.md
+new file mode 100644
+index 00000000..156e7f4d
+--- /dev/null
++++ b/millstone/manual/mulib-asn1-schema.md
+@@ -0,0 +1,31 @@
++# ASN.1 schema parser
++
++[Data exchange IDL details](exchange-idl.md) · [Header](../kernels/mulib-asn1-schema.h)
++
++Implementation: `MULIB_IMPL_RECORD_IDL`. The wrapper invokes the native ASN.1 SEQUENCE grammar in mulib-record-idl.h.
++
++See the shared manual for exact grammar, supported assertions, ownership,
++error results, limits, tests, and interoperability boundaries.
++
++<!-- manual-interface -->
++## Public header reference
++
++<details>
++<summary>Types, constants, and declarations</summary>
++
++```c
++/** @file mulib-asn1-schema.h
++ * @brief ASN.1 module containing one SEQUENCE schema. Define MULIB_IMPL_RECORD_IDL.
++ * See mulib-record-idl.h for ownership, limits and compatibility checks. */
++#ifndef MULIB_ASN1_SCHEMA_H
++#define MULIB_ASN1_SCHEMA_H
++#include "mulib-record-idl.h"
++static inline int mulib_asn1_schema_parse(const char *source,size_t size,
++ mulib_record_schema_t*out,mulib_record_idl_error_t*error){
++ return mulib_record_idl_parse(MULIB_RECORD_ASN1,source,size,out,error);
++}
++#endif
++```
++
++</details>
++<!-- /manual-interface -->
+diff --git a/millstone/manual/mulib-avro-schema.md b/millstone/manual/mulib-avro-schema.md
+new file mode 100644
+index 00000000..54ec8916
+--- /dev/null
++++ b/millstone/manual/mulib-avro-schema.md
+@@ -0,0 +1,44 @@
++# Avro record schema parsing and resolution
++
++[Data exchange IDL details](exchange-idl.md) · [Header](../kernels/mulib-avro-schema.h)
++
++Implementation: `MULIB_IMPL_AVRO_SCHEMA`. Also define RECORD_IDL and JSON dependency closure.
++
++See the shared manual for exact grammar, supported assertions, ownership,
++error results, limits, tests, and interoperability boundaries.
++
++<!-- manual-interface -->
++## Public header reference
++
++<details>
++<summary>Types, constants, and declarations</summary>
++
++```c
++/** @file mulib-avro-schema.h
++ * @brief Reflect a standalone flat Avro record schema (primitive fields,
++ * arrays of primitives, two-way nullable unions and checked defaults).
++ * Define MULIB_IMPL_AVRO_SCHEMA, MULIB_IMPL_RECORD_IDL, JSON dependencies. */
++#ifndef MULIB_AVRO_SCHEMA_H
++#define MULIB_AVRO_SCHEMA_H
++#include "mulib-record-idl.h"
++#include "mulib-json.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++/* Fails atomically, rejects unsupported aliases, logical types and named
++ * dependencies rather than silently erasing them. */
++int mulib_avro_schema_parse(const char *source,size_t length,
++ mulib_record_schema_t *out,mulib_record_idl_error_t *error);
++/* Writer and reader must designate exact same named record. The common
++ * evolution checker is conservative; this function additionally supports
++ * primitive Avro promotions for fields present in both records. */
++mulib_record_compat_t mulib_avro_schema_resolve(const mulib_record_schema_t *writer,
++ const mulib_record_schema_t *reader,mulib_record_compat_error_t *error);
++#ifdef __cplusplus
++}
++#endif
++#endif
++```
++
++</details>
++<!-- /manual-interface -->
+diff --git a/millstone/manual/mulib-cddl.md b/millstone/manual/mulib-cddl.md
+new file mode 100644
+index 00000000..324bf81d
+--- /dev/null
++++ b/millstone/manual/mulib-cddl.md
+@@ -0,0 +1,43 @@
++# CDDL fixed-map schemas
++
++[Data exchange IDL details](exchange-idl.md) · [Header](../kernels/mulib-cddl.h)
++
++Implementation: `MULIB_IMPL_RECORD_IDL (parser), MULIB_IMPL_CDDL (validation)`. Validation additionally uses the JSON dependency closure.
++
++See the shared manual for exact grammar, supported assertions, ownership,
++error results, limits, tests, and interoperability boundaries.
++
++<!-- manual-interface -->
++## Public header reference
++
++<details>
++<summary>Types, constants, and declarations</summary>
++
++```c
++/** @file mulib-cddl.h
++ * @brief A CDDL fixed-map subset: scalar entries, optional fields, and
++ * validation of the JSON projection. Define MULIB_IMPL_RECORD_IDL;
++ * for validation also MULIB_IMPL_CDDL and the JSON dependencies. */
++#ifndef MULIB_CDDL_H
++#define MULIB_CDDL_H
++#include "mulib-record-idl.h"
++#include "mulib-json.h"
++static inline int mulib_cddl_parse(const char *source,size_t size,
++ mulib_record_schema_t*out,mulib_record_idl_error_t*error){
++ return mulib_record_idl_parse(MULIB_RECORD_CDDL,source,size,out,error);
++}
++#ifdef __cplusplus
++extern "C" {
++#endif
++/* 1 matches; 0 doesn't; -1 invalid record or unsupported projection
++ * (bytes, explicit float formats, numbers outside exact integer range).
++ * Missing/extra names must obey fixed map membership. */
++int mulib_cddl_validate_json(const mulib_record_schema_t *schema,const mulib_json_t *value);
++#ifdef __cplusplus
++}
++#endif
++#endif
++```
++
++</details>
++<!-- /manual-interface -->
+diff --git a/millstone/manual/mulib-json-schema.md b/millstone/manual/mulib-json-schema.md
+new file mode 100644
+index 00000000..08227342
+--- /dev/null
++++ b/millstone/manual/mulib-json-schema.md
+@@ -0,0 +1,49 @@
++# JSON Schema structural validation
++
++[Data exchange IDL details](exchange-idl.md) · [Header](../kernels/mulib-json-schema.h)
++
++Implementation: `MULIB_IMPL_JSON_SCHEMA`. Also define JSON dependency closure; link -lm.
++
++See the shared manual for exact grammar, supported assertions, ownership,
++error results, limits, tests, and interoperability boundaries.
++
++<!-- manual-interface -->
++## Public header reference
++
++<details>
++<summary>Types, constants, and declarations</summary>
++
++```c
++/** @file mulib-json-schema.h
++ * @brief Bounded, fail-closed JSON Schema 2020-12 structural subset.
++ * Define MULIB_IMPL_JSON_SCHEMA plus the JSON dependencies. */
++#ifndef MULIB_JSON_SCHEMA_H
++#define MULIB_JSON_SCHEMA_H
++#include "mulib-json.h"
++#include <stddef.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef enum mulib_jschema_result {
++  MULIB_JSCHEMA_VALID=1, MULIB_JSCHEMA_INVALID=0,
++  MULIB_JSCHEMA_SCHEMA_ERROR=-1, MULIB_JSCHEMA_LIMIT=-2
++} mulib_jschema_result_t;
++typedef struct mulib_jschema_limits {
++  size_t depth; /* 0: 64 */
++  size_t steps; /* 0: 1000000 */
++} mulib_jschema_limits_t;
++typedef struct mulib_jschema_error {
++  const char *keyword; /* static string; NULL on success */
++  size_t depth;
++} mulib_jschema_error_t;
++mulib_jschema_result_t mulib_jschema_validate(const mulib_json_t *schema,
++    const mulib_json_t *instance, const mulib_jschema_limits_t *limits,
++    mulib_jschema_error_t *error);
++#ifdef __cplusplus
++}
++#endif
++#endif
++```
++
++</details>
++<!-- /manual-interface -->
+diff --git a/millstone/manual/mulib-proto3-schema.md b/millstone/manual/mulib-proto3-schema.md
+new file mode 100644
+index 00000000..2d9fb352
+--- /dev/null
++++ b/millstone/manual/mulib-proto3-schema.md
+@@ -0,0 +1,31 @@
++# Proto3 schema parser
++
++[Data exchange IDL details](exchange-idl.md) · [Header](../kernels/mulib-proto3-schema.h)
++
++Implementation: `MULIB_IMPL_RECORD_IDL`. The wrapper invokes the native Proto3 grammar in mulib-record-idl.h; see the independent wire codec mulib-protobuf.h.
++
++See the shared manual for exact grammar, supported assertions, ownership,
++error results, limits, tests, and interoperability boundaries.
++
++<!-- manual-interface -->
++## Public header reference
++
++<details>
++<summary>Types, constants, and declarations</summary>
++
++```c
++/** @file mulib-proto3-schema.h
++ * @brief Proto3 single-message scalar field and reservation parser. Define MULIB_IMPL_RECORD_IDL.
++ * See mulib-record-idl.h for ownership, limits and compatibility checks. */
++#ifndef MULIB_PROTO3_SCHEMA_H
++#define MULIB_PROTO3_SCHEMA_H
++#include "mulib-record-idl.h"
++static inline int mulib_proto3_schema_parse(const char *source,size_t size,
++ mulib_record_schema_t*out,mulib_record_idl_error_t*error){
++ return mulib_record_idl_parse(MULIB_RECORD_PROTO3,source,size,out,error);
++}
++#endif
++```
++
++</details>
++<!-- /manual-interface -->
+diff --git a/millstone/manual/mulib-record-idl.md b/millstone/manual/mulib-record-idl.md
+new file mode 100644
+index 00000000..979434fe
+--- /dev/null
++++ b/millstone/manual/mulib-record-idl.md
+@@ -0,0 +1,87 @@
++# Record IDL reflection and evolution
++
++[Data exchange IDL details](exchange-idl.md) · [Header](../kernels/mulib-record-idl.h)
++
++Implementation: `MULIB_IMPL_RECORD_IDL`. No external dependencies.
++
++See the shared manual for exact grammar, supported assertions, ownership,
++error results, limits, tests, and interoperability boundaries.
++
++<!-- manual-interface -->
++## Public header reference
++
++<details>
++<summary>Types, constants, and declarations</summary>
++
++```c
++/** @file mulib-record-idl.h
++ * @brief Fixed-capacity flat-record reflection for selected IDL dialects.
++ * This intentionally retains dialect-specific types and field identity rules;
++ * it is not a universal lossy JSON type model. Define MULIB_IMPL_RECORD_IDL. */
++#ifndef MULIB_RECORD_IDL_H
++#define MULIB_RECORD_IDL_H
++#include <stddef.h>
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++#define MULIB_RECORD_IDL_MAX_FIELDS 128
++#define MULIB_RECORD_IDL_MAX_RESERVED 128
++#define MULIB_RECORD_IDL_NAME 128
++typedef enum mulib_record_idl_dialect {
++  MULIB_RECORD_PROTO3=1,MULIB_RECORD_THRIFT,MULIB_RECORD_ASN1,
++  MULIB_RECORD_WIT,MULIB_RECORD_CDDL,MULIB_RECORD_AVRO
++} mulib_record_idl_dialect_t;
++enum { MULIB_RECORD_OPTIONAL=1, MULIB_RECORD_REPEATED=2, MULIB_RECORD_IMPLICIT=4,
++       MULIB_RECORD_HAS_DEFAULT=8, MULIB_RECORD_NULLABLE=16, MULIB_RECORD_REQUIRED=32 };
++typedef struct mulib_record_field {
++  char name[MULIB_RECORD_IDL_NAME];
++  char type[MULIB_RECORD_IDL_NAME];
++  int32_t number; /* 0 if the dialect has no explicit field number */
++  unsigned flags;
++  char default_value[256]; /* exact lexical default; used only when HAS_DEFAULT */
++} mulib_record_field_t;
++typedef struct mulib_record_reserved {
++  int32_t first,last; /* inclusive IDs; both 0 for a reserved name */
++  char name[MULIB_RECORD_IDL_NAME];
++} mulib_record_reserved_t;
++typedef struct mulib_record_schema {
++  mulib_record_idl_dialect_t dialect;
++  char name[MULIB_RECORD_IDL_NAME],scope[MULIB_RECORD_IDL_NAME];
++  size_t field_count,reserved_count;
++  mulib_record_field_t fields[MULIB_RECORD_IDL_MAX_FIELDS];
++  mulib_record_reserved_t reserved[MULIB_RECORD_IDL_MAX_RESERVED];
++} mulib_record_schema_t;
++typedef struct mulib_record_idl_error {
++  size_t offset;
++  const char *message;
++} mulib_record_idl_error_t;
++/* On failure *out is unchanged. Byte spans need no terminator. */
++int mulib_record_idl_parse(mulib_record_idl_dialect_t dialect,const char *source,
++ size_t length,mulib_record_schema_t *out,mulib_record_idl_error_t *error);
++/* Verify fixed-array ABI invariants, unique identities, reserved conflicts.
++ * Does not certify a manually constructed record against the source grammar. */
++int mulib_record_schema_check(const mulib_record_schema_t *schema);
++/* Compare writer to reader. SAME_ID_TYPE=0 means no modeled field mismatch,
++ * not general wire compatibility across arbitrary schemas. */
++typedef enum mulib_record_compat {
++ MULIB_RECORD_COMPATIBLE=0, MULIB_RECORD_BAD_SCHEMA, MULIB_RECORD_CHANGED_IDENTITY,
++ MULIB_RECORD_CHANGED_TYPE, MULIB_RECORD_REQUIRED_ADDITION,
++ MULIB_RECORD_REMOVED_FIELD, MULIB_RECORD_REUSED_NUMBER, MULIB_RECORD_CHANGED_DEFAULT,
++ MULIB_RECORD_ORDER_CHANGED
++} mulib_record_compat_t;
++enum { MULIB_RECORD_READER_IGNORES_UNKNOWN=1, MULIB_RECORD_REQUIRE_RESERVED_REMOVALS=2 };
++typedef struct mulib_record_compat_error {
++ mulib_record_compat_t code;
++ size_t writer_index, reader_index; /* SIZE_MAX if absent */
++} mulib_record_compat_error_t;
++mulib_record_compat_t mulib_record_schema_compatible(const mulib_record_schema_t *writer,
++ const mulib_record_schema_t *reader,unsigned policy,mulib_record_compat_error_t *error);
++#ifdef __cplusplus
++}
++#endif
++#endif
++```
++
++</details>
++<!-- /manual-interface -->
+diff --git a/millstone/manual/mulib-thrift-idl.md b/millstone/manual/mulib-thrift-idl.md
+new file mode 100644
+index 00000000..972a7cd7
+--- /dev/null
++++ b/millstone/manual/mulib-thrift-idl.md
+@@ -0,0 +1,31 @@
++# Thrift IDL parser
++
++[Data exchange IDL details](exchange-idl.md) · [Header](../kernels/mulib-thrift-idl.h)
++
++Implementation: `MULIB_IMPL_RECORD_IDL`. The wrapper invokes the native Thrift grammar in mulib-record-idl.h.
++
++See the shared manual for exact grammar, supported assertions, ownership,
++error results, limits, tests, and interoperability boundaries.
++
++<!-- manual-interface -->
++## Public header reference
++
++<details>
++<summary>Types, constants, and declarations</summary>
++
++```c
++/** @file mulib-thrift-idl.h
++ * @brief Thrift struct field parser. Define MULIB_IMPL_RECORD_IDL.
++ * See mulib-record-idl.h for ownership, limits and compatibility checks. */
++#ifndef MULIB_THRIFT_IDL_H
++#define MULIB_THRIFT_IDL_H
++#include "mulib-record-idl.h"
++static inline int mulib_thrift_idl_parse(const char *source,size_t size,
++ mulib_record_schema_t*out,mulib_record_idl_error_t*error){
++ return mulib_record_idl_parse(MULIB_RECORD_THRIFT,source,size,out,error);
++}
++#endif
++```
++
++</details>
++<!-- /manual-interface -->
+diff --git a/millstone/manual/mulib-wit-schema.md b/millstone/manual/mulib-wit-schema.md
+new file mode 100644
+index 00000000..0caa308d
+--- /dev/null
++++ b/millstone/manual/mulib-wit-schema.md
+@@ -0,0 +1,31 @@
++# WIT record parser
++
++[Data exchange IDL details](exchange-idl.md) · [Header](../kernels/mulib-wit-schema.h)
++
++Implementation: `MULIB_IMPL_RECORD_IDL`. The wrapper invokes the native WIT record grammar in mulib-record-idl.h. Existing mulib-wit.h generates record fragments.
++
++See the shared manual for exact grammar, supported assertions, ownership,
++error results, limits, tests, and interoperability boundaries.
++
++<!-- manual-interface -->
++## Public header reference
++
++<details>
++<summary>Types, constants, and declarations</summary>
++
++```c
++/** @file mulib-wit-schema.h
++ * @brief WIT flat record parser. Define MULIB_IMPL_RECORD_IDL.
++ * See mulib-record-idl.h for ownership, limits and compatibility checks. */
++#ifndef MULIB_WIT_SCHEMA_H
++#define MULIB_WIT_SCHEMA_H
++#include "mulib-record-idl.h"
++static inline int mulib_wit_schema_parse(const char *source,size_t size,
++ mulib_record_schema_t*out,mulib_record_idl_error_t*error){
++ return mulib_record_idl_parse(MULIB_RECORD_WIT,source,size,out,error);
++}
++#endif
++```
++
++</details>
++<!-- /manual-interface -->
+diff --git a/millstone/manual/mulib-xml-schema.md b/millstone/manual/mulib-xml-schema.md
+new file mode 100644
+index 00000000..094230bc
+--- /dev/null
++++ b/millstone/manual/mulib-xml-schema.md
+@@ -0,0 +1,53 @@
++# Native XML schema validation
++
++[Data exchange IDL details](exchange-idl.md) · [Header](../kernels/mulib-xml-schema.h)
++
++Implementation: `MULIB_IMPL_XML_SCHEMA`. Optional libxml2 headers and library; link pkg-config libxml-2.0 flags.
++
++See the shared manual for exact grammar, supported assertions, ownership,
++error results, limits, tests, and interoperability boundaries.
++
++<!-- manual-interface -->
++## Public header reference
++
++<details>
++<summary>Types, constants, and declarations</summary>
++
++```c
++/** @file mulib-xml-schema.h
++ * @brief Optional libxml2 XSD 1.0, Relax NG XML syntax and restricted
++ * Schematron validator. In-memory UTF-8, no DTD/import/include processing.
++ * Define MULIB_IMPL_XML_SCHEMA and compile with libxml2 flags. */
++#ifndef MULIB_XML_SCHEMA_H
++#define MULIB_XML_SCHEMA_H
++#include <stddef.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef enum mulib_xml_schema_kind {
++ MULIB_XML_XSD=1,MULIB_XML_RELAXNG,MULIB_XML_SCHEMATRON
++} mulib_xml_schema_kind_t;
++typedef enum mulib_xml_schema_result {
++ MULIB_XML_SCHEMA_VALID=1,MULIB_XML_SCHEMA_INVALID=0,
++ MULIB_XML_SCHEMA_ERROR=-1,MULIB_XML_SCHEMA_DOCUMENT_ERROR=-2,
++ MULIB_XML_SCHEMA_LIMIT=-3,MULIB_XML_SCHEMA_BACKEND_ERROR=-4
++} mulib_xml_schema_result_t;
++typedef struct mulib_xml_schema mulib_xml_schema_t;
++typedef struct mulib_xml_schema_error {
++ mulib_xml_schema_result_t code;
++ const char *message; /* static string */
++} mulib_xml_schema_error_t;
++/* Compile a standalone schema. No network/filesystem I/O requested. */
++mulib_xml_schema_t *mulib_xml_schema_compile(mulib_xml_schema_kind_t kind,
++ const char *src,size_t length,mulib_xml_schema_error_t *error);
++mulib_xml_schema_result_t mulib_xml_schema_validate(const mulib_xml_schema_t *schema,
++ const char *xml,size_t length,mulib_xml_schema_error_t *error);
++void mulib_xml_schema_destroy(mulib_xml_schema_t *);
++#ifdef __cplusplus
++}
++#endif
++#endif
++```
++
++</details>
++<!-- /manual-interface -->
+diff --git a/millstone/tests/exchange-xmlschema-native-test.c b/millstone/tests/exchange-xmlschema-native-test.c
+new file mode 100644
+index 00000000..4e6241a2
+--- /dev/null
++++ b/millstone/tests/exchange-xmlschema-native-test.c
+@@ -0,0 +1,28 @@
++#define MULIB_IMPL_XML_SCHEMA
++#include "mulib-xml-schema.h"
++#include <assert.h>
++#include <string.h>
++#include <stdio.h>
++static void check(mulib_xml_schema_kind_t k,const char*s,const char *good,const char *bad){
++ mulib_xml_schema_error_t e;
++ mulib_xml_schema_t*p=mulib_xml_schema_compile(k,s,strlen(s),&e);
++ if(!p)fprintf(stderr,"Compilation failed: %s\n",e.message);
++ assert(p);
++ int rc=mulib_xml_schema_validate(p,good,strlen(good),&e); if(rc!=1)fprintf(stderr,"kind %d: %s (%d)\n",k,e.message,rc); assert(rc==MULIB_XML_SCHEMA_VALID);
++ assert(mulib_xml_schema_validate(p,bad,strlen(bad),&e)==MULIB_XML_SCHEMA_INVALID);
++ const char*dtd="<!DOCTYPE x SYSTEM 'file:///etc/passwd'><x/>";
++ assert(mulib_xml_schema_validate(p,dtd,strlen(dtd),&e)==MULIB_XML_SCHEMA_DOCUMENT_ERROR);
++ mulib_xml_schema_destroy(p);
++}
++int main(void){
++ check(MULIB_XML_XSD,"<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema'><xs:element name='x' type='xs:int'/></xs:schema>","<x>42</x>","<x>a</x>");
++ check(MULIB_XML_RELAXNG,"<element xmlns='http://relaxng.org/ns/structure/1.0' name='x'><element name='y'><text/></element></element>","<x><y>42</y></x>","<x/>");
++ check(MULIB_XML_SCHEMATRON,"<schema xmlns='http://purl.oclc.org/dsdl/schematron'><pattern id='p'><rule context='x'><assert test='@a'>attribute a required</assert></rule></pattern></schema>","<x a='ok'/>","<x/>");
++ const char *external="<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema'><xs:include schemaLocation='file:///etc/passwd'/></xs:schema>";
++ assert(!mulib_xml_schema_compile(MULIB_XML_XSD,external,strlen(external),NULL));
++ const char*ng="<externalRef xmlns='http://relaxng.org/ns/structure/1.0' href='file:///etc/passwd'/>";
++ assert(!mulib_xml_schema_compile(MULIB_XML_RELAXNG,ng,strlen(ng),NULL));
++ const char*sc="<schema xmlns='http://purl.oclc.org/dsdl/schematron'><phase id='p'/></schema>";
++ assert(!mulib_xml_schema_compile(MULIB_XML_SCHEMATRON,sc,strlen(sc),NULL));
++ puts("XSD, Relax NG, Schematron: 12 cases");
++}
+diff --git a/millstone/tests/test-exchange-idl-fuzz.c b/millstone/tests/test-exchange-idl-fuzz.c
+new file mode 100644
+index 00000000..252c1276
+--- /dev/null
++++ b/millstone/tests/test-exchange-idl-fuzz.c
+@@ -0,0 +1,22 @@
++#define MULIB_IMPL_RECORD_IDL
++#include "mulib-record-idl.h"
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++int main(void){
++ static mulib_record_schema_t s,b;
++ const char*cases[]={"syntax=\"proto3\"; message X { int32 x=1; reserved 2,3 to max; }",
++ "struct X { 1: required i32 x, 2: optional list<string> names }",
++ "Mod DEFINITIONS ::= BEGIN X ::= SEQUENCE { a INTEGER, b UTF8String OPTIONAL } END",
++ "record x { a: option<list<string>>, b: u32 }",
++ "x = { a: tstr, ? b: uint }"};
++ unsigned state=12345;
++ for(unsigned i=0;i<5000;i++){
++   unsigned dialect=i%5;char p[256];size_t n=strlen(cases[dialect]);memcpy(p,cases[dialect],n);
++   state=state*1664525u+1013904223u;p[state%n]=(char)(state>>24);
++   state=state*1664525u+1013904223u;p[state%n]=(char)(state>>24);
++   b=s;
++   int ok=mulib_record_idl_parse((mulib_record_idl_dialect_t)(dialect+1),p,n,&s,NULL);
++   if(ok)assert(mulib_record_schema_check(&s));else assert(!memcmp(&s,&b,sizeof(s)));
++ }puts("5000 mutated IDL parser calls");
++}
+diff --git a/millstone/tests/test-exchange-idl-json-schema.c b/millstone/tests/test-exchange-idl-json-schema.c
+new file mode 100644
+index 00000000..5678248b
+--- /dev/null
++++ b/millstone/tests/test-exchange-idl-json-schema.c
+@@ -0,0 +1,48 @@
++#define MULIB_IMPL_ARENA
++#define MULIB_IMPL_PARSEC
++#define MULIB_IMPL_STRBUF
++#define MULIB_IMPL_UTF8
++#define MULIB_IMPL_JSON
++#define MULIB_IMPL_JSON_SCHEMA
++#include "mulib-json-schema.h"
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++static void check(const char *schema,const char *data,int expect) {
++ mulib_json_t *s=mulib_json_parse(schema,strlen(schema),NULL),*v=mulib_json_parse(data,strlen(data),NULL);
++ assert(s&&v);
++ mulib_jschema_error_t e;
++ int got=mulib_jschema_validate(s,v,NULL,&e);
++ if(got!=expect)fprintf(stderr,"expected %d got %d (%s): %s %s\n",expect,got,e.keyword,schema,data);
++ assert(got==expect);
++ mulib_json_destroy(s);mulib_json_destroy(v);
++}
++int main(void){
++ check("{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"integer\",\"minimum\":0}},\"required\":[\"x\"],\"additionalProperties\":false}","{\"x\":42}",1);
++ check("{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"integer\"}},\"required\":[\"x\"],\"additionalProperties\":false}","{\"x\":1.5}",0);
++ check("{\"properties\":{\"x\":true},\"additionalProperties\":false}","{\"extra\":1}",0);
++ check("{\"required\":[\"x\"]}","{}",0);
++ check("{\"anyOf\":[true,{\"unsupported\":true}]}","{}",-1);
++ check("{\"type\":[\"boolean\",\"null\"]}","null",1);
++ check("{\"type\":[\"string\",\"string\"]}","null",-1);
++ check("{\"$defs\":{\"i\":{\"type\":\"integer\"}},\"items\":{\"$ref\":\"#/$defs/i\"}}","[2,3]",1);
++ check("{\"$ref\":\"#/default\",\"default\":{}}","{}",-1);
++ check("{\"$ref\":\"#\"}","{}",-2);
++ check("{\"const\":{\"x\":2,\"y\":3}}","{\"y\":3,\"x\":2}",1);
++ check("{\"uniqueItems\":true}","[{\"a\":2},{\"a\":2}]",0);
++ check("{\"prefixItems\":[{\"type\":\"number\"}],\"items\":false}","[1,2]",0);
++ check("{\"contains\":{\"type\":\"number\"},\"minContains\":2}","[3,null,4]",1);
++ check("{\"dependentRequired\":{\"foo\":[\"bar\"]}}","{\"foo\":null}",0);
++ check("{\"propertyNames\":{\"minLength\":2}}","{\"a\":1}",0);
++ check("{\"minLength\":1,\"maxLength\":1}","\"é\"",1);
++ check("{\"if\":{\"const\":1},\"then\":false,\"else\":true}","1",0);
++ check("{\"oneOf\":[{},{}]}","1",0);
++ check("{\"not\":false}","1",1);
++ check("{\"minimum\":3,\"exclusiveMaximum\":5}","5",0);
++ check("{\"minItems\":-1}","[]",-1);
++ check("{\"$schema\":\"http://json-schema.org/draft-07/schema#\"}","[]",-1);
++ check("{\"multipleOf\":3}","9",1);
++ check("{\"multipleOf\":3}","10",0);
++ check("{\"multipleOf\":0.1}","0.2",-1);
++ puts("JSON Schema: 26 cases");
++}
+diff --git a/millstone/tests/test-exchange-idl-record-schemas.c b/millstone/tests/test-exchange-idl-record-schemas.c
+new file mode 100644
+index 00000000..c3069843
+--- /dev/null
++++ b/millstone/tests/test-exchange-idl-record-schemas.c
+@@ -0,0 +1,95 @@
++#define MULIB_IMPL_ARENA
++#define MULIB_IMPL_PARSEC
++#define MULIB_IMPL_STRBUF
++#define MULIB_IMPL_UTF8
++#define MULIB_IMPL_JSON
++#define MULIB_IMPL_RECORD_IDL
++#define MULIB_IMPL_CDDL
++#define MULIB_IMPL_AVRO_SCHEMA
++#include "mulib-proto3-schema.h"
++#include "mulib-thrift-idl.h"
++#include "mulib-asn1-schema.h"
++#include "mulib-wit-schema.h"
++#include "mulib-cddl.h"
++#include "mulib-avro-schema.h"
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++static mulib_record_schema_t a,b,saved;
++static void check(mulib_record_idl_dialect_t d,const char*s,int ok,mulib_record_schema_t*out){
++ mulib_record_idl_error_t e;
++ saved=*out;
++ int rc=mulib_record_idl_parse(d,s,strlen(s),out,&e);
++ if(rc!=ok)fprintf(stderr,"dialect %d expected %d got %d: %s (%s)\n",d,ok,rc,s,e.message?e.message:"none");
++ assert(rc==ok);
++ if(!ok)assert(!memcmp(out,&saved,sizeof(saved)));
++}
++static void avro(const char*s,int ok,mulib_record_schema_t*out){
++ saved=*out;assert(mulib_avro_schema_parse(s,strlen(s),out,NULL)==ok);
++ if(!ok)assert(!memcmp(out,&saved,sizeof(saved)));
++}
++static void cddl(const char*s,int expected){
++ mulib_json_t*v=mulib_json_parse(s,strlen(s),NULL);assert(v);
++ assert(mulib_cddl_validate_json(&a,v)==expected);mulib_json_destroy(v);
++}
++int main(void){
++ check(MULIB_RECORD_PROTO3,"syntax = \"proto3\"; package test.foo; message X { int32 x = 1; optional string y = 2; repeated fixed64 z=3; reserved 4 to 7, 9; reserved \"gone\"; }",1,&a);
++ assert(a.field_count==3&&a.reserved_count==3&&a.fields[2].flags==MULIB_RECORD_REPEATED);
++ assert(!strcmp(a.scope,"test.foo"));
++ check(MULIB_RECORD_PROTO3,"syntax=\"proto3\"; package test.foo; message X { int32 x = 1; optional string y = 2; repeated fixed64 z=3; string new_field=10; }",1,&b);
++ assert(mulib_record_schema_compatible(&a,&b,0,NULL)==MULIB_RECORD_COMPATIBLE);
++ check(MULIB_RECORD_PROTO3,"syntax=\"proto3\"; package test.foo; message X { int32 x = 1; optional string y = 2; repeated fixed64 z=3; string new_field=4; }",1,&b);
++ assert(mulib_record_schema_compatible(&a,&b,0,NULL)==MULIB_RECORD_REUSED_NUMBER);
++ check(MULIB_RECORD_PROTO3,"syntax=\"proto3\"; package test.foo; message X { int32 x = 1; optional string y = 2; reserved 3; }",1,&b);
++ assert(mulib_record_schema_compatible(&a,&b,3,NULL)==MULIB_RECORD_COMPATIBLE);
++ check(MULIB_RECORD_PROTO3,"syntax=\"proto3\"; package test.foo; message X { int32 x = 1; optional string y = 2; }",1,&b);
++ assert(mulib_record_schema_compatible(&a,&b,3,NULL)==MULIB_RECORD_REMOVED_FIELD);
++ check(MULIB_RECORD_PROTO3,"syntax=\"proto3\"; message X { int32 x=1; int32 y=1; }",0,&a);
++ check(MULIB_RECORD_PROTO3,"syntax=\"proto3\"; message X { int32 x=19000; }",0,&a);
++ check(MULIB_RECORD_PROTO3,"syntax=\"proto3\"; message X { int32 x=1; reserved 1 to 5; }",0,&a);
++ check(MULIB_RECORD_PROTO3,"syntax=\"proto3\"; message X { int32 x=1; reserved \"x\"; }",0,&a);
++ check(MULIB_RECORD_PROTO3,"syntax=\"proto3\"; message X { Foo x=1; }",0,&a);
++ check(MULIB_RECORD_PROTO3,"syntax=\"proto3\"; message X { int32 x=536870912; }",0,&a);
++ check(MULIB_RECORD_PROTO3,"syntax=\"proto3\"; message X { int32 x=1 [packed=false]; }",0,&a);
++ check(MULIB_RECORD_PROTO3,"syntax=\"proto3\"; message X {} /*",0,&a);
++ check(MULIB_RECORD_THRIFT,"struct Event { 1: required i32 id; 2: optional list<string> names }",1,&a);
++ assert(a.fields[1].number==2&&a.fields[1].flags==(MULIB_RECORD_OPTIONAL|MULIB_RECORD_REPEATED));
++ check(MULIB_RECORD_THRIFT,"struct Event { 1: required i32 id; 2: optional list<string> names, 3: required string extra }",1,&b);
++ assert(mulib_record_schema_compatible(&a,&b,0,NULL)==MULIB_RECORD_REQUIRED_ADDITION);
++ check(MULIB_RECORD_THRIFT,"struct Event { 0: required i32 id }",0,&a);
++ check(MULIB_RECORD_THRIFT,"struct Event { 1: i32 id }",0,&a);
++ check(MULIB_RECORD_ASN1,"Example DEFINITIONS ::= BEGIN Person ::= SEQUENCE { age INTEGER, name UTF8String OPTIONAL, payload OCTET STRING } END",1,&a);
++ assert(!strcmp(a.fields[2].type,"OCTET STRING"));
++ check(MULIB_RECORD_ASN1,"Example DEFINITIONS ::= BEGIN Person ::= SEQUENCE { name UTF8String OPTIONAL, age INTEGER, payload OCTET STRING } END",1,&b);
++ assert(mulib_record_schema_compatible(&a,&b,0,NULL)==MULIB_RECORD_ORDER_CHANGED);
++ check(MULIB_RECORD_ASN1,"Example DEFINITIONS ::= BEGIN Person ::= SEQUENCE { age INTEGER (0..5) } END",0,&a);
++ check(MULIB_RECORD_ASN1,"Example DEFINITIONS ::= BEGIN Person ::= SEQUENCE { age INTEGER OPTIONAL, height INTEGER } END",0,&a);
++ check(MULIB_RECORD_WIT,"record string { value: u32 }",0,&a);
++ check(MULIB_RECORD_WIT,"record %string { %option: u32 }",1,&a);
++ check(MULIB_RECORD_WIT,"record thing { value: %string }",0,&a);
++ check(MULIB_RECORD_WIT,"record thing { value: u32, parts: option<list<string>>, }",1,&a);
++ assert(a.fields[1].flags==(MULIB_RECORD_REQUIRED|MULIB_RECORD_NULLABLE|MULIB_RECORD_REPEATED));
++ check(MULIB_RECORD_WIT,"record thing { value: u32, parts: list<option<string>>, }",0,&a);
++ check(MULIB_RECORD_CDDL,"thing = { x: uint, ? name: tstr, nothing: nil }",1,&a);
++ cddl("{\"x\":42,\"nothing\":null}",1);
++ cddl("{\"x\":-1,\"nothing\":null}",0);
++ cddl("{\"x\":1,\"nothing\":null,\"extra\":2}",0);
++ cddl("{\"x\":1,\"name\":false,\"nothing\":null}",0);
++ cddl("{\"x\":9007199254740992,\"nothing\":null}",-1);
++ check(MULIB_RECORD_CDDL,"thing = { payload: bstr }",1,&a);
++ cddl("{}",-1);
++ check(MULIB_RECORD_CDDL,"thing = { payload: tstr / int }",0,&a);
++ avro("{\"type\":\"record\",\"name\":\"com.acme.X\",\"fields\":[{\"name\":\"x\",\"type\":\"int\"}]}",1,&a);
++ assert(!strcmp(a.name,"X")&&!strcmp(a.scope,"com.acme"));
++ avro("{\"type\":\"record\",\"name\":\"X\",\"namespace\":\"com.acme\",\"fields\":[{\"name\":\"x\",\"type\":\"long\"},{\"name\":\"new\",\"type\":[\"null\",\"string\"],\"default\":null}]}",1,&b);
++ assert(mulib_avro_schema_resolve(&a,&b,NULL)==MULIB_RECORD_COMPATIBLE);
++ assert(!strcmp(b.fields[1].default_value,"null"));
++ avro("{\"type\":\"record\",\"name\":\"com.acme.X\",\"fields\":[{\"name\":\"x\",\"type\":\"int\"},{\"name\":\"new\",\"type\":\"string\"}]}",1,&b);
++ assert(mulib_avro_schema_resolve(&a,&b,NULL)==MULIB_RECORD_REQUIRED_ADDITION);
++ avro("{\"type\":\"record\",\"name\":\"X\",\"fields\":[{\"name\":\"x\",\"type\":\"int\",\"default\":2147483648}]}",0,&a);
++ avro("{\"type\":\"record\",\"name\":\"X\",\"fields\":[{\"name\":\"x\",\"type\":\"long\",\"default\":9007199254740993}]}",0,&a);
++ avro("{\"type\":\"record\",\"name\":\"X\",\"fields\":[{\"name\":\"x\",\"type\":{\"type\":\"long\",\"logicalType\":\"timestamp-millis\"}}]}",0,&a);
++ avro("{\"type\":\"record\",\"name\":\"X\",\"fields\":[{\"name\":\"x\",\"type\":{\"type\":\"array\",\"items\":\"double\"},\"default\":[1.25,3]}]}",1,&a);
++ avro("{\"type\":\"record\",\"name\":\"X\",\"fields\":[{\"name\":\"x\",\"type\":{\"type\":\"array\",\"items\":\"double\"},\"default\":[false]}]}",0,&a);
++ puts("Proto3, ASN.1, Thrift, WIT, CDDL and Avro records: passed");
++}
+-- 
+2.56.1
+

@@ -36,6 +36,9 @@ typedef struct mulib_parquet_page
   unsigned type, encoding;
   size_t uncompressed_size, num_values;
   int has_crc;
+  /* DATA_PAGE_V2 only. The level streams precede the value bytes. */
+  size_t num_nulls, num_rows, definition_level_bytes, repetition_level_bytes;
+  int values_compressed;
 } mulib_parquet_page_t;
 typedef struct mulib_parquet_plain
 {
@@ -61,7 +64,8 @@ int mulib_parquet_path_at (const mulib_parquet_column_t *, size_t index,
  * 1 next page, 0 exact end, -1 malformed/limited. */
 int mulib_parquet_next_page (const mulib_parquet_t *, const mulib_parquet_column_t *,
                              size_t max_values, size_t *cursor, mulib_parquet_page_t *out);
-/** Open uncompressed PLAIN DATA_PAGE v1 in a required non-repeated column.
+/** Open a PLAIN DATA_PAGE v1 or v2 with uncompressed values in a required
+ * non-repeated column.
  * max_definition_level/max_repetition_level are obtained from the caller's
  * schema analysis and must be 0. Physical type is from column metadata.
  * fixed_bytes required only for FIXED_LEN_BYTE_ARRAY. */
@@ -365,6 +369,21 @@ mulib_parquet_next_page (const mulib_parquet_t *file, const mulib_parquet_column
           || !mulib_pq_nonneg_ (f[1], 5, &vals)
           || !mulib_pq_nonneg_ (f[type == 3 ? 4 : 2], 5, &encoding)) return -1;
       page.num_values = (size_t)vals; page.encoding = (unsigned)encoding;
+      if (type == 3)
+        {
+          uint64_t nulls, rows, def, rep;
+          if (!mulib_pq_nonneg_ (f[2], 5, &nulls) || nulls > vals
+              || !mulib_pq_nonneg_ (f[3], 5, &rows)
+              || !mulib_pq_nonneg_ (f[5], 5, &def)
+              || !mulib_pq_nonneg_ (f[6], 5, &rep)
+              || def + rep > compressed || def + rep > unc
+              || (f[7].type && f[7].type != 1 && f[7].type != 2)) return -1;
+          page.num_nulls = (size_t)nulls; page.num_rows = (size_t)rows;
+          page.definition_level_bytes = (size_t)def;
+          page.repetition_level_bytes = (size_t)rep;
+          page.values_compressed = col->codec != 0 && f[7].type != 2;
+          if (!page.values_compressed && compressed != unc) return -1;
+        }
     }
   *cursor = c.pos + page.payload.size; *out = page;
   return 1;
@@ -376,8 +395,14 @@ mulib_parquet_plain_open (const mulib_parquet_page_t *p, const mulib_parquet_col
 {
   mulib_parquet_plain_t r;
   size_t want;
-  if (!p || !col || !out || def || rep || col->codec || p->type || p->encoding
+  if (!p || !col || !out || def || rep || p->encoding
       || p->payload.size != p->uncompressed_size || p->num_values > max_values) return 0;
+  if (p->type == 3)
+    {
+      if (p->values_compressed || p->num_nulls || p->num_rows != p->num_values
+          || p->definition_level_bytes || p->repetition_level_bytes) return 0;
+    }
+  else if (p->type || col->codec) return 0;
   r.type = col->type; r.value_count = p->num_values; r.data = p->payload; r.fixed_bytes = 0;
   switch (r.type)
     {

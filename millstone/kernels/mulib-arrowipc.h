@@ -54,8 +54,8 @@ int mulib_arrowipc_file_message (const mulib_arrowipc_file_t *, int dictionary,
                                  size_t index, mulib_arrowipc_message_t *out);
 /** Schema field count; return 1 success, 0 malformed. */
 int mulib_arrowipc_schema_count (const mulib_flatbuffers_table_t *schema, size_t *count);
-/** Flat non-dictionary primitive field only: int, float, bool, binary, utf8,
- * large binary/utf8. No nested type, extensions, or other logical type. */
+/** Flat non-dictionary primitive field only: null, int, float, bool, binary,
+ * utf8, fixed-size binary, large binary/utf8. No nested or extension types. */
 int mulib_arrowipc_schema_field (const mulib_flatbuffers_table_t *schema, size_t index,
                                  mulib_arrowipc_field_t *out);
 /** Validate record layout and access one column in an uncompressed,
@@ -67,9 +67,11 @@ int mulib_arrowipc_column (const mulib_flatbuffers_table_t *schema,
                            size_t max_fields, size_t max_rows,
                            mulib_arrowipc_column_t *out);
 /** Read numeric raw bits or boolean. Returns 1 value, 0 null, -1 bad index
- * or wrong type. Integer sign interpretation and FP decoding left to caller. */
+ * or wrong type. Null-type columns return 0 for in-range rows.
+ * Integer sign interpretation and FP decoding left to caller. */
 int mulib_arrowipc_value_bits (const mulib_arrowipc_column_t *, size_t row, uint64_t *bits);
-/** Read binary or UTF8 cell, borrowed. 1 value, 0 null, -1 invalid. */
+/** Read binary (including fixed-size) or UTF8 cell, borrowed.
+ * 1 value, 0 null, -1 invalid. Null-type columns return 0 for in-range rows. */
 int mulib_arrowipc_value_bytes (const mulib_arrowipc_column_t *, size_t row,
                                 mulib_binfile_t *out);
 #ifdef __cplusplus
@@ -294,6 +296,7 @@ mulib_arrowipc_schema_field (const mulib_flatbuffers_table_t *schema, size_t i,
   f.kind = (unsigned)raw;
   switch (f.kind)
     {
+    case 1: break;
     case 2:
       if (!mulib_arrowipc_scalar_ (&kind, 0, 4, 0, &raw)
           || (raw != 8 && raw != 16 && raw != 32 && raw != 64)) return 0;
@@ -305,6 +308,10 @@ mulib_arrowipc_schema_field (const mulib_flatbuffers_table_t *schema, size_t i,
       f.bit_width = 16u << raw; break;
     case 4: case 5: f.bit_width = 32; break;
     case 6: f.bit_width = 1; break;
+    case 15:
+      if (!mulib_arrowipc_scalar_ (&kind, 0, 4, 0, &raw)
+          || raw > INT32_MAX || raw > UINT_MAX / 8) return 0;
+      f.bit_width = (unsigned)raw * 8; break;
     case 19: case 20: f.bit_width = 64; break;
     default: return 0;
     }
@@ -333,7 +340,7 @@ static int
 mulib_arrowipc_col_validate_ (const mulib_arrowipc_column_t *c)
 {
   size_t bitmap = c->length / 8 + (c->length % 8 != 0), n, nulls = 0;
-  if (c->validity.size != bitmap && (c->validity.size || c->null_count)) return 0;
+  if (c->validity.size < bitmap && (c->validity.size || c->null_count)) return 0;
   if (c->validity.size)
     {
       for (size_t i = 0; i < c->length; ++i)
@@ -344,8 +351,11 @@ mulib_arrowipc_col_validate_ (const mulib_arrowipc_column_t *c)
     {
       size_t count, prev = 0;
       unsigned w = c->field.bit_width / 8;
+      /* Writers can retain the original offsets buffer on an empty slice.
+         No offsets or data bytes are needed to access zero rows. */
+      if (!c->length) return 1;
       if (!mulib_ct_add_ (c->length, 1, &count)
-          || !mulib_ct_mul_ (count, w, &n) || n != c->offsets.size) return 0;
+          || !mulib_ct_mul_ (count, w, &n) || n > c->offsets.size) return 0;
       for (size_t i = 0; i < count; ++i)
         {
           uint64_t raw = mulib_ct_load_ (c->offsets.data + i * w, w, c->field.big_endian);
@@ -355,10 +365,10 @@ mulib_arrowipc_col_validate_ (const mulib_arrowipc_column_t *c)
               && !mulib_utf8_validate (c->data.data + prev, (size_t)raw - prev)) return 0;
           prev = (size_t)raw;
         }
-      return prev == c->data.size;
+      return 1;
     }
-  if (c->field.kind == 6) return c->data.size == bitmap;
-  return mulib_ct_mul_ (c->length, c->field.bit_width / 8, &n) && n == c->data.size;
+  if (c->field.kind == 6) return c->data.size >= bitmap;
+  return mulib_ct_mul_ (c->length, c->field.bit_width / 8, &n) && n <= c->data.size;
 }
 int
 mulib_arrowipc_column (const mulib_flatbuffers_table_t *schema,
@@ -385,11 +395,18 @@ mulib_arrowipc_column (const mulib_flatbuffers_table_t *schema,
       if (len != rows || nulls > len || !mulib_arrowipc_schema_field (schema, i, &c.field)
           || (!c.field.nullable && nulls)) return 0;
       c.length = (size_t)len; c.null_count = (size_t)nulls;
-      if (b >= buffers || !mulib_arrowipc_buffer_ (m, bpos, b++, &c.validity, &end)) return 0;
-      if (mulib_arrowipc_binary_ (c.field.kind)
-          && (b >= buffers || !mulib_arrowipc_buffer_ (m, bpos, b++, &c.offsets, &end))) return 0;
-      if (b >= buffers || !mulib_arrowipc_buffer_ (m, bpos, b++, &c.data, &end)
-          || !mulib_arrowipc_col_validate_ (&c)) return 0;
+      if (c.field.kind == 1)
+        {
+          if (nulls != len) return 0;
+        }
+      else
+        {
+          if (b >= buffers || !mulib_arrowipc_buffer_ (m, bpos, b++, &c.validity, &end)) return 0;
+          if (mulib_arrowipc_binary_ (c.field.kind)
+              && (b >= buffers || !mulib_arrowipc_buffer_ (m, bpos, b++, &c.offsets, &end))) return 0;
+          if (b >= buffers || !mulib_arrowipc_buffer_ (m, bpos, b++, &c.data, &end)
+              || !mulib_arrowipc_col_validate_ (&c)) return 0;
+        }
       if (i == index) result = c;
     }
   if (b != buffers) return 0;
@@ -400,8 +417,9 @@ int
 mulib_arrowipc_value_bits (const mulib_arrowipc_column_t *c, size_t row, uint64_t *bits)
 {
   unsigned w;
-  if (!c || !bits || row >= c->length || (c->field.kind != 2 && c->field.kind != 3 && c->field.kind != 6))
-    return -1;
+  if (!c || !bits || row >= c->length) return -1;
+  if (c->field.kind == 1) return 0;
+  if (c->field.kind != 2 && c->field.kind != 3 && c->field.kind != 6) return -1;
   if (!mulib_arrowipc_valid_ (c, row)) return 0;
   if (c->field.kind == 6) *bits = (c->data.data[row / 8] >> (row % 8)) & 1;
   else { w = c->field.bit_width / 8; *bits = mulib_ct_load_ (c->data.data + row * w, w, c->field.big_endian); }
@@ -412,9 +430,13 @@ mulib_arrowipc_value_bytes (const mulib_arrowipc_column_t *c, size_t row, mulib_
 {
   unsigned w;
   size_t lo, hi;
-  if (!c || !out || row >= c->length || !mulib_arrowipc_binary_ (c->field.kind)) return -1;
+  if (!c || !out || row >= c->length) return -1;
+  if (c->field.kind == 1) return 0;
+  if (c->field.kind != 15 && !mulib_arrowipc_binary_ (c->field.kind)) return -1;
   if (!mulib_arrowipc_valid_ (c, row)) return 0;
   w = c->field.bit_width / 8;
+  if (c->field.kind == 15)
+    { out->data = c->data.data + row * w; out->size = w; return 1; }
   lo = (size_t)mulib_ct_load_ (c->offsets.data + row * w, w, c->field.big_endian);
   hi = (size_t)mulib_ct_load_ (c->offsets.data + (row + 1) * w, w, c->field.big_endian);
   out->data = c->data.data + lo; out->size = hi - lo;

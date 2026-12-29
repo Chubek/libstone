@@ -1,0 +1,4098 @@
+From f788453ab4902f58abf2983d65976d7a263497b1 Mon Sep 17 00:00:00 2001
+From: Libstone Contributor <libstone-contributor@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 20:08:28 +0200
+Subject: [PATCH 5/9] Add native schema-free binary exchange formats and wire
+ primitives
+
+---
+ millstone/kernels/mulib-bare.h                | 121 ++++++
+ millstone/kernels/mulib-bencode.h             | 166 ++++++++
+ millstone/kernels/mulib-binary-item.h         | 138 ++++++
+ millstone/kernels/mulib-binn.h                | 297 +++++++++++++
+ millstone/kernels/mulib-bjdata.h              |  52 +++
+ millstone/kernels/mulib-bson-native.h         | 244 +++++++++++
+ millstone/kernels/mulib-cbor-native.h         | 227 ++++++++++
+ millstone/kernels/mulib-flexbuffers.h         | 403 ++++++++++++++++++
+ millstone/kernels/mulib-ion-binary.h          | 331 ++++++++++++++
+ millstone/kernels/mulib-messagepack-native.h  | 276 ++++++++++++
+ millstone/kernels/mulib-rlp.h                 | 131 ++++++
+ millstone/kernels/mulib-smile.h               | 304 +++++++++++++
+ millstone/kernels/mulib-ssz.h                 | 130 ++++++
+ millstone/kernels/mulib-ubjson.h              | 323 ++++++++++++++
+ millstone/kernels/mulib-xdr.h                 |  98 +++++
+ millstone/manual/mulib-bare.md                |  11 +
+ millstone/manual/mulib-bencode.md             |  13 +
+ millstone/manual/mulib-binary-item.md         |  11 +
+ millstone/manual/mulib-binn.md                |  13 +
+ millstone/manual/mulib-bjdata.md              |  13 +
+ millstone/manual/mulib-bson-native.md         |  13 +
+ millstone/manual/mulib-cbor-native.md         |  15 +
+ millstone/manual/mulib-flexbuffers.md         |  13 +
+ millstone/manual/mulib-ion-binary.md          |  13 +
+ millstone/manual/mulib-messagepack-native.md  |  13 +
+ millstone/manual/mulib-rlp.md                 |  13 +
+ millstone/manual/mulib-smile.md               |  13 +
+ millstone/manual/mulib-ssz.md                 |  13 +
+ millstone/manual/mulib-ubjson.md              |  13 +
+ millstone/manual/mulib-xdr.md                 |  13 +
+ .../tests/check-binary-exchange-interop.py    | 140 ++++++
+ .../tests/test-exchange-binary-formats.c      | 256 +++++++++++
+ 32 files changed, 3830 insertions(+)
+ create mode 100644 millstone/kernels/mulib-bare.h
+ create mode 100644 millstone/kernels/mulib-bencode.h
+ create mode 100644 millstone/kernels/mulib-binary-item.h
+ create mode 100644 millstone/kernels/mulib-binn.h
+ create mode 100644 millstone/kernels/mulib-bjdata.h
+ create mode 100644 millstone/kernels/mulib-bson-native.h
+ create mode 100644 millstone/kernels/mulib-cbor-native.h
+ create mode 100644 millstone/kernels/mulib-flexbuffers.h
+ create mode 100644 millstone/kernels/mulib-ion-binary.h
+ create mode 100644 millstone/kernels/mulib-messagepack-native.h
+ create mode 100644 millstone/kernels/mulib-rlp.h
+ create mode 100644 millstone/kernels/mulib-smile.h
+ create mode 100644 millstone/kernels/mulib-ssz.h
+ create mode 100644 millstone/kernels/mulib-ubjson.h
+ create mode 100644 millstone/kernels/mulib-xdr.h
+ create mode 100644 millstone/manual/mulib-bare.md
+ create mode 100644 millstone/manual/mulib-bencode.md
+ create mode 100644 millstone/manual/mulib-binary-item.md
+ create mode 100644 millstone/manual/mulib-binn.md
+ create mode 100644 millstone/manual/mulib-bjdata.md
+ create mode 100644 millstone/manual/mulib-bson-native.md
+ create mode 100644 millstone/manual/mulib-cbor-native.md
+ create mode 100644 millstone/manual/mulib-flexbuffers.md
+ create mode 100644 millstone/manual/mulib-ion-binary.md
+ create mode 100644 millstone/manual/mulib-messagepack-native.md
+ create mode 100644 millstone/manual/mulib-rlp.md
+ create mode 100644 millstone/manual/mulib-smile.md
+ create mode 100644 millstone/manual/mulib-ssz.md
+ create mode 100644 millstone/manual/mulib-ubjson.md
+ create mode 100644 millstone/manual/mulib-xdr.md
+ create mode 100644 millstone/tests/check-binary-exchange-interop.py
+ create mode 100644 millstone/tests/test-exchange-binary-formats.c
+
+diff --git a/millstone/kernels/mulib-bare.h b/millstone/kernels/mulib-bare.h
+new file mode 100644
+index 00000000..689934a1
+--- /dev/null
++++ b/millstone/kernels/mulib-bare.h
+@@ -0,0 +1,121 @@
++/** @file mulib-bare.h
++ * @brief BARE schema-directed scalar/wire primitives (draft-devault-bare-15).
++ * Compose records, optional/union tags and counted collections by reading
++ * their schema-specified fields; no schema inference from byte streams.
++ */
++#ifndef MULIB_BARE_H
++#define MULIB_BARE_H
++#include "mulib-binary-item.h"
++static inline int
++mulib_bare_get_uint (mulib_bin_cursor *c, uint64_t *v)
++{
++  if (!c || !v)
++    return 0;
++  mulib_bin_cursor p = *c;
++  uint64_t x = 0;
++  for (unsigned i = 0; i < 10; ++i)
++    {
++      unsigned b;
++      if (!mulib_bin_octet (&p, &b) || (i == 9 && b > 1))
++        return 0;
++      x |= (uint64_t)(b & 127) << (7 * i);
++      if (!(b & 128))
++        {
++          if (i && b == 0)
++            return 0;
++          *v = x;
++          *c = p;
++          return 1;
++        }
++    }
++  return 0;
++}
++static inline int
++mulib_bare_put_uint (mulib_buffer_t *b, uint64_t x)
++{
++  unsigned char out[10];
++  unsigned n = 0;
++  do
++    {
++      out[n++] = (unsigned char)((x & 127) | (x >= 128 ? 128 : 0));
++      x >>= 7;
++    }
++  while (x);
++  return mulib_buffer_append (b, out, n);
++}
++static inline int
++mulib_bare_get_int (mulib_bin_cursor *c, int64_t *v)
++{
++  uint64_t x;
++  if (!v || !mulib_bare_get_uint (c, &x))
++    return 0;
++  *v = (x & 1) ? -1 - (int64_t)(x >> 1) : (int64_t)(x >> 1);
++  return 1;
++}
++static inline int
++mulib_bare_put_int (mulib_buffer_t *b, int64_t x)
++{
++  uint64_t v = x < 0 ? ((uint64_t)(-(x + 1)) * 2 + 1) : (uint64_t)x * 2;
++  return mulib_bare_put_uint (b, v);
++}
++static inline int
++mulib_bare_get_fixed (mulib_bin_cursor *c, unsigned n, uint64_t *bits)
++{
++  return (n == 1 || n == 2 || n == 4 || n == 8)
++         && mulib_bin_uint (c, n, 1, bits);
++}
++static inline int
++mulib_bare_put_fixed (mulib_buffer_t *b, unsigned n, uint64_t bits)
++{
++  return (n == 1 || n == 2 || n == 4 || n == 8)
++         && (n == 8 || bits < (UINT64_C (1) << (n * 8)))
++         && mulib_bin_put_uint (b, bits, n, 1);
++}
++static inline int
++mulib_bare_get_bool (mulib_bin_cursor *c, int *v)
++{
++  if (!c || !v)
++    return 0;
++  mulib_bin_cursor p = *c;
++  unsigned x;
++  if (!mulib_bin_octet (&p, &x) || x > 1)
++    return 0;
++  *v = (int)x;
++  *c = p;
++  return 1;
++}
++static inline int
++mulib_bare_put_bool (mulib_buffer_t *b, int v)
++{
++  return (v == 0 || v == 1) && mulib_bin_put_uint (b, (unsigned)v, 1, 1);
++}
++static inline int
++mulib_bare_get_bytes (mulib_bin_cursor *c, int text, size_t limit,
++                      mulib_bin_slice *s)
++{
++  if (!c || !s)
++    return 0;
++  mulib_bin_cursor p = *c;
++  uint64_t n;
++  mulib_bin_slice x;
++  if (!mulib_bare_get_uint (&p, &n) || n > limit || !mulib_bin_take (&p, n, &x)
++      || (text && !mulib_utf8_validate (x.data, x.length)))
++    return 0;
++  *s = x;
++  *c = p;
++  return 1;
++}
++static inline int
++mulib_bare_put_bytes (mulib_buffer_t *b, int text, const void *p, size_t n)
++{
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  int ok;
++  if ((!p && n)
++      || (text && !mulib_utf8_validate ((const unsigned char *)p, n)))
++    return 0;
++  ok = mulib_bare_put_uint (&tmp, n)
++       && mulib_bin_join (b, tmp.data, tmp.length, p, n);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++#endif
+diff --git a/millstone/kernels/mulib-bencode.h b/millstone/kernels/mulib-bencode.h
+new file mode 100644
+index 00000000..2787c483
+--- /dev/null
++++ b/millstone/kernels/mulib-bencode.h
+@@ -0,0 +1,166 @@
++/** @file mulib-bencode.h
++ * @brief Canonical BitTorrent Bencode reader and composable wire writer.
++ * Integers are held as their arbitrary precision decimal digit slice.
++ * Dictionary keys must be byte strings in unsigned lexicographic order.
++ */
++#ifndef MULIB_BENCODE_H
++#define MULIB_BENCODE_H
++#include "mulib-binary-item.h"
++static inline int
++mulib_bencode_digits_ (mulib_bin_cursor *c, unsigned end, uint64_t *value,
++                       int arbitrary)
++{
++  uint64_t v = 0;
++  size_t start = c->offset;
++  while (mulib_bin_remaining (c))
++    {
++      unsigned b = c->input.data[c->offset];
++      if (b == end)
++        break;
++      if (b < '0' || b > '9')
++        return 0;
++      if (c->offset > start && c->input.data[start] == '0')
++        return 0;
++      if (v > (UINT64_MAX - (b - '0')) / 10)
++        {
++          if (!arbitrary)
++            return 0;
++        }
++      else
++        v = v * 10 + b - '0';
++      ++c->offset;
++    }
++  if (!mulib_bin_remaining (c) || c->offset == start)
++    return 0;
++  ++c->offset;
++  *value = v;
++  return 1;
++}
++static inline int
++mulib_bencode_scan_ (mulib_bin_cursor *c, mulib_bin_item *o, unsigned depth)
++{
++  mulib_bin_item i;
++  memset (&i, 0, sizeof i);
++  size_t start = c->offset, body;
++  unsigned x;
++  uint64_t n;
++  if (depth > MULIB_BIN_MAX_DEPTH || !mulib_bin_octet (c, &x))
++    return 0;
++  if (x == 'i')
++    {
++      body = c->offset;
++      i.kind = MULIB_BIN_UINT;
++      if (mulib_bin_remaining (c) && c->input.data[c->offset] == '-')
++        {
++          ++c->offset;
++          i.kind = MULIB_BIN_NINT;
++          if (mulib_bin_remaining (c) && c->input.data[c->offset] == '0')
++            return 0;
++        }
++      if (!mulib_bencode_digits_ (c, 'e', &n, 1))
++        return 0;
++      i.payload.data = c->input.data + body;
++      i.payload.length = c->offset - body - 1;
++    }
++  else if (x == 'l' || x == 'd')
++    {
++      mulib_bin_slice prev = { NULL, 0 };
++      mulib_bin_item child;
++      i.kind = x == 'l' ? MULIB_BIN_ARRAY : MULIB_BIN_MAP;
++      body = c->offset;
++      while (mulib_bin_remaining (c) && c->input.data[c->offset] != 'e')
++        {
++          if (!mulib_bencode_scan_ (c, &child, depth + 1))
++            return 0;
++          if (x == 'd')
++            {
++              if (child.kind != MULIB_BIN_BYTES
++                  || (prev.data
++                      && mulib_bin_compare (prev, child.payload) >= 0))
++                return 0;
++              prev = child.payload;
++              if (!mulib_bencode_scan_ (c, &child, depth + 1))
++                return 0;
++            }
++          ++i.number;
++        }
++      if (!mulib_bin_remaining (c))
++        return 0;
++      i.payload.data = c->input.data + body;
++      i.payload.length = c->offset - body;
++      ++c->offset;
++    }
++  else
++    {
++      --c->offset;
++      i.kind = MULIB_BIN_BYTES;
++      if (!mulib_bencode_digits_ (c, ':', &n, 0)
++          || !mulib_bin_take (c, n, &i.payload))
++        return 0;
++      i.number = n;
++    }
++  i.encoded.data = c->input.data + start;
++  i.encoded.length = c->offset - start;
++  *o = i;
++  return 1;
++}
++static inline int
++mulib_bencode_next (mulib_bin_cursor *c, mulib_bin_item *i)
++{
++  if (!c || !i)
++    return 0;
++  mulib_bin_cursor p = *c;
++  if (!mulib_bencode_scan_ (&p, i, 0))
++    return 0;
++  *c = p;
++  return 1;
++}
++static inline int
++mulib_bencode_validate (const void *p, size_t n)
++{
++  mulib_bin_cursor c = mulib_bin_cursor_make (p, n);
++  mulib_bin_item i;
++  return mulib_bencode_next (&c, &i) && mulib_bin_exact (c);
++}
++static inline int
++mulib_bencode_put_bytes (mulib_buffer_t *b, const void *p, size_t n)
++{
++  char h[32];
++  int hlen = snprintf (h, sizeof h, "%zu:", n);
++  return hlen > 0 && (size_t)hlen < sizeof h
++         && mulib_bin_join (b, h, (size_t)hlen, p, n);
++}
++static inline int
++mulib_bencode_put_integer (mulib_buffer_t *b, const char *s, size_t n)
++{
++  if (!s || !n)
++    return 0;
++  size_t j = s[0] == '-' ? 1 : 0;
++  if (j == n || (s[j] == '0' && (n - j > 1 || j)))
++    return 0;
++  for (; j < n; ++j)
++    if (s[j] < '0' || s[j] > '9')
++      return 0;
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  int ok = mulib_buffer_append (&tmp, "i", 1)
++           && mulib_buffer_append (&tmp, s, n)
++           && mulib_buffer_append (&tmp, "e", 1)
++           && mulib_buffer_append (b, tmp.data, tmp.length);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++static inline int
++mulib_bencode_put_container (mulib_buffer_t *b, int dict, const void *data,
++                             size_t n)
++{
++  unsigned char start = (unsigned char)(dict ? 'd' : 'l');
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  int ok = mulib_buffer_append (&tmp, &start, 1)
++           && mulib_buffer_append (&tmp, data, n)
++           && mulib_buffer_append (&tmp, "e", 1)
++           && mulib_bencode_validate (tmp.data, tmp.length)
++           && mulib_buffer_append (b, tmp.data, tmp.length);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++#endif
+diff --git a/millstone/kernels/mulib-binary-item.h b/millstone/kernels/mulib-binary-item.h
+new file mode 100644
+index 00000000..06096886
+--- /dev/null
++++ b/millstone/kernels/mulib-binary-item.h
+@@ -0,0 +1,138 @@
++/** @file mulib-binary-item.h
++ * @brief Allocation-free binary exchange cursors, borrowed slices, and item
++ * views. Shared by the native binary codec kernels. A failed operation does
++ * not advance the caller's cursor; all spans borrow immutable input storage.
++ */
++#ifndef MULIB_BINARY_ITEM_H
++#define MULIB_BINARY_ITEM_H
++#include "mulib-buffer.h"
++#include "mulib-utf8.h"
++typedef struct
++{
++  const unsigned char *data;
++  size_t length;
++} mulib_bin_slice;
++typedef struct
++{
++  mulib_bin_slice input;
++  size_t offset;
++} mulib_bin_cursor;
++typedef enum
++{
++  MULIB_BIN_NULL,
++  MULIB_BIN_BOOL,
++  MULIB_BIN_UINT,
++  MULIB_BIN_NINT,
++  MULIB_BIN_FLOAT,
++  MULIB_BIN_TEXT,
++  MULIB_BIN_BYTES,
++  MULIB_BIN_ARRAY,
++  MULIB_BIN_MAP,
++  MULIB_BIN_TAG,
++  MULIB_BIN_EXT,
++  MULIB_BIN_SIMPLE
++} mulib_bin_kind;
++/* NINT is format-specific magnitude (CBOR: -1-u; ordinary signed formats:
++ * two's complement raw bits or absolute magnitude as documented).
++ * For FLOAT, number contains IEEE bits; tag records the bit width.
++ * For containers, number counts children (map pairs); payload holds wire
++ * children.
++ */
++typedef struct
++{
++  mulib_bin_kind kind;
++  uint64_t number, tag;
++  mulib_bin_slice payload, encoded;
++} mulib_bin_item;
++#ifndef MULIB_BIN_MAX_DEPTH
++#define MULIB_BIN_MAX_DEPTH 64u
++#endif
++static inline mulib_bin_cursor
++mulib_bin_cursor_make (const void *p, size_t n)
++{
++  mulib_bin_cursor c = { { (const unsigned char *)p, n }, 0 };
++  return c;
++}
++static inline size_t
++mulib_bin_remaining (const mulib_bin_cursor *c)
++{
++  return c && c->input.data && c->offset <= c->input.length
++             ? c->input.length - c->offset
++             : 0;
++}
++static inline int
++mulib_bin_take (mulib_bin_cursor *c, uint64_t n, mulib_bin_slice *s)
++{
++  if (!c || !s || !c->input.data || c->offset > c->input.length
++      || n > mulib_bin_remaining (c))
++    return 0;
++  s->data = c->input.data + c->offset;
++  s->length = (size_t)n;
++  c->offset += (size_t)n;
++  return 1;
++}
++static inline int
++mulib_bin_octet (mulib_bin_cursor *c, unsigned *out)
++{
++  mulib_bin_slice s;
++  if (!out || !mulib_bin_take (c, 1, &s))
++    return 0;
++  *out = s.data[0];
++  return 1;
++}
++static inline int
++mulib_bin_uint (mulib_bin_cursor *c, unsigned n, int little, uint64_t *out)
++{
++  mulib_bin_slice s;
++  uint64_t v = 0;
++  if (!out || n > 8 || !mulib_bin_take (c, n, &s))
++    return 0;
++  for (unsigned i = 0; i < n; ++i)
++    v = (v << 8) | s.data[little ? n - 1 - i : i];
++  *out = v;
++  return 1;
++}
++static inline int
++mulib_bin_put_uint (mulib_buffer_t *b, uint64_t v, unsigned n, int little)
++{
++  unsigned char bytes[8];
++  if (n > 8)
++    return 0;
++  for (unsigned i = 0; i < n; ++i)
++    bytes[little ? i : n - 1 - i] = (unsigned char)(v >> (i * 8u));
++  return mulib_buffer_append (b, bytes, n);
++}
++static inline int
++mulib_bin_exact (mulib_bin_cursor c)
++{
++  return c.input.data && c.offset == c.input.length;
++}
++/* Appends a header and payload transactionally, including aliased input. */
++static inline int
++mulib_bin_join (mulib_buffer_t *b, const void *h, size_t hn, const void *p,
++                size_t pn)
++{
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  int ok = b && mulib_buffer_append (&tmp, h, hn)
++           && mulib_buffer_append (&tmp, p, pn)
++           && mulib_buffer_append (b, tmp.data, tmp.length);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++static inline int
++mulib_bin_compare (mulib_bin_slice a, mulib_bin_slice b)
++{
++  size_t n = a.length < b.length ? a.length : b.length;
++  int x = n ? memcmp (a.data, b.data, n) : 0;
++  if (x)
++    return x;
++  return (a.length > b.length) - (a.length < b.length);
++}
++static inline uint64_t
++mulib_bin_twos (uint64_t u, unsigned width)
++{
++  if (width < 8 && width && (u & (UINT64_C (1) << (width * 8 - 1))))
++    u |= UINT64_MAX << (width * 8);
++  return u;
++}
++#endif
+diff --git a/millstone/kernels/mulib-binn.h b/millstone/kernels/mulib-binn.h
+new file mode 100644
+index 00000000..9c79f5c0
+--- /dev/null
++++ b/millstone/kernels/mulib-binn.h
+@@ -0,0 +1,297 @@
++/** @file mulib-binn.h
++ * @brief Binn v3 native item views, list/map/object validation, numeric,
++ * text/blob and user-defined scalar storage types. Uses current upstream
++ * compressed signed map key representation rather than obsolete fixed IDs.
++ */
++#ifndef MULIB_BINN_H
++#define MULIB_BINN_H
++#include "mulib-binary-item.h"
++static inline int
++mulib_binn_length_ (mulib_bin_cursor *c, uint64_t *n)
++{
++  unsigned x;
++  uint64_t v;
++  if (!mulib_bin_octet (c, &x))
++    return 0;
++  if (!(x & 128))
++    {
++      *n = x;
++      return 1;
++    }
++  if (!mulib_bin_uint (c, 3, 0, &v))
++    return 0;
++  *n = ((uint64_t)(x & 127) << 24) | v;
++  return 1;
++}
++static inline int
++mulib_binn_put_length_ (mulib_buffer_t *b, uint64_t n)
++{
++  return n <= 127 ? mulib_bin_put_uint (b, n, 1, 0)
++         : n <= INT32_MAX
++             ? mulib_bin_put_uint (b, n | UINT64_C (0x80000000), 4, 0)
++             : 0;
++}
++static inline int
++mulib_binn_get_id (mulib_bin_cursor *c, int32_t *id)
++{
++  if (!c || !id)
++    return 0;
++  mulib_bin_cursor p = *c;
++  unsigned x, w, neg;
++  uint64_t v;
++  if (!mulib_bin_octet (&p, &x))
++    return 0;
++  if (!(x & 128))
++    {
++      neg = x & 64;
++      v = x & 63;
++    }
++  else if (x == 0xe0)
++    {
++      if (!mulib_bin_uint (&p, 4, 0, &v))
++        return 0;
++      *id = v <= INT32_MAX ? (int32_t)v : -1 - (int32_t)(UINT32_MAX - v);
++      *c = p;
++      return 1;
++    }
++  else if (x < 0xe0)
++    {
++      neg = x & 16;
++      w = ((x & 0x60) >> 5) + 1;
++      if (!mulib_bin_uint (&p, w, 0, &v))
++        return 0;
++      v |= (uint64_t)(x & 15) << (w * 8);
++    }
++  else
++    return 0;
++  *id = neg ? -(int32_t)v : (int32_t)v;
++  *c = p;
++  return 1;
++}
++static inline int
++mulib_binn_put_id (mulib_buffer_t *b, int32_t id)
++{
++  uint32_t v = id < 0 ? 0u - (uint32_t)id : (uint32_t)id;
++  unsigned neg = id < 0 ? 1 : 0;
++  unsigned char h[5];
++  unsigned n;
++  if (v <= 63)
++    {
++      h[0] = (unsigned char)((neg << 6) | v);
++      n = 1;
++    }
++  else if (v <= 0xfffffff)
++    {
++      unsigned w = v <= 0xfff ? 1 : v <= 0xfffff ? 2 : 3;
++      h[0] = (unsigned char)(0x80 | ((w - 1) << 5) | (neg << 4)
++                             | (v >> (8 * w)));
++      for (unsigned j = 0; j < w; ++j)
++        h[j + 1] = (unsigned char)(v >> (8 * (w - 1 - j)));
++      n = w + 1;
++    }
++  else
++    {
++      h[0] = 0xe0;
++      for (unsigned j = 0; j < 4; ++j)
++        h[j + 1] = (unsigned char)((uint32_t)id >> (8 * (3 - j)));
++      n = 5;
++    }
++  return mulib_buffer_append (b, h, n);
++}
++static inline int
++mulib_binn_get_key (mulib_bin_cursor *c, mulib_bin_slice *s)
++{
++  if (!c || !s)
++    return 0;
++  mulib_bin_cursor p = *c;
++  unsigned n;
++  mulib_bin_slice x;
++  if (!mulib_bin_octet (&p, &n) || !mulib_bin_take (&p, n, &x)
++      || !mulib_utf8_validate (x.data, x.length))
++    return 0;
++  *s = x;
++  *c = p;
++  return 1;
++}
++static inline int
++mulib_binn_put_key (mulib_buffer_t *b, const void *p, size_t n)
++{
++  unsigned char h = (unsigned char)n;
++  return n <= 255 && (!n || p)
++         && mulib_utf8_validate ((const unsigned char *)p, n)
++         && mulib_bin_join (b, &h, 1, p, n);
++}
++static inline int
++mulib_binn_scan_ (mulib_bin_cursor *c, mulib_bin_item *o, unsigned depth)
++{
++  mulib_bin_item i;
++  memset (&i, 0, sizeof i);
++  size_t start = c->offset, body;
++  unsigned x, t, storage, w;
++  uint64_t n;
++  if (depth > MULIB_BIN_MAX_DEPTH || !mulib_bin_octet (c, &x))
++    return 0;
++  t = x;
++  storage = x >> 5;
++  if (x & 16)
++    {
++      if (!mulib_bin_octet (c, &x))
++        return 0;
++      t = (t << 8) | x;
++    }
++  i.tag = t;
++  i.kind = MULIB_BIN_EXT;
++  if (storage == 0)
++    {
++      if (t == 0)
++        i.kind = MULIB_BIN_NULL;
++      else if (t == 1 || t == 2)
++        {
++          i.kind = MULIB_BIN_BOOL;
++          i.number = t == 1;
++        }
++    }
++  else if (storage <= 4)
++    {
++      w = 1u << (storage - 1);
++      body = c->offset;
++      if (!mulib_bin_uint (c, w, 0, &i.number))
++        return 0;
++      i.payload.data = c->input.data + body;
++      i.payload.length = w;
++      if (!(t & 16) && t <= 0xff)
++        {
++          if ((t & 15) == 0)
++            i.kind = MULIB_BIN_UINT;
++          else if ((t & 15) == 1)
++            {
++              i.number = mulib_bin_twos (i.number, w);
++              i.kind = i.number >> 63 ? MULIB_BIN_NINT : MULIB_BIN_UINT;
++            }
++          else if ((t & 15) == 2 && w >= 4)
++            {
++              i.kind = MULIB_BIN_FLOAT;
++            }
++        }
++    }
++  else if (storage <= 6)
++    {
++      if (!mulib_binn_length_ (c, &n) || !mulib_bin_take (c, n, &i.payload))
++        return 0;
++      i.number = n;
++      if (storage == 5)
++        {
++          if (!mulib_bin_octet (c, &x) || x
++              || !mulib_utf8_validate (i.payload.data, i.payload.length))
++            return 0;
++          i.kind = MULIB_BIN_TEXT;
++        }
++      else
++        i.kind = MULIB_BIN_BYTES;
++    }
++  else
++    {
++      mulib_bin_slice rest, key;
++      mulib_bin_item child;
++      int32_t id;
++      if (t < 0xe0 || t > 0xe2 || !mulib_binn_length_ (c, &n)
++          || n < c->offset - start
++          || !mulib_bin_take (c, n - (c->offset - start), &rest))
++        return 0;
++      mulib_bin_cursor q = mulib_bin_cursor_make (rest.data, rest.length);
++      if (!mulib_binn_length_ (&q, &n) || n > mulib_bin_remaining (&q))
++        return 0;
++      i.number = n;
++      i.kind = t == 0xe0 ? MULIB_BIN_ARRAY : MULIB_BIN_MAP;
++      body = q.offset;
++      while (n--)
++        {
++          if (t == 0xe1 && !mulib_binn_get_id (&q, &id))
++            return 0;
++          if (t == 0xe2 && !mulib_binn_get_key (&q, &key))
++            return 0;
++          if (!mulib_binn_scan_ (&q, &child, depth + 1))
++            return 0;
++        }
++      if (!mulib_bin_exact (q))
++        return 0;
++      i.payload.data = q.input.data + body;
++      i.payload.length = q.offset - body;
++    }
++  i.encoded.data = c->input.data + start;
++  i.encoded.length = c->offset - start;
++  *o = i;
++  return 1;
++}
++static inline int
++mulib_binn_next (mulib_bin_cursor *c, mulib_bin_item *i)
++{
++  if (!c || !i)
++    return 0;
++  mulib_bin_cursor p = *c;
++  if (!mulib_binn_scan_ (&p, i, 0))
++    return 0;
++  *c = p;
++  return 1;
++}
++static inline int
++mulib_binn_validate (const void *p, size_t n)
++{
++  mulib_bin_cursor c = mulib_bin_cursor_make (p, n);
++  mulib_bin_item i;
++  return mulib_binn_next (&c, &i) && mulib_bin_exact (c);
++}
++static inline int
++mulib_binn_put_scalar (mulib_buffer_t *b, unsigned type, const void *data,
++                       size_t n)
++{
++  unsigned char h[2];
++  unsigned hn = 1;
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  if (type > UINT16_MAX || (type > 255 && !(type & 0x1000))
++      || (type <= 255 && (type & 16)))
++    return 0;
++  if (type > 255)
++    {
++      h[0] = (unsigned char)(type >> 8);
++      h[1] = (unsigned char)type;
++      hn = 2;
++    }
++  else
++    h[0] = (unsigned char)type;
++  unsigned st = h[0] >> 5;
++  if (st > 6)
++    return 0;
++  if (st < 5 && n != (st ? 1u << (st - 1) : 0u))
++    return 0;
++  int ok = mulib_buffer_append (&tmp, h, hn)
++           && (st < 5 || mulib_binn_put_length_ (&tmp, n))
++           && mulib_buffer_append (&tmp, data, n)
++           && (st != 5 || mulib_buffer_append (&tmp, "", 1))
++           && mulib_binn_validate (tmp.data, tmp.length)
++           && mulib_buffer_append (b, tmp.data, tmp.length);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++static inline int
++mulib_binn_put_container (mulib_buffer_t *b, unsigned type, uint32_t count,
++                          const void *p, size_t n)
++{
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  size_t cw = count <= 127 ? 1 : 4;
++  if (type < 0xe0 || type > 0xe2 || count > INT32_MAX
++      || n > (size_t)INT32_MAX - 9)
++    return 0;
++  size_t total = n + 1 + 1 + cw;
++  if (total > 127)
++    total += 3;
++  int ok = mulib_bin_put_uint (&tmp, type, 1, 0)
++           && mulib_binn_put_length_ (&tmp, total)
++           && mulib_binn_put_length_ (&tmp, count)
++           && mulib_buffer_append (&tmp, p, n)
++           && mulib_binn_validate (tmp.data, tmp.length)
++           && mulib_buffer_append (b, tmp.data, tmp.length);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++#endif
+diff --git a/millstone/kernels/mulib-bjdata.h b/millstone/kernels/mulib-bjdata.h
+new file mode 100644
+index 00000000..ff404199
+--- /dev/null
++++ b/millstone/kernels/mulib-bjdata.h
+@@ -0,0 +1,52 @@
++/** @file mulib-bjdata.h
++ * @brief Binary JData little-endian flat values and optimized 1-D containers.
++ * Uses UBJSON grammar with BJData unsigned/half/byte extensions. ND arrays
++ * and columnar table extensions are deliberately rejected by this profile.
++ */
++#ifndef MULIB_BJDATA_H
++#define MULIB_BJDATA_H
++#include "mulib-ubjson.h"
++static inline int
++mulib_bjdata_next (mulib_bin_cursor *c, mulib_bin_item *i)
++{
++  if (!c || !i)
++    return 0;
++  mulib_bin_cursor p = *c;
++  if (!mulib_ubjson_scan_ (&p, i, 0, 1, 0))
++    return 0;
++  *c = p;
++  return 1;
++}
++static inline int
++mulib_bjdata_validate (const void *p, size_t n)
++{
++  mulib_bin_cursor c = mulib_bin_cursor_make (p, n);
++  mulib_bin_item i;
++  if (!mulib_bjdata_next (&c, &i))
++    return 0;
++  while (mulib_bin_remaining (&c) && c.input.data[c.offset] == 'N')
++    ++c.offset;
++  return mulib_bin_exact (c);
++}
++static inline int
++mulib_bjdata_put_bits (mulib_buffer_t *b, unsigned marker, uint64_t bits)
++{
++  return mulib_ubjson_put_bits_ (b, marker, 1, bits);
++}
++static inline int
++mulib_bjdata_put_int (mulib_buffer_t *b, int64_t v)
++{
++  return mulib_ubjson_put_int_ (b, 1, v);
++}
++static inline int
++mulib_bjdata_put_text (mulib_buffer_t *b, int key, const void *p, size_t n)
++{
++  return mulib_ubjson_put_text_ (b, 1, key, p, n);
++}
++static inline int
++mulib_bjdata_put_container (mulib_buffer_t *b, int object, unsigned type,
++                            uint64_t count, const void *p, size_t n)
++{
++  return mulib_ubjson_put_container_ (b, 1, object, type, count, p, n);
++}
++#endif
+diff --git a/millstone/kernels/mulib-bson-native.h b/millstone/kernels/mulib-bson-native.h
+new file mode 100644
+index 00000000..e0ef365a
+--- /dev/null
++++ b/millstone/kernels/mulib-bson-native.h
+@@ -0,0 +1,244 @@
++/** @file mulib-bson-native.h
++ * @brief BSON native element views and document composition. Handles all
++ * BSON 1.1 wire element kinds, including separate binary subtype, decimal128,
++ * ObjectId, timestamps, regular expressions, code and deprecated types.
++ * Structural validation does not interpret regexes, JavaScript or decimals.
++ */
++#ifndef MULIB_BSON_NATIVE_H
++#define MULIB_BSON_NATIVE_H
++#include "mulib-binary-item.h"
++typedef struct
++{
++  unsigned type;
++  mulib_bin_slice key, value, encoded;
++} mulib_bson_native_element;
++static inline int
++mulib_bson_native_cstr_ (mulib_bin_cursor *c, mulib_bin_slice *s)
++{
++  size_t n = mulib_bin_remaining (c);
++  if (!n)
++    return 0;
++  const unsigned char *p = c->input.data + c->offset,
++                      *z = (const unsigned char *)memchr (p, 0, n);
++  if (!z || !mulib_utf8_validate (p, (size_t)(z - p)))
++    return 0;
++  s->data = p;
++  s->length = (size_t)(z - p);
++  c->offset += s->length + 1;
++  return 1;
++}
++static inline int
++mulib_bson_native_string_ (mulib_bin_cursor *c)
++{
++  uint64_t n;
++  mulib_bin_slice s;
++  return mulib_bin_uint (c, 4, 1, &n) && n > 0 && n <= INT32_MAX
++         && mulib_bin_take (c, n, &s) && s.data[s.length - 1] == 0
++         && mulib_utf8_validate (s.data, s.length - 1);
++}
++static inline int mulib_bson_native_doc_ (mulib_bin_cursor *,
++                                          mulib_bin_slice *, unsigned, int);
++static inline int
++mulib_bson_native_scan_ (mulib_bin_cursor *c, mulib_bson_native_element *e,
++                         unsigned depth)
++{
++  unsigned t;
++  uint64_t n, v;
++  size_t start = c->offset, body;
++  mulib_bin_slice x;
++  if (depth > MULIB_BIN_MAX_DEPTH || !mulib_bin_octet (c, &t)
++      || !mulib_bson_native_cstr_ (c, &e->key))
++    return 0;
++  body = c->offset;
++  switch (t)
++    {
++    case 0x01:
++    case 0x09:
++    case 0x11:
++    case 0x12:
++      if (!mulib_bin_take (c, 8, &x))
++        return 0;
++      break;
++    case 0x10:
++      if (!mulib_bin_take (c, 4, &x))
++        return 0;
++      break;
++    case 0x13:
++      if (!mulib_bin_take (c, 16, &x))
++        return 0;
++      break;
++    case 0x07:
++      if (!mulib_bin_take (c, 12, &x))
++        return 0;
++      break;
++    case 0x02:
++    case 0x0d:
++    case 0x0e:
++      if (!mulib_bson_native_string_ (c))
++        return 0;
++      break;
++    case 0x03:
++    case 0x04:
++      if (!mulib_bson_native_doc_ (c, &x, depth + 1, t == 4))
++        return 0;
++      break;
++    case 0x05:
++      {
++        unsigned subtype;
++        if (!mulib_bin_uint (c, 4, 1, &n) || n > INT32_MAX
++            || !mulib_bin_octet (c, &subtype) || !mulib_bin_take (c, n, &x))
++          return 0;
++        if (subtype == 2)
++          {
++            mulib_bin_cursor q = mulib_bin_cursor_make (x.data, x.length);
++            if (!mulib_bin_uint (&q, 4, 1, &v) || v != n - 4)
++              return 0;
++          }
++        break;
++      }
++    case 0x08:
++      if (!mulib_bin_uint (c, 1, 1, &v) || v > 1)
++        return 0;
++      break;
++    case 0x0b:
++      if (!mulib_bson_native_cstr_ (c, &x) || !mulib_bson_native_cstr_ (c, &x))
++        return 0;
++      break;
++    case 0x0c:
++      if (!mulib_bson_native_string_ (c) || !mulib_bin_take (c, 12, &x))
++        return 0;
++      break;
++    case 0x0f:
++      {
++        mulib_bin_cursor q;
++        if (!mulib_bin_uint (c, 4, 1, &n) || n < 14 || n > INT32_MAX
++            || !mulib_bin_take (c, n - 4, &x))
++          return 0;
++        q = mulib_bin_cursor_make (x.data, x.length);
++        if (!mulib_bson_native_string_ (&q)
++            || !mulib_bson_native_doc_ (&q, &x, depth + 1, 0)
++            || !mulib_bin_exact (q))
++          return 0;
++        break;
++      }
++    case 0x06:
++    case 0x0a:
++    case 0x7f:
++    case 0xff:
++      break;
++    default:
++      return 0;
++    }
++  e->type = t;
++  e->value.data = c->input.data + body;
++  e->value.length = c->offset - body;
++  e->encoded.data = c->input.data + start;
++  e->encoded.length = c->offset - start;
++  return 1;
++}
++static inline int
++mulib_bson_native_doc_ (mulib_bin_cursor *c, mulib_bin_slice *elements,
++                        unsigned depth, int array)
++{
++  uint64_t n;
++  mulib_bin_slice s;
++  size_t index = 0;
++  if (depth > MULIB_BIN_MAX_DEPTH || !mulib_bin_uint (c, 4, 1, &n) || n < 5
++      || n > INT32_MAX || !mulib_bin_take (c, n - 4, &s)
++      || s.data[s.length - 1])
++    return 0;
++  mulib_bin_cursor p = mulib_bin_cursor_make (s.data, s.length - 1);
++  while (mulib_bin_remaining (&p))
++    {
++      mulib_bson_native_element e;
++      if (!mulib_bson_native_scan_ (&p, &e, depth))
++        return 0;
++      if (array)
++        {
++          char key[32];
++          int k = snprintf (key, sizeof key, "%zu", index++);
++          if (k < 0 || (size_t)k >= sizeof key || (size_t)k != e.key.length
++              || memcmp (key, e.key.data, e.key.length))
++            return 0;
++        }
++    }
++  elements->data = s.data;
++  elements->length = s.length - 1;
++  return 1;
++}
++/* Returns the encoded element sequence (without length/final terminator). */
++static inline int
++mulib_bson_native_document (const void *p, size_t n, mulib_bin_slice *elements)
++{
++  mulib_bin_cursor c = mulib_bin_cursor_make (p, n);
++  mulib_bin_slice s;
++  if (!elements || !mulib_bson_native_doc_ (&c, &s, 0, 0)
++      || !mulib_bin_exact (c))
++    return 0;
++  *elements = s;
++  return 1;
++}
++static inline int
++mulib_bson_native_next (mulib_bin_cursor *c, mulib_bson_native_element *e)
++{
++  if (!c || !e)
++    return 0;
++  mulib_bin_cursor p = *c;
++  mulib_bson_native_element v;
++  if (!mulib_bson_native_scan_ (&p, &v, 0))
++    return 0;
++  *e = v;
++  *c = p;
++  return 1;
++}
++static inline int
++mulib_bson_native_put_element (mulib_buffer_t *b, unsigned t, const char *key,
++                               size_t kn, const void *value, size_t vn)
++{
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  mulib_bin_cursor c;
++  mulib_bson_native_element e;
++  if (t > 255 || (!key && kn) || (kn && memchr (key, 0, kn))
++      || !mulib_utf8_validate ((const unsigned char *)key, kn)
++      || (!value && vn))
++    return 0;
++  int ok = mulib_bin_put_uint (&tmp, t, 1, 0)
++           && mulib_buffer_append (&tmp, key, kn)
++           && mulib_buffer_append (&tmp, "", 1)
++           && mulib_buffer_append (&tmp, value, vn);
++  c = mulib_bin_cursor_make (tmp.data, tmp.length);
++  ok = ok && mulib_bson_native_next (&c, &e) && mulib_bin_exact (c)
++       && mulib_buffer_append (b, tmp.data, tmp.length);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++static inline int
++mulib_bson_native_put_document (mulib_buffer_t *b, const void *elements,
++                                size_t n)
++{
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  mulib_bin_slice s;
++  int ok = n <= INT32_MAX - 5 && mulib_bin_put_uint (&tmp, n + 5, 4, 1)
++           && mulib_buffer_append (&tmp, elements, n)
++           && mulib_buffer_append (&tmp, "", 1)
++           && mulib_bson_native_document (tmp.data, tmp.length, &s)
++           && mulib_buffer_append (b, tmp.data, tmp.length);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++static inline int
++mulib_bson_native_put_binary (mulib_buffer_t *b, const char *k, size_t kn,
++                              unsigned subtype, const void *p, size_t n)
++{
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  int ok
++      = subtype <= 255 && n <= (size_t)INT32_MAX - (subtype == 2 ? 4u : 0u)
++        && mulib_bin_put_uint (&tmp, n + (subtype == 2 ? 4 : 0), 4, 1)
++        && mulib_bin_put_uint (&tmp, subtype, 1, 0)
++        && (subtype != 2 || mulib_bin_put_uint (&tmp, n, 4, 1))
++        && mulib_buffer_append (&tmp, p, n)
++        && mulib_bson_native_put_element (b, 5, k, kn, tmp.data, tmp.length);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++#endif
+diff --git a/millstone/kernels/mulib-cbor-native.h b/millstone/kernels/mulib-cbor-native.h
+new file mode 100644
+index 00000000..304ce493
+--- /dev/null
++++ b/millstone/kernels/mulib-cbor-native.h
+@@ -0,0 +1,227 @@
++/** @file mulib-cbor-native.h
++ * @brief Native RFC 8949 CBOR items, including byte strings,
++ * tags, simple values and IEEE half/single/double bits; borrowed wire views.
++ * The older mulib-cbor.h JSON API remains unchanged.
++ */
++#ifndef MULIB_CBOR_NATIVE_H
++#define MULIB_CBOR_NATIVE_H
++#include "mulib-binary-item.h"
++static inline int
++mulib_cbor_native_head (mulib_bin_cursor *c, unsigned *major, unsigned *ai,
++                        uint64_t *v)
++{
++  unsigned x;
++  if (!mulib_bin_octet (c, &x))
++    return 0;
++  *major = x >> 5;
++  *ai = x & 31;
++  if (*ai < 24)
++    {
++      *v = *ai;
++      return 1;
++    }
++  if (*ai == 31)
++    {
++      *v = 0;
++      return 1;
++    }
++  if (*ai > 27)
++    return 0;
++  return mulib_bin_uint (c, 1u << (*ai - 24), 0, v);
++}
++static inline int
++mulib_cbor_native_scan_ (mulib_bin_cursor *c, mulib_bin_item *out,
++                         unsigned depth)
++{
++  mulib_bin_item i;
++  memset (&i, 0, sizeof i);
++  unsigned m, a;
++  uint64_t v;
++  size_t start = c->offset, body;
++  if (depth > MULIB_BIN_MAX_DEPTH || !mulib_cbor_native_head (c, &m, &a, &v))
++    return 0;
++  body = c->offset;
++  i.number = v;
++  i.tag = m;
++  if (a == 31)
++    {
++      mulib_bin_item child;
++      uint64_t count = 0;
++      if (m < 2 || m > 5)
++        return 0;
++      i.kind = m == 2   ? MULIB_BIN_BYTES
++               : m == 3 ? MULIB_BIN_TEXT
++               : m == 4 ? MULIB_BIN_ARRAY
++                        : MULIB_BIN_MAP;
++      while (mulib_bin_remaining (c) && c->input.data[c->offset] != 0xff)
++        {
++          if (m <= 3
++              && ((c->input.data[c->offset] >> 5) != m
++                  || (c->input.data[c->offset] & 31) == 31))
++            return 0;
++          if (!mulib_cbor_native_scan_ (c, &child, depth + 1))
++            return 0;
++          if (m == 5)
++            {
++              if (!mulib_cbor_native_scan_ (c, &child, depth + 1))
++                return 0;
++            }
++          ++count;
++        }
++      if (!mulib_bin_remaining (c))
++        return 0;
++      i.payload.data = c->input.data + body;
++      i.payload.length = c->offset - body;
++      ++c->offset;
++      i.number = count;
++      i.tag = UINT64_MAX; /* payload contains encoded chunks */
++      i.encoded.data = c->input.data + start;
++      i.encoded.length = c->offset - start;
++      *out = i;
++      return 1;
++    }
++  switch (m)
++    {
++    case 0:
++      i.kind = MULIB_BIN_UINT;
++      break;
++    case 1:
++      i.kind = MULIB_BIN_NINT;
++      break;
++    case 2:
++    case 3:
++      i.kind = m == 2 ? MULIB_BIN_BYTES : MULIB_BIN_TEXT;
++      if (!mulib_bin_take (c, v, &i.payload)
++          || (m == 3
++              && !mulib_utf8_validate (i.payload.data, i.payload.length)))
++        return 0;
++      break;
++    case 4:
++    case 5:
++    case 6:
++      {
++        mulib_bin_item child;
++        uint64_t count = m == 6 ? 1 : v;
++        i.kind = m == 4   ? MULIB_BIN_ARRAY
++                 : m == 5 ? MULIB_BIN_MAP
++                          : MULIB_BIN_TAG;
++        if (m == 5 && count > UINT64_MAX / 2)
++          return 0;
++        if (m == 5)
++          count *= 2;
++        if (count > mulib_bin_remaining (c))
++          return 0;
++        while (count--)
++          if (!mulib_cbor_native_scan_ (c, &child, depth + 1))
++            return 0;
++        i.payload.data = c->input.data + body;
++        i.payload.length = c->offset - body;
++        break;
++      }
++    case 7:
++      if (a == 24 && v < 32)
++        return 0;
++      if (a >= 25)
++        {
++          i.kind = MULIB_BIN_FLOAT;
++          i.tag = 1u << (a - 21);
++        }
++      else if (v == 20 || v == 21)
++        {
++          i.kind = MULIB_BIN_BOOL;
++          i.number = v - 20;
++        }
++      else if (v == 22)
++        i.kind = MULIB_BIN_NULL;
++      else
++        {
++          i.kind = MULIB_BIN_SIMPLE;
++        }
++      break;
++    }
++  i.encoded.data = c->input.data + start;
++  i.encoded.length = c->offset - start;
++  *out = i;
++  return 1;
++}
++static inline int
++mulib_cbor_native_next (mulib_bin_cursor *c, mulib_bin_item *item)
++{
++  if (!c || !item)
++    return 0;
++  mulib_bin_cursor p = *c;
++  if (!mulib_cbor_native_scan_ (&p, item, 0))
++    return 0;
++  *c = p;
++  return 1;
++}
++static inline int
++mulib_cbor_native_validate (const void *data, size_t n)
++{
++  mulib_bin_item i;
++  mulib_bin_cursor c = mulib_bin_cursor_make (data, n);
++  return mulib_cbor_native_next (&c, &i) && mulib_bin_exact (c);
++}
++static inline int
++mulib_cbor_native_put_head (mulib_buffer_t *b, unsigned m, uint64_t v)
++{
++  unsigned char h[9];
++  unsigned n = v < 24            ? 0
++               : v <= UINT8_MAX  ? 1
++               : v <= UINT16_MAX ? 2
++               : v <= UINT32_MAX ? 4
++                                 : 8;
++  if (m > 6)
++    return 0;
++  h[0] = (unsigned char)((m << 5)
++                         | (n == 0   ? (unsigned)v
++                            : n == 1 ? 24
++                            : n == 2 ? 25
++                            : n == 4 ? 26
++                                     : 27));
++  for (unsigned j = 0; j < n; ++j)
++    h[j + 1] = (unsigned char)(v >> (8 * (n - 1 - j)));
++  return mulib_buffer_append (b, h, n + 1);
++}
++/* Byte/text strings are length delimited; map/array/tag headers can be
++ * composed with further calls. Validate the final buffer before dispatch.
++ */
++static inline int
++mulib_cbor_native_put_string (mulib_buffer_t *b, int text, const void *p,
++                              size_t n)
++{
++  mulib_buffer_t h = { NULL, 0, 0 };
++  int ok;
++  if ((!p && n)
++      || (text && !mulib_utf8_validate ((const unsigned char *)p, n)))
++    return 0;
++  ok = mulib_cbor_native_put_head (&h, text ? 3 : 2, n)
++       && mulib_bin_join (b, h.data, h.length, p, n);
++  mulib_buffer_free (&h);
++  return ok;
++}
++static inline int
++mulib_cbor_native_put_simple (mulib_buffer_t *b, unsigned v)
++{
++  unsigned char h[2];
++  if (v > 255 || (v >= 24 && v < 32))
++    return 0;
++  h[0] = (unsigned char)(v < 24 ? (0xe0u | v) : 0xf8u);
++  h[1] = (unsigned char)v;
++  return mulib_buffer_append (b, h, v < 24 ? 1 : 2);
++}
++static inline int
++mulib_cbor_native_put_float_bits (mulib_buffer_t *b, unsigned width,
++                                  uint64_t bits)
++{
++  unsigned char h[9];
++  unsigned n = width / 8;
++  if ((width != 16 && width != 32 && width != 64)
++      || (width < 64 && bits >= (UINT64_C (1) << width)))
++    return 0;
++  h[0] = (unsigned char)(width == 16 ? 0xf9 : width == 32 ? 0xfa : 0xfb);
++  for (unsigned j = 0; j < n; ++j)
++    h[j + 1] = (unsigned char)(bits >> (8 * (n - 1 - j)));
++  return mulib_buffer_append (b, h, n + 1);
++}
++#endif
+diff --git a/millstone/kernels/mulib-flexbuffers.h b/millstone/kernels/mulib-flexbuffers.h
+new file mode 100644
+index 00000000..03b563a5
+--- /dev/null
++++ b/millstone/kernels/mulib-flexbuffers.h
+@@ -0,0 +1,403 @@
++/** @file mulib-flexbuffers.h
++ * @brief FlexBuffers root/reference views with checked offsets, maps,
++ * vectors, scalar and indirect scalar reads, text and blobs. Scalar and
++ * homogeneous uint vector builders. Legacy typed string vector rejected.
++ */
++#ifndef MULIB_FLEXBUFFERS_H
++#define MULIB_FLEXBUFFERS_H
++#include "mulib-binary-item.h"
++typedef struct
++{
++  mulib_bin_slice input;
++  size_t slot;
++  unsigned parent_width, width, type;
++} mulib_flexbuffers_ref;
++enum
++{
++  MULIB_FLEX_NULL = 0,
++  MULIB_FLEX_INT = 1,
++  MULIB_FLEX_UINT = 2,
++  MULIB_FLEX_FLOAT = 3,
++  MULIB_FLEX_KEY = 4,
++  MULIB_FLEX_STRING = 5,
++  MULIB_FLEX_INDIRECT_INT = 6,
++  MULIB_FLEX_INDIRECT_UINT = 7,
++  MULIB_FLEX_INDIRECT_FLOAT = 8,
++  MULIB_FLEX_MAP = 9,
++  MULIB_FLEX_VECTOR = 10,
++  MULIB_FLEX_VECTOR_INT = 11,
++  MULIB_FLEX_VECTOR_UINT = 12,
++  MULIB_FLEX_VECTOR_FLOAT = 13,
++  MULIB_FLEX_VECTOR_KEY = 14,
++  MULIB_FLEX_BLOB = 25,
++  MULIB_FLEX_BOOL = 26,
++  MULIB_FLEX_VECTOR_BOOL = 36
++};
++static inline int
++mulib_flexbuffers_width_ (uint64_t w)
++{
++  return w == 1 || w == 2 || w == 4 || w == 8;
++}
++static inline int
++mulib_flexbuffers_load_ (mulib_bin_slice s, size_t o, unsigned w, uint64_t *v)
++{
++  mulib_bin_cursor c = mulib_bin_cursor_make (s.data, s.length);
++  c.offset = o;
++  return mulib_flexbuffers_width_ (w) && mulib_bin_uint (&c, w, 1, v);
++}
++static inline int
++mulib_flexbuffers_target_ (mulib_flexbuffers_ref r, size_t *o)
++{
++  uint64_t delta;
++  if (!o || !mulib_flexbuffers_load_ (r.input, r.slot, r.parent_width, &delta)
++      || delta > r.slot || !mulib_flexbuffers_width_ (r.width))
++    return 0;
++  *o = r.slot - (size_t)delta;
++  return (*o & (r.width - 1)) == 0;
++}
++static inline int
++mulib_flexbuffers_root (const void *p, size_t n, mulib_flexbuffers_ref *out)
++{
++  if (!p || n < 3 || !out)
++    return 0;
++  const unsigned char *s = (const unsigned char *)p;
++  unsigned w = s[n - 1], packed = s[n - 2];
++  if (!mulib_flexbuffers_width_ (w) || n - 2 < w)
++    return 0;
++  mulib_flexbuffers_ref r
++      = { { s, n - 2 }, n - 2 - w, w, 1u << (packed & 3), packed >> 2 };
++  *out = r;
++  return 1;
++}
++static inline int
++mulib_flexbuffers_scalar (mulib_flexbuffers_ref r, mulib_bin_item *o)
++{
++  mulib_bin_item i;
++  memset (&i, 0, sizeof i);
++  size_t pos = r.slot;
++  unsigned w = r.parent_width, t = r.type;
++  if (!o)
++    return 0;
++  if (t >= 6 && t <= 8)
++    {
++      if (!mulib_flexbuffers_target_ (r, &pos) || r.slot - pos < r.width)
++        return 0;
++      w = r.width;
++      t -= 5;
++    }
++  if (t <= 3 || t == 26)
++    {
++      if (!mulib_flexbuffers_load_ (r.input, pos, w, &i.number))
++        return 0;
++      if (t == 0)
++        {
++          if (i.number)
++            return 0;
++          i.kind = MULIB_BIN_NULL;
++        }
++      else if (t == 1)
++        {
++          i.number = mulib_bin_twos (i.number, w);
++          i.kind = i.number >> 63 ? MULIB_BIN_NINT : MULIB_BIN_UINT;
++        }
++      else if (t == 2)
++        i.kind = MULIB_BIN_UINT;
++      else if (t == 3)
++        {
++          if (w != 4 && w != 8)
++            return 0;
++          i.kind = MULIB_BIN_FLOAT;
++          i.tag = w * 8;
++        }
++      else
++        {
++          if (i.number > 1)
++            return 0;
++          i.kind = MULIB_BIN_BOOL;
++        }
++    }
++  else if (t == 4 || t == 5 || t == 25)
++    {
++      uint64_t n;
++      size_t limit;
++      if (!mulib_flexbuffers_target_ (r, &pos))
++        return 0;
++      limit = r.slot - pos;
++      if (t == 4)
++        {
++          const unsigned char *z
++              = (const unsigned char *)memchr (r.input.data + pos, 0, limit);
++          if (!z)
++            return 0;
++          n = (uint64_t)(z - (r.input.data + pos));
++        }
++      else
++        {
++          if (pos < r.width
++              || !mulib_flexbuffers_load_ (r.input, pos - r.width, r.width, &n)
++              || n > limit)
++            return 0;
++          if (t == 5 && (n == limit || r.input.data[pos + (size_t)n]))
++            return 0;
++        }
++      i.payload.data = r.input.data + pos;
++      i.payload.length = (size_t)n;
++      i.number = n;
++      if (t == 25)
++        i.kind = MULIB_BIN_BYTES;
++      else
++        {
++          i.kind = MULIB_BIN_TEXT;
++          if (!mulib_utf8_validate (i.payload.data, i.payload.length))
++            return 0;
++        }
++    }
++  else
++    return 0;
++  *o = i;
++  return 1;
++}
++static inline int
++mulib_flexbuffers_vector_ (mulib_flexbuffers_ref r, size_t *pos, size_t *count,
++                           unsigned *type)
++{
++  uint64_t n;
++  unsigned t = r.type;
++  if (t != 9 && t != 10 && (t < 11 || t > 14) && (t < 16 || t > 24) && t != 36)
++    return 0;
++  if (!mulib_flexbuffers_target_ (r, pos))
++    return 0;
++  if (t >= 16 && t <= 24)
++    {
++      n = (t - 16) / 3 + 2;
++      *type = (t - 16) % 3 + 1;
++    }
++  else
++    {
++      if (*pos < r.width
++          || !mulib_flexbuffers_load_ (r.input, *pos - r.width, r.width, &n))
++        return 0;
++      *type = t == 9 || t == 10 ? 0 : t == 36 ? 26 : t - 10;
++    }
++  size_t width = r.width + (*type == 0 ? 1u : 0u);
++  if (n > (r.slot - *pos) / width)
++    return 0;
++  *count = (size_t)n;
++  return 1;
++}
++static inline int
++mulib_flexbuffers_count (mulib_flexbuffers_ref r, size_t *count)
++{
++  size_t pos;
++  unsigned type;
++  return count && mulib_flexbuffers_vector_ (r, &pos, count, &type);
++}
++static inline int
++mulib_flexbuffers_child (mulib_flexbuffers_ref r, size_t index,
++                         mulib_flexbuffers_ref *out)
++{
++  unsigned t, w = r.width;
++  size_t pos, count;
++  if (!out || !mulib_flexbuffers_vector_ (r, &pos, &count, &t)
++      || index >= count)
++    return 0;
++  unsigned packed = t ? (t << 2) : r.input.data[pos + count * w + index];
++  mulib_flexbuffers_ref child = { r.input, pos + index * w, w,
++                                  t == 4 ? 1
++                                  : t    ? w
++                                         : 1u << (packed & 3),
++                                  packed >> 2 };
++  *out = child;
++  return 1;
++}
++static inline int
++mulib_flexbuffers_map_key (mulib_flexbuffers_ref r, size_t index,
++                           mulib_bin_slice *out)
++{
++  size_t pos, count;
++  unsigned t;
++  uint64_t kw;
++  mulib_flexbuffers_ref keys, child;
++  mulib_bin_item i;
++  if (!out || r.type != 9 || !mulib_flexbuffers_vector_ (r, &pos, &count, &t)
++      || pos < 3 * r.width || index >= count
++      || !mulib_flexbuffers_load_ (r.input, pos - 2 * r.width, r.width, &kw)
++      || !mulib_flexbuffers_width_ (kw))
++    return 0;
++  keys.input = r.input;
++  keys.slot = pos - 3 * r.width;
++  keys.parent_width = r.width;
++  keys.width = (unsigned)kw;
++  keys.type = 14;
++  size_t kc;
++  if (!mulib_flexbuffers_count (keys, &kc) || kc != count
++      || !mulib_flexbuffers_child (keys, index, &child)
++      || !mulib_flexbuffers_scalar (child, &i))
++    return 0;
++  *out = i.payload;
++  return 1;
++}
++static inline int
++mulib_flexbuffers_verify_ (mulib_flexbuffers_ref r, unsigned depth,
++                           size_t *budget)
++{
++  mulib_bin_item i;
++  size_t n;
++  mulib_bin_slice prev = { NULL, 0 };
++  if (depth > MULIB_BIN_MAX_DEPTH || !*budget)
++    return 0;
++  --*budget;
++  if (mulib_flexbuffers_scalar (r, &i))
++    {
++      if (i.payload.length > *budget)
++        return 0;
++      *budget -= i.payload.length;
++      return 1;
++    }
++  if (!mulib_flexbuffers_count (r, &n))
++    return 0;
++  /* Empty maps still need a valid key vector and length, see map prefix. */
++  if (r.type == 9)
++    {
++      size_t pos, kc;
++      unsigned t;
++      uint64_t kw;
++      mulib_flexbuffers_ref keys;
++      if (!mulib_flexbuffers_vector_ (r, &pos, &n, &t) || pos < 3 * r.width
++          || !mulib_flexbuffers_load_ (r.input, pos - 2 * r.width, r.width,
++                                       &kw)
++          || !mulib_flexbuffers_width_ (kw))
++        return 0;
++      keys.input = r.input;
++      keys.slot = pos - 3 * r.width;
++      keys.parent_width = r.width;
++      keys.width = (unsigned)kw;
++      keys.type = 14;
++      if (!mulib_flexbuffers_count (keys, &kc) || kc != n)
++        return 0;
++    }
++  for (size_t j = 0; j < n; ++j)
++    {
++      if (r.type == 9)
++        {
++          mulib_bin_slice key;
++          if (!mulib_flexbuffers_map_key (r, j, &key)
++              || (prev.data && mulib_bin_compare (prev, key) >= 0))
++            return 0;
++          if (key.length > *budget)
++            return 0;
++          *budget -= key.length;
++          prev = key;
++        }
++      mulib_flexbuffers_ref child;
++      if (!mulib_flexbuffers_child (r, j, &child)
++          || !mulib_flexbuffers_verify_ (child, depth + 1, budget))
++        return 0;
++    }
++  return 1;
++}
++static inline int
++mulib_flexbuffers_validate (const void *p, size_t n)
++{
++  mulib_flexbuffers_ref r;
++  size_t budget = n > SIZE_MAX / 8 ? SIZE_MAX : n * 8;
++  return mulib_flexbuffers_root (p, n, &r)
++         && mulib_flexbuffers_verify_ (r, 0, &budget);
++}
++static inline unsigned
++mulib_flexbuffers_bitwidth_ (unsigned w)
++{
++  return w == 1 ? 0 : w == 2 ? 1 : w == 4 ? 2 : 3;
++}
++static inline unsigned
++mulib_flexbuffers_minwidth_ (uint64_t v)
++{
++  return v <= UINT8_MAX ? 1 : v <= UINT16_MAX ? 2 : v <= UINT32_MAX ? 4 : 8;
++}
++static inline int
++mulib_flexbuffers_finish_ (mulib_buffer_t *b, unsigned type, unsigned childw,
++                           unsigned rootw, uint64_t value)
++{
++  return mulib_bin_put_uint (b, value, rootw, 1)
++         && mulib_bin_put_uint (
++             b, (type << 2) | mulib_flexbuffers_bitwidth_ (childw), 1, 0)
++         && mulib_bin_put_uint (b, rootw, 1, 0);
++}
++static inline int
++mulib_flexbuffers_put_scalar (mulib_buffer_t *b, unsigned type, unsigned width,
++                              uint64_t bits)
++{
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  if (!mulib_flexbuffers_width_ (width)
++      || (width < 8 && bits >= (UINT64_C (1) << (width * 8)))
++      || (type > 3 && type != 26))
++    return 0;
++  int ok = mulib_flexbuffers_finish_ (&tmp, type, width, width, bits)
++           && mulib_flexbuffers_validate (tmp.data, tmp.length)
++           && mulib_buffer_append (b, tmp.data, tmp.length);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++static inline int
++mulib_flexbuffers_put_bytes (mulib_buffer_t *b, int text, const void *p,
++                             size_t n)
++{
++  if ((!p && n)
++      || (text && !mulib_utf8_validate ((const unsigned char *)p, n)))
++    return 0;
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  unsigned w = mulib_flexbuffers_minwidth_ (n);
++  unsigned rw;
++  size_t pad, target = w;
++  int ok = mulib_bin_put_uint (&tmp, n, w, 1)
++           && mulib_buffer_append (&tmp, p, n)
++           && (!text || mulib_buffer_append (&tmp, "", 1));
++  if (!ok || tmp.length > SIZE_MAX - 7)
++    {
++      mulib_buffer_free (&tmp);
++      return 0;
++    }
++  rw = mulib_flexbuffers_minwidth_ (tmp.length - target + 7);
++  pad = (rw - (tmp.length & (rw - 1))) & (rw - 1);
++  unsigned char zero[8] = { 0 };
++  ok = mulib_buffer_append (&tmp, zero, pad)
++       && mulib_flexbuffers_finish_ (&tmp, text ? 5 : 25, w, rw,
++                                     tmp.length - target)
++       && mulib_flexbuffers_validate (tmp.data, tmp.length)
++       && mulib_buffer_append (b, tmp.data, tmp.length);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++static inline int
++mulib_flexbuffers_put_uint_vector (mulib_buffer_t *b, const uint64_t *values,
++                                   size_t n)
++{
++  if (!values && n)
++    return 0;
++  unsigned w = mulib_flexbuffers_minwidth_ (n);
++  for (size_t j = 0; j < n; ++j)
++    {
++      unsigned x = mulib_flexbuffers_minwidth_ (values[j]);
++      if (x > w)
++        w = x;
++    }
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  int ok = mulib_bin_put_uint (&tmp, n, w, 1);
++  for (size_t j = 0; ok && j < n; ++j)
++    ok = mulib_bin_put_uint (&tmp, values[j], w, 1);
++  if (!ok || tmp.length > SIZE_MAX - 7)
++    {
++      mulib_buffer_free (&tmp);
++      return 0;
++    }
++  unsigned rw = mulib_flexbuffers_minwidth_ (tmp.length - w + 7);
++  size_t pad = (rw - (tmp.length & (rw - 1))) & (rw - 1);
++  unsigned char zero[8] = { 0 };
++  ok = mulib_buffer_append (&tmp, zero, pad)
++       && mulib_flexbuffers_finish_ (&tmp, 12, w, rw, tmp.length - w)
++       && mulib_flexbuffers_validate (tmp.data, tmp.length)
++       && mulib_buffer_append (b, tmp.data, tmp.length);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++#endif
+diff --git a/millstone/kernels/mulib-ion-binary.h b/millstone/kernels/mulib-ion-binary.h
+new file mode 100644
+index 00000000..f2f50bb3
+--- /dev/null
++++ b/millstone/kernels/mulib-ion-binary.h
+@@ -0,0 +1,331 @@
++/** @file mulib-ion-binary.h
++ * @brief Amazon Ion 1.0 binary wire item scanner and typed wire writer.
++ * Preserves integer magnitudes, decimal representations, local symbol IDs,
++ * typed nulls, opaque clobs/blobs, annotations and containers without JSON.
++ * Symbol resolution, timestamp fractional decimals and Ion 1.1 unsupported.
++ */
++#ifndef MULIB_ION_BINARY_H
++#define MULIB_ION_BINARY_H
++#include "mulib-binary-item.h"
++static inline int
++mulib_ion_varuint (mulib_bin_cursor *c, uint64_t *v)
++{
++  if (!c || !v)
++    return 0;
++  mulib_bin_cursor p = *c;
++  uint64_t x = 0;
++  for (;;)
++    {
++      unsigned b;
++      if (!mulib_bin_octet (&p, &b) || x > UINT64_MAX >> 7)
++        return 0;
++      x = (x << 7) | (b & 127);
++      if (b & 128)
++        {
++          *c = p;
++          *v = x;
++          return 1;
++        }
++    }
++}
++static inline int
++mulib_ion_put_varuint (mulib_buffer_t *b, uint64_t v)
++{
++  unsigned char h[10];
++  unsigned n = 1;
++  h[9] = (unsigned char)((v & 127) | 128);
++  v >>= 7;
++  while (v)
++    {
++      h[9 - n] = (unsigned char)(v & 127);
++      ++n;
++      v >>= 7;
++    }
++  return mulib_buffer_append (b, h + 10 - n, n);
++}
++/* Signed magnitude VarInt; negative zero is representable. */
++static inline int
++mulib_ion_varint (mulib_bin_cursor *c, uint64_t *mag, int *neg)
++{
++  if (!c || !mag || !neg)
++    return 0;
++  mulib_bin_cursor p = *c;
++  unsigned x;
++  uint64_t v;
++  if (!mulib_bin_octet (&p, &x))
++    return 0;
++  int sign = (x & 64) != 0;
++  v = x & 63;
++  while (!(x & 128))
++    {
++      if (!mulib_bin_octet (&p, &x) || v > UINT64_MAX >> 7)
++        return 0;
++      v = (v << 7) | (x & 127);
++    }
++  *mag = v;
++  *neg = sign;
++  *c = p;
++  return 1;
++}
++static inline int
++mulib_ion_timestamp_ (mulib_bin_slice s)
++{
++  mulib_bin_cursor p = mulib_bin_cursor_make (s.data, s.length);
++  uint64_t off, y, m = 1, d, h, min, sec;
++  int neg;
++  if (!mulib_ion_varint (&p, &off, &neg) || off > 1439
++      || !mulib_ion_varuint (&p, &y) || !y || y > 9999)
++    return 0;
++  if (!mulib_bin_remaining (&p))
++    return off == 0 && neg;
++  if (!mulib_ion_varuint (&p, &m) || m < 1 || m > 12)
++    return 0;
++  if (!mulib_bin_remaining (&p))
++    return off == 0 && neg;
++  if (!mulib_ion_varuint (&p, &d) || !d)
++    return 0;
++  static const unsigned days[]
++      = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
++  unsigned nd
++      = days[m - 1] + (m == 2 && y % 4 == 0 && (y % 100 != 0 || y % 400 == 0));
++  if (d > nd)
++    return 0;
++  if (!mulib_bin_remaining (&p))
++    return off == 0 && neg;
++  if (!mulib_ion_varuint (&p, &h) || h > 23 || !mulib_ion_varuint (&p, &min)
++      || min > 59)
++    return 0;
++  if (!mulib_bin_remaining (&p))
++    return 1;
++  if (!mulib_ion_varuint (&p, &sec) || sec > 59)
++    return 0;
++  return mulib_bin_exact (p); /* fractional seconds deliberately rejected */
++}
++static inline int
++mulib_ion_scan_ (mulib_bin_cursor *c, mulib_bin_item *o, unsigned depth)
++{
++  mulib_bin_item i;
++  memset (&i, 0, sizeof i);
++  size_t start = c->offset;
++  unsigned td, t, l;
++  uint64_t n;
++  if (depth > MULIB_BIN_MAX_DEPTH || !mulib_bin_octet (c, &td))
++    return 0;
++  t = td >> 4;
++  l = td & 15;
++  i.tag = t;
++  if (t == 15 || (t == 14 && (l < 3 || l == 15)))
++    return 0;
++  if (l == 15)
++    i.kind = MULIB_BIN_NULL;
++  else if (t == 1)
++    {
++      if (l > 1)
++        return 0;
++      i.kind = MULIB_BIN_BOOL;
++      i.number = l;
++    }
++  else
++    {
++      n = l;
++      if (l == 14 || (t == 13 && l == 1))
++        {
++          if (!mulib_ion_varuint (c, &n))
++            return 0;
++        }
++      if (!mulib_bin_take (c, n, &i.payload))
++        return 0;
++      mulib_bin_cursor q
++          = mulib_bin_cursor_make (i.payload.data, i.payload.length);
++      switch (t)
++        {
++        case 0:
++          i.kind = MULIB_BIN_SIMPLE;
++          break; /* NOP */
++        case 2:
++        case 3:
++          i.kind = t == 2 ? MULIB_BIN_UINT : MULIB_BIN_NINT;
++          if (t == 3)
++            {
++              size_t j = 0;
++              while (j < i.payload.length && !i.payload.data[j])
++                ++j;
++              if (j == i.payload.length)
++                return 0;
++            }
++          if (n <= 8)
++            (void)mulib_bin_uint (&q, (unsigned)n, 0, &i.number);
++          break;
++        case 4:
++          i.kind = MULIB_BIN_FLOAT;
++          if (n != 0 && n != 4 && n != 8)
++            return 0;
++          if (n)
++            (void)mulib_bin_uint (&q, (unsigned)n, 0, &i.number);
++          break;
++        case 5:
++          {
++            i.kind = MULIB_BIN_EXT;
++            uint64_t mag;
++            int neg;
++            if (n && !mulib_ion_varint (&q, &mag, &neg))
++              return 0;
++            break;
++          }
++        case 6:
++          i.kind = MULIB_BIN_EXT;
++          if (!mulib_ion_timestamp_ (i.payload))
++            return 0;
++          break;
++        case 7:
++          i.kind = MULIB_BIN_EXT;
++          if (n <= 8)
++            (void)mulib_bin_uint (&q, (unsigned)n, 0, &i.number);
++          break;
++        case 8:
++          i.kind = MULIB_BIN_TEXT;
++          if (!mulib_utf8_validate (i.payload.data, i.payload.length))
++            return 0;
++          break;
++        case 9:
++        case 10:
++          i.kind = MULIB_BIN_BYTES;
++          break;
++        case 11:
++        case 12:
++        case 13:
++          {
++            i.kind = t == 13 ? MULIB_BIN_MAP : MULIB_BIN_ARRAY;
++            uint64_t id = 0, prev = 0;
++            while (mulib_bin_remaining (&q))
++              {
++                mulib_bin_item child;
++                if (t == 13 && !mulib_ion_varuint (&q, &id))
++                  return 0;
++                if (!mulib_ion_scan_ (&q, &child, depth + 1))
++                  return 0;
++                if (child.kind == MULIB_BIN_SIMPLE)
++                  continue;
++                if (t == 13 && l == 1)
++                  {
++                    if (i.number && id < prev)
++                      return 0;
++                    prev = id;
++                  }
++                ++i.number;
++              }
++            break;
++          }
++        case 14:
++          {
++            uint64_t al, id;
++            mulib_bin_slice ann;
++            mulib_bin_item child;
++            i.kind = MULIB_BIN_TAG;
++            if (!mulib_ion_varuint (&q, &al) || !al
++                || !mulib_bin_take (&q, al, &ann))
++              return 0;
++            mulib_bin_cursor a = mulib_bin_cursor_make (ann.data, ann.length);
++            while (mulib_bin_remaining (&a))
++              {
++                if (!mulib_ion_varuint (&a, &id))
++                  return 0;
++                ++i.number;
++              }
++            if (!mulib_ion_scan_ (&q, &child, depth + 1)
++                || child.kind == MULIB_BIN_SIMPLE
++                || child.kind == MULIB_BIN_TAG || !mulib_bin_exact (q))
++              return 0;
++            break;
++          }
++        default:
++          return 0;
++        }
++    }
++  i.encoded.data = c->input.data + start;
++  i.encoded.length = c->offset - start;
++  *o = i;
++  return 1;
++}
++static inline int
++mulib_ion_binary_next (mulib_bin_cursor *c, mulib_bin_item *i)
++{
++  if (!c || !i)
++    return 0;
++  mulib_bin_cursor p = *c;
++  if (!mulib_ion_scan_ (&p, i, 0))
++    return 0;
++  *c = p;
++  return 1;
++}
++static inline int
++mulib_ion_binary_validate (const void *p, size_t n)
++{
++  if (!p || n < 4 || memcmp (p, "\xe0\x01\x00\xea", 4))
++    return 0;
++  mulib_bin_cursor c = mulib_bin_cursor_make (p, n);
++  c.offset = 4;
++  while (mulib_bin_remaining (&c))
++    {
++      if (mulib_bin_remaining (&c) >= 4
++          && !memcmp (c.input.data + c.offset, "\xe0\x01\x00\xea", 4))
++        {
++          c.offset += 4;
++          continue;
++        }
++      mulib_bin_item i;
++      if (!mulib_ion_binary_next (&c, &i))
++        return 0;
++    }
++  return 1;
++}
++static inline int
++mulib_ion_binary_put_version (mulib_buffer_t *b)
++{
++  return mulib_buffer_append (b, "\xe0\x01\x00\xea", 4);
++}
++static inline int
++mulib_ion_binary_put_null (mulib_buffer_t *b, unsigned type)
++{
++  return type < 14 && mulib_bin_put_uint (b, (type << 4) | 15, 1, 0);
++}
++static inline int
++mulib_ion_binary_put_bool (mulib_buffer_t *b, int v)
++{
++  return (v == 0 || v == 1)
++         && mulib_bin_put_uint (b, 0x10 | (unsigned)v, 1, 0);
++}
++static inline int
++mulib_ion_binary_put_value (mulib_buffer_t *b, unsigned type, const void *data,
++                            size_t n)
++{
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  mulib_bin_cursor c;
++  mulib_bin_item i;
++  if (type == 1 || type >= 15)
++    return 0;
++  unsigned l = n >= 14 || (type == 13 && n == 1) ? 14 : (unsigned)n;
++  int ok = mulib_bin_put_uint (&tmp, (type << 4) | l, 1, 0)
++           && (l != 14 || mulib_ion_put_varuint (&tmp, n))
++           && mulib_buffer_append (&tmp, data, n);
++  c = mulib_bin_cursor_make (tmp.data, tmp.length);
++  ok = ok && mulib_ion_binary_next (&c, &i) && mulib_bin_exact (c)
++       && mulib_buffer_append (b, tmp.data, tmp.length);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++static inline int
++mulib_ion_binary_put_int (mulib_buffer_t *b, int64_t v)
++{
++  unsigned char h[8];
++  unsigned n = 0;
++  uint64_t mag = v < 0 ? 0 - (uint64_t)v : (uint64_t)v;
++  while (mag)
++    {
++      h[7 - n] = (unsigned char)mag;
++      ++n;
++      mag >>= 8;
++    }
++  return mulib_ion_binary_put_value (b, v < 0 ? 3 : 2, h + 8 - n, n);
++}
++#endif
+diff --git a/millstone/kernels/mulib-messagepack-native.h b/millstone/kernels/mulib-messagepack-native.h
+new file mode 100644
+index 00000000..2e66bd2e
+--- /dev/null
++++ b/millstone/kernels/mulib-messagepack-native.h
+@@ -0,0 +1,276 @@
++/** @file mulib-messagepack-native.h
++ * @brief MessagePack native item views, including binary/extensions, signed
++ * integers and floating-point raw bits, without JSON conversion.
++ */
++#ifndef MULIB_MESSAGEPACK_NATIVE_H
++#define MULIB_MESSAGEPACK_NATIVE_H
++#include "mulib-binary-item.h"
++static inline int
++mulib_messagepack_native_scan_ (mulib_bin_cursor *c, mulib_bin_item *out,
++                                unsigned depth)
++{
++  mulib_bin_item i;
++  memset (&i, 0, sizeof i);
++  unsigned t, w = 0, ext = 0;
++  uint64_t n = 0, v;
++  size_t start = c->offset, body;
++  if (depth > MULIB_BIN_MAX_DEPTH || !mulib_bin_octet (c, &t))
++    return 0;
++  if (t < 128)
++    {
++      i.kind = MULIB_BIN_UINT;
++      i.number = t;
++    }
++  else if (t >= 224)
++    {
++      i.kind = MULIB_BIN_NINT;
++      i.number = mulib_bin_twos (t, 1);
++    }
++  else if ((t & 0xf0) == 0x80)
++    {
++      i.kind = MULIB_BIN_MAP;
++      n = t & 15;
++    }
++  else if ((t & 0xf0) == 0x90)
++    {
++      i.kind = MULIB_BIN_ARRAY;
++      n = t & 15;
++    }
++  else if ((t & 0xe0) == 0xa0)
++    {
++      i.kind = MULIB_BIN_TEXT;
++      n = t & 31;
++    }
++  else
++    switch (t)
++      {
++      case 0xc0:
++        i.kind = MULIB_BIN_NULL;
++        break;
++      case 0xc2:
++      case 0xc3:
++        i.kind = MULIB_BIN_BOOL;
++        i.number = t - 0xc2;
++        break;
++      case 0xc4:
++      case 0xc5:
++      case 0xc6:
++        i.kind = MULIB_BIN_BYTES;
++        w = 1u << (t - 0xc4);
++        break;
++      case 0xc7:
++      case 0xc8:
++      case 0xc9:
++        i.kind = MULIB_BIN_EXT;
++        w = 1u << (t - 0xc7);
++        ext = 1;
++        break;
++      case 0xca:
++      case 0xcb:
++        i.kind = MULIB_BIN_FLOAT;
++        i.tag = t == 0xca ? 32 : 64;
++        if (!mulib_bin_uint (c, (unsigned)i.tag / 8, 0, &i.number))
++          return 0;
++        break;
++      case 0xcc:
++      case 0xcd:
++      case 0xce:
++      case 0xcf:
++        i.kind = MULIB_BIN_UINT;
++        if (!mulib_bin_uint (c, 1u << (t - 0xcc), 0, &i.number))
++          return 0;
++        break;
++      case 0xd0:
++      case 0xd1:
++      case 0xd2:
++      case 0xd3:
++        if (!mulib_bin_uint (c, 1u << (t - 0xd0), 0, &v))
++          return 0;
++        i.number = mulib_bin_twos (v, 1u << (t - 0xd0));
++        i.kind = i.number >> 63 ? MULIB_BIN_NINT : MULIB_BIN_UINT;
++        break;
++      case 0xd4:
++      case 0xd5:
++      case 0xd6:
++      case 0xd7:
++      case 0xd8:
++        i.kind = MULIB_BIN_EXT;
++        n = UINT64_C (1) << (t - 0xd4);
++        ext = 1;
++        break;
++      case 0xd9:
++      case 0xda:
++      case 0xdb:
++        i.kind = MULIB_BIN_TEXT;
++        w = 1u << (t - 0xd9);
++        break;
++      case 0xdc:
++      case 0xdd:
++        i.kind = MULIB_BIN_ARRAY;
++        w = t == 0xdc ? 2 : 4;
++        break;
++      case 0xde:
++      case 0xdf:
++        i.kind = MULIB_BIN_MAP;
++        w = t == 0xde ? 2 : 4;
++        break;
++      default:
++        return 0;
++      }
++  if (w && !mulib_bin_uint (c, w, 0, &n))
++    return 0;
++  if (ext)
++    {
++      if (!mulib_bin_octet (c, &t))
++        return 0;
++      i.tag = t;
++    }
++  if (i.kind == MULIB_BIN_TEXT || i.kind == MULIB_BIN_BYTES
++      || i.kind == MULIB_BIN_EXT)
++    {
++      if (!mulib_bin_take (c, n, &i.payload)
++          || (i.kind == MULIB_BIN_TEXT
++              && !mulib_utf8_validate (i.payload.data, i.payload.length)))
++        return 0;
++      i.number = n;
++    }
++  else if (i.kind == MULIB_BIN_ARRAY || i.kind == MULIB_BIN_MAP)
++    {
++      i.number = n;
++      body = c->offset;
++      if (i.kind == MULIB_BIN_MAP)
++        n *= 2;
++      if (n > mulib_bin_remaining (c))
++        return 0;
++      while (n--)
++        {
++          mulib_bin_item child;
++          if (!mulib_messagepack_native_scan_ (c, &child, depth + 1))
++            return 0;
++        }
++      i.payload.data = c->input.data + body;
++      i.payload.length = c->offset - body;
++    }
++  i.encoded.data = c->input.data + start;
++  i.encoded.length = c->offset - start;
++  *out = i;
++  return 1;
++}
++static inline int
++mulib_messagepack_native_next (mulib_bin_cursor *c, mulib_bin_item *i)
++{
++  if (!c || !i)
++    return 0;
++  mulib_bin_cursor p = *c;
++  if (!mulib_messagepack_native_scan_ (&p, i, 0))
++    return 0;
++  *c = p;
++  return 1;
++}
++static inline int
++mulib_messagepack_native_validate (const void *data, size_t n)
++{
++  mulib_bin_cursor c = mulib_bin_cursor_make (data, n);
++  mulib_bin_item i;
++  return mulib_messagepack_native_next (&c, &i) && mulib_bin_exact (c);
++}
++static inline int
++mulib_messagepack_native_tag_ (mulib_buffer_t *b, unsigned tag, uint64_t v,
++                               unsigned width)
++{
++  unsigned char h[9];
++  h[0] = (unsigned char)tag;
++  for (unsigned j = 0; j < width; ++j)
++    h[j + 1] = (unsigned char)(v >> (8 * (width - 1 - j)));
++  return mulib_buffer_append (b, h, width + 1);
++}
++static inline int
++mulib_messagepack_native_put_uint (mulib_buffer_t *b, uint64_t v)
++{
++  return v < 128 ? mulib_messagepack_native_tag_ (b, (unsigned)v, 0, 0)
++         : v <= UINT8_MAX  ? mulib_messagepack_native_tag_ (b, 0xcc, v, 1)
++         : v <= UINT16_MAX ? mulib_messagepack_native_tag_ (b, 0xcd, v, 2)
++         : v <= UINT32_MAX ? mulib_messagepack_native_tag_ (b, 0xce, v, 4)
++                           : mulib_messagepack_native_tag_ (b, 0xcf, v, 8);
++}
++static inline int
++mulib_messagepack_native_put_int (mulib_buffer_t *b, int64_t v)
++{
++  if (v >= 0)
++    return mulib_messagepack_native_put_uint (b, (uint64_t)v);
++  return v >= -32 ? mulib_messagepack_native_tag_ (b, (unsigned char)v, 0, 0)
++         : v >= INT8_MIN
++             ? mulib_messagepack_native_tag_ (b, 0xd0, (uint64_t)v, 1)
++         : v >= INT16_MIN
++             ? mulib_messagepack_native_tag_ (b, 0xd1, (uint64_t)v, 2)
++         : v >= INT32_MIN
++             ? mulib_messagepack_native_tag_ (b, 0xd2, (uint64_t)v, 4)
++             : mulib_messagepack_native_tag_ (b, 0xd3, (uint64_t)v, 8);
++}
++static inline int
++mulib_messagepack_native_put_scalar (mulib_buffer_t *b, mulib_bin_kind k,
++                                     uint64_t bits, unsigned width)
++{
++  if (k == MULIB_BIN_NULL)
++    return mulib_messagepack_native_tag_ (b, 0xc0, 0, 0);
++  if (k == MULIB_BIN_BOOL && bits <= 1)
++    return mulib_messagepack_native_tag_ (b, 0xc2 + (unsigned)bits, 0, 0);
++  if (k == MULIB_BIN_FLOAT
++      && ((width == 32 && bits <= UINT32_MAX) || width == 64))
++    return mulib_messagepack_native_tag_ (b, width == 32 ? 0xca : 0xcb, bits,
++                                          width / 8);
++  return 0;
++}
++static inline int
++mulib_messagepack_native_put_container (mulib_buffer_t *b, int map,
++                                        uint32_t count)
++{
++  return count < 16 ? mulib_messagepack_native_tag_ (
++                          b, (map ? 0x80 : 0x90) | count, 0, 0)
++         : count <= UINT16_MAX
++             ? mulib_messagepack_native_tag_ (b, map ? 0xde : 0xdc, count, 2)
++             : mulib_messagepack_native_tag_ (b, map ? 0xdf : 0xdd, count, 4);
++}
++static inline int
++mulib_messagepack_native_put_payload (mulib_buffer_t *b, mulib_bin_kind k,
++                                      unsigned ext, const void *data, size_t n)
++{
++  mulib_buffer_t h = { NULL, 0, 0 };
++  int ok = 0;
++  if (n > UINT32_MAX || (!data && n))
++    return 0;
++  if (k == MULIB_BIN_TEXT)
++    {
++      if (!mulib_utf8_validate ((const unsigned char *)data, n))
++        return 0;
++      ok = n < 32
++               ? mulib_messagepack_native_tag_ (&h, 0xa0 | (unsigned)n, 0, 0)
++               : mulib_messagepack_native_tag_ (&h,
++                                                n <= 255     ? 0xd9
++                                                : n <= 65535 ? 0xda
++                                                             : 0xdb,
++                                                n,
++                                                n <= 255     ? 1
++                                                : n <= 65535 ? 2
++                                                             : 4);
++    }
++  else if (k == MULIB_BIN_BYTES || k == MULIB_BIN_EXT)
++    {
++      unsigned base = k == MULIB_BIN_BYTES ? 0xc4 : 0xc7;
++      ok = mulib_messagepack_native_tag_ (&h,
++                                          base
++                                              + (n <= 255     ? 0
++                                                 : n <= 65535 ? 1
++                                                              : 2),
++                                          n,
++                                          n <= 255     ? 1
++                                          : n <= 65535 ? 2
++                                                       : 4);
++      if (k == MULIB_BIN_EXT)
++        ok = ok && ext <= 255 && mulib_bin_put_uint (&h, ext, 1, 0);
++    }
++  ok = ok && mulib_bin_join (b, h.data, h.length, data, n);
++  mulib_buffer_free (&h);
++  return ok;
++}
++#endif
+diff --git a/millstone/kernels/mulib-rlp.h b/millstone/kernels/mulib-rlp.h
+new file mode 100644
+index 00000000..19107432
+--- /dev/null
++++ b/millstone/kernels/mulib-rlp.h
+@@ -0,0 +1,131 @@
++/** @file mulib-rlp.h
++ * @brief Ethereum recursive length prefix (RLP), canonical byte strings and
++ * lists. Application-level integers are not inferred from byte strings.
++ */
++#ifndef MULIB_RLP_H
++#define MULIB_RLP_H
++#include "mulib-binary-item.h"
++static inline int
++mulib_rlp_scan_ (mulib_bin_cursor *c, mulib_bin_item *o, unsigned depth)
++{
++  unsigned x, w;
++  uint64_t n;
++  size_t start = c->offset;
++  mulib_bin_item i;
++  memset (&i, 0, sizeof i);
++  if (depth > MULIB_BIN_MAX_DEPTH || !mulib_bin_octet (c, &x))
++    return 0;
++  if (x < 0x80)
++    {
++      i.kind = MULIB_BIN_BYTES;
++      i.payload.data = c->input.data + start;
++      i.payload.length = 1;
++      i.number = 1;
++    }
++  else
++    {
++      i.kind = x < 0xc0 ? MULIB_BIN_BYTES : MULIB_BIN_ARRAY;
++      unsigned base = x < 0xc0 ? 0x80 : 0xc0;
++      if (x - base < 56)
++        n = x - base;
++      else
++        {
++          w = x - base - 55;
++          if (!mulib_bin_remaining (c) || !c->input.data[c->offset]
++              || !mulib_bin_uint (c, w, 0, &n) || n < 56)
++            return 0;
++        }
++      if (!mulib_bin_take (c, n, &i.payload))
++        return 0;
++      if (i.kind == MULIB_BIN_BYTES)
++        {
++          if (n == 1 && i.payload.data[0] < 0x80)
++            return 0;
++          i.number = n;
++        }
++      else
++        {
++          mulib_bin_cursor child
++              = mulib_bin_cursor_make (i.payload.data, i.payload.length);
++          mulib_bin_item ci;
++          while (mulib_bin_remaining (&child))
++            {
++              if (!mulib_rlp_scan_ (&child, &ci, depth + 1))
++                return 0;
++              ++i.number;
++            }
++        }
++    }
++  i.encoded.data = c->input.data + start;
++  i.encoded.length = c->offset - start;
++  *o = i;
++  return 1;
++}
++static inline int
++mulib_rlp_next (mulib_bin_cursor *c, mulib_bin_item *i)
++{
++  if (!c || !i)
++    return 0;
++  mulib_bin_cursor p = *c;
++  if (!mulib_rlp_scan_ (&p, i, 0))
++    return 0;
++  *c = p;
++  return 1;
++}
++static inline int
++mulib_rlp_validate (const void *p, size_t n)
++{
++  mulib_bin_cursor c = mulib_bin_cursor_make (p, n);
++  mulib_bin_item i;
++  return mulib_rlp_next (&c, &i) && mulib_bin_exact (c);
++}
++static inline int
++mulib_rlp_put (mulib_buffer_t *b, int list, const void *data, size_t n)
++{
++  const unsigned char *p = (const unsigned char *)data;
++  unsigned char h[9];
++  unsigned hn = 1, base = list ? 0xc0 : 0x80;
++  if (!p && n)
++    return 0;
++  if (list)
++    {
++      mulib_bin_cursor c = mulib_bin_cursor_make (p, n);
++      mulib_bin_item i;
++      while (mulib_bin_remaining (&c))
++        if (!mulib_rlp_scan_ (&c, &i, 1))
++          return 0;
++    }
++  else if (n == 1 && p[0] < 0x80)
++    return mulib_buffer_append (b, p, 1);
++  if (n < 56)
++    h[0] = (unsigned char)(base + n);
++  else
++    {
++      uint64_t v = n;
++      unsigned w = 0;
++      while (v)
++        {
++          ++w;
++          v >>= 8;
++        }
++      hn = w + 1;
++      h[0] = (unsigned char)(base + 55 + w);
++      for (unsigned j = 0; j < w; ++j)
++        h[j + 1] = (unsigned char)((uint64_t)n >> (8 * (w - 1 - j)));
++    }
++  return mulib_bin_join (b, h, hn, p, n);
++}
++static inline int
++mulib_rlp_put_uint (mulib_buffer_t *b, uint64_t v)
++{
++  unsigned char h[8];
++  unsigned n = 0;
++  while (v)
++    {
++      h[7 - n] = (unsigned char)v;
++      ++n;
++      v >>= 8;
++    }
++  return mulib_rlp_put (b, 0, h + 8 - n, n);
++}
++#endif
+diff --git a/millstone/kernels/mulib-smile.h b/millstone/kernels/mulib-smile.h
+new file mode 100644
+index 00000000..35003302
+--- /dev/null
++++ b/millstone/kernels/mulib-smile.h
+@@ -0,0 +1,304 @@
++/** @file mulib-smile.h
++ * @brief Smile 1.0 non-sharing profile, native integer/float bits, UTF-8
++ * text, raw binary, nested arrays and objects. Shared strings/names,
++ * 7-bit binary and arbitrary precision numbers are not supported here.
++ */
++#ifndef MULIB_SMILE_H
++#define MULIB_SMILE_H
++#include "mulib-binary-item.h"
++static inline int
++mulib_smile_vint_ (mulib_bin_cursor *c, uint64_t *out)
++{
++  uint64_t v = 0;
++  for (unsigned j = 0; j < 10; ++j)
++    {
++      unsigned x;
++      if (!mulib_bin_octet (c, &x))
++        return 0;
++      if (x & 128)
++        {
++          if (x & 64 || v > UINT64_MAX >> 6)
++            return 0;
++          *out = (v << 6) | (x & 63);
++          return 1;
++        }
++      if (v > UINT64_MAX >> 7)
++        return 0;
++      v = (v << 7) | x;
++    }
++  return 0;
++}
++static inline int
++mulib_smile_put_vint_ (mulib_buffer_t *b, uint64_t v)
++{
++  unsigned char h[10];
++  unsigned n = 1;
++  h[9] = (unsigned char)(0x80 | (v & 63));
++  v >>= 6;
++  while (v)
++    {
++      h[9 - n] = (unsigned char)(v & 127);
++      ++n;
++      v >>= 7;
++    }
++  return mulib_buffer_append (b, h + 10 - n, n);
++}
++static inline int
++mulib_smile_text_ (mulib_bin_cursor *c, unsigned t, int key,
++                   mulib_bin_slice *s)
++{
++  size_t n;
++  int ascii = 0;
++  if (t == 0x20)
++    n = 0;
++  else if (!key && t >= 0x40 && t <= 0x7f)
++    {
++      n = t - 0x40 + 1;
++      ascii = 1;
++    }
++  else if (!key && t >= 0x80 && t <= 0xbe)
++    n = t - 0x80 + 2;
++  else if (key && t >= 0x80 && t <= 0xbf)
++    {
++      n = t - 0x80 + 1;
++      ascii = 1;
++    }
++  else if (key && t >= 0xc0 && t <= 0xf7)
++    n = t - 0xc0 + 2;
++  else if ((key && t == 0x34) || (!key && (t == 0xe0 || t == 0xe4)))
++    {
++      const unsigned char *p = c->input.data + c->offset,
++                          *z = (const unsigned char *)memchr (
++                              p, 0xfc, mulib_bin_remaining (c));
++      if (!z)
++        return 0;
++      n = (size_t)(z - p);
++      ascii = !key && t == 0xe0;
++      if (!mulib_bin_take (c, n, s))
++        return 0;
++      ++c->offset;
++      goto validate;
++    }
++  else
++    return 0;
++  if (!mulib_bin_take (c, n, s))
++    return 0;
++validate:
++  if (ascii)
++    {
++      for (size_t j = 0; j < s->length; ++j)
++        if (s->data[j] & 128)
++          return 0;
++    }
++  return mulib_utf8_validate (s->data, s->length);
++}
++static inline int
++mulib_smile_key (mulib_bin_cursor *c, mulib_bin_slice *s)
++{
++  if (!c || !s)
++    return 0;
++  mulib_bin_cursor p = *c;
++  mulib_bin_slice x;
++  unsigned t;
++  if (!mulib_bin_octet (&p, &t) || !mulib_smile_text_ (&p, t, 1, &x))
++    return 0;
++  *c = p;
++  *s = x;
++  return 1;
++}
++static inline int
++mulib_smile_scan_ (mulib_bin_cursor *c, mulib_bin_item *o, unsigned depth,
++                   int raw)
++{
++  mulib_bin_item i;
++  memset (&i, 0, sizeof i);
++  size_t start = c->offset, body;
++  unsigned t, x;
++  uint64_t v;
++  if (depth > MULIB_BIN_MAX_DEPTH || !mulib_bin_octet (c, &t))
++    return 0;
++  if (t == 0x21)
++    i.kind = MULIB_BIN_NULL;
++  else if (t == 0x22 || t == 0x23)
++    {
++      i.kind = MULIB_BIN_BOOL;
++      i.number = t - 0x22;
++    }
++  else if (t == 0x24 || t == 0x25 || (t >= 0xc0 && t <= 0xdf))
++    {
++      if (t >= 0xc0)
++        v = t - 0xc0;
++      else if (!mulib_smile_vint_ (c, &v) || (t == 0x24 && v > UINT32_MAX))
++        return 0;
++      i.kind = (v & 1) ? MULIB_BIN_NINT : MULIB_BIN_UINT;
++      i.number = (v >> 1) ^ (UINT64_C (0) - (v & 1));
++    }
++  else if (t == 0x28 || t == 0x29)
++    {
++      i.kind = MULIB_BIN_FLOAT;
++      i.tag = t == 0x28 ? 32 : 64;
++      unsigned n = t == 0x28 ? 5 : 10, first = t == 0x28 ? 15 : 1;
++      for (unsigned j = 0; j < n; ++j)
++        {
++          if (!mulib_bin_octet (c, &x) || x > 127 || (!j && x > first))
++            return 0;
++          i.number = (i.number << 7) | x;
++        }
++    }
++  else if (t == 0xfd)
++    {
++      i.kind = MULIB_BIN_BYTES;
++      if (!raw || !mulib_smile_vint_ (c, &v) || v > INT32_MAX
++          || !mulib_bin_take (c, v, &i.payload))
++        return 0;
++      i.number = v;
++    }
++  else if (t == 0xf8 || t == 0xfa)
++    {
++      unsigned end = t == 0xf8 ? 0xf9 : 0xfb;
++      mulib_bin_item child;
++      mulib_bin_slice key;
++      i.kind = t == 0xf8 ? MULIB_BIN_ARRAY : MULIB_BIN_MAP;
++      body = c->offset;
++      while (mulib_bin_remaining (c) && c->input.data[c->offset] != end)
++        {
++          if (t == 0xfa && !mulib_smile_key (c, &key))
++            return 0;
++          if (!mulib_smile_scan_ (c, &child, depth + 1, raw))
++            return 0;
++          ++i.number;
++        }
++      if (!mulib_bin_remaining (c))
++        return 0;
++      i.payload.data = c->input.data + body;
++      i.payload.length = c->offset - body;
++      ++c->offset;
++    }
++  else
++    {
++      i.kind = MULIB_BIN_TEXT;
++      if (!mulib_smile_text_ (c, t, 0, &i.payload))
++        return 0;
++      i.number = i.payload.length;
++    }
++  i.encoded.data = c->input.data + start;
++  i.encoded.length = c->offset - start;
++  *o = i;
++  return 1;
++}
++static inline int
++mulib_smile_next (mulib_bin_cursor *c, mulib_bin_item *i, int raw)
++{
++  if (!c || !i)
++    return 0;
++  mulib_bin_cursor p = *c;
++  if (!mulib_smile_scan_ (&p, i, 0, raw))
++    return 0;
++  *c = p;
++  return 1;
++}
++/* Parse a complete one-root document. A header may advertise sharing, but
++ * this profile rejects actual shared-reference tokens rather than guessing.
++ */
++static inline int
++mulib_smile_document (const void *p, size_t n, mulib_bin_item *i)
++{
++  if (!p || !i)
++    return 0;
++  mulib_bin_cursor c = mulib_bin_cursor_make (p, n);
++  int raw = 0;
++  mulib_bin_item x;
++  if (n >= 4 && !memcmp (p, ":)\n", 3))
++    {
++      unsigned flags = c.input.data[3];
++      if (flags & 0xf8)
++        return 0;
++      raw = (flags & 4) != 0;
++      c.offset = 4;
++    }
++  if (!mulib_smile_next (&c, &x, raw))
++    return 0;
++  if (mulib_bin_remaining (&c) == 1 && c.input.data[c.offset] == 0xff)
++    ++c.offset;
++  if (!mulib_bin_exact (c))
++    return 0;
++  *i = x;
++  return 1;
++}
++static inline int
++mulib_smile_put_header (mulib_buffer_t *b, int raw)
++{
++  unsigned char h[4] = { 0x3a, 0x29, 0x0a, (unsigned char)(raw ? 4 : 0) };
++  return mulib_buffer_append (b, h, 4);
++}
++static inline int
++mulib_smile_put_int (mulib_buffer_t *b, int64_t x)
++{
++  uint64_t v = x < 0 ? 2 * (uint64_t)(-(x + 1)) + 1 : 2 * (uint64_t)x;
++  if (v < 32)
++    return mulib_bin_put_uint (b, 0xc0 | v, 1, 0);
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  int ok = mulib_bin_put_uint (&tmp, v <= UINT32_MAX ? 0x24 : 0x25, 1, 0)
++           && mulib_smile_put_vint_ (&tmp, v)
++           && mulib_buffer_append (b, tmp.data, tmp.length);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++static inline int
++mulib_smile_put_float (mulib_buffer_t *b, unsigned width, uint64_t bits)
++{
++  unsigned char h[11];
++  unsigned n = width == 32 ? 5 : 10;
++  if ((width != 32 && width != 64) || (width == 32 && bits > UINT32_MAX))
++    return 0;
++  h[0] = (unsigned char)(width == 32 ? 0x28 : 0x29);
++  for (unsigned j = 0; j < n; ++j)
++    {
++      h[n - j] = (unsigned char)(bits & 127);
++      bits >>= 7;
++    }
++  return mulib_buffer_append (b, h, n + 1);
++}
++static inline int
++mulib_smile_put_text (mulib_buffer_t *b, int key, const void *p, size_t n)
++{
++  int ascii = 1;
++  unsigned char h;
++  if ((!p && n) || !mulib_utf8_validate ((const unsigned char *)p, n))
++    return 0;
++  for (size_t j = 0; j < n; ++j)
++    if (((const unsigned char *)p)[j] & 128)
++      {
++        ascii = 0;
++        break;
++      }
++  if (!n)
++    h = 0x20;
++  else if (ascii && n <= 64)
++    h = (unsigned char)((key ? 0x80 : 0x40) + n - 1);
++  else if (!ascii && n <= (key ? 57u : 64u))
++    h = (unsigned char)((key ? 0xc0 : 0x80) + n - 2);
++  else
++    {
++      h = (unsigned char)(key ? 0x34 : ascii ? 0xe0 : 0xe4);
++      mulib_buffer_t tmp = { NULL, 0, 0 };
++      int ok = mulib_buffer_append (&tmp, &h, 1)
++               && mulib_buffer_append (&tmp, p, n)
++               && mulib_bin_put_uint (&tmp, 0xfc, 1, 0)
++               && mulib_buffer_append (b, tmp.data, tmp.length);
++      mulib_buffer_free (&tmp);
++      return ok;
++    }
++  return mulib_bin_join (b, &h, 1, p, n);
++}
++static inline int
++mulib_smile_put_binary (mulib_buffer_t *b, const void *p, size_t n)
++{
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  int ok = n <= INT32_MAX && mulib_bin_put_uint (&tmp, 0xfd, 1, 0)
++           && mulib_smile_put_vint_ (&tmp, n)
++           && mulib_bin_join (b, tmp.data, tmp.length, p, n);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++#endif
+diff --git a/millstone/kernels/mulib-ssz.h b/millstone/kernels/mulib-ssz.h
+new file mode 100644
+index 00000000..d7ae07d6
+--- /dev/null
++++ b/millstone/kernels/mulib-ssz.h
+@@ -0,0 +1,130 @@
++/** @file mulib-ssz.h
++ * @brief Ethereum Simple Serialize primitive encoding, bitlists/bitvectors,
++ * and schema-directed offset table validation for variable-sized children.
++ * No hash-tree-root or Merkleization is implied by validation.
++ */
++#ifndef MULIB_SSZ_H
++#define MULIB_SSZ_H
++#include "mulib-binary-item.h"
++static inline int
++mulib_ssz_get_uint (mulib_bin_cursor *c, unsigned width, uint64_t *v)
++{
++  return (width == 1 || width == 2 || width == 4 || width == 8)
++         && mulib_bin_uint (c, width, 1, v);
++}
++static inline int
++mulib_ssz_put_uint (mulib_buffer_t *b, unsigned width, uint64_t v)
++{
++  return (width == 1 || width == 2 || width == 4 || width == 8)
++         && (width == 8 || v < (UINT64_C (1) << (width * 8)))
++         && mulib_bin_put_uint (b, v, width, 1);
++}
++static inline int
++mulib_ssz_get_bool (mulib_bin_cursor *c, int *v)
++{
++  if (!c || !v)
++    return 0;
++  mulib_bin_cursor p = *c;
++  unsigned x;
++  if (!mulib_bin_octet (&p, &x) || x > 1)
++    return 0;
++  *v = (int)x;
++  *c = p;
++  return 1;
++}
++static inline int
++mulib_ssz_put_bool (mulib_buffer_t *b, int v)
++{
++  return (v == 0 || v == 1) && mulib_bin_put_uint (b, (unsigned)v, 1, 1);
++}
++/* Bitvector values borrow bytes, and reject unused high bits. */
++static inline int
++mulib_ssz_bitvector (const void *p, size_t n, size_t bits)
++{
++  const unsigned char *s = (const unsigned char *)p;
++  if ((!p && n) || n != bits / 8 + (bits % 8 != 0))
++    return 0;
++  return !n || !(bits % 8) || (s[n - 1] >> (bits % 8)) == 0;
++}
++/* A bitlist has a required final delimiter bit; return number of data bits. */
++static inline int
++mulib_ssz_bitlist (const void *p, size_t n, size_t limit, size_t *bits)
++{
++  const unsigned char *s = (const unsigned char *)p;
++  unsigned j = 0, v;
++  size_t len;
++  if (!p || !n || !bits || !s[n - 1] || n - 1 > SIZE_MAX / 8)
++    return 0;
++  v = s[n - 1];
++  while (v > 1)
++    {
++      ++j;
++      v >>= 1;
++    }
++  len = 8 * (n - 1);
++  if (j > SIZE_MAX - len || len + j > limit)
++    return 0;
++  *bits = len + j;
++  return 1;
++}
++static inline int
++mulib_ssz_put_bitlist (mulib_buffer_t *b, const void *p, size_t bits)
++{
++  const unsigned char *s = (const unsigned char *)p;
++  size_t n = bits / 8;
++  unsigned rem = (unsigned)(bits % 8);
++  if (!mulib_ssz_bitvector (p, n + (rem != 0), bits))
++    return 0;
++  unsigned char last = (unsigned char)((rem ? s[n] : 0) | (1u << rem));
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  int ok = mulib_buffer_append (&tmp, p, n)
++           && mulib_buffer_append (&tmp, &last, 1)
++           && mulib_buffer_append (b, tmp.data, tmp.length);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++/* offsets are fixed-field positions in a container schema. Validate the
++ * first offset equals fixed_size, subsequent offsets are monotone and in
++ * range. Caller can then validate each returned variable slice against its
++ * type. */
++static inline int
++mulib_ssz_offsets (const void *p, size_t n, size_t fixed_size,
++                   const size_t *positions, size_t count,
++                   mulib_bin_slice *slices)
++{
++  if (!p || n > UINT32_MAX || fixed_size > n
++      || (count && (!positions || !slices)) || (!count && fixed_size != n))
++    return 0;
++  size_t prev = fixed_size;
++  for (size_t j = 0; j < count; ++j)
++    {
++      if (positions[j] > fixed_size || fixed_size - positions[j] < 4
++          || (j
++              && (positions[j] < positions[j - 1]
++                  || positions[j] - positions[j - 1] < 4)))
++        return 0;
++      mulib_bin_cursor c = mulib_bin_cursor_make (p, n);
++      c.offset = positions[j];
++      uint64_t v;
++      if (!mulib_ssz_get_uint (&c, 4, &v) || v < prev || v > n
++          || (!j && v != fixed_size))
++        return 0;
++      prev = (size_t)v;
++    }
++  for (size_t j = 0; j < count; ++j)
++    {
++      mulib_bin_cursor c = mulib_bin_cursor_make (p, n);
++      uint64_t a = 0, z = n;
++      c.offset = positions[j];
++      (void)mulib_ssz_get_uint (&c, 4, &a);
++      if (j + 1 < count)
++        {
++          c.offset = positions[j + 1];
++          (void)mulib_ssz_get_uint (&c, 4, &z);
++        }
++      slices[j].data = (const unsigned char *)p + (size_t)a;
++      slices[j].length = (size_t)(z - a);
++    }
++  return 1;
++}
++#endif
+diff --git a/millstone/kernels/mulib-ubjson.h b/millstone/kernels/mulib-ubjson.h
+new file mode 100644
+index 00000000..bbacc51b
+--- /dev/null
++++ b/millstone/kernels/mulib-ubjson.h
+@@ -0,0 +1,323 @@
++/** @file mulib-ubjson.h
++ * @brief UBJSON Draft 12 scalar, array, object, count and fixed-type
++ * containers. Native numeric bits and borrowed text/encoded payload spans. No
++ * high-precision H values in this profile. See mulib-bjdata.h for LE variant.
++ */
++#ifndef MULIB_UBJSON_H
++#define MULIB_UBJSON_H
++#include "mulib-binary-item.h"
++static inline int
++mulib_ubjson_int_width_ (unsigned t, int bj, int *sgn)
++{
++  *sgn = 1;
++  switch (t)
++    {
++    case 'U':
++      *sgn = 0;
++      return 1;
++    case 'i':
++      return 1;
++    case 'I':
++      return 2;
++    case 'l':
++      return 4;
++    case 'L':
++      return 8;
++    default:
++      break;
++    }
++  if (bj)
++    {
++      *sgn = 0;
++      switch (t)
++        {
++        case 'u':
++          return 2;
++        case 'm':
++          return 4;
++        case 'M':
++          return 8;
++        default:
++          break;
++        }
++    }
++  return 0;
++}
++static inline int
++mulib_ubjson_length_ (mulib_bin_cursor *c, int bj, uint64_t *n)
++{
++  unsigned t;
++  int sg, w;
++  if (!mulib_bin_octet (c, &t) || !(w = mulib_ubjson_int_width_ (t, bj, &sg))
++      || !mulib_bin_uint (c, (unsigned)w, bj, n))
++    return 0;
++  return !sg || !(*n >> (w * 8 - 1));
++}
++static inline int
++mulib_ubjson_fixed_ (unsigned t, int bj)
++{
++  int sg;
++  if (mulib_ubjson_int_width_ (t, bj, &sg))
++    return 1;
++  if (t == 'C' || t == 'd' || t == 'D' || (bj && (t == 'h' || t == 'B')))
++    return 1;
++  return !bj && (t == 'Z' || t == 'T' || t == 'F' || t == 'S');
++}
++static inline int
++mulib_ubjson_scan_ (mulib_bin_cursor *c, mulib_bin_item *o, unsigned depth,
++                    int bj, unsigned implicit)
++{
++  mulib_bin_item i;
++  memset (&i, 0, sizeof i);
++  unsigned t = implicit;
++  size_t start = c->offset, body;
++  int sg, w;
++  uint64_t n;
++  if (depth > MULIB_BIN_MAX_DEPTH)
++    return 0;
++  if (!t)
++    {
++      do
++        {
++          if (!mulib_bin_octet (c, &t))
++            return 0;
++        }
++      while (t == 'N');
++    }
++  i.tag = t;
++  if ((w = mulib_ubjson_int_width_ (t, bj, &sg)) != 0)
++    {
++      if (!mulib_bin_uint (c, (unsigned)w, bj, &n))
++        return 0;
++      i.number = sg ? mulib_bin_twos (n, (unsigned)w) : n;
++      i.kind = sg && (i.number >> 63) ? MULIB_BIN_NINT : MULIB_BIN_UINT;
++    }
++  else
++    switch (t)
++      {
++      case 'Z':
++        i.kind = MULIB_BIN_NULL;
++        break;
++      case 'T':
++      case 'F':
++        i.kind = MULIB_BIN_BOOL;
++        i.number = t == 'T';
++        break;
++      case 'h':
++        if (!bj)
++          return 0; /* fall through */
++      case 'd':
++      case 'D':
++        i.kind = MULIB_BIN_FLOAT;
++        i.tag = t == 'h' ? 16 : t == 'd' ? 32 : 64;
++        if (!mulib_bin_uint (c, (unsigned)i.tag / 8, bj, &i.number))
++          return 0;
++        break;
++      case 'B':
++        if (!bj)
++          return 0;
++        i.kind = MULIB_BIN_BYTES;
++        if (!mulib_bin_take (c, 1, &i.payload))
++          return 0;
++        i.number = 1;
++        break;
++      case 'C':
++        i.kind = MULIB_BIN_TEXT;
++        if (!mulib_bin_take (c, 1, &i.payload) || i.payload.data[0] > 127)
++          return 0;
++        i.number = 1;
++        break;
++      case 'S':
++        i.kind = MULIB_BIN_TEXT;
++        if (!mulib_ubjson_length_ (c, bj, &n)
++            || !mulib_bin_take (c, n, &i.payload)
++            || !mulib_utf8_validate (i.payload.data, i.payload.length))
++          return 0;
++        i.number = n;
++        break;
++      case '[':
++      case '{':
++        {
++          unsigned it = 0, end = t == '[' ? ']' : '}';
++          int counted = 0;
++          uint64_t count = 0;
++          mulib_bin_item child;
++          mulib_bin_slice key;
++          i.kind = t == '[' ? MULIB_BIN_ARRAY : MULIB_BIN_MAP;
++          if (mulib_bin_remaining (c) && c->input.data[c->offset] == '$')
++            {
++              ++c->offset;
++              if (!mulib_bin_octet (c, &it) || !mulib_ubjson_fixed_ (it, bj))
++                return 0;
++              if (!mulib_bin_remaining (c) || c->input.data[c->offset] != '#')
++                return 0;
++            }
++          if (mulib_bin_remaining (c) && c->input.data[c->offset] == '#')
++            {
++              ++c->offset;
++              counted = 1;
++              if (!mulib_ubjson_length_ (c, bj, &count))
++                return 0;
++            }
++          body = c->offset;
++          i.tag = it; /* a nonzero tag means implicit element marker */
++          if (counted && t == '[' && (it == 'Z' || it == 'T' || it == 'F'))
++            {
++              i.number = count;
++              i.payload.data = c->input.data + body;
++              break;
++            }
++          if (counted && count > mulib_bin_remaining (c))
++            return 0;
++          while (!counted || i.number < count)
++            {
++              if (!it || t == '{')
++                {
++                  while (mulib_bin_remaining (c)
++                         && c->input.data[c->offset] == 'N')
++                    ++c->offset;
++                }
++              if (!counted)
++                {
++                  if (!mulib_bin_remaining (c))
++                    return 0;
++                  if (c->input.data[c->offset] == end)
++                    break;
++                }
++              if (t == '{')
++                {
++                  if (!mulib_ubjson_length_ (c, bj, &n)
++                      || !mulib_bin_take (c, n, &key)
++                      || !mulib_utf8_validate (key.data, key.length))
++                    return 0;
++                  if (!it && mulib_bin_remaining (c)
++                      && c->input.data[c->offset] == 'N')
++                    return 0;
++                }
++              if (!mulib_ubjson_scan_ (c, &child, depth + 1, bj, it))
++                return 0;
++              ++i.number;
++            }
++          i.payload.data = c->input.data + body;
++          i.payload.length = c->offset - body;
++          if (!counted)
++            ++c->offset;
++          break;
++        }
++      default:
++        return 0;
++      }
++  i.encoded.data = c->input.data + start;
++  i.encoded.length = c->offset - start;
++  *o = i;
++  return 1;
++}
++static inline int
++mulib_ubjson_next (mulib_bin_cursor *c, mulib_bin_item *i)
++{
++  if (!c || !i)
++    return 0;
++  mulib_bin_cursor p = *c;
++  if (!mulib_ubjson_scan_ (&p, i, 0, 0, 0))
++    return 0;
++  *c = p;
++  return 1;
++}
++static inline int
++mulib_ubjson_validate (const void *p, size_t n)
++{
++  mulib_bin_cursor c = mulib_bin_cursor_make (p, n);
++  mulib_bin_item i;
++  if (!mulib_ubjson_next (&c, &i))
++    return 0;
++  while (mulib_bin_remaining (&c) && c.input.data[c.offset] == 'N')
++    ++c.offset;
++  return mulib_bin_exact (c);
++}
++static inline int
++mulib_ubjson_put_bits_ (mulib_buffer_t *b, unsigned t, int bj, uint64_t bits)
++{
++  int sg, w = mulib_ubjson_int_width_ (t, bj, &sg);
++  unsigned char out[9];
++  if (!w)
++    w = t == 'd' ? 4 : t == 'D' ? 8 : (bj && t == 'h') ? 2 : 0;
++  if (!w || (w < 8 && bits >= (UINT64_C (1) << (w * 8))))
++    return 0;
++  out[0] = (unsigned char)t;
++  for (int j = 0; j < w; ++j)
++    out[1 + j] = (unsigned char)(bits >> (8 * (bj ? j : w - 1 - j)));
++  return mulib_buffer_append (b, out, (size_t)w + 1);
++}
++static inline int
++mulib_ubjson_put_bits (mulib_buffer_t *b, unsigned marker, uint64_t bits)
++{
++  return mulib_ubjson_put_bits_ (b, marker, 0, bits);
++}
++static inline int
++mulib_ubjson_put_int_ (mulib_buffer_t *b, int bj, int64_t v)
++{
++  if (v >= 0 && v <= 255)
++    return mulib_ubjson_put_bits_ (b, 'U', bj, (uint64_t)v);
++  if (v >= INT8_MIN && v <= INT8_MAX)
++    return mulib_ubjson_put_bits_ (b, 'i', bj, (uint8_t)v);
++  if (v >= INT16_MIN && v <= INT16_MAX)
++    return mulib_ubjson_put_bits_ (b, 'I', bj, (uint16_t)v);
++  if (v >= INT32_MIN && v <= INT32_MAX)
++    return mulib_ubjson_put_bits_ (b, 'l', bj, (uint32_t)v);
++  return mulib_ubjson_put_bits_ (b, 'L', bj, (uint64_t)v);
++}
++static inline int
++mulib_ubjson_put_int (mulib_buffer_t *b, int64_t v)
++{
++  return mulib_ubjson_put_int_ (b, 0, v);
++}
++static inline int
++mulib_ubjson_put_text_ (mulib_buffer_t *b, int bj, int key, const void *p,
++                        size_t n)
++{
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  int ok;
++  if (n > (uint64_t)INT64_MAX || (!p && n)
++      || !mulib_utf8_validate ((const unsigned char *)p, n))
++    return 0;
++  ok = (key || mulib_buffer_append (&tmp, "S", 1))
++       && mulib_ubjson_put_int_ (&tmp, bj, (int64_t)n)
++       && mulib_bin_join (b, tmp.data, tmp.length, p, n);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++static inline int
++mulib_ubjson_put_text (mulib_buffer_t *b, int key, const void *p, size_t n)
++{
++  return mulib_ubjson_put_text_ (b, 0, key, p, n);
++}
++static inline int
++mulib_ubjson_put_container_ (mulib_buffer_t *b, int bj, int object,
++                             unsigned type, uint64_t count, const void *p,
++                             size_t n)
++{
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  unsigned char h[4]
++      = { (unsigned char)(object ? '{' : '['), '$', (unsigned char)type, '#' };
++  mulib_bin_cursor c;
++  mulib_bin_item i;
++  if (count > (uint64_t)INT64_MAX || (type && !mulib_ubjson_fixed_ (type, bj)))
++    return 0;
++  int ok = mulib_buffer_append (&tmp, h, 1)
++           && (!type || mulib_buffer_append (&tmp, h + 1, 2))
++           && mulib_buffer_append (&tmp, h + 3, 1)
++           && mulib_ubjson_put_int_ (&tmp, bj, (int64_t)count)
++           && mulib_buffer_append (&tmp, p, n);
++  c = mulib_bin_cursor_make (tmp.data, tmp.length);
++  ok = ok && mulib_ubjson_scan_ (&c, &i, 0, bj, 0) && mulib_bin_exact (c)
++       && mulib_buffer_append (b, tmp.data, tmp.length);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++static inline int
++mulib_ubjson_put_container (mulib_buffer_t *b, int object, unsigned type,
++                            uint64_t count, const void *p, size_t n)
++{
++  return mulib_ubjson_put_container_ (b, 0, object, type, count, p, n);
++}
++#endif
+diff --git a/millstone/kernels/mulib-xdr.h b/millstone/kernels/mulib-xdr.h
+new file mode 100644
+index 00000000..a6fdd726
+--- /dev/null
++++ b/millstone/kernels/mulib-xdr.h
+@@ -0,0 +1,98 @@
++/** @file mulib-xdr.h
++ * @brief RFC 4506 XDR scalar primitives, opaque/string values and zero
++ * padding. Arrays, structs, enums and discriminated unions compose these
++ * primitives according to their separately supplied schema.
++ */
++#ifndef MULIB_XDR_H
++#define MULIB_XDR_H
++#include "mulib-binary-item.h"
++static inline int
++mulib_xdr_get_word (mulib_bin_cursor *c, unsigned width, uint64_t *bits)
++{
++  return (width == 4 || width == 8) && mulib_bin_uint (c, width, 0, bits);
++}
++static inline int
++mulib_xdr_put_word (mulib_buffer_t *b, unsigned width, uint64_t bits)
++{
++  return (width == 8 || (width == 4 && bits <= UINT32_MAX))
++         && mulib_bin_put_uint (b, bits, width, 0);
++}
++static inline int
++mulib_xdr_get_bool (mulib_bin_cursor *c, int *v)
++{
++  if (!c || !v)
++    return 0;
++  mulib_bin_cursor p = *c;
++  uint64_t x;
++  if (!mulib_xdr_get_word (&p, 4, &x) || x > 1)
++    return 0;
++  *v = (int)x;
++  *c = p;
++  return 1;
++}
++static inline int
++mulib_xdr_put_bool (mulib_buffer_t *b, int v)
++{
++  return (v == 0 || v == 1) && mulib_xdr_put_word (b, 4, (unsigned)v);
++}
++static inline int
++mulib_xdr_get_opaque (mulib_bin_cursor *c, int counted, size_t limit,
++                      mulib_bin_slice *out)
++{
++  if (!c || !out)
++    return 0;
++  mulib_bin_cursor p = *c;
++  mulib_bin_slice s, pad;
++  uint64_t n = limit;
++  if (counted && !mulib_xdr_get_word (&p, 4, &n))
++    return 0;
++  if (n > limit || !mulib_bin_take (&p, n, &s)
++      || !mulib_bin_take (&p, (4 - (n & 3)) & 3, &pad))
++    return 0;
++  for (size_t j = 0; j < pad.length; ++j)
++    if (pad.data[j])
++      return 0;
++  *out = s;
++  *c = p;
++  return 1;
++}
++static inline int
++mulib_xdr_put_opaque (mulib_buffer_t *b, int counted, const void *p, size_t n)
++{
++  unsigned char zeros[3] = { 0, 0, 0 };
++  mulib_buffer_t tmp = { NULL, 0, 0 };
++  int ok = (!counted || (n <= UINT32_MAX && mulib_xdr_put_word (&tmp, 4, n)))
++           && mulib_buffer_append (&tmp, p, n)
++           && mulib_buffer_append (&tmp, zeros, (4 - (n & 3)) & 3)
++           && mulib_buffer_append (b, tmp.data, tmp.length);
++  mulib_buffer_free (&tmp);
++  return ok;
++}
++/* XDR's string is ASCII, not arbitrary UTF-8. */
++static inline int
++mulib_xdr_get_string (mulib_bin_cursor *c, size_t limit, mulib_bin_slice *out)
++{
++  if (!c || !out)
++    return 0;
++  mulib_bin_cursor p = *c;
++  mulib_bin_slice s;
++  if (!mulib_xdr_get_opaque (&p, 1, limit, &s))
++    return 0;
++  for (size_t j = 0; j < s.length; ++j)
++    if (s.data[j] > 127)
++      return 0;
++  *out = s;
++  *c = p;
++  return 1;
++}
++static inline int
++mulib_xdr_put_string (mulib_buffer_t *b, const char *p, size_t n)
++{
++  if (!p && n)
++    return 0;
++  for (size_t j = 0; j < n; ++j)
++    if ((unsigned char)p[j] > 127)
++      return 0;
++  return mulib_xdr_put_opaque (b, 1, p, n);
++}
++#endif
+diff --git a/millstone/manual/mulib-bare.md b/millstone/manual/mulib-bare.md
+new file mode 100644
+index 00000000..7f2a12d4
+--- /dev/null
++++ b/millstone/manual/mulib-bare.md
+@@ -0,0 +1,11 @@
++# BARE message encoding
++
++[Header](../kernels/mulib-bare.h) · [Native binary test](../tests/test-exchange-binary-formats.c)
++
++Header-only static inline C11 API; C++17 consumers can link the C dependency implementations. Define `MULIB_IMPL_BUFFER` and `MULIB_IMPL_UTF8` in one C translation unit. No external runtime dependencies.
++
++`mulib_bare_get_uint/put_uint` implement canonical unsigned 64-bit LEB128, and `get_int/put_int` implement signed ZigZag. `get_fixed/put_fixed` accept 1/2/4/8-byte little-endian fields for integer and floating-point bit patterns. `get_bool/put_bool` strictly encode 0/1; `get_bytes/put_bytes` handle variable-length bytes and UTF-8 strings. The decoder takes a caller-selected length limit. A schema supplies record layout, collection counts, enums, union and optional tags; those are composed using these primitives and exact cursor checks. No schema DSL/compiler, automatic union interpretation, or whole-record reflection.
++
++[Wire specification](https://datatracker.ietf.org/doc/html/draft-devault-bare-15).
++
++Testing: the native regression includes golden byte vectors, truncation checks, writers and malformed inputs. The optional [interop test](../tests/check-binary-exchange-interop.py) uses six independent upstream libraries.
+diff --git a/millstone/manual/mulib-bencode.md b/millstone/manual/mulib-bencode.md
+new file mode 100644
+index 00000000..1b3d239d
+--- /dev/null
++++ b/millstone/manual/mulib-bencode.md
+@@ -0,0 +1,13 @@
++# Bencode
++
++[Header](../kernels/mulib-bencode.h) · [Native binary test](../tests/test-exchange-binary-formats.c)
++
++Header-only static inline C11 API; C++17 consumers can link the C dependency implementations. Define `MULIB_IMPL_BUFFER` and `MULIB_IMPL_UTF8` in one C translation unit. No external runtime dependencies.
++
++`mulib_bencode_next` parses one canonical integer, byte string, list or dictionary from a cursor. `mulib_bencode_validate` requires one complete value. Integer digit payloads are preserved as signed ASCII decimal (arbitrary length) rather than rounded to binary64; the associated numeric field is not the integer value. Byte strings may contain any octets. Dictionaries enforce byte-string keys in strictly increasing unsigned lexicographic order, and integer/length forms reject leading zeros and negative zero.
++
++`mulib_bencode_put_bytes`, `mulib_bencode_put_integer`, `mulib_bencode_put_container` form wire data. A container accepts pre-encoded children, verifies structure and appends atomically.
++
++[Wire specification](https://www.bittorrent.org/beps/bep_0003.html).
++
++Testing: the native regression includes golden byte vectors, truncation checks, writers and malformed inputs. The optional [interop test](../tests/check-binary-exchange-interop.py) uses six independent upstream libraries.
+diff --git a/millstone/manual/mulib-binary-item.md b/millstone/manual/mulib-binary-item.md
+new file mode 100644
+index 00000000..b2afd5ae
+--- /dev/null
++++ b/millstone/manual/mulib-binary-item.md
+@@ -0,0 +1,11 @@
++# Binary item and cursor primitives
++
++[Header](../kernels/mulib-binary-item.h) · [Native binary test](../tests/test-exchange-binary-formats.c)
++
++Header-only static inline C11 API; C++17 consumers can link the C dependency implementations. Define `MULIB_IMPL_BUFFER` and `MULIB_IMPL_UTF8` in one C translation unit. No external runtime dependencies.
++
++`mulib_bin_cursor_make(p,n)` wraps immutable caller-owned bytes; `mulib_bin_take`, `mulib_bin_uint` and `mulib_bin_octet` advance only on success. A `mulib_bin_slice` borrows bytes and their length; it need not point to a C string. `mulib_bin_item` distinguishes null, bool, unsigned and negative integers, float, text, bytes, array, map, tag, extension and simple values. Interpret numeric metadata according to each format manual. `mulib_bin_join` atomically appends a header and payload, including aliased input. `mulib_bin_put_uint` writes fixed-width little or big endian bytes. The compile-time nesting default for native codecs is 64.
++
++A structurally validated value is not a schema-valid value. Keep the immutable source alive while using borrowed spans; don't mutate or free it through the borrowed pointer. Validate at your transport's independently selected message/byte limit. The recursive scanners perform no allocations; writer helpers may use temporary buffers.
++
++Testing: the native regression includes golden byte vectors, truncation checks, writers and malformed inputs. The optional [interop test](../tests/check-binary-exchange-interop.py) uses six independent upstream libraries.
+diff --git a/millstone/manual/mulib-binn.md b/millstone/manual/mulib-binn.md
+new file mode 100644
+index 00000000..329d6635
+--- /dev/null
++++ b/millstone/manual/mulib-binn.md
+@@ -0,0 +1,13 @@
++# Binn native items
++
++[Header](../kernels/mulib-binn.h) · [Native binary test](../tests/test-exchange-binary-formats.c)
++
++Header-only static inline C11 API; C++17 consumers can link the C dependency implementations. Define `MULIB_IMPL_BUFFER` and `MULIB_IMPL_UTF8` in one C translation unit. No external runtime dependencies.
++
++`mulib_binn_next/validate` understand Binn v3 length/count fields, compound types, bool/null, big-endian numeric widths, strings, blobs and user-defined scalar storage types. Extended tags remain available even where their subtype is not interpreted. Arrays, integer-keyed maps and text-keyed objects are validated structurally. Map integer IDs use the compressed signed form emitted by current upstream Binn C code (the older prose spec describes fixed DWORD IDs). `mulib_binn_get_id/get_key` permit controlled traversal of map/object payloads before reading each element.
++
++Writers `mulib_binn_put_id/put_key/put_scalar/put_container` compose raw wire values with checked widths and lengths; user-defined compound/container types and obsolete pre-v2 blob format are unsupported. No semantic uniqueness policy on keys or interpretation of extended scalar types.
++
++[Wire specification](https://github.com/liteserver/binn/blob/master/spec.md).
++
++Testing: the native regression includes golden byte vectors, truncation checks, writers and malformed inputs. The optional [interop test](../tests/check-binary-exchange-interop.py) uses six independent upstream libraries.
+diff --git a/millstone/manual/mulib-bjdata.md b/millstone/manual/mulib-bjdata.md
+new file mode 100644
+index 00000000..8a6566b5
+--- /dev/null
++++ b/millstone/manual/mulib-bjdata.md
+@@ -0,0 +1,13 @@
++# Binary JData (BJData)
++
++[Header](../kernels/mulib-bjdata.h) · [Native binary test](../tests/test-exchange-binary-formats.c)
++
++Header-only static inline C11 API; C++17 consumers can link the C dependency implementations. Define `MULIB_IMPL_BUFFER` and `MULIB_IMPL_UTF8` in one C translation unit. No external runtime dependencies.
++
++`mulib_bjdata_next/validate` implement the little-endian BJData scalar and flat container profile on the shared UBJSON reader. Supports unsigned 16/32/64-bit extensions, float16 raw bits, single byte B values, 1-D fixed-type and counted containers. Rejects multidimensional dimension vectors, packed table/structure-of-arrays, timestamps, high-precision H values, and unsupported optimization markers rather than interpreting them as regular arrays.
++
++`mulib_bjdata_put_bits/put_int/put_text/put_container` compose values and validate containers. The endian variant is explicitly selected by the application; there is no format autodetection.
++
++[Wire specification](https://github.com/NeuroJSON/bjdata/blob/master/Binary_JData_Specification.md).
++
++Testing: the native regression includes golden byte vectors, truncation checks, writers and malformed inputs. The optional [interop test](../tests/check-binary-exchange-interop.py) uses six independent upstream libraries.
+diff --git a/millstone/manual/mulib-bson-native.md b/millstone/manual/mulib-bson-native.md
+new file mode 100644
+index 00000000..a6d55978
+--- /dev/null
++++ b/millstone/manual/mulib-bson-native.md
+@@ -0,0 +1,13 @@
++# Native BSON
++
++[Header](../kernels/mulib-bson-native.h) · [Native binary test](../tests/test-exchange-binary-formats.c)
++
++Header-only static inline C11 API; C++17 consumers can link the C dependency implementations. Define `MULIB_IMPL_BUFFER` and `MULIB_IMPL_UTF8` in one C translation unit. No external runtime dependencies.
++
++`mulib_bson_native_document(p,n,&elements)` validates one complete document, returning a borrowed span of encoded elements without size and final zero. Use `mulib_bson_native_next(c,&element)` to iterate fields; fields retain the wire type byte, key, encoded value and entire encoded element. Supports BSON 1.1 wire kinds, including int32/int64, datetime, timestamp, ObjectId, Decimal128, binary subtypes (including legacy subtype 2), regex, JavaScript and code-with-scope, old symbol/undefined/DBPointer, min/max keys and nested arrays/documents.
++
++Use `mulib_bson_native_put_element` for explicitly encoded payloads, `mulib_bson_native_put_binary` for length-prefixed binary data, and `mulib_bson_native_put_document` to enclose a validated sequence. Verifies declared lengths, required terminators, UTF-8 strings and array index keys. No execution/semantic interpretation of regex/JavaScript, decimal interpretation, binary subtype policy or duplicate document key policy. The older JSON-profile `mulib-bson.h` remains unchanged.
++
++[Wire specification](https://bsonspec.org/spec.html).
++
++Testing: the native regression includes golden byte vectors, truncation checks, writers and malformed inputs. The optional [interop test](../tests/check-binary-exchange-interop.py) uses six independent upstream libraries.
+diff --git a/millstone/manual/mulib-cbor-native.md b/millstone/manual/mulib-cbor-native.md
+new file mode 100644
+index 00000000..349fe34d
+--- /dev/null
++++ b/millstone/manual/mulib-cbor-native.md
+@@ -0,0 +1,15 @@
++# Native CBOR
++
++[Header](../kernels/mulib-cbor-native.h) · [Native binary test](../tests/test-exchange-binary-formats.c)
++
++Header-only static inline C11 API; C++17 consumers can link the C dependency implementations. Define `MULIB_IMPL_BUFFER` and `MULIB_IMPL_UTF8` in one C translation unit. No external runtime dependencies.
++
++`mulib_cbor_native_next(c,item)` reads and validates a complete CBOR item from a cursor, allowing concatenated sequences; `mulib_cbor_native_validate(p,n)` requires one exact item. Supports all major types, unsigned/negative integers, definite and indefinite byte/text strings, definite and indefinite arrays/maps, semantic tags, booleans, null, undefined/simple values, and raw IEEE half/single/double bits.
++
++CBOR negative integers use mathematical value `-1-number`. For floats, `tag` is bit width and `number` is the bit pattern; for ordinary arrays and maps `number` counts values or pairs and `payload` contains encoded children. A tag has its tag number in `number` and wrapped item in `payload`. Indefinite items have `tag=UINT64_MAX`; their payload excludes the break byte and consists of encoded children/chunks (even for strings); `number` counts chunks, values or map pairs.
++
++Use `mulib_cbor_native_put_head(b,major,value)`, `mulib_cbor_native_put_string(b,text,p,n)`, `mulib_cbor_native_put_simple` and `mulib_cbor_native_put_float_bits` to compose definite items, then validate the finished message. Integer headers are emitted in shortest form. The scanner is structural, not a deterministic-encoding checker: map key order/duplicates, semantic tag constraints and preferred float encodings are left to higher layers. The older `mulib-cbor.h` JSON-profile API is unchanged.
++
++[Wire specification](https://www.rfc-editor.org/rfc/rfc8949.html).
++
++Testing: the native regression includes golden byte vectors, truncation checks, writers and malformed inputs. The optional [interop test](../tests/check-binary-exchange-interop.py) uses six independent upstream libraries.
+diff --git a/millstone/manual/mulib-flexbuffers.md b/millstone/manual/mulib-flexbuffers.md
+new file mode 100644
+index 00000000..cc3bf458
+--- /dev/null
++++ b/millstone/manual/mulib-flexbuffers.md
+@@ -0,0 +1,13 @@
++# FlexBuffers
++
++[Header](../kernels/mulib-flexbuffers.h) · [Native binary test](../tests/test-exchange-binary-formats.c)
++
++Header-only static inline C11 API; C++17 consumers can link the C dependency implementations. Define `MULIB_IMPL_BUFFER` and `MULIB_IMPL_UTF8` in one C translation unit. No external runtime dependencies.
++
++`mulib_flexbuffers_validate(p,n)` checks a root's packed type, widths, backward offsets, string terminators, vectors, and maps (sorted unique keys, matching key/value sizes). A bounded verifier checks depth and caps reference visits plus validated payload bytes at 8*input length to protect against hostile shared-reference DAGs. `mulib_flexbuffers_root` opens a reference; `scalar` reads null/bool/int/uint/float and indirect scalar/key/string/blob; `count`, `child` and `map_key` expose vectors, maps and typed/fixed vectors. Use these after validating the whole buffer. Deprecated typed string vectors are explicitly rejected.
++
++`mulib_flexbuffers_put_scalar`, `put_bytes` and `put_uint_vector` emit complete root values; each buffer must be independently framed, or initially empty. A general map/heterogeneous vector builder with string interning is outside this writer profile. Signed integer bits use two's complement, and float bits retain precision. No conversion by coercion (e.g. interpreting strings as integers).
++
++[Wire specification](https://flatbuffers.dev/flexbuffers/).
++
++Testing: the native regression includes golden byte vectors, truncation checks, writers and malformed inputs. The optional [interop test](../tests/check-binary-exchange-interop.py) uses six independent upstream libraries.
+diff --git a/millstone/manual/mulib-ion-binary.md b/millstone/manual/mulib-ion-binary.md
+new file mode 100644
+index 00000000..3b402f0a
+--- /dev/null
++++ b/millstone/manual/mulib-ion-binary.md
+@@ -0,0 +1,13 @@
++# Amazon Ion binary 1.0
++
++[Header](../kernels/mulib-ion-binary.h) · [Native binary test](../tests/test-exchange-binary-formats.c)
++
++Header-only static inline C11 API; C++17 consumers can link the C dependency implementations. Define `MULIB_IMPL_BUFFER` and `MULIB_IMPL_UTF8` in one C translation unit. No external runtime dependencies.
++
++`mulib_ion_binary_next` reads one typed Ion 1.0 value after the version marker; `mulib_ion_binary_validate` validates a version-marked stream including repeated version markers and NOP padding. Supports typed null, bool, arbitrary-size raw sign/magnitude integers, float bits, decimal raw exponent/coefficient (bounded exponent), symbol IDs, UTF-8 strings, opaque clobs/blobs, lists/sexps, structs including sorted struct encoding, and annotation wrappers. Whole-second timestamps are checked for calendar/time field structure; fractional timestamp coefficients, Ion 1.1 and unresolved symbol dictionary semantics are not supported. The item tag is the Ion type code and negative integer `number` is magnitude when it fits 64 bits; larger magnitudes remain in raw payload. The float width is the payload length (0, 4, or 8 bytes). Raw annotated payload includes the annotation-byte count, symbol IDs and child value; a struct payload contains symbol IDs preceding values.
++
++`mulib_ion_varuint/varint`, `mulib_ion_put_varuint` implement bounded VarUInt and VarInt fields. `mulib_ion_binary_put_version/put_null/put_bool/put_value/put_int` compose wire values. Higher layers resolve local/shared symbol tables and interpret decimal/timestamp semantics.
++
++[Wire specification](https://amazon-ion.github.io/ion-docs/docs/binary.html).
++
++Testing: the native regression includes golden byte vectors, truncation checks, writers and malformed inputs. The optional [interop test](../tests/check-binary-exchange-interop.py) uses six independent upstream libraries.
+diff --git a/millstone/manual/mulib-messagepack-native.md b/millstone/manual/mulib-messagepack-native.md
+new file mode 100644
+index 00000000..029befcd
+--- /dev/null
++++ b/millstone/manual/mulib-messagepack-native.md
+@@ -0,0 +1,13 @@
++# Native MessagePack
++
++[Header](../kernels/mulib-messagepack-native.h) · [Native binary test](../tests/test-exchange-binary-formats.c)
++
++Header-only static inline C11 API; C++17 consumers can link the C dependency implementations. Define `MULIB_IMPL_BUFFER` and `MULIB_IMPL_UTF8` in one C translation unit. No external runtime dependencies.
++
++`mulib_messagepack_native_next` and `mulib_messagepack_native_validate` read complete MessagePack items. Supports all defined wire forms including binary and extension payloads, fixints/uint64/int64, strings, arrays, maps, null/bool and both floating-point widths. Extension tag is the unsigned type byte (reinterpret per the Extension Type Registry); float tag is bit width. Negative integers are the sign-extended 64-bit two's-complement pattern. Array/map count and encoded child spans allow traversal without a JSON conversion.
++
++The `put_uint`, `put_int`, `put_scalar`, `put_container` and `put_payload` functions with prefix `mulib_messagepack_native_` build wire values. Payload accepts a text, bytes, or ext kind; strings are checked UTF-8. Refuses reserved tags, truncated encodings and excessive nesting. No semantic interpretation of extension contents, map uniqueness or canonical encoding claim. The previous JSON-profile API in `mulib-messagepack.h` remains unchanged.
++
++[Wire specification](https://github.com/msgpack/msgpack/blob/master/spec.md).
++
++Testing: the native regression includes golden byte vectors, truncation checks, writers and malformed inputs. The optional [interop test](../tests/check-binary-exchange-interop.py) uses six independent upstream libraries.
+diff --git a/millstone/manual/mulib-rlp.md b/millstone/manual/mulib-rlp.md
+new file mode 100644
+index 00000000..9d84ba79
+--- /dev/null
++++ b/millstone/manual/mulib-rlp.md
+@@ -0,0 +1,13 @@
++# Recursive Length Prefix (RLP)
++
++[Header](../kernels/mulib-rlp.h) · [Native binary test](../tests/test-exchange-binary-formats.c)
++
++Header-only static inline C11 API; C++17 consumers can link the C dependency implementations. Define `MULIB_IMPL_BUFFER` and `MULIB_IMPL_UTF8` in one C translation unit. No external runtime dependencies.
++
++`mulib_rlp_next` and `mulib_rlp_validate` validate canonical RLP byte strings and recursively nested lists. The payload is raw string bytes or encoded child items. Rejects nonminimal length forms, long-form lengths below 56, and nonminimal single-byte strings. Integer meaning is application/schema-specific.
++
++`mulib_rlp_put(b,list,data,n)` produces a string or wraps already encoded children; `mulib_rlp_put_uint` emits the canonical minimal unsigned integer convention (zero is the empty byte string). No Ethereum transaction-schema or consensus checks.
++
++[Wire specification](https://ethereum.org/en/developers/docs/data-structures-and-encoding/rlp/).
++
++Testing: the native regression includes golden byte vectors, truncation checks, writers and malformed inputs. The optional [interop test](../tests/check-binary-exchange-interop.py) uses six independent upstream libraries.
+diff --git a/millstone/manual/mulib-smile.md b/millstone/manual/mulib-smile.md
+new file mode 100644
+index 00000000..1d4d01dc
+--- /dev/null
++++ b/millstone/manual/mulib-smile.md
+@@ -0,0 +1,13 @@
++# Smile binary JSON
++
++[Header](../kernels/mulib-smile.h) · [Native binary test](../tests/test-exchange-binary-formats.c)
++
++Header-only static inline C11 API; C++17 consumers can link the C dependency implementations. Define `MULIB_IMPL_BUFFER` and `MULIB_IMPL_UTF8` in one C translation unit. No external runtime dependencies.
++
++`mulib_smile_document` validates one root with optional header/end marker. `mulib_smile_next` parses a complete item at a supplied cursor, with explicit raw-binary flag; `mulib_smile_key` consumes a standalone nonshared object key. Supports Smile 1.0 literal and nonshared UTF-8 key/value encodings, small and 32/64-bit ZigZag integers, binary32/64 IEEE bits, raw binary (header flag), nested arrays/objects and empty strings. Actual shared-name/string reference tokens, 7-bit binary encoding, and big integers/decimals are rejected. Header sharing bits alone are not errors if no references actually occur.
++
++`mulib_smile_put_header`, `put_int`, `put_float`, `put_text` and `put_binary` produce the nonsharing profile and can be composed with literal/array/object marker bytes. Writers using raw binary must set the raw-binary flag, and callers should validate their complete document before transport. No JSON object uniqueness or canonicality claim.
++
++[Wire specification](https://github.com/FasterXML/smile-format-specification/blob/master/smile-specification.md).
++
++Testing: the native regression includes golden byte vectors, truncation checks, writers and malformed inputs. The optional [interop test](../tests/check-binary-exchange-interop.py) uses six independent upstream libraries.
+diff --git a/millstone/manual/mulib-ssz.md b/millstone/manual/mulib-ssz.md
+new file mode 100644
+index 00000000..c808abf2
+--- /dev/null
++++ b/millstone/manual/mulib-ssz.md
+@@ -0,0 +1,13 @@
++# Simple Serialize (SSZ)
++
++[Header](../kernels/mulib-ssz.h) · [Native binary test](../tests/test-exchange-binary-formats.c)
++
++Header-only static inline C11 API; C++17 consumers can link the C dependency implementations. Define `MULIB_IMPL_BUFFER` and `MULIB_IMPL_UTF8` in one C translation unit. No external runtime dependencies.
++
++`mulib_ssz_get_uint/put_uint` read/write little-endian fixed unsigned scalars of 1/2/4/8 bytes. `get_bool/put_bool` require canonical 0/1. `mulib_ssz_bitvector` verifies exact byte count and unused high bits; `mulib_ssz_bitlist` interprets and validates the terminating delimiter bit; `put_bitlist` emits delimiter and payload. `mulib_ssz_offsets(p,n,fixed_size,positions,count,slices)` checks the caller's schema's 32-bit little-endian reference positions, monotone offsets, first offset equal to fixed section, and returns validated variable-slice boundaries for further type-specific validation. Empty variable slices are legal.
++
++This is a wire foundation; it does not infer a schema, decode entire schema-directed records, guarantee consensus SSZ validity, or compute hash-tree-root/Merkleization. Use explicit fixed-width byte arrays for 128/256-bit integers.
++
++[Wire specification](https://ethereum.github.io/consensus-specs/ssz/simple-serialize/).
++
++Testing: the native regression includes golden byte vectors, truncation checks, writers and malformed inputs. The optional [interop test](../tests/check-binary-exchange-interop.py) uses six independent upstream libraries.
+diff --git a/millstone/manual/mulib-ubjson.md b/millstone/manual/mulib-ubjson.md
+new file mode 100644
+index 00000000..0e9648c2
+--- /dev/null
++++ b/millstone/manual/mulib-ubjson.md
+@@ -0,0 +1,13 @@
++# Universal Binary JSON (UBJSON)
++
++[Header](../kernels/mulib-ubjson.h) · [Native binary test](../tests/test-exchange-binary-formats.c)
++
++Header-only static inline C11 API; C++17 consumers can link the C dependency implementations. Define `MULIB_IMPL_BUFFER` and `MULIB_IMPL_UTF8` in one C translation unit. No external runtime dependencies.
++
++`mulib_ubjson_next` and `mulib_ubjson_validate` validate ordinary and count-optimized arrays/objects, typed fixed-length numeric/char arrays/objects and typed zero-byte Boolean/null containers, UTF-8 strings, ASCII char, integer and raw float bit patterns, and no-op markers where appropriate. Typed string containers are supported. `item.number` counts children/pairs; `item.tag` is the implicit marker for typed containers (zero otherwise). Payload is the encoded child sequence, not expanded values. Signed integers are sign-extended 64-bit two's-complement patterns. Optimized high-precision H values and nested/container type markers are rejected.
++
++`mulib_ubjson_put_bits` accepts explicit numeric marker and raw bits; `put_int` selects the smallest compact marker; `put_text` accepts either object key or value; `put_container` constructs a counted container with optional optimized element marker and validates its exact supplied encoded children. Untyped literal/structure marker bytes can be composed directly. No duplicate key or JSON numeric finite-value policy.
++
++[Wire specification](https://ubjson.org/type-reference/).
++
++Testing: the native regression includes golden byte vectors, truncation checks, writers and malformed inputs. The optional [interop test](../tests/check-binary-exchange-interop.py) uses six independent upstream libraries.
+diff --git a/millstone/manual/mulib-xdr.md b/millstone/manual/mulib-xdr.md
+new file mode 100644
+index 00000000..33307499
+--- /dev/null
++++ b/millstone/manual/mulib-xdr.md
+@@ -0,0 +1,13 @@
++# External Data Representation (XDR)
++
++[Header](../kernels/mulib-xdr.h) · [Native binary test](../tests/test-exchange-binary-formats.c)
++
++Header-only static inline C11 API; C++17 consumers can link the C dependency implementations. Define `MULIB_IMPL_BUFFER` and `MULIB_IMPL_UTF8` in one C translation unit. No external runtime dependencies.
++
++`mulib_xdr_get_word/put_word` encode big-endian 32/64-bit words (including signed integer and IEEE floating-point raw bits), `get_bool/put_bool` strictly validate Boolean 0/1. `get_opaque/put_opaque` support fixed or length-prefixed opaque payloads and mandatory zero padding to a multiple of four bytes. `get_string/put_string` validate ASCII strings. For fixed reads, limit is the exact opaque field size; for counted reads, it bounds the size in the prefix.
++
++Compose schema-discriminated unions/arrays/structs from the primitives; application schemas are external, not inferred. Quadruple precision floats and an XDR IDL compiler are not included.
++
++[Wire specification](https://www.rfc-editor.org/rfc/rfc4506.html).
++
++Testing: the native regression includes golden byte vectors, truncation checks, writers and malformed inputs. The optional [interop test](../tests/check-binary-exchange-interop.py) uses six independent upstream libraries.
+diff --git a/millstone/tests/check-binary-exchange-interop.py b/millstone/tests/check-binary-exchange-interop.py
+new file mode 100644
+index 00000000..a1acbd97
+--- /dev/null
++++ b/millstone/tests/check-binary-exchange-interop.py
+@@ -0,0 +1,140 @@
++#!/usr/bin/env python3
++"""Independent codec interoperability; optional Python packages:
++cbor2, msgpack, pymongo, py-ubjson, amazon.ion, flatbuffers.
++Neither these packages nor a C compiler are loaded by the kernel itself.
++Run: python3 millstone/tests/check-binary-exchange-interop.py
++"""
++import ctypes
++import os
++from pathlib import Path
++import random
++import subprocess
++import tempfile
++
++import cbor2
++import msgpack
++import bson
++import ubjson
++import amazon.ion.simpleion as ion
++from flatbuffers import flexbuffers
++
++BRIDGE = r"""
++#define MULIB_IMPL_BUFFER
++#define MULIB_IMPL_UTF8
++#include "mulib-cbor-native.h"
++#include "mulib-messagepack-native.h"
++#include "mulib-bson-native.h"
++#include "mulib-ubjson.h"
++#include "mulib-ion-binary.h"
++#include "mulib-flexbuffers.h"
++int cbor(const void *p,size_t n){return mulib_cbor_native_validate(p,n);}
++int mp(const void *p,size_t n){return mulib_messagepack_native_validate(p,n);}
++int bson(const void *p,size_t n){mulib_bin_slice s;return mulib_bson_native_document(p,n,&s);}
++int ubj(const void *p,size_t n){return mulib_ubjson_validate(p,n);}
++int ion(const void *p,size_t n){return mulib_ion_binary_validate(p,n);}
++int flex(const void *p,size_t n){return mulib_flexbuffers_validate(p,n);}
++size_t fixture(unsigned id,unsigned char *out,size_t cap){
++    mulib_buffer_t b={NULL,0,0},tmp={NULL,0,0}; int ok=0;
++    switch(id){
++    case 0:
++      ok=mulib_cbor_native_put_head(&b,4,2)&&mulib_cbor_native_put_head(&b,0,UINT64_MAX)
++        &&mulib_cbor_native_put_string(&b,0,"\000x",2); break;
++    case 1:
++      ok=mulib_messagepack_native_put_container(&b,0,2)&&mulib_messagepack_native_put_int(&b,INT64_MIN)
++        &&mulib_messagepack_native_put_payload(&b,MULIB_BIN_EXT,42,"x",1); break;
++    case 2:
++      ok=mulib_bson_native_put_binary(&tmp,"x",1,0,"\000x",2)
++        &&mulib_bson_native_put_document(&b,tmp.data,tmp.length); break;
++    case 3:
++      ok=mulib_ubjson_put_container(&b,0,'U',2,"\001\177",2); break;
++    case 4:
++      ok=mulib_ion_binary_put_version(&b)&&mulib_ion_binary_put_int(&b,INT64_MIN); break;
++    case 5: {
++      uint64_t v[]={1,256,UINT64_MAX};
++      ok=mulib_flexbuffers_put_uint_vector(&b,v,3); break;
++    }}
++    size_t n=ok&&b.length<=cap?b.length:0;
++    if(n)memcpy(out,b.data,n);
++    mulib_buffer_free(&b);mulib_buffer_free(&tmp);return n;
++}
++"""
++
++
++def run(library):
++    r = random.Random(2345087)
++
++    def value(depth):
++        k = r.randrange(9 if depth else 7)
++        if k == 0:
++            return None
++        if k == 1:
++            return bool(r.randint(0, 1))
++        if k == 2:
++            return r.randint(-(1 << 63), (1 << 63) - 1)
++        if k == 3:
++            return r.random() * 1e20
++        if k == 4:
++            return "".join(r.choice("abc XYZéژ山😀") for _ in range(r.randrange(20)))
++        if k == 5:
++            return r.randint(-255, 255)
++        if k == 6:
++            return ""
++        if k == 7:
++            return [value(depth - 1) for _ in range(r.randrange(6))]
++        return {f"k{i}": value(depth - 1) for i in range(r.randrange(6))}
++
++    values = [value(3) for _ in range(1000)]
++    encoders = {
++        "cbor": cbor2.dumps,
++        "mp": lambda o: msgpack.packb(o, use_bin_type=True),
++        "bson": lambda o: bson.encode({"root": o}),
++        "ubj": ubjson.dumpb,
++        "ion": lambda o: ion.dumps(o, binary=True),
++        "flex": flexbuffers.Dumps,
++    }
++    for name, encode in encoders.items():
++        valid = getattr(library, name)
++        valid.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
++        valid.restype = ctypes.c_int
++        for obj in values:
++            data = bytes(encode(obj))
++            assert valid(data, len(data)), (name, obj, data.hex())
++
++    fixture = library.fixture
++    fixture.argtypes = [ctypes.c_uint, ctypes.c_void_p, ctypes.c_size_t]
++    fixture.restype = ctypes.c_size_t
++    out = ctypes.create_string_buffer(1024)
++    decoders = [
++        (cbor2.loads, [(1 << 64) - 1, b"\0x"]),
++        (lambda p: msgpack.unpackb(p, raw=False), [-(1 << 63), msgpack.ExtType(42, b"x")]),
++        (bson.decode, {"x": b"\0x"}),
++        (ubjson.loadb, b"\x01\x7f"),  # typed U array may project as bytes
++        (ion.loads, -(1 << 63)),
++        (flexbuffers.Loads, [1, 256, (1 << 64) - 1]),
++    ]
++    for idx, (decode, expected) in enumerate(decoders):
++        n = fixture(idx, out, len(out))
++        assert n
++        actual = decode(out.raw[:n])
++        if idx == 3 and isinstance(actual, list):
++            actual = bytes(actual)
++        assert actual == expected, (idx, actual, expected)
++    print("6000 independently encoded messages accepted, 6 native writer payloads decoded")
++
++
++def main():
++    kernels = Path(__file__).resolve().parents[1] / "kernels"
++    with tempfile.TemporaryDirectory() as d:
++        src = Path(d) / "bridge.c"
++        so = Path(d) / "bridge.so"
++        src.write_text(BRIDGE)
++        subprocess.check_call(
++            [os.environ.get("CC", "cc"), "-std=c11", "-O2", "-Wall", "-Wextra",
++             "-Wpedantic", "-Werror", "-shared", "-fPIC", "-I", str(kernels),
++             str(src), "-o", str(so)]
++        )
++        run(ctypes.CDLL(str(so)))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/millstone/tests/test-exchange-binary-formats.c b/millstone/tests/test-exchange-binary-formats.c
+new file mode 100644
+index 00000000..a3278e56
+--- /dev/null
++++ b/millstone/tests/test-exchange-binary-formats.c
+@@ -0,0 +1,256 @@
++#define MULIB_IMPL_BUFFER
++#define MULIB_IMPL_UTF8
++#include "mulib-bare.h"
++#include "mulib-bencode.h"
++#include "mulib-binn.h"
++#include "mulib-bjdata.h"
++#include "mulib-bson-native.h"
++#include "mulib-cbor-native.h"
++#include "mulib-flexbuffers.h"
++#include "mulib-ion-binary.h"
++#include "mulib-messagepack-native.h"
++#include "mulib-rlp.h"
++#include "mulib-smile.h"
++#include "mulib-ssz.h"
++#include "mulib-ubjson.h"
++#include "mulib-xdr.h"
++#include <assert.h>
++
++typedef int (*valid_fn) (const void *, size_t);
++static void
++truncations (valid_fn valid, const unsigned char *p, size_t n)
++{
++  assert (valid (p, n));
++  for (size_t j = 0; j < n; ++j)
++    assert (!valid (p, j));
++}
++static int
++bson_valid (const void *p, size_t n)
++{
++  mulib_bin_slice s;
++  return mulib_bson_native_document (p, n, &s);
++}
++static int
++smile_valid (const void *p, size_t n)
++{
++  mulib_bin_item i;
++  return mulib_smile_document (p, n, &i);
++}
++static void
++fixtures (void)
++{
++  static const unsigned char cb[]
++      = { 0xa1, 0x61, 'x', 0xd8, 0x25, 0x43, 0, 1, 2 };
++  static const unsigned char mp[]
++      = { 0x82, 0xa1, 'a', 0xc4, 2, 0, 255, 0xa1, 'b', 0xd5, 0xff, 0xff, 0 };
++  static const unsigned char bs[]
++      = { 16, 0, 0, 0, 5, 'b', 0, 3, 0, 0, 0, 0, 1, 2, 3, 0 };
++  static const unsigned char ub[] = { '[', '$', 'I', '#', 'U', 2, 0, 2, 0, 3 };
++  static const unsigned char bj[] = { '[', '$', 'u', '#', 'U', 2, 2, 0, 3, 0 };
++  static const unsigned char bn[]
++      = { 0xe2, 0x11, 1,   5,   'h', 'e', 'l', 'l', 'o',
++          0xa0, 5,    'w', 'o', 'r', 'l', 'd', 0 };
++  static const unsigned char sm[]
++      = { 0x3a, 0x29, 0x0a, 0, 0xfa, 0x80, 'x', 0xc2, 0xfb };
++  static const unsigned char rl[]
++      = { 0xc8, 0x83, 'c', 'a', 't', 0x83, 'd', 'o', 'g' };
++  static const unsigned char flex[] = { 42, 8, 1 };
++  static const unsigned char ion[] = { 0xe0, 1, 0, 0xea, 0x21, 42 };
++  static const unsigned char indefinite[] = { 0xbf, 0x62, 'x',  'y',
++                                              0x5f, 0x41, 0x01, 0x42,
++                                              0x02, 0x03, 0xff, 0xff };
++  truncations (mulib_cbor_native_validate, cb, sizeof cb);
++  truncations (mulib_cbor_native_validate, indefinite, sizeof indefinite);
++  truncations (mulib_messagepack_native_validate, mp, sizeof mp);
++  truncations (bson_valid, bs, sizeof bs);
++  truncations (mulib_bencode_validate, (const unsigned char *)"d1:xi42ee", 9);
++  truncations (mulib_rlp_validate, rl, sizeof rl);
++  truncations (mulib_ubjson_validate, ub, sizeof ub);
++  truncations (mulib_bjdata_validate, bj, sizeof bj);
++  truncations (mulib_binn_validate, bn, sizeof bn);
++  truncations (smile_valid, sm, sizeof sm);
++  truncations (mulib_flexbuffers_validate, flex, sizeof flex);
++  assert (mulib_ion_binary_validate (ion, sizeof ion));
++  assert (!mulib_ion_binary_validate (ion, sizeof ion - 1));
++  assert (!mulib_cbor_native_validate ("\x9f\x01", 2));
++  assert (!mulib_cbor_native_validate ("\x7f\x41"
++                                       "a\xff",
++                                       4));
++  assert (!mulib_messagepack_native_validate ("\xc1", 1));
++  assert (!mulib_bencode_validate ("i-0e", 4));
++  assert (!mulib_bencode_validate ("d1:bi1e1:ai2ee", 14));
++  assert (!mulib_rlp_validate ("\x81\x01", 2));
++  assert (!mulib_ubjson_validate ("[$Z#U\x01x", 7));
++  mulib_bin_item invalid;
++  assert (
++      !mulib_smile_document ("\x3a\x29\x0a\x01\xfa\x40\xc0\xfb", 8, &invalid));
++}
++static void
++builders (void)
++{
++  mulib_buffer_t b = { NULL, 0, 0 }, tmp = { NULL, 0, 0 };
++  mulib_bin_cursor c;
++  mulib_bin_item i;
++  mulib_bin_slice s;
++  assert (mulib_cbor_native_put_head (&b, 4, 3));
++  assert (mulib_cbor_native_put_head (&b, 0, UINT64_MAX));
++  assert (mulib_cbor_native_put_float_bits (&b, 16, 0x3c00));
++  assert (mulib_cbor_native_put_string (&b, 0, "\0a", 2));
++  assert (mulib_cbor_native_validate (b.data, b.length));
++  c = mulib_bin_cursor_make (b.data, b.length);
++  assert (mulib_cbor_native_next (&c, &i) && i.number == 3
++          && i.kind == MULIB_BIN_ARRAY);
++  c = mulib_bin_cursor_make (i.payload.data, i.payload.length);
++  assert (mulib_cbor_native_next (&c, &i) && i.number == UINT64_MAX);
++  assert (mulib_cbor_native_next (&c, &i) && i.kind == MULIB_BIN_FLOAT
++          && i.tag == 16 && i.number == 0x3c00);
++  b.length = 0;
++  assert (mulib_messagepack_native_put_container (&b, 0, 3));
++  assert (mulib_messagepack_native_put_uint (&b, UINT64_MAX));
++  assert (mulib_messagepack_native_put_int (&b, INT64_MIN));
++  assert (
++      mulib_messagepack_native_put_payload (&b, MULIB_BIN_EXT, 255, "\0", 1));
++  assert (mulib_messagepack_native_validate (b.data, b.length));
++  c = mulib_bin_cursor_make (b.data, b.length);
++  assert (mulib_messagepack_native_next (&c, &i) && i.number == 3);
++  b.length = 0;
++  assert (mulib_bson_native_put_binary (&tmp, "b", 1, 2, "\0a", 2));
++  assert (mulib_bson_native_put_document (&b, tmp.data, tmp.length)
++          && mulib_bson_native_document (b.data, b.length, &s));
++  c = mulib_bin_cursor_make (s.data, s.length);
++  mulib_bson_native_element e;
++  assert (mulib_bson_native_next (&c, &e) && e.type == 5
++          && e.value.length == 11);
++  b.length = 0;
++  tmp.length = 0;
++  assert (mulib_bencode_put_bytes (&tmp, "x", 1)
++          && mulib_bencode_put_integer (&tmp, "18446744073709551616", 20));
++  assert (mulib_bencode_put_container (&b, 1, tmp.data, tmp.length)
++          && mulib_bencode_validate (b.data, b.length));
++  b.length = 0;
++  tmp.length = 0;
++  assert (mulib_rlp_put (&tmp, 0, "hello", 5) && mulib_rlp_put_uint (&tmp, 0)
++          && mulib_rlp_put (&b, 1, tmp.data, tmp.length));
++  assert (mulib_rlp_validate (b.data, b.length));
++  b.length = 0;
++  assert (mulib_bare_put_uint (&b, UINT64_MAX)
++          && mulib_bare_put_int (&b, INT64_MIN)
++          && mulib_bare_put_bytes (&b, 1, "", 0));
++  c = mulib_bin_cursor_make (b.data, b.length);
++  uint64_t u;
++  int64_t v;
++  assert (mulib_bare_get_uint (&c, &u) && u == UINT64_MAX
++          && mulib_bare_get_int (&c, &v) && v == INT64_MIN);
++  assert (mulib_bare_get_bytes (&c, 1, 0, &s) && s.length == 0
++          && mulib_bin_exact (c));
++  b.length = 0;
++  assert (mulib_xdr_put_string (&b, "abc", 3) && b.length == 8
++          && b.data[7] == 0);
++  c = mulib_bin_cursor_make (b.data, b.length);
++  assert (mulib_xdr_get_string (&c, 3, &s) && s.length == 3);
++  b.data[7] = 1;
++  c.offset = 0;
++  assert (!mulib_xdr_get_string (&c, 3, &s) && c.offset == 0);
++  b.length = 0;
++  unsigned char bit = 5;
++  size_t bits;
++  assert (mulib_ssz_put_bitlist (&b, &bit, 3) && b.length == 1
++          && b.data[0] == 13);
++  assert (mulib_ssz_bitlist (b.data, b.length, 3, &bits) && bits == 3);
++  static const unsigned char offsets[]
++      = { 8, 0, 0, 0, 9, 0, 0, 0, 0xaa, 0xbb, 0xcc };
++  size_t positions[] = { 0, 4 };
++  mulib_bin_slice slices[2];
++  assert (mulib_ssz_offsets (offsets, sizeof offsets, 8, positions, 2, slices)
++          && slices[0].length == 1 && slices[1].length == 2);
++  b.length = 0;
++  assert (mulib_ubjson_put_container (&b, 0, 'U', 2, "\x00\xff", 2)
++          && mulib_ubjson_validate (b.data, b.length));
++  b.length = 0;
++  assert (mulib_bjdata_put_bits (&b, 'u', 0x1234) && b.length == 3
++          && b.data[1] == 0x34 && b.data[2] == 0x12);
++  b.length = 0;
++  tmp.length = 0;
++  assert (mulib_binn_put_key (&tmp, "x", 1)
++          && mulib_binn_put_scalar (&tmp, 0xa0, "abc", 3));
++  assert (mulib_binn_put_container (&b, 0xe2, 1, tmp.data, tmp.length)
++          && mulib_binn_validate (b.data, b.length));
++  b.length = 0;
++  tmp.length = 0;
++  assert (mulib_binn_put_id (&tmp, INT32_MIN)
++          && mulib_binn_put_scalar (&tmp, 0, NULL, 0));
++  assert (mulib_binn_put_container (&b, 0xe1, 1, tmp.data, tmp.length)
++          && mulib_binn_validate (b.data, b.length));
++  b.length = 0;
++  assert (mulib_smile_put_header (&b, 0) && mulib_smile_put_int (&b, INT64_MIN)
++          && mulib_smile_document (b.data, b.length, &i)
++          && i.number == UINT64_C (0x8000000000000000));
++  b.length = 0;
++  assert (mulib_smile_put_header (&b, 1)
++          && mulib_smile_put_binary (&b, "\0\xff", 2)
++          && mulib_smile_document (b.data, b.length, &i)
++          && i.payload.length == 2);
++  b.length = 0;
++  assert (mulib_ion_binary_put_version (&b)
++          && mulib_ion_binary_put_int (&b, INT64_MIN)
++          && mulib_ion_binary_validate (b.data, b.length));
++  b.length = 0;
++  assert (mulib_flexbuffers_put_scalar (&b, 2, 1, 42) && b.length == 3
++          && b.data[0] == 42 && b.data[1] == 8 && b.data[2] == 1);
++  b.length = 0;
++  assert (mulib_flexbuffers_put_bytes (&b, 1, "astronomy", 9)
++          && mulib_flexbuffers_validate (b.data, b.length));
++  mulib_flexbuffers_ref r, child;
++  assert (mulib_flexbuffers_root (b.data, b.length, &r)
++          && mulib_flexbuffers_scalar (r, &i) && i.payload.length == 9);
++  b.length = 0;
++  uint64_t vector[] = { 1, 256, UINT64_MAX };
++  assert (mulib_flexbuffers_put_uint_vector (&b, vector, 3)
++          && mulib_flexbuffers_validate (b.data, b.length));
++  assert (mulib_flexbuffers_root (b.data, b.length, &r)
++          && mulib_flexbuffers_child (r, 2, &child)
++          && mulib_flexbuffers_scalar (child, &i) && i.number == UINT64_MAX);
++  mulib_buffer_free (&b);
++  mulib_buffer_free (&tmp);
++}
++static uint32_t rng = 0x76a91b24;
++static uint32_t
++next_random (void)
++{
++  rng ^= rng << 13;
++  rng ^= rng >> 17;
++  rng ^= rng << 5;
++  return rng;
++}
++static void
++fuzz (void)
++{
++  unsigned char p[64];
++  for (unsigned j = 0; j < 8000; ++j)
++    {
++      size_t n = next_random () % sizeof p;
++      for (size_t k = 0; k < n; ++k)
++        p[k] = (unsigned char)next_random ();
++      (void)mulib_cbor_native_validate (p, n);
++      (void)mulib_messagepack_native_validate (p, n);
++      (void)bson_valid (p, n);
++      (void)mulib_bencode_validate (p, n);
++      (void)mulib_rlp_validate (p, n);
++      (void)mulib_ubjson_validate (p, n);
++      (void)mulib_bjdata_validate (p, n);
++      (void)mulib_binn_validate (p, n);
++      (void)smile_valid (p, n);
++      (void)mulib_ion_binary_validate (p, n);
++      (void)mulib_flexbuffers_validate (p, n);
++    }
++}
++int
++main (void)
++{
++  fixtures ();
++  builders ();
++  fuzz ();
++  puts ("native binary exchange fixtures, builders, truncations, 8000 "
++        "randomized inputs passed");
++  return 0;
++}
+-- 
+2.56.1
+

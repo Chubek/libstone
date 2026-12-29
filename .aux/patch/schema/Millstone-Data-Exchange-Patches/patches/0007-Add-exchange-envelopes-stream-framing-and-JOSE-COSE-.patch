@@ -1,0 +1,2422 @@
+From 18bd2b3cb324a07f8d25de1a38648344f1d8cff3 Mon Sep 17 00:00:00 2001
+From: Libstone Contributor <libstone-contributor@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 20:09:17 +0200
+Subject: [PATCH 7/9] Add exchange envelopes, stream framing and JOSE COSE
+ security profiles
+
+---
+ millstone/kernels/mulib-cbor-seq.h            |  62 ++++
+ millstone/kernels/mulib-cloudevents.h         | 248 ++++++++++++++
+ millstone/kernels/mulib-cobs.h                | 106 ++++++
+ millstone/kernels/mulib-cose.h                | 265 +++++++++++++++
+ millstone/kernels/mulib-data-envelope.h       | 221 ++++++++++++
+ millstone/kernels/mulib-jose.h                | 224 ++++++++++++
+ millstone/kernels/mulib-json-seq.h            | 105 ++++++
+ millstone/kernels/mulib-jsonrpc-envelope.h    | 103 ++++++
+ millstone/kernels/mulib-mime-multipart.h      | 211 ++++++++++++
+ millstone/kernels/mulib-netstrings.h          |  72 ++++
+ millstone/manual/data-exchange-envelopes.md   | 197 +++++++++++
+ millstone/manual/mulib-cbor-seq.md            |  10 +
+ millstone/manual/mulib-cloudevents.md         |  10 +
+ millstone/manual/mulib-cobs.md                |  10 +
+ millstone/manual/mulib-cose.md                |  10 +
+ millstone/manual/mulib-data-envelope.md       |  10 +
+ millstone/manual/mulib-jose.md                |  10 +
+ millstone/manual/mulib-json-seq.md            |  10 +
+ millstone/manual/mulib-jsonrpc-envelope.md    |  10 +
+ millstone/manual/mulib-mime-multipart.md      |  10 +
+ millstone/manual/mulib-netstrings.md          |  10 +
+ .../tests/test-data-exchange-envelopes.c      | 320 ++++++++++++++++++
+ 22 files changed, 2234 insertions(+)
+ create mode 100644 millstone/kernels/mulib-cbor-seq.h
+ create mode 100644 millstone/kernels/mulib-cloudevents.h
+ create mode 100644 millstone/kernels/mulib-cobs.h
+ create mode 100644 millstone/kernels/mulib-cose.h
+ create mode 100644 millstone/kernels/mulib-data-envelope.h
+ create mode 100644 millstone/kernels/mulib-jose.h
+ create mode 100644 millstone/kernels/mulib-json-seq.h
+ create mode 100644 millstone/kernels/mulib-jsonrpc-envelope.h
+ create mode 100644 millstone/kernels/mulib-mime-multipart.h
+ create mode 100644 millstone/kernels/mulib-netstrings.h
+ create mode 100644 millstone/manual/data-exchange-envelopes.md
+ create mode 100644 millstone/manual/mulib-cbor-seq.md
+ create mode 100644 millstone/manual/mulib-cloudevents.md
+ create mode 100644 millstone/manual/mulib-cobs.md
+ create mode 100644 millstone/manual/mulib-cose.md
+ create mode 100644 millstone/manual/mulib-data-envelope.md
+ create mode 100644 millstone/manual/mulib-jose.md
+ create mode 100644 millstone/manual/mulib-json-seq.md
+ create mode 100644 millstone/manual/mulib-jsonrpc-envelope.md
+ create mode 100644 millstone/manual/mulib-mime-multipart.md
+ create mode 100644 millstone/manual/mulib-netstrings.md
+ create mode 100644 millstone/tests/test-data-exchange-envelopes.c
+
+diff --git a/millstone/kernels/mulib-cbor-seq.h b/millstone/kernels/mulib-cbor-seq.h
+new file mode 100644
+index 00000000..17bad837
+--- /dev/null
++++ b/millstone/kernels/mulib-cbor-seq.h
+@@ -0,0 +1,62 @@
++/** @file mulib-cbor-seq.h
++ * @brief RFC 8742 CBOR sequences (concatenated self-delimiting data items).
++ * Uses the native CBOR wire scanner with its documented supported features.
++ * Define MULIB_IMPL_CBOR_SEQ in one translation unit. */
++#ifndef MULIB_CBOR_SEQ_H
++#define MULIB_CBOR_SEQ_H
++#include "mulib-cbor-native.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef struct {
++    mulib_bin_cursor cursor;
++    size_t max_item;
++} mulib_cbor_seq_t;
++/* Complete input is borrowed. Zero max_item selects 16 MiB. */
++int mulib_cbor_seq_init(mulib_cbor_seq_t *seq, const void *input,
++    size_t length, size_t max_item);
++/* 1 borrowed item, 0 EOF, -1 malformed/truncated/unsupported/oversize item.
++ * Cursor and output unchanged on error. No arbitrary resynchronization. */
++int mulib_cbor_seq_next(mulib_cbor_seq_t *seq, mulib_bin_item *item);
++/* Append exactly one validated wire item, preserving bytes. 1/0 success/error. */
++int mulib_cbor_seq_append(mulib_buffer_t *out, const void *item,
++    size_t length, size_t max_item);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_CBOR_SEQ) && !defined(MULIB_CBOR_SEQ_IMPLEMENTED)
++#define MULIB_CBOR_SEQ_IMPLEMENTED
++#ifdef __cplusplus
++extern "C" {
++#endif
++int mulib_cbor_seq_init(mulib_cbor_seq_t *s, const void *p, size_t n, size_t max)
++{
++    if (!s || (!p && n)) return 0;
++    s->cursor = mulib_bin_cursor_make(p,n);
++    s->max_item = max ? max : 16u * 1024u * 1024u;
++    return 1;
++}
++int mulib_cbor_seq_next(mulib_cbor_seq_t *s, mulib_bin_item *out)
++{
++    if (!s || !out || !s->max_item || s->cursor.offset > s->cursor.input.length ||
++        (!s->cursor.input.data && s->cursor.input.length)) return -1;
++    size_t n = mulib_bin_remaining(&s->cursor);
++    if (!n) return 0;
++    if (n > s->max_item) n = s->max_item;
++    mulib_bin_cursor cur = mulib_bin_cursor_make(s->cursor.input.data + s->cursor.offset,n);
++    mulib_bin_item item;
++    if (!mulib_cbor_native_next(&cur,&item)) return -1;
++    *out = item; s->cursor.offset += cur.offset;
++    return 1;
++}
++int mulib_cbor_seq_append(mulib_buffer_t *out, const void *p,size_t n,size_t max)
++{
++    if (!max) max = 16u * 1024u * 1024u;
++    return out && n && n <= max && mulib_cbor_native_validate(p,n)
++        && mulib_buffer_append(out,p,n);
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-cloudevents.h b/millstone/kernels/mulib-cloudevents.h
+new file mode 100644
+index 00000000..fb1f372a
+--- /dev/null
++++ b/millstone/kernels/mulib-cloudevents.h
+@@ -0,0 +1,248 @@
++/** @file mulib-cloudevents.h
++ * @brief CloudEvents 1.0 JSON structured-mode and batch envelope validation.
++ * Define MULIB_IMPL_CLOUDEVENTS and JSON, URI, BASE64 dependencies once.
++ * Pure data envelope; no HTTP/Kafka/etc. transport binding. */
++#ifndef MULIB_CLOUDEVENTS_H
++#define MULIB_CLOUDEVENTS_H
++#include "mulib-json.h"
++#include "mulib-uri.h"
++#include "mulib-base64.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef struct {
++    const mulib_json_t *id, *source, *type, *subject, *time;
++    const mulib_json_t *datacontenttype, *dataschema, *data, *data_base64;
++} mulib_cloudevents_view;
++/* Validate mandatory context attributes and attribute value types, URI/URI
++ * reference syntax, RFC3339 timestamps (including leap second syntax), media type syntax, and
++ * the mutually exclusive data/data_base64 members. 1/0 success/error; view's
++ * JSON nodes borrow event. Extensions support bool, int32, or string;
++ * lowercase alphanumeric names beginning with a letter, length <=20.
++ * Optional null context attributes are not accepted by this strict profile.
++ * No application schema/payload validation or event authenticity claim. */
++int mulib_cloudevents_inspect(const mulib_json_t *event,mulib_cloudevents_view *view);
++/* Bounded JSON decode plus inspection rejects duplicate top-level keys.
++ * Outputs owned event on success. Nested data uses the JSON parser policy. */
++int mulib_cloudevents_parse(const char *json,size_t length,size_t limit,
++    mulib_json_t **event);
++/* Structured JSON batch (array, including empty), every item inspected. */
++int mulib_cloudevents_batch(const mulib_json_t *batch,size_t max_events);
++/* Decode a validated data_base64 property to a caller buffer. */
++int mulib_cloudevents_binary(const mulib_cloudevents_view *view,
++    unsigned char *out,size_t cap,size_t *written);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_CLOUDEVENTS) && !defined(MULIB_CLOUDEVENTS_IMPLEMENTED)
++#define MULIB_CLOUDEVENTS_IMPLEMENTED
++#include <math.h>
++#include <string.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++static int mulib_ce_key_(const char *p,size_t n,const char *s)
++{ return strlen(s)==n && !memcmp(p,s,n); }
++static int mulib_ce_text_(const mulib_json_t *v,int nonempty,const char **p,size_t *n)
++{
++    size_t len; const char *s=mulib_json_text(v,&len);
++    if (!s || (nonempty && !len) || memchr(s,0,len)) return 0;
++    /* CloudEvents context strings forbid control characters. */
++    for (size_t i=0;i<len;++i) {
++        unsigned c=(unsigned char)s[i];
++        if (c<32 || c==127 || (c==0xc2 && i+1<len && (unsigned char)s[i+1]>=0x80 &&
++            (unsigned char)s[i+1]<=0x9f)) return 0;
++    }
++    if (p) *p=s;
++    if (n) *n=len;
++    return 1;
++}
++static int mulib_ce_number_(const char *s,size_t n)
++{
++    int v=0;
++    for (size_t i=0;i<n;++i) {
++        if (s[i]<'0' || s[i]>'9') return -1;
++        v=v*10+s[i]-'0';
++    }
++    return v;
++}
++static int mulib_ce_time_(const mulib_json_t *v)
++{
++    const char *s; size_t n,i;
++    static const unsigned days[]={31,28,31,30,31,30,31,31,30,31,30,31};
++    if (!mulib_ce_text_(v,1,&s,&n) || n<20 || s[4]!='-' || s[7]!='-' ||
++        (s[10]!='T' && s[10]!='t') || s[13]!=':' || s[16]!=':') return 0;
++    int y=mulib_ce_number_(s,4), m=mulib_ce_number_(s+5,2), d=mulib_ce_number_(s+8,2),
++        hh=mulib_ce_number_(s+11,2), mm=mulib_ce_number_(s+14,2), ss=mulib_ce_number_(s+17,2);
++    if (y<0 || m<1 || m>12 || d<1 || hh<0 || hh>23 || mm<0 || mm>59 || ss<0||ss>60) return 0;
++    unsigned md=days[m-1]+(m==2 && y%4==0 && (y%100!=0 || y%400==0));
++    if ((unsigned)d>md) return 0;
++    i=19;
++    if (s[i]=='.') {
++        size_t begin=++i;
++        while(i<n && s[i]>='0'&&s[i]<='9') ++i;
++        if(i==begin||i==n) return 0;
++    }
++    if (n-i==1 && (s[i]=='Z'||s[i]=='z')) return 1;
++    if (n-i!=6 || (s[i]!='+' && s[i]!='-') || s[i+3]!=':') return 0;
++    hh=mulib_ce_number_(s+i+1,2); mm=mulib_ce_number_(s+i+4,2);
++    return hh>=0&&hh<=23&&mm>=0&&mm<=59;
++}
++static int mulib_ce_uri_(const mulib_json_t *v,int absolute)
++{
++    const char *s;size_t n;mulib_uri_t uri;
++    return mulib_ce_text_(v,1,&s,&n) && mulib_uri_parse(s,n,&uri) &&
++        (!absolute || uri.scheme.length!=0);
++}
++/* RFC 2045 token syntax, strict ASCII quoted parameters. The parsed
++ * media type is metadata only; this does not dispatch a content codec. */
++static int mulib_ce_media_token_(unsigned c)
++{
++    return c>32 && c<127 && c!=92 && !strchr("()<>@,;:\"/[]?=", (int)c);
++}
++static size_t mulib_ce_media_token_end_(const char *s,size_t n,size_t i)
++{
++    while(i<n&&mulib_ce_media_token_((unsigned char)s[i]))++i;
++    return i;
++}
++static size_t mulib_ce_media_ws_(const char *s,size_t n,size_t i)
++{
++    while(i<n&&s[i]==' ')++i;
++    return i;
++}
++static int mulib_ce_media_(const mulib_json_t *v)
++{
++    const char *s;size_t n,i,j;
++    if(!mulib_ce_text_(v,1,&s,&n))return 0;
++    i=mulib_ce_media_token_end_(s,n,0);
++    if(!i||i==n||s[i++]!='/')return 0;
++    j=mulib_ce_media_token_end_(s,n,i);
++    if(j==i)return 0;
++    i=mulib_ce_media_ws_(s,n,j);
++    while(i<n){
++        if(s[i++]!=';')return 0;
++        i=mulib_ce_media_ws_(s,n,i);
++        j=mulib_ce_media_token_end_(s,n,i);
++        if(j==i)return 0;
++        i=mulib_ce_media_ws_(s,n,j);
++        if(i==n||s[i++]!='=')return 0;
++        i=mulib_ce_media_ws_(s,n,i);
++        if(i==n)return 0;
++        if(s[i]=='"'){
++            int closed=0;
++            ++i;
++            while(i<n){
++                unsigned c=(unsigned char)s[i++];
++                if(c=='"'){closed=1;break;}
++                if(c=='\\'){
++                    if(i==n)return 0;
++                    c=(unsigned char)s[i++];
++                }
++                if(c<32||c>=127)return 0;
++            }
++            if(!closed)return 0;
++        }else{
++            j=mulib_ce_media_token_end_(s,n,i);
++            if(j==i)return 0;
++            i=j;
++        }
++        i=mulib_ce_media_ws_(s,n,i);
++    }
++    return 1;
++}
++/* Validate canonical padded base64 without allocating the decoded body. */
++static int mulib_ce_b64_(const mulib_json_t *v)
++{
++    size_t n; const char *s=mulib_json_text(v,&n); unsigned last=0;
++    if (!s || n%4) return 0;
++    size_t pad=n && s[n-1]=='=' ? 1u : 0u;
++    if (pad && s[n-2]=='=') ++pad;
++    for (size_t i=0;i<n-pad;++i) {
++        unsigned c=(unsigned char)s[i];
++        if(c>='A'&&c<='Z')last=c-'A';
++        else if(c>='a'&&c<='z')last=c-'a'+26;
++        else if(c>='0'&&c<='9')last=c-'0'+52;
++        else if(c=='+')last=62;
++        else if(c=='/')last=63;
++        else return 0;
++    }
++    return pad==2 ? !(last&15u) : pad==1 ? !(last&3u) : 1;
++}
++int mulib_cloudevents_inspect(const mulib_json_t *e,mulib_cloudevents_view *out)
++{
++    if (!out || mulib_json_typeof(e)!=MULIB_JSON_OBJECT) return 0;
++    mulib_cloudevents_view v;
++    const char *s;size_t n;
++    if (!mulib_ce_text_(mulib_json_get(e,"specversion"),1,&s,&n) || n!=3 || memcmp(s,"1.0",3)) return 0;
++    v.id=mulib_json_get(e,"id");v.source=mulib_json_get(e,"source");v.type=mulib_json_get(e,"type");
++    v.subject=mulib_json_get(e,"subject");v.time=mulib_json_get(e,"time");
++    v.datacontenttype=mulib_json_get(e,"datacontenttype");v.dataschema=mulib_json_get(e,"dataschema");
++    v.data=mulib_json_get(e,"data");v.data_base64=mulib_json_get(e,"data_base64");
++    if (!mulib_ce_text_(v.id,1,0,0)||!mulib_ce_text_(v.type,1,0,0)||!mulib_ce_uri_(v.source,0)||
++        (v.subject&&!mulib_ce_text_(v.subject,1,0,0))||(v.time&&!mulib_ce_time_(v.time))||
++        (v.dataschema&&!mulib_ce_uri_(v.dataschema,1))||
++        (v.datacontenttype&&!mulib_ce_media_(v.datacontenttype))||
++        (v.data_base64&&(v.data||!mulib_ce_b64_(v.data_base64)))) return 0;
++    for(size_t i=0;i<mulib_json_size(e);++i) {
++        const char *k=mulib_json_key(e,i,&n);const mulib_json_t *x=mulib_json_at(e,i);
++        if(mulib_ce_key_(k,n,"specversion")||mulib_ce_key_(k,n,"id")||mulib_ce_key_(k,n,"source")||
++           mulib_ce_key_(k,n,"type")||mulib_ce_key_(k,n,"subject")||mulib_ce_key_(k,n,"time")||
++           mulib_ce_key_(k,n,"dataschema")||mulib_ce_key_(k,n,"datacontenttype")||
++           mulib_ce_key_(k,n,"data")||mulib_ce_key_(k,n,"data_base64")) continue;
++        if(!n||n>20||k[0]<'a'||k[0]>'z') return 0;
++        for(size_t j=1;j<n;++j) if(!((k[j]>='a'&&k[j]<='z')||(k[j]>='0'&&k[j]<='9')))return 0;
++        switch(mulib_json_typeof(x)) {
++        case MULIB_JSON_BOOL: break;
++        case MULIB_JSON_STRING: if(!mulib_ce_text_(x,0,0,0))return 0;break;
++        case MULIB_JSON_NUMBER: {
++            double d=mulib_json_numeric(x);
++            if(!isfinite(d)||d<INT32_MIN||d>INT32_MAX||d!=(double)(int32_t)d)return 0;
++            break;
++        }
++        default: return 0;
++        }
++    }
++    *out=v;return 1;
++}
++int mulib_cloudevents_parse(const char *p,size_t n,size_t max,mulib_json_t **out)
++{
++    if(!max)max=16u*1024u*1024u;
++    if(!out||n>max)return 0;
++    mulib_json_t *v=mulib_json_parse(p,n,0);mulib_cloudevents_view view;
++    if(!v||!mulib_cloudevents_inspect(v,&view)){mulib_json_destroy(v);return 0;}
++    /* JSON parser stores the last duplicate value. Count top-level member
++     * delimiters to reject ambiguous duplicate context/data property names
++     * in the structured event, while leaving its application payload to
++     * the caller's JSON policy. Syntax has already been parsed. */
++    size_t depth=0, members=0;
++    int quoted=0;
++    for(size_t i=0;i<n;++i){
++        if(quoted && p[i]=='\\'){++i;continue;}
++        if(p[i]=='"'){quoted=!quoted;continue;}
++        if(quoted)continue;
++        if(p[i]=='{'||p[i]=='[')++depth;
++        else if(p[i]=='}'||p[i]==']')--depth;
++        else if(p[i]==':'&&depth==1)++members;
++    }
++    if(members!=mulib_json_size(v)){mulib_json_destroy(v);return 0;}
++    *out=v;return 1;
++}
++int mulib_cloudevents_batch(const mulib_json_t *v,size_t max)
++{
++    if(!max)max=1024;
++    if(mulib_json_typeof(v)!=MULIB_JSON_ARRAY||mulib_json_size(v)>max)return 0;
++    mulib_cloudevents_view view;
++    for(size_t i=0;i<mulib_json_size(v);++i)if(!mulib_cloudevents_inspect(mulib_json_at(v,i),&view))return 0;
++    return 1;
++}
++int mulib_cloudevents_binary(const mulib_cloudevents_view *v,unsigned char *out,size_t cap,size_t *w)
++{
++    size_t n;
++    const char *s=v?mulib_json_text(v->data_base64,&n):NULL;
++    return s && mulib_ce_b64_(v->data_base64) && mulib_base64_decode(s,n,out,cap,w);
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-cobs.h b/millstone/kernels/mulib-cobs.h
+new file mode 100644
+index 00000000..c6c297fd
+--- /dev/null
++++ b/millstone/kernels/mulib-cobs.h
+@@ -0,0 +1,106 @@
++/** @file mulib-cobs.h
++ * @brief Consistent Overhead Byte Stuffing, binary payloads terminated by zero.
++ * Define MULIB_IMPL_COBS in one C11 translation unit. */
++#ifndef MULIB_COBS_H
++#define MULIB_COBS_H
++#include <stddef.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++/* Bounds include trailing zero. 0 indicates overflow. */
++size_t mulib_cobs_bound(size_t payload_length);
++/* 1 success, -1 invalid, -2 capacity/overflow. Input and output must not
++ * overlap. Actual output length, including delimiter, is returned. */
++int mulib_cobs_write(const void *src, size_t length, void *dst,
++    size_t capacity, size_t *written);
++/* Prefix decode, requiring trailing zero: 1 complete, 0 incomplete,
++ * -1 malformed, -2 size/capacity limit. Output and counts unchanged on
++ * error. A zero limit selects 16 MiB of decoded data. */
++int mulib_cobs_read(const void *src, size_t length, size_t limit,
++    void *dst, size_t capacity, size_t *written, size_t *consumed);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_COBS) && !defined(MULIB_COBS_IMPLEMENTED)
++#define MULIB_COBS_IMPLEMENTED
++#include <stdint.h>
++#include <string.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++size_t mulib_cobs_bound(size_t n)
++{
++    if (n / 254 + 2 > SIZE_MAX - n) return 0;
++    return n + n / 254 + 2;
++}
++int mulib_cobs_write(const void *src, size_t n, void *dst, size_t cap, size_t *written)
++{
++    const unsigned char *p = (const unsigned char *)src;
++    unsigned char *q = (unsigned char *)dst;
++    size_t need = 2, run = 0;
++    if ((!p && n) || !q || !written) return -1;
++    if (!mulib_cobs_bound(n)) return -2;
++    /* Compute exact capacity first. A full nonzero block starts a new code. */
++    for (size_t i = 0; i < n; ++i) {
++        ++need;
++        if (!p[i]) run = 0;
++        else if (++run == 254) { ++need; run = 0; }
++    }
++    if (cap < need) return -2;
++    size_t codepos = 0, o = 1;
++    unsigned code = 1;
++    for (size_t i = 0; i < n; ++i) {
++        if (!p[i]) {
++            q[codepos] = (unsigned char)code; codepos = o++; code = 1;
++        } else {
++            q[o++] = p[i];
++            if (++code == 255) {
++                q[codepos] = 255; codepos = o++; code = 1;
++            }
++        }
++    }
++    q[codepos] = (unsigned char)code;
++    q[o++] = 0;
++    *written = o;
++    return 1;
++}
++int mulib_cobs_read(const void *src, size_t n, size_t limit, void *dst,
++    size_t cap, size_t *written, size_t *consumed)
++{
++    const unsigned char *p = (const unsigned char *)src;
++    unsigned char *q = (unsigned char *)dst;
++    size_t len = 0, end = 0;
++    if ((!p && n) || (!q && cap) || !written || !consumed) return -1;
++    if (!limit) limit = 16u * 1024u * 1024u;
++    size_t maxwire = mulib_cobs_bound(limit);
++    if (!maxwire) maxwire = SIZE_MAX;
++    while (end < n && end < maxwire && p[end]) ++end;
++    if (end == maxwire) return -2;
++    if (end == n) return 0;
++    if (!end) return -1;
++    /* Pass one verifies the encoded block boundaries before any write. */
++    for (size_t i = 0; i < end;) {
++        unsigned code = p[i++];
++        size_t k = code - 1u;
++        if (k > end - i) return -1;
++        i += k;
++        k += (code != 255 && i < end);
++        if (len > limit || k > limit - len) return -2;
++        len += k;
++    }
++    if (len > cap) return -2;
++    for (size_t i = 0, o = 0; i < end;) {
++        unsigned code = p[i++];
++        size_t k = code - 1u;
++        if (k) memcpy(q + o, p + i, k);
++        i += k; o += k;
++        if (code != 255 && i < end) q[o++] = 0;
++    }
++    *written = len; *consumed = end + 1;
++    return 1;
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-cose.h b/millstone/kernels/mulib-cose.h
+new file mode 100644
+index 00000000..54b889f1
+--- /dev/null
++++ b/millstone/kernels/mulib-cose.h
+@@ -0,0 +1,265 @@
++/** @file mulib-cose.h
++ * @brief RFC 9052/9053 COSE_Mac0, COSE_Encrypt0 and COSE_Sign1 profiles.
++ * Define MULIB_IMPL_COSE, BUFFER, UTF8, SECRET_CORE, SECRET_CRYPTO once.
++ * Sign1 uses caller-supplied trusted signature algorithm implementation. */
++#ifndef MULIB_COSE_H
++#define MULIB_COSE_H
++#include "mulib-cbor-native.h"
++#include "mulib-secret-crypto.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef enum {
++    MULIB_COSE_ENCRYPT0=16, MULIB_COSE_MAC0=17, MULIB_COSE_SIGN1=18
++} mulib_cose_kind;
++typedef struct {
++    mulib_cose_kind kind;
++    int64_t algorithm;
++    mulib_bin_slice protected_bytes, unprotected_map, payload, authenticator, iv;
++} mulib_cose_view;
++/* Inspect tagged or untagged expected structure (must be specified because
++ * untagged Sign1 and Mac0 are ambiguous). BORROWED, NOT authenticated.
++ * Inline definite lengths only, protected map exactly {1: int algorithm};
++ * unprotected map allows only 4:kid (bstr) and, for Encrypt0, 5:iv (bstr).
++ * Crit/partial IV/unprotected alg/detached payload not supported. */
++int mulib_cose_inspect(mulib_cose_kind expected,const void *data,size_t length,
++    mulib_cose_view *out);
++/* COSE MAC0 with HMAC 256/256, 384/384, 512/512 (COSE labels 5,6,7).
++ * Provider SHA selection explicit; key must be at least digest length.
++ * External AAD is caller supplied, payload <=16 MiB. Output appends tagged
++ * encoding; verify appends only authenticated payload. SC status codes. */
++int mulib_cose_mac0_make(const mulib_scr_provider *provider,unsigned hash,
++    mulib_sc_view key,mulib_sc_view aad,mulib_sc_view payload,mulib_buffer_t *out);
++int mulib_cose_mac0_verify(const mulib_scr_provider *provider,unsigned expected_hash,
++    mulib_sc_view key,mulib_sc_view aad,const void *data,size_t length,mulib_buffer_t *out);
++/* COSE Encrypt0 AES-128/256-GCM (COSE labels 1,3), 12-byte nonce supplied
++ * by caller (must be unique per key), authenticator appended to ciphertext.
++ * External AAD is included in Enc_structure. Authenticated open only. */
++int mulib_cose_encrypt0_seal(const mulib_scr_provider *provider,unsigned aead,
++    mulib_sc_view key,mulib_sc_view nonce,mulib_sc_view aad,mulib_sc_view plaintext,mulib_buffer_t *out);
++int mulib_cose_encrypt0_open(const mulib_scr_provider *provider,unsigned expected_aead,
++    mulib_sc_view key,mulib_sc_view aad,const void *data,size_t length,mulib_buffer_t *out);
++/* Algorithm-specific Sign1 callback must implement the specified COSE
++ * algorithm and raw signature representation, returning MULIB_SC_OK only
++ * on real success. Callbacks are trusted native code with caller key context.
++ * Signature capacity <=8192. Expected algorithm pinned by caller for verify.
++ * No signing algorithm is built in; no key discovery or trust-chain policy. */
++typedef struct {
++    void *context;
++    int (*sign)(void *context,int64_t algorithm,mulib_sc_view to_sign,
++        unsigned char *signature,size_t capacity,size_t *written);
++    int (*verify)(void *context,int64_t algorithm,mulib_sc_view signed_bytes,
++        mulib_sc_view signature);
++} mulib_cose_signature_provider;
++int mulib_cose_sign1_make(const mulib_cose_signature_provider *p,int64_t algorithm,
++    mulib_sc_view aad,mulib_sc_view payload,mulib_buffer_t *out);
++int mulib_cose_sign1_verify(const mulib_cose_signature_provider *p,int64_t expected_algorithm,
++    mulib_sc_view aad,const void *data,size_t length,mulib_buffer_t *out);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_COSE) && !defined(MULIB_COSE_IMPLEMENTED)
++#define MULIB_COSE_IMPLEMENTED
++#include <stdlib.h>
++#include <string.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++#define MULIB_COSE_LIMIT_ ((size_t)16777216)
++#define MULIB_COSE_HEADER_LIMIT_ ((size_t)4096)
++#define MULIB_COSE_SIGNATURE_LIMIT_ ((size_t)8192)
++static mulib_sc_view mulib_cose_view_(const void *p,size_t n)
++{mulib_sc_view v={(const unsigned char *)p,n};return v;}
++static mulib_sc_view mulib_cose_slice_(mulib_bin_slice s)
++{return mulib_cose_view_(s.data,s.length);}
++static int mulib_cose_definite_(const mulib_bin_item *i)
++{return i->encoded.length && (i->encoded.data[0]&31)!=31;}
++static int mulib_cose_int_(const mulib_bin_item *i,int64_t *v)
++{
++    if(i->number>INT64_MAX)return 0;
++    if(i->kind==MULIB_BIN_UINT)*v=(int64_t)i->number;
++    else if(i->kind==MULIB_BIN_NINT)*v= -1 - (int64_t)i->number;
++    else return 0;
++    return 1;
++}
++static int mulib_cose_headers_(mulib_cose_view *v,mulib_bin_item protected_item,mulib_bin_item unprotected)
++{
++    if(protected_item.kind!=MULIB_BIN_BYTES||!mulib_cose_definite_(&protected_item)||
++        protected_item.payload.length>MULIB_COSE_HEADER_LIMIT_||
++        unprotected.kind!=MULIB_BIN_MAP||!mulib_cose_definite_(&unprotected)||
++        unprotected.encoded.length>MULIB_COSE_HEADER_LIMIT_)return 0;
++    mulib_bin_cursor c=mulib_bin_cursor_make(protected_item.payload.data,protected_item.payload.length);
++    mulib_bin_item map,k,x;
++    if(!mulib_cbor_native_next(&c,&map)||!mulib_bin_exact(c)||map.kind!=MULIB_BIN_MAP||
++        !mulib_cose_definite_(&map)||map.number!=1)return 0;
++    c=mulib_bin_cursor_make(map.payload.data,map.payload.length);
++    if(!mulib_cbor_native_next(&c,&k)||k.kind!=MULIB_BIN_UINT||k.number!=1||
++       !mulib_cbor_native_next(&c,&x)||!mulib_bin_exact(c)||!mulib_cose_int_(&x,&v->algorithm))return 0;
++    c=mulib_bin_cursor_make(unprotected.payload.data,unprotected.payload.length);
++    int kid=0,iv=0;
++    while(mulib_bin_remaining(&c)){
++        if(!mulib_cbor_native_next(&c,&k)||k.kind!=MULIB_BIN_UINT||
++           !mulib_cbor_native_next(&c,&x)||x.kind!=MULIB_BIN_BYTES||!mulib_cose_definite_(&x))return 0;
++        if(k.number==4&&!kid)kid=1;
++        else if(k.number==5&&!iv&&v->kind==MULIB_COSE_ENCRYPT0){
++            iv=1;v->iv=x.payload;
++        }else return 0;
++    }
++    v->protected_bytes=protected_item.payload;v->unprotected_map=unprotected.encoded;
++    return v->kind!=MULIB_COSE_ENCRYPT0||(iv&&v->iv.length==12);
++}
++int mulib_cose_inspect(mulib_cose_kind kind,const void *data,size_t n,mulib_cose_view *out)
++{
++    if(!out||!data||!n||n>MULIB_COSE_LIMIT_+MULIB_COSE_HEADER_LIMIT_*2+MULIB_COSE_SIGNATURE_LIMIT_+128||
++        (kind!=MULIB_COSE_ENCRYPT0&&kind!=MULIB_COSE_MAC0&&kind!=MULIB_COSE_SIGN1))return 0;
++    mulib_cose_view v;memset(&v,0,sizeof v);v.kind=kind;
++    mulib_bin_cursor c=mulib_bin_cursor_make(data,n);mulib_bin_item a,p,u,m,tag;
++    if(!mulib_cbor_native_next(&c,&a)||!mulib_bin_exact(c))return 0;
++    if(a.kind==MULIB_BIN_TAG){
++        if(a.number!=(uint64_t)kind)return 0;
++        c=mulib_bin_cursor_make(a.payload.data,a.payload.length);
++        if(!mulib_cbor_native_next(&c,&a)||!mulib_bin_exact(c))return 0;
++    }
++    if(a.kind!=MULIB_BIN_ARRAY||!mulib_cose_definite_(&a)||
++       a.number!=(kind==MULIB_COSE_ENCRYPT0?3u:4u))return 0;
++    c=mulib_bin_cursor_make(a.payload.data,a.payload.length);
++    if(!mulib_cbor_native_next(&c,&p)||!mulib_cbor_native_next(&c,&u)||
++       !mulib_cbor_native_next(&c,&m)||m.kind!=MULIB_BIN_BYTES||!mulib_cose_definite_(&m)||
++       !mulib_cose_headers_(&v,p,u))return 0;
++    if(m.payload.length>MULIB_COSE_LIMIT_+(kind==MULIB_COSE_ENCRYPT0?16u:0u))return 0;
++    if(kind!=MULIB_COSE_ENCRYPT0){
++        if(!mulib_cbor_native_next(&c,&tag)||tag.kind!=MULIB_BIN_BYTES||!mulib_cose_definite_(&tag)||
++           !tag.payload.length||tag.payload.length>MULIB_COSE_SIGNATURE_LIMIT_)return 0;
++        v.authenticator=tag.payload;
++    }else if(m.payload.length<16)return 0;
++    if(!mulib_bin_exact(c))return 0;
++    v.payload=m.payload;*out=v;return 1;
++}
++static int mulib_cose_put_int_(mulib_buffer_t *b,int64_t v)
++{return v>=0?mulib_cbor_native_put_head(b,0,(uint64_t)v):mulib_cbor_native_put_head(b,1,(uint64_t)(-(v+1)));}
++static int mulib_cose_protected_(mulib_buffer_t *b,int64_t alg)
++{return mulib_cbor_native_put_head(b,5,1)&&mulib_cbor_native_put_head(b,0,1)&&mulib_cose_put_int_(b,alg);}
++static int mulib_cose_bstr_(mulib_buffer_t *b,mulib_sc_view p)
++{return mulib_cbor_native_put_string(b,0,p.ptr,p.len);}
++static int mulib_cose_structure_(mulib_buffer_t *b,mulib_cose_kind kind,mulib_sc_view hdr,
++    mulib_sc_view aad,mulib_sc_view body)
++{
++    const char *context=kind==MULIB_COSE_ENCRYPT0?"Encrypt0":kind==MULIB_COSE_MAC0?"MAC0":"Signature1";
++    return mulib_cbor_native_put_head(b,4,kind==MULIB_COSE_ENCRYPT0?3u:4u)&&
++        mulib_cbor_native_put_string(b,1,context,strlen(context))&&mulib_cose_bstr_(b,hdr)&&
++        mulib_cose_bstr_(b,aad)&&(kind==MULIB_COSE_ENCRYPT0||mulib_cose_bstr_(b,body));
++}
++static int mulib_cose_pack_(mulib_buffer_t *b,mulib_cose_kind kind,mulib_sc_view hdr,
++    mulib_sc_view iv,mulib_sc_view body,mulib_sc_view auth)
++{
++    return mulib_cbor_native_put_head(b,6,(uint64_t)kind)&&
++        mulib_cbor_native_put_head(b,4,kind==MULIB_COSE_ENCRYPT0?3u:4u)&&mulib_cose_bstr_(b,hdr)&&
++        mulib_cbor_native_put_head(b,5,kind==MULIB_COSE_ENCRYPT0?1u:0u)&&
++        (kind!=MULIB_COSE_ENCRYPT0||(mulib_cbor_native_put_head(b,0,5)&&mulib_cose_bstr_(b,iv)))&&
++        mulib_cose_bstr_(b,body)&&(kind==MULIB_COSE_ENCRYPT0||mulib_cose_bstr_(b,auth));
++}
++static int64_t mulib_cose_hash_(unsigned alg)
++{return alg==MULIB_SCR_SHA256?5:alg==MULIB_SCR_SHA384?6:alg==MULIB_SCR_SHA512?7:0;}
++static int64_t mulib_cose_aead_(unsigned alg)
++{return alg==MULIB_SCR_AES128_GCM?1:alg==MULIB_SCR_AES256_GCM?3:0;}
++static int mulib_cose_args_(mulib_sc_view aad,mulib_sc_view body,mulib_buffer_t *out)
++{return out&&mulib_sc_view_ok(aad)&&mulib_sc_view_ok(body)&&aad.len<=MULIB_COSE_LIMIT_&&body.len<=MULIB_COSE_LIMIT_;}
++int mulib_cose_mac0_make(const mulib_scr_provider *p,unsigned alg,mulib_sc_view key,
++    mulib_sc_view aad,mulib_sc_view body,mulib_buffer_t *out)
++{
++    int64_t label=mulib_cose_hash_(alg);size_t dn=mulib_scr_digest_size(alg);
++    if(!label||!key.ptr||key.len<dn||!mulib_cose_args_(aad,body,out))return MULIB_SC_INVALID;
++    mulib_buffer_t h,b,msg;mulib_buffer_init(&h);mulib_buffer_init(&b);mulib_buffer_init(&msg);
++    unsigned char mac[64];mulib_sc_view empty={NULL,0};
++    int rc=MULIB_SC_NOMEM;
++    if(mulib_cose_protected_(&h,label)&&mulib_cose_structure_(&msg,MULIB_COSE_MAC0,mulib_cose_view_(h.data,h.length),aad,body)){
++        rc=mulib_scr_hmac(p,alg,key,mulib_cose_view_(msg.data,msg.length),mac,sizeof mac);
++        if(!rc&&(!mulib_cose_pack_(&b,MULIB_COSE_MAC0,mulib_cose_view_(h.data,h.length),empty,body,mulib_cose_view_(mac,dn))||
++            !mulib_buffer_append(out,b.data,b.length)))rc=MULIB_SC_NOMEM;
++    }
++    mulib_sc_wipe(mac,sizeof mac);mulib_buffer_free(&h);mulib_buffer_free(&b);mulib_buffer_free(&msg);
++    return rc;
++}
++int mulib_cose_mac0_verify(const mulib_scr_provider *p,unsigned alg,mulib_sc_view key,
++    mulib_sc_view aad,const void *data,size_t n,mulib_buffer_t *out)
++{
++    int64_t label=mulib_cose_hash_(alg);size_t dn=mulib_scr_digest_size(alg);mulib_cose_view v;
++    if(!label||!key.ptr||key.len<dn||!mulib_cose_inspect(MULIB_COSE_MAC0,data,n,&v)||
++       v.algorithm!=label||v.authenticator.length!=dn||!mulib_cose_args_(aad,mulib_cose_slice_(v.payload),out))return MULIB_SC_INVALID;
++    mulib_buffer_t b;mulib_buffer_init(&b);unsigned char mac[64];
++    int rc=MULIB_SC_NOMEM;
++    if(mulib_cose_structure_(&b,v.kind,mulib_cose_slice_(v.protected_bytes),aad,mulib_cose_slice_(v.payload))){
++        rc=mulib_scr_hmac(p,alg,key,mulib_cose_view_(b.data,b.length),mac,sizeof mac);
++        if(!rc&&!mulib_sc_equal(mac,v.authenticator.data,dn))rc=MULIB_SC_AUTH;
++        if(!rc&&!mulib_buffer_append(out,v.payload.data,v.payload.length))rc=MULIB_SC_NOMEM;
++    }
++    mulib_sc_wipe(mac,sizeof mac);mulib_buffer_free(&b);return rc;
++}
++int mulib_cose_encrypt0_seal(const mulib_scr_provider *p,unsigned alg,mulib_sc_view key,
++    mulib_sc_view nonce,mulib_sc_view aad,mulib_sc_view plain,mulib_buffer_t *out)
++{
++    int64_t label=mulib_cose_aead_(alg);
++    if(!label||!key.ptr||key.len!=mulib_scr_key_size(alg)||!nonce.ptr||nonce.len!=12||
++        !mulib_cose_args_(aad,plain,out))return MULIB_SC_INVALID;
++    unsigned char *cipher=(unsigned char *)malloc(plain.len+16);
++    if(!cipher)return MULIB_SC_NOMEM;
++    mulib_sc_buf c={cipher,plain.len};mulib_sc_view empty={NULL,0};
++    mulib_buffer_t h,b,msg;mulib_buffer_init(&h);mulib_buffer_init(&b);mulib_buffer_init(&msg);
++    int rc=MULIB_SC_NOMEM;
++    if(mulib_cose_protected_(&h,label)&&mulib_cose_structure_(&msg,MULIB_COSE_ENCRYPT0,mulib_cose_view_(h.data,h.length),aad,empty)){
++        rc=mulib_scr_seal(p,alg,key,nonce,mulib_cose_view_(msg.data,msg.length),plain,c,cipher+plain.len);
++        if(!rc&&(!mulib_cose_pack_(&b,MULIB_COSE_ENCRYPT0,mulib_cose_view_(h.data,h.length),nonce,
++             mulib_cose_view_(cipher,plain.len+16),empty)||!mulib_buffer_append(out,b.data,b.length)))rc=MULIB_SC_NOMEM;
++    }
++    mulib_sc_wipe(cipher,plain.len+16);free(cipher);mulib_buffer_free(&h);mulib_buffer_free(&b);mulib_buffer_free(&msg);return rc;
++}
++int mulib_cose_encrypt0_open(const mulib_scr_provider *p,unsigned alg,mulib_sc_view key,
++    mulib_sc_view aad,const void *data,size_t n,mulib_buffer_t *out)
++{
++    int64_t label=mulib_cose_aead_(alg);mulib_cose_view v;mulib_sc_view empty={NULL,0};
++    if(!label||!key.ptr||key.len!=mulib_scr_key_size(alg)||!out||!mulib_sc_view_ok(aad)||aad.len>MULIB_COSE_LIMIT_||
++        !mulib_cose_inspect(MULIB_COSE_ENCRYPT0,data,n,&v)||v.algorithm!=label)return MULIB_SC_INVALID;
++    size_t len=v.payload.length-16;unsigned char *plain=(unsigned char *)malloc(len?len:1);
++    if(!plain)return MULIB_SC_NOMEM;
++    mulib_buffer_t b;mulib_buffer_init(&b);mulib_sc_buf dst={plain,len};int rc=MULIB_SC_NOMEM;
++    if(mulib_cose_structure_(&b,v.kind,mulib_cose_slice_(v.protected_bytes),aad,empty)){
++        rc=mulib_scr_open(p,alg,key,mulib_cose_slice_(v.iv),mulib_cose_view_(b.data,b.length),
++            mulib_cose_view_(v.payload.data,len),v.payload.data+len,dst);
++        if(!rc&&!mulib_buffer_append(out,plain,len))rc=MULIB_SC_NOMEM;
++    }
++    mulib_sc_wipe(plain,len);free(plain);mulib_buffer_free(&b);return rc;
++}
++int mulib_cose_sign1_make(const mulib_cose_signature_provider *p,int64_t alg,
++    mulib_sc_view aad,mulib_sc_view body,mulib_buffer_t *out)
++{
++    if(!p||!p->sign||!alg||!mulib_cose_args_(aad,body,out))return MULIB_SC_INVALID;
++    unsigned char sig[MULIB_COSE_SIGNATURE_LIMIT_];size_t n=0;mulib_sc_view empty={NULL,0};
++    mulib_buffer_t h,b,msg;mulib_buffer_init(&h);mulib_buffer_init(&b);mulib_buffer_init(&msg);int rc=MULIB_SC_NOMEM;
++    if(mulib_cose_protected_(&h,alg)&&mulib_cose_structure_(&msg,MULIB_COSE_SIGN1,mulib_cose_view_(h.data,h.length),aad,body)){
++        rc=p->sign(p->context,alg,mulib_cose_view_(msg.data,msg.length),sig,sizeof sig,&n);
++        if(rc>MULIB_SC_OK||rc<MULIB_SC_NOTFOUND)rc=MULIB_SC_IO;
++        if(!rc&&(!n||n>sizeof sig))rc=MULIB_SC_INVALID;
++        if(!rc&&(!mulib_cose_pack_(&b,MULIB_COSE_SIGN1,mulib_cose_view_(h.data,h.length),empty,body,mulib_cose_view_(sig,n))||
++            !mulib_buffer_append(out,b.data,b.length)))rc=MULIB_SC_NOMEM;
++    }
++    mulib_sc_wipe(sig,sizeof sig);mulib_buffer_free(&h);mulib_buffer_free(&b);mulib_buffer_free(&msg);return rc;
++}
++int mulib_cose_sign1_verify(const mulib_cose_signature_provider *p,int64_t alg,
++    mulib_sc_view aad,const void *data,size_t n,mulib_buffer_t *out)
++{
++    mulib_cose_view v;
++    if(!p||!p->verify||!alg||!mulib_cose_inspect(MULIB_COSE_SIGN1,data,n,&v)||v.algorithm!=alg||
++        !mulib_cose_args_(aad,mulib_cose_slice_(v.payload),out))return MULIB_SC_INVALID;
++    mulib_buffer_t b;mulib_buffer_init(&b);int rc=MULIB_SC_NOMEM;
++    if(mulib_cose_structure_(&b,v.kind,mulib_cose_slice_(v.protected_bytes),aad,mulib_cose_slice_(v.payload))){
++        rc=p->verify(p->context,alg,mulib_cose_view_(b.data,b.length),mulib_cose_slice_(v.authenticator));
++        if(rc>MULIB_SC_OK||rc<MULIB_SC_NOTFOUND)rc=MULIB_SC_IO;
++        if(!rc&&!mulib_buffer_append(out,v.payload.data,v.payload.length))rc=MULIB_SC_NOMEM;
++    }
++    mulib_buffer_free(&b);return rc;
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-data-envelope.h b/millstone/kernels/mulib-data-envelope.h
+new file mode 100644
+index 00000000..daf364b5
+--- /dev/null
++++ b/millstone/kernels/mulib-data-envelope.h
+@@ -0,0 +1,221 @@
++/** @file mulib-data-envelope.h
++ * @brief Transport-neutral logical exchange envelope with bounded decode,
++ * metadata, content encoding, and independent body integrity checks.
++ * No proprietary wire serialization: applications bind this view to their
++ * chosen message/container format. Define MULIB_IMPL_DATA_ENVELOPE once,
++ * plus BUFFER, UTF8, CRC32 and SHA implementations. */
++#ifndef MULIB_DATA_ENVELOPE_H
++#define MULIB_DATA_ENVELOPE_H
++#include "mulib-buffer.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef struct { const unsigned char *data; size_t length; } mulib_envelope_slice;
++typedef struct { mulib_envelope_slice name,value; } mulib_envelope_header;
++typedef enum {
++    MULIB_ENVELOPE_INTEGRITY_NONE=0, MULIB_ENVELOPE_INTEGRITY_CRC32=1,
++    MULIB_ENVELOPE_INTEGRITY_SHA256=2
++} mulib_envelope_integrity_kind;
++typedef struct {
++    mulib_envelope_integrity_kind kind;
++    mulib_envelope_slice digest; /* CRC32 big endian, SHA256 32 bytes */
++} mulib_envelope_integrity;
++typedef struct {
++    unsigned version; /* nonzero logical format version */
++    mulib_envelope_slice format_id; /* required format identifier */
++    mulib_envelope_slice schema_id, correlation_id, content_type;
++    mulib_envelope_slice content_encoding; /* empty or identity = raw */
++    const mulib_envelope_header *headers; /* unique lower-case ASCII names */
++    size_t header_count;
++    mulib_envelope_slice body; /* borrowed encoded/compressed bytes */
++    size_t declared_wire_length, declared_decoded_length;
++    mulib_envelope_integrity integrity; /* over body only, not header */
++} mulib_envelope;
++typedef struct {
++    size_t metadata_bytes, headers, wire_bytes, decoded_bytes;
++} mulib_envelope_limits;
++/* Zero fields use bounded defaults: 64 KiB metadata, 64 headers,
++ * 16 MiB wire and 16 MiB decompressed bytes. */
++mulib_envelope_limits mulib_envelope_default_limits(void);
++/* 1 valid, -1 invalid, -2 size limit. Validation is structural only;
++ * no digest comparison or application schema interpretation. */
++int mulib_envelope_validate(const mulib_envelope *envelope,
++    const mulib_envelope_limits *limits);
++/* Borrow arbitrary extension value by exact case-sensitive name.
++ * Returns 1 found, 0 absent, -1 invalid arguments. */
++int mulib_envelope_get_header(const mulib_envelope *envelope,const char *name,
++    mulib_envelope_slice *value);
++/* Compute an unkeyed checksum/digest over the wire body. No message
++ * authenticity claim. Returns 1 success, 0 invalid/capacity. */
++int mulib_envelope_digest(mulib_envelope_integrity_kind kind,mulib_envelope_slice body,
++    unsigned char *out,size_t cap,size_t *written);
++/* Returns 2 absent integrity, 1 matches, 0 mismatch, -1 invalid.
++ * A match is accidental-corruption detection, NOT authentication. */
++int mulib_envelope_check_integrity(const mulib_envelope *envelope);
++/* Trusted codec callback decodes exactly one complete compressed body to
++ * cap bytes and reports exact decoded count. It must reject trailing junk
++ * and enforce algorithm-specific budgets (e.g. codec memory/window limits).
++ * Return 1 success, 0 malformed, -1 unsupported, -2 resource limit.
++ * No implicit dynamic loading or compression guessing. */
++typedef int (*mulib_envelope_decode_fn)(void *context,mulib_envelope_slice encoding,
++    mulib_envelope_slice wire,unsigned char *decoded,size_t cap,size_t *written);
++/* Validate metadata/length, verify body digest if present, optionally
++ * require one, then decode using caller-selected callback or raw identity.
++ * Appends only on complete success. 1 success, -1 invalid, -2 size limit,
++ * -3 missing/mismatched checksum, -4 unsupported content codec,
++ * -5 codec failure, -6 allocation failure. No authenticated-message claim. */
++int mulib_envelope_decode(const mulib_envelope *envelope,
++    const mulib_envelope_limits *limits,int require_integrity,
++    mulib_envelope_decode_fn decode,void *context,mulib_buffer_t *out);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_DATA_ENVELOPE) && !defined(MULIB_DATA_ENVELOPE_IMPLEMENTED)
++#define MULIB_DATA_ENVELOPE_IMPLEMENTED
++#include "mulib-utf8.h"
++#include "mulib-crc32.h"
++#include "mulib-sha.h"
++#include <stdlib.h>
++#include <string.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++mulib_envelope_limits mulib_envelope_default_limits(void)
++{
++    mulib_envelope_limits l={65536,64,16u*1024u*1024u,16u*1024u*1024u};return l;
++}
++static mulib_envelope_limits mulib_env_limits_(const mulib_envelope_limits *in)
++{
++    mulib_envelope_limits l=mulib_envelope_default_limits();
++    if(in){
++        if(in->metadata_bytes)l.metadata_bytes=in->metadata_bytes;
++        if(in->headers)l.headers=in->headers;
++        if(in->wire_bytes)l.wire_bytes=in->wire_bytes;
++        if(in->decoded_bytes)l.decoded_bytes=in->decoded_bytes;
++    }
++    return l;
++}
++static int mulib_env_slice_(mulib_envelope_slice x)
++{return x.data||!x.length;}
++static int mulib_env_same_(mulib_envelope_slice a,mulib_envelope_slice b)
++{return a.length==b.length&&(!a.length||!memcmp(a.data,b.data,a.length));}
++static int mulib_env_is_(mulib_envelope_slice a,const char *s)
++{return a.length==strlen(s)&&(!a.length||!memcmp(a.data,s,a.length));}
++static int mulib_env_identity_(mulib_envelope_slice a)
++{return !a.length||mulib_env_is_(a,"identity");}
++static int mulib_env_meta_(mulib_envelope_slice a)
++{
++    if(!mulib_env_slice_(a)||!mulib_utf8_validate(a.data,a.length))return 0;
++    for(size_t i=0;i<a.length;++i)if(a.data[i]<32||a.data[i]==127)return 0;
++    return 1;
++}
++static int mulib_env_token_(mulib_envelope_slice a,int lower)
++{
++    if(!a.length||!mulib_env_slice_(a))return 0;
++    for(size_t i=0;i<a.length;++i){
++        unsigned c=a.data[i];
++        if(!((c>='a'&&c<='z')||(!lower&&c>='A'&&c<='Z')||
++             (c>='0'&&c<='9')||(c&&strchr("!#$%&'*+-.^_`|~",(int)c))))return 0;
++    }
++    return 1;
++}
++static size_t mulib_env_digest_size_(mulib_envelope_integrity_kind k)
++{return k==MULIB_ENVELOPE_INTEGRITY_CRC32?4u:k==MULIB_ENVELOPE_INTEGRITY_SHA256?32u:0u;}
++static int mulib_env_reserved_(mulib_envelope_slice n)
++{
++    return mulib_env_is_(n,"version")||mulib_env_is_(n,"format-id")||
++        mulib_env_is_(n,"schema-id")||mulib_env_is_(n,"correlation-id")||
++        mulib_env_is_(n,"content-type")||mulib_env_is_(n,"content-encoding")||
++        mulib_env_is_(n,"content-length")||mulib_env_is_(n,"decoded-length")||
++        mulib_env_is_(n,"integrity");
++}
++int mulib_envelope_validate(const mulib_envelope *e,const mulib_envelope_limits *lim)
++{
++    if(!e||!e->version||!e->format_id.length||(!e->headers&&e->header_count)||
++       !mulib_env_slice_(e->body)||!mulib_env_slice_(e->integrity.digest)||
++       e->declared_wire_length!=e->body.length)return -1;
++    mulib_envelope_limits l=mulib_env_limits_(lim);
++    if(e->header_count>l.headers||e->body.length>l.wire_bytes||
++       e->declared_decoded_length>l.decoded_bytes)return -2;
++    mulib_envelope_slice a[]={e->format_id,e->schema_id,e->correlation_id,e->content_type,e->content_encoding};
++    size_t budget=l.metadata_bytes;
++    for(size_t i=0;i<sizeof a/sizeof a[0];++i){
++        if(a[i].length>budget)return -2;
++        budget-=a[i].length;
++        if(!mulib_env_meta_(a[i]))return -1;
++    }
++    if(!mulib_env_token_(e->format_id,0)||
++       (e->content_encoding.length&&!mulib_env_token_(e->content_encoding,1))||
++       (mulib_env_identity_(e->content_encoding)&&e->body.length!=e->declared_decoded_length))return -1;
++    size_t digest=mulib_env_digest_size_(e->integrity.kind);
++    if((!digest&&e->integrity.kind!=MULIB_ENVELOPE_INTEGRITY_NONE)||e->integrity.digest.length!=digest)return -1;
++    if(digest>budget)return -2;
++    budget-=digest;
++    for(size_t i=0;i<e->header_count;++i){
++        const mulib_envelope_header *h=e->headers+i;
++        if(h->name.length>budget)return -2;
++        budget-=h->name.length;
++        if(h->value.length>budget)return -2;
++        budget-=h->value.length;
++        if(!mulib_env_token_(h->name,1)||mulib_env_reserved_(h->name)||!mulib_env_meta_(h->value))return -1;
++        for(size_t j=0;j<i;++j)if(mulib_env_same_(h->name,e->headers[j].name))return -1;
++    }
++    return 1;
++}
++int mulib_envelope_get_header(const mulib_envelope *e,const char *name,mulib_envelope_slice *out)
++{
++    if(!e||!name||!out||(!e->headers&&e->header_count))return -1;
++    for(size_t i=0;i<e->header_count;++i){
++        if(!mulib_env_slice_(e->headers[i].name)||!mulib_env_slice_(e->headers[i].value))return -1;
++        if(mulib_env_is_(e->headers[i].name,name)){*out=e->headers[i].value;return 1;}
++    }
++    return 0;
++}
++int mulib_envelope_digest(mulib_envelope_integrity_kind kind,mulib_envelope_slice body,
++    unsigned char *out,size_t cap,size_t *written)
++{
++    size_t n=mulib_env_digest_size_(kind);
++    if(!written||!mulib_env_slice_(body)||(!n&&kind!=MULIB_ENVELOPE_INTEGRITY_NONE)||
++       n>cap||(!out&&n))return 0;
++    unsigned char digest[32];
++    if(kind==MULIB_ENVELOPE_INTEGRITY_CRC32){
++        uint32_t c=mulib_crc32(body.data,body.length);
++        digest[0]=(unsigned char)(c>>24);digest[1]=(unsigned char)(c>>16);
++        digest[2]=(unsigned char)(c>>8);digest[3]=(unsigned char)c;
++    }else if(kind==MULIB_ENVELOPE_INTEGRITY_SHA256&&!mulib_sha256(body.data,body.length,digest))return 0;
++    if(n)memcpy(out,digest,n);
++    *written=n;return 1;
++}
++int mulib_envelope_check_integrity(const mulib_envelope *e)
++{
++    if(!e||!mulib_env_slice_(e->body)||!mulib_env_slice_(e->integrity.digest))return -1;
++    unsigned char d[32];size_t n=0;
++    if(!mulib_envelope_digest(e->integrity.kind,e->body,d,sizeof d,&n)||
++       n!=e->integrity.digest.length)return -1;
++    return !n?2:!memcmp(d,e->integrity.digest.data,n);
++}
++int mulib_envelope_decode(const mulib_envelope *e,const mulib_envelope_limits *lim,
++    int require,mulib_envelope_decode_fn decode,void *context,mulib_buffer_t *out)
++{
++    if(!out)return -1;
++    int r=mulib_envelope_validate(e,lim);
++    if(r!=1)return r;
++    r=mulib_envelope_check_integrity(e);
++    if(r<=0||(require&&r!=1))return -3;
++    if(mulib_env_identity_(e->content_encoding))
++        return mulib_buffer_append(out,e->body.data,e->body.length)?1:-6;
++    if(!decode)return -4;
++    size_t len=e->declared_decoded_length,w=0;
++    unsigned char *tmp=(unsigned char *)malloc(len?len:1);
++    if(!tmp)return -6;
++    r=decode(context,e->content_encoding,e->body,tmp,len,&w);
++    if(r==1&&w==len)r=mulib_buffer_append(out,tmp,len)?1:-6;
++    else if(r==-1)r=-4;
++    else if(r!=-2)r=-5;
++    free(tmp);return r;
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-jose.h b/millstone/kernels/mulib-jose.h
+new file mode 100644
+index 00000000..235fd9d4
+--- /dev/null
++++ b/millstone/kernels/mulib-jose.h
+@@ -0,0 +1,224 @@
++/** @file mulib-jose.h
++ * @brief JOSE compact JWS HMAC and direct-key JWE AES-GCM.
++ * RFC7515/RFC7516/RFC7518 restricted profiles, provider-backed crypto.
++ * Define MULIB_IMPL_JOSE and JSON/BUFFER/SECRET_CODEC/SECRET_CRYPTO/
++ * SECRET_CORE dependencies in one C11 translation unit. */
++#ifndef MULIB_JOSE_H
++#define MULIB_JOSE_H
++#include "mulib-json.h"
++#include "mulib-buffer.h"
++#include "mulib-secret-crypto.h"
++#include "mulib-secret-codec.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef struct { const char *data; size_t length; } mulib_jose_segment;
++typedef struct {
++    mulib_jose_segment segment[5];
++    size_t count; /* 3=JWS, 5=JWE */
++} mulib_jose_compact;
++/* Syntax only: split canonical unpadded base64url segments. This does NOT
++ * parse claims or authenticate anything. Maximum token length 24 MiB. */
++int mulib_jose_inspect(const char *text,size_t length,mulib_jose_compact *out);
++/* HMAC SHA-256, SHA-384, SHA-512 using the explicitly selected provider
++ * algorithm and a key at least as long as its digest. Appends compact bytes
++ * (no NUL). Verification permits only alg/typ/cty/kid string header entries;
++ * no critical extensions, detached payload, "none", or b64=false.
++ * Returns a MULIB_SC_* status. On failure verify leaves output untouched.
++ * Max payload 16 MiB. Does not verify JWT/application claims. */
++int mulib_jose_jws_sign(const mulib_scr_provider *provider,unsigned hash,
++    mulib_sc_view key,mulib_sc_view payload,mulib_buffer_t *out);
++int mulib_jose_jws_verify(const mulib_scr_provider *provider,unsigned expected_hash,
++    mulib_sc_view key,const char *token,size_t length,mulib_buffer_t *payload);
++/* Compact JWE, alg=dir, enc=A128GCM/A256GCM only. Keys must be 16/32 bytes
++ * as appropriate, nonce exactly 12 bytes and UNIQUE per key (caller
++ * responsibility). Protected header is authenticated as encoded bytes.
++ * No encrypted key, compression, external AAD, or JSON serialization.
++ * Open authenticates the ciphertext before appending plaintext. */
++int mulib_jose_jwe_seal(const mulib_scr_provider *provider,unsigned aead,
++    mulib_sc_view key,mulib_sc_view nonce,mulib_sc_view plaintext,mulib_buffer_t *out);
++int mulib_jose_jwe_open(const mulib_scr_provider *provider,unsigned expected_aead,
++    mulib_sc_view key,const char *token,size_t length,mulib_buffer_t *plaintext);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_JOSE) && !defined(MULIB_JOSE_IMPLEMENTED)
++#define MULIB_JOSE_IMPLEMENTED
++#include <stdlib.h>
++#include <string.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++#define MULIB_JOSE_MAX_PAYLOAD_ ((size_t)16777216)
++#define MULIB_JOSE_MAX_TOKEN_ ((size_t)25165824)
++#define MULIB_JOSE_MAX_HEADER_ ((size_t)4096)
++static int mulib_jose_b64val_(unsigned c)
++{
++    if(c>='A'&&c<='Z')return (int)(c-'A');
++    if(c>='a'&&c<='z')return (int)(c-'a'+26);
++    if(c>='0'&&c<='9')return (int)(c-'0'+52);
++    return c=='-'?62:c=='_'?63:-1;
++}
++static int mulib_jose_b64valid_(const char *p,size_t n)
++{
++    if(n%4==1)return 0;
++    int x=0;
++    for(size_t i=0;i<n;++i)if((x=mulib_jose_b64val_((unsigned char)p[i]))<0)return 0;
++    return n%4==2 ? !(x&15):n%4==3 ? !(x&3):1;
++}
++int mulib_jose_inspect(const char *s,size_t n,mulib_jose_compact *out)
++{
++    if(!s||!out||!n||n>MULIB_JOSE_MAX_TOKEN_)return 0;
++    mulib_jose_compact v;memset(&v,0,sizeof v);
++    size_t start=0;
++    for(size_t i=0;i<=n;++i)if(i==n||s[i]=='.'){
++        if(v.count==5||!mulib_jose_b64valid_(s+start,i-start))return 0;
++        v.segment[v.count].data=s+start;v.segment[v.count++].length=i-start;
++        start=i+1;
++    }
++    if((v.count!=3&&v.count!=5)||!v.segment[0].length)return 0;
++    *out=v;return 1;
++}
++static mulib_sc_view mulib_jose_bytes_(const void *p,size_t n)
++{ mulib_sc_view v={(const unsigned char *)p,n};return v; }
++static size_t mulib_jose_decoded_size_(mulib_jose_segment seg)
++{ return seg.length/4*3+seg.length%4*3/4; }
++static int mulib_jose_decode_(mulib_jose_segment seg,unsigned char *p,size_t cap,size_t *w)
++{ mulib_sc_buf out={p,cap};return mulib_scode_decode(MULIB_SCODE_BASE64URL,seg.data,seg.length,out,w); }
++static int mulib_jose_append_b64_(mulib_buffer_t *b,const void *p,size_t n)
++{
++    if(n>MULIB_JOSE_MAX_PAYLOAD_)return MULIB_SC_LIMIT;
++    size_t cap=n/3*4+(n%3*8+5)/6+1,w=0;
++    char *s=(char *)malloc(cap);
++    if(!s)return MULIB_SC_NOMEM;
++    int rc=mulib_scode_encode(MULIB_SCODE_BASE64URL,mulib_jose_bytes_(p,n),s,cap,&w);
++    if(!rc&&!mulib_buffer_append(b,s,w))rc=MULIB_SC_NOMEM;
++    mulib_sc_wipe(s,cap);free(s);return rc;
++}
++static const char *mulib_jose_hs_(unsigned alg)
++{
++    return alg==MULIB_SCR_SHA256?"HS256":alg==MULIB_SCR_SHA384?"HS384":
++        alg==MULIB_SCR_SHA512?"HS512":NULL;
++}
++static const char *mulib_jose_gcm_(unsigned alg)
++{
++    return alg==MULIB_SCR_AES128_GCM?"A128GCM":alg==MULIB_SCR_AES256_GCM?"A256GCM":NULL;
++}
++static int mulib_jose_equals_(const mulib_json_t *v,const char *s)
++{size_t n;const char *p=mulib_json_text(v,&n);return p&&n==strlen(s)&&!memcmp(p,s,n);}
++static int mulib_jose_name_(const char *k,size_t n,const char *s)
++{return n==strlen(s)&&!memcmp(k,s,n);}
++/* JSON's general object parser permits duplicate names. A strict JOSE header
++ * has no nested values; count colons outside strings and compare member
++ * count after parsing to reject duplicates (also escaped duplicates). */
++static int mulib_jose_header_(mulib_jose_segment seg,const char *alg,const char *enc)
++{
++    unsigned char hdr[MULIB_JOSE_MAX_HEADER_];size_t n=0;
++    if(mulib_jose_decode_(seg,hdr,sizeof hdr,&n)!=MULIB_SC_OK)return 0;
++    mulib_json_t *v=mulib_json_parse((const char *)hdr,n,NULL);
++    if(!v||mulib_json_typeof(v)!=MULIB_JSON_OBJECT){mulib_json_destroy(v);return 0;}
++    size_t colon=0;int quoted=0;
++    for(size_t i=0;i<n;++i){
++        if(quoted && hdr[i]=='\\'){++i;continue;}
++        if(hdr[i]=='"'){quoted=!quoted;continue;}
++        if(!quoted&&hdr[i]==':')++colon;
++    }
++    int ok=colon==mulib_json_size(v)&&mulib_jose_equals_(mulib_json_get(v,"alg"),alg);
++    if(enc)ok=ok&&mulib_jose_equals_(mulib_json_get(v,"enc"),enc);
++    for(size_t i=0;ok&&i<mulib_json_size(v);++i){
++        size_t klen,valn;const char *k=mulib_json_key(v,i,&klen);
++        const char *val=mulib_json_text(mulib_json_at(v,i),&valn);
++        if(!val||memchr(val,0,valn)||
++            !(mulib_jose_name_(k,klen,"alg")||(enc&&mulib_jose_name_(k,klen,"enc"))||
++              mulib_jose_name_(k,klen,"typ")||mulib_jose_name_(k,klen,"cty")||mulib_jose_name_(k,klen,"kid")))ok=0;
++    }
++    mulib_json_destroy(v);return ok;
++}
++int mulib_jose_jws_sign(const mulib_scr_provider *p,unsigned alg,mulib_sc_view key,
++    mulib_sc_view payload,mulib_buffer_t *out)
++{
++    const char *a=mulib_jose_hs_(alg);size_t dn=mulib_scr_digest_size(alg);
++    if(!a||!out||!key.ptr||key.len<dn||!mulib_sc_view_ok(payload))return MULIB_SC_INVALID;
++    if(payload.len>MULIB_JOSE_MAX_PAYLOAD_)return MULIB_SC_LIMIT;
++    const char *header=alg==MULIB_SCR_SHA256?"{\"alg\":\"HS256\"}":
++        alg==MULIB_SCR_SHA384?"{\"alg\":\"HS384\"}":"{\"alg\":\"HS512\"}";
++    mulib_buffer_t b;mulib_buffer_init(&b);unsigned char mac[64];
++    int rc=mulib_jose_append_b64_(&b,header,strlen(header));
++    if(!rc&&!mulib_buffer_append(&b,".",1))rc=MULIB_SC_NOMEM;
++    if(!rc)rc=mulib_jose_append_b64_(&b,payload.ptr,payload.len);
++    if(!rc)rc=mulib_scr_hmac(p,alg,key,mulib_jose_bytes_(b.data,b.length),mac,sizeof mac);
++    if(!rc&&!mulib_buffer_append(&b,".",1))rc=MULIB_SC_NOMEM;
++    if(!rc)rc=mulib_jose_append_b64_(&b,mac,dn);
++    if(!rc&&!mulib_buffer_append(out,b.data,b.length))rc=MULIB_SC_NOMEM;
++    mulib_sc_wipe(mac,sizeof mac);mulib_buffer_free(&b);return rc;
++}
++int mulib_jose_jws_verify(const mulib_scr_provider *p,unsigned alg,mulib_sc_view key,
++    const char *token,size_t n,mulib_buffer_t *out)
++{
++    mulib_jose_compact c;const char *a=mulib_jose_hs_(alg);
++    size_t dn=mulib_scr_digest_size(alg),w=0;
++    unsigned char sig[64],mac[64];
++    if(!a||!out||!key.ptr||key.len<dn||!mulib_jose_inspect(token,n,&c)||c.count!=3||
++       !mulib_jose_header_(c.segment[0],a,NULL))return MULIB_SC_INVALID;
++    size_t len=mulib_jose_decoded_size_(c.segment[1]);
++    if(len>MULIB_JOSE_MAX_PAYLOAD_)return MULIB_SC_LIMIT;
++    int rc=mulib_jose_decode_(c.segment[2],sig,sizeof sig,&w);
++    if(!rc&&w!=dn)rc=MULIB_SC_INVALID;
++    if(!rc)rc=mulib_scr_hmac(p,alg,key,mulib_jose_bytes_(token,c.segment[0].length+1+c.segment[1].length),mac,sizeof mac);
++    if(!rc&&!mulib_sc_equal(sig,mac,dn))rc=MULIB_SC_AUTH;
++    mulib_sc_wipe(sig,sizeof sig);mulib_sc_wipe(mac,sizeof mac);
++    if(rc)return rc;
++    unsigned char *body=(unsigned char *)malloc(len?len:1);
++    if(!body)return MULIB_SC_NOMEM;
++    rc=mulib_jose_decode_(c.segment[1],body,len,&w);
++    if(!rc&&!mulib_buffer_append(out,body,w))rc=MULIB_SC_NOMEM;
++    mulib_sc_wipe(body,len);free(body);return rc;
++}
++int mulib_jose_jwe_seal(const mulib_scr_provider *p,unsigned alg,mulib_sc_view key,
++    mulib_sc_view nonce,mulib_sc_view plain,mulib_buffer_t *out)
++{
++    const char *a=mulib_jose_gcm_(alg);
++    if(!a||!out||!key.ptr||key.len!=mulib_scr_key_size(alg)||
++        !nonce.ptr||nonce.len!=12||!mulib_sc_view_ok(plain))return MULIB_SC_INVALID;
++    if(plain.len>MULIB_JOSE_MAX_PAYLOAD_)return MULIB_SC_LIMIT;
++    const char *header=alg==MULIB_SCR_AES128_GCM?"{\"alg\":\"dir\",\"enc\":\"A128GCM\"}":
++        "{\"alg\":\"dir\",\"enc\":\"A256GCM\"}";
++    unsigned char tag[16],*cipher=(unsigned char *)malloc(plain.len?plain.len:1);
++    if(!cipher)return MULIB_SC_NOMEM;
++    mulib_buffer_t b;mulib_buffer_init(&b);mulib_sc_buf dst={cipher,plain.len};
++    int rc=mulib_jose_append_b64_(&b,header,strlen(header));
++    if(!rc)rc=mulib_scr_seal(p,alg,key,nonce,mulib_jose_bytes_(b.data,b.length),plain,dst,tag);
++    if(!rc&&!mulib_buffer_append(&b,"..",2))rc=MULIB_SC_NOMEM;
++    if(!rc)rc=mulib_jose_append_b64_(&b,nonce.ptr,nonce.len);
++    if(!rc&&!mulib_buffer_append(&b,".",1))rc=MULIB_SC_NOMEM;
++    if(!rc)rc=mulib_jose_append_b64_(&b,cipher,plain.len);
++    if(!rc&&!mulib_buffer_append(&b,".",1))rc=MULIB_SC_NOMEM;
++    if(!rc)rc=mulib_jose_append_b64_(&b,tag,sizeof tag);
++    if(!rc&&!mulib_buffer_append(out,b.data,b.length))rc=MULIB_SC_NOMEM;
++    mulib_sc_wipe(tag,sizeof tag);mulib_sc_wipe(cipher,plain.len);free(cipher);
++    mulib_buffer_free(&b);return rc;
++}
++int mulib_jose_jwe_open(const mulib_scr_provider *p,unsigned alg,mulib_sc_view key,
++    const char *token,size_t n,mulib_buffer_t *out)
++{
++    mulib_jose_compact c;const char *a=mulib_jose_gcm_(alg);
++    unsigned char nonce[12],tag[16];size_t w=0;
++    if(!a||!out||!key.ptr||key.len!=mulib_scr_key_size(alg)||!mulib_jose_inspect(token,n,&c)||
++       c.count!=5||c.segment[1].length||!mulib_jose_header_(c.segment[0],"dir",a)||
++       mulib_jose_decode_(c.segment[2],nonce,sizeof nonce,&w)||w!=sizeof nonce||
++       mulib_jose_decode_(c.segment[4],tag,sizeof tag,&w)||w!=sizeof tag)return MULIB_SC_INVALID;
++    size_t len=mulib_jose_decoded_size_(c.segment[3]);
++    if(len>MULIB_JOSE_MAX_PAYLOAD_)return MULIB_SC_LIMIT;
++    unsigned char *cipher=(unsigned char *)malloc(len?len:1),*plain=(unsigned char *)malloc(len?len:1);
++    if(!cipher||!plain){free(cipher);free(plain);return MULIB_SC_NOMEM;}
++    int rc=mulib_jose_decode_(c.segment[3],cipher,len,&w);mulib_sc_buf dst={plain,len};
++    if(!rc)rc=mulib_scr_open(p,alg,key,mulib_jose_bytes_(nonce,sizeof nonce),
++        mulib_jose_bytes_(c.segment[0].data,c.segment[0].length),mulib_jose_bytes_(cipher,w),tag,dst);
++    if(!rc&&!mulib_buffer_append(out,plain,w))rc=MULIB_SC_NOMEM;
++    mulib_sc_wipe(plain,len);mulib_sc_wipe(cipher,len);free(plain);free(cipher);return rc;
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-json-seq.h b/millstone/kernels/mulib-json-seq.h
+new file mode 100644
+index 00000000..e33d8a5a
+--- /dev/null
++++ b/millstone/kernels/mulib-json-seq.h
+@@ -0,0 +1,105 @@
++/** @file mulib-json-seq.h
++ * @brief Strict RFC 7464 JSON text sequence and NDJSON record codec.
++ * Define MULIB_IMPL_JSON_SEQ plus JSON and BUFFER dependencies once.
++ * Parses a bounded complete sequence. Does not resynchronize errors. */
++#ifndef MULIB_JSON_SEQ_H
++#define MULIB_JSON_SEQ_H
++#include "mulib-json.h"
++#include "mulib-buffer.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef enum {
++    MULIB_JSON_SEQ_RS = 1, /* record separator 0x1e, JSON text, LF */
++    MULIB_JSON_SEQ_NDJSON = 2 /* one JSON value followed by LF */
++} mulib_json_seq_format;
++typedef struct {
++    const unsigned char *data;
++    size_t length, offset, max_record;
++    mulib_json_seq_format format;
++} mulib_json_seq_t;
++/* Complete input is borrowed. Zero max_record selects 16 MiB. */
++int mulib_json_seq_init(mulib_json_seq_t *seq, mulib_json_seq_format format,
++    const void *data, size_t length, size_t max_record);
++/* 1 valid owned JSON value, 0 EOF, -1 malformed, -2 record limit.
++ * Both cursor and output stay unchanged on failure. RFC7464 profile
++ * requires LF after each JSON record including the last; NDJSON accepts
++ * CRLF but rejects blank or unterminated records. */
++int mulib_json_seq_next(mulib_json_seq_t *seq, mulib_json_t **value,
++    mulib_json_error_t *error);
++/* Append compact JSON text framed according to format. 1 success, 0 error.
++ * Output length remains unchanged on failure. */
++int mulib_json_seq_append(mulib_json_seq_format format,
++    const mulib_json_t *value, size_t max_record, mulib_buffer_t *out);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_JSON_SEQ) && !defined(MULIB_JSON_SEQ_IMPLEMENTED)
++#define MULIB_JSON_SEQ_IMPLEMENTED
++#include <stdlib.h>
++#include <string.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++int mulib_json_seq_init(mulib_json_seq_t *s, mulib_json_seq_format f,
++    const void *p, size_t n, size_t max)
++{
++    if (!s || (!p && n) || (f != MULIB_JSON_SEQ_RS && f != MULIB_JSON_SEQ_NDJSON)) return 0;
++    s->data = (const unsigned char *)p; s->length = n; s->offset = 0;
++    s->max_record = max ? max : 16u * 1024u * 1024u; s->format = f;
++    return 1;
++}
++int mulib_json_seq_next(mulib_json_seq_t *s, mulib_json_t **out, mulib_json_error_t *err)
++{
++    if (!s || !out || (!s->data && s->length) || s->offset > s->length ||
++        !s->max_record || (s->format != MULIB_JSON_SEQ_RS && s->format != MULIB_JSON_SEQ_NDJSON)) return -1;
++    if (s->offset == s->length) return 0;
++    size_t start = s->offset, end;
++    const unsigned char *p = s->data;
++    if (s->format == MULIB_JSON_SEQ_RS) {
++        if (p[start++] != 0x1e) return -1;
++        end = start;
++        while (end < s->length && p[end] != 0x1e) {
++            if (end - start > s->max_record) return -2;
++            ++end;
++        }
++        if (end == start || p[end - 1] != '\n') return -1;
++    } else {
++        end = start;
++        while (end < s->length && p[end] != '\n') {
++            if (end - start > s->max_record) return -2;
++            ++end;
++        }
++        if (end == s->length) return -1;
++        ++end;
++    }
++    size_t n = end - start - 1;
++    if (s->format == MULIB_JSON_SEQ_NDJSON && n && p[start + n - 1] == '\r') --n;
++    if (n > s->max_record) return -2;
++    if (s->format == MULIB_JSON_SEQ_NDJSON && memchr(p + start, '\r', n)) return -1;
++    mulib_json_t *v = mulib_json_parse((const char *)p + start, n, err);
++    if (!v) return -1;
++    *out = v; s->offset = end;
++    return 1;
++}
++int mulib_json_seq_append(mulib_json_seq_format f, const mulib_json_t *v,
++    size_t max, mulib_buffer_t *out)
++{
++    if (!out || !v || (f != MULIB_JSON_SEQ_RS && f != MULIB_JSON_SEQ_NDJSON)) return 0;
++    if (!max) max = 16u * 1024u * 1024u;
++    char *s = mulib_json_stringify(v, 0);
++    if (!s) return 0;
++    size_t n = strlen(s), prior = out->length;
++    unsigned char rs = 0x1e, lf = '\n';
++    int ok = n <= max &&
++        (f != MULIB_JSON_SEQ_RS || mulib_buffer_append(out, &rs, 1)) &&
++        mulib_buffer_append(out, s, n) && mulib_buffer_append(out, &lf, 1);
++    if (!ok) out->length = prior;
++    free(s);
++    return ok;
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-jsonrpc-envelope.h b/millstone/kernels/mulib-jsonrpc-envelope.h
+new file mode 100644
+index 00000000..99daf5d0
+--- /dev/null
++++ b/millstone/kernels/mulib-jsonrpc-envelope.h
+@@ -0,0 +1,103 @@
++/** @file mulib-jsonrpc-envelope.h
++ * @brief Transport-independent JSON-RPC 2.0 message inspection/batches
++ * and request/response ID correlation. Define MULIB_IMPL_JSONRPC_ENVELOPE.
++ * Requires MULIB_IMPL_JSON and its transitive dependencies. */
++#ifndef MULIB_JSONRPC_PUBLIC_ENVELOPE_H
++#define MULIB_JSONRPC_PUBLIC_ENVELOPE_H
++#include "mulib-json.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef enum {
++    MULIB_JSONRPC_REQUEST=1, MULIB_JSONRPC_NOTIFICATION=2,
++    MULIB_JSONRPC_RESULT=3, MULIB_JSONRPC_ERROR=4
++} mulib_jsonrpc_message_kind;
++typedef struct {
++    mulib_jsonrpc_message_kind kind;
++    const mulib_json_t *id,*method,*params,*result,*error;
++} mulib_jsonrpc_message;
++/* Borrow nodes from one validated object; strict method names are nonempty
++ * (reserved rpc.* allowed for system methods), params must be structured.
++ * Error object code must be a finite integer. Outputs untouched on failure. */
++int mulib_jsonrpc_message_inspect(const mulib_json_t *obj,mulib_jsonrpc_message *out);
++/* Accept single message or a nonempty bounded batch. request_side specifies
++ * whether requests/notifications (nonzero) or results/errors (zero) are expected. */
++int mulib_jsonrpc_message_batch(const mulib_json_t *obj,int request_side,size_t max_items);
++/* Compare one call and reply by ID. Never matches notifications. Numeric IDs
++ * match by exact JSON double value, so use string IDs for arbitrary precision. */
++int mulib_jsonrpc_message_matches(const mulib_jsonrpc_message *call,
++    const mulib_jsonrpc_message *reply);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_JSONRPC_ENVELOPE) && !defined(MULIB_JSONRPC_PUBLIC_ENVELOPE_IMPLEMENTED)
++#define MULIB_JSONRPC_PUBLIC_ENVELOPE_IMPLEMENTED
++#include <math.h>
++#include <string.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++static int mulib_jsonrpc_public_id_(const mulib_json_t *v)
++{
++    if(!v)return 0;
++    mulib_json_type t=mulib_json_typeof(v);
++    return t==MULIB_JSON_NULL||t==MULIB_JSON_STRING||t==MULIB_JSON_NUMBER;
++}
++int mulib_jsonrpc_message_inspect(const mulib_json_t *v,mulib_jsonrpc_message *out)
++{
++    if(!out||mulib_json_typeof(v)!=MULIB_JSON_OBJECT)return 0;
++    size_t n;const char *s=mulib_json_text(mulib_json_get(v,"jsonrpc"),&n);
++    if(!s||n!=3||memcmp(s,"2.0",3))return 0;
++    mulib_jsonrpc_message x;
++    x.id=mulib_json_get(v,"id");x.method=mulib_json_get(v,"method");x.params=mulib_json_get(v,"params");
++    x.result=mulib_json_get(v,"result");x.error=mulib_json_get(v,"error");
++    if(x.method) {
++        s=mulib_json_text(x.method,&n);
++        if(!s||!n||memchr(s,0,n)||x.result||x.error||
++            (x.id&&!mulib_jsonrpc_public_id_(x.id))||
++            (x.params&&mulib_json_typeof(x.params)!=MULIB_JSON_OBJECT&&mulib_json_typeof(x.params)!=MULIB_JSON_ARRAY))return 0;
++        x.kind=x.id?MULIB_JSONRPC_REQUEST:MULIB_JSONRPC_NOTIFICATION;
++    } else {
++        if(x.params||!mulib_jsonrpc_public_id_(x.id)||((x.result!=NULL)==(x.error!=NULL)))return 0;
++        if(x.error) {
++            if(mulib_json_typeof(x.error)!=MULIB_JSON_OBJECT)return 0;
++            const mulib_json_t *code=mulib_json_get(x.error,"code");
++            const mulib_json_t *message=mulib_json_get(x.error,"message");
++            if(mulib_json_typeof(code)!=MULIB_JSON_NUMBER||mulib_json_typeof(message)!=MULIB_JSON_STRING)return 0;
++            double d=mulib_json_numeric(code);
++            if(!isfinite(d)||trunc(d)!=d)return 0;
++            x.kind=MULIB_JSONRPC_ERROR;
++        }else x.kind=MULIB_JSONRPC_RESULT;
++    }
++    *out=x;return 1;
++}
++int mulib_jsonrpc_message_batch(const mulib_json_t *v,int call,size_t max)
++{
++    if(!max)max=1024;
++    mulib_jsonrpc_message x;
++    if(mulib_json_typeof(v)!=MULIB_JSON_ARRAY)
++        return mulib_jsonrpc_message_inspect(v,&x)&&((x.kind<=MULIB_JSONRPC_NOTIFICATION)==!!call);
++    size_t n=mulib_json_size(v);
++    if(!n||n>max)return 0;
++    for(size_t i=0;i<n;++i)
++        if(!mulib_jsonrpc_message_inspect(mulib_json_at(v,i),&x)||
++           ((x.kind<=MULIB_JSONRPC_NOTIFICATION)!=!!call))return 0;
++    return 1;
++}
++int mulib_jsonrpc_message_matches(const mulib_jsonrpc_message *call,const mulib_jsonrpc_message *reply)
++{
++    if(!call||!reply||call->kind!=MULIB_JSONRPC_REQUEST||
++        (reply->kind!=MULIB_JSONRPC_RESULT&&reply->kind!=MULIB_JSONRPC_ERROR)||
++        !mulib_jsonrpc_public_id_(call->id)||!mulib_jsonrpc_public_id_(reply->id))return 0;
++    mulib_json_type t=mulib_json_typeof(call->id);
++    if(t!=mulib_json_typeof(reply->id))return 0;
++    if(t==MULIB_JSON_NULL)return 1;
++    if(t==MULIB_JSON_NUMBER)return mulib_json_numeric(call->id)==mulib_json_numeric(reply->id);
++    size_t a,b;const char *s=mulib_json_text(call->id,&a),*r=mulib_json_text(reply->id,&b);
++    return a==b&&!memcmp(s,r,a);
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-mime-multipart.h b/millstone/kernels/mulib-mime-multipart.h
+new file mode 100644
+index 00000000..0413ca32
+--- /dev/null
++++ b/millstone/kernels/mulib-mime-multipart.h
+@@ -0,0 +1,211 @@
++/** @file mulib-mime-multipart.h
++ * @brief Binary-safe RFC 2046 multipart boundary and raw MIME part headers.
++ * Define MULIB_IMPL_MIME_MULTIPART and MULIB_IMPL_BUFFER once.
++ * Handles generic multipart/mixed etc., not only HTTP form-data. */
++#ifndef MULIB_MIME_MULTIPART_H
++#define MULIB_MIME_MULTIPART_H
++#include "mulib-buffer.h"
++#ifdef __cplusplus
++extern "C" {
++#endif
++typedef struct {
++    const unsigned char *headers; /* raw header lines, including each CRLF */
++    size_t header_length;
++    const unsigned char *body;
++    size_t body_length;
++} mulib_mime_multipart_part;
++typedef struct {
++    const unsigned char *input;
++    const char *boundary;
++    size_t length, boundary_length, offset, max_headers;
++    int state; /* private, do not change */
++} mulib_mime_multipart_t;
++/* Boundary is borrowed, 1..70 RFC 2046 bchars, no trailing space.
++ * Input is complete and borrowed. max_headers=0 selects 32 KiB.
++ * Preamble and epilogue are ignored. CRLF boundary syntax is mandatory. */
++int mulib_mime_multipart_init(mulib_mime_multipart_t *s,const char *boundary,
++    const void *input,size_t length,size_t max_headers);
++/* 1 borrowed part, 0 end, -1 invalid/truncated, -2 header limit.
++ * Cursor and output unchanged on error. Content-Transfer-Encoding and
++ * recursively nested parts are caller responsibilities. */
++int mulib_mime_multipart_next(mulib_mime_multipart_t *s,
++    mulib_mime_multipart_part *out);
++/* Append complete body with closing delimiter; limit bounds total new bytes
++ * (0=16 MiB). Each part includes raw, validated, CRLF-terminated header
++ * lines. Reject delimiter line collisions in part body. No header rewriting. */
++int mulib_mime_multipart_write(mulib_buffer_t *out,const char *boundary,
++    const mulib_mime_multipart_part *parts,size_t count,size_t limit);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_MIME_MULTIPART) && !defined(MULIB_MIME_MULTIPART_IMPLEMENTED)
++#define MULIB_MIME_MULTIPART_IMPLEMENTED
++#include <string.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++static size_t mulib_mime_mp_boundary_(const char *b)
++{
++    size_t n = 0;
++    if (!b) return 0;
++    for (; n < 71 && b[n]; ++n) {
++        unsigned c = (unsigned char)b[n];
++        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
++            (c >= '0' && c <= '9') || strchr("'()+_,-./:=? ", (int)c))) return 0;
++    }
++    return n && n <= 70 && b[n-1] != ' ' ? n : 0;
++}
++static size_t mulib_mime_mp_eol_(const unsigned char *p,size_t n,size_t i)
++{
++    for (; i < n; ++i) if (p[i] == '\r' && n - i >= 2 && p[i+1] == '\n') return i;
++    return n;
++}
++/* Returns 1 normal delimiter, 2 final delimiter, 0 not a delimiter. */
++static int mulib_mime_mp_delim_(const unsigned char *p,size_t n,size_t i,
++    const char *b,size_t bn,size_t *end)
++{
++    int kind = 1;
++    if (i > n || n-i < bn+2 || p[i] != '-' || p[i+1] != '-' ||
++        memcmp(p+i+2,b,bn)) return 0;
++    i += bn+2;
++    if (n-i >= 2 && p[i] == '-' && p[i+1] == '-') { i += 2; kind = 2; }
++    while (i < n && (p[i] == ' ' || p[i] == '\t')) ++i;
++    if (i == n && kind == 2) { *end = i; return kind; }
++    if (n-i < 2 || p[i] != '\r' || p[i+1] != '\n') return 0;
++    *end = i+2; return kind;
++}
++static int mulib_mime_mp_headers_(const unsigned char *p,size_t n)
++{
++    int prior = 0;
++    if (!p && n) return 0;
++    for (size_t i = 0; i < n;) {
++        size_t e = mulib_mime_mp_eol_(p,n,i);
++        if (e == n || e == i) return 0;
++        if (p[i] == ' ' || p[i] == '\t') {
++            if (!prior) return 0;
++        } else {
++            size_t k = i;
++            while (k < e && p[k] != ':') {
++                /* RFC5322 ftext excludes ':' and controls. */
++                if (p[k] < 33 || p[k] > 126) return 0;
++                ++k;
++            }
++            if (k == i || k == e) return 0;
++            prior = 1;
++        }
++        for (size_t k = i; k < e; ++k)
++            if ((p[k] < 32 && p[k] != '\t') || p[k] >= 127) return 0;
++        i = e + 2;
++    }
++    return 1;
++}
++int mulib_mime_multipart_init(mulib_mime_multipart_t *s,const char *b,
++    const void *p,size_t n,size_t max)
++{
++    size_t bn = mulib_mime_mp_boundary_(b);
++    if (!s || !bn || (!p && n)) return 0;
++    s->input = (const unsigned char *)p; s->boundary = b;
++    s->length = n; s->boundary_length = bn; s->offset = 0; s->state = 0;
++    s->max_headers = max ? max : 32768;
++    return 1;
++}
++int mulib_mime_multipart_next(mulib_mime_multipart_t *s,mulib_mime_multipart_part *out)
++{
++    if (!s || !out || !s->boundary || !s->boundary_length || s->boundary_length > 70 ||
++        s->offset > s->length || (!s->input && s->length)) return -1;
++    if (s->state == 2) return 0;
++    size_t i = s->offset, n = s->length, end = 0;
++    const unsigned char *p = s->input;
++    if (s->state == 0) {
++        /* Locate the first delimiter at the beginning of a CRLF line. */
++        int found = 0;
++        while (i < n) {
++            found = mulib_mime_mp_delim_(p,n,i,s->boundary,s->boundary_length,&end);
++            if (found) break;
++            size_t e = mulib_mime_mp_eol_(p,n,i);
++            if (e == n) return -1;
++            i = e+2;
++        }
++        if (found != 1) return -1; /* multipart must contain at least one part */
++        i = end;
++    } else if (s->state != 1) return -1;
++    size_t hstart = i, hend = i;
++    /* Search blank separator within bounded header range only. */
++    while (i < n) {
++        size_t avail = n-i;
++        size_t allowed = s->max_headers >= i-hstart ? s->max_headers-(i-hstart) : 0;
++        size_t scan = avail;
++        if (allowed < SIZE_MAX-2 && scan > allowed+2) scan = allowed+2;
++        size_t e = mulib_mime_mp_eol_(p+i,scan,0);
++        if (e == scan) return scan < avail ? -2 : -1;
++        if (!e) { hend = i; i += 2; break; }
++        if (e > allowed || allowed-e < 2) return -2;
++        i += e+2;
++    }
++    if (i == n || !mulib_mime_mp_headers_(p+hstart,hend-hstart)) return -1;
++    size_t start = i;
++    /* A delimiter line is preceded by CRLF; that CRLF belongs to delimiter,
++     * not the encapsulated body. */
++    while (i < n) {
++        size_t e = mulib_mime_mp_eol_(p,n,i);
++        if (e == n) return -1;
++        int kind = mulib_mime_mp_delim_(p,n,e+2,s->boundary,s->boundary_length,&end);
++        if (kind) {
++            mulib_mime_multipart_part part;
++            part.headers = p+hstart; part.header_length = hend-hstart;
++            part.body = p+start; part.body_length = e-start;
++            *out = part; s->offset = end; s->state = kind;
++            return 1;
++        }
++        i = e+2;
++    }
++    return -1;
++}
++static int mulib_mime_mp_append_(mulib_buffer_t *b,const void *p,size_t n,size_t limit)
++{
++    return b->length <= limit && n <= limit-b->length && mulib_buffer_append(b,p,n);
++}
++int mulib_mime_multipart_write(mulib_buffer_t *out,const char *bound,
++    const mulib_mime_multipart_part *parts,size_t count,size_t limit)
++{
++    size_t bn = mulib_mime_mp_boundary_(bound);
++    if (!out || !bn || !parts || !count) return 0;
++    if (!limit) limit = 16u * 1024u * 1024u;
++    mulib_buffer_t b; mulib_buffer_init(&b);
++    int ok = 1;
++    for (size_t i = 0; i < count && ok; ++i) {
++        const mulib_mime_multipart_part *part = parts+i;
++        const unsigned char *p = part->body;
++        size_t n = part->body_length;
++        if ((!p && n) || n > limit || part->header_length > limit ||
++            !mulib_mime_mp_headers_(part->headers,part->header_length)) { ok = 0; break; }
++        /* Reject all prefixed boundary lines, including end-of-payload lines
++         * which gain their CRLF from serialization. */
++        for (size_t j = 0; j < n;) {
++            if (n-j >= bn+2 && p[j] == '-' && p[j+1] == '-' &&
++                !memcmp(p+j+2,bound,bn)) { ok = 0; break; }
++            size_t e = mulib_mime_mp_eol_(p,n,j);
++            if (e == n) break;
++            j = e+2;
++        }
++        if (ok) ok =
++            mulib_mime_mp_append_(&b,"--",2,limit) &&
++            mulib_mime_mp_append_(&b,bound,bn,limit) &&
++            mulib_mime_mp_append_(&b,"\r\n",2,limit) &&
++            mulib_mime_mp_append_(&b,part->headers,part->header_length,limit) &&
++            mulib_mime_mp_append_(&b,"\r\n",2,limit) &&
++            mulib_mime_mp_append_(&b,p,n,limit) &&
++            mulib_mime_mp_append_(&b,"\r\n",2,limit);
++    }
++    if (ok) ok = mulib_mime_mp_append_(&b,"--",2,limit) &&
++        mulib_mime_mp_append_(&b,bound,bn,limit) &&
++        mulib_mime_mp_append_(&b,"--\r\n",4,limit) &&
++        mulib_buffer_append(out,b.data,b.length);
++    mulib_buffer_free(&b);
++    return ok;
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/kernels/mulib-netstrings.h b/millstone/kernels/mulib-netstrings.h
+new file mode 100644
+index 00000000..3509ea97
+--- /dev/null
++++ b/millstone/kernels/mulib-netstrings.h
+@@ -0,0 +1,72 @@
++/** @file mulib-netstrings.h
++ * @brief Binary-safe netstrings (decimal length, colon, bytes, comma).
++ * Define MULIB_IMPL_NETSTRINGS in one C11 translation unit. */
++#ifndef MULIB_NETSTRINGS_H
++#define MULIB_NETSTRINGS_H
++#include <stddef.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++/* Prefix reader: 1 complete, 0 need more, -1 malformed, -2 size limit.
++ * A zero limit denotes 16 MiB. Output is borrowed. On failure all outputs
++ * stay unchanged; consumed counts the complete netstring when successful. */
++int mulib_netstrings_read(const void *src, size_t length, size_t limit,
++    const unsigned char **payload, size_t *payload_length, size_t *consumed);
++/* Encode to caller storage (no terminating NUL). Source and destination
++ * ranges must be disjoint. 1 success, -1 invalid, -2 insufficient capacity
++ * or arithmetic overflow. No output modifications on error. */
++int mulib_netstrings_write(const void *payload, size_t length,
++    void *dst, size_t capacity, size_t *written);
++#ifdef __cplusplus
++}
++#endif
++#endif
++#if defined(MULIB_IMPL_NETSTRINGS) && !defined(MULIB_NETSTRINGS_IMPLEMENTED)
++#define MULIB_NETSTRINGS_IMPLEMENTED
++#include <stdint.h>
++#include <string.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++int mulib_netstrings_read(const void *src, size_t n, size_t limit,
++    const unsigned char **payload, size_t *length, size_t *consumed)
++{
++    const unsigned char *p = (const unsigned char *)src;
++    size_t i = 0, v = 0;
++    if ((!p && n) || !payload || !length || !consumed) return -1;
++    if (!limit) limit = 16u * 1024u * 1024u;
++    if (!n) return 0;
++    if (p[0] < '0' || p[0] > '9') return -1;
++    while (i < n && p[i] >= '0' && p[i] <= '9') {
++        unsigned digit = p[i] - '0';
++        if (i && p[0] == '0') return -1;
++        if (digit > limit || v > (limit - digit) / 10) return -2;
++        v = v * 10 + digit;
++        ++i;
++    }
++    if (i == n) return 0;
++    if (p[i++] != ':') return -1;
++    if (v >= n - i) return 0;
++    if (p[i + v] != ',') return -1;
++    *payload = p + i; *length = v; *consumed = i + v + 1;
++    return 1;
++}
++int mulib_netstrings_write(const void *src, size_t n, void *dst,
++    size_t cap, size_t *written)
++{
++    unsigned char digits[3 * sizeof(size_t)], *p = (unsigned char *)dst;
++    size_t k = 0, v = n;
++    if ((!src && n) || !p || !written) return -1;
++    do { digits[k++] = (unsigned char)('0' + v % 10); v /= 10; } while (v);
++    if (k + 2 > cap || n > cap - k - 2) return -2;
++    for (size_t i = 0; i < k; ++i) p[i] = digits[k - 1 - i];
++    p[k] = ':';
++    if (n) memcpy(p + k + 1, src, n);
++    p[k + 1 + n] = ',';
++    *written = k + 2 + n;
++    return 1;
++}
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/millstone/manual/data-exchange-envelopes.md b/millstone/manual/data-exchange-envelopes.md
+new file mode 100644
+index 00000000..fb77512e
+--- /dev/null
++++ b/millstone/manual/data-exchange-envelopes.md
+@@ -0,0 +1,197 @@
++# Data exchange: framing, logical envelopes and authenticated formats
++
++The **data model** describes values; the **codec** encodes them as bytes;
++**framing** identifies consecutive records on a byte stream; the **envelope**
++carries context such as a schema ID, media type and correlation ID. Transport
++(TCP, files, HTTP, Kafka, etc.) is separate. Neither a well-formed record nor
++an unauthenticated checksum proves that a trusted peer sent it.
++
++All new modules are C11 single-header kernels with one implementation switch
++per translation unit. Use each `MULIB_IMPL_*` symbol before that header's first
++implementation-bearing inclusion. Borrowed outputs remain valid only while
++their input storage lives; owned JSON values and byte buffers use the ordinary
++MuLIB destructor/free routines. Limits and error contracts are documented on
++each declaration.
++
++## Logical envelope metadata and integrity
++
++[`mulib-data-envelope.h`](../kernels/mulib-data-envelope.h) defines a transport-
++neutral view rather than introducing a new wire protocol. It separates
++`format_id`, logical version, `schema_id`, `correlation_id`, media type, extra
++headers, encoded-body bytes, declared wire and decoded lengths, content
++encoding and the integrity descriptor.
++
++- `mulib_envelope_validate` checks unique lower-case extension headers,
++  refuses collisions with built-in fields, validates UTF-8 metadata, and
++  checks configurable header, metadata, wire and decoded-size limits.
++- `mulib_envelope_digest` computes CRC-32 (big endian) or SHA-256 on the
++  encoded body; `mulib_envelope_check_integrity` distinguishes absent,
++  matching, mismatching and invalid digests. Both are unkeyed; neither
++  authenticates the sender or the metadata.
++- `mulib_envelope_decode` verifies lengths and any supplied digest before
++  raw identity copy or explicit bounded codec callback. No codec is guessed,
++  and callback output only commits if the declared decoded length matches.
++  Codec callback owners must impose codec-specific memory/window/work
++  limits and reject trailing compressed data. This layer itself is not a
++  compression codec.
++
++The caller maps an actual protocol's header/body semantics into this view.
++Metadata media types and schema IDs are logical identifiers, not automatic
++application schema validation. Use JWS/COSE or an authenticated transport
++when authenticity is required.
++
++## Netstrings and COBS
++
++[`mulib-netstrings.h`](../kernels/mulib-netstrings.h) reads one complete
++`<decimal length>:<binary bytes>,` prefix. It refuses leading zeroes,
++overflow, exceeded limits, non-decimal lengths and invalid terminators. It
++can return "incomplete" without consuming input. Example binary-safe payload
++`hello` yields `5:hello,`.
++
++[`mulib-cobs.h`](../kernels/mulib-cobs.h) implements ordinary Consistent
++Overhead Byte Stuffing with a trailing zero delimiter. For bytes
++`11 22 00 33`, the result is `03 11 22 02 33 00`. It validates block
++lengths before decoding, handles zero-length payloads and full 254-byte
++nonzero runs. The writer emits a final empty block following an exact full
++nonzero run; shorter equivalent encodings are accepted. Input and output
++storage must be disjoint for these raw-pointer codec APIs. Neither framing
++format adds a checksum.
++
++## JSON and CBOR text/data sequences
++
++[`mulib-json-seq.h`](../kernels/mulib-json-seq.h) offers:
++- RFC 7464 encoder/strict complete-buffer reader: each record starts with
++  RS byte 0x1e, contains exactly one parsed JSON text (pretty embedded
++  newlines are allowed), and ends in LF. It deliberately refuses malformed
++  records rather than silently skipping to the next RS. In particular,
++  unterminated top-level numbers are not accepted.
++- NDJSON: one parsed JSON text per LF or CRLF line. Newlines inside record
++  syntax, stray CR, blank lines and missing final LF are rejected.
++  The original `mulib-ndjson.h` remains a permissive borrowed line iterator
++  with no JSON validation.
++
++The existing JSON codec's value model uses finite IEEE doubles and its
++parser's own resource limits. Exact lexical JSON is not preserved by
++parse/stringify. Use the existing raw NDJSON iterator for unvalidated text
++inspection only.
++
++[`mulib-cbor-seq.h`](../kernels/mulib-cbor-seq.h) uses native CBOR wire
++item scanning, not the old JSON-only CBOR codec. It walks concatenated
++self-delimiting values (including byte strings, tags and supported indefinite
++containers), returns borrowed full encoded item spans and appends exactly
++one validated item preserving its source bytes. Limit applies to a single
++item. Invalid/truncated/unsupported data stops iteration; no resynchronization
++or tag interpretation. See the native CBOR kernel for its item semantics.
++RFC 8742 allows empty sequences: EOF is distinct from malformed input.
++
++## MIME multipart and SOAP
++
++[`mulib-mime-multipart.h`](../kernels/mulib-mime-multipart.h) provides a
++generic RFC 2046 CRLF multipart reader and writer, beyond the existing
++`mulib-multipart.h` form-data profile. It exposes raw ASCII MIME header
++lines (folded continuation lines supported), binary body spans, closing
++delimiters, bounded header scans and configurable serialization limits.
++Preamble and epilogue are ignored. It refuses invalid header lines and body
++delimiter-prefix collisions when writing. It does not recursively decode
++nested multiparts, parse per-part content-disposition parameters, decode
++Content-Transfer-Encoding or generate boundaries. Caller supplies a safe
++boundary and interprets the returned raw headers.
++
++The existing [SOAP kernel](mulib-soap.md) already builds and validates SOAP
++1.1/1.2 XML envelopes, direct Fault structure and HTTP request/response pairing.
++Use its trusted-fragment builder/escaping APIs; envelope validation is not
++application XML schema validation or WS-Security.
++
++## CloudEvents and JSON-RPC
++
++[`mulib-cloudevents.h`](../kernels/mulib-cloudevents.h): CloudEvents 1.0
++structured JSON envelope with required context attributes, ASCII URI/URI
++reference grammar, RFC3339 date/time syntax and ranges (leap-second spelling
++is recognized, without calendar leap-second tables), media type/parameters,
++mutually exclusive JSON `data` and canonical padded `data_base64`. Supports
++structured batches, int32/Boolean/string extension values and a bounded
++lowercase extension-name profile. Optional null context values are rejected.
++Top-level duplicate properties are refused by `mulib_cloudevents_parse`;
++validate-only inspection cannot recover duplicates lost by a caller's JSON
++parser. The application payload's schema, URI resolution and transport
++binding are outside this module.
++
++[`mulib-jsonrpc-envelope.h`](../kernels/mulib-jsonrpc-envelope.h) checks
++JSON-RPC 2.0 requests, notifications, results, errors and homogeneous batches
++without HTTP. It distinguishes missing ID from JSON null and correlates
++individual request/reply IDs. Use string IDs for exact large values because
++the JSON model uses doubles. Request-side reserved RPC methods are allowed
++for system extensions. It does not perform application method dispatch,
++ensure globally unique IDs or route batches across connections. The existing
++[JSON-RPC HTTP kernel](mulib-jsonrpc.md) adds client calls and complete
++response correlation across batches. The existing [gRPC kernel](mulib-grpc.md)
++has bounded five-byte message framing, a compression bit and binary unary
++gRPC-Web support (not a native HTTP/2 gRPC stack or a Protobuf implementation).
++
++## Authenticated formats: JOSE and COSE
++
++Both modules dispatch through the existing versioned MuLIB secret crypto
++provider. The application pins an expected algorithm and selects a key
++independently of untrusted envelope metadata. Inspection is **not**
++authentication. Verify/open APIs commit payload bytes only after a successful
++MAC/tag/signature check.
++
++[`mulib-jose.h`](../kernels/mulib-jose.h):
++- Compact JWS with HS256, HS384, HS512 and sufficiently long HMAC keys. The
++  protected header is a JSON object with algorithm and optional
++  `typ`/`cty`/`kid` string parameters. Duplicate names, unexpected
++  parameters, unsupported critical extensions, padding in base64url,
++  unsigned "none", detached payloads and unencoded payloads are refused.
++- Compact JWE with `alg=dir`, `enc=A128GCM` or `A256GCM`, empty encrypted-key
++  segment, exactly 12-byte caller-supplied nonce and 16-byte tag. The encoded
++  protected header is AEAD associated data. Caller **must use a nonce unique
++  per key**, and provider support is checked by actual operation.
++- No JWK processing, key agreement, public-key JWS signing, compression,
++  JOSE JSON serializations, JWT claims, issuer/audience checks or key trust
++  discovery. `mulib-secret-jose.h` remains the previous fixed JWT-header
++  HS256 profile.
++
++[`mulib-cose.h`](../kernels/mulib-cose.h):
++- COSE_Mac0 HMAC 256/384/512 with algorithm labels 5/6/7 and RFC MAC_structure.
++- COSE_Encrypt0 AES-128/256-GCM (labels 1/3), explicit unique 12-byte nonce,
++  RFC Enc_structure, ciphertext with appended tag.
++- COSE_Sign1 uses a caller-supplied trusted algorithm-specific native
++  signature callback over RFC Sig_structure. No substitute MAC or algorithm
++  emulation. The callback must correctly implement its selected signature
++  algorithm and COSE raw-signature representation. Tests use actual OpenSSL
++  Ed25519 for the conventional COSE algorithm -8.
++- Tagged structures are produced; matching tagged or untagged structures
++  accepted with caller-selected kind. Strict profile: definite-length
++  items, protected map exactly algorithm label 1, unprotected map allows
++  optional kid and Encrypt0 full IV, bounded inline body and user-supplied
++  external AAD. No detached payloads, countersignatures, critical extensions,
++  partial IV, COSE multi-recipient or multi-signature objects, trust policy.
++- These are interoperable restricted profiles, not full JOSE/COSE suites.
++  The native provider supports AES-128-GCM; AES-256-GCM is exercised through
++  the optional existing OpenSSL provider. No new runtime crypto dependency
++  for the portable default build. Key management, nonce persistence and
++  enclave/HSM selection belong to the embedding application.
++
++## Build and verification
++
++From `millstone/`:
++
++```sh
++make build/test-data-exchange-envelopes
++./build/test-data-exchange-envelopes
++
++cc -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror -Ikernels \
++  -DMULIB_TEST_COSE_OPENSSL tests/test-data-exchange-envelopes.c \
++  -lcrypto -lm -o /tmp/test-exchange-envelope-evp
++/tmp/test-exchange-envelope-evp
++```
++
++The test includes independent JWS/JWE/COSE wire-vector checks using Python
++HMAC/AES-GCM/Ed25519-generated expected bytes, authentication tamper checks,
++over 3,000 COBS round trips, bounded record and metadata rejection tests,
++and an adversarial parser smoke corpus. It uses synthetic keys/payloads only.
++
++Primary specifications: RFC 7464, RFC 8742, RFC 2045/2046, RFC 3339,
++[CloudEvents v1.0](https://github.com/cloudevents/spec/tree/v1.0.2/cloudevents),
++[JSON-RPC 2.0](https://www.jsonrpc.org/specification), RFC 7515/7516/7518,
++RFC 9052/9053, and [netstrings format](https://cr.yp.to/proto/netstrings.txt).
+diff --git a/millstone/manual/mulib-cbor-seq.md b/millstone/manual/mulib-cbor-seq.md
+new file mode 100644
+index 00000000..7bf841e4
+--- /dev/null
++++ b/millstone/manual/mulib-cbor-seq.md
+@@ -0,0 +1,10 @@
++# cbor-seq
++
++Header: [`mulib-cbor-seq.h`](../kernels/mulib-cbor-seq.h). Define `MULIB_IMPL_CBOR_SEQ` once.
++
++Implementation dependencies: CBOR native (inline), BUFFER, UTF8.
++
++See [JSON and CBOR text/data sequences](data-exchange-envelopes.md#json-and-cbor-text/data-sequences) for capabilities,
++restrictions, API contracts and build/verification instructions.
++
++The combined standalone test is [test-data-exchange-envelopes.c](../tests/test-data-exchange-envelopes.c).
+diff --git a/millstone/manual/mulib-cloudevents.md b/millstone/manual/mulib-cloudevents.md
+new file mode 100644
+index 00000000..70361b4f
+--- /dev/null
++++ b/millstone/manual/mulib-cloudevents.md
+@@ -0,0 +1,10 @@
++# cloudevents
++
++Header: [`mulib-cloudevents.h`](../kernels/mulib-cloudevents.h). Define `MULIB_IMPL_CLOUDEVENTS` once.
++
++Implementation dependencies: JSON, URI, BASE64 and their dependencies.
++
++See [CloudEvents and JSON-RPC](data-exchange-envelopes.md#cloudevents-and-json-rpc) for capabilities,
++restrictions, API contracts and build/verification instructions.
++
++The combined standalone test is [test-data-exchange-envelopes.c](../tests/test-data-exchange-envelopes.c).
+diff --git a/millstone/manual/mulib-cobs.md b/millstone/manual/mulib-cobs.md
+new file mode 100644
+index 00000000..9669290c
+--- /dev/null
++++ b/millstone/manual/mulib-cobs.md
+@@ -0,0 +1,10 @@
++# cobs
++
++Header: [`mulib-cobs.h`](../kernels/mulib-cobs.h). Define `MULIB_IMPL_COBS` once.
++
++Implementation dependencies: none.
++
++See [Netstrings and COBS](data-exchange-envelopes.md#netstrings-and-cobs) for capabilities,
++restrictions, API contracts and build/verification instructions.
++
++The combined standalone test is [test-data-exchange-envelopes.c](../tests/test-data-exchange-envelopes.c).
+diff --git a/millstone/manual/mulib-cose.md b/millstone/manual/mulib-cose.md
+new file mode 100644
+index 00000000..307c286f
+--- /dev/null
++++ b/millstone/manual/mulib-cose.md
+@@ -0,0 +1,10 @@
++# cose
++
++Header: [`mulib-cose.h`](../kernels/mulib-cose.h). Define `MULIB_IMPL_COSE` once.
++
++Implementation dependencies: CBOR native (inline), BUFFER, UTF8, SECRET_CORE, SECRET_CRYPTO.
++
++See [Authenticated formats: JOSE and COSE](data-exchange-envelopes.md#authenticated-formats-jose-and-cose) for capabilities,
++restrictions, API contracts and build/verification instructions.
++
++The combined standalone test is [test-data-exchange-envelopes.c](../tests/test-data-exchange-envelopes.c).
+diff --git a/millstone/manual/mulib-data-envelope.md b/millstone/manual/mulib-data-envelope.md
+new file mode 100644
+index 00000000..4fad1183
+--- /dev/null
++++ b/millstone/manual/mulib-data-envelope.md
+@@ -0,0 +1,10 @@
++# data-envelope
++
++Header: [`mulib-data-envelope.h`](../kernels/mulib-data-envelope.h). Define `MULIB_IMPL_DATA_ENVELOPE` once.
++
++Implementation dependencies: BUFFER, UTF8, CRC32, SHA.
++
++See [Logical envelope metadata and integrity](data-exchange-envelopes.md#logical-envelope-metadata-and-integrity) for capabilities,
++restrictions, API contracts and build/verification instructions.
++
++The combined standalone test is [test-data-exchange-envelopes.c](../tests/test-data-exchange-envelopes.c).
+diff --git a/millstone/manual/mulib-jose.md b/millstone/manual/mulib-jose.md
+new file mode 100644
+index 00000000..d7541d9d
+--- /dev/null
++++ b/millstone/manual/mulib-jose.md
+@@ -0,0 +1,10 @@
++# jose
++
++Header: [`mulib-jose.h`](../kernels/mulib-jose.h). Define `MULIB_IMPL_JOSE` once.
++
++Implementation dependencies: JSON, BUFFER, SECRET_CODEC, SECRET_CORE, SECRET_CRYPTO.
++
++See [Authenticated formats: JOSE and COSE](data-exchange-envelopes.md#authenticated-formats-jose-and-cose) for capabilities,
++restrictions, API contracts and build/verification instructions.
++
++The combined standalone test is [test-data-exchange-envelopes.c](../tests/test-data-exchange-envelopes.c).
+diff --git a/millstone/manual/mulib-json-seq.md b/millstone/manual/mulib-json-seq.md
+new file mode 100644
+index 00000000..5fe92e00
+--- /dev/null
++++ b/millstone/manual/mulib-json-seq.md
+@@ -0,0 +1,10 @@
++# json-seq
++
++Header: [`mulib-json-seq.h`](../kernels/mulib-json-seq.h). Define `MULIB_IMPL_JSON_SEQ` once.
++
++Implementation dependencies: JSON (PARSEC, STRBUF, UTF8), BUFFER.
++
++See [JSON and CBOR text/data sequences](data-exchange-envelopes.md#json-and-cbor-text/data-sequences) for capabilities,
++restrictions, API contracts and build/verification instructions.
++
++The combined standalone test is [test-data-exchange-envelopes.c](../tests/test-data-exchange-envelopes.c).
+diff --git a/millstone/manual/mulib-jsonrpc-envelope.md b/millstone/manual/mulib-jsonrpc-envelope.md
+new file mode 100644
+index 00000000..ac0dfb38
+--- /dev/null
++++ b/millstone/manual/mulib-jsonrpc-envelope.md
+@@ -0,0 +1,10 @@
++# jsonrpc-envelope
++
++Header: [`mulib-jsonrpc-envelope.h`](../kernels/mulib-jsonrpc-envelope.h). Define `MULIB_IMPL_JSONRPC_ENVELOPE` once.
++
++Implementation dependencies: JSON (PARSEC, STRBUF, UTF8).
++
++See [CloudEvents and JSON-RPC](data-exchange-envelopes.md#cloudevents-and-json-rpc) for capabilities,
++restrictions, API contracts and build/verification instructions.
++
++The combined standalone test is [test-data-exchange-envelopes.c](../tests/test-data-exchange-envelopes.c).
+diff --git a/millstone/manual/mulib-mime-multipart.md b/millstone/manual/mulib-mime-multipart.md
+new file mode 100644
+index 00000000..f9b929b4
+--- /dev/null
++++ b/millstone/manual/mulib-mime-multipart.md
+@@ -0,0 +1,10 @@
++# mime-multipart
++
++Header: [`mulib-mime-multipart.h`](../kernels/mulib-mime-multipart.h). Define `MULIB_IMPL_MIME_MULTIPART` once.
++
++Implementation dependencies: BUFFER.
++
++See [MIME multipart and SOAP](data-exchange-envelopes.md#mime-multipart-and-soap) for capabilities,
++restrictions, API contracts and build/verification instructions.
++
++The combined standalone test is [test-data-exchange-envelopes.c](../tests/test-data-exchange-envelopes.c).
+diff --git a/millstone/manual/mulib-netstrings.md b/millstone/manual/mulib-netstrings.md
+new file mode 100644
+index 00000000..890b42e3
+--- /dev/null
++++ b/millstone/manual/mulib-netstrings.md
+@@ -0,0 +1,10 @@
++# netstrings
++
++Header: [`mulib-netstrings.h`](../kernels/mulib-netstrings.h). Define `MULIB_IMPL_NETSTRINGS` once.
++
++Implementation dependencies: none.
++
++See [Netstrings and COBS](data-exchange-envelopes.md#netstrings-and-cobs) for capabilities,
++restrictions, API contracts and build/verification instructions.
++
++The combined standalone test is [test-data-exchange-envelopes.c](../tests/test-data-exchange-envelopes.c).
+diff --git a/millstone/tests/test-data-exchange-envelopes.c b/millstone/tests/test-data-exchange-envelopes.c
+new file mode 100644
+index 00000000..595fb0ad
+--- /dev/null
++++ b/millstone/tests/test-data-exchange-envelopes.c
+@@ -0,0 +1,320 @@
++/* Compile from millstone:
++ * cc -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror -Ikernels tests/test-data-exchange-envelopes.c -lm -o /tmp/exchange-envelope-test
++ * Add -DMULIB_TEST_COSE_OPENSSL -lcrypto for real Ed25519 Sign1 callback tests.
++ */
++#define MULIB_IMPL_BUFFER
++#define MULIB_IMPL_STRBUF
++#define MULIB_IMPL_UTF8
++#define MULIB_IMPL_PARSEC
++#define MULIB_IMPL_JSON
++#define MULIB_IMPL_INET4
++#define MULIB_IMPL_INET6
++#define MULIB_IMPL_URI
++#define MULIB_IMPL_BASE64
++#define MULIB_IMPL_SECRET_CORE
++#define MULIB_IMPL_SECRET_CODEC
++#define MULIB_IMPL_SECRET_CRYPTO
++#define MULIB_IMPL_SECRET_CRYPTO_NATIVE
++#define MULIB_IMPL_ENTROPY
++#define MULIB_IMPL_AUTHCRYPTO
++#define MULIB_IMPL_SHA
++#define MULIB_IMPL_HKDF
++#define MULIB_IMPL_AES_GCM
++#define MULIB_IMPL_CRC32
++#define MULIB_IMPL_DATA_ENVELOPE
++#define MULIB_IMPL_NETSTRINGS
++#define MULIB_IMPL_COBS
++#define MULIB_IMPL_JSON_SEQ
++#define MULIB_IMPL_CBOR_SEQ
++#define MULIB_IMPL_MIME_MULTIPART
++#define MULIB_IMPL_CLOUDEVENTS
++#define MULIB_IMPL_JSONRPC_ENVELOPE
++#define MULIB_IMPL_JOSE
++#define MULIB_IMPL_COSE
++#include "mulib-data-envelope.h"
++#include "mulib-netstrings.h"
++#include "mulib-cobs.h"
++#include "mulib-json-seq.h"
++#include "mulib-cbor-seq.h"
++#include "mulib-mime-multipart.h"
++#include "mulib-cloudevents.h"
++#include "mulib-jsonrpc-envelope.h"
++#include "mulib-jose.h"
++#include "mulib-cose.h"
++#include "mulib-secret-crypto-native.h"
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#ifdef MULIB_TEST_COSE_OPENSSL
++#include <openssl/evp.h>
++#define MULIB_IMPL_SECRET_CRYPTO_OPENSSL
++#include "mulib-secret-crypto-openssl.h"
++#endif
++#define LIT(s) (s), sizeof(s)-1
++static mulib_sc_view view(const void *p,size_t n)
++{ mulib_sc_view v={(const unsigned char *)p,n}; return v; }
++static int hex_eq(const void *p,size_t n,const char *s)
++{
++    static const char digits[]="0123456789abcdef";
++    const unsigned char *b=(const unsigned char *)p;
++    if(strlen(s)!=2*n)return 0;
++    for(size_t i=0;i<n;++i)if(s[2*i]!=digits[b[i]>>4]||s[2*i+1]!=digits[b[i]&15])return 0;
++    return 1;
++}
++static mulib_envelope_slice slice(const void *p,size_t n)
++{ mulib_envelope_slice s={(const unsigned char *)p,n}; return s; }
++static int test_decode(void *ctx,mulib_envelope_slice enc,mulib_envelope_slice wire,
++    unsigned char *out,size_t cap,size_t *w)
++{
++    (void)ctx;
++    if(enc.length!=3||memcmp(enc.data,"rle",3))return -1;
++    if(wire.length!=2||wire.data[0]!=cap)return 0;
++    memset(out,wire.data[1],cap);*w=cap;return 1;
++}
++static void envelope(void)
++{
++    const unsigned char run[]={5,'x'};
++    mulib_envelope e;memset(&e,0,sizeof e);
++    e.version=1;e.format_id=slice(LIT("text"));e.schema_id=slice(LIT("v1"));
++    e.correlation_id=slice(LIT("request-42"));e.content_type=slice(LIT("text/plain"));
++    e.content_encoding=slice(LIT("rle"));e.body=slice(run,sizeof run);
++    e.declared_wire_length=sizeof run;e.declared_decoded_length=5;
++    mulib_envelope_header h={slice(LIT("trace")),slice(LIT("abc"))};
++    e.headers=&h;e.header_count=1;
++    unsigned char digest[32];size_t w=0;
++    assert(mulib_envelope_digest(MULIB_ENVELOPE_INTEGRITY_SHA256,e.body,digest,sizeof digest,&w)&&w==32);
++    e.integrity.kind=MULIB_ENVELOPE_INTEGRITY_SHA256;e.integrity.digest=slice(digest,w);
++    mulib_buffer_t b;mulib_buffer_init(&b);mulib_envelope_slice value;
++    assert(mulib_envelope_validate(&e,NULL)==1&&mulib_envelope_get_header(&e,"trace",&value)==1&&value.length==3);
++    assert(mulib_envelope_check_integrity(&e)==1);
++    assert(mulib_envelope_decode(&e,NULL,1,test_decode,NULL,&b)==1&&b.length==5&&!memcmp(b.data,"xxxxx",5));
++    digest[0]^=1;assert(mulib_envelope_decode(&e,NULL,1,test_decode,NULL,&b)==-3&&b.length==5);
++    digest[0]^=1;e.declared_decoded_length=9;
++    assert(mulib_envelope_decode(&e,NULL,1,test_decode,NULL,&b)==-5&&b.length==5);
++    mulib_envelope_limits l=mulib_envelope_default_limits();l.decoded_bytes=8;
++    assert(mulib_envelope_decode(&e,&l,1,test_decode,NULL,&b)==-2&&b.length==5);
++    e.declared_decoded_length=5;e.integrity.kind=MULIB_ENVELOPE_INTEGRITY_NONE;e.integrity.digest=slice(NULL,0);
++    assert(mulib_envelope_check_integrity(&e)==2&&mulib_envelope_decode(&e,NULL,1,test_decode,NULL,&b)==-3);
++    h.name=slice(LIT("content-encoding"));assert(mulib_envelope_validate(&e,NULL)==-1);
++    mulib_buffer_free(&b);
++}
++static void framing(void)
++{
++    unsigned char src[1025],wire[1100],out[1025];
++    const unsigned char *p=NULL;size_t n=999,w=999,u=999;
++    memset(out,0xa5,sizeof out);
++    assert(mulib_netstrings_write("hello",5,wire,sizeof wire,&w)==1&&w==8&&!memcmp(wire,"5:hello,",8));
++    for(size_t i=0;i<w;++i)assert(mulib_netstrings_read(wire,i,10,&p,&n,&u)==0&&n==999&&u==999);
++    assert(mulib_netstrings_read(wire,w,10,&p,&n,&u)==1&&n==5&&u==8&&!memcmp(p,"hello",5));
++    assert(mulib_netstrings_read(LIT("05:hello,"),10,&p,&n,&u)==-1);
++    assert(mulib_netstrings_read(LIT("9:hello,"),8,&p,&n,&u)==-2);
++    assert(mulib_netstrings_read(LIT("5:hello!"),10,&p,&n,&u)==-1);
++    assert(mulib_netstrings_write("a",1,out,3,&w)==-2&&out[0]==0xa5);
++    assert(mulib_netstrings_read(LIT("0:,4:test,"),4,&p,&n,&u)==1&&n==0&&u==3);
++    const unsigned char sample[]={0x11,0x22,0x00,0x33};
++    assert(mulib_cobs_write(sample,sizeof sample,wire,sizeof wire,&w)==1);
++    assert(w==6&&hex_eq(wire,w,"031122023300"));
++    for(size_t len=0;len<=1024;++len){
++        for(size_t i=0;i<len;++i)src[i]=(unsigned char)(i*31+len);
++        for(unsigned mode=0;mode<3;++mode){
++            if(mode==1)memset(src,1,len);
++            if(mode==2)memset(src,0,len);
++            assert(mulib_cobs_write(src,len,wire,sizeof wire,&w)==1&&w<=mulib_cobs_bound(len));
++            assert(!memchr(wire,0,w-1)&&wire[w-1]==0);
++            assert(mulib_cobs_read(wire,w,1024,out,sizeof out,&n,&u)==1&&n==len&&u==w&&!memcmp(src,out,len));
++            assert(mulib_cobs_read(wire,w-1,1024,out,sizeof out,&n,&u)==0);
++        }
++    }
++    const unsigned char bad[]={3,4,0};n=999;u=999;out[0]=0xa5;
++    assert(mulib_cobs_read(bad,sizeof bad,100,out,sizeof out,&n,&u)==-1&&n==999&&u==999&&out[0]==0xa5);
++    assert(mulib_cobs_read("\0",1,100,out,sizeof out,&n,&u)==-1);
++}
++static void sequences(void)
++{
++    mulib_json_seq_t s;mulib_json_t *v=NULL;mulib_buffer_t b;mulib_buffer_init(&b);
++    const char seq[]="\036{\n\"x\":42\n}\n\036[null]\n";
++    assert(mulib_json_seq_init(&s,MULIB_JSON_SEQ_RS,LIT(seq),64));
++    assert(mulib_json_seq_next(&s,&v,NULL)==1&&mulib_json_numeric(mulib_json_get(v,"x"))==42);
++    assert(mulib_json_seq_append(MULIB_JSON_SEQ_NDJSON,v,64,&b));mulib_json_destroy(v);
++    assert(mulib_json_seq_next(&s,&v,NULL)==1&&mulib_json_size(v)==1);
++    assert(mulib_json_seq_append(MULIB_JSON_SEQ_NDJSON,v,64,&b));mulib_json_destroy(v);
++    assert(mulib_json_seq_next(&s,&v,NULL)==0);
++    assert(b.length==sizeof("{\"x\":42}\n[null]\n")-1&&!memcmp(b.data,"{\"x\":42}\n[null]\n",b.length));
++    assert(mulib_json_seq_init(&s,MULIB_JSON_SEQ_NDJSON,b.data,b.length,64));
++    assert(mulib_json_seq_next(&s,&v,NULL)==1);mulib_json_destroy(v);
++    assert(mulib_json_seq_next(&s,&v,NULL)==1);mulib_json_destroy(v);
++    assert(mulib_json_seq_next(&s,&v,NULL)==0);
++    mulib_buffer_free(&b);
++    assert(mulib_json_seq_init(&s,MULIB_JSON_SEQ_RS,LIT("\03642"),64));
++    assert(mulib_json_seq_next(&s,&v,NULL)==-1&&s.offset==0);
++    assert(mulib_json_seq_init(&s,MULIB_JSON_SEQ_NDJSON,LIT("{\r\"x\":1}\n"),64));
++    assert(mulib_json_seq_next(&s,&v,NULL)==-1&&s.offset==0);
++    assert(mulib_json_seq_init(&s,MULIB_JSON_SEQ_NDJSON,LIT("42\r\n"),2));
++    assert(mulib_json_seq_next(&s,&v,NULL)==1);mulib_json_destroy(v);
++    const unsigned char cbor[]={0x18,42,0x9f,0x41,0,0x63,'a','b','c',0xff,0xf6};
++    mulib_cbor_seq_t c;mulib_bin_item item;
++    assert(mulib_cbor_seq_init(&c,cbor,sizeof cbor,32));
++    assert(mulib_cbor_seq_next(&c,&item)==1&&item.number==42&&item.encoded.length==2);
++    assert(mulib_cbor_seq_next(&c,&item)==1&&item.kind==MULIB_BIN_ARRAY&&item.encoded.length==8);
++    assert(mulib_cbor_seq_append(&b,item.encoded.data,item.encoded.length,32)&&b.length==8);
++    assert(mulib_cbor_seq_next(&c,&item)==1&&item.kind==MULIB_BIN_NULL);
++    assert(mulib_cbor_seq_next(&c,&item)==0);
++    assert(mulib_cbor_seq_init(&c,cbor+2,7,32)&&mulib_cbor_seq_next(&c,&item)==-1&&c.cursor.offset==0);
++    assert(mulib_cbor_seq_init(&c,cbor+2,8,7)&&mulib_cbor_seq_next(&c,&item)==-1);
++    mulib_buffer_free(&b);
++}
++static void mime(void)
++{
++    mulib_mime_multipart_t state;mulib_mime_multipart_part v;
++    const unsigned char binary[]={1,0,2,13,10,3};
++    mulib_mime_multipart_part p[2]={
++        {(const unsigned char *)"Content-Type: application/octet-stream\r\n",40,binary,sizeof binary},
++        {(const unsigned char *)"X-Test: a\r\n b\r\n",15,NULL,0}};
++    p[0].header_length=strlen((const char *)p[0].headers);p[1].header_length=strlen((const char *)p[1].headers);
++    mulib_buffer_t b;mulib_buffer_init(&b);
++    assert(mulib_mime_multipart_write(&b,"test A",p,2,512));
++    assert(mulib_mime_multipart_init(&state,"test A",b.data,b.length,512));
++    assert(mulib_mime_multipart_next(&state,&v)==1&&v.header_length==p[0].header_length&&
++        v.body_length==sizeof binary&&!memcmp(v.body,binary,sizeof binary));
++    assert(mulib_mime_multipart_next(&state,&v)==1&&v.header_length==p[1].header_length&&!v.body_length);
++    assert(mulib_mime_multipart_next(&state,&v)==0);
++    assert(mulib_mime_multipart_init(&state,"test A",b.data,b.length,4)&&mulib_mime_multipart_next(&state,&v)==-2);
++    p[1].body=(const unsigned char *)"--test A";p[1].body_length=8;size_t keep=b.length;
++    assert(!mulib_mime_multipart_write(&b,"test A",p,2,512)&&b.length==keep);
++    mulib_buffer_free(&b);
++    const char message[]="Preamble\r\n--b\r\nX-Test: v\r\n\r\nhello\r\n--b--\r\nEpilogue";
++    assert(mulib_mime_multipart_init(&state,"b",LIT(message),512));
++    assert(mulib_mime_multipart_next(&state,&v)==1&&v.body_length==5&&!memcmp(v.body,"hello",5));
++    assert(mulib_mime_multipart_next(&state,&v)==0);
++}
++static void cloud_rpc(void)
++{
++    const char ce[]="{\"specversion\":\"1.0\",\"id\":\"123\",\"source\":\"urn:example:test\",\"type\":\"example.created\","
++        "\"time\":\"2024-02-29T23:59:59.1+02:00\",\"traceid\":\"abc\",\"data_base64\":\"YQBi\"}";
++    mulib_json_t *v=NULL;mulib_cloudevents_view cv;
++    unsigned char data[8];size_t n=0;
++    assert(mulib_cloudevents_parse(LIT(ce),1024,&v)&&mulib_cloudevents_inspect(v,&cv));
++    assert(mulib_cloudevents_binary(&cv,data,sizeof data,&n)&&n==3&&!memcmp(data,"a\0b",3));
++    assert(mulib_json_set(v,"data",mulib_json_new(MULIB_JSON_NULL))&&!mulib_cloudevents_inspect(v,&cv));
++    mulib_json_destroy(v);
++    assert(!mulib_cloudevents_parse(LIT("{\"specversion\":\"1.0\",\"id\":\"el\",\"source\":\"!\",\"type\":\"x\",\"time\":\"2023-02-29T00:00:00Z\"}"),1024,&v));
++    assert(!mulib_cloudevents_parse(LIT("{\"specversion\":\"1.0\",\"id\":\"old\",\"id\":\"new\",\"source\":\"/x\",\"type\":\"t\"}"),1024,&v));
++    assert(!mulib_cloudevents_parse(LIT("{\"specversion\":\"1.0\",\"id\":\"x\",\"source\":\"/x\",\"type\":\"t\",\"datacontenttype\":\"application json\"}"),1024,&v));
++    assert(mulib_cloudevents_parse(LIT("{\"specversion\":\"1.0\",\"id\":\"x\",\"source\":\"/x\",\"type\":\"t\",\"datacontenttype\":\"application/json; charset=utf-8\"}"),1024,&v));
++    mulib_json_destroy(v);
++    const char request[]="{\"jsonrpc\":\"2.0\",\"method\":\"add\",\"params\":[1,2],\"id\":\"x\"}";
++    const char response[]="{\"jsonrpc\":\"2.0\",\"result\":3,\"id\":\"x\"}";
++    mulib_json_t *a=mulib_json_parse(LIT(request),NULL),*b=mulib_json_parse(LIT(response),NULL);
++    mulib_jsonrpc_message call,reply;
++    assert(mulib_jsonrpc_message_inspect(a,&call)&&mulib_jsonrpc_message_inspect(b,&reply));
++    assert(mulib_jsonrpc_message_matches(&call,&reply));
++    assert(mulib_json_set(b,"error",mulib_json_new(MULIB_JSON_OBJECT))&&!mulib_jsonrpc_message_inspect(b,&reply));
++    mulib_json_destroy(a);mulib_json_destroy(b);
++}
++#ifdef MULIB_TEST_COSE_OPENSSL
++static int sign_cb(void *key,int64_t alg,mulib_sc_view message,unsigned char *sig,size_t cap,size_t *w)
++{
++    if(alg!=-8)return MULIB_SC_UNSUPPORTED;
++    EVP_MD_CTX *ctx=EVP_MD_CTX_new();size_t len=cap;
++    int ok=ctx&&EVP_DigestSignInit(ctx,NULL,NULL,NULL,(EVP_PKEY *)key)==1&&
++        EVP_DigestSign(ctx,sig,&len,message.ptr,message.len)==1;
++    EVP_MD_CTX_free(ctx);if(!ok)return MULIB_SC_IO;*w=len;return MULIB_SC_OK;
++}
++static int verify_cb(void *key,int64_t alg,mulib_sc_view message,mulib_sc_view sig)
++{
++    if(alg!=-8)return MULIB_SC_UNSUPPORTED;
++    EVP_MD_CTX *ctx=EVP_MD_CTX_new();
++    int ok=ctx&&EVP_DigestVerifyInit(ctx,NULL,NULL,NULL,(EVP_PKEY *)key)==1&&
++        EVP_DigestVerify(ctx,sig.ptr,sig.len,message.ptr,message.len)==1;
++    EVP_MD_CTX_free(ctx);return ok?MULIB_SC_OK:MULIB_SC_AUTH;
++}
++#endif
++static void crypto(void)
++{
++    /* Wire bytes independently produced with Python hmac and cryptography
++     * AESGCM/Ed25519 over RFC JWS/JWE and COSE structures. */
++    unsigned char key[32],nonce[12];
++    for(size_t i=0;i<32;++i)key[i]=(unsigned char)i;
++    for(size_t i=0;i<12;++i)nonce[i]=(unsigned char)i;
++    mulib_sc_view body=view(LIT("hello\0world")),aad=view(LIT("app"));
++    const char jws[]="eyJhbGciOiJIUzI1NiJ9.aGVsbG8Ad29ybGQ.O0TIPGbLpP7uCOpQ9su_Tu9AFygaIA1cEznKf1UmF8o";
++    const char jwe[]="eyJhbGciOiJkaXIiLCJlbmMiOiJBMTI4R0NNIn0..AAECAwQFBgcICQoL.-wnLogkbgDs5vgU.qxkmBPEW_xzGs-B4qPsxJw";
++    mulib_scr_provider p;mulib_scr_native(&p);
++    mulib_buffer_t wire,out;mulib_buffer_init(&wire);mulib_buffer_init(&out);
++    assert(!mulib_jose_jws_sign(&p,MULIB_SCR_SHA256,view(key,32),body,&wire));
++    assert(wire.length==sizeof jws-1&&!memcmp(wire.data,jws,wire.length));
++    assert(!mulib_jose_jws_verify(&p,MULIB_SCR_SHA256,view(key,32),LIT(jws),&out)&&out.length==body.len&&!memcmp(out.data,body.ptr,body.len));
++    wire.data[wire.length-3]^=1;size_t keep=out.length;
++    assert(mulib_jose_jws_verify(&p,MULIB_SCR_SHA256,view(key,32),(char *)wire.data,wire.length,&out)!=0&&out.length==keep);
++    wire.length=out.length=0;
++    assert(!mulib_jose_jwe_seal(&p,MULIB_SCR_AES128_GCM,view(key,16),view(nonce,12),body,&wire));
++    assert(wire.length==sizeof jwe-1&&!memcmp(wire.data,jwe,wire.length));
++    assert(!mulib_jose_jwe_open(&p,MULIB_SCR_AES128_GCM,view(key,16),LIT(jwe),&out)&&out.length==body.len&&!memcmp(out.data,body.ptr,body.len));
++    wire.data[wire.length-3]^=1;keep=out.length;
++    assert(mulib_jose_jwe_open(&p,MULIB_SCR_AES128_GCM,view(key,16),(char *)wire.data,wire.length,&out)!=0&&out.length==keep);
++    wire.length=out.length=0;
++    assert(!mulib_cose_mac0_make(&p,MULIB_SCR_SHA256,view(key,32),aad,body,&wire));
++    assert(hex_eq(wire.data,wire.length,"d18443a10105a04b68656c6c6f00776f726c645820c51c54c2277a469a377fb0589fa2e7bd1ca72446cd1b5c75c4649d752a2d5dd5"));
++    assert(!mulib_cose_mac0_verify(&p,MULIB_SCR_SHA256,view(key,32),aad,wire.data,wire.length,&out)&&out.length==body.len);
++    assert(!memcmp(out.data,body.ptr,body.len));
++    keep=out.length;wire.data[wire.length-1]^=1;
++    assert(mulib_cose_mac0_verify(&p,MULIB_SCR_SHA256,view(key,32),aad,wire.data,wire.length,&out)==MULIB_SC_AUTH&&out.length==keep);
++    wire.length=out.length=0;
++    assert(!mulib_cose_encrypt0_seal(&p,MULIB_SCR_AES128_GCM,view(key,16),view(nonce,12),aad,body,&wire));
++    assert(hex_eq(wire.data,wire.length,"d08343a10101a1054c000102030405060708090a0b581bfb09cba2091b803b39be056854412132066ec20385544f6bd549d8"));
++    assert(!mulib_cose_encrypt0_open(&p,MULIB_SCR_AES128_GCM,view(key,16),aad,wire.data,wire.length,&out)&&out.length==body.len);
++    assert(!memcmp(out.data,body.ptr,body.len));
++    keep=out.length;wire.data[wire.length-1]^=1;
++    assert(mulib_cose_encrypt0_open(&p,MULIB_SCR_AES128_GCM,view(key,16),aad,wire.data,wire.length,&out)==MULIB_SC_AUTH&&out.length==keep);
++#ifdef MULIB_TEST_COSE_OPENSSL
++    wire.length=out.length=0;
++    mulib_scr_provider ossl;mulib_scr_openssl(&ossl);
++    nonce[0]^=1; /* independent nonce for this test */
++    assert(!mulib_jose_jwe_seal(&ossl,MULIB_SCR_AES256_GCM,view(key,32),view(nonce,12),body,&wire));
++    assert(!mulib_jose_jwe_open(&ossl,MULIB_SCR_AES256_GCM,view(key,32),(char *)wire.data,wire.length,&out)&&out.length==body.len&&!memcmp(out.data,body.ptr,body.len));
++    wire.length=out.length=0;nonce[0]^=2;
++    assert(!mulib_cose_encrypt0_seal(&ossl,MULIB_SCR_AES256_GCM,view(key,32),view(nonce,12),aad,body,&wire));
++    assert(!mulib_cose_encrypt0_open(&ossl,MULIB_SCR_AES256_GCM,view(key,32),aad,wire.data,wire.length,&out)&&out.length==body.len&&!memcmp(out.data,body.ptr,body.len));
++    wire.length=out.length=0;
++    EVP_PKEY *k=EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519,NULL,key,32);assert(k);
++    mulib_cose_signature_provider sp={k,sign_cb,verify_cb};
++    assert(!mulib_cose_sign1_make(&sp,-8,aad,body,&wire));
++    assert(hex_eq(wire.data,wire.length,"d28443a10127a04b68656c6c6f00776f726c645840a9cf7126bd538f4711ef133375f75fe3a7845967a2f89546c1022a5c0900281258842348c3a31b2764329b55fbe6c62d8e21a8c848b994b3713251cd331bd40d"));
++    assert(!mulib_cose_sign1_verify(&sp,-8,aad,wire.data,wire.length,&out)&&out.length==body.len&&!memcmp(out.data,body.ptr,body.len));
++    wire.data[wire.length-1]^=1;keep=out.length;
++    assert(mulib_cose_sign1_verify(&sp,-8,aad,wire.data,wire.length,&out)==MULIB_SC_AUTH&&out.length==keep);
++    EVP_PKEY_free(k);
++#endif
++    mulib_buffer_free(&wire);mulib_buffer_free(&out);
++}
++/* Deterministic malformed input smoke: bounded cursors and output contracts
++ * are also exercised under ASan/UBSan. Not exhaustive fuzzing. */
++static void malformed_inputs(void)
++{
++    uint32_t rng=UINT32_C(0xa6c12472);unsigned char raw[96],out[96];
++    for(size_t round=0;round<4096;++round){
++        size_t n=round%sizeof raw;
++        for(size_t i=0;i<n;++i){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;raw[i]=(unsigned char)rng;}
++        size_t w=0,u=0;const unsigned char *p;
++        (void)mulib_netstrings_read(raw,n,sizeof raw,&p,&w,&u);
++        (void)mulib_cobs_read(raw,n,sizeof raw,out,sizeof out,&w,&u);
++        mulib_cbor_seq_t c;mulib_bin_item item;
++        assert(mulib_cbor_seq_init(&c,raw,n,sizeof raw));
++        while(mulib_cbor_seq_next(&c,&item)==1){}
++        mulib_jose_compact compact;(void)mulib_jose_inspect((const char *)raw,n,&compact);
++        mulib_cose_view cv;(void)mulib_cose_inspect(MULIB_COSE_MAC0,raw,n,&cv);
++        mulib_mime_multipart_t mp;mulib_mime_multipart_part part;
++        assert(mulib_mime_multipart_init(&mp,"b",raw,n,96));
++        while(mulib_mime_multipart_next(&mp,&part)==1){}
++        mulib_json_seq_t js;mulib_json_t *v;
++        assert(mulib_json_seq_init(&js,MULIB_JSON_SEQ_NDJSON,raw,n,96));
++        while(mulib_json_seq_next(&js,&v,NULL)==1)mulib_json_destroy(v);
++    }
++}
++int main(void)
++{
++    envelope();framing();sequences();mime();cloud_rpc();crypto();malformed_inputs();
++    puts("data-exchange envelopes: passed");
++    return 0;
++}
+-- 
+2.56.1
+

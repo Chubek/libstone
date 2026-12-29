@@ -110,7 +110,9 @@ static inline int mulib_bond_string_write(mulib_schemawire_writer_t *w,int wide,
     if((!p&&n)||(wide&&(n&1))||(!wide&&!mulib_schemawire_utf8(p,n))) return 0;
     size_t units=wide?n/2:n,h=mulib_schemawire_varsize(units);
     if(units>UINT32_MAX||n>SIZE_MAX-h||!mulib_schemawire_can_write(w,n+h)) return 0;
-    return mulib_schemawire_var_write(w,units)&&mulib_schemawire_put(w,p,n);
+    if(n) memmove(w->data+w->offset+h,p,n);
+    if(!mulib_schemawire_var_write(w,units)) return 0;
+    w->offset+=n; return 1;
 }
 /** v2 non-base struct: a byte-size prefix covering fields + final STOP. */
 static inline int mulib_bond_v2_struct_read(mulib_schemawire_reader_t *r,mulib_schemawire_span_t *out)
@@ -125,6 +127,9 @@ static inline int mulib_bond_v2_struct_write(mulib_schemawire_writer_t *w,const 
 {
     if(!p||!n||n>UINT32_MAX||((const unsigned char *)p)[n-1]) return 0;
     size_t h=mulib_schemawire_varsize(n);
-    return n<=SIZE_MAX-h&&mulib_schemawire_can_write(w,n+h)&&mulib_schemawire_var_write(w,n)&&mulib_schemawire_put(w,p,n);
+    if(n>SIZE_MAX-h||!mulib_schemawire_can_write(w,n+h)) return 0;
+    memmove(w->data+w->offset+h,p,n);
+    if(!mulib_schemawire_var_write(w,n)) return 0;
+    w->offset+=n; return 1;
 }
 #endif

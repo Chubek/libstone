@@ -40,11 +40,11 @@ mulib_ct_json_size_ (const mulib_json_t *v, size_t *out)
   double d;
   if (!v || mulib_json_typeof (v) != MULIB_JSON_NUMBER) return 0;
   d = mulib_json_numeric (v);
-  /* Check before conversion, avoiding undefined behavior at SIZE_MAX+1.
-     Above 2^53-1 a double is insufficient for exact metadata integers. */
-  if (d < 0 || d > 9007199254740991.0 || d >= (double)SIZE_MAX
-      || (double)(size_t)d != d) return 0;
-  *out = (size_t)d;
+  /* Convert first to a type that can represent the entire exact range.
+     Above 2^53-1 the JSON number cannot distinguish adjacent integers. */
+  if (!(d >= 0 && d <= 9007199254740991.0)
+      || (uint64_t)d > SIZE_MAX || (double)(uint64_t)d != d) return 0;
+  *out = (size_t)(uint64_t)d;
   return 1;
 }
 /* Parse already syntax-checked JSON in parallel with its tree. Object

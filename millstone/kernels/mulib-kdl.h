@@ -17,6 +17,7 @@ char *mulib_kdl_write(const mulib_json_t *document);
 #if defined(MULIB_IMPL_KDL) && !defined(MULIB_KDL_IMPLEMENTED)
 #define MULIB_KDL_IMPLEMENTED
 #include "mulib-strbuf.h"
+#include "mulib-utf8.h"
 #include <stdlib.h>
 #include <string.h>
 #ifdef __cplusplus
@@ -104,8 +105,15 @@ static mulib_json_t *mulib_kdl_doc_(mulib_kdl_scan_ *a,unsigned depth,int nested
 }
 mulib_json_t *mulib_kdl_parse(const char *s,size_t n,mulib_json_error_t *e){
     mulib_kdl_scan_ a={s,0,n,0};mulib_json_t *doc=NULL;size_t i;
-    if(s&&n<=16u*1024u*1024u)doc=mulib_kdl_doc_(&a,0,0);
-    if(e){e->offset=a.p;e->line=1;e->column=1;e->message=doc?NULL:"invalid or unsupported KDL node profile";for(i=0;i<a.p;++i){if(s[i]=='\n'){++e->line;e->column=1;}else ++e->column;}}
+    if(s&&n<=16u*1024u*1024u){
+        while(a.p<n){
+            uint32_t c;size_t used;
+            if(!mulib_utf8_decode((const unsigned char *)s+a.p,n-a.p,&c,&used)||!c)break;
+            a.p+=used;
+        }
+        if(a.p==n){a.p=0;doc=mulib_kdl_doc_(&a,0,0);}
+    }
+    if(e){e->offset=a.p;e->line=1;e->column=1;e->message=doc?NULL:"invalid or unsupported KDL node profile";for(i=0;i<a.p;++i){if(s[i]=='\r'){++e->line;e->column=1;if(i+1<a.p&&s[i+1]=='\n')++i;}else if(s[i]=='\n'){++e->line;e->column=1;}else ++e->column;}}
     return doc;
 }
 static int mulib_kdl_write_atom_(mulib_strbuf_t *b,const mulib_json_t *v){
@@ -118,10 +126,11 @@ static int mulib_kdl_write_atom_(mulib_strbuf_t *b,const mulib_json_t *v){
     if(t==MULIB_JSON_STRING){size_t len;const char *p=mulib_json_text(v,&len);for(size_t i=0;i<len;++i)if((unsigned char)p[i]<32&&p[i]!='\t'&&p[i]!='\n'&&p[i]!='\r'&&p[i]!='\b'&&p[i]!='\f'){free(s);return 0;}}
     ok=mulib_strbuf_append(b,s);free(s);return ok;
 }
-static int mulib_kdl_emit_(mulib_strbuf_t *b,const mulib_json_t *doc,unsigned d){
+static int mulib_kdl_emit_(mulib_strbuf_t *b,const mulib_json_t *doc,unsigned d,size_t *count){
     size_t i,j,n;const char *key;mulib_json_t *node,*name,*args,*props,*children,*k;int ok;
     if(d>64u||mulib_json_typeof(doc)!=MULIB_JSON_ARRAY)return 0;
     for(i=0;i<mulib_json_size(doc);++i){
+        if(++*count>100000u||b->length>16u*1024u*1024u)return 0;
         node=mulib_json_at(doc,i);name=mulib_json_get(node,"name");args=mulib_json_get(node,"arguments");props=mulib_json_get(node,"properties");children=mulib_json_get(node,"children");
         if(mulib_json_typeof(node)!=MULIB_JSON_OBJECT||mulib_json_size(node)!=4||mulib_json_typeof(name)!=MULIB_JSON_STRING||mulib_json_typeof(args)!=MULIB_JSON_ARRAY||mulib_json_typeof(props)!=MULIB_JSON_OBJECT||mulib_json_typeof(children)!=MULIB_JSON_ARRAY)return 0;
         for(j=0;j<d;++j)if(!mulib_strbuf_append(b,"  "))return 0;
@@ -129,7 +138,7 @@ static int mulib_kdl_emit_(mulib_strbuf_t *b,const mulib_json_t *doc,unsigned d)
         for(j=0;j<mulib_json_size(args);++j)if(!mulib_strbuf_putc(b,' ')||!mulib_kdl_write_atom_(b,mulib_json_at(args,j)))return 0;
         for(j=0;j<mulib_json_size(props);++j){key=mulib_json_key(props,j,&n);k=mulib_json_string_n(key,n);if(!k)return 0;ok=mulib_strbuf_putc(b,' ')&&mulib_kdl_write_atom_(b,k)&&mulib_strbuf_putc(b,'=')&&mulib_kdl_write_atom_(b,mulib_json_at(props,j));mulib_json_destroy(k);if(!ok)return 0;}
         if(mulib_json_size(children)){
-            if(!mulib_strbuf_append(b," {\n")||!mulib_kdl_emit_(b,children,d+1))return 0;
+            if(!mulib_strbuf_append(b," {\n")||!mulib_kdl_emit_(b,children,d+1,count))return 0;
             for(j=0;j<d;++j)if(!mulib_strbuf_append(b,"  "))return 0;
             if(!mulib_strbuf_putc(b,'}'))return 0;
         }
@@ -137,7 +146,7 @@ static int mulib_kdl_emit_(mulib_strbuf_t *b,const mulib_json_t *doc,unsigned d)
     }
     return 1;
 }
-char *mulib_kdl_write(const mulib_json_t *doc){mulib_strbuf_t b;mulib_strbuf_init(&b);if(!mulib_strbuf_append(&b,"")||!mulib_kdl_emit_(&b,doc,0)||b.length>16u*1024u*1024u){mulib_strbuf_free(&b);return NULL;}if(!b.data){b.data=(char *)malloc(1);if(b.data)*b.data=0;}return b.data;}
+char *mulib_kdl_write(const mulib_json_t *doc){mulib_strbuf_t b;size_t count=0;mulib_strbuf_init(&b);if(!mulib_strbuf_append(&b,"")||!mulib_kdl_emit_(&b,doc,0,&count)||b.length>16u*1024u*1024u){mulib_strbuf_free(&b);return NULL;}if(!b.data){b.data=(char *)malloc(1);if(b.data)*b.data=0;}return b.data;}
 #ifdef __cplusplus
 }
 #endif

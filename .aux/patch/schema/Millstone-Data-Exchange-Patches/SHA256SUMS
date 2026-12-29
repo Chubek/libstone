@@ -1,0 +1,14 @@
+ba5ef1712e534dfb22a5191eeac9058329b6d85b5dfa3dbba0c5c630d6fbbaa8  ./BASE.txt
+4a97327c4173d6aa18cc7c1c81986be4681e04c2291746d7de53f04c40c51856  ./EXPECTED-TREE.txt
+a8c20f3bbb19043b5eeb27a279da380e6265b9726e80b84f230c74a39951deda  ./Millstone-Data-Exchange-combined.diff
+5dcb0c475fc2f30a614aff23779e1b5cbdb82704339d12577bb9533e665e6331  ./README.md
+2c60334f12921c7a66c6d789e2af6c52cebebfc4c309f72aaa82be7c0ffe7414  ./VERIFICATION.md
+93c2aead50dc562cb80c1e40f8f4faf4454b29fd53b40041fd3e731a96d7697a  ./patches/0001-Add-bounded-typed-exchange-model-wire-cursors-and-ex.patch
+f924adc89dcacb161b9db4db2924f1eaf7410b457596175733ef65f20910a7e7  ./patches/0002-Add-textual-exchange-format-profiles-and-complementa.patch
+77d3760e7c7c981f62a018bb8ce896fd6e146771aab99a31a1adc171bc7b1c74  ./patches/0003-Add-schema-and-IDL-reflection-validation-and-evoluti.patch
+414d873de64f5daab71d10c027fb2e9335ad96b932746707d36b503b71ac1631  ./patches/0004-Add-schema-directed-exchange-wire-primitives-and-ext.patch
+01d1c8d7d323348e7a96f4af2975538578edaf11687305278850731a463c9182  ./patches/0005-Add-native-schema-free-binary-exchange-formats-and-w.patch
+50ed2fc1212f44a4f560948cd19c77a8ae1ba29dff189f9bdd839f2d14cf3263  ./patches/0006-Compose-JSON-CBOR-and-MessagePack-through-the-typed-.patch
+6b0a6f88e4c5fce9eee52aac453c1e11d8b050c478dea2f8896f5adf4f99c3b6  ./patches/0007-Add-exchange-envelopes-stream-framing-and-JOSE-COSE-.patch
+bfa79f699b90e7d589e8e35c826a234e8656bc221dea33d8694c2c9ea077bc1d  ./patches/0008-Add-analytical-and-scientific-exchange-container-ker.patch
+116c66d6549ac8b1ec2e35a12e0ddb43b69d926ca85387db815cbc9a5c773aa0  ./patches/0009-Register-exchange-kernels-and-add-integrated-portabl.patch

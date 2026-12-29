@@ -68,6 +68,30 @@ mulib_ion_varint (mulib_bin_cursor *c, uint64_t *mag, int *neg)
   return 1;
 }
 static inline int
+mulib_ion_put_varint (mulib_buffer_t *b, uint64_t mag, int neg)
+{
+  unsigned char h[10];
+  unsigned n = 1;
+  if (neg != 0 && neg != 1)
+    return 0;
+  h[9] = (unsigned char)((mag & 127) | 128);
+  mag >>= 7;
+  while (mag)
+    {
+      h[9 - n] = (unsigned char)(mag & 127);
+      ++n;
+      mag >>= 7;
+    }
+  /* The high payload bit of the first octet belongs to the sign. */
+  if (h[10 - n] & 64)
+    {
+      h[9 - n] = 0;
+      ++n;
+    }
+  h[10 - n] |= (unsigned char)(neg ? 64 : 0);
+  return mulib_buffer_append (b, h + 10 - n, n);
+}
+static inline int
 mulib_ion_timestamp_ (mulib_bin_slice s)
 {
   mulib_bin_cursor p = mulib_bin_cursor_make (s.data, s.length);
@@ -127,6 +151,8 @@ mulib_ion_scan_ (mulib_bin_cursor *c, mulib_bin_item *o, unsigned depth)
     }
   else
     {
+      if (t == 4 && l != 0 && l != 4 && l != 8)
+        return 0;
       n = l;
       if (l == 14 || (t == 13 && l == 1))
         {
@@ -158,8 +184,6 @@ mulib_ion_scan_ (mulib_bin_cursor *c, mulib_bin_item *o, unsigned depth)
           break;
         case 4:
           i.kind = MULIB_BIN_FLOAT;
-          if (n != 0 && n != 4 && n != 8)
-            return 0;
           if (n)
             (void)mulib_bin_uint (&q, (unsigned)n, 0, &i.number);
           break;
@@ -214,6 +238,8 @@ mulib_ion_scan_ (mulib_bin_cursor *c, mulib_bin_item *o, unsigned depth)
                   }
                 ++i.number;
               }
+            if (t == 13 && l == 1 && !i.number)
+              return 0;
             break;
           }
         case 14:
