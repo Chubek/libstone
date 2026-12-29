@@ -16,6 +16,7 @@
 #include "ModelChecking/CTLReplay.hpp"
 #include "ModelChecking/CTLHOL.hpp"
 #include "ModelChecking/TemporalWire.hpp"
+#include "ModelChecking/FairCTL.hpp"
 #include "SymbolicExecution/SymbolicExecution.hpp"
 #include "SymbolicExecution/Termination.hpp"
 #include "Synthesis/Synthesis.hpp"

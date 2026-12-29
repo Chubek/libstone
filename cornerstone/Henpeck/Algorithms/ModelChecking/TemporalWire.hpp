@@ -7,7 +7,7 @@ inline void number(std::string& out,std::size_t n,fp::Budget& b){
     b.tick();fp::wire::num(out,n);fp::wire::check_size(out,b.limits());
 }
 inline void string(std::string& out,const std::string& v,fp::Budget& b){
-    b.tick();fp::bounded(v.size()<=b.limits().bytes-out.size(),"temporal wire byte limit");
+    b.tick();fp::wire::check_size(out,b.limits());fp::bounded(v.size()<=b.limits().bytes-out.size(),"temporal wire byte limit");
     fp::field(out,v);fp::wire::check_size(out,b.limits());
 }
 template<class Range> inline void indices(std::string& out,const Range& xs,fp::Budget& b){

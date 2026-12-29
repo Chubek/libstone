@@ -115,7 +115,7 @@ replay.
 
 The supported model is explicitly enumerated and total, with all paths
 interpreted without fairness assumptions. Symbolic unbounded-state PDR,
-arithmetic PDR, and fair CTL and infinite-state CTL translation are unsupported.
+arithmetic PDR, and infinite-state CTL translation are unsupported.
 `steps` meters graph scans and replay effort; PDR search and replay share
 this limit, as do CTL generation and replay. `check_ctl_initial` charges its
 initial-state scan to the replay budget. `depth` bounds PDR frame/obligation
@@ -132,7 +132,8 @@ carry no definitive verdict.
 | CTL truth-set and initial-state replay | IMPLEMENTED |
 | Finite HOL safety certificate generation and replay | IMPLEMENTED |
 | Portable finite evidence and finite CTL-to-HOL circuit translation | IMPLEMENTED |
-| Fair CTL and mechanized meta-theorem of translation soundness | NOT IMPLEMENTED |
+| Generalized Büchi state-justice fair CTL and portable evidence | IMPLEMENTED |
+| Mechanized meta-theorem of translation soundness | NOT IMPLEMENTED |
 
 Reproduce the local tests from the repository root:
 
@@ -172,3 +173,21 @@ state from a property holding at all initial states.
 
 This is a finite translation validated by executable replay, not a mechanized
 meta-theorem proving C++ checker soundness, nor fair or infinite-state CTL.
+
+## Generalized Büchi fairness
+
+`FairCTL.hpp` implements finite CTL under a list of state justice sets.
+A fair infinite path visits every justice set infinitely often. The producer
+uses cyclic SCCs intersecting each justice set, plus reverse reachability.
+The verifier independently recomputes fair global properties with nested
+least/greatest fixpoints, and compares every formula row. All CTL operators
+(including strong universal until via its correct fair-path dual) have a
+defined meaning. Universal quantifiers range over fair paths, hence
+vacuously hold when there is no fair continuation; existential quantifiers
+fail there. An empty justice list recovers ordinary total-graph CTL.
+
+`serialize_fair_ctl` / `deserialize_fair_ctl` use `HPFCTL1;`, binding
+the exact graph, initial set, formula and justice sets to checked rows.
+This is checked finite evidence, not an FSP1 theorem of general temporal
+logic. Transition fairness, arbitrary fairness acceptance conditions, and
+infinite-state reasoning are outside this finite profile.
