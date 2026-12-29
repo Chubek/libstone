@@ -505,6 +505,7 @@ std::string render_dvi(const DisplayIR& display) {
         put(paper.size());
         result += paper;
         for (const auto& line : page.lines) {
+            if(line.has_math)throw std::runtime_error("DVI cannot represent OpenType mathematical glyphs; use PDF or PostScript");
             if (!line.drawings.empty())
                 throw std::runtime_error("DVI does not support inline drawings; use PDF or PostScript");
             for (const auto& run : line.runs) for (const auto& glyph : run.glyphs) {

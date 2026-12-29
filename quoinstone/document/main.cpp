@@ -34,6 +34,7 @@ int run_cli(int argc,char** argv,Compiler compiler){
               "  --format-script PATH    load a .qlua or .qtxl format initializer\n"
                "  --semantic              compatibility option (semantic renderer is the default)\n"
               "  --font PATH             regular TrueType font\n"
+              "  --math-font PATH        OpenType MATH TrueType font\n"
               "  --bold-font PATH        bold TrueType font\n"
               "  --italic-font PATH      italic TrueType font\n"
               "  --bold-italic-font PATH bold italic TrueType font\n"
@@ -56,6 +57,7 @@ int run_cli(int argc,char** argv,Compiler compiler){
             else if(a=="--format-script")opts.format_script=value();
             else if(a=="--semantic")opts.semantic=true;
             else if(a=="--font")opts.font=value();
+            else if(a=="--math-font")opts.math_font=value();
             else if(a=="--bold-font")opts.bold_font=value();
             else if(a=="--italic-font")opts.italic_font=value();
             else if(a=="--bold-italic-font")opts.bold_italic_font=value();

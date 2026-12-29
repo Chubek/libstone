@@ -174,6 +174,13 @@ quointex_v1_status quointex_v1_options_set_max_pages(quointex_v1_options *option
     return QUOINTEX_V1_OK;
 }
 
+quointex_v1_status quointex_v1_options_set_math_font(quointex_v1_options *options,const char *path) {
+    if(!options||!path)return QUOINTEX_V1_INVALID_ARGUMENT;
+    try{std::string value(path);options->options.math_font.swap(value);return QUOINTEX_V1_OK;}
+    catch(const std::bad_alloc&){return QUOINTEX_V1_OUT_OF_MEMORY;}
+    catch(...){return QUOINTEX_V1_INTERNAL_ERROR;}
+}
+
 quointex_v1_status quointex_v1_options_set_semantic(quointex_v1_options *options, int enabled) {
     if (!options) return QUOINTEX_V1_INVALID_ARGUMENT;
     options->options.semantic = enabled != 0;

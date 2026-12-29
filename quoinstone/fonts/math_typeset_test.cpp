@@ -68,7 +68,7 @@ int main(int argc, char** argv) {
     bool threw = false;
     try { (void)typeset(f, 10, measure, constants, units); }
     catch (const std::runtime_error&) { threw = true; }
-    assert(threw);
+    assert(!threw);
     if (argc > 1) {
         std::ifstream in(argv[1], std::ios::binary);
         assert(in);

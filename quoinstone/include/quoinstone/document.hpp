@@ -40,6 +40,7 @@ struct ResourcePolicy {
 struct Options {
     Format format=Format::pdf;
     std::string font, bold_font, italic_font, bold_italic_font, mono_font;
+    std::string math_font; // Explicit standalone TrueType OpenType MATH face; default bundled Noto Sans Math.
     std::string language="en";
     double page_width=612, page_height=792, margin=72, font_size=11;
     bool use_document_geometry=true, use_document_font_size=true, justify=true, verify_smt=false;
@@ -58,7 +59,7 @@ struct Glyph { unsigned id; double x,y,advance; std::string logical; };
 struct GlyphRun { std::string font_path; double size; std::vector<Glyph> glyphs; };
 struct Rule { double x,y,width,height; };
 using PlacedDrawing = graphics::PlacedDrawing;
-struct DisplayLine { std::string logical_text; std::vector<GlyphRun> runs; std::vector<Rule> rules; std::size_t semantic_id=0; std::string semantic_role="P"; std::vector<PlacedDrawing> drawings; };
+struct DisplayLine { std::string logical_text; std::vector<GlyphRun> runs; std::vector<Rule> rules; std::size_t semantic_id=0; std::string semantic_role="P"; std::vector<PlacedDrawing> drawings; bool has_math=false; };
 struct DisplayPage { double width,height; std::vector<DisplayLine> lines; };
 struct DisplayIR { std::vector<DisplayPage> pages; };
 struct Result {

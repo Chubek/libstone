@@ -22,7 +22,7 @@ SHEENBIDI = ../third_party/sheenbidi
 TYPOGRAPHY_CPPFLAGS = $(ICU_CPPFLAGS) -isystem $(HARFBUZZ)/src -isystem $(UTF8PROC) -isystem $(SHEENBIDI)/Headers
 FT_SOURCES = base/ftbase base/ftinit base/ftsystem base/ftdebug type1/type1 psaux/psaux psnames/psnames
 FT_OBJECTS = $(addprefix $(BUILD)/ft/,$(addsuffix .o,$(FT_SOURCES)))
-OBJECTS = $(BUILD)/token_machine.o $(BUILD)/compiler.o $(BUILD)/script_job.o $(BUILD)/functions.o $(BUILD)/records.o $(BUILD)/layout.o $(BUILD)/render.o $(BUILD)/math.o $(BUILD)/kernels.o $(BUILD)/tex_c.o $(BUILD)/dvi.o $(BUILD)/dvi-metrics.o $(FT_OBJECTS) $(BUILD)/typography.o $(BUILD)/hyphenation.o $(BUILD)/manifest.o $(BUILD)/consolidation.o $(BUILD)/package_loader.o $(BUILD)/crossref.o $(BUILD)/index.o $(BUILD)/harfbuzz.o $(BUILD)/utf8proc.o $(BUILD)/sheenbidi.o
+OBJECTS = $(BUILD)/token_machine.o $(BUILD)/compiler.o $(BUILD)/script_job.o $(BUILD)/functions.o $(BUILD)/records.o $(BUILD)/layout.o $(BUILD)/render.o $(BUILD)/math.o $(BUILD)/math_font.o $(BUILD)/math_typeset.o $(BUILD)/kernels.o $(BUILD)/tex_c.o $(BUILD)/dvi.o $(BUILD)/dvi-metrics.o $(FT_OBJECTS) $(BUILD)/typography.o $(BUILD)/hyphenation.o $(BUILD)/manifest.o $(BUILD)/consolidation.o $(BUILD)/package_loader.o $(BUILD)/crossref.o $(BUILD)/index.o $(BUILD)/harfbuzz.o $(BUILD)/utf8proc.o $(BUILD)/sheenbidi.o
 
 all: $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/domtex $(BUILD)/domlatex $(BUILD)/quoinps
 
@@ -106,7 +106,7 @@ $(BUILD)/typography.o: document/typography.cpp document/typography.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) -c document/typography.cpp -o $@
 
-$(BUILD)/layout.o: document/layout.cpp document/typography.hpp include/quoinstone/document.hpp include/quoinstone/math.hpp postscript/include/postscript/math.hpp layout/smt_line_break.h ../headstone/SMTLIB2/include/smtlib2/lia_solver.hpp
+$(BUILD)/layout.o: document/layout.cpp document/math_font_provider.hpp fonts/math_typeset.h fonts/math_font.h document/typography.hpp include/quoinstone/document.hpp include/quoinstone/math.hpp postscript/include/postscript/math.hpp layout/smt_line_break.h ../headstone/SMTLIB2/include/smtlib2/lia_solver.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) -c document/layout.cpp -o $@
 
@@ -125,6 +125,14 @@ $(BUILD)/tex_c.o: sdk/tex_c.cpp include/quoinstone/tex_c.h include/quoinstone/te
 $(BUILD)/libquoinstone.a: $(OBJECTS) Makefile
 	tmp=$$(mktemp -d "$@.XXXXXX"); trap 'rm -f "$$tmp/archive"; rmdir "$$tmp"' EXIT; \
 	    $(AR) rcs "$$tmp/archive" $(OBJECTS) && mv "$$tmp/archive" $@
+
+$(BUILD)/math_font.o: fonts/math_font.cpp fonts/math_font.h
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c fonts/math_font.cpp -o $@
+
+$(BUILD)/math_typeset.o: fonts/math_typeset.cpp fonts/math_typeset.h fonts/math_font.h postscript/include/postscript/math.hpp
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c fonts/math_typeset.cpp -o $@
 
 $(BUILD)/math.o: document/math.cpp include/quoinstone/math.hpp postscript/include/postscript/math.hpp
 	mkdir -p $(BUILD)

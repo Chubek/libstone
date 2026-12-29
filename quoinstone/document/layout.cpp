@@ -1,6 +1,7 @@
 #include <quoinstone/document.hpp>
 #include <quoinstone/math.hpp>
 #include "typography.hpp"
+#include "math_font_provider.hpp"
 #include "tex_layout.hpp"
 #include <charconv>
 #include <postscript/dvi.hpp>
@@ -108,6 +109,21 @@ struct Fonts {
     std::map<std::string,typography::Font> cache;
     std::vector<std::string> candidates;
     bool scanned=false;
+    std::unique_ptr<detail::MathFont> math_face;
+    std::string math_path;
+    detail::MathFont& math(){
+        if(!math_face){
+            math_path=o.math_font;
+            if(math_path.empty()){
+                auto data=o.texlib.empty()?postscript::bundled_texlib():std::filesystem::path(o.texlib);
+                auto path=data/"semantic-fonts"/"NotoSansMath-Regular.ttf";
+                if(!std::filesystem::is_regular_file(path)&&!o.texlib.empty())path=postscript::bundled_texlib()/"semantic-fonts"/"NotoSansMath-Regular.ttf";
+                math_path=path.string();
+            }
+            math_face=std::make_unique<detail::MathFont>(get(math_path));
+        }
+        return *math_face;
+    }
     explicit Fonts(const Options& opts):o(opts){}
     std::string path(Style s)const{
         if(o.font_provider){auto p=o.font_provider(s.bold,s.italic,s.mono);if(p.empty())throw std::runtime_error("font provider returned empty primary path");return p;}
@@ -232,11 +248,16 @@ Shaped shape(Fonts& fonts,const Block& b,size_t a,size_t z,const std::string& la
             }
             if(s.math){
                 if(s.a+3!=s.b)throw std::runtime_error("split math object");
-                auto leaf=[&](std::string_view text,double size,bool italic){Block tmp;auto st=s.style;st.size=size;st.italic=italic;st.under=false;append(tmp,text,st);return shape(fonts,tmp,0,tmp.text.size(),lang);};
-                auto box=qm::typeset(*s.math,s.style.size,[&](std::string_view text,double size,bool italic){auto l=leaf(text,size,italic);return qm::Metrics{l.width,size*.85,size*.25};});
-                for(auto& mark:box.text){auto l=leaf(mark.text,mark.size,mark.italic);for(auto& r:l.line.runs){for(auto& g:r.glyphs){g.x+=out.width+mark.x;g.y+=mark.y;}out.line.runs.push_back(std::move(r));}}
+                auto& face=fonts.math();
+                auto box=qm::typeset(*s.math,s.style.size,{},face.services());
+                for(auto& mark:box.glyphs){
+                    if(out.line.runs.empty()||out.line.runs.back().font_path!=fonts.math_path||out.line.runs.back().size!=mark.size)
+                        out.line.runs.push_back({fonts.math_path,mark.size,{}});
+                    out.line.runs.back().glyphs.push_back({mark.id,out.width+mark.x,mark.y,mark.advance,std::move(mark.logical)});
+                }
+                if(!box.text.empty())throw std::runtime_error("math layout returned unresolved text marks");
                 for(auto& r:box.rules)out.line.rules.push_back({out.width+r.x,r.y,r.width,r.height});
-                out.width+=box.metrics.width;out.ascent=std::max(out.ascent,box.metrics.ascent);out.descent=std::max(out.descent,box.metrics.descent);out.size=std::max(out.size,s.style.size);out.has_math=true;continue;
+                out.width+=box.metrics.width;out.ascent=std::max(out.ascent,box.metrics.ascent);out.descent=std::max(out.descent,box.metrics.descent);out.size=std::max(out.size,s.style.size);out.has_math=true;out.line.has_math=true;continue;
             }
             auto items=font_parts(fonts,b,s,lang);if(rtl)std::reverse(items.begin(),items.end());
             double startx=out.width;
