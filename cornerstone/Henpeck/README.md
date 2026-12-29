@@ -33,6 +33,13 @@ A lean core build uses `-DHENPECK_EXTENSIONS_CCAMR=OFF
 -DHENPECK_EXTENSIONS_XTL=OFF`. QuoinTeX's extension requires the
 Quoinstone::TeX SDK and C++20, separate from the portable exporter.
 
+### Simdette synthesis sampling
+
+CMake enables `HENPECK_WITH_SIMDETTE` by default when the in-tree
+`leadstone/Simdette` headers and C++20 compiler support are available.
+Use `-DHENPECK_WITH_SIMDETTE=OFF` for the C++17 scalar build. The exported
+target propagates the selected profile. See [sampler coverage](Algorithms/Synthesis/README.md#simdette-sampling).
+
 ## Quick start
 
 See the [standard-library guide](Stdlib/README.md) for available modules,

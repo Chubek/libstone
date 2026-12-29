@@ -215,3 +215,35 @@ inconclusive search, a resource limit or an input error; the diagnostic
 distinguishes them. `MINIMUM HEIGHT` refers to the candidate body before
 inserting call arguments. It is not a machine-cost claim and is emitted only
 after `check_exhaustive` succeeds.
+
+## Simdette sampling
+
+The shared sample_counterexample routine batches independent input valuations
+in the original mixed-radix order. CEGIS, joint synthesis, native schedules
+and scalar exhaustion use this routine. Simdette selects the batch width
+for the compiler target. Boolean and BV1–32 expressions use unsigned 32-bit
+lanes. Expressions containing BV33–64 use unsigned 64-bit lanes. Arithmetic
+wraps at the expression's declared width. Boolean operations, equality,
+unsigned comparisons, bitwise operations, addition, subtraction, negation
+and multiplication are supported. Only active lanes participate in the
+last batch. Shifts, wider words, Int/Nat, opaque constants, higher-order
+terms and unsupported operations fall back to scalar sampling.
+
+A positive lane is rechecked with LibProof's exact scalar evaluator before
+pruning. Failure to find a counterexample proves nothing. Proof admission,
+exhaustion replay and certificate formats are unchanged. Batch evaluation
+charges the shared step budget for input construction and vector operations.
+Resource-limit cutoffs can therefore differ between builds.
+
+For a direct build from cornerstone/Henpeck use the same flags in every
+translation unit of the program.
+
+```sh
+g++ -O2 -std=c++20 -DHENPECK_WITH_SIMDETTE=1 -I. -I../../firestone \
+    -I../../leadstone/Simdette/include Tests/simd_sampler.cpp -o /tmp/hp-sampler
+/tmp/hp-sampler
+```
+
+Omit the macro to use the scalar C++17 path. CMake propagates the macro,
+include directory and C++20 requirement when enabled. No CPU-specific
+instruction set is forced by the project.

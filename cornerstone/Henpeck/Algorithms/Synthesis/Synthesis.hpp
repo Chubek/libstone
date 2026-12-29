@@ -1,6 +1,9 @@
 #pragma once
 #include <libproof/LibProof.hpp>
 #include "../../Solvers/Focused.hpp"
+#ifdef HENPECK_WITH_SIMDETTE
+#include "SimdSampler.hpp"
+#endif
 #include <functional>
 #include <string_view>
 
@@ -350,7 +353,7 @@ inline std::vector<std::vector<p::Integer>> sample_domains(const Query& q,const 
     }
     return domains;
 }
-inline std::optional<p::Values> sample_counterexample(const p::Judgment& goal,const Query& q,
+inline std::optional<p::Values> scalar_sample_counterexample(const p::Judgment& goal,const Query& q,
                                                 const std::vector<std::vector<p::Integer>>& domains,
                                                 std::size_t limit,p::Budget& b){
     if(std::any_of(domains.begin(),domains.end(),[](const auto& domain){return domain.empty();}))return {};
@@ -369,6 +372,22 @@ inline std::optional<p::Values> sample_counterexample(const p::Judgment& goal,co
         if(carry)break;
     }
     return {};
+}
+
+inline std::optional<p::Values> sample_counterexample(const p::Judgment& goal,const Query& q,
+        const std::vector<std::vector<p::Integer>>& domains,std::size_t limit,p::Budget& b){
+#ifdef HENPECK_WITH_SIMDETTE
+    if(limit>=2&&!q.inputs.empty()){
+        const auto bits=simd::width(goal,q.inputs,domains,b);
+        if(bits){
+            auto witness=bits<=32?simd::sample<std::uint32_t>(goal,q.inputs,domains,limit,b)
+                                 :simd::sample<std::uint64_t>(goal,q.inputs,domains,limit,b);
+            if(!witness)return {};
+            if(valid_values(q.inputs,*witness,b)&&refutes(goal,*witness,b))return witness;
+        }
+    }
+#endif
+    return scalar_sample_counterexample(goal,q,domains,limit,b);
 }
 
 // An external SAT/SMT model producer is optional and untrusted: the
