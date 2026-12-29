@@ -1,3 +1,23 @@
+#if defined(__unix__) || defined(__APPLE__)
+#define MULIB_IMPL_ACTIONCACHE
+#define MULIB_IMPL_COMPILERCMD
+#define MULIB_IMPL_CONTENTSTORE
+#define MULIB_IMPL_JOBLEASE
+#define MULIB_IMPL_LAN_DISCOVERY
+#define MULIB_IMPL_NET_BACKOFF
+#define MULIB_IMPL_NET_CIDR
+#define MULIB_IMPL_NET_HEARTBEAT
+#define MULIB_IMPL_NET_REPLAY_WINDOW
+#define MULIB_IMPL_NET_RTT
+#define MULIB_IMPL_NET_UDP
+#define MULIB_IMPL_REMOTEBUILD
+#define MULIB_IMPL_REMOTEEXEC
+#define MULIB_IMPL_RESOURCEBUDGET
+#define MULIB_IMPL_TOOLCHAINFINGERPRINT
+#define MULIB_IMPL_TREESYNC
+#define MULIB_IMPL_WORKERPOOL
+#define MULIB_IMPL_WORKSTEAL
+#endif
 #define MULIB_IMPL_TYPEINFER_BIDIRECTIONAL
 #define MULIB_IMPL_TYPEINFER_CORE
 #define MULIB_IMPL_TYPEINFER_FLOW
@@ -2660,3 +2680,24 @@
 #include "mulib-typeinfer-subtype.h"
 #include "mulib-typeinfer-unify.h"
 #include "mulib-typeinfer.h"
+
+#if defined(__unix__) || defined(__APPLE__)
+#include "mulib-actioncache.h"
+#include "mulib-compilercmd.h"
+#include "mulib-contentstore.h"
+#include "mulib-joblease.h"
+#include "mulib-lan-discovery.h"
+#include "mulib-net-backoff.h"
+#include "mulib-net-cidr.h"
+#include "mulib-net-heartbeat.h"
+#include "mulib-net-replay-window.h"
+#include "mulib-net-rtt.h"
+#include "mulib-net-udp.h"
+#include "mulib-remotebuild.h"
+#include "mulib-remoteexec.h"
+#include "mulib-resourcebudget.h"
+#include "mulib-toolchainfingerprint.h"
+#include "mulib-treesync.h"
+#include "mulib-workerpool.h"
+#include "mulib-worksteal.h"
+#endif

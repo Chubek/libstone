@@ -333,3 +333,11 @@ EXCHANGE_HDF5_PC ?= $(shell pkg-config --exists hdf5 && echo hdf5 || echo hdf5-s
 check-exchange-containers-native: | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $$(pkg-config --cflags $(EXCHANGE_HDF5_PC) netcdf) tests/exchange/containers-native.c $$(pkg-config --libs $(EXCHANGE_HDF5_PC) netcdf) $(LDLIBS) -o build/exchange-containers-native
 	@set -eu; d=$$(mktemp -d); trap 'rm -rf "$$d"' EXIT HUP INT TERM; ./build/exchange-containers-native "$$d"
+
+# RemoteCC kernel integration (POSIX host, native C compiler).
+.PHONY: check-remotecc-kernels
+build/test-remotecc-kernels build/mulib-remotecc: LDLIBS += -pthread
+check-remotecc-kernels: build/test-remotecc-kernels build/mulib-remotecc
+	./build/test-remotecc-kernels
+	./build/mulib-remotecc
+	CC="$(CC)" CXX="$(CXX)" sh tests/check-remotecc-link.sh

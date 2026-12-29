@@ -7,8 +7,8 @@ inspiration:
 - ctl (user-supplied)
 - klib (user-supplied)
 license: MIT
-module_count: 2783
-implemented_module_count: 1698
+module_count: 2801
+implemented_module_count: 1716
 bounded_module_count: 1085
 modules:
 - name: affine
@@ -22410,7 +22410,162 @@ modules:
   - utf8
   status: implemented
   test: tests/exchange/containers.c
+- name: resourcebudget
+  header: kernels/mulib-resourcebudget.h
+  manual: manual/remotecc-kernels.md
+  macro: MULIB_IMPL_RESOURCEBUDGET
+  purpose: Checked CPU-slot, memory and scratch resource admission.
+  dependencies: []
+  status: implemented
+  test: tests/test-remotecc-kernels.c
+- name: joblease
+  header: kernels/mulib-joblease.h
+  manual: manual/remotecc-kernels.md
+  macro: MULIB_IMPL_JOBLEASE
+  purpose: Fenced monotonic job leases and bounded retries.
+  dependencies: []
+  status: implemented
+  test: tests/test-remotecc-kernels.c
+- name: worksteal
+  header: kernels/mulib-worksteal.h
+  manual: manual/remotecc-kernels.md
+  macro: MULIB_IMPL_WORKSTEAL
+  purpose: Mutex-protected local LIFO and remote FIFO work stealing.
+  dependencies: []
+  status: implemented
+  test: tests/test-remotecc-kernels.c
+- name: workerpool
+  header: kernels/mulib-workerpool.h
+  manual: manual/remotecc-kernels.md
+  macro: MULIB_IMPL_WORKERPOOL
+  purpose: Worker capability matching, heartbeat expiry and reservations.
+  dependencies: [resourcebudget]
+  status: implemented
+  test: tests/test-remotecc-kernels.c
+- name: toolchainfingerprint
+  header: kernels/mulib-toolchainfingerprint.h
+  manual: manual/remotecc-kernels.md
+  macro: MULIB_IMPL_TOOLCHAINFINGERPRINT
+  purpose: Canonical toolchain manifest fingerprints and bounded SHA-256 file hashing.
+  dependencies: [sha]
+  status: implemented
+  test: tests/test-remotecc-kernels.c
+- name: contentstore
+  header: kernels/mulib-contentstore.h
+  manual: manual/remotecc-kernels.md
+  macro: MULIB_IMPL_CONTENTSTORE
+  purpose: Persistent SHA-256 immutable atomic blob storage.
+  dependencies: [sha]
+  status: implemented
+  test: tests/test-remotecc-kernels.c
+  example: examples/mulib-remotecc.c
+- name: actioncache
+  header: kernels/mulib-actioncache.h
+  manual: manual/remotecc-kernels.md
+  macro: MULIB_IMPL_ACTIONCACHE
+  purpose: Canonical action keys and persistent verified result maps.
+  dependencies: [contentstore, sha]
+  status: implemented
+  test: tests/test-remotecc-kernels.c
+  example: examples/mulib-remotecc.c
+- name: treesync
+  header: kernels/mulib-treesync.h
+  manual: manual/remotecc-kernels.md
+  macro: MULIB_IMPL_TREESYNC
+  purpose: Bounded regular-file tree snapshots, manifest wire codec, diff and application.
+  dependencies: [contentstore, sha]
+  status: implemented
+  test: tests/test-remotecc-kernels.c
+  example: examples/mulib-remotecc.c
+- name: compilercmd
+  header: kernels/mulib-compilercmd.h
+  manual: manual/remotecc-kernels.md
+  macro: MULIB_IMPL_COMPILERCMD
+  purpose: Conservative GCC and Clang compilation argument classifier.
+  dependencies: []
+  status: implemented
+  test: tests/test-remotecc-kernels.c
+  example: examples/mulib-remotecc.c
+- name: remoteexec
+  header: kernels/mulib-remoteexec.h
+  manual: manual/remotecc-kernels.md
+  macro: MULIB_IMPL_REMOTEEXEC
+  purpose: Versioned execution frames, request, result and verified blob codecs.
+  dependencies: [ipc-framed, actioncache, resourcebudget, sha]
+  status: implemented
+  test: tests/test-remotecc-kernels.c
+  example: examples/mulib-remotecc.c
+- name: remotebuild
+  header: kernels/mulib-remotebuild.h
+  manual: manual/remotecc-kernels.md
+  macro: MULIB_IMPL_REMOTEBUILD
+  purpose: DAG scheduling with capability and budget admission and fenced retry.
+  dependencies: [workerpool, joblease]
+  status: implemented
+  test: tests/test-remotecc-kernels.c
+- name: lan-discovery
+  header: kernels/mulib-lan-discovery.h
+  manual: manual/remotecc-kernels.md
+  macro: MULIB_IMPL_LAN_DISCOVERY
+  purpose: Authenticated nonce-correlated UDP worker discovery.
+  dependencies: [cryptohash, net-udp]
+  status: implemented
+  test: tests/test-remotecc-kernels.c
+- name: net-cidr
+  header: kernels/mulib-net-cidr.h
+  manual: manual/remotecc-kernels.md
+  macro: MULIB_IMPL_NET_CIDR
+  purpose: Numeric IPv4 and IPv6 CIDR normalization and containment.
+  dependencies: []
+  status: implemented
+  test: tests/test-remotecc-kernels.c
+- name: net-backoff
+  header: kernels/mulib-net-backoff.h
+  manual: manual/remotecc-kernels.md
+  macro: MULIB_IMPL_NET_BACKOFF
+  purpose: Bounded exponential retry with caller-provided jitter.
+  dependencies: []
+  status: implemented
+  test: tests/test-remotecc-kernels.c
+- name: net-heartbeat
+  header: kernels/mulib-net-heartbeat.h
+  manual: manual/remotecc-kernels.md
+  macro: MULIB_IMPL_NET_HEARTBEAT
+  purpose: Monotonic keepalive scheduling and liveness detection.
+  dependencies: []
+  status: implemented
+  test: tests/test-remotecc-kernels.c
+- name: net-udp
+  header: kernels/mulib-net-udp.h
+  manual: manual/remotecc-kernels.md
+  macro: MULIB_IMPL_NET_UDP
+  purpose: Nonblocking IPv4 and IPv6 datagram socket I/O.
+  dependencies: []
+  status: implemented
+  test: tests/test-remotecc-kernels.c
+- name: net-rtt
+  header: kernels/mulib-net-rtt.h
+  manual: manual/remotecc-kernels.md
+  macro: MULIB_IMPL_NET_RTT
+  purpose: Smoothed RTT, variation and bounded retransmission timeout.
+  dependencies: []
+  status: implemented
+  test: tests/test-remotecc-kernels.c
+- name: net-replay-window
+  header: kernels/mulib-net-replay-window.h
+  manual: manual/remotecc-kernels.md
+  macro: MULIB_IMPL_NET_REPLAY_WINDOW
+  purpose: Fixed-width 128-sequence replay filter for authenticated packets.
+  dependencies: []
+  status: implemented
+  test: tests/test-remotecc-kernels.c
 project_files:
+- file: kernels/detail/mulib-remote-core.h
+  purpose: Canonical wire encoding and relative path helpers shared by RemoteCC kernels.
+- file: tests/check-remotecc-link.sh
+  purpose: Independently compiled C11 kernel implementations linked to a C++17 consumer.
+- file: tests/remotecc-link.cpp
+  purpose: C++17 declaration-only RemoteCC API consumer.
 - file: examples/mkinitramfs.c
   purpose: Build a reproducible initramfs from a static executable.
 - file: tests/harness-kernels/implementation.c

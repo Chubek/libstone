@@ -527,6 +527,9 @@ if(MULIB_BUILD_TESTS)
     if(test_name MATCHES "^test_ssh_" AND NOT MULIB_BUILD_SSH_OPENSSL)
       continue() # OpenSSL-backed SSH kernels are opt-in.
     endif()
+    if(test_name STREQUAL "test-remotecc-kernels" AND (NOT UNIX OR CMAKE_CROSSCOMPILING))
+      continue() # Native POSIX sockets, pthreads, and host compiler execution.
+    endif()
     if(test_name STREQUAL "test_http3_client" AND NOT UNIX)
       continue() # The optional live transport uses POSIX sockets and time.
     endif()
@@ -1049,6 +1052,9 @@ if(MULIB_BUILD_MODULE_EXAMPLES)
     string(REGEX REPLACE "^mulib-" "" module_name "${module_name}")
     # Keep generated CMake target names valid for all module filenames.
     string(REGEX REPLACE "[^A-Za-z0-9_.+-]" "_" module_target "${module_name}")
+    if(module_name STREQUAL "remotecc" AND (NOT UNIX OR CMAKE_CROSSCOMPILING))
+      continue()
+    endif()
     add_executable("mulib_example_${module_target}" "${source_file}")
     mulib_test_executable("mulib_example_${module_target}")
     if(module_name STREQUAL "sandbox-process" AND MULIB_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
