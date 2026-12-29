@@ -136,8 +136,8 @@ in axiom-free classical HOL.
 | Typed grammar, cyclic references and bounded height enumeration | IMPLEMENTED |
 | Exact scalar counterexample checks and FSP1 replay | IMPLEMENTED |
 | DSLGen materialization | IMPLEMENTED for the existing DSLGen fragment |
-| SyGuS source support | PARTIAL: grouped grammar excerpts |
-| Completeness, infeasibility and optimality certificates | NOT IMPLEMENTED |
+| Standalone single-function SyGuS command profile | IMPLEMENTED |
+| Height-bounded infeasibility and minimum-height certificates; finite-grammar exhaustion | IMPLEMENTED |
 
 The regression suite covers reference cycles, the exact-height frontier and
 its budgets, scalar literal forms, rejected models and callback statuses,
@@ -151,3 +151,32 @@ cmake -S cornerstone/Henpeck -B "$build" -DCMAKE_BUILD_TYPE=Debug
 cmake --build "$build" --target hp_algorithm_synthesis --parallel 2
 ctest --test-dir "$build" -R '^henpeck\.algorithm\.synthesis$' --output-on-failure
 ```
+
+## Complete bounded search evidence and command input
+
+`Exhaustive.hpp` independently enumerates the height-bounded term universe
+with reference closure. `certify_exhaustive` produces either a refutation
+table for every member within the height bound or a checked candidate together
+with counterexamples for **every** strictly shallower term.
+`check_exhaustive` reconstructs the full frontier, checks each witness
+against the exact original specification and replays the optimum certificate.
+If all nonterminals reach a genuine grammar fixed point, it can establish
+infeasibility of the entire finite grammar; otherwise exhaustion is explicitly
+height-bounded. Missing witnesses and arbitrary infinite search remain Unknown.
+No sample alone proves a candidate.
+
+`Sygus.hpp` reads standalone single-function SyGuS command files, including
+SyGuS 2 grammar predeclarations and legacy grouped grammars, declared variables,
+multiple constraints, Boolean `ite` in constraints, and typed Bool/Int/BV
+operators. `assume` is a Henpeck extension for explicit input preconditions.
+It maps formal parameters to distinct declared variables in the function call
+tuple, including renamed variables. Every call must use that same tuple;
+compound arguments, differing tuples, multiple synth-fun declarations,
+general nested grammar templates and other SMT-LIB sorts or commands are
+explicitly rejected. This is a standalone executable profile, not an
+implementation of all SyGuS features.
+
+    henpeck synth --height 3 --out checked-sum Stdlib/Synthesis.sl
+
+The candidate judgment and certificate replay in classical HOL. An optimality
+message reports minimum expression height, not minimum machine cost.

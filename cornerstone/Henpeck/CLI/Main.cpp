@@ -1,4 +1,5 @@
 #include "Frontend/Frontend.hpp"
+#include "Synthesis.hpp"
 #include "Algorithms/Tactics.hpp"
 #include "Frontend/Dependent.hpp"
 #include "Frontend/Language.hpp"
@@ -44,6 +45,7 @@ void help(){
                  "  check extensions: --native-plugin NAME SO | --ccamr NAME LUA | --xtl NAME XTL\n"
                  "                    --chicken NAME RUNTIME PARSER SOURCE | --chicken-plan NAME FILE\n"
                  "henpeck algorithms\n"
+                 "henpeck synth [--height N] [--out NEW-DIRECTORY] FILE.sl\n"
                  "henpeck replay [--details] [--no-classical] [--allow-axiom NAME] THEORY.fst PROOF.fsp\n"
                  "henpeck dependent [--out NEW-DIRECTORY] FILE.hdt\n"
                  "henpeck dtt PROOF.fsd|PROOF.fhi\n"
@@ -61,7 +63,7 @@ int main(int argc,char** argv){
         lp::Limits limits;
         lp::Policy policy;
         lp::Logic logic=lp::Logic::ClassicalHOL;
-        bool replay_details=false;
+        bool replay_details=false;std::size_t synthesis_height=5;
         std::vector<std::string> files;fs::path output;
         struct ExtensionSpec { std::string kind,name,path,parser,source; };
         std::vector<ExtensionSpec> extensions;
@@ -71,7 +73,11 @@ int main(int argc,char** argv){
             else if(arg=="--details"&&command=="replay")replay_details=true;
             else if(arg=="--no-classical"&&(command=="replay"||command=="tex"))policy.allow_classical=false;
             else if(arg=="--allow-axiom"&&(command=="check"||command=="replay"||command=="tex")&&i+1<argc){lp::check_name(argv[++i]);policy.allowed_axioms.insert(argv[i]);}
-            else if(arg=="--out"&&(command=="check"||command=="dependent"||command=="generate"||command=="tex"||command=="dtt-tex")&&i+1<argc)output=argv[++i];
+            else if(arg=="--height"&&command=="synth"&&i+1<argc){
+                std::string n=argv[++i];lp::require(!n.empty()&&n.size()<=2&&n.find_first_not_of("0123456789")==std::string::npos,"invalid synthesis height");
+                synthesis_height=std::stoul(n);lp::require(synthesis_height>0&&synthesis_height<=32,"invalid synthesis height");
+            }
+            else if(arg=="--out"&&(command=="check"||command=="dependent"||command=="generate"||command=="tex"||command=="dtt-tex"||command=="synth")&&i+1<argc)output=argv[++i];
             else if(command=="check"&&(arg=="--native-plugin"||arg=="--ccamr"||arg=="--xtl"||arg=="--chicken-plan")&&i+2<argc){
                 std::string n=argv[++i],path=argv[++i];extensions.push_back({arg,std::move(n),std::move(path),{}, {}});
             }
@@ -93,6 +99,7 @@ int main(int argc,char** argv){
             std::cout<<"Portfolio tactic: algorithm_solve\n";
             return 0;
         }
+        if(command=="synth"&&files.size()==1)return henpeck::cli::synth(files[0],output,synthesis_height);
         if(command=="check"){
             if(files.empty())throw std::runtime_error("no source modules");
             henpeck::Session session(logic,policy,limits);

@@ -17,6 +17,8 @@
 #include "ModelChecking/TemporalWire.hpp"
 #include "SymbolicExecution/SymbolicExecution.hpp"
 #include "Synthesis/Synthesis.hpp"
+#include "Synthesis/Exhaustive.hpp"
 #include "Synthesis/GrammarText.hpp"
+#include "Synthesis/Sygus.hpp"
 #include "Synthesis/DSLGen.hpp"
 #include "Tactics.hpp"
