@@ -1,0 +1,137 @@
+#pragma once
+#include "Expression.hpp"
+namespace henpeck {
+struct ScriptStep { Token operation; std::string argument; std::optional<Expr> expression; };
+
+// Bounded script elaboration constructs a proof DAG with checked fragments.
+// Every fragment has exactly its subgoal context; no theorem object is
+// constructed here. The whole proof is replayed before Session admission.
+class Script {
+    const Session& session_;
+    const std::vector<ScriptStep>& steps_;
+    std::size_t pos_=0;
+    lp::Budget budget_;
+    std::vector<lp::ProofNode> nodes_;
+    lp::ProofId add(lp::ProofNode n) {
+        budget_.tick();lp::bounded(nodes_.size()<session_.limits().nodes,"proof node limit");
+        nodes_.push_back(std::move(n));return nodes_.size()-1;
+    }
+    lp::ProofId embed(const lp::Certificate& cert,const lp::Judgment& expected){
+        lp::require(cert.claim==expected&&bool(lp::Kernel().check(session_.theory(),cert,session_.policy(),session_.limits())),"invalid proof fragment");
+        auto offset=nodes_.size();
+        for(auto node:cert.nodes){for(auto& x:node.premises)x+=offset;add(std::move(node));}
+        return offset+cert.root;
+    }
+    lp::ProofId weaken(lp::ProofId root,const lp::Judgment& goal){
+        return add({lp::Rule::Weaken,{root},std::vector<lp::Term>(goal.assumptions.begin(),goal.assumptions.end())});
+    }
+    lp::ProofId solve(const lp::Judgment& goal,Names names,std::size_t depth){
+        budget_.tick();budget_.depth(depth);
+        if(pos_>=steps_.size())throw lp::Error("incomplete proof: "+lp::print(goal),lp::Status::Incomplete);
+        const auto& step=steps_[pos_++];
+        const auto& op=step.operation.text;const auto& target=goal.conclusion;
+        const auto next=[&](lp::Judgment j,Names n){return solve(j,std::move(n),depth+1);};
+        try {
+            if(op=="intro"){
+                if(target.op()==lp::Op::Forall){
+                    std::set<lp::Term> used;
+                    lp::collect_free(target,used,budget_);
+                    for(const auto& assumption:goal.assumptions)lp::collect_free(assumption,used,budget_);
+                    for(const auto& item:names)lp::collect_free(item.second,used,budget_);
+                    std::size_t serial=0;
+                    auto v=lp::Term::free("$hen_e"+std::to_string(serial),target.binder_type());
+                    while(used.count(v)){budget_.tick();v=lp::Term::free("$hen_e"+std::to_string(++serial),target.binder_type());}
+                    if(!step.argument.empty())names.insert_or_assign(step.argument,v);
+                    auto child=next({goal.assumptions,lp::instantiate(target,v,budget_)},names);
+                    return weaken(add({lp::Rule::ForallIntro,{child},{v}}),goal);
+                }
+                lp::require(target.op()==lp::Op::Imp||target.op()==lp::Op::Not,"intro requires an implication, negation or forall");
+                auto gamma=goal.assumptions;auto a=target.args()[0];gamma.insert(a);
+                if(!step.argument.empty())names.insert_or_assign(step.argument,a);
+                auto child=next({std::move(gamma),target.op()==lp::Op::Imp?target.args()[1]:lp::Term::truth(false)},names);
+                return weaken(add({target.op()==lp::Op::Imp?lp::Rule::ImpIntro:lp::Rule::NotIntro,{child},{a}}),goal);
+            }
+            if(op=="induction"){
+                lp::require(target.op()==lp::Op::Forall&&target.binder_type()==lp::Type::natural(),"induction requires a universally quantified Nat goal");
+                auto motive=lp::Term::bind(lp::Op::Lambda,lp::Type::natural(),target.args()[0]);
+                auto v=lp::fresh_variable(goal,lp::Type::natural(),budget_);
+                auto base=lp::instantiate(motive,lp::natural(0),budget_);
+                auto step_goal=lp::abstract(lp::Op::Forall,v,lp::implies(lp::instantiate(motive,v,budget_),lp::instantiate(motive,lp::unary(lp::Op::Succ,v),budget_)),budget_);
+                auto p0=next({goal.assumptions,base},names);
+                auto ps=next({goal.assumptions,step_goal},names);
+                return weaken(add({lp::Rule::NatInduction,{p0,ps},{motive,v}}),goal);
+            }
+            if(op=="split"){
+                lp::require(target.op()==lp::Op::And,"split requires conjunction");
+                auto a=next({goal.assumptions,target.args()[0]},names);
+                auto b=next({goal.assumptions,target.args()[1]},names);
+                return weaken(add({lp::Rule::AndIntro,{a,b}}),goal);
+            }
+            if(op=="left"||op=="right"){
+                lp::require(target.op()==lp::Op::Or,"choice requires disjunction");
+                bool left=op=="left";
+                auto child=next({goal.assumptions,target.args()[left?0:1]},names);
+                return weaken(add({left?lp::Rule::OrLeft:lp::Rule::OrRight,{child},{target.args()[left?1:0]}}),goal);
+            }
+            if(op=="witness"){
+                lp::require(target.op()==lp::Op::Exists&&step.expression.has_value(),"witness requires existential");
+                auto value=Elaborate(session_.theory(),session_.limits()).term(*step.expression,names,target.binder_type());
+                auto child=next({goal.assumptions,lp::instantiate(target,value,budget_)},names);
+                return weaken(add({lp::Rule::ExistsIntro,{child},{target,value}}),goal);
+            }
+            if(op=="exact"||op=="apply"){
+                std::optional<lp::Term> proposition;
+                std::optional<lp::ProofId> root;
+                auto local=names.find(step.argument);
+                if(local!=names.end()&&goal.assumptions.count(local->second)){
+                    proposition=local->second;root=add({lp::Rule::Assume,{}, {*proposition}});
+                }else {
+                    auto found=session_.proofs().find(step.argument);
+                    lp::require(found!=session_.proofs().end(),"unknown proof or hypothesis");
+                    proposition=found->second.certificate.claim.conclusion;
+                    lp::Judgment requested{goal.assumptions,*proposition};
+                    auto cert=session_.use(step.argument,requested);
+                    lp::require(bool(cert),"named proof cannot be replayed for this context");
+                    root=embed(*cert,requested);
+                }
+                if(op=="apply"){
+                    while(*proposition!=target&&proposition->op()==lp::Op::Imp){
+                        auto antecedent=proposition->args()[0],consequent=proposition->args()[1];
+                        auto child=next({goal.assumptions,antecedent},names);
+                        root=add({lp::Rule::ImpElim,{*root,child}});
+                        proposition=consequent;
+                    }
+                }
+                lp::require(*proposition==target,"proof conclusion does not match goal");
+                return weaken(*root,goal);
+            }
+            if(op=="axiom"){
+                auto found=session_.theory().axioms().find(step.argument);
+                lp::require(found!=session_.theory().axioms().end()&&found->second==target,"axiom conclusion mismatch");
+                lp::require(session_.policy().allowed_axioms.count(step.argument)!=0,"axiom denied");
+                return weaken(add({lp::Rule::Axiom,{},{},step.argument}),goal);
+            }
+            if(op=="reflexivity"){
+                lp::require(target.op()==lp::Op::Equal&&target.args()[0]==target.args()[1],"not a reflexive equality");
+                return weaken(add({lp::Rule::Refl,{}, {target.args()[0]}}),goal);
+            }
+            if(op=="assumption"){
+                lp::require(goal.assumptions.count(target)!=0,"goal is not an assumption");
+                return weaken(add({lp::Rule::Assume,{}, {target}}),goal);
+            }
+            auto proof=lp::run_tactic(session_.tactic(op),session_.theory(),goal,session_.policy(),session_.limits());
+            if(!proof)throw lp::Error("tactic could not close goal: "+lp::print(goal),lp::Status::Unknown);
+            return embed(*proof,goal);
+        } catch(const lp::Error& e){throw SourceError(step.operation.location,e.what());}
+    }
+public:
+    Script(const Session& s,const std::vector<ScriptStep>& steps):session_(s),steps_(steps),budget_(s.limits()){}
+    lp::Certificate prove(lp::Judgment goal){
+        auto root=solve(goal,{},1);
+        if(pos_!=steps_.size())throw SourceError(steps_[pos_].operation.location,"proof already closed; unused command");
+        auto cert=lp::compact_certificate(session_.theory(),nodes_,root,goal,session_.limits());
+        lp::require(bool(lp::Kernel().check(session_.theory(),cert,session_.policy(),session_.limits())),"assembled proof rejected");
+        return cert;
+    }
+};
+}

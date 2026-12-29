@@ -1,0 +1,10 @@
+theory Arithmetic : HOL {
+    import Logic;
+    def twice(x:Int):Int = x+x;
+    theorem twice_def : forall x:Int, twice(x)=x+x
+    proof { auto; }
+    theorem transitive_bound : forall x:Int, forall y:Int, x<=y -> y<=10 -> x<=10
+    proof { intro x; intro y; intro xy; intro y10; linarith; }
+    theorem wrap_double : forall x:BV8, x*2=shl(x,1)
+    proof { intro x; bv_decide; }
+}

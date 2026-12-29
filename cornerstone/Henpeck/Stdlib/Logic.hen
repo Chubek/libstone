@@ -1,0 +1,14 @@
+// Initial constructive fragment, valid in the classical HOL foundation too.
+theory Logic : HOL {
+    theorem identity : forall p:Bool, p -> p
+    proof { intro p; intro h; exact h; }
+    theorem compose : forall p:Bool, forall q:Bool, forall r:Bool,
+        (p -> q) -> (q -> r) -> p -> r
+    proof { intro p; intro q; intro r; intro pq; intro qr; intro hp; apply qr; apply pq; exact hp; }
+    theorem and_commutes : forall p:Bool, forall q:Bool, p && q -> q && p
+    proof { auto; }
+    theorem or_commutes : forall p:Bool, forall q:Bool, p || q -> q || p
+    proof { auto; }
+    theorem nat_reflexive : forall n:Nat, n=n
+    proof { induction; reflexivity; intro k; intro ih; reflexivity; }
+}
