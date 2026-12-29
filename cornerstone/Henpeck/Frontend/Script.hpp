@@ -119,7 +119,10 @@ class Script {
                 lp::require(goal.assumptions.count(target)!=0,"goal is not an assumption");
                 return weaken(add({lp::Rule::Assume,{}, {target}}),goal);
             }
-            auto proof=lp::run_tactic(session_.tactic(op),session_.theory(),goal,session_.policy(),session_.limits());
+            auto local=session_.limits();
+            local.steps=std::max<std::size_t>(1,local.steps/(steps_.size()+1));
+            budget_.tick(local.steps);
+            auto proof=lp::run_tactic(session_.tactic(op),session_.theory(),goal,session_.policy(),local);
             if(!proof)throw lp::Error("tactic could not close goal: "+lp::print(goal),lp::Status::Unknown);
             return embed(*proof,goal);
         } catch(const lp::Error& e){throw SourceError(step.operation.location,e.what());}

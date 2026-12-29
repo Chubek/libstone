@@ -13,7 +13,7 @@ class Parser : private ExpressionParser {
         auto identifier=name();std::vector<std::pair<std::string,lp::Type>> params;
         if(eat("(")){
             if(!eat(")")){
-                do{auto n=name();expect(":");params.emplace_back(n,type());}while(eat(","));
+                do{auto n=name();expect(":");params.emplace_back(n,type());lp::bounded(params.size()<=session_.limits().depth,"definition parameter limit");}while(eat(","));
                 expect(")");
             }
         }
@@ -23,7 +23,7 @@ class Parser : private ExpressionParser {
         // accidental global variables. Enforce result type via arrow chain.
         for(auto it=params.rbegin();it!=params.rend();++it){
             Token binder{TokenKind::Name,"lambda",e.token.location};
-            e={Expr::Kind::Binder,binder,{std::move(e)},it->second,it->first};
+            e=checked_expr({Expr::Kind::Binder,binder,{std::move(e)},it->second,it->first});
             result_type=lp::Type::arrow(it->second,result_type);
         }
         auto rhs=Elaborate(session_.theory(),session_.limits()).term(e,{},result_type);

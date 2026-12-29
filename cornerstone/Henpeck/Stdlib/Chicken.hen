@@ -1,0 +1,4 @@
+theory Chicken : HOL {
+    theorem identity : forall p:Bool, p -> p
+    proof { intro p; extension; }
+}

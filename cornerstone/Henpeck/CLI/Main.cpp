@@ -5,6 +5,7 @@
 #include "Extraction/Extract.hpp"
 #include "SDK/Embedding.hpp"
 #include "SDK/NativeLoader.hpp"
+#include "ChickenML/Extension.hpp"
 #ifdef HENPECK_WITH_CCAMR
 #include "Extensions/CCAMR/LHenpeck.hpp"
 #endif
@@ -27,7 +28,7 @@ std::string read_file(const fs::path& path, std::size_t limit){
         if(n>limit-result.size())throw std::runtime_error("file exceeds byte limit: "+path.string());
         result.append(buffer,n);
     }
-    if(!in.eof())throw std::runtime_error("read failed");
+    if(!in.eof()||in.bad())throw std::runtime_error("read failed");
     return result;
 }
 void write_file(const fs::path& path,const std::string& data){
@@ -40,6 +41,7 @@ void write_file(const fs::path& path,const std::string& data){
 void help(){
     std::cout << "henpeck check [--intuitionistic] [--allow-axiom NAME] [--out NEW-DIRECTORY] FILE...\n"
                  "  check extensions: --native-plugin NAME SO | --ccamr NAME LUA | --xtl NAME XTL\n"
+                 "                    --chicken NAME RUNTIME PARSER SOURCE | --chicken-plan NAME FILE\n"
                  "henpeck replay [--no-classical] [--allow-axiom NAME] THEORY.fst PROOF.fsp\n"
                  "henpeck dependent [--out NEW-DIRECTORY] FILE.hdt\n"
                  "henpeck dtt PROOF.fsd|PROOF.fhi\n"
@@ -57,7 +59,7 @@ int main(int argc,char** argv){
         lp::Policy policy;
         lp::Logic logic=lp::Logic::ClassicalHOL;
         std::vector<std::string> files;fs::path output;
-        struct ExtensionSpec { std::string kind,name,path; };
+        struct ExtensionSpec { std::string kind,name,path,parser,source; };
         std::vector<ExtensionSpec> extensions;
         for(int i=2;i<argc;++i){
             std::string arg=argv[i];
@@ -65,8 +67,12 @@ int main(int argc,char** argv){
             else if(arg=="--no-classical"&&command=="replay")policy.allow_classical=false;
             else if(arg=="--allow-axiom"&&(command=="check"||command=="replay"||command=="tex")&&i+1<argc){lp::check_name(argv[++i]);policy.allowed_axioms.insert(argv[i]);}
             else if(arg=="--out"&&(command=="check"||command=="dependent"||command=="generate"||command=="tex"||command=="dtt-tex")&&i+1<argc)output=argv[++i];
-            else if(command=="check"&&(arg=="--native-plugin"||arg=="--ccamr"||arg=="--xtl")&&i+2<argc){
-                std::string n=argv[++i],path=argv[++i];extensions.push_back({arg,std::move(n),std::move(path)});
+            else if(command=="check"&&(arg=="--native-plugin"||arg=="--ccamr"||arg=="--xtl"||arg=="--chicken-plan")&&i+2<argc){
+                std::string n=argv[++i],path=argv[++i];extensions.push_back({arg,std::move(n),std::move(path),{}, {}});
+            }
+            else if(command=="check"&&arg=="--chicken"&&i+4<argc){
+                std::string n=argv[++i],runtime=argv[++i],parser=argv[++i],source=argv[++i];
+                extensions.push_back({arg,std::move(n),std::move(runtime),std::move(parser),std::move(source)});
             }
             else if(arg=="--"){while(++i<argc)files.emplace_back(argv[i]);break;}
             else if(!arg.empty()&&arg[0]=='-')throw std::runtime_error("unknown or incomplete option "+arg);
@@ -92,6 +98,18 @@ int main(int argc,char** argv){
                     Henpeck::sdk::ccamr_adapter::add_script(*registry,provider,HENPECK_PLUGIN_PROVER,read_file(ext.path,limits.bytes));
 #else
                     throw lp::Error("CCAMR support not built");
+#endif
+                }else if(ext.kind=="--chicken-plan"){
+                    auto plan=read_file(ext.path,Henpeck::ChickenML::plan_bytes);
+                    (void)Henpeck::ChickenML::decode_plan(plan);
+                    Henpeck::ChickenML::register_plan_producer(*registry,provider,[plan=std::move(plan)](const auto&){return std::optional<std::string>(plan);});
+                }else if(ext.kind=="--chicken"){
+#if defined(__unix__) || defined(__APPLE__)
+                    Henpeck::ChickenML::Module module;
+                    module.runtime=ext.path;module.parser=ext.parser;module.source=ext.source;
+                    Henpeck::ChickenML::register_script(*registry,provider,std::move(module));
+#else
+                    throw lp::Error("ChickenML process host unavailable on this platform");
 #endif
                 }else{
 #ifdef HENPECK_WITH_XTL

@@ -1,45 +1,192 @@
-# Henpecked — proof assistant implementation workbook
+# Henpeck
 
-**Target:** `cornerstone/Henpecked` in Chubek/libstone  
-**Edition:** 0.1, 2026-12-23  
-**Status:** design, exercises, implementation contracts and executable miniature; not a production proof assistant.
+Henpeck is Libstone's programmable proof assistant, logical engine and
+proof-directed language-tool generator. Version 0.1 runs on the shared
+Firestone LibProof foundations; it is not a verified implementation of a full
+general-purpose prover. The original implementation workbook remains in
+[workbook](workbook/00-reference-workbook.md).
 
-Henpecked is a generic logical framework and proof assistant for mathematics, language semantics, compiler transformations, hardware and systems. It follows an LCF-style theorem boundary, starting with simply typed higher-order logic (HOL); a separately versioned dependent type theory (DTT) kernel is a later milestone. It borrows ideas, not source code, from Isabelle, Rocq and other interactive provers.
+## Build
 
-## Read in order
-
-| Chapter | Outcome |
-|---|---|
-| [01](workbook/01-architecture.md) | Establish boundaries and ownership |
-| [02](workbook/02-kernel.md) | Implement a small, auditable kernel |
-| [03](workbook/03-terms.md) | Represent binders, types, conversion and substitution |
-| [04](workbook/04-logics.md) | Build sound logical dialects |
-| [05](workbook/05-language.md) | Build a parser, elaborator and language |
-| [06](workbook/06-ir.md) | Lower proofs to a reproducible kernel IR |
-| [07](workbook/07-tactics.md) | Construct proofs using tactics and automation |
-| [08](workbook/08-certificates.md) | Integrate SAT, SMT and equality saturation safely |
-| [09](workbook/09-dtt.md) | Plan the dependent type theory backend |
-| [10](workbook/10-verification.md) | Verify compilers, programs and architectures |
-| [11](workbook/11-synthesis.md) | Produce proof-carrying synthesized programs |
-| [12](workbook/12-integration.md) | Map Libstone integrations and contracts |
-| [13](workbook/13-tooling.md) | Build theory packaging, IDE and CLI |
-| [14](workbook/14-testing.md) | Establish positive and adversarial verification |
-| [15](workbook/15-roadmap.md) | Execute staged milestones and exercises |
-
-Supplemental:
-- `AGENTS.md`: contributor instructions and strict acceptance gates.
-- `examples/`: proposed Henpecked source, SMT obligations and CCAMR extension sketches. Only files specifically marked executable can be run today.
-- `reference/`: executable Python 3 miniature of the implicational natural-deduction kernel, illustrating checked proof terms and discharge.
-- `tests/`: tests for the miniature plus production acceptance matrix.
-- `templates/`: proposed manifest additions, package metadata and certificate fixture.
-- `diagrams/`: architecture diagrams in Mermaid source.
-- `SOURCES.md`: references and repository evidence.
-
-Run the included miniature from this directory:
+From the repository root:
 
 ```sh
-python3 reference/mini_kernel.py
-python3 -m unittest discover -s tests -p 'test_*.py' -v
+cmake -S cornerstone/Henpeck -B build/henpeck
+cmake --build build/henpeck --parallel 2
+ctest --test-dir build/henpeck --output-on-failure
+cmake --install build/henpeck --prefix "$HOME/.local"
 ```
 
-All language syntax, API names, file formats and integration points are proposed unless labeled as a current Libstone file or the tested miniature. No repository changes outside the workbook are included. Keep this archive as a design artifact, not a built proof assistant.
+Or `make -C cornerstone/Henpeck check`. The core requires C++17 and C11;
+the ChickenML interpreter requires Python 3.10+ and Shiba30's genuine SML
+parser (Tree-sitter >=0.25). Supply an explicit executable with
+`-DCHICKENML_SML_PARSER=/path/to/shiba30-sml-parser`, or provide Tree-sitter
+via pkg-config. See [ChickenML](ChickenML/README.md).
+
+CCAMR is enabled by default and Xtl is opt-in
+(`-DHENPECK_EXTENSIONS_XTL=ON`; requires its normal repository dependencies).
+A lean core build uses `-DHENPECK_EXTENSIONS_CCAMR=OFF
+-DHENPECK_EXTENSIONS_XTL=OFF`. QuoinTeX's extension requires the
+Quoinstone::TeX SDK and C++20, separate from the portable exporter.
+
+## Quick start
+
+```sh
+h=build/henpeck/henpeck
+p=cornerstone/Henpeck
+"$h" check --out /tmp/checked "$p"/Stdlib/Logic.hen "$p"/Stdlib/Arithmetic.hen
+"$h" replay /tmp/checked/identity.fst /tmp/checked/identity.fsp
+"$h" dependent --out /tmp/constructive "$p"/Stdlib/Dependent.hdt
+"$h" witness /tmp/constructive/natWitness.fsd
+"$h" dependent --out /tmp/indexed "$p"/Stdlib/Indexed.hdt
+"$h" dtt /tmp/indexed/two.fhi
+"$h" generate --out /tmp/generated "$p"/Stdlib/Arithmetic.hlang
+"$h" eval "$p"/Stdlib/Arithmetic.hlang 'Eq(Add(Lit(2),Lit(3)),Lit(5))'
+"$h" tex --out /tmp/proof-doc /tmp/checked/identity.fst /tmp/checked/identity.fsp
+```
+
+Output directories must not already exist. An I/O error can leave an incomplete
+directory, never a successful checker verdict for a corrupted artifact.
+
+### HOL source
+
+```
+theory Propositional : HOL {
+    theorem identity : forall p:Bool, p -> p
+    proof { intro p; intro h; exact h; }
+    theorem commute : forall p:Bool, forall q:Bool, p && q -> q && p
+    proof { auto; }
+}
+```
+
+Types are Bool, Int, Nat, BV1..BV4096, named sorts and function types.
+Typed quantifiers, lambda, arithmetic, Boolean connectives, calls and
+nonrecursive definitions elaborate to LibProof terms; binder IDs are not
+source names. Literals use context when possible, and `Nat(0)`, `Int(1)`,
+`BV8(255)` annotations disambiguate. Use `IHOL` and
+`--intuitionistic` for the constructive simple-type profile.
+The script engine includes introduction, split, left/right, exact, apply,
+witness, assumption, induction, reflexivity, axiom, auto, focused, dpll,
+ground_resolution, equality, linarith, finite, bv_decide, affine_smt,
+solve and smt. `simp` invokes the bounded built-in search/definitional
+conversion, not an unrestricted equational completion package.
+
+Supply modules in dependency order. A Workspace is a monotonic shared theory;
+imports validate the named preceding module, not module-local visibility.
+A failed source load preserves the previous snapshot and admitted theorems.
+No implicit file inclusion or automatic native loading. Named axioms have
+no authority unless the checker policy explicitly allows them.
+Proof reuse in an extended theory reconstructs and replays the prior proof,
+not just a stored theorem ID.
+
+### Dependent source
+
+```
+theory Indexed : DTT {
+    family Vec(1);
+    constructor Nil() : Vec(0);
+    constructor Cons(n:Nat, item:Nat, tail:Vec(n)) : Vec(succ(n));
+    theorem one : Vec(1) = Cons(0,7,Nil());
+    theorem self : Id(Vec(1),one,one) = refl(Vec(1),one);
+}
+```
+
+The DTT source language uses annotated `pi(A:Type0,...)`, `lam(x:A,...)`,
+`sigma`, `let`, `app`, `pair`, `fst`, `snd`, `Nat`, `succ`,
+`rec`, `Id`, `refl` and `J` terms. All family declarations must precede
+constructor/theorem use; mutually recursive families share a checked signature.
+The direct strictly positive profile validates natural indices, constructor
+field scopes and dependent elimination with `elim(Family,...)`; see
+[Inductives](Inductives/README.md) for precise restrictions. Constructive
+witness and computation export is distinct from HOL classical proofs.
+
+### Generating a DSL
+
+```
+language Arithmetic {
+    root formula;
+    sort expr : Int;
+    sort formula : Bool;
+    constructor Lit(x:Int) : expr = x;
+    constructor Add(x:expr,y:expr) : expr = x+y;
+    constructor Eq(x:expr,y:expr) : formula = x=y;
+    law literal_exact : forall x:Int, eval_Lit(x)=x
+    proof { auto; }
+}
+```
+
+DSLGen emits a typed ASDL schema, checked denotations and a portable
+interpreter. CCLog emits NeoTMG and Tria grammars plus a Shiba30 manifest
+and CCAMR model. The generator provides explicit evidence for constructor
+definitions and user laws, and separately lists open backend obligations.
+QuoinTeX emits document and certificate artifacts; generated TeX alone is
+not proof. [Plugins](Plugins/README.md) documents the typed builder,
+finite synthesis API and generator registry. The source language above
+currently requires constructor semantics; inference of a missing
+denotation is available through the C++ synthesis API.
+
+## Extending source proof scripts
+
+```sh
+"$h" check --ccamr extension "$p"/Stdlib/Auto.lua "$p"/Stdlib/Extension.hen
+# Requires the Xtl-enabled build:
+"$h" check --xtl extension "$p"/Stdlib/Auto.xtl "$p"/Stdlib/Extension.hen
+# Register a ChickenML tactic whose entry receives the actual goal snapshot:
+"$h" check --chicken extension "$p"/ChickenML/chickenml.py \
+  /path/to/shiba30-sml-parser "$p"/ChickenML/examples/tactics.sml \
+  "$p"/Stdlib/Chicken.hen
+```
+
+Use `--native-plugin NAME FILE.so` to explicitly load a trusted prover
+module and expose its tactic in source. Use `--chicken-plan NAME FILE`
+to bind a previously emitted plan without starting Python. The actual
+ChickenML script can use ML functions to construct tactics depending on
+the goal. All these extension paths return proof candidates checked
+against the exact original judgment. SDK filters may transform
+presentation text, but cannot alter theorem identity or admission.
+
+## SDKs
+
+- `Core/Session.hpp`, `Frontend/Frontend.hpp`: immutable checked proof
+  artifacts, theory snapshots, tactic registry, transactional workspace.
+- `SDK/Henpeck.h`: versioned C11 opaque embedding API; C callbacks borrow
+  evidence bytes only during the call. `SDK/HenpeckPlugin.h` is the C11
+  proof-provider/presentation-filter ABI.
+- `SDK/Embedding.hpp`, `SDK/Plugin.hpp`: typed host/extension registry and
+  checked certificate admission. `SDK/NativeLoader.hpp`: explicit trusted
+  POSIX plugin loading.
+- `Solvers/Engine.hpp`: portfolio, solver registration and explicit
+  attempt statuses. `Logics/`: object logic tools, including independent
+  IMALL checking, Hoare VCs, resources and finite CTL.
+- `Extensions/`: actual CCAMR and Xtl proof producers and filters.
+- `ChickenML/`: Shiba30 Standard ML AST interpreter, typed ML programs,
+  tactic combinators, process host and plugin registration. Pure
+  presentation filters preserve the original checked theorem.
+- `Plugins/`: DSLGen, CCLog, QuoinTeX and public generator registry.
+
+The installed CMake package exposes `Henpeck::henpeck` (headers) and
+`Henpeck::embedding` (C11 shared library). Optional extension headers
+require the corresponding CCAMR/Xtl/Quoinstone SDK dependencies.
+Host-authorized native callbacks and tool executables are trusted code;
+a certificate check is not process memory isolation. Use OS isolation
+for untrusted native modules and hostile external tools.
+
+## Foundations and guarantees
+
+`FSP1` is a checked HOL proof DAG pinned to its exact `FST` theory.
+`FSD1` is a separately checked dependent term/type pair.
+`FHI1` additionally binds the checked inductive signature.
+These are not interchangeable. Only replay creates opaque checked
+results. Failures, timeouts, counterexamples and unknowns do not admit
+theorems. Export and extraction do not claim verified target code
+generation; native dependencies and checker implementation are part
+of the trusted computing base.
+
+See [Solvers](Solvers/README.md), [Logics](Logics/README.md),
+[Inductives](Inductives/README.md), [Extraction](Extraction/README.md)
+and [ChickenML](ChickenML/README.md) for exact supported profiles.
+General higher-order unification, arbitrary dependent inductive families,
+well-founded general recursion, coinduction, complete FOL/SMT, general
+superposition, Gröbner bases, IC3/PDR, unbounded synthesis, and full
+SML '97 execution remain outside the implemented profiles. Unsupported
+or unproved work must remain explicit rather than become a trusted theorem.

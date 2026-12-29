@@ -8,6 +8,7 @@ struct Expr {
     std::vector<Expr> args;
     std::optional<lp::Type> binder_type;
     std::string binder_name;
+    std::size_t height=1;
 };
 using Names=std::map<std::string,lp::Term>;
 
@@ -54,21 +55,25 @@ protected:
         if(op=="*")return 6;
         return -1;
     }
+    Expr checked_expr(Expr e){
+        for(const auto& child:e.args)e.height=std::max(e.height,child.height+1);
+        budget_.depth(e.height);return e;
+    }
     Expr atom(){
         Depth d(*this);auto t=take();
         if(t.text=="("){auto e=expression();expect(")");return e;}
-        if(t.text=="!"||t.text=="-")return {Expr::Kind::Unary,t,{atom()},{},{}};
+        if(t.text=="!"||t.text=="-")return checked_expr({Expr::Kind::Unary,t,{atom()},{},{}});
         if(t.text=="forall"||t.text=="exists"||t.text=="lambda"){
             auto n=name();expect(":");auto ty=type();
             if(!eat(","))expect(".");
-            return {Expr::Kind::Binder,t,{expression()},ty,n};
+            return checked_expr({Expr::Kind::Binder,t,{expression()},ty,n});
         }
         if(t.kind==TokenKind::Number)return {Expr::Kind::Number,t,{},{},{}};
         if(t.kind!=TokenKind::Name)throw SourceError(t.location,"expected expression");
         if(eat("(")){
             std::vector<Expr> args;
-            if(!eat(")")){do{args.push_back(expression());}while(eat(","));expect(")");}
-            return {Expr::Kind::Call,t,std::move(args),{},{}};
+            if(!eat(")")){do{args.push_back(expression());lp::bounded(args.size()<=budget_.limits().nodes,"argument limit");}while(eat(","));expect(")");}
+            return checked_expr({Expr::Kind::Call,t,std::move(args),{},{}});
         }
         return {Expr::Kind::Name,t,{},{},{}};
     }
@@ -79,7 +84,7 @@ protected:
             budget_.depth(++chain);
             auto op=take();int p=precedence(op.text);
             auto right=expression(p+(op.text=="->"?0:1));
-            left={Expr::Kind::Binary,op,{std::move(left),std::move(right)},{},{}};
+            left=checked_expr({Expr::Kind::Binary,op,{std::move(left),std::move(right)},{},{}});
         }
         return left;
     }

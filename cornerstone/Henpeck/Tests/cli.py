@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+exe,root=sys.argv[1],Path(sys.argv[2])
+def run(*args,ok=True):
+    p=subprocess.run([exe,*map(str,args)],capture_output=True,text=True,timeout=60)
+    if (p.returncode==0)!=ok:
+        raise AssertionError((p.args,p.returncode,p.stdout,p.stderr))
+    return p.stdout
+with tempfile.TemporaryDirectory() as tmp:
+    t=Path(tmp)
+    # Native frontend, export exact snapshots, independent replay.
+    assert "checked 8 theorem(s)" in run("check","--out",t/"hol",root/"Stdlib/Logic.hen",root/"Stdlib/Arithmetic.hen")
+    assert "CHECKED" in run("replay",t/"hol/identity.fst",t/"hol/identity.fsp")
+    run("replay",t/"hol/twice_def.fst",t/"hol/identity.fsp",ok=False)
+    assert "rendered 1 checked" in run("tex","--out",t/"tex",t/"hol/identity.fst",t/"hol/identity.fsp")
+    assert "identity" in (t/"tex/proof-portable.tex").read_text()
+    run("dependent","--out",t/"dtt",root/"Stdlib/Dependent.hdt")
+    assert run("witness",t/"dtt/natWitness.fsd").strip()=="3"
+    run("dtt-tex","--out",t/"dtt-tex",t/"dtt/natWitness.fsd")
+    run("dependent","--out",t/"ind",root/"Stdlib/Indexed.hdt")
+    assert "CHECKED FHI1" in run("dtt",t/"ind/two.fhi")
+    run("generate","--out",t/"language",root/"Stdlib/Arithmetic.hlang")
+    assert (t/"language/DSLGen/Arithmetic.asdl").is_file()
+    assert (t/"language/CCLog/grammar.nt").is_file()
+    assert "Bool 1" in run("eval",root/"Stdlib/Arithmetic.hlang","Eq(Add(Lit(2),Lit(3)),Lit(5))")
+    run("eval",root/"Stdlib/Arithmetic.hlang","Eq(Lit(3),Eq(Lit(1),Lit(1)))",ok=False)
+    run("generate","--out",t/"language",root/"Stdlib/Arithmetic.hlang",ok=False)
+print("CLI integration passed")

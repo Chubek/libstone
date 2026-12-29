@@ -91,3 +91,18 @@ must not retain borrowed request references or mutate caller input objects.
 
 Foundation: the proof extension ABI v1 consumes HOL `FSP1` only. DTT `FSD1`
 objects require the separate DTT checker, never conversion into HOL certificates.
+
+## Whole-workspace embedding
+
+`#include <SDK/Henpeck.hpp>` with the installed `Henpeck::henpeck`
+target provides the public C++ source workspace, logic, proof, generator,
+extension and ChickenML APIs. The optional QuoinTeX, Xtl and CCAMR
+headers require the corresponding Libstone dependency.
+
+`SDK/Henpeck.h` provides the C11 ABI entry points for creating an
+opaque HOL/IHOL workspace, loading transactional source modules, listing
+theorems, and exporting exact theory/proof byte pairs through a sink.
+Link `Henpeck::embedding`. Only axiom-free admission is enabled in the
+C11 workspace; C++ host policy allows named axiom dependencies when
+explicitly configured. A C sink may copy the borrowed buffers but must
+not reenter or destroy the workspace while called.
