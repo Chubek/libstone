@@ -77,17 +77,20 @@ class Terminal : public ui::Widget {
         const int title_y=editor_y-1;
         line(c,r,title_y,(active?"* ":"  ")+work_.settings.prompt+(s.running()?" [running: Ctrl+C]":a.state==ParseState::incomplete?" [continue]":""),inverse());
         // Output search is a literal filter. Scroll is relative to the newest matching row.
-        std::vector<std::string_view> output;
-        for(auto& text:s.log){
-            if(!s.search.empty()&&text.find(s.search)==text.npos)continue;
-            std::string_view rest=text;
+        std::vector<std::string> output;
+        auto render_output=[&](std::string_view text){
+            if(!s.search.empty()&&text.find(s.search)==text.npos)return;
+            auto safe=cleaned(text);
+            std::string_view rest=safe;
             if(rest.empty())output.emplace_back();
             while(!rest.empty()){
                 auto part=ui::fit_text(rest,r.width);
                 if(part.empty())part=rest.substr(0,ttytk::grapheme::next_break(rest,0));
-                output.push_back(part);rest.remove_prefix(part.size());
+                output.emplace_back(part);rest.remove_prefix(part.size());
             }
-        }
+        };
+        for(auto& text:s.log)render_output(text);
+        if(!s.partial_output.empty())render_output(s.partial_output);
         auto end=output.size()-std::min(output.size(),s.scroll);
         auto num=std::min<std::size_t>(end,std::max(0,title_y-r.y));
         for(std::size_t i=0;i<num;++i)line(c,r,title_y-static_cast<int>(num)+static_cast<int>(i),output[end-num+i]);

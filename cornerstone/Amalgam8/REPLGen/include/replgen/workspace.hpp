@@ -10,7 +10,7 @@ struct Session {
     Editor editor;
     std::deque<std::string> log;
     std::size_t log_bytes{}, scroll{}, history_index{};
-    std::string draft, search;
+    std::string draft, search, partial_output;
     bool vi_normal{};
     std::atomic_bool cancelled{false};
     struct Job {
@@ -39,7 +39,17 @@ struct Session {
         while(log_bytes>max_output||log.size()>2000){log_bytes-=log.front().size()+1;log.pop_front();}
         scroll=std::min(scroll,log.size());
     }
-    void clear_log(){log.clear();log_bytes=scroll=0;}
+    void stream(std::string_view text) {
+        while(!text.empty()){
+            auto n=text.find('\n');auto piece=text.substr(0,n);
+            partial_output.append(piece.substr(0,max_output-partial_output.size()));
+            if(n==text.npos)break;
+            if(partial_output.empty())append("\n");else append(partial_output);
+            partial_output.clear();text.remove_prefix(n+1);
+        }
+    }
+    void flush_stream(){if(!partial_output.empty()){append(partial_output);partial_output.clear();}}
+    void clear_log(){log.clear();partial_output.clear();log_bytes=scroll=0;}
 };
 struct Tab {
     std::string name;
@@ -98,6 +108,7 @@ public:
         if(s.running())return {};
         auto& e=s.editor;
         if(e.text.starts_with("@")){
+            if(!e.caret)return {};
             std::vector<Candidate> out;
             auto p=std::string_view(e.text).substr(1,e.caret?e.caret-1:0);
             auto names=registry.names();
@@ -161,10 +172,11 @@ public:
                 chunks.swap(s.job->chunks);done=s.job->done;
                 if(done)result=s.job->result;
             }
-            for(auto& chunk:chunks)s.append(chunk);
+            for(auto& chunk:chunks)s.stream(chunk);
             dirty=dirty||!chunks.empty();
             if(done){
                 if(s.worker.joinable())s.worker.join();
+                s.flush_stream();
                 if(!result.text.empty())s.append((result.ok?"":"Error: ")+result.text);
                 if(result.ok&&!s.cancelled&&settings.history)try{history.remember(s.job->source);}catch(const std::exception& e){status=e.what();}
                 s.job.reset();dirty=true;
@@ -210,12 +222,13 @@ public:
         try{
             std::size_t available=max_output;
             auto r=s.language->evaluate(source,{[&](std::string_view out){
-                auto n=std::min(available,out.size());if(n)s.append(out.substr(0,n));available-=n;
+                auto n=std::min(available,out.size());if(n)s.stream(out.substr(0,n));available-=n;
             },s.cancelled});
+            s.flush_stream();
             if(!r.text.empty())s.append((r.ok?"":"Error: ")+r.text);
             if(!available)s.append("[output truncated]");
             if(r.ok&&settings.history)try{history.remember(source);}catch(const std::exception& e){status=e.what();}
-        }catch(const std::exception& e){s.append(std::string("Error: ")+e.what());}
+        }catch(const std::exception& e){s.flush_stream();s.append(std::string("Error: ")+e.what());}
         s.editor.clear();s.history_index=0;s.scroll=0;return true;
     }
 };

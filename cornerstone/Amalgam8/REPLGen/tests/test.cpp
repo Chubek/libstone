@@ -59,6 +59,7 @@ int main(int argc,char** argv){
     for(int i=0;s.running()&&i<200;++i){std::this_thread::sleep_for(std::chrono::milliseconds(5));w.poll();}
     check(!s.running(),"cancellation ends worker");
     s.editor.set("return f()");check(w.submit(s)&&s.log.back()=="42","VM reusable after cancellation");
+    s.clear_log();s.stream("hello");s.stream(" world\n");check(s.log.back()=="hello world","stream fragments preserve lines");
     // TTyPack canvas + event delivery exercises the same widget used in App.
     Terminal term(w,[]{});term.set_rect({0,0,90,25});
     ui::Canvas c({0,0,90,25});term.paint(c);

@@ -122,13 +122,13 @@ public:
             });
         }
         setup_input();
-        auto escape_timer = loop_.every(std::chrono::milliseconds(25), [this] {
+        auto escape_timer = options_.bracketed_paste ? std::optional{loop_.every(std::chrono::milliseconds(25), [this] {
             if (options_.bracketed_paste && !pasting_ && input_parser_.pending_escape() &&
                 std::chrono::steady_clock::now()-last_input_ >= std::chrono::milliseconds(50)) {
                 input_parser_.reset();
                 dispatch(ttytk::input::Key{27});
             }
-        });
+        })} : std::nullopt;
         colors_ = terminal.colors();
         if (terminal.controls() && options_.negotiate && ::isatty(options_.input_fd)) {
             terminal.write(ttytk::caps::request());
