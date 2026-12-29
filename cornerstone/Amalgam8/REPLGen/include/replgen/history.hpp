@@ -110,6 +110,7 @@ public:
     }
     void save(const Settings& s){
         if(!db_)return;
+        if(std::filesystem::file_size(path_)>max_file-4096)throw std::runtime_error("history size limit");
         std::string v;for(bool b:{s.vi,s.mouse,s.suggestions,s.history,s.highlight})v+=b?'1':'0';
         v+=":"+std::to_string(s.indent);
         check_write(db_->insert("config:v1",v));

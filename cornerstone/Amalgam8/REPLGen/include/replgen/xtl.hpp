@@ -64,8 +64,8 @@ inline int puts(ClientData,Tcl_Interp* ip,int objc,Tcl_Obj* const objv[]){
 }
 inline Result eval(Tcl_Interp* ip,std::string_view script,const Execution& ctx){
     if(ctx.cancelled)return {false,"Cancelled"};
-    // Only the duration of this call may reference the output sink. Replace
-    // puts afterwards so a persisted Tcl state never retains a borrowed pointer.
+    // Only the duration of this call may reference the output sink. The
+    // callback stores no client data, so even a renamed puts cannot retain it.
     auto* previous=active;active=&ctx;
     Tcl_CreateObjCommand(ip,"puts",puts,nullptr,nullptr);
     struct Guard{const Execution* previous;~Guard(){active=previous;}}guard{previous};
@@ -83,9 +83,10 @@ public:
     }
     std::vector<Candidate> complete(std::string_view s,std::size_t p) override{
         auto start=p;while(start&&s[start-1]!=' '&&s[start-1]!='\n'&&s[start-1]!=';'&&s[start-1]!='\t')--start;
+        auto end=p;while(end<s.size()&&s[end]!=' '&&s[end]!='\n'&&s[end]!=';'&&s[end]!='\t')++end;
         auto prefix=s.substr(start,p-start);std::vector<Candidate> out;
         for(auto name:{"set","puts","proc","expr","if","while","foreach","for","list","dict","string","lindex","lappend","return","catch","namespace","incr"})
-            if(std::string_view(name).starts_with(prefix))out.push_back({{start,p},name,name,50});
+            if(std::string_view(name).starts_with(prefix))out.push_back({{start,end},name,name,50});
         return out;
     }
     Result inspect() override{return {true,last_};}

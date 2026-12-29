@@ -60,6 +60,10 @@ public:
     // to this instance. Cancellation must be cooperative and bounded.
     virtual bool background_safe() const noexcept { return false; }
     virtual Result inspect() { return {false,"No value inspector supplied"}; }
+    // Optional adapter debugger: implementations may define breakpoint, step,
+    // continue, stack and variable operations. core never pretends that an
+    // evaluator without a debugger can perform them.
+    virtual Result debug(std::string_view) { return {false,"No debugger supplied by this adapter"}; }
 };
 using Factory = std::function<std::unique_ptr<Language>()>;
 struct Settings {
@@ -83,7 +87,7 @@ class Registry {
     std::map<std::string,ScriptLoader,std::less<>> script_loaders_;
 public:
     void directive(std::string name, Directive handler) {
-        static constexpr std::string_view reserved[]={"help","tab","close","split","next","clear","find","follow","history","forget","config","inspect","quit"};
+        static constexpr std::string_view reserved[]={"help","tab","close","split","next","clear","find","follow","history","forget","config","inspect","debug","quit"};
         if (std::find(std::begin(reserved),std::end(reserved),name)!=std::end(reserved) ||
             name.empty() || name.size()>48 || !handler ||
             name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos ||

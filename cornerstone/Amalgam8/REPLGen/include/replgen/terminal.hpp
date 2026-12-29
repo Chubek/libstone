@@ -196,9 +196,11 @@ public:
             else if(cp==27){if(work_.settings.vi)s.vi_normal=true;e.selection.reset();}
             else if(cp==3){s.cancelled=true;e.clear();}
             else if(cp==4&&e.text.empty())work_.quit=true;
-            else if(cp==2)e.expand(work_.analyze(s));
+            else if(cp==2){if(key->modifiers&1)e.shrink(work_.analyze(s));else e.expand(work_.analyze(s));}
             else if(cp==11)e.delete_block(work_.analyze(s));
             else if((cp==10&&ctrl)||cp==57371)e.duplicate_block(work_.analyze(s));
+            else if(cp==57372)e.indent_block(work_.analyze(s),work_.settings.indent,false);
+            else if(cp==57373)e.indent_block(work_.analyze(s),work_.settings.indent,true);
             else if(cp==26)e.undo(key->modifiers&1);
             else if(cp==13||cp==10){if(alt)e.insert("\n");else work_.submit(s,false,true);}
             else if(cp==57350)e.move(e.prev());

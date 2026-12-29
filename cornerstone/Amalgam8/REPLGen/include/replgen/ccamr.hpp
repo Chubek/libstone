@@ -23,7 +23,12 @@ inline Analysis analyze(std::string_view source){
     using K=ccamr::TokenKind;Analysis a;
     try{
         std::vector<std::pair<K,Range>> stack;
+        std::size_t previous=0;
         for(auto& t:ccamr::lex(source)){
+            auto gap=source.substr(previous,t.span.begin.offset-previous);
+            auto comment=gap.find("--");
+            if(comment!=gap.npos)a.highlights.push_back({{previous+comment,t.span.begin.offset},Role::comment});
+            previous=t.span.end.offset;
             auto r=span(t.span);auto k=t.kind;
             if(k==K::end)continue;
             auto role=k>=K::kw_and&&k<=K::kw_while?Role::keyword:
@@ -71,7 +76,8 @@ inline Result result(ccamr::EmbedResult r){
 }
 inline Range word(std::string_view s,std::size_t p){
     auto start=p;while(start&&(std::isalnum(static_cast<unsigned char>(s[start-1]))||s[start-1]=='_'))--start;
-    return {start,p};
+    auto end=p;while(end<s.size()&&(std::isalnum(static_cast<unsigned char>(s[end]))||s[end]=='_'))++end;
+    return {start,end};
 }
 }
 class LuaLanguage final:public Language {
@@ -100,7 +106,7 @@ public:
         return result;
     }
     std::vector<Candidate> complete(std::string_view s,std::size_t p) override{
-        auto r=lua_detail::word(s,p);auto prefix=s.substr(r.begin,r.size());
+        auto r=lua_detail::word(s,p);auto prefix=s.substr(r.begin,p-r.begin);
         std::vector<Candidate> v;
         for(auto n:{"function","local","return","while","for","if","else","elseif","then","end","repeat","until","print","pairs","ipairs","type","tostring","math","string","table"})if(std::string_view(n).starts_with(prefix))v.push_back({r,n,n,50});
         for(auto& n:names_)if(n.starts_with(prefix))v.push_back({r,n,n,60});

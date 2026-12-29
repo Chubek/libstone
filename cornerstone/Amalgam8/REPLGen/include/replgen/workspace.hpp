@@ -101,7 +101,7 @@ public:
             std::vector<Candidate> out;
             auto p=std::string_view(e.text).substr(1,e.caret?e.caret-1:0);
             auto names=registry.names();
-            for(auto n:{"help","tab","close","split","next","clear","find","follow","history","forget","config","inspect","quit"})names.emplace_back(n);
+            for(auto n:{"help","tab","close","split","next","clear","find","follow","history","forget","config","inspect","debug","quit"})names.emplace_back(n);
             for(auto& n:names)if(n.starts_with(p))out.push_back({{0,e.caret},"@"+n,"@"+n,100});
             return rank(e.text,std::move(out));
         }
@@ -138,14 +138,15 @@ public:
         if(name=="find"){s.search=arg;return;}
         if(name=="config"){configuring=true;return;}
         if(name=="help"){
-            s.append("@tab [name]  @split  @next  @close  @find TEXT  @follow  @clear\n@history  @forget  @config  @inspect  @quit");
-            s.append("F1 config | F2 split | F3 pane | F4 tab | F5 new tab | F6 close | Ctrl+B select AST | Ctrl+K delete AST | Ctrl+J duplicate AST | Tab complete | Ctrl+Z undo");
+            s.append("@tab [name]  @split  @next  @close  @find TEXT  @follow  @clear\n@history  @forget  @config  @inspect  @debug COMMAND  @quit");
+            s.append("F1 config | F2 split | F3 pane | F4 tab | F5 new tab | F6 close | Ctrl+B select AST | Ctrl+K delete AST | F8 duplicate AST | F9/F10 indent/outdent | Tab complete | Ctrl+Z undo");
             for(auto& n:registry.names())s.append("@"+n);
             return;
         }
         if(name=="history"){if(settings.history)for(auto& x:history.recent())s.append(x);return;}
         if(name=="forget"){history.forget();for(auto& t:tabs)for(auto& p:t.panes){p->draft.clear();p->history_index=0;}s.append("Suggestion history cleared");return;}
         if(name=="inspect"){auto r=s.language->inspect();s.append(r.text);return;}
+        if(name=="debug"){auto r=s.language->debug(arg);s.append((r.ok?"":"Error: ")+r.text);return;}
         DirectiveContext ctx{*s.language,settings,[&](std::string_view x){s.append(x);},s.cancelled};
         auto r=registry.dispatch(ctx,line);if(!r.text.empty())s.append((r.ok?"":"Error: ")+r.text);
     }
