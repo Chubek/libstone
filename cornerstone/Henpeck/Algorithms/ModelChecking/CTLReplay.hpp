@@ -10,7 +10,21 @@ struct CTLEvidence {
     std::vector<CTLRow> rows;
     std::string detail;
 };
+struct CTLInitialResult {
+    fp::Diagnostic diagnostic;
+    std::optional<State> failing_initial;
+};
 namespace ctl_detail {
+inline std::size_t arity(CTL::Kind kind) {
+    using K=CTL::Kind;
+    switch(kind){
+    case K::Atom: case K::True: return 0;
+    case K::Not: case K::EX: case K::AX: case K::EF: case K::AF: case K::EG: case K::AG:
+        return 1;
+    case K::And: case K::Or: case K::EU: case K::AU: return 2;
+    }
+    throw fp::Error("invalid CTL kind");
+}
 class Algebra {
     const Kripke& graph_;
     fp::Budget& b_;
@@ -22,9 +36,10 @@ public:
     }
     const States& all()const{return all_;}
     void account(const States& xs){
-        b_.tick(xs.size()+1);
+        fp::require(xs.size()<=all_.size(),"oversized CTL truth set");
         // Include the row itself even for an empty set.
         fp::bounded(cells_<b_.limits().nodes&&xs.size()<=b_.limits().nodes-cells_-1,"CTL proof storage limit");
+        b_.tick(xs.size()+1);
         cells_+=xs.size()+1;
     }
     States boolean(const States& a,const States& d,bool join){
@@ -82,11 +97,7 @@ class Walk {
     const std::vector<CTLRow>* submitted_;
     std::size_t index_=0;
     std::vector<CTLRow> generated_;
-    States visit(const CTL& q,std::size_t depth){
-        b_.depth(depth);b_.tick();
-        States a,d;
-        if(!q.args().empty())a=visit(q.args()[0],depth+1);
-        if(q.args().size()==2)d=visit(q.args()[1],depth+1);
+    States evaluate_row(const CTL& q,const States& a,const States& d){
         if(submitted_){
             fp::require(index_<submitted_->size(),"missing CTL proof row");
             const auto& row=(*submitted_)[index_++];
@@ -95,6 +106,7 @@ class Walk {
                 fp::require(row.iterations.empty()&&row.satisfying==algebra_.direct(q,a,d),"incorrect CTL truth set");
             }else{
                 fp::require(!row.iterations.empty(),"missing fixpoint derivation");
+                fp::require(row.iterations.size()-1<=algebra_.all().size(),"too many fixpoint iterations");
                 States curr=Algebra::greatest(q.kind())?algebra_.all():States{};
                 for(std::size_t i=0;i<row.iterations.size();++i){
                     algebra_.account(row.iterations[i]);
@@ -122,28 +134,82 @@ class Walk {
         algebra_.account(row.satisfying);auto result=row.satisfying;
         generated_.push_back(std::move(row));return result;
     }
+    States visit(const CTL& root){
+        struct Frame {
+            const CTL* formula;
+            std::size_t next=0;
+            States left,right;
+        };
+        std::vector<Frame> pending;
+        const auto push=[&](const CTL& q){
+            fp::bounded(pending.size()<b_.limits().nodes,"CTL traversal storage limit");
+            b_.depth(pending.size()+1);
+            b_.tick();
+            // CTL's public constructors enforce arity, but moved-from or
+            // partially moved trees can still reach this API.
+            fp::require(q.args().size()==arity(q.kind()),"invalid CTL arity");
+            pending.push_back({&q,0,{},{}});
+        };
+        push(root);
+        for(;;){
+            auto& frame=pending.back();
+            if(frame.next<frame.formula->args().size()){
+                push(frame.formula->args()[frame.next++]);
+                continue;
+            }
+            auto result=evaluate_row(*frame.formula,frame.left,frame.right);
+            pending.pop_back();
+            if(pending.empty())return result;
+            auto& parent=pending.back();
+            if(parent.next==1)parent.left=std::move(result);
+            else parent.right=std::move(result);
+        }
+    }
 public:
     Walk(const Kripke& g,fp::Budget& b,const std::vector<CTLRow>* submitted=nullptr)
       :b_(b),algebra_(g,b),submitted_(submitted){}
-    std::vector<CTLRow> proof(const CTL& q){(void)visit(q,1);return std::move(generated_);}
-    States check(const CTL& q){auto out=visit(q,1);fp::require(index_==submitted_->size(),"trailing CTL proof rows");return out;}
+    std::vector<CTLRow> proof(const CTL& q){(void)visit(q);return std::move(generated_);}
+    States check(const CTL& q){
+        fp::bounded(submitted_->size()<=b_.limits().nodes,"CTL proof row limit");
+        auto out=visit(q);
+        fp::require(index_==submitted_->size(),"trailing CTL proof rows");
+        return out;
+    }
 };
+inline States replay(const Kripke& g,const CTL& q,const CTLEvidence& evidence,fp::Budget& b){
+    fp::require(evidence.status==fp::Status::Checked,"no CTL proof");
+    return Walk(g,b,&evidence.rows).check(q);
+}
 }
 inline CTLEvidence certify_ctl(const Kripke& g,const CTL& q,fp::Limits limits={}){
     try{
-        fp::Budget b(limits);ctl_detail::Walk walk(g,b);auto rows=walk.proof(q);
-        limits.steps-=b.used();fp::Budget replay(limits);ctl_detail::Walk checker(g,replay,&rows);
-        (void)checker.check(q);
+        fp::Budget b(limits);
+        auto rows=ctl_detail::Walk(g,b).proof(q);
+        (void)ctl_detail::Walk(g,b,&rows).check(q);
         return {fp::Status::Checked,std::move(rows),"replayed finite CTL derivation"};
     }catch(const fp::Error& e){return {e.status(),{},e.what()};}
     catch(const std::bad_alloc&){return {fp::Status::ResourceLimit,{},"allocation failure"};}
 }
 inline fp::Diagnostic check_ctl(const Kripke& g,const CTL& q,const CTLEvidence& evidence,fp::Limits limits={}){
     try{
-        fp::require(evidence.status==fp::Status::Checked,"no CTL proof");
-        fp::Budget b(limits);ctl_detail::Walk walk(g,b,&evidence.rows);(void)walk.check(q);
+        fp::Budget b(limits);
+        (void)ctl_detail::replay(g,q,evidence,b);
         return {fp::Status::Checked,"checked all CTL nodes and exact fixed-point derivations",{}};
     }catch(const fp::Error& e){return {e.status(),e.what(),{}};}
     catch(const std::bad_alloc&){return {fp::Status::ResourceLimit,"allocation failure",{}};}
+}
+inline CTLInitialResult check_ctl_initial(const Kripke& g,const CTL& q,const CTLEvidence& evidence,
+                                         fp::Limits limits={}){
+    try{
+        fp::Budget b(limits);
+        const auto satisfying=ctl_detail::replay(g,q,evidence,b);
+        for(auto state:g.initial){
+            b.tick();
+            if(!satisfying.count(state))
+                return {{fp::Status::Counterexample,"CTL formula fails at an initial state",{}},state};
+        }
+        return {{fp::Status::Checked,"CTL formula holds at every initial state",{}},{}};
+    }catch(const fp::Error& e){return {{e.status(),e.what(),{}},{}};}
+    catch(const std::bad_alloc&){return {{fp::Status::ResourceLimit,"allocation failure",{}},{}};}
 }
 }

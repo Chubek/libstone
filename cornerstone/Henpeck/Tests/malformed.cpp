@@ -47,21 +47,38 @@ theory Base:HOL {
        !rejects(w,bad("theorem no:0=0 proof { exact all with (missing); }"),
                 Status::Error,"unresolved name","missing")||
        !rejects(w,bad("theorem no:0=0 proof { exact all with (0,1); }"),
-                Status::Error,"specialization requires a leading forall","1")||
+                 Status::Error,"specialization requires a leading forall","1")||
+       !rejects(w,bad("theorem no:0=0 proof { exact all with (0); }"),
+                 Status::Error,"proof conclusion does not match goal","exact")||
        !rejects(w,bad("theorem no:forall n:Nat, n=n proof { intro all; exact all with (0); }"),
                 Status::Error,"local name is not a hypothesis","exact")||
        !rejects(w,bad("theorem no:false proof { apply id with (true); }"),
                 Status::Error,"proof conclusion does not match goal","apply")||
        !rejects(w,bad("theorem no:true proof { apply id with (true); }"),
-                Status::Incomplete,"incomplete proof","apply"))return 1;
+                 Status::Incomplete,"incomplete proof","apply"))return 1;
+
+    if(!rejects(w,bad("theorem no: true proof { cases id as a, b; }"),
+                Status::Error,"cases requires a local hypothesis","cases")||
+       !rejects(w,bad("theorem no: true -> true proof { intro h; cases h as a, b; }"),
+                Status::Error,"cases requires a disjunction","cases")||
+       !rejects(w,bad("theorem no: (true || false) -> true proof { intro h; cases h as a b; }"),
+                Status::Error,"expected ','","b;")||
+       !rejects(w,bad("theorem no: (true || false) -> true proof { intro h; cases h as a, b; exact a; exact a; }"),
+                Status::Error,"unknown proof or hypothesis","exact a; }")||
+       !rejects(w,bad("theorem no: (true || false) -> true proof { intro h; cases h as a, b; exact a; }"),
+                Status::Incomplete,"incomplete proof","cases")||
+       !rejects(w,bad("theorem no: true = false proof { reflexivity; }"),
+                Status::Error,"not a reflexive equality","reflexivity"))return 1;
 
     lp::Limits tight; tight.nodes=5;
     Workspace limited{Session(lp::Logic::ClassicalHOL,{},tight)};
     limited.load("theory Base:HOL { theorem all:forall n:Nat, n=n proof {intro n; reflexivity;} }");
     if(!rejects(limited,bad("theorem no:0=0 proof { exact all with (0,0,0,0,0,0); }"),
                 Status::ResourceLimit,"specialization argument limit","exact")||
-       !rejects(limited,bad("theorem no:0=0 proof { exact all with (0); }"),
-                Status::ResourceLimit,"proof node limit","exact"))return 1;
+       !rejects(limited,bad("theorem no:Nat(0)=0 proof { exact all with (0); }"),
+                 Status::ResourceLimit,"proof node limit","exact")||
+       !rejects(limited,bad("theorem no: (true || true) -> true proof { intro h; cases h as a, b; exact a; exact b; }"),
+                Status::ResourceLimit,"proof node limit","cases"))return 1;
 
     tight.nodes=100;
     tight.bits=4;

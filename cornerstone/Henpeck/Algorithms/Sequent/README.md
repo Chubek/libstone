@@ -14,10 +14,13 @@ ResourceLimit, never evidence of invalidity.
 
 The public `Derivation` DAG labels every proof step with an exact sequent,
 rule, principal formula, witness (if needed) and earlier premise IDs.
-`replay` checks all edge/claim/side conditions and translates each left
-rule to checked natural deduction, using the previous NaturalDeduction
-patch. The independent LibProof kernel rechecks the FSP1 certificate. No
-direct theorem constructor or oracle is involved.
+`replay(theory, goal, derivation, policy, limits)` checks the exact root,
+earlier premise IDs, rule payloads and side conditions, then translates
+the derivation through `natural_deduction::Arena`. Every supplied witness must be
+well typed and scoped in the theory, even if its instance is already a
+hypothesis. Elaborator locals are rejected. The existing LibProof kernel
+checks the generated FSP1 certificate under the caller's theory and
+policy.
 
 ```cpp
 #include "Algorithms/Sequent/Sequent.hpp"
@@ -25,8 +28,31 @@ using namespace henpeck::algorithms::sequent;
 fp::Theory theory(fp::Logic::IntuitionisticHOL);
 auto P=fp::Term::free("P",fp::Type::boolean());
 auto result=Search(theory).prove({{},fp::implies(P,P)});
-auto admitted=fp::Kernel().check(theory,*result.certificate);
+if(result.certificate){
+    auto admitted=fp::Kernel().check(theory,*result.certificate);
+}
 ```
+
+## Explicit cut
+
+For a hand-written derivation, a `Rule::Cut` node with principal `A`,
+no witness, and conclusion `Γ ⊢ C` requires these two premises in order:
+
+```text
+Γ ⊢ A        Γ ∪ {A} ⊢ C
+──────────────────────── Cut
+          Γ ⊢ C
+```
+
+For example, prove `P → P` once and use it in both branches of a conjunction.
+The first premise proves `P → P` in the empty context; the second proves
+`(P → P) ∧ (P → P)` with `P → P` available by `Initial`. The cut removes
+the extra hypothesis from the final judgment. Replay translates cut to
+implication introduction and elimination, preserving both premise DAGs
+and their policy checks. `Search::prove` does not guess cut formulas.
+`Derivation` is an in-memory replay input; the exported replay artifact
+is the existing deterministic FSP1 format. There is no separate sequent
+serialization or CLI command for supplying cuts.
 
 This is a bounded G-style LJ search with two scheduling phases, not a
 complete first-order or higher-order prover, not a full multiple-succedent
@@ -36,3 +62,18 @@ finite propositional splits may also use excluded middle. No classical
 step is admitted in an IHOL theory or under a policy that disables it.
 
 The `tactic` adapter targets existing LibProof/Henpeck tactic APIs.
+
+| Feature | Status |
+|---|---|
+| Exact sequent replay, including explicit cut | IMPLEMENTED |
+| Focused search with bounded witness enumeration | PARTIAL |
+| Full LK/LJF and mechanized completeness | NOT IMPLEMENTED |
+
+## Tests
+
+```sh
+build=$(mktemp -d /tmp/opencode/henpeck-proof-replay.XXXXXX)
+cmake -S cornerstone/Henpeck -B "$build" -DCMAKE_BUILD_TYPE=Debug
+cmake --build "$build" --target hp_algorithm_naturaldeduction hp_algorithm_sequent --parallel 2
+ctest --test-dir "$build" -R '^henpeck\.algorithm\.(naturaldeduction|sequent)$' --output-on-failure
+```

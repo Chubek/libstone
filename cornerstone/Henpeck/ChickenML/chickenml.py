@@ -30,7 +30,7 @@ MIN_INT = -(1 << 63)
 PROFILE = Path(__file__).resolve().parents[2] / "Shiba30/languages/standardml/parser.sh"
 PLAN_ATOMS = ("auto", "intro", "introForall", "split", "left", "right", "assumption",
               "refl", "finite", "bvDecide", "linarith", "noop")
-PLAN_ARITY = dict.fromkeys(PLAN_ATOMS, 0) | {"thenAll": 2, "first": 2, "repeat": 1}
+PLAN_ARITY = dict.fromkeys(PLAN_ATOMS, 0) | {"thenAll": 2, "first": 2, "cases": 2, "repeat": 1}
 
 
 class Error(Exception):
@@ -724,6 +724,7 @@ def basis(infer):
         entry("Henpeck." + name, TACTIC, Plan(name))
     binary("Henpeck.thenAll",TACTIC,TACTIC,TACTIC,lambda a,b,budget:Plan("thenAll", (a,b)))
     binary("Henpeck.first",TACTIC,TACTIC,TACTIC,lambda a,b,budget:Plan("first", (a,b)))
+    binary("Henpeck.cases",TACTIC,TACTIC,TACTIC,lambda a,b,budget:Plan("cases", (a,b)))
     def repeat(n,t,budget): require(0 <= n <= 256,"repeat count out of range"); return Plan("repeat", (t,),n)
     binary("Henpeck.repeat",INT,TACTIC,TACTIC,repeat)
     unary("Henpeck.goalKind",GOAL,STR,lambda x,budget:x.kind)

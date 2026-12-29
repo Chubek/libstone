@@ -31,5 +31,26 @@ int main(){
     trusted.sort("New");
     trusted.admit("false",false_goal,forged);
     CHECK(trusted.proofs().at("false").theorem.status()==lp::Status::AxiomDependent);
+    lp::Limits no_nodes;
+    no_nodes.nodes=0;
+    Session limited(lp::Logic::ClassicalHOL,{},no_nodes);
+    const lp::Judgment truth{{},lp::Term::truth(true)};
+    auto one=lp::certificate(limited.theory(),{{lp::Rule::Truth}},0,truth);
+    bad=false;
+    try { limited.admit("truth",truth,std::move(one)); }
+    catch(const lp::Error& e) { bad=e.status()==lp::Status::ResourceLimit; }
+    CHECK(bad && limited.revision()==0 && limited.proofs().empty());
+
+    lp::Limits one_node;
+    one_node.nodes=1;
+    Session reuse_limit(lp::Logic::ClassicalHOL,{},one_node);
+    reuse_limit.admit("truth",truth,lp::certificate(reuse_limit.theory(),{{lp::Rule::Truth}},0,truth));
+    reuse_limit.sort("Extra");
+    auto reused=reuse_limit.use("truth",truth);
+    CHECK(reused && reused->nodes.size()==1 && reused->theory_identity==reuse_limit.theory().identity());
+    bad=false;
+    try { (void)reuse_limit.use("truth",{{p},truth.conclusion}); }
+    catch(const lp::Error& e) { bad=e.status()==lp::Status::ResourceLimit; }
+    CHECK(bad && reuse_limit.proofs().size()==1);
     std::cout << "session: checked snapshots and policy passed\n";
 }

@@ -4,6 +4,9 @@ using namespace henpeck::algorithms::natural_deduction;
 static unsigned checks=0;
 #define CHECK(x) do{++checks;if(!(x)){std::cerr<<"failed: "<<#x<<" line "<<__LINE__<<"\n";return 1;}}while(false)
 template<class F>static bool rejects(F f){try{f();}catch(const fp::Error&){return true;}return false;}
+template<class F>static bool hits_limit(F f){
+    try{f();}catch(const fp::Error& e){return e.status()==fp::Status::ResourceLimit;}return false;
+}
 int main(){
     auto t=fp::Theory{};
     auto p=fp::Term::free("p",fp::Type::boolean()),q=fp::Term::free("q",fp::Type::boolean());
@@ -58,5 +61,34 @@ int main(){
     // Compare closed proof identities independent of irrelevant arena history.
     Arena c(t);auto cp=c.assume(p),ci=c.imp_intro(cp,p);
     CHECK(fp::serialize(c.certificate(ci))==fp::serialize(saved));
+
+    Arena cuts(t);
+    auto lemma=cuts.and_elim(cuts.assume(fp::conjunction(p,q)),true);
+    auto branch_pair=cuts.and_intro(cuts.assume(p),cuts.assume(q));
+    auto cut=cuts.cut(lemma,branch_pair);
+    auto evidence=cuts.certificate(cut);
+    CHECK(evidence.claim==(fp::Judgment{{q,fp::conjunction(p,q)},fp::conjunction(p,q)}));
+    CHECK(fp::Kernel().check(t,evidence));
+    auto count=cuts.node_count();
+    CHECK(rejects([&]{cuts.cut(lemma,count);}));
+    CHECK(rejects([&]{cuts.cut(lemma,cut);}));
+    CHECK(cuts.node_count()==count&&cuts.checked_count()==count);
+
+    auto ax_cut=permitted.cut(ax,permitted.assume(fp::Term::truth(false)));
+    auto ax_evidence=permitted.certificate(ax_cut);
+    CHECK(fp::Kernel().check(with,ax_evidence,fp::Policy{{"A"},true}).theorem->status()==fp::Status::AxiomDependent);
+    CHECK(!fp::Kernel().check(with,ax_evidence));
+
+    // Let implication introduction finish before the cut exhausts its steps.
+    Arena probe(t);
+    auto probe_p=probe.assume(p);
+    probe.imp_intro(probe_p,p);
+    fp::Limits cut_steps;cut_steps.steps=probe.used_steps();
+    Arena interrupted(t,{},cut_steps);
+    auto interrupted_p=interrupted.assume(p);
+    CHECK(hits_limit([&]{interrupted.cut(interrupted_p,interrupted_p);}));
+    CHECK(interrupted.used_steps()==probe.used_steps());
+    CHECK(interrupted.node_count()==1&&interrupted.checked_count()==1);
+    CHECK(rejects([&]{interrupted.judgment(1);}));
     std::cout<<checks<<" checked natural deduction assertions\n";
 }

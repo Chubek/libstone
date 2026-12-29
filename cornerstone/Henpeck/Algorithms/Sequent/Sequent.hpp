@@ -10,13 +10,14 @@ enum class Rule {
     ImpR, AndR, NotR, ForallR,
     AndL, OrL, ExistsL,
     OrR1, OrR2, ExistsR, ImpL, NotL, ForallL,
-    ClassicalSplit
+    ClassicalSplit, Cut
 };
-enum class Phase { Close, Invertible, Focus };
+enum class Phase { Close, Invertible, Focus, ReplayOnly };
 inline Phase phase(Rule r){
     switch(r){
     case Rule::Initial:case Rule::TopR:case Rule::BottomL:case Rule::IdentityR:return Phase::Close;
     case Rule::ImpR:case Rule::AndR:case Rule::NotR:case Rule::ForallR:case Rule::AndL:case Rule::OrL:case Rule::ExistsL:return Phase::Invertible;
+    case Rule::Cut:return Phase::ReplayOnly;
     default:return Phase::Focus;
     }
 }
@@ -67,6 +68,14 @@ inline fp::Certificate replay(const fp::Theory& t,const fp::Judgment& goal,
         const auto& g=n.judgment.assumptions;const auto& c=n.judgment.conclusion;
         auto shape=[&](std::size_t k,bool principal,bool witness){
             fp::require(n.premises.size()==k&&bool(n.principal)==principal&&bool(n.witness)==witness,"sequent rule arity");
+            if(n.principal){
+                fp::require(!n.principal->contains_local(),"elaborator local in sequent principal");
+                t.proposition(*n.principal,b);
+            }
+            if(n.witness){
+                fp::require(!n.witness->contains_local(),"elaborator local in sequent witness");
+                t.validate(*n.witness,b);
+            }
         };
         auto child=[&](std::size_t k,const fp::Judgment& expected){
             auto id=n.premises.at(k);
@@ -147,6 +156,10 @@ inline fp::Certificate replay(const fp::Theory& t,const fp::Judgment& goal,
             shape(2,true,false);const auto& p=*n.principal;
             auto l=child(0,{plus(g,p),c}),r=child(1,{plus(g,fp::negate(p)),c});
             root=a.or_elim(a.excluded_middle(p),l,r);break;}
+        case Rule::Cut:{
+            shape(2,true,false);const auto& lemma=*n.principal;
+            auto proof=child(0,{g,lemma}),branch=child(1,{plus(g,lemma),c});
+            root=a.cut(proof,branch);break;}
         default:throw fp::Error("unknown sequent rule");
         }
         root=a.weaken(root,g);
@@ -172,7 +185,7 @@ class Search {
         auto ph=phase(r);
         if(ph==Phase::Close)++stats_.closed;
         else if(ph==Phase::Invertible)++stats_.invertible;
-        else ++stats_.focused;
+        else if(ph==Phase::Focus)++stats_.focused;
         nodes_.push_back({r,j,std::move(ps),std::move(p),std::move(w)});return nodes_.size()-1;
     }
     void collect(const fp::Term& t,std::set<fp::Term>& result){
@@ -188,6 +201,7 @@ class Search {
         std::vector<fp::Term> result;
         std::set<fp::Term> emitted;
         const auto append=[&](const fp::Term& w){
+            b_.tick();
             if(w.type()!=type||!emitted.insert(w).second)return;
             if(result.size()==options_.witness_limit){depth_limited_=true;return;}
             result.push_back(w);
@@ -279,6 +293,7 @@ class Search {
             std::set<fp::Term> pool;collect(c,pool);for(const auto& p:g)collect(p,pool);
             std::size_t n=0;
             for(const auto& p:pool){
+                b_.tick();
                 if(p.type()!=fp::Type::boolean()||p.op()==fp::Op::True||p.op()==fp::Op::False||p.op()==fp::Op::Not||
                    p.op()==fp::Op::Imp||p.op()==fp::Op::And||p.op()==fp::Op::Or||g.count(p)||g.count(fp::negate(p)))continue;
                 if(n++==options_.classical_atom_limit){depth_limited_=true;break;}
@@ -295,12 +310,15 @@ public:
         try{
             theory_.validate(goal,b_);
             fp::bounded(options_.witnesses.size()<=limits_.nodes,"supplied witness limit");
-            for(const auto& w:options_.witnesses)theory_.validate(w,b_);
+            for(const auto& w:options_.witnesses){
+                fp::require(!w.contains_local(),"elaborator local in supplied sequent witness");
+                theory_.validate(w,b_);
+            }
             auto root=solve(goal,{},1);
             if(!root)return {depth_limited_?fp::Status::ResourceLimit:fp::Status::Unknown,{},{},stats_,"bounded search found no derivation"};
             Derivation d{std::move(nodes_),*root};auto cert=replay(theory_,goal,d,policy_,limits_);
             auto checked=fp::Kernel().check(theory_,cert,policy_,limits_);
-            fp::require(bool(checked),"sequent replay failed");
+            if(!checked)throw fp::Error(checked.diagnostic.message,checked.diagnostic.status);
             return {checked.theorem->status(),std::move(d),std::move(cert),stats_,"replayed exact sequent"};
         }catch(const fp::Error& e){return {e.status(),{},{},stats_,e.what()};}
     }

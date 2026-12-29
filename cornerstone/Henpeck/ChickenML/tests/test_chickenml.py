@@ -145,7 +145,11 @@ class ChickenMLTest(unittest.TestCase):
     def test_plan_wire_matches_native_shape_and_limits(self):
         leaf = ml.Plan("noop")
         self.assertEqual(ml.plan_wire(ml.Plan("repeat",(leaf,),256)),"CHICKENML-PLAN/1\nrepeat 256\nnoop\n")
-        for plan in (ml.Plan("intro\nnoop"), ml.Plan("thenAll",(leaf,)), ml.Plan("intro",(leaf,)),
+        case_plan = self.run_ml("val main = Henpeck.cases (Henpeck.assumption, Henpeck.noop)")
+        self.assertEqual(ml.plan_wire(case_plan),"CHICKENML-PLAN/1\ncases\nassumption\nnoop\n")
+        with self.assertRaisesRegex(ml.Error,"ML type mismatch"):
+            self.run_ml("val main = Henpeck.cases (true, Henpeck.noop)")
+        for plan in (ml.Plan("intro\nnoop"), ml.Plan("thenAll",(leaf,)), ml.Plan("cases",(leaf,)), ml.Plan("intro",(leaf,)),
                      ml.Plan("repeat",(leaf,),True), ml.Plan("first",(leaf,leaf),1),
                      ml.Plan("repeat",(leaf,),257)):
             with self.subTest(plan=plan), self.assertRaises(ml.Error):

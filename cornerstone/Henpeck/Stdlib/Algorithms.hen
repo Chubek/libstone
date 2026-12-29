@@ -22,4 +22,6 @@ theory Algorithms : HOL {
     proof { intro x; intro h; dpllt; }
     theorem presburger_demo : forall x:Int, 2*x=1 -> false
     proof { intro x; intro h; presburger; }
+    theorem portfolio_demo : forall p:Bool, p -> p
+    proof { algorithm_solve; }
 }

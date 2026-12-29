@@ -23,9 +23,12 @@ typed occurs-checked first-order unification at nonvariable overlaps,
 constructs both descendants of each critical fork, normalizes them, and
 replays the derived critical equation using universal elimination,
 congruence, symmetry, transitivity and fresh-variable generalization.
-Orientable new equations are added; unresolved or unorientable equations
-remain explicit. Saturated means all enumerated critical pairs in the final
-pass joined, not a separately certified confluence theorem. ResourceLimit
+Orientable new equations are added; checked reflexive equations are
+already joined and need no rule. On a bounded exit, `unresolved` includes
+unorientable input equations and any nonorientable forks found in the last
+explored pass. The list is not an exhaustive report of unfinished
+overlaps. Saturated means all enumerated critical pairs in the final pass
+joined, not a separately certified confluence theorem. ResourceLimit
 is not saturation. This conservative implementation does not supply general
 weighted KBO/RPO/LPO, AC completion, narrowing, conditional rules, or under-binder
 rewriting. No generated equation gains authority without kernel replay.

@@ -1,6 +1,5 @@
 #pragma once
 #include "../../Logics/Hoare.hpp"
-#include <tuple>
 
 namespace henpeck::algorithms::symbolic_execution {
 namespace fp=Firestone::proof;
@@ -30,7 +29,7 @@ struct Path {
         return a.store==b.store&&a.condition==b.condition&&a.trace==b.trace&&a.summarized==b.summarized;
     }
 };
-enum class Origin {Assertion,Postcondition,InvariantEntry,InvariantPreservation,WeakestPrecondition};
+enum class Origin {Assertion,Postcondition,InvariantEntry,InvariantPreservation,WeakestPrecondition,LoopBound};
 struct Obligation {
     Origin origin;
     Location location;
@@ -43,10 +42,16 @@ struct Obligation {
             a.summarized==b.summarized&&a.judgment==b.judgment;
     }
 };
-enum class Mode {Paths,WeakestPrecondition,Both};
+enum class Mode {Paths,WeakestPrecondition,Both,BoundedPaths};
 struct Plan {std::vector<Path> exits;std::vector<Obligation> obligations;};
 
 namespace detail {
+inline void validate_mode(Mode mode,std::size_t unroll,const fp::Limits& limits){
+    fp::require(mode==Mode::Paths||mode==Mode::WeakestPrecondition||mode==Mode::Both||
+        mode==Mode::BoundedPaths,"invalid verification mode");
+    fp::require(mode==Mode::BoundedPaths||unroll==0,"iteration bound requires bounded paths");
+    fp::bounded(unroll<=limits.nodes,"loop iteration bound exceeds node limit");
+}
 inline bool scalar(const fp::Type& t){return t.kind()==fp::Sort::Bool||fp::numeric(t.kind());}
 inline void scalar_expression(const fp::Term& t,const Program& p,fp::Budget& b,std::size_t depth=1){
     b.tick();b.depth(depth);fp::require(scalar(t.type()),"non-scalar program expression");
@@ -57,14 +62,30 @@ inline void scalar_expression(const fp::Term& t,const Program& p,fp::Budget& b,s
 }
 inline void validate_command(const fp::Theory& t,const Program& p,const Command& c,fp::Budget& b,std::size_t d){
     b.tick();b.depth(d);
-    for(const auto& term:c.terms()){t.validate(term,b);scalar_expression(term,p,b);}
     using K=Command::Kind;
-    if(c.kind()==K::Assign){
-        fp::require(p.variables.count(c.terms()[0])!=0,"assignment to undeclared variable");
-    }else if(c.kind()==K::Assert||c.kind()==K::If||c.kind()==K::While){
-        for(const auto& term:c.terms())t.proposition(term,b);
+    const auto& terms=c.terms();
+    const auto& children=c.children();
+    // Command factories create valid shapes, but a moved-from command can
+    // still reach these public entry points.
+    switch(c.kind()){
+    case K::Skip:fp::require(terms.empty()&&children.empty(),"malformed skip");break;
+    case K::Assign:fp::require(terms.size()==2&&children.empty(),"malformed assignment");break;
+    case K::Assert:fp::require(terms.size()==1&&children.empty(),"malformed assertion");break;
+    case K::Sequence:fp::require(terms.empty(),"malformed sequence");break;
+    case K::If:fp::require(terms.size()==1&&children.size()==2,"malformed branch");break;
+    case K::While:fp::require(terms.size()==2&&children.size()==1,"malformed loop");break;
+    default:throw fp::Error("unknown command");
     }
-    for(const auto& child:c.children())validate_command(t,p,child,b,d+1);
+    if(c.kind()==K::Assign){
+        fp::require(p.variables.count(terms[0])!=0,"assignment to undeclared variable");
+        fp::require(terms[0].type()==terms[1].type(),"assignment type mismatch");
+    }
+    for(const auto& term:terms){
+        if(c.kind()==K::Assign)t.validate(term,b);
+        else t.proposition(term,b);
+        scalar_expression(term,p,b);
+    }
+    for(const auto& child:children)validate_command(t,p,child,b,d+1);
 }
 inline void validate(const fp::Theory& t,const Program& p,fp::Budget& b){
     fp::require(t.logic()==fp::Logic::ClassicalHOL&&t.axioms().empty(),"program semantics require axiom-free classical theory");
@@ -81,6 +102,10 @@ inline void validate(const fp::Theory& t,const Program& p,fp::Budget& b){
     validate_command(t,p,p.code,b,1);
 }
 inline Location child(Location loc,std::size_t i){loc.push_back(i);return loc;}
+inline std::size_t location_bytes(const Location& loc,std::size_t limit){
+    fp::bounded(loc.size()<=limit/sizeof(std::size_t),"program location byte limit");
+    return loc.size()*sizeof(std::size_t);
+}
 inline std::set<fp::Term> modifies(const Command& c,fp::Budget& b,std::size_t d=1){
     b.tick();b.depth(d);std::set<fp::Term> out;
     if(c.kind()==Command::Kind::Assign)out.insert(c.terms()[0]);
@@ -93,6 +118,7 @@ class Executor {
     const fp::Theory& theory_;
     const Program& p_;
     fp::Budget b_;
+    const std::optional<std::size_t> unroll_;
     Plan plan_;
     std::size_t objects_=0,bytes_=0,fresh_=0;
     void byte_count(std::size_t n){
@@ -101,9 +127,14 @@ class Executor {
     void object_count(){
         fp::bounded(objects_<b_.limits().nodes,"symbolic evidence object limit");++objects_;
     }
-    void term_count(const fp::Term& t){b_.tick();byte_count(t.key().size());}
+    void term_count(const fp::Term& t){
+        b_.tick();b_.depth(t.depth());byte_count(t.key().size());
+    }
     void count_trace(const std::vector<Step>& steps){
-        for(const auto& s:steps){b_.tick();byte_count(sizeof(Event));fp::bounded(s.location.size()<=b_.limits().bytes/sizeof(std::size_t),"symbolic location too large");byte_count(s.location.size()*sizeof(std::size_t));}
+        for(const auto& s:steps){
+            b_.tick();byte_count(sizeof(Event));
+            byte_count(location_bytes(s.location,b_.limits().bytes));
+        }
     }
     void count_judgment(const fp::Judgment& j){
         for(const auto& a:j.assumptions)term_count(a);
@@ -123,7 +154,34 @@ class Executor {
     void add(Origin o,Location loc,std::string role,const Path& path,fp::Term goal){
         fp::Judgment j{path.condition,std::move(goal)};theory_.validate(j,b_);
         count_judgment(j);count_trace(path.trace);byte_count(role.size());
+        byte_count(location_bytes(loc,b_.limits().bytes));
         plan_.obligations.push_back({o,std::move(loc),std::move(role),path.trace,path.summarized,std::move(j)});
+    }
+    std::vector<Path> unroll_loop(const Command& c,Path path,const Location& loc,std::size_t depth){
+        std::vector<Path> exits,frontier;
+        const auto body_location=child(loc,0);
+        append(frontier,std::move(path));
+        for(std::size_t iteration=0;!frontier.empty();++iteration){
+            const bool at_bound=iteration==*unroll_;
+            std::vector<Path> next;
+            for(auto& head:frontier){
+                auto guard=value(c.terms()[0],head);
+                auto stop=fp::negate(guard);
+                if(at_bound)
+                    add(Origin::LoopBound,loc,"loop guard false at iteration bound",head,stop);
+                auto exit=at_bound?std::move(head):head;
+                exit.condition.insert(std::move(stop));
+                event(exit,loc,Event::LoopExit);
+                append(exits,std::move(exit));
+                if(at_bound)continue;
+                head.condition.insert(std::move(guard));
+                event(head,loc,Event::LoopEnter);
+                for(auto& tail:execute(c.children()[0],std::move(head),body_location,depth+1))
+                    append(next,std::move(tail));
+            }
+            frontier=std::move(next);
+        }
+        return exits;
     }
     std::vector<Path> execute(const Command& c,Path path,const Location& loc,std::size_t depth){
         b_.tick();b_.depth(depth);using K=Command::Kind;
@@ -163,6 +221,7 @@ class Executor {
             return out;
         }
         case K::While:{
+            if(unroll_)return unroll_loop(c,std::move(path),loc,depth);
             add(Origin::InvariantEntry,loc,"loop invariant entry",path,value(t[1],path));
             // Havoc all and only transitively assigned variables. Nonmodified
             // variables and the initial-path constraints are preserved.
@@ -184,9 +243,9 @@ class Executor {
         throw fp::Error("unknown symbolic command");
     }
 public:
-    Executor(const fp::Theory& t,const Program& p,fp::Limits limits):theory_(t),p_(p),b_(limits){}
+    Executor(const fp::Theory& t,const Program& p,fp::Limits limits,std::optional<std::size_t> unroll)
+        :theory_(t),p_(p),b_(limits),unroll_(unroll){}
     Plan run(Mode mode){
-        fp::require(mode==Mode::Paths||mode==Mode::WeakestPrecondition||mode==Mode::Both,"invalid verification mode");
         validate(theory_,p_,b_);
         if(mode!=Mode::WeakestPrecondition){
             Path start;start.condition.insert(p_.precondition);
@@ -194,7 +253,7 @@ public:
             plan_.exits=execute(p_.code,std::move(start),{},1);
             for(const auto& path:plan_.exits)add(Origin::Postcondition,{},"postcondition",path,value(p_.postcondition,path));
         }
-        if(mode!=Mode::Paths){
+        if(mode==Mode::WeakestPrecondition||mode==Mode::Both){
             // Reuse the backward VC generator. It is independent of the
             // forward substitution/havoc implementation above.
             auto l=b_.limits();l.steps-=b_.used();
@@ -207,8 +266,10 @@ public:
     }
 };
 }
-inline Plan plan(const fp::Theory& t,const Program& p,Mode mode=Mode::Both,fp::Limits limits={}){
-    return detail::Executor(t,p,limits).run(mode);
+inline Plan plan(const fp::Theory& t,const Program& p,Mode mode=Mode::Both,fp::Limits limits={},
+                 std::size_t unroll=0){
+    detail::validate_mode(mode,unroll,limits);
+    return detail::Executor(t,p,limits,mode==Mode::BoundedPaths?std::optional<std::size_t>(unroll):std::nullopt).run(mode);
 }
 
 // Concrete witness producer and independent replay.
@@ -227,6 +288,7 @@ class Concrete {
     const Program& program_;
     fp::Budget& b_;
     std::size_t fuel_;
+    std::size_t trace_bytes_=0;
     Execution result_;
     bool condition(const fp::Term& p){return !fp::evaluate(p,result_.state,b_).is_zero();}
     void check_fuel(){
@@ -234,6 +296,9 @@ class Concrete {
     }
     void event(const Location& location,Event e){
         b_.tick();fp::bounded(result_.trace.size()<b_.limits().nodes,"concrete trace length limit");
+        const auto remaining=b_.limits().bytes-trace_bytes_;
+        fp::bounded(sizeof(Event)<=remaining,"concrete trace byte limit");
+        trace_bytes_+=sizeof(Event)+location_bytes(location,remaining-sizeof(Event));
         result_.trace.push_back({location,e});
     }
     bool command(const Command& c,const Location& loc,std::size_t depth){
@@ -309,17 +374,21 @@ struct Report {
     std::vector<fp::Certificate> certificates;
     std::optional<Witness> witness;
     std::string detail;
+    std::size_t unroll=0;
 };
 inline fp::Diagnostic check_report(const fp::Theory& t,const Program& p,const Report& r,
-                                   Mode mode=Mode::Both,fp::Limits limits={},std::size_t fuel=10000){
+                                    Mode mode=Mode::Both,fp::Limits limits={},std::size_t fuel=10000,
+                                    std::size_t unroll=0){
     try{
+        detail::validate_mode(mode,unroll,limits);
         fp::require(r.mode==mode,"verification mode mismatch");
+        fp::require(r.unroll==unroll,"verification iteration bound mismatch");
         if(r.status==fp::Status::Counterexample){
             fp::require(r.certificates.empty()&&r.witness.has_value(),"mixed or missing counterexample evidence");
             return check_witness(t,p,*r.witness,limits,fuel);
         }
         fp::require(r.status==fp::Status::Checked&&!r.witness,"no definitive symbolic proof");
-        const auto expected=plan(t,p,mode,limits);
+        const auto expected=plan(t,p,mode,limits,unroll);
         fp::require(expected.exits==r.generated.exits&&expected.obligations==r.generated.obligations,"symbolic evidence does not match reconstructed program");
         fp::require(r.certificates.size()==expected.obligations.size(),"missing proof certificates");
         fp::Budget b(limits);
@@ -331,14 +400,17 @@ inline fp::Diagnostic check_report(const fp::Theory& t,const Program& p,const Re
             fp::require(checked.theorem->status()==fp::Status::Checked,"unexpected axiom dependency");
             b.tick(checked.steps);
         }
-        return {fp::Status::Checked,"replayed exact program obligations (partial correctness)",{}};
+        return {fp::Status::Checked,mode==Mode::BoundedPaths?
+            "replayed exact program obligations (safety, postcondition and iteration bound)":
+            "replayed exact program obligations (partial correctness)",{}};
     }catch(const fp::Error& e){return {e.status(),e.what(),{}};}
     catch(const std::bad_alloc&){return {fp::Status::ResourceLimit,"allocation failure",{}};}
 }
 namespace detail {
-inline fp::Values project_input(const Program& p,const fp::Values& proposed){
+inline fp::Values project_input(const Program& p,const fp::Values& proposed,fp::Budget& budget){
     fp::Values result;
     for(const auto& v:p.variables){
+        budget.tick();
         auto it=proposed.find(v);result.emplace(v,it==proposed.end()?fp::Integer(0):it->second);
     }
     return result;
@@ -351,23 +423,32 @@ inline std::optional<Witness> probe(const fp::Theory& t,const Program& p,
                                     fp::Limits limits,std::size_t fuel){
     fp::Budget b(limits);validate(t,p,b);
     std::size_t tried=0;
+    bool exhausted=false;
     auto try_input=[&](const fp::Values& values)->std::optional<Witness>{
-        if(tried>=limits.assignments)return {};
         ++tried;b.tick();
+        // A per-execution cap prevents a single diverging path from consuming
+        // every witness probe; charge actual work for failed runs as well.
+        auto local=limits;
+        local.steps=std::min(limits.steps-b.used(),std::max<std::size_t>(1,limits.steps/16));
+        fp::Budget run_budget(local);
+        Execution ex;
         try{
-            // A per-execution cap prevents a single diverging path from
-            // consuming every witness probe; the outer budget charges it.
-            auto local=limits;local.steps=std::min<std::size_t>(limits.steps-b.used(),std::max<std::size_t>(1,limits.steps/16));
-            fp::Budget run_budget(local);
-            auto ex=Concrete(p,run_budget,fuel).run(values);
-            b.tick(run_budget.used());
-            if(failure(ex.outcome))return Witness{values,std::move(ex)};
+            ex=Concrete(p,run_budget,fuel).run(values);
         }catch(const fp::Error& e){
-            if(e.status()==fp::Status::ResourceLimit)b.tick(std::min(limits.steps-b.used(),std::max<std::size_t>(1,limits.steps/16)));
+            exhausted|=e.status()==fp::Status::ResourceLimit;
         }
+        b.tick(run_budget.used());
+        if(failure(ex.outcome))return Witness{values,std::move(ex)};
         return {};
     };
-    for(const auto& a:proposals)if(auto w=try_input(project_input(p,a)))return w;
+    for(const auto& a:proposals){
+        if(tried==limits.assignments)break;
+        if(auto w=try_input(project_input(p,a,b)))return w;
+    }
+    if(tried==limits.assignments){
+        fp::bounded(!exhausted,"concrete witness probe exceeded limits");
+        return {};
+    }
     std::vector<fp::Term> vars(p.variables.begin(),p.variables.end());
     std::vector<std::vector<fp::Integer>> domains;domains.reserve(vars.size());
     std::size_t cells=0;
@@ -392,14 +473,16 @@ inline std::optional<Witness> probe(const fp::Theory& t,const Program& p,
         for(;i<digits.size();++i){b.tick();if(++digits[i]<domains[i].size())break;digits[i]=0;}
         if(i==digits.size())break;
     }
+    fp::bounded(!exhausted,"concrete witness probe exceeded limits");
     return {};
 }
 }
 inline Report verify(const fp::Theory& t,const Program& p,const solvers::Engine& engine=solvers::Engine::standard(),
-                     Mode mode=Mode::Both,fp::Limits limits={},std::size_t fuel=10000){
-    Report r;r.mode=mode;
+                      Mode mode=Mode::Both,fp::Limits limits={},std::size_t fuel=10000,
+                      std::size_t unroll=0){
+    Report r;r.mode=mode;r.unroll=unroll;
     try{
-        r.generated=plan(t,p,mode,limits);
+        r.generated=plan(t,p,mode,limits,unroll);
         auto local=limits;local.steps=limits.steps/std::max<std::size_t>(1,r.generated.obligations.size());
         bool proved=true,limited=false;
         std::vector<fp::Values> proposals;
@@ -414,7 +497,7 @@ inline Report verify(const fp::Theory& t,const Program& p,const solvers::Engine&
         }
         if(proved){
             r.status=fp::Status::Checked;
-            auto checked=check_report(t,p,r,mode,limits,fuel);
+            auto checked=check_report(t,p,r,mode,limits,fuel,unroll);
             r.status=checked.status;r.detail=checked.message;
             if(r.status!=fp::Status::Checked)r.certificates.clear();
             return r;

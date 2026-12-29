@@ -2,7 +2,7 @@
 
 // Native certificate adapter for untrusted ChickenML plans. It never accepts a
 // theorem value from the ML interpreter, and checks the exact original goal.
-#include <libproof/LibProof.hpp>
+#include "../Core/Disjunction.hpp"
 #include <charconv>
 #include <string_view>
 
@@ -11,7 +11,7 @@ namespace proof = ::Firestone::proof;
 
 struct Plan {
     enum class Op { Auto, Intro, IntroForall, Split, Left, Right, Assumption,
-                    Refl, Finite, BvDecide, Linarith, Noop, ThenAll, First, Repeat };
+                    Refl, Finite, BvDecide, Linarith, Noop, ThenAll, First, Repeat, Cases };
     Op op;
     std::size_t repetitions = 0;
     std::vector<Plan> children;
@@ -42,7 +42,7 @@ inline Plan decode_plan(std::string_view input, proof::Budget& budget) {
             {"auto",O::Auto},{"intro",O::Intro},{"introForall",O::IntroForall},
             {"split",O::Split},{"left",O::Left},{"right",O::Right},{"assumption",O::Assumption},
             {"refl",O::Refl},{"finite",O::Finite},{"bvDecide",O::BvDecide},{"linarith",O::Linarith},
-            {"noop",O::Noop},{"thenAll",O::ThenAll},{"first",O::First}
+            {"noop",O::Noop},{"thenAll",O::ThenAll},{"first",O::First},{"cases",O::Cases}
         };
         if(name.substr(0,7)=="repeat ") {
             name.remove_prefix(7); std::size_t n=0;
@@ -54,7 +54,7 @@ inline Plan decode_plan(std::string_view input, proof::Budget& budget) {
         const auto i=names.find(name);
         proof::require(i!=names.end(),"unknown ChickenML plan instruction");
         Plan node{i->second,0,{}};
-        if(node.op==O::ThenAll || node.op==O::First) {
+        if(node.op==O::ThenAll || node.op==O::First || node.op==O::Cases) {
             node.children.push_back(recurse(recurse,depth+1));
             node.children.push_back(recurse(recurse,depth+1));
         }
@@ -146,20 +146,64 @@ class Executor {
     proof::Policy policy_;
     const proof::Theory& theory_;
 
-    static bool checked(const proof::CheckResult& result) {
+    bool check(const proof::Certificate& cert) {
+        auto local = limits_;
+        local.steps -= budget_.used();
+        const auto result = proof::Kernel().check(theory_, cert, policy_, local);
+        budget_.tick(result.steps);
         if (result.diagnostic.status == proof::Status::ResourceLimit)
             throw proof::Error(result.diagnostic.message, proof::Status::ResourceLimit);
         return bool(result);
     }
 
     std::optional<Goals> close(proof::ProofState& state, proof::GoalId id, proof::Certificate cert) {
-        auto local = limits_;
-        local.steps -= budget_.used();
-        const auto result = proof::Kernel().check(theory_, cert, policy_, local);
-        budget_.tick(result.steps);
-        if (!checked(result)) return {};
+        if (!check(cert)) return {};
         proof::require(state.exact(id, std::move(cert)), "ChickenML certificate did not match the open goal");
         return Goals{};
+    }
+
+    std::optional<proof::Certificate> solve(const proof::Judgment& goal, const Plan& plan, std::size_t depth) {
+        proof::ProofState state(theory_,goal,policy_,limits_);
+        auto remaining=execute(state,0,plan,depth);
+        if(!remaining || !remaining->empty())return {};
+        auto cert=state.finish();
+        // All refinements and solutions were already validated. Failure to
+        // assemble their closed DAG must not trigger first's fallback.
+        proof::bounded(cert.has_value(), "ChickenML proof finalization limit");
+        budget_.tick(cert->nodes.size());
+        proof::require(cert->claim == goal, "ChickenML proof changed the requested judgment");
+        proof::require(check(*cert), "ChickenML completed proof did not replay");
+        return cert;
+    }
+
+    std::optional<Goals> cases(proof::ProofState& state, proof::GoalId id, const Plan& plan, std::size_t depth) {
+        const auto& goal = state.judgment(id);
+        const auto source = std::find_if(goal.assumptions.begin(), goal.assumptions.end(), [&](const auto& term){
+            budget_.tick();
+            return term.op() == proof::Op::Or;
+        });
+        if(source == goal.assumptions.end())return {};
+        henpeck::DisjunctionCases refinement(goal,*source,budget_);
+        auto left = solve(refinement.branch(true,budget_),plan.children[0],depth+1);
+        if(!left)return {};
+        auto right = solve(refinement.branch(false,budget_),plan.children[1],depth+1);
+        if(!right)return {};
+
+        auto nodes = std::move(left->nodes);
+        const auto offset = nodes.size();
+        proof::bounded(right->nodes.size() <= limits_.nodes-offset,"ChickenML cases proof node limit");
+        budget_.tick(right->nodes.size());
+        for(auto& node:right->nodes){
+            for(auto& premise:node.premises)premise+=offset;
+            nodes.push_back(std::move(node));
+        }
+        auto root = refinement.discharge(left->root,offset+right->root,budget_,[&](proof::ProofNode node){
+            budget_.tick();
+            proof::bounded(nodes.size()<limits_.nodes,"ChickenML cases proof node limit");
+            nodes.push_back(std::move(node));
+            return nodes.size()-1;
+        });
+        return close(state,id,proof::certificate(theory_,std::move(nodes),root,goal,limits_));
     }
 
     std::optional<Goals> execute(proof::ProofState& s, proof::GoalId id, const Plan& p, std::size_t depth) {
@@ -174,6 +218,7 @@ class Executor {
         case Op::Split: if(kind==O::And){auto [a,b]=s.split(id);return Goals{a,b};}return {};
         case Op::Left: case Op::Right: if(kind==O::Or)return Goals{s.choose(id,p.op==Op::Left)};return {};
         case Op::Noop:return Goals{id};
+        case Op::Cases:return cases(s,id,p,depth);
         case Op::Assumption: case Op::Refl: {
             proof::ProofNode root(proof::Rule::Assume);
             bool weaken = !goal.assumptions.empty();
@@ -253,14 +298,7 @@ public:
         budget_ = proof::Budget(limits_);
         calls_ = 0;
         auto plan=detail::decode_plan(wire,budget_);
-        proof::ProofState state(theory_,goal,policy_,limits_);
-        auto remaining=execute(state,0,plan,1);
-        if(!remaining || !remaining->empty())return {};
-        auto cert=state.finish();
-        if(!cert)return {};
-        proof::require(cert->claim == goal, "ChickenML proof changed the requested judgment");
-        if (!checked(proof::Kernel().check(theory_, *cert, policy_, limits_))) return {};
-        return cert;
+        return solve(goal,plan,1);
     }
 };
 

@@ -15,7 +15,7 @@ inline void bind_extension(Session& session,std::shared_ptr<const Henpeck::sdk::
     lp::require(token.kind==TokenKind::Name&&token.text==tactic,"extension tactic must be a source identifier");
     // Script dispatch handles these commands before consulting the session.
     constexpr std::string_view script_commands[]={
-        "intro","induction","split","left","right","witness","exact","apply",
+        "intro","induction","split","cases","left","right","witness","exact","apply",
         "axiom","reflexivity","assumption"
     };
     lp::require(std::find(std::begin(script_commands),std::end(script_commands),tactic)==std::end(script_commands),

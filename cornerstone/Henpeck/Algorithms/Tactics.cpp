@@ -52,7 +52,9 @@ void register_tactics(Session& session){
         engine.add(item.first,item.second);
     }
     copy.register_tactic("algorithm_solve",[engine=std::move(engine)](const lp::Theory& t,const lp::Judgment& j,const lp::Policy& p,lp::Limits l){
-        return engine.solve(t,j,p,l).certificate;
+        auto result=engine.solve(t,j,p,l);
+        lp::bounded(result.status!=lp::Status::ResourceLimit,"algorithm portfolio exhausted its limits");
+        return std::move(result.certificate);
     });
     session=std::move(copy);
 }

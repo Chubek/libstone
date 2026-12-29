@@ -1069,6 +1069,7 @@ subsystems:
   - ChickenML tactic plans, native replay and presentation filters
   - C11 embedding and optional CCAMR and Xtl proof providers
   - Bounded DSL generation, canonicalization and finite safety evidence replay
+  - Algorithm SDK and CLI catalog of proof tactics and structured evidence
   depends_on:
   - firestone/libproof
   docs:

@@ -53,6 +53,11 @@ int main(void){
     CHECK(henpeck_workspace_replay(w,original.theory,original.theory_bytes,
                                   original.proof,original.proof_bytes)==HENPECK_FAILURE);
     CHECK(strstr(henpeck_workspace_error(w),"foundation"));
+    const char *constructive="theory I: IHOL { theorem idem:forall p:Bool,p->p proof {sequent;} }";
+    const char *excluded="theory E: IHOL { theorem excluded:forall p:Bool,p || !p proof {sequent_classical;} }";
+    CHECK(henpeck_workspace_load(w,constructive,strlen(constructive))==HENPECK_SUCCESS);
+    CHECK(henpeck_workspace_load(w,excluded,strlen(excluded))==HENPECK_FAILURE);
+    CHECK(henpeck_workspace_theorem_count(w)==1u);
     henpeck_workspace_destroy(w);
 
     w=henpeck_workspace_create(1);CHECK(w);

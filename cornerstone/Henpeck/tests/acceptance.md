@@ -37,10 +37,17 @@ miniature; the native and integration suites are registered through CTest.
 |---|---|---|
 | ChickenML string filters, typed plan decoding, native replay and limits | IMPLEMENTED | `henpeck.chickenml.*`, `henpeck.chicken_host`, `henpeck.chicken_cli` |
 | Typed universal specialization in HOL/IHOL and language-law scripts | IMPLEMENTED | `henpeck.frontend`, `henpeck.language`, `henpeck.malformed` |
+| Constructive disjunction cases in source scripts and ChickenML plans | IMPLEMENTED | `henpeck.session`, `henpeck.frontend`, `henpeck.malformed`, `henpeck.chickenml.*` |
 | C embedding replay and native, CCAMR and Xtl proof providers | IMPLEMENTED | `henpeck.embedding`, `henpeck.extensions`, `henpeck_extension_*`, adapter CLI tests |
 | DSL canonicalization, typed CCLog trees and TeX policy metadata | IMPLEMENTED | `henpeck.generators`, `henpeck.generated_artifacts`, `henpeck.cc_log_model`, `henpeck.cli` |
-| Finite-state safety evidence replay and path checking | IMPLEMENTED | `henpeck.solvers` |
-| General CTL certificate checking and a mechanized CTL-to-HOL translation | NOT IMPLEMENTED | The replayable encoding covers finite `AG` safety |
+| Finite-state safety evidence, PDR invariants and traces, and replayed CTL verdicts for initial states | IMPLEMENTED | `henpeck.solvers`, `henpeck.algorithm.modelchecking` |
+| Mechanized CTL-to-HOL translation | NOT IMPLEMENTED | Finite CTL evidence has a separate checker; the HOL adapter covers finite `AG` safety |
+| Source tactic catalog, algorithm portfolio and C embedding registration | IMPLEMENTED | `henpeck.cli`, `henpeck.algorithm_cli`, `henpeck.algorithm_registry`, `henpeck.embedding` |
+| Checked cut in natural deduction and explicit sequent replay | IMPLEMENTED | `henpeck.algorithm.naturaldeduction`, `henpeck.algorithm.sequent` |
+| Ranked finite induction with bounded, incremental premise discharge | IMPLEMENTED | `henpeck.algorithm.induction` |
+| Equality explanations and bounded e-graph extraction and rewrite completion | IMPLEMENTED | `henpeck.algorithm.congruence`, `henpeck.algorithm.egraph`, `henpeck.algorithm.rewriting` |
+| Typed grammar aliases and exact-height CEGIS enumeration | IMPLEMENTED | `henpeck.algorithm.synthesis` |
+| Symbolic bounded paths and per-loop cutoff obligation replay | IMPLEMENTED | `henpeck.algorithm.symbolicexecution` |
 | Standard ML language coverage | PARTIAL | Executable ChickenML subset |
 | Workbook package locking and LSP integration | NOT IMPLEMENTED | Standalone CMake build and install are available |
 
@@ -58,16 +65,24 @@ Set `-DHENPECK_EXTENSIONS_XTL=ON` for the optional Xtl adapter and CLI
 tests. Use `-DBUILD_TESTING=OFF` in a separate build to check packaging; the
 installed ChickenML example is in the [CLI guide](../README.md#extending-source-proof-scripts).
 
-The Linux GCC 16.2.1 Debug build passed 21/21 CTests with Tree-sitter 0.26.9
-and CCAMR enabled. The separate Xtl-enabled build passed all seven targeted
-embedding, extension and adapter tests. The test-disabled build installed and
-ran the ChickenML example, and the installed C11 shared library passed
-`Tests/embedding.c`.
+The algorithm refinement passed 38/38 CTests in a clean Linux GCC 16.2.1
+Debug build with Tree-sitter 0.26.9 and CCAMR. The 14 miniature tests also
+passed. Installed C and C++ consumers exercised embedding, tactic
+registration and independent replay.
+
+Before the algorithm series, the Linux GCC 16.2.1 Debug build passed 21/21
+CTests with Tree-sitter 0.26.9 and CCAMR enabled. The separate Xtl-enabled
+build passed all seven targeted embedding, extension and adapter tests.
+The test-disabled build installed and ran the ChickenML example, and the
+installed C11 shared library passed `Tests/embedding.c`.
 
 HOL specialization adds no inference to the kernel: from `Γ ⊢ ∀x:A. P`
 and a well-typed argument `t:A`, the script emits `ForallElim` to obtain
 `Γ ⊢ P[t/x]` with capture-avoiding substitution. Normal checking and axiom
-policy still apply to all proof fragments. See the [foundation inventory](../README.md#foundations-and-guarantees)
+policy still apply to all proof fragments. Disjunction cases reuse the
+existing `OrElim` rule, merging the two checked branches under the original
+context; the [ChickenML manual](../ChickenML/README.md#native-proof-protocol)
+describes the branch selection and plan opcode. See the [foundation inventory](../README.md#foundations-and-guarantees)
 and [finite safety obligations](../Logics/README.md#replaying-a-finite-state-safety-result)
 for the trust boundaries. Proof formats `FST`, `FSP1`, `FSD1`, `FHI1` and
 the candidate-only `CHICKENML-PLAN/1` format retain their versions. Test

@@ -18,11 +18,13 @@ theory Logic : HOL {
     def twice(n:Nat):Nat = n+n;
     def always(n:Nat):Nat = 0;
     theorem expand : forall n:Nat, twice(n)=n+n proof { auto; }
-    theorem constdef : always(3)=0 proof { auto; }
+    theorem constdef : always(3)=0 proof { reflexivity; }
     theorem arith : forall x:Int, x<=3 -> x<=4 proof { intro x; intro h; linarith; }
     theorem bv : forall x:BV8, x*2=shl(x,1) proof { intro x; bv_decide; }
 })");
     CHECK(w.session().proofs().size()==10);
+    const auto& conversion=w.session().proofs().at("constdef").certificate;
+    CHECK(conversion.nodes.front().rule==lp::Rule::Convert);
     auto old=w.session().revision();
     bool rejected=false;
     try{w.load("theory Bad : HOL { sort Abandoned; theorem no : false proof { auto; } }");}
@@ -84,10 +86,36 @@ theory ImportedSpecialization : HOL {
 theory ConstructiveSpecialization : IHOL {
     import Constructive;
     theorem specialized : true -> true proof { exact id with (true); }
+    theorem swap : forall p:Bool, forall q:Bool, (p || q) -> (q || p)
+        proof { intro p; intro q; intro h; cases h as side, side;
+                right; exact side;
+                left; exact side; }
+    theorem retain : forall p:Bool, forall q:Bool, p -> (p || q) -> (q || p)
+        proof { intro p; intro q; intro p_h; intro disj; cases disj as l, r;
+                right; exact l;
+                right; exact p_h; }
+    theorem nested : forall p:Bool, forall q:Bool, forall r:Bool, ((p || q) || r) -> (p || (q || r))
+        proof { intro p; intro q; intro r; intro h; cases h as pq, r_h;
+                cases pq as p_h, q_h;
+                left; exact p_h;
+                right; left; exact q_h;
+                right; right; exact r_h; }
 }
 )");
     CHECK(intuitionistic.session().proofs().at("specialized").theorem.theory_identity()==
           intuitionistic.session().theory().identity());
+    const auto& swap=intuitionistic.session().proofs().at("swap");
+    const auto encoded_swap=lp::serialize(swap.certificate);
+    auto constructive=lp::check_serialized(swap.theory,encoded_swap,{{},false});
+    CHECK(constructive && constructive.theorem->judgment()==swap.certificate.claim);
+    CHECK(constructive.theorem->dependencies().empty());
+    CHECK(!lp::check_serialized(lp::Theory{},encoded_swap));
+    auto forged_swap=swap.certificate;
+    auto cases=std::find_if(forged_swap.nodes.begin(),forged_swap.nodes.end(),
+        [](const lp::ProofNode& node){return node.rule==lp::Rule::OrElim;});
+    CHECK(cases!=forged_swap.nodes.end());
+    std::swap(cases->premises[1],cases->premises[2]);
+    CHECK(!lp::Kernel().check(swap.theory,forged_swap));
 
     lp::Policy policy;
     policy.allowed_axioms.insert("premise");
@@ -97,6 +125,8 @@ theory AxiomaticSpecialization : HOL {
     axiom premise : forall x:Bool, x;
     theorem quantified : (forall x:Bool, x) proof { axiom premise; }
     theorem concrete : false proof { exact quantified with (false); }
+    theorem dependent_cases : (true || false) -> false
+        proof { intro h; cases h as ht, hf; exact quantified with (false); exact hf; }
 }
 )");
     const auto& dependent=axiomatic.session().proofs().at("concrete");
@@ -104,6 +134,10 @@ theory AxiomaticSpecialization : HOL {
     CHECK(dependent.theorem.dependencies()==policy.allowed_axioms);
     CHECK(lp::Kernel().check(axiomatic.session().theory(),dependent.certificate,policy));
     CHECK(!lp::Kernel().check(axiomatic.session().theory(),dependent.certificate));
+    const auto& dependent_cases=axiomatic.session().proofs().at("dependent_cases");
+    CHECK(dependent_cases.theorem.status()==lp::Status::AxiomDependent);
+    CHECK(dependent_cases.theorem.dependencies()==policy.allowed_axioms);
+    CHECK(!lp::Kernel().check(dependent_cases.theory,dependent_cases.certificate));
 
     auto language=LanguageParser(R"(
 language E {

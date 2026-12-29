@@ -4,6 +4,9 @@ using namespace henpeck::algorithms::sequent;
 static unsigned checks=0;
 #define CHECK(x) do{++checks;if(!(x)){std::cerr<<"failed: "<<#x<<" line "<<__LINE__<<"\n";return 1;}}while(false)
 template<class F>static bool rejects(F f){try{f();}catch(const fp::Error&){return true;}return false;}
+template<class F>static bool limited(F f){
+    try{f();}catch(const fp::Error& e){return e.status()==fp::Status::ResourceLimit;}return false;
+}
 int main(){
     fp::Theory ih(fp::Logic::IntuitionisticHOL);
     auto p=fp::Term::free("p",fp::Type::boolean()),q=fp::Term::free("q",fp::Type::boolean()),r=fp::Term::free("r",fp::Type::boolean());
@@ -42,10 +45,57 @@ int main(){
     fp::Theory hol;Options classical;classical.classical=true;
     auto em=Search(hol,{}, {},classical).prove({{},dis(p,neg(p))});
     CHECK(em.certificate&&fp::Kernel().check(hol,*em.certificate));
+    CHECK(rejects([&]{replay(hol,{{},dis(p,neg(p))},*em.derivation,fp::Policy{{},false});}));
+    CHECK(rejects([&]{replay(ih,{{},dis(p,neg(p))},*em.derivation);}));
     CHECK(!Search(hol,fp::Policy{{},false},{},classical).prove({{},dis(p,neg(p))}).certificate);
     CHECK(!Search(hol).prove({{},p}).certificate);
     fp::Limits low;low.steps=1;
     CHECK(Search(ih,{},low).prove(j).status==fp::Status::ResourceLimit);
+
+    // A hand-written cut reuses a proved lemma in both conjuncts.
+    auto lemma=imp(p,p);
+    auto pair=con(lemma,lemma);
+    fp::Judgment cut_goal{{},pair};
+    Derivation cut{{
+        {Rule::Initial,{{p},p},{},{},{}},
+        {Rule::ImpR,{{},lemma},{0},{},{}},
+        {Rule::Initial,{{lemma},lemma},{},{},{}},
+        {Rule::AndR,{{lemma},pair},{2,2},{},{}},
+        {Rule::Cut,cut_goal,{1,3},lemma,{}}
+    },4};
+    auto cut_proof=replay(ih,cut_goal,cut,fp::Policy{{},false});
+    CHECK(fp::Kernel().check(ih,cut_proof,fp::Policy{{},false}));
+    CHECK(cut_proof.claim==cut_goal&&cut_proof.nodes.back().rule==fp::Rule::ImpElim);
+    CHECK(fp::serialize(cut_proof)==fp::serialize(replay(ih,cut_goal,cut)));
+    auto bad_cut=cut;bad_cut.nodes[4].premises={3,1};
+    CHECK(rejects([&]{replay(ih,cut_goal,bad_cut);}));
+    bad_cut=cut;bad_cut.nodes[4].principal=q;
+    CHECK(rejects([&]{replay(ih,cut_goal,bad_cut);}));
+    bad_cut=cut;bad_cut.nodes[4].witness=n;
+    CHECK(rejects([&]{replay(ih,cut_goal,bad_cut);}));
+    bad_cut=cut;bad_cut.nodes[3].judgment.assumptions.insert(q);
+    CHECK(rejects([&]{replay(ih,cut_goal,bad_cut);}));
+    fp::Limits cut_nodes;cut_nodes.nodes=cut.nodes.size();
+    CHECK(limited([&]{replay(ih,cut_goal,cut,{},cut_nodes);}));
+    CHECK(limited([&]{replay(ih,cut_goal,cut,{},low);}));
+
+    // The instance is already present, so the witness would otherwise never
+    // reach the kernel. A vacuous binder must not hide an invalid term.
+    auto every_p=fp::Term::bind(fp::Op::Forall,ty,p);
+    fp::Judgment redundant{{p,every_p},p};
+    Derivation forall_left{{
+        {Rule::Initial,redundant,{},{},{}},
+        {Rule::ForallL,redundant,{0},every_p,n}
+    },1};
+    CHECK(fp::Kernel().check(ih,replay(ih,redundant,forall_left)));
+    auto local=fp::Elaborator(ih).push("witness",ty);
+    for(const auto& invalid:{fp::Term::bound(0,ty),fp::Term::constant("undeclared",ty),local,p}){
+        forall_left.nodes[1].witness=invalid;
+        CHECK(rejects([&]{replay(ih,redundant,forall_left);}));
+    }
+    Options bad_witness;bad_witness.witnesses={local};
+    CHECK(Search(ih,{},{},bad_witness).prove(redundant).status==fp::Status::Error);
+
     // Independent truth tables for small propositional formulae.
     auto eval=[&](auto&& self,const fp::Term& t,bool pv,bool qv)->bool{
         if(t==p)return pv;

@@ -257,19 +257,29 @@ public:
     CompletionResult run(const std::vector<fp::Certificate>& equations)const{
         CompletionResult out{CompletionResult::Status::Incomplete,{},{},0};
         fp::Budget budget(limits_);
+        std::vector<fp::Certificate> pending;
         try{
             for(const auto& eq:equations){
                 auto rule=Rule::orient(theory_,eq,context_,budget,policy_);
-                if(rule){fp::bounded(out.rules.size()<cap_.rules,"completion rule limit");out.rules.push_back(std::move(*rule));}
-                else out.unresolved.push_back(eq);
+                if(rule){
+                    fp::bounded(out.rules.size()<cap_.rules,"completion rule limit");
+                    out.rules.push_back(std::move(*rule));
+                }else{
+                    // Orientation already checked the certificate. An
+                    // identical fork needs neither a rule nor further work.
+                    auto equality=eq.claim.conclusion;
+                    while(equality.op()==fp::Op::Forall)equality=equality.args()[0];
+                    if(equality.args()[0]!=equality.args()[1])out.unresolved.push_back(eq);
+                }
             }
             // Recompute critical overlaps after adding new rules. Termination
             // of each rule follows from the reduction order, but bounded
             // saturation itself is not a trusted confluence theorem.
             for(std::size_t pass=0;pass<cap_.passes;++pass){
+                pending.clear();
                 Rewriter normal(theory_,context_,policy_,limits_);
                 for(const auto& r:out.rules)normal.add(r);
-                const auto old_count=out.rules.size();bool added=false;std::vector<fp::Certificate> pending;
+                const auto old_count=out.rules.size();bool added=false;
                 for(std::size_t i=0;i<old_count&&!added;++i)for(std::size_t j=0;j<old_count&&!added;++j){
                     const auto &outer=out.rules[i],&inner=out.rules[j];
                     std::set<fp::Term> used;
@@ -314,15 +324,15 @@ public:
                     }
                 }
                 if(!added){
-                    out.unresolved.insert(out.unresolved.end(),pending.begin(),pending.end());
-                    out.status=out.unresolved.empty()?CompletionResult::Status::Saturated:CompletionResult::Status::Incomplete;
-                    return out;
+                    if(out.unresolved.empty()&&pending.empty())out.status=CompletionResult::Status::Saturated;
+                    break;
                 }
             }
         }catch(const fp::Error& e){
             if(e.status()!=fp::Status::ResourceLimit)throw;
             out.status=CompletionResult::Status::ResourceLimit;
         }
+        out.unresolved.insert(out.unresolved.end(),std::make_move_iterator(pending.begin()),std::make_move_iterator(pending.end()));
         return out;
     }
 };

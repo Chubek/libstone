@@ -1,11 +1,13 @@
 #pragma once
 #include "Expression.hpp"
+#include "../Core/Disjunction.hpp"
 namespace henpeck {
 struct ScriptStep {
     Token operation;
     std::string argument;
     std::optional<Expr> expression;
     std::vector<Expr> specializations;
+    std::pair<std::string,std::string> case_names{};
 };
 
 class ProofScriptParser : protected ExpressionParser {
@@ -19,7 +21,7 @@ protected:
         while(!eat("}")){
             if(tok_.kind!=TokenKind::Name)fail("expected tactic");
             auto command=take();
-            ScriptStep step{command,{},{},{}};
+            ScriptStep step{command,{},{},{},{}};
             try {
                 if(command.text=="intro"){
                     if(tok_.kind==TokenKind::Name)step.argument=name();
@@ -36,6 +38,11 @@ protected:
                     }
                 }else if(command.text=="axiom")step.argument=name();
                 else if(command.text=="witness")step.expression=expression();
+                else if(command.text=="cases"){
+                    step.argument=name();
+                    expect("as");step.case_names.first=name();
+                    expect(",");step.case_names.second=name();
+                }
                 expect(";");
                 lp::bounded(steps.size()<budget_.limits().nodes,"tactic count limit");
                 steps.push_back(std::move(step));
@@ -118,6 +125,17 @@ class Script {
                 auto b=next({goal.assumptions,target.args()[1]},names);
                 return weaken(add({lp::Rule::AndIntro,{a,b}}),goal);
             }
+            if(op=="cases"){
+                auto local=names.find(step.argument);
+                lp::require(local!=names.end(),"cases requires a local hypothesis");
+                DisjunctionCases cases(goal,local->second,budget_);
+                auto left_names=names;
+                left_names.insert_or_assign(step.case_names.first,cases.hypothesis(true));
+                names.insert_or_assign(step.case_names.second,cases.hypothesis(false));
+                auto left=next(cases.branch(true,budget_),std::move(left_names));
+                auto right=next(cases.branch(false,budget_),std::move(names));
+                return cases.discharge(left,right,budget_,[&](lp::ProofNode node){return add(std::move(node));});
+            }
             if(op=="left"||op=="right"){
                 lp::require(target.op()==lp::Op::Or,"choice requires disjunction");
                 bool left=op=="left";
@@ -178,8 +196,12 @@ class Script {
                 return weaken(add({lp::Rule::Axiom,{},{},step.argument}),goal);
             }
             if(op=="reflexivity"){
-                lp::require(target.op()==lp::Op::Equal&&target.args()[0]==target.args()[1],"not a reflexive equality");
-                return weaken(add({lp::Rule::Refl,{}, {target.args()[0]}}),goal);
+                lp::require(target.op()==lp::Op::Equal,"not a reflexive equality");
+                const auto& sides=target.args();
+                if(sides[0]==sides[1])return weaken(add({lp::Rule::Refl,{}, {sides[0]}}),goal);
+                lp::require(lp::definitionally_equal(session_.theory(),sides[0],sides[1],budget_),
+                            "not a reflexive equality");
+                return weaken(add({lp::Rule::Convert,{},sides}),goal);
             }
             if(op=="assumption"){
                 lp::require(goal.assumptions.count(target)!=0,"goal is not an assumption");

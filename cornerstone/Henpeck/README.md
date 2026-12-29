@@ -89,6 +89,18 @@ theorem zero_reflexive : Nat(0)=Nat(0)
 proof { exact nat_reflexive with (Nat(0)); }
 ```
 
+For an assumed disjunction, `cases h as hp, hq;` opens the left and right
+branches in that order. Each branch gets its own hypothesis name:
+
+```
+theorem or_swap : forall p:Bool, forall q:Bool, p || q -> q || p
+proof { intro p; intro q; intro h; cases h as hp, hq; right; exact hp; left; exact hq; }
+```
+
+`reflexivity` also checks definitional equality, for example when one side
+unfolds to the other. See the [proof script reference](Frontend/README.md)
+for the rules and branch scoping.
+
 Supply modules in dependency order. A Workspace is a monotonic shared theory;
 imports validate the named preceding module, not module-local visibility.
 A failed source load preserves the previous snapshot and admitted theorems.
@@ -213,9 +225,14 @@ proof-producing tactics and a bounded portfolio. C++ consumers link
 available through `Henpeck::henpeck`.
 
 ```sh
+build/henpeck/henpeck algorithms
 build/henpeck/henpeck check cornerstone/Henpeck/Stdlib/Algorithms.hen
 ctest --test-dir build/henpeck -R henpeck.algorithm --output-on-failure
 ```
+
+`henpeck algorithms` lists the family headers, evidence types and named
+tactics. Families with structured evidence expose their checkers through
+the C++ SDK.
 
 ## Foundations and guarantees
 

@@ -12,6 +12,11 @@ def run(*args,ok=True):
     return p.stdout
 with tempfile.TemporaryDirectory() as tmp:
     t=Path(tmp)
+    catalog=run("algorithms")
+    assert "Tactics: sequent,sequent_classical\n" in catalog
+    assert "SDK: <Algorithms/Synthesis/Synthesis.hpp>\n" in catalog
+    assert "Portfolio tactic: algorithm_solve\n" in catalog
+    run("algorithms",root/"Stdlib/Algorithms.hen",ok=False)
     # Native frontend, export exact snapshots, independent replay.
     assert "checked 8 theorem(s)" in run("check","--out",t/"hol",root/"Stdlib/Logic.hen",root/"Stdlib/Arithmetic.hen")
     assert "CHECKED" in run("replay",t/"hol/identity.fst",t/"hol/identity.fsp")

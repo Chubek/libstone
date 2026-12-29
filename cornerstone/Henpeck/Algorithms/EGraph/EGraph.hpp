@@ -81,6 +81,7 @@ class EGraph {
     };
     struct ENode{Id witness;Key key;};
     using Index=std::map<Id,std::vector<ENode>>;
+    struct MatchLimit {};
     fp::Theory theory_;fp::Context context_;fp::Policy policy_;
     fp::Budget budget_;
     congruence::Closure closure_;
@@ -93,9 +94,9 @@ class EGraph {
         Index result;std::map<Key,Id> intern;
         const auto count=closure_.size();
         for(Id id=0;id<count;++id){
-            budget_.tick();auto term=closure_.term(id);
+            budget_.tick();const auto& term=closure_.term(id);
             std::vector<Id> children;
-            if(!fp::is_binder(term.op()))for(const auto& a:term.args())children.push_back(closure_.representative(closure_.add(a)));
+            for(auto child:closure_.children(id))children.push_back(closure_.representative(child));
             Key key{term.op(),term.type(),children.empty()?term.key():std::string{},std::move(children)};
             auto rep=closure_.representative(id);
             auto it=intern.find(key);
@@ -131,18 +132,17 @@ class EGraph {
                 std::vector<Env> next;
                 for(const auto& e:current){
                     auto nested=matches(pattern.args()[i],n.key.children[i],idx,parameters,e,depth+1);
-                    fp::bounded(next.size()<=cap_.matches&&nested.size()<=cap_.matches-next.size(),"e-matching partial states limit");
+                    if(nested.size()>cap_.matches-next.size())throw MatchLimit{};
                     next.insert(next.end(),std::make_move_iterator(nested.begin()),std::make_move_iterator(nested.end()));
                 }
                 current=std::move(next);if(current.empty())break;
             }
-            fp::bounded(out.size()<=cap_.matches&&current.size()<=cap_.matches-out.size(),"e-matching states limit");
+            if(current.size()>cap_.matches-out.size())throw MatchLimit{};
             out.insert(out.end(),std::make_move_iterator(current.begin()),std::make_move_iterator(current.end()));
         }
         return out;
     }
-    // Estimate insertion cost *before* mutation. A missing subterm may count
-    // duplicates conservatively; the cap protects against expansive rules.
+    // Count distinct missing witnesses before mutation.
     std::size_t new_nodes(const fp::Term& a,const fp::Term& b){
         std::set<fp::Term> known;
         std::size_t n=0;
@@ -216,6 +216,8 @@ public:
                 }
             }
             return report(SaturationStatus::RoundLimit);
+        }catch(const MatchLimit&){
+            return report(SaturationStatus::MatchLimit);
         }catch(const fp::Error& e){
             if(e.status()!=fp::Status::ResourceLimit)throw;
             return report(SaturationStatus::ResourceLimit);
@@ -226,35 +228,46 @@ public:
         auto idx=index();auto target=closure_.representative(root);
         struct Value{fp::Term term;std::uint64_t cost;};
         std::map<Id,Value> cheapest;
+        std::map<Id,std::uint64_t> weights;
+        for(const auto& item:idx)for(const auto& node:item.second){
+            budget_.tick();
+            auto cost=local_cost(closure_.term(node.witness));
+            fp::require(cost>0,"e-graph costs must be positive");
+            weights.emplace(node.witness,cost);
+        }
         // Positive local costs make a minimum finite solution acyclic in
         // class dependencies even in the presence of recursive e-classes.
         for(std::size_t pass=0;pass<=idx.size();++pass){
             bool changed=false;
             for(const auto& [ec,nodes]:idx)for(const auto& node:nodes){
                 budget_.tick();
-                auto witness=closure_.term(node.witness);
-                auto cost=local_cost(witness);
-                fp::require(cost>0,"e-graph costs must be positive");
+                const auto& witness=closure_.term(node.witness);
+                auto cost=weights.at(node.witness);
                 std::vector<fp::Term> children;bool ready=true;
                 for(auto child:node.key.children){
-                    auto i=cheapest.find(child);if(i==cheapest.end()){ready=false;break;}
-                    fp::bounded(i->second.cost<=std::numeric_limits<std::uint64_t>::max()-cost,"e-graph extraction cost overflow");
+                    auto i=cheapest.find(child);
+                    // An overflowing candidate cannot beat any representable total.
+                    if(i==cheapest.end()||i->second.cost>std::numeric_limits<std::uint64_t>::max()-cost){
+                        ready=false;break;
+                    }
                     cost+=i->second.cost;children.push_back(i->second.term);
                 }
                 if(!ready)continue;
-                auto term=node.key.children.empty()?witness:fp::rebuild(witness,std::move(children));
                 auto i=cheapest.find(ec);
-                if(i==cheapest.end()||cost<i->second.cost||(cost==i->second.cost&&term<i->second.term)){
+                if(i!=cheapest.end()&&cost>i->second.cost)continue;
+                auto term=node.key.children.empty()?witness:fp::rebuild(witness,std::move(children));
+                if(i==cheapest.end()||cost<i->second.cost||term<i->second.term){
                     cheapest.insert_or_assign(ec,Value{term,cost});changed=true;
                 }
             }
             if(!changed)break;
             if(pass==idx.size())throw fp::Error("e-graph extraction did not settle",fp::Status::ResourceLimit);
         }
-        auto best=cheapest.at(target);
-        auto chosen=add(best.term);auto evidence=closure_.explain(root,chosen);
+        auto best=cheapest.find(target);
+        fp::bounded(best!=cheapest.end(),"e-graph extraction cost overflow");
+        auto evidence=closure_.explain_without_inserting(root,best->second.term);
         fp::require(bool(evidence),"extracted expression lacks equality witness");
-        return {std::move(best.term),best.cost,std::move(*evidence)};
+        return {best->second.term,best->second.cost,std::move(*evidence)};
     }
 };
 

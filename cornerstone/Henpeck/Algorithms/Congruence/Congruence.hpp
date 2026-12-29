@@ -10,10 +10,21 @@ using Id = std::size_t;
 // The search arena contains candidate inference nodes, never theorem handles.
 // A result is compacted and independently replayed in the original theory.
 class ProofArena {
+    friend class Closure;
     const fp::Theory& theory_;
     fp::Budget& budget_;
     fp::Policy policy_;
     std::vector<fp::ProofNode> nodes_;
+    // Explanation nodes are temporary; the compacted certificate owns its DAG.
+    class Scratch {
+        std::vector<fp::ProofNode>& nodes_;
+        std::size_t start_;
+    public:
+        explicit Scratch(ProofArena& arena):nodes_(arena.nodes_),start_(nodes_.size()){}
+        Scratch(const Scratch&)=delete;
+        Scratch& operator=(const Scratch&)=delete;
+        ~Scratch(){while(nodes_.size()>start_)nodes_.pop_back();}
+    };
 public:
     ProofArena(const fp::Theory& theory, fp::Budget& budget, fp::Policy policy={})
         : theory_(theory),budget_(budget),policy_(std::move(policy)) {}
@@ -130,6 +141,41 @@ class Closure {
         for(auto p:nodes_[v].uses){budget_.tick();dirty_.insert(p);nodes_[u].uses.insert(p);}
         nodes_[v].uses.clear();++unions_;return true;
     }
+    struct Witness {Id id;std::optional<fp::ProofId> proof;};
+    using Witnesses=std::map<fp::Term,Witness>;
+
+    fp::ProofId connect(Id from,const Witness& witness){
+        if(witness.proof&&from==witness.id)return *witness.proof;
+        auto p=path(from,witness.id);
+        return witness.proof?proofs_.add({fp::Rule::Trans,{p,*witness.proof}}):p;
+    }
+
+    // With signatures rebuilt, prove witness = target from the bottom up.
+    // An exact witness needs no extra proof until used as a premise.
+    std::optional<Witness> reconstruct(const fp::Term& target,Witnesses& memo,std::size_t depth){
+        budget_.tick();budget_.depth(depth);
+        auto cached=memo.find(target);
+        if(cached!=memo.end())return cached->second;
+        auto exact=ids_.find(target);
+        if(exact!=ids_.end())return Witness{exact->second,{}};
+        if(target.args().empty()||fp::is_binder(target.op()))return {};
+        Signature key{target.op(),target.type(),{}};
+        std::vector<Witness> children;
+        for(const auto& child:target.args()){
+            auto witness=reconstruct(child,memo,depth+1);
+            if(!witness)return {};
+            key.children.push_back(find(witness->id));
+            children.push_back(*witness);
+        }
+        auto bucket=buckets_.find(key);
+        if(bucket==buckets_.end())return {};
+        auto id=*bucket->second.begin();
+        std::vector<fp::ProofId> premises;
+        for(std::size_t i=0;i<children.size();++i)
+            premises.push_back(connect(nodes_[id].children[i],children[i]));
+        auto proof=proofs_.add({fp::Rule::Congruence,std::move(premises),{nodes_[id].term,target}});
+        return memo.emplace(target,Witness{id,proof}).first->second;
+    }
 public:
     struct Stats {std::size_t terms,unions,signatures,steps;};
     explicit Closure(fp::Theory theory,fp::Context context={},fp::Policy policy={},fp::Limits limits={})
@@ -144,6 +190,7 @@ public:
     Closure(const Closure&)=delete;Closure& operator=(const Closure&)=delete;
     Id add(const fp::Term& t){theory_.validate(t,budget_);return insert(t);}
     const fp::Term& term(Id id)const{return nodes_.at(id).term;}
+    const std::vector<Id>& children(Id id)const{return nodes_.at(id).children;}
     std::size_t size()const{return nodes_.size();}
     bool contains(const fp::Term& t)const{return ids_.count(t)!=0;}
     Id representative(Id id){return find(id);}
@@ -185,7 +232,18 @@ public:
     }
     std::optional<fp::Certificate> explain(Id a,Id b){
         if(!equivalent(a,b))return {};
+        ProofArena::Scratch scratch(proofs_);
         auto p=path(a,b);return proofs_.finish(p,{context_,fp::equal(nodes_[a].term,nodes_[b].term)});
+    }
+    std::optional<fp::Certificate> explain_without_inserting(Id from,const fp::Term& target){
+        theory_.validate(target,budget_);
+        rebuild();
+        auto source=find(from);
+        ProofArena::Scratch scratch(proofs_);
+        Witnesses memo;
+        auto witness=reconstruct(target,memo,1);
+        if(!witness||source!=find(witness->id))return {};
+        return proofs_.finish(connect(from,*witness),{context_,fp::equal(nodes_[from].term,target)});
     }
     std::optional<fp::Certificate> explain(const fp::Term& a,const fp::Term& b){
         auto l=add(a),r=add(b);return explain(l,r);

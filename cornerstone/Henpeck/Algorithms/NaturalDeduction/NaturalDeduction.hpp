@@ -43,8 +43,9 @@ public:
     // assumptions, theory identity, side conditions and axiom policy are
     // all reconstructed by the existing LibProof LCF checker.
     fp::ProofId derive(fp::ProofNode node,fp::Judgment claim){
-        for(auto p:node.premises)(void)judgment(p);
         fp::bounded(nodes_.size()<limits_.nodes,"natural deduction node limit");
+        check_cost(node.premises.size());
+        for(auto p:node.premises)(void)judgment(p);
         auto root=nodes_.size();nodes_.push_back(std::move(node));
         try{
             auto cert=compact(root,claim);validate(cert);
@@ -88,6 +89,20 @@ public:
         fp::require(f.conclusion.op()==fp::Op::Imp,"implication expected");
         return derive({fp::Rule::ImpElim,{function,arg}},
             {fp::merge(std::move(f.assumptions),a.assumptions),f.conclusion.args()[1]});
+    }
+    // Replace a branch assumption by a checked proof of that proposition.
+    fp::ProofId cut(fp::ProofId proof,fp::ProofId branch){
+        const auto& lemma=judgment(proof);
+        fp::require(judgment(branch).assumptions.count(lemma.conclusion),"cut formula missing from branch");
+        fp::bounded(limits_.nodes-nodes_.size()>=2,"natural deduction cut node limit");
+        const auto implication=imp_intro(branch,lemma.conclusion);
+        try{
+            return imp_elim(implication,proof);
+        }catch(...){
+            judgments_.erase(implication);
+            nodes_.pop_back();
+            throw;
+        }
     }
     fp::ProofId and_intro(fp::ProofId l,fp::ProofId r){
         auto a=judgment(l),b=judgment(r);

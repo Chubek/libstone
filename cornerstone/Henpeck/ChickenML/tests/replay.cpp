@@ -74,9 +74,31 @@ int main(int argc,char** argv){
     assert(!chicken::replay(theory, finite, prefix+"finite\n", constructive));
     assert(chicken::replay(theory, finite, prefix+"first\nfinite\nauto\n", constructive));
 
+    const proof::Theory ihol(proof::Logic::IntuitionisticHOL);
+    const auto disjunction = proof::disjunction(p,q);
+    const auto reverse = proof::disjunction(q,p);
+    const proof::Judgment swap{{disjunction},reverse};
+    const std::string swap_plan = "cases\nthenAll\nright\nassumption\nthenAll\nleft\nassumption\n";
+    auto swapped=chicken::replay(ihol,swap,prefix+swap_plan,constructive);
+    assert(swapped && swapped->claim == swap);
+    auto checked_swap=proof::check_serialized(ihol,proof::serialize(*swapped),constructive);
+    assert(checked_swap && checked_swap.theorem->judgment() == swap);
+    assert(!proof::Kernel().check(theory,*swapped));
+    assert(!chicken::replay(ihol,{{p},reverse},prefix+swap_plan,constructive));
+    assert(!chicken::replay(ihol,swap,prefix+"cases\nthenAll\nright\nassumption\nnoop\n",constructive));
+    assert(chicken::replay(ihol,swap,prefix+"first\ncases\nthenAll\nright\nassumption\nnoop\n"+swap_plan,
+                           constructive));
+    const proof::Judgment retain{{p,disjunction},p};
+    assert(chicken::replay(ihol,retain,prefix+"cases\nassumption\nassumption\n",constructive));
+    proof::Limits few_nodes;
+    few_nodes.nodes = 7; // Both branch plans fit; their combined proof does not.
+    rejects(proof::Status::ResourceLimit, [&] {
+        chicken::replay(ihol,swap,prefix+swap_plan,constructive,few_nodes);
+    });
+
     for (const auto* invalid : {"", "auto", "repeat 257\nauto\n", "repeat 01\nauto\n", "repeat +1\nauto\n",
                                 "repeat 9999999999999999999999999999\nauto\n", "thenAll\nintro\n", "unknown\n",
-                                "auto\nnoop\n", "auto\r\n", "FSP1;"}) {
+                                "cases\nnoop\n", "cases 0\nnoop\nnoop\n", "auto\nnoop\n", "auto\r\n", "FSP1;"}) {
         rejects(proof::Status::Error, [&] { chicken::decode_plan(prefix+invalid); });
     }
     rejects(proof::Status::Error, [&] { chicken::decode_plan("CHICKENML-PLAN/2\nauto\n"); });

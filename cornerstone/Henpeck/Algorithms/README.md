@@ -39,8 +39,15 @@ The CLI and C workspace host register these additional named tactics:
 They coexist with the original `auto`, `solve`, `smt`, etc.
 
 ```sh
+build/henpeck/henpeck algorithms
 build/henpeck/henpeck check cornerstone/Henpeck/Stdlib/Algorithms.hen
 ```
+
+The catalog lists each family's C++ header, expected evidence and source
+tactic names where applicable. Structured algorithms without a source tactic
+are still listed with their C++ entry point.
+If `algorithm_solve` runs out of budget without a proof or counterexample,
+the tactic reports a resource limit.
 
 `sequent_classical` remains subject to classical foundation and
 policy permission. `resolution` accepts its documented closed clausal
@@ -71,8 +78,8 @@ Registration is transactional, rejecting duplicate names.
 
 Each family has `test.cpp`. CMake discovers them as standalone
 `henpeck.algorithm.*` tests. The integrated registry and CLI tests
-also exercise the 11 individual proof-producing tactics against the
-same source fixture and replay the full theorem certificates.
+also exercise the 11 individual proof-producing tactics and the portfolio
+against the same source fixture and replay the full theorem certificates.
 
 ```sh
 cmake -S cornerstone/Henpeck -B build/hen-algorithms

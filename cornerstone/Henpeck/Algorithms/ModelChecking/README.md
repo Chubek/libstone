@@ -24,7 +24,7 @@ Init, following frames overapproximate reachable safe states. The algorithm:
    This stronger form of relative induction is sound, though potentially
    weaker than a SAT solver's inductiveness generalization.
 5. Applies the cube's blocking clause across all preceding noninitial frames,
-   extends the frontier, and pushes clauses when relative-induction tests
+   extends the frontier, and propagates clauses when relative-induction tests
    succeed. Equal adjacent frames produce an inductive invariant.
 
 Queries enumerate explicit predecessor edges, not abstract SAT formulas.
@@ -40,38 +40,111 @@ auto r = pdr(graph, safe);
 auto verdict = check(graph, safe, r.evidence);
 ```
 
-The independent `check` function validates initial inclusion,
-transition closure, and property inclusion for invariant evidence, or
-every transition and the endpoints of counterexample evidence. It does
-not trust search frames or counters. Checked finite evidence is not
-itself a native HOL theorem. `prove_invariant(graph,safe,evidence)`
-reconstructs the exact three existing Henpeck HOL bitvector-state
-obligations and uses Firestone kernel replay to obtain certificates.
-Its proof search may exhaust resources even when direct finite evidence
-has already been checked.
+The independent `check(graph, safe, evidence, limits)` replays either
+`Init ⊆ I`, `post(I) ⊆ I`, and `I ⊆ Safe` for a submitted invariant `I`,
+or a concrete path that starts in `Init`, follows a graph edge at each step,
+and ends outside `Safe`. The three invariant conditions imply safety by
+induction on path length. Any valid path with an unsafe endpoint is a
+counterexample. Replay does not depend on search frames or statistics.
+
+`prove_invariant(graph, safe, evidence, limits)` replays the finite evidence
+and encodes the same invariant in the three existing Classical HOL
+bitvector-state judgments. It tries bounded kernel finite reflection for
+each judgment, with existing bit-blast/RUP generation and kernel replay as
+a fallback. Encoding, reflection, generation, and kernel replay draw from
+the same metered step budget. Each finite-reflection attempt gets half the
+remaining steps so it can leave room for the fallback. The bridge may return
+`ResourceLimit` even when direct finite evidence replays successfully. Use
+`logics::check_safety` to reconstruct the judgments and independently replay
+the returned certificates against the caller's graph and safe set. The
+judgments establish the enumerated safety obligations, not a CTL embedding.
 
 ## CTL evidence
 
 `certify_ctl(graph, formula, limits)` produces postorder CTL truth-set
 rows with all least/greatest Kleene fixpoint derivations. The supported
-operators are exactly the existing Henpeck `CTL` constructors (including
-strong EU/AU). `check_ctl` validates every row using supplied graph,
-labels, formula and exact fixpoint steps starting from top/bottom.
-This intentionally rejects arbitrary self-consistent endpoints: e.g.,
-a smaller fixed point is not sufficient evidence for EG. The producer
-also invokes the replay checker before returning a Checked status.
+operators are exactly the existing Henpeck `CTL` constructors. `check_ctl`
+replays the truth sets against the supplied graph, labels, and formula.
+Its `Checked` means the computed sets are correct. To check a property at the
+model's initial states, use `check_ctl_initial`: it replays the same rows,
+then returns `Checked` if every initial state satisfies the formula or
+`Counterexample` with the least failing initial state. That state is a
+witness to property failure; the result does not contain a path or lasso.
+
+```cpp
+auto formula = CTL::unary(CTL::Kind::AG, CTL::truth());
+auto evidence = certify_ctl(graph, formula);
+auto result = check_ctl_initial(graph, formula, evidence);
+```
+
+Rows are ordered left-to-right in formula postorder. Atoms use their exact
+graph label sets; `true` is the state universe `S`; Boolean operators are
+complement in `S`, intersection, and union. `EX` uses `PreE(X)`, the states
+with some successor in `X`; `AX` uses `PreA(X)`, the states with all successors
+in `X`. For the table, `Pre` is `PreE` or `PreA` according to the operator's
+first letter, and `A` and `B` are the operand sets.
+
+| Operator | Step `F(X)` | Extremum / first set |
+|---|---|---|
+| `EF`, `AF` | `A ∪ Pre(X)` | Least / `∅` |
+| `EG`, `AG` | `A ∩ Pre(X)` | Greatest / `S` |
+| `EU`, `AU` (strong until) | `B ∪ (A ∩ Pre(X))` | Least / `∅` |
+
+Every step is monotone on the finite powerset of `S`. Starting at the
+indicated bound gives at most `|S|` strict changes before stabilization.
+By monotonicity every iterate stays below any fixed point for the least
+case, or above any fixed point for the greatest case. Checking every
+transition and the final equality therefore identifies the required
+extremum, even when other fixed points exist. Structural induction over
+formula postorder then gives the full truth set of the root. The producer
+also checks the rows before returning them.
+
+Finite evidence is an in-memory C++ value with no serialized theorem
+status or wire format. Row and path checks are deterministic for the
+supplied inputs. A receipt can replay on a different model only insofar as
+it still proves the obligations there; e.g., changing the initial set
+doesn't affect CTL truth sets, but can change the initial-state verdict.
+For finite replay the trusted code is these replay rules, the existing
+`Kripke` representation and validator, and the C++ runtime. The HOL
+certificate claim additionally depends on the state/edge encoding and
+Firestone's existing Classical HOL kernel, including its reflection
+rules. Search statistics and proof-generation heuristics play no role in
+replay.
 
 ## Bounds
 
-Finite explicit states only, binary cubes over valid identifiers, not
-symbolic unbounded-state SAT-based PDR, liveness-to-safety reduction,
-fairness, or SMT-based arithmetic PDR. All graph scans, frame storage,
-cube counts, trace depth, CTL proof cells and iteration effort are bounded
-by Firestone limits; ResourceLimit/Unknown never assert safety. No trusted
-Firestone rules changed.
+The supported model is explicitly enumerated and total, with all paths
+interpreted without fairness assumptions. Symbolic unbounded-state PDR,
+arithmetic PDR, and general CTL-to-HOL translation are unsupported.
+`steps` meters graph scans and replay effort; PDR search and replay share
+this limit, as do CTL generation and replay. `check_ctl_initial` charges its
+initial-state scan to the replay budget. `depth` bounds PDR frame/obligation
+depth and CTL formula nesting. `nodes` caps graph states and separately caps
+PDR reverse-edge entries, frame storage, clauses and trace length. CTL
+accounts one cell per row and stored fixpoint iterate, plus one per state
+identifier in those sets, against `nodes`. These are logical limits for
+in-memory inputs; `bytes` is not a total C++ heap cap. Errors and limits
+carry no definitive verdict.
 
-Tests: `g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -I../../firestone Algorithms/ModelChecking/test.cpp -o /tmp/model-pdr-test`
-from the Henpeck directory. Includes independent reachability differential
-testing of 300 seeded nondeterministic systems, CTL comparisons, corrupted
-traces, forged invariants, invalid graphs, resource exhaustion, concrete
-cube generalization/propagation, and HOL certificate replay.
+| Feature | Status |
+|---|---|
+| Explicit-state PDR with replayed invariants and concrete paths | IMPLEMENTED |
+| CTL truth-set and initial-state replay | IMPLEMENTED |
+| Finite HOL safety certificate generation and replay | IMPLEMENTED |
+| Fair CTL, general CTL-to-HOL translation, serialized finite evidence | NOT IMPLEMENTED |
+
+Reproduce the local tests from the repository root:
+
+```sh
+build=$(mktemp -d /tmp/opencode/henpeck-modelchecking.XXXXXX)
+cmake -S cornerstone/Henpeck -B "$build" -DCMAKE_BUILD_TYPE=Debug
+cmake --build "$build" --target hp_algorithm_modelchecking hp_test_solvers --parallel 2
+ctest --test-dir "$build" --output-on-failure -V -R '^henpeck\.(algorithm\.modelchecking|solvers)$'
+```
+
+GCC 16.2.1 passed both suites (1,281 model-checking assertions and 749 solver
+assertions). Coverage includes 300 seeded nondeterministic graphs compared
+against worklist reachability and the existing CTL evaluator, corrupted
+and stale evidence, strong until over a branching cycle, exhausted limits,
+and finite/bit-blast HOL certificate replay. These tests are regression
+coverage, not a mechanized proof of the implementation.

@@ -3,7 +3,7 @@
 namespace henpeck::algorithms::synthesis {
 // Legacy grouped SyGuS grammar excerpt, not a complete SMT-LIB or SyGuS
 // command parser. The first nonterminal is the start. Productions are
-// leaf inputs/literals or operator applications to named nonterminals.
+// leaf inputs/literals, nonterminal references, or operator applications.
 // Input declarations and the semantic specification come from Query.
 class GrammarReader {
     std::string_view text_;
@@ -38,7 +38,9 @@ class GrammarReader {
     std::size_t width(){
         auto x=atom();p::require(digits(x)&&x.size()<=4,"invalid bitvector width");
         auto n=std::stoul(x);
-        p::require(n>0&&n<=4096,"bitvector width out of range");return n;
+        p::require(n>0&&n<=4096,"bitvector width out of range");
+        p::bounded(n<=b_.limits().bits,"bitvector width budget");
+        return n;
     }
     p::Type type(){
         if(take('(')){
@@ -51,21 +53,51 @@ class GrammarReader {
         if(t=="Nat")return p::Type::natural(); // Henpeck extension
         throw p::Error("unsupported grammar sort");
     }
-    p::Term literal(const std::string& x,const p::Type& type){
-        for(const auto& v:inputs_)if(v.symbol()==x){
-            p::require(v.type()==type,"input terminal sort mismatch");return v;
-        }
-        if(x=="true"||x=="false"){p::require(type==p::Type::boolean(),"boolean terminal sort mismatch");return p::Term::truth(x=="true");}
+    p::Term integer(const std::string& x,const p::Type& type){
         auto k=type.kind();
-        p::require(k==p::Sort::Int||k==p::Sort::Nat,"expected declared input or scalar literal");
+        p::require(k==p::Sort::Int||k==p::Sort::Nat,"integer terminal sort mismatch");
         auto body=std::string_view(x);
         bool negative=body.front()=='-';if(negative)body.remove_prefix(1);
         p::require(digits(body)&&!(body.size()>1&&body.front()=='0')&&!(negative&&body=="0"),"invalid integer terminal");
         p::bounded(body.size()<=1235&&body.size()<=b_.limits().bits+1,"integer literal budget");
         return p::Term::number(p::checked_integer(p::Integer(x),b_),type);
     }
+    p::Term radix_literal(std::string_view x,const p::Type& type){
+        const std::size_t bits_per_digit=x[1]=='b'?1:4;
+        auto body=x.substr(2);
+        p::require(type.kind()==p::Sort::BitVector&&body.size()*bits_per_digit==type.width(),
+                   "bitvector terminal sort or width mismatch");
+        p::Integer value(0);
+        for(char c:body){
+            b_.tick();
+            auto digit=std::string_view("0123456789abcdef").find(c);
+            if(c>='A'&&c<='F')digit=static_cast<std::size_t>(c-'A'+10);
+            p::require(digit<(std::size_t(1)<<bits_per_digit),"invalid bitvector terminal digit");
+            value=(value<<bits_per_digit)+p::Integer(static_cast<std::int64_t>(digit));
+        }
+        return p::Term::number(value,type);
+    }
+    Production leaf_or_reference(std::string x,const p::Type& type){
+        for(const auto& v:inputs_){
+            b_.tick();
+            if(v.symbol()!=x)continue;
+            p::require(v.type()==type,"input terminal sort mismatch");
+            return Production::leaf(v);
+        }
+        if(x=="true"||x=="false"){
+            p::require(type==p::Type::boolean(),"boolean terminal sort mismatch");
+            return Production::leaf(p::Term::truth(x=="true"));
+        }
+        auto token=std::string_view(x);
+        if(token.substr(0,2)=="#b"||token.substr(0,2)=="#x")
+            return Production::leaf(radix_literal(token,type));
+        if(digits(token)||(token.front()=='-'&&digits(token.substr(1))))
+            return Production::leaf(integer(x,type));
+        p::check_name(x);
+        return Production::reference(std::move(x));
+    }
     Production production(const p::Type& type){
-        if(!take('('))return Production::leaf(literal(atom(),type));
+        if(!take('('))return leaf_or_reference(atom(),type);
         auto op=atom();
         if(op=="_"){
             auto token=atom();
@@ -78,7 +110,16 @@ class GrammarReader {
         }
         std::vector<std::string> children;
         while(!take(')')){p::require(children.size()<2,"unsupported production arity");children.push_back(atom());}
-        if(op=="-"){p::require(type.kind()==p::Sort::Int,"integer minus result sort");return Production::operation(children.size()==1?p::Op::Neg:p::Op::Sub,std::move(children));}
+        if(op=="-"){
+            p::require(type.kind()==p::Sort::Int,"integer minus result sort");
+            p::require(!children.empty(),"missing minus operand");
+            if(children.size()==1&&digits(children.front())){
+                const auto& operand=children.front();
+                return Production::leaf(integer(operand=="0"?operand:"-"+operand,type));
+            }
+            const auto operation=children.size()==1?p::Op::Neg:p::Op::Sub;
+            return Production::operation(operation,std::move(children));
+        }
         static const std::map<std::string,p::Op> ops{{"+",p::Op::Add},{"*",p::Op::Mul},{"succ",p::Op::Succ},
             {"not",p::Op::Not},{"and",p::Op::And},{"or",p::Op::Or},{"=>",p::Op::Imp},{"=",p::Op::Equal},{"<",p::Op::Lt},{"<=",p::Op::Le},
             {"bvnot",p::Op::BvNot},{"bvand",p::Op::BvAnd},{"bvor",p::Op::BvOr},{"bvxor",p::Op::BvXor},{"bvadd",p::Op::Add},{"bvsub",p::Op::Sub},
@@ -96,12 +137,15 @@ class GrammarReader {
     }
 public:
     GrammarReader(std::string_view text,const std::vector<p::Term>& inputs,p::Limits limits)
-        :text_(text),b_(limits),inputs_(inputs){p::bounded(text.size()<=limits.bytes,"grammar byte limit");}
+        :text_(text),b_(limits),inputs_(inputs){
+        p::bounded(text.size()<=limits.bytes,"grammar byte limit");
+        p::bounded(inputs.size()<=64,"synthesis input limit");
+    }
     Grammar parse(){
         Grammar g;expect('(');
         std::size_t prod=0;
         while(!take(')')){
-            p::bounded(g.nonterminals.size()<128,"grammar NT limit");expect('(');
+            p::bounded(g.nonterminals.size()<std::min<std::size_t>(128,b_.limits().nodes),"grammar NT limit");expect('(');
             auto n=atom();p::check_name(n);
             auto ty=type();expect('(');std::vector<Production> rules;
             while(!take(')')){

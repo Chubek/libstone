@@ -43,6 +43,7 @@ void help(){
     std::cout << "henpeck check [--intuitionistic] [--allow-axiom NAME] [--out NEW-DIRECTORY] FILE...\n"
                  "  check extensions: --native-plugin NAME SO | --ccamr NAME LUA | --xtl NAME XTL\n"
                  "                    --chicken NAME RUNTIME PARSER SOURCE | --chicken-plan NAME FILE\n"
+                 "henpeck algorithms\n"
                  "henpeck replay [--details] [--no-classical] [--allow-axiom NAME] THEORY.fst PROOF.fsp\n"
                  "henpeck dependent [--out NEW-DIRECTORY] FILE.hdt\n"
                  "henpeck dtt PROOF.fsd|PROOF.fhi\n"
@@ -81,6 +82,16 @@ int main(int argc,char** argv){
             else if(arg=="--"){while(++i<argc)files.emplace_back(argv[i]);break;}
             else if(!arg.empty()&&arg[0]=='-')throw std::runtime_error("unknown or incomplete option "+arg);
             else files.push_back(arg);
+        }
+        if(command=="algorithms"&&files.empty()){
+            for(const auto& family:henpeck::algorithms::families()){
+                std::cout<<family.name<<"\n"
+                         <<"  SDK: <Algorithms/"<<family.header<<">\n"
+                         <<"  Evidence: "<<family.evidence<<"\n";
+                if(*family.tactics)std::cout<<"  Tactics: "<<family.tactics<<"\n";
+            }
+            std::cout<<"Portfolio tactic: algorithm_solve\n";
+            return 0;
         }
         if(command=="check"){
             if(files.empty())throw std::runtime_error("no source modules");

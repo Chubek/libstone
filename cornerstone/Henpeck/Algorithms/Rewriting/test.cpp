@@ -68,5 +68,20 @@ int main(){
     bool rejected=false;try{rw::Rule::orient(theory,bad,completion_context,budget);}catch(const fp::Error&){rejected=true;}CHECK(rejected);
     auto limited=rw::Completion(theory,completion_context,{}, {},{1,2,1}).run(equations);
     CHECK(limited.status==rw::CompletionResult::Status::ResourceLimit);
+    auto reflexive=schema(F(x),F(x));
+    auto assume=[&](const fp::Term& e){return fp::certificate(theory,{{fp::Rule::Assume,{}, {e}}},0,{{e},e});};
+    auto trivial=rw::Completion(theory,{reflexive}).run({assume(reflexive)});
+    CHECK(trivial.status==rw::CompletionResult::Status::Saturated&&trivial.rules.empty()&&trivial.unresolved.empty());
+    // A nonorientable fork encountered before another pair adds a rule must
+    // still be available as checked evidence when the pass limit is reached.
+    auto fork_root=H(add(x,y));
+    auto fork1=fp::Term::bind(fp::Op::Forall,ty,schema(fork_root,add(x,y)));
+    auto fork2=fp::Term::bind(fp::Op::Forall,ty,schema(fork_root,add(y,x)));
+    fp::Context forks{fork1,fork2,e1,e2};
+    auto partial=rw::Completion(theory,forks,{}, {},{1,64,1024}).run({assume(fork1),assume(fork2),assume(e1),assume(e2)});
+    CHECK(partial.status==rw::CompletionResult::Status::Incomplete&&partial.rules.size()==5);
+    CHECK(!partial.unresolved.empty());
+    for(const auto& pending:partial.unresolved)
+        CHECK(pending.claim.assumptions==forks&&fp::Kernel().check(theory,pending));
     std::cout<<"checked quantified matching, contextual rewriting and critical-pair completion passed\n";
 }

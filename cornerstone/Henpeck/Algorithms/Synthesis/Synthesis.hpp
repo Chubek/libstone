@@ -7,8 +7,8 @@
 namespace henpeck::algorithms::synthesis {
 namespace p=Firestone::proof;
 
-// SyGuS-style typed nonterminals. A production is either a leaf terminal
-// (literal or declared input) or an operator with nonterminal children.
+// SyGuS-style typed nonterminals. A production is a leaf terminal
+// (literal or declared input), an operator, or a reference to a nonterminal.
 // Grammar membership is reconstructed from the candidate itself, not from
 // a search trace or a claim made by the untrusted generator.
 struct Production {
@@ -17,6 +17,7 @@ struct Production {
     std::vector<std::string> children;
     static Production leaf(p::Term x){return {std::move(x),{}, {}};}
     static Production operation(p::Op op,std::vector<std::string> children){return {{},op,std::move(children)};}
+    static Production reference(std::string child){return {{},{},{std::move(child)}};}
 };
 struct Nonterminal {
     std::string name;
@@ -56,6 +57,7 @@ inline p::Term scalar_zero(const p::Type& type){
 class CheckedGrammar {
     Query query_;
     std::map<std::string,std::size_t> ids_;
+    std::vector<std::vector<std::size_t>> alias_parents_;
     std::size_t start_=0;
 public:
     explicit CheckedGrammar(Query query,const p::Theory& t,p::Budget& b):query_(std::move(query)){
@@ -87,18 +89,25 @@ public:
         }
         start_=id(g.start);
         p::require(g.nonterminals[start_].type==query_.result.type(),"start/result sort mismatch");
-        for(const auto& n:g.nonterminals){
+        alias_parents_.resize(g.nonterminals.size());
+        for(std::size_t i=0;i<g.nonterminals.size();++i){
+            const auto& n=g.nonterminals[i];
             for(const auto& rule:n.productions){
-                b.tick();p::require(rule.terminal.has_value()!=rule.op.has_value(),"invalid production kind");
+                b.tick();
                 if(rule.terminal){
                     const auto& x=*rule.terminal;t.validate(x,b);
-                    p::require(rule.children.empty()&&x.type()==n.type,"terminal sort or shape mismatch");
+                    p::require(!rule.op&&rule.children.empty()&&x.type()==n.type,"terminal sort or shape mismatch");
                     p::require(x.op()==p::Op::Number||x.op()==p::Op::True||x.op()==p::Op::False||vars.count(x),"terminal must be a scalar literal or declared input");
-                }else{
+                }else if(rule.op){
                     p::require(supported(*rule.op)&&rule.children.size()>=1&&rule.children.size()<=2,"unsupported grammar operator or arity");
                     std::vector<p::Term> args;
                     for(const auto& child:rule.children)args.push_back(scalar_zero(g.nonterminals[id(child)].type));
                     p::require(p::Term::apply(*rule.op,std::move(args)).type()==n.type,"production result sort mismatch");
+                }else{
+                    p::require(rule.children.size()==1,"invalid nonterminal reference");
+                    auto child=id(rule.children.front());
+                    p::require(g.nonterminals[child].type==n.type,"nonterminal reference sort mismatch");
+                    alias_parents_[child].push_back(i);
                 }
             }
         }
@@ -119,6 +128,7 @@ public:
     }
     const Query& query()const noexcept{return query_;}
     std::size_t start()const noexcept{return start_;}
+    const std::vector<std::size_t>& alias_parents(std::size_t child)const{return alias_parents_.at(child);}
     std::size_t id(const std::string& n)const{
         auto i=ids_.find(n);p::require(i!=ids_.end(),"unknown grammar nonterminal");return i->second;
     }
@@ -130,17 +140,35 @@ public:
             auto key=std::make_pair(nt,x);
             auto known=memo.find(key);if(known!=memo.end())return known->second;
             p::bounded(memo.size()<b.limits().nodes,"grammar membership memo limit");
-            const auto& n=query_.grammar.nonterminals[nt];
-            if(x.type()!=n.type){memo.emplace(key,false);return false;}
-            for(const auto& rule:n.productions){
-                b.tick();
-                if(rule.terminal){if(x==*rule.terminal){memo.emplace(key,true);return true;}continue;}
-                if(x.op()!=*rule.op||x.args().size()!=rule.children.size())continue;
-                bool ok=true;
-                for(std::size_t i=0;i<x.args().size();++i)if(!self(self,id(rule.children[i]),x.args()[i],depth+1)){ok=false;break;}
-                if(ok){memo.emplace(key,true);return true;}
+            auto saved=memo.emplace(key,false).first;
+            const auto& nts=query_.grammar.nonterminals;
+            if(x.type()!=nts[nt].type)return false;
+            // References do not consume syntax. Visit each reachable NT once
+            // at this term; recurse only when consuming an operator.
+            std::vector<std::size_t> pending{nt};
+            std::vector<bool> visited(nts.size());
+            visited[nt]=true;
+            for(std::size_t next=0;next<pending.size();++next){
+                for(const auto& rule:nts[pending[next]].productions){
+                    b.tick();
+                    if(rule.terminal){
+                        if(x==*rule.terminal){saved->second=true;return true;}
+                    }else if(rule.op){
+                        if(x.op()!=*rule.op||x.args().size()!=rule.children.size())continue;
+                        bool ok=true;
+                        for(std::size_t i=0;i<x.args().size();++i)
+                            if(!self(self,id(rule.children[i]),x.args()[i],depth+1)){ok=false;break;}
+                        if(ok){saved->second=true;return true;}
+                    }else{
+                        auto child=id(rule.children.front());
+                        if(!visited[child]){
+                            visited[child]=true;
+                            pending.push_back(child);
+                        }
+                    }
+                }
             }
-            memo.emplace(key,false);return false;
+            return false;
         };
         return derive(derive,start_,term,1);
     }
@@ -235,6 +263,7 @@ inline std::vector<std::vector<p::Integer>> sample_domains(const Query& q,const 
 inline std::optional<p::Values> sample_counterexample(const p::Judgment& goal,const Query& q,
                                                 const std::vector<std::vector<p::Integer>>& domains,
                                                 std::size_t limit,p::Budget& b){
+    if(std::any_of(domains.begin(),domains.end(),[](const auto& domain){return domain.empty();}))return {};
     std::vector<std::size_t> digits(domains.size());
     for(std::size_t tested=0;tested<limit;++tested){
         b.tick();
@@ -273,113 +302,155 @@ inline Result cegis(const p::Theory& t,const Query& input,SearchLimits search={}
         p::Budget b(limits);CheckedGrammar grammar(input,t,b);
         const auto& q=grammar.query();const auto n=q.grammar.nonterminals.size();
         std::vector<std::vector<p::Term>> terms(n);std::vector<std::set<p::Term>> seen(n);
-        auto domains=sample_domains(q,search,b);
         const bool models=t.logic()==p::Logic::ClassicalHOL&&t.axioms().empty();
+        const auto domains=models?sample_domains(q,search,b):std::vector<std::vector<p::Integer>>{};
         auto each=limits;each.steps=limits.steps/((oracle?3:2)*search.verifications+2);
         // Keep enough budget for real verification; a zero step allowance
         // is not a trusted failure or success.
         p::bounded(each.steps>0,"synthesis verifier step budget");
         std::size_t term_bytes=0;
-        auto add=[&](std::size_t nt,const p::Term& term)->bool{
-            b.tick();
-            if(seen[nt].count(term))return false;
-            p::bounded(out.generated<search.terms,"synthesis term limit");
-            p::bounded(term.key().size()<=limits.bytes-term_bytes,"synthesis term byte limit");term_bytes+=term.key().size();
-            ++out.generated;seen[nt].insert(term);terms[nt].push_back(term);
-            if(nt!=grammar.start())return false;
+        bool verification_limited=false;
+        auto check_candidate=[&](const p::Term& term)->bool{
             auto goal=grammar.goal(term,b);
+            t.validate(goal,b);
+            std::optional<p::Judgment> normal;
+            auto record=[&](p::Values witness){
+                if(out.counterexamples.size()<limits.assignments)out.counterexamples.push_back(std::move(witness));
+                ++out.pruned;
+            };
             if(models){
-                auto normal=normalized(t,goal,b);
-                for(const auto& c:out.counterexamples)if(refutes(normal,c,b)){++out.pruned;return false;}
-                auto c=sample_counterexample(normal,q,domains,search.sample_assignments,b);
+                normal=normalized(t,goal,b);
+                for(const auto& c:out.counterexamples)if(refutes(*normal,c,b)){++out.pruned;return false;}
+                auto c=sample_counterexample(*normal,q,domains,search.sample_assignments,b);
                 if(c){
-                    // Independent public checker reconstructs exact grammar,
-                    // goal and complete range-valid input valuation.
-                    p::require(verify_counterexample(t,q,term,*c,limits),"synthesis counterexample replay failed");
-                    if(out.counterexamples.size()<limits.assignments)out.counterexamples.push_back(std::move(*c));
-                    ++out.pruned;return false;
+                    // The sampler constructs complete, range-valid values and
+                    // tests the reconstructed goal reflectively.
+                    record(std::move(*c));
+                    return false;
                 }
             }
             p::bounded(out.verified<search.verifications,"synthesis verification limit");
-            ++out.verified;b.tick(each.steps);
+            ++out.verified;
             if(models&&oracle){
+                b.tick(each.steps);
+                std::optional<p::Values> witness;
                 try{
-                    b.tick(each.steps);
-                    auto witness=oracle(t,goal,q.inputs,each);
-                    if(witness){
-                        if(verify_counterexample(t,q,term,*witness,limits)){
-                            if(out.counterexamples.size()<limits.assignments)out.counterexamples.push_back(std::move(*witness));
-                            ++out.pruned;return false;
-                        }
-                        ++out.rejected_models;
-                    }
+                    witness=oracle(t,goal,q.inputs,each);
                 }catch(const p::Error& e){
                     if(e.status()!=p::Status::Unknown&&e.status()!=p::Status::ResourceLimit)throw;
+                }
+                if(witness){
+                    if(valid_values(q.inputs,*witness,b)&&refutes(*normal,*witness,b)){
+                        record(std::move(*witness));
+                        return false;
+                    }
+                    ++out.rejected_models;
                 }
             }
             if(models&&std::all_of(q.inputs.begin(),q.inputs.end(),[](const auto& v){
                 return v.type().kind()==p::Sort::Bool||v.type().kind()==p::Sort::BitVector;
             })){
-                // Complete finite oracle where budget permits; the witness is
-                // still reconstructed and independently checked. A missing
-                // input (unused in the formula) can be assigned zero.
+                // Complete finite oracle where budget permits. An unused
+                // input can be assigned zero before checking the witness.
+                b.tick(each.steps);
+                std::optional<p::FiniteResult> finite;
                 try{
-                    b.tick(each.steps);p::Budget fb(each);
-                    auto finite=p::finite_decide(t,goal,fb);
-                    if(finite.status==p::Status::Counterexample){
-                        auto witness=std::move(finite.witness);
-                        for(const auto& v:q.inputs)witness.emplace(v,p::Integer(0));
-                        if(verify_counterexample(t,q,term,witness,limits)){
-                            if(out.counterexamples.size()<limits.assignments)out.counterexamples.push_back(std::move(witness));
-                            ++out.pruned;return false;
-                        }
-                    }
+                    p::Budget fb(each);
+                    finite=p::finite_decide(t,goal,fb);
                 }catch(const p::Error& e){
                     if(e.status()!=p::Status::Unknown&&e.status()!=p::Status::ResourceLimit&&e.status()!=p::Status::Error)throw;
                 }
+                if(finite&&finite->status==p::Status::Counterexample){
+                    auto witness=std::move(finite->witness);
+                    for(const auto& v:q.inputs)witness.emplace(v,p::Integer(0));
+                    if(valid_values(q.inputs,witness,b)&&refutes(*normal,witness,b)){
+                        record(std::move(witness));
+                        return false;
+                    }
+                }
             }
             std::optional<p::Certificate> result;
-            try {result=p::run_tactic(verifier,t,goal,policy,each);}
+            b.tick(each.steps);
+            try {result=verifier(t,goal,policy,each);}
             catch(const p::Error& e){
                 if(e.status()!=p::Status::Unknown&&e.status()!=p::Status::ResourceLimit)throw;
+                verification_limited|=e.status()==p::Status::ResourceLimit;
             }
-            if(!result)return false;
-            p::require(verify(t,q,term,*result,policy,limits),"synthesis proof replay failed");
-            auto checked=p::Kernel().check(t,*result,policy,limits);
-            p::require(bool(checked),"synthesis final kernel replay failed");
+            if(!result||result->claim!=goal)return false;
+            auto replay_limits=limits;
+            replay_limits.steps=limits.steps-b.used();
+            auto checked=p::Kernel().check(t,*result,policy,replay_limits);
+            b.tick(checked.steps);
+            if(!checked){
+                verification_limited|=checked.diagnostic.status==p::Status::ResourceLimit;
+                return false;
+            }
             out.status=checked.theorem->status();out.candidate=term;out.proof=std::move(result);
             return true;
+        };
+        auto add=[&](std::size_t nt,const p::Term& term)->bool{
+            std::vector<std::size_t> pending;
+            auto insert=[&](std::size_t target){
+                b.tick();
+                if(seen[target].count(term))return;
+                p::bounded(out.generated<search.terms,"synthesis term limit");
+                p::bounded(term.key().size()<=limits.bytes-term_bytes,"synthesis term byte limit");
+                term_bytes+=term.key().size();
+                ++out.generated;
+                seen[target].insert(term);
+                terms[target].push_back(term);
+                pending.push_back(target);
+            };
+            insert(nt);
+            for(std::size_t next=0;next<pending.size();++next){
+                auto target=pending[next];
+                if(target==grammar.start()&&check_candidate(term))return true;
+                for(auto parent:grammar.alias_parents(target))insert(parent);
+            }
+            return false;
         };
         for(std::size_t nt=0;nt<n;++nt)
             for(const auto& rule:q.grammar.nonterminals[nt].productions)
                 if(rule.terminal&&add(nt,*rule.terminal))return out;
+        std::vector<std::size_t> older(n),counts(n);
         for(std::size_t depth=2;depth<=search.depth;++depth){
-            std::vector<std::size_t> counts;
-            for(const auto& ts:terms)counts.push_back(ts.size());
+            for(std::size_t nt=0;nt<n;++nt)counts[nt]=terms[nt].size();
             auto prior=out.generated;
             for(std::size_t nt=0;nt<n;++nt){
                 for(const auto& rule:q.grammar.nonterminals[nt].productions){
                     b.tick();if(!rule.op)continue;
                     const auto a=grammar.id(rule.children[0]);
-                    const bool binary=rule.children.size()==2;
-                    const auto c=binary?grammar.id(rule.children[1]):a;
-                    for(std::size_t i=0;i<counts[a];++i)for(std::size_t j=0;j<(binary?counts[c]:1);++j){
+                    auto attempt=[&](std::vector<p::Term> args){
                         b.tick();p::bounded(out.attempted<search.attempts,"synthesis production application limit");++out.attempted;
-                        auto h=terms[a][i].depth();
-                        if(binary)h=std::max(h,terms[c][j].depth());
-                        if(h+1!=depth)continue;
-                        // Copy arguments before adding terms to potentially
-                        // reallocated vectors.
-                        auto x=terms[a][i];
-                        auto term=binary?p::binary(*rule.op,x,terms[c][j]):p::unary(*rule.op,x);
-                        if(add(nt,term))return out;
+                        return add(nt,p::Term::apply(*rule.op,std::move(args)));
+                    };
+                    if(rule.children.size()==1){
+                        for(std::size_t i=older[a];i<counts[a];++i)
+                            if(attempt({terms[a][i]}))return out;
+                    }else{
+                        const auto c=grammar.id(rule.children[1]);
+                        // Old left terms need a frontier right term; a
+                        // frontier left term may pair with any earlier term.
+                        if(counts[c]==0)continue;
+                        const auto first_left=older[c]==counts[c]?older[a]:0;
+                        for(std::size_t i=first_left;i<counts[a];++i){
+                            auto first=i<older[a]?older[c]:0;
+                            for(std::size_t j=first;j<counts[c];++j)
+                                if(attempt({terms[a][i],terms[c][j]}))return out;
+                        }
                     }
                 }
             }
             if(out.generated==prior)break;
+            older=counts;
         }
+        if(verification_limited)throw p::Error("synthesis verifier or replay limit",p::Status::ResourceLimit);
         out.status=p::Status::Unknown;out.diagnostic="no checked candidate in bounded grammar search";return out;
-    }catch(const p::Error& e){out.status=e.status();out.diagnostic=e.what();return out;}
+    }catch(const p::Error& e){
+        // A callback exception is never evidence of a checked result or model.
+        out.status=e.status()==p::Status::ResourceLimit||e.status()==p::Status::Unknown?e.status():p::Status::Error;
+        out.diagnostic=e.what();return out;
+    }
     catch(const std::bad_alloc&){out.status=p::Status::ResourceLimit;out.diagnostic="allocation failure";return out;}
     catch(const std::exception& e){out.status=p::Status::Error;out.diagnostic=e.what();return out;}
 }

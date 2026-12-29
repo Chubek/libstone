@@ -4,9 +4,13 @@ int main(){
     using namespace henpeck;
     const auto source="language E { root exp; sort exp:Int; constructor L(x:Int):exp=x; "
                       "constructor A(x:exp,y:exp):exp=x+y; "
-                      "law literal_exact:forall x:Int,eval_L(x)=x proof {auto;} }";
+                      "law literal_exact:forall x:Int,eval_L(x)=x proof {intro x; reflexivity;} "
+                      "law literal_cases:(eval_L(0)=0 || eval_L(0)=0) -> eval_L(0)=0 "
+                      "proof {intro h; cases h as l, r; exact l; exact r;} }";
     auto model=LanguageParser(source).parse();
-    if(model.laws.size()!=3)return 1;
+    if(model.laws.size()!=4)return 1;
+    const auto& law=model.laws.back();
+    if(!lp::Kernel().check(model.language.theory(),law.proof,{{},false}))return 1;
     auto dsl=plugins::DSLGen(model.language);
     const auto evaluated=dsl.evaluate(" A(L(7), L(12)) ");
     if(evaluated.value!=lp::Integer(19)||evaluated.canonical!="A(L(7),L(12))")return 1;

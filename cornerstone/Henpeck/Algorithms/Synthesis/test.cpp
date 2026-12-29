@@ -105,7 +105,98 @@ static void finite_synth(){
     auto ax=t.with_axiom("A",p::Term::truth(false));
     check(!s::verify_counterexample(ax,q,x,{{x,p::Integer(0)},{y,p::Integer(1)}}),"axiomatic model not authoritative");
 }
+
+static void aliases_and_literals(){
+    p::Theory theory;
+    auto ty=p::Type::integer();
+    auto x=p::Term::free("x",ty),r=p::Term::free("r",ty);
+    auto want=p::unary(p::Op::Neg,x);
+    s::Query q{s::parse_grammar("((Out Int (Alias)) (Alias Int (Out Leaf (- Leaf))) (Leaf Int (x)))",{x}),
+               {x},r,{{},p::equal(r,want)}};
+    s::SearchLimits search;
+    search.depth=2;
+    auto result=s::cegis(theory,q,search);
+    check(result.proof&&result.candidate==want&&result.attempted==1,"cyclic aliases and unary minus");
+    auto artifact=p::serialize(*result.proof);
+    check(s::verify(theory,q,want,p::deserialize(artifact)),"alias synthesis FSP1 replay");
+    auto changed=q;
+    changed.specification.assumptions.insert(p::equal(x,num(1)));
+    check(!s::verify(theory,changed,want,p::deserialize(artifact)),"replay rejects changed assumptions");
+    changed=q;
+    changed.grammar=s::parse_grammar("((Out Int (x)))",{x});
+    check(!s::verify(theory,changed,want,p::deserialize(artifact)),"replay rejects changed grammar");
+
+    p::Budget budget;
+    s::CheckedGrammar grammar(q,theory,budget);
+    check(!grammar.contains(num(1),budget),"cycle cannot derive an absent term");
+    p::Limits memo_limits;
+    memo_limits.nodes=1;
+    p::Budget memo_budget(memo_limits);
+    reject([&]{(void)grammar.contains(want,memo_budget);},"membership must count in-flight memo entries");
+    search.depth=1;
+    check(s::cegis(theory,q,search).status==p::Status::Unknown,"aliases do not conceal operator height");
+    q.grammar=s::parse_grammar("((A Int (B)) (B Int (A)))",{x});
+    check(s::cegis(theory,q).status==p::Status::Error,"unanchored alias cycle accepted");
+    q.grammar=s::parse_grammar("((A Int (B)) (B Bool (true)))",{x});
+    check(s::cegis(theory,q).status==p::Status::Error,"cross-sort alias accepted");
+    q.grammar=s::parse_grammar("((A Int (Missing)))",{x});
+    check(s::cegis(theory,q).status==p::Status::Error,"undeclared alias accepted");
+    q.grammar=s::parse_grammar("((A Int (Alias)) (Alias Int ((- 42))))",{x});
+    q.specification.conclusion=p::equal(r,num(-42));
+    auto literal=s::cegis(theory,q,search);
+    check(literal.proof&&literal.candidate==num(-42)&&literal.attempted==0,"alias to negative literal has height one");
+
+    auto bits=p::Type::bits(8);
+    auto gr=s::parse_grammar("((B (_ BitVec 8) (#x2a #b00101010 (_ bv42 8))))",{});
+    for(const auto& production:gr.nonterminals.front().productions)
+        check(production.terminal==p::Term::number(p::Integer(42),bits),"bitvector literal decoding");
+    reject([]{(void)s::parse_grammar("((B (_ BitVec 4) (#b010)))",{});},"short binary literal accepted");
+    reject([]{(void)s::parse_grammar("((B (_ BitVec 4) (#xg)))",{});},"bad hexadecimal digit accepted");
+    reject([]{(void)s::parse_grammar("((B (_ BitVec 4) (#b0121)))",{});},"bad binary digit accepted");
+    p::Limits parse_limits;
+    parse_limits.bits=4;
+    reject([&]{(void)s::parse_grammar("((B (_ BitVec 8) (#x2A)))",{},parse_limits);},"parser bit budget ignored");
+}
+
+static void frontier_and_verifier(){
+    p::Theory theory;
+    auto ty=p::Type::integer();
+    auto x=p::Term::free("x",ty),r=p::Term::free("r",ty);
+    auto neg=p::unary(p::Op::Neg,x);
+    auto grammar=s::parse_grammar("((E Int ((+ I I))) (I Int (x (- I))))",{x});
+    s::SearchLimits search;
+    search.depth=3;
+    auto exact=[](const p::Theory& t,const p::Judgment& goal,const p::Policy& policy,p::Limits limits){
+        if(goal.conclusion.args()[0]!=goal.conclusion.args()[1])return std::optional<p::Certificate>{};
+        return p::auto_tactic()(t,goal,policy,limits);
+    };
+    for(bool old_left:{true,false}){
+        auto desired=old_left?p::binary(p::Op::Add,x,neg):p::binary(p::Op::Add,neg,x);
+        s::Query q{grammar,{x},r,{{},p::equal(r,desired)}};
+        search.attempts=old_left?3:4;
+        auto result=s::cegis(theory,q,search,exact);
+        check(result.proof&&result.candidate==desired&&result.attempted==search.attempts,
+              "binary frontier must enumerate both sides without revisiting old pairs");
+        --search.attempts;
+        check(s::cegis(theory,q,search,exact).status==p::Status::ResourceLimit,"frontier attempt budget");
+    }
+
+    s::Query q{s::parse_grammar("((I Int (x)))",{x}),{x},r,{{},p::equal(r,x)}};
+    auto thrown=[](p::Status status){
+        return [status](const auto&,const auto&,const auto&,p::Limits)->std::optional<p::Certificate>{
+            throw p::Error("verifier exception",status);
+        };
+    };
+    auto forged=s::cegis(theory,q,{},thrown(p::Status::Checked));
+    check(forged.status==p::Status::Error&&!forged.proof&&!forged.candidate,"callback exception forged checked status");
+    auto invalid=s::cegis(theory,q,{},[](const auto& t,const auto& goal,const auto&,p::Limits l){
+        return std::optional<p::Certificate>(p::certificate(t,{{p::Rule::Truth}},0,goal,l));
+    });
+    check(invalid.status==p::Status::Unknown&&!invalid.proof&&!invalid.candidate,"exact claim with invalid proof accepted");
+    check(s::cegis(theory,q,{},thrown(p::Status::ResourceLimit)).status==p::Status::ResourceLimit,
+          "verifier exhaustion reported as search exhaustion");
+}
 int main(){
-    try{int_synth();finite_synth();std::cout<<checks<<" synthesis checks passed\n";}
+    try{int_synth();finite_synth();aliases_and_literals();frontier_and_verifier();std::cout<<checks<<" synthesis checks passed\n";}
     catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

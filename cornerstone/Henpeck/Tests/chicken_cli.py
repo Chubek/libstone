@@ -31,6 +31,22 @@ with tempfile.TemporaryDirectory() as tmp:
     run("check", "--chicken-plan", "ml", plan, "--out", plan_proofs, source)
     run("replay", plan_proofs / "id.fst", plan_proofs / "id.fsp")
 
+    case_source = path / "swap.hen"
+    case_source.write_text(
+        "theory ML:IHOL { theorem swap:forall p:Bool,forall q:Bool,(p||q)->(q||p) "
+        "proof {intro p; intro q; intro h; ml;} }"
+    )
+    case_script = path / "cases.sml"
+    case_script.write_text(
+        "val main = Henpeck.cases "
+        "(Henpeck.thenAll (Henpeck.right, Henpeck.assumption), "
+        "Henpeck.thenAll (Henpeck.left, Henpeck.assumption))"
+    )
+    case_proofs = path / "case-proofs"
+    run("check", "--intuitionistic", "--chicken", "ml", root / "ChickenML/chickenml.py", parser, case_script,
+        "--out", case_proofs, case_source)
+    run("replay", "--no-classical", case_proofs / "swap.fst", case_proofs / "swap.fsp")
+
     rejected = path / "rejected"
     source.write_text("theory ML:HOL { theorem bad:forall p:Bool,p->false proof {intro p; ml;} }")
     run("check", "--chicken-plan", "ml", plan, "--out", rejected, source, ok=False)

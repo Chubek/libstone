@@ -33,5 +33,28 @@ auto evidence=arena.certificate(arena.imp_intro(arena.assume(p),p));
 auto theorem=fp::Kernel().check(theory,evidence);
 ```
 
-See `test.cpp` for adversarial inference, malformed claims, eigenvariable
-escape, axiom-policy, deterministic replay and resource-limit tests.
+## Reusing a lemma
+
+`Arena::cut(proof, branch)` takes two checked IDs from the same arena. From
+`Δ ⊢ A` and `Γ ⊢ C` with `A ∈ Γ`, it derives
+`Δ ∪ (Γ \ {A}) ⊢ C`. An exact occurrence of `A` is required in the branch
+context. If the lemma itself depends on `A`, that assumption remains.
+
+The helper discharges `A` from the branch by implication introduction, then
+applies that implication to the lemma. Both premises stay reachable in the
+exported proof, so replay carries the axiom dependencies of both. If either
+step fails, the arena keeps neither new node; spent steps are still charged.
+
+| Feature | Status |
+|---|---|
+| Checked inference, FSP1 import/export and lemma reuse via `cut` | IMPLEMENTED |
+| Mechanized soundness proof of this implementation | NOT IMPLEMENTED |
+
+The trusted replay code is the existing Firestone LibProof kernel and its
+typed terms, theory and proof rules. `cut` adds no FSP1 opcode: the artifact
+keeps the existing version, theory identity and exact claim. Callers must
+provide their admission policy to the checker on replay.
+
+`test.cpp` covers malformed claims, eigenvariable escape, axiom policy,
+deterministic replay, and rollback on resource exhaustion. See the [sequent
+test commands](../Sequent/README.md#tests) to run both suites.

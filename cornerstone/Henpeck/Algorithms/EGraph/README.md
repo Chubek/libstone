@@ -17,16 +17,27 @@ rule; rebuilding must verify the instantiated source lies in the matched
 class, and independently replayed certificates authorize unions.
 
 `saturate()` reports Saturated, GoalReached (when an optional goal pair is
-supplied), RoundLimit, NodeLimit, MatchLimit or ResourceLimit along with counters; a bound is not saturation or disequality.
-After a resource exhaustion discard the mutable graph. `extract(id, cost)`
-relaxes positive additive local costs over canonical nodes, including cyclic
-classes, and constructs a cheapest finite expression. Custom costs must be
-deterministic, strictly positive, and local to the node operator/type/rigid
-leaf rather than descendant syntax. The extracted expression may combine
-children in a concrete term never previously inserted. The closure must
-construct an independent HOL equality certificate from the original node
-to the extracted term. `explain(a,b)` and the bounded `tactic()` adapter
-return the same checked FSP1 evidence.
+supplied), RoundLimit, NodeLimit, MatchLimit or ResourceLimit along with
+counters. MatchLimit covers both the number of matches processed and the
+size of intermediate e-matching state lists. A bound is not saturation or
+disequality. After a general resource exhaustion discard the mutable graph.
+
+`extract(id, cost)` relaxes positive additive local costs over canonical
+nodes, including cyclic classes. Custom costs must be deterministic,
+strictly positive, and local to the node operator/type/rigid leaf rather
+than descendant syntax. They are evaluated once per canonical node per
+extraction. Candidates whose totals do not fit in `uint64_t` are skipped;
+if no representable result exists for the requested class, extraction raises
+ResourceLimit.
+
+Extraction does not insert the result or its subterms, so it can recombine
+children even when the graph is at its node cap. For example, with
+`f(f(a)) = b` in context, extracting from `g(f(f(a)))` can return `g(b)`
+without interning that application. The closure resolves its child
+witnesses, replays a congruence proof for the new application, and composes
+it with its existing equality paths. `extract`, `explain(a,b)` and the
+bounded `tactic()` adapter return independently checked FSP1 certificates.
+The search index and cost callback are outside the trusted checker.
 
 This is not a full higher-order e-graph (binders are opaque), e-class
 analysis framework, symbolic conditional rewrite engine, or complete

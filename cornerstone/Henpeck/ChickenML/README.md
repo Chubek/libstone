@@ -104,14 +104,29 @@ an inert, serializable tactic-plan value. Semantics of the built-in plans:
 | `Henpeck.noop` | Leave this goal pending |
 | `Henpeck.thenAll (a,b)` | Run `a`, then apply `b` to each resulting goal |
 | `Henpeck.first (a,b)` | Try `a`; on inapplicability only, roll back and try `b` |
+| `Henpeck.cases (a,b)` | Use the first disjunctive hypothesis in canonical context order; close its left case with `a` and its right case with `b` |
 | `Henpeck.repeat (n,a)` | Apply plan `a` exactly `n` times to current subgoals (or until solved), `0..256` |
+
+`cases` is implemented for HOL and IHOL. Both branch plans must close their
+goals; they see the original context plus their own disjunct. If there is no
+disjunction or either branch does not close, `cases` is inapplicable and
+`first` can try its alternative. The branch proofs share the plan's execution
+budget and the resulting certificate uses existing `Assume`, `OrElim` and
+`Weaken` rules. For example, after introducing `(p || q)` into the context, the
+following plan proves `q || p`:
+
+```sml
+val main = Henpeck.cases
+    (Henpeck.thenAll (Henpeck.right, Henpeck.assumption),
+     Henpeck.thenAll (Henpeck.left, Henpeck.assumption))
+```
 
 A program's selected entry (default `main`) can be a tactic or a function
 from a read-only goal snapshot to a tactic. `Henpeck.goalKind`,
 `Henpeck.assumptionCount` and `Henpeck.goalText` inspect the initial goal, not
 a theorem. The plan protocol is `CHICKENML-PLAN/1`: newline-separated
-preorder opcodes, `thenAll` and `first` consume two child plans, and `repeat N`
-consumes one. Plans are parsed strictly; unknown opcodes, extra records,
+preorder opcodes; `thenAll`, `first`, and `cases` consume two child plans, and
+`repeat N` consumes one. Plans are parsed strictly; unknown opcodes, extra records,
 malformed integers and over-limit plans are rejected. Native proof replay is
 against the exact original judgment, including its assumption set and theory.
 An inapplicable plan, remaining goals, an exhausted budget, malformed data or

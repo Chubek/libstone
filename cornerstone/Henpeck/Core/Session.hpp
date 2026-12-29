@@ -78,7 +78,7 @@ public:
         if(proofs_.count(name)) throw lp::Error("duplicate theorem: "+name);
         lp::require(candidate.claim==expected,"proof claim mismatch");
         auto checked=lp::Kernel().check(theory_,candidate,policy_,limits_);
-        lp::require(bool(checked),"candidate certificate rejected");
+        if(!checked)throw lp::Error(checked.diagnostic.message,checked.diagnostic.status);
         proofs_.emplace(name,CheckedProof{theory_,std::move(candidate),*checked.theorem}); changed();
     }
     // A prior proof is not blindly reused in a new signature. Replay the
@@ -86,15 +86,23 @@ public:
     std::optional<lp::Certificate> use(const std::string& name, const lp::Judgment& goal) const {
         auto found=proofs_.find(name);
         if(found==proofs_.end()) return {};
-        auto c=found->second.certificate;
-        if(c.claim.conclusion!=goal.conclusion ||
-           !std::includes(goal.assumptions.begin(),goal.assumptions.end(),
-                          c.claim.assumptions.begin(),c.claim.assumptions.end())) return {};
+        const auto& original=found->second.certificate;
+        if(original.claim.conclusion!=goal.conclusion)return {};
+        lp::bounded(goal.assumptions.size()<=limits_.nodes,"proof reuse context limit");
+        if(!std::includes(goal.assumptions.begin(),goal.assumptions.end(),
+                          original.claim.assumptions.begin(),original.claim.assumptions.end())) return {};
+        auto c=original;
         c.theory_identity=theory_.identity(limits_);
-        c.nodes.emplace_back(lp::Rule::Weaken,std::vector<lp::ProofId>{c.root},
-                             std::vector<lp::Term>(goal.assumptions.begin(),goal.assumptions.end()));
-        c.root=c.nodes.size()-1;c.claim=goal;
-        if(!lp::Kernel().check(theory_,c,policy_,limits_)) return {};
+        if(c.claim.assumptions!=goal.assumptions){
+            lp::bounded(c.nodes.size()<limits_.nodes,"proof reuse node limit");
+            c.nodes.emplace_back(lp::Rule::Weaken,std::vector<lp::ProofId>{c.root},
+                                 std::vector<lp::Term>(goal.assumptions.begin(),goal.assumptions.end()));
+            c.root=c.nodes.size()-1;c.claim=goal;
+        }
+        auto checked=lp::Kernel().check(theory_,c,policy_,limits_);
+        if(checked.diagnostic.status==lp::Status::ResourceLimit)
+            throw lp::Error(checked.diagnostic.message,checked.diagnostic.status);
+        if(!checked) return {};
         return c;
     }
     lp::ProofState open(const lp::Judgment& goal) const {

@@ -19,23 +19,26 @@ A `Query` contains a grammar, typed free input variables, one distinct free
 result metavariable, and a HOL judgment. Its assumptions describe the allowed
 inputs, and its conclusion constrains the result. A `Grammar` has a start
 nonterminal (matching the result sort) and typed productions. Productions
-are literal/input leaves or supported unary/binary operators with child
-nonterminals. The checker validates sorts, production arity, input references,
-start productivity, distinct names and resource caps.
+are literal/input leaves, same-sort nonterminal references (`Production::reference`),
+or supported unary/binary operators with child nonterminals. The checker
+validates sorts, production arity, input references, start productivity,
+distinct names and resource caps.
 
 `parse_grammar` accepts a legacy grouped SyGuS grammar *excerpt*:
 ```smt2
-((Expr Int (0 1 x y (+ Expr Expr) (- Expr Expr)))
- (Pred Bool (true false (<= Expr Expr) (= Expr Expr))))
+((Expr Int (Atom (+ Expr Expr) (- Expr Expr) (- Atom)))
+ (Atom Int (0 1 (- 2) x y)))
 ```
 The first declared nonterminal is the start. Supported sorts are Bool,
-Int, `(_ BitVec W)` with explicit `(_ bvN W)` literals, and Henpeck's Nat
-extension. Bare negative integer literals are accepted. Operator children
-must be declared nonterminals; nested grammar templates can be expressed
-using auxiliary nonterminals. The input declarations and semantic constraint
-come from the Query API, not an SMT-LIB command parser. Syntax checking
-and type/productivity validation are separate strata. This is not a full
-SyGuS 1/2 or SMT-LIB parser.
+Int, `(_ BitVec W)` with `(_ bvN W)`, `#b…` and `#x…` literals, and
+Henpeck's Nat extension. Binary and hex literals must spell exactly the
+declared width, including leading zeroes. Integers accept `(- N)` and
+bare `-N`; `(- NT)` is unary negation. A bare production atom resolves
+first to a declared input, then to a literal or a nonterminal reference.
+Operator children must be declared nonterminals; auxiliary nonterminals can
+express nested templates. Inputs and the semantic constraint come from the
+Query API. `parse_grammar` checks the excerpt syntax; `CheckedGrammar`
+checks references, types and productivity.
 
 ## Executable example
 
@@ -58,13 +61,19 @@ if(!result.proof ||
 
 1. Validate the complete query and grammar. Reject undeclared variables,
    mismatched productions, nonproductive starts and unsupported operators.
-2. Enumerate terms per nonterminal by exact expression height. Structural
-   keys deduplicate derivations without conflating different nonterminals.
-   The bounded grammar can express multiple typed mutually recursive
-   nonterminals. Term/attempt/depth/bytes/candidate budgets are explicit.
-3. For each start-sort candidate, independently reconstruct the constraint
-   by capture-avoiding substitution and check grammar membership by
-   derivation from its actual syntax.
+2. Enumerate terms per nonterminal by exact expression height. Literals and
+   inputs are height one. An operator adds one to the maximum operand
+   height. A reference contributes no height: a term admitted to its target
+   also belongs to the referencing nonterminal. Propagate each term through
+   reference edges until no new `(nonterminal, term)` pair appears. A cycle
+   without a derivable leaf contributes no terms. At height `h`, apply
+   operators only to tuples whose maximum operand height is `h - 1`.
+   Structural keys deduplicate derivations within each nonterminal.
+3. For each start-sort candidate, check grammar membership from its syntax
+   and reconstruct the constraint by capture-avoiding substitution.
+   The checker visits the same-sort reference closure at each term and
+   recurses only on proper subterms for operator rules. These rules
+   implement the grammar's least fixed point.
 4. Refute candidates on previously verified counterexamples before calling a
    prover. Otherwise search deterministic mixed-radix finite or sampled input
    valuations. The complete finite Bool/BV oracle is used when budgets permit.
@@ -74,23 +83,24 @@ if(!result.proof ||
    assumptions, and falsify the original candidate constraint under exact
    reflective evaluation. Invalid or incomplete witness reports cannot
    prune. Axiomatic or intuitionistic theories do not use model pruning.
-5. The configured LibProof tactic must produce an independently replayable
-   certificate for the exact instantiated judgment. The default portfolio
-   uses natural deduction, focused proof search, linear arithmetic,
-   bit-blasting and finite reflection. A successful finite search result
-   without a certificate is not success. Unknown, unsupported formulas,
-   exhausted search and rejected certificates do not produce a theorem.
-6. Replay again before exposing the candidate/certificate pair. The
-   separately callable `verify` checker accepts neither a grammar violation
-   nor a mismatched proof. `verify_counterexample` independently checks
-   counterexamples supplied by external tools.
+5. The configured LibProof tactic proposes a certificate. The default
+   portfolio uses natural deduction, focused proof search, linear arithmetic,
+   bit-blasting and finite reflection. CEGIS matches the claim to the exact
+   instantiated judgment and derives the successful status from kernel
+   replay under the caller's theory, policy and limits. The separate
+   `verify` and `verify_counterexample` entry points reconstruct grammar
+   membership and the judgment from the original query and candidate.
 
 A `Result` contains status, optional checked candidate and certificate,
 a bounded bank of reusable verified input valuations, and statistics
-(generated, attempted, pruned, verified, rejected oracle models).
-`SearchLimits` specifies grammar-height, total-term, production-application,
-verifier-call and sample limits. `ResourceLimit` and `Unknown` do not mean
-unrealizable: search is bounded. An external callback is not sandboxed.
+(`generated`, `attempted`, `pruned`, `verified`, `rejected_models`).
+`SearchLimits` bounds grammar height, distinct `(nonterminal, term)` pairs,
+operator applications, candidates admitted to oracle/verifier processing,
+and samples per candidate. Reference propagation counts toward the term and
+step budgets. A surfaced verifier/replay limit is reported as `ResourceLimit`
+if no checked candidate is found. Tactics can also return no certificate,
+so `Unknown` leaves candidates unresolved. An external callback runs in the
+caller process; its supplied limits do not sandbox it.
 
 ## Checked DSLGen interoperation
 
@@ -103,7 +113,7 @@ The target emitter still lists its usual parser/translation correctness and
 resource obligations. Supported DSLGen denotations are its existing
 Bool/Int/Nat fragment; raw CEGIS supports bitvectors too.
 
-## Boundaries and verification
+## Evidence and coverage
 
 No complete SMT-LIB parser, unbounded enumeration, unrestricted higher-order
 or array synthesis, arbitrary symbolic constants, or general constructive
@@ -113,14 +123,31 @@ and forbids arbitrary code evaluation. A proof producer's certificate must
 replay in the caller's policy and foundation; only this replay establishes a
 checked or axiom-dependent result.
 
-The regression suite checks grammar validation and type rejection,
-counterexample reuse, out-of-domain/different-claim/malformed proof
-rejections, budget exhaustion, external model replay, separate Bool/Int/BV
-grammars, exhaustive independent 3-bit XOR computation, actual DSLGen
-evaluation, and transport of evidence into the generated theory.
+The portable proof artifact is the existing LibProof `FSP1` certificate.
+Carry the query and candidate separately; use `verify` with the deserialized
+certificate, original theory and desired policy. The synthesis package and
+callbacks are search code. Checked claims rely on LibProof kernel replay,
+including the checked rules used by the particular certificate. Filtering
+on models relies on LibProof normalization and its exact scalar evaluator
+in axiom-free classical HOL.
+
+| Feature | Status |
+|---|---|
+| Typed grammar, cyclic references and bounded height enumeration | IMPLEMENTED |
+| Exact scalar counterexample checks and FSP1 replay | IMPLEMENTED |
+| DSLGen materialization | IMPLEMENTED for the existing DSLGen fragment |
+| SyGuS source support | PARTIAL: grouped grammar excerpts |
+| Completeness, infeasibility and optimality certificates | NOT IMPLEMENTED |
+
+The regression suite covers reference cycles, the exact-height frontier and
+its budgets, scalar literal forms, rejected models and callback statuses,
+replay with changed assumptions, exhaustive independent 3-bit XOR
+evaluation, and DSLGen evaluation and proof transport. These are regression
+checks for the supported fragment.
 
 ```sh
-c++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -I firestone \
-  cornerstone/Henpeck/Algorithms/Synthesis/test.cpp -o /tmp/hen-synthesis
-/tmp/hen-synthesis
+build=$(mktemp -d /tmp/opencode/henpeck-synthesis.XXXXXX)
+cmake -S cornerstone/Henpeck -B "$build" -DCMAKE_BUILD_TYPE=Debug
+cmake --build "$build" --target hp_algorithm_synthesis --parallel 2
+ctest --test-dir "$build" -R '^henpeck\.algorithm\.synthesis$' --output-on-failure
 ```

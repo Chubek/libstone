@@ -91,6 +91,60 @@ int main(){
     s::Program weak{{x},yes,C::loop(no,no,C::skip()),yes};
     auto weak_result=s::verify(t,weak);
     CHECK((weak_result.status==p::Status::Unknown||weak_result.status==p::Status::ResourceLimit)&&!weak_result.witness);
+    // Bounded mode proves that every reachable loop head at the bound exits.
+    // The invariant remains well-typed but is not assumed or required to hold.
+    const auto bounded=s::Mode::BoundedPaths;
+    const auto engine=henpeck::solvers::Engine::standard();
+    s::Program counter{{x},p::equal(x,b0),
+        C::loop(lt(x,b3),no,C::assign(x,add(x,b1))),p::equal(x,b3)};
+    auto bounded_proof=s::verify(t,counter,engine,bounded,{},10000,3);
+    CHECK(bounded_proof.status==p::Status::Checked&&bounded_proof.unroll==3);
+    CHECK(s::check_report(t,counter,bounded_proof,bounded,{},10000,3).status==p::Status::Checked);
+    auto other_theory=t.with_constant("unused",p::Type::boolean());
+    CHECK(s::check_report(other_theory,counter,bounded_proof,bounded,{},10000,3).status==p::Status::Error);
+    CHECK(s::check_report(t,counter,bounded_proof,bounded,{},10000,2).status==p::Status::Error);
+    const auto& bounded_plan=bounded_proof.generated;
+    CHECK(bounded_plan.exits.size()==4&&bounded_plan.obligations.size()==5);
+    const auto& cutoff=bounded_plan.obligations.front();
+    CHECK(cutoff.origin==s::Origin::LoopBound&&cutoff.location.empty()&&!cutoff.summarized);
+    CHECK(cutoff.trace.size()==6&&cutoff.trace.back().event==s::Event::Assign);
+    CHECK(!bounded_plan.exits.back().summarized&&bounded_plan.exits.back().trace.back().event==s::Event::LoopExit);
+    forged=bounded_proof;forged.generated.obligations.erase(forged.generated.obligations.begin());
+    forged.certificates.erase(forged.certificates.begin());
+    CHECK(s::check_report(t,counter,forged,bounded,{},10000,3).status==p::Status::Error);
+    forged=bounded_proof;forged.certificates[0].claim.conclusion=yes;
+    CHECK(s::check_report(t,counter,forged,bounded,{},10000,3).status==p::Status::Error);
+    forged=bounded_proof;forged.unroll=2;
+    CHECK(s::check_report(t,counter,forged,bounded,{},10000,2).status==p::Status::Error);
+    auto short_bound=s::verify(t,counter,engine,bounded,{},10000,2);
+    CHECK((short_bound.status==p::Status::Unknown||short_bound.status==p::Status::ResourceLimit)&&!short_bound.witness);
+    CHECK(s::verify(t,weak,engine,bounded).status==p::Status::Checked); // guard false at zero iterations
+    CHECK(s::verify(t,good,engine,s::Mode::Paths,{},10000,1).status==p::Status::Error);
+    auto small_nodes=p::Limits{};small_nodes.nodes=4;
+    CHECK(s::verify(t,counter,engine,bounded,small_nodes,10000,5).status==p::Status::ResourceLimit);
+    CHECK(s::check_report(t,counter,bounded_proof,bounded,small_nodes,10000,3).status==p::Status::ResourceLimit);
+    auto shallow=p::Limits{};shallow.depth=2;
+    s::Program deep_store{{x},yes,C::sequence({
+        C::assign(x,add(x,b1)),C::assign(x,add(x,b1))
+    }),yes};
+    CHECK(s::verify(t,deep_store,engine,s::Mode::Paths,shallow).status==p::Status::ResourceLimit);
+    // Nested loop activations have their own count, including repeated
+    // invocations of the same inner loop on different outer iterations.
+    s::Program nested{{x,flag},p::equal(x,b0),C::loop(lt(x,b2),no,C::sequence({
+        C::assign(flag,yes),C::loop(flag,no,C::assign(flag,no)),C::assign(x,add(x,b1))
+    })),p::conjunction(p::equal(x,b2),p::negate(flag))};
+    auto nested_proof=s::verify(t,nested,engine,bounded,{},10000,2);
+    CHECK(nested_proof.status==p::Status::Checked);
+    CHECK(s::check_report(t,nested,nested_proof,bounded,{},10000,2).status==p::Status::Checked);
+    const s::Location inner_point{0,1};
+    CHECK(std::any_of(nested_proof.generated.obligations.begin(),nested_proof.generated.obligations.end(),
+        [&](const s::Obligation& ob){return ob.origin==s::Origin::LoopBound&&ob.location==inner_point;}));
+    // A real failure beyond the expansion bound can still be found by
+    // concrete probing. A cutoff model itself does not establish a failure.
+    auto bounded_bad=s::verify(t,loop_bad,engine,bounded);
+    CHECK(bounded_bad.status==p::Status::Counterexample&&bounded_bad.witness.has_value());
+    CHECK(s::check_report(t,loop_bad,bounded_bad,bounded).status==p::Status::Counterexample);
+    CHECK(bounded_bad.witness->execution.trace==lb.witness->execution.trace);
     // A diverging program has no terminating postcondition failure; the
     // verifier proves partial correctness, not a termination theorem.
     s::Program divergent{{x},yes,C::loop(yes,yes,C::skip()),no};
@@ -100,6 +154,21 @@ int main(){
     CHECK(s::verify(t,invalid).status==p::Status::Error);
     auto bad_type=s::execute(t,bad_post,{{x,p::Integer(7)}});
     CHECK(bad_type.outcome==s::Outcome::Invalid);
+    auto malformed=C::check(yes);
+    auto original=std::move(malformed);
+    if(malformed.terms().empty()){
+        s::Program moved_from{{},yes,std::move(malformed),yes};
+        CHECK(s::verify(t,moved_from).status==p::Status::Error);
+        CHECK(s::execute(t,moved_from,{}).outcome==s::Outcome::Invalid);
+    }
+    CHECK(s::verify(t,s::Program{{},yes,std::move(original),yes}).status==p::Status::Checked);
+    std::vector<C> long_trace(20,C::check(yes));
+    long_trace.push_back(C::check(no));
+    s::Program many_checks{{},yes,C::sequence(std::move(long_trace)),yes};
+    s::Witness replay{{},s::execute(t,many_checks,{})};
+    CHECK(s::check_witness(t,many_checks,replay).status==p::Status::Counterexample);
+    auto small_bytes=p::Limits{};small_bytes.bytes=64;
+    CHECK(s::check_witness(t,many_checks,replay,small_bytes).status==p::Status::ResourceLimit);
     auto tiny=p::Limits{};tiny.steps=4;
     CHECK(s::verify(t,good,henpeck::solvers::Engine::standard(),s::Mode::Both,tiny).status==p::Status::ResourceLimit);
     // Independent scalar oracle for acyclic branch-and-assignment programs.

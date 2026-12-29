@@ -116,7 +116,120 @@ static void ranked(){
     auto nonnegative=edge;nonnegative.guard.clear();
     check(!a::verify_measure(t,nonnegative,*ranking),"omitted guard");
 }
+
+static void ranked_wide_replay(){
+    p::Theory t(p::Logic::IntuitionisticHOL);
+    p::Policy policy;
+    policy.allow_classical=false;
+    p::Budget b;
+    auto v=p::Term::free("v",p::Type::natural());
+    auto motive=p::abstract(p::Op::Lambda,v,p::equal(v,v),b);
+    a::RankedRelation graph(49,{0,{}});
+    graph[0].rank=1;
+    for(std::size_t i=1;i<graph.size();++i)graph[0].predecessors.push_back(i);
+
+    p::Limits limits;
+    limits.depth=12;
+    limits.steps=40000;
+    const auto plan=a::well_founded_plan(t,graph,motive,{},limits);
+    std::vector<p::Certificate> branches;
+    for(const auto& obligation:plan.obligations){
+        const auto lhs=obligation.conclusion.args()[0];
+        std::vector<p::ProofNode> nodes{{p::Rule::Refl,{},{lhs}}};
+        if(!obligation.assumptions.empty()){
+            // Give the wide branch most of the input proof steps.
+            for(std::size_t i=0;i<200;++i)nodes.emplace_back(p::Rule::Weaken,
+                                                           std::vector<p::ProofId>{i});
+            nodes.emplace_back(p::Rule::Weaken,std::vector<p::ProofId>{nodes.size()-1},
+                std::vector<p::Term>(obligation.assumptions.begin(),obligation.assumptions.end()));
+        }
+        const auto root=nodes.size()-1;
+        branches.push_back(p::certificate(t,std::move(nodes),root,obligation));
+    }
+    const auto wide_branch=p::Kernel().check(t,branches[0],policy,limits);
+    check(bool(wide_branch)&&wide_branch.steps>limits.steps/(graph.size()+1),
+          "wide branch must exceed an equal slice of the replay budget");
+    const auto cert=a::well_founded(t,graph,motive,{},branches,policy,limits);
+    const auto artifact=p::serialize(cert);
+    const auto replay=p::check_serialized(t,artifact,policy,limits);
+    check(bool(replay)&&cert.claim.assumptions.empty(),"wide HOL certificate replay");
+    check(artifact==p::serialize(a::well_founded(t,graph,motive,{},branches,policy,limits)),
+          "deterministic ranked artifact");
+    check(!p::check_serialized(p::Theory(),artifact,policy,limits),"wrong HOL foundation");
+
+    auto tight=limits;
+    tight.steps=p::Kernel().check(t,cert,policy,limits).steps;
+    bool limit=false;
+    try{(void)a::well_founded(t,graph,motive,{},branches,policy,tight);}
+    catch(const p::Error& e){
+        limit=e.status()==p::Status::ResourceLimit&&
+              std::string(e.what()).find("ranked induction final replay:")==0;
+    }
+    check(limit,"planning, branch checking, and final replay share one step cap");
+
+    branches[0].nodes.back().premises={branches[0].root};
+    reject([&]{(void)a::well_founded(t,graph,motive,{},branches,policy,limits);},
+           "cyclic branch proof rejected before import");
+}
+
+static void ranked_discharge(){
+    p::Theory t(p::Logic::IntuitionisticHOL);
+    p::Policy policy;
+    policy.allow_classical=false;
+    p::Budget b;
+    auto v=p::Term::free("v",p::Type::natural());
+    auto fn=p::Term::free("P",p::Type::arrow(p::Type::natural(),p::Type::boolean()));
+    auto at=[&](const p::Term& n){return p::binary(p::Op::Apply,fn,n);};
+    auto motive=p::abstract(p::Op::Lambda,v,at(v),b);
+    auto p0=at(p::natural(0)),p1=at(p::natural(1)),p2=at(p::natural(2)),p3=at(p::natural(3));
+    auto to0=p::implies(p1,p::implies(p2,p0)),to1=p::implies(p3,p1),to2=p::implies(p3,p2);
+    p::Context common{p3,to0,to1,to2};
+    a::RankedRelation graph{{2,{1,2,3}},{1,{3}},{1,{3}},{0,{}}};
+    auto plan=a::well_founded_plan(t,graph,motive,common);
+    std::vector<p::Certificate> branches{
+        p::certificate(t,{{p::Rule::Assume,{},{to0}},{p::Rule::Assume,{},{p1}},
+                          {p::Rule::ImpElim,{0,1}},{p::Rule::Assume,{},{p2}},
+                          {p::Rule::ImpElim,{2,3}},{p::Rule::Weaken,{4},{p3,to1,to2}}},
+                       5,plan.obligations[0])
+    };
+    for(std::size_t i=1;i<graph.size();++i){
+        auto proof=p::run_tactic(p::auto_tactic(),t,plan.obligations[i],policy);
+        check(bool(proof),"prove predecessor from common assumptions");
+        branches.push_back(*proof);
+    }
+    const auto cert=a::well_founded(t,graph,motive,common,branches,policy);
+    check(cert.claim==p::Judgment{common,p::conjunction(p::conjunction(p0,p1),p::conjunction(p2,p3))},
+          "cut two used predecessors while retaining the overlapping common hypothesis");
+    check(bool(p::Kernel().check(t,cert,policy)),"intuitionistic cut replay");
+}
+
+static void ranked_policy(){
+    auto truth=p::Term::truth(true);
+    auto t=p::Theory().with_axiom("branch_fact",truth);
+    auto motive=p::Term::bind(p::Op::Lambda,p::Type::natural(),truth);
+    a::RankedRelation graph{{1,{1,2}},{0,{}},{0,{}}};
+    const auto plan=a::well_founded_plan(t,graph,motive);
+    std::vector<p::Certificate> branches{
+        p::certificate(t,{{p::Rule::Assume,{},{truth}}},0,plan.obligations[0]),
+        p::certificate(t,{{p::Rule::Axiom,{},{},"branch_fact"}},0,plan.obligations[1]),
+        p::certificate(t,{{p::Rule::Truth}},0,plan.obligations[2])
+    };
+    reject([&]{(void)a::well_founded(t,graph,motive,{},branches);},"ranked branch axiom denied");
+    p::Policy policy;
+    policy.allowed_axioms.insert("branch_fact");
+    const auto cert=a::well_founded(t,graph,motive,{},branches,policy);
+    check(std::count_if(cert.nodes.begin(),cert.nodes.end(),[](const auto& n){return n.rule==p::Rule::ImpElim;})==1,
+          "identical predecessor properties share one cut");
+    const auto checked=p::check_serialized(t,p::serialize(cert),policy);
+    check(bool(checked)&&checked.diagnostic.status==p::Status::AxiomDependent&&
+          checked.theorem->dependencies()==std::set<std::string>{"branch_fact"},
+          "ranked replay preserves named axiom dependencies");
+}
+
 int main(){
-    try{natural();structural();ranked();std::cout<<checks<<" induction checks passed\n";}
+    try{
+        natural();structural();ranked();ranked_discharge();ranked_policy();ranked_wide_replay();
+        std::cout<<checks<<" induction checks passed\n";
+    }
     catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

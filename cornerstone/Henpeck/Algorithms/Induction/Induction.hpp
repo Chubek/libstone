@@ -200,7 +200,9 @@ inline std::vector<std::size_t> rank_order(const RankedRelation& relation,p::Bud
         }
         sorted.emplace_back(relation[i].rank,i);
     }
-    std::sort(sorted.begin(),sorted.end());
+    std::sort(sorted.begin(),sorted.end(),[&](const auto& a,const auto& c){
+        b.tick();return a<c;
+    });
     std::vector<std::size_t> out;
     for(auto x:sorted)out.push_back(x.second);
     return out;
@@ -209,31 +211,52 @@ struct RankedPlan {
     std::vector<std::size_t> order;
     std::vector<p::Judgment> obligations;
 };
-inline RankedPlan well_founded_plan(const p::Theory& t,const RankedRelation& relation,
-                                    const p::Term& motive,const p::Context& assumptions={},
-                                    p::Limits limits={}){
-    p::Budget b(limits);
+namespace detail {
+inline RankedPlan ranked_plan(const p::Theory& t,const RankedRelation& relation,
+                              const p::Term& motive,const p::Context& assumptions,p::Budget& b){
+    const auto& limits=b.limits();
     p::require(motive.op()==p::Op::Lambda&&motive.binder_type()==p::Type::natural()&&motive.args()[0].type()==p::Type::boolean(),"ranked induction motive must be Nat -> Bool lambda");
+    p::require(!motive.contains_local(),"elaborator local in ranked motive");
     t.validate(motive,b);
+    p::bounded(assumptions.size()<=limits.nodes,"ranked assumption limit");
+    for(const auto& assumption:assumptions){
+        p::require(!assumption.contains_local(),"elaborator local in ranked assumptions");
+        t.proposition(assumption,b);
+    }
+    if(relation.empty())t.proposition(p::Term::truth(true),b);
     auto order=rank_order(relation,b);
     std::vector<p::Term> properties;
     std::size_t retained=0;
     for(std::size_t i=0;i<relation.size();++i){
         auto prop=p::instantiate(motive,p::natural(i),b);
+        t.proposition(prop,b);
         p::bounded(prop.key().size()<=limits.bytes-retained,"ranked property bytes");retained+=prop.key().size();
         properties.push_back(std::move(prop));
     }
     std::vector<p::Judgment> goals;
     for(std::size_t i=0;i<relation.size();++i){
+        const auto capacity=std::min(limits.nodes,(limits.bytes-retained)/sizeof(p::Term));
+        p::bounded(assumptions.size()<=capacity,"ranked context limit");
+        b.tick(assumptions.size()+1);
         p::Context ctx=assumptions;
-        for(auto j:relation[i].predecessors){b.tick();ctx.insert(properties[j]);}
-        p::bounded(ctx.size()<=(limits.bytes-retained)/sizeof(p::Term),"ranked context memory");
+        for(auto j:relation[i].predecessors){
+            b.tick();
+            if(ctx.count(properties[j]))continue;
+            p::bounded(ctx.size()<capacity,"ranked context limit");
+            ctx.insert(properties[j]);
+        }
         retained+=ctx.size()*sizeof(p::Term);
-        p::Judgment goal{std::move(ctx),properties[i]};t.validate(goal,b);goals.push_back(std::move(goal));
+        goals.push_back({std::move(ctx),properties[i]});
     }
-    // Even the empty relation validates its common assumptions.
-    t.validate(p::Judgment{assumptions,p::Term::truth(true)},b);
     return {std::move(order),std::move(goals)};
+}
+} // namespace detail
+
+inline RankedPlan well_founded_plan(const p::Theory& t,const RankedRelation& relation,
+                                    const p::Term& motive,const p::Context& assumptions={},
+                                    p::Limits limits={}){
+    p::Budget b(limits);
+    return detail::ranked_plan(t,relation,motive,assumptions,b);
 }
 // Replay the local induction hypotheses and discharge each predecessor using
 // already-derived proofs. The final theorem is the balanced conjunction of
@@ -242,27 +265,44 @@ inline p::Certificate well_founded(const p::Theory& t,const RankedRelation& rela
                                     const p::Term& motive,const p::Context& assumptions,
                                     const std::vector<p::Certificate>& branches,
                                     p::Policy policy={},p::Limits limits={}){
-    auto plan=well_founded_plan(t,relation,motive,assumptions,limits);
     p::require(branches.size()==relation.size(),"ranked induction branch count");
     p::Budget b(limits);
+    auto plan=detail::ranked_plan(t,relation,motive,assumptions,b);
+    auto replay=[&](const p::Certificate& cert,const std::string& location){
+        auto remaining=limits;
+        remaining.steps-=b.used();
+        auto checked=p::Kernel().check(t,cert,policy,remaining);
+        b.tick(checked.steps);
+        if(!checked)throw p::Error(location+": "+checked.diagnostic.message,checked.diagnostic.status);
+    };
     std::vector<p::ProofNode> nodes;
     auto add=[&](p::ProofNode n){b.tick();p::bounded(nodes.size()<limits.nodes,"ranked proof node limit");nodes.push_back(std::move(n));return nodes.size()-1;};
     std::vector<p::ProofId> roots(relation.size());
-    auto local=limits;local.steps/=relation.size()+1;
     for(auto i:plan.order){
         const auto& cert=branches[i];const auto& goal=plan.obligations[i];
-        p::require(cert.claim==goal&&bool(p::Kernel().check(t,cert,policy,local)),"invalid ranked induction branch");
+        p::require(cert.claim==goal,"ranked induction branch judgment mismatch");
+        p::bounded(cert.nodes.size()<=limits.nodes-nodes.size(),"ranked proof node limit");
+        replay(cert,"ranked induction branch "+std::to_string(i));
         auto offset=nodes.size();
-        for(auto n:cert.nodes){for(auto& x:n.premises)x+=offset;add(std::move(n));}
+        for(const auto& original:cert.nodes){
+            b.tick(original.premises.size());
+            auto n=original;
+            for(auto& x:n.premises)x+=offset;
+            add(std::move(n));
+        }
         auto root=offset+cert.root;
         std::map<p::Term,std::size_t> discharge;
         for(auto j:relation[i].predecessors){
+            b.tick();
             auto prop=plan.obligations[j].conclusion;
             if(!assumptions.count(prop))discharge.emplace(std::move(prop),j);
         }
-        for(const auto& x:discharge)root=add({p::Rule::ImpIntro,{root},{x.first}});
-        for(auto x=discharge.rbegin();x!=discharge.rend();++x)
-            root=add({p::Rule::ImpElim,{root,roots[x->second]}});
+        for(const auto& [property,predecessor]:discharge){
+            // The predecessor's proof is already under the common assumptions.
+            // Applying it immediately cannot reintroduce a discharged hypothesis.
+            root=add({p::Rule::ImpIntro,{root},{property}});
+            root=add({p::Rule::ImpElim,{root,roots[predecessor]}});
+        }
         roots[i]=root;
     }
     auto fold=[&](auto&& self,std::size_t begin,std::size_t end)->std::pair<p::ProofId,p::Term>{
@@ -274,8 +314,9 @@ inline p::Certificate well_founded(const p::Theory& t,const RankedRelation& rela
     };
     auto result=fold(fold,0,relation.size());
     auto root=add({p::Rule::Weaken,{result.first},std::vector<p::Term>(assumptions.begin(),assumptions.end())});
-    auto cert=p::compact_certificate(t,nodes,root,{assumptions,result.second},limits);
-    p::require(bool(p::Kernel().check(t,cert,policy,limits)),"ranked induction replay failed");
+    // Every branch is independently live and every branch root feeds the fold.
+    auto cert=p::certificate(t,std::move(nodes),root,{assumptions,std::move(result.second)},limits);
+    replay(cert,"ranked induction final replay");
     return cert;
 }
 // Constructive recursion over precisely the finite, rank-checked dependency

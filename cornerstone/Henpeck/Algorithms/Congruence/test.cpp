@@ -56,6 +56,20 @@ int main(){
     cg::Closure many(theory,chain_eqs);
     auto long_cert=many.explain(app(app(chain.front())),app(app(chain.back())));
     CHECK(long_cert&&fp::Kernel().check(theory,*long_cert));
+    // Explanations use scratch proof nodes and can replay an absent compound
+    // repeatedly without consuming the persistent term or proof node caps.
+    fp::Limits compact;compact.nodes=8;
+    fp::Context equal_atoms{fp::equal(a,b)};
+    cg::Closure query(theory,equal_atoms,{},compact);
+    auto source=query.add(app(app(a)));
+    auto absent=app(app(b));
+    for(unsigned i=0;i<20;++i){
+        CHECK(!query.explain_without_inserting(source,app(b)));
+        auto evidence=query.explain_without_inserting(source,absent);
+        CHECK(evidence&&fp::Kernel().check(theory,*evidence));
+        CHECK(evidence->claim.conclusion==fp::equal(app(app(a)),absent));
+        CHECK(evidence->claim.assumptions==equal_atoms&&!query.contains(absent)&&query.size()==5);
+    }
     fp::Limits tight;tight.steps=1;
     denied=false;try{cg::Closure limited(theory,ctx,{},tight);}catch(const fp::Error& e){denied=e.status()==fp::Status::ResourceLimit;}CHECK(denied);
     std::cout<<"congruence explanation, incremental rebuild and 80 differential cases passed\n";

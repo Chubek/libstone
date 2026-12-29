@@ -16,6 +16,7 @@ int main(){
     CHECK(rejects_binding("provider.filter","mytactic"));
     CHECK(rejects_binding("provider.auto","not.a.tactic"));
     CHECK(rejects_binding("provider.auto","intro"));
+    CHECK(rejects_binding("provider.auto","cases"));
     CHECK(rejects_binding("provider.auto","auto"));
     bind_extension(s,registry,"provider.auto","mytactic");
     CHECK(rejects_binding("provider.auto","mytactic"));
