@@ -49,8 +49,8 @@ are still listed with their C++ entry point.
 If `algorithm_solve` runs out of budget without a proof or counterexample,
 the tactic reports a resource limit.
 
-`sequent_classical` remains subject to classical foundation and
-policy permission. `resolution` accepts its documented closed clausal
+`sequent_classical` and `lk` remain subject to classical foundation and
+policy permission. `resolution` accepts its documented universally closed CNF
 fragment. `dpllt` accepts the supported scalar theories; array
 read/store reasoning uses the explicit typed signature option in the
 C++ API. The structured algorithms require their own problem model

@@ -259,3 +259,11 @@ unbounded synthesis, and full SML '97 execution remain outside the
 implemented profiles. The separate algebraic and transition-system
 certificate formats are not automatically HOL theorem formats. Unsupported
 or unproved work must remain explicit rather than become a trusted theorem.
+
+## Completion pass
+
+See [COMPLETION.md](COMPLETION.md) for the executable extensions, new
+certificate formats, regression cases and explicit unfinished research
+obligations. In particular, `henpeck synth`, `henpeck normalize`,
+the `lk` proof tactic and `henpeck-tool` project/LSP utility are now
+available through the standalone build.

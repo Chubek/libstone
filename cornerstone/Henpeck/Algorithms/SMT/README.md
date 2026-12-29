@@ -15,9 +15,9 @@ Built-ins:
 
 - Ground congruence closure, equality/disequality clashes, and predicate
   congruence using the existing checked LibProof equality proofs.
-- Exact positive affine integer contradiction/inequality entailment via
-  Fourier–Motzkin certificates and integer strictness. Unused rows are
-  removed from the conflict. Congruent affine symbols are exchanged as
+- Exact signed affine integer contradiction, order and equality entailment via
+  Fourier–Motzkin certificates and integer strictness. Unused rows in
+  single-combination conflicts are removed; equality uses two checked combinations. Congruent affine symbols are exchanged as
   independently proven integer equalities.
 - Bit-vector theory consistency via the CDCL BitBlastRUP path, including
   fixed-width arithmetic and bitwise operators covered by LibProof.
@@ -35,8 +35,8 @@ Built-ins:
   must be separately extended and allowed by name, and are *not* implicit
   axioms. With them the reasoner transfers negative affine rows to positive
   rows and proves equality from two opposite linear bounds, communicating
-  it back to EUF/arrays. Without them the core still supports positive affine
-  infeasibility and single negative inequality entailment.
+  it back to EUF/arrays. This explicit-axiom compatibility path preserves
+  prior provenance; omitting it uses the built-in signed linear checker.
 - A bounded, certificate-only `add_provider(name, callback)` extension
   seam; untrusted or defective proposals must match the current signed
   atoms and pass the kernel. Native C++ callbacks themselves are not sandboxed.

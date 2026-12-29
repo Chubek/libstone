@@ -38,10 +38,9 @@ HOL rules are needed.
   EqSubst/Sym/Refl and RUP proof nodes. Kernel replay checks the original
   canonical clause context. If proof reconstruction exceeds resources,
   returns no HOL certificate.
-- `tactic()`: a Firestone tactic for universally closed disjunctive
-  HOL assumptions and the false goal; handles redundant literal order,
-  disjunction parenthesization and vacuous quantifiers by actual
-  propositional proof construction. Does not treat free terms in
+- `tactic()`: a Firestone tactic for leading-universal closed HOL
+  assumptions with supported propositional matrices and closed quantifier-free
+  goals; performs checked CNF conversion and refutation. Does not treat free terms in
   arbitrary HOL contexts as implicitly universally quantified.
 
 Example:

@@ -33,6 +33,8 @@ miniature; the native and integration suites are registered through CTest.
 
 ## Refinement coverage
 
+See [COMPLETION.md](../COMPLETION.md) for the later implementation pass and its exact open obligations.
+
 | Feature | Status | Test coverage |
 |---|---|---|
 | ChickenML string filters, typed plan decoding, native replay and limits | IMPLEMENTED | `henpeck.chickenml.*`, `henpeck.chicken_host`, `henpeck.chicken_cli` |
@@ -48,7 +50,7 @@ miniature; the native and integration suites are registered through CTest.
 | Equality explanations and bounded e-graph extraction and rewrite completion | IMPLEMENTED | `henpeck.algorithm.congruence`, `henpeck.algorithm.egraph`, `henpeck.algorithm.rewriting` |
 | Typed grammar aliases and exact-height CEGIS enumeration | IMPLEMENTED | `henpeck.algorithm.synthesis` |
 | Symbolic bounded paths and per-loop cutoff obligation replay | IMPLEMENTED | `henpeck.algorithm.symbolicexecution` |
-| Standard ML language coverage | PARTIAL | Executable ChickenML subset |
+| Standard ML language coverage | PARTIAL | Executable pure ChickenML profile, parametric/mutual datatypes and recursive values |
 | Local project locking and versioned LSP diagnostics | IMPLEMENTED | `henpeck.tooling`, exact SHA-256 locks and native checker snapshots |
 
 To reproduce the integrated tests from a clean build directory, use Python

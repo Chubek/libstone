@@ -13,7 +13,7 @@ def run(*args,ok=True):
 with tempfile.TemporaryDirectory() as tmp:
     t=Path(tmp)
     catalog=run("algorithms")
-    assert "Tactics: sequent,sequent_classical\n" in catalog
+    assert "Tactics: sequent,sequent_classical,lk\n" in catalog
     assert "SDK: <Algorithms/Synthesis/Synthesis.hpp>\n" in catalog
     assert "Portfolio tactic: algorithm_solve\n" in catalog
     run("algorithms",root/"Stdlib/Algorithms.hen",ok=False)
@@ -44,6 +44,13 @@ with tempfile.TemporaryDirectory() as tmp:
     run("dependent","--out",t/"dtt",root/"Stdlib/Dependent.hdt")
     assert run("witness",t/"dtt/natWitness.fsd").strip()=="3"
     run("dtt-tex","--out",t/"dtt-tex",t/"dtt/natWitness.fsd")
+    assert "CHECKED" in run("normalize","--out",t/"normal",t/"dtt/next.fsd")
+    assert "CHECKED" in run("dtt",t/"normal/value.fsd")
+    assert "CHECKED" in run("dtt",t/"normal/identity.fsd")
+    run("normalize","--out",t/"bad-normal",t/"dtt/next.fsd",t/"dtt/natWitness.fsd",ok=False)
+    assert not (t/"bad-normal").exists()
+    assert "CHECKED" in run("synth","--height","3","--out",t/"synth",root/"Stdlib/Synthesis.sl")
+    assert "CHECKED" in run("replay",t/"synth/candidate.fst",t/"synth/candidate.fsp")
     run("dependent","--out",t/"ind",root/"Stdlib/Indexed.hdt")
     assert "CHECKED FHI1" in run("dtt",t/"ind/two.fhi")
     run("generate","--out",t/"language",root/"Stdlib/Arithmetic.hlang")
