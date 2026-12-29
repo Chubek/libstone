@@ -2,7 +2,7 @@
 
 Skemata is a framework that offers an API and several DSLs for handing Data Exchange Formats (DXFs). It is a very extensible software with a proper public SDK, an the capability to implement extensions using CCAMR and Xtl - each offering their own library for extension scripts. 
 
-There are two *archtypical* differentiation of DXFs. Textual DXFs, and binary DXFs. Each of these could be *schema-based* or *schema-free*, or *schema-optinal*.
+There are two *archtypical* subsets of DXFs. Textual DXFs, and binary DXFs. Each of these could be *schema-based* or *schema-free*, or *schema-optinal*.
 
 To get the semantics of DXFs in place, we break down their verbiage into several layers:
 
@@ -21,5 +21,6 @@ To get the semantics of DXFs in place, we break down their verbiage into several
 - IDL: an *Interface Definition Language* describing types, messages or interfaces independent of their encoding.
 - Binding: a mapping between those abstract types and the encoding.
 
+These fourteen aspects are the foundations for DX-A: Skemata's "Data Exchange Algebra". We use this algebra to implement SkML, a DSL with which we implement the semantics (and in case of textual DXFs, syntax) of data exchange formats. Using SkML, Skemata's highly extensible core engine will know how to carry on operations we specify for it.
 
-
+The Skemata core engine does not specify *any* operations on its own. Rather, we bootstrap `corenrstone/Extens1bl` to provide us with means to use Lua, Tcl, Ruby, etc (not the canonical versions, Headstone versions) as extensions languages for Skemata's core engine. We can also use its public SDK.
