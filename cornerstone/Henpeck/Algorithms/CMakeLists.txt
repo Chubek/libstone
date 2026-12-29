@@ -1,3 +1,8 @@
+add_library(henpeck_algorithms STATIC Tactics.cpp)
+add_library(Henpeck::algorithms ALIAS henpeck_algorithms)
+set_target_properties(henpeck_algorithms PROPERTIES EXPORT_NAME algorithms POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(henpeck_algorithms PUBLIC Henpeck::henpeck)
+hp_warnings(henpeck_algorithms)
 # Each algorithm family is a distinct, independently testable public
 # module. New family patches register their focused test automatically.
 if(BUILD_TESTING)

@@ -1,4 +1,5 @@
 #include "Frontend/Frontend.hpp"
+#include "Algorithms/Tactics.hpp"
 #include "Frontend/Dependent.hpp"
 #include "Frontend/Language.hpp"
 #include "Plugins/QuoinTeX/Constructive.hpp"
@@ -84,6 +85,7 @@ int main(int argc,char** argv){
         if(command=="check"){
             if(files.empty())throw std::runtime_error("no source modules");
             henpeck::Session session(logic,policy,limits);
+            henpeck::algorithms::register_tactics(session);
             for(const auto& ext:extensions){
                 auto registry=std::make_shared<Henpeck::sdk::Registry>();
                 std::string provider=ext.name;

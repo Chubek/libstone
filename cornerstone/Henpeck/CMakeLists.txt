@@ -29,7 +29,7 @@ if(HENPECK_QUOINTEX_TEST)
   find_package(Quoinstone CONFIG REQUIRED)
 endif()
 add_executable(henpeck CLI/Main.cpp)
-target_link_libraries(henpeck PRIVATE Henpeck::henpeck Henpeck::extension_sdk)
+target_link_libraries(henpeck PRIVATE Henpeck::algorithms Henpeck::extension_sdk)
 hp_warnings(henpeck)
 if(TARGET Henpeck::extension_ccamr)
   target_link_libraries(henpeck PRIVATE Henpeck::extension_ccamr)
@@ -42,10 +42,15 @@ endif()
 add_library(henpeck_embedding SHARED SDK/Embedding.cpp)
 add_library(Henpeck::embedding ALIAS henpeck_embedding)
 set_target_properties(henpeck_embedding PROPERTIES EXPORT_NAME embedding VERSION ${PROJECT_VERSION} SOVERSION 1 WINDOWS_EXPORT_ALL_SYMBOLS ON)
-target_link_libraries(henpeck_embedding PUBLIC Henpeck::henpeck)
+target_link_libraries(henpeck_embedding PUBLIC Henpeck::henpeck PRIVATE Henpeck::algorithms)
 hp_warnings(henpeck_embedding)
 
 if(BUILD_TESTING)
+  add_executable(hp_test_algorithm_registry Tests/algorithm_registry.cpp)
+  target_link_libraries(hp_test_algorithm_registry PRIVATE Henpeck::algorithms)
+  hp_warnings(hp_test_algorithm_registry)
+  add_test(NAME henpeck.algorithm_registry COMMAND hp_test_algorithm_registry "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Algorithms.hen")
+  add_test(NAME henpeck.algorithm_cli COMMAND henpeck check "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Algorithms.hen")
   foreach(suite IN ITEMS session frontend dependent language extensions malformed)
     add_executable(hp_test_${suite} Tests/${suite}.cpp)
     target_link_libraries(hp_test_${suite} PRIVATE Henpeck::henpeck)
@@ -128,7 +133,7 @@ endif()
 
 # Self-contained installed headers: the shared LibProof/BigInt headers are
 # vendored from this exact Libstone checkout, not a divergent kernel.
-install(TARGETS henpeck_core henpeck_embedding EXPORT HenpeckTargets
+install(TARGETS henpeck_core henpeck_algorithms henpeck_embedding EXPORT HenpeckTargets
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(TARGETS henpeck chicken-replay RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

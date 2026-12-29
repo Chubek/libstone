@@ -11,3 +11,5 @@
 #include "../Plugins/Registry.hpp"
 #include "../Plugins/QuoinTeX/Constructive.hpp"
 #include "../ChickenML/Extension.hpp"
+
+#include "../Algorithms/Tactics.hpp"

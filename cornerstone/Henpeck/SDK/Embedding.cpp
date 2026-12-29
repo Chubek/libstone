@@ -1,12 +1,18 @@
 #include "Henpeck.h"
 #include "Embedding.hpp"
+#include "../Algorithms/Tactics.hpp"
 
+static henpeck::Session embedding_session(bool classical){
+    henpeck::Session session(classical?henpeck::lp::Logic::ClassicalHOL:henpeck::lp::Logic::IntuitionisticHOL,
+                             henpeck::lp::Policy{{},classical});
+    henpeck::algorithms::register_tactics(session);
+    return session;
+}
 struct henpeck_workspace {
     henpeck::Workspace workspace;
     std::string error;
     explicit henpeck_workspace(bool classical)
-        :workspace(henpeck::Session(classical?henpeck::lp::Logic::ClassicalHOL:henpeck::lp::Logic::IntuitionisticHOL,
-                                    henpeck::lp::Policy{{},classical})){}
+        : workspace(embedding_session(classical)){}
 };
 namespace {
 henpeck_result report(henpeck_workspace* w,const char* text,

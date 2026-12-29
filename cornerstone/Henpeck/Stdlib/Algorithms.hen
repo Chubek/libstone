@@ -1,0 +1,25 @@
+theory Algorithms : HOL {
+    theorem sequent_demo : forall p:Bool, forall q:Bool, (p && q) -> (q && p)
+    proof { sequent; }
+    theorem classical_demo : forall p:Bool, p || !p
+    proof { sequent_classical; }
+    constant P : Bool;
+    theorem resolution_demo : P -> !P -> false
+    proof { intro hp; intro hn; resolution; }
+    theorem congruence_demo : forall f:(Int -> Int), forall x:Int, forall y:Int, x=y -> f(x)=f(y)
+    proof { intro f; intro x; intro y; intro h; congruence_closure; }
+    theorem rewrite_demo : forall f:(Int -> Int), (forall x:Int, f(x)=x) -> f(7)=7
+    proof { intro f; intro h; rewrite; }
+    theorem egraph_demo : forall f:(Int -> Int), (forall x:Int, f(x)=x) -> f(f(1))=1
+    proof { intro f; intro h; egraph; }
+    theorem induction_demo : forall n:Nat, n=n
+    proof { nat_induction; }
+    theorem cdcl_demo : forall p:Bool, p -> p
+    proof { intro p; cdcl; }
+    theorem bitblast_demo : forall x:BV8, x*2=shl(x,1)
+    proof { intro x; cdcl_bv; }
+    theorem smt_demo : forall x:Int, x<=3 -> x<=4
+    proof { intro x; intro h; dpllt; }
+    theorem presburger_demo : forall x:Int, 2*x=1 -> false
+    proof { intro x; intro h; presburger; }
+}

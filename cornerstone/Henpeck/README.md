@@ -203,6 +203,20 @@ Host-authorized native callbacks and tool executables are trusted code;
 a certificate check is not process memory isolation. Use OS isolation
 for untrusted native modules and hostile external tools.
 
+## Extended mechanical logic algorithms
+
+The [algorithm layer](Algorithms/README.md) provides 15 independently
+testable families, with explicit domain-specific evidence or LibProof
+certificate replay. The CLI and C embedding host register the additional
+proof-producing tactics and a bounded portfolio. C++ consumers link
+`Henpeck::algorithms` for registration; individual headers are also
+available through `Henpeck::henpeck`.
+
+```sh
+build/henpeck/henpeck check cornerstone/Henpeck/Stdlib/Algorithms.hen
+ctest --test-dir build/henpeck -R henpeck.algorithm --output-on-failure
+```
+
 ## Foundations and guarantees
 
 `FSP1` is a checked HOL proof DAG pinned to its exact `FST` theory.
@@ -217,8 +231,12 @@ of the trusted computing base.
 See [Solvers](Solvers/README.md), [Logics](Logics/README.md),
 [Inductives](Inductives/README.md), [Extraction](Extraction/README.md)
 and [ChickenML](ChickenML/README.md) for exact supported profiles.
-General higher-order unification, arbitrary dependent inductive families,
-well-founded general recursion, coinduction, complete FOL/SMT, general
-superposition, Gröbner bases, IC3/PDR, unbounded synthesis, and full
-SML '97 execution remain outside the implemented profiles. Unsupported
+The new algorithm layer supplies bounded, explicit implementations of
+superposition, pattern unification, well-founded ranked induction,
+Presburger/Gröbner, CDCL, DPLL(T), IC3/PDR and grammar-guided synthesis.
+Unrestricted higher-order unification, arbitrary dependent inductive
+families, well-founded general recursion, coinduction, complete FOL/SMT,
+unbounded synthesis, and full SML '97 execution remain outside the
+implemented profiles. The separate algebraic and transition-system
+certificate formats are not automatically HOL theorem formats. Unsupported
 or unproved work must remain explicit rather than become a trusted theorem.
