@@ -1,0 +1,448 @@
+#pragma once
+#include <libproof/DTT.hpp>
+
+namespace Henpeck::inductive {
+namespace dt = Firestone::proof::dtt;
+using Firestone::proof::Budget;
+using Firestone::proof::Limits;
+using Firestone::proof::Status;
+using Firestone::proof::Diagnostic;
+using Firestone::proof::Error;
+using Firestone::proof::require;
+using Firestone::proof::bounded;
+using Firestone::proof::field;
+using dt::Expr;
+using dt::Kind;
+using dt::app;
+using dt::pi;
+using dt::var;
+using dt::nat;
+using dt::universe;
+
+// A level-zero direct strictly positive signature. All family indices are Nat.
+// Recursive fields are direct family applications; ordinary fields are closed
+// FSD1 types of Type 0. Index expressions may mention prior Nat fields only.
+// This makes positivity and universe constraints structural, not heuristics.
+struct Field {
+    std::optional<Expr> ordinary;
+    std::size_t recursive_family = 0;
+    std::vector<Expr> indices;
+    static Field data(Expr type) { return {std::move(type),0,{}}; }
+    static Field recursive(std::size_t family,std::vector<Expr> indices={}) {
+        return {{},family,std::move(indices)};
+    }
+};
+struct Family { std::string name; std::size_t index_count=0; };
+struct Constructor {
+    std::string name;
+    std::size_t family;
+    std::vector<Field> fields;
+    std::vector<Expr> result_indices;
+};
+inline Expr family(std::size_t id,std::vector<Expr> indices={}) {
+    return Expr::make(Kind::Family,std::move(indices),id);
+}
+inline Expr construct(std::size_t id,std::vector<Expr> args={}) {
+    return Expr::make(Kind::Construct,std::move(args),id);
+}
+inline Expr eliminate(std::size_t id,const std::vector<Expr>& motives,
+                      const std::vector<Expr>& methods,Expr x) {
+    std::vector<Expr> args=motives;
+    args.insert(args.end(),methods.begin(),methods.end());
+    args.push_back(std::move(x));
+    return Expr::make(Kind::Eliminate,std::move(args),id);
+}
+
+class Signature {
+    std::vector<Family> families_;
+    std::vector<Constructor> constructors_;
+    std::string key_;
+    Signature(std::vector<Family> families,std::vector<Constructor> constructors)
+      :families_(std::move(families)),constructors_(std::move(constructors)){}
+    static void index(const Expr& expr,const std::vector<Field>& prior,Budget& b) {
+        b.tick(); b.depth(expr.depth());
+        if(expr.kind()==Kind::Zero)return;
+        if(expr.kind()==Kind::Succ){ index(expr.args()[0],prior,b);return; }
+        require(expr.kind()==Kind::Var&&expr.index()<prior.size(),"index must be Nat literal/successor/prior Nat field");
+        const auto& f=prior[prior.size()-expr.index()-1];
+        require(f.ordinary&&*f.ordinary==nat(),"index refers to non-Nat field");
+    }
+    void indices(std::size_t fid,const std::vector<Expr>& xs,const std::vector<Field>& prior,Budget& b)const{
+        require(fid<families_.size(),"unknown inductive family");
+        require(xs.size()==families_[fid].index_count,"inductive index arity mismatch");
+        for(const auto& x:xs)index(x,prior,b);
+    }
+public:
+    const std::vector<Family>& families()const noexcept{return families_;}
+    const std::vector<Constructor>& constructors()const noexcept{return constructors_;}
+    const std::string& key()const noexcept{return key_;}
+    static Signature admit(const std::vector<Family>& fs,const std::vector<Constructor>& cs,Budget& b) {
+        bounded(!fs.empty()&&fs.size()<=16&&cs.size()<=32,"inductive signature size");
+        Signature s(fs,cs);
+        std::set<std::string> names;
+        std::string out="HIS1;"+std::to_string(fs.size())+";";
+        for(const auto& f:fs){
+            b.tick(); Firestone::proof::check_name(f.name);
+            require(names.insert(f.name).second,"duplicate family name");
+            bounded(f.index_count<=8,"inductive index count");
+            field(out,f.name);out+=std::to_string(f.index_count)+";";
+        }
+        out+=std::to_string(cs.size())+";";
+        for(const auto& c:cs){
+            b.tick(); Firestone::proof::check_name(c.name);
+            require(names.insert(c.name).second,"duplicate constructor name");
+            bounded(c.fields.size()<=16,"constructor field count");
+            field(out,c.name);out+=std::to_string(c.family)+";"+std::to_string(c.fields.size())+";";
+            std::vector<Field> prior;
+            for(const auto& f:c.fields){
+                b.tick();
+                if(f.ordinary){
+                    require(f.indices.empty()&&f.recursive_family==0,"ordinary field contains recursive metadata");
+                    // Infer the type by checking it inhabits Type0, using the
+                    // original closed FSD1 checker. No family tags can enter.
+                    auto checked=dt::Checker().check_with_budget(*f.ordinary,universe(0),b);
+                    if(!checked)throw Error(checked.diagnostic.message,checked.diagnostic.status);
+                    out+="0;";field(out,f.ordinary->key());
+                }else{
+                    s.indices(f.recursive_family,f.indices,prior,b);
+                    out+="1;"+std::to_string(f.recursive_family)+";"+std::to_string(f.indices.size())+";";
+                    for(const auto& i:f.indices)field(out,i.key());
+                }
+                prior.push_back(f);
+                bounded(out.size()<=b.limits().bytes,"signature byte limit");
+            }
+            s.indices(c.family,c.result_indices,prior,b);
+            out+=std::to_string(c.result_indices.size())+";";
+            for(const auto& i:c.result_indices)field(out,i.key());
+            bounded(out.size()<=b.limits().bytes,"signature byte limit");
+        }
+        bounded(out.size()<=b.limits().bytes,"signature byte limit");
+        s.key_=std::move(out);return s;
+    }
+    static Signature admit(const std::vector<Family>& fs,const std::vector<Constructor>& cs,Limits limits={}) {
+        Budget b(limits);return admit(fs,cs,b);
+    }
+    static Signature decode(std::string_view input,Budget& b){
+        using Firestone::proof::wire::Reader;
+        bounded(input.size()<=b.limits().bytes,"signature byte limit");
+        require(input.substr(0,5)=="HIS1;","inductive signature magic");
+        Reader r(input.substr(5),b);
+        auto nf=r.number(';'); bounded(nf>0&&nf<=16,"family count");
+        std::vector<Family> fs; std::vector<Constructor> cs;
+        for(std::size_t i=0;i<nf;++i)fs.push_back({std::string(r.take()),r.number(';')});
+        auto nc=r.number(';');bounded(nc<=32,"constructor count");
+        for(std::size_t i=0;i<nc;++i){
+            Constructor c{std::string(r.take()),r.number(';'),{},{}};
+            auto n=r.number(';');bounded(n<=16,"constructor field count");
+            for(std::size_t j=0;j<n;++j){
+                auto tag=r.number(';');
+                if(tag==0)c.fields.push_back(Field::data(dt::decode(r.take(),b)));
+                else{
+                    require(tag==1,"inductive field tag");
+                    auto fid=r.number(';'),ni=r.number(';');bounded(ni<=8,"recursive index count");
+                    std::vector<Expr> xs;
+                    for(std::size_t k=0;k<ni;++k)xs.push_back(dt::decode(r.take(),b));
+                    c.fields.push_back(Field::recursive(fid,std::move(xs)));
+                }
+            }
+            auto ni=r.number(';');bounded(ni<=8,"result index count");
+            for(std::size_t k=0;k<ni;++k)c.result_indices.push_back(dt::decode(r.take(),b));
+            cs.push_back(std::move(c));
+        }
+        r.end();auto s=admit(fs,cs,b);require(s.key()==input,"noncanonical inductive signature");return s;
+    }
+};
+
+inline Expr substitute_index(const Expr& expr,const std::vector<Expr>& prior,Budget& b){
+    b.tick();
+    if(expr.kind()==Kind::Zero)return expr;
+    if(expr.kind()==Kind::Succ)return dt::succ(substitute_index(expr.args()[0],prior,b));
+    require(expr.kind()==Kind::Var&&expr.index()<prior.size(),"invalid index substitution");
+    return prior[prior.size()-expr.index()-1];
+}
+inline std::vector<Expr> substitute_indices(const std::vector<Expr>& xs,const std::vector<Expr>& prior,Budget& b){
+    std::vector<Expr> result;
+    for(const auto& x:xs)result.push_back(substitute_index(x,prior,b));
+    return result;
+}
+inline Expr apply_all(Expr f,const std::vector<Expr>& xs){
+    for(const auto& x:xs)f=app(f,x);
+    return f;
+}
+
+// Conversion for the separate inductive foundation. Reduces each recursive
+// elimination exclusively on immediate constructor children. The checker
+// validates typing and exact signature before conversion.
+inline Expr normalize(const Signature& s,const Expr& t,Budget& b,std::size_t depth=1){
+    b.tick();b.depth(depth);
+    const auto rec=[&](const Expr& e){return normalize(s,e,b,depth+1);};
+    std::vector<Expr> a;
+    for(const auto& x:t.args())a.push_back(rec(x));
+    switch(t.kind()){
+    case Kind::Apply:
+        if(a[0].kind()==Kind::Lambda)return rec(dt::subst(a[0].args()[1],a[1],0,b));
+        break;
+    case Kind::Let:return rec(dt::subst(a[2],a[1],0,b));
+    case Kind::First:case Kind::Second:
+        if(a[0].kind()==Kind::Pair)return a[0].args()[t.kind()==Kind::First?1:2];
+        break;
+    case Kind::NatRec:
+        if(a[3].kind()==Kind::Zero)return a[1];
+        if(a[3].kind()==Kind::Succ){
+            auto p=a[3].args()[0];
+            return rec(app(app(a[2],p),Expr::make(Kind::NatRec,{a[0],a[1],a[2],p})));
+        }
+        break;
+    case Kind::J:
+        if(a[5].kind()==Kind::Refl)return a[3];
+        break;
+    case Kind::Eliminate:{
+        const auto nf=s.families().size(),nc=s.constructors().size();
+        require(t.index()<nf&&a.size()==nf+nc+1,"invalid elimination shape");
+        const auto& x=a.back();
+        if(x.kind()!=Kind::Construct)break;
+        require(x.index()<nc,"unknown constructor");
+        const auto& c=s.constructors()[x.index()];
+        require(c.family==t.index()&&x.args().size()==c.fields.size(),"wrong elimination target");
+        auto result=apply_all(a[nf+x.index()],x.args());
+        for(std::size_t i=0;i<c.fields.size();++i)if(!c.fields[i].ordinary){
+            auto args=a;args.back()=x.args()[i];
+            result=app(result,Expr::make(Kind::Eliminate,std::move(args),c.fields[i].recursive_family));
+        }
+        return rec(result);
+    }
+    default:break;
+    }
+    return Expr::make(t.kind(),std::move(a),t.index());
+}
+
+class Checker;
+class CheckedTerm {
+    friend class Checker;
+    Expr term_,type_;
+    Signature signature_;
+    CheckedTerm(Expr t,Expr type,Signature s):term_(std::move(t)),type_(std::move(type)),signature_(std::move(s)){}
+public:
+    CheckedTerm(const CheckedTerm&)=default;
+    CheckedTerm& operator=(const CheckedTerm&)=default;
+    const Expr& term()const noexcept{return term_;}
+    const Expr& type()const noexcept{return type_;}
+    const Signature& signature()const noexcept{return signature_;}
+};
+struct Result {
+    std::optional<CheckedTerm> checked;
+    Diagnostic diagnostic;
+    explicit operator bool()const{return checked.has_value();}
+};
+class Checker {
+    Signature signature_;
+    using Env=std::vector<Expr>;
+    Expr norm(const Expr& a,Budget& b)const{return normalize(signature_,a,b);}
+    bool conversion(const Expr& a,const Expr& b,Budget& budget)const{return norm(a,budget)==norm(b,budget);}
+    void same(const Expr& a,const Expr& b,Budget& budget)const{require(conversion(a,b,budget),"dependent type mismatch");}
+    dt::Level sort(const Expr& t,Env& env,Budget& budget,std::size_t depth)const{
+        auto type=norm(infer(t,env,budget,depth+1),budget);
+        require(type.kind()==Kind::Universe,"dependent type must inhabit universe");return type.index();
+    }
+    Expr under(const Expr& a,const Expr& body,Env& env,Budget& budget,std::size_t depth)const{
+        env.push_back(a);auto out=infer(body,env,budget,depth+1);env.pop_back();return out;
+    }
+    Expr motive_type(std::size_t fid,dt::Level level)const{
+        auto n=signature_.families()[fid].index_count;
+        std::vector<Expr> xs;
+        for(std::size_t i=0;i<n;++i)xs.push_back(var(n-i-1));
+        Expr result=pi(family(fid,xs),universe(level));
+        for(std::size_t i=0;i<n;++i)result=pi(nat(),result);
+        return result;
+    }
+    Expr branch_type(std::size_t cid,const std::vector<Expr>& motives,Budget& b)const{
+        const auto& c=signature_.constructors()[cid];
+        const auto n=c.fields.size();
+        std::vector<Expr> field_types,ih_types;
+        for(const auto& f:c.fields)
+            field_types.push_back(f.ordinary?*f.ordinary:family(f.recursive_family,f.indices));
+        for(std::size_t i=0;i<n;++i){
+            const auto& f=c.fields[i];
+            if(f.ordinary)continue;
+            const auto depth=n+ih_types.size();
+            std::vector<Expr> prior;
+            for(std::size_t j=0;j<i;++j)prior.push_back(var(depth-j-1));
+            auto is=substitute_indices(f.indices,prior,b);
+            auto P=dt::lift(motives[f.recursive_family],static_cast<std::ptrdiff_t>(depth),0,b);
+            ih_types.push_back(app(apply_all(std::move(P),is),var(depth-i-1)));
+        }
+        const auto depth=n+ih_types.size();
+        std::vector<Expr> args;
+        for(std::size_t j=0;j<n;++j)args.push_back(var(depth-j-1));
+        auto is=substitute_indices(c.result_indices,args,b);
+        auto P=dt::lift(motives[c.family],static_cast<std::ptrdiff_t>(depth),0,b);
+        auto result=app(apply_all(std::move(P),is),construct(cid,args));
+        for(auto i=ih_types.rbegin();i!=ih_types.rend();++i)result=pi(*i,result);
+        for(auto i=field_types.rbegin();i!=field_types.rend();++i)result=pi(*i,result);
+        return result;
+    }
+    Expr infer(const Expr& t,Env& env,Budget& budget,std::size_t depth)const{
+        budget.tick();budget.depth(depth);
+        const auto& a=t.args();
+        const auto sub=[&](const Expr& x){return infer(x,env,budget,depth+1);};
+        const auto check=[&](const Expr& x,const Expr& type){same(sub(x),type,budget);};
+        const auto at=[&](const Expr& x){return lift(x,1,0,budget);};
+        switch(t.kind()){
+        case Kind::Universe:return universe(dt::successor(t.index()));
+        case Kind::Var:
+            require(t.index()<env.size(),"unbound dependent variable");
+            return lift(env[env.size()-1-t.index()],static_cast<std::ptrdiff_t>(t.index()+1),0,budget);
+        case Kind::Pi:case Kind::Sigma:{
+            auto u=sort(a[0],env,budget,depth);env.push_back(a[0]);
+            auto v=sort(a[1],env,budget,depth);env.pop_back();return universe(dt::product_universe(u,v));
+        }
+        case Kind::Lambda:{
+            sort(a[0],env,budget,depth);return pi(a[0],under(a[0],a[1],env,budget,depth));
+        }
+        case Kind::Apply:{
+            auto f=norm(sub(a[0]),budget);require(f.kind()==Kind::Pi,"dependent application requires Pi");
+            check(a[1],f.args()[0]);return subst(f.args()[1],a[1],0,budget);
+        }
+        case Kind::Let:{
+            sort(a[0],env,budget,depth);check(a[1],a[0]);auto type=under(a[0],a[2],env,budget,depth);
+            return subst(type,a[1],0,budget);
+        }
+        case Kind::Pair:{
+            sort(a[0],env,budget,depth);auto s=norm(a[0],budget);require(s.kind()==Kind::Sigma,"pair annotation must be Sigma");
+            check(a[1],s.args()[0]);check(a[2],subst(s.args()[1],a[1],0,budget));return a[0];
+        }
+        case Kind::First:case Kind::Second:{
+            auto s=norm(sub(a[0]),budget);require(s.kind()==Kind::Sigma,"projection requires Sigma");
+            return t.kind()==Kind::First?s.args()[0]:subst(s.args()[1],Expr::make(Kind::First,{a[0]}),0,budget);
+        }
+        case Kind::Nat:return universe(0);
+        case Kind::Zero:return nat();
+        case Kind::Succ:check(a[0],nat());return nat();
+        case Kind::NatRec:{
+            // rec P z s n : P n, P : Pi Nat Type_u.
+            auto motive=norm(sub(a[0]),budget);
+            require(motive.kind()==Kind::Pi,"NatRec motive must be Pi");
+            same(motive.args()[0],nat(),budget);
+            require(norm(motive.args()[1],budget).kind()==Kind::Universe,"NatRec motive must return types");
+            check(a[1],app(a[0],dt::zero()));check(a[3],nat());
+            auto ih=app(at(a[0]),var(0));
+            auto result=app(lift(a[0],2,0,budget),succ(var(1)));
+            check(a[2],pi(nat(),pi(ih,result)));
+            return app(a[0],a[3]);
+        }
+        case Kind::Id:{
+            auto u=sort(a[0],env,budget,depth);check(a[1],a[0]);check(a[2],a[0]);return universe(u);
+        }
+        case Kind::Refl:{
+            sort(a[0],env,budget,depth);check(a[1],a[0]);return id(a[0],a[1],a[1]);
+        }
+        case Kind::Family: {
+            require(t.index()<signature_.families().size(),"unknown family");
+            require(a.size()==signature_.families()[t.index()].index_count,"family arity mismatch");
+            for(const auto& x:a)check(x,nat());
+            return universe(0);
+        }
+        case Kind::Construct: {
+            require(t.index()<signature_.constructors().size(),"unknown constructor");
+            const auto& c=signature_.constructors()[t.index()];
+            require(a.size()==c.fields.size(),"constructor arity mismatch");
+            std::vector<Expr> prior;
+            for(std::size_t i=0;i<a.size();++i){
+                const auto& f=c.fields[i];
+                auto type=f.ordinary?*f.ordinary:family(f.recursive_family,substitute_indices(f.indices,prior,budget));
+                check(a[i],type);prior.push_back(a[i]);
+            }
+            return family(c.family,substitute_indices(c.result_indices,prior,budget));
+        }
+        case Kind::Eliminate: {
+            const auto nf=signature_.families().size(),nc=signature_.constructors().size();
+            require(t.index()<nf&&a.size()==nf+nc+1,"elimination arity mismatch");
+            for(std::size_t i=0;i<nf;++i){
+                auto mt=norm(sub(a[i]),budget);
+                for(std::size_t j=0;j<=signature_.families()[i].index_count;++j){
+                    require(mt.kind()==Kind::Pi,"induction motive arity");
+                    mt=norm(mt.args()[1],budget);
+                }
+                require(mt.kind()==Kind::Universe,"induction motive must return types");
+                same(sub(a[i]),motive_type(i,mt.index()),budget);
+            }
+            std::vector<Expr> motives(a.begin(),a.begin()+static_cast<std::ptrdiff_t>(nf));
+            for(std::size_t i=0;i<nc;++i)check(a[nf+i],branch_type(i,motives,budget));
+            auto type=norm(sub(a.back()),budget);
+            require(type.kind()==Kind::Family&&type.index()==t.index(),"elimination scrutinee family mismatch");
+            return app(apply_all(a[t.index()],type.args()),a.back());
+        }
+        case Kind::J:{
+            // Based J A x P base y p; P : Pi y:A. Pi p:Id A x y. Type_u.
+            sort(a[0],env,budget,depth);check(a[1],a[0]);check(a[4],a[0]);check(a[5],id(a[0],a[1],a[4]));
+            auto motive=norm(sub(a[2]),budget);require(motive.kind()==Kind::Pi,"J motive requires Pi");
+            same(motive.args()[0],a[0],budget);
+            auto inner=norm(motive.args()[1],budget);require(inner.kind()==Kind::Pi,"J equality motive requires Pi");
+            same(inner.args()[0],id(at(a[0]),at(a[1]),var(0)),budget);
+            require(norm(inner.args()[1],budget).kind()==Kind::Universe,"J motive must return types");
+            check(a[3],app(app(a[2],a[1]),refl(a[0],a[1])));
+            return app(app(a[2],a[4]),a[5]);
+        }
+        }
+        throw Error("unknown dependent inference");
+    }
+public:
+    explicit Checker(Signature s):signature_(std::move(s)){}
+    Result check_with_budget(const Expr& term,const Expr& expected,Budget& b)const{
+        try{
+            Env env;sort(expected,env,b,1);auto inferred=infer(term,env,b,1);same(inferred,expected,b);
+            return {CheckedTerm(term,expected,signature_),{Status::Checked,"inductive dependent type replay succeeded",{}}};
+        }catch(const Error& e){return {{},{e.status(),e.what(),{}}};}
+        catch(const std::bad_alloc&){return {{},{Status::ResourceLimit,"allocation failure",{}}};}
+        catch(const std::exception& e){return {{},{Status::Error,e.what(),{}}};}
+    }
+    Result check(const Expr& term,const Expr& expected,Limits limits={})const{
+        Budget b(limits);return check_with_budget(term,expected,b);
+    }
+    Expr infer_closed(const Expr& term,Limits limits={})const{
+        Budget b(limits);Env env;return infer(term,env,b,1);
+    }
+};
+inline Expr decode(std::string_view input,Budget& b,std::size_t depth=1){
+    using Firestone::proof::wire::Reader;
+    b.tick();b.depth(depth);
+    bounded(input.size()<=Firestone::proof::structural_limit,"inductive term size");
+    Reader r(input,b);auto k=r.number(';'),i=r.number(';');
+    require(k<=static_cast<unsigned>(Kind::Eliminate),"unknown inductive term tag");
+    std::vector<Expr> xs;
+    while(!r.done()){
+        bounded(xs.size()<64,"inductive term arity");
+        xs.push_back(decode(r.take(),b,depth+1));
+    }
+    auto result=Expr::make(static_cast<Kind>(k),std::move(xs),i);
+    require(result.key()==input,"noncanonical inductive term");
+    return result;
+}
+inline std::string serialize(const CheckedTerm& t,Limits limits={}){
+    std::string out="FHI1;";
+    field(out,t.signature().key());field(out,t.term().key());field(out,t.type().key());
+    Firestone::proof::wire::check_size(out,limits);return out;
+}
+inline Result check_serialized(std::string_view input,Limits limits={}){
+    Budget b(limits);
+    try {
+        bounded(input.size()<=limits.bytes,"inductive artifact limit");
+        require(input.substr(0,5)=="FHI1;","inductive artifact magic");
+        Firestone::proof::wire::Reader r(input.substr(5),b);
+        auto sig=Signature::decode(r.take(),b);
+        auto term=decode(r.take(),b),type=decode(r.take(),b);
+        r.end();return Checker(std::move(sig)).check_with_budget(term,type,b);
+    }catch(const Error& e){return {{},{e.status(),e.what(),{}}};}
+    catch(const std::bad_alloc&){return {{},{Status::ResourceLimit,"allocation failure",{}}};}
+    catch(const std::exception& e){return {{},{Status::Error,e.what(),{}}};}
+}
+// Consumers with an expected theory signature must pin it explicitly. An
+// artifact valid under a different signature is not evidence in this one.
+inline Result check_serialized_for(const Signature& expected,std::string_view input,Limits limits={}){
+    auto r=check_serialized(input,limits);
+    if(r&&r.checked->signature().key()!=expected.key())
+        return {{},{Status::Error,"inductive signature identity mismatch",{}}};
+    return r;
+}
+
+}

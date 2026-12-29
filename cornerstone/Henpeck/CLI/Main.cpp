@@ -1,4 +1,6 @@
 #include "Frontend/Frontend.hpp"
+#include "Frontend/Dependent.hpp"
+#include "Extraction/Extract.hpp"
 #include <fstream>
 #include <filesystem>
 #include <iostream>
@@ -28,7 +30,9 @@ void write_file(const fs::path& path,const std::string& data){
 void help(){
     std::cout << "henpeck check [--intuitionistic] [--allow-axiom NAME] [--out NEW-DIRECTORY] FILE...\n"
                  "henpeck replay [--no-classical] [--allow-axiom NAME] THEORY.fst PROOF.fsp\n"
-                 "henpeck dtt PROOF.fsd\n";
+                 "henpeck dependent [--out NEW-DIRECTORY] FILE.hdt\n"
+                 "henpeck dtt PROOF.fsd|PROOF.fhi\n"
+                 "henpeck witness PROOF.fsd|PROOF.fhi\n";
 }
 int main(int argc,char** argv){
     if(argc==1||std::string(argv[1])=="--help"){help();return argc==1?2:0;}
@@ -42,8 +46,8 @@ int main(int argc,char** argv){
             std::string arg=argv[i];
             if(arg=="--intuitionistic"&&command=="check"){logic=lp::Logic::IntuitionisticHOL;policy.allow_classical=false;}
             else if(arg=="--no-classical"&&command=="replay")policy.allow_classical=false;
-            else if(arg=="--allow-axiom"&&command!="dtt"&&i+1<argc){lp::check_name(argv[++i]);policy.allowed_axioms.insert(argv[i]);}
-            else if(arg=="--out"&&command=="check"&&i+1<argc)output=argv[++i];
+            else if(arg=="--allow-axiom"&&(command=="check"||command=="replay")&&i+1<argc){lp::check_name(argv[++i]);policy.allowed_axioms.insert(argv[i]);}
+            else if(arg=="--out"&&(command=="check"||command=="dependent")&&i+1<argc)output=argv[++i];
             else if(arg=="--"){while(++i<argc)files.emplace_back(argv[i]);break;}
             else if(!arg.empty()&&arg[0]=='-')throw std::runtime_error("unknown or incomplete option "+arg);
             else files.push_back(arg);
@@ -80,10 +84,30 @@ int main(int argc,char** argv){
             std::cout<<lp::status_name(checked.diagnostic.status)<<": "<<checked.diagnostic.message<<"\n";
             return checked?0:1;
         }
-        if(command=="dtt"&&files.size()==1){
-            auto checked=lp::dtt::check_serialized(read_file(files[0],limits.bytes),limits);
-            std::cout<<(checked?"CHECKED":"REJECTED")<<" dependent proof\n";
-            return checked?0:1;
+        if(command=="dependent"&&files.size()==1){
+            auto module=henpeck::DependentParser(read_file(files[0],limits.bytes),limits).parse();
+            if(!output.empty()&&!fs::create_directory(output))throw std::runtime_error("output directory already exists");
+            for(const auto& item:module.artifacts){
+                bool extended=item.second.compare(0,5,"FHI1;")==0;
+                std::cout<<"CHECKED "<<item.first<<" ["<<(extended?"FHI1":"FSD1")<<"]\n";
+                if(!output.empty())write_file(output/(item.first+(extended?".fhi":".fsd")),item.second);
+            }
+            return 0;
+        }
+        if((command=="dtt"||command=="witness")&&files.size()==1){
+            auto bytes=read_file(files[0],limits.bytes);
+            if(bytes.compare(0,5,"FHI1;")==0){
+                auto checked=Henpeck::inductive::check_serialized(bytes,limits);
+                if(!checked){std::cerr<<checked.diagnostic.message<<"\n";return 1;}
+                if(command=="witness")std::cout<<Henpeck::extraction::natural_witness(*checked.checked,limits).value<<"\n";
+                else std::cout<<"CHECKED FHI1 dependent proof\n";
+            }else{
+                auto checked=lp::dtt::check_serialized(bytes,limits);
+                if(!checked){std::cerr<<checked.diagnostic.message<<"\n";return 1;}
+                if(command=="witness")std::cout<<Henpeck::extraction::natural_witness(*checked.checked,limits).value<<"\n";
+                else std::cout<<"CHECKED FSD1 dependent proof\n";
+            }
+            return 0;
         }
         help();return 2;
     }catch(const std::exception& e){std::cerr<<"henpeck: "<<e.what()<<"\n";return 1;}

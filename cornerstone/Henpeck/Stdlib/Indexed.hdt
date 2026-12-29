@@ -1,0 +1,8 @@
+theory Indexed : DTT {
+    family Vec(1);
+    constructor Nil() : Vec(0);
+    constructor Cons(n:Nat, item:Nat, tail:Vec(n)) : Vec(succ(n));
+    theorem one : Vec(1) = Cons(0,7,Nil());
+    theorem two : Vec(2) = Cons(1,8,one);
+    theorem self : Id(Vec(1),one,one) = refl(Vec(1),one);
+}

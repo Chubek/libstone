@@ -2,7 +2,7 @@
 #include "Universe.hpp"
 
 namespace Firestone::proof::dtt {
-enum class Kind { Universe, Var, Pi, Lambda, Apply, Let, Sigma, Pair, First, Second, Nat, Zero, Succ, NatRec, Id, Refl, J };
+enum class Kind { Universe, Var, Pi, Lambda, Apply, Let, Sigma, Pair, First, Second, Nat, Zero, Succ, NatRec, Id, Refl, J, Family, Construct, Eliminate };
 class Expr {
     struct Node;
     std::shared_ptr<const Node> node_;
@@ -37,10 +37,14 @@ inline Expr Expr::make(Kind kind,std::vector<Expr> args,std::size_t index){
     case Kind::Let:case Kind::Pair:case Kind::Id:arity=3;break;
     case Kind::NatRec:arity=4;break;
     case Kind::J:arity=6;break;
+    // Extension tags are syntax only. FSD1 rejects them; Henpeck validates
+    // their arities and typing against an independently admitted signature.
+    case Kind::Family:case Kind::Construct:case Kind::Eliminate:
+        bounded(args.size()<=64&&index<=65535,"inductive term limit");arity=args.size();break;
     default:throw Error("unknown dependent term");
     }
     require(args.size()==arity,"DTT term arity");
-    require(index==0||kind==Kind::Universe||kind==Kind::Var,"unexpected DTT index");
+    require(index==0||kind==Kind::Universe||kind==Kind::Var||kind==Kind::Family||kind==Kind::Construct||kind==Kind::Eliminate,"unexpected DTT index");
     std::string key=std::to_string(static_cast<unsigned>(kind))+";"+std::to_string(index)+";";
     std::size_t depth=1;
     for(const auto& a:args){depth=std::max(depth,a.depth()+1);bounded(key.size()+a.key().size()<=structural_limit,"DTT term size limit");field(key,a.key());}

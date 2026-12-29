@@ -81,6 +81,8 @@ class Checker {
         case Kind::Refl:{
             sort(a[0],env,budget,depth);check(a[1],a[0]);return id(a[0],a[1],a[1]);
         }
+        case Kind::Family:case Kind::Construct:case Kind::Eliminate:
+            throw Error("inductive signature required");
         case Kind::J:{
             // Based J A x P base y p; P : Pi y:A. Pi p:Id A x y. Type_u.
             sort(a[0],env,budget,depth);check(a[1],a[0]);check(a[4],a[0]);check(a[5],id(a[0],a[1],a[4]));

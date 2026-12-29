@@ -1,0 +1,5 @@
+theory Constructive : DTT {
+    theorem identity : pi(A:Type0, pi(x:A,A)) = lam(A:Type0,lam(x:A,x));
+    theorem natWitness : sigma(n:Nat,Id(Nat,n,3)) = pair(sigma(n:Nat,Id(Nat,n,3)),3,refl(Nat,3));
+    theorem next : pi(n:Nat,Nat) = lam(n:Nat,succ(n));
+}
