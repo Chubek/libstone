@@ -75,7 +75,7 @@ class Terminal : public ui::Widget {
         const int extras=active&&completion_open_?std::min(5,std::max(0,r.height-static_cast<int>(editor_rows)-2)):0;
         const int editor_y=r.y+r.height-static_cast<int>(editor_rows)-extras;
         const int title_y=editor_y-1;
-        line(c,r,title_y,(active?"* ":"  ")+work_.settings.prompt+(a.state==ParseState::incomplete?" [continue]":""),inverse());
+        line(c,r,title_y,(active?"* ":"  ")+work_.settings.prompt+(s.running()?" [running: Ctrl+C]":a.state==ParseState::incomplete?" [continue]":""),inverse());
         // Output search is a literal filter. Scroll is relative to the newest matching row.
         std::vector<std::string_view> output;
         for(auto& text:s.log){
@@ -120,6 +120,7 @@ class Terminal : public ui::Widget {
     }
 public:
     Terminal(Workspace& w,std::function<void()> quit):work_(w),quit_(std::move(quit)){}
+    void update(){if(work_.poll())invalidate(rect());}
     void paint(ui::Canvas& c) override {
         auto r=rect();if(r.empty())return;
         if(work_.configuring){
@@ -199,7 +200,7 @@ public:
             else if(cp==11)e.delete_block(work_.analyze(s));
             else if((cp==10&&ctrl)||cp==57371)e.duplicate_block(work_.analyze(s));
             else if(cp==26)e.undo(key->modifiers&1);
-            else if(cp==13||cp==10){if(alt)e.insert("\n");else work_.submit(s);}
+            else if(cp==13||cp==10){if(alt)e.insert("\n");else work_.submit(s,false,true);}
             else if(cp==57350)e.move(e.prev());
             else if(cp==57351){
                 if(e.caret==e.text.size()&&work_.settings.suggestions&&work_.settings.history){

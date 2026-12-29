@@ -56,6 +56,9 @@ public:
     virtual Analysis analyze(std::string_view source) = 0;
     virtual std::vector<Candidate> complete(std::string_view, std::size_t) { return {}; }
     virtual Result evaluate(std::string_view source, const Execution& execution) = 0;
+    // Opt-in: host may call evaluate on a worker; no concurrent calls
+    // to this instance. Cancellation must be cooperative and bounded.
+    virtual bool background_safe() const noexcept { return false; }
     virtual Result inspect() { return {false,"No value inspector supplied"}; }
 };
 using Factory = std::function<std::unique_ptr<Language>()>;

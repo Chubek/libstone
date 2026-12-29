@@ -37,6 +37,7 @@
 #include "stdlib_package.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -295,6 +296,7 @@ public:
     const GcHeap& heap() const noexcept { return heap_; }
     GcHeap& heap() noexcept { return heap_; }
     const State* state() const noexcept { return state_; }
+    void set_cancel_flag(const std::atomic_bool* flag) noexcept { cancel_flag_ = flag; }
     void reset_main_budget() {
         if (!frames_.empty() || active_coroutine_ != nullptr)
             raise(ErrorKind::invalid_argument, Span{}, "fresh budget requires an idle retained machine");
@@ -537,6 +539,7 @@ private:
     ActiveNative active_native_{};
     std::size_t max_frames_ = 0;
     std::size_t instructions_ = 0;       ///< total executed (diagnostics)
+    const std::atomic_bool* cancel_flag_ = nullptr;
     std::size_t main_instructions_ = 0;  ///< main thread's own budget usage
 
     std::deque<FunctionPrototype> prototypes_{};
@@ -694,10 +697,12 @@ public:
     /// Long-lived host sessions get a fresh main-thread instruction budget
     /// for each explicitly submitted command. Suspended coroutine budgets
     /// remain unchanged, and the total diagnostic instruction count is retained.
-    Value call_fresh_budget(std::span<const Value> args) const {
+    Value call_fresh_budget(std::span<const Value> args, const std::atomic_bool* cancel = nullptr) const {
         if (!machine_)
             raise(ErrorKind::invalid_argument, Span{}, "fresh budget requires a retained machine");
         machine_->reset_main_budget();
+        machine_->set_cancel_flag(cancel);
+        struct ClearCancel { vm_detail::Machine& vm; ~ClearCancel(){ vm.set_cancel_flag(nullptr); } } cleanup{*machine_};
         return call(args);
     }
     Value call(std::initializer_list<Value> args) const {
@@ -907,6 +912,7 @@ inline void Machine::fail_limit(Span where, std::string message) const {
 }
 
 inline void Machine::tick(Span where) {
+    if (cancel_flag_ && cancel_flag_->load(std::memory_order_relaxed)) fail_limit(where, "execution cancelled");
     // Each coroutine has its own instruction budget: one coroutine exhausting
     // its budget must not consume the caller's or vice versa.
     std::size_t& counter =

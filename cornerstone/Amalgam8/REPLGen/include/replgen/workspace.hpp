@@ -2,6 +2,8 @@
 #include "editor.hpp"
 #include "history.hpp"
 #include <deque>
+#include <thread>
+#include <mutex>
 namespace replgen {
 struct Session {
     std::unique_ptr<Language> language;
@@ -11,6 +13,18 @@ struct Session {
     std::string draft, search;
     bool vi_normal{};
     std::atomic_bool cancelled{false};
+    struct Job {
+        std::mutex lock;
+        std::string source;
+        std::vector<std::string> chunks;
+        std::size_t bytes{};
+        bool done{};
+        Result result;
+    };
+    std::shared_ptr<Job> job;
+    std::jthread worker;
+    bool running() const noexcept {return bool(job);}
+    ~Session(){cancelled=true;if(worker.joinable())worker.join();}
     explicit Session(const Factory& make):language(make()){
         if(!language)throw std::runtime_error("language factory returned null");
     }
@@ -76,10 +90,12 @@ public:
         s.editor.set(s.history_index?rows[s.history_index-1]:s.draft);
     }
     Analysis analyze(Session& s){
+        if(s.running()){Analysis a;a.diagnostic="Interpreter busy";return a;}
         try{return checked_analysis(*s.language,s.editor.text);}
         catch(const std::exception& e){Analysis a;a.diagnostic=e.what();return a;}
     }
     std::vector<Candidate> complete(Session& s) {
+        if(s.running())return {};
         auto& e=s.editor;
         if(e.text.starts_with("@")){
             std::vector<Candidate> out;
@@ -134,7 +150,29 @@ public:
         auto r=registry.dispatch(ctx,line);if(!r.text.empty())s.append((r.ok?"":"Error: ")+r.text);
     }
     // Returns true only when the buffer was submitted (or a directive ran).
-    bool submit(Session& s,bool force=false) {
+    bool poll(){
+        bool dirty=false;
+        for(auto& tab:tabs)for(auto& ptr:tab.panes){
+            auto& s=*ptr;if(!s.job)continue;
+            std::vector<std::string> chunks;bool done;Result result;
+            {
+                std::scoped_lock lock(s.job->lock);
+                chunks.swap(s.job->chunks);done=s.job->done;
+                if(done)result=s.job->result;
+            }
+            for(auto& chunk:chunks)s.append(chunk);
+            dirty=dirty||!chunks.empty();
+            if(done){
+                if(s.worker.joinable())s.worker.join();
+                if(!result.text.empty())s.append((result.ok?"":"Error: ")+result.text);
+                if(result.ok&&!s.cancelled&&settings.history)try{history.remember(s.job->source);}catch(const std::exception& e){status=e.what();}
+                s.job.reset();dirty=true;
+            }
+        }
+        return dirty;
+    }
+    bool submit(Session& s,bool force=false,bool background=false) {
+        if(s.running()){status="Interpreter busy (Ctrl+C cancels)";return false;}
         if(s.editor.text.empty())return false;
         auto source=s.editor.text;
         if(source.front()=='@'&&source.find('\n')==source.npos){
@@ -148,6 +186,26 @@ public:
         }
         if(a.state!=ParseState::complete){status=a.diagnostic.empty()?"Invalid/incomplete input":a.diagnostic;return false;}
         s.append(settings.prompt+source);s.cancelled=false;
+        if(background&&s.language->background_safe()){
+            auto job=std::make_shared<Session::Job>();job->source=source;s.job=job;
+            try {
+                s.worker=std::jthread([job,&s]{
+                    Result result;
+                    try{
+                        result=s.language->evaluate(job->source,{[&](std::string_view bytes){
+                            std::scoped_lock lock(job->lock);
+                            auto n=std::min(bytes.size(),max_output-job->bytes);
+                            if(n){job->chunks.emplace_back(bytes.substr(0,n));job->bytes+=n;}
+                        },s.cancelled});
+                    }catch(const std::exception& e){result={false,e.what()};}
+                    catch(...){result={false,"Unknown evaluation failure"};}
+                    std::scoped_lock lock(job->lock);
+                    if(job->bytes==max_output)job->chunks.emplace_back("[output truncated]");
+                    job->result=std::move(result);job->done=true;
+                });
+            }catch(...){s.job.reset();throw;}
+            s.editor.clear();s.history_index=0;s.scroll=0;return true;
+        }
         try{
             std::size_t available=max_output;
             auto r=s.language->evaluate(source,{[&](std::string_view out){

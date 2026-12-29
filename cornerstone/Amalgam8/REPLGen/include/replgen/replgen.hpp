@@ -100,7 +100,9 @@ inline int run(int argc,char** argv,Factory make,Settings settings={},std::strin
         }
         ttyutils::app::Options opts;opts.mouse=work->settings.mouse;opts.bracketed_paste=true;
         ttyutils::app::App app(opts);
-        app.set_root(std::make_unique<Terminal>(*work,[&]{app.quit();}));
+        auto terminal=std::make_unique<Terminal>(*work,[&]{app.quit();});
+        auto* view=terminal.get();app.set_root(std::move(terminal));
+        auto timer=app.loop().every(std::chrono::milliseconds(30),[&]{view->update();});
         return app.run();
     }catch(const std::exception& e){std::cerr<<"REPLGen: "<<e.what()<<'\n';return 1;}
 }

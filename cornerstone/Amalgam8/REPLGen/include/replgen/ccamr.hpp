@@ -84,6 +84,7 @@ public:
         session_=ccamr::run_retained(*engine_.state(),
           "local compile,raise=load,error; return function(source) local f,e=compile(source,'=repl','t'); if not f then raise(e) end; return f() end");
     }
+    bool background_safe() const noexcept override{return true;}
     Analysis analyze(std::string_view s) override{return lua_detail::analyze(s);}
     Result evaluate(std::string_view s,const Execution& ctx) override{
         if(ctx.cancelled)return {false,"Cancelled"};
@@ -91,7 +92,7 @@ public:
         Result result;
         try {
             ccamr::Value arg{std::string(s)};
-            auto value=session_.call_fresh_budget(std::span<const ccamr::Value>(&arg,1));
+            auto value=session_.call_fresh_budget(std::span<const ccamr::Value>(&arg,1),&ctx.cancelled);
             if(!value.is_nil()&&!ccamr::value_tostring(value,result.text))result.text=value.type();
             result.ok=true;
         }catch(const std::exception& e){result={false,e.what()};}
