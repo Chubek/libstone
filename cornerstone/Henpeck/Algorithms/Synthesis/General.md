@@ -1,5 +1,9 @@
 # General synthesis SDK
 
+See [Advanced synthesis](Advanced.md) for recursive FHI1 synthesis,
+portable nonlinear cost programs, native schedules, progressive search and
+checked machine-code generation.
+
 The original scalar CEGIS API and CLI keep their existing behavior. The
 general SDK adds bounded synthesis over typed HOL terms, joint targets,
 strategies, replayable cost evidence, and reusable synthesizer generation.
@@ -160,10 +164,13 @@ model equality, original scalar wire evidence and nested DSLGen materialization.
 
 The CMake test suite registers both this test and a joint CLI example.
 
-## Remaining research and engineering
+## Advanced profiles and remaining research
 
-The complete general-purpose YASS generator is outside this package. The
-implemented general search is finite and bounded. General recursive ADTs and
-effects, arbitrary cost functions with portable optimality proofs, specialized
-native search code, external synthesis-algorithm integration, and translation
-validation for concrete target instruction sets require further work.
+The advanced SDK now implements a separate recursive FHI1 grammar search,
+a portable nonlinear cost program and native objective interface, native
+ordinal schedule emission, progressive bounded search, and an independently
+decoded x86-64 BV64 machine-code profile. See [Advanced synthesis](Advanced.md)
+for exact supported operations and trust boundaries. Complete unrestricted
+synthesis, general recursion and effects, automatic specialization of
+arbitrary native algorithms and verified arbitrary machine instructions
+remain outside these implementations.

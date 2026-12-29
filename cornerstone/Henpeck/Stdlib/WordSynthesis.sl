@@ -1,0 +1,7 @@
+(set-logic BV)
+(synth-fun inc ((x (_ BitVec 64))) (_ BitVec 64)
+  ((R (_ BitVec 64)) (A (_ BitVec 64)))
+  ((R (_ BitVec 64) ((bvadd A A))) (A (_ BitVec 64) (x (_ bv1 64)))))
+(declare-var a (_ BitVec 64))
+(constraint (= (inc a) (bvadd a (_ bv1 64))))
+(check-synth)

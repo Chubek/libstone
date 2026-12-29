@@ -406,8 +406,11 @@ public:
     Result check(const Expr& term,const Expr& expected,Limits limits={})const{
         Budget b(limits);return check_with_budget(term,expected,b);
     }
+    Expr infer_closed_with_budget(const Expr& term,Budget& b)const{
+        Env env;return infer(term,env,b,1);
+    }
     Expr infer_closed(const Expr& term,Limits limits={})const{
-        Budget b(limits);Env env;return infer(term,env,b,1);
+        Budget b(limits);return infer_closed_with_budget(term,b);
     }
 };
 inline Expr decode(std::string_view input,Budget& b,std::size_t depth=1){

@@ -50,6 +50,10 @@ void help(){
                  "henpeck synth-joint [--height N] [--out NEW-DIRECTORY] FILE.sl\n"
                  "henpeck synth-replay FILE.sl EXHAUSTION.hse\n"
                  "henpeck synth-joint-replay --height N FILE.sl EVIDENCE.hge\n"
+                 "henpeck synth-native [--height N] [--out NEW-DIRECTORY] FILE.sl [COST.hcp]\n"
+                 "henpeck synth-native-replay --height N FILE.sl COST.hcp EVIDENCE.hge\n"
+                 "henpeck synth-x86 [--height N] [--out NEW-DIRECTORY] FILE.sl\n"
+                 "henpeck synth-x86-replay FILE.sl CANDIDATE.fsp MACHINE.hxm MACHINE.bin\n"
                  "henpeck replay [--details] [--no-classical] [--allow-axiom NAME] THEORY.fst PROOF.fsp\n"
                  "henpeck dependent [--out NEW-DIRECTORY] FILE.hdt\n"
                  "henpeck dtt PROOF.fsd|PROOF.fhi\n"
@@ -83,11 +87,11 @@ int main(int argc,char** argv){
             else if(arg=="--details"&&command=="replay")replay_details=true;
             else if(arg=="--no-classical"&&(command=="replay"||command=="tex"))policy.allow_classical=false;
             else if(arg=="--allow-axiom"&&(command=="check"||command=="replay"||command=="tex")&&i+1<argc){lp::check_name(argv[++i]);policy.allowed_axioms.insert(argv[i]);}
-            else if(arg=="--height"&&(command=="synth"||command=="synth-joint"||command=="synth-joint-replay")&&i+1<argc){
+            else if(arg=="--height"&&(command=="synth"||command=="synth-joint"||command=="synth-joint-replay"||command=="synth-native"||command=="synth-native-replay"||command=="synth-x86")&&i+1<argc){
                 std::string n=argv[++i];lp::require(!n.empty()&&n.size()<=2&&n.find_first_not_of("0123456789")==std::string::npos,"invalid synthesis height");
                 synthesis_height=std::stoul(n);lp::require(synthesis_height>0&&synthesis_height<=32,"invalid synthesis height");
             }
-            else if(arg=="--out"&&(command=="check"||command=="dependent"||command=="generate"||command=="tex"||command=="dtt-tex"||command=="synth"||command=="synth-joint"||command=="normalize")&&i+1<argc)output=argv[++i];
+            else if(arg=="--out"&&(command=="check"||command=="dependent"||command=="generate"||command=="tex"||command=="dtt-tex"||command=="synth"||command=="synth-joint"||command=="synth-native"||command=="synth-x86"||command=="normalize")&&i+1<argc)output=argv[++i];
             else if(command=="normalize"&&(arg=="--fst"||arg=="--snd")){
                 lp::require(!files.empty(),"normalization projection must follow the source artifact");
                 using Projection=henpeck::cli::NormalizeProjection;
@@ -117,6 +121,14 @@ int main(int argc,char** argv){
         if(command=="normalize"&&!files.empty()&&!output.empty())return henpeck::cli::normalize(files.front(),normalize_steps,output);
         if((command=="synth-replay"||command=="synth-joint-replay")&&files.size()==2)
             return henpeck::cli::synth_replay(files[0],files[1],command=="synth-joint-replay",synthesis_height);
+        if(command=="synth-native"&&(files.size()==1||files.size()==2))
+            return henpeck::cli::synth_native(files[0],files.size()==2?fs::path(files[1]):fs::path{},output,synthesis_height);
+        if(command=="synth-native-replay"&&files.size()==3)
+            return henpeck::cli::synth_native_replay(files[0],files[1],files[2],synthesis_height);
+        if(command=="synth-x86"&&files.size()==1)
+            return henpeck::cli::synth_x86(files[0],output,synthesis_height);
+        if(command=="synth-x86-replay"&&files.size()==4)
+            return henpeck::cli::synth_x86_replay(files[0],files[1],files[2],files[3]);
         if(command=="synth-joint"&&files.size()==1)return henpeck::cli::synth_joint(files[0],output,synthesis_height);
         if(command=="synth"&&files.size()==1)return henpeck::cli::synth(files[0],output,synthesis_height);
         if(command=="check"){

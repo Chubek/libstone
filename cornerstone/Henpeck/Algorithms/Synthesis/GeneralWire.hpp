@@ -129,7 +129,8 @@ inline Evidence deserialize_evidence(std::string_view input,p::Limits limits={})
     }
     r.end();p::require(serialize_evidence(e,limits)==input,"noncanonical joint evidence");return e;
 }
-inline p::Diagnostic replay_serialized(const Plan& plan,const Problem& problem,const Cost& cost,std::string_view bytes,
+template<class CostModel=Cost>
+inline p::Diagnostic replay_serialized(const Plan& plan,const Problem& problem,const CostModel& cost,std::string_view bytes,
                                         const p::Policy& policy={},p::Limits limits={}){
     try{return replay(plan,problem,cost,deserialize_evidence(bytes,limits),policy,limits);}
     catch(const p::Error& e){return {e.status(),e.what(),{}};}

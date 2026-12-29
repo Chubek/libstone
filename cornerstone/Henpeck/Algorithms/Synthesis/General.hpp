@@ -110,7 +110,7 @@ class Plan {
 public:
     Plan(p::Theory theory,Domain domain,std::size_t height,p::Limits limits={})
         :theory_(std::move(theory)),domain_(std::move(domain)),height_(height){
-        p::bounded(height>0&&height<=std::min<std::size_t>(32,limits.depth),"plan height limit");
+        p::bounded(height>0&&height<=limits.depth,"plan height limit");
         p::require(!domain_.targets.empty(),"empty synthesis domain");
         p::bounded(domain_.targets.size()<=64,"target count limit");
         std::set<std::string> names;p::Budget b(limits);
@@ -231,7 +231,8 @@ struct Evidence {
     bool infeasible=false;
 };
 struct Outcome {p::Diagnostic diagnostic{p::Status::Unknown,"no checked candidate",{}};Evidence evidence;};
-inline p::Diagnostic replay(const Plan& plan,const Problem& q,const Cost& cost,const Evidence& e,
+template<class CostModel=Cost>
+inline p::Diagnostic replay(const Plan& plan,const Problem& q,const CostModel& cost,const Evidence& e,
                             const p::Policy& policy={},p::Limits limits={}){
     try{
         p::Budget b(limits);
@@ -247,10 +248,12 @@ inline p::Diagnostic replay(const Plan& plan,const Problem& q,const Cost& cost,c
             b.tick(checked.steps);status=checked.diagnostic.status;
         }
         p::require(e.candidate||e.infeasible,"no evidence to replay");
-        const auto bound=e.candidate?cost(*e.candidate,b):0;
+        using Score=decltype(cost(std::declval<const Candidate&>(),b));
+        std::optional<Score> bound;
+        if(e.candidate)bound=cost(*e.candidate,b);
         std::size_t expected=0;
         if(e.optimal||e.infeasible)tuples(plan,b,[&](const Candidate& c){
-            if(e.optimal&&cost(c,b)>=bound)return;
+            if(e.optimal&&!(cost(c,b)<*bound))return;
             auto i=e.refutations.find(c);p::require(i!=e.refutations.end(),"missing cost/exhaustion witness");
             p::require(refutation(plan,q,c,i->second,b),"invalid cost/exhaustion witness");
             ++expected;
@@ -261,22 +264,35 @@ inline p::Diagnostic replay(const Plan& plan,const Problem& q,const Cost& cost,c
     }catch(const p::Error& err){return {err.status(),err.what(),{}};}
     catch(const std::bad_alloc&){return {p::Status::ResourceLimit,"allocation failure",{}};}
 }
-inline Outcome solve(const Plan& plan,const Problem& q,const Cost& cost={},const Strategy& strategy={},
-                     const p::Policy& policy={},p::Limits limits={}){
+template<class CostModel=Cost>
+inline Outcome solve(const Plan& plan,const Problem& q,const CostModel& cost={},const Strategy& strategy={},
+                     const p::Policy& policy={},p::Limits limits={},const std::vector<Candidate>* prepared=nullptr){
     Outcome out;
     try{
         p::Budget b(limits);
-        std::map<Candidate,std::size_t> all;
+        using Score=decltype(cost(std::declval<const Candidate&>(),b));
+        std::map<Candidate,Score> all;
         std::size_t bytes=0;
-        tuples(plan,b,[&](const Candidate& c){
+        auto admit=[&](const Candidate& c){
+            b.tick();
             p::bounded(all.size()<strategy.max_candidates&&all.size()<limits.nodes,"candidate tuple limit");
             for(const auto& term:c){
                 p::bounded(term.key().size()<=limits.bytes-bytes,"candidate tuple byte limit");bytes+=term.key().size();
             }
-            // Validate problem even if a witness later prioritizes a candidate.
             (void)plan.goal(q,c,b);
-            all.emplace(c,cost(c,b));
-        });
+            p::require(all.emplace(c,cost(c,b)).second,"duplicate prepared candidate");
+        };
+        bool complete=true;
+        if(prepared){
+            for(const auto& c:*prepared)admit(c);
+            std::size_t product=1;
+            for(const auto& f:plan.frontiers()){
+                if(f.empty()){product=0;break;}
+                if(product>all.size()/f.size()){complete=false;break;}
+                product*=f.size();
+            }
+            complete=complete&&product==all.size();
+        }else tuples(plan,b,admit);
         // Empty frontier is inconclusive (no valid query can be reconstructed).
         if(all.empty())return out;
         std::set<Candidate> hinted;
@@ -287,17 +303,23 @@ inline Outcome solve(const Plan& plan,const Problem& q,const Cost& cost={},const
             for(const auto& c:suggestions){b.tick();if(all.count(c))hinted.insert(c);}
         }
         std::vector<Candidate> order;
-        for(const auto& entry:all)order.push_back(entry.first);
-        std::sort(order.begin(),order.end(),[&](const auto& a,const auto& c){
+        if(prepared)order=*prepared;
+        else for(const auto& entry:all)order.push_back(entry.first);
+        if(prepared){
+            std::stable_partition(order.begin(),order.end(),[&](const auto& c){return hinted.count(c)!=0;});
+        }else std::sort(order.begin(),order.end(),[&](const auto& a,const auto& c){
             if(hinted.count(a)!=hinted.count(c))return hinted.count(a)>hinted.count(c);
-            if(strategy.order==Order::Cost&&all.at(a)!=all.at(c))return all.at(a)<all.at(c);
+            if(strategy.order==Order::Cost){
+                if(all.at(a)<all.at(c))return true;
+                if(all.at(c)<all.at(a))return false;
+            }
             return a<c;
         });
         Refutations denied;std::vector<p::Values> bank;
         std::size_t witness_bytes=0;
         for(const auto& c:order){
             b.tick();
-            if(out.evidence.candidate&&all.at(c)>=all.at(*out.evidence.candidate))continue;
+            if(out.evidence.candidate&&!(all.at(c)<all.at(*out.evidence.candidate)))continue;
             auto goal=plan.goal(q,c,b);
             std::optional<p::Values> model;
             for(const auto& v:bank)if(refutation(plan,q,c,v,b)){model=v;break;}
@@ -308,18 +330,28 @@ inline Outcome solve(const Plan& plan,const Problem& q,const Cost& cost={},const
             }
             if(!model&&plan.theory().logic()==p::Logic::ClassicalHOL&&plan.theory().axioms().empty()&&
                std::all_of(q.inputs.begin(),q.inputs.end(),[](const auto& v){return scalar(v.type());})){
-                try{
-                    auto finite=p::finite_decide(plan.theory(),goal,b);
-                    if(finite.status==p::Status::Counterexample){
-                        for(const auto& v:q.inputs)finite.witness.emplace(v,p::Integer(0));
-                        if(refutation(plan,q,c,finite.witness,b))model=std::move(finite.witness);
+                // Sampling works even for wide bitvectors and integer inputs.
+                // A finite oracle assignment cap is inconclusive, not a
+                // reason to suppress the proof portfolio for this candidate.
+                Query samples{{},q.inputs,q.inputs.empty()?p::Term::free("$sample",p::Type::boolean()):q.inputs.front(),goal};
+                auto domains=sample_domains(samples,SearchLimits{},b);
+                auto value=sample_counterexample(normalized(plan.theory(),goal,b),samples,domains,256,b);
+                if(value&&refutation(plan,q,c,*value,b))model=std::move(value);
+                if(!model&&std::all_of(q.inputs.begin(),q.inputs.end(),[](const auto& v){
+                    return v.type().kind()==p::Sort::Bool||v.type().kind()==p::Sort::BitVector;
+                })){
+                    auto local=limits;local.steps=std::min<std::size_t>(limits.steps-b.used(),50000);
+                    p::Budget fb(local);
+                    try{
+                        auto finite=p::finite_decide(plan.theory(),goal,fb);
+                        if(finite.status==p::Status::Counterexample){
+                            for(const auto& v:q.inputs)finite.witness.emplace(v,p::Integer(0));
+                            if(refutation(plan,q,c,finite.witness,b))model=std::move(finite.witness);
+                        }
+                    }catch(const p::Error& err){
+                        if(err.status()!=p::Status::Unknown&&err.status()!=p::Status::ResourceLimit)throw;
                     }
-                }catch(const p::Error& err){if(err.status()!=p::Status::Unknown)throw;}
-                if(!model){
-                    Query samples{{},q.inputs,q.inputs.empty()?p::Term::free("$sample",p::Type::boolean()):q.inputs.front(),goal};
-                    auto domains=sample_domains(samples,SearchLimits{},b);
-                    auto value=sample_counterexample(normalized(plan.theory(),goal,b),samples,domains,256,b);
-                    if(value&&refutation(plan,q,c,*value,b))model=std::move(value);
+                    b.tick(fb.used());
                 }
             }
             if(model){
@@ -348,14 +380,14 @@ inline Outcome solve(const Plan& plan,const Problem& q,const Cost& cost={},const
         if(out.evidence.candidate){
             if(strategy.optimize){
                 const auto best=all.at(*out.evidence.candidate);
-                bool complete=true;
-                for(const auto& entry:all)if(entry.second<best&&!denied.count(entry.first)){complete=false;break;}
-                if(complete){
+                bool optimal=complete;
+                for(const auto& entry:all)if(entry.second<best&&!denied.count(entry.first)){optimal=false;break;}
+                if(optimal){
                     out.evidence.optimal=true;
                     for(const auto& entry:denied)if(all.at(entry.first)<best)out.evidence.refutations.insert(entry);
                 }
             }
-        }else if(denied.size()==all.size()){
+        }else if(complete&&denied.size()==all.size()){
             out.evidence.infeasible=true;out.evidence.refutations=std::move(denied);
         }else return out;
         auto local=limits;local.steps-=b.used();

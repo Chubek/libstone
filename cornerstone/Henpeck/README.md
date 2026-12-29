@@ -272,7 +272,9 @@ or unproved work must remain explicit rather than become a trusted theorem.
 See [General synthesis](Algorithms/Synthesis/General.md) for typed semantic
 templates, jointly constrained targets, reusable bounded synthesizer plans,
 witness providers, cost-directed proof replay, portable evidence and
-translation-model checks. The `synth-joint`, `synth-replay` and
+translation-model checks. [Advanced synthesis](Algorithms/Synthesis/Advanced.md)
+adds recursive FHI1 search, HCP1 objectives, native schedules, progressive
+search and checked x86-64 BV64 machine-code emission. The `synth-joint`, `synth-replay` and
 `synth-joint-replay` commands supplement the existing scalar `synth` command.
 
 ## Completion pass

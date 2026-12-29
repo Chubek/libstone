@@ -376,13 +376,17 @@ inline std::optional<p::Values> sample_counterexample(const p::Judgment& goal,co
 using CounterexampleOracle=std::function<std::optional<p::Values>(
     const p::Theory&,const p::Judgment&,const std::vector<p::Term>&,p::Limits)>;
 
+// A target profile can decline a candidate before proof search. This only
+// restricts search and never supplies a counterexample or proof of exhaustion.
+using CandidateAdmission=std::function<bool(const p::Term&,p::Budget&)>;
+
 // Bounded grammar enumeration stratified by expression height. Every failed
 // verification can add an exact model to the sample set; future candidates
 // are pruned on those values before solver invocation. Finite or infinite
 // samples never turn into a proof: only a replayed certificate does.
 inline Result cegis(const p::Theory& t,const Query& input,SearchLimits search={},
                     p::Tactic verifier=default_verifier(),p::Policy policy={},p::Limits limits={},
-                    CounterexampleOracle oracle={}){
+                    CounterexampleOracle oracle={},CandidateAdmission admission={}){
     Result out;
     try{
         p::require(bool(verifier),"missing synthesis verifier");
@@ -400,6 +404,7 @@ inline Result cegis(const p::Theory& t,const Query& input,SearchLimits search={}
         std::size_t term_bytes=0;
         bool verification_limited=false;
         auto check_candidate=[&](const p::Term& term)->bool{
+            if(admission&&!admission(term,b))return false;
             const auto before_goal=b.used();
             auto goal=grammar.goal(term,b);
             t.validate(goal,b);
