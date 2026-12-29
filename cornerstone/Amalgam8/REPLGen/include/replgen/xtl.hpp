@@ -101,4 +101,6 @@ inline void xtl_directive(Registry& r,std::string name,std::string script){
         return tcl_detail::eval(interp.p,script,{ctx.write,ctx.cancelled});
     });
 }
+inline void register_xtl_scripts(Registry& registry){registry.script_engine("xtl",xtl_directive);}
+
 }

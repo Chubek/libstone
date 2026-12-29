@@ -71,10 +71,13 @@ struct DirectiveContext {
     const std::atomic_bool& cancelled;
 };
 using Directive = std::function<Result(DirectiveContext&,std::string_view)>;
+class Registry;
+using ScriptLoader = std::function<void(Registry&,std::string,std::string)>;
 using Completion = std::function<std::vector<Candidate>(std::string_view,std::size_t)>;
 class Registry {
     std::map<std::string, Directive, std::less<>> directives_;
     std::vector<Completion> completions_;
+    std::map<std::string,ScriptLoader,std::less<>> script_loaders_;
 public:
     void directive(std::string name, Directive handler) {
         static constexpr std::string_view reserved[]={"help","tab","close","split","next","clear","find","follow","history","forget","config","inspect","quit"};
@@ -83,6 +86,18 @@ public:
             name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos ||
             !directives_.emplace(std::move(name),std::move(handler)).second)
             throw std::invalid_argument("invalid or duplicate directive");
+    }
+    void script_engine(std::string name,ScriptLoader loader) {
+        if(name.empty()||!loader||!script_loaders_.emplace(std::move(name),std::move(loader)).second)
+            throw std::invalid_argument("invalid or duplicate script engine");
+    }
+    void script(std::string_view engine,std::string name,std::string source) {
+        auto at=script_loaders_.find(engine);
+        if(at==script_loaders_.end())throw std::invalid_argument("script engine not installed: "+std::string(engine));
+        if(source.size()>max_input)throw std::invalid_argument("directive source exceeds limit");
+        auto copy=*this;
+        at->second(copy,std::move(name),std::move(source));
+        *this=std::move(copy);
     }
     void completer(Completion handler) {
         if (!handler) throw std::invalid_argument("empty completion provider");
@@ -135,7 +150,8 @@ inline Analysis checked_analysis(Language& lang,std::string_view s) {
     return a;
 }
 inline std::optional<Pair> matching_pair(const Analysis& a,std::size_t at) {
-    for(auto p:a.pairs) if(p.open.contains(at)||p.close.contains(at)||p.open.end==at||p.close.end==at) return p;
+    for(auto p:a.pairs) if(p.open.contains(at)||p.close.contains(at)) return p;
+    for(auto p:a.pairs) if(p.open.end==at||p.close.end==at) return p;
     return {};
 }
 inline std::vector<Node> ancestors(const Analysis& a,Range r) {

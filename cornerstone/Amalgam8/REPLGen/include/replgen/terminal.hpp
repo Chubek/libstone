@@ -101,7 +101,7 @@ class Terminal : public ui::Widget {
                     style.attributes|=static_cast<std::uint32_t>(ttytk::CellAttribute::Inverse);
                 if(cell.x<r.width)c.text(r.x+cell.x,y,ui::fit_text(cell.value,r.width-cell.x),style);
             }
-            if(active&&first+i==cursor_row&&e.caret==e.text.size())c.text(r.x+cursor_x,y," ",inverse());
+            if(active&&first+i==cursor_row&&(e.caret==e.text.size()||e.text[e.caret]=='\n'))c.text(r.x+cursor_x,y," ",inverse());
         }
         if(active&&completion_open_){
             auto start=choice_>=static_cast<std::size_t>(extras)?choice_-static_cast<std::size_t>(extras)+1:0;
@@ -135,7 +135,9 @@ public:
         // Keep the selected tab visible even if the whole strip cannot fit.
         int x=r.x;
         std::size_t start=0;
-        if(work_.tabs.size()>static_cast<std::size_t>(std::max(1,r.width/7)))start=work_.focused;
+        int needed=0;
+        for(std::size_t i=0;i<=work_.focused;++i)needed+=std::min(22,ui::cell_width(" "+std::to_string(i+1)+":"+cleaned(work_.tabs[i].name)+" "));
+        if(needed>r.width)start=work_.focused;
         for(std::size_t i=start;i<work_.tabs.size()&&x<r.x+r.width;++i){
             auto title=" "+std::to_string(i+1)+":"+cleaned(work_.tabs[i].name)+" ";
             auto label=ui::fit_text(title,std::min(22,r.x+r.width-x));
@@ -193,9 +195,9 @@ public:
             else if(cp==27){if(work_.settings.vi)s.vi_normal=true;e.selection.reset();}
             else if(cp==3){s.cancelled=true;e.clear();}
             else if(cp==4&&e.text.empty())work_.quit=true;
-            else if(cp==2&&ctrl)e.expand(work_.analyze(s));
-            else if(cp==11&&ctrl)e.delete_block(work_.analyze(s));
-            else if(cp==10&&ctrl)e.duplicate_block(work_.analyze(s));
+            else if(cp==2)e.expand(work_.analyze(s));
+            else if(cp==11)e.delete_block(work_.analyze(s));
+            else if((cp==10&&ctrl)||cp==57371)e.duplicate_block(work_.analyze(s));
             else if(cp==26)e.undo(key->modifiers&1);
             else if(cp==13||cp==10){if(alt)e.insert("\n");else work_.submit(s);}
             else if(cp==57350)e.move(e.prev());

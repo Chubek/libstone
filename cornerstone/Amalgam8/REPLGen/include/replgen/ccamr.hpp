@@ -119,4 +119,6 @@ inline void lua_directive(Registry& r,std::string name,std::string script){
         return lua_detail::result(engine.eval(script));
     });
 }
+inline void register_ccamr_scripts(Registry& registry){registry.script_engine("ccamr",lua_directive);}
+
 }

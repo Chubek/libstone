@@ -20,12 +20,15 @@ inline int run(int argc,char** argv,Factory make,Settings settings={},std::strin
     std::optional<std::string> eval;
     std::filesystem::path db;
     std::vector<std::filesystem::path> plugins;
+    struct Script { std::string engine,name;std::filesystem::path file; };
+    std::vector<Script> scripts;
     for(int i=1;i<argc;++i){
         std::string_view arg=argv[i];
-        if(arg=="--help"||arg=="-h"){std::cout<<name<<" [--plain] [--eval SOURCE|--check SOURCE] [--history-db PATH|--no-history] [--plugin FILE]\n";return 0;}
+        if(arg=="--help"||arg=="-h"){std::cout<<name<<" [--plain] [--eval SOURCE|--check SOURCE] [--history-db PATH|--no-history] [--plugin FILE] [--directive ENGINE NAME FILE]\n";return 0;}
         if(arg=="--version"){std::cout<<name<<" (REPLGen SDK "<<sdk_version<<")\n";return 0;}
         if(arg=="--plain")plain=true;
         else if(arg=="--no-history")private_mode=true;
+        else if(arg=="--directive"){if(i+3>=argc){std::cerr<<"expected engine, directive name and file\n";return 2;}scripts.push_back({argv[i+1],argv[i+2],argv[i+3]});i+=3;}
         else if(arg=="--plugin"){if(++i==argc){std::cerr<<"missing plugin path\n";return 2;}plugins.emplace_back(argv[i]);}
         else if(arg=="--eval"||arg=="--check"){
             if(eval||i+1==argc){std::cerr<<"expected one source argument\n";return 2;}check=arg=="--check";eval=argv[++i];
@@ -35,6 +38,7 @@ inline int run(int argc,char** argv,Factory make,Settings settings={},std::strin
     if(private_mode&&explicit_db){std::cerr<<"conflicting history options\n";return 2;}
     try{
         if(eval){
+            if(!plugins.empty()||!scripts.empty())throw std::runtime_error("--eval/--check do not load directives");
             if(eval->size()>max_input)throw std::runtime_error("input size limit");
             auto lang=make();if(!lang)throw std::runtime_error("missing language");
             auto a=checked_analysis(*lang,*eval);
@@ -58,6 +62,14 @@ inline int run(int argc,char** argv,Factory make,Settings settings={},std::strin
         if(private_mode){work->settings.history=false;work->settings.suggestions=false;}
         if(configure)configure(work->registry);
         for(auto& path:plugins)load_native(work->registry,path);
+        for(auto& script:scripts){
+            std::ifstream in(script.file,std::ios::binary);
+            if(!in)throw std::runtime_error("cannot read directive file");
+            std::string source(max_input+1,'\0');in.read(source.data(),static_cast<std::streamsize>(source.size()));
+            source.resize(static_cast<std::size_t>(in.gcount()));
+            if(source.size()>max_input||in.bad())throw std::runtime_error("directive file exceeds limit or read failed");
+            work->registry.script(script.engine,std::move(script.name),std::move(source));
+        }
         if(plain){
             auto& w=*work;
             for(std::string line;;){

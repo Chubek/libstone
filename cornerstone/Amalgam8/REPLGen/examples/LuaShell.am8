@@ -1,0 +1,4 @@
+(library LuaShell
+  (native replgen)
+  (replgen LuaConsole "replgen_examples.hpp" replgen::make_lua "lua> " "... " examples::configure)
+  (cli "return LuaConsole::run(argc, argv);"))

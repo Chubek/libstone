@@ -295,6 +295,12 @@ public:
     const GcHeap& heap() const noexcept { return heap_; }
     GcHeap& heap() noexcept { return heap_; }
     const State* state() const noexcept { return state_; }
+    void reset_main_budget() {
+        if (!frames_.empty() || active_coroutine_ != nullptr)
+            raise(ErrorKind::invalid_argument, Span{}, "fresh budget requires an idle retained machine");
+        main_instructions_ = 0;
+        main_coroutine_.instructions = 0;
+    }
     std::size_t instruction_count() const noexcept { return instructions_; }
     std::size_t max_frames() const noexcept { return max_frames_; }
 
@@ -689,10 +695,9 @@ public:
     /// for each explicitly submitted command. Suspended coroutine budgets
     /// remain unchanged, and the total diagnostic instruction count is retained.
     Value call_fresh_budget(std::span<const Value> args) const {
-        if (!machine_ || !machine_->frames_.empty() || machine_->active_coroutine_ != nullptr)
-            raise(ErrorKind::invalid_argument, Span{}, "fresh budget requires an idle retained machine");
-        machine_->main_instructions_ = 0;
-        machine_->main_coroutine_.instructions = 0;
+        if (!machine_)
+            raise(ErrorKind::invalid_argument, Span{}, "fresh budget requires a retained machine");
+        machine_->reset_main_budget();
         return call(args);
     }
     Value call(std::initializer_list<Value> args) const {

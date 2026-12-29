@@ -1,0 +1,4 @@
+(library TclShell
+  (native replgen)
+  (replgen TclConsole "replgen_examples.hpp" replgen::make_tcl "tcl> " "... " examples::configure)
+  (cli "return TclConsole::run(argc, argv);"))
