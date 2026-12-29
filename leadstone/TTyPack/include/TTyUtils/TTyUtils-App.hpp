@@ -31,6 +31,7 @@ struct Options {
     int output_fd{STDOUT_FILENO};
     /// Probe the terminal for capabilities and its default background.
     bool negotiate{};
+    bool bracketed_paste{};
 };
 
 class Screen {
@@ -162,12 +163,14 @@ private:
                 // augments button-motion tracking (1002), it does not enable it.
                 if (options_.alternate_screen) write("\x1b[?1049h");
                 if (options_.mouse) write("\x1b[?1002h\x1b[?1006h");
+                if (options_.bracketed_paste) write("\x1b[?2004h");
             }
         }
         ~TerminalSession() {
             if (controls_) {
                 write("\x1b[0m");
                 if (options_.mouse) write("\x1b[?1006l\x1b[?1002l");
+                if (options_.bracketed_paste) write("\x1b[?2004l");
                 if (options_.alternate_screen) write("\x1b[?1049l");
             }
             if (raw_) while (::tcsetattr(options_.input_fd, TCSANOW, &previous_) < 0 && errno == EINTR) {}
