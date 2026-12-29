@@ -92,7 +92,8 @@ part of this safety claim because the safe set is supplied explicitly.
 | Feature | Status |
 |---|---|
 | Finite explicit `AG` safety evidence replay and path checking | IMPLEMENTED |
-| Mechanically verified CTL-to-HOL translation | NOT IMPLEMENTED |
+| Finite CTL-to-HOL circuit translation and FSP1 replay | IMPLEMENTED (Algorithms/ModelChecking/CTLHOL.hpp) |
+| Mechanized meta-theorem of translation soundness | NOT IMPLEMENTED |
 
 Targeted test commands from the repo root:
 

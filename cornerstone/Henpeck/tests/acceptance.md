@@ -41,7 +41,7 @@ miniature; the native and integration suites are registered through CTest.
 | C embedding replay and native, CCAMR and Xtl proof providers | IMPLEMENTED | `henpeck.embedding`, `henpeck.extensions`, `henpeck_extension_*`, adapter CLI tests |
 | DSL canonicalization, typed CCLog trees and TeX policy metadata | IMPLEMENTED | `henpeck.generators`, `henpeck.generated_artifacts`, `henpeck.cc_log_model`, `henpeck.cli` |
 | Finite-state safety evidence, PDR invariants and traces, and replayed CTL verdicts for initial states | IMPLEMENTED | `henpeck.solvers`, `henpeck.algorithm.modelchecking` |
-| Mechanized CTL-to-HOL translation | NOT IMPLEMENTED | Finite CTL evidence has a separate checker; the HOL adapter covers finite `AG` safety |
+| Finite CTL-to-HOL circuit translation and portable evidence | IMPLEMENTED | `henpeck.temporal_wire`; meta-theorem of translator soundness remains open |
 | Source tactic catalog, algorithm portfolio and C embedding registration | IMPLEMENTED | `henpeck.cli`, `henpeck.algorithm_cli`, `henpeck.algorithm_registry`, `henpeck.embedding` |
 | Checked cut in natural deduction and explicit sequent replay | IMPLEMENTED | `henpeck.algorithm.naturaldeduction`, `henpeck.algorithm.sequent` |
 | Ranked finite induction with bounded, incremental premise discharge | IMPLEMENTED | `henpeck.algorithm.induction` |

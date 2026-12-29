@@ -43,8 +43,10 @@ class ModelChecker {
     }
     States eval(const CTL& q,std::size_t depth){
         budget_.tick();budget_.depth(depth);using K=CTL::Kind;
-        if(q.kind()==K::Atom){auto i=graph_.labels.find(q.name());fp::require(i!=graph_.labels.end(),"unknown CTL atom");return i->second;}
-        if(q.kind()==K::True)return all_;
+        if(q.kind()==K::Atom){fp::require(q.args().empty(),"invalid CTL atom arity");auto i=graph_.labels.find(q.name());fp::require(i!=graph_.labels.end(),"unknown CTL atom");return i->second;}
+        if(q.kind()==K::True){fp::require(q.args().empty(),"invalid CTL truth arity");return all_;}
+        const bool binary=q.kind()==K::And||q.kind()==K::Or||q.kind()==K::EU||q.kind()==K::AU;
+        fp::require(q.args().size()==(binary?2u:1u),"invalid CTL arity");
         auto x=eval(q.args()[0],depth+1);
         switch(q.kind()){
         case K::Not:{States r;for(auto s:all_){budget_.tick();if(!x.count(s))r.insert(s);}return r;}

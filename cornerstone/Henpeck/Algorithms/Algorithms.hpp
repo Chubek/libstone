@@ -13,6 +13,8 @@
 #include "Groebner/Groebner.hpp"
 #include "ModelChecking/ModelChecking.hpp"
 #include "ModelChecking/CTLReplay.hpp"
+#include "ModelChecking/CTLHOL.hpp"
+#include "ModelChecking/TemporalWire.hpp"
 #include "SymbolicExecution/SymbolicExecution.hpp"
 #include "Synthesis/Synthesis.hpp"
 #include "Synthesis/GrammarText.hpp"

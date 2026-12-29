@@ -115,7 +115,7 @@ replay.
 
 The supported model is explicitly enumerated and total, with all paths
 interpreted without fairness assumptions. Symbolic unbounded-state PDR,
-arithmetic PDR, and general CTL-to-HOL translation are unsupported.
+arithmetic PDR, and fair CTL and infinite-state CTL translation are unsupported.
 `steps` meters graph scans and replay effort; PDR search and replay share
 this limit, as do CTL generation and replay. `check_ctl_initial` charges its
 initial-state scan to the replay budget. `depth` bounds PDR frame/obligation
@@ -131,7 +131,8 @@ carry no definitive verdict.
 | Explicit-state PDR with replayed invariants and concrete paths | IMPLEMENTED |
 | CTL truth-set and initial-state replay | IMPLEMENTED |
 | Finite HOL safety certificate generation and replay | IMPLEMENTED |
-| Fair CTL, general CTL-to-HOL translation, serialized finite evidence | NOT IMPLEMENTED |
+| Portable finite evidence and finite CTL-to-HOL circuit translation | IMPLEMENTED |
+| Fair CTL and mechanized meta-theorem of translation soundness | NOT IMPLEMENTED |
 
 Reproduce the local tests from the repository root:
 
@@ -148,3 +149,26 @@ against worklist reachability and the existing CTL evaluator, corrupted
 and stale evidence, strong until over a branching cycle, exhausted limits,
 and finite/bit-blast HOL certificate replay. These tests are regression
 coverage, not a mechanized proof of the implementation.
+
+## Portable finite evidence and HOL circuit semantics
+
+`TemporalWire.hpp` implements canonical `HPCTL1;` and `HPSAFE1;` bundles.
+The reader compares the complete model, formula (for CTL), initial states and
+property before replaying evidence. A valid certificate for a different model
+is not accepted as a certificate for this model. No status is trusted on load.
+
+`CTLHOL.hpp` implements **all twelve finite CTL constructors** as a
+topologically ordered Boolean circuit. Least and greatest fixed points unroll
+exactly N times from bottom and top, respectively, on an N-state graph.
+Each monotone iteration can add/remove at most N elements before stabilization.
+The translator is independent of the satisfaction table evaluator. Its exact
+HOL judgment has acyclic gate equations as explicit assumptions, and asserts
+the entire computed root truth table. These equations uniquely determine all
+gate variables; they are not axioms added to the theory. The bit-blasting CDCL
+provider constructs an FSP1 certificate, and `check_ctl_hol` reconstructs the
+judgment from the original graph/formula and independently checks the finite
+rows and kernel proof. Use `check_ctl_initial` to distinguish a refuted initial
+state from a property holding at all initial states.
+
+This is a finite translation validated by executable replay, not a mechanized
+meta-theorem proving C++ checker soundness, nor fair or infinite-state CTL.
