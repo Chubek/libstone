@@ -28,10 +28,59 @@ private:
 public:
     static CTL atom(std::string name){fp::check_name(name);return CTL(Kind::Atom,std::move(name));}
     static CTL truth(){return CTL(Kind::True);}
-    static CTL unary(Kind k,CTL a){fp::require(k==Kind::Not||k==Kind::EX||k==Kind::AX||k==Kind::EF||k==Kind::AF||k==Kind::EG||k==Kind::AG,"invalid CTL unary constructor");return CTL(k,{}, {std::move(a)});}
-    static CTL binary(Kind k,CTL a,CTL b){fp::require(k==Kind::And||k==Kind::Or||k==Kind::EU||k==Kind::AU,"invalid CTL binary constructor");return CTL(k,{}, {std::move(a),std::move(b)});}
+    static CTL unary(Kind k,CTL a){
+        fp::require(k==Kind::Not||k==Kind::EX||k==Kind::AX||k==Kind::EF||k==Kind::AF||k==Kind::EG||k==Kind::AG,"invalid CTL unary constructor");
+        std::vector<CTL> args;args.push_back(std::move(a));
+        return CTL(k,{},std::move(args));
+    }
+    static CTL binary(Kind k,CTL a,CTL b){
+        fp::require(k==Kind::And||k==Kind::Or||k==Kind::EU||k==Kind::AU,"invalid CTL binary constructor");
+        std::vector<CTL> args;args.push_back(std::move(a));args.push_back(std::move(b));
+        return CTL(k,{},std::move(args));
+    }
     Kind kind()const{return kind_;}const auto& name()const{return atom_;}const auto& args()const{return args_;}
 };
+namespace temporal_detail {
+inline std::size_t arity(CTL::Kind kind){
+    using K=CTL::Kind;
+    switch(kind){
+    case K::Atom:case K::True:return 0;
+    case K::Not:case K::EX:case K::AX:case K::EF:case K::AF:case K::EG:case K::AG:return 1;
+    case K::And:case K::Or:case K::EU:case K::AU:return 2;
+    }
+    throw fp::Error("invalid CTL kind");
+}
+template<class Value,class Evaluate>
+Value postorder(const CTL& root,fp::Budget& budget,Evaluate evaluate){
+    struct Frame {
+        const CTL* formula;
+        std::size_t next=0;
+        Value left,right;
+    };
+    std::vector<Frame> pending;
+    const auto push=[&](const CTL& q){
+        budget.depth(pending.size()+1);
+        fp::bounded(pending.size()<budget.limits().nodes,"CTL traversal storage limit");
+        budget.tick();
+        fp::require(q.args().size()==arity(q.kind()),"invalid CTL arity");
+        pending.push_back({&q,0,{},{}});
+    };
+    push(root);
+    for(;;){
+        auto& frame=pending.back();
+        if(frame.next<frame.formula->args().size()){
+            push(frame.formula->args()[frame.next++]);
+            continue;
+        }
+        auto result=evaluate(*frame.formula,std::move(frame.left),std::move(frame.right));
+        pending.pop_back();
+        if(pending.empty())return result;
+        auto& parent=pending.back();
+        if(parent.next==1)parent.left=std::move(result);
+        else parent.right=std::move(result);
+    }
+}
+}
 class ModelChecker {
     Kripke graph_;fp::Budget budget_;States all_;
     States combine(const States& a,const States& b,bool join){States r;for(auto x:all_){budget_.tick();if(join?(a.count(x)||b.count(x)):(a.count(x)&&b.count(x)))r.insert(x);}return r;}
@@ -41,22 +90,19 @@ class ModelChecker {
         States x=greatest?all_:States{};
         for(;;){budget_.tick();auto a=combine(guard,pre(x,universal),false);auto next=greatest?std::move(a):combine(goal,a,true);if(next==x)return x;x=std::move(next);}
     }
-    States eval(const CTL& q,std::size_t depth){
-        budget_.tick();budget_.depth(depth);using K=CTL::Kind;
-        if(q.kind()==K::Atom){fp::require(q.args().empty(),"invalid CTL atom arity");auto i=graph_.labels.find(q.name());fp::require(i!=graph_.labels.end(),"unknown CTL atom");return i->second;}
-        if(q.kind()==K::True){fp::require(q.args().empty(),"invalid CTL truth arity");return all_;}
-        const bool binary=q.kind()==K::And||q.kind()==K::Or||q.kind()==K::EU||q.kind()==K::AU;
-        fp::require(q.args().size()==(binary?2u:1u),"invalid CTL arity");
-        auto x=eval(q.args()[0],depth+1);
+    States eval(const CTL& q,const States& x,const States& y){
+        using K=CTL::Kind;
         switch(q.kind()){
+        case K::Atom:{auto i=graph_.labels.find(q.name());fp::require(i!=graph_.labels.end(),"unknown CTL atom");budget_.tick(i->second.size());return i->second;}
+        case K::True:budget_.tick(all_.size());return all_;
         case K::Not:{States r;for(auto s:all_){budget_.tick();if(!x.count(s))r.insert(s);}return r;}
-        case K::And:return combine(x,eval(q.args()[1],depth+1),false);
-        case K::Or:return combine(x,eval(q.args()[1],depth+1),true);
+        case K::And:return combine(x,y,false);
+        case K::Or:return combine(x,y,true);
         case K::EX:return pre(x,false);case K::AX:return pre(x,true);
         case K::EF:return fixed(all_,x,false,false);case K::AF:return fixed(all_,x,true,false);
         case K::EG:return fixed(x,{},false,true);case K::AG:return fixed(x,{},true,true);
-        case K::EU:return fixed(x,eval(q.args()[1],depth+1),false,false);
-        case K::AU:return fixed(x,eval(q.args()[1],depth+1),true,false);
+        case K::EU:return fixed(x,y,false,false);
+        case K::AU:return fixed(x,y,true,false);
         default:throw fp::Error("invalid CTL formula");
         }
     }
@@ -67,7 +113,12 @@ public:
         graph_=g;
         for(State i=0;i<graph_.successors.size();++i)all_.insert(i);
     }
-    States satisfying(const CTL& q){budget_=fp::Budget(budget_.limits());graph_.validate(budget_);return eval(q,1);}
+    States satisfying(const CTL& q){
+        budget_=fp::Budget(budget_.limits());graph_.validate(budget_);
+        return temporal_detail::postorder<States>(q,budget_,[&](const CTL& formula,const States& left,const States& right){
+            return eval(formula,left,right);
+        });
+    }
 };
 struct Reachability {
     States reachable;
@@ -135,6 +186,7 @@ inline fp::Diagnostic check_safety(const Kripke& graph,const States& safe,
         const auto& path=evidence.reachability.counterexample;
         if(evidence.status==fp::Status::Counterexample){
             fp::require(evidence.claims.empty()&&evidence.certificates.empty(),"mixed safety evidence");
+            fp::bounded(path.size()<=limits.nodes,"safety path length limit");
             fp::require(!path.empty()&&graph.initial.count(path.front()),"invalid counterexample start");
             for(std::size_t i=1;i<path.size();++i){
                 b.tick();

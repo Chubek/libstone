@@ -31,18 +31,60 @@ application and numeral. For FHI1 they also require the original signature.
 ## General checked normalization and application
 
 `Normalize.hpp` accepts a checked FSD1/FHI1 term and a sequence of typed
-dependent arguments, infers the resulting application type, normalizes it
-and the value, then checks the normal form and its identity with the original
-application. `NormalForm` carries a value artifact and a separate equality
-artifact. `verify_normal_form` replays both against the exact source,
-arguments, inferred normalized result type and FHI1 signature. It applies
-to checked constructor values, dependent products/sums and functions, not
-just Nat-to-Nat computations.
+dependent arguments. `normal_form_spine` additionally allows interleaving
+arguments with `Projection::First` and `Projection::Second` on dependent
+pairs. At each step, the current type is reduced to its Pi or Sigma shape.
+Application at `Pi(x:A,B)` checks `a : A` and substitutes the original `a`
+in `B`. The second projection at `Sigma(x:A,B)` substitutes `fst(p)` in `B`.
+For example, to apply a checked function to `a` and take its result's second
+component:
 
-    henpeck normalize --out normalized function.fsd argument.fsd
-    henpeck dtt normalized/value.fsd
-    henpeck dtt normalized/identity.fsd
+```cpp
+using namespace Henpeck::extraction;
+std::vector<Elimination> steps{a, Projection::Second};
+auto result = normal_form_spine(checked_function, steps);
+bool valid = verify_normal_form_spine(checked_function, steps, result);
+```
 
-FHI1 arguments must use the exact same signature as the source. This remains
-proof-carrying normalization, not native compilation or arbitrary extraction
-of classical existence proofs.
+After the steps, the evaluator normalizes the resulting term `e` and type
+`T` to `v` and `N`, respectively. The checker must admit `v : N` and
+`refl(N, v) : Id(N, e, v)` before `NormalForm` returns their two artifacts.
+Verification independently replays both artifacts, checks that the value is
+normal, and compares the identity type to the exact claim (including the
+original, unreduced `e`). Substituting a different argument or projection
+requires a different claim even if it computes the same value.
+
+The C++ argument expressions are checked as syntax in the source foundation.
+The CLI takes argument artifacts instead; it replays them in the source's
+foundation and requires the exact source signature for FHI1. After the
+source artifact, interleave argument artifacts with `--fst` and `--snd` in
+the order the applications and projections should execute:
+
+```sh
+henpeck normalize --out normalized function.fsd argument.fsd
+henpeck dtt normalized/value.fsd
+henpeck dtt normalized/identity.fsd
+henpeck normalize --out selected pair-containing-a-function.fsd --snd argument.fsd
+```
+
+Each production or replay operation uses a bounded step budget. The CLI
+shares an input replay budget across all input artifacts and uses separate
+budgets to generate and verify the result before writing either output.
+
+| Feature | Status | Regression |
+|---|---|---|
+| Named indexed and mutual cases, including binder shorthand | IMPLEMENTED | `henpeck.dependent`, `henpeck.inductive` |
+| Dependent application and Sigma projection with exact equality evidence | IMPLEMENTED | `henpeck.normal_form`, `henpeck.cli` |
+| Verified erasure, native compilation, and checker metatheory | NOT IMPLEMENTED | — |
+
+The trusted replay code is the FSD1 reader/checker in LibProof and, for
+inductive terms, the HIS1 admission and FHI1 checker in `Inductives/`.
+No format or version changes are needed. Reproduce the focused tests:
+
+```sh
+cmake -S cornerstone/Henpeck -B /tmp/opencode/henpeck-dependent -DCMAKE_BUILD_TYPE=Debug
+cmake --build /tmp/opencode/henpeck-dependent --target \
+  hp_test_dependent hp_test_inductive hp_test_normal_form hp_test_malformed hp_algorithm_induction henpeck
+ctest --test-dir /tmp/opencode/henpeck-dependent --output-on-failure \
+  -R '^henpeck\.(dependent|inductive|normal_form|cli|malformed|algorithm\.induction)$'
+```

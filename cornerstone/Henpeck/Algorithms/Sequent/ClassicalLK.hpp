@@ -1,6 +1,5 @@
 #pragma once
 #include "Sequent.hpp"
-#include "../CDCL/CDCL.hpp"
 namespace henpeck::algorithms::sequent::lk {
 using fp::Term;using fp::Context;using fp::Op;
 struct Sequent{
@@ -167,15 +166,23 @@ class Search {
     fp::Theory theory_;fp::Policy policy_;fp::Limits limits_;Options options_;
     fp::Budget b_;std::vector<Node> nodes_;std::set<Sequent> active_;
     std::size_t fresh_=0;
+    bool search_limited_=false;
     std::vector<Term> witnesses(const Sequent& s,const fp::Type& type){
         std::set<Term> terms;
-        auto add=[&](const Term& x){if(x.type()==type&&!x.contains_local()&&terms.size()<options_.witness_limit)terms.insert(x);};
+        auto add=[&](const Term& x){
+            b_.tick();
+            if(x.type()!=type||terms.count(x))return;
+            if(terms.size()==options_.witness_limit){search_limited_=true;return;}
+            terms.insert(x);
+        };
         auto visit=[&](auto&& self,const Term& x,std::size_t depth)->void{
             b_.tick();b_.depth(depth);
-            if(x.op()==Op::Free||x.op()==Op::Constant||x.op()==Op::Number||x.op()==Op::True||x.op()==Op::False)add(x);
+            // These subterms are outside binders and have no loose variables.
+            // In particular, keep applications such as f(a) as witnesses.
+            add(x);
             if(!fp::is_binder(x.op()))for(const auto& a:x.args())self(self,a,depth+1);
         };
-        for(const auto& x:options_.witnesses){b_.tick();theory_.validate(x,b_);add(x);}
+        for(const auto& x:options_.witnesses)add(x);
         for(const auto& x:s.left)visit(visit,x,1);
         for(const auto& x:s.right)visit(visit,x,1);
         for(const auto& x:theory_.constants()){b_.tick();if(x.second==type)add(Term::constant(x.first,type));}
@@ -193,7 +200,8 @@ class Search {
         }
     }
     std::optional<std::size_t> visit(const Sequent& s,std::size_t depth){
-        b_.tick();b_.depth(depth);
+        b_.tick();
+        if(depth>limits_.depth){search_limited_=true;return {};}
         if(!active_.insert(s).second)return {};
         struct Erase{std::set<Sequent>& set;const Sequent& value;~Erase(){set.erase(value);}} erase{active_,s};
         auto try_rule=[&](Rule r,std::optional<Term> p={},std::optional<Term> w={})->std::optional<std::size_t>{
@@ -246,12 +254,18 @@ public:
     Search(fp::Theory t,Options options={},fp::Policy policy={},fp::Limits limits={})
         :theory_(std::move(t)),policy_(std::move(policy)),limits_(limits),options_(std::move(options)),b_(limits){}
     Result prove(const Sequent& s){
-        b_=fp::Budget(limits_);nodes_.clear();active_.clear();fresh_=0;
+        b_=fp::Budget(limits_);nodes_.clear();active_.clear();fresh_=0;search_limited_=false;
         try{
             fp::require(theory_.logic()==fp::Logic::ClassicalHOL&&policy_.allow_classical,"LK requires classical HOL");
             validate(theory_,s,b_);
-            fp::bounded(options_.witness_limit<=limits_.nodes,"LK witness limit");
+            fp::bounded(options_.witness_limit<=limits_.nodes&&options_.witnesses.size()<=limits_.nodes,
+                        "LK witness limit");
+            for(const auto& witness:options_.witnesses){
+                fp::require(!witness.contains_local(),"unelaborated LK witness");
+                theory_.validate(witness,b_);
+            }
             auto id=visit(s,1);
+            if(!id&&search_limited_)return {fp::Status::ResourceLimit,{},{},"LK search depth or witness limit"};
             if(!id)return {};
             Derivation d{std::move(nodes_),*id};auto local=limits_;local.steps-=b_.used();
             auto cert=replay(theory_,s,d,policy_,local);

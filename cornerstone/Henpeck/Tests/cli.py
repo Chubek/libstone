@@ -17,6 +17,15 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "SDK: <Algorithms/Synthesis/Synthesis.hpp>\n" in catalog
     assert "Portfolio tactic: algorithm_solve\n" in catalog
     run("algorithms",root/"Stdlib/Algorithms.hen",ok=False)
+    lk_source=t/"lk.hen"
+    lk_source.write_text("""theory Witnesses : HOL {
+        sort U;
+        constant P : U -> Bool;
+        theorem compound : forall g:(U -> U), forall x:U, (forall v:U, P(v)) -> P(g(x))
+        proof { lk; }
+    }""")
+    run("check","--out",t/"lk",lk_source)
+    assert "CHECKED" in run("replay",t/"lk/compound.fst",t/"lk/compound.fsp")
     # Native frontend, export exact snapshots, independent replay.
     assert "checked 8 theorem(s)" in run("check","--out",t/"hol",root/"Stdlib/Logic.hen",root/"Stdlib/Arithmetic.hen")
     assert "CHECKED" in run("replay",t/"hol/identity.fst",t/"hol/identity.fsp")
@@ -49,6 +58,19 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "CHECKED" in run("dtt",t/"normal/identity.fsd")
     run("normalize","--out",t/"bad-normal",t/"dtt/next.fsd",t/"dtt/natWitness.fsd",ok=False)
     assert not (t/"bad-normal").exists()
+    projection_source=t/"projection.hdt"
+    projection_source.write_text("""theory Projection : DTT {
+        theorem boxed : sigma(n:Nat,pi(k:Nat,Nat)) =
+            pair(sigma(n:Nat,pi(k:Nat,Nat)),3,lam(k:Nat,succ(k)));
+        theorem three : Nat = 3;
+        theorem four : Nat = 4;
+    }""")
+    run("dependent","--out",t/"projection",projection_source)
+    run("normalize","--out",t/"selected",t/"projection/boxed.fsd","--snd",t/"projection/three.fsd")
+    assert (t/"selected/value.fsd").read_bytes()==(t/"projection/four.fsd").read_bytes()
+    assert "CHECKED" in run("dtt",t/"selected/identity.fsd")
+    run("normalize","--out",t/"bad-projection",t/"dtt/next.fsd","--fst",ok=False)
+    assert not (t/"bad-projection").exists()
     assert "CHECKED" in run("synth","--height","3","--out",t/"synth",root/"Stdlib/Synthesis.sl")
     assert "CHECKED" in run("replay",t/"synth/candidate.fst",t/"synth/candidate.fsp")
     run("dependent","--out",t/"ind",root/"Stdlib/Indexed.hdt")

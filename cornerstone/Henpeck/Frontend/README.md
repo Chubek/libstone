@@ -67,3 +67,17 @@ Missing, unknown and duplicate names are rejected during elaboration; method
 types, indices, dependent results and recursive hypotheses are checked by the
 FHI1 checker. Mutually recursive signatures use the same named maps. No new
 eliminator or kernel rule is added, and artifacts still replay independently.
+
+The equivalent binder shorthand infers the types from the family and
+constructor signatures:
+
+```
+theorem len : Nat =
+  cases(Vec, one,
+    motives(Vec(n,v)=>Nat),
+    branches(Cons(n,h,t,ih)=>succ(ih), Nil()=>0));
+```
+
+In a motive, name the indices followed by the value. In a branch, name the
+constructor fields followed by their recursive hypotheses. Each name is local
+to its motive or branch; omitted, extra, or duplicate binders are rejected.

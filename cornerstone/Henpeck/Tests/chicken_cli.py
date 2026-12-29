@@ -25,6 +25,37 @@ with tempfile.TemporaryDirectory() as tmp:
         "--out", proofs, source)
     run("replay", proofs / "id.fst", proofs / "id.fsp")
 
+    stdlib = root / "Stdlib"
+    tactics = stdlib / "ChickenTactics.sml"
+    run("check", "--chicken", "extension", root / "ChickenML/chickenml.py", parser, script,
+        stdlib / "Chicken.hen")
+    standard_proofs = path / "standard-proofs"
+    run("check", "--chicken", "extension", root / "ChickenML/chickenml.py", parser, tactics,
+        "--out", standard_proofs, stdlib / "Chicken.hen")
+    for theorem in ("identity", "paired_injections", "disjunction_swap", "nested_conjunction"):
+        result = run("replay", "--no-classical", "--details", standard_proofs / f"{theorem}.fst",
+                     standard_proofs / f"{theorem}.fsp")
+        assert "Judgment:" in result.stdout, result.stdout
+
+    # A user recipe can select closing alternatives after mixed introductions,
+    # including rolling back the first alternative after it has split the goal.
+    custom_source = path / "recipe.hen"
+    custom_source.write_text(
+        "theory Recipe:IHOL { theorem nested:forall p:Bool, p->(forall q:Bool, "
+        "q->((p||q)&&(q||p))) proof {ml;} }"
+    )
+    custom_script = path / "recipe.sml"
+    custom_script.write_bytes(tactics.read_bytes() + b"""
+        val main = thenSteps [introduceUpTo 4,
+            firstSolved [Henpeck.split,
+                         compileRecipe (fn tactic => tactic)
+                                       (SplitWith (Step useLeft, Step useRight))]]
+    """)
+    custom_proofs = path / "recipe-proofs"
+    run("check", "--intuitionistic", "--chicken", "ml", root / "ChickenML/chickenml.py", parser, custom_script,
+        "--out", custom_proofs, custom_source)
+    run("replay", "--no-classical", custom_proofs / "nested.fst", custom_proofs / "nested.fsp")
+
     plan = path / "ml.plan"
     plan.write_text("CHICKENML-PLAN/1\nthenAll\nintro\nassumption\n")
     plan_proofs = path / "plan-proofs"
@@ -49,6 +80,9 @@ with tempfile.TemporaryDirectory() as tmp:
 
     rejected = path / "rejected"
     source.write_text("theory ML:HOL { theorem bad:forall p:Bool,p->false proof {intro p; ml;} }")
+    run("check", "--chicken", "ml", root / "ChickenML/chickenml.py", parser, tactics,
+        "--out", rejected, source, ok=False)
+    assert not rejected.exists()
     run("check", "--chicken-plan", "ml", plan, "--out", rejected, source, ok=False)
     assert not rejected.exists()
     for bad_plan, diagnostic in (

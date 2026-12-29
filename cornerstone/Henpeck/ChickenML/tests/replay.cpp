@@ -68,7 +68,7 @@ int main(int argc,char** argv){
     proof::Limits few_assignments;
     few_assignments.assignments = 1;
     rejects(proof::Status::ResourceLimit, [&] {
-        chicken::replay(theory, finite, prefix+"first\nfinite\nauto\n", {}, few_assignments);
+        chicken::replay(theory, finite, prefix+"first\ncomplete\nfinite\nauto\n", {}, few_assignments);
     });
     const proof::Policy constructive{{},false};
     assert(!chicken::replay(theory, finite, prefix+"finite\n", constructive));
@@ -77,6 +77,26 @@ int main(int argc,char** argv){
     const proof::Theory ihol(proof::Logic::IntuitionisticHOL);
     const auto disjunction = proof::disjunction(p,q);
     const auto reverse = proof::disjunction(q,p);
+    const proof::Judgment paired{{p}, proof::conjunction(disjunction,reverse)};
+    const std::string ordered_plan = "thenPair\nsplit\nthenAll\nleft\nassumption\nthenAll\nright\nassumption\n";
+    const auto ordered = chicken::replay(ihol,paired,prefix+ordered_plan,constructive);
+    assert(ordered && ordered->claim == paired);
+    const auto checked_pair = proof::check_serialized(ihol,proof::serialize(*ordered),constructive);
+    assert(checked_pair && checked_pair.theorem->judgment() == paired);
+    assert(chicken::replay(ihol,paired,prefix+"thenAll\nthenPair\nsplit\nleft\nright\nassumption\n",constructive));
+
+    // Completing a partial plan fails and rolls back both the split and a
+    // solved branch. Running the same plan without complete commits it.
+    const std::string partial = "thenPair\nsplit\nthenAll\nleft\nassumption\nnoop\n";
+    assert(chicken::replay(ihol,paired,prefix+"first\ncomplete\n"+partial+ordered_plan,constructive));
+    assert(!chicken::replay(ihol,paired,prefix+"first\n"+partial+ordered_plan,constructive));
+    const std::string wrong_side = "thenPair\nsplit\nthenAll\nleft\nassumption\nthenAll\nleft\nassumption\n";
+    assert(!chicken::replay(ihol,paired,prefix+wrong_side,constructive));
+    assert(chicken::replay(ihol,paired,prefix+"first\n"+wrong_side+ordered_plan,constructive));
+    assert(chicken::replay(ihol,paired,prefix+"first\nthenPair\nnoop\nnoop\nnoop\n"+ordered_plan,constructive));
+    assert(chicken::replay(ihol,{{p},p},prefix+"first\nthenPair\nassumption\nnoop\nnoop\nassumption\n",
+                           constructive));
+
     const proof::Judgment swap{{disjunction},reverse};
     const std::string swap_plan = "cases\nthenAll\nright\nassumption\nthenAll\nleft\nassumption\n";
     auto swapped=chicken::replay(ihol,swap,prefix+swap_plan,constructive);
@@ -98,7 +118,9 @@ int main(int argc,char** argv){
 
     for (const auto* invalid : {"", "auto", "repeat 257\nauto\n", "repeat 01\nauto\n", "repeat +1\nauto\n",
                                 "repeat 9999999999999999999999999999\nauto\n", "thenAll\nintro\n", "unknown\n",
-                                "cases\nnoop\n", "cases 0\nnoop\nnoop\n", "auto\nnoop\n", "auto\r\n", "FSP1;"}) {
+                                "cases\nnoop\n", "cases 0\nnoop\nnoop\n", "auto\nnoop\n", "auto\r\n", "FSP1;",
+                                "complete\n", "complete\nnoop\nnoop\n", "thenPair\nsplit\nnoop\n",
+                                "thenPair\nsplit\nnoop\nnoop\nnoop\n"}) {
         rejects(proof::Status::Error, [&] { chicken::decode_plan(prefix+invalid); });
     }
     rejects(proof::Status::Error, [&] { chicken::decode_plan("CHICKENML-PLAN/2\nauto\n"); });

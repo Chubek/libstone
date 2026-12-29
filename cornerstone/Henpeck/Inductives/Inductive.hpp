@@ -170,6 +170,38 @@ inline Expr apply_all(Expr f,const std::vector<Expr>& xs){
     return f;
 }
 
+namespace detail {
+// The method telescope used by both the eliminator rule and named elaboration.
+// Motives live in the surrounding context; each is lifted over the preceding
+// constructor fields and induction hypotheses before it is applied.
+inline Expr branch_type(const Signature& s,std::size_t cid,const std::vector<Expr>& motives,Budget& b){
+    const auto& c=s.constructors()[cid];
+    const auto n=c.fields.size();
+    std::vector<Expr> field_types,ih_types;
+    for(const auto& f:c.fields)
+        field_types.push_back(f.ordinary?*f.ordinary:family(f.recursive_family,f.indices));
+    for(std::size_t i=0;i<n;++i){
+        const auto& f=c.fields[i];
+        if(f.ordinary)continue;
+        const auto depth=n+ih_types.size();
+        std::vector<Expr> prior;
+        for(std::size_t j=0;j<i;++j)prior.push_back(var(depth-j-1));
+        auto is=substitute_indices(f.indices,prior,b);
+        auto P=dt::lift(motives[f.recursive_family],static_cast<std::ptrdiff_t>(depth),0,b);
+        ih_types.push_back(app(apply_all(std::move(P),is),var(depth-i-1)));
+    }
+    const auto depth=n+ih_types.size();
+    std::vector<Expr> args;
+    for(std::size_t j=0;j<n;++j)args.push_back(var(depth-j-1));
+    auto is=substitute_indices(c.result_indices,args,b);
+    auto P=dt::lift(motives[c.family],static_cast<std::ptrdiff_t>(depth),0,b);
+    auto result=app(apply_all(std::move(P),is),construct(cid,args));
+    for(auto i=ih_types.rbegin();i!=ih_types.rend();++i)result=pi(*i,result);
+    for(auto i=field_types.rbegin();i!=field_types.rend();++i)result=pi(*i,result);
+    return result;
+}
+}
+
 // Conversion for the separate inductive foundation. Reduces each recursive
 // elimination exclusively on immediate constructor children. The checker
 // validates typing and exact signature before conversion.
@@ -255,32 +287,6 @@ class Checker {
         for(std::size_t i=0;i<n;++i)result=pi(nat(),result);
         return result;
     }
-    Expr branch_type(std::size_t cid,const std::vector<Expr>& motives,Budget& b)const{
-        const auto& c=signature_.constructors()[cid];
-        const auto n=c.fields.size();
-        std::vector<Expr> field_types,ih_types;
-        for(const auto& f:c.fields)
-            field_types.push_back(f.ordinary?*f.ordinary:family(f.recursive_family,f.indices));
-        for(std::size_t i=0;i<n;++i){
-            const auto& f=c.fields[i];
-            if(f.ordinary)continue;
-            const auto depth=n+ih_types.size();
-            std::vector<Expr> prior;
-            for(std::size_t j=0;j<i;++j)prior.push_back(var(depth-j-1));
-            auto is=substitute_indices(f.indices,prior,b);
-            auto P=dt::lift(motives[f.recursive_family],static_cast<std::ptrdiff_t>(depth),0,b);
-            ih_types.push_back(app(apply_all(std::move(P),is),var(depth-i-1)));
-        }
-        const auto depth=n+ih_types.size();
-        std::vector<Expr> args;
-        for(std::size_t j=0;j<n;++j)args.push_back(var(depth-j-1));
-        auto is=substitute_indices(c.result_indices,args,b);
-        auto P=dt::lift(motives[c.family],static_cast<std::ptrdiff_t>(depth),0,b);
-        auto result=app(apply_all(std::move(P),is),construct(cid,args));
-        for(auto i=ih_types.rbegin();i!=ih_types.rend();++i)result=pi(*i,result);
-        for(auto i=field_types.rbegin();i!=field_types.rend();++i)result=pi(*i,result);
-        return result;
-    }
     Expr infer(const Expr& t,Env& env,Budget& budget,std::size_t depth)const{
         budget.tick();budget.depth(depth);
         const auto& a=t.args();
@@ -359,15 +365,16 @@ class Checker {
             require(t.index()<nf&&a.size()==nf+nc+1,"elimination arity mismatch");
             for(std::size_t i=0;i<nf;++i){
                 auto mt=norm(sub(a[i]),budget);
+                const Expr* tail=&mt;
                 for(std::size_t j=0;j<=signature_.families()[i].index_count;++j){
-                    require(mt.kind()==Kind::Pi,"induction motive arity");
-                    mt=norm(mt.args()[1],budget);
+                    require(tail->kind()==Kind::Pi,"induction motive arity");
+                    tail=&tail->args()[1];
                 }
-                require(mt.kind()==Kind::Universe,"induction motive must return types");
-                same(sub(a[i]),motive_type(i,mt.index()),budget);
+                require(tail->kind()==Kind::Universe,"induction motive must return types");
+                require(mt==norm(motive_type(i,tail->index()),budget),"dependent type mismatch");
             }
             std::vector<Expr> motives(a.begin(),a.begin()+static_cast<std::ptrdiff_t>(nf));
-            for(std::size_t i=0;i<nc;++i)check(a[nf+i],branch_type(i,motives,budget));
+            for(std::size_t i=0;i<nc;++i)check(a[nf+i],detail::branch_type(signature_,i,motives,budget));
             auto type=norm(sub(a.back()),budget);
             require(type.kind()==Kind::Family&&type.index()==t.index(),"elimination scrutinee family mismatch");
             return app(apply_all(a[t.index()],type.args()),a.back());
@@ -424,10 +431,9 @@ inline std::string serialize(const CheckedTerm& t,Limits limits={}){
     Firestone::proof::wire::check_size(out,limits);return out;
 }
 namespace detail {
-inline Result replay(std::string_view input,const Signature* expected,Limits limits){
-    Budget b(limits);
+inline Result replay(std::string_view input,const Signature* expected,Budget& b){
     try {
-        bounded(input.size()<=limits.bytes,"inductive artifact limit");
+        bounded(input.size()<=b.limits().bytes,"inductive artifact limit");
         require(input.substr(0,5)=="FHI1;","inductive artifact magic");
         Firestone::proof::wire::Reader r(input.substr(5),b);
         const auto signature=r.take();
@@ -440,13 +446,19 @@ inline Result replay(std::string_view input,const Signature* expected,Limits lim
     catch(const std::exception& e){return {{},{Status::Error,e.what(),{}}};}
 }
 }
+inline Result check_serialized_with_budget(std::string_view input,Budget& b){
+    return detail::replay(input,nullptr,b);
+}
 inline Result check_serialized(std::string_view input,Limits limits={}){
-    return detail::replay(input,nullptr,limits);
+    Budget b(limits);return check_serialized_with_budget(input,b);
 }
 // Consumers with an expected theory signature must pin it explicitly. An
 // artifact valid under a different signature is not evidence in this one.
+inline Result check_serialized_for_with_budget(const Signature& expected,std::string_view input,Budget& b){
+    return detail::replay(input,&expected,b);
+}
 inline Result check_serialized_for(const Signature& expected,std::string_view input,Limits limits={}){
-    return detail::replay(input,&expected,limits);
+    Budget b(limits);return check_serialized_for_with_budget(expected,input,b);
 }
 
 }

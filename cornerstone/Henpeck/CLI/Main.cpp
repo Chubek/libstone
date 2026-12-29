@@ -51,7 +51,7 @@ void help(){
                  "henpeck dependent [--out NEW-DIRECTORY] FILE.hdt\n"
                  "henpeck dtt PROOF.fsd|PROOF.fhi\n"
                  "henpeck witness PROOF.fsd|PROOF.fhi\n"
-                 "henpeck normalize --out NEW-DIRECTORY SOURCE [ARGUMENT-ARTIFACT...]\n"
+                 "henpeck normalize --out NEW-DIRECTORY SOURCE [ARGUMENT-ARTIFACT | --fst | --snd]...\n"
                  "henpeck generate --out NEW-DIRECTORY FILE.hlang\n"
                  "henpeck eval FILE.hlang EXPRESSION\n"
                  "henpeck canonicalize FILE.hlang EXPRESSION\n"
@@ -67,6 +67,11 @@ int main(int argc,char** argv){
         lp::Logic logic=lp::Logic::ClassicalHOL;
         bool replay_details=false;std::size_t synthesis_height=5;
         std::vector<std::string> files;fs::path output;
+        std::vector<henpeck::cli::NormalizeStep> normalize_steps;
+        const auto positional=[&](std::string value){
+            if(command=="normalize"&&!files.empty())normalize_steps.emplace_back(fs::path(std::move(value)));
+            else files.push_back(std::move(value));
+        };
         struct ExtensionSpec { std::string kind,name,path,parser,source; };
         std::vector<ExtensionSpec> extensions;
         for(int i=2;i<argc;++i){
@@ -80,6 +85,11 @@ int main(int argc,char** argv){
                 synthesis_height=std::stoul(n);lp::require(synthesis_height>0&&synthesis_height<=32,"invalid synthesis height");
             }
             else if(arg=="--out"&&(command=="check"||command=="dependent"||command=="generate"||command=="tex"||command=="dtt-tex"||command=="synth"||command=="normalize")&&i+1<argc)output=argv[++i];
+            else if(command=="normalize"&&(arg=="--fst"||arg=="--snd")){
+                lp::require(!files.empty(),"normalization projection must follow the source artifact");
+                using Projection=henpeck::cli::NormalizeProjection;
+                normalize_steps.emplace_back(arg=="--fst"?Projection::First:Projection::Second);
+            }
             else if(command=="check"&&(arg=="--native-plugin"||arg=="--ccamr"||arg=="--xtl"||arg=="--chicken-plan")&&i+2<argc){
                 std::string n=argv[++i],path=argv[++i];extensions.push_back({arg,std::move(n),std::move(path),{}, {}});
             }
@@ -87,9 +97,9 @@ int main(int argc,char** argv){
                 std::string n=argv[++i],runtime=argv[++i],parser=argv[++i],source=argv[++i];
                 extensions.push_back({arg,std::move(n),std::move(runtime),std::move(parser),std::move(source)});
             }
-            else if(arg=="--"){while(++i<argc)files.emplace_back(argv[i]);break;}
+            else if(arg=="--"){while(++i<argc)positional(argv[i]);break;}
             else if(!arg.empty()&&arg[0]=='-')throw std::runtime_error("unknown or incomplete option "+arg);
-            else files.push_back(arg);
+            else positional(std::move(arg));
         }
         if(command=="algorithms"&&files.empty()){
             for(const auto& family:henpeck::algorithms::families()){
@@ -101,7 +111,7 @@ int main(int argc,char** argv){
             std::cout<<"Portfolio tactic: algorithm_solve\n";
             return 0;
         }
-        if(command=="normalize"&&!files.empty()&&!output.empty())return henpeck::cli::normalize(files,output);
+        if(command=="normalize"&&!files.empty()&&!output.empty())return henpeck::cli::normalize(files.front(),normalize_steps,output);
         if(command=="synth"&&files.size()==1)return henpeck::cli::synth(files[0],output,synthesis_height);
         if(command=="check"){
             if(files.empty())throw std::runtime_error("no source modules");

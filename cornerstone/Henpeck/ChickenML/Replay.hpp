@@ -11,7 +11,8 @@ namespace proof = ::Firestone::proof;
 
 struct Plan {
     enum class Op { Auto, Intro, IntroForall, Split, Left, Right, Assumption,
-                    Refl, Finite, BvDecide, Linarith, Noop, ThenAll, First, Repeat, Cases };
+                    Refl, Finite, BvDecide, Linarith, Noop, ThenAll, First, Repeat, Cases,
+                    Complete, ThenPair };
     Op op;
     std::size_t repetitions = 0;
     std::vector<Plan> children;
@@ -38,11 +39,14 @@ inline Plan decode_plan(std::string_view input, proof::Budget& budget) {
         proof::require(newline != std::string_view::npos, "truncated ChickenML plan");
         auto name = input.substr(0,newline); input.remove_prefix(newline+1);
         using O = Plan::Op;
-        static const std::map<std::string_view, O> names{
-            {"auto",O::Auto},{"intro",O::Intro},{"introForall",O::IntroForall},
-            {"split",O::Split},{"left",O::Left},{"right",O::Right},{"assumption",O::Assumption},
-            {"refl",O::Refl},{"finite",O::Finite},{"bvDecide",O::BvDecide},{"linarith",O::Linarith},
-            {"noop",O::Noop},{"thenAll",O::ThenAll},{"first",O::First},{"cases",O::Cases}
+        struct Instruction { O op; std::size_t arity = 0; };
+        static const std::map<std::string_view, Instruction> names{
+            {"auto",{O::Auto}},{"intro",{O::Intro}},{"introForall",{O::IntroForall}},
+            {"split",{O::Split}},{"left",{O::Left}},{"right",{O::Right}},
+            {"assumption",{O::Assumption}},{"refl",{O::Refl}},{"finite",{O::Finite}},
+            {"bvDecide",{O::BvDecide}},{"linarith",{O::Linarith}},{"noop",{O::Noop}},
+            {"thenAll",{O::ThenAll,2}},{"first",{O::First,2}},{"cases",{O::Cases,2}},
+            {"complete",{O::Complete,1}},{"thenPair",{O::ThenPair,3}}
         };
         if(name.substr(0,7)=="repeat ") {
             name.remove_prefix(7); std::size_t n=0;
@@ -53,9 +57,8 @@ inline Plan decode_plan(std::string_view input, proof::Budget& budget) {
         }
         const auto i=names.find(name);
         proof::require(i!=names.end(),"unknown ChickenML plan instruction");
-        Plan node{i->second,0,{}};
-        if(node.op==O::ThenAll || node.op==O::First || node.op==O::Cases) {
-            node.children.push_back(recurse(recurse,depth+1));
+        Plan node{i->second.op,0,{}};
+        for (std::size_t child = 0; child < i->second.arity; ++child) {
             node.children.push_back(recurse(recurse,depth+1));
         }
         return node;
@@ -135,8 +138,9 @@ inline std::string encode_snapshot(const GoalSnapshot& snap, std::size_t limit =
 // A plan is interpreted as a tactic on a single goal. thenAll applies its
 // second plan to the subgoals produced by its first. first is transactional
 // left bias: it tries the second plan only if the first fails to apply, not
-// when a successful first alternative merely leaves open subgoals. repeat
-// performs exactly n iterations and fails if any iteration fails.
+// when a successful first alternative merely leaves open subgoals. complete
+// marks such partial results inapplicable. repeat performs exactly n
+// iterations and fails if any iteration fails.
 class Executor {
     using Goals=std::vector<proof::GoalId>;
     using Op=Plan::Op;
@@ -271,6 +275,21 @@ class Executor {
             if(!left)return {};
             return all(s,*left,p.children[1],depth+1);
         }
+        case Op::Complete: {
+            auto remaining = execute(s, id, p.children[0], depth+1);
+            if (!remaining || !remaining->empty()) return {};
+            return remaining;
+        }
+        case Op::ThenPair: {
+            auto pair = execute(s, id, p.children[0], depth+1);
+            if (!pair || pair->size() != 2) return {};
+            auto left = execute(s, (*pair)[0], p.children[1], depth+1);
+            if (!left) return {};
+            auto right = execute(s, (*pair)[1], p.children[2], depth+1);
+            if (!right) return {};
+            append_goals(*left, *right);
+            return left;
+        }
         case Op::Repeat: {
             Goals goals{id};
             for(std::size_t i=0;i<p.repetitions&&!goals.empty();++i){
@@ -281,13 +300,17 @@ class Executor {
         }
         throw proof::Error("invalid ChickenML instruction");
     }
+    void append_goals(Goals& out, const Goals& next) const {
+        proof::bounded(out.size() <= limits_.nodes && next.size() <= limits_.nodes-out.size(),
+                       "ChickenML goal limit");
+        out.insert(out.end(), next.begin(), next.end());
+    }
     std::optional<Goals> all(proof::ProofState& s,const Goals& ids,const Plan& plan,std::size_t depth){
         Goals out;
         for(auto id:ids){
             auto next=execute(s,id,plan,depth);
             if(!next)return {};
-            proof::bounded(next->size()<=limits_.nodes-out.size(),"ChickenML goal limit");
-            out.insert(out.end(),next->begin(),next->end());
+            append_goals(out, *next);
         }
         return out;
     }

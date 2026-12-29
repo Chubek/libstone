@@ -25,11 +25,20 @@ struct Nonterminal {
     std::vector<Production> productions;
 };
 struct Grammar { std::string start;std::vector<Nonterminal> nonterminals; };
+struct Application {
+    p::Term placeholder;
+    std::vector<p::Term> arguments;
+};
+struct FunctionTemplate {
+    std::vector<p::Term> parameters;
+    std::vector<Application> applications; // inner calls precede their users
+};
 struct Query {
     Grammar grammar;
     std::vector<p::Term> inputs;
     p::Term result;
-    p::Judgment specification; // assumptions may depend on inputs, never result
+    p::Judgment specification; // assumptions may depend on inputs, never calls/result
+    std::optional<FunctionTemplate> function={}; // otherwise substitute result directly
 };
 struct SearchLimits {
     std::size_t depth=5,terms=4096,attempts=200000,verifications=1024;
@@ -58,11 +67,13 @@ class CheckedGrammar {
     Query query_;
     std::map<std::string,std::size_t> ids_;
     std::vector<std::vector<std::size_t>> alias_parents_;
+    std::vector<bool> live_;
     std::size_t start_=0;
 public:
     explicit CheckedGrammar(Query query,const p::Theory& t,p::Budget& b):query_(std::move(query)){
         const auto& g=query_.grammar;
-        p::bounded(g.nonterminals.size()>0&&g.nonterminals.size()<=std::min<std::size_t>(128,b.limits().nodes),"grammar nonterminal limit");
+        p::require(!g.nonterminals.empty(),"empty synthesis grammar");
+        p::bounded(g.nonterminals.size()<=std::min<std::size_t>(128,b.limits().nodes),"grammar nonterminal limit");
         p::bounded(query_.inputs.size()<=64,"synthesis input limit");
         std::set<p::Term> vars;
         std::set<std::string> names;
@@ -76,9 +87,44 @@ public:
         std::set<p::Term> free;
         for(const auto& a:query_.specification.assumptions)p::collect_free(a,free,b);
         for(const auto& v:free)p::require(vars.count(v)!=0,"assumption refers to undeclared input or result");
+        auto terminals=vars;
+        auto scope=vars;
+        if(query_.function){
+            const auto& fn=*query_.function;
+            p::bounded(fn.parameters.size()<=64&&fn.applications.size()<=std::min<std::size_t>(256,b.limits().nodes),
+                       "synthesis function template limit");
+            terminals.clear();
+            std::set<std::string> formal_names;
+            for(const auto& formal:fn.parameters){
+                t.validate(formal,b);
+                p::require(formal.op()==p::Op::Free&&scalar(formal.type())&&!formal.contains_local()&&
+                           formal_names.insert(formal.symbol()).second,"invalid or duplicate function formal");
+                terminals.insert(formal);
+            }
+            p::require(!fn.applications.empty()&&fn.applications.front().placeholder==query_.result,
+                       "missing first synthesis application");
+            for(const auto& call:fn.applications){
+                t.validate(call.placeholder,b);
+                p::require(call.placeholder.op()==p::Op::Free&&!call.placeholder.contains_local()&&
+                           call.placeholder.type()==query_.result.type()&&call.arguments.size()==fn.parameters.size()&&
+                           !formal_names.count(call.placeholder.symbol())&&names.insert(call.placeholder.symbol()).second,
+                           "invalid synthesis application");
+                for(std::size_t i=0;i<call.arguments.size();++i){
+                    const auto& arg=call.arguments[i];t.validate(arg,b);
+                    p::require(arg.type()==fn.parameters[i].type(),"synthesis argument sort mismatch");
+                    free.clear();p::collect_free(arg,free,b);
+                    for(const auto& v:free)p::require(scope.count(v)!=0,"undeclared or forward reference in synthesis argument");
+                }
+                scope.insert(call.placeholder);
+            }
+        }else scope.insert(query_.result);
         free.clear();p::collect_free(query_.specification.conclusion,free,b);
-        p::require(free.count(query_.result)!=0,"synthesis result is unconstrained");
-        for(const auto& v:free)p::require(vars.count(v)||v==query_.result,"undeclared specification variable");
+        bool uses_result=false;
+        for(const auto& v:free){
+            p::require(scope.count(v)!=0,"undeclared specification variable");
+            uses_result|=vars.count(v)==0;
+        }
+        p::require(uses_result,"synthesis result is unconstrained");
         std::size_t count=0;
         for(std::size_t i=0;i<g.nonterminals.size();++i){
             const auto& n=g.nonterminals[i];b.tick();
@@ -97,7 +143,7 @@ public:
                 if(rule.terminal){
                     const auto& x=*rule.terminal;t.validate(x,b);
                     p::require(!rule.op&&rule.children.empty()&&x.type()==n.type,"terminal sort or shape mismatch");
-                    p::require(x.op()==p::Op::Number||x.op()==p::Op::True||x.op()==p::Op::False||vars.count(x),"terminal must be a scalar literal or declared input");
+                    p::require(x.op()==p::Op::Number||x.op()==p::Op::True||x.op()==p::Op::False||terminals.count(x),"terminal must be a scalar literal or declared parameter");
                 }else if(rule.op){
                     p::require(supported(*rule.op)&&rule.children.size()>=1&&rule.children.size()<=2,"unsupported grammar operator or arity");
                     std::vector<p::Term> args;
@@ -125,9 +171,25 @@ public:
             }
         }
         p::require(productive[start_],"unproductive grammar start");
+        // Retain every derivation of the start sort while ignoring disconnected
+        // rules and rules with a child that can never derive a term.
+        live_.resize(g.nonterminals.size());
+        std::vector<std::size_t> pending{start_};
+        live_[start_]=true;
+        for(std::size_t next=0;next<pending.size();++next){
+            for(const auto& rule:g.nonterminals[pending[next]].productions){
+                b.tick();
+                if(!std::all_of(rule.children.begin(),rule.children.end(),[&](const auto& c){return productive[id(c)];}))continue;
+                for(const auto& child:rule.children){
+                    const auto i=id(child);
+                    if(!live_[i]){live_[i]=true;pending.push_back(i);}
+                }
+            }
+        }
     }
     const Query& query()const noexcept{return query_;}
     std::size_t start()const noexcept{return start_;}
+    bool live(std::size_t nt)const{return live_.at(nt);}
     const std::vector<std::size_t>& alias_parents(std::size_t child)const{return alias_parents_.at(child);}
     std::size_t id(const std::string& n)const{
         auto i=ids_.find(n);p::require(i!=ids_.end(),"unknown grammar nonterminal");return i->second;
@@ -174,8 +236,31 @@ public:
     }
     p::Judgment goal(const p::Term& candidate,p::Budget& b)const {
         p::require(contains(candidate,b),"candidate does not belong to grammar");
-        return {query_.specification.assumptions,
-                p::substitute(query_.specification.conclusion,{{query_.result,candidate}},b)};
+        p::Substitution instances;
+        if(query_.function){
+            const auto& fn=*query_.function;
+            std::size_t bytes=0;
+            for(const auto& call:fn.applications){
+                p::Substitution arguments;
+                std::size_t argument_bytes=0;
+                for(std::size_t i=0;i<call.arguments.size();++i){
+                    auto argument=p::substitute(call.arguments[i],instances,b);
+                    b.depth(argument.depth());
+                    p::bounded(argument.key().size()<=b.limits().bytes-argument_bytes,"synthesis argument byte limit");
+                    argument_bytes+=argument.key().size();
+                    arguments.emplace(fn.parameters[i],std::move(argument));
+                }
+                auto body=p::substitute(candidate,arguments,b);
+                b.depth(body.depth());
+                p::bounded(body.key().size()<=b.limits().bytes-bytes,"synthesis instance byte limit");
+                bytes+=body.key().size();
+                instances.emplace(call.placeholder,std::move(body));
+            }
+        }else instances.emplace(query_.result,candidate);
+        auto conclusion=p::substitute(query_.specification.conclusion,instances,b);
+        b.depth(conclusion.depth());
+        p::bounded(conclusion.key().size()<=b.limits().bytes,"synthesis judgment byte limit");
+        return {query_.specification.assumptions,std::move(conclusion)};
     }
 };
 
@@ -221,7 +306,9 @@ inline bool verify(const p::Theory& t,const Query& query,const p::Term& candidat
                    const p::Certificate& cert,const p::Policy& policy={},p::Limits limits={}){
     try{
         p::Budget b(limits);CheckedGrammar grammar(query,t,b);
-        return cert.claim==grammar.goal(candidate,b)&&bool(p::Kernel().check(t,cert,policy,limits));
+        if(cert.claim!=grammar.goal(candidate,b))return false;
+        limits.steps-=b.used();
+        return bool(p::Kernel().check(t,cert,policy,limits));
     }catch(const p::Error&){return false;}
 }
 struct Result {
@@ -245,6 +332,7 @@ inline p::Tactic default_verifier(){
 }
 inline std::vector<std::vector<p::Integer>> sample_domains(const Query& q,const SearchLimits& search,p::Budget& b){
     std::vector<std::vector<p::Integer>> domains;
+    std::size_t cells=0;
     for(const auto& v:q.inputs){
         b.tick();
         std::set<p::Integer> seen;std::vector<p::Integer> d;
@@ -256,6 +344,8 @@ inline std::vector<std::vector<p::Integer>> sample_domains(const Query& q,const 
             if(w<=8)for(std::size_t i=2;i<(std::size_t(1)<<w);++i)add(p::Integer(static_cast<std::int64_t>(i)));
         }else if(k==p::Sort::Int||k==p::Sort::Nat)
             for(auto n:search.integer_samples)if(k!=p::Sort::Nat||n>=0)add(p::Integer(n));
+        p::bounded(d.size()<=b.limits().nodes-cells,"sample domain storage limit");
+        cells+=d.size();
         domains.push_back(std::move(d));
     }
     return domains;
@@ -268,7 +358,9 @@ inline std::optional<p::Values> sample_counterexample(const p::Judgment& goal,co
     for(std::size_t tested=0;tested<limit;++tested){
         b.tick();
         p::Values values;
-        for(std::size_t i=0;i<digits.size();++i)values.emplace(q.inputs[i],domains[i][digits[i]]);
+        for(std::size_t i=0;i<digits.size();++i){
+            b.tick();values.emplace(q.inputs[i],domains[i][digits[i]]);
+        }
         if(refutes(goal,values,b))return values;
         bool carry=true;
         for(std::size_t i=0;i<digits.size()&&carry;++i){
@@ -304,15 +396,14 @@ inline Result cegis(const p::Theory& t,const Query& input,SearchLimits search={}
         std::vector<std::vector<p::Term>> terms(n);std::vector<std::set<p::Term>> seen(n);
         const bool models=t.logic()==p::Logic::ClassicalHOL&&t.axioms().empty();
         const auto domains=models?sample_domains(q,search,b):std::vector<std::vector<p::Integer>>{};
-        auto each=limits;each.steps=limits.steps/((oracle?3:2)*search.verifications+2);
-        // Keep enough budget for real verification; a zero step allowance
-        // is not a trusted failure or success.
-        p::bounded(each.steps>0,"synthesis verifier step budget");
+        const auto base_slice=limits.steps/((oracle?3:2)*search.verifications+2);
         std::size_t term_bytes=0;
         bool verification_limited=false;
         auto check_candidate=[&](const p::Term& term)->bool{
+            const auto before_goal=b.used();
             auto goal=grammar.goal(term,b);
             t.validate(goal,b);
+            const auto goal_steps=b.used()-before_goal;
             std::optional<p::Judgment> normal;
             auto record=[&](p::Values witness){
                 if(out.counterexamples.size()<limits.assignments)out.counterexamples.push_back(std::move(witness));
@@ -331,6 +422,12 @@ inline Result cegis(const p::Theory& t,const Query& input,SearchLimits search={}
             }
             p::bounded(out.verified<search.verifications,"synthesis verification limit");
             ++out.verified;
+            // A large instantiation needs room for a solver to traverse its
+            // whole judgment several times. Charge each reserved slice to
+            // the global budget, including unsuccessful attempts.
+            auto each=limits;
+            each.steps=std::max(base_slice,64*std::min(goal_steps,limits.steps/256));
+            p::bounded(each.steps>0,"synthesis verifier step budget");
             if(models&&oracle){
                 b.tick(each.steps);
                 std::optional<p::Values> witness;
@@ -405,18 +502,18 @@ inline Result cegis(const p::Theory& t,const Query& input,SearchLimits search={}
             for(std::size_t next=0;next<pending.size();++next){
                 auto target=pending[next];
                 if(target==grammar.start()&&check_candidate(term))return true;
-                for(auto parent:grammar.alias_parents(target))insert(parent);
+                for(auto parent:grammar.alias_parents(target))if(grammar.live(parent))insert(parent);
             }
             return false;
         };
-        for(std::size_t nt=0;nt<n;++nt)
+        for(std::size_t nt=0;nt<n;++nt)if(grammar.live(nt))
             for(const auto& rule:q.grammar.nonterminals[nt].productions)
                 if(rule.terminal&&add(nt,*rule.terminal))return out;
         std::vector<std::size_t> older(n),counts(n);
         for(std::size_t depth=2;depth<=search.depth;++depth){
             for(std::size_t nt=0;nt<n;++nt)counts[nt]=terms[nt].size();
             auto prior=out.generated;
-            for(std::size_t nt=0;nt<n;++nt){
+            for(std::size_t nt=0;nt<n;++nt)if(grammar.live(nt)){
                 for(const auto& rule:q.grammar.nonterminals[nt].productions){
                     b.tick();if(!rule.op)continue;
                     const auto a=grammar.id(rule.children[0]);

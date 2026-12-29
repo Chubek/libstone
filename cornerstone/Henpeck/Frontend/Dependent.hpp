@@ -51,6 +51,50 @@ class DependentParser {
     void check_fresh(const std::string& n) const{
         if(reserved(n)||family_id(n)||constructor_id(n)||terms_.count(n))fail("duplicate or reserved dependent declaration: "+n);
     }
+    void case_binders(std::vector<std::string>& locals,std::size_t count){
+        expect("(");
+        std::set<std::string> binders;
+        if(!eat(")")){
+            do{
+                if(binders.size()==count)fail("too many case binders");
+                auto binder=name();
+                if(reserved(binder)||!binders.insert(binder).second)fail("duplicate or reserved case binder: "+binder);
+                locals.push_back(std::move(binder));
+            }while(eat(","));
+            expect(")");
+        }
+        if(binders.size()!=count)fail("too few case binders");
+        expect("=>");
+    }
+    dt::Expr case_motive(std::size_t fid,std::vector<std::string> locals,std::size_t depth){
+        if(eat(":"))return expression(locals,depth);
+        const auto count=signature_->families()[fid].index_count;
+        case_binders(locals,count+1);
+        std::vector<dt::Expr> indices;
+        for(std::size_t i=count;i>0;--i)indices.push_back(dt::var(i-1));
+        auto body=expression(locals,depth+count+1);
+        auto motive=dt::lam(ind::family(fid,std::move(indices)),body);
+        for(std::size_t i=0;i<count;++i)motive=dt::lam(dt::nat(),motive);
+        return motive;
+    }
+    dt::Expr case_method(std::size_t cid,const std::vector<dt::Expr>& motives,
+                         std::vector<std::string> locals,std::size_t depth){
+        if(eat(":"))return expression(locals,depth);
+        const auto& fields=signature_->constructors()[cid].fields;
+        const auto recursive=std::count_if(fields.begin(),fields.end(),[](const ind::Field& f){return !f.ordinary;});
+        const auto count=fields.size()+static_cast<std::size_t>(recursive);
+        case_binders(locals,count);
+        auto telescope=ind::detail::branch_type(*signature_,cid,motives,budget_);
+        auto body=expression(locals,depth+count);
+        std::vector<dt::Expr> domains;
+        const auto* binder=&telescope;
+        for(std::size_t i=0;i<count;++i){
+            domains.push_back(binder->args()[0]);
+            binder=&binder->args()[1];
+        }
+        for(auto i=domains.rbegin();i!=domains.rend();++i)body=dt::lam(*i,body);
+        return body;
+    }
     dt::Expr expression(std::vector<std::string> locals={},std::size_t depth=1){
         budget_.depth(depth);budget_.tick();
         if(tok_.kind==TokenKind::Number){
@@ -80,28 +124,35 @@ class DependentParser {
             // Named, exhaustive constructor methods are elaborated into the
             // existing dependent eliminator. Names, unlike positional elim
             // arguments, make missing, duplicate and reordered branches explicit.
+            if(!signature_)fail("cases requires an admitted inductive signature");
             expect("(");auto f=family_id(name());if(!f)fail("unknown case family");expect(",");
             auto scrutinee=expression(locals,depth+1);expect(",");expect("motives");expect("(");
             std::vector<std::optional<dt::Expr>> motives(families_.size()),methods(constructors_.size());
             if(!eat(")")){
                 do{
                     auto i=family_id(name());if(!i||motives[*i])fail("unknown or duplicate case motive");
-                    expect(":");motives[*i]=expression(locals,depth+1);
+                    motives[*i]=case_motive(*i,locals,depth+1);
                 }while(eat(","));
                 expect(")");
+            }
+            std::vector<dt::Expr> ms,bs;
+            for(std::size_t i=0;i<motives.size();++i){
+                if(!motives[i])fail("missing case motive: "+families_[i].name);
+                ms.push_back(*motives[i]);
             }
             expect(",");expect("branches");expect("(");
             if(!eat(")")){
                 do{
                     auto i=constructor_id(name());if(!i||methods[*i])fail("unknown or duplicate constructor branch");
-                    expect(":");methods[*i]=expression(locals,depth+1);
+                    methods[*i]=case_method(*i,ms,locals,depth+1);
                 }while(eat(","));
                 expect(")");
             }
             expect(")");
-            std::vector<dt::Expr> ms,bs;
-            for(const auto& m:motives){if(!m)fail("missing case motive");ms.push_back(*m);}
-            for(const auto& m:methods){if(!m)fail("missing constructor branch");bs.push_back(*m);}
+            for(std::size_t i=0;i<methods.size();++i){
+                if(!methods[i])fail("missing constructor branch: "+constructors_[i].name);
+                bs.push_back(*methods[i]);
+            }
             return ind::eliminate(*f,ms,bs,std::move(scrutinee));
         }
         if(auto i=terms_.find(n);i!=terms_.end())return i->second; // closed, admitted term

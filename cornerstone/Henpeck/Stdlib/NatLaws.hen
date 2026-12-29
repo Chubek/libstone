@@ -1,0 +1,53 @@
+theory NatLaws : HOL {
+    theorem nat_zero_or_successor : forall n:Nat, n=0 || (exists k:Nat, n=succ(k))
+    proof {
+        induction;
+        left; reflexivity;
+        intro k; intro ih; right; witness k; reflexivity;
+    }
+
+    theorem nat_successor_congruence : forall m:Nat, forall n:Nat, m=n -> succ(m)=succ(n)
+    proof { intro m; intro n; intro h; congruence_closure; }
+
+    theorem nat_cases : forall p:(Nat -> Bool),
+        p(0) -> (forall k:Nat, p(succ(k))) -> (forall n:Nat, p(n))
+    proof {
+        intro p; intro zero; intro successor;
+        induction;
+        exact zero;
+        intro k; intro ih; exact successor with (k);
+    }
+
+    theorem nat_induction_rule : forall p:(Nat -> Bool),
+        p(0) -> (forall k:Nat, p(k) -> p(succ(k))) -> (forall n:Nat, p(n))
+    proof {
+        intro p; intro zero; intro step;
+        induction;
+        exact zero;
+        intro k; intro ih; apply step with (k); exact ih;
+    }
+
+    theorem nat_successor_induction : forall p:(Nat -> Bool),
+        p(succ(0)) -> (forall k:Nat, p(succ(k)) -> p(succ(succ(k)))) ->
+        (forall n:Nat, p(succ(n)))
+    proof {
+        intro p; intro one; intro step;
+        induction;
+        exact one;
+        intro k; intro ih; apply step with (k); exact ih;
+    }
+
+    // Keep the property at both adjacent indices in the induction hypothesis.
+    theorem nat_two_step_induction_pair : forall p:(Nat -> Bool),
+        p(0) -> p(succ(0)) -> (forall k:Nat, p(k) -> p(succ(succ(k)))) ->
+        (forall n:Nat, p(n) && p(succ(n)))
+    proof {
+        intro p; intro zero; intro one; intro step;
+        induction;
+        split; exact zero; exact one;
+        intro k; intro ih;
+        split;
+        auto;
+        apply step with (k); auto;
+    }
+}

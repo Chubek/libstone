@@ -1,4 +1,13 @@
 theory Chicken : HOL {
     theorem identity : forall p:Bool, p -> p
     proof { intro p; extension; }
+
+    theorem paired_injections : forall p:Bool, forall q:Bool, p -> ((p || q) && (q || p))
+    proof { intro p; intro q; extension; }
+
+    theorem disjunction_swap : forall p:Bool, forall q:Bool, (p || q) -> (q || p)
+    proof { intro p; intro q; intro h; extension; }
+
+    theorem nested_conjunction : forall p:Bool, forall q:Bool, p -> q -> (p && (q && p))
+    proof { intro p; intro q; intro hp; extension; }
 }

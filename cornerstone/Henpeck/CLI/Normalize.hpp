@@ -1,7 +1,10 @@
 #pragma once
 #include <filesystem>
-#include <string>
+#include <variant>
 #include <vector>
 namespace henpeck::cli {
-int normalize(const std::vector<std::string>&,const std::filesystem::path&);
+enum class NormalizeProjection { First, Second };
+using NormalizeStep=std::variant<std::filesystem::path,NormalizeProjection>;
+int normalize(const std::filesystem::path& source,const std::vector<NormalizeStep>& steps,
+              const std::filesystem::path& output);
 }

@@ -93,8 +93,9 @@ then transported back to the original assumption context.
 
 A closed quantifier-free target can also be proved by refuting its negation
 and independently replaying double-negation elimination under classical
-policy. The tactic deliberately rejects existential Skolemization and
-arbitrary free-variable contexts rather than accidentally treating locally
-fixed terms as universally quantified. General prenex transformation and
-ordered superposition completeness remain separate research/engineering
-obligations.
+policy. If only some assumptions belong to the supported fragment, the
+tactic may find a refutation using that subset and weaken it back to the
+exact original context. Existential Skolemization is unsupported, and open
+assumptions are never treated as universally quantified. General prenex
+transformation and ordered superposition completeness remain separate
+research/engineering obligations.

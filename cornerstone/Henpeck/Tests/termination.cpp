@@ -20,6 +20,12 @@ int main(){
     bad=ranks;bad[{}]={p::unary(p::Op::Neg,n)};CHECK(a::check_total(t,program,bad,r.certificates).status!=p::Status::Checked);
     auto found=a::discover_total(t,program);
     CHECK(found.diagnostic.status==p::Status::Checked);
+    auto tight=p::Limits{};
+    a::detail::Executor planner(t,program,tight,{},&ranks);
+    (void)planner.run(a::Mode::Paths);
+    tight.steps=planner.steps_used();
+    CHECK(a::check_total(t,program,ranks,r.certificates,tight).status==p::Status::ResourceLimit);
+    CHECK(a::check_total(t,program,{{{}, {}}},r.certificates).status==p::Status::Error);
     auto divergent=program;divergent.code=Command::loop(guard,nn,Command::skip());
     CHECK(a::verify_total(t,divergent,ranks).diagnostic.status!=p::Status::Checked);
     auto forged=r.certificates;forged.pop_back();
@@ -35,5 +41,27 @@ int main(){
     if(nr.diagnostic.status!=p::Status::Checked)std::cerr<<nr.diagnostic.message<<"\n";
     CHECK(nr.diagnostic.status==p::Status::Checked);
     both.erase({0,1});CHECK(a::check_total(t,nested,both,nr.certificates).status==p::Status::Error);
+
+    // The rank must stay nonnegative even when the counter is positive.
+    // A shifted distance from the guard works with a single discovery trial.
+    auto ten=p::integer(10),below=p::binary(p::Op::Lt,n,ten),at_most=p::binary(p::Op::Le,n,ten);
+    auto inc=Command::assign(n,p::binary(p::Op::Add,n,one));
+    a::Program up{{n},at_most,Command::loop(below,at_most,inc),p::equal(n,ten)};
+    auto shifted=a::discover_total(t,up,1);
+    if(shifted.diagnostic.status!=p::Status::Checked)std::cerr<<shifted.diagnostic.message<<"\n";
+    CHECK(shifted.diagnostic.status==p::Status::Checked);
+    CHECK(shifted.rankings.at({})==std::vector<p::Term>{p::binary(p::Op::Sub,ten,n)});
+    CHECK(a::check_total(t,up,shifted.rankings,shifted.certificates).status==p::Status::Checked);
+    auto reset=p::Term::free("reset",n.type());
+    auto reset_ok=p::binary(p::Op::Le,zero,reset);
+    auto m_positive=p::binary(p::Op::Lt,zero,m);
+    auto dec_m=Command::assign(m,p::binary(p::Op::Sub,m,one));
+    auto body=Command::branch(m_positive,dec_m,Command::sequence({dec,Command::assign(m,reset)}));
+    a::Program lex{{n,m,reset},p::conjunction(inv,reset_ok),Command::loop(guard,inv,body),p::negate(guard)};
+    auto pair=a::discover_total(t,lex,4);
+    if(pair.diagnostic.status!=p::Status::Checked)std::cerr<<pair.diagnostic.message<<"\n";
+    CHECK(pair.diagnostic.status==p::Status::Checked);
+    CHECK((pair.rankings.at({})==std::vector<p::Term>{n,m}));
+    CHECK(a::check_total(t,lex,pair.rankings,pair.certificates).status==p::Status::Checked);
     std::cout<<"total correctness, rank discovery and nested call coverage passed\n";
 }

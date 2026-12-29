@@ -141,6 +141,7 @@ public:
         p::bounded(text.size()<=limits.bytes,"grammar byte limit");
         p::bounded(inputs.size()<=64,"synthesis input limit");
     }
+    std::size_t steps()const noexcept{return b_.used();}
     Grammar parse(){
         Grammar g;expect('(');
         std::size_t prod=0;

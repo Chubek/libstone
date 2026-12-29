@@ -22,9 +22,18 @@ int main(){
     CHECK(!p::run_tactic(a::tactic(),t,{{pv,p::negate(pc)},p::Term::truth(false)})); // free v must not be universally closed
     auto existential=p::abstract(p::Op::Exists,v,pv,b);
     CHECK(!p::run_tactic(a::tactic(),t,{{existential},pc}));
+    j={{implication,pc,existential,pv},qc};
+    proof=p::run_tactic(a::tactic(),t,j);
+    CHECK(proof&&proof->claim==j&&p::Kernel().check(t,*proof));
     auto distributed=p::disjunction(p::conjunction(pc,qc),p::conjunction(p::negate(pc),p::negate(qc)));
     auto cnf=a::clausify(distributed,true,b,{});
     CHECK(cnf.size()==2); // two tautological clauses dropped
     bool limited=false;try{a::clausify(distributed,true,b,{2,1});}catch(const p::Error& e){limited=e.status()==p::Status::ResourceLimit;}CHECK(limited);
+    auto caps=a::Caps{};
+    caps.clauses=0;
+    CHECK(a::clausify(p::Term::truth(true),true,b,caps).empty());
+    limited=false;
+    try{a::clausify(p::Term::truth(false),true,b,caps);}catch(const p::Error& e){limited=e.status()==p::Status::ResourceLimit;}
+    CHECK(limited);
     std::cout<<"checked universal CNF and closed-goal resolution replay passed\n";
 }

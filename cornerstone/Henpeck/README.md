@@ -35,6 +35,9 @@ Quoinstone::TeX SDK and C++20, separate from the portable exporter.
 
 ## Quick start
 
+See the [standard-library guide](Stdlib/README.md) for available modules,
+load order, and installed usage.
+
 ```sh
 h=build/henpeck/henpeck
 p=cornerstone/Henpeck
@@ -42,6 +45,7 @@ p=cornerstone/Henpeck
 "$h" replay --details /tmp/checked/identity.fst /tmp/checked/identity.fsp
 "$h" dependent --out /tmp/constructive "$p"/Stdlib/Dependent.hdt
 "$h" witness /tmp/constructive/natWitness.fsd
+"$h" normalize --out /tmp/normalized /tmp/constructive/natWitness.fsd --fst
 "$h" dependent --out /tmp/indexed "$p"/Stdlib/Indexed.hdt
 "$h" dtt /tmp/indexed/two.fhi
 "$h" generate --out /tmp/generated "$p"/Stdlib/Arithmetic.hlang
@@ -167,7 +171,7 @@ without evaluating denotations, and prints its canonical source.
 "$h" check --xtl extension "$p"/Stdlib/Auto.xtl "$p"/Stdlib/Extension.hen
 # Register a ChickenML tactic whose entry receives the actual goal snapshot:
 "$h" check --chicken extension "$p"/ChickenML/chickenml.py \
-  /path/to/shiba30-sml-parser "$p"/ChickenML/examples/tactics.sml \
+  /path/to/shiba30-sml-parser "$p"/Stdlib/ChickenTactics.sml \
   "$p"/Stdlib/Chicken.hen
 ```
 
@@ -187,9 +191,12 @@ can also run entirely from the install prefix (using the default `bin` and
 prefix="$HOME/.local"
 data="$prefix/share/henpeck"
 "$prefix/bin/henpeck" check --chicken extension "$data"/ChickenML/chickenml.py \
-  "$prefix"/bin/chickenml-sml-parser "$data"/ChickenML/examples/tactics.sml \
+  "$prefix"/bin/chickenml-sml-parser "$data"/Stdlib/ChickenTactics.sml \
   "$data"/Stdlib/Chicken.hen
 ```
+
+The [ChickenML standard library](ChickenML/README.md#standard-library-tactics-and-presentation)
+also includes reusable tactic recipes and a Markdown proof report filter.
 
 ## SDKs
 

@@ -18,8 +18,9 @@ A directory containing the ordered local theory dependencies defines
 
 The canonical JSON lock binds the exact manifest bytes, ordered module paths,
 source byte lengths and SHA-256 digests, foundation and checker executable
-SHA-256. A changed input or executable prevents locked build. Regenerate
-intentionally with `henpeck-tool lock --replace`. Every input must be a
+SHA-256. A changed input or executable prevents locked build. The lock's
+`bytes` fields are JSON integers. Regenerate intentionally with
+`henpeck-tool lock --replace`. Every input must be a
 normalized relative `.hen` path under the manifest directory; absolute paths,
 traversal, symlinks, duplicate modules and project-defined executables are
 rejected. Native checker source import order and axiom-denial policy remain
@@ -36,15 +37,30 @@ system sandbox. Pin the toolchain and linked libraries separately if needed.
 
 Configure your editor to launch `henpeck-tool lsp` over standard input/output,
 with the native `henpeck` binary on PATH. The server implements JSON-RPC
-framing, initialize/shutdown/exit, full-document synchronization and versioned
-publishDiagnostics for HOL/IHOL sources and DTT sources. If a root contains
-`henpeck.json`, open buffers overlay that project's ordered dependencies;
-checking detects errors in the actual native parser/elaborator/prover.
-Otherwise a document is checked in isolation. Byte columns are converted into
-UTF-16 editor positions. Outdated or duplicate document revisions cannot
-replace newer results. Closing the document clears diagnostics. The process
-does not load untrusted project-native plugins, and source/response sizes
-and checker wall time are bounded (the trusted executable is not sandboxed).
+framing, initialize/shutdown/exit, incremental synchronization
+(`textDocumentSync.change: 2`) and versioned `publishDiagnostics` for
+HOL/IHOL and DTT. Checks use the native parser, elaborator and prover.
+
+- A change batch applies in array order. Each range uses zero-based UTF-16
+  positions in the text produced by the previous edit. LF, CRLF and bare CR
+  are line endings. A character beyond the line clamps to its end. A range
+  cannot split a surrogate pair; if supplied, `rangeLength` must match the
+  number of replaced UTF-16 units, including line endings.
+- Revisions must increase while a document is open; gaps are allowed.
+  Stale/duplicate changes and duplicate opens are ignored. Full replacements
+  (`{"text":"..."}` without a range) still work. A rejected newer batch
+  publishes an edit diagnostic without checking any partial result. To
+  recover, send a newer batch starting with full text, or close and reopen.
+- Open buffers for modules in the root's `henpeck.json` overlay the ordered
+  project sources, using the manifest's foundation. Other documents are
+  checked in isolation. An out-of-sync buffer blocks its project check.
+  Closing clears that document's diagnostics and rechecks open project
+  buffers using the closed module's on-disk source.
+- Messages and open documents are each limited to 2 MiB, and the total open
+  text limit is 64 MiB. A batch has at most 256 changes, with a 32 MiB cap
+  on the sum of pre-edit document sizes for ranged edits. Native checker
+  wall time and output are also bounded. The server does not load project
+  plugins; the configured native executable is trusted.
 
 Neovim configuration example:
 
@@ -60,6 +76,16 @@ Neovim configuration example:
     })
     vim.filetype.add({ extension = { hen = "henpeck", hdt = "henpeck" } })
 
-Full synchronization and synchronous checking are intentional. Versioned
-diagnostics are supported; completion, semantic tokens, goto-definition,
-incremental text diffs and multi-root workspace folders are not advertised.
+Each accepted revision triggers synchronous native checking. Incremental
+proof checking, completion, semantic tokens, goto-definition and multi-root
+workspace folders are not implemented.
+
+## Regression test
+
+| Profile | Status | Regression |
+|---|---|---|
+| Ordered local lock and native checker snapshots | IMPLEMENTED | Lock drift and independent artifact replay |
+| Incremental UTF-16 edits and native diagnostics | IMPLEMENTED | Edit order, malformed ranges, bounds, revision recovery and project overlays |
+
+With the native `henpeck` target built in a CMake directory with testing
+enabled, run `ctest --test-dir <build-dir> -R '^henpeck\.tooling$' --output-on-failure`.

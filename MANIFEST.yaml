@@ -1070,11 +1070,13 @@ subsystems:
   - C11 embedding and optional CCAMR and Xtl proof providers
   - Bounded DSL generation, canonicalization and finite safety evidence replay
   - Algorithm SDK and CLI catalog of proof tactics and structured evidence
+  - Local theory project locks and native-checker LSP diagnostics
   depends_on:
   - firestone/libproof
   docs:
   - cornerstone/Henpeck/README.md
   - cornerstone/Henpeck/SDK/README.md
+  - cornerstone/Henpeck/COMPLETION.md
   usages:
   - name: Build and test Henpeck
     description: Configure the CLI and SDK as a standalone component.

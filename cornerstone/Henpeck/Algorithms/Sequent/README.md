@@ -94,7 +94,11 @@ checked RUP bridges for propositional steps. The exported theorem concludes
 the balanced disjunction of the exact succedent (false for an empty
 succedent). Search eagerly decomposes invertible connectives before focusing
 on witness instantiation, with persistent quantified principals and cycle
-and resource limits. The `lk` source tactic uses a singleton succedent.
+and resource limits. Witnesses may include compound terms already present
+outside binders, such as `g(x)` in a goal `P(g(x))` with an assumption
+`∀v. P(v)`. `Options::witnesses` can supply additional typed terms. If no
+derivation is found and a witness or search-depth cap was reached, the
+result is `ResourceLimit`. The `lk` source tactic uses a singleton succedent.
 
 This provides executable classical LK with focused scheduling, not an
 unbounded complete proof search or a mechanized focused-completeness

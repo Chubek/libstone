@@ -218,7 +218,8 @@ inline Result saturate(const p::Theory& theory,const std::vector<Clause>& input,
                     for(const auto& pos:pp)for(bool reverse:{false,true})
                         if(propose({Rule::Superpose,l,r,i,j,reverse,pos,{}}))return true;
                 }
-            }return false;
+            }
+            return false;
         };
         for(std::size_t n=0;n<cert.steps.size();++n){
             auto c=cert.steps[n].clause;
@@ -332,6 +333,11 @@ inline std::optional<ClosedClause> closed_clause(const Term& formula,p::Budget& 
 // The clauses are proposals: each is separately derived from the typed
 // original assumption by ForallElim, RUP and ForallIntro below.
 using ClauseMatrix=std::vector<Clause>;
+namespace detail {
+struct UnsupportedMatrix : p::Error {
+    UnsupportedMatrix() : p::Error("unsupported first-order clause matrix atom") {}
+};
+}
 inline ClauseMatrix clausify(const Term& x,bool positive,p::Budget& b,Caps caps,std::size_t depth=1){
     b.tick();b.depth(depth);
     const auto cap=std::min(caps.clauses,b.limits().nodes);
@@ -356,7 +362,11 @@ inline ClauseMatrix clausify(const Term& x,bool positive,p::Budget& b,Caps caps,
         }
         return out;
     };
-    if(x.op()==Op::True||x.op()==Op::False)return (x.op()==Op::True)==positive?ClauseMatrix{}:ClauseMatrix{Clause{}};
+    if(x.op()==Op::True||x.op()==Op::False){
+        if((x.op()==Op::True)==positive)return {};
+        p::bounded(cap>0,"CNF leaf limit");
+        return {Clause{}};
+    }
     if(x.op()==Op::Not)return clausify(x.args()[0],!positive,b,caps,depth+1);
     if(x.op()==Op::And||x.op()==Op::Or||x.op()==Op::Imp){
         auto a=clausify(x.args()[0],x.op()==Op::Imp?!positive:positive,b,caps,depth+1);
@@ -371,7 +381,7 @@ inline ClauseMatrix clausify(const Term& x,bool positive,p::Budget& b,Caps caps,
         auto r2=clausify(x.args()[1],false,b,caps,depth+1);
         return combine(combine(std::move(l1),std::move(r1),false),combine(std::move(l2),std::move(r2),false),true);
     }
-    p::require(atom(x,b),"unsupported first-order clause matrix atom");
+    if(!atom(x,b))throw detail::UnsupportedMatrix{};
     p::bounded(cap>0&&caps.literals>0,"CNF leaf limit");
     return {{{positive,x}}};
 }
@@ -384,7 +394,8 @@ inline std::optional<ClosedCNF> closed_cnf(const Term& formula,p::Budget& b,Caps
         auto v=Term::free("$src"+std::to_string(vars.size()),current.binder_type());
         vars.push_back(v);current=p::instantiate(current,v,b);
     }
-    return ClosedCNF{clausify(current,true,b,caps),std::move(vars)};
+    try{return ClosedCNF{clausify(current,true,b,caps),std::move(vars)};}
+    catch(const detail::UnsupportedMatrix&){return {};}
 }
 inline std::optional<p::Certificate> prove_hol(const p::Theory& t,const p::Judgment& goal,const p::Policy& policy,p::Limits limits={},Caps caps={}){
     if(goal.conclusion.op()!=Op::False||!policy.allow_classical||t.logic()!=p::Logic::ClassicalHOL)return {};
@@ -393,7 +404,10 @@ inline std::optional<p::Certificate> prove_hol(const p::Theory& t,const p::Judgm
         std::vector<Clause> clauses;std::map<Term,p::ProofId> canonical_inputs;p::ProofBuilder builder;
         auto add=[&](p::ProofNode n){b.tick();p::bounded(builder.nodes().size()<limits.nodes,"HOL proof node limit");return builder.add(std::move(n));};
         for(const auto& assumption:goal.assumptions){
-            auto parsed=closed_cnf(assumption,b,caps);if(!parsed)return {};
+            // A refutation of the supported subset can be weakened to the
+            // exact original context. Never turn unsupported formulas into
+            // new atoms or universally close an open assumption.
+            auto parsed=closed_cnf(assumption,b,caps);if(!parsed)continue;
             for(const auto& clause:parsed->clauses){
             p::bounded(clauses.size()<std::min(caps.clauses,limits.nodes),"CNF input clause limit");
             validate(t,clause,b,caps);auto canon=canonical(clause,b);

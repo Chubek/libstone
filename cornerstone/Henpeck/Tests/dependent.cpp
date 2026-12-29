@@ -22,5 +22,80 @@ int main(){
         bool failed=false;try{DependentParser(families+"theorem len:Nat=cases(Vec,one,"+motive+",branches("+branches+")); }").parse();}
         catch(const std::exception&){failed=true;}CHECK(failed);
     }
+
+    // The branch body's target depends on the constructor's result index.
+    const std::string proof="theorem eq:Id(Nat,1,1)=cases(Vec,one,motives(Vec(n,v)=>Id(Nat,n,n)),";
+    const std::string cons="Cons(n,h,t,ih)=>refl(Nat,succ(n))",nil="Nil()=>refl(Nat,0)";
+    auto short_cases=DependentParser(families+proof+"branches("+cons+","+nil+")); }").parse();
+    auto reordered=DependentParser(families+proof+"branches("+nil+","+cons+")); }").parse();
+    CHECK(ind::check_serialized(short_cases.artifacts.at("eq")));
+    CHECK(short_cases.artifacts==reordered.artifacts);
+
+    // A cross-family induction hypothesis has the other motive's type,
+    // which here captures a variable from outside the eliminator.
+    auto mutual=DependentParser(R"(
+      theory Mutual:DTT {
+        family Even(1); family Odd(1);
+        constructor EZero():Even(0);
+        constructor EStep(n:Nat,o:Odd(n)):Even(succ(n));
+        constructor OStep(n:Nat,e:Even(n)):Odd(succ(n));
+        theorem count:pi(x:Nat,Nat)=lam(x:Nat,
+          cases(Even,EStep(1,OStep(0,EZero())),
+            motives(Odd(n,v)=>Id(Nat,x,x),Even(n,v)=>Nat),
+            branches(OStep(n,e,ih)=>refl(Nat,x),
+                     EStep(n,o,ih)=>fst(pair(sigma(a:Nat,Id(Nat,x,x)),x,ih)),
+                     EZero: x)));
+        theorem eq:Id(Nat,app(count,3),3)=refl(Nat,3);
+      }
+    )").parse();
+    CHECK(ind::check_serialized(mutual.artifacts.at("eq")));
+
+    auto tree=DependentParser(R"(
+      theory T:DTT {
+        family Tree(0); family Empty(0);
+        constructor Leaf(n:Nat):Tree();
+        constructor Node(l:Tree(),r:Tree()):Tree();
+        theorem left:Nat=cases(Tree,Node(Leaf(7),Leaf(9)),
+          motives(Empty(v)=>Nat,Tree(v)=>Nat),
+          branches(Node(l,r,lh,rh)=>lh,Leaf(n)=>n));
+        theorem eq:Id(Nat,left,7)=refl(Nat,7);
+        theorem empty:pi(v:Empty(),Nat)=lam(v:Empty(),cases(Empty,v,
+          motives(Tree(t)=>Nat,Empty(t)=>Nat),
+          branches(Leaf(n)=>n,Node(l,r,lh,rh)=>rh)));
+      }
+    )").parse();
+    CHECK(ind::check_serialized(tree.artifacts.at("eq")));
+    CHECK(ind::check_serialized(tree.artifacts.at("empty")));
+    auto no_constructors=DependentParser(R"(
+      theory T:DTT {
+        family Empty(0);
+        theorem absurd:pi(v:Empty(),Nat)=lam(v:Empty(),
+          cases(Empty,v,motives(Empty(t)=>Nat),branches()));
+      }
+    )").parse();
+    CHECK(ind::check_serialized(no_constructors.artifacts.at("absurd")));
+
+    for(const auto* bad:{
+            "motives(),branches(Nil()=>0,Cons(n,h,t,ih)=>0)",
+            "motives(Vec(v)=>Nat),branches(Nil()=>0,Cons(n,h,t,ih)=>0)",
+            "motives(Vec(n,v)=>Nat,Vec(n,v)=>Nat),branches(Nil()=>0,Cons(n,h,t,ih)=>0)",
+            "motives(Vec(n,v)=>Nat),branches(Nil()=>0,Cons(n,h,t)=>0)",
+            "motives(Vec(n,v)=>Nat),branches(Nil(n)=>0,Cons(n,h,t,ih)=>0)",
+            "motives(Vec(n,v)=>Nat),branches(Nil()=>0,Cons(n,n,t,ih)=>0)",
+            "motives(Vec(n,v)=>Nat),branches(Nil()=>0,Cons(Nat,h,t,ih)=>0)",
+            "motives(Vec(n,v)=>Nat),branches(Nil()=>0,Cons(n,h,t,ih)=>v)",
+            "motives(Vec(n,v)=>Nat),branches(Nil()=>0,Cons(n,h,t,ih)=>t)"}){
+        bool rejected=false;
+        try{DependentParser(families+"theorem bad:Nat=cases(Vec,one,"+bad+"); }").parse();}
+        catch(const SourceError& e){rejected=e.status()==lp::Status::Error;}
+        CHECK(rejected);
+    }
+
+    auto limited=lp::Limits{};
+    limited.depth=6;
+    bool exhausted=false;
+    try{DependentParser(families+proof+"branches("+cons+","+nil+")); }",limited).parse();}
+    catch(const SourceError& e){exhausted=e.status()==lp::Status::ResourceLimit;}
+    CHECK(exhausted);
     std::cout<<"dependent frontend: FSD1/FHI1, extraction and rejection passed\n";
 }

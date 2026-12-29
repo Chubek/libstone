@@ -64,3 +64,40 @@ requires an exact prior signature; a successful replay in a different
 signature does not satisfy this operation. It compares signature bytes
 before decoding the signature or the term, then checks matching artifacts
 under the caller's limits.
+
+## Named cases in `.hdt` source
+
+`cases(Family, scrutinee, motives(...), branches(...))` elaborates to the
+same FHI1 eliminator as positional `elim`. Motives and branches can be listed
+in any order; each family and constructor in the signature must occur exactly
+once. Use `Name: expression` for an explicit method or `Name(binders) => body`
+to omit its lambda annotations. These forms can be mixed:
+
+```text
+theory Vectors:DTT {
+  family Vec(1);
+  constructor Nil():Vec(0);
+  constructor Cons(n:Nat,h:Nat,t:Vec(n)):Vec(succ(n));
+  theorem size:pi(n:Nat,pi(v:Vec(n),Nat)) =
+    lam(n:Nat,lam(v:Vec(n),
+      cases(Vec,v,
+        motives(Vec(i,x) => Nat),
+        branches(Cons(i,h,t,ih) => succ(ih), Nil() => 0))));
+}
+```
+
+In a motive, name each Nat index in declaration order, then the scrutinee.
+In a branch, name each constructor field in declaration order, then each
+recursive field's induction hypothesis in the same order. For a recursive
+field `x : F(i)`, that hypothesis has type `P_F(i, x)`, including any
+dependency on earlier fields and the surrounding context. An empty
+constructor telescope uses `Name() => body`; an empty signature constructor
+list uses `branches()`. Binder names must be distinct within their list
+and may shadow outer names.
+
+Elaboration turns the supplied binders into annotated lambdas using the
+eliminator's telescope. The checker still verifies the motives, every branch
+and the scrutinee. Its result has type `P_F(i, scrutinee)` for
+`scrutinee : F(i)`. There is no implicit motive inference, wildcard matching,
+index-based pruning of branches, or new proof rule. `henpeck dependent
+--out DIR FILE.hdt` exports ordinary `.fhi` artifacts.

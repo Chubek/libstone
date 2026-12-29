@@ -1,0 +1,43 @@
+theory IntegerLaws : HOL {
+    theorem int_add_commutes : forall x:Int, forall y:Int, x+y=y+x
+    proof { intro x; intro y; linarith; }
+
+    theorem int_add_associates : forall x:Int, forall y:Int, forall z:Int, (x+y)+z=x+(y+z)
+    proof { intro x; intro y; intro z; linarith; }
+
+    theorem int_sub_add_cancel : forall x:Int, forall y:Int, (x-y)+y=x
+    proof { intro x; intro y; linarith; }
+
+    theorem int_add_right_cancel : forall x:Int, forall y:Int, forall z:Int, x+z=y+z -> x=y
+    proof { intro x; intro y; intro z; intro equal_sums; linarith; }
+
+    theorem int_le_antisymmetric : forall x:Int, forall y:Int, x<=y -> y<=x -> x=y
+    proof { intro x; intro y; intro forward; intro backward; linarith; }
+
+    theorem int_le_lt_transitive : forall x:Int, forall y:Int, forall z:Int, x<=y -> y<z -> x<z
+    proof { intro x; intro y; intro z; intro xy; intro yz; linarith; }
+
+    theorem int_add_le_add : forall a:Int, forall b:Int, forall c:Int, forall d:Int,
+        a<=b -> c<=d -> a+c<=b+d
+    proof { intro a; intro b; intro c; intro d; intro ab; intro cd; linarith; }
+
+    theorem int_add_lt_cancel : forall x:Int, forall y:Int, forall z:Int, x+z<y+z -> x<y
+    proof { intro x; intro y; intro z; intro translated; linarith; }
+
+    theorem int_neg_reverses_le : forall x:Int, forall y:Int, x<=y -> -y<=-x
+    proof { intro x; intro y; intro ordered; linarith; }
+
+    theorem int_sub_le_bound : forall x:Int, forall y:Int, forall bound:Int,
+        x<=y+bound -> x-y<=bound
+    proof { intro x; intro y; intro bound; intro bounded_sum; linarith; }
+
+    theorem int_lt_iff_add_one_le : forall x:Int, forall y:Int,
+        (x<y -> x+1<=y) && (x+1<=y -> x<y)
+    proof {
+        intro x; intro y;
+        split; intro strict; linarith; intro stepped; linarith;
+    }
+
+    theorem int_le_total : forall x:Int, forall y:Int, x<=y || y<=x
+    proof { intro x; intro y; dpllt; }
+}

@@ -13,6 +13,8 @@ Headers and namespace:
 - `Algorithms/Synthesis/Synthesis.hpp`:
   `henpeck::algorithms::synthesis`
 - `Algorithms/Synthesis/GrammarText.hpp`: grouped SyGuS grammar excerpt parser
+- `Algorithms/Synthesis/Sygus.hpp`: standalone SyGuS command parser
+- `Algorithms/Synthesis/Exhaustive.hpp`: exhaustion and minimum-height evidence
 - `Algorithms/Synthesis/DSLGen.hpp`: independent checked DSLGen materializer
 
 A `Query` contains a grammar, typed free input variables, one distinct free
@@ -22,7 +24,12 @@ nonterminal (matching the result sort) and typed productions. Productions
 are literal/input leaves, same-sort nonterminal references (`Production::reference`),
 or supported unary/binary operators with child nonterminals. The checker
 validates sorts, production arity, input references, start productivity,
-distinct names and resource caps.
+distinct names and resource caps. For a `Query` with a `FunctionTemplate`,
+the grammar uses the template's formals. The judgment uses the query inputs
+and typed application placeholders. The first application uses `Query::result`;
+each application's arguments can refer to inputs and earlier applications.
+Formal parameters have their own scope and may share names with inputs.
+Assumptions use only the query inputs in both query profiles.
 
 `parse_grammar` accepts a legacy grouped SyGuS grammar *excerpt*:
 ```smt2
@@ -61,7 +68,8 @@ if(!result.proof ||
 
 1. Validate the complete query and grammar. Reject undeclared variables,
    mismatched productions, nonproductive starts and unsupported operators.
-2. Enumerate terms per nonterminal by exact expression height. Literals and
+2. Enumerate terms per productive, start-reachable nonterminal by exact
+   expression height. Literals and
    inputs are height one. An operator adds one to the maximum operand
    height. A reference contributes no height: a term admitted to its target
    also belongs to the referencing nonterminal. Propagate each term through
@@ -70,7 +78,12 @@ if(!result.proof ||
    operators only to tuples whose maximum operand height is `h - 1`.
    Structural keys deduplicate derivations within each nonterminal.
 3. For each start-sort candidate, check grammar membership from its syntax
-   and reconstruct the constraint by capture-avoiding substitution.
+   and reconstruct the constraint by capture-avoiding substitution. For a
+   function template, process application sites from inner to outer. Resolve
+   earlier call placeholders in each argument, substitute the actual arguments
+   simultaneously for the formals in the same candidate body, and substitute
+   all instantiated bodies into the conclusion. This is the finite expansion
+   of applying that one body at each site. Assumptions are preserved verbatim.
    The checker visits the same-sort reference closure at each term and
    recurses only on proper subterms for operator rules. These rules
    implement the grammar's least fixed point.
@@ -97,14 +110,16 @@ a bounded bank of reusable verified input valuations, and statistics
 `SearchLimits` bounds grammar height, distinct `(nonterminal, term)` pairs,
 operator applications, candidates admitted to oracle/verifier processing,
 and samples per candidate. Reference propagation counts toward the term and
-step budgets. A surfaced verifier/replay limit is reported as `ResourceLimit`
+step budgets. Larger instantiated judgments receive larger solver slices;
+every allocated slice is charged against the same global search budget.
+A surfaced verifier/replay limit is reported as `ResourceLimit`
 if no checked candidate is found. Tactics can also return no certificate,
 so `Unknown` leaves candidates unresolved. An external callback runs in the
 caller process; its supplied limits do not sandbox it.
 
 ## Checked DSLGen interoperation
 
-`materialize(base, query, result, language, signature)` verifies the
+For a direct-result query, `materialize(base, query, result, language, signature)` verifies the
 original certificate and exact constructor signature, creates the existing
 `CompiledLanguage` with that denotation, then uses a definitional equality
 and EqMp to transport the proof into the extended theory and exact generated
@@ -136,7 +151,7 @@ in axiom-free classical HOL.
 | Typed grammar, cyclic references and bounded height enumeration | IMPLEMENTED |
 | Exact scalar counterexample checks and FSP1 replay | IMPLEMENTED |
 | DSLGen materialization | IMPLEMENTED for the existing DSLGen fragment |
-| Standalone single-function SyGuS command profile | IMPLEMENTED |
+| Standalone single-function SyGuS, including nested and distinct call sites | IMPLEMENTED |
 | Height-bounded infeasibility and minimum-height certificates; finite-grammar exhaustion | IMPLEMENTED |
 
 The regression suite covers reference cycles, the exact-height frontier and
@@ -148,8 +163,8 @@ checks for the supported fragment.
 ```sh
 build=$(mktemp -d /tmp/opencode/henpeck-synthesis.XXXXXX)
 cmake -S cornerstone/Henpeck -B "$build" -DCMAKE_BUILD_TYPE=Debug
-cmake --build "$build" --target hp_algorithm_synthesis --parallel 2
-ctest --test-dir "$build" -R '^henpeck\.algorithm\.synthesis$' --output-on-failure
+cmake --build "$build" --target hp_algorithm_synthesis hp_test_synthesis_exhaustive hp_test_sygus henpeck --parallel 2
+ctest --test-dir "$build" -R '^henpeck\.(algorithm\.synthesis|synthesis_exhaustive|sygus|synthesis_cli)$' --output-on-failure
 ```
 
 ## Complete bounded search evidence and command input
@@ -160,23 +175,39 @@ table for every member within the height bound or a checked candidate together
 with counterexamples for **every** strictly shallower term.
 `check_exhaustive` reconstructs the full frontier, checks each witness
 against the exact original specification and replays the optimum certificate.
-If all nonterminals reach a genuine grammar fixed point, it can establish
-infeasibility of the entire finite grammar; otherwise exhaustion is explicitly
-height-bounded. Missing witnesses and arbitrary infinite search remain Unknown.
-No sample alone proves a candidate.
+For each operator with a nonempty frontier for every child, a child at the
+height bound would produce a taller term. If none can do so and all aliases
+are closed, the productive, start-reachable frontier is a fixed point of the
+grammar rules. Disconnected generators and rules with unproductive children
+cannot contribute to a start derivation and do not prevent finite exhaustion.
+Otherwise exhaustion is explicitly height-bounded. The refutation table uses
+supplied valuations, a bounded default sample for Int/Nat inputs, and the
+existing finite oracle where applicable. A missing witness leaves the result
+Unknown; reaching a resource cap yields ResourceLimit. No sample alone proves
+a candidate. `ExhaustiveEvidence` is an in-memory replay record. Frontier
+storage is bounded per layer, and the witness table has a separate byte cap.
 
 `Sygus.hpp` reads standalone single-function SyGuS command files, including
 SyGuS 2 grammar predeclarations and legacy grouped grammars, declared variables,
 multiple constraints, Boolean `ite` in constraints, and typed Bool/Int/BV
-operators. `assume` is a Henpeck extension for explicit input preconditions.
-It maps formal parameters to distinct declared variables in the function call
-tuple, including renamed variables. Every call must use that same tuple;
-compound arguments, differing tuples, multiple synth-fun declarations,
-general nested grammar templates and other SMT-LIB sorts or commands are
-explicitly rejected. This is a standalone executable profile, not an
-implementation of all SyGuS features.
+operators. `assume` is a Henpeck extension for explicit input preconditions;
+it cannot contain synthesis calls. Actual arguments may be repeated,
+permuted, compound, or contain other calls, subject to the sort, size and
+depth limits. There are at most 64 formals, 64 input variables and 256
+application occurrences. Multiple synthesis functions, nested grammar
+productions, non-Boolean `ite` and additional SMT-LIB sorts or commands are
+unsupported. The supported `set-logic` names are input markers; the profile
+checks the actual sort and operator fragment.
 
     henpeck synth --height 3 --out checked-sum Stdlib/Synthesis.sl
+    henpeck replay checked-sum/candidate.fst checked-sum/candidate.fsp
 
-The candidate judgment and certificate replay in classical HOL. An optimality
-message reports minimum expression height, not minimum machine cost.
+`candidate.txt` prints the body in the declared formal parameters. The FSP1
+certificate proves the instantiated judgment in classical HOL; use `verify`
+with the original query and typed body to recheck grammar membership and
+the binding between the source and that judgment. Exit status 0 indicates
+a checked candidate. A nonzero status can indicate an infeasible bound,
+inconclusive search, a resource limit or an input error; the diagnostic
+distinguishes them. `MINIMUM HEIGHT` refers to the candidate body before
+inserting call arguments. It is not a machine-cost claim and is emitted only
+after `check_exhaustive` succeeds.

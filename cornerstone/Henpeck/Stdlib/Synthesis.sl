@@ -4,4 +4,5 @@
 (declare-var x Int)
 (declare-var y Int)
 (constraint (= (sum x y) (+ x y)))
+(constraint (= (sum (+ x 1) x) (+ (+ x 1) x)))
 (check-synth)

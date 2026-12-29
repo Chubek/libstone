@@ -40,18 +40,27 @@ See [COMPLETION.md](../COMPLETION.md) for the later implementation pass and its 
 | ChickenML string filters, typed plan decoding, native replay and limits | IMPLEMENTED | `henpeck.chickenml.*`, `henpeck.chicken_host`, `henpeck.chicken_cli` |
 | Typed universal specialization in HOL/IHOL and language-law scripts | IMPLEMENTED | `henpeck.frontend`, `henpeck.language`, `henpeck.malformed` |
 | Constructive disjunction cases in source scripts and ChickenML plans | IMPLEMENTED | `henpeck.session`, `henpeck.frontend`, `henpeck.malformed`, `henpeck.chickenml.*` |
+| ChickenML standard-library tactics, paired goals, fallback and Markdown reports | IMPLEMENTED | `henpeck.chickenml.*`, `henpeck.chicken_cli` |
+| ChickenML collection utilities and bounded constructive search | IMPLEMENTED | `henpeck.stdlib.chicken_collections`, `henpeck.stdlib.chicken_logic` |
+| Reusable natural-number and signed-integer HOL laws | IMPLEMENTED | `henpeck.stdlib.arithmetic` |
+| Reusable intuitionistic predicate laws and dependent identity and transport | IMPLEMENTED | `henpeck.stdlib.constructive_logic`, `henpeck.stdlib.dependent` |
 | C embedding replay and native, CCAMR and Xtl proof providers | IMPLEMENTED | `henpeck.embedding`, `henpeck.extensions`, `henpeck_extension_*`, adapter CLI tests |
 | DSL canonicalization, typed CCLog trees and TeX policy metadata | IMPLEMENTED | `henpeck.generators`, `henpeck.generated_artifacts`, `henpeck.cc_log_model`, `henpeck.cli` |
 | Finite-state safety evidence, PDR invariants and traces, and replayed CTL verdicts for initial states | IMPLEMENTED | `henpeck.solvers`, `henpeck.algorithm.modelchecking` |
 | Finite CTL-to-HOL circuit translation and portable evidence | IMPLEMENTED | `henpeck.temporal_wire`; meta-theorem of translator soundness remains open |
+| Positive fair `EG` claims with replayed finite lassos | IMPLEMENTED | `henpeck.fair_ctl`, `henpeck.temporal_wire` |
 | Source tactic catalog, algorithm portfolio and C embedding registration | IMPLEMENTED | `henpeck.cli`, `henpeck.algorithm_cli`, `henpeck.algorithm_registry`, `henpeck.embedding` |
 | Checked cut in natural deduction and explicit sequent replay | IMPLEMENTED | `henpeck.algorithm.naturaldeduction`, `henpeck.algorithm.sequent` |
+| Classical LK with compound witnesses and closed-target resolution over supported assumptions | IMPLEMENTED | `henpeck.classical_lk`, `henpeck.clausification`, `henpeck.cli` |
+| Named dependent case binders and proof-carrying application and projection | IMPLEMENTED | `henpeck.dependent`, `henpeck.normal_form`, `henpeck.cli` |
 | Ranked finite induction with bounded, incremental premise discharge | IMPLEMENTED | `henpeck.algorithm.induction` |
 | Equality explanations and bounded e-graph extraction and rewrite completion | IMPLEMENTED | `henpeck.algorithm.congruence`, `henpeck.algorithm.egraph`, `henpeck.algorithm.rewriting` |
 | Typed grammar aliases and exact-height CEGIS enumeration | IMPLEMENTED | `henpeck.algorithm.synthesis` |
+| Checked multi-call single-function SyGuS and finite-grammar exhaustion | IMPLEMENTED | `henpeck.sygus`, `henpeck.synthesis_exhaustive`, `henpeck.synthesis_cli` |
 | Symbolic bounded paths and per-loop cutoff obligation replay | IMPLEMENTED | `henpeck.algorithm.symbolicexecution` |
+| Total correctness with loop-bound distances and lexicographic ranks | IMPLEMENTED | `henpeck.termination` |
 | Standard ML language coverage | PARTIAL | Executable pure ChickenML profile, parametric/mutual datatypes and recursive values |
-| Local project locking and versioned LSP diagnostics | IMPLEMENTED | `henpeck.tooling`, exact SHA-256 locks and native checker snapshots |
+| Local project locking, incremental UTF-16 edits and versioned LSP diagnostics | IMPLEMENTED | `henpeck.tooling`, exact SHA-256 locks and native checker snapshots |
 
 To reproduce the integrated tests from a clean build directory, use Python
 3.10+, Tree-sitter 0.25 or newer available through pkg-config, and Perl for

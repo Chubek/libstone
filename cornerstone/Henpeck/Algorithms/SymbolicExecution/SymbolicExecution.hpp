@@ -241,7 +241,8 @@ class Executor {
             if(rankings_){
                 auto it=rankings_->find(loc);
                 fp::require(it!=rankings_->end(),"loop lacks ranking tuple");
-                fp::bounded(!it->second.empty()&&it->second.size()<=16,"ranking arity limit");
+                fp::require(!it->second.empty(),"empty loop ranking tuple");
+                fp::bounded(it->second.size()<=16,"ranking arity limit");
                 seen_ranks_.insert(loc);ranks=it->second;
                 for(const auto& r:ranks){
                     theory_.validate(r,b_);scalar_expression(r,p_,b_);
@@ -273,9 +274,11 @@ class Executor {
 public:
     Executor(const fp::Theory& t,const Program& p,fp::Limits limits,std::optional<std::size_t> unroll,const Rankings* rankings=nullptr)
         :theory_(t),p_(p),b_(limits),unroll_(unroll),rankings_(rankings){}
+    std::size_t steps_used()const noexcept{return b_.used();}
     Plan run(Mode mode){
         validate(theory_,p_,b_);
         fp::require(!rankings_||(!unroll_&&mode!=Mode::WeakestPrecondition),"ranking proof requires summarized forward paths");
+        if(rankings_)fp::bounded(rankings_->size()<=b_.limits().nodes,"ranking annotation limit");
         if(mode!=Mode::WeakestPrecondition){
             Path start;start.condition.insert(p_.precondition);
             for(const auto& v:p_.variables)start.store.emplace(v,v);

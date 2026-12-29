@@ -14,6 +14,7 @@ p.add_argument("--parser",type=Path,required=True)
 p.add_argument("--replay",type=Path,required=True)
 p.add_argument("--fixture",type=Path,required=True)
 args=p.parse_args()
+STDLIB = Path(ml.__file__).resolve().parents[1] / "Stdlib"
 
 
 class ChickenMLTest(unittest.TestCase):
@@ -30,6 +31,51 @@ class ChickenMLTest(unittest.TestCase):
         text,_=ml.run(source,args.parser,filter_text="Proof ⊢ café")
         self.assertEqual(text,"ChickenML proof report:\nProof ⊢ café")
         self.assertEqual(ml.run(source,args.parser,filter_text=text)[0],text)
+
+    def test_tactic_recipes(self):
+        source = (STDLIB / "ChickenTactics.sml").read_bytes()
+        plan, _ = ml.run(source, args.parser, goal=ml.Goal("forall", 0, ""))
+        wire = ml.plan_wire(plan)
+        self.assertIn("\nthenPair\nsplit\n", wire)
+        self.assertIn("\ncases\n", wire)
+        self.assertIn("\ncomplete\n", wire)
+
+        # Another vocabulary can reuse the same compiler, including its
+        # constructor patterns and a shadowing user-selected entry.
+        recipe = b"""
+        datatype action = InjectLeft | InjectRight
+        fun lowerAction InjectLeft = Henpeck.left
+          | lowerAction InjectRight = Henpeck.right
+        val main = compileRecipe lowerAction (SplitWith (Step InjectLeft, Step InjectRight))
+        """
+        plan, _ = ml.run(source + recipe, args.parser, goal=ml.Goal("and", 1, ""))
+        self.assertEqual(ml.plan_wire(plan), "CHICKENML-PLAN/1\nthenPair\nsplit\nleft\nright\n")
+        for expression, message in (
+            (b"compileRecipe (fn x => x) (Step 1)", "ML type mismatch"),
+            (b"introduceUpTo 257", "repeat count out of range"),
+            (b"splitSearch 200 closeLeaf", "resource limit"),
+        ):
+            with self.subTest(expression=expression), self.assertRaisesRegex(ml.Error, message):
+                ml.run(source + b"\nval main = " + expression, args.parser, goal=ml.Goal("and", 1, ""))
+
+    def test_presentation_utilities(self):
+        source = (STDLIB / "ChickenPresentation.sml").read_bytes()
+        for text, block in (
+            ("", "```\n```\n"),
+            ("⊢ café", "```\n⊢ café\n```\n"),
+            ("a\r\n\r\n```\n``````\n", "````````````\na\r\n\r\n```\n``````\n````````````\n"),
+        ):
+            with self.subTest(text=text):
+                result, _ = ml.run(source, args.parser, filter_text=text)
+                self.assertEqual(result, "## Proof\n\n" + block)
+        long_text = "é" * 78 + "⊢🙂z"
+        result, _ = ml.run(source, args.parser, entry="proofPreview", filter_text=long_text)
+        self.assertEqual(result, "é" * 78 + "⊢…")
+        unchanged = long_text[:-1]
+        self.assertEqual(ml.run(source, args.parser, entry="proofPreview", filter_text=unchanged)[0], unchanged)
+        self.assertEqual(ml.run(source + b"\nval main = preview 0", args.parser, filter_text="⊢")[0], "")
+        with self.assertRaisesRegex(ml.Error, "resource limit"):
+            ml.run(source, args.parser, filter_text="`" * 10000, fuel=1000)
 
     def test_precedence_and_let(self):
         self.assertEqual(self.run_ml("val main = let val x = 1 + 2 * 3 in x div 2 end"),3)
@@ -167,6 +213,7 @@ class ChickenMLTest(unittest.TestCase):
         with self.assertRaisesRegex(ml.Error,"ML type mismatch"):
             self.run_ml("val main = Henpeck.cases (true, Henpeck.noop)")
         for plan in (ml.Plan("intro\nnoop"), ml.Plan("thenAll",(leaf,)), ml.Plan("cases",(leaf,)), ml.Plan("intro",(leaf,)),
+                     ml.Plan("complete"), ml.Plan("thenPair",(leaf,leaf)),
                      ml.Plan("repeat",(leaf,),True), ml.Plan("first",(leaf,leaf),1),
                      ml.Plan("repeat",(leaf,),257)):
             with self.subTest(plan=plan), self.assertRaises(ml.Error):

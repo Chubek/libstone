@@ -10,15 +10,23 @@ struct FairEvidence {
     std::vector<States> rows;
     std::string detail;
 };
+struct FairEGLasso {
+    std::vector<State> path; // Includes the closing copy of path[loop_start].
+    std::size_t loop_start=0;
+};
+struct FairEGResult {
+    fp::Diagnostic diagnostic;
+    std::optional<FairEGLasso> lasso;
+};
 namespace fair_detail {
 class Checker {
     const Kripke& g_;
     const Justice& justice_;
     fp::Budget& b_;
     const bool independent_;
-    States all_,fair_;
+    States all_;
+    std::optional<States> fair_;
     std::vector<std::vector<State>> reverse_;
-    std::vector<States> rows_;
     std::size_t cells_=0;
     States intersect(const States& a,const States& d){
         States out;for(auto s:a){b_.tick();if(d.count(s))out.insert(s);}return out;
@@ -36,9 +44,10 @@ class Checker {
         }
         return goal;
     }
-    // Kosaraju on the induced graph: identify cyclic strongly connected
-    // components intersecting every justice set, then reverse reachability.
-    States scc(const States& allowed){
+    // Visit cyclic SCCs intersecting every justice set. Return early when the
+    // consumer has enough (a witness only needs one reachable component).
+    template<class Accept>
+    void accepting_components(const States& allowed,Accept accept){
         std::set<State> seen;std::vector<State> order;
         for(auto root:allowed){
             if(!seen.insert(root).second)continue;
@@ -50,7 +59,7 @@ class Checker {
                 if(allowed.count(d)&&seen.insert(d).second)todo.emplace_back(d,0);
             }
         }
-        seen.clear();States accepting;
+        seen.clear();
         for(auto it=order.rbegin();it!=order.rend();++it){
             if(!seen.insert(*it).second)continue;
             States component{*it};std::vector<State> todo{*it};
@@ -66,8 +75,15 @@ class Checker {
                 bool found=false;for(auto state:component){b_.tick();if(j.count(state)){found=true;break;}}
                 if(!found){ok=false;break;}
             }
-            if(ok)accepting=join(std::move(accepting),component);
+            if(ok&&accept(std::move(component)))return;
         }
+    }
+    States scc(const States& allowed){
+        States accepting;
+        accepting_components(allowed,[&](States component){
+            accepting=join(std::move(accepting),component);
+            return false;
+        });
         return until(allowed,std::move(accepting));
     }
     // Independent nested fixedpoint characterizes fair infinite paths
@@ -86,42 +102,78 @@ class Checker {
             z=std::move(next);
         }
     }
-    States eg(const States& allowed){return independent_?nested(allowed):scc(allowed);}
-    States eu(const States& guard,const States& goal){return until(guard,intersect(goal,fair_));}
-    States eval(const CTL& q,std::size_t depth){
-        b_.tick();b_.depth(depth);
-        using K=CTL::Kind;const auto k=q.kind();
-        fp::require(q.args().size()==ctl_detail::arity(k),"invalid fair CTL arity");
+    const States& fair(){
+        if(!fair_)fair_=globally(all_);
+        return *fair_;
+    }
+    States eu(const States& guard,const States& goal){return until(guard,intersect(goal,fair()));}
+    States eval(const CTL& q,States a,const States& d){
+        using K=CTL::Kind;
         States result;
-        if(k==K::Atom){auto it=g_.labels.find(q.name());fp::require(it!=g_.labels.end(),"undefined fair CTL atom");result=it->second;}
-        else if(k==K::True)result=all_;
-        else{
-            auto a=eval(q.args()[0],depth+1);
-            States d;if(q.args().size()==2)d=eval(q.args()[1],depth+1);
-            switch(k){
-            case K::Not:result=neg(a);break;
-            case K::And:result=intersect(a,d);break;
-            case K::Or:result=join(a,d);break;
-            case K::EX:result=pre(intersect(a,fair_));break;
-            case K::AX:result=neg(pre(intersect(neg(a),fair_)));break;
-            case K::EF:result=eu(all_,a);break;
-            case K::AF:result=neg(eg(neg(a)));break;
-            case K::EG:result=eg(a);break;
-            case K::AG:result=neg(eu(all_,neg(a)));break;
-            case K::EU:result=eu(a,d);break;
-            case K::AU:{
-                auto no_goal=neg(d);
-                // Dual of strong universal until: a fair path that first
-                // violates guard before goal, or never reaches goal.
-                result=neg(join(eu(no_goal,intersect(neg(a),no_goal)),eg(no_goal)));
-                break;
-            }
-            default:throw fp::Error("unknown fair CTL operator");
-            }
+        switch(q.kind()){
+        case K::Atom:{
+            auto it=g_.labels.find(q.name());
+            fp::require(it!=g_.labels.end(),"undefined fair CTL atom");
+            result=it->second;
+            break;
+        }
+        case K::True:result=all_;break;
+        case K::Not:result=neg(a);break;
+        case K::And:result=intersect(a,d);break;
+        case K::Or:result=join(std::move(a),d);break;
+        case K::EX:result=pre(intersect(a,fair()));break;
+        case K::AX:result=neg(pre(intersect(neg(a),fair())));break;
+        case K::EF:result=eu(all_,a);break;
+        case K::AF:result=neg(globally(neg(a)));break;
+        case K::EG:result=globally(a);break;
+        case K::AG:result=neg(eu(all_,neg(a)));break;
+        case K::EU:result=eu(a,d);break;
+        case K::AU:{
+            auto no_goal=neg(d);
+            // A fair path either violates guard before goal or never reaches goal.
+            result=neg(join(eu(no_goal,intersect(neg(a),no_goal)),globally(no_goal)));
+            break;
+        }
+        default:throw fp::Error("unknown fair CTL operator");
         }
         fp::bounded(cells_<b_.limits().nodes&&result.size()<=b_.limits().nodes-cells_-1,"fair CTL proof storage");
         cells_+=result.size()+1;b_.tick(result.size()+1);
-        rows_.push_back(result);return result;
+        return result;
+    }
+    template<class Row>
+    States walk(const CTL& q,Row row){
+        return logics::temporal_detail::postorder<States>(q,b_,[&](const CTL& node,States left,const States& right){
+            auto result=eval(node,std::move(left),right);
+            row(result);
+            return result;
+        });
+    }
+    void append(std::vector<State>& path,State state){
+        fp::bounded(path.size()<b_.limits().nodes,"fair EG lasso length limit");
+        b_.tick();path.push_back(state);
+    }
+    void extend(std::vector<State>& path,const States& allowed,const States& targets){
+        const auto start=path.back();
+        if(targets.count(start))return;
+        const auto missing=g_.successors.size();
+        b_.tick(missing);
+        std::vector<State> parent(missing,missing);
+        parent[start]=start;
+        std::deque<State> todo{start};
+        while(!todo.empty()){
+            b_.tick();const auto src=todo.front();todo.pop_front();
+            if(targets.count(src)){
+                const auto first=path.size();
+                for(auto state=src;state!=start;state=parent[state])append(path,state);
+                std::reverse(path.begin()+first,path.end());
+                return;
+            }
+            for(auto dst:g_.successors[src]){
+                b_.tick();
+                if(parent[dst]==missing&&allowed.count(dst)){parent[dst]=src;todo.push_back(dst);}
+            }
+        }
+        throw fp::Error("accepting component path missing");
     }
 public:
     Checker(const Kripke& g,const Justice& j,fp::Budget& b,bool independent)
@@ -131,20 +183,90 @@ public:
         reverse_.resize(g.successors.size());std::size_t edges=0;
         for(State s=0;s<g.successors.size();++s){
             b.tick();all_.insert(s);
-            for(auto d:g.successors[s]){b.tick();fp::bounded(edges++<b.limits().nodes,"fair CTL edge storage");reverse_[d].push_back(s);}
+            for(auto d:g.successors[s]){
+                b.tick();fp::bounded(edges<b.limits().nodes,"fair CTL edge storage");
+                ++edges;reverse_[d].push_back(s);
+            }
         }
-        fair_=eg(all_);
     }
-    std::vector<States> run(const CTL& q){(void)eval(q,1);return std::move(rows_);}
+    States globally(const States& allowed){return independent_?nested(allowed):scc(allowed);}
+    States satisfying(const CTL& q){return walk(q,[](const States&){});}
+    std::vector<States> run(const CTL& q){
+        std::vector<States> rows;
+        (void)walk(q,[&](const States& states){rows.push_back(states);});
+        return rows;
+    }
+    void check(const CTL& q,const std::vector<States>& rows){
+        std::size_t index=0;
+        (void)walk(q,[&](const States& expected){
+            fp::require(index<rows.size(),"missing fair CTL row");
+            const auto& submitted=rows[index++];
+            fp::require(expected.size()==submitted.size(),"fair CTL row size mismatch");
+            b_.tick(expected.size());
+            fp::require(expected==submitted,"fair CTL truth set mismatch");
+        });
+        fp::require(index==rows.size(),"trailing fair CTL rows");
+    }
+    std::optional<FairEGLasso> lasso(State start,const States& allowed){
+        if(!allowed.count(start))return {};
+        States reachable{start};
+        std::deque<State> todo{start};
+        while(!todo.empty()){
+            b_.tick();auto src=todo.front();todo.pop_front();
+            for(auto dst:g_.successors[src]){
+                b_.tick();
+                if(allowed.count(dst)&&reachable.insert(dst).second)todo.push_back(dst);
+            }
+        }
+        States component;
+        accepting_components(reachable,[&](States found){component=std::move(found);return true;});
+        if(component.empty())return {};
+        FairEGLasso out{{start},0};
+        extend(out.path,reachable,component);
+        out.loop_start=out.path.size()-1;
+        for(const auto& set:justice_)extend(out.path,component,intersect(component,set));
+        const auto entry=out.path[out.loop_start];
+        if(out.path.size()-1==out.loop_start){
+            // Even when every justice set holds at entry, the loop must
+            // take a transition. A cyclic SCC has an internal successor.
+            for(auto dst:g_.successors[entry]){
+                b_.tick();
+                if(component.count(dst)){append(out.path,dst);break;}
+            }
+        }
+        extend(out.path,component,States{entry});
+        return out;
+    }
 };
 inline void replay(const Kripke& g,const Justice& j,const CTL& q,const FairEvidence& e,fp::Budget& b){
     fp::require(e.status==fp::Status::Checked,"missing fair CTL evidence");
     fp::bounded(e.rows.size()<=b.limits().nodes,"fair CTL row limit");
-    auto expected=Checker(g,j,b,true).run(q);
-    fp::require(expected.size()==e.rows.size(),"fair CTL row count mismatch");
-    for(std::size_t i=0;i<expected.size();++i){
-        b.tick();fp::require(expected[i].size()==e.rows[i].size(),"fair CTL row size mismatch");
-        b.tick(expected[i].size());fp::require(expected[i]==e.rows[i],"fair CTL truth set mismatch");
+    Checker(g,j,b,true).check(q,e.rows);
+}
+inline void replay_lasso(const Kripke& g,const Justice& justice,const CTL& guard,State start,
+                         const FairEGLasso& evidence,fp::Budget& b){
+    const auto& path=evidence.path;
+    fp::bounded(path.size()<=b.limits().nodes,"fair EG lasso length limit");
+    fp::require(path.size()>=2&&evidence.loop_start<path.size()-1&&path.front()==start&&
+                path.back()==path[evidence.loop_start],"invalid fair EG lasso shape");
+    const auto allowed=Checker(g,justice,b,true).satisfying(guard);
+    States loop;
+    for(std::size_t i=0;i<path.size();++i){
+        b.tick();
+        fp::require(allowed.count(path[i]),"fair EG lasso state violates guard");
+        if(i>=evidence.loop_start)loop.insert(path[i]);
+        if(i==0)continue;
+        bool found=false;
+        for(auto dst:g.successors[path[i-1]]){
+            b.tick();
+            if(dst==path[i]){found=true;break;}
+        }
+        fp::require(found,"missing fair EG lasso transition");
+    }
+    for(const auto& set:justice){
+        bool hit=false;
+        for(auto state:loop){b.tick();if(set.count(state)){hit=true;break;}}
+        fp::require(hit,"fair EG loop misses a justice set");
     }
 }
 inline std::string identity(const Kripke& g,const Justice& j,const CTL& q,fp::Budget& b){
@@ -173,6 +295,32 @@ inline CTLInitialResult check_fair_initial(const Kripke& g,const Justice& justic
     }catch(const fp::Error& err){return {{err.status(),err.what(),{}},{}};}
     catch(const std::bad_alloc&){return {{fp::Status::ResourceLimit,"allocation failure",{}},{}};}
 }
+inline FairEGResult witness_fair_eg(const Kripke& g,const Justice& justice,const CTL& guard,State start,fp::Limits limits={}){
+    try{
+        fp::Budget b(limits);
+        fp::require(start<g.successors.size(),"invalid fair EG start state");
+        auto lasso=[&]{
+            fair_detail::Checker finder(g,justice,b,false);
+            return finder.lasso(start,finder.satisfying(guard));
+        }();
+        if(lasso){
+            fair_detail::replay_lasso(g,justice,guard,start,*lasso,b);
+            return {{fp::Status::Checked,"replayed fair EG lasso",{}},std::move(lasso)};
+        }
+        fair_detail::Checker verifier(g,justice,b,true);
+        fp::require(!verifier.globally(verifier.satisfying(guard)).count(start),"fair EG witness search disagrees with replay");
+        return {{fp::Status::Counterexample,"no fair path stays in the guard from this state",{}},{}};
+    }catch(const fp::Error& e){return {{e.status(),e.what(),{}},{}};}
+    catch(const std::bad_alloc&){return {{fp::Status::ResourceLimit,"allocation failure",{}},{}};}
+}
+inline fp::Diagnostic check_fair_eg_lasso(const Kripke& g,const Justice& justice,const CTL& guard,State start,
+                                         const FairEGLasso& evidence,fp::Limits limits={}){
+    try{
+        fp::Budget b(limits);fair_detail::replay_lasso(g,justice,guard,start,evidence,b);
+        return {fp::Status::Checked,"replayed fair EG lasso",{}};
+    }catch(const fp::Error& e){return {e.status(),e.what(),{}};}
+    catch(const std::bad_alloc&){return {fp::Status::ResourceLimit,"allocation failure",{}};}
+}
 inline std::string serialize_fair_ctl(const Kripke& g,const Justice& j,const CTL& q,const FairEvidence& e,fp::Limits limits={}){
     fp::Budget b(limits);fair_detail::replay(g,j,q,e,b);
     std::string out="HPFCTL1;";temporal_wire::string(out,fair_detail::identity(g,j,q,b),b);
@@ -183,9 +331,34 @@ inline FairEvidence deserialize_fair_ctl(const Kripke& g,const Justice& j,const 
     fp::Budget b(limits);fp::require(bytes.substr(0,8)=="HPFCTL1;","fair CTL wire magic mismatch");
     fp::bounded(bytes.size()<=limits.bytes,"fair CTL wire byte limit");
     fp::wire::Reader in(bytes.substr(8),b);
-    fp::require(in.take()==fair_detail::identity(g,j,q,b),"fair CTL model identity mismatch");
+    temporal_wire::require_identity(in,fair_detail::identity(g,j,q,b),b,"fair CTL model identity mismatch");
     FairEvidence e;e.status=fp::Status::Checked;auto n=in.count();
-    for(std::size_t i=0;i<n;++i)e.rows.push_back(temporal_wire::read_set(in,b));
+    auto remaining=limits.nodes;
+    temporal_wire::consume_cells(n,remaining);
+    for(std::size_t i=0;i<n;++i)e.rows.push_back(temporal_wire::read_set(in,g.successors.size(),remaining));
     in.end();fair_detail::replay(g,j,q,e,b);return e;
+}
+inline std::string serialize_fair_eg_lasso(const Kripke& g,const Justice& j,const CTL& guard,State start,
+                                           const FairEGLasso& evidence,fp::Limits limits={}){
+    fp::Budget b(limits);fair_detail::replay_lasso(g,j,guard,start,evidence,b);
+    std::string out="HPFEG1;";
+    temporal_wire::string(out,fair_detail::identity(g,j,guard,b),b);
+    temporal_wire::number(out,start,b);
+    temporal_wire::number(out,evidence.loop_start,b);
+    temporal_wire::indices(out,evidence.path,b);
+    return out;
+}
+inline FairEGLasso deserialize_fair_eg_lasso(const Kripke& g,const Justice& j,const CTL& guard,State start,
+                                             std::string_view bytes,fp::Limits limits={}){
+    fp::Budget b(limits);fp::require(bytes.substr(0,7)=="HPFEG1;","fair EG wire magic mismatch");
+    fp::bounded(bytes.size()<=limits.bytes,"fair EG wire byte limit");
+    fp::wire::Reader in(bytes.substr(7),b);
+    temporal_wire::require_identity(in,fair_detail::identity(g,j,guard,b),b,"fair EG model identity mismatch");
+    const auto states=g.successors.size();
+    fp::require(temporal_wire::read_state(in,states)==start,"fair EG start identity mismatch");
+    const auto loop_start=in.number(';');
+    auto remaining=limits.nodes;
+    FairEGLasso out{temporal_wire::read_path(in,states,remaining),loop_start};
+    in.end();fair_detail::replay_lasso(g,j,guard,start,out,b);return out;
 }
 }

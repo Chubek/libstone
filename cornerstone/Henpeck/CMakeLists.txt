@@ -122,7 +122,24 @@ if(BUILD_TESTING)
     set_tests_properties(henpeck.tooling PROPERTIES TIMEOUT 90)
     add_test(NAME henpeck.cli COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/Tests/cli.py"
       "$<TARGET_FILE:henpeck>" "${CMAKE_CURRENT_SOURCE_DIR}")
+    set(henpeck_stdlib "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib")
+    add_test(NAME henpeck.stdlib.arithmetic COMMAND Python3::Interpreter
+      "${CMAKE_CURRENT_SOURCE_DIR}/Tests/stdlib.py" "$<TARGET_FILE:henpeck>" HOL
+      "${henpeck_stdlib}/NatLaws.hen" "${henpeck_stdlib}/IntegerLaws.hen")
+    add_test(NAME henpeck.stdlib.constructive_logic COMMAND Python3::Interpreter
+      "${CMAKE_CURRENT_SOURCE_DIR}/Tests/stdlib.py" "$<TARGET_FILE:henpeck>" IHOL
+      "${henpeck_stdlib}/ConstructiveLogic.hen")
+    add_test(NAME henpeck.stdlib.dependent COMMAND Python3::Interpreter
+      "${CMAKE_CURRENT_SOURCE_DIR}/Tests/stdlib.py" "$<TARGET_FILE:henpeck>" DTT
+      "${henpeck_stdlib}/DependentLaws.hdt")
+    if(HENPECK_CHICKENML_PARSER)
+      add_test(NAME henpeck.stdlib.chicken_collections COMMAND Python3::Interpreter -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/chicken_collections.py" --parser "${HENPECK_CHICKENML_PARSER}")
+    endif()
     if(UNIX AND HENPECK_CHICKENML_PARSER)
+      add_test(NAME henpeck.stdlib.chicken_logic COMMAND Python3::Interpreter -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/chicken_logic.py"
+        "$<TARGET_FILE:henpeck>" "${HENPECK_CHICKENML_PARSER}")
       add_executable(hp_test_chicken_host Tests/chicken_host.cpp)
       target_link_libraries(hp_test_chicken_host PRIVATE Henpeck::henpeck)
       hp_warnings(hp_test_chicken_host)

@@ -53,8 +53,9 @@ inline std::size_t width(const Sexp& x,p::Budget& b){
 }
 inline void symbol(const std::string& n){
     p::check_name(n);
-    static const std::set<std::string> reserved{"true","false","Bool","Int","_","and","or","not","ite","bvnot","bvand","bvor","bvxor","bvadd","bvsub","bvmul","bvneg","bvshl","bvlshr","bvult","bvule","-","$sygus_result"};
-    p::require(!reserved.count(n)&&!digits(n),"reserved SyGuS symbol");
+    static const std::set<std::string> reserved{"true","false","Bool","Int","Nat","_","and","or","not","ite","bvnot","bvand","bvor","bvxor","bvadd","bvsub","bvmul","bvneg","bvshl","bvlshr","bvult","bvule","-"};
+    p::require(!reserved.count(n)&&!digits(n)&&!(n.front()=='-'&&digits(n.substr(1)))&&
+               n!="$sygus_result"&&n.compare(0,12,"$sygus_call.")!=0,"reserved SyGuS symbol");
 }
 inline p::Type type(const Sexp& x,p::Budget& b){
     if(x.compound){
@@ -75,30 +76,27 @@ class Elaborator {
     p::Budget& b_;
     std::map<std::string,p::Term> vars_;
     std::string function_;
-    std::vector<p::Term> formals_,actuals_;
+    const std::vector<p::Term>& formals_;
+    std::vector<Application> calls_;
     p::Term result_;
-    bool called_=false;
 public:
     Elaborator(p::Budget& b,const std::vector<p::Term>& vars,std::string name,
-               std::vector<p::Term> params,p::Term result)
-       :b_(b),function_(std::move(name)),formals_(std::move(params)),result_(std::move(result)){
+               const std::vector<p::Term>& params,p::Term result)
+       :b_(b),function_(std::move(name)),formals_(params),result_(std::move(result)){
         for(const auto& v:vars)vars_.emplace(v.symbol(),v);
     }
-    const auto& actuals()const{return actuals_;}
-    bool called()const{return called_;}
-    p::Term call(const std::vector<Sexp>& args){
+    bool has_calls()const{return !calls_.empty();}
+    std::vector<Application> take_calls(){return std::move(calls_);}
+    p::Term call(std::vector<p::Term> args){
         p::require(args.size()==formals_.size(),"synth-fun call arity mismatch");
-        std::vector<p::Term> actual;
-        std::set<p::Term> seen;
         for(std::size_t i=0;i<args.size();++i){
-            auto v=vars_.find(atom(args[i]));
-            p::require(v!=vars_.end()&&v->second.type()==formals_[i].type()&&seen.insert(v->second).second,
-                       "synth-fun call must use distinct declared variables of matching sort");
-            actual.push_back(v->second);
+            b_.tick();
+            p::require(args[i].type()==formals_[i].type(),"synth-fun argument sort mismatch");
         }
-        if(called_)p::require(actual==actuals_,"different call tuples require general functional synthesis");
-        else{actuals_=std::move(actual);called_=true;}
-        return result_;
+        p::bounded(calls_.size()<std::min<std::size_t>(256,b_.limits().nodes),"synth-fun application limit");
+        auto site=calls_.empty()?result_:p::Term::free("$sygus_call."+std::to_string(calls_.size()),result_.type());
+        calls_.push_back({site,std::move(args)});
+        return site;
     }
     p::Term term(const Sexp& e,std::size_t depth=1){
         b_.tick();b_.depth(depth);
@@ -125,7 +123,6 @@ public:
         }
         const auto& xs=list(e);p::require(!xs.empty(),"empty SyGuS term");
         const auto op=atom(xs[0]);
-        if(op==function_)return call(std::vector<Sexp>(xs.begin()+1,xs.end()));
         if(op=="_"){
             p::require(xs.size()==3,"invalid indexed literal");auto n=atom(xs[1]);
             p::require(n.substr(0,2)=="bv"&&digits(n.substr(2)),"unsupported indexed literal");
@@ -135,6 +132,7 @@ public:
         }
         std::vector<p::Term> args;
         for(std::size_t i=1;i<xs.size();++i)args.push_back(term(xs[i],depth+1));
+        if(op==function_)return call(std::move(args));
         if(op=="-"){
             p::require(!args.empty()&&args.size()<=2&&args[0].type()==p::Type::integer(),"invalid integer minus");
             const auto kind=args.size()==1?p::Op::Neg:p::Op::Sub;
@@ -183,6 +181,7 @@ inline SygusProblem parse_sygus(std::string_view source,p::Limits limits={}){
             p::require(names.insert(function).second,"duplicate function name");
             std::set<std::string> local;
             for(const auto& formal:list(xs[2])){
+                p::bounded(formals.size()<64,"SyGuS formal limit");
                 const auto& f=list(formal);p::require(f.size()==2,"invalid formal declaration");
                 auto name=atom(f[0]);symbol(name);
                 p::require(local.insert(name).second&&name!=function,"duplicate or reserved formal");
@@ -192,6 +191,7 @@ inline SygusProblem parse_sygus(std::string_view source,p::Limits limits={}){
             if(xs.size()==6)declared_nts=xs[4];
             grammar_source=xs.back();
         }else if(cmd=="declare-var"){
+            p::bounded(vars.size()<64,"SyGuS variable limit");
             p::require(xs.size()==3,"invalid declare-var");auto name=atom(xs[1]);symbol(name);
             p::require(names.insert(name).second,"duplicate variable");vars.push_back(p::Term::free(name,type(xs[2],b)));
         }else if(cmd=="constraint"||cmd=="assume"){
@@ -200,17 +200,20 @@ inline SygusProblem parse_sygus(std::string_view source,p::Limits limits={}){
         else throw p::Error("unsupported SyGuS command: "+cmd);
     }
     p::require(checked&&output&&grammar_source&&!constraints.empty(),"incomplete SyGuS program");
-    p::bounded(formals.size()<=64&&vars.size()<=64,"SyGuS variable limit");
     auto result=p::Term::free("$sygus_result",*output);
-    p::require(!names.count(result.symbol()),"reserved SyGuS result name");
     Elaborator elaborator(b,vars,function,formals,result);
     p::Judgment judgment{{},p::Term::truth(true)};
+    for(const auto& x:assumptions)judgment.assumptions.insert(elaborator.term(x));
+    p::require(!elaborator.has_calls(),"assumption must not call synthesized function");
     for(const auto& x:constraints){
         auto t=elaborator.term(x);judgment.conclusion=p::conjunction(judgment.conclusion,t);
     }
-    p::require(elaborator.called(),"constraint does not call synthesized function");
-    for(const auto& x:assumptions)judgment.assumptions.insert(elaborator.term(x));
-    auto grammar=parse_grammar(source.substr(grammar_source->begin,grammar_source->end-grammar_source->begin),formals,limits);
+    auto calls=elaborator.take_calls();
+    p::require(!calls.empty(),"constraint does not call synthesized function");
+    auto grammar_limits=limits;grammar_limits.steps-=b.used();
+    GrammarReader grammar_reader(source.substr(grammar_source->begin,grammar_source->end-grammar_source->begin),formals,grammar_limits);
+    auto grammar=grammar_reader.parse();
+    b.tick(grammar_reader.steps());
     if(declared_nts){
         const auto& ds=list(*declared_nts);
         p::require(ds.size()==grammar.nonterminals.size(),"SyGuS grammar predeclaration count");
@@ -219,13 +222,11 @@ inline SygusProblem parse_sygus(std::string_view source,p::Limits limits={}){
         }
     }
     for(const auto& nt:grammar.nonterminals){
-        symbol(nt.name);for(const auto& formal:formals)p::require(nt.name!=formal.symbol(),"grammar nonterminal shadows formal");
+        symbol(nt.name);
+        p::require(nt.type.kind()!=p::Sort::Nat,"standalone SyGuS does not support Nat");
+        for(const auto& formal:formals)p::require(nt.name!=formal.symbol(),"grammar nonterminal shadows formal");
     }
-    std::map<p::Term,p::Term> substitutions;
-    for(std::size_t i=0;i<formals.size();++i)substitutions.emplace(formals[i],elaborator.actuals()[i]);
-    for(auto& nt:grammar.nonterminals)for(auto& rule:nt.productions)
-        if(rule.terminal)rule.terminal=p::substitute(*rule.terminal,substitutions,b);
-    Query q{std::move(grammar),std::move(vars),result,std::move(judgment)};
+    Query q{std::move(grammar),std::move(vars),result,std::move(judgment),FunctionTemplate{std::move(formals),std::move(calls)}};
     CheckedGrammar valid(q,p::Theory{},b);(void)valid;
     return {std::move(function),std::move(q)};
 }

@@ -1,0 +1,89 @@
+// Predicate laws over one abstract domain; predicates are quantified, not declared.
+theory ConstructiveLogic : IHOL {
+    sort PredicateDomain;
+
+    theorem forall_monotone : forall p:(PredicateDomain -> Bool), forall q:(PredicateDomain -> Bool),
+        (forall x:PredicateDomain, p(x) -> q(x)) ->
+        (forall x:PredicateDomain, p(x)) -> (forall x:PredicateDomain, q(x))
+    proof {
+        intro p; intro q; intro pq; intro all_p; intro x;
+        apply pq with (x); exact all_p with (x);
+    }
+
+    theorem exists_monotone : forall p:(PredicateDomain -> Bool), forall q:(PredicateDomain -> Bool),
+        (forall x:PredicateDomain, p(x) -> q(x)) ->
+        (exists x:PredicateDomain, p(x)) -> (exists x:PredicateDomain, q(x))
+    proof { intro p; intro q; sequent; }
+
+    theorem forall_and_intro : forall p:(PredicateDomain -> Bool), forall q:(PredicateDomain -> Bool),
+        (forall x:PredicateDomain, p(x)) -> (forall x:PredicateDomain, q(x)) ->
+        (forall x:PredicateDomain, p(x) && q(x))
+    proof {
+        intro p; intro q; intro all_p; intro all_q; intro x;
+        split; exact all_p with (x); exact all_q with (x);
+    }
+
+    theorem forall_and_elim : forall p:(PredicateDomain -> Bool), forall q:(PredicateDomain -> Bool),
+        (forall x:PredicateDomain, p(x) && q(x)) ->
+        ((forall x:PredicateDomain, p(x)) && (forall x:PredicateDomain, q(x)))
+    proof { intro p; intro q; sequent; }
+
+    theorem exists_or_intro : forall p:(PredicateDomain -> Bool), forall q:(PredicateDomain -> Bool),
+        ((exists x:PredicateDomain, p(x)) || (exists x:PredicateDomain, q(x))) ->
+        (exists x:PredicateDomain, p(x) || q(x))
+    proof { intro p; intro q; sequent; }
+
+    theorem exists_or_elim : forall p:(PredicateDomain -> Bool), forall q:(PredicateDomain -> Bool),
+        (exists x:PredicateDomain, p(x) || q(x)) ->
+        ((exists x:PredicateDomain, p(x)) || (exists x:PredicateDomain, q(x)))
+    proof { intro p; intro q; sequent; }
+
+    theorem exists_and_elim : forall p:(PredicateDomain -> Bool), forall q:(PredicateDomain -> Bool),
+        (exists x:PredicateDomain, p(x) && q(x)) ->
+        ((exists x:PredicateDomain, p(x)) && (exists x:PredicateDomain, q(x)))
+    proof { intro p; intro q; sequent; }
+
+    // The witness is retained when the other conjunct is independent of it.
+    theorem exists_pull_out_and : forall p:(PredicateDomain -> Bool), forall q:Bool,
+        (exists x:PredicateDomain, p(x) && q) -> ((exists x:PredicateDomain, p(x)) && q)
+    proof { intro p; intro q; sequent; }
+
+    theorem exists_push_in_and : forall p:(PredicateDomain -> Bool), forall q:Bool,
+        ((exists x:PredicateDomain, p(x)) && q) -> (exists x:PredicateDomain, p(x) && q)
+    proof { intro p; intro q; sequent; }
+
+    theorem forall_exchange : forall r:(PredicateDomain -> PredicateDomain -> Bool),
+        (forall x:PredicateDomain, forall y:PredicateDomain, r(x,y)) ->
+        (forall y:PredicateDomain, forall x:PredicateDomain, r(x,y))
+    proof {
+        intro r; intro all_xy; intro y; intro x;
+        exact all_xy with (x,y);
+    }
+
+    theorem exists_exchange : forall r:(PredicateDomain -> PredicateDomain -> Bool),
+        (exists x:PredicateDomain, exists y:PredicateDomain, r(x,y)) ->
+        (exists y:PredicateDomain, exists x:PredicateDomain, r(x,y))
+    proof { intro r; sequent; }
+
+    // The existential supplies a single witness usable for every x.
+    theorem exists_forall_to_forall_exists : forall r:(PredicateDomain -> PredicateDomain -> Bool),
+        (exists y:PredicateDomain, forall x:PredicateDomain, r(x,y)) ->
+        (forall x:PredicateDomain, exists y:PredicateDomain, r(x,y))
+    proof { intro r; sequent; }
+
+    theorem not_exists_to_forall_not : forall p:(PredicateDomain -> Bool),
+        !(exists x:PredicateDomain, p(x)) -> (forall x:PredicateDomain, !p(x))
+    proof { intro p; sequent; }
+
+    theorem forall_not_to_not_exists : forall p:(PredicateDomain -> Bool),
+        (forall x:PredicateDomain, !p(x)) -> !(exists x:PredicateDomain, p(x))
+    proof { intro p; sequent; }
+
+    theorem exists_not_to_not_forall : forall p:(PredicateDomain -> Bool),
+        (exists x:PredicateDomain, !p(x)) -> !(forall x:PredicateDomain, p(x))
+    proof { intro p; sequent; }
+
+    theorem predicate_witness : forall p:(PredicateDomain -> Bool), forall a:PredicateDomain,
+        p(a) -> (exists x:PredicateDomain, p(x))
+    proof { intro p; intro a; intro ha; witness a; exact ha; }
+}

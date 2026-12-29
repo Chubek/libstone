@@ -1,0 +1,123 @@
+theory DependentLaws : DTT {
+    // Pi: postcompose a section with a map that can inspect its index and value.
+    theorem pi_postcompose :
+        pi(A:Type0, pi(B:pi(x:A,Type0), pi(C:pi(x:A,pi(y:app(B,x),Type0)),
+        pi(f:pi(x:A,app(B,x)), pi(g:pi(x:A,pi(y:app(B,x),app(app(C,x),y))),
+        pi(x:A,app(app(C,x),app(f,x)))))))) =
+        lam(A:Type0, lam(B:pi(x:A,Type0), lam(C:pi(x:A,pi(y:app(B,x),Type0)),
+        lam(f:pi(x:A,app(B,x)), lam(g:pi(x:A,pi(y:app(B,x),app(app(C,x),y))),
+        lam(x:A,app(app(g,x),app(f,x))))))));
+
+    theorem pi_beta :
+        pi(A:Type0, pi(B:pi(x:A,Type0), pi(f:pi(x:A,app(B,x)), pi(a:A,
+        Id(app(B,a),app(lam(x:A,app(f,x)),a),app(f,a)))))) =
+        lam(A:Type0, lam(B:pi(x:A,Type0), lam(f:pi(x:A,app(B,x)), lam(a:A,
+        refl(app(B,a),app(f,a))))));
+
+    // Sigma: map the index and its fiber together.
+    theorem sigma_map :
+        pi(A:Type0, pi(B:pi(x:A,Type0), pi(C:Type0, pi(D:pi(y:C,Type0),
+        pi(f:pi(x:A,C), pi(g:pi(x:A,pi(b:app(B,x),app(D,app(f,x)))),
+        pi(s:sigma(x:A,app(B,x)),sigma(y:C,app(D,y))))))))) =
+        lam(A:Type0, lam(B:pi(x:A,Type0), lam(C:Type0, lam(D:pi(y:C,Type0),
+        lam(f:pi(x:A,C), lam(g:pi(x:A,pi(b:app(B,x),app(D,app(f,x)))),
+        lam(s:sigma(x:A,app(B,x)),
+            pair(sigma(y:C,app(D,y)),app(f,fst(s)),app(app(g,fst(s)),snd(s))))))))));
+
+    // Eliminate into a family indexed by the first projection.
+    theorem sigma_fold :
+        pi(A:Type0, pi(B:pi(x:A,Type0), pi(C:pi(x:A,Type0),
+        pi(f:pi(x:A,pi(b:app(B,x),app(C,x))),
+        pi(s:sigma(x:A,app(B,x)),app(C,fst(s))))))) =
+        lam(A:Type0, lam(B:pi(x:A,Type0), lam(C:pi(x:A,Type0),
+        lam(f:pi(x:A,pi(b:app(B,x),app(C,x))),
+        lam(s:sigma(x:A,app(B,x)),app(app(f,fst(s)),snd(s)))))));
+
+    theorem sigma_fst_beta :
+        pi(A:Type0, pi(B:pi(x:A,Type0), pi(a:A, pi(b:app(B,a),
+        Id(A,fst(pair(sigma(x:A,app(B,x)),a,b)),a))))) =
+        lam(A:Type0, lam(B:pi(x:A,Type0), lam(a:A, lam(b:app(B,a),
+        refl(A,a)))));
+
+    theorem sigma_snd_beta :
+        pi(A:Type0, pi(B:pi(x:A,Type0), pi(a:A, pi(b:app(B,a),
+        Id(app(B,a),snd(pair(sigma(x:A,app(B,x)),a,b)),b))))) =
+        lam(A:Type0, lam(B:pi(x:A,Type0), lam(a:A, lam(b:app(B,a),
+        refl(app(B,a),b)))));
+
+    // Based J takes the starting point, motive, reflexive case, endpoint and path.
+    theorem id_sym :
+        pi(A:Type0, pi(x:A, pi(y:A, pi(p:Id(A,x,y),Id(A,y,x))))) =
+        lam(A:Type0, lam(x:A, lam(y:A, lam(p:Id(A,x,y),
+        J(A,x,lam(v:A,lam(e:Id(A,x,v),Id(A,v,x))),refl(A,x),y,p)))));
+
+    // Eliminate the second path, so composition with reflexivity on the right computes.
+    theorem id_trans :
+        pi(A:Type0, pi(x:A, pi(y:A, pi(p:Id(A,x,y),
+        pi(z:A, pi(q:Id(A,y,z),Id(A,x,z))))))) =
+        lam(A:Type0, lam(x:A, lam(y:A, lam(p:Id(A,x,y),
+        lam(z:A, lam(q:Id(A,y,z),
+        J(A,y,lam(v:A,lam(e:Id(A,y,v),Id(A,x,v))),p,z,q)))))));
+
+    theorem id_ap :
+        pi(A:Type0, pi(B:Type0, pi(f:pi(x:A,B),
+        pi(x:A, pi(y:A, pi(p:Id(A,x,y),Id(B,app(f,x),app(f,y)))))))) =
+        lam(A:Type0, lam(B:Type0, lam(f:pi(x:A,B),
+        lam(x:A, lam(y:A, lam(p:Id(A,x,y),
+        J(A,x,lam(v:A,lam(e:Id(A,x,v),Id(B,app(f,x),app(f,v)))),
+            refl(B,app(f,x)),y,p)))))));
+
+    theorem transport :
+        pi(A:Type0, pi(B:pi(x:A,Type0), pi(x:A, pi(y:A,
+        pi(p:Id(A,x,y), pi(b:app(B,x),app(B,y))))))) =
+        lam(A:Type0, lam(B:pi(x:A,Type0), lam(x:A, lam(y:A,
+        lam(p:Id(A,x,y), lam(b:app(B,x),
+        J(A,x,lam(v:A,lam(e:Id(A,x,v),app(B,v))),b,y,p)))))));
+
+    // Congruence for a section compares both values in the endpoint fiber.
+    theorem id_ap_dependent :
+        pi(A:Type0, pi(B:pi(x:A,Type0), pi(f:pi(x:A,app(B,x)),
+        pi(x:A, pi(y:A, pi(p:Id(A,x,y),
+        Id(app(B,y),app(app(app(app(app(app(transport,A),B),x),y),p),app(f,x)),app(f,y)))))))) =
+        lam(A:Type0, lam(B:pi(x:A,Type0), lam(f:pi(x:A,app(B,x)),
+        lam(x:A, lam(y:A, lam(p:Id(A,x,y),
+        J(A,x,lam(v:A,lam(e:Id(A,x,v),
+            Id(app(B,v),app(app(app(app(app(app(transport,A),B),x),v),e),app(f,x)),app(f,v)))),
+            refl(app(B,x),app(f,x)),y,p)))))));
+
+    theorem id_trans_left_unit :
+        pi(A:Type0, pi(x:A, pi(y:A, pi(p:Id(A,x,y),
+        Id(Id(A,x,y),app(app(app(app(app(app(id_trans,A),x),x),refl(A,x)),y),p),p))))) =
+        lam(A:Type0, lam(x:A, lam(y:A, lam(p:Id(A,x,y),
+        J(A,x,lam(v:A,lam(e:Id(A,x,v),
+            Id(Id(A,x,v),app(app(app(app(app(app(id_trans,A),x),x),refl(A,x)),v),e),e))),
+            refl(Id(A,x,x),refl(A,x)),y,p)))));
+
+    theorem id_trans_right_unit :
+        pi(A:Type0, pi(x:A, pi(y:A, pi(p:Id(A,x,y),
+        Id(Id(A,x,y),app(app(app(app(app(app(id_trans,A),x),y),p),y),refl(A,y)),p))))) =
+        lam(A:Type0, lam(x:A, lam(y:A, lam(p:Id(A,x,y),
+        refl(Id(A,x,y),p)))));
+
+    theorem id_sym_involutive :
+        pi(A:Type0, pi(x:A, pi(y:A, pi(p:Id(A,x,y),
+        Id(Id(A,x,y),app(app(app(app(id_sym,A),y),x),app(app(app(app(id_sym,A),x),y),p)),p))))) =
+        lam(A:Type0, lam(x:A, lam(y:A, lam(p:Id(A,x,y),
+        J(A,x,lam(v:A,lam(e:Id(A,x,v),
+            Id(Id(A,x,v),app(app(app(app(id_sym,A),v),x),app(app(app(app(id_sym,A),x),v),e)),e))),
+            refl(Id(A,x,x),refl(A,x)),y,p)))));
+
+    theorem transport_round_trip :
+        pi(A:Type0, pi(B:pi(x:A,Type0), pi(x:A, pi(y:A, pi(p:Id(A,x,y), pi(b:app(B,x),
+        Id(app(B,x),
+            app(app(app(app(app(app(transport,A),B),y),x),app(app(app(app(id_sym,A),x),y),p)),
+                app(app(app(app(app(app(transport,A),B),x),y),p),b)),
+            b))))))) =
+        lam(A:Type0, lam(B:pi(x:A,Type0), lam(x:A, lam(y:A, lam(p:Id(A,x,y), lam(b:app(B,x),
+        J(A,x,lam(v:A,lam(e:Id(A,x,v),
+            Id(app(B,x),
+                app(app(app(app(app(app(transport,A),B),v),x),app(app(app(app(id_sym,A),x),v),e)),
+                    app(app(app(app(app(app(transport,A),B),x),v),e),b)),
+                b))),
+            refl(app(B,x),b),y,p)))))));
+}

@@ -1,6 +1,7 @@
 # Finite model checking and property-directed reachability
 
-Public C++17 headers: `ModelChecking.hpp`, `CTLReplay.hpp`.
+Public C++17 headers: `ModelChecking.hpp`, `CTLReplay.hpp`, `CTLHOL.hpp`,
+`TemporalWire.hpp`, and `FairCTL.hpp`.
 Namespace: `henpeck::algorithms::model_checking`.
 
 This layer reuses the original Henpeck `logics::Kripke` total, finite
@@ -99,11 +100,10 @@ extremum, even when other fixed points exist. Structural induction over
 formula postorder then gives the full truth set of the root. The producer
 also checks the rows before returning them.
 
-Finite evidence is an in-memory C++ value with no serialized theorem
-status or wire format. Row and path checks are deterministic for the
-supplied inputs. A receipt can replay on a different model only insofar as
-it still proves the obligations there; e.g., changing the initial set
-doesn't affect CTL truth sets, but can change the initial-state verdict.
+Direct replay of in-memory evidence checks the given inputs; for example,
+changing the initial set doesn't affect CTL truth sets, but can change the
+initial-state verdict. The wire forms below additionally bind the exact
+inputs. Neither form carries serialized theorem status.
 For finite replay the trusted code is these replay rules, the existing
 `Kripke` representation and validator, and the C++ runtime. The HOL
 certificate claim additionally depends on the state/edge encoding and
@@ -113,18 +113,24 @@ replay.
 
 ## Bounds
 
-The supported model is explicitly enumerated and total, with all paths
-interpreted without fairness assumptions. Symbolic unbounded-state PDR,
-arithmetic PDR, and infinite-state CTL translation are unsupported.
+The supported model is explicitly enumerated and total. Ordinary CTL and
+safety range over all paths; fair CTL uses the separate state-justice profile
+below. Symbolic unbounded-state PDR, arithmetic PDR, and infinite-state CTL
+translation are unsupported.
 `steps` meters graph scans and replay effort; PDR search and replay share
 this limit, as do CTL generation and replay. `check_ctl_initial` charges its
 initial-state scan to the replay budget. `depth` bounds PDR frame/obligation
 depth and CTL formula nesting. `nodes` caps graph states and separately caps
 PDR reverse-edge entries, frame storage, clauses and trace length. CTL
 accounts one cell per row and stored fixpoint iterate, plus one per state
-identifier in those sets, against `nodes`. These are logical limits for
-in-memory inputs; `bytes` is not a total C++ heap cap. Errors and limits
-carry no definitive verdict.
+identifier in those sets, against `nodes`. Fair CTL similarly counts its
+rows and their members, and bounds the reverse-edge index and justice list
+separately. Formula walks check `depth` on entry and use explicit traversal
+stacks. Wire readers enforce the evidence cell limit before building each
+set or table and check the raw byte limit before decoding. HOL circuit
+generation caps gate count, predecessor fan-in, and the total size of
+equation and conclusion keys. The `bytes` limit is not a total C++ heap cap.
+Errors and limits carry no definitive verdict.
 
 | Feature | Status |
 |---|---|
@@ -133,6 +139,7 @@ carry no definitive verdict.
 | Finite HOL safety certificate generation and replay | IMPLEMENTED |
 | Portable finite evidence and finite CTL-to-HOL circuit translation | IMPLEMENTED |
 | Generalized Büchi state-justice fair CTL and portable evidence | IMPLEMENTED |
+| Fair `EG` lasso generation, independent replay and exact-model wire format | IMPLEMENTED |
 | Mechanized meta-theorem of translation soundness | NOT IMPLEMENTED |
 
 Reproduce the local tests from the repository root:
@@ -140,36 +147,43 @@ Reproduce the local tests from the repository root:
 ```sh
 build=$(mktemp -d /tmp/opencode/henpeck-modelchecking.XXXXXX)
 cmake -S cornerstone/Henpeck -B "$build" -DCMAKE_BUILD_TYPE=Debug
-cmake --build "$build" --target hp_algorithm_modelchecking hp_test_solvers --parallel 2
-ctest --test-dir "$build" --output-on-failure -V -R '^henpeck\.(algorithm\.modelchecking|solvers)$'
+cmake --build "$build" --target hp_algorithm_modelchecking hp_test_solvers hp_test_temporal_wire hp_test_fair_ctl --parallel 2
+ctest --test-dir "$build" --output-on-failure -R '^henpeck\.(algorithm\.modelchecking|solvers|temporal_wire|fair_ctl)$'
 ```
 
-GCC 16.2.1 passed both suites (1,281 model-checking assertions and 749 solver
-assertions). Coverage includes 300 seeded nondeterministic graphs compared
-against worklist reachability and the existing CTL evaluator, corrupted
-and stale evidence, strong until over a branching cycle, exhausted limits,
-and finite/bit-blast HOL certificate replay. These tests are regression
-coverage, not a mechanized proof of the implementation.
+GCC 16.2.1 passed all four suites. Coverage includes 300 seeded
+nondeterministic graphs compared against worklist reachability and the
+ordinary CTL evaluator, generalized Büchi witness checks on 120 seeded
+models, a multi-justice loop that must repeat a hub, corrupted and stale
+evidence, strong until over a branching cycle, exhausted limits, and
+finite/bit-blast HOL certificate replay.
 
 ## Portable finite evidence and HOL circuit semantics
 
 `TemporalWire.hpp` implements canonical `HPCTL1;` and `HPSAFE1;` bundles.
-The reader compares the complete model, formula (for CTL), initial states and
-property before replaying evidence. A valid certificate for a different model
-is not accepted as a certificate for this model. No status is trusted on load.
+`serialize_ctl` / `deserialize_ctl` and `serialize_safety` /
+`deserialize_safety` compare the complete model, initial states, and formula
+or safety set before replay. The wire functions throw `fp::Error` on
+malformed or over-budget data. Deserialization must be given the consumer's
+original inputs.
 
 `CTLHOL.hpp` implements **all twelve finite CTL constructors** as a
 topologically ordered Boolean circuit. Least and greatest fixed points unroll
 exactly N times from bottom and top, respectively, on an N-state graph.
 Each monotone iteration can add/remove at most N elements before stabilization.
-The translator is independent of the satisfaction table evaluator. Its exact
-HOL judgment has acyclic gate equations as explicit assumptions, and asserts
+The translator computes sets independently of the satisfaction table
+evaluator. Its exact HOL judgment has acyclic gate equations as explicit
+assumptions, and asserts
 the entire computed root truth table. These equations uniquely determine all
 gate variables; they are not axioms added to the theory. The bit-blasting CDCL
-provider constructs an FSP1 certificate, and `check_ctl_hol` reconstructs the
-judgment from the original graph/formula and independently checks the finite
-rows and kernel proof. Use `check_ctl_initial` to distinguish a refuted initial
-state from a property holding at all initial states.
+provider constructs an FSP1 certificate. `prove_ctl_hol` meters finite replay,
+circuit encoding, SAT search and kernel replay against one step budget and
+reports `ResourceLimit` if search or replay is exhausted. For portable HOL
+replay, encode the finite rows with `serialize_ctl` and the proof with
+Firestone's `serialize`; decode both and use `check_ctl_hol` to reconstruct
+the exact judgment from the original graph and formula and replay the proof.
+Use `check_ctl_initial` to distinguish a failing initial state from a
+property that holds at all initial states.
 
 This is a finite translation validated by executable replay, not a mechanized
 meta-theorem proving C++ checker soundness, nor fair or infinite-state CTL.
@@ -188,6 +202,68 @@ fail there. An empty justice list recovers ordinary total-graph CTL.
 
 `serialize_fair_ctl` / `deserialize_fair_ctl` use `HPFCTL1;`, binding
 the exact graph, initial set, formula and justice sets to checked rows.
-This is checked finite evidence, not an FSP1 theorem of general temporal
-logic. Transition fairness, arbitrary fairness acceptance conditions, and
-infinite-state reasoning are outside this finite profile.
+
+For a concrete positive `EG(guard)` witness at a chosen state:
+
+```cpp
+Kripke graph{{{1}, {2,3}, {1}, {1}}, {0}, {}};
+Justice justice{{2}, {3}};
+auto guard = CTL::truth();
+auto result = witness_fair_eg(graph, justice, guard, 0);
+if (result.lasso) {
+    auto bytes = serialize_fair_eg_lasso(graph, justice, guard, 0, *result.lasso);
+    auto lasso = deserialize_fair_eg_lasso(graph, justice, guard, 0, bytes);
+    auto replay = check_fair_eg_lasso(graph, justice, guard, 0, lasso);
+}
+```
+
+In the example, `[0,1,2,1,3,1]` has `loop_start = 1`: follow the prefix
+to state 1, then repeat `1 → 2 → 1 → 3 → 1`. The path includes a closing
+copy of its loop entry and at least one transition in the loop. A path
+can repeat states before the closing edge. Replay independently evaluates
+the guard with nested fixed points, checks every state and edge, and
+requires every justice set to meet the loop. Repeating the loop then
+gives an infinite path satisfying the guard and each justice condition.
+The checker does not use SCC search or trust the provided loop boundary.
+
+Conversely, states that recur infinitely often on a fair path lie in one
+cyclic SCC of the guard-induced graph, and that SCC meets all justice sets.
+The producer finds a reachable such component and connects all visits by
+paths inside it. If it finds no witness, it independently tests the start
+in the greatest fixed point over guard states: each retained state must
+be able, after at least one step, to reach a retained member of each
+justice set using guard states. At a fixed point those segments can be
+concatenated to visit the sets in order forever. With no justice sets
+the step only asks for a successor in the retained set. A negative result
+is `Counterexample` with no lasso; a search or replay limit is
+`ResourceLimit`. `nodes` caps stored path states including the closing
+copy, and the constructed lasso need not be shortest.
+
+This C++ API provides positive witnesses for fair `EG` only. Fair evidence
+is separate from HOL. Transition fairness, arbitrary fairness acceptance
+conditions, and infinite-state reasoning are outside this finite profile.
+
+### Wire layouts
+
+The versioned magics are followed by these fields in order:
+
+| Magic | Fields after magic |
+|---|---|
+| `HPCTL1;` | field(graph, formula); row count; for each postorder row: satisfying set, iterate count, iterate sets |
+| `HPSAFE1;` | field(graph); safe set; tag (`0` invariant, `1` unsafe path); invariant set; trace sequence |
+| `HPFCTL1;` | field(graph, formula, justice); row count; postorder satisfying sets |
+| `HPFEG1;` | field(graph, guard, justice); start state; loop start index; path sequence |
+
+Integers are canonical unsigned decimal followed by `;`, or by `:` when
+used as the byte length of a raw field. A set or sequence is a count
+followed by its elements; state sets are strictly increasing. Graph data
+is the state count, each successor sequence in state order, the initial
+set, and the label count with name-field/state-set pairs in name order.
+Exact identity preserves successor order and multiplicity. Formula data
+is preorder: each node has its `CTL::Kind` integer and a name field (empty
+for non-atoms); arity follows from the kind. Justice data is a count then
+state sets in the caller's order. Readers reject trailing bytes and replay
+against the complete identity; the safety tag selects the replay rule.
+The finite trusted code includes model validation, formula semantics, and
+the relevant row, wire and path replay; SCC witness search and CDCL search
+do not establish a verdict by themselves.

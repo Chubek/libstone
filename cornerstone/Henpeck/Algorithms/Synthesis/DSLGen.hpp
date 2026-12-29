@@ -14,6 +14,7 @@ struct DSLResult {
 inline DSLResult materialize(const p::Theory& base,const Query& query,const Result& result,
                              plugins::Language language,plugins::Constructor signature,
                              p::Policy policy={},p::Limits limits={}){
+    p::require(!query.function,"DSLGen materialization requires a direct-result query");
     p::require(result.candidate.has_value()&&result.proof.has_value(),"no synthesized candidate");
     p::require(verify(base,query,*result.candidate,*result.proof,policy,limits),"synthesized proof replay failed");
     auto denotation=[&](const std::string& sort){

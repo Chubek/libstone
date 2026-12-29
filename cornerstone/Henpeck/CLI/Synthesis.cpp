@@ -11,20 +11,26 @@ int synth(const fs::path& input,const fs::path& output,std::size_t height){
     namespace s=algorithms::synthesis;
     namespace p=Firestone::proof;
     p::Limits limits;
+    p::require(height>0,"synthesis height must be positive");
+    p::bounded(height<=32,"synthesis height limit");
     auto problem=s::parse_sygus(read_file(input,limits.bytes),limits);
     p::Theory theory;
     s::SearchLimits search;search.depth=height;
-    auto r=s::cegis(theory,problem.query,search);
+    auto r=s::cegis(theory,problem.query,search,s::default_verifier(),{},limits);
     if(!r.proof){
-        auto exhausted=s::certify_exhaustive(theory,problem.query,height,{},{},r.counterexamples);
+        auto exhausted=s::certify_exhaustive(theory,problem.query,height,{},{},r.counterexamples,{},limits);
         if(exhausted.diagnostic.status==p::Status::Checked){
             std::cout<<(exhausted.evidence.entire_grammar?"INFEASIBLE (finite grammar)":"INFEASIBLE WITHIN HEIGHT "+std::to_string(height))<<"\n";
             return 1;
         }
-        std::cout<<p::status_name(r.status)<<": "<<r.diagnostic<<"\n";return 1;
+        const auto& diagnostic=exhausted.diagnostic;
+        if(r.status==p::Status::Unknown&&diagnostic.status==p::Status::ResourceLimit)
+            std::cout<<p::status_name(diagnostic.status)<<": "<<diagnostic.message<<"\n";
+        else std::cout<<p::status_name(r.status)<<": "<<r.diagnostic<<"\n";
+        return 1;
     }
-    p::require(r.candidate&&s::verify(theory,problem.query,*r.candidate,*r.proof),"candidate proof failed replay");
-    auto min=s::certify_exhaustive(theory,problem.query,r.candidate->depth(),r.candidate,r.proof,r.counterexamples);
+    p::require(r.candidate&&s::verify(theory,problem.query,*r.candidate,*r.proof,{},limits),"candidate proof failed replay");
+    auto min=s::certify_exhaustive(theory,problem.query,r.candidate->depth(),r.candidate,r.proof,r.counterexamples,{},limits);
     std::cout<<"CHECKED "<<problem.function<<": "<<p::print(*r.candidate)<<"\n";
     if(min.diagnostic.status==p::Status::Checked)std::cout<<"MINIMUM HEIGHT "<<r.candidate->depth()<<"\n";
     if(!output.empty()){

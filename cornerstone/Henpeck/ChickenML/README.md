@@ -103,9 +103,19 @@ an inert, serializable tactic-plan value. Semantics of the built-in plans:
 | `Henpeck.auto`, `Henpeck.finite`, `Henpeck.bvDecide`, `Henpeck.linarith` | Existing bounded LibProof proof producers |
 | `Henpeck.noop` | Leave this goal pending |
 | `Henpeck.thenAll (a,b)` | Run `a`, then apply `b` to each resulting goal |
+| `Henpeck.thenPair (a,b,c)` | Run `a`, require exactly two resulting goals, then apply `b` to the first and `c` to the second |
 | `Henpeck.first (a,b)` | Try `a`; on inapplicability only, roll back and try `b` |
+| `Henpeck.complete a` | Run `a`, treating a result with any pending subgoals as inapplicable |
 | `Henpeck.cases (a,b)` | Use the first disjunctive hypothesis in canonical context order; close its left case with `a` and its right case with `b` |
 | `Henpeck.repeat (n,a)` | Apply plan `a` exactly `n` times to current subgoals (or until solved), `0..256` |
+
+`thenPair` uses the order produced by its first plan; `split` produces the
+left conjunct followed by the right. Either branch can leave subgoals for a
+following plan, still in left-to-right order. If either branch fails to
+apply or the goal count is wrong, the whole operation is inapplicable.
+`first (complete a, b)` rolls back a partially applied `a` and runs `b`
+on the original goal. A resource limit is an error even inside `complete`
+or a failed alternative; the attempted work counts against the shared budget.
 
 `cases` is implemented for HOL and IHOL. Both branch plans must close their
 goals; they see the original context plus their own disjunct. If there is no
@@ -125,8 +135,10 @@ A program's selected entry (default `main`) can be a tactic or a function
 from a read-only goal snapshot to a tactic. `Henpeck.goalKind`,
 `Henpeck.assumptionCount` and `Henpeck.goalText` inspect the initial goal, not
 a theorem. The plan protocol is `CHICKENML-PLAN/1`: newline-separated
-preorder opcodes; `thenAll`, `first`, and `cases` consume two child plans, and
-`repeat N` consumes one. Plans are parsed strictly; unknown opcodes, extra records,
+preorder opcodes; `thenAll`, `first`, and `cases` consume two child plans,
+`thenPair` consumes three, and `repeat N` and `complete` consume one. Older
+hosts reject the new opcodes; existing plans and the FSP1 certificate format
+are unchanged. Plans are parsed strictly; unknown opcodes, extra records,
 malformed integers and over-limit plans are rejected. Native proof replay is
 against the exact original judgment, including its assumption set and theory.
 An inapplicable plan, remaining goals, an exhausted budget, malformed data or
@@ -234,3 +246,83 @@ the same checked closure machinery as `fun`. Local datatype escape,
 references, exceptions, full modules/functors and unrestricted SML Basis
 remain outside the pure metalanguage; unsupported syntax never bypasses
 type checking or native theorem replay.
+
+## Standard-library tactics and presentation
+
+| Feature | Status | Regression |
+| --- | --- | --- |
+| List sequencing, closing alternatives, bounded introductions and conjunction search | IMPLEMENTED | `henpeck.chickenml.sml`, `henpeck.chicken_cli` |
+| Parametric proof recipes, distinct conjunction branches and constructive cases | IMPLEMENTED | `henpeck.chickenml.sml`, `henpeck.chickenml.replay`, `henpeck.chicken_cli` |
+| Unicode previews and Markdown proof blocks | IMPLEMENTED | `henpeck.chickenml.sml`, `henpeck.chickenml.extension` |
+
+[`ChickenTactics.sml`](../Stdlib/ChickenTactics.sml) implements the proof
+library in ChickenML. Its API:
+
+- `thenSteps : Henpeck.tactic list -> Henpeck.tactic` applies the plans in
+  order to all open subgoals. The empty sequence leaves the goal pending.
+- `firstSolved : Henpeck.tactic list -> Henpeck.tactic` tries the plans in
+  order until one closes the current goal. An empty list is inapplicable.
+- `introduceUpTo : int -> Henpeck.tactic` introduces up to `0..256`
+  leading universal, implication or negation binders without requiring
+  every goal to reach the given count. `splitSearch depth finish` tries
+  `finish` as a closing tactic and otherwise recursively splits
+  conjunctions up to the specified depth. A nonpositive depth does not
+  split. The interpreter and native replay limits still apply.
+- `compileRecipe : ('a -> Henpeck.tactic) -> 'a proofRecipe -> Henpeck.tactic`
+  maps a caller's atomic vocabulary to plans. `Step` contains an atom,
+  `Steps` sequences recipes, `Alternatives` requires a closing alternative,
+  `SplitWith (l,r)` targets the two conjuncts separately, and
+  `CasesWith (l,r)` proves the goal from each disjunct of a hypothesis.
+
+The supplied `main` introduces up to eight binders, then tries exact
+assumption, reflexivity, disjunction injections, bounded conjunction search
+and cases on the first disjunctive hypothesis. It uses no classical prover
+and can report failure even for provable goals. From `cornerstone/Henpeck`,
+with `h` set to the built `henpeck` executable and `parser` to the native
+Shiba30 SML parser:
+
+```sh
+"$h" check --chicken extension ChickenML/chickenml.py "$parser" \
+    Stdlib/ChickenTactics.sml --out chicken-proofs Stdlib/Chicken.hen
+"$h" replay --no-classical chicken-proofs/paired_injections.fst \
+    chicken-proofs/paired_injections.fsp
+```
+
+ChickenML has no module loader. To reuse the declarations in a project,
+concatenate `ChickenTactics.sml` and your own top-level declarations into
+one source file. Bind a new `main` there, or select an entry with
+`chickenml.py --entry` or the SDK's `Module::entry`. For example, the
+following closing tactic first tries a positional proof of a conjunction
+and falls back to two exact assumptions:
+
+```sml
+val main =
+    compileRecipe (fn tactic => tactic)
+        (Alternatives [SplitWith (Step useLeft, Step useRight),
+                       SplitWith (Step Henpeck.assumption, Step Henpeck.assumption)])
+```
+
+[`ChickenPresentation.sml`](../Stdlib/ChickenPresentation.sml) can be used
+with `register_filter` or `--filter-stdin`. The default entry puts incoming
+text in a Markdown proof report; `markdownBlock` emits just the fenced
+block. The fence is longer than any run of backticks in the body, so code
+fences in the proof text remain literal. `preview width` keeps at most
+`width` Unicode code points including the ellipsis when clipped (a
+nonpositive width gives empty text); `proofPreview` sets the width to 80.
+These are textual code points, not terminal columns or grapheme clusters.
+
+```sh
+printf 'p ⊢ p\n```\n' | python3 ChickenML/chickenml.py --parser "$parser" \
+    --filter-stdin Stdlib/ChickenPresentation.sml
+```
+
+The ML library, Shiba30 parser and ChickenML plan executor do not admit
+theorems. LibProof checks the proof rules, exact goal and theory, and axiom
+policy; the presentation SDK retains the original checked theorem. To
+reproduce the native and Shiba30 regression coverage in a clean build:
+
+```sh
+cmake -S . -B /tmp/opencode/henpeck-chicken -DBUILD_TESTING=ON
+cmake --build /tmp/opencode/henpeck-chicken
+ctest --test-dir /tmp/opencode/henpeck-chicken -R '^henpeck\.chicken' --output-on-failure
+```

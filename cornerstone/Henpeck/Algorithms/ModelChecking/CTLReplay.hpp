@@ -15,16 +15,7 @@ struct CTLInitialResult {
     std::optional<State> failing_initial;
 };
 namespace ctl_detail {
-inline std::size_t arity(CTL::Kind kind) {
-    using K=CTL::Kind;
-    switch(kind){
-    case K::Atom: case K::True: return 0;
-    case K::Not: case K::EX: case K::AX: case K::EF: case K::AF: case K::EG: case K::AG:
-        return 1;
-    case K::And: case K::Or: case K::EU: case K::AU: return 2;
-    }
-    throw fp::Error("invalid CTL kind");
-}
+using logics::temporal_detail::arity;
 class Algebra {
     const Kripke& graph_;
     fp::Budget& b_;
@@ -135,35 +126,9 @@ class Walk {
         generated_.push_back(std::move(row));return result;
     }
     States visit(const CTL& root){
-        struct Frame {
-            const CTL* formula;
-            std::size_t next=0;
-            States left,right;
-        };
-        std::vector<Frame> pending;
-        const auto push=[&](const CTL& q){
-            fp::bounded(pending.size()<b_.limits().nodes,"CTL traversal storage limit");
-            b_.depth(pending.size()+1);
-            b_.tick();
-            // CTL's public constructors enforce arity, but moved-from or
-            // partially moved trees can still reach this API.
-            fp::require(q.args().size()==arity(q.kind()),"invalid CTL arity");
-            pending.push_back({&q,0,{},{}});
-        };
-        push(root);
-        for(;;){
-            auto& frame=pending.back();
-            if(frame.next<frame.formula->args().size()){
-                push(frame.formula->args()[frame.next++]);
-                continue;
-            }
-            auto result=evaluate_row(*frame.formula,frame.left,frame.right);
-            pending.pop_back();
-            if(pending.empty())return result;
-            auto& parent=pending.back();
-            if(parent.next==1)parent.left=std::move(result);
-            else parent.right=std::move(result);
-        }
+        return logics::temporal_detail::postorder<States>(root,b_,[&](const CTL& q,const States& left,const States& right){
+            return evaluate_row(q,left,right);
+        });
     }
 public:
     Walk(const Kripke& g,fp::Budget& b,const std::vector<CTLRow>* submitted=nullptr)

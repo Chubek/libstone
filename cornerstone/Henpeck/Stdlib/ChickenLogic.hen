@@ -1,0 +1,24 @@
+theory ChickenLogic : IHOL {
+    theorem compound_assumption : forall p:Bool, forall q:Bool,
+        (p && q) -> (p && q)
+    proof { logic; }
+
+    theorem mixed_introductions : forall p:Bool,
+        p -> ((forall q:Bool, q -> (p && q)) && (forall x:Bool, x = x))
+    proof { logic; }
+
+    theorem nested_injections : forall p:Bool, forall q:Bool,
+        q -> (((p && q) || p) || ((p || q) && q))
+    proof { logic; }
+
+    theorem negation_from_false : false -> (forall p:Bool, !p)
+    proof { logic; }
+
+    theorem case_transport : forall p:Bool, forall q:Bool, forall r:Bool,
+        (p || q) -> ((r -> (q || p)) && (q || p))
+    proof { logic; }
+
+    theorem case_after_injection : forall p:Bool, forall q:Bool, forall r:Bool,
+        (r && p) || ((p || q) -> (q || p))
+    proof { logic; }
+}
