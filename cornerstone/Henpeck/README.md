@@ -267,6 +267,14 @@ implemented profiles. The separate algebraic and transition-system
 certificate formats are not automatically HOL theorem formats. Unsupported
 or unproved work must remain explicit rather than become a trusted theorem.
 
+## General synthesis SDK
+
+See [General synthesis](Algorithms/Synthesis/General.md) for typed semantic
+templates, jointly constrained targets, reusable bounded synthesizer plans,
+witness providers, cost-directed proof replay, portable evidence and
+translation-model checks. The `synth-joint`, `synth-replay` and
+`synth-joint-replay` commands supplement the existing scalar `synth` command.
+
 ## Completion pass
 
 See [COMPLETION.md](COMPLETION.md) for the executable extensions, new

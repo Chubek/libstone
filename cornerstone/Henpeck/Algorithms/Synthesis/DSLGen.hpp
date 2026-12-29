@@ -14,7 +14,6 @@ struct DSLResult {
 inline DSLResult materialize(const p::Theory& base,const Query& query,const Result& result,
                              plugins::Language language,plugins::Constructor signature,
                              p::Policy policy={},p::Limits limits={}){
-    p::require(!query.function,"DSLGen materialization requires a direct-result query");
     p::require(result.candidate.has_value()&&result.proof.has_value(),"no synthesized candidate");
     p::require(verify(base,query,*result.candidate,*result.proof,policy,limits),"synthesized proof replay failed");
     auto denotation=[&](const std::string& sort){
@@ -22,19 +21,32 @@ inline DSLResult materialize(const p::Theory& base,const Query& query,const Resu
         for(const auto& item:language.sorts)if(item.name==sort)return item.denotation;
         throw p::Error("unknown constructor sort");
     };
-    p::require(signature.fields.size()==query.inputs.size()&&denotation(signature.result)==query.result.type(),
+    const auto& formals=query.function?query.function->parameters:query.inputs;
+    p::require(signature.fields.size()==formals.size()&&denotation(signature.result)==query.result.type(),
                "constructor/query signature mismatch");
-    for(std::size_t i=0;i<query.inputs.size();++i)
-        p::require(p::Term::free(signature.fields[i].name,denotation(signature.fields[i].sort))==query.inputs[i],
+    for(std::size_t i=0;i<formals.size();++i)
+        p::require(p::Term::free(signature.fields[i].name,denotation(signature.fields[i].sort))==formals[i],
                    "constructor input/query binding mismatch");
     signature.semantics=*result.candidate;
     auto symbol=plugins::constructor_symbol(language,signature);
     language.constructors.push_back(std::move(signature));
     plugins::CompiledLanguage model(std::move(language),base,limits);
-    auto call=p::Term::constant(symbol,model.theory().definitions().at(symbol).type());
-    for(const auto& arg:query.inputs)call=p::binary(p::Op::Apply,call,arg);
+    auto constructor=p::Term::constant(symbol,model.theory().definitions().at(symbol).type());
     p::Budget b(limits);
-    p::Judgment goal{query.specification.assumptions,p::substitute(query.specification.conclusion,{{query.result,call}},b)};
+    p::Substitution instances;
+    if(query.function){
+        for(const auto& site:query.function->applications){
+            auto call=constructor;
+            for(const auto& arg:site.arguments)
+                call=p::binary(p::Op::Apply,call,p::substitute(arg,instances,b));
+            instances.emplace(site.placeholder,std::move(call));
+        }
+    }else{
+        auto call=constructor;
+        for(const auto& arg:query.inputs)call=p::binary(p::Op::Apply,call,arg);
+        instances.emplace(query.result,std::move(call));
+    }
+    p::Judgment goal{query.specification.assumptions,p::substitute(query.specification.conclusion,instances,b)};
     auto nodes=result.proof->nodes;
     p::bounded(nodes.size()<limits.nodes&&limits.nodes-nodes.size()>=2,"synthesis materialization proof limit");
     auto old=result.proof->claim.conclusion;

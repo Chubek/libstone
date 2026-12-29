@@ -79,11 +79,15 @@ class Elaborator {
     const std::vector<p::Term>& formals_;
     std::vector<Application> calls_;
     p::Term result_;
+    std::function<std::optional<p::Term>(const std::string&,const std::vector<p::Term>&)> external_;
 public:
     Elaborator(p::Budget& b,const std::vector<p::Term>& vars,std::string name,
                const std::vector<p::Term>& params,p::Term result)
        :b_(b),function_(std::move(name)),formals_(params),result_(std::move(result)){
         for(const auto& v:vars)vars_.emplace(v.symbol(),v);
+    }
+    void set_external(std::function<std::optional<p::Term>(const std::string&,const std::vector<p::Term>&)> external){
+        external_=std::move(external);
     }
     bool has_calls()const{return !calls_.empty();}
     std::vector<Application> take_calls(){return std::move(calls_);}
@@ -104,6 +108,7 @@ public:
             auto n=atom(e);
             auto it=vars_.find(n);if(it!=vars_.end())return it->second;
             if(n==function_&&formals_.empty())return call({});
+            if(external_){auto x=external_(n,{});if(x)return *x;}
             if(n=="true"||n=="false")return p::Term::truth(n=="true");
             if(digits(n))return numeral(n,b_);
             if(n.size()>2&&(n.substr(0,2)=="#b"||n.substr(0,2)=="#x")){
@@ -133,6 +138,7 @@ public:
         std::vector<p::Term> args;
         for(std::size_t i=1;i<xs.size();++i)args.push_back(term(xs[i],depth+1));
         if(op==function_)return call(std::move(args));
+        if(external_){auto x=external_(op,args);if(x)return *x;}
         if(op=="-"){
             p::require(!args.empty()&&args.size()<=2&&args[0].type()==p::Type::integer(),"invalid integer minus");
             const auto kind=args.size()==1?p::Op::Neg:p::Op::Sub;

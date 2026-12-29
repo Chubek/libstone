@@ -1,5 +1,9 @@
 # CEGIS and SyGuS-style synthesis
 
+For the general typed template SDK, joint SyGuS, cost evidence and reusable
+plans, see [General synthesis](General.md). The remainder describes the
+original scalar profile.
+
 The pre-existing DSLGen enumerator searched terms from a flat set of seeds
 and operators. This package provides a typed nonterminal grammar, independent
 grammar-membership checking, layered enumeration, reusable counterexamples,
@@ -119,7 +123,7 @@ caller process; its supplied limits do not sandbox it.
 
 ## Checked DSLGen interoperation
 
-For a direct-result query, `materialize(base, query, result, language, signature)` verifies the
+For a direct-result or function-template query, `materialize(base, query, result, language, signature)` verifies the
 original certificate and exact constructor signature, creates the existing
 `CompiledLanguage` with that denotation, then uses a definitional equality
 and EqMp to transport the proof into the extended theory and exact generated
@@ -184,7 +188,7 @@ Otherwise exhaustion is explicitly height-bounded. The refutation table uses
 supplied valuations, a bounded default sample for Int/Nat inputs, and the
 existing finite oracle where applicable. A missing witness leaves the result
 Unknown; reaching a resource cap yields ResourceLimit. No sample alone proves
-a candidate. `ExhaustiveEvidence` is an in-memory replay record. Frontier
+a candidate. `ExhaustiveEvidence` also has a portable HSE1 representation in EvidenceWire.hpp. Frontier
 storage is bounded per layer, and the witness table has a separate byte cap.
 
 `Sygus.hpp` reads standalone single-function SyGuS command files, including
@@ -194,7 +198,7 @@ operators. `assume` is a Henpeck extension for explicit input preconditions;
 it cannot contain synthesis calls. Actual arguments may be repeated,
 permuted, compound, or contain other calls, subject to the sort, size and
 depth limits. There are at most 64 formals, 64 input variables and 256
-application occurrences. Multiple synthesis functions, nested grammar
+application occurrences. Multiple synthesis functions (supported separately by the joint frontend), nested grammar
 productions, non-Boolean `ite` and additional SMT-LIB sorts or commands are
 unsupported. The supported `set-logic` names are input markers; the profile
 checks the actual sort and operator fragment.
