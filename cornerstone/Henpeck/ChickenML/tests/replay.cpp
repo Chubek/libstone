@@ -7,6 +7,12 @@
 namespace chicken = Henpeck::ChickenML;
 namespace proof = Firestone::proof;
 
+static void rejects(proof::Status expected, const std::function<void()>& test) {
+    try { test(); }
+    catch (const proof::Error& e) { assert(e.status() == expected); return; }
+    assert(false && "input should have been rejected");
+}
+
 int main(int argc,char** argv){
     const proof::Theory theory;
     auto p=proof::Term::free("p",proof::Type::boolean());
@@ -36,14 +42,76 @@ int main(int argc,char** argv){
     assert(!chicken::replay(theory,bad,prefix+"assumption\n"));
     assert(!chicken::replay(theory,goal,prefix+"noop\n"));
     assert(chicken::replay(theory,goal,prefix+"first\nthenAll\nintro\nleft\nauto\n"));
+    assert(!chicken::replay(theory,goal,prefix+"first\nnoop\nauto\n"));
     assert(chicken::replay(theory,goal,prefix+"thenAll\nrepeat 1\nintro\nthenAll\nsplit\nassumption\n"));
-    assert(chicken::replay(theory,proof::Judgment{{},proof::equal(p,p)},prefix+"refl\n"));
+    const proof::Judgment reflexive{{},proof::equal(p,p)};
+    proof::Limits one_node;
+    one_node.nodes = 1;
+    assert(chicken::replay(theory, reflexive, prefix+"refl\n", {}, one_node));
+    assert(chicken::replay(theory, {{p},p}, prefix+"assumption\n", {}, one_node));
+    const auto defined = theory.with_definition("yes", proof::Term::truth(true));
+    const auto alias = proof::Term::constant("yes", proof::Type::boolean());
+    const proof::Judgment converted{{p}, proof::equal(alias, proof::Term::truth(true))};
+    auto conversion = chicken::replay(defined, converted, prefix+"refl\n");
+    assert(conversion && conversion->nodes.front().rule == proof::Rule::Convert);
+    auto checked = proof::Kernel().check(defined, *conversion);
+    assert(checked && checked.theorem->judgment() == converted);
+    assert(!chicken::replay(theory, {{},proof::equal(p,q)}, prefix+"refl\n"));
+    rejects(proof::Status::Error, [&] { chicken::replay(theory, converted, prefix+"refl\n"); });
+
     assert(!chicken::replay(theory,bad,prefix+"finite\n"));
-    for(auto invalid:{"", "auto\n", "repeat 257\nauto\n", "repeat 01\nauto\n", "thenAll\nintro\n", "unknown\n", "auto\nnoop\n"}){
-        bool failed=false;try{chicken::replay(theory,goal,prefix+invalid);}catch(const proof::Error&){failed=true;}
-        // auto alone is a valid plan.
-        if(std::string(invalid)!="auto\n")assert(failed);
+    proof::Judgment finite{{},proof::Term::truth(true)};
+    for (int i = 0; i < 9; ++i) {
+        finite.assumptions.insert(proof::Term::free("a"+std::to_string(i), proof::Type::boolean()));
     }
+    assert(chicken::replay(theory, finite, prefix+"finite\n"));
+    proof::Limits few_assignments;
+    few_assignments.assignments = 1;
+    rejects(proof::Status::ResourceLimit, [&] {
+        chicken::replay(theory, finite, prefix+"first\nfinite\nauto\n", {}, few_assignments);
+    });
+    const proof::Policy constructive{{},false};
+    assert(!chicken::replay(theory, finite, prefix+"finite\n", constructive));
+    assert(chicken::replay(theory, finite, prefix+"first\nfinite\nauto\n", constructive));
+
+    for (const auto* invalid : {"", "auto", "repeat 257\nauto\n", "repeat 01\nauto\n", "repeat +1\nauto\n",
+                                "repeat 9999999999999999999999999999\nauto\n", "thenAll\nintro\n", "unknown\n",
+                                "auto\nnoop\n", "auto\r\n", "FSP1;"}) {
+        rejects(proof::Status::Error, [&] { chicken::decode_plan(prefix+invalid); });
+    }
+    rejects(proof::Status::Error, [&] { chicken::decode_plan("CHICKENML-PLAN/2\nauto\n"); });
+    rejects(proof::Status::ResourceLimit, [&] {
+        chicken::decode_plan(prefix + std::string(chicken::plan_bytes,'x'));
+    });
+    std::string deep;
+    for (std::size_t i = 0; i < chicken::plan_depth; ++i) deep += "repeat 0\n";
+    rejects(proof::Status::ResourceLimit, [&] { chicken::decode_plan(prefix+deep+"noop\n"); });
+    std::string wide = "noop\n";
+    for (int i = 0; i < 12; ++i) wide = "first\n"+wide+wide;
+    rejects(proof::Status::ResourceLimit, [&] { chicken::decode_plan(prefix+wide); });
+    rejects(proof::Status::ResourceLimit, [&] {
+        chicken::replay(theory, goal, prefix+"repeat 256\nrepeat 256\nnoop\n");
+    });
+    rejects(proof::Status::ResourceLimit, [&] { chicken::decode_plan(prefix+"first\nnoop\nnoop\n", one_node); });
+    proof::Limits shallow;
+    shallow.depth = 1;
+    rejects(proof::Status::ResourceLimit, [&] { chicken::decode_plan(prefix+"repeat 0\nnoop\n", shallow); });
+    proof::Limits no_steps;
+    no_steps.steps = 0;
+    rejects(proof::Status::ResourceLimit, [&] { chicken::decode_plan(prefix+"noop\n", no_steps); });
+
+    const auto encoded = chicken::encode_goal(goal);
+    proof::Limits goal_limit;
+    goal_limit.bytes = encoded.size();
+    assert(chicken::decode_goal(encoded, goal_limit) == goal);
+    assert(chicken::encode_goal(goal, goal_limit) == encoded);
+    --goal_limit.bytes;
+    rejects(proof::Status::ResourceLimit, [&] { chicken::decode_goal(encoded, goal_limit); });
+    rejects(proof::Status::ResourceLimit, [&] { chicken::encode_goal(goal, goal_limit); });
+    rejects(proof::Status::Error, [&] { chicken::decode_goal(encoded+"x"); });
+    rejects(proof::Status::ResourceLimit, [&] {
+        chicken::encode_snapshot({"imp", 0, std::string(chicken::snapshot_bytes, 'x')});
+    });
     // Forged/mutated target certificates are denied by independent LibProof.
     auto mutated=*cert;mutated.claim=bad;assert(!proof::Kernel().check(theory,mutated));
     std::cout<<"ChickenML replay tests passed\n";

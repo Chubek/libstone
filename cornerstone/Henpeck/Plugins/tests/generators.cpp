@@ -84,8 +84,10 @@ int main(int argc,char** argv){
         check(dsl.evaluate("Eq(Lit(123456789012345678901234567890),Lit(123456789012345678901234567890))").value==p::Integer(1),"bigints exact");
         check(dsl.evaluate("And(Not(False()),NaturalEq(S(N(12)),N(13)))").value==p::Integer(1),"mixed sorts");
         check(dsl.evaluate("BoolValue(false)").value==p::Integer(0),"bool literal");
-        for(const auto* input:{"", "True", "True() trailing","Eq(True(),Lit(1))","Eq(Lit(-0),Lit(0))","Eq(Lit(01),Lit(1))","NaturalEq(N(-1),N(1))","BoolValue(1)","Not(True(),False())","Unknown()","Eq(Add(Lit(1)),Lit(1))"})
+        for(const auto* input:{"", "True", "True() trailing","Eq(True(),Lit(1))","Eq(Lit(-0),Lit(0))","Eq(Lit(01),Lit(1))","NaturalEq(N(-1),N(1))","BoolValue(1)","Not(True(),False())","Unknown()","Eq(Add(Lit(1)),Lit(1))"}){
             rejects([&]{(void)dsl.evaluate(input);});
+            rejects([&]{(void)dsl.canonicalize(input);});
+        }
         auto bad=law;bad.goal={{},p::Term::truth(false)};
         rejects([&]{(void)dsl.generate({bad});});
         bad=law;bad.proof.nodes[0].terms[1]=p::Term::number(p::Integer(5));
@@ -101,9 +103,10 @@ int main(int argc,char** argv){
         wrong=language();wrong.sorts.push_back({"voidsort",p::Type::integer()});
         wrong.constructors.push_back({"Loop","voidsort",{{"x","voidsort"}},x});
         rejects([&]{hp::CompiledLanguage bad_model(wrong);});
-        auto tiny=p::Limits{};tiny.depth=10;
+        auto tiny=p::Limits{};tiny.depth=10;tiny.bits=8;
         hp::CompiledLanguage bounded(language(),p::Theory{},tiny);hp::DSLGen small(bounded);
         rejects([&]{(void)small.evaluate("Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(True()))))))))))");});
+        write(fs::path(argv[1])/"bounded",small.generate());
         // Exact theory mismatch, including unrelated changes, cannot be
         // papered over by a theorem name or certificate's claimed status.
         hp::CompiledLanguage changed(language(),p::Theory{}.with_sort("different"));
@@ -113,15 +116,15 @@ int main(int argc,char** argv){
         p::Judgment ax_goal{{},p::Term::truth(true)};
         hp::Law ax{"axiom_law",ax_goal,p::certificate(axiomatic.theory(),{{p::Rule::Axiom,{},{},"A.x_$"}},0,ax_goal)};
         rejects([&]{(void)axiomatic.check(ax);});
-        p::Policy policy;policy.allowed_axioms.insert("A.x_$");
+        p::Policy policy;policy.allowed_axioms={"A.x_$","permitted_but_unused"};policy.allow_classical=false;
         check(axiomatic.check(ax,policy).status()==p::Status::AxiomDependent,"axiom provenance");
         auto ax_tex=hp::QuoinTeX(axiomatic.theory()).generate({ax},policy);
         check(ax_tex.at("proof.tex").find("AXIOM\\_DEPENDENT")!=std::string::npos,"axiom status exported");
-        check(ax_tex.at("proof.tex").find("A.x\\_\\$")!=std::string::npos,"escaped axiom name");
+        check(ax_tex.at("proof.tex").find("Axiom dependencies: A.x\\_\\$")!=std::string::npos,"escaped axiom dependency");
         write(fs::path(argv[1])/"dsl",dsl.generate({law}));
         write(fs::path(argv[1])/"cc",cc.generate({law}));
         write(fs::path(argv[1])/"tex",tex.generate({law}));
-        write(fs::path(argv[1])/"axiom",ax_tex);
+        write(fs::path(argv[1])/"axiom",registry.generate("QuoinTeX",axiomatic,{ax},policy));
         auto witness=p::dtt::Checker().check(p::dtt::zero(),p::dtt::nat());
         check(bool(witness),"DTT witness");
         write(fs::path(argv[1])/"constructive",hp::constructive_document("zero_witness",*witness.checked));

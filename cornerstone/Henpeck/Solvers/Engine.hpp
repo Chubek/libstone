@@ -34,16 +34,26 @@ public:
         Result out;bool limited=false;
         try{fp::Budget b(l);t.validate(j,b);}catch(const fp::Error& e){out.status=e.status();out.attempts.push_back({"validation",e.status(),e.what()});return out;}
         // Divide the search budget across providers and countermodel fallback.
-        // A provider cannot obtain theorem authority by exceeding its budget.
+        // The kernel independently checks every candidate under the caller's limits.
         auto each=l;each.steps=l.steps/(providers_.size()+1);
         for(const auto& provider:providers_) {
             try {
                 auto c=provider.second(t,j,p,each);
-                if(c&&c->claim==j){auto checked=fp::Kernel().check(t,*c,p,l);if(checked){
-                    out.status=checked.theorem->status();out.theorem=checked.theorem;out.certificate=std::move(c);
+                if(!c){
+                    out.attempts.push_back({provider.first,fp::Status::Unknown,"no proof"});
+                    continue;
+                }
+                if(c->claim!=j){
+                    out.attempts.push_back({provider.first,fp::Status::Error,"candidate judgment mismatch"});
+                    continue;
+                }
+                auto checked=fp::Kernel().check(t,*c,p,l);
+                if(checked){
+                    out.status=checked.theorem->status();out.theorem=std::move(checked.theorem);out.certificate=std::move(c);
                     out.attempts.push_back({provider.first,out.status,"independently replayed"});return out;
-                }}
-                out.attempts.push_back({provider.first,fp::Status::Unknown,c?"candidate rejected":"no proof"});
+                }
+                limited|=checked.diagnostic.status==fp::Status::ResourceLimit;
+                out.attempts.push_back({provider.first,checked.diagnostic.status,checked.diagnostic.message});
             }catch(const fp::Error& e){limited|=e.status()==fp::Status::ResourceLimit;out.attempts.push_back({provider.first,e.status(),e.what()});}
             catch(const std::exception& e){out.attempts.push_back({provider.first,fp::Status::Error,e.what()});}
         }

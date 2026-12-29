@@ -3,6 +3,10 @@
 
 This module interprets the profile's actual AST. Unsupported SML constructs are
 rejected, never passed to a native compiler or another parser.
+
+Presentation filters use Python Unicode strings: String.size and
+String.substring count Unicode code points, while the host input limit is in
+UTF-8 bytes.
 """
 from __future__ import annotations
 
@@ -24,6 +28,9 @@ MAX_VALUE = 1000000
 MAX_INT = (1 << 63) - 1
 MIN_INT = -(1 << 63)
 PROFILE = Path(__file__).resolve().parents[2] / "Shiba30/languages/standardml/parser.sh"
+PLAN_ATOMS = ("auto", "intro", "introForall", "split", "left", "right", "assumption",
+              "refl", "finite", "bvDecide", "linarith", "noop")
+PLAN_ARITY = dict.fromkeys(PLAN_ATOMS, 0) | {"thenAll": 2, "first": 2, "repeat": 1}
 
 
 class Error(Exception):
@@ -56,6 +63,7 @@ class Node:
 
 def decode_tree(data: bytes, source: bytes) -> Node:
     """Decode the profile's canonical postorder AST and CST, with exact spans."""
+    require(len(source) <= MAX_SOURCE, "ChickenML source byte limit")
     require(len(data) <= MAX_TREE, "Shiba30 tree byte limit")
     lines = iter(data.splitlines())
     require(next(lines, None) == b"SHIBA30-TREE/1", "Shiba30 tree version mismatch")
@@ -69,6 +77,14 @@ def decode_tree(data: bytes, source: bytes) -> Node:
             raise Error("malformed frontend diagnostic") from exc
         require(0 <= offset <= len(source) and next(lines, None) is None, "invalid frontend diagnostic")
         raise Error(f"Shiba30 syntax error at byte {offset}: {diagnostic}")
+
+    try:
+        source.decode("utf-8")
+    except UnicodeError as exc:
+        raise Error("invalid UTF-8 frontend source") from exc
+
+    def boundary(offset):
+        return offset == len(source) or (source[offset] & 0xC0) != 0x80
 
     def section(marker):
         require(marker in (b"AST", b"CST"), "missing Shiba30 tree section")
@@ -86,8 +102,8 @@ def decode_tree(data: bytes, source: bytes) -> Node:
             try:
                 kind = fields[1].decode("ascii")
                 begin, end = int(fields[2]), int(fields[3])
-                require(0 <= begin <= end <= len(source) and len(kind) <= 64, "invalid frontend span")
-                text = source[begin:end].decode("utf-8")
+                require(0 <= begin <= end <= len(source) and 0 < len(kind) <= 64
+                        and boundary(begin) and boundary(end), "invalid frontend span")
                 require(fields[4] == b"-" or bytes.fromhex(fields[4].decode()) == source[begin:end],
                         "frontend source slice mismatch")
                 ids = [] if fields[5] == b"-" else [int(i) for i in fields[5].split(b",")]
@@ -100,7 +116,8 @@ def decode_tree(data: bytes, source: bytes) -> Node:
                 depth = 1 + max((depths[i] for i in ids), default=0)
                 require(depth <= MAX_DEPTH, "Shiba30 tree depth limit")
                 # Avoid copying overlapping full source text for every node.
-                nodes.append(Node(kind, begin, end, text if not ids else "", tuple(nodes[i] for i in ids)))
+                text = "" if ids else source[begin:end].decode("utf-8")
+                nodes.append(Node(kind, begin, end, text, tuple(nodes[i] for i in ids)))
                 parents.append(0); depths.append(depth)
             except (ValueError, UnicodeError) as exc:
                 raise Error("invalid Shiba30 wire encoding") from exc
@@ -164,10 +181,18 @@ def literal(n):
             require(i < len(text), "truncated string escape")
             ch = text[i]; i += 1
             if ch in escapes: out.append(escapes[ch])
-            elif ch.isdigit():
+            elif "0" <= ch <= "9":
                 digits = ch + text[i:i+2]; i += 2
-                require(len(digits) == 3 and digits.isdigit() and int(digits) <= 255, "invalid SML decimal escape")
+                require(len(digits) == 3 and digits.isascii() and digits.isdigit() and int(digits) <= 255,
+                        "invalid SML decimal escape")
                 out.append(chr(int(digits)))
+            elif ch == "u":
+                digits = text[i:i+4]; i += 4
+                require(len(digits) == 4 and all(c in "0123456789abcdefABCDEF" for c in digits),
+                        "invalid SML Unicode escape")
+                point = int(digits, 16)
+                require(not 0xD800 <= point <= 0xDFFF, "SML Unicode escape is a surrogate")
+                out.append(chr(point))
             elif ch == "^":
                 require(i < len(text) and "@" <= text[i] <= "_", "invalid SML control escape")
                 out.append(chr(ord(text[i])-64)); i += 1
@@ -306,6 +331,7 @@ def lower(source, root):
                 require(c.kind == "fvalbind" and bool(c.children), "unsupported fun declaration")
                 name = c.children[0].children[0].text
                 require(name and name not in INFIX, "infix fun declarations unsupported")
+                require(name not in ("true", "false", "nil"), "cannot rebind a constructor")
                 clauses = []
                 for clause in c.children:
                     fields = clause.children
@@ -321,7 +347,10 @@ def lower(source, root):
                 functions.append((name, arity, tuple(clauses)))
             return ("funs", tuple(functions))
         raise Error(f"unsupported ChickenML declaration {k} at byte {n.begin}")
-    return tuple(map(decl, root.children))
+    try:
+        return tuple(map(decl, root.children))
+    except (IndexError, ValueError) as exc:
+        raise Error("malformed Shiba30 syntax node") from exc
 
 # Hindley-Milner inference for the pure subset, with equality-type constraints.
 # Types are immutable terms or variable IDs. Generalization is safe in this
@@ -372,13 +401,14 @@ class Infer:
     def unify(self, a, b, depth=0):
         self.budget.tick(depth=depth)
         a, b = self.prune(a), self.prune(b)
-        if a == b: return
+        if a is b or (isinstance(a, int) and a == b): return
         if isinstance(a, int):
             require(a not in self.free(b), "infinite ML type")
             if a in self.eq: self.equality(b)
             self.sub[a] = b; return
         if isinstance(b, int): self.unify(b, a, depth+1); return
-        require(a[0] == b[0] and len(a) == len(b), f"ML type mismatch: {self.show(a)} vs {self.show(b)}")
+        if a[0] != b[0] or len(a) != len(b):
+            raise Error(f"ML type mismatch: {self.show(a)} vs {self.show(b)}")
         for x, y in zip(a[1:], b[1:]): self.unify(x, y, depth+1)
 
     def instantiate(self, scheme):
@@ -456,7 +486,7 @@ class Infer:
             return listof(t)
         if k == "sequence":
             require(bool(e[1]), "empty expression sequence")
-            for c in e[1][:-1]: self.unify(self.expr(c, env, depth+1), UNIT)
+            for c in e[1][:-1]: self.expr(c, env, depth+1)
             return self.expr(e[1][-1], env, depth+1)
         if k == "if":
             self.unify(self.expr(e[1], env, depth+1), BOOL)
@@ -505,6 +535,33 @@ class Goal:
     text: str
 
 
+def bounded_utf8(text, limit, label):
+    require(type(text) is str, f"invalid {label}")
+    require(len(text) <= limit, f"{label} byte limit")
+    try:
+        size = len(text.encode("utf-8"))
+    except UnicodeError as exc:
+        raise Error(f"invalid UTF-8 {label}") from exc
+    require(size <= limit, f"{label} byte limit")
+
+
+def decode_goal_snapshot(data: bytes) -> Goal:
+    """Read the bounded CHICKENML-GOAL/1 message emitted by native hosts."""
+    require(len(data) <= MAX_SOURCE, "goal snapshot byte limit")
+    fields = data.split(b"\n", 3)
+    require(len(fields) == 4 and fields[0] == b"CHICKENML-GOAL/1", "native goal protocol mismatch")
+    _, kind, count, text = fields
+    require(bool(kind) and all(0x20 <= ch <= 0x7e for ch in kind), "invalid goal kind")
+    require(0 < len(count) <= 19 and count.isdigit() and (len(count) == 1 or count[0] != ord("0")),
+            "invalid assumption count")
+    assumptions = int(count)
+    require(assumptions <= MAX_INT, "invalid assumption count")
+    try:
+        return Goal(kind.decode("ascii"), assumptions, text.decode("utf-8"))
+    except UnicodeError as exc:
+        raise Error("invalid UTF-8 goal snapshot") from exc
+
+
 @dc.dataclass(frozen=True)
 class ListValue:
     items: tuple
@@ -531,7 +588,7 @@ class Runtime:
         k = p[0]
         if k == "wild": return True
         if k == "bind": out[p[1]] = v; return True
-        if k == "lit": return type(p[1]) is type(v) and p[1] == v
+        if k == "lit": return structural_equal(p[1], v, self.budget, depth)
         if k == "unit": return v == ()
         if k == "annot": return self.match(p[1], v, out, depth+1)
         if k == "as": return self.match(p[1], v, out, depth+1) and self.match(p[2], v, out, depth+1)
@@ -591,8 +648,32 @@ class Runtime:
         return env
 
 
-def checked_string(x, budget):
-    require(len(x) <= MAX_VALUE, "string resource limit"); budget.tick(len(x)); return x
+def join_strings(parts, separator, budget):
+    # Charge for each part even if it is empty, and for all output characters
+    # before allocating the result.
+    budget.tick(len(parts))
+    size = sum(map(len, parts)) + len(separator) * max(0, len(parts) - 1)
+    require(size <= MAX_VALUE, "string resource limit")
+    budget.tick(size)
+    return separator.join(parts)
+
+
+def substring(args, budget):
+    text, start, size = args
+    require(0 <= start <= len(text) and 0 <= size <= len(text) - start,
+            "String.substring index or length out of range")
+    budget.tick(size)
+    return text[start:start + size]
+
+
+def string_predicate(name, test):
+    # Basis predicates are curried: the first argument is the pattern.
+    def prepare(pattern, budget):
+        def matches(text, budget):
+            budget.tick(len(pattern) + (len(text) if name == "isSubstring" else 0))
+            return test(text, pattern)
+        return Builtin(matches)
+    return prepare
 
 
 def structural_equal(x, y, budget, depth=0):
@@ -600,7 +681,9 @@ def structural_equal(x, y, budget, depth=0):
     if type(x) is not type(y): return False
     if isinstance(x, ListValue): return structural_equal(x.items, y.items, budget, depth+1)
     if isinstance(x, tuple): return len(x) == len(y) and all(structural_equal(a, b, budget, depth+1) for a,b in zip(x,y))
-    if isinstance(x, str): budget.tick(min(len(x), len(y)))
+    if isinstance(x, str):
+        if len(x) != len(y): return False
+        budget.tick(len(x))
     return x == y
 
 
@@ -621,16 +704,23 @@ def basis(infer):
     t = infer.fresh(eq=True)
     binary("=", t,t,BOOL,structural_equal,(t,)); binary("<>",t,t,BOOL,lambda a,b,budget:not structural_equal(a,b,budget),(t,))
     unary("not", BOOL, BOOL, lambda x,budget:not x); unary("~", INT, INT, lambda x,budget:integer(-x))
-    binary("^", STR, STR, STR, lambda a,b,budget:checked_string(a+b,budget))
+    binary("^", STR, STR, STR, lambda a,b,budget:join_strings((a,b),"",budget))
     unary("Int.toString", INT, STR, lambda x,budget:str(x).replace("-","~"))
     unary("String.size", STR, INT, lambda x,budget:len(x))
+    unary("String.substring", ("tuple", STR, INT, INT), STR, substring)
+    unary("String.concat", listof(STR), STR, lambda xs,budget:join_strings(xs.items,"",budget))
+    unary("String.concatWith", STR, fn(listof(STR), STR),
+          lambda sep,budget:Builtin(lambda xs,budget:join_strings(xs.items,sep,budget)))
+    for name, test in (("isPrefix", str.startswith), ("isSuffix", str.endswith),
+                       ("isSubstring", str.__contains__)):
+        unary("String." + name, STR, fn(STR, BOOL), string_predicate(name, test))
     t = infer.fresh(); entry("nil", listof(t), ListValue(()), (t,))
     def cons(a,b,budget): budget.tick(len(b.items)+1); return ListValue((a,)+b.items)
     def append(a,b,budget): budget.tick(len(a.items)+len(b.items)); return ListValue(a.items+b.items)
     binary("::", t,listof(t),listof(t),cons,(t,)); binary("@",listof(t),listof(t),listof(t),append,(t,))
     unary("List.length",listof(t),INT,lambda x,budget:len(x.items),(t,))
     unary("List.null",listof(t),BOOL,lambda x,budget:not x.items,(t,))
-    for name in ("auto", "intro", "introForall", "split", "left", "right", "assumption", "refl", "finite", "bvDecide", "linarith", "noop"):
+    for name in PLAN_ATOMS:
         entry("Henpeck." + name, TACTIC, Plan(name))
     binary("Henpeck.thenAll",TACTIC,TACTIC,TACTIC,lambda a,b,budget:Plan("thenAll", (a,b)))
     binary("Henpeck.first",TACTIC,TACTIC,TACTIC,lambda a,b,budget:Plan("first", (a,b)))
@@ -645,16 +735,28 @@ def basis(infer):
 def plan_wire(plan):
     lines = ["CHICKENML-PLAN/1"]
     budget = Budget(4096)
-    def walk(p, depth=0):
+    def walk(p, depth):
         budget.tick(depth=depth)
-        require(isinstance(p, Plan), "expected tactic plan")
+        require(isinstance(p, Plan) and type(p.op) is str and p.op in PLAN_ARITY, "invalid tactic opcode")
+        require(isinstance(p.children, tuple) and len(p.children) == PLAN_ARITY[p.op], "invalid tactic arity")
+        require(type(p.count) is int and (0 <= p.count <= 256 if p.op == "repeat" else p.count == 0),
+                "invalid tactic repeat count")
         lines.append(p.op + (f" {p.count}" if p.op == "repeat" else ""))
         for child in p.children: walk(child, depth+1)
-    walk(plan)
+    walk(plan, 1)
     return "\n".join(lines) + "\n"
 
 
 def run(source: bytes, parser: Path = PROFILE, *, goal: Goal | None = None, filter_text: str | None = None, entry="main", fuel=MAX_FUEL):
+    require(goal is None or filter_text is None, "goal and filter modes are exclusive")
+    if goal is not None:
+        require(isinstance(goal, Goal) and type(goal.assumptions) is int and 0 <= goal.assumptions <= MAX_INT,
+                "invalid goal snapshot")
+        bounded_utf8(goal.kind, MAX_SOURCE, "goal kind")
+        bounded_utf8(goal.text, MAX_SOURCE, "goal text")
+    if filter_text is not None:
+        bounded_utf8(filter_text, MAX_SOURCE, "filter text")
+    runtime = Runtime(Budget(fuel))
     ast = frontend(source, parser)
     declarations = lower(source, ast)
     infer = Infer()
@@ -667,16 +769,15 @@ def run(source: bytes, parser: Path = PROFILE, *, goal: Goal | None = None, filt
         # or a function from an immutable snapshot of the original goal.
         t = infer.prune(ty)
         if t != TACTIC: infer.unify(t, fn(GOAL, TACTIC))
-    require(goal is None or filter_text is None, "goal and filter modes are exclusive")
     if filter_text is not None:
-        require(len(filter_text) <= MAX_SOURCE, "filter text limit")
         infer.unify(ty, fn(STR, STR))
-    runtime = Runtime(Budget(fuel))
     env = runtime.declarations(declarations, values)
     value = env[entry]
     if goal is not None and not isinstance(value, Plan): value = runtime.apply(value, goal)
     if goal is not None: require(isinstance(value, Plan), "entry did not return tactic")
-    if filter_text is not None: value = runtime.apply(value, filter_text)
+    if filter_text is not None:
+        value = runtime.apply(value, filter_text)
+        require(type(value) is str and len(value) <= MAX_VALUE, "invalid filter result")
     return value, infer.show(ty)
 
 
@@ -734,12 +835,7 @@ def prove(source: bytes, theory: Path, goal_file: Path, replay: Path,
             snapshot.write_bytes(content)
             snapshots.append(snapshot)
         theory, goal_file = snapshots
-        fields = command("describe", b"", MAX_SOURCE).split(b"\n", 3)
-        require(len(fields)==4 and fields[0]==b"CHICKENML-GOAL/1", "native goal protocol mismatch")
-        try:
-            goal = Goal(fields[1].decode("ascii"), int(fields[2]), fields[3].decode("utf-8"))
-        except (ValueError, UnicodeError) as exc:
-            raise Error("invalid native goal snapshot") from exc
+        goal = decode_goal_snapshot(command("describe", b"", MAX_SOURCE))
         plan, _ = run(source, parser, goal=goal, entry=entry, fuel=fuel)
         cert = command("prove", plan_wire(plan).encode("ascii"), MAX_TREE)
         require(cert.startswith(b"FSP1;"), "native proof protocol mismatch")
@@ -765,7 +861,6 @@ def main():
     p.add_argument("--goal-text", default="")
     args = p.parse_args()
     try:
-        require(0 <= args.goal_assumptions <= MAX_INT and len(args.goal_text) <= MAX_SOURCE, "invalid goal snapshot")
         with args.source.open("rb") as f: source = f.read(MAX_SOURCE+1)
         if args.prove:
             require(args.theory is not None and args.goal_file is not None, "--prove requires --theory and --goal-file")
@@ -780,11 +875,7 @@ def main():
             return 0
         if args.snapshot_stdin:
             incoming = sys.stdin.buffer.read(MAX_SOURCE+1)
-            require(len(incoming)<=MAX_SOURCE, "goal snapshot byte limit")
-            fields=incoming.split(b"\n",3)
-            require(len(fields)==4 and fields[0]==b"CHICKENML-GOAL/1", "native goal protocol mismatch")
-            count=int(fields[2]); require(0<=count<=MAX_INT,"invalid assumption count")
-            goal=Goal(fields[1].decode("ascii"),count,fields[3].decode("utf-8"))
+            goal = decode_goal_snapshot(incoming)
             plan,_ = run(source,args.parser,goal=goal,entry=args.entry,fuel=args.fuel)
             sys.stdout.buffer.write(plan_wire(plan).encode("ascii"))
             return 0

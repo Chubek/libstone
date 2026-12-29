@@ -9,9 +9,11 @@ static std::string read_bounded(std::istream &input, std::size_t limit) {
     std::string result;
     char buffer[8192];
     while(input){
-        input.read(buffer,sizeof buffer);
+        const auto remaining = limit - result.size();
+        const auto read_size = std::min(remaining, sizeof buffer - 1) + 1;
+        input.read(buffer, static_cast<std::streamsize>(read_size));
         const auto n=static_cast<std::size_t>(input.gcount());
-        proof::bounded(n<=limit-result.size(),"input exceeds ChickenML replay limit");
+        proof::bounded(n<=remaining,"input exceeds ChickenML replay limit");
         result.append(buffer,n);
     }
     proof::require(input.eof()&&!input.bad(),"input read failed");
@@ -33,18 +35,20 @@ int main(int argc,char** argv) {
         proof::Limits limits;
         const auto theory=proof::deserialize_theory(read_file(argv[2],limits.bytes),limits);
         const auto goal=chicken::decode_goal(read_file(argv[3],limits.bytes),limits);
-        proof::Budget budget(limits);
-        theory.validate(goal,budget);
         if(std::string_view(argv[1])=="describe"){
-            auto snap=chicken::snapshot(goal);
-            std::cout<<"CHICKENML-GOAL/1\n"<<snap.kind<<'\n'<<snap.assumptions<<'\n'<<snap.text;
+            proof::Budget budget(limits);
+            theory.validate(goal,budget);
+            std::cout << chicken::encode_snapshot(chicken::snapshot(goal, limits));
         }else{
             // Default axiom policy: explicit non-foundational axioms are denied.
             auto result=chicken::replay(theory,goal,read_bounded(std::cin,chicken::plan_bytes),{},limits);
             if(!result){std::cerr<<"ChickenML plan failed or left goals open\n";return 1;}
             std::cout<<proof::serialize(*result,limits);
         }
-        if(!std::cout)throw proof::Error("output write failed");
+        if(!std::cout.flush())throw proof::Error("output write failed");
         return 0;
+    } catch (const proof::Error& e){
+        std::cerr << "chicken-replay: " << proof::status_name(e.status()) << ": " << e.what() << '\n';
+        return 1;
     } catch (const std::exception& e){std::cerr<<"chicken-replay: "<<e.what()<<'\n';return 1;}
 }

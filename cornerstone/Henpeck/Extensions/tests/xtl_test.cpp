@@ -16,6 +16,9 @@ int main() {
     auto checked = r.prove("xtl.prover", t, goal);
     if (!checked) std::cerr << checked.check.diagnostic.message << '\n';
     CHECK(checked && checked.check.theorem->judgment() == goal);
+    xtl_adapter::add_trusted_script(r, "xtl.failed", HENPECK_PLUGIN_PROVER,
+                                   "return -code error [henpeck_prove auto]");
+    CHECK(r.prove("xtl.failed", t, goal).check.diagnostic.status == fp::Status::Error);
     xtl_adapter::add_trusted_script(r, "xtl.filter", HENPECK_PLUGIN_FILTER, "string toupper [henpeck_presentation]");
     auto filtered = r.filter("xtl.filter", {*checked.check.theorem, "test"});
     CHECK(filtered && filtered.presentation->text == "TEST" && filtered.presentation->theorem.judgment() == goal);
@@ -28,5 +31,8 @@ int main() {
     xtl_adapter::Options bounded; bounded.max_tactic_calls = 1;
     xtl_adapter::add_trusted_script(r, "xtl.calls", HENPECK_PLUGIN_PROVER, "henpeck_prove auto; henpeck_prove auto", bounded);
     CHECK(r.prove("xtl.calls", t, goal).check.diagnostic.status == fp::Status::ResourceLimit);
+    xtl_adapter::add_trusted_script(r, "xtl.caught", HENPECK_PLUGIN_PROVER,
+        "set candidate [henpeck_prove auto]; catch {henpeck_prove auto}; return $candidate", bounded);
+    CHECK(r.prove("xtl.caught", t, goal).check.diagnostic.status == fp::Status::ResourceLimit);
     std::cout << "Xtl executable Henpeck command tests\n";
 }

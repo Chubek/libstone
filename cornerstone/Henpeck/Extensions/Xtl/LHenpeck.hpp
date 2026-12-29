@@ -1,6 +1,7 @@
 #pragma once
 #include "../../SDK/Plugin.hpp"
 #include <xtl.h>
+#include <tcl.h>
 #include <climits>
 #include <array>
 
@@ -72,13 +73,15 @@ inline Handler trusted_script(std::string source, Options options = {}) {
         fp::require(bool(interp), "Xtl interpreter construction failed");
         for (auto& binding : bindings)
             fp::require(Xtl_CreateObjCommand(interp.get(), binding.name, detail::query, &binding, nullptr) == XTL_OK, "cannot bind Xtl henpeck command");
-        int status = Xtl_EvalEx(interp.get(), source.data(), static_cast<int>(source.size()), 0);
+        // The compatibility entry point resolves top-level return options.
+        // Raw XTL_RETURN would also cover e.g. `return -code error`.
+        int status = Tcl_EvalEx(interp.get(), source.data(), static_cast<Tcl_Size>(source.size()), 0);
         fp::bounded(!context.exhausted, "Xtl tactic or allocation resource limit");
         int len = 0;
         const char* raw = Xtl_GetStringFromObj(Xtl_GetObjResult(interp.get()), &len);
         fp::require(raw && len >= 0, "invalid Xtl script result");
-        if (status != XTL_OK && status != XTL_RETURN) throw fp::Error(std::string(raw, static_cast<std::size_t>(len)));
         fp::bounded(static_cast<std::size_t>(len) <= r.limits.bytes, "Xtl extension output limit");
+        if (status != TCL_OK) throw fp::Error(std::string(raw, static_cast<std::size_t>(len)));
         if (r.role == Role::Prover && len == 0) return {};
         return std::string(raw, static_cast<std::size_t>(len));
     };

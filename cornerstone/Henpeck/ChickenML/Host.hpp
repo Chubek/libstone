@@ -55,7 +55,7 @@ inline std::string run(const Module& m,std::string flag,std::string_view input,s
     proof::require(!m.runtime.empty()&&!m.parser.empty()&&!m.source.empty()&&!m.interpreter.empty(),"missing ChickenML host path");
     proof::bounded(m.timeout_ms>0&&m.timeout_ms<=60000,"ChickenML timeout limit");
     proof::bounded(m.fuel>0&&m.fuel<=200000,"ChickenML fuel limit");
-    proof::bounded(input.size()<=262144,"ChickenML process input limit");
+    proof::bounded(input.size()<=snapshot_bytes,"ChickenML process input limit");
     std::vector<std::string> args{m.interpreter,m.runtime,"--parser",m.parser,flag,"--entry",m.entry,
         "--fuel",std::to_string(m.fuel),"--",m.source};
     std::vector<char*> argv;
@@ -66,8 +66,9 @@ inline std::string run(const Module& m,std::string flag,std::string_view input,s
     struct CloseFile {void operator()(std::FILE* file)const{std::fclose(file);}};
     std::unique_ptr<std::FILE,CloseFile> request(std::tmpfile());
     proof::require(bool(request),"cannot create ChickenML request file");
-    proof::require(std::fwrite(input.data(),1,input.size(),request.get())==input.size()&&std::fflush(request.get())==0,"cannot write ChickenML request");
-    std::rewind(request.get());
+    proof::require((input.empty() || std::fwrite(input.data(),1,input.size(),request.get())==input.size()) &&
+                   std::fflush(request.get())==0,"cannot write ChickenML request");
+    proof::require(std::fseek(request.get(), 0, SEEK_SET) == 0, "cannot rewind ChickenML request");
     const auto request_fd=fileno(request.get());
     proof::require(request_fd>STDERR_FILENO&&fcntl(request_fd,F_SETFD,FD_CLOEXEC)==0,"cannot configure ChickenML request file");
     int fds[2];
@@ -93,8 +94,17 @@ inline std::string run(const Module& m,std::string flag,std::string_view input,s
     std::string out;
     bool eof=false;int status=0;
     while(true){
-        if(std::chrono::steady_clock::now()>=deadline)throw proof::Error("ChickenML host timeout",proof::Status::ResourceLimit);
+        const auto now = std::chrono::steady_clock::now();
+        proof::bounded(now < deadline, "ChickenML host timeout");
         if(!eof){
+            // Wait for either bytes or EOF. Re-poll after each successful
+            // read so a busy producer cannot defer the deadline check.
+            pollfd pfd{child.fd, POLLIN, 0};
+            const auto wait = std::chrono::ceil<std::chrono::milliseconds>(deadline - now).count();
+            const int ready = poll(&pfd, 1, static_cast<int>(wait));
+            if (ready < 0 && errno == EINTR) continue;
+            proof::require(ready >= 0, "ChickenML output poll failed");
+            if (ready == 0) continue;
             char buffer[4096];ssize_t n=read(child.fd,buffer,sizeof buffer);
             if(n>0){
                 proof::bounded(static_cast<std::size_t>(n)<=output_limit-out.size(),"ChickenML process output limit");
@@ -109,23 +119,22 @@ inline std::string run(const Module& m,std::string flag,std::string_view input,s
             if(waited==child.pid){child.reaped=true;break;}
             if(waited<0&&errno==ECHILD){child.reaped=true;throw proof::Error("ChickenML child was externally reaped");}
             if(waited<0&&errno!=EINTR)throw proof::Error("ChickenML wait failed");
+            // stdout may close before the interpreter exits.
+            (void)poll(nullptr, 0, 1);
         }
-        pollfd pfd{child.fd,POLLIN,0};
-        (void)poll(eof?nullptr:&pfd,eof?0:1,10);
     }
     proof::require(WIFEXITED(status)&&WEXITSTATUS(status)==0,"ChickenML interpreter failed");
     return out;
 }
-inline std::string plan(const Module& m,const GoalSnapshot& snap){
-    auto input="CHICKENML-GOAL/1\n"+snap.kind+"\n"+std::to_string(snap.assumptions)+"\n"+snap.text;
-    return run(m,"--snapshot-stdin",input,plan_bytes);
+inline std::string plan(const Module& m,const GoalSnapshot& snap,proof::Limits limits){
+    auto input = encode_snapshot(snap, std::min(snapshot_bytes, limits.bytes));
+    return run(m,"--snapshot-stdin",input,std::min(plan_bytes, limits.bytes));
 }
-inline std::string plan(const Module& m,const proof::Judgment& j){return plan(m,snapshot(j));}
 }
 inline proof::Tactic module_tactic(Module module){
     return [module=std::move(module)](const proof::Theory& t,const proof::Judgment& j,const proof::Policy& p,proof::Limits l){
         proof::Budget budget(l);t.validate(j,budget);
-        return replay(t,j,detail::plan(module,j),p,l);
+        return replay(t,j,detail::plan(module,snapshot(j,l),l),p,l);
     };
 }
 } // namespace Henpeck::ChickenML

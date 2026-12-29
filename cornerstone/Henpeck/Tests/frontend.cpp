@@ -1,4 +1,5 @@
 #include "Frontend/Frontend.hpp"
+#include "Frontend/Language.hpp"
 #include <iostream>
 #define CHECK(x) do { if(!(x)) { std::cerr << "failed " << #x << '\n'; return 1; } } while(false)
 int main(){
@@ -35,5 +36,86 @@ theory Logic : HOL {
     Workspace intuitionistic{Session(lp::Logic::IntuitionisticHOL)};
     intuitionistic.load("theory Constructive : IHOL { theorem id : forall x:Bool, x -> x proof { auto; } }");
     rejected=false;try{intuitionistic.load("theory Classical : IHOL { theorem em : forall x:Bool, x || !x proof { intro x; auto; } }");}catch(const std::exception&){rejected=true;}CHECK(rejected);
+
+    w.load(R"(
+theory Specialize : HOL {
+    import Other;
+    theorem keep : forall P:Bool, forall Q:Bool, P -> Q -> P
+        proof { intro P; intro Q; intro p; intro q; exact p; }
+    theorem partial : (forall Q:Bool, true -> Q -> true)
+        proof { exact keep with (true); }
+    theorem under_binder : forall n:Nat, (forall x:Nat, forall y:Nat, x=y -> y=x) ->
+            forall m:Nat, n=m -> m=n
+        proof { intro n; intro h; exact h with (n); }
+    theorem local : forall n:Nat, (forall x:Nat, forall y:Nat, x=y -> y=x) -> n=n
+        proof { intro n; intro h; apply h with (n,n); reflexivity; }
+    theorem function_refl : forall f:Nat -> Nat, forall n:Nat, f(n)=f(n)
+        proof { intro f; intro n; reflexivity; }
+    theorem at_zero : forall f:Nat -> Nat, f(0)=f(0)
+        proof { intro f; exact function_refl with (f,0); }
+    theorem ordered : true
+        proof { apply keep with (true,1=1); auto; reflexivity; }
+}
+)");
+    w.load(R"(
+theory ImportedSpecialization : HOL {
+    import Specialize;
+    sort Extra;
+    theorem from_import : true -> true proof { apply keep with (true,true); auto; }
+}
+)");
+    const auto& imported=w.session().proofs().at("from_import");
+    CHECK(imported.certificate.claim==imported.theorem.judgment());
+    CHECK(imported.certificate.claim.assumptions.empty());
+    CHECK(imported.theorem.dependencies().empty());
+    CHECK(imported.theorem.theory_identity()==w.session().theory().identity());
+    auto encoded=lp::serialize(imported.certificate);
+    auto replay=lp::check_serialized(w.session().theory(),encoded);
+    CHECK(replay && replay.theorem->judgment()==imported.certificate.claim);
+    CHECK(lp::serialize(lp::deserialize(encoded))==encoded);
+    auto tampered=imported.certificate;
+    auto specialization=std::find_if(tampered.nodes.begin(),tampered.nodes.end(),
+        [](const lp::ProofNode& node){return node.rule==lp::Rule::ForallElim;});
+    CHECK(specialization!=tampered.nodes.end());
+    specialization->terms[0]=lp::natural(0);
+    CHECK(!lp::Kernel().check(w.session().theory(),tampered));
+
+    intuitionistic.load(R"(
+theory ConstructiveSpecialization : IHOL {
+    import Constructive;
+    theorem specialized : true -> true proof { exact id with (true); }
+}
+)");
+    CHECK(intuitionistic.session().proofs().at("specialized").theorem.theory_identity()==
+          intuitionistic.session().theory().identity());
+
+    lp::Policy policy;
+    policy.allowed_axioms.insert("premise");
+    Workspace axiomatic{Session(lp::Logic::ClassicalHOL,policy)};
+    axiomatic.load(R"(
+theory AxiomaticSpecialization : HOL {
+    axiom premise : forall x:Bool, x;
+    theorem quantified : (forall x:Bool, x) proof { axiom premise; }
+    theorem concrete : false proof { exact quantified with (false); }
+}
+)");
+    const auto& dependent=axiomatic.session().proofs().at("concrete");
+    CHECK(dependent.theorem.status()==lp::Status::AxiomDependent);
+    CHECK(dependent.theorem.dependencies()==policy.allowed_axioms);
+    CHECK(lp::Kernel().check(axiomatic.session().theory(),dependent.certificate,policy));
+    CHECK(!lp::Kernel().check(axiomatic.session().theory(),dependent.certificate));
+
+    auto language=LanguageParser(R"(
+language E {
+    root exp;
+    sort exp:Int;
+    constructor L(x:Int):exp=x;
+    law refl : forall x:Int, x=x proof { intro x; reflexivity; }
+    law instance : eval_L(2)=eval_L(2) proof { exact refl with (eval_L(2)); }
+}
+)").parse();
+    CHECK(language.laws.size()==3);
+    CHECK(lp::Kernel().check(language.language.theory(),language.laws.back().proof));
+
     std::cout<<"frontend: checked declarations, scripts, rollback, diagnostics and foundations passed\n";
 }

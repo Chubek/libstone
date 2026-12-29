@@ -65,6 +65,22 @@ inline std::string q(std::string_view s) {
     }
     return out+'"';
 }
+inline std::string replay_metadata(const p::Theory& theory,const p::Policy& policy,std::size_t limit){
+    std::string out=std::string("\"foundation\":")+
+        q(theory.logic()==p::Logic::ClassicalHOL?"HOL.classical.1":"HOL.intuitionistic.1")+
+        ",\"policy\":{\"allow_classical\":"+(policy.allow_classical?"true":"false")+",\"allowed_axioms\":[";
+    bool first=true;
+    for(const auto& axiom:policy.allowed_axioms){
+        p::bounded(axiom.size()<=limit,"replay metadata byte limit");
+        if(!first)out+=",";
+        first=false;
+        out+=q(axiom);
+        p::bounded(out.size()<=limit,"replay metadata byte limit");
+    }
+    out+="]}";
+    p::bounded(out.size()<=limit,"replay metadata byte limit");
+    return out;
+}
 inline std::string constructor_symbol(const Language& l,const Constructor& c) {
     return l.name+".eval."+c.name;
 }
@@ -200,7 +216,7 @@ inline void bound_bundle(const Files& files,p::Limits limits){
 }
 inline Files evidence(const CompiledLanguage& spec,const std::vector<Law>& laws,p::Policy policy={}) {
     Files files{{"semantics.json",spec.manifest()},{"theory.fst",p::serialize_theory(spec.theory(),spec.limits())}};
-    std::string index="{\"version\":1,\"foundation\":"+q(spec.theory().logic()==p::Logic::ClassicalHOL?"HOL.classical.1":"HOL.intuitionistic.1")+
+    std::string index="{\"version\":1,"+replay_metadata(spec.theory(),policy,spec.limits().bytes)+
         ",\"guarantee\":\"attached laws independently replay; emitter correctness is not proved\",\"open_obligations\":[\"parser correspondence\",\"evaluator and translation refinement\",\"resource equivalence\"],\"laws\":[";
     bool first=true;
     std::set<std::string> names;

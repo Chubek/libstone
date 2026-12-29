@@ -1,0 +1,1872 @@
+From c0a1714772f47566e8d3529ca95e74919e882bd0 Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 14:53:42 +0200
+Subject: [PATCH 5/7] Henpeck: generate DSL, compiler frontend and TeX
+ artifacts from checked specifications
+
+---
+ cornerstone/Henpeck/CLI/Main.cpp              |  59 ++++-
+ cornerstone/Henpeck/Frontend/Language.hpp     |  99 ++++++++
+ cornerstone/Henpeck/Plugins/CCLog/CCLog.hpp   | 173 +++++++++++++
+ cornerstone/Henpeck/Plugins/DSLGen/DSLGen.hpp | 238 ++++++++++++++++++
+ .../Henpeck/Plugins/DSLGen/Synthesis.hpp      | 158 ++++++++++++
+ cornerstone/Henpeck/Plugins/Generators.hpp    |   7 +
+ cornerstone/Henpeck/Plugins/Language.hpp      | 230 +++++++++++++++++
+ .../Henpeck/Plugins/QuoinTeX/Constructive.hpp |  80 ++++++
+ .../Henpeck/Plugins/QuoinTeX/Extension.hpp    |  18 ++
+ .../Henpeck/Plugins/QuoinTeX/QuoinTeX.hpp     | 116 +++++++++
+ cornerstone/Henpeck/Plugins/README.md         | 129 ++++++++++
+ cornerstone/Henpeck/Plugins/Registry.hpp      |  60 +++++
+ .../Henpeck/Plugins/tests/artifacts.py        |  88 +++++++
+ .../Henpeck/Plugins/tests/generators.cpp      | 130 ++++++++++
+ .../Henpeck/Plugins/tests/model_test.cpp      |  67 +++++
+ .../Henpeck/Plugins/tests/quointex_test.cpp   |  19 ++
+ cornerstone/Henpeck/Stdlib/Arithmetic.hlang   |  10 +
+ cornerstone/Henpeck/Tests/language.cpp        |  14 ++
+ 18 files changed, 1692 insertions(+), 3 deletions(-)
+ create mode 100644 cornerstone/Henpeck/Frontend/Language.hpp
+ create mode 100644 cornerstone/Henpeck/Plugins/CCLog/CCLog.hpp
+ create mode 100644 cornerstone/Henpeck/Plugins/DSLGen/DSLGen.hpp
+ create mode 100644 cornerstone/Henpeck/Plugins/DSLGen/Synthesis.hpp
+ create mode 100644 cornerstone/Henpeck/Plugins/Generators.hpp
+ create mode 100644 cornerstone/Henpeck/Plugins/Language.hpp
+ create mode 100644 cornerstone/Henpeck/Plugins/QuoinTeX/Constructive.hpp
+ create mode 100644 cornerstone/Henpeck/Plugins/QuoinTeX/Extension.hpp
+ create mode 100644 cornerstone/Henpeck/Plugins/QuoinTeX/QuoinTeX.hpp
+ create mode 100644 cornerstone/Henpeck/Plugins/README.md
+ create mode 100644 cornerstone/Henpeck/Plugins/Registry.hpp
+ create mode 100644 cornerstone/Henpeck/Plugins/tests/artifacts.py
+ create mode 100644 cornerstone/Henpeck/Plugins/tests/generators.cpp
+ create mode 100644 cornerstone/Henpeck/Plugins/tests/model_test.cpp
+ create mode 100644 cornerstone/Henpeck/Plugins/tests/quointex_test.cpp
+ create mode 100644 cornerstone/Henpeck/Stdlib/Arithmetic.hlang
+ create mode 100644 cornerstone/Henpeck/Tests/language.cpp
+
+diff --git a/cornerstone/Henpeck/CLI/Main.cpp b/cornerstone/Henpeck/CLI/Main.cpp
+index 0681f8c6..38892553 100644
+--- a/cornerstone/Henpeck/CLI/Main.cpp
++++ b/cornerstone/Henpeck/CLI/Main.cpp
+@@ -1,5 +1,7 @@
+ #include "Frontend/Frontend.hpp"
+ #include "Frontend/Dependent.hpp"
++#include "Frontend/Language.hpp"
++#include "Plugins/QuoinTeX/Constructive.hpp"
+ #include "Extraction/Extract.hpp"
+ #include <fstream>
+ #include <filesystem>
+@@ -32,7 +34,11 @@ void help(){
+                  "henpeck replay [--no-classical] [--allow-axiom NAME] THEORY.fst PROOF.fsp\n"
+                  "henpeck dependent [--out NEW-DIRECTORY] FILE.hdt\n"
+                  "henpeck dtt PROOF.fsd|PROOF.fhi\n"
+-                 "henpeck witness PROOF.fsd|PROOF.fhi\n";
++                 "henpeck witness PROOF.fsd|PROOF.fhi\n"
++                 "henpeck generate --out NEW-DIRECTORY FILE.hlang\n"
++                 "henpeck eval FILE.hlang EXPRESSION\n"
++                 "henpeck tex --out NEW-DIRECTORY THEORY.fst PROOF.fsp...\n"
++                 "henpeck dtt-tex --out NEW-DIRECTORY PROOF.fsd|PROOF.fhi\n";
+ }
+ int main(int argc,char** argv){
+     if(argc==1||std::string(argv[1])=="--help"){help();return argc==1?2:0;}
+@@ -46,8 +52,8 @@ int main(int argc,char** argv){
+             std::string arg=argv[i];
+             if(arg=="--intuitionistic"&&command=="check"){logic=lp::Logic::IntuitionisticHOL;policy.allow_classical=false;}
+             else if(arg=="--no-classical"&&command=="replay")policy.allow_classical=false;
+-            else if(arg=="--allow-axiom"&&(command=="check"||command=="replay")&&i+1<argc){lp::check_name(argv[++i]);policy.allowed_axioms.insert(argv[i]);}
+-            else if(arg=="--out"&&(command=="check"||command=="dependent")&&i+1<argc)output=argv[++i];
++            else if(arg=="--allow-axiom"&&(command=="check"||command=="replay"||command=="tex")&&i+1<argc){lp::check_name(argv[++i]);policy.allowed_axioms.insert(argv[i]);}
++            else if(arg=="--out"&&(command=="check"||command=="dependent"||command=="generate"||command=="tex"||command=="dtt-tex")&&i+1<argc)output=argv[++i];
+             else if(arg=="--"){while(++i<argc)files.emplace_back(argv[i]);break;}
+             else if(!arg.empty()&&arg[0]=='-')throw std::runtime_error("unknown or incomplete option "+arg);
+             else files.push_back(arg);
+@@ -84,6 +90,53 @@ int main(int argc,char** argv){
+             std::cout<<lp::status_name(checked.diagnostic.status)<<": "<<checked.diagnostic.message<<"\n";
+             return checked?0:1;
+         }
++        if(command=="generate"&&files.size()==1&&!output.empty()){
++            auto module=henpeck::LanguageParser(read_file(files[0],limits.bytes),limits).parse();
++            auto dsl=henpeck::plugins::DSLGen(module.language).generate(module.laws);
++            auto cc=henpeck::plugins::CCLog(module.language).generate(module.laws);
++            auto tex=henpeck::plugins::QuoinTeX(module.language.theory(),limits).generate(module.laws);
++            if(!fs::create_directory(output))throw std::runtime_error("output directory already exists");
++            for(const auto& group:std::vector<std::pair<std::string,const henpeck::plugins::Files*>>{{"DSLGen",&dsl},{"CCLog",&cc},{"QuoinTeX",&tex}}){
++                fs::create_directory(output/group.first);
++                for(const auto& file:*group.second)write_file(output/group.first/file.first,file.second);
++            }
++            std::cout<<"generated DSLGen, CCLog and QuoinTeX artifacts with "<<module.laws.size()<<" checked laws\n";
++            return 0;
++        }
++        if(command=="eval"&&files.size()==2){
++            auto module=henpeck::LanguageParser(read_file(files[0],limits.bytes),limits).parse();
++            auto value=henpeck::plugins::DSLGen(module.language).evaluate(files[1]);
++            std::cout<<lp::print(value.type)<<" "<<value.value.to_string()<<"\n";return 0;
++        }
++        if(command=="tex"&&files.size()>=2&&!output.empty()){
++            auto theory=lp::deserialize_theory(read_file(files[0],limits.bytes),limits);
++            std::vector<henpeck::plugins::Law> laws;
++            for(std::size_t i=1;i<files.size();++i){
++                auto cert=lp::deserialize(read_file(files[i],limits.bytes),limits);
++                laws.push_back({fs::path(files[i]).stem().string(),cert.claim,std::move(cert)});
++            }
++            auto documents=henpeck::plugins::QuoinTeX(theory,limits).generate(laws,policy);
++            if(!fs::create_directory(output))throw std::runtime_error("output directory already exists");
++            for(const auto& file:documents)write_file(output/file.first,file.second);
++            std::cout<<"rendered "<<laws.size()<<" checked proof(s) to TeX\n";return 0;
++        }
++        if(command=="dtt-tex"&&files.size()==1&&!output.empty()){
++            auto bytes=read_file(files[0],limits.bytes);
++            auto name=fs::path(files[0]).stem().string();
++            henpeck::plugins::Files fileset;
++            if(bytes.compare(0,5,"FHI1;")==0){
++                auto checked=Henpeck::inductive::check_serialized(bytes,limits);
++                if(!checked)throw lp::Error(checked.diagnostic.message);
++                fileset=henpeck::plugins::constructive_document(name,*checked.checked,limits);
++            }else{
++                auto checked=lp::dtt::check_serialized(bytes,limits);
++                if(!checked)throw lp::Error(checked.diagnostic.message);
++                fileset=henpeck::plugins::constructive_document(name,*checked.checked,limits);
++            }
++            if(!fs::create_directory(output))throw std::runtime_error("output directory already exists");
++            for(const auto& item:fileset)write_file(output/item.first,item.second);
++            return 0;
++        }
+         if(command=="dependent"&&files.size()==1){
+             auto module=henpeck::DependentParser(read_file(files[0],limits.bytes),limits).parse();
+             if(!output.empty()&&!fs::create_directory(output))throw std::runtime_error("output directory already exists");
+diff --git a/cornerstone/Henpeck/Frontend/Language.hpp b/cornerstone/Henpeck/Frontend/Language.hpp
+new file mode 100644
+index 00000000..10cad1fe
+--- /dev/null
++++ b/cornerstone/Henpeck/Frontend/Language.hpp
+@@ -0,0 +1,99 @@
++#pragma once
++#include "Script.hpp"
++#include "../Plugins/Generators.hpp"
++namespace henpeck {
++
++struct LanguageModule {
++    plugins::CompiledLanguage language;
++    std::vector<plugins::Law> laws;
++};
++
++class LanguageParser : private ExpressionParser {
++    plugins::Language language_;
++    std::map<std::string,lp::Type> sorts_;
++    lp::Limits limits_;
++    std::optional<plugins::CompiledLanguage> compiled_;
++    std::optional<Session> session_;
++    std::vector<plugins::Law> laws_;
++    Names aliases_;
++    void compile(){
++        if(compiled_)return;
++        compiled_.emplace(language_,lp::Theory{},limits_);
++        session_.emplace(compiled_->theory(),lp::Policy{},limits_);
++        // Each declared denotation can provide an independently replayable
++        // definition theorem. User laws are additional checked obligations,
++        // not the source of authority for generated language behavior.
++        for(const auto& c:language_.constructors){
++            auto symbol=plugins::constructor_symbol(language_,c);
++            const auto& rhs=compiled_->theory().definitions().at(symbol);
++            auto head=lp::Term::constant(symbol,rhs.type());
++            aliases_.emplace("eval_"+c.name,head);
++            lp::Judgment j{{},lp::equal(head,rhs)};
++            auto name=c.name+"_definition";
++            auto cert=lp::certificate(compiled_->theory(),{{lp::Rule::Definition,{},{},symbol}},0,j,limits_);
++            session_->admit(name,j,cert);laws_.push_back({name,j,std::move(cert)});
++        }
++    }
++    lp::Type denotation(const std::string& n){
++        if(plugins::scalar(n))return plugins::scalar_type(n);
++        auto i=sorts_.find(n);if(i==sorts_.end())fail("unknown syntax sort: "+n);return i->second;
++    }
++    void add_sort(){
++        if(compiled_)fail("sort declarations must precede laws");
++        auto n=name();expect(":");auto t=type();expect(";");
++        if(!sorts_.emplace(n,t).second)fail("duplicate syntax sort");
++        language_.sorts.push_back({n,t});lp::bounded(language_.sorts.size()<=128,"syntax sort limit");
++    }
++    void constructor(){
++        if(compiled_)fail("constructor declarations must precede laws");
++        auto n=name();expect("(");std::vector<plugins::Field> fields;Names names;
++        if(!eat(")")){
++            do{
++                auto f=name();expect(":");auto s=name();
++                if(!names.emplace(f,lp::Term::free(f,denotation(s))).second)fail("duplicate field");
++                fields.push_back({f,s});lp::bounded(fields.size()<=32,"constructor arity");
++            }while(eat(","));
++            expect(")");
++        }
++        expect(":");auto result=name();expect("=");auto e=expression();expect(";");
++        auto semantics=Elaborate(lp::Theory{},limits_).term(e,names,denotation(result));
++        language_.constructors.push_back({n,result,std::move(fields),std::move(semantics)});
++        lp::bounded(language_.constructors.size()<=1024,"constructor count limit");
++    }
++    void law(){
++        compile();
++        auto n=name();expect(":");auto e=expression();
++        auto j=lp::Judgment{{},Elaborate(compiled_->theory(),limits_).term(e,aliases_,lp::Type::boolean())};
++        expect("proof");expect("{");std::vector<ScriptStep> steps;
++        while(!eat("}")){
++            auto command=tok_;if(command.kind!=TokenKind::Name)fail("expected tactic");
++            advance();ScriptStep step{command,{},{}};
++            if(command.text=="intro"){if(tok_.kind==TokenKind::Name)step.argument=name();}
++            else if(command.text=="exact"||command.text=="apply"||command.text=="axiom")step.argument=name();
++            else if(command.text=="witness")step.expression=expression();
++            expect(";");steps.push_back(std::move(step));
++            lp::bounded(steps.size()<=limits_.nodes,"tactic count limit");
++        }
++        eat(";");
++        auto cert=Script(*session_,steps).prove(j);
++        session_->admit(n,j,cert);laws_.push_back({n,j,std::move(cert)});
++    }
++public:
++    explicit LanguageParser(std::string_view input,lp::Limits limits={}):ExpressionParser(input,limits),limits_(limits){}
++    LanguageModule parse(){
++        expect("language");language_.name=name();expect("{");expect("root");language_.start=name();expect(";");
++        while(!eat("}")){
++            auto loc=tok_.location;
++            try{
++                if(eat("sort"))add_sort();
++                else if(eat("constructor"))constructor();
++                else if(eat("law"))law();
++                else fail("expected syntax sort, constructor or law");
++            }catch(const lp::Error& e){throw SourceError(loc,e.what());}
++        }
++        compile();
++        if(tok_.kind!=TokenKind::End)fail("trailing language tokens");
++        return {std::move(*compiled_),std::move(laws_)};
++    }
++};
++}
+diff --git a/cornerstone/Henpeck/Plugins/CCLog/CCLog.hpp b/cornerstone/Henpeck/Plugins/CCLog/CCLog.hpp
+new file mode 100644
+index 00000000..cb919d4a
+--- /dev/null
++++ b/cornerstone/Henpeck/Plugins/CCLog/CCLog.hpp
+@@ -0,0 +1,173 @@
++#pragma once
++#include "../DSLGen/DSLGen.hpp"
++
++namespace henpeck::plugins {
++class CCLog {
++    const CompiledLanguage& spec_;
++    static std::string rule(std::string_view sort){
++        if(sort=="Int")return "hp_int";
++        if(sort=="Nat")return "hp_nat";
++        if(sort=="Bool")return "hp_bool";
++        return "hp_sort_"+std::string(sort);
++    }
++    static std::string ctor(std::string_view name){return "hp_ctor_"+std::string(name);}
++    static std::string literal(std::string_view sort){
++        if(sort=="Int")return "HPINT";
++        if(sort=="Nat")return "HPNAT";
++        if(sort=="Bool")return "HPBOOL";
++        return rule(sort);
++    }
++    struct Shape { std::string type; std::vector<std::vector<std::string>> children; };
++    static std::string lua_shapes(const std::map<std::string,Shape>& shapes){
++        std::string out="local shapes = {\n";
++        for(const auto& [name,shape]:shapes){
++            out+=" ["+q(name)+"]={type="+q(shape.type)+",children={";
++            for(const auto& choices:shape.children){
++                out+="{";
++                for(const auto& choice:choices)out+="["+q(choice)+"]=true,";
++                out+="},";
++            }
++            out+="}},\n";
++        }
++        return out+"}\n";
++    }
++public:
++    explicit CCLog(const CompiledLanguage& spec):spec_(spec){}
++    std::string tria()const{
++        const auto& l=spec_.language();
++        const std::string ws="[ \\t\\n\\r]*";
++        std::string out="hp_program = "+ws+" "+rule(l.start)+" "+ws+";\n";
++        for(const auto& s:l.sorts){
++            out+=rule(s.name)+" = ";
++            bool first=true;
++            for(const auto& c:l.constructors)if(c.result==s.name){
++                if(!first)out+=" | ";
++                first=false;
++                out+=ctor(c.name);
++            }
++            out+=";\n";
++        }
++        for(const auto& c:l.constructors){
++            out+=ctor(c.name)+" = '"+c.name+"' "+ws+" '(' "+ws;
++            bool first=true;
++            for(const auto& f:c.fields){
++                if(!first)out+=" ',' "+ws;
++                first=false;
++                out+=" "+rule(f.sort)+" "+ws;
++            }
++            out+=" ')';\n";
++        }
++        return out+"hp_int = '0' | '-'? [1-9] [0-9]*;\n"
++            "hp_nat = '0' | [1-9] [0-9]*;\n"
++            "hp_bool = 'true' | 'false';\n";
++    }
++    std::string neotmg()const{
++        const auto& l=spec_.language();
++        std::string out="%start main\n%token HPINT /(?:0|-?[1-9][0-9]*)/\n"
++            "%token HPNAT /(?:0|[1-9][0-9]*)/\n%token HPBOOL /(?:true|false)/\n"
++            "main: ignore(ws) parse(program);\nprogram: "+rule(l.start)+" eof = { 1 * };\n";
++        for(const auto& s:l.sorts){
++            out+=rule(s.name)+": ";
++            bool first=true;
++            for(const auto& c:l.constructors)if(c.result==s.name){
++                if(!first)out+=" | ";
++                first=false;
++                out+=ctor(c.name);
++            }
++            out+=";\n";
++        }
++        for(const auto& c:l.constructors){
++            out+=ctor(c.name)+": <"+c.name+"> <(>";
++            for(std::size_t i=0;i<c.fields.size();++i){
++                if(i)out+=" <,>";
++                out+=" "+literal(c.fields[i].sort)+".arg"+std::to_string(i+1);
++            }
++            out+=" <)> = { <"+c.name+"(>";
++            for(std::size_t i=0;i<c.fields.size();++i){
++                if(i)out+=" <,>";
++                out+=" arg"+std::to_string(i+1);
++            }
++            out+=" <)> };\n";
++        }
++        return out+"ws: << \t\r\n>>;\n";
++    }
++    std::string model()const{
++        const auto& l=spec_.language();
++        std::map<std::string,Shape> shapes;
++        for(const auto* name:{"Int","Nat","Bool"})shapes.emplace(rule(name),Shape{name,{}});
++        shapes.emplace("hp_program",Shape{scalar_name(spec_.denotation(l.start)),{{rule(l.start)}}});
++        for(const auto& s:l.sorts){
++            Shape shape{scalar_name(s.denotation),{{}}};
++            for(const auto& c:l.constructors)if(c.result==s.name)shape.children[0].push_back(ctor(c.name));
++            shapes.emplace(rule(s.name),std::move(shape));
++        }
++        for(const auto& c:l.constructors){
++            Shape shape{scalar_name(spec_.denotation(c.result)),{}};
++            for(const auto& f:c.fields)shape.children.push_back({rule(f.sort)});
++            shapes.emplace(ctor(c.name),std::move(shape));
++        }
++        return lua_shapes(shapes)+R"LUA(
++-- Check the exact constructor tree shape, not just the presence of nodes.
++-- This front-end check establishes sorted syntax in this grammar. Numeric
++-- execution and arithmetic resource checks are performed by the consumer.
++local function numeral(s, neg)
++  if s == "0" then return true end
++  local i = 1
++  if string.sub(s,1,1) == "-" then
++     if not neg then return false end
++     i = 2
++  end
++  local n = #s
++  if n < i or string.sub(s,i,i) == "0" then return false end
++  for j = i,n do
++    local b = string.byte(s,j)
++    if b < 48 or b > 57 then return false end
++  end
++  return true
++end
++local facts = {}
++local bad = nil
++for i = 0,lshiba30.count()-1 do
++  local n = lshiba30.node(i)
++  local shape = shapes[n.kind]
++  local ok = shape and #n.children == #shape.children
++  if ok then
++    for j = 1,#n.children do
++      local child = lshiba30.node(n.children[j])
++      if not child or not shape.children[j][child.kind] then ok = false end
++    end
++  end
++  if n.kind == "hp_int" then ok = ok and numeral(n.text,true) end
++  if n.kind == "hp_nat" then ok = ok and numeral(n.text,false) end
++  if n.kind == "hp_bool" then ok = ok and (n.text == "true" or n.text == "false") end
++  if not ok then
++    bad = i
++    break
++  end
++  facts[#facts+1] = '{"node":'..i..',"spelling":"'..shape.type..'"}'
++end
++if bad ~= nil then
++ lshiba30.write('{"status":"invalid","diagnostics":[{"node":'..bad..',"code":"henpeck.cclog.shape","message":"Constructor tree violates generated semantic sort or literal constraints","warning":false}]}')
++else
++ lshiba30.write('{"status":"checked","types":['..table.concat(facts,",")..']}')
++end
++)LUA";
++    }
++    std::string manifest()const{
++        // Manifest is a real ShibaCore derived profile. Lua model returns
++        // typed frontend facts; no native code or execution is implied.
++        return "schema_version: 1\nprovider_abi: 1\nrequires: [parser.tria, script.lua]\nlanguage: HP_"+spec_.language().name+
++            "\nextends: ShibaCore\npreprocessing: none\npolicy:\n  imports: false\n  native: false\n  external: false\nsyntax:\n  parser: tria\n  grammar: grammar.tria\n  start: hp_program\nsemantic:\n  engine: lua\n  file: model.lua\n";
++    }
++    Files generate(const std::vector<Law>& laws={},p::Policy policy={})const{
++        auto files=evidence(spec_,laws,policy);
++        files.emplace("grammar.tria",tria());
++        files.emplace("grammar.nt",neotmg());
++        files.emplace("profile.yaml",manifest());
++        files.emplace("model.lua",model());
++        files.emplace(spec_.language().name+".asdl",DSLGen(spec_).asdl());
++        bound_bundle(files,spec_.limits());
++        return files;
++    }
++};
++} // namespace henpeck::plugins
+diff --git a/cornerstone/Henpeck/Plugins/DSLGen/DSLGen.hpp b/cornerstone/Henpeck/Plugins/DSLGen/DSLGen.hpp
+new file mode 100644
+index 00000000..43768c90
+--- /dev/null
++++ b/cornerstone/Henpeck/Plugins/DSLGen/DSLGen.hpp
+@@ -0,0 +1,238 @@
++#pragma once
++#include "../Language.hpp"
++
++namespace henpeck::plugins {
++struct Evaluation {
++    p::Type type;
++    p::Integer value;
++    std::string canonical;
++};
++class DSLGen {
++    const CompiledLanguage& spec_;
++    struct Reader {
++        const CompiledLanguage& m;
++        std::string_view input;
++        p::Budget budget;
++        std::size_t pos=0, nodes=0;
++        void trim(){
++            while(pos<input.size()&&(input[pos]==' '||input[pos]=='\n'||input[pos]=='\r'||input[pos]=='\t'))++pos;
++        }
++        bool accept(char c){trim();if(pos<input.size()&&input[pos]==c){++pos;return true;}return false;}
++        void expect(char c){p::require(accept(c),"constructor punctuation expected");}
++        std::string identifier(){
++            trim();auto start=pos;
++            while(pos<input.size()&&((input[pos]>='A'&&input[pos]<='Z')||(input[pos]>='a'&&input[pos]<='z')||(input[pos]>='0'&&input[pos]<='9')||input[pos]=='_'))++pos;
++            auto id=std::string(input.substr(start,pos-start));
++            p::require(ascii_name(id),"identifier expected");return id;
++        }
++        Evaluation value(std::string_view sort,std::size_t depth){
++            budget.tick();budget.depth(depth);
++            p::bounded(nodes++<budget.limits().nodes,"DSL node limit");
++            if(scalar(sort)){
++                trim();
++                if(sort=="Bool"){
++                    auto word=identifier();p::require(word=="true"||word=="false","boolean literal expected");
++                    return {p::Type::boolean(),p::Integer(word=="true"),word};
++                }
++                std::size_t start=pos;
++                if(pos<input.size()&&input[pos]=='-'&&sort=="Int")++pos;
++                auto digit=pos;
++                while(pos<input.size()&&input[pos]>='0'&&input[pos]<='9')++pos;
++                p::require(pos>digit,"integer literal expected");
++                p::require(input[digit]!='0'||(pos-digit==1&&digit==start),"noncanonical integer literal");
++                // Limit decimal parsing work before constructing the bigint.
++                p::bounded(pos-start<=budget.limits().bits+1&&pos-start<=1235,"integer literal length limit");
++                auto text=std::string(input.substr(start,pos-start));
++                return {scalar_type(sort),p::checked_integer(p::Integer(text),budget),text};
++            }
++            auto name=identifier();
++            const auto& c=m.constructor(name);
++            p::require(c.result==sort,"constructor result sort mismatch");
++            expect('(');
++            std::string canonical=name+"(";
++            p::Values values;
++            bool first=true;
++            for(const auto& field:c.fields){
++                if(!first){expect(',');canonical+=",";}first=false;
++                auto v=value(field.sort,depth+1);
++                p::bounded(canonical.size()<=budget.limits().bytes&&v.canonical.size()<=budget.limits().bytes-canonical.size(),"canonical output limit");
++                canonical+=v.canonical;
++                values.emplace(p::Term::free(field.name,m.denotation(field.sort)),v.value);
++            }
++            expect(')');
++            return {m.denotation(sort),p::evaluate(c.semantics,values,budget),canonical+")"};
++        }
++    };
++    static std::string python(p::Limits limits) { std::string result=R"PY(#!/usr/bin/env python3
++"""Generated restricted constructor interpreter; not a verified backend."""
++import json
++from pathlib import Path
++import sys
++
++MAX_BYTES = 16 * 1024 * 1024
++MAX_NODES = 20000
++MAX_DEPTH = 128
++MAX_BITS = 4096
++MAX_STEPS = 2000000
++
++def bounded(x):
++    if type(x) is int and x.bit_length() > MAX_BITS:
++        raise ValueError("arithmetic bit limit")
++    return x
++
++class Runtime:
++    def __init__(self, spec, text):
++        self.spec, self.text, self.pos, self.nodes, self.steps = spec, text, 0, 0, MAX_STEPS
++    def step(self, cost=1):
++        self.steps -= cost
++        if self.steps < 0: raise ValueError("step budget")
++    def trim(self):
++        while self.pos < len(self.text) and self.text[self.pos] in " \t\r\n":
++            self.pos += 1
++    def accept(self, c):
++        self.trim()
++        if self.pos < len(self.text) and self.text[self.pos] == c:
++            self.pos += 1
++            return True
++        return False
++    def expect(self, c):
++        if not self.accept(c): raise ValueError("expected " + c)
++    def word(self):
++        self.trim()
++        a = self.pos
++        while self.pos < len(self.text) and self.text[self.pos].isascii() and (self.text[self.pos].isalnum() or self.text[self.pos] == "_"):
++            self.pos += 1
++        word = self.text[a:self.pos]
++        if not word or len(word)>64 or not word[0].isalpha(): raise ValueError("identifier expected")
++        return word
++    def operation(self, term, values):
++        self.step()
++        op, *args = term
++        if op == "var": return values[args[0]]
++        if op == "number": return bounded(int(args[0]))
++        if op == "bool": return args[0]
++        x = self.operation(args[0], values)
++        y = self.operation(args[1], values) if len(args)==2 else None
++        if op == "add": return bounded(x+y)
++        if op == "sub": return bounded(x-y)
++        if op == "mul":
++            self.step(1+x.bit_length()//16*(1+y.bit_length()//16))
++            return bounded(x*y)
++        if op == "succ": return bounded(x+1)
++        if op == "neg": return bounded(-x)
++        if op == "not": return not x
++        if op == "and": return x and y
++        if op == "or": return x or y
++        if op == "imp": return (not x) or y
++        if op == "eq": return x==y
++        if op == "lt": return x<y
++        if op == "le": return x<=y
++        raise ValueError("unknown denotation operator")
++    def value(self, sort, depth=1):
++        self.step()
++        self.nodes += 1
++        if depth>MAX_DEPTH or self.nodes>MAX_NODES: raise ValueError("syntax limit")
++        if sort == "Bool":
++            x = self.word()
++            if x not in ("true", "false"): raise ValueError("boolean literal expected")
++            return x=="true"
++        if sort in ("Int", "Nat"):
++            self.trim()
++            a = self.pos
++            if sort=="Int" and self.pos<len(self.text) and self.text[self.pos]=="-":
++                self.pos+=1
++            digit=self.pos
++            while self.pos<len(self.text) and self.text[self.pos] in "0123456789":
++                self.pos+=1
++            if self.pos==digit: raise ValueError("integer literal expected")
++            if self.text[digit]=="0" and (self.pos-digit!=1 or digit!=a):
++                raise ValueError("noncanonical integer")
++            if self.pos-a>min(MAX_BITS+1,1235): raise ValueError("literal size")
++            return bounded(int(self.text[a:self.pos]))
++        constructor=self.word()
++        c=self.spec["constructors"].get(constructor)
++        if not c or c["result"]!=sort: raise ValueError("unknown or ill-typed constructor")
++        self.expect("(")
++        values={}
++        for i,(name,field_sort) in enumerate(c["fields"]):
++            if i: self.expect(",")
++            values[name]=self.value(field_sort,depth+1)
++        self.expect(")")
++        return self.operation(c["semantics"],values)
++    def run(self):
++        value=self.value(self.spec["start"])
++        self.trim()
++        if self.pos!=len(self.text): raise ValueError("trailing input")
++        return value
++
++def main():
++    try:
++        # Metadata is part of the trusted generated package, not arbitrary
++        # executable input. Verify the associated laws separately with hencheck.
++        with (Path(__file__).parent / "semantics.json").open("rb") as f:
++            raw=f.read(MAX_BYTES+1)
++        if len(raw)>MAX_BYTES: raise ValueError("metadata size")
++        spec=json.loads(raw)
++        raw=sys.stdin.buffer.read(MAX_BYTES+1)
++        if len(raw)>MAX_BYTES: raise ValueError("input size")
++        val=Runtime(spec,raw.decode("ascii")).run()
++        print(json.dumps(val))
++    except (ValueError, KeyError, TypeError, RecursionError, OSError) as exc:
++        print("DSL error: " + str(exc), file=sys.stderr)
++        return 2
++    return 0
++if __name__=="__main__": raise SystemExit(main())
++)PY";
++        const std::map<std::string,std::size_t> values{
++            {"MAX_BYTES",limits.bytes},{"MAX_NODES",limits.nodes},{"MAX_DEPTH",limits.depth},
++            {"MAX_BITS",limits.bits},{"MAX_STEPS",limits.steps}};
++        for(const auto& [key,value]:values){
++            auto begin=result.find(key+" = ")+key.size()+3;
++            result.replace(begin,result.find('\n',begin)-begin,std::to_string(value));
++        }
++        return result;
++    }
++public:
++    explicit DSLGen(const CompiledLanguage& spec):spec_(spec){}
++    Evaluation evaluate(std::string_view input)const{
++        p::bounded(input.size()<=spec_.limits().bytes,"DSL byte limit");
++        Reader reader{spec_,input,p::Budget(spec_.limits())};
++        auto result=reader.value(spec_.language().start,1);reader.trim();
++        p::require(reader.pos==input.size(),"trailing input");
++        p::bounded(result.canonical.size()<=spec_.limits().bytes,"canonical byte limit");
++        return result;
++    }
++    std::string asdl()const{
++        const auto& l=spec_.language();
++        std::string out="module HP_"+l.name+" {\n";
++        // Scalars are represented as exact canonical lexemes, not machine int.
++        for(const auto& sort:l.sorts){
++            out+="    s_"+sort.name+" = ";
++            bool first=true;
++            for(const auto& c:l.constructors)if(c.result==sort.name){
++                if(!first)out+=" | ";
++                first=false;
++                out+="C_"+c.name;
++                if(!c.fields.empty()){
++                    out+="(";
++                    for(std::size_t i=0;i<c.fields.size();++i){
++                        if(i)out+=", ";
++                        const auto& f=c.fields[i];
++                        out+=(scalar(f.sort)?"string":"s_"+f.sort)+" f_"+f.name;
++                    }
++                    out+=")";
++                }
++            }
++            out+="\n";
++        }
++        return out+"}\n";
++    }
++    Files generate(const std::vector<Law>& laws={},p::Policy policy={})const{
++        auto files=evidence(spec_,laws,policy);
++        files.emplace(spec_.language().name+".asdl",asdl());
++        files.emplace("run.py",python(spec_.limits()));
++        bound_bundle(files,spec_.limits());
++        return files;
++    }
++};
++} // namespace henpeck::plugins
+diff --git a/cornerstone/Henpeck/Plugins/DSLGen/Synthesis.hpp b/cornerstone/Henpeck/Plugins/DSLGen/Synthesis.hpp
+new file mode 100644
+index 00000000..d2e43d8a
+--- /dev/null
++++ b/cornerstone/Henpeck/Plugins/DSLGen/Synthesis.hpp
+@@ -0,0 +1,158 @@
++#pragma once
++#include "DSLGen.hpp"
++
++namespace henpeck::plugins {
++// A constructor can be recovered from an already checked definitional
++// equality. The candidate RHS is taken from the proof's exact judgment, not
++// guessed from a theorem name or presentation. Only an authenticated,
++// computationally supported closed lambda is extractable in this HOL profile.
++inline Constructor from_definition(const Language& language,Constructor signature,const p::Theory& theory,
++                                   const Law& law,p::Policy policy={},p::Limits limits={}){
++    p::require(law.goal==law.proof.claim&&law.goal.assumptions.empty(),"extraction requires unconditional exact claim");
++    auto result=p::Kernel().check(theory,law.proof,policy,limits);
++    if(!result)throw p::Error(result.diagnostic.message,result.diagnostic.status);
++    const auto& eq=result.theorem->judgment().conclusion;
++    p::require(eq.op()==p::Op::Equal,"definition extraction requires equality");
++    auto symbol=constructor_symbol(language,signature);
++    auto it=theory.definitions().find(symbol);
++    p::require(it!=theory.definitions().end(),"definition must be declared in checked theory");
++    auto lhs=p::Term::constant(symbol,it->second.type());
++    p::require(eq.args()[0]==lhs&&eq.args()[1]==it->second,"not the exact constructor definition");
++    auto denotation=[&](const std::string& sort){
++        if(scalar(sort))return scalar_type(sort);
++        for(const auto& t:language.sorts)if(t.name==sort)return t.denotation;
++        throw p::Error("unknown constructor extraction sort");
++    };
++    p::Budget budget(limits);
++    std::set<p::Term> vars;
++    auto rhs=eq.args()[1];
++    for(const auto& field:signature.fields){
++        auto var=p::Term::free(field.name,denotation(field.sort));
++        p::require(rhs.op()==p::Op::Lambda&&rhs.binder_type()==var.type()&&vars.insert(var).second,
++                   "definition lambda/field mismatch");
++        rhs=p::instantiate(rhs,var,budget);
++    }
++    p::require(rhs.type()==denotation(signature.result),"definition result sort mismatch");
++    validate_semantics(rhs,vars,budget);
++    signature.semantics=rhs;
++    return signature;
++}
++
++struct SynthesisRequest {
++    // Constructor name, result and fields form a signature; semantics is
++    // replaced by the search candidate. Skeleton must not contain this name.
++    Constructor signature;
++    p::Term result;             // fresh result metavariable (ordinary free term)
++    p::Term ensures;            // Boolean formula over result and field values
++    std::vector<p::Term> seeds; // scalar literals/expressions; fields are implicit seeds
++    std::vector<p::Op> operators;
++    std::size_t max_depth=3, max_candidates=512, max_attempts=4096;
++};
++struct SynthesisResult {
++    std::optional<CompiledLanguage> model;
++    std::optional<Law> law;
++    std::size_t tried=0, constructed=0, attempts=0;
++    p::Status status=p::Status::Unknown;
++};
++// Typed bounded enumeration with per-candidate theorem replay. A solver is a
++// trusted host computation (not sandboxed), but its certificate is untrusted.
++// No assumption of completeness, optimality or general constructive extraction.
++inline SynthesisResult synthesize(const Language& skeleton,const SynthesisRequest& req,
++                                  const p::Theory& base=p::Theory{},
++                                  const p::Tactic& prover=p::auto_tactic(),
++                                  p::Policy policy={},p::Limits limits={}){
++    p::bounded(req.max_depth>0&&req.max_depth<=6&&req.max_candidates>0&&req.max_candidates<=4096&&
++               req.max_attempts>0&&req.max_attempts<=65536,"synthesis search limits");
++    p::require(bool(prover),"missing synthesis prover");
++    p::bounded(req.seeds.size()<=req.max_candidates&&req.operators.size()<=64,"synthesis grammar bounds");
++    auto denotation=[&](const std::string& sort){
++        if(scalar(sort))return scalar_type(sort);
++        for(const auto& s:skeleton.sorts)if(s.name==sort)return s.denotation;
++        throw p::Error("unknown synthesis sort");
++    };
++    auto result_type=denotation(req.signature.result);
++    p::require(req.result.op()==p::Op::Free&&!req.result.contains_local()&&req.result.type()==result_type,
++               "bad synthesis result variable");
++    std::vector<p::Term> fields;
++    std::set<p::Term> vars;
++    for(const auto& f:req.signature.fields){
++        auto term=p::Term::free(f.name,denotation(f.sort));
++        p::require(term!=req.result&&vars.insert(term).second,"duplicate synthesis variable");
++        fields.push_back(term);
++    }
++    p::Budget validation(limits);
++    base.proposition(req.ensures,validation);
++    auto allowed=vars;
++    allowed.insert(req.result);
++    std::set<p::Term> free;
++    p::collect_free(req.ensures,free,validation);
++    for(const auto& v:free)p::require(allowed.count(v),"unbound postcondition variable");
++    p::require(free.count(req.result),"postcondition must constrain result variable");
++    for(auto op:req.operators)(void)semantic_op(op);
++    // Validate the completed signature before searching. A dummy literal
++    // does not become an admitted definition outside this local trial.
++    auto candidate_language=[&](const p::Term& body){
++        Language l=skeleton;
++        auto c=req.signature;
++        c.semantics=body;
++        l.constructors.push_back(std::move(c));
++        return CompiledLanguage(std::move(l),base,limits);
++    };
++    (void)candidate_language(result_type.kind()==p::Sort::Bool?p::Term::truth(false):p::Term::number(p::Integer(0),result_type));
++    SynthesisResult out;
++    std::vector<p::Term> terms;
++    std::set<p::Term> seen;
++    auto add=[&](const p::Term& term){
++        if(terms.size()>=req.max_candidates||seen.count(term)||term.depth()>req.max_depth)return false;
++        validate_semantics(term,vars,validation);
++        seen.insert(term);
++        terms.push_back(term);
++        ++out.constructed;
++        if(term.type()!=result_type)return false;
++        ++out.tried;
++        auto model=candidate_language(term);
++        auto symbol=constructor_symbol(model.language(),req.signature);
++        auto call=p::Term::constant(symbol,model.theory().definitions().at(symbol).type());
++        for(const auto& f:fields)call=p::binary(p::Op::Apply,call,f);
++        p::Budget b(limits);
++        p::Judgment goal{{},p::substitute(req.ensures,{{req.result,call}},b)};
++        // Exact goal replay is repeated by CompiledLanguage::check. The
++        // result is an open HOL judgment over arbitrary typed field values.
++        auto cert=p::run_tactic(prover,model.theory(),goal,policy,limits);
++        if(!cert)return false;
++        Law law{"synthesized",goal,std::move(*cert)};
++        auto theorem=model.check(law,policy);
++        out.status=theorem.status();
++        out.model.emplace(std::move(model));
++        out.law.emplace(std::move(law));
++        return true;
++    };
++    for(const auto& f:fields)if(add(f))return out;
++    for(const auto& seed:req.seeds)if(add(seed))return out;
++    // Layer by layer; no reference into terms survives a vector append.
++    for(std::size_t depth=2;depth<=req.max_depth;++depth){
++        const auto count=terms.size();
++        for(auto op:req.operators){
++            bool unary=op==p::Op::Not||op==p::Op::Neg||op==p::Op::Succ;
++            for(std::size_t i=0;i<count;++i){
++                for(std::size_t j=0;j<(unary?1:count);++j){
++                    if(out.attempts>=req.max_attempts||terms.size()>=req.max_candidates){
++                        out.status=p::Status::ResourceLimit;return out;
++                    }
++                    ++out.attempts;
++                    std::optional<p::Term> t;
++                    try{
++                        t=unary?p::unary(op,terms[i]):p::binary(op,terms[i],terms[j]);
++                    }catch(const p::Error& e){
++                        // Only an ill-typed grammar production is skipped.
++                        if(e.status()!=p::Status::Error)throw;
++                    }
++                    if(t&&t->depth()==depth&&add(*t))return out;
++                }
++            }
++        }
++        if(terms.size()==count)break;
++    }
++    return out;
++}
++} // namespace henpeck::plugins
+diff --git a/cornerstone/Henpeck/Plugins/Generators.hpp b/cornerstone/Henpeck/Plugins/Generators.hpp
+new file mode 100644
+index 00000000..6acc539a
+--- /dev/null
++++ b/cornerstone/Henpeck/Plugins/Generators.hpp
+@@ -0,0 +1,7 @@
++#pragma once
++#include "DSLGen/DSLGen.hpp"
++#include "DSLGen/Synthesis.hpp"
++#include "CCLog/CCLog.hpp"
++#include "QuoinTeX/QuoinTeX.hpp"
++#include "QuoinTeX/Constructive.hpp"
++#include "Registry.hpp"
+diff --git a/cornerstone/Henpeck/Plugins/Language.hpp b/cornerstone/Henpeck/Plugins/Language.hpp
+new file mode 100644
+index 00000000..783b6fb2
+--- /dev/null
++++ b/cornerstone/Henpeck/Plugins/Language.hpp
+@@ -0,0 +1,230 @@
++#pragma once
++#include <libproof/LibProof.hpp>
++#include <cctype>
++#include <string_view>
++
++namespace henpeck::plugins {
++namespace p = Firestone::proof;
++
++// The language is a finite many-sorted constructor signature with a designated
++// start sort. All denotations are finite expressions of Bool/Int/Nat terms.
++// Recursive syntax does NOT add an unchecked inductive or recursor to HOL.
++struct SyntaxSort { std::string name; p::Type denotation; };
++struct Field { std::string name, sort; };
++struct Constructor {
++    std::string name, result;
++    std::vector<Field> fields;
++    p::Term semantics;
++};
++struct Language {
++    std::string name, start;
++    std::vector<SyntaxSort> sorts;
++    std::vector<Constructor> constructors;
++};
++struct Law {
++    std::string name;
++    p::Judgment goal;
++    p::Certificate proof;
++};
++using Files = std::map<std::string,std::string>;
++
++inline bool ascii_name(std::string_view s) {
++    auto letter=[](char c){ return (c>='a'&&c<='z')||(c>='A'&&c<='Z'); };
++    auto digit=[](char c){ return c>='0'&&c<='9'; };
++    if(s.empty() || s.size()>64 || !letter(s.front())) return false;
++    return std::all_of(s.begin()+1,s.end(),[&](char c){return letter(c)||digit(c)||c=='_';});
++}
++// Qualified theorem names may contain dots and hyphens, but never path
++// separators, a leading dot or unbounded file names.
++inline bool proof_name(std::string_view s){
++    if(s.empty()||s.size()>192||s.front()=='.')return false;
++    return std::all_of(s.begin(),s.end(),[](char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||
++        (c>='0'&&c<='9')||c=='_'||c=='.'||c=='-';});
++}
++inline bool scalar(std::string_view s){return s=="Int"||s=="Nat"||s=="Bool";}
++inline bool scalar(const p::Type& t){return t.kind()==p::Sort::Int||t.kind()==p::Sort::Nat||t.kind()==p::Sort::Bool;}
++inline p::Type scalar_type(std::string_view s) {
++    if(s=="Int")return p::Type::integer();
++    if(s=="Nat")return p::Type::natural();
++    if(s=="Bool")return p::Type::boolean();
++    throw p::Error("unknown scalar sort");
++}
++inline std::string scalar_name(const p::Type& t) {
++    p::require(scalar(t),"unsupported denotation");
++    return p::print(t);
++}
++inline std::string q(std::string_view s) {
++    // All generated source metadata uses printable ASCII. JSON serializer also
++    // escapes arbitrary bytes in diagnostics, not just quotes and backslashes.
++    static constexpr char hex[]="0123456789abcdef";
++    std::string out="\"";
++    for(unsigned char c:s){
++        if(c=='"'||c=='\\'){out+='\\';out+=char(c);}
++        else if(c<32||c>=127){out+="\\u00";out+=hex[c>>4];out+=hex[c&15];}
++        else out+=char(c);
++    }
++    return out+'"';
++}
++inline std::string constructor_symbol(const Language& l,const Constructor& c) {
++    return l.name+".eval."+c.name;
++}
++inline std::string semantic_op(p::Op op) {
++    switch(op){
++    case p::Op::Imp:return "imp";case p::Op::And:return "and";case p::Op::Or:return "or";case p::Op::Not:return "not";
++    case p::Op::Equal:return "eq";case p::Op::Le:return "le";case p::Op::Lt:return "lt";
++    case p::Op::Add:return "add";case p::Op::Sub:return "sub";case p::Op::Mul:return "mul";case p::Op::Neg:return "neg";case p::Op::Succ:return "succ";
++    default:throw p::Error("unsupported constructor denotation operator");
++    }
++}
++inline void validate_semantics(const p::Term& t,const std::set<p::Term>& variables,p::Budget& b) {
++    b.tick(); b.depth(t.depth());
++    p::require(scalar(t.type()),"non-scalar constructor denotation");
++    switch(t.op()){
++    case p::Op::Free: p::require(variables.count(t)&&!t.contains_local(),"unbound constructor denotation variable");break;
++    case p::Op::Number: p::bounded(p::Integer(t.symbol()).bit_length()<=b.limits().bits,"literal exceeds bit budget");break;
++    case p::Op::True: case p::Op::False: break;
++    default: (void)semantic_op(t.op());break;
++    }
++    for(const auto& child:t.args())validate_semantics(child,variables,b);
++}
++inline std::string semantic_json(const p::Term& t) {
++    if(t.op()==p::Op::Free)return "[\"var\","+q(t.symbol())+"]";
++    if(t.op()==p::Op::Number)return "[\"number\","+q(t.symbol())+"]";
++    if(t.op()==p::Op::True||t.op()==p::Op::False)return t.op()==p::Op::True?"[\"bool\",true]":"[\"bool\",false]";
++    std::string s="["+q(semantic_op(t.op()));
++    for(const auto& child:t.args())s+=","+semantic_json(child);
++    return s+"]";
++}
++
++class CompiledLanguage {
++    Language spec_;
++    p::Theory theory_;
++    std::map<std::string,p::Type> sorts_;
++    std::map<std::string,std::size_t> constructors_;
++    p::Limits limits_;
++    p::Type type_of(std::string_view name) const {
++        if(scalar(name))return scalar_type(name);
++        auto it=sorts_.find(std::string(name));
++        p::require(it!=sorts_.end(),"unknown syntax sort");
++        return it->second;
++    }
++public:
++    explicit CompiledLanguage(Language spec,p::Theory base=p::Theory{},p::Limits limits={})
++        :spec_(std::move(spec)),theory_(std::move(base)),limits_(limits){
++        p::require(ascii_name(spec_.name),"unsafe language name");
++        p::bounded(!spec_.sorts.empty()&&spec_.sorts.size()<=128&&spec_.constructors.size()<=1024,"signature bounds");
++        p::Budget budget(limits_);
++        for(const auto& sort:spec_.sorts){
++            p::require(ascii_name(sort.name)&&!scalar(sort.name)&&scalar(sort.denotation),"invalid syntax sort");
++            p::require(sorts_.emplace(sort.name,sort.denotation).second,"duplicate syntax sort");
++        }
++        p::require(sorts_.count(spec_.start),"invalid start sort");
++        for(std::size_t i=0;i<spec_.constructors.size();++i){
++            const auto& c=spec_.constructors[i];
++            p::require(ascii_name(c.name)&&constructors_.emplace(c.name,i).second,"invalid or duplicate constructor");
++            p::require(sorts_.count(c.result)&&type_of(c.result)==c.semantics.type(),"constructor result mismatch");
++            p::bounded(c.fields.size()<=32,"constructor arity limit");
++            std::set<std::string> names;
++            std::set<p::Term> vars;
++            std::vector<p::Term> ordered;
++            for(const auto& f:c.fields){
++                p::require(ascii_name(f.name)&&names.insert(f.name).second,"invalid or duplicate field");
++                ordered.push_back(p::Term::free(f.name,type_of(f.sort)));
++                vars.insert(ordered.back());
++            }
++            validate_semantics(c.semantics,vars,budget);
++            p::Term closed=c.semantics;
++            for(auto j=ordered.rbegin();j!=ordered.rend();++j)closed=p::lambda(*j,closed,budget);
++            auto symbol=constructor_symbol(spec_,c);
++            auto existing=theory_.definitions().find(symbol);
++            if(existing!=theory_.definitions().end())
++                p::require(existing->second==closed,"existing constructor definition differs");
++            else theory_=theory_.with_definition(symbol,closed,limits_);
++        }
++        // Least fixed point of productive syntax sorts. A recursive cycle
++        // without any finite inhabitant is rejected, including unreachable sorts.
++        std::set<std::string> inhabited;
++        for(bool changed=true;changed;){
++            changed=false;
++            for(const auto& c:spec_.constructors){
++                if(std::all_of(c.fields.begin(),c.fields.end(),[&](const Field& f){return scalar(f.sort)||inhabited.count(f.sort);}))
++                    changed=inhabited.insert(c.result).second||changed;
++            }
++        }
++        p::require(inhabited.size()==sorts_.size(),"uninhabited syntax sort");
++        // Force canonical identity construction now, before artifacts can be returned.
++        (void)theory_.identity(limits_);
++    }
++    const Language& language()const noexcept{return spec_;}
++    const p::Theory& theory()const noexcept{return theory_;}
++    const p::Limits& limits()const noexcept{return limits_;}
++    const Constructor& constructor(std::string_view name)const {
++        auto it=constructors_.find(std::string(name));
++        p::require(it!=constructors_.end(),"unknown constructor");
++        return spec_.constructors[it->second];
++    }
++    p::Type denotation(std::string_view sort)const{return type_of(sort);}
++    // The published laws are exact, caller-supplied obligations. Attaching
++    // a proved law does not certify completeness/correctness of an emitter.
++    p::Theorem check(const Law& law,p::Policy policy={}) const {
++        p::require(proof_name(law.name),"invalid law name");
++        p::require(law.goal==law.proof.claim,"law and certificate claims differ");
++        auto result=p::Kernel().check(theory_,law.proof,policy,limits_);
++        if(!result)throw p::Error("law "+law.name+": "+result.diagnostic.message,result.diagnostic.status);
++        return *result.theorem;
++    }
++    std::string manifest()const {
++        std::string out="{\"version\":1,\"language\":"+q(spec_.name)+",\"start\":"+q(spec_.start)+",\"sorts\":{";
++        bool first=true;
++        for(const auto& s:spec_.sorts){if(!first)out+=",";first=false;out+=q(s.name)+":"+q(scalar_name(s.denotation));}
++        out+="},\"constructors\":{";
++        first=true;
++        for(const auto& c:spec_.constructors){
++            if(!first)out+=",";
++            first=false;
++            out+=q(c.name)+":{\"result\":"+q(c.result)+",\"fields\":[";
++            bool initial=true;
++            for(const auto& f:c.fields){if(!initial)out+=",";initial=false;out+="["+q(f.name)+","+q(f.sort)+"]";}
++            out+="],\"semantics\":"+semantic_json(c.semantics)+"}";
++            p::bounded(out.size()<=limits_.bytes,"manifest byte limit");
++        }
++        return out+"}}\n";
++    }
++};
++inline void bound_bundle(const Files& files,p::Limits limits){
++    std::size_t total=0;
++    for(const auto& item:files){
++        p::bounded(item.second.size()<=limits.bytes-total,"generator bundle byte limit");
++        total+=item.second.size();
++    }
++}
++inline Files evidence(const CompiledLanguage& spec,const std::vector<Law>& laws,p::Policy policy={}) {
++    Files files{{"semantics.json",spec.manifest()},{"theory.fst",p::serialize_theory(spec.theory(),spec.limits())}};
++    std::string index="{\"version\":1,\"foundation\":"+q(spec.theory().logic()==p::Logic::ClassicalHOL?"HOL.classical.1":"HOL.intuitionistic.1")+
++        ",\"guarantee\":\"attached laws independently replay; emitter correctness is not proved\",\"open_obligations\":[\"parser correspondence\",\"evaluator and translation refinement\",\"resource equivalence\"],\"laws\":[";
++    bool first=true;
++    std::set<std::string> names;
++    p::bounded(laws.size()<=spec.limits().nodes,"law count limit");
++    std::size_t size=files.at("theory.fst").size()+files.at("semantics.json").size();
++    for(const auto& law:laws){
++        auto theorem=spec.check(law,policy);
++        p::require(names.insert(law.name).second,"duplicate law");
++        auto path=law.name+".fsp";
++        auto bytes=p::serialize(law.proof,spec.limits());
++        p::bounded(size<=spec.limits().bytes&&bytes.size()<=spec.limits().bytes-size,"evidence bundle byte limit");
++        size+=bytes.size();
++        files.emplace(path,std::move(bytes));
++        if(!first)index+=",";
++        first=false;
++        index+="{\"name\":"+q(law.name)+",\"certificate\":"+q(path)+",\"status\":"+q(p::status_name(theorem.status()))+",\"judgment\":"+q(p::print(theorem.judgment()))+",\"axioms\":[";
++        bool initial=true;
++        for(const auto& a:theorem.dependencies()){if(!initial)index+=",";initial=false;index+=q(a);}
++        index+="]}";
++        p::bounded(size<=spec.limits().bytes&&index.size()<=spec.limits().bytes-size,"evidence bundle byte limit");
++    }
++    index+="]}\n";
++    p::bounded(size<=spec.limits().bytes&&index.size()<=spec.limits().bytes-size,"evidence bundle byte limit");
++    files.emplace("evidence.json",std::move(index));
++    return files;
++}
++} // namespace henpeck::plugins
+diff --git a/cornerstone/Henpeck/Plugins/QuoinTeX/Constructive.hpp b/cornerstone/Henpeck/Plugins/QuoinTeX/Constructive.hpp
+new file mode 100644
+index 00000000..b41df58a
+--- /dev/null
++++ b/cornerstone/Henpeck/Plugins/QuoinTeX/Constructive.hpp
+@@ -0,0 +1,80 @@
++#pragma once
++#include "QuoinTeX.hpp"
++#include "../../Inductives/Inductive.hpp"
++
++namespace henpeck::plugins {
++namespace dt = Firestone::proof::dtt;
++namespace ind = Henpeck::inductive;
++
++inline std::string dependent_text(const dt::Expr& t,const ind::Signature* sig=nullptr){
++    std::string op;
++    switch(t.kind()){
++    case dt::Kind::Universe:return "Type("+std::to_string(t.index())+")";
++    case dt::Kind::Var:return "#"+std::to_string(t.index());
++    case dt::Kind::Nat:return "Nat";
++    case dt::Kind::Zero:return "zero";
++    case dt::Kind::Pi:op="Pi";break;
++    case dt::Kind::Lambda:op="lambda";break;
++    case dt::Kind::Apply:op="apply";break;
++    case dt::Kind::Let:op="let";break;
++    case dt::Kind::Sigma:op="Sigma";break;
++    case dt::Kind::Pair:op="pair";break;
++    case dt::Kind::First:op="first";break;
++    case dt::Kind::Second:op="second";break;
++    case dt::Kind::Succ:op="succ";break;
++    case dt::Kind::NatRec:op="NatRec";break;
++    case dt::Kind::Id:op="Id";break;
++    case dt::Kind::Refl:op="refl";break;
++    case dt::Kind::J:op="J";break;
++    case dt::Kind::Family:
++        p::require(sig&&t.index()<sig->families().size(),"dependent document family index");
++        op=sig->families()[t.index()].name;break;
++    case dt::Kind::Construct:
++        p::require(sig&&t.index()<sig->constructors().size(),"dependent document constructor index");
++        op=sig->constructors()[t.index()].name;break;
++    case dt::Kind::Eliminate:
++        p::require(sig&&t.index()<sig->families().size(),"dependent document eliminator index");
++        op="elim."+sig->families()[t.index()].name;break;
++    }
++    std::string out=op+"(";
++    bool first=true;
++    for(const auto& child:t.args()){if(!first)out+=", ";first=false;out+=dependent_text(child,sig);}
++    return out+")";
++}
++class ConstructiveExporter {
++    static Files files(std::string name,std::string foundation,std::string suffix,std::string proof,
++                                const dt::Expr& term,const dt::Expr& type,const ind::Signature* sig,p::Limits limits){
++    p::require(proof_name(name),"invalid dependent theorem name");
++    std::string claim=tex_safe(dependent_text(term,sig)+" : "+dependent_text(type,sig));
++    std::string heading=tex_safe(name+" ("+foundation+")");
++    auto filename=name+suffix;
++    Files files{{filename,std::move(proof)},
++        {"proof.tex","\\henpeckheading{Checked constructive proof}\n\\henpecktheorem{"+heading+"}\n\\henpeckclaim{"+claim+"}\\par\n"},
++        {"proof-portable.tex","\\documentclass{article}\n\\begin{document}\n\\section{Checked constructive proof}\n\\subsection{"+heading+"}\n\\texttt{"+claim+"}\\par\n\\end{document}\n"},
++        {"proof-index.json","{\"version\":1,\"display_only\":true,\"foundation\":"+q(foundation)+",\"certificate\":"+q(filename)+",\"status\":\"CHECKED\"}\n"}};
++    bound_bundle(files,limits);
++    return files;
++}
++public:
++    static Files generate(std::string name,const dt::CheckedTerm& t,p::Limits limits={}){
++    auto bytes=dt::serialize(t.term(),t.type(),limits);
++    auto replay=dt::check_serialized(bytes,limits);
++    if(!replay)throw p::Error(replay.diagnostic.message,replay.diagnostic.status);
++    return files(std::move(name),"FSD1",".fsd",std::move(bytes),
++                              replay.checked->term(),replay.checked->type(),nullptr,limits);
++}
++    static Files generate(std::string name,const ind::CheckedTerm& t,p::Limits limits={}){
++    auto bytes=ind::serialize(t,limits);
++    auto replay=ind::check_serialized_for(t.signature(),bytes,limits);
++    if(!replay)throw p::Error(replay.diagnostic.message,replay.diagnostic.status);
++    return files(std::move(name),"FHI1",".fhi",std::move(bytes),
++                              replay.checked->term(),replay.checked->type(),&replay.checked->signature(),limits);
++}
++};
++inline Files constructive_document(std::string name,const dt::CheckedTerm& t,p::Limits limits={}){
++    return ConstructiveExporter::generate(std::move(name),t,limits);
++}
++inline Files constructive_document(std::string name,const ind::CheckedTerm& t,p::Limits limits={}){
++    return ConstructiveExporter::generate(std::move(name),t,limits);
++}
++} // namespace henpeck::plugins
+diff --git a/cornerstone/Henpeck/Plugins/QuoinTeX/Extension.hpp b/cornerstone/Henpeck/Plugins/QuoinTeX/Extension.hpp
+new file mode 100644
+index 00000000..789fdd70
+--- /dev/null
++++ b/cornerstone/Henpeck/Plugins/QuoinTeX/Extension.hpp
+@@ -0,0 +1,18 @@
++#pragma once
++#include "QuoinTeX.hpp"
++#include <quoinstone/tex.hpp>
++
++namespace henpeck::plugins::quointex {
++inline void install(quoinstone::tex::Engine& engine){
++    engine.define_node("henpeckheading","h1",1);
++    engine.define_node("henpecktheorem","h2",1);
++    engine.define_node("henpeckclaim","mono",1);
++    engine.define_node("henpeckstep","mono",1);
++    engine.define_node("henpeckproof","blockquote",1);
++}
++inline quoinstone::tex::Result compile(std::string_view tex,const quoinstone::tex::Options& options={}){
++    auto engine=quoinstone::tex::make_engine();
++    install(engine);
++    return engine.compile(tex,options);
++}
++} // namespace henpeck::plugins::quointex
+diff --git a/cornerstone/Henpeck/Plugins/QuoinTeX/QuoinTeX.hpp b/cornerstone/Henpeck/Plugins/QuoinTeX/QuoinTeX.hpp
+new file mode 100644
+index 00000000..d5435ce8
+--- /dev/null
++++ b/cornerstone/Henpeck/Plugins/QuoinTeX/QuoinTeX.hpp
+@@ -0,0 +1,116 @@
++#pragma once
++#include "../Language.hpp"
++
++namespace henpeck::plugins {
++// TeX strings are rendered from checked term objects, never copied from
++// user-supplied source code or tactic-produced arbitrary document fragments.
++inline std::string proof_text(const p::Term& t){
++    switch(t.op()){
++    case p::Op::Free: return "?"+t.symbol()+":"+p::print(t.type());
++    case p::Op::Constant:return t.symbol()+":"+p::print(t.type());
++    case p::Op::Bound:return "#"+std::to_string(t.index());
++    case p::Op::Number:return t.symbol()+":"+p::print(t.type());
++    case p::Op::True:return "true";case p::Op::False:return "false";
++    case p::Op::Lambda:case p::Op::Forall:case p::Op::Exists:
++        return std::string("(")+(t.op()==p::Op::Lambda?"lambda ":t.op()==p::Op::Forall?"forall ":"exists ")+p::print(t.binder_type())+". "+proof_text(t.args()[0])+")";
++    default:
++        std::string op=t.op()==p::Op::And?"and":t.op()==p::Op::Or?"or":p::operator_text(t.op());
++        if(t.args().size()==1)return "("+op+" "+proof_text(t.args()[0])+")";
++        return "("+proof_text(t.args()[0])+" "+op+" "+proof_text(t.args()[1])+")";
++    }
++}
++inline std::string proof_text(const p::Judgment& j){
++    std::string s;
++    for(const auto& a:j.assumptions){if(!s.empty())s+=", ";s+=proof_text(a);}
++    return s+" |- "+proof_text(j.conclusion);
++}
++inline std::string tex_safe(std::string_view s){
++    // Escaping also covers name characters allowed by the theorem checker.
++    // Backslashes, circumflex and tildes cannot arise in proof_text() or
++    // valid identifiers; fallback prints a visible escape name for safety.
++    std::string o;
++    for(unsigned char c:s){
++        switch(c){
++        case '#':case '$':case '%':case '&':case '_':case '{':case '}':o+='\\';o+=char(c);break;
++        case '\\':o+="[backslash]";break;
++        case '^':o+="[caret]";break;
++        case '~':o+="[tilde]";break;
++        default:if(c>=32&&c<127)o+=char(c);else throw p::Error("invalid proof document byte");
++        }
++    }
++    return o;
++}
++class QuoinTeX {
++    const p::Theory& theory_;
++    p::Limits limits_;
++public:
++    explicit QuoinTeX(const p::Theory& theory,p::Limits limits={}):theory_(theory),limits_(limits){}
++    Files generate(const std::vector<Law>& laws,p::Policy policy={}) const {
++        std::string header="\\henpeckheading{Checked Henpeck proofs}\n";
++        std::string portable="\\documentclass{article}\n\\begin{document}\n\\section{Checked Henpeck proofs}\n";
++        Files files{{"theory.fst",p::serialize_theory(theory_,limits_)}};
++        std::set<std::string> seen;
++        std::string index="{\"version\":1,\"display_only\":true,\"laws\":[";
++        bool first=true;
++        std::size_t total=files.at("theory.fst").size();
++        p::bounded(laws.size()<=limits_.nodes,"proof count limit");
++        for(const auto& law:laws){
++            p::require(proof_name(law.name)&&seen.insert(law.name).second,"invalid or duplicate theorem name");
++            p::require(law.goal==law.proof.claim,"certificate proves different judgment");
++            auto checked=p::Kernel().check(theory_,law.proof,policy,limits_);
++            if(!checked)throw p::Error(checked.diagnostic.message,checked.diagnostic.status);
++            const auto& theorem=*checked.theorem;
++            auto bytes=p::serialize(law.proof,limits_);
++            p::bounded(total<=limits_.bytes&&bytes.size()<=limits_.bytes-total,"proof artifact limit");
++            total+=bytes.size();
++            files.emplace(law.name+".fsp",std::move(bytes));
++            auto append=[&](std::string h,std::string ptext){
++                p::bounded(header.size()<=limits_.bytes&&h.size()<=limits_.bytes-header.size(),"document limit");
++                p::bounded(portable.size()<=limits_.bytes&&ptext.size()<=limits_.bytes-portable.size(),"document limit");
++                header+=h;portable+=ptext;
++            };
++            auto claim=tex_safe(proof_text(theorem.judgment()));
++            std::string status=p::status_name(theorem.status());
++            append("\\henpecktheorem{"+tex_safe(law.name)+" ("+tex_safe(status)+")}\n\\henpeckclaim{"+claim+"}\\par\n",
++                   "\\subsection{"+tex_safe(law.name)+" ("+tex_safe(status)+")}\\label{hp:"+std::to_string(seen.size())+"}\n\\texttt{"+claim+"}\\par\n");
++            std::string ax="Permitted axioms:";
++            if(theorem.dependencies().empty())ax+=" none";
++            else for(const auto& a:theorem.dependencies())ax+=" "+a;
++            append(tex_safe(ax)+"\\par\n\\henpeckproof{\n",tex_safe(ax)+"\\par\n\\begin{quote}\n");
++            for(std::size_t i=0;i<law.proof.nodes.size();++i){
++                const auto& n=law.proof.nodes[i];
++                auto step="Step "+law.name+"."+std::to_string(i+1)+": "+p::rule_name(n.rule);
++                if(!n.premises.empty()){
++                    step+=" from";
++                    for(auto id:n.premises)step+=" "+law.name+"."+std::to_string(id+1);
++                }
++                if(!n.name.empty())step+=" ["+n.name+"]";
++                for(const auto& t:n.terms)step+="; "+proof_text(t);
++                if(!n.clauses.empty())step+="; "+std::to_string(n.clauses.size())+" certificate clauses";
++                if(!n.weights.empty())step+="; "+std::to_string(n.weights.size())+" certificate weights";
++                auto escaped=tex_safe(step);
++                append("\\henpeckstep{"+escaped+"}\\par\n","\\texttt{"+escaped+"}\\par\n");
++            }
++            auto root="Conclusion at step "+law.name+"."+std::to_string(law.proof.root+1)+".";
++            append(tex_safe(root)+"\n}\n",tex_safe(root)+"\n\\end{quote}\n");
++            if(!first)index+=",";
++            first=false;
++            index+="{\"name\":"+q(law.name)+",\"certificate\":"+q(law.name+".fsp")+",\"status\":"+q(status)+",\"root\":"+std::to_string(law.proof.root)+",\"axioms\":[";
++            bool initial=true;
++            for(const auto& a:theorem.dependencies()){if(!initial)index+=",";initial=false;index+=q(a);}
++            index+="]}";
++            p::bounded(index.size()<=limits_.bytes,"document index limit");
++        }
++        portable+="\\end{document}\n";
++        index+="]}\n";
++        for(auto size:{header.size(),portable.size(),index.size()}){
++            p::bounded(total<=limits_.bytes&&size<=limits_.bytes-total,"proof artifact aggregate limit");
++            total+=size;
++        }
++        files.emplace("proof.tex",std::move(header)); // requires Extension.hpp
++        files.emplace("proof-portable.tex",std::move(portable)); // ordinary LaTeX / QuoinLaTeX
++        files.emplace("proof-index.json",std::move(index));
++        return files;
++    }
++};
++} // namespace henpeck::plugins
+diff --git a/cornerstone/Henpeck/Plugins/README.md b/cornerstone/Henpeck/Plugins/README.md
+new file mode 100644
+index 00000000..7072f64a
+--- /dev/null
++++ b/cornerstone/Henpeck/Plugins/README.md
+@@ -0,0 +1,129 @@
++# Henpeck generator plugins (v1)
++
++The generator SDK is C++17 and uses checked Firestone HOL terms and proof
++certificates. Include `Plugins/Generators.hpp`. The built-in
++`henpeck::plugins::GeneratorRegistry::standard()` registers `DSLGen`,
++`CCLog` and `QuoinTeX`. A generator returns an owning map of file names to
++bytes, not an instruction to write files or execute tools. The registry
++checks the caller's exact laws before invoking a native producer and
++includes canonical theory, model and evidence. Reserved certificate paths
++cannot be replaced or invented by a plugin. Native callbacks must be
++trusted or run in a separate process.
++
++## DSLGen
++
++`CompiledLanguage` accepts a finite many-sorted constructor signature,
++a designated root sort, and a typed denotation expression for each
++constructor. Recursive syntax is a tree grammar: every sort must have a
++finite inhabitant. Each constructor's field denotations and result are
++Bool, mathematical Int or Nat. The body may contain literals, field
++variables, Boolean connectives, equality, integer comparison,
++addition/subtraction/multiplication/negation, and Nat successor, subject
++to the existing LibProof sort rules. It is not a general imperative,
++higher-order or computationally complete language synthesizer.
++
++These denotations are closed Lambda definitions admitted to an exact HOL
++theory. User laws are checked against that exact theory, with explicit
++axiom policy and exact judgment comparison. A proved theorem about the
++denotations does not prove a parser or generated interpreter correct.
++Evidence records that distinction and lists the unresolved correspondence
++and resource obligations.
++
++The accepted concrete syntax is fixed: `Constructor(arg1,arg2)` with
++case-sensitive ASCII identifier names and optional ASCII space/tab/LF/CR
++around tokens. Nullary constructors require `Constructor()`. Scalars
++are canonical decimal integers (no plus, leading zero, or negative zero),
++natural numbers, or `true`/`false`. A scalar's type depends on the field
++declaration. Sort checking happens during parsing, not via a guessed type
++after evaluation.
++
++Artifacts:
++- ASDL structurally sorted AST schema; numeric and Boolean literal fields
++  store canonical lexemes as strings, not native machine ints.
++- `semantics.json` contains the exact typed constructor model.
++- `run.py` is a standalone bounded Python 3 interpreter using exact
++  integers and structural recursion on parsed syntax; it does not call
++  Python `eval` or execute input as code.
++- `theory.fst`, checked law `*.fsp`, and `evidence.json` preserve
++  foundation, claims, axioms and open obligations.
++
++Native SDK evaluation via `DSLGen::evaluate` returns the denotation type,
++exact integer/Boolean value and canonical source.
++
++`from_definition` extracts a supported constructor body from an exact,
++independently replayable checked definition equality. It rejects a theorem
++that merely mentions the constructor or that needs extra assumptions.
++`synthesize` implements bounded typed enumerative synthesis: give a
++constructor skeleton, an ordinary result variable, a postcondition over
++that result and fields, typed seeds and allowed operators. Each candidate
++is installed into a fresh trial language/theory, the result variable is
++substituted with its denotation call, and only an exact replayed
++postcondition certificate admits it. Field variables are arbitrary typed
++HOL variables. A forged solver certificate cannot admit an implementation.
++The search returns Unknown or ResourceLimit when it cannot find/prove a
++candidate. This is not a complete synthesis calculus; no optimality or
++general extraction from classical existence theorems is claimed. Henpeck's
++separate constructive extraction APIs handle checked dependent witnesses.
++
++## CCLog
++
++Produces the same ASDL schema, a real NeoTMG `.nt` grammar with deferred
++translation delivering canonical constructor text, and a Tria grammar
++plus Shiba30 derived-profile YAML and CCAMR Lua semantic model. The grammar
++and semantic provider check fixed sorted constructor syntax. Lua checks
++node arity, allowed child categories and literal lexemes and publishes
++Bool/Int/Nat frontend type facts. Shiba30 does not execute denotations,
++generate native code or prove compiler correctness. Numeric execution and
++runtime resource checks remain the consumer's responsibility.
++
++```sh
++printf '%s\n' 'Plus(12,34)' | perl path/to/NeoTMG/bin/neotmg translate grammar.nt --full
++printf '%s\n' 'Plus(12,34)' | shiba-front --manifest profile.yaml --require-checked
++```
++
++The latter requires a Shiba30 build with Tria and CCAMR scripts enabled.
++
++## QuoinTeX
++
++The exporter verifies every exact proof before rendering and never
++executes a tactic or document script. The result contains theorem
++judgments, axiom dependencies, inference rules, premise/root references,
++and evidence payload summaries. Certificate bytes remain independently
++replayable; the TeX is a presentation, not a certificate. `proof.tex`
++requires the actual QuoinTeX format extension:
++
++```cpp
++#include "Plugins/QuoinTeX/Extension.hpp"
++auto engine = quoinstone::tex::make_engine();
++henpeck::plugins::quointex::install(engine);
++quoinstone::tex::Options options;
++options.format = quoinstone::tex::Format::html;
++auto result = engine.compile(proof_tex_bytes, options);
++```
++
++Link against Quoinstone::TeX and its normal dependencies. This registers
++typed semantic nodes via the current public C++20 QuoinTeX format API.
++`proof-portable.tex` uses normal LaTeX syntax (also accepted by the
++QuoinLaTeX profile). Checked FSD1/FHI1 constructive terms use the separate
++`constructive_document` overloads; they replay in their own foundation and
++do not masquerade as HOL theorems. No full proof-tree mathematical layout,
++natural-language proof reconstruction or PDF certification is claimed.
++
++## Tests
++
++From the repository root, one may compile the standalone generator test:
++
++```sh
++c++ -std=c++17 -I firestone cornerstone/Henpeck/Plugins/tests/generators.cpp -o /tmp/generators
++/tmp/generators /tmp/generated
++python3 cornerstone/Henpeck/Plugins/tests/artifacts.py /tmp/generated .
++```
++
++The Python driver checks the ordinary generated interpreter, actual
++NeoTMG grammar analysis/translation, ASDL schema, and generated outputs.
++Optional executable arguments exercise independent Tria and CCAMR,
++actual Shiba30 CLI, QuoinTeX/QuoinLaTeX, and hencheck. The test source
++`model_test.cpp` uses the real Tria tree and CCAMR interpreter with the
++documented Shiba30 AST projection; it is not itself the Shiba30 CLI.
++`quointex_test.cpp` links the actual Quoinstone::TeX SDK and checks
++semantic HTML rendering from generated checked and axiom-dependent proofs.
+diff --git a/cornerstone/Henpeck/Plugins/Registry.hpp b/cornerstone/Henpeck/Plugins/Registry.hpp
+new file mode 100644
+index 00000000..a323ec7c
+--- /dev/null
++++ b/cornerstone/Henpeck/Plugins/Registry.hpp
+@@ -0,0 +1,60 @@
++#pragma once
++#include "DSLGen/DSLGen.hpp"
++#include "CCLog/CCLog.hpp"
++#include "QuoinTeX/QuoinTeX.hpp"
++
++namespace henpeck::plugins {
++// Public generator SDK. Extensions receive a pinned language/theory and
++// already replayed obligations by const reference. Their output files remain
++// candidates. Only the canonical bundle's evidence files carry proof authority.
++class GeneratorRegistry {
++public:
++    using Generator=std::function<Files(const CompiledLanguage&,const std::vector<Law>&,const p::Policy&)>;
++private:
++    std::map<std::string,Generator> generators_;
++    static bool reserved(std::string_view path){
++        if(path=="evidence.json"||path=="semantics.json")return true;
++        for(auto suffix:{".fst",".fsp",".fsd",".fhi"}){
++            auto n=std::char_traits<char>::length(suffix);
++            if(path.size()>=n&&path.substr(path.size()-n)==suffix)return true;
++        }
++        return false;
++    }
++public:
++    void add(std::string name,Generator callback){
++        p::require(ascii_name(name)&&bool(callback)&&generators_.emplace(std::move(name),std::move(callback)).second,
++                   "invalid or duplicate generator");
++    }
++    std::vector<std::string> names()const{
++        std::vector<std::string> out;
++        for(const auto& item:generators_)out.push_back(item.first);
++        return out;
++    }
++    Files generate(std::string_view name,const CompiledLanguage& model,const std::vector<Law>& laws={},p::Policy policy={})const{
++        auto it=generators_.find(std::string(name));
++        p::require(it!=generators_.end(),"unknown generator");
++        // Prepare trusted metadata BEFORE invoking a native plugin. It may
++        // supply identical evidence, but cannot replace or mint these files.
++        auto checked=evidence(model,laws,policy);
++        auto candidate=it->second(model,laws,policy);
++        p::bounded(candidate.size()<=model.limits().nodes,"generator file count limit");
++        for(auto& [path,data]:candidate){
++            p::require(proof_name(path),"unsafe generator output path");
++            if(reserved(path)){
++                auto i=checked.find(path);
++                p::require(i!=checked.end()&&i->second==data,"generator attempted to alter proof evidence");
++            }else{
++                p::require(checked.emplace(path,std::move(data)).second,"duplicate generator artifact path");
++            }
++        }
++        bound_bundle(checked,model.limits());return checked;
++    }
++    static GeneratorRegistry standard(){
++        GeneratorRegistry r;
++        r.add("DSLGen",[](const CompiledLanguage& m,const std::vector<Law>& laws,const p::Policy& policy){return DSLGen(m).generate(laws,policy);});
++        r.add("CCLog",[](const CompiledLanguage& m,const std::vector<Law>& laws,const p::Policy& policy){return CCLog(m).generate(laws,policy);});
++        r.add("QuoinTeX",[](const CompiledLanguage& m,const std::vector<Law>& laws,const p::Policy& policy){return QuoinTeX(m.theory(),m.limits()).generate(laws,policy);});
++        return r;
++    }
++};
++} // namespace henpeck::plugins
+diff --git a/cornerstone/Henpeck/Plugins/tests/artifacts.py b/cornerstone/Henpeck/Plugins/tests/artifacts.py
+new file mode 100644
+index 00000000..beb9997d
+--- /dev/null
++++ b/cornerstone/Henpeck/Plugins/tests/artifacts.py
+@@ -0,0 +1,88 @@
++#!/usr/bin/env python3
++"""Check generated packages against independent executable consumers."""
++import argparse
++import json
++from pathlib import Path
++import random
++import subprocess
++import sys
++
++def run(args, source=None, good=True):
++    p = subprocess.run([str(x) for x in args], input=source, text=True,
++                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
++    if good and p.returncode:
++        raise AssertionError((args, source, p.returncode, p.stderr))
++    if not good and p.returncode == 0:
++        raise AssertionError(("accepted invalid source", args, source, p.stdout))
++    return p.stdout
++
++def main():
++    parser = argparse.ArgumentParser()
++    parser.add_argument("out", type=Path)
++    parser.add_argument("repo", type=Path)
++    parser.add_argument("--tria", type=Path)
++    parser.add_argument("--model-test", type=Path)
++    parser.add_argument("--shiba", type=Path)
++    parser.add_argument("--quoin-test", type=Path)
++    parser.add_argument("--quoinlatex", type=Path)
++    parser.add_argument("--hencheck", type=Path)
++    a = parser.parse_args()
++    dsl, cc, tex = (a.out / n for n in ("dsl", "cc", "tex"))
++    neotmg = ["perl", a.repo / "cornerstone/NeoTMG/bin/neotmg"]
++    tmg = neotmg + ["translate", cc / "grammar.nt", "--full"]
++    py = [sys.executable, dsl / "run.py"]
++    tria = [a.tria] if a.tria else None
++    shiba = [a.shiba, "--manifest", cc / "profile.yaml", "--require-checked"] if a.shiba else None
++    run(["perl", a.repo / "cornerstone/ASDL/scripts/asdl.pl", "--check", dsl / "Arithmetic.asdl"])
++    report = json.loads(run(neotmg + ["grammar-check", cc / "grammar.nt"]))
++    assert not report["diagnostics"], report
++    for files in (dsl, cc):
++        evidence = json.loads((files / "evidence.json").read_text())
++        assert evidence["open_obligations"] and evidence["laws"][0]["status"] == "CHECKED"
++        if a.hencheck:
++            run([a.hencheck, files / "theory.fst", files / evidence["laws"][0]["certificate"]])
++    positive = [
++        ("True()", True), ("False()", False), ("And(True(),Not(False()))", True),
++        ("BoolValue(false)", False), ("NaturalEq(S(N(4)),N(5))", True),
++        ("Eq(Lit(-12),Add(Neg(Lit(2)),Lit(-10)))", True),
++        ("Eq(Lit(100000000000000000000000000000000),Lit(100000000000000000000000000000000))", True),
++        ("Eq(Lit(123),Lit(124))", False)]
++    rng = random.Random(20261229)
++    for _ in range(32):
++        x,y,z = [rng.randrange(-100000,100000) for _ in range(3)]
++        n = x + y*z
++        offset = rng.randrange(2)
++        positive.append((f"Eq(Add(Lit({x}),Mul(Lit({y}),Lit({z}))),Lit({n+offset}))", not offset))
++    for syntax,value in positive:
++        noisy = "\t"+syntax.replace(",",", ").replace("("," (").replace(")",") ")+"\n"
++        assert json.loads(run(py,noisy)) is value
++        canonical = run(tmg,noisy).strip()
++        assert canonical == syntax, canonical
++        # Both independent parser engines accept the same sorted syntax.
++        if tria:
++            run(tria+[noisy,cc / "grammar.tria"])
++        if shiba:
++            run(shiba,noisy)
++    malformed=["", "True", "True() trailing", "True()False()",
++               "Eq(True(),Lit(1))", "Eq(Lit(-0),Lit(0))",
++               "Eq(Lit(01),Lit(1))", "NaturalEq(N(-1),N(1))",
++               "BoolValue(1)", "Not(True(),False())", "Unknown()",
++               "Eq(Add(Lit(1)),Lit(1))", "NaturalEq(N(1 2),N(12))",
++               "Eq(Lit(+1),Lit(1))", "BoolValue(truefalse)"]
++    for source in malformed:
++        run(py,source,False)
++        assert not run(tmg,source,False), source
++        if tria: run(tria+[source,cc / "grammar.tria"],good=False)
++        if shiba: run(shiba,source,False)
++    assert json.loads(run([sys.executable,a.out/"synthesized/run.py"],"Plus(12,34)")) == 46
++    if a.hencheck:
++        run([a.hencheck,a.out/"synthesized/theory.fst",a.out/"synthesized/synthesized.fsp"])
++        run([a.hencheck,"--dtt",a.out/"constructive/zero_witness.fsd"])
++    if a.model_test: run([a.model_test,cc/"grammar.tria",cc/"model.lua"])
++    if a.quoin_test: run([a.quoin_test,tex/"proof.tex",a.out/"axiom/proof.tex"])
++    if a.quoinlatex:
++        html = run([a.quoinlatex,"-f","html","-o","-",tex/"proof-portable.tex"])
++        assert "literal_exact" in html and "Convert" in html
++    print(f"{len(positive)} valid and {len(malformed)} invalid generated language cases passed")
++if __name__ == "__main__":
++    main()
+diff --git a/cornerstone/Henpeck/Plugins/tests/generators.cpp b/cornerstone/Henpeck/Plugins/tests/generators.cpp
+new file mode 100644
+index 00000000..dbc86211
+--- /dev/null
++++ b/cornerstone/Henpeck/Plugins/tests/generators.cpp
+@@ -0,0 +1,130 @@
++#include "../Generators.hpp"
++#include <filesystem>
++#include <fstream>
++#include <iostream>
++
++namespace hp=henpeck::plugins;
++namespace p=Firestone::proof;
++namespace fs=std::filesystem;
++static void check(bool condition,const char* why){if(!condition)throw std::runtime_error(why);}
++template<class F>static void rejects(F&& f){bool failed=false;try{f();}catch(const p::Error&){failed=true;}check(failed,"expected rejection");}
++static void write(const fs::path& out,const hp::Files& files){
++    fs::create_directories(out);
++    for(const auto& [name,data]:files){
++        std::ofstream file(out/name,std::ios::binary);
++        file.write(data.data(),static_cast<std::streamsize>(data.size()));
++        if(!file)throw std::runtime_error("cannot write fixture");
++    }
++}
++static hp::Language language(){
++    auto i=p::Type::integer(),n=p::Type::natural(),b=p::Type::boolean();
++    auto x=p::Term::free("x",i),y=p::Term::free("y",i);
++    auto a=p::Term::free("a",b),c=p::Term::free("c",b);
++    auto u=p::Term::free("u",n),v=p::Term::free("v",n);
++    return {"Arithmetic","formula",{{"formula",b},{"expr",i},{"natural",n}},{
++        {"Eq","formula",{{"x","expr"},{"y","expr"}},p::equal(x,y)},
++        {"True","formula",{},p::Term::truth(true)},
++        {"False","formula",{},p::Term::truth(false)},
++        {"And","formula",{{"a","formula"},{"c","formula"}},p::conjunction(a,c)},
++        {"Not","formula",{{"a","formula"}},p::negate(a)},
++        {"BoolValue","formula",{{"a","Bool"}},a},
++        {"NaturalEq","formula",{{"u","natural"},{"v","natural"}},p::equal(u,v)},
++        {"Lit","expr",{{"x","Int"}},x},
++        {"Add","expr",{{"x","expr"},{"y","expr"}},p::binary(p::Op::Add,x,y)},
++        {"Mul","expr",{{"x","expr"},{"y","expr"}},p::binary(p::Op::Mul,x,y)},
++        {"Neg","expr",{{"x","expr"}},p::unary(p::Op::Neg,x)},
++        {"N","natural",{{"u","Nat"}},u},
++        {"S","natural",{{"u","natural"}},p::unary(p::Op::Succ,u)}
++    }};
++}
++int main(int argc,char** argv){
++    try{
++        if(argc!=2)throw std::runtime_error("usage: generators OUTDIR");
++        hp::CompiledLanguage m(language());
++        hp::DSLGen dsl(m);hp::CCLog cc(m);hp::QuoinTeX tex(m.theory());
++        auto x=p::Term::free("x",p::Type::integer());
++        auto symbol=p::Term::constant("Arithmetic.eval.Lit",p::Type::arrow(x.type(),x.type()));
++        auto applied=p::binary(p::Op::Apply,symbol,x);
++        p::Judgment goal{{},p::equal(applied,x)};
++        hp::Law law{"literal_exact",goal,p::certificate(m.theory(),{{p::Rule::Convert,{}, {applied,x}}},0,goal)};
++        auto registry=hp::GeneratorRegistry::standard();
++        check(registry.names().size()==3&&registry.generate("CCLog",m,{law}).count("profile.yaml"),"standard generator registry");
++        registry.add("Custom",[](const hp::CompiledLanguage&,const std::vector<hp::Law>&,const p::Policy&){return hp::Files{{"notes.txt","custom"}};});
++        check(registry.generate("Custom",m,{law}).count("literal_exact.fsp"),"automatic checked evidence package");
++        registry.add("Forged",[](const hp::CompiledLanguage&,const std::vector<hp::Law>&,const p::Policy&){return hp::Files{{"fake.fsp","FORGED"}};});
++        rejects([&]{(void)registry.generate("Forged",m,{law});});
++        registry.add("Traversal",[](const hp::CompiledLanguage&,const std::vector<hp::Law>&,const p::Policy&){return hp::Files{{"../outside","bad"}};});
++        rejects([&]{(void)registry.generate("Traversal",m,{law});});
++        auto status=m.check(law);check(status.status()==p::Status::Checked,"law status");
++        // A checked equation supplies the executable constructor denotation.
++        auto rhs=m.theory().definitions().at("Arithmetic.eval.Lit");
++        p::Judgment def_goal{{},p::equal(symbol,rhs)};
++        hp::Law def_law{"literal_definition",def_goal,p::certificate(m.theory(),{{p::Rule::Definition,{},{},"Arithmetic.eval.Lit"}},0,def_goal)};
++        auto signature=m.constructor("Lit");
++        signature.semantics=p::Term::number(p::Integer(99));
++        auto extracted=hp::from_definition(m.language(),signature,m.theory(),def_law);
++        check(extracted.semantics==x,"proof-directed definition extraction");
++        rejects([&]{(void)hp::from_definition(m.language(),signature,m.theory(),law);});
++        // Search for a missing constructor's denotation from the postcondition.
++        hp::Language open{"Synth","expr",{{"expr",p::Type::integer()}},{}};
++        auto y=p::Term::free("y",x.type()),r=p::Term::free("result",x.type());
++        hp::SynthesisRequest request{{"Plus","expr",{{"x","Int"},{"y","Int"}},x},r,
++                                     p::equal(r,p::binary(p::Op::Add,x,y)),{}, {p::Op::Add}};
++        auto solved=hp::synthesize(open,request);
++        check(solved.model&&solved.law&&solved.status==p::Status::Checked&&solved.tried>1,"typed proof-directed synthesis");
++        check(hp::DSLGen(*solved.model).evaluate("Plus(12,34)").value==p::Integer(46),"synthesized interpreter");
++        write(fs::path(argv[1])/"synthesized",hp::DSLGen(*solved.model).generate({*solved.law}));
++        auto denied=hp::synthesize(open,request,p::Theory{},[](const p::Theory& t,const p::Judgment& j,const p::Policy&,p::Limits lim){
++            return std::optional<p::Certificate>(p::certificate(t,{{p::Rule::Truth}},0,j,lim));
++        });
++        check(!denied.model&&!denied.law&&denied.status==p::Status::Unknown,"forged synthesis certificate rejected");
++        const auto result=dsl.evaluate(" Eq ( Add(Lit(-12),Mul(Lit(2),Lit(7))), Lit(2) )\n");
++        check(result.canonical=="Eq(Add(Lit(-12),Mul(Lit(2),Lit(7))),Lit(2))"&&result.value==p::Integer(1),"canonical arithmetic");
++        check(result.type==p::Type::boolean(),"result denotation");
++        check(dsl.evaluate("Eq(Lit(123456789012345678901234567890),Lit(123456789012345678901234567890))").value==p::Integer(1),"bigints exact");
++        check(dsl.evaluate("And(Not(False()),NaturalEq(S(N(12)),N(13)))").value==p::Integer(1),"mixed sorts");
++        check(dsl.evaluate("BoolValue(false)").value==p::Integer(0),"bool literal");
++        for(const auto* input:{"", "True", "True() trailing","Eq(True(),Lit(1))","Eq(Lit(-0),Lit(0))","Eq(Lit(01),Lit(1))","NaturalEq(N(-1),N(1))","BoolValue(1)","Not(True(),False())","Unknown()","Eq(Add(Lit(1)),Lit(1))"})
++            rejects([&]{(void)dsl.evaluate(input);});
++        auto bad=law;bad.goal={{},p::Term::truth(false)};
++        rejects([&]{(void)dsl.generate({bad});});
++        bad=law;bad.proof.nodes[0].terms[1]=p::Term::number(p::Integer(5));
++        rejects([&]{(void)cc.generate({bad});});
++        rejects([&]{(void)tex.generate({bad});});
++        rejects([&]{(void)dsl.generate({law,law});});
++        auto wrong=language();wrong.constructors[0].fields[0].sort="formula";
++        rejects([&]{hp::CompiledLanguage bad_model(wrong);});
++        wrong=language();wrong.constructors[0].semantics=p::Term::free("absent",p::Type::boolean());
++        rejects([&]{hp::CompiledLanguage bad_model(wrong);});
++        wrong=language();wrong.constructors[0].name="bad'\n";
++        rejects([&]{hp::CompiledLanguage bad_model(wrong);});
++        wrong=language();wrong.sorts.push_back({"voidsort",p::Type::integer()});
++        wrong.constructors.push_back({"Loop","voidsort",{{"x","voidsort"}},x});
++        rejects([&]{hp::CompiledLanguage bad_model(wrong);});
++        auto tiny=p::Limits{};tiny.depth=10;
++        hp::CompiledLanguage bounded(language(),p::Theory{},tiny);hp::DSLGen small(bounded);
++        rejects([&]{(void)small.evaluate("Not(Not(Not(Not(Not(Not(Not(Not(Not(Not(True()))))))))))");});
++        // Exact theory mismatch, including unrelated changes, cannot be
++        // papered over by a theorem name or certificate's claimed status.
++        hp::CompiledLanguage changed(language(),p::Theory{}.with_sort("different"));
++        rejects([&]{(void)changed.check(law);});
++        auto axiom=p::Theory{}.with_axiom("A.x_$",p::Term::truth(true));
++        hp::CompiledLanguage axiomatic(language(),axiom);
++        p::Judgment ax_goal{{},p::Term::truth(true)};
++        hp::Law ax{"axiom_law",ax_goal,p::certificate(axiomatic.theory(),{{p::Rule::Axiom,{},{},"A.x_$"}},0,ax_goal)};
++        rejects([&]{(void)axiomatic.check(ax);});
++        p::Policy policy;policy.allowed_axioms.insert("A.x_$");
++        check(axiomatic.check(ax,policy).status()==p::Status::AxiomDependent,"axiom provenance");
++        auto ax_tex=hp::QuoinTeX(axiomatic.theory()).generate({ax},policy);
++        check(ax_tex.at("proof.tex").find("AXIOM\\_DEPENDENT")!=std::string::npos,"axiom status exported");
++        check(ax_tex.at("proof.tex").find("A.x\\_\\$")!=std::string::npos,"escaped axiom name");
++        write(fs::path(argv[1])/"dsl",dsl.generate({law}));
++        write(fs::path(argv[1])/"cc",cc.generate({law}));
++        write(fs::path(argv[1])/"tex",tex.generate({law}));
++        write(fs::path(argv[1])/"axiom",ax_tex);
++        auto witness=p::dtt::Checker().check(p::dtt::zero(),p::dtt::nat());
++        check(bool(witness),"DTT witness");
++        write(fs::path(argv[1])/"constructive",hp::constructive_document("zero_witness",*witness.checked));
++        std::cout<<"Henpeck generator checks passed\n";
++    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
++}
+diff --git a/cornerstone/Henpeck/Plugins/tests/model_test.cpp b/cornerstone/Henpeck/Plugins/tests/model_test.cpp
+new file mode 100644
+index 00000000..c4256a1c
+--- /dev/null
++++ b/cornerstone/Henpeck/Plugins/tests/model_test.cpp
+@@ -0,0 +1,67 @@
++// Independent test of the actual Tria capture shape and the actual CCAMR
++// script runtime. This models Shiba30's documented postorder AST projection,
++// which is separately exercised by the optional shiba-front CLI gate.
++#include <tria.h>
++#include <ccamr/ccamr.hpp>
++#include <fstream>
++#include <iostream>
++#include <memory>
++#include <string>
++#include <vector>
++#include <stdexcept>
++static std::string read(const char* path){ std::ifstream f(path);if(!f)throw std::runtime_error(path);return {std::istreambuf_iterator<char>(f),{}}; }
++static std::string lua_quote(std::string_view s){
++    std::string q="\"";
++    for(char c:s){
++        if(c=='\n')q+="\\n";else if(c=='\r')q+="\\r";else if(c=='\t')q+="\\t";
++        else {if(c=='"'||c=='\\')q+='\\';q+=c;}
++    }
++    return q+"\"";
++}
++struct Capture {std::string name,text;std::vector<std::size_t> children;};
++static std::size_t visit(const tr_tree& tree,std::size_t index,std::string_view input,std::vector<Capture>& captures){
++    const auto& n=tree.nodes[index];
++    std::vector<std::size_t> children;
++    for(std::size_t i=index+1;i<n.next;i=tree.nodes[i].next)children.push_back(visit(tree,i,input,captures));
++    auto id=captures.size();
++    captures.push_back({n.name,children.empty()?std::string(input.substr(n.begin,n.end-n.begin)):"",std::move(children)});
++    return id;
++}
++static std::string model(const std::vector<Capture>& captures,const std::string& script){
++    std::string harness="local tree={";
++    for(const auto& node:captures){
++        harness+="{kind="+lua_quote(node.name)+",text="+lua_quote(node.text)+",children={";
++        for(auto id:node.children)harness+=std::to_string(id)+",";
++        harness+="}},";
++    }
++    harness+="}\nlocal emitted=''\nlshiba30={count=function() return #tree end,node=function(i) return tree[i+1] end,write=function(s) emitted=s end}\n";
++    ccamr::State state;
++    auto result=ccamr::run(state,harness+script+"\nreturn emitted");
++    const auto* text=result.as_string();
++    if(!text)throw std::runtime_error("CCAMR model returned no bytes");
++    return *text;
++}
++int main(int argc,char** argv){
++    try{
++        if(argc!=3)throw std::runtime_error("usage: model_test GRAMMAR MODEL");
++        auto source=read(argv[1]),script=read(argv[2]);
++        tr_error error{};
++        std::unique_ptr<tr_grammar,decltype(&tr_free)> grammar(tr_compile(source.c_str(),&error),tr_free);
++        if(!grammar)throw std::runtime_error(error.message);
++        const std::string input="And(Eq(Add(Lit(-12),Mul(Lit(2),Lit(7))),Lit(2)),NaturalEq(S(N(4)),N(5)))";
++        tr_tree tree{};
++        if(!tr_parse(grammar.get(),"hp_program",input.c_str(),&tree,&error))throw std::runtime_error(error.message);
++        std::vector<Capture> captures;
++        visit(tree,0,input,captures);
++        tr_drop(&tree);
++        auto valid=model(captures,script);
++        if(valid.find("\"status\":\"checked\"")==std::string::npos||valid.find("\"spelling\":\"Int\"")==std::string::npos||
++           valid.find("\"spelling\":\"Nat\"")==std::string::npos||valid.find("\"spelling\":\"Bool\"")==std::string::npos)
++            throw std::runtime_error("missing checked types: "+valid);
++        bool mutated=false;
++        for(auto& c:captures)if(c.name=="hp_int"){c.text="-0";mutated=true;break;}
++        if(!mutated||model(captures,script).find("\"status\":\"invalid\"")==std::string::npos)
++            throw std::runtime_error("lexeme mutation accepted");
++        std::cout<<"Tria captures + actual CCAMR semantic model passed\n";
++    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
++}
+diff --git a/cornerstone/Henpeck/Plugins/tests/quointex_test.cpp b/cornerstone/Henpeck/Plugins/tests/quointex_test.cpp
+new file mode 100644
+index 00000000..a2b2f1f0
+--- /dev/null
++++ b/cornerstone/Henpeck/Plugins/tests/quointex_test.cpp
+@@ -0,0 +1,19 @@
++#include "../QuoinTeX/Extension.hpp"
++#include <fstream>
++#include <iostream>
++static std::string read(const char* path){std::ifstream f(path);if(!f)throw std::runtime_error(path);return {std::istreambuf_iterator<char>(f),{}};}
++int main(int argc,char** argv){
++    try{
++        if(argc!=3)throw std::runtime_error("usage: quointex_test CHECKED.tex AXIOM.tex");
++        quoinstone::tex::Options o;o.format=quoinstone::tex::Format::html;
++        const auto result=henpeck::plugins::quointex::compile(read(argv[1]),o);
++        if(!result)throw std::runtime_error(result.error);
++        if(result.bytes.find("literal_exact")==std::string::npos||result.bytes.find("Convert")==std::string::npos||result.bytes.find("blockquote")==std::string::npos)
++            throw std::runtime_error("proof nodes lost in actual QuoinTeX output");
++        const auto ax=henpeck::plugins::quointex::compile(read(argv[2]),o);
++        if(!ax)throw std::runtime_error(ax.error);
++        if(ax.bytes.find("AXIOM_DEPENDENT")==std::string::npos||ax.bytes.find("A.x_$")==std::string::npos)
++            throw std::runtime_error("axiom provenance/escapes lost in QuoinTeX output");
++        std::cout<<"QuoinTeX SDK proof extension passed\n";
++    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
++}
+diff --git a/cornerstone/Henpeck/Stdlib/Arithmetic.hlang b/cornerstone/Henpeck/Stdlib/Arithmetic.hlang
+new file mode 100644
+index 00000000..9237d194
+--- /dev/null
++++ b/cornerstone/Henpeck/Stdlib/Arithmetic.hlang
+@@ -0,0 +1,10 @@
++language Arithmetic {
++    root formula;
++    sort expr : Int;
++    sort formula : Bool;
++    constructor Lit(x:Int) : expr = x;
++    constructor Add(x:expr,y:expr) : expr = x+y;
++    constructor Eq(x:expr,y:expr) : formula = x=y;
++    law literal_exact : forall x:Int, eval_Lit(x)=x
++    proof { auto; }
++}
+diff --git a/cornerstone/Henpeck/Tests/language.cpp b/cornerstone/Henpeck/Tests/language.cpp
+new file mode 100644
+index 00000000..7a8ff9f7
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/language.cpp
+@@ -0,0 +1,14 @@
++#include "Frontend/Language.hpp"
++#include <iostream>
++int main(){
++    using namespace henpeck;
++    auto model=LanguageParser("language E { root exp; sort exp:Int; constructor L(x:Int):exp=x; constructor A(x:exp,y:exp):exp=x+y; law literal_exact:forall x:Int,eval_L(x)=x proof {auto;} }").parse();
++    if(model.laws.size()!=3)return 1;
++    auto dsl=plugins::DSLGen(model.language);
++    if(dsl.evaluate("A(L(7),L(12))").value!=lp::Integer(19))return 1;
++    if(dsl.generate(model.laws).empty()||plugins::CCLog(model.language).generate(model.laws).empty())return 1;
++    bool bad=false;
++    try{LanguageParser("language E { root exp; sort exp:Int; constructor L(x:Int):exp=x; law bad:false proof {auto;} }").parse();}catch(const std::exception&){bad=true;}
++    if(!bad)return 1;
++    std::cout<<"checked language frontend and generator dispatch passed\n";
++}

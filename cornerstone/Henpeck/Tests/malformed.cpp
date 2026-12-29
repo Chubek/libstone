@@ -3,10 +3,76 @@
 #include "Frontend/Language.hpp"
 #include <random>
 #include <iostream>
+
+namespace {
+bool rejects(henpeck::Workspace& workspace,const std::string& source,henpeck::lp::Status status,
+             const std::string& message,const std::string& at={}){
+    auto revision=workspace.session().revision();
+    auto modules=workspace.modules();
+    try {
+        workspace.load(source);
+    }catch(const henpeck::SourceError& error){
+        if(error.status()==status&&std::string(error.what()).find(message)!=std::string::npos&&
+           (at.empty()||error.location.offset==source.find(at))&&
+           workspace.session().revision()==revision&&workspace.modules()==modules&&
+           !workspace.session().theory().sorts().count("Abandoned"))return true;
+        std::cerr<<"unexpected diagnostic or workspace change: "<<error.what()<<'\n'<<source<<'\n';
+        return false;
+    }
+    std::cerr<<"unexpected admission: "<<source<<'\n';
+    return false;
+}
+}
+
 int main(){
     using namespace henpeck;
+    const std::string base=R"(
+theory Base:HOL {
+    theorem all: forall n:Nat, n=n proof { intro n; reflexivity; }
+    theorem id: forall p:Bool, p->p proof { intro p; intro h; exact h; }
+}
+)";
+    Workspace w;
+    w.load(base);
+    const auto bad=[](const std::string& declaration){
+        return "theory Bad: HOL { import Base; sort Abandoned; "+declaration+" }";
+    };
+    using lp::Status;
+    if(!rejects(w,bad("theorem no:0=0 proof { exact all with (); }"),
+                Status::Error,"expected expression",");")||
+       !rejects(w,bad("theorem no:0=0 proof { exact all with (0,); }"),
+                Status::Error,"expected expression",");")||
+       !rejects(w,bad("theorem no:0=0 proof { exact all with (true); }"),
+                Status::Error,"type mismatch", "true")||
+       !rejects(w,bad("theorem no:0=0 proof { exact all with (missing); }"),
+                Status::Error,"unresolved name","missing")||
+       !rejects(w,bad("theorem no:0=0 proof { exact all with (0,1); }"),
+                Status::Error,"specialization requires a leading forall","1")||
+       !rejects(w,bad("theorem no:forall n:Nat, n=n proof { intro all; exact all with (0); }"),
+                Status::Error,"local name is not a hypothesis","exact")||
+       !rejects(w,bad("theorem no:false proof { apply id with (true); }"),
+                Status::Error,"proof conclusion does not match goal","apply")||
+       !rejects(w,bad("theorem no:true proof { apply id with (true); }"),
+                Status::Incomplete,"incomplete proof","apply"))return 1;
+
+    lp::Limits tight; tight.nodes=5;
+    Workspace limited{Session(lp::Logic::ClassicalHOL,{},tight)};
+    limited.load("theory Base:HOL { theorem all:forall n:Nat, n=n proof {intro n; reflexivity;} }");
+    if(!rejects(limited,bad("theorem no:0=0 proof { exact all with (0,0,0,0,0,0); }"),
+                Status::ResourceLimit,"specialization argument limit","exact")||
+       !rejects(limited,bad("theorem no:0=0 proof { exact all with (0); }"),
+                Status::ResourceLimit,"proof node limit","exact"))return 1;
+
+    tight.nodes=100;
+    tight.bits=4;
+    Workspace literal_limited{Session(lp::Logic::ClassicalHOL,{},tight)};
+    literal_limited.load("theory Base:HOL { theorem all:forall n:Nat, n=n proof {intro n; reflexivity;} }");
+    if(!rejects(literal_limited,bad("theorem no:1=1 proof { exact all with (128); }"),
+                Status::ResourceLimit,"literal bit budget","128"))return 1;
+
     std::mt19937 rng(6278);
-    const std::string hol="theory T: HOL { theorem id:forall p:Bool,p->p proof {auto;} }";
+    const std::string hol="theory T: HOL { theorem id:forall p:Bool,p->p proof {auto;} "
+                          "theorem applied:true proof {apply id with (true); auto;} }";
     const std::string dtt="theory X:DTT { family V(1); constructor N():V(0); theorem n:V(0)=N(); }";
     const std::string lang="language X { root x; sort x:Int; constructor L(v:Int):x=v; }";
     lp::Limits limits;limits.steps=10000;limits.depth=48;limits.nodes=500;

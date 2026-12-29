@@ -6,8 +6,13 @@ namespace henpeck {
 struct SourceLocation { std::size_t offset, line, column; };
 struct SourceError : std::runtime_error {
     SourceLocation location;
-    SourceError(SourceLocation p, const std::string& message)
-        : std::runtime_error(std::to_string(p.line)+":"+std::to_string(p.column)+": "+message),location(p){}
+    SourceError(SourceLocation p, const std::string& message,
+                Firestone::proof::Status status=Firestone::proof::Status::Error)
+        : std::runtime_error(std::to_string(p.line)+":"+std::to_string(p.column)+": "+message),
+          location(p),status_(status){}
+    Firestone::proof::Status status() const noexcept {return status_;}
+private:
+    Firestone::proof::Status status_;
 };
 enum class TokenKind { Name, Number, Punctuation, End };
 struct Token { TokenKind kind; std::string text; SourceLocation location; };

@@ -112,15 +112,15 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME henpeck.cli COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/Tests/cli.py"
       "$<TARGET_FILE:henpeck>" "${CMAKE_CURRENT_SOURCE_DIR}")
-    if(UNIX AND CHICKENML_SML_PARSER)
+    if(UNIX AND HENPECK_CHICKENML_PARSER)
       add_executable(hp_test_chicken_host Tests/chicken_host.cpp)
       target_link_libraries(hp_test_chicken_host PRIVATE Henpeck::henpeck)
       hp_warnings(hp_test_chicken_host)
       add_test(NAME henpeck.chicken_host COMMAND hp_test_chicken_host
-        "${CMAKE_CURRENT_SOURCE_DIR}/ChickenML/chickenml.py" "${CHICKENML_SML_PARSER}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/ChickenML/chickenml.py" "${HENPECK_CHICKENML_PARSER}"
         "${CMAKE_CURRENT_SOURCE_DIR}/ChickenML/examples/tactics.sml")
       add_test(NAME henpeck.chicken_cli COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/Tests/chicken_cli.py"
-        "$<TARGET_FILE:henpeck>" "${CMAKE_CURRENT_SOURCE_DIR}" "${CHICKENML_SML_PARSER}")
+        "$<TARGET_FILE:henpeck>" "${CMAKE_CURRENT_SOURCE_DIR}" "${HENPECK_CHICKENML_PARSER}")
     endif()
   endif()
 endif()
@@ -133,12 +133,14 @@ install(TARGETS henpeck_core henpeck_embedding EXPORT HenpeckTargets
 install(TARGETS henpeck chicken-replay RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 foreach(dir IN ITEMS Core Frontend Inductives Extraction Logics Solvers SDK Plugins Extensions ChickenML)
   install(DIRECTORY "${dir}" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/henpeck"
-    FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h" PATTERN tests EXCLUDE)
+    FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h" PATTERN tests EXCLUDE PATTERN examples EXCLUDE)
 endforeach()
 install(DIRECTORY "${LIBSTONE_DIR}/firestone/libproof/" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/firestone/libproof"
   FILES_MATCHING PATTERN "*.hpp" PATTERN tools EXCLUDE)
 install(FILES "${LIBSTONE_DIR}/firestone/libbignum/BigInt.hpp" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/firestone/libbignum")
 install(PROGRAMS ChickenML/chickenml.py DESTINATION "${CMAKE_INSTALL_DATADIR}/henpeck/ChickenML")
+install(DIRECTORY ChickenML/examples DESTINATION "${CMAKE_INSTALL_DATADIR}/henpeck/ChickenML"
+  FILES_MATCHING PATTERN "*.sml")
 if(TARGET chickenml-sml-parser)
   install(TARGETS chickenml-sml-parser RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()

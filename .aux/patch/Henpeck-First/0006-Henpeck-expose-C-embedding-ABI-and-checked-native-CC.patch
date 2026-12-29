@@ -1,0 +1,1278 @@
+From 96531008056a11a166152103aa46994b6c9365c5 Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 14:54:01 +0200
+Subject: [PATCH 6/7] Henpeck: expose C embedding ABI and checked native CCAMR
+ Xtl extension SDK
+
+---
+ cornerstone/Henpeck/CLI/Main.cpp              |  44 +++-
+ .../Henpeck/Extensions/CCAMR/LHenpeck.hpp     |  78 +++++++
+ cornerstone/Henpeck/Extensions/CMakeLists.txt |  80 ++++++++
+ cornerstone/Henpeck/Extensions/README.md      |  83 ++++++++
+ .../Henpeck/Extensions/Xtl/LHenpeck.hpp       |  89 ++++++++
+ .../Henpeck/Extensions/tests/ccamr_test.cpp   |  35 ++++
+ .../Henpeck/Extensions/tests/native_plugin.c  |  12 ++
+ .../Henpeck/Extensions/tests/sdk_test.cpp     |  81 ++++++++
+ .../Henpeck/Extensions/tests/xtl_test.cpp     |  32 +++
+ cornerstone/Henpeck/SDK/Embedding.cpp         |  55 +++++
+ cornerstone/Henpeck/SDK/Embedding.hpp         |  17 ++
+ cornerstone/Henpeck/SDK/Henpeck.h             |  38 ++++
+ cornerstone/Henpeck/SDK/HenpeckPlugin.h       |  62 ++++++
+ cornerstone/Henpeck/SDK/NativeLoader.hpp      |  26 +++
+ cornerstone/Henpeck/SDK/Plugin.hpp            | 193 ++++++++++++++++++
+ cornerstone/Henpeck/SDK/README.md             |  93 +++++++++
+ cornerstone/Henpeck/Stdlib/Auto.lua           |   2 +
+ cornerstone/Henpeck/Stdlib/Auto.xtl           |   2 +
+ cornerstone/Henpeck/Stdlib/Extension.hen      |   4 +
+ cornerstone/Henpeck/Tests/embedding.c         |  29 +++
+ cornerstone/Henpeck/Tests/extensions.cpp      |  16 ++
+ 21 files changed, 1070 insertions(+), 1 deletion(-)
+ create mode 100644 cornerstone/Henpeck/Extensions/CCAMR/LHenpeck.hpp
+ create mode 100644 cornerstone/Henpeck/Extensions/CMakeLists.txt
+ create mode 100644 cornerstone/Henpeck/Extensions/README.md
+ create mode 100644 cornerstone/Henpeck/Extensions/Xtl/LHenpeck.hpp
+ create mode 100644 cornerstone/Henpeck/Extensions/tests/ccamr_test.cpp
+ create mode 100644 cornerstone/Henpeck/Extensions/tests/native_plugin.c
+ create mode 100644 cornerstone/Henpeck/Extensions/tests/sdk_test.cpp
+ create mode 100644 cornerstone/Henpeck/Extensions/tests/xtl_test.cpp
+ create mode 100644 cornerstone/Henpeck/SDK/Embedding.cpp
+ create mode 100644 cornerstone/Henpeck/SDK/Embedding.hpp
+ create mode 100644 cornerstone/Henpeck/SDK/Henpeck.h
+ create mode 100644 cornerstone/Henpeck/SDK/HenpeckPlugin.h
+ create mode 100644 cornerstone/Henpeck/SDK/NativeLoader.hpp
+ create mode 100644 cornerstone/Henpeck/SDK/Plugin.hpp
+ create mode 100644 cornerstone/Henpeck/SDK/README.md
+ create mode 100644 cornerstone/Henpeck/Stdlib/Auto.lua
+ create mode 100644 cornerstone/Henpeck/Stdlib/Auto.xtl
+ create mode 100644 cornerstone/Henpeck/Stdlib/Extension.hen
+ create mode 100644 cornerstone/Henpeck/Tests/embedding.c
+ create mode 100644 cornerstone/Henpeck/Tests/extensions.cpp
+
+diff --git a/cornerstone/Henpeck/CLI/Main.cpp b/cornerstone/Henpeck/CLI/Main.cpp
+index 38892553..c569e05b 100644
+--- a/cornerstone/Henpeck/CLI/Main.cpp
++++ b/cornerstone/Henpeck/CLI/Main.cpp
+@@ -3,6 +3,14 @@
+ #include "Frontend/Language.hpp"
+ #include "Plugins/QuoinTeX/Constructive.hpp"
+ #include "Extraction/Extract.hpp"
++#include "SDK/Embedding.hpp"
++#include "SDK/NativeLoader.hpp"
++#ifdef HENPECK_WITH_CCAMR
++#include "Extensions/CCAMR/LHenpeck.hpp"
++#endif
++#ifdef HENPECK_WITH_XTL
++#include "Extensions/Xtl/LHenpeck.hpp"
++#endif
+ #include <fstream>
+ #include <filesystem>
+ #include <iostream>
+@@ -31,6 +39,7 @@ void write_file(const fs::path& path,const std::string& data){
+ }
+ void help(){
+     std::cout << "henpeck check [--intuitionistic] [--allow-axiom NAME] [--out NEW-DIRECTORY] FILE...\n"
++                 "  check extensions: --native-plugin NAME SO | --ccamr NAME LUA | --xtl NAME XTL\n"
+                  "henpeck replay [--no-classical] [--allow-axiom NAME] THEORY.fst PROOF.fsp\n"
+                  "henpeck dependent [--out NEW-DIRECTORY] FILE.hdt\n"
+                  "henpeck dtt PROOF.fsd|PROOF.fhi\n"
+@@ -48,19 +57,52 @@ int main(int argc,char** argv){
+         lp::Policy policy;
+         lp::Logic logic=lp::Logic::ClassicalHOL;
+         std::vector<std::string> files;fs::path output;
++        struct ExtensionSpec { std::string kind,name,path; };
++        std::vector<ExtensionSpec> extensions;
+         for(int i=2;i<argc;++i){
+             std::string arg=argv[i];
+             if(arg=="--intuitionistic"&&command=="check"){logic=lp::Logic::IntuitionisticHOL;policy.allow_classical=false;}
+             else if(arg=="--no-classical"&&command=="replay")policy.allow_classical=false;
+             else if(arg=="--allow-axiom"&&(command=="check"||command=="replay"||command=="tex")&&i+1<argc){lp::check_name(argv[++i]);policy.allowed_axioms.insert(argv[i]);}
+             else if(arg=="--out"&&(command=="check"||command=="dependent"||command=="generate"||command=="tex"||command=="dtt-tex")&&i+1<argc)output=argv[++i];
++            else if(command=="check"&&(arg=="--native-plugin"||arg=="--ccamr"||arg=="--xtl")&&i+2<argc){
++                std::string n=argv[++i],path=argv[++i];extensions.push_back({arg,std::move(n),std::move(path)});
++            }
+             else if(arg=="--"){while(++i<argc)files.emplace_back(argv[i]);break;}
+             else if(!arg.empty()&&arg[0]=='-')throw std::runtime_error("unknown or incomplete option "+arg);
+             else files.push_back(arg);
+         }
+         if(command=="check"){
+             if(files.empty())throw std::runtime_error("no source modules");
+-            henpeck::Workspace workspace{henpeck::Session(logic,policy,limits)};
++            henpeck::Session session(logic,policy,limits);
++            for(const auto& ext:extensions){
++                auto registry=std::make_shared<Henpeck::sdk::Registry>();
++                std::string provider=ext.name;
++                if(ext.kind=="--native-plugin"){
++#if defined(__unix__) || defined(__APPLE__)
++                    Henpeck::sdk::load_native(*registry,ext.path);
++                    auto names=registry->names(Henpeck::sdk::Role::Prover);
++                    lp::require(names.size()==1,"selected native plugin must provide one prover");
++                    provider=names.front();
++#else
++                    throw lp::Error("native plugin loading unavailable on this host");
++#endif
++                }else if(ext.kind=="--ccamr"){
++#ifdef HENPECK_WITH_CCAMR
++                    Henpeck::sdk::ccamr_adapter::add_script(*registry,provider,HENPECK_PLUGIN_PROVER,read_file(ext.path,limits.bytes));
++#else
++                    throw lp::Error("CCAMR support not built");
++#endif
++                }else{
++#ifdef HENPECK_WITH_XTL
++                    Henpeck::sdk::xtl_adapter::add_trusted_script(*registry,provider,HENPECK_PLUGIN_PROVER,read_file(ext.path,limits.bytes));
++#else
++                    throw lp::Error("Xtl support not built");
++#endif
++                }
++                henpeck::bind_extension(session,registry,provider,ext.name);
++            }
++            henpeck::Workspace workspace{std::move(session)};
+             for(const auto& file:files){
+                 try{workspace.load(read_file(file,limits.bytes));}
+                 catch(const std::exception& e){throw std::runtime_error(file+":"+e.what());}
+diff --git a/cornerstone/Henpeck/Extensions/CCAMR/LHenpeck.hpp b/cornerstone/Henpeck/Extensions/CCAMR/LHenpeck.hpp
+new file mode 100644
+index 00000000..851d8216
+--- /dev/null
++++ b/cornerstone/Henpeck/Extensions/CCAMR/LHenpeck.hpp
+@@ -0,0 +1,78 @@
++#pragma once
++#include "../../SDK/Plugin.hpp"
++#include <ccamr/ccamr.hpp>
++
++namespace Henpeck::sdk::ccamr_adapter {
++struct Options {
++    ccamr::Limits vm_limits{};
++    std::size_t heap_budget = ccamr::default_heap_budget;
++    std::size_t max_tactic_calls = 8;
++};
++namespace detail {
++struct Context { const Request& request; std::size_t remaining; };
++inline Context& context(ccamr::State& state) {
++    const auto* v = state.find_value("Henpeck.context.v1");
++    fp::require(v && v->as_light_userdata(), "missing lhenpeck request context");
++    auto* p = reinterpret_cast<Context*>(static_cast<std::uintptr_t>(*v->as_light_userdata()));
++    fp::require(p != nullptr, "missing lhenpeck request context");
++    return *p;
++}
++using Args = std::span<const ccamr::Value>;
++inline void no_args(Args args) { fp::require(args.empty(), "lhenpeck query takes no arguments"); }
++inline ccamr::Value goal(ccamr::State& s, Args args, ccamr::Span) { no_args(args); return ccamr::Value(context(s).request.display); }
++inline ccamr::Value claim(ccamr::State& s, Args args, ccamr::Span) { no_args(args); return ccamr::Value(context(s).request.goal_bytes); }
++inline ccamr::Value theory(ccamr::State& s, Args args, ccamr::Span) { no_args(args); return ccamr::Value(context(s).request.theory_bytes); }
++inline ccamr::Value presentation(ccamr::State& s, Args args, ccamr::Span) { no_args(args); return ccamr::Value(context(s).request.presentation); }
++inline ccamr::Value dependencies(ccamr::State& s, Args args, ccamr::Span) { no_args(args); return ccamr::Value(context(s).request.dependencies); }
++inline ccamr::Value axiom_policy(ccamr::State& s, Args args, ccamr::Span) { no_args(args); return ccamr::Value(context(s).request.axiom_policy); }
++inline ccamr::Value classical(ccamr::State& s, Args args, ccamr::Span) { no_args(args); return ccamr::Value(context(s).request.policy.allow_classical); }
++inline ccamr::Value role(ccamr::State& s, Args args, ccamr::Span) {
++    no_args(args); return ccamr::Value(context(s).request.role == Role::Prover ? "prover" : "filter");
++}
++inline ccamr::Value prove(ccamr::State& s, Args args, ccamr::Span) {
++    fp::require(args.size() == 1 && args[0].as_string(), "lhenpeck.prove expects tactic name");
++    auto& c = context(s);
++    fp::bounded(c.remaining > 0, "lhenpeck tactic-call limit");
++    --c.remaining;
++    auto candidate = tactic_candidate(c.request, *args[0].as_string());
++    return candidate ? ccamr::Value(std::move(*candidate)) : ccamr::Value();
++}
++inline void install(ccamr::State& state, Context& c) {
++    fp::require(state.register_value("Henpeck.context.v1", ccamr::Value(ccamr::LightUserdata{reinterpret_cast<std::uintptr_t>(&c)})), "cannot bind lhenpeck context");
++    const auto add = [&](const char* n, ccamr::NativeFn f) {
++        fp::require(state.register_function(n, f), "cannot bind lhenpeck function");
++    };
++    add("lhenpeck.goal", goal); add("lhenpeck.claim", claim); add("lhenpeck.theory", theory);
++    add("lhenpeck.presentation", presentation); add("lhenpeck.dependencies", dependencies);
++    add("lhenpeck.axiom_policy", axiom_policy); add("lhenpeck.allow_classical", classical);
++    add("lhenpeck.role", role); add("lhenpeck.prove", prove);
++}
++}
++inline Handler script(std::string source, Options options = {}) {
++    return [source = std::move(source), options](const Request& r) -> std::optional<std::string> {
++        fp::bounded(source.size() <= options.vm_limits.source_bytes && source.size() <= r.limits.bytes, "CCAMR script input limit");
++        ccamr::StateOptions settings;
++        settings.limits = options.vm_limits;
++        settings.limits.instructions = std::min(settings.limits.instructions, r.limits.steps);
++        settings.heap_budget = options.heap_budget;
++        // Default deny capabilities. This is not a process sandbox.
++        detail::Context context{r, options.max_tactic_calls};
++        ccamr::State state(settings);
++        detail::install(state, context);
++        try {
++            auto value = ccamr::run(state, source);
++            if (value.is_nil()) return {};
++            const auto* bytes = value.as_string();
++            fp::require(bytes != nullptr, "CCAMR extension must return candidate bytes or nil");
++            fp::wire::check_size(*bytes, r.limits);
++            return *bytes;
++        } catch (const ccamr::StateError& e) {
++            throw fp::Error(e.what(), e.kind() == ccamr::ErrorKind::limit || e.kind() == ccamr::ErrorKind::out_of_memory
++                                      ? fp::Status::ResourceLimit : fp::Status::Error);
++        }
++    };
++}
++inline void add_script(Registry& registry, std::string name, std::uint32_t roles, std::string source, Options options = {}) {
++    registry.add(std::move(name), roles, script(std::move(source), options));
++}
++}
+diff --git a/cornerstone/Henpeck/Extensions/CMakeLists.txt b/cornerstone/Henpeck/Extensions/CMakeLists.txt
+new file mode 100644
+index 00000000..901022f0
+--- /dev/null
++++ b/cornerstone/Henpeck/Extensions/CMakeLists.txt
+@@ -0,0 +1,80 @@
++cmake_minimum_required(VERSION 3.20)
++if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
++  project(HenpeckExtensions VERSION 0.1.0 LANGUAGES C CXX)
++  include(CTest)
++endif()
++get_filename_component(HENPECK_DIR "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
++get_filename_component(LIBSTONE_DIR "${HENPECK_DIR}/../.." ABSOLUTE)
++option(HENPECK_EXTENSIONS_CCAMR "Enable actual CCAMR lhenpeck scripting" ON)
++option(HENPECK_EXTENSIONS_XTL "Enable actual Xtl trusted scripting" OFF)
++add_library(henpeck_extension_sdk INTERFACE)
++add_library(Henpeck::extension_sdk ALIAS henpeck_extension_sdk)
++target_compile_features(henpeck_extension_sdk INTERFACE cxx_std_17)
++target_include_directories(henpeck_extension_sdk INTERFACE ${HENPECK_DIR})
++if(TARGET Firestone::proof)
++  target_link_libraries(henpeck_extension_sdk INTERFACE Firestone::proof)
++else()
++  target_include_directories(henpeck_extension_sdk INTERFACE ${LIBSTONE_DIR}/firestone)
++endif()
++target_link_libraries(henpeck_extension_sdk INTERFACE ${CMAKE_DL_LIBS})
++if(HENPECK_EXTENSIONS_CCAMR)
++  add_library(henpeck_extension_ccamr INTERFACE)
++  add_library(Henpeck::extension_ccamr ALIAS henpeck_extension_ccamr)
++  target_link_libraries(henpeck_extension_ccamr INTERFACE henpeck_extension_sdk)
++  if(TARGET Headstone::CCAMR)
++    target_link_libraries(henpeck_extension_ccamr INTERFACE Headstone::CCAMR)
++  else()
++    target_include_directories(henpeck_extension_ccamr SYSTEM INTERFACE ${LIBSTONE_DIR}/headstone/CCAMR/include)
++  endif()
++endif()
++if(HENPECK_EXTENSIONS_XTL)
++  if(NOT TARGET Xtl::xtl AND NOT TARGET xtl)
++    function(henpeck_add_xtl)
++      cmake_policy(SET CMP0077 NEW)
++      # Only Henpeck's own source-tree Xtl dependency is lean. Existing Xtl
++      # targets retain their caller-selected capabilities.
++      set(XTL_USE_MEMTKX OFF)
++      set(XTL_USE_TTYPACK OFF)
++      set(XTL_USE_ISOCLINE OFF)
++      set(XTL_USE_JIT OFF)
++      set(XTL_USE_BASELINE_JIT OFF)
++      set(XTL_USE_DYNAMO OFF)
++      set(XTL_USE_FFI OFF)
++      set(XTL_USE_MILLSTONE_GRAPH OFF)
++      set(BUILD_TESTING OFF)
++      add_subdirectory("${LIBSTONE_DIR}/headstone/Xtl" xtl EXCLUDE_FROM_ALL)
++    endfunction()
++    henpeck_add_xtl()
++  endif()
++  add_library(henpeck_extension_xtl INTERFACE)
++  add_library(Henpeck::extension_xtl ALIAS henpeck_extension_xtl)
++  target_link_libraries(henpeck_extension_xtl INTERFACE henpeck_extension_sdk)
++  if(TARGET Xtl::xtl)
++    target_link_libraries(henpeck_extension_xtl INTERFACE Xtl::xtl)
++  else()
++    target_link_libraries(henpeck_extension_xtl INTERFACE xtl)
++  endif()
++endif()
++if(BUILD_TESTING)
++  add_executable(henpeck_extension_sdk_test tests/sdk_test.cpp)
++  target_link_libraries(henpeck_extension_sdk_test PRIVATE Henpeck::extension_sdk)
++  if(UNIX)
++    add_library(henpeck_native_test_plugin MODULE tests/native_plugin.c)
++    target_include_directories(henpeck_native_test_plugin PRIVATE ${HENPECK_DIR})
++    target_compile_features(henpeck_native_test_plugin PRIVATE c_std_11)
++    add_dependencies(henpeck_extension_sdk_test henpeck_native_test_plugin)
++    add_test(NAME henpeck_extension_sdk COMMAND henpeck_extension_sdk_test $<TARGET_FILE:henpeck_native_test_plugin>)
++  else()
++    add_test(NAME henpeck_extension_sdk COMMAND henpeck_extension_sdk_test)
++  endif()
++  if(HENPECK_EXTENSIONS_CCAMR)
++    add_executable(henpeck_extension_ccamr_test tests/ccamr_test.cpp)
++    target_link_libraries(henpeck_extension_ccamr_test PRIVATE Henpeck::extension_ccamr)
++    add_test(NAME henpeck_extension_ccamr COMMAND henpeck_extension_ccamr_test)
++  endif()
++  if(HENPECK_EXTENSIONS_XTL)
++    add_executable(henpeck_extension_xtl_test tests/xtl_test.cpp)
++    target_link_libraries(henpeck_extension_xtl_test PRIVATE Henpeck::extension_xtl)
++    add_test(NAME henpeck_extension_xtl COMMAND henpeck_extension_xtl_test)
++  endif()
++endif()
+diff --git a/cornerstone/Henpeck/Extensions/README.md b/cornerstone/Henpeck/Extensions/README.md
+new file mode 100644
+index 00000000..dec5baf4
+--- /dev/null
++++ b/cornerstone/Henpeck/Extensions/README.md
+@@ -0,0 +1,83 @@
++# CCAMR and Xtl extensions
++
++Extensions use actual `headstone/CCAMR` and `headstone/Xtl`, not emulated script
++syntaxes or shelling out to another Lua/Tcl implementation. Both adapters run a
++fresh interpreter per request and publish proof context as read-only host
++queries. A script may generate a proof candidate with built-in tactics or
++construct/return its own serialized certificate. The SDK independently checks
++the complete original judgment, canonical theory and policy after script return.
++
++## CCAMR (`lhenpeck`)
++
++```lua
++local proposition = lhenpeck.goal()
++if #proposition == 0 then return nil end
++local proof = lhenpeck.prove('auto')
++if proof then return proof end
++return lhenpeck.prove('linarith')
++```
++
++`lhenpeck` is an interpreter-local native namespace, preinstalled by
++`Extensions/CCAMR/LHenpeck.hpp`. Register source with
++`Henpeck::sdk::ccamr_adapter::add_script(registry, name, roles, source)`.
++The script result is a string (candidate bytes/presentation) or nil (no
++result). Other types, including true, are errors. Available functions:
++
++- `goal()`: printable judgment; `claim()`: canonical `HPG1` judgment bytes.
++- `theory()`: canonical theory identity bytes; `role()`: prover or filter.
++- `axiom_policy()`: canonical requested allowlist; `allow_classical()`: boolean.
++- `prove(method)`: checked built-in candidate or nil, prover role only.
++- `presentation()`: filter text; `dependencies()`: canonical dependency set.
++
++Filter example (presentation only):
++
++```lua
++return lhenpeck.presentation():upper()
++```
++
++Default-deny host capabilities, fresh interpreter, source/instruction/heap
++limits and a separate native tactic-call ceiling are supplied by the adapter.
++A tactic call's work is subject to its own proof limits, not the Lua instruction
++count. These safeguards are not a security sandbox.
++
++## Xtl
++
++```tcl
++if {[henpeck_role] ne "prover"} {error wrong-role}
++set candidate [henpeck_prove auto]
++if {$candidate eq ""} {set candidate [henpeck_prove linarith]}
++return $candidate
++```
++
++The `Extensions/Xtl/LHenpeck.hpp` adapter is explicitly *trusted*; register
++with `Henpeck::sdk::xtl_adapter::add_trusted_script(registry, name, roles, source)`.
++Corresponding interpreter-local commands: `henpeck_goal`, `henpeck_claim`,
++`henpeck_theory`, `henpeck_role`, `henpeck_axiom_policy`,
++`henpeck_allow_classical`, `henpeck_prove method`, `henpeck_presentation`,
++`henpeck_dependencies`. The script result is a length-aware byte string; an
++empty prover result means Unknown. A filter may legitimately return empty
++text. Example: `string toupper [henpeck_presentation]`.
++
++Xtl offers no proof-budget-aware timeout for arbitrary script execution and
++has host facilities. Only execute user-authorized, trusted scripts in this
++in-process adapter. Its source/result/tactic-call limits do not bound total
++interpreter work. This is separate from checker limits and theorem soundness.
++
++## Building and tests
++
++From the Libstone repository root:
++
++```sh
++cmake -S cornerstone/Henpeck/Extensions -B build/henpeck-ext \
++    -DHENPECK_EXTENSIONS_XTL=ON
++cmake --build build/henpeck-ext --parallel 2
++ctest --test-dir build/henpeck-ext --output-on-failure -R '^henpeck_extension_'
++```
++
++CMake exposes `Henpeck::extension_sdk`, `Henpeck::extension_ccamr` (enabled
++by default) and `Henpeck::extension_xtl` (opt-in). A source-tree Xtl build uses
++the repository's real library with unrelated JIT/FFI/GUI dependencies disabled;
++if an Xtl target exists already, use it as configured by the host. Native
++extensions and CCAMR also work without Xtl. The three dedicated tests exercise
++successful proof candidates, invalid candidate rejection, checked presentation
++identity, policy, no-result cases, tactic-call limits and a loaded C11 plugin.
+diff --git a/cornerstone/Henpeck/Extensions/Xtl/LHenpeck.hpp b/cornerstone/Henpeck/Extensions/Xtl/LHenpeck.hpp
+new file mode 100644
+index 00000000..e039c38c
+--- /dev/null
++++ b/cornerstone/Henpeck/Extensions/Xtl/LHenpeck.hpp
+@@ -0,0 +1,89 @@
++#pragma once
++#include "../../SDK/Plugin.hpp"
++#include <xtl.h>
++#include <climits>
++#include <array>
++
++namespace Henpeck::sdk::xtl_adapter {
++struct Options {
++    std::size_t max_source_bytes = 1024 * 1024;
++    std::size_t max_tactic_calls = 8;
++};
++namespace detail {
++struct Context { const Request& request; std::size_t remaining; bool exhausted = false; };
++inline int result(Xtl_Interp* interp, std::string_view bytes, int status = XTL_OK) noexcept {
++    if (bytes.size() > static_cast<std::size_t>(INT_MAX)) return XTL_ERROR;
++    Xtl_Obj* obj = Xtl_NewStringObj(bytes.empty() ? "" : bytes.data(), static_cast<int>(bytes.size()));
++    if (!obj) return XTL_ERROR;
++    Xtl_SetObjResult(interp, obj);
++    Xtl_DecrRefCount(obj);
++    return status;
++}
++inline void no_args(int objc) { fp::require(objc == 1, "henpeck query takes no arguments"); }
++struct Binding { Context& context; const char* name; };
++inline int query(void* data, Xtl_Interp* interp, int objc, Xtl_Obj* const* objv) noexcept {
++    auto& binding = *static_cast<Binding*>(data);
++    auto& c = binding.context;
++    try {
++        int len = 0;
++        std::string_view name(binding.name);
++        const Request& r = c.request;
++        if (name == "henpeck_prove") {
++            fp::require(objc == 2, "henpeck_prove expects tactic name");
++            fp::bounded(c.remaining > 0, "henpeck tactic-call limit");
++            --c.remaining;
++            const char* raw = Xtl_GetStringFromObj(objv[1], &len);
++            fp::require(raw && len >= 0, "invalid tactic name");
++            auto candidate = tactic_candidate(r, std::string_view(raw, static_cast<std::size_t>(len)));
++            return result(interp, candidate ? std::string_view(*candidate) : std::string_view{});
++        }
++        no_args(objc);
++        if (name == "henpeck_goal") return result(interp, r.display);
++        if (name == "henpeck_claim") return result(interp, r.goal_bytes);
++        if (name == "henpeck_theory") return result(interp, r.theory_bytes);
++        if (name == "henpeck_presentation") return result(interp, r.presentation);
++        if (name == "henpeck_dependencies") return result(interp, r.dependencies);
++        if (name == "henpeck_axiom_policy") return result(interp, r.axiom_policy);
++        if (name == "henpeck_allow_classical") return result(interp, r.policy.allow_classical ? "1" : "0");
++        if (name == "henpeck_role") return result(interp, r.role == Role::Prover ? "prover" : "filter");
++        throw fp::Error("unknown henpeck command");
++    } catch (const fp::Error& e) {
++        if (e.status() == fp::Status::ResourceLimit) c.exhausted = true;
++        return result(interp, e.what(), XTL_ERROR);
++    } catch (const std::bad_alloc&) {
++        c.exhausted = true; return result(interp, "henpeck allocation failure", XTL_ERROR);
++    } catch (...) { return result(interp, "henpeck callback failure", XTL_ERROR); }
++}
++}
++// Xtl has unrestricted host commands by default and no proof-budget-aware VM
++// timeout. This API is explicitly for trusted scripts. Run untrusted scripts
++// in a supervised, OS-isolated process; this adapter is not such isolation.
++inline Handler trusted_script(std::string source, Options options = {}) {
++    return [source = std::move(source), options](const Request& r) -> std::optional<std::string> {
++        fp::bounded(source.size() <= options.max_source_bytes && source.size() <= r.limits.bytes &&
++                    source.size() <= static_cast<std::size_t>(INT_MAX), "Xtl script input limit");
++        fp::require(source.find('\0') == std::string::npos, "NUL in Xtl source");
++        detail::Context context{r, options.max_tactic_calls};
++        std::array<detail::Binding, 9> bindings{{
++            {context, "henpeck_goal"}, {context, "henpeck_claim"}, {context, "henpeck_theory"},
++            {context, "henpeck_presentation"}, {context, "henpeck_dependencies"}, {context, "henpeck_axiom_policy"},
++            {context, "henpeck_allow_classical"}, {context, "henpeck_role"}, {context, "henpeck_prove"}}};
++        std::unique_ptr<Xtl_Interp, decltype(&Xtl_DeleteInterp)> interp(Xtl_CreateInterp(), Xtl_DeleteInterp);
++        fp::require(bool(interp), "Xtl interpreter construction failed");
++        for (auto& binding : bindings)
++            fp::require(Xtl_CreateObjCommand(interp.get(), binding.name, detail::query, &binding, nullptr) == XTL_OK, "cannot bind Xtl henpeck command");
++        int status = Xtl_EvalEx(interp.get(), source.data(), static_cast<int>(source.size()), 0);
++        fp::bounded(!context.exhausted, "Xtl tactic or allocation resource limit");
++        int len = 0;
++        const char* raw = Xtl_GetStringFromObj(Xtl_GetObjResult(interp.get()), &len);
++        fp::require(raw && len >= 0, "invalid Xtl script result");
++        if (status != XTL_OK && status != XTL_RETURN) throw fp::Error(std::string(raw, static_cast<std::size_t>(len)));
++        fp::bounded(static_cast<std::size_t>(len) <= r.limits.bytes, "Xtl extension output limit");
++        if (r.role == Role::Prover && len == 0) return {};
++        return std::string(raw, static_cast<std::size_t>(len));
++    };
++}
++inline void add_trusted_script(Registry& registry, std::string name, std::uint32_t roles, std::string source, Options options = {}) {
++    registry.add(std::move(name), roles, trusted_script(std::move(source), options));
++}
++}
+diff --git a/cornerstone/Henpeck/Extensions/tests/ccamr_test.cpp b/cornerstone/Henpeck/Extensions/tests/ccamr_test.cpp
+new file mode 100644
+index 00000000..c71c07ca
+--- /dev/null
++++ b/cornerstone/Henpeck/Extensions/tests/ccamr_test.cpp
+@@ -0,0 +1,35 @@
++#include "Extensions/CCAMR/LHenpeck.hpp"
++#include <iostream>
++#include <cstdlib>
++using namespace Henpeck::sdk;
++#define CHECK(x) do { if (!(x)) { std::cerr << __LINE__ << ": " << #x << "\n"; std::exit(1); } } while (0)
++int main() {
++    fp::Theory t;
++    auto p = fp::Term::free("p", fp::Type::boolean());
++    fp::Judgment goal{{}, fp::implies(p, p)};
++    Registry r;
++    ccamr_adapter::add_script(r, "lua.prover", HENPECK_PLUGIN_PROVER, R"(
++        assert(lhenpeck.role() == 'prover')
++        assert(lhenpeck.claim():sub(1,5) == 'HPG1;')
++        assert(lhenpeck.theory():sub(1,9) == 'Firestone')
++        return lhenpeck.prove('auto')
++    )");
++    auto result = r.prove("lua.prover", t, goal);
++    if (!result) std::cerr << result.check.diagnostic.message << '\n';
++    CHECK(result && result.check.theorem->judgment() == goal);
++    ccamr_adapter::add_script(r, "lua.filter", HENPECK_PLUGIN_FILTER, "return lhenpeck.presentation():upper()");
++    auto filtered = r.filter("lua.filter", {*result.check.theorem, "test"});
++    CHECK(filtered && filtered.presentation->text == "TEST" && filtered.presentation->theorem.judgment() == goal);
++    ccamr_adapter::add_script(r, "lua.forger", HENPECK_PLUGIN_PROVER, "return true");
++    CHECK(!r.prove("lua.forger", t, goal));
++    ccamr_adapter::add_script(r, "lua.none", HENPECK_PLUGIN_PROVER, "return nil");
++    CHECK(r.prove("lua.none", t, goal).check.diagnostic.status == fp::Status::Unknown);
++    ccamr_adapter::add_script(r, "lua.bad-filter", HENPECK_PLUGIN_FILTER, "return lhenpeck.prove('auto')");
++    CHECK(!r.filter("lua.bad-filter", {*result.check.theorem, "test"}));
++    ccamr_adapter::Options bounded; bounded.max_tactic_calls = 1;
++    ccamr_adapter::add_script(r, "lua.calls", HENPECK_PLUGIN_PROVER, "local p=lhenpeck.prove('auto'); return lhenpeck.prove('auto')", bounded);
++    CHECK(!r.prove("lua.calls", t, goal));
++    ccamr_adapter::add_script(r, "lua.denied", HENPECK_PLUGIN_PROVER, "return io.open('/etc/passwd','r')");
++    CHECK(!r.prove("lua.denied", t, goal));
++    std::cout << "CCAMR executable lhenpeck tests\n";
++}
+diff --git a/cornerstone/Henpeck/Extensions/tests/native_plugin.c b/cornerstone/Henpeck/Extensions/tests/native_plugin.c
+new file mode 100644
+index 00000000..bac8c94c
+--- /dev/null
++++ b/cornerstone/Henpeck/Extensions/tests/native_plugin.c
+@@ -0,0 +1,12 @@
++#include "SDK/HenpeckPlugin.h"
++#include <string.h>
++static int invoke(void *context, const henpeck_plugin_request_v1 *r, henpeck_plugin_emit_v1 emit, void *sink) {
++    (void)context;
++    if (!r || r->abi_version != HENPECK_PLUGIN_ABI || r->struct_size < sizeof(*r) || !emit) return HENPECK_PLUGIN_ERROR;
++    if (r->role != HENPECK_PLUGIN_FILTER) return HENPECK_PLUGIN_NO_RESULT;
++    if (r->goal.size < 5 || memcmp(r->goal.data, "HPG1;", 5) != 0) return HENPECK_PLUGIN_ERROR;
++    return emit(sink, r->presentation.data, r->presentation.size);
++}
++static const henpeck_plugin_v1 descriptor = {
++    HENPECK_PLUGIN_ABI, sizeof(henpeck_plugin_v1), HENPECK_PLUGIN_FILTER, "native.echo", 0, invoke};
++const henpeck_plugin_v1 *henpeck_get_plugin_v1(void) { return &descriptor; }
+diff --git a/cornerstone/Henpeck/Extensions/tests/sdk_test.cpp b/cornerstone/Henpeck/Extensions/tests/sdk_test.cpp
+new file mode 100644
+index 00000000..88cc2c95
+--- /dev/null
++++ b/cornerstone/Henpeck/Extensions/tests/sdk_test.cpp
+@@ -0,0 +1,81 @@
++#include "SDK/Plugin.hpp"
++#include "SDK/NativeLoader.hpp"
++#include <iostream>
++#include <cstdlib>
++using namespace Henpeck::sdk;
++#define CHECK(x) do { if (!(x)) { std::cerr << __LINE__ << ": " << #x << "\n"; std::exit(1); } } while (0)
++
++static int copy_candidate(void* data, const henpeck_plugin_request_v1* r, henpeck_plugin_emit_v1 emit, void* sink) {
++    if (r->abi_version != HENPECK_PLUGIN_ABI || r->role != HENPECK_PLUGIN_PROVER) return HENPECK_PLUGIN_ERROR;
++    const auto& text = *static_cast<const std::string*>(data);
++    return emit(sink, text.data(), text.size());
++}
++static int double_emit(void*, const henpeck_plugin_request_v1*, henpeck_plugin_emit_v1 emit, void* sink) {
++    emit(sink, "x", 1); emit(sink, "y", 1); return HENPECK_PLUGIN_OK;
++}
++static int over_emit(void*, const henpeck_plugin_request_v1* r, henpeck_plugin_emit_v1 emit, void* sink) {
++    return emit(sink, "x", r->max_output_bytes + 1);
++}
++int main(int argc, char** argv) {
++    fp::Theory theory;
++    auto p = fp::Term::free("p", fp::Type::boolean());
++    fp::Judgment goal{{}, fp::implies(p, p)}, other{{}, fp::Term::truth(true)}, false_goal{{}, fp::Term::truth(false)};
++    CHECK(read_goal(goal_key(goal)) == goal);
++    Registry r;
++    r.add("native.auto", HENPECK_PLUGIN_PROVER, [](const Request& req) { return tactic_candidate(req, "auto"); });
++    auto checked = r.prove("native.auto", theory, goal);
++    CHECK(checked && checked.certificate);
++    CHECK(checked.check.theorem->judgment() == goal);
++    CHECK(!r.prove("native.auto", theory, false_goal));
++    auto artifact = fp::serialize(*checked.certificate);
++    r.add_native({HENPECK_PLUGIN_ABI, sizeof(henpeck_plugin_v1), HENPECK_PLUGIN_PROVER, "native.copy", &artifact, copy_candidate});
++    CHECK(r.prove("native.copy", theory, goal));
++    CHECK(!r.prove("native.copy", theory, other)); // valid proof of wrong goal
++    CHECK(!r.prove("native.copy", theory.with_constant("other", fp::Type::boolean()), goal)); // wrong theory
++    r.add_native({HENPECK_PLUGIN_ABI, sizeof(henpeck_plugin_v1), HENPECK_PLUGIN_PROVER, "native.double", nullptr, double_emit});
++    CHECK(!r.prove("native.double", theory, goal));
++    r.add_native({HENPECK_PLUGIN_ABI, sizeof(henpeck_plugin_v1), HENPECK_PLUGIN_PROVER, "native.over", nullptr, over_emit});
++    CHECK(r.prove("native.over", theory, goal).check.diagnostic.status == fp::Status::ResourceLimit);
++    r.add("native.forged", HENPECK_PLUGIN_PROVER, [](const Request&) -> std::optional<std::string> { return "CHECKED"; });
++    CHECK(!r.prove("native.forged", theory, goal));
++    CHECK(!r.prove("unknown", theory, goal));
++    r.add("filter", HENPECK_PLUGIN_FILTER, [](const Request& req) -> std::optional<std::string> {
++        CHECK(req.role == Role::Filter && !req.theory && !req.policy.allow_classical);
++        return "arbitrary text";
++    });
++    Presentation presentation{*checked.check.theorem, "initial"};
++    auto filtered = r.filter("filter", presentation);
++    CHECK(filtered && filtered.presentation->text == "arbitrary text");
++    CHECK(filtered.presentation->theorem.judgment() == goal);
++    CHECK(!r.prove("filter", theory, goal));
++    CHECK(!r.filter("native.auto", presentation));
++    auto axiomatic = theory.with_axiom("bad", fp::Term::truth(false));
++    r.add("axiom", HENPECK_PLUGIN_PROVER, [](const Request& req) -> std::optional<std::string> {
++        auto c = fp::certificate(*req.theory, {{fp::Rule::Axiom, {}, {}, "bad"}}, 0, req.goal);
++        return fp::serialize(c);
++    });
++    CHECK(!r.prove("axiom", axiomatic, false_goal));
++    fp::Policy policy; policy.allowed_axioms.insert("bad");
++    auto proved = r.prove("axiom", axiomatic, false_goal, policy);
++    CHECK(proved && proved.check.theorem->status() == fp::Status::AxiomDependent);
++    auto filtered_axiom = r.filter("filter", {*proved.check.theorem, "axiom"});
++    CHECK(filtered_axiom && filtered_axiom.presentation->theorem.dependencies().count("bad") == 1);
++    CHECK(filtered_axiom.diagnostic.status == fp::Status::AxiomDependent);
++    bool threw = false;
++    try { r.add_native({0, sizeof(henpeck_plugin_v1), HENPECK_PLUGIN_FILTER, "abi", nullptr, double_emit}); }
++    catch (const fp::Error&) { threw = true; }
++    CHECK(threw);
++#if defined(__unix__) || defined(__APPLE__)
++    if (argc == 2) {
++        load_native(r, argv[1]);
++        auto result = r.filter("native.echo", {*checked.check.theorem, std::string("a\0b", 3)});
++        CHECK(result && result.presentation->text == std::string("a\0b", 3));
++        CHECK(result.presentation->theorem.judgment() == goal);
++        CHECK(r.remove("native.echo"));
++        CHECK(!r.filter("native.echo", presentation));
++    }
++#else
++    (void)argc; (void)argv;
++#endif
++    std::cout << "extension SDK checked native candidate, policy, filter and C ABI tests\n";
++}
+diff --git a/cornerstone/Henpeck/Extensions/tests/xtl_test.cpp b/cornerstone/Henpeck/Extensions/tests/xtl_test.cpp
+new file mode 100644
+index 00000000..07c078b4
+--- /dev/null
++++ b/cornerstone/Henpeck/Extensions/tests/xtl_test.cpp
+@@ -0,0 +1,32 @@
++#include "Extensions/Xtl/LHenpeck.hpp"
++#include <iostream>
++#include <cstdlib>
++using namespace Henpeck::sdk;
++#define CHECK(x) do { if (!(x)) { std::cerr << __LINE__ << ": " << #x << "\n"; std::exit(1); } } while (0)
++int main() {
++    fp::Theory t;
++    auto p = fp::Term::free("p", fp::Type::boolean());
++    fp::Judgment goal{{}, fp::implies(p, p)};
++    Registry r;
++    xtl_adapter::add_trusted_script(r, "xtl.prover", HENPECK_PLUGIN_PROVER, R"(
++        if {[henpeck_role] ne "prover"} {error wrong-role}
++        set candidate [henpeck_prove auto]
++        return $candidate
++    )");
++    auto checked = r.prove("xtl.prover", t, goal);
++    if (!checked) std::cerr << checked.check.diagnostic.message << '\n';
++    CHECK(checked && checked.check.theorem->judgment() == goal);
++    xtl_adapter::add_trusted_script(r, "xtl.filter", HENPECK_PLUGIN_FILTER, "string toupper [henpeck_presentation]");
++    auto filtered = r.filter("xtl.filter", {*checked.check.theorem, "test"});
++    CHECK(filtered && filtered.presentation->text == "TEST" && filtered.presentation->theorem.judgment() == goal);
++    xtl_adapter::add_trusted_script(r, "xtl.bad", HENPECK_PLUGIN_PROVER, "return CHECKED");
++    CHECK(!r.prove("xtl.bad", t, goal));
++    xtl_adapter::add_trusted_script(r, "xtl.none", HENPECK_PLUGIN_PROVER, "return {}");
++    CHECK(r.prove("xtl.none", t, goal).check.diagnostic.status == fp::Status::Unknown);
++    xtl_adapter::add_trusted_script(r, "xtl.bad-filter", HENPECK_PLUGIN_FILTER, "henpeck_prove auto");
++    CHECK(!r.filter("xtl.bad-filter", {*checked.check.theorem, "test"}));
++    xtl_adapter::Options bounded; bounded.max_tactic_calls = 1;
++    xtl_adapter::add_trusted_script(r, "xtl.calls", HENPECK_PLUGIN_PROVER, "henpeck_prove auto; henpeck_prove auto", bounded);
++    CHECK(r.prove("xtl.calls", t, goal).check.diagnostic.status == fp::Status::ResourceLimit);
++    std::cout << "Xtl executable Henpeck command tests\n";
++}
+diff --git a/cornerstone/Henpeck/SDK/Embedding.cpp b/cornerstone/Henpeck/SDK/Embedding.cpp
+new file mode 100644
+index 00000000..8462a52d
+--- /dev/null
++++ b/cornerstone/Henpeck/SDK/Embedding.cpp
+@@ -0,0 +1,55 @@
++#include "Henpeck.h"
++#include "Embedding.hpp"
++#include <cstring>
++
++struct henpeck_workspace {
++    henpeck::Workspace workspace;
++    std::string error;
++    explicit henpeck_workspace(bool classical)
++        :workspace(henpeck::Session(classical?henpeck::lp::Logic::ClassicalHOL:henpeck::lp::Logic::IntuitionisticHOL,
++                                    henpeck::lp::Policy{{},classical})){}
++};
++namespace {
++henpeck_result report(henpeck_workspace* w,const char* text) noexcept {
++    try { if(w)w->error=text; } catch(...) {}
++    return HENPECK_FAILURE;
++}
++}
++extern "C" {
++uint32_t henpeck_embedding_version(void){return HENPECK_EMBEDDING_ABI;}
++henpeck_workspace *henpeck_workspace_create(int classical){
++    if(classical!=0&&classical!=1)return nullptr;
++    try{return new henpeck_workspace(classical!=0);}catch(...){return nullptr;}
++}
++void henpeck_workspace_destroy(henpeck_workspace *w){delete w;}
++henpeck_result henpeck_workspace_load(henpeck_workspace *w,const char *source,size_t bytes){
++    if(!w||(!source&&bytes))return HENPECK_INVALID_ARGUMENT;
++    try{
++        w->error.clear();
++        w->workspace.load(std::string_view(source?source:"",bytes));
++        return HENPECK_SUCCESS;
++    }catch(const std::exception& e){return report(w,e.what());}catch(...){return report(w,"unknown failure");}
++}
++const char *henpeck_workspace_error(const henpeck_workspace *w){return w?w->error.c_str():"invalid workspace";}
++size_t henpeck_workspace_theorem_count(const henpeck_workspace *w){return w?w->workspace.session().proofs().size():0;}
++const char *henpeck_workspace_theorem_name(const henpeck_workspace *w,size_t i){
++    if(!w||i>=henpeck_workspace_theorem_count(w))return nullptr;
++    const auto& proofs=w->workspace.session().proofs();
++    auto found=proofs.begin();std::advance(found,static_cast<std::ptrdiff_t>(i));return found->first.c_str();
++}
++henpeck_result henpeck_workspace_export(henpeck_workspace *w,const char *name,henpeck_proof_sink sink,void *context){
++    if(!w||!name||!sink)return HENPECK_INVALID_ARGUMENT;
++    try{
++        w->error.clear();
++        const auto& session=w->workspace.session();
++        auto i=session.proofs().find(name);
++        if(i==session.proofs().end())return report(w,"unknown theorem");
++        const auto& checked=i->second;
++        auto theory=henpeck::lp::serialize_theory(checked.theory,session.limits());
++        auto proof=henpeck::lp::serialize(checked.certificate,session.limits());
++        if(sink(context,theory.data(),theory.size(),proof.data(),proof.size(),
++                !checked.theorem.dependencies().empty()))return report(w,"sink rejected theorem export");
++        return HENPECK_SUCCESS;
++    }catch(const std::exception& e){return report(w,e.what());}catch(...){return report(w,"unknown failure");}
++}
++}
+diff --git a/cornerstone/Henpeck/SDK/Embedding.hpp b/cornerstone/Henpeck/SDK/Embedding.hpp
+new file mode 100644
+index 00000000..7dcf52ad
+--- /dev/null
++++ b/cornerstone/Henpeck/SDK/Embedding.hpp
+@@ -0,0 +1,17 @@
++#pragma once
++#include "../Frontend/Frontend.hpp"
++#include "Plugin.hpp"
++namespace henpeck {
++// Bind a named provider into source proof scripts. Registry and native
++// module lifetime are shared by the callback; only the checked candidate
++// enters the proof script and whole-theorem replay remains mandatory.
++inline void bind_extension(Session& session,std::shared_ptr<const Henpeck::sdk::Registry> providers,
++                           const std::string& provider,const std::string& tactic){
++    lp::require(bool(providers),"missing extension registry");
++    const auto names=providers->names(Henpeck::sdk::Role::Prover);
++    lp::require(std::find(names.begin(),names.end(),provider)!=names.end(),"unknown prover extension");
++    session.register_tactic(tactic,[providers=std::move(providers),provider](const lp::Theory& t,const lp::Judgment& j,const lp::Policy& p,lp::Limits l){
++        return providers->prove(provider,t,j,p,l).certificate;
++    });
++}
++}
+diff --git a/cornerstone/Henpeck/SDK/Henpeck.h b/cornerstone/Henpeck/SDK/Henpeck.h
+new file mode 100644
+index 00000000..791d9563
+--- /dev/null
++++ b/cornerstone/Henpeck/SDK/Henpeck.h
+@@ -0,0 +1,38 @@
++#ifndef HENPECK_EMBEDDING_H
++#define HENPECK_EMBEDDING_H
++#include <stddef.h>
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++#define HENPECK_EMBEDDING_ABI 1u
++/* Workspace owns all state. Not concurrently mutable. Borrowed strings
++ * remain valid until the next mutation or workspace destruction.
++ * Native theorem pointers are deliberately not exposed. */
++typedef struct henpeck_workspace henpeck_workspace;
++typedef enum henpeck_result {
++    HENPECK_SUCCESS=0, HENPECK_FAILURE=1, HENPECK_INVALID_ARGUMENT=2
++} henpeck_result;
++typedef int (*henpeck_proof_sink)(void *ctx,
++                                 const char *theory, size_t theory_bytes,
++                                 const char *proof, size_t proof_bytes,
++                                 int axiom_dependent);
++uint32_t henpeck_embedding_version(void);
++/* classical = 1 for HOL, 0 for IHOL. Axioms denied by default. */
++henpeck_workspace *henpeck_workspace_create(int classical);
++void henpeck_workspace_destroy(henpeck_workspace *workspace);
++henpeck_result henpeck_workspace_load(henpeck_workspace *workspace,
++                                     const char *source, size_t bytes);
++const char *henpeck_workspace_error(const henpeck_workspace *workspace);
++size_t henpeck_workspace_theorem_count(const henpeck_workspace *workspace);
++const char *henpeck_workspace_theorem_name(const henpeck_workspace *workspace,
++                                          size_t zero_based_index);
++/* Sink buffers are borrowed for a single call, sink must copy to retain.
++ * Sink returns 0 on success; no proof is returned when name is unknown. */
++henpeck_result henpeck_workspace_export(henpeck_workspace *workspace,
++                                       const char *name, henpeck_proof_sink sink,
++                                       void *context);
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/cornerstone/Henpeck/SDK/HenpeckPlugin.h b/cornerstone/Henpeck/SDK/HenpeckPlugin.h
+new file mode 100644
+index 00000000..7077a084
+--- /dev/null
++++ b/cornerstone/Henpeck/SDK/HenpeckPlugin.h
+@@ -0,0 +1,62 @@
++#ifndef HENPECK_PLUGIN_H
++#define HENPECK_PLUGIN_H
++#include <stddef.h>
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* Host-owned byte ranges are borrowed only during invoke. The plug-in must
++ * submit candidate bytes once via emit before returning. No theorem pointers
++ * or host allocators cross this ABI. Native code must be trusted. */
++#define HENPECK_PLUGIN_ABI 1u
++#define HENPECK_PLUGIN_PROVER 1u
++#define HENPECK_PLUGIN_FILTER 2u
++#define HENPECK_PLUGIN_OK 0
++#define HENPECK_PLUGIN_NO_RESULT 1
++#define HENPECK_PLUGIN_ERROR 2
++
++typedef struct henpeck_bytes {
++    const char *data;
++    size_t size;
++} henpeck_bytes;
++
++typedef struct henpeck_plugin_request_v1 {
++    uint32_t abi_version;
++    uint32_t struct_size;
++    uint32_t role;
++    uint32_t allow_classical;
++    henpeck_bytes theory; /* Firestone.HOL.*.1 */
++    henpeck_bytes goal;   /* HPG1; canonical Firestone judgment */
++    henpeck_bytes display; /* human-readable judgment */
++    henpeck_bytes presentation; /* filter input; otherwise empty */
++    henpeck_bytes axiom_policy; /* HPA1; length-framed allowed names */
++    size_t max_output_bytes;
++    size_t max_proof_steps;
++    size_t max_proof_nodes;
++    size_t max_proof_depth;
++    size_t max_integer_bits;
++    size_t max_assignments;
++    henpeck_bytes dependencies; /* HPA1; theorem dependencies, filter only */
++} henpeck_plugin_request_v1;
++
++typedef int (*henpeck_plugin_emit_v1)(void *, const char *, size_t);
++typedef int (*henpeck_plugin_invoke_v1)(void *, const henpeck_plugin_request_v1 *, henpeck_plugin_emit_v1, void *);
++
++typedef struct henpeck_plugin_v1 {
++    uint32_t abi_version;
++    uint32_t struct_size;
++    uint32_t roles;
++    const char *name; /* NUL-terminated static symbol */
++    void *context;
++    henpeck_plugin_invoke_v1 invoke;
++} henpeck_plugin_v1;
++
++/* Optional native module entry point. Returns an immutable descriptor valid
++ * for the lifetime of the loaded module. No code is loaded automatically. */
++typedef const henpeck_plugin_v1 *(*henpeck_plugin_entry_v1)(void);
++#define HENPECK_PLUGIN_ENTRY "henpeck_get_plugin_v1"
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/cornerstone/Henpeck/SDK/NativeLoader.hpp b/cornerstone/Henpeck/SDK/NativeLoader.hpp
+new file mode 100644
+index 00000000..25997bbb
+--- /dev/null
++++ b/cornerstone/Henpeck/SDK/NativeLoader.hpp
+@@ -0,0 +1,26 @@
++#pragma once
++#include "Plugin.hpp"
++#if defined(__unix__) || defined(__APPLE__)
++#include <dlfcn.h>
++#include <cstring>
++namespace Henpeck::sdk {
++// This loads explicitly selected, trusted native code into the process.
++// Neither the ABI nor the proof kernel is a process isolation mechanism.
++inline void load_native(Registry& registry, const std::string& path) {
++    fp::require(!path.empty() && path.find('\0') == std::string::npos, "invalid extension path");
++    auto* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
++    if (!handle) { const char* error = dlerror(); throw fp::Error(error ? error : "native extension load failed"); }
++    std::shared_ptr<void> owner(handle, [](void* h) { dlclose(h); });
++    dlerror();
++    void* raw = dlsym(handle, HENPECK_PLUGIN_ENTRY);
++    const char* error = dlerror();
++    fp::require(!error && raw, "native extension entry unavailable");
++    henpeck_plugin_entry_v1 entry = nullptr;
++    static_assert(sizeof(entry) == sizeof(raw), "POSIX symbol pointer size mismatch");
++    std::memcpy(&entry, &raw, sizeof(entry));
++    const auto* descriptor = entry();
++    fp::require(descriptor != nullptr, "native extension descriptor missing");
++    registry.add_native(*descriptor, std::move(owner));
++}
++}
++#endif
+diff --git a/cornerstone/Henpeck/SDK/Plugin.hpp b/cornerstone/Henpeck/SDK/Plugin.hpp
+new file mode 100644
+index 00000000..433cc72e
+--- /dev/null
++++ b/cornerstone/Henpeck/SDK/Plugin.hpp
+@@ -0,0 +1,193 @@
++#pragma once
++#include "HenpeckPlugin.h"
++#include <libproof/LibProof.hpp>
++#include <functional>
++#include <string_view>
++
++namespace Henpeck::sdk {
++namespace fp = Firestone::proof;
++enum class Role : std::uint32_t { Prover = HENPECK_PLUGIN_PROVER, Filter = HENPECK_PLUGIN_FILTER };
++inline std::string goal_key(const fp::Judgment& goal, fp::Limits limits = {}) {
++    fp::bounded(goal.assumptions.size() <= limits.nodes, "goal assumption limit");
++    std::string out = "HPG1;";
++    fp::wire::num(out, goal.assumptions.size());
++    for (const auto& a : goal.assumptions) { fp::wire::emit_term(out, a); fp::wire::check_size(out, limits); }
++    fp::wire::emit_term(out, goal.conclusion);
++    fp::wire::check_size(out, limits);
++    return out;
++}
++inline fp::Judgment read_goal(std::string_view input, fp::Limits limits = {}) {
++    fp::bounded(input.size() <= limits.bytes, "goal byte limit");
++    fp::require(input.substr(0, 5) == "HPG1;", "goal magic mismatch");
++    fp::Budget b(limits);
++    fp::wire::Reader r(input.substr(5), b);
++    auto j = fp::wire::judgment(r, b);
++    r.end();
++    return j;
++}
++inline std::string names_key(const std::set<std::string>& names, fp::Limits limits) {
++    fp::bounded(names.size() <= limits.nodes, "name set limit");
++    std::string out = "HPA1;";
++    fp::wire::num(out, names.size());
++    for (const auto& name : names) { fp::check_name(name); fp::field(out, name); fp::wire::check_size(out, limits); }
++    fp::wire::check_size(out, limits);
++    return out;
++}
++struct Request {
++    Role role;
++    const fp::Theory* theory; // null for filters
++    const fp::Judgment& goal;
++    const fp::Policy& policy;
++    fp::Limits limits;
++    const std::string& theory_bytes;
++    const std::string& goal_bytes;
++    const std::string& display;
++    const std::string& presentation;
++    const std::string& axiom_policy;
++    const std::string& dependencies;
++};
++using Handler = std::function<std::optional<std::string>(const Request&)>;
++
++// Read-only scripting aid. The returned bytes are still only candidates.
++inline std::optional<std::string> tactic_candidate(const Request& r, std::string_view method) {
++    fp::require(r.role == Role::Prover && r.theory != nullptr, "proof tactic not available to filter");
++    fp::Tactic tactic;
++    if (method == "auto") tactic = fp::auto_tactic();
++    else if (method == "finite") tactic = fp::finite_tactic();
++    else if (method == "bv_decide") tactic = fp::bv_decide();
++    else if (method == "linarith") tactic = fp::linarith();
++    else throw fp::Error("unknown built-in tactic");
++    auto candidate = fp::run_tactic(tactic, *r.theory, r.goal, r.policy, r.limits);
++    if (!candidate) return {};
++    return fp::serialize(*candidate, r.limits);
++}
++struct ProofReply {
++    std::optional<fp::Certificate> certificate;
++    fp::CheckResult check;
++    explicit operator bool() const noexcept { return bool(check); }
++};
++// The checked theorem is kept separate from arbitrary presentation bytes.
++// A filter can omit or misrepresent text; it cannot change the theorem.
++struct Presentation {
++    fp::Theorem theorem;
++    std::string text;
++};
++struct FilterReply {
++    std::optional<Presentation> presentation;
++    fp::Diagnostic diagnostic;
++    explicit operator bool() const noexcept { return presentation.has_value(); }
++};
++class Registry {
++    struct Entry { std::uint32_t roles; Handler handler; };
++    std::map<std::string, Entry> entries_;
++    static constexpr std::uint32_t roles_all = HENPECK_PLUGIN_PROVER | HENPECK_PLUGIN_FILTER;
++    const Handler& get(const std::string& name, Role role) const {
++        auto it = entries_.find(name);
++        fp::require(it != entries_.end(), "unknown extension");
++        fp::require((it->second.roles & static_cast<std::uint32_t>(role)) != 0, "extension role not registered");
++        return it->second.handler;
++    }
++    static ProofReply failure(fp::Status status, std::string message) {
++        return {{}, {{}, {status, std::move(message), {}}, 0}};
++    }
++    static FilterReply filter_failure(fp::Status status, std::string message) {
++        return {{}, {status, std::move(message), {}}};
++    }
++public:
++    void add(std::string name, std::uint32_t roles, Handler handler) {
++        fp::check_name(name);
++        fp::require(roles != 0 && (roles & ~roles_all) == 0 && bool(handler), "invalid extension descriptor");
++        fp::require(entries_.emplace(std::move(name), Entry{roles, std::move(handler)}).second, "duplicate extension");
++    }
++    bool remove(const std::string& name) { return entries_.erase(name) != 0; }
++    std::vector<std::string> names(Role role) const {
++        std::vector<std::string> out;
++        for (const auto& entry : entries_) if (entry.second.roles & static_cast<std::uint32_t>(role)) out.push_back(entry.first);
++        return out;
++    }
++    ProofReply prove(const std::string& name, const fp::Theory& theory, const fp::Judgment& goal,
++                     const fp::Policy& policy = {}, fp::Limits limits = {}) const {
++        try {
++            // No plugin may be invoked on a malformed or unchecked input goal.
++            fp::Budget budget(limits);
++            theory.validate(goal, budget);
++            const auto theory_data = fp::serialize_theory(theory, limits);
++            const auto goal_data = goal_key(goal, limits);
++            const auto display = fp::print(goal);
++            fp::wire::check_size(display, limits);
++            const auto axioms = names_key(policy.allowed_axioms, limits);
++            const std::string empty;
++            const Request r{Role::Prover, &theory, goal, policy, limits, theory_data, goal_data, display, empty, axioms, empty};
++            // Copy callback: a trusted callback may reconfigure the registry.
++            const auto handler = get(name, Role::Prover);
++            auto bytes = handler(r);
++            if (!bytes) return failure(fp::Status::Unknown, "extension returned no candidate");
++            auto candidate = fp::deserialize(*bytes, limits);
++            fp::require(candidate.claim == goal, "extension changed requested judgment");
++            auto check = fp::Kernel().check(theory, candidate, policy, limits);
++            if (!check) return {{}, std::move(check)};
++            return {std::move(candidate), std::move(check)};
++        } catch (const fp::Error& e) { return failure(e.status(), e.what()); }
++        catch (const std::bad_alloc&) { return failure(fp::Status::ResourceLimit, "extension allocation failure"); }
++        catch (const std::exception& e) { return failure(fp::Status::Error, e.what()); }
++        catch (...) { return failure(fp::Status::Error, "unknown extension error"); }
++    }
++    FilterReply filter(const std::string& name, const Presentation& checked, fp::Limits limits = {}) const {
++        try {
++            const auto& theorem = checked.theorem;
++            const auto& goal = theorem.judgment();
++            const auto goal_data = goal_key(goal, limits);
++            const auto display = fp::print(goal);
++            const auto dependencies = names_key(theorem.dependencies(), limits);
++            fp::wire::check_size(display, limits);
++            fp::wire::check_size(theorem.theory_identity(), limits);
++            fp::wire::check_size(checked.text, limits);
++            const fp::Policy no_authority{{}, false};
++            const auto policy_data = names_key(no_authority.allowed_axioms, limits);
++            const Request r{Role::Filter, nullptr, goal, no_authority, limits, theorem.theory_identity(), goal_data, display, checked.text, policy_data, dependencies};
++            const auto handler = get(name, Role::Filter);
++            auto bytes = handler(r);
++            if (!bytes) return filter_failure(fp::Status::Unknown, "filter returned no presentation");
++            fp::wire::check_size(*bytes, limits);
++            return {Presentation{theorem, std::move(*bytes)}, {theorem.status(), "presentation transformed; theorem unchanged", {}}};
++        } catch (const fp::Error& e) { return filter_failure(e.status(), e.what()); }
++        catch (const std::bad_alloc&) { return filter_failure(fp::Status::ResourceLimit, "filter allocation failure"); }
++        catch (const std::exception& e) { return filter_failure(fp::Status::Error, e.what()); }
++        catch (...) { return filter_failure(fp::Status::Error, "unknown filter error"); }
++    }
++    // The descriptor and context must outlive invocations. Pass a shared
++    // lifetime token when appropriate; the descriptor itself is copied.
++    void add_native(const henpeck_plugin_v1& descriptor, std::shared_ptr<void> owner = {}) {
++        fp::require(descriptor.abi_version == HENPECK_PLUGIN_ABI &&
++                    descriptor.struct_size >= sizeof(henpeck_plugin_v1) &&
++                    descriptor.name && descriptor.invoke, "incompatible native extension descriptor");
++        auto d = descriptor;
++        std::string name(d.name);
++        add(std::move(name), d.roles, [d, owner = std::move(owner)](const Request& r) -> std::optional<std::string> {
++            (void)owner;
++            const auto span = [](const std::string& s) { return henpeck_bytes{s.data(), s.size()}; };
++            const henpeck_plugin_request_v1 request{
++                HENPECK_PLUGIN_ABI, sizeof(henpeck_plugin_request_v1), static_cast<std::uint32_t>(r.role), r.policy.allow_classical ? 1u : 0u,
++                span(r.theory_bytes), span(r.goal_bytes), span(r.display), span(r.presentation), span(r.axiom_policy),
++                r.limits.bytes, r.limits.steps, r.limits.nodes, r.limits.depth, r.limits.bits, r.limits.assignments,
++                span(r.dependencies)};
++            struct Sink { std::optional<std::string> result; std::size_t limit; bool bad = false; bool exhausted = false; } sink{{}, r.limits.bytes};
++            const auto emit = [](void* p, const char* data, std::size_t size) -> int {
++                auto& s = *static_cast<Sink*>(p);
++                if (s.bad || s.result || (!data && size)) { s.bad = true; return HENPECK_PLUGIN_ERROR; }
++                if (size > s.limit) { s.bad = true; s.exhausted = true; return HENPECK_PLUGIN_ERROR; }
++                try { s.result.emplace(data ? data : "", size); }
++                catch (const std::bad_alloc&) { s.bad = true; s.exhausted = true; return HENPECK_PLUGIN_ERROR; }
++                catch (...) { s.bad = true; return HENPECK_PLUGIN_ERROR; }
++                return HENPECK_PLUGIN_OK;
++            };
++            auto status = d.invoke(d.context, &request, emit, &sink);
++            fp::bounded(!sink.exhausted, "native extension output limit");
++            fp::require(!sink.bad, "invalid native extension output");
++            if (status == HENPECK_PLUGIN_NO_RESULT) { fp::require(!sink.result, "native extension emitted unexpected result"); return {}; }
++            fp::require(status == HENPECK_PLUGIN_OK && sink.result.has_value(), "native extension invocation failed");
++            return std::move(sink.result);
++        });
++    }
++};
++}
+diff --git a/cornerstone/Henpeck/SDK/README.md b/cornerstone/Henpeck/SDK/README.md
+new file mode 100644
+index 00000000..0ee7bd48
+--- /dev/null
++++ b/cornerstone/Henpeck/SDK/README.md
+@@ -0,0 +1,93 @@
++# Henpeck public extension SDK (v1)
++
++The extension registry accepts native C or C++ proof producers, tactic
++strategies, and presentation filters. CCAMR and Xtl adapters implement exactly
++the same candidate contract. It requires the existing Firestone LibProof
++kernel; no extension can create its own theorem handle. Source-tree consumers
++use `<SDK/Plugin.hpp>` with the Henpeck source directory and Firestone include
++directory, or CMake target `Henpeck::extension_sdk`.
++
++```cpp
++#include <SDK/Plugin.hpp>
++using namespace Henpeck::sdk;
++Registry registry;
++registry.add("my.auto", HENPECK_PLUGIN_PROVER,
++    [](const Request& request) { return tactic_candidate(request, "auto"); });
++fp::Theory theory;
++auto p = fp::Term::free("p", fp::Type::boolean());
++fp::Judgment goal{{}, fp::implies(p, p)};
++auto reply = registry.prove("my.auto", theory, goal);
++if (reply) {
++    // reply.certificate can be serialized and independently replayed;
++    // reply.check.theorem is immutable, admitted by LibProof alone.
++}
++```
++
++A proof producer returns an optional `FSP1;` certificate byte string. Nullopt
++means no candidate (`Unknown`), not a refutation. Host validation checks the
++input theory and judgment before dispatch. The returned artifact must decode
++within the caller's limits, name the exact theory snapshot and prove exactly
++the requested judgment including assumptions. The host checks it through
++`Kernel::check` with the original policy, including classical rules and the
++axiom allowlist. Malformed, forged, wrong-goal or wrong-theory candidates are
++rejected, and a checked axiom-dependent theorem remains marked accordingly.
++The SDK does not weaken the kernel's foundation or elevate arbitrary solver
++verdicts. `tactic_candidate` provides `auto`, `finite`, `bv_decide`, `linarith`.
++Custom producers may generate their own LibProof certificates.
++
++A filter receives only a checked theorem's immutable judgment, exact theory
++identity, dependencies and the initial presentation bytes. Its output is
++arbitrary display text, not a certificate and not an authority on what was
++proved. `Registry::filter` returns the **same checked theorem** associated
++with the new presentation. Filtering does not rewrite, repair, discharge or
++add logical evidence. Downstream rendering should label transformed text as
++presentation, and use the theorem itself for canonical statements or claims
++of validity. Renderers must escape data appropriate to the output format.
++
++## Native C extension ABI
++
++`HenpeckPlugin.h` is a standalone C11 header. `henpeck_plugin_v1` describes ABI
++version, structure size, roles, unique symbol name, user context and an invoke
++callback. `Registry::add_native` registers it without linking extension code
++against C++ types. The optional `SDK/NativeLoader.hpp` uses POSIX `dlopen` and
++an explicit path to locate `henpeck_get_plugin_v1`; the loaded module stays
++mapped while an entry or running callback owns it. A native plugin returning
++`HENPECK_PLUGIN_OK` must call the supplied `emit` exactly once; output is copied
++immediately within the configured maximum. `HENPECK_PLUGIN_NO_RESULT` means
++no emit, and all other returns mean error. Duplicate emission, missing result,
++oversized result or malformed certificate fails. No exceptions may cross a
++native C callback's language boundary. Inputs and callbacks are borrowed only
++for the duration of invoke. Context ownership remains with the registering
++caller/module and must outlive invocation. The C structure is an in-process
++native ABI, not a cross-architecture serialization of pointers and `size_t`.
++
++`theory` is a canonical Firestone theory bytestring. `goal` has magic `HPG1;`
++followed by the canonical judgment encoding described in Firestone's proof
++manual. The module-specific policy/dependency records use `HPA1;` followed by
++canonical decimal count/semicolon and sorted, decimal-length-prefixed names.
++`display` is human-readable only; `presentation` is filter input. Byte ranges
++may contain NUL; sizes are authoritative. `dependencies` is nonempty only as a
++filter-side encoded theorem dependency set; `axiom_policy` is a prover-side
++allowlist and empty-set record for filters. Prover requests carry the full
++limits record's scalar values, and filters cannot invoke the proof tactics.
++
++A runnable C11 module (`../Extensions/tests/native_plugin.c`) echoes a filter
++presentation. The test binary loads it with `load_native`, verifies binary
++bytes including NUL and confirms the theorem remains unchanged.
++
++## Trust, resources and concurrency
++
++Native callbacks are **trusted executable code**; the ABI is not a security
++sandbox. A callback can crash, block, mutate process state or tamper with the
++checker. Do not load unknown code into a trusted process. Scripts require an
++OS-isolated, supervised worker for adversarial use; limits and default-deny
++capabilities do not substitute for memory/process isolation. The checker can
++independently replay candidate artifacts received from such a worker. Each
++built-in tactic has its own proof budget; script adapters also limit the
++number of calls. Native handler time and memory are not controlled by the ABI.
++Registry instances are local, with no global registry; externally synchronize
++concurrent access. The handler is copied before invocation, but a callback
++must not retain borrowed request references or mutate caller input objects.
++
++Foundation: the proof extension ABI v1 consumes HOL `FSP1` only. DTT `FSD1`
++objects require the separate DTT checker, never conversion into HOL certificates.
+diff --git a/cornerstone/Henpeck/Stdlib/Auto.lua b/cornerstone/Henpeck/Stdlib/Auto.lua
+new file mode 100644
+index 00000000..d16c98a5
+--- /dev/null
++++ b/cornerstone/Henpeck/Stdlib/Auto.lua
+@@ -0,0 +1,2 @@
++-- Proof producer: the host independently replays the returned certificate.
++return lhenpeck.prove('auto')
+diff --git a/cornerstone/Henpeck/Stdlib/Auto.xtl b/cornerstone/Henpeck/Stdlib/Auto.xtl
+new file mode 100644
+index 00000000..4cc361cc
+--- /dev/null
++++ b/cornerstone/Henpeck/Stdlib/Auto.xtl
+@@ -0,0 +1,2 @@
++# Proof producer; Xtl is trusted host code, not a sandbox.
++return [henpeck_prove auto]
+diff --git a/cornerstone/Henpeck/Stdlib/Extension.hen b/cornerstone/Henpeck/Stdlib/Extension.hen
+new file mode 100644
+index 00000000..ceb17648
+--- /dev/null
++++ b/cornerstone/Henpeck/Stdlib/Extension.hen
+@@ -0,0 +1,4 @@
++theory Extension : HOL {
++    theorem identity : forall p:Bool, p -> p
++    proof { extension; }
++}
+diff --git a/cornerstone/Henpeck/Tests/embedding.c b/cornerstone/Henpeck/Tests/embedding.c
+new file mode 100644
+index 00000000..43c0cd27
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/embedding.c
+@@ -0,0 +1,29 @@
++#include "SDK/Henpeck.h"
++#include <string.h>
++#include <stdio.h>
++#define CHECK(x) do {if(!(x)){fprintf(stderr,"failed %s\n",#x);return 1;}}while(0)
++static int sink(void *ctx,const char *theory,size_t nt,const char *proof,size_t np,int axioms){
++    int *called=ctx;
++    if(nt<15||np<5||memcmp(theory,"Firestone.HOL.",14)||memcmp(proof,"FSP1;",5)||axioms)return 1;
++    ++*called;return 0;
++}
++int main(void){
++    const char *source="theory T: HOL { theorem id:forall p:Bool,p->p proof {auto;} }";
++    const char *bad="theory B: HOL { theorem fake:false proof {auto;} }";
++    CHECK(henpeck_embedding_version()==1u);
++    CHECK(henpeck_workspace_create(3)==NULL);
++    henpeck_workspace *w=henpeck_workspace_create(1);CHECK(w);
++    CHECK(henpeck_workspace_load(w,source,strlen(source))==HENPECK_SUCCESS);
++    CHECK(henpeck_workspace_theorem_count(w)==1u);
++    CHECK(!strcmp(henpeck_workspace_theorem_name(w,0),"id"));
++    CHECK(!henpeck_workspace_theorem_name(w,1));
++    CHECK(henpeck_workspace_load(w,bad,strlen(bad))==HENPECK_FAILURE);
++    CHECK(strlen(henpeck_workspace_error(w))>0);
++    CHECK(henpeck_workspace_theorem_count(w)==1u);
++    int called=0;
++    CHECK(henpeck_workspace_export(w,"id",sink,&called)==HENPECK_SUCCESS);
++    CHECK(called==1);
++    CHECK(henpeck_workspace_export(w,"fake",sink,&called)==HENPECK_FAILURE&&called==1);
++    henpeck_workspace_destroy(w);
++    puts("C embedding ABI passed");return 0;
++}
+diff --git a/cornerstone/Henpeck/Tests/extensions.cpp b/cornerstone/Henpeck/Tests/extensions.cpp
+new file mode 100644
+index 00000000..060b89cb
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/extensions.cpp
+@@ -0,0 +1,16 @@
++#include "SDK/Embedding.hpp"
++#include <iostream>
++int main(){
++    using namespace henpeck;
++    auto registry=std::make_shared<Henpeck::sdk::Registry>();
++    registry->add("proof",HENPECK_PLUGIN_PROVER,[](const Henpeck::sdk::Request& r){return Henpeck::sdk::tactic_candidate(r,"auto");});
++    Session s;
++    bind_extension(s,registry,"proof","mytactic");
++    Workspace w(std::move(s));
++    w.load("theory T:HOL { theorem id:forall p:Bool,p->p proof {mytactic;} }");
++    if(w.session().proofs().size()!=1)return 1;
++    bool reject=false;
++    try{w.load("theory B:HOL { theorem bad:false proof {mytactic;} }");}catch(const std::exception&){reject=true;}
++    if(!reject)return 1;
++    std::cout<<"workspace extension dispatch passed\n";
++}

@@ -225,7 +225,7 @@ public:
     lp::Term term(const Expr& expr,Names names={},std::optional<lp::Type> expected={}){
         try {
             auto x=build(expr,std::move(names),expected,1);theory_.validate(x,budget_);return x;
-        } catch(const lp::Error& e){throw SourceError(expr.token.location,e.what());}
+        } catch(const lp::Error& e){throw SourceError(expr.token.location,e.what(),e.status());}
     }
 };
 }

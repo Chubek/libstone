@@ -38,7 +38,8 @@ return lhenpeck.presentation():upper()
 Default-deny host capabilities, fresh interpreter, source/instruction/heap
 limits and a separate native tactic-call ceiling are supplied by the adapter.
 A tactic call's work is subject to its own proof limits, not the Lua instruction
-count. These safeguards are not a security sandbox.
+count. Native tactic resource errors fail the request even if the script
+catches them. These safeguards are not a security sandbox.
 
 ## Xtl
 
@@ -57,6 +58,9 @@ Corresponding interpreter-local commands: `henpeck_goal`, `henpeck_claim`,
 `henpeck_dependencies`. The script result is a length-aware byte string; an
 empty prover result means Unknown. A filter may legitimately return empty
 text. Example: `string toupper [henpeck_presentation]`.
+Only successful script completion yields a result; `return -code error`
+reports a script error even if the returned text is a valid certificate.
+Native tactic resource errors fail the request even if the script catches them.
 
 Xtl offers no proof-budget-aware timeout for arbitrary script execution and
 has host facilities. Only execute user-authorized, trusted scripts in this

@@ -61,4 +61,6 @@ logical equivalence.
 
 Use check_serialized_for(expected_signature, evidence) when the consumer
 requires an exact prior signature; a successful replay in a different
-signature does not satisfy this operation.
+signature does not satisfy this operation. It compares signature bytes
+before decoding the signature or the term, then checks matching artifacts
+under the caller's limits.

@@ -423,26 +423,30 @@ inline std::string serialize(const CheckedTerm& t,Limits limits={}){
     field(out,t.signature().key());field(out,t.term().key());field(out,t.type().key());
     Firestone::proof::wire::check_size(out,limits);return out;
 }
-inline Result check_serialized(std::string_view input,Limits limits={}){
+namespace detail {
+inline Result replay(std::string_view input,const Signature* expected,Limits limits){
     Budget b(limits);
     try {
         bounded(input.size()<=limits.bytes,"inductive artifact limit");
         require(input.substr(0,5)=="FHI1;","inductive artifact magic");
         Firestone::proof::wire::Reader r(input.substr(5),b);
-        auto sig=Signature::decode(r.take(),b);
+        const auto signature=r.take();
+        require(!expected||signature==expected->key(),"inductive signature identity mismatch");
+        auto sig=Signature::decode(signature,b);
         auto term=decode(r.take(),b),type=decode(r.take(),b);
         r.end();return Checker(std::move(sig)).check_with_budget(term,type,b);
     }catch(const Error& e){return {{},{e.status(),e.what(),{}}};}
     catch(const std::bad_alloc&){return {{},{Status::ResourceLimit,"allocation failure",{}}};}
     catch(const std::exception& e){return {{},{Status::Error,e.what(),{}}};}
 }
+}
+inline Result check_serialized(std::string_view input,Limits limits={}){
+    return detail::replay(input,nullptr,limits);
+}
 // Consumers with an expected theory signature must pin it explicitly. An
 // artifact valid under a different signature is not evidence in this one.
 inline Result check_serialized_for(const Signature& expected,std::string_view input,Limits limits={}){
-    auto r=check_serialized(input,limits);
-    if(r&&r.checked->signature().key()!=expected.key())
-        return {{},{Status::Error,"inductive signature identity mismatch",{}}};
-    return r;
+    return detail::replay(input,&expected,limits);
 }
 
 }

@@ -1,0 +1,1164 @@
+From 811f7f235f5a148a266ec9797507a5caf961606f Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 14:47:43 +0200
+Subject: [PATCH 3/7] Henpeck: admit checked mutual indexed inductives and
+ constructive extraction
+
+---
+ cornerstone/Henpeck/CLI/Main.cpp              |  38 +-
+ cornerstone/Henpeck/Extraction/Extract.hpp    | 106 +++++
+ cornerstone/Henpeck/Extraction/README.md      |  29 ++
+ cornerstone/Henpeck/Frontend/Dependent.hpp    | 164 +++++++
+ cornerstone/Henpeck/Inductives/Inductive.hpp  | 448 ++++++++++++++++++
+ cornerstone/Henpeck/Inductives/README.md      |  64 +++
+ .../Henpeck/Inductives/test_inductive.cpp     | 129 +++++
+ cornerstone/Henpeck/Stdlib/Dependent.hdt      |   5 +
+ cornerstone/Henpeck/Stdlib/Indexed.hdt        |   8 +
+ cornerstone/Henpeck/Tests/dependent.cpp       |  17 +
+ firestone/libproof/DTT.hpp                    |   2 +
+ firestone/libproof/DependentType.hpp          |   8 +-
+ 12 files changed, 1009 insertions(+), 9 deletions(-)
+ create mode 100644 cornerstone/Henpeck/Extraction/Extract.hpp
+ create mode 100644 cornerstone/Henpeck/Extraction/README.md
+ create mode 100644 cornerstone/Henpeck/Frontend/Dependent.hpp
+ create mode 100644 cornerstone/Henpeck/Inductives/Inductive.hpp
+ create mode 100644 cornerstone/Henpeck/Inductives/README.md
+ create mode 100644 cornerstone/Henpeck/Inductives/test_inductive.cpp
+ create mode 100644 cornerstone/Henpeck/Stdlib/Dependent.hdt
+ create mode 100644 cornerstone/Henpeck/Stdlib/Indexed.hdt
+ create mode 100644 cornerstone/Henpeck/Tests/dependent.cpp
+
+diff --git a/cornerstone/Henpeck/CLI/Main.cpp b/cornerstone/Henpeck/CLI/Main.cpp
+index af1d98fb..0681f8c6 100644
+--- a/cornerstone/Henpeck/CLI/Main.cpp
++++ b/cornerstone/Henpeck/CLI/Main.cpp
+@@ -1,4 +1,6 @@
+ #include "Frontend/Frontend.hpp"
++#include "Frontend/Dependent.hpp"
++#include "Extraction/Extract.hpp"
+ #include <fstream>
+ #include <filesystem>
+ #include <iostream>
+@@ -28,7 +30,9 @@ void write_file(const fs::path& path,const std::string& data){
+ void help(){
+     std::cout << "henpeck check [--intuitionistic] [--allow-axiom NAME] [--out NEW-DIRECTORY] FILE...\n"
+                  "henpeck replay [--no-classical] [--allow-axiom NAME] THEORY.fst PROOF.fsp\n"
+-                 "henpeck dtt PROOF.fsd\n";
++                 "henpeck dependent [--out NEW-DIRECTORY] FILE.hdt\n"
++                 "henpeck dtt PROOF.fsd|PROOF.fhi\n"
++                 "henpeck witness PROOF.fsd|PROOF.fhi\n";
+ }
+ int main(int argc,char** argv){
+     if(argc==1||std::string(argv[1])=="--help"){help();return argc==1?2:0;}
+@@ -42,8 +46,8 @@ int main(int argc,char** argv){
+             std::string arg=argv[i];
+             if(arg=="--intuitionistic"&&command=="check"){logic=lp::Logic::IntuitionisticHOL;policy.allow_classical=false;}
+             else if(arg=="--no-classical"&&command=="replay")policy.allow_classical=false;
+-            else if(arg=="--allow-axiom"&&command!="dtt"&&i+1<argc){lp::check_name(argv[++i]);policy.allowed_axioms.insert(argv[i]);}
+-            else if(arg=="--out"&&command=="check"&&i+1<argc)output=argv[++i];
++            else if(arg=="--allow-axiom"&&(command=="check"||command=="replay")&&i+1<argc){lp::check_name(argv[++i]);policy.allowed_axioms.insert(argv[i]);}
++            else if(arg=="--out"&&(command=="check"||command=="dependent")&&i+1<argc)output=argv[++i];
+             else if(arg=="--"){while(++i<argc)files.emplace_back(argv[i]);break;}
+             else if(!arg.empty()&&arg[0]=='-')throw std::runtime_error("unknown or incomplete option "+arg);
+             else files.push_back(arg);
+@@ -80,10 +84,30 @@ int main(int argc,char** argv){
+             std::cout<<lp::status_name(checked.diagnostic.status)<<": "<<checked.diagnostic.message<<"\n";
+             return checked?0:1;
+         }
+-        if(command=="dtt"&&files.size()==1){
+-            auto checked=lp::dtt::check_serialized(read_file(files[0],limits.bytes),limits);
+-            std::cout<<(checked?"CHECKED":"REJECTED")<<" dependent proof\n";
+-            return checked?0:1;
++        if(command=="dependent"&&files.size()==1){
++            auto module=henpeck::DependentParser(read_file(files[0],limits.bytes),limits).parse();
++            if(!output.empty()&&!fs::create_directory(output))throw std::runtime_error("output directory already exists");
++            for(const auto& item:module.artifacts){
++                bool extended=item.second.compare(0,5,"FHI1;")==0;
++                std::cout<<"CHECKED "<<item.first<<" ["<<(extended?"FHI1":"FSD1")<<"]\n";
++                if(!output.empty())write_file(output/(item.first+(extended?".fhi":".fsd")),item.second);
++            }
++            return 0;
++        }
++        if((command=="dtt"||command=="witness")&&files.size()==1){
++            auto bytes=read_file(files[0],limits.bytes);
++            if(bytes.compare(0,5,"FHI1;")==0){
++                auto checked=Henpeck::inductive::check_serialized(bytes,limits);
++                if(!checked){std::cerr<<checked.diagnostic.message<<"\n";return 1;}
++                if(command=="witness")std::cout<<Henpeck::extraction::natural_witness(*checked.checked,limits).value<<"\n";
++                else std::cout<<"CHECKED FHI1 dependent proof\n";
++            }else{
++                auto checked=lp::dtt::check_serialized(bytes,limits);
++                if(!checked){std::cerr<<checked.diagnostic.message<<"\n";return 1;}
++                if(command=="witness")std::cout<<Henpeck::extraction::natural_witness(*checked.checked,limits).value<<"\n";
++                else std::cout<<"CHECKED FSD1 dependent proof\n";
++            }
++            return 0;
+         }
+         help();return 2;
+     }catch(const std::exception& e){std::cerr<<"henpeck: "<<e.what()<<"\n";return 1;}
+diff --git a/cornerstone/Henpeck/Extraction/Extract.hpp b/cornerstone/Henpeck/Extraction/Extract.hpp
+new file mode 100644
+index 00000000..44331d4a
+--- /dev/null
++++ b/cornerstone/Henpeck/Extraction/Extract.hpp
+@@ -0,0 +1,106 @@
++#pragma once
++#include "../Inductives/Inductive.hpp"
++
++namespace Henpeck::extraction {
++namespace dt = Firestone::proof::dtt;
++namespace ind = Henpeck::inductive;
++using ind::Budget;
++using ind::Limits;
++using ind::Expr;
++using ind::Kind;
++using ind::require;
++using ind::bounded;
++
++// Extract only from checked constructive terms. Classical HOL existence
++// certificates are not accepted by either overload.
++struct NatWitness {
++    std::uint64_t value;
++    std::string proof; // original certificate, not a mere witness hash
++};
++inline std::uint64_t read_nat(Expr value,Budget& b){
++    std::uint64_t n=0;
++    while(value.kind()==Kind::Succ){
++        b.tick(); bounded(n<std::numeric_limits<std::uint64_t>::max(),"natural witness overflow");
++        ++n; value=value.args()[0];
++    }
++    require(value.kind()==Kind::Zero,"not a closed canonical natural");
++    return n;
++}
++inline Expr encode_nat(std::uint64_t n,Budget& b){
++    bounded(n<Firestone::proof::structural_depth,"natural input structural limit");
++    auto result=dt::zero();
++    while(n){ b.tick();result=dt::succ(result);--n; }
++    return result;
++}
++inline NatWitness natural_witness(const dt::CheckedTerm& t,Limits l={}){
++    Budget b(l);
++    auto type=dt::normalize(t.type(),b);
++    require(type.kind()==Kind::Sigma&&type.args()[0]==dt::nat(),"expected constructive Sigma over Nat");
++    auto value=dt::normalize(Expr::make(Kind::First,{t.term()}),b);
++    return {read_nat(value,b),dt::serialize(t.term(),t.type(),l)};
++}
++inline NatWitness natural_witness(const ind::CheckedTerm& t,Limits l={}){
++    Budget b(l);
++    auto type=ind::normalize(t.signature(),t.type(),b);
++    require(type.kind()==Kind::Sigma&&type.args()[0]==dt::nat(),"expected constructive Sigma over Nat");
++    auto value=ind::normalize(t.signature(),Expr::make(Kind::First,{t.term()}),b);
++    return {read_nat(value,b),ind::serialize(t,l)};
++}
++inline bool verify(const NatWitness& w,Limits l={}){
++    try{
++        if(w.proof.compare(0,5,"FHI1;")==0){
++            auto r=ind::check_serialized(w.proof,l);
++            return r&&natural_witness(*r.checked,l).value==w.value;
++        }
++        auto r=dt::check_serialized(w.proof,l);
++        return r&&natural_witness(*r.checked,l).value==w.value;
++    }catch(const std::exception&){return false;}
++}
++
++// Executable extraction of the computational fragment Nat -> Nat. Every
++// application is checked in its own foundation and returns a replayable output
++// identity certificate linking the source application to the computed result.
++struct Computation {
++    std::uint64_t value;
++    std::string equality_proof;
++};
++inline Computation compute(const dt::CheckedTerm& t,std::uint64_t input,Limits l={}){
++    Budget b(l);
++    auto type=dt::normalize(t.type(),b);
++    require(type==dt::pi(dt::nat(),dt::nat()),"expected Nat -> Nat");
++    auto applied=dt::app(t.term(),encode_nat(input,b));
++    auto value=dt::normalize(applied,b);
++    auto result=dt::Checker().check_with_budget(dt::refl(dt::nat(),value),dt::id(dt::nat(),applied,value),b);
++    if(!result)throw ind::Error(result.diagnostic.message,result.diagnostic.status);
++    return {read_nat(value,b),dt::serialize(result.checked->term(),result.checked->type(),l)};
++}
++inline Computation compute(const ind::CheckedTerm& t,std::uint64_t input,Limits l={}){
++    Budget b(l);
++    auto type=ind::normalize(t.signature(),t.type(),b);
++    require(type==dt::pi(dt::nat(),dt::nat()),"expected Nat -> Nat");
++    auto applied=dt::app(t.term(),encode_nat(input,b));
++    auto value=ind::normalize(t.signature(),applied,b);
++    auto result=ind::Checker(t.signature()).check_with_budget(dt::refl(dt::nat(),value),dt::id(dt::nat(),applied,value),b);
++    if(!result)throw ind::Error(result.diagnostic.message,result.diagnostic.status);
++    return {read_nat(value,b),ind::serialize(*result.checked,l)};
++}
++// Replay against the caller's exact source function, input and claimed
++// numerical result, rather than accepting an unrelated equality proof.
++inline bool verify(const dt::CheckedTerm& t,std::uint64_t input,const Computation& c,Limits l={}){
++    try{
++        Budget b(l);
++        auto claim=dt::id(dt::nat(),dt::app(t.term(),encode_nat(input,b)),encode_nat(c.value,b));
++        auto r=dt::check_serialized(c.equality_proof,l);
++        return r&&r.checked->type()==claim;
++    }catch(const std::exception&){return false;}
++}
++inline bool verify(const ind::CheckedTerm& t,std::uint64_t input,const Computation& c,Limits l={}){
++    try{
++        Budget b(l);
++        auto claim=dt::id(dt::nat(),dt::app(t.term(),encode_nat(input,b)),encode_nat(c.value,b));
++        auto r=ind::check_serialized_for(t.signature(),c.equality_proof,l);
++        return r&&r.checked->type()==claim;
++    }catch(const std::exception&){return false;}
++}
++
++}
+diff --git a/cornerstone/Henpeck/Extraction/README.md b/cornerstone/Henpeck/Extraction/README.md
+new file mode 100644
+index 00000000..9540a0c1
+--- /dev/null
++++ b/cornerstone/Henpeck/Extraction/README.md
+@@ -0,0 +1,29 @@
++# Constructive extraction
++
++Extract.hpp consumes checked FSD1 or FHI1 terms, not HOL theorem handles or
++solver verdicts. For a closed computational Sigma with a Nat first component,
++natural_witness normalizes its first projection to a canonical numeral
++and returns the original replayable certificate. verify independently
++replays the certificate and compares the extracted witness, rejecting
++counterfeit numeric results.
++
++For a checked term of type Nat -> Nat, compute evaluates application to a
++bounded numeral and produces an identity certificate equating the source
++application with the computed numeral. The checker replays that equality;
++an output is not admitted on the strength of the evaluator's success flag.
++It supports both foundations with their separate artifact identities.
++This is a proof-carrying bounded interpreter/extraction path, not native
++code generation or a general verified erasure/compiler. General extraction
++to arbitrary target languages must have separate translation evidence.
++
++    namespace dt = Firestone::proof::dtt;
++    auto f = dt::lam(dt::nat(),dt::succ(dt::var(0)));
++    auto checked = dt::Checker().check(f,dt::pi(dt::nat(),dt::nat()));
++    if (checked) {
++        auto out = Henpeck::extraction::compute(*checked.checked,41);
++        // out.value == 42; dt::check_serialized(out.equality_proof) succeeds.
++    }
++
++The computation verify overloads take the original checked function, input
++and output object and compare the replayed identity claim with the exact
++application and numeral. For FHI1 they also require the original signature.
+diff --git a/cornerstone/Henpeck/Frontend/Dependent.hpp b/cornerstone/Henpeck/Frontend/Dependent.hpp
+new file mode 100644
+index 00000000..a35275ea
+--- /dev/null
++++ b/cornerstone/Henpeck/Frontend/Dependent.hpp
+@@ -0,0 +1,164 @@
++#pragma once
++#include "Lexer.hpp"
++#include "../Inductives/Inductive.hpp"
++
++namespace henpeck {
++namespace lp = Firestone::proof;
++namespace dt = Firestone::proof::dtt;
++namespace ind = Henpeck::inductive;
++struct DependentModule {
++    std::string name;
++    // FSD1 base terms or FHI1 signature-bearing terms. No HOL theorem
++    // conversion or unchecked named proofs crosses this boundary.
++    std::map<std::string,std::string> artifacts;
++};
++
++class DependentParser {
++    Lexer lexer_;
++    Token tok_;
++    lp::Budget budget_;
++    std::vector<ind::Family> families_;
++    std::vector<ind::Constructor> constructors_;
++    std::map<std::string,dt::Expr> terms_;
++    std::map<std::string,std::string> artifacts_;
++    std::optional<ind::Signature> signature_;
++    bool checked_=false;
++
++    void advance(){budget_.tick();tok_=lexer_.next();}
++    bool eat(const std::string& s){if(tok_.kind==TokenKind::End||tok_.text!=s)return false;advance();return true;}
++    [[noreturn]] void fail(const std::string& s) const {throw SourceError(tok_.location,s);}
++    void expect(const std::string& s){if(!eat(s))fail("expected '"+s+"'");}
++    std::string name(){
++        if(tok_.kind!=TokenKind::Name)fail("expected name");
++        auto s=tok_.text;lp::check_name(s);advance();return s;
++    }
++    std::size_t number(){
++        if(tok_.kind!=TokenKind::Number||tok_.text.size()>5)fail("expected bounded natural literal");
++        auto n=std::stoul(tok_.text);advance();return n;
++    }
++    std::optional<std::size_t> family_id(const std::string& n)const{
++        for(std::size_t i=0;i<families_.size();++i) if(families_[i].name==n)return i;
++        return {};
++    }
++    std::optional<std::size_t> constructor_id(const std::string& n)const{
++        for(std::size_t i=0;i<constructors_.size();++i)if(constructors_[i].name==n)return i;
++        return {};
++    }
++    static bool reserved(const std::string& n){
++        static const std::set<std::string> names{"Nat","zero","Type","pi","lam","sigma","let","app","pair","fst","snd","succ","rec","Id","refl","J","elim"};
++        return names.count(n)!=0||(n.size()>4&&n.substr(0,4)=="Type"&&n.find_first_not_of("0123456789",4)==std::string::npos);
++    }
++    void check_fresh(const std::string& n) const{
++        if(reserved(n)||family_id(n)||constructor_id(n)||terms_.count(n))fail("duplicate or reserved dependent declaration: "+n);
++    }
++    dt::Expr expression(std::vector<std::string> locals={},std::size_t depth=1){
++        budget_.depth(depth);budget_.tick();
++        if(tok_.kind==TokenKind::Number){
++            auto n=number();budget_.depth(n+1);auto term=dt::zero();
++            while(n--){budget_.tick();term=dt::succ(term);}return term;
++        }
++        auto n=name();
++        // Named binders are desugared to de Bruijn indices at this boundary.
++        for(std::size_t i=locals.size();i>0;--i)if(locals[i-1]==n)return dt::var(locals.size()-i);
++        if(n=="Nat")return dt::nat();
++        if(n=="zero")return dt::zero();
++        if(n.size()>4&&n.substr(0,4)=="Type"&&n.find_first_not_of("0123456789",4)==std::string::npos){
++            if(n.size()>8)fail("universe level limit");
++            return dt::universe(std::stoul(n.substr(4)));
++        }
++        if(n=="pi"||n=="lam"||n=="sigma"||n=="let"){
++            expect("(");auto variable=name();if(reserved(variable))fail("reserved binder name");expect(":");
++            auto domain=expression(locals,depth+1);
++            std::optional<dt::Expr> value;
++            if(n=="let"){expect("=");value=expression(locals,depth+1);}
++            expect(",");locals.push_back(variable);
++            auto body=expression(locals,depth+1);expect(")");
++            if(n=="let")return dt::Expr::make(dt::Kind::Let,{domain,*value,body});
++            return dt::Expr::make(n=="pi"?dt::Kind::Pi:n=="lam"?dt::Kind::Lambda:dt::Kind::Sigma,{domain,body});
++        }
++        if(auto i=terms_.find(n);i!=terms_.end())return i->second; // closed, admitted term
++        std::vector<dt::Expr> args;
++        std::optional<std::size_t> elim;
++        if(eat("(")){
++            if(n=="elim"){
++                auto f=name();elim=family_id(f);if(!elim)fail("unknown eliminated family");expect(",");
++            }
++            if(!eat(")")){
++                do{args.push_back(expression(locals,depth+1));lp::bounded(args.size()<=64,"dependent application arity limit");}while(eat(","));
++                expect(")");
++            }
++        }else fail("unknown dependent term or expected application: "+n);
++        if(elim)return dt::Expr::make(dt::Kind::Eliminate,std::move(args),*elim);
++        if(auto f=family_id(n))return ind::family(*f,std::move(args));
++        if(auto c=constructor_id(n))return ind::construct(*c,std::move(args));
++        static const std::map<std::string,dt::Kind> operators{{"app",dt::Kind::Apply},{"pair",dt::Kind::Pair},{"fst",dt::Kind::First},{"snd",dt::Kind::Second},{"succ",dt::Kind::Succ},{"rec",dt::Kind::NatRec},{"Id",dt::Kind::Id},{"refl",dt::Kind::Refl},{"J",dt::Kind::J}};
++        auto i=operators.find(n);if(i==operators.end())fail("unknown dependent operator: "+n);
++        return dt::Expr::make(i->second,std::move(args));
++    }
++    void add_family(){
++        if(checked_)fail("signature declarations must precede theorems");
++        auto n=name();check_fresh(n);expect("(");auto count=number();expect(")");expect(";");
++        families_.push_back({n,count});
++        lp::bounded(families_.size()<=16,"family declaration limit");
++    }
++    void add_constructor(){
++        if(checked_)fail("signature declarations must precede theorems");
++        auto n=name();check_fresh(n);expect("(");
++        std::vector<std::string> locals;std::vector<ind::Field> fields;
++        if(!eat(")")){
++            do{
++                auto field=name();if(reserved(field)||std::find(locals.begin(),locals.end(),field)!=locals.end())fail("duplicate or reserved constructor parameter");
++                expect(":");auto t=expression(locals);
++                if(t.kind()==dt::Kind::Family)fields.push_back(ind::Field::recursive(t.index(),t.args()));
++                else fields.push_back(ind::Field::data(t));
++                locals.push_back(field);
++                lp::bounded(fields.size()<=16,"constructor field limit");
++            }while(eat(","));
++            expect(")");
++        }
++        expect(":");auto result=expression(locals);expect(";");
++        lp::require(result.kind()==dt::Kind::Family,"constructor result must be an inductive family");
++        constructors_.push_back({n,result.index(),std::move(fields),result.args()});
++        lp::bounded(constructors_.size()<=32,"constructor declaration limit");
++    }
++    void finish_signature(){
++        if(checked_)return;
++        if(!families_.empty())signature_=ind::Signature::admit(families_,constructors_,budget_);
++        checked_=true;
++    }
++    void theorem(){
++        finish_signature();
++        auto n=name();check_fresh(n);expect(":");auto expected=expression();expect("=");auto proof=expression();expect(";");
++        std::string bytes;
++        if(signature_){
++            auto checked=ind::Checker(*signature_).check_with_budget(proof,expected,budget_);
++            if(!checked)throw lp::Error(checked.diagnostic.message,checked.diagnostic.status);
++            bytes=ind::serialize(*checked.checked,budget_.limits());
++        }else{
++            auto checked=dt::Checker().check_with_budget(proof,expected,budget_);
++            if(!checked)throw lp::Error(checked.diagnostic.message,checked.diagnostic.status);
++            bytes=dt::serialize(proof,expected,budget_.limits());
++        }
++        terms_.emplace(n,proof);artifacts_.emplace(n,std::move(bytes));
++    }
++public:
++    explicit DependentParser(std::string_view source,lp::Limits limits={}):lexer_(source),tok_(),budget_(limits){
++        lp::bounded(source.size()<=limits.bytes,"source byte limit");advance();
++    }
++    DependentModule parse(){
++        expect("theory");auto module=name();expect(":");expect("DTT");expect("{");
++        while(!eat("}")){
++            auto loc=tok_.location;
++            try{
++                if(eat("family"))add_family();
++                else if(eat("constructor"))add_constructor();
++                else if(eat("theorem"))theorem();
++                else fail("expected family, constructor or theorem");
++            }catch(const lp::Error& e){throw SourceError(loc,e.what());}
++        }
++        finish_signature();
++        if(tok_.kind!=TokenKind::End)fail("unexpected trailing tokens");
++        return {module,std::move(artifacts_)};
++    }
++};
++}
+diff --git a/cornerstone/Henpeck/Inductives/Inductive.hpp b/cornerstone/Henpeck/Inductives/Inductive.hpp
+new file mode 100644
+index 00000000..dbc1ee52
+--- /dev/null
++++ b/cornerstone/Henpeck/Inductives/Inductive.hpp
+@@ -0,0 +1,448 @@
++#pragma once
++#include <libproof/DTT.hpp>
++
++namespace Henpeck::inductive {
++namespace dt = Firestone::proof::dtt;
++using Firestone::proof::Budget;
++using Firestone::proof::Limits;
++using Firestone::proof::Status;
++using Firestone::proof::Diagnostic;
++using Firestone::proof::Error;
++using Firestone::proof::require;
++using Firestone::proof::bounded;
++using Firestone::proof::field;
++using dt::Expr;
++using dt::Kind;
++using dt::app;
++using dt::pi;
++using dt::var;
++using dt::nat;
++using dt::universe;
++
++// A level-zero direct strictly positive signature. All family indices are Nat.
++// Recursive fields are direct family applications; ordinary fields are closed
++// FSD1 types of Type 0. Index expressions may mention prior Nat fields only.
++// This makes positivity and universe constraints structural, not heuristics.
++struct Field {
++    std::optional<Expr> ordinary;
++    std::size_t recursive_family = 0;
++    std::vector<Expr> indices;
++    static Field data(Expr type) { return {std::move(type),0,{}}; }
++    static Field recursive(std::size_t family,std::vector<Expr> indices={}) {
++        return {{},family,std::move(indices)};
++    }
++};
++struct Family { std::string name; std::size_t index_count=0; };
++struct Constructor {
++    std::string name;
++    std::size_t family;
++    std::vector<Field> fields;
++    std::vector<Expr> result_indices;
++};
++inline Expr family(std::size_t id,std::vector<Expr> indices={}) {
++    return Expr::make(Kind::Family,std::move(indices),id);
++}
++inline Expr construct(std::size_t id,std::vector<Expr> args={}) {
++    return Expr::make(Kind::Construct,std::move(args),id);
++}
++inline Expr eliminate(std::size_t id,const std::vector<Expr>& motives,
++                      const std::vector<Expr>& methods,Expr x) {
++    std::vector<Expr> args=motives;
++    args.insert(args.end(),methods.begin(),methods.end());
++    args.push_back(std::move(x));
++    return Expr::make(Kind::Eliminate,std::move(args),id);
++}
++
++class Signature {
++    std::vector<Family> families_;
++    std::vector<Constructor> constructors_;
++    std::string key_;
++    Signature(std::vector<Family> families,std::vector<Constructor> constructors)
++      :families_(std::move(families)),constructors_(std::move(constructors)){}
++    static void index(const Expr& expr,const std::vector<Field>& prior,Budget& b) {
++        b.tick(); b.depth(expr.depth());
++        if(expr.kind()==Kind::Zero)return;
++        if(expr.kind()==Kind::Succ){ index(expr.args()[0],prior,b);return; }
++        require(expr.kind()==Kind::Var&&expr.index()<prior.size(),"index must be Nat literal/successor/prior Nat field");
++        const auto& f=prior[prior.size()-expr.index()-1];
++        require(f.ordinary&&*f.ordinary==nat(),"index refers to non-Nat field");
++    }
++    void indices(std::size_t fid,const std::vector<Expr>& xs,const std::vector<Field>& prior,Budget& b)const{
++        require(fid<families_.size(),"unknown inductive family");
++        require(xs.size()==families_[fid].index_count,"inductive index arity mismatch");
++        for(const auto& x:xs)index(x,prior,b);
++    }
++public:
++    const std::vector<Family>& families()const noexcept{return families_;}
++    const std::vector<Constructor>& constructors()const noexcept{return constructors_;}
++    const std::string& key()const noexcept{return key_;}
++    static Signature admit(const std::vector<Family>& fs,const std::vector<Constructor>& cs,Budget& b) {
++        bounded(!fs.empty()&&fs.size()<=16&&cs.size()<=32,"inductive signature size");
++        Signature s(fs,cs);
++        std::set<std::string> names;
++        std::string out="HIS1;"+std::to_string(fs.size())+";";
++        for(const auto& f:fs){
++            b.tick(); Firestone::proof::check_name(f.name);
++            require(names.insert(f.name).second,"duplicate family name");
++            bounded(f.index_count<=8,"inductive index count");
++            field(out,f.name);out+=std::to_string(f.index_count)+";";
++        }
++        out+=std::to_string(cs.size())+";";
++        for(const auto& c:cs){
++            b.tick(); Firestone::proof::check_name(c.name);
++            require(names.insert(c.name).second,"duplicate constructor name");
++            bounded(c.fields.size()<=16,"constructor field count");
++            field(out,c.name);out+=std::to_string(c.family)+";"+std::to_string(c.fields.size())+";";
++            std::vector<Field> prior;
++            for(const auto& f:c.fields){
++                b.tick();
++                if(f.ordinary){
++                    require(f.indices.empty()&&f.recursive_family==0,"ordinary field contains recursive metadata");
++                    // Infer the type by checking it inhabits Type0, using the
++                    // original closed FSD1 checker. No family tags can enter.
++                    auto checked=dt::Checker().check_with_budget(*f.ordinary,universe(0),b);
++                    if(!checked)throw Error(checked.diagnostic.message,checked.diagnostic.status);
++                    out+="0;";field(out,f.ordinary->key());
++                }else{
++                    s.indices(f.recursive_family,f.indices,prior,b);
++                    out+="1;"+std::to_string(f.recursive_family)+";"+std::to_string(f.indices.size())+";";
++                    for(const auto& i:f.indices)field(out,i.key());
++                }
++                prior.push_back(f);
++                bounded(out.size()<=b.limits().bytes,"signature byte limit");
++            }
++            s.indices(c.family,c.result_indices,prior,b);
++            out+=std::to_string(c.result_indices.size())+";";
++            for(const auto& i:c.result_indices)field(out,i.key());
++            bounded(out.size()<=b.limits().bytes,"signature byte limit");
++        }
++        bounded(out.size()<=b.limits().bytes,"signature byte limit");
++        s.key_=std::move(out);return s;
++    }
++    static Signature admit(const std::vector<Family>& fs,const std::vector<Constructor>& cs,Limits limits={}) {
++        Budget b(limits);return admit(fs,cs,b);
++    }
++    static Signature decode(std::string_view input,Budget& b){
++        using Firestone::proof::wire::Reader;
++        bounded(input.size()<=b.limits().bytes,"signature byte limit");
++        require(input.substr(0,5)=="HIS1;","inductive signature magic");
++        Reader r(input.substr(5),b);
++        auto nf=r.number(';'); bounded(nf>0&&nf<=16,"family count");
++        std::vector<Family> fs; std::vector<Constructor> cs;
++        for(std::size_t i=0;i<nf;++i)fs.push_back({std::string(r.take()),r.number(';')});
++        auto nc=r.number(';');bounded(nc<=32,"constructor count");
++        for(std::size_t i=0;i<nc;++i){
++            Constructor c{std::string(r.take()),r.number(';'),{},{}};
++            auto n=r.number(';');bounded(n<=16,"constructor field count");
++            for(std::size_t j=0;j<n;++j){
++                auto tag=r.number(';');
++                if(tag==0)c.fields.push_back(Field::data(dt::decode(r.take(),b)));
++                else{
++                    require(tag==1,"inductive field tag");
++                    auto fid=r.number(';'),ni=r.number(';');bounded(ni<=8,"recursive index count");
++                    std::vector<Expr> xs;
++                    for(std::size_t k=0;k<ni;++k)xs.push_back(dt::decode(r.take(),b));
++                    c.fields.push_back(Field::recursive(fid,std::move(xs)));
++                }
++            }
++            auto ni=r.number(';');bounded(ni<=8,"result index count");
++            for(std::size_t k=0;k<ni;++k)c.result_indices.push_back(dt::decode(r.take(),b));
++            cs.push_back(std::move(c));
++        }
++        r.end();auto s=admit(fs,cs,b);require(s.key()==input,"noncanonical inductive signature");return s;
++    }
++};
++
++inline Expr substitute_index(const Expr& expr,const std::vector<Expr>& prior,Budget& b){
++    b.tick();
++    if(expr.kind()==Kind::Zero)return expr;
++    if(expr.kind()==Kind::Succ)return dt::succ(substitute_index(expr.args()[0],prior,b));
++    require(expr.kind()==Kind::Var&&expr.index()<prior.size(),"invalid index substitution");
++    return prior[prior.size()-expr.index()-1];
++}
++inline std::vector<Expr> substitute_indices(const std::vector<Expr>& xs,const std::vector<Expr>& prior,Budget& b){
++    std::vector<Expr> result;
++    for(const auto& x:xs)result.push_back(substitute_index(x,prior,b));
++    return result;
++}
++inline Expr apply_all(Expr f,const std::vector<Expr>& xs){
++    for(const auto& x:xs)f=app(f,x);
++    return f;
++}
++
++// Conversion for the separate inductive foundation. Reduces each recursive
++// elimination exclusively on immediate constructor children. The checker
++// validates typing and exact signature before conversion.
++inline Expr normalize(const Signature& s,const Expr& t,Budget& b,std::size_t depth=1){
++    b.tick();b.depth(depth);
++    const auto rec=[&](const Expr& e){return normalize(s,e,b,depth+1);};
++    std::vector<Expr> a;
++    for(const auto& x:t.args())a.push_back(rec(x));
++    switch(t.kind()){
++    case Kind::Apply:
++        if(a[0].kind()==Kind::Lambda)return rec(dt::subst(a[0].args()[1],a[1],0,b));
++        break;
++    case Kind::Let:return rec(dt::subst(a[2],a[1],0,b));
++    case Kind::First:case Kind::Second:
++        if(a[0].kind()==Kind::Pair)return a[0].args()[t.kind()==Kind::First?1:2];
++        break;
++    case Kind::NatRec:
++        if(a[3].kind()==Kind::Zero)return a[1];
++        if(a[3].kind()==Kind::Succ){
++            auto p=a[3].args()[0];
++            return rec(app(app(a[2],p),Expr::make(Kind::NatRec,{a[0],a[1],a[2],p})));
++        }
++        break;
++    case Kind::J:
++        if(a[5].kind()==Kind::Refl)return a[3];
++        break;
++    case Kind::Eliminate:{
++        const auto nf=s.families().size(),nc=s.constructors().size();
++        require(t.index()<nf&&a.size()==nf+nc+1,"invalid elimination shape");
++        const auto& x=a.back();
++        if(x.kind()!=Kind::Construct)break;
++        require(x.index()<nc,"unknown constructor");
++        const auto& c=s.constructors()[x.index()];
++        require(c.family==t.index()&&x.args().size()==c.fields.size(),"wrong elimination target");
++        auto result=apply_all(a[nf+x.index()],x.args());
++        for(std::size_t i=0;i<c.fields.size();++i)if(!c.fields[i].ordinary){
++            auto args=a;args.back()=x.args()[i];
++            result=app(result,Expr::make(Kind::Eliminate,std::move(args),c.fields[i].recursive_family));
++        }
++        return rec(result);
++    }
++    default:break;
++    }
++    return Expr::make(t.kind(),std::move(a),t.index());
++}
++
++class Checker;
++class CheckedTerm {
++    friend class Checker;
++    Expr term_,type_;
++    Signature signature_;
++    CheckedTerm(Expr t,Expr type,Signature s):term_(std::move(t)),type_(std::move(type)),signature_(std::move(s)){}
++public:
++    CheckedTerm(const CheckedTerm&)=default;
++    CheckedTerm& operator=(const CheckedTerm&)=default;
++    const Expr& term()const noexcept{return term_;}
++    const Expr& type()const noexcept{return type_;}
++    const Signature& signature()const noexcept{return signature_;}
++};
++struct Result {
++    std::optional<CheckedTerm> checked;
++    Diagnostic diagnostic;
++    explicit operator bool()const{return checked.has_value();}
++};
++class Checker {
++    Signature signature_;
++    using Env=std::vector<Expr>;
++    Expr norm(const Expr& a,Budget& b)const{return normalize(signature_,a,b);}
++    bool conversion(const Expr& a,const Expr& b,Budget& budget)const{return norm(a,budget)==norm(b,budget);}
++    void same(const Expr& a,const Expr& b,Budget& budget)const{require(conversion(a,b,budget),"dependent type mismatch");}
++    dt::Level sort(const Expr& t,Env& env,Budget& budget,std::size_t depth)const{
++        auto type=norm(infer(t,env,budget,depth+1),budget);
++        require(type.kind()==Kind::Universe,"dependent type must inhabit universe");return type.index();
++    }
++    Expr under(const Expr& a,const Expr& body,Env& env,Budget& budget,std::size_t depth)const{
++        env.push_back(a);auto out=infer(body,env,budget,depth+1);env.pop_back();return out;
++    }
++    Expr motive_type(std::size_t fid,dt::Level level)const{
++        auto n=signature_.families()[fid].index_count;
++        std::vector<Expr> xs;
++        for(std::size_t i=0;i<n;++i)xs.push_back(var(n-i-1));
++        Expr result=pi(family(fid,xs),universe(level));
++        for(std::size_t i=0;i<n;++i)result=pi(nat(),result);
++        return result;
++    }
++    Expr branch_type(std::size_t cid,const std::vector<Expr>& motives,Budget& b)const{
++        const auto& c=signature_.constructors()[cid];
++        const auto n=c.fields.size();
++        std::vector<Expr> field_types,ih_types;
++        for(const auto& f:c.fields)
++            field_types.push_back(f.ordinary?*f.ordinary:family(f.recursive_family,f.indices));
++        for(std::size_t i=0;i<n;++i){
++            const auto& f=c.fields[i];
++            if(f.ordinary)continue;
++            const auto depth=n+ih_types.size();
++            std::vector<Expr> prior;
++            for(std::size_t j=0;j<i;++j)prior.push_back(var(depth-j-1));
++            auto is=substitute_indices(f.indices,prior,b);
++            auto P=dt::lift(motives[f.recursive_family],static_cast<std::ptrdiff_t>(depth),0,b);
++            ih_types.push_back(app(apply_all(std::move(P),is),var(depth-i-1)));
++        }
++        const auto depth=n+ih_types.size();
++        std::vector<Expr> args;
++        for(std::size_t j=0;j<n;++j)args.push_back(var(depth-j-1));
++        auto is=substitute_indices(c.result_indices,args,b);
++        auto P=dt::lift(motives[c.family],static_cast<std::ptrdiff_t>(depth),0,b);
++        auto result=app(apply_all(std::move(P),is),construct(cid,args));
++        for(auto i=ih_types.rbegin();i!=ih_types.rend();++i)result=pi(*i,result);
++        for(auto i=field_types.rbegin();i!=field_types.rend();++i)result=pi(*i,result);
++        return result;
++    }
++    Expr infer(const Expr& t,Env& env,Budget& budget,std::size_t depth)const{
++        budget.tick();budget.depth(depth);
++        const auto& a=t.args();
++        const auto sub=[&](const Expr& x){return infer(x,env,budget,depth+1);};
++        const auto check=[&](const Expr& x,const Expr& type){same(sub(x),type,budget);};
++        const auto at=[&](const Expr& x){return lift(x,1,0,budget);};
++        switch(t.kind()){
++        case Kind::Universe:return universe(dt::successor(t.index()));
++        case Kind::Var:
++            require(t.index()<env.size(),"unbound dependent variable");
++            return lift(env[env.size()-1-t.index()],static_cast<std::ptrdiff_t>(t.index()+1),0,budget);
++        case Kind::Pi:case Kind::Sigma:{
++            auto u=sort(a[0],env,budget,depth);env.push_back(a[0]);
++            auto v=sort(a[1],env,budget,depth);env.pop_back();return universe(dt::product_universe(u,v));
++        }
++        case Kind::Lambda:{
++            sort(a[0],env,budget,depth);return pi(a[0],under(a[0],a[1],env,budget,depth));
++        }
++        case Kind::Apply:{
++            auto f=norm(sub(a[0]),budget);require(f.kind()==Kind::Pi,"dependent application requires Pi");
++            check(a[1],f.args()[0]);return subst(f.args()[1],a[1],0,budget);
++        }
++        case Kind::Let:{
++            sort(a[0],env,budget,depth);check(a[1],a[0]);auto type=under(a[0],a[2],env,budget,depth);
++            return subst(type,a[1],0,budget);
++        }
++        case Kind::Pair:{
++            sort(a[0],env,budget,depth);auto s=norm(a[0],budget);require(s.kind()==Kind::Sigma,"pair annotation must be Sigma");
++            check(a[1],s.args()[0]);check(a[2],subst(s.args()[1],a[1],0,budget));return a[0];
++        }
++        case Kind::First:case Kind::Second:{
++            auto s=norm(sub(a[0]),budget);require(s.kind()==Kind::Sigma,"projection requires Sigma");
++            return t.kind()==Kind::First?s.args()[0]:subst(s.args()[1],Expr::make(Kind::First,{a[0]}),0,budget);
++        }
++        case Kind::Nat:return universe(0);
++        case Kind::Zero:return nat();
++        case Kind::Succ:check(a[0],nat());return nat();
++        case Kind::NatRec:{
++            // rec P z s n : P n, P : Pi Nat Type_u.
++            auto motive=norm(sub(a[0]),budget);
++            require(motive.kind()==Kind::Pi,"NatRec motive must be Pi");
++            same(motive.args()[0],nat(),budget);
++            require(norm(motive.args()[1],budget).kind()==Kind::Universe,"NatRec motive must return types");
++            check(a[1],app(a[0],dt::zero()));check(a[3],nat());
++            auto ih=app(at(a[0]),var(0));
++            auto result=app(lift(a[0],2,0,budget),succ(var(1)));
++            check(a[2],pi(nat(),pi(ih,result)));
++            return app(a[0],a[3]);
++        }
++        case Kind::Id:{
++            auto u=sort(a[0],env,budget,depth);check(a[1],a[0]);check(a[2],a[0]);return universe(u);
++        }
++        case Kind::Refl:{
++            sort(a[0],env,budget,depth);check(a[1],a[0]);return id(a[0],a[1],a[1]);
++        }
++        case Kind::Family: {
++            require(t.index()<signature_.families().size(),"unknown family");
++            require(a.size()==signature_.families()[t.index()].index_count,"family arity mismatch");
++            for(const auto& x:a)check(x,nat());
++            return universe(0);
++        }
++        case Kind::Construct: {
++            require(t.index()<signature_.constructors().size(),"unknown constructor");
++            const auto& c=signature_.constructors()[t.index()];
++            require(a.size()==c.fields.size(),"constructor arity mismatch");
++            std::vector<Expr> prior;
++            for(std::size_t i=0;i<a.size();++i){
++                const auto& f=c.fields[i];
++                auto type=f.ordinary?*f.ordinary:family(f.recursive_family,substitute_indices(f.indices,prior,budget));
++                check(a[i],type);prior.push_back(a[i]);
++            }
++            return family(c.family,substitute_indices(c.result_indices,prior,budget));
++        }
++        case Kind::Eliminate: {
++            const auto nf=signature_.families().size(),nc=signature_.constructors().size();
++            require(t.index()<nf&&a.size()==nf+nc+1,"elimination arity mismatch");
++            for(std::size_t i=0;i<nf;++i){
++                auto mt=norm(sub(a[i]),budget);
++                for(std::size_t j=0;j<=signature_.families()[i].index_count;++j){
++                    require(mt.kind()==Kind::Pi,"induction motive arity");
++                    mt=norm(mt.args()[1],budget);
++                }
++                require(mt.kind()==Kind::Universe,"induction motive must return types");
++                same(sub(a[i]),motive_type(i,mt.index()),budget);
++            }
++            std::vector<Expr> motives(a.begin(),a.begin()+static_cast<std::ptrdiff_t>(nf));
++            for(std::size_t i=0;i<nc;++i)check(a[nf+i],branch_type(i,motives,budget));
++            auto type=norm(sub(a.back()),budget);
++            require(type.kind()==Kind::Family&&type.index()==t.index(),"elimination scrutinee family mismatch");
++            return app(apply_all(a[t.index()],type.args()),a.back());
++        }
++        case Kind::J:{
++            // Based J A x P base y p; P : Pi y:A. Pi p:Id A x y. Type_u.
++            sort(a[0],env,budget,depth);check(a[1],a[0]);check(a[4],a[0]);check(a[5],id(a[0],a[1],a[4]));
++            auto motive=norm(sub(a[2]),budget);require(motive.kind()==Kind::Pi,"J motive requires Pi");
++            same(motive.args()[0],a[0],budget);
++            auto inner=norm(motive.args()[1],budget);require(inner.kind()==Kind::Pi,"J equality motive requires Pi");
++            same(inner.args()[0],id(at(a[0]),at(a[1]),var(0)),budget);
++            require(norm(inner.args()[1],budget).kind()==Kind::Universe,"J motive must return types");
++            check(a[3],app(app(a[2],a[1]),refl(a[0],a[1])));
++            return app(app(a[2],a[4]),a[5]);
++        }
++        }
++        throw Error("unknown dependent inference");
++    }
++public:
++    explicit Checker(Signature s):signature_(std::move(s)){}
++    Result check_with_budget(const Expr& term,const Expr& expected,Budget& b)const{
++        try{
++            Env env;sort(expected,env,b,1);auto inferred=infer(term,env,b,1);same(inferred,expected,b);
++            return {CheckedTerm(term,expected,signature_),{Status::Checked,"inductive dependent type replay succeeded",{}}};
++        }catch(const Error& e){return {{},{e.status(),e.what(),{}}};}
++        catch(const std::bad_alloc&){return {{},{Status::ResourceLimit,"allocation failure",{}}};}
++        catch(const std::exception& e){return {{},{Status::Error,e.what(),{}}};}
++    }
++    Result check(const Expr& term,const Expr& expected,Limits limits={})const{
++        Budget b(limits);return check_with_budget(term,expected,b);
++    }
++    Expr infer_closed(const Expr& term,Limits limits={})const{
++        Budget b(limits);Env env;return infer(term,env,b,1);
++    }
++};
++inline Expr decode(std::string_view input,Budget& b,std::size_t depth=1){
++    using Firestone::proof::wire::Reader;
++    b.tick();b.depth(depth);
++    bounded(input.size()<=Firestone::proof::structural_limit,"inductive term size");
++    Reader r(input,b);auto k=r.number(';'),i=r.number(';');
++    require(k<=static_cast<unsigned>(Kind::Eliminate),"unknown inductive term tag");
++    std::vector<Expr> xs;
++    while(!r.done()){
++        bounded(xs.size()<64,"inductive term arity");
++        xs.push_back(decode(r.take(),b,depth+1));
++    }
++    auto result=Expr::make(static_cast<Kind>(k),std::move(xs),i);
++    require(result.key()==input,"noncanonical inductive term");
++    return result;
++}
++inline std::string serialize(const CheckedTerm& t,Limits limits={}){
++    std::string out="FHI1;";
++    field(out,t.signature().key());field(out,t.term().key());field(out,t.type().key());
++    Firestone::proof::wire::check_size(out,limits);return out;
++}
++inline Result check_serialized(std::string_view input,Limits limits={}){
++    Budget b(limits);
++    try {
++        bounded(input.size()<=limits.bytes,"inductive artifact limit");
++        require(input.substr(0,5)=="FHI1;","inductive artifact magic");
++        Firestone::proof::wire::Reader r(input.substr(5),b);
++        auto sig=Signature::decode(r.take(),b);
++        auto term=decode(r.take(),b),type=decode(r.take(),b);
++        r.end();return Checker(std::move(sig)).check_with_budget(term,type,b);
++    }catch(const Error& e){return {{},{e.status(),e.what(),{}}};}
++    catch(const std::bad_alloc&){return {{},{Status::ResourceLimit,"allocation failure",{}}};}
++    catch(const std::exception& e){return {{},{Status::Error,e.what(),{}}};}
++}
++// Consumers with an expected theory signature must pin it explicitly. An
++// artifact valid under a different signature is not evidence in this one.
++inline Result check_serialized_for(const Signature& expected,std::string_view input,Limits limits={}){
++    auto r=check_serialized(input,limits);
++    if(r&&r.checked->signature().key()!=expected.key())
++        return {{},{Status::Error,"inductive signature identity mismatch",{}}};
++    return r;
++}
++
++}
+diff --git a/cornerstone/Henpeck/Inductives/README.md b/cornerstone/Henpeck/Inductives/README.md
+new file mode 100644
+index 00000000..b09876ad
+--- /dev/null
++++ b/cornerstone/Henpeck/Inductives/README.md
+@@ -0,0 +1,64 @@
++# Checked inductive families
++
++The base LibProof FSD1 calculus remains unchanged in what it admits. Henpeck
++introduces a separate, predicative **FHI1** extension, with exact signature
++identity HIS1. An inductive term has no meaning detached from its signature.
++In-memory CheckedTerm handles cannot be manufactured by clients. Certificates
++include the actual signature, term and claimed type; check_serialized admits
++the signature and rechecks every term, rather than trusting serialized handles.
++
++## Profile and trust boundary
++
++The implemented inductive declaration package supports mutually recursive,
++first-order, directly strictly positive families at universe 0. Families have
++zero to eight natural-number indices (zero gives an ordinary algebraic
++datatype). Constructor fields are arbitrary *closed* FSD1 types inhabiting
++Type 0, or direct recursive family applications. Index expressions consist of
++zero, successor, and de Bruijn references to earlier Nat fields. Positivity is
++enforced by construction: the original closed DTT checker excludes every
++new family tag from ordinary fields, including negative occurrences in
++function domains. Recursors are not user-provided axioms: their motive types,
++branch types, inductive hypotheses and result are constructed and checked
++by the kernel from the admitted signature. Iota reduction calls only on
++immediate recursive constructor fields, including calls between families
++in a mutual block. Recursor branch arguments are all constructor fields in
++declaration order followed by one induction hypothesis per recursive field.
++
++The layer supports dependent motives into predicative universes, arbitrary
++closed base types, empty families, multiple recursive fields, mutual blocks
++and indexed families such as vectors and parity. It does not claim nested
++inductives, higher-order positive recursive fields, universe-polymorphic
++parameters, fully general dependent indices, coinduction, unrestricted
++fixpoints, quotient types, or arbitrary well-founded recursion. Those need
++new checked admission/elimination rules. LibProof's size-change preflight
++is not itself a termination theorem and is never used to bypass structural
++recursors. This is a new bounded foundation implementation, not a proof of
++its own C++ implementation.
++
++    #include "Inductives/Inductive.hpp"
++    using namespace Henpeck::inductive;
++
++    // Nat-indexed lists of Nat. In result indices, var(2) denotes the length.
++    auto sig = Signature::admit({{"VecNat",1}}, {
++      {"nil",0,{}, {dt::zero()}},
++      {"cons",0,{Field::data(nat()),Field::data(nat()),
++                 Field::recursive(0,{var(1)})},{dt::succ(var(2))}}
++    });
++    auto empty = construct(0);
++    auto one = construct(1,{dt::zero(),dt::succ(dt::zero()),empty});
++    auto checked = Checker(sig).check(one,family(0,{dt::succ(dt::zero())}));
++    if (checked) {
++        auto evidence = serialize(*checked.checked);
++        auto replay = check_serialized(evidence);
++        // replay must succeed independently of generators and plugins.
++    }
++
++All counts, arities, constructor indices, scopes, universes, artifact bytes
++and conversion steps are checked or bounded. FSD1 rejects FHI1 artifacts,
++and FHI1 rejects FSP1/HOL and FSD1 artifacts. A theorem from a different
++signature must be rechecked; constructor ordinal equality alone is not
++logical equivalence.
++
++Use check_serialized_for(expected_signature, evidence) when the consumer
++requires an exact prior signature; a successful replay in a different
++signature does not satisfy this operation.
+diff --git a/cornerstone/Henpeck/Inductives/test_inductive.cpp b/cornerstone/Henpeck/Inductives/test_inductive.cpp
+new file mode 100644
+index 00000000..35e3c835
+--- /dev/null
++++ b/cornerstone/Henpeck/Inductives/test_inductive.cpp
+@@ -0,0 +1,129 @@
++#include "Inductive.hpp"
++#include "../Extraction/Extract.hpp"
++#include <iostream>
++
++using namespace Henpeck::inductive;
++namespace ex=Henpeck::extraction;
++static int checks=0;
++static void test(bool b,const char* why){++checks;if(!b)throw std::runtime_error(why);}
++template<typename Fn> static void rejects(Fn f,const char* why){
++    bool bad=false;try{f();}catch(const Error&){bad=true;}test(bad,why);
++}
++static void checked(const Result& r,const char* why){
++    if(!r)throw std::runtime_error(std::string(why)+": "+r.diagnostic.message);
++    ++checks;
++}
++static void vectors(){
++    auto s=Signature::admit({{"VecNat",1}},
++      {{"nil",0,{}, {dt::zero()}},
++       {"cons",0,{Field::data(nat()),Field::data(nat()),Field::recursive(0,{var(1)})},{dt::succ(var(2))}}});
++    Checker k(s);
++    auto one=dt::succ(dt::zero()),two=dt::succ(one);
++    auto nil=construct(0),v1=construct(1,{dt::zero(),one,nil}),v2=construct(1,{one,two,v1});
++    auto good=k.check(v2,family(0,{two}));checked(good,"indexed constructor");
++    test(!k.check(v2,family(0,{one})),"wrong vector length");
++    test(!k.check(construct(1,{one,one,nil}),family(0,{two})),"wrong recursive index");
++    auto P=dt::lam(nat(),dt::lam(family(0,{var(0)}),nat()));
++    auto step=dt::lam(nat(),dt::lam(nat(),dt::lam(family(0,{var(1)}),dt::lam(nat(),dt::succ(var(0))))));
++    auto len=eliminate(0,{P},{dt::zero(),step},v2);
++    auto result=k.check(len,nat());checked(result,"vector length recursor");
++    Budget b;
++    test(normalize(s,len,b)==two,"vector length iota");
++    auto proof=k.check(dt::refl(nat(),two),dt::id(nat(),len,two));checked(proof,"computed length proof");
++    auto wire=serialize(*proof.checked);
++    checked(check_serialized(wire),"inductive certificate replay");
++    checked(check_serialized_for(s,wire),"pinned certificate replay");
++    auto other=Signature::admit({{"Unit",0}},{{"unit",0,{},{}}});
++    test(!check_serialized_for(other,wire),"wrong expected signature");
++    test(!check_serialized(wire+"x"),"trailing artifact");
++    test(!dt::check_serialized(wire),"cross foundation FSD1 rejection");
++    test(!dt::Checker().check(v2,family(0,{two})),"legacy checker extension rejection");
++    test(!k.check(eliminate(0,{P},{dt::zero(),dt::zero()},v2),nat()),"ill typed method rejection");
++    test(!k.check(eliminate(0,{P},{step},v2),nat()),"missing method");
++    test(!k.check(construct(88),nat()),"unknown constructor");
++    auto motive=dt::lam(nat(),dt::lam(family(0,{var(0)}),dt::id(nat(),var(1),var(1))));
++    auto ih=dt::id(nat(),var(2),var(2));
++    auto meth=dt::lam(nat(),dt::lam(nat(),dt::lam(family(0,{var(1)}),
++        dt::lam(ih,dt::refl(nat(),dt::succ(var(3)))))));
++    auto dependent=eliminate(0,{motive},{dt::refl(nat(),dt::zero()),meth},v2);
++    checked(k.check(dependent,dt::id(nat(),two,two)),"dependent induction");
++    auto sig=dt::sigma(nat(),dt::id(nat(),var(0),two));
++    auto pair=Expr::make(Kind::Pair,{sig,len,dt::refl(nat(),two)});
++    auto witness=k.check(pair,sig);checked(witness,"constructive witness");
++    auto w=ex::natural_witness(*witness.checked);
++    test(w.value==2&&ex::verify(w),"witness replay");w.value=1;test(!ex::verify(w),"forged witness");
++    Limits tiny;tiny.steps=1;test(!k.check(v2,family(0,{two}),tiny),"budget");
++}
++static void mutual_types(){
++    auto s=Signature::admit({{"Even",1},{"Odd",1}},{
++        {"Even0",0,{}, {dt::zero()}},
++        {"EvenS",0,{Field::data(nat()),Field::recursive(1,{var(0)})},{dt::succ(var(1))}},
++        {"OddS",1,{Field::data(nat()),Field::recursive(0,{var(0)})},{dt::succ(var(1))}}
++    });
++    Checker k(s);
++    auto z=dt::zero(),one=dt::succ(z),two=dt::succ(one);
++    auto e0=construct(0),o1=construct(2,{z,e0}),e2=construct(1,{one,o1});
++    checked(k.check(e2,family(0,{two})),"mutual constructors");
++    auto pe=dt::lam(nat(),dt::lam(family(0,{var(0)}),nat()));
++    auto po=dt::lam(nat(),dt::lam(family(1,{var(0)}),nat()));
++    auto ms_e=dt::lam(nat(),dt::lam(family(1,{var(0)}),dt::lam(nat(),dt::succ(var(0)))));
++    auto ms_o=dt::lam(nat(),dt::lam(family(0,{var(0)}),dt::lam(nat(),dt::succ(var(0)))));
++    auto count=eliminate(0,{pe,po},{z,ms_e,ms_o},e2);
++    checked(k.check(count,nat()),"mutual eliminator");
++    Budget b;test(normalize(s,count,b)==two,"mutual recursion normal form");
++    test(!k.check(eliminate(1,{pe,po},{z,ms_e,ms_o},e2),nat()),"wrong mutual scrutinee");
++    auto empty=Signature::admit({{"Empty",0}},{});
++    auto absurd=dt::lam(family(0),eliminate(0,{dt::lam(family(0),nat())},{},var(0)));
++    checked(Checker(empty).check(absurd,dt::pi(family(0),nat())),"empty inductive elimination");
++}
++static void tree_and_scope(){
++    // Two recursive hypotheses and an open motive that captures an outer Nat.
++    auto s=Signature::admit({{"Tree",0}},{{"leaf",0,{Field::data(nat())},{}},
++       {"node",0,{Field::recursive(0),Field::recursive(0)},{}}});
++    Checker k(s);
++    auto leaf=construct(0,{dt::zero()}),node=construct(1,{leaf,leaf});
++    auto P=dt::lam(family(0),nat());
++    auto leaf_method=dt::lam(nat(),dt::succ(dt::zero()));
++    auto sum_motive=dt::lam(nat(),nat());
++    auto sum_step=dt::lam(nat(),dt::lam(nat(),dt::succ(var(0))));
++    // node fields left/right and induction results l/r; l+r
++    auto sum=Expr::make(Kind::NatRec,{sum_motive,var(1),sum_step,var(0)});
++    auto node_method=dt::lam(family(0),dt::lam(family(0),dt::lam(nat(),dt::lam(nat(),sum))));
++    auto leaves=eliminate(0,{P},{leaf_method,node_method},node);
++    checked(k.check(leaves,nat()),"tree with two recursive hypotheses");
++    Budget b;test(normalize(s,leaves,b)==dt::succ(dt::succ(dt::zero())),"tree leaves count");
++    // Open proof motive says every tree agrees with an external Nat.
++    auto Q=dt::lam(family(0),dt::id(nat(),var(1),var(1)));
++    auto lproof=dt::lam(nat(),dt::refl(nat(),var(1)));
++    auto nproof=dt::lam(family(0),dt::lam(family(0),
++       dt::lam(dt::id(nat(),var(2),var(2)),dt::lam(dt::id(nat(),var(3),var(3)),dt::refl(nat(),var(4))))));
++    auto scoped=dt::lam(nat(),eliminate(0,{Q},{lproof,nproof},node));
++    checked(k.check(scoped,dt::pi(nat(),dt::id(nat(),var(0),var(0)))),"outer motive scope");
++}
++static void safety(){
++    rejects([]{Signature::admit({{"T",0}},{{"T",0,{},{}}});},"duplicate declaration");
++    rejects([]{Signature::admit({{"T",0}},{{"Bad",0,{Field::data(dt::pi(family(0),nat()))},{}}});},"negative occurrence");
++    rejects([]{Signature::admit({{"T",0}},{{"Bad",0,{Field::recursive(2)},{}}});},"unknown recursive family");
++    rejects([]{Signature::admit({{"T",1}},{{"Bad",0,{Field::recursive(0,{var(0)})},{dt::zero()}}});},"escaping index");
++    rejects([]{Signature::admit({{"T",1}},{{"Bad",0,{Field::data(dt::pi(nat(),nat()))},{var(0)}}});},"non-Nat index");
++    rejects([]{Signature::admit({{"T",0}},{{"Bad",0,{Field::data(universe(0))},{}}});},"universe level rejection");
++    auto f=dt::lam(nat(),dt::succ(var(0)));
++    auto cf=dt::Checker().check(f,dt::pi(nat(),nat()));
++    test(bool(cf),"constructive source function");
++    for(std::uint64_t i=0;i<24;++i){
++        auto x=ex::compute(*cf.checked,i);
++        test(x.value==i+1&&ex::verify(*cf.checked,i,x),"extracted function equality");
++    }
++    auto s=Signature::admit({{"U",0}},{{"unit",0,{},{}}});
++    auto cf2=Checker(s).check(f,dt::pi(nat(),nat()));checked(cf2,"inductive constructive function");
++    auto x=ex::compute(*cf2.checked,8);test(x.value==9&&ex::verify(*cf2.checked,8,x),"FHI computation");
++    test(!ex::verify(*cf2.checked,7,x),"wrong computation input");
++    ++x.value;test(!ex::verify(*cf2.checked,8,x),"wrong computation value");
++    auto wire=serialize(*cf2.checked);
++    for(std::size_t i=0;i<wire.size();++i)
++        test(!check_serialized(std::string_view(wire).substr(0,i)),"truncated FHI certificate");
++}
++int main(){
++    try{vectors();mutual_types();tree_and_scope();safety();std::cout<<checks<<" inductive and constructive checks passed\n";}
++    catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
++}
+diff --git a/cornerstone/Henpeck/Stdlib/Dependent.hdt b/cornerstone/Henpeck/Stdlib/Dependent.hdt
+new file mode 100644
+index 00000000..afd39c8d
+--- /dev/null
++++ b/cornerstone/Henpeck/Stdlib/Dependent.hdt
+@@ -0,0 +1,5 @@
++theory Constructive : DTT {
++    theorem identity : pi(A:Type0, pi(x:A,A)) = lam(A:Type0,lam(x:A,x));
++    theorem natWitness : sigma(n:Nat,Id(Nat,n,3)) = pair(sigma(n:Nat,Id(Nat,n,3)),3,refl(Nat,3));
++    theorem next : pi(n:Nat,Nat) = lam(n:Nat,succ(n));
++}
+diff --git a/cornerstone/Henpeck/Stdlib/Indexed.hdt b/cornerstone/Henpeck/Stdlib/Indexed.hdt
+new file mode 100644
+index 00000000..959eb05d
+--- /dev/null
++++ b/cornerstone/Henpeck/Stdlib/Indexed.hdt
+@@ -0,0 +1,8 @@
++theory Indexed : DTT {
++    family Vec(1);
++    constructor Nil() : Vec(0);
++    constructor Cons(n:Nat, item:Nat, tail:Vec(n)) : Vec(succ(n));
++    theorem one : Vec(1) = Cons(0,7,Nil());
++    theorem two : Vec(2) = Cons(1,8,one);
++    theorem self : Id(Vec(1),one,one) = refl(Vec(1),one);
++}
+diff --git a/cornerstone/Henpeck/Tests/dependent.cpp b/cornerstone/Henpeck/Tests/dependent.cpp
+new file mode 100644
+index 00000000..05cd24f3
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/dependent.cpp
+@@ -0,0 +1,17 @@
++#include "Frontend/Dependent.hpp"
++#include "Extraction/Extract.hpp"
++#include <iostream>
++#define CHECK(x) do { if(!(x)) { std::cerr << "failed " << #x << '\n'; return 1; } } while(false)
++int main(){
++    using namespace henpeck;
++    auto d=DependentParser("theory Test : DTT { theorem w : sigma(n:Nat,Id(Nat,n,2)) = pair(sigma(n:Nat,Id(Nat,n,2)),2,refl(Nat,2)); }").parse();
++    auto r=dt::check_serialized(d.artifacts.at("w"));CHECK(r);
++    CHECK(Henpeck::extraction::natural_witness(*r.checked).value==2);
++    auto v=DependentParser("theory Vec : DTT { family V(1); constructor Nil():V(0); constructor Cons(n:Nat,h:Nat,t:V(n)):V(succ(n)); theorem one:V(1)=Cons(0,5,Nil()); }").parse();
++    CHECK(ind::check_serialized(v.artifacts.at("one")));
++    CHECK(!dt::check_serialized(v.artifacts.at("one")));
++    for(const auto& bad : {"theory Bad:DTT { theorem t:Nat=refl(Nat,0); }","theory Bad:DTT { family V(1); constructor N():V(0); theorem t:V(1)=N(); }","theory Bad:DTT { family V(0); constructor Bad(f:pi(x:V(),Nat)):V(); }","theory Bad:DTT { theorem t:Type0=Type0; }"}){
++        bool failed=false;try{DependentParser(bad).parse();}catch(const std::exception&){failed=true;}CHECK(failed);
++    }
++    std::cout<<"dependent frontend: FSD1/FHI1, extraction and rejection passed\n";
++}
+diff --git a/firestone/libproof/DTT.hpp b/firestone/libproof/DTT.hpp
+index 63b9b45c..3309e275 100644
+--- a/firestone/libproof/DTT.hpp
++++ b/firestone/libproof/DTT.hpp
+@@ -81,6 +81,8 @@ class Checker {
+         case Kind::Refl:{
+             sort(a[0],env,budget,depth);check(a[1],a[0]);return id(a[0],a[1],a[1]);
+         }
++        case Kind::Family:case Kind::Construct:case Kind::Eliminate:
++            throw Error("inductive signature required");
+         case Kind::J:{
+             // Based J A x P base y p; P : Pi y:A. Pi p:Id A x y. Type_u.
+             sort(a[0],env,budget,depth);check(a[1],a[0]);check(a[4],a[0]);check(a[5],id(a[0],a[1],a[4]));
+diff --git a/firestone/libproof/DependentType.hpp b/firestone/libproof/DependentType.hpp
+index e7edf1bd..3475c6a4 100644
+--- a/firestone/libproof/DependentType.hpp
++++ b/firestone/libproof/DependentType.hpp
+@@ -2,7 +2,7 @@
+ #include "Universe.hpp"
+ 
+ namespace Firestone::proof::dtt {
+-enum class Kind { Universe, Var, Pi, Lambda, Apply, Let, Sigma, Pair, First, Second, Nat, Zero, Succ, NatRec, Id, Refl, J };
++enum class Kind { Universe, Var, Pi, Lambda, Apply, Let, Sigma, Pair, First, Second, Nat, Zero, Succ, NatRec, Id, Refl, J, Family, Construct, Eliminate };
+ class Expr {
+     struct Node;
+     std::shared_ptr<const Node> node_;
+@@ -37,10 +37,14 @@ inline Expr Expr::make(Kind kind,std::vector<Expr> args,std::size_t index){
+     case Kind::Let:case Kind::Pair:case Kind::Id:arity=3;break;
+     case Kind::NatRec:arity=4;break;
+     case Kind::J:arity=6;break;
++    // Extension tags are syntax only. FSD1 rejects them; Henpeck validates
++    // their arities and typing against an independently admitted signature.
++    case Kind::Family:case Kind::Construct:case Kind::Eliminate:
++        bounded(args.size()<=64&&index<=65535,"inductive term limit");arity=args.size();break;
+     default:throw Error("unknown dependent term");
+     }
+     require(args.size()==arity,"DTT term arity");
+-    require(index==0||kind==Kind::Universe||kind==Kind::Var,"unexpected DTT index");
++    require(index==0||kind==Kind::Universe||kind==Kind::Var||kind==Kind::Family||kind==Kind::Construct||kind==Kind::Eliminate,"unexpected DTT index");
+     std::string key=std::to_string(static_cast<unsigned>(kind))+";"+std::to_string(index)+";";
+     std::size_t depth=1;
+     for(const auto& a:args){depth=std::max(depth,a.depth()+1);bounded(key.size()+a.key().size()<=structural_limit,"DTT term size limit");field(key,a.key());}

@@ -36,7 +36,9 @@ countermodel of the source theory. Only LibProof's exact finite-model evaluator
 can populate `Result::counterexample`; an axiomatic theory may invalidate that
 valuation, so it remains `Unknown` in that case. Search failure is `Unknown` or
 `ResourceLimit`, never a theorem or a refutation. Provider exceptions and
-rejected candidates appear in `Result::attempts`.
+rejected candidates appear in `Result::attempts`, with the kernel diagnostic
+when replay fails. Exhausting a candidate's replay budget contributes to
+`ResourceLimit` if no proof or counterexample is found.
 
 The standard engine divides the generation step budget among providers and a
 finite-model fallback; each final checker has an independent limit. Native

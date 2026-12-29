@@ -1,0 +1,746 @@
+From 1d643667b68f33186cb78d1123065b87fd3fe01f Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 14:46:24 +0200
+Subject: [PATCH 2/7] Henpeck: implement typed HOL frontend, proof scripts,
+ workspace and CLI
+
+---
+ cornerstone/Henpeck/CLI/Main.cpp            |  90 ++++++++
+ cornerstone/Henpeck/Frontend/Expression.hpp | 226 ++++++++++++++++++++
+ cornerstone/Henpeck/Frontend/Frontend.hpp   |  98 +++++++++
+ cornerstone/Henpeck/Frontend/Lexer.hpp      |  59 +++++
+ cornerstone/Henpeck/Frontend/Script.hpp     | 137 ++++++++++++
+ cornerstone/Henpeck/Stdlib/Arithmetic.hen   |  10 +
+ cornerstone/Henpeck/Stdlib/Logic.hen        |  14 ++
+ cornerstone/Henpeck/Tests/frontend.cpp      |  39 ++++
+ 8 files changed, 673 insertions(+)
+ create mode 100644 cornerstone/Henpeck/CLI/Main.cpp
+ create mode 100644 cornerstone/Henpeck/Frontend/Expression.hpp
+ create mode 100644 cornerstone/Henpeck/Frontend/Frontend.hpp
+ create mode 100644 cornerstone/Henpeck/Frontend/Lexer.hpp
+ create mode 100644 cornerstone/Henpeck/Frontend/Script.hpp
+ create mode 100644 cornerstone/Henpeck/Stdlib/Arithmetic.hen
+ create mode 100644 cornerstone/Henpeck/Stdlib/Logic.hen
+ create mode 100644 cornerstone/Henpeck/Tests/frontend.cpp
+
+diff --git a/cornerstone/Henpeck/CLI/Main.cpp b/cornerstone/Henpeck/CLI/Main.cpp
+new file mode 100644
+index 00000000..af1d98fb
+--- /dev/null
++++ b/cornerstone/Henpeck/CLI/Main.cpp
+@@ -0,0 +1,90 @@
++#include "Frontend/Frontend.hpp"
++#include <fstream>
++#include <filesystem>
++#include <iostream>
++
++namespace fs=std::filesystem;
++namespace lp=Firestone::proof;
++std::string read_file(const fs::path& path, std::size_t limit){
++    std::ifstream in(path,std::ios::binary);
++    if(!in)throw std::runtime_error("cannot open "+path.string());
++    std::string result;char buffer[4096];
++    while(in){
++        in.read(buffer,sizeof buffer);
++        auto n=static_cast<std::size_t>(in.gcount());
++        if(n>limit-result.size())throw std::runtime_error("file exceeds byte limit: "+path.string());
++        result.append(buffer,n);
++    }
++    if(!in.eof())throw std::runtime_error("read failed");
++    return result;
++}
++void write_file(const fs::path& path,const std::string& data){
++    std::ofstream out(path,std::ios::binary|std::ios::trunc);
++    if(!out)throw std::runtime_error("cannot create "+path.string());
++    out.write(data.data(),static_cast<std::streamsize>(data.size()));
++    out.close();
++    if(!out)throw std::runtime_error("write failed: "+path.string());
++}
++void help(){
++    std::cout << "henpeck check [--intuitionistic] [--allow-axiom NAME] [--out NEW-DIRECTORY] FILE...\n"
++                 "henpeck replay [--no-classical] [--allow-axiom NAME] THEORY.fst PROOF.fsp\n"
++                 "henpeck dtt PROOF.fsd\n";
++}
++int main(int argc,char** argv){
++    if(argc==1||std::string(argv[1])=="--help"){help();return argc==1?2:0;}
++    try{
++        std::string command=argv[1];
++        lp::Limits limits;
++        lp::Policy policy;
++        lp::Logic logic=lp::Logic::ClassicalHOL;
++        std::vector<std::string> files;fs::path output;
++        for(int i=2;i<argc;++i){
++            std::string arg=argv[i];
++            if(arg=="--intuitionistic"&&command=="check"){logic=lp::Logic::IntuitionisticHOL;policy.allow_classical=false;}
++            else if(arg=="--no-classical"&&command=="replay")policy.allow_classical=false;
++            else if(arg=="--allow-axiom"&&command!="dtt"&&i+1<argc){lp::check_name(argv[++i]);policy.allowed_axioms.insert(argv[i]);}
++            else if(arg=="--out"&&command=="check"&&i+1<argc)output=argv[++i];
++            else if(arg=="--"){while(++i<argc)files.emplace_back(argv[i]);break;}
++            else if(!arg.empty()&&arg[0]=='-')throw std::runtime_error("unknown or incomplete option "+arg);
++            else files.push_back(arg);
++        }
++        if(command=="check"){
++            if(files.empty())throw std::runtime_error("no source modules");
++            henpeck::Workspace workspace{henpeck::Session(logic,policy,limits)};
++            for(const auto& file:files){
++                try{workspace.load(read_file(file,limits.bytes));}
++                catch(const std::exception& e){throw std::runtime_error(file+":"+e.what());}
++            }
++            const auto& proofs=workspace.session().proofs();
++            // The chosen output directory must be new. No ambiguous overwrite.
++            // Prepare every artifact before creating output files.
++            std::map<std::string,std::string> artifacts;
++            for(const auto& item:proofs){
++                const auto& proof=item.second;
++                std::cout<<lp::status_name(proof.theorem.status())<<" "<<item.first<<": "<<lp::print(proof.theorem.judgment())<<"\n";
++                if(!output.empty()){
++                    artifacts.emplace(item.first+".fst",lp::serialize_theory(proof.theory,limits));
++                    artifacts.emplace(item.first+".fsp",lp::serialize(proof.certificate,limits));
++                }
++            }
++            if(!output.empty()){
++                if(!fs::create_directory(output))throw std::runtime_error("output directory already exists");
++                for(const auto& a:artifacts)write_file(output/a.first,a.second);
++            }
++            std::cout<<"checked "<<proofs.size()<<" theorem(s), "<<workspace.modules().size()<<" module(s)\n";
++            return 0;
++        }
++        if(command=="replay"&&files.size()==2){
++            auto theory=lp::deserialize_theory(read_file(files[0],limits.bytes),limits);
++            auto checked=lp::check_serialized(theory,read_file(files[1],limits.bytes),policy,limits);
++            std::cout<<lp::status_name(checked.diagnostic.status)<<": "<<checked.diagnostic.message<<"\n";
++            return checked?0:1;
++        }
++        if(command=="dtt"&&files.size()==1){
++            auto checked=lp::dtt::check_serialized(read_file(files[0],limits.bytes),limits);
++            std::cout<<(checked?"CHECKED":"REJECTED")<<" dependent proof\n";
++            return checked?0:1;
++        }
++        help();return 2;
++    }catch(const std::exception& e){std::cerr<<"henpeck: "<<e.what()<<"\n";return 1;}
++}
+diff --git a/cornerstone/Henpeck/Frontend/Expression.hpp b/cornerstone/Henpeck/Frontend/Expression.hpp
+new file mode 100644
+index 00000000..dd3ad2d7
+--- /dev/null
++++ b/cornerstone/Henpeck/Frontend/Expression.hpp
+@@ -0,0 +1,226 @@
++#pragma once
++#include "Lexer.hpp"
++#include "../Core/Session.hpp"
++namespace henpeck {
++struct Expr {
++    enum class Kind { Name, Number, Unary, Binary, Call, Binder } kind;
++    Token token;
++    std::vector<Expr> args;
++    std::optional<lp::Type> binder_type;
++    std::string binder_name;
++};
++using Names=std::map<std::string,lp::Term>;
++
++class ExpressionParser {
++protected:
++    Lexer lexer_;
++    Token tok_;
++    lp::Budget budget_;
++    std::size_t syntax_depth_=0;
++    struct Depth {
++        ExpressionParser& parser;
++        explicit Depth(ExpressionParser& p):parser(p){p.budget_.depth(++p.syntax_depth_);}
++        ~Depth(){--parser.syntax_depth_;}
++    };
++    void advance(){budget_.tick();tok_=lexer_.next();}
++    bool eat(const std::string& s){if(tok_.text!=s||tok_.kind==TokenKind::End)return false;advance();return true;}
++    [[noreturn]] void fail(const std::string& msg) const {throw SourceError(tok_.location,msg);}
++    Token take(){auto old=tok_;advance();return old;}
++    void expect(const std::string& s){if(!eat(s))fail("expected '"+s+"'");}
++    std::string name(){if(tok_.kind!=TokenKind::Name)fail("expected identifier");auto s=take().text;lp::check_name(s);return s;}
++    lp::Type type(){
++        Depth d(*this);
++        auto base=lp::Type::integer();
++        if(eat("(")){base=type();expect(")");}
++        else {
++            auto n=name();
++            if(n=="Bool")base=lp::Type::boolean();
++            else if(n=="Int")base=lp::Type::integer();
++            else if(n=="Nat")base=lp::Type::natural();
++            else if(n.size()>2&&n.substr(0,2)=="BV"&&n.find_first_not_of("0123456789",2)==std::string::npos){
++                if(n.size()>6)fail("bitvector width out of range");
++                base=lp::Type::bits(std::stoul(n.substr(2)));
++            }else base=lp::Type::named(n);
++        }
++        if(eat("->"))return lp::Type::arrow(base,type());
++        return base;
++    }
++    static int precedence(const std::string& op){
++        if(op=="->")return 1;
++        if(op=="||"||op=="\\/")return 2;
++        if(op=="&&"||op=="/\\")return 3;
++        if(op=="="||op=="=="||op=="!="||op=="<"||op=="<="||op==">"||op==">=")return 4;
++        if(op=="+"||op=="-")return 5;
++        if(op=="*")return 6;
++        return -1;
++    }
++    Expr atom(){
++        Depth d(*this);auto t=take();
++        if(t.text=="("){auto e=expression();expect(")");return e;}
++        if(t.text=="!"||t.text=="-")return {Expr::Kind::Unary,t,{atom()},{},{}};
++        if(t.text=="forall"||t.text=="exists"||t.text=="lambda"){
++            auto n=name();expect(":");auto ty=type();
++            if(!eat(","))expect(".");
++            return {Expr::Kind::Binder,t,{expression()},ty,n};
++        }
++        if(t.kind==TokenKind::Number)return {Expr::Kind::Number,t,{},{},{}};
++        if(t.kind!=TokenKind::Name)throw SourceError(t.location,"expected expression");
++        if(eat("(")){
++            std::vector<Expr> args;
++            if(!eat(")")){do{args.push_back(expression());}while(eat(","));expect(")");}
++            return {Expr::Kind::Call,t,std::move(args),{},{}};
++        }
++        return {Expr::Kind::Name,t,{},{},{}};
++    }
++    Expr expression(int min=1){
++        Depth d(*this);auto left=atom();
++        std::size_t chain=0;
++        while(precedence(tok_.text)>=min){
++            budget_.depth(++chain);
++            auto op=take();int p=precedence(op.text);
++            auto right=expression(p+(op.text=="->"?0:1));
++            left={Expr::Kind::Binary,op,{std::move(left),std::move(right)},{},{}};
++        }
++        return left;
++    }
++public:
++    explicit ExpressionParser(std::string_view text,lp::Limits limits):lexer_(text),tok_(),budget_(limits){
++        lp::bounded(text.size()<=limits.bytes,"source byte limit");advance();
++    }
++};
++
++class Elaborate {
++    const lp::Theory& theory_;
++    lp::Budget budget_;
++    std::size_t binder_count_=0;
++    static std::optional<lp::Type> builtin_type(const std::string& n){
++        if(n=="Int")return lp::Type::integer();
++        if(n=="Nat")return lp::Type::natural();
++        if(n.size()>2&&n.substr(0,2)=="BV"&&n.find_first_not_of("0123456789",2)==std::string::npos&&n.size()<=6)return lp::Type::bits(std::stoul(n.substr(2)));
++        return {};
++    }
++    std::optional<lp::Type> hint(const Expr& e,const Names& names,std::size_t depth=1){
++        budget_.tick();budget_.depth(depth);
++        const auto& n=e.token.text;
++        if(e.kind==Expr::Kind::Number)return {};
++        if(e.kind==Expr::Kind::Name){
++            if(n=="true"||n=="false")return lp::Type::boolean();
++            auto local=names.find(n);if(local!=names.end())return local->second.type();
++            auto global=theory_.constants().find(n);if(global!=theory_.constants().end())return global->second;
++        }else if(e.kind==Expr::Kind::Binary){
++            if(n=="+"||n=="-"||n=="*"){
++                auto a=hint(e.args[0],names,depth+1);return a?a:hint(e.args[1],names,depth+1);
++            }
++            return lp::Type::boolean();
++        }else if(e.kind==Expr::Kind::Unary){
++            if(n=="!")return lp::Type::boolean();
++            return hint(e.args[0],names,depth+1);
++        }else if(e.kind==Expr::Kind::Call){
++            if(auto t=builtin_type(n))return t;
++            if(n=="succ")return lp::Type::natural();
++            if(n=="bvult"||n=="bvule")return lp::Type::boolean();
++            if(n=="shl"||n=="lshr"||n=="bvand"||n=="bvor"||n=="bvxor"||n=="bvnot"){
++                if(!e.args.empty())return hint(e.args[0],names,depth+1);
++            }
++            auto local=names.find(n);
++            auto global=theory_.constants().find(n);
++            std::optional<lp::Type> t=local!=names.end()?std::optional<lp::Type>(local->second.type()):
++                global!=theory_.constants().end()?std::optional<lp::Type>(global->second):std::nullopt;
++            for(std::size_t i=0;t&&i<e.args.size();++i){
++                if(t->kind()!=lp::Sort::Arrow)return {};
++                auto next=t->children()[1];t=next;
++            }
++            return t;
++        }else if(e.kind==Expr::Kind::Binder && n!="lambda")return lp::Type::boolean();
++        return {};
++    }
++    lp::Term build(const Expr& e,Names names,std::optional<lp::Type> expected,std::size_t depth){
++        budget_.tick();budget_.depth(depth);
++        const auto& n=e.token.text;
++        const auto make=[&](const Expr& a,std::optional<lp::Type> t={}){return build(a,names,t,depth+1);};
++        const auto numeric_type=[&](){
++            auto a=hint(e.args.at(0),names);
++            if(a)return *a;
++            if(e.args.size()>1){auto b=hint(e.args.at(1),names);if(b)return *b;}
++            return expected&&lp::numeric(expected->kind())?*expected:lp::Type::integer();
++        };
++        lp::Term result=lp::Term::truth(false);
++        switch(e.kind){
++        case Expr::Kind::Number:
++            result=lp::Term::number(lp::Integer(n),expected.value_or(lp::Type::integer()));break;
++        case Expr::Kind::Name:{
++            if(n=="true"||n=="false"){result=lp::Term::truth(n=="true");break;}
++            auto local=names.find(n);
++            if(local!=names.end()){result=local->second;break;}
++            auto constant=theory_.constants().find(n);
++            if(constant==theory_.constants().end())throw lp::Error("unresolved name: "+n);
++            result=lp::Term::constant(n,constant->second);break;
++        }
++        case Expr::Kind::Unary:
++            result=n=="!"?lp::negate(make(e.args[0],lp::Type::boolean())):
++                lp::unary(lp::Op::Neg,make(e.args[0],expected));break;
++        case Expr::Kind::Binder:{
++            theory_.validate_type(*e.binder_type,budget_);
++            // The synthetic free name is not expressible in source. Distinct
++            // fresh variables ensure shadowing cannot capture outer binders.
++            lp::Term v=lp::Term::free("$hen_b"+std::to_string(binder_count_++),*e.binder_type);
++            names.insert_or_assign(e.binder_name,v);
++            auto op=n=="forall"?lp::Op::Forall:n=="exists"?lp::Op::Exists:lp::Op::Lambda;
++            std::optional<lp::Type> body_type=lp::Type::boolean();
++            if(op==lp::Op::Lambda){
++                body_type.reset();
++                if(expected&&expected->kind()==lp::Sort::Arrow){
++                    lp::require(expected->children()[0]==*e.binder_type,"lambda domain mismatch");
++                    body_type=expected->children()[1];
++                }
++            }
++            auto body=build(e.args[0],std::move(names),body_type,depth+1);
++            result=lp::abstract(op,v,body,budget_);break;
++        }
++        case Expr::Kind::Binary:{
++            if(n=="->"||n=="&&"||n=="/\\"||n=="||"||n=="\\/"){
++                auto op=n=="->"?lp::Op::Imp:n=="&&"||n=="/\\"?lp::Op::And:lp::Op::Or;
++                result=lp::binary(op,make(e.args[0],lp::Type::boolean()),make(e.args[1],lp::Type::boolean()));break;
++            }
++            auto t=numeric_type();
++            bool eq=n=="="||n=="=="||n=="!=";
++            auto a=eq&&!hint(e.args[0],names)&&!hint(e.args[1],names)?make(e.args[0]):make(e.args[0],t);
++            auto b=make(e.args[1],a.type());
++            if(eq){
++                result=lp::equal(a,b);if(n=="!=")result=lp::negate(result);
++            }else{
++                auto op=n=="+"?lp::Op::Add:n=="-"?lp::Op::Sub:n=="*"?lp::Op::Mul:n=="<"||n==">"?lp::Op::Lt:lp::Op::Le;
++                result=lp::binary(op,n==">"||n==">="?b:a,n==">"||n==">="?a:b);
++            }break;
++        }
++        case Expr::Kind::Call:{
++            if(auto t=builtin_type(n)){
++                lp::require(e.args.size()==1,"numeric annotation expects one argument");result=make(e.args[0],*t);break;
++            }
++            static const std::map<std::string,lp::Op> ops{{"succ",lp::Op::Succ},{"shl",lp::Op::BvShl},{"lshr",lp::Op::BvLShr},{"bvand",lp::Op::BvAnd},{"bvor",lp::Op::BvOr},{"bvxor",lp::Op::BvXor},{"bvnot",lp::Op::BvNot},{"bvult",lp::Op::BvUlt},{"bvule",lp::Op::BvUle}};
++            auto op=ops.find(n);
++            if(op!=ops.end()){
++                bool unary=n=="succ"||n=="bvnot";lp::require(e.args.size()==(unary?1u:2u),"invalid builtin arity");
++                auto t=n=="succ"?lp::Type::natural():numeric_type();auto a=make(e.args[0],t);
++                result=unary?lp::unary(op->second,a):lp::binary(op->second,a,make(e.args[1],a.type()));break;
++            }
++            auto head=e;head.kind=Expr::Kind::Name;head.args.clear();
++            result=build(head,names,{},depth+1);
++            for(const auto& arg:e.args){
++                lp::require(result.type().kind()==lp::Sort::Arrow,"application of nonfunction");
++                auto a=make(arg,result.type().children()[0]);result=lp::apply(result,a);
++            }
++            break;
++        }}
++        if(expected&&result.type()!=*expected)throw lp::Error("type mismatch: expected "+lp::print(*expected)+", found "+lp::print(result.type()));
++        return result;
++    }
++public:
++    Elaborate(const lp::Theory& t,lp::Limits limits):theory_(t),budget_(limits){}
++    lp::Term term(const Expr& expr,Names names={},std::optional<lp::Type> expected={}){
++        try {
++            auto x=build(expr,std::move(names),expected,1);theory_.validate(x,budget_);return x;
++        } catch(const lp::Error& e){throw SourceError(expr.token.location,e.what());}
++    }
++};
++}
+diff --git a/cornerstone/Henpeck/Frontend/Frontend.hpp b/cornerstone/Henpeck/Frontend/Frontend.hpp
+new file mode 100644
+index 00000000..2636ece2
+--- /dev/null
++++ b/cornerstone/Henpeck/Frontend/Frontend.hpp
+@@ -0,0 +1,98 @@
++#pragma once
++#include "Script.hpp"
++namespace henpeck {
++struct SourceResult { std::string theory_name; Session session; };
++class Parser : private ExpressionParser {
++    Session session_;
++    std::string theory_name_;
++    std::vector<std::string> imports_;
++    lp::Term term(std::optional<lp::Type> expected={}){
++        auto e=expression();return Elaborate(session_.theory(),session_.limits()).term(e,{},expected);
++    }
++    void definition(){
++        auto identifier=name();std::vector<std::pair<std::string,lp::Type>> params;
++        if(eat("(")){
++            if(!eat(")")){
++                do{auto n=name();expect(":");params.emplace_back(n,type());}while(eat(","));
++                expect(")");
++            }
++        }
++        expect(":");auto result_type=type();expect("=");
++        auto e=expression();
++        // Elaborate the entire parameter binding, not a closed body with
++        // accidental global variables. Enforce result type via arrow chain.
++        for(auto it=params.rbegin();it!=params.rend();++it){
++            Token binder{TokenKind::Name,"lambda",e.token.location};
++            e={Expr::Kind::Binder,binder,{std::move(e)},it->second,it->first};
++            result_type=lp::Type::arrow(it->second,result_type);
++        }
++        auto rhs=Elaborate(session_.theory(),session_.limits()).term(e,{},result_type);
++        session_.definition(identifier,rhs);expect(";");
++    }
++    void theorem(){
++        auto identifier=name();expect(":");
++        auto proposition=term(lp::Type::boolean());lp::Judgment goal{{},proposition};
++        expect("proof");expect("{");std::vector<ScriptStep> steps;
++        while(!eat("}")){
++            auto command=tok_;if(command.kind!=TokenKind::Name)fail("expected tactic");
++            advance();ScriptStep step{command,{},{}};
++            if(command.text=="intro"){
++                if(tok_.kind==TokenKind::Name)step.argument=name();
++            }else if(command.text=="exact"||command.text=="apply"||command.text=="axiom")step.argument=name();
++            else if(command.text=="witness")step.expression=expression();
++            expect(";");steps.push_back(std::move(step));
++            lp::bounded(steps.size()<=session_.limits().nodes,"tactic count limit");
++        }
++        eat(";");
++        auto cert=Script(session_,steps).prove(goal);
++        session_.admit(identifier,goal,std::move(cert));
++    }
++public:
++    Parser(std::string_view input,Session session,std::vector<std::string> imports)
++        :ExpressionParser(input,session.limits()),session_(std::move(session)),imports_(std::move(imports)){}
++    SourceResult parse(){
++        expect("theory");theory_name_=name();expect(":");
++        auto logic=name();
++        // Separate foundations: never interpret a DTT claim as HOL.
++        if(logic=="HOL"&&session_.theory().logic()!=lp::Logic::ClassicalHOL)fail("HOL source requires classical session");
++        if(logic=="IHOL"&&session_.theory().logic()!=lp::Logic::IntuitionisticHOL)fail("IHOL source requires intuitionistic session");
++        if(logic!="HOL"&&logic!="IHOL")fail("unknown source foundation");
++        expect("{");
++        while(!eat("}")){
++            auto position=tok_.location;
++            try {
++                if(eat("import")){
++                    auto module=name();
++                    if(std::find(imports_.begin(),imports_.end(),module)==imports_.end())fail("unavailable import: "+module);
++                    expect(";");
++                }else if(eat("sort")){session_.sort(name());expect(";");}
++                else if(eat("constant")){auto n=name();expect(":");session_.constant(n,type());expect(";");}
++                else if(eat("def"))definition();
++                else if(eat("axiom")){auto n=name();expect(":");session_.axiom(n,term(lp::Type::boolean()));expect(";");}
++                else if(eat("theorem"))theorem();
++                else fail("expected import, sort, constant, def, axiom or theorem");
++            }catch(const lp::Error& e){throw SourceError(position,e.what());}
++        }
++        if(tok_.kind!=TokenKind::End)fail("unexpected trailing tokens");
++        return {theory_name_,std::move(session_)};
++    }
++};
++
++// Workspace supports explicit ordered imports into a single monotonic theory
++// environment. Source modules are transactional. No implicit file access or
++// shadowing; the caller explicitly supplies each module in dependency order.
++class Workspace {
++    Session current_;
++    std::vector<std::string> modules_;
++public:
++    explicit Workspace(Session session=Session{}):current_(std::move(session)){}
++    const Session& session() const noexcept {return current_;}
++    const auto& modules() const noexcept {return modules_;}
++    void load(std::string_view input){
++        auto parsed=Parser(input,current_,modules_).parse();
++        lp::require(std::find(modules_.begin(),modules_.end(),parsed.theory_name)==modules_.end(),"duplicate theory module");
++        modules_.push_back(parsed.theory_name);
++        current_=std::move(parsed.session);
++    }
++};
++}
+diff --git a/cornerstone/Henpeck/Frontend/Lexer.hpp b/cornerstone/Henpeck/Frontend/Lexer.hpp
+new file mode 100644
+index 00000000..d6c09e55
+--- /dev/null
++++ b/cornerstone/Henpeck/Frontend/Lexer.hpp
+@@ -0,0 +1,59 @@
++#pragma once
++#include <libproof/Core.hpp>
++#include <string_view>
++#include <cctype>
++namespace henpeck {
++struct SourceLocation { std::size_t offset, line, column; };
++struct SourceError : std::runtime_error {
++    SourceLocation location;
++    SourceError(SourceLocation p, const std::string& message)
++        : std::runtime_error(std::to_string(p.line)+":"+std::to_string(p.column)+": "+message),location(p){}
++};
++enum class TokenKind { Name, Number, Punctuation, End };
++struct Token { TokenKind kind; std::string text; SourceLocation location; };
++class Lexer {
++    std::string_view input_;
++    std::size_t pos_=0,line_=1,column_=1;
++    char peek(std::size_t n=0) const { return n<input_.size()-pos_?input_[pos_+n]:'\0'; }
++    void advance() {
++        if(input_[pos_++]=='\n'){++line_;column_=1;}else ++column_;
++    }
++    static bool alpha(char c) { return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_'; }
++    static bool digit(char c) { return c>='0'&&c<='9'; }
++    SourceLocation here() const { return {pos_,line_,column_}; }
++public:
++    explicit Lexer(std::string_view input):input_(input){}
++    Token next() {
++        for(;;) {
++            if(pos_==input_.size())return {TokenKind::End,"",here()};
++            if(peek()==' '||peek()=='\t'||peek()=='\r'||peek()=='\n'){advance();continue;}
++            if(peek()=='/'&&peek(1)=='/'){
++                while(pos_<input_.size()&&peek()!='\n')advance();
++                continue;
++            }
++            if(peek()=='/'&&peek(1)=='*'){
++                auto start=here();advance();advance();
++                while(pos_<input_.size()&&!(peek()=='*'&&peek(1)=='/'))advance();
++                if(pos_==input_.size())throw SourceError(start,"unterminated comment");
++                advance();advance();continue;
++            }
++            break;
++        }
++        auto start=here();
++        TokenKind kind=TokenKind::Punctuation;
++        if(alpha(peek())){
++            kind=TokenKind::Name;advance();
++            while(alpha(peek())||digit(peek())||peek()=='\'')advance();
++        }else if(digit(peek())){
++            kind=TokenKind::Number;advance();while(digit(peek()))advance();
++        }else{
++            const std::string_view two=input_.substr(pos_,2);
++            if(two=="->"||two=="=>"||two=="<="||two==">="||two=="!="||two=="=="||two=="&&"||two=="||"||two=="/\\"||two=="\\/"){advance();advance();}
++            else if(std::string_view("{}();:,.=+-*<>!").find(peek())!=std::string_view::npos)advance();
++            else throw SourceError(start,"unexpected byte");
++        }
++        if(pos_-start.offset>4096)throw SourceError(start,"token length limit");
++        return {kind,std::string(input_.substr(start.offset,pos_-start.offset)),start};
++    }
++};
++}
+diff --git a/cornerstone/Henpeck/Frontend/Script.hpp b/cornerstone/Henpeck/Frontend/Script.hpp
+new file mode 100644
+index 00000000..53606b3f
+--- /dev/null
++++ b/cornerstone/Henpeck/Frontend/Script.hpp
+@@ -0,0 +1,137 @@
++#pragma once
++#include "Expression.hpp"
++namespace henpeck {
++struct ScriptStep { Token operation; std::string argument; std::optional<Expr> expression; };
++
++// Bounded script elaboration constructs a proof DAG with checked fragments.
++// Every fragment has exactly its subgoal context; no theorem object is
++// constructed here. The whole proof is replayed before Session admission.
++class Script {
++    const Session& session_;
++    const std::vector<ScriptStep>& steps_;
++    std::size_t pos_=0;
++    lp::Budget budget_;
++    std::vector<lp::ProofNode> nodes_;
++    lp::ProofId add(lp::ProofNode n) {
++        budget_.tick();lp::bounded(nodes_.size()<session_.limits().nodes,"proof node limit");
++        nodes_.push_back(std::move(n));return nodes_.size()-1;
++    }
++    lp::ProofId embed(const lp::Certificate& cert,const lp::Judgment& expected){
++        lp::require(cert.claim==expected&&bool(lp::Kernel().check(session_.theory(),cert,session_.policy(),session_.limits())),"invalid proof fragment");
++        auto offset=nodes_.size();
++        for(auto node:cert.nodes){for(auto& x:node.premises)x+=offset;add(std::move(node));}
++        return offset+cert.root;
++    }
++    lp::ProofId weaken(lp::ProofId root,const lp::Judgment& goal){
++        return add({lp::Rule::Weaken,{root},std::vector<lp::Term>(goal.assumptions.begin(),goal.assumptions.end())});
++    }
++    lp::ProofId solve(const lp::Judgment& goal,Names names,std::size_t depth){
++        budget_.tick();budget_.depth(depth);
++        if(pos_>=steps_.size())throw lp::Error("incomplete proof: "+lp::print(goal),lp::Status::Incomplete);
++        const auto& step=steps_[pos_++];
++        const auto& op=step.operation.text;const auto& target=goal.conclusion;
++        const auto next=[&](lp::Judgment j,Names n){return solve(j,std::move(n),depth+1);};
++        try {
++            if(op=="intro"){
++                if(target.op()==lp::Op::Forall){
++                    std::set<lp::Term> used;
++                    lp::collect_free(target,used,budget_);
++                    for(const auto& assumption:goal.assumptions)lp::collect_free(assumption,used,budget_);
++                    for(const auto& item:names)lp::collect_free(item.second,used,budget_);
++                    std::size_t serial=0;
++                    auto v=lp::Term::free("$hen_e"+std::to_string(serial),target.binder_type());
++                    while(used.count(v)){budget_.tick();v=lp::Term::free("$hen_e"+std::to_string(++serial),target.binder_type());}
++                    if(!step.argument.empty())names.insert_or_assign(step.argument,v);
++                    auto child=next({goal.assumptions,lp::instantiate(target,v,budget_)},names);
++                    return weaken(add({lp::Rule::ForallIntro,{child},{v}}),goal);
++                }
++                lp::require(target.op()==lp::Op::Imp||target.op()==lp::Op::Not,"intro requires an implication, negation or forall");
++                auto gamma=goal.assumptions;auto a=target.args()[0];gamma.insert(a);
++                if(!step.argument.empty())names.insert_or_assign(step.argument,a);
++                auto child=next({std::move(gamma),target.op()==lp::Op::Imp?target.args()[1]:lp::Term::truth(false)},names);
++                return weaken(add({target.op()==lp::Op::Imp?lp::Rule::ImpIntro:lp::Rule::NotIntro,{child},{a}}),goal);
++            }
++            if(op=="induction"){
++                lp::require(target.op()==lp::Op::Forall&&target.binder_type()==lp::Type::natural(),"induction requires a universally quantified Nat goal");
++                auto motive=lp::Term::bind(lp::Op::Lambda,lp::Type::natural(),target.args()[0]);
++                auto v=lp::fresh_variable(goal,lp::Type::natural(),budget_);
++                auto base=lp::instantiate(motive,lp::natural(0),budget_);
++                auto step_goal=lp::abstract(lp::Op::Forall,v,lp::implies(lp::instantiate(motive,v,budget_),lp::instantiate(motive,lp::unary(lp::Op::Succ,v),budget_)),budget_);
++                auto p0=next({goal.assumptions,base},names);
++                auto ps=next({goal.assumptions,step_goal},names);
++                return weaken(add({lp::Rule::NatInduction,{p0,ps},{motive,v}}),goal);
++            }
++            if(op=="split"){
++                lp::require(target.op()==lp::Op::And,"split requires conjunction");
++                auto a=next({goal.assumptions,target.args()[0]},names);
++                auto b=next({goal.assumptions,target.args()[1]},names);
++                return weaken(add({lp::Rule::AndIntro,{a,b}}),goal);
++            }
++            if(op=="left"||op=="right"){
++                lp::require(target.op()==lp::Op::Or,"choice requires disjunction");
++                bool left=op=="left";
++                auto child=next({goal.assumptions,target.args()[left?0:1]},names);
++                return weaken(add({left?lp::Rule::OrLeft:lp::Rule::OrRight,{child},{target.args()[left?1:0]}}),goal);
++            }
++            if(op=="witness"){
++                lp::require(target.op()==lp::Op::Exists&&step.expression.has_value(),"witness requires existential");
++                auto value=Elaborate(session_.theory(),session_.limits()).term(*step.expression,names,target.binder_type());
++                auto child=next({goal.assumptions,lp::instantiate(target,value,budget_)},names);
++                return weaken(add({lp::Rule::ExistsIntro,{child},{target,value}}),goal);
++            }
++            if(op=="exact"||op=="apply"){
++                std::optional<lp::Term> proposition;
++                std::optional<lp::ProofId> root;
++                auto local=names.find(step.argument);
++                if(local!=names.end()&&goal.assumptions.count(local->second)){
++                    proposition=local->second;root=add({lp::Rule::Assume,{}, {*proposition}});
++                }else {
++                    auto found=session_.proofs().find(step.argument);
++                    lp::require(found!=session_.proofs().end(),"unknown proof or hypothesis");
++                    proposition=found->second.certificate.claim.conclusion;
++                    lp::Judgment requested{goal.assumptions,*proposition};
++                    auto cert=session_.use(step.argument,requested);
++                    lp::require(bool(cert),"named proof cannot be replayed for this context");
++                    root=embed(*cert,requested);
++                }
++                if(op=="apply"){
++                    while(*proposition!=target&&proposition->op()==lp::Op::Imp){
++                        auto antecedent=proposition->args()[0],consequent=proposition->args()[1];
++                        auto child=next({goal.assumptions,antecedent},names);
++                        root=add({lp::Rule::ImpElim,{*root,child}});
++                        proposition=consequent;
++                    }
++                }
++                lp::require(*proposition==target,"proof conclusion does not match goal");
++                return weaken(*root,goal);
++            }
++            if(op=="axiom"){
++                auto found=session_.theory().axioms().find(step.argument);
++                lp::require(found!=session_.theory().axioms().end()&&found->second==target,"axiom conclusion mismatch");
++                lp::require(session_.policy().allowed_axioms.count(step.argument)!=0,"axiom denied");
++                return weaken(add({lp::Rule::Axiom,{},{},step.argument}),goal);
++            }
++            if(op=="reflexivity"){
++                lp::require(target.op()==lp::Op::Equal&&target.args()[0]==target.args()[1],"not a reflexive equality");
++                return weaken(add({lp::Rule::Refl,{}, {target.args()[0]}}),goal);
++            }
++            if(op=="assumption"){
++                lp::require(goal.assumptions.count(target)!=0,"goal is not an assumption");
++                return weaken(add({lp::Rule::Assume,{}, {target}}),goal);
++            }
++            auto proof=lp::run_tactic(session_.tactic(op),session_.theory(),goal,session_.policy(),session_.limits());
++            if(!proof)throw lp::Error("tactic could not close goal: "+lp::print(goal),lp::Status::Unknown);
++            return embed(*proof,goal);
++        } catch(const lp::Error& e){throw SourceError(step.operation.location,e.what());}
++    }
++public:
++    Script(const Session& s,const std::vector<ScriptStep>& steps):session_(s),steps_(steps),budget_(s.limits()){}
++    lp::Certificate prove(lp::Judgment goal){
++        auto root=solve(goal,{},1);
++        if(pos_!=steps_.size())throw SourceError(steps_[pos_].operation.location,"proof already closed; unused command");
++        auto cert=lp::compact_certificate(session_.theory(),nodes_,root,goal,session_.limits());
++        lp::require(bool(lp::Kernel().check(session_.theory(),cert,session_.policy(),session_.limits())),"assembled proof rejected");
++        return cert;
++    }
++};
++}
+diff --git a/cornerstone/Henpeck/Stdlib/Arithmetic.hen b/cornerstone/Henpeck/Stdlib/Arithmetic.hen
+new file mode 100644
+index 00000000..8d639dac
+--- /dev/null
++++ b/cornerstone/Henpeck/Stdlib/Arithmetic.hen
+@@ -0,0 +1,10 @@
++theory Arithmetic : HOL {
++    import Logic;
++    def twice(x:Int):Int = x+x;
++    theorem twice_def : forall x:Int, twice(x)=x+x
++    proof { auto; }
++    theorem transitive_bound : forall x:Int, forall y:Int, x<=y -> y<=10 -> x<=10
++    proof { intro x; intro y; intro xy; intro y10; linarith; }
++    theorem wrap_double : forall x:BV8, x*2=shl(x,1)
++    proof { intro x; bv_decide; }
++}
+diff --git a/cornerstone/Henpeck/Stdlib/Logic.hen b/cornerstone/Henpeck/Stdlib/Logic.hen
+new file mode 100644
+index 00000000..a52dbddf
+--- /dev/null
++++ b/cornerstone/Henpeck/Stdlib/Logic.hen
+@@ -0,0 +1,14 @@
++// Initial constructive fragment, valid in the classical HOL foundation too.
++theory Logic : HOL {
++    theorem identity : forall p:Bool, p -> p
++    proof { intro p; intro h; exact h; }
++    theorem compose : forall p:Bool, forall q:Bool, forall r:Bool,
++        (p -> q) -> (q -> r) -> p -> r
++    proof { intro p; intro q; intro r; intro pq; intro qr; intro hp; apply qr; apply pq; exact hp; }
++    theorem and_commutes : forall p:Bool, forall q:Bool, p && q -> q && p
++    proof { auto; }
++    theorem or_commutes : forall p:Bool, forall q:Bool, p || q -> q || p
++    proof { auto; }
++    theorem nat_reflexive : forall n:Nat, n=n
++    proof { induction; reflexivity; intro k; intro ih; reflexivity; }
++}
+diff --git a/cornerstone/Henpeck/Tests/frontend.cpp b/cornerstone/Henpeck/Tests/frontend.cpp
+new file mode 100644
+index 00000000..016bf6a7
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/frontend.cpp
+@@ -0,0 +1,39 @@
++#include "Frontend/Frontend.hpp"
++#include <iostream>
++#define CHECK(x) do { if(!(x)) { std::cerr << "failed " << #x << '\n'; return 1; } } while(false)
++int main(){
++    using namespace henpeck;
++    Workspace w;
++    w.load(R"(
++theory Logic : HOL {
++    theorem identity : forall P:Bool, P -> P
++    proof { intro P; intro h; exact h; }
++    theorem compose : forall P:Bool, forall Q:Bool, forall R:Bool, (P -> Q) -> (Q -> R) -> P -> R
++    proof { intro P; intro Q; intro R; intro pq; intro qr; intro p; apply qr; apply pq; exact p; }
++    theorem pair : true && true proof { split; auto; auto; }
++    theorem ex : exists x:Nat, x = 1 proof { witness 1; reflexivity; }
++    theorem shadow : forall x:Bool, forall x:Bool, x -> x proof { auto; }
++    theorem one : forall P:Bool, P -> P proof { exact identity; }
++    def twice(n:Nat):Nat = n+n;
++    def always(n:Nat):Nat = 0;
++    theorem expand : forall n:Nat, twice(n)=n+n proof { auto; }
++    theorem constdef : always(3)=0 proof { auto; }
++    theorem arith : forall x:Int, x<=3 -> x<=4 proof { intro x; intro h; linarith; }
++    theorem bv : forall x:BV8, x*2=shl(x,1) proof { intro x; bv_decide; }
++})");
++    CHECK(w.session().proofs().size()==10);
++    auto old=w.session().revision();
++    bool rejected=false;
++    try{w.load("theory Bad : HOL { sort Abandoned; theorem no : false proof { auto; } }");}
++    catch(const std::exception&){rejected=true;}
++    CHECK(rejected && w.session().revision()==old && !w.session().theory().sorts().count("Abandoned"));
++    w.load("theory Other : HOL { import Logic; sort New; theorem reuse : forall P:Bool, P -> P proof { exact identity; } }");
++    CHECK(w.session().proofs().size()==11);
++    for(const auto& sample : {"theory Bad : HOL { theorem no : true proof { auto; auto; } }","theory Bad : HOL { theorem no : true + 1 proof { auto; } }","theory Bad : HOL { import Missing; }","theory Bad : DTT { }","theory Bad : HOL {} tail","theory Bad : HOL { axiom A : false; theorem no : false proof { axiom A; } }"}){
++        rejected=false;try{w.load(sample);}catch(const std::exception&){rejected=true;}CHECK(rejected);
++    }
++    Workspace intuitionistic{Session(lp::Logic::IntuitionisticHOL)};
++    intuitionistic.load("theory Constructive : IHOL { theorem id : forall x:Bool, x -> x proof { auto; } }");
++    rejected=false;try{intuitionistic.load("theory Classical : IHOL { theorem em : forall x:Bool, x || !x proof { intro x; auto; } }");}catch(const std::exception&){rejected=true;}CHECK(rejected);
++    std::cout<<"frontend: checked declarations, scripts, rollback, diagnostics and foundations passed\n";
++}

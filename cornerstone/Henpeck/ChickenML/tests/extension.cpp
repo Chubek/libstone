@@ -14,4 +14,31 @@ int main(int argc,char** argv){
     m.source=argv[4];chicken::register_filter(registry,"decorate",m);
     auto view=registry.filter("decorate",{*result.check.theorem,"Original proof"});
     assert(view&&view.presentation->theorem.judgment()==goal&&view.presentation->text=="ChickenML proof report:\nOriginal proof");
+
+    const std::string prefix = "CHICKENML-PLAN/1\n";
+    chicken::register_plan_producer(registry, "external", [&](const chicken::GoalSnapshot& snap) {
+        assert(snap.kind == "imp" && snap.assumptions == 0);
+        return prefix + "thenAll\nintro\nassumption\n";
+    });
+    const auto external = registry.prove("external", theory, goal);
+    assert(external && external.check.theorem->judgment() == goal);
+    assert(!registry.prove("external", theory, {{},proof::implies(p,proof::Term::truth(false))}));
+    chicken::register_plan_producer(registry, "proof-bytes", [&](const chicken::GoalSnapshot&) {
+        return proof::serialize(*result.certificate);
+    });
+    assert(registry.prove("proof-bytes", theory, goal).check.diagnostic.status == proof::Status::Error);
+    chicken::register_plan_producer(registry, "oversized", [&](const chicken::GoalSnapshot&) {
+        return prefix + std::string(chicken::plan_bytes, 'x');
+    });
+    assert(registry.prove("oversized", theory, goal).check.diagnostic.status == proof::Status::ResourceLimit);
+    chicken::register_plan_producer(registry, "limited", [&](const chicken::GoalSnapshot&) {
+        return prefix + "finite\n";
+    });
+    assert(registry.prove("limited", theory, goal));
+    proof::Limits limits;
+    limits.assignments = 1;
+    assert(registry.prove("limited", theory, goal, {}, limits).check.diagnostic.status == proof::Status::ResourceLimit);
+    assert(!registry.prove("limited", theory, goal, {{},false}));
+    assert(!registry.prove("decorate", theory, goal));
+    assert(!registry.filter("ml", {*result.check.theorem, "Original proof"}));
 }

@@ -100,6 +100,10 @@ public:
         fp::require(entries_.emplace(std::move(name), Entry{roles, std::move(handler)}).second, "duplicate extension");
     }
     bool remove(const std::string& name) { return entries_.erase(name) != 0; }
+    bool contains(const std::string& name, Role role) const {
+        const auto it = entries_.find(name);
+        return it != entries_.end() && (it->second.roles & static_cast<std::uint32_t>(role)) != 0;
+    }
     std::vector<std::string> names(Role role) const {
         std::vector<std::string> out;
         for (const auto& entry : entries_) if (entry.second.roles & static_cast<std::uint32_t>(role)) out.push_back(entry.first);

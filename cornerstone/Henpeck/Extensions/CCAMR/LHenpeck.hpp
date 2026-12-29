@@ -9,7 +9,7 @@ struct Options {
     std::size_t max_tactic_calls = 8;
 };
 namespace detail {
-struct Context { const Request& request; std::size_t remaining; };
+struct Context { const Request& request; std::size_t remaining; bool exhausted = false; };
 inline Context& context(ccamr::State& state) {
     const auto* v = state.find_value("Henpeck.context.v1");
     fp::require(v && v->as_light_userdata(), "missing lhenpeck request context");
@@ -32,13 +32,21 @@ inline ccamr::Value role(ccamr::State& s, Args args, ccamr::Span) {
 inline ccamr::Value prove(ccamr::State& s, Args args, ccamr::Span) {
     fp::require(args.size() == 1 && args[0].as_string(), "lhenpeck.prove expects tactic name");
     auto& c = context(s);
-    fp::bounded(c.remaining > 0, "lhenpeck tactic-call limit");
-    --c.remaining;
-    auto candidate = tactic_candidate(c.request, *args[0].as_string());
-    return candidate ? ccamr::Value(std::move(*candidate)) : ccamr::Value();
+    try {
+        fp::bounded(c.remaining > 0, "lhenpeck tactic-call limit");
+        --c.remaining;
+        auto candidate = tactic_candidate(c.request, *args[0].as_string());
+        return candidate ? ccamr::Value(std::move(*candidate)) : ccamr::Value();
+    } catch (const fp::Error& e) {
+        if (e.status() == fp::Status::ResourceLimit) c.exhausted = true;
+        throw;
+    } catch (const std::bad_alloc&) {
+        c.exhausted = true;
+        throw;
+    }
 }
 inline void install(ccamr::State& state, Context& c) {
-    fp::require(state.register_value("Henpeck.context.v1", ccamr::Value(ccamr::LightUserdata{reinterpret_cast<std::uintptr_t>(&c)})), "cannot bind lhenpeck context");
+    fp::bounded(state.register_value("Henpeck.context.v1", ccamr::Value(ccamr::LightUserdata{reinterpret_cast<std::uintptr_t>(&c)})), "cannot bind lhenpeck context within heap budget");
     const auto add = [&](const char* n, ccamr::NativeFn f) {
         fp::require(state.register_function(n, f), "cannot bind lhenpeck function");
     };
@@ -58,17 +66,27 @@ inline Handler script(std::string source, Options options = {}) {
         // Default deny capabilities. This is not a process sandbox.
         detail::Context context{r, options.max_tactic_calls};
         ccamr::State state(settings);
-        detail::install(state, context);
         try {
-            auto value = ccamr::run(state, source);
+            detail::install(state, context);
+            // Plain run() maps VM-owned object results to nil.
+            const auto result = ccamr::run_retained(state, source);
+            fp::bounded(!context.exhausted, "CCAMR tactic or allocation resource limit");
+            const auto& value = result.value();
             if (value.is_nil()) return {};
             const auto* bytes = value.as_string();
             fp::require(bytes != nullptr, "CCAMR extension must return candidate bytes or nil");
             fp::wire::check_size(*bytes, r.limits);
             return *bytes;
         } catch (const ccamr::StateError& e) {
-            throw fp::Error(e.what(), e.kind() == ccamr::ErrorKind::limit || e.kind() == ccamr::ErrorKind::out_of_memory
-                                      ? fp::Status::ResourceLimit : fp::Status::Error);
+            const bool limit = context.exhausted || e.kind() == ccamr::ErrorKind::limit ||
+                               e.kind() == ccamr::ErrorKind::out_of_memory;
+            throw fp::Error(e.what(), limit ? fp::Status::ResourceLimit : fp::Status::Error);
+        } catch (const ccamr::Error& e) {
+            const bool limit = context.exhausted || e.category() == ccamr::ErrorCategory::limit;
+            throw fp::Error(e.what(), limit ? fp::Status::ResourceLimit : fp::Status::Error);
+        } catch (...) {
+            fp::bounded(!context.exhausted, "CCAMR tactic or allocation resource limit");
+            throw;
         }
     };
 }

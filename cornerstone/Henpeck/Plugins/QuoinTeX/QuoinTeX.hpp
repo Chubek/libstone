@@ -50,7 +50,8 @@ public:
         std::string portable="\\documentclass{article}\n\\begin{document}\n\\section{Checked Henpeck proofs}\n";
         Files files{{"theory.fst",p::serialize_theory(theory_,limits_)}};
         std::set<std::string> seen;
-        std::string index="{\"version\":1,\"display_only\":true,\"laws\":[";
+        std::string index="{\"version\":1,\"display_only\":true,"+
+            replay_metadata(theory_,policy,limits_.bytes)+",\"laws\":[";
         bool first=true;
         std::size_t total=files.at("theory.fst").size();
         p::bounded(laws.size()<=limits_.nodes,"proof count limit");
@@ -73,7 +74,7 @@ public:
             std::string status=p::status_name(theorem.status());
             append("\\henpecktheorem{"+tex_safe(law.name)+" ("+tex_safe(status)+")}\n\\henpeckclaim{"+claim+"}\\par\n",
                    "\\subsection{"+tex_safe(law.name)+" ("+tex_safe(status)+")}\\label{hp:"+std::to_string(seen.size())+"}\n\\texttt{"+claim+"}\\par\n");
-            std::string ax="Permitted axioms:";
+            std::string ax="Axiom dependencies:";
             if(theorem.dependencies().empty())ax+=" none";
             else for(const auto& a:theorem.dependencies())ax+=" "+a;
             append(tex_safe(ax)+"\\par\n\\henpeckproof{\n",tex_safe(ax)+"\\par\n\\begin{quote}\n");

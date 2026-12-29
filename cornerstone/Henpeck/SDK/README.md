@@ -35,6 +35,14 @@ The SDK does not weaken the kernel's foundation or elevate arbitrary solver
 verdicts. `tactic_candidate` provides `auto`, `finite`, `bv_decide`, `linarith`.
 Custom producers may generate their own LibProof certificates.
 
+Use `henpeck::bind_extension` from `<SDK/Embedding.hpp>` to bind a registered
+prover to a source tactic alias in a `Session`. The alias must be a source
+identifier that does not collide with existing tactics or proof commands.
+The binding keeps the registry alive and resolves the provider by name when
+invoked. An unavailable or rejected provider produces a source diagnostic;
+no candidate is reported as an unsolved goal. The assembled theorem is
+checked again before the workspace commits the source module.
+
 A filter receives only a checked theorem's immutable judgment, exact theory
 identity, dependencies and the initial presentation bytes. Its output is
 arbitrary display text, not a certificate and not an authority on what was
@@ -101,8 +109,18 @@ headers require the corresponding Libstone dependency.
 
 `SDK/Henpeck.h` provides the C11 ABI entry points for creating an
 opaque HOL/IHOL workspace, loading transactional source modules, listing
-theorems, and exporting exact theory/proof byte pairs through a sink.
+theorems, exporting exact theory/proof byte pairs through a sink, and
+independently checking them with `henpeck_workspace_replay`.
 Link `Henpeck::embedding`. Only axiom-free admission is enabled in the
 C11 workspace; C++ host policy allows named axiom dependencies when
 explicitly configured. A C sink may copy the borrowed buffers but must
 not reenter or destroy the workspace while called.
+
+Replay accepts the exact length-delimited theory and proof bytes saved from
+export. It decodes the canonical theory snapshot, requires the workspace's
+foundation, and checks the proof with the workspace's policy and limits.
+Replay checks the judgment recorded in the proof artifact.
+Replay can use a fresh workspace and works with older snapshots of the same
+foundation; it neither imports declarations nor installs a theorem. Create
+the checking workspace with `classical = 1` for HOL or `0` for IHOL, and use
+`henpeck_workspace_error` for a failed replay's diagnostic.

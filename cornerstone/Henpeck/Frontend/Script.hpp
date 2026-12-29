@@ -1,7 +1,50 @@
 #pragma once
 #include "Expression.hpp"
 namespace henpeck {
-struct ScriptStep { Token operation; std::string argument; std::optional<Expr> expression; };
+struct ScriptStep {
+    Token operation;
+    std::string argument;
+    std::optional<Expr> expression;
+    std::vector<Expr> specializations;
+};
+
+class ProofScriptParser : protected ExpressionParser {
+protected:
+    using ExpressionParser::ExpressionParser;
+
+    std::vector<ScriptStep> proof_script() {
+        expect("proof");
+        expect("{");
+        std::vector<ScriptStep> steps;
+        while(!eat("}")){
+            if(tok_.kind!=TokenKind::Name)fail("expected tactic");
+            auto command=take();
+            ScriptStep step{command,{},{},{}};
+            try {
+                if(command.text=="intro"){
+                    if(tok_.kind==TokenKind::Name)step.argument=name();
+                }else if(command.text=="exact"||command.text=="apply"){
+                    step.argument=name();
+                    if(eat("with")){
+                        expect("(");
+                        do {
+                            lp::bounded(step.specializations.size()<budget_.limits().nodes,
+                                        "specialization argument limit");
+                            step.specializations.push_back(expression());
+                        }while(eat(","));
+                        expect(")");
+                    }
+                }else if(command.text=="axiom")step.argument=name();
+                else if(command.text=="witness")step.expression=expression();
+                expect(";");
+                lp::bounded(steps.size()<budget_.limits().nodes,"tactic count limit");
+                steps.push_back(std::move(step));
+            }catch(const lp::Error& e){throw SourceError(command.location,e.what(),e.status());}
+        }
+        eat(";");
+        return steps;
+    }
+};
 
 // Bounded script elaboration constructs a proof DAG with checked fragments.
 // Every fragment has exactly its subgoal context; no theorem object is
@@ -11,19 +54,27 @@ class Script {
     const std::vector<ScriptStep>& steps_;
     std::size_t pos_=0;
     lp::Budget budget_;
+    Elaborate elaborate_;
+    Names aliases_;
     std::vector<lp::ProofNode> nodes_;
     lp::ProofId add(lp::ProofNode n) {
         budget_.tick();lp::bounded(nodes_.size()<session_.limits().nodes,"proof node limit");
         nodes_.push_back(std::move(n));return nodes_.size()-1;
     }
     lp::ProofId embed(const lp::Certificate& cert,const lp::Judgment& expected){
-        lp::require(cert.claim==expected&&bool(lp::Kernel().check(session_.theory(),cert,session_.policy(),session_.limits())),"invalid proof fragment");
+        lp::require(cert.claim==expected,"proof fragment claim mismatch");
+        auto checked=lp::Kernel().check(session_.theory(),cert,session_.policy(),session_.limits());
+        if(!checked)throw lp::Error(checked.diagnostic.message,checked.diagnostic.status);
         auto offset=nodes_.size();
         for(auto node:cert.nodes){for(auto& x:node.premises)x+=offset;add(std::move(node));}
         return offset+cert.root;
     }
     lp::ProofId weaken(lp::ProofId root,const lp::Judgment& goal){
         return add({lp::Rule::Weaken,{root},std::vector<lp::Term>(goal.assumptions.begin(),goal.assumptions.end())});
+    }
+    lp::Term term(const Expr& expression,Names names,const lp::Type& type) {
+        names.insert(aliases_.begin(),aliases_.end());
+        return elaborate_.term(expression,std::move(names),type);
     }
     lp::ProofId solve(const lp::Judgment& goal,Names names,std::size_t depth){
         budget_.tick();budget_.depth(depth);
@@ -75,7 +126,7 @@ class Script {
             }
             if(op=="witness"){
                 lp::require(target.op()==lp::Op::Exists&&step.expression.has_value(),"witness requires existential");
-                auto value=Elaborate(session_.theory(),session_.limits()).term(*step.expression,names,target.binder_type());
+                auto value=term(*step.expression,names,target.binder_type());
                 auto child=next({goal.assumptions,lp::instantiate(target,value,budget_)},names);
                 return weaken(add({lp::Rule::ExistsIntro,{child},{target,value}}),goal);
             }
@@ -83,7 +134,8 @@ class Script {
                 std::optional<lp::Term> proposition;
                 std::optional<lp::ProofId> root;
                 auto local=names.find(step.argument);
-                if(local!=names.end()&&goal.assumptions.count(local->second)){
+                if(local!=names.end()){
+                    lp::require(goal.assumptions.count(local->second)!=0,"local name is not a hypothesis");
                     proposition=local->second;root=add({lp::Rule::Assume,{}, {*proposition}});
                 }else {
                     auto found=session_.proofs().find(step.argument);
@@ -94,15 +146,29 @@ class Script {
                     lp::require(bool(cert),"named proof cannot be replayed for this context");
                     root=embed(*cert,requested);
                 }
+                for(const auto& specialization:step.specializations){
+                    if(proposition->op()!=lp::Op::Forall)
+                        throw SourceError(specialization.token.location,"specialization requires a leading forall");
+                    auto value=term(specialization,names,proposition->binder_type());
+                    proposition=lp::instantiate(*proposition,value,budget_);
+                    root=add({lp::Rule::ForallElim,{*root},{value}});
+                }
+                std::vector<lp::Term> antecedents;
+                // Validate the residual conclusion before consuming any commands
+                // for the antecedents of an application.
                 if(op=="apply"){
                     while(*proposition!=target&&proposition->op()==lp::Op::Imp){
-                        auto antecedent=proposition->args()[0],consequent=proposition->args()[1];
-                        auto child=next({goal.assumptions,antecedent},names);
-                        root=add({lp::Rule::ImpElim,{*root,child}});
+                        budget_.tick();
+                        antecedents.push_back(proposition->args()[0]);
+                        auto consequent=proposition->args()[1];
                         proposition=consequent;
                     }
                 }
                 lp::require(*proposition==target,"proof conclusion does not match goal");
+                for(const auto& antecedent:antecedents){
+                    auto child=next({goal.assumptions,antecedent},names);
+                    root=add({lp::Rule::ImpElim,{*root,child}});
+                }
                 return weaken(*root,goal);
             }
             if(op=="axiom"){
@@ -125,15 +191,18 @@ class Script {
             auto proof=lp::run_tactic(session_.tactic(op),session_.theory(),goal,session_.policy(),local);
             if(!proof)throw lp::Error("tactic could not close goal: "+lp::print(goal),lp::Status::Unknown);
             return embed(*proof,goal);
-        } catch(const lp::Error& e){throw SourceError(step.operation.location,e.what());}
+        } catch(const lp::Error& e){throw SourceError(step.operation.location,e.what(),e.status());}
     }
 public:
-    Script(const Session& s,const std::vector<ScriptStep>& steps):session_(s),steps_(steps),budget_(s.limits()){}
+    Script(const Session& s,const std::vector<ScriptStep>& steps,Names aliases={})
+        :session_(s),steps_(steps),budget_(s.limits()),elaborate_(s.theory(),s.limits()),
+         aliases_(std::move(aliases)){}
     lp::Certificate prove(lp::Judgment goal){
         auto root=solve(goal,{},1);
         if(pos_!=steps_.size())throw SourceError(steps_[pos_].operation.location,"proof already closed; unused command");
         auto cert=lp::compact_certificate(session_.theory(),nodes_,root,goal,session_.limits());
-        lp::require(bool(lp::Kernel().check(session_.theory(),cert,session_.policy(),session_.limits())),"assembled proof rejected");
+        auto checked=lp::Kernel().check(session_.theory(),cert,session_.policy(),session_.limits());
+        if(!checked)throw lp::Error(checked.diagnostic.message,checked.diagnostic.status);
         return cert;
     }
 };

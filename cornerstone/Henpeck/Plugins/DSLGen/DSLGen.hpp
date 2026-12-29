@@ -9,30 +9,39 @@ struct Evaluation {
 };
 class DSLGen {
     const CompiledLanguage& spec_;
+    static constexpr std::size_t decimal_limit = 1235;
     struct Reader {
         const CompiledLanguage& m;
         std::string_view input;
         p::Budget budget;
+        bool evaluate;
+        std::string canonical;
         std::size_t pos=0, nodes=0;
         void trim(){
             while(pos<input.size()&&(input[pos]==' '||input[pos]=='\n'||input[pos]=='\r'||input[pos]=='\t'))++pos;
         }
-        bool accept(char c){trim();if(pos<input.size()&&input[pos]==c){++pos;return true;}return false;}
-        void expect(char c){p::require(accept(c),"constructor punctuation expected");}
+        void expect(char c){
+            trim();
+            p::require(pos<input.size()&&input[pos]==c,"constructor punctuation expected");
+            canonical+=input[pos++];
+        }
         std::string identifier(){
             trim();auto start=pos;
             while(pos<input.size()&&((input[pos]>='A'&&input[pos]<='Z')||(input[pos]>='a'&&input[pos]<='z')||(input[pos]>='0'&&input[pos]<='9')||input[pos]=='_'))++pos;
-            auto id=std::string(input.substr(start,pos-start));
-            p::require(ascii_name(id),"identifier expected");return id;
+            auto id=input.substr(start,pos-start);
+            p::require(ascii_name(id),"identifier expected");
+            canonical+=id;
+            return std::string(id);
         }
-        Evaluation value(std::string_view sort,std::size_t depth){
+        p::Integer value(std::string_view sort,std::size_t depth){
             budget.tick();budget.depth(depth);
+            p::bounded(depth<=p::structural_depth,"DSL recursion limit");
             p::bounded(nodes++<budget.limits().nodes,"DSL node limit");
             if(scalar(sort)){
                 trim();
                 if(sort=="Bool"){
                     auto word=identifier();p::require(word=="true"||word=="false","boolean literal expected");
-                    return {p::Type::boolean(),p::Integer(word=="true"),word};
+                    return p::Integer(word=="true");
                 }
                 std::size_t start=pos;
                 if(pos<input.size()&&input[pos]=='-'&&sort=="Int")++pos;
@@ -41,28 +50,36 @@ class DSLGen {
                 p::require(pos>digit,"integer literal expected");
                 p::require(input[digit]!='0'||(pos-digit==1&&digit==start),"noncanonical integer literal");
                 // Limit decimal parsing work before constructing the bigint.
-                p::bounded(pos-start<=budget.limits().bits+1&&pos-start<=1235,"integer literal length limit");
-                auto text=std::string(input.substr(start,pos-start));
-                return {scalar_type(sort),p::checked_integer(p::Integer(text),budget),text};
+                p::bounded(pos-start<=decimal_limit&&pos-start-1<=budget.limits().bits,"integer literal length limit");
+                auto text=input.substr(start,pos-start);
+                canonical+=text;
+                return p::checked_integer(p::Integer(std::string(text)),budget);
             }
             auto name=identifier();
             const auto& c=m.constructor(name);
             p::require(c.result==sort,"constructor result sort mismatch");
             expect('(');
-            std::string canonical=name+"(";
             p::Values values;
             bool first=true;
             for(const auto& field:c.fields){
-                if(!first){expect(',');canonical+=",";}first=false;
+                if(!first)expect(',');
+                first=false;
                 auto v=value(field.sort,depth+1);
-                p::bounded(canonical.size()<=budget.limits().bytes&&v.canonical.size()<=budget.limits().bytes-canonical.size(),"canonical output limit");
-                canonical+=v.canonical;
-                values.emplace(p::Term::free(field.name,m.denotation(field.sort)),v.value);
+                if(evaluate)values.emplace(p::Term::free(field.name,m.denotation(field.sort)),std::move(v));
             }
             expect(')');
-            return {m.denotation(sort),p::evaluate(c.semantics,values,budget),canonical+")"};
+            return evaluate?p::evaluate(c.semantics,values,budget):p::Integer(0);
         }
     };
+    Evaluation read(std::string_view input,bool evaluate)const{
+        p::bounded(input.size()<=spec_.limits().bytes,"DSL byte limit");
+        Reader reader{spec_,input,p::Budget(spec_.limits()),evaluate,{}};
+        const auto& start=spec_.language().start;
+        auto value=reader.value(start,1);
+        reader.trim();
+        p::require(reader.pos==input.size(),"trailing input");
+        return {spec_.denotation(start),std::move(value),std::move(reader.canonical)};
+    }
     static std::string python(p::Limits limits) { std::string result=R"PY(#!/usr/bin/env python3
 """Generated restricted constructor interpreter; not a verified backend."""
 import json
@@ -74,15 +91,20 @@ MAX_NODES = 20000
 MAX_DEPTH = 128
 MAX_BITS = 4096
 MAX_STEPS = 2000000
+MAX_DECIMAL = 1235
 
 def bounded(x):
-    if type(x) is int and x.bit_length() > MAX_BITS:
+    if x.bit_length() > MAX_BITS:
         raise ValueError("arithmetic bit limit")
     return x
 
 class Runtime:
-    def __init__(self, spec, text):
+    def __init__(self, spec, text, canonical=False):
         self.spec, self.text, self.pos, self.nodes, self.steps = spec, text, 0, 0, MAX_STEPS
+        self.tokens = [] if canonical else None
+    def token(self, text):
+        if self.tokens is not None:
+            self.tokens.append(text)
     def step(self, cost=1):
         self.steps -= cost
         if self.steps < 0: raise ValueError("step budget")
@@ -93,6 +115,7 @@ class Runtime:
         self.trim()
         if self.pos < len(self.text) and self.text[self.pos] == c:
             self.pos += 1
+            self.token(c)
             return True
         return False
     def expect(self, c):
@@ -104,11 +127,12 @@ class Runtime:
             self.pos += 1
         word = self.text[a:self.pos]
         if not word or len(word)>64 or not word[0].isalpha(): raise ValueError("identifier expected")
+        self.token(word)
         return word
     def operation(self, term, values):
         self.step()
         op, *args = term
-        if op == "var": return values[args[0]]
+        if op == "var": return bounded(values[args[0]])
         if op == "number": return bounded(int(args[0]))
         if op == "bool": return args[0]
         x = self.operation(args[0], values)
@@ -147,8 +171,10 @@ class Runtime:
             if self.pos==digit: raise ValueError("integer literal expected")
             if self.text[digit]=="0" and (self.pos-digit!=1 or digit!=a):
                 raise ValueError("noncanonical integer")
-            if self.pos-a>min(MAX_BITS+1,1235): raise ValueError("literal size")
-            return bounded(int(self.text[a:self.pos]))
+            if self.pos-a>min(MAX_BITS+1,MAX_DECIMAL): raise ValueError("literal size")
+            text = self.text[a:self.pos]
+            self.token(text)
+            return bounded(int(text))
         constructor=self.word()
         c=self.spec["constructors"].get(constructor)
         if not c or c["result"]!=sort: raise ValueError("unknown or ill-typed constructor")
@@ -158,15 +184,19 @@ class Runtime:
             if i: self.expect(",")
             values[name]=self.value(field_sort,depth+1)
         self.expect(")")
-        return self.operation(c["semantics"],values)
+        if self.tokens is None:
+            return self.operation(c["semantics"],values)
     def run(self):
         value=self.value(self.spec["start"])
         self.trim()
         if self.pos!=len(self.text): raise ValueError("trailing input")
-        return value
+        return value if self.tokens is None else "".join(self.tokens)
 
 def main():
     try:
+        if sys.argv[1:] not in ([], ["--canonical"]):
+            raise ValueError("usage: run.py [--canonical]")
+        canonical = bool(sys.argv[1:])
         # Metadata is part of the trusted generated package, not arbitrary
         # executable input. Verify the associated laws separately with hencheck.
         with (Path(__file__).parent / "semantics.json").open("rb") as f:
@@ -175,8 +205,8 @@ def main():
         spec=json.loads(raw)
         raw=sys.stdin.buffer.read(MAX_BYTES+1)
         if len(raw)>MAX_BYTES: raise ValueError("input size")
-        val=Runtime(spec,raw.decode("ascii")).run()
-        print(json.dumps(val))
+        val=Runtime(spec,raw.decode("ascii"),canonical).run()
+        print(val if canonical else json.dumps(val))
     except (ValueError, KeyError, TypeError, RecursionError, OSError) as exc:
         print("DSL error: " + str(exc), file=sys.stderr)
         return 2
@@ -184,8 +214,8 @@ def main():
 if __name__=="__main__": raise SystemExit(main())
 )PY";
         const std::map<std::string,std::size_t> values{
-            {"MAX_BYTES",limits.bytes},{"MAX_NODES",limits.nodes},{"MAX_DEPTH",limits.depth},
-            {"MAX_BITS",limits.bits},{"MAX_STEPS",limits.steps}};
+            {"MAX_BYTES",limits.bytes},{"MAX_NODES",limits.nodes},{"MAX_DEPTH",std::min(limits.depth,p::structural_depth)},
+            {"MAX_BITS",limits.bits},{"MAX_STEPS",limits.steps},{"MAX_DECIMAL",decimal_limit}};
         for(const auto& [key,value]:values){
             auto begin=result.find(key+" = ")+key.size()+3;
             result.replace(begin,result.find('\n',begin)-begin,std::to_string(value));
@@ -194,14 +224,8 @@ if __name__=="__main__": raise SystemExit(main())
     }
 public:
     explicit DSLGen(const CompiledLanguage& spec):spec_(spec){}
-    Evaluation evaluate(std::string_view input)const{
-        p::bounded(input.size()<=spec_.limits().bytes,"DSL byte limit");
-        Reader reader{spec_,input,p::Budget(spec_.limits())};
-        auto result=reader.value(spec_.language().start,1);reader.trim();
-        p::require(reader.pos==input.size(),"trailing input");
-        p::bounded(result.canonical.size()<=spec_.limits().bytes,"canonical byte limit");
-        return result;
-    }
+    Evaluation evaluate(std::string_view input)const{return read(input,true);}
+    std::string canonicalize(std::string_view input)const{return read(input,false).canonical;}
     std::string asdl()const{
         const auto& l=spec_.language();
         std::string out="module HP_"+l.name+" {\n";

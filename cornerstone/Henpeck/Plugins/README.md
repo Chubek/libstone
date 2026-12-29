@@ -45,10 +45,14 @@ Artifacts:
   integers and structural recursion on parsed syntax; it does not call
   Python `eval` or execute input as code.
 - `theory.fst`, checked law `*.fsp`, and `evidence.json` preserve
-  foundation, claims, axioms and open obligations.
+  foundation, replay policy, claims, actual axiom dependencies and open obligations.
 
 Native SDK evaluation via `DSLGen::evaluate` returns the denotation type,
-exact integer/Boolean value and canonical source.
+exact integer/Boolean value and canonical source. `DSLGen::canonicalize`
+and `python3 run.py --canonical` validate the same sorted syntax and emit
+the constructor text with whitespace removed. This mode checks syntax and
+literal limits without evaluating constructor bodies, so it can also
+normalize an input whose denotation exceeds the arithmetic budget.
 
 `from_definition` extracts a supported constructor body from an exact,
 independently replayable checked definition equality. It rejects a theorem
@@ -70,9 +74,11 @@ separate constructive extraction APIs handle checked dependent witnesses.
 Produces the same ASDL schema, a real NeoTMG `.nt` grammar with deferred
 translation delivering canonical constructor text, and a Tria grammar
 plus Shiba30 derived-profile YAML and CCAMR Lua semantic model. The grammar
-and semantic provider check fixed sorted constructor syntax. Lua checks
-node arity, allowed child categories and literal lexemes and publishes
-Bool/Int/Nat frontend type facts. Shiba30 does not execute denotations,
+and semantic provider check fixed sorted constructor syntax. Lua requires a
+single postorder program tree and checks node arity, allowed child categories,
+literal lexemes, and syntax node/depth limits before publishing Bool/Int/Nat
+frontend type facts. A resource-limited semantic pass reports `incomplete`.
+Shiba30 does not execute denotations,
 generate native code or prove compiler correctness. Numeric execution and
 runtime resource checks remain the consumer's responsibility.
 
@@ -88,7 +94,8 @@ The latter requires a Shiba30 build with Tria and CCAMR scripts enabled.
 The exporter verifies every exact proof before rendering and never
 executes a tactic or document script. The result contains theorem
 judgments, axiom dependencies, inference rules, premise/root references,
-and evidence payload summaries. Certificate bytes remain independently
+and evidence payload summaries. `proof-index.json` records the foundation
+and replay policy alongside each law's actual dependencies. Certificate bytes remain independently
 replayable; the TeX is a presentation, not a certificate. `proof.tex`
 requires the actual QuoinTeX format extension:
 
@@ -110,6 +117,13 @@ do not masquerade as HOL theorems. No full proof-tree mathematical layout,
 natural-language proof reconstruction or PDF certification is claimed.
 
 ## Tests
+
+| Feature | Status | Test scope |
+|---|---|---|
+| DSLGen evaluation and syntax-only canonicalization | IMPLEMENTED | SDK limits and generated Python; comparison with NeoTMG translation |
+| CCLog sorted syntax and frontend type facts | IMPLEMENTED | Tria captures, CCAMR type facts, malformed tree and limit rejection |
+| QuoinTeX proof presentation and replay metadata | IMPLEMENTED | Checked and axiom-dependent fixtures; optional QuoinTeX SDK and independent replay |
+| Generated parser/evaluator correspondence and compiler correctness proofs | NOT IMPLEMENTED | Evidence indexes retain the open obligations |
 
 From the repository root, one may compile the standalone generator test:
 

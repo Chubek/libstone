@@ -42,13 +42,14 @@ void help(){
     std::cout << "henpeck check [--intuitionistic] [--allow-axiom NAME] [--out NEW-DIRECTORY] FILE...\n"
                  "  check extensions: --native-plugin NAME SO | --ccamr NAME LUA | --xtl NAME XTL\n"
                  "                    --chicken NAME RUNTIME PARSER SOURCE | --chicken-plan NAME FILE\n"
-                 "henpeck replay [--no-classical] [--allow-axiom NAME] THEORY.fst PROOF.fsp\n"
+                 "henpeck replay [--details] [--no-classical] [--allow-axiom NAME] THEORY.fst PROOF.fsp\n"
                  "henpeck dependent [--out NEW-DIRECTORY] FILE.hdt\n"
                  "henpeck dtt PROOF.fsd|PROOF.fhi\n"
                  "henpeck witness PROOF.fsd|PROOF.fhi\n"
                  "henpeck generate --out NEW-DIRECTORY FILE.hlang\n"
                  "henpeck eval FILE.hlang EXPRESSION\n"
-                 "henpeck tex --out NEW-DIRECTORY THEORY.fst PROOF.fsp...\n"
+                 "henpeck canonicalize FILE.hlang EXPRESSION\n"
+                 "henpeck tex [--no-classical] [--allow-axiom NAME] --out NEW-DIRECTORY THEORY.fst PROOF.fsp...\n"
                  "henpeck dtt-tex --out NEW-DIRECTORY PROOF.fsd|PROOF.fhi\n";
 }
 int main(int argc,char** argv){
@@ -58,13 +59,15 @@ int main(int argc,char** argv){
         lp::Limits limits;
         lp::Policy policy;
         lp::Logic logic=lp::Logic::ClassicalHOL;
+        bool replay_details=false;
         std::vector<std::string> files;fs::path output;
         struct ExtensionSpec { std::string kind,name,path,parser,source; };
         std::vector<ExtensionSpec> extensions;
         for(int i=2;i<argc;++i){
             std::string arg=argv[i];
             if(arg=="--intuitionistic"&&command=="check"){logic=lp::Logic::IntuitionisticHOL;policy.allow_classical=false;}
-            else if(arg=="--no-classical"&&command=="replay")policy.allow_classical=false;
+            else if(arg=="--details"&&command=="replay")replay_details=true;
+            else if(arg=="--no-classical"&&(command=="replay"||command=="tex"))policy.allow_classical=false;
             else if(arg=="--allow-axiom"&&(command=="check"||command=="replay"||command=="tex")&&i+1<argc){lp::check_name(argv[++i]);policy.allowed_axioms.insert(argv[i]);}
             else if(arg=="--out"&&(command=="check"||command=="dependent"||command=="generate"||command=="tex"||command=="dtt-tex")&&i+1<argc)output=argv[++i];
             else if(command=="check"&&(arg=="--native-plugin"||arg=="--ccamr"||arg=="--xtl"||arg=="--chicken-plan")&&i+2<argc){
@@ -148,6 +151,14 @@ int main(int argc,char** argv){
             auto theory=lp::deserialize_theory(read_file(files[0],limits.bytes),limits);
             auto checked=lp::check_serialized(theory,read_file(files[1],limits.bytes),policy,limits);
             std::cout<<lp::status_name(checked.diagnostic.status)<<": "<<checked.diagnostic.message<<"\n";
+            if(replay_details&&checked){
+                std::cout<<"Judgment: "<<lp::print(checked.theorem->judgment())<<"\n";
+                std::cout<<"Declared axioms used:";
+                const auto& dependencies=checked.theorem->dependencies();
+                if(dependencies.empty())std::cout<<" none";
+                for(const auto& name:dependencies)std::cout<<" "<<name;
+                std::cout<<"\n";
+            }
             return checked?0:1;
         }
         if(command=="generate"&&files.size()==1&&!output.empty()){
@@ -163,9 +174,14 @@ int main(int argc,char** argv){
             std::cout<<"generated DSLGen, CCLog and QuoinTeX artifacts with "<<module.laws.size()<<" checked laws\n";
             return 0;
         }
-        if(command=="eval"&&files.size()==2){
+        if((command=="eval"||command=="canonicalize")&&files.size()==2){
             auto module=henpeck::LanguageParser(read_file(files[0],limits.bytes),limits).parse();
-            auto value=henpeck::plugins::DSLGen(module.language).evaluate(files[1]);
+            henpeck::plugins::DSLGen dsl(module.language);
+            if(command=="canonicalize"){
+                std::cout<<dsl.canonicalize(files[1])<<"\n";
+                return 0;
+            }
+            auto value=dsl.evaluate(files[1]);
             std::cout<<lp::print(value.type)<<" "<<value.value.to_string()<<"\n";return 0;
         }
         if(command=="tex"&&files.size()>=2&&!output.empty()){

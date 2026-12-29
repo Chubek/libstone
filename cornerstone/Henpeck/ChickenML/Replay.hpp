@@ -18,15 +18,21 @@ struct Plan {
 };
 
 inline constexpr std::size_t plan_nodes = 4096, plan_depth = 96, plan_bytes = 65536;
+inline constexpr std::size_t snapshot_bytes = 262144;
+inline constexpr std::string_view goal_magic = "HPG1;";
 
-inline Plan decode_plan(std::string_view input) {
-    proof::bounded(input.size() <= plan_bytes, "ChickenML plan byte limit");
+namespace detail {
+inline Plan decode_plan(std::string_view input, proof::Budget& budget) {
+    const auto& limits = budget.limits();
+    proof::bounded(input.size() <= std::min(plan_bytes, limits.bytes), "ChickenML plan byte limit");
     constexpr std::string_view magic = "CHICKENML-PLAN/1\n";
     proof::require(input.substr(0, magic.size()) == magic, "ChickenML plan version mismatch");
     input.remove_prefix(magic.size());
-    std::size_t remaining = plan_nodes;
+    std::size_t remaining = std::min(plan_nodes, limits.nodes);
     const auto decode = [&](auto&& recurse, std::size_t depth) -> Plan {
         proof::bounded(remaining > 0 && depth <= plan_depth, "ChickenML plan size/depth limit");
+        budget.depth(depth);
+        budget.tick();
         --remaining;
         auto newline = input.find('\n');
         proof::require(newline != std::string_view::npos, "truncated ChickenML plan");
@@ -58,17 +64,32 @@ inline Plan decode_plan(std::string_view input) {
     proof::require(input.empty(),"trailing ChickenML plan bytes");
     return plan;
 }
+}
+
+inline Plan decode_plan(std::string_view input, proof::Limits limits = {}) {
+    proof::Budget budget(limits);
+    return detail::decode_plan(input, budget);
+}
 
 inline std::string encode_goal(const proof::Judgment& judgment, proof::Limits limits={}) {
-    std::string out="HPG1;";
-    proof::wire::emit_judgment(out,judgment);
-    proof::wire::check_size(out,limits);
+    proof::bounded(judgment.assumptions.size() <= limits.nodes, "ChickenML goal assumption limit");
+    std::string out(goal_magic);
+    proof::wire::num(out, judgment.assumptions.size());
+    const auto emit = [&](const proof::Term& term) {
+        proof::bounded(out.size() <= limits.bytes && term.key().size() <= limits.bytes - out.size(),
+                       "ChickenML goal byte limit");
+        proof::wire::emit_term(out, term);
+        proof::wire::check_size(out, limits);
+    };
+    for (const auto& assumption : judgment.assumptions) emit(assumption);
+    emit(judgment.conclusion);
     return out;
 }
 inline proof::Judgment decode_goal(std::string_view encoded, proof::Limits limits={}) {
-    proof::require(encoded.substr(0,5)=="HPG1;","unknown ChickenML goal encoding");
+    proof::bounded(encoded.size() <= limits.bytes, "ChickenML goal byte limit");
+    proof::require(encoded.substr(0, goal_magic.size()) == goal_magic, "unknown ChickenML goal encoding");
     proof::Budget budget(limits);
-    proof::wire::Reader reader(encoded.substr(5),budget);
+    proof::wire::Reader reader(encoded.substr(goal_magic.size()),budget);
     auto judgment=proof::wire::judgment(reader,budget); reader.end(); return judgment;
 }
 
@@ -88,15 +109,27 @@ struct GoalSnapshot {
     std::size_t assumptions;
     std::string text;
 };
-inline GoalSnapshot snapshot(const proof::Judgment& goal) {
+inline GoalSnapshot snapshot(const proof::Judgment& goal, proof::Limits limits = {}) {
     // Avoid a large human-readable representation of untrusted artifacts.
-    std::size_t size=goal.conclusion.key().size();
-    for(const auto& term:goal.assumptions){
-        proof::bounded(size<=262144 && term.key().size()<=262144-size,"ChickenML goal snapshot limit");
-        size+=term.key().size();
-    }
-    proof::bounded(size<=262144,"ChickenML goal snapshot limit");
-    return {goal_kind(goal),goal.assumptions.size(),proof::print(goal)};
+    const auto limit = std::min(snapshot_bytes, limits.bytes);
+    std::size_t remaining = limit;
+    const auto charge = [&](std::size_t size) {
+        proof::bounded(size <= remaining, "ChickenML goal snapshot limit");
+        remaining -= size;
+    };
+    proof::bounded(goal.assumptions.size() <= limits.nodes, "ChickenML goal assumption limit");
+    charge(goal.conclusion.key().size());
+    for (const auto& term : goal.assumptions) charge(term.key().size());
+    auto text = proof::print(goal);
+    proof::bounded(text.size() <= limit, "ChickenML goal snapshot limit");
+    return {goal_kind(goal), goal.assumptions.size(), std::move(text)};
+}
+
+inline std::string encode_snapshot(const GoalSnapshot& snap, std::size_t limit = snapshot_bytes) {
+    auto header = "CHICKENML-GOAL/1\n" + snap.kind + "\n" + std::to_string(snap.assumptions) + "\n";
+    proof::bounded(header.size() <= limit && snap.text.size() <= limit - header.size(),
+                   "ChickenML goal snapshot byte limit");
+    return header + snap.text;
 }
 
 // A plan is interpreted as a tactic on a single goal. thenAll applies its
@@ -113,10 +146,26 @@ class Executor {
     proof::Policy policy_;
     const proof::Theory& theory_;
 
+    static bool checked(const proof::CheckResult& result) {
+        if (result.diagnostic.status == proof::Status::ResourceLimit)
+            throw proof::Error(result.diagnostic.message, proof::Status::ResourceLimit);
+        return bool(result);
+    }
+
+    std::optional<Goals> close(proof::ProofState& state, proof::GoalId id, proof::Certificate cert) {
+        auto local = limits_;
+        local.steps -= budget_.used();
+        const auto result = proof::Kernel().check(theory_, cert, policy_, local);
+        budget_.tick(result.steps);
+        if (!checked(result)) return {};
+        proof::require(state.exact(id, std::move(cert)), "ChickenML certificate did not match the open goal");
+        return Goals{};
+    }
+
     std::optional<Goals> execute(proof::ProofState& s, proof::GoalId id, const Plan& p, std::size_t depth) {
         budget_.tick(); budget_.depth(depth);
-        proof::bounded(++calls_<=std::min<std::size_t>(limits_.nodes,4096),"ChickenML plan execution limit");
-        const auto goal=s.judgment(id);
+        proof::bounded(++calls_<=std::min(limits_.nodes,plan_nodes),"ChickenML plan execution limit");
+        const auto& goal=s.judgment(id);
         const auto kind=goal.conclusion.op();
         using O=proof::Op;
         switch(p.op) {
@@ -127,26 +176,45 @@ class Executor {
         case Op::Noop:return Goals{id};
         case Op::Assumption: case Op::Refl: {
             proof::ProofNode root(proof::Rule::Assume);
+            bool weaken = !goal.assumptions.empty();
             if(p.op==Op::Assumption) {
                 if(!goal.assumptions.count(goal.conclusion))return {};
                 root.terms={goal.conclusion};
+                weaken = goal.assumptions.size() > 1;
             } else {
-                if(kind!=O::Equal || goal.conclusion.args()[0]!=goal.conclusion.args()[1])return {};
-                root.rule=proof::Rule::Refl; root.terms={goal.conclusion.args()[0]};
+                if (kind != O::Equal) return {};
+                const auto& sides = goal.conclusion.args();
+                if (sides[0] == sides[1]) {
+                    root.rule = proof::Rule::Refl;
+                    root.terms = {sides[0]};
+                } else {
+                    if (!proof::definitionally_equal(theory_, sides[0], sides[1], budget_)) return {};
+                    root.rule = proof::Rule::Convert;
+                    root.terms = sides;
+                }
             }
-            std::vector<proof::ProofNode> nodes{std::move(root),
-                {proof::Rule::Weaken,{0},std::vector<proof::Term>(goal.assumptions.begin(),goal.assumptions.end())}};
-            if(!s.exact(id,proof::certificate(theory_,std::move(nodes),1,goal,limits_)))return {};
-            return Goals{};
+            std::vector<proof::ProofNode> nodes{std::move(root)};
+            if (weaken) {
+                nodes.emplace_back(proof::Rule::Weaken, std::vector<proof::ProofId>{0},
+                    std::vector<proof::Term>(goal.assumptions.begin(), goal.assumptions.end()));
+            }
+            return close(s, id, proof::certificate(theory_, std::move(nodes), weaken ? 1 : 0, goal, limits_));
         }
-        case Op::Auto: case Op::Finite: case Op::BvDecide: case Op::Linarith: {
-            // Subsearch limits bound aggregate work rather than allowing every
-            // invocation an unrestricted fresh copy of the user's total cap.
-            const auto cap=std::max<std::size_t>(1,limits_.steps/4096);
-            budget_.tick(cap);
-            auto local=limits_;local.steps=cap;
-            proof::Tactic t=p.op==Op::Auto?proof::auto_tactic():p.op==Op::Finite?proof::finite_tactic():p.op==Op::BvDecide?proof::bv_decide():proof::linarith();
-            return s.apply(id,proof::restricted(std::move(t),local))?std::optional<Goals>(Goals{}):std::nullopt;
+        case Op::Finite: {
+            // Charge actual checked enumeration, leaving any unused steps
+            // available to the rest of the plan.
+            return close(s, id, proof::certificate(theory_, {{proof::Rule::Finite, {}, proof::certificate_terms(goal)}},
+                                                   0, goal, limits_));
+        }
+        case Op::Auto: case Op::BvDecide: case Op::Linarith: {
+            auto local = limits_;
+            // These producers do not report actual work. Reserve a bounded
+            // share per invocation so failed branches cannot reset the budget.
+            local.steps = std::max<std::size_t>(1, limits_.steps / plan_nodes);
+            budget_.tick(local.steps);
+            const auto tactic = p.op == Op::Auto ? proof::auto_tactic()
+                : p.op == Op::BvDecide ? proof::bv_decide() : proof::linarith();
+            return s.apply(id, proof::restricted(tactic, local)) ? std::optional<Goals>(Goals{}) : std::nullopt;
         }
         case Op::First: {
             auto trial=s;
@@ -182,12 +250,16 @@ public:
     Executor(const proof::Theory& theory,proof::Policy policy,proof::Limits limits)
         :budget_(limits),limits_(limits),policy_(std::move(policy)),theory_(theory){}
     std::optional<proof::Certificate> run(const proof::Judgment& goal,std::string_view wire){
-        auto plan=decode_plan(wire);
+        budget_ = proof::Budget(limits_);
+        calls_ = 0;
+        auto plan=detail::decode_plan(wire,budget_);
         proof::ProofState state(theory_,goal,policy_,limits_);
         auto remaining=execute(state,0,plan,1);
         if(!remaining || !remaining->empty())return {};
         auto cert=state.finish();
-        if(!cert || cert->claim!=goal || !proof::Kernel().check(theory_,*cert,policy_,limits_))return {};
+        if(!cert)return {};
+        proof::require(cert->claim == goal, "ChickenML proof changed the requested judgment");
+        if (!checked(proof::Kernel().check(theory_, *cert, policy_, limits_))) return {};
         return cert;
     }
 };

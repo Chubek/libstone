@@ -1,6 +1,5 @@
 #include "Henpeck.h"
 #include "Embedding.hpp"
-#include <cstring>
 
 struct henpeck_workspace {
     henpeck::Workspace workspace;
@@ -10,9 +9,10 @@ struct henpeck_workspace {
                                     henpeck::lp::Policy{{},classical})){}
 };
 namespace {
-henpeck_result report(henpeck_workspace* w,const char* text) noexcept {
+henpeck_result report(henpeck_workspace* w,const char* text,
+                      henpeck_result result=HENPECK_FAILURE) noexcept {
     try { if(w)w->error=text; } catch(...) {}
-    return HENPECK_FAILURE;
+    return result;
 }
 }
 extern "C" {
@@ -23,7 +23,7 @@ henpeck_workspace *henpeck_workspace_create(int classical){
 }
 void henpeck_workspace_destroy(henpeck_workspace *w){delete w;}
 henpeck_result henpeck_workspace_load(henpeck_workspace *w,const char *source,size_t bytes){
-    if(!w||(!source&&bytes))return HENPECK_INVALID_ARGUMENT;
+    if(!w||(!source&&bytes))return report(w,"invalid source arguments",HENPECK_INVALID_ARGUMENT);
     try{
         w->error.clear();
         w->workspace.load(std::string_view(source?source:"",bytes));
@@ -38,7 +38,7 @@ const char *henpeck_workspace_theorem_name(const henpeck_workspace *w,size_t i){
     auto found=proofs.begin();std::advance(found,static_cast<std::ptrdiff_t>(i));return found->first.c_str();
 }
 henpeck_result henpeck_workspace_export(henpeck_workspace *w,const char *name,henpeck_proof_sink sink,void *context){
-    if(!w||!name||!sink)return HENPECK_INVALID_ARGUMENT;
+    if(!w||!name||!sink)return report(w,"invalid export arguments",HENPECK_INVALID_ARGUMENT);
     try{
         w->error.clear();
         const auto& session=w->workspace.session();
@@ -49,6 +49,23 @@ henpeck_result henpeck_workspace_export(henpeck_workspace *w,const char *name,he
         auto proof=henpeck::lp::serialize(checked.certificate,session.limits());
         if(sink(context,theory.data(),theory.size(),proof.data(),proof.size(),
                 !checked.theorem.dependencies().empty()))return report(w,"sink rejected theorem export");
+        return HENPECK_SUCCESS;
+    }catch(const std::exception& e){return report(w,e.what());}catch(...){return report(w,"unknown failure");}
+}
+henpeck_result henpeck_workspace_replay(henpeck_workspace *w,
+                                       const char *theory,size_t theory_bytes,
+                                       const char *proof,size_t proof_bytes){
+    if(!w||!theory||!proof)return report(w,"invalid replay arguments",HENPECK_INVALID_ARGUMENT);
+    try{
+        w->error.clear();
+        const auto& session=w->workspace.session();
+        const auto limits=session.limits();
+        henpeck::lp::bounded(theory_bytes<=limits.bytes&&proof_bytes<=limits.bytes,"replay byte limit");
+        const auto snapshot=henpeck::lp::deserialize_theory(std::string_view(theory,theory_bytes),limits);
+        henpeck::lp::require(snapshot.logic()==session.theory().logic(),"replay foundation mismatch");
+        const auto checked=henpeck::lp::check_serialized(snapshot,std::string_view(proof,proof_bytes),
+                                                         session.policy(),limits);
+        if(!checked)return report(w,checked.diagnostic.message.c_str());
         return HENPECK_SUCCESS;
     }catch(const std::exception& e){return report(w,e.what());}catch(...){return report(w,"unknown failure");}
 }

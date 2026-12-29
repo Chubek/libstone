@@ -1,6 +1,8 @@
-# Production acceptance matrix (not run)
+# Workbook acceptance gates and Henpeck refinement coverage
 
-Test IDs and requirements. The separate Python tests cover only the implicational miniature.
+The IDs below are the original workbook gates, not a claim that every gate
+has been met. The lowercase `tests/` Python suite covers the implicational
+miniature; the native and integration suites are registered through CTest.
 
 - K001: identity from empty context accepted.
 - K002: composition from empty context accepted.
@@ -28,3 +30,45 @@ Test IDs and requirements. The separate Python tests cover only the implicationa
 - B001: pinned package build and deterministic replay under two schedules.
 - B002: no implicit unsafe foreign code in kernel process.
 - L001: stale editor revision never overwrites newer results.
+
+## Refinement coverage
+
+| Feature | Status | Test coverage |
+|---|---|---|
+| ChickenML string filters, typed plan decoding, native replay and limits | IMPLEMENTED | `henpeck.chickenml.*`, `henpeck.chicken_host`, `henpeck.chicken_cli` |
+| Typed universal specialization in HOL/IHOL and language-law scripts | IMPLEMENTED | `henpeck.frontend`, `henpeck.language`, `henpeck.malformed` |
+| C embedding replay and native, CCAMR and Xtl proof providers | IMPLEMENTED | `henpeck.embedding`, `henpeck.extensions`, `henpeck_extension_*`, adapter CLI tests |
+| DSL canonicalization, typed CCLog trees and TeX policy metadata | IMPLEMENTED | `henpeck.generators`, `henpeck.generated_artifacts`, `henpeck.cc_log_model`, `henpeck.cli` |
+| Finite-state safety evidence replay and path checking | IMPLEMENTED | `henpeck.solvers` |
+| General CTL certificate checking and a mechanized CTL-to-HOL translation | NOT IMPLEMENTED | The replayable encoding covers finite `AG` safety |
+| Standard ML language coverage | PARTIAL | Executable ChickenML subset |
+| Workbook package locking and LSP integration | NOT IMPLEMENTED | Standalone CMake build and install are available |
+
+To reproduce the integrated tests from a clean build directory, use Python
+3.10+, Tree-sitter 0.25 or newer available through pkg-config, and Perl for
+the generated-artifact tests:
+
+```sh
+cmake -S cornerstone/Henpeck -B build/henpeck-refinement -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/henpeck-refinement --parallel 2
+ctest --test-dir build/henpeck-refinement --output-on-failure --parallel 2
+```
+
+Set `-DHENPECK_EXTENSIONS_XTL=ON` for the optional Xtl adapter and CLI
+tests. Use `-DBUILD_TESTING=OFF` in a separate build to check packaging; the
+installed ChickenML example is in the [CLI guide](../README.md#extending-source-proof-scripts).
+
+The Linux GCC 16.2.1 Debug build passed 21/21 CTests with Tree-sitter 0.26.9
+and CCAMR enabled. The separate Xtl-enabled build passed all seven targeted
+embedding, extension and adapter tests. The test-disabled build installed and
+ran the ChickenML example, and the installed C11 shared library passed
+`Tests/embedding.c`.
+
+HOL specialization adds no inference to the kernel: from `Γ ⊢ ∀x:A. P`
+and a well-typed argument `t:A`, the script emits `ForallElim` to obtain
+`Γ ⊢ P[t/x]` with capture-avoiding substitution. Normal checking and axiom
+policy still apply to all proof fragments. See the [foundation inventory](../README.md#foundations-and-guarantees)
+and [finite safety obligations](../Logics/README.md#replaying-a-finite-state-safety-result)
+for the trust boundaries. Proof formats `FST`, `FSP1`, `FSD1`, `FHI1` and
+the candidate-only `CHICKENML-PLAN/1` format retain their versions. Test
+results check the exercised cases; they do not establish checker soundness.

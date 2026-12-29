@@ -73,9 +73,12 @@ fun main goal =
   tight function application and `op` escapes; right associativity for
   cons/append. Checked signed 64-bit arithmetic; ordering and arithmetic
   specialize to integers. SML decimal/control/string-gap escapes are decoded.
-- Pure Basis subset: `not`, `~`, `Int.toString`, `String.size`, `List.length`,
-  `List.null`, `nil`, standard operators above. Host proof functions are
-  provided as explicit bindings, not filesystem/network/FFI capabilities.
+- Pure Basis subset: `not`, `~`, `Int.toString`, `List.length`, `List.null`,
+  `nil`, and the standard operators above. The `String` structure supports
+  `size`, `substring (text, start, length)`, `concat`, `concatWith`,
+  `isPrefix`, `isSuffix`, and `isSubstring`. String positions count Unicode
+  code points; an out-of-range slice is an error. Host proof functions are
+  provided as explicit bindings.
 
 This is an executable **subset**, not full Standard ML '97 static/dynamic
 semantics. User-defined datatypes/constructors, refs, exceptions, paths,
@@ -96,7 +99,7 @@ an inert, serializable tactic-plan value. Semantics of the built-in plans:
 | `Henpeck.introForall` | Fresh universal introduction |
 | `Henpeck.split` | Conjunction subgoals |
 | `Henpeck.left`, `Henpeck.right` | Select disjunction branch |
-| `Henpeck.refl`, `Henpeck.assumption` | Exact checked reflexivity/assumption |
+| `Henpeck.refl`, `Henpeck.assumption` | Checked reflexivity up to definitional equality, or exact assumption |
 | `Henpeck.auto`, `Henpeck.finite`, `Henpeck.bvDecide`, `Henpeck.linarith` | Existing bounded LibProof proof producers |
 | `Henpeck.noop` | Leave this goal pending |
 | `Henpeck.thenAll (a,b)` | Run `a`, then apply `b` to each resulting goal |
@@ -127,9 +130,10 @@ auto theorem = Kernel().check(theory,*cert);
 ```
 
 The C++ embedding API offers `encode_goal`/`decode_goal` (`HPG1;` prefix +
-LibProof canonical judgment encoding), `snapshot`, `decode_plan`, and
-`replay`. Policy and proof limits are supplied by the embedding host. The
-standalone native CLI accepts an FST theory and HPG1 goal file, exposes a
+LibProof canonical judgment encoding), `snapshot`/`encode_snapshot`,
+`decode_plan`, and `replay`. Policy and proof limits are supplied by the
+embedding host. The standalone native CLI accepts an FST theory and HPG1
+goal file, exposes a
 `describe` command and a `prove` command reading the plan on stdin and
 returning checked FSP1 certificate bytes. This CLI denies arbitrary axioms
 under LibProof's default policy. For proof-directed evaluation and replay in

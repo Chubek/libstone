@@ -3,6 +3,7 @@
 #include "../Logics/Temporal.hpp"
 #include "../Logics/Resources.hpp"
 #include "../Logics/Linear.hpp"
+#include <libproof/Serialization.hpp>
 #include <iostream>
 #include <stdexcept>
 #include <random>
@@ -12,6 +13,44 @@ static void check(bool v,const char* msg){++checks;if(!v)throw std::runtime_erro
 static void checked(const fp::Theory& t,const fp::Judgment& j,const std::optional<fp::Certificate>& c,fp::Policy policy={}){
     check(c.has_value(),"missing certificate");check(c->claim==j,"incorrect claim");check(bool(fp::Kernel().check(t,*c,policy)),"failed replay");
 }
+static void safety_replay(const hl::Kripke& model){
+    const hl::States safe{0,1,2};
+    auto evidence=hl::prove_safety(model,safe);
+    check(evidence.status==fp::Status::Checked&&evidence.certificates.size()==3,"AG safety proof failed");
+    check(hl::check_safety(model,safe,evidence).status==fp::Status::Checked,"model-bound safety replay failed");
+    for(auto& cert:evidence.certificates)cert=fp::deserialize(fp::serialize(cert));
+    check(hl::check_safety(model,safe,evidence).status==fp::Status::Checked,"serialized HOL proofs failed safety replay");
+
+    auto altered=model;
+    altered.successors[1]={0};
+    check(hl::check_safety(altered,safe,evidence).status==fp::Status::Error,"proof replayed for a different relation");
+    altered=model;
+    altered.initial={1};
+    check(hl::check_safety(altered,safe,evidence).status==fp::Status::Error,"proof replayed for a different initial set");
+    check(hl::check_safety(model,{0,1},evidence).status==fp::Status::Error,"proof replayed for a different property");
+
+    auto bad_proof=evidence;
+    bad_proof.certificates[1].nodes.clear();
+    check(hl::check_safety(model,safe,bad_proof).status==fp::Status::Error,"proof status accepted without its derivation");
+    bad_proof=evidence;
+    bad_proof.reachability.reachable.erase(1);
+    check(hl::check_safety(model,safe,bad_proof).status==fp::Status::Error,"proof replayed for a substituted invariant");
+    fp::Limits tiny;
+    tiny.steps=1;
+    check(hl::check_safety(model,safe,evidence,tiny).status==fp::Status::ResourceLimit,"safety replay ignored budget");
+
+    auto unsafe=hl::prove_safety(model,{0,1});
+    check(unsafe.reachability.counterexample==std::vector<hl::State>({0,1,2}),"missing counterexample path");
+    check(hl::check_safety(model,{0,1},unsafe).status==fp::Status::Counterexample,"valid counterexample rejected");
+    check(hl::check_safety(model,safe,unsafe).status==fp::Status::Error,"safe endpoint accepted as counterexample");
+    for (const auto& invalid : std::vector<std::vector<hl::State>>{{},{1,2},{0,2},{0,1,3,2}}){
+        unsafe.reachability.counterexample=invalid;
+        check(hl::check_safety(model,{0,1},unsafe).status==fp::Status::Error,"invalid counterexample path accepted");
+    }
+    unsafe.reachability.counterexample={0};
+    check(hl::check_safety(model,{},unsafe).status==fp::Status::Counterexample,"unsafe initial state rejected");
+}
+
 int main(){
     fp::Theory classical, construct(fp::Logic::IntuitionisticHOL);
     auto B=fp::Type::boolean(),I=fp::Type::integer();
@@ -55,6 +94,16 @@ int main(){
     // A malicious provider supplies a valid proof of a different theorem.
     hs::Engine registry;registry.add("wrong",[&](const auto&,const auto&,const auto&,auto){return satproof;});
     auto wrong=registry.solve(classical,excluded);check(!wrong.theorem,"accepted different claim");
+    auto nd=fp::run_tactic(hs::focused(),construct,chain);
+    check(bool(nd),"missing replay budget fixture");
+    hs::Engine replay_only;
+    replay_only.add("fixture",[&](const auto&,const auto&,const auto&,auto){return nd;});
+    fp::Limits replay_limit;
+    replay_limit.steps=fp::Kernel().check(construct,*nd).steps-1;
+    auto limited=replay_only.solve(construct,chain,{},replay_limit);
+    check(!limited.theorem&&limited.status==fp::Status::ResourceLimit,"kernel replay budget reported as unknown");
+    check(limited.attempts.size()==1&&limited.attempts[0].provider=="fixture"&&
+          limited.attempts[0].status==fp::Status::ResourceLimit,"kernel replay diagnostic lost");
     fp::Limits tight;tight.steps=1;check(hs::Engine::standard().solve(classical,excluded,{},tight).status==fp::Status::ResourceLimit,"budget not reported");
     // Exact arithmetic/bitvector proofs.
     auto x=fp::Term::free("x",I),y=fp::Term::free("y",I),z=fp::Term::free("z",I);
@@ -81,10 +130,9 @@ int main(){
     check(mc.satisfying(hl::CTL::unary(K::AF,done))==hl::States({1,2}),"AF mismatch");
     check(mc.satisfying(hl::CTL::unary(K::EG,hl::CTL::unary(K::Not,done)))==hl::States({0}),"EG mismatch");
     check(mc.satisfying(hl::CTL::binary(K::AU,hl::CTL::truth(),done))==hl::States({1,2}),"AU mismatch");
-    auto good=hl::prove_safety(model,{0,1,2});check(good.status==fp::Status::Checked&&good.certificates.size()==3,"AG safety proof failed");
-    for(std::size_t n=0;n<good.certificates.size();++n)checked(classical,good.claims[n],good.certificates[n]);
-    auto bad_model=hl::prove_safety(model,{0,1});check(bad_model.status==fp::Status::Counterexample&&bad_model.reachability.counterexample==std::vector<hl::State>({0,1,2}),"missing counterexample path");
+    safety_replay(model);
     hl::Kripke invalid{{{}},{0},{}};check(hl::prove_safety(invalid,{0}).status==fp::Status::Error,"dead end not rejected");
+    check(hl::prove_safety({},{}).status==fp::Status::Error,"empty graph reported as resource limit");
     // Exact resource accounting; no weakening of the balance requirement.
     auto obligations=hl::resource_obligations({le(fp::integer(0),x),le(x,fp::integer(7))},{{"bytes",fp::integer(7),x,fp::binary(fp::Op::Sub,fp::integer(7),x)}});
     check(obligations.size()==6,"bad obligation shape");for(auto& j:obligations)checked(classical,j,hs::Engine::standard().solve(classical,j).certificate);

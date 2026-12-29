@@ -26,12 +26,19 @@ class ChickenMLTest(unittest.TestCase):
         self.assertIn("int",ty)
         plan,_=ml.run((examples/"tactics.sml").read_bytes(),args.parser,goal=ml.Goal("imp",0,""))
         self.assertEqual(plan.op,"thenAll")
+        source=(examples/"filter.sml").read_bytes()
+        text,_=ml.run(source,args.parser,filter_text="Proof ⊢ café")
+        self.assertEqual(text,"ChickenML proof report:\nProof ⊢ café")
+        self.assertEqual(ml.run(source,args.parser,filter_text=text)[0],text)
 
     def test_precedence_and_let(self):
         self.assertEqual(self.run_ml("val main = let val x = 1 + 2 * 3 in x div 2 end"),3)
         self.assertEqual(self.run_ml("val main = 1 :: 2 :: nil").items,(1,2))
         self.assertEqual(self.run_ml("val main = op + (2,3)"),5)
         self.assertEqual(self.run_ml("val main = if false andalso (1 div 0 = 0) then 0 else 1"),1)
+        self.assertEqual(self.run_ml('val main = let in 1; true; "done" end'),"done")
+        with self.assertRaisesRegex(ml.Error,"division by zero"):
+            self.run_ml("val main = (1 div 0; ())")
 
     def test_closures_currying_recursion(self):
         self.assertEqual(self.run_ml("val x = 1; fun f y z = x + y + z; val x = 100; val add2 = f 2; val main = add2 3"),6)
@@ -50,7 +57,8 @@ class ChickenMLTest(unittest.TestCase):
                  "val main : bool = 1", "val main = (fn (x,x) => x) (1,1)", "val main = 1 div 0",
                  "val main = 9223372036854775807 + 1", "val main = case [] of x::xs => 1",
                  "val main = ref 1", "structure Main = struct val x = 1 end", "val main = 1.0",
-                 "val main = let val x = 1 in", "val main = raise Fail \"bad\"", "infix 6 ++; val main = 1"]
+                 "val main = let val x = 1 in", "val main = raise Fail \"bad\"", "infix 6 ++; val main = 1",
+                 "fun true x = x; val main = true 1", "val main = (1 + false; ())"]
         for code in invalid:
             with self.subTest(code=code), self.assertRaises(ml.Error): self.run_ml(code)
 
@@ -59,6 +67,111 @@ class ChickenMLTest(unittest.TestCase):
         with self.assertRaises(ml.Error): self.run_ml("val main = Henpeck.repeat(1000,Henpeck.auto)")
         with self.assertRaises(ml.Error): self.run_ml("val main = false",goal=ml.Goal("imp",0,""))
         with self.assertRaises(ml.Error): ml.decode_tree(b"SHIBA30-TREE/1\nAST\nN\tfoo\t0\t0\t-\t0\nR\t0\n",b"")
+
+    def test_string_basis(self):
+        source = r"""val join = String.concatWith "|"
+        fun main text =
+          if String.isPrefix "\u00e9" text andalso String.isSuffix "\u2605" text
+             andalso String.isSubstring "\u22a2" text
+          then join [String.substring (text, 1, 2), "", String.concat ["\u03b1", "\u03b2"]]
+          else join []"""
+        self.assertEqual(self.run_ml(source,filter_text="é⊢🙂★"),"⊢🙂||αβ")
+        self.assertEqual(self.run_ml(source,filter_text="éa★"),"")
+        self.assertEqual(self.run_ml(r'val main = String.substring ("\u00e9", 1, 0)'),"")
+        self.assertEqual(self.run_ml('val main = String.isSubstring "" ""'),True)
+        self.assertEqual(self.run_ml('val main = String.concatWith "," ["x"]'),"x")
+        for start,size in ((-1,1),(0,-1),(2,0),(1,1),(0,ml.MAX_INT)):
+            with self.subTest(start=start,size=size), self.assertRaisesRegex(ml.Error,"out of range"):
+                self.run_ml(rf'val main = String.substring ("\u00e9", {start}, {size})'.replace("-","~"))
+        with self.assertRaisesRegex(ml.Error,"surrogate"):
+            self.run_ml(r'val main = "\ud800"')
+        with self.assertRaisesRegex(ml.Error,"ML type mismatch"):
+            self.run_ml("val main = String.concat [1]")
+
+    def test_filter_protocol_and_limits(self):
+        identity = "val main = fn text => text"
+        exact = "é" * (ml.MAX_SOURCE // 2)
+        self.assertEqual(self.run_ml(identity,filter_text=exact),exact)
+        with self.assertRaisesRegex(ml.Error,"filter text byte limit"):
+            self.run_ml(identity,filter_text=exact+"é")
+        with self.assertRaisesRegex(ml.Error,"invalid UTF-8 filter text"):
+            self.run_ml(identity,filter_text="\ud800")
+        with self.assertRaisesRegex(ml.Error,"string resource limit"):
+            self.run_ml("fun main text = String.concat [text,text,text,text]",filter_text="x"*ml.MAX_SOURCE)
+        for code in ('fun main text = String.substring (text, 0, String.size text)',
+                     'fun main text = if String.isSubstring "z" text then "" else text',
+                     'fun main text = String.concatWith "" [text,text]',
+                     'fun main text = case text of "' + "x"*512 + '" => "" | _ => text'):
+            with self.subTest(code=code[:100]), self.assertRaisesRegex(ml.Error,"resource limit"):
+                self.run_ml(code,filter_text="x"*512,fuel=100)
+        with self.assertRaisesRegex(ml.Error,"ML type mismatch"):
+            self.run_ml("fun main text = true",filter_text="proof")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"filter.sml"
+            path.write_text(identity, encoding="utf-8")
+            command = [sys.executable,ml.__file__,str(path),"--parser",str(args.parser.resolve()),"--filter-stdin"]
+            original = "⊢ café\n\0".encode()
+            result = subprocess.run(command,input=original,capture_output=True,check=True)
+            self.assertEqual(result.stdout,original)
+            for invalid in (b"\xff", b"x"*(ml.MAX_SOURCE+1)):
+                with self.subTest(length=len(invalid)):
+                    result = subprocess.run(command,input=invalid,capture_output=True)
+                    self.assertNotEqual(result.returncode,0)
+                    self.assertEqual(result.stdout,b"")
+                    self.assertTrue(result.stderr.startswith(b"ChickenML: "))
+
+    def test_goal_snapshot_protocol(self):
+        prefix = b"CHICKENML-GOAL/1\n"
+        self.assertEqual(ml.decode_goal_snapshot(prefix+b"imp\n1\np \xe2\x8a\xa2\np"),ml.Goal("imp",1,"p ⊢\np"))
+        for payload in (b"imp\n0", b"\n0\n", b"\xff\n0\n", b"imp\n-1\n", b"imp\n+1\n",
+                        b"imp\n01\n", b"imp\n1 \n", b"imp\n1_0\n", b"imp\n9223372036854775808\n",
+                        b"imp\n0\n\xff", b"imp\n0\n"+b"x"*ml.MAX_SOURCE):
+            with self.subTest(prefix=payload[:64]), self.assertRaises(ml.Error):
+                ml.decode_goal_snapshot(prefix+payload)
+        with self.assertRaisesRegex(ml.Error,"invalid goal snapshot"):
+            self.run_ml("val main = Henpeck.noop",goal=ml.Goal("imp",-1,""))
+        with self.assertRaisesRegex(ml.Error,"exclusive"):
+            self.run_ml("val main = Henpeck.noop",goal=ml.Goal("imp",0,""),filter_text="")
+        path = Path(ml.__file__).parent/"examples/tactics.sml"
+        command = [sys.executable,ml.__file__,str(path),"--parser",str(args.parser.resolve()),"--snapshot-stdin"]
+        result = subprocess.run(command,input=prefix+b"imp\n0\n",capture_output=True,check=True)
+        self.assertTrue(result.stdout.startswith(b"CHICKENML-PLAN/1\nthenAll\nintro\n"))
+        result = subprocess.run(command,input=prefix+b"imp\n0_\n",capture_output=True)
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual(result.stdout,b"")
+        self.assertIn(b"invalid assumption count",result.stderr)
+
+    def test_plan_wire_matches_native_shape_and_limits(self):
+        leaf = ml.Plan("noop")
+        self.assertEqual(ml.plan_wire(ml.Plan("repeat",(leaf,),256)),"CHICKENML-PLAN/1\nrepeat 256\nnoop\n")
+        for plan in (ml.Plan("intro\nnoop"), ml.Plan("thenAll",(leaf,)), ml.Plan("intro",(leaf,)),
+                     ml.Plan("repeat",(leaf,),True), ml.Plan("first",(leaf,leaf),1),
+                     ml.Plan("repeat",(leaf,),257)):
+            with self.subTest(plan=plan), self.assertRaises(ml.Error):
+                ml.plan_wire(plan)
+        for _ in range(ml.MAX_DEPTH-1):
+            leaf = ml.Plan("repeat",(leaf,),0)
+        self.assertEqual(len(ml.plan_wire(leaf).splitlines()),ml.MAX_DEPTH+1)
+        with self.assertRaisesRegex(ml.Error,"resource limit"):
+            ml.plan_wire(ml.Plan("repeat",(leaf,),0))
+        shared = ml.Plan("noop")
+        for _ in range(12):
+            shared = ml.Plan("first",(shared,shared))
+        with self.assertRaisesRegex(ml.Error,"resource limit"):
+            ml.plan_wire(shared)
+
+    def test_malformed_frontend_nodes(self):
+        # A structurally valid projection can still have an invalid grammar shape.
+        clause = ml.Node("fmrule",0,0,"",())
+        binding = ml.Node("fvalbind",0,0,"",(clause,))
+        bad_decl = ml.Node("fun_dec",0,0,"",(binding,))
+        root = ml.Node("source_file",0,0,"",(bad_decl,))
+        with self.assertRaisesRegex(ml.Error,"malformed Shiba30 syntax node"):
+            ml.lower(b"",root)
+        split_utf8 = b"SHIBA30-TREE/1\nAST\nN\tvid\t1\t2\t-\t-\n"
+        with self.assertRaisesRegex(ml.Error,"invalid frontend span"):
+            ml.decode_tree(split_utf8,"é".encode())
 
     def test_native_proof_replay(self):
         with tempfile.TemporaryDirectory() as tmp:

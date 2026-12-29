@@ -91,6 +91,7 @@ tag_registry:
       optimization: Rewrites, peephole catalogs, equality saturation and superoptimization.
       static-analysis: Dataflow, alias/pointer, abstract interpretation, path and symbolic analysis.
       verification: Proof obligations, SMT encodings, soundness and equivalence checking.
+      theorem-proving: Proof construction, kernel checking and independent replay.
       numeric-reasoning: Exact integer/affine reasoning, intervals, congruences and cost calibration.
       code-generation: Selection, scheduling, register allocation, lowering, backends and VMs.
       runtime: Language runtimes, interpreters, concurrency and program-safety tooling.
@@ -163,6 +164,7 @@ subsystems:
   - ArchVirt
   - Dynamo
   - Capsule
+  - Henpeck
 - id: headstone
   path: headstone/
   summary: 'Header-only foundations for the languages libstone is written in: CCAMR, a Lua-compatible
@@ -1045,6 +1047,37 @@ subsystems:
   docs:
   - cornerstone/Dynamo/README.md
   - cornerstone/Dynamo/docs/README.md
+- id: cornerstone/Henpeck
+  path: cornerstone/Henpeck/
+  parent: cornerstone
+  summary: Programmable proof assistant and checked language-tool generators with a standalone CLI and SDK.
+  tags:
+    scope: component
+    status: functional
+    principle: conservative-reasoning
+    kind: framework
+    domain: [theorem-proving, verification, parsing, interoperability]
+  entrypoint: cornerstone/Henpeck/README.md
+  completion:
+    assessment: Typed proof scripts, independent replay and bounded proof and generator profiles are implemented.
+    evidence:
+    - cornerstone/Henpeck/tests/acceptance.md
+    gaps:
+    - General dependent recursion, complete SMT and full Standard ML are outside the implemented profiles.
+  features:
+  - Typed HOL and IHOL scripts and separate DTT artifacts
+  - ChickenML tactic plans, native replay and presentation filters
+  - C11 embedding and optional CCAMR and Xtl proof providers
+  - Bounded DSL generation, canonicalization and finite safety evidence replay
+  depends_on:
+  - firestone/libproof
+  docs:
+  - cornerstone/Henpeck/README.md
+  - cornerstone/Henpeck/SDK/README.md
+  usages:
+  - name: Build and test Henpeck
+    description: Configure the CLI and SDK as a standalone component.
+    example: cmake -S cornerstone/Henpeck -B build/henpeck && cmake --build build/henpeck
 - id: cornerstone/Archon
   path: cornerstone/Archon/
   parent: cornerstone

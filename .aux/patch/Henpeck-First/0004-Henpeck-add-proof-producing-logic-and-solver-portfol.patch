@@ -1,0 +1,1278 @@
+From fb9fe6408de203460273ca61e1152aa55d3f7fa0 Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 14:50:25 +0200
+Subject: [PATCH 4/7] Henpeck: add proof-producing logic and solver portfolio
+
+---
+ cornerstone/Henpeck/Core/Session.hpp          |  24 ++-
+ cornerstone/Henpeck/Logics/Hoare.hpp          |  80 ++++++++
+ cornerstone/Henpeck/Logics/Linear.hpp         | 128 ++++++++++++
+ cornerstone/Henpeck/Logics/README.md          |  42 ++++
+ cornerstone/Henpeck/Logics/Resources.hpp      |  35 ++++
+ cornerstone/Henpeck/Logics/Temporal.hpp       | 114 ++++++++++
+ cornerstone/Henpeck/Solvers/DPLL.hpp          |  77 +++++++
+ cornerstone/Henpeck/Solvers/Engine.hpp        |  58 ++++++
+ cornerstone/Henpeck/Solvers/Equality.hpp      |  30 +++
+ cornerstone/Henpeck/Solvers/Focused.hpp       | 194 ++++++++++++++++++
+ .../Henpeck/Solvers/GroundResolution.hpp      | 103 ++++++++++
+ cornerstone/Henpeck/Solvers/README.md         |  67 ++++++
+ cornerstone/Henpeck/Solvers/SMT.hpp           |  70 +++++++
+ cornerstone/Henpeck/Solvers/test_solvers.cpp  | 126 ++++++++++++
+ 14 files changed, 1141 insertions(+), 7 deletions(-)
+ create mode 100644 cornerstone/Henpeck/Logics/Hoare.hpp
+ create mode 100644 cornerstone/Henpeck/Logics/Linear.hpp
+ create mode 100644 cornerstone/Henpeck/Logics/README.md
+ create mode 100644 cornerstone/Henpeck/Logics/Resources.hpp
+ create mode 100644 cornerstone/Henpeck/Logics/Temporal.hpp
+ create mode 100644 cornerstone/Henpeck/Solvers/DPLL.hpp
+ create mode 100644 cornerstone/Henpeck/Solvers/Engine.hpp
+ create mode 100644 cornerstone/Henpeck/Solvers/Equality.hpp
+ create mode 100644 cornerstone/Henpeck/Solvers/Focused.hpp
+ create mode 100644 cornerstone/Henpeck/Solvers/GroundResolution.hpp
+ create mode 100644 cornerstone/Henpeck/Solvers/README.md
+ create mode 100644 cornerstone/Henpeck/Solvers/SMT.hpp
+ create mode 100644 cornerstone/Henpeck/Solvers/test_solvers.cpp
+
+diff --git a/cornerstone/Henpeck/Core/Session.hpp b/cornerstone/Henpeck/Core/Session.hpp
+index cb8efa0a..084c4f06 100644
+--- a/cornerstone/Henpeck/Core/Session.hpp
++++ b/cornerstone/Henpeck/Core/Session.hpp
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include <libproof/LibProof.hpp>
++#include "../Solvers/Engine.hpp"
+ #include <map>
+ #include <string>
+ #include <vector>
+@@ -34,13 +35,22 @@ public:
+         tactics_.emplace("bv_decide", lp::bv_decide());
+         tactics_.emplace("linarith", lp::linarith());
+         tactics_.emplace("simp", lp::auto_tactic());
+-        tactics_.emplace("smt", [](const lp::Theory& t,const lp::Judgment& j,const lp::Policy& p,lp::Limits l)->std::optional<lp::Certificate>{
+-            for(const auto& tactic : {lp::auto_tactic(),lp::linarith(),lp::bv_decide(),lp::finite_tactic()}) {
+-                try { if(auto c=lp::run_tactic(tactic,t,j,p,l)) return c; }
+-                catch(const lp::Error&) { /* unsupported or exhausted producer, never an admission */ }
+-            }
+-            return {};
+-        });
++        tactics_.emplace("focused",solvers::focused());
++        tactics_.emplace("dpll",solvers::dpll());
++        tactics_.emplace("ground_resolution",solvers::ground_resolution());
++        tactics_.emplace("equality",solvers::equality());
++        tactics_.emplace("affine_smt",solvers::affine_smt());
++        lp::Tactic portfolio=[](const lp::Theory& t,const lp::Judgment& j,const lp::Policy& p,lp::Limits l)->std::optional<lp::Certificate>{
++            auto result=solvers::Engine::standard().solve(t,j,p,l);
++            return result.certificate;
++        };
++        tactics_.emplace("solve",portfolio);
++        tactics_.emplace("smt",std::move(portfolio));
++    }
++    explicit Session(lp::Theory theory,lp::Policy policy={},lp::Limits limits={})
++        : Session(theory.logic(),std::move(policy),limits) {
++        (void)theory.identity(limits);
++        theory_=std::move(theory);
+     }
+     const lp::Theory& theory() const noexcept { return theory_; }
+     const lp::Policy& policy() const noexcept { return policy_; }
+diff --git a/cornerstone/Henpeck/Logics/Hoare.hpp b/cornerstone/Henpeck/Logics/Hoare.hpp
+new file mode 100644
+index 00000000..5ed47fd7
+--- /dev/null
++++ b/cornerstone/Henpeck/Logics/Hoare.hpp
+@@ -0,0 +1,80 @@
++#pragma once
++#include "../Solvers/Engine.hpp"
++namespace henpeck::logics {
++namespace fp=Firestone::proof;
++
++// A deterministic pure mathematical state language (no pointer, I/O or C UB
++// semantics). Loops are annotated with invariants; results establish partial
++// correctness and assertion safety, not termination.
++class Command {
++public:
++    enum class Kind{Skip,Assign,Assert,Sequence,If,While};
++private:
++    Kind kind_;
++    std::vector<fp::Term> terms_;
++    std::vector<Command> children_;
++    explicit Command(Kind k,std::vector<fp::Term> terms={},std::vector<Command> children={}):kind_(k),terms_(std::move(terms)),children_(std::move(children)){}
++public:
++    static Command skip(){return Command(Kind::Skip);}
++    static Command assign(fp::Term var,fp::Term value){fp::require(var.op()==fp::Op::Free&&!var.contains_local()&&var.type()==value.type(),"invalid assignment");return Command(Kind::Assign,{std::move(var),std::move(value)});}
++    static Command check(fp::Term assertion){return Command(Kind::Assert,{std::move(assertion)});}
++    static Command sequence(std::vector<Command> commands){return Command(Kind::Sequence,{},std::move(commands));}
++    static Command branch(fp::Term guard,Command yes,Command no){return Command(Kind::If,{std::move(guard)},{std::move(yes),std::move(no)});}
++    static Command loop(fp::Term guard,fp::Term invariant,Command body){return Command(Kind::While,{std::move(guard),std::move(invariant)},{std::move(body)});}
++    Kind kind()const{return kind_;}
++    const auto& terms()const{return terms_;}
++    const auto& children()const{return children_;}
++};
++struct VerificationCondition {std::string role;fp::Judgment judgment;};
++class VCGenerator {
++    fp::Theory theory_;
++    fp::Budget budget_;
++    std::vector<VerificationCondition> vc_;
++    void add(std::string role,fp::Context assumptions,fp::Term conclusion){
++        budget_.tick();fp::bounded(vc_.size()<budget_.limits().nodes,"verification-condition limit");
++        fp::Judgment j{std::move(assumptions),std::move(conclusion)};theory_.validate(j,budget_);
++        vc_.push_back({std::move(role),std::move(j)});
++    }
++    fp::Term wp(const Command& c,fp::Term q,std::size_t depth){
++        budget_.tick();budget_.depth(depth);theory_.proposition(q,budget_);
++        const auto& t=c.terms();const auto& ch=c.children();
++        switch(c.kind()){
++        case Command::Kind::Skip:return q;
++        case Command::Kind::Assign:theory_.validate(t[0],budget_);theory_.validate(t[1],budget_);return fp::substitute(q,{{t[0],t[1]}},budget_);
++        case Command::Kind::Assert:theory_.proposition(t[0],budget_);return fp::conjunction(t[0],q);
++        case Command::Kind::Sequence:
++            for(auto i=ch.rbegin();i!=ch.rend();++i)q=wp(*i,std::move(q),depth+1);
++            return q;
++        case Command::Kind::If:{
++            theory_.proposition(t[0],budget_);
++            auto l=wp(ch[0],q,depth+1),r=wp(ch[1],q,depth+1);
++            return fp::conjunction(fp::implies(t[0],l),fp::implies(fp::negate(t[0]),r));
++        }
++        case Command::Kind::While:{
++            theory_.proposition(t[0],budget_);theory_.proposition(t[1],budget_);
++            auto body=wp(ch[0],t[1],depth+1);
++            add("loop-preservation",{t[1],t[0]},body);
++            add("loop-exit",{t[1],fp::negate(t[0])},std::move(q));return t[1];
++        }}throw fp::Error("unknown command");
++    }
++public:
++    explicit VCGenerator(fp::Theory t,fp::Limits l={}):theory_(std::move(t)),budget_(l){}
++    std::vector<VerificationCondition> generate(fp::Term pre,const Command& code,fp::Term post){
++        budget_=fp::Budget(budget_.limits());vc_.clear();theory_.proposition(pre,budget_);
++        auto weakest=wp(code,std::move(post),1);add("entry",{std::move(pre)},std::move(weakest));return vc_;
++    }
++};
++struct VCReport {VerificationCondition goal;solvers::Result result;};
++struct HoareReport {
++    bool all_obligations_checked=false;
++    std::vector<VCReport> conditions;
++};
++inline HoareReport verify_partial(const fp::Theory& theory,const Command& command,fp::Term pre,fp::Term post,const solvers::Engine& engine=solvers::Engine::standard(),fp::Policy policy={},fp::Limits limits={}) {
++    fp::require(theory.logic()==fp::Logic::ClassicalHOL&&policy.allow_classical,"imperative branch semantics require classical foundation");
++    HoareReport r;auto vcs=VCGenerator(theory,limits).generate(std::move(pre),command,std::move(post));
++    r.all_obligations_checked=true;
++    auto each=limits;each.steps=limits.steps/vcs.size();
++    for(auto& vc:vcs){auto a=engine.solve(theory,vc.judgment,policy,each);r.all_obligations_checked&=a.theorem.has_value();r.conditions.push_back({std::move(vc),std::move(a)});}
++    return r;
++}
++}
+diff --git a/cornerstone/Henpeck/Logics/Linear.hpp b/cornerstone/Henpeck/Logics/Linear.hpp
+new file mode 100644
+index 00000000..b38ffdc3
+--- /dev/null
++++ b/cornerstone/Henpeck/Logics/Linear.hpp
+@@ -0,0 +1,128 @@
++#pragma once
++#include <libproof/Core.hpp>
++#include <functional>
++namespace henpeck::logics::linear {
++namespace fp=Firestone::proof;
++// Separate object logic: single-conclusion intuitionistic multiplicative-
++// additive linear logic without exponentials or cut. No conversion of these
++// proof handles into ordinary HOL theorems (where contraction is admissible).
++inline constexpr const char* foundation="Henpeck.IMALL.1";
++class Formula {
++public:enum class Kind {Atom,One,Tensor,Lolli,With,Plus,Top,Zero};
++private:
++    Kind kind_;std::vector<Formula> args_;std::string key_;std::size_t depth_;
++    Formula(Kind k,std::vector<Formula> args,std::string name={}):kind_(k),args_(std::move(args)),key_(std::to_string(static_cast<unsigned>(kind_))+";"),depth_(1){
++        fp::field(key_,name);for(const auto& a:args_){depth_=std::max(depth_,a.depth_+1);fp::bounded(a.key_.size()<=fp::structural_limit-key_.size(),"linear formula size");fp::field(key_,a.key_);fp::bounded(key_.size()<=fp::structural_limit,"linear formula size");}fp::bounded(depth_<=fp::structural_depth,"linear formula depth");
++    }
++public:
++    static Formula atom(std::string name){fp::check_name(name);return Formula(Kind::Atom,{},std::move(name));}
++    static Formula one(){return Formula(Kind::One,{});}static Formula top(){return Formula(Kind::Top,{});}static Formula zero(){return Formula(Kind::Zero,{});}
++    static Formula binary(Kind k,Formula a,Formula b){fp::require(k==Kind::Tensor||k==Kind::Lolli||k==Kind::With||k==Kind::Plus,"invalid linear connective");return Formula(k,{std::move(a),std::move(b)});}
++    Kind kind()const{return kind_;}const auto& args()const{return args_;}const auto& key()const{return key_;}std::size_t depth()const{return depth_;}
++    friend bool operator==(const Formula& a,const Formula& b){return a.key_==b.key_;}friend bool operator!=(const Formula& a,const Formula& b){return !(a==b);}friend bool operator<(const Formula& a,const Formula& b){return a.key_<b.key_;}
++};
++using Context=std::multiset<Formula>;
++struct Sequent {Context context;Formula goal;friend bool operator==(const Sequent& a,const Sequent& b){return a.context==b.context&&a.goal==b.goal;}friend bool operator!=(const Sequent& a,const Sequent& b){return !(a==b);}};
++enum class Rule {Id,OneR,OneL,TensorR,TensorL,LolliR,LolliL,WithR,WithL1,WithL2,PlusR1,PlusR2,PlusL,TopR,ZeroL};
++struct Node {Rule rule;Sequent claim;std::vector<std::size_t> premises;std::optional<Formula> principal;};
++struct Certificate {std::string logic=foundation;std::vector<Node> nodes;std::size_t root=0;Sequent claim;};
++inline bool remove(Context& ctx,const Formula& f){auto i=ctx.find(f);if(i==ctx.end())return false;ctx.erase(i);return true;}
++inline Context merge(Context a,const Context& b){a.insert(b.begin(),b.end());return a;}
++inline Context extend(Context a,const Formula& f){a.insert(f);return a;}
++class Checker {
++public:
++    static bool replay(const Certificate& cert,const Sequent& expected,fp::Limits limits={}) {
++        try {
++            fp::Budget b(limits);if(cert.logic!=foundation||cert.claim!=expected||cert.root>=cert.nodes.size())return false;
++            fp::bounded(cert.nodes.size()<=limits.nodes,"linear certificate node limit");
++            std::vector<bool> live(cert.nodes.size());live[cert.root]=true;
++            for(std::size_t k=cert.nodes.size();k>0;--k){
++                b.tick();auto i=k-1;const auto& n=cert.nodes[i];if(!live[i])return false;
++                fp::bounded(n.premises.size()<=2&&n.claim.context.size()<=limits.nodes,"linear proof arity/context limit");
++                b.depth(n.claim.goal.depth());std::size_t bytes=n.claim.goal.key().size();fp::bounded(bytes<=limits.bytes,"linear formula bytes");
++                for(const auto& f:n.claim.context){b.tick();b.depth(f.depth());fp::bounded(f.key().size()<=limits.bytes-bytes,"linear sequent bytes");bytes+=f.key().size();}
++                for(auto p:n.premises){b.tick();if(p>=i)return false;live[p]=true;}
++            }
++            for(const auto& n:cert.nodes){
++                b.tick(n.claim.context.size()+1);
++                auto shape=[&](std::size_t arity,bool left){return n.premises.size()==arity&&bool(n.principal)==left;};
++                auto get=[&](std::size_t x)->const Sequent&{return cert.nodes.at(n.premises.at(x)).claim;};
++                const auto& c=n.claim.context;const auto& g=n.claim.goal;using K=Formula::Kind;
++                auto remaining=c;
++                if(n.principal&&!remove(remaining,*n.principal))return false;
++                switch(n.rule){
++                case Rule::Id:if(!shape(0,false)||c.size()!=1||*c.begin()!=g)return false;break;
++                case Rule::OneR:if(!shape(0,false)||!c.empty()||g.kind()!=K::One)return false;break;
++                case Rule::OneL:if(!shape(1,true)||n.principal->kind()!=K::One||get(0)!=Sequent{remaining,g})return false;break;
++                case Rule::TensorR:if(!shape(2,false)||g.kind()!=K::Tensor||get(0).goal!=g.args()[0]||get(1).goal!=g.args()[1]||merge(get(0).context,get(1).context)!=c)return false;break;
++                case Rule::TensorL:if(!shape(1,true)||n.principal->kind()!=K::Tensor||get(0)!=Sequent{extend(extend(remaining,n.principal->args()[0]),n.principal->args()[1]),g})return false;break;
++                case Rule::LolliR:if(!shape(1,false)||g.kind()!=K::Lolli||get(0)!=Sequent{extend(c,g.args()[0]),g.args()[1]})return false;break;
++                case Rule::LolliL:{
++                    if(!shape(2,true)||n.principal->kind()!=K::Lolli||get(0).goal!=n.principal->args()[0]||get(1).goal!=g)return false;
++                    auto cont=get(1).context;if(!remove(cont,n.principal->args()[1])||merge(get(0).context,cont)!=remaining)return false;break;}
++                case Rule::WithR:if(!shape(2,false)||g.kind()!=K::With||get(0)!=Sequent{c,g.args()[0]}||get(1)!=Sequent{c,g.args()[1]})return false;break;
++                case Rule::WithL1:case Rule::WithL2:if(!shape(1,true)||n.principal->kind()!=K::With||get(0)!=Sequent{extend(remaining,n.principal->args()[n.rule==Rule::WithL1?0:1]),g})return false;break;
++                case Rule::PlusR1:case Rule::PlusR2:if(!shape(1,false)||g.kind()!=K::Plus||get(0)!=Sequent{c,g.args()[n.rule==Rule::PlusR1?0:1]})return false;break;
++                case Rule::PlusL:if(!shape(2,true)||n.principal->kind()!=K::Plus||get(0)!=Sequent{extend(remaining,n.principal->args()[0]),g}||get(1)!=Sequent{extend(remaining,n.principal->args()[1]),g})return false;break;
++                case Rule::TopR:if(!shape(0,false)||g.kind()!=K::Top)return false;break;
++                case Rule::ZeroL:if(!shape(0,true)||n.principal->kind()!=K::Zero)return false;break;
++                default:return false;
++                }
++            }
++            return cert.nodes[cert.root].claim==expected;
++        }catch(const fp::Error&){return false;}catch(const std::out_of_range&){return false;}
++    }
++};
++class Search {
++    fp::Budget budget_;std::vector<Node> nodes_;
++    using Id=std::optional<std::size_t>;
++    Id emit(Rule rule,const Sequent& j,std::vector<std::size_t> premises={},std::optional<Formula> principal={}){
++        budget_.tick();fp::bounded(nodes_.size()<budget_.limits().nodes,"linear proof node limit");nodes_.push_back({rule,j,std::move(premises),std::move(principal)});return nodes_.size()-1;
++    }
++    // Enumerate multiset partitions; every occurrence is assigned once.
++    Id split(const Context& c,const std::function<Id(const Context&,const Context&)>& k){
++        std::vector<Formula> items(c.begin(),c.end());Context l,r;
++        auto walk=[&](auto&& self,std::size_t i)->Id{
++            budget_.tick();budget_.depth(i);fp::bounded(i<=fp::structural_depth,"linear partition depth limit");if(i==items.size())return k(l,r);
++            l.insert(items[i]);if(auto p=self(self,i+1))return p;remove(l,items[i]);
++            r.insert(items[i]);if(auto p=self(self,i+1))return p;remove(r,items[i]);return {};
++        };return walk(walk,0);
++    }
++    Id solve(const Sequent& j,std::size_t depth){
++        using K=Formula::Kind;budget_.tick();budget_.depth(depth);fp::bounded(depth<=fp::structural_depth,"linear search depth limit");fp::bounded(j.context.size()<=budget_.limits().nodes,"linear context limit");
++        const auto& c=j.context;const auto& g=j.goal;
++        if(c.size()==1&&*c.begin()==g)return emit(Rule::Id,j);
++        if(g.kind()==K::One&&c.empty())return emit(Rule::OneR,j);
++        if(g.kind()==K::Top)return emit(Rule::TopR,j);
++        auto one=[&](Rule r,Sequent child,std::optional<Formula> principal={})->Id{
++            auto save=nodes_.size();if(auto p=solve(child,depth+1))return emit(r,j,{*p},std::move(principal));nodes_.erase(nodes_.begin()+static_cast<std::ptrdiff_t>(save),nodes_.end());return {};
++        };
++        auto two=[&](Rule r,Sequent a,Sequent b,std::optional<Formula> principal={})->Id{
++            auto save=nodes_.size();if(auto p=solve(a,depth+1))if(auto q=solve(b,depth+1))return emit(r,j,{*p,*q},std::move(principal));nodes_.erase(nodes_.begin()+static_cast<std::ptrdiff_t>(save),nodes_.end());return {};
++        };
++        for(const auto& f:c){budget_.tick();if(f.kind()==K::Zero)return emit(Rule::ZeroL,j,{},f);}
++        if(g.kind()==K::Lolli)return one(Rule::LolliR,{extend(c,g.args()[0]),g.args()[1]});
++        if(g.kind()==K::With)return two(Rule::WithR,{c,g.args()[0]},{c,g.args()[1]});
++        for(const auto& f:c){
++            budget_.tick();auto rest=c;remove(rest,f);
++            if(f.kind()==K::One)return one(Rule::OneL,{rest,g},f);
++            if(f.kind()==K::Tensor)return one(Rule::TensorL,{extend(extend(rest,f.args()[0]),f.args()[1]),g},f);
++            if(f.kind()==K::Plus)return two(Rule::PlusL,{extend(rest,f.args()[0]),g},{extend(rest,f.args()[1]),g},f);
++        }
++        if(g.kind()==K::Tensor){if(auto p=split(c,[&](const Context& l,const Context& r){return two(Rule::TensorR,{l,g.args()[0]},{r,g.args()[1]});}))return p;}
++        if(g.kind()==K::Plus){if(auto p=one(Rule::PlusR1,{c,g.args()[0]}))return p;if(auto p=one(Rule::PlusR2,{c,g.args()[1]}))return p;}
++        for(const auto& f:c){
++            budget_.tick();auto rest=c;remove(rest,f);
++            if(f.kind()==K::With){if(auto p=one(Rule::WithL1,{extend(rest,f.args()[0]),g},f))return p;if(auto p=one(Rule::WithL2,{extend(rest,f.args()[1]),g},f))return p;}
++            if(f.kind()==K::Lolli){if(auto p=split(rest,[&](const Context& l,const Context& r){return two(Rule::LolliL,{l,f.args()[0]},{extend(r,f.args()[1]),g},f);}))return p;}
++        }
++        return {};
++    }
++public:
++    explicit Search(fp::Limits l={}):budget_(l){}
++    std::optional<Certificate> prove(Sequent goal){
++        budget_=fp::Budget(budget_.limits());nodes_.clear();auto r=solve(goal,1);if(!r)return {};
++        Certificate c{foundation,std::move(nodes_),*r,goal};if(!Checker::replay(c,goal,budget_.limits()))return {};return c;
++    }
++};
++}
+diff --git a/cornerstone/Henpeck/Logics/README.md b/cornerstone/Henpeck/Logics/README.md
+new file mode 100644
+index 00000000..a7ee0a12
+--- /dev/null
++++ b/cornerstone/Henpeck/Logics/README.md
+@@ -0,0 +1,42 @@
++# Henpeck logical profiles
++
++- **HOL / FOL / constructive reasoning** are provided by LibProof foundations,
++  with proof-producing automation in `../Solvers`. FOL is a restricted term
++  fragment, not an implicit conversion to another foundational calculus.
++- **Intuitionistic multiplicative-additive linear logic** (`Linear.hpp`) has
++  a separate version-tagged cut-free sequent checker and multiset context,
++  including tensor, linear implication, multiplicative unit, additives with,
++  plus, top and zero. Context splitting consumes each occurrence once; general
++  weakening and contraction are not rules. `Search::prove` performs bounded
++  partition/backward search and `Checker::replay` checks exact premise and
++  conclusion contexts, backwards-only proof references and reachability.
++  This is a separate checked proof artifact, not a HOL theorem, and does not
++  support exponentials, polymorphism or unrestricted cut. Its small checker
++  is implemented in C++, not itself mechanically verified.
++- **Hoare verification** (`Hoare.hpp`) generates VCs using capture-avoiding
++  mathematical assignment substitution, assertions, sequences, conditionals
++  and user-supplied loop invariants. `verify_partial` returns each individual
++  proof or unknown with the exact source obligation. This is a pure, classical
++  state language; no C pointer/overflow/undefined-behavior or external I/O
++  semantics is inferred. Loops establish partial correctness only, not
++  termination; proofs are individual HOL judgments, not a new Hoare kernel
++  inference or mechanically verified VC compiler.
++- **Resource contracts** (`Resources.hpp`) generate explicit nonnegative
++  integer availability/consumption/remainder obligations with exact balance
++  and nonnegative half-open interval disjointness. No implicit ownership,
++  heap allocation, physical memory semantics or separation-logic frame rule.
++- **CTL** (`Temporal.hpp`) models finite explicit total Kripke graphs with
++  labels, initial states and transitions. Least/greatest fixedpoints implement
++  AX/EX, AF/EF, AG/EG, and strong AU/EU. It rejects dead ends (the caller may
++  explicitly add a stutter step). `prove_safety` returns a concrete BFS path
++  from an initial state to an unsafe state, or constructs three finite-state
++  HOL obligations for initial inclusion, inductive transition closure and
++  property inclusion. These obligations use explicit bitvector state indices
++  and enumerated edges, and each returned certificate replays with LibProof.
++  General CTL satisfaction itself is a bounded algorithm result, not a kernel
++  theorem; only concrete AG safety has the explicit replayable encoding here.
++  No LTL fairness, symbolic IC3/PDR, unbounded model, real-time clock-zone
++  semantics or connection to an arbitrary program is inferred.
++
++All models/checkers are opt-in and explicit. Never reinterpret one logic's
++checked artifact as a theorem in another foundation without a checked bridge.
+diff --git a/cornerstone/Henpeck/Logics/Resources.hpp b/cornerstone/Henpeck/Logics/Resources.hpp
+new file mode 100644
+index 00000000..29a84808
+--- /dev/null
++++ b/cornerstone/Henpeck/Logics/Resources.hpp
+@@ -0,0 +1,35 @@
++#pragma once
++#include "../Solvers/Engine.hpp"
++namespace henpeck::logics {
++namespace fp=Firestone::proof;
++// A resource contract is a bounded multiset of nonnegative mathematical
++// integer quantities, not a coercion of linear logic to ordinary HOL.
++// A caller proves consumption <= available and exact balance for each kind.
++struct Resource {std::string name;fp::Term available, consumed, remaining;};
++inline std::vector<fp::Judgment> resource_obligations(const fp::Context& pre,const std::vector<Resource>& resources,fp::Limits limits={}) {
++    fp::Budget b(limits);std::set<std::string> seen;std::vector<fp::Judgment> out;
++    auto le=[](fp::Term a,fp::Term c){return fp::binary(fp::Op::Le,std::move(a),std::move(c));};
++    auto add=[&](fp::Term p){b.tick();fp::bounded(out.size()<limits.nodes,"resource obligation limit");out.push_back({pre,std::move(p)});};
++    for(const auto& r:resources){fp::check_name(r.name);fp::require(seen.insert(r.name).second,"duplicate resource kind");
++        fp::require(r.available.type()==fp::Type::integer()&&r.consumed.type()==fp::Type::integer()&&r.remaining.type()==fp::Type::integer(),"resource quantity must be Int");
++        add(le(fp::integer(0),r.available));add(le(fp::integer(0),r.consumed));add(le(fp::integer(0),r.remaining));
++        add(le(r.consumed,r.available));auto sum=fp::binary(fp::Op::Add,r.consumed,r.remaining);
++        // Split exact equality into two affine bounds (the kernel's linear
++        // rule is a strict contradiction rule for inequality conclusions).
++        add(le(sum,r.available));add(le(r.available,sum));
++    }return out;
++}
++// Separation of mathematical half-open intervals. No physical memory,
++// allocation, provenance, C pointer wrapping or frame rule is inferred.
++struct Region {fp::Term start,size;};
++inline std::vector<fp::Judgment> region_obligations(const fp::Context& assumptions,const std::vector<Region>& regions,fp::Limits limits={}) {
++    fp::Budget b(limits);std::vector<fp::Judgment> out;
++    auto le=[](fp::Term a,fp::Term c){return fp::binary(fp::Op::Le,std::move(a),std::move(c));};
++    auto add=[&](fp::Term p){b.tick();fp::bounded(out.size()<limits.nodes,"region obligation limit");out.push_back({assumptions,std::move(p)});};
++    for(const auto& r:regions){fp::require(r.start.type()==fp::Type::integer()&&r.size.type()==fp::Type::integer(),"region coordinate must be Int");add(le(fp::integer(0),r.start));add(le(fp::integer(0),r.size));}
++    for(std::size_t i=0;i<regions.size();++i)for(std::size_t j=i+1;j<regions.size();++j){
++        const auto& a=regions[i];const auto& c=regions[j];auto end_a=fp::binary(fp::Op::Add,a.start,a.size),end_c=fp::binary(fp::Op::Add,c.start,c.size);
++        add(fp::disjunction(fp::equal(a.size,fp::integer(0)),fp::disjunction(fp::equal(c.size,fp::integer(0)),fp::disjunction(le(end_a,c.start),le(end_c,a.start)))));
++    }return out;
++}
++}
+diff --git a/cornerstone/Henpeck/Logics/Temporal.hpp b/cornerstone/Henpeck/Logics/Temporal.hpp
+new file mode 100644
+index 00000000..0331ec15
+--- /dev/null
++++ b/cornerstone/Henpeck/Logics/Temporal.hpp
+@@ -0,0 +1,114 @@
++#pragma once
++#include "../Solvers/Engine.hpp"
++#include <deque>
++namespace henpeck::logics {
++namespace fp=Firestone::proof;
++using State=std::size_t;
++using States=std::set<State>;
++struct Kripke {
++    std::vector<std::vector<State>> successors;
++    States initial;
++    std::map<std::string,States> labels;
++    void validate(fp::Budget& budget)const{
++        fp::bounded(!successors.empty()&&successors.size()<=budget.limits().nodes,"Kripke state limit");
++        fp::require(!initial.empty(),"empty initial state set");
++        auto states=[&](const States& xs){for(auto x:xs){budget.tick();fp::require(x<successors.size(),"invalid state");}};
++        states(initial);
++        for(const auto& row:successors){budget.tick();fp::require(!row.empty(),"CTL requires total transition relation");for(auto s:row){budget.tick();fp::require(s<successors.size(),"invalid transition");}}
++        for(const auto& item:labels){fp::check_name(item.first);states(item.second);}
++    }
++};
++// CTL formulas are immutable finite trees. EU/AU are strong until.
++class CTL {
++public:enum class Kind{Atom,True,Not,And,Or,EX,AX,EF,AF,EG,AG,EU,AU};
++private:
++    Kind kind_;std::string atom_;std::vector<CTL> args_;
++    explicit CTL(Kind k,std::string a={},std::vector<CTL> xs={}):kind_(k),atom_(std::move(a)),args_(std::move(xs)){}
++public:
++    static CTL atom(std::string name){return CTL(Kind::Atom,std::move(name));}
++    static CTL truth(){return CTL(Kind::True);}
++    static CTL unary(Kind k,CTL a){fp::require(k==Kind::Not||k==Kind::EX||k==Kind::AX||k==Kind::EF||k==Kind::AF||k==Kind::EG||k==Kind::AG,"invalid CTL unary constructor");return CTL(k,{}, {std::move(a)});}
++    static CTL binary(Kind k,CTL a,CTL b){fp::require(k==Kind::And||k==Kind::Or||k==Kind::EU||k==Kind::AU,"invalid CTL binary constructor");return CTL(k,{}, {std::move(a),std::move(b)});}
++    Kind kind()const{return kind_;}const auto& name()const{return atom_;}const auto& args()const{return args_;}
++};
++class ModelChecker {
++    Kripke graph_;fp::Budget budget_;States all_;
++    States combine(const States& a,const States& b,bool join){States r;for(auto x:all_){budget_.tick();if(join?(a.count(x)||b.count(x)):(a.count(x)&&b.count(x)))r.insert(x);}return r;}
++    States pre(const States& x,bool universal){States r;for(auto s:all_){bool ok=universal;for(auto d:graph_.successors[s]){budget_.tick();if(universal&&!x.count(d)){ok=false;break;}if(!universal&&x.count(d)){ok=true;break;}}if(ok)r.insert(s);}return r;}
++    States fixed(const States& guard,const States& goal,bool universal,bool greatest){
++        // Least fixpoint for until; greatest for globally.
++        States x=greatest?all_:States{};
++        for(;;){budget_.tick();auto a=combine(guard,pre(x,universal),false);auto next=greatest?std::move(a):combine(goal,a,true);if(next==x)return x;x=std::move(next);}
++    }
++    States eval(const CTL& q,std::size_t depth){
++        budget_.tick();budget_.depth(depth);using K=CTL::Kind;
++        if(q.kind()==K::Atom){auto i=graph_.labels.find(q.name());fp::require(i!=graph_.labels.end(),"unknown CTL atom");return i->second;}
++        if(q.kind()==K::True)return all_;
++        auto x=eval(q.args()[0],depth+1);
++        switch(q.kind()){
++        case K::Not:{States r;for(auto s:all_){budget_.tick();if(!x.count(s))r.insert(s);}return r;}
++        case K::And:return combine(x,eval(q.args()[1],depth+1),false);
++        case K::Or:return combine(x,eval(q.args()[1],depth+1),true);
++        case K::EX:return pre(x,false);case K::AX:return pre(x,true);
++        case K::EF:return fixed(all_,x,false,false);case K::AF:return fixed(all_,x,true,false);
++        case K::EG:return fixed(x,{},false,true);case K::AG:return fixed(x,{},true,true);
++        case K::EU:return fixed(x,eval(q.args()[1],depth+1),false,false);
++        case K::AU:return fixed(x,eval(q.args()[1],depth+1),true,false);
++        default:throw fp::Error("invalid CTL formula");
++        }
++    }
++public:
++    explicit ModelChecker(const Kripke& g,fp::Limits l={}):graph_(g),budget_(l){graph_.validate(budget_);for(State i=0;i<graph_.successors.size();++i)all_.insert(i);}
++    States satisfying(const CTL& q){budget_=fp::Budget(budget_.limits());graph_.validate(budget_);return eval(q,1);}
++};
++struct Reachability {
++    States reachable;
++    std::vector<State> counterexample; // path from initial to first unsafe state
++};
++inline Reachability reach(const Kripke& graph,const States& safe,fp::Budget& b){
++    graph.validate(b);for(auto s:safe){b.tick();fp::require(s<graph.successors.size(),"unknown safe state");}
++    Reachability r;std::deque<State> todo;std::map<State,State> parent;
++    for(auto s:graph.initial){todo.push_back(s);r.reachable.insert(s);parent.emplace(s,s);}
++    while(!todo.empty()){
++        b.tick();auto s=todo.front();todo.pop_front();
++        if(!safe.count(s)&&r.counterexample.empty()){
++            auto at=s;for(;;){b.tick();r.counterexample.push_back(at);if(parent.at(at)==at)break;at=parent.at(at);}std::reverse(r.counterexample.begin(),r.counterexample.end());
++        }
++        for(auto d:graph.successors[s]){b.tick();if(r.reachable.insert(d).second){parent.emplace(d,s);todo.push_back(d);}}
++    }return r;
++}
++inline fp::Term any(const std::vector<fp::Term>& terms,std::size_t begin,std::size_t end,fp::Budget& b){
++    b.tick();if(begin==end)return fp::Term::truth(false);if(end-begin==1)return terms[begin];auto mid=begin+(end-begin)/2;return fp::disjunction(any(terms,begin,mid,b),any(terms,mid,end,b));
++}
++inline fp::Term membership(const States& set,const fp::Term& var,fp::Budget& b){
++    std::vector<fp::Term> terms;for(auto s:set){b.tick();terms.push_back(fp::equal(var,fp::bits(s,var.type().width())));}return any(terms,0,terms.size(),b);
++}
++// Independently replayable HOL obligations for AG safety of an explicit
++// finite Kripke model, using bitvector-valued state indices. The encoding
++// explicitly enumerates transitions; no claim about an external program.
++struct SafetyResult {
++    fp::Status status=fp::Status::Unknown;
++    Reachability reachability;
++    std::vector<fp::Judgment> claims;
++    std::vector<fp::Certificate> certificates;
++};
++inline SafetyResult prove_safety(const Kripke& graph,const States& safe,fp::Limits limits={}) {
++    SafetyResult r;
++    try {
++        fp::Budget b(limits);r.reachability=reach(graph,safe,b);
++        if(!r.reachability.counterexample.empty()){r.status=fp::Status::Counterexample;return r;}
++        std::size_t width=1;for(auto x=graph.successors.size()-1;x>1;x>>=1)++width;
++        auto type=fp::Type::bits(width);auto src=fp::Term::free("$state",type),dst=fp::Term::free("$next",type);
++        auto init=membership(graph.initial,src,b),inv=membership(r.reachability.reachable,src,b),inv_next=membership(r.reachability.reachable,dst,b),good=membership(safe,src,b);
++        std::vector<fp::Term> edges;
++        for(State s=0;s<graph.successors.size();++s)for(auto d:graph.successors[s]){
++            b.tick();fp::bounded(edges.size()<limits.nodes,"transition encoding limit");edges.push_back(fp::conjunction(fp::equal(src,fp::bits(s,width)),fp::equal(dst,fp::bits(d,width))));
++        }
++        auto relation=any(edges,0,edges.size(),b);
++        r.claims={{{init},inv},{{inv,relation},inv_next},{{inv},good}};
++        fp::Theory t;auto engine=solvers::Engine::standard();auto each=limits;each.steps=(limits.steps-b.used())/3;
++        for(const auto& j:r.claims){auto result=engine.solve(t,j,{},each);if(!result.certificate){r.certificates.clear();r.status=result.status==fp::Status::ResourceLimit?result.status:fp::Status::Unknown;return r;}r.certificates.push_back(std::move(*result.certificate));}
++        r.status=fp::Status::Checked;return r;
++    }catch(const fp::Error& e){r.status=e.status();r.certificates.clear();return r;}
++}
++}
+diff --git a/cornerstone/Henpeck/Solvers/DPLL.hpp b/cornerstone/Henpeck/Solvers/DPLL.hpp
+new file mode 100644
+index 00000000..f3b00d4c
+--- /dev/null
++++ b/cornerstone/Henpeck/Solvers/DPLL.hpp
+@@ -0,0 +1,77 @@
++#pragma once
++#include <libproof/LibProof.hpp>
++namespace henpeck::solvers {
++namespace fp = Firestone::proof;
++
++// A chronological DPLL refutation search that learns the negated decision
++// trail at conflicts. Each learned clause is RUP (unit conflict, or the two
++// already-learned child clauses). No learned clause is trusted by Henpeck.
++class DPLL {
++    fp::Budget budget_;
++    fp::CNF clauses_, additions_;
++    std::size_t variables_;
++    bool used_=false;
++    enum class State { Conflict, Satisfied, Branch };
++    struct Propagation {State state; fp::Literal split;};
++    Propagation propagate(const fp::Clause& decisions) {
++        std::vector<int> values(variables_+1,0);
++        auto assign=[&](fp::Literal l){auto v=fp::variable(l);int sign=l>0?1:-1;if(values[v]==-sign)return false;values[v]=sign;return true;};
++        for(auto l:decisions){budget_.tick();if(!assign(l))return {State::Conflict,0};}
++        bool changed=true;
++        while(changed) {
++            changed=false;bool all=true;fp::Literal split=0;
++            for(const auto& row:clauses_) {
++                budget_.tick(row.size()+1);
++                bool satisfied=false;std::size_t missing=0;fp::Literal unit=0;
++                for(auto l:row){auto v=values[fp::variable(l)];if(v==(l>0?1:-1)){satisfied=true;break;}if(!v){++missing;unit=l;}}
++                if(satisfied)continue;
++                all=false;if(!missing)return {State::Conflict,0};
++                if(missing==1){if(!assign(unit))return {State::Conflict,0};changed=true;}
++                else if(!split)split=unit;
++            }
++            if(!changed)return all?Propagation{State::Satisfied,0}:Propagation{State::Branch,split};
++        }
++        throw fp::Error("unreachable DPLL state");
++    }
++    void learn(const fp::Clause& decisions) {
++        fp::bounded(additions_.size()<budget_.limits().nodes,"DPLL learnt clause budget");
++        fp::bounded(clauses_.size()-additions_.size()<=budget_.limits().nodes,"DPLL initial clause budget");
++        fp::Clause learned;learned.reserve(decisions.size());
++        for(auto l:decisions)learned.push_back(-l);
++        learned=fp::canonical_clause(std::move(learned),variables_,budget_);
++        // Independent local verification before accepting into the search.
++        fp::require(fp::rup(clauses_,learned,variables_,budget_),"invalid DPLL learned clause");
++        clauses_.push_back(learned);additions_.push_back(std::move(learned));
++    }
++    bool refute(fp::Clause& decisions,std::size_t depth) {
++        budget_.tick();budget_.depth(depth);fp::bounded(depth<=fp::structural_depth,"DPLL recursion limit");
++        auto p=propagate(decisions);
++        if(p.state==State::Satisfied)return false;
++        if(p.state==State::Conflict){learn(decisions);return true;}
++        fp::require(p.split!=0,"missing DPLL split");
++        decisions.push_back(p.split);
++        if(!refute(decisions,depth+1)){decisions.pop_back();return false;}
++        decisions.back()=-p.split;
++        if(!refute(decisions,depth+1)){decisions.pop_back();return false;}
++        decisions.pop_back();learn(decisions);return true;
++    }
++public:
++    DPLL(fp::CNF clauses,std::size_t variables,fp::Limits limits):budget_(limits),clauses_(std::move(clauses)),variables_(variables){
++        fp::bounded(variables_<=limits.nodes&&clauses_.size()<=limits.nodes&&variables_<static_cast<std::size_t>(std::numeric_limits<fp::Literal>::max()),"DPLL dimensions");
++        for(auto& c:clauses_)c=fp::canonical_clause(std::move(c),variables_,budget_);
++    }
++    std::optional<fp::CNF> prove(){fp::require(!used_,"DPLL session already consumed");used_=true;fp::Clause decisions;if(!refute(decisions,0))return {};return additions_;}
++};
++inline fp::Tactic dpll() {
++    return [](const fp::Theory& t,const fp::Judgment& j,const fp::Policy& p,fp::Limits l)->std::optional<fp::Certificate>{
++        if(t.logic()!=fp::Logic::ClassicalHOL||!p.allow_classical)return {};
++        fp::Budget b(l);t.validate(j,b);auto e=fp::encode_refutation(j,b);
++        // Share remaining generation budget with DPLL after encoding.
++        auto remaining=l;remaining.steps-=b.used();
++        auto proof=DPLL(std::move(e.clauses),e.variables.size(),remaining).prove();if(!proof)return {};
++        auto c=fp::certificate(t,{{fp::Rule::RUP,{},fp::certificate_terms(j),{},std::move(*proof)}},0,j,l);
++        if(!fp::Kernel().check(t,c,p,l))return {};
++        return c;
++    };
++}
++}
+diff --git a/cornerstone/Henpeck/Solvers/Engine.hpp b/cornerstone/Henpeck/Solvers/Engine.hpp
+new file mode 100644
+index 00000000..0c7a9995
+--- /dev/null
++++ b/cornerstone/Henpeck/Solvers/Engine.hpp
+@@ -0,0 +1,58 @@
++#pragma once
++#include "Focused.hpp"
++#include "DPLL.hpp"
++#include "GroundResolution.hpp"
++#include "Equality.hpp"
++#include "SMT.hpp"
++#include <functional>
++namespace henpeck::solvers {
++namespace fp=Firestone::proof;
++struct Attempt {std::string provider;fp::Status status;std::string detail;};
++struct Result {
++    fp::Status status=fp::Status::Unknown;
++    std::optional<fp::Certificate> certificate;
++    std::optional<fp::Theorem> theorem;
++    fp::Values counterexample;
++    std::vector<Attempt> attempts;
++};
++// Ordered extensible proof providers. A malformed or mismatched candidate
++// never becomes a theorem. Exception handling distinguishes budget exhaustion.
++class Engine {
++    std::vector<std::pair<std::string,fp::Tactic>> providers_;
++public:
++    void add(std::string name,fp::Tactic provider){
++        fp::check_name(name);fp::require(bool(provider),"empty proof provider");
++        for(const auto& p:providers_)fp::require(p.first!=name,"duplicate proof provider");
++        providers_.emplace_back(std::move(name),std::move(provider));
++    }
++    static Engine standard(std::vector<fp::Term> witnesses={}) {
++        Engine e;e.add("focused",focused(std::move(witnesses)));e.add("dpll",dpll());e.add("ground-resolution",ground_resolution());e.add("equality",equality());
++        e.add("linarith",fp::linarith());e.add("affine-smt",affine_smt());e.add("bitblast",fp::bv_decide());e.add("finite",fp::finite_tactic());
++        e.add("auto",fp::auto_tactic());return e;
++    }
++    Result solve(const fp::Theory& t,const fp::Judgment& j,const fp::Policy& p={},fp::Limits l={}) const {
++        Result out;bool limited=false;
++        try{fp::Budget b(l);t.validate(j,b);}catch(const fp::Error& e){out.status=e.status();out.attempts.push_back({"validation",e.status(),e.what()});return out;}
++        // Divide the search budget across providers and countermodel fallback.
++        // A provider cannot obtain theorem authority by exceeding its budget.
++        auto each=l;each.steps=l.steps/(providers_.size()+1);
++        for(const auto& provider:providers_) {
++            try {
++                auto c=provider.second(t,j,p,each);
++                if(c&&c->claim==j){auto checked=fp::Kernel().check(t,*c,p,l);if(checked){
++                    out.status=checked.theorem->status();out.theorem=checked.theorem;out.certificate=std::move(c);
++                    out.attempts.push_back({provider.first,out.status,"independently replayed"});return out;
++                }}
++                out.attempts.push_back({provider.first,fp::Status::Unknown,c?"candidate rejected":"no proof"});
++            }catch(const fp::Error& e){limited|=e.status()==fp::Status::ResourceLimit;out.attempts.push_back({provider.first,e.status(),e.what()});}
++            catch(const std::exception& e){out.attempts.push_back({provider.first,fp::Status::Error,e.what()});}
++        }
++        if(p.allow_classical&&t.logic()==fp::Logic::ClassicalHOL)try {
++            fp::Budget b(each);auto f=fp::finite_decide(t,j,b);
++            if(f.status==fp::Status::Counterexample){out.status=f.status;out.counterexample=std::move(f.witness);out.attempts.push_back({"finite-model",out.status,"exact finite-model witness"});return out;}
++            out.attempts.push_back({"finite-model",fp::Status::Unknown,"no definitive counterexample"});
++        }catch(const fp::Error& e){limited|=e.status()==fp::Status::ResourceLimit;out.attempts.push_back({"finite-model",e.status(),e.what()});}
++        out.status=limited?fp::Status::ResourceLimit:fp::Status::Unknown;return out;
++    }
++};
++}
+diff --git a/cornerstone/Henpeck/Solvers/Equality.hpp b/cornerstone/Henpeck/Solvers/Equality.hpp
+new file mode 100644
+index 00000000..3093e217
+--- /dev/null
++++ b/cornerstone/Henpeck/Solvers/Equality.hpp
+@@ -0,0 +1,30 @@
++#pragma once
++#include <libproof/LibProof.hpp>
++namespace henpeck::solvers {
++namespace fp=Firestone::proof;
++// Proof-producing ground paramodulation by congruence. Equalities are
++// hypotheses, not arbitrary rules; the checker replays equality transport.
++inline fp::Tactic equality() {
++    return [](const fp::Theory& t,const fp::Judgment& j,const fp::Policy& p,fp::Limits l)->std::optional<fp::Certificate>{
++        fp::Budget b(l);t.validate(j,b);
++        fp::Context equations;for(const auto& a:j.assumptions)if(a.op()==fp::Op::Equal)equations.insert(a);
++        if(equations.empty())return {};
++        if(j.conclusion.op()==fp::Op::Equal){if(auto c=fp::CongruenceClosure(t,l).prove(j,p))return c;}
++        auto each=l;each.steps=(l.steps-b.used())/(j.assumptions.size()+1);
++        for(const auto& a:j.assumptions){
++            // Given a proven proposition P, use equality of entire predicate
++            // applications P=Q to transport the proof into Q.
++            auto c=fp::CongruenceClosure(t,each).prove({equations,fp::equal(a,j.conclusion)},p);
++            if(!c)continue;
++            auto nodes=c->nodes;
++            fp::bounded(nodes.size()<=l.nodes&&l.nodes-nodes.size()>=3,"equality proof node limit");
++            auto aid=nodes.size();nodes.emplace_back(fp::Rule::Assume,std::vector<fp::ProofId>{},std::vector<fp::Term>{a});
++            nodes.emplace_back(fp::Rule::EqMp,std::vector<fp::ProofId>{c->root,aid});
++            auto eid=nodes.size()-1;nodes.emplace_back(fp::Rule::Weaken,std::vector<fp::ProofId>{eid},std::vector<fp::Term>(j.assumptions.begin(),j.assumptions.end()));
++            auto root=nodes.size()-1;auto cert=fp::certificate(t,std::move(nodes),root,j,l);
++            if(fp::Kernel().check(t,cert,p,l))return cert;
++        }
++        return {};
++    };
++}
++}
+diff --git a/cornerstone/Henpeck/Solvers/Focused.hpp b/cornerstone/Henpeck/Solvers/Focused.hpp
+new file mode 100644
+index 00000000..447cfa9e
+--- /dev/null
++++ b/cornerstone/Henpeck/Solvers/Focused.hpp
+@@ -0,0 +1,194 @@
++#pragma once
++#include <libproof/LibProof.hpp>
++
++namespace henpeck::solvers {
++namespace fp = Firestone::proof;
++
++// A bounded constructive backward search with forward left-rule saturation.
++// Every successful branch emits ordinary LibProof natural-deduction nodes.
++// This is neither a complete first-order prover nor a new trusted rule.
++class FocusedSearch {
++    using Facts = std::map<fp::Term, fp::ProofId>;
++    fp::Theory theory_;
++    fp::Budget budget_;
++    std::vector<fp::Term> witnesses_;
++    std::vector<fp::ProofNode> nodes_;
++    bool classical_=false;
++    std::set<fp::Term> eliminating_exists_;
++    std::set<std::pair<fp::Context,fp::Term>> active_;
++    fp::ProofId add(fp::ProofNode n) {
++        budget_.tick();
++        fp::bounded(nodes_.size() < budget_.limits().nodes,"focused proof node limit");
++        nodes_.push_back(std::move(n)); return nodes_.size()-1;
++    }
++    void assume(Facts& f, const fp::Term& t) {
++        if (!f.count(t)) f.emplace(t,add({fp::Rule::Assume,{}, {t}}));
++    }
++    fp::Context context(const Facts& f) const {
++        fp::Context c; for(const auto& item:f)c.insert(item.first); return c;
++    }
++    void collect(const fp::Term& t, std::set<fp::Term>& result) {
++        budget_.tick();
++        // Descending under a binder could create ill-scoped candidate witnesses.
++        if(fp::is_binder(t.op())) return;
++        if(t.op()!=fp::Op::Bound && t.type().kind()!=fp::Sort::Arrow)
++            result.insert(t);
++        for(const auto& child:t.args())collect(child,result);
++    }
++    std::set<fp::Term> terms(const Facts& f, const fp::Term& g) {
++        std::set<fp::Term> out(witnesses_.begin(),witnesses_.end());
++        collect(g,out); for(const auto& item:f)collect(item.first,out);
++        fp::bounded(out.size()<=budget_.limits().nodes,"witness pool limit"); return out;
++    }
++    fp::Term fresh(const Facts& f,const fp::Term& g,const fp::Type& type) {
++        auto ctx=context(f);
++        // Witnesses supplied by clients are also excluded from eigenvariables.
++        std::set<fp::Term> avoid;
++        for(const auto& t: witnesses_)fp::collect_free(t,avoid,budget_);
++        for(const auto& t:ctx)fp::collect_free(t,avoid,budget_);
++        fp::collect_free(g,avoid,budget_);
++        for(std::size_t n=0;;++n){budget_.tick();auto t=fp::Term::free("$hen"+std::to_string(n),type);if(!avoid.count(t))return t;}
++    }
++    void close(Facts& f,const fp::Term& g) {
++        // Fixed witness pool per saturation call avoids unbounded construction
++        // of function terms from an axiom like forall x. P(f(x)).
++        const auto pool=terms(f,g);
++        bool changed=true;
++        while(changed&&!f.count(g)&&!f.count(fp::Term::truth(false))) {
++            changed=false;
++            const auto snapshot=f;
++            auto derive=[&](const fp::Term& term,fp::ProofNode node){
++                budget_.tick();if(!f.count(term)){f.emplace(term,add(std::move(node)));changed=true;}
++            };
++            for(const auto& entry:snapshot) {
++                budget_.tick();const auto& t=entry.first;auto id=entry.second;
++                switch(t.op()) {
++                case fp::Op::And:
++                    derive(t.args()[0],{fp::Rule::AndLeft,{id}});
++                    derive(t.args()[1],{fp::Rule::AndRight,{id}});break;
++                case fp::Op::Imp:
++                    if(f.count(t.args()[0]))derive(t.args()[1],{fp::Rule::ImpElim,{id,f.at(t.args()[0])}});
++                    break;
++                case fp::Op::Not:
++                    if(f.count(t.args()[0]))derive(fp::Term::truth(false),{fp::Rule::NotElim,{id,f.at(t.args()[0])}});
++                    break;
++                case fp::Op::Forall:
++                    for(const auto& value:pool) {
++                        budget_.tick();if(value.type()!=t.binder_type())continue;
++                        derive(fp::instantiate(t,value,budget_),{fp::Rule::ForallElim,{id},{value}});
++                    }
++                    break;
++                case fp::Op::Equal:
++                    derive(fp::equal(t.args()[1],t.args()[0]),{fp::Rule::Sym,{id}});break;
++                default:break;
++                }
++            }
++        }
++    }
++    static bool affine_fact(const fp::Term& t) {
++        return (t.op()==fp::Op::Le||t.op()==fp::Op::Lt||t.op()==fp::Op::Equal)&&t.args()[0].type()==fp::Type::integer();
++    }
++    std::optional<fp::ProofId> linear_leaf(const Facts& f,const fp::Term& g) {
++        if(!classical_||(g.op()!=fp::Op::False&&(!affine_fact(g)||g.op()==fp::Op::Equal)))return {};
++        fp::Judgment j{{},g};
++        for(const auto& item:f)if(affine_fact(item.first)){
++            try{for(const auto& a:item.first.args())(void)fp::affine(a,budget_);j.assumptions.insert(item.first);}
++            catch(const fp::Error& e){if(e.status()==fp::Status::ResourceLimit)throw;}
++        }
++        try {
++            auto weights=fp::find_linear_weights(j,budget_);if(!weights)return {};
++            auto proof=add({fp::Rule::Linear,{},fp::certificate_terms(j),{},{},std::move(*weights)});
++            // Linear receives only positive affine facts. Discharge its
++            // assumptions and reapply the actual proof of each fact; a fact
++            // derived by conjunction elimination is not a new hypothesis.
++            for(const auto& a:j.assumptions)proof=add({fp::Rule::ImpIntro,{proof},{a}});
++            for(auto i=j.assumptions.rbegin();i!=j.assumptions.rend();++i)proof=add({fp::Rule::ImpElim,{proof,f.at(*i)}});
++            return proof;
++        }catch(const fp::Error& e){if(e.status()==fp::Status::ResourceLimit)throw;return {};}
++    }
++    std::optional<fp::ProofId> solve(Facts f,const fp::Term& g,std::size_t depth) {
++        budget_.tick();if(depth>budget_.limits().depth)return {};
++        if(f.count(g))return f.at(g);
++        close(f,g);
++        if(f.count(g))return f.at(g);
++        auto key=std::make_pair(context(f),g);
++        if(!active_.insert(key).second)return {};
++        struct Guard {decltype(active_)& set;decltype(key) item;~Guard(){set.erase(item);}} guard{active_,key};
++        if(g.op()==fp::Op::True)return add({fp::Rule::Truth});
++        if(f.count(fp::Term::truth(false)))return add({fp::Rule::FalseElim,{f.at(fp::Term::truth(false))},{g}});
++        if(g.op()==fp::Op::Equal&&fp::definitionally_equal(theory_,g.args()[0],g.args()[1],budget_))
++            return add({fp::Rule::Convert,{},g.args()});
++        switch(g.op()) {
++        case fp::Op::Imp:case fp::Op::Not:{
++            auto child=f;assume(child,g.args()[0]);
++            auto p=solve(std::move(child),g.op()==fp::Op::Imp?g.args()[1]:fp::Term::truth(false),depth+1);
++            if(p)return add({g.op()==fp::Op::Imp?fp::Rule::ImpIntro:fp::Rule::NotIntro,{*p},{g.args()[0]}});
++            break;
++        }
++        case fp::Op::And:{
++            auto l=solve(f,g.args()[0],depth+1);if(l){auto r=solve(f,g.args()[1],depth+1);if(r)return add({fp::Rule::AndIntro,{*l,*r}});}break;
++        }
++        case fp::Op::Or:{
++            if(auto l=solve(f,g.args()[0],depth+1))return add({fp::Rule::OrLeft,{*l},{g.args()[1]}});
++            if(auto r=solve(f,g.args()[1],depth+1))return add({fp::Rule::OrRight,{*r},{g.args()[0]}});
++            break;
++        }
++        case fp::Op::Forall:{
++            auto v=fresh(f,g,g.binder_type());
++            if(auto p=solve(f,fp::instantiate(g,v,budget_),depth+1))return add({fp::Rule::ForallIntro,{*p},{v}});
++            break;
++        }
++        case fp::Op::Exists:{
++            for(const auto& v:terms(f,g))if(v.type()==g.binder_type()) {
++                if(auto p=solve(f,fp::instantiate(g,v,budget_),depth+1))return add({fp::Rule::ExistsIntro,{*p},{g,v}});
++            }break;
++        }
++        default:break;
++        }
++        if(auto p=linear_leaf(f,g))return p;
++        // Left rules and modus ponens. For a disjunction we retain its
++        // actual proof (which need not be a hypothesis) and discharge branch
++        // assumptions in OrElim. Branch budgets are shared.
++        for(const auto& entry:f) {
++            budget_.tick();const auto& t=entry.first;auto id=entry.second;
++            if(t.op()==fp::Op::Imp&& !f.count(t.args()[1])){
++                if(auto p=solve(f,t.args()[0],depth+1)){
++                    auto child=f;child.emplace(t.args()[1],add({fp::Rule::ImpElim,{id,*p}}));
++                    if(auto r=solve(std::move(child),g,depth+1))return r;
++                }
++            }else if(t.op()==fp::Op::Not&&!f.count(t.args()[0])){
++                if(auto p=solve(f,t.args()[0],depth+1)){
++                    auto contradiction=add({fp::Rule::NotElim,{id,*p}});
++                    return g.op()==fp::Op::False?contradiction:add({fp::Rule::FalseElim,{contradiction},{g}});
++                }
++            }else if(t.op()==fp::Op::Exists&&!eliminating_exists_.count(t)){
++                auto v=fresh(f,g,t.binder_type());auto child=f;assume(child,fp::instantiate(t,v,budget_));
++                eliminating_exists_.insert(t);
++                struct Release{std::set<fp::Term>& active;fp::Term t;~Release(){active.erase(t);}} release{eliminating_exists_,t};
++                if(auto proof=solve(std::move(child),g,depth+1))return add({fp::Rule::ExistsElim,{id,*proof},{v}});
++            }else if(t.op()==fp::Op::Or&&!f.count(t.args()[0])&&!f.count(t.args()[1])){
++                auto l=f,r=f;assume(l,t.args()[0]);assume(r,t.args()[1]);
++                if(auto p=solve(std::move(l),g,depth+1))if(auto q=solve(std::move(r),g,depth+1))return add({fp::Rule::OrElim,{id,*p,*q}});
++            }
++        }
++        return {};
++    }
++public:
++    FocusedSearch(fp::Theory t,fp::Limits limits,std::vector<fp::Term> witnesses):theory_(std::move(t)),budget_(limits),witnesses_(std::move(witnesses)){}
++    std::optional<fp::Certificate> prove(const fp::Judgment& j,const fp::Policy& policy) {
++        budget_=fp::Budget(budget_.limits());nodes_.clear();active_.clear();eliminating_exists_.clear();
++        classical_=policy.allow_classical&&theory_.logic()==fp::Logic::ClassicalHOL;
++        theory_.validate(j,budget_);
++        for(const auto& w:witnesses_)theory_.validate(w,budget_);
++        Facts f;for(const auto& a:j.assumptions)assume(f,a);
++        auto r=solve(std::move(f),j.conclusion,1);if(!r)return {};
++        auto root=add({fp::Rule::Weaken,{*r},std::vector<fp::Term>(j.assumptions.begin(),j.assumptions.end())});
++        auto cert=fp::compact_certificate(theory_,nodes_,root,j,budget_.limits());
++        if(!fp::Kernel().check(theory_,cert,policy,budget_.limits()))return {};
++        return cert;
++    }
++};
++inline fp::Tactic focused(std::vector<fp::Term> witnesses={}) {
++    return [witnesses=std::move(witnesses)](const fp::Theory& t,const fp::Judgment& j,const fp::Policy& p,fp::Limits l){return FocusedSearch(t,l,witnesses).prove(j,p);};
++}
++}
+diff --git a/cornerstone/Henpeck/Solvers/GroundResolution.hpp b/cornerstone/Henpeck/Solvers/GroundResolution.hpp
+new file mode 100644
+index 00000000..ab8cc0d5
+--- /dev/null
++++ b/cornerstone/Henpeck/Solvers/GroundResolution.hpp
+@@ -0,0 +1,103 @@
++#pragma once
++#include "DPLL.hpp"
++namespace henpeck::solvers {
++namespace fp=Firestone::proof;
++struct GroundLimits {
++    std::size_t term_rounds=1; // closure under named non-Boolean functions
++    std::size_t terms=128;
++    std::size_t instances=1024;
++};
++// Bounded first-order ground refutation. Only universal prefixes are
++// instantiated; no unchecked Skolemization, general higher-order matching,
++// or unification assumptions. Propositional resolution on these instances is
++// sound, and its proof is composed with the actual ForallElim proofs.
++class GroundResolution {
++    fp::Theory theory_;
++    fp::Budget budget_;
++    GroundLimits caps_;
++    std::set<fp::Term> pool_;
++    std::map<fp::Term,fp::ProofId> facts_;
++    std::vector<fp::ProofNode> nodes_;
++    std::size_t instances_=0;
++    fp::ProofId add(fp::ProofNode n){budget_.tick();fp::bounded(nodes_.size()<budget_.limits().nodes,"ground proof node limit");nodes_.push_back(std::move(n));return nodes_.size()-1;}
++    void term(fp::Term t){
++        budget_.tick();if(t.type().kind()==fp::Sort::Arrow||t.op()==fp::Op::Bound||pool_.count(t))return;
++        fp::bounded(pool_.size()<std::min(caps_.terms,budget_.limits().nodes),"ground term pool limit");pool_.insert(std::move(t));
++    }
++    void collect(const fp::Term& t){
++        budget_.tick();if(fp::is_binder(t.op())){
++            collect(t.args()[0]);return;
++        }
++        // Syntactic subterms can be under binders; only collect well-scoped
++        // standalone terms. A variable bound in the input is never guessed.
++        if(t.type().kind()!=fp::Sort::Bool&&t.type().kind()!=fp::Sort::Arrow){
++            try{theory_.validate(t,budget_);term(t);}catch(const fp::Error& e){if(e.status()==fp::Status::ResourceLimit)throw;}
++        }
++        for(const auto& a:t.args())collect(a);
++    }
++    void apply_args(const fp::Term& f,const fp::Context& snapshot,std::size_t depth){
++        budget_.tick();budget_.depth(depth);
++        if(f.type().kind()!=fp::Sort::Arrow){if(f.type().kind()!=fp::Sort::Bool)term(f);return;}
++        const auto& arg=f.type().children()[0];
++        if(arg.kind()==fp::Sort::Arrow)return;
++        for(const auto& t:snapshot)if(t.type()==arg)apply_args(fp::apply(f,t),snapshot,depth+1);
++    }
++    void instantiate(const fp::Term& prop,fp::ProofId proof,std::size_t depth){
++        budget_.tick();budget_.depth(depth);
++        if(prop.op()!=fp::Op::Forall){facts_.emplace(prop,proof);return;}
++        for(const auto& w:pool_)if(w.type()==prop.binder_type()){
++            budget_.tick();fp::bounded(instances_<caps_.instances,"ground instance limit");++instances_;
++            auto body=fp::instantiate(prop,w,budget_);instantiate(body,add({fp::Rule::ForallElim,{proof},{w}}),depth+1);
++        }
++    }
++    void binder_sorts(const fp::Term& t,std::set<fp::Type>& types){
++        budget_.tick();if(fp::is_binder(t.op()))types.insert(t.binder_type());for(const auto& a:t.args())binder_sorts(a,types);
++    }
++public:
++    GroundResolution(fp::Theory t,fp::Limits limits,GroundLimits caps):theory_(std::move(t)),budget_(limits),caps_(caps){}
++    std::optional<fp::Certificate> prove(const fp::Judgment& j,const fp::Policy& p){
++        budget_=fp::Budget(budget_.limits());pool_.clear();facts_.clear();nodes_.clear();instances_=0;
++        if(theory_.logic()!=fp::Logic::ClassicalHOL||!p.allow_classical||!fp::first_order(j,budget_.limits()))return {};
++        theory_.validate(j,budget_);
++        bool quantified=j.conclusion.op()==fp::Op::Forall;for(const auto& a:j.assumptions)quantified|=a.op()==fp::Op::Forall;
++        if(!quantified)return {};
++        fp::Context avoid=j.assumptions;avoid.insert(j.conclusion);std::vector<fp::Term> eigenvars;
++        auto target=j.conclusion;
++        while(target.op()==fp::Op::Forall){
++            auto v=fp::fresh_variable({avoid,target},target.binder_type(),budget_);avoid.insert(fp::equal(v,v));eigenvars.push_back(v);term(v);
++            target=fp::instantiate(target,v,budget_);
++        }
++        collect(target);std::set<fp::Type> sorts;for(const auto& a:j.assumptions){collect(a);binder_sorts(a,sorts);}
++        term(fp::Term::truth(false));term(fp::Term::truth(true));
++        for(const auto& c:theory_.constants())if(c.second.kind()!=fp::Sort::Arrow)term(fp::Term::constant(c.first,c.second));
++        // Nonempty base sorts permit an arbitrary free element of that sort.
++        // No witness is allowed to escape a quantifier introduction.
++        for(const auto& type:sorts){
++            bool exists=false;for(const auto& t:pool_)if(t.type()==type){exists=true;break;}
++            if(!exists&&type.kind()!=fp::Sort::Arrow){auto v=fp::fresh_variable({avoid,target},type,budget_);avoid.insert(fp::equal(v,v));term(v);}
++        }
++        for(std::size_t round=0;round<caps_.term_rounds;++round){
++            budget_.tick();fp::Context snapshot(pool_.begin(),pool_.end());
++            for(const auto& c:theory_.constants())if(c.second.kind()==fp::Sort::Arrow)apply_args(fp::Term::constant(c.first,c.second),snapshot,1);
++            if(snapshot.size()==pool_.size())break;
++        }
++        for(const auto& a:j.assumptions)instantiate(a,add({fp::Rule::Assume,{}, {a}}),1);
++        fp::Judgment ground{{},target};for(const auto& item:facts_)ground.assumptions.insert(item.first);
++        auto e=fp::encode_refutation(ground,budget_);auto remaining=budget_.limits();remaining.steps-=budget_.used();
++        auto proof=DPLL(std::move(e.clauses),e.variables.size(),remaining).prove();if(!proof)return {};
++        auto id=add({fp::Rule::RUP,{},fp::certificate_terms(ground),{},std::move(*proof)});
++        // Discharge the ground premises, then apply their actual proofs;
++        // no instantiated premise appears as an unproved assumption.
++        for(const auto& a:ground.assumptions)id=add({fp::Rule::ImpIntro,{id},{a}});
++        for(auto i=ground.assumptions.rbegin();i!=ground.assumptions.rend();++i)id=add({fp::Rule::ImpElim,{id,facts_.at(*i)}});
++        for(auto i=eigenvars.rbegin();i!=eigenvars.rend();++i)id=add({fp::Rule::ForallIntro,{id},{*i}});
++        auto root=add({fp::Rule::Weaken,{id},std::vector<fp::Term>(j.assumptions.begin(),j.assumptions.end())});
++        auto cert=fp::compact_certificate(theory_,nodes_,root,j,budget_.limits());
++        if(!fp::Kernel().check(theory_,cert,p,budget_.limits()))return {};
++        return cert;
++    }
++};
++inline fp::Tactic ground_resolution(GroundLimits caps={}){
++    return [caps](const fp::Theory& t,const fp::Judgment& j,const fp::Policy& p,fp::Limits l){return GroundResolution(t,l,caps).prove(j,p);};
++}
++}
+diff --git a/cornerstone/Henpeck/Solvers/README.md b/cornerstone/Henpeck/Solvers/README.md
+new file mode 100644
+index 00000000..71669d9c
+--- /dev/null
++++ b/cornerstone/Henpeck/Solvers/README.md
+@@ -0,0 +1,67 @@
++# Henpeck proof-producing solver SDK
++
++All providers use `Firestone::proof::Tactic` (theory, exact judgment, policy,
++limits -> optional certificate). `Engine::add(name, tactic)` registers ordered
++providers; `Engine::standard()` is ready to embed. A provider may fail or
++return a wrong certificate without obtaining any authority. Engine admission
++requires both the exact original judgment and independent LibProof kernel
++replay under the original policy. No changes to the HOL kernel's primitive
++inferences are needed.
++
++```cpp
++#include "Solvers/Engine.hpp"
++namespace lp = Firestone::proof;
++auto p = lp::Term::free("p", lp::Type::boolean());
++auto result = henpeck::solvers::Engine::standard().solve(
++    lp::Theory(), {{}, lp::implies(p,p)});
++// result.theorem and result.certificate exist only after replay.
++```
++
++| Provider | Implemented behavior |
++|---|---|
++| `focused` | Bounded constructive backward/forward ND search, decomposition, disjunction and existential elimination, quantifier introduction and matching by explicit typed witnesses, implication closure, positive affine leaf subproofs in the classical foundation. |
++| `dpll` | Chronological Boolean DPLL, unit propagation, branch splitting, learning RUP clauses from conflicting decision trails, exact final kernel RUP replay. Not CDCL with nonchronological backjumping. |
++| `ground-resolution` | Bounded first-order ground instantiation of universal prefixes with typed term pools and optional closure under named non-Boolean functions, followed by propositional DPLL. Each instance has a `ForallElim` proof; universal goal variables are introduced by checked eigenvariable rules. No Skolemization or general FOL completeness. |
++| `equality` | Existing LibProof congruence closure for equality, plus ground predicate transport using congruence and `EqMp`. |
++| `linarith` | Existing exact positive affine contradiction multiplier search/checker. |
++| `affine-smt` | Bounded propositional abstraction + independently proven positive affine theory conflict/implication lemmas. Every arithmetic lemma has a `Linear` proof, and its temporary SAT assumption is discharged and reapplied via ND. This restricted lemma-learning composition is not general DPLL(T) or complete QF_LIA. |
++| `bitblast` | Existing LibProof bitvector circuits and RUP replay. |
++| `finite` | Existing exact finite reflection. |
++| `auto` | Existing LibProof bounded natural deduction and propositional resolution. |
++
++`Policy` and logical foundation are honored: classical SAT, finite reflection,
++linear leaves and affine-SMT cannot prove a goal under the intuitionistic
++foundation or a denied classical policy. An opaque SAT valuation is not a
++countermodel of the source theory. Only LibProof's exact finite-model evaluator
++can populate `Result::counterexample`; an axiomatic theory may invalidate that
++valuation, so it remains `Unknown` in that case. Search failure is `Unknown` or
++`ResourceLimit`, never a theorem or a refutation. Provider exceptions and
++rejected candidates appear in `Result::attempts`.
++
++The standard engine divides the generation step budget among providers and a
++finite-model fallback; each final checker has an independent limit. Native
++providers are trusted executable code, not process-sandboxed by this SDK.
++For hostile plugins, isolate the process; native callbacks cannot be forcibly
++interrupted merely by passing `Limits`. Standalone DPLL objects are single-use.
++
++Not claimed: general higher-order unification or superposition, complete FOL,
++full SMT/DPLL(T), algebraic Gröbner-basis decision procedures, IC3/PDR,
++SyGuS/CEGIS synthesis, complete Presburger arithmetic, floating-point theory,
++or a verified solver implementation. Other implemented object logics and
++verification-condition profiles are described in `../Logics/README.md`.
++
++## Tests
++
++From `cornerstone/Henpeck/Solvers`:
++
++```sh
++c++ -std=c++17 -Wall -Wextra -Wpedantic -Werror \
++  -I ../../../firestone test_solvers.cpp -o /tmp/henpeck-solvers
++/tmp/henpeck-solvers
++```
++
++The suite checks proof replay, classical policy denial, quantified elimination,
++non-Horn ground resolution, exact arithmetic and bitvectors, malicious providers,
++Hoare/CTL/resource profiles and a separate linear logic checker. It compares
++DPLL with 256 exhaustive two-variable assumptions and 128 deterministic random
++four-variable CNFs against independent direct Boolean enumeration.
+diff --git a/cornerstone/Henpeck/Solvers/SMT.hpp b/cornerstone/Henpeck/Solvers/SMT.hpp
+new file mode 100644
+index 00000000..be42bc09
+--- /dev/null
++++ b/cornerstone/Henpeck/Solvers/SMT.hpp
+@@ -0,0 +1,70 @@
++#pragma once
++#include "DPLL.hpp"
++namespace henpeck::solvers {
++namespace fp=Firestone::proof;
++struct SMTLimits {std::size_t atoms=12, subset=3, lemmas=64;};
++// Bounded arithmetic lemma learning over a propositional abstraction.
++// This is an eager finite DPLL(T)-style composition, not complete QF_LIA:
++// only positive affine facts can enter LibProof's linear rule. Every theory
++// lemma has its own proof and is discharged in the final SAT proof.
++class AffineSMT {
++    fp::Theory theory_;fp::Budget budget_;SMTLimits caps_;
++    std::set<fp::Term> atoms_;
++    std::map<fp::Term,fp::ProofId> learned_;
++    std::vector<fp::ProofNode> nodes_;
++    fp::ProofId add(fp::ProofNode n){budget_.tick();fp::bounded(nodes_.size()<budget_.limits().nodes,"SMT proof node limit");nodes_.push_back(std::move(n));return nodes_.size()-1;}
++    void collect(const fp::Term& t){
++        budget_.tick();if(fp::is_binder(t.op()))return;
++        if((t.op()==fp::Op::Equal||t.op()==fp::Op::Le||t.op()==fp::Op::Lt)&&t.args()[0].type()==fp::Type::integer()) {
++            try{(void)fp::affine(t.args()[0],budget_);(void)fp::affine(t.args()[1],budget_);atoms_.insert(t);}
++            catch(const fp::Error& e){if(e.status()==fp::Status::ResourceLimit)throw;}
++            fp::bounded(atoms_.size()<=caps_.atoms,"SMT arithmetic atom limit");return;
++        }
++        if(t.op()==fp::Op::And||t.op()==fp::Op::Or||t.op()==fp::Op::Imp||t.op()==fp::Op::Not||(t.op()==fp::Op::Equal&&t.args()[0].type()==fp::Type::boolean()))
++            for(const auto& a:t.args())collect(a);
++    }
++    void lemma(const fp::Judgment& j){
++        budget_.tick();if(learned_.size()>=caps_.lemmas)return;
++        auto weights=fp::find_linear_weights(j,budget_);if(!weights)return;
++        auto form=j.conclusion;for(const auto& a:j.assumptions)form=fp::implies(a,form);
++        if(learned_.count(form))return;
++        auto id=add({fp::Rule::Linear,{},fp::certificate_terms(j),{},{},std::move(*weights)});
++        for(const auto& a:j.assumptions)id=add({fp::Rule::ImpIntro,{id},{a}});
++        learned_.emplace(std::move(form),id);
++    }
++    void subsets(const std::vector<fp::Term>& atoms,fp::Context& selected,std::size_t next){
++        budget_.tick();if(learned_.size()>=caps_.lemmas)return;
++        if(!selected.empty())lemma({selected,fp::Term::truth(false)});
++        for(const auto& a:atoms)if(!selected.count(a)&&a.op()!=fp::Op::Equal)lemma({selected,a});
++        if(selected.size()>=caps_.subset)return;
++        for(std::size_t i=next;i<atoms.size()&&learned_.size()<caps_.lemmas;++i){selected.insert(atoms[i]);subsets(atoms,selected,i+1);selected.erase(atoms[i]);}
++    }
++public:
++    AffineSMT(fp::Theory t,fp::Limits l,SMTLimits caps):theory_(std::move(t)),budget_(l),caps_(caps){}
++    std::optional<fp::Certificate> prove(const fp::Judgment& j,const fp::Policy& p){
++        budget_=fp::Budget(budget_.limits());atoms_.clear();learned_.clear();nodes_.clear();
++        if(!p.allow_classical||theory_.logic()!=fp::Logic::ClassicalHOL)return {};
++        fp::bounded(caps_.subset<=fp::structural_depth,"SMT subset depth limit");
++        theory_.validate(j,budget_);collect(j.conclusion);for(const auto& a:j.assumptions)collect(a);
++        if(atoms_.empty())return {};
++        fp::Context selected;subsets(std::vector<fp::Term>(atoms_.begin(),atoms_.end()),selected,0);
++        if(learned_.empty())return {};
++        // Treat each arithmetic lemma as a propositional assumption, then
++        // replace it by the independently checkable proof above.
++        auto expanded=j;
++        for(const auto& item:learned_)expanded.assumptions.insert(item.first);
++        auto encoding=fp::encode_refutation(expanded,budget_);auto left=budget_.limits();left.steps-=budget_.used();
++        auto proof=DPLL(std::move(encoding.clauses),encoding.variables.size(),left).prove();if(!proof)return {};
++        auto id=add({fp::Rule::RUP,{},fp::certificate_terms(expanded),{},std::move(*proof)});
++        for(const auto& item:learned_)id=add({fp::Rule::ImpIntro,{id},{item.first}});
++        for(auto i=learned_.rbegin();i!=learned_.rend();++i)id=add({fp::Rule::ImpElim,{id,i->second}});
++        auto root=add({fp::Rule::Weaken,{id},std::vector<fp::Term>(j.assumptions.begin(),j.assumptions.end())});
++        auto c=fp::compact_certificate(theory_,nodes_,root,j,budget_.limits());
++        if(!fp::Kernel().check(theory_,c,p,budget_.limits()))return {};
++        return c;
++    }
++};
++inline fp::Tactic affine_smt(SMTLimits caps={}){
++    return [caps](const fp::Theory& t,const fp::Judgment& j,const fp::Policy& p,fp::Limits l){return AffineSMT(t,l,caps).prove(j,p);};
++}
++}
+diff --git a/cornerstone/Henpeck/Solvers/test_solvers.cpp b/cornerstone/Henpeck/Solvers/test_solvers.cpp
+new file mode 100644
+index 00000000..08db8df5
+--- /dev/null
++++ b/cornerstone/Henpeck/Solvers/test_solvers.cpp
+@@ -0,0 +1,126 @@
++#include "Engine.hpp"
++#include "../Logics/Hoare.hpp"
++#include "../Logics/Temporal.hpp"
++#include "../Logics/Resources.hpp"
++#include "../Logics/Linear.hpp"
++#include <iostream>
++#include <stdexcept>
++#include <random>
++namespace hs=henpeck::solvers;namespace hl=henpeck::logics;namespace fp=Firestone::proof;
++static unsigned checks=0;
++static void check(bool v,const char* msg){++checks;if(!v)throw std::runtime_error(msg);}
++static void checked(const fp::Theory& t,const fp::Judgment& j,const std::optional<fp::Certificate>& c,fp::Policy policy={}){
++    check(c.has_value(),"missing certificate");check(c->claim==j,"incorrect claim");check(bool(fp::Kernel().check(t,*c,policy)),"failed replay");
++}
++int main(){
++    fp::Theory classical, construct(fp::Logic::IntuitionisticHOL);
++    auto B=fp::Type::boolean(),I=fp::Type::integer();
++    auto p=fp::Term::free("p",B),q=fp::Term::free("q",B),r=fp::Term::free("r",B),s=fp::Term::free("s",B);
++    // Closure requires both elimination from an introduced conjunct and a
++    // forward implication chain; the resulting context must be exact.
++    fp::Judgment chain{{fp::conjunction(p,q),fp::implies(p,r),fp::implies(r,s)},s};
++    checked(construct,chain,fp::run_tactic(hs::focused(),construct,chain));
++    fp::Judgment branching{{fp::disjunction(p,q),fp::implies(p,r),fp::implies(q,r)},r};
++    checked(construct,branching,fp::run_tactic(hs::focused(),construct,branching));
++    fp::Judgment demorgan{{fp::negate(fp::disjunction(p,q))},fp::conjunction(fp::negate(p),fp::negate(q))};
++    checked(construct,demorgan,fp::run_tactic(hs::focused(),construct,demorgan));
++    fp::Judgment contr{{p,fp::negate(p)},q};checked(construct,contr,fp::run_tactic(hs::focused(),construct,contr));
++    fp::Judgment excluded{{},fp::disjunction(p,fp::negate(p))};
++    check(!hs::Engine::standard().solve(construct,excluded).theorem,"excluded middle accepted constructively");
++    checked(classical,excluded,fp::run_tactic(hs::dpll(),classical,excluded));
++    fp::Policy nonclassical;nonclassical.allow_classical=false;
++    check(!hs::Engine::standard().solve(classical,excluded,nonclassical).theorem,"policy bypassed");
++    auto falsifiable=hs::Engine::standard().solve(classical,{{},p});check(falsifiable.status==fp::Status::Counterexample&&falsifiable.counterexample.at(p)==fp::Integer(0),"missing finite countermodel");
++    fp::Judgment opaque{{},fp::binary(fp::Op::Le,fp::Term::free("i",I),fp::Term::free("j",I))};
++    check(hs::Engine::standard().solve(classical,opaque).status!=fp::Status::Counterexample,"opaque SAT assignment reported as actual integer model");
++    // Quantified Horn elimination at a concrete witness, then universal intro.
++    auto U=fp::Type::named("U");auto arrow=fp::Type::arrow(U,B);
++    auto fol=construct.with_sort("U").with_constant("P",arrow).with_constant("Q",arrow).with_constant("R",arrow);
++    auto P=fp::Term::constant("P",arrow),Q=fp::Term::constant("Q",arrow),R=fp::Term::constant("R",arrow),t=fp::Term::free("x",U);
++    auto P_t=fp::apply(P,t),Q_t=fp::apply(Q,t),R_t=fp::apply(R,t);
++    fp::Budget b;auto all1=fp::forall(t,fp::implies(P_t,Q_t),b),all2=fp::forall(t,fp::implies(Q_t,R_t),b),all3=fp::forall(t,fp::implies(P_t,R_t),b);
++    fp::Judgment horn{{all1,all2},all3};checked(fol,horn,fp::run_tactic(hs::focused(),fol,horn));
++    fp::Judgment ex{{P_t},fp::exists(t,P_t,b)};checked(fol,ex,fp::run_tactic(hs::focused(),fol,ex));
++    fp::Judgment elim{{fp::exists(t,P_t,b),all1},fp::exists(t,Q_t,b)};
++    checked(fol,elim,fp::run_tactic(hs::focused(),fol,elim));
++    auto u=fp::Term::free("u",U);fp::Judgment transport{{fp::equal(t,u),P_t},fp::apply(P,u)};
++    checked(fol,transport,fp::run_tactic(hs::equality(),fol,transport));
++    auto cfol=classical.with_sort("U").with_constant("P",arrow).with_constant("Q",arrow).with_constant("R",arrow);
++    fp::Judgment quantified{{fp::forall(t,fp::disjunction(P_t,Q_t),b),fp::forall(t,fp::disjunction(fp::negate(P_t),Q_t),b)},fp::forall(t,Q_t,b)};
++    checked(cfol,quantified,fp::run_tactic(hs::ground_resolution(),cfol,quantified));
++    // A DPLL formula with no top-level assumption contradiction: pigeonhole
++    // two pigeons, one hole; independently replay RUP proof.
++    fp::Judgment sat{{fp::disjunction(p,q),fp::disjunction(fp::negate(p),q),fp::disjunction(p,fp::negate(q)),fp::disjunction(fp::negate(p),fp::negate(q))},fp::Term::truth(false)};
++    auto satproof=fp::run_tactic(hs::dpll(),classical,sat);checked(classical,sat,satproof);check(satproof->nodes.front().clauses.size()>1,"DPLL split not exercised");
++    // A malicious provider supplies a valid proof of a different theorem.
++    hs::Engine registry;registry.add("wrong",[&](const auto&,const auto&,const auto&,auto){return satproof;});
++    auto wrong=registry.solve(classical,excluded);check(!wrong.theorem,"accepted different claim");
++    fp::Limits tight;tight.steps=1;check(hs::Engine::standard().solve(classical,excluded,{},tight).status==fp::Status::ResourceLimit,"budget not reported");
++    // Exact arithmetic/bitvector proofs.
++    auto x=fp::Term::free("x",I),y=fp::Term::free("y",I),z=fp::Term::free("z",I);
++    auto le=[](fp::Term a,fp::Term c){return fp::binary(fp::Op::Le,std::move(a),std::move(c));};
++    auto add=[](fp::Term a,fp::Term c){return fp::binary(fp::Op::Add,std::move(a),std::move(c));};
++    fp::Judgment linear{{fp::conjunction(le(x,y),le(y,z))},le(x,z)};
++    checked(classical,linear,fp::run_tactic(hs::focused(),classical,linear));
++    // Propositional choices combined with learned linear contradiction
++    // lemmas, independently replayed as one certificate.
++    fp::Judgment smt{{fp::disjunction(le(x,fp::integer(0)),le(fp::integer(10),x)),le(fp::integer(3),x),le(x,fp::integer(5))},fp::Term::truth(false)};
++    checked(classical,smt,fp::run_tactic(hs::affine_smt(),classical,smt));
++    auto bv=fp::Term::free("bits",fp::Type::bits(8));fp::Judgment bvj{{},fp::equal(fp::binary(fp::Op::BvXor,bv,bv),fp::bits(0,8))};
++    checked(classical,bvj,hs::Engine::standard().solve(classical,bvj).certificate);
++    auto guard=fp::binary(fp::Op::Lt,x,fp::integer(3)),inv=le(fp::integer(0),x);
++    auto increment=hl::Command::assign(x,add(x,fp::integer(1)));
++    auto loop=hl::Command::loop(guard,inv,increment);
++    auto h=hl::verify_partial(classical,loop,inv,fp::negate(guard));check(h.conditions.size()==3&&h.all_obligations_checked,"loop VC proof failed");
++    for(auto& vc:h.conditions)checked(classical,vc.goal.judgment,vc.result.certificate);
++    auto bad=hl::verify_partial(classical,hl::Command::check(p),fp::Term::truth(true),fp::Term::truth(true));check(!bad.all_obligations_checked,"unsafe assertion verified");
++    // Explicit, finite CTL model: one nonterminating choice at state zero.
++    hl::Kripke model{{{0,1},{2},{2}},{0},{{"done",{2}},{"safe",{0,1,2}}}};
++    using K=hl::CTL::Kind;auto done=hl::CTL::atom("done");hl::ModelChecker mc(model);
++    check(mc.satisfying(hl::CTL::unary(K::EF,done))==hl::States({0,1,2}),"EF mismatch");
++    check(mc.satisfying(hl::CTL::unary(K::AF,done))==hl::States({1,2}),"AF mismatch");
++    check(mc.satisfying(hl::CTL::unary(K::EG,hl::CTL::unary(K::Not,done)))==hl::States({0}),"EG mismatch");
++    check(mc.satisfying(hl::CTL::binary(K::AU,hl::CTL::truth(),done))==hl::States({1,2}),"AU mismatch");
++    auto good=hl::prove_safety(model,{0,1,2});check(good.status==fp::Status::Checked&&good.certificates.size()==3,"AG safety proof failed");
++    for(std::size_t n=0;n<good.certificates.size();++n)checked(classical,good.claims[n],good.certificates[n]);
++    auto bad_model=hl::prove_safety(model,{0,1});check(bad_model.status==fp::Status::Counterexample&&bad_model.reachability.counterexample==std::vector<hl::State>({0,1,2}),"missing counterexample path");
++    hl::Kripke invalid{{{}},{0},{}};check(hl::prove_safety(invalid,{0}).status==fp::Status::Error,"dead end not rejected");
++    // Exact resource accounting; no weakening of the balance requirement.
++    auto obligations=hl::resource_obligations({le(fp::integer(0),x),le(x,fp::integer(7))},{{"bytes",fp::integer(7),x,fp::binary(fp::Op::Sub,fp::integer(7),x)}});
++    check(obligations.size()==6,"bad obligation shape");for(auto& j:obligations)checked(classical,j,hs::Engine::standard().solve(classical,j).certificate);
++    auto regions=hl::region_obligations({},{{fp::integer(0),fp::integer(8)},{fp::integer(8),fp::integer(2)}});
++    for(auto& j:regions)checked(classical,j,hs::Engine::standard().solve(classical,j).certificate);
++    // Independent cut-free linear sequent checker: resources are multisets,
++    // not HOL sets. Neither weakening nor contraction is admitted.
++    namespace ll=hl::linear;using LK=ll::Formula::Kind;auto a=ll::Formula::atom("A"),c=ll::Formula::atom("C");
++    auto tensor=ll::Formula::binary(LK::Tensor,a,c),dup=ll::Formula::binary(LK::Tensor,a,a),arrow2=ll::Formula::binary(LK::Lolli,a,c);
++    ll::Sequent swap{{tensor},ll::Formula::binary(LK::Tensor,c,a)};
++    auto lc=ll::Search().prove(swap);check(lc.has_value()&&ll::Checker::replay(*lc,swap),"linear tensor proof failed");
++    ll::Sequent appl{{a,arrow2},c};lc=ll::Search().prove(appl);check(lc.has_value()&&ll::Checker::replay(*lc,appl),"linear implication proof failed");
++    ll::Sequent contraction{{a},dup};check(!ll::Search().prove(contraction),"linear contraction admitted");
++    ll::Sequent weakening{{a,c},a};check(!ll::Search().prove(weakening),"linear weakening admitted");
++    ll::Sequent duplicate{{a,a},dup};lc=ll::Search().prove(duplicate);check(lc.has_value()&&ll::Checker::replay(*lc,duplicate),"same resource occurrence not counted twice");
++    lc->nodes[lc->root].premises[1]=lc->root;check(!ll::Checker::replay(*lc,duplicate),"linear forward proof accepted");
++    auto plus=ll::Formula::binary(LK::Plus,a,c),with=ll::Formula::binary(LK::With,a,c);
++    ll::Sequent with_left{{with},a};lc=ll::Search().prove(with_left);check(lc.has_value()&&ll::Checker::replay(*lc,with_left),"linear additive left proof failed");
++    ll::Sequent plus_right{{c},plus};lc=ll::Search().prove(plus_right);check(lc.has_value()&&ll::Checker::replay(*lc,plus_right),"linear additive right proof failed");
++    // Independent truth-assignment oracle over 256 small formulas. DPLL's
++    // UNSAT certificates are replayed against the original judgment.
++    std::vector<fp::Term> basis{p,q,fp::negate(p),fp::negate(q),fp::disjunction(p,q),fp::disjunction(fp::negate(p),q),fp::disjunction(p,fp::negate(q)),fp::disjunction(fp::negate(p),fp::negate(q))};
++    for(unsigned mask=0;mask<256;++mask){
++        fp::Judgment j{{},fp::Term::truth(false)};for(unsigned i=0;i<8;++i)if(mask&(1u<<i))j.assumptions.insert(basis[i]);
++        bool possible=false;
++        for(int pval=0;pval<2;++pval)for(int qval=0;qval<2;++qval){
++            // Direct Boolean interpretation, no use of solver's CNF encoding.
++            const bool vals[]={bool(pval),bool(qval),!pval,!qval,bool(pval||qval),bool(!pval||qval),bool(pval||!qval),bool(!pval||!qval)};
++            bool all=true;for(unsigned i=0;i<8;++i)if((mask&(1u<<i))&&!vals[i])all=false;possible|=all;
++        }
++        auto cert=fp::run_tactic(hs::dpll(),classical,j);check(bool(cert)==!possible,"DPLL differential mismatch");if(cert)check(bool(fp::Kernel().check(classical,*cert)),"DPLL differential replay");
++    }
++    std::mt19937 rng(0x48454e);for(unsigned n=0;n<128;++n){
++        fp::CNF cnf;for(unsigned i=0,rows=rng()%10;i<rows;++i){fp::Clause row;for(unsigned k=0,ls=rng()%5;k<ls;++k){auto v=static_cast<int>(rng()%4+1);row.push_back(rng()%2?v:-v);}cnf.push_back(std::move(row));}
++        bool possible=false;for(unsigned assignment=0;assignment<16;++assignment){bool all=true;for(const auto& row:cnf){bool sat=false;for(auto literal:row){bool bit=(assignment>>(static_cast<unsigned>(literal<0?-literal:literal)-1))&1u;sat|=literal>0?bit:!bit;}all&=sat;}possible|=all;}
++        auto proof=hs::DPLL(cnf,4,{}).prove();check(bool(proof)==!possible,"random CNF oracle mismatch");if(proof){fp::Budget verify;check(fp::verify_rup_encoding(cnf,4,*proof,verify),"random CNF RUP replay");}
++    }
++    std::cout<<checks<<" checks passed\n";
++}

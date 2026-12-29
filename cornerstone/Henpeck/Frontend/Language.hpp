@@ -8,7 +8,7 @@ struct LanguageModule {
     std::vector<plugins::Law> laws;
 };
 
-class LanguageParser : private ExpressionParser {
+class LanguageParser : private ProofScriptParser {
     plugins::Language language_;
     std::map<std::string,lp::Type> sorts_;
     lp::Limits limits_;
@@ -64,22 +64,12 @@ class LanguageParser : private ExpressionParser {
         compile();
         auto n=name();expect(":");auto e=expression();
         auto j=lp::Judgment{{},Elaborate(compiled_->theory(),limits_).term(e,aliases_,lp::Type::boolean())};
-        expect("proof");expect("{");std::vector<ScriptStep> steps;
-        while(!eat("}")){
-            auto command=tok_;if(command.kind!=TokenKind::Name)fail("expected tactic");
-            advance();ScriptStep step{command,{},{}};
-            if(command.text=="intro"){if(tok_.kind==TokenKind::Name)step.argument=name();}
-            else if(command.text=="exact"||command.text=="apply"||command.text=="axiom")step.argument=name();
-            else if(command.text=="witness")step.expression=expression();
-            expect(";");steps.push_back(std::move(step));
-            lp::bounded(steps.size()<=limits_.nodes,"tactic count limit");
-        }
-        eat(";");
-        auto cert=Script(*session_,steps).prove(j);
+        auto steps=proof_script();
+        auto cert=Script(*session_,steps,aliases_).prove(j);
         session_->admit(n,j,cert);laws_.push_back({n,j,std::move(cert)});
     }
 public:
-    explicit LanguageParser(std::string_view input,lp::Limits limits={}):ExpressionParser(input,limits),limits_(limits){}
+    explicit LanguageParser(std::string_view input,lp::Limits limits={}):ProofScriptParser(input,limits),limits_(limits){}
     LanguageModule parse(){
         expect("language");language_.name=name();expect("{");expect("root");language_.start=name();expect(";");
         while(!eat("}")){
@@ -89,7 +79,7 @@ public:
                 else if(eat("constructor"))constructor();
                 else if(eat("law"))law();
                 else fail("expected syntax sort, constructor or law");
-            }catch(const lp::Error& e){throw SourceError(loc,e.what());}
+            }catch(const lp::Error& e){throw SourceError(loc,e.what(),e.status());}
         }
         compile();
         if(tok_.kind!=TokenKind::End)fail("trailing language tokens");

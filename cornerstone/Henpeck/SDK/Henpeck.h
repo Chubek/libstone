@@ -32,6 +32,15 @@ const char *henpeck_workspace_theorem_name(const henpeck_workspace *workspace,
 henpeck_result henpeck_workspace_export(henpeck_workspace *workspace,
                                        const char *name, henpeck_proof_sink sink,
                                        void *context);
+/* Independently check an exact serialized theory/proof pair using the
+ * workspace's foundation, axiom policy and limits. Both byte ranges are
+ * borrowed for the call and must be non-null. Success does not add a theorem
+ * to the workspace.
+ * The supplied theory may be an earlier snapshot or from another workspace
+ * of the same foundation. A failure is described by henpeck_workspace_error. */
+henpeck_result henpeck_workspace_replay(henpeck_workspace *workspace,
+                                       const char *theory, size_t theory_bytes,
+                                       const char *proof, size_t proof_bytes);
 #ifdef __cplusplus
 }
 #endif

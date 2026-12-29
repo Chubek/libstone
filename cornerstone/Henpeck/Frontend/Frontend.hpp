@@ -2,7 +2,7 @@
 #include "Script.hpp"
 namespace henpeck {
 struct SourceResult { std::string theory_name; Session session; };
-class Parser : private ExpressionParser {
+class Parser : private ProofScriptParser {
     Session session_;
     std::string theory_name_;
     std::vector<std::string> imports_;
@@ -32,24 +32,13 @@ class Parser : private ExpressionParser {
     void theorem(){
         auto identifier=name();expect(":");
         auto proposition=term(lp::Type::boolean());lp::Judgment goal{{},proposition};
-        expect("proof");expect("{");std::vector<ScriptStep> steps;
-        while(!eat("}")){
-            auto command=tok_;if(command.kind!=TokenKind::Name)fail("expected tactic");
-            advance();ScriptStep step{command,{},{}};
-            if(command.text=="intro"){
-                if(tok_.kind==TokenKind::Name)step.argument=name();
-            }else if(command.text=="exact"||command.text=="apply"||command.text=="axiom")step.argument=name();
-            else if(command.text=="witness")step.expression=expression();
-            expect(";");steps.push_back(std::move(step));
-            lp::bounded(steps.size()<=session_.limits().nodes,"tactic count limit");
-        }
-        eat(";");
+        auto steps=proof_script();
         auto cert=Script(session_,steps).prove(goal);
         session_.admit(identifier,goal,std::move(cert));
     }
 public:
     Parser(std::string_view input,Session session,std::vector<std::string> imports)
-        :ExpressionParser(input,session.limits()),session_(std::move(session)),imports_(std::move(imports)){}
+        :ProofScriptParser(input,session.limits()),session_(std::move(session)),imports_(std::move(imports)){}
     SourceResult parse(){
         expect("theory");theory_name_=name();expect(":");
         auto logic=name();
@@ -71,7 +60,7 @@ public:
                 else if(eat("axiom")){auto n=name();expect(":");session_.axiom(n,term(lp::Type::boolean()));expect(";");}
                 else if(eat("theorem"))theorem();
                 else fail("expected import, sort, constant, def, axiom or theorem");
-            }catch(const lp::Error& e){throw SourceError(position,e.what());}
+            }catch(const lp::Error& e){throw SourceError(position,e.what(),e.status());}
         }
         if(tok_.kind!=TokenKind::End)fail("unexpected trailing tokens");
         return {theory_name_,std::move(session_)};

@@ -41,6 +41,15 @@ static std::string model(const std::vector<Capture>& captures,const std::string&
     if(!text)throw std::runtime_error("CCAMR model returned no bytes");
     return *text;
 }
+static std::vector<Capture> nested(std::size_t depth){
+    std::vector<Capture> captures{{"hp_ctor_True","True()",{}},{"hp_sort_formula","",{0}}};
+    for(std::size_t i=1;i<depth;++i){
+        captures.push_back({"hp_ctor_Not","",{captures.size()-1}});
+        captures.push_back({"hp_sort_formula","",{captures.size()-1}});
+    }
+    captures.push_back({"hp_program","",{captures.size()-1}});
+    return captures;
+}
 int main(int argc,char** argv){
     try{
         if(argc!=3)throw std::runtime_error("usage: model_test GRAMMAR MODEL");
@@ -58,10 +67,34 @@ int main(int argc,char** argv){
         if(valid.find("\"status\":\"checked\"")==std::string::npos||valid.find("\"spelling\":\"Int\"")==std::string::npos||
            valid.find("\"spelling\":\"Nat\"")==std::string::npos||valid.find("\"spelling\":\"Bool\"")==std::string::npos)
             throw std::runtime_error("missing checked types: "+valid);
+        const auto invalid=[&](const std::vector<Capture>& changed,const char* message){
+            auto result=model(changed,script);
+            if(result.find("\"status\":\"invalid\"")==std::string::npos||result.find("\"types\"")!=std::string::npos)
+                throw std::runtime_error(std::string(message)+": "+result);
+        };
+        auto changed=captures;
         bool mutated=false;
-        for(auto& c:captures)if(c.name=="hp_int"){c.text="-0";mutated=true;break;}
-        if(!mutated||model(captures,script).find("\"status\":\"invalid\"")==std::string::npos)
-            throw std::runtime_error("lexeme mutation accepted");
+        for(auto& c:changed)if(c.name=="hp_int"){c.text="-0";mutated=true;break;}
+        if(!mutated)throw std::runtime_error("missing integer test capture");
+        invalid(changed,"lexeme mutation accepted");
+        invalid({},"empty tree accepted");
+        changed=captures;
+        changed.pop_back();
+        invalid(changed,"missing program root accepted");
+        changed=captures;
+        for(auto& c:changed)if(c.name=="hp_ctor_And")c.children[1]=c.children[0];
+        invalid(changed,"shared child accepted");
+        changed=captures;
+        for(auto& c:changed)for(auto& child:c.children)++child;
+        changed.insert(changed.begin(),{"hp_bool","true",{}});
+        invalid(changed,"disconnected literal accepted");
+        if(model(nested(128),script).find("\"status\":\"checked\"")==std::string::npos)
+            throw std::runtime_error("syntax depth boundary rejected");
+        auto limited=model(nested(129),script);
+        if(limited.find("\"status\":\"incomplete\"")==std::string::npos||
+           limited.find("\"code\":\"henpeck.cclog.limit\"")==std::string::npos||
+           limited.find("\"types\"")!=std::string::npos)
+            throw std::runtime_error("syntax depth limit did not fail closed: "+limited);
         std::cout<<"Tria captures + actual CCAMR semantic model passed\n";
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

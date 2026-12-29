@@ -1,0 +1,2648 @@
+From fff16345eb85498aaf730ae72fe5e29e7ab54f6c Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 14:56:29 +0200
+Subject: [PATCH 7/7] Henpeck: integrate ChickenML metalanguage, complete build
+ SDK and acceptance gates
+
+---
+ cornerstone/Henpeck/CLI/Main.cpp              |  26 +-
+ cornerstone/Henpeck/CMakeLists.txt            | 152 ++++
+ cornerstone/Henpeck/ChickenML/.gitignore      |   3 +
+ cornerstone/Henpeck/ChickenML/CMakeLists.txt  |  65 ++
+ cornerstone/Henpeck/ChickenML/Extension.hpp   |  39 +
+ cornerstone/Henpeck/ChickenML/Host.hpp        | 132 +++
+ cornerstone/Henpeck/ChickenML/Makefile        |  24 +
+ cornerstone/Henpeck/ChickenML/README.md       | 195 +++++
+ cornerstone/Henpeck/ChickenML/Replay.hpp      | 199 +++++
+ cornerstone/Henpeck/ChickenML/chickenml.py    | 800 ++++++++++++++++++
+ .../Henpeck/ChickenML/examples/filter.sml     |   2 +
+ .../ChickenML/examples/metalanguage.sml       |   6 +
+ .../Henpeck/ChickenML/examples/tactics.sml    |  11 +
+ cornerstone/Henpeck/ChickenML/replay.cpp      |  50 ++
+ .../Henpeck/ChickenML/tests/extension.cpp     |  17 +
+ .../Henpeck/ChickenML/tests/replay.cpp        |  50 ++
+ .../Henpeck/ChickenML/tests/test_chickenml.py |  79 ++
+ cornerstone/Henpeck/Frontend/Expression.hpp   |  15 +-
+ cornerstone/Henpeck/Frontend/Frontend.hpp     |   4 +-
+ cornerstone/Henpeck/Frontend/Script.hpp       |   5 +-
+ cornerstone/Henpeck/Makefile                  |  18 +
+ cornerstone/Henpeck/README.md                 | 229 ++++-
+ cornerstone/Henpeck/SDK/Henpeck.hpp           |  13 +
+ cornerstone/Henpeck/SDK/README.md             |  15 +
+ cornerstone/Henpeck/Stdlib/Chicken.hen        |   4 +
+ cornerstone/Henpeck/Tests/chicken_cli.py      |  14 +
+ cornerstone/Henpeck/Tests/chicken_host.cpp    |  21 +
+ cornerstone/Henpeck/Tests/cli.py              |  32 +
+ cornerstone/Henpeck/Tests/malformed.cpp       |  37 +
+ .../Henpeck/cmake/HenpeckConfig.cmake.in      |   3 +
+ .../Henpeck/workbook/00-reference-workbook.md |  45 +
+ 31 files changed, 2252 insertions(+), 53 deletions(-)
+ create mode 100644 cornerstone/Henpeck/CMakeLists.txt
+ create mode 100644 cornerstone/Henpeck/ChickenML/.gitignore
+ create mode 100644 cornerstone/Henpeck/ChickenML/CMakeLists.txt
+ create mode 100644 cornerstone/Henpeck/ChickenML/Extension.hpp
+ create mode 100644 cornerstone/Henpeck/ChickenML/Host.hpp
+ create mode 100644 cornerstone/Henpeck/ChickenML/Makefile
+ create mode 100644 cornerstone/Henpeck/ChickenML/README.md
+ create mode 100644 cornerstone/Henpeck/ChickenML/Replay.hpp
+ create mode 100755 cornerstone/Henpeck/ChickenML/chickenml.py
+ create mode 100644 cornerstone/Henpeck/ChickenML/examples/filter.sml
+ create mode 100644 cornerstone/Henpeck/ChickenML/examples/metalanguage.sml
+ create mode 100644 cornerstone/Henpeck/ChickenML/examples/tactics.sml
+ create mode 100644 cornerstone/Henpeck/ChickenML/replay.cpp
+ create mode 100644 cornerstone/Henpeck/ChickenML/tests/extension.cpp
+ create mode 100644 cornerstone/Henpeck/ChickenML/tests/replay.cpp
+ create mode 100644 cornerstone/Henpeck/ChickenML/tests/test_chickenml.py
+ create mode 100644 cornerstone/Henpeck/Makefile
+ create mode 100644 cornerstone/Henpeck/SDK/Henpeck.hpp
+ create mode 100644 cornerstone/Henpeck/Stdlib/Chicken.hen
+ create mode 100644 cornerstone/Henpeck/Tests/chicken_cli.py
+ create mode 100644 cornerstone/Henpeck/Tests/chicken_host.cpp
+ create mode 100644 cornerstone/Henpeck/Tests/cli.py
+ create mode 100644 cornerstone/Henpeck/Tests/malformed.cpp
+ create mode 100644 cornerstone/Henpeck/cmake/HenpeckConfig.cmake.in
+ create mode 100644 cornerstone/Henpeck/workbook/00-reference-workbook.md
+
+diff --git a/cornerstone/Henpeck/CLI/Main.cpp b/cornerstone/Henpeck/CLI/Main.cpp
+index c569e05b..4c5f6a35 100644
+--- a/cornerstone/Henpeck/CLI/Main.cpp
++++ b/cornerstone/Henpeck/CLI/Main.cpp
+@@ -5,6 +5,7 @@
+ #include "Extraction/Extract.hpp"
+ #include "SDK/Embedding.hpp"
+ #include "SDK/NativeLoader.hpp"
++#include "ChickenML/Extension.hpp"
+ #ifdef HENPECK_WITH_CCAMR
+ #include "Extensions/CCAMR/LHenpeck.hpp"
+ #endif
+@@ -27,7 +28,7 @@ std::string read_file(const fs::path& path, std::size_t limit){
+         if(n>limit-result.size())throw std::runtime_error("file exceeds byte limit: "+path.string());
+         result.append(buffer,n);
+     }
+-    if(!in.eof())throw std::runtime_error("read failed");
++    if(!in.eof()||in.bad())throw std::runtime_error("read failed");
+     return result;
+ }
+ void write_file(const fs::path& path,const std::string& data){
+@@ -40,6 +41,7 @@ void write_file(const fs::path& path,const std::string& data){
+ void help(){
+     std::cout << "henpeck check [--intuitionistic] [--allow-axiom NAME] [--out NEW-DIRECTORY] FILE...\n"
+                  "  check extensions: --native-plugin NAME SO | --ccamr NAME LUA | --xtl NAME XTL\n"
++                 "                    --chicken NAME RUNTIME PARSER SOURCE | --chicken-plan NAME FILE\n"
+                  "henpeck replay [--no-classical] [--allow-axiom NAME] THEORY.fst PROOF.fsp\n"
+                  "henpeck dependent [--out NEW-DIRECTORY] FILE.hdt\n"
+                  "henpeck dtt PROOF.fsd|PROOF.fhi\n"
+@@ -57,7 +59,7 @@ int main(int argc,char** argv){
+         lp::Policy policy;
+         lp::Logic logic=lp::Logic::ClassicalHOL;
+         std::vector<std::string> files;fs::path output;
+-        struct ExtensionSpec { std::string kind,name,path; };
++        struct ExtensionSpec { std::string kind,name,path,parser,source; };
+         std::vector<ExtensionSpec> extensions;
+         for(int i=2;i<argc;++i){
+             std::string arg=argv[i];
+@@ -65,8 +67,12 @@ int main(int argc,char** argv){
+             else if(arg=="--no-classical"&&command=="replay")policy.allow_classical=false;
+             else if(arg=="--allow-axiom"&&(command=="check"||command=="replay"||command=="tex")&&i+1<argc){lp::check_name(argv[++i]);policy.allowed_axioms.insert(argv[i]);}
+             else if(arg=="--out"&&(command=="check"||command=="dependent"||command=="generate"||command=="tex"||command=="dtt-tex")&&i+1<argc)output=argv[++i];
+-            else if(command=="check"&&(arg=="--native-plugin"||arg=="--ccamr"||arg=="--xtl")&&i+2<argc){
+-                std::string n=argv[++i],path=argv[++i];extensions.push_back({arg,std::move(n),std::move(path)});
++            else if(command=="check"&&(arg=="--native-plugin"||arg=="--ccamr"||arg=="--xtl"||arg=="--chicken-plan")&&i+2<argc){
++                std::string n=argv[++i],path=argv[++i];extensions.push_back({arg,std::move(n),std::move(path),{}, {}});
++            }
++            else if(command=="check"&&arg=="--chicken"&&i+4<argc){
++                std::string n=argv[++i],runtime=argv[++i],parser=argv[++i],source=argv[++i];
++                extensions.push_back({arg,std::move(n),std::move(runtime),std::move(parser),std::move(source)});
+             }
+             else if(arg=="--"){while(++i<argc)files.emplace_back(argv[i]);break;}
+             else if(!arg.empty()&&arg[0]=='-')throw std::runtime_error("unknown or incomplete option "+arg);
+@@ -92,6 +98,18 @@ int main(int argc,char** argv){
+                     Henpeck::sdk::ccamr_adapter::add_script(*registry,provider,HENPECK_PLUGIN_PROVER,read_file(ext.path,limits.bytes));
+ #else
+                     throw lp::Error("CCAMR support not built");
++#endif
++                }else if(ext.kind=="--chicken-plan"){
++                    auto plan=read_file(ext.path,Henpeck::ChickenML::plan_bytes);
++                    (void)Henpeck::ChickenML::decode_plan(plan);
++                    Henpeck::ChickenML::register_plan_producer(*registry,provider,[plan=std::move(plan)](const auto&){return std::optional<std::string>(plan);});
++                }else if(ext.kind=="--chicken"){
++#if defined(__unix__) || defined(__APPLE__)
++                    Henpeck::ChickenML::Module module;
++                    module.runtime=ext.path;module.parser=ext.parser;module.source=ext.source;
++                    Henpeck::ChickenML::register_script(*registry,provider,std::move(module));
++#else
++                    throw lp::Error("ChickenML process host unavailable on this platform");
+ #endif
+                 }else{
+ #ifdef HENPECK_WITH_XTL
+diff --git a/cornerstone/Henpeck/CMakeLists.txt b/cornerstone/Henpeck/CMakeLists.txt
+new file mode 100644
+index 00000000..2577a3d7
+--- /dev/null
++++ b/cornerstone/Henpeck/CMakeLists.txt
+@@ -0,0 +1,152 @@
++cmake_minimum_required(VERSION 3.20)
++project(Henpeck VERSION 0.1.0 LANGUAGES C CXX)
++include(CTest)
++include(GNUInstallDirs)
++include(CMakePackageConfigHelpers)
++
++get_filename_component(LIBSTONE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
++add_library(henpeck_core INTERFACE)
++add_library(Henpeck::henpeck ALIAS henpeck_core)
++set_target_properties(henpeck_core PROPERTIES EXPORT_NAME henpeck)
++target_compile_features(henpeck_core INTERFACE cxx_std_17)
++target_include_directories(henpeck_core INTERFACE
++  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
++  $<BUILD_INTERFACE:${LIBSTONE_DIR}/firestone>
++  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/henpeck>
++  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/firestone>)
++target_link_libraries(henpeck_core INTERFACE ${CMAKE_DL_LIBS})
++function(hp_warnings target)
++  set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
++  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
++    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
++  endif()
++endfunction()
++add_subdirectory(Extensions)
++add_subdirectory(ChickenML)
++option(HENPECK_QUOINTEX_TEST "Test rendering through an installed Quoinstone SDK" OFF)
++if(HENPECK_QUOINTEX_TEST)
++  find_package(Quoinstone CONFIG REQUIRED)
++endif()
++add_executable(henpeck CLI/Main.cpp)
++target_link_libraries(henpeck PRIVATE Henpeck::henpeck Henpeck::extension_sdk)
++hp_warnings(henpeck)
++if(TARGET Henpeck::extension_ccamr)
++  target_link_libraries(henpeck PRIVATE Henpeck::extension_ccamr)
++  target_compile_definitions(henpeck PRIVATE HENPECK_WITH_CCAMR=1)
++endif()
++if(TARGET Henpeck::extension_xtl)
++  target_link_libraries(henpeck PRIVATE Henpeck::extension_xtl)
++  target_compile_definitions(henpeck PRIVATE HENPECK_WITH_XTL=1)
++endif()
++add_library(henpeck_embedding SHARED SDK/Embedding.cpp)
++add_library(Henpeck::embedding ALIAS henpeck_embedding)
++set_target_properties(henpeck_embedding PROPERTIES EXPORT_NAME embedding VERSION ${PROJECT_VERSION} SOVERSION 1 WINDOWS_EXPORT_ALL_SYMBOLS ON)
++target_link_libraries(henpeck_embedding PUBLIC Henpeck::henpeck)
++hp_warnings(henpeck_embedding)
++
++if(BUILD_TESTING)
++  foreach(suite IN ITEMS session frontend dependent language extensions malformed)
++    add_executable(hp_test_${suite} Tests/${suite}.cpp)
++    target_link_libraries(hp_test_${suite} PRIVATE Henpeck::henpeck)
++    hp_warnings(hp_test_${suite})
++    add_test(NAME henpeck.${suite} COMMAND hp_test_${suite})
++  endforeach()
++  add_executable(hp_test_embedding Tests/embedding.c)
++  set_target_properties(hp_test_embedding PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
++  if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
++    target_compile_options(hp_test_embedding PRIVATE -Wall -Wextra -Wpedantic -Werror)
++  endif()
++  target_link_libraries(hp_test_embedding PRIVATE Henpeck::embedding)
++  add_test(NAME henpeck.embedding COMMAND hp_test_embedding)
++  add_executable(hp_test_inductive Inductives/test_inductive.cpp)
++  add_executable(hp_test_solvers Solvers/test_solvers.cpp)
++  add_executable(hp_test_generators Plugins/tests/generators.cpp)
++  foreach(suite IN ITEMS inductive solvers generators)
++    target_link_libraries(hp_test_${suite} PRIVATE Henpeck::henpeck)
++    hp_warnings(hp_test_${suite})
++    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
++      target_compile_options(hp_test_${suite} PRIVATE -UNDEBUG)
++    endif()
++  endforeach()
++  add_test(NAME henpeck.inductive COMMAND hp_test_inductive)
++  add_test(NAME henpeck.solvers COMMAND hp_test_solvers)
++  if(HENPECK_EXTENSIONS_CCAMR)
++    add_test(NAME henpeck.ccamr_cli COMMAND henpeck check --ccamr extension
++      "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Auto.lua" "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Extension.hen")
++  endif()
++  if(HENPECK_EXTENSIONS_XTL)
++    add_test(NAME henpeck.xtl_cli COMMAND henpeck check --xtl extension
++      "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Auto.xtl" "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Extension.hen")
++  endif()
++  set(HENPECK_GENERATED "${CMAKE_CURRENT_BINARY_DIR}/generated-plugin-fixtures")
++  add_test(NAME henpeck.generators COMMAND hp_test_generators "${HENPECK_GENERATED}")
++  set_tests_properties(henpeck.generators PROPERTIES FIXTURES_SETUP henpeck_artifacts)
++  if(HENPECK_QUOINTEX_TEST)
++    add_executable(hp_test_quointex Plugins/tests/quointex_test.cpp)
++    target_link_libraries(hp_test_quointex PRIVATE Henpeck::henpeck Quoinstone::TeX)
++    target_compile_features(hp_test_quointex PRIVATE cxx_std_20)
++    hp_warnings(hp_test_quointex)
++    add_test(NAME henpeck.quointex COMMAND hp_test_quointex
++      "${HENPECK_GENERATED}/tex/proof.tex" "${HENPECK_GENERATED}/axiom/proof.tex")
++    set_tests_properties(henpeck.quointex PROPERTIES FIXTURES_REQUIRED henpeck_artifacts)
++  endif()
++
++  if(HENPECK_EXTENSIONS_CCAMR)
++    add_library(hp_tria STATIC "${LIBSTONE_DIR}/cornerstone/Tria/tria.c")
++    target_include_directories(hp_tria PUBLIC "${LIBSTONE_DIR}/cornerstone/Tria")
++    set_target_properties(hp_tria PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
++    add_executable(hp_test_model Plugins/tests/model_test.cpp)
++    target_link_libraries(hp_test_model PRIVATE hp_tria Henpeck::extension_ccamr)
++    hp_warnings(hp_test_model)
++    add_test(NAME henpeck.cc_log_model COMMAND hp_test_model
++      "${HENPECK_GENERATED}/cc/grammar.tria" "${HENPECK_GENERATED}/cc/model.lua")
++    set_tests_properties(henpeck.cc_log_model PROPERTIES FIXTURES_REQUIRED henpeck_artifacts)
++  endif()
++  find_package(Python3 QUIET COMPONENTS Interpreter)
++  if(Python3_Interpreter_FOUND)
++    find_program(HENPECK_PERL_EXECUTABLE perl)
++    if(HENPECK_PERL_EXECUTABLE)
++      add_test(NAME henpeck.generated_artifacts COMMAND Python3::Interpreter
++        "${CMAKE_CURRENT_SOURCE_DIR}/Plugins/tests/artifacts.py" "${HENPECK_GENERATED}" "${LIBSTONE_DIR}")
++      set_tests_properties(henpeck.generated_artifacts PROPERTIES FIXTURES_REQUIRED henpeck_artifacts)
++    endif()
++    add_test(NAME henpeck.cli COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/Tests/cli.py"
++      "$<TARGET_FILE:henpeck>" "${CMAKE_CURRENT_SOURCE_DIR}")
++    if(UNIX AND CHICKENML_SML_PARSER)
++      add_executable(hp_test_chicken_host Tests/chicken_host.cpp)
++      target_link_libraries(hp_test_chicken_host PRIVATE Henpeck::henpeck)
++      hp_warnings(hp_test_chicken_host)
++      add_test(NAME henpeck.chicken_host COMMAND hp_test_chicken_host
++        "${CMAKE_CURRENT_SOURCE_DIR}/ChickenML/chickenml.py" "${CHICKENML_SML_PARSER}"
++        "${CMAKE_CURRENT_SOURCE_DIR}/ChickenML/examples/tactics.sml")
++      add_test(NAME henpeck.chicken_cli COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/Tests/chicken_cli.py"
++        "$<TARGET_FILE:henpeck>" "${CMAKE_CURRENT_SOURCE_DIR}" "${CHICKENML_SML_PARSER}")
++    endif()
++  endif()
++endif()
++
++# Self-contained installed headers: the shared LibProof/BigInt headers are
++# vendored from this exact Libstone checkout, not a divergent kernel.
++install(TARGETS henpeck_core henpeck_embedding EXPORT HenpeckTargets
++  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
++  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
++install(TARGETS henpeck chicken-replay RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
++foreach(dir IN ITEMS Core Frontend Inductives Extraction Logics Solvers SDK Plugins Extensions ChickenML)
++  install(DIRECTORY "${dir}" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/henpeck"
++    FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h" PATTERN tests EXCLUDE)
++endforeach()
++install(DIRECTORY "${LIBSTONE_DIR}/firestone/libproof/" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/firestone/libproof"
++  FILES_MATCHING PATTERN "*.hpp" PATTERN tools EXCLUDE)
++install(FILES "${LIBSTONE_DIR}/firestone/libbignum/BigInt.hpp" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/firestone/libbignum")
++install(PROGRAMS ChickenML/chickenml.py DESTINATION "${CMAKE_INSTALL_DATADIR}/henpeck/ChickenML")
++if(TARGET chickenml-sml-parser)
++  install(TARGETS chickenml-sml-parser RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
++endif()
++install(DIRECTORY Stdlib DESTINATION "${CMAKE_INSTALL_DATADIR}/henpeck")
++install(EXPORT HenpeckTargets NAMESPACE Henpeck:: DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Henpeck")
++configure_package_config_file(cmake/HenpeckConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/HenpeckConfig.cmake"
++  INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Henpeck")
++write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/HenpeckConfigVersion.cmake"
++  VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
++install(FILES "${CMAKE_CURRENT_BINARY_DIR}/HenpeckConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/HenpeckConfigVersion.cmake"
++  DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Henpeck")
+diff --git a/cornerstone/Henpeck/ChickenML/.gitignore b/cornerstone/Henpeck/ChickenML/.gitignore
+new file mode 100644
+index 00000000..d8b16046
+--- /dev/null
++++ b/cornerstone/Henpeck/ChickenML/.gitignore
+@@ -0,0 +1,3 @@
++/build/
++__pycache__/
++*.pyc
+diff --git a/cornerstone/Henpeck/ChickenML/CMakeLists.txt b/cornerstone/Henpeck/ChickenML/CMakeLists.txt
+new file mode 100644
+index 00000000..2dc61416
+--- /dev/null
++++ b/cornerstone/Henpeck/ChickenML/CMakeLists.txt
+@@ -0,0 +1,65 @@
++cmake_minimum_required(VERSION 3.20)
++if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
++  project(HenpeckChickenML VERSION 0.1.0 LANGUAGES C CXX)
++  include(CTest)
++endif()
++if(NOT TARGET Firestone::proof)
++  add_library(chickenml_firestone INTERFACE)
++  target_include_directories(chickenml_firestone INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/../../../firestone")
++  target_compile_features(chickenml_firestone INTERFACE cxx_std_17)
++  add_library(Firestone::proof ALIAS chickenml_firestone)
++endif()
++add_library(henpeck_chickenml INTERFACE)
++add_library(Henpeck::ChickenML ALIAS henpeck_chickenml)
++target_include_directories(henpeck_chickenml INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
++target_compile_features(henpeck_chickenml INTERFACE cxx_std_17)
++target_link_libraries(henpeck_chickenml INTERFACE Firestone::proof)
++add_executable(chicken-replay replay.cpp)
++target_link_libraries(chicken-replay PRIVATE Henpeck::ChickenML)
++if(BUILD_TESTING)
++  add_executable(chickenml-test-replay tests/replay.cpp)
++  target_link_libraries(chickenml-test-replay PRIVATE Henpeck::ChickenML)
++  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
++    target_compile_options(chickenml-test-replay PRIVATE -UNDEBUG)
++  endif()
++  add_test(NAME henpeck.chickenml.replay COMMAND chickenml-test-replay)
++  find_package(Python3 QUIET COMPONENTS Interpreter)
++  set(CHICKENML_SML_PARSER "" CACHE FILEPATH "Trusted Shiba30 standardml profile executable")
++  if(Python3_Interpreter_FOUND)
++    if(CHICKENML_SML_PARSER)
++      set(chickenml_parser "${CHICKENML_SML_PARSER}")
++    elseif(TARGET shiba30_sml_parser)
++      set(chickenml_parser "$<TARGET_FILE:shiba30_sml_parser>")
++    else()
++      find_package(PkgConfig QUIET)
++      if(PkgConfig_FOUND AND CMAKE_C_COMPILER_LOADED)
++        pkg_check_modules(CHICKENML_TREESITTER QUIET IMPORTED_TARGET tree-sitter>=0.25)
++        if(TARGET PkgConfig::CHICKENML_TREESITTER)
++          set(sml_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../Shiba30/languages/standardml")
++          add_executable(chickenml-sml-parser "${sml_dir}/tree.c"
++            "${sml_dir}/grammar/src/parser.c" "${sml_dir}/grammar/src/scanner.c")
++          target_include_directories(chickenml-sml-parser PRIVATE "${sml_dir}/grammar/src")
++          target_compile_features(chickenml-sml-parser PRIVATE c_std_11)
++          target_link_libraries(chickenml-sml-parser PRIVATE PkgConfig::CHICKENML_TREESITTER)
++          set(chickenml_parser "$<TARGET_FILE:chickenml-sml-parser>")
++        endif()
++      endif()
++    endif()
++    if(chickenml_parser)
++      add_test(NAME henpeck.chickenml.sml COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_chickenml.py"
++        --parser "${chickenml_parser}" --replay "$<TARGET_FILE:chicken-replay>" --fixture "$<TARGET_FILE:chickenml-test-replay>")
++      if(UNIX)
++        add_executable(chickenml-test-extension tests/extension.cpp)
++        target_link_libraries(chickenml-test-extension PRIVATE Henpeck::ChickenML)
++        if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
++          target_compile_options(chickenml-test-extension PRIVATE -UNDEBUG)
++        endif()
++        add_test(NAME henpeck.chickenml.extension COMMAND chickenml-test-extension
++          "${CMAKE_CURRENT_SOURCE_DIR}/chickenml.py" "${chickenml_parser}"
++          "${CMAKE_CURRENT_SOURCE_DIR}/examples/tactics.sml" "${CMAKE_CURRENT_SOURCE_DIR}/examples/filter.sml")
++      endif()
++    else()
++      message(STATUS "ChickenML SML integration test unavailable: supply CHICKENML_SML_PARSER or Tree-sitter >=0.25")
++    endif()
++  endif()
++endif()
+diff --git a/cornerstone/Henpeck/ChickenML/Extension.hpp b/cornerstone/Henpeck/ChickenML/Extension.hpp
+new file mode 100644
+index 00000000..c52ec31a
+--- /dev/null
++++ b/cornerstone/Henpeck/ChickenML/Extension.hpp
+@@ -0,0 +1,39 @@
++#pragma once
++#include "Replay.hpp"
++#include "../SDK/Plugin.hpp"
++
++namespace Henpeck::ChickenML {
++using PlanProducer=std::function<std::optional<std::string>(const GoalSnapshot&)>;
++// Language-independent metalanguage embedding seam. A process, interpreter
++// callback or other producer returns a plan, never theorems. Registry then
++// checks the resulting certificate with the original goal and axiom policy.
++inline void register_plan_producer(sdk::Registry& registry,std::string name,PlanProducer producer){
++    proof::require(bool(producer),"missing ChickenML plan producer");
++    registry.add(std::move(name),HENPECK_PLUGIN_PROVER,
++        [producer=std::move(producer)](const sdk::Request& request)->std::optional<std::string>{
++            proof::require(request.role==sdk::Role::Prover&&request.theory,"ChickenML requires proof request");
++            auto plan=producer(snapshot(request.goal));
++            if(!plan)return {};
++            auto cert=replay(*request.theory,request.goal,*plan,request.policy,request.limits);
++            if(!cert)return {};
++            return proof::serialize(*cert,request.limits);
++        });
++}
++} // namespace Henpeck::ChickenML
++
++#if defined(__unix__) || defined(__APPLE__)
++#include "Host.hpp"
++namespace Henpeck::ChickenML {
++inline void register_script(sdk::Registry& registry,std::string name,Module module){
++    register_plan_producer(registry,std::move(name),[module=std::move(module)](const GoalSnapshot& goal){
++        return detail::plan(module,goal);
++    });
++}
++inline void register_filter(sdk::Registry& registry,std::string name,Module module){
++    registry.add(std::move(name),HENPECK_PLUGIN_FILTER,[module=std::move(module)](const sdk::Request& request)->std::optional<std::string>{
++        proof::require(request.role==sdk::Role::Filter,"ChickenML filter request expected");
++        return detail::run(module,"--filter-stdin",request.presentation,std::min<std::size_t>(request.limits.bytes,4000000));
++    });
++}
++} // namespace Henpeck::ChickenML
++#endif
+diff --git a/cornerstone/Henpeck/ChickenML/Host.hpp b/cornerstone/Henpeck/ChickenML/Host.hpp
+new file mode 100644
+index 00000000..575ee5f2
+--- /dev/null
++++ b/cornerstone/Henpeck/ChickenML/Host.hpp
+@@ -0,0 +1,132 @@
++#pragma once
++#include "Replay.hpp"
++#include <chrono>
++#if defined(__unix__) || defined(__APPLE__)
++#include <cerrno>
++#include <csignal>
++#include <cstdio>
++#include <fcntl.h>
++#include <poll.h>
++#include <spawn.h>
++#include <sys/wait.h>
++#include <unistd.h>
++extern char **environ;
++namespace Henpeck::ChickenML {
++
++struct Module {
++    std::string interpreter="python3";
++    std::string runtime;  // trusted chickenml.py
++    std::string parser;   // trusted Shiba30 standardml parser
++    std::string source;   // user's ChickenML program
++    std::string entry="main";
++    unsigned timeout_ms=20000;
++    unsigned fuel=200000;
++};
++namespace detail {
++struct Child {
++    pid_t pid=-1;int fd=-1;bool reaped=false;
++    ~Child(){
++        if(fd!=-1)close(fd);
++        if(pid>0&&!reaped){
++            // Terminate the dedicated child process group, including parser.
++            kill(-pid,SIGKILL);kill(pid,SIGKILL);
++            int status=0;while(waitpid(pid,&status,0)<0&&errno==EINTR){}
++        }
++    }
++};
++struct WriteEnd {
++    int fd=-1;
++    ~WriteEnd(){if(fd!=-1)close(fd);}
++    void finish(){if(fd!=-1){close(fd);fd=-1;}}
++};
++struct SpawnConfig {
++    posix_spawn_file_actions_t actions{};
++    posix_spawnattr_t attributes{};
++    bool actions_ready=false,attr_ready=false;
++    SpawnConfig(){
++        proof::require(posix_spawn_file_actions_init(&actions)==0,"ChickenML spawn actions failed");actions_ready=true;
++        if(posix_spawnattr_init(&attributes)!=0){posix_spawn_file_actions_destroy(&actions);actions_ready=false;throw proof::Error("ChickenML spawn attributes failed");}
++        attr_ready=true;
++    }
++    ~SpawnConfig(){if(attr_ready)posix_spawnattr_destroy(&attributes);if(actions_ready)posix_spawn_file_actions_destroy(&actions);}
++    SpawnConfig(const SpawnConfig&)=delete;
++};
++inline std::string run(const Module& m,std::string flag,std::string_view input,std::size_t output_limit){
++    proof::require(!m.runtime.empty()&&!m.parser.empty()&&!m.source.empty()&&!m.interpreter.empty(),"missing ChickenML host path");
++    proof::bounded(m.timeout_ms>0&&m.timeout_ms<=60000,"ChickenML timeout limit");
++    proof::bounded(m.fuel>0&&m.fuel<=200000,"ChickenML fuel limit");
++    proof::bounded(input.size()<=262144,"ChickenML process input limit");
++    std::vector<std::string> args{m.interpreter,m.runtime,"--parser",m.parser,flag,"--entry",m.entry,
++        "--fuel",std::to_string(m.fuel),"--",m.source};
++    std::vector<char*> argv;
++    for(auto& a:args){proof::require(a.size()<=4096&&a.find('\0')==std::string::npos,"invalid ChickenML argument");argv.push_back(a.data());}
++    argv.push_back(nullptr);
++    // Goal and presentation bytes are sent on stdin, not via argv. A private,
++    // automatically removed input file avoids SIGPIPE and write/read deadlocks.
++    struct CloseFile {void operator()(std::FILE* file)const{std::fclose(file);}};
++    std::unique_ptr<std::FILE,CloseFile> request(std::tmpfile());
++    proof::require(bool(request),"cannot create ChickenML request file");
++    proof::require(std::fwrite(input.data(),1,input.size(),request.get())==input.size()&&std::fflush(request.get())==0,"cannot write ChickenML request");
++    std::rewind(request.get());
++    const auto request_fd=fileno(request.get());
++    proof::require(request_fd>STDERR_FILENO&&fcntl(request_fd,F_SETFD,FD_CLOEXEC)==0,"cannot configure ChickenML request file");
++    int fds[2];
++    if(pipe(fds)!=0)throw proof::Error("cannot create ChickenML output pipe");
++    Child child;child.fd=fds[0];WriteEnd output{fds[1]};
++    proof::require(fds[0]>STDERR_FILENO&&fds[1]>STDERR_FILENO,"ChickenML requires open standard streams");
++    proof::require(fcntl(fds[0],F_SETFD,FD_CLOEXEC)==0&&fcntl(fds[1],F_SETFD,FD_CLOEXEC)==0&&
++        fcntl(fds[0],F_SETFL,O_NONBLOCK)==0,"cannot configure ChickenML pipe");
++    SpawnConfig config;
++    proof::require(posix_spawn_file_actions_adddup2(&config.actions,request_fd,STDIN_FILENO)==0&&
++        posix_spawn_file_actions_adddup2(&config.actions,fds[1],STDOUT_FILENO)==0&&
++        posix_spawn_file_actions_addclose(&config.actions,request_fd)==0&&
++        posix_spawn_file_actions_addclose(&config.actions,fds[0])==0&&
++        posix_spawn_file_actions_addclose(&config.actions,fds[1])==0,"cannot configure ChickenML actions");
++    proof::require(posix_spawnattr_setpgroup(&config.attributes,0)==0&&
++        posix_spawnattr_setflags(&config.attributes,POSIX_SPAWN_SETPGROUP)==0,"cannot configure ChickenML process group");
++    pid_t pid=-1;
++    // posix_spawnp avoids running non-async-signal-safe C++ in a forked child.
++    if(posix_spawnp(&pid,argv[0],&config.actions,&config.attributes,argv.data(),environ)!=0)
++        throw proof::Error("cannot start ChickenML");
++    child.pid=pid;output.finish();
++    auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(m.timeout_ms);
++    std::string out;
++    bool eof=false;int status=0;
++    while(true){
++        if(std::chrono::steady_clock::now()>=deadline)throw proof::Error("ChickenML host timeout",proof::Status::ResourceLimit);
++        if(!eof){
++            char buffer[4096];ssize_t n=read(child.fd,buffer,sizeof buffer);
++            if(n>0){
++                proof::bounded(static_cast<std::size_t>(n)<=output_limit-out.size(),"ChickenML process output limit");
++                out.append(buffer,static_cast<std::size_t>(n));
++            }else if(n==0)eof=true;
++            else if(errno!=EINTR&&errno!=EAGAIN&&errno!=EWOULDBLOCK)throw proof::Error("ChickenML output read failed");
++        }
++        // Keep the child PID unreaped until stdout has closed, so timeout
++        // cleanup cannot target an unrelated reused PID.
++        if(eof){
++            auto waited=waitpid(child.pid,&status,WNOHANG);
++            if(waited==child.pid){child.reaped=true;break;}
++            if(waited<0&&errno==ECHILD){child.reaped=true;throw proof::Error("ChickenML child was externally reaped");}
++            if(waited<0&&errno!=EINTR)throw proof::Error("ChickenML wait failed");
++        }
++        pollfd pfd{child.fd,POLLIN,0};
++        (void)poll(eof?nullptr:&pfd,eof?0:1,10);
++    }
++    proof::require(WIFEXITED(status)&&WEXITSTATUS(status)==0,"ChickenML interpreter failed");
++    return out;
++}
++inline std::string plan(const Module& m,const GoalSnapshot& snap){
++    auto input="CHICKENML-GOAL/1\n"+snap.kind+"\n"+std::to_string(snap.assumptions)+"\n"+snap.text;
++    return run(m,"--snapshot-stdin",input,plan_bytes);
++}
++inline std::string plan(const Module& m,const proof::Judgment& j){return plan(m,snapshot(j));}
++}
++inline proof::Tactic module_tactic(Module module){
++    return [module=std::move(module)](const proof::Theory& t,const proof::Judgment& j,const proof::Policy& p,proof::Limits l){
++        proof::Budget budget(l);t.validate(j,budget);
++        return replay(t,j,detail::plan(module,j),p,l);
++    };
++}
++} // namespace Henpeck::ChickenML
++#endif
+diff --git a/cornerstone/Henpeck/ChickenML/Makefile b/cornerstone/Henpeck/ChickenML/Makefile
+new file mode 100644
+index 00000000..6b492cda
+--- /dev/null
++++ b/cornerstone/Henpeck/ChickenML/Makefile
+@@ -0,0 +1,24 @@
++CXX ?= c++
++CPPFLAGS += -I../../../firestone
++CXXFLAGS ?= -O2
++WARN = -std=c++17 -Wall -Wextra -Wpedantic -Werror
++PYTHON ?= python3
++BUILD ?= build
++SML_PARSER ?= ../../Shiba30/languages/standardml/parser.sh
++
++.PHONY: all check clean
++all: $(BUILD)/chicken-replay
++$(BUILD):
++	mkdir -p $@
++$(BUILD)/chicken-replay: replay.cpp Replay.hpp | $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(WARN) $< -o $@
++$(BUILD)/test-replay: tests/replay.cpp Replay.hpp | $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(WARN) $< -o $@
++$(BUILD)/test-extension: tests/extension.cpp Extension.hpp Host.hpp Replay.hpp ../SDK/Plugin.hpp | $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(WARN) $< -o $@
++check: $(BUILD)/chicken-replay $(BUILD)/test-replay $(BUILD)/test-extension
++	$(BUILD)/test-replay
++	$(BUILD)/test-extension "$(CURDIR)/chickenml.py" "$(abspath $(SML_PARSER))" "$(CURDIR)/examples/tactics.sml" "$(CURDIR)/examples/filter.sml"
++	$(PYTHON) tests/test_chickenml.py --parser "$(SML_PARSER)" --replay "$(BUILD)/chicken-replay" --fixture "$(BUILD)/test-replay"
++clean:
++	rm -rf $(BUILD)
+diff --git a/cornerstone/Henpeck/ChickenML/README.md b/cornerstone/Henpeck/ChickenML/README.md
+new file mode 100644
+index 00000000..2af96a56
+--- /dev/null
++++ b/cornerstone/Henpeck/ChickenML/README.md
+@@ -0,0 +1,195 @@
++# ChickenML 0.1
++
++ChickenML is Henpeck's pure Standard-ML-shaped metalanguage, inspired by ML's
++original role as the LCF metalanguage. It **uses Shiba30's actual
++`languages/standardml` parser**: its interpreter consumes the checked
++`SHIBA30-TREE/1` AST/CST projection, resolves the surface application sequences
++from that grammar, and elaborates the supported subset. It does not evaluate
++source by passing it to Python `eval`, execute native ML, or replace the
++Shiba30 parser with a second grammar. Shiba30's full syntax coverage and the
++optional MLton static checker remain independently useful, but MLton is not
++required for this runtime. Henpeck, not Shiba30, owns execution.
++
++## Build and run
++
++Requirements: Python 3.10+ and a POSIX host; C++17 for independent proof
++replay; Shiba30 Standard ML parser plus Tree-sitter runtime >=0.25. With
++Tree-sitter development files installed, `parser.sh` compiles its shipped
++parser in a private directory. For repeated runs, build the trusted native
++parser once using the documented Shiba30 recipe:
++
++```sh
++cd ../../Shiba30/languages/standardml
++cc -std=c11 -O2 -Igrammar/src tree.c grammar/src/parser.c \
++   grammar/src/scanner.c -ltree-sitter -o /tmp/shiba-sml-parser
++cd ../../../Henpeck/ChickenML
++make check SML_PARSER=/tmp/shiba-sml-parser
++./chickenml.py --parser /tmp/shiba-sml-parser examples/metalanguage.sml
++./chickenml.py --parser /tmp/shiba-sml-parser --plan --goal-kind imp \
++    examples/tactics.sml
++```
++
++The equivalent CMake configuration is:
++
++```sh
++cmake -S . -B /tmp/chicken -DBUILD_TESTING=ON \
++   -DCHICKENML_SML_PARSER=/tmp/shiba-sml-parser
++cmake --build /tmp/chicken
++ctest --test-dir /tmp/chicken --output-on-failure
++```
++
++The parent Henpeck build can include this directory; the independent
++`Henpeck::ChickenML` interface target and `chicken-replay` host executable
++link only LibProof. The SML integration test is enabled when the actual
++parser is available, either from Shiba30's CMake target, an explicitly
++configured executable, or Tree-sitter via pkg-config. No test stub pretends
++an absent parser exists.
++
++## Metalanguage syntax and semantics
++
++```sml
++fun intros 0 tactic = tactic
++  | intros n tactic = Henpeck.thenAll (Henpeck.intro, intros (n - 1) tactic)
++
++val solve = Henpeck.first (Henpeck.assumption, Henpeck.auto)
++fun main goal =
++  if Henpeck.goalKind goal = "imp"
++  then intros 1 solve
++  else solve
++```
++
++- Pure `val` declarations, simultaneous bindings, non-recursive and mutual
++  recursive `fun` declarations, curried multi-clause functions and lexical
++  closures. `fn`, `case`, `let`, `if`, `andalso`, `orelse`, sequences; tuples,
++  lists, `true`, `false`, `nil`, integer and string constants, unit.
++- Patterns: variables, wildcard, literal, unit, tuples, lists, cons,
++  annotations, layered `as` patterns. Match failure is an error; no unhandled
++  match can be construed as a successful proof.
++- Hindley-Milner inference with occurs-check, polymorphic generalization in
++  this pure language and equality-type constraints. All branches are checked
++  before interpretation. Ground type annotations and the opaque
++  `Henpeck.tactic`/`Henpeck.goal` types are supported.
++- Standard fixed infix precedences for `* div mod + - ^ :: @ = <> < <= > >=`,
++  tight function application and `op` escapes; right associativity for
++  cons/append. Checked signed 64-bit arithmetic; ordering and arithmetic
++  specialize to integers. SML decimal/control/string-gap escapes are decoded.
++- Pure Basis subset: `not`, `~`, `Int.toString`, `String.size`, `List.length`,
++  `List.null`, `nil`, standard operators above. Host proof functions are
++  provided as explicit bindings, not filesystem/network/FFI capabilities.
++
++This is an executable **subset**, not full Standard ML '97 static/dynamic
++semantics. User-defined datatypes/constructors, refs, exceptions, paths,
++modules/functors, custom fixity, type-variable annotations, `val rec`, records,
++character/word/real literals, overloaded numeric operators, the full Basis
++and native ML FFI are outside this version. Valid SML outside the subset is
++rejected explicitly. `fun` supports recursive computations with finite fuel;
++it is not a trusted termination proof.
++
++## Native proof protocol
++
++The ML language cannot construct the opaque native theorem type. It produces
++an inert, serializable tactic-plan value. Semantics of the built-in plans:
++
++| ML value | Operation |
++| --- | --- |
++| `Henpeck.intro` | Implication/negation introduction |
++| `Henpeck.introForall` | Fresh universal introduction |
++| `Henpeck.split` | Conjunction subgoals |
++| `Henpeck.left`, `Henpeck.right` | Select disjunction branch |
++| `Henpeck.refl`, `Henpeck.assumption` | Exact checked reflexivity/assumption |
++| `Henpeck.auto`, `Henpeck.finite`, `Henpeck.bvDecide`, `Henpeck.linarith` | Existing bounded LibProof proof producers |
++| `Henpeck.noop` | Leave this goal pending |
++| `Henpeck.thenAll (a,b)` | Run `a`, then apply `b` to each resulting goal |
++| `Henpeck.first (a,b)` | Try `a`; on inapplicability only, roll back and try `b` |
++| `Henpeck.repeat (n,a)` | Apply plan `a` exactly `n` times to current subgoals (or until solved), `0..256` |
++
++A program's selected entry (default `main`) can be a tactic or a function
++from a read-only goal snapshot to a tactic. `Henpeck.goalKind`,
++`Henpeck.assumptionCount` and `Henpeck.goalText` inspect the initial goal, not
++a theorem. The plan protocol is `CHICKENML-PLAN/1`: newline-separated
++preorder opcodes, `thenAll` and `first` consume two child plans, and `repeat N`
++consumes one. Plans are parsed strictly; unknown opcodes, extra records,
++malformed integers and over-limit plans are rejected. Native proof replay is
++against the exact original judgment, including its assumption set and theory.
++An inapplicable plan, remaining goals, an exhausted budget, malformed data or
++a denied axiom do not yield a certificate.
++
++```cpp
++#include "ChickenML/Replay.hpp"
++using namespace Firestone::proof;
++Theory theory;
++auto p = Term::free("p", Type::boolean());
++Judgment goal{{}, implies(p,p)};
++auto cert = Henpeck::ChickenML::replay(theory, goal,
++    "CHICKENML-PLAN/1\nthenAll\nintro\nassumption\n");
++if (!cert) throw Error("proof failed");
++auto theorem = Kernel().check(theory,*cert);
++```
++
++The C++ embedding API offers `encode_goal`/`decode_goal` (`HPG1;` prefix +
++LibProof canonical judgment encoding), `snapshot`, `decode_plan`, and
++`replay`. Policy and proof limits are supplied by the embedding host. The
++standalone native CLI accepts an FST theory and HPG1 goal file, exposes a
++`describe` command and a `prove` command reading the plan on stdin and
++returning checked FSP1 certificate bytes. This CLI denies arbitrary axioms
++under LibProof's default policy. For proof-directed evaluation and replay in
++one command:
++
++```sh
++./chickenml.py --parser /tmp/shiba-sml-parser --prove \
++  --theory theory.fst --goal-file goal.fsg --replay build/chicken-replay \
++  examples/tactics.sml > result.fsp
++hencheck theory.fst result.fsp
++```
++
++The Python embedding API exposes `run(source, parser, goal=..., entry=...,
++fuel=...)`, `plan_wire(plan)`, and `prove(source, theory, goal_file, replay,
++parser, entry=..., fuel=...)`. Native consumers should verify certificates at
++their own admission boundary; `run`/`--plan` can never attest a theorem.
++
++## Resource and trust boundary
++
++The interpreter bounds source/tree bytes, nodes, expression/type recursion,
++search fuel, ML integer and string sizes and plan expansion. The native
++adapter caps plan bytes, nesting, operation count and proof budgets. The
++profile parser and replay child executables have time and output limits; the
++caller selects their paths as trusted tools. Use an OS sandbox for hostile
++native plugins and a supervising process for arbitrary resource exhaustion.
++The interpreter exposes no arbitrary shell, filesystem, network or native
++execution primitives. The Python interpreter is **not** a proof checker or a
++proof of sandbox security. LibProof independently checks every candidate
++certificate before publication. Source diagnostics contain Shiba30 byte
++offsets; unsupported constructs/type errors are explicit ChickenML errors.
++
++## Registering ChickenML extensions
++
++`Host.hpp` invokes a selected ChickenML module through the genuine Shiba30
++parser, passing an immutable initial-goal snapshot through stdin. The native
++host registers `module_tactic` as an ordinary LibProof tactic or with a
++Henpeck `Session`. `Extension.hpp` additionally integrates with the public
++SDK registry:
++
++```cpp
++#include "ChickenML/Extension.hpp"
++Henpeck::sdk::Registry registry;
++Henpeck::ChickenML::Module module;
++module.runtime = "/trusted/henpeck/ChickenML/chickenml.py";
++module.parser = "/trusted/shiba-sml-parser";
++module.source = "/project/tactics.sml";
++Henpeck::ChickenML::register_script(registry, "project.tactic", module);
++module.source = "/project/filter.sml";
++Henpeck::ChickenML::register_filter(registry, "project.filter", module);
++```
++
++A filter is a pure `string -> string` function. It receives the UTF-8
++presentation text (not a theorem handle) and returns replacement UTF-8 text.
++The SDK preserves the exact checked theorem. `register_plan_producer` also
++accepts a supervised external interpreter implementation which returns a
++candidate plan. The same native replay and policy apply to all such producers.
++The built-in POSIX host launches explicit tools without a shell, limits
++interpreter fuel, time, input and output, and kills the dedicated process
++group on timeout or output overflow. Tool and source paths are selected by
++the embedding host, never by the extension. The parent must still treat the
++native interpreter executable and its environment as trusted, and use OS
++sandboxing for untrusted arbitrary executables. `--snapshot-stdin` and
++`--filter-stdin` are the corresponding bounded process entry points.
+diff --git a/cornerstone/Henpeck/ChickenML/Replay.hpp b/cornerstone/Henpeck/ChickenML/Replay.hpp
+new file mode 100644
+index 00000000..67d22dfe
+--- /dev/null
++++ b/cornerstone/Henpeck/ChickenML/Replay.hpp
+@@ -0,0 +1,199 @@
++#pragma once
++
++// Native certificate adapter for untrusted ChickenML plans. It never accepts a
++// theorem value from the ML interpreter, and checks the exact original goal.
++#include <libproof/LibProof.hpp>
++#include <charconv>
++#include <string_view>
++
++namespace Henpeck::ChickenML {
++namespace proof = ::Firestone::proof;
++
++struct Plan {
++    enum class Op { Auto, Intro, IntroForall, Split, Left, Right, Assumption,
++                    Refl, Finite, BvDecide, Linarith, Noop, ThenAll, First, Repeat };
++    Op op;
++    std::size_t repetitions = 0;
++    std::vector<Plan> children;
++};
++
++inline constexpr std::size_t plan_nodes = 4096, plan_depth = 96, plan_bytes = 65536;
++
++inline Plan decode_plan(std::string_view input) {
++    proof::bounded(input.size() <= plan_bytes, "ChickenML plan byte limit");
++    constexpr std::string_view magic = "CHICKENML-PLAN/1\n";
++    proof::require(input.substr(0, magic.size()) == magic, "ChickenML plan version mismatch");
++    input.remove_prefix(magic.size());
++    std::size_t remaining = plan_nodes;
++    const auto decode = [&](auto&& recurse, std::size_t depth) -> Plan {
++        proof::bounded(remaining > 0 && depth <= plan_depth, "ChickenML plan size/depth limit");
++        --remaining;
++        auto newline = input.find('\n');
++        proof::require(newline != std::string_view::npos, "truncated ChickenML plan");
++        auto name = input.substr(0,newline); input.remove_prefix(newline+1);
++        using O = Plan::Op;
++        static const std::map<std::string_view, O> names{
++            {"auto",O::Auto},{"intro",O::Intro},{"introForall",O::IntroForall},
++            {"split",O::Split},{"left",O::Left},{"right",O::Right},{"assumption",O::Assumption},
++            {"refl",O::Refl},{"finite",O::Finite},{"bvDecide",O::BvDecide},{"linarith",O::Linarith},
++            {"noop",O::Noop},{"thenAll",O::ThenAll},{"first",O::First}
++        };
++        if(name.substr(0,7)=="repeat ") {
++            name.remove_prefix(7); std::size_t n=0;
++            const auto result=std::from_chars(name.data(), name.data()+name.size(),n);
++            proof::require(!name.empty() && result.ec==std::errc{} && result.ptr==name.data()+name.size()
++                           && (name.size()==1 || name.front()!='0') && n<=256, "invalid ChickenML repeat count");
++            return {O::Repeat,n,{recurse(recurse,depth+1)}};
++        }
++        const auto i=names.find(name);
++        proof::require(i!=names.end(),"unknown ChickenML plan instruction");
++        Plan node{i->second,0,{}};
++        if(node.op==O::ThenAll || node.op==O::First) {
++            node.children.push_back(recurse(recurse,depth+1));
++            node.children.push_back(recurse(recurse,depth+1));
++        }
++        return node;
++    };
++    auto plan=decode(decode,1);
++    proof::require(input.empty(),"trailing ChickenML plan bytes");
++    return plan;
++}
++
++inline std::string encode_goal(const proof::Judgment& judgment, proof::Limits limits={}) {
++    std::string out="HPG1;";
++    proof::wire::emit_judgment(out,judgment);
++    proof::wire::check_size(out,limits);
++    return out;
++}
++inline proof::Judgment decode_goal(std::string_view encoded, proof::Limits limits={}) {
++    proof::require(encoded.substr(0,5)=="HPG1;","unknown ChickenML goal encoding");
++    proof::Budget budget(limits);
++    proof::wire::Reader reader(encoded.substr(5),budget);
++    auto judgment=proof::wire::judgment(reader,budget); reader.end(); return judgment;
++}
++
++inline const char* goal_kind(const proof::Judgment& goal) {
++    using O=proof::Op;
++    switch(goal.conclusion.op()) {
++        case O::Imp: return "imp"; case O::Not: return "not";
++        case O::Forall: return "forall"; case O::And: return "and";
++        case O::Or: return "or"; case O::Exists: return "exists";
++        case O::Equal: return "equal"; case O::True: return "true";
++        case O::False: return "false"; default: return "other";
++    }
++}
++
++struct GoalSnapshot {
++    std::string kind;
++    std::size_t assumptions;
++    std::string text;
++};
++inline GoalSnapshot snapshot(const proof::Judgment& goal) {
++    // Avoid a large human-readable representation of untrusted artifacts.
++    std::size_t size=goal.conclusion.key().size();
++    for(const auto& term:goal.assumptions){
++        proof::bounded(size<=262144 && term.key().size()<=262144-size,"ChickenML goal snapshot limit");
++        size+=term.key().size();
++    }
++    proof::bounded(size<=262144,"ChickenML goal snapshot limit");
++    return {goal_kind(goal),goal.assumptions.size(),proof::print(goal)};
++}
++
++// A plan is interpreted as a tactic on a single goal. thenAll applies its
++// second plan to the subgoals produced by its first. first is transactional
++// left bias: it tries the second plan only if the first fails to apply, not
++// when a successful first alternative merely leaves open subgoals. repeat
++// performs exactly n iterations and fails if any iteration fails.
++class Executor {
++    using Goals=std::vector<proof::GoalId>;
++    using Op=Plan::Op;
++    proof::Budget budget_;
++    std::size_t calls_=0;
++    proof::Limits limits_;
++    proof::Policy policy_;
++    const proof::Theory& theory_;
++
++    std::optional<Goals> execute(proof::ProofState& s, proof::GoalId id, const Plan& p, std::size_t depth) {
++        budget_.tick(); budget_.depth(depth);
++        proof::bounded(++calls_<=std::min<std::size_t>(limits_.nodes,4096),"ChickenML plan execution limit");
++        const auto goal=s.judgment(id);
++        const auto kind=goal.conclusion.op();
++        using O=proof::Op;
++        switch(p.op) {
++        case Op::Intro: if(kind==O::Imp || kind==O::Not)return Goals{s.intro(id)};return {};
++        case Op::IntroForall: if(kind==O::Forall)return Goals{s.intro_forall(id)};return {};
++        case Op::Split: if(kind==O::And){auto [a,b]=s.split(id);return Goals{a,b};}return {};
++        case Op::Left: case Op::Right: if(kind==O::Or)return Goals{s.choose(id,p.op==Op::Left)};return {};
++        case Op::Noop:return Goals{id};
++        case Op::Assumption: case Op::Refl: {
++            proof::ProofNode root(proof::Rule::Assume);
++            if(p.op==Op::Assumption) {
++                if(!goal.assumptions.count(goal.conclusion))return {};
++                root.terms={goal.conclusion};
++            } else {
++                if(kind!=O::Equal || goal.conclusion.args()[0]!=goal.conclusion.args()[1])return {};
++                root.rule=proof::Rule::Refl; root.terms={goal.conclusion.args()[0]};
++            }
++            std::vector<proof::ProofNode> nodes{std::move(root),
++                {proof::Rule::Weaken,{0},std::vector<proof::Term>(goal.assumptions.begin(),goal.assumptions.end())}};
++            if(!s.exact(id,proof::certificate(theory_,std::move(nodes),1,goal,limits_)))return {};
++            return Goals{};
++        }
++        case Op::Auto: case Op::Finite: case Op::BvDecide: case Op::Linarith: {
++            // Subsearch limits bound aggregate work rather than allowing every
++            // invocation an unrestricted fresh copy of the user's total cap.
++            const auto cap=std::max<std::size_t>(1,limits_.steps/4096);
++            budget_.tick(cap);
++            auto local=limits_;local.steps=cap;
++            proof::Tactic t=p.op==Op::Auto?proof::auto_tactic():p.op==Op::Finite?proof::finite_tactic():p.op==Op::BvDecide?proof::bv_decide():proof::linarith();
++            return s.apply(id,proof::restricted(std::move(t),local))?std::optional<Goals>(Goals{}):std::nullopt;
++        }
++        case Op::First: {
++            auto trial=s;
++            if(auto result=execute(trial,id,p.children[0],depth+1)){s=std::move(trial);return result;}
++            return execute(s,id,p.children[1],depth+1);
++        }
++        case Op::ThenAll: {
++            auto left=execute(s,id,p.children[0],depth+1);
++            if(!left)return {};
++            return all(s,*left,p.children[1],depth+1);
++        }
++        case Op::Repeat: {
++            Goals goals{id};
++            for(std::size_t i=0;i<p.repetitions&&!goals.empty();++i){
++                auto next=all(s,goals,p.children[0],depth+1);if(!next)return {};goals=std::move(*next);
++            }
++            return goals;
++        }
++        }
++        throw proof::Error("invalid ChickenML instruction");
++    }
++    std::optional<Goals> all(proof::ProofState& s,const Goals& ids,const Plan& plan,std::size_t depth){
++        Goals out;
++        for(auto id:ids){
++            auto next=execute(s,id,plan,depth);
++            if(!next)return {};
++            proof::bounded(next->size()<=limits_.nodes-out.size(),"ChickenML goal limit");
++            out.insert(out.end(),next->begin(),next->end());
++        }
++        return out;
++    }
++public:
++    Executor(const proof::Theory& theory,proof::Policy policy,proof::Limits limits)
++        :budget_(limits),limits_(limits),policy_(std::move(policy)),theory_(theory){}
++    std::optional<proof::Certificate> run(const proof::Judgment& goal,std::string_view wire){
++        auto plan=decode_plan(wire);
++        proof::ProofState state(theory_,goal,policy_,limits_);
++        auto remaining=execute(state,0,plan,1);
++        if(!remaining || !remaining->empty())return {};
++        auto cert=state.finish();
++        if(!cert || cert->claim!=goal || !proof::Kernel().check(theory_,*cert,policy_,limits_))return {};
++        return cert;
++    }
++};
++
++inline std::optional<proof::Certificate> replay(const proof::Theory& theory,const proof::Judgment& goal,
++                                               std::string_view plan,proof::Policy policy={},proof::Limits limits={}) {
++    return Executor(theory,std::move(policy),limits).run(goal,plan);
++}
++} // namespace Henpeck::ChickenML
+diff --git a/cornerstone/Henpeck/ChickenML/chickenml.py b/cornerstone/Henpeck/ChickenML/chickenml.py
+new file mode 100755
+index 00000000..fbc8ebdb
+--- /dev/null
++++ b/cornerstone/Henpeck/ChickenML/chickenml.py
+@@ -0,0 +1,800 @@
++#!/usr/bin/env python3
++"""Bounded, typed SML metalanguage over the Shiba30 standardml profile.
++
++This module interprets the profile's actual AST. Unsupported SML constructs are
++rejected, never passed to a native compiler or another parser.
++"""
++from __future__ import annotations
++
++import argparse
++import dataclasses as dc
++import os
++from pathlib import Path
++import resource
++import subprocess
++import sys
++import tempfile
++
++MAX_SOURCE = 262144
++MAX_TREE = 16 * 1024 * 1024
++MAX_NODES = 40000
++MAX_DEPTH = 96
++MAX_FUEL = 200000
++MAX_VALUE = 1000000
++MAX_INT = (1 << 63) - 1
++MIN_INT = -(1 << 63)
++PROFILE = Path(__file__).resolve().parents[2] / "Shiba30/languages/standardml/parser.sh"
++
++
++class Error(Exception):
++    pass
++
++
++def require(ok, message):
++    if not ok:
++        raise Error(message)
++
++
++class Budget:
++    def __init__(self, fuel=MAX_FUEL):
++        require(type(fuel) is int and 0 < fuel <= MAX_FUEL, "invalid fuel")
++        self.fuel = fuel
++
++    def tick(self, count=1, depth=0):
++        self.fuel -= count
++        require(self.fuel >= 0 and depth <= MAX_DEPTH, "ChickenML resource limit")
++
++
++@dc.dataclass(frozen=True)
++class Node:
++    kind: str
++    begin: int
++    end: int
++    text: str
++    children: tuple[Node, ...]
++
++
++def decode_tree(data: bytes, source: bytes) -> Node:
++    """Decode the profile's canonical postorder AST and CST, with exact spans."""
++    require(len(data) <= MAX_TREE, "Shiba30 tree byte limit")
++    lines = iter(data.splitlines())
++    require(next(lines, None) == b"SHIBA30-TREE/1", "Shiba30 tree version mismatch")
++    first = next(lines, None)
++    if first and first.startswith(b"ERROR\t"):
++        fields = first.split(b"\t")
++        require(len(fields) == 3, "malformed frontend diagnostic")
++        try:
++            offset = int(fields[1]); diagnostic = bytes.fromhex(fields[2].decode()).decode()
++        except (ValueError, UnicodeError) as exc:
++            raise Error("malformed frontend diagnostic") from exc
++        require(0 <= offset <= len(source) and next(lines, None) is None, "invalid frontend diagnostic")
++        raise Error(f"Shiba30 syntax error at byte {offset}: {diagnostic}")
++
++    def section(marker):
++        require(marker in (b"AST", b"CST"), "missing Shiba30 tree section")
++        nodes, parents, depths = [], [], []
++        for line in lines:
++            fields = line.split(b"\t")
++            if fields[0] == b"R":
++                require(len(fields) == 2 and fields[1] == str(len(nodes) - 1).encode(), "invalid Shiba30 root")
++                require(bool(nodes) and parents[-1] == 0 and all(p == 1 for p in parents[:-1]), "non-tree frontend projection")
++                root = nodes[-1]
++                require(root.kind == "source_file" and root.begin == 0 and root.end == len(source), "invalid Shiba30 source root")
++                return root
++            require(len(fields) == 6 and fields[0] == b"N" and len(nodes) < MAX_NODES,
++                    "invalid Shiba30 node record")
++            try:
++                kind = fields[1].decode("ascii")
++                begin, end = int(fields[2]), int(fields[3])
++                require(0 <= begin <= end <= len(source) and len(kind) <= 64, "invalid frontend span")
++                text = source[begin:end].decode("utf-8")
++                require(fields[4] == b"-" or bytes.fromhex(fields[4].decode()) == source[begin:end],
++                        "frontend source slice mismatch")
++                ids = [] if fields[5] == b"-" else [int(i) for i in fields[5].split(b",")]
++                require(len(ids) <= MAX_NODES and all(0 <= i < len(nodes) for i in ids), "invalid child reference")
++                prev = begin
++                for i in ids:
++                    require(prev <= nodes[i].begin <= nodes[i].end <= end and parents[i] == 0, "invalid child span or reuse")
++                    parents[i] += 1
++                    prev = nodes[i].end
++                depth = 1 + max((depths[i] for i in ids), default=0)
++                require(depth <= MAX_DEPTH, "Shiba30 tree depth limit")
++                # Avoid copying overlapping full source text for every node.
++                nodes.append(Node(kind, begin, end, text if not ids else "", tuple(nodes[i] for i in ids)))
++                parents.append(0); depths.append(depth)
++            except (ValueError, UnicodeError) as exc:
++                raise Error("invalid Shiba30 wire encoding") from exc
++        raise Error("truncated Shiba30 tree")
++
++    require(first == b"AST", "expected Shiba30 AST")
++    ast = section(first)
++    require(next(lines, None) == b"CST", "expected Shiba30 CST")
++    section(b"CST")
++    require(next(lines, None) is None, "trailing frontend records")
++    return ast
++
++
++def frontend(source: bytes, parser: Path = PROFILE) -> Node:
++    require(isinstance(source, bytes) and len(source) <= MAX_SOURCE, "ChickenML source byte limit")
++    require(parser.is_file() and os.access(parser, os.X_OK), f"Shiba30 standardml parser unavailable: {parser}")
++    # The parser is the trusted installed Shiba30 profile executable or its
++    # launcher, never an executable named by a ChickenML program.
++    def child_limits():
++        resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_TREE, MAX_TREE))
++        resource.setrlimit(resource.RLIMIT_CPU, (15, 15))
++    try:
++        with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
++            result = subprocess.run([str(parser.resolve())], input=source, stdout=output, stderr=errors,
++                                    timeout=20, check=False, preexec_fn=child_limits)
++            output.seek(0); errors.seek(0)
++            if result.returncode:
++                raise Error("Shiba30 frontend failed: " + errors.read(2048).decode("utf-8", "replace"))
++            return decode_tree(output.read(MAX_TREE + 1), source)
++    except (OSError, subprocess.TimeoutExpired) as exc:
++        raise Error(f"Shiba30 frontend unavailable: {exc}") from exc
++
++
++# Lower named SML grammar nodes to the executable ChickenML subset. Unlike
++# guessing precedence from raw source, this resolves the surface app_exp and
++# app_pat sequences which are explicitly retained by the Shiba30 frontend.
++INFIX = {"*": (7, False), "div": (7, False), "mod": (7, False),
++         "+": (6, False), "-": (6, False), "^": (6, False),
++         "::": (5, True), "@": (5, True), "=": (4, False), "<>": (4, False),
++         "<": (4, False), "<=": (4, False), ">": (4, False), ">=": (4, False)}
++
++
++def integer(value):
++    require(type(value) is int and MIN_INT <= value <= MAX_INT, "integer overflow")
++    return value
++
++
++def literal(n):
++    if n.kind == "integer_scon":
++        require(len(n.text) <= 24, "integer text limit")
++        sign = -1 if n.text.startswith("~") else 1
++        text = n.text.removeprefix("~")
++        return integer(sign * int(text, 16 if text.startswith("0x") else 10))
++    if n.kind == "string_scon":
++        # SML escapes are deliberately decoded here, not Python/JSON eval.
++        text, out, i = n.text[1:-1], [], 0
++        escapes = {"a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r", '"': '"', "\\": "\\"}
++        while i < len(text):
++            ch = text[i]; i += 1
++            if ch != "\\": out.append(ch); continue
++            require(i < len(text), "truncated string escape")
++            ch = text[i]; i += 1
++            if ch in escapes: out.append(escapes[ch])
++            elif ch.isdigit():
++                digits = ch + text[i:i+2]; i += 2
++                require(len(digits) == 3 and digits.isdigit() and int(digits) <= 255, "invalid SML decimal escape")
++                out.append(chr(int(digits)))
++            elif ch == "^":
++                require(i < len(text) and "@" <= text[i] <= "_", "invalid SML control escape")
++                out.append(chr(ord(text[i])-64)); i += 1
++            elif ch.isspace():
++                while i < len(text) and text[i].isspace(): i += 1
++                require(i < len(text) and text[i] == "\\", "invalid SML string gap")
++                i += 1
++            else: raise Error("unsupported string escape")
++        return "".join(out)
++    raise Error(f"unsupported literal {n.kind} at byte {n.begin}")
++
++
++def ident(n):
++    if n.kind == "vid": return n.text
++    if n.kind == "longvid": return ".".join(x.text for x in n.children)
++    require(n.kind in ("vid_exp", "vid_pat") and len(n.children) == 1, "malformed identifier")
++    return ident(n.children[0])
++
++
++def lower(source, root):
++    budget = Budget()
++    def token_op(n):
++        if n.kind != "vid_exp": return False
++        # Explicit op escapes the infix role, including whitespace/comments.
++        return source[n.begin:n.children[0].begin].strip() != b""
++    def operator(n):
++        if n.kind == "vid_exp" and not token_op(n):
++            name = ident(n)
++            if name in INFIX: return name
++        return None
++    def expr(n, depth=0):
++        budget.tick(depth=depth)
++        cs, k = n.children, n.kind
++        e = lambda c: expr(c, depth+1)
++        p = lambda c: pat(c, depth+1)
++        d = lambda c: decl(c, depth+1)
++        if k == "scon_exp": return ("lit", literal(cs[0]))
++        if k == "vid_exp":
++            require(not operator(n), f"infix identifier requires op: {ident(n)}")
++            return ("id", ident(n))
++        if k == "unit_exp": return ("unit",)
++        if k == "paren_exp": return e(cs[0])
++        if k in ("tuple_exp", "list_exp", "sequence_exp"):
++            return (k.removesuffix("_exp"), tuple(map(e, cs)))
++        if k == "typed_exp": return ("annot", e(cs[0]), annotation(cs[1], depth+1))
++        if k == "app_exp":
++            # Split into application terms first (application binds tightest).
++            values, ops, current = [], [], None
++            def collapse():
++                op = ops.pop(); right, left = values.pop(), values.pop()
++                values.append(("apply", ("id", op), ("tuple", (left, right))))
++            for child in cs:
++                op = operator(child)
++                if op:
++                    require(current is not None, f"missing left operand {op}")
++                    values.append(current); current = None
++                    prec, rightassoc = INFIX[op]
++                    while ops and (INFIX[ops[-1]][0] > prec or (INFIX[ops[-1]][0] == prec and not rightassoc)):
++                        collapse()
++                    ops.append(op)
++                else:
++                    value = e(child)
++                    current = value if current is None else ("apply", current, value)
++            require(current is not None, "missing application operand")
++            values.append(current)
++            while ops: collapse()
++            require(len(values) == 1, "invalid application")
++            return values[0]
++        if k in ("conj_exp", "disj_exp"):
++            return ("if", e(cs[0]), e(cs[1]) if k == "conj_exp" else ("lit", True),
++                    ("lit", False) if k == "conj_exp" else e(cs[1]))
++        if k == "cond_exp": return ("if", *tuple(map(e, cs)))
++        if k == "fn_exp": return ("fn", 1, tuple(((p(c.children[0]),), e(c.children[1])) for c in cs))
++        if k == "case_exp": return ("apply", ("fn", 1, tuple(((p(c.children[0]),), e(c.children[1])) for c in cs[1:])), e(cs[0]))
++        if k == "let_exp":
++            ds = []; es = []; seen_body = False
++            for child in cs:
++                if child.kind.endswith("_dec") and not seen_body: ds.append(d(child))
++                else: seen_body = True; es.append(e(child))
++            require(bool(es), "missing let body")
++            return ("let", tuple(ds), ("sequence", tuple(es)))
++        raise Error(f"unsupported ChickenML expression {k} at byte {n.begin}")
++
++    def pat(n, depth=0):
++        budget.tick(depth=depth)
++        cs, k = n.children, n.kind
++        p = lambda c: pat(c, depth+1)
++        if k == "wildcard_pat": return ("wild",)
++        if k == "unit_pat": return ("unit",)
++        if k == "scon_pat": return ("lit", literal(cs[0]))
++        if k == "vid_pat":
++            name = ident(n)
++            if name in ("true", "false"): return ("lit", name == "true")
++            if name == "nil": return ("list", ())
++            require("." not in name and name not in INFIX, "unsupported constructor or infix pattern")
++            return ("bind", name)
++        if k == "paren_pat": return p(cs[0])
++        if k in ("tuple_pat", "list_pat"): return (k.removesuffix("_pat"), tuple(map(p, cs)))
++        if k == "typed_pat": return ("annot", p(cs[0]), annotation(cs[1], depth+1))
++        if k == "as_pat": return ("as", p(cs[0]), p(cs[1]))
++        if k == "app_pat":
++            require(len(cs) >= 3 and len(cs) % 2 == 1 and all(c.kind == "vid_pat" and ident(c) == "::" for c in cs[1::2]),
++                    "unsupported constructor pattern")
++            result = p(cs[-1])
++            for c in reversed(cs[:-1:2]): result = ("cons", p(c), result)
++            return result
++        raise Error(f"unsupported ChickenML pattern {k} at byte {n.begin}")
++
++    def annotation(n, depth):
++        budget.tick(depth=depth)
++        cs, k = n.children, n.kind
++        if k == "paren_ty": return annotation(cs[0], depth+1)
++        if k in ("fn_ty", "tuple_ty"): return ("fn" if k == "fn_ty" else "tuple", *tuple(annotation(c, depth+1) for c in cs))
++        if k == "tycon_ty":
++            parts = cs[-1].children
++            name = ".".join(x.text for x in parts)
++            if name == "list" and len(cs) == 2 and cs[0].kind == "tyseq" and len(cs[0].children) == 1:
++                return ("list", annotation(cs[0].children[0], depth+1))
++            require(len(cs) == 1 and name in ("bool", "int", "string", "unit", "Henpeck.tactic", "Henpeck.goal"), "unsupported type annotation")
++            return (name,)
++        raise Error(f"unsupported type annotation {k}")
++
++    def decl(n, depth=0):
++        budget.tick(depth=depth)
++        cs, k = n.children, n.kind
++        if k == "val_dec":
++            bindings = []
++            for c in cs:
++                require(c.kind == "valbind" and len(c.children) == 2, "unsupported val declaration")
++                require(not source[c.begin:c.children[0].begin].strip(), "val rec not supported; use fun")
++                bindings.append((pat(c.children[0], depth+1), expr(c.children[1], depth+1)))
++            return ("vals", tuple(bindings))
++        if k == "fun_dec":
++            functions = []
++            for c in cs:
++                require(c.kind == "fvalbind" and bool(c.children), "unsupported fun declaration")
++                name = c.children[0].children[0].text
++                require(name and name not in INFIX, "infix fun declarations unsupported")
++                clauses = []
++                for clause in c.children:
++                    fields = clause.children
++                    require(clause.kind == "fmrule" and fields[0].kind == "vid" and fields[0].text == name and len(fields) >= 3,
++                            "invalid function clause")
++                    args = fields[1:-1]; body = expr(fields[-1], depth+1)
++                    if args[-1].kind.endswith("_ty"):
++                        body = ("annot", body, annotation(args[-1], depth+1)); args = args[:-1]
++                    require(bool(args), "function must have arguments")
++                    clauses.append((tuple(pat(x, depth+1) for x in args), body))
++                arity = len(clauses[0][0])
++                require(all(len(a) == arity for a, _ in clauses), "inconsistent function arity")
++                functions.append((name, arity, tuple(clauses)))
++            return ("funs", tuple(functions))
++        raise Error(f"unsupported ChickenML declaration {k} at byte {n.begin}")
++    return tuple(map(decl, root.children))
++
++# Hindley-Milner inference for the pure subset, with equality-type constraints.
++# Types are immutable terms or variable IDs. Generalization is safe in this
++# subset because there are no references, exceptions, IO or foreign effects.
++INT, BOOL, STR, UNIT = ("int",), ("bool",), ("string",), ("unit",)
++TACTIC, GOAL = ("Henpeck.tactic",), ("Henpeck.goal",)
++
++
++def fn(a, b): return ("fn", a, b)
++def pair(a, b): return ("tuple", a, b)
++def listof(a): return ("list", a)
++
++
++class Infer:
++    def __init__(self):
++        self.next = 0
++        self.sub = {}
++        self.eq = set()
++        self.budget = Budget()
++
++    def fresh(self, eq=False):
++        v = self.next; self.next += 1
++        self.budget.tick()
++        if eq: self.eq.add(v)
++        return v
++
++    def prune(self, t, depth=0):
++        self.budget.tick(depth=depth)
++        if type(t) is int and t in self.sub:
++            self.sub[t] = self.prune(self.sub[t], depth+1)
++            return self.sub[t]
++        return t
++
++    def free(self, t, depth=0):
++        self.budget.tick(depth=depth)
++        t = self.prune(t)
++        if isinstance(t, int): return {t}
++        return set().union(*(self.free(c, depth+1) for c in t[1:]))
++
++    def equality(self, t, depth=0):
++        self.budget.tick(depth=depth)
++        t = self.prune(t)
++        if isinstance(t, int): self.eq.add(t)
++        else:
++            require(t[0] in ("int", "bool", "string", "unit", "tuple", "list"), "not an equality type")
++            for c in t[1:]: self.equality(c, depth+1)
++
++    def unify(self, a, b, depth=0):
++        self.budget.tick(depth=depth)
++        a, b = self.prune(a), self.prune(b)
++        if a == b: return
++        if isinstance(a, int):
++            require(a not in self.free(b), "infinite ML type")
++            if a in self.eq: self.equality(b)
++            self.sub[a] = b; return
++        if isinstance(b, int): self.unify(b, a, depth+1); return
++        require(a[0] == b[0] and len(a) == len(b), f"ML type mismatch: {self.show(a)} vs {self.show(b)}")
++        for x, y in zip(a[1:], b[1:]): self.unify(x, y, depth+1)
++
++    def instantiate(self, scheme):
++        variables, t = scheme
++        replacements = {v: self.fresh(v in self.eq) for v in variables}
++        def visit(t, depth=0):
++            self.budget.tick(depth=depth)
++            t = self.prune(t)
++            return replacements.get(t, t) if isinstance(t, int) else (t[0], *(visit(c, depth+1) for c in t[1:]))
++        return visit(t)
++
++    def generalize(self, env, t):
++        free = self.free(t)
++        for bound, ty in env.values(): free -= self.free(ty) - bound
++        return (free, t)
++
++    def show(self, t, depth=0):
++        self.budget.tick(depth=depth)
++        t = self.prune(t)
++        if isinstance(t, int): return ("''" if t in self.eq else "'") + "t" + str(t)
++        if t[0] == "fn": return f"({self.show(t[1], depth+1)} -> {self.show(t[2], depth+1)})"
++        if t[0] == "tuple": return "(" + " * ".join(self.show(c, depth+1) for c in t[1:]) + ")"
++        if t[0] == "list": return self.show(t[1], depth+1) + " list"
++        return t[0]
++
++    def pattern(self, p, expected, bindings, depth=0):
++        self.budget.tick(depth=depth)
++        k = p[0]
++        if k == "wild": return
++        if k == "bind":
++            require(p[1] not in bindings, f"duplicate pattern variable {p[1]}")
++            bindings[p[1]] = expected; return
++        if k == "lit": self.unify(expected, value_type(p[1])); return
++        if k == "unit": self.unify(expected, UNIT); return
++        if k == "annot":
++            self.unify(expected, p[2]); self.pattern(p[1], expected, bindings, depth+1); return
++        if k == "as":
++            self.pattern(p[1], expected, bindings, depth+1); self.pattern(p[2], expected, bindings, depth+1); return
++        if k == "tuple":
++            types = [self.fresh() for _ in p[1]]; self.unify(expected, ("tuple", *types))
++            for sub, t in zip(p[1], types): self.pattern(sub, t, bindings, depth+1)
++            return
++        if k in ("list", "cons"):
++            t = self.fresh(); self.unify(expected, listof(t))
++            if k == "list":
++                for sub in p[1]: self.pattern(sub, t, bindings, depth+1)
++            else:
++                self.pattern(p[1], t, bindings, depth+1); self.pattern(p[2], expected, bindings, depth+1)
++            return
++        raise Error("invalid lowered pattern")
++
++    def function(self, arity, clauses, env, depth):
++        args, ret = [self.fresh() for _ in range(arity)], self.fresh()
++        for ps, expr in clauses:
++            require(len(ps) == arity, "invalid function arity")
++            bindings = {}
++            for p, arg in zip(ps, args): self.pattern(p, arg, bindings, depth+1)
++            local = dict(env); local.update({k: (set(), t) for k, t in bindings.items()})
++            self.unify(ret, self.expr(expr, local, depth+1))
++        for arg in reversed(args): ret = fn(arg, ret)
++        return ret
++
++    def expr(self, e, env, depth=0):
++        self.budget.tick(depth=depth)
++        k = e[0]
++        if k == "lit": return value_type(e[1])
++        if k == "unit": return UNIT
++        if k == "id":
++            require(e[1] in env, f"unbound ML value {e[1]}"); return self.instantiate(env[e[1]])
++        if k == "annot": self.unify(self.expr(e[1], env, depth+1), e[2]); return e[2]
++        if k == "tuple": return ("tuple", *(self.expr(c, env, depth+1) for c in e[1]))
++        if k == "list":
++            t = self.fresh()
++            for c in e[1]: self.unify(t, self.expr(c, env, depth+1))
++            return listof(t)
++        if k == "sequence":
++            require(bool(e[1]), "empty expression sequence")
++            for c in e[1][:-1]: self.unify(self.expr(c, env, depth+1), UNIT)
++            return self.expr(e[1][-1], env, depth+1)
++        if k == "if":
++            self.unify(self.expr(e[1], env, depth+1), BOOL)
++            t = self.expr(e[2], env, depth+1); self.unify(t, self.expr(e[3], env, depth+1)); return t
++        if k == "apply":
++            t = self.fresh(); self.unify(self.expr(e[1], env, depth+1), fn(self.expr(e[2], env, depth+1), t)); return t
++        if k == "fn": return self.function(e[1], e[2], env, depth+1)
++        if k == "let":
++            local = self.declarations(e[1], dict(env), depth+1); return self.expr(e[2], local, depth+1)
++        raise Error("invalid lowered expression")
++
++    def declarations(self, decls, env, depth=0):
++        for dec in decls:
++            self.budget.tick(depth=depth)
++            bindings = {}
++            if dec[0] == "vals":
++                for pat, expr in dec[1]: self.pattern(pat, self.expr(expr, env, depth+1), bindings, depth+1)
++            else:
++                local = dict(env)
++                for name, _, _ in dec[1]:
++                    require(name not in bindings, "duplicate recursive function")
++                    bindings[name] = self.fresh(); local[name] = (set(), bindings[name])
++                for name, arity, clauses in dec[1]: self.unify(bindings[name], self.function(arity, clauses, local, depth+1))
++            env.update({k: self.generalize(env, t) for k, t in bindings.items()})
++        return env
++
++
++def value_type(v):
++    if type(v) is int: return INT
++    if type(v) is bool: return BOOL
++    if type(v) is str: return STR
++    raise Error("unknown literal type")
++
++
++@dc.dataclass(frozen=True)
++class Plan:
++    op: str
++    children: tuple[Plan, ...] = ()
++    count: int = 0
++
++
++@dc.dataclass(frozen=True)
++class Goal:
++    kind: str
++    assumptions: int
++    text: str
++
++
++@dc.dataclass(frozen=True)
++class ListValue:
++    items: tuple
++
++
++@dc.dataclass(frozen=True)
++class Builtin:
++    call: object
++
++
++@dc.dataclass(frozen=True)
++class Closure:
++    arity: int
++    clauses: tuple
++    env: dict
++    args: tuple = ()
++
++
++class Runtime:
++    def __init__(self, budget): self.budget = budget
++
++    def match(self, p, v, out, depth=0):
++        self.budget.tick(depth=depth)
++        k = p[0]
++        if k == "wild": return True
++        if k == "bind": out[p[1]] = v; return True
++        if k == "lit": return type(p[1]) is type(v) and p[1] == v
++        if k == "unit": return v == ()
++        if k == "annot": return self.match(p[1], v, out, depth+1)
++        if k == "as": return self.match(p[1], v, out, depth+1) and self.match(p[2], v, out, depth+1)
++        if k == "tuple":
++            return type(v) is tuple and len(v) == len(p[1]) and all(self.match(q, x, out, depth+1) for q, x in zip(p[1], v))
++        if k == "list":
++            return isinstance(v, ListValue) and len(v.items) == len(p[1]) and all(self.match(q, x, out, depth+1) for q, x in zip(p[1], v.items))
++        if k == "cons":
++            if not isinstance(v, ListValue) or not v.items: return False
++            self.budget.tick(len(v.items))
++            return self.match(p[1], v.items[0], out, depth+1) and self.match(p[2], ListValue(v.items[1:]), out, depth+1)
++        raise Error("invalid pattern")
++
++    def apply(self, f, x, depth=0):
++        self.budget.tick(depth=depth)
++        if isinstance(f, Builtin): return f.call(x, self.budget)
++        require(isinstance(f, Closure), "not a function")
++        args = f.args + (x,)
++        if len(args) < f.arity: return dc.replace(f, args=args)
++        for ps, body in f.clauses:
++            bindings = {}
++            if all(self.match(p, a, bindings, depth+1) for p, a in zip(ps, args)):
++                return self.expr(body, {**f.env, **bindings}, depth+1)
++        raise Error("nonexhaustive function or case match")
++
++    def expr(self, e, env, depth=0):
++        self.budget.tick(depth=depth)
++        k = e[0]
++        if k == "lit": return e[1]
++        if k == "unit": return ()
++        if k == "id": return env[e[1]]
++        if k == "annot": return self.expr(e[1], env, depth+1)
++        if k in ("tuple", "list"):
++            self.budget.tick(len(e[1])); vals = tuple(self.expr(c, env, depth+1) for c in e[1])
++            return vals if k == "tuple" else ListValue(vals)
++        if k == "sequence":
++            for c in e[1]: result = self.expr(c, env, depth+1)
++            return result
++        if k == "if": return self.expr(e[2] if self.expr(e[1], env, depth+1) else e[3], env, depth+1)
++        if k == "apply": return self.apply(self.expr(e[1], env, depth+1), self.expr(e[2], env, depth+1), depth+1)
++        if k == "fn": return Closure(e[1], e[2], dict(env))
++        if k == "let": return self.expr(e[2], self.declarations(e[1], dict(env), depth+1), depth+1)
++        raise Error("invalid lowered expression")
++
++    def declarations(self, decls, env, depth=0):
++        for dec in decls:
++            self.budget.tick(depth=depth)
++            bindings = {}
++            if dec[0] == "vals":
++                for p, expr in dec[1]:
++                    require(self.match(p, self.expr(expr, env, depth+1), bindings, depth+1), "nonexhaustive value binding")
++            else:
++                closure_env = dict(env)
++                for name, arity, clauses in dec[1]: bindings[name] = Closure(arity, clauses, closure_env)
++                closure_env.update(bindings)
++            env.update(bindings)
++        return env
++
++
++def checked_string(x, budget):
++    require(len(x) <= MAX_VALUE, "string resource limit"); budget.tick(len(x)); return x
++
++
++def structural_equal(x, y, budget, depth=0):
++    budget.tick(depth=depth)
++    if type(x) is not type(y): return False
++    if isinstance(x, ListValue): return structural_equal(x.items, y.items, budget, depth+1)
++    if isinstance(x, tuple): return len(x) == len(y) and all(structural_equal(a, b, budget, depth+1) for a,b in zip(x,y))
++    if isinstance(x, str): budget.tick(min(len(x), len(y)))
++    return x == y
++
++
++def basis(infer):
++    types, values = {}, {}
++    def entry(name, ty, value, variables=()): types[name] = (set(variables), ty); values[name] = value
++    def unary(name, a, b, action, variables=()): entry(name, fn(a,b), Builtin(action), variables)
++    def binary(name, a, b, c, action, variables=()): unary(name, pair(a,b), c, lambda x, budget: action(x[0],x[1],budget), variables)
++    entry("true", BOOL, True); entry("false", BOOL, False)
++    for name, action in (("+", lambda a,b: a+b), ("-", lambda a,b: a-b), ("*", lambda a,b: a*b),
++                         ("div", lambda a,b: a//b), ("mod", lambda a,b: a%b)):
++        def operate(a,b,budget,action=action):
++            try: return integer(action(a,b))
++            except ZeroDivisionError as exc: raise Error("division by zero") from exc
++        binary(name, INT, INT, INT, operate)
++    for name, action in (("<", lambda a,b:a<b), ("<=",lambda a,b:a<=b), (">",lambda a,b:a>b), (">=",lambda a,b:a>=b)):
++        binary(name, INT, INT, BOOL, lambda a,b,budget,action=action: action(a,b))
++    t = infer.fresh(eq=True)
++    binary("=", t,t,BOOL,structural_equal,(t,)); binary("<>",t,t,BOOL,lambda a,b,budget:not structural_equal(a,b,budget),(t,))
++    unary("not", BOOL, BOOL, lambda x,budget:not x); unary("~", INT, INT, lambda x,budget:integer(-x))
++    binary("^", STR, STR, STR, lambda a,b,budget:checked_string(a+b,budget))
++    unary("Int.toString", INT, STR, lambda x,budget:str(x).replace("-","~"))
++    unary("String.size", STR, INT, lambda x,budget:len(x))
++    t = infer.fresh(); entry("nil", listof(t), ListValue(()), (t,))
++    def cons(a,b,budget): budget.tick(len(b.items)+1); return ListValue((a,)+b.items)
++    def append(a,b,budget): budget.tick(len(a.items)+len(b.items)); return ListValue(a.items+b.items)
++    binary("::", t,listof(t),listof(t),cons,(t,)); binary("@",listof(t),listof(t),listof(t),append,(t,))
++    unary("List.length",listof(t),INT,lambda x,budget:len(x.items),(t,))
++    unary("List.null",listof(t),BOOL,lambda x,budget:not x.items,(t,))
++    for name in ("auto", "intro", "introForall", "split", "left", "right", "assumption", "refl", "finite", "bvDecide", "linarith", "noop"):
++        entry("Henpeck." + name, TACTIC, Plan(name))
++    binary("Henpeck.thenAll",TACTIC,TACTIC,TACTIC,lambda a,b,budget:Plan("thenAll", (a,b)))
++    binary("Henpeck.first",TACTIC,TACTIC,TACTIC,lambda a,b,budget:Plan("first", (a,b)))
++    def repeat(n,t,budget): require(0 <= n <= 256,"repeat count out of range"); return Plan("repeat", (t,),n)
++    binary("Henpeck.repeat",INT,TACTIC,TACTIC,repeat)
++    unary("Henpeck.goalKind",GOAL,STR,lambda x,budget:x.kind)
++    unary("Henpeck.assumptionCount",GOAL,INT,lambda x,budget:x.assumptions)
++    unary("Henpeck.goalText",GOAL,STR,lambda x,budget:x.text)
++    return types, values
++
++
++def plan_wire(plan):
++    lines = ["CHICKENML-PLAN/1"]
++    budget = Budget(4096)
++    def walk(p, depth=0):
++        budget.tick(depth=depth)
++        require(isinstance(p, Plan), "expected tactic plan")
++        lines.append(p.op + (f" {p.count}" if p.op == "repeat" else ""))
++        for child in p.children: walk(child, depth+1)
++    walk(plan)
++    return "\n".join(lines) + "\n"
++
++
++def run(source: bytes, parser: Path = PROFILE, *, goal: Goal | None = None, filter_text: str | None = None, entry="main", fuel=MAX_FUEL):
++    ast = frontend(source, parser)
++    declarations = lower(source, ast)
++    infer = Infer()
++    types, values = basis(infer)
++    typenames = infer.declarations(declarations, types)
++    require(entry in typenames, f"missing entry value: {entry}")
++    ty = infer.instantiate(typenames[entry])
++    if goal is not None:
++        # A caller requesting proof generation fixes the exact type: a tactic
++        # or a function from an immutable snapshot of the original goal.
++        t = infer.prune(ty)
++        if t != TACTIC: infer.unify(t, fn(GOAL, TACTIC))
++    require(goal is None or filter_text is None, "goal and filter modes are exclusive")
++    if filter_text is not None:
++        require(len(filter_text) <= MAX_SOURCE, "filter text limit")
++        infer.unify(ty, fn(STR, STR))
++    runtime = Runtime(Budget(fuel))
++    env = runtime.declarations(declarations, values)
++    value = env[entry]
++    if goal is not None and not isinstance(value, Plan): value = runtime.apply(value, goal)
++    if goal is not None: require(isinstance(value, Plan), "entry did not return tactic")
++    if filter_text is not None: value = runtime.apply(value, filter_text)
++    return value, infer.show(ty)
++
++
++def show_value(v, depth=0, budget=None):
++    budget = budget or Budget(4096)
++    budget.tick(depth=depth)
++    if type(v) is bool: return "true" if v else "false"
++    if type(v) is int: return str(v).replace("-","~")
++    if type(v) is str:
++        import json
++        budget.tick(len(v)); return json.dumps(v)
++    if isinstance(v, ListValue): return "["+", ".join(show_value(x,depth+1,budget) for x in v.items)+"]"
++    if isinstance(v, tuple): return "("+", ".join(show_value(x,depth+1,budget) for x in v)+")"
++    if isinstance(v, (Closure,Builtin)): return "<fn>"
++    if isinstance(v,Plan): return "<tactic>"
++    return "<goal>"
++
++
++def prove(source: bytes, theory: Path, goal_file: Path, replay: Path,
++          parser: Path = PROFILE, *, entry="main", fuel=MAX_FUEL) -> bytes:
++    """Evaluate a metalanguage extension using a native goal snapshot and
++    independently replay its plan against the exact goal. Return FSP1 bytes.
++
++    Paths to the parser and replay executable are embedding-authorized trusted
++    tools. The input SML can neither select those paths nor access the files.
++    """
++    require(replay.is_file() and os.access(replay, os.X_OK), "ChickenML native replay executable unavailable")
++    host = [str(replay.resolve())]
++    def command(mode, data, limit):
++        def child_limits():
++            resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
++            resource.setrlimit(resource.RLIMIT_CPU, (15, 15))
++        try:
++            with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
++                result = subprocess.run(host + [mode, str(theory.resolve()), str(goal_file.resolve())],
++                                        input=data, stdout=output, stderr=errors, check=False,
++                                        timeout=20, preexec_fn=child_limits)
++                output.seek(0); errors.seek(0)
++                if result.returncode:
++                    raise Error("Native replay failed: " + errors.read(2048).decode("utf-8", "replace"))
++                out = output.read(limit+1); require(len(out) <= limit, "native replay output limit")
++                return out
++        except (OSError, subprocess.TimeoutExpired) as exc:
++            raise Error(f"Native replay unavailable: {exc}") from exc
++    # Freeze input bytes once: the goal described to ML and the native proof
++    # request must refer to identical theory/goal snapshots, even if the
++    # caller's original files change during tactic evaluation.
++    with tempfile.TemporaryDirectory(prefix="chickenml-proof-") as temporary:
++        snapshots = []
++        for original, name in ((theory, "theory.fst"), (goal_file, "goal.fsg")):
++            with original.open("rb") as stream:
++                content = stream.read(MAX_TREE+1)
++            require(len(content)<=MAX_TREE, "native snapshot byte limit")
++            snapshot = Path(temporary)/name
++            snapshot.write_bytes(content)
++            snapshots.append(snapshot)
++        theory, goal_file = snapshots
++        fields = command("describe", b"", MAX_SOURCE).split(b"\n", 3)
++        require(len(fields)==4 and fields[0]==b"CHICKENML-GOAL/1", "native goal protocol mismatch")
++        try:
++            goal = Goal(fields[1].decode("ascii"), int(fields[2]), fields[3].decode("utf-8"))
++        except (ValueError, UnicodeError) as exc:
++            raise Error("invalid native goal snapshot") from exc
++        plan, _ = run(source, parser, goal=goal, entry=entry, fuel=fuel)
++        cert = command("prove", plan_wire(plan).encode("ascii"), MAX_TREE)
++        require(cert.startswith(b"FSP1;"), "native proof protocol mismatch")
++        return cert
++
++
++def main():
++    p = argparse.ArgumentParser(description=__doc__)
++    p.add_argument("source", type=Path)
++    p.add_argument("--parser", type=Path, default=PROFILE, help="trusted Shiba30 standardml profile executable")
++    p.add_argument("--entry", default="main")
++    p.add_argument("--fuel", type=int, default=MAX_FUEL)
++    mode = p.add_mutually_exclusive_group()
++    mode.add_argument("--plan", action="store_true", help="emit a candidate plan, not a proof")
++    mode.add_argument("--prove", action="store_true", help="emit replay-checked proof certificate")
++    mode.add_argument("--snapshot-stdin", action="store_true", help="read native goal snapshot and emit candidate plan")
++    mode.add_argument("--filter-stdin", action="store_true", help="apply string-to-string presentation filter")
++    p.add_argument("--theory", type=Path, help="native FST theory snapshot")
++    p.add_argument("--goal-file", type=Path, help="native HPG1 goal snapshot")
++    p.add_argument("--replay", type=Path, default=Path(__file__).resolve().parent / "build/chicken-replay")
++    p.add_argument("--goal-kind", default="unknown")
++    p.add_argument("--goal-assumptions", type=int, default=0)
++    p.add_argument("--goal-text", default="")
++    args = p.parse_args()
++    try:
++        require(0 <= args.goal_assumptions <= MAX_INT and len(args.goal_text) <= MAX_SOURCE, "invalid goal snapshot")
++        with args.source.open("rb") as f: source = f.read(MAX_SOURCE+1)
++        if args.prove:
++            require(args.theory is not None and args.goal_file is not None, "--prove requires --theory and --goal-file")
++            cert = prove(source, args.theory, args.goal_file, args.replay, args.parser, entry=args.entry, fuel=args.fuel)
++            sys.stdout.buffer.write(cert)
++            return 0
++        if args.filter_stdin:
++            incoming = sys.stdin.buffer.read(MAX_SOURCE+1)
++            require(len(incoming)<=MAX_SOURCE, "filter text byte limit")
++            value, _ = run(source, args.parser, filter_text=incoming.decode("utf-8"), entry=args.entry, fuel=args.fuel)
++            sys.stdout.buffer.write(value.encode("utf-8"))
++            return 0
++        if args.snapshot_stdin:
++            incoming = sys.stdin.buffer.read(MAX_SOURCE+1)
++            require(len(incoming)<=MAX_SOURCE, "goal snapshot byte limit")
++            fields=incoming.split(b"\n",3)
++            require(len(fields)==4 and fields[0]==b"CHICKENML-GOAL/1", "native goal protocol mismatch")
++            count=int(fields[2]); require(0<=count<=MAX_INT,"invalid assumption count")
++            goal=Goal(fields[1].decode("ascii"),count,fields[3].decode("utf-8"))
++            plan,_ = run(source,args.parser,goal=goal,entry=args.entry,fuel=args.fuel)
++            sys.stdout.buffer.write(plan_wire(plan).encode("ascii"))
++            return 0
++        goal = Goal(args.goal_kind,args.goal_assumptions,args.goal_text) if args.plan else None
++        value, ty = run(source, args.parser, goal=goal, entry=args.entry, fuel=args.fuel)
++        print(plan_wire(value) if args.plan else show_value(value) + " : " + ty, end="" if args.plan else "\n")
++        return 0
++    except (Error, OSError, ValueError, RecursionError) as exc:
++        print(f"ChickenML: {exc}", file=sys.stderr); return 1
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/cornerstone/Henpeck/ChickenML/examples/filter.sml b/cornerstone/Henpeck/ChickenML/examples/filter.sml
+new file mode 100644
+index 00000000..b8c7936a
+--- /dev/null
++++ b/cornerstone/Henpeck/ChickenML/examples/filter.sml
+@@ -0,0 +1,2 @@
++(* Presentation only; the registry retains the immutable original theorem. *)
++fun main text = "ChickenML proof report:\n" ^ text
+diff --git a/cornerstone/Henpeck/ChickenML/examples/metalanguage.sml b/cornerstone/Henpeck/ChickenML/examples/metalanguage.sml
+new file mode 100644
+index 00000000..0cfeeb65
+--- /dev/null
++++ b/cornerstone/Henpeck/ChickenML/examples/metalanguage.sml
+@@ -0,0 +1,6 @@
++fun sum [] = 0
++  | sum (x :: xs) = x + sum xs
++fun map f [] = []
++  | map f (x :: xs) = f x :: map f xs
++val identity = fn x => x
++val main = (sum (map (fn x => x * 2) [1,2,3]), identity true, identity "Henpeck")
+diff --git a/cornerstone/Henpeck/ChickenML/examples/tactics.sml b/cornerstone/Henpeck/ChickenML/examples/tactics.sml
+new file mode 100644
+index 00000000..c0c4a30e
+--- /dev/null
++++ b/cornerstone/Henpeck/ChickenML/examples/tactics.sml
+@@ -0,0 +1,11 @@
++(* A ChickenML extension is an ordinary pure SML program over Henpeck values. *)
++fun intros 0 tactic = tactic
++  | intros n tactic = Henpeck.thenAll (Henpeck.intro, intros (n - 1) tactic)
++
++val solve = Henpeck.first (Henpeck.assumption, Henpeck.auto)
++val split = Henpeck.thenAll (Henpeck.split, solve)
++
++fun main goal =
++  if Henpeck.goalKind goal = "imp"
++  then intros 1 (Henpeck.first (split, solve))
++  else Henpeck.first (split, solve)
+diff --git a/cornerstone/Henpeck/ChickenML/replay.cpp b/cornerstone/Henpeck/ChickenML/replay.cpp
+new file mode 100644
+index 00000000..f1ab669e
+--- /dev/null
++++ b/cornerstone/Henpeck/ChickenML/replay.cpp
+@@ -0,0 +1,50 @@
++#include "Replay.hpp"
++#include <fstream>
++#include <iostream>
++
++namespace chicken = Henpeck::ChickenML;
++namespace proof = Firestone::proof;
++
++static std::string read_bounded(std::istream &input, std::size_t limit) {
++    std::string result;
++    char buffer[8192];
++    while(input){
++        input.read(buffer,sizeof buffer);
++        const auto n=static_cast<std::size_t>(input.gcount());
++        proof::bounded(n<=limit-result.size(),"input exceeds ChickenML replay limit");
++        result.append(buffer,n);
++    }
++    proof::require(input.eof()&&!input.bad(),"input read failed");
++    return result;
++}
++static std::string read_file(const char* path,std::size_t limit) {
++    std::ifstream input(path,std::ios::binary);
++    proof::require(bool(input),"cannot open input file");
++    return read_bounded(input,limit);
++}
++
++int main(int argc,char** argv) {
++    try {
++        if(argc!=4 || (std::string_view(argv[1])!="describe"&&std::string_view(argv[1])!="prove")) {
++            std::cerr<<"usage: chicken-replay describe|prove THEORY.fst GOAL.fsg\n"
++                       "describe writes a goal snapshot; prove reads a candidate plan on stdin and writes a certificate.\n";
++            return 2;
++        }
++        proof::Limits limits;
++        const auto theory=proof::deserialize_theory(read_file(argv[2],limits.bytes),limits);
++        const auto goal=chicken::decode_goal(read_file(argv[3],limits.bytes),limits);
++        proof::Budget budget(limits);
++        theory.validate(goal,budget);
++        if(std::string_view(argv[1])=="describe"){
++            auto snap=chicken::snapshot(goal);
++            std::cout<<"CHICKENML-GOAL/1\n"<<snap.kind<<'\n'<<snap.assumptions<<'\n'<<snap.text;
++        }else{
++            // Default axiom policy: explicit non-foundational axioms are denied.
++            auto result=chicken::replay(theory,goal,read_bounded(std::cin,chicken::plan_bytes),{},limits);
++            if(!result){std::cerr<<"ChickenML plan failed or left goals open\n";return 1;}
++            std::cout<<proof::serialize(*result,limits);
++        }
++        if(!std::cout)throw proof::Error("output write failed");
++        return 0;
++    } catch (const std::exception& e){std::cerr<<"chicken-replay: "<<e.what()<<'\n';return 1;}
++}
+diff --git a/cornerstone/Henpeck/ChickenML/tests/extension.cpp b/cornerstone/Henpeck/ChickenML/tests/extension.cpp
+new file mode 100644
+index 00000000..f10a5b52
+--- /dev/null
++++ b/cornerstone/Henpeck/ChickenML/tests/extension.cpp
+@@ -0,0 +1,17 @@
++#include "../Extension.hpp"
++#include <cassert>
++int main(int argc,char** argv){
++    assert(argc==5);
++    namespace chicken=Henpeck::ChickenML;
++    namespace proof=Firestone::proof;
++    namespace sdk=Henpeck::sdk;
++    chicken::Module m;m.runtime=argv[1];m.parser=argv[2];m.source=argv[3];
++    sdk::Registry registry;
++    chicken::register_script(registry,"ml",m);
++    auto p=proof::Term::free("p",proof::Type::boolean());
++    proof::Theory theory;proof::Judgment goal{{},proof::implies(p,p)};
++    auto result=registry.prove("ml",theory,goal);assert(result);
++    m.source=argv[4];chicken::register_filter(registry,"decorate",m);
++    auto view=registry.filter("decorate",{*result.check.theorem,"Original proof"});
++    assert(view&&view.presentation->theorem.judgment()==goal&&view.presentation->text=="ChickenML proof report:\nOriginal proof");
++}
+diff --git a/cornerstone/Henpeck/ChickenML/tests/replay.cpp b/cornerstone/Henpeck/ChickenML/tests/replay.cpp
+new file mode 100644
+index 00000000..18d16dee
+--- /dev/null
++++ b/cornerstone/Henpeck/ChickenML/tests/replay.cpp
+@@ -0,0 +1,50 @@
++#include "../Replay.hpp"
++#include <cassert>
++#include <filesystem>
++#include <fstream>
++#include <iostream>
++
++namespace chicken = Henpeck::ChickenML;
++namespace proof = Firestone::proof;
++
++int main(int argc,char** argv){
++    const proof::Theory theory;
++    auto p=proof::Term::free("p",proof::Type::boolean());
++    auto q=proof::Term::free("q",proof::Type::boolean());
++    const proof::Judgment goal{{},proof::implies(p,proof::binary(proof::Op::And,p,p))};
++    const proof::Judgment bad{{},q};
++    if(argc==2){
++        std::filesystem::path dir(argv[1]);
++        std::ofstream(dir/"theory.fst",std::ios::binary)<<proof::serialize_theory(theory);
++        std::ofstream(dir/"good.fsg",std::ios::binary)<<chicken::encode_goal(goal);
++        std::ofstream(dir/"bad.fsg",std::ios::binary)<<chicken::encode_goal(bad);
++        return 0;
++    }
++    if(argc==3){
++        // Independent checker for end-to-end CLI output.
++        std::ifstream input(argv[1],std::ios::binary);
++        auto bytes=std::string(std::istreambuf_iterator<char>(input),{});
++        auto check=proof::check_serialized(theory,bytes);
++        assert(check && check.theorem->judgment()==goal);
++        return 0;
++    }
++    const std::string prefix="CHICKENML-PLAN/1\n";
++    assert(chicken::decode_goal(chicken::encode_goal(goal))==goal);
++    assert(chicken::snapshot(goal).kind=="imp");
++    auto cert=chicken::replay(theory,goal,prefix+"thenAll\nintro\nthenAll\nsplit\nassumption\n");
++    assert(cert&&proof::Kernel().check(theory,*cert));
++    assert(!chicken::replay(theory,bad,prefix+"assumption\n"));
++    assert(!chicken::replay(theory,goal,prefix+"noop\n"));
++    assert(chicken::replay(theory,goal,prefix+"first\nthenAll\nintro\nleft\nauto\n"));
++    assert(chicken::replay(theory,goal,prefix+"thenAll\nrepeat 1\nintro\nthenAll\nsplit\nassumption\n"));
++    assert(chicken::replay(theory,proof::Judgment{{},proof::equal(p,p)},prefix+"refl\n"));
++    assert(!chicken::replay(theory,bad,prefix+"finite\n"));
++    for(auto invalid:{"", "auto\n", "repeat 257\nauto\n", "repeat 01\nauto\n", "thenAll\nintro\n", "unknown\n", "auto\nnoop\n"}){
++        bool failed=false;try{chicken::replay(theory,goal,prefix+invalid);}catch(const proof::Error&){failed=true;}
++        // auto alone is a valid plan.
++        if(std::string(invalid)!="auto\n")assert(failed);
++    }
++    // Forged/mutated target certificates are denied by independent LibProof.
++    auto mutated=*cert;mutated.claim=bad;assert(!proof::Kernel().check(theory,mutated));
++    std::cout<<"ChickenML replay tests passed\n";
++}
+diff --git a/cornerstone/Henpeck/ChickenML/tests/test_chickenml.py b/cornerstone/Henpeck/ChickenML/tests/test_chickenml.py
+new file mode 100644
+index 00000000..ab8310c9
+--- /dev/null
++++ b/cornerstone/Henpeck/ChickenML/tests/test_chickenml.py
+@@ -0,0 +1,79 @@
++#!/usr/bin/env python3
++import argparse
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++import unittest
++
++sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
++import chickenml as ml
++
++p=argparse.ArgumentParser()
++p.add_argument("--parser",type=Path,required=True)
++p.add_argument("--replay",type=Path,required=True)
++p.add_argument("--fixture",type=Path,required=True)
++args=p.parse_args()
++
++
++class ChickenMLTest(unittest.TestCase):
++    def run_ml(self,code,**kw): return ml.run(code.encode(),args.parser,**kw)[0]
++
++    def test_examples(self):
++        examples=Path(ml.__file__).parent/"examples"
++        result,ty=ml.run((examples/"metalanguage.sml").read_bytes(),args.parser)
++        self.assertEqual(result,(12,True,"Henpeck"))
++        self.assertIn("int",ty)
++        plan,_=ml.run((examples/"tactics.sml").read_bytes(),args.parser,goal=ml.Goal("imp",0,""))
++        self.assertEqual(plan.op,"thenAll")
++
++    def test_precedence_and_let(self):
++        self.assertEqual(self.run_ml("val main = let val x = 1 + 2 * 3 in x div 2 end"),3)
++        self.assertEqual(self.run_ml("val main = 1 :: 2 :: nil").items,(1,2))
++        self.assertEqual(self.run_ml("val main = op + (2,3)"),5)
++        self.assertEqual(self.run_ml("val main = if false andalso (1 div 0 = 0) then 0 else 1"),1)
++
++    def test_closures_currying_recursion(self):
++        self.assertEqual(self.run_ml("val x = 1; fun f y z = x + y + z; val x = 100; val add2 = f 2; val main = add2 3"),6)
++        self.assertEqual(self.run_ml("fun even 0 = true | even n = odd (n-1) and odd 0 = false | odd n = even(n-1); val main = odd 9"),True)
++        self.assertEqual(self.run_ml("fun fact 0 = 1 | fact n = n * fact (n-1); val main = fact 10"),3628800)
++
++    def test_values_patterns_and_type(self):
++        self.assertEqual(self.run_ml("val id = fn x => x; val (a,b) = (id 1,id true); val main = case [a,2] of x::xs => x | [] => 0"),1)
++        self.assertEqual(self.run_ml("val main : int = 3"),3)
++        self.assertEqual(self.run_ml("val main = (fn x => x)(\"abc\\n\")"),"abc\n")
++        self.assertTrue(self.run_ml("val same = fn x => x=x; val main = same [1,2] andalso same (true,\"x\")"))
++
++    def test_invalid_or_unsupported(self):
++        invalid=["val main = if true then 1 else false", "val main = (fn x => x x)",
++                 "val main = (fn x => x) = (fn y => y)", "val main = [1,true]", "val main = unbound",
++                 "val main : bool = 1", "val main = (fn (x,x) => x) (1,1)", "val main = 1 div 0",
++                 "val main = 9223372036854775807 + 1", "val main = case [] of x::xs => 1",
++                 "val main = ref 1", "structure Main = struct val x = 1 end", "val main = 1.0",
++                 "val main = let val x = 1 in", "val main = raise Fail \"bad\"", "infix 6 ++; val main = 1"]
++        for code in invalid:
++            with self.subTest(code=code), self.assertRaises(ml.Error): self.run_ml(code)
++
++    def test_resource_limits(self):
++        with self.assertRaises(ml.Error): self.run_ml("fun loop x = loop x; val main = loop 0",fuel=100)
++        with self.assertRaises(ml.Error): self.run_ml("val main = Henpeck.repeat(1000,Henpeck.auto)")
++        with self.assertRaises(ml.Error): self.run_ml("val main = false",goal=ml.Goal("imp",0,""))
++        with self.assertRaises(ml.Error): ml.decode_tree(b"SHIBA30-TREE/1\nAST\nN\tfoo\t0\t0\t-\t0\nR\t0\n",b"")
++
++    def test_native_proof_replay(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            d=Path(tmp)
++            subprocess.run([str(args.fixture.resolve()),tmp],check=True)
++            script=(Path(ml.__file__).parent/"examples/tactics.sml").read_bytes()
++            cert=ml.prove(script,d/"theory.fst",d/"good.fsg",args.replay,args.parser)
++            self.assertTrue(cert.startswith(b"FSP1;"))
++            (d/"out.fsp").write_bytes(cert)
++            subprocess.run([str(args.fixture.resolve()),str(d/"out.fsp"),"check"],check=True)
++            with self.assertRaises(ml.Error): ml.prove(script,d/"theory.fst",d/"bad.fsg",args.replay,args.parser)
++            with self.assertRaises(ml.Error): ml.prove(b"val main = Henpeck.noop",d/"theory.fst",d/"good.fsg",args.replay,args.parser)
++            source=d/"extension.sml"; source.write_bytes(script)
++            output=subprocess.check_output([sys.executable,ml.__file__,str(source),"--parser",str(args.parser.resolve()),"--prove","--theory",str(d/"theory.fst"),"--goal-file",str(d/"good.fsg"),"--replay",str(args.replay.resolve())])
++            self.assertEqual(output,cert)
++
++
++if __name__=="__main__": unittest.main(argv=[sys.argv[0]],verbosity=2)
+diff --git a/cornerstone/Henpeck/Frontend/Expression.hpp b/cornerstone/Henpeck/Frontend/Expression.hpp
+index dd3ad2d7..c00416cc 100644
+--- a/cornerstone/Henpeck/Frontend/Expression.hpp
++++ b/cornerstone/Henpeck/Frontend/Expression.hpp
+@@ -8,6 +8,7 @@ struct Expr {
+     std::vector<Expr> args;
+     std::optional<lp::Type> binder_type;
+     std::string binder_name;
++    std::size_t height=1;
+ };
+ using Names=std::map<std::string,lp::Term>;
+ 
+@@ -54,21 +55,25 @@ protected:
+         if(op=="*")return 6;
+         return -1;
+     }
++    Expr checked_expr(Expr e){
++        for(const auto& child:e.args)e.height=std::max(e.height,child.height+1);
++        budget_.depth(e.height);return e;
++    }
+     Expr atom(){
+         Depth d(*this);auto t=take();
+         if(t.text=="("){auto e=expression();expect(")");return e;}
+-        if(t.text=="!"||t.text=="-")return {Expr::Kind::Unary,t,{atom()},{},{}};
++        if(t.text=="!"||t.text=="-")return checked_expr({Expr::Kind::Unary,t,{atom()},{},{}});
+         if(t.text=="forall"||t.text=="exists"||t.text=="lambda"){
+             auto n=name();expect(":");auto ty=type();
+             if(!eat(","))expect(".");
+-            return {Expr::Kind::Binder,t,{expression()},ty,n};
++            return checked_expr({Expr::Kind::Binder,t,{expression()},ty,n});
+         }
+         if(t.kind==TokenKind::Number)return {Expr::Kind::Number,t,{},{},{}};
+         if(t.kind!=TokenKind::Name)throw SourceError(t.location,"expected expression");
+         if(eat("(")){
+             std::vector<Expr> args;
+-            if(!eat(")")){do{args.push_back(expression());}while(eat(","));expect(")");}
+-            return {Expr::Kind::Call,t,std::move(args),{},{}};
++            if(!eat(")")){do{args.push_back(expression());lp::bounded(args.size()<=budget_.limits().nodes,"argument limit");}while(eat(","));expect(")");}
++            return checked_expr({Expr::Kind::Call,t,std::move(args),{},{}});
+         }
+         return {Expr::Kind::Name,t,{},{},{}};
+     }
+@@ -79,7 +84,7 @@ protected:
+             budget_.depth(++chain);
+             auto op=take();int p=precedence(op.text);
+             auto right=expression(p+(op.text=="->"?0:1));
+-            left={Expr::Kind::Binary,op,{std::move(left),std::move(right)},{},{}};
++            left=checked_expr({Expr::Kind::Binary,op,{std::move(left),std::move(right)},{},{}});
+         }
+         return left;
+     }
+diff --git a/cornerstone/Henpeck/Frontend/Frontend.hpp b/cornerstone/Henpeck/Frontend/Frontend.hpp
+index 2636ece2..2dad28d7 100644
+--- a/cornerstone/Henpeck/Frontend/Frontend.hpp
++++ b/cornerstone/Henpeck/Frontend/Frontend.hpp
+@@ -13,7 +13,7 @@ class Parser : private ExpressionParser {
+         auto identifier=name();std::vector<std::pair<std::string,lp::Type>> params;
+         if(eat("(")){
+             if(!eat(")")){
+-                do{auto n=name();expect(":");params.emplace_back(n,type());}while(eat(","));
++                do{auto n=name();expect(":");params.emplace_back(n,type());lp::bounded(params.size()<=session_.limits().depth,"definition parameter limit");}while(eat(","));
+                 expect(")");
+             }
+         }
+@@ -23,7 +23,7 @@ class Parser : private ExpressionParser {
+         // accidental global variables. Enforce result type via arrow chain.
+         for(auto it=params.rbegin();it!=params.rend();++it){
+             Token binder{TokenKind::Name,"lambda",e.token.location};
+-            e={Expr::Kind::Binder,binder,{std::move(e)},it->second,it->first};
++            e=checked_expr({Expr::Kind::Binder,binder,{std::move(e)},it->second,it->first});
+             result_type=lp::Type::arrow(it->second,result_type);
+         }
+         auto rhs=Elaborate(session_.theory(),session_.limits()).term(e,{},result_type);
+diff --git a/cornerstone/Henpeck/Frontend/Script.hpp b/cornerstone/Henpeck/Frontend/Script.hpp
+index 53606b3f..b4d301d1 100644
+--- a/cornerstone/Henpeck/Frontend/Script.hpp
++++ b/cornerstone/Henpeck/Frontend/Script.hpp
+@@ -119,7 +119,10 @@ class Script {
+                 lp::require(goal.assumptions.count(target)!=0,"goal is not an assumption");
+                 return weaken(add({lp::Rule::Assume,{}, {target}}),goal);
+             }
+-            auto proof=lp::run_tactic(session_.tactic(op),session_.theory(),goal,session_.policy(),session_.limits());
++            auto local=session_.limits();
++            local.steps=std::max<std::size_t>(1,local.steps/(steps_.size()+1));
++            budget_.tick(local.steps);
++            auto proof=lp::run_tactic(session_.tactic(op),session_.theory(),goal,session_.policy(),local);
+             if(!proof)throw lp::Error("tactic could not close goal: "+lp::print(goal),lp::Status::Unknown);
+             return embed(*proof,goal);
+         } catch(const lp::Error& e){throw SourceError(step.operation.location,e.what());}
+diff --git a/cornerstone/Henpeck/Makefile b/cornerstone/Henpeck/Makefile
+new file mode 100644
+index 00000000..28826275
+--- /dev/null
++++ b/cornerstone/Henpeck/Makefile
+@@ -0,0 +1,18 @@
++# POSIX-oriented build wrapper; CMake is used for dependency discovery,
++# optional native extensions, C11/C++17 installation and CTest.
++CMAKE ?= cmake
++CTEST ?= ctest
++BUILD ?= build
++JOBS ?= 2
++OPTIONS ?=
++.PHONY: all configure check install clean
++all: configure
++	$(CMAKE) --build "$(BUILD)" --parallel "$(JOBS)"
++configure:
++	$(CMAKE) -S . -B "$(BUILD)" $(OPTIONS)
++check: all
++	$(CTEST) --test-dir "$(BUILD)" --output-on-failure
++install: all
++	$(CMAKE) --install "$(BUILD)"
++clean:
++	$(CMAKE) --build "$(BUILD)" --target clean
+diff --git a/cornerstone/Henpeck/README.md b/cornerstone/Henpeck/README.md
+index ecf8bcc0..34ad2911 100644
+--- a/cornerstone/Henpeck/README.md
++++ b/cornerstone/Henpeck/README.md
+@@ -1,45 +1,192 @@
+-# Henpecked — proof assistant implementation workbook
+-
+-**Target:** `cornerstone/Henpecked` in Chubek/libstone  
+-**Edition:** 0.1, 2026-12-23  
+-**Status:** design, exercises, implementation contracts and executable miniature; not a production proof assistant.
+-
+-Henpecked is a generic logical framework and proof assistant for mathematics, language semantics, compiler transformations, hardware and systems. It follows an LCF-style theorem boundary, starting with simply typed higher-order logic (HOL); a separately versioned dependent type theory (DTT) kernel is a later milestone. It borrows ideas, not source code, from Isabelle, Rocq and other interactive provers.
+-
+-## Read in order
+-
+-| Chapter | Outcome |
+-|---|---|
+-| [01](workbook/01-architecture.md) | Establish boundaries and ownership |
+-| [02](workbook/02-kernel.md) | Implement a small, auditable kernel |
+-| [03](workbook/03-terms.md) | Represent binders, types, conversion and substitution |
+-| [04](workbook/04-logics.md) | Build sound logical dialects |
+-| [05](workbook/05-language.md) | Build a parser, elaborator and language |
+-| [06](workbook/06-ir.md) | Lower proofs to a reproducible kernel IR |
+-| [07](workbook/07-tactics.md) | Construct proofs using tactics and automation |
+-| [08](workbook/08-certificates.md) | Integrate SAT, SMT and equality saturation safely |
+-| [09](workbook/09-dtt.md) | Plan the dependent type theory backend |
+-| [10](workbook/10-verification.md) | Verify compilers, programs and architectures |
+-| [11](workbook/11-synthesis.md) | Produce proof-carrying synthesized programs |
+-| [12](workbook/12-integration.md) | Map Libstone integrations and contracts |
+-| [13](workbook/13-tooling.md) | Build theory packaging, IDE and CLI |
+-| [14](workbook/14-testing.md) | Establish positive and adversarial verification |
+-| [15](workbook/15-roadmap.md) | Execute staged milestones and exercises |
+-
+-Supplemental:
+-- `AGENTS.md`: contributor instructions and strict acceptance gates.
+-- `examples/`: proposed Henpecked source, SMT obligations and CCAMR extension sketches. Only files specifically marked executable can be run today.
+-- `reference/`: executable Python 3 miniature of the implicational natural-deduction kernel, illustrating checked proof terms and discharge.
+-- `tests/`: tests for the miniature plus production acceptance matrix.
+-- `templates/`: proposed manifest additions, package metadata and certificate fixture.
+-- `diagrams/`: architecture diagrams in Mermaid source.
+-- `SOURCES.md`: references and repository evidence.
+-
+-Run the included miniature from this directory:
++# Henpeck
++
++Henpeck is Libstone's programmable proof assistant, logical engine and
++proof-directed language-tool generator. Version 0.1 runs on the shared
++Firestone LibProof foundations; it is not a verified implementation of a full
++general-purpose prover. The original implementation workbook remains in
++[workbook](workbook/00-reference-workbook.md).
++
++## Build
++
++From the repository root:
++
++```sh
++cmake -S cornerstone/Henpeck -B build/henpeck
++cmake --build build/henpeck --parallel 2
++ctest --test-dir build/henpeck --output-on-failure
++cmake --install build/henpeck --prefix "$HOME/.local"
++```
++
++Or `make -C cornerstone/Henpeck check`. The core requires C++17 and C11;
++the ChickenML interpreter requires Python 3.10+ and Shiba30's genuine SML
++parser (Tree-sitter >=0.25). Supply an explicit executable with
++`-DCHICKENML_SML_PARSER=/path/to/shiba30-sml-parser`, or provide Tree-sitter
++via pkg-config. See [ChickenML](ChickenML/README.md).
++
++CCAMR is enabled by default and Xtl is opt-in
++(`-DHENPECK_EXTENSIONS_XTL=ON`; requires its normal repository dependencies).
++A lean core build uses `-DHENPECK_EXTENSIONS_CCAMR=OFF
++-DHENPECK_EXTENSIONS_XTL=OFF`. QuoinTeX's extension requires the
++Quoinstone::TeX SDK and C++20, separate from the portable exporter.
++
++## Quick start
++
++```sh
++h=build/henpeck/henpeck
++p=cornerstone/Henpeck
++"$h" check --out /tmp/checked "$p"/Stdlib/Logic.hen "$p"/Stdlib/Arithmetic.hen
++"$h" replay /tmp/checked/identity.fst /tmp/checked/identity.fsp
++"$h" dependent --out /tmp/constructive "$p"/Stdlib/Dependent.hdt
++"$h" witness /tmp/constructive/natWitness.fsd
++"$h" dependent --out /tmp/indexed "$p"/Stdlib/Indexed.hdt
++"$h" dtt /tmp/indexed/two.fhi
++"$h" generate --out /tmp/generated "$p"/Stdlib/Arithmetic.hlang
++"$h" eval "$p"/Stdlib/Arithmetic.hlang 'Eq(Add(Lit(2),Lit(3)),Lit(5))'
++"$h" tex --out /tmp/proof-doc /tmp/checked/identity.fst /tmp/checked/identity.fsp
++```
++
++Output directories must not already exist. An I/O error can leave an incomplete
++directory, never a successful checker verdict for a corrupted artifact.
++
++### HOL source
++
++```
++theory Propositional : HOL {
++    theorem identity : forall p:Bool, p -> p
++    proof { intro p; intro h; exact h; }
++    theorem commute : forall p:Bool, forall q:Bool, p && q -> q && p
++    proof { auto; }
++}
++```
++
++Types are Bool, Int, Nat, BV1..BV4096, named sorts and function types.
++Typed quantifiers, lambda, arithmetic, Boolean connectives, calls and
++nonrecursive definitions elaborate to LibProof terms; binder IDs are not
++source names. Literals use context when possible, and `Nat(0)`, `Int(1)`,
++`BV8(255)` annotations disambiguate. Use `IHOL` and
++`--intuitionistic` for the constructive simple-type profile.
++The script engine includes introduction, split, left/right, exact, apply,
++witness, assumption, induction, reflexivity, axiom, auto, focused, dpll,
++ground_resolution, equality, linarith, finite, bv_decide, affine_smt,
++solve and smt. `simp` invokes the bounded built-in search/definitional
++conversion, not an unrestricted equational completion package.
++
++Supply modules in dependency order. A Workspace is a monotonic shared theory;
++imports validate the named preceding module, not module-local visibility.
++A failed source load preserves the previous snapshot and admitted theorems.
++No implicit file inclusion or automatic native loading. Named axioms have
++no authority unless the checker policy explicitly allows them.
++Proof reuse in an extended theory reconstructs and replays the prior proof,
++not just a stored theorem ID.
++
++### Dependent source
++
++```
++theory Indexed : DTT {
++    family Vec(1);
++    constructor Nil() : Vec(0);
++    constructor Cons(n:Nat, item:Nat, tail:Vec(n)) : Vec(succ(n));
++    theorem one : Vec(1) = Cons(0,7,Nil());
++    theorem self : Id(Vec(1),one,one) = refl(Vec(1),one);
++}
++```
++
++The DTT source language uses annotated `pi(A:Type0,...)`, `lam(x:A,...)`,
++`sigma`, `let`, `app`, `pair`, `fst`, `snd`, `Nat`, `succ`,
++`rec`, `Id`, `refl` and `J` terms. All family declarations must precede
++constructor/theorem use; mutually recursive families share a checked signature.
++The direct strictly positive profile validates natural indices, constructor
++field scopes and dependent elimination with `elim(Family,...)`; see
++[Inductives](Inductives/README.md) for precise restrictions. Constructive
++witness and computation export is distinct from HOL classical proofs.
++
++### Generating a DSL
++
++```
++language Arithmetic {
++    root formula;
++    sort expr : Int;
++    sort formula : Bool;
++    constructor Lit(x:Int) : expr = x;
++    constructor Add(x:expr,y:expr) : expr = x+y;
++    constructor Eq(x:expr,y:expr) : formula = x=y;
++    law literal_exact : forall x:Int, eval_Lit(x)=x
++    proof { auto; }
++}
++```
++
++DSLGen emits a typed ASDL schema, checked denotations and a portable
++interpreter. CCLog emits NeoTMG and Tria grammars plus a Shiba30 manifest
++and CCAMR model. The generator provides explicit evidence for constructor
++definitions and user laws, and separately lists open backend obligations.
++QuoinTeX emits document and certificate artifacts; generated TeX alone is
++not proof. [Plugins](Plugins/README.md) documents the typed builder,
++finite synthesis API and generator registry. The source language above
++currently requires constructor semantics; inference of a missing
++denotation is available through the C++ synthesis API.
++
++## Extending source proof scripts
+ 
+ ```sh
+-python3 reference/mini_kernel.py
+-python3 -m unittest discover -s tests -p 'test_*.py' -v
++"$h" check --ccamr extension "$p"/Stdlib/Auto.lua "$p"/Stdlib/Extension.hen
++# Requires the Xtl-enabled build:
++"$h" check --xtl extension "$p"/Stdlib/Auto.xtl "$p"/Stdlib/Extension.hen
++# Register a ChickenML tactic whose entry receives the actual goal snapshot:
++"$h" check --chicken extension "$p"/ChickenML/chickenml.py \
++  /path/to/shiba30-sml-parser "$p"/ChickenML/examples/tactics.sml \
++  "$p"/Stdlib/Chicken.hen
+ ```
+ 
+-All language syntax, API names, file formats and integration points are proposed unless labeled as a current Libstone file or the tested miniature. No repository changes outside the workbook are included. Keep this archive as a design artifact, not a built proof assistant.
++Use `--native-plugin NAME FILE.so` to explicitly load a trusted prover
++module and expose its tactic in source. Use `--chicken-plan NAME FILE`
++to bind a previously emitted plan without starting Python. The actual
++ChickenML script can use ML functions to construct tactics depending on
++the goal. All these extension paths return proof candidates checked
++against the exact original judgment. SDK filters may transform
++presentation text, but cannot alter theorem identity or admission.
++
++## SDKs
++
++- `Core/Session.hpp`, `Frontend/Frontend.hpp`: immutable checked proof
++  artifacts, theory snapshots, tactic registry, transactional workspace.
++- `SDK/Henpeck.h`: versioned C11 opaque embedding API; C callbacks borrow
++  evidence bytes only during the call. `SDK/HenpeckPlugin.h` is the C11
++  proof-provider/presentation-filter ABI.
++- `SDK/Embedding.hpp`, `SDK/Plugin.hpp`: typed host/extension registry and
++  checked certificate admission. `SDK/NativeLoader.hpp`: explicit trusted
++  POSIX plugin loading.
++- `Solvers/Engine.hpp`: portfolio, solver registration and explicit
++  attempt statuses. `Logics/`: object logic tools, including independent
++  IMALL checking, Hoare VCs, resources and finite CTL.
++- `Extensions/`: actual CCAMR and Xtl proof producers and filters.
++- `ChickenML/`: Shiba30 Standard ML AST interpreter, typed ML programs,
++  tactic combinators, process host and plugin registration. Pure
++  presentation filters preserve the original checked theorem.
++- `Plugins/`: DSLGen, CCLog, QuoinTeX and public generator registry.
++
++The installed CMake package exposes `Henpeck::henpeck` (headers) and
++`Henpeck::embedding` (C11 shared library). Optional extension headers
++require the corresponding CCAMR/Xtl/Quoinstone SDK dependencies.
++Host-authorized native callbacks and tool executables are trusted code;
++a certificate check is not process memory isolation. Use OS isolation
++for untrusted native modules and hostile external tools.
++
++## Foundations and guarantees
++
++`FSP1` is a checked HOL proof DAG pinned to its exact `FST` theory.
++`FSD1` is a separately checked dependent term/type pair.
++`FHI1` additionally binds the checked inductive signature.
++These are not interchangeable. Only replay creates opaque checked
++results. Failures, timeouts, counterexamples and unknowns do not admit
++theorems. Export and extraction do not claim verified target code
++generation; native dependencies and checker implementation are part
++of the trusted computing base.
++
++See [Solvers](Solvers/README.md), [Logics](Logics/README.md),
++[Inductives](Inductives/README.md), [Extraction](Extraction/README.md)
++and [ChickenML](ChickenML/README.md) for exact supported profiles.
++General higher-order unification, arbitrary dependent inductive families,
++well-founded general recursion, coinduction, complete FOL/SMT, general
++superposition, Gröbner bases, IC3/PDR, unbounded synthesis, and full
++SML '97 execution remain outside the implemented profiles. Unsupported
++or unproved work must remain explicit rather than become a trusted theorem.
+diff --git a/cornerstone/Henpeck/SDK/Henpeck.hpp b/cornerstone/Henpeck/SDK/Henpeck.hpp
+new file mode 100644
+index 00000000..86688398
+--- /dev/null
++++ b/cornerstone/Henpeck/SDK/Henpeck.hpp
+@@ -0,0 +1,13 @@
++#pragma once
++#include "Embedding.hpp"
++#include "../Frontend/Dependent.hpp"
++#include "../Frontend/Language.hpp"
++#include "../Extraction/Extract.hpp"
++#include "../Solvers/Engine.hpp"
++#include "../Logics/Linear.hpp"
++#include "../Logics/Hoare.hpp"
++#include "../Logics/Resources.hpp"
++#include "../Logics/Temporal.hpp"
++#include "../Plugins/Registry.hpp"
++#include "../Plugins/QuoinTeX/Constructive.hpp"
++#include "../ChickenML/Extension.hpp"
+diff --git a/cornerstone/Henpeck/SDK/README.md b/cornerstone/Henpeck/SDK/README.md
+index 0ee7bd48..2346be2f 100644
+--- a/cornerstone/Henpeck/SDK/README.md
++++ b/cornerstone/Henpeck/SDK/README.md
+@@ -91,3 +91,18 @@ must not retain borrowed request references or mutate caller input objects.
+ 
+ Foundation: the proof extension ABI v1 consumes HOL `FSP1` only. DTT `FSD1`
+ objects require the separate DTT checker, never conversion into HOL certificates.
++
++## Whole-workspace embedding
++
++`#include <SDK/Henpeck.hpp>` with the installed `Henpeck::henpeck`
++target provides the public C++ source workspace, logic, proof, generator,
++extension and ChickenML APIs. The optional QuoinTeX, Xtl and CCAMR
++headers require the corresponding Libstone dependency.
++
++`SDK/Henpeck.h` provides the C11 ABI entry points for creating an
++opaque HOL/IHOL workspace, loading transactional source modules, listing
++theorems, and exporting exact theory/proof byte pairs through a sink.
++Link `Henpeck::embedding`. Only axiom-free admission is enabled in the
++C11 workspace; C++ host policy allows named axiom dependencies when
++explicitly configured. A C sink may copy the borrowed buffers but must
++not reenter or destroy the workspace while called.
+diff --git a/cornerstone/Henpeck/Stdlib/Chicken.hen b/cornerstone/Henpeck/Stdlib/Chicken.hen
+new file mode 100644
+index 00000000..fe624736
+--- /dev/null
++++ b/cornerstone/Henpeck/Stdlib/Chicken.hen
+@@ -0,0 +1,4 @@
++theory Chicken : HOL {
++    theorem identity : forall p:Bool, p -> p
++    proof { intro p; extension; }
++}
+diff --git a/cornerstone/Henpeck/Tests/chicken_cli.py b/cornerstone/Henpeck/Tests/chicken_cli.py
+new file mode 100644
+index 00000000..d245b761
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/chicken_cli.py
+@@ -0,0 +1,14 @@
++#!/usr/bin/env python3
++from pathlib import Path
++import subprocess, sys, tempfile
++exe,root,parser=sys.argv[1],Path(sys.argv[2]),sys.argv[3]
++with tempfile.TemporaryDirectory() as tmp:
++    path=Path(tmp)
++    source=path/"ml.hen"
++    source.write_text("theory ML:HOL { theorem id:forall p:Bool,p->p proof {intro p; ml;} }")
++    args=[exe,"check","--chicken","ml",str(root/"ChickenML/chickenml.py"),parser,str(root/"ChickenML/examples/tactics.sml"),"--out",str(path/"proofs"),str(source)]
++    p=subprocess.run(args,capture_output=True,text=True,timeout=60)
++    if p.returncode:raise AssertionError((p.stdout,p.stderr))
++    p=subprocess.run([exe,"replay",str(path/"proofs/id.fst"),str(path/"proofs/id.fsp")],capture_output=True,text=True,timeout=60)
++    if p.returncode:raise AssertionError((p.stdout,p.stderr))
++print("ChickenML CLI proof and replay passed")
+diff --git a/cornerstone/Henpeck/Tests/chicken_host.cpp b/cornerstone/Henpeck/Tests/chicken_host.cpp
+new file mode 100644
+index 00000000..33533a7e
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/chicken_host.cpp
+@@ -0,0 +1,21 @@
++#include "ChickenML/Host.hpp"
++#include "Frontend/Frontend.hpp"
++#include <iostream>
++int main(int argc,char** argv){
++#if defined(__unix__) || defined(__APPLE__)
++    if(argc!=4)return 2;
++    henpeck::Session s;
++    Henpeck::ChickenML::Module module;
++    module.runtime=argv[1];module.parser=argv[2];module.source=argv[3];
++    s.register_tactic("chicken",Henpeck::ChickenML::module_tactic(module));
++    henpeck::Workspace w(std::move(s));
++    w.load("theory T:HOL { theorem id:forall p:Bool,p->p proof {intro p; chicken;} }");
++    if(w.session().proofs().size()!=1)return 1;
++    bool failed=false;
++    try{w.load("theory B:HOL { theorem no:false proof {chicken;} }");}catch(const std::exception&){failed=true;}
++    if(!failed)return 1;
++    std::cout<<"ChickenML source via Shiba parser to Henpeck kernel passed\n";
++#else
++    (void)argc;(void)argv;return 77;
++#endif
++}
+diff --git a/cornerstone/Henpeck/Tests/cli.py b/cornerstone/Henpeck/Tests/cli.py
+new file mode 100644
+index 00000000..eacc3a35
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/cli.py
+@@ -0,0 +1,32 @@
++#!/usr/bin/env python3
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++
++exe,root=sys.argv[1],Path(sys.argv[2])
++def run(*args,ok=True):
++    p=subprocess.run([exe,*map(str,args)],capture_output=True,text=True,timeout=60)
++    if (p.returncode==0)!=ok:
++        raise AssertionError((p.args,p.returncode,p.stdout,p.stderr))
++    return p.stdout
++with tempfile.TemporaryDirectory() as tmp:
++    t=Path(tmp)
++    # Native frontend, export exact snapshots, independent replay.
++    assert "checked 8 theorem(s)" in run("check","--out",t/"hol",root/"Stdlib/Logic.hen",root/"Stdlib/Arithmetic.hen")
++    assert "CHECKED" in run("replay",t/"hol/identity.fst",t/"hol/identity.fsp")
++    run("replay",t/"hol/twice_def.fst",t/"hol/identity.fsp",ok=False)
++    assert "rendered 1 checked" in run("tex","--out",t/"tex",t/"hol/identity.fst",t/"hol/identity.fsp")
++    assert "identity" in (t/"tex/proof-portable.tex").read_text()
++    run("dependent","--out",t/"dtt",root/"Stdlib/Dependent.hdt")
++    assert run("witness",t/"dtt/natWitness.fsd").strip()=="3"
++    run("dtt-tex","--out",t/"dtt-tex",t/"dtt/natWitness.fsd")
++    run("dependent","--out",t/"ind",root/"Stdlib/Indexed.hdt")
++    assert "CHECKED FHI1" in run("dtt",t/"ind/two.fhi")
++    run("generate","--out",t/"language",root/"Stdlib/Arithmetic.hlang")
++    assert (t/"language/DSLGen/Arithmetic.asdl").is_file()
++    assert (t/"language/CCLog/grammar.nt").is_file()
++    assert "Bool 1" in run("eval",root/"Stdlib/Arithmetic.hlang","Eq(Add(Lit(2),Lit(3)),Lit(5))")
++    run("eval",root/"Stdlib/Arithmetic.hlang","Eq(Lit(3),Eq(Lit(1),Lit(1)))",ok=False)
++    run("generate","--out",t/"language",root/"Stdlib/Arithmetic.hlang",ok=False)
++print("CLI integration passed")
+diff --git a/cornerstone/Henpeck/Tests/malformed.cpp b/cornerstone/Henpeck/Tests/malformed.cpp
+new file mode 100644
+index 00000000..942ba1d2
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/malformed.cpp
+@@ -0,0 +1,37 @@
++#include "Frontend/Frontend.hpp"
++#include "Frontend/Dependent.hpp"
++#include "Frontend/Language.hpp"
++#include <random>
++#include <iostream>
++int main(){
++    using namespace henpeck;
++    std::mt19937 rng(6278);
++    const std::string hol="theory T: HOL { theorem id:forall p:Bool,p->p proof {auto;} }";
++    const std::string dtt="theory X:DTT { family V(1); constructor N():V(0); theorem n:V(0)=N(); }";
++    const std::string lang="language X { root x; sort x:Int; constructor L(v:Int):x=v; }";
++    lp::Limits limits;limits.steps=10000;limits.depth=48;limits.nodes=500;
++    for(unsigned i=0;i<2000;++i){
++        std::string s=i%3==0?hol:i%3==1?dtt:lang;
++        for(unsigned j=0;j<1+rng()%5;++j){
++            auto pos=rng()%s.size();
++            if(rng()%2)s[pos]=static_cast<char>(rng()%256);
++            else s.insert(pos,1,static_cast<char>(rng()%128));
++        }
++        try{
++            if(i%3==0){
++                Workspace w{Session(lp::Logic::ClassicalHOL,{},limits)};w.load(s);
++                for(const auto& item:w.session().proofs())if(!lp::Kernel().check(item.second.theory,item.second.certificate,{},limits))return 1;
++            }else if(i%3==1){
++                auto m=DependentParser(s,limits).parse();
++                for(const auto& item:m.artifacts){
++                    bool ok=item.second.compare(0,5,"FHI1;")==0?bool(ind::check_serialized(item.second,limits)):bool(dt::check_serialized(item.second,limits));
++                    if(!ok)return 1;
++                }
++            }else{
++                auto m=LanguageParser(s,limits).parse();
++                for(const auto& law:m.laws)if(!lp::Kernel().check(m.language.theory(),law.proof,{},limits))return 1;
++            }
++        }catch(const std::exception&){/* malformed or exhausted candidates */ }
++    }
++    std::cout<<"2000 mutated source files, all admitted certificates replayed\n";
++}
+diff --git a/cornerstone/Henpeck/cmake/HenpeckConfig.cmake.in b/cornerstone/Henpeck/cmake/HenpeckConfig.cmake.in
+new file mode 100644
+index 00000000..6ebcd439
+--- /dev/null
++++ b/cornerstone/Henpeck/cmake/HenpeckConfig.cmake.in
+@@ -0,0 +1,3 @@
++@PACKAGE_INIT@
++include("${CMAKE_CURRENT_LIST_DIR}/HenpeckTargets.cmake")
++check_required_components(Henpeck)
+diff --git a/cornerstone/Henpeck/workbook/00-reference-workbook.md b/cornerstone/Henpeck/workbook/00-reference-workbook.md
+new file mode 100644
+index 00000000..1bd9df82
+--- /dev/null
++++ b/cornerstone/Henpeck/workbook/00-reference-workbook.md
+@@ -0,0 +1,45 @@
++# Henpecked — proof assistant implementation workbook
++
++**Target:** `cornerstone/Henpecked` in Chubek/libstone
++**Edition:** 0.1, 2026-12-23
++**Status:** design, exercises, implementation contracts and executable miniature; not a production proof assistant.
++
++Henpecked is a generic logical framework and proof assistant for mathematics, language semantics, compiler transformations, hardware and systems. It follows an LCF-style theorem boundary, starting with simply typed higher-order logic (HOL); a separately versioned dependent type theory (DTT) kernel is a later milestone. It borrows ideas, not source code, from Isabelle, Rocq and other interactive provers.
++
++## Read in order
++
++| Chapter | Outcome |
++|---|---|
++| [01](01-architecture.md) | Establish boundaries and ownership |
++| [02](02-kernel.md) | Implement a small, auditable kernel |
++| [03](03-terms.md) | Represent binders, types, conversion and substitution |
++| [04](04-logics.md) | Build sound logical dialects |
++| [05](05-language.md) | Build a parser, elaborator and language |
++| [06](06-ir.md) | Lower proofs to a reproducible kernel IR |
++| [07](07-tactics.md) | Construct proofs using tactics and automation |
++| [08](08-certificates.md) | Integrate SAT, SMT and equality saturation safely |
++| [09](09-dtt.md) | Plan the dependent type theory backend |
++| [10](10-verification.md) | Verify compilers, programs and architectures |
++| [11](11-synthesis.md) | Produce proof-carrying synthesized programs |
++| [12](12-integration.md) | Map Libstone integrations and contracts |
++| [13](13-tooling.md) | Build theory packaging, IDE and CLI |
++| [14](14-testing.md) | Establish positive and adversarial verification |
++| [15](15-roadmap.md) | Execute staged milestones and exercises |
++
++Supplemental:
++- `AGENTS.md`: contributor instructions and strict acceptance gates.
++- `examples/`: proposed Henpecked source, SMT obligations and CCAMR extension sketches. Only files specifically marked executable can be run today.
++- `reference/`: executable Python 3 miniature of the implicational natural-deduction kernel, illustrating checked proof terms and discharge.
++- `tests/`: tests for the miniature plus production acceptance matrix.
++- `templates/`: proposed manifest additions, package metadata and certificate fixture.
++- `diagrams/`: architecture diagrams in Mermaid source.
++- `SOURCES.md`: references and repository evidence.
++
++Run the included miniature from this directory:
++
++```sh
++python3 reference/mini_kernel.py
++python3 -m unittest discover -s tests -p 'test_*.py' -v
++```
++
++All language syntax, API names, file formats and integration points are proposed unless labeled as a current Libstone file or the tested miniature. No repository changes outside the workbook are included. Keep this archive as a design artifact, not a built proof assistant.

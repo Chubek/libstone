@@ -17,11 +17,16 @@ class CCLog {
         if(sort=="Bool")return "HPBOOL";
         return rule(sort);
     }
-    struct Shape { std::string type; std::vector<std::vector<std::string>> children; };
+    struct Shape {
+        std::string type;
+        bool syntax_node;
+        std::vector<std::vector<std::string>> children;
+    };
     static std::string lua_shapes(const std::map<std::string,Shape>& shapes){
         std::string out="local shapes = {\n";
         for(const auto& [name,shape]:shapes){
-            out+=" ["+q(name)+"]={type="+q(shape.type)+",children={";
+            out+=" ["+q(name)+"]={type="+q(shape.type)+",syntax_node="+
+                (shape.syntax_node?"true":"false")+",children={";
             for(const auto& choices:shape.children){
                 out+="{";
                 for(const auto& choice:choices)out+="["+q(choice)+"]=true,";
@@ -94,20 +99,23 @@ public:
     std::string model()const{
         const auto& l=spec_.language();
         std::map<std::string,Shape> shapes;
-        for(const auto* name:{"Int","Nat","Bool"})shapes.emplace(rule(name),Shape{name,{}});
-        shapes.emplace("hp_program",Shape{scalar_name(spec_.denotation(l.start)),{{rule(l.start)}}});
+        for(const auto* name:{"Int","Nat","Bool"})shapes.emplace(rule(name),Shape{name,true,{}});
+        shapes.emplace("hp_program",Shape{scalar_name(spec_.denotation(l.start)),false,{{rule(l.start)}}});
         for(const auto& s:l.sorts){
-            Shape shape{scalar_name(s.denotation),{{}}};
+            Shape shape{scalar_name(s.denotation),false,{{}}};
             for(const auto& c:l.constructors)if(c.result==s.name)shape.children[0].push_back(ctor(c.name));
             shapes.emplace(rule(s.name),std::move(shape));
         }
         for(const auto& c:l.constructors){
-            Shape shape{scalar_name(spec_.denotation(c.result)),{}};
+            Shape shape{scalar_name(spec_.denotation(c.result)),true,{}};
             for(const auto& f:c.fields)shape.children.push_back({rule(f.sort)});
             shapes.emplace(ctor(c.name),std::move(shape));
         }
-        return lua_shapes(shapes)+R"LUA(
--- Check the exact constructor tree shape, not just the presence of nodes.
+        return lua_shapes(shapes)+
+            "local max_nodes = "+std::to_string(spec_.limits().nodes)+"\n"+
+            "local max_depth = "+std::to_string(std::min(spec_.limits().depth,p::structural_depth))+"\n"+R"LUA(
+-- The Tria provider exposes one postorder tree. Verify coverage and
+-- parent uniqueness as well as local arity and sort constraints.
 -- This front-end check establishes sorted syntax in this grammar. Numeric
 -- execution and arithmetic resource checks are performed by the consumer.
 local function numeral(s, neg)
@@ -125,31 +133,62 @@ local function numeral(s, neg)
   end
   return true
 end
-local facts = {}
-local bad = nil
-for i = 0,lshiba30.count()-1 do
+local count = lshiba30.count()
+local facts, kinds, parents, depths = {}, {}, {}, {}
+local syntax_nodes = 0
+local bad, limited = nil, false
+for i = 0,count-1 do
   local n = lshiba30.node(i)
-  local shape = shapes[n.kind]
-  local ok = shape and #n.children == #shape.children
+  local shape = n and shapes[n.kind]
+  local ok = shape and #n.children == #shape.children and
+             ((n.kind == "hp_program") == (i == count-1))
+  local depth = 0
   if ok then
     for j = 1,#n.children do
-      local child = lshiba30.node(n.children[j])
-      if not child or not shape.children[j][child.kind] then ok = false end
+      local child = n.children[j]
+      local kind = kinds[child]
+      if not kind or parents[child] or not shape.children[j][kind] then
+        ok = false
+        break
+      end
+      parents[child] = true
+      if depths[child] > depth then depth = depths[child] end
     end
   end
-  if n.kind == "hp_int" then ok = ok and numeral(n.text,true) end
-  if n.kind == "hp_nat" then ok = ok and numeral(n.text,false) end
-  if n.kind == "hp_bool" then ok = ok and (n.text == "true" or n.text == "false") end
+  if ok and n.kind == "hp_int" then ok = numeral(n.text,true) end
+  if ok and n.kind == "hp_nat" then ok = numeral(n.text,false) end
+  if ok and n.kind == "hp_bool" then ok = n.text == "true" or n.text == "false" end
   if not ok then
     bad = i
     break
   end
+  if shape.syntax_node then
+    depth = depth + 1
+    syntax_nodes = syntax_nodes + 1
+  end
+  if depth > max_depth or syntax_nodes > max_nodes then
+    bad, limited = i, true
+    break
+  end
+  kinds[i], depths[i] = n.kind, depth
   facts[#facts+1] = '{"node":'..i..',"spelling":"'..shape.type..'"}'
 end
-if bad ~= nil then
- lshiba30.write('{"status":"invalid","diagnostics":[{"node":'..bad..',"code":"henpeck.cclog.shape","message":"Constructor tree violates generated semantic sort or literal constraints","warning":false}]}')
+if bad == nil then
+  for i = 0,count-2 do
+    if not parents[i] then
+      bad = i
+      break
+    end
+  end
+end
+if count == 0 then
+  lshiba30.write('{"status":"invalid","diagnostics":[{"code":"henpeck.cclog.shape","message":"Missing constructor tree","warning":false}]}')
+elseif limited then
+  lshiba30.write('{"status":"incomplete","diagnostics":[{"node":'..bad..',"code":"henpeck.cclog.limit","message":"Constructor tree exceeds the generated node or depth limit","warning":true}]}')
+elseif bad ~= nil then
+  lshiba30.write('{"status":"invalid","diagnostics":[{"node":'..bad..',"code":"henpeck.cclog.shape","message":"Constructor tree violates generated semantic sort or literal constraints","warning":false}]}')
 else
- lshiba30.write('{"status":"checked","types":['..table.concat(facts,",")..']}')
+  lshiba30.write('{"status":"checked","types":['..table.concat(facts,",")..']}')
 end
 )LUA";
     }

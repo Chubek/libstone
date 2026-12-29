@@ -39,6 +39,7 @@ def main():
     for files in (dsl, cc):
         evidence = json.loads((files / "evidence.json").read_text())
         assert evidence["open_obligations"] and evidence["laws"][0]["status"] == "CHECKED"
+        assert evidence["policy"] == {"allow_classical": True, "allowed_axioms": []}
         if a.hencheck:
             run([a.hencheck, files / "theory.fst", files / evidence["laws"][0]["certificate"]])
     positive = [
@@ -58,6 +59,7 @@ def main():
         assert json.loads(run(py,noisy)) is value
         canonical = run(tmg,noisy).strip()
         assert canonical == syntax, canonical
+        assert run(py+["--canonical"],noisy) == canonical+"\n"
         # Both independent parser engines accept the same sorted syntax.
         if tria:
             run(tria+[noisy,cc / "grammar.tria"])
@@ -71,11 +73,36 @@ def main():
                "Eq(Lit(+1),Lit(1))", "BoolValue(truefalse)"]
     for source in malformed:
         run(py,source,False)
+        run(py+["--canonical"],source,False)
         assert not run(tmg,source,False), source
         if tria: run(tria+[source,cc / "grammar.tria"],good=False)
         if shiba: run(shiba,source,False)
+    bounded = [sys.executable, a.out/"bounded/run.py"]
+    nested = "Not("*9+"True()"+")"*9
+    assert run(bounded+["--canonical"],nested) == nested+"\n"
+    run(bounded+["--canonical"],"Not("+nested+")",False)
+    overflow = "Eq(Mul(Lit(16),Lit(16)),Lit(0))"
+    assert run(bounded+["--canonical"],overflow) == overflow+"\n"
+    run(bounded,overflow,False)
+    run(bounded+["--canonical"],"Eq(Lit(256),Lit(0))",False)
+    run(py+["--unknown"],"True()",False)
+    axiom = a.out/"axiom"
+    for path in (axiom/"evidence.json",axiom/"proof-index.json"):
+        index = json.loads(path.read_text())
+        assert index["foundation"] == "HOL.classical.1"
+        assert index["policy"] == {"allow_classical": False,
+                                   "allowed_axioms": ["A.x_$","permitted_but_unused"]}
+        assert index["laws"][0]["axioms"] == ["A.x_$"]
+        assert index["laws"][0]["status"] == "AXIOM_DEPENDENT"
     assert json.loads(run([sys.executable,a.out/"synthesized/run.py"],"Plus(12,34)")) == 46
     if a.hencheck:
+        law = index["laws"][0]
+        replay = [a.hencheck, axiom/"theory.fst", axiom/law["certificate"]]
+        run(replay,good=False)
+        flags = ["--no-classical"]
+        for name in index["policy"]["allowed_axioms"]:
+            flags.extend(("--allow-axiom",name))
+        assert "AXIOM_DEPENDENT" in run(replay[:1]+flags+replay[1:])
         run([a.hencheck,a.out/"synthesized/theory.fst",a.out/"synthesized/synthesized.fsp"])
         run([a.hencheck,"--dtt",a.out/"constructive/zero_witness.fsd"])
     if a.model_test: run([a.model_test,cc/"grammar.tria",cc/"model.lua"])

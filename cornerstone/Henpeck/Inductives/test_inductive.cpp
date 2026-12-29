@@ -35,6 +35,12 @@ static void vectors(){
     checked(check_serialized_for(s,wire),"pinned certificate replay");
     auto other=Signature::admit({{"Unit",0}},{{"unit",0,{},{}}});
     test(!check_serialized_for(other,wire),"wrong expected signature");
+    auto signature_only=std::string("FHI1;");
+    field(signature_only,s.key());
+    auto mismatch=check_serialized_for(other,signature_only);
+    test(!mismatch&&mismatch.diagnostic.message=="inductive signature identity mismatch",
+         "pinned replay should reject the signature before decoding the term");
+    test(!check_serialized_for(s,signature_only),"matching signature with missing term");
     test(!check_serialized(wire+"x"),"trailing artifact");
     test(!dt::check_serialized(wire),"cross foundation FSD1 rejection");
     test(!dt::Checker().check(v2,family(0,{two})),"legacy checker extension rejection");

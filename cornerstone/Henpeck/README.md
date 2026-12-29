@@ -21,7 +21,9 @@ Or `make -C cornerstone/Henpeck check`. The core requires C++17 and C11;
 the ChickenML interpreter requires Python 3.10+ and Shiba30's genuine SML
 parser (Tree-sitter >=0.25). Supply an explicit executable with
 `-DCHICKENML_SML_PARSER=/path/to/shiba30-sml-parser`, or provide Tree-sitter
-via pkg-config. See [ChickenML](ChickenML/README.md).
+via pkg-config. When CMake finds Tree-sitter through pkg-config and discovers
+no other parser, it builds and installs `chickenml-sml-parser`, including in
+builds with `BUILD_TESTING=OFF`. See [ChickenML](ChickenML/README.md).
 
 CCAMR is enabled by default and Xtl is opt-in
 (`-DHENPECK_EXTENSIONS_XTL=ON`; requires its normal repository dependencies).
@@ -35,18 +37,22 @@ Quoinstone::TeX SDK and C++20, separate from the portable exporter.
 h=build/henpeck/henpeck
 p=cornerstone/Henpeck
 "$h" check --out /tmp/checked "$p"/Stdlib/Logic.hen "$p"/Stdlib/Arithmetic.hen
-"$h" replay /tmp/checked/identity.fst /tmp/checked/identity.fsp
+"$h" replay --details /tmp/checked/identity.fst /tmp/checked/identity.fsp
 "$h" dependent --out /tmp/constructive "$p"/Stdlib/Dependent.hdt
 "$h" witness /tmp/constructive/natWitness.fsd
 "$h" dependent --out /tmp/indexed "$p"/Stdlib/Indexed.hdt
 "$h" dtt /tmp/indexed/two.fhi
 "$h" generate --out /tmp/generated "$p"/Stdlib/Arithmetic.hlang
 "$h" eval "$p"/Stdlib/Arithmetic.hlang 'Eq(Add(Lit(2),Lit(3)),Lit(5))'
+"$h" canonicalize "$p"/Stdlib/Arithmetic.hlang ' Eq ( Lit(2), Lit(3) ) '
 "$h" tex --out /tmp/proof-doc /tmp/checked/identity.fst /tmp/checked/identity.fsp
 ```
 
 Output directories must not already exist. An I/O error can leave an incomplete
 directory, never a successful checker verdict for a corrupted artifact.
+`replay --details` prints the checked judgment and the declared axioms
+actually used. `replay` and `tex` both accept `--no-classical` and repeatable
+`--allow-axiom NAME` options to select the replay policy.
 
 ### HOL source
 
@@ -70,6 +76,18 @@ witness, assumption, induction, reflexivity, axiom, auto, focused, dpll,
 ground_resolution, equality, linarith, finite, bv_decide, affine_smt,
 solve and smt. `simp` invokes the bounded built-in search/definitional
 conversion, not an unrestricted equational completion package.
+
+Use `exact name with (term, ...);` or `apply name with (term, ...);` to
+specialize leading universal binders of a local hypothesis or previously
+checked theorem. Arguments are checked against the binder types in order.
+`exact` requires the specialized conclusion to match the goal; `apply` can
+also open the leading implication premises as subgoals. For example, in a
+module loaded after `Stdlib/Logic.hen`:
+
+```
+theorem zero_reflexive : Nat(0)=Nat(0)
+proof { exact nat_reflexive with (Nat(0)); }
+```
 
 Supply modules in dependency order. A Workspace is a monotonic shared theory;
 imports validate the named preceding module, not module-local visibility.
@@ -124,6 +142,8 @@ not proof. [Plugins](Plugins/README.md) documents the typed builder,
 finite synthesis API and generator registry. The source language above
 currently requires constructor semantics; inference of a missing
 denotation is available through the C++ synthesis API.
+`henpeck canonicalize` checks an expression's constructor syntax and sorts
+without evaluating denotations, and prints its canonical source.
 
 ## Extending source proof scripts
 
@@ -144,6 +164,18 @@ ChickenML script can use ML functions to construct tactics depending on
 the goal. All these extension paths return proof candidates checked
 against the exact original judgment. SDK filters may transform
 presentation text, but cannot alter theorem identity or admission.
+
+After installing a build with the bundled SML parser, the ChickenML example
+can also run entirely from the install prefix (using the default `bin` and
+`share` directories):
+
+```sh
+prefix="$HOME/.local"
+data="$prefix/share/henpeck"
+"$prefix/bin/henpeck" check --chicken extension "$data"/ChickenML/chickenml.py \
+  "$prefix"/bin/chickenml-sml-parser "$data"/ChickenML/examples/tactics.sml \
+  "$data"/Stdlib/Chicken.hen
+```
 
 ## SDKs
 

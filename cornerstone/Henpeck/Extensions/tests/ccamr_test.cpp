@@ -24,11 +24,22 @@ int main() {
     CHECK(!r.prove("lua.forger", t, goal));
     ccamr_adapter::add_script(r, "lua.none", HENPECK_PLUGIN_PROVER, "return nil");
     CHECK(r.prove("lua.none", t, goal).check.diagnostic.status == fp::Status::Unknown);
+    ccamr_adapter::add_script(r, "lua.table", HENPECK_PLUGIN_PROVER, "return {}");
+    CHECK(r.prove("lua.table", t, goal).check.diagnostic.status == fp::Status::Error);
     ccamr_adapter::add_script(r, "lua.bad-filter", HENPECK_PLUGIN_FILTER, "return lhenpeck.prove('auto')");
     CHECK(!r.filter("lua.bad-filter", {*result.check.theorem, "test"}));
     ccamr_adapter::Options bounded; bounded.max_tactic_calls = 1;
     ccamr_adapter::add_script(r, "lua.calls", HENPECK_PLUGIN_PROVER, "local p=lhenpeck.prove('auto'); return lhenpeck.prove('auto')", bounded);
-    CHECK(!r.prove("lua.calls", t, goal));
+    CHECK(r.prove("lua.calls", t, goal).check.diagnostic.status == fp::Status::ResourceLimit);
+    ccamr_adapter::add_script(r, "lua.protected", HENPECK_PLUGIN_PROVER, R"(
+        local candidate = lhenpeck.prove('auto')
+        pcall(function() lhenpeck.prove('auto') end)
+        return candidate
+    )", bounded);
+    CHECK(r.prove("lua.protected", t, goal).check.diagnostic.status == fp::Status::ResourceLimit);
+    ccamr_adapter::Options few_tokens; few_tokens.vm_limits.tokens = 1;
+    ccamr_adapter::add_script(r, "lua.tokens", HENPECK_PLUGIN_PROVER, "return nil", few_tokens);
+    CHECK(r.prove("lua.tokens", t, goal).check.diagnostic.status == fp::Status::ResourceLimit);
     ccamr_adapter::add_script(r, "lua.denied", HENPECK_PLUGIN_PROVER, "return io.open('/etc/passwd','r')");
     CHECK(!r.prove("lua.denied", t, goal));
     std::cout << "CCAMR executable lhenpeck tests\n";
