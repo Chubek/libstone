@@ -45,7 +45,7 @@ class DependentParser {
         return {};
     }
     static bool reserved(const std::string& n){
-        static const std::set<std::string> names{"Nat","zero","Type","pi","lam","sigma","let","app","pair","fst","snd","succ","rec","Id","refl","J","elim"};
+        static const std::set<std::string> names{"Nat","zero","Type","pi","lam","sigma","let","app","pair","fst","snd","succ","rec","Id","refl","J","elim","cases"};
         return names.count(n)!=0||(n.size()>4&&n.substr(0,4)=="Type"&&n.find_first_not_of("0123456789",4)==std::string::npos);
     }
     void check_fresh(const std::string& n) const{
@@ -54,7 +54,7 @@ class DependentParser {
     dt::Expr expression(std::vector<std::string> locals={},std::size_t depth=1){
         budget_.depth(depth);budget_.tick();
         if(tok_.kind==TokenKind::Number){
-            auto n=number();budget_.depth(n+1);auto term=dt::zero();
+            auto n=number();lp::bounded(n<budget_.limits().depth,"dependent numeral depth limit");budget_.depth(n+1);auto term=dt::zero();
             while(n--){budget_.tick();term=dt::succ(term);}return term;
         }
         auto n=name();
@@ -75,6 +75,34 @@ class DependentParser {
             auto body=expression(locals,depth+1);expect(")");
             if(n=="let")return dt::Expr::make(dt::Kind::Let,{domain,*value,body});
             return dt::Expr::make(n=="pi"?dt::Kind::Pi:n=="lam"?dt::Kind::Lambda:dt::Kind::Sigma,{domain,body});
+        }
+        if(n=="cases"){
+            // Named, exhaustive constructor methods are elaborated into the
+            // existing dependent eliminator. Names, unlike positional elim
+            // arguments, make missing, duplicate and reordered branches explicit.
+            expect("(");auto f=family_id(name());if(!f)fail("unknown case family");expect(",");
+            auto scrutinee=expression(locals,depth+1);expect(",");expect("motives");expect("(");
+            std::vector<std::optional<dt::Expr>> motives(families_.size()),methods(constructors_.size());
+            if(!eat(")")){
+                do{
+                    auto i=family_id(name());if(!i||motives[*i])fail("unknown or duplicate case motive");
+                    expect(":");motives[*i]=expression(locals,depth+1);
+                }while(eat(","));
+                expect(")");
+            }
+            expect(",");expect("branches");expect("(");
+            if(!eat(")")){
+                do{
+                    auto i=constructor_id(name());if(!i||methods[*i])fail("unknown or duplicate constructor branch");
+                    expect(":");methods[*i]=expression(locals,depth+1);
+                }while(eat(","));
+                expect(")");
+            }
+            expect(")");
+            std::vector<dt::Expr> ms,bs;
+            for(const auto& m:motives){if(!m)fail("missing case motive");ms.push_back(*m);}
+            for(const auto& m:methods){if(!m)fail("missing constructor branch");bs.push_back(*m);}
+            return ind::eliminate(*f,ms,bs,std::move(scrutinee));
         }
         if(auto i=terms_.find(n);i!=terms_.end())return i->second; // closed, admitted term
         std::vector<dt::Expr> args;
@@ -154,7 +182,7 @@ public:
                 else if(eat("constructor"))add_constructor();
                 else if(eat("theorem"))theorem();
                 else fail("expected family, constructor or theorem");
-            }catch(const lp::Error& e){throw SourceError(loc,e.what());}
+            }catch(const lp::Error& e){throw SourceError(loc,e.what(),e.status());}
         }
         finish_signature();
         if(tok_.kind!=TokenKind::End)fail("unexpected trailing tokens");

@@ -13,5 +13,14 @@ int main(){
     for(const auto& bad : {"theory Bad:DTT { theorem t:Nat=refl(Nat,0); }","theory Bad:DTT { family V(1); constructor N():V(0); theorem t:V(1)=N(); }","theory Bad:DTT { family V(0); constructor Bad(f:pi(x:V(),Nat)):V(); }","theory Bad:DTT { theorem t:Type0=Type0; }"}){
         bool failed=false;try{DependentParser(bad).parse();}catch(const std::exception&){failed=true;}CHECK(failed);
     }
+    const std::string families="theory V:DTT { family Vec(1); constructor Nil():Vec(0); constructor Cons(n:Nat,h:Nat,t:Vec(n)):Vec(succ(n)); theorem one:Vec(1)=Cons(0,5,Nil()); ";
+    const std::string motive="motives(Vec:lam(n:Nat,lam(v:Vec(n),Nat)))";
+    const std::string method="Cons:lam(n:Nat,lam(h:Nat,lam(t:Vec(n),lam(ih:Nat,succ(ih)))))";
+    auto named=DependentParser(families+"theorem len:Nat=cases(Vec,one,"+motive+",branches("+method+",Nil:0)); theorem eq:Id(Nat,len,1)=refl(Nat,1); }").parse();
+    CHECK(ind::check_serialized(named.artifacts.at("eq")));
+    for(const auto& branches:{std::string("Nil:0"),std::string("Nil:0,Nil:0,")+method,std::string("Nil:0,Unknown:0"),std::string("Nil:0,Cons:0")}){
+        bool failed=false;try{DependentParser(families+"theorem len:Nat=cases(Vec,one,"+motive+",branches("+branches+")); }").parse();}
+        catch(const std::exception&){failed=true;}CHECK(failed);
+    }
     std::cout<<"dependent frontend: FSD1/FHI1, extraction and rejection passed\n";
 }

@@ -45,7 +45,25 @@ search for propositional or arithmetic proofs.
 | --- | --- | --- |
 | HOL/IHOL `cases` on a named local disjunction | IMPLEMENTED | Source/script depth and step limits, context and proof-node limits, kernel replay limits |
 | HOL/IHOL `reflexivity` with definitional equality | IMPLEMENTED | Script conversion and kernel replay budgets |
-| DTT case analysis through this syntax | NOT IMPLEMENTED | Separate parser and proof backend |
+| DTT named dependent case analysis | IMPLEMENTED | Exhaustive constructor methods and FHI1 replay |
 
 Regression suites: `henpeck.session`, `henpeck.frontend`, `henpeck.malformed`,
 `henpeck.chickenml.replay`, `henpeck.chickenml.sml`, `henpeck.chicken_cli`.
+
+## Dependent constructor case analysis
+
+The DTT source frontend supports named, exhaustive dependent cases (including
+structural induction through recursive hypotheses), elaborated to the same
+FHI1 eliminator as `elim`:
+
+    theorem len : Nat =
+      cases(Vec, one,
+        motives(Vec:lam(n:Nat,lam(v:Vec(n),Nat))),
+        branches(Cons:lam(n:Nat,lam(h:Nat,lam(t:Vec(n),lam(ih:Nat,succ(ih))))),
+                 Nil:0));
+
+Declare one motive per family and one method per constructor, in any order.
+Missing, unknown and duplicate names are rejected during elaboration; method
+types, indices, dependent results and recursive hypotheses are checked by the
+FHI1 checker. Mutually recursive signatures use the same named maps. No new
+eliminator or kernel rule is added, and artifacts still replay independently.
