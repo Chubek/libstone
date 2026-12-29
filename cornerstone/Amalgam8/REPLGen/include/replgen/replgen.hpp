@@ -1,5 +1,6 @@
 #pragma once
 #include "terminal.hpp"
+#include "native.hpp"
 #include <fstream>
 namespace replgen {
 inline std::filesystem::path state_path(std::string_view name) {
@@ -18,12 +19,14 @@ inline int run(int argc,char** argv,Factory make,Settings settings={},std::strin
     bool plain=false,check=false,private_mode=false,explicit_db=false;
     std::optional<std::string> eval;
     std::filesystem::path db;
+    std::vector<std::filesystem::path> plugins;
     for(int i=1;i<argc;++i){
         std::string_view arg=argv[i];
-        if(arg=="--help"||arg=="-h"){std::cout<<name<<" [--plain] [--eval SOURCE|--check SOURCE] [--history-db PATH|--no-history]\n";return 0;}
+        if(arg=="--help"||arg=="-h"){std::cout<<name<<" [--plain] [--eval SOURCE|--check SOURCE] [--history-db PATH|--no-history] [--plugin FILE]\n";return 0;}
         if(arg=="--version"){std::cout<<name<<" (REPLGen SDK "<<sdk_version<<")\n";return 0;}
         if(arg=="--plain")plain=true;
         else if(arg=="--no-history")private_mode=true;
+        else if(arg=="--plugin"){if(++i==argc){std::cerr<<"missing plugin path\n";return 2;}plugins.emplace_back(argv[i]);}
         else if(arg=="--eval"||arg=="--check"){
             if(eval||i+1==argc){std::cerr<<"expected one source argument\n";return 2;}check=arg=="--check";eval=argv[++i];
         }else if(arg=="--history-db"){if(++i==argc){std::cerr<<"missing database path\n";return 2;}db=argv[i];explicit_db=true;}
@@ -54,6 +57,7 @@ inline int run(int argc,char** argv,Factory make,Settings settings={},std::strin
         }
         if(private_mode){work->settings.history=false;work->settings.suggestions=false;}
         if(configure)configure(work->registry);
+        for(auto& path:plugins)load_native(work->registry,path);
         if(plain){
             auto& w=*work;
             for(std::string line;;){

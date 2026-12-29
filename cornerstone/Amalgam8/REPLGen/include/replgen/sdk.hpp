@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -76,7 +77,9 @@ class Registry {
     std::vector<Completion> completions_;
 public:
     void directive(std::string name, Directive handler) {
-        if (name.empty() || name.size()>48 || !handler ||
+        static constexpr std::string_view reserved[]={"help","tab","close","split","next","clear","find","follow","history","forget","config","inspect","quit"};
+        if (std::find(std::begin(reserved),std::end(reserved),name)!=std::end(reserved) ||
+            name.empty() || name.size()>48 || !handler ||
             name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos ||
             !directives_.emplace(std::move(name),std::move(handler)).second)
             throw std::invalid_argument("invalid or duplicate directive");
@@ -144,7 +147,7 @@ inline std::vector<Node> ancestors(const Analysis& a,Range r) {
     return out;
 }
 inline std::vector<Candidate> rank(std::string_view source,std::vector<Candidate> in) {
-    std::erase_if(in,[&](auto& c){return !valid_range(source,c.replace)||c.text.size()>max_input||
+    std::erase_if(in,[&](auto& c){return !std::isfinite(c.score)||!valid_range(source,c.replace)||c.text.size()>max_input||
         c.text.find('\0')!=std::string::npos||source.size()-c.replace.size()+c.text.size()>max_input;});
     std::stable_sort(in.begin(),in.end(),[](auto& a,auto& b){return a.score>b.score;});
     std::vector<Candidate> out;

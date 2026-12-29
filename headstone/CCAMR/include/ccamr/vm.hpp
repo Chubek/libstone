@@ -685,6 +685,16 @@ public:
         last_call_ = std::make_unique<GcRoot>(machine_->heap(), std::move(first));
         return last_call_->value();
     }
+    /// Long-lived host sessions get a fresh main-thread instruction budget
+    /// for each explicitly submitted command. Suspended coroutine budgets
+    /// remain unchanged, and the total diagnostic instruction count is retained.
+    Value call_fresh_budget(std::span<const Value> args) const {
+        if (!machine_ || !machine_->frames_.empty() || machine_->active_coroutine_ != nullptr)
+            raise(ErrorKind::invalid_argument, Span{}, "fresh budget requires an idle retained machine");
+        machine_->main_instructions_ = 0;
+        machine_->main_coroutine_.instructions = 0;
+        return call(args);
+    }
     Value call(std::initializer_list<Value> args) const {
         return call(std::span<const Value>(args.begin(), args.size()));
     }

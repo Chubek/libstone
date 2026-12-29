@@ -50,9 +50,10 @@ inline Analysis analyze(std::string_view source){
     }
     a.state=ParseState::complete;return a;
 }
-inline int puts(ClientData cd,Tcl_Interp* ip,int objc,Tcl_Obj* const objv[]){
+inline thread_local const Execution* active=nullptr;
+inline int puts(ClientData,Tcl_Interp* ip,int objc,Tcl_Obj* const objv[]){
     try{
-        auto* ctx=static_cast<const Execution*>(cd);
+        auto* ctx=active;if(!ctx)return TCL_ERROR;
         bool nl=true;int at=1;
         if(objc==3&&std::string_view(Tcl_GetString(objv[1]))=="-nonewline"){nl=false;at=2;}
         if(objc!=at+1){Tcl_SetObjResult(ip,Tcl_NewStringObj("REPL puts ?-nonewline? string",-1));return TCL_ERROR;}
@@ -65,8 +66,9 @@ inline Result eval(Tcl_Interp* ip,std::string_view script,const Execution& ctx){
     if(ctx.cancelled)return {false,"Cancelled"};
     // Only the duration of this call may reference the output sink. Replace
     // puts afterwards so a persisted Tcl state never retains a borrowed pointer.
-    Tcl_CreateObjCommand(ip,"puts",puts,const_cast<Execution*>(&ctx),nullptr);
-    struct Guard{Tcl_Interp* ip;~Guard(){Tcl_DeleteCommand(ip,"puts");}}guard{ip};
+    auto* previous=active;active=&ctx;
+    Tcl_CreateObjCommand(ip,"puts",puts,nullptr,nullptr);
+    struct Guard{const Execution* previous;~Guard(){active=previous;}}guard{previous};
     auto rc=Tcl_EvalEx(ip,script.data(),static_cast<Tcl_Size>(script.size()),0);
     return {rc==TCL_OK,result(ip)};
 }

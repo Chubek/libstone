@@ -1,6 +1,7 @@
 #pragma once
 #include "sdk.hpp"
 #include <ccamr/embed.hpp>
+#include <ccamr/vm.hpp>
 #include <ccamr/parser.hpp>
 #include <set>
 #include <cctype>
@@ -75,14 +76,25 @@ inline Range word(std::string_view s,std::size_t p){
 }
 class LuaLanguage final:public Language {
     ccamr::Engine engine_;
+    ccamr::ExecResult session_;
     std::set<std::string,std::less<>> names_;
     std::string last_;
 public:
-    LuaLanguage(){if(!engine_.is_open()||!engine_.register_function("__ccamr.host.write",lua_detail::write))throw std::runtime_error("cannot initialize CCAMR");}
+    LuaLanguage(){if(!engine_.is_open()||!engine_.register_function("__ccamr.host.write",lua_detail::write))throw std::runtime_error("cannot initialize CCAMR");
+        session_=ccamr::run_retained(*engine_.state(),
+          "local compile,raise=load,error; return function(source) local f,e=compile(source,'=repl','t'); if not f then raise(e) end; return f() end");
+    }
     Analysis analyze(std::string_view s) override{return lua_detail::analyze(s);}
     Result evaluate(std::string_view s,const Execution& ctx) override{
         if(ctx.cancelled)return {false,"Cancelled"};
-        lua_detail::Scope scope(ctx);auto result=lua_detail::result(engine_.eval(s));
+        lua_detail::Scope scope(ctx);
+        Result result;
+        try {
+            ccamr::Value arg{std::string(s)};
+            auto value=session_.call_fresh_budget(std::span<const ccamr::Value>(&arg,1));
+            if(!value.is_nil()&&!ccamr::value_tostring(value,result.text))result.text=value.type();
+            result.ok=true;
+        }catch(const std::exception& e){result={false,e.what()};}
         if(result.ok){last_=result.text;try{for(auto& t:ccamr::lex(s))if(t.kind==ccamr::TokenKind::name&&names_.size()<4096)names_.insert(t.text);}catch(...){}}
         return result;
     }
