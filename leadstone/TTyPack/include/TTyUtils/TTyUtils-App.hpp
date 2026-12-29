@@ -10,6 +10,7 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdlib>
+#include <chrono>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -113,7 +114,7 @@ public:
             guard.input = loop_.watch(options_.input_fd, loop::Readable, [this, &guard](const loop::Event& event) {
                 char bytes[4096];
                 const auto length = ::read(event.fd, bytes, sizeof(bytes));
-                if (length > 0) input_parser_.feed(bytes, static_cast<std::size_t>(length));
+                if (length > 0) feed_input(std::string_view(bytes, static_cast<std::size_t>(length)));
                 else if (length == 0 || (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)) {
                     guard.input.cancel();
                     quit();
@@ -121,6 +122,13 @@ public:
             });
         }
         setup_input();
+        auto escape_timer = loop_.every(std::chrono::milliseconds(25), [this] {
+            if (options_.bracketed_paste && !pasting_ && input_parser_.pending_escape() &&
+                std::chrono::steady_clock::now()-last_input_ >= std::chrono::milliseconds(50)) {
+                input_parser_.reset();
+                dispatch(ttytk::input::Key{27});
+            }
+        });
         colors_ = terminal.colors();
         if (terminal.controls() && options_.negotiate && ::isatty(options_.input_fd)) {
             terminal.write(ttytk::caps::request());
@@ -206,10 +214,40 @@ private:
         struct termios previous_ {};
     };
 
+    // Bracketed paste is an input protocol, not an ordinary VT control:
+    // capture raw content before the terminal automaton sees any embedded LF,
+    // Ctrl-C or ESC. Retain at most 1 MiB and consume the full terminator even
+    // for an oversized payload (never replay overflow as key events).
+    void feed_input(std::string_view bytes) {
+        if (!options_.bracketed_paste) { input_parser_.feed(bytes); return; }
+        last_input_ = std::chrono::steady_clock::now();
+        constexpr std::string_view end="\x1b[201~";
+        for (char byte:bytes) {
+            if (pasting_) {
+                paste_partial_ += byte;
+                while (!end.starts_with(paste_partial_)) {
+                    if (paste_text_.size()<1024*1024) paste_text_ += paste_partial_.front();
+                    else paste_overflow_=true;
+                    paste_partial_.erase(0,1);
+                }
+                if (paste_partial_==end) {
+                    pasting_=false;paste_partial_.clear();
+                    if (!paste_overflow_) dispatch(ttytk::input::Paste{std::move(paste_text_)});
+                    paste_text_.clear();paste_overflow_=false;
+                }
+            } else if (input_parser_.pending_escape() && (byte=='\r'||byte=='\n')) {
+                input_parser_.reset();dispatch(ttytk::input::Key{13,2});
+            } else if (input_parser_.at_ground() && static_cast<unsigned char>(byte)==127) {
+                dispatch_printable(true);dispatch(ttytk::input::Key{127});
+            } else input_parser_.feed(std::string_view(&byte,1));
+        }
+    }
+
     void setup_input() {
         input_parser_.reset();
         input_text_.clear();
         ss3_ = false;
+        pasting_=false;paste_overflow_=false;paste_text_.clear();paste_partial_.clear();
         input_parser_.on_print = [this](const std::string_view bytes) {
             auto text = bytes;
             if (ss3_ && !text.empty()) {
@@ -231,6 +269,9 @@ private:
         };
         input_parser_.on_csi = [this](const std::string_view sequence) {
             dispatch_printable(true);
+            if (options_.bracketed_paste && sequence == "200~") {
+                pasting_=true;paste_overflow_=false;paste_text_.clear();paste_partial_.clear();return;
+            }
             if (sequence == "Z") { dispatch(ttytk::input::Key{U'\t', 1}); return; }
             auto decoded = ttytk::input::decode_seq(std::string("\x1b[") + std::string(sequence));
             if (decoded) dispatch(decoded.value());
@@ -347,6 +388,9 @@ private:
     std::unique_ptr<ui::Widget> root_;
     ttytk::Automaton input_parser_;
     std::string input_text_;
+    std::string paste_text_,paste_partial_;
+    std::chrono::steady_clock::time_point last_input_{};
+    bool pasting_{},paste_overflow_{};
     ui::Rect previous_bounds_{};
     unsigned colors_{16};
     bool full_redraw_{true};

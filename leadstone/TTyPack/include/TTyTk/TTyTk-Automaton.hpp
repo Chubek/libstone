@@ -45,6 +45,10 @@ public:
         utf8_remaining_ = 0;
     }
 
+    /** @brief Keyboard consumers can distinguish a lone ESC from an unfinished CSI. */
+    [[nodiscard]] inline bool pending_escape() const noexcept { return state_ == State::escape; }
+    [[nodiscard]] inline bool at_ground() const noexcept { return state_ == State::ground; }
+
     /** @brief Consume bytes, retaining any unfinished sequence across feeds. */
     inline void feed(const std::string_view bytes) {
         for (const unsigned char byte : bytes) feed_byte(byte);
