@@ -1,0 +1,10 @@
+language Arithmetic {
+    root formula;
+    sort expr : Int;
+    sort formula : Bool;
+    constructor Lit(x:Int) : expr = x;
+    constructor Add(x:expr,y:expr) : expr = x+y;
+    constructor Eq(x:expr,y:expr) : formula = x=y;
+    law literal_exact : forall x:Int, eval_Lit(x)=x
+    proof { auto; }
+}
