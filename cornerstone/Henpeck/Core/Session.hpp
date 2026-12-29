@@ -1,5 +1,6 @@
 #pragma once
 #include <libproof/LibProof.hpp>
+#include "../Solvers/Engine.hpp"
 #include <map>
 #include <string>
 #include <vector>
@@ -34,13 +35,22 @@ public:
         tactics_.emplace("bv_decide", lp::bv_decide());
         tactics_.emplace("linarith", lp::linarith());
         tactics_.emplace("simp", lp::auto_tactic());
-        tactics_.emplace("smt", [](const lp::Theory& t,const lp::Judgment& j,const lp::Policy& p,lp::Limits l)->std::optional<lp::Certificate>{
-            for(const auto& tactic : {lp::auto_tactic(),lp::linarith(),lp::bv_decide(),lp::finite_tactic()}) {
-                try { if(auto c=lp::run_tactic(tactic,t,j,p,l)) return c; }
-                catch(const lp::Error&) { /* unsupported or exhausted producer, never an admission */ }
-            }
-            return {};
-        });
+        tactics_.emplace("focused",solvers::focused());
+        tactics_.emplace("dpll",solvers::dpll());
+        tactics_.emplace("ground_resolution",solvers::ground_resolution());
+        tactics_.emplace("equality",solvers::equality());
+        tactics_.emplace("affine_smt",solvers::affine_smt());
+        lp::Tactic portfolio=[](const lp::Theory& t,const lp::Judgment& j,const lp::Policy& p,lp::Limits l)->std::optional<lp::Certificate>{
+            auto result=solvers::Engine::standard().solve(t,j,p,l);
+            return result.certificate;
+        };
+        tactics_.emplace("solve",portfolio);
+        tactics_.emplace("smt",std::move(portfolio));
+    }
+    explicit Session(lp::Theory theory,lp::Policy policy={},lp::Limits limits={})
+        : Session(theory.logic(),std::move(policy),limits) {
+        (void)theory.identity(limits);
+        theory_=std::move(theory);
     }
     const lp::Theory& theory() const noexcept { return theory_; }
     const lp::Policy& policy() const noexcept { return policy_; }
