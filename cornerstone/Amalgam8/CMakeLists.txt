@@ -59,3 +59,8 @@ if(AMALGAM8_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
 endif()
+
+# REPLGen runtime has consumer-side TTyPack and ZethaDB dependencies.
+install(FILES REPLGen/Plugin.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/amalgam8/REPLGen)
+install(DIRECTORY REPLGen/include/replgen DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(DIRECTORY REPLGen/examples/ DESTINATION ${CMAKE_INSTALL_DATADIR}/amalgam8/replgen/examples)

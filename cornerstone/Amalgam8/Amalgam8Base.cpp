@@ -1,3 +1,4 @@
+#include "REPLGen/Plugin.hpp"
 #include "Amalgam8Base.hpp"
 #include "Amalgamate.hpp"
 #include "Publication.hpp"
@@ -89,6 +90,7 @@ int main(int argc, char** argv) {
         return 2;
     };
     Options options;
+    am8::replgen_plugin::register_plugin(options.native);
     bool selected_mode = false, deps = false, emit_amir = false, positional = false;
     fs::path input;
     for (int i = 1; i < argc; ++i) {
