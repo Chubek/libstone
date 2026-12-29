@@ -241,3 +241,11 @@ an implementation of fixed-width C arithmetic. The legacy SDK renderer
 remains available as a syntax adapter; passing native C-oriented AMIR to it
 does not establish equivalence to the original C program. See the [SDK
 README](SDK/README.md) for the subset and its contract.
+
+## REPLGen
+
+[REPLGen](REPLGen/README.md) is a native-form plugin and consumer-side
+C++20 framework for parser-aware, interactive shells. It generates launchers
+with the real Amalgam8 compiler and provides TTyPack terminal interaction,
+ZethaDB suggestions, independent interpreter tabs/panes, and C++/C11/CCAMR/Xtl
+extension points. Enable it with `(native replgen)` in a module.
