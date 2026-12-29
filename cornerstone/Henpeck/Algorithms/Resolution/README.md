@@ -80,3 +80,22 @@ c++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -I firestone \
   cornerstone/Henpeck/Algorithms/Resolution/test.cpp -o /tmp/resolution
 /tmp/resolution
 ```
+
+## Checked clausification and closed goals
+
+The HOL tactic accepts a leading universal prefix followed by an arbitrary
+supported propositional matrix, including conjunction, disjunction,
+implication, negation, truth/falsehood and Boolean equality. CNF distribution,
+literal sorting, tautology elimination and alpha renaming are bounded.
+Every proposed canonical clause is derived from the exact source assumption
+via typed universal elimination, checked RUP entailment and universal
+introduction before it participates in superposition. The refutation is
+then transported back to the original assumption context.
+
+A closed quantifier-free target can also be proved by refuting its negation
+and independently replaying double-negation elimination under classical
+policy. The tactic deliberately rejects existential Skolemization and
+arbitrary free-variable contexts rather than accidentally treating locally
+fixed terms as universally quantified. General prenex transformation and
+ordered superposition completeness remain separate research/engineering
+obligations.
