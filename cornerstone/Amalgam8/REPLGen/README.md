@@ -165,3 +165,7 @@ adapter exports parsed command/word spans, not speculative syntax inside braced
 data. Full language debuggers, asynchronous Xtl execution, remote session
 sharing, process isolation, complete vi/Emacs parity and fuzzy learning models
 are not claimed.
+
+`make check-sanitize` exercises the core editor, viewport, output stream and
+ZethaDB journal using ASan/UBSan (the fixture does not instantiate the optional
+language runtimes).
