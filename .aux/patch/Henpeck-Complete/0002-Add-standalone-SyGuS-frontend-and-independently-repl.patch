@@ -1,0 +1,689 @@
+From 13ec9cbda7cedf35bb36e07370907420f888dbc7 Mon Sep 17 00:00:00 2001
+From: Henpeck Development <henpeck@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:29:11 +0200
+Subject: [PATCH 02/12] Add standalone SyGuS frontend and independently
+ replayed exhaustive search evidence
+
+---
+ cornerstone/Henpeck/Algorithms/Algorithms.hpp |   2 +
+ .../Algorithms/Synthesis/Exhaustive.hpp       | 132 ++++++++++
+ .../Henpeck/Algorithms/Synthesis/README.md    |  33 ++-
+ .../Henpeck/Algorithms/Synthesis/Sygus.hpp    | 232 ++++++++++++++++++
+ cornerstone/Henpeck/CLI/Main.cpp              |  11 +-
+ cornerstone/Henpeck/CLI/Synthesis.cpp         |  38 +++
+ cornerstone/Henpeck/CLI/Synthesis.hpp         |   6 +
+ cornerstone/Henpeck/CMakeLists.txt            |   5 +-
+ cornerstone/Henpeck/Stdlib/Synthesis.sl       |   7 +
+ cornerstone/Henpeck/Tests/sygus.cpp           |  36 +++
+ .../Henpeck/Tests/synthesis_exhaustive.cpp    |  37 +++
+ 11 files changed, 533 insertions(+), 6 deletions(-)
+ create mode 100644 cornerstone/Henpeck/Algorithms/Synthesis/Exhaustive.hpp
+ create mode 100644 cornerstone/Henpeck/Algorithms/Synthesis/Sygus.hpp
+ create mode 100644 cornerstone/Henpeck/CLI/Synthesis.cpp
+ create mode 100644 cornerstone/Henpeck/CLI/Synthesis.hpp
+ create mode 100644 cornerstone/Henpeck/Stdlib/Synthesis.sl
+ create mode 100644 cornerstone/Henpeck/Tests/sygus.cpp
+ create mode 100644 cornerstone/Henpeck/Tests/synthesis_exhaustive.cpp
+
+diff --git a/cornerstone/Henpeck/Algorithms/Algorithms.hpp b/cornerstone/Henpeck/Algorithms/Algorithms.hpp
+index 439e116..4f6359d 100644
+--- a/cornerstone/Henpeck/Algorithms/Algorithms.hpp
++++ b/cornerstone/Henpeck/Algorithms/Algorithms.hpp
+@@ -17,6 +17,8 @@
+ #include "ModelChecking/TemporalWire.hpp"
+ #include "SymbolicExecution/SymbolicExecution.hpp"
+ #include "Synthesis/Synthesis.hpp"
++#include "Synthesis/Exhaustive.hpp"
+ #include "Synthesis/GrammarText.hpp"
++#include "Synthesis/Sygus.hpp"
+ #include "Synthesis/DSLGen.hpp"
+ #include "Tactics.hpp"
+diff --git a/cornerstone/Henpeck/Algorithms/Synthesis/Exhaustive.hpp b/cornerstone/Henpeck/Algorithms/Synthesis/Exhaustive.hpp
+new file mode 100644
+index 0000000..146ebaf
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/Synthesis/Exhaustive.hpp
+@@ -0,0 +1,132 @@
++#pragma once
++#include "Synthesis.hpp"
++namespace henpeck::algorithms::synthesis {
++// Independent exhaustive grammar frontier, used for evidence checking, not
++// the CEGIS search. A height bound is part of the certified proposition.
++struct Frontier {std::set<p::Term> candidates;bool grammar_finite=false;};
++inline Frontier exhaustive_frontier(const CheckedGrammar& grammar,std::size_t height,p::Budget& b){
++    p::bounded(height<=std::min<std::size_t>(32,b.limits().depth),"frontier height limit");
++    const auto& nts=grammar.query().grammar.nonterminals;
++    std::vector<std::set<p::Term>> prior(nts.size());
++    std::size_t bytes=0,cells=0;
++    for(std::size_t h=1;h<=height;++h){
++        std::vector<std::set<p::Term>> next(nts.size());
++        bytes=0;cells=0;
++        auto insert=[&](std::size_t i,const p::Term& x){
++            b.tick();
++            if(next[i].count(x))return false;
++            p::bounded(cells<b.limits().nodes&&x.key().size()<=b.limits().bytes-bytes,"frontier storage limit");
++            ++cells;bytes+=x.key().size();next[i].insert(x);return true;
++        };
++        for(std::size_t i=0;i<nts.size();++i)for(const auto& r:nts[i].productions){
++            b.tick();
++            if(r.terminal){insert(i,*r.terminal);continue;}
++            if(!r.op)continue;
++            const auto& a=prior[grammar.id(r.children[0])];
++            if(r.children.size()==1){for(const auto& x:a)insert(i,p::Term::apply(*r.op,{x}));}
++            else for(const auto& x:a)for(const auto& y:prior[grammar.id(r.children[1])])
++                insert(i,p::Term::apply(*r.op,{x,y}));
++        }
++        // References bind no syntax: compute their whole least closure.
++        bool changed=true;
++        while(changed){
++            changed=false;
++            for(std::size_t i=0;i<nts.size();++i)for(const auto& r:nts[i].productions){
++                b.tick();if(r.op||r.terminal)continue;
++                auto j=grammar.id(r.children[0]);if(i==j)continue;
++                for(const auto& x:next[j])changed|=insert(i,x);
++            }
++        }
++        if(next==prior)return {std::move(next[grammar.start()]),true};
++        prior=std::move(next);
++    }
++    return {std::move(prior[grammar.start()]),false};
++}
++enum class ExhaustiveVerdict {Unknown,NoSolutionWithinHeight,MinimumHeight};
++struct ExhaustiveEvidence {
++    ExhaustiveVerdict verdict=ExhaustiveVerdict::Unknown;
++    std::size_t height=0;
++    bool entire_grammar=false; // only if all nonterminals reached a fixed point
++    std::map<p::Term,p::Values> refutations;
++    std::optional<p::Term> candidate;
++    std::optional<p::Certificate> proof;
++};
++struct ExhaustiveResult {
++    p::Diagnostic diagnostic{p::Status::Unknown,"no exhaustive certificate",{}};
++    ExhaustiveEvidence evidence;
++};
++inline p::Diagnostic check_exhaustive(const p::Theory& t,const Query& query,const ExhaustiveEvidence& e,
++                                      const p::Policy& policy={},p::Limits limits={}){
++    try{
++        p::require(t.logic()==p::Logic::ClassicalHOL&&t.axioms().empty(),"model evidence requires axiom-free classical HOL");
++        p::require(e.height>0,"invalid exhaustive height");
++        p::Budget b(limits);CheckedGrammar grammar(query,t,b);
++        const bool optimal=e.verdict==ExhaustiveVerdict::MinimumHeight;
++        p::require(optimal||e.verdict==ExhaustiveVerdict::NoSolutionWithinHeight,"missing exhaustive verdict");
++        const auto bound=e.height-(optimal?1:0);
++        auto frontier=exhaustive_frontier(grammar,bound,b);
++        p::require(e.entire_grammar==(!optimal&&frontier.grammar_finite),"invalid unbounded exhaustion claim");
++        p::require(e.refutations.size()==frontier.candidates.size(),"incomplete or extraneous refutation table");
++        for(const auto& candidate:frontier.candidates){
++            b.tick();auto it=e.refutations.find(candidate);
++            p::require(it!=e.refutations.end(),"missing candidate refutation");
++            auto goal=grammar.goal(candidate,b);
++            p::require(valid_values(query.inputs,it->second,b)&&refutes(normalized(t,goal,b),it->second,b),"invalid candidate counterexample");
++        }
++        if(optimal){
++            p::require(e.candidate&&e.proof&&e.candidate->depth()==e.height,"missing or wrong-height optimum");
++            p::require(e.proof->claim==grammar.goal(*e.candidate,b),"wrong synthesis proof claim");
++            auto local=limits;local.steps-=b.used();
++            auto checked=p::Kernel().check(t,*e.proof,policy,local);
++            if(!checked)return checked.diagnostic;
++            return {p::Status::Checked,"candidate proven; every strictly shallower term refuted",{}};
++        }
++        p::require(!e.candidate&&!e.proof,"mixed exhaustion evidence");
++        return {p::Status::Checked,e.entire_grammar?"entire finite grammar refuted":"all terms within height bound refuted",{}};
++    }catch(const p::Error& err){return {err.status(),err.what(),{}};}
++    catch(const std::bad_alloc&){return {p::Status::ResourceLimit,"allocation failure",{}};}
++}
++// Certify a CEGIS candidate's minimal height, or refute every term at a
++// requested bound. Witnesses may come from finite evaluation or a supplied
++// exact sample bank. Failure to refute even one term is Unknown.
++inline ExhaustiveResult certify_exhaustive(const p::Theory& t,const Query& query,std::size_t height,
++        const std::optional<p::Term>& candidate={},const std::optional<p::Certificate>& proof={},
++        const std::vector<p::Values>& samples={},const p::Policy& policy={},p::Limits limits={}){
++    ExhaustiveResult result;
++    try{
++        p::require(t.logic()==p::Logic::ClassicalHOL&&t.axioms().empty(),"model evidence requires axiom-free classical HOL");
++        p::require(height>0&&bool(candidate)==bool(proof),"incomplete optimum input");
++        p::Budget b(limits);CheckedGrammar grammar(query,t,b);
++        auto frontier=exhaustive_frontier(grammar,height-(candidate?1:0),b);
++        ExhaustiveEvidence e;e.height=height;e.candidate=candidate;e.proof=proof;
++        e.verdict=candidate?ExhaustiveVerdict::MinimumHeight:ExhaustiveVerdict::NoSolutionWithinHeight;
++        e.entire_grammar=!candidate&&frontier.grammar_finite;
++        p::bounded(samples.size()<=limits.assignments,"sample bank limit");
++        for(const auto& c:frontier.candidates){
++            const auto goal=grammar.goal(c,b);
++            const auto normal=normalized(t,goal,b);
++            std::optional<p::Values> witness;
++            for(const auto& values:samples){
++                b.tick();
++                if(valid_values(query.inputs,values,b)&&refutes(normal,values,b)){witness=values;break;}
++            }
++            if(!witness){
++                try{
++                    auto finite=p::finite_decide(t,goal,b);
++                    if(finite.status==p::Status::Counterexample){
++                        for(const auto& v:query.inputs)finite.witness.emplace(v,p::Integer(0));
++                        if(valid_values(query.inputs,finite.witness,b)&&refutes(normal,finite.witness,b))witness=std::move(finite.witness);
++                    }
++                }catch(const p::Error& err){if(err.status()!=p::Status::Unknown)throw;}
++            }
++            if(!witness)return result;
++            e.refutations.emplace(c,std::move(*witness));
++        }
++        auto local=limits;local.steps-=b.used();
++        result.diagnostic=check_exhaustive(t,query,e,policy,local);
++        if(result.diagnostic.status==p::Status::Checked)result.evidence=std::move(e);
++    }catch(const p::Error& err){result.diagnostic={err.status(),err.what(),{}};}
++    catch(const std::bad_alloc&){result.diagnostic={p::Status::ResourceLimit,"allocation failure",{}};}
++    return result;
++}
++}
+diff --git a/cornerstone/Henpeck/Algorithms/Synthesis/README.md b/cornerstone/Henpeck/Algorithms/Synthesis/README.md
+index b890a3c..e112cbe 100644
+--- a/cornerstone/Henpeck/Algorithms/Synthesis/README.md
++++ b/cornerstone/Henpeck/Algorithms/Synthesis/README.md
+@@ -136,8 +136,8 @@ in axiom-free classical HOL.
+ | Typed grammar, cyclic references and bounded height enumeration | IMPLEMENTED |
+ | Exact scalar counterexample checks and FSP1 replay | IMPLEMENTED |
+ | DSLGen materialization | IMPLEMENTED for the existing DSLGen fragment |
+-| SyGuS source support | PARTIAL: grouped grammar excerpts |
+-| Completeness, infeasibility and optimality certificates | NOT IMPLEMENTED |
++| Standalone single-function SyGuS command profile | IMPLEMENTED |
++| Height-bounded infeasibility and minimum-height certificates; finite-grammar exhaustion | IMPLEMENTED |
+ 
+ The regression suite covers reference cycles, the exact-height frontier and
+ its budgets, scalar literal forms, rejected models and callback statuses,
+@@ -151,3 +151,32 @@ cmake -S cornerstone/Henpeck -B "$build" -DCMAKE_BUILD_TYPE=Debug
+ cmake --build "$build" --target hp_algorithm_synthesis --parallel 2
+ ctest --test-dir "$build" -R '^henpeck\.algorithm\.synthesis$' --output-on-failure
+ ```
++
++## Complete bounded search evidence and command input
++
++`Exhaustive.hpp` independently enumerates the height-bounded term universe
++with reference closure. `certify_exhaustive` produces either a refutation
++table for every member within the height bound or a checked candidate together
++with counterexamples for **every** strictly shallower term.
++`check_exhaustive` reconstructs the full frontier, checks each witness
++against the exact original specification and replays the optimum certificate.
++If all nonterminals reach a genuine grammar fixed point, it can establish
++infeasibility of the entire finite grammar; otherwise exhaustion is explicitly
++height-bounded. Missing witnesses and arbitrary infinite search remain Unknown.
++No sample alone proves a candidate.
++
++`Sygus.hpp` reads standalone single-function SyGuS command files, including
++SyGuS 2 grammar predeclarations and legacy grouped grammars, declared variables,
++multiple constraints, Boolean `ite` in constraints, and typed Bool/Int/BV
++operators. `assume` is a Henpeck extension for explicit input preconditions.
++It maps formal parameters to distinct declared variables in the function call
++tuple, including renamed variables. Every call must use that same tuple;
++compound arguments, differing tuples, multiple synth-fun declarations,
++general nested grammar templates and other SMT-LIB sorts or commands are
++explicitly rejected. This is a standalone executable profile, not an
++implementation of all SyGuS features.
++
++    henpeck synth --height 3 --out checked-sum Stdlib/Synthesis.sl
++
++The candidate judgment and certificate replay in classical HOL. An optimality
++message reports minimum expression height, not minimum machine cost.
+diff --git a/cornerstone/Henpeck/Algorithms/Synthesis/Sygus.hpp b/cornerstone/Henpeck/Algorithms/Synthesis/Sygus.hpp
+new file mode 100644
+index 0000000..50361f1
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/Synthesis/Sygus.hpp
+@@ -0,0 +1,232 @@
++#pragma once
++#include "GrammarText.hpp"
++namespace henpeck::algorithms::synthesis {
++// Standalone single-function SyGuS command frontend, using the existing
++// typed grammar/profile rather than an untyped string substitution.
++namespace sygus_detail {
++struct Sexp {
++    std::string atom;
++    std::vector<Sexp> list;
++    std::size_t begin=0,end=0;
++    bool compound=false;
++};
++class Reader{
++    std::string_view text_;
++    p::Budget& b_;
++    std::size_t pos_=0,nodes_=0;
++public:
++    Reader(std::string_view text,p::Budget& b):text_(text),b_(b){p::bounded(text.size()<=b.limits().bytes,"SyGuS source limit");}
++    void white(){
++        while(pos_<text_.size()){
++            b_.tick();auto c=text_[pos_];
++            if(c==';'){while(pos_<text_.size()&&text_[pos_]!='\n'){b_.tick();++pos_;}}
++            else if(c==' '||c=='\t'||c=='\n'||c=='\r')++pos_;
++            else break;
++        }
++    }
++    bool done(){white();return pos_==text_.size();}
++    Sexp read(std::size_t depth=1){
++        white();b_.depth(depth);b_.tick();p::bounded(nodes_++<b_.limits().nodes,"SyGuS node limit");
++        p::require(pos_<text_.size(),"truncated SyGuS input");
++        Sexp x;x.begin=pos_;
++        if(text_[pos_]=='('){
++            x.compound=true;++pos_;
++            while(true){white();p::require(pos_<text_.size(),"unterminated SyGuS list");if(text_[pos_]==')'){++pos_;break;}x.list.push_back(read(depth+1));}
++        }else{
++            while(pos_<text_.size()){
++                const auto c=text_[pos_];
++                if(c=='('||c==')'||c==';'||c==' '||c=='\t'||c=='\r'||c=='\n')break;
++                p::require(c>=33&&c<=126&&c!='"'&&c!='|',"unsupported SyGuS token");
++                b_.tick();++pos_;
++            }
++            p::require(pos_>x.begin&&pos_-x.begin<=4096,"invalid SyGuS atom");x.atom=std::string(text_.substr(x.begin,pos_-x.begin));
++        }
++        x.end=pos_;return x;
++    }
++};
++inline const std::string& atom(const Sexp& x){p::require(!x.compound,"expected SyGuS atom");return x.atom;}
++inline const std::vector<Sexp>& list(const Sexp& x){p::require(x.compound,"expected SyGuS list");return x.list;}
++inline bool digits(const std::string& x){return !x.empty()&&std::all_of(x.begin(),x.end(),[](char c){return c>='0'&&c<='9';});}
++inline std::size_t width(const Sexp& x,p::Budget& b){
++    auto s=atom(x);p::require(digits(s)&&s.size()<=4,"invalid BitVec width");
++    auto n=std::stoul(s);p::require(n>0&&n<=4096,"invalid BitVec width");p::bounded(n<=b.limits().bits,"BitVec width budget");return n;
++}
++inline void symbol(const std::string& n){
++    p::check_name(n);
++    static const std::set<std::string> reserved{"true","false","Bool","Int","_","and","or","not","ite","bvnot","bvand","bvor","bvxor","bvadd","bvsub","bvmul","bvneg","bvshl","bvlshr","bvult","bvule","-","$sygus_result"};
++    p::require(!reserved.count(n)&&!digits(n),"reserved SyGuS symbol");
++}
++inline p::Type type(const Sexp& x,p::Budget& b){
++    if(x.compound){
++        auto& a=list(x);p::require(a.size()==3&&atom(a[0])=="_"&&atom(a[1])=="BitVec","unsupported indexed sort");
++        return p::Type::bits(width(a[2],b));
++    }
++    auto name=atom(x);
++    if(name=="Int")return p::Type::integer();
++    if(name=="Bool")return p::Type::boolean();
++    throw p::Error("unsupported SyGuS sort");
++}
++inline p::Term numeral(const std::string& s,p::Budget& b){
++    p::bounded(s.size()<=1235,"SyGuS numeral budget");
++    p::require(digits(s)&&(s.size()==1||s[0]!='0'),"invalid SyGuS numeral");
++    return p::Term::number(p::checked_integer(p::Integer(s),b));
++}
++class Elaborator {
++    p::Budget& b_;
++    std::map<std::string,p::Term> vars_;
++    std::string function_;
++    std::vector<p::Term> formals_,actuals_;
++    p::Term result_;
++    bool called_=false;
++public:
++    Elaborator(p::Budget& b,const std::vector<p::Term>& vars,std::string name,
++               std::vector<p::Term> params,p::Term result)
++       :b_(b),function_(std::move(name)),formals_(std::move(params)),result_(std::move(result)){
++        for(const auto& v:vars)vars_.emplace(v.symbol(),v);
++    }
++    const auto& actuals()const{return actuals_;}
++    bool called()const{return called_;}
++    p::Term call(const std::vector<Sexp>& args){
++        p::require(args.size()==formals_.size(),"synth-fun call arity mismatch");
++        std::vector<p::Term> actual;
++        std::set<p::Term> seen;
++        for(std::size_t i=0;i<args.size();++i){
++            auto v=vars_.find(atom(args[i]));
++            p::require(v!=vars_.end()&&v->second.type()==formals_[i].type()&&seen.insert(v->second).second,
++                       "synth-fun call must use distinct declared variables of matching sort");
++            actual.push_back(v->second);
++        }
++        if(called_)p::require(actual==actuals_,"different call tuples require general functional synthesis");
++        else{actuals_=std::move(actual);called_=true;}
++        return result_;
++    }
++    p::Term term(const Sexp& e,std::size_t depth=1){
++        b_.tick();b_.depth(depth);
++        if(!e.compound){
++            auto n=atom(e);
++            auto it=vars_.find(n);if(it!=vars_.end())return it->second;
++            if(n==function_&&formals_.empty())return call({});
++            if(n=="true"||n=="false")return p::Term::truth(n=="true");
++            if(digits(n))return numeral(n,b_);
++            if(n.size()>2&&(n.substr(0,2)=="#b"||n.substr(0,2)=="#x")){
++                const auto radix=n[1]=='b'?1u:4u;
++                const auto w=(n.size()-2)*radix;
++                p::bounded(w<=4096&&w<=b_.limits().bits,"bitvector literal width");
++                p::Integer v(0);
++                for(auto c:n.substr(2)){
++                    b_.tick();auto d=std::string("0123456789abcdef").find(c);
++                    if(c>='A'&&c<='F')d=static_cast<std::size_t>(c-'A'+10);
++                    p::require(d<(1u<<radix),"invalid bitvector digit");
++                    v=(v<<radix)+p::Integer(static_cast<std::int64_t>(d));
++                }
++                return p::Term::number(v,p::Type::bits(w));
++            }
++            throw p::Error("unknown SyGuS symbol: "+n);
++        }
++        const auto& xs=list(e);p::require(!xs.empty(),"empty SyGuS term");
++        const auto op=atom(xs[0]);
++        if(op==function_)return call(std::vector<Sexp>(xs.begin()+1,xs.end()));
++        if(op=="_"){
++            p::require(xs.size()==3,"invalid indexed literal");auto n=atom(xs[1]);
++            p::require(n.substr(0,2)=="bv"&&digits(n.substr(2)),"unsupported indexed literal");
++            auto w=width(xs[2],b_);
++            p::bounded(n.size()<=1237,"bitvector literal digit budget");
++            return p::Term::number(p::Integer(n.substr(2)),p::Type::bits(w));
++        }
++        std::vector<p::Term> args;
++        for(std::size_t i=1;i<xs.size();++i)args.push_back(term(xs[i],depth+1));
++        if(op=="-"){
++            p::require(!args.empty()&&args.size()<=2&&args[0].type()==p::Type::integer(),"invalid integer minus");
++            const auto kind=args.size()==1?p::Op::Neg:p::Op::Sub;
++            return p::Term::apply(kind,std::move(args));
++        }
++        if(op=="ite"&&args.size()==3){
++            p::require(args[0].type()==p::Type::boolean()&&args[1].type()==p::Type::boolean()&&args[2].type()==p::Type::boolean(),"only Boolean ite is supported");
++            return p::disjunction(p::conjunction(args[0],args[1]),p::conjunction(p::negate(args[0]),args[2]));
++        }
++        static const std::map<std::string,p::Op> ops{{"+",p::Op::Add},{"*",p::Op::Mul},{"not",p::Op::Not},
++            {"and",p::Op::And},{"or",p::Op::Or},{"=>",p::Op::Imp},{"=",p::Op::Equal},{"<",p::Op::Lt},{"<=",p::Op::Le},
++            {"bvnot",p::Op::BvNot},{"bvand",p::Op::BvAnd},{"bvor",p::Op::BvOr},{"bvxor",p::Op::BvXor},{"bvadd",p::Op::Add},
++            {"bvsub",p::Op::Sub},{"bvmul",p::Op::Mul},{"bvneg",p::Op::Neg},{"bvshl",p::Op::BvShl},{"bvlshr",p::Op::BvLShr},
++            {"bvult",p::Op::BvUlt},{"bvule",p::Op::BvUle}};
++        auto it=ops.find(op);p::require(it!=ops.end()&&!args.empty(),"unsupported SyGuS operator");
++        const bool bv=op.substr(0,2)=="bv";
++        if(bv||op=="+"||op=="*"||op=="<"||op=="<="){
++            for(const auto& a:args)p::require(a.type().kind()==(bv?p::Sort::BitVector:p::Sort::Int),"operator family sort mismatch");
++        }
++        if(op=="and"||op=="or"||op=="+"||op=="*"){
++            p::require(args.size()>=2,"operator requires at least two operands");
++            auto out=args.front();for(std::size_t i=1;i<args.size();++i)out=p::binary(it->second,out,args[i]);
++            return out;
++        }
++        return p::Term::apply(it->second,std::move(args));
++    }
++};
++}
++struct SygusProblem {std::string function;Query query;};
++inline SygusProblem parse_sygus(std::string_view source,p::Limits limits={}){
++    using namespace sygus_detail;
++    p::Budget b(limits);Reader reader(source,b);
++    std::string function;std::vector<p::Term> formals,vars;
++    std::optional<p::Type> output;std::optional<Sexp> grammar_source,declared_nts;
++    std::vector<Sexp> constraints,assumptions;
++    bool checked=false,logic=false;
++    std::set<std::string> names;
++    while(!reader.done()){
++        auto root=reader.read();const auto& xs=list(root);
++        p::require(!checked&&!xs.empty(),"trailing command after check-synth");
++        auto cmd=atom(xs[0]);
++        if(cmd=="set-logic"){p::require(!logic&&xs.size()==2&&(atom(xs[1])=="ALL"||atom(xs[1])=="LIA"||atom(xs[1])=="NIA"||atom(xs[1])=="BV"),"unsupported or repeated logic");logic=true;}
++        else if(cmd=="synth-fun"){
++            p::require(!output&&(xs.size()==5||xs.size()==6),"expected one synth-fun with explicit grammar");
++            function=atom(xs[1]);symbol(function);
++            p::require(names.insert(function).second,"duplicate function name");
++            std::set<std::string> local;
++            for(const auto& formal:list(xs[2])){
++                const auto& f=list(formal);p::require(f.size()==2,"invalid formal declaration");
++                auto name=atom(f[0]);symbol(name);
++                p::require(local.insert(name).second&&name!=function,"duplicate or reserved formal");
++                formals.push_back(p::Term::free(name,type(f[1],b)));
++            }
++            output=type(xs[3],b);
++            if(xs.size()==6)declared_nts=xs[4];
++            grammar_source=xs.back();
++        }else if(cmd=="declare-var"){
++            p::require(xs.size()==3,"invalid declare-var");auto name=atom(xs[1]);symbol(name);
++            p::require(names.insert(name).second,"duplicate variable");vars.push_back(p::Term::free(name,type(xs[2],b)));
++        }else if(cmd=="constraint"||cmd=="assume"){
++            p::require(xs.size()==2,"invalid constraint");(cmd=="constraint"?constraints:assumptions).push_back(xs[1]);
++        }else if(cmd=="check-synth"){p::require(xs.size()==1,"invalid check-synth");checked=true;}
++        else throw p::Error("unsupported SyGuS command: "+cmd);
++    }
++    p::require(checked&&output&&grammar_source&&!constraints.empty(),"incomplete SyGuS program");
++    p::bounded(formals.size()<=64&&vars.size()<=64,"SyGuS variable limit");
++    auto result=p::Term::free("$sygus_result",*output);
++    p::require(!names.count(result.symbol()),"reserved SyGuS result name");
++    Elaborator elaborator(b,vars,function,formals,result);
++    p::Judgment judgment{{},p::Term::truth(true)};
++    for(const auto& x:constraints){
++        auto t=elaborator.term(x);judgment.conclusion=p::conjunction(judgment.conclusion,t);
++    }
++    p::require(elaborator.called(),"constraint does not call synthesized function");
++    for(const auto& x:assumptions)judgment.assumptions.insert(elaborator.term(x));
++    auto grammar=parse_grammar(source.substr(grammar_source->begin,grammar_source->end-grammar_source->begin),formals,limits);
++    if(declared_nts){
++        const auto& ds=list(*declared_nts);
++        p::require(ds.size()==grammar.nonterminals.size(),"SyGuS grammar predeclaration count");
++        for(std::size_t i=0;i<ds.size();++i){
++            const auto& d=list(ds[i]);p::require(d.size()==2&&atom(d[0])==grammar.nonterminals[i].name&&type(d[1],b)==grammar.nonterminals[i].type,"grammar predeclaration mismatch");
++        }
++    }
++    for(const auto& nt:grammar.nonterminals){
++        symbol(nt.name);for(const auto& formal:formals)p::require(nt.name!=formal.symbol(),"grammar nonterminal shadows formal");
++    }
++    std::map<p::Term,p::Term> substitutions;
++    for(std::size_t i=0;i<formals.size();++i)substitutions.emplace(formals[i],elaborator.actuals()[i]);
++    for(auto& nt:grammar.nonterminals)for(auto& rule:nt.productions)
++        if(rule.terminal)rule.terminal=p::substitute(*rule.terminal,substitutions,b);
++    Query q{std::move(grammar),std::move(vars),result,std::move(judgment)};
++    CheckedGrammar valid(q,p::Theory{},b);(void)valid;
++    return {std::move(function),std::move(q)};
++}
++}
+diff --git a/cornerstone/Henpeck/CLI/Main.cpp b/cornerstone/Henpeck/CLI/Main.cpp
+index 14c8501..a86c70b 100644
+--- a/cornerstone/Henpeck/CLI/Main.cpp
++++ b/cornerstone/Henpeck/CLI/Main.cpp
+@@ -1,4 +1,5 @@
+ #include "Frontend/Frontend.hpp"
++#include "Synthesis.hpp"
+ #include "Algorithms/Tactics.hpp"
+ #include "Frontend/Dependent.hpp"
+ #include "Frontend/Language.hpp"
+@@ -44,6 +45,7 @@ void help(){
+                  "  check extensions: --native-plugin NAME SO | --ccamr NAME LUA | --xtl NAME XTL\n"
+                  "                    --chicken NAME RUNTIME PARSER SOURCE | --chicken-plan NAME FILE\n"
+                  "henpeck algorithms\n"
++                 "henpeck synth [--height N] [--out NEW-DIRECTORY] FILE.sl\n"
+                  "henpeck replay [--details] [--no-classical] [--allow-axiom NAME] THEORY.fst PROOF.fsp\n"
+                  "henpeck dependent [--out NEW-DIRECTORY] FILE.hdt\n"
+                  "henpeck dtt PROOF.fsd|PROOF.fhi\n"
+@@ -61,7 +63,7 @@ int main(int argc,char** argv){
+         lp::Limits limits;
+         lp::Policy policy;
+         lp::Logic logic=lp::Logic::ClassicalHOL;
+-        bool replay_details=false;
++        bool replay_details=false;std::size_t synthesis_height=5;
+         std::vector<std::string> files;fs::path output;
+         struct ExtensionSpec { std::string kind,name,path,parser,source; };
+         std::vector<ExtensionSpec> extensions;
+@@ -71,7 +73,11 @@ int main(int argc,char** argv){
+             else if(arg=="--details"&&command=="replay")replay_details=true;
+             else if(arg=="--no-classical"&&(command=="replay"||command=="tex"))policy.allow_classical=false;
+             else if(arg=="--allow-axiom"&&(command=="check"||command=="replay"||command=="tex")&&i+1<argc){lp::check_name(argv[++i]);policy.allowed_axioms.insert(argv[i]);}
+-            else if(arg=="--out"&&(command=="check"||command=="dependent"||command=="generate"||command=="tex"||command=="dtt-tex")&&i+1<argc)output=argv[++i];
++            else if(arg=="--height"&&command=="synth"&&i+1<argc){
++                std::string n=argv[++i];lp::require(!n.empty()&&n.size()<=2&&n.find_first_not_of("0123456789")==std::string::npos,"invalid synthesis height");
++                synthesis_height=std::stoul(n);lp::require(synthesis_height>0&&synthesis_height<=32,"invalid synthesis height");
++            }
++            else if(arg=="--out"&&(command=="check"||command=="dependent"||command=="generate"||command=="tex"||command=="dtt-tex"||command=="synth")&&i+1<argc)output=argv[++i];
+             else if(command=="check"&&(arg=="--native-plugin"||arg=="--ccamr"||arg=="--xtl"||arg=="--chicken-plan")&&i+2<argc){
+                 std::string n=argv[++i],path=argv[++i];extensions.push_back({arg,std::move(n),std::move(path),{}, {}});
+             }
+@@ -93,6 +99,7 @@ int main(int argc,char** argv){
+             std::cout<<"Portfolio tactic: algorithm_solve\n";
+             return 0;
+         }
++        if(command=="synth"&&files.size()==1)return henpeck::cli::synth(files[0],output,synthesis_height);
+         if(command=="check"){
+             if(files.empty())throw std::runtime_error("no source modules");
+             henpeck::Session session(logic,policy,limits);
+diff --git a/cornerstone/Henpeck/CLI/Synthesis.cpp b/cornerstone/Henpeck/CLI/Synthesis.cpp
+new file mode 100644
+index 0000000..9b04e4f
+--- /dev/null
++++ b/cornerstone/Henpeck/CLI/Synthesis.cpp
+@@ -0,0 +1,38 @@
++#include "Synthesis.hpp"
++#include "../Algorithms/Synthesis/Exhaustive.hpp"
++#include "../Algorithms/Synthesis/Sygus.hpp"
++#include <iostream>
++#include <filesystem>
++namespace fs=std::filesystem;
++std::string read_file(const fs::path&,std::size_t);
++void write_file(const fs::path&,const std::string&);
++namespace henpeck::cli {
++int synth(const fs::path& input,const fs::path& output,std::size_t height){
++    namespace s=algorithms::synthesis;
++    namespace p=Firestone::proof;
++    p::Limits limits;
++    auto problem=s::parse_sygus(read_file(input,limits.bytes),limits);
++    p::Theory theory;
++    s::SearchLimits search;search.depth=height;
++    auto r=s::cegis(theory,problem.query,search);
++    if(!r.proof){
++        auto exhausted=s::certify_exhaustive(theory,problem.query,height,{},{},r.counterexamples);
++        if(exhausted.diagnostic.status==p::Status::Checked){
++            std::cout<<(exhausted.evidence.entire_grammar?"INFEASIBLE (finite grammar)":"INFEASIBLE WITHIN HEIGHT "+std::to_string(height))<<"\n";
++            return 1;
++        }
++        std::cout<<p::status_name(r.status)<<": "<<r.diagnostic<<"\n";return 1;
++    }
++    p::require(r.candidate&&s::verify(theory,problem.query,*r.candidate,*r.proof),"candidate proof failed replay");
++    auto min=s::certify_exhaustive(theory,problem.query,r.candidate->depth(),r.candidate,r.proof,r.counterexamples);
++    std::cout<<"CHECKED "<<problem.function<<": "<<p::print(*r.candidate)<<"\n";
++    if(min.diagnostic.status==p::Status::Checked)std::cout<<"MINIMUM HEIGHT "<<r.candidate->depth()<<"\n";
++    if(!output.empty()){
++        auto type=p::serialize_theory(theory,limits),proof=p::serialize(*r.proof,limits);
++        if(!fs::create_directory(output))throw p::Error("output directory already exists");
++        write_file(output/"candidate.fst",type);write_file(output/"candidate.fsp",proof);
++        write_file(output/"candidate.txt",p::print(*r.candidate)+"\n");
++    }
++    return 0;
++}
++}
+diff --git a/cornerstone/Henpeck/CLI/Synthesis.hpp b/cornerstone/Henpeck/CLI/Synthesis.hpp
+new file mode 100644
+index 0000000..79a6c42
+--- /dev/null
++++ b/cornerstone/Henpeck/CLI/Synthesis.hpp
+@@ -0,0 +1,6 @@
++#pragma once
++#include <filesystem>
++#include <string>
++namespace henpeck::cli {
++int synth(const std::filesystem::path&,const std::filesystem::path&,std::size_t);
++}
+diff --git a/cornerstone/Henpeck/CMakeLists.txt b/cornerstone/Henpeck/CMakeLists.txt
+index 93b1b4e..bdf62dc 100644
+--- a/cornerstone/Henpeck/CMakeLists.txt
++++ b/cornerstone/Henpeck/CMakeLists.txt
+@@ -28,7 +28,7 @@ option(HENPECK_QUOINTEX_TEST "Test rendering through an installed Quoinstone SDK
+ if(HENPECK_QUOINTEX_TEST)
+   find_package(Quoinstone CONFIG REQUIRED)
+ endif()
+-add_executable(henpeck CLI/Main.cpp)
++add_executable(henpeck CLI/Main.cpp CLI/Synthesis.cpp)
+ target_link_libraries(henpeck PRIVATE Henpeck::algorithms Henpeck::extension_sdk)
+ hp_warnings(henpeck)
+ if(TARGET Henpeck::extension_ccamr)
+@@ -51,7 +51,8 @@ if(BUILD_TESTING)
+   hp_warnings(hp_test_algorithm_registry)
+   add_test(NAME henpeck.algorithm_registry COMMAND hp_test_algorithm_registry "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Algorithms.hen")
+   add_test(NAME henpeck.algorithm_cli COMMAND henpeck check "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Algorithms.hen")
+-  foreach(suite IN ITEMS session frontend dependent language extensions malformed temporal_wire)
++  add_test(NAME henpeck.synthesis_cli COMMAND henpeck synth "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Synthesis.sl")
++  foreach(suite IN ITEMS session frontend dependent language extensions malformed temporal_wire synthesis_exhaustive sygus)
+     add_executable(hp_test_${suite} Tests/${suite}.cpp)
+     target_link_libraries(hp_test_${suite} PRIVATE Henpeck::henpeck)
+     hp_warnings(hp_test_${suite})
+diff --git a/cornerstone/Henpeck/Stdlib/Synthesis.sl b/cornerstone/Henpeck/Stdlib/Synthesis.sl
+new file mode 100644
+index 0000000..13d350d
+--- /dev/null
++++ b/cornerstone/Henpeck/Stdlib/Synthesis.sl
+@@ -0,0 +1,7 @@
++(set-logic LIA)
++(synth-fun sum ((a Int) (b Int)) Int
++  ((Expr Int)) ((Expr Int (0 a b (+ Expr Expr)))))
++(declare-var x Int)
++(declare-var y Int)
++(constraint (= (sum x y) (+ x y)))
++(check-synth)
+diff --git a/cornerstone/Henpeck/Tests/sygus.cpp b/cornerstone/Henpeck/Tests/sygus.cpp
+new file mode 100644
+index 0000000..117738e
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/sygus.cpp
+@@ -0,0 +1,36 @@
++#include "Algorithms/Synthesis/Sygus.hpp"
++#include <iostream>
++namespace s=henpeck::algorithms::synthesis;
++namespace p=Firestone::proof;
++#define CHECK(x) do{if(!(x)){std::cerr<<__LINE__<<": "<<#x<<"\n";return 1;}}while(false)
++int main(){
++    auto source=R"(
++      (set-logic LIA)
++      (synth-fun sum ((a Int) (b Int)) Int
++        ((E Int)) ((E Int (0 a b (+ E E)))))
++      (declare-var x Int) (declare-var y Int)
++      (constraint (= (sum x y) (+ x y)))
++      (check-synth)
++    )";
++    auto task=s::parse_sygus(source);
++    auto r=s::cegis(p::Theory{},task.query);
++    if(!r.proof)std::cerr<<r.diagnostic<<"\n";
++    CHECK(r.candidate&&r.proof&&s::verify(p::Theory{},task.query,*r.candidate,*r.proof));
++    auto bv=s::parse_sygus(R"((set-logic BV)
++      (synth-fun invert ((a (_ BitVec 2))) (_ BitVec 2) ((I (_ BitVec 2) (#b00 a (bvnot I)))))
++      (declare-var x (_ BitVec 2))
++      (constraint (= (invert x) (bvnot x))) (check-synth))");
++    auto rr=s::cegis(p::Theory{},bv.query);
++    CHECK(rr.proof&&s::verify(p::Theory{},bv.query,*rr.candidate,*rr.proof));
++    auto constant=s::parse_sygus("(synth-fun f () Bool ((B Bool (true false)))) (constraint f) (check-synth)");
++    CHECK(s::cegis(p::Theory{},constant.query).proof);
++    for(const auto& bad:{
++        "(synth-fun f ((a Bool)) Bool ((B Bool (a)))) (declare-var x Bool) (declare-var y Bool) (constraint (and (f x) (f y))) (check-synth)",
++        "(synth-fun f () Bool ((B Int)) ((B Bool (true)))) (constraint f) (check-synth)",
++        "(synth-fun f () Bool ((B Bool (true)))) (constraint f) (check-synth) (check-synth)",
++        "(synth-fun f () Bool ((B Bool (true)))) (constraint f)",
++        "(synth-fun f () Bool ((B Bool (true)))) (constraint (= f 1)) (check-synth)"}) {
++        bool rejected=false;try{s::parse_sygus(bad);}catch(const p::Error&){rejected=true;}CHECK(rejected);
++    }
++    std::cout<<"SyGuS command frontend and checked synthesis passed\n";
++}
+diff --git a/cornerstone/Henpeck/Tests/synthesis_exhaustive.cpp b/cornerstone/Henpeck/Tests/synthesis_exhaustive.cpp
+new file mode 100644
+index 0000000..63e779a
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/synthesis_exhaustive.cpp
+@@ -0,0 +1,37 @@
++#include "Algorithms/Synthesis/Exhaustive.hpp"
++#include "Algorithms/Synthesis/GrammarText.hpp"
++#include <iostream>
++namespace s=henpeck::algorithms::synthesis;
++namespace p=Firestone::proof;
++#define CHECK(x) do{if(!(x)){std::cerr<<__LINE__<<": "<<#x<<"\n";return 1;}}while(false)
++int main(){
++    p::Theory t;
++    auto b=p::Type::boolean();
++    auto x=p::Term::free("x",b),r=p::Term::free("r",b);
++    s::Query q{s::parse_grammar("((S Bool (A (not S))) (A Bool (x false S)))",{x}),{x},r,{{},p::equal(r,p::negate(x))}};
++    auto result=s::cegis(t,q);
++    CHECK(result.candidate&&result.proof&&result.candidate->depth()==2);
++    auto optimal=s::certify_exhaustive(t,q,2,result.candidate,result.proof);
++    CHECK(optimal.diagnostic.status==p::Status::Checked);
++    CHECK(optimal.evidence.refutations.size()==2);
++    CHECK(s::check_exhaustive(t,q,optimal.evidence).status==p::Status::Checked);
++    auto forged=optimal.evidence;forged.refutations.erase(forged.refutations.begin());
++    CHECK(s::check_exhaustive(t,q,forged).status==p::Status::Error);
++    auto no=s::certify_exhaustive(t,q,1);
++    CHECK(no.diagnostic.status==p::Status::Checked&&!no.evidence.entire_grammar);
++    CHECK(s::certify_exhaustive(t,q,2).diagnostic.status==p::Status::Unknown);
++    q.grammar=s::parse_grammar("((S Bool (A)) (A Bool (x false S)))",{x});
++    auto finite=s::certify_exhaustive(t,q,2);
++    CHECK(finite.diagnostic.status==p::Status::Checked&&finite.evidence.entire_grammar);
++    CHECK(s::check_exhaustive(t,q,finite.evidence).status==p::Status::Checked);
++    forged=no.evidence;forged.entire_grammar=true;
++    CHECK(s::check_exhaustive(t,q,forged).status==p::Status::Error);
++    auto limited=p::Limits{};limited.nodes=2;
++    CHECK(s::certify_exhaustive(t,q,2,{},{},{},{},limited).diagnostic.status==p::Status::ResourceLimit);
++    auto i=p::Type::integer();auto y=p::Term::free("y",i),z=p::Term::free("z",i);
++    s::Query iq{s::parse_grammar("((I Int (0 y)))",{y}),{y},z,{{},p::equal(z,p::integer(7))}};
++    std::vector<p::Values> samples{{{y,p::Integer(1)}}};
++    CHECK(s::certify_exhaustive(t,iq,2,{},{},samples).diagnostic.status==p::Status::Checked);
++    CHECK(s::certify_exhaustive(t,iq,2).diagnostic.status!=p::Status::Checked);
++    std::cout<<"bounded and finite exhaustion, minimum height evidence replayed\n";
++}

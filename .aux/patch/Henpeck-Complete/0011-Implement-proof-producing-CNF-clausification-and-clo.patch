@@ -1,0 +1,214 @@
+From c6185634c81462c5217fcd0b65d3d797362b5ece Mon Sep 17 00:00:00 2001
+From: Henpeck Development <henpeck@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:45:33 +0200
+Subject: [PATCH 11/12] Implement proof-producing CNF clausification and
+ closed-goal resolution
+
+---
+ .../Henpeck/Algorithms/Resolution/README.md   | 19 ++++
+ .../Algorithms/Resolution/Resolution.hpp      | 93 +++++++++++++++++--
+ cornerstone/Henpeck/CMakeLists.txt            |  2 +-
+ cornerstone/Henpeck/Tests/clausification.cpp  | 30 ++++++
+ 4 files changed, 135 insertions(+), 9 deletions(-)
+ create mode 100644 cornerstone/Henpeck/Tests/clausification.cpp
+
+diff --git a/cornerstone/Henpeck/Algorithms/Resolution/README.md b/cornerstone/Henpeck/Algorithms/Resolution/README.md
+index bdc9ef5..6a04216 100644
+--- a/cornerstone/Henpeck/Algorithms/Resolution/README.md
++++ b/cornerstone/Henpeck/Algorithms/Resolution/README.md
+@@ -80,3 +80,22 @@ c++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -I firestone \
+   cornerstone/Henpeck/Algorithms/Resolution/test.cpp -o /tmp/resolution
+ /tmp/resolution
+ ```
++
++## Checked clausification and closed goals
++
++The HOL tactic accepts a leading universal prefix followed by an arbitrary
++supported propositional matrix, including conjunction, disjunction,
++implication, negation, truth/falsehood and Boolean equality. CNF distribution,
++literal sorting, tautology elimination and alpha renaming are bounded.
++Every proposed canonical clause is derived from the exact source assumption
++via typed universal elimination, checked RUP entailment and universal
++introduction before it participates in superposition. The refutation is
++then transported back to the original assumption context.
++
++A closed quantifier-free target can also be proved by refuting its negation
++and independently replaying double-negation elimination under classical
++policy. The tactic deliberately rejects existential Skolemization and
++arbitrary free-variable contexts rather than accidentally treating locally
++fixed terms as universally quantified. General prenex transformation and
++ordered superposition completeness remain separate research/engineering
++obligations.
+diff --git a/cornerstone/Henpeck/Algorithms/Resolution/Resolution.hpp b/cornerstone/Henpeck/Algorithms/Resolution/Resolution.hpp
+index 834cec2..f2a7e55 100644
+--- a/cornerstone/Henpeck/Algorithms/Resolution/Resolution.hpp
++++ b/cornerstone/Henpeck/Algorithms/Resolution/Resolution.hpp
+@@ -328,10 +328,64 @@ inline std::optional<ClosedClause> closed_clause(const Term& formula,p::Budget&
+     }
+     return ClosedClause{std::move(raw),std::move(vars),current};
+ }
+-// The public HOL-facing tactic accepts universally closed, disjunctive
+-// assumptions and a false goal. Ordinary disjunction order, duplicates,
+-// parenthesization and vacuous quantifiers are normalized by checked proofs,
+-// not by strengthening the user's hypotheses.
++// Exact CNF for the propositional matrix of a leading universal prefix.
++// The clauses are proposals: each is separately derived from the typed
++// original assumption by ForallElim, RUP and ForallIntro below.
++using ClauseMatrix=std::vector<Clause>;
++inline ClauseMatrix clausify(const Term& x,bool positive,p::Budget& b,Caps caps,std::size_t depth=1){
++    b.tick();b.depth(depth);
++    const auto cap=std::min(caps.clauses,b.limits().nodes);
++    const auto combine=[&](ClauseMatrix a,ClauseMatrix z,bool conjunction){
++        if(conjunction){
++            p::bounded(a.size()<=cap&&z.size()<=cap-a.size(),"CNF conjunction limit");
++            std::size_t bytes=0;
++            for(const auto* matrix:{&a,&z})for(const auto& clause:*matrix)for(const auto& l:clause){
++                b.tick();p::bounded(l.atom.key().size()<=b.limits().bytes-bytes,"CNF byte limit");bytes+=l.atom.key().size();
++            }
++            a.insert(a.end(),std::make_move_iterator(z.begin()),std::make_move_iterator(z.end()));return a;
++        }
++        ClauseMatrix out;std::size_t bytes=0;
++        p::bounded(a.empty()||z.size()<=cap/a.size(),"CNF distribution limit");
++        for(const auto& l:a)for(const auto& r:z){
++            b.tick();p::bounded(l.size()<=caps.literals&&r.size()<=caps.literals-l.size(),"CNF literal limit");
++            auto c=l;c.insert(c.end(),r.begin(),r.end());c=sorted(std::move(c));
++            if(!tautology(c)){
++                for(const auto& l:c){b.tick();p::bounded(l.atom.key().size()<=b.limits().bytes-bytes,"CNF byte limit");bytes+=l.atom.key().size();}
++                out.push_back(std::move(c));
++            }
++        }
++        return out;
++    };
++    if(x.op()==Op::True||x.op()==Op::False)return (x.op()==Op::True)==positive?ClauseMatrix{}:ClauseMatrix{Clause{}};
++    if(x.op()==Op::Not)return clausify(x.args()[0],!positive,b,caps,depth+1);
++    if(x.op()==Op::And||x.op()==Op::Or||x.op()==Op::Imp){
++        auto a=clausify(x.args()[0],x.op()==Op::Imp?!positive:positive,b,caps,depth+1);
++        auto z=clausify(x.args()[1],positive,b,caps,depth+1);
++        return combine(std::move(a),std::move(z),(x.op()==Op::And)==positive);
++    }
++    if(x.op()==Op::Equal&&x.args()[0].type()==Type::boolean()){
++        // Boolean iff or exclusive-or, both expressed as two disjunctions.
++        auto l1=clausify(x.args()[0],!positive,b,caps,depth+1);
++        auto r1=clausify(x.args()[1],true,b,caps,depth+1);
++        auto l2=clausify(x.args()[0],positive,b,caps,depth+1);
++        auto r2=clausify(x.args()[1],false,b,caps,depth+1);
++        return combine(combine(std::move(l1),std::move(r1),false),combine(std::move(l2),std::move(r2),false),true);
++    }
++    p::require(atom(x,b),"unsupported first-order clause matrix atom");
++    p::bounded(cap>0&&caps.literals>0,"CNF leaf limit");
++    return {{{positive,x}}};
++}
++struct ClosedCNF {ClauseMatrix clauses;std::vector<Term> parameters;};
++inline std::optional<ClosedCNF> closed_cnf(const Term& formula,p::Budget& b,Caps caps={}){
++    std::set<Term> free;p::collect_free(formula,free,b);if(!free.empty())return {};
++    auto current=formula;std::vector<Term> vars;
++    while(current.op()==Op::Forall){
++        b.tick();if(!object_sort(current.binder_type()))return {};
++        auto v=Term::free("$src"+std::to_string(vars.size()),current.binder_type());
++        vars.push_back(v);current=p::instantiate(current,v,b);
++    }
++    return ClosedCNF{clausify(current,true,b,caps),std::move(vars)};
++}
+ inline std::optional<p::Certificate> prove_hol(const p::Theory& t,const p::Judgment& goal,const p::Policy& policy,p::Limits limits={},Caps caps={}){
+     if(goal.conclusion.op()!=Op::False||!policy.allow_classical||t.logic()!=p::Logic::ClassicalHOL)return {};
+     try{
+@@ -339,9 +393,11 @@ inline std::optional<p::Certificate> prove_hol(const p::Theory& t,const p::Judgm
+         std::vector<Clause> clauses;std::map<Term,p::ProofId> canonical_inputs;p::ProofBuilder builder;
+         auto add=[&](p::ProofNode n){b.tick();p::bounded(builder.nodes().size()<limits.nodes,"HOL proof node limit");return builder.add(std::move(n));};
+         for(const auto& assumption:goal.assumptions){
+-            auto parsed=closed_clause(assumption,b);if(!parsed)return {};
+-            validate(t,parsed->literals,b,caps);auto canon=canonical(parsed->literals,b);
+-            clauses.push_back(parsed->literals);
++            auto parsed=closed_cnf(assumption,b,caps);if(!parsed)return {};
++            for(const auto& clause:parsed->clauses){
++            p::bounded(clauses.size()<std::min(caps.clauses,limits.nodes),"CNF input clause limit");
++            validate(t,clause,b,caps);auto canon=canonical(clause,b);
++            clauses.push_back(clause);
+             auto proof=add({p::Rule::Assume,{}, {assumption}});
+             auto body=assumption;
+             for(const auto& v:parsed->parameters){
+@@ -358,6 +414,7 @@ inline std::optional<p::Certificate> prove_hol(const p::Theory& t,const p::Judgm
+             auto vars=variables(canon.clause,b);
+             for(auto i=vars.rbegin();i!=vars.rend();++i)id=add({p::Rule::ForallIntro,{id},{*i}});
+             canonical_inputs.emplace(closure(canon.clause,b),id);
++            }
+         }
+         auto r=saturate(t,clauses,limits,caps);if(!r.certificate)return {};
+         auto refutation=hol_refutation(t,clauses,*r.certificate,policy,limits,caps);if(!refutation)return {};
+@@ -373,6 +430,26 @@ inline std::optional<p::Certificate> prove_hol(const p::Theory& t,const p::Judgm
+     }catch(const p::Error&){return {};}
+ }
+ inline p::Tactic tactic(Caps caps={}){
+-    return [caps](const p::Theory& t,const p::Judgment& j,const p::Policy& p,p::Limits l){return prove_hol(t,j,p,l,caps);};
++    return [caps](const p::Theory& t,const p::Judgment& j,const p::Policy& policy,p::Limits l)->std::optional<p::Certificate>{
++        if(j.conclusion.op()==Op::False)return prove_hol(t,j,policy,l,caps);
++        if(t.logic()!=p::Logic::ClassicalHOL||!policy.allow_classical)return {};
++        try{
++            p::Budget b(l);auto neg=p::negate(j.conclusion);auto g=j.assumptions;g.insert(neg);
++            auto local=l;local.steps/=2;
++            auto refutation=prove_hol(t,{g,Term::truth(false)},policy,local,caps);
++            if(!refutation)return {};
++            p::ProofBuilder builder;for(auto n:refutation->nodes)builder.add(std::move(n));
++            auto discharged=builder.add({p::Rule::NotIntro,{refutation->root},{neg}});
++            p::Judgment bridge{{p::negate(neg)},j.conclusion};
++            auto rup=p::generate_rup(bridge,b);if(!rup)return {};
++            auto id=builder.add({p::Rule::RUP,{},p::certificate_terms(bridge),{},std::move(*rup)});
++            id=builder.add({p::Rule::ImpIntro,{id},{p::negate(neg)}});
++            id=builder.add({p::Rule::ImpElim,{id,discharged}});
++            id=builder.add({p::Rule::Weaken,{id},std::vector<Term>(j.assumptions.begin(),j.assumptions.end())});
++            auto cert=p::compact_certificate(t,builder.nodes(),id,j,l);
++            if(p::Kernel().check(t,cert,policy,l))return cert;
++        }catch(const p::Error&){}
++        return {};
++    };
+ }
+ }
+diff --git a/cornerstone/Henpeck/CMakeLists.txt b/cornerstone/Henpeck/CMakeLists.txt
+index ec49575..db7197e 100644
+--- a/cornerstone/Henpeck/CMakeLists.txt
++++ b/cornerstone/Henpeck/CMakeLists.txt
+@@ -52,7 +52,7 @@ if(BUILD_TESTING)
+   add_test(NAME henpeck.algorithm_registry COMMAND hp_test_algorithm_registry "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Algorithms.hen")
+   add_test(NAME henpeck.algorithm_cli COMMAND henpeck check "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Algorithms.hen")
+   add_test(NAME henpeck.synthesis_cli COMMAND henpeck synth "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Synthesis.sl")
+-  foreach(suite IN ITEMS session frontend dependent language extensions malformed temporal_wire synthesis_exhaustive sygus termination signed_arithmetic classical_lk normal_form fair_ctl)
++  foreach(suite IN ITEMS session frontend dependent language extensions malformed temporal_wire synthesis_exhaustive sygus termination signed_arithmetic classical_lk normal_form fair_ctl clausification)
+     add_executable(hp_test_${suite} Tests/${suite}.cpp)
+     target_link_libraries(hp_test_${suite} PRIVATE Henpeck::henpeck)
+     hp_warnings(hp_test_${suite})
+diff --git a/cornerstone/Henpeck/Tests/clausification.cpp b/cornerstone/Henpeck/Tests/clausification.cpp
+new file mode 100644
+index 0000000..4052acd
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/clausification.cpp
+@@ -0,0 +1,30 @@
++#include "Algorithms/Resolution/Resolution.hpp"
++#include <iostream>
++namespace a=Henpeck::algorithms::resolution;
++namespace p=Firestone::proof;
++#define CHECK(x) do{if(!(x)){std::cerr<<__LINE__<<": "<<#x<<"\n";return 1;}}while(false)
++int main(){
++    p::Theory t;t=t.with_sort("U");auto u=p::Type::named("U"),bool_=p::Type::boolean();
++    t=t.with_constant("a",u).with_constant("P",p::Type::arrow(u,bool_)).with_constant("Q",p::Type::arrow(u,bool_));
++    auto v=p::Term::free("v",u),c=p::Term::constant("a",u);
++    auto P=p::Term::constant("P",p::Type::arrow(u,bool_)),Q=p::Term::constant("Q",p::Type::arrow(u,bool_));
++    auto pv=p::apply(P,v),qv=p::apply(Q,v),pc=p::apply(P,c),qc=p::apply(Q,c);
++    p::Budget b;auto implication=p::forall(v,p::implies(pv,qv),b);
++    p::Judgment j{{implication,pc},qc};
++    auto proof=p::run_tactic(a::tactic(),t,j);
++    CHECK(proof&&p::Kernel().check(t,*proof));
++    auto conjunction=p::forall(v,p::conjunction(pv,p::negate(qv)),b);
++    j={{conjunction,qc},p::Term::truth(false)};
++    proof=p::run_tactic(a::tactic(),t,j);CHECK(proof&&p::Kernel().check(t,*proof));
++    auto iff=p::forall(v,p::equal(pv,qv),b);
++    j={{iff,qc},pc};proof=p::run_tactic(a::tactic(),t,j);CHECK(proof&&p::Kernel().check(t,*proof));
++    CHECK(!p::run_tactic(a::tactic(),t,{{implication,qc},pc}));
++    CHECK(!p::run_tactic(a::tactic(),t,{{pv,p::negate(pc)},p::Term::truth(false)})); // free v must not be universally closed
++    auto existential=p::abstract(p::Op::Exists,v,pv,b);
++    CHECK(!p::run_tactic(a::tactic(),t,{{existential},pc}));
++    auto distributed=p::disjunction(p::conjunction(pc,qc),p::conjunction(p::negate(pc),p::negate(qc)));
++    auto cnf=a::clausify(distributed,true,b,{});
++    CHECK(cnf.size()==2); // two tautological clauses dropped
++    bool limited=false;try{a::clausify(distributed,true,b,{2,1});}catch(const p::Error& e){limited=e.status()==p::Status::ResourceLimit;}CHECK(limited);
++    std::cout<<"checked universal CNF and closed-goal resolution replay passed\n";
++}

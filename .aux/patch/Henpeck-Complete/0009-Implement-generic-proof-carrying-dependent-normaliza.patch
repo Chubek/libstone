@@ -1,0 +1,284 @@
+From 734cb2bead871c06288185dc3421dc62ac99be54 Mon Sep 17 00:00:00 2001
+From: Henpeck Development <henpeck@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:45:33 +0200
+Subject: [PATCH 09/12] Implement generic proof-carrying dependent
+ normalization and application
+
+---
+ cornerstone/Henpeck/CLI/Main.cpp             |  5 +-
+ cornerstone/Henpeck/CLI/Normalize.cpp        | 45 +++++++++++++
+ cornerstone/Henpeck/CLI/Normalize.hpp        |  7 ++
+ cornerstone/Henpeck/CMakeLists.txt           |  4 +-
+ cornerstone/Henpeck/Extraction/Normalize.hpp | 67 ++++++++++++++++++++
+ cornerstone/Henpeck/Extraction/README.md     | 19 ++++++
+ cornerstone/Henpeck/Tests/normal_form.cpp    | 36 +++++++++++
+ 7 files changed, 180 insertions(+), 3 deletions(-)
+ create mode 100644 cornerstone/Henpeck/CLI/Normalize.cpp
+ create mode 100644 cornerstone/Henpeck/CLI/Normalize.hpp
+ create mode 100644 cornerstone/Henpeck/Extraction/Normalize.hpp
+ create mode 100644 cornerstone/Henpeck/Tests/normal_form.cpp
+
+diff --git a/cornerstone/Henpeck/CLI/Main.cpp b/cornerstone/Henpeck/CLI/Main.cpp
+index a86c70b..52eba16 100644
+--- a/cornerstone/Henpeck/CLI/Main.cpp
++++ b/cornerstone/Henpeck/CLI/Main.cpp
+@@ -1,5 +1,6 @@
+ #include "Frontend/Frontend.hpp"
+ #include "Synthesis.hpp"
++#include "Normalize.hpp"
+ #include "Algorithms/Tactics.hpp"
+ #include "Frontend/Dependent.hpp"
+ #include "Frontend/Language.hpp"
+@@ -50,6 +51,7 @@ void help(){
+                  "henpeck dependent [--out NEW-DIRECTORY] FILE.hdt\n"
+                  "henpeck dtt PROOF.fsd|PROOF.fhi\n"
+                  "henpeck witness PROOF.fsd|PROOF.fhi\n"
++                 "henpeck normalize --out NEW-DIRECTORY SOURCE [ARGUMENT-ARTIFACT...]\n"
+                  "henpeck generate --out NEW-DIRECTORY FILE.hlang\n"
+                  "henpeck eval FILE.hlang EXPRESSION\n"
+                  "henpeck canonicalize FILE.hlang EXPRESSION\n"
+@@ -77,7 +79,7 @@ int main(int argc,char** argv){
+                 std::string n=argv[++i];lp::require(!n.empty()&&n.size()<=2&&n.find_first_not_of("0123456789")==std::string::npos,"invalid synthesis height");
+                 synthesis_height=std::stoul(n);lp::require(synthesis_height>0&&synthesis_height<=32,"invalid synthesis height");
+             }
+-            else if(arg=="--out"&&(command=="check"||command=="dependent"||command=="generate"||command=="tex"||command=="dtt-tex"||command=="synth")&&i+1<argc)output=argv[++i];
++            else if(arg=="--out"&&(command=="check"||command=="dependent"||command=="generate"||command=="tex"||command=="dtt-tex"||command=="synth"||command=="normalize")&&i+1<argc)output=argv[++i];
+             else if(command=="check"&&(arg=="--native-plugin"||arg=="--ccamr"||arg=="--xtl"||arg=="--chicken-plan")&&i+2<argc){
+                 std::string n=argv[++i],path=argv[++i];extensions.push_back({arg,std::move(n),std::move(path),{}, {}});
+             }
+@@ -99,6 +101,7 @@ int main(int argc,char** argv){
+             std::cout<<"Portfolio tactic: algorithm_solve\n";
+             return 0;
+         }
++        if(command=="normalize"&&!files.empty()&&!output.empty())return henpeck::cli::normalize(files,output);
+         if(command=="synth"&&files.size()==1)return henpeck::cli::synth(files[0],output,synthesis_height);
+         if(command=="check"){
+             if(files.empty())throw std::runtime_error("no source modules");
+diff --git a/cornerstone/Henpeck/CLI/Normalize.cpp b/cornerstone/Henpeck/CLI/Normalize.cpp
+new file mode 100644
+index 0000000..d081b23
+--- /dev/null
++++ b/cornerstone/Henpeck/CLI/Normalize.cpp
+@@ -0,0 +1,45 @@
++#include "Normalize.hpp"
++#include "../Extraction/Normalize.hpp"
++#include <iostream>
++namespace fs=std::filesystem;
++std::string read_file(const fs::path&,std::size_t);
++void write_file(const fs::path&,const std::string&);
++namespace henpeck::cli {
++int normalize(const std::vector<std::string>& files,const fs::path& output){
++    namespace p=Firestone::proof;
++    namespace dt=p::dtt;
++    namespace ind=Henpeck::inductive;
++    namespace ex=Henpeck::extraction;
++    p::Limits limits;
++    p::require(!files.empty()&&!output.empty(),"normalize requires source and output");
++    p::bounded(files.size()<=64,"normalization argument limit");
++    auto source=read_file(files[0],limits.bytes);
++    std::vector<dt::Expr> args;
++    ex::NormalForm r;
++    const bool extended=source.compare(0,5,"FHI1;")==0;
++    if(extended){
++        const auto f=ind::check_serialized(source,limits);
++        p::require(bool(f),"invalid source FHI1 term");
++        for(std::size_t i=1;i<files.size();++i){
++            auto a=ind::check_serialized_for(f.checked->signature(),read_file(files[i],limits.bytes),limits);
++            p::require(bool(a),"argument is invalid or uses another signature");args.push_back(a.checked->term());
++        }
++        r=ex::normal_form(*f.checked,args,limits);
++        p::require(ex::verify_normal_form(*f.checked,args,r,limits),"normalization equality replay failed");
++    }else{
++        const auto f=dt::check_serialized(source,limits);
++        p::require(bool(f),"invalid source FSD1 term");
++        for(std::size_t i=1;i<files.size();++i){
++            auto a=dt::check_serialized(read_file(files[i],limits.bytes),limits);
++            p::require(bool(a),"invalid FSD1 argument");args.push_back(a.checked->term());
++        }
++        r=ex::normal_form(*f.checked,args,limits);
++        p::require(ex::verify_normal_form(*f.checked,args,r,limits),"normalization equality replay failed");
++    }
++    const auto suffix=extended?".fhi":".fsd";
++    if(!fs::create_directory(output))throw p::Error("output directory already exists");
++    write_file(output/(std::string("value")+suffix),r.value);
++    write_file(output/(std::string("identity")+suffix),r.identity);
++    std::cout<<"CHECKED normalized term and identity certificate\n";return 0;
++}
++}
+diff --git a/cornerstone/Henpeck/CLI/Normalize.hpp b/cornerstone/Henpeck/CLI/Normalize.hpp
+new file mode 100644
+index 0000000..9c7b3f9
+--- /dev/null
++++ b/cornerstone/Henpeck/CLI/Normalize.hpp
+@@ -0,0 +1,7 @@
++#pragma once
++#include <filesystem>
++#include <string>
++#include <vector>
++namespace henpeck::cli {
++int normalize(const std::vector<std::string>&,const std::filesystem::path&);
++}
+diff --git a/cornerstone/Henpeck/CMakeLists.txt b/cornerstone/Henpeck/CMakeLists.txt
+index 5e6b006..ec84167 100644
+--- a/cornerstone/Henpeck/CMakeLists.txt
++++ b/cornerstone/Henpeck/CMakeLists.txt
+@@ -28,7 +28,7 @@ option(HENPECK_QUOINTEX_TEST "Test rendering through an installed Quoinstone SDK
+ if(HENPECK_QUOINTEX_TEST)
+   find_package(Quoinstone CONFIG REQUIRED)
+ endif()
+-add_executable(henpeck CLI/Main.cpp CLI/Synthesis.cpp)
++add_executable(henpeck CLI/Main.cpp CLI/Synthesis.cpp CLI/Normalize.cpp)
+ target_link_libraries(henpeck PRIVATE Henpeck::algorithms Henpeck::extension_sdk)
+ hp_warnings(henpeck)
+ if(TARGET Henpeck::extension_ccamr)
+@@ -52,7 +52,7 @@ if(BUILD_TESTING)
+   add_test(NAME henpeck.algorithm_registry COMMAND hp_test_algorithm_registry "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Algorithms.hen")
+   add_test(NAME henpeck.algorithm_cli COMMAND henpeck check "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Algorithms.hen")
+   add_test(NAME henpeck.synthesis_cli COMMAND henpeck synth "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Synthesis.sl")
+-  foreach(suite IN ITEMS session frontend dependent language extensions malformed temporal_wire synthesis_exhaustive sygus termination signed_arithmetic classical_lk)
++  foreach(suite IN ITEMS session frontend dependent language extensions malformed temporal_wire synthesis_exhaustive sygus termination signed_arithmetic classical_lk normal_form)
+     add_executable(hp_test_${suite} Tests/${suite}.cpp)
+     target_link_libraries(hp_test_${suite} PRIVATE Henpeck::henpeck)
+     hp_warnings(hp_test_${suite})
+diff --git a/cornerstone/Henpeck/Extraction/Normalize.hpp b/cornerstone/Henpeck/Extraction/Normalize.hpp
+new file mode 100644
+index 0000000..6715586
+--- /dev/null
++++ b/cornerstone/Henpeck/Extraction/Normalize.hpp
+@@ -0,0 +1,67 @@
++#pragma once
++#include "Extract.hpp"
++namespace Henpeck::extraction {
++// Generic proof-carrying evaluation, including dependent Pi applications,
++// Sigma projections already represented as terms, and FHI1 constructor data.
++// The normal value and the equality certificate are independently portable.
++struct NormalForm {
++    std::string value;
++    std::string identity;
++};
++namespace normalize_detail {
++template<class Checker>
++inline std::pair<Expr,Expr> application(const Checker& checker,const Expr& term,const std::vector<Expr>& args,Budget& b){
++    bounded(args.size()<=b.limits().nodes,"application argument limit");
++    auto applied=term;
++    for(const auto& arg:args){b.tick();applied=dt::app(applied,arg);}
++    auto local=b.limits();local.steps=(local.steps-b.used())/2;
++    auto type=checker.infer_closed(applied,local);
++    b.tick(local.steps);
++    return {applied,type};
++}
++}
++inline NormalForm normal_form(const dt::CheckedTerm& t,const std::vector<Expr>& args={},Limits limits={}){
++    Budget b(limits);dt::Checker checker;
++    auto application=normalize_detail::application(checker,t.term(),args,b);
++    auto type=dt::normalize(application.second,b);
++    auto value=dt::normalize(application.first,b);
++    auto checked=checker.check_with_budget(value,type,b);
++    if(!checked)throw ind::Error(checked.diagnostic.message,checked.diagnostic.status);
++    auto eq=checker.check_with_budget(dt::refl(type,value),dt::id(type,application.first,value),b);
++    if(!eq)throw ind::Error(eq.diagnostic.message,eq.diagnostic.status);
++    return {dt::serialize(value,type,limits),dt::serialize(eq.checked->term(),eq.checked->type(),limits)};
++}
++inline NormalForm normal_form(const ind::CheckedTerm& t,const std::vector<Expr>& args={},Limits limits={}){
++    Budget b(limits);ind::Checker checker(t.signature());
++    auto application=normalize_detail::application(checker,t.term(),args,b);
++    auto type=ind::normalize(t.signature(),application.second,b);
++    auto value=ind::normalize(t.signature(),application.first,b);
++    auto checked=checker.check_with_budget(value,type,b);
++    if(!checked)throw ind::Error(checked.diagnostic.message,checked.diagnostic.status);
++    auto eq=checker.check_with_budget(dt::refl(type,value),dt::id(type,application.first,value),b);
++    if(!eq)throw ind::Error(eq.diagnostic.message,eq.diagnostic.status);
++    return {ind::serialize(*checked.checked,limits),ind::serialize(*eq.checked,limits)};
++}
++inline bool verify_normal_form(const dt::CheckedTerm& t,const std::vector<Expr>& args,const NormalForm& r,Limits limits={}){
++    try{
++        Budget b(limits);auto a=normalize_detail::application(dt::Checker(),t.term(),args,b);
++        auto local=limits;local.steps=(limits.steps-b.used())/3;
++        auto value=dt::check_serialized(r.value,local);if(!value)return false;b.tick(local.steps);
++        auto identity=dt::check_serialized(r.identity,local);if(!identity)return false;b.tick(local.steps);
++        auto type=dt::normalize(a.second,b);
++        const auto& v=value.checked->term();
++        return value.checked->type()==type&&dt::normalize(v,b)==v&&identity.checked->type()==dt::id(type,a.first,v);
++    }catch(const std::exception&){return false;}
++}
++inline bool verify_normal_form(const ind::CheckedTerm& t,const std::vector<Expr>& args,const NormalForm& r,Limits limits={}){
++    try{
++        Budget b(limits);auto a=normalize_detail::application(ind::Checker(t.signature()),t.term(),args,b);
++        auto local=limits;local.steps=(limits.steps-b.used())/3;
++        auto value=ind::check_serialized_for(t.signature(),r.value,local);if(!value)return false;b.tick(local.steps);
++        auto identity=ind::check_serialized_for(t.signature(),r.identity,local);if(!identity)return false;b.tick(local.steps);
++        auto type=ind::normalize(t.signature(),a.second,b);
++        const auto& v=value.checked->term();
++        return value.checked->type()==type&&ind::normalize(t.signature(),v,b)==v&&identity.checked->type()==dt::id(type,a.first,v);
++    }catch(const std::exception&){return false;}
++}
++}
+diff --git a/cornerstone/Henpeck/Extraction/README.md b/cornerstone/Henpeck/Extraction/README.md
+index 9540a0c..adaaf80 100644
+--- a/cornerstone/Henpeck/Extraction/README.md
++++ b/cornerstone/Henpeck/Extraction/README.md
+@@ -27,3 +27,22 @@ to arbitrary target languages must have separate translation evidence.
+ The computation verify overloads take the original checked function, input
+ and output object and compare the replayed identity claim with the exact
+ application and numeral. For FHI1 they also require the original signature.
++
++## General checked normalization and application
++
++`Normalize.hpp` accepts a checked FSD1/FHI1 term and a sequence of typed
++dependent arguments, infers the resulting application type, normalizes it
++and the value, then checks the normal form and its identity with the original
++application. `NormalForm` carries a value artifact and a separate equality
++artifact. `verify_normal_form` replays both against the exact source,
++arguments, inferred normalized result type and FHI1 signature. It applies
++to checked constructor values, dependent products/sums and functions, not
++just Nat-to-Nat computations.
++
++    henpeck normalize --out normalized function.fsd argument.fsd
++    henpeck dtt normalized/value.fsd
++    henpeck dtt normalized/identity.fsd
++
++FHI1 arguments must use the exact same signature as the source. This remains
++proof-carrying normalization, not native compilation or arbitrary extraction
++of classical existence proofs.
+diff --git a/cornerstone/Henpeck/Tests/normal_form.cpp b/cornerstone/Henpeck/Tests/normal_form.cpp
+new file mode 100644
+index 0000000..4defab5
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/normal_form.cpp
+@@ -0,0 +1,36 @@
++#include "Extraction/Normalize.hpp"
++#include <iostream>
++namespace p=Firestone::proof;
++namespace dt=p::dtt;
++namespace ind=Henpeck::inductive;
++namespace ex=Henpeck::extraction;
++#define CHECK(x) do{if(!(x)){std::cerr<<__LINE__<<": "<<#x<<"\n";return 1;}}while(false)
++int main(){
++    auto nat=dt::nat(),z=dt::zero(),one=dt::succ(z);
++    // Dependent function: its result type specializes to the exact input.
++    auto motive=dt::sigma(nat,dt::id(nat,dt::var(0),dt::var(1)));
++    auto term=dt::lam(nat,dt::Expr::make(dt::Kind::Pair,{motive,dt::var(0),dt::refl(nat,dt::var(0))}));
++    auto type=dt::pi(nat,motive);
++    auto checked=dt::Checker().check(term,type);
++    CHECK(checked);
++    auto normal=ex::normal_form(*checked.checked,{one});
++    CHECK(ex::verify_normal_form(*checked.checked,{one},normal));
++    CHECK(!ex::verify_normal_form(*checked.checked,{z},normal));
++    auto v=dt::check_serialized(normal.value);
++    CHECK(v&&ex::natural_witness(*v.checked).value==1);
++    auto fake=normal;fake.identity=normal.value;
++    CHECK(!ex::verify_normal_form(*checked.checked,{one},fake));
++    auto sig=ind::Signature::admit({{"Unit",0}},{{"unit",0,{},{}}});
++    auto ctor=ind::construct(0);
++    auto f=dt::lam(nat,ctor);
++    auto cf=ind::Checker(sig).check(f,dt::pi(nat,ind::family(0)));CHECK(cf);
++    auto nf=ex::normal_form(*cf.checked,{z});
++    CHECK(ex::verify_normal_form(*cf.checked,{z},nf));
++    CHECK(!ex::verify_normal_form(*cf.checked,{one},nf));
++    auto other=ind::Signature::admit({{"Other",0}},{{"other",0,{},{}}});
++    auto alt=ind::Checker(other).check(f,dt::pi(nat,ind::family(0)));CHECK(alt);
++    CHECK(!ex::verify_normal_form(*alt.checked,{z},nf));
++    auto tiny=p::Limits{};tiny.steps=1;
++    CHECK(!ex::verify_normal_form(*cf.checked,{z},nf,tiny));
++    std::cout<<"dependent application and constructor normalization certificates passed\n";
++}

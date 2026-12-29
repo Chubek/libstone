@@ -1,0 +1,304 @@
+From ed20e56c77802ed043d132d41741c4ba29c1e290 Mon Sep 17 00:00:00 2001
+From: Henpeck Development <henpeck@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:45:33 +0200
+Subject: [PATCH 07/12] Complete checked signed integer arithmetic and
+ axiom-free DPLL(T) equality exchange
+
+---
+ cornerstone/Henpeck/Algorithms/SMT/README.md  | 11 ++++++
+ cornerstone/Henpeck/Algorithms/SMT/SMT.hpp    | 35 +++++++++++------
+ cornerstone/Henpeck/CMakeLists.txt            |  2 +-
+ .../Henpeck/Tests/signed_arithmetic.cpp       | 37 ++++++++++++++++++
+ cornerstone/Henpeck/Tests/termination.cpp     |  2 +-
+ firestone/libproof/Arithmetic.hpp             | 39 +++++++++++++++----
+ firestone/libproof/LinearSearch.hpp           | 10 +++++
+ firestone/libproof/README.md                  | 13 +++++++
+ 8 files changed, 128 insertions(+), 21 deletions(-)
+ create mode 100644 cornerstone/Henpeck/Tests/signed_arithmetic.cpp
+
+diff --git a/cornerstone/Henpeck/Algorithms/SMT/README.md b/cornerstone/Henpeck/Algorithms/SMT/README.md
+index 7cf902a..aa6de53 100644
+--- a/cornerstone/Henpeck/Algorithms/SMT/README.md
++++ b/cornerstone/Henpeck/Algorithms/SMT/README.md
+@@ -63,3 +63,14 @@ The tests exercise multi-round Boolean refinement, affine/EUF/BV/array
+ interactions, both directions of equality exchange when the order schemas
+ are allowed, exact claim/policy replay, adversarial provider rejection,
+ resource failure and concrete BV witnesses.
++
++## Built-in signed Int order and equality
++
++Default DPLL(T) now includes signed Int order facts directly in the checked
++linear certificate and exchanges equalities established by two independent
++linear combinations. This discharges multiple negative inequalities and
++arithmetic-to-EUF equalities without adding any named order axioms.
++The explicit `IntegerOrderSignature` path remains available for compatibility
++and retains its original named-axiom policy and provenance. Array store
++semantics are still explicit named assumptions. This is not a complete
++unbounded integer solver or a proof of Nelson–Oppen completeness.
+diff --git a/cornerstone/Henpeck/Algorithms/SMT/SMT.hpp b/cornerstone/Henpeck/Algorithms/SMT/SMT.hpp
+index e9d63a5..43800ea 100644
+--- a/cornerstone/Henpeck/Algorithms/SMT/SMT.hpp
++++ b/cornerstone/Henpeck/Algorithms/SMT/SMT.hpp
+@@ -137,13 +137,15 @@ class Reasoner {
+         fp::Context out;
+         for(const auto& f:facts_){
+             budget_.tick();
+-            const auto& t=f.first;
++            const auto& original=f.first;
++            const auto& t=original.op()==fp::Op::Not&&!options_.integer_order?original.args()[0]:original;
+             if((t.op()!=fp::Op::Equal&&t.op()!=fp::Op::Le&&t.op()!=fp::Op::Lt)||
++                (original.op()==fp::Op::Not&&t.op()==fp::Op::Equal)||
+                 t.args()[0].type()!=fp::Type::integer())continue;
+             try{
+                 (void)fp::affine(t.args()[0],budget_);
+                 (void)fp::affine(t.args()[1],budget_);
+-                out.insert(t);
++                out.insert(original);
+             }catch(const fp::Error& e){
+                 if(e.status()==fp::Status::ResourceLimit)throw;
+             }
+@@ -200,6 +202,12 @@ class Reasoner {
+         try{
+             auto weights=fp::find_linear_weights(j,budget_);
+             if(!weights)return {};
++            if(target.op()==fp::Op::Equal){
++                auto root=add({fp::Rule::Linear,{},fp::certificate_terms(j),{},{},std::move(*weights)});
++                for(const auto& a:positive)root=add({fp::Rule::ImpIntro,{root},{a}});
++                for(auto i=positive.rbegin();i!=positive.rend();++i)root=add({fp::Rule::ImpElim,{root,facts_.at(*i)}});
++                return root;
++            }
+             // This local proof is composed from existing positively proved
+             // facts. All inference nodes are replayed in the final conflict.
+             // Remove unused input rows before building the proof. Equality
+@@ -253,7 +261,7 @@ class Reasoner {
+         if(!positive.empty())if(auto id=linear(positive,fp::Term::truth(false)))return id;
+         for(const auto& n:negatives){
+             const auto& p=n.args()[0];
+-            if(p.op()!=fp::Op::Le&&p.op()!=fp::Op::Lt)continue;
++            if(p.op()!=fp::Op::Le&&p.op()!=fp::Op::Lt&&(p.op()!=fp::Op::Equal||options_.integer_order))continue;
+             if(p.args()[0].type()!=fp::Type::integer())continue;
+             if(auto id=linear(positive,p))return add({fp::Rule::NotElim,{facts_.at(n),*id}});
+         }
+@@ -304,18 +312,19 @@ class Reasoner {
+         return changed;
+     }
+     bool arithmetic_equalities(){
+-        if(!options_.integer_order)return false;
+         using L=IntegerOrderSignature::Law;
+-        const auto& order=*options_.integer_order;
+-        const auto name=order.name(L::Antisymmetry);
+-        auto found=theory_.axioms().find(name);
+-        if(found==theory_.axioms().end()||!policy_.allowed_axioms.count(name)||
+-            found->second!=order.formula(L::Antisymmetry,budget_))return false;
++        if(options_.integer_order){
++            const auto& order=*options_.integer_order;
++            const auto name=order.name(L::Antisymmetry);
++            auto found=theory_.axioms().find(name);
++            if(found==theory_.axioms().end()||!policy_.allowed_axioms.count(name)||
++                found->second!=order.formula(L::Antisymmetry,budget_))return false;
++        }
+         auto positive=affine_facts();if(positive.empty())return false;
+         std::set<fp::Term> terms;
+         // Only exchange terms participating in positive affine rows or
+         // equality atoms; do not generate arbitrary expression combinations.
+-        for(const auto& p:positive)for(const auto& side:p.args()){
++        for(const auto& p:positive)for(const auto& side:(p.op()==fp::Op::Not?p.args()[0]:p).args()){
+             auto a=fp::affine(side,budget_);
+             for(const auto& term:a.coefficients)terms.insert(term.first);
+         }
+@@ -326,6 +335,10 @@ class Reasoner {
+             if(facts_.count(eq)||facts_.count(fp::equal(*b,*a)))continue;
+             if(pairs_>=options_.exchange_pairs){limited_=true;return progress;}
+             ++pairs_;
++            if(!options_.integer_order){
++                if(auto id=linear(positive,eq)){remember(eq,*id);progress=true;}
++                continue;
++            }
+             auto lr=fp::binary(fp::Op::Le,*a,*b),rl=fp::binary(fp::Op::Le,*b,*a);
+             auto first=linear(positive,lr);if(!first)continue;
+             auto second=linear(positive,rl);if(!second)continue;
+@@ -340,7 +353,7 @@ class Reasoner {
+     bool exchange(){
+         auto positive=affine_facts();
+         std::set<fp::Term> symbols;
+-        for(const auto& p:positive)for(const auto& side:p.args()){
++        for(const auto& p:positive)for(const auto& side:(p.op()==fp::Op::Not?p.args()[0]:p).args()){
+             auto a=fp::affine(side,budget_);
+             for(const auto& term:a.coefficients)symbols.insert(term.first);
+         }
+diff --git a/cornerstone/Henpeck/CMakeLists.txt b/cornerstone/Henpeck/CMakeLists.txt
+index e82cb7a..e11e02e 100644
+--- a/cornerstone/Henpeck/CMakeLists.txt
++++ b/cornerstone/Henpeck/CMakeLists.txt
+@@ -52,7 +52,7 @@ if(BUILD_TESTING)
+   add_test(NAME henpeck.algorithm_registry COMMAND hp_test_algorithm_registry "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Algorithms.hen")
+   add_test(NAME henpeck.algorithm_cli COMMAND henpeck check "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Algorithms.hen")
+   add_test(NAME henpeck.synthesis_cli COMMAND henpeck synth "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Synthesis.sl")
+-  foreach(suite IN ITEMS session frontend dependent language extensions malformed temporal_wire synthesis_exhaustive sygus termination)
++  foreach(suite IN ITEMS session frontend dependent language extensions malformed temporal_wire synthesis_exhaustive sygus termination signed_arithmetic)
+     add_executable(hp_test_${suite} Tests/${suite}.cpp)
+     target_link_libraries(hp_test_${suite} PRIVATE Henpeck::henpeck)
+     hp_warnings(hp_test_${suite})
+diff --git a/cornerstone/Henpeck/Tests/signed_arithmetic.cpp b/cornerstone/Henpeck/Tests/signed_arithmetic.cpp
+new file mode 100644
+index 0000000..94e6b27
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/signed_arithmetic.cpp
+@@ -0,0 +1,37 @@
++#include "Algorithms/SMT/SMT.hpp"
++#include <iostream>
++namespace p=Firestone::proof;
++namespace s=henpeck::algorithms::smt;
++#define CHECK(x) do{if(!(x)){std::cerr<<__LINE__<<": "<<#x<<"\n";return 1;}}while(false)
++int main(){
++    p::Theory t;
++    auto x=p::Term::free("x",p::Type::integer()),y=p::Term::free("y",x.type());
++    auto le=[](auto a,auto b){return p::binary(p::Op::Le,a,b);};
++    auto lt=[](auto a,auto b){return p::binary(p::Op::Lt,a,b);};
++    auto zero=p::integer(0);
++    std::vector<p::Judgment> claims{
++        {{p::negate(le(x,y)),p::negate(lt(y,x))},p::Term::truth(false)},
++        {{le(zero,x),p::negate(lt(zero,x))},p::equal(x,zero)},
++        {{p::negate(le(x,y))},lt(y,x)},
++        {{le(x,y)},p::negate(lt(y,x))}
++    };
++    for(const auto& j:claims){
++        auto cert=p::run_tactic(p::linarith(),t,j);
++        CHECK(cert&&p::Kernel().check(t,*cert));
++        auto replay=p::deserialize(p::serialize(*cert));
++        CHECK(p::Kernel().check(t,replay));
++        auto bad=*cert;bad.nodes.back().weights.assign(bad.nodes.back().weights.size(),p::Integer(0));
++        CHECK(!p::Kernel().check(t,bad));
++        auto answer=s::Solver().solve(t,j);
++        CHECK(answer.certificate&&answer.status==p::Status::Checked);
++    }
++    auto f=p::Term::free("f",p::Type::arrow(x.type(),x.type()));
++    auto e=s::Solver().solve(t,{{le(x,y),le(y,x)},p::equal(p::apply(f,x),p::apply(f,y))});
++    CHECK(e.certificate&&e.status==p::Status::Checked);
++    CHECK(!p::run_tactic(p::linarith(),t,{{le(x,y)},p::equal(x,y)}));
++    CHECK(!p::run_tactic(p::linarith(),t,{{p::negate(le(x,y))},lt(x,y)}));
++    CHECK(!p::run_tactic(p::linarith(),t,{{},p::negate(p::equal(x,y))}));
++    auto cert=p::run_tactic(p::linarith(),t,claims[1]);
++    CHECK(cert);auto bad=*cert;bad.nodes.back().weights.resize(bad.nodes.back().weights.size()/2);CHECK(!p::Kernel().check(t,bad));
++    std::cout<<"signed linear certificates, equality directions and axiom-free DPLL(T) passed\n";
++}
+diff --git a/cornerstone/Henpeck/Tests/termination.cpp b/cornerstone/Henpeck/Tests/termination.cpp
+index 2fba6a0..a9bbc30 100644
+--- a/cornerstone/Henpeck/Tests/termination.cpp
++++ b/cornerstone/Henpeck/Tests/termination.cpp
+@@ -9,7 +9,7 @@ int main(){
+     auto n=p::Term::free("n",p::Type::integer()),m=p::Term::free("m",p::Type::integer());
+     auto zero=p::integer(0),one=p::integer(1),nn=p::binary(p::Op::Le,zero,n);
+     auto guard=p::binary(p::Op::Lt,zero,n);auto dec=Command::assign(n,p::binary(p::Op::Sub,n,one));
+-    a::Program program{{n},nn,Command::loop(guard,nn,dec),p::negate(guard)};
++    a::Program program{{n},nn,Command::loop(guard,nn,dec),p::equal(n,zero)};
+     a::Rankings ranks{{{}, {n}}};
+     auto r=a::verify_total(t,program,ranks);
+     if(r.diagnostic.status!=p::Status::Checked)std::cerr<<r.diagnostic.message<<"\n";
+diff --git a/firestone/libproof/Arithmetic.hpp b/firestone/libproof/Arithmetic.hpp
+index 198247a..7aaf26b 100644
+--- a/firestone/libproof/Arithmetic.hpp
++++ b/firestone/libproof/Arithmetic.hpp
+@@ -50,6 +50,12 @@ inline Affine inequality(const Term& p,bool complement,Budget& budget){
+     if((p.op()==Op::Lt)!=complement)f.constant=checked_integer(f.constant+Integer(1),budget);
+     return f;
+ }
++// Negated integer order predicates are exact complementary halfspaces.
++// This uses the same mathematical Int semantics as the existing +1 encoding.
++inline Affine signed_inequality(const Term& p,bool complement,Budget& budget){
++    if(p.op()==Op::Not)return inequality(p.args()[0],!complement,budget);
++    return inequality(p,complement,budget);
++}
+ inline std::vector<Affine> linear_rows(const Judgment& j,Budget& budget){
+     std::vector<Affine> rows;
+     for(const auto& a:j.assumptions){
+@@ -57,22 +63,39 @@ inline std::vector<Affine> linear_rows(const Judgment& j,Budget& budget){
+             auto x=affine(a.args()[0],budget),y=affine(a.args()[1],budget);
+             auto diff=sum(std::move(x),scale(std::move(y),Integer(-1),budget),budget);
+             rows.push_back(diff);rows.push_back(scale(std::move(diff),Integer(-1),budget));
+-        }else rows.push_back(inequality(a,false,budget));
++        }else rows.push_back(signed_inequality(a,false,budget));
+     }
+-    if(j.conclusion.op()!=Op::False)rows.push_back(inequality(j.conclusion,true,budget));
++    if(j.conclusion.op()!=Op::False)rows.push_back(signed_inequality(j.conclusion,true,budget));
+     return rows;
+ }
+-inline bool verify_linear(const Judgment& j,const std::vector<Integer>& weights,Budget& budget){
+-    auto rows=linear_rows(j,budget);
+-    require(rows.size()==weights.size(),"linear certificate dimension mismatch");
++inline bool verify_linear_rows(std::vector<Affine> rows,const std::vector<Integer>& weights,
++                               std::size_t offset,Budget& budget){
++    require(offset<=weights.size()&&rows.size()<=weights.size()-offset,"linear certificate dimension mismatch");
+     Affine total;
+     for(std::size_t i=0;i<rows.size();++i){
+-        budget.tick();require(weights[i].sign()>=0,"negative inequality weight");
+-        checked_integer(weights[i],budget);
+-        total=sum(std::move(total),scale(std::move(rows[i]),weights[i],budget),budget);
++        const auto& w=weights[offset+i];
++        budget.tick();require(w.sign()>=0,"negative inequality weight");
++        checked_integer(w,budget);
++        total=sum(std::move(total),scale(std::move(rows[i]),w,budget),budget);
+     }
+     return total.coefficients.empty()&&total.constant.sign()>0;
+ }
++inline bool verify_linear(const Judgment& j,const std::vector<Integer>& weights,Budget& budget){
++    if(j.conclusion.op()==Op::Equal){
++        // Equality requires BOTH independent refutations, one for each
++        // orientation of <=. Do not treat equality as a single inequality.
++        const auto& a=j.conclusion.args()[0];const auto& b=j.conclusion.args()[1];
++        require(a.type()==Type::integer()&&b.type()==Type::integer(),"linear equality requires Int");
++        auto left=linear_rows({j.assumptions,binary(Op::Le,a,b)},budget);
++        auto right=linear_rows({j.assumptions,binary(Op::Le,b,a)},budget);
++        require(left.size()<=weights.size()&&right.size()==weights.size()-left.size(),"linear equality certificate dimension mismatch");
++        auto offset=left.size();
++        return verify_linear_rows(std::move(left),weights,0,budget)&&verify_linear_rows(std::move(right),weights,offset,budget);
++    }
++    auto rows=linear_rows(j,budget);
++    require(rows.size()==weights.size(),"linear certificate dimension mismatch");
++    return verify_linear_rows(std::move(rows),weights,0,budget);
++}
+ inline Integer gcd(Integer a,Integer b,Budget& budget){
+     a=a.abs();b=b.abs();
+     while(!b.is_zero()){budget.tick();auto r=a%b;a=std::move(b);b=std::move(r);}return a;
+diff --git a/firestone/libproof/LinearSearch.hpp b/firestone/libproof/LinearSearch.hpp
+index 3e98997..2f13d89 100644
+--- a/firestone/libproof/LinearSearch.hpp
++++ b/firestone/libproof/LinearSearch.hpp
+@@ -5,6 +5,16 @@ namespace Firestone::proof {
+ // inequalities. Carries the nonnegative integer combination of source rows.
+ // Failure to find a certificate is not satisfiability.
+ inline std::optional<std::vector<Integer>> find_linear_weights(const Judgment& j,Budget& budget){
++    if(j.conclusion.op()==Op::Equal){
++        const auto& a=j.conclusion.args()[0];const auto& b=j.conclusion.args()[1];
++        require(a.type()==Type::integer()&&b.type()==Type::integer(),"linear equality requires Int");
++        auto left=find_linear_weights({j.assumptions,binary(Op::Le,a,b)},budget);
++        if(!left)return {};
++        auto right=find_linear_weights({j.assumptions,binary(Op::Le,b,a)},budget);
++        if(!right)return {};
++        bounded(left->size()<=budget.limits().nodes&&right->size()<=budget.limits().nodes-left->size(),"linear equality weight limit");
++        left->insert(left->end(),right->begin(),right->end());return left;
++    }
+     struct Row {Affine affine;std::vector<Integer> weights;};
+     auto initial=linear_rows(j,budget);auto n=initial.size();
+     bounded(n<=budget.limits().nodes&&(!n||n<=1000000/n),"linear search matrix limit");
+diff --git a/firestone/libproof/README.md b/firestone/libproof/README.md
+index 6d06fb8..d9444e9 100644
+--- a/firestone/libproof/README.md
++++ b/firestone/libproof/README.md
+@@ -12,3 +12,16 @@ ctest --test-dir build/proof --output-on-failure
+ Include `<libproof/LibProof.hpp>` and link `Firestone::proof`.
+ `hencheck` independently replays the versioned proof artifacts. The optional
+ `Firestone::proof_c` shared library provides a C11-compatible opaque result API.
++
++### Signed integer linear certificate extension
++
++The `Linear` rule accepts negative integer order predicates as exact
++complementary halfspaces: not(a ≤ b) is b < a, and not(a < b) is b ≤ a.
++For an Int equality conclusion the weights are two consecutive complete
++nonnegative combinations, proving the two opposite ≤ judgments; both must
++independently cancel all variable coefficients and yield a positive constant.
++Older positive-affine FSP1 payloads retain exactly their prior meaning.
++A checker predating this extension rejects the newly supported judgments.
++No arbitrary disequality is projected into one halfspace, and no new axiom
++or unverified SAT/SMT solver is used. Fourier–Motzkin remains a bounded
++relaxation; failure is not a satisfiability proof.

@@ -1,0 +1,426 @@
+From 2aa59d48c61b548908ad1abaccf902d38fcb5345 Mon Sep 17 00:00:00 2001
+From: Henpeck Development <henpeck@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:26:22 +0200
+Subject: [PATCH 01/12] Complete finite CTL HOL circuit bridge and portable
+ temporal evidence
+
+---
+ cornerstone/Henpeck/Algorithms/Algorithms.hpp |   2 +
+ .../Algorithms/ModelChecking/CTLHOL.hpp       | 134 ++++++++++++++++++
+ .../Algorithms/ModelChecking/README.md        |  28 +++-
+ .../Algorithms/ModelChecking/TemporalWire.hpp |  90 ++++++++++++
+ cornerstone/Henpeck/CMakeLists.txt            |   2 +-
+ cornerstone/Henpeck/Logics/README.md          |   3 +-
+ cornerstone/Henpeck/Logics/Temporal.hpp       |   6 +-
+ cornerstone/Henpeck/Tests/temporal_wire.cpp   |  43 ++++++
+ cornerstone/Henpeck/tests/acceptance.md       |   2 +-
+ 9 files changed, 303 insertions(+), 7 deletions(-)
+ create mode 100644 cornerstone/Henpeck/Algorithms/ModelChecking/CTLHOL.hpp
+ create mode 100644 cornerstone/Henpeck/Algorithms/ModelChecking/TemporalWire.hpp
+ create mode 100644 cornerstone/Henpeck/Tests/temporal_wire.cpp
+
+diff --git a/cornerstone/Henpeck/Algorithms/Algorithms.hpp b/cornerstone/Henpeck/Algorithms/Algorithms.hpp
+index 0751dea..439e116 100644
+--- a/cornerstone/Henpeck/Algorithms/Algorithms.hpp
++++ b/cornerstone/Henpeck/Algorithms/Algorithms.hpp
+@@ -13,6 +13,8 @@
+ #include "Groebner/Groebner.hpp"
+ #include "ModelChecking/ModelChecking.hpp"
+ #include "ModelChecking/CTLReplay.hpp"
++#include "ModelChecking/CTLHOL.hpp"
++#include "ModelChecking/TemporalWire.hpp"
+ #include "SymbolicExecution/SymbolicExecution.hpp"
+ #include "Synthesis/Synthesis.hpp"
+ #include "Synthesis/GrammarText.hpp"
+diff --git a/cornerstone/Henpeck/Algorithms/ModelChecking/CTLHOL.hpp b/cornerstone/Henpeck/Algorithms/ModelChecking/CTLHOL.hpp
+new file mode 100644
+index 0000000..9efeeae
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/ModelChecking/CTLHOL.hpp
+@@ -0,0 +1,134 @@
++#pragma once
++#include "CTLReplay.hpp"
++#include "../CDCL/CDCL.hpp"
++
++namespace henpeck::algorithms::model_checking {
++// A finite CTL formula has a Boolean circuit semantics: unroll each monotone
++// least/greatest operator exactly |states| times from bottom/top. All gates
++// are fresh, topologically ordered, uniquely determined by the graph. The
++// HOL judgment has the circuit equations as explicit assumptions, not axioms.
++namespace ctl_hol_detail {
++using Terms=std::vector<fp::Term>;
++class Circuit {
++    const Kripke& g_;
++    fp::Budget& b_;
++    fp::Context equations_;
++    std::size_t next_=0,bytes_=0;
++    fp::Term gate(const fp::Term& rhs){
++        b_.tick();
++        fp::bounded(next_<b_.limits().nodes,"CTL circuit gate limit");
++        auto v=fp::Term::free("$ctl"+std::to_string(next_++),fp::Type::boolean());
++        auto eq=fp::equal(v,rhs);
++        fp::bounded(eq.key().size()<=b_.limits().bytes-bytes_,"CTL circuit byte limit");
++        bytes_+=eq.key().size();equations_.insert(std::move(eq));return v;
++    }
++    fp::Term fold(const Terms& xs,std::size_t a,std::size_t z,bool all){
++        b_.tick();
++        if(a==z)return fp::Term::truth(all);
++        if(z-a==1)return xs[a];
++        const auto m=a+(z-a)/2;
++        auto left=fold(xs,a,m,all);auto right=fold(xs,m,z,all);
++        return gate(fp::binary(all?fp::Op::And:fp::Op::Or,left,right));
++    }
++    Terms pre(const Terms& src,bool all){
++        Terms result;
++        for(const auto& row:g_.successors){
++            Terms rhs;
++            for(auto d:row){b_.tick();rhs.push_back(src[d]);}
++            result.push_back(fold(rhs,0,rhs.size(),all));
++        }
++        return result;
++    }
++    Terms compile(const CTL& q,std::size_t depth){
++        b_.tick();b_.depth(depth);
++        using K=CTL::Kind;
++        const auto k=q.kind();
++        fp::require(q.args().size()==ctl_detail::arity(k),"invalid CTL arity");
++        const auto n=g_.successors.size();
++        if(k==K::True)return Terms(n,fp::Term::truth(true));
++        if(k==K::Atom){
++            auto it=g_.labels.find(q.name());fp::require(it!=g_.labels.end(),"undefined CTL atom");
++            Terms out;for(State s=0;s<n;++s){b_.tick();out.push_back(fp::Term::truth(it->second.count(s)!=0));}
++            return out;
++        }
++        auto left=compile(q.args()[0],depth+1);
++        Terms right;
++        if(q.args().size()==2)right=compile(q.args()[1],depth+1);
++        if(k==K::EX||k==K::AX)return pre(left,k==K::AX);
++        if(k==K::And||k==K::Or||k==K::Not){
++            for(State s=0;s<n;++s)
++                left[s]=gate(k==K::Not?fp::negate(left[s]):
++                    fp::binary(k==K::And?fp::Op::And:fp::Op::Or,left[s],right[s]));
++            return left;
++        }
++        const bool greatest=k==K::AG||k==K::EG;
++        const bool all=k==K::AG||k==K::AF||k==K::AU;
++        Terms current(n,fp::Term::truth(greatest));
++        for(std::size_t i=0;i<n;++i){
++            auto previous=pre(current,all);
++            for(State s=0;s<n;++s){
++                b_.tick();
++                if(greatest)current[s]=gate(fp::conjunction(left[s],previous[s]));
++                else if(k==K::EF||k==K::AF)current[s]=gate(fp::disjunction(left[s],previous[s]));
++                else current[s]=gate(fp::disjunction(right[s],gate(fp::conjunction(left[s],previous[s]))));
++            }
++        }
++        return current;
++    }
++public:
++    Circuit(const Kripke& g,fp::Budget& b):g_(g),b_(b){g.validate(b);}
++    fp::Judgment judgment(const CTL& q,const States& satisfying){
++        logics::temporal_detail::validate_states(g_,satisfying,b_);
++        auto outputs=compile(q,1);
++        Terms facts;
++        for(State s=0;s<outputs.size();++s){
++            b_.tick();
++            facts.push_back(satisfying.count(s)?outputs[s]:fp::negate(outputs[s]));
++        }
++        auto root=fold(facts,0,facts.size(),true);
++        return {std::move(equations_),std::move(root)};
++    }
++};
++}
++struct CTLHOLResult {
++    fp::Status status=fp::Status::Unknown;
++    CTLEvidence evidence;
++    std::optional<fp::Certificate> proof;
++    std::string detail;
++};
++inline fp::Judgment ctl_hol_judgment(const Kripke& g,const CTL& q,const States& satisfying,fp::Limits limits={}){
++    fp::Budget b(limits);return ctl_hol_detail::Circuit(g,b).judgment(q,satisfying);
++}
++inline fp::Diagnostic check_ctl_hol(const Kripke& g,const CTL& q,const CTLHOLResult& result,fp::Limits limits={}){
++    try{
++        fp::Budget b(limits);
++        fp::require(result.status==fp::Status::Checked&&result.proof.has_value(),"missing CTL HOL proof");
++        const auto states=ctl_detail::replay(g,q,result.evidence,b);
++        const auto claim=ctl_hol_detail::Circuit(g,b).judgment(q,states);
++        fp::require(result.proof->claim==claim,"CTL HOL proof does not match reconstructed circuit");
++        fp::Theory theory;
++        return fp::Kernel().check(theory,*result.proof,{},safety_detail::remaining(b)).diagnostic;
++    }catch(const fp::Error& e){return {e.status(),e.what(),{}};}
++    catch(const std::bad_alloc&){return {fp::Status::ResourceLimit,"allocation failure",{}};}
++}
++inline CTLHOLResult prove_ctl_hol(const Kripke& g,const CTL& q,fp::Limits limits={}){
++    CTLHOLResult r;
++    try{
++        fp::Budget b(limits);
++        auto rows=ctl_detail::Walk(g,b).proof(q);
++        r.evidence={fp::Status::Checked,std::move(rows),"finite CTL derivation"};
++        const auto states=ctl_detail::replay(g,q,r.evidence,b);
++        const auto claim=ctl_hol_detail::Circuit(g,b).judgment(q,states);
++        auto local=safety_detail::remaining(b);local.steps/=2;
++        fp::Theory theory;
++        auto proof=cdcl::prove(theory,claim,true,{},local);
++        if(!proof){r.detail="no replayable Boolean circuit proof";return r;}
++        b.tick(local.steps);
++        auto checked=fp::Kernel().check(theory,*proof,{},safety_detail::remaining(b));
++        r.status=checked.diagnostic.status;r.detail=checked.diagnostic.message;
++        if(checked)r.proof=std::move(proof);
++    }catch(const fp::Error& e){r.status=e.status();r.detail=e.what();}
++    catch(const std::bad_alloc&){r.status=fp::Status::ResourceLimit;r.detail="allocation failure";}
++    return r;
++}
++}
+diff --git a/cornerstone/Henpeck/Algorithms/ModelChecking/README.md b/cornerstone/Henpeck/Algorithms/ModelChecking/README.md
+index 099df0e..3f0f981 100644
+--- a/cornerstone/Henpeck/Algorithms/ModelChecking/README.md
++++ b/cornerstone/Henpeck/Algorithms/ModelChecking/README.md
+@@ -115,7 +115,7 @@ replay.
+ 
+ The supported model is explicitly enumerated and total, with all paths
+ interpreted without fairness assumptions. Symbolic unbounded-state PDR,
+-arithmetic PDR, and general CTL-to-HOL translation are unsupported.
++arithmetic PDR, and fair CTL and infinite-state CTL translation are unsupported.
+ `steps` meters graph scans and replay effort; PDR search and replay share
+ this limit, as do CTL generation and replay. `check_ctl_initial` charges its
+ initial-state scan to the replay budget. `depth` bounds PDR frame/obligation
+@@ -131,7 +131,8 @@ carry no definitive verdict.
+ | Explicit-state PDR with replayed invariants and concrete paths | IMPLEMENTED |
+ | CTL truth-set and initial-state replay | IMPLEMENTED |
+ | Finite HOL safety certificate generation and replay | IMPLEMENTED |
+-| Fair CTL, general CTL-to-HOL translation, serialized finite evidence | NOT IMPLEMENTED |
++| Portable finite evidence and finite CTL-to-HOL circuit translation | IMPLEMENTED |
++| Fair CTL and mechanized meta-theorem of translation soundness | NOT IMPLEMENTED |
+ 
+ Reproduce the local tests from the repository root:
+ 
+@@ -148,3 +149,26 @@ against worklist reachability and the existing CTL evaluator, corrupted
+ and stale evidence, strong until over a branching cycle, exhausted limits,
+ and finite/bit-blast HOL certificate replay. These tests are regression
+ coverage, not a mechanized proof of the implementation.
++
++## Portable finite evidence and HOL circuit semantics
++
++`TemporalWire.hpp` implements canonical `HPCTL1;` and `HPSAFE1;` bundles.
++The reader compares the complete model, formula (for CTL), initial states and
++property before replaying evidence. A valid certificate for a different model
++is not accepted as a certificate for this model. No status is trusted on load.
++
++`CTLHOL.hpp` implements **all twelve finite CTL constructors** as a
++topologically ordered Boolean circuit. Least and greatest fixed points unroll
++exactly N times from bottom and top, respectively, on an N-state graph.
++Each monotone iteration can add/remove at most N elements before stabilization.
++The translator is independent of the satisfaction table evaluator. Its exact
++HOL judgment has acyclic gate equations as explicit assumptions, and asserts
++the entire computed root truth table. These equations uniquely determine all
++gate variables; they are not axioms added to the theory. The bit-blasting CDCL
++provider constructs an FSP1 certificate, and `check_ctl_hol` reconstructs the
++judgment from the original graph/formula and independently checks the finite
++rows and kernel proof. Use `check_ctl_initial` to distinguish a refuted initial
++state from a property holding at all initial states.
++
++This is a finite translation validated by executable replay, not a mechanized
++meta-theorem proving C++ checker soundness, nor fair or infinite-state CTL.
+diff --git a/cornerstone/Henpeck/Algorithms/ModelChecking/TemporalWire.hpp b/cornerstone/Henpeck/Algorithms/ModelChecking/TemporalWire.hpp
+new file mode 100644
+index 0000000..7030145
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/ModelChecking/TemporalWire.hpp
+@@ -0,0 +1,90 @@
++#pragma once
++#include "CTLHOL.hpp"
++#include <libproof/Serialization.hpp>
++namespace henpeck::algorithms::model_checking {
++namespace temporal_wire {
++inline void number(std::string& out,std::size_t n,fp::Budget& b){
++    b.tick();fp::wire::num(out,n);fp::wire::check_size(out,b.limits());
++}
++inline void string(std::string& out,const std::string& v,fp::Budget& b){
++    b.tick();fp::bounded(v.size()<=b.limits().bytes-out.size(),"temporal wire byte limit");
++    fp::field(out,v);fp::wire::check_size(out,b.limits());
++}
++template<class Range> inline void indices(std::string& out,const Range& xs,fp::Budget& b){
++    fp::bounded(xs.size()<=b.limits().nodes,"temporal wire index limit");
++    number(out,xs.size(),b);for(auto x:xs)number(out,x,b);
++}
++inline std::string graph_identity(const Kripke& g,fp::Budget& b){
++    g.validate(b);std::string out;
++    number(out,g.successors.size(),b);
++    for(const auto& row:g.successors)indices(out,row,b);
++    indices(out,g.initial,b);
++    number(out,g.labels.size(),b);
++    for(const auto& label:g.labels){string(out,label.first,b);indices(out,label.second,b);}
++    return out;
++}
++inline void formula(std::string& out,const CTL& q,fp::Budget& b,std::size_t depth){
++    b.depth(depth);fp::require(q.args().size()==ctl_detail::arity(q.kind()),"invalid CTL arity");
++    number(out,static_cast<std::size_t>(q.kind()),b);string(out,q.name(),b);
++    for(const auto& sub:q.args())formula(out,sub,b,depth+1);
++}
++inline States read_set(fp::wire::Reader& in,fp::Budget& b){
++    States out;const auto n=in.count();
++    for(std::size_t i=0;i<n;++i){b.tick();auto x=in.number(';');fp::require(out.empty()||x>*out.rbegin(),"noncanonical state order");out.insert(x);}
++    return out;
++}
++inline std::string identity(const Kripke& g,const CTL& q,fp::Budget& b){
++    auto out=graph_identity(g,b);formula(out,q,b,1);return out;
++}
++}
++// Serialization carries exact graph and formula (including initial states),
++// checked rows. A corresponding FSP1 proof uses the existing Firestone codec. Loading never trusts
++// a status field: validate against the consumer's original graph/formula.
++inline std::string serialize_ctl(const Kripke& g,const CTL& q,const CTLEvidence& evidence,fp::Limits limits={}){
++    fp::Budget b(limits);(void)ctl_detail::replay(g,q,evidence,b);
++    std::string out="HPCTL1;";
++    temporal_wire::string(out,temporal_wire::identity(g,q,b),b);
++    temporal_wire::number(out,evidence.rows.size(),b);
++    for(const auto& row:evidence.rows){
++        temporal_wire::indices(out,row.satisfying,b);
++        temporal_wire::number(out,row.iterations.size(),b);
++        for(const auto& set:row.iterations)temporal_wire::indices(out,set,b);
++    }
++    return out;
++}
++inline CTLEvidence deserialize_ctl(const Kripke& g,const CTL& q,std::string_view bytes,fp::Limits limits={}){
++    fp::Budget b(limits);
++    fp::require(bytes.substr(0,7)=="HPCTL1;","CTL wire magic mismatch");
++    fp::bounded(bytes.size()<=limits.bytes,"CTL wire byte limit");
++    fp::wire::Reader in(bytes.substr(7),b);
++    fp::require(in.take()==temporal_wire::identity(g,q,b),"CTL graph or formula identity mismatch");
++    CTLEvidence out;const auto n=in.count();
++    for(std::size_t i=0;i<n;++i){
++        CTLRow row;row.satisfying=temporal_wire::read_set(in,b);
++        auto count=in.count();for(std::size_t j=0;j<count;++j)row.iterations.push_back(temporal_wire::read_set(in,b));
++        out.rows.push_back(std::move(row));
++    }
++    in.end();out.status=fp::Status::Checked;(void)ctl_detail::replay(g,q,out,b);
++    out.detail="decoded and replayed finite CTL proof";return out;
++}
++inline std::string serialize_safety(const Kripke& g,const States& safe,const Evidence& evidence,fp::Limits limits={}){
++    fp::Budget b(limits);auto verified=safety_detail::replay(g,safe,evidence,b);
++    std::string out="HPSAFE1;";
++    temporal_wire::string(out,temporal_wire::graph_identity(g,b),b);
++    temporal_wire::indices(out,safe,b);
++    temporal_wire::number(out,verified.status==fp::Status::Checked?0:1,b);
++    temporal_wire::indices(out,evidence.invariant,b);temporal_wire::indices(out,evidence.trace,b);
++    return out;
++}
++inline Evidence deserialize_safety(const Kripke& g,const States& safe,std::string_view bytes,fp::Limits limits={}){
++    fp::Budget b(limits);fp::require(bytes.substr(0,8)=="HPSAFE1;","safety wire magic mismatch");
++    fp::bounded(bytes.size()<=limits.bytes,"safety wire byte limit");
++    fp::wire::Reader in(bytes.substr(8),b);
++    fp::require(in.take()==temporal_wire::graph_identity(g,b)&&temporal_wire::read_set(in,b)==safe,"safety model identity mismatch");
++    auto tag=in.number(';');fp::require(tag<=1,"invalid safety verdict");
++    Evidence out;out.status=tag==0?fp::Status::Checked:fp::Status::Counterexample;
++    out.invariant=temporal_wire::read_set(in,b);auto n=in.count();
++    for(std::size_t i=0;i<n;++i)out.trace.push_back(in.number(';'));
++    in.end();(void)safety_detail::replay(g,safe,out,b);return out;
++}
++}
+diff --git a/cornerstone/Henpeck/CMakeLists.txt b/cornerstone/Henpeck/CMakeLists.txt
+index ab8b516..93b1b4e 100644
+--- a/cornerstone/Henpeck/CMakeLists.txt
++++ b/cornerstone/Henpeck/CMakeLists.txt
+@@ -51,7 +51,7 @@ if(BUILD_TESTING)
+   hp_warnings(hp_test_algorithm_registry)
+   add_test(NAME henpeck.algorithm_registry COMMAND hp_test_algorithm_registry "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Algorithms.hen")
+   add_test(NAME henpeck.algorithm_cli COMMAND henpeck check "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Algorithms.hen")
+-  foreach(suite IN ITEMS session frontend dependent language extensions malformed)
++  foreach(suite IN ITEMS session frontend dependent language extensions malformed temporal_wire)
+     add_executable(hp_test_${suite} Tests/${suite}.cpp)
+     target_link_libraries(hp_test_${suite} PRIVATE Henpeck::henpeck)
+     hp_warnings(hp_test_${suite})
+diff --git a/cornerstone/Henpeck/Logics/README.md b/cornerstone/Henpeck/Logics/README.md
+index 300e506..ec99b60 100644
+--- a/cornerstone/Henpeck/Logics/README.md
++++ b/cornerstone/Henpeck/Logics/README.md
+@@ -92,7 +92,8 @@ part of this safety claim because the safe set is supplied explicitly.
+ | Feature | Status |
+ |---|---|
+ | Finite explicit `AG` safety evidence replay and path checking | IMPLEMENTED |
+-| Mechanically verified CTL-to-HOL translation | NOT IMPLEMENTED |
++| Finite CTL-to-HOL circuit translation and FSP1 replay | IMPLEMENTED (Algorithms/ModelChecking/CTLHOL.hpp) |
++| Mechanized meta-theorem of translation soundness | NOT IMPLEMENTED |
+ 
+ Targeted test commands from the repo root:
+ 
+diff --git a/cornerstone/Henpeck/Logics/Temporal.hpp b/cornerstone/Henpeck/Logics/Temporal.hpp
+index 655e76e..ca5e14f 100644
+--- a/cornerstone/Henpeck/Logics/Temporal.hpp
++++ b/cornerstone/Henpeck/Logics/Temporal.hpp
+@@ -43,8 +43,10 @@ class ModelChecker {
+     }
+     States eval(const CTL& q,std::size_t depth){
+         budget_.tick();budget_.depth(depth);using K=CTL::Kind;
+-        if(q.kind()==K::Atom){auto i=graph_.labels.find(q.name());fp::require(i!=graph_.labels.end(),"unknown CTL atom");return i->second;}
+-        if(q.kind()==K::True)return all_;
++        if(q.kind()==K::Atom){fp::require(q.args().empty(),"invalid CTL atom arity");auto i=graph_.labels.find(q.name());fp::require(i!=graph_.labels.end(),"unknown CTL atom");return i->second;}
++        if(q.kind()==K::True){fp::require(q.args().empty(),"invalid CTL truth arity");return all_;}
++        const bool binary=q.kind()==K::And||q.kind()==K::Or||q.kind()==K::EU||q.kind()==K::AU;
++        fp::require(q.args().size()==(binary?2u:1u),"invalid CTL arity");
+         auto x=eval(q.args()[0],depth+1);
+         switch(q.kind()){
+         case K::Not:{States r;for(auto s:all_){budget_.tick();if(!x.count(s))r.insert(s);}return r;}
+diff --git a/cornerstone/Henpeck/Tests/temporal_wire.cpp b/cornerstone/Henpeck/Tests/temporal_wire.cpp
+new file mode 100644
+index 0000000..45c3889
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/temporal_wire.cpp
+@@ -0,0 +1,43 @@
++#include "Algorithms/ModelChecking/TemporalWire.hpp"
++#include <iostream>
++using namespace henpeck::algorithms::model_checking;
++using K=CTL::Kind;
++namespace p=Firestone::proof;
++#define CHECK(x) do{if(!(x)){std::cerr<<__LINE__<<": "<<#x<<"\n";return 1;}}while(false)
++template<class F> bool rejects(F f){try{f();return false;}catch(const p::Error&){return true;}}
++int main(){
++    Kripke g{{{1,2},{1},{2}},{0},{{"p",{0,1}},{"q",{1}}}};
++    std::vector<CTL> qs{CTL::truth(),CTL::atom("p")};
++    for(auto k:{K::Not,K::AX,K::EX,K::AG,K::EG,K::AF,K::EF})qs.push_back(CTL::unary(k,CTL::atom("p")));
++    for(auto k:{K::And,K::Or,K::EU,K::AU})qs.push_back(CTL::binary(k,CTL::atom("p"),CTL::atom("q")));
++    qs.push_back(CTL::unary(K::AG,CTL::unary(K::EF,CTL::atom("q"))));
++    for(auto& q:qs){
++        auto r=prove_ctl_hol(g,q);
++        if(!r.proof)std::cerr<<r.detail<<"\n";
++        CHECK(r.status==p::Status::Checked&&r.proof);
++        CHECK(check_ctl_hol(g,q,r).status==p::Status::Checked);
++        CHECK(r.evidence.rows.back().satisfying==henpeck::logics::ModelChecker(g).satisfying(q));
++        auto bytes=serialize_ctl(g,q,r.evidence);
++        auto decoded=deserialize_ctl(g,q,bytes);
++        CHECK(serialize_ctl(g,q,decoded)==bytes);
++        CHECK(rejects([&]{deserialize_ctl(g,q,bytes+"x");}));
++        CHECK(rejects([&]{deserialize_ctl(g,q,bytes.substr(0,bytes.size()-1));}));
++        auto altered=g;altered.initial={1};
++        CHECK(rejects([&]{deserialize_ctl(altered,q,bytes);}));
++        r.proof->claim.conclusion=p::Term::truth(true);
++        CHECK(check_ctl_hol(g,q,r).status!=p::Status::Checked);
++    }
++    auto unsafe=pdr(g,{0,1}).evidence;
++    CHECK(unsafe.status==p::Status::Counterexample);
++    auto bytes=serialize_safety(g,{0,1},unsafe);
++    CHECK(deserialize_safety(g,{0,1},bytes).trace==unsafe.trace);
++    CHECK(rejects([&]{deserialize_safety(g,{0,1,2},bytes);}));
++    auto safe=pdr(g,{0,1,2}).evidence;
++    CHECK(deserialize_safety(g,{0,1,2},serialize_safety(g,{0,1,2},safe)).invariant==safe.invariant);
++    auto q=CTL::unary(K::AG,CTL::atom("p"));
++    auto lim=p::Limits{};lim.nodes=2;
++    CHECK(prove_ctl_hol(g,q,lim).status==p::Status::ResourceLimit);
++    auto moved=std::move(q);(void)moved;
++    if(q.args().empty())CHECK(rejects([&]{henpeck::logics::ModelChecker(g).satisfying(q);}));
++    std::cout<<"finite CTL and safety wire/HOL replay passed\n";
++}
+diff --git a/cornerstone/Henpeck/tests/acceptance.md b/cornerstone/Henpeck/tests/acceptance.md
+index ebdec11..c831369 100644
+--- a/cornerstone/Henpeck/tests/acceptance.md
++++ b/cornerstone/Henpeck/tests/acceptance.md
+@@ -41,7 +41,7 @@ miniature; the native and integration suites are registered through CTest.
+ | C embedding replay and native, CCAMR and Xtl proof providers | IMPLEMENTED | `henpeck.embedding`, `henpeck.extensions`, `henpeck_extension_*`, adapter CLI tests |
+ | DSL canonicalization, typed CCLog trees and TeX policy metadata | IMPLEMENTED | `henpeck.generators`, `henpeck.generated_artifacts`, `henpeck.cc_log_model`, `henpeck.cli` |
+ | Finite-state safety evidence, PDR invariants and traces, and replayed CTL verdicts for initial states | IMPLEMENTED | `henpeck.solvers`, `henpeck.algorithm.modelchecking` |
+-| Mechanized CTL-to-HOL translation | NOT IMPLEMENTED | Finite CTL evidence has a separate checker; the HOL adapter covers finite `AG` safety |
++| Finite CTL-to-HOL circuit translation and portable evidence | IMPLEMENTED | `henpeck.temporal_wire`; meta-theorem of translator soundness remains open |
+ | Source tactic catalog, algorithm portfolio and C embedding registration | IMPLEMENTED | `henpeck.cli`, `henpeck.algorithm_cli`, `henpeck.algorithm_registry`, `henpeck.embedding` |
+ | Checked cut in natural deduction and explicit sequent replay | IMPLEMENTED | `henpeck.algorithm.naturaldeduction`, `henpeck.algorithm.sequent` |
+ | Ranked finite induction with bounded, incremental premise discharge | IMPLEMENTED | `henpeck.algorithm.induction` |

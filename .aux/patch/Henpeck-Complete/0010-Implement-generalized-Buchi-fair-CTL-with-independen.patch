@@ -1,0 +1,343 @@
+From 0881effa3b6f7680c7517744c8edad8de5e2afa5 Mon Sep 17 00:00:00 2001
+From: Henpeck Development <henpeck@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:45:33 +0200
+Subject: [PATCH 10/12] Implement generalized Buchi fair CTL with independent
+ fixedpoint replay and wire evidence
+
+---
+ cornerstone/Henpeck/Algorithms/Algorithms.hpp |   1 +
+ .../Algorithms/ModelChecking/FairCTL.hpp      | 191 ++++++++++++++++++
+ .../Algorithms/ModelChecking/README.md        |  23 ++-
+ .../Algorithms/ModelChecking/TemporalWire.hpp |   2 +-
+ cornerstone/Henpeck/CMakeLists.txt            |   2 +-
+ cornerstone/Henpeck/Tests/fair_ctl.cpp        |  40 ++++
+ 6 files changed, 255 insertions(+), 4 deletions(-)
+ create mode 100644 cornerstone/Henpeck/Algorithms/ModelChecking/FairCTL.hpp
+ create mode 100644 cornerstone/Henpeck/Tests/fair_ctl.cpp
+
+diff --git a/cornerstone/Henpeck/Algorithms/Algorithms.hpp b/cornerstone/Henpeck/Algorithms/Algorithms.hpp
+index 0c2187a..e269f18 100644
+--- a/cornerstone/Henpeck/Algorithms/Algorithms.hpp
++++ b/cornerstone/Henpeck/Algorithms/Algorithms.hpp
+@@ -16,6 +16,7 @@
+ #include "ModelChecking/CTLReplay.hpp"
+ #include "ModelChecking/CTLHOL.hpp"
+ #include "ModelChecking/TemporalWire.hpp"
++#include "ModelChecking/FairCTL.hpp"
+ #include "SymbolicExecution/SymbolicExecution.hpp"
+ #include "SymbolicExecution/Termination.hpp"
+ #include "Synthesis/Synthesis.hpp"
+diff --git a/cornerstone/Henpeck/Algorithms/ModelChecking/FairCTL.hpp b/cornerstone/Henpeck/Algorithms/ModelChecking/FairCTL.hpp
+new file mode 100644
+index 0000000..209589a
+--- /dev/null
++++ b/cornerstone/Henpeck/Algorithms/ModelChecking/FairCTL.hpp
+@@ -0,0 +1,191 @@
++#pragma once
++#include "TemporalWire.hpp"
++namespace henpeck::algorithms::model_checking {
++// Generalized Büchi state justice: a path is fair iff every justice set
++// occurs infinitely often. Universal CTL ranges over fair paths only, so
++// universal properties hold vacuously at states with no fair continuation.
++using Justice=std::vector<States>;
++struct FairEvidence {
++    fp::Status status=fp::Status::Unknown;
++    std::vector<States> rows;
++    std::string detail;
++};
++namespace fair_detail {
++class Checker {
++    const Kripke& g_;
++    const Justice& justice_;
++    fp::Budget& b_;
++    const bool independent_;
++    States all_,fair_;
++    std::vector<std::vector<State>> reverse_;
++    std::vector<States> rows_;
++    std::size_t cells_=0;
++    States intersect(const States& a,const States& d){
++        States out;for(auto s:a){b_.tick();if(d.count(s))out.insert(s);}return out;
++    }
++    States join(States a,const States& d){for(auto s:d){b_.tick();a.insert(s);}return a;}
++    States neg(const States& a){States out;for(auto s:all_){b_.tick();if(!a.count(s))out.insert(s);}return out;}
++    States pre(const States& a){
++        States out;for(auto d:a)for(auto s:reverse_[d]){b_.tick();out.insert(s);}return out;
++    }
++    States until(const States& guard,States goal){
++        std::deque<State> work(goal.begin(),goal.end());
++        while(!work.empty()){
++            b_.tick();auto d=work.front();work.pop_front();
++            for(auto s:reverse_[d]){b_.tick();if(guard.count(s)&&goal.insert(s).second)work.push_back(s);}
++        }
++        return goal;
++    }
++    // Kosaraju on the induced graph: identify cyclic strongly connected
++    // components intersecting every justice set, then reverse reachability.
++    States scc(const States& allowed){
++        std::set<State> seen;std::vector<State> order;
++        for(auto root:allowed){
++            if(!seen.insert(root).second)continue;
++            std::vector<std::pair<State,std::size_t>> todo{{root,0}};
++            while(!todo.empty()){
++                b_.tick();auto& f=todo.back();
++                if(f.second==g_.successors[f.first].size()){order.push_back(f.first);todo.pop_back();continue;}
++                auto d=g_.successors[f.first][f.second++];
++                if(allowed.count(d)&&seen.insert(d).second)todo.emplace_back(d,0);
++            }
++        }
++        seen.clear();States accepting;
++        for(auto it=order.rbegin();it!=order.rend();++it){
++            if(!seen.insert(*it).second)continue;
++            States component{*it};std::vector<State> todo{*it};
++            while(!todo.empty()){
++                b_.tick();auto v=todo.back();todo.pop_back();
++                for(auto s:reverse_[v]){b_.tick();if(allowed.count(s)&&seen.insert(s).second){component.insert(s);todo.push_back(s);}}
++            }
++            bool cyclic=component.size()>1;
++            if(!cyclic)for(auto d:g_.successors[*it]){b_.tick();if(d==*it){cyclic=true;break;}}
++            if(!cyclic)continue;
++            bool ok=true;
++            for(const auto& j:justice_){
++                bool found=false;for(auto state:component){b_.tick();if(j.count(state)){found=true;break;}}
++                if(!found){ok=false;break;}
++            }
++            if(ok)accepting=join(std::move(accepting),component);
++        }
++        return until(allowed,std::move(accepting));
++    }
++    // Independent nested fixedpoint characterizes fair infinite paths
++    // without using the SCC partition. Each justice set must be reachable
++    // again after at least one transition, within the accepted region.
++    States nested(const States& allowed){
++        States z=allowed;
++        for(;;){
++            b_.tick();States next=z;
++            if(justice_.empty())next=intersect(next,pre(z));
++            else for(const auto& j:justice_){
++                auto hits=intersect(z,j);
++                next=intersect(next,pre(until(allowed,std::move(hits))));
++            }
++            if(next==z)return z;
++            z=std::move(next);
++        }
++    }
++    States eg(const States& allowed){return independent_?nested(allowed):scc(allowed);}
++    States eu(const States& guard,const States& goal){return until(guard,intersect(goal,fair_));}
++    States eval(const CTL& q,std::size_t depth){
++        b_.tick();b_.depth(depth);
++        using K=CTL::Kind;const auto k=q.kind();
++        fp::require(q.args().size()==ctl_detail::arity(k),"invalid fair CTL arity");
++        States result;
++        if(k==K::Atom){auto it=g_.labels.find(q.name());fp::require(it!=g_.labels.end(),"undefined fair CTL atom");result=it->second;}
++        else if(k==K::True)result=all_;
++        else{
++            auto a=eval(q.args()[0],depth+1);
++            States d;if(q.args().size()==2)d=eval(q.args()[1],depth+1);
++            switch(k){
++            case K::Not:result=neg(a);break;
++            case K::And:result=intersect(a,d);break;
++            case K::Or:result=join(a,d);break;
++            case K::EX:result=pre(intersect(a,fair_));break;
++            case K::AX:result=neg(pre(intersect(neg(a),fair_)));break;
++            case K::EF:result=eu(all_,a);break;
++            case K::AF:result=neg(eg(neg(a)));break;
++            case K::EG:result=eg(a);break;
++            case K::AG:result=neg(eu(all_,neg(a)));break;
++            case K::EU:result=eu(a,d);break;
++            case K::AU:{
++                auto no_goal=neg(d);
++                // Dual of strong universal until: a fair path that first
++                // violates guard before goal, or never reaches goal.
++                result=neg(join(eu(no_goal,intersect(neg(a),no_goal)),eg(no_goal)));
++                break;
++            }
++            default:throw fp::Error("unknown fair CTL operator");
++            }
++        }
++        fp::bounded(cells_<b_.limits().nodes&&result.size()<=b_.limits().nodes-cells_-1,"fair CTL proof storage");
++        cells_+=result.size()+1;b_.tick(result.size()+1);
++        rows_.push_back(result);return result;
++    }
++public:
++    Checker(const Kripke& g,const Justice& j,fp::Budget& b,bool independent)
++        :g_(g),justice_(j),b_(b),independent_(independent){
++        g.validate(b);fp::bounded(j.size()<=b.limits().nodes,"justice count limit");
++        for(const auto& set:j){b.tick();logics::temporal_detail::validate_states(g,set,b);}
++        reverse_.resize(g.successors.size());std::size_t edges=0;
++        for(State s=0;s<g.successors.size();++s){
++            b.tick();all_.insert(s);
++            for(auto d:g.successors[s]){b.tick();fp::bounded(edges++<b.limits().nodes,"fair CTL edge storage");reverse_[d].push_back(s);}
++        }
++        fair_=eg(all_);
++    }
++    std::vector<States> run(const CTL& q){(void)eval(q,1);return std::move(rows_);}
++};
++inline void replay(const Kripke& g,const Justice& j,const CTL& q,const FairEvidence& e,fp::Budget& b){
++    fp::require(e.status==fp::Status::Checked,"missing fair CTL evidence");
++    fp::bounded(e.rows.size()<=b.limits().nodes,"fair CTL row limit");
++    auto expected=Checker(g,j,b,true).run(q);
++    fp::require(expected.size()==e.rows.size(),"fair CTL row count mismatch");
++    for(std::size_t i=0;i<expected.size();++i){
++        b.tick();fp::require(expected[i].size()==e.rows[i].size(),"fair CTL row size mismatch");
++        b.tick(expected[i].size());fp::require(expected[i]==e.rows[i],"fair CTL truth set mismatch");
++    }
++}
++inline std::string identity(const Kripke& g,const Justice& j,const CTL& q,fp::Budget& b){
++    auto out=temporal_wire::identity(g,q,b);temporal_wire::number(out,j.size(),b);
++    for(const auto& set:j)temporal_wire::indices(out,set,b);
++    return out;
++}
++}
++inline FairEvidence certify_fair_ctl(const Kripke& g,const Justice& justice,const CTL& q,fp::Limits limits={}){
++    try{
++        fp::Budget b(limits);FairEvidence e{fp::Status::Checked,fair_detail::Checker(g,justice,b,false).run(q),"SCC and nested fixpoint agree"};
++        fair_detail::replay(g,justice,q,e,b);return e;
++    }catch(const fp::Error& e){return {e.status(),{},e.what()};}
++    catch(const std::bad_alloc&){return {fp::Status::ResourceLimit,{},"allocation failure"};}
++}
++inline fp::Diagnostic check_fair_ctl(const Kripke& g,const Justice& justice,const CTL& q,const FairEvidence& e,fp::Limits limits={}){
++    try{fp::Budget b(limits);fair_detail::replay(g,justice,q,e,b);return {fp::Status::Checked,"replayed fair CTL truth tables",{}};}
++    catch(const fp::Error& err){return {err.status(),err.what(),{}};}
++    catch(const std::bad_alloc&){return {fp::Status::ResourceLimit,"allocation failure",{}};}
++}
++inline CTLInitialResult check_fair_initial(const Kripke& g,const Justice& justice,const CTL& q,const FairEvidence& e,fp::Limits limits={}){
++    try{
++        fp::Budget b(limits);fair_detail::replay(g,justice,q,e,b);
++        for(auto s:g.initial){b.tick();if(!e.rows.back().count(s))return {{fp::Status::Counterexample,"fair CTL fails at initial state",{}},s};}
++        return {{fp::Status::Checked,"fair CTL holds at all initial states",{}},{}};
++    }catch(const fp::Error& err){return {{err.status(),err.what(),{}},{}};}
++    catch(const std::bad_alloc&){return {{fp::Status::ResourceLimit,"allocation failure",{}},{}};}
++}
++inline std::string serialize_fair_ctl(const Kripke& g,const Justice& j,const CTL& q,const FairEvidence& e,fp::Limits limits={}){
++    fp::Budget b(limits);fair_detail::replay(g,j,q,e,b);
++    std::string out="HPFCTL1;";temporal_wire::string(out,fair_detail::identity(g,j,q,b),b);
++    temporal_wire::number(out,e.rows.size(),b);for(const auto& row:e.rows)temporal_wire::indices(out,row,b);
++    return out;
++}
++inline FairEvidence deserialize_fair_ctl(const Kripke& g,const Justice& j,const CTL& q,std::string_view bytes,fp::Limits limits={}){
++    fp::Budget b(limits);fp::require(bytes.substr(0,8)=="HPFCTL1;","fair CTL wire magic mismatch");
++    fp::bounded(bytes.size()<=limits.bytes,"fair CTL wire byte limit");
++    fp::wire::Reader in(bytes.substr(8),b);
++    fp::require(in.take()==fair_detail::identity(g,j,q,b),"fair CTL model identity mismatch");
++    FairEvidence e;e.status=fp::Status::Checked;auto n=in.count();
++    for(std::size_t i=0;i<n;++i)e.rows.push_back(temporal_wire::read_set(in,b));
++    in.end();fair_detail::replay(g,j,q,e,b);return e;
++}
++}
+diff --git a/cornerstone/Henpeck/Algorithms/ModelChecking/README.md b/cornerstone/Henpeck/Algorithms/ModelChecking/README.md
+index 3f0f981..6450324 100644
+--- a/cornerstone/Henpeck/Algorithms/ModelChecking/README.md
++++ b/cornerstone/Henpeck/Algorithms/ModelChecking/README.md
+@@ -115,7 +115,7 @@ replay.
+ 
+ The supported model is explicitly enumerated and total, with all paths
+ interpreted without fairness assumptions. Symbolic unbounded-state PDR,
+-arithmetic PDR, and fair CTL and infinite-state CTL translation are unsupported.
++arithmetic PDR, and infinite-state CTL translation are unsupported.
+ `steps` meters graph scans and replay effort; PDR search and replay share
+ this limit, as do CTL generation and replay. `check_ctl_initial` charges its
+ initial-state scan to the replay budget. `depth` bounds PDR frame/obligation
+@@ -132,7 +132,8 @@ carry no definitive verdict.
+ | CTL truth-set and initial-state replay | IMPLEMENTED |
+ | Finite HOL safety certificate generation and replay | IMPLEMENTED |
+ | Portable finite evidence and finite CTL-to-HOL circuit translation | IMPLEMENTED |
+-| Fair CTL and mechanized meta-theorem of translation soundness | NOT IMPLEMENTED |
++| Generalized Büchi state-justice fair CTL and portable evidence | IMPLEMENTED |
++| Mechanized meta-theorem of translation soundness | NOT IMPLEMENTED |
+ 
+ Reproduce the local tests from the repository root:
+ 
+@@ -172,3 +173,21 @@ state from a property holding at all initial states.
+ 
+ This is a finite translation validated by executable replay, not a mechanized
+ meta-theorem proving C++ checker soundness, nor fair or infinite-state CTL.
++
++## Generalized Büchi fairness
++
++`FairCTL.hpp` implements finite CTL under a list of state justice sets.
++A fair infinite path visits every justice set infinitely often. The producer
++uses cyclic SCCs intersecting each justice set, plus reverse reachability.
++The verifier independently recomputes fair global properties with nested
++least/greatest fixpoints, and compares every formula row. All CTL operators
++(including strong universal until via its correct fair-path dual) have a
++defined meaning. Universal quantifiers range over fair paths, hence
++vacuously hold when there is no fair continuation; existential quantifiers
++fail there. An empty justice list recovers ordinary total-graph CTL.
++
++`serialize_fair_ctl` / `deserialize_fair_ctl` use `HPFCTL1;`, binding
++the exact graph, initial set, formula and justice sets to checked rows.
++This is checked finite evidence, not an FSP1 theorem of general temporal
++logic. Transition fairness, arbitrary fairness acceptance conditions, and
++infinite-state reasoning are outside this finite profile.
+diff --git a/cornerstone/Henpeck/Algorithms/ModelChecking/TemporalWire.hpp b/cornerstone/Henpeck/Algorithms/ModelChecking/TemporalWire.hpp
+index 7030145..cdc58d7 100644
+--- a/cornerstone/Henpeck/Algorithms/ModelChecking/TemporalWire.hpp
++++ b/cornerstone/Henpeck/Algorithms/ModelChecking/TemporalWire.hpp
+@@ -7,7 +7,7 @@ inline void number(std::string& out,std::size_t n,fp::Budget& b){
+     b.tick();fp::wire::num(out,n);fp::wire::check_size(out,b.limits());
+ }
+ inline void string(std::string& out,const std::string& v,fp::Budget& b){
+-    b.tick();fp::bounded(v.size()<=b.limits().bytes-out.size(),"temporal wire byte limit");
++    b.tick();fp::wire::check_size(out,b.limits());fp::bounded(v.size()<=b.limits().bytes-out.size(),"temporal wire byte limit");
+     fp::field(out,v);fp::wire::check_size(out,b.limits());
+ }
+ template<class Range> inline void indices(std::string& out,const Range& xs,fp::Budget& b){
+diff --git a/cornerstone/Henpeck/CMakeLists.txt b/cornerstone/Henpeck/CMakeLists.txt
+index ec84167..ec49575 100644
+--- a/cornerstone/Henpeck/CMakeLists.txt
++++ b/cornerstone/Henpeck/CMakeLists.txt
+@@ -52,7 +52,7 @@ if(BUILD_TESTING)
+   add_test(NAME henpeck.algorithm_registry COMMAND hp_test_algorithm_registry "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Algorithms.hen")
+   add_test(NAME henpeck.algorithm_cli COMMAND henpeck check "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Algorithms.hen")
+   add_test(NAME henpeck.synthesis_cli COMMAND henpeck synth "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/Synthesis.sl")
+-  foreach(suite IN ITEMS session frontend dependent language extensions malformed temporal_wire synthesis_exhaustive sygus termination signed_arithmetic classical_lk normal_form)
++  foreach(suite IN ITEMS session frontend dependent language extensions malformed temporal_wire synthesis_exhaustive sygus termination signed_arithmetic classical_lk normal_form fair_ctl)
+     add_executable(hp_test_${suite} Tests/${suite}.cpp)
+     target_link_libraries(hp_test_${suite} PRIVATE Henpeck::henpeck)
+     hp_warnings(hp_test_${suite})
+diff --git a/cornerstone/Henpeck/Tests/fair_ctl.cpp b/cornerstone/Henpeck/Tests/fair_ctl.cpp
+new file mode 100644
+index 0000000..fcb24da
+--- /dev/null
++++ b/cornerstone/Henpeck/Tests/fair_ctl.cpp
+@@ -0,0 +1,40 @@
++#include "Algorithms/ModelChecking/FairCTL.hpp"
++#include <iostream>
++#include <random>
++namespace m=henpeck::algorithms::model_checking;
++namespace p=Firestone::proof;
++using K=m::CTL::Kind;
++#define CHECK(x) do{if(!(x)){std::cerr<<__LINE__<<": "<<#x<<"\n";return 1;}}while(false)
++int main(){
++    using namespace m;
++    Kripke g{{{1,2},{1},{3},{2}},{0},{{"p",{0,2,3}},{"q",{2}},{"r",{3}}}};
++    Justice j{{2},{3}};
++    auto af=CTL::unary(K::AF,CTL::atom("q")),eg=CTL::unary(K::EG,CTL::atom("p"));
++    auto fair=certify_fair_ctl(g,j,af);
++    CHECK(fair.status==p::Status::Checked&&fair.rows.back()==States({0,1,2,3}));
++    CHECK(certify_fair_ctl(g,j,eg).rows.back()==States({0,2,3}));
++    auto au=CTL::binary(K::AU,CTL::atom("p"),CTL::atom("q"));
++    CHECK(certify_fair_ctl(g,j,au).rows.back()==States({0,1,2,3}));
++    auto bytes=serialize_fair_ctl(g,j,af,fair);
++    CHECK(deserialize_fair_ctl(g,j,af,bytes).rows==fair.rows);
++    bool rejected=false;try{deserialize_fair_ctl(g,Justice{{1}},af,bytes);}catch(const p::Error&){rejected=true;}CHECK(rejected);
++    fair.rows.back().erase(0);CHECK(check_fair_ctl(g,j,af,fair).status==p::Status::Error);
++    CHECK(certify_fair_ctl(g,Justice{{}},eg).rows.back().empty());
++    CHECK(certify_fair_ctl(g,Justice{{}},af).rows.back()==States({0,1,2,3}));
++    std::mt19937 rng(43);
++    for(unsigned i=0;i<120;++i){
++        Kripke a;const unsigned n=1+rng()%6;a.successors.resize(n);a.initial={0};States labels,justice;
++        for(unsigned s=0;s<n;++s){
++            a.successors[s]={rng()%n,rng()%n};
++            if(rng()%2)labels.insert(s);
++            if(rng()%2)justice.insert(s);
++        }
++        a.labels["p"]=labels;
++        for(auto k:{K::AX,K::EX,K::AG,K::EG,K::AF,K::EF,K::Not}){
++            auto q=CTL::unary(k,CTL::atom("p"));auto proof=certify_fair_ctl(a,{},q);
++            CHECK(proof.status==p::Status::Checked&&proof.rows.back()==henpeck::logics::ModelChecker(a).satisfying(q));
++            CHECK(certify_fair_ctl(a,Justice{justice},q).status==p::Status::Checked);
++        }
++    }
++    std::cout<<"generalized Büchi fairness: SCC and independent nested fixpoint checks passed\n";
++}

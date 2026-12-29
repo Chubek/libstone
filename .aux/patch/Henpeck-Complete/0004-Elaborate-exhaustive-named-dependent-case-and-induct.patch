@@ -1,0 +1,128 @@
+From bcfc9ee18616762c90070e9c1e801173c38ef804 Mon Sep 17 00:00:00 2001
+From: Henpeck Development <henpeck@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:34:02 +0200
+Subject: [PATCH 04/12] Elaborate exhaustive named dependent case and induction
+ syntax
+
+---
+ cornerstone/Henpeck/Frontend/Dependent.hpp | 34 ++++++++++++++++++++--
+ cornerstone/Henpeck/Frontend/README.md     | 20 ++++++++++++-
+ cornerstone/Henpeck/Tests/dependent.cpp    |  9 ++++++
+ 3 files changed, 59 insertions(+), 4 deletions(-)
+
+diff --git a/cornerstone/Henpeck/Frontend/Dependent.hpp b/cornerstone/Henpeck/Frontend/Dependent.hpp
+index a35275e..d63e9f7 100644
+--- a/cornerstone/Henpeck/Frontend/Dependent.hpp
++++ b/cornerstone/Henpeck/Frontend/Dependent.hpp
+@@ -45,7 +45,7 @@ class DependentParser {
+         return {};
+     }
+     static bool reserved(const std::string& n){
+-        static const std::set<std::string> names{"Nat","zero","Type","pi","lam","sigma","let","app","pair","fst","snd","succ","rec","Id","refl","J","elim"};
++        static const std::set<std::string> names{"Nat","zero","Type","pi","lam","sigma","let","app","pair","fst","snd","succ","rec","Id","refl","J","elim","cases"};
+         return names.count(n)!=0||(n.size()>4&&n.substr(0,4)=="Type"&&n.find_first_not_of("0123456789",4)==std::string::npos);
+     }
+     void check_fresh(const std::string& n) const{
+@@ -54,7 +54,7 @@ class DependentParser {
+     dt::Expr expression(std::vector<std::string> locals={},std::size_t depth=1){
+         budget_.depth(depth);budget_.tick();
+         if(tok_.kind==TokenKind::Number){
+-            auto n=number();budget_.depth(n+1);auto term=dt::zero();
++            auto n=number();lp::bounded(n<budget_.limits().depth,"dependent numeral depth limit");budget_.depth(n+1);auto term=dt::zero();
+             while(n--){budget_.tick();term=dt::succ(term);}return term;
+         }
+         auto n=name();
+@@ -76,6 +76,34 @@ class DependentParser {
+             if(n=="let")return dt::Expr::make(dt::Kind::Let,{domain,*value,body});
+             return dt::Expr::make(n=="pi"?dt::Kind::Pi:n=="lam"?dt::Kind::Lambda:dt::Kind::Sigma,{domain,body});
+         }
++        if(n=="cases"){
++            // Named, exhaustive constructor methods are elaborated into the
++            // existing dependent eliminator. Names, unlike positional elim
++            // arguments, make missing, duplicate and reordered branches explicit.
++            expect("(");auto f=family_id(name());if(!f)fail("unknown case family");expect(",");
++            auto scrutinee=expression(locals,depth+1);expect(",");expect("motives");expect("(");
++            std::vector<std::optional<dt::Expr>> motives(families_.size()),methods(constructors_.size());
++            if(!eat(")")){
++                do{
++                    auto i=family_id(name());if(!i||motives[*i])fail("unknown or duplicate case motive");
++                    expect(":");motives[*i]=expression(locals,depth+1);
++                }while(eat(","));
++                expect(")");
++            }
++            expect(",");expect("branches");expect("(");
++            if(!eat(")")){
++                do{
++                    auto i=constructor_id(name());if(!i||methods[*i])fail("unknown or duplicate constructor branch");
++                    expect(":");methods[*i]=expression(locals,depth+1);
++                }while(eat(","));
++                expect(")");
++            }
++            expect(")");
++            std::vector<dt::Expr> ms,bs;
++            for(const auto& m:motives){if(!m)fail("missing case motive");ms.push_back(*m);}
++            for(const auto& m:methods){if(!m)fail("missing constructor branch");bs.push_back(*m);}
++            return ind::eliminate(*f,ms,bs,std::move(scrutinee));
++        }
+         if(auto i=terms_.find(n);i!=terms_.end())return i->second; // closed, admitted term
+         std::vector<dt::Expr> args;
+         std::optional<std::size_t> elim;
+@@ -154,7 +182,7 @@ public:
+                 else if(eat("constructor"))add_constructor();
+                 else if(eat("theorem"))theorem();
+                 else fail("expected family, constructor or theorem");
+-            }catch(const lp::Error& e){throw SourceError(loc,e.what());}
++            }catch(const lp::Error& e){throw SourceError(loc,e.what(),e.status());}
+         }
+         finish_signature();
+         if(tok_.kind!=TokenKind::End)fail("unexpected trailing tokens");
+diff --git a/cornerstone/Henpeck/Frontend/README.md b/cornerstone/Henpeck/Frontend/README.md
+index 7641f3e..63f9a18 100644
+--- a/cornerstone/Henpeck/Frontend/README.md
++++ b/cornerstone/Henpeck/Frontend/README.md
+@@ -45,7 +45,25 @@ search for propositional or arithmetic proofs.
+ | --- | --- | --- |
+ | HOL/IHOL `cases` on a named local disjunction | IMPLEMENTED | Source/script depth and step limits, context and proof-node limits, kernel replay limits |
+ | HOL/IHOL `reflexivity` with definitional equality | IMPLEMENTED | Script conversion and kernel replay budgets |
+-| DTT case analysis through this syntax | NOT IMPLEMENTED | Separate parser and proof backend |
++| DTT named dependent case analysis | IMPLEMENTED | Exhaustive constructor methods and FHI1 replay |
+ 
+ Regression suites: `henpeck.session`, `henpeck.frontend`, `henpeck.malformed`,
+ `henpeck.chickenml.replay`, `henpeck.chickenml.sml`, `henpeck.chicken_cli`.
++
++## Dependent constructor case analysis
++
++The DTT source frontend supports named, exhaustive dependent cases (including
++structural induction through recursive hypotheses), elaborated to the same
++FHI1 eliminator as `elim`:
++
++    theorem len : Nat =
++      cases(Vec, one,
++        motives(Vec:lam(n:Nat,lam(v:Vec(n),Nat))),
++        branches(Cons:lam(n:Nat,lam(h:Nat,lam(t:Vec(n),lam(ih:Nat,succ(ih))))),
++                 Nil:0));
++
++Declare one motive per family and one method per constructor, in any order.
++Missing, unknown and duplicate names are rejected during elaboration; method
++types, indices, dependent results and recursive hypotheses are checked by the
++FHI1 checker. Mutually recursive signatures use the same named maps. No new
++eliminator or kernel rule is added, and artifacts still replay independently.
+diff --git a/cornerstone/Henpeck/Tests/dependent.cpp b/cornerstone/Henpeck/Tests/dependent.cpp
+index 05cd24f..abcc286 100644
+--- a/cornerstone/Henpeck/Tests/dependent.cpp
++++ b/cornerstone/Henpeck/Tests/dependent.cpp
+@@ -13,5 +13,14 @@ int main(){
+     for(const auto& bad : {"theory Bad:DTT { theorem t:Nat=refl(Nat,0); }","theory Bad:DTT { family V(1); constructor N():V(0); theorem t:V(1)=N(); }","theory Bad:DTT { family V(0); constructor Bad(f:pi(x:V(),Nat)):V(); }","theory Bad:DTT { theorem t:Type0=Type0; }"}){
+         bool failed=false;try{DependentParser(bad).parse();}catch(const std::exception&){failed=true;}CHECK(failed);
+     }
++    const std::string families="theory V:DTT { family Vec(1); constructor Nil():Vec(0); constructor Cons(n:Nat,h:Nat,t:Vec(n)):Vec(succ(n)); theorem one:Vec(1)=Cons(0,5,Nil()); ";
++    const std::string motive="motives(Vec:lam(n:Nat,lam(v:Vec(n),Nat)))";
++    const std::string method="Cons:lam(n:Nat,lam(h:Nat,lam(t:Vec(n),lam(ih:Nat,succ(ih)))))";
++    auto named=DependentParser(families+"theorem len:Nat=cases(Vec,one,"+motive+",branches("+method+",Nil:0)); theorem eq:Id(Nat,len,1)=refl(Nat,1); }").parse();
++    CHECK(ind::check_serialized(named.artifacts.at("eq")));
++    for(const auto& branches:{std::string("Nil:0"),std::string("Nil:0,Nil:0,")+method,std::string("Nil:0,Unknown:0"),std::string("Nil:0,Cons:0")}){
++        bool failed=false;try{DependentParser(families+"theorem len:Nat=cases(Vec,one,"+motive+",branches("+branches+")); }").parse();}
++        catch(const std::exception&){failed=true;}CHECK(failed);
++    }
+     std::cout<<"dependent frontend: FSD1/FHI1, extraction and rejection passed\n";
+ }

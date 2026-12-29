@@ -1,0 +1,206 @@
+From 54869988e720bb64bf3afbe20ccfc27ab6deebb8 Mon Sep 17 00:00:00 2001
+From: Henpeck Development <henpeck@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 17:45:33 +0200
+Subject: [PATCH] Document completion boundaries and verify new CLI entry
+ points
+
+---
+ cornerstone/Henpeck/Algorithms/README.md      |  4 +-
+ .../Henpeck/Algorithms/Resolution/README.md   |  7 +--
+ cornerstone/Henpeck/Algorithms/SMT/README.md  | 10 ++--
+ cornerstone/Henpeck/COMPLETION.md             | 57 +++++++++++++++++++
+ cornerstone/Henpeck/README.md                 |  8 +++
+ cornerstone/Henpeck/Tests/cli.py              |  9 ++-
+ cornerstone/Henpeck/tests/acceptance.md       |  4 +-
+ 7 files changed, 86 insertions(+), 13 deletions(-)
+ create mode 100644 cornerstone/Henpeck/COMPLETION.md
+
+diff --git a/cornerstone/Henpeck/Algorithms/README.md b/cornerstone/Henpeck/Algorithms/README.md
+index 4c4b1e2..a47899d 100644
+--- a/cornerstone/Henpeck/Algorithms/README.md
++++ b/cornerstone/Henpeck/Algorithms/README.md
+@@ -49,8 +49,8 @@ are still listed with their C++ entry point.
+ If `algorithm_solve` runs out of budget without a proof or counterexample,
+ the tactic reports a resource limit.
+ 
+-`sequent_classical` remains subject to classical foundation and
+-policy permission. `resolution` accepts its documented closed clausal
++`sequent_classical` and `lk` remain subject to classical foundation and
++policy permission. `resolution` accepts its documented universally closed CNF
+ fragment. `dpllt` accepts the supported scalar theories; array
+ read/store reasoning uses the explicit typed signature option in the
+ C++ API. The structured algorithms require their own problem model
+diff --git a/cornerstone/Henpeck/Algorithms/Resolution/README.md b/cornerstone/Henpeck/Algorithms/Resolution/README.md
+index 6a04216..e1ce65b 100644
+--- a/cornerstone/Henpeck/Algorithms/Resolution/README.md
++++ b/cornerstone/Henpeck/Algorithms/Resolution/README.md
+@@ -38,10 +38,9 @@ HOL rules are needed.
+   EqSubst/Sym/Refl and RUP proof nodes. Kernel replay checks the original
+   canonical clause context. If proof reconstruction exceeds resources,
+   returns no HOL certificate.
+-- `tactic()`: a Firestone tactic for universally closed disjunctive
+-  HOL assumptions and the false goal; handles redundant literal order,
+-  disjunction parenthesization and vacuous quantifiers by actual
+-  propositional proof construction. Does not treat free terms in
++- `tactic()`: a Firestone tactic for leading-universal closed HOL
++  assumptions with supported propositional matrices and closed quantifier-free
++  goals; performs checked CNF conversion and refutation. Does not treat free terms in
+   arbitrary HOL contexts as implicitly universally quantified.
+ 
+ Example:
+diff --git a/cornerstone/Henpeck/Algorithms/SMT/README.md b/cornerstone/Henpeck/Algorithms/SMT/README.md
+index aa6de53..3b20388 100644
+--- a/cornerstone/Henpeck/Algorithms/SMT/README.md
++++ b/cornerstone/Henpeck/Algorithms/SMT/README.md
+@@ -15,9 +15,9 @@ Built-ins:
+ 
+ - Ground congruence closure, equality/disequality clashes, and predicate
+   congruence using the existing checked LibProof equality proofs.
+-- Exact positive affine integer contradiction/inequality entailment via
+-  Fourier–Motzkin certificates and integer strictness. Unused rows are
+-  removed from the conflict. Congruent affine symbols are exchanged as
++- Exact signed affine integer contradiction, order and equality entailment via
++  Fourier–Motzkin certificates and integer strictness. Unused rows in
++  single-combination conflicts are removed; equality uses two checked combinations. Congruent affine symbols are exchanged as
+   independently proven integer equalities.
+ - Bit-vector theory consistency via the CDCL BitBlastRUP path, including
+   fixed-width arithmetic and bitwise operators covered by LibProof.
+@@ -35,8 +35,8 @@ Built-ins:
+   must be separately extended and allowed by name, and are *not* implicit
+   axioms. With them the reasoner transfers negative affine rows to positive
+   rows and proves equality from two opposite linear bounds, communicating
+-  it back to EUF/arrays. Without them the core still supports positive affine
+-  infeasibility and single negative inequality entailment.
++  it back to EUF/arrays. This explicit-axiom compatibility path preserves
++  prior provenance; omitting it uses the built-in signed linear checker.
+ - A bounded, certificate-only `add_provider(name, callback)` extension
+   seam; untrusted or defective proposals must match the current signed
+   atoms and pass the kernel. Native C++ callbacks themselves are not sandboxed.
+diff --git a/cornerstone/Henpeck/COMPLETION.md b/cornerstone/Henpeck/COMPLETION.md
+new file mode 100644
+index 0000000..ca3097a
+--- /dev/null
++++ b/cornerstone/Henpeck/COMPLETION.md
+@@ -0,0 +1,57 @@
++# Completion pass: implemented scope and remaining proof obligations
++
++This pass audits the current sources and acceptance matrix after the second
++Henpeck regiment. It finds no zero-length source files. The following
++implementation gaps now have executable entry points and regression tests.
++
++| Feature | Entry point | Regression |
++|---|---|---|
++| Finite CTL circuit translation to classical HOL | CTLHOL.hpp | henpeck.temporal_wire |
++| Portable exact-model CTL/safety evidence | TemporalWire.hpp | henpeck.temporal_wire |
++| Generalized Büchi finite fair CTL | FairCTL.hpp | henpeck.fair_ctl |
++| Single-function SyGuS standalone command profile | Sygus.hpp, henpeck synth | henpeck.sygus, henpeck.synthesis_cli |
++| Height-minimal and bounded/finite-grammar exhaustion evidence | Exhaustive.hpp | henpeck.synthesis_exhaustive |
++| Total correctness, nested-loop coverage and affine rank discovery | Termination.hpp | henpeck.termination |
++| Named dependent case elaboration | Frontend/Dependent.hpp | henpeck.dependent |
++| Generic checked dependent normalization and applications | Extraction/Normalize.hpp, henpeck normalize | henpeck.normal_form, henpeck.cli |
++| ChickenML parametric/mutual datatypes, nominal identity and equality, recursive values and higher-order Basis | ChickenML/chickenml.py | henpeck.chickenml.sml |
++| Ordered local SHA-256 lock and checker-bound build snapshots | henpeck-tool lock/build | henpeck.tooling |
++| Stdio LSP full-sync/versioned UTF-16 diagnostics | henpeck-tool lsp | henpeck.tooling |
++| Signed Int affine order and equality certificates, axiom-free LIA/EUF exchange | Firestone Arithmetic/LinearSearch, DPLL(T) | henpeck.signed_arithmetic, henpeck.algorithm.smt |
++| Multiple-succedent classical LK with focused scheduling | ClassicalLK.hpp, lk tactic | henpeck.classical_lk, henpeck.algorithm_cli |
++| Checked universal matrix CNF, closed target refutation | Resolution.hpp | henpeck.clausification |
++
++Each proof-bearing operation uses independently checked FSP1, FSD1 or FHI1
++artifacts where appropriate; the separate finite evidence formats retain
++their specific semantics. The signed integer extension strengthens the
++existing checked linear rule, without new implicit axioms. Older checkers
++will not understand newly supported linear claim shapes.
++
++## Boundaries still open
++
++The implemented algorithms are bounded, executable profiles; this is not
++a formally verified prover distribution or a claim that arbitrary inputs
++are decidable. The following documented research or major expansion tasks
++remain distinct from implementation stubs:
++
++- Mechanized soundness/completeness meta-theorems of the C++ kernel,
++  normalization, focused calculus, translation and verification algorithms.
++- General positive inductive families beyond the FHI1 profile, unrestricted
++  well-founded recursive-term admission with accessibility proofs, and
++  full polarized LJF. General termination decision is impossible.
++- Complete unrestricted quantified reasoning including Skolemization and
++  ordered superposition; arbitrary SMT theories, complete unbounded
++  Presburger/SMT combination and infinite-state model checking/PDR.
++- Full Standard ML '97 modules/functors, references, exceptions, records,
++  generalized type annotations, local generative types, overloading and
++  full Basis. ChickenML remains a deliberately pure metaprogramming profile.
++- Fully verified compiler and generated-parser/evaluator correspondence
++  theorem for every DSLGen, CCLog or NeoTMG target; the existing artifact
++  indexes correctly retain those open obligations.
++- Full SyGuS (multiple synthesis functions, arbitrary function arguments,
++  all SMT-LIB theories, nested templates), remote package resolution,
++  incremental LSP edits, semantic completion and full language tooling.
++
++Unsupported cases are explicitly rejected or yield inconclusive results,
++not represented as checked theorems. Regression success is not a formal
++soundness proof of the implementation.
+diff --git a/cornerstone/Henpeck/README.md b/cornerstone/Henpeck/README.md
+index e3093f3..8d4b786 100644
+--- a/cornerstone/Henpeck/README.md
++++ b/cornerstone/Henpeck/README.md
+@@ -259,3 +259,11 @@ unbounded synthesis, and full SML '97 execution remain outside the
+ implemented profiles. The separate algebraic and transition-system
+ certificate formats are not automatically HOL theorem formats. Unsupported
+ or unproved work must remain explicit rather than become a trusted theorem.
++
++## Completion pass
++
++See [COMPLETION.md](COMPLETION.md) for the executable extensions, new
++certificate formats, regression cases and explicit unfinished research
++obligations. In particular, `henpeck synth`, `henpeck normalize`,
++the `lk` proof tactic and `henpeck-tool` project/LSP utility are now
++available through the standalone build.
+diff --git a/cornerstone/Henpeck/Tests/cli.py b/cornerstone/Henpeck/Tests/cli.py
+index 5051b2d..5342094 100644
+--- a/cornerstone/Henpeck/Tests/cli.py
++++ b/cornerstone/Henpeck/Tests/cli.py
+@@ -13,7 +13,7 @@ def run(*args,ok=True):
+ with tempfile.TemporaryDirectory() as tmp:
+     t=Path(tmp)
+     catalog=run("algorithms")
+-    assert "Tactics: sequent,sequent_classical\n" in catalog
++    assert "Tactics: sequent,sequent_classical,lk\n" in catalog
+     assert "SDK: <Algorithms/Synthesis/Synthesis.hpp>\n" in catalog
+     assert "Portfolio tactic: algorithm_solve\n" in catalog
+     run("algorithms",root/"Stdlib/Algorithms.hen",ok=False)
+@@ -44,6 +44,13 @@ with tempfile.TemporaryDirectory() as tmp:
+     run("dependent","--out",t/"dtt",root/"Stdlib/Dependent.hdt")
+     assert run("witness",t/"dtt/natWitness.fsd").strip()=="3"
+     run("dtt-tex","--out",t/"dtt-tex",t/"dtt/natWitness.fsd")
++    assert "CHECKED" in run("normalize","--out",t/"normal",t/"dtt/next.fsd")
++    assert "CHECKED" in run("dtt",t/"normal/value.fsd")
++    assert "CHECKED" in run("dtt",t/"normal/identity.fsd")
++    run("normalize","--out",t/"bad-normal",t/"dtt/next.fsd",t/"dtt/natWitness.fsd",ok=False)
++    assert not (t/"bad-normal").exists()
++    assert "CHECKED" in run("synth","--height","3","--out",t/"synth",root/"Stdlib/Synthesis.sl")
++    assert "CHECKED" in run("replay",t/"synth/candidate.fst",t/"synth/candidate.fsp")
+     run("dependent","--out",t/"ind",root/"Stdlib/Indexed.hdt")
+     assert "CHECKED FHI1" in run("dtt",t/"ind/two.fhi")
+     run("generate","--out",t/"language",root/"Stdlib/Arithmetic.hlang")
+diff --git a/cornerstone/Henpeck/tests/acceptance.md b/cornerstone/Henpeck/tests/acceptance.md
+index 39f9d5b..ec0fc50 100644
+--- a/cornerstone/Henpeck/tests/acceptance.md
++++ b/cornerstone/Henpeck/tests/acceptance.md
+@@ -33,6 +33,8 @@ miniature; the native and integration suites are registered through CTest.
+ 
+ ## Refinement coverage
+ 
++See [COMPLETION.md](../COMPLETION.md) for the later implementation pass and its exact open obligations.
++
+ | Feature | Status | Test coverage |
+ |---|---|---|
+ | ChickenML string filters, typed plan decoding, native replay and limits | IMPLEMENTED | `henpeck.chickenml.*`, `henpeck.chicken_host`, `henpeck.chicken_cli` |
+@@ -48,7 +50,7 @@ miniature; the native and integration suites are registered through CTest.
+ | Equality explanations and bounded e-graph extraction and rewrite completion | IMPLEMENTED | `henpeck.algorithm.congruence`, `henpeck.algorithm.egraph`, `henpeck.algorithm.rewriting` |
+ | Typed grammar aliases and exact-height CEGIS enumeration | IMPLEMENTED | `henpeck.algorithm.synthesis` |
+ | Symbolic bounded paths and per-loop cutoff obligation replay | IMPLEMENTED | `henpeck.algorithm.symbolicexecution` |
+-| Standard ML language coverage | PARTIAL | Executable ChickenML subset |
++| Standard ML language coverage | PARTIAL | Executable pure ChickenML profile, parametric/mutual datatypes and recursive values |
+ | Local project locking and versioned LSP diagnostics | IMPLEMENTED | `henpeck.tooling`, exact SHA-256 locks and native checker snapshots |
+ 
+ To reproduce the integrated tests from a clean build directory, use Python
