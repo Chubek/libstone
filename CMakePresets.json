@@ -12,12 +12,20 @@
       }
     },
     {
+      "name": "debug",
+      "hidden": true,
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
       "name": "default",
       "displayName": "Libstone Debug",
-      "inherits": "base",
+      "inherits": "debug",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
-        "LIBSTONE_BUILD_LIMESTONE": "OFF"
+        "LIBSTONE_BUILD_LIMESTONE": "OFF",
+        "SANDSTONE_BUILD_COMPILER": "OFF",
+        "TOURCHSTONE_BUILD_DYNLOAD": "OFF",
+        "TOURCHSTONE_BUILD_DYNINVOKE": "OFF"
       }
     },
     {
@@ -31,9 +39,10 @@
     {
       "name": "millstone",
       "displayName": "Millstone libraries and tools",
-      "inherits": "default",
+      "inherits": "debug",
       "cacheVariables": {
         "LIBSTONE_BUILD_COMPONENTS": "OFF",
+        "LIBSTONE_BUILD_LIMESTONE": "OFF",
         "LIBSTONE_BUILD_MILLSTONE": "ON"
       }
     },
@@ -45,6 +54,145 @@
         "LIBSTONE_BUILD_TOOLS": "OFF",
         "MULIB_BUILD_TESTS": "ON"
       }
+    },
+    {
+      "name": "subsystem",
+      "hidden": true,
+      "inherits": "debug",
+      "cacheVariables": {
+        "BUILD_TESTING": "OFF",
+        "LIBSTONE_BUILD_COMPONENTS": "OFF"
+      }
+    },
+    {
+      "name": "archstone",
+      "displayName": "Archstone: Archon embedding library and compiler tests",
+      "inherits": "subsystem",
+      "cacheVariables": { "LIBSTONE_BUILD_ARCHSTONE": "ON", "ARCHON_BUILD_TESTS": "ON" }
+    },
+    {
+      "name": "blackstone",
+      "displayName": "Blackstone optimization kernels",
+      "inherits": "subsystem",
+      "cacheVariables": { "LIBSTONE_BUILD_BLACKSTONE": "ON", "BLACKSTONE_BUILD_TESTS": "ON" }
+    },
+    {
+      "name": "cornerstone",
+      "displayName": "Cornerstone: ASDL, Amalgam8, and Aurocks",
+      "inherits": "subsystem",
+      "cacheVariables": { "LIBSTONE_BUILD_CORNERSTONE": "ON", "LIBSTONE_BUILD_TESTS": "ON" }
+    },
+    {
+      "name": "firestone",
+      "displayName": "Firestone compiler construction libraries",
+      "inherits": "subsystem",
+      "cacheVariables": { "LIBSTONE_BUILD_FIRESTONE": "ON", "FIRESTONE_BUILD_TESTS": "ON" }
+    },
+    {
+      "name": "flintstone",
+      "displayName": "Flintstone compiler framework and SDK",
+      "inherits": "subsystem",
+      "cacheVariables": {
+        "LIBSTONE_BUILD_FLINTSTONE": "ON",
+        "FLINTSTONE_BUILD_TESTS": "ON",
+        "FLINTSTONE_BUILD_BINDING_TESTS": "OFF",
+        "SANDSTONE_BUILD_COMPILER": "OFF"
+      }
+    },
+    {
+      "name": "headstone",
+      "displayName": "Headstone: CCAMR and SMTLIB2",
+      "inherits": "subsystem",
+      "cacheVariables": { "LIBSTONE_BUILD_HEADSTONE": "ON", "HEADSTONE_BUILD_TESTS": "ON" }
+    },
+    {
+      "name": "leadstone",
+      "displayName": "Leadstone: ExolangTk, Simdette, and TTyPack",
+      "inherits": "subsystem",
+      "cacheVariables": {
+        "LIBSTONE_BUILD_LEADSTONE": "ON",
+        "LIBSTONE_BUILD_TESTS": "ON",
+        "SIMDETTE_BUILD_DOCS": "OFF"
+      }
+    },
+    {
+      "name": "limestone",
+      "displayName": "Limestone: WebAssembly libraries, tools, and tests",
+      "inherits": "subsystem",
+      "cacheVariables": { "LIBSTONE_BUILD_WASMUTILS": "ON", "LIMESTONE_BUILD_TESTS": "ON" }
+    },
+    {
+      "name": "moonstone",
+      "displayName": "Moonstone runtime and safety libraries",
+      "inherits": "subsystem",
+      "cacheVariables": { "LIBSTONE_BUILD_MOONSTONE": "ON", "MOONSTONE_BUILD_TESTS": "ON" }
+    },
+    {
+      "name": "mortarstone",
+      "displayName": "Mortarstone: On1x reference interpreter",
+      "inherits": "subsystem",
+      "cacheVariables": { "LIBSTONE_BUILD_MORTARSTONE": "ON", "ON1X_BUILD_TESTS": "ON" }
+    },
+    {
+      "name": "novostone",
+      "displayName": "Novostone compiler methods libraries",
+      "inherits": "subsystem",
+      "cacheVariables": { "LIBSTONE_BUILD_NOVOSTONE": "ON", "NOVOSTONE_BUILD_TESTS": "ON" }
+    },
+    {
+      "name": "quoinstone",
+      "displayName": "Quoinstone modern document tools",
+      "inherits": "subsystem",
+      "cacheVariables": { "LIBSTONE_BUILD_QUOINSTONE": "ON", "QUOINSTONE_BUILD_TESTS": "ON" }
+    },
+    {
+      "name": "quoinstone-postscript",
+      "displayName": "Quoinstone and the CCAMR PostScript interpreter",
+      "inherits": "quoinstone",
+      "cacheVariables": { "QUOINSTONE_BUILD_POSTSCRIPT": "ON", "BUILD_TESTING": "ON" }
+    },
+    {
+      "name": "sandstone",
+      "displayName": "Sandstone assembler and architecture tools",
+      "inherits": "subsystem",
+      "cacheVariables": {
+        "LIBSTONE_BUILD_SANDSTONE": "ON",
+        "SANDSTONE_BUILD_TESTS": "ON",
+        "SANDSTONE_BUILD_COMPILER": "OFF"
+      }
+    },
+    {
+      "name": "tourchstone",
+      "displayName": "Tourchstone: XBind libraries and tool",
+      "inherits": "subsystem",
+      "cacheVariables": {
+        "LIBSTONE_BUILD_TOURCHSTONE": "ON",
+        "TOURCHSTONE_BUILD_DYNLOAD": "OFF",
+        "TOURCHSTONE_BUILD_DYNINVOKE": "OFF",
+        "XBIND_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "weighstone",
+      "displayName": "Weighstone integer and affine reasoning",
+      "inherits": "subsystem",
+      "cacheVariables": { "LIBSTONE_BUILD_WEIGHSTONE": "ON", "WEIGHSTONE_BUILD_TESTS": "ON" }
+    },
+    {
+      "name": "wetstone",
+      "displayName": "Wetstone static analysis",
+      "inherits": "subsystem",
+      "cacheVariables": { "LIBSTONE_BUILD_WETSTONE": "ON", "WETSTONE_BUILD_TESTS": "ON" }
+    },
+    {
+      "name": "yellowstone",
+      "displayName": "Yellowstone qBFD, linker, and object tools",
+      "inherits": "subsystem",
+      "cacheVariables": {
+        "LIBSTONE_BUILD_YELLOWSTONE": "ON",
+        "YELLOWSTONE_BUILD_TESTS": "ON",
+        "QOBJFILE_DOMTERM": "OFF"
+      }
     }
   ],
   "buildPresets": [
@@ -55,7 +203,25 @@
       "name": "millstone-smoke",
       "configurePreset": "millstone-smoke",
       "targets": ["mulib_smoke", "mulib_virtio_link", "mulib_virtio_devices_link", "mulib_test_minimpeg_disabled"]
-    }
+    },
+    { "name": "archstone", "configurePreset": "archstone" },
+    { "name": "blackstone", "configurePreset": "blackstone" },
+    { "name": "cornerstone", "configurePreset": "cornerstone" },
+    { "name": "firestone", "configurePreset": "firestone" },
+    { "name": "flintstone", "configurePreset": "flintstone" },
+    { "name": "headstone", "configurePreset": "headstone" },
+    { "name": "leadstone", "configurePreset": "leadstone" },
+    { "name": "limestone", "configurePreset": "limestone" },
+    { "name": "moonstone", "configurePreset": "moonstone" },
+    { "name": "mortarstone", "configurePreset": "mortarstone" },
+    { "name": "novostone", "configurePreset": "novostone" },
+    { "name": "quoinstone", "configurePreset": "quoinstone" },
+    { "name": "quoinstone-postscript", "configurePreset": "quoinstone-postscript" },
+    { "name": "sandstone", "configurePreset": "sandstone" },
+    { "name": "tourchstone", "configurePreset": "tourchstone" },
+    { "name": "weighstone", "configurePreset": "weighstone" },
+    { "name": "wetstone", "configurePreset": "wetstone" },
+    { "name": "yellowstone", "configurePreset": "yellowstone" }
   ],
   "testPresets": [
     {
@@ -66,6 +232,44 @@
       },
       "output": { "outputOnFailure": true },
       "execution": { "noTestsAction": "error" }
-    }
+    },
+    {
+      "name": "test-output",
+      "hidden": true,
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    },
+    { "name": "archstone", "configurePreset": "archstone", "inherits": "test-output" },
+    { "name": "blackstone", "configurePreset": "blackstone", "inherits": "test-output" },
+    {
+      "name": "cornerstone",
+      "configurePreset": "cornerstone",
+      "inherits": "test-output",
+      "filter": {
+        "exclude": { "name": "^amalgam8\\.(packaging|interop|catalog)$" }
+      }
+    },
+    { "name": "firestone", "configurePreset": "firestone", "inherits": "test-output" },
+    { "name": "flintstone", "configurePreset": "flintstone", "inherits": "test-output" },
+    { "name": "headstone", "configurePreset": "headstone", "inherits": "test-output" },
+    { "name": "leadstone", "configurePreset": "leadstone", "inherits": "test-output" },
+    { "name": "limestone", "configurePreset": "limestone", "inherits": "test-output" },
+    { "name": "moonstone", "configurePreset": "moonstone", "inherits": "test-output" },
+    { "name": "mortarstone", "configurePreset": "mortarstone", "inherits": "test-output" },
+    { "name": "novostone", "configurePreset": "novostone", "inherits": "test-output" },
+    { "name": "quoinstone", "configurePreset": "quoinstone", "inherits": "test-output" },
+    { "name": "quoinstone-postscript", "configurePreset": "quoinstone-postscript", "inherits": "test-output" },
+    { "name": "sandstone", "configurePreset": "sandstone", "inherits": "test-output" },
+    {
+      "name": "tourchstone",
+      "configurePreset": "tourchstone",
+      "inherits": "test-output",
+      "filter": {
+        "exclude": { "name": "^xbind\\.(regimen|codegen)$" }
+      }
+    },
+    { "name": "weighstone", "configurePreset": "weighstone", "inherits": "test-output" },
+    { "name": "wetstone", "configurePreset": "wetstone", "inherits": "test-output" },
+    { "name": "yellowstone", "configurePreset": "yellowstone", "inherits": "test-output" }
   ]
 }

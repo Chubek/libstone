@@ -82,6 +82,31 @@ check("/r (4142!) /ASCIIHexDecode filter def r 2 string readstring pop pop "
       "r 1 string readstring", error="ioerror")
 check("(4142!) /ASCIIHexDecode filter flushfile", error="ioerror")
 check("(41>) /ASCIIHexDecode filter 0 string readstring", error="rangecheck")
+
+# Raw and line reads share the filter cursor with aliases and other operators.
+check("/r (00ff0d0a>) /ASCIIHexDecode filter def r read r read "
+      "r 0 string readline r read", "0 true 255 true () true false")
+check("/r <410d0a0a420d430044> 0 () /SubFileDecode filter def "
+      "/b (....) def r b 1 1 getinterval readline "
+      "r 0 string readline r 1 string readline r read r 4 string readline b",
+      "(A) true () true (B) true 67 true (\x00D) false (.A..)")
+check("/r (4142430a>) /ASCIIHexDecode filter def /b (xx) def "
+      "{r b readline} stopped 3 1 roll pop pop b r 1 string readline", "true (xx) (C) true")
+check("/n 0 def /r { /n n 1 add def [(410d) (0a42) (43>) ] n 1 sub get } "
+      "/ASCIIHexDecode filter def r 1 string readline n r read n "
+      "r 3 string readstring n", "(A) true 2 66 true 2 (C) false 3")
+check("read", error="stackunderflow")
+check("false read", error="typecheck")
+check("(%stdout) (w) file read", error="invalidaccess")
+check("(!) /ASCIIHexDecode filter read", error="ioerror")
+check("readline", error="stackunderflow")
+check("false () readline", error="typecheck")
+check("(>) /ASCIIHexDecode filter () readonly readline", error="invalidaccess")
+check("(410d!) /ASCIIHexDecode filter 2 string readline", error="ioerror")
+# Keep line reads bounded by decoder packets even for realistic buffer sizes.
+long_line = zlib.compress(b"x" * 32768 + b"\r\nY")
+check(f"/r <{long_line.hex()}> /FlateDecode filter def "
+      "r 32768 string readline exch length r read", "true 32768 89 true")
 check("2 string /NullEncode filter dup closefile flushfile", error="ioerror")
 check("(41>) /ASCIIHexDecode filter dup flushfile flushfile true", "true")
 check("false flushfile", error="typecheck")

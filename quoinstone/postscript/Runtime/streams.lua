@@ -737,6 +737,59 @@ local function install(vm, flate_open, flate_process)
     return table.concat(chunks)
   end
 
+  local function read_window(file)
+    if not file.readable then return nil, "invalidaccess" end
+    local data = file.data
+    if data.closed then return nil end
+    local ok, err = fill(data)
+    if not ok then return nil, err end
+    if data.eod and data.pos > #data.bytes then
+      ok, err = streams.close(file)
+      return nil, err
+    end
+    return data
+  end
+
+  function streams.peek_byte(file)
+    local data, err = read_window(file)
+    if not data then return nil, err end
+    return string.byte(data.bytes, data.pos)
+  end
+
+  function streams.readline(file, count)
+    local chunks, length = {}, 0
+    while true do
+      local data, err = read_window(file)
+      if not data then
+        if err then return nil, err end
+        return table.concat(chunks), false
+      end
+      local newline = string.find(data.bytes, "[\r\n]", data.pos)
+      local size = (newline or (#data.bytes + 1)) - data.pos
+      if size > count - length then
+        data.pos = data.pos + count - length
+        return nil, "rangecheck"
+      end
+
+      local consumed, err = pull(file, size + (newline and 1 or 0))
+      if not consumed then return nil, err end
+      if newline then
+        if string.byte(consumed, size + 1) == 13 then
+          local next_byte, err = streams.peek_byte(file)
+          if err then return nil, err end
+          -- CRLF can span decoder packets. A different byte begins the next line.
+          if next_byte == 10 then
+            local lf, err = pull(file, 1)
+            if not lf then return nil, err end
+          end
+        end
+        chunks[#chunks + 1] = string.sub(consumed, 1, size)
+        return table.concat(chunks), true
+      end
+      chunks[#chunks + 1], length = consumed, length + size
+    end
+  end
+
   -- The scanner currently needs a contiguous string, so only token and
   -- executable file consumers materialize the remaining decoded input.
   function streams.input(file, executing)

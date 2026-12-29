@@ -66,7 +66,7 @@ public:
             i+=n;
         }return true;
     }
-    qm::Box shape(std::string_view text,double size,bool italic)const{
+    qm::Box shape(std::string_view text,double size,bool italic,qm::MathStyle style={})const{
         qm::Box b;if(text.empty())return b;
         std::string shaped;std::vector<std::pair<unsigned,std::string>> source;
         for(size_t i=0;i<text.size();){
@@ -82,8 +82,14 @@ public:
         std::unique_ptr<hb_buffer_t,decltype(&hb_buffer_destroy)> buf(hb_buffer_create(),hb_buffer_destroy);
         hb_buffer_add_utf8(buf.get(),shaped.data(),int(shaped.size()),0,int(shaped.size()));
         hb_buffer_set_flags(buf.get(),HB_BUFFER_FLAG_DO_NOT_INSERT_DOTTED_CIRCLE);
+        // The script-size outlines are GSUB alternates; the MATH scale
+        // percentages are still applied separately by the box builder.
+        const unsigned alternate=style.level==qm::Style::scriptscript?2u:style.level==qm::Style::script?1u:0u;
+        const hb_feature_t script_style{HB_TAG('s','s','t','y'),alternate,HB_FEATURE_GLOBAL_START,HB_FEATURE_GLOBAL_END};
+        if(alternate)hb_buffer_set_script(buf.get(),HB_SCRIPT_MATH);
         hb_buffer_guess_segment_properties(buf.get());
-        if(!hb_shape_full(font_,buf.get(),nullptr,0,nullptr)||!hb_buffer_allocation_successful(buf.get()))throw std::runtime_error("math shaping failed");
+        if(!hb_shape_full(font_,buf.get(),alternate?&script_style:nullptr,alternate?1:0,nullptr)||
+           !hb_buffer_allocation_successful(buf.get()))throw std::runtime_error("math shaping failed");
         unsigned count=0;auto infos=hb_buffer_get_glyph_infos(buf.get(),&count);auto pos=hb_buffer_get_glyph_positions(buf.get(),nullptr);
         if(count>65536)throw std::runtime_error("math glyph count limit");
         std::vector<unsigned> cluster;for(unsigned i=0;i<count;++i)cluster.push_back(infos[i].cluster);
@@ -206,6 +212,7 @@ public:
     qm::FontServices services()const{
         qm::FontServices s;s.parameters=parameters_;
         s.glyphs=[this](std::string_view text,double size,bool italic){return shape(text,size,italic);};
+        s.styled_glyphs=[this](std::string_view text,double size,bool italic,qm::MathStyle style){return shape(text,size,italic,style);};
         s.stretch=[this](std::string_view text,double size,double extent,bool vertical){return stretch(text,size,extent,vertical);};
         s.kern=[this](uint32_t glyph,double size,qm::KernCorner corner,double height){
             const hb_ot_math_kern_t corners[]{HB_OT_MATH_KERN_TOP_RIGHT,HB_OT_MATH_KERN_TOP_LEFT,HB_OT_MATH_KERN_BOTTOM_RIGHT,HB_OT_MATH_KERN_BOTTOM_LEFT};

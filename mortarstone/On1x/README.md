@@ -12,32 +12,31 @@ implementations here.
 ## Build
 
 ```sh
-cd sysml
-make
-make test
-make examples
+cmake --preset mortarstone
+cmake --build --preset mortarstone
+ctest --preset mortarstone
 ```
 
-The executable is `../build/sysml/sysml`. No generated file is written
-into the repository root or into `sysml/`; the build directory is shared
-with the book's other build products.
+Run these commands from the Libstone root. The executable is
+`build/presets/mortarstone/mortarstone/On1x/sysml`. To build On1x directly,
+configure with `cmake -S mortarstone/On1x -B build/on1x`, then build that
+directory and run `ctest --test-dir build/on1x`.
 
-The build requires Make, a C compiler as described above, and a POSIX shell
-with standard utilities for the tests. It needs no network access or parser
-generator. `make test` builds the frontend, checker, evaluator, and optimizer
-tests with the same compiler and flags, then runs `tests/run.sh`; it fails
-if that runner is missing. Header
-dependencies are generated for incremental builds. Use `make clean` before
-rebuilding with different compiler flags.
+The build requires CMake and a C compiler as described above. The tests
+use a POSIX shell and standard utilities. The project needs no network
+access or parser generator. The build compiles the frontend, checker,
+evaluator, and optimizer tests with the same compiler and flags as `sysml`;
+CTest invokes them through `tests/run.sh`.
 
 ## Run
 
 ```sh
-../build/sysml/sysml examples/factorial.sysml
-../build/sysml/sysml --dump-ast examples/factorial.sysml
-../build/sysml/sysml --check examples/factorial.sysml
-../build/sysml/sysml examples/capstone.sysml
-../build/sysml/sysml --help
+sysml=build/presets/mortarstone/mortarstone/On1x/sysml
+"$sysml" mortarstone/On1x/examples/factorial.sysml
+"$sysml" --dump-ast mortarstone/On1x/examples/factorial.sysml
+"$sysml" --check mortarstone/On1x/examples/factorial.sysml
+"$sysml" mortarstone/On1x/examples/capstone.sysml
+"$sysml" --help
 ```
 
 The factorial program prints `120` and exits 0. The capstone prints `42`
@@ -60,10 +59,9 @@ The tests cover frontend invariants, standalone type inference, evaluator
 regressions, literal folding, all five runnable smoke examples,
 the scope fixture, AST stability, static checking, diagnostics,
 backend rejection, argument handling, and process statuses. There are no
-VM/C differential tests because those backends are absent. `make examples`
-runs `factorial`, `option`, `pointer`, `capstone`, and `frontend-tour`.
-`frontend-scope.sysml` is tested separately: it prints `20` and intentionally
-returns 11 to demonstrate lexical capture.
+VM/C differential tests because those backends are absent.
+`frontend-scope.sysml` prints `20` and intentionally returns 11 to demonstrate
+lexical capture.
 
 The interpreter supports recursion, lexical closures, tuples, constructors
 and constructor matches, loops, and the builtins listed in `DESIGN.md`.

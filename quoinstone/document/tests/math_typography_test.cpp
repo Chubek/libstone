@@ -41,6 +41,19 @@ int main(int argc,char** argv){
         check(glyph.glyphs[0].logical=="x","original logical Unicode");
         auto measure=[](std::string_view,double size,bool){return m::Metrics{size*.5,size*.7,size*.2};};
         const m::Node x{m::Kind::identifier,"x",{}},plus{m::Kind::oper,"+",{}},eq{m::Kind::oper,"=",{}};
+        const m::Node two{m::Kind::number,"2",{}};
+        const m::Node nested_scripts{m::Kind::sup,"",{two,{m::Kind::sup,"",{two,two}}}};
+        auto styled_only=service;
+        styled_only.glyphs={};
+        auto scripts=m::typeset(m::Formula{nested_scripts,false},12,{},styled_only);
+        hb_codepoint_t normal_two=0,script_two=0,scriptscript_two=0;
+        check(hb_font_get_nominal_glyph(hb.get(),'2',&normal_two)&&
+              hb_font_get_glyph_from_name(hb.get(),"two.ssty1",-1,&script_two)&&
+              hb_font_get_glyph_from_name(hb.get(),"two.ssty2",-1,&scriptscript_two),"bundled script alternates");
+        check(scripts.glyphs.size()==3&&scripts.glyphs[0].id==normal_two&&
+              scripts.glyphs[1].id==script_two&&scripts.glyphs[2].id==scriptscript_two,"OpenType script glyph selection");
+        check(near(scripts.glyphs[1].size,12*p.script_scale)&&near(scripts.glyphs[2].size,12*p.scriptscript_scale)&&
+              scripts.glyphs[2].logical=="2","script alternates preserve scale and logical text");
         auto row=[](std::initializer_list<m::Node> kids){return m::Node{m::Kind::row,"",kids};};
         check(near(m::typeset(row({plus,x}),18,measure).metrics.width,18),"unary binary noad becomes ordinary");
         check(near(m::typeset(row({x,plus,x}),18,measure).metrics.width,35),"binary atom medium spacing");
@@ -62,6 +75,18 @@ int main(int argc,char** argv){
         check(good.bytes.find("columnalign=\"right left right\"")!=good.bytes.npos&&good.bytes.find("ℝ")!=good.bytes.npos,"alignment and alphabets");
         auto fs=d::math_formulas(good.document.root);auto wire=m::encode_comments(fs);
         check(m::mathml_document(m::decode_comments(wire))==good.bytes,"MathML/QuoinMath/2 parity");
+        auto annotated=eng.compile(R"($a\overset{2}{=}b\underset{3}{=}c\stackrel{4}{\rightarrow}d$)",opt);
+        check(bool(annotated),annotated.error.c_str());
+        check(annotated.bytes.find("<mover accent=\"false\">")!=annotated.bytes.npos&&
+              annotated.bytes.find("<munder accentunder=\"false\">")!=annotated.bytes.npos,"vertical annotations in MathML");
+        auto annotations=d::math_formulas(annotated.document.root);
+        check(m::mathml_document(m::decode_comments(m::encode_comments(annotations)))==annotated.bytes,"annotation record parity");
+        auto annotated_box=m::typeset(annotations.at(0),12,{},service);
+        auto height=[&](std::string_view text){
+            for(const auto& mark:annotated_box.glyphs)if(mark.logical==text)return mark.y;
+            throw std::runtime_error("missing annotation: "+std::string(text));
+        };
+        check(height("2")>0&&height("3")<0&&height("4")>0,"native annotation placement");
         auto display=d::layout(good.document,opt);
         bool has_math=false;
         for(auto& page:display.pages)for(auto& line:page.lines)if(line.has_math){has_math=true;for(auto& run:line.runs)check(run.font_path==argv[1],"all math marks use selected face");}

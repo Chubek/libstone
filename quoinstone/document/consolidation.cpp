@@ -2,8 +2,11 @@
 #include "../extensions/crossref.h"
 #include "../extensions/index.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <map>
 #include <stdexcept>
+#include <string_view>
 
 namespace quoinstone::document::detail {
 namespace {
@@ -28,14 +31,30 @@ bool safe_name(const std::string &name){
 
 void resolve_extensions(Document &d){
     quotex::CrossrefExtension references;
+    std::map<std::string,std::string_view> reference_types;
+    auto define_reference=[&](const std::string& key,const std::string& number,
+                              const std::string& title,std::string_view type){
+        references.define_label(key,number);
+        references.define_title(key,title);
+        reference_types.emplace(key,type);
+    };
     quotex::IndexExtension index;
     // The modern renderer already owns heading anchors, numbering, and
     // links. Share the legacy reference table and ordered index entries,
     // not its auxiliary files, source parser, or rendering routines.
     std::vector<std::pair<std::string,std::string>> headings;
-    unsigned a=0,b=0,c=0;
+    constexpr std::array heading_kinds{"h1","h2","h3"};
+    constexpr std::array heading_counters{"section","subsection","subsubsection"};
+    std::array<unsigned,heading_kinds.size()> counters{};
+    auto heading_number=[&](size_t level){
+        std::string result=std::to_string(counters[0]);
+        for(size_t i=1;i<level;++i)result+="."+std::to_string(counters[i]);
+        return result;
+    };
     std::string number,title;
+    std::string_view heading_type;
     unsigned equation=0;
+    size_t equation_within=0;
     auto number_equation=[&](DocumentNode& target,bool automatic,bool allow_metadata){
         std::vector<std::string> labels;std::string tag;bool suppress=false;
         auto extract=[&](auto&& self,DocumentNode& current)->void{
@@ -59,30 +78,53 @@ void resolve_extensions(Document &d){
         };
         extract(extract,target);
         if(suppress&&!tag.empty())throw std::runtime_error("equation tag conflicts with notag");
-        if(tag.empty()&&automatic&&!suppress)tag=std::to_string(++equation);
+        if(tag.empty()&&automatic&&!suppress){
+            tag=std::to_string(++equation);
+            if(equation_within)tag=heading_number(equation_within)+"."+tag;
+        }
         if(tag.empty()&&!labels.empty())throw std::runtime_error("label on unnumbered equation");
         if(!tag.empty())target.tags["equation-number"]=tag;
         for(const auto& key:labels){
             if(references.contains_label(key))throw std::runtime_error("duplicate equation label "+key);
-            references.define_label(key,tag);references.define_title(key,tag);
+            define_reference(key,tag,tag,"Equation");
             target.tags["math-anchors"]+=key+" ";
         }
     };
-    auto collect=[&](auto &&self,DocumentNode &n)->void{
+    auto collect=[&](auto &&self,DocumentNode &n,bool top_level)->void{
+        if(n.kind=="math-numberwithin"){
+            if(!top_level||n.children.size()!=2||content(n.children[0])!="equation")
+                throw std::runtime_error("numberwithin requires a document-level equation counter");
+            auto parent=content(n.children[1]);
+            auto counter=std::find(heading_counters.begin(),heading_counters.end(),parent);
+            if(counter==heading_counters.end())
+                throw std::runtime_error("numberwithin requires section, subsection, or subsubsection");
+            if(equation_within||equation)
+                throw std::runtime_error("numberwithin must be declared once before automatic equation numbering");
+            equation_within=static_cast<size_t>(counter-heading_counters.begin())+1;
+            n=DocumentNode("group");
+            return;
+        }
         if(n.kind=="math-equation"||n.kind=="math-equation-star"){
             bool automatic=n.kind=="math-equation";n.kind="displaymath";
             number_equation(n,automatic,true);
+        }else if(n.kind=="math"||n.kind=="displaymath"){
+            number_equation(n,false,n.kind=="displaymath");
         }
         if(n.kind=="math-table"){
             if(n.children.size()<3)throw std::runtime_error("invalid math alignment");
             auto mode=content(n.children[1]);
             for(size_t i=2;i<n.children.size();++i)number_equation(n.children[i],mode=="numbered",mode=="numbered"||mode=="unnumbered");
         }
-        if(n.kind=="h1"){++a;b=c=0;number=std::to_string(a);}
-        else if(n.kind=="h2"){++b;c=0;number=std::to_string(a)+"."+std::to_string(b);}
-        else if(n.kind=="h3"){++c;number=std::to_string(a)+"."+std::to_string(b)+"."+std::to_string(c);}
-        if(n.kind=="h1"||n.kind=="h2"||n.kind=="h3"){
+        const bool chapter=n.kind=="latex-chapter";
+        if(chapter)n.kind="h1"; // Chapter uses the existing first-level heading layout.
+        if(auto heading=std::find(heading_kinds.begin(),heading_kinds.end(),n.kind);heading!=heading_kinds.end()){
+            const auto level=static_cast<size_t>(heading-heading_kinds.begin())+1;
+            ++counters[level-1];
+            std::fill(counters.begin()+level,counters.end(),0);
+            if(level<=equation_within)equation=0;
+            number=heading_number(level);
             title=content(n);
+            heading_type=chapter?"chapter":heading_counters[level-1];
             n.tags["number"]=number;n.tags["id"]="heading-"+number;
             headings.emplace_back(number,title);
         }
@@ -92,8 +134,7 @@ void resolve_extensions(Document &d){
             key=trim(key);
             if(!safe_name(key)||number.empty()||references.contains_label(key))
                 throw std::runtime_error("invalid/duplicate label "+key);
-            references.define_label(key,number);
-            references.define_title(key,title);
+            define_reference(key,number,title,heading_type);
             n.text=key;n.children.clear();
         }
         if(n.kind=="index-entry"){
@@ -113,14 +154,16 @@ void resolve_extensions(Document &d){
             index.add_entry(main,number.empty()?"document":"section "+number,sub);
             n=DocumentNode("group");
         }
-        for(auto &child:n.children)self(self,child);
+        const bool children_top_level=top_level&&(n.kind=="document"||n.kind=="group");
+        for(auto &child:n.children)self(self,child,children_top_level);
     };
-    collect(collect,d.root);
+    collect(collect,d.root,true);
     auto finish=[&](auto&& self,DocumentNode& n)->void{
-        if(n.kind=="ref"||n.kind=="nameref"||n.kind=="eqref"){
+        if(n.kind=="ref"||n.kind=="nameref"||n.kind=="eqref"||n.kind=="autoref"){
             auto key=trim(content(n));
             if(!references.contains_label(key))throw std::runtime_error("unresolved reference: "+key);
             n.text=n.kind=="nameref"?references.nameref(key):n.kind=="eqref"?"("+references.ref(key)+")":references.ref(key);
+            if(n.kind=="autoref")n.text=std::string(reference_types.at(key))+" "+n.text;
             n.kind="ref";n.tags["target"]=key;n.children.clear();
         }else if(n.kind=="toc"){
             for(auto& h:headings)n.children.emplace_back("tocentry",h.second,std::vector<DocumentNode>{},

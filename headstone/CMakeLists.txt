@@ -11,4 +11,6 @@ endif()
 add_subdirectory(SMTLIB2)
 add_subdirectory(CCAMR)
 
-add_subdirectory(Lapis)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Lapis/CMakeLists.txt")
+  add_subdirectory(Lapis)
+endif()

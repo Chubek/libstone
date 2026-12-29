@@ -1,4 +1,5 @@
 #include <postscript/math.hpp>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -15,8 +16,58 @@ template<class F> static void rejects(F f) {
     throw std::runtime_error("expected rejection");
 }
 
+static void check_annotations() {
+    const Node x{Kind::identifier, "x", {}};
+    const Node equals{Kind::oper, "=", {}};
+    const Node plus{Kind::oper, "+", {}};
+    const Node note{Kind::text, "wide", {}};
+    const Formula over{{Kind::annotation, "overset", {{Kind::row, "", {equals}}, note}}, false};
+    const Formula under{{Kind::annotation, "underset", {plus, note}}, false};
+    const Formula relation{{Kind::annotation, "stackrel", {x, note}}, true};
+
+    check(atom_class(over.root)==AtomClass::rel, "overset retains a grouped relation");
+    check(atom_class(under.root)==AtomClass::bin, "underset retains a binary operator");
+    check(atom_class(relation.root)==AtomClass::rel, "stackrel forces relation spacing");
+    check(atom_class({Kind::annotation, "overset", {{Kind::large_operator, "∑", {}}, note}})==AtomClass::ord,
+          "annotations only inherit binary or relation spacing");
+    check(mathml(over).find("<mover accent=\"false\">")!=std::string::npos, "non-accent over markup");
+    check(mathml(under).find("<munder accentunder=\"false\">")!=std::string::npos, "non-accent under markup");
+    check(linear(relation.root)=="stackrel(wide,x)", "annotation linear reading order");
+
+    auto encoded=encode_comments({over,under,relation});
+    check(encoded.starts_with("%%QuoinMath: 3"), "annotations use v3");
+    check(encode_comments(decode_comments(encoded))==encoded, "annotation metadata roundtrip");
+    encoded[13]='2';
+    rejects([&]{(void)decode_comments(encoded);});
+    rejects([&]{validate({Kind::annotation, "unknown", {x,note}});});
+    rejects([&]{validate({Kind::annotation, "overset", {x}});});
+
+    const Measure measure=[](std::string_view text,double size,bool){
+        return Metrics{text.size()*size,.7*size,.2*size};
+    };
+    auto upper=typeset(over,10,measure),lower=typeset(under,10,measure);
+    for(const auto* box:{&upper,&lower}){
+        check(box->text.size()==2, "annotation mark count");
+        check(box->text[0].y==0&&box->text[1].size==7, "base baseline and annotation style");
+        check(std::abs(box->text[0].x+5-14)<1e-9&&box->text[1].x==0&&box->metrics.width==28,
+              "wider annotation centered on its base");
+    }
+    check(upper.text[1].y-1.4>7, "upper annotation clears the base");
+    check(lower.text[1].y+4.9<-2, "lower annotation clears the base");
+    check(typeset(relation,10,measure).text[1].y>0, "display stackrel uses an upper annotation");
+
+    auto spaced=typeset(Node{Kind::row, "", {x,over.root,x}},10,measure);
+    check(std::abs(spaced.text.back().x-(10+28+2*5.*10/18))<1e-9,
+          "annotated relation gets thick spacing on both sides");
+    const Node choice{Kind::choice, "", {x,x,plus,equals}};
+    const Formula nested{{Kind::style, "script", {{Kind::annotation, "overset", {x,choice}}}}, false};
+    check(typeset(nested,10,measure).text[1].size==5&&linear(nested)=="overset(=,x)",
+          "annotation in script style selects the scriptscript branch");
+}
+
 int main() {
     try {
+        check_annotations();
         const Node x{Kind::identifier, "x", {}};
         const Node two{Kind::number, "2", {}};
         const Node plus{Kind::oper, "+", {}};

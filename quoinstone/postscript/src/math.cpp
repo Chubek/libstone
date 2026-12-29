@@ -38,9 +38,11 @@ AtomClass parse_class(std::string_view text) {
     for(unsigned i=0;i<8;++i)if(names[i]==text)return AtomClass(i);
     throw std::runtime_error("invalid math atom class");
 }
-bool has_v2(const Node& n) {
-    if(n.kind>Kind::fenced)return true;
-    return std::any_of(n.children.begin(),n.children.end(),has_v2);
+unsigned record_version(const Node& n) {
+    if(n.kind==Kind::annotation)return 3;
+    unsigned version=n.kind>Kind::fenced?2:1;
+    for(const auto& child:n.children)version=std::max(version,record_version(child));
+    return version;
 }
 void validate_impl(const Node& n,size_t depth,size_t& count,size_t& bytes,Kind parent) {
     if(depth>128||++count>65536||n.text.size()>limit-bytes)throw std::runtime_error("math tree limit");
@@ -62,6 +64,9 @@ void validate_impl(const Node& n,size_t depth,size_t& count,size_t& bytes,Kind p
     case Kind::atom_class:min=max=1;payload=true;(void)parse_class(n.text);break;
     case Kind::limits:min=max=1;payload=true;
         if(!one_of(n.text,{"limits","nolimits","displaylimits"}))throw std::runtime_error("invalid limits policy");
+        break;
+    case Kind::annotation:min=max=2;payload=true;
+        if(!one_of(n.text,{"overset","underset","stackrel"}))throw std::runtime_error("invalid math annotation");
         break;
     case Kind::space:payload=true;(void)mu(n.text);break;
     case Kind::choice:min=max=4;break;
@@ -132,6 +137,11 @@ std::string markup(const Node& n,MathStyle st,std::string_view variant={}) {
         if(n.kind!=Kind::sub)out+=markup(n.children[n.kind==Kind::sup?1:2],script_style(st,false),variant);
         return wrap(tag,std::move(out));
     }
+    case Kind::annotation:{
+        bool under=n.text=="underset";
+        return wrap(under?"munder":"mover",markup(n.children[0],st,variant)+
+            markup(n.children[1],script_style(st,under),variant),under?" accentunder=\"false\"":" accent=\"false\"");
+    }
     case Kind::accent:{
         std::string glyph=n.text=="hat"||n.text=="widehat"?"^":n.text=="tilde"||n.text=="widetilde"?"~":n.text=="vec"?"→":n.text=="dot"?"˙":n.text=="ddot"?"¨":n.text=="overbrace"?"⏞":n.text=="underbrace"?"⏟":"¯";
         bool under=n.text=="underline"||n.text=="underbrace",stretchy=one_of(n.text,{"widehat","widetilde","vec","overline","underline","overbrace","underbrace"});
@@ -154,7 +164,7 @@ void pack(std::string& o,const Node& n){o+=char(n.kind);u32(o,n.text.size());o+=
 struct Reader{std::string_view s;size_t i=0,count=0;unsigned version=1;
     unsigned byte(){if(i==s.size())throw std::runtime_error("truncated math record");return static_cast<unsigned char>(s[i++]);}
     size_t num(){size_t n=0;for(int j=0;j<4;++j)n=(n<<8)|byte();if(n>limit)throw std::runtime_error("math record limit");return n;}
-    Node node(size_t depth){if(depth>128||++count>65536)throw std::runtime_error("math record nesting limit");auto k=byte();if(k>static_cast<unsigned>(version==1?Kind::fenced:Kind::variant))throw std::runtime_error("invalid math record kind");auto len=num();if(len>s.size()-i)throw std::runtime_error("truncated math text");Node n{static_cast<Kind>(k),std::string(s.substr(i,len)),{}};i+=len;auto children=num();if(children>65536)throw std::runtime_error("math record child limit");for(size_t j=0;j<children;++j)n.children.push_back(node(depth+1));return n;}
+    Node node(size_t depth){if(depth>128||++count>65536)throw std::runtime_error("math record nesting limit");auto k=byte();if(k>static_cast<unsigned>(version==1?Kind::fenced:version==2?Kind::variant:Kind::annotation))throw std::runtime_error("invalid math record kind");auto len=num();if(len>s.size()-i)throw std::runtime_error("truncated math text");Node n{static_cast<Kind>(k),std::string(s.substr(i,len)),{}};i+=len;auto children=num();if(children>65536)throw std::runtime_error("math record child limit");for(size_t j=0;j<children;++j)n.children.push_back(node(depth+1));return n;}
 };
 }
 FontParameters FontParameters::defaults(){
@@ -167,12 +177,11 @@ FontParameters FontParameters::defaults(){
     return p;
 }
 void validate(const Node& n){size_t count=0,bytes=0;validate_impl(n,0,count,bytes,Kind::identifier);}
-AtomClass atom_class(const Node& n) {
+namespace {
+AtomClass nucleus_class(const Node& n) {
     switch(n.kind){
     case Kind::atom_class:return parse_class(n.text);
     case Kind::large_operator:return AtomClass::op;
-    case Kind::sub:case Kind::sup:case Kind::subsup:case Kind::style:case Kind::variant:case Kind::limits:
-        {const Node* cur=&n;unsigned depth=0;while(cur->kind==Kind::sub||cur->kind==Kind::sup||cur->kind==Kind::subsup||cur->kind==Kind::style||cur->kind==Kind::variant||cur->kind==Kind::limits){if(cur->children.empty()||++depth>128)return AtomClass::ord;cur=&cur->children.front();}return atom_class(*cur);}
     case Kind::fraction:case Kind::stack:case Kind::rule_fraction:case Kind::fenced:case Kind::table:return AtomClass::inner;
     case Kind::oper:
         if(one_of(n.text,{"+","-","−","×","·","*","÷","±","∓","∗","∪","∩","⊕","⊗","∧","∨","∖"}))return AtomClass::bin;
@@ -184,6 +193,32 @@ AtomClass atom_class(const Node& n) {
         break;
     default:break;
     }return AtomClass::ord;
+}
+}
+AtomClass atom_class(const Node& n) {
+    const Node* base=&n;
+    bool annotated=false;
+    for(unsigned depth=0;depth<=128;++depth){
+        switch(base->kind){
+        case Kind::annotation:
+            if(base->text=="stackrel")return AtomClass::rel;
+            annotated=true;
+            break;
+        case Kind::row:
+            // A braced single atom retains its class inside an annotation.
+            if(!annotated||base->children.size()!=1)return AtomClass::ord;
+            break;
+        case Kind::sub:case Kind::sup:case Kind::subsup:case Kind::style:case Kind::variant:case Kind::limits:
+            break;
+        default:{
+            auto cls=nucleus_class(*base);
+            return !annotated||cls==AtomClass::bin||cls==AtomClass::rel?cls:AtomClass::ord;
+        }
+        }
+        if(base->children.empty())break;
+        base=&base->children.front();
+    }
+    return AtomClass::ord;
 }
 MathStyle script_style(MathStyle p,bool sub){return {p.level<=Style::text?Style::script:Style::scriptscript,sub||p.cramped};}
 MathStyle fraction_style(MathStyle p,bool den){return {p.level==Style::display?Style::text:p.level==Style::text?Style::script:Style::scriptscript,den||p.cramped};}
@@ -197,7 +232,7 @@ bool uses_limits(const Node& n,MathStyle st){
 Box typeset(const Node& n,double size,const Measure& measure){return typeset(Formula{n,false},size,measure);}
 Box typeset(const Formula& f,double size,const Measure& measure,const FontServices& font){
     validate(f.root);
-    if(!measure&&!font.glyphs)throw std::runtime_error("missing math glyph measurement");
+    if(!measure&&!font.glyphs&&!font.styled_glyphs)throw std::runtime_error("missing math glyph measurement");
     if(!std::isfinite(size)||size<=0||size>144)throw std::runtime_error("invalid math size");
     return detail::Builder(measure,font,size).make(f.root,{f.display?Style::display:Style::text,false});
 }
@@ -219,6 +254,7 @@ std::string linear_impl(const Node& n,MathStyle st,std::string_view variant={}) 
     case Kind::fraction:case Kind::stack:case Kind::rule_fraction:return "("+linear_impl(n.children[0],fraction_style(st,false),variant)+")/("+linear_impl(n.children[1],fraction_style(st,true),variant)+")";
     case Kind::radical:return "√("+c(0)+")";
     case Kind::root:return "root("+linear_impl(n.children[1],{Style::scriptscript,false},variant)+","+c(0)+")";
+    case Kind::annotation:return n.text+"("+linear_impl(n.children[1],script_style(st,n.text=="underset"),variant)+","+c(0)+")";
     case Kind::sub:return c(0)+"_("+linear_impl(n.children[1],script_style(st,true),variant)+")";
     case Kind::sup:return c(0)+"^("+linear_impl(n.children[1],script_style(st,false),variant)+")";
     case Kind::subsup:return c(0)+"_("+linear_impl(n.children[1],script_style(st,true),variant)+")^("+linear_impl(n.children[2],script_style(st,false),variant)+")";
@@ -231,12 +267,12 @@ std::string linear(const Formula& f){validate(f.root);return linear_impl(f.root,
 std::string encode_comments(const std::vector<Formula>& fs){
     if(fs.size()>4096)throw std::runtime_error("math formula count limit");
     std::string out;const char* hex="0123456789ABCDEF";
-    for(auto& f:fs){validate(f.root);std::string data(1,f.display?1:0);pack(data,f.root);out+=has_v2(f.root)?"%%QuoinMath: 2\n":"%%QuoinMath: 1\n";for(size_t i=0;i<data.size();i+=60){out+="%%QuoinMathData: ";for(size_t j=i;j<std::min(i+60,data.size());++j){unsigned char c=data[j];out+=hex[c>>4];out+=hex[c&15];}out+='\n';}out+="%%QuoinMathEnd\n";if(out.size()>16*limit)throw std::runtime_error("math metadata limit");}return out;
+    for(auto& f:fs){validate(f.root);std::string data(1,f.display?1:0);pack(data,f.root);out+="%%QuoinMath: "+std::to_string(record_version(f.root))+"\n";for(size_t i=0;i<data.size();i+=60){out+="%%QuoinMathData: ";for(size_t j=i;j<std::min(i+60,data.size());++j){unsigned char c=data[j];out+=hex[c>>4];out+=hex[c&15];}out+='\n';}out+="%%QuoinMathEnd\n";if(out.size()>16*limit)throw std::runtime_error("math metadata limit");}return out;
 }
 std::vector<Formula> decode_comments(std::string_view ps){
     std::vector<Formula> out;std::string data;bool active=false;size_t total=0;unsigned version=1;auto hex=[](char c)->unsigned{if(c>='0'&&c<='9')return c-'0';if(c>='A'&&c<='F')return c-'A'+10;throw std::runtime_error("invalid math record hex");};
     while(!ps.empty()){auto p=ps.find('\n');auto line=ps.substr(0,p);ps=p==ps.npos?std::string_view{}:ps.substr(p+1);if(!line.empty()&&line.back()=='\r')line.remove_suffix(1);
-        if(line.starts_with("%%QuoinMath:")){if(active||(line!="%%QuoinMath: 1"&&line!="%%QuoinMath: 2"))throw std::runtime_error("unsupported or nested math record");version=line.back()-'0';active=true;data.clear();}
+        if(line.starts_with("%%QuoinMath:")){if(active||!one_of(line,{"%%QuoinMath: 1","%%QuoinMath: 2","%%QuoinMath: 3"}))throw std::runtime_error("unsupported or nested math record");version=line.back()-'0';active=true;data.clear();}
         else if(line.starts_with("%%QuoinMathData: ")){auto h=line.substr(17);if(!active||h.size()%2||h.size()>120)throw std::runtime_error("invalid math record data");for(size_t i=0;i<h.size();i+=2)data+=char((hex(h[i])<<4)|hex(h[i+1]));if(data.size()>limit|| (total+=h.size())>16*limit)throw std::runtime_error("math record size limit");}
         else if(line=="%%QuoinMathEnd"){if(!active)throw std::runtime_error("orphan math record end");Reader r{data,0,0,version};auto display=r.byte();if(display>1)throw std::runtime_error("invalid math display flag");auto n=r.node(0);if(r.i!=data.size())throw std::runtime_error("trailing math record data");validate(n);if(out.size()>=4096)throw std::runtime_error("math formula count limit");out.push_back({std::move(n),display!=0});active=false;}
         else if(active)throw std::runtime_error("interrupted math record");

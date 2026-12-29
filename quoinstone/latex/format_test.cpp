@@ -86,7 +86,34 @@ int main() {
         math=compile(engine,R"(\usepackage{amssymb}$\mathbb{R}$)",d::Format::mathml);
         check(math.find("mathvariant=\"double-struck\"")!=math.npos,"double-struck alphabet");
         rejects(engine, R"(\usepackage[anything]{amsmath}$x$)");
-        rejects(engine, R"(\usepackage{hyperref}\autoref{missing})");
+
+        html = compile(engine, R"(\documentclass{book}\usepackage{amsmath,hyperref}
+            See \autoref{ch}, \autoref{sec}, \autoref{sub}, \autoref{detail},
+            \autoref{eq}, and \autoref{row}. Compare \eqref{eq} and \nameref{ch}.
+            \chapter{Start}\label{ch}
+            \section{Next}\label{sec}
+            \subsection{Topics}\label{sub}
+            \subsubsection{Details}\label{detail}
+            \numberwithin{equation}{section}
+            \begin{equation}x=1\label{eq}\end{equation}
+            \begin{align*}x&=2\tag{A}\label{row}\end{align*})");
+        check(html.find("href=\"#ch\">chapter 1</a>") != html.npos &&
+              html.find("href=\"#sec\">section 2</a>") != html.npos &&
+              html.find("href=\"#sub\">subsection 2.1</a>") != html.npos &&
+              html.find("href=\"#detail\">subsubsection 2.1.1</a>") != html.npos,
+              "autoref preserves heading kinds and numbering");
+        check(html.find("href=\"#eq\">Equation 2.1</a>") != html.npos &&
+              html.find("href=\"#row\">Equation A</a>") != html.npos &&
+              html.find("id=\"eq\"") != html.npos && html.find("id=\"row\"") != html.npos,
+              "autoref links to numbered equations and explicitly tagged rows");
+        check(html.find("href=\"#eq\">(2.1)</a>") != html.npos &&
+              html.find("href=\"#ch\">Start</a>") != html.npos,
+              "existing reference spellings");
+        rejects(engine, R"(\section{Next}\label{sec}\autoref{sec})");
+        d::Options options;
+        auto missing = engine.compile(R"(\usepackage{hyperref}\autoref{missing})", options);
+        check(!missing && missing.error.find("unresolved reference: missing") != missing.error.npos,
+              "autoref reports unresolved labels");
         std::cout << "latex format tests passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

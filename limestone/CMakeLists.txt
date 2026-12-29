@@ -26,11 +26,7 @@ if(NOT TARGET Sandstone::ArchML)
   limestone_add_archml()
 endif()
 
-add_library(limestone_foundation INTERFACE)
-target_compile_features(limestone_foundation INTERFACE cxx_std_20)
-target_include_directories(limestone_foundation INTERFACE
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
-  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+include(cmake/Foundation.cmake)
 
 add_library(limestone_parsers STATIC parsers/syntax.cpp parsers/source.cpp ${limestone_ast_sources} ${limestone_ast_headers})
 add_dependencies(limestone_parsers limestone-generate-parsers)
@@ -418,4 +414,6 @@ if(DUB_EXECUTABLE AND D_COMPILER)
     endif()
   endif()
 endif()
-add_subdirectory(som)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/som/CMakeLists.txt")
+  add_subdirectory(som)
+endif()

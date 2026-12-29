@@ -22,9 +22,11 @@ SHEENBIDI = ../third_party/sheenbidi
 TYPOGRAPHY_CPPFLAGS = $(ICU_CPPFLAGS) -isystem $(HARFBUZZ)/src -isystem $(UTF8PROC) -isystem $(SHEENBIDI)/Headers
 FT_SOURCES = base/ftbase base/ftinit base/ftsystem base/ftdebug type1/type1 psaux/psaux psnames/psnames
 FT_OBJECTS = $(addprefix $(BUILD)/ft/,$(addsuffix .o,$(FT_SOURCES)))
-OBJECTS = $(BUILD)/token_machine.o $(BUILD)/compiler.o $(BUILD)/script_job.o $(BUILD)/functions.o $(BUILD)/records.o $(BUILD)/layout.o $(BUILD)/render.o $(BUILD)/math.o $(BUILD)/math_font.o $(BUILD)/math_typeset.o $(BUILD)/kernels.o $(BUILD)/tex_c.o $(BUILD)/dvi.o $(BUILD)/dvi-metrics.o $(FT_OBJECTS) $(BUILD)/typography.o $(BUILD)/hyphenation.o $(BUILD)/manifest.o $(BUILD)/consolidation.o $(BUILD)/package_loader.o $(BUILD)/crossref.o $(BUILD)/index.o $(BUILD)/harfbuzz.o $(BUILD)/utf8proc.o $(BUILD)/sheenbidi.o
+OBJECTS = $(BUILD)/token_machine.o $(BUILD)/compiler.o $(BUILD)/script_job.o $(BUILD)/functions.o $(BUILD)/records.o $(BUILD)/layout.o $(BUILD)/render.o $(BUILD)/svg.o $(BUILD)/math.o $(BUILD)/math_font.o $(BUILD)/math_typeset.o $(BUILD)/kernels.o $(BUILD)/tex_c.o $(BUILD)/dvi.o $(BUILD)/dvi-metrics.o $(FT_OBJECTS) $(BUILD)/typography.o $(BUILD)/hyphenation.o $(BUILD)/manifest.o $(BUILD)/consolidation.o $(BUILD)/package_loader.o $(BUILD)/crossref.o $(BUILD)/index.o $(BUILD)/harfbuzz.o $(BUILD)/utf8proc.o $(BUILD)/sheenbidi.o
 
 all: $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/domtex $(BUILD)/domlatex $(BUILD)/quoinps
+
+$(BUILD)/compiler.o $(BUILD)/layout.o $(BUILD)/render.o $(BUILD)/tex_c.o $(BUILD)/latex-format.o $(BUILD)/cli.o: include/quoinstone/graphics.hpp
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -33,9 +35,13 @@ $(BUILD)/token_machine.o: document/token_machine.cpp document/token_machine.hpp 
 	mkdir -p $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c document/token_machine.cpp -o $@
 
-$(BUILD)/compiler.o: document/compiler.cpp document/token_machine.hpp document/format_io.hpp document/script_job.hpp document/functions.hpp include/quoinstone/document.hpp include/quoinstone/math.hpp postscript/include/postscript/math.hpp
+$(BUILD)/compiler.o: document/compiler.cpp document/token_machine.hpp document/format_io.hpp document/script_job.hpp document/functions.hpp include/quoinstone/document.hpp include/quoinstone/math.hpp include/quoinstone/svg.hpp postscript/include/postscript/math.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c document/compiler.cpp -o $@
+
+$(BUILD)/svg.o: document/svg.cpp include/quoinstone/svg.hpp include/quoinstone/graphics.hpp ../third_party/nanosvg/src/nanosvg.h
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) -isystem ../third_party/nanosvg/src $(CXXFLAGS) -c document/svg.cpp -o $@
 
 $(BUILD)/script_job.o: document/script_job.cpp document/script_job.hpp document/functions.hpp document/token_machine.hpp document/format_io.hpp document/string_literal.hpp include/quoinstone/script_context.hpp
 	mkdir -p $(BUILD)
@@ -201,6 +207,9 @@ $(BUILD)/resources-diagnostics-test: document/tests/resources_diagnostics_test.c
 $(BUILD)/providers-test: sdk/tests/providers_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a
 	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) sdk/tests/providers_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(LDLIBS) -o $@
 
+$(BUILD)/svg-test: document/tests/svg_test.cpp include/quoinstone/svg.hpp include/quoinstone/graphics.hpp $(BUILD)/svg.o
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) document/tests/svg_test.cpp $(BUILD)/svg.o $(LDLIBS) -o $@
+
 $(BUILD)/math-typography-test: document/tests/math_typography_test.cpp document/math_font_provider.hpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a
 	$(CXX) $(CPPFLAGS) $(TYPOGRAPHY_CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) document/tests/math_typography_test.cpp $(BUILD)/libquoinlatex.a $(BUILD)/libquoinstone.a $(BUILD)/libquoinpsmath.a $(LDLIBS) -o $@
 
@@ -208,7 +217,7 @@ test-math: $(BUILD)/quoinlatex $(BUILD)/quoinps $(BUILD)/math-typography-test
 	$(BUILD)/math-typography-test "$(CURDIR)/texlib/semantic-fonts/NotoSansMath-Regular.ttf"
 	python3 document/tests/math_publishing.py $(BUILD)/quoinlatex $(BUILD)/quoinps
 
-test: test-math $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/quoinps $(BUILD)/document-test $(BUILD)/typography-test $(BUILD)/records-test $(BUILD)/function-values-test $(BUILD)/consolidation-test $(BUILD)/tex-layout-test $(BUILD)/resources-diagnostics-test $(BUILD)/providers-test
+test: test-math $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/quoinps $(BUILD)/document-test $(BUILD)/typography-test $(BUILD)/records-test $(BUILD)/function-values-test $(BUILD)/consolidation-test $(BUILD)/tex-layout-test $(BUILD)/resources-diagnostics-test $(BUILD)/providers-test $(BUILD)/svg-test
 	$(BUILD)/document-test
 	$(BUILD)/typography-test
 	$(BUILD)/records-test
@@ -217,6 +226,7 @@ test: test-math $(BUILD)/quointex $(BUILD)/quoinlatex $(BUILD)/quoinps $(BUILD)/
 	$(BUILD)/tex-layout-test
 	$(BUILD)/resources-diagnostics-test
 	$(BUILD)/providers-test
+	$(BUILD)/svg-test
 	python3 document/tests/semantic_output_test.py $(BUILD)/quoinlatex
 	python3 document/tests/formats.py $(BUILD)/quoinlatex $(BUILD)/quointex $(BUILD)/quoinps
 	python3 document/tests/native.py $(BUILD)/quointex $(BUILD)/quoinps

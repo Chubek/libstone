@@ -469,6 +469,18 @@ std::pair<std::string, std::string> ScriptJob::input(std::string_view name, std:
     throw std::runtime_error("cannot find TeX input " + std::string(name));
 }
 
+std::string ScriptJob::read_svg(std::string_view name, std::string_view parent) {
+    if(name.empty() || name.size()>4096 || name.find('\0')!=name.npos)
+        throw std::invalid_argument("invalid SVG filename");
+    const fs::path file(name);
+    if(file.extension()!=".svg")throw std::invalid_argument("includesvg requires a .svg filename");
+    if(!parent.empty() && parent!=root_id_){
+        const auto sibling=fs::path(parent).parent_path()/file;
+        if(fs::is_regular_file(sibling))return read_resource(sibling,parent);
+    }
+    return read_resource(root_/file,parent);
+}
+
 void ScriptJob::dump(format_io::Writer& out) const {
     functions_.dump(out);
     out.text(font_size_);

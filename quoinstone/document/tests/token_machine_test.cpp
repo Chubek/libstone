@@ -53,6 +53,27 @@ int main() {
         rejects(R"(\setbox0=\hbox{\endgroup\begingroup})");
         check(text(R"(\iftrue\setbox0=\hbox{\iftrue ok\fi}\box0\fi)") == "hboxok", "nested box conditional");
         check(text(R"(\def\x{##}\x)") == "#", "escaped parameter");
+
+        check(text(R"(\def\sign{- }\count0=-\sign-+ 12 \the\count0)") == "-12", "chained expanded signs");
+        check(text(R"(\count0=-7 \count1=+- -\count0 \the\count1)") == "-7", "chained signs before register");
+        check(text(R"(\count'10="2A \advance\count8 by -'12 \the\count"8)") == "32", "radix literals in register index, assignment and arithmetic");
+        check(text(R"(\def\hex{"}\count0=\hex 2A!\the\count0)") == "!42", "expanded radix marker preserves following token");
+        check(text(R"(\ifnum"FF='377 yes\else no\fi)") == "yes", "radix literals in numeric comparison");
+        check(text(R"(\edef\value{\the\numexpr"10+'10*--2\relax}\value)") == "32", "radix literals and signs in expanded expression");
+        check(text(R"(\def\empty{}\edef\value{\the\numexpr12\empty}\value)") == "12", "empty macro before end of expanded expression");
+        check(text(R"(\def\A{ignored}\count0=`\A \count1=`\{ \count2=`} \the\count0;\the\count1;\the\count2)") == "65;123;125",
+              "backtick constants consume raw characters and control symbols");
+        check(text(R"(\count0=`\🙂!\the\count0)") == "!128578", "backtick Unicode scalar preserves following token");
+        check(text(R"(\count0=-"8000000000000000 \the\count0)") == "-9223372036854775808", "minimum count in hexadecimal");
+        check(text(R"(\count0='777777777777777777777 \the\count0)") == "9223372036854775807", "maximum count in octal");
+        rejects(R"(\count0='8)");
+        rejects(R"(\count0="a)");
+        rejects(R"(\count0=")");
+        rejects(R"(\count0=`\word)");
+        rejects(R"(\count0=`)");
+        rejects(R"(\count0="8000000000000000)");
+        rejects(R"(\count0=-"8000000000000001)");
+        rejects(R"(\catcode`1=11 \count0=1)");
         std::cout << "token machine tests passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

@@ -1,10 +1,12 @@
 #pragma once
 
+#include <string_view>
+
+#ifdef QOBJFILE_HAVE_DOMTERM
 #include <domterm.h>
 #include <cerrno>
 #include <fcntl.h>
 #include <string>
-#include <string_view>
 #include <vector>
 #include <unistd.h>
 
@@ -55,4 +57,14 @@ class DomtermPager {
   bool search(size_t& top) { std::string q; unsigned char c; size_t n; for (;;) { if(dt_tty_read(session_,&c,1,&n,nullptr)!=DT_OK||!n) return false; if(c=='\n') break; if(c==27) return false; if(c==127) { if(!q.empty()) q.pop_back(); } else if(q.size()<128) q.push_back(char(c)); } if(q.empty()) return false; for(size_t i=top+1;i<lines_.size();++i) if(lines_[i].find(q)!=std::string::npos){top=i;return true;} return false; }
   void close() { if (!session_) return; DT_Error e{}; dt_tty_set_cooked(session_, &e); dt_tty_close(session_); session_=nullptr; }
 };
+
+inline bool pageWithDomterm(std::string_view text) {
+  DomtermPager pager;
+  return pager.run(text);
 }
+}
+#else
+namespace qobj {
+inline bool pageWithDomterm(std::string_view) { return false; }
+}
+#endif

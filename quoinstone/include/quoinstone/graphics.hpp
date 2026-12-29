@@ -41,7 +41,7 @@ struct Path {
 };
 
 enum class FillRule { nonzero, even_odd };
-struct Stroke { Color color; double width=1; }; // Solid, butt caps, miter joins.
+struct Stroke { Color color; double width=1, miter_limit=10; }; // Solid, butt caps, miter joins.
 struct Paint {
     Path path;
     std::optional<Color> fill;
@@ -145,6 +145,9 @@ inline void Drawing::validate() const {
                 coordinate(paint->stroke->width);
                 if (paint->stroke->width<0)
                     throw std::invalid_argument("negative drawing stroke width");
+                coordinate(paint->stroke->miter_limit);
+                if (paint->stroke->miter_limit<1)
+                    throw std::invalid_argument("drawing miter limit below 1");
             }
         } else if (const auto* clip=std::get_if<Clip>(&operation)) {
             path(clip->path);

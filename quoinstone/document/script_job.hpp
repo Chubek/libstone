@@ -25,6 +25,7 @@ public:
     std::string prepare(std::string_view source, const std::string& format_script);
     TokenMachine::ScriptOutput execute(std::size_t id, const ScriptBindings&);
     std::pair<std::string, std::string> input(std::string_view name, std::string_view parent);
+    std::string read_svg(std::string_view name, std::string_view parent);
     std::string read_format(const std::filesystem::path& path) { return read_resource(path,{},true,true); }
     void dump(format_io::Writer&) const;
     void load(format_io::Reader&);

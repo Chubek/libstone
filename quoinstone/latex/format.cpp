@@ -5,7 +5,7 @@ using document::Syntax;
 void install(tex::Engine& e){
     e.use_etex(false);
     e.enable_format_declarations();
-    for(auto [name,node]:std::map<std::string,std::string>{{"textbf","strong"},{"textit","em"},{"emph","em"},{"texttt","mono"},{"underline","underline"},{"section","h1"},{"chapter","h1"},{"subsection","h2"},{"subsubsection","h3"},{"textsuperscript","sup"},{"textsubscript","sub"}})
+    for(auto [name,node]:std::map<std::string,std::string>{{"textbf","strong"},{"textit","em"},{"emph","em"},{"texttt","mono"},{"underline","underline"},{"section","h1"},{"chapter","latex-chapter"},{"subsection","h2"},{"subsubsection","h3"},{"textsuperscript","sup"},{"textsubscript","sub"}})
         e.define_node(name,node,1);
     for(auto name:{"title","author","date","language","label","ref","eqref","url","footnote","cite"})e.define_node(name,name,1);
     e.define_node("href","href",2);
@@ -43,10 +43,11 @@ void install(tex::Engine& e){
             return Syntax::atom("∅");
         });
     });
-    // Reuse the shared reference table to resolve heading titles, including
-    // forward references, into the existing hyperlink node.
+    // Resolve heading titles and typed reference names through the same
+    // reference table as ordinary numeric links.
     e.register_package("hyperref",[](tex::Engine& session){
         session.define_node("nameref","nameref",1);
+        session.define_node("autoref","autoref",1);
     });
     // Deliberately section-based index: page numbers require a later layout
     // pass. Entries are collected once from expanded semantic syntax.

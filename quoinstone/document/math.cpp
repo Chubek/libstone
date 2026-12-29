@@ -89,9 +89,7 @@ q::Node node(const DocumentNode& n,size_t depth){
         if(n.children.size()!=3)fail(n,"invalid math stack");
         auto tag=plain_text(n.children[0]);
         if(tag!="overset"&&tag!="underset"&&tag!="stackrel")fail(n,"invalid math stack operation");
-        auto base=q::Node{q::Kind::limits,"limits",{{q::Kind::atom_class,"op",{node(n.children[2],depth+1)}}}};
-        auto stack=q::Node{tag=="underset"?q::Kind::sub:q::Kind::sup,"",{std::move(base),node(n.children[1],depth+1)}};
-        return {q::Kind::atom_class,tag=="stackrel"?"rel":"ord",{std::move(stack)}};
+        return {q::Kind::annotation,std::move(tag),{node(n.children[2],depth+1),node(n.children[1],depth+1)}};
     }
     if(n.kind=="math-variant"){if(n.children.size()!=2)fail(n,"invalid math variant");return {q::Kind::variant,plain_text(n.children[0]),{node(n.children[1],depth+1)}};}
     if(n.kind=="math-style"||n.kind=="math-class"){

@@ -10,7 +10,8 @@ namespace quoinstone::postscript::math {
 // The first thirteen discriminants are the immutable QuoinMath/1 wire values.
 enum class Kind { row, identifier, number, oper, text, fraction, stack, radical,
     sub, sup, subsup, root, fenced,
-    style, atom_class, large_operator, limits, space, choice, accent, table, table_row, style_switch, rule_fraction, numbered, variant };
+    style, atom_class, large_operator, limits, space, choice, accent, table, table_row, style_switch, rule_fraction, numbered, variant,
+    annotation }; // overset, underset, or stackrel; children are base, annotation
 enum class Style { display, text, script, scriptscript };
 enum class AtomClass { ord, op, bin, rel, open, close, punct, inner };
 struct MathStyle {
@@ -57,6 +58,8 @@ struct FontServices {
     // Stretch to a requested extent in points (vertical: total height, horizontal: width).
     std::function<Box(std::string_view,double,double,bool)> stretch;
     std::function<double(std::uint32_t,double,KernCorner,double)> kern;
+    // Optional style-aware resolver for math atoms. Takes precedence over glyphs.
+    std::function<Box(std::string_view,double,bool,MathStyle)> styled_glyphs;
 };
 void validate(const Node&);
 AtomClass atom_class(const Node&);

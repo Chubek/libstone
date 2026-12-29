@@ -4,6 +4,13 @@ project(Archon LANGUAGES CXX)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter Development.Embed)
+option(ARCHON_BUILD_TESTS "Register the Archon compiler unit tests" "${LIBSTONE_BUILD_TESTS}")
+if(ARCHON_BUILD_TESTS)
+    enable_testing()
+    add_test(NAME archon.compiler
+        COMMAND Python3::Interpreter -B -m unittest discover -s tests -p test_compiler.py
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 
 add_library(archon_embedding STATIC embedding/Archon.cpp)
 add_library(Archon::Archon ALIAS archon_embedding)
@@ -39,6 +46,6 @@ install(DIRECTORY archon DESTINATION "${Archon_PYTHON_DIR}"
     PATTERN "__pycache__" EXCLUDE)
 install(DIRECTORY stdspec DESTINATION "${Archon_PYTHON_DIR}"
     FILES_MATCHING PATTERN "*.arch")
-install(FILES ../ASDL/scripts/asdl.pl DESTINATION "${Archon_DATA_DIR}/cornerstone/ASDL/scripts")
-install(FILES ../Aurocks/scripts/aurocks.pl DESTINATION "${Archon_DATA_DIR}/cornerstone/Aurocks/scripts")
+install(FILES ../../cornerstone/ASDL/scripts/asdl.pl DESTINATION "${Archon_DATA_DIR}/cornerstone/ASDL/scripts")
+install(FILES ../../cornerstone/Aurocks/scripts/aurocks.pl DESTINATION "${Archon_DATA_DIR}/cornerstone/Aurocks/scripts")
 install(FILES ../../LICENSE DESTINATION "${Archon_DATA_DIR}")

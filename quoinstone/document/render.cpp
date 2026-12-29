@@ -14,6 +14,7 @@
 #include <locale>
 #include <map>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
@@ -58,10 +59,24 @@ std::string xml(std::string_view s){
 }
 std::string tag(const std::string& n,const std::string& content,const std::string& extra={}){return "<"+n+extra+">"+content+"</"+n+">";}
 bool safe_url(std::string_view url){return url.starts_with("https://")||url.starts_with("http://")||url.starts_with("mailto:")||url.starts_with("#");}
-std::string children(const DocumentNode& n,bool math);
-std::string html_node(const DocumentNode& n,bool math=false){
+struct WebDrawings {
+    WebDrawings(const Options& options,std::string_view language):options(options),language(language) {}
+
+    const Options& options;
+    std::string_view language;
+    std::set<std::string> anchors;
+    std::size_t next_clip=0;
+    std::map<std::string,typography::Font> fonts;
+
+    void collect_anchors(const DocumentNode&);
+    std::string svg(const graphics::Drawing&);
+    void write_label(std::string&,const graphics::Text&);
+};
+std::string children(const DocumentNode& n,WebDrawings& drawings,bool math);
+std::string html_node(const DocumentNode& n,WebDrawings& drawings,bool math=false){
     auto k=n.kind;
     if(k=="text")return math?tag("mtext",xml(n.text)):xml(n.text);
+    if(k=="drawing")return drawings.svg(drawing_from_node(n));
     if(k=="label")return "<span id=\""+xml(n.text)+"\"></span>";
     if(k=="ref")return tag("a",xml(n.text)," href=\"#"+xml(n.tags.at("target"))+"\"");
     if(k=="break")return "<br/>";
@@ -77,26 +92,28 @@ std::string html_node(const DocumentNode& n,bool math=false){
         };
         visit(visit,n);return anchors+postscript::math::mathml(math_formula(n));
     }
-    if(k=="href"||k=="url"){auto url=plain_text(n.children[0]);auto body=k=="href"?html_node(n.children[1]):xml(url);return safe_url(url)?tag("a",body," href=\""+xml(url)+"\""):body;}
-    if(k=="footnote")return tag("span"," ("+children(n,false)+")"," class=\"footnote\"");
-    if(k=="cite")return "["+children(n,false)+"]";
-    if(k=="mono")return tag("code",children(n,false));
-    if(k=="underline")return tag("span",children(n,false)," class=\"underline\"");
-    if(k=="center"||k=="titleblock")return tag("div",children(n,false)," class=\""+k+"\"");
+    if(k=="href"||k=="url"){auto url=plain_text(n.children[0]);auto body=k=="href"?html_node(n.children[1],drawings):xml(url);return safe_url(url)?tag("a",body," href=\""+xml(url)+"\""):body;}
+    if(k=="footnote")return tag("span"," ("+children(n,drawings,false)+")"," class=\"footnote\"");
+    if(k=="cite")return "["+children(n,drawings,false)+"]";
+    if(k=="mono")return tag("code",children(n,drawings,false));
+    if(k=="underline")return tag("span",children(n,drawings,false)," class=\"underline\"");
+    if(k=="center"||k=="titleblock")return tag("div",children(n,drawings,false)," class=\""+k+"\"");
     if(k=="toc"){std::string s="<nav aria-label=\"Contents\"><h2>Contents</h2><ol>";for(auto&e:n.children)s+="<li><a href=\"#heading-"+xml(e.tags.at("number"))+"\">"+xml(e.tags.at("number")+" "+e.text)+"</a></li>";return s+"</ol></nav>";}
-    if(k=="document"||k=="group")return children(n,false);
-    if(k=="h1"||k=="h2"||k=="h3"){auto num=n.tags.find("number"),id=n.tags.find("id");return tag(k,(num==n.tags.end()?"":xml(num->second)+" ")+children(n,false),id==n.tags.end()?"":" id=\""+xml(id->second)+"\"");}
-    if(k=="strong"||k=="em"||k=="sup"||k=="sub"||k=="p"||k=="ul"||k=="ol"||k=="li"||k=="blockquote")return tag(k,children(n,false),k=="p"?" dir=\"auto\"":"");
+    if(k=="document"||k=="group")return children(n,drawings,false);
+    if(k=="h1"||k=="h2"||k=="h3"){auto num=n.tags.find("number"),id=n.tags.find("id");return tag(k,(num==n.tags.end()?"":xml(num->second)+" ")+children(n,drawings,false),id==n.tags.end()?"":" id=\""+xml(id->second)+"\"");}
+    if(k=="strong"||k=="em"||k=="sup"||k=="sub"||k=="p"||k=="ul"||k=="ol"||k=="li"||k=="blockquote")return tag(k,children(n,drawings,false),k=="p"?" dir=\"auto\"":"");
     if(k=="sqrt"||k=="frac")return tag("span",xml(plain_text(n)));
     throw std::runtime_error("no HTML renderer for node "+k);
 }
-std::string children(const DocumentNode& n,bool math){
+std::string children(const DocumentNode& n,WebDrawings& drawings,bool math){
     std::string s;
-    for(auto& c:n.children)s+=html_node(c,math);
-return s;
+    for(auto& c:n.children)s+=html_node(c,drawings,math);
+ return s;
 }
-std::string html(const Document& d,bool xhtml){
-    return std::string(xhtml?"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n":"<!DOCTYPE html>\n")+"<html"+(xhtml?" xmlns=\"http://www.w3.org/1999/xhtml\"":"")+" lang=\""+xml(d.language)+"\""+(xhtml?" xml:lang=\""+xml(d.language)+"\"":"")+" dir=\"auto\"><head><meta charset=\"utf-8\"/><title>"+xml(d.title)+"</title><style>body{max-width:48rem;margin:auto;padding:2rem;font-family:serif;line-height:1.55}.center,.titleblock{text-align:center}.underline{text-decoration:underline}.pagebreak{break-before:page}blockquote{margin-inline:2rem}code{font-family:monospace}</style></head><body>"+html_node(d.root)+"</body></html>\n";
+std::string html(const Document& d,const Options& options,bool xhtml){
+    WebDrawings drawings(options,d.language);
+    drawings.collect_anchors(d.root);
+    return std::string(xhtml?"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n":"<!DOCTYPE html>\n")+"<html"+(xhtml?" xmlns=\"http://www.w3.org/1999/xhtml\"":"")+" lang=\""+xml(d.language)+"\""+(xhtml?" xml:lang=\""+xml(d.language)+"\"":"")+" dir=\"auto\"><head><meta charset=\"utf-8\"/><title>"+xml(d.title)+"</title><style>body{max-width:48rem;margin:auto;padding:2rem;font-family:serif;line-height:1.55}.center,.titleblock{text-align:center}.underline{text-decoration:underline}.pagebreak{break-before:page}blockquote{margin-inline:2rem}code{font-family:monospace}</style></head><body>"+html_node(d.root,drawings)+"</body></html>\n";
 }
 std::string markdown(const DocumentNode& n){
     auto k=n.kind;
@@ -139,21 +156,32 @@ std::string unicode_hex(std::string_view text,bool bom){
 std::string number(double v){if(!std::isfinite(v)||std::abs(v)>1e8)throw std::runtime_error("display coordinate outside supported range");std::ostringstream s;s.imbue(std::locale::classic());s<<std::fixed<<std::setprecision(6)<<v;return s.str();}
 std::string point(double x,double y){return number(x)+" "+number(y)+" ";}
 
-enum class DrawingFormat { pdf, postscript };
+enum class DrawingFormat { pdf, postscript, svg };
 
-void drawing_path(std::string& out, const graphics::Path& path, bool pdf) {
+void drawing_path(std::string& out, const graphics::Path& path, DrawingFormat format) {
     using namespace graphics;
-    if (!pdf) out+="newpath\n";
+    const bool pdf=format==DrawingFormat::pdf, svg=format==DrawingFormat::svg;
+    if (format==DrawingFormat::postscript) out+="newpath\n";
+    auto command=[&](char svg_code, const char* pdf_code, const char* ps_code,
+                     const std::string& coordinates) {
+        if (svg) {
+            out+=svg_code;
+            out+=coordinates;
+        } else {
+            out+=coordinates;
+            out+=pdf?pdf_code:ps_code;
+        }
+    };
     for (const auto& segment : path.segments) {
         if (const auto* move=std::get_if<MoveTo>(&segment)) {
-            out+=point(move->point.x,move->point.y)+(pdf?"m\n":"moveto\n");
+            command('M',"m\n","moveto\n",point(move->point.x,move->point.y));
         } else if (const auto* line=std::get_if<LineTo>(&segment)) {
-            out+=point(line->point.x,line->point.y)+(pdf?"l\n":"lineto\n");
+            command('L',"l\n","lineto\n",point(line->point.x,line->point.y));
         } else if (const auto* cubic=std::get_if<CubicTo>(&segment)) {
-            out+=point(cubic->first.x,cubic->first.y)+point(cubic->second.x,cubic->second.y)
-                +point(cubic->end.x,cubic->end.y)+(pdf?"c\n":"curveto\n");
+            command('C',"c\n","curveto\n",point(cubic->first.x,cubic->first.y)
+                +point(cubic->second.x,cubic->second.y)+point(cubic->end.x,cubic->end.y));
         } else {
-            out+=pdf?"h\n":"closepath\n";
+            command('Z',"h\n","closepath\n",{});
         }
     }
 }
@@ -180,16 +208,17 @@ void write_drawing(std::string& out, const PlacedDrawing& placed,
     out+=save;
     if (pdf) out+="1 0 0 1 "+point(placed.x,placed.y)+"cm\n";
     else out+=point(placed.x,placed.y)+"translate\n";
-    drawing_path(out,Path::rectangle(0,-drawing.depth,drawing.width,drawing.height+drawing.depth),pdf);
+    drawing_path(out,Path::rectangle(0,-drawing.depth,drawing.width,drawing.height+drawing.depth),format);
     clip(FillRule::nonzero);
     for (const auto& operation : drawing.operations) {
         if (const auto* paint=std::get_if<Paint>(&operation)) {
-            drawing_path(out,paint->path,pdf);
+            drawing_path(out,paint->path,format);
             const bool even_odd=paint->rule==FillRule::even_odd;
             if (pdf) {
                 if (paint->fill) out+=drawing_color(*paint->fill)+"rg\n";
                 if (paint->stroke)
-                    out+=drawing_color(paint->stroke->color)+"RG "+number(paint->stroke->width)+" w\n";
+                    out+=drawing_color(paint->stroke->color)+"RG "+number(paint->stroke->width)+" w "
+                         +number(paint->stroke->miter_limit)+" M\n";
                 if (paint->fill && paint->stroke) out+=even_odd?"B*\n":"B\n";
                 else if (paint->fill) out+=even_odd?"f*\n":"f\n";
                 else out+="S\n";
@@ -202,10 +231,11 @@ void write_drawing(std::string& out, const PlacedDrawing& placed,
                 }
                 if (paint->stroke)
                     out+=drawing_color(paint->stroke->color)+"setrgbcolor "
-                        +number(paint->stroke->width)+" setlinewidth stroke\n";
+                         +number(paint->stroke->width)+" setlinewidth "
+                         +number(paint->stroke->miter_limit)+" setmiterlimit stroke\n";
             }
         } else if (const auto* clipping=std::get_if<Clip>(&operation)) {
-            drawing_path(out,clipping->path,pdf);
+            drawing_path(out,clipping->path,format);
             clip(clipping->rule);
         } else if (std::holds_alternative<Save>(operation)) {
             out+=save;
@@ -364,13 +394,17 @@ std::string pdf(const Document& doc,const DisplayIR& display,const Options& opti
     auto info=p.add("<< /Title <"+unicode_hex(doc.title,true)+"> /Author <"+unicode_hex(doc.author,true)+"> /Producer (Quoinstone) >>");
     return p.finish(catalog,info);
 }
-std::string epub(const Document& d){
+std::string epub(const Document& d,const Options& options){
     mulib_zip_writer_t writer{};struct Cleanup{mulib_zip_writer_t*p;~Cleanup(){mulib_zip_writer_free(p);}} cleanup{&writer};
     auto add=[&](const char* path,std::string_view s,unsigned method){if(mulib_zip_add(&writer,path,s.data(),s.size(),method)!=MULIB_ZIP_OK)throw std::runtime_error("EPUB archive write failed");};
     add("mimetype","application/epub+zip",0);
     add("META-INF/container.xml","<?xml version=\"1.0\"?><container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles><rootfile full-path=\"EPUB/package.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>",8);
-    auto body=html(d,true);uint64_t id=14695981039346656037ull;for(unsigned char c:body){id^=c;id*=1099511628211ull;}
-    std::string opf="<?xml version=\"1.0\" encoding=\"UTF-8\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"id\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier id=\"id\">urn:quoinstone:"+std::to_string(id)+"</dc:identifier><dc:title>"+xml(d.title)+"</dc:title><dc:language>"+xml(d.language)+"</dc:language><dc:creator>"+xml(d.author)+"</dc:creator><meta property=\"dcterms:modified\">2000-01-01T00:00:00Z</meta></metadata><manifest><item id=\"document\" href=\"document.xhtml\" media-type=\"application/xhtml+xml\""+std::string(body.find("<math")!=body.npos?" properties=\"mathml\"":"")+"/><item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/></manifest><spine><itemref idref=\"document\"/></spine></package>";
+    auto body=html(d,options,true);uint64_t id=14695981039346656037ull;for(unsigned char c:body){id^=c;id*=1099511628211ull;}
+    std::string properties;
+    if (body.find("<math")!=body.npos) properties="mathml";
+    if (body.find("<svg ")!=body.npos) properties+=properties.empty()?"svg":" svg";
+    if (!properties.empty()) properties=" properties=\""+properties+"\"";
+    std::string opf="<?xml version=\"1.0\" encoding=\"UTF-8\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"id\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier id=\"id\">urn:quoinstone:"+std::to_string(id)+"</dc:identifier><dc:title>"+xml(d.title)+"</dc:title><dc:language>"+xml(d.language)+"</dc:language><dc:creator>"+xml(d.author)+"</dc:creator><meta property=\"dcterms:modified\">2000-01-01T00:00:00Z</meta></metadata><manifest><item id=\"document\" href=\"document.xhtml\" media-type=\"application/xhtml+xml\""+properties+"/><item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/></manifest><spine><itemref idref=\"document\"/></spine></package>";
     std::string nav="<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\""+xml(d.language)+"\" xml:lang=\""+xml(d.language)+"\"><head><title>Contents</title></head><body><nav epub:type=\"toc\" aria-label=\"Contents\"><h1>Contents</h1><ol>";
     size_t count=0;auto walk=[&](auto&&self,const DocumentNode& n)->void{
         if(n.kind=="h1"||n.kind=="h2"||n.kind=="h3"){
@@ -390,33 +424,130 @@ std::string epub(const Document& d){
     if(mulib_zip_finish(&writer)!=MULIB_ZIP_OK)throw std::runtime_error("EPUB finalization failed");
     return std::string(reinterpret_cast<const char*>(writer.bytes.data),writer.bytes.length);
 }
-std::string outline(hb_font_t* font,unsigned glyph){
+graphics::Path glyph_outline(hb_font_t* font,unsigned glyph){
     static const auto draw=[] {
         using Draw=std::unique_ptr<hb_draw_funcs_t,decltype(&hb_draw_funcs_destroy)>;
         Draw funcs(hb_draw_funcs_create(),hb_draw_funcs_destroy);
         hb_draw_funcs_set_move_to_func(funcs.get(),
             [](hb_draw_funcs_t*,void* data,hb_draw_state_t*,float x,float y,void*){
-                *static_cast<std::string*>(data)+=point(x,y)+"moveto\n";
+                static_cast<graphics::Path*>(data)->move_to(x,y);
             },nullptr,nullptr);
         hb_draw_funcs_set_line_to_func(funcs.get(),
             [](hb_draw_funcs_t*,void* data,hb_draw_state_t*,float x,float y,void*){
-                *static_cast<std::string*>(data)+=point(x,y)+"lineto\n";
+                static_cast<graphics::Path*>(data)->line_to(x,y);
             },nullptr,nullptr);
         hb_draw_funcs_set_cubic_to_func(funcs.get(),
             [](hb_draw_funcs_t*,void* data,hb_draw_state_t*,float ax,float ay,float bx,float by,float x,float y,void*){
-                *static_cast<std::string*>(data)+=point(ax,ay)+point(bx,by)+point(x,y)+"curveto\n";
+                static_cast<graphics::Path*>(data)->cubic_to(ax,ay,bx,by,x,y);
             },nullptr,nullptr);
         hb_draw_funcs_set_close_path_func(funcs.get(),
             [](hb_draw_funcs_t*,void* data,hb_draw_state_t*,void*){
-                *static_cast<std::string*>(data)+="closepath\n";
+                static_cast<graphics::Path*>(data)->close();
             },nullptr,nullptr);
         hb_draw_funcs_make_immutable(funcs.get());
         return funcs;
     }();
-    std::string result;
+    graphics::Path result;
     hb_font_draw_glyph(font,glyph,draw.get(),&result);
     return result;
 }
+
+void WebDrawings::collect_anchors(const DocumentNode& node) {
+    if (node.kind=="label") anchors.insert(node.text);
+    if (auto id=node.tags.find("id");id!=node.tags.end()) anchors.insert(id->second);
+    if (auto list=node.tags.find("math-anchors");list!=node.tags.end()) {
+        std::istringstream labels(list->second);
+        for (std::string id;labels>>id;) anchors.insert(id);
+    }
+    for (const auto& child : node.children) collect_anchors(child);
+}
+
+std::string svg_color(graphics::Color color) {
+    return "rgb("+number(100*color.red)+"%,"+number(100*color.green)+"%,"
+        +number(100*color.blue)+"%)";
+}
+
+void WebDrawings::write_label(std::string& body,const graphics::Text& label) {
+    if (label.text.empty()) return;
+    body+="<g role=\"img\" fill=\""+svg_color(label.color)+"\" aria-label=\""+xml(label.text)+"\">";
+    for (const auto& run : shape_drawing_text(label.text,label.size,language,options)) {
+        auto it=fonts.find(run.font_path);
+        if (it==fonts.end()) {
+            auto font=typography::open_font(run.font_path.c_str(),0);
+            if (!font) throw std::runtime_error("invalid SVG font");
+            it=fonts.emplace(run.font_path,std::move(font)).first;
+        }
+        auto* font=it->second.get();
+        const auto units=hb_face_get_upem(hb_font_get_face(font));
+        if (!units) throw std::runtime_error("invalid SVG font scale");
+        for (const auto& glyph : run.glyphs) {
+            const auto path=glyph_outline(font,glyph.id);
+            if (path.segments.empty()) continue;
+            body+="<path transform=\"translate("+point(label.origin.x+glyph.x,label.origin.y+glyph.y)
+                +") scale("+point(run.size/units*glyph.scale_x,run.size/units*glyph.scale_y)+")\" d=\"";
+            drawing_path(body,path,DrawingFormat::svg);
+            body+="\"/>";
+        }
+    }
+    body+="</g>";
+}
+
+std::string WebDrawings::svg(const graphics::Drawing& drawing) {
+    using namespace graphics;
+    const auto width=number(drawing.width), height=number(drawing.height+drawing.depth);
+    std::string root="<svg xmlns=\"http://www.w3.org/2000/svg\" width=\""+width
+        +"pt\" height=\""+height+"pt\" viewBox=\"0 "+number(-drawing.height)+" "
+        +width+" "+height+"\" overflow=\"hidden\" style=\"vertical-align:"
+        +number(-drawing.depth)+"pt\">";
+    if (drawing.width==0 || drawing.height+drawing.depth==0) return root+"</svg>";
+
+    std::string defs, body="<g transform=\"scale(1 -1)\">";
+    std::vector<std::size_t> saves;
+    std::size_t groups=0;
+    // Nest clip/transform groups in operation order. A restore closes
+    // only the groups opened since its matching save.
+    auto close_groups=[&](std::size_t count) {
+        for (;groups>count;--groups) body+="</g>";
+    };
+    for (const auto& operation : drawing.operations) {
+        if (const auto* paint=std::get_if<Paint>(&operation)) {
+            body+="<path d=\"";
+            drawing_path(body,paint->path,DrawingFormat::svg);
+            body+="\" fill=\""+(paint->fill?svg_color(*paint->fill):"none")+"\"";
+            if (paint->rule==FillRule::even_odd) body+=" fill-rule=\"evenodd\"";
+            if (paint->stroke) {
+                const auto& stroke=*paint->stroke;
+                body+=" stroke=\""+svg_color(stroke.color)+"\" stroke-miterlimit=\""+number(stroke.miter_limit)+"\"";
+                if (stroke.width==0) body+=" stroke-width=\"1\" vector-effect=\"non-scaling-stroke\"";
+                else body+=" stroke-width=\""+number(stroke.width)+"\"";
+            }
+            body+="/>";
+        } else if (const auto* clipping=std::get_if<Clip>(&operation)) {
+            std::string id;
+            do { id="quoinstone-clip-"+std::to_string(++next_clip); } while (anchors.contains(id));
+            defs+="<clipPath id=\""+id+"\"><path d=\"";
+            drawing_path(defs,clipping->path,DrawingFormat::svg);
+            defs+=clipping->rule==FillRule::even_odd?"\" clip-rule=\"evenodd\"/></clipPath>":"\"/></clipPath>";
+            body+="<g clip-path=\"url(#"+id+")\">";
+            ++groups;
+        } else if (std::holds_alternative<Save>(operation)) {
+            saves.push_back(groups);
+        } else if (std::holds_alternative<Restore>(operation)) {
+            close_groups(saves.back());
+            saves.pop_back();
+        } else if (const auto* matrix=std::get_if<Transform>(&operation)) {
+            body+="<g transform=\"matrix("+point(matrix->a,matrix->b)+point(matrix->c,matrix->d)
+                +point(matrix->e,matrix->f)+")\">";
+            ++groups;
+        } else if (const auto* label=std::get_if<Text>(&operation)) {
+            write_label(body,*label);
+        }
+    }
+    close_groups(0);
+    if (!defs.empty()) root+="<defs>"+defs+"</defs>";
+    return root+body+"</g></svg>";
+}
+
 std::string render_ps(const Document& doc,const DisplayIR& display,const Options& options){
     struct Face{typography::Font font{nullptr,hb_font_destroy};unsigned units=0,number=0;std::map<unsigned,std::string> glyphs;};
     std::map<std::string,Face> faces;std::string s="%!PS-Adobe-3.0\n%%Pages: "+std::to_string(display.pages.size())+"\n"+postscript::math::encode_comments(math_formulas(doc.root));
@@ -433,7 +564,9 @@ std::string render_ps(const Document& doc,const DisplayIR& display,const Options
             auto [glyph,added]=f.glyphs.try_emplace(g.id);
             if(added){
                 glyph->second="g"+std::to_string(f.number)+"_"+std::to_string(g.id);
-                s+="/"+glyph->second+" { newpath\n"+outline(f.font.get(),g.id)+"fill } bind def\n";
+                s+="/"+glyph->second+" { ";
+                drawing_path(s,glyph_outline(f.font.get(),g.id),DrawingFormat::postscript);
+                s+="fill } bind def\n";
             }
             content+="gsave "+point(x+g.x,y+g.y)+"translate "+number(r.size/f.units*g.scale_x)+" "+number(r.size/f.units*g.scale_y)+" scale "+glyph->second+" grestore\n";
         }
@@ -589,7 +722,7 @@ std::string render(const Document& d,const Options& options,size_t* pages){
         return bytes;
     }
     switch(options.format){
-        case Format::html:return html(d,false);case Format::xhtml:return html(d,true);case Format::epub:return epub(d);
+        case Format::html:return html(d,options,false);case Format::xhtml:return html(d,options,true);case Format::epub:return epub(d,options);
         case Format::text:return plain_text(d.root);case Format::markdown:return markdown(d.root);case Format::docir:return firestone::front::serialize(d.root);case Format::mathml:return postscript::math::mathml_document(math_formulas(d.root));
         case Format::pdf: case Format::postscript: case Format::dvi: {
             auto display=layout(d,options);

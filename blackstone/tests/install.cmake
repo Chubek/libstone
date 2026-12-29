@@ -10,7 +10,8 @@ file(REMOVE_RECURSE "${root}")
 set(prefix "${root}/prefix")
 set(dependency_prefix "${root}/dependency")
 run("${CMAKE_COMMAND}" -S "${FIRESTONE_SOURCE}" -B "${root}/firestone"
-  -DFIRESTONE_BUILD_TESTS=OFF -DLIBSTONE_BUILD_TESTS=OFF "-DCMAKE_INSTALL_PREFIX=${dependency_prefix}")
+  -DLIBSTONE_BUILD_TESTS=OFF -DLIBSTONE_BUILD_TOOLS=OFF -DFIRESTONE_BUILD_PROOF_C=OFF
+  "-DCMAKE_INSTALL_PREFIX=${dependency_prefix}")
 run("${CMAKE_COMMAND}" --install "${root}/firestone")
 run("${CMAKE_COMMAND}" --install "${BLACKSTONE_BINARY}" --prefix "${prefix}")
 file(MAKE_DIRECTORY "${root}/consumer")

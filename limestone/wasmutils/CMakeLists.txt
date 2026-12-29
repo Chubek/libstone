@@ -1,3 +1,18 @@
+cmake_minimum_required(VERSION 3.20)
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+  project(LimestoneWasmutils LANGUAGES C CXX)
+  include(../../cmake/LibstoneBuild.cmake)
+  option(LIMESTONE_BUILD_TESTS "Build Limestone tests" "${LIBSTONE_BUILD_TESTS}")
+  option(LIMESTONE_BUILD_TOOLS "Build Limestone command-line tools" "${LIBSTONE_BUILD_TOOLS}")
+  if(LIMESTONE_BUILD_TESTS)
+    enable_testing()
+  endif()
+endif()
+
+if(NOT TARGET limestone_foundation)
+  include(../cmake/Foundation.cmake)
+endif()
+
 include(cmake/GenerateCoreOpcodes.cmake)
 
 add_library(wasmutils STATIC WASM-Binutils.cpp WASM-Core.cpp WASM-Core-Opcodes.cpp

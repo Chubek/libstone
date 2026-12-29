@@ -29,6 +29,7 @@ target_compile_features(qobjcommon INTERFACE cxx_std_20)
 target_link_libraries(qobjcommon INTERFACE qbfd::qbfd)
 if(QOBJFILE_DOMTERM)
   target_link_libraries(qobjcommon INTERFACE domterm termscript_standalone)
+  target_compile_definitions(qobjcommon INTERFACE QOBJFILE_HAVE_DOMTERM)
   target_include_directories(qobjcommon INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/external/domterm)
 endif()
 target_include_directories(qobjcommon INTERFACE
@@ -75,24 +76,28 @@ foreach(reader readelf readexe readmacho)
 endforeach()
 endif()
 
-add_library(binscript STATIC binscript/binscript.c)
-target_include_directories(binscript PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/binscript)
-if(YELLOWSTONE_BUILD_TOOLS)
-add_executable(binscript_cli binscript/main.c)
-target_link_libraries(binscript_cli PRIVATE binscript)
-set_target_properties(binscript_cli PROPERTIES OUTPUT_NAME binscript)
-endif()
-find_program(YELLOWSTONE_PERL perl)
-if(YELLOWSTONE_PERL)
-  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/binscript_parser.c
-    COMMAND ${CMAKE_COMMAND} -DPERL=${YELLOWSTONE_PERL}
-            -DGENERATOR=${CMAKE_CURRENT_SOURCE_DIR}/scripts/aurocks.pl
-            -DENTRYPOINT=bs_parse -DGRAMMAR=${CMAKE_CURRENT_SOURCE_DIR}/binscript/binscript.g
-            -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/binscript_parser.c
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateParser.cmake
-    DEPENDS scripts/aurocks.pl binscript/binscript.g cmake/GenerateParser.cmake VERBATIM)
-  add_custom_target(binscript_parser DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/binscript_parser.c)
-  add_dependencies(binscript binscript_parser)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/binscript/binscript.c")
+  add_library(binscript STATIC binscript/binscript.c)
+  target_include_directories(binscript PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/binscript)
+  install(TARGETS binscript ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+  if(YELLOWSTONE_BUILD_TOOLS)
+    add_executable(binscript_cli binscript/main.c)
+    target_link_libraries(binscript_cli PRIVATE binscript)
+    set_target_properties(binscript_cli PROPERTIES OUTPUT_NAME binscript)
+    install(TARGETS binscript_cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  endif()
+  find_program(YELLOWSTONE_PERL perl)
+  if(YELLOWSTONE_PERL)
+    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/binscript_parser.c
+      COMMAND ${CMAKE_COMMAND} -DPERL=${YELLOWSTONE_PERL}
+              -DGENERATOR=${CMAKE_CURRENT_SOURCE_DIR}/scripts/aurocks.pl
+              -DENTRYPOINT=bs_parse -DGRAMMAR=${CMAKE_CURRENT_SOURCE_DIR}/binscript/binscript.g
+              -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/binscript_parser.c
+              -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateParser.cmake
+      DEPENDS scripts/aurocks.pl binscript/binscript.g cmake/GenerateParser.cmake VERBATIM)
+    add_custom_target(binscript_parser DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/binscript_parser.c)
+    add_dependencies(binscript binscript_parser)
+  endif()
 endif()
 
 # The Unix-style linker (qobjld library + CLI) in ld/.
@@ -121,10 +126,10 @@ if(YELLOWSTONE_BUILD_TESTS AND YELLOWSTONE_BUILD_TOOLS)
 endif()
 
 if(YELLOWSTONE_BUILD_TOOLS)
-  install(TARGETS qobjdump qobjsize qobjcp qobjstr qobjstrip qobjnm qobjar qobjld readelf readexe readmacho binscript_cli
+  install(TARGETS qobjdump qobjsize qobjcp qobjstr qobjstrip qobjnm qobjar qobjld readelf readexe readmacho
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
-install(TARGETS qld binscript
+install(TARGETS qld
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(DIRECTORY qbfd/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/qbfd

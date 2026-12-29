@@ -16,7 +16,7 @@ elseif(QUOINSTONE_BUILD_POSTSCRIPT)
   add_subdirectory(postscript)
 endif()
 add_library(quoinstone_document STATIC
- document/token_machine.cpp document/compiler.cpp document/script_job.cpp document/functions.cpp document/records.cpp document/layout.cpp document/render.cpp document/math.cpp fonts/math_font.cpp fonts/math_typeset.cpp document/kernels.c document/typography.cpp core/hyphenation.cpp packages/manifest.cpp document/consolidation.cpp document/package_loader.cpp extensions/crossref.cpp extensions/index.cpp sdk/tex_c.cpp
+ document/token_machine.cpp document/compiler.cpp document/script_job.cpp document/functions.cpp document/records.cpp document/layout.cpp document/render.cpp document/svg.cpp document/math.cpp fonts/math_font.cpp fonts/math_typeset.cpp document/kernels.c document/typography.cpp core/hyphenation.cpp packages/manifest.cpp document/consolidation.cpp document/package_loader.cpp extensions/crossref.cpp extensions/index.cpp sdk/tex_c.cpp
  $<TARGET_OBJECTS:quoinstone_dvi>)
 add_library(Quoinstone::Document ALIAS quoinstone_document)
 set_target_properties(quoinstone_document PROPERTIES EXPORT_NAME Document C_STANDARD 11 C_STANDARD_REQUIRED ON)
@@ -39,7 +39,8 @@ endif()
 target_sources(quoinstone_document PRIVATE "$<TARGET_OBJECTS:quoinstone_harfbuzz>"
   "$<TARGET_OBJECTS:quoinstone_sheenbidi>" "${QUOINSTONE_UTF8PROC}/utf8proc.c")
 target_include_directories(quoinstone_document SYSTEM PRIVATE
-  "${QUOINSTONE_SHEENBIDI}/Headers" "${QUOINSTONE_HARFBUZZ}/src" "${QUOINSTONE_UTF8PROC}")
+  "${QUOINSTONE_SHEENBIDI}/Headers" "${QUOINSTONE_HARFBUZZ}/src" "${QUOINSTONE_UTF8PROC}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/nanosvg/src")
 target_include_directories(quoinstone_document PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../firestone>"
@@ -153,6 +154,9 @@ if(QUOINSTONE_BUILD_TESTS)
   add_executable(quoinstone_resources_diagnostics_test document/tests/resources_diagnostics_test.cpp)
   target_link_libraries(quoinstone_resources_diagnostics_test PRIVATE Quoinstone::LaTeX)
   add_test(NAME quoinstone.resources_diagnostics COMMAND quoinstone_resources_diagnostics_test)
+  add_executable(quoinstone_svg_test document/tests/svg_test.cpp)
+  target_link_libraries(quoinstone_svg_test PRIVATE Quoinstone::Document)
+  add_test(NAME quoinstone.svg COMMAND quoinstone_svg_test)
   add_executable(quoinstone_tex_layout_test document/tests/tex_layout_test.cpp)
   target_link_libraries(quoinstone_tex_layout_test PRIVATE Quoinstone::LaTeX)
   add_test(NAME quoinstone.tex_layout COMMAND quoinstone_tex_layout_test)

@@ -41,7 +41,9 @@ The supported profile includes:
   optional numeric style 0–3.
 * Subscripts, superscripts and combined scripts, \limits, \nolimits,
   \displaylimits, common named and large operators, \overset, \underset,
-  \stackrel, and optional math-valued radical indices.
+  \stackrel, and optional math-valued radical indices. Vertical annotations
+  retain binary or relation spacing for those bases; \stackrel always uses
+  relation spacing.
 * Delimiters, radicals, ordinary/wide accents, overlines, underlines,
   overbraces and underbraces. The selected math font supplies accent
   attachments and script kerning.
@@ -54,10 +56,15 @@ The supported profile includes:
   gather, gather*, equation and equation*. Cells contain nested math
   expressions, including nested grids. Short rows are padded; rows with
   too many columns are rejected. There are limits of 64 columns and 256
-  rows. A display or row may have \tag, \label, \notag/\nonumber, and
-  forward/backward \eqref. Numbering is document-global. Manual tags and
-  suppressed rows do not consume an automatic number. Labels on unnumbered
-  displays without an explicit tag are errors.
+   rows. A display or row may have \tag, \label, and \notag/\nonumber;
+   tagged displays and rows support forward and backward \eqref. Plain
+   displays such as `\[...\]` can be labeled with an explicit tag. Numbering
+   is document-global by default. In QuoinLaTeX, declare
+   `\numberwithin{equation}{section}` once at document level, before the first
+   automatic number, to prefix equation numbers with the section number and
+   restart the counter at each section. `subsection` and `subsubsection`
+   also work. Manual tags and suppressed rows do not consume an automatic
+   number. Equation labels require a numbered or explicitly tagged display.
 
 ## Font selection and geometry
 
@@ -80,7 +87,10 @@ math font lacks its characters.
 The shared box builder converts MATH values to em units, uses the four
 style transitions for fraction and script sizes, calculates script shifts
 and gaps, uses both MathKern correction heights for single glyphs, and
-places limits with the upper/lower limit constants. Compound boxes use
+places limits with the upper/lower limit constants. When a math font provides
+OpenType `ssty` alternates, ordinary math atoms in script and scriptscript
+styles use the corresponding outlines at the font's prescribed script sizes.
+Compound boxes use
 zero corner kern when no unambiguous single glyph exists. For fences and
 radicals, the renderer first selects a suitable font variant, then uses a
 bounded symmetric extender assembly with validated connector overlap. For
@@ -106,12 +116,12 @@ MathKern and MathVariants](https://learn.microsoft.com/en-us/typography/opentype
 
 ## Semantic interchange and output
 
-Original QuoinMath/1 node values and record decoding remain supported.
-Records containing the added discriminants use `%%QuoinMath: 2`. The
-decoder validates the declared version, arity, payload, UTF-8, numeric
-bounds, recursion and byte budgets; a v1 record cannot contain a v2
-discriminant. The complete semantic tree (including unselected mathchoice
-branches) is retained, not a reconstruction from outlines.
+QuoinMath/1 and QuoinMath/2 records retain their original node values.
+Formulas with vertical annotations use `%%QuoinMath: 3`; other formulas
+keep their existing version. The decoder validates the declared version,
+arity, payload, UTF-8, numeric bounds, recursion and byte budgets. Older
+record versions cannot contain newer node types. The complete semantic tree
+(including unselected mathchoice branches) is retained.
 
 Both `quoinps --mathml file.ps` and the separate `quoin-ps --mathml`
 driver read the records without executing the PostScript. HTML, XHTML
@@ -132,9 +142,8 @@ amsmath conformance. Remaining limits include traditional TFM math family
 and \mathcode machinery, \mathversion, arbitrary active math characters,
 full macro/package compatibility, math line breaking, stretchable math
 glue, tabskip/alignment preambles and arbitrary array rules, row-spacing
-options, \multline and other advanced amsmath layouts, section-dependent
-equation counters and physical right-margin tag placement (tags occupy a
-right column in the equation's natural box), complete variable/CFF/TTC
+options, \multline and other advanced amsmath layouts, physical right-margin
+tag placement (tags occupy a right column in the equation's natural box), complete variable/CFF/TTC
 font support, per-character font fallback for mathematical symbols, and
 full browser MathML / PDF-UA conformance. Unsupported source is rejected
 instead of silently reporting complete compatibility.

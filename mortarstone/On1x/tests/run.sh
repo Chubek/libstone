@@ -3,9 +3,8 @@ set -eu
 LC_ALL=C
 export LC_ALL
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-BIN="$ROOT/../build/sysml/sysml"
-OUT="$ROOT/../build/sysml/tests"
-# make test builds all executables with the configured compiler and flags.
+BIN="${1:-$ROOT/../build/sysml/sysml}"
+OUT="${2:-$ROOT/../build/sysml/tests}"
 "$OUT/frontend" >/dev/null
 printf 'ok frontend\n'
 "$OUT/typecheck"

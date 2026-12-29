@@ -2,7 +2,6 @@
 #include "format_io.hpp"
 #include "utf8.hpp"
 #include <algorithm>
-#include <charconv>
 #include <limits>
 #include <set>
 #include <utility>
@@ -13,6 +12,27 @@ bool digit(const Token& t) { return t.text.size()==1 && t.text[0]>='0' && t.text
 bool control(const Token& t) { return t.cat==Cat::control || t.cat==Cat::active; }
 bool digit_parameter(const Token& t) { return digit(t) && t.text!="0"; }
 bool conditional(const Token& t) { return t.cat==Cat::control && (t.text=="iftrue"||t.text=="iffalse"||t.text=="ifdefined"||t.text=="ifnum"||t.text=="ifdim"); }
+int integer_digit(const Token& token, int radix) {
+    if (token.cat == Cat::other && digit(token)) {
+        const auto value = token.text[0] - '0';
+        return value < radix ? value : -1;
+    }
+    if (radix == 16 && (token.cat == Cat::letter || token.cat == Cat::other) &&
+        token.text.size() == 1 && token.text[0] >= 'A' && token.text[0] <= 'F')
+        return token.text[0] - 'A' + 10;
+    return -1;
+}
+unsigned character_code(const Token& token) {
+    const auto& text = token.text;
+    const auto width = text.empty() ? 0 : utf8_width(text, 0);
+    if (!width || width != text.size()) throw SourceError(token,"expected one character after backtick");
+    const auto lead = static_cast<unsigned char>(text[0]);
+    if (width == 1) return lead;
+    unsigned value = lead & (0x7fU >> width);
+    for (std::size_t i = 1; i < width; ++i)
+        value = (value << 6) | (static_cast<unsigned char>(text[i]) & 0x3fU);
+    return value;
+}
 void validate_utf8(std::string_view input) {
     for(size_t i=0;i<input.size();) {
         const auto width = utf8_width(input, i);
@@ -188,34 +208,66 @@ void TokenMachine::newcommand(const Token& command,bool renew,bool provide){
     assign(key(name.front()),std::move(m),global_);
 }
 long long TokenMachine::number(std::size_t depth){
-    if(depth>=limits_.groups)throw SourceError(pos_,"numeric nesting limit");
-    auto expand = [&](Token token) {
-        while (!token.frozen && macro(token)) {
-            prepend(replacement(token, *macro(token)));
-            token = need("integer");
+    if (depth >= limits_.groups) throw SourceError(pos_,"numeric nesting limit");
+    const auto next = [&]() -> Token {
+        while (auto token = raw()) {
+            if (const auto* definition = token->frozen ? nullptr : macro(*token))
+                prepend(replacement(*token, *definition));
+            else
+                return std::move(*token);
         }
-        return token;
+        return {Cat::invalid,"",pos_};
     };
-    auto first = [&]() {
-        auto token = expand(nonspace("integer"));
-        while (token.cat == Cat::space) token = expand(nonspace("integer"));
-        return token;
-    };
-    auto t=first();std::string s;if(t.text=="-"||t.text=="+"){if(t.text=="-")s="-";t=first();}
-    if(is_control(t,"count") || is_control(t,"numexpr")){
+    bool negative = false;
+    auto t = next();
+    for (;;) {
+        if (t.cat != Cat::space) {
+            if (t.cat != Cat::other || (t.text != "+" && t.text != "-")) break;
+            if (t.text == "-") negative = !negative;
+        }
+        t = next();
+    }
+
+    constexpr auto minimum = std::numeric_limits<long long>::min();
+    if (is_control(t,"count") || is_control(t,"numexpr")) {
         long long value;
         if (is_control(t,"count")) {
             const auto index = number(depth + 1);
             if (index < 0 || index > 65535) throw SourceError(t,"count index out of range");
             value = count(static_cast<unsigned>(index));
         } else value = scan_numexpr(depth + 1);
-        if(s.empty())return value;
-        if(value==std::numeric_limits<long long>::min())throw SourceError(t,"count overflow");
+        if (!negative) return value;
+        if (value == minimum) throw SourceError(t,"count overflow");
         return -value;
     }
-    while(digit(t)){s+=t.text;auto next=raw();if(!next){t={Cat::invalid,"",pos_};break;}t=expand(std::move(*next));}
-    if(t.cat!=Cat::space&&(t.cat!=Cat::invalid||t.text=="@edef"))unread(t);
-    long long v=0;auto r=std::from_chars(s.data(),s.data()+s.size(),v);if(r.ec!=std::errc{}||r.ptr!=s.data()+s.size())throw SourceError(t,"invalid integer");return v;}
+    if (t.cat == Cat::other && t.text == "`") {
+        // The character following the backtick is read without expansion.
+        const auto value = static_cast<long long>(character_code(need("character constant")));
+        if (auto stop = raw(); stop && stop->cat != Cat::space) unread(std::move(*stop));
+        return negative ? -value : value;
+    }
+
+    int radix = 10;
+    if (t.cat == Cat::other && (t.text == "'" || t.text == "\"")) {
+        radix = t.text == "'" ? 8 : 16;
+        t = next();
+    }
+    auto d = integer_digit(t, radix);
+    if (d < 0) throw SourceError(t,"invalid integer");
+    constexpr auto maximum = static_cast<unsigned long long>(std::numeric_limits<long long>::max());
+    const auto limit = maximum + negative;
+    unsigned long long value = 0;
+    do {
+        if (value > (limit - d) / radix) throw SourceError(t,"count overflow");
+        value = value * radix + d;
+        t = next();
+        d = integer_digit(t, radix);
+    } while (d >= 0);
+    if (t.cat != Cat::space && (t.cat != Cat::invalid || !t.text.empty())) unread(std::move(t));
+    if (value > maximum) return minimum;
+    const auto signed_value = static_cast<long long>(value);
+    return negative ? -signed_value : signed_value;
+}
 long long TokenMachine::integer_expression(std::size_t depth, unsigned precedence) {
     if (depth >= limits_.groups) throw SourceError(pos_, "numeric nesting limit");
     auto first = nonspace("integer expression");

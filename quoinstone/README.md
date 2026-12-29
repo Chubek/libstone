@@ -113,15 +113,28 @@ Separate operations with semicolons. Build paths with `move x y`,
 `line x y`, `cubic x1 y1 x2 y2 x y`, `close`, and `rect x y w h`.
 Consume the current path with `fill r g b`, `eofill r g b` (even-odd),
 `stroke width r g b`, `clip`, or `eoclip`. RGB components range from 0 to 1.
+To fill and stroke the same path, use
+`fillstroke fill-r fill-g fill-b width stroke-r stroke-g stroke-b`
+(`eofillstroke` for an even-odd fill).
+Append `miter limit` to a stroke operation to change its miter limit.
 Use `save` and `restore` to scope changes, and `transform a b c d e f`
 to append an affine transform. `text x y size r g b {label}` uses the
 document font and positions the label by its baseline. The drawing is always
 clipped to its declared extents.
 
-PDF and PostScript render drawings. DVI reports them as unsupported; web
-and plain-text formats do not display them. The C++ drawing model is in
-`quoinstone/graphics.hpp`. For a package generating drawing commands, see
+PDF, PostScript, HTML, XHTML, and EPUB render drawings. DVI reports them as
+unsupported, and plain-text formats do not display them. The C++ drawing model
+is in `quoinstone/graphics.hpp`. For a package generating drawing commands, see
 [`examples/scripted-packages`](examples/scripted-packages/).
+
+Use `\includesvg{figures/diagram.svg}` to place an SVG at its intrinsic size
+with its bottom edge on the text baseline. SVG files use the document resource
+policy and are resolved relative to the source file first, then the main
+document. The NanoSVG importer converts supported geometry to native drawing
+paths. It supports solid fills and basic solid strokes; advanced SVG features
+such as gradients, text, and embedded images are outside this profile. C++
+clients can import SVG bytes with `quoinstone::graphics::import_svg` from
+`quoinstone/svg.hpp`.
 
 ### Functions and lexical closures
 
@@ -241,7 +254,9 @@ format files.
   `\providecommand`, `\let` (user macro snapshots and structural aliases),
   `\catcode`, `\count`, `\advance`, `\the`, `\iftrue`, `\iffalse`,
   `\ifdefined`, `\ifnum`, `\else`, `\fi`, `\csname`, `\noexpand`,
-  `\expandafter` and explicit grouping.
+  `\expandafter` and explicit grouping. Integer scans accept chained signs,
+  decimal, octal (`'`), uppercase hexadecimal (`"`), and backtick character
+  constants.
 - Article, book and report class profiles with 10/11/12 pt and A4/letter
   options; title, author, headings, lists, quotations, links, basic formatting,
   paragraphs, references, contents and explicit page breaks.
@@ -254,6 +269,8 @@ format files.
   supported profile and explicit limits.
 - The built-in names amsmath, amssymb and hyperref are compatibility profiles
   for the corresponding **supported subset**, not the original packages.
+  The hyperref profile provides `\nameref` and `\autoref`; the latter prefixes
+  heading and equation references with their type.
   Additional packages can be registered using the C++ SDK. Package options
   outside the supported language are rejected.
 

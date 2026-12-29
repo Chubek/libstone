@@ -64,18 +64,37 @@ class Builder {
         for(const auto& g:box.text)if(!valid(g.x)||!valid(g.y)||!valid(g.size)||g.size<=0)throw std::runtime_error("invalid math text mark");
         for(const auto& r:box.rules)if(!valid(r.x)||!valid(r.y)||!valid(r.width)||!valid(r.height)||r.width<0||r.height<0)throw std::runtime_error("invalid math rule mark");
     }
-    Box atom(std::string_view text,double s,bool italic)const{
+    Box atom(std::string_view text,double s,bool italic,MathStyle st={})const{
         if(!std::isfinite(s)||s<=0||s>1440)throw std::runtime_error("math glyph size limit");
         Box b;
-        if(font.glyphs)b=font.glyphs(text,s,italic);
+        if(font.styled_glyphs)b=font.styled_glyphs(text,s,italic,st);
+        else if(font.glyphs)b=font.glyphs(text,s,italic);
         else {b.metrics=measure(text,s,italic);b.text.push_back({std::string(text),0,0,s,italic});}
         check(b);return b;
     }
-    Box stretch(std::string_view text,double s,double target,bool vertical)const{
+    Box stretch(std::string_view text,double s,double target,bool vertical,MathStyle st)const{
         if(font.stretch){auto b=font.stretch(text,s,target,vertical);check(b);return b;}
-        auto b=atom(text,s,false);
+        auto b=atom(text,s,false,st);
         double extent=vertical?b.metrics.ascent+b.metrics.descent:b.metrics.width;
-        if(extent>0&&extent<target)b=atom(text,s*target/extent,false);
+        if(extent>0&&extent<target)b=atom(text,s*target/extent,false,st);
+        return b;
+    }
+
+    Box vertical_scripts(Box nucleus,Box* lower,Box* upper,double correction,MathStyle st)const{
+        Box b;
+        double width=nucleus.metrics.width,ascent=nucleus.metrics.ascent,descent=nucleus.metrics.descent;
+        double lx=lower?(width-lower->metrics.width)/2-correction/2:0;
+        double ux=upper?(width-upper->metrics.width)/2+correction/2:0;
+        double left=std::min({0.,lx,ux});
+        place(b,std::move(nucleus),-left,0);
+        if(lower){
+            double y=-std::max(v(17,st),descent+lower->metrics.ascent+std::max(0.,v(16,st)));
+            place(b,std::move(*lower),lx-left,y);
+        }
+        if(upper){
+            double y=std::max(v(15,st),ascent+upper->metrics.descent+std::max(0.,v(14,st)));
+            place(b,std::move(*upper),ux-left,y);
+        }
         return b;
     }
 
@@ -91,12 +110,12 @@ public:
         auto at=[&](size_t i,MathStyle style){return make(n.children[i],style,variant);};
         switch(n.kind){
         case Kind::identifier:case Kind::number:
-            return atom(variant_text(n.text,variant),s,n.kind==Kind::identifier&&(variant.empty()||variant=="italic"));
-        case Kind::oper:return atom(n.text,s,false);
+            return atom(variant_text(n.text,variant),s,n.kind==Kind::identifier&&(variant.empty()||variant=="italic"),st);
+        case Kind::oper:return atom(n.text,s,false,st);
         case Kind::text:if(font.inline_text){auto text=font.inline_text(n.text,s);check(text);return text;}return atom(n.text,s,false);
         case Kind::variant:return make(n.children[0],st,n.text);
         case Kind::large_operator:{
-            auto op=disp?stretch(n.text,s,font.parameters.display_operator_min*s,true):atom(n.text,s,false);
+            auto op=disp?stretch(n.text,s,font.parameters.display_operator_min*s,true,st):atom(n.text,s,false,st);
             if(!disp)return op;
             auto shift=v(1,st)-(op.metrics.ascent-op.metrics.descent)/2;
             auto italic=op.italic_correction,anchor=op.accent_attachment;bool has=op.has_attachment;
@@ -143,7 +162,7 @@ public:
         case Kind::radical:case Kind::root:{
             auto a=at(0,{st.level,true});
             double thick=std::max(0.,v(47,st)),top=a.metrics.ascent+std::max(0.,v(disp?46:45,st));
-            auto r=stretch("√",s,top+thick+a.metrics.descent,true);
+            auto r=stretch("√",s,top+thick+a.metrics.descent,true,st);
             double ry=top+thick-r.metrics.ascent,rw=r.metrics.width,aw=a.metrics.width,radical_x=0;
             if(n.kind==Kind::root){
                 auto index=at(1,{Style::scriptscript,false});
@@ -161,7 +180,7 @@ public:
             for(size_t i=0;i<3;++i){
                 if(i==1){double w=a.metrics.width;place(b,std::move(a),x,0);x+=w;continue;}
                 if(n.children[i].text.empty())continue;
-                auto f=stretch(n.children[i].text,s,h,true);
+                auto f=stretch(n.children[i].text,s,h,true,st);
                 double w=f.metrics.width,y=axis-(f.metrics.ascent-f.metrics.descent)/2;
                 place(b,std::move(f),x,y);x+=w;
             }break;
@@ -173,11 +192,7 @@ public:
             if(hp)sup=at(n.kind==Kind::sup?1:2,script_style(st,false));
             if(uses_limits(n.children[0],st)){
                 // Italic correction is divided between the upper/lower limits.
-                double sx=(w-sub.metrics.width)/2-ic/2,px=(w-sup.metrics.width)/2+ic/2;
-                double left=std::min({0.,hs?sx:0.,hp?px:0.});
-                place(b,std::move(a),-left,0);
-                if(hs){double y=-std::max(v(17,st),desc+sub.metrics.ascent+std::max(0.,v(16,st)));place(b,std::move(sub),sx-left,y);}
-                if(hp){double y=std::max(v(15,st),asc+sup.metrics.descent+std::max(0.,v(14,st)));place(b,std::move(sup),px-left,y);}
+                b=vertical_scripts(std::move(a),hs?&sub:nullptr,hp?&sup:nullptr,ic,st);
             }else{
                 double sy=hs?-std::max({v(4,st),desc+v(6,st),sub.metrics.ascent-v(5,st)}):0;
                 double py=hp?std::max({v(st.cramped?8:7,st),asc-v(10,st),sup.metrics.descent+v(9,st)}):0;
@@ -209,6 +224,13 @@ public:
                 b.metrics.width+=std::max(0.,v(13,st));
             }break;
         }
+        case Kind::annotation:{
+            auto a=at(0,st);
+            bool under=n.text=="underset";
+            auto note=at(1,script_style(st,under));
+            b=vertical_scripts(std::move(a),under?&note:nullptr,under?nullptr:&note,0,st);
+            break;
+        }
         case Kind::accent:{
             auto a=at(0,{st.level,true});double w=a.metrics.width,asc=a.metrics.ascent,desc=a.metrics.descent;
             double anchor=a.has_attachment?a.accent_attachment:w/2,ic=a.italic_correction;
@@ -221,7 +243,7 @@ public:
             }else{
                 auto text=n.text=="hat"||n.text=="widehat"?"̂":n.text=="tilde"||n.text=="widetilde"?"̃":n.text=="vec"?"⃗":n.text=="dot"?"̇":n.text=="ddot"?"̈":n.text=="overbrace"?"⏞":n.text=="underbrace"?"⏟":"̄";
                 bool wide=n.text=="widehat"||n.text=="widetilde"||n.text=="vec"||n.text=="overbrace"||n.text=="underbrace";
-                auto mark=font.stretch?stretch(text,s,wide?w:0,false):atom(text,s,false);
+                auto mark=stretch(text,s,font.stretch&&wide?w:0,false,st);
                 double attach=mark.has_attachment?mark.accent_attachment:mark.metrics.width/2;
                 double mark_x=anchor-attach,left=std::min(0.,mark_x);
                 double bottom=mark.has_ink?mark.ink_bottom:-mark.metrics.descent;

@@ -48,7 +48,9 @@ Filter files use strings
 and other filter files as sources or targets, with ASCIIHex, ASCII85, and
 RunLength encoding and decoding, plus `NullEncode`, `SubFileDecode`,
 `LZWDecode`, and [Flate encoding and decoding](Runtime/FLATE.md). They do
-not open host files.
+not open host files. Read decoded data with `read`, `readstring`, or
+`readline`; the line reader recognizes LF, CR, and CRLF, including across
+decoder buffers.
 
 The [recording device](Runtime/RECORDING.md) supplies page and vector marks to
 registered output sinks. The CLI can [write vector PDF](#render-to-pdf).

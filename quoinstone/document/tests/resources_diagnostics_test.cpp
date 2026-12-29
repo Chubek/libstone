@@ -1,5 +1,6 @@
 #include <quoinstone/document.hpp>
 #include <libdiag/FixIt.hpp>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -67,5 +68,38 @@ int main(){
     r.sources.replace((root/"child.tex").string(),"modified");
     check(!d::preview_fix(r.sources,fix),"stale edits rejected");
     check(!diagnostic.provenance.empty(),"include provenance");
+
+    fs::create_directory(root/"figures");
+    const auto svg=R"SVG(<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16">
+<path d="M2 2H30V14H2Z" fill="#ff0000" stroke="#0000ff"/>
+</svg>)SVG";
+    write(root/"figures"/"figure.tex",R"(\includesvg{red_box.svg})");
+    write(root/"figures"/"red_box.svg",svg);
+    write(outside/"secret.svg",svg);
+    fs::create_symlink(outside/"secret.svg",root/"link.svg");
+    opts.format=Format::xhtml;
+    r=c.compile(R"(\input{figures/figure.tex})",opts,(root/"main.tex").string());
+    check(bool(r),r.error.c_str());
+    const auto drawing=drawing_from_node(r.document.root.children.at(0).children.at(0));
+    check(std::abs(drawing.width-24)<1e-4&&std::abs(drawing.height-12)<1e-4,"SVG pixel conversion");
+    const auto& stroke=std::get<quoinstone::graphics::Paint>(drawing.operations.at(0)).stroke;
+    check(stroke&&stroke->miter_limit==4,"SVG miter limit survives the drawing record");
+    check(r.bytes.find("fill=\"rgb(100.000000%,0.000000%,0.000000%)\"")!=std::string::npos&&
+          r.bytes.find("stroke=\"rgb(0.000000%,0.000000%,100.000000%)\"")!=std::string::npos,"SVG fill and stroke survive import");
+    check(r.include_edges.size()==2&&r.include_edges.back()==
+          std::pair{(root/"figures"/"figure.tex").string(),(root/"figures"/"red_box.svg").string()},
+          "SVG resolves relative to included source and records dependency");
+    for(auto format:{Format::pdf,Format::postscript}){
+        opts.format=format;
+        r=c.compile(R"(\includesvg{figures/red_box.svg})",opts,(root/"main.tex").string());
+        check(bool(r),r.error.c_str());
+        const auto paint=format==Format::pdf?"1.000000 0.000000 0.000000 rg":"1.000000 0.000000 0.000000 setrgbcolor";
+        check(r.bytes.find(paint)!=std::string::npos,"SVG vector paint in paginated output");
+    }
+    r=c.compile(R"(\includesvg{link.svg})",opts,(root/"main.tex").string());
+    check(!r&&r.error.find("outside allowed roots")!=std::string::npos,"SVG symlink escape");
+    opts.resource_policy.max_resource_bytes=10;
+    r=c.compile(R"(\includesvg{figures/red_box.svg})",opts,(root/"main.tex").string());
+    check(!r&&r.error.find("resource size/type limit")!=std::string::npos,"SVG resource budget");
     std::cout<<"resource and diagnostic tests passed\n";
 }

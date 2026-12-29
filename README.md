@@ -97,9 +97,10 @@ up front in `tag_registry` (design principle, status, scope, kind and domain).
 
 ## Mortarstone
 
-[Mortarstone](mortarstone/) houses the [Tilly language and Marble project manager](mortarstone/tilly/README.md)
-and the [SpellGen synthesis example](mortarstone/toolchest/spellgen-ls/README.md).
-Tilly is still built with `LIBSTONE_BUILD_TILLY=ON` or `make -C mortarstone/tilly`.
+[Mortarstone](mortarstone/) houses the [On1x reference interpreter](mortarstone/On1x/README.md)
+and the [Tilly language and Marble project manager](mortarstone/Tilly/README.md).
+The `mortarstone` preset builds and tests On1x. Tilly needs the Cephyr runtime,
+whose sources are absent from this checkout.
 
 ## Building libstone
 
@@ -118,14 +119,53 @@ For object inspection, native loading, foreign calls and Lua bindings, see
 [Libstone native interoperability](tourchstone/xbind/INTEROPERABILITY.md).
 
 From inside this repository, the `default` and `release` presets configure
-Debug and Release builds with tests and the full Limestone backend disabled.
-Enable `LIBSTONE_BUILD_LIMESTONE` with compatible dependency snapshots to
-include it (see [Limestone dependency revisions](#limestone-dependency-revisions)).
+Debug and Release aggregate builds with tests and the full Limestone backend
+disabled. The aggregate presets also leave off Sandstone's Boost.JSON-dependent
+spec compiler and Tourchstone's native loader and invocation libraries, which
+require a compatible qBFD implementation.
 
 ```sh
 cmake --preset default
 cmake --build --preset default --parallel
 ```
+
+For an individual subsystem, use the same name for configuration, build, and
+testing. `cmake --list-presets=all` lists the available entry points. For example:
+
+```sh
+cmake --preset mortarstone
+cmake --build --preset mortarstone --parallel
+ctest --preset mortarstone
+```
+
+| Preset | Build scope |
+| --- | --- |
+| `archstone` | Archon embedding library and compiler tests |
+| `blackstone` | Lua optimization kernels, catalog tool, and Firestone adapter |
+| `cornerstone` | ASDL, Amalgam8, and Aurocks; focused Amalgam8 tests |
+| `firestone` | Compiler construction libraries and MuLL tools |
+| `flintstone` | Compiler framework, IL tool, and SDK; set `FLINTSTONE_BUILD_BINDING_TESTS=ON` to include binding tests with Python/Tk |
+| `headstone` | CCAMR and SMTLIB2 |
+| `leadstone` | ExolangTk, Simdette, and TTyPack |
+| `limestone` | WebAssembly libraries and tools; see below for the full backend |
+| `millstone` | MuLIB libraries and tools |
+| `moonstone` | Runtime and program-safety libraries |
+| `mortarstone` | On1x SysML interpreter |
+| `novostone` | Compiler-method libraries and tools |
+| `quoinstone` | Modern QuoinTeX and QuoinLaTeX |
+| `quoinstone-postscript` | Modern document tools and the separate CCAMR PostScript interpreter |
+| `sandstone` | Assembler, ArchML, and SymAS tooling; set `SANDSTONE_BUILD_COMPILER=ON` with Boost.JSON to add the JSON spec compiler |
+| `tourchstone` | XBind library, generator, and focused XBind tests |
+| `weighstone` | Integer and affine reasoning library |
+| `wetstone` | Static-analysis library |
+| `yellowstone` | qBFD, object utilities, and linker without the DomTERM pager |
+
+`chainstone/` currently contains no sources or fixtures to build.
+
+The Cornerstone and Tourchstone test presets focus on the active compiler and
+binding tests. Use `ctest --test-dir build/presets/<name>` to run every
+registered test, including the Amalgam8 snapshot audits and XBind's
+repository-wide inventory and Python/Tk integration checks.
 
 For Millstone (MuLIB) alone, run `cmake --preset millstone` and
 `cmake --build --preset millstone --parallel`. The focused test preset builds
@@ -156,13 +196,17 @@ cmake -S libstone/millstone -B build-millstone -DMULIB_BUILD_TESTS=OFF
 
 - `LIBSTONE_BUILD_<COMPONENT>` selects Headstone, Blackstone, Firestone,
   Limestone, Sandstone, Yellowstone, Tourchstone, Novostone, Wetstone,
-  Weighstone, Moonstone, Flintstone, and Millstone in the aggregate build.
-  In a fresh build directory, set `LIBSTONE_BUILD_COMPONENTS=OFF` to opt in
-  to individual components. Enabled components can still add required dependencies.
+  Weighstone, Moonstone, Flintstone, Millstone, Archstone, Cornerstone,
+  Leadstone, Mortarstone, and Quoinstone in the aggregate build. In a fresh
+  build directory, set `LIBSTONE_BUILD_COMPONENTS=OFF` to opt in to individual
+  components. Enabled components can still add required dependencies.
+- `LIBSTONE_BUILD_WASMUTILS=ON` selects Limestone's WebAssembly tools without
+  the rest of the backend.
 - Optional Cornerstone projects are enabled individually with
-  `LIBSTONE_BUILD_ASDL`, `LIBSTONE_BUILD_AMALGAM8`, `LIBSTONE_BUILD_ARCHON`,
-  `LIBSTONE_BUILD_ARCHVIRT`, `LIBSTONE_BUILD_AUROCKS`, `LIBSTONE_BUILD_CEPHYR`,
-  `LIBSTONE_BUILD_DYNAMO`, `LIBSTONE_BUILD_LLSYNTH`, and `LIBSTONE_BUILD_METAVECT`.
+  `LIBSTONE_BUILD_ASDL`, `LIBSTONE_BUILD_AMALGAM8`, `LIBSTONE_BUILD_AUROCKS`,
+  `LIBSTONE_BUILD_DYNAMO`, `LIBSTONE_BUILD_HENPECK`, `LIBSTONE_BUILD_LLSYNTH`,
+  `LIBSTONE_BUILD_SHIBA30`, and `LIBSTONE_BUILD_TRIA`. Archstone also exposes
+  `LIBSTONE_BUILD_ARCHON`, `LIBSTONE_BUILD_ARCHBOX`, and `LIBSTONE_BUILD_ARCHVIRT`.
 - `LIBSTONE_BUILD_YELLOWSTONE=ON` enables the active Yellowstone linker and
   object tools. The full suite is off by default; Tourchstone can still use
   the standalone qBFD reader when its native facilities are enabled.

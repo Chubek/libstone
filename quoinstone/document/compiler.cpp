@@ -1,5 +1,6 @@
 #include <quoinstone/document.hpp>
 #include <quoinstone/math.hpp>
+#include <quoinstone/svg.hpp>
 #include "format_io.hpp"
 #include "consolidation.hpp"
 #include "script_job.hpp"
@@ -16,6 +17,9 @@
 #include <cctype>
 #include <set>
 #include <sstream>
+#include <iomanip>
+#include <limits>
+#include <locale>
 #include <filesystem>
 #include <fstream>
 #include <unistd.h>
@@ -61,8 +65,11 @@ public:
                 const auto rule=operation=="fill"?FillRule::nonzero:FillRule::even_odd;
                 drawing.operations.push_back(Paint{std::exchange(path,{}),color(),{},rule});
             } else if (operation=="stroke") {
-                const auto width=number();
-                drawing.operations.push_back(Paint{std::exchange(path,{}),{},Stroke{color(),width}});
+                drawing.operations.push_back(Paint{std::exchange(path,{}),{},stroke()});
+            } else if (operation=="fillstroke" || operation=="eofillstroke") {
+                const auto rule=operation=="fillstroke"?FillRule::nonzero:FillRule::even_odd;
+                const auto fill=color();
+                drawing.operations.push_back(Paint{std::exchange(path,{}),fill,stroke(),rule});
             } else if (operation=="clip" || operation=="eoclip") {
                 const auto rule=operation=="clip"?FillRule::nonzero:FillRule::even_odd;
                 drawing.operations.push_back(Clip{std::exchange(path,{}),rule});
@@ -116,6 +123,16 @@ private:
     }
     graphics::Point point() { return {number(),number()}; }
     graphics::Color color() { return {number(),number(),number()}; }
+    graphics::Stroke stroke() {
+        const auto width=number();
+        graphics::Stroke result{color(),width};
+        space();
+        if(!body_.empty()&&body_.front()!=';'){
+            if(word()!="miter")throw std::invalid_argument("expected drawing stroke miter or ';'");
+            result.miter_limit=number();
+        }
+        return result;
+    }
     std::string label() {
         space();
         if (body_.empty() || body_.front()!='{') throw std::invalid_argument("expected braced drawing label");
@@ -141,11 +158,44 @@ private:
         throw std::invalid_argument("unclosed drawing label");
     }
 };
+Syntax svg_drawing(const graphics::Drawing& drawing){
+    using namespace graphics;
+    std::ostringstream body;
+    body.imbue(std::locale::classic());
+    body<<std::setprecision(std::numeric_limits<double>::max_digits10);
+    auto point=[&](Point p){body<<' '<<p.x<<' '<<p.y;};
+    auto color=[&](Color c){body<<' '<<c.red<<' '<<c.green<<' '<<c.blue;};
+    for(const auto& operation:drawing.operations){
+        const auto& paint=std::get<Paint>(operation);
+        for(const auto& segment:paint.path.segments){
+            if(const auto* move=std::get_if<MoveTo>(&segment)){body<<"move";point(move->point);}
+            else if(const auto* line=std::get_if<LineTo>(&segment)){body<<"line";point(line->point);}
+            else if(const auto* curve=std::get_if<CubicTo>(&segment)){
+                body<<"cubic";point(curve->first);point(curve->second);point(curve->end);
+            }else body<<"close";
+            body<<';';
+        }
+        if(paint.fill){
+            body<<(paint.rule==FillRule::even_odd?"eofill":"fill");
+            if(paint.stroke)body<<"stroke";
+            color(*paint.fill);
+        }else body<<"stroke";
+        if(paint.stroke){
+            body<<' '<<paint.stroke->width;
+            color(paint.stroke->color);
+            body<<" miter "<<paint.stroke->miter_limit;
+        }
+        body<<';';
+    }
+    auto dimension=[](double length){return Syntax::atom(std::to_string(texlayout::from_bp(length)));};
+    return form("drawing",{dimension(drawing.width),dimension(drawing.height),dimension(drawing.depth),Syntax::atom(body.str())});
+}
 using OriginKey=std::pair<m::SyntaxKind,std::string>;
 using OriginMap=std::map<OriginKey,std::optional<f::Span>>;
 struct Reader {
     const Tokens& ts; const std::map<std::string,size_t>& arities, ext;
     const std::map<std::string,std::string>& envs;bool declarations;
+    ScriptJob& scripts;
     size_t i=0,depth=0,math_depth=0;
     OriginMap origins{};
     void remember(const Syntax& n,std::size_t begin,std::size_t end){
@@ -312,6 +362,22 @@ struct Reader {
 
         if(n=="qtexhskip"||n=="qtexvskip"||n=="qtexkern"||n=="qtexpenalty")return form(n,{arg()});
         if(n=="qtexdrawing")return form("drawing",{drawing_field(),drawing_field(),drawing_field(),drawing_field()});
+        if(n=="includesvg"){
+            if(math_depth)throw SourceError(t,"includesvg is not allowed inside math");
+            spaces();
+            if(take().cat!=Cat::begin)throw SourceError(t,"includesvg requires a braced filename");
+            std::string filename;
+            while(true){
+                const auto& part=take();
+                if(part.cat==Cat::end)break;
+                if(part.cat!=Cat::letter&&part.cat!=Cat::other&&part.cat!=Cat::space&&part.cat!=Cat::subscript)
+                    throw SourceError(part,"invalid token in SVG filename");
+                if(filename.size()+part.text.size()>4096)throw SourceError(t,"SVG filename limit");
+                filename+=part.text;
+            }
+            try{return svg_drawing(graphics::import_svg(scripts.read_svg(trim(std::move(filename)),t.file)));}
+            catch(const std::exception& e){throw SourceError(t,e.what());}
+        }
         if(n=="qtexinsert")return form(n,{arg(),arg()});
         if(n=="hbox"||n=="vbox"){spaces();if(i==ts.size()||ts[i].cat!=Cat::begin)throw SourceError(t.offset,"natural box requires a braced list (to/spread unsupported)");return form(n,{arg()});}
         if(n=="par")return form("parbreak");
@@ -368,7 +434,20 @@ struct Reader {
         if(n=="quad")return Syntax::atom("  ");
         if(n=="qquad")return Syntax::atom("    ");
         if(n=="ldots"||n=="dots")return Syntax::atom("…");
+        if(declarations&&n=="numberwithin"){
+            if(math_depth)throw SourceError(t,"numberwithin is not allowed inside math");
+            auto counter_name=[&]{
+                spaces();
+                if(i==ts.size()||ts[i].cat!=Cat::begin)throw SourceError(t,"numberwithin requires braced counter names");
+                auto name=arg();
+                if(!std::all_of(name.children.begin(),name.children.end(),[](const auto& part){return part.kind==m::SyntaxKind::atom;}))
+                    throw SourceError(t,"numberwithin requires literal counter names");
+                return Syntax::atom(trim(text(name)));
+            };
+            return form("math-numberwithin",{counter_name(),counter_name()});
+        }
         if(declarations&&(n=="documentclass"||n=="usepackage")){auto o=optional();auto value=arg();return form(n,{std::move(value),Syntax::atom(o)});}
+        if(math_depth&&n=="to")n="rightarrow";
 
         static const std::map<std::string,std::string> symbols={{"alpha","α"},{"beta","β"},{"gamma","γ"},{"delta","δ"},{"theta","θ"},{"lambda","λ"},{"pi","π"},{"sigma","σ"},{"omega","ω"},{"infty","∞"},{"times","×"},{"cdot","·"},{"le","≤"},{"ge","≥"},{"neq","≠"},{"pm","±"},{"rightarrow","→"},{"sum","∑"},{"int","∫"},{"forall","∀"},{"exists","∃"},{"nexists","∄"},{"neg","¬"},{"land","∧"},{"lor","∨"},{"wedge","∧"},{"vee","∨"},{"implies","⇒"},{"iff","⇔"},{"leftrightarrow","↔"},{"Rightarrow","⇒"},{"Leftarrow","⇐"},{"Leftrightarrow","⇔"},{"leftarrow","←"},{"mapsto","↦"},{"in","∈"},{"notin","∉"},{"subset","⊂"},{"subseteq","⊆"},{"supset","⊃"},{"supseteq","⊇"},{"cup","∪"},{"cap","∩"},{"setminus","∖"},{"emptyset","∅"},{"equiv","≡"},{"approx","≈"},{"sim","∼"},{"propto","∝"},{"leq","≤"},{"geq","≥"},{"ne","≠"},{"partial","∂"},{"nabla","∇"},{"epsilon","ε"},{"varepsilon","ϵ"},{"phi","φ"},{"varphi","ϕ"},{"rho","ρ"},{"varrho","ϱ"},{"psi","ψ"},{"chi","χ"},{"tau","τ"},{"mu","μ"},{"nu","ν"},{"xi","ξ"},{"eta","η"},{"zeta","ζ"},{"kappa","κ"},{"upsilon","υ"},{"Gamma","Γ"},{"Delta","Δ"},{"Theta","Θ"},{"Lambda","Λ"},{"Pi","Π"},{"Sigma","Σ"},{"Phi","Φ"},{"Psi","Ψ"},{"Omega","Ω"},{"Xi","Ξ"},{"langle","⟨"},{"rangle","⟩"},{"lbrace","{"},{"rbrace","}"},{"vert","|"},{"Vert","‖"}};
         if(auto p=symbols.find(n);p!=symbols.end())return Syntax::atom(p->second);
@@ -631,7 +710,7 @@ Document Compiler::parse_document(std::string_view source,std::string file,const
         std::stringstream ss(names);std::string name;while(std::getline(ss,name,',')){name=trim(name);declared_packages.push_back(name);}
     }
     session.load_packages(declared_packages,loaded);
-    Reader reader{tokens,session.arities_,session.extension_arities_,session.environments_,session.format_declarations_};
+    Reader reader{tokens,session.arities_,session.extension_arities_,session.environments_,session.format_declarations_,scripts};
     auto tree=form("document",reader.seq(false,{}));
     const auto original_tree=tree;
     m::ExpansionLimits lim{50000,256,500000};
