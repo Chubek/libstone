@@ -35,7 +35,50 @@ void resolve_extensions(Document &d){
     std::vector<std::pair<std::string,std::string>> headings;
     unsigned a=0,b=0,c=0;
     std::string number,title;
+    unsigned equation=0;
+    auto number_equation=[&](DocumentNode& target,bool automatic,bool allow_metadata){
+        std::vector<std::string> labels;std::string tag;bool suppress=false;
+        auto extract=[&](auto&& self,DocumentNode& current)->void{
+            if(current.kind=="math-table")return; // nested table has its own row scope
+            std::vector<DocumentNode> kept;
+            for(auto& child:current.children){
+                if(child.kind=="label"){
+                    if(!allow_metadata)throw std::runtime_error("equation labels require a numbered display");
+                    auto key=trim(content(child)); // content(label) deliberately hides labels
+                    key.clear();for(auto& arg:child.children)key+=content(arg);key=trim(key);
+                    if(!safe_name(key))throw std::runtime_error("invalid equation label "+key);
+                    labels.push_back(key);
+                }else if(child.kind=="math-tag"){
+                    if(!allow_metadata||!tag.empty())throw std::runtime_error("duplicate or misplaced equation tag");
+                    tag=trim(content(child));if(tag.empty()||tag.size()>128)throw std::runtime_error("invalid equation tag");
+                }else if(child.kind=="math-notag"){
+                    if(!allow_metadata)throw std::runtime_error("misplaced equation number suppression");
+                    suppress=true;
+                }else{self(self,child);kept.push_back(std::move(child));}
+            }
+            current.children=std::move(kept);
+        };
+        extract(extract,target);
+        if(suppress&&!tag.empty())throw std::runtime_error("equation tag conflicts with notag");
+        if(tag.empty()&&automatic&&!suppress)tag=std::to_string(++equation);
+        if(tag.empty()&&!labels.empty())throw std::runtime_error("label on unnumbered equation");
+        if(!tag.empty())target.tags["equation-number"]=tag;
+        for(const auto& key:labels){
+            if(references.contains_label(key))throw std::runtime_error("duplicate equation label "+key);
+            references.define_label(key,tag);references.define_title(key,tag);
+            target.tags["math-anchors"]+=key+" ";
+        }
+    };
     auto collect=[&](auto &&self,DocumentNode &n)->void{
+        if(n.kind=="math-equation"||n.kind=="math-equation-star"){
+            bool automatic=n.kind=="math-equation";n.kind="displaymath";
+            number_equation(n,automatic,true);
+        }
+        if(n.kind=="math-table"){
+            if(n.children.size()<3)throw std::runtime_error("invalid math alignment");
+            auto mode=content(n.children[1]);
+            for(size_t i=2;i<n.children.size();++i)number_equation(n.children[i],mode=="numbered",mode!="inline");
+        }
         if(n.kind=="h1"){++a;b=c=0;number=std::to_string(a);}
         else if(n.kind=="h2"){++b;c=0;number=std::to_string(a)+"."+std::to_string(b);}
         else if(n.kind=="h3"){++c;number=std::to_string(a)+"."+std::to_string(b)+"."+std::to_string(c);}
@@ -75,10 +118,10 @@ void resolve_extensions(Document &d){
     };
     collect(collect,d.root);
     auto finish=[&](auto&& self,DocumentNode& n)->void{
-        if(n.kind=="ref"||n.kind=="nameref"){
+        if(n.kind=="ref"||n.kind=="nameref"||n.kind=="eqref"){
             auto key=trim(content(n));
             if(!references.contains_label(key))throw std::runtime_error("unresolved reference: "+key);
-            n.text=n.kind=="nameref"?references.nameref(key):references.ref(key);
+            n.text=n.kind=="nameref"?references.nameref(key):n.kind=="eqref"?"("+references.ref(key)+")":references.ref(key);
             n.kind="ref";n.tags["target"]=key;n.children.clear();
         }else if(n.kind=="toc"){
             for(auto& h:headings)n.children.emplace_back("tocentry",h.second,std::vector<DocumentNode>{},

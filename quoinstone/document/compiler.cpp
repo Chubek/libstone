@@ -180,7 +180,7 @@ struct Reader {
     std::string optional(){spaces();if(i==ts.size()||ts[i].text!="["||ts[i].cat!=Cat::other)return {};++i;std::string s;while(i<ts.size()&&ts[i].text!="]"){if(ts[i].cat==Cat::control)throw SourceError(ts[i],"control sequence in option");s+=ts[i++].text;}if(i==ts.size())throw SourceError(ts.back().offset,"unclosed option");++i;return s;}
     m::SyntaxList seq(bool group,std::string env,std::string_view math={}){
         if(++depth>128)throw SourceError(i<ts.size()?ts[i].offset:0,"document nesting limit");
-        bool enter=!math.empty()||(!env.empty()&&envs.contains(env)&&(envs.at(env)=="math"||envs.at(env)=="displaymath"));
+        bool enter=!math.empty()||env=="equation"||env=="equation*"||(!env.empty()&&envs.contains(env)&&(envs.at(env)=="math"||envs.at(env)=="displaymath"));
         if(enter)++math_depth;
         struct MathScope {size_t& depth;bool entered;~MathScope(){if(entered)--depth;}} scope{math_depth,enter};
         m::SyntaxList out;
@@ -200,6 +200,59 @@ struct Reader {
             }else{finish_run();out.push_back(std::move(n));run_begin=begin;run_end=i;}
         }
         finish_run();--depth;if(group||!env.empty()||!math.empty())throw SourceError(ts.empty()?0:ts.back().offset,"unterminated group, environment or math");return out;
+    }
+    Syntax math_grid(const std::string& env,const std::string& spec,const std::string& mode){
+        if(++depth>128)throw SourceError(i<ts.size()?ts[i].offset:0,"math alignment nesting limit");
+        ++math_depth;
+        struct GridScope{size_t& depth;size_t& math;~GridScope(){--depth;--math;}} guard{depth,math_depth};
+        m::SyntaxList rows,cells,field;
+        auto finish_cell=[&]{
+            if(cells.size()>=64)throw SourceError(i<ts.size()?ts[i].offset:0,"math alignment column limit");
+            cells.push_back(form("group",std::move(field)));field.clear();
+        };
+        auto finish_row=[&]{
+            finish_cell();if(rows.size()>=256)throw SourceError(i<ts.size()?ts[i].offset:0,"math alignment row limit");
+            rows.push_back(form("math-row",std::move(cells)));cells.clear();
+        };
+        auto has_material=[&]{return !cells.empty()||std::any_of(field.begin(),field.end(),[](const auto& n){return n.kind!=m::SyntaxKind::atom||!trim(n.text).empty();});};
+        bool closed=false;
+        while(i<ts.size()){
+            const auto& t=ts[i];
+            if(is(t,"end")){
+                ++i;auto actual=trim(text(arg()));if(actual!=env)throw SourceError(t,"expected end{"+env+"}, got "+actual);
+                if(has_material()||rows.empty())finish_row();closed=true;break;
+            }
+            if(t.cat==Cat::align){++i;finish_cell();continue;}
+            if(is(t,"\\")){
+                ++i;finish_row();spaces();
+                if(i<ts.size()&&ts[i].cat==Cat::other&&ts[i].text=="[")throw SourceError(t,"optional math row spacing is unsupported");
+                continue;
+            }
+            field.push_back(item());
+        }
+        if(!closed)throw SourceError(i?ts[i-1].offset:0,"unterminated math alignment "+env);
+        size_t cols=0;for(auto& r:rows)cols=std::max(cols,r.children.size());
+        std::string align=spec;
+        if(align.empty()){
+            if(env=="cases")align="ll";
+            else if(env=="gather"||env=="gather*"||env=="gathered")align="c";
+            else if(env=="align"||env=="align*"||env=="aligned"||env=="split"){
+                if(cols%2)++cols;for(size_t j=0;j<cols;++j)align+=j%2?'l':'r';
+            }else align.assign(cols,'c');
+        }
+        if(align.empty()||align.size()>64||!std::all_of(align.begin(),align.end(),[](char c){return c=='l'||c=='c'||c=='r';}))throw SourceError(i?ts[i-1].offset:0,"unsupported math column specification");
+        for(auto& row:rows){
+            if(row.children.size()>align.size())throw SourceError(i?ts[i-1].offset:0,"too many math alignment columns");
+            while(row.children.size()<align.size())row.children.push_back(form("group"));
+        }
+        m::SyntaxList children{Syntax::atom(align),Syntax::atom(mode)};
+        for(auto& row:rows)children.push_back(std::move(row));
+        auto table=form("math-table",std::move(children));
+        std::string left,right;
+        if(env=="pmatrix"){left="(";right=")";}else if(env=="bmatrix"){left="[";right="]";}else if(env=="Bmatrix"){left="{";right="}";}
+        else if(env=="vmatrix"){left="|";right="|";}else if(env=="Vmatrix"){left="‖";right="‖";}else if(env=="cases"){left="{";right=".";}
+        if(!left.empty())return form("group",{form("left-fence",{Syntax::atom(left)}),std::move(table),form("right-fence",{Syntax::atom(right)})});
+        return table;
     }
     std::string nonspace_delimiter(){
         spaces();auto t=take();
@@ -223,7 +276,28 @@ struct Reader {
         if(t.cat!=Cat::control&&t.cat!=Cat::active){if(t.cat==Cat::parameter)throw SourceError(t,"parameter marker outside macro");return Syntax::atom(t.text);}
         auto n=t.text;
         if(n=="("||n=="[")return form(n=="("?"math":"displaymath",seq(false,{},n=="("?")":"]"));
-        if(n=="begin"){auto env=trim(text(arg()));auto e=envs.find(env);if(e==envs.end())throw SourceError(t,"unsupported environment "+env);return form(e->second,seq(false,env));}
+        if(n=="begin"){
+            auto env=trim(text(arg()));
+            if(declarations){
+                static const std::set<std::string> grids={"array","matrix","pmatrix","bmatrix","Bmatrix","vmatrix","Vmatrix","cases","aligned","split","gathered"};
+                if(grids.count(env)){
+                    if(!math_depth)throw SourceError(t,"inline math alignment outside math");
+                    auto spec=env=="array"?trim(text(arg())):std::string{};
+                    if(env=="array"&&spec.empty())throw SourceError(t,"array needs a column specification");
+                    return math_grid(env,spec,"inline");
+                }
+                if(env=="align"||env=="align*"||env=="gather"||env=="gather*"){
+                    if(math_depth)throw SourceError(t,"nested display alignment");
+                    return form("displaymath",{math_grid(env,{},env.ends_with("*")?"unnumbered":"numbered")});
+                }
+                if(env=="equation"||env=="equation*"){
+                    if(math_depth)throw SourceError(t,"nested equation");
+                    return form(env=="equation"?"math-equation":"math-equation-star",seq(false,env));
+                }
+            }
+            auto e=envs.find(env);if(e==envs.end())throw SourceError(t,"unsupported environment "+env);
+            return form(e->second,seq(false,env));
+        }
 
         if(n=="qtexhskip"||n=="qtexvskip"||n=="qtexkern"||n=="qtexpenalty")return form(n,{arg()});
         if(n=="qtexdrawing")return form("drawing",{drawing_field(),drawing_field(),drawing_field(),drawing_field()});
@@ -244,6 +318,8 @@ struct Reader {
             return form("math-style",{Syntax::atom(n=="dfrac"?"display":"text"),form("frac",{arg(),arg()})});
         if(math_depth&&(n=="hat"||n=="widehat"||n=="tilde"||n=="widetilde"||n=="vec"||n=="dot"||n=="ddot"||n=="bar"||n=="overline"||n=="underline"))
             return form("math-accent",{Syntax::atom(n),arg()});
+        if(math_depth&&n=="tag")return form("math-tag",{arg()});
+        if(math_depth&&(n=="notag"||n=="nonumber"))return form("math-notag");
         if(n=="mathchoice")return form("math-choice",{arg(),arg(),arg(),arg()});
         if(n=="genfrac")return form("math-genfrac",{arg(),arg(),arg(),arg(),arg(),arg()});
         if(n=="dbinom"||n=="tbinom"){
@@ -359,7 +435,7 @@ f::Contract document_contract(){
     for(auto k:{"text","label","ref","tocentry","break","pagebreak","parbreak","item-marker","drawing"})c[k]={0,0};
     for(auto k:{"qtexhskip","qtexvskip","qtexkern","qtexpenalty"})c[k]={0,0};
     c["hbox"]={1,1};c["vbox"]={1,1};
-    c["math-accent"]={2,2};c["math-genfrac"]={6,6};for(auto name:{"math-infix-choose","math-infix-brack","math-infix-brace"})c[name]={0,0};c["math-space"]={1,1};c["math-style-decl"]={1,1};c["math-style"]={2,2};c["math-choice"]={4,4};c["math-class"]={2,2};c["math-limits"]={1,1};c["math-name"]={1,1};c["math-large"]={1,1};c["frac"]={2,2};c["root"]={2,2};c["left-fence"]={1,1};c["right-fence"]={1,1};c["mathtext"]={1,1};c["over"]={0,0};c["atop"]={0,0};c["href"]={2,2};
+    c["math-table"]={3,258};c["math-row"]={1,64};c["math-equation"]={};c["math-equation-star"]={};c["math-tag"]={1,1};c["math-notag"]={0,0};c["math-accent"]={2,2};c["math-genfrac"]={6,6};for(auto name:{"math-infix-choose","math-infix-brack","math-infix-brace"})c[name]={0,0};c["math-space"]={1,1};c["math-style-decl"]={1,1};c["math-style"]={2,2};c["math-choice"]={4,4};c["math-class"]={2,2};c["math-limits"]={1,1};c["math-name"]={1,1};c["math-large"]={1,1};c["frac"]={2,2};c["root"]={2,2};c["left-fence"]={1,1};c["right-fence"]={1,1};c["mathtext"]={1,1};c["over"]={0,0};c["atop"]={0,0};c["href"]={2,2};
     for(auto k:{"url","sqrt","sup","sub","strong","em","mono","underline"})c[k]={1,1};
     return c;
 }

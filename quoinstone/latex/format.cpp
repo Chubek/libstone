@@ -7,7 +7,7 @@ void install(tex::Engine& e){
     e.enable_format_declarations();
     for(auto [name,node]:std::map<std::string,std::string>{{"textbf","strong"},{"textit","em"},{"emph","em"},{"texttt","mono"},{"underline","underline"},{"section","h1"},{"chapter","h1"},{"subsection","h2"},{"subsubsection","h3"},{"textsuperscript","sup"},{"textsubscript","sub"}})
         e.define_node(name,node,1);
-    for(auto name:{"title","author","date","language","label","ref","url","footnote","cite"})e.define_node(name,name,1);
+    for(auto name:{"title","author","date","language","label","ref","eqref","url","footnote","cite"})e.define_node(name,name,1);
     e.define_node("href","href",2);
     e.define_node("item","item-marker",0);
     e.define_node("maketitle","maketitle",0);

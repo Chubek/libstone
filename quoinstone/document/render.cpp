@@ -66,7 +66,17 @@ std::string html_node(const DocumentNode& n,bool math=false){
     if(k=="ref")return tag("a",xml(n.text)," href=\"#"+xml(n.tags.at("target"))+"\"");
     if(k=="break")return "<br/>";
     if(k=="pagebreak")return "<div class=\"pagebreak\"></div>";
-    if(k=="math"||k=="displaymath")return postscript::math::mathml(math_formula(n));
+    if(k=="math"||k=="displaymath"){
+        std::string anchors;
+        auto visit=[&](auto&& self,const DocumentNode& node)->void{
+            if(auto it=node.tags.find("math-anchors");it!=node.tags.end()){
+                std::istringstream labels(it->second);std::string id;
+                while(labels>>id)anchors+="<span id=\""+xml(id)+"\"></span>";
+            }
+            for(const auto& child:node.children)self(self,child);
+        };
+        visit(visit,n);return anchors+postscript::math::mathml(math_formula(n));
+    }
     if(k=="href"||k=="url"){auto url=plain_text(n.children[0]);auto body=k=="href"?html_node(n.children[1]):xml(url);return safe_url(url)?tag("a",body," href=\""+xml(url)+"\""):body;}
     if(k=="footnote")return tag("span"," ("+children(n,false)+")"," class=\"footnote\"");
     if(k=="cite")return "["+children(n,false)+"]";

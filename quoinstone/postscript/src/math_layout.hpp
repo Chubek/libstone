@@ -226,12 +226,30 @@ public:
                 b.accent_attachment=anchor-left;b.has_attachment=true;b.italic_correction=ic;
             }break;
         }
+        case Kind::numbered:{
+            auto a=at(0,st),tag=atom("("+n.text+")",s,false);double width=a.metrics.width;
+            place(b,std::move(a),0,0);place(b,std::move(tag),width+s*2,0);break;
+        }
         case Kind::table:{
-            size_t cols=n.text.size();std::vector<double> widths(cols),as,ds;std::vector<std::vector<Box>> cells;
-            for(auto& row:n.children){std::vector<Box> line;double a=0,d=0;for(size_t j=0;j<cols;++j){auto c=make(row.children[j],{Style::text,false});widths[j]=std::max(widths[j],c.metrics.width);a=std::max(a,c.metrics.ascent);d=std::max(d,c.metrics.descent);line.push_back(std::move(c));}as.push_back(a);ds.push_back(d);cells.push_back(std::move(line));}
+            size_t cols=n.text.size();std::vector<double> widths(cols),as,ds;std::vector<std::vector<Box>> cells;std::vector<Box> tags;double tag_width=0;
+            bool numbered=std::any_of(n.children.begin(),n.children.end(),[](auto& row){return !row.text.empty();});
+            for(auto& row:n.children){
+                std::vector<Box> line;double a=0,d=0;
+                for(size_t j=0;j<cols;++j){
+                    auto c=make(row.children[j],{Style::text,false});
+                    widths[j]=std::max(widths[j],c.metrics.width);a=std::max(a,c.metrics.ascent);d=std::max(d,c.metrics.descent);line.push_back(std::move(c));
+                }
+                Box tag;if(!row.text.empty()){tag=atom("("+row.text+")",base,false);tag_width=std::max(tag_width,tag.metrics.width);a=std::max(a,tag.metrics.ascent);d=std::max(d,tag.metrics.descent);}tags.push_back(std::move(tag));
+                as.push_back(a);ds.push_back(d);cells.push_back(std::move(line));
+            }
             double total=0;for(size_t j=0;j<as.size();++j)total+=as[j]+ds[j]+(j?s*.3:0);
             double top=v(1,st)+total/2;
-            for(size_t i=0;i<cells.size();++i){double y=top-as[i],x=0;for(size_t j=0;j<cols;++j){auto& c=cells[i][j];double off=n.text[j]=='l'?0:n.text[j]=='r'?widths[j]-c.metrics.width:(widths[j]-c.metrics.width)/2;place(b,std::move(c),x+off,y);x+=widths[j]+s*.8;}top=y-ds[i]-s*.3;}
+            for(size_t i=0;i<cells.size();++i){
+                double y=top-as[i],x=0;
+                for(size_t j=0;j<cols;++j){auto& c=cells[i][j];double off=n.text[j]=='l'?0:n.text[j]=='r'?widths[j]-c.metrics.width:(widths[j]-c.metrics.width)/2;place(b,std::move(c),x+off,y);x+=widths[j]+(j+1<cols?s*.8:0);}
+                if(numbered){double off=tag_width-tags[i].metrics.width;place(b,std::move(tags[i]),x+s*2+off,y);}
+                top=y-ds[i]-s*.3;
+            }
             break;
         }
         case Kind::table_row:throw std::runtime_error("orphan math table row");

@@ -47,6 +47,18 @@ q::Node node(const DocumentNode& n,size_t depth){
     if(n.kind=="group")return row(n.children,depth+1);
     if(n.kind=="text"){if(!n.children.empty())throw std::runtime_error("math text has children");std::vector<q::Node> a;chars(a,n.text);return a.size()==1?std::move(a[0]):make(q::Kind::row,std::move(a));}
     if(n.kind=="mathtext"){if(n.children.size()!=1)throw std::runtime_error("math text requires one argument");auto value=atom(q::Kind::text,plain_text(n));q::validate(value);return value;}
+    if(n.kind=="math-table"){
+        if(n.children.size()<3)fail(n,"empty math table");
+        std::vector<q::Node> rows;
+        for(size_t i=2;i<n.children.size();++i){
+            const auto& r=n.children[i];if(r.kind!="math-row")fail(r,"invalid math row");
+            std::vector<q::Node> cells;for(auto& c:r.children)cells.push_back(node(c,depth+1));
+            auto number=r.tags.find("equation-number");
+            rows.push_back({q::Kind::table_row,number==r.tags.end()?std::string{}:number->second,std::move(cells)});
+        }
+        return {q::Kind::table,plain_text(n.children[0]),std::move(rows)};
+    }
+    if(n.kind=="ref"){auto value=atom(q::Kind::text,n.text);q::validate(value);return value;}
     if(n.kind=="math-space"){if(n.children.size()!=1)fail(n,"invalid math spacing");return atom(q::Kind::space,plain_text(n.children[0]));}
     if(n.kind=="math-genfrac"){
         if(n.children.size()!=6)fail(n,"genfrac requires six arguments");
@@ -147,6 +159,6 @@ q::Node row(const std::vector<DocumentNode>& children,size_t level){
     return make(q::Kind::row,std::move(out));
 }
 }
-q::Formula math_formula(const DocumentNode& n){try{if(n.kind!="math"&&n.kind!="displaymath")throw std::runtime_error("math formula node expected");check_tree(n);q::Formula f{row(n.children),n.kind=="displaymath"};q::validate(f.root);return f;}catch(const LocatedMathError&){throw;}catch(const std::runtime_error& e){fail(n,e.what());}}
+q::Formula math_formula(const DocumentNode& n){try{if(n.kind!="math"&&n.kind!="displaymath")throw std::runtime_error("math formula node expected");check_tree(n);q::Formula f{row(n.children),n.kind=="displaymath"};if(auto tag=n.tags.find("equation-number");tag!=n.tags.end())f.root={q::Kind::numbered,tag->second,{std::move(f.root)}};q::validate(f.root);return f;}catch(const LocatedMathError&){throw;}catch(const std::runtime_error& e){fail(n,e.what());}}
 std::vector<q::Formula> math_formulas(const DocumentNode& root){std::vector<q::Formula> out;std::vector<const DocumentNode*> pending{&root};size_t count=0;while(!pending.empty()){auto n=pending.back();pending.pop_back();if(++count>65536)fail(*n,"document math traversal limit");if(n->kind=="math"||n->kind=="displaymath"){if(out.size()>=4096)fail(*n,"math formula count limit");out.push_back(math_formula(*n));}else {if(n->kind=="left-fence"||n->kind=="right-fence"||n->kind=="over"||n->kind=="atop"||n->kind=="mathtext"||n->kind=="root"||n->kind.starts_with("math-"))fail(*n,"math-only command outside math");for(auto i=n->children.rbegin();i!=n->children.rend();++i)pending.push_back(&*i);}}return out;}
 }

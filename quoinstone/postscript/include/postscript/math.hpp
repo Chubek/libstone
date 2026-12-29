@@ -10,7 +10,7 @@ namespace quoinstone::postscript::math {
 // The first thirteen discriminants are the immutable QuoinMath/1 wire values.
 enum class Kind { row, identifier, number, oper, text, fraction, stack, radical,
     sub, sup, subsup, root, fenced,
-    style, atom_class, large_operator, limits, space, choice, accent, table, table_row, style_switch, rule_fraction };
+    style, atom_class, large_operator, limits, space, choice, accent, table, table_row, style_switch, rule_fraction, numbered };
 enum class Style { display, text, script, scriptscript };
 enum class AtomClass { ord, op, bin, rel, open, close, punct, inner };
 struct MathStyle {
