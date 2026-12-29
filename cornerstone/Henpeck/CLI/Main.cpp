@@ -1,5 +1,6 @@
 #include "Frontend/Frontend.hpp"
 #include "Synthesis.hpp"
+#include "Normalize.hpp"
 #include "Algorithms/Tactics.hpp"
 #include "Frontend/Dependent.hpp"
 #include "Frontend/Language.hpp"
@@ -50,6 +51,7 @@ void help(){
                  "henpeck dependent [--out NEW-DIRECTORY] FILE.hdt\n"
                  "henpeck dtt PROOF.fsd|PROOF.fhi\n"
                  "henpeck witness PROOF.fsd|PROOF.fhi\n"
+                 "henpeck normalize --out NEW-DIRECTORY SOURCE [ARGUMENT-ARTIFACT...]\n"
                  "henpeck generate --out NEW-DIRECTORY FILE.hlang\n"
                  "henpeck eval FILE.hlang EXPRESSION\n"
                  "henpeck canonicalize FILE.hlang EXPRESSION\n"
@@ -77,7 +79,7 @@ int main(int argc,char** argv){
                 std::string n=argv[++i];lp::require(!n.empty()&&n.size()<=2&&n.find_first_not_of("0123456789")==std::string::npos,"invalid synthesis height");
                 synthesis_height=std::stoul(n);lp::require(synthesis_height>0&&synthesis_height<=32,"invalid synthesis height");
             }
-            else if(arg=="--out"&&(command=="check"||command=="dependent"||command=="generate"||command=="tex"||command=="dtt-tex"||command=="synth")&&i+1<argc)output=argv[++i];
+            else if(arg=="--out"&&(command=="check"||command=="dependent"||command=="generate"||command=="tex"||command=="dtt-tex"||command=="synth"||command=="normalize")&&i+1<argc)output=argv[++i];
             else if(command=="check"&&(arg=="--native-plugin"||arg=="--ccamr"||arg=="--xtl"||arg=="--chicken-plan")&&i+2<argc){
                 std::string n=argv[++i],path=argv[++i];extensions.push_back({arg,std::move(n),std::move(path),{}, {}});
             }
@@ -99,6 +101,7 @@ int main(int argc,char** argv){
             std::cout<<"Portfolio tactic: algorithm_solve\n";
             return 0;
         }
+        if(command=="normalize"&&!files.empty()&&!output.empty())return henpeck::cli::normalize(files,output);
         if(command=="synth"&&files.size()==1)return henpeck::cli::synth(files[0],output,synthesis_height);
         if(command=="check"){
             if(files.empty())throw std::runtime_error("no source modules");

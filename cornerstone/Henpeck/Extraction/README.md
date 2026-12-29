@@ -27,3 +27,22 @@ to arbitrary target languages must have separate translation evidence.
 The computation verify overloads take the original checked function, input
 and output object and compare the replayed identity claim with the exact
 application and numeral. For FHI1 they also require the original signature.
+
+## General checked normalization and application
+
+`Normalize.hpp` accepts a checked FSD1/FHI1 term and a sequence of typed
+dependent arguments, infers the resulting application type, normalizes it
+and the value, then checks the normal form and its identity with the original
+application. `NormalForm` carries a value artifact and a separate equality
+artifact. `verify_normal_form` replays both against the exact source,
+arguments, inferred normalized result type and FHI1 signature. It applies
+to checked constructor values, dependent products/sums and functions, not
+just Nat-to-Nat computations.
+
+    henpeck normalize --out normalized function.fsd argument.fsd
+    henpeck dtt normalized/value.fsd
+    henpeck dtt normalized/identity.fsd
+
+FHI1 arguments must use the exact same signature as the source. This remains
+proof-carrying normalization, not native compilation or arbitrary extraction
+of classical existence proofs.
