@@ -1,5 +1,7 @@
 # Henpeck
 
+Local reproducible projects and stdio LSP: [Tools/README.md](Tools/README.md).
+
 Henpeck is Libstone's programmable proof assistant, logical engine and
 proof-directed language-tool generator. Version 0.1 runs on the shared
 Firestone LibProof foundations; it is not a verified implementation of a full

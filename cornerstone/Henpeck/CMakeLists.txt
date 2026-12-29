@@ -117,6 +117,9 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/Plugins/tests/artifacts.py" "${HENPECK_GENERATED}" "${LIBSTONE_DIR}")
       set_tests_properties(henpeck.generated_artifacts PROPERTIES FIXTURES_REQUIRED henpeck_artifacts)
     endif()
+    add_test(NAME henpeck.tooling COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/Tests/tooling.py"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Tools/henpeck_tool.py" "$<TARGET_FILE:henpeck>")
+    set_tests_properties(henpeck.tooling PROPERTIES TIMEOUT 90)
     add_test(NAME henpeck.cli COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/Tests/cli.py"
       "$<TARGET_FILE:henpeck>" "${CMAKE_CURRENT_SOURCE_DIR}")
     if(UNIX AND HENPECK_CHICKENML_PARSER)
@@ -145,6 +148,7 @@ endforeach()
 install(DIRECTORY "${LIBSTONE_DIR}/firestone/libproof/" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/firestone/libproof"
   FILES_MATCHING PATTERN "*.hpp" PATTERN tools EXCLUDE)
 install(FILES "${LIBSTONE_DIR}/firestone/libbignum/BigInt.hpp" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/firestone/libbignum")
+install(PROGRAMS Tools/henpeck_tool.py DESTINATION "${CMAKE_INSTALL_BINDIR}" RENAME henpeck-tool)
 install(PROGRAMS ChickenML/chickenml.py DESTINATION "${CMAKE_INSTALL_DATADIR}/henpeck/ChickenML")
 install(DIRECTORY ChickenML/examples DESTINATION "${CMAKE_INSTALL_DATADIR}/henpeck/ChickenML"
   FILES_MATCHING PATTERN "*.sml")

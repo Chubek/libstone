@@ -49,7 +49,7 @@ miniature; the native and integration suites are registered through CTest.
 | Typed grammar aliases and exact-height CEGIS enumeration | IMPLEMENTED | `henpeck.algorithm.synthesis` |
 | Symbolic bounded paths and per-loop cutoff obligation replay | IMPLEMENTED | `henpeck.algorithm.symbolicexecution` |
 | Standard ML language coverage | PARTIAL | Executable ChickenML subset |
-| Workbook package locking and LSP integration | NOT IMPLEMENTED | Standalone CMake build and install are available |
+| Local project locking and versioned LSP diagnostics | IMPLEMENTED | `henpeck.tooling`, exact SHA-256 locks and native checker snapshots |
 
 To reproduce the integrated tests from a clean build directory, use Python
 3.10+, Tree-sitter 0.25 or newer available through pkg-config, and Perl for
