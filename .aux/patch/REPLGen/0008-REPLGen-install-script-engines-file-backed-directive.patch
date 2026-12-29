@@ -1,0 +1,283 @@
+From bbd26bfc7e6ff4815dae158c1f05b247f7b4a78c Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 23:05:32 +0200
+Subject: [PATCH 08/14] REPLGen: install script engines, file-backed directives
+ and runnable examples
+
+---
+ .../Amalgam8/REPLGen/examples/LuaShell.am8    |  4 ++++
+ .../Amalgam8/REPLGen/examples/TclShell.am8    |  4 ++++
+ .../Amalgam8/REPLGen/examples/echo.lua        |  1 +
+ .../Amalgam8/REPLGen/examples/echo.xtl        |  1 +
+ .../Amalgam8/REPLGen/examples/native_echo.c   |  7 ++++++
+ .../REPLGen/examples/replgen_examples.hpp     | 22 +++++++++++++++++++
+ .../REPLGen/include/replgen/ccamr.hpp         |  2 ++
+ .../REPLGen/include/replgen/replgen.hpp       | 14 +++++++++++-
+ .../Amalgam8/REPLGen/include/replgen/sdk.hpp  | 18 ++++++++++++++-
+ .../REPLGen/include/replgen/terminal.hpp      | 12 +++++-----
+ .../Amalgam8/REPLGen/include/replgen/xtl.hpp  |  2 ++
+ headstone/CCAMR/include/ccamr/vm.hpp          | 13 +++++++----
+ 12 files changed, 89 insertions(+), 11 deletions(-)
+ create mode 100644 cornerstone/Amalgam8/REPLGen/examples/LuaShell.am8
+ create mode 100644 cornerstone/Amalgam8/REPLGen/examples/TclShell.am8
+ create mode 100644 cornerstone/Amalgam8/REPLGen/examples/echo.lua
+ create mode 100644 cornerstone/Amalgam8/REPLGen/examples/echo.xtl
+ create mode 100644 cornerstone/Amalgam8/REPLGen/examples/native_echo.c
+ create mode 100644 cornerstone/Amalgam8/REPLGen/examples/replgen_examples.hpp
+
+diff --git a/cornerstone/Amalgam8/REPLGen/examples/LuaShell.am8 b/cornerstone/Amalgam8/REPLGen/examples/LuaShell.am8
+new file mode 100644
+index 00000000..a8a2b4ad
+--- /dev/null
++++ b/cornerstone/Amalgam8/REPLGen/examples/LuaShell.am8
+@@ -0,0 +1,4 @@
++(library LuaShell
++  (native replgen)
++  (replgen LuaConsole "replgen_examples.hpp" replgen::make_lua "lua> " "... " examples::configure)
++  (cli "return LuaConsole::run(argc, argv);"))
+diff --git a/cornerstone/Amalgam8/REPLGen/examples/TclShell.am8 b/cornerstone/Amalgam8/REPLGen/examples/TclShell.am8
+new file mode 100644
+index 00000000..ab34c5a2
+--- /dev/null
++++ b/cornerstone/Amalgam8/REPLGen/examples/TclShell.am8
+@@ -0,0 +1,4 @@
++(library TclShell
++  (native replgen)
++  (replgen TclConsole "replgen_examples.hpp" replgen::make_tcl "tcl> " "... " examples::configure)
++  (cli "return TclConsole::run(argc, argv);"))
+diff --git a/cornerstone/Amalgam8/REPLGen/examples/echo.lua b/cornerstone/Amalgam8/REPLGen/examples/echo.lua
+new file mode 100644
+index 00000000..38f8d725
+--- /dev/null
++++ b/cornerstone/Amalgam8/REPLGen/examples/echo.lua
+@@ -0,0 +1 @@
++return "Lua: " .. repl_args
+diff --git a/cornerstone/Amalgam8/REPLGen/examples/echo.xtl b/cornerstone/Amalgam8/REPLGen/examples/echo.xtl
+new file mode 100644
+index 00000000..625874e0
+--- /dev/null
++++ b/cornerstone/Amalgam8/REPLGen/examples/echo.xtl
+@@ -0,0 +1 @@
++return "Tcl: $repl_args"
+diff --git a/cornerstone/Amalgam8/REPLGen/examples/native_echo.c b/cornerstone/Amalgam8/REPLGen/examples/native_echo.c
+new file mode 100644
+index 00000000..842cfe94
+--- /dev/null
++++ b/cornerstone/Amalgam8/REPLGen/examples/native_echo.c
+@@ -0,0 +1,7 @@
++#include <replgen/plugin.h>
++static int echo(void* user,const char* args,size_t n,replgen_write_v1 write,void* context){
++    (void)user;write(context,args,n);return 0;
++}
++static const replgen_binding_v1 bindings[]={{"nativeecho",echo}};
++static const replgen_plugin_v1 descriptor={REPLGEN_PLUGIN_ABI,sizeof(replgen_plugin_v1),"echo",0,bindings,1,0};
++const replgen_plugin_v1* replgen_register_v1(void){return &descriptor;}
+diff --git a/cornerstone/Amalgam8/REPLGen/examples/replgen_examples.hpp b/cornerstone/Amalgam8/REPLGen/examples/replgen_examples.hpp
+new file mode 100644
+index 00000000..1e706acf
+--- /dev/null
++++ b/cornerstone/Amalgam8/REPLGen/examples/replgen_examples.hpp
+@@ -0,0 +1,22 @@
++#pragma once
++#include <replgen/ccamr.hpp>
++#ifdef REPLGEN_WITH_XTL
++#include <replgen/xtl.hpp>
++#endif
++namespace examples {
++inline void configure(replgen::Registry& r){
++    replgen::register_ccamr_scripts(r);
++    replgen::lua_directive(r,"luaecho","return repl_args");
++#ifdef REPLGEN_WITH_XTL
++    replgen::register_xtl_scripts(r);
++    replgen::xtl_directive(r,"tclecho","set repl_args");
++#endif
++    replgen::install(r,{replgen::sdk_version,"example",[](replgen::Registry& registry){
++        registry.directive("upper",[](replgen::DirectiveContext&,std::string_view s){
++            std::string out(s);
++            for(char& c:out)if(c>='a'&&c<='z')c=static_cast<char>(c-'a'+'A');
++            return replgen::Result{true,out};
++        });
++    }});
++}
++}
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp
+index f218832b..f546e9f8 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp
+@@ -119,4 +119,6 @@ inline void lua_directive(Registry& r,std::string name,std::string script){
+         return lua_detail::result(engine.eval(script));
+     });
+ }
++inline void register_ccamr_scripts(Registry& registry){registry.script_engine("ccamr",lua_directive);}
++
+ }
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp
+index 457ed3b0..7f3ef972 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp
+@@ -20,12 +20,15 @@ inline int run(int argc,char** argv,Factory make,Settings settings={},std::strin
+     std::optional<std::string> eval;
+     std::filesystem::path db;
+     std::vector<std::filesystem::path> plugins;
++    struct Script { std::string engine,name;std::filesystem::path file; };
++    std::vector<Script> scripts;
+     for(int i=1;i<argc;++i){
+         std::string_view arg=argv[i];
+-        if(arg=="--help"||arg=="-h"){std::cout<<name<<" [--plain] [--eval SOURCE|--check SOURCE] [--history-db PATH|--no-history] [--plugin FILE]\n";return 0;}
++        if(arg=="--help"||arg=="-h"){std::cout<<name<<" [--plain] [--eval SOURCE|--check SOURCE] [--history-db PATH|--no-history] [--plugin FILE] [--directive ENGINE NAME FILE]\n";return 0;}
+         if(arg=="--version"){std::cout<<name<<" (REPLGen SDK "<<sdk_version<<")\n";return 0;}
+         if(arg=="--plain")plain=true;
+         else if(arg=="--no-history")private_mode=true;
++        else if(arg=="--directive"){if(i+3>=argc){std::cerr<<"expected engine, directive name and file\n";return 2;}scripts.push_back({argv[i+1],argv[i+2],argv[i+3]});i+=3;}
+         else if(arg=="--plugin"){if(++i==argc){std::cerr<<"missing plugin path\n";return 2;}plugins.emplace_back(argv[i]);}
+         else if(arg=="--eval"||arg=="--check"){
+             if(eval||i+1==argc){std::cerr<<"expected one source argument\n";return 2;}check=arg=="--check";eval=argv[++i];
+@@ -35,6 +38,7 @@ inline int run(int argc,char** argv,Factory make,Settings settings={},std::strin
+     if(private_mode&&explicit_db){std::cerr<<"conflicting history options\n";return 2;}
+     try{
+         if(eval){
++            if(!plugins.empty()||!scripts.empty())throw std::runtime_error("--eval/--check do not load directives");
+             if(eval->size()>max_input)throw std::runtime_error("input size limit");
+             auto lang=make();if(!lang)throw std::runtime_error("missing language");
+             auto a=checked_analysis(*lang,*eval);
+@@ -58,6 +62,14 @@ inline int run(int argc,char** argv,Factory make,Settings settings={},std::strin
+         if(private_mode){work->settings.history=false;work->settings.suggestions=false;}
+         if(configure)configure(work->registry);
+         for(auto& path:plugins)load_native(work->registry,path);
++        for(auto& script:scripts){
++            std::ifstream in(script.file,std::ios::binary);
++            if(!in)throw std::runtime_error("cannot read directive file");
++            std::string source(max_input+1,'\0');in.read(source.data(),static_cast<std::streamsize>(source.size()));
++            source.resize(static_cast<std::size_t>(in.gcount()));
++            if(source.size()>max_input||in.bad())throw std::runtime_error("directive file exceeds limit or read failed");
++            work->registry.script(script.engine,std::move(script.name),std::move(source));
++        }
+         if(plain){
+             auto& w=*work;
+             for(std::string line;;){
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp
+index e574e8aa..177a0423 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp
+@@ -71,10 +71,13 @@ struct DirectiveContext {
+     const std::atomic_bool& cancelled;
+ };
+ using Directive = std::function<Result(DirectiveContext&,std::string_view)>;
++class Registry;
++using ScriptLoader = std::function<void(Registry&,std::string,std::string)>;
+ using Completion = std::function<std::vector<Candidate>(std::string_view,std::size_t)>;
+ class Registry {
+     std::map<std::string, Directive, std::less<>> directives_;
+     std::vector<Completion> completions_;
++    std::map<std::string,ScriptLoader,std::less<>> script_loaders_;
+ public:
+     void directive(std::string name, Directive handler) {
+         static constexpr std::string_view reserved[]={"help","tab","close","split","next","clear","find","follow","history","forget","config","inspect","quit"};
+@@ -84,6 +87,18 @@ public:
+             !directives_.emplace(std::move(name),std::move(handler)).second)
+             throw std::invalid_argument("invalid or duplicate directive");
+     }
++    void script_engine(std::string name,ScriptLoader loader) {
++        if(name.empty()||!loader||!script_loaders_.emplace(std::move(name),std::move(loader)).second)
++            throw std::invalid_argument("invalid or duplicate script engine");
++    }
++    void script(std::string_view engine,std::string name,std::string source) {
++        auto at=script_loaders_.find(engine);
++        if(at==script_loaders_.end())throw std::invalid_argument("script engine not installed: "+std::string(engine));
++        if(source.size()>max_input)throw std::invalid_argument("directive source exceeds limit");
++        auto copy=*this;
++        at->second(copy,std::move(name),std::move(source));
++        *this=std::move(copy);
++    }
+     void completer(Completion handler) {
+         if (!handler) throw std::invalid_argument("empty completion provider");
+         completions_.push_back(std::move(handler));
+@@ -135,7 +150,8 @@ inline Analysis checked_analysis(Language& lang,std::string_view s) {
+     return a;
+ }
+ inline std::optional<Pair> matching_pair(const Analysis& a,std::size_t at) {
+-    for(auto p:a.pairs) if(p.open.contains(at)||p.close.contains(at)||p.open.end==at||p.close.end==at) return p;
++    for(auto p:a.pairs) if(p.open.contains(at)||p.close.contains(at)) return p;
++    for(auto p:a.pairs) if(p.open.end==at||p.close.end==at) return p;
+     return {};
+ }
+ inline std::vector<Node> ancestors(const Analysis& a,Range r) {
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/terminal.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/terminal.hpp
+index b32e2cf2..8ba41f32 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/terminal.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/terminal.hpp
+@@ -101,7 +101,7 @@ class Terminal : public ui::Widget {
+                     style.attributes|=static_cast<std::uint32_t>(ttytk::CellAttribute::Inverse);
+                 if(cell.x<r.width)c.text(r.x+cell.x,y,ui::fit_text(cell.value,r.width-cell.x),style);
+             }
+-            if(active&&first+i==cursor_row&&e.caret==e.text.size())c.text(r.x+cursor_x,y," ",inverse());
++            if(active&&first+i==cursor_row&&(e.caret==e.text.size()||e.text[e.caret]=='\n'))c.text(r.x+cursor_x,y," ",inverse());
+         }
+         if(active&&completion_open_){
+             auto start=choice_>=static_cast<std::size_t>(extras)?choice_-static_cast<std::size_t>(extras)+1:0;
+@@ -135,7 +135,9 @@ public:
+         // Keep the selected tab visible even if the whole strip cannot fit.
+         int x=r.x;
+         std::size_t start=0;
+-        if(work_.tabs.size()>static_cast<std::size_t>(std::max(1,r.width/7)))start=work_.focused;
++        int needed=0;
++        for(std::size_t i=0;i<=work_.focused;++i)needed+=std::min(22,ui::cell_width(" "+std::to_string(i+1)+":"+cleaned(work_.tabs[i].name)+" "));
++        if(needed>r.width)start=work_.focused;
+         for(std::size_t i=start;i<work_.tabs.size()&&x<r.x+r.width;++i){
+             auto title=" "+std::to_string(i+1)+":"+cleaned(work_.tabs[i].name)+" ";
+             auto label=ui::fit_text(title,std::min(22,r.x+r.width-x));
+@@ -193,9 +195,9 @@ public:
+             else if(cp==27){if(work_.settings.vi)s.vi_normal=true;e.selection.reset();}
+             else if(cp==3){s.cancelled=true;e.clear();}
+             else if(cp==4&&e.text.empty())work_.quit=true;
+-            else if(cp==2&&ctrl)e.expand(work_.analyze(s));
+-            else if(cp==11&&ctrl)e.delete_block(work_.analyze(s));
+-            else if(cp==10&&ctrl)e.duplicate_block(work_.analyze(s));
++            else if(cp==2)e.expand(work_.analyze(s));
++            else if(cp==11)e.delete_block(work_.analyze(s));
++            else if((cp==10&&ctrl)||cp==57371)e.duplicate_block(work_.analyze(s));
+             else if(cp==26)e.undo(key->modifiers&1);
+             else if(cp==13||cp==10){if(alt)e.insert("\n");else work_.submit(s);}
+             else if(cp==57350)e.move(e.prev());
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/xtl.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/xtl.hpp
+index 167677ae..92610864 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/xtl.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/xtl.hpp
+@@ -101,4 +101,6 @@ inline void xtl_directive(Registry& r,std::string name,std::string script){
+         return tcl_detail::eval(interp.p,script,{ctx.write,ctx.cancelled});
+     });
+ }
++inline void register_xtl_scripts(Registry& registry){registry.script_engine("xtl",xtl_directive);}
++
+ }
+diff --git a/headstone/CCAMR/include/ccamr/vm.hpp b/headstone/CCAMR/include/ccamr/vm.hpp
+index 9ac49379..dc5fa665 100644
+--- a/headstone/CCAMR/include/ccamr/vm.hpp
++++ b/headstone/CCAMR/include/ccamr/vm.hpp
+@@ -295,6 +295,12 @@ public:
+     const GcHeap& heap() const noexcept { return heap_; }
+     GcHeap& heap() noexcept { return heap_; }
+     const State* state() const noexcept { return state_; }
++    void reset_main_budget() {
++        if (!frames_.empty() || active_coroutine_ != nullptr)
++            raise(ErrorKind::invalid_argument, Span{}, "fresh budget requires an idle retained machine");
++        main_instructions_ = 0;
++        main_coroutine_.instructions = 0;
++    }
+     std::size_t instruction_count() const noexcept { return instructions_; }
+     std::size_t max_frames() const noexcept { return max_frames_; }
+ 
+@@ -689,10 +695,9 @@ public:
+     /// for each explicitly submitted command. Suspended coroutine budgets
+     /// remain unchanged, and the total diagnostic instruction count is retained.
+     Value call_fresh_budget(std::span<const Value> args) const {
+-        if (!machine_ || !machine_->frames_.empty() || machine_->active_coroutine_ != nullptr)
+-            raise(ErrorKind::invalid_argument, Span{}, "fresh budget requires an idle retained machine");
+-        machine_->main_instructions_ = 0;
+-        machine_->main_coroutine_.instructions = 0;
++        if (!machine_)
++            raise(ErrorKind::invalid_argument, Span{}, "fresh budget requires a retained machine");
++        machine_->reset_main_budget();
+         return call(args);
+     }
+     Value call(std::initializer_list<Value> args) const {

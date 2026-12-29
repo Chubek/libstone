@@ -1,0 +1,270 @@
+From a36ef4f02ab45fef583b99fa29f4fcc0c30dc8a4 Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 23:04:51 +0200
+Subject: [PATCH 07/14] REPLGen: persistent CCAMR VM, versioned native plugin
+ ABI and explicit loader
+
+---
+ .../REPLGen/include/replgen/ccamr.hpp         | 16 +++++-
+ .../REPLGen/include/replgen/native.hpp        | 51 +++++++++++++++++++
+ .../Amalgam8/REPLGen/include/replgen/plugin.h | 32 ++++++++++++
+ .../REPLGen/include/replgen/replgen.hpp       |  6 ++-
+ .../Amalgam8/REPLGen/include/replgen/sdk.hpp  |  7 ++-
+ .../Amalgam8/REPLGen/include/replgen/xtl.hpp  | 10 ++--
+ headstone/CCAMR/include/ccamr/vm.hpp          | 10 ++++
+ 7 files changed, 123 insertions(+), 9 deletions(-)
+ create mode 100644 cornerstone/Amalgam8/REPLGen/include/replgen/native.hpp
+ create mode 100644 cornerstone/Amalgam8/REPLGen/include/replgen/plugin.h
+
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp
+index 5a1f0ed7..f218832b 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp
+@@ -1,6 +1,7 @@
+ #pragma once
+ #include "sdk.hpp"
+ #include <ccamr/embed.hpp>
++#include <ccamr/vm.hpp>
+ #include <ccamr/parser.hpp>
+ #include <set>
+ #include <cctype>
+@@ -75,14 +76,25 @@ inline Range word(std::string_view s,std::size_t p){
+ }
+ class LuaLanguage final:public Language {
+     ccamr::Engine engine_;
++    ccamr::ExecResult session_;
+     std::set<std::string,std::less<>> names_;
+     std::string last_;
+ public:
+-    LuaLanguage(){if(!engine_.is_open()||!engine_.register_function("__ccamr.host.write",lua_detail::write))throw std::runtime_error("cannot initialize CCAMR");}
++    LuaLanguage(){if(!engine_.is_open()||!engine_.register_function("__ccamr.host.write",lua_detail::write))throw std::runtime_error("cannot initialize CCAMR");
++        session_=ccamr::run_retained(*engine_.state(),
++          "local compile,raise=load,error; return function(source) local f,e=compile(source,'=repl','t'); if not f then raise(e) end; return f() end");
++    }
+     Analysis analyze(std::string_view s) override{return lua_detail::analyze(s);}
+     Result evaluate(std::string_view s,const Execution& ctx) override{
+         if(ctx.cancelled)return {false,"Cancelled"};
+-        lua_detail::Scope scope(ctx);auto result=lua_detail::result(engine_.eval(s));
++        lua_detail::Scope scope(ctx);
++        Result result;
++        try {
++            ccamr::Value arg{std::string(s)};
++            auto value=session_.call_fresh_budget(std::span<const ccamr::Value>(&arg,1));
++            if(!value.is_nil()&&!ccamr::value_tostring(value,result.text))result.text=value.type();
++            result.ok=true;
++        }catch(const std::exception& e){result={false,e.what()};}
+         if(result.ok){last_=result.text;try{for(auto& t:ccamr::lex(s))if(t.kind==ccamr::TokenKind::name&&names_.size()<4096)names_.insert(t.text);}catch(...){}}
+         return result;
+     }
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/native.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/native.hpp
+new file mode 100644
+index 00000000..0de5c405
+--- /dev/null
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/native.hpp
+@@ -0,0 +1,51 @@
++#pragma once
++#include "sdk.hpp"
++#include "plugin.h"
++#include <dlfcn.h>
++#include <filesystem>
++namespace replgen {
++namespace native_detail {
++struct Module {
++    void* handle{};
++    const replgen_plugin_v1* descriptor{};
++    ~Module(){
++        if(descriptor&&descriptor->release)descriptor->release(descriptor->userdata);
++        if(handle)::dlclose(handle);
++    }
++};
++struct Output {
++    std::string text;
++    static void write(void* ctx,const char* data,std::size_t n) noexcept {
++        try{
++            auto& out=static_cast<Output*>(ctx)->text;
++            if(data&&n)out.append(data,std::min(n,max_output-out.size()));
++        }catch(...){}
++    }
++};
++}
++// Explicit trusted native load; no implicit search paths, no sandbox.
++inline void load_native(Registry& registry,const std::filesystem::path& path) {
++    auto owner=std::make_shared<native_detail::Module>();
++    auto canonical=std::filesystem::canonical(path);
++    owner->handle=::dlopen(canonical.c_str(),RTLD_NOW|RTLD_LOCAL);
++    if(!owner->handle){auto* error=::dlerror();throw std::runtime_error(error?error:"dlopen failed");}
++    auto entry=reinterpret_cast<replgen_entry_v1>(::dlsym(owner->handle,"replgen_register_v1"));
++    if(!entry)throw std::runtime_error("missing replgen_register_v1");
++    auto* p=entry();
++    if(!p||p->abi!=REPLGEN_PLUGIN_ABI||p->size<sizeof(replgen_plugin_v1)||!p->name||
++        p->count>128||(p->count&&!p->directives))throw std::runtime_error("invalid plugin ABI");
++    owner->descriptor=p;
++    auto copy=registry;
++    for(std::size_t i=0;i<p->count;++i){
++        auto binding=p->directives[i];
++        if(!binding.name||!binding.run)throw std::runtime_error("invalid native directive");
++        copy.directive(binding.name,[owner,binding](DirectiveContext& ctx,std::string_view args){
++            if(ctx.cancelled)return Result{false,"Cancelled"};
++            native_detail::Output out;
++            auto rc=binding.run(owner->descriptor->userdata,args.data(),args.size(),native_detail::Output::write,&out);
++            return Result{rc==0,std::move(out.text)};
++        });
++    }
++    registry=std::move(copy);
++}
++}
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/plugin.h b/cornerstone/Amalgam8/REPLGen/include/replgen/plugin.h
+new file mode 100644
+index 00000000..94eb1f82
+--- /dev/null
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/plugin.h
+@@ -0,0 +1,32 @@
++#ifndef REPLGEN_PLUGIN_H
++#define REPLGEN_PLUGIN_H
++#include <stddef.h>
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++#define REPLGEN_PLUGIN_ABI 1u
++/* All bytes are length-delimited. Calls are synchronous. Plugin may not retain
++   arguments, sink, context or result pointers. No exceptions cross this ABI. */
++typedef void (*replgen_write_v1)(void*,const char*,size_t);
++typedef int (*replgen_directive_v1)(void* plugin, const char* args,size_t length,
++                                 replgen_write_v1 write,void* context);
++typedef struct {
++    const char* name;
++    replgen_directive_v1 run;
++} replgen_binding_v1;
++typedef struct {
++    uint32_t abi;
++    size_t size;
++    const char* name;
++    void* userdata;
++    const replgen_binding_v1* directives;
++    size_t count;
++    void (*release)(void*);
++} replgen_plugin_v1;
++/* Returned descriptor and bindings must live until release/unload. */
++typedef const replgen_plugin_v1* (*replgen_entry_v1)(void);
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp
+index 433a330b..457ed3b0 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include "terminal.hpp"
++#include "native.hpp"
+ #include <fstream>
+ namespace replgen {
+ inline std::filesystem::path state_path(std::string_view name) {
+@@ -18,12 +19,14 @@ inline int run(int argc,char** argv,Factory make,Settings settings={},std::strin
+     bool plain=false,check=false,private_mode=false,explicit_db=false;
+     std::optional<std::string> eval;
+     std::filesystem::path db;
++    std::vector<std::filesystem::path> plugins;
+     for(int i=1;i<argc;++i){
+         std::string_view arg=argv[i];
+-        if(arg=="--help"||arg=="-h"){std::cout<<name<<" [--plain] [--eval SOURCE|--check SOURCE] [--history-db PATH|--no-history]\n";return 0;}
++        if(arg=="--help"||arg=="-h"){std::cout<<name<<" [--plain] [--eval SOURCE|--check SOURCE] [--history-db PATH|--no-history] [--plugin FILE]\n";return 0;}
+         if(arg=="--version"){std::cout<<name<<" (REPLGen SDK "<<sdk_version<<")\n";return 0;}
+         if(arg=="--plain")plain=true;
+         else if(arg=="--no-history")private_mode=true;
++        else if(arg=="--plugin"){if(++i==argc){std::cerr<<"missing plugin path\n";return 2;}plugins.emplace_back(argv[i]);}
+         else if(arg=="--eval"||arg=="--check"){
+             if(eval||i+1==argc){std::cerr<<"expected one source argument\n";return 2;}check=arg=="--check";eval=argv[++i];
+         }else if(arg=="--history-db"){if(++i==argc){std::cerr<<"missing database path\n";return 2;}db=argv[i];explicit_db=true;}
+@@ -54,6 +57,7 @@ inline int run(int argc,char** argv,Factory make,Settings settings={},std::strin
+         }
+         if(private_mode){work->settings.history=false;work->settings.suggestions=false;}
+         if(configure)configure(work->registry);
++        for(auto& path:plugins)load_native(work->registry,path);
+         if(plain){
+             auto& w=*work;
+             for(std::string line;;){
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp
+index 811687c8..e574e8aa 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp
+@@ -2,6 +2,7 @@
+ #include <algorithm>
+ #include <atomic>
+ #include <cstddef>
++#include <cmath>
+ #include <functional>
+ #include <memory>
+ #include <optional>
+@@ -76,7 +77,9 @@ class Registry {
+     std::vector<Completion> completions_;
+ public:
+     void directive(std::string name, Directive handler) {
+-        if (name.empty() || name.size()>48 || !handler ||
++        static constexpr std::string_view reserved[]={"help","tab","close","split","next","clear","find","follow","history","forget","config","inspect","quit"};
++        if (std::find(std::begin(reserved),std::end(reserved),name)!=std::end(reserved) ||
++            name.empty() || name.size()>48 || !handler ||
+             name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos ||
+             !directives_.emplace(std::move(name),std::move(handler)).second)
+             throw std::invalid_argument("invalid or duplicate directive");
+@@ -144,7 +147,7 @@ inline std::vector<Node> ancestors(const Analysis& a,Range r) {
+     return out;
+ }
+ inline std::vector<Candidate> rank(std::string_view source,std::vector<Candidate> in) {
+-    std::erase_if(in,[&](auto& c){return !valid_range(source,c.replace)||c.text.size()>max_input||
++    std::erase_if(in,[&](auto& c){return !std::isfinite(c.score)||!valid_range(source,c.replace)||c.text.size()>max_input||
+         c.text.find('\0')!=std::string::npos||source.size()-c.replace.size()+c.text.size()>max_input;});
+     std::stable_sort(in.begin(),in.end(),[](auto& a,auto& b){return a.score>b.score;});
+     std::vector<Candidate> out;
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/xtl.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/xtl.hpp
+index 1cf2e3e3..167677ae 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/xtl.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/xtl.hpp
+@@ -50,9 +50,10 @@ inline Analysis analyze(std::string_view source){
+     }
+     a.state=ParseState::complete;return a;
+ }
+-inline int puts(ClientData cd,Tcl_Interp* ip,int objc,Tcl_Obj* const objv[]){
++inline thread_local const Execution* active=nullptr;
++inline int puts(ClientData,Tcl_Interp* ip,int objc,Tcl_Obj* const objv[]){
+     try{
+-        auto* ctx=static_cast<const Execution*>(cd);
++        auto* ctx=active;if(!ctx)return TCL_ERROR;
+         bool nl=true;int at=1;
+         if(objc==3&&std::string_view(Tcl_GetString(objv[1]))=="-nonewline"){nl=false;at=2;}
+         if(objc!=at+1){Tcl_SetObjResult(ip,Tcl_NewStringObj("REPL puts ?-nonewline? string",-1));return TCL_ERROR;}
+@@ -65,8 +66,9 @@ inline Result eval(Tcl_Interp* ip,std::string_view script,const Execution& ctx){
+     if(ctx.cancelled)return {false,"Cancelled"};
+     // Only the duration of this call may reference the output sink. Replace
+     // puts afterwards so a persisted Tcl state never retains a borrowed pointer.
+-    Tcl_CreateObjCommand(ip,"puts",puts,const_cast<Execution*>(&ctx),nullptr);
+-    struct Guard{Tcl_Interp* ip;~Guard(){Tcl_DeleteCommand(ip,"puts");}}guard{ip};
++    auto* previous=active;active=&ctx;
++    Tcl_CreateObjCommand(ip,"puts",puts,nullptr,nullptr);
++    struct Guard{const Execution* previous;~Guard(){active=previous;}}guard{previous};
+     auto rc=Tcl_EvalEx(ip,script.data(),static_cast<Tcl_Size>(script.size()),0);
+     return {rc==TCL_OK,result(ip)};
+ }
+diff --git a/headstone/CCAMR/include/ccamr/vm.hpp b/headstone/CCAMR/include/ccamr/vm.hpp
+index 555442ea..9ac49379 100644
+--- a/headstone/CCAMR/include/ccamr/vm.hpp
++++ b/headstone/CCAMR/include/ccamr/vm.hpp
+@@ -685,6 +685,16 @@ public:
+         last_call_ = std::make_unique<GcRoot>(machine_->heap(), std::move(first));
+         return last_call_->value();
+     }
++    /// Long-lived host sessions get a fresh main-thread instruction budget
++    /// for each explicitly submitted command. Suspended coroutine budgets
++    /// remain unchanged, and the total diagnostic instruction count is retained.
++    Value call_fresh_budget(std::span<const Value> args) const {
++        if (!machine_ || !machine_->frames_.empty() || machine_->active_coroutine_ != nullptr)
++            raise(ErrorKind::invalid_argument, Span{}, "fresh budget requires an idle retained machine");
++        machine_->main_instructions_ = 0;
++        machine_->main_coroutine_.instructions = 0;
++        return call(args);
++    }
+     Value call(std::initializer_list<Value> args) const {
+         return call(std::span<const Value>(args.begin(), args.size()));
+     }

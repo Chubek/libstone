@@ -1,0 +1,180 @@
+From 6a47f5c40d50bc6dece21fe0d4e6ccc1d6b176ea Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 22:59:56 +0200
+Subject: [PATCH 03/14] REPLGen: implement isolated sessions, multiplexer model
+ and directives
+
+---
+ .../REPLGen/include/replgen/workspace.hpp     | 163 ++++++++++++++++++
+ 1 file changed, 163 insertions(+)
+ create mode 100644 cornerstone/Amalgam8/REPLGen/include/replgen/workspace.hpp
+
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/workspace.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/workspace.hpp
+new file mode 100644
+index 00000000..73a128cc
+--- /dev/null
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/workspace.hpp
+@@ -0,0 +1,163 @@
++#pragma once
++#include "editor.hpp"
++#include "history.hpp"
++#include <deque>
++namespace replgen {
++struct Session {
++    std::unique_ptr<Language> language;
++    Editor editor;
++    std::deque<std::string> log;
++    std::size_t log_bytes{}, scroll{}, history_index{};
++    std::string draft, search;
++    bool vi_normal{};
++    std::atomic_bool cancelled{false};
++    explicit Session(const Factory& make):language(make()){
++        if(!language)throw std::runtime_error("language factory returned null");
++    }
++    void append(std::string_view text) {
++        if(text.size()>max_output)text=text.substr(0,max_output);
++        while(!text.empty()){
++            auto n=text.find('\n');auto piece=text.substr(0,n);
++            log.emplace_back(piece);log_bytes+=piece.size()+1;
++            if(n==text.npos)break;
++            text.remove_prefix(n+1);
++        }
++        while(log_bytes>max_output||log.size()>2000){log_bytes-=log.front().size()+1;log.pop_front();}
++        scroll=std::min(scroll,log.size());
++    }
++    void clear_log(){log.clear();log_bytes=scroll=0;}
++};
++struct Tab {
++    std::string name;
++    std::vector<std::unique_ptr<Session>> panes;
++    std::size_t active{};
++};
++class Workspace {
++    Factory make_;
++public:
++    Settings settings;
++    Registry registry;
++    History history;
++    std::vector<Tab> tabs;
++    std::size_t focused{};
++    bool quit{}, configuring{};
++    std::string status;
++    explicit Workspace(Factory make,Settings settings_={},std::filesystem::path db={})
++        :make_(std::move(make)),settings(std::move(settings_)),history(std::move(db)){
++        if(!make_)throw std::invalid_argument("missing language factory");
++        history.restore(settings);new_tab("1");
++    }
++    Session& current(){return *tabs.at(focused).panes.at(tabs.at(focused).active);}
++    void new_tab(std::string title={}){
++        if(tabs.size()==16){status="Tab limit reached";return;}
++        if(title.empty())title=std::to_string(tabs.size()+1);
++        if(title.size()>48)title.resize(48);
++        Tab t; t.name=std::move(title);t.panes.push_back(std::make_unique<Session>(make_));
++        tabs.push_back(std::move(t));focused=tabs.size()-1;
++    }
++    void select(std::size_t n){if(n<tabs.size())focused=n;}
++    void close_tab(){
++        if(tabs.size()==1){quit=true;return;}
++        tabs.erase(tabs.begin()+static_cast<std::ptrdiff_t>(focused));
++        focused=std::min(focused,tabs.size()-1);
++    }
++    void split(){
++        auto& t=tabs[focused];if(t.panes.size()==2){status="Only two panes per tab";return;}
++        t.panes.push_back(std::make_unique<Session>(make_));t.active=1;
++    }
++    void next_pane(){auto& t=tabs[focused];t.active=(t.active+1)%t.panes.size();}
++    void close_pane(){auto& t=tabs[focused];if(t.panes.size()==1){close_tab();return;}t.panes.erase(t.panes.begin()+static_cast<std::ptrdiff_t>(t.active));t.active=0;}
++    void recall(Session& s,int delta) {
++        if(!settings.history)return;
++        auto rows=history.recent();
++        if(s.history_index==0)s.draft=s.editor.text;
++        if(delta>0)s.history_index=std::min(s.history_index+1,rows.size());
++        else if(s.history_index)--s.history_index;
++        s.editor.set(s.history_index?rows[s.history_index-1]:s.draft);
++    }
++    Analysis analyze(Session& s){
++        try{return checked_analysis(*s.language,s.editor.text);}
++        catch(const std::exception& e){Analysis a;a.diagnostic=e.what();return a;}
++    }
++    std::vector<Candidate> complete(Session& s) {
++        auto& e=s.editor;
++        if(e.text.starts_with("@")){
++            std::vector<Candidate> out;
++            auto p=std::string_view(e.text).substr(1,e.caret?e.caret-1:0);
++            auto names=registry.names();
++            for(auto n:{"help","tab","close","split","next","clear","find","follow","history","forget","config","inspect","quit"})names.emplace_back(n);
++            for(auto& n:names)if(n.starts_with(p))out.push_back({{0,e.caret},"@"+n,"@"+n,100});
++            return rank(e.text,std::move(out));
++        }
++        try {
++            auto out=s.language->complete(e.text,e.caret);
++            auto ext=registry.complete(e.text,e.caret);
++            out.insert(out.end(),std::make_move_iterator(ext.begin()),std::make_move_iterator(ext.end()));
++            if(settings.suggestions&&e.caret==e.text.size()&&settings.history){
++                auto h=history.suggest(e.text);out.insert(out.end(),std::make_move_iterator(h.begin()),std::make_move_iterator(h.end()));
++            }
++            return rank(e.text,std::move(out));
++        }catch(const std::exception& ex){status=ex.what();return {};}
++    }
++    void config(std::size_t option){
++        switch(option){case 0:settings.vi=!settings.vi;break;case 1:settings.mouse=!settings.mouse;break;
++            case 2:settings.suggestions=!settings.suggestions;break;case 3:settings.history=!settings.history;break;
++            case 4:settings.highlight=!settings.highlight;break;case 5:settings.indent=settings.indent%8+1;break;default:return;}
++        try{history.save(settings);}catch(const std::exception& e){status=e.what();}
++    }
++    void command(Session& s,std::string_view line) {
++        auto pos=line.find_first_of(" \t");
++        auto name=line.substr(0,pos);
++        auto arg=pos==line.npos?std::string_view{}:line.substr(pos+1);
++        if(name=="quit"){quit=true;return;}
++        if(name=="tab"){
++            for(std::size_t i=0;i<tabs.size();++i)if(tabs[i].name==arg){select(i);return;}
++            new_tab(std::string(arg));return;
++        }
++        if(name=="close"){close_pane();return;}
++        if(name=="split"){split();return;}
++        if(name=="next"){next_pane();return;}
++        if(name=="clear"){s.clear_log();return;}
++        if(name=="follow"){s.scroll=0;s.search.clear();return;}
++        if(name=="find"){s.search=arg;return;}
++        if(name=="config"){configuring=true;return;}
++        if(name=="help"){
++            s.append("@tab [name]  @split  @next  @close  @find TEXT  @follow  @clear\n@history  @forget  @config  @inspect  @quit");
++            s.append("F1 config | F2 split | F3 pane | F4 tab | F5 new tab | F6 close | Ctrl+B select AST | Ctrl+K delete AST | Ctrl+J duplicate AST | Tab complete | Ctrl+Z undo");
++            for(auto& n:registry.names())s.append("@"+n);
++            return;
++        }
++        if(name=="history"){if(settings.history)for(auto& x:history.recent())s.append(x);return;}
++        if(name=="forget"){history.forget();for(auto& t:tabs)for(auto& p:t.panes){p->draft.clear();p->history_index=0;}s.append("Suggestion history cleared");return;}
++        if(name=="inspect"){auto r=s.language->inspect();s.append(r.text);return;}
++        DirectiveContext ctx{*s.language,settings,[&](std::string_view x){s.append(x);},s.cancelled};
++        auto r=registry.dispatch(ctx,line);if(!r.text.empty())s.append((r.ok?"":"Error: ")+r.text);
++    }
++    // Returns true only when the buffer was submitted (or a directive ran).
++    bool submit(Session& s,bool force=false) {
++        if(s.editor.text.empty())return false;
++        auto source=s.editor.text;
++        if(source.front()=='@'&&source.find('\n')==source.npos){
++            s.editor.clear();
++            try{command(s,std::string_view(source).substr(1));}catch(const std::exception& e){status=e.what();}
++            return true;
++        }
++        auto a=analyze(s);
++        if(!force&&a.state==ParseState::incomplete){
++            s.editor.insert("\n"+std::string(a.indent?a.indent:settings.indent,' '));return false;
++        }
++        if(a.state!=ParseState::complete){status=a.diagnostic.empty()?"Invalid/incomplete input":a.diagnostic;return false;}
++        s.append(settings.prompt+source);s.cancelled=false;
++        try{
++            std::size_t available=max_output;
++            auto r=s.language->evaluate(source,{[&](std::string_view out){
++                auto n=std::min(available,out.size());if(n)s.append(out.substr(0,n));available-=n;
++            },s.cancelled});
++            if(!r.text.empty())s.append((r.ok?"":"Error: ")+r.text);
++            if(!available)s.append("[output truncated]");
++            if(r.ok&&settings.history)try{history.remember(source);}catch(const std::exception& e){status=e.what();}
++        }catch(const std::exception& e){s.append(std::string("Error: ")+e.what());}
++        s.editor.clear();s.history_index=0;s.scroll=0;return true;
++    }
++};
++}

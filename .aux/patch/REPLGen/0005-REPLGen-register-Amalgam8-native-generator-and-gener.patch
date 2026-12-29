@@ -1,0 +1,197 @@
+From 73674507d19cee01e7644fd9558bbfcaedd59d16 Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 23:01:38 +0200
+Subject: [PATCH 05/14] REPLGen: register Amalgam8 native generator and
+ generated CLI runtime
+
+---
+ cornerstone/Amalgam8/Amalgam8Base.cpp         |  2 +
+ cornerstone/Amalgam8/CMakeLists.txt           |  5 +
+ cornerstone/Amalgam8/REPLGen/Plugin.hpp       | 49 ++++++++++
+ .../REPLGen/include/replgen/replgen.hpp       | 91 +++++++++++++++++++
+ 4 files changed, 147 insertions(+)
+ create mode 100644 cornerstone/Amalgam8/REPLGen/Plugin.hpp
+ create mode 100644 cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp
+
+diff --git a/cornerstone/Amalgam8/Amalgam8Base.cpp b/cornerstone/Amalgam8/Amalgam8Base.cpp
+index 33cb75ad..e875d5e6 100644
+--- a/cornerstone/Amalgam8/Amalgam8Base.cpp
++++ b/cornerstone/Amalgam8/Amalgam8Base.cpp
+@@ -1,3 +1,4 @@
++#include "REPLGen/Plugin.hpp"
+ #include "Amalgam8Base.hpp"
+ #include "Amalgamate.hpp"
+ #include "Publication.hpp"
+@@ -89,6 +90,7 @@ int main(int argc, char** argv) {
+         return 2;
+     };
+     Options options;
++    am8::replgen_plugin::register_plugin(options.native);
+     bool selected_mode = false, deps = false, emit_amir = false, positional = false;
+     fs::path input;
+     for (int i = 1; i < argc; ++i) {
+diff --git a/cornerstone/Amalgam8/CMakeLists.txt b/cornerstone/Amalgam8/CMakeLists.txt
+index 8b6166d3..211ab8af 100644
+--- a/cornerstone/Amalgam8/CMakeLists.txt
++++ b/cornerstone/Amalgam8/CMakeLists.txt
+@@ -59,3 +59,8 @@ if(AMALGAM8_BUILD_TESTS)
+   enable_testing()
+   add_subdirectory(tests)
+ endif()
++
++# REPLGen runtime has consumer-side TTyPack and ZethaDB dependencies.
++install(FILES REPLGen/Plugin.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/amalgam8/REPLGen)
++install(DIRECTORY REPLGen/include/replgen DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
++install(DIRECTORY REPLGen/examples/ DESTINATION ${CMAKE_INSTALL_DATADIR}/amalgam8/replgen/examples)
+diff --git a/cornerstone/Amalgam8/REPLGen/Plugin.hpp b/cornerstone/Amalgam8/REPLGen/Plugin.hpp
+new file mode 100644
+index 00000000..4658caa6
+--- /dev/null
++++ b/cornerstone/Amalgam8/REPLGen/Plugin.hpp
+@@ -0,0 +1,49 @@
++#pragma once
++#include "../Native.hpp"
++#include <sstream>
++namespace am8::replgen_plugin {
++inline std::string qualified(const Syntax& x) {
++    auto s=atom(x);std::string_view rest=s;
++    if(x.quoted)fail(x,"expected a C++ qualified identifier");
++    while(true){
++        auto colon=rest.find("::");auto part=rest.substr(0,colon);
++        if(!is_identifier(part))fail(x,"expected a C++ qualified identifier");
++        if(colon==rest.npos)break;
++        rest.remove_prefix(colon+2);
++    }
++    return s;
++}
++inline std::string cpp_string(std::string_view x){
++    // Use fixed-width octal escape for every non-printing byte.
++    std::string out="\"";
++    for(unsigned char c:x){
++        if(c=='"'||c=='\\'){out+='\\';out+=char(c);}
++        else if(c<32||c>=127){out+='\\';out+=char('0'+(c>>6));out+=char('0'+((c>>3)&7));out+=char('0'+(c&7));}
++        else out+=char(c);
++    }
++    return out+'"';
++}
++inline std::vector<Syntax> lower(const Syntax& form){
++    auto name=identifier(form.items.at(1));auto header=quoted_text(form.items.at(2));
++    if(header.empty()||header.front()=='/'||header.find("..")!=header.npos||
++        header.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_/.-")!=header.npos)
++        fail(form,"invalid REPL adapter include");
++    auto factory=qualified(form.items.at(3));
++    auto prompt=quoted_text(form.items.at(4)),cont=quoted_text(form.items.at(5));
++    if(prompt.size()>128||cont.size()>128)fail(form,"REPL prompt too long");
++    std::string config;
++    if(form.items.size()==7)config=", "+qualified(form.items[6]);
++    auto raw="#include <replgen/replgen.hpp>\n#include <"+header+">\n"
++        "namespace "+name+" { inline int run(int argc, char** argv) {\n"
++        "  replgen::Settings settings; settings.prompt="+cpp_string(prompt)+"; settings.continuation="+cpp_string(cont)+";\n"
++        "  return replgen::run(argc, argv, "+factory+", settings, "+cpp_string(name)+config+");\n} }\n";
++    Syntax key;key.is_atom=true;key.text="cpp";key.span=form.span;
++    Syntax body;body.is_atom=true;body.quoted=true;body.text=std::move(raw);body.span=form.span;
++    Syntax decl;decl.span=form.span;decl.items={std::move(key),std::move(body)};
++    return {std::move(decl)};
++}
++inline void register_plugin(NativeRegistry& registry){
++    registry.add(NativeForm{.name="replgen",.min_arity=5,.max_arity=6,.validate=[](const Syntax& s){(void)lower(s);},.lower=lower,
++        .capabilities={"cpp-consumer","terminal","optional-history"}});
++}
++}
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp
+new file mode 100644
+index 00000000..433a330b
+--- /dev/null
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp
+@@ -0,0 +1,91 @@
++#pragma once
++#include "terminal.hpp"
++#include <fstream>
++namespace replgen {
++inline std::filesystem::path state_path(std::string_view name) {
++    std::filesystem::path base;
++    if(const char* x=std::getenv("XDG_STATE_HOME");x&&*x)base=x;
++    else if(const char* h=std::getenv("HOME");h&&*h)base=std::filesystem::path(h)/".local/state";
++    if(!base.is_absolute())return {};
++    auto dir=base/"replgen"/std::string(name);
++    // Last path component is created private; History independently validates it.
++    std::filesystem::create_directories(dir.parent_path());
++    if(::mkdir(dir.c_str(),0700)&&errno!=EEXIST)throw std::runtime_error("cannot create state directory");
++    return dir/"suggest.zdb";
++}
++using Configure=std::function<void(Registry&)>;
++inline int run(int argc,char** argv,Factory make,Settings settings={},std::string name="repl",Configure configure={}){
++    bool plain=false,check=false,private_mode=false,explicit_db=false;
++    std::optional<std::string> eval;
++    std::filesystem::path db;
++    for(int i=1;i<argc;++i){
++        std::string_view arg=argv[i];
++        if(arg=="--help"||arg=="-h"){std::cout<<name<<" [--plain] [--eval SOURCE|--check SOURCE] [--history-db PATH|--no-history]\n";return 0;}
++        if(arg=="--version"){std::cout<<name<<" (REPLGen SDK "<<sdk_version<<")\n";return 0;}
++        if(arg=="--plain")plain=true;
++        else if(arg=="--no-history")private_mode=true;
++        else if(arg=="--eval"||arg=="--check"){
++            if(eval||i+1==argc){std::cerr<<"expected one source argument\n";return 2;}check=arg=="--check";eval=argv[++i];
++        }else if(arg=="--history-db"){if(++i==argc){std::cerr<<"missing database path\n";return 2;}db=argv[i];explicit_db=true;}
++        else{std::cerr<<"unknown option "<<arg<<'\n';return 2;}
++    }
++    if(private_mode&&explicit_db){std::cerr<<"conflicting history options\n";return 2;}
++    try{
++        if(eval){
++            if(eval->size()>max_input)throw std::runtime_error("input size limit");
++            auto lang=make();if(!lang)throw std::runtime_error("missing language");
++            auto a=checked_analysis(*lang,*eval);
++            if(a.state!=ParseState::complete){std::cerr<<a.diagnostic<<'\n';return 1;}
++            if(check)return 0;
++            std::atomic_bool cancelled{false};std::size_t remaining=max_output;
++            auto r=lang->evaluate(*eval,{[&](std::string_view s){auto n=std::min(s.size(),remaining);std::cout.write(s.data(),static_cast<std::streamsize>(n));remaining-=n;},cancelled});
++            (r.ok?std::cout:std::cerr)<<r.text<<'\n';return r.ok?0:1;
++        }
++        auto* term=std::getenv("TERM");
++        plain=plain||!::isatty(STDIN_FILENO)||!::isatty(STDOUT_FILENO)||(term&&std::string_view(term)=="dumb");
++        std::unique_ptr<Workspace> work;
++        try{
++            if(!private_mode&&!explicit_db&&!plain)db=state_path(name);
++            work=std::make_unique<Workspace>(make,settings,db);
++        }catch(const std::exception& e){
++            if(explicit_db)throw;
++            std::cerr<<"REPLGen: persistent history unavailable: "<<e.what()<<'\n';
++            work=std::make_unique<Workspace>(make,settings);
++        }
++        if(private_mode){work->settings.history=false;work->settings.suggestions=false;}
++        if(configure)configure(work->registry);
++        if(plain){
++            auto& w=*work;
++            for(std::string line;;){
++                auto& s=w.current();
++                if(::isatty(STDIN_FILENO))std::cout<<(s.editor.text.empty()?w.settings.prompt:w.settings.continuation)<<std::flush;
++                if(!std::getline(std::cin,line)){
++                    if(!s.editor.text.empty()){std::cerr<<"incomplete input at EOF\n";return 1;}
++                    return 0;
++                }
++                if(line.size()>max_input||s.editor.text.size()+line.size()+1>max_input)throw std::runtime_error("input size limit");
++                if(!s.editor.text.empty())s.editor.insert("\n");
++                s.editor.insert(line);
++                auto source=s.editor.text;
++                if(source.starts_with("@")&&source.find('\n')==source.npos){
++                    s.editor.clear();w.command(s,std::string_view(source).substr(1));
++                    if(w.quit)return 0;
++                    auto& active=w.current();for(auto& x:active.log)std::cout<<x<<'\n';active.clear_log();continue;
++                }
++                auto a=w.analyze(s);
++                if(a.state==ParseState::incomplete)continue;
++                if(a.state==ParseState::invalid){std::cerr<<a.diagnostic<<'\n';s.editor.clear();if(!::isatty(STDIN_FILENO))return 1;continue;}
++                std::size_t remaining=max_output;s.cancelled=false;
++                auto result=s.language->evaluate(source,{[&](std::string_view out){auto n=std::min(remaining,out.size());std::cout.write(out.data(),static_cast<std::streamsize>(n));remaining-=n;},s.cancelled});
++                if(!result.text.empty())(result.ok?std::cout:std::cerr)<<result.text<<'\n';
++                s.editor.clear();
++                if(!result.ok&&!::isatty(STDIN_FILENO))return 1;
++            }
++        }
++        ttyutils::app::Options opts;opts.mouse=work->settings.mouse;opts.bracketed_paste=true;
++        ttyutils::app::App app(opts);
++        app.set_root(std::make_unique<Terminal>(*work,[&]{app.quit();}));
++        return app.run();
++    }catch(const std::exception& e){std::cerr<<"REPLGen: "<<e.what()<<'\n';return 1;}
++}
++}

@@ -1,0 +1,452 @@
+From 0171faa13d3ec8ad6a6a6dc6691d33f421d4e12b Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 23:09:52 +0200
+Subject: [PATCH 11/14] REPLGen: structural indent and shrink, debugger hook,
+ integration and PTY tests
+
+---
+ .../REPLGen/include/replgen/ccamr.hpp         | 10 +-
+ .../REPLGen/include/replgen/editor.hpp        | 39 +++++++-
+ .../REPLGen/include/replgen/history.hpp       |  1 +
+ .../Amalgam8/REPLGen/include/replgen/sdk.hpp  |  6 +-
+ .../REPLGen/include/replgen/terminal.hpp      |  4 +-
+ .../REPLGen/include/replgen/workspace.hpp     |  7 +-
+ .../Amalgam8/REPLGen/include/replgen/xtl.hpp  |  7 +-
+ cornerstone/Amalgam8/REPLGen/tests/cli.py     | 15 +++
+ .../Amalgam8/REPLGen/tests/terminal_pty.py    | 94 +++++++++++++++++++
+ cornerstone/Amalgam8/REPLGen/tests/test.cpp   | 93 ++++++++++++++++++
+ 10 files changed, 265 insertions(+), 11 deletions(-)
+ create mode 100644 cornerstone/Amalgam8/REPLGen/tests/cli.py
+ create mode 100644 cornerstone/Amalgam8/REPLGen/tests/terminal_pty.py
+ create mode 100644 cornerstone/Amalgam8/REPLGen/tests/test.cpp
+
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp
+index c72bea39..401bde08 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp
+@@ -23,7 +23,12 @@ inline Analysis analyze(std::string_view source){
+     using K=ccamr::TokenKind;Analysis a;
+     try{
+         std::vector<std::pair<K,Range>> stack;
++        std::size_t previous=0;
+         for(auto& t:ccamr::lex(source)){
++            auto gap=source.substr(previous,t.span.begin.offset-previous);
++            auto comment=gap.find("--");
++            if(comment!=gap.npos)a.highlights.push_back({{previous+comment,t.span.begin.offset},Role::comment});
++            previous=t.span.end.offset;
+             auto r=span(t.span);auto k=t.kind;
+             if(k==K::end)continue;
+             auto role=k>=K::kw_and&&k<=K::kw_while?Role::keyword:
+@@ -71,7 +76,8 @@ inline Result result(ccamr::EmbedResult r){
+ }
+ inline Range word(std::string_view s,std::size_t p){
+     auto start=p;while(start&&(std::isalnum(static_cast<unsigned char>(s[start-1]))||s[start-1]=='_'))--start;
+-    return {start,p};
++    auto end=p;while(end<s.size()&&(std::isalnum(static_cast<unsigned char>(s[end]))||s[end]=='_'))++end;
++    return {start,end};
+ }
+ }
+ class LuaLanguage final:public Language {
+@@ -100,7 +106,7 @@ public:
+         return result;
+     }
+     std::vector<Candidate> complete(std::string_view s,std::size_t p) override{
+-        auto r=lua_detail::word(s,p);auto prefix=s.substr(r.begin,r.size());
++        auto r=lua_detail::word(s,p);auto prefix=s.substr(r.begin,p-r.begin);
+         std::vector<Candidate> v;
+         for(auto n:{"function","local","return","while","for","if","else","elseif","then","end","repeat","until","print","pairs","ipairs","type","tostring","math","string","table"})if(std::string_view(n).starts_with(prefix))v.push_back({r,n,n,50});
+         for(auto& n:names_)if(n.starts_with(prefix))v.push_back({r,n,n,60});
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/editor.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/editor.hpp
+index 5dfcc62d..4c8a23a6 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/editor.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/editor.hpp
+@@ -12,13 +12,22 @@ class Editor {
+         if(stack.size()==64)stack.pop_front();
+         stack.push_back(std::move(s));
+     }
++    static bool valid_text(std::string_view s) {
++        for(std::size_t p=0;p<s.size();){
++            auto c=ttytk::detail::decode_utf8_scalar(s,p);
++            if(!c.valid||!c.length||((c.value<32&&c.value!=U'\n'&&c.value!=U'\t')||
++                (c.value>=127&&c.value<=159)))return false;
++            p+=c.length;
++        }
++        return true;
++    }
+ public:
+     std::string text;
+     std::size_t caret{};
+     std::optional<Range> selection;
+     bool replace(Range r,std::string_view value) {
+         if(!valid_range(text,r)||value.size()>max_input||text.size()-r.size()+value.size()>max_input||
+-           value.find('\0')!=value.npos)return false;
++           value.find('\0')!=value.npos||!valid_text(value))return false;
+         push(undo_,snapshot());redo_.clear();
+         text.replace(r.begin,r.size(),value);caret=r.begin+value.size();selection.reset();return true;
+     }
+@@ -44,6 +53,34 @@ public:
+         return false;
+     }
+     bool select_parent(const Analysis& a){return expand(a);}
++    bool shrink(const Analysis& a){
++        if(!selection)return false;
++        const auto r=*selection;
++        std::optional<Range> best;
++        for(auto& n:a.nodes)if(n.range!=r&&r.begin<=n.range.begin&&r.end>=n.range.end&&
++           (!best||n.range.size()>best->size()))best=n.range;
++        if(!best){selection.reset();return true;}
++        selection=*best;caret=best->end;return true;
++    }
++    bool indent_block(const Analysis& a,unsigned count,bool remove){
++        if(!selection&&!expand(a))return false;
++        auto r=*selection;
++        auto start=r.begin?text.rfind('\n',r.begin-1):text.npos;
++        start=start==text.npos?0:start+1;
++        auto end=text.find('\n',r.end?r.end-1:r.end);
++        if(end==text.npos)end=text.size();
++        auto source=std::string_view(text).substr(start,end-start);
++        std::string replacement;
++        for(std::size_t p=0;p<=source.size();){
++            auto n=source.find('\n',p);if(n==source.npos)n=source.size();
++            auto line=source.substr(p,n-p);
++            if(remove){unsigned i=0;while(i<count&&i<line.size()&&line[i]==' ')++i;line.remove_prefix(i);}
++            else replacement+=std::string(count,' ');
++            replacement+=line;if(n==source.size())break;replacement+='\n';p=n+1;
++        }
++        if(!replace({start,end},replacement))return false;
++        selection=Range{start,start+replacement.size()};return true;
++    }
+     bool delete_block(const Analysis& a){if(!selection&&!expand(a))return false;return replace(*selection,"");}
+     bool duplicate_block(const Analysis& a){
+         if(!selection&&!expand(a))return false;
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/history.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/history.hpp
+index 34fd275b..4636ea5a 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/history.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/history.hpp
+@@ -110,6 +110,7 @@ public:
+     }
+     void save(const Settings& s){
+         if(!db_)return;
++        if(std::filesystem::file_size(path_)>max_file-4096)throw std::runtime_error("history size limit");
+         std::string v;for(bool b:{s.vi,s.mouse,s.suggestions,s.history,s.highlight})v+=b?'1':'0';
+         v+=":"+std::to_string(s.indent);
+         check_write(db_->insert("config:v1",v));
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp
+index e006f43a..efbb3856 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp
+@@ -60,6 +60,10 @@ public:
+     // to this instance. Cancellation must be cooperative and bounded.
+     virtual bool background_safe() const noexcept { return false; }
+     virtual Result inspect() { return {false,"No value inspector supplied"}; }
++    // Optional adapter debugger: implementations may define breakpoint, step,
++    // continue, stack and variable operations. core never pretends that an
++    // evaluator without a debugger can perform them.
++    virtual Result debug(std::string_view) { return {false,"No debugger supplied by this adapter"}; }
+ };
+ using Factory = std::function<std::unique_ptr<Language>()>;
+ struct Settings {
+@@ -83,7 +87,7 @@ class Registry {
+     std::map<std::string,ScriptLoader,std::less<>> script_loaders_;
+ public:
+     void directive(std::string name, Directive handler) {
+-        static constexpr std::string_view reserved[]={"help","tab","close","split","next","clear","find","follow","history","forget","config","inspect","quit"};
++        static constexpr std::string_view reserved[]={"help","tab","close","split","next","clear","find","follow","history","forget","config","inspect","debug","quit"};
+         if (std::find(std::begin(reserved),std::end(reserved),name)!=std::end(reserved) ||
+             name.empty() || name.size()>48 || !handler ||
+             name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos ||
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/terminal.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/terminal.hpp
+index f7b174cb..ff41a691 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/terminal.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/terminal.hpp
+@@ -196,9 +196,11 @@ public:
+             else if(cp==27){if(work_.settings.vi)s.vi_normal=true;e.selection.reset();}
+             else if(cp==3){s.cancelled=true;e.clear();}
+             else if(cp==4&&e.text.empty())work_.quit=true;
+-            else if(cp==2)e.expand(work_.analyze(s));
++            else if(cp==2){if(key->modifiers&1)e.shrink(work_.analyze(s));else e.expand(work_.analyze(s));}
+             else if(cp==11)e.delete_block(work_.analyze(s));
+             else if((cp==10&&ctrl)||cp==57371)e.duplicate_block(work_.analyze(s));
++            else if(cp==57372)e.indent_block(work_.analyze(s),work_.settings.indent,false);
++            else if(cp==57373)e.indent_block(work_.analyze(s),work_.settings.indent,true);
+             else if(cp==26)e.undo(key->modifiers&1);
+             else if(cp==13||cp==10){if(alt)e.insert("\n");else work_.submit(s,false,true);}
+             else if(cp==57350)e.move(e.prev());
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/workspace.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/workspace.hpp
+index 2c111d34..69ff7824 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/workspace.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/workspace.hpp
+@@ -101,7 +101,7 @@ public:
+             std::vector<Candidate> out;
+             auto p=std::string_view(e.text).substr(1,e.caret?e.caret-1:0);
+             auto names=registry.names();
+-            for(auto n:{"help","tab","close","split","next","clear","find","follow","history","forget","config","inspect","quit"})names.emplace_back(n);
++            for(auto n:{"help","tab","close","split","next","clear","find","follow","history","forget","config","inspect","debug","quit"})names.emplace_back(n);
+             for(auto& n:names)if(n.starts_with(p))out.push_back({{0,e.caret},"@"+n,"@"+n,100});
+             return rank(e.text,std::move(out));
+         }
+@@ -138,14 +138,15 @@ public:
+         if(name=="find"){s.search=arg;return;}
+         if(name=="config"){configuring=true;return;}
+         if(name=="help"){
+-            s.append("@tab [name]  @split  @next  @close  @find TEXT  @follow  @clear\n@history  @forget  @config  @inspect  @quit");
+-            s.append("F1 config | F2 split | F3 pane | F4 tab | F5 new tab | F6 close | Ctrl+B select AST | Ctrl+K delete AST | Ctrl+J duplicate AST | Tab complete | Ctrl+Z undo");
++            s.append("@tab [name]  @split  @next  @close  @find TEXT  @follow  @clear\n@history  @forget  @config  @inspect  @debug COMMAND  @quit");
++            s.append("F1 config | F2 split | F3 pane | F4 tab | F5 new tab | F6 close | Ctrl+B select AST | Ctrl+K delete AST | F8 duplicate AST | F9/F10 indent/outdent | Tab complete | Ctrl+Z undo");
+             for(auto& n:registry.names())s.append("@"+n);
+             return;
+         }
+         if(name=="history"){if(settings.history)for(auto& x:history.recent())s.append(x);return;}
+         if(name=="forget"){history.forget();for(auto& t:tabs)for(auto& p:t.panes){p->draft.clear();p->history_index=0;}s.append("Suggestion history cleared");return;}
+         if(name=="inspect"){auto r=s.language->inspect();s.append(r.text);return;}
++        if(name=="debug"){auto r=s.language->debug(arg);s.append((r.ok?"":"Error: ")+r.text);return;}
+         DirectiveContext ctx{*s.language,settings,[&](std::string_view x){s.append(x);},s.cancelled};
+         auto r=registry.dispatch(ctx,line);if(!r.text.empty())s.append((r.ok?"":"Error: ")+r.text);
+     }
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/xtl.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/xtl.hpp
+index 92610864..d6b5d6d4 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/xtl.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/xtl.hpp
+@@ -64,8 +64,8 @@ inline int puts(ClientData,Tcl_Interp* ip,int objc,Tcl_Obj* const objv[]){
+ }
+ inline Result eval(Tcl_Interp* ip,std::string_view script,const Execution& ctx){
+     if(ctx.cancelled)return {false,"Cancelled"};
+-    // Only the duration of this call may reference the output sink. Replace
+-    // puts afterwards so a persisted Tcl state never retains a borrowed pointer.
++    // Only the duration of this call may reference the output sink. The
++    // callback stores no client data, so even a renamed puts cannot retain it.
+     auto* previous=active;active=&ctx;
+     Tcl_CreateObjCommand(ip,"puts",puts,nullptr,nullptr);
+     struct Guard{const Execution* previous;~Guard(){active=previous;}}guard{previous};
+@@ -83,9 +83,10 @@ public:
+     }
+     std::vector<Candidate> complete(std::string_view s,std::size_t p) override{
+         auto start=p;while(start&&s[start-1]!=' '&&s[start-1]!='\n'&&s[start-1]!=';'&&s[start-1]!='\t')--start;
++        auto end=p;while(end<s.size()&&s[end]!=' '&&s[end]!='\n'&&s[end]!=';'&&s[end]!='\t')++end;
+         auto prefix=s.substr(start,p-start);std::vector<Candidate> out;
+         for(auto name:{"set","puts","proc","expr","if","while","foreach","for","list","dict","string","lindex","lappend","return","catch","namespace","incr"})
+-            if(std::string_view(name).starts_with(prefix))out.push_back({{start,p},name,name,50});
++            if(std::string_view(name).starts_with(prefix))out.push_back({{start,end},name,name,50});
+         return out;
+     }
+     Result inspect() override{return {true,last_};}
+diff --git a/cornerstone/Amalgam8/REPLGen/tests/cli.py b/cornerstone/Amalgam8/REPLGen/tests/cli.py
+new file mode 100644
+index 00000000..3bee9a68
+--- /dev/null
++++ b/cornerstone/Amalgam8/REPLGen/tests/cli.py
+@@ -0,0 +1,15 @@
++import os
++import pathlib
++import subprocess
++import sys
++import tempfile
++binary, plugin, examples = map(os.path.abspath, sys.argv[1:])
++def call(*args, source=None):
++    return subprocess.run([binary, *args], input=source, text=True, capture_output=True, timeout=15)
++assert call("--eval", "return 6*7").stdout.strip() == "42"
++assert call("--check", "local =").returncode != 0
++assert call("--plain", source="x = 4\nreturn x+3\n").stdout.strip() == "7"
++assert call("--plain", source="if true then\n").returncode != 0
++assert call("--plain", "--plugin", plugin, source="@nativeecho hello\n").stdout.strip()=="hello"
++assert call("--plain", "--directive", "ccamr", "echo", str(pathlib.Path(examples)/"echo.lua"), source="@echo world\n").stdout.strip()=="Lua: world"
++print("Generated CLI checks passed")
+diff --git a/cornerstone/Amalgam8/REPLGen/tests/terminal_pty.py b/cornerstone/Amalgam8/REPLGen/tests/terminal_pty.py
+new file mode 100644
+index 00000000..695926bf
+--- /dev/null
++++ b/cornerstone/Amalgam8/REPLGen/tests/terminal_pty.py
+@@ -0,0 +1,94 @@
++"""Drive the generated shell through a real POSIX pseudo-terminal."""
++import errno
++import fcntl
++import os
++import pty
++import re
++import select
++import struct
++import subprocess
++import sys
++import termios
++import time
++master, slave = pty.openpty()
++fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
++original_attrs = termios.tcgetattr(slave)
++env = dict(os.environ, TERM="xterm-256color")
++proc = subprocess.Popen([sys.argv[1], "--no-history"], stdin=slave, stdout=slave, stderr=slave, env=env)
++# Minimal screen oracle for App's CSI H/J/K/m renderer (ASCII test fixture).
++screen = [[" "]*100 for _ in range(24)]
++row = col = 0
++pending = bytearray()
++wire = bytearray()
++def feed(data):
++    global row, col
++    wire.extend(data)
++    pending.extend(data)
++    while pending:
++        if pending[0] == 27:
++            match = re.match(rb"\x1b\[([0-9;?]*)([A-Za-z])", pending)
++            if not match:
++                if len(pending) < 30:
++                    return
++                del pending[0]
++                continue
++            args, command = match.groups()
++            del pending[:match.end()]
++            if command == b"H":
++                r,c = (args or b"1;1").split(b";")
++                row,col = int(r)-1,int(c)-1
++            elif command == b"J":
++                for line in screen: line[:] = [" "]*100
++            elif command == b"K" and 0 <= row < 24:
++                screen[row][:] = [" "]*100
++        else:
++            ch = pending.pop(0)
++            if 32 <= ch < 127 and 0 <= row < 24 and 0 <= col < 100:
++                screen[row][col] = chr(ch)
++                col += 1
++def snapshot():
++    return "\n".join("".join(line).rstrip() for line in screen)
++def wait_for(predicate, timeout=7):
++    end = time.monotonic() + timeout
++    while time.monotonic() < end:
++        if select.select([master], [], [], 0.1)[0]:
++            try:
++                feed(os.read(master, 65536))
++            except OSError as e:
++                if e.errno == errno.EIO:
++                    break
++                raise
++        if predicate(snapshot()):
++            return snapshot()
++    raise AssertionError(snapshot())
++def send(data):
++    os.write(master, data)
++try:
++    wait_for(lambda s: "F1 Config" in s)
++    assert b"\x1b[?2004h" in wire
++    send(b"\x1bOP")  # F1
++    wait_for(lambda s: "REPLGen settings" in s)
++    send(b"\x1b") # standalone Escape
++    wait_for(lambda s: "F1 Config" in s)
++    send(b"\x1b[15~") # F5: new tab
++    wait_for(lambda s: "2:2" in s)
++    # Tab 1 occupies columns 1..5. Click it, then create a split there.
++    send(b"\x1b[<0;2;1M\x1b[<0;2;1m")
++    send(b"\x1bOQ") # F2
++    wait_for(lambda s: s.count("lua>") >= 2)
++    send(b"\x1b[200~value = 77\nreturn value\x1b[201~")
++    pasted = wait_for(lambda s: "return value" in s)
++    assert "lua> value" not in pasted and "[running" not in pasted, pasted
++    send(b"\r")
++    wait_for(lambda s: any(line.strip()=="77" for line in s.splitlines()))
++    send(b"@quit\r")
++    proc.wait(timeout=5)
++    assert proc.returncode == 0
++    assert termios.tcgetattr(slave) == original_attrs
++    print("PTY: atomic multiline paste, Escape, settings, tab/split keys, mouse and terminal restoration passed")
++finally:
++    if proc.poll() is None:
++        proc.terminate()
++        proc.wait(timeout=5)
++    os.close(master)
++    os.close(slave)
+diff --git a/cornerstone/Amalgam8/REPLGen/tests/test.cpp b/cornerstone/Amalgam8/REPLGen/tests/test.cpp
+new file mode 100644
+index 00000000..e5328243
+--- /dev/null
++++ b/cornerstone/Amalgam8/REPLGen/tests/test.cpp
+@@ -0,0 +1,93 @@
++#include <replgen/replgen.hpp>
++#include <replgen/ccamr.hpp>
++#ifdef REPLGEN_WITH_XTL
++#include <replgen/xtl.hpp>
++#endif
++#include <cassert>
++#include <chrono>
++#include <iostream>
++#include <filesystem>
++#include <thread>
++using namespace replgen;
++static void check(bool b,const char* why){if(!b)throw std::runtime_error(why);}
++int main(int argc,char** argv){
++    check(argc==2,"plugin argument");
++    auto lua=make_lua();
++    auto a=checked_analysis(*lua,"if true then\n  local x = (1+2)\nend");
++    check(a.state==ParseState::complete&&a.nodes.size()>=3&&a.pairs.size()==1,"Lua AST and lexical bracket data");
++    check(lua->analyze("if true then").state==ParseState::incomplete,"Lua incomplete");
++    check(lua->analyze("local = 1").state==ParseState::invalid,"Lua invalid");
++    check(lua->analyze("return '(not a pair)'").pairs.empty(),"ignore string brackets");
++    Editor e;e.set("if true then\n  local x = (1+2)\nend");e.move(20);
++    check(e.expand(a)&&e.selection.has_value(),"select AST node");
++    auto first=e.selection;check(e.expand(a)&&e.selection->size()>first->size(),"expand AST parent");
++    auto original=e.text;check(e.duplicate_block(a)&&e.text.size()>original.size(),"duplicate AST");check(e.undo()&&e.text==original,"undo block");
++    e.set("a😀é");e.move(e.text.size());e.erase(true);check(e.text=="a😀","grapheme deletion");
++    check(!e.replace({2,3},""),"reject partial UTF8 edit");
++    auto temp=std::filesystem::temp_directory_path()/("replgen-test-"+std::to_string(::getpid()));
++    std::filesystem::create_directory(temp);::chmod(temp.c_str(),0700);
++    {
++        History h(temp/"history.zdb");h.remember("return 12");h.remember("return 12");h.remember("return 13");
++        h.remember(" secret");h.remember("@secret");auto v=h.suggest("return 1");
++        check(v.size()==2&&v.front().text=="return 12","rank by frequency/recency");
++        Settings settings;settings.vi=true;settings.indent=4;h.save(settings);
++        bool locked=false;try{History second(temp/"history.zdb");}catch(...){locked=true;}
++        check(locked,"concurrent database lock");
++    }
++    {
++        History h(temp/"history.zdb");Settings settings;h.restore(settings);
++        check(settings.vi&&settings.indent==4&&h.recent().size()==2,"ZethaDB reopen settings/history");
++        h.forget();check(h.recent().empty(),"clear history");
++    }
++    {History h(temp/"history.zdb");check(h.recent().empty(),"forget survives reopen");}
++    std::filesystem::remove_all(temp);
++    Workspace w(make_lua);auto& s=w.current();
++    s.editor.set("x = 42; function f() return x end");check(w.submit(s),"Lua first evaluation");
++    s.editor.set("return f()");check(w.submit(s)&&s.log.back()=="42","retained Lua globals and closures");
++    s.editor.set("print('hello')");check(w.submit(s)&&s.log.back()=="hello","Lua output sink");
++    w.new_tab("two");auto& second=w.current();second.editor.set("return x");check(w.submit(second)&&second.log.back()=="repl> return x","isolated tab");
++    w.split();check(w.tabs[1].panes.size()==2,"split");
++    w.select(0);
++    w.registry.script_engine("ccamr",lua_directive);
++    w.registry.script("ccamr","script","return repl_args");
++    s.editor.set("@script a; b");check(w.submit(s)&&s.log.back()=="a; b","Lua script directive args");
++    load_native(w.registry,argv[1]);s.editor.set("@nativeecho hello");check(w.submit(s)&&s.log.back()=="hello","native directive");
++    bool rejected=false;try{load_native(w.registry,argv[1]);}catch(...){rejected=true;}check(rejected,"duplicate plugin rejected");
++    rejected=false;try{w.registry.directive("quit",[](auto&,auto){return Result{};});}catch(...){rejected=true;}check(rejected,"reserved name");
++    s.editor.set("while true do end");check(w.submit(s,false,true),"background submit");
++    s.cancelled=true;
++    for(int i=0;s.running()&&i<200;++i){std::this_thread::sleep_for(std::chrono::milliseconds(5));w.poll();}
++    check(!s.running(),"cancellation ends worker");
++    s.editor.set("return f()");check(w.submit(s)&&s.log.back()=="42","VM reusable after cancellation");
++    // TTyPack canvas + event delivery exercises the same widget used in App.
++    Terminal term(w,[]{});term.set_rect({0,0,90,25});
++    ui::Canvas c({0,0,90,25});term.paint(c);
++    auto has=[&](std::string_view needle){for(auto& t:c.texts())if(t.value.find(needle)!=t.value.npos)return true;return false;};
++    check(has("2:two"),"tab painted");
++    auto click=std::find_if(c.texts().begin(),c.texts().end(),[](auto& t){return t.value.find("2:two")!=t.value.npos;});
++    check(term.handle(input::Mouse{0,0,static_cast<unsigned>(click->x+1),1,true,false})&&w.focused==1,"mouse tab");
++    check(term.handle(input::Key{57364})&&w.configuring,"keyboard config");
++    auto old=w.settings.vi;term.handle(input::Key{13});check(w.settings.vi!=old,"keyboard toggle");
++    term.handle(input::Key{27});check(!w.configuring,"exit settings");
++    auto& active=w.current();term.handle(input::Paste{"return 7\nreturn 8"});
++    check(active.editor.text=="return 7\nreturn 8","paste never executes");
++    active.editor.clear();
++    w.select(0);s.editor.set("return (42)");s.editor.move(7);
++    ui::Canvas match({0,0,90,25});term.paint(match);
++    bool opening=false,closing=false;
++    for(auto& t:match.texts())if(t.style.attributes&static_cast<unsigned>(ttytk::CellAttribute::Inverse)){
++        if(t.value=="(")opening=true;if(t.value==")")closing=true;
++    }
++    check(opening&&closing,"both matching brackets rendered");
++#ifdef REPLGEN_WITH_XTL
++    auto tcl=make_tcl();std::atomic_bool cancelled{false};std::string output;
++    Execution ctx{[&](auto v){output+=v;},cancelled};
++    auto t=checked_analysis(*tcl,"set x {abc}");check(t.state==ParseState::complete&&t.pairs.size()&&t.nodes.size()>1,"Xtl parser ranges");
++    check(tcl->analyze("set x {abc").state==ParseState::incomplete,"Xtl incomplete");
++    check(tcl->evaluate("set x 4",ctx).ok&&tcl->evaluate("expr {$x+3}",ctx).text=="7","persistent Xtl state");
++    check(tcl->evaluate("puts hello",ctx).ok&&output=="hello\n","Tcl sink");
++    register_xtl_scripts(w.registry);w.registry.script("xtl","tclscript","set repl_args");
++    s.editor.set("@tclscript a; b");check(w.submit(s)&&s.log.back()=="a; b","Xtl script data, not code");
++#endif
++    std::cout<<"REPLGen integration checks passed\n";
++}

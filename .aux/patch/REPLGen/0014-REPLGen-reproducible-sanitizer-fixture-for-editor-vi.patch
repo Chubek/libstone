@@ -1,0 +1,55 @@
+From 4ad93152dddd363781728b2447448aa7b5051c13 Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 23:12:43 +0200
+Subject: [PATCH 14/14] REPLGen: reproducible sanitizer fixture for editor,
+ viewport and database
+
+---
+ cornerstone/Amalgam8/REPLGen/README.md        |  4 +++
+ .../Amalgam8/REPLGen/tests/core_sanitize.cpp  | 25 +++++++++++++++++++
+ 2 files changed, 29 insertions(+)
+ create mode 100644 cornerstone/Amalgam8/REPLGen/tests/core_sanitize.cpp
+
+diff --git a/cornerstone/Amalgam8/REPLGen/README.md b/cornerstone/Amalgam8/REPLGen/README.md
+index 08d2af40..e6b16213 100644
+--- a/cornerstone/Amalgam8/REPLGen/README.md
++++ b/cornerstone/Amalgam8/REPLGen/README.md
+@@ -165,3 +165,7 @@ adapter exports parsed command/word spans, not speculative syntax inside braced
+ data. Full language debuggers, asynchronous Xtl execution, remote session
+ sharing, process isolation, complete vi/Emacs parity and fuzzy learning models
+ are not claimed.
++
++`make check-sanitize` exercises the core editor, viewport, output stream and
++ZethaDB journal using ASan/UBSan (the fixture does not instantiate the optional
++language runtimes).
+diff --git a/cornerstone/Amalgam8/REPLGen/tests/core_sanitize.cpp b/cornerstone/Amalgam8/REPLGen/tests/core_sanitize.cpp
+new file mode 100644
+index 00000000..dd82ce13
+--- /dev/null
++++ b/cornerstone/Amalgam8/REPLGen/tests/core_sanitize.cpp
+@@ -0,0 +1,25 @@
++#include <replgen/replgen.hpp>
++#include <cassert>
++struct Sample : replgen::Language {
++ replgen::Analysis analyze(std::string_view s) override {
++   replgen::Analysis a;a.state=replgen::ParseState::complete;
++   a.nodes.push_back({{0,s.size()},"statement"});return a;
++ }
++ replgen::Result evaluate(std::string_view s,const replgen::Execution& x) override {
++   x.write("a");x.write("b\n");return {true,std::string(s)};
++ }
++};
++int main(){
++ replgen::Workspace w([]{return std::make_unique<Sample>();});
++ auto& s=w.current();s.editor.set("x");assert(w.submit(s));
++ assert(s.log[1]=="ab");
++ for(unsigned i=0;i<1000;++i){s.editor.set("a😀é");s.editor.erase(true);assert(s.editor.text=="a😀");
++   s.editor.undo();auto an=w.analyze(s);s.editor.expand(an);s.editor.duplicate_block(an);
++   replgen::Terminal view(w,[]{});view.set_rect({0,0,static_cast<int>(i%80+1),static_cast<int>(i%24+1)});
++   replgen::ui::Canvas canvas(view.rect());view.paint(canvas);
++ }
++ auto dir=std::filesystem::temp_directory_path()/("replgen-san-"+std::to_string(::getpid()));
++ std::filesystem::create_directory(dir);::chmod(dir.c_str(),0700);
++ {replgen::History history(dir/"db");for(int i=0;i<50;++i)history.remember("test"+std::to_string(i));assert(history.recent().size()==50);history.forget();}
++ std::filesystem::remove_all(dir);
++}

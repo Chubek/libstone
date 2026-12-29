@@ -1,0 +1,248 @@
+From 071dd03aa0eeeb4a4312966027cfda490eccfccf Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 23:06:19 +0200
+Subject: [PATCH 09/14] REPLGen: nonblocking opt-in evaluation and cooperative
+ CCAMR cancellation
+
+---
+ .../REPLGen/include/replgen/ccamr.hpp         |  3 +-
+ .../REPLGen/include/replgen/replgen.hpp       |  4 +-
+ .../Amalgam8/REPLGen/include/replgen/sdk.hpp  |  3 +
+ .../REPLGen/include/replgen/terminal.hpp      |  5 +-
+ .../REPLGen/include/replgen/workspace.hpp     | 60 ++++++++++++++++++-
+ headstone/CCAMR/include/ccamr/vm.hpp          |  8 ++-
+ 6 files changed, 77 insertions(+), 6 deletions(-)
+
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp
+index f546e9f8..c72bea39 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp
+@@ -84,6 +84,7 @@ public:
+         session_=ccamr::run_retained(*engine_.state(),
+           "local compile,raise=load,error; return function(source) local f,e=compile(source,'=repl','t'); if not f then raise(e) end; return f() end");
+     }
++    bool background_safe() const noexcept override{return true;}
+     Analysis analyze(std::string_view s) override{return lua_detail::analyze(s);}
+     Result evaluate(std::string_view s,const Execution& ctx) override{
+         if(ctx.cancelled)return {false,"Cancelled"};
+@@ -91,7 +92,7 @@ public:
+         Result result;
+         try {
+             ccamr::Value arg{std::string(s)};
+-            auto value=session_.call_fresh_budget(std::span<const ccamr::Value>(&arg,1));
++            auto value=session_.call_fresh_budget(std::span<const ccamr::Value>(&arg,1),&ctx.cancelled);
+             if(!value.is_nil()&&!ccamr::value_tostring(value,result.text))result.text=value.type();
+             result.ok=true;
+         }catch(const std::exception& e){result={false,e.what()};}
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp
+index 7f3ef972..9d2c2256 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/replgen.hpp
+@@ -100,7 +100,9 @@ inline int run(int argc,char** argv,Factory make,Settings settings={},std::strin
+         }
+         ttyutils::app::Options opts;opts.mouse=work->settings.mouse;opts.bracketed_paste=true;
+         ttyutils::app::App app(opts);
+-        app.set_root(std::make_unique<Terminal>(*work,[&]{app.quit();}));
++        auto terminal=std::make_unique<Terminal>(*work,[&]{app.quit();});
++        auto* view=terminal.get();app.set_root(std::move(terminal));
++        auto timer=app.loop().every(std::chrono::milliseconds(30),[&]{view->update();});
+         return app.run();
+     }catch(const std::exception& e){std::cerr<<"REPLGen: "<<e.what()<<'\n';return 1;}
+ }
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp
+index 177a0423..e006f43a 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/sdk.hpp
+@@ -56,6 +56,9 @@ public:
+     virtual Analysis analyze(std::string_view source) = 0;
+     virtual std::vector<Candidate> complete(std::string_view, std::size_t) { return {}; }
+     virtual Result evaluate(std::string_view source, const Execution& execution) = 0;
++    // Opt-in: host may call evaluate on a worker; no concurrent calls
++    // to this instance. Cancellation must be cooperative and bounded.
++    virtual bool background_safe() const noexcept { return false; }
+     virtual Result inspect() { return {false,"No value inspector supplied"}; }
+ };
+ using Factory = std::function<std::unique_ptr<Language>()>;
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/terminal.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/terminal.hpp
+index 8ba41f32..f7b174cb 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/terminal.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/terminal.hpp
+@@ -75,7 +75,7 @@ class Terminal : public ui::Widget {
+         const int extras=active&&completion_open_?std::min(5,std::max(0,r.height-static_cast<int>(editor_rows)-2)):0;
+         const int editor_y=r.y+r.height-static_cast<int>(editor_rows)-extras;
+         const int title_y=editor_y-1;
+-        line(c,r,title_y,(active?"* ":"  ")+work_.settings.prompt+(a.state==ParseState::incomplete?" [continue]":""),inverse());
++        line(c,r,title_y,(active?"* ":"  ")+work_.settings.prompt+(s.running()?" [running: Ctrl+C]":a.state==ParseState::incomplete?" [continue]":""),inverse());
+         // Output search is a literal filter. Scroll is relative to the newest matching row.
+         std::vector<std::string_view> output;
+         for(auto& text:s.log){
+@@ -120,6 +120,7 @@ class Terminal : public ui::Widget {
+     }
+ public:
+     Terminal(Workspace& w,std::function<void()> quit):work_(w),quit_(std::move(quit)){}
++    void update(){if(work_.poll())invalidate(rect());}
+     void paint(ui::Canvas& c) override {
+         auto r=rect();if(r.empty())return;
+         if(work_.configuring){
+@@ -199,7 +200,7 @@ public:
+             else if(cp==11)e.delete_block(work_.analyze(s));
+             else if((cp==10&&ctrl)||cp==57371)e.duplicate_block(work_.analyze(s));
+             else if(cp==26)e.undo(key->modifiers&1);
+-            else if(cp==13||cp==10){if(alt)e.insert("\n");else work_.submit(s);}
++            else if(cp==13||cp==10){if(alt)e.insert("\n");else work_.submit(s,false,true);}
+             else if(cp==57350)e.move(e.prev());
+             else if(cp==57351){
+                 if(e.caret==e.text.size()&&work_.settings.suggestions&&work_.settings.history){
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/workspace.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/workspace.hpp
+index 73a128cc..2c111d34 100644
+--- a/cornerstone/Amalgam8/REPLGen/include/replgen/workspace.hpp
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/workspace.hpp
+@@ -2,6 +2,8 @@
+ #include "editor.hpp"
+ #include "history.hpp"
+ #include <deque>
++#include <thread>
++#include <mutex>
+ namespace replgen {
+ struct Session {
+     std::unique_ptr<Language> language;
+@@ -11,6 +13,18 @@ struct Session {
+     std::string draft, search;
+     bool vi_normal{};
+     std::atomic_bool cancelled{false};
++    struct Job {
++        std::mutex lock;
++        std::string source;
++        std::vector<std::string> chunks;
++        std::size_t bytes{};
++        bool done{};
++        Result result;
++    };
++    std::shared_ptr<Job> job;
++    std::jthread worker;
++    bool running() const noexcept {return bool(job);}
++    ~Session(){cancelled=true;if(worker.joinable())worker.join();}
+     explicit Session(const Factory& make):language(make()){
+         if(!language)throw std::runtime_error("language factory returned null");
+     }
+@@ -76,10 +90,12 @@ public:
+         s.editor.set(s.history_index?rows[s.history_index-1]:s.draft);
+     }
+     Analysis analyze(Session& s){
++        if(s.running()){Analysis a;a.diagnostic="Interpreter busy";return a;}
+         try{return checked_analysis(*s.language,s.editor.text);}
+         catch(const std::exception& e){Analysis a;a.diagnostic=e.what();return a;}
+     }
+     std::vector<Candidate> complete(Session& s) {
++        if(s.running())return {};
+         auto& e=s.editor;
+         if(e.text.starts_with("@")){
+             std::vector<Candidate> out;
+@@ -134,7 +150,29 @@ public:
+         auto r=registry.dispatch(ctx,line);if(!r.text.empty())s.append((r.ok?"":"Error: ")+r.text);
+     }
+     // Returns true only when the buffer was submitted (or a directive ran).
+-    bool submit(Session& s,bool force=false) {
++    bool poll(){
++        bool dirty=false;
++        for(auto& tab:tabs)for(auto& ptr:tab.panes){
++            auto& s=*ptr;if(!s.job)continue;
++            std::vector<std::string> chunks;bool done;Result result;
++            {
++                std::scoped_lock lock(s.job->lock);
++                chunks.swap(s.job->chunks);done=s.job->done;
++                if(done)result=s.job->result;
++            }
++            for(auto& chunk:chunks)s.append(chunk);
++            dirty=dirty||!chunks.empty();
++            if(done){
++                if(s.worker.joinable())s.worker.join();
++                if(!result.text.empty())s.append((result.ok?"":"Error: ")+result.text);
++                if(result.ok&&!s.cancelled&&settings.history)try{history.remember(s.job->source);}catch(const std::exception& e){status=e.what();}
++                s.job.reset();dirty=true;
++            }
++        }
++        return dirty;
++    }
++    bool submit(Session& s,bool force=false,bool background=false) {
++        if(s.running()){status="Interpreter busy (Ctrl+C cancels)";return false;}
+         if(s.editor.text.empty())return false;
+         auto source=s.editor.text;
+         if(source.front()=='@'&&source.find('\n')==source.npos){
+@@ -148,6 +186,26 @@ public:
+         }
+         if(a.state!=ParseState::complete){status=a.diagnostic.empty()?"Invalid/incomplete input":a.diagnostic;return false;}
+         s.append(settings.prompt+source);s.cancelled=false;
++        if(background&&s.language->background_safe()){
++            auto job=std::make_shared<Session::Job>();job->source=source;s.job=job;
++            try {
++                s.worker=std::jthread([job,&s]{
++                    Result result;
++                    try{
++                        result=s.language->evaluate(job->source,{[&](std::string_view bytes){
++                            std::scoped_lock lock(job->lock);
++                            auto n=std::min(bytes.size(),max_output-job->bytes);
++                            if(n){job->chunks.emplace_back(bytes.substr(0,n));job->bytes+=n;}
++                        },s.cancelled});
++                    }catch(const std::exception& e){result={false,e.what()};}
++                    catch(...){result={false,"Unknown evaluation failure"};}
++                    std::scoped_lock lock(job->lock);
++                    if(job->bytes==max_output)job->chunks.emplace_back("[output truncated]");
++                    job->result=std::move(result);job->done=true;
++                });
++            }catch(...){s.job.reset();throw;}
++            s.editor.clear();s.history_index=0;s.scroll=0;return true;
++        }
+         try{
+             std::size_t available=max_output;
+             auto r=s.language->evaluate(source,{[&](std::string_view out){
+diff --git a/headstone/CCAMR/include/ccamr/vm.hpp b/headstone/CCAMR/include/ccamr/vm.hpp
+index dc5fa665..7c1b4480 100644
+--- a/headstone/CCAMR/include/ccamr/vm.hpp
++++ b/headstone/CCAMR/include/ccamr/vm.hpp
+@@ -37,6 +37,7 @@
+ #include "stdlib_package.hpp"
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <cstddef>
+ #include <cstdint>
+ #include <deque>
+@@ -295,6 +296,7 @@ public:
+     const GcHeap& heap() const noexcept { return heap_; }
+     GcHeap& heap() noexcept { return heap_; }
+     const State* state() const noexcept { return state_; }
++    void set_cancel_flag(const std::atomic_bool* flag) noexcept { cancel_flag_ = flag; }
+     void reset_main_budget() {
+         if (!frames_.empty() || active_coroutine_ != nullptr)
+             raise(ErrorKind::invalid_argument, Span{}, "fresh budget requires an idle retained machine");
+@@ -537,6 +539,7 @@ private:
+     ActiveNative active_native_{};
+     std::size_t max_frames_ = 0;
+     std::size_t instructions_ = 0;       ///< total executed (diagnostics)
++    const std::atomic_bool* cancel_flag_ = nullptr;
+     std::size_t main_instructions_ = 0;  ///< main thread's own budget usage
+ 
+     std::deque<FunctionPrototype> prototypes_{};
+@@ -694,10 +697,12 @@ public:
+     /// Long-lived host sessions get a fresh main-thread instruction budget
+     /// for each explicitly submitted command. Suspended coroutine budgets
+     /// remain unchanged, and the total diagnostic instruction count is retained.
+-    Value call_fresh_budget(std::span<const Value> args) const {
++    Value call_fresh_budget(std::span<const Value> args, const std::atomic_bool* cancel = nullptr) const {
+         if (!machine_)
+             raise(ErrorKind::invalid_argument, Span{}, "fresh budget requires a retained machine");
+         machine_->reset_main_budget();
++        machine_->set_cancel_flag(cancel);
++        struct ClearCancel { vm_detail::Machine& vm; ~ClearCancel(){ vm.set_cancel_flag(nullptr); } } cleanup{*machine_};
+         return call(args);
+     }
+     Value call(std::initializer_list<Value> args) const {
+@@ -907,6 +912,7 @@ inline void Machine::fail_limit(Span where, std::string message) const {
+ }
+ 
+ inline void Machine::tick(Span where) {
++    if (cancel_flag_ && cancel_flag_->load(std::memory_order_relaxed)) fail_limit(where, "execution cancelled");
+     // Each coroutine has its own instruction budget: one coroutine exhausting
+     // its budget must not consume the caller's or vice versa.
+     std::size_t& counter =

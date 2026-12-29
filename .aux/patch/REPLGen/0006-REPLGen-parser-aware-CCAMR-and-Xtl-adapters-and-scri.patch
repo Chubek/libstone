@@ -1,0 +1,237 @@
+From 97c58b137455bee2331c498795686b0db4b62bcf Mon Sep 17 00:00:00 2001
+From: Libstone Contributors <libstone@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 23:02:39 +0200
+Subject: [PATCH 06/14] REPLGen: parser-aware CCAMR and Xtl adapters and
+ scripted directives
+
+---
+ .../REPLGen/include/replgen/ccamr.hpp         | 110 ++++++++++++++++++
+ .../Amalgam8/REPLGen/include/replgen/xtl.hpp  | 102 ++++++++++++++++
+ 2 files changed, 212 insertions(+)
+ create mode 100644 cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp
+ create mode 100644 cornerstone/Amalgam8/REPLGen/include/replgen/xtl.hpp
+
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp
+new file mode 100644
+index 00000000..5a1f0ed7
+--- /dev/null
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/ccamr.hpp
+@@ -0,0 +1,110 @@
++#pragma once
++#include "sdk.hpp"
++#include <ccamr/embed.hpp>
++#include <ccamr/parser.hpp>
++#include <set>
++#include <cctype>
++namespace replgen {
++namespace lua_detail {
++inline Range span(ccamr::Span s){return {s.begin.offset,s.end.offset};}
++inline void blocks(Analysis& a,const ccamr::Block& b){
++    a.nodes.push_back({span(b.span),"block"});
++    for(auto& ptr:b.statements){
++        auto& st=*ptr;a.nodes.push_back({span(st.span),"statement"});
++        std::visit([&](auto& n){
++            if constexpr(requires{n.body;})blocks(a,n.body);
++            if constexpr(requires{n.function;})if(n.function)blocks(a,n.function->body);
++            if constexpr(requires{n.clauses;}){for(auto& c:n.clauses)blocks(a,c.body);if(n.else_body)blocks(a,*n.else_body);}
++        },st.node);
++    }
++}
++inline Analysis analyze(std::string_view source){
++    using K=ccamr::TokenKind;Analysis a;
++    try{
++        std::vector<std::pair<K,Range>> stack;
++        for(auto& t:ccamr::lex(source)){
++            auto r=span(t.span);auto k=t.kind;
++            if(k==K::end)continue;
++            auto role=k>=K::kw_and&&k<=K::kw_while?Role::keyword:
++                k==K::number||k==K::string?Role::literal:k==K::name?Role::name:Role::punctuation;
++            a.highlights.push_back({r,role});
++            if(k==K::lparen||k==K::lbrace||k==K::lbracket)stack.emplace_back(k,r);
++            if(k==K::rparen||k==K::rbrace||k==K::rbracket){
++                auto expected=k==K::rparen?K::lparen:k==K::rbrace?K::lbrace:K::lbracket;
++                if(!stack.empty()&&stack.back().first==expected){a.pairs.push_back({stack.back().second,r});stack.pop_back();}
++                else stack.clear();
++            }
++        }
++        a.indent=static_cast<unsigned>(std::min<std::size_t>(stack.size()*2,64));
++        auto chunk=ccamr::parse(source);blocks(a,chunk.body);a.state=ParseState::complete;
++    } catch(const ccamr::Error& e){
++        a.diagnostic=e.what();auto msg=std::string_view(e.what());
++        auto where=e.where();
++        // Parser EOF and lexer's specifically unfinished tokens mean continuation.
++        auto eof=where.begin.offset>=source.size()||
++            msg.find("near <eof>")!=msg.npos||msg.find("near 'eof'")!=msg.npos;
++        auto unfinished=msg.find("unfinished")!=msg.npos||msg.find("unterminated")!=msg.npos;
++        a.state=(e.category()==ccamr::ErrorCategory::syntax&&eof)||
++            (e.category()==ccamr::ErrorCategory::lexical&&unfinished)?ParseState::incomplete:ParseState::invalid;
++        if(a.state==ParseState::incomplete&&!a.indent)a.indent=2;
++    }
++    return a;
++}
++// A scoped thread-local bridge is needed because CCAMR's NativeFn is a plain
++// function pointer. It never retains an execution sink after the call.
++inline thread_local const Execution* active=nullptr;
++struct Scope {
++    const Execution* old;
++    explicit Scope(const Execution& x):old(active){active=&x;}
++    ~Scope(){active=old;}
++};
++inline ccamr::Value write(ccamr::State&,std::span<const ccamr::Value> args,ccamr::Span){
++    if(active&&!args.empty())if(auto* s=args[0].as_string())active->write(*s);
++    return {};
++}
++inline Result result(ccamr::EmbedResult r){
++    if(!r.ok())return {false,r.message};
++    if(r.value.is_nil())return {true,{}};
++    std::string out;if(!ccamr::value_tostring(r.value,out))out=r.value.type();
++    return {true,std::move(out)};
++}
++inline Range word(std::string_view s,std::size_t p){
++    auto start=p;while(start&&(std::isalnum(static_cast<unsigned char>(s[start-1]))||s[start-1]=='_'))--start;
++    return {start,p};
++}
++}
++class LuaLanguage final:public Language {
++    ccamr::Engine engine_;
++    std::set<std::string,std::less<>> names_;
++    std::string last_;
++public:
++    LuaLanguage(){if(!engine_.is_open()||!engine_.register_function("__ccamr.host.write",lua_detail::write))throw std::runtime_error("cannot initialize CCAMR");}
++    Analysis analyze(std::string_view s) override{return lua_detail::analyze(s);}
++    Result evaluate(std::string_view s,const Execution& ctx) override{
++        if(ctx.cancelled)return {false,"Cancelled"};
++        lua_detail::Scope scope(ctx);auto result=lua_detail::result(engine_.eval(s));
++        if(result.ok){last_=result.text;try{for(auto& t:ccamr::lex(s))if(t.kind==ccamr::TokenKind::name&&names_.size()<4096)names_.insert(t.text);}catch(...){}}
++        return result;
++    }
++    std::vector<Candidate> complete(std::string_view s,std::size_t p) override{
++        auto r=lua_detail::word(s,p);auto prefix=s.substr(r.begin,r.size());
++        std::vector<Candidate> v;
++        for(auto n:{"function","local","return","while","for","if","else","elseif","then","end","repeat","until","print","pairs","ipairs","type","tostring","math","string","table"})if(std::string_view(n).starts_with(prefix))v.push_back({r,n,n,50});
++        for(auto& n:names_)if(n.starts_with(prefix))v.push_back({r,n,n,60});
++        return v;
++    }
++    Result inspect() override{return {true,last_.empty()?"nil":last_};}
++};
++inline std::unique_ptr<Language> make_lua(){return std::make_unique<LuaLanguage>();}
++inline void lua_directive(Registry& r,std::string name,std::string script){
++    if(script.size()>max_input)throw std::invalid_argument("Lua directive source exceeds limit");
++    if(lua_detail::analyze(script).state!=ParseState::complete)throw std::invalid_argument("invalid Lua directive source");
++    r.directive(std::move(name),[script=std::move(script)](DirectiveContext& ctx,std::string_view args){
++        ccamr::Engine engine;
++        if(!engine.is_open()||!engine.register_function("__ccamr.host.write",lua_detail::write)||
++           !engine.set_global("repl_args",ccamr::Value(std::string(args))))return Result{false,"CCAMR initialization failed"};
++        Execution execution{ctx.write,ctx.cancelled};lua_detail::Scope scope(execution);
++        return lua_detail::result(engine.eval(script));
++    });
++}
++}
+diff --git a/cornerstone/Amalgam8/REPLGen/include/replgen/xtl.hpp b/cornerstone/Amalgam8/REPLGen/include/replgen/xtl.hpp
+new file mode 100644
+index 00000000..1cf2e3e3
+--- /dev/null
++++ b/cornerstone/Amalgam8/REPLGen/include/replgen/xtl.hpp
+@@ -0,0 +1,102 @@
++#pragma once
++#include "sdk.hpp"
++#include <tcl.h>
++#include <set>
++namespace replgen {
++namespace tcl_detail {
++struct Interp {
++    Tcl_Interp* p=Tcl_CreateInterp();
++    Interp(){if(!p)throw std::runtime_error("cannot create Xtl interpreter");}
++    ~Interp(){Tcl_DeleteInterp(p);}
++    Interp(const Interp&)=delete;Interp& operator=(const Interp&)=delete;
++};
++inline std::string result(Tcl_Interp* p){
++    Tcl_Size n{};auto* s=Tcl_GetStringFromObj(Tcl_GetObjResult(p),&n);return s&&n>=0?std::string(s,static_cast<std::size_t>(n)):std::string{};
++}
++inline Analysis analyze(std::string_view source){
++    Analysis a;
++    if(source.find('\0')!=source.npos){a.diagnostic="NUL in Tcl source";return a;}
++    Interp parser;
++    std::string input(source);
++    std::size_t offset=0;
++    while(offset<input.size()){
++        Tcl_Parse parse{};
++        auto rc=Tcl_ParseCommand(parser.p,input.data()+offset,static_cast<Tcl_Size>(input.size()-offset),0,&parse);
++        struct Guard{Tcl_Parse* p;~Guard(){Tcl_FreeParse(p);}}guard{&parse};
++        if(rc!=TCL_OK){a.state=parse.incomplete?ParseState::incomplete:ParseState::invalid;a.diagnostic=result(parser.p);a.indent=2;return a;}
++        auto range=[&](const char* start,Tcl_Size len)->Range{
++            if(!start||len<0||start<input.data()||start>input.data()+input.size())return {};
++            auto begin=static_cast<std::size_t>(start-input.data());auto count=static_cast<std::size_t>(len);
++            return count<=input.size()-begin?Range{begin,begin+count}:Range{};
++        };
++        auto cmd=range(parse.commandStart,parse.commandSize);
++        if(!cmd.size()||cmd.end<=offset){a.state=ParseState::complete;return a;}
++        a.nodes.push_back({cmd,"command"});
++        auto comment=range(parse.commentStart,parse.commentSize);
++        if(comment.size())a.highlights.push_back({comment,Role::comment});
++        for(Tcl_Size i=0;i<parse.numTokens;++i){
++            auto& t=parse.tokenPtr[i];auto r=range(t.start,t.size);
++            if(!r.size())continue;
++            if(t.type==TCL_TOKEN_WORD||t.type==TCL_TOKEN_SIMPLE_WORD){
++                a.nodes.push_back({r,"word"});
++                if(r.size()>=2&&((input[r.begin]=='{'&&input[r.end-1]=='}')||(input[r.begin]=='"'&&input[r.end-1]=='"')))
++                    a.pairs.push_back({{r.begin,r.begin+1},{r.end-1,r.end}});
++            } else if(t.type==TCL_TOKEN_COMMAND&&r.size()>=2)
++                a.pairs.push_back({{r.begin,r.begin+1},{r.end-1,r.end}});
++            if(t.type==TCL_TOKEN_VARIABLE)a.highlights.push_back({r,Role::name});
++            if(t.type==TCL_TOKEN_TEXT)a.highlights.push_back({r,Role::literal});
++        }
++        offset=cmd.end;
++    }
++    a.state=ParseState::complete;return a;
++}
++inline int puts(ClientData cd,Tcl_Interp* ip,int objc,Tcl_Obj* const objv[]){
++    try{
++        auto* ctx=static_cast<const Execution*>(cd);
++        bool nl=true;int at=1;
++        if(objc==3&&std::string_view(Tcl_GetString(objv[1]))=="-nonewline"){nl=false;at=2;}
++        if(objc!=at+1){Tcl_SetObjResult(ip,Tcl_NewStringObj("REPL puts ?-nonewline? string",-1));return TCL_ERROR;}
++        Tcl_Size n{};auto* s=Tcl_GetStringFromObj(objv[at],&n);
++        if(s&&n>=0){std::string value(s,static_cast<std::size_t>(n));if(nl)value+='\n';ctx->write(value);}
++        return TCL_OK;
++    }catch(...){return TCL_ERROR;}
++}
++inline Result eval(Tcl_Interp* ip,std::string_view script,const Execution& ctx){
++    if(ctx.cancelled)return {false,"Cancelled"};
++    // Only the duration of this call may reference the output sink. Replace
++    // puts afterwards so a persisted Tcl state never retains a borrowed pointer.
++    Tcl_CreateObjCommand(ip,"puts",puts,const_cast<Execution*>(&ctx),nullptr);
++    struct Guard{Tcl_Interp* ip;~Guard(){Tcl_DeleteCommand(ip,"puts");}}guard{ip};
++    auto rc=Tcl_EvalEx(ip,script.data(),static_cast<Tcl_Size>(script.size()),0);
++    return {rc==TCL_OK,result(ip)};
++}
++}
++class TclLanguage final:public Language {
++    tcl_detail::Interp interp_;
++    std::string last_;
++public:
++    Analysis analyze(std::string_view s) override{return tcl_detail::analyze(s);}
++    Result evaluate(std::string_view s,const Execution& ctx) override{
++        auto r=tcl_detail::eval(interp_.p,s,ctx);if(r.ok)last_=r.text;return r;
++    }
++    std::vector<Candidate> complete(std::string_view s,std::size_t p) override{
++        auto start=p;while(start&&s[start-1]!=' '&&s[start-1]!='\n'&&s[start-1]!=';'&&s[start-1]!='\t')--start;
++        auto prefix=s.substr(start,p-start);std::vector<Candidate> out;
++        for(auto name:{"set","puts","proc","expr","if","while","foreach","for","list","dict","string","lindex","lappend","return","catch","namespace","incr"})
++            if(std::string_view(name).starts_with(prefix))out.push_back({{start,p},name,name,50});
++        return out;
++    }
++    Result inspect() override{return {true,last_};}
++};
++inline std::unique_ptr<Language> make_tcl(){return std::make_unique<TclLanguage>();}
++inline void xtl_directive(Registry& r,std::string name,std::string script){
++    if(script.size()>max_input||tcl_detail::analyze(script).state!=ParseState::complete)throw std::invalid_argument("invalid Tcl directive");
++    r.directive(std::move(name),[script=std::move(script)](DirectiveContext& ctx,std::string_view arg){
++        tcl_detail::Interp interp;
++        auto* obj=Tcl_NewStringObj(arg.data(),static_cast<Tcl_Size>(arg.size()));
++        Tcl_IncrRefCount(obj);auto* set=Tcl_SetVar2Ex(interp.p,"repl_args",nullptr,obj,TCL_GLOBAL_ONLY);Tcl_DecrRefCount(obj);
++        if(!set)return Result{false,tcl_detail::result(interp.p)};
++        return tcl_detail::eval(interp.p,script,{ctx.write,ctx.cancelled});
++    });
++}
++}
