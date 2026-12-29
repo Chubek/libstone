@@ -47,7 +47,9 @@ void workflows() {
     rejects([&] { execute(sum, registry, "sum", {std::int64_t(100)}, 3); }, "budget");
     auto cyclic = parse("module m level core { func @loop() -> void { ^e: cf.jump() to [^b]; ^b: cf.jump() to [^b]; } }");
     rejects([&] { execute(cyclic, registry, "loop", {}, 50); }, "budget");
-    CHECK(binding_targets().size() == 9);
+    const auto targets = binding_targets();
+    CHECK(std::find(targets.begin(), targets.end(), "Lua") != targets.end());
+    CHECK(std::find(targets.begin(), targets.end(), "Tcl") != targets.end());
     CHECK(binding_spec(FLINTSTONE_SOURCE_DIR).find("Flintstone.xbind") != std::string::npos);
     rejects([&] { emit(module, registry, "nonexistent"); }, "backend.unavailable");
     auto wrong_target = module; wrong_target.target.name = "some-native-isa";

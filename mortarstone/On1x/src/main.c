@@ -42,8 +42,7 @@ static void usage(FILE *out) {
           "  --emit-c    unavailable C emitter; exit 2\n"
           "  --vm        unavailable VM; exit 2\n"
           "  --help, -h  show this help\n"
-          "  --version   show the version\n"
-          "Build output: ../build/sysml (relative to sysml/)\n",out);
+          "  --version   show the version\n",out);
 }
 int main(int argc,char **argv) {
     const char *file=NULL; enum {RUN,DUMP,CHECK,EMIT_C,VM} mode=RUN;

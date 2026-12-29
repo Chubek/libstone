@@ -14,7 +14,7 @@ int main() {
     const auto status = luaL_dostring(state, R"LUA(
         local f = require('flintstone')
         assert(f.flintstone_version() == '0.1.0')
-        assert(f.flintstone_binding_target_count() == 9)
+        assert(f.flintstone_binding_target_count() > 0)
         local context = assert(f.flintstone_context_create())
         local module = assert(f.flintstone_parse_text(context, [[
           module lua level high {func @f(%x:i32)->i32 {

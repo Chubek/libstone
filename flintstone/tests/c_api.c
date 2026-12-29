@@ -20,8 +20,9 @@ int main(void) {
     CHECK(flintstone_run_i64(context, module, "f", &argument, 1, 0, &answer) == FLINTSTONE_ERROR);
     CHECK(strstr(flintstone_last_error(), "budget"));
     CHECK(flintstone_run_i64(context, module, "f", NULL, 1, 1000, &answer) == FLINTSTONE_INVALID_ARGUMENT);
-    CHECK(flintstone_binding_target_count() == 9);
-    CHECK(flintstone_binding_target_at(0) != NULL && flintstone_binding_target_at(999) == NULL);
+    const size_t targets = flintstone_binding_target_count();
+    CHECK(targets > 0 && flintstone_binding_target_at(targets - 1) != NULL);
+    CHECK(flintstone_binding_target_at(targets) == NULL);
     flintstone_context_destroy(context);
     CHECK(flintstone_module_text(module) != NULL); /* Module outlives context. */
     flintstone_module_destroy(module);

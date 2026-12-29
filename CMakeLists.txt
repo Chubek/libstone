@@ -8,8 +8,14 @@ enable_testing()
 
 option(LIBSTONE_BUILD_COMPONENTS "Default to building the core Stone components" ON)
 option(LIBSTONE_BUILD_CORNERSTONE "Default to building the core Cornerstone generators" OFF)
+option(LIBSTONE_BUILD_ASDL "Build the native ASDL toolchain" "${LIBSTONE_BUILD_CORNERSTONE}")
 option(LIBSTONE_BUILD_AUROCKS "Build the Aurocks parser generator" "${LIBSTONE_BUILD_CORNERSTONE}")
-# Set up the requested Aurocks CLI before consumers can add it as a host tool.
+# Set up explicitly requested generators before consumers add host copies.
+if(LIBSTONE_BUILD_ASDL)
+  option(ASDL_BUILD_TESTS "Build ASDL tests" "${LIBSTONE_BUILD_TESTS}")
+  option(ASDL_BUILD_TOOLS "Build ASDL command-line tools" "${LIBSTONE_BUILD_TOOLS}")
+  add_subdirectory(cornerstone/ASDL)
+endif()
 if(LIBSTONE_BUILD_AUROCKS AND LIBSTONE_BUILD_TOOLS)
   add_subdirectory(cornerstone/Aurocks)
 endif()

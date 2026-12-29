@@ -162,10 +162,11 @@ ctest --preset mortarstone
 
 `chainstone/` currently contains no sources or fixtures to build.
 
-The Cornerstone and Tourchstone test presets focus on the active compiler and
-binding tests. Use `ctest --test-dir build/presets/<name>` to run every
-registered test, including the Amalgam8 snapshot audits and XBind's
-repository-wide inventory and Python/Tk integration checks.
+The Cornerstone test preset skips Amalgam8's snapshot audits, which expect an
+older Firestone header snapshot and export layout. The Tourchstone test preset
+skips the repository-wide inventory check, which references missing files, and
+the combined codegen check, which needs Python/Tk. Use
+`ctest --test-dir build/presets/<name>` to run every registered test.
 
 For Millstone (MuLIB) alone, run `cmake --preset millstone` and
 `cmake --build --preset millstone --parallel`. The focused test preset builds

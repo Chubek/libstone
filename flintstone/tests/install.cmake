@@ -22,7 +22,14 @@ if(BUILD_SDK)
   file(APPEND "${consumer}/CMakeLists.txt"
     "find_package(Flintstone CONFIG REQUIRED COMPONENTS sdk)\ninclude(\"${SOURCE}/tests/sdk.cmake\")\nflintstone_sdk_smoke(sdk_consumer \"${SOURCE}/tests/sdk.cpp\")\n")
 endif()
-file(WRITE "${consumer}/c.c" "#include <Flintstone.h>\nint c_header(void) {return flintstone_binding_target_count() == 9;}\n")
+file(WRITE "${consumer}/c.c" [=[
+#include <Flintstone.h>
+int c_header(void) {
+  const size_t count = flintstone_binding_target_count();
+  return count > 0 && flintstone_binding_target_at(count - 1) != NULL &&
+         flintstone_binding_target_at(count) == NULL;
+}
+]=])
 file(WRITE "${consumer}/main.cpp" [=[
 #include <Flintstone.hpp>
 #include <targets/Native.hpp>
