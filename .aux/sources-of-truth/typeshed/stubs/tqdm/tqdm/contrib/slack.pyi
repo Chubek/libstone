@@ -1,0 +1,100 @@
+from _typeshed import FloatInt, Incomplete, SupportsWrite
+from collections.abc import Iterable
+from typing import TypeVar, overload
+from typing_extensions import Never
+
+from ..auto import tqdm as tqdm_auto
+from .utils_worker import MonoWorker
+
+__all__ = ["SlackIO", "tqdm_slack", "tsrange", "tqdm", "trange"]
+
+class SlackIO(MonoWorker):
+    client: Incomplete
+    text: Incomplete
+    message: Incomplete
+    def __init__(self, token, channel) -> None: ...
+    def write(self, s): ...
+
+_T = TypeVar("_T")
+
+class tqdm_slack(tqdm_auto[_T]):
+    sio: Incomplete
+
+    @overload
+    def __init__(
+        self,
+        iterable: Iterable[_T],
+        desc: str | None = ...,
+        total: FloatInt | None = ...,
+        leave: bool | None = ...,
+        file: SupportsWrite[str] | None = ...,
+        ncols: int | None = ...,
+        mininterval: FloatInt = ...,
+        maxinterval: FloatInt = ...,
+        miniters: FloatInt | None = ...,
+        ascii: bool | str | None = ...,
+        disable: bool | None = ...,
+        unit: str = ...,
+        unit_scale: bool | FloatInt = ...,
+        dynamic_ncols: bool = ...,
+        smoothing: FloatInt = ...,
+        bar_format: str | None = ...,
+        initial: FloatInt = ...,
+        position: int | None = ...,
+        postfix: object = ...,
+        unit_divisor: FloatInt = ...,
+        write_bytes: bool | None = ...,
+        lock_args: tuple[bool | None, FloatInt | None] | tuple[bool | None] | None = ...,
+        nrows: int | None = ...,
+        colour: str | None = ...,
+        delay: FloatInt | None = ...,
+        gui: bool = ...,
+        *,
+        token: str | None = None,
+        channel: int | None = None,
+        **kwargs,
+    ) -> None: ...
+    @overload
+    def __init__(
+        self: tqdm_slack[Never],
+        iterable: None = None,
+        desc: str | None = ...,
+        total: FloatInt | None = ...,
+        leave: bool | None = ...,
+        file: SupportsWrite[str] | None = ...,
+        ncols: int | None = ...,
+        mininterval: FloatInt = ...,
+        maxinterval: FloatInt = ...,
+        miniters: FloatInt | None = ...,
+        ascii: bool | str | None = ...,
+        disable: bool | None = ...,
+        unit: str = ...,
+        unit_scale: bool | FloatInt = ...,
+        dynamic_ncols: bool = ...,
+        smoothing: FloatInt = ...,
+        bar_format: str | None = ...,
+        initial: FloatInt = ...,
+        position: int | None = ...,
+        postfix: object = ...,
+        unit_divisor: FloatInt = ...,
+        write_bytes: bool | None = ...,
+        lock_args: tuple[bool | None, FloatInt | None] | tuple[bool | None] | None = ...,
+        nrows: int | None = ...,
+        colour: str | None = ...,
+        delay: FloatInt | None = ...,
+        gui: bool = ...,
+        *,
+        token: str | None = None,
+        channel: int | None = None,
+        **kwargs,
+    ) -> None: ...
+
+    def display(  # type: ignore[override]
+        self, *, msg: str | None = ..., pos: int | None = ..., close: bool = ..., bar_style=..., check_delay: bool = ...
+    ) -> None: ...
+    def clear(self, *args, **kwargs) -> None: ...
+
+def tsrange(*args, **kwargs) -> tqdm_slack[int]: ...
+
+tqdm = tqdm_slack
+trange = tsrange

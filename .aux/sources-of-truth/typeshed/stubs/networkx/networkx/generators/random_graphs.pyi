@@ -1,0 +1,85 @@
+from _typeshed import FloatInt, Incomplete
+from collections.abc import Callable, Iterable
+from random import Random
+
+from networkx._typing import Seed
+from networkx.utils.backends import _dispatchable
+
+from ..classes.graph import Graph, _Node
+
+__all__ = [
+    "random_k_lift",
+    "fast_gnp_random_graph",
+    "gnp_random_graph",
+    "dense_gnm_random_graph",
+    "gnm_random_graph",
+    "erdos_renyi_graph",
+    "binomial_graph",
+    "newman_watts_strogatz_graph",
+    "watts_strogatz_graph",
+    "connected_watts_strogatz_graph",
+    "random_regular_graph",
+    "barabasi_albert_graph",
+    "dual_barabasi_albert_graph",
+    "extended_barabasi_albert_graph",
+    "powerlaw_cluster_graph",
+    "random_lobster_graph",
+    "random_shell_graph",
+    "random_powerlaw_tree",
+    "random_powerlaw_tree_sequence",
+    "random_kernel_graph",
+]
+
+@_dispatchable
+def fast_gnp_random_graph(n: int, p: FloatInt, seed=None, directed: bool = False, *, create_using=None): ...
+@_dispatchable
+def gnp_random_graph(n: int, p: FloatInt, seed=None, directed: bool = False, *, create_using=None): ...
+
+binomial_graph = gnp_random_graph
+erdos_renyi_graph = gnp_random_graph
+
+@_dispatchable
+def dense_gnm_random_graph(n: int, m: int, seed=None, *, create_using=None): ...
+@_dispatchable
+def gnm_random_graph(n: int, m: int, seed=None, directed: bool = False, *, create_using=None): ...
+@_dispatchable
+def newman_watts_strogatz_graph(n: int, k: int, p: FloatInt, seed=None, *, create_using=None): ...
+@_dispatchable
+def watts_strogatz_graph(n: int, k: int, p: FloatInt, seed=None, *, create_using=None): ...
+@_dispatchable
+def connected_watts_strogatz_graph(n: int, k: int, p: FloatInt, tries: int = 100, seed=None, *, create_using=None): ...
+@_dispatchable
+def random_regular_graph(d: int, n: int, seed=None, *, create_using=None): ...
+@_dispatchable
+def barabasi_albert_graph(
+    n: int, m: int, seed=None, initial_graph: Graph[Incomplete] | None = None, *, create_using=None
+) -> Graph[Incomplete]: ...
+@_dispatchable
+def dual_barabasi_albert_graph(
+    n: int, m1: int, m2: int, p: FloatInt, seed=None, initial_graph: Graph[Incomplete] | None = None, *, create_using=None
+) -> Graph[Incomplete]: ...
+@_dispatchable
+def extended_barabasi_albert_graph(
+    n: int, m: int, p: FloatInt, q: FloatInt, seed=None, *, create_using=None
+) -> Graph[Incomplete]: ...
+@_dispatchable
+def powerlaw_cluster_graph(n: int, m: int, p: FloatInt, seed=None, *, create_using=None): ...
+@_dispatchable
+def random_lobster_graph(n: int, p1: FloatInt, p2: FloatInt, seed=None, *, create_using=None): ...
+@_dispatchable
+def random_shell_graph(constructor: Iterable[tuple[int, int, FloatInt]], seed=None, *, create_using=None): ...
+@_dispatchable
+def random_powerlaw_tree(n: int, gamma: float | int = 3, seed=None, tries: int = 100, *, create_using=None): ...
+@_dispatchable
+def random_powerlaw_tree_sequence(n: int, gamma: float | int = 3, seed=None, tries: int = 100): ...
+@_dispatchable
+def random_kernel_graph(
+    n: int,
+    kernel_integral: Callable[..., Incomplete],
+    kernel_root: Callable[..., Incomplete] | None = None,
+    seed=None,
+    *,
+    create_using=None,
+): ...
+@_dispatchable
+def random_k_lift(G: Graph[_Node], k: int, seed: Seed | Random | None = None) -> Graph[tuple[_Node, int]]: ...

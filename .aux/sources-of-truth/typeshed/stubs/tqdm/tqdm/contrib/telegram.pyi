@@ -1,0 +1,106 @@
+from _typeshed import FloatInt, Incomplete, SupportsWrite
+from collections.abc import Iterable
+from typing import TypeVar, overload
+from typing_extensions import Never
+
+from ..auto import tqdm as tqdm_auto
+from .utils_worker import MonoWorker
+
+__all__ = ["TelegramIO", "tqdm_telegram", "ttgrange", "tqdm", "trange"]
+
+class TelegramIO(MonoWorker):
+    API: str
+    token: Incomplete
+    chat_id: Incomplete
+    session: Incomplete
+    text: Incomplete
+    def __init__(self, token, chat_id) -> None: ...
+    @property
+    def message_id(self): ...
+    def write(self, s: str) -> Incomplete | None: ...
+    def delete(self): ...
+
+_T = TypeVar("_T")
+
+class tqdm_telegram(tqdm_auto[_T]):
+    tgio: Incomplete
+
+    @overload
+    def __init__(
+        self,
+        iterable: Iterable[_T],
+        desc: str | None = ...,
+        total: FloatInt | None = ...,
+        leave: bool | None = ...,
+        file: SupportsWrite[str] | None = ...,
+        ncols: int | None = ...,
+        mininterval: FloatInt = ...,
+        maxinterval: FloatInt = ...,
+        miniters: FloatInt | None = ...,
+        ascii: bool | str | None = ...,
+        disable: bool | None = ...,
+        unit: str = ...,
+        unit_scale: bool | FloatInt = ...,
+        dynamic_ncols: bool = ...,
+        smoothing: FloatInt = ...,
+        bar_format: str | None = ...,
+        initial: FloatInt = ...,
+        position: int | None = ...,
+        postfix: object = ...,
+        unit_divisor: FloatInt = ...,
+        write_bytes: bool | None = ...,
+        lock_args: tuple[bool | None, FloatInt | None] | tuple[bool | None] | None = ...,
+        nrows: int | None = ...,
+        colour: str | None = ...,
+        delay: FloatInt | None = ...,
+        gui: bool = ...,
+        *,
+        token: str | None = None,
+        chat_id: str | None = None,
+        **kwargs,
+    ) -> None: ...
+    @overload
+    def __init__(
+        self: tqdm_telegram[Never],
+        iterable: None = None,
+        desc: str | None = ...,
+        total: FloatInt | None = ...,
+        leave: bool | None = ...,
+        file: SupportsWrite[str] | None = ...,
+        ncols: int | None = ...,
+        mininterval: FloatInt = ...,
+        maxinterval: FloatInt = ...,
+        miniters: FloatInt | None = ...,
+        ascii: bool | str | None = ...,
+        disable: bool | None = ...,
+        unit: str = ...,
+        unit_scale: bool | FloatInt = ...,
+        dynamic_ncols: bool = ...,
+        smoothing: FloatInt = ...,
+        bar_format: str | None = ...,
+        initial: FloatInt = ...,
+        position: int | None = ...,
+        postfix: object = ...,
+        unit_divisor: FloatInt = ...,
+        write_bytes: bool | None = ...,
+        lock_args: tuple[bool | None, FloatInt | None] | tuple[bool | None] | None = ...,
+        nrows: int | None = ...,
+        colour: str | None = ...,
+        delay: FloatInt | None = ...,
+        gui: bool = ...,
+        *,
+        token: str | None = None,
+        chat_id: str | None = None,
+        **kwargs,
+    ) -> None: ...
+
+    def display(  # type: ignore[override]
+        self, *, msg: str | None = ..., pos: int | None = ..., close: bool = ..., bar_style=..., check_delay: bool = ...
+    ) -> None: ...
+    def clear(self, *args, **kwargs) -> None: ...
+    def close(self) -> None: ...
+
+def ttgrange(*args, **kwargs) -> tqdm_telegram[int]: ...
+
+tqdm = tqdm_telegram
+trange = ttgrange

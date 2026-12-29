@@ -1,0 +1,3 @@
+from .rfc4511 import Control
+
+def build_control(oid: str, criticality: bool, value, encode_control_value: bool = True) -> Control: ...
